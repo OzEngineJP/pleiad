@@ -327,7 +327,7 @@ export function createClientWorkDetail(dependencies) {
   const clockOf = (ms) => (ms ? hhmm(new Date(ms)) : "");
 
   function mountHostTree() {
-    // ---- ホストに任せた子の経過（docs/specs/remote-relay.md「経過の読み出し」、docs/design-system.md「バックグラウンド」） ----
+    // ---- ホストに任せた子の経過（docs/specs/remote-relay.md、docs/design-system.md） ----
     // 詳細を開いている間だけ、ホストの子の会話を delegation.hostView で読む（今の読み直し refreshDetail と同じ作り。購読は持たない）。
     /** 根のタスク id → 読み出しで知ったホストの子孫の要約。一覧へ字下げの行で出す（端末の台帳には保存しない。詳細を一度でも開いた後に出る） */
     hostTree = createWorkHostTree({ changed: () => setTimeout(dependencies.repaintTasks, 0) });
@@ -736,7 +736,7 @@ export function createClientWorkDetail(dependencies) {
   }
 
   /**
-   * ホストに任せたタスクの詳細（docs/specs/remote-relay.md「経過の読み出し」）。子の会話はホストにあるので、端末のサーバーが /agent 越しに読み、
+   * ホストに任せたタスクの詳細（docs/specs/remote-relay.md）。子の会話はホストにあるので、端末のサーバーが /agent 越しに読み、
    * 手元の委譲と同じ筋（readonlyThread）で描く。読み出しは詳細を開いている間だけ（refreshDetail の読み直しに乗る）。続きは cursor から、
    * 終わったタスクは 1 回読んで止まる。読めないホスト（古い版・許可が無い）や読めなかったときも同じ筋で、端末の台帳にある分（依頼と、
    * 便りで写した結果）だけを描いて、理由やオフラインはシステムの行・活動の行で添える
@@ -1077,9 +1077,15 @@ export function createClientWorkDetail(dependencies) {
       // 今の画面と同じ先頭の行は残し、変わった行と足した行だけ描き直す（子の筋も、追加の指示・依頼の行を含めた並びで境目を決める。view.planFor）
       const pane = view.historyPane;
       const prev = pane.messages.length ? { messages: pane.messages, presents: pane.presents, base: pane.base, presentBase: pane.presentBase } : null;
-      const data = await dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true });
+      const [data, instr] = await Promise.all([
+        dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true }),
+        readVisibleInstructions(mc.owner.item),
+      ]);
       if (!alive() || view.displayLoad !== load) { probe?.cancel(); return; }
       probe?.load(data);
+      // Delivery IDs are needed to omit the native history row for a batched instruction.
+      // The separate live refresh may still be pending when history arrives.
+      view.setInstructions(instr.instructions ?? []);
       const plan = view.planFor(data);   // adopt の前（今描いてある側と読み直した側を比べる）
       view.adopt(data);
       const readAt = performance.now();
@@ -1411,7 +1417,7 @@ export function createClientWorkDetail(dependencies) {
     compactFromDialog, syncWorkContext, initializeChildContext, receiveChildContext, stopFromDialog, openDetail,
     flushDetailSettled, waitDetailSettled, followDetail, refreshDetail, openOnHost,
     paintDetailWaitingCards, modalChildPermission, routeModalChild, syncModalChildItem,
-    disposeModalChild, syncModalChildHistory, taskThread, initializeDetail, stopBackground, modalPaneTarget,
+    createModalChildView, disposeModalChild, syncModalChildHistory, taskThread, initializeDetail, stopBackground, modalPaneTarget,
     modalWatchId, syncModalWatch, reconnect, workThread, mountChildNavigation, mountChildUsage,
   };
 }

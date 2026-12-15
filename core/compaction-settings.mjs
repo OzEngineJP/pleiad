@@ -18,7 +18,7 @@ export const DEFAULT_COMPACTION_SETTINGS = Object.freeze({
 });
 
 // Claude Code の自動圧縮の閾値は min(floor(有効窓 × pct/100), 有効窓 − 13000)、有効窓 = 窓 − min(最大出力, 20000)。
-// 環境変数 CLAUDE_CODE_AUTO_COMPACT_WINDOW（10 万〜100 万）を窓に使うと、閾値は W − 33000 になる（実測。docs/design.md「自動圧縮」）
+// 環境変数 CLAUDE_CODE_AUTO_COMPACT_WINDOW（10 万〜100 万）を窓に使うと、閾値は W − 33000 になる（実測。docs/design.md）
 export const AUTO_COMPACT_WINDOW_ENV = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 export const AUTO_COMPACT_WINDOW_MARGIN = 33_000;
 export const AUTO_COMPACT_WINDOW_MIN = 100_000;
@@ -78,8 +78,8 @@ export function delegatedCompactWindow(threshold, env = process.env) {
   return Math.min(Math.max(tokens + AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN), AUTO_COMPACT_WINDOW_MAX);
 }
 
-/** Codex はトークン数を直接受け取り、Grok はモデルの長さに対する割合に直す。 */
-export const usesTokenThreshold = backend => backend?.id === 'codex' || backend?.id === 'grok';
+/** トークン数の閾値を受け取るエージェントか（能力の印 autoCompactWindow の token / percent）。 */
+export const usesTokenThreshold = backend => ['token', 'percent'].includes(backend?.capabilities?.autoCompactWindow);
 
 function compactPlan(threshold, env, backend) {
   if (usesTokenThreshold(backend)) return { threshold: Math.max(threshold, DELEGATED_TOKENS_MIN) };
@@ -129,12 +129,13 @@ export function contextLimitWindow(line, modelTokens = null, env = process.env) 
   return delegatedCompactWindow(limit, env);
 }
 
-// Claude の一覧は passive で手元の値だけを返す。Codex・Grok の一覧はここで取得しない。
+// Claude の一覧は passive で手元の値だけを返す。トークン数の閾値を受け取るエージェントの一覧はここで取得しない。
 export async function turnCompactLimit(backend, line, { meta, endpointRow, readListed }, env = process.env) {
-  if (backend.id === 'grok') return line;
+  const form = backend?.capabilities?.autoCompactWindow;
+  if (form === 'percent') return line;
   const declared = meta?.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
   const measured = meta?.contextWindow?.windowTokens;
-  if (backend.id === 'codex') {
+  if (form === 'token') {
     const tokens = knownModelTokens(declared) ? declared : knownModelTokens(measured) ? measured : CONTEXT_LIMIT_UNKNOWN_CAP;
     return line < tokens ? line : null;
   }

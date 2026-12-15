@@ -1,4 +1,8 @@
 // 通話モードの中核（core/voice/）の純粋な部分: PCM の道具・ローカル聞き取りの読み直し・設定の検査・使用量の台帳。
+import { browserAccess, browserChatVisible, browserCommandTarget, forwardBrowserScope, takeBrowserScope } from '../../core/remote/browser-workspace.mjs';
+import { cloudChatAllowed, notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
+import { CLOUD_MODELS, CLOUD_VOICE_MARKER, CLOUD_VOICE_VERSION, cloudVoiceReady } from '../../core/voice/cloud-models.mjs';
+import { ensureModelFiles } from '../../core/voice/model-download.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +20,40 @@ async function waitFor(fn, ms = 3000) { const end = Date.now() + ms; while (Date
 const feed = (stt, voiced, count) => { for (let i = 0; i < count; i++) stt.push(toneFrame(voiced)); };
 
 export default async function (t) {
+  const runtime = { uid: 'self', tenantId: 'org', generation: 2 };
+  const scope = { deviceKind: 'browser', workspaceKind: 'organization', workspaceRole: 'admin',
+    tenantId: 'org', uid: 'self', hostKind: 'cloud', cloudGeneration: 2 };
+  const ready = () => true;
+  t.ok('組織のチャット通話は未準備・審査中・PC では無効', !cloudChatAllowed(scope, runtime, false) &&
+    !cloudChatAllowed(scope, runtime, true, ready) && !cloudChatAllowed(scope, null, false, ready));
+  for (const diff of [{ owner: false }, { uid: 'other' }, { tenantId: 'other' }, { hostKind: 'pc' },
+    { cloudGeneration: 1 }, { workspaceRole: undefined }, { workspaceKind: 'personal' }]) {
+    t.ok('署名情報の対象外を拒否 ' + Object.keys(diff)[0], !cloudChatAllowed({ ...scope, ...diff }, runtime, false, ready));
+  }
+  for (const workspaceRole of ['owner', 'admin', 'member']) {
+    const who = { ...scope, workspaceRole };
+    const browserLevel = browserAccess(who, { cloudTenantId: 'org' });
+    t.ok(workspaceRole + ' のチャットだけを追加し、通話とノートテイカーの許可を維持',
+      cloudChatAllowed(who, runtime, false, ready) && !notesAllowed({ browserLevel }) &&
+      voiceAllowed({ browserLevel }) === (workspaceRole !== 'member') &&
+      (workspaceRole !== 'member' || browserCommandTarget('invoke', { op: 'settings.set' }, browserLevel) === undefined));
+  }
+  const first = forwardBrowserScope(scope, '/ws'), second = forwardBrowserScope(scope, '/voice-ws');
+  t.ok('画面の識別子を音声には転用できず、使用済みも拒否', !takeBrowserScope(first.handle, '/voice-ws') &&
+    !takeBrowserScope(first.handle, '/ws') && takeBrowserScope(second.handle, '/voice-ws') === scope &&
+    !takeBrowserScope(second.handle, '/voice-ws'));
+  const meta = { bot: { channelId: 'ch', threadId: 'root' } };
+  for (const kind of ['channel', 'direct']) {
+    const channel = { kind, people: [{ uid: 'self' }] };
+    const channels = { get: async () => channel, workspaceOf: async () => 'org', getPost: async () => ({}) };
+    const visible = () => browserChatVisible(scope, meta, channels, kind === 'direct' ? 'self' : 'other');
+    t.ok(kind + ' の参加中は許可', await visible());
+    channel.people = [];
+    t.ok(kind + ' から退出した人には見せない', !await visible());
+    channel.people.push({ uid: 'self' });
+    channels.getPost = async () => ({ deletedAt: 1 });
+    t.ok(kind + ' の削除済みスレッドは拒否', !await visible());
+  }
   // ---- PCM
   {
     const loud = toneFrame(true), quiet = toneFrame(false);
@@ -44,9 +82,10 @@ export default async function (t) {
   }
 
   // ---- 読み直しと確定
-  for (const [first, revised] of [['会議', '講義'], ['かいぎ', '会議']]) {
+  for (const [first, revised] of [['会議', '講義'], ['かいぎ', '会議'], ['それではお客様', 'お客様'], ['お客様', 'それではお客様']]) {
     const events = [];
-    const readings = [`${first}。`, `${first}は`, `${revised}は明日`, `${revised}は明日から`];
+    const readings = [`${first}。`, `${first}にお伝えする予定です。`, `${revised}にお伝えする予定ですが`, `${revised}にお伝えする予定ですが、明日`];
+    const expected = [...readings];
     let release;
     const client = {
       async transcribe() {
@@ -58,12 +97,54 @@ export default async function (t) {
     feed(stt, true, 8);
     t.ok('読み直し: 次の読みが始まる', Boolean(await waitFor(() => release)));
     const partials = () => events.filter(e => e.type === 'partial').map(e => e.text);
-    t.ok(`途中の文字: 1 回だけの読み直しでは「${first}」を保つ`, partials()[2]?.startsWith(first));
-    t.ok(`途中の文字: 2 回一致した「${revised}」に更新し、続きも残す`, partials().at(-1) === `${revised}は明日から`);
+    t.ok(`途中の文字: 「${first}」から「${revised}」に変わっても最新の全文を出す`, JSON.stringify(partials()) === JSON.stringify(expected));
     stt.finish();
-    release?.(`${revised}は明日からです`);
+    release?.(`${revised}にお伝えする予定ですが、明日からです`);
     await stt.drain();
-    t.ok('直前の読みを再利用して確定した後に途中の文字を出さない', events.some(e => e.type === 'final' && e.text === `${revised}は明日から`) && partials().length === 4);
+    t.ok('直前の読みを再利用して確定した後に途中の文字を出さない', events.some(e => e.type === 'final' && e.text === expected.at(-1)) && partials().length === 4);
+    stt.close();
+  }
+  for (const pause of [true, false]) {
+    const finals = [], frames = [];
+    const stt = createTranscriber({
+      client: { async transcribe() { return { text: '確認します' }; } },
+      keepPcm: true, emit: e => { if (e.type === 'final') finals.push(e); },
+    });
+    function push(voiced, count) {
+      for (let i = 0; i < count; i++) {
+        const frame = toneFrame(voiced, 320);
+        frames.push(frame);
+        stt.push(frame);
+      }
+    }
+    push(false, 5);
+    push(true, 100);
+    push(false, 8);
+    push(true, pause ? 247 : 387);
+    if (pause) push(false, 8);
+    push(true, pause ? 25 : 5); // 上限の直後に残った 100ms の語尾も読む
+    stt.finish();
+    await stt.drain();
+    const boundary = pause ? 7360 : 10000;
+    t.ok(`長い発話: ${boundary}ms で区切り、次の発話の開始時刻を引き継ぐ`,
+      finals.length === 2 && finals[0].reason === (pause ? 'silence' : 'max')
+      && finals[0].endMs === boundary && finals[1].startMs === boundary);
+    t.ok('区切りの前後で音が欠けたり重なったりしない', Buffer.concat(finals.map(e => e.pcm)).equals(Buffer.concat(frames)));
+    stt.close();
+  }
+  {
+    const events = [];
+    const stt = createTranscriber({
+      client: { async transcribe(pcm) { return { text: pcm.length === 32000 ? 'お客様にお伝えします' : 'お客様にお伝え' }; } },
+      cut: { maxUtteranceMs: 1000 }, emit: e => events.push(e),
+    });
+    stt.push(toneFrame(true, 14400));
+    await waitFor(() => events.some(e => e.type === 'partial'));
+    stt.push(toneFrame(true, 1600));
+    await stt.drain();
+    t.ok('上限の直前に読んだ途中の文で確定せず、最後の声まで読む',
+      events.some(e => e.type === 'partial' && e.text === 'お客様にお伝え')
+      && events.some(e => e.type === 'final' && e.text === 'お客様にお伝えします'));
     stt.close();
   }
   {
@@ -73,7 +154,7 @@ export default async function (t) {
       model: 'fake-local',
       async transcribe(pcm, kind) {
         reads.push({ kind, bytes: pcm.length });
-        // 読み直しのたびに少し伸びる文。2 回連続で同じ頭が来た所だけが確定の途中の文字になる
+        // 読み直しのたびに少し伸びる文
         const text = reads.length === 1 ? 'こんにちは' : reads.length === 2 ? 'こんにちは、皆' : 'こんにちは、皆さん';
         return { text, model: 'fake-local', tookMs: 1 };
       },
@@ -133,13 +214,13 @@ export default async function (t) {
   // ---- 設定
   {
     const clean = normalizeVoiceSettings({});
-    t.ok('設定の既定: 残るのは読み上げ・声・言語・通話の記録だけ（聞き取りのモデル・予備は持たない）',
+    t.ok('設定の既定: 読み上げ・聞き取りのモデル（標準の Nano）・声・言語・通話の記録（聞き取りの予備は持たない）',
       clean.ttsModel === DEFAULTS.ttsModel && clean.ttsVoice === DEFAULTS.ttsVoice && clean.language === 'auto' && clean.callPages === true
-      && !('sttModel' in clean) && !('sttFallbackModel' in clean));
+      && clean.sttModel === 'cohere/transcribe-2-nano' && !('sttFallbackModel' in clean));
     const old = normalizeVoiceSettings({ sttModel: 'old/model', sttFallbackModel: 'old/fallback', language: 'en' });
-    t.ok('設定の読み込み: 廃止した聞き取りの欄は読まずに無視し、残った言語は使う', old.language === 'en' && !('sttModel' in old) && !('sttFallbackModel' in old));
+    t.ok('設定の読み込み: 前の版の聞き取りのモデル・廃止した予備の欄は標準に戻して無視し、残った言語は使う', old.language === 'en' && old.sttModel === 'cohere/transcribe-2-nano' && !('sttFallbackModel' in old));
     let rejected = null;
-    try { normalizeVoiceSettings({ sttModel: 'old/model' }, { strict: true }); } catch (error) { rejected = error; }
+    try { normalizeVoiceSettings({ sttFallbackModel: 'old/fallback' }, { strict: true }); } catch (error) { rejected = error; }
     t.ok('設定の書き込み: 廃止した欄・知らない欄は断る', rejected instanceof VoiceSettingsError && rejected.code === 'invalid');
     t.ok('設定: 既定は全部の欄がそろい、読み直しても変わらない', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && JSON.stringify(normalizeVoiceSettings(DEFAULTS)) === JSON.stringify(DEFAULTS) && DEFAULTS.ttsModel === 'supertone/supertonic-3' && DEFAULTS.ttsVoice === 'M2');
     t.ok('設定: 読むときは不正な欄を既定に戻し、正しい欄は残す。前の版の廃止した欄は読み捨てる', (() => {
@@ -171,6 +252,30 @@ export default async function (t) {
   {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-voice-core-'));
     try {
+      const [model] = CLOUD_MODELS;
+      const dir = path.join(root, model.dirName);
+      const ready = () => cloudVoiceReady(root, () => {});
+      await fs.mkdir(dir);
+      t.ok('クラウドには聞き取りだけを同梱する', CLOUD_MODELS.length === 1 && model.dirName === 'cohere-transcribe-2-nano-int4-v2');
+      const marker = path.join(root, CLOUD_VOICE_MARKER);
+      await fs.writeFile(marker, CLOUD_VOICE_VERSION);
+      t.ok('有効化の印だけでは使えない', !ready());
+      for (const { file, bytes } of model.files) {
+        const name = path.join(dir, file);
+        await fs.writeFile(name, '');
+        await fs.truncate(name, bytes);
+      }
+      t.ok('全ファイルとライブラリが必要', ready() && !cloudVoiceReady(root, () => { throw new Error(); }));
+      await fs.writeFile(marker, 'old');
+      t.ok('違う版では無効', !ready());
+      await fs.unlink(marker);
+      t.ok('印のないイメージでは無効', !ready());
+      const broken = path.join(dir, model.files[0].file);
+      await fs.writeFile(broken, 'broken');
+      let downloads = 0;
+      const failed = await ensureModelFiles({ dir, files: model.files, download: false, fetch: () => { downloads++; } }).catch(() => true);
+      t.ok('破損しても取り直さず、削除もしない', failed === true && !downloads && await fs.readFile(broken, 'utf8') === 'broken');
+
       const file = path.join(root, 'usage.json');
       const at = Date.UTC(2026, 0, 3, 12);
       const usage = createVoiceUsage({ file, now: () => at, delayMs: 10_000 });

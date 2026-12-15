@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -765,9 +766,16 @@ try {
     await panel.getByRole('radio', { name: '保留', exact: true }).waitFor();
     assert.equal(await panel.getByRole('radio', { name: '保留', exact: true }).isChecked(), true);
     // 「…」の共通のメニューで、色・名前・並びを変える（その場で列に保存する）
+    // 初期色はランダム。選択中の色には「✓」が付くので、必ず別の色からグリーンに変える。
+    const pending = panel.locator('label', { hasText: '保留' });
+    if (await pending.locator('[data-color="green"]').count()) {
+      await button(panel, '「保留」の操作').click();
+      await optionMenu(editPage, '保留').getByRole('menuitemradio', { name: 'ブルー', exact: true }).click();
+      await pending.locator('[data-color="blue"]').waitFor();
+    }
     await button(panel, '「保留」の操作').click();
     await optionMenu(editPage, '保留').getByRole('menuitemradio', { name: 'グリーン', exact: true }).click();
-    await panel.locator('label', { hasText: '保留' }).locator('[data-color="green"]').waitFor();
+    await pending.locator('[data-color="green"]').waitFor();
     await button(panel, '「保留」の操作').click();
     const optionName = optionMenu(editPage, '保留').getByRole('textbox', { name: '選択肢の名前', exact: true });
     await optionName.fill('保留中');
@@ -826,6 +834,8 @@ try {
     await optionMenu(editPage, '保留中').getByRole('menuitem', { name: '削除', exact: true }).click();
     await panel.getByText('「状態」の値 1 件が消えます。', { exact: true }).waitFor();
     await button(panel, '削除する').click();
+    // 「完了」は削除前からある。削除した値が行から外れ、選択肢が更新されるまで待つ。
+    await button(editPage, first + '、状態、空欄').first().waitFor();
     await panel.getByRole('radio', { name: '完了', exact: true }).waitFor();
     assert.equal(await panel.getByRole('radio', { name: '保留中', exact: true }).count(), 0);
     await editPage.keyboard.press('Escape');

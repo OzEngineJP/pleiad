@@ -1,3 +1,5 @@
+import { JSDOM } from 'jsdom';
+import { bootDesktop } from '../lib/desktop-boot.mjs';
 // デスクトップ版の端末（docs/specs/remote-relay.md。issue #14）の、Electron を起こさずに確かめられる部分。
 //   - 窓ごとのオリジンの表（desktop/window-trust.cjs）: 送り元の窓・本体フレーム・オリジン・窓の種類
 //   - リモートの窓の部品（desktop/remote-windows.cjs）: partition・名前・引数の往復（秘密を入れない）・帯の色・重ねアイコン
@@ -13,8 +15,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
-import { enabledRoutineCount, residentSignal } from '../../core/remote/resident.mjs';
-import * as protocol from '../../core/protocol.mjs';
+import { createResidentPublisher } from '../../core/remote/resident.mjs';
 import { createMainPort } from '../../core/main-port.mjs';
 import { hostLine } from '../../web/remote-hosts.mjs';
 
@@ -97,8 +98,12 @@ export default async function (t) {
     t.ok('確認コードは 3 桁ずつ', rw.formatCode('482193') === '482 193' && rw.formatCode(12) === '12');
     {
       // 帯は塗らない（2026-09-23）。画面が色を送るまでの一瞬も、ローカルの窓と同じ脇の面（tokens.css の --surface-0 / --ink）
-      const tokens = fs.readFileSync(path.join(ROOT, 'web/tokens.css'), 'utf8');
-      const light = /--surface-0:(#[0-9a-f]{6})/i.exec(tokens)?.[1], ink = /--ink:(#[0-9a-f]{6})/i.exec(tokens)?.[1];
+      const { window } = new JSDOM('<style></style>');
+      const { document } = window;
+      document.querySelector('style').textContent = fs.readFileSync(path.join(ROOT, 'web/tokens.css'), 'utf8');
+      const style = window.getComputedStyle(document.documentElement);
+      const light = style.getPropertyValue('--surface-0').trim(), ink = style.getPropertyValue('--ink').trim();
+      window.close();
       t.ok('リモートの窓の帯の既定の色は脇の面（塗りの --fill-primary ではない）', rw.REMOTE_BAR.light.color === light && rw.REMOTE_BAR.light.symbolColor === ink
         && rw.REMOTE_BAR.dark.color === '#121318' && !/3a499e|5665cd/i.test(JSON.stringify(rw.REMOTE_BAR)), JSON.stringify(rw.REMOTE_BAR));
     }
@@ -227,73 +232,54 @@ export default async function (t) {
   // ---------------------------------------------------------------- 常駐の配線と本体の close
   {
     const { keepRunning } = require('../../desktop/resident.cjs');
-    const source = fs.readFileSync(path.join(ROOT, 'desktop/main.cjs'), 'utf8');
-    const closeSource = source.match(/window\.on\('close', event => \{[\s\S]*?\n  \}\);/)[0];
-    // keep は前の版が書いた keepRunning の値。どちらでも結果は変わらない（読まない）
     for (const remote of [false, true]) for (const keep of [false, true]) for (const routines of [0, 1]) {
-      let close, hidden = 0, exits = 0, prevented = 0, notices = 0;
-      const context = vm.createContext({ quitting: false, crashRestarting: false,
-        lifecycle: { stopping: false }, notifyLifecycleQuitPending: () => notices++,
-        window: { on: (_, fn) => { close = fn; }, hide: () => hidden++ },
-        resident: { keepOnClose: () => keepRunning({ remote, keepRunning: keep, routines }) },
-        closeSafely: () => exits++,
-      });
-      vm.runInContext(closeSource, context);
-      close({ preventDefault: () => prevented++ });
+      const main = await bootDesktop();
+      main.keep = keepRunning({ remote, keepRunning: keep, routines });
+      let prevented = 0;
+      const close = () => main.window.emit('close', { preventDefault: () => prevented++ });
+      main.lifecycleState.stopping = true;
+      close();
+      t.ok('再起動中は通知して閉じない', prevented === 1 && main.notification?.body === 'lifecycle.quitPending' && !main.hidden);
+      main.lifecycleState.stopping = false;
+      close();
       const stays = remote || routines > 0;
-      t.ok(`窓の close: remote=${remote}, keep=${keep}, routines=${routines}`,
-        prevented === 1 && hidden === Number(stays) && exits === Number(!stays));
-      context.quitting = true;
-      close({ preventDefault: () => prevented++ });
-      t.ok('終了処理中は常駐を理由に閉じる操作を妨げない', prevented === 1);
-      context.quitting = false;
-      context.lifecycle.stopping = true;
-      close({ preventDefault: () => prevented++ });
-      t.ok('再起動でサーバーを停止している間に窓を閉じようとすると通知する',
-        notices === 1 && prevented === 2 && hidden === Number(stays) && exits === Number(!stays));
+      t.ok('常駐中は隠し、それ以外は終了確認', prevented === 2 && !!main.hidden === stays && main.messages.some(m => m.type === 'running') === !stays);
+      main.worker.emit('message', { type: 'running', work: { count: 1 } });
+      main.window.emit('session-end');
+      close();
+      t.ok('終了中は閉じるのを妨げない', prevented === 2);
     }
-
-    const serverSource = fs.readFileSync(path.join(ROOT, 'core/server.mjs'), 'utf8');
-    const postSource = serverSource.match(/async function postResident\([\s\S]*?\n\}/)[0];
-    // emitGlobal は秘密情報の伏せ（secretStream）を通して emitOne へ渡す。両方を写す
-    const emitSource = serverSource.match(/function emitGlobal\([\s\S]*?\n\}/)[0] + '\n' + serverSource.match(/function emitOne\([\s\S]*?\n\}/)[0];
     const sent = [];
     let rows = [{ paused: false }, { paused: true }];
-    const context = vm.createContext({
-      mainPort: createMainPort({ parentPort: { postMessage: message => sent.push(message), on() {} } }),
-      residentPrefs: { get: () => ({ sleep: 'working' }) },
-      botHost: { opsDeps: () => ({ routines: { list: async () => rows } }) },
-      locale: { lang: 'ja' }, enabledRoutineCount, residentSignal,
-      LIST_NEUTRAL_EVENTS: new Set(), invalidateSessionLists() {}, streamEvents: new Set(), voiceHost: { onEvent() {} },   // 通話の読み上げ（emitGlobal の先頭）。このテストの対象外
-      secretStream: { process: event => [event] },   // 秘密情報の伏せ（core/secret-mask.mjs）。このテストの対象外
-      runtime: { turns: new Map() }, P: protocol, sendTo: () => true,
-    });
-    vm.runInContext(`let residentLast = '', residentStatus = null, residentWork = null, residentSeq = 0;
-${postSource}
-${emitSource}`, context);
+    let botHost = { opsDeps: () => ({ routines: { list: async () => rows } }) };
+    const publisher = mainPort => createResidentPublisher({ mainPort, residentPrefs: { get: () => ({ sleep: 'working' }) },
+      getLocale: () => 'ja', getBotHost: () => botHost });
+    const context = publisher(createMainPort({ parentPort: { postMessage: message => sent.push(message), on() {} } }));
     await context.postResident({ status: { enabled: false } });
     t.ok('起動時の通知はリモートが無効でも有効なルーティンの件数を届ける', sent.at(-1).state.routines === 1 && sent.at(-1).state.remote === false);
     rows = [{ paused: true }];
-    context.emitGlobal({ type: 'routinesChanged' });
+    context.onEvent({ type: 'routinesChanged' });
     await new Promise(resolve => setImmediate(resolve));
     t.ok('窓の接続が無くてもルーティンの変更を main へ届ける', sent.length === 2 && sent.at(-1).state.routines === 0);
     await context.postResident();
     t.ok('同じ状態は送り直さない', sent.length === 2);
+    context.reset();
+    await context.postResident();
+    t.ok('main の付け直しでは同じ状態も送り直す', sent.length === 3 && sent.at(-1).state.routines === 0);
     const reads = [];
-    context.botHost = { opsDeps: () => ({ routines: { list: () => new Promise(resolve => reads.push(resolve)) } }) };
+    botHost = { opsDeps: () => ({ routines: { list: () => new Promise(resolve => reads.push(resolve)) } }) };
     const older = context.postResident();
     const newer = context.postResident();
     reads[1]([{ paused: false }, { paused: false }]);
     await newer;
     reads[0]([]);
     await older;
-    t.ok('件数の読み込みが前後しても古い状態でトレイを消さない', sent.length === 3 && sent.at(-1).state.routines === 2);
-    context.botHost = null;
+    t.ok('件数の読み込みが前後しても古い状態でトレイを消さない', sent.length === 4 && sent.at(-1).state.routines === 2);
+    botHost = null;
     await context.postResident();
     t.ok('bots-host が無ければ従来どおり 0 件として送る', sent.at(-1).state.routines === 0);
-    context.mainPort = createMainPort({});
-    await context.postResident();
-    t.ok('通常のサーバー版にはデスクトップの通知を送らない', sent.length === 4);
+    await publisher(createMainPort({})).postResident();
+    t.ok('通常のサーバー版にはデスクトップの通知を送らない', sent.length === 5);
   }
 
   // ---------------------------------------------------------------- タスクバーの重ねアイコン（close で外す・複数窓の維持）
@@ -333,7 +319,7 @@ ${emitSource}`, context);
           this.overlayCalls = [];
           this.webContents = new EventEmitter();
           this.webContents.mainFrame = { url: opts._url || 'about:blank' };
-          this.webContents.setWindowOpenHandler = () => {};
+          this.webContents.setWindowOpenHandler = handler => { this.openLink = handler; };
           this.webContents.session = { setPermissionRequestHandler: () => {} };
           this.webContents.send = () => {};
           this.webContents.reload = () => {};
@@ -498,9 +484,11 @@ ${emitSource}`, context);
 
     // 1a-0c. リモートの窓の権限はマイクだけ。カメラと画面の取り込みは、本体の画面からでも許さない（ホストが配るコードが動くため）
     {
+      const outside = [];
       const permissionHandlers = [];
       const displayHandlers = [];
       const h = setupHarness({ extraDeps: {
+        external: url => outside.push(url),
         session: { fromPartition: () => ({
           setPermissionRequestHandler: fn => permissionHandlers.push(fn),
           setDisplayMediaRequestHandler: fn => displayHandlers.push(fn),
@@ -510,18 +498,22 @@ ${emitSource}`, context);
         const opened = await h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1);
         const win = h.createdWindows[0];
         const handler = permissionHandlers[0];
-        const ask = (permission, mediaTypes) => new Promise(resolve => handler(win.webContents, permission, resolve, {
+        for (const url of ['https://example.org/', 'http://localhost/', win.webContents.mainFrame.url, 'file:///bad']) {
+          t.ok('別窓を作らない', win.openLink({ url }).action === 'deny');
+        }
+        t.ok('Web だけを外部に送る', outside.join() === 'https://example.org/');
+
+        const ask = (permission, mediaTypes, contents = win.webContents) => new Promise(resolve => handler(contents, permission, resolve, {
           isMainFrame: true, requestingUrl: win.webContents.mainFrame.url, mediaTypes,
         }));
+        t.ok('クリップボードは本人の窓だけ', await ask('clipboard-sanitized-write') && !(await ask('clipboard-sanitized-write', [], h.localWin.webContents)));
         t.ok('リモートの窓: 本体の画面のマイクは許す', opened?.ok === true && typeof handler === 'function' && await ask('media', ['audio']) === true, JSON.stringify(opened));
         t.ok('リモートの窓: カメラは許さない（カメラだけでも、マイクと一緒でも）', await ask('media', ['video']) === false && await ask('media', ['audio', 'video']) === false);
         t.ok('リモートの窓: 画面の取り込み（media で種類が空）は許さない', await ask('media', []) === false);
         t.ok('リモートの窓: 画面の取り込みの口（setDisplayMediaRequestHandler）を付けない', displayHandlers.length === 0);
       } finally { h.cleanup(); }
-      const mainSource = fs.readFileSync(path.join(ROOT, 'desktop', 'main.cjs'), 'utf8');
-      const remoteCall = mainSource.match(/createRemoteWindows\(\{[\s\S]*?\}\);/)?.[0] ?? '';
-      t.ok('main.cjs はリモートの窓に通話の画面共有の口（callShare）と desktopCapturer を渡さない',
-        remoteCall.length > 0 && !/\bcallShare\b/.test(remoteCall) && !/\bdesktopCapturer\b/.test(remoteCall));
+      const { remote } = await bootDesktop();
+      t.ok('リモートに画面共有を渡さない', !remote.callShare && !remote.desktopCapturer);
     }
 
     // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く
@@ -592,6 +584,23 @@ ${emitSource}`, context);
           && h.admitted.some(input => input.hostId === hostId1), JSON.stringify(woken));
       } finally { h.cleanup(); }
     }
+    {
+      const calls = [];
+      const tenantId = 'workspace-a';
+      const h = setupHarness({ workerRequest: async (kind, args) => {
+        if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+        if (kind === 'plus-cloud') {
+          calls.push(args);
+          return { cloud: { visible: true, state: 'stopped', reason: args.op === 'wake' ? 'tenant_host_limit' : null } };
+        }
+        return null;
+      } });
+      try {
+        const result = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true });
+        t.ok('組織の状態確認と起動は同じ組織に限る', calls.length === 2 && calls.every(c => c.tenantId === tenantId));
+        t.ok('同時起動数の上限を画面に返す', result.ok === false && result.reason === 'tenant_host_limit');
+      } finally { h.cleanup(); }
+    }
     // 1a-3. 重なった送りが同じクラウドを起こすのは 1 回（お金）。覚えていた cloudHostId が古ければ、別のクラウドを起こさない
     {
       const calls = [];
@@ -631,6 +640,216 @@ ${emitSource}`, context);
           JSON.stringify(stale));
       } finally { h.cleanup(); }
     }
+    // 1a-4. 起動待ちの期限は 180 秒（Plus の受付からの期限）。開き始めに 1 度だけ決め、途中の呼び出しもその残りで切る（模擬の時計）
+    {
+      const BASE = Date.parse('2026-12-02T00:00:00.000Z');
+      const S = 1000;
+      const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise(resolve => setImmediate(resolve)); };
+      const runningCloud = { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' };
+      function rig({ workerRequest, tenantRow = null }) {
+        const clock = { t: 0, timers: [] };
+        const deps = {
+          now: () => BASE + clock.t,
+          setTimer: (fn, ms) => { const entry = { fn, at: clock.t + ms, cleared: false, fired: false }; clock.timers.push(entry); return entry; },
+          clearTimer: entry => { if (entry) entry.cleared = true; },
+        };
+        const h = setupHarness({ cloudHostId: hostId1, extraDeps: deps, workerRequest: (kind, args) => workerRequest(kind, args, clock) });
+        async function advanceTo(ms) {
+          for (;;) {
+            const due = clock.timers.filter(e => !e.cleared && !e.fired && e.at <= ms).sort((a, b) => a.at - b.at)[0];
+            if (!due) break;
+            due.fired = true; clock.t = due.at; due.fn(); await settle();
+          }
+          clock.t = ms; await settle();
+        }
+        const open = () => {
+          const o = { done: false, result: null };
+          o.promise = h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true }).then(r => { o.done = true; o.result = r; });
+          return o;
+        };
+        return { h, clock, advanceTo, open };
+      }
+      // 受け付けたあと、ずっと starting（古い Plus と同じ、追加の項目の無い返事）。runningAt に達したら running
+      const startingForever = (calls, runningAt = Infinity) => async (kind, args, clock) => {
+        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        if (kind !== 'plus-cloud') return null;
+        calls.push({ op: args.op, t: clock.t });
+        if (clock.t >= runningAt) return { cloud: runningCloud };
+        const woke = calls.some(c => c.op === 'wake');
+        return { cloud: woke ? { visible: true, state: 'starting', reason: null } : { visible: true, state: 'stopped', reason: null } };
+      };
+
+      // 90 秒（前の期限）・97 秒を過ぎても待ち、180 秒で止める
+      {
+        const calls = [];
+        const r = rig({ workerRequest: startingForever(calls) });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(92 * S);
+          const at92 = o.done;
+          await r.advanceTo(97 * S);
+          const at97 = o.done;
+          await r.advanceTo(180 * S - 100);
+          const before180 = o.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a cloud that stays starting is still awaited at 92 and 97 seconds and just before 180 seconds',
+            !at92 && !at97 && !before180, JSON.stringify({ at92, at97, before180 }));
+          t.ok('the wait ends at 180 seconds as cloud-unavailable (one wake, polling every 1.5 seconds without retryAt)',
+            o.done && o.result?.ok === false && o.result?.code === 'cloud-unavailable' && calls.filter(c => c.op === 'wake').length === 1
+            && calls.length > 100, JSON.stringify({ result: o.result, calls: calls.length }));
+          const after = calls.length;
+          await r.advanceTo(400 * S);
+          t.ok('nothing is polled or sent after the deadline', calls.length === after);
+        } finally { r.h.cleanup(); }
+      }
+      // 145 秒で running になれば開ける
+      {
+        const calls = [];
+        const r = rig({ workerRequest: startingForever(calls, 145 * S) });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(150 * S);
+          t.ok('a cloud that becomes running at 145 seconds is opened', o.done && o.result?.ok === true && r.h.admitted.some(input => input.hostId === hostId1), JSON.stringify(o.result));
+        } finally { r.h.cleanup(); }
+      }
+      // 呼び出しが戻ってこなくても、期限で切る（残りの時間で切るので、180 秒を越えて待たない）
+      {
+        const calls = [];
+        const hang = async (kind, args, clock) => (kind === 'plus-cloud' && clock.t >= 100 * S && args.op === 'inspect' ? new Promise(() => {}) : startingForever(calls)(kind, args, clock));
+        const r = rig({ workerRequest: hang });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(180 * S - 100);
+          const before = o.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a status call that never returns is cut off at 180 seconds from the start of the open',
+            !before && o.done && o.result?.ok === false && o.result?.code === 'cloud-unavailable', JSON.stringify({ before, result: o.result }));
+        } finally { r.h.cleanup(); }
+      }
+      // 名簿の読み込みが長引いても、その時間も同じ 180 秒に数える
+      {
+        const calls = [];
+        const slowList = async (kind, args, clock) => (kind === 'plus-hosts' && args?.catalog ? new Promise(() => {}) : startingForever(calls)(kind, args, clock));
+        const r = rig({ workerRequest: slowList });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(180 * S - 100);
+          const before = o.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a host list that never returns does not extend the 180 seconds, and no wake is sent after it',
+            !before && o.done && !calls.some(c => c.op === 'wake'), JSON.stringify({ before, done: o.done, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // 複数のタブ（同じホストへ重なった開き）: あとの開きは最初の開きの期限を共有する。起こすのは 1 回
+      {
+        const calls = [];
+        const r = rig({ workerRequest: startingForever(calls) });
+        try {
+          const first = r.open(); await settle();
+          await r.advanceTo(100 * S);
+          const second = r.open(); await settle();
+          await r.advanceTo(180 * S - 100);
+          const before = first.done || second.done;
+          await r.advanceTo(180 * S); await settle();
+          t.ok('a second tab that joins at 100 seconds ends together with the first, at 180 seconds, with a single wake',
+            !before && first.done && second.done && first.result?.ok === false && second.result?.ok === false
+            && calls.filter(c => c.op === 'wake').length === 1, JSON.stringify({ before, first: first.result, second: second.result }));
+          // 終わったあとの新しい開きは、新しい期限を持つ
+          const third = r.open(); await settle();
+          await r.advanceTo(190 * S);
+          t.ok('an open after the flight ended gets its own deadline (still waiting 10 seconds in)', !third.done);
+          await r.advanceTo(400 * S); await settle();
+        } finally { r.h.cleanup(); }
+      }
+      // retryAt: その時刻まで起こしを送り直さない
+      {
+        const calls = [];
+        const retryAt = new Date(BASE + 20 * S).toISOString();
+        const w = async (kind, args, clock) => {
+          if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+          if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+          if (kind !== 'plus-cloud') return null;
+          calls.push({ op: args.op, t: clock.t });
+          if (args.op === 'wake') return { cloud: runningCloud };
+          return { cloud: { visible: true, state: 'stopped', reason: null, retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(30 * S);
+          const wakes = calls.filter(c => c.op === 'wake');
+          t.ok('a stopped cloud with a retryAt 20 seconds ahead is not woken before retryAt, then woken once',
+            o.done && o.result?.ok === true && wakes.length === 1 && wakes[0].t >= 20 * S, JSON.stringify({ result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // 組織のホストが理由つきで止まり（前の起動の失敗の直後など）、retryAt が先: その時刻まで待ってから 1 回だけ起こす
+      {
+        const calls = [];
+        const tenantId = 'workspace-a';
+        const retryAt = new Date(BASE + 15 * S).toISOString();
+        const w = async (kind, args, clock) => {
+          if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+          if (kind !== 'plus-cloud') return null;
+          calls.push({ op: args.op, t: clock.t });
+          if (args.op === 'wake') return { cloud: runningCloud };
+          return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(14 * S);
+          const early = calls.filter(c => c.op === 'wake').length;
+          const doneEarly = o.done;
+          await r.advanceTo(30 * S); await settle();
+          const wakes = calls.filter(c => c.op === 'wake');
+          t.ok('a workspace host stopped with a reason and a retryAt 15 seconds ahead is not woken before retryAt, then woken once and opened',
+            early === 0 && !doneEarly && o.done && o.result?.ok === true && wakes.length === 1 && wakes[0].t >= 15 * S,
+            JSON.stringify({ early, doneEarly, result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // retryAt が期限（180 秒）より後: 待たず、起こさずに、その理由で止める
+      {
+        const calls = [];
+        const tenantId = 'workspace-a';
+        const retryAt = new Date(BASE + 200 * S).toISOString();
+        const w = async (kind, args, clock) => {
+          if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+          if (kind !== 'plus-cloud') return null;
+          calls.push({ op: args.op, t: clock.t });
+          return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          t.ok('a workspace host stopped with a reason and a retryAt after the deadline fails at once with that reason, without a wake',
+            o.done && o.result?.ok === false && o.result?.reason === 'capacity' && !calls.some(c => c.op === 'wake') && calls.every(c => c.t === 0),
+            JSON.stringify({ result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+      // 起こした後の返事が理由つきの止まり: 待ち直さず、その理由で止める（起こしは 1 回だけ）
+      {
+        const calls = [];
+        const tenantId = 'workspace-a';
+        const retryAt = new Date(BASE + 15 * S).toISOString();
+        const w = async (kind, args, clock) => {
+          if (kind === 'plus-hosts') return { ok: true, tenantId, hosts: [{ hostId: hostId1, tenantId, kind: 'cloud' }] };
+          if (kind !== 'plus-cloud') return null;
+          calls.push({ op: args.op, t: clock.t });
+          if (args.op === 'wake') return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt: new Date(BASE + clock.t + 30 * S).toISOString() } };
+          return { cloud: { visible: true, state: 'stopped', reason: 'capacity', retryAt } };
+        };
+        const r = rig({ workerRequest: w });
+        try {
+          const o = r.open(); await settle();
+          await r.advanceTo(60 * S); await settle();
+          t.ok('a stopped-with-reason answer after the wake fails at once with that reason (one wake only)',
+            o.done && o.result?.ok === false && o.result?.reason === 'capacity' && calls.filter(c => c.op === 'wake').length === 1
+            && calls.at(-1).op === 'wake', JSON.stringify({ result: o.result, calls }));
+        } finally { r.h.cleanup(); }
+      }
+    }
+
     // 1b. 一覧の push は、開いている窓のホストを windowOpen 付きで送る（後でよいもの 3）
     {
       const sent = [];

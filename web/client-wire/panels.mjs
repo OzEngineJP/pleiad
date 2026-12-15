@@ -14,6 +14,7 @@ import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
 import { hostOfSessionOrNull } from '../ui/side-tools/panel-host.mjs';
 import { app } from '../client-app.mjs';
+import { hostOrOwn, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { applyLocale, watchTitleBar, saveDraftSoon, saveDraft, persistDraft, dropBlankDraft, loadDraft, updatePanelEnvironment, syncDialogPanels, closeModalPane, openLightbox, paintHeaderEntries, paintMoreEntry, refreshContextInfo, startWorktree, backFromWorktree, paintWorktreeLines, chromeAgentName, openConversationMenu });
@@ -70,6 +71,13 @@ export function wirePanels() {
   app.mainConversationDrafts = mountMainConversationDrafts({
     state: app.state, conversationRequests: app.conversationRequests, transport: app.hostTransport, composerEditor: app.composerEditor, chatEdit: app.chatEdit,
     $: app.$, chatAttach: app.chatAttach, editTarget: app.editTarget,
+    // 下書きを、その会話のホストへ送る。会話のホスト（知らなければ null）と、手元以外のホストの口が今使えるか
+    // （開いていない口は張らない・止まったクラウドは起こさない。更新の前の保存がそれを待たないため）
+    hostOfSession: id => app.hostRouter?.knownHostOfSession(id) ?? null,
+    hostReady: hostId => {
+      const id = hostOrOwn(hostId);
+      return isOwnHost(id) || (app.hostConnections.openHosts().includes(id) && app.hostConnections.hostConnection(id).state === 'ready');
+    },
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get openingDraft() { return app.openingDraft; },
     get shellComposer() { return app.shellComposer; }, get fitPrompt() { return app.fitPrompt; },
     get renderAttached() { return app.renderAttached; }, get attachMenu() { return app.attachMenu; },
@@ -93,8 +101,8 @@ export function wirePanels() {
     get sessionTodo() { return app.sessionTodo; }, reserveSettings: app.reserveSettings, applyCwd: app.applyCwd, worktreeLineMode: app.worktreeLineMode, thread: app.thread,
     transport: app.transport, hostStartup: app.hostStartup,
     fetchForSession: app.fetchHost,
-    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
-    hostOfSession: id => hostOfSessionOrNull(session => app.hostRouter?.hostOfSession(session) ?? app.hostRouter?.currentHostId ?? 'local', id),
+    currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
+    hostOfSession: id => hostOfSessionOrNull(session => app.hostRouter.hostOfSession(session), id),
     get remoteSettings() { return app.remoteSettings; },
     get deviceSettings() { return app.deviceSettings; },
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,
@@ -120,6 +128,13 @@ export function wirePanels() {
   // 通話モード（承認済み 2026-10-06。web/voice/、docs/specs/web.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
   ({ voiceUi: app.voiceUi } = app.chatVoice.initVoice());
   ({ botEnablement: app.botEnablement, channelsUi: app.channelsUi } = mountClientChannels({
+    callOptions: {
+      page: app.$('callPage'), cards: app.$('callIncoming'), picker: app.$('callPicker'),
+      refreshVoice: () => app.voiceUi.sync(),
+      createAttention: options => app.createAttention(options),
+      createPip: options => app.createPip(options),
+      quiet: () => app.notifyPc?.reply === false,
+    },
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
     createBotOnboarding, createBotPage, createChannelPosts, createComposerNotices,
     createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog, mountTodoControls, mountTodoRow,
@@ -141,10 +156,14 @@ export function wirePanels() {
     desktop: () => Boolean(globalThis.plyDesktop),
     // 作る入口の初期値（web/new-item-defaults.mjs）と、組織につないでいないホスト（web/workspace-place.mjs）
     workspace: () => app.mainControls?.workspace?.(),
+    desktopHosts: () => app.mainControls?.plusHosts?.(),
     workspaceHostsSettled: () => app.mainControls?.workspaceHostsSettled?.(),
-    defaultHost: () => (app.defaultHost ? app.defaultHost() : 'local'),
+    defaultHost: () => (app.defaultHost ? app.defaultHost() : ownHostIdOrNull()),
     blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
     defaultBackend: () => app.state.backendId ?? null,
+    // 右の欄（browserUnify）を返すホストか。会話の側の getCapabilities（web/ui/side-tools/conversation-panels.mjs）と同じ読み方
+    browserAvailable: (hostId) => Boolean(hostId && (app.hostStartup?.capabilitiesFor?.(hostId)
+      ?? (isOwnHost(hostId) ? app.runtime.hostCaps : null))?.browserUnify),
     get lastChannelAddress() { return app.lastChannelAddress; }, get listLoaded() { return app.listLoaded; }, get openLightbox() { return app.openLightbox; },
     get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
@@ -154,20 +173,24 @@ export function wirePanels() {
     // 終わった通話のページ（web/call/pages.mjs）: スレッドの「開く」の行が開く先と、写さない画面（Plus のブラウザー）
     openPage: (pageId) => app.frame?.navigate?.({ area: 'pages', path: [pageId] }), plusBrowser: Boolean(app.plusBrowser),
   }));
+  // 手元のほかに、つながっているクラウドのホスト（組織の共有ホストなど）の受信箱・あなた待ちも読む。送り先は外側の hostId でルーターが振り分ける
+  const notificationHosts = () => app.notificationHosts?.() ?? [];
+  const invokeOnHost = (hostId, op, args = {}) => app.requestHost('invoke', { op, args, hostId });
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
     uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, state: app.state,
-    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea,
+    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea, hosts: notificationHosts, invokeOn: invokeOnHost,
   }));
   // 開いたあなた待ちの 1 つの元（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆。web/ui/data/open-waits.mjs）
-  app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke,
+  app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke, hosts: notificationHosts, invokeOn: invokeOnHost,
     onChange: () => app.applyOpenWaits(app.uiStore.getState().openWaits.items) });
   configureWaitsHub({
-    store: app.uiStore, invoke: app.conversationSupport.invoke,
+    store: app.uiStore, invoke: app.conversationSupport.invoke, invokeOn: invokeOnHost,
     open: (target) => app.openNotificationTarget(target),
+    send: (hostId, args) => app.requestHost('sendMessage', { ...args, hostId }),
     drop: (id, outcome) => app.openWaits.drop(id, outcome),
     titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
     // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）。ほかの PC なら質問した発言のリンクにそのホストを載せる
-    hostId: () => (app.uiStore.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? 'local',
+    hostId: () => (app.uiStore.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? ownHostIdOrNull(),
   });
   void app.openWaits.load();
   // 会話・スレッドの中の質問した発言の ◆／◇ 回答済み（web/ui/composer/ask-marks.mjs）

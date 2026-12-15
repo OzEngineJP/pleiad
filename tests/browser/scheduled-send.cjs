@@ -1,6 +1,6 @@
 // playwright-cli run-code --filename=tests/browser/scheduled-send.cjs
-// 送信日時の指定（docs/design-system.md「送信日時の指定」）。
-// fake バックエンドを別ポート・別のデータ置き場で立て、最初の案内を済ませてから流す（docs/dev-verification.md「fake で画面を出す」）。
+// 送信日時の指定（docs/design-system.md）。
+// fake バックエンドを別ポート・別のデータ置き場で立て、最初の案内を済ませてから流す（docs/dev-verification.md）。
 // 送信の ▾・右クリック・Ctrl+Shift+Enter・日時の指定・送信予定の行（今すぐ送る・編集・取り消す）・脇の行の印・狭い幅のシートを確かめる。
 async page => {
   const checks = [];
@@ -32,12 +32,14 @@ async page => {
   const labels = await page.locator('#sendPop .copt .main').allTextContents();
   check('候補に明日の朝・日時を指定が出る', labels.includes('明日の朝 9:00') && labels.includes('日時を指定…'), labels.join(' | '));
   await page.keyboard.press('Escape');
+  await page.locator('#sendPop').waitFor({ state: 'hidden' });
   check('Esc で閉じる', !(await page.locator('#sendPop').isVisible()));
 
   // ---- 右クリック・Ctrl+Shift+Enter でも開く
   await page.locator('#send').click({ button: 'right' });
   check('送信の円の右クリックで開く', await page.locator('#sendPop').isVisible());
   await page.keyboard.press('Escape');
+  await page.locator('#sendPop').waitFor({ state: 'hidden' });
   await page.locator('#prompt').focus();
   await page.keyboard.press('Control+Shift+Enter');
   check('Ctrl+Shift+Enter で開く（送信はしない）', await page.locator('#sendPop').isVisible() && await page.locator('.m.user', { hasText: 'echo:scheduled' }).count() === 0);
@@ -59,10 +61,12 @@ async page => {
   check('時刻のチップと「送信予定にし直します」が出る', await page.locator('#armedChip').isVisible() && (await page.locator('#armedNote').textContent()).includes('送信予定にし直します'));
   await page.locator('#send').click();
   await page.locator('.sched').first().waitFor();
+  await page.locator('#armedChip').waitFor({ state: 'hidden' });
   check('そのまま送ると同じ時刻で予定し直す', (await page.locator('.sched').first().textContent()).includes('9:00') && !(await page.locator('#armedChip').isVisible()));
   await page.locator('.sched .acts button', { hasText: '編集' }).click();
   await wait(400);
   await page.locator('#armedRemove').click();
+  await page.locator('#armedChip').waitFor({ state: 'hidden' });
   check('× で時刻を外すとチップが消える', !(await page.locator('#armedChip').isVisible()));
 
   // ---- 日時を指定: 日のチップと時刻の欄（標準の日時の入力は使わない）
@@ -116,6 +120,7 @@ async page => {
   const box = await page.locator('#sendPop').boundingBox();
   check('シートは画面の下に付く', Math.abs(box.y + box.height - 780) < 4 && box.width >= 359, JSON.stringify(box));
   await page.locator('#sendVeil').click({ position: { x: 20, y: 20 } });
+  await page.locator('#sendPop, #sendVeil').filter({ visible: true }).first().waitFor({ state: 'hidden' });
   check('幕を押すと閉じる', !(await page.locator('#sendPop').isVisible()) && !(await page.locator('#sendVeil').isVisible()));
   await page.setViewportSize({ width: 1280, height: 800 });
   return checks.join('\n');

@@ -1,4 +1,5 @@
 import type { MountRoot } from '../entry';
+import { ownHostId } from '../../host-ref.mjs';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import { createAbortConfirmation } from '../patterns/AbortConfirm';
@@ -9,6 +10,7 @@ import { mountWorkspacePlace } from '../composer/WorkspacePlacePop';
 import { panel as panelRaw } from '../../composer-controls.mjs';
 import { buildThreadContextView } from '../../channels/thread-context.mjs';
 import { mountMentionList } from './MentionList';
+import { getSelfPerson, personSrc } from '../parts/PersonFace';
 import { mountWaitsBar } from '../composer/WaitsBar';
 import { waitsInStrip } from '../composer/waits-strip.mjs';
 import { placesChanged } from '../composer/waits-hub.mjs';
@@ -148,7 +150,8 @@ export type ThreadComposerOptions = {
   candidates: () => Loose[];
   blockBots?: () => Loose[];
   /** 入力欄の `@名前` を青い字の塊にする人（組織のチャンネルの人。第 2 段 A5）。無ければ人の @ は字のまま */
-  blockPeople?: () => { uid: string; name: string }[];
+  /** 塊（顔＋名前＋×）にする人。you は自分あての「あなた」（顔は自分の顔）。avatarVersion は顔の画像の版 */
+  blockPeople?: () => { uid: string; name: string; you?: boolean; avatarVersion?: number | null }[];
   suggest?: () => Loose | null;
   backendLabel?: (backend: string) => string;
   wakePreview?: (text: string) => Promise<{ required: boolean; botIds: string[] }>;
@@ -434,7 +437,12 @@ export function createThreadComposer(createRoot: MountRoot, {
   });
   const att = c.attach;
   const mention = attachMention({ input, candidates: candidates as never, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
-  const blocks = setupMentionBlocks({ input, bots: blockBots as never, people: blockPeople as never });
+  // 人の塊の顔: 自分（「あなた」）は今の自分の名前の 1 字と画像、ほかの人は名簿の画像の版があるときだけ画像（無ければ名前の 1 字）
+  const blockFolks = () => blockPeople().map((p) => {
+    const self = getSelfPerson();
+    return p.you ? { ...p, faceName: self.name || p.name, src: personSrc(self, undefined) } : { ...p, src: personSrc(self, p.uid, p.avatarVersion) };
+  });
+  const blocks = setupMentionBlocks({ input, bots: blockBots as never, people: blockFolks as never });
   c.useSchedule({
     context: () => ({ available: Boolean(input.value.trim() || att.items.length) && !disabled }),
     environment: async () => (await host.scheduleEnvironment?.().catch(() => null)) ?? { persistent: true, hostZone: null },
@@ -592,7 +600,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     let taken: Loose | null = null;
     try {
       // 「bot を使う」の確認は、見ているチャンネルのホストの設定で（ほかのホストのチャンネルへの投稿で、この PC の bot を ON にしない）
-      const enablement = host.botEnablementOn ? host.botEnablementOn(host.viewHostId?.() ?? 'local') : host.botEnablement;
+      const enablement = host.botEnablementOn ? host.botEnablementOn(host.viewHostId?.() ?? ownHostId()) : host.botEnablement;
       if (enablement && !await enablement.request(input)) return;
       if ((draftKey ?? '') !== owner) return;
       taken = takeSent(version);

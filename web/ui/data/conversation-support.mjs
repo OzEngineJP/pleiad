@@ -1,4 +1,5 @@
 import { WINDOW_MESSAGES, WINDOW_BYTES } from '../../history-sync.mjs';
+import { hostOrOwn, ownHostIdOrNull } from '../../host-ref.mjs';
 
 /**
  * The host operations used by conversation navigation and the work dialog.
@@ -10,21 +11,21 @@ import { WINDOW_MESSAGES, WINDOW_BYTES } from '../../history-sync.mjs';
  * @param {{ knownHostOf?: (sessionId: string) => string|null, currentHostId?: () => string }} [options]
  */
 export function createConversationSupportOperations(request, { knownHostOf, currentHostId } = {}) {
-  const invoke = (op, args = {}) => request('invoke', { op, args });
+  const invoke = (op, args = {}, options) => request('invoke', { op, args }, options);
   const routed = Boolean(knownHostOf && currentHostId);
   const known = sessionId => (typeof sessionId === 'string' && sessionId ? knownHostOf(sessionId) : null);
   /** 今開いている会話の作業の面に出る子の宛先 */
-  const childHost = sessionId => (routed ? { hostId: known(sessionId) || currentHostId() || 'local' } : {});
+  const childHost = sessionId => (routed ? { hostId: hostOrOwn(known(sessionId) || currentHostId()) } : {});
   /** 既読は会話のホストごとに分けて送る（ほかのホストの会話の既読を手元へ送ると、向こうでは未読のまま残る） */
   function markCompletionsRead(reads) {
     if (!routed) return request('markRead', { reads });
     const byHost = new Map();
     for (const read of reads ?? []) {
-      const hostId = known(read?.[0]) || 'local';
+      const hostId = hostOrOwn(known(read?.[0]));
       if (!byHost.has(hostId)) byHost.set(hostId, []);
       byHost.get(hostId).push(read);
     }
-    if (byHost.size === 0) return request('markRead', { reads: [], hostId: 'local' });
+    if (byHost.size === 0) { const own = ownHostIdOrNull(); return own ? request('markRead', { reads: [], hostId: own }) : Promise.resolve(); }
     return Promise.all([...byHost].map(([hostId, part]) => request('markRead', { reads: part, hostId })));
   }
   return {

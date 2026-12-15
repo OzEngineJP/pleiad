@@ -1,4 +1,4 @@
-// チャンネルの通話（C2）の中身。DOM を持たない。合図はホストの /ws（call.*、docs/specs/host.md「チャンネルの通話」）、
+// チャンネルの通話（C2）の中身。DOM を持たない。合図はホストの /ws（call.*、docs/specs/host.md）、
 // 声・映像は参加者どうしの RTCPeerConnection（全員と全員の mesh。6 人まで）。画面は index.mjs が snapshot() から描く。
 //   つなぎ方  後から入った人が、今いる全員へ offer を出す（入った側＝出す側）。受けた側は答えるだけで、自分からは出さない（ぶつからない）。
 //             m 行は声 1・カメラ 1・画面共有 1 の 3 本を初めに作り、オン・オフは replaceTrack で替える（出し直しの交渉をしない）。
@@ -399,7 +399,7 @@ export function createCallEngine(o) {
     }
     if (state !== 'joining') { request('call.leave').catch(() => {}); return false; }
     state = 'live';
-    startedAt = now();
+    startedAt = got.startedAt ?? now();
     welcome(got);
     renewTimer = every(() => { void renew(); }, renewMs);   // wait: 席の延長（ホストの席は seatMs で切れる）
     levelTimer = every(() => { void sampleLevels(); }, LEVEL_MS);   // wait: 話している印を見る間隔
@@ -415,7 +415,7 @@ export function createCallEngine(o) {
       if (got && 'sharing' in got) sharing = got.sharing ?? null;
     } catch (err) {
       if (err?.code === 'CALL_NOT_JOINED') void rejoin();
-      else if (err?.code === 'CALL_NOT_MEMBER') end('CALL_NOT_MEMBER');
+      else if (['CALL_NOT_MEMBER', 'CALL_ENDED', 'CALL_UPDATE_REQUIRED'].includes(err?.code)) end(err.code);
     }
     if (iceRenewAt && now() >= iceRenewAt && state === 'live' && !rejoining) {
       iceRenewAt = 0;
@@ -432,7 +432,7 @@ export function createCallEngine(o) {
         const got = await request('call.join', { media: { ...media } });
         if (state === 'live') welcome(got);
       } catch (err) {
-        if (err?.code === 'CALL_FULL' || err?.code === 'CALL_NOT_MEMBER') end(err.code);
+        if (['CALL_FULL', 'CALL_NOT_MEMBER', 'CALL_ENDED', 'CALL_UPDATE_REQUIRED'].includes(err?.code)) end(err.code);
       } finally {
         rejoining = null;
         emit();
@@ -583,7 +583,20 @@ export function createCallEngine(o) {
   }
 
   return {
-    join, leave, setAudio, setCamera, startShare, stopShare, snapshot,
+    join, leave, setAudio, setCamera, startShare, stopShare, snapshot, rejoin,
+    // 連番が飛んだときも、つながっている相手との接続は保つ。
+    reconcile(current) {
+      if (state !== 'live') return;
+      sharing = current.sharing;
+      for (const p of peers.values()) {
+        if (!current.peers.some(info => info.id === p.id)) closePeer(p);
+      }
+      for (const info of current.peers) {
+        const p = peerRecord(info);
+        if (!p.pc) createPc(p, true);
+      }
+      emit();
+    },
     get state() { return state; },
     get channelId() { return channelId; },
     /** 試験用: 合図を直に渡す */

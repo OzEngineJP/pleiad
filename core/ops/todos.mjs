@@ -132,6 +132,9 @@ function filtersOf({ includeDone, countsOnly, offset, limit }) {
   if (includeDone === undefined && countsOnly === undefined && offset === undefined && limit === undefined) return undefined;
   return { includeDone, countsOnly, offset, limit };
 }
+// 一覧は、画面が裏で読む形（transport の options.background）は起こさず、人が開いた形は起こしてから読む
+export const LIST_WHEN_STOPPED = { human: 'wake', background: 'background', backgroundWhen: { option: 'background' } };
+
 const listFilters = id => ({
   includeDone: z.boolean().optional().describe(D(id, 'includeDone')),
   countsOnly: z.boolean().optional().describe(D(id, 'countsOnly')),
@@ -141,6 +144,7 @@ const listFilters = id => ({
 
 export const todoOps = [
   defineOp({
+    whenStopped: LIST_WHEN_STOPPED,
     id: 'todos.list', summary: D('list', 'summary'), risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionId('list'), botId: botId('list'), ...listFilters('list') }),
     output: listOut,
@@ -154,6 +158,7 @@ export const todoOps = [
     },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'todos.add', summary: D('add', 'summary'), risk: 'write', riskReason: RISK_REASON, scope: 'session',
     input: z.object({
       sessionId: sessionId('add'),
@@ -178,6 +183,7 @@ export const todoOps = [
       }), bot),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'todos.update', summary: D('update', 'summary'), risk: 'write', riskReason: RISK_REASON, scope: 'session',
     input: z.object({
       sessionId: sessionId('update'),
@@ -201,6 +207,7 @@ export const todoOps = [
       write(ctx, given, result, (scope, by) => ctx.todos.update(scope, { changes: items, ifRev: rev, by }), bot),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'todos.remove', summary: D('remove', 'summary'), risk: 'write', riskReason: RISK_REASON, scope: 'session',
     input: z.object({
       sessionId: sessionId('remove'),
@@ -220,6 +227,7 @@ export const todoOps = [
       write(ctx, given, result, (scope, by) => ctx.todos.remove(scope, { ids, changes: items ?? [], ifRev: rev, by }), bot),
   }),
   defineOp({
+    whenStopped: 'background',
     id: 'todos.checkLinks', summary: D('checkLinks', 'summary'), risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionId('checkLinks'), botId: botId('checkLinks'), id: z.string().min(1).max(80).describe(D('checkLinks', 'id')) }),
     output: z.object({ links: z.array(z.object({ id: z.string(), exists: z.boolean() })) }),
@@ -239,11 +247,13 @@ const listWriteReason = 'Edits a local standalone ToDo list from the human inter
 
 export const todoListOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'todoLists.catalog', summary: 'agent:ops.todoLists.catalog.summary', risk: 'read',
     input: z.object({}), output: z.object({ lists: z.array(namedList) }), surfaces: uiOnly,
     handler: ctx => ({ lists: ctx.todos.lists() }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'todoLists.create', summary: 'agent:ops.todoLists.create.summary', risk: 'write', riskReason: listWriteReason,
     input: z.object({ name: z.string().trim().min(1).max(80).describe('agent:ops.todoLists.create.name') }), output: namedList, surfaces: uiOnly,
     handler: (ctx, { name }) => ctx.todos.createList(name),
@@ -251,6 +261,8 @@ export const todoListOps = [
   ...todoOps.map(({ id, risk, input, output }) => {
     const verb = id.split('.')[1];
     const opId = `todoLists.${verb}`;
+    // 一覧は、画面が裏で読む形と人が開いた形で分ける（todos.list と同じ）
+    const whenStopped = verb === 'list' ? LIST_WHEN_STOPPED : verb === 'checkLinks' ? 'background' : 'wake';
     const description = key => `agent:ops.${opId}.${key}`;
     // 単独の一覧は画面だけが使う（返り値はいつも全件。result は持たない）
     const args = input.omit({ sessionId: true, botId: true, ...('result' in input.shape && { result: true }) }).extend({
@@ -260,6 +272,7 @@ export const todoListOps = [
     const response = verb === 'checkLinks' ? output
       : (verb === 'list' ? listOut : writeOut).omit({ sessionId: true, botId: true, scopeKind: true, scopeId: true }).extend({ name: z.string() });
     return defineOp({
+      whenStopped,
       id: opId, summary: description('summary'), risk, riskReason: listWriteReason,
       input: ['add', 'update'].includes(verb) ? args.extend({
         items: z.array(input.shape.items.element.omit({ taskId: true })).min(1).describe(description('items')),

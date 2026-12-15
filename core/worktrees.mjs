@@ -1,4 +1,4 @@
-// worktree（git worktree）の台帳・作成・片付け（docs/design.md「worktree」）。
+// worktree（git worktree）の台帳・作成・片付け（docs/design.md）。
 //
 //   - 作るのは、人が明示したときか委譲で isolate: true が指定されたときだけ（判定は core/server.mjs）。画面から任意のパスを受けない:
 //     置き場は <リポジトリの親>/<リポジトリ名>.pleiad/<短い id>、ブランチは pleiad/<短い id>、ベースは今の HEAD。依存（node_modules など）は張らない
@@ -12,6 +12,8 @@
 //     間を延ばしながら（REMOVE_BACKOFF_MS）待ち、使い切ったら（retryAt: null）もう試さない。人が頼んだ片付け（settle を直接呼ぶ経路）は今までどおり試す。
 //     片付けの失敗（試した回数ごとのエラー）とブランチの残りは <データ置き場>/worktrees.log（追記）と台帳の lastError・removeAttempts に残す。
 //     強制の削除（--force・branch -D）は使わない。例外は「退避して消す」だけ（退避の隠し ref を撮って検証した後。archive）
+//   - 台帳の外（子・bot が git worktree add で直接作ったもの）は、未コミットなし・取り込み済み・使っているものなし・3 日触られていないの 4 条件が
+//     全部揃ったときだけ sweepStrays が消す（24 時間に 1 回・ブランチは残す・lock・サブモジュール・bare・本体は触らない）
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -35,6 +37,15 @@ export const insideDir = (dir, parent) => {
 /** 退避を残す期間（隠し ref） */
 export const ARCHIVE_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
 const ARCHIVE_SWEEP_MS = 24 * 60 * 60 * 1000;
+/** 台帳の外の作業場所を自動で片付けるまでの、HEAD もファイルも触られていない時間（作ったばかりで変更の無いものも「取り込み済み・変更なし」に見えるので、時間でも守る） */
+export const STRAY_IDLE_MS = 3 * 24 * 60 * 60 * 1000;
+/** 台帳の外の点検をやり直す間隔（リポジトリごと・作業場所ごと。片付け本体は 3 分おきに走るので、そのたびには見ない） */
+export const STRAY_CHECK_MS = 24 * 60 * 60 * 1000;
+/** 1 回の片付けで点検する、台帳の外の作業場所の数（残りは次の回） */
+const STRAYS_PER_SWEEP = 12;
+/** 触られた時刻を見る、作業場所の直下の項目の数の上限 */
+const STRAY_TOP_ENTRIES_MAX = 500;
+const STRAY_ID_HEX = 8;
 const REMOVE_RETRY_MS = [200, 500, 1000, 2000];
 const LINK_WALK_LIMIT_MS = 120_000;
 /** 作ったばかりのものを、使われていない（予約の前）と見て自動で消さない時間 */
@@ -60,8 +71,8 @@ export const archiveStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, 
 
 /**
  * 無視されたファイルのうち、消しても利用者の成果物にならないものか。
- * 依存（node_modules）とビルドの生成物だけ。temporary/ の下は利用者のメモや検証の出力が入るので残し、
- * リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする。
+ * 依存（node_modules）とビルドの生成物・キャッシュだけ。temporary/ の下は利用者のメモや検証の出力が入るので、これに当たらないものは
+ * 片付けで消す前に退避（隠し ref）へ含める（planIgnored）。リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする。
  */
 export const disposableIgnoredFile = (file) => {
   const p = slash(file).replace(/^\/+/, '');
@@ -83,7 +94,16 @@ export const disposableIgnoredFile = (file) => {
   if (['dist', '.vite', 'out', 'dist-desktop', '_site'].includes(parts[0])) return true;
   return p === 'web/generated' || p.startsWith('web/generated/');
 };
-const DISPOSABLE_DIRS = new Set(['__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.next', '.turbo', '.svelte-kit', '.nuxt', '.parcel-cache', '.terraform', 'test-results']);
+// dist・.vite・.astro・.gradle・.task-npm-cache・_cacache も、どの深さにあっても道具が作り直す出力・キャッシュ（web/dist・site/docs/.astro・mobile/android/.gradle・子の npm のキャッシュ）
+const DISPOSABLE_DIRS = new Set(['__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.next', '.turbo', '.svelte-kit', '.nuxt', '.parcel-cache', '.terraform', 'test-results',
+  'dist', '.vite', '.astro', '.gradle', '.task-npm-cache', '_cacache']);
+
+// 無視されているが作り直せるとは限らないファイル（temporary/ のメモ・検証の出力など）は、片付けを止める理由にせず、小さいものは退避（隠し ref）に含めて消す。
+// 1 つが大きすぎるもの・多すぎる分は含めない（人が手で置く大きさではなく、生成物・キャッシュ・動画など）。含めなかった名前は退避のコミットの本文に残す
+const IGNORED_FILE_MAX_BYTES = 2 * 1024 * 1024;
+const IGNORED_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
+const IGNORED_FILES_MAX = 5000;
+const IGNORED_WALK_MAX = 50000;
 /** 自動で消せない無視された生成物（調べたパスをそのまま返す） */
 export const blockedIgnoredFiles = (files) => (files ?? []).filter((file) => !disposableIgnoredFile(file));
 
@@ -188,7 +208,9 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   // 消す git の呼び出し（テストが「掴まれている」を差し込む）
   remove = wt.worktreeRemove, removeForced = wt.worktreeRemoveForced, pruneArchives = wt.pruneArchiveRefs,
   // squash で取り込まれた PR の確かめ（試験は gh の代わりを差し込む）。リモートの無いリポジトリでは呼ばない
-  prLookup = lookupMergedPr, prRecheckMs = PR_RECHECK_MS, prLookupsPerSweep = PR_LOOKUPS_PER_SWEEP } = {}) {
+  prLookup = lookupMergedPr, prRecheckMs = PR_RECHECK_MS, prLookupsPerSweep = PR_LOOKUPS_PER_SWEEP,
+  // 台帳の外の作業場所の自動の片付け（sweepStrays）。触られていない時間・点検をやり直す間隔・1 回に点検する数
+  strayIdleMs = STRAY_IDLE_MS, strayCheckMs = STRAY_CHECK_MS, straysPerSweep = STRAYS_PER_SWEEP } = {}) {
   const file = path.join(dataDir, 'worktrees.json');
   const logFile = path.join(dataDir, 'worktrees.log');
   const sweepLogFile = path.join(dataDir, 'worktree-sweeps.log');
@@ -207,6 +229,12 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    *   backoff: 消すのに失敗した後の待ちで飛ばした
    */
   const stats = { sweeps: 0, considered: 0, retainedHit: 0, leanKept: 0, inspected: 0, noStamp: 0, backoff: 0 };
+  /** 台帳の外の自動の点検の覚え（メモリだけ。起動のたびに 1 回は見直す）: 作業場所 → 点検した時刻 / リポジトリ → 全部見終えた時刻 / 作業場所 → 残した理由 / コミット → PR の答え */
+  const strayCheckedAt = new Map();
+  const straySweptAt = new Map();
+  const strayKept = new Map();
+  const strayPrs = new Map();
+  let strayRunning = false;
   const archiveSweptAt = new Map();
   const archiveQueued = new Set();
   let archiveQueue = Promise.resolve();
@@ -867,8 +895,21 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       }
       if (auto) stats.inspected++;
       const info = await inspect(entry, { auto, pr: prLookups });
-      const kind = classify(info);
+      let kind = classify(info);
       if (info.patch) await mutate((all) => { if (all[id]) all[id].patch = info.patch; });
+      // 取り込み済み・変更なしで、無視されたファイルだけが残っているもの。止める理由にはしない（Issue: 取り込み済みの worktree が消えずディスクを埋めた）:
+      // 空のフォルダーだけなら普通に消し、中身があれば（小さいものを）退避の隠し ref に含めてから消す。調べられない・撮れない・変わったときだけ残す（失敗の待ちが付く）
+      if (kind === 'artifacts' && owned(entry)) {
+        const plan = await planIgnored(entry.path);
+        if (plan && !plan.extra.length && !plan.skipped.length) kind = info.ahead === 0 ? 'empty' : 'merged';
+        else if (plan) {
+          const archived = await archiveAndRemove(entry, plan, { releasing, snapshot });
+          if (archived.action === 'removed') return { ...archived, kind: 'archived' };
+          if (archived.action === 'failed' && entries[id]?.state === 'ready') await setState(id, 'ready', { removeWhy: archived.why, ...failedMark(entry) });
+          await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
+          return { ...archived, kind };
+        }
+      }
       if (kind === 'artifacts') await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
       else if (entry.holdReason === 'artifacts') await setState(id, 'ready', { holdReason: undefined, artifactFiles: undefined });
       // コミットが未取り込みなら、未ステージのファイルだけが変わっても削除対象にはならない。
@@ -906,17 +947,57 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       const g = await guard(entry, releasing);
       if (g) return { action: 'kept', why: g };
       if (!await exists(entry.path)) return { action: 'failed', why: 'missing' };
-      const ignored = await wt.ignoredFiles(entry.path);
-      const artifacts = blockedIgnoredFiles(ignored ?? []);
-      if (ignored == null || artifacts.length) return { action: 'kept', why: 'artifacts', artifacts };
-      const shot = await wt.archiveWorktree(entry.path, entry.root, entry.id, archiveStamp(now()),
-        { id: entry.id, base: entry.base, baseBranch: entry.baseBranch, origin: entry.origin, purpose: entry.purpose, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId, taskId: entry.taskId });
-      if (!shot) return { action: 'failed', why: 'archive' };
-      const [again, archivedTree] = await Promise.all([git.snapshotTree(entry.path), wt.treeOf(entry.root, shot.commit)]);
-      if (!again || again !== archivedTree) return { action: 'failed', why: 'changed' };
-      const result = await removeEntry(entry, { kind: 'archived', release: releasing, archived: shot });
-      return { ...result, ref: shot.ref };
+      const plan = await planIgnored(entry.path);
+      if (!plan) return { action: 'kept', why: 'artifacts', artifacts: [] };
+      return await archiveAndRemove(entry, plan, { releasing });
     } finally { busyIds.delete(id); }
+  }
+
+  /**
+   * .gitignore で無視されているファイルのうち、作り直せると決まっていないもの（blockedIgnoredFiles）を、退避に含めるものと含めないものに分ける。
+   * 空のフォルダーは失うものが無いので数えない。調べられなければ null（消さない）。ファイルは symlink を辿らず、1 つずつ相対パスで返す
+   */
+  async function planIgnored(dir) {
+    const ignored = await wt.ignoredFiles(dir);
+    if (ignored == null) return null;
+    const extra = [];
+    const skipped = [];
+    let total = 0;
+    let walked = 0;
+    let overflow = 0;
+    const take = (rel, size) => {
+      if (size > IGNORED_FILE_MAX_BYTES || total + size > IGNORED_TOTAL_MAX_BYTES || extra.length >= IGNORED_FILES_MAX) { skipped.push(rel); return; }
+      extra.push(rel); total += size;
+    };
+    const stack = blockedIgnoredFiles(ignored).map((p) => slash(p).replace(/\/+$/, ''));
+    while (stack.length) {
+      const rel = stack.pop();
+      // git は無視されたものだけを含む未追跡のフォルダー（mobile/ → mobile/android/ → …）を親ごと並べるので、中の作り直せるものはここで外す
+      if (disposableIgnoredFile(rel)) continue;
+      if (++walked > IGNORED_WALK_MAX) { overflow++; continue; }
+      const st = await io.lstat(path.join(dir, rel)).catch(() => null);
+      if (!st) continue;
+      if (st.isDirectory()) {
+        const names = await io.readdir(path.join(dir, rel)).catch(() => null);
+        if (names == null) { skipped.push(`${rel}/`); continue; }
+        for (const name of names) stack.push(`${rel}/${name}`);
+      } else take(rel, st.isSymbolicLink() ? 0 : st.size);
+    }
+    // 数え切れなかった分は名前を残せないので、含めなかったものとして印だけ付ける
+    if (overflow) skipped.push(`(${overflow} more)`);
+    return { extra, skipped };
+  }
+
+  /** 無視されたファイル（plan）も含めて退避の隠し ref に撮り、撮り直した tree が同じことを確かめてから消す。撮影のあとに変わっていたら消さない */
+  async function archiveAndRemove(entry, plan, { releasing = [], snapshot } = {}) {
+    const shot = await wt.archiveWorktree(entry.path, entry.root, entry.id, archiveStamp(now()),
+      { id: entry.id, base: entry.base, baseBranch: entry.baseBranch, origin: entry.origin, purpose: entry.purpose, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId, taskId: entry.taskId },
+      { extra: plan.extra, skipped: plan.skipped });
+    if (!shot) return { action: 'failed', why: 'archive' };
+    const [again, archivedTree] = await Promise.all([git.snapshotTree(entry.path, { extra: plan.extra }), wt.treeOf(entry.root, shot.commit)]);
+    if (!again || again !== archivedTree) return { action: 'failed', why: 'changed' };
+    const result = await removeEntry(entry, { kind: 'archived', release: releasing, snapshot, archived: shot });
+    return { ...result, ref: shot.ref };
   }
 
   // ---------------------------------------------------------------- 台帳と git の突き合わせ
@@ -1070,6 +1151,202 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     } finally { busyIds.delete(id); }
   }
 
+  // ---------------------------------------------------------------- 台帳の外の自動の片付け
+
+  /** 台帳の外の作業場所の、ガード・退避の印に使う名前（場所から決まる。台帳の id と重ならない） */
+  const strayIdOf = (dir) => `stray-${crypto.createHash('sha1').update(fold(dir)).digest('hex').slice(0, STRAY_ID_HEX)}`;
+
+  /** ガードに渡す、台帳の外の作業場所の仮の項目（作業場所の場所だけを見る） */
+  const strayEntry = (w, repoDir) => ({ id: strayIdOf(w.path), state: 'ready', purpose: 'conversation', repoDir: slash(repoDir), root: slash(repoDir), origin: slash(w.path), sub: '',
+    path: slash(w.path), branch: w.branch, base: null, baseBranch: null, sessionId: null, parentSessionId: null, taskId: null, createdAt: 0, kept: false });
+
+  /**
+   * 作業場所が最後に触られた時刻。作業場所の直下の項目（.git を除く）と、その作業場所の git の HEAD・reflog の更新時刻の最大。
+   * 読めなければ null（触られていないと決めつけない）。深い所のファイルまでは歩かない（依存・ビルドの生成物が大きいので、直下の項目の更新で見る）
+   */
+  async function lastTouched(dir) {
+    try {
+      const times = [(await io.stat(dir)).mtimeMs];
+      const names = (await io.readdir(dir)).slice(0, STRAY_TOP_ENTRIES_MAX);
+      for (const name of names) {
+        if (name === '.git') continue;
+        const st = await io.lstat(path.join(dir, name)).catch(() => null);
+        if (st) times.push(st.mtimeMs);
+      }
+      const marker = path.join(dir, '.git');
+      let gitDir = marker;
+      if ((await io.stat(marker)).isFile()) {
+        const match = /^gitdir: (.+)$/m.exec(await io.readFile(marker, 'utf8'));
+        if (!match) return null;
+        gitDir = path.resolve(dir, match[1].trim());
+      }
+      const head = await io.stat(path.join(gitDir, 'HEAD')).catch(() => null);
+      if (!head) return null;
+      times.push(head.mtimeMs);
+      const reflog = await io.stat(path.join(gitDir, 'logs', 'HEAD')).catch(() => null);
+      if (reflog) times.push(reflog.mtimeMs);
+      return Math.max(...times);
+    } catch { return null; }
+  }
+
+  /** 台帳の外の取り込み先のコミット: 既定のブランチ（main・master・origin/HEAD の指す先）の手元とリモートの先頭と、本体の今の HEAD。リポジトリごとに 1 回 */
+  async function strayTargets(repoDir) {
+    const names = new Set(['main', 'master']);
+    const sym = await git.readGit(repoDir, ['rev-parse', '--abbrev-ref', 'origin/HEAD']);
+    const head = sym.ok ? sym.stdout.trim().replace(/^origin\//, '') : '';
+    if (head && head !== 'HEAD' && wt.isSafeRev(`refs/heads/${head}`)) names.add(head);
+    const oids = new Set([await git.headCommit(repoDir)]);
+    for (const name of names) if (wt.isSafeRev(`refs/heads/${name}`)) oids.add(await wt.branchTip(repoDir, name));
+    const remotes = await wt.remoteRefs(repoDir, null);
+    for (const x of remotes?.remotes ?? []) if (names.has(x.ref.slice('refs/remotes/'.length).split('/').slice(1).join('/'))) oids.add(x.oid);
+    return { oids: [...oids].filter(Boolean), hasRemotes: Boolean(remotes?.remotes?.length) };
+  }
+
+  /**
+   * 台帳の外の作業場所の先頭（tip）が取り込み済みか。祖先（手元・リモートの既定のブランチ・本体の HEAD）→ リモートの統合ブランチ → 同じパッチ（cherry）→
+   * squash で取り込まれた PR（gh。budget の分だけ）の順。分からなければ null（残す）
+   */
+  async function strayMerged(repoDir, tip, ctx) {
+    if (!ctx.oids.length) return null;
+    const unreached = await wt.countUnreachable(repoDir, tip, ctx.oids);
+    if (unreached === 0) return { via: 'ancestor' };
+    if (unreached == null) {
+      for (const target of ctx.oids) if (await wt.isAncestor(repoDir, tip, target) === true) return { via: 'ancestor' };
+    }
+    const inside = (await wt.remotesContaining(repoDir, tip) ?? []).filter((x) => x.oid !== tip && !/^refs\/remotes\/[^/]+\/pleiad\//.test(x.ref));
+    if (inside.length) return { via: 'remote' };
+    for (const target of ctx.oids) {
+      const base = await wt.mergeBase(repoDir, tip, target);
+      if (base && (await wt.cherryMerged(repoDir, tip, base, target))?.merged) return { via: 'cherry' };
+    }
+    if (!ctx.hasRemotes || !HASH_RE.test(tip)) return null;
+    const cached = strayPrs.get(tip);
+    if (cached?.merged) return { via: 'pr', pr: cached.number ?? null };
+    if (cached && now() - cached.at < prRecheckMs) return null;
+    if (ctx.lookups.left-- <= 0) return null;
+    const r = await prLookup({ root: repoDir, tip, entry: null }).catch(() => null);
+    if (!r) return null;
+    strayPrs.set(tip, { merged: r.merged === true, number: r.number ?? null, at: now() });
+    return r.merged === true ? { via: 'pr', pr: r.number ?? null } : null;
+  }
+
+  /**
+   * 台帳の外の作業場所を消す（無視された小さいファイルも含めて退避した後）。ブランチは消さない（Pleiad のものではない）。
+   * 使っているものがあれば消さない。リンクを外せなければ消さない。掴まれていれば git を呼ばない（removeEntry と同じ手順）
+   */
+  async function removeStray(entry, snapshot) {
+    const g = await guard(entry, [], snapshot);
+    if (g) return { action: 'kept', why: g };
+    const restored = await restoreProbe(entry);
+    if (!restored.ok) return { action: 'kept', why: 'busy' };
+    const links = await unlinkAll(entry.path, { io });
+    if (!links.ok) return { action: 'failed', why: 'links', error: links.error };
+    await unhold(entry).catch(() => {});
+    const removed = await removeWithRetry(entry, async (root, dir) => {
+      const again = await restoreProbe(entry);
+      if (!again.ok) return { ok: false, busy: true, error: again.error };
+      const probe = await probeMovable(dir);
+      if (!probe.ok) return { ok: false, busy: true, error: probe.error };
+      return removeForced(root, dir);
+    });
+    if (removed.ok) { await wt.worktreePrune(entry.root); return { action: 'removed' }; }
+    // 登録が外れ、直下の .git も無い（git が消しかけて落ちた）なら残りを自分で消しきる。.git が残るなら触らない
+    const list = await wt.worktreeList(entry.root);
+    if (list && !list.some((w) => sameDir(w.path, entry.path)) && !await hasGitDir(entry.path)) {
+      await io.rm(entry.path, { recursive: true, force: true }).catch(() => {});
+      await wt.worktreePrune(entry.root);
+      return await exists(entry.path) ? { action: 'failed', why: 'busy' } : { action: 'removed' };
+    }
+    return { action: 'failed', why: removed.busy ? 'busy' : 'git', error: removed.error };
+  }
+
+  /** 台帳の外の作業場所 1 つの点検と片付け。戻り: { action: 'removed' | 'kept' | 'failed', why? } */
+  async function settleStray(w, repoDir, ctx, snapshot) {
+    const entry = strayEntry(w, repoDir);
+    if (w.bare) return { action: 'kept', why: 'bare' };
+    // サブモジュールの本体（.git/modules/…）・ロックされたものは、持ち主が別にある
+    if (/\/\.git\/modules\//i.test(slash(w.path))) return { action: 'kept', why: 'submodule' };
+    if (w.locked) return { action: 'kept', why: 'locked' };
+    if (!await exists(w.path)) return { action: 'kept', why: 'missing' };
+    const touched = await lastTouched(w.path);
+    if (touched == null) return { action: 'kept', why: 'idle-unknown' };
+    if (now() - touched < strayIdleMs) return { action: 'kept', why: 'recent' };
+    const g = await guard(entry, [], snapshot);
+    if (g) return { action: 'kept', why: g };
+    // 未コミット・未追跡（無視されていないもの）が 1 つでもあれば残す。未追跡を数えられなかった status は根拠にしない
+    const status = await git.readStatus(w.path, { direct: true });
+    if (!status?.oid || status.degraded) return { action: 'kept', why: 'unknown' };
+    if (status.dirty > 0) return { action: 'kept', why: 'dirty' };
+    const merged = await strayMerged(repoDir, status.oid, ctx);
+    if (!merged) return { action: 'kept', why: 'unmerged' };
+    const plan = await planIgnored(w.path);
+    if (!plan) return { action: 'kept', why: 'unknown' };
+    const shot = await wt.archiveWorktree(w.path, repoDir, entry.id, archiveStamp(now()),
+      { id: entry.id, kind: 'stray', branch: w.branch, tip: status.oid }, { extra: plan.extra, skipped: plan.skipped });
+    if (!shot) return { action: 'failed', why: 'archive' };
+    const [again, archivedTree] = await Promise.all([git.snapshotTree(w.path, { extra: plan.extra }), wt.treeOf(repoDir, shot.commit)]);
+    if (!again || again !== archivedTree) return { action: 'failed', why: 'changed' };
+    const r = await removeStray(entry, snapshot);
+    if (r.action === 'removed') await writeLog({ ev: 'stray-auto-removed', path: slash(w.path), branch: w.branch ?? null, tip: status.oid, via: merged.via, ...(merged.pr ? { pr: merged.pr } : {}), archive: shot.ref, ignored: plan.extra.length });
+    return r;
+  }
+
+  /**
+   * 台帳に無い worktree（git worktree list にあるが台帳に無いもの。子・bot が git worktree add で直に作ったもの）を、次をすべて満たせば片付ける:
+   * 未コミット・未追跡が無い / 先頭が取り込み先（既定のブランチ・本体の HEAD・リモート）に取り込み済み / 使っているものが無い（台帳のものと同じガード）/
+   * 先頭（reflog）もファイルも strayIdleMs（既定 3 日）触られていない。消すときは無視された小さいファイルも含めて退避（隠し ref）し、ブランチは消さない。
+   * 本体の作業ツリー・ロックされたもの・サブモジュールの本体（.git/modules）・bare は触らない。
+   * リポジトリごとに strayCheckMs（既定 24 時間）に 1 回、作業場所ごとにも同じ間隔でしか見ない（片付け本体は 3 分おきに走るので、毎回は git を起こさない）。
+   * 残した理由が前の回から変わったときだけ worktrees.log に残す（recent は作ったばかりのものが普通にあるので残さない）。
+   * repoDir を渡すとそのリポジトリだけ。戻り: [{ path, action, why? }]
+   */
+  async function sweepStrays({ repoDir = null, snapshot, force = false } = {}) {
+    await load();
+    if (strayRunning) return [];
+    strayRunning = true;
+    const out = [];
+    try {
+      const repos = new Map((repoDir ? [slash(repoDir)] : knownRepoDirs()).map((d) => [fold(d), d]));
+      let budget = straysPerSweep;
+      const lookups = { left: prLookupsPerSweep };
+      for (const [key, dir] of repos) {
+        if (!force && now() - (straySweptAt.get(key) ?? -Infinity) < strayCheckMs) continue;
+        if (!await exists(dir)) continue;
+        const list = await wt.worktreeList(dir);
+        if (!list) continue;
+        let pending = false;
+        let ctx = null;
+        for (const w of list) {
+          // 本体の作業ツリー・消えた登録（prune の仕事）・台帳にあるもの（settle の仕事）は見ない
+          if (sameDir(w.path, dir) || w.prunable) continue;
+          if (Object.values(entries).some((e) => insideDir(w.path, e.path) || insideDir(e.path, w.path))) continue;
+          const pathKey = fold(w.path);
+          if (busyIds.has(pathKey)) continue;
+          if (!force && now() - (strayCheckedAt.get(pathKey) ?? -Infinity) < strayCheckMs) continue;
+          if (budget <= 0) { pending = true; continue; }
+          budget--;
+          strayCheckedAt.set(pathKey, now());
+          busyIds.add(pathKey);
+          let r;
+          try {
+            ctx ??= { ...(await strayTargets(dir)), lookups };
+            r = await settleStray(w, dir, ctx, snapshot);
+          } catch (e) { r = { action: 'failed', why: 'error', error: String(e?.message ?? e).slice(0, 300) }; }
+          finally { busyIds.delete(pathKey); }
+          out.push({ path: slash(w.path), ...r });
+          if (r.action === 'removed') { strayKept.delete(pathKey); continue; }
+          const why = r.why ?? 'unknown';
+          if (why !== 'recent' && strayKept.get(pathKey) !== why) {
+            strayKept.set(pathKey, why);
+            await writeLog({ ev: 'stray-kept', path: slash(w.path), why, ...(r.error ? { error: r.error } : {}) });
+          }
+        }
+        if (!pending) straySweptAt.set(key, now());
+      }
+    } finally { strayRunning = false; }
+    return out;
+  }
+
   /**
    * 片付け（使っているものは残る）。起動の後・ターンの終わり・パネルを開いたときに呼ぶ。
    * root はその作業場所から作ったものだけ、repoDir はそのリポジトリ（同じ .git）から作ったものだけ（パネルを開いたときは、開いたリポジトリだけ）。
@@ -1107,6 +1384,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       await writeSweepLog(summary);
     }
     if (only) return out;
+    // 台帳の外の作業場所（子・bot が git worktree add で直に作ったもの）。作業場所を絞った片付け（root）では見ない
+    if (!root) await sweepStrays({ repoDir, snapshot }).catch((e) => writeLog({ ev: 'stray-sweep-failed', error: String(e?.message ?? e).slice(0, 300) }));
     for (const entry of Object.values(entries)) {
       if (entry.state !== 'ready' || !inScope(entry)) continue;
       const key = fold(entry.repoDir ?? entry.root);
@@ -1122,7 +1401,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   }
 
   return {
-    create, inspect, classify, settle, archive, reconcile, sweep, owned, discover, cleanupStray,
+    create, inspect, classify, settle, archive, reconcile, sweep, sweepStrays, owned, discover, cleanupStray,
     /** 台帳の外の作業場所（前の discover・reconcile で拾ったもの） */
     strays: () => [...strays.values()].map((s) => ({ ...s })),
     /** 自動の片付けの累計（省けた・点検した件数。本番では worktree-sweeps.log の 1 回ごとの行でも読める） */

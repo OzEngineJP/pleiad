@@ -52,6 +52,11 @@
     "back": "戻る"
   },
   "notifications": {
+    "callTitle": "{{name}} からの着信",
+    "callStarted": "{{place}} で通話を始めました",
+    "callPlain": "通話を始めました",
+    "decline": "拒否",
+    "accept": "参加",
     "completed": "作業が完了しました",
     "failed": "作業が失敗しました",
     "waitingReply": "返事を待っています",
@@ -77,6 +82,7 @@
   },
   "lifecycle": {
     "serverVersionPending": "本体は {{desktop}}、サーバーは {{server}} で動いています。サーバーを本体と同じ版に切り替えてから、再起動または更新してください。",
+    "serverVersionRetry": "本体は {{desktop}}、サーバーは {{server}} で動いています。サーバーの切り替えを今からやり直します。切り替わるまで待ってから、もう一度再起動または更新してください（理由は設定の「更新」に出ます）。",
     "unknownVersion": "不明な版",
     "quitPending": "再起動または更新を処理しているため、今は Pleiad を終了できません。",
     "inProgress": "再起動または更新を処理中です。完了してから、もう一度お試しください。",
@@ -102,6 +108,7 @@
     "rateLimitedAuth": "GitHub への問い合わせが上限に達しました。しばらく待ってから再試行してください。",
     "settingsReadFailed": "更新設定を読み込めませんでした。設定ファイルを確認してください。",
     "busy": "更新の処理中です。完了をお待ちください。",
+    "switchNotWaiting": "サーバーの切り替えは待っていません。状態を確かめてください。",
     "invalidSettings": "更新設定が正しくありません。",
     "unavailable": "この起動方法では自動更新を利用できません。",
     "checkFirst": "更新を確認してからダウンロードしてください。",

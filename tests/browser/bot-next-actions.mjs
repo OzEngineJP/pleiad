@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,11 +9,8 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-const browserCache = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-const executablePath = process.env.PW_CHROMIUM || path.join(browserCache,
-  fs.readdirSync(browserCache).filter((name) => /^chromium_headless_shell-/.test(name)).sort().at(-1),
-  'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
+const executablePath = process.env.PW_CHROMIUM;
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-bot-next-actions-'));
 const screenshots = process.env.PW_SCREENSHOTS;
 let server, browser, ws;
@@ -56,8 +54,8 @@ try {
     if (screenshots) await page.screenshot({ path: path.join(screenshots, filename), animations: 'disabled' });
   };
   const show = (page, id, threadId) => page.evaluate((detail) => {
-    document.dispatchEvent(new CustomEvent('channels:show', { detail }));
-  }, { kind: 'channel', id, threadId });
+    location.hash = '#pleiad/channels/channel/' + [detail.id, detail.threadId].filter(Boolean).map(encodeURIComponent).join('/');
+  }, { id, threadId });
 
   let keyboardContext, touchContext;
   for (const width of [1280, 360]) {
@@ -120,9 +118,13 @@ try {
   await page.locator('.ch-next-primary:visible').waitFor();
   await input.press('Escape');
   await until(async () => (await read(where)).suggestions.length === 1, 'Escape discards only the selected candidate');
+  // During consume the entire strip is hidden. Shift+Tab must land on the remaining choices button.
+  const remaining = page.locator('.ch-next-more:visible');
+  await remaining.waitFor();
   assert.equal(await input.evaluate((node) => node.value), '');
   assert.equal(await page.locator('.composer-ghost.on:visible').count(), 0);
   await input.press('Shift+Tab');
+  assert.equal(await remaining.evaluate(node => node === document.activeElement), true);
   assert.equal(await page.locator('.ch-next-primary:visible').count(), 0);
   await page.evaluate(() => document.activeElement.blur());
   const last = page.locator('.ch-next-primary:visible');
@@ -134,11 +136,12 @@ try {
 
   const mobile = touchContext.page;
   await show(mobile, dm.id);
+  await mobile.locator('#chDeck:not(.moving) #chFeedPrompt').waitFor();
   await mobile.locator('.ch-next-primary:visible').waitFor();
   assert.equal(await mobile.locator('.ch-next-more:visible').count(), 0);
   await shot(mobile, 'dm-360-light.png');
-  await mobile.locator('.cg-take:visible').tap();
-  const dmInput = mobile.locator('#chFeedComposerInput');
+  await mobile.locator('#chFeedComposer .cg-take:visible').tap();
+  const dmInput = mobile.locator('#chFeedPrompt');
   await until(async () => await dmInput.evaluate((node) => node.value) === message, 'touch adoption produces a DM draft without a mention');
   assert.equal((await call('channels.read', { channelId: dm.id })).posts.filter((post) => post.author.kind === 'human').length, 1);
   console.log('Bot next actions: scope, selection, Tab, Escape, action click, and touch passed.');

@@ -81,7 +81,7 @@ export default async function (t) {
     push(dlState);
     t.ok('Downloaded: the conversation shows the ready prompt and can defer it', notices.prompt.visible && !notices.prompt.progressing);
 
-    // ---- 更新の前の知らせ（docs/specs/host.md「更新の前の知らせ」）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
+    // ---- 更新の前の知らせ（docs/specs/host.md）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
     t.ok('Update stops: nothing is flagged without running turns that would stop', notices.prompt.stops === '');
     source.setRunningTurns([{ sessionId: 'a', updateStops: 'unheld' }, { sessionId: 'b' }, { sessionId: 'c', updateStops: 'card' }]);
     const turnsLabel = translate('updates.stopsTurns', { count: 2 });
@@ -89,6 +89,15 @@ export default async function (t) {
     source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]);
     const truncatedLabel = translate('updates.stopsTruncated', { count: 1 });
     t.ok('Update stops: a truncated record wins the label (it cannot be fixed by waiting for a reconnect)', notices.prompt.stops === truncatedLabel && truncatedLabel !== turnsLabel);
+    const serverStops = { count: 2, truncated: 0, reasons: [
+      { id: 'approvals', count: 1, sessionIds: ['a'] },
+      { id: 'background', count: 1, sessionIds: ['b'] },
+    ] };
+    flushSync(() => source.setRunningTurns([], serverStops));
+    const serverLabel = `${translate('updates.stopsApprovals', { count: 1 })} / ${translate('updates.stopsBackground', { count: 1 })}`;
+    t.ok('Update stops: server-side prenotice reasons are shown before install (approvals and background work)', notices.prompt.stops === serverLabel,
+      `${notices.prompt.stops} != ${serverLabel}`);
+    flushSync(() => source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]));
     const present = notices;
     source.setRunningTurns([{ sessionId: 'c', updateStops: 'card' }, { sessionId: 'a', updateStops: 'truncated' }]);
     t.ok('Update stops: the same counts do not repaint', notices === present);
@@ -186,7 +195,7 @@ export default async function (t) {
     push({ ...base, phase: 'current', releases: [] });
     t.ok('An explicit empty list drops it', found(nodes.releaseHistory, '.rn-title').every(n => n.textContent !== '新しい版'));
 
-    // ---- 更新を断ったときに止めていた会話（docs/specs/host.md「更新の前の知らせ」）: 断りの文の下に題名を並べ、押すとその会話を開く
+    // ---- 更新を断ったときに止めていた会話（docs/specs/host.md）: 断りの文の下に題名を並べ、押すとその会話を開く
     const blockers = [{ sessionId: 'child-1', title: 'エミュレータを待つ子' }, { sessionId: 'child-2' }];
     const reason = '委譲した作業か、その完了の知らせを親の会話へ届ける処理が終わっていません';
     push({ ...base, phase: 'downloaded', target: '1.1.0', blockers });
@@ -209,6 +218,48 @@ export default async function (t) {
     await source.action('check');
     await settle();
     t.ok('Blockers: a failure of another action does not list them', row.textContent.includes('確認できませんでした') && !host.querySelector('#updateBlockers'));
+
+    // ---- サーバーが本体と違う版のまま、切り替えが断られて待っている: 「最新バージョンです」と出さず、理由・止めている会話・今すぐ切り替える口を出す
+    const waiting = { state: 'waiting', reason: '承認を待つ会話があります', blockers: [{ sessionId: 'child-9', title: '承認を待つ会話' }], nextRetryAt: Date.UTC(2026, 0, 1, 3, 4), retryable: true };
+    const current = translate('updates.phase.current');
+    // 前の失敗（check）の文が残っているので、次の操作で消す
+    await source.action('status');
+    await settle();
+    push({ ...base, phase: 'current', serverSwitch: null });
+    t.ok('Switch pending: with no pending switch the current version is shown as latest', row.textContent.includes(current) && current !== 'updates.phase.current');
+    push({ ...base, phase: 'current', serverSwitch: waiting });
+    const switchLabel = translate('settings.updates.switchNow');
+    const switchButton = [...host.querySelectorAll('.t-acts button')].find(button => button.textContent === switchLabel);
+    t.ok('Switch pending: the status says it is waiting to switch the server, with the reason, instead of "latest"',
+      !row.textContent.includes(current) && row.textContent.includes(waiting.reason)
+      && row.textContent.includes(translate('updates.switch.waiting', { reason: '' }).trim()) && translate('updates.switch.waiting', { reason: '' }) !== 'updates.switch.waiting');
+    t.ok('Switch pending: the conversations that block the switch are listed and open on press',
+      host.querySelectorAll('#updateBlockers .t-blocker').length === 1 && host.querySelector('#updateBlockers .t-blocker').textContent === '承認を待つ会話');
+    t.ok('Switch pending: a Switch now button is offered and sends the switch action',
+      Boolean(switchButton) && switchLabel !== 'settings.updates.switchNow' && (click(switchButton), calls.at(-1)?.[0] === 'switch'));
+    release?.();
+    await settle();
+    // 更新が見つかっている・ダウンロード済みのときは、切り替えの待ちを補足の行に出し、更新の案内を消さない
+    push({ ...base, phase: 'downloaded', target: '1.1.0', serverSwitch: { ...waiting, retryable: false } });
+    t.ok('Switch pending: a downloaded update keeps its own status and the switch wait goes in the note',
+      row.textContent.includes(translate('updates.phase.downloaded')) && host.querySelector('.t-note').textContent.includes(waiting.reason));
+    push({ ...base, phase: 'current', serverSwitch: null });
+    t.ok('Switch pending: once the server has switched, the wait and its list go away',
+      row.textContent.includes(current) && !host.querySelector('#updateBlockers'));
+    // 更新の確認が通信エラーで失敗しても、切り替えの待ち（理由・止めている会話・今すぐ切り替える口）は消えない
+    push({ ...base, phase: 'current', serverSwitch: waiting });
+    refuse = new Error('通信できませんでした');
+    await source.action('check');
+    await settle();
+    const switchAgain = [...host.querySelectorAll('.t-acts button')].find(button => button.textContent === switchLabel);
+    t.ok('Switch pending: a failed update check still shows the error and keeps the switch wait (reason, conversations, Switch now)',
+      row.textContent.includes('通信できませんでした') && host.querySelector('.t-note').textContent.includes(waiting.reason)
+      && host.querySelectorAll('#updateBlockers .t-blocker').length === 1 && Boolean(switchAgain) && !switchAgain.disabled
+      && (click(switchAgain), calls.at(-1)?.[0] === 'switch'));
+    refuse = null;
+    await source.action('status');
+    await settle();
+    push({ ...base, phase: 'current', serverSwitch: null });
   } finally {
     flushSync(() => root.unmount());
     source.dispose();

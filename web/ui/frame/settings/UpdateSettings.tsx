@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmt } from '../../../i18n.mjs';
 import { reducedMotion } from '../../../motion.mjs';
-import { updateProgress, updateStopsLabel, type createUpdateSettings } from '../../data/update-settings.mjs';
+import { updateProgress, updateStopsLabel, updateSwitchNotice, type createUpdateSettings } from '../../data/update-settings.mjs';
 import { UpdateStops } from '../icons';
 import { Button } from '../../components/Button';
 import { useShownMotion } from '../../components/useShownMotion';
@@ -56,20 +56,31 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   const confirming = confirm && phase === 'downloaded' && !applying;
   const lastChecked = state?.lastChecked ? t('updates.lastChecked', { when: fmt.dateTime(state.lastChecked) }) : '';
   const error = source.remote || state?.store ? '' : failure || state?.error || '';
-  let status = '', note = '', strong = false, showLast = false, alert = false, refused = false;
+  const pending = source.remote || state?.store ? null : updateSwitchNotice(state?.serverSwitch, t);
+  let status = '', note = '', strong = false, showLast = false, alert = false, refused = false, switchShown = false;
   if (!state) status = t('settings.updates.loading');
   else if (source.remote) { status = t('remote.updateStatus'); note = t('remote.updateOnHost'); }
   else if (state.store) { status = t('updates.store.status'); note = t('updates.store.hint'); }
   else if (applying) { status = stage; note = t('updates.hint.applying'); }
   else if (confirming) { status = t('settings.updates.confirmTitle'); strong = true; note = t('settings.updates.confirmBody'); }
   else if (downloading) status = stage;
-  else if (error) { status = error; strong = alert = true; note = lastChecked; refused = Boolean(failure) && failedAction === 'install'; }
+  else if (error) {
+    status = error; strong = alert = true; note = lastChecked; refused = Boolean(failure) && failedAction === 'install';
+    // 更新の確認などが失敗していても、サーバーの切り替えの待ち（理由・会話・「今すぐ切り替える」）は消さずに、補足の行へ出し続ける
+    if (pending) { switchShown = true; note = [pending.status, pending.note].filter(Boolean).join(' '); }
+  }
   else if (!state.enabled) status = source.desktop ? t('updates.hint.noAutoUpdate') : t('updates.phase.unavailable');
   else {
     // i18n-dynamic: updates.phase.
     status = phase === 'idle' ? '' : t(`updates.phase.${phases.has(phase) ? phase : 'idle'}`) + (state.target ? ` · ${state.target}` : '');
     strong = ['available', 'downloaded'].includes(phase);
     showLast = Boolean(lastChecked) && !state.target;
+    // 本体とサーバーの版が違うまま（切り替えが待っている）は、「最新バージョンです」と出さず、待っている理由を出す
+    if (pending) {
+      switchShown = true;
+      if (['available', 'downloaded'].includes(phase)) note = pending.status;
+      else { status = pending.status; strong = true; showLast = false; note = pending.note; }
+    }
   }
   const working = busy || ['checking', 'downloading', 'installing'].includes(phase);
   // 出し隠しは切り替えの口に通す。フォーカスを移す効果は、出し終えた（hidden が外れた）あとに走らせたいので、これらより後に置く
@@ -90,7 +101,9 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     focus.current = null;
   }, [confirm]);
   // 更新を断ったときに止めていた会話（desktop/main.cjs が更新の状態に載せる）。断りの文の下に題名を並べ、押すとその会話を開く
-  const blockers = refused ? (state?.blockers ?? []).filter(blocker => blocker?.sessionId) : [];
+  // 切り替えを待っているとき（switchShown）は、切り替えを断った会話（pending.blockers）を同じ並びで出す
+  const blockers = refused ? (state?.blockers ?? []).filter(blocker => blocker?.sessionId) : switchShown ? pending?.blockers ?? [] : [];
+  const switchButton = useShownMotion<HTMLButtonElement>(switchShown && Boolean(pending?.retryable), { kind: 'fast' });
   const channel = state?.channel === 'alpha' || state?.channel === 'beta' ? state.channel : 'stable';
   // α は先行版も受け取る上に立つ（α のときは「ベータ」も選ばれた形）。正式版へ戻すと α も外れる
   const early = channel !== 'stable';
@@ -124,10 +137,12 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
         </li>)}</ul>
       </div>}
     </div><div className="t-acts">
-      {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md「更新の前の知らせ」） */}
+      {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md） */}
       {phase === 'downloaded' && !applying && <UpdateStops id="updateStops" label={updateStopsLabel(stops)} />}
       <Button className={phase === 'downloaded' ? 'btn' : 'btn btn-quiet'} disabled={working} ref={checkButton}
         onClick={() => void source.action('check')}>{phase === 'error' ? t('updates.retry') : t('settings.updates.check')}</Button>
+      <Button className="btn btn-primary" disabled={working} ref={switchButton}
+        onClick={() => void source.action('switch')}>{t('settings.updates.switchNow')}</Button>
       <Button className="btn btn-primary" disabled={working} ref={downloadButton}
         onClick={() => void source.action('download')}>{t('settings.updates.download')}</Button>
       <Button className="btn btn-primary" ref={installButton} disabled={working}

@@ -56,6 +56,7 @@ const counts = { unread: z.number().int(), waiting: z.number().int() };
 
 export const notificationOps = [
   defineOp({
+    whenStopped: 'background',
     id: 'notifications.list',
     summary: 'agent:ops.notifications.list.summary',
     risk: 'read',
@@ -72,6 +73,7 @@ export const notificationOps = [
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'notifications.count',
     summary: 'agent:ops.notifications.count.summary',
     risk: 'read',
@@ -84,6 +86,7 @@ export const notificationOps = [
   // 決着していないあなた待ちの全部（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆・通知の画面の「あなた待ち」の 1 つの元）。
   // 画面は notificationsChanged を受けたら読み直す。waiting は items の数（notifications.count の waiting と同じ数え方）
   defineOp({
+    whenStopped: 'background',
     id: 'notifications.waits',
     summary: 'agent:ops.notifications.waits.summary',
     risk: 'read',
@@ -107,6 +110,7 @@ export const notificationOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'notifications.dismiss',
     summary: 'agent:ops.notifications.dismiss.summary',
     risk: 'write',
@@ -120,6 +124,7 @@ export const notificationOps = [
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'notifications.markRead',
     summary: 'agent:ops.notifications.markRead.summary',
     risk: 'write',

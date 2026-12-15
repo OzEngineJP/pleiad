@@ -147,6 +147,7 @@ const listItem = z.object({ id: z.string(), title: z.string(), backend: z.string
 
 export const conversationOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.new',
     summary: 'agent:ops.sessions.new.summary',
     risk: 'write',
@@ -175,6 +176,7 @@ export const conversationOps = [
 
   // 送っていない（下書きだけの）会話を消す。送った会話は消せない（サーバーが断る）。消すので guarded: 会話に承認カードを出す
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.deleteUnsent',
     summary: 'agent:ops.sessions.deleteUnsent.summary',
     risk: 'guarded',
@@ -200,6 +202,7 @@ export const conversationOps = [
   // 会話を消す（送った会話も）。Pleiad の記録だけを消し、ネイティブの会話（transcript・rollout）は残す。戻せないので guarded。
   // 走っている・承認や裏の作業を待っている・委譲の子が終わっていない・bot の会話は、サーバーが断る（ctx.conversations.delete）
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.delete',
     summary: 'agent:ops.sessions.delete.summary',
     risk: 'guarded',
@@ -231,6 +234,7 @@ export const conversationOps = [
   // 会話のターンを止める。止められるのはこのホストで動いている会話だけ。他の会話も止められるので write（読み取りの会話からは断る）。
   // AI は理由（reason）を必ず書き、止めた会話の変更の記録（field: abort）に誰が・どこから・なぜを残す。sessionId を省くと全部を止める口は画面だけ
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.abort',
     summary: 'agent:ops.sessions.abort.summary',
     risk: 'write',
@@ -256,6 +260,7 @@ export const conversationOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.compact',
     summary: 'agent:ops.sessions.compact.summary',
     risk: 'write',
@@ -271,6 +276,7 @@ export const conversationOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.cancelCompaction',
     summary: 'agent:ops.sessions.cancelCompaction.summary',
     risk: 'write',
@@ -284,6 +290,7 @@ export const conversationOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.setAutoCompaction',
     summary: 'agent:ops.sessions.setAutoCompaction.summary',
     risk: 'write',
@@ -299,6 +306,7 @@ export const conversationOps = [
   // 次のターンから効く設定の予約（エージェント・モデル・思考の強さ・作業フォルダー）。承認モード・アカウント・接続先は人だけ（AI は NEEDS_UI）。
   // 作業フォルダーとエージェントを替えるのは、AI 自身の権限の範囲（承認モードが当たる場所・エージェントごとの既定のモード）を変えるので guarded
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.setTurnSettings',
     summary: 'agent:ops.sessions.setTurnSettings.summary',
     risk: 'write',
@@ -345,9 +353,10 @@ export const conversationOps = [
     },
   }),
 
-  // 作業中の設定の予約を今のターンへ効かせる（入力欄の上の帯の［今すぐ変える］。docs/design-system.md「作業中の設定の変更」）。
+  // 作業中の設定の予約を今のターンへ効かせる（入力欄の上の帯の［今すぐ変える］。docs/design-system.md）。
   // 全部がその場で効けば止めずに切り替え、効かないものがあれば今のターンを止めて新しい設定で続けさせる。画面からだけ
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.applyTurnSettings',
     summary: 'agent:ops.sessions.applyTurnSettings.summary',
     risk: 'write',
@@ -362,6 +371,7 @@ export const conversationOps = [
 
   // 題の提案。会話の中身から短い題を作らせるだけで、会話は変えない（返った題を付けるのは sessions.setTitle）。会話のアカウントで小さな 1 回を回す
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.suggestTitle',
     summary: 'agent:ops.sessions.suggestTitle.summary',
     risk: 'read',
@@ -375,6 +385,7 @@ export const conversationOps = [
 
   // 送信待ち（まだエージェントに渡っていない発言）。本文は 500 字まで
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.listMessages',
     summary: 'agent:ops.sessions.listMessages.summary',
     risk: 'read',
@@ -436,6 +447,7 @@ export const conversationOps = [
   // 送信待ちの 1 件を取り消す・送り直す（画面の「取り消す」「再送する」）。送り直しは宛先の会話の承認モードで走るので、sessions.send と同じく
   // 呼び出した会話より強い会話では guarded
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.messageAction',
     summary: 'agent:ops.sessions.messageAction.summary',
     risk: 'write',
@@ -476,6 +488,7 @@ export const conversationOps = [
 
   // 完了を確認した印（既読）。ホストに 1 つで、どの画面・端末にも同じ。at を省くと今の完了まで。巻き戻らない（大きい方だけ）
   defineOp({
+    whenStopped: 'background',
     id: 'sessions.markRead',
     summary: 'agent:ops.sessions.markRead.summary',
     risk: 'write',
@@ -501,6 +514,7 @@ export const conversationOps = [
 
   // 変更の記録（時刻・誰が・前 → 後・理由）。新しい方から
   defineOp({
+    whenStopped: 'background',
     id: 'sessions.changes',
     summary: 'agent:ops.sessions.changes.summary',
     risk: 'read',
@@ -521,6 +535,7 @@ export const conversationOps = [
 
   // 同じ根を持つ会話（分岐の家族）。根から幅優先、200 件まで
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.lineage',
     summary: 'agent:ops.sessions.lineage.summary',
     risk: 'read',

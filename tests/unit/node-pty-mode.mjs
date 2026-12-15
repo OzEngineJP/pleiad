@@ -2,6 +2,7 @@
 //   - darwin-* の spawn-helper だけに付ける（ほかの OS・CPU の prebuild とほかのファイルには触れない）
 //   - Windows では何もしない・node-pty が無くても落ちない
 //   - npm ci の後（postinstall）と、パッケージを作るとき（afterPack）に呼ぶ
+import { requireWithStubs } from '../lib/require-with-stubs.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,11 +35,21 @@ export default async function (t) {
     t.ok('もう一度呼んでも同じ結果', fixSpawnHelperMode(dir, { platform: 'darwin' }).length === 2);
     t.ok('Windows では何もしない', fixSpawnHelperMode(dir, { platform: 'win32' }).length === 0);
     t.ok('node-pty が無くても落ちない', fixSpawnHelperMode(path.join(dir, 'nothing'), { platform: 'darwin' }).length === 0);
+    const app = path.join(dir, 'Demo.app/Contents/Resources/app/node_modules');
+    fs.mkdirSync(app, { recursive: true });
+    fs.renameSync(path.join(dir, 'node-pty'), path.join(app, 'node-pty'));
+    const file = path.join(app, 'node-pty/prebuilds/darwin-arm64/spawn-helper');
+    fs.chmodSync(file, 0o644);
+    let fixedFiles;
+    const afterPack = requireWithStubs('scripts/after-pack.cjs', {
+      'pack-agent-browser': () => {}, 'pack-speech': { packSpeech() {} }, 'pack-runtime': () => {},
+      'node-pty-mode': { fixSpawnHelperMode(...args) { fixedFiles = fixSpawnHelperMode(...args); } },
+    });
+    await afterPack({ electronPlatformName: 'darwin', appOutDir: dir, packager: { appInfo: { productFilename: 'Demo' } } });
+    t.ok('署名前にアプリ内の spawn-helper に実行権限を付ける', fixedFiles?.includes(file) && (!posix || mode(file) === 0o755));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   t.ok('package.json: postinstall で実行権限を付ける', pkg.scripts.postinstall === 'node scripts/node-pty-mode.cjs');
   t.ok('package.json: prepare で commit のフックを有効にする（postinstall の実行権限の処理とは別）', pkg.scripts.prepare === 'node scripts/enable-git-hooks.cjs' && fs.existsSync(path.join(ROOT, 'scripts', 'enable-git-hooks.cjs')));
-  const after = fs.readFileSync(path.join(ROOT, 'scripts', 'after-pack.cjs'), 'utf8');
-  t.ok('after-pack.cjs: macOS のパッケージでも実行権限を付ける', /electronPlatformName === 'darwin'[\s\S]*fixSpawnHelperMode\(/.test(after));
 }

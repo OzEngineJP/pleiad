@@ -57,7 +57,7 @@ async function checkNavigation(rig) {
       const pending = [];
       WebSocket.prototype.send = function (payload) {
         const message = typeof payload === 'string' ? JSON.parse(payload) : null;
-        if (message?.args?.op === 'settings.get' && message.args.args?.key === 'botEnabled') {
+        if (message?.args?.op === 'bots.enabled') {
           pending.push(() => send.call(this, payload));
           return;
         }
@@ -71,6 +71,11 @@ async function checkNavigation(rig) {
     };
   });
   const page = rig.page;
+  const renames = [];
+  page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+    const { args } = JSON.parse(payload);
+    if (args?.op === 'bots.update' && args.args.name) renames.push(args.args.name);
+  }));
   await page.goto(rig.url + feedHash);
   await page.locator('#chFeed [data-post-id="' + post.id + '"]').waitFor();
   const before = await page.evaluate(() => history.length);
@@ -145,6 +150,7 @@ async function checkNavigation(rig) {
   await page.locator('#botView').waitFor();
   await page.waitForFunction(() => document.querySelector('#botName')?.value === 'EditedNavigationBot'
     && document.querySelector('#botPersona')?.value === 'Edited bot persona');
+  assert.deepEqual(renames, ['EditedNavigationBot'], 'Escape must not save the discarded name');
   const avatar = page.locator('#botView .bp-av');
   await avatar.click();
   const color = bot.color === 2 ? 3 : 2;
@@ -203,7 +209,7 @@ async function checkBotAccess(rig) {
       window.failBotSettings = false;
       WebSocket.prototype.send = function (payload) {
         const message = typeof payload === 'string' ? JSON.parse(payload) : null;
-        if (window.failBotSettings && message?.args?.op === 'settings.get' && message.args.args?.key === 'botEnabled') {
+        if (window.failBotSettings && message?.args?.op === 'bots.enabled') {
           queueMicrotask(() => this.onmessage({ data: JSON.stringify({ kind: 'response', id: message.id, ok: false, error: 'fixture failure' }) }));
           return;
         }

@@ -7,6 +7,7 @@
 // 守れないもの: 思考の本文の逐次表示（fake は「考え中」の印しか出せない）
 // 実行: node tests/browser/main-thread-nav.mjs
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空いている別ポート）だけと話す。待ちは状態を待つ（上限つき）。固定の待ちは使わない。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import {
   startRig, openPage, openMain, waitUntil, sleep, writeScript, historyScript, tailScript, startScript,
@@ -35,7 +36,11 @@ try {
 
   // ---------------------------------------------------------------- 1. 発言のあいだの移動
   await openMain(rig, nav);
+  // 初回は末尾20件。先頭まで読み足してから12往復の移動を確かめる。
+  await page.locator('#thread .m.user').filter({ hasText: '質問 11' }).waitFor();
+  await ev(() => { const log = document.getElementById('log'); log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); log.scrollTop = 0; });
   await waitUntil(() => ev(() => document.querySelectorAll('#thread .m.user').length >= 12), 'all 12 user turns are painted');
+  await ev(() => { const log = document.getElementById('log'); log.scrollTop = log.scrollHeight; });
   const log = () => ev(() => {
     const l = document.getElementById('log');
     const latest = document.querySelector('#logFrame > .nav-latest');
@@ -153,7 +158,7 @@ try {
   assert.ok(opened.first > 100, `the window starts well inside the conversation (m:${opened.first})`);
   const asks = rig.wire.snapshot();
   rig.wire.reset();
-  await ev(() => { document.getElementById('log').scrollTop = 0; });
+  await ev(() => { const log = document.getElementById('log'); log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); log.scrollTop = 0; });
   await waitUntil(async () => (await rowsNow()).rows > opened.rows, 'scrolling to the top reads older messages', 30_000, 100);
   const older = await rowsNow();
   assert.ok(older.first < opened.first, `older messages are added in front (m:${opened.first} -> m:${older.first})`);

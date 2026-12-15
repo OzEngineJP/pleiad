@@ -1,4 +1,4 @@
-// 人ごとの未読・@・通知（第 2 段 A4。docs/specs/host.md の「人ごとの未読・@・通知」）。
+// 人ごとの未読・@・通知（第 2 段 A4。docs/specs/host.md）。
 // 偽の 2 人目（メンバー）を置いて、@<表示名>・everyone・here・通知の 3 段（all / mentions / off）を確かめる。
 // オーナー 1 人の間の数え方（未読・@あなた・ベルの数）が今までと変わらないことも確かめる。
 import fs from 'node:fs/promises';

@@ -412,6 +412,21 @@ export async function sweepBrowserEnvironments({ bridge, dataDir, sessions, fini
   return result;
 }
 
-export function browserInstruction(env, locale, translate) {
-  return env ? translate(locale, 'browser.instructions') : null;
+const clip = (value, max) => (String(value ?? '').length > max ? `${String(value).slice(0, max - 1)}…` : String(value ?? ''));
+
+/**
+ * ブラウザーの指示。profiles は使ってよい Chrome のプロフィール（{ name, dir, note }。core/chrome/profile-choice.mjs の forInstructions）。
+ * 2 つ以上のときだけ、プロフィールの選び方の文と一覧（表示名・フォルダー名・メモ）を足す（1 つ以下は選ぶ余地が無い）。
+ * 「今のプロフィール」は会話の途中で変わり、固定の指示（プロンプトのキャッシュ）を崩すので書かない（list_browser_profiles で見る）
+ */
+export function browserInstruction(env, locale, translate, profiles = []) {
+  if (!env) return null;
+  // i18n-dynamic: agent:browser.instructions
+  const base = translate(locale, 'browser.instructions');
+  const rows = Array.isArray(profiles) ? profiles.filter(p => p?.dir) : [];
+  if (rows.length < 2) return base;
+  // i18n-dynamic: agent:browser.profile.
+  const tr = (key, params) => translate(locale, `browser.profile.${key}`, params);
+  const list = rows.map(p => tr('item', { name: clip(p.name || p.dir, 60), dir: p.dir, note: p.note ? tr('note', { note: clip(p.note, 120) }) : '' })).join(tr('separator'));
+  return [base, tr('choose'), tr('list', { list })].join('\n');
 }

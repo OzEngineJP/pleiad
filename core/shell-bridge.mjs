@@ -106,7 +106,7 @@ function outputBuffer() {
   };
 }
 
-export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways, rememberAlwaysAllow: givenRemember, onJobStart = () => {}, onJobChange = () => {}, onJobEnd = () => {}, now = Date.now, holder = null, withSessionWrite = (_id, fn) => fn(), listedAfterMs = RUN_LISTED_AFTER_MS } = {}) {
+export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways, rememberAlwaysAllow: givenRemember, onJobStart = () => {}, onJobChange = () => {}, onJobPlacement = () => {}, onJobEnd = () => {}, now = Date.now, holder = null, withSessionWrite = (_id, fn) => fn(), listedAfterMs = RUN_LISTED_AFTER_MS } = {}) {
   const sessions = new Map();   // sessionId -> Map(jobId -> job)
   const memoryAlways = new Set();
   const isAlwaysAllowed = givenAlways ?? ((sessionId) => memoryAlways.has(sessionId));
@@ -137,7 +137,9 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
     if (owner.mode?.autonomy === 'never') return;
     if (owner.sessionId && await isAlwaysAllowed(owner.sessionId)) return;
     const answer = await askPermission({ toolName: 'pleiad_shell', input: { command: args.command, cwd: args.cwd },
-      title: agentT(lng, 'shell.approvalTitle', { command: String(args.command).slice(0, 300) }), sessionId: owner.sessionId, signal, kind: 'tool', canAlways: true, locale: lng });
+      title: agentT(lng, 'shell.approvalTitle', { command: String(args.command).slice(0, 300) }), sessionId: owner.sessionId, signal, kind: 'tool', canAlways: true, locale: lng, withdrawable: true });
+    // 更新のために取り下げた依頼は、断られたのではないと読める文のまま返す
+    if (answer?.withdrawn) throw new Error(answer.message);
     if (!answer?.allow) throw new Error(answer?.message ? agentT(lng, 'shell.deniedWith', { message: answer.message }) : agentT(lng, 'shell.denied'));
     if ((answer.always || answer.scope === 'always') && owner.sessionId) await rememberAlwaysAllow(owner.sessionId);
   }
@@ -168,10 +170,12 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
       const held = holder && !job.ac.signal.aborted ? await holder.start(job, { timeoutMs }).catch(e => { console.error('shell: 保持役に載せられなかった:', e?.message ?? e); return null; }) : null;
       if (held) {
         job.held = held;
+        onJobPlacement(sessionId, viewOf(job), true);
         // 保持役に載せる前に裏へ移っていたら、札（jobKind）を置き直す
         if (job.promoted) { try { held.label(job); } catch { /* 札は次の更新で直る */ } }
         return driveHeld(job, held);
       }
+      onJobPlacement(sessionId, viewOf(job), false);
       return runHostShell({ command: plan.command, cwd: plan.cwd, timeoutMs, signal: job.ac.signal, env: plan.env,
         onOutput: (_stream, piece) => job.out.push(piece) });
     })().then((r) => {
@@ -355,7 +359,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
           onJobEnd(card.sessionId, viewOf(job), job.out.tail(4000));
           return job;
         }).finally(() => held.finished());
-      if (held.alive) onJobStart(card.sessionId, viewOf(job));
+      if (held.alive) { onJobStart(card.sessionId, viewOf(job)); onJobPlacement(card.sessionId, viewOf(job), true); }
       n++;
     }
     return n;

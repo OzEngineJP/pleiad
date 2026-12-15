@@ -2,6 +2,7 @@
 // 「ファイルを書き換える」操作だけを、種のリポジトリの直下に限った小さな HTTP の口で受ける（127.0.0.1 のみ）。
 // 使い方: node tests/browser/browser-files-load-writer.mjs <シードしたリポジトリ> [port=7457]
 //   POST /write?name=<ファイル名（直下の 1 つだけ）>  本文がそのまま新しい中身になる
+import '../lib/source-read-guard.cjs';
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";

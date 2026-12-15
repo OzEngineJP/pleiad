@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnChild } from '../process.mjs';
-import { ensureModelFiles } from './model-download.mjs';
+import { ensureModelFiles, removeCorruptModelFiles } from './model-download.mjs';
 import { STT_IDLE_MS, STT_MODEL, STT_THREADS } from './stt-model.mjs';
 
 const LOAD_LIMIT_MS = 15_000;                 // int4 Nano の読み込みの目安。遅すぎる PC では重ねない
@@ -74,9 +74,9 @@ function startRunner({ runner, onExit }) {
 /**
  * 共有の聞き取り。transcribe の順番は部品の中で直列にし、別々の接続が同時に頼んでも推論を重ねない。
  * 言語が変わったときは子を起こし直す（Cohere Transcribe は言語を読み込み時に決める。'auto' は無い）。
- * @param {{ dir: string, model?: typeof STT_MODEL, threads?: number, idleMs?: number, fetch?: typeof fetch, module?: string, runner?: URL|string, log?: Function, now?: () => number }} d
+ * @param {{ dir: string, download?: boolean, model?: typeof STT_MODEL, threads?: number, idleMs?: number, fetch?: typeof fetch, module?: string, runner?: URL|string, log?: Function, now?: () => number }} d
  */
-export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, idleMs = STT_IDLE_MS, fetch: fetchImpl, module = SHERPA_MODULE, runner = RUNNER, log = () => {}, now = Date.now }) {
+export function createLocalStt({ dir, download = true, model = STT_MODEL, threads = STT_THREADS, idleMs = STT_IDLE_MS, fetch: fetchImpl, module = SHERPA_MODULE, runner = RUNNER, log = () => {}, now = Date.now }) {
   const modelDir = path.join(dir, model.dirName ?? model.id);
   let child = null, preparing = null, failedAt = 0, failure = null, idleTimer = null, tail = Promise.resolve(), closed = false;
 
@@ -100,16 +100,20 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
         child = null;
         markFailed(reason ?? 'crash', `exited (${code ?? signal})`);
       } });
+      let loading = false;
       try {
         await made.call('probe', { module }, { limitMs: LOAD_LIMIT_MS });
-        const files = await ensureModelFiles({ dir: modelDir, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => report?.({ status: 'downloading', percent }) });
+        const files = await ensureModelFiles({ dir: modelDir, download, files: model.files, fetch: fetchImpl, log, onProgress: ({ percent }) => report?.({ status: 'downloading', percent }) });
         const opening = now();
+        loading = true;
         await made.call('open', { dir: files, language, threads }, { limitMs: LOAD_LIMIT_MS });
+        loading = false;
         made.language = language;
         log('voice.stt.ready', { loadMs: now() - opening, totalMs: now() - started, threads });
         return made;
       } catch (error) {
         await made.stop();
+        if (loading) await removeCorruptModelFiles(modelDir, model.files);
         markFailed(error?.code ?? 'load', error);
         throw error;
       }
@@ -157,7 +161,8 @@ export function createLocalStt({ dir, model = STT_MODEL, threads = STT_THREADS, 
       const warmed = tail.then(async () => {
         if (closed) return;
         try {
-          await prepare(lang, onStatus);
+          if (child?.alive && child.language === lang) onStatus?.({ status: 'ready' });
+          else await prepare(lang, onStatus);
           idle();   // 話さないまま終わる通話でも、子とモデルは使わなくなって一定時間で放す
         } catch (error) {
           if (error?.code !== 'closed') onStatus?.({ status: 'unavailable', reason: error?.code ?? 'load' });

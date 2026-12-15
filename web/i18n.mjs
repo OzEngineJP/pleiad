@@ -1,4 +1,4 @@
-// 画面の多言語対応（docs/design.md「多言語対応」）。i18next の初期化・t()・静的 HTML の置き換え・日付と数の書き方。
+// 画面の多言語対応（docs/design.md）。i18next の初期化・t()・静的 HTML の置き換え・日付と数の書き方。
 //
 // 言語はサーバーが決める（prefs.json の locale と OS の言語から解決した ja|en。ready と prefs イベントで届く）。
 // ここではそれを待たずに、index.html のインライン script が localStorage の写しから先に決めた <html lang> で始める。
@@ -17,6 +17,7 @@ export const LOCALES = ['ja', 'en'];
 export const FALLBACK = 'en';
 export const STORE_KEY = 'pleiad-lang';
 export const STORE_SOURCE_KEY = 'pleiad-lang-source';
+const isPlusBrowser = (doc) => Boolean(doc?.querySelector?.('meta[name="pleiad-plus-startup"]'));
 const isNode = Boolean(globalThis.process?.versions?.node);
 
 const pickLang = (v) => (LOCALES.includes(v) ? v : null);
@@ -24,7 +25,7 @@ const pickLang = (v) => (LOCALES.includes(v) ? v : null);
 /** macOS か（送信キーの表記を ⌘ にする）。Node（テスト）では違う（web/keyboard.mjs） */
 export { isMac };
 /**
- * キーの表記（docs/design-system.md「入力欄と上端」）。辞書の {{sendKeys}}・{{scheduleKeys}} に入る（i18next の既定の変数。静的な HTML の data-i18n にも効く）。
+ * キーの表記（docs/design-system.md）。辞書の {{sendKeys}}・{{scheduleKeys}} に入る（i18next の既定の変数。静的な HTML の data-i18n にも効く）。
  * 押すキーは Mac でも Ctrl+Enter と ⌘+Enter の両方が効く（web/composer/composer.mjs）。表記だけを Mac の書き方（⌘⇧B と同じ記号）にする
  */
 export const KEY_LABELS = { sendKeys: shortcutLabel('Enter'), scheduleKeys: shortcutLabel('Enter', { shift: true }) };
@@ -57,7 +58,15 @@ async function ensure(lng) {
   if (loaded.has(lng)) return;
   loaded.add(lng);
   await Promise.all(NAMESPACES.map(async (ns) => {
-    try { i18n.addResourceBundle(lng, ns, await readBundle(lng, ns), true, true); }
+    try {
+      const bundle = await readBundle(lng, ns);
+      i18n.addResourceBundle(lng, ns, bundle, true, true);
+      // Plus のブラウザー版だけ、設定のホストはクラウド。翻訳前に重ね、検索語や差し込む名前は加工しない。
+      // i18n-dynamic: ui:cloudSettings.
+      if (ns === 'ui' && isPlusBrowser(globalThis.document)) {
+        i18n.addResourceBundle(lng, ns, bundle.cloudSettings, true, true);
+      }
+    }
     catch (e) { console.warn(`辞書を読めない (${lng}/${ns}): ${e.message}`); }
   }));
 }
@@ -111,7 +120,7 @@ export async function setLanguage(lng) {
  * 別のホストにつなぐ画面は、ホストの言語が auto（未選択）なら見る側の言語のままにする
  */
 export function isRemoteLocaleClient(doc = globalThis.document, win = globalThis.window) {
-  if (doc?.querySelector?.('meta[name="pleiad-plus-startup"]')) return true;
+  if (isPlusBrowser(doc)) return true;
   if (/** @type {any} */ (win)?.plyRemote) return true;
   try {
     return Boolean(win && win.parent && win.parent !== win && new URLSearchParams(win.location?.search ?? '').has('__pleiad_remote'));
@@ -120,7 +129,7 @@ export function isRemoteLocaleClient(doc = globalThis.document, win = globalThis
 
 /** 見る側の画面が自分で決める言語（Plus の ?lang → ブラウザー・OS の navigator.language）。ja で始まれば ja、ほかは en */
 export function clientPreferredLang(doc = globalThis.document, nav = globalThis.navigator, loc = globalThis.location) {
-  if (doc?.querySelector?.('meta[name="pleiad-plus-startup"]')) {
+  if (isPlusBrowser(doc)) {
     const asked = new URLSearchParams(loc?.search ?? '').get('lang');
     if (asked === 'ja' || asked === 'en') return asked;
   }

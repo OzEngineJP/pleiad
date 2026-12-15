@@ -1,4 +1,6 @@
 import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, onCurrentWorkspace, workspaceClaim } from '../../current-workspace.mjs';
+import { storedWorkspace } from '../../workspace-key.mjs';
+import { isOwnHost, ownHostId } from '../../host-ref.mjs';
 
 /**
  * @param {(command: string, args: object, options?: object) => Promise<any>} request
@@ -14,7 +16,7 @@ export function createSidebarActions(request, hostTargets = () => []) {
   const sendFanout = (command, args, workspaceId) => {
     const claim = workspaceId === undefined ? workspaceClaim() : { workspaceId };
     for (const target of hostTargets() ?? []) {
-      if (!target?.id || target.id === 'local' || target.askable === false || !hostInWorkspace(target, claim.workspaceId ?? null)) continue;
+      if (!target?.id || isOwnHost(target.id) || target.askable === false || !hostInWorkspace(target, storedWorkspace(claim.workspaceId))) continue;
       request(command, { ...args, ...claim, hostId: target.id }).catch(() => {});
     }
   };
@@ -68,7 +70,8 @@ export function createSidebarActions(request, hostTargets = () => []) {
     setGrouped: args => request('setGrouped', args),
     search: args => request('invoke', { op: 'sessions.search', args }),
     setIcon: (status, icon) => fanout('setStatusIcon', { status, icon }, () => statusRequest('setStatusIcon', { status, icon })),
-    deleteSession: (sessionId, command) => request(command, { sessionId }),
+    // 削除メニューを持つのは手元の一覧の行だけ。開いている会話の古い宛先を使わない。
+    deleteSession: async (sessionId, command) => request(command, { sessionId, hostId: ownHostId() }),
     lineage: sessionId => request('lineage', { sessionId }),
     compact: sessionId => request('compactConversation', { sessionId }),
     setAutoCompaction: (sessionId, off) => request('setConversationAutoCompaction', { sessionId, off }),

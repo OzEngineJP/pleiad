@@ -61,6 +61,13 @@ public enum HostRoute {
     public static func usable(_ h: HostRecord) -> Bool { h.revokedAt == nil && !h.deviceId.isEmpty }
 
     /**
+     * A pairing the APNs registration reaches: the owner's PC on the Plus route. A personal-cloud host is also saved as a
+     * Plus row, but it carries [HostRecord.cloudTenantId] and is reached with a cloud ticket, not a PC one — and
+     * registering would have to wake it when it is stopped. Registering with the cloud comes later, so cloud rows are out.
+     */
+    public static func pushTarget(_ h: HostRecord) -> Bool { h.via == "plus" && h.cloudTenantId == nil && usable(h) }
+
+    /**
      * The route to open [hostId] with when nothing on screen chose one (the last host at a launch, a tapped
      * notification): [preferred] when that pairing is usable, else own, else Plus. Nil when there is no usable pairing.
      */

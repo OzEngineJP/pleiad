@@ -1,4 +1,4 @@
-// 通話モードの「失敗の知らせ」の判定（承認済み 2026-10-07。docs/design-system.md「通話モード」）。DOM は触らない。画面（index.mjs）が ui の口で描く。
+// 通話モードの「失敗の知らせ」の判定（承認済み 2026-10-07。docs/design-system.md）。DOM は触らない。画面（index.mjs）が ui の口で描く。
 //
 // 知らせは 3 つの場所に分かれる:
 //   (a) 聞き取れなかった   会話の末尾の 1 行（声の吹き出しが出るはずだった場所）。別の発話の吹き出しが出ているあいだは、その吹き出しの中の 1 行。
@@ -15,10 +15,13 @@
  *   close（×）・start（次の通話を始めた）は、どの知らせでも消える。moved（別の会話へ移った）は終わった理由だけ
  */
 export const STATUS_NOTES = {
+  'cloud-voice-credit': { key: 'cloudVoiceCredit', settings: false, tone: 'state', clears: [] },
   'daily-limit': { key: 'dailyLimit', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'limit-daily': { key: 'dailyLimit', settings: true, tone: 'state', clears: ['fixed-settings'] },
   'limit-call': { key: 'callLimit', settings: true, tone: 'ended', clears: ['moved'] },
   'limit-idle': { key: 'idle', settings: false, tone: 'ended', clears: ['moved'] },
+  'voice-capacity': { key: 'capacity', settings: false, tone: 'ended', clears: ['moved'] },
+  'cloud-start': { key: 'cloudStart', settings: false, tone: 'state', clears: [] },
   link: { key: 'link', settings: false, tone: 'ended', clears: ['moved'] },
   start: { key: 'start', settings: true, tone: 'state', clears: [] },
   'start-timeout': { key: 'startTimeout', settings: false, tone: 'state', clears: [] },

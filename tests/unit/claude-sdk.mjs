@@ -24,7 +24,6 @@ import {
   CLAUDE_SDK_PIN, claudeSdkRoot, claudeSdkSource, claudeSdkStatus, claudeSdkConsent, ensureClaudeSdk, loadClaudeSdk, importInstalledSdk,
   isClaudeSdkMissing, onClaudeSdkChange, resetClaudeSdkForTest,
 } from '../../core/claude-sdk.mjs';
-import { LEGACY_CHECK_FILE } from '../../core/claude-sdk-legacy.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -83,8 +82,8 @@ const fakePin = (version, gz) => ({ name: PIN_NAME, version, integrity: integrit
 const kindOf = async (fn) => { try { await fn(); return 'none'; } catch (err) { return err instanceof ClaudeSdkFetchError ? err.kind : `other: ${err?.message ?? err}`; } };
 const kindOfSync = (fn) => { try { fn(); return 'none'; } catch (err) { return err instanceof ClaudeSdkFetchError ? err.kind : `other: ${err?.message ?? err}`; } };
 const list = (dir) => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
-/** 置き場に、取った SDK（版のフォルダー・展開の途中）か同意が置かれているか。「前から使っていたか」の判断の印（legacy-check.json）だけは数えない */
-const hasSdkFiles = (root) => list(root).some((f) => f !== LEGACY_CHECK_FILE);
+/** 置き場に、取った SDK（版のフォルダー・展開の途中）か同意が置かれているか */
+const hasSdkFiles = (root) => list(root).length > 0;
 
 /** ループバックの偽のレジストリ。handler(req, res) を差し替えられる。requests に来たパスを残す */
 async function fakeRegistry(handler) {
@@ -457,7 +456,7 @@ async function run(t, tmp) {
       t.ok('同意して取る: 同意を残す（版をまたいで持つ）', claudeSdkConsent(root) === true);
       const after = claudeSdkStatus({ env });
       t.ok('取得の失敗: 状態に kind と、言語の辞書の文が載る', after.ready === false && after.error?.kind === 'integrity' && after.error.message && !after.error.message.startsWith('claudeSdk.'), JSON.stringify(after.error));
-      t.ok('取得の失敗: 置き場に版のフォルダーも展開の途中も残らない', list(root).filter((f) => f !== LEGACY_CHECK_FILE).join() === 'consent.json', list(root).join());
+      t.ok('取得の失敗: 置き場に版のフォルダーも展開の途中も残らない', list(root).join() === 'consent.json', list(root).join());
       t.ok('状態の知らせ: 取得の始まり（fetching）と終わり（error）を知らせる', seen.some((s) => s.fetching) && seen.at(-1)?.fetching === null && seen.at(-1)?.error?.kind === 'integrity');
       let err = null;
       try { await loadClaudeSdk({ fetch: true, env: env2 }); } catch (e) { err = e; }

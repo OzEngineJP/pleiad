@@ -1,4 +1,4 @@
-// 同梱の一覧用の API。Android と同じメソッド・応答・イベントを返す。通知は対象外。
+// 同梱の一覧用の API。Android と同じメソッド・応答・イベントを返す（通知の 4 メソッドを含む）。
 import Foundation
 import Capacitor
 import PleiadRemote
@@ -15,11 +15,17 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "cancelPair", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "boot", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clouds", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openCloud", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "rename", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takePairLink", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeOpenPair", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restoreLastHost", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "notifyState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "notifyUpdate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "notifyEnable", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "notifyOpenSystemSettings", returnType: CAPPluginReturnPromise),
     ]
 
     private static let worker = DispatchQueue(label: "pleiad-plugin", qos: .userInitiated, attributes: .concurrent)
@@ -86,6 +92,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             if ledgerRead {
                 for rec in PlusHostList.gone(try device.store.hosts(), fetched.hosts) {
                     _ = try device.remove(rec.hostId, via: "plus")
+                    PleiadShell.push?.hostGone(rec.hostId)
                 }
             }
             // 1 台 1 行。via はタップで開く経路（PlusHostList.combine）、both は両方の経路でペアリング済みの印。
@@ -126,6 +133,78 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve(["hosts": arr, "plusError": (usePlus ? fetched.error : nil) ?? NSNull()])
         }
     }
+    /// Cloud workspaces the phone may open. Inspecting rows never wakes their hosts.
+    @objc func clouds(_ call: CAPPluginCall) {
+        bg(call) { _ in
+            guard let plus = PleiadShell.plus, plus.plusUsable, plus.cloudPhoneTicketsEnabled else {
+                return call.resolve(["clouds": [Any]()])
+            }
+            var arr = [Any]()
+            for tenant in try plus.cloudTenants() {
+                let cloud: MobileCloudHost
+                do {
+                    cloud = InitialHost.cloudFromApi(status: 200, body: try plus.cloudInspect(tenant.tenantId))
+                } catch let e as PlusApiError {
+                    let mapped = InitialHost.cloudFromApi(status: e.status, body: e.body)
+                    if mapped.pending || (e.status == 403 && e.code == "cloud_host_role") { continue }
+                    if e.status == 404 || e.status == 429 || e.status == 503 {
+                        cloud = mapped
+                    } else {
+                        cloud = MobileCloudHost(state: "unknown", reason: e.code.isEmpty ? "unavailable" : e.code)
+                    }
+                }
+                arr.append([
+                    "tenantId": tenant.tenantId,
+                    "tenantName": tenant.name,
+                    "kind": tenant.kind,
+                    "role": tenant.role,
+                    "state": cloud.state,
+                    "reason": cloud.reason.map { $0 as Any } ?? NSNull(),
+                    "retryAt": cloud.retryAt.map { $0 as Any } ?? NSNull(),
+                ])
+            }
+            call.resolve(["clouds": arr])
+        }
+    }
+
+    /// Open one cloud workspace. The row tap is the explicit action that may wake its stopped host.
+    @objc func openCloud(_ call: CAPPluginCall) {
+        guard let tenantId = call.getString("tenantId") else { return call.reject("tenantId", "unknown-host") }
+        let wakeCloud = call.getBool("wakeCloud") ?? false
+        bg(call) { [weak self] device in
+            guard let self else { return }
+            if self.hasOpenHostWindow() {
+                call.resolve(["status": "opened"])
+                return
+            }
+            guard let plus = PleiadShell.plus, plus.plusUsable else {
+                call.resolve(["status": "signed-out"])
+                return
+            }
+            guard plus.cloudPhoneTicketsEnabled else {
+                call.resolve(["status": "unavailable", "code": "plus-no-relay"])
+                return
+            }
+            let tenant: PlusTenant?
+            do {
+                tenant = try plus.cloudTenants().first(where: { $0.tenantId == tenantId })
+            } catch let e as PlusApiError {
+                if (e.status == 401 || e.status == 403) && e.code == "reauth_required" {
+                    call.resolve(["status": "reauth-required"])
+                    return
+                }
+                call.resolve(["status": "unavailable", "code": e.code.isEmpty ? "unavailable" : e.code])
+                return
+            }
+            guard let tenant else {
+                call.resolve(["status": "no-host"])
+                return
+            }
+            let outcome = try self.bootCloud(device, tenant.tenantId, call: call, wakeCloud: wakeCloud)
+            if outcome["status"] as? String != "opened" { call.resolve(outcome) }
+        }
+    }
+
     @objc func parse(_ call: CAPPluginCall) {
         bg(call) { device in
             let offer = try ShellBridge.offer(call.getString("payload")) { try device.store.host($0) != nil }
@@ -182,6 +261,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                                         handle: handle,
                                         ticket: { try plus.deviceTicket(hostId, keyPair: kp) }).with(uid: uid)
             }
+            PleiadShell.push?.sync()   // 新しい Plus の組は通知の対象に加わる
             call.resolve(["host": ShellBridge.foundation(rec.publicJson)])
         }
     }
@@ -583,8 +663,35 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         bg(call) { device in
             let hostId = call.getString("hostId") ?? ""
             _ = try device.remove(hostId, via: call.getString("via") ?? "own")
+            PleiadShell.push?.hostGone(hostId)
             call.resolve()
         }
+    }
+
+
+    // ── 通知: アプリの通知の設定の画面。Android の NotifyControl に当たるのは NotifyControl ──
+
+    /** { settings, permission, enabled, dismissed, plusOnly, targets } */
+    @objc func notifyState(_ call: CAPPluginCall) {
+        NotifyControl.state { call.resolve($0) }
+    }
+
+    /** 設定の一部を変える（reply / failed / done / lockNames / skipPc、または enabled = false）。入は notifyEnable から。 */
+    @objc func notifyUpdate(_ call: CAPPluginCall) {
+        var options: [String: Any] = [:]
+        for (key, value) in call.options ?? [:] { if let key = key as? String { options[key] = value } }
+        NotifyControl.update(options) { call.resolve($0) }
+    }
+
+    /** 許可がまだならここで尋ね、通知を入れて APNs の登録を合わせる。{ ok, permission, state } */
+    @objc func notifyEnable(_ call: CAPPluginCall) {
+        NotifyControl.enable { call.resolve($0) }
+    }
+
+    /** 端末の設定のアプリのページ（許可を断られたあと）。 */
+    @objc func notifyOpenSystemSettings(_ call: CAPPluginCall) {
+        NotifyControl.openSystemSettings()
+        call.resolve()
     }
 
     @objc func takePairLink(_ call: CAPPluginCall) {

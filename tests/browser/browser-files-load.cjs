@@ -1,19 +1,11 @@
-// playwright-cli run-code --filename=tests/browser/browser-files-load.cjs
-// 右の欄のファイルの読み直しと待っている間の見せ方（docs/design-system.md §4.6）:
+// node tests/run-browser.mjs browser-files-load.cjs
+// 右の欄のファイルの読み直しと待っている間の見せ方（docs/design-system.md）:
 //   新しいタブは見出しとボタンを先に出す（件数は後・ボタンは動かない・最近は件数を待たない）・
 //   開き直すと読み直す（同じタブ 1 枚のまま問い合わせが増える）・最近のファイルが増える・
 //   150ms 未満は何も出さない・超えたら読み込み線とタブの印と骨組み（PC の幅）・届いたら消える・失敗は止まって文言・動きを減らす設定。
-// HTML のスクロール位置の確認（5b）には、書き換えの口も立てる: node tests/browser/browser-files-load-writer.mjs <リポジトリ>（port 7457）
-// 隔離した PLEIAD_BACKENDS=fake のサーバーを先に立てる（トークン browser-files-test、port 7452、PLEIAD_LOCALE=ja）。実データには向けない:
-//   node tests/browser/browser-files-load-seed.mjs <空のデータ置き場> <リポジトリを作る空のフォルダー>
-//   PLEIAD_BACKENDS=fake AGENT_HOST_DATA=<データ置き場> PLEIAD_PORT=7452 PLEIAD_TOKEN=browser-files-test PLEIAD_LOCALE=ja node core/server.mjs
-// REPO にはシードしたリポジトリの絶対パス（/ 区切り）を書く。SHOTS に絶対パスを書くと確認した画面を保存する（空なら撮らない）。
 // 待ちを見せる時間は、画面から core への API の応答（/api/git・/api/preview）だけを page.route で遅らせて作る（core は触らない）。
-async (page) => {
-  const REPO = '';
+async (page, { url, work: REPO }) => {
   const SHOTS = '';
-  const URL = 'http://127.0.0.1:7452/?token=browser-files-test';
-  if (!REPO) throw Error('REPO にシードしたリポジトリのパスを書く');
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}browser-files-${name}.png` }); };
@@ -22,11 +14,11 @@ async (page) => {
   await page.route(/\/api\/(git|recent|preview)/, async (route) => {
     const kind = /\/api\/(\w+)/.exec(route.request().url())[1];
     if (kind === 'preview') { asked.preview++; if (delay.previewAbort) return route.abort(); }
-    if (delay[kind]) await page.waitForTimeout(delay[kind]);
+    if (delay[kind]) await new Promise(resolve => setTimeout(resolve, delay[kind]));
     await route.continue().catch(() => {});
   });
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.goto(URL);
+  await page.goto(url);
   await page.waitForTimeout(800);
   // 初回の案内（ログイン → 会話を始める）は遅れて出ることがある。出ている間は進め、出なくなったら閉じる
   for (let i = 0; i < 60; i++) {
@@ -50,8 +42,11 @@ async (page) => {
   await page.locator('#browserEntry').click();
   const t0 = Date.now();
   const nf = await waitFrame(/\/new(\?|$)/);
-  await nf.waitForSelector('a.shortcut[data-kind="git"]');
-  await nf.waitForSelector('a.shortcut[data-kind="plugins"]');
+  // selector の再試行間隔を初回描画の時間に含めず、描画フレームごとに可視性を観測する。
+  await nf.waitForFunction(() => document.querySelectorAll('h2').length === 4 && ['git', 'plugins'].every(kind => {
+    const link = document.querySelector(`a.shortcut[data-kind="${kind}"]`);
+    return link && getComputedStyle(link).visibility === 'visible' && link.getBoundingClientRect().width > 0 && link.getBoundingClientRect().height > 0;
+  }));
   const firstPaint = Date.now() - t0;
   check(firstPaint < 1000, `[変更]・[プラグイン] は git を待たずに出る（${firstPaint}ms < git の遅れ 1500ms）`);
   check(await nf.locator('h2').count() === 4, '4 つの見出し（この会話・可視化・最近のファイル・作業フォルダー。種の会話に可視化がある）が最初の描画で出る');
@@ -105,6 +100,13 @@ async (page) => {
   // ---- 3. 待ちの見せ方（PC の幅）: 150ms 未満は何も出さない
   const SRC = `${REPO}/src/app.js`;
   delay.preview = 0;
+  // 初回のモジュール読込は 150ms を超えうる。速い応答の判定は、描画済みのファイルを
+  // 同じ住所から読み直して行う（API の問い合わせ・線と印の監視は省かない）。
+  await address(`${REPO}/data.csv`);
+  const quickFrame = await waitFrame(/data\.csv/);
+  await quickFrame.waitForSelector('#content[aria-busy="false"]');
+  await page.waitForFunction(() => document.querySelector('.bu-load')?.hidden && !document.querySelector('.bu-tab .bu-loading'));
+  const quickAsked = asked.preview;
   await page.evaluate(() => { window.__seen = { line: 0, mark: 0 }; new MutationObserver(() => {
     const line = document.querySelector('.bu-load'); if (line && !line.hidden) window.__seen.line++;
     if (document.querySelector('.bu-tab .bu-loading')) window.__seen.mark++;
@@ -113,6 +115,7 @@ async (page) => {
   await waitFrame(/data\.csv/);
   await page.waitForTimeout(700);
   const quick = await page.evaluate(() => window.__seen);
+  check(asked.preview > quickAsked, '速い読み直しでもプレビューを問い合わせる');
   check(quick.line === 0, 'すぐ届く読み込み（150ms 未満）では、読み込み線が出ない');
   check(quick.mark === 0, 'すぐ届く読み込みでは、タブの印の脈が出ない');
 
@@ -153,8 +156,8 @@ async (page) => {
 
   // ---- 5b. HTML の読み直しはスクロール位置（縦・横）を保つ。短くなったら届くところまで・別のファイルへ替えたら上から
   delay.preview = 0;
-  const WRITER = 'http://127.0.0.1:7457/write';   // tests/browser/browser-files-load-writer.mjs（run-code の中では fs が使えない）
-  const rewrite = async (name, body) => { const r = await page.request.post(`${WRITER}?name=${name}`, { data: body }); if (!r.ok()) throw Error(`書き換えられない: ${name}`); };
+  const { writeFile } = await import('node:fs/promises');
+  const rewrite = (name, body) => writeFile(REPO + '/' + name, body);
   const HTML = `${REPO}/page.html`, OTHER = `${REPO}/other.html`;
   const htmlBody = (title, h, w) => `<!doctype html><meta charset="utf-8"><title>p</title><h1>${title}</h1><div style="height:${h}px;width:${w}px">長い</div><script>history.scrollRestoration='manual'</script>`;   // ブラウザー自身の位置の復元は切る（橋の追う処理だけが戻す）
   const pos = (f) => f.evaluate(() => ({ x: Math.round(scrollX), y: Math.round(scrollY), maxY: document.documentElement.scrollHeight - innerHeight }));
@@ -329,13 +332,20 @@ async (page) => {
   await until(samePos({ x: 0, y: 4000 }), '追っている間に読み直しが重なっても、最初の位置（0, 4000）へ追いつく', 10000);
   await settle(500);
   // ホイール: 追っている間に上へ戻すと、そのあと高さが届いても目的地へは引き戻さない
-  await rewrite('page.html', lateBody('l2'));
-  await address(HTML);
-  await until(seen(/l2/), 'l2 の表示');
-  fbox = await frameBox();
-  await page.mouse.move(fbox.x + 200, fbox.y + 200);
+  // 内容を変えると250ms後のファイル監視でも読み直され、送った入力ごと文書が入れ替わる。
+  // ここは準備済みの文書を読み直し、位置を追っている同じ文書へホイールを送る。
+  await Promise.all([live().waitForNavigation({ waitUntil: 'load' }), reloadBtn.click()]);
+  check((await pos(live())).maxY < 4500, 'ホイールの前提: 読み直した文書はまだ低く、目的地に届いていない');
+  // 読み直した枠が入力を受ける位置で安定してから、本物のホイールを送る。
+  const wheelFrame = live();
+  await wheelFrame.evaluate(() => {
+    window.__chaseWheel = false;
+    addEventListener('wheel', event => { if (event.isTrusted && event.deltaY < 0) window.__chaseWheel = true; }, { once: true });
+  });
+  await (await wheelFrame.frameElement()).hover({ position: { x: 200, y: 200 } });
   await page.waitForTimeout(150);
   await page.mouse.wheel(0, -300);
+  await wheelFrame.waitForFunction(() => window.__chaseWheel === true);
   await lateTall();
   await settle(1200);
   const wheelEnd = await pos(live());

@@ -13,6 +13,7 @@ const place = (ctx, args) => (args.sessionId || args.cwd ? args : { ...args, ses
 
 export const worktreeOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'worktrees.split',
     summary: 'agent:ops.worktrees.split.summary',
     risk: 'write',
@@ -24,6 +25,7 @@ export const worktreeOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'worktrees.discard',
     summary: 'agent:ops.worktrees.discard.summary',
     risk: 'write',
@@ -35,6 +37,7 @@ export const worktreeOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'worktrees.keep',
     summary: 'agent:ops.worktrees.keep.summary',
     risk: 'write',
@@ -46,6 +49,7 @@ export const worktreeOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'worktrees.archive',
     summary: 'agent:ops.worktrees.archive.summary',
     risk: 'write',
@@ -57,6 +61,7 @@ export const worktreeOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'worktrees.restore',
     summary: 'agent:ops.worktrees.restore.summary',
     risk: 'write',
@@ -69,6 +74,7 @@ export const worktreeOps = [
 
   // ---- 読む。チップと作業場所の面の元（worktreeCheck）
   defineOp({
+    whenStopped: 'unavailable',
     id: 'worktrees.check',
     summary: 'agent:ops.worktrees.check.summary',
     risk: 'read',

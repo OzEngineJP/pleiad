@@ -1,4 +1,4 @@
-// 接続の状態（web/connection-status.mjs、docs/design-system.md「接続の状態」）と、サイドバーを開くボタンの印（web/open-sidebar-mark.mjs）。
+// 接続の状態（web/connection-status.mjs、docs/design-system.md）と、サイドバーを開くボタンの印（web/open-sidebar-mark.mjs）。
 //   - 切れて 1.5 秒続いたら、脇の下と入力欄の上に同じ一行。読み上げは role=status 1 か所で、切れたとき・戻ったときに 1 回ずつ
 //   - 続けて 2 回開けなかったら HTTP で 1 回確かめ、401 なら再接続をやめて案内に替える（送信は押せない）
 //   - 案内の「再確認」: 「確認しています…」→ 確かめた時刻と結果。通れば開き直し、戻ったら時刻を出す
@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { N } from '../lib/dom-stub.mjs';
 import { startServer } from '../lib/server.mjs';
-import { readClient } from '../lib/cut-source.mjs';
+import { clientEvents } from '../lib/client-events.mjs';
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { attentionCounts, paintOpenSidebar } from '../../web/open-sidebar-mark.mjs';
 
@@ -166,9 +166,16 @@ export default async function (t) {
     t.ok('ページの接続が戻れば消え、「再接続しました」を読む', s.view.kind === 'hidden' && !s.view.side && s.said.at(-1) === '[app.reconnected]');
   }
   {
-    const connection = await fs.readFile(new URL('../../web/connection-status.mjs', import.meta.url), 'utf8');
-    const client = readClient();
-    t.ok('リモートの窓は、線の状態をそのまま接続の状態へ渡す（中継・ホストの 2 つだけにしない）', /setRemoteState\(s\?\.state/.test(connection) && /watchRemoteReason\(window\.plyRemote, app\.connStatus\.setRemoteState\)/.test(client));
+    const s = setup();
+    let notify;
+    await clientEvents({ connStatus: s.c, remote: {
+      hostId: 'host', status: async () => ({ state: 'paused' }),
+      onStatus(fn) { notify = fn; },
+    } });
+    t.ok('リモート窓の起動時に初期状態を表示する', s.view.kind === 'paused');
+    notify({ state: 'revoked' });
+    t.ok('接続の取り消しを受けると停止理由と次の操作を表示する', s.view.kind === 'stop'
+      && s.view.title === '[app.remoteStop.revoked.title]' && s.view.text === '[app.remoteStop.revoked.body]' && s.c.blocksSend());
   }
   // ---- サイドバーを開くボタンの印
   {
@@ -186,55 +193,6 @@ export default async function (t) {
       && button.getAttribute('aria-label') === 'app.openSidebarWith(sidebar.waitingCount(2) · sidebar.unreadCount(1))', button.getAttribute('aria-label'));
     paintOpenSidebar(button, { waiting: 0, unread: 0 }, tr);
     t.ok('何も無ければ印を外し、名前を戻す', !button.querySelector('.side-mark') && button.getAttribute('aria-label') === 'app.openSidebar');
-    // 名前は件数を入れて書くので、HTML の訳し直し（applyDom）の対象にしない。初めの名前は起動時に paintOpenSidebar で
-    const html = await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
-    const client = readClient();
-    const tag =/<button[^>]*id="openSidebar"[^>]*>/.exec(html)?.[0] ?? '';
-    t.ok('「サイドバーを開く」に data-i18n-aria-label を置かない（訳し直すと件数の無い名前に戻っていた）', tag && !/data-i18n-aria-label/.test(tag) && /data-i18n-title="app\.openSidebarTitle"/.test(tag));
-    const chTag = /<button[^>]*id="chOpenSidebar"[^>]*>/.exec(html)?.[0] ?? '';
-    t.ok('Channels の ≡ も同じ（data-i18n-aria-label を置かない・共通の .side-opener）', chTag && !/data-i18n-aria-label/.test(chTag) && /\bside-opener\b/.test(chTag));
-    // 全部の ≡（.side-opener。会話・Channels・スレッド）に同じ名前を書く（web/open-sidebar-mark.mjs の paintOpenSidebars）
-    // 件数なしの名前は web/sidebar-drawer.mjs の initializeSidebarButtons が書き、client.mjs が applyDom の直後に呼ぶ
-    const drawerSource = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
-    t.ok('起動時に件数なしの名前を書く（applyDom の直後）', /applyDom\(document\);[\s\S]{0,300}initializeSidebarButtons\(\);/.test(client)
-      && /export function initializeSidebarButtons\(\)\s*\{\s*paintOpenSidebars\(\{\}, t\);/.test(drawerSource));
-  }
-  // ---- 共通画面枠に残る通知と操作。画面上の配置・フォーカスは sidebar-rail で確認する。
-  {
-    const html = await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
-    const css = await fs.readFile(new URL('../../web/style.css', import.meta.url), 'utf8');
-    const client = readClient();
-    const side = await fs.readFile(new URL('../../web/side.mjs', import.meta.url), 'utf8');
-    const chSide = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
-    const chIndex = await fs.readFile(new URL('../../web/channels/index.mjs', import.meta.url), 'utf8');
-    const appFrame = await fs.readFile(new URL('../../web/ui/frame/AppFrame.tsx', import.meta.url), 'utf8');
-    const bridge = await fs.readFile(new URL('../../web/frame-bridge.mjs', import.meta.url), 'utf8');
-    const pm = /<Button[^>]*id="sideMark"[^>]*>/.exec(appFrame)?.[0] ?? '';
-    t.ok('P のボタンは一覧を指し、畳んだときは件数を名前に加える',
-      pm && /aria-label="Pleiad"/.test(pm) && /aria-controls="sidebar"/.test(pm)
-        && /paintOpenSidebar\(mark, counts, t\)/.test(bridge));
-    t.ok('アカウントの入口はレールの丸の 1 つだけ（下端の行 .side-foot・#sidePlus は無い）。丸は AccountMenu が描く',
-      !/side-foot|id="sidePlus/.test(html) && /<AccountMenu\b/.test(appFrame)
-        && /id="sideAvatar"/.test(await fs.readFile(new URL('../../web/ui/frame/AccountMenu.tsx', import.meta.url), 'utf8')));
-    t.ok('閉じるボタンは引き出しの ✕（ic-x）。通知のベル #notifBell は無い（通知はレールの画面）',
-      !/notifBell/.test(appFrame) && /id="closeSidebar"/.test(appFrame) && /ic-side/.test(appFrame) && /<CloseIcon/.test(appFrame)
-        && /#closeSidebar \.ic-x\{display:none\}/.test(css) && /#closeSidebar \.ic-x\{display:block\}/.test(css));
-    // 脇の開閉・Plus の丸・ログインの点は web/sidebar-drawer.mjs に切り出してある（client.mjs には呼び出しだけ残る）
-    const drawer = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
-    t.ok('レールの検索は脇を開いて検索欄へ、ルーティンは脇を開いてルーティンの見出しを開いて指す',
-      /\$\("railSearch"\)\.addEventListener\("click"[\s\S]{0,120}side\.focusSearch\(\)/.test(drawer)
-        && /\$\("railRoutines"\)\.addEventListener\("click"[\s\S]{0,160}focusKey\("c:routines"\)/.test(drawer));
-    t.ok('ルーティンの見出しを外から開ける（openRoutines → setRoutinesOpen）。木の項目を指す focusKey',
-      /openRoutines\(\)\s*\{\s*setRoutinesOpen\(true\)\s*;?\s*\}/.test(chSide)
-        && /openRoutines\(\)\s*\{\s*each\('openRoutines'\)\s*;?\s*\}/.test(chIndex)
-        && /focusKey\(key\)/.test(side) && /'c:routines'/.test(chSide));
-    // ブラウザー版では、つないだ PC の状態を枠のログインにしない（frame.hostPlus が捨てる。tests/browser/frame-profile.test.ts）
-    t.ok('Plus の状態は接続状態から枠（丸とメニュー）へ渡す（paintSideFoot → frame.hostPlus）',
-      /function paintSideFoot\(\)\s*\{\s*frame\.hostPlus\(getPlusStatus\(\)\);?\s*\}/.test(drawer)
-        && /paintSideFoot\(\);/.test(client) && !/sidePlus/.test(drawer));
-    t.ok('「ログインが要る」ときは設定に点を付ける',
-      /dependencies\.syncAuthDot\(\);/.test(await fs.readFile(new URL('../../web/agent-connections.mjs', import.meta.url), 'utf8'))   // 印を直す呼びは認証の描き直し（agent-connections.mjs）にある
-        && /\$\("settingsAuthDot"\)\.hidden = !need/.test(drawer) && /id="settingsAuthDot"/.test(appFrame));
     const ja = JSON.parse(await fs.readFile(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8'));
     const en = JSON.parse(await fs.readFile(new URL('../../web/locales/en/ui.json', import.meta.url), 'utf8'));
     t.ok('レールの検索の title の鍵（app.searchTitle）は日英にある',

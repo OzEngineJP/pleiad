@@ -4,6 +4,7 @@
 // routines.* の操作が無い版（R1 より前）や接続の前は、読めなくても黙って空のまま（次の出来事で読み直す）。
 import { listOf, applyChange } from './routine-model.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const stores = new WeakMap();
 const RELOAD_WAIT_MS = 250;      // 出来事が続けて来たら 1 回にまとめて読み直す（nextAt は読み直しで新しくなる）
@@ -11,17 +12,15 @@ const ROUTINE_LABEL_TICK_MS = 60_000;          // 「今日 23:00」「明日 9:
 // 読めなかったときの待ち（ms）。操作が無い版・まだつながっていない間に、出来事のたびに呼び続けないため。使い切ったら最後の長さの間は出来事でも読み直さない
 const BACKOFF_MS = Object.freeze([300, 1000, 2000, 4000, 8000, 16000, 30000]);
 
-/** 画面で使うホスト ID を store の鍵に揃える。手元の実 ID と 'local' は同じ鍵 */
-export function normalizeRoutineHost(host, hostId) {
-  if (!hostId || hostId === 'local') return 'local';
-  const own = typeof host?.ownHostId === 'function' ? host.ownHostId() : host?.ownHostId;
-  return own && hostId === own ? 'local' : hostId;
+/** 画面で使うホスト ID を store の鍵に揃える。ホストを持たない（自分のホスト自身の）ものは自分のホストの ID。host は使わない（呼び手を変えないための引数） */
+export function normalizeRoutineHost(_host, hostId) {
+  return hostOrOwn(hostId);
 }
 
 /** routines.* と、その一覧に必要な channels/bots の読み込みを、指定したホストへ送る */
 export function invokeRoutineHost(host, hostId, op, args = {}) {
   const at = normalizeRoutineHost(host, hostId);
-  if (at === 'local') return (host.invokeBase ?? host.invoke)(op, args);
+  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args);
   if (typeof host.invokeOn === 'function') return host.invokeOn(at, op, args);
   if (host.hostConnections) return host.hostConnections.hostConnection(at).request(op, args);
   return Promise.reject(new Error(`No remote transport for host "${at}"`));
@@ -30,7 +29,7 @@ export function invokeRoutineHost(host, hostId, op, args = {}) {
 /** ホストの口の状態（手元は画面全体の接続が持つので、ここでは ready とみなす） */
 export function routineHostState(host, hostId) {
   const at = normalizeRoutineHost(host, hostId);
-  if (at === 'local') return 'ready';
+  if (isOwnHost(at)) return 'ready';
   const state = host.hostStateOf?.(at) ?? host.hostConnections?.hostStateIfOpen?.(at);
   if (state) return state;
   // 状態を読む口の無い呼び出し側（テスト・古い部品）は、届くかどうかを操作の応答に任せる
@@ -43,7 +42,7 @@ export function routineHostUnavailable(host, hostId) {
   return state === 'ready' ? '' : hostStatusText(state);
 }
 
-export function getRoutineStore(host, hostId = 'local') {
+export function getRoutineStore(host, hostId) {
   const at = normalizeRoutineHost(host, hostId);
   let byHost = stores.get(host);
   if (!byHost) stores.set(host, byHost = new Map());
@@ -52,21 +51,24 @@ export function getRoutineStore(host, hostId = 'local') {
   return store;
 }
 
-/** 出来事を、届いたホストの store だけへ渡す。hostId の無い出来事は手元 */
+/** 出来事を、届いたホストの store だけへ渡す。hostId の無い出来事は自分のホスト */
 export function routineStoreEvent(host, ev) {
   if (!ev) return;
-  const at = normalizeRoutineHost(host, ev.hostId);
-  stores.get(host)?.get(at)?.onEvent(ev);
+  // 接続先がまだ分からない間は、どのホストの一覧にも反映しない。
+  const at = hostOrOwnOrNull(ev.hostId);
+  if (at) stores.get(host)?.get(at)?.onEvent(ev);
 }
 
 /** @param {{ now?: () => number, backoff?: number[], hostId?: string }} [opts]  テストが時計と待ちを差し替える */
-export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS, hostId = 'local' } = {}) {
+export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS, hostId } = {}) {
   const at = normalizeRoutineHost(host, hostId);
   let rows = [];
   let loaded = false, stale = true, loading = null, timer = 0, ticker = 0;
   let fails = 0, lastTry = 0;
-  // 一覧の代（reload で 1 つ進む）。前の代で始めた読みの答えは、前のワークスペースの一覧なので当てない
+  // 再接続・ワークスペース切り替えの前に始めた読みの答えは当てない。
   let generation = 0;
+  // loaded は空の表示を出すため失敗でも立つ。所属の判定には一覧を取得できた代を使う。
+  let listedGeneration = null;
   const listeners = new Set();
   const emit = (reason) => { for (const fn of [...listeners]) fn(rows, reason); };
   const clearReloadTimer = () => {
@@ -93,28 +95,58 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
         const got = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
         if (asked !== generation) return;
         rows = got;
+        listedGeneration = asked;
         loaded = true;
         fails = 0;
         emit('load');
       } catch {
+        if (asked !== generation) return;
         // まだつながっていない・操作が無い。少し待って読み直す（回数に上限あり）。使い切ったら、待ちが明けてからの出来事で読み直す
         stale = true;
         if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
         if (!loaded) { loaded = true; emit('load'); }
       } finally {
-        loading = null;
+        if (asked === generation) loading = null;
       }
     })();
     return loading;
   }
   const refreshSoon = () => { stale = true; scheduleReload(RELOAD_WAIT_MS); };
 
+  // 切断中の変更を取り直す。脇の表示は残し、所属の判定だけ新しい一覧を待たせる。
+  function invalidate({ reset = false } = {}) {
+    // 起動時の最初の ready では、まだ届いていない初回の一覧を捨てない。
+    if (!reset && listedGeneration === null) return loading ?? refresh();
+    generation += 1;
+    loading = null;
+    if (reset) { rows = []; emit('reset'); }
+    return refresh();
+  }
+
+  // 復元中に代が進んだら、差し替わった読みを待つ。取得に失敗した代をここで再試行しない。
+  async function waitForCurrentList() {
+    if (listedGeneration === generation) return;
+    let pending = loading ?? refresh();
+    while (pending) {
+      const asked = generation;
+      await pending;
+      if (asked === generation) break;
+      pending = loading;
+    }
+  }
+
   // 口の状態が変わったら購読側を描き直し、つながり直したホストは読み直す（store は host ごとに画面と同じ寿命）
-  if (at !== 'local') {
+  if (!isOwnHost(at)) {
     try {
       const conn = host.hostConnections?.hostConnection?.(at);
-      conn?.onState?.(() => { if (conn.state === 'ready') refresh(); emit('host-state'); });
+      let state = conn?.state;
+      conn?.onState?.(() => {
+        const previous = state;
+        state = conn.state;
+        if (previous !== 'ready' && state === 'ready') invalidate();
+        emit('host-state');
+      });
     } catch { /* 口を作れないホストは操作の応答に任せる */ }
   }
 
@@ -125,19 +157,11 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     forChannel: (channelId) => rows.filter((r) => r.channelId === channelId),
     forBot: (botId) => rows.filter((r) => r.botId === botId),
     get loaded() { return loaded; },
+    get hasCurrentList() { return listedGeneration === generation; },
     get hostId() { return at; },
-    refresh,
-    /**
-     * ワークスペースを切り替えた（サーバーの routines.list の絞りが替わる）。前の一覧をすぐ捨てて読み直す。
-     * 読んでいる途中の答えは前のワークスペースのものなので、当てずに終わりを待ってから読む
-     */
-    async reload() {
-      generation += 1;
-      rows = [];
-      emit('reset');
-      if (loading) await loading.catch(() => {});
-      return refresh();
-    },
+    refresh, invalidate, waitForCurrentList,
+    /** ワークスペースを切り替えたときは前の一覧をすぐ捨てる。 */
+    reload: () => invalidate({ reset: true }),
     /** 一覧が変わったら呼ぶ。返り値で外す。最初の購読で一覧を読みに行き、1 分ごとの tick も流す */
     subscribe(fn) {
       listeners.add(fn);

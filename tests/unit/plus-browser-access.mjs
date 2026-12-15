@@ -2,7 +2,6 @@
 //   - 個人のワークスペース: 端末のリモートと同じ命令（設定の読み書きを含む）。場所の制限（OS の操作・通話・ホストだけの命令）は残る
 //   - 組織のクラウドホスト × その組織のオーナー・管理者: 個人と同じ。役割は Plus の券から読み、ホストは自分のクラウドの組織と照らす
 //   - 組織の PC・組織のメンバー・他の組織の券: 今まで通りそのワークスペースの会話だけ
-import fs from 'node:fs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserTicketExtras, avatarUid, avatarVisible,
   CONVERSATION_INVOKE_OPS } from '../../core/remote/browser-workspace.mjs';
 import { CALL_SIGNAL_OPS, callSignalAllowed, voiceAllowed } from '../../core/voice/access.mjs';
@@ -87,6 +86,13 @@ export default async function (t) {
       allowed.every(op => browserCommandTarget('invoke', { op, args: { channelId: 'c1' } }) === null) &&
       ['channels.list', 'notifications.count', 'call.join'].every(op => allowed.includes(op)));
     t.ok('会話の窓の invoke: 会話を名指す入力は、その会話を確かめる', browserCommandTarget('invoke', { op: 'channels.read', args: { channelId: 'c1', sessionId: 's9' } }) === 's9');
+    for (const extra of [{ hostKind: 'cloud', workspaceRole: 'member' }, { owner: false }]) {
+      const member = scope({ workspaceKind: 'organization', ...extra });
+      const target = (op, workspaceId) => browserCommandTarget('invoke', { op, args: { workspaceId } }, browserAccess(member, { cloudTenantId: ORG }), member);
+      t.ok('組織の作成先は券の組織だけ。設定・既存 bot の変更は不可 ' + (extra.hostKind ?? 'PC'),
+        ['channels.create', 'bots.create', 'bots.enabled'].every(op => target(op, ORG) === null && target(op, OTHER) === undefined && target(op, null) === undefined)
+        && ['settings.get', 'settings.set', 'bots.update'].every(op => target(op, ORG) === undefined));
+    }
     const refused = ['settings.get', 'sessions.list', 'secrets.list', 'bots.list', 'channels.create', 'channels.update', 'channels.archive',
       'channels.deleteChannel', 'channels.deliveries', 'channels.organizeThreads', 'channels.setThreadPlace', 'channels.resend',
       'channels.branchThread', 'channels.schedulePost', 'channels.wake', 'call.other', '', undefined];
@@ -134,21 +140,11 @@ export default async function (t) {
       ['/mcp/agents', '/ops', '/pages/x'].every(p => browserHttpResource(p, 'remote') === null));
   }
 
-  // ---- ホストの配線
-  {
-    const server = fs.readFileSync(new URL('../../core/server.mjs', import.meta.url), 'utf8');
-    t.ok('ホストは自分がクラウドホストのときだけ、起動の組織と照らす',
-      /browserAccess\(scope, \{\s*cloudTenantId: BOOT_ENV\.PLEIAD_KIND === 'cloud' \? cloudRuntime\.tenantId/.test(server));
-    t.ok('プロフィール画像の口は、手元の接続とリモートと同じ接続と、同じ組織の人か確かめた会話の窓だけ',
-      /url\.pathname\.startsWith\('\/plus-avatar\/'\) && \(!browserScope \|\| browserRemote \|\| browserResource === 'avatar'\) && await serveAvatar\(/.test(server) &&
-      /browserResource === 'avatar' && !\(await avatarVisible\(browserScope, avatarUid\(url\.pathname\), \(ws, uid\) => orgRoles\.roleOf\(ws, uid\)\)\)\) \{\s*return sendStatus\(req, res, 404/.test(server) &&
-      server.indexOf("browserResource === 'avatar' && !(await avatarVisible(") < server.indexOf("url.pathname.startsWith('/plus-avatar/') && (!browserScope"));
-    t.ok('場所の制限は残る: ブラウザーの接続は手元の接続にしない', /const local = !browserScope && isLocalRequest\(req\);/.test(server));
-    t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation'\)/.test(server));
-    t.ok('READY で画面に範囲を伝える', /browserAccess: browserRemote \? 'remote' : 'conversation'/.test(server));
-    t.ok('全体イベントはリモートと同じブラウザー接続にも流す（会話だけの接続には、知らせの件数の変化だけ）',
-      /else if \(!waiting && \(isBrowserRemote\(ws\) \|\|\s*\(event\?\.type === 'notificationsChanged' && isNonOwnerScope\(browserConnections\.get\(ws\)\)\)\)\)/.test(server));
-    t.ok('接続時の未通知承認はリモートと同じブラウザー接続にも流す', /if \(!browserScope \|\| browserRemote\) notifyWaiting\(ws, browserScope\);/.test(server));
+  for (const role of ['admin', 'member']) {
+    const access = browserAccess(scope({ workspaceKind: 'organization', workspaceRole: role, hostKind: 'cloud' }), { cloudTenantId: ORG });
+    const runtime = createClientRuntime({ isConnected: () => true, browserScoped: true });
+    runtime.receiveClock({ now: Date.now(), browserAccess: access });
+    t.ok(role + ' の権限を受けた画面で会話専用の制限が一致する', runtime.conversationOnly === (role === 'member'));
   }
 
   // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・リモート窓・ブラウザーの個人と組織）
@@ -158,9 +154,17 @@ export default async function (t) {
     t.ok('デスクトップと端末のリモートは会話だけの制限にならない', desktop.conversationOnly === false);
 
     desktop.receiveVoice({ voice: 1 });
-    const cloudBase = createClientRuntime({ isConnected: () => true, browserScoped: true, voiceLinked: false });
+    const plusHost = {};
+    const cloudBase = createClientRuntime({ isConnected: () => true, browserScoped: true, plusHost });
     cloudBase.receiveVoice({ voice: 1 });
-    t.ok('通話: ホストが対応していれば（voice: 1）出す。クラウドの土台は音声の口が無いので、voice: 1 でも出さない', desktop.voice === true && cloudBase.voice === false);
+    t.ok('通話: ホストが対応していれば（voice: 1）出す。クラウドは voice: 1 だけでは出さない', desktop.voice === true && cloudBase.voice === false);
+
+    const screen = new AbortController();
+    plusHost.chatVoiceSignal = screen.signal;
+    t.ok('画面の接続中にクラウドの通話を許可する', cloudBase.voice === true);
+    screen.abort();
+    cloudBase.receiveVoice({ cloudChatVoice: 1 });
+    t.ok('前の開始応答が遅れても通話を復活させない', cloudBase.voice === false);
 
     const browser = createClientRuntime({ isConnected: () => true, browserScoped: true });
     t.ok('ブラウザー接続は READY 前は制限側で待つ', browser.conversationOnly === true);

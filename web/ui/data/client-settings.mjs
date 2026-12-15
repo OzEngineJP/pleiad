@@ -106,7 +106,7 @@ export function createClientSettings(dependencies) {
     onboarding.open('setup');
   }
 
-  // 狭い画面の引き出しから開いたなら閉じておく（docs/design-system.md「幕・会話の行・設定・Esc で閉じる」）。
+  // 狭い画面の引き出しから開いたなら閉じておく（docs/design-system.md）。
   // 設定の間は引き出しの見た目が効かないので、閉じないと「会話に戻る」で会話ではなく引き出しが出ていた
   function openSettings() { setDrawer(false); onboarding.open(); }
 

@@ -1,6 +1,6 @@
 // 互換の接続先（Claude Code の Anthropic 互換 / Codex の OpenAI Responses 互換）の保存・確認・解決。
 //
-// 設計は docs/design.md「互換の接続先」。要点:
+// 設計は docs/design.md。要点:
 //   - 接続先はエージェントごと（claude: anthropic-messages、codex: openai-responses）。会話ごとに選ぶ（sidecar の endpoint）。
 //   - 置き場: <data>/compat-endpoints.json（一覧・役割のモデル・確認の結果・使うキーの参照 keyRef。秘密は入れない）。
 //             API キーは設定 › API キー（core/api-keys.mjs。api-key-secrets.json）に 1 回だけ登録し、接続先は keyRef で選ぶ。
@@ -269,7 +269,7 @@ function rejectsModel(body) {
 
 /**
  * 接続を確かめる。成功は { auth, latencyMs, models, lines }、失敗は CheckError。
- * probeModel は確認のリクエストに入れるモデル（無ければ仮の名前。モデルが無いというエラーでも URL とキーは確かめられる）
+ * probeModel は確認のリクエストに入れるモデル（無ければモデルの一覧の先頭。どちらも無ければ一覧が取れない失敗）
  */
 export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, probeModel }, { fetchImpl = fetch, lookup } = {}) {
   await checkUrlTarget(baseUrl, { lookup });
@@ -279,7 +279,7 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
     const common = { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' };
     const modes = !key ? ['none'] : authMode === 'auto' ? ['bearer', 'x-api-key'] : [authMode];
     const modelsHeaders = mode => ({ 'anthropic-version': '2023-06-01', ...authHeaders(mode === 'none' ? 'bearer' : mode, key) });
-    // モデルが決まっていなければ、先に一覧の先頭で確かめる（取れなければ仮の名前）
+    // モデルが決まっていなければ、先に一覧の先頭で確かめる（取れなければ一覧が取れない失敗）
     let listed = null;
     let model = probeModel || '';
     if (!model) {
@@ -287,8 +287,8 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
         listed = await fetchModels(fetchImpl, `${baseUrl}/v1/models?limit=1000`, modelsHeaders(mode), key);
         if (listed?.ids.length) { model = listed.ids[0]; break; }
       }
-      model ||= 'claude-haiku-4-5';
     }
+    if (!model) throw new CheckError(t('compat.check.noModels'), { code: 'models' });
     const body = { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] };
     const tried = [];
     for (const mode of modes) {
@@ -320,7 +320,8 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
   }
   if (kind === 'openai-chat-completions') {
     const models = await fetchModels(fetchImpl, `${baseUrl}/models`, authHeaders(authMode, key), key);
-    const model = probeModel || models?.ids[0] || 'grok-probe';
+    const model = probeModel || models?.ids[0] || '';
+    if (!model) throw new CheckError(t('compat.check.noModels'), { code: 'models' });
     const auth = !key ? 'none' : authMode;
     const headers = { 'content-type': 'application/json', ...authHeaders(auth, key) };
     const r = await send(fetchImpl, `${baseUrl}/chat/completions`, { headers, body: { model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false }, key });
@@ -340,9 +341,10 @@ export async function checkEndpoint({ agent, preset, baseUrl, authMode, key, pro
   // Codex: Responses API
   const auth = !key ? 'none' : authMode;
   const headers = { 'content-type': 'application/json', ...authHeaders(auth, key) };
-  // モデルが決まっていなければ、先に一覧の先頭で確かめる（取れなければ仮の名前）
+  // モデルが決まっていなければ、先に一覧の先頭で確かめる（取れなければ一覧が取れない失敗）
   const listed = probeModel ? null : await fetchModels(fetchImpl, `${baseUrl}/models`, authHeaders(auth, key), key);
-  const model = probeModel || listed?.ids[0] || 'gpt-probe';
+  const model = probeModel || listed?.ids[0] || '';
+  if (!model) throw new CheckError(t('compat.check.noModels'), { code: 'models' });
   const r = await send(fetchImpl, `${baseUrl}/responses`, { headers, body: { model, input: 'ping', max_output_tokens: 16, stream: false, store: false }, key });
   const modelRejected = r.status !== 401 && rejectsModel(r.text);
   if ((r.status === 401 || r.status === 403) && !modelRejected) {
@@ -597,7 +599,8 @@ export function createCompatEndpoints({ dataDir, secrets, apiKeys = null, fetchI
      */
     async check(input, { id = null } = {}) {
       const c = await connectionOf(input, id);
-      const probeModel = isModelId(String(input?.probeModel ?? '').trim()) ? String(input.probeModel).trim() : c.existing?.roles?.main || '';
+      const inputRole = isModelId(String(input?.roles?.main ?? '').trim()) ? String(input.roles.main).trim() : '';
+      const probeModel = isModelId(String(input?.probeModel ?? '').trim()) ? String(input.probeModel).trim() : inputRole || c.existing?.roles?.main || '';
       try {
         const result = await checkEndpoint({ agent: c.agent, preset: c.preset, baseUrl: c.baseUrl, authMode: c.authMode, key: c.key, probeModel }, { fetchImpl, lookup });
         const receipt = crypto.randomUUID();
@@ -771,7 +774,7 @@ const CLAUDE_STRIP = /^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_SKIP_[A-Z_]+_AUT
 /**
  * Claude Code に渡す変数（互換の接続先の会話）。
  * vars は options.env に足し、同じものを「フラグ設定」の env にも書く（ユーザーの settings.json の env に勝たせるため。
- * docs/design.md「互換の接続先」のスパイク b）。
+ * docs/design.mdのスパイク b）。
  */
 export function claudeCompatVars(endpoint) {
   const r = endpoint.roles ?? {};

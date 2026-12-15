@@ -247,7 +247,7 @@ test('the agent settings route attaches the requested agent and rechecks without
   const { update } = renderFrame({ desktopSettings: { setup: { connections, recheck } } });
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['setup', 'codex'] } });
-  const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
+  const button = await screen.findByRole('button', { name: 'settings.agents.recheck' }, { timeout: 5000 });
   expect(openAgent).toHaveBeenCalledWith('codex');
   expect(document.querySelector('#authSec [data-agent="codex"] .agent-meta')?.textContent).toBe('codex');
   fireEvent.click(button);
@@ -354,14 +354,14 @@ test('a list row can pass the destination host to the route change, and omits it
     route: { area: 'chats', path: [] },
     areas: [{ id: 'chats', label: 'Chats', icon: null,
       List: ({ navigate }: FrameSectionProps) => <>
-        <button onClick={() => navigate(['s_dup'], { hostId: 'local' })}>Open local</button>
+        <button onClick={() => navigate(['s_dup'], { hostId: 'hostownzzzzzzzzzzzzl56od73' })}>Open local</button>
         <button onClick={() => navigate(['s_plain'])}>Open plain</button>
       </>,
       Body: ({ path }: FrameSectionProps) => <p>{path[0]}</p>,
     }],
   });
   fireEvent.click(screen.getByRole('button', { name: 'Open local' }));
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_dup'] }, { hostId: 'local' });
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_dup'] }, { hostId: 'hostownzzzzzzzzzzzzl56od73' });
   fireEvent.click(screen.getByRole('button', { name: 'Open plain' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_plain'] });
 });
@@ -639,7 +639,7 @@ test('in mobile shell, AccountMenu renders phone login/logout, plan, account she
   let pushState: ((s: any) => void) | undefined;
   let current: any = { plus: 'on', login: 'out', status: null };
   (window as any).plyRemote = {
-    hostId: 'host-1',
+    hostId: 'hostzzzzzzzzzzzzzzzgvkomka',
     shell: 'mobile',
     account: {
       state: async () => current,

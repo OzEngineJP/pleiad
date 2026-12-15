@@ -1,6 +1,7 @@
 // スマホの殻（mobile/www）の Plus のプロフィール画像: 切り抜きの計算と失敗の種類がデスクトップ（web/plus-avatar.mjs）と同じ・
 // 顔の画像の重ね方（画像の口が無い Plus・画像なし・読めないときは 1 字のまま）・変える・Google の写真・削除の流れ。
 // 殻は古い形の script で web/ を import できないので、mobile/www/avatar.js に写した計算がずれていないことをここで縛る。
+import { mobilePage } from '../lib/mobile-page.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -17,7 +18,6 @@ const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const AVATAR = read('mobile/www/avatar.js');
 const APP = read('mobile/www/app.js');
 const MOTION = read('mobile/www/motion.js');
-const HTML = read('mobile/www/index.html');
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -158,7 +158,10 @@ export default async function (t) {
   t.ok('どの品質でも 100 KB を超えるときは tooLarge', tooLarge?.code === 'tooLarge');
 
   // 3. 画面の決まり: 選ぶ欄は画像だけ・文言はデスクトップと同じ鍵の並び
-  t.ok('画像を選ぶ欄は image/* だけ（Android は標準の写真ピッカー、iOS は写真の選び方が開く）', /id="avatarFile" type="file" accept="image\/\*"/.test(HTML));
+  const page = await mobilePage();
+  const input = page.window.document.getElementById('avatarFile');
+  t.ok('画像を選ぶ欄は画像ファイルだけを受け付ける', input?.type === 'file' && input.accept === 'image/*');
+  page.window.close();
 
   // 4. 画像の口を持たない Plus（avatarVersion が無い）: 1 字のまま・読みに行かない・操作を出さない
   const base = { plus: 'on', login: 'in', status: 'plus', uid: 'u1', email: 'ann@example.com' };

@@ -3,34 +3,38 @@
 // 画面側の「デスクトップの端末内プロキシ」の橋だけを試験用に作り、本物の画面の host-router / host-connection を通す。
 import { createServer, request as httpRequest } from 'node:http';
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import WebSocket, { WebSocketServer } from 'ws';
 import { startServer } from './server.mjs';
 import { open } from './ws-client.mjs';
+import { writeConversationIndex, writeSessions } from './data-store.mjs';
 
+const CLOUD_HOST_ENTRY = fileURLToPath(new URL('./cloud-host-main.mjs', import.meta.url));
 const HOST_HTTP_PREFIX = '/_multi-host-http/';
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
 
-/** レガシー形式の会話を、起動前のデータ置き場へ入れる（サーバーの移行で DB へ載る） */
-export async function seedLegacyConversations(dataDir, rows) {
+/** 会話を、起動前のデータ置き場へ入れる（DB の行と会話ごとの本文のファイル） */
+export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
   const sessions = {};
   const conversations = {};
   const writes = [];
   for (const row of rows) {
     const at = new Date(row.lastModified ?? Date.now()).toISOString();
     const info = { sessionId: row.id, title: row.title, cwd: row.cwd, createdAt: at, lastModified: row.lastModified ?? Date.now() };
-    sessions[row.id] = { ...info, backend: 'fake' };
-    conversations[row.id] = { backend: 'fake', nativeId: null, base: 1, segments: [], info };
+    sessions[row.id] = { ...info, backend };
+    conversations[row.id] = { backend, nativeId: null, base: 1, segments: [], info };
     writes.push([path.join(dataDir, 'conversations', `${row.id}.json`), JSON.stringify({ messages: row.messages })]);
   }
   await fs.mkdir(path.join(dataDir, 'conversations'), { recursive: true });
+  writeSessions(dataDir, sessions);
+  writeConversationIndex(dataDir, conversations);
   await Promise.all([
     ...writes.map(([file, text]) => fs.writeFile(file, text)),
-    fs.writeFile(path.join(dataDir, 'sessions.json'), JSON.stringify(sessions)),
-    fs.writeFile(path.join(dataDir, 'conversations.json'), JSON.stringify(conversations)),
     fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ memoryAutoLearn: false, composerSuggestions: false, externalHistoryAutoDiscover: false })),
   ]);
 }
@@ -72,11 +76,16 @@ async function hostHttp(req, res, hosts) {
   }));
 }
 
+// main の一覧（core/server.mjs の remoteHostsNow）と同じ形。クラウドの行は cloud: true、他人のクラウドは mine: false
 function remoteHostEntries(remoteHosts) {
-  return Object.fromEntries(remoteHosts.map(row => [row.hostId, { name: row.name, online: true }]));
+  return Object.fromEntries(remoteHosts.map(row => [row.hostId, {
+    name: row.name, online: row.online ?? true,
+    ...(row.cloud ? { cloud: true } : {}),
+    ...(row.mine === false ? { mine: false } : {}),
+  }]));
 }
 
-/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける */
+/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける。 */
 export async function startMultiHostProxy({ local, remoteHosts }) {
   const hosts = Object.fromEntries(remoteHosts.map(host => [host.hostId, host]));
   const byToken = new Map([[local.token, ['local', local]], ...remoteHosts.map(host => [host.token, [host.hostId, host]])]);
@@ -175,11 +184,15 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
 }
 
 /** 手元とほかのホストの 2 台。同じ id の会話を 1 つずつ入れ、ファイルは同じパスで中身を変える */
-export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCount = 1 } = {}) {
+export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCount = 1, remoteOptions = [], localOptions = {} } = {}) {
   // git・サーバーが返すパスと比べられるよう、実パスを / 区切りで持つ
   const base = (await fs.realpath(await fs.mkdtemp(path.join(root, 'pleiad-multi-host-screen-')))).replaceAll('\\', '/');
   const sharedId = 'multi-host-shared-conversation';
-  const make = async (name, index) => {
+  // options.cloud: { tenantId, mine?, startAs? }。組織のクラウドのホスト（PLEIAD_KIND=cloud・TZ=UTC。本番の cloud の構成）として立てる。
+  // options.conversations: そのホストだけにある会話（{ id, title, text } の並び。id はほかのホストと重ならない値）
+  // options.start: 起動を差し替える（偽の Plus につなぐ手元など）。(config) => サーバー
+  let localHost = null; // 手元を先に立てる。クラウドの plusApi が (local) => URL なら、手元の偽の Plus（startPlusHost の plus）へつなぐ
+  const make = async (name, index, options = {}) => {
     const dir = path.posix.join(base, name);
     const dataDir = path.posix.join(dir, 'data');
     const cwd = path.posix.join(dir, 'work');
@@ -190,26 +203,40 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
     git('init', '-q', '-b', 'main');
     git('add', '-A');
     git('commit', '-q', '-m', 'fixture');
+    const cloud = options.cloud ?? null;
+    // クラウドのホストが使えるのは Pleiad Agent だけ（core/backends/host-policy.mjs）。試験では fake をその名で差し込む
+    const backend = cloud ? 'pleiad-agent' : 'fake';
     await seedLegacyConversations(dataDir, [{
       id: sharedId, title: `${name} shared id`, cwd, lastModified: 1000 + index,
-      messages: [{ uuid: `${name}-shared-message`, role: 'assistant', text: `${name} shared conversation`, backend: 'fake', at: new Date().toISOString(), sent: true }],
-    }]);
-    const server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0' } });
+      messages: [{ uuid: `${name}-shared-message`, role: 'assistant', text: `${name} shared conversation`, backend, at: new Date().toISOString(), sent: true }],
+    }, ...(options.conversations ?? []).map(row => ({ cwd, lastModified: 2000 + index, ...row,
+      messages: row.messages ?? [{ uuid: `${row.id}-message`, role: 'assistant', text: row.text, backend, at: new Date().toISOString(), sent: true }] }))], backend);
+    const config = { dataDir, ...(cloud ? { entry: CLOUD_HOST_ENTRY } : {}), env: {
+      PLEIAD_BACKENDS: backend, PLEIAD_LOCALE: 'ja', PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0',
+      ...(cloud ? {
+        PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: cloud.tenantId, PLEIAD_CLOUD_HOST_ID: cloud.cloudHostId ?? crypto.randomUUID(),
+        PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: cloud.uid ?? 'user-1',
+        // クラウドのホストは UTC で動く。画面（ブラウザー）の時刻帯とずれる（#1080）
+        TZ: 'UTC', ...(cloud.plusApi ? { PLEIAD_PLUS_API: typeof cloud.plusApi === 'function' ? cloud.plusApi(localHost) : cloud.plusApi } : {}),
+      } : {}),
+      ...(options.env ?? {}),
+    } };
+    const server = await (options.start ?? startServer)(config);
     const client = await open(server);
-    await client.cmd('authLogin', { backend: 'fake' });
-    await client.cmd('completeSetup', { backend: 'fake' });
+    await client.cmd('authLogin', { backend });
+    await client.cmd('completeSetup', { backend });
     await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
-    // 画面が行へ付ける hostId は、サーバーが名乗る値ではなく、デスクトップの main が返すホスト一覧の id。
-    // この fixture はその一覧の役も持つので、ほかのホストの id を明示して bridge と running 注入の両方に同じ値を使う。
-    const hostId = name === 'local' ? 'local' : `fixture-host-${name}`;
-    return { name, dir, dataDir, cwd, server, client, sharedId, hostId };
+    // ホスト一覧と各サーバーが接続時に名乗る ID を一致させる。
+    const hostId = client.ready.hostId;
+    return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' } };
   };
-  const local = await make('local', 0);
+  const local = localHost = await make('local', 0, localOptions);
   const remotes = [];
-  for (let i = 0; i < remoteCount; i++) remotes.push(await make(`remote-${i + 1}`, i + 1));
+  for (let i = 0; i < remoteCount; i++) remotes.push(await make(`remote-${i + 1}`, i + 1, remoteOptions[i]));
   const proxy = await startMultiHostProxy({
     local: { port: local.server.port, token: local.server.token },
-    remoteHosts: remotes.map(host => ({ hostId: host.hostId, name: host.name, port: host.server.port, token: host.server.token })),
+    remoteHosts: remotes.map(host => ({ hostId: host.hostId, name: host.name, port: host.server.port, token: host.server.token,
+      ...(host.cloud ? { cloud: true, online: host.cloud.state === 'ready', ...(host.cloud.mine === false ? { mine: false } : {}) } : {}) })),
   });
   return {
     base, local, remotes, remote: remotes[0], proxy, sharedId,
@@ -225,18 +252,44 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
   };
 }
 
-/** 画面へ入れるデスクトップ橋。open は token つきの代理 URL を返し、HTTP はテストの代理へ送る */
+/**
+ * 画面へ入れるデスクトップ橋。open は token つきの代理 URL を返し、HTTP はテストの代理へ送る。
+ * クラウドのホスト（fixture の remotes の cloud）は、止まっている（stopped）→ 起きている途中（starting）→ つながった（ready）を持つ。
+ * main（desktop/remote-hosts.cjs の prepareCloudHost）と同じに、止まっている間の open は code: 'cloud-stopped' で断り、
+ * wake: true の open は起きるのを待って返す。画面からは window.__cloudHosts（ready・fail・stop・wakes・state）で動かす。
+ */
 export function multiHostInitScript(fixture) {
   const tokens = Object.fromEntries(fixture.remotes.map(host => [host.hostId, host.server.token]));
+  const clouds = Object.fromEntries(fixture.remotes.filter(host => host.cloud).map(host => [host.hostId, host.cloud.state]));
   return `(() => {
     const tokens = ${JSON.stringify(tokens)};
+    const cloud = Object.fromEntries(Object.entries(${JSON.stringify(clouds)}).map(([id, state]) => [id, { state, wakes: 0, opens: [], waiters: [] }]));
+    const listeners = new Set();
+    const url = hostId => location.origin + '/?token=' + encodeURIComponent(tokens[hostId]);
+    const settle = (hostId, result) => { for (const resolve of cloud[hostId].waiters.splice(0)) resolve(result); };
+    window.__cloudHosts = {
+      state: hostId => cloud[hostId]?.state,
+      wakes: hostId => cloud[hostId]?.wakes ?? 0,
+      opens: hostId => (cloud[hostId]?.opens ?? []).map(open => ({ ...open })),
+      /** 起きた。待っている open へ接続先を返す */
+      ready(hostId) { cloud[hostId].state = 'ready'; settle(hostId, { ok: true, hostId, url: url(hostId), status: { state: 'connected' } }); },
+      /** 起こせなかった（reason は Plus の止まった理由。画面の案内になる） */
+      fail(hostId, reason = 'capacity') { cloud[hostId].state = 'stopped'; settle(hostId, { ok: false, code: 'cloud-unavailable', reason }); },
+      stop(hostId) { cloud[hostId].state = 'stopped'; },
+    };
     try { localStorage.setItem('pleiad-side', JSON.stringify({ filter: { host: null } })); } catch {}
     window.plyDesktop = Object.assign(window.plyDesktop || {}, {
       platform: 'win32',
       hostConnections: {
-        open: async hostId => tokens[hostId]
-          ? { ok: true, hostId, url: location.origin + '/?token=' + encodeURIComponent(tokens[hostId]), status: { state: 'connected' } }
-          : { ok: false, code: 'unknown-host' },
+        open: async (hostId, options = {}) => {
+          if (!tokens[hostId]) return { ok: false, code: 'unknown-host' };
+          const host = cloud[hostId];
+          if (!host || host.state === 'ready') return { ok: true, hostId, url: url(hostId), status: { state: 'connected' } };
+          host.opens.push({ wake: options.wake === true });
+          if (options.wake !== true) return { ok: false, code: 'cloud-stopped' };
+          if (host.state === 'stopped') { host.state = 'starting'; host.wakes += 1; }
+          return new Promise(resolve => host.waiters.push(resolve));
+        },
         close: async () => {},
         http: async (hostId, input) => {
           const reply = await fetch(${JSON.stringify(HOST_HTTP_PREFIX)} + encodeURIComponent(hostId), {
@@ -244,7 +297,7 @@ export function multiHostInitScript(fixture) {
           });
           return reply.json();
         },
-        onStatus: () => () => {},
+        onStatus: listener => { listeners.add(listener); return () => listeners.delete(listener); },
       },
     });
   })();`;

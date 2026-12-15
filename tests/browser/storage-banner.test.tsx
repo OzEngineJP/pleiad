@@ -26,7 +26,7 @@ beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconne
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 test('only the personal owner sees the deadline, with no export restriction during payment retry', () => {
-  const tenant = { id: 'personal', kind: 'personal', role: 'owner' };
+  const tenant = { id: 'personal', kind: 'personal', own: true, role: 'owner' };
   const account = { personalAccess: { mode: 'read_only', reason: 'ended', readOnlyUntil: '2027-01-11' } };
   try {
     setPersonalAccess({ account, tenant });
@@ -43,7 +43,7 @@ test('only the personal owner sees the deadline, with no export restriction duri
     view.rerender(<PersonalBanner />);
     expect(screen.getByRole('status').textContent).toContain('plusEntrance.paymentWarning');
     expect(screen.queryByRole('button', { name: 'plusEntrance.export' })).toBeNull();
-    setPersonalAccess({ account, tenant: { ...tenant, kind: 'organization' } });
+    setPersonalAccess({ account, tenant: { ...tenant, kind: 'organization', own: false } });
     view.rerender(<PersonalBanner />);
     expect(screen.queryByRole('status')).toBeNull();
   } finally {

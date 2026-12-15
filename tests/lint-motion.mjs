@@ -24,6 +24,7 @@
    静的には見分けられないもの（replaceChildren・remove()・innerHTML・クラスで替える開閉）は、動的な確かめ
    （tests/browser/motion-transitions.mjs。手元で流す）が守る。
    npm test からは tests/unit/motion-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
+import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

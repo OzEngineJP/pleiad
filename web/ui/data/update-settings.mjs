@@ -1,11 +1,16 @@
 import { createStore } from 'zustand/vanilla';
-import { t } from '../../i18n.mjs';
+import { fmt, t } from '../../i18n.mjs';
 
 /** @typedef {{ version?: string, phase: string, enabled?: boolean, store?: boolean, error?: string,
  * lastChecked?: string, target?: string, progress?: number,
  * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string,
- * blockers?: UpdateBlocker[] }} State */
-/** 更新を断ったときに止めていた会話（サーバーの update-lock の sessions を desktop/main.cjs が載せる。docs/specs/host.md「更新の前の知らせ」） @typedef {{ sessionId: string, title?: string }} UpdateBlocker */
+ * blockers?: UpdateBlocker[], serverSwitch?: ServerSwitch | null }} State */
+/** 更新を断ったときに止めていた会話（サーバーの update-lock の sessions を desktop/main.cjs が載せる。docs/specs/host.md） @typedef {{ sessionId: string, title?: string }} UpdateBlocker */
+/**
+ * サーバーが本体と違う版のまま、切り替えが待っている・止まっているときの知らせ（desktop/switch.cjs の pendingNotice を desktop/main.cjs が載せる）。
+ * 切り替えが要らない・終わっているときは載らない（null）。state: waiting（update-lock を断られて自動でやり直し待ち）・held・incompatible・failed・done（前の版で動いている）
+ * @typedef {{ state: string, reason?: string | null, blockers?: UpdateBlocker[], nextRetryAt?: number | null, retryable?: boolean }} ServerSwitch
+ */
 /** @typedef {{ version?: string, releases?: object[] }} ReleaseInfo */
 /** @typedef {{ channel: string }} Preferences */
 
@@ -154,10 +159,10 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     /** @param {boolean} visible */
     setPageOpen(visible) { if (pageOpen !== visible) { pageOpen = visible; publish(); } },
     /** running のターン（core/server.mjs の runningWork の turns）を受け、今更新すると引き継げない会話の数を置く（web/work-status.mjs の applyRunning が呼ぶ） @param {object[]} turns */
-    setRunningTurns(turns) {
-      const next = updateStopsOf(turns);
+    setRunningTurns(turns, serverStops = null) {
+      const next = updateStopsOf(turns, serverStops);
       const { stops } = store.getState();
-      if (next.count === stops.count && next.truncated === stops.truncated) return;
+      if (next.count === stops.count && next.truncated === stops.truncated && JSON.stringify(next.reasons ?? []) === JSON.stringify(stops.reasons ?? [])) return;
       store.setState({ stops: next });
       publish();
     },
@@ -172,13 +177,16 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
 }
 
 /**
- * running のターンのうち、今更新すると新しいサーバーへ引き継げないもの（サーバーが updateStops に理由を置く。docs/specs/host.md「更新の前の知らせ」）。
+ * running のターンのうち、今更新すると新しいサーバーへ引き継げないもの（サーバーが updateStops に理由を置く。docs/specs/host.md）。
  * truncated は、長いターンの記録が保持役の上限を超えて引き継げない数
  * @param {object[] | undefined} turns
  */
-export function updateStopsOf(turns) {
+export function updateStopsOf(turns, serverStops = null) {
+  if (serverStops && typeof serverStops === 'object' && Array.isArray(serverStops.reasons)) {
+    return { count: Number(serverStops.count) || 0, truncated: Number(serverStops.truncated) || 0, reasons: serverStops.reasons };
+  }
   const list = (Array.isArray(turns) ? turns : []).filter(turn => turn?.updateStops);
-  return { count: list.length, truncated: list.filter(turn => turn.updateStops === 'truncated').length };
+  return { count: list.length, truncated: list.filter(turn => turn.updateStops === 'truncated').length, reasons: [] };
 }
 
 /**
@@ -187,7 +195,34 @@ export function updateStopsOf(turns) {
  */
 export function updateStopsLabel(stops) {
   if (!stops?.count) return '';
+  // i18n-dynamic: updates.stops
+  const keys = { truncated: 'updates.stopsTruncated', nonResumable: 'updates.stopsTurns', turns: 'updates.stopsTurns',
+    approvals: 'updates.stopsApprovals', delegation: 'updates.stopsDelegation', background: 'updates.stopsBackground' };
+  const reasonLabels = (Array.isArray(stops.reasons) ? stops.reasons : []).map(reason => {
+    const key = keys[reason?.id];
+    return key ? t(key, { count: Number(reason.count) || (Array.isArray(reason.sessionIds) ? reason.sessionIds.length : stops.count) }) : '';
+  }).filter(Boolean);
+  if (reasonLabels.length) return [...new Set(reasonLabels)].join(' / ');
   return stops.truncated ? t('updates.stopsTruncated', { count: stops.truncated }) : t('updates.stopsTurns', { count: stops.count });
+}
+
+/**
+ * 設定の「更新」に出す、サーバーの切り替えの待ちの文。本体とサーバーの版が違うあいだ、「最新バージョンです」と出さないために使う。
+ * 切り替えが待っていなければ null
+ * @param {ServerSwitch | null | undefined} pending
+ * @param {import('../frame/types').Translate} translate
+ * @param {{ time: (when: number) => string }} [format]
+ */
+export function updateSwitchNotice(pending, translate, format = fmt) {
+  if (!pending || typeof pending.state !== 'string') return null;
+  const state = ['waiting', 'held', 'incompatible', 'failed', 'done'].includes(pending.state) ? pending.state : 'waiting';
+  const detail = String(pending.reason ?? '').trim();
+  // i18n-dynamic: updates.switch.
+  const status = translate(`updates.switch.${state}`, { reason: detail ? translate('updates.switch.reason', { reason: detail }) : '' });
+  const next = state === 'waiting' && Number.isFinite(pending.nextRetryAt) ? format.time(/** @type {number} */ (pending.nextRetryAt)) : '';
+  const note = next ? translate('updates.switch.next', { when: next }) : translate('updates.switch.hint');
+  const blockers = (Array.isArray(pending.blockers) ? pending.blockers : []).filter(blocker => blocker?.sessionId);
+  return { status, note, blockers, retryable: pending.retryable === true };
 }
 
 /** @param {State} state @param {boolean} installing @param {import('../frame/types').Translate} translate */

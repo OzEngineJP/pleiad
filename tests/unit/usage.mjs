@@ -9,7 +9,9 @@ import { normalizeSdkMessage } from '../../core/backends/claude-normalize.mjs';
 import { quotaText, heldTexts } from '../../web/usage.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { readClient } from '../lib/cut-source.mjs';
+import { readUsage } from '../lib/data-store.mjs';
+import { app } from '../../web/client-app.mjs';
+import { wireSession } from '../../web/client-wire/session.mjs';
 export const name = 'usage';
 export const title = '使用枠・残量・欠損・重複通知・記録の永続化';
 export default async function(t) {
@@ -28,12 +30,36 @@ export default async function(t) {
 
 async function japaneseCases(t) {
   // 画面の起動: 入力欄の controls は作る時点で get() を呼び（承認モードのチップの when）、get() は usageSource を読む。
-  // usageSource をそれより後で作ると、起動で ReferenceError になり画面が会話の一覧を出さずに止まる（0.27.0〜0.28.1）
-  const clientSource = readClient();
-  const sourceAt = clientSource.indexOf('app.usageSource = app.sessionStore.usage;');
-  const controlsAt = clientSource.indexOf('app.mainControls.mountControls(');   // 入力欄の controls は web/composer/main-controls.mjs の mountControls で作る
-  assert.ok(sourceAt >= 0 && controlsAt >= 0 && sourceAt < controlsAt, 'usageSource は入力欄の controls より前に作る');
-  t.ok('usageSource を入力欄の controls より前に作る', true);
+  // usageSource をそれより後で作ると、起動で ReferenceError になり画面が会話の一覧を出さずに止まる（0.27.0〜0.28.1）。
+  // 実際の wireSession を、controls を作る所で止まる画面の部品つきで呼び、その時点に usageSource があることを確かめる
+  {
+    const stop = new Error('controls wired');
+    const noop = () => {};
+    const usage = { get: () => null };
+    let usageAtMount;
+    const previous = Object.getOwnPropertyDescriptors(app);
+    Object.assign(app, {
+      sessionStore: { usage, listFolders: async () => [], connections: { claude: {}, accounts: {} } },
+      state: { backends: [], sessions: [], waitingCards: new Map(), stopping: new Set(), runningIds: new Set(), attached: [] },
+      hostTransport: { request: async () => ({}), generation: 0 },
+      composerWait: { release: noop, hold: noop },
+      $: () => ({ textContent: '', hidden: true, open: false, close: noop, classList: { add: noop, remove: noop, toggle: noop }, append: noop, replaceChildren: noop, querySelector: () => null, setAttribute: noop, addEventListener: noop }),
+      labelOf: x => x, worktreeNextText: () => null, capsOf: () => ({}), conversationRequests: {},
+      syncTopbar: async () => {}, syncWorkResume: noop, applySessionListDelta: noop, shellComposer: { sync: noop }, paintWorktreeLines: noop, scheduleSessionPaint: noop,
+      openSettings: noop, forgetVocab: noop, onboarding: { open: noop }, historyBodies: {}, messageRow: noop, syncHistory: noop, composerError: noop,
+      resendFrom: noop, rewindSend: noop, messageAttachments: {}, thread: null, wrap: x => x, relayoutBranches: noop, append: noop,
+      requestHost: async () => ({}), effortsLoader: {}, sys: noop, repaintSendFailures: noop,
+      chatAttachments: { initFolderUpload: () => ({ folderUpload: {} }) },
+      mainControls: { mountControls() { usageAtMount = app.usageSource; throw stop; } },
+    });
+    try { wireSession(); }
+    catch (error) { if (error !== stop) throw error; }
+    finally {
+      for (const key of Object.keys(app)) if (!Object.hasOwn(previous, key)) delete app[key];
+      Object.defineProperties(app, previous);
+    }
+    t.ok('使用量の取得元を入力欄の初期化前に用意する', usageAtMount === usage);
+  }
   assert.equal(usageWindow('5h', null, null, 300).remainingPercent, null);
   assert.equal(usageWindow('5h', 0, null, 300).remainingPercent, 100);
   assert.equal(usageWindow('5h', 110, null, 300).remainingPercent, 0);
@@ -208,13 +234,13 @@ async function japaneseCases(t) {
     assert.equal((await restored.summary('codex')).fiveHour.turns, 0);
     assert.equal((await restored.summary('codex')).sevenDay.turns, 1);
     // 内部呼出しの遅着補正（Issue #180）: 対象の id の 1 行だけを直し、at とほかの行は変えない
-    const originalAt = (await restored.snapshot()).records.find((r) => r.id === 'a').at;
+    const originalAt = readUsage(dir).records.find((r) => r.id === 'a').at;
     assert.equal(await restored.amend('a', { id: 'a', backend: 'codex', inputTokens: 42, outputTokens: 1, cachedTokens: 0, internalTask: { kind: 'pulse', botId: 'b_1' } }), true);
-    const amended = (await restored.snapshot()).records.find((r) => r.id === 'a');
+    const amended = readUsage(dir).records.find((r) => r.id === 'a');
     assert.equal(amended.inputTokens, 42);
     assert.equal(amended.at, originalAt, 'at は元の記録のまま');
     assert.equal(amended.internalTask.kind, 'pulse');
-    assert.equal((await restored.snapshot()).records.find((r) => r.id === 'b').costUsd, .5, 'ほかの行は変えない');
+    assert.equal(readUsage(dir).records.find((r) => r.id === 'b').costUsd, .5, 'ほかの行は変えない');
     assert.equal(await restored.amend('missing', { id: 'missing', backend: 'codex' }), false, '無い行は作らない');
     server = await startServer({ dataDir: path.join(dir, 'server'), env: { PLEIAD_BACKENDS: 'codex', PLEIAD_CODEX_BIN: `node "${path.resolve('tests/lib/fake-codex.mjs')}"` } });
     client = await open({ port: server.port, token: server.token, autoAllow: true });

@@ -6,6 +6,7 @@
 // tests/browser/frame-nav-history.test.ts は題の決め方を jsdom で確かめるが、要素の探し方は試験の中に写している。
 // こちらは本番の配線のまま動かすので、配線の要素の名前を書き違えると落ちる。
 // 実行: npm run build:web の後に node tests/browser/nav-history-titles.mjs
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';

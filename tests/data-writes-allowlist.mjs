@@ -35,13 +35,8 @@ export const DATA_WRITES = [
   { file: 'core/pleiad-skills.mjs', sites: 1, targets: [
     { name: 'skills/<名前>/SKILL.md（アカウントの層）/ skills-host/<名前>/SKILL.md（この PC の層）', limit: 'MAX_SKILLS=100 個・1 つ MAX_BODY=64KB（保存のとき検査）', reason: 'Pleiad が持つ Skill の手順書。1 つ 1 ファイルで、保存のたびにその 1 つだけ書く（削除は、その Skill のフォルダーだけを消す）' },
   ] },
-  { file: 'core/schema-migration.mjs', sites: 9, targets: [
+  { file: 'core/schema-migration.mjs', sites: 3, targets: [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
-    { name: 'backup-schema1-<日時>/（移行前の JSON と形式番号の写し）', limit: '移行 1 回につき JSON 5 つまで。移行前の大きさのまま増えない', reason: '移行前のデータの写し（docs/desktop-releases.md「適用とデータ保護」）。書き換えない。自動では消さない' },
-    { name: 'backup-schema2-<日時>/（pleiad.db・data-schema.json・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大3ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式2→3の照合・復旧用の写し。追加した2箇所は形式番号のコピーと旧記憶履歴の保存。DBはVACUUM INTOで写し、以後の履歴更新はmemory_stateの行で行う（docs/specs/host.md）' },
-    { name: 'backup-schema3-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式3→4（会話の ToDo の表を足す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
-    { name: 'backup-schema4-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式4→5（ページとデータベースの表を足す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
-    { name: 'backup-schema5-<日時>/（pleiad.db・data-schema.json・memory/user.md・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大 4 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式5→6（全 bot 共通の記憶の層を無くす）の復旧用の写し。写しを書く箇所は 1 つの部品（無ければ何もしない）にまとめた。DB は VACUUM INTO で写す。自動では消さない' },
     { name: 'backup-schema6-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式6→7（スレッドの bot の ToDo を会話から bot とスレッドの組へ移す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
   ] },
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
@@ -61,9 +56,6 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/agent-tasks.mjs', sites: 2, targets: [
     { name: 'agent-tasks-errors.log', limit: 'LOG_MAX=64KiB。超えたら新しい半分だけ残す', reason: '保存障害の記録。DB に書けないときの記録なので DB には置けない' },
-  ] },
-  { file: 'core/usage-migrations.mjs', sites: 1, targets: [
-    { name: 'usage.v1-backup.json', limit: '移行の前に 1 回だけ（flag wx。既にあれば書かない）', reason: '直す前の記録の写し。増えない' },
   ] },
   { file: 'core/usage.mjs', sites: 1, targets: [
     { name: 'usage-quota.json', limit: 'エージェントごとに 1 つ（QUOTA_SNAPSHOTS_MAX=20）。固定の小ささ', reason: '使用枠の正本（quotaStore）の最後の値。再起動直後に stale 付きで出すための写し。取れたときだけ書く' },
@@ -85,6 +77,9 @@ export const DATA_WRITES = [
     { name: '(環境変数 FAKE_INTERNAL_LOG が指す、試験の一時ファイル。未設定なら書かない)', limit: '設定した試験の内部呼出し 1 回につき 1 行。環境変数が無ければ書かない', reason: '試験専用の身代わりが、内部呼出しへ渡った指示文を確認するための追記ログ。製品のデータ置き場には書かない', appendOnly: true },
     { name: '(環境変数 PLEIAD_FAKE_MODELS が指すファイル + .calls。試験の一時ファイル。未設定なら書かない)', limit: '設定した試験の models() 1 回につき 1 行。環境変数が無ければ書かない', reason: '試験専用の身代わりが、モデル一覧の取り直し（{ refresh }）が走ったかを確認するための追記ログ。製品のデータ置き場には書かない', appendOnly: true },
     { name: '(環境変数 PLEIAD_FAKE_STATE_DIR が指すフォルダーの sessions.json。試験の一時フォルダー。未設定なら書かない)', limit: '設定した試験の fake の会話の控え 1 ファイル（会話数に比例するが、試験の数件）。環境変数が無ければ書かない', reason: '試験専用の身代わりが、サーバーの再起動をまたいで会話を引き継げること（共通の試験 backend-common の「再起動後の続き」）を確認するための控え。製品のデータ置き場には書かない' },
+  ] },
+  { file: 'core/backends/devin-retention.mjs', sites: 1, targets: [
+    { name: 'devin/sessions/cli/sessions.db（Devin CLI の会話の DB。Pleiad のデータではない）。作り直しの写しは同じ場所の sessions.db.shrink-tmp', limit: '残す会話の大きさ（消した分の空きを返すので、整理のたびに小さくなる）。写しは 1 つだけで、置き換えるか失敗で消す', reason: 'Devin は保持も縮小もしないので、古い会話を消した後に VACUUM INTO の写しへ入れ替えて空きをファイルから返す（rename 1 回）。写しの件数と整合性を確かめてから置き換え、ほかのプロセスが開いている間・容量が足りないときは何もしない' },
   ] },
   { file: 'core/backends/devin-config.mjs', sites: 3, targets: [
     { name: 'devin/metadata-config/devin/config.json', limit: '固定 1 ファイル。METADATA_CONFIG の 7 個の import 無効化と hooks/auto_update/notify だけ（1 KiB 未満）', reason: 'モデル一覧の取得を専用 cwd と固定設定で行う。利用者の設定・認証情報をコピーせず、会話数によって増えない' },
@@ -159,17 +154,25 @@ export const DATA_WRITES = [
     { name: 'voice-models/<VOICE_MODEL.file>（取り込み中は同じ場所の .<UUID>.part）', limit: 'VOICE_MODEL の 1 ファイル（約 28MB。maxBytes=64MB を超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
       reason: '話者を分けるモデル（CAM++）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も声の特徴も書かない' },
   ] },
+  { file: 'core/voice/stt-speech.mjs', sites: 1, targets: [
+    { name: 'voice-models/cohere-transcribe-2.0/<sha256>/LICENSE', limit: '重みの版ごとに同梱の LICENSE 1 ファイル（約 12 KB）。再取得時は同じ場所に上書きする',
+      reason: '別途取得する Cohere Transcribe 2.0 の重みの隣に Apache License 2.0 の全文を置く' },
+  ] },
+  { file: 'core/voice/tts-qwen.mjs', sites: 1, targets: [
+    { name: 'voice-models/qwen3-tts-1.7b/<sha256>/LICENSE', limit: '重みの版ごとに同梱の LICENSE 1 ファイル（約 12 KB）。再取得時は同じ場所に上書きする',
+      reason: '別途取得する Qwen3-TTS の重みの隣に Apache License 2.0 の全文を置く' },
+  ] },
   { file: 'core/voice/model-download.mjs', sites: 2, targets: [
     { name: 'voice-models/<STT_MODEL.dirName>/<各ファイル>（取り込み中は同じ場所の .<UUID>.part）', limit: 'STT_MODEL の 5 ファイル（合わせて約 600MB。1 つごとに決まった大きさを超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
       reason: '声を文字にするモデル（Cohere Transcribe 2 Nano int4）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も文字も書かない' },
   ] },
   { file: 'core/call/records.mjs', sites: 1, targets: [
-    { name: 'call-records.json', limit: 'RECORDS_MAX=500 件（書くとき古いものから捨てる）。1 件は通話の id・チャンネル・スレッド・時刻・入った人の uid（部屋は CALL_MAX=6 人）・画面共有の印の投稿 id（200 件まで）。orgs は組織ごとに 1 行で、止めた組織だけ持つ',
-      reason: '終わった通話の控え（ホスト側。docs/specs/host.md「終わった通話をページに残す」）。通話が終わったときと組織の決まりを変えたときだけ丸ごと書く。入った人の PC が数日のうちにページへ写すための控えで、件数の上限で固定の大きさに収まる' },
+    { name: 'call-records.json', limit: '保存を止めた組織ごとに 1 行。既存の通話記録は増やさない',
+      reason: '組織の管理者が通話記録の保存設定を変更したときだけ書く' },
   ] },
   { file: 'core/call/pages.mjs', sites: 1, targets: [
     { name: 'call-pages.json', limit: 'PAGES_MAX=2000 件（書くとき終わりの古いものから捨てる）。1 件は通話の id・ページの id・題・ホスト・チャンネル・スレッド・終わりの時刻の 1 行',
-      reason: 'どの通話をこの PC のどのページに写したかの対応（docs/specs/host.md「終わった通話をページに残す」）。書き起こしの本文はページ（DB の行）に置き、ここは対応だけ。通話のページを作ったときと、人が消したページに印を付けたときだけ丸ごと書く' },
+      reason: 'どの通話をこの PC のどのページに写したかの対応（docs/specs/host.md）。書き起こしの本文はページ（DB の行）に置き、ここは対応だけ。通話のページを作ったときと、人が消したページに印を付けたときだけ丸ごと書く' },
   ] },
   { file: 'core/schedule.mjs', sites: 1, targets: [
     { name: 'schedule.json', limit: '予約中の再開・送信の件数。実行すると行が消える', reason: '台帳。通常は数件。件数に上限は無い', unbounded: true },
@@ -227,10 +230,7 @@ export const DATA_WRITES = [
     { name: '(置き場の外) 共有の設定フォルダ（~/.claude）の .claude.json', limit: 'CLI 自身が丸ごと書く設定のファイル。足すのは許可した項目（mcpServers・作業場所ごとの数項目）だけで、足りない分だけ。数 KB', reason: 'コネクターを使う会話の CLI に、ホームの設定の許可した項目を渡す。足す物が無ければ書かない。CLI と同じ印（<ファイル>.lock のフォルダ）を取り、印の中で読み直して足りない分だけ足し、一時ファイルに書いて名前を付け替える（途中の状態を CLI に読ませない。付け替えの直前に変わっていたらやり直し、書いた後に読み直して確かめる）。壊れている・オブジェクトでなければ書かない' },
   ] },
   { file: 'core/claude-sdk.mjs', sites: 1, targets: [
-    { name: 'claude-sdk/consent.json', limit: '固定（{ acceptedAt, reason?, evidence? }）', reason: 'Claude Agent SDK の取得への同意の印。「取得する」を押したときと、前の版から Claude を使っていた人をみなしたときだけ書く' },
-  ] },
-  { file: 'core/claude-sdk-legacy.mjs', sites: 1, targets: [
-    { name: 'claude-sdk/legacy-check.json', limit: '固定（{ checkedAt, existingClaudeUser }）', reason: '前の版から Claude を使っていた形跡を見た結果（無かった）の印。一度だけ書き、以後は見直さない' },
+    { name: 'claude-sdk/consent.json', limit: '固定（{ acceptedAt, reason?, evidence? }）', reason: 'Claude Agent SDK の取得への同意の印。「取得する」を押したときだけ書く' },
   ] },
   { file: 'core/claude-sdk-install.mjs', sites: 4, targets: [
     { name: 'claude-sdk/<版>/（npm の tarball の中身）', limit: 'MAX_UNPACKED=256MiB（実物は 0.3.288 で 5 MB ほど）。固定の版と、最後に使った 1 つ前の版だけ残す（cleanupSdk）', reason: '取ってきた SDK。一時フォルダーに展開して確かめてから名前を替えて置き、書き換えない' },
@@ -302,7 +302,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/holder/holder.mjs', sites: 2, targets: [
     { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.json', limit: '固定の小ささ（pid・パイプの名前・秘密・世代・版）。保持役 1 つにつき 1 ファイル', reason: 'サーバーがターンの保持役のパイプにつなぐための名前・秘密（権限 0600。起動ごとに書き直し、終了で自分のものだけ消す。データ置き場には書かない。docs/specs/desktop.md）' },
-    { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.spool/<pid>-<番号>.seg', limit: '子ごとに DEFAULT_MAX_SPOOL_BYTES=1GiB（メモリの分と合わせた記録の上限。超えたら古い行から捨てる）。ファイルは DEFAULT_SPOOL_SEGMENT_BYTES=16MiB ごとに分け、中の行が全部捨てられたものから消す。子の記録を手放したとき・保持役が終わるとき・次の保持役が起きるときに残りを消す', reason: '保持役の子の記録のうち、メモリの上限（DEFAULT_MAX_RECORD_BYTES=32MiB）を超えた古い行の逃がし先。付け直しは走っているターンの印から後を全部読み直すので、長いターンの記録をメモリだけで持つと欠ける（無停止の更新。docs/specs/host.md「記録の欠け」）。区切りの末尾へ足していくだけで、丸ごとは書かない。データ置き場には書かない' },
+    { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.spool/<pid>-<番号>.seg', limit: '子ごとに DEFAULT_MAX_SPOOL_BYTES=1GiB（メモリの分と合わせた記録の上限。超えたら古い行から捨てる）。ファイルは DEFAULT_SPOOL_SEGMENT_BYTES=16MiB ごとに分け、中の行が全部捨てられたものから消す。子の記録を手放したとき・保持役が終わるとき・次の保持役が起きるときに残りを消す', reason: '保持役の子の記録のうち、メモリの上限（DEFAULT_MAX_RECORD_BYTES=32MiB）を超えた古い行の逃がし先。付け直しは走っているターンの印から後を全部読み直すので、長いターンの記録をメモリだけで持つと欠ける（無停止の更新。docs/specs/host.md）。区切りの末尾へ足していくだけで、丸ごとは書かない。データ置き場には書かない' },
   ] },
   { file: 'core/server-log.mjs', sites: 1, targets: [
     { name: '(置き場の外) 版ごとの実行場所（PLEIAD_SERVER_LOG）の logs/server.log と、1 世代前の server.log.old', limit: 'SERVER_LOG_MAX_BYTES=1MB を超えたら .old へ回す（2 つで約 2MB まで）', reason: 'main の子でない形で起こしたサーバー（stdio が無い）の標準出力・標準エラー。起動の失敗の理由を main が末尾から読む。追記だけで、回すときは名前を替えるだけ', appendOnly: true },
@@ -373,6 +373,9 @@ export const DATA_WRITES = [
   ] },
   { file: 'desktop/panel-window.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData/panel-window.json', limit: '最後の位置と大きさ、ディスプレイ ID の 1 件（数値 5 個）', reason: '右パネルを前と同じ場所に開くため、閉じるたびに上書きする' },
+  ] },
+  { file: 'desktop/call-window.cjs', sites: 1, targets: [
+    { name: '(置き場の外) Electron の userData/call-window.json', limit: '最後の位置と大きさ、ディスプレイ ID の 1 件（数値 5 個）', reason: '通話の別窓を前と同じ場所に開くため、閉じるたびに上書きする' },
   ] },
   { file: 'desktop/server-port.cjs', sites: 1, targets: [
     { name: '(置き場の外) Electron の userData の、前回のポート', limit: '固定（{ port }）', reason: '画面の origin を保つための印' },
@@ -452,7 +455,8 @@ export const DATA_WRITES = [
   { file: 'core/image-import.mjs', sites: 1, targets: [
     { name: 'uploads/<会話>/<時刻>_<名前>.(png|jpg|gif|webp|avif)', limit: '1 枚 IMPORT_MAX_BYTES=10MiB・同時 IMPORT_MAX_ACTIVE=6 件・1 回の貼り付けで 20 枚（貼る側）。先頭のバイトを確かめた画像だけ', reason: '貼り付けた HTML の画像の写し。添付と同じ置き場で、書き換えない（同名は枝番）' },
   ] },
-  { file: 'core/server.mjs', sites: 5, targets: [
+  { file: 'core/server.mjs', sites: 6, targets: [
+    { name: 'own-host-id', limit: '固定（26 文字 1 つ・初回だけ書く）', reason: 'このホストの ID。画面へ hello で渡す宛先の型（Remote を使わない手元でも宛先を決められるように）' },
     { name: 'compaction-schedule.json', limit: '予約中の会話の数。猶予 8 分で捨てる一時のもの', reason: '自動圧縮の予約の台帳' },
     { name: 'onboarding.json', limit: '固定', reason: '初回表示済みの印とセットアップ結果' },
     { name: 'uploads/<会話>/<時刻>_<名前>', limit: '添付 1 つ 1 ファイル（ATTACH_MAX_BYTES=100MiB）', reason: '成果物（書き換えない）' },

@@ -5,6 +5,7 @@
 // ゲストの所には作る・消す入口が出ない。メニューの「＋ ワークスペースを追加」で作れ（名前は Plus と同じ 100 字まで）、切り替えた直後でも作れる。
 // Plus が支払いを求めたら、ダイアログが理由を言い、実行のボタンが支払いの画面を開くものに替わる。
 // WORKSPACE_SWITCH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -120,7 +121,11 @@ try {
       }
       await trigger().waitFor();
     };
-    const triggerIs = name => page.waitForFunction(value => document.querySelector('.side-rail > .workspace-trigger')?.getAttribute('title') === value, name);
+    // 名前が替わった後も、会話の読み直しで引き出しが閉じる。切り替えが済んでから一覧を開く。
+    const triggerIs = name => page.waitForFunction(value => {
+      const button = document.querySelector('.side-rail > .workspace-trigger');
+      return button?.getAttribute('title') === value && !button.matches('[data-switch=asking], [data-switch=loading]');
+    }, name);
     // 選んである行は、チェックの印（CSS の content）が名前に付く。名前は含むかで合わせる
     const choice = name => menu().getByRole('menuitemradio', { name: new RegExp(name) });
     const openMenu = async () => {

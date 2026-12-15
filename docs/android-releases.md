@@ -75,7 +75,7 @@ PLY_ANDROID_KEY_PASSWORD=…
 - **Android のアイコン**: `res/mipmap-*/` の `ic_launcher`（旧式の角丸）・`ic_launcher_round`（旧式の丸）・`ic_launcher_foreground`（adaptive の前景。透過）・`ic_launcher_monochrome`（Android 13 のテーマアイコン）。adaptive の地は `values/ic_launcher_background.xml`（`#3A499E`）、`mipmap-anydpi-v26/ic_launcher(_round).xml` が前景・地・monochrome をまとめる。テーマアイコンは本体と尾を 1 色、折り目だけ 55% の濃さにして、1 色でも P の折り目が残る形。
 - **スプラッシュ**: `res/drawable*/splash.png`（明。白地に ink 色の印）と `drawable-night/`・`drawable-{port,land}-night-*/`（暗。`#1b1c23` の地に明るい印）。印は短い辺の約 30%。Android 12 以降の起動画面は OS が adaptive アイコンを出すので、このアイコンが自動で効く。
 - **通知の小アイコン**（`drawable/ic_stat_pleiad.xml`）は今の P の線画のまま替えない（24dp のステータスバーでは、印のシルエットだと折り目が潰れる）。
-- **iOS**: 同じ印を [ios.md](ios.md)「アイコンとスプラッシュ」に書いた。Play ストアの 512 px のアイコンは `docs/play-store/icon-512.png`（アップロードは下の「Play Console でやること」の手作業で、ここでは上げない）。
+- **iOS**: 同じ印を [ios.md](ios.md)に書いた。Play ストアの 512 px のアイコンは `docs/play-store/icon-512.png`（アップロードは下の「Play Console でやること」の手作業で、ここでは上げない）。
 
 ### 作り方（再生成）
 

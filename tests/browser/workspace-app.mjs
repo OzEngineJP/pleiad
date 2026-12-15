@@ -1,5 +1,6 @@
 // Pleiad's built web app with the shared frame. The pages and databases live in (a fake) Pleiad Plus; the desktop screen
 // reaches them through the host's relay (core/plus/workspace-pages.mjs), signed in with the host's own Plus login.
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -232,7 +233,10 @@ try {
       if (width === 360) {
         const addView = database.getByRole('button', { name: 'ビューを追加', exact: true });
         const filter = database.getByRole('button', { name: '絞り込み', exact: true });
-        assert.equal((await addView.boundingBox()).y, (await filter.boundingBox()).y);
+        const firstTab = database.getByRole('tab').first();
+        const addBox = await addView.boundingBox();
+        assert.equal(addBox.y, (await firstTab.boundingBox()).y);
+        assert.ok((await filter.boundingBox()).y >= addBox.y + addBox.height);
       }
       const mock = mockPath && artifactDir ? await context.newPage() : undefined;
       let preview;
@@ -245,7 +249,8 @@ try {
       }
       try {
         for (const view of fixture.views) {
-          await database.getByRole('tab', { name: view.name, exact: true }).click();
+          const tab = database.getByRole('tab', { name: view.name, exact: true });
+          if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
           await database.locator(`.workspace-db-${view.kind}`).first().waitFor();
           if (preview) {
             await preview.locator(`[data-act=db-view][data-value$=":${view.kind}"]`).first().click();
@@ -282,6 +287,7 @@ try {
       await page.locator('#setupPanel').waitFor();
       if (width === 360) await page.locator('#settingsOpener').click();
       await shot('settings', 'settings-agents');
+      await page.locator('#settings-category-general').click();
       await page.locator('#inputTab').click();
       await page.locator('#inputPanel:not([hidden]) .nf-section').waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);

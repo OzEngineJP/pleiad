@@ -17,7 +17,7 @@ module.exports = { ...config, ...(process.env.PLY_ELECTRON_DIST ? { electronDist
   // mac の公証は自前の afterSign（scripts/notarize-mac.cjs。長い間隔の再試行つき）で行う。mac 以外では何もしない
   afterSign: require.resolve('./scripts/notarize-mac.cjs'),
   // β・安定版は latest*.yml（prerelease の印で β と安定版を分ける。名前では分けない）、α は alpha*.yml だけを作る。
-  // α の Release に latest*.yml を載せないので、α を知らない版は α を入れられない（desktop/release-channel.cjs・docs/desktop-releases.md「α 版」）
+  // α の Release に latest*.yml を載せないので、α を知らない版は α を入れられない（desktop/release-channel.cjs・docs/desktop-releases.md）
   publish: [{ provider: 'github', owner, repo, private: true, channel: builderChannel(releaseKind(require('./package.json').version) ?? 'stable'), releaseType: 'draft' }],
   generateUpdatesFilesForAllChannels: false,
 };

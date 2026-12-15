@@ -1,4 +1,4 @@
-// fake サーバーで案内とログインを済ませて実行する。docs/design-system.md §6・会話の圧縮。
+// fake サーバーで案内とログインを済ませて実行する。docs/design-system.md・会話の圧縮。
 // 稼働表示は会話の筋（#thread）の末尾の節。筋はその点の中心で終わり、ほかの発言の本文と同じ列に弧・衛星、その右に文言。
 // 入力欄の上の帯（#contextStrip）は作業・文脈・使用量だけで、右のパネルで列が狭まっても列の中に収める。
 // 入力欄は履歴の下端に重ねる。末尾までスクロールしたら、稼働表示は帯と入力欄の上に出る。
@@ -19,7 +19,7 @@ async page => {
     await page.locator('#abort').waitFor({ state: 'hidden' });
   };
   // 右の欄を開け閉めする。開くのは頭の行のアイコン（#browserEntry）、開いている間はそのアイコンがタブの列の右端の ✖ へ受け渡され
-  // （.entry-handed で並びから外れる）、閉じる役は ✖ が持つ（docs/design-system.md「会話の頭の行のアイコン」）。
+  // （.entry-handed で並びから外れる）、閉じる役は ✖ が持つ（docs/design-system.md）。
   // 開閉のばねが止まり、受け渡しが済む（移る絵が消え、止まった側の本物だけが見える）まで待つ
   const panel = async open => {
     const shown = await page.evaluate(() => document.body.classList.contains('file-preview-open'));
@@ -28,7 +28,7 @@ async page => {
       const body = document.body, fp = document.querySelector('#filePreview'), flier = document.querySelector('.panel-flier');
       const seen = n => !!n && !n.hidden && getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().width > 0;
       const still = !body.classList.contains('file-preview-moving') && !body.classList.contains('file-preview-leaving') && !fp.classList.contains('fp-leaving') && !seen(flier);
-      return still && body.classList.contains('file-preview-open') === open && seen(document.querySelector('#browserEntry')) === !open;
+      return still && body.classList.contains('file-preview-open') === open && seen(document.querySelector('#browserEntry')) === (!open && !matchMedia('(max-width: 700px)').matches);
     }, open, { timeout: 10_000 });
   };
   const measure = () => page.evaluate(() => {
@@ -72,7 +72,7 @@ async page => {
       usage: q('#usageChip').offsetParent ? box(q('#usageChip')) : null,
     };
   });
-  const cases = [{ name: 'スマホ 360', width: 360 }, { name: 'PC 1280', width: 1280 }, { name: 'PC 1280 パネル', width: 1280, panel: true }];
+  const cases = [{ name: 'スマホ 360', width: 360 }, { name: 'PC 1280', width: 1280 }, { name: 'PC 1440', width: 1440 }, { name: 'PC 1280 パネル', width: 1280, panel: true }];
   const shape = async (kind, c) => {
     await page.setViewportSize({ width: c.width, height: 800 });
     await panel(!!c.panel);
@@ -102,7 +102,7 @@ async page => {
     // 文脈と使用量だけなら 402px にそのまま入る。作業ボタンも並ぶと入り切らないので詰めた形（.compact）にする
     if (c.panel) check(`${at}: パネルで狭まった列に${r.work ? '詰めた帯' : '帯'}が収まる`, r.strip.width < 700 && r.stripRight <= r.strip.right + 0.5 &&
       (!r.work || /\bcompact\b/.test(r.stripClass)), r);
-    if (c.width === 1280 && !c.panel && r.work) check(`${at}: 760px 列に作業・文脈・使用量が 1 行`, Math.abs(r.strip.width - 760) < 1 &&
+    if (c.width >= 1280 && !c.panel && r.work) check(`${at}: 入力欄と同じ列に作業・文脈・使用量が 1 行`, Math.abs(r.strip.width - 760) < 1 &&
       r.context && r.usage && r.work.right <= r.context.left && r.context.right <= r.usage.left && Math.abs(r.work.top + r.work.height / 2 - (r.usage.top + r.usage.height / 2)) < 2, r);
     return r;
   };

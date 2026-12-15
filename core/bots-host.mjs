@@ -52,6 +52,7 @@ import { createBotEnablement } from './bots/enablement.mjs';
 import { createMemoryService } from './memory/service.mjs';
 import { createMemoryLearner } from './memory/learn.mjs';
 import { createDispatcher } from './bots/dispatch.mjs';
+import { createCallBots } from './bots/call-turn.mjs';
 import { createBotNextActions } from './bots/next-actions.mjs';
 import { createRoutineService } from './routines/service.mjs';
 import { clock as routinesClock } from './routines/clock.mjs';
@@ -244,6 +245,7 @@ export function createBotHost(deps) {
   return {
     enablement,
     currentSessionOf,
+    createCallBots: options => createCallBots({ ...options, host, channels, bots, memory }),
     async withPost(args, author, fn) {
       await requirePost(args, author);
       return withPost(args, author, async () => { await requirePost(args, author); return fn(); });
@@ -315,7 +317,7 @@ export function createBotHost(deps) {
     onTurnEnd: guard('onTurnEnd', async (turn, end) => {
       try { await dispatch.onTurnEnd(turn, end); } finally { await routines.onTurnEnd(turn, end); }
     }),
-    onPermission: guard('onPermission', (card, phase) => { dispatch.onPermission(card, phase); routines.onPermission(card, phase); }),
+    onPermission: guard('onPermission', (card, phase, options) => { dispatch.onPermission(card, phase); routines.onPermission(card, phase, options); }),
     onSessionDone: guard('onSessionDone', (sessionId, outcome) => routines.onSessionDone(sessionId, outcome)),
     routineNoticeQuiet: guard('routineNoticeQuiet', (args) => routines.noticeQuiet(args), false),
     onCompacted: guard('onCompacted', (sessionId) => dispatch.onCompacted(sessionId)),

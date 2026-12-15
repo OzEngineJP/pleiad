@@ -326,8 +326,8 @@ export default async function (t) {
         w.posts.push(lynxAt('p_lynx12', '@Owl 確認して'));
         await w.d.onPosted(w.posts.at(-1), w.channel, { bySession: 's2' });
         if (held) {
-          w.sessions.s1.childHosts = { hosts: ['host-a'] };
-          w.sessions.s2.childHosts = { hosts: ['host-a', 'host-b'] };
+          w.sessions.s1.childHosts = { hosts: ['hostazzzzzzzzzzzzzzw6qh4kg'] };
+          w.sessions.s2.childHosts = { hosts: ['hostazzzzzzzzzzzzzzw6qh4kg', 'hostbzzzzzzzzzzzzzzq4kuqxt'] };
         }
         delete w.threads['c_1/p_root'].sessions.b_2;
         // 人の途中送信で投稿を分ける。分けた投稿の @Lynx の配りは流したまま（b_2 の wake で止まる）

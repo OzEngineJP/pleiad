@@ -1,7 +1,7 @@
 import { t } from './i18n.mjs';
 import { relTime } from './dom.mjs';
 import { requestTodoReveal } from './todo-reveal.mjs';
-// 通知の画面（承認済み 2026-10-06 の一覧を、左のアイコンの列の 1 画面へ昇格。docs/design-system.md「通知の一覧」）。
+// 通知の画面（承認済み 2026-10-06 の一覧を、左のアイコンの列の 1 画面へ昇格。docs/design-system.md）。
 // 左の列のアイコン「通知」→ 左に一覧（検索・絞り込み・未読のみ・すべて既読）、右に通知先（会話・スレッド・承認）の 2 面。
 // サーバーの notifications.*（core/ops/notifications.mjs）を読む。未読の元は core/read-marks.mjs の 1 つで、この画面は未読を数えない。
 //
@@ -59,7 +59,7 @@ export function describeNotification(n, t, titleOf = () => '') {
     line = name ? t('inbox.line.failed.named', { name }) : title ? t('inbox.line.failed.titled', { title }) : t('inbox.line.failed.plain');
   } else if (n.kind === 'call') {
     // チャンネルの通話が始まった（C6）。押すとそのチャンネルを開く（頭の電話から入れる）
-    line = t('inbox.line.call');
+    line = n.event === 'missed' ? t('channels:call.history.missed', { name: n.from?.name ?? '' }) : t('inbox.line.call');
   } else if (n.kind === 'done') {
     if (n.target?.channelId && n.target.channelId !== 'home') line = t('notify.completed');
     else line = title ? t('inbox.line.done.titled', { title }) : t('inbox.line.done.plain');
@@ -87,6 +87,9 @@ export function describeNotification(n, t, titleOf = () => '') {
  */
 export function notificationTarget(n) {
   const target = n?.target ?? {};
+  if (n?.kind === 'call' && n.event === 'missed' && n.room?.kind === 'channel' && target.postId) {
+    return { ...target, threadId: target.postId };
+  }
   if ((n?.kind === 'done' || n?.kind === 'failed') && target.channelId && target.channelId !== 'home') {
     const { sessionId, uuid, ...place } = target;
     return place;
@@ -96,7 +99,7 @@ export function notificationTarget(n) {
 
 export function mountClientNotificationInbox({
   uiStore, conversationSupport, openNotificationTarget, state, narrowView,
-  createNotificationInbox, registerNotificationArea,
+  createNotificationInbox, registerNotificationArea, hosts, invokeOn,
 }) {
   // 通知の画面（web/ui/data/notification-inbox.mjs が件数と一覧、web/ui/conversation-support/NotificationList.tsx が左の一覧）
   // ToDo の返事待ちの行は、会話・スレッドを開き終えたら、開いた先の ToDo にその項目を見せてもらう（web/todo-reveal.mjs）
@@ -109,7 +112,7 @@ export function mountClientNotificationInbox({
     return opened;
   };
   const notificationInbox = createNotificationInbox({ store: uiStore,
-    invoke: conversationSupport.invoke, openTarget, narrow: () => narrowView.matches });
+    invoke: conversationSupport.invoke, openTarget, narrow: () => narrowView.matches, hosts, invokeOn });
   registerNotificationArea({
     store: uiStore, actions: notificationInbox, t, relTime,
     titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },

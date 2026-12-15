@@ -138,6 +138,18 @@ Open "Bots" in the sidebar, press "+" next to "DM", and choose a member. To retu
 
 Only the two of you can read the conversation. Bots won't respond even if you mention them with `@`, and they don't save the conversation to memory. Posts and replies from the other member follow your notification settings for mentions.
 
+## Make a call
+
+Press "Start a call" in a channel, thread, or DM. In a DM with another member, you can talk one-on-one. In the desktop app, calls open in a separate window. Minimize it to switch to a compact view.
+
+The person you call gets an incoming call notification. If they don't answer, they see a missed call and you can press "Call again" while the call is still open.
+
+If you start a call in a DM or thread, messages you type during the call go to that DM or thread. In a channel, they go to a new thread created when the call starts.
+
+The transcript appears on the call screen. It isn't posted to the chat. The conversation shows when the call started and ended and who joined.
+
+In channels and threads, bots don't join automatically. Choose "Add a bot" on the call screen to add one. In a DM with a bot, the bot joins from the start. On your organization's cloud, voice is available only in DM calls between you and a bot.
+
 ## Call a bot with @
 
 Type `@` in the input of a channel or its thread to see bot suggestions. The bot you pick becomes one block of "face + name", and one Backspace or the block's "×" removes it. You can line up as many as you like, and all of them are reached. After sending, the recipients still show as blocks in the bot's color.

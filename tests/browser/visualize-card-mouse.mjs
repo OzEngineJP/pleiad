@@ -4,12 +4,12 @@
 //   - 実座標のクリックで「広げる」（その場で広げる）と「ページで開く」（右の欄へ）を別々に確かめる
 //   - キーボード（フォーカス + Enter）も変わらず動く
 // 実行: node tests/browser/visualize-card-mouse.mjs
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs/promises';
-import http from 'node:http';
+import { startServer } from '../lib/server.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { createIsolatedRoutes } from '../../core/isolated-routes.mjs';
 import { startIsolatedServer } from '../../core/isolated-server.mjs';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
@@ -29,7 +29,6 @@ const dataDir = path.join(scratch, 'data');
 const work = path.join(scratch, 'work');
 await fs.mkdir(work, { recursive: true });
 await fs.mkdir(dataDir);
-  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 let main, isolated, browser;
 try {
@@ -44,13 +43,13 @@ try {
 
   // 会話の列に見立てた親のページ（127.0.0.1）。React の提示カード・style.css・橋を使う
   const fixture = `<!doctype html><html lang="ja"><meta charset="utf-8">
-<script type="importmap">{"imports":{"i18next":"/node_modules/i18next.js"}}</script>
-<link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/style.css">
+<script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs","@tanstack/query-core":"/generated/query.mjs"}}</script>
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/style.css">
 <style>body{margin:0;background:var(--surface-paper)}main{margin:0}#thread{--col:760px;--gut:72px;width:760px;margin:0 auto}#thread .mw .mw-body{position:relative;padding:0 40px 80px}</style>
 <main><div id="thread"><div class="mw"><div class="mw-gutter"></div><div class="mw-body" id="body"></div></div></div></main>
 <script type="module">
-import { createThreadPresentation } from '/web/generated/react.mjs';
-import { configureIsolatedOrigin, configureVisualizationTabs } from '/web/visualize-frame.mjs';
+import { createThreadPresentation } from '/generated/react.mjs';
+import { configureIsolatedOrigin, configureVisualizationTabs } from '/visualize-frame.mjs';
 window.opened = [];
 configureIsolatedOrigin({ port: ${isolated.port} });
 configureVisualizationTabs({ sessionId: () => 'one', connected: () => true, openTab: args => window.opened.push(args) });
@@ -61,26 +60,17 @@ document.querySelector('#body').append(card);
 window.card = card;
 window.ready = true;
 </script>`;
-  main = http.createServer(async (req, res) => {
-    try {
-      const p = new URL(req.url, 'http://x').pathname;
-      if (p === '/fixture') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end(fixture); }
-      const file = p === '/node_modules/i18next.js' ? path.join(repo, 'node_modules/i18next/dist/esm/i18next.js')
-        : path.join(repo, 'web', decodeURIComponent(p.replace(/^\/web(?=\/)/, '')));
-      if (!file.startsWith(repo + path.sep)) { res.writeHead(404); return res.end(); }
-      res.setHeader('content-type', p.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
-      res.end(await fs.readFile(file));
-    } catch (e) { res.writeHead(500); res.end(e.message); }
-  });
-  await new Promise(resolve => main.listen(0, '127.0.0.1', resolve));
-  const mainPort = main.address().port;
-
+  main = await startServer({ dataDir: path.join(scratch, 'main') });
   browser = await chromium.launch({ headless: true,
     ...(process.env.VISUALIZE_CARD_MOUSE_CHROME ? { executablePath: process.env.VISUALIZE_CARD_MOUSE_CHROME } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.goto(`http://127.0.0.1:${mainPort}/fixture`);
+  // 親も実際にループバックから読み込む。合成した応答では Chromium が隔離先をローカルネットワークとして遮断する。
+  const origin = `http://127.0.0.1:${main.port}`;
+  await page.request.get(`${origin}/?token=${main.token}`);
+  await page.goto(`${origin}/tokens.css`);
+  await page.setContent(fixture);
   await page.waitForFunction(() => window.ready, null, { timeout: 15000 }).catch(error => {
     throw errors.length ? new AggregateError([error, ...errors], errors.join('\n')) : error;
   });
@@ -178,7 +168,7 @@ window.ready = true;
 } finally {
   await browser?.close();
   await isolated?.close?.();
-  if (main?.listening) await new Promise(resolve => main.close(resolve));
+  await main?.stop();
   await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
 }
 console.log(failures ? `NG ${failures}` : 'OK');

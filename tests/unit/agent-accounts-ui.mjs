@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
 import { readFile } from 'node:fs/promises';
 import { createMainControls } from '../../web/composer/main-controls.mjs';
+import { channelHosts } from '../../web/workspace-hosts.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
@@ -113,6 +114,29 @@ export default async function test(t) {
       try {
         controls = createMainControls(ports);
         await tick(); await tick();
+        // Plus は一覧を先に通知し、その後の接続状態で土台が決まる。
+        let listed, changed;
+        const plusHost = { status: { state: 'loading-hosts' }, hosts: [],
+          subscribeHosts(fn) { listed = fn; }, subscribeStatus(fn) { changed = fn; } };
+        const browser = createMainControls({ ...ports, plusHost, runtime: { conversationOnly: true },
+          hostConnections: { hostConnection: () => ({ state: 'ready' }) } });
+        const cloud = { id: 'cloudzzzzzzzzzzzzzzsuqzjlw', kind: 'cloud', status: 'ready', workspaces: [{ tenantId: 'org-1', shared: false }] };
+        plusHost.hosts = [cloud, { ...cloud, id: 'private', kind: 'pc' }];
+        listed(plusHost.hosts);
+        await browser.workspaceHostsSettled();
+        assert.equal(browser.defaultHost(), null);
+        plusHost.status = { state: 'ready', host: cloud, hosts: plusHost.hosts };
+        changed?.(plusHost.status);
+        await browser.workspaceHostsSettled();
+        assert.equal(browser.defaultHost(), cloud.id);
+        assert.equal(browser.blockedHost(cloud.id), false);
+        const destinations = channelHosts({ workspace: browser.workspace, ownHostId: () => cloud.id }, 'create');
+        assert.deepEqual(destinations.map(h => [h.id, h.askable]), [[cloud.id, true]]);
+        plusHost.hosts = [];
+        listed(plusHost.hosts);
+        await browser.workspaceHostsSettled();
+        assert.equal(browser.defaultHost(), null);
+        check('会話だけのブラウザー接続でも組織のクラウドがチャンネルと bot の既定の作成先になる');
       } finally {
         process.off('unhandledRejection', onRejection);
         // ほかの suite と、この後の判定のために個人へ戻す（このモジュールは画面全体で 1 つの状態を持つ）

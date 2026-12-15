@@ -40,7 +40,7 @@ export function createLiveTurn(hooks) {
   const {
     thread, log, isRunning, stopping, behind, backgroundCounts, turnStart,
     aiMsg, placeRow, atBottom, followBottom, relayout, onActivity, stopComputer,
-    replaying, painting, nextSeq, projectTool,
+    replaying, painting, nextSeq, projectTool, paintStream: paintStreamImpl = paintStream,
   } = hooks;
 
   // 状態
@@ -277,7 +277,7 @@ export function createLiveTurn(hooks) {
     streamTarget = null;
     if (!target) return;
     const stick = target.isConnected && atBottom();
-    paintStream(target, target.dataset.raw, final === true);
+    paintStreamImpl(target, target.dataset.raw, final === true);
     if (!target.isConnected) return;
     relayout();
     if (stick) log.scrollTop = log.scrollHeight;

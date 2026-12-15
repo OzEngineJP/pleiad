@@ -3,13 +3,15 @@
 //
 // 守ること:
 //  - 取りに行く門は remoteListTargets ただ 1 つ。ここを通らないホストへは口（hostConnection）も張らない
-//    （デスクトップの既定＝この PC だけを見ているときは、ほかのホストへの問い合わせが 0 回）
-//  - 止まっているクラウドのホストは絶対に起こさない（Plus の有料の VM が起きて費用がかかる）。wake は呼ばず、口が ready でなければ何も送らない
+//    （この PC だけを見ているときは、ほかのホストへの問い合わせが 0 回）
+//  - 止まっているクラウドのホストは絶対に起こさない（Plus の有料の VM が起きて費用がかかる）。wake は呼ばず、停止中の読み取りだけを使う
 //  - 取得は最初の描画の後に回す（idle か短い待ち）。ホストごとに下限の間隔（60 秒）を置く
 //  - ワークスペースが替わったら（pleiad:workspace-switched）、ホストごとの入れ物（行・差分の since・取っている最中の返事）を全部捨てて、
 //    下限を待たずに最初から取り直す（前のワークスペースの行を残さない）。取り直しの門は同じ
 //  - 行は noteSessionHost に登録しない（会話の id はホストをまたいで一意でない。web/host-router.mjs の ambiguous-id）
 
+import { hostAccessLost } from './host-connection.mjs';
+import { isOwnHost } from './host-ref.mjs';
 /** 1 ホストから出す行の数（listSessions には limit が無いので、取ったあとに切る） */
 export const REMOTE_LIST_ROWS = 50;
 /** 同じホストを取り直す最短の間隔 */
@@ -28,7 +30,7 @@ const READY = 'ready';
  */
 export function remoteListTargets({ hosts = [], hostPass = () => true, view } = {}) {
   if (!view || view.face !== 'chats' || !view.visible || view.searching) return [];
-  return hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped') && hostPass(h.id));
+  return hosts.filter((h) => h?.id && !isOwnHost(h.id) && (h.askable === true || h.state === 'cloud-stopped') && hostPass(h.id));
 }
 
 /**
@@ -65,7 +67,7 @@ function defaultSchedule(fn) {
  * @param {(hostId: string, rows: object[] | null) => void} o.publish 行を脇へ渡す（null = そのホストの行を消す）
  */
 export function createRemoteSessionLists({
-  view, connectionOf, createSync, publish,
+  view, connectionOf, createSync, publish, onError = () => {},
   schedule = defaultSchedule, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
   minIntervalMs = REMOTE_LIST_MIN_INTERVAL_MS, rowLimit = REMOTE_LIST_ROWS, timeoutMs = REMOTE_LIST_TIMEOUT_MS,
   doc = globalThis.document, win = globalThis.window,
@@ -109,8 +111,8 @@ export function createRemoteSessionLists({
     if (!slot || disposed) return;
     if (next === READY || next === 'cloud-stopped') {
       // 同じ ready の知らせ（能力の読み込みの後など）は、つなぎ直しではない
-      if (slot.ready) return;
-      slot.ready = true;
+      if (slot.ready === next) return;
+      slot.ready = next;
       slot.sync.reset();
       slot.lastAt = -Infinity;
       slot.generation++;
@@ -119,7 +121,8 @@ export function createRemoteSessionLists({
       return;
     }
     slot.ready = false;
-    if (slot.lastAt !== -Infinity || slot.busy || slot.stale) clearRows(slot);
+    if (hostAccessLost(next)) clearRows(slot);
+    else { slot.generation++; slot.busy = null; }
   }
 
   /** 1 ホストを取る。門・間隔・口の状態を満たさなければ何もしない（口が ready でなければ起こさずに待つ） */
@@ -141,7 +144,7 @@ export function createRemoteSessionLists({
       slot.ready = false;
       return Promise.resolve();   // 止まっている・つながっていないホストには送らない。起こさない
     }
-    slot.ready = true;
+    slot.ready = connection.state;
     slot.lastAt = now();
     slot.stale = false;
     const generation = slot.generation;
@@ -159,7 +162,11 @@ export function createRemoteSessionLists({
       }
       if (rows && current()) publish(host.id, remoteRowsOf(rows, rowLimit));
     };
-    const busy = load().catch(() => { /* 取れなければ前の行のまま。次の契機で取り直す */ }).finally(() => {
+    const busy = load().catch(error => {
+      if (!current()) return;
+      if (hostAccessLost(error?.state)) clearRows(slot);
+      onError(host);
+    }).finally(() => {
       if (slot.busy !== busy) return;
       slot.busy = null;
       // 取っている間にターンが終わっていたら、下限が明けた後に取り直す
@@ -184,7 +191,7 @@ export function createRemoteSessionLists({
     const seen = view();
     const hosts = seen?.hosts ?? [];
     // 一覧から消えた・問い合わせてはいけなくなったホストは、行ごと忘れる
-    const keep = new Set(hosts.filter((h) => h?.id && h.id !== 'local' && (h.askable === true || h.state === 'cloud-stopped')).map((h) => h.id));
+    const keep = new Set(hosts.filter(h => h?.id && !isOwnHost(h.id) && !hostAccessLost(h.state) && (h.askable || ['cloud-stopped', 'offline', 'error', 'connecting'].includes(h.state))).map(h => h.id));
     for (const slot of [...slots.values()]) if (!keep.has(slot.hostId)) dropSlot(slot);
     const targets = remoteListTargets({ hosts, hostPass: seen?.hostPass, view: seen });
     return Promise.all(targets.map((host) => fetchHost(host, options))).then(() => {});
@@ -198,9 +205,9 @@ export function createRemoteSessionLists({
       queued.staleOnly &&= Boolean(options.staleOnly);
       return;
     }
-    const entry = { force: Boolean(options.force), staleOnly: Boolean(options.staleOnly) };
+    const entry = { force: Boolean(options.force), staleOnly: Boolean(options.staleOnly), cancel: null };
     queued = entry;
-    schedule(() => {
+    entry.cancel = schedule(() => {
       if (queued === entry) queued = null;
       void run(entry);
     });
@@ -253,6 +260,8 @@ export function createRemoteSessionLists({
     has: (hostId) => slots.has(hostId),
     dispose() {
       disposed = true;
+      queued?.cancel?.();
+      queued = null;
       listeners.abort();
       for (const slot of slots.values()) {
         clearTimer(slot.trailing);

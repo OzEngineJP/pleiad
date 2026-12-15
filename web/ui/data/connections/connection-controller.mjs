@@ -200,7 +200,8 @@ export function createConnectionController({
    * 一覧が開いているエージェントと同じなら何もしない
    */
   function panelOpened(agentId) {
-    if (!agentId || openConnAgent === agentId) return;
+    // アカウントの台帳を共有していても、一覧にいない台帳の持ち主へ切り替えない。
+    if (!agentId || openConnAgent === agentId || !state.backends.some(b => b.id === agentId)) return;
     openConnAgent = agentId;
     connAddOpen = '';
     openConnModules(agentId);
@@ -224,10 +225,10 @@ export function createConnectionController({
     const endpoints = b.capabilities?.compatEndpoints && st.installed !== false;
     openConnAgent = b.id; connAddOpen = '';
     // 面の store が開くと設定の脇のメニューへフォーカスが移ることがある。［接続先］を押した人は、そこに残す
-    focusAfter(b.id, '.connect');
-    renderAuth();
     if (accounts) (b.capabilities.accounts === 'token' ? claudeAccounts.open() : agentAccounts.open(b.id));
     if (endpoints) compatEndpoints.open(b.id);
+    focusAfter(b.id, '.connect');
+    renderAuth();
   }
 
   /** 設定のそのエージェントの一覧を（外から）開く。開いていなければ開いて返す */

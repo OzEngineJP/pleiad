@@ -1,4 +1,4 @@
-// 入力欄の上の「あなた待ち」の操作の口（承認済みのモック temporary/mockups/waiting-for-you。docs/design-system.md「あなた待ち」）。
+// 入力欄の上の「あなた待ち」の操作の口（承認済みのモック temporary/mockups/waiting-for-you。docs/design-system.md）。
 // 元はサーバーの開いた待ちの一覧（uiStore.openWaits。web/ui/data/open-waits.mjs）。ここは DOM の札を描かず、操作だけを持つ:
 //   answer(id)   … 文字の質問: その場所の入力欄へ（ほかの場所なら移ってから）質問した発言のリンクを入れる。承認・フォーム: カードへ移る
 //   dismiss(id)  … 「答えずに外す」（notifications.dismiss。押したらすぐ一覧から外す）
@@ -6,19 +6,26 @@
 // 入力欄（会話・bot の DM・チャンネルのスレッド・チャンネルの投稿）は registerWaitsHost で自分の場所を名乗る。
 // 部品（web/ui/composer/WaitsBar.tsx・入力欄の札 web/ui/history/MessageRefs.tsx）は subscribeWaits / waitsSnapshot で読む。
 import { messageLink, parseMessageLink } from '../../message-refs.mjs';
+import { isOwnHost, ownHostId, ownHostIdOrNull } from '../../host-ref.mjs';
 
 /** 移った先の入力欄が名乗り出るのを待つコマ数（画面の切り替えは数コマで終わる。それより長ければ入れずにあきらめる） */
 const HOST_WAIT_FRAMES = 90;
 /** 入力欄の札を光らせておく時間（--dur-flash と同じ長さ。光は CSS の note-flash） */
 const FLASH_MS = 1200;
 
+export const UNDO_MS = 6000;
+const sending = new Set();
+// 一覧を閉じても、入力欄が付け替わっても、取り消し期限は質問ごとに残す。
+const pending = new Map();
 const ports = {
+  /** @type {null | ((hostId: string, args: object) => Promise<any>)} */ send: null,
   /** @type {null | { getState: () => any, subscribe: (fn: () => void) => () => void }} */ store: null,
   /** @type {null | ((op: string, args?: object) => Promise<any>)} */ invoke: null,
+  /** @type {null | ((hostId: string, op: string, args?: object) => Promise<any>)} 待ちの行を読んだホストへ送る口（手元以外のホストの行用） */ invokeOn: null,
   /** @type {(target: object) => (boolean | Promise<boolean>)} */ open: () => false,
   /** @type {(id: string, outcome?: string | null) => void} */ drop: () => {},
   /** @type {(sessionId: string) => string} */ titleOf: () => '',
-  /** @type {() => string} 今見ている会話・スレッドのホスト（手元は 'local'。ほかの PC は、リンクにそのホストを載せる） */ hostId: () => 'local',
+  /** @type {() => string} 今見ている会話・スレッドのホスト（自分のホストの ID か空。ほかの PC は、リンクにそのホストを載せる） */ hostId: () => ownHostIdOrNull() ?? '',
 };
 
 /** 画面の口をつなぐ（web/client-wire/panels.mjs） */
@@ -58,7 +65,7 @@ export function waitsSnapshot() {
   const w = ports.store?.getState().openWaits ?? { items: [], waiting: 0, loaded: false };
   lastWaits = ports.store?.getState().openWaits ?? null;
   lastCurrent = ports.store?.getState().current ?? null;
-  snapshot = { items: w.items ?? [], outcomes: w.outcomes ?? {}, loaded: Boolean(w.loaded), detail };
+  snapshot = { pending: new Set(pending.keys()), sending: new Set(sending), items: w.items ?? [], outcomes: w.outcomes ?? {}, loaded: Boolean(w.loaded), detail };
   return snapshot;
 }
 /** 入力欄の場所が替わった（チャンネルのスレッド・投稿の入力欄が別のスレッド・チャンネルへ移った）。出す待ちを選び直す */
@@ -171,8 +178,13 @@ function placeCaretEnd(input) {
 /** 質問した発言へのリンクの先（ほかの PC の会話・スレッドを見ているときは、そのホストを載せる） */
 function askedTargetOf(row) {
   const target = row.wait?.askedIn ? askedTarget(row.wait.askedIn) : null;
-  const hostId = ports.hostId?.() ?? 'local';
-  return target && hostId && hostId !== 'local' ? { ...target, hostId } : target;
+  const hostId = row.hostId ?? ports.hostId?.() ?? null;
+  return target && hostId && !isOwnHost(hostId) ? { ...target, hostId } : target;
+}
+
+/** 行を読んだホストを行き先に添える（手元の行は添えない） */
+function withRowHost(row, target) {
+  return target && row?.hostId && !target.hostId ? { ...target, hostId: row.hostId } : target;
 }
 
 /** 質問した発言のリンクを入力欄に入れる。焦点があればカーソルの位置、無ければ頭に。もう入っていれば札を光らせる */
@@ -212,7 +224,7 @@ export function insertWaitLink(host, row) {
 export function goCard(id) {
   const row = findRow(id);
   if (!row) return false;
-  void ports.open(row.target ?? placeTarget(row.wait?.place?.id));
+  void ports.open(withRowHost(row, row.target ?? placeTarget(row.wait?.place?.id)));
   return true;
 }
 
@@ -224,7 +236,7 @@ export async function answer(id) {
   const place = row.wait.place.id;
   let host = hostAt(place);
   if (!host) {
-    const target = placeTarget(place) ?? row.target;
+    const target = withRowHost(row, placeTarget(place) ?? row.target);
     if (!target) return false;
     // 詳細は移った先の入力欄に付け替える（✕ を押すまで消さない）
     const opened = await ports.open(target);
@@ -244,10 +256,70 @@ export function answerTodo(itemId) {
   return true;
 }
 
+/** 入力欄・添付・編集状態を経由せず、再試行でも同じ発言 ID で送る。 */
+export async function quickReply(id, text) {
+  const row = findRow(id);
+  if (row?.wait?.ask !== 'text' || pending.has(id) || sending.has(id)) return false;
+  const target = placeTarget(row.wait.place.id);
+  if (!target) return false;
+  const asked = askedTargetOf(row);
+  const href = asked && messageLink(asked);
+  const prompt = href ? `${href} ${text}` : text;
+  const messageId = `wait-ok-${id.replaceAll('_', '-')}`;
+  sending.add(id);
+  changed();
+  try {
+    if (target.sessionId) {
+      await ports.send(row.hostId ?? ownHostId(), { ...target, messageId, prompt, waitId: id });
+    } else {
+      const args = { ...target, clientId: messageId, text: prompt, waitId: id };
+      if (row.hostId) await ports.invokeOn(row.hostId, 'channels.post', args);
+      else await ports.invoke('channels.post', args);
+    }
+    ports.drop(id, 'answered');
+    return true;
+  } finally {
+    sending.delete(id);
+    changed();
+  }
+}
+
+/** 連続して外したら、まだ期限の来ていない分をまとめて戻せる。 */
+export function deferDismiss(id, failed) {
+  if (findRow(id)?.wait?.ask !== 'text' || sending.has(id) || pending.has(id)) return;
+  // 通知が別のものに替わっても 6 秒は待つ。ホバー・フォーカス中は「元に戻す」が消えるまで待つ。
+  let expired = false;
+  let closed = false;
+  const commit = async () => {
+    if (!expired || !closed || pending.get(id) !== timer) return;
+    pending.set(id, null);
+    try { await dismiss(id); } catch { failed(); }
+    finally { pending.delete(id); changed(); }
+  };
+  const timer = setTimeout(() => { expired = true; void commit(); }, UNDO_MS);
+  pending.set(id, timer);
+  if (detail?.id === id) detail = null;
+  changed();
+  const undo = () => {
+    for (const [key, handle] of pending) {
+      if (handle === null) continue;
+      clearTimeout(handle);
+      pending.delete(key);
+    }
+    changed();
+  };
+  return { undo, onClose: () => { closed = true; void commit(); } };
+}
+
 /** 「答えずに外す」 */
 export async function dismiss(id) {
+  const row = findRow(id);
+  if (row?.wait?.ask !== 'text' || sending.has(id)) return;
+  const result = row.hostId
+    ? await ports.invokeOn(row.hostId, 'notifications.dismiss', { id })
+    : await ports.invoke('notifications.dismiss', { id });
+  if (result.dismissed === false) throw new Error('notifications.dismiss');
   ports.drop(id, 'dismissed');
-  try { await ports.invoke?.('notifications.dismiss', { id }); } catch { /* 次の読み直しで一覧が正に戻る */ }
 }
 
 export function openDetail(id, host) {

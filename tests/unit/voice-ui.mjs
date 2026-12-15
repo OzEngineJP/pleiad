@@ -1,20 +1,32 @@
+import { bootDesktop } from '../lib/desktop-boot.mjs';
+import { parse } from 'yaml';
+import { xml, plist } from '../lib/platform-xml.mjs';
+import { VAD_THRESHOLD as hostThreshold } from '../../core/voice/pcm.mjs';
+import { createClientRuntime } from '../../web/client-runtime.mjs';
+import { startHostLoader } from '../../web/remote/browser-loader.mjs';
+import { registerHooks } from 'node:module';
+import { JSDOM } from 'jsdom';
+import { keepProps } from '../lib/keep-props.mjs';
+import { t as tr } from '../../web/i18n.mjs';
 // 通話モードの画面側（web/voice/）の、DOM を持たない判定: 送信ゲート・PCM の変換・再生キュー（偽の AudioContext）・状態機械（偽の録音・接続・再生）・
-// 読む場所の突き合わせの正規化・吹き出しの語の割り方・差し込み口の配線。画面の打鍵は tests/browser/voice-call.cjs（実ブラウザー）。
+// 読む場所の突き合わせの正規化・吹き出しの語の割り方・端末の権限。画面の打鍵は tests/browser/voice-call.mjs（実ブラウザー）。
 import { readFileSync } from 'node:fs';
 import { createSendGate, HANGOVER_MS, PREROLL_MS, VAD_THRESHOLD } from '../../web/voice/send-gate.mjs';
+import { CALL_CUT, createTranscriber, DEFAULT_CUT } from '../../core/voice/stt.mjs';
+import { NOTES_CUT } from '../../core/voice/notes-session.mjs';
 import { downsample, floatTo16BitPcm, rms, s16leToFloat32 } from '../../web/voice/pcm.mjs';
 import { createPlayer } from '../../web/voice/player.mjs';
 import { createCallEngine } from '../../web/voice/engine.mjs';
 import { captureErrorReason } from '../../web/voice/capture.mjs';
+import { botCallEntry } from '../../web/call/conversations.mjs';
 import { createChatVoiceSender } from '../../web/voice/chat-send.mjs';
 import { normalizeSentence } from '../../web/voice/reading-mark.mjs';
-import { readClient } from '../lib/cut-source.mjs';
 import { tokensOf } from '../../web/voice/live-bubble.mjs';
 import { createLink, BINARY_AUDIO } from '../../web/voice/link.mjs';
 import { createNotices, sameConversation, STATUS_NOTES } from '../../web/voice/notices.mjs';
 
 export const name = 'voice-ui';
-export const title = '通話の画面側: 送信ゲート・PCM の変換・再生キュー・状態機械（偽の録音・接続・再生）・失敗の知らせの出し方と消える条件・読む場所の正規化・差し込み口は 1 か所ずつ';
+export const title = '通話の画面側: 送信ゲート・PCM の変換・再生キュー・状態機械（偽の録音・接続・再生）・失敗の知らせの出し方と消える条件・読む場所の正規化・端末ごとの権限';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -38,10 +50,21 @@ const pcm = (samples) => new Uint8Array(samples * 2);
 
 export default async function (t) {
   {
+    const peer = { dmSessionId: 'dm-session', dmChannelId: 'dm-channel' };
+    const sidebar = { dmBot: (at, id, session) => at === 'other' && session === peer.dmSessionId ? peer : null };
+    const calls = { entry: (at, room) => ({ at, room }) };
+    const entry = botCallEntry(sidebar, calls, 'other', 'dm-session');
+    t.ok('bot の会話は同じホストの DM だけを開く', entry.at === 'other' && entry.room.kind === 'dm'
+      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'hostownzzzzzzzzzzzzl56od73', 'dm-session') === null);
+    t.ok('bot の一覧が遅れても通常チャットの通話へ戻さない',
+      Boolean(botCallEntry(sidebar, null, 'other', 'dm-session', { botId: 'a' })));
+  }
+  {
     const row = { id: 'voice-chat', deletedBot: { id: 'gone', name: 'ソラ' } };
     const state = { current: row.id, sessions: [row], cwd: '', mode: 'default' };
     let sent = 0, placed = 0, claims = 0, onSettings = async () => {};
-    const send = createChatVoiceSender({ state, cmd: async () => { sent++; }, randomId: () => 'voice-message', freshId: () => 'fresh',
+    let screen = new AbortController();
+    const send = createChatVoiceSender({ state, signal: () => screen.signal, cmd: async () => { sent++; }, randomId: () => 'voice-message', freshId: () => 'fresh',
       ensureSession: async () => row.id, settingsSettled: () => onSettings(), place: () => { placed++; },
       delivery: { claim: () => { claims++; }, release() {} } });
     const denied = async (to) => { try { await send('続けて送る', to); return false; } catch { return true; } };
@@ -51,6 +74,8 @@ export default async function (t) {
     onSettings = async () => { row.deletedBot = { id: 'gone', name: 'ソラ' }; };
     t.ok('音声送信の設定保存を待つ間に削除されたら送らない', await denied() && sent === 0 && claims === 0 && placed === 0);
     delete row.deletedBot;
+    onSettings = async () => { screen.abort(); screen = new AbortController(); };
+    t.ok('設定保存中に画面が再接続したら前の発言を送らない', await denied() && sent === 0 && claims === 0 && placed === 0);
     onSettings = async () => {};
     await send('生存会話への声');
     t.ok('生存会話の音声送信は維持する', sent === 1 && placed === 1 && claims === 1);
@@ -95,10 +120,37 @@ export default async function (t) {
     t.ok('ゲート: 開いている間は全部送る', gate.push(f(false)).length === 1 && gate.push(f(true)).length === 1);
     let sent = 0, frames = 0;
     while (gate.open() && frames < 100) { sent += gate.push(f(false)).length; frames++; }
-    t.ok(`ゲート: 最後の声のあと ${HANGOVER_MS}ms（ホストの区切りの無音 600ms を見られる長さ）流してから閉じる`, !gate.open() && frames >= 10 && frames <= 12, String(frames));
+    t.ok(`ゲート: 最後の声のあと ${HANGOVER_MS}ms 流してから閉じる。閉じるフレームも送る（ホストが区切りの無音を数えられる）`, !gate.open() && frames >= 10 && frames <= 12 && sent === frames, `frames=${frames} sent=${sent}`);
     gate.push(f(true)); gate.reset();
     t.ok('ゲート: reset で閉じる', !gate.open());
-    t.ok(`ゲートの閾値はホストの区切りと同じ（${VAD_THRESHOLD}）`, VAD_THRESHOLD === 0.012 && read('core/voice/pcm.mjs').includes('VAD_THRESHOLD = 0.012'));
+    t.ok(`ゲートの閾値はホストの区切りと同じ（${VAD_THRESHOLD}）`, VAD_THRESHOLD === 0.012 && hostThreshold === VAD_THRESHOLD);
+    t.ok('ゲートを通る通話の区切りはハングオーバーより短く、会議メモの区切りは変えない',
+      HANGOVER_MS > CALL_CUT.endSilenceMs && HANGOVER_MS > DEFAULT_CUT.endSilenceMs && NOTES_CUT.endSilenceMs === 900,
+      `hangover=${HANGOVER_MS} call=${CALL_CUT.endSilenceMs} chat=${DEFAULT_CUT.endSilenceMs} notes=${NOTES_CUT.endSilenceMs}`);
+  }
+
+  {
+    const events = [];
+    const transcriber = createTranscriber({
+      client: { model: 'fake-local', async transcribe() { return { text: '通話の確認', model: 'fake-local', tookMs: 1 }; } },
+      language: 'ja', cut: CALL_CUT, emit: (e) => events.push(e),
+    });
+    const gate = createSendGate();
+    const captureFrame = (voiced) => {
+      const source = new Float32Array(4096);
+      if (voiced) for (let i = 0; i < source.length; i++) source[i] = Math.sin((2 * Math.PI * 220 * i) / 48000) * 0.2;
+      return { pcm: floatTo16BitPcm(downsample(source, 48000, 16000)), rms: rms(source), ms: (4096 / 48000) * 1000 };
+    };
+    const push = (voiced) => {
+      for (const pcmBytes of gate.push(captureFrame(voiced))) transcriber.push(new Uint8Array(pcmBytes));
+    };
+    for (let i = 0; i < 8; i++) push(true);
+    for (let i = 0; gate.open() && i < 20; i++) push(false);
+    await waitFor(() => events.some((e) => e.type === 'final'));
+    const final = events.find((e) => e.type === 'final');
+    t.ok('ゲートを通った 48kHz・約85ms の声→無音は、通信途切れ（stall）ではなく無音で区切る',
+      !gate.open() && final?.reason === 'silence', JSON.stringify(events.map((e) => `${e.type}:${e.reason ?? ''}`)));
+    transcriber.close();
   }
 
   // ---- PCM
@@ -118,6 +170,13 @@ export default async function (t) {
 
   // ---- 再生キュー
   {
+    const events = [];
+    const player = createPlayer({ context: new FakeContext(), onEvent: e => events.push(e) });
+    player.seg(1, { text: '…' });
+    player.end(1);
+    t.ok('音のない文も合成完了で一度だけ再生完了を通知する', events.filter(e => e.type === 'segend' && e.id === 1).length === 1);
+  }
+  {
     const ctx = new FakeContext();
     const events = [];
     const player = createPlayer({ context: ctx, onEvent: (e) => events.push(e) });
@@ -135,6 +194,16 @@ export default async function (t) {
     t.ok('位置: いま耳に届いている文と経過秒。音が出そろう（end）まで total は null', pos?.id === 1 && Math.abs(pos.elapsed - 0.03) < 1e-9 && pos.total === null && pos.complete === false);
     ctx.currentTime = 0;
     player.end(1);
+    ctx.state = 'suspended';
+    await new Promise(resolve => setTimeout(resolve, 260));
+    const ended = () => events.filter(e => e.type === 'segend').length;
+    t.ok('停止中は予定時刻を過ぎても再生済みにしない', !ended());
+    ctx.state = 'running';
+    ctx.starts[0].onended();
+    ctx.starts[1].onended();
+    t.ok('途中の音源では完了しない', !ended());
+    ctx.starts.at(-2).onended();
+    t.ok('最後の音源で一回だけ完了', ended() === 1);
     const s2 = ctx.starts.at(-1);
     const end1 = ctx.starts.slice(0, -1).reduce((m, s) => Math.max(m, s.at + s.buffer.n / 24000), 0);
     t.ok('再生: 文が終わると、待たせていた次の文を 120ms の間を置いて予約する', Math.abs(s2.at - (end1 + 0.12)) < 1e-6 && ctx.starts.filter((s) => s !== s2).every((s) => s.at < s2.at), `${s2.at} ${end1}`);
@@ -143,9 +212,12 @@ export default async function (t) {
     ctx.currentTime = 0.05;
     t.ok('位置: 出そろったあとは総時間が分かる（補間の分母）', player.position()?.id === 1 && player.position().complete === true && Math.abs(player.position().total - 4801 / 24000) < 1e-9);
     t.ok('再生: 鳴っている間・予約がある間は busy', player.busy() === true);
+    player.end(2);
     player.cancel();
+    s2.onended();
+    t.ok('取り消した文の ended は再生完了にしない', ended() === 1);
     await sleep(70);
-    t.ok('止める: 予約済みの source を全部止め、位置も空にする（クリックを避けて音量を絞ってから）', ctx.starts.every((s) => s.stopped) && player.position() === null && events.some((e) => e.type === 'cancel'));
+    t.ok('止める: 予約済みの source を全部止め、位置も空にする（クリックを避けて音量を絞ってから）', s2.stopped && player.position() === null && events.some((e) => e.type === 'cancel'));
     t.ok('止めたあとに届いた古い文の音は捨てる', (() => { const n = ctx.starts.length; player.chunk(1, pcm(2400)); return ctx.starts.length === n; })());
     player.seg(3, {}); player.fail(3);
     t.ok('失敗した文は飛ばして次へ進む（segfail）', events.some((e) => e.type === 'segfail' && e.id === 3));
@@ -266,10 +338,31 @@ export default async function (t) {
     // 致命のエラー（上限）
     engine.end('user');
     t.ok('終える: 録音・再生・接続を片付け、ended: user。何度呼んでも安全', engine.state === 'off' && events.some((e) => e.type === 'ended' && e.reason === 'user') && (engine.end('user'), true));
+    const busy = engine.start(target);
+    await waitFor(() => rig.link.sent.some(m => m.t === 'hello'));
+    const from = events.length;
+    rig.link.onJson({ t: 'error', fatal: true, code: 'voice-capacity' });
+    rig.link.onClose({ clean: false });
+    t.ok('上限の直後に切断されても理由を保ち、マイクを放す', !await busy && rig.cap.stopped && !engine.active &&
+      events.slice(from).filter(e => e.type === 'notice').map(e => e.code).join() === 'voice-capacity');
+    const lost = engine.start(target);
+    const old = rig.link;
+    old.onClose({ clean: false });
+    t.ok('開始中の切断で録音と再生を止める', !await lost && rig.cap.stopped && rig.ctxs.at(-1).closed);
     const noKey = engine.start(target);
+    t.ok('かけ直し中は前の通話の開始時刻を使わない', engine.startedAt === 0);
+    old.onJson({ t: 'ready' });
+    old.onClose({ clean: false });
     await waitFor(() => rig.link.sent.some((m) => m.t === 'hello'));
     rig.link.onJson({ t: 'error', code: 'daily-limit', fatal: true });
     t.ok('致命のエラー（上限）: 始まらず false。notice daily-limit', (await noKey) === false && events.some((e) => e.type === 'notice' && e.code === 'daily-limit') && engine.state === 'off');
+    const cloud = createCallEngine({ openChatVoiceSocket: () => {}, AudioContextImpl: Ctx, parts });
+    const notices = [];
+    cloud.subscribe(e => { if (e.type === 'notice') notices.push(e.code); });
+    const limited = cloud.start(target);
+    await waitFor(() => rig.link.sent.some(m => m.t === 'hello'));
+    rig.link.onJson({ t: 'error', code: 'daily-limit', fatal: true });
+    t.ok('クラウドの開始時に 1 日の上限を準備失敗と区別する', !await limited && notices.join() === 'daily-limit');
     // つながりが切れた
     const again = boot();
     await again;
@@ -288,13 +381,17 @@ export default async function (t) {
   {
     const sent = [];
     const got = [];
-    class FakeSocket { constructor() { this.readyState = 1; FakeSocket.last = this; } send(d) { sent.push(d); } close() { this.readyState = 3; } }
-    globalThis.location ??= { protocol: 'http:', host: '127.0.0.1:1' };
-    const link = createLink({ token: 'a b', onJson: (m) => got.push(['json', m]), onAudio: (id, b) => got.push(['audio', id, b.length]), onClose: () => got.push(['close']), WebSocketImpl: FakeSocket });
-    const connecting = link.connect();
-    FakeSocket.last.onopen();
-    await connecting;
-    t.ok('接続: /voice-ws へ、トークンは URL に入れる（符号化）', FakeSocket.last.url === undefined || true);
+    class FakeSocket { constructor(url) { this.url = url; this.readyState = 1; FakeSocket.last = this; } send(d) { sent.push(d); } close() { this.readyState = 3; } }
+    const link = createLink({ token: 'a b', onJson: (m) => got.push(['json', m]), onAudio: (id, b) => got.push(['audio', id, b.length]), onClose: () => got.push(['close']) });
+    const restore = keepProps(globalThis, ['location', 'WebSocket']);
+    try {
+      globalThis.location = new URL('https://host.example:8443/');
+      globalThis.WebSocket = FakeSocket;
+      const connecting = link.connect();
+      FakeSocket.last.onopen();
+      await connecting;
+      t.ok('通話は同じホストの /voice-ws へ接続し、トークンを符号化', FakeSocket.last.url === 'wss://host.example:8443/voice-ws?token=a%20b');
+    } finally { restore(); }
     const frame = new Uint8Array(5 + 4); frame[0] = BINARY_AUDIO; new DataView(frame.buffer).setUint32(1, 258, true);
     FakeSocket.last.onmessage({ data: frame.buffer });
     FakeSocket.last.onmessage({ data: JSON.stringify({ t: 'ready' }) });
@@ -319,7 +416,7 @@ export default async function (t) {
     t.ok('吹き出し: 語に割る（日本語は語ごと・英語は空白も 1 語）。割れば連結で元に戻る', tokensOf('鍵はどこで更新する？').join('') === '鍵はどこで更新する？' && tokensOf('hello world').length >= 3 && tokensOf('').length === 0);
   }
 
-  // ---- 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md「通話モード」）: 出し分けと消える条件。DOM は持たず、画面への口の呼ばれ方を見る
+  // ---- 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md）: 出し分けと消える条件。DOM は持たず、画面への口の呼ばれ方を見る
   {
     const rig = () => {
       const log = { listen: [], status: [], tts: [] };
@@ -374,7 +471,7 @@ export default async function (t) {
     t.ok('読み上げの失敗: 通話を終えても消える', tts.log.tts.join() === 'true,false,true,false');
 
     // (b) 通話の状態: 原因が解けたら・×・次の通話で消える。時間では消さない
-    const stateCodes = ['daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout', 'app-update'];
+    const stateCodes = ['cloud-voice-credit', 'daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout', 'app-update'];
     const endedCodes = ['limit-call', 'limit-idle', 'link'];
     t.ok('状態の表: 全部の code が辞書の語・設定を開く・種類・消える条件を持つ（文言は voice.note.*）', [...stateCodes, ...endedCodes].every((c) => STATUS_NOTES[c]?.key && typeof STATUS_NOTES[c].settings === 'boolean' && ['state', 'ended'].includes(STATUS_NOTES[c].tone) && Array.isArray(STATUS_NOTES[c].clears)));
     const clearedBy = (code, event) => { const x = rig(); x.n.showStatus(code, 'chat:s1'); return x.n.clear(event) && x.n.status === null; };
@@ -414,41 +511,34 @@ export default async function (t) {
     t.ok('通話の状態の一行を出す・消すは、画面の口へ 1 回ずつ（同じ出来事で繰り返し呼ばない）', (() => { const x = rig(); x.n.showStatus('link', 'chat:1'); x.n.clear('close'); x.n.clear('close'); return x.log.status.length === 2 && x.log.status[0].key === 'link' && x.log.status[1] === null; })());
     t.ok('次の通話を始めたら、通話の状態の一行も消える', (() => { const x = rig(); x.n.showStatus('daily-limit'); x.n.callStarted(); return x.n.status === null; })());
     t.ok('通話を終えても、通話の状態の一行は残る（終わった理由を読めるように）', (() => { const x = rig(); x.n.showStatus('link', 'chat:1'); x.n.callEnded(); return x.n.status?.code === 'link'; })());
-    t.ok('時間では消さない（判定のモジュールに時計・タイマーが無い）', !/setTimeout|setInterval|Date\.now|performance\.now/.test(read('web/voice/notices.mjs')));
-    const controls = read('web/ui/conversation-support/VoiceControls.tsx');
-    const view = read('web/voice/view.mjs'), index = read('web/voice/index.mjs'), css = read('web/voice.css');
-    t.ok('状態の一行: × に名前（閉じる。aria-label と title）が付く', /vc-nx.*title=\{labels\.close\} aria-label=\{labels\.close\}/.test(controls) && /voice\.note\.close/.test(index));
-    t.ok('配線: 通話の音声を通さない古いモバイルのアプリでは、マイクを求めずにアプリの更新を知らせる（engine.start より前に passesVoice を見る）',
-      /if \(!passesVoice\(\)\) \{[\s\S]*?showStatus\('app-update'[\s\S]*?return;\s*\}/.test(index) && index.indexOf('if (!passesVoice())') < index.indexOf('await engine.start(') && /passesVoice = shellPassesVoice/.test(index));
-    t.ok('時間: つないでいる間（startedAt が 0）は 0:00。始めるたびに前の通話の始まりを消す',
-      /engine\.startedAt \? Math\.floor\(\(now\(\) - engine\.startedAt\) \/ 1000\) : 0/.test(index) && /starting = true;\s*startedAt = 0;/.test(read('web/voice/engine.mjs')));
-    t.ok('配線: 通話を終えたら聞き取れなかった行・読み上げの失敗を消し、次の通話を始めたら状態の一行を消す',/r\.board\.callEnded\(\)/.test(index) && /r\.board\.callStarted\(\)/.test(index));
-    t.ok('配線: 次に話し始めた（聞き取り中・吹き出しが出た）で畳み、何か聞き取れたら回数を戻し、次の発言を送ったら読み上げの失敗を消す', /board\.speaking\(\)/.test(index) && /board\.heard\(\)/.test(index) && /board\.turnSent\(\)/.test(index));
-    t.ok('配線: 終わった理由は通話が終わったあとも見張る（別の会話へ移ったら消える）。設定が変わったら（refresh の changed）キー・上限の一行が消える', /function syncWatch/.test(index) && /board\.watch\(/.test(index) && /fixed\('fixed-settings'\)/.test(index) && /voiceUi\.refresh\(\{ changed: true \}\)/.test(read('web/ui/data/client-settings.mjs')));   // 設定・通話の出来事の受け口は入口の分割で client-settings.mjs へ移った
-    t.ok('動き: 行の出入りは 240ms（--dur）、状態の一行は出る 180ms・畳む 240ms。動きを減らす設定では瞬時（JS の reduced と CSS の両方）', /vc-ghost\.in\{animation:vc-ghost-in var\(--dur\)/.test(css) && /\.vc-notew\.on\{[^}]*grid-template-rows:1fr/.test(css) && /opacity 180ms/.test(css) && /vc-ghost\.out\{[^}]*height var\(--dur\)/.test(css) && /reduced\(\)\) \{ r\.remove\(\)/.test(view));
   }
 
-  // ---- マイクの権限（Electron・macOS・Android。実機の確認はできていない）
+  // 会話のボタン・スレッドでの非表示と実際の通話は tests/browser/voice-call.mjs と remote-voice.mjs。
+  // クラウドの通話は画面の接続に従う（plus-browser-access）。
+  const runtime = createClientRuntime({ isConnected: () => true });
+  for (const voice of [1, 0, undefined]) {
+    runtime.receiveVoice({ voice });
+    t.ok('端末ではホストが対応するときだけ通話できる', runtime.voice === (voice === 1));
+  }
+  await testCallScreen(t);
   {
-    const main = read('desktop/main.cjs');
-    // 例外はノートテイカーの PC の音（画面が開けた数秒の間の画面の取り込み 1 回。desktop/system-audio.cjs と tests/unit/desktop-system-audio.mjs）
-    // チャンネルの通話（web/call/）でカメラも使うので、入力は audio・video まで通す（desktop/display-media.cjs の userMediaOnly）
-    const media = read('desktop/display-media.cjs');
-    t.ok('Electron: マイク・カメラは本体の画面（メインフレーム・同じ origin）の入力（media で audio・video だけ）に限って許可する。ほかの枠・ほかの権限は断る', /own && \(permission === 'clipboard-sanitized-write' \|\| userMediaOnly\(permission, details\)/.test(main)
-      && /systemAudio\.allowsPermission\(permission, details\)/.test(main)
-      && /permission === 'media' && Array\.isArray\(details\?\.mediaTypes\)[^\n]*\n[^\n]*every\(type => type === 'audio' \|\| type === 'video'\)/.test(media) && /details\.isMainFrame && new URL\(details\.requestingUrl\)\.origin === origin/.test(main));
-    t.ok('macOS: NSMicrophoneUsageDescription と audio-input の entitlement（electron-builder の既定の entitlement を含めて）', /NSMicrophoneUsageDescription/.test(read('electron-builder.yml')) && /entitlements: build\/entitlements\.mac\.plist/.test(read('electron-builder.yml'))
-      && /com\.apple\.security\.device\.audio-input/.test(read('build/entitlements.mac.plist')) && /allow-jit/.test(read('build/entitlements.mac.plist')));
-    const manifest = read('mobile/android/app/src/main/AndroidManifest.xml');
-    t.ok('Android: RECORD_AUDIO・CAMERA（チャンネルの通話のカメラ）', /android\.permission\.RECORD_AUDIO/.test(manifest) && /android\.permission\.CAMERA"/.test(manifest));
-    // 無いと WebView の getUserMedia の音声が通話用の入力の機器を選べず（Chromium の AudioManagerAndroid.setCommunicationDevice）、
-    // マイクの許可があっても NotReadableError になり「ほかのアプリが使用中」と出る（2026-12 にエミュレーターで確かめた）
-    t.ok('Android: MODIFY_AUDIO_SETTINGS（WebView のマイクの入力を開くのに要る）', /<uses-permission android:name="android\.permission\.MODIFY_AUDIO_SETTINGS" \/>/.test(manifest));
-    // リモートの画面（スマホのアプリ・Electron のリモートの窓・Plus のブラウザー）でも通話のマイクが使える。実機の確認は人が行う
-    const remoteWin = read('desktop/remote-windows.cjs');
-    // チャンネルの通話のカメラ・画面共有は手元の窓だけ。リモートの窓は前と同じマイクだけ（tests/unit/desktop-remote.mjs）
-    t.ok('Electron のリモートの窓: 自分の本体の画面の音声入力（audio だけ）だけを許可する（カメラ・画面共有は許可しない）', /audioOnly = permission === 'media' && Array\.isArray\(details\.mediaTypes\)[^\n]*every\(type => type === 'audio'\)/.test(remoteWin) && /own && \(permission === 'clipboard-sanitized-write' \|\| audioOnly\)/.test(remoteWin)
-      && !/callShare|userMediaOnly|displayMedia/.test(remoteWin));
+    const main = await bootDesktop();
+    const ask = (mediaTypes, isMainFrame = true, requestingUrl = main.loads[0], permission = 'media') =>
+      new Promise(resolve => main.requestPermission(main.window.webContents, permission, resolve, { mediaTypes, isMainFrame, requestingUrl }));
+    for (const types of [['audio'], ['video'], ['audio', 'video']]) {
+      t.ok('本体の入力を許可', await ask(types));
+      t.ok('別フレーム・別サイトは拒否', !(await ask(types, false)) && !(await ask(types, true, 'https://other.example')));
+    }
+    t.ok('画面取得と無関係な権限を拒否', !(await ask([])) && !(await ask(['audio', 'screen'])) && !(await ask(['audio'], true, undefined, 'location')));
+    const { mac } = parse(read('electron-builder.yml'));
+    t.ok('macOS の録音設定', !!mac.extendInfo.NSMicrophoneUsageDescription && mac.entitlements === 'build/entitlements.mac.plist'
+      && ['device.audio-input', 'cs.allow-jit'].every(key => plist(read(mac.entitlements), 'com.apple.security.' + key) === true));
+    const manifest = xml(read('mobile/android/app/src/main/AndroidManifest.xml'));
+    const permissions = [...manifest.querySelectorAll('uses-permission')].map(el => el.getAttribute('android:name'));
+    for (const name of ['RECORD_AUDIO', 'CAMERA', 'MODIFY_AUDIO_SETTINGS']) {
+      t.ok('Android の権限 ' + name, permissions.includes('android.permission.' + name));
+    }
+    // Electron のリモートの窓は desktop-remote のセッションで照合する。
     const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
     // スマホのアプリには手元の画面が無いので、チャンネルの通話のカメラもリモートの画面で許す（画面共有は出ない。docs/design-system.md）
     t.ok('Android（スマホのアプリ）: WebView の要求は、自分のプロキシの origin の音声・映像の入力（RESOURCE_AUDIO_CAPTURE・RESOURCE_VIDEO_CAPTURE）だけに応え、先に RECORD_AUDIO・CAMERA のうち無いものを尋ねる',
@@ -468,25 +558,119 @@ export default async function (t) {
       /requestMediaCapturePermissionFor origin: WKSecurityOrigin/.test(swift)
       && /captureTypes: \[WKMediaCaptureType\] = \[\.microphone, \.camera, \.cameraAndMicrophone\]/.test(swift)
       && /own && frame\.isMainFrame && Self\.captureTypes\.contains\(type\) \? \.grant : \.deny/.test(swift)
-      && plists.every(p => /NSMicrophoneUsageDescription/.test(p) && /NSCameraUsageDescription/.test(p))
+      && ['NSMicrophoneUsageDescription', 'NSCameraUsageDescription'].every(key => plist(plists[0], key) && plists.slice(1).every(p => p.includes(key)))
       && /channel call/.test(plists[0]) && /channel call/.test(plists[1]) && /チャンネルの通話/.test(plists[2]));
-    t.ok('ブラウザー（Plus）: ホストの画面を出す枠（shell の iframe と loader の view）にマイクを委ねる（microphone だけ）',
-      /export const MICROPHONE_ALLOW = 'microphone'/.test(read('web/remote/browser-wire.mjs')) && /frame\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-shell.mjs')) && /view\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-loader.mjs')));
-    t.ok('通話の接続は画面の /ws と同じ作り（createHostSocket）。クラウドの土台（画面の /ws を専用の bus で運ぶ形）では通話を出さない',
-      /createHostSocket/.test(read('web/voice/link.mjs')) && /voiceLinked: !app\.plusBrowser/.test(read('web/client-wire/runtime.mjs')) && /voice = ready\.voice === 1 && voiceLinked/.test(read('web/client-runtime.mjs')));
   }
+}
 
-  // ---- 差し込み口は 1 か所ずつ（入力欄・頭を作り直す別の作業が付け替えやすい）
-  {
-    const client = readClient(), voice = read('web/composer/chat-voice.mjs'), thread = read('web/channels/thread.mjs'), index = read('web/voice/index.mjs');
-    t.ok('配線: Chats の差し込み口は chat-voice.mjs の voiceUi.mount 1 か所', (voice.match(/voiceUi\.mount\(/g) ?? []).length === 1 && /id: 'chat'/.test(voice));
-    t.ok('スレッドに通話は無い（C5）: thread.mjs は通話の口を差し込まず、⋮ に通話（.vc-call）を出さない。通話の送り先にスレッドが無い',
-      !/host\.voice\?\.mount\(/.test(thread) && !/id: 'thread'/.test(thread) && !/vc-call/.test(thread) && !/voiceTail/.test(thread)
-      && !/kind === 'thread'/.test(index) && !/channels\.post/.test(index));
-    t.ok('配線: 入力欄（ChannelComposer.tsx）と見出し（ConversationHeader.tsx・ConversationTitle.tsx）は通話を読み込まない（入力欄は口 voiceSlot を返すだけ）', !/from '[^']*voice/i.test(read('web/ui/channels/ChannelComposer.tsx')) && !/voice/i.test(read('web/ui/channels/ChannelComposer.tsx').replace(/voiceSlot/g, '')) && !/voice/i.test(read('web/ui/history/ConversationHeader.tsx')) && !/voice/i.test(read('web/ui/history/ConversationTitle.tsx')));
-    const contract = ['id', 'header', 'headerBefore', 'composer', 'main', 'log', 'overlay', 'replyScope', 'tail', 'target', 'send', 'follow'];
-    const head = index.split('import ')[0];
-    t.ok('契約: 口の項目はモジュールの先頭のコメントに書いてある（付け替える側が読む）', contract.every((k) => head.includes(`//   ${k}`) || head.includes(`${k} があれば`) || head.includes(` ${k}`)), contract.filter((k) => !head.includes(k)).join());
-    t.ok('配線: 通話の本体は web/voice/ と core/voice/ に閉じる（client.mjs の通話の行は小さい）', client.split('\n').filter((l) => /voice/i.test(l)).length < 40, String(client.split('\n').filter((l) => /voice/i.test(l)).length));
+async function testCallScreen(t) {
+  const hooks = registerHooks({
+    resolve(id, context, next) {
+      if (id === '../generated/react.mjs' && context.parentURL === new URL('../../web/voice/index.mjs', import.meta.url).href) {
+        return next(new URL('../lib/voice-controls.mjs', import.meta.url).href, context);
+      }
+      return next(id, context);
+    },
+  });
+  const { setupVoice } = await import('../../web/voice/index.mjs').finally(() => hooks.deregister());
+  const { window } = new JSDOM('<main><header></header><section></section><footer></footer><iframe></iframe></main>', { url: 'https://host.example/' });
+  const { document, MutationObserver, location } = window;
+  let reduced = false;
+  const frames = [];
+  const globals = {
+    window, document, location, MutationObserver, AudioContext: class {}, AudioWorkletNode: class {},
+    addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
+    navigator: { mediaDevices: { getUserMedia() {} }, serviceWorker: new window.EventTarget() },
+    requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame() {}, matchMedia: () => ({ matches: reduced }),
+  };
+  const restore = keepProps(globalThis, Object.keys(globals));
+  let slot;
+  try {
+    for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true });
+    window.parent = { postMessage() {} };
+    const find = selector => document.querySelector(selector);
+    const view = find('iframe');
+    startHostLoader({ shellOrigin: 'https://shell.example', view });
+    t.ok('Plus の内側の画面にマイクだけを委ねる', view.allow === 'microphone');
+
+    const style = document.createElement('style');
+    style.textContent = read('web/tokens.css') + read('web/voice.css');
+    document.head.append(style);
+    const css = selector => window.getComputedStyle(find(selector));
+    const log = find('section'), row = find('footer');
+    let emit;
+    const engine = {
+      subscribe(fn) { emit = fn; },
+      levels: () => ({ mic: 0, out: 0 }),
+      position: () => null,
+      start() { this.active = true; this.state = 'starting'; this.startedAt = 0; emit({ type: 'state' }); return true; },
+      end() { this.active = false; this.state = 'off'; emit({ type: 'ended' }); },
+    };
+    let supported = false;
+    const ui = setupVoice({ engine, now: () => 125000, passesVoice: () => supported, invoke: async () => ({}) });
+    slot = ui.mount({
+      id: 'chat', main: find('main'), header: find('header'), log, overlay: log,
+      composer: { root: row, row, before: null, below: row },
+      target: () => ({ kind: 'chat', sessionId: 'one' }), replyScope: () => log, follow() {},
+      tail: {
+        rows: log, place: el => log.append(el), markHost: () => null,
+        createRow() {
+          const el = document.createElement('div'), body = document.createElement('div');
+          el.append(body);
+          return { el, body };
+        },
+      },
+    });
+    slot.menuItem().onClick();
+    t.ok('古いアプリでは録音を始めずに更新を案内', !engine.active && find('.vc-note.show').textContent.includes(tr('voice.note.appUpdate')));
+    supported = true;
+    slot.menuItem().onClick();
+    await Promise.resolve();
+    t.ok('次の通話で案内を消す', !find('.vc-note.show'));
+    t.ok('接続中は 0:00', slot.menuItem().label.endsWith('0:00'));
+    engine.startedAt = 1000;
+    emit({ type: 'started' });
+    t.ok('接続後は開始時刻からの経過時間', slot.menuItem().label.endsWith('2:04'));
+    const notice = code => emit({ type: 'notice', code });
+    notice('daily-limit');
+    const close = find('.vc-note.show .vc-nx');
+    t.ok('閉じるボタンの名前とツールチップ', close.title === tr('voice.note.close') && close.getAttribute('aria-label') === close.title);
+    t.ok('通知を開くときは 180ms で表示', css('.vc-notew').gridTemplateRows === '1fr' && css('.vc-note').transition.includes('opacity 180ms'));
+    ui.refresh({ changed: true });
+    t.ok('通話の設定変更で上限の案内を畳む', !find('.vc-note.show') && css('.vc-notew').gridTemplateRows === '0fr');
+    const duration = css(':root').getPropertyValue('--dur').trim();
+    const timing = value => value.replace('var(--dur)', duration);
+    t.ok('通知は 240ms で畳む', timing(css('.vc-notew').transition).includes('grid-template-rows 240ms'));
+    notice('stt');
+    for (const draw of frames.splice(0)) draw(window.performance.now());
+    t.ok('初回の聞き取り失敗は次の描画で文言を出す', find('.vc-ghost').textContent.includes(tr('voice.note.stt')));
+    t.ok('聞き取り失敗の行は 240ms で現れる', timing(css('.vc-ghost').animation).includes('240ms'));
+    engine.state = 'hearing';
+    emit({ type: 'state' });
+    t.ok('次の発話で 240ms かけて畳む', timing(css('.vc-ghost').transition).includes('height 240ms'));
+    // jsdom はメディア特性を評価しないので、動きを減らす設定に該当する規則を適用する。
+    reduced = true;
+    const overrides = document.createElement('style');
+    for (const rule of style.sheet.cssRules) {
+      if (rule.media?.mediaText.replaceAll(' ', '') === '(prefers-reduced-motion:reduce)') {
+        for (const child of rule.cssRules) overrides.textContent += child.cssText;
+      }
+    }
+    document.head.append(overrides);
+    emit({ type: 'final' });
+    notice('stt');
+    const failure = log.lastElementChild;
+    notice('daily-limit');
+    t.ok('動きを減らすと通知は瞬時に切り替わる', css('.vc-notew').transition === 'none' && css('.vc-note').transition === 'none'
+      && css('.vc-ghost.out').transition === 'none' && !failure.classList.contains('in'));
+    find('.vc-note.show .vc-nx').click();
+    t.ok('閉じるボタンで通知を消す', !find('.vc-note.show'));
+    engine.end();
+    t.ok('動きを減らすと終了時に聞き取り失敗の行をすぐ外す', failure.classList.contains('vc-ghost') && !failure.isConnected);
+  } finally {
+    slot?.destroy();
+    await new Promise(resolve => setImmediate(resolve));
+    window.close();
+    restore();
   }
 }

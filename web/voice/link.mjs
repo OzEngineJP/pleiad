@@ -1,4 +1,4 @@
-// 通話の接続（/voice-ws。docs/specs/web.md「プロトコル」）。上りは音声のバイナリと JSON の制御、下りは JSON とバイナリ（[1][文の id uint32 LE][PCM 24kHz s16le]）。
+// 通話の接続（/voice-ws。docs/specs/web.md）。上りは音声のバイナリと JSON の制御、下りは JSON とバイナリ（[1][文の id uint32 LE][PCM 24kHz s16le]）。
 // 切れたら通話を終える（自動では繋ぎ直さない。マイクと再生の状態を、サーバー側の状態と食い違わせないため）。
 // ソケットは画面の /ws と同じ作り方（createHostSocket）。ブラウザーの中継越しの画面（Plus）では、本物の WebSocket ではなく中継のストリームになる
 // （バイナリは Uint8Array で届く）。デスクトップ・スマホ・リモートの窓は今までどおり location.host への WebSocket。
@@ -7,19 +7,22 @@ import { createHostSocket } from '../remote/browser-view.mjs';
 export const BINARY_AUDIO = 1;
 
 /**
- * @param {{ token: string, mode?: 'call', onJson: (msg: object) => void, onAudio: (id: number, bytes: Uint8Array) => void, onClose: (info: { clean: boolean }) => void, WebSocketImpl?: typeof WebSocket }} o
+ * @param {{ token: string, mode?: 'call', onJson: (msg: object) => void, onAudio: (id: number, bytes: Uint8Array) => void, onClose: (info: { clean: boolean }) => void, openChatVoiceSocket?: (mode?: string) => any, WebSocketImpl?: typeof WebSocket }} o
  *   mode = 'call' はチャンネルの通話の声（core/voice/call-voice.mjs）。無ければチャットの通話モード。
  *   WebSocketImpl は試験用の差し替え。無ければ画面の /ws と同じ createHostSocket
  */
-export function createLink({ token, mode, onJson, onAudio, onClose, WebSocketImpl }) {
+export function createLink({ token, mode, onJson, onAudio, onClose, WebSocketImpl, openChatVoiceSocket }) {
   let ws = null, closed = false;
   return {
     /** 開くまで待つ。失敗は投げる */
     connect() {
       return new Promise((resolve, reject) => {
-        const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-        const url = `${scheme}://${location.host}/voice-ws?${mode ? `mode=${encodeURIComponent(mode)}&` : ''}token=${encodeURIComponent(token)}`;
-        ws = WebSocketImpl ? new WebSocketImpl(url) : createHostSocket(url);
+        if (openChatVoiceSocket) ws = openChatVoiceSocket(mode);
+        else {
+          const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+          const url = `${scheme}://${location.host}/voice-ws?${mode ? `mode=${encodeURIComponent(mode)}&` : ''}token=${encodeURIComponent(token)}`;
+          ws = WebSocketImpl ? new WebSocketImpl(url) : createHostSocket(url);
+        }
         ws.binaryType = 'arraybuffer';
         ws.onopen = () => resolve();
         ws.onerror = () => { if (ws.readyState !== 1) reject(new Error('voice link failed')); };

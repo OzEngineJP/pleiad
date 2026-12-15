@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ==================== 翻訳漏れの lint ====================
-   多言語対応（docs/design.md「多言語対応」）の漏れを機械的に落とす。依存なし・Node 20+。
+   多言語対応（docs/design.md）の漏れを機械的に落とす。依存なし・Node 20+。
 
      node tests/lint-i18n.mjs [--update-baseline [--moved]] [--json] [--selftest]
 
@@ -27,6 +27,7 @@
 
    npm test からは tests/unit/i18n-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
 
+import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';

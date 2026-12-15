@@ -36,6 +36,10 @@ export default async function (t) {
   // 開く前の確かめ用（1 つ断ると、その操作が覚えを付けてしまうので、操作ごとに別の会話を使う）
   insert.run("ext-fresh-compact", "まだ開いていない会話 1", "", 5, recent, uris, null, null, 0);
   insert.run("ext-fresh-title", "まだ開いていない会話 2", "", 5, recent, uris, null, null, 0);
+  // 最初の 500 件より後に ext-human が来るようにする。
+  db.exec("begin");
+  for (let i = 0; i < 500; i++) insert.run("a-" + i, "先頭", "", 1, recent, uris, null, null, 0);
+  db.exec("commit");
   db.close();
   const before = await fs.readFile(dbFile);
 
@@ -63,12 +67,12 @@ export default async function (t) {
     t.ok("externalLimit を付けなければ、外の会話は出さない", !hidden.some((row) => row.id === "ext-human"), hidden.map((row) => row.id).join());
 
     // 差分の印（since）の無い頼みは、外の会話の読み足しを待たずに今ある分を返す（起動直後の一覧の初描きを遅らせない）。
-    // 読み込みが終わるまで頼み直す（画面は sessionsChanged で取り直す）
-    let rows = [];
-    for (const until = Date.now() + 15_000; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 200))) {
-      rows = await c.cmd("listSessions", { externalLimit: 10 });
-      if (rows.some((item) => item.id === "ext-human")) break;
-    }
+    const query = { externalLimit: 510, delta: true };
+    let from;
+    const first = await c.cmd("listSessions", query, { onReply: () => { from = c.mark(); } });
+    t.ok("読み足す前の一覧が先に届く", first.rows.length === 500 && !first.rows.some(item => item.id === "ext-human"), String(first.rows.length));
+    await c.waitFor(event => event.type === "sessionsChanged" && event.sessionId === null, { from, ms: 5000 });
+    const { rows } = await c.cmd("listSessions", { ...query, since: first.seq });
     const row = rows.find((item) => item.id === "ext-human");
     t.ok("externalLimit を付けると、人が使った外の会話が出る", Boolean(row), rows.map((item) => item.id).join());
     t.ok("内部の会話（agent_name あり）は出さない", !rows.some((item) => item.id === "ext-internal"));
@@ -93,7 +97,7 @@ export default async function (t) {
 
     // 一覧から外す: 既存の削除をそのまま使い、agy の記録（DB）は書き換えない
     await c.cmd("deleteSession", { sessionId: "ext-human" });
-    const after = await c.cmd("listSessions", { externalLimit: 10 });
+    const after = await c.cmd("listSessions", { externalLimit: 510 });
     t.ok("一覧から外すと、一覧に出なくなる", !after.some((item) => item.id === "ext-human"), after.map((item) => item.id).join());
     t.ok("agy の記録（要約の DB）は書き換えない", (await fs.readFile(dbFile)).equals(before));
   } finally {

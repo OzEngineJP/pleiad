@@ -1,4 +1,4 @@
-// 入力欄の下の設定（docs/design-system.md「入力欄の設定」）。
+// 入力欄の下の設定（docs/design-system.md）。
 //
 // 「どこで」（作業ディレクトリ）「誰が・どれだけ考えて」（エージェント・モデル・エフォート・アカウント）
 // 「どこまで任せるか」（承認モード）を 2 つのチップにまとめる。モデルの面は 2 段（1 段目の行を押すと一覧。承認モードは最後の行）で、
@@ -67,7 +67,7 @@ function nameBox(chip) {
 
 const FIT_CLASSES = ["fit-nosplit", "fit-nobranch", "fit-short", "fit-noef", "fit-nomodel", "fit-cwd-icon", "fit-mode-icon", "fit-model-icon"];
 /**
- * 入力欄の下の行を 1 行に収める（Chats の入力欄。docs/design-system.md「入力欄の設定」。スレッドの欄はチップを持たない）。
+ * 入力欄の下の行を 1 行に収める（Chats の入力欄。docs/design-system.md。スレッドの欄はチップを持たない）。
  * ① ブランチ・段を外す・承認モードを短い名前に ② bot なら「· モデル」を外して名前だけ
  * ③ 作業ディレクトリ 9 → 7 字・宛先とモデル 6 字（bot なしのモデル名は 4 字）まで … で詰める
  * ④ それでも入らなければ 作業ディレクトリ → 承認モード → 宛先とモデル の順にアイコンだけ。送信は常に右端
@@ -145,7 +145,7 @@ let openPanel = null;   // 同時に開くのは 1 枚だけ
  * when は開いてよいか（false なら押しても開かない）。
  * onHide は閉じたとき（Esc・面の外・チップ・選んで閉じた、のどれでも）
  */
-export function panel(chip, pop, { align = "left", render, onShow, onHide, width: wantWidth = 360, when, flip = false, initialFocus, beforeShow }) {
+export function panel(chip, pop, { align = "left", render, onShow, onHide, back, width: wantWidth = 360, when, flip = false, initialFocus, beforeShow }) {
   // 開いているか。隠す動きの間は hidden がまだ外れているので、自分で持つ（開いている間だけ true）
   let opened = !pop.hidden;
   const self = {
@@ -216,6 +216,7 @@ export function panel(chip, pop, { align = "left", render, onShow, onHide, width
       if (e.target.closest?.(".host-picker-panel")) return;
       e.preventDefault(); e.stopPropagation();
       // モデルの面の 2 段目なら 1 段目へ戻り、開いた行へ。1 段目なら閉じる
+      if (back?.()) { self.place(); return; }
       const v = views.get(pop);
       if (v && v.view !== "top") {
         views.set(pop, { view: "top", q: "" });
@@ -323,7 +324,7 @@ const addNote = (chip, note) => {
 };
 
 /**
- * フォルダーの簡易ブラウザー（ブラウザー版の「フォルダーを選ぶ…」。docs/design-system.md「入力欄の設定」）。
+ * フォルダーの簡易ブラウザー（ブラウザー版の「フォルダーを選ぶ…」。docs/design-system.md）。
  * box にパンくず・フォルダーの一覧（..・ドライブ・中のフォルダー）・「このフォルダーにする」を描き、返す browse(dir) で辿る。
  * 入力欄の作業ディレクトリの面と、初回の案内（web/onboarding.mjs）が使う。
  *   onChoose(path): 「このフォルダーにする」 / onAt(path): 開いているフォルダーが変わった / closed(): 面が閉じたか（閉じたら描かない）
@@ -409,7 +410,7 @@ export function paintWhoChip(chip, { bot = null, backend, backendLabel = backend
   if (pending) chip.setAttribute('aria-busy', 'true'); else chip.removeAttribute('aria-busy');
 }
 
-// ---- 2 段の面（承認済み（2026-11-18）。docs/design-system.md「入力欄の設定」）
+// ---- 2 段の面（承認済み（2026-11-18）。docs/design-system.md）
 //
 // 1 段目は 1 種類の行（アイコン・見出し・今の値・右端の ›）を エージェント → 接続先 → アカウント → モデル → エフォート →
 // 承認モード の順に並べる（承認モードは常に最後）。行を押すとその項目の一覧（2 段目）に替わり、先頭の「‹ 見出し」か Esc で戻る。
@@ -530,7 +531,7 @@ function plist(rows, label) {
 }
 const pnote = (text) => el("p", "pnote", text);
 const inHead = (text) => el("div", "chead inlist", text);
-/** 読み込み中の骨組み。quiet なら一言を画面に出さず、読み上げの名前（aria-label）にだけ残す（docs/design-system.md「待ちの文言を出さない」） */
+/** 読み込み中の骨組み。quiet なら一言を画面に出さず、読み上げの名前（aria-label）にだけ残す（docs/design-system.md） */
 export function skeleton(n, text, quiet = true) {
   const box = el("div", "cskel");
   box.setAttribute("role", "status");
@@ -1070,7 +1071,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   const chips = els.chips ?? { cwd: $("cwdChip"), model: $("modelChip") };
   const pops = els.pops ?? { cwd: $("cwdPop"), model: $("modelPop") };
 
-  // チップの骨組み（アイコン + 字 + ▾）。2 つとも同じ形（docs/design-system.md「入力欄の設定」）
+  // チップの骨組み（アイコン + 字 + ▾）。2 つとも同じ形（docs/design-system.md）
   const cwdName = el("span", "v");
   // ブランチ（作業場所が git のときだけ）。狭いときは fitRow が最初に削る
   const gitBranch = el("span", "git-br");
@@ -1109,14 +1110,13 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   let reactAgentCard;
   const model = panel(chips.model, pops.model, {
     align: "right",
-    render: () => {
-      reactAgentCard.reset();
-      reactAgentCard.render();
-    },
+    beforeShow: () => reactAgentCard.reset(),
+    render: () => reactAgentCard.render(),
+    back: () => reactAgentCard.back(),
     onShow: () => on.openModel?.(),
   });
   if (!agentCard) throw new Error('agentCard mount is required');
-  reactAgentCard = agentCard(chips.model, pops.model, { target: {}, on, hide: (focus) => model.hide(focus) });   // 値は paint が入れる（子の入力欄は組み立ての途中で get() が読めない）
+  reactAgentCard = agentCard(chips.model, pops.model, { target: {}, on, focusView, hide: (focus) => model.hide(focus) });   // 値は paint が入れる（子の入力欄は組み立ての途中で get() が読めない）
 
   /** チップの字を今の値に合わせる。開いている面も描き直す（値が変わった・候補が届いた） */
   function paint() {
@@ -1185,7 +1185,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const m = d.modesPending ? null : d.modes?.[d.mode];
     const danger = isDanger(m);
     chips.model.dataset.mode = d.mode ?? "";
-    const baseLabel = autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
+    const baseLabel = d.cloudStopped ? t("composer.model.cloudStoppedChip") : autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
     chips.model.setAttribute("aria-label", t("composer.model.chipTitle", { label: baseLabel }));
     chips.model.title = epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : "";
     if (m) {
@@ -1206,7 +1206,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     for (const p of [model]) {
       if (!p.open) continue;
       const key = p.pop.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
-      p.render(); p.place();
+      p.place();
       if (key) (p.pop.querySelector(`[data-key="${CSS.escape(key)}"]:not([hidden]):not(:disabled)`) ?? p.pop.querySelector('[aria-selected="true"]'))?.focus({ preventScroll: true });
     }
     reactPlace.paint({ ...d, on });
@@ -1215,7 +1215,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   }
 
   /**
-   * チップの行を 1 行に収める（docs/design-system.md「入力欄と上端」）。短い値は詰めない。足りない分だけ、この順に削る:
+   * チップの行を 1 行に収める（docs/design-system.md）。短い値は詰めない。足りない分だけ、この順に削る:
    *   0. worktree の札と競合の知らせを畳み、次に作業場所のブランチを外す
    *   1. 承認モードの印を短い名前に（都度確認 → 都度）  2. モデルの「 · 段」を外す
    *   3. モデル名を … で詰める（「Smart…」くらいまで）  4. 作業ディレクトリの名前を … で詰める（9 字くらいまでは残す）

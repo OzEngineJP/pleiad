@@ -82,7 +82,7 @@ export default async function (t) {
   }
   t.ok('危険度の内訳: human-only は承認モードの既定、既定のアカウント、bot の全体スイッチ。guarded は許可の一覧以外の「全体の構成」',
     settings.filter((s) => s.risk === 'human-only').map((s) => s.key).sort().join() === 'account,botEnabled,claudeAccount,mode'
-    && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'addedContext,codexCliPath,context.default,delegationRouting,launchAtLogin,plyInstructions'
+    && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'codexCliPath,context.default,delegationRouting,launchAtLogin,plyInstructions'
     && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,browserAccess,browserSites,chromeProfiles,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions');
 
   // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある。設定を足したらこの表にも足す
@@ -126,7 +126,6 @@ export default async function (t) {
     ['codexCliPath', false, 'guarded。実行ファイルのパス（機械に固有）'],
     ['delegationRouting', false, 'guarded（全体の構成）'],
     ['plyInstructions', false, 'guarded（全体の構成）'],
-    ['addedContext', false, 'guarded・読むだけ'],
     ['context.default', false, 'guarded（全体の構成）。ファイルやフォルダーのパスを含む'],
   ];
   {
@@ -148,6 +147,44 @@ export default async function (t) {
   }
 
   // ---- 通話の設定: 前の版の廃止した欄は、読むときに捨てるだけで、保存のときは残す（前の版へ戻したとき、その人の値が効くように）
+  {
+    const f = fake({ prefs: { voice: { ttsVoice: 'F4' } } });
+    let supported = true;
+    f.deps.voice = { status: async () => ({ tts: { supported } }) };
+    const save = value => registry.invoke(human, 'settings.set', { key: 'voice', value }, f.deps);
+    const ttsModel = 'local/qwen3-tts-1.7b-q8_0';
+    const enabled = await save({ ttsModel });
+    t.ok('Qwen へ切り替えると既定の声になり代読の声を保つ', enabled.ok && enabled.result.value.ttsVoice === 'ono_anna' && enabled.result.value.supertonicVoice === 'F4');
+    t.ok('Qwen に別モデルの声を指定できない', (await save({ ttsVoice: 'M1' })).code === 'INVALID');
+    supported = false;
+    const changed = await save({ language: 'en' });
+    t.ok('対応しなくなっても言語を変更できる', changed.ok && changed.result.value.ttsModel === ttsModel);
+    const restored = await save({ ttsModel: null });
+    t.ok('標準に戻すと直近の声に戻る', restored.ok && restored.result.value.ttsVoice === 'F4');
+  }
+  // ---- 聞き取りのモデル（2B）: GPU が使えないと選べない・選んだあとは使えなくなっても他の設定は保存できる・選び直しは再試行になる
+  {
+    const f = fake({ prefs: { voice: {} } });
+    let supported = false, retries = 0;
+    f.deps.voice = { status: async () => ({ stt: { supported } }), retry: () => { retries++; } };
+    const save = value => registry.invoke(human, 'settings.set', { key: 'voice', value }, f.deps);
+    const sttModel = 'local/cohere-transcribe-2.0';
+    t.ok('聞き取り 2B: GPU が使えないと選べない（INVALID）', (await save({ sttModel })).code === 'INVALID' && f.prefs.voice.sttModel === undefined);
+    supported = true;
+    const enabled = await save({ sttModel });
+    t.ok('聞き取り 2B: GPU が使えれば選べる', enabled.ok && enabled.result.value.sttModel === sttModel && retries === 0);
+    supported = false;
+    const language = await save({ language: 'en' });
+    t.ok('聞き取り 2B: 使えなくなっても言語は変えられ、選択は残る', language.ok && language.result.value.sttModel === sttModel);
+    const again = await save({ sttModel });
+    t.ok('聞き取り 2B: 選んだまま保存し直すと再試行を頼む', again.ok && retries === 1);
+    const unknown = await save({ sttModel: 'other/model' });
+    t.ok('聞き取り 2B: 知らない値（前の版の値など）は標準に戻る（2B にはならない）', unknown.ok && unknown.result.value.sttModel === 'cohere/transcribe-2-nano');
+    const malformed = await save({ sttModel: 'bad value!' });
+    t.ok('聞き取り 2B: 形が違う値は INVALID', malformed.code === 'INVALID');
+    const restored = await save({ sttModel: null });
+    t.ok('聞き取り 2B: 標準に戻せる', restored.ok && restored.result.value.sttModel === 'cohere/transcribe-2-nano');
+  }
   {
     const legacy = { maxCallMinutes: 10, turnHoldMs: 2000, bargeIn: false, echoCancellation: false, sounds: 'all', ttsVoice: 'F1' };
     const f = fake({ prefs: { voice: { ...legacy } } });
@@ -189,7 +226,7 @@ export default async function (t) {
       && (await registry.invoke(unbound, 'settings.set', { key: 'model', value: 'nope' }, f.deps)).code === 'INVALID'
       && (await registry.invoke(unbound, 'settings.set', { key: 'model', value: 'fast', backend: 'nope' }, f.deps)).code === 'INVALID');
     t.ok('読み取り専用の会話は write も断る（READ_ONLY_MODE）', (await registry.invoke(bound('plan'), 'settings.set', { key: 'locale', value: 'ja' }, f.deps)).code === 'READ_ONLY_MODE');
-    t.ok('読むだけの設定（addedContext）は SETTING_READ_ONLY', (await registry.invoke(human, 'settings.set', { key: 'addedContext', value: null }, f.deps)).code === 'SETTING_READ_ONLY');
+    t.ok('読むだけの設定（repoDefaults）は SETTING_READ_ONLY', (await registry.invoke(human, 'settings.set', { key: 'repoDefaults', value: null }, f.deps)).code === 'SETTING_READ_ONLY');
     t.ok('無い設定は SETTING_NOT_FOUND', (await registry.invoke(human, 'settings.set', { key: 'nothing', value: 1 }, f.deps)).code === 'SETTING_NOT_FOUND');
   }
 

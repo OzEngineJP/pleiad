@@ -9,6 +9,7 @@
    core/・desktop/・bin/・scripts/・web/ の JS・TS を検査する。コメントは数えない。自己診断も行う。tests/ は対象外
    （試験は本物の置き場を守る・使い捨ての置き場へ向ける側で、名前を知っている必要がある）。
    npm test からは tests/unit/data-paths-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
+import './lib/source-read-guard.cjs';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

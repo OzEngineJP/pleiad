@@ -33,7 +33,7 @@ import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
 import { readThread, readThreadTail } from "./codex-history.mjs";
-import { listThreadsOfKinds, createThreadListMemo, codexSessionsStamp } from './codex-list.mjs';
+import { unknownField, listThreadsOfKinds, createThreadListMemo, codexSessionsStamp } from './codex-list.mjs';
 import { createCodexOrigins } from '../external-origin.mjs';
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
@@ -272,24 +272,13 @@ function modelList({ refresh = false } = {}) {
 }
 
 /**
- * タイトル生成に使う軽いモデル（先にあるほど優先）。id か表示名に語として含むものを探す。
- * luna は docs/design.md の選定。無い版・アカウントでは同じ系統の軽いものへ、それも無ければ codex の既定
- */
-const TITLE_MODELS = ["gpt-5.6-luna", "luna", "mini", "nano", "spark"];
-
-/**
- * models（modelList / models() の形）からタイトル生成の `{ model?, effort? }` を選ぶ。
- * model が無ければ codex の既定に任せる。effort は選んだモデルが low を持つ（段が分からない）ときだけ low
+ * models（modelList / models() の形）からタイトル生成の `{ effort? }` を選ぶ。
+ * モデル名は持たず codex の既定に任せる。effort は既定のモデルが low を持つ（段が分からない）ときだけ low
  */
 function titleModel(models) {
-  const ids = Object.keys(models ?? {}).filter((id) => id && !models[id]?.hidden);
-  const word = (w) => new RegExp(`(^|[^a-z0-9])${w.replaceAll(".", "\\.")}([^a-z0-9]|$)`, "i");
-  const find = (w) => ids.find((id) => id === w)
-    ?? ids.find((id) => word(w).test(id) || word(w).test(models[id].label ?? ""));
-  const model = TITLE_MODELS.map(find).find(Boolean) ?? null;
-  const efforts = models?.[model ?? ""]?.efforts;
+  const efforts = models?.[""]?.efforts;
   const low = !efforts?.length || efforts.includes("low");
-  return { ...(model ? { model } : {}), ...(low ? { effort: "low" } : {}) };
+  return low ? { effort: "low" } : {};
 }
 
 /**
@@ -333,7 +322,7 @@ const toIso = (v) => {
 
 /**
  * ThreadItem -> tool.start の名前。pleiad_computer の mcpToolCall は 3 つのエージェントでそろえた mcp__pleiad_computer__<ツール>、
- * それ以外はアイテムの type（docs/specs/desktop.md「tool.start / tool.result」）
+ * それ以外はアイテムの type（docs/specs/desktop.md）
  */
 const toolName = (item) => codexComputerName(item) ?? item?.type;
 
@@ -900,10 +889,6 @@ function listChildren(parent) {
   return promise;
 }
 
-/** パラメータを知らない版の撥ね方。-32602 か、-32600 + unknown field */
-const unknownField = (err) =>
-  err?.code === -32602 || (err?.code === -32600 && /unknown field/i.test(String(err?.message ?? "")));
-
 /**
  * thread/resume・thread/fork は、既定では会話の中身（turns）も 1 行で返す。画像の多い会話は保持役の 1 行の上限（16 MiB）を超えて捨てられ、
  * 応答が来ない（追加の指示が届かない）。中身は使わないので excludeTurns を付ける。知らない版に撥ねられたら以後は付けない
@@ -1219,7 +1204,7 @@ const noSuchMethod = (err) =>
 
 const report = (w) => {
   for (const x of w.tracker.list()) host?.event?.(w.sessionId, { type: "task.command", id: x.id, state: "background" });
-  host?.background?.(w.sessionId, w.tracker.list());
+  host?.background?.(w.sessionId, w.tracker.list(), { account });   // 保持役は接続先ごと（holdsBackground）
   syncReconcile();
   heldAppServer()?.touchLabel();   // 保持役の札の watch（裏の端末を数えているスレッド）
 };
@@ -1419,7 +1404,7 @@ const backend = {
   async usage() { return codexQuota(await rpc.request('account/rateLimits/read', {}, 15_000)); },
   /**
    * Codex が今読む hooks と、その信頼状態（trustStatus: trusted / untrusted / modified / managed）と hash（hooks/list）。
-   * 読むだけ。信頼・停止の RPC は無い（docs/specs/host.md「Hooks」）
+   * 読むだけ。信頼・停止の RPC は無い（docs/specs/host.md）
    */
   async hooksList(cwds) { return (await rpc.request('hooks/list', { cwds }, 15_000))?.data ?? []; },
   id: "codex",
@@ -1695,7 +1680,7 @@ const backend = {
 
     // 実行前の拒否（アイテムにならず、通知にも thread/read にも出ない。core/backends/codex-rejections.mjs）。
     // 会話の画面にはツールのエラーとして出し、tool.result の rejection に構造を載せる（server が委譲の結果に集める）。
-    // 会話を開き直すと thread/read から作る履歴には残らない（docs/specs/host.md「Codex の実行前の拒否」）
+    // 会話を開き直すと thread/read から作る履歴には残らない（docs/specs/host.md）
     const reportRejections = async () => {
       const found = await readTurnRejections({ file: rolloutPath, from: rolloutFrom, turnId, dataDir: store.dataDir });
       const ids = new Set();
@@ -2154,7 +2139,7 @@ const backend = {
       // Loaded threads retain overrides. Resolve the native default explicitly on reset.
       let effectiveEffort = effort;
       // モデルも毎ターン turn/start で渡す。ロード済みのスレッドは thread/resume の model を無視するので、
-      // 作業の途中で選び直したモデルが次のターンに効かなかった（v3 の不具合。docs/design-system.md「作業中の設定の変更」）。
+      // 作業の途中で選び直したモデルが次のターンに効かなかった（v3 の不具合。docs/design-system.md）。
       // 既定（''）に戻したときは、ロード済みのスレッドに前の指定が残るので、公式の既定（config の model）を明示する
       let turnModel = model || null;
       // 互換の接続先の既定の段は分からない（公式の model/list・config の段を持ち込まない）。'' なら段を送らない
@@ -2360,7 +2345,7 @@ const backend = {
     const workdir = cwd || os.tmpdir();
     let text = "", error = null, usage = null, nativeId = null, limit = null;
     try {
-      // モデル・段が来なければ軽いものを選ぶ（一覧に無いモデルを名指しすると落ちる）。
+      // モデル・段の指定が無ければ Codex の既定のモデルを low で使う。
       // 互換の接続先はその接続先の既定のモデルで段を送らずに作る（公式の model/list は互換の先のモデルを知らない）
       const base = endpoint ? { model: endpoint.roles?.main || undefined, effort: '' } : titleModel(await backend.models(workdir));
       const pick = { model: model || base.model, effort: effort ?? base.effort };

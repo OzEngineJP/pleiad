@@ -1,3 +1,4 @@
+import { HostUpdateNotice } from '../call/parts';
 import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
@@ -16,7 +17,7 @@ type Slot = {
 type Actions = Record<'call' | 'mic' | 'speaker' | 'settings' | 'close' | 'stop' | 'resume' | 'jump', () => void>;
 type Labels = Record<'call' | 'settings' | 'account' | 'close' | 'stop' | 'resume' | 'jump', string>;
 type Controls = {
-  callHidden: boolean; callLabel: string; on: boolean; time: string;
+  update?: boolean; callHidden: boolean; callLabel: string; on: boolean; time: string;
   micState: string; micLabel: string; speakerMuted: boolean; speakerLabel: string;
 };
 type Note = { text: string; settings: boolean; account: (() => void) | null };
@@ -93,7 +94,7 @@ export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actio
     const micPressed = micState === 'off' || micState === 'denied' ? undefined : micState === 'muted';
     const account = notice?.account;
     flushSync(() => root.render(<>
-      {createPortal(<CallButton hidden={callHidden} on={on} time={time} label={callLabel} onClick={actions.call} />, header)}
+      {createPortal(controls.update ? <HostUpdateNotice /> : <CallButton hidden={callHidden} on={on} time={time} label={callLabel} onClick={actions.call} />, header)}
       {createPortal(<>
         {/* 入力欄に通話を始めるボタンは置かない（2026-12-09 に丸い入力欄から外した）。始めるのは頭の行の通話か ⋮ のメニュー */}
         <Button className="vc-btn vc-spk vc-callonly" aria-pressed={speakerMuted} aria-label={speakerLabel} title={speakerLabel} onClick={actions.speaker}><Speaker muted={speakerMuted} /></Button>

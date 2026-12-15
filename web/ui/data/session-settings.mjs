@@ -5,6 +5,7 @@ import { resolvedModel } from '../../composer-controls.mjs';
 import { compatModelText } from '../../compat-models.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
+import { hostOrOwn } from '../../host-ref.mjs';
 
 /** 予約の帯と、その中の札の出し隠し。描き直しのたびに呼ばれるので、変わるときだけ短く動かす（Issue #184） */
 const showNote = (node, on) => setShownOnChange(node, on, { kind: 'fast' });
@@ -124,7 +125,7 @@ export function mountMainSessionSettings(ports) {
     if (!listed) ports.openRemote?.patch(ev.sessionId, patch);
     if (ev.sessionId === state.current) {
       paintSettingsNotice();
-      if (ev.applied !== true) ports.syncTopbar().catch(() => {});
+      ports.syncTopbar().catch(() => {});
       ports.shellComposer.sync();
       ports.paintWorktreeLines();
     }
@@ -169,7 +170,7 @@ export function mountMainSessionSettings(ports) {
    * できた会話へ、作っている間に選んだ設定を流す（作業場所 → 選んだ順の変更）。newSession の引数に載せた分（持ち越した設定）も、
    * 覚える印（rememberModel など）とエージェントの切り替えに伴う既定への戻りは予約を通すのが正本なので、もう一度流す（同じ値なら予約は変わらない）
    */
-  function sendDraftSettings(draft, sessionId, requestedCwd, { inherited = false, hostId = 'local' } = {}) {
+  function sendDraftSettings(draft, sessionId, requestedCwd, { inherited = false, hostId } = {}) {
     const chosenCwd = draft.cwd;
     if (chosenCwd && chosenCwd !== requestedCwd) reserveSettings({ cwd: chosenCwd }, sessionId);
     for (const patch of draft.changes ?? []) reserveSettings(patch, sessionId);
@@ -178,11 +179,11 @@ export function mountMainSessionSettings(ports) {
     const explicit = Array.isArray(draft.childHosts);
     if (!explicit && inherited) return Promise.resolve();
     const childHosts = explicit ? draft.childHosts : [];
-    return Promise.resolve(ports.applyNewChildHosts?.(sessionId, childHosts, { hostId })).catch(() => {});
+    return Promise.resolve(ports.applyNewChildHosts?.(sessionId, childHosts, { hostId: hostOrOwn(hostId) })).catch(() => {});
   }
   /**
    * 設定を保存できなかった会話では、入力欄の上に理由と「再試行」「選び直す」（作業ディレクトリのとき）「取り消す」を出し、
-   * 送信を止める（web/composer-wait.mjs の hold。docs/design-system.md「入力欄の待ち」）。開いている会話に合わせて出し入れする
+   * 送信を止める（web/composer-wait.mjs の hold。docs/design-system.md）。開いている会話に合わせて出し入れする
    */
   function syncSettingsHold() {
     const id = state.current;
@@ -193,10 +194,12 @@ export function mountMainSessionSettings(ports) {
     const drop = () => { turnSettings.discardFailure(id); composerWait.release(); };
     // 押したボタンは一行ごと消える。結果が出たら、また失敗なら出し直した一行の「再試行」へ、通れば入力欄へフォーカスを移す
     // （その間にほかへ移っていたら動かさない）
-    const retry = () => {
+    const retry = (event) => {
+      // 閉じる動きの途中で保存が終わると、押したボタンにまだ焦点がある。
+      const button = event.currentTarget;
       drop();
       const work = reserveSettings(patch, id);
-      const lost = () => !document.activeElement || document.activeElement === document.body;
+      const lost = () => !document.activeElement || document.activeElement === document.body || document.activeElement === button;
       Promise.resolve(work).then(() => { if (state.current === id && lost()) $("prompt").focus(); }, () => { if (state.current === id && lost() && !composerWait.focusAction()) $("prompt").focus(); });
     };
     const actions = unknown ? [] : [{ label: t("chat.settingsHold.retry"), onClick: retry }];
@@ -248,7 +251,7 @@ export function mountMainSessionSettings(ports) {
     showNote($("nextSettingsBehind"), behind);
     if (behind) $("nextSettingsBehind").textContent = t("chat.next.behindNote");
     if (next) {
-      // 項目は「名前: 値」（値だけ太字）。変わったものだけを、エージェント → モデル → エフォート → 承認モードの順に（docs/design-system.md「作業中の設定の変更」）
+      // 項目は「名前: 値」（値だけ太字）。変わったものだけを、エージェント → モデル → エフォート → 承認モードの順に（docs/design-system.md）
       const items = [];
       const item = (field, value) => {
         const node = el("span", "next-item");

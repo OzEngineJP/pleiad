@@ -99,6 +99,22 @@ export default async function (t) {
   waiting = false;
   t.ok('既定・メモ・仮 id の移行・切り替えの記録と、操作中／待ち／引き継ぎ／読み取り中の競合を検証', true);
 
+  {
+    // 指示に載せる一覧: 一度読んだら PC のプロフィールを読み直さず、使ってよい範囲とメモは設定から毎回読む
+    let reads = 0;
+    const own = { chromeProfileNotes: [{ ...ref(work), note: '会社用' }], chromeProfiles: null };
+    const forInstr = createProfileChoice({ list: async () => { reads += 1; return [personal, work, { browser: 'edge', dir: 'Default', name: 'Edge' }]; }, peek: () => ({}), save: async () => {}, getPrefs: async () => own });
+    assert.deepEqual(await forInstr.forInstructions(), [{ name: personal.name, dir: personal.dir, note: '' }, { name: work.name, dir: work.dir, note: '会社用' }], 'Chrome のものだけ・メモ付き');
+    await forInstr.forInstructions();
+    assert.equal(reads, 1, '2 回目からは PC のプロフィールを読み直さない');
+    own.chromeProfiles = [ref(work)];
+    own.chromeProfileNotes = [];
+    assert.deepEqual(await forInstr.forInstructions(), [{ name: work.name, dir: work.dir, note: '' }], '使ってよい範囲の外は載せない（設定の変更が次の回から効く）');
+    const failing = createProfileChoice({ list: async () => { throw new Error('unreadable'); }, peek: () => ({}), save: async () => {}, getPrefs: async () => ({}) });
+    await assert.rejects(failing.forInstructions(), /unreadable/);
+  }
+  t.ok('指示の一覧は読み直さず、使ってよい範囲とメモを守る', true);
+
   const deps = { locale: 'ja', chromeProfiles: choice, chrome: { status: () => ({ state: 'off' }) }, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) };
   const agent = { by: 'agent', via: 'mcp', sessionId: 's' };
   assert.equal((await registry.invoke(agent, 'browser.useProfile', { profile: 'Profile 1' }, deps)).ok, true);

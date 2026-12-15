@@ -15,6 +15,7 @@
 //     commandStuck({ sessionId, id })・commandSettled({ sessionId, id }) … 会話が読めないまま戻らないコマンド。あなた待ちとして載せ、終わったら決着させる
 //     observe(event)                                           … channelPost（人以外・ほかの人の @あなた。ほかの人へは people[].notify の 3 段で 1 人 1 行）・channelRead・channelsChanged（アーカイブ）
 //     personRead({ uid, channelId, threadId?, readAt })        … オーナー以外の人の既読。その人宛ての行だけ既読にする（第 2 段 A4）
+//     callMissed(notice)                                       … 時間切れになった呼び出しを受け手の通知一覧に残す
 //     callStarted({ channelId, uid, at })                       … チャンネルの通話が始まった（C6）。始めた人を除くチャンネルの people に 1 人 1 行（kind 'call'）。
 //                                                                people[].notify の 3 段のうち off は載せない（通話は @here と同じく、mentions でも知らせる）。
 //                                                                行は投稿一覧（threadId 無し）を指し、投稿一覧の既読（core/read-marks.mjs）で既読になる
@@ -34,6 +35,7 @@
 import { completionKind, notificationRecipient, permissionOutcome, waitPlaceId } from './notifications.mjs';
 import { channelPeople, humanUid, personNotify } from './channels/types.mjs';
 import { personMention } from './channels/mentions.mjs';
+import { Missed } from './call/contract.mjs';
 import { TODO_WAIT_PREFIX } from './db.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
 import { readMessageLink } from '../web/message-link.mjs';
@@ -48,6 +50,8 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
   // 人が答えた・外した項目の頭 → そのときの返事待ちの時刻（syncTodoWaits が載せ直さない間）。waitingAtOf は最後の集め直しで見た時刻
   const answered = new Map();
   const waitingAtOf = new Map();
+  // permissionOpened が sessionPlace を待つ間に permissionSettled が届いたら、行を足した直後に決着させる
+  const openingPermissions = new Map();
   const guard = (what, fn) => async (...args) => {
     try { return await fn(...args); } catch (e) { log(`notification inbox: ${what} failed: ${String(e?.message ?? e)}`); return null; }
   };
@@ -163,9 +167,15 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
    * byUid: 発言した人の uid（オーナーは null。オーナーの uid も null と同じ）。受け手（data.recipientUid。無ければオーナー）が一致する行だけを決着させる
    * （組織のチャンネルでメンバーが投稿しても、オーナー宛ての質問は答えたことにしない。逆も同じ）
    */
-  async function humanSaid({ place, text = '', answeredIn = null, byUid = null }) {
+  async function humanSaid({ place, waitId, text = '', answeredIn = null, byUid = null }) {
     const owner = ownerUid();
     const by = typeof byUid === 'string' && byUid && byUid !== owner ? byUid : null;
+    // 「OK と返す」は同じ発言を指す質問も区別する。古い ID やリンク未確定でも通常送信の一括処理には戻さない。
+    if (waitId !== undefined) {
+      const target = inbox.openWaits(TODO_WAIT_PREFIX).find(row => row.id === waitId && notificationRecipient(row.data) === by
+        && waitPlaceId({ sessionId: row.sessionId, channelId: row.channelId, threadId: row.data?.threadId ?? null }) === place);
+      return target ? releaseRows([target], 'answered', { answeredIn, by: { kind: 'user' } }) : 0;
+    }
     const linked = new Set();
     for (const href of String(text ?? '').match(/https?:\/\/[^\s<>()"'`]+/g) ?? []) {
       const ref = readMessageLink(href.replace(/[.,;:!?、。）」』]+$/u, ''));
@@ -252,15 +262,29 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     permissionOpened: guard('permission opened', async ({ id, sessionId, kind = 'tool', via = null, chrome = false, recipientUid = null }) => {
       const target = via || sessionId;
       if (!target || !id) return null;
-      const place = await sessionPlace(target);
-      if (place.sb && hiddenKinds.has(place.sb.kind)) return null;
-      return inbox.add({
-        kind: 'wait', dedupeKey: `wait:${id}`, sessionId: target, channelId: place.channelId, viewing: viewing(target),
-        data: { ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', ...waitPlaceData(place),
-          ...(recipientUid ? { recipientUid } : {}) },
-      });
+      const pending = { settled: null };
+      openingPermissions.set(id, pending);
+      try {
+        const place = await sessionPlace(target);
+        if (place.sb && hiddenKinds.has(place.sb.kind)) return null;
+        const row = inbox.add({
+          kind: 'wait', dedupeKey: `wait:${id}`, sessionId: target, channelId: place.channelId, viewing: viewing(target),
+          data: { ask: chrome ? 'chrome' : kind === 'question' ? 'question' : 'approval', ...waitPlaceData(place),
+            ...(recipientUid ? { recipientUid } : {}) },
+        });
+        if (pending.settled) {
+          inbox.settle(`wait:${id}`, permissionOutcome(pending.settled.answer, { kind: pending.settled.kind ?? kind }), { answeredBy: pending.settled.answeredBy ?? null });
+        }
+        return row;
+      } finally {
+        if (openingPermissions.get(id) === pending) openingPermissions.delete(id);
+      }
     }),
-    permissionSettled: guard('permission settled', async ({ id, answer, kind = 'tool', answeredBy = null }) => inbox.settle(`wait:${id}`, permissionOutcome(answer, { kind }), { answeredBy })),
+    permissionSettled: guard('permission settled', async ({ id, answer, kind = 'tool', answeredBy = null }) => {
+      const pending = openingPermissions.get(id);
+      if (pending) pending.settled = { answer, kind, answeredBy };
+      return inbox.settle(`wait:${id}`, permissionOutcome(answer, { kind }), { answeredBy });
+    }),
 
     commandStuck: guard('command stuck', async ({ sessionId, id }) => {
       if (!sessionId || !id) return null;
@@ -277,10 +301,11 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       if (event?.type === 'channelPost' && (event.op === 'add' || event.op === 'edit')) {
         const post = event.post;
         if (!post || post.deletedAt) return null;
+        if (post.notice?.kind === 'callStarted' || post.notice?.kind === 'callEnded') return null;
         // 人の投稿（足しただけ。直しは発言でない）は、同じ場所・リンクの指す文字の質問に答えたことにする
         if (event.op === 'add' && post.author?.kind === 'human' && post.channelId) {
           const at = { channelId: post.channelId, threadId: post.threadId ?? null };
-          void humanSaidChained({ place: waitPlaceId(at), text: post.text, answeredIn: `c/${at.channelId}/${at.threadId ?? ''}/${post.id}`, byUid: humanUid(post.author) });
+          void humanSaidChained({ place: waitPlaceId(at), waitId: event.waitId, text: post.text, answeredIn: `c/${at.channelId}/${at.threadId ?? ''}/${post.id}`, byUid: humanUid(post.author) });
         }
         const threadId = post.threadId ?? post.id;
         // ほかの人（チャンネルの people のオーナー以外）へは、その人の 3 段の設定（people[].notify）に従って 1 人 1 行
@@ -329,7 +354,19 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       return rows.length;
     }),
 
-    // オーナー以外の人の既読（channels の hooks.personRead）。その人宛ての行だけ既読にする
+    // 不在の通知は呼び出しごとに本人へ 1 行だけ残す。外部の人には会話へのリンクを付けない。
+    callMissed: guard('call missed', async (notice) => {
+      const { kind, at, recipientUid, ...data } = Missed.parse(notice);
+      const to = recipientUid === ownerUid() ? undefined : recipientUid;
+      // 受信箱が扱えない長さの宛先を所有者に落とさない。
+      if (to && to.length > 128) return null;
+      return inbox.add({
+        kind, at, channelId: data.room?.channelId,
+        dedupeKey: 'missed:' + JSON.stringify([data.ringId, to ?? null]),
+        data: { ...data, recipientUid: to, threadId: data.room?.threadId, postId: data.anchorId },
+      });
+    }),
+
     callStarted: guard('call started', async ({ channelId, uid = null, at = Date.now() }) => {
       if (!channelId || !Number.isFinite(at)) return [];
       const channel = await getChannels()?.get({ channelId }).catch(() => null);
@@ -350,6 +387,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       return rows;
     }),
 
+    // オーナー以外の人の既読（channels の hooks.personRead）。その人宛ての行だけ既読にする
     personRead: guard('person read', async ({ uid, channelId, threadId = null, readAt }) => (uid ? inbox.markChannel(channelId, readAt, threadId ?? undefined, uid) : 0)),
 
     sessionRemoved: guard('session removed', async (sessionId) => inbox.removeSession(sessionId)),

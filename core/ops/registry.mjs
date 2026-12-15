@@ -12,8 +12,9 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { agentT, i18n, agentLocaleOf, FALLBACK } from '../i18n.mjs';
 import { RISKS, decide, maxRisk } from './policy.mjs';
+import { treatmentsIn, whenStoppedProblem } from '../../web/stopped-when.mjs';
 
-const ID_RX = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
+const ID_RX = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){1,2}$/;
 const KEY_RX = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$/;
 const APPROVAL_WORDS_RX = /^[a-z][a-zA-Z]*$/;
 
@@ -34,12 +35,13 @@ const isZodObject = (schema) => schema?._zod?.def?.type === 'object' && typeof s
 const fail = (what, why) => { throw new Error(`ops: ${what}: ${why}`); };
 
 /**
- * 操作を定義する。欄の意味は docs/design.md「操作の一覧」。
+ * 操作を定義する。欄の意味は docs/design.md。
  * 必須: id・summary・risk・input・surfaces・handler。read は output も。write は riskReason（なぜ guarded でないか）も。
+ * surfaces.ui の op は whenStopped（組織のクラウドが止まっている間の扱い。web/stopped-when.mjs）も。
  */
 export function defineOp(def) {
   const id = def?.id;
-  if (typeof id !== 'string' || !ID_RX.test(id)) fail(String(id), 'id must be <area>.<verb> (lowercase letters and digits)');
+  if (typeof id !== 'string' || !ID_RX.test(id)) fail(String(id), 'id must be <area>.<verb> or <area>.<sub>.<verb> (each part starts with a lowercase letter followed by letters or digits)');
   if (def.summary !== `agent:ops.${id}.summary`) fail(id, `summary must be agent:ops.${id}.summary`);
   if (!RISKS.includes(def.risk)) fail(id, `risk must be one of ${RISKS.join(' / ')}`);
   if (!isZodObject(def.input)) fail(id, 'input must be z.object(…) (z.object({}) for no arguments)');
@@ -61,6 +63,13 @@ export function defineOp(def) {
     fail(id, 'legacyAliases must be an array of WS command names');
   if (def.uiHandler !== undefined && typeof def.uiHandler !== 'function') fail(id, 'uiHandler must be a function (ctx, args) => result');
   if (def.uiHandler && def.surfaces?.ui !== true) fail(id, 'uiHandler needs surfaces.ui: true');
+  // 組織のクラウドが止まっている間の扱い。画面から呼べる op は必ず決める（書き方は web/stopped-when.mjs）。画面から呼ばない op には持たせない
+  if (def.surfaces?.ui === true) {
+    const argNames = isZodObject(def.input) ? Object.keys(def.input.shape) : undefined;
+    const problem = def.whenStopped === undefined ? 'is required for a UI op (what happens while the organization cloud is stopped)' : whenStoppedProblem(def.whenStopped, argNames);
+    if (problem) fail(id, `whenStopped ${problem}`);
+    if (treatmentsIn(def.whenStopped).includes('read') && def.risk !== 'read') fail(id, 'whenStopped read is for a read op (the stopped cloud only answers reads)');
+  } else if (def.whenStopped !== undefined) fail(id, 'whenStopped is for an op with surfaces.ui: true');
   // 直に出すツールの入力から外す引数（毎ターン載る文の量を増やさない。list_ops の input と call_op では使える）。省ける引数だけ
   if (def.directOmit !== undefined) {
     if (def.surfaces?.mcp !== 'direct') fail(id, 'directOmit is for an op with surfaces.mcp: direct');
@@ -95,7 +104,7 @@ export function defineOp(def) {
  *   riskOf(before, after) は、関所を緩める向きだけ 'guarded' を返す（定義の risk を下げられない）。riskOf を持つ設定は riskExamples
  *   （[{ before, after, risk }]。tests/unit/ops-settings.mjs が riskOf と突き合わせる）を書く。
  *   sync（boolean、既定 true）: Plus の同期でほかの PC へ運ぶか。human-only・guarded・riskOf・読むだけの設定は false にする
- *   範囲（docs/specs/host.md「設定の範囲」）: 置ける範囲は prefKeys の範囲の表（core/settings-scope.mjs）で決まる。
+ *   範囲（docs/specs/host.md）: 置ける範囲は prefKeys の範囲の表（core/settings-scope.mjs）で決まる。
  *     reset: false   settings.reset で範囲の層から外すのを断る（書く順や、モジュールが持つ状態を崩す設定）
  *     perBackend     読む値が既定のエージェントの行（backends[backend]）にある設定。出どころもその行で見る
  */
@@ -320,6 +329,8 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
 
     if (op.hostScreenOnly && !(principal.by === 'human' && principal.local === true)) return failure('HOST_SCREEN_ONLY');
 
+    // 旧画面の要求は、新しい必須項目の検証より先に更新を案内する。
+    if (id.startsWith('call.') && op.input.shape.version && !op.input.shape.version.safeParse(args?.version).success) return failure('CALL_UPDATE_REQUIRED');
     const parsed = op.input.safeParse(args ?? {});
     if (!parsed.success) {
       const issues = issuesOf(parsed.error);

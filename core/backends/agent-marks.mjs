@@ -44,6 +44,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyContext: 'turn',
     browser: true,
     computerUse: { images: 'inline', waitSliceMs: null },
+    handover: true,          // CLI を保持役に載せ、新しいサーバーが付け直す（pleiad-agent-held.mjs。接続先の turn は載せない）
   },
   claude: {
     // server の compactConversation が /compact を発言として送る（compact() は持たない）
@@ -127,7 +128,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     // MCP のツールの呼び出しは Codex が承認を聞かない。確認なしの承認モードのほかは Pleiad が聞く（server.mjs の mcpApprovalByHost）
     mcpApproval: 'host',
     accounts: 'agent',
-    autoCompactWindow: true,           // thread/start・thread/resume の model_auto_compact_token_limit（トークン数）
+    autoCompactWindow: 'token',        // thread/start・thread/resume の model_auto_compact_token_limit（トークン数）
     promptSuggestions: covered,   // ターンの後に suggestNext で作る
     // 内部呼出し（Issue #180）: ephemeral の使い捨てスレッドの 1 ターン（suggestNext・suggestTitle と同じ経路）
     internalCall: 'ephemeral',
@@ -297,7 +298,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     accounts: 'agent',
     compatEndpoints: true, // 会話専用の GROK_HOME/config.toml と XAI_API_KEY で OpenAI Chat Completions 互換へ接続
     compact: true,                    // compact() から /compact を送り、自動圧縮通知を履歴イベントへ写す
-    autoCompactWindow: true,          // GROK_CONFIG.session.auto_compact_threshold_percent に換算
+    autoCompactWindow: 'percent',     // GROK_CONFIG.session.auto_compact_threshold_percent に換算
     promptSuggestions: covered, // ターンの後に suggestNext（内部呼出しと同じ使い捨てホームの 1 回）で作る
     // 内部呼出し（Issue #180。core/backends/grok-internal.mjs）: 呼出しごとの使い捨て GROK_HOME・ホームと
     // 全内蔵ツール除外の agent-profile・全停止 config.toml・refresh_token 抜き auth.json で 1 回だけ回す

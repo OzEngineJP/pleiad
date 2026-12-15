@@ -1,4 +1,4 @@
-/* ==================== 通話モード（承認済み 2026-10-06。docs/design-system.md「通話モード」） ====================
+/* ==================== 通話モード（承認済み 2026-10-06。docs/design-system.md） ====================
    部品は web/voice/ が差し込む（頭の通話ボタン・入力欄のマイクとスピーカー・背景・あなたの声の吹き出し・読んでいる場所の下線）。
    class は vc- で始める。通話していないときは、通話ボタン以外は何も出ない。色は tokens.css のトークンだけ（背景は --glow-*）。 */
 
@@ -154,7 +154,7 @@
 .vc-jump:hover{background:var(--surface-3)}
 .vc-jump[hidden]{display:none}
 
-/* 開発用の遅延の表示（localStorage の pleiad-voice-debug = 1。docs/specs/web.md「遅延の測り方」） */
+/* 開発用の遅延の表示（localStorage の pleiad-voice-debug = 1。docs/specs/web.md） */
 .vc-debug{position:fixed;left:8px;bottom:8px;z-index:200;max-width:calc(100vw - 16px);padding:4px 10px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink-weak);font:var(--fs-xs) var(--font);font-variant-numeric:tabular-nums;pointer-events:none}
 
 /* ---- 背景（案 D 話している間だけ）: 通話中だけ。ふだんはごく薄く、bot が話している間とあなたの声を聞き取っている間だけ 600ms でふわっと強まる。

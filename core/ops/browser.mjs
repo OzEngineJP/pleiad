@@ -1,10 +1,10 @@
-// browser.*: エージェントのブラウザー（PC の Chrome）への接続（docs/specs/web.md「Chrome への接続」）。
+// browser.*: エージェントのブラウザー（PC の Chrome）への接続（docs/specs/web.md）。
 // 引き継ぐ・戻す・止める（chromeTakeOver・chromeResume・chromeStop。core/chrome/control.mjs）は会話の窓ごとの操作で、画面とリモートの端末から呼ぶ（MCP・CLI には出さない。
 // human-only は つに限るので write。エージェントが自分の窓を引き継ぐ・戻す意味は無い）。
 // 状態を読む操作（chromeStatus）だけが AI・CLI にも出る。つなぐ・切る・確認を前に出すは、設定 › ブラウザーの画面の操作で、
 // ホストの PC の画面だけから呼べる（エージェントがつなぐ道は core の接続の案内 chromeConnection.demand が持つ）。
 // 引き継ぐ（chromeTakeOver）は by: 'device' でリモートの端末から操作する（窓は PC に見せず、端末の映像の箱の大きさでページを描き、映像のセッションで入力を送る）。
-// ダウンロード（listDownloads・cancelDownload。docs/specs/web.md「ダウンロード」）: 会話の Chrome のウィンドウで始まったものの一覧は、エージェントも自分の会話の分を読める
+// ダウンロード（listDownloads・cancelDownload。docs/specs/web.md）: 会話の Chrome のウィンドウで始まったものの一覧は、エージェントも自分の会話の分を読める
 // （pleiad_browser の list_downloads もここを通る）。止めるのは人だけで、画面とリモートの端末から呼ぶ。
 // 許可（chromeConsent）・オンにしてつなぐ（chromeEnable）は、会話の接続のカードのボタン。人が押すので、画面とリモートの端末から呼べる（MCP・CLI には出さない）。
 import { z } from 'zod';
@@ -67,7 +67,7 @@ async function controlRun(ctx, action, sessionId, options) {
   }
 }
 
-/** ブラウザーの操作が「使用しない」（設定 › ブラウザー。docs/specs/host.md「コンピューターとブラウザーの操作」）なら、エージェントのブラウザーの操作を断る（人の画面の操作は通す） */
+/** ブラウザーの操作が「使用しない」（設定 › ブラウザー。docs/specs/host.md）なら、エージェントのブラウザーの操作を断る（人の画面の操作は通す） */
 async function refuseWhenOff(ctx) {
   if (ctx.principal.by !== 'agent') return;
   if (browserAccessOf((await ctx.prefs?.()) ?? {}) === 'off') throw new OpError('BROWSER_OFF', agentT(ctx.locale, 'browserBridge.off'));
@@ -122,6 +122,7 @@ function downloadSession(ctx, given) {
 
 export const browserOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeNavigate',
     summary: 'agent:ops.browser.chromeNavigate.summary',
     risk: 'write',
@@ -143,6 +144,7 @@ export const browserOps = [
     },
   }),
   defineOp({
+    whenStopped: 'background',
     id: 'browser.chromeStatus',
     summary: 'agent:ops.browser.chromeStatus.summary',
     risk: 'read',
@@ -153,6 +155,7 @@ export const browserOps = [
     handler: (ctx) => ctx.chrome?.status() ?? { state: 'unsupported', reason: 'no-desktop', dialog: false, product: null },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeConnect',
     summary: 'agent:ops.browser.chromeConnect.summary',
     risk: 'write',
@@ -165,6 +168,7 @@ export const browserOps = [
     handler: async (ctx) => mustBeSupported(ctx).connect(),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeDisconnect',
     summary: 'agent:ops.browser.chromeDisconnect.summary',
     risk: 'write',
@@ -177,6 +181,7 @@ export const browserOps = [
     handler: (ctx) => mustBeSupported(ctx).disconnect(),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeRaiseDialog',
     summary: 'agent:ops.browser.chromeRaiseDialog.summary',
     risk: 'write',
@@ -189,6 +194,7 @@ export const browserOps = [
     handler: (ctx) => mustBeSupported(ctx).raiseDialog(),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeConsent',
     summary: 'agent:ops.browser.chromeConsent.summary',
     risk: 'write',
@@ -200,6 +206,7 @@ export const browserOps = [
     handler: (ctx) => { const chrome = mustBeSupported(ctx); chrome.consent(); return chrome.status(); },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeEnable',
     summary: 'agent:ops.browser.chromeEnable.summary',
     risk: 'write',
@@ -211,6 +218,7 @@ export const browserOps = [
     handler: async (ctx) => { const result = await mustBeSupported(ctx).enable(); return { ok: result?.ok === true, reason: result?.ok === true ? null : String(result?.reason ?? 'failed') }; },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeTakeOver',
     summary: 'agent:ops.browser.chromeTakeOver.summary',
     risk: 'write',
@@ -222,6 +230,7 @@ export const browserOps = [
     handler: (ctx, { sessionId, by, width, height, scale, fromPc, tabId }) => controlRun(ctx, 'takeOver', sessionId, by === 'device' ? { by, width, height, scale, ...(fromPc === true ? { fromPc: true } : {}) } : by === 'screen' ? { by, width, height, scale, tabId } : { by: 'pc' }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeResume',
     summary: 'agent:ops.browser.chromeResume.summary',
     risk: 'write',
@@ -233,6 +242,7 @@ export const browserOps = [
     handler: (ctx, { sessionId }) => controlRun(ctx, 'resume', sessionId),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'browser.chromeStop',
     summary: 'agent:ops.browser.chromeStop.summary',
     risk: 'write',
@@ -244,6 +254,7 @@ export const browserOps = [
     handler: (ctx, { sessionId }) => controlRun(ctx, 'stop', sessionId),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromeCloseWindow',
     summary: 'agent:ops.browser.chromeCloseWindow.summary',
     risk: 'write',
@@ -259,6 +270,7 @@ export const browserOps = [
     },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.chromePinWindow',
     summary: 'agent:ops.browser.chromePinWindow.summary',
     risk: 'write',
@@ -281,6 +293,7 @@ export const browserOps = [
     },
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'browser.chromeWindows',
     summary: 'agent:ops.browser.chromeWindows.summary',
     risk: 'read',
@@ -289,9 +302,10 @@ export const browserOps = [
     surfaces: { ui: true, mcp: false, cli: false },
     handler: (ctx, { sessionId }) => mustBeSupported(ctx).windows(sessionId),
   }),
-  // Chrome のプロフィール（第 10 段。docs/specs/web.md「プロフィール」）。本体は core/chrome/profile-choice.mjs（pleiad_browser の list_browser_profiles・use_browser_profile もここを通る）。
+  // Chrome のプロフィール（第 10 段。docs/specs/web.md）。本体は core/chrome/profile-choice.mjs（pleiad_browser の list_browser_profiles・use_browser_profile もここを通る）。
   // 画面・端末は会話を指定して、エージェントは自分の会話だけ。名前は で残した browser.listProfiles・browser.useProfile
   defineOp({
+    whenStopped: 'unavailable',
     id: 'browser.listProfiles',
     summary: 'agent:ops.browser.listProfiles.summary',
     risk: 'read',
@@ -305,6 +319,7 @@ export const browserOps = [
     },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'browser.useProfile',
     summary: 'agent:ops.browser.useProfile.summary',
     risk: 'write',
@@ -325,8 +340,9 @@ export const browserOps = [
       catch (error) { throw profileError(ctx, error); }
     },
   }),
-  // 会話の Chrome のウィンドウで始まったダウンロード（docs/specs/web.md「ダウンロード」）。本体は core/chrome/downloads.mjs
+  // 会話の Chrome のウィンドウで始まったダウンロード（docs/specs/web.md）。本体は core/chrome/downloads.mjs
   defineOp({
+    whenStopped: 'background',
     id: 'browser.listDownloads',
     summary: 'agent:ops.browser.listDownloads.summary',
     risk: 'read',
@@ -346,6 +362,7 @@ export const browserOps = [
     },
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'browser.cancelDownload',
     summary: 'agent:ops.browser.cancelDownload.summary',
     risk: 'write',

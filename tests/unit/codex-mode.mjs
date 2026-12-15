@@ -91,7 +91,7 @@ export default async function (t) {
     t.ok("再開ターンに effort を渡す", lastTurn.effort === "high");
     await run("ask", initial.id, "normal", "");
     t.ok("既定に戻すと前の effort を上書きする", lastTurn.effort === "medium");
-    // ロード済みのスレッドは thread/resume の model を無視するので、作業の途中で選び直したモデルも turn/start で渡す（docs/design-system.md「作業中の設定の変更」）
+    // ロード済みのスレッドは thread/resume の model を無視するので、作業の途中で選び直したモデルも turn/start で渡す（docs/design-system.md）
     await run("ask", initial.id, "normal", "high", "gpt-picked");
     t.ok("再開ターンに選んだモデルを渡す", lastTurn.model === "gpt-picked", JSON.stringify(lastTurn.model));
     await run("ask", initial.id, "normal", "high", "");

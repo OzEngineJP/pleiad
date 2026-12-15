@@ -5,6 +5,7 @@
 // 読めない参照（Plus の references で null: 読めない・無い・ごみ箱）を指すブロックが、名前も中身も出さない伏せた形で残り、押しても開かず、消せること。
 // PLEIAD_TEST_PLUS_EDITOR_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 // PLEIAD_TEST_DATABASE_SHARING_SHOT=<file> を付けると、1280 のライトでデータベースの共有画面を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -45,19 +46,18 @@ async function start(name) {
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
   const server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
-  const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus'), pageAccess: 4 });
-  const fixture = plus.withStore(seed);
-  const tenant = `/v1/tenants/${plus.state.tenantId}`;
-  const database = `${tenant}/workspaces/${plus.state.workspaceId}/pages/${fixture.projects}`;
-  const policy = { webPublishing: true, guestInvites: true };
+  // 先に一致した経路が使われる。中継用の簡易応答より先に、画面が使う共有情報を返す。
+  const email = 'guest@example.com';
   for (const [route, body] of [
-    [`${database}/sharing`, { policy, publicDelivery: true, publications: [], guests: [] }],
-    [`${database}/grants`, { restricted: false, grants: [{ principal_kind: 'role', principal: 'owner', access: 4 }] }],
-    [`${tenant}/page-sharing-policy`, policy],
+    [/\/pages\/[^/]+\/sharing$/, { policy: { webPublishing: true, guestInvites: true }, publicDelivery: true, publications: [], guests: [] }],
+    [/\/pages\/[^/]+\/sharing\/candidates$/, { roles: [{ role: 'guest', name: 'ゲスト' }], people: [], invite: { email, allowed: true } }],
   ]) server.plus.route('GET', route, (_req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   });
+  const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus'), pageAccess: 4 });
+  plus.state.sharing.grants = [{ principal_kind: 'role', principal: 'owner', access: 4 }];
+  const fixture = plus.withStore(seed);
   try {
     const client = await open(server);
     try {
@@ -298,11 +298,16 @@ try {
       await menu.waitFor({ state: 'hidden' });
       const sharing = page.getByRole('dialog', { name: '共有', exact: true });
       await sharing.getByText('案件', { exact: true }).waitFor();
-      await sharing.getByRole('heading', { name: 'ページの権限' }).waitFor();
-      await sharing.getByRole('heading', { name: '共有ポリシー' }).waitFor();
-      assert.equal(await sharing.getByRole('combobox', { name: '公開するビュー' }).locator('option:checked').textContent(), '表');
-      assert.equal(await sharing.getByRole('button', { name: '招待を作成' }).count(), 0);
-      assert.equal(await sharing.getByRole('combobox', { name: 'ワークスペースの役割' }).locator('option[value=guest]').count(), 0);
+      await sharing.getByRole('heading', { name: 'このページにアクセスできる人' }).waitFor();
+      await sharing.getByRole('heading', { name: 'ウェブに公開' }).waitFor();
+      const publish = sharing.getByRole('switch', { name: '表', exact: true });
+      await publish.waitFor();
+      assert.ok(await publish.isEnabled());
+      assert.equal(await publish.getAttribute('aria-checked'), 'false');
+      await sharing.getByRole('combobox').fill('guest@example.com');
+      await sharing.getByText('データベースにはゲストを招待できません。').waitFor();
+      assert.equal(await sharing.getByRole('button', { name: '招待', exact: true }).count(), 0);
+      assert.equal(await sharing.getByRole('option').count(), 0);
       if (sharingShot && width === 1280 && theme === 'light') {
         await fs.mkdir(path.dirname(sharingShot), { recursive: true });
         await page.screenshot({ path: sharingShot, animations: 'disabled' });

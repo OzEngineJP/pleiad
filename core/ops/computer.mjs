@@ -5,6 +5,7 @@ import { defineOp, OpError } from './registry.mjs';
 
 export const computerOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'computer.stop',
     summary: 'agent:ops.computer.stop.summary',
     risk: 'write',

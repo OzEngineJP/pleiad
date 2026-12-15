@@ -69,4 +69,9 @@
     <string name="plus_host_logout_confirm">このホストの画面から Plus をログアウトしますか？</string>
     <string name="plus_host_billing_confirm">このホストの画面から Plus の課金の操作をしますか？</string>
     <string name="plus_host_open_billing_confirm">このホストの画面から Plus の支払いの画面を開きますか？</string>
+    <string name="call_heading">Pleiad の通話</string>
+    <string name="call_channel">着信</string>
+    <string name="call_label">通話</string>
+    <string name="call_accept">参加</string>
+    <string name="call_decline">拒否</string>
 </resources>

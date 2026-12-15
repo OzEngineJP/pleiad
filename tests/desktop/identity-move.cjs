@@ -8,6 +8,7 @@
 //   D 旧い版が動いている（旧い場所のロックを持っている）間は、新しい版は何も移さない
 //   E 中のファイルが開いている（共有に Delete を含めずに開いた）と rename は EPERM になり、旧い場所のまま動いて秘密も読める。閉じたあとの起動で移る
 // 結果は 1 行の JSON。終了コードは 0 = 全部通った、1 = 落ちた、2 = 途中で止まった。一時のフォルダーしか使わない。
+require('../lib/source-read-guard.cjs');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');

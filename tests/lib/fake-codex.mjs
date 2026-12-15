@@ -831,8 +831,8 @@ async function handle(method, params) {
       record({ method, threadId: t.id, provider: t.provider ?? null, model: t.model ?? null, effort: params?.effort ?? null, ephemeral: Boolean(t.ephemeral), developerInstructions: t.developerInstructions ?? null, hooks: t.hooksConfig ?? null,
         computer: t.computer ? { ...t.computer, http_headers: Object.keys(t.computer.http_headers ?? {}) } : null, bundledComputerUse: t.bundledComputerUse ?? {}, ...(t.shellTurn ? { folded: true } : {}) });
       if (t.ephemeral && process.env.FAKE_CODEX_CHECK_TITLE === "1") {
-        if (t.model !== "gpt-5.6-luna" || params?.effort !== "low") {
-          throw new Error("Title generation must use Luna with low effort");
+        if (t.model != null || params?.effort !== "low") {
+          throw new Error("Title generation must use the default model with low effort");
         }
         // titlePrompt は async（exported backend の wrapper）。await し忘れると [object Promise] が指示文に混ざる
         if (!text.includes("次の作業ログを表す") || text.includes("[object Promise]")) {
@@ -1060,7 +1060,7 @@ async function handle(method, params) {
         return { cwd, hooks, errors: [], warnings: [] };
       }) };
     }
-    // 2 ページに分けて返す（本物も `nextCursor` で続きを渡す）。タイトル生成の Luna は 2 ページ目にだけ居る
+    // 2 ページに分けて返す（本物も `nextCursor` で続きを渡す）
     case "model/list": {
       const efforts = ["low", "medium", "high"].map(reasoningEffort => ({ reasoningEffort }));
       const row = (id, displayName, extra = {}) => ({ id, model: id, displayName, isDefault: false,
@@ -1069,7 +1069,7 @@ async function handle(method, params) {
         return { data: [row("fake-model-1", "Fake 1", { isDefault: true }), row("fake-model-2", "Fake 2")], nextCursor: "2" };
       }
       if (params.cursor !== "2") throw new RpcError(`知らない cursor: ${params.cursor}`, -32600);
-      return { data: [row("gpt-5.6-luna", "Luna"), row("fake-hidden", "隠し", { hidden: true })], nextCursor: null };
+      return { data: [row("fake-model-3", "Fake 3"), row("fake-hidden", "隠し", { hidden: true })], nextCursor: null };
     }
 
     case "account/read":

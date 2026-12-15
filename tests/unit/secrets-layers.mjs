@@ -91,6 +91,7 @@ export default async function (t) {
     await first.init();
     const { id: keyId } = await first.add({ provider: 'openrouter', label: 'OpenRouter', key: KEY });
     await first.setUse('judge:routing', keyId);
+    await first.setUse('call:reply', keyId);
     // 後の版が足す台帳の印を、知らない欄として置いておく。秘密情報の操作のあとも、選んだ印と一緒に残ることを見る
     const apiFile = path.join(dataDir, 'api-keys.json');
     const apiLedger = JSON.parse(await fs.readFile(apiFile, 'utf8'));

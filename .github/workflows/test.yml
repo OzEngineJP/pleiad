@@ -4,11 +4,15 @@ name: test
 
 on:
   push:
-    branches: [main, 'integ/*']
-    # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
+    # main は取り込み前の merge_group で全試験を通す。
+    branches: ['integ/*']
+    # α は同じタグの push で全試験を回し、
     # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
   pull_request:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: '17 21 * * 0' # safe-storage-macos（週次）
@@ -17,19 +21,22 @@ on:
 permissions:
   contents: read
 
-# PR と統合ブランチ（integ/*）への push は、続けて押したときに古い実行を止める（見たいのは先端の状態だけ）。group は PR ごと・ブランチごと。
-# 全部の試験は統合ブランチでまとめて回すので、PR を続けて入れても重ねて走らせない。
-# main と α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
+# PR・統合ブランチ（integ/*）への push・同じ merge queue の仮ブランチは、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
+# α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
 # release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
-# 次の push で取り消されるので、これらの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
+# 次の push で取り消されるので、α のタグの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
 concurrency:
-  group: test-${{ github.event_name }}-${{ github.event.schedule || ((github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
+  group: test-${{ github.event_name }}-${{ github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
 
 jobs:
   decision-ledger:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      # PR が Chromium の入れ方（scripts/ci-install-chromium.mjs・install-chromium と drop-microsoft-apt の action・test.yml の Playwright の入れ方）を変えたか。
+      # browser は PR では外している（通常は merge_group で流す）が、入れ方が変わると描画（フォント）が変わりうるので、そのときだけ PR でも流す
+      chromium-install-changed: ${{ steps.chromium-install.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -38,16 +45,29 @@ jobs:
         with:
           node-version: '22.16.0'
           cache: npm
-      # base が main の PR と main への push だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
-      # 統合ブランチを main に入れるとき、版の 3 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
+      - name: Detect a change of the Chromium install
+        id: chromium-install
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-chromium-install-changed.mjs
+      # base が main の PR と main 向けの merge_group だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
+      # 統合ブランチを main に入れるとき、版の 4 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md）
       - name: Main must not carry an alpha version
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main'
+        if: github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'
         run: node scripts/release-main-guard.mjs
       - run: npm ci --ignore-scripts
+      - name: Check test entry points and source read exceptions
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node tests/lib/check-source-read-list.mjs "$BASE" "$PR_HEAD"
       - name: Check the document tree and Git trailers
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           if [ -n "$BASE" ]; then
             if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
@@ -57,6 +77,7 @@ jobs:
           else
             npm run lint:decisions
           fi
+          npm run lint:doc-refs
 
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
@@ -67,32 +88,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # (os, node) は 3 本（直積の 4 本から Windows の node 24 を外した）。Windows の実行枠は 2 倍で計上されるので、1 本あたりの費用は ubuntu の約 4 倍になる。
-        # shard の数は、重みの合計（Windows 約 61 分・ubuntu 約 33 分。worker 2 本）から、1 ジョブが 5〜8 分になるように決めた。
+        # Linux は各版で2組を同時実行。Windows は3台で各4並列。
         include:
-          # 下限（engines の node>=22.16。node:sqlite の FTS5 が使える最初の版）と最新。プラットフォーム非依存の壊れ方は実績上ここで捕まる
-          - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 2 }
-          - { os: ubuntu-latest, node: "22.16", shard: 2, shards: 2 }
-          - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
-          - { os: ubuntu-latest, node: "24", shard: 2, shards: 2 }
-          # Windows は (os, node) を 1 本だけ残す。Windows 固有の経路（パス・ファイルの掴み合い・疑似端末など）を
-          # push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
-          # 発火はリリースのタグ v* のみ）。PR では実行枠の取り合いを避けるため外す。
-          # node 24 ではなく下限（22.16）を残す理由: リリースは node 22、開発機は node 24 なので、
-          # 下限 × Windows はここを外すとどこでも検証されなくなる。
-          # 直近30日の Windows 固有の失敗 4 件は node の版と相関していない（20 が 3、24 が 2）。
-          - { os: windows-latest, node: "22.16", shard: 1, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 2, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 3, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 4, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 5, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 6, shards: 6 }
+          - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 1 }
+          - { os: ubuntu-latest, node: "24", shard: 1, shards: 1 }
+          - { os: windows-latest, node: "22.16", shard: 1, shards: 3 }
+          - { os: windows-latest, node: "22.16", shard: 2, shards: 3 }
+          - { os: windows-latest, node: "22.16", shard: 3, shards: 3 }
     name: test (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ${{ matrix.os }}
-    # 1 shard は worker 2 本で Windows が 5〜8 分・ubuntu が 8 分ほど。止まったときに枠を占有し続けないための上限
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
@@ -107,12 +116,18 @@ jobs:
         if: matrix.os == 'windows-latest' && matrix.shard == 1
         timeout-minutes: 5
         run: node scripts/release-ui-smoke.mjs --source
-      # 共有ランナーでは worker 2 本に固定する（ローカルの CPU 数に応じた既定値は使わない）。
-      # npm test を通さず直に呼ぶ。Windows の既定の shell（pwsh）は `npm test -- --jobs 2` の `--` を食べ、
-      # npm が --jobs を自分の設定として取るので、tests/run.mjs には `2 temporary/…` だけが suite 名として届いて落ちる（0.8.0 で起きた）
-      # --retry-failed 1: 落ちた suite だけを新しい worker で 1 回流し直し、通れば緑にする（Windows の負荷で時々 1 本だけ落ちる試験を、リリースの足止めにしない。
-      # 手元の npm test は流し直さない）。流し直したら、警告の注釈とジョブのまとめに、どの suite が 1 回目に落ちたかが必ず残る。2 回目も落ちたら赤
-      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard ${{ matrix.shard }}/${{ matrix.shards }} --timings temporary/test-timings.json
+      - if: runner.os == 'Windows'
+        run: node tests/run.mjs --jobs 4 --retry-failed 1 --shard ${{ matrix.shard }}/${{ matrix.shards }} --timings temporary/test-timings.json
+      # Node.js 24 の後半だけ日本時間にして、UTC と日本時間のずれも検出する。
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          source tests/ci-parallel.sh
+          run_shard() {
+            if [[ '${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo; fi
+            node tests/run.mjs --jobs 2 --retry-failed 1 --shard "$1/$2" --timings "$GITHUB_WORKSPACE/temporary/test-timings-$1.json"
+          }
+          parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2
       # suite ごとの時間・判定数・skip の記録（tests/run.mjs --timings）だけを残す。ログや環境変数・トークンは上げない。
       # 落ちた実行でも残し（always）、npm test が引数の不正などで書けなかったときは警告だけ（失敗にしない）
       - name: Upload test timings
@@ -120,12 +135,15 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard }}
-          path: temporary/test-timings.json
+          path: |
+            temporary/test-timings.json
+            temporary/test-timings-1.json
+            temporary/test-timings-2.json
           if-no-files-found: warn
           retention-days: 30
 
   # PR の速い検査。ubuntu の 1/2 shard は実測 10〜12 分なので、PR では 1/6 shard 1 本に絞る。
-  # 全 suite は同じ PR が統合ブランチ・main に入った push と、手動の workflow_dispatch で回す。
+  # 全 suite は merge_group、統合ブランチ・α タグの push、手動で回す。
   test-pr:
     needs: decision-ledger
     if: github.event_name == 'pull_request'
@@ -134,18 +152,38 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2 # PR のマージ結果と取り込み先でリリースノートを比較する
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
           cache: npm
       - run: npm ci
+      - run: node tests/lint-browser-ci.mjs
+      # base.sha は PR が最後に main を取り込んだ版のままで、main が進むと浅い clone に無い。
+      # マージ結果の 1 番目の親（今の取り込み先）と比べる。
+      - run: node tests/lint-release-notes.mjs "$(git rev-parse HEAD^1)"
       - run: npm run build:web
       # test と同じく、落ちた suite だけを 1 回流し直す。worker 2 本は共有ランナーに合わせる。
-      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --timings temporary/test-timings.json
+      # --also desktop-main: desktop/main.cjs を偽の部品（switch.cjs・updates.cjs など）で動かす suite は、shard の分け方にかかわらず必ず足す。
+      # shard 1/6 に入っているものは二重に流さない。どの suite が対象かは suite の本文から機械が拾う（tests/lib/runner-plan.mjs の TRAITS。一覧は workflow に書かない）。
+      # 偽の部品が本物の形から離れても、shard に入らないと main に入るまで落ちなかった（PR #1065 の onState・retry → main の試験が落ちてベータが 2 回止まった）
+      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。merge_group の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
+      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main --timings temporary/test-timings.json
+        env:
+          TZ: Asia/Tokyo
       # 待ちの文言の lint は軽く、shard の分け方に依存させず PR の速い検査で必ず通す
       - run: node tests/run.mjs --jobs 1 wait-text-lint
       # 翻訳漏れの検査は軽いので、shard の分け方にかかわらず PR で必ず実行する
       - run: node tests/run.mjs --jobs 1 i18n-lint
+      # 子プロセスの起動とデータの書き込みの検査は軽いので、shard の分け方にかかわらず PR で必ず実行する
+      - run: node tests/run.mjs --jobs 1 child-process-lint
+      - run: node tests/run.mjs --jobs 1 data-writes
+      # 画面へ送る出来事の種類が EVENTS に載っているかの検査（別のホストから届いたときの扱いの表の元）は軽いので、shard の分け方にかかわらず PR で必ず実行する
+      - run: node tests/run.mjs --jobs 1 ops-coverage
+      # iOS の署名の道具（mobile/scripts/asc-provision.mjs）と、それを呼ぶ TestFlight の workflow の試験は軽いので、shard の分け方にかかわらず PR で必ず実行する。
+      # 偽の ASC が本物の API の形から離れると、shard に入らないと main に入るまで落ちなかった（#1101 の取得先の変更 → #1092 の偽の ASC が 404 → main の試験が落ちてベータが止まった）
+      - run: node tests/run.mjs --jobs 1 ios-provision ios-testflight-workflow
       - name: Upload test timings
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -155,54 +193,66 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  ui:
+  browser:
     needs: decision-ledger
-    if: github.event_name != 'schedule'
-    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
+    # PR では外す。ただし Chromium の入れ方を変える PR は、フォントなどの描画が変わりうるので、merge queue まで待たずここでも流す
+    if: (github.event_name != 'schedule' && github.event_name != 'pull_request') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
     runs-on: ubuntu-24.04
-    # WSL で機能検査とセットアップは約 4 分以内。共有ランナーでの取得と再試行に余裕を持たせる。
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: npm install --global agent-browser@0.39.1
+      - uses: ./.github/actions/install-chromium
+      - run: npm run build:web
+      - run: |
+          export PW_CHROMIUM="$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell -print -quit)"
+          test -x "$PW_CHROMIUM"
+          export AGENT_BROWSER_EXECUTABLE_PATH="$PW_CHROMIUM"
+          source tests/ci-parallel.sh
+          run_shard() {
+            node tests/run-browser.mjs --retry-failed 1 "$1/$2"
+          }
+          parallel_shards ${{ matrix.shard }} ${{ strategy.job-total }} 2
+
+  ui:
+    needs: decision-ledger
+    if: github.event_name != 'schedule'
+    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/install-chromium
       - run: npm run test:web
         env:
-          PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      - run: npm run build:web
-      - run: node tests/browser/react-stage1-drafts.mjs
-      - run: node tests/browser/checkbox.mjs
-      - run: node tests/browser/sidebar-rail.mjs
-      - run: node tests/browser/drawer-narrow-text.mjs
-      - run: node tests/browser/plus-host-language.mjs
-      - run: node tests/browser/usage-bar.mjs
-      - run: node tests/browser/channels-thread-reads.mjs
-      - run: node tests/browser/channels-thread-older.mjs
-      - run: node tests/browser/channels-thread-msg-link.mjs
-      - run: node tests/browser/channels-thread-worklog-cards.mjs
-      - run: node tests/browser/channels-send-clears.mjs
-      - run: node tests/browser/channels-preview-tools.mjs
-      - run: node tests/browser/channels-edit-delete.mjs
-      - run: node tests/browser/channels-board-new-thread.mjs
-      - run: node tests/browser/emoji-picker.mjs
-      - run: node tests/browser/thread-open-latest.mjs
-      - run: node tests/browser/thread-visualize-widen.mjs
-      - run: node tests/browser/visualize-keep-state.mjs
-      - run: node tests/browser/code-label-narrow.mjs
-      - run: node tests/browser/workspace-switch-isolation.mjs
-      - run: node tests/browser/long-press-scroll.mjs
-      - run: node tests/browser/message-ref-preview.mjs
-      - run: node tests/browser/composer-link-chip.mjs
-      - run: node tests/browser/remote-visible-history.mjs
-      - run: node tests/browser/nav-history-titles.mjs
-      # ホスト 2 台と画面 1 つ（#427）。手元で約 35〜50 秒
-      - run: node tests/browser/multi-host-screen.mjs
+          PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
+      - name: Browser UI tests
+        shell: bash
+        run: |
+          source tests/ci-parallel.sh
+          run_shard() {
+            node tests/run-browser.mjs --list pr --retry-failed 1 "$1/$2"
+          }
+          parallel_shards 1 1 3
       - name: Open a conversation
         run: |
           log=$(mktemp)
@@ -279,7 +329,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - name: Measure UI performance (shard)
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
@@ -321,8 +371,8 @@ jobs:
         run: node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --judge
       - if: always()
         run: npm ci
-      - if: always()
-        run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
+        if: always()
       # 長い返事が流れている間のスマホ幅の重さ。基準の版との比べではなく、直した後の実測から決めた上限（tests/perf/stream-long-reply.mjs の LIMITS）で見る
       - name: Check long reply streaming on a phone
         if: always()
@@ -335,11 +385,11 @@ jobs:
           path: temporary/react-perf/comparison/*.json
 
   # スレッドと空間モデルを本物の画面で通す（tests/browser/thread-deck.mjs が thread-deck.cjs を流す）。
-  # 78 項目あって PR の ui の仕事（10 分）には重いので、毎晩ここで流す。ui-perf と分けるのは、
+  # PR でも毎晩でも、ui の制限時間（10 分）に収まるよう別のジョブで流す。ui-perf と分けるのは、
   # ここが落ちても性能の基準の探し方（ui-perf の成功を見る）を巻き込まないため。
   ui-thread-deck:
     needs: decision-ledger
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -353,7 +403,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run build:web
       - run: node tests/browser/thread-deck.mjs
 
@@ -369,8 +419,7 @@ jobs:
         include:
           # macOS の鍵束はリリース時と週次・手動の safe-storage-macos で確かめる。
           - { os: windows-latest, name: windows-dpapi, expect: "1" }
-          - { os: ubuntu-latest, name: linux-gnome-keyring, keyring: true, expect: "1" }
-          - { os: ubuntu-latest, name: linux-no-keyring, keyring: false, expect: "0" }
+          - { os: ubuntu-latest, name: linux, expect: "1" }
     name: safe-storage (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     # 鍵束や D-Bus が常駐して終わらなくなったときに、実行枠を占有し続けないための上限
@@ -392,13 +441,20 @@ jobs:
       - name: Identity move (userData rename)
         if: runner.os == 'Windows'
         run: npm run test:identity-move
+      - uses: ./.github/actions/drop-microsoft-apt
       - name: Install xvfb and gnome-keyring
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
+      # 鍵束なし: D-Bus も鍵束も無い。safeStorage は basic_text に落ちるので、Pleiad は「暗号化できない」と判定するはず
+      - name: Smoke (no keyring)
+        if: runner.os == 'Linux'
+        env:
+          SMOKE_EXPECT_ENCRYPTED: '0'
+        run: xvfb-run -a npx electron --no-sandbox tests/desktop/safe-storage-smoke.cjs
       # 鍵束あり: D-Bus のセッションで gnome-keyring を空のパスワードで解錠し、libsecret を使わせる。
       # 解錠の途中で gcr の確認画面が立ち上がるため、xvfb は鍵束ごと外側で包む（内側だと「cannot open display」で解錠に失敗する）
       - name: Smoke (gnome-keyring)
-        if: runner.os == 'Linux' && matrix.keyring
+        if: runner.os == 'Linux'
         run: |
           # 既定のキーリングを空のパスワードで先に作る。無いと解錠の途中で gcr の確認画面が出て、
           # 画面があると待ち続け、画面が無いと解錠に失敗する（どちらでもこの検査は終わらない）
@@ -411,21 +467,14 @@ jobs:
             npx electron --no-sandbox --password-store=gnome-libsecret tests/desktop/safe-storage-smoke.cjs
             status=$?; pkill -x gnome-keyring-daemon || true; exit $status'
           # 止めるのは鍵束だけ。-f だと、同じ文字列を含むこの sh 自身も一緒に殺してしまう（exit 143）
-      # 鍵束なし: D-Bus も鍵束も無い。safeStorage は basic_text に落ちるので、Pleiad は「暗号化できない」と判定するはず
-      - name: Smoke (no keyring)
-        if: runner.os == 'Linux' && !matrix.keyring
-        run: xvfb-run -a npx electron --no-sandbox tests/desktop/safe-storage-smoke.cjs
 
-  # Windows のインストーラーの「戻す」の確認（Issue #134・PR-4w）。内部名を変えた版（新 GUID）が入った PC に、古い内部名の版を入れたとき、
-  # 新しい版が片付いて 1 つだけが残り、データが無傷なことを、試験用の 2 つの appId で本物の NSIS のインストーラーを作って確かめる
-  # （scripts/zero-downtime/revert/）。署名の秘密は使わない（無署名）。本物の Pleiad のインストール先・GUID には触れない。
-  # ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
-  windows-revert:
+  # 更新と旧版への復元は、それぞれ専用のアプリ識別子と保存先を使う。
+  # 同じ Windows でインストーラーの用意を共有し、レジストリの変更が重ならないよう順に試す。
+  windows-installers:
     needs: decision-ledger
     if: github.event_name != 'schedule' && github.event_name != 'pull_request'
-    name: windows-revert
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -446,26 +495,6 @@ jobs:
           path: temporary/revert/results.json
           if-no-files-found: warn
           retention-days: 7
-
-  # Windows のインストーラーの「進む」の確認（Issue #134・PR-7w）。改名前の内部名（旧 GUID）の版が入った PC に、新しい内部名の版を入れたとき、
-  # 旧い版が片付いて 1 つだけが残り、入れ先・全員用・ショートカット・タスクバーの固定が引き継がれ、データが無傷なことと、旧い版を消せなければ入れずに止まることを、
-  # 試験用の 2 つの appId で本物の NSIS のインストーラーを作って確かめる（scripts/zero-downtime/forward/）。署名の秘密は使わない（無署名）。
-  # 本物の Pleiad のインストール先・GUID・タスクバーには触れない。ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
-  windows-forward:
-    needs: decision-ledger
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
-    name: windows-forward
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.16"
-          cache: npm
-      - run: npm ci
-      - name: Prepare verified installer tools
-        run: node scripts/prepare-electron.mjs --release
       - name: Forward migration (older-name installed, then the new installer)
         run: node scripts/zero-downtime/forward/run.mjs --work temporary/forward
       - name: Upload forward results
@@ -477,15 +506,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # push で回るジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
-  # shard の数や matrix を変えても ci-gate は直さなくてよい。`needs` が全部 success のときだけ走るので、落ちた・飛ばされた shard があればこのジョブは走らない。
-  # needs の一覧は、push で回るほかのジョブ全部と一致させる（tests/unit/release-ci-gate.mjs が突き合わせる）
+  # イベントごとに必要なジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
+  # shard の数や matrix を変えても ci-gate は直さなくてよい。merge queue ではこの名前を必須の検査にして、全部の試験が main に入る直前にそろったことを見る。
+  # PR では test-pr・ui・decision-ledger が通り重いジョブが飛ばされたこと、merge_group・push・手動ではその逆を scripts/ci-summary.mjs が確かめる。
+  # needs の結果が failure でも起きるように !cancelled() を入れる（入れなければ依存の失敗で summary 自身が走らず、fail か skipped かを区別しにくい）。
   test-summary:
-    needs: [decision-ledger, test, safe-storage, ui, windows-revert, windows-forward]
+    needs: [decision-ledger, test-pr, test, safe-storage, ui, browser, windows-installers]
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "decision-ledger、test、safe-storage、ui、windows-revert、windows-forward の全部のジョブが通った"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci-summary.mjs
 
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:

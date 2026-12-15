@@ -6,14 +6,21 @@
 export const CALL_LIMIT_MINUTES = 30;    // 1 回の通話の長さの上限（分）。超えたら終える
 export const DAILY_LIMIT_MINUTES = 120;  // 1 日（この PC の日付）の通話の長さの上限（分）。超えたら始められない
 
+export const LOCAL_QWEN = 'local/qwen3-tts-1.7b-q8_0';
+// 聞き取りのモデル。標準は PC の中の Cohere Transcribe 2 Nano（CPU）、LOCAL_STT_2B は GPU のある PC の Cohere Transcribe 2.0（2B）。量子化は含めない（stt-model.mjs で替える）
+export const LOCAL_STT_2B = 'local/cohere-transcribe-2.0';
+export const QWEN_VOICES = Object.freeze(['ono_anna', 'aiden', 'dylan', 'eric', 'ryan', 'serena', 'sohee', 'uncle_fu', 'vivian']);
+
 export const DEFAULTS = Object.freeze({
   ttsModel: 'supertone/supertonic-3',
   ttsVoice: 'M2',
+  supertonicVoice: 'M2',
+  sttModel: 'cohere/transcribe-2-nano',
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
   callPages: true,                                      // 終わった通話をページに残す（この PC › 通話の記録。core/call/pages.mjs）
 });
 
-/** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md「まとめ待ち」） */
+/** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md） */
 export const TURN_HOLD_MS = 1200;
 /** 話して読み上げを止める（マイクのエコー除去・ノイズ抑制・自動音量は、録音の側 web/voice/capture.mjs でいつも入れる） */
 export const BARGE_IN = true;
@@ -49,9 +56,23 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
   };
   text('ttsModel', MODEL);
   text('ttsVoice', VOICE);
-  // 自由入力だった旧モデル（Qwen など）も、読み書きのどちらでも手元のモデルへ戻す。
-  out.ttsModel = DEFAULTS.ttsModel;
-  out.ttsVoice = TTS_VOICES.find(v => v === out.ttsVoice.toUpperCase()) ?? DEFAULTS.ttsVoice;
+  text('supertonicVoice', VOICE);
+  const standard = value => TTS_VOICES.find(v => v === value.toUpperCase());
+  if (out.ttsModel === LOCAL_QWEN) {
+    const speaker = QWEN_VOICES.find(v => v === out.ttsVoice.toLowerCase());
+    if (!speaker && src.ttsVoice !== undefined) bad('ttsVoice', 'unknown');
+    out.ttsVoice = speaker ?? QWEN_VOICES[0];
+    const fallback = standard(out.supertonicVoice);
+    if (!fallback) bad('supertonicVoice', 'unknown');
+    out.supertonicVoice = fallback ?? DEFAULTS.ttsVoice;
+  } else {
+    // 旧クラウド値からローカル版の取得を始めない。
+    out.ttsModel = DEFAULTS.ttsModel;
+    out.ttsVoice = standard(out.ttsVoice) ?? DEFAULTS.ttsVoice;
+    out.supertonicVoice = out.ttsVoice;
+  }
+  text('sttModel', MODEL);
+  if (out.sttModel !== LOCAL_STT_2B) out.sttModel = DEFAULTS.sttModel;
   if (Object.hasOwn(src, 'language') && src.language !== undefined) {
     if (src.language === 'auto' || (typeof src.language === 'string' && LANG.test(src.language))) out.language = src.language; else bad('language', 'format');
   }

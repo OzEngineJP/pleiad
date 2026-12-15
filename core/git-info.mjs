@@ -1,4 +1,4 @@
-// ホストの git の問い合わせ（docs/design.md「git の動き」）。
+// ホストの git の問い合わせ（docs/design.md）。
 //
 // execFile('git', …) でシェルを通さない。windowsHide・タイムアウト・GIT_OPTIONAL_LOCKS=0・読み取り系だけ。
 // 書くのは隠し ref（worktree を退避する refs/pleiad/archive/…。既存の refs/pleiad/turn/… は削除だけ行う）と、
@@ -364,15 +364,17 @@ async function copyIndex(src, dst) {
  * 場所が BUSY・REST のときは起こさず null。signal が止まったら（待つ側が諦めた）、その側は null で抜け、待つ側が誰も居なければ走っている git も止める。
  * 使うのは、利用者が開いた画面（変更の一覧・差分・新しいタブの変更の数）と worktree の退避だけ。
  */
-export async function snapshotTree(root, { signal = null } = {}) {
+export async function snapshotTree(root, { signal = null, extra = null } = {}) {
   const place = placeGuard.placeOf(root);
   if (placeGuard.blocked(place, 'heavy')) return null;
   try {
+    // extra（.gitignore で無視されているが、残したいファイルの相対パス）を足す撮影は、撮る中身が呼び出しごとに違うので共有しない
+    if (extra?.length) return await takeSnapshot(root, signal ?? new AbortController().signal, extra);
     return await placeGuard.coalesce(`snapshot:${place}`, (sig) => takeSnapshot(root, sig), { mode: 'trailing', signal });
   } catch { return null; }
 }
 
-async function takeSnapshot(root, signal) {
+async function takeSnapshot(root, signal, extra = null) {
   const tmp = path.join(os.tmpdir(), `pleiad-index-${crypto.randomUUID()}`);
   try {
     const idx = await readGit(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { signal });
@@ -381,6 +383,11 @@ async function takeSnapshot(root, signal) {
     const env = { GIT_INDEX_FILE: tmp };
     const added = await writeGit(root, ['add', '-A'], { env, timeout: SNAPSHOT_TIMEOUT, cls: 'heavy', signal });
     if (!added.ok) return null;
+    if (extra?.length) {
+      // 無視されたファイルを一時 index にだけ足す（-f。パスは GIT_LITERAL_PATHSPECS で文字どおりに読まれる）
+      const forced = await writeGit(root, ['add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], { env, input: `${extra.join('\0')}\0`, timeout: SNAPSHOT_TIMEOUT, cls: 'heavy', signal });
+      if (!forced.ok) return null;
+    }
     const tree = await writeGit(root, ['write-tree'], { env, signal });
     return tree.ok && /^[0-9a-f]{40,64}$/.test(tree.stdout.trim()) ? tree.stdout.trim() : null;
   } catch { return null; } finally { fs.rm(tmp, { force: true }).catch(() => {}); }

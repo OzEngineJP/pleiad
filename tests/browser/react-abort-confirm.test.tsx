@@ -219,7 +219,7 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
     // サーバーの running のターン行（startedAt はターンごとに違う）
     work: { turns: turnStartedAt ? [{ sessionId: 's1', startedAt: turnStartedAt }] : [] },
     // 手元以外のホストの会話の印（そのホストの running から。web/client-wire/hosts.mjs）。手元の稼働（work.turns）には載らない
-    remoteTurnMarks: new Map(remoteMark ? [['s1', { hostId: 'pc-b', startedAt: remoteMark }]] : []),
+    remoteTurnMarks: new Map(remoteMark ? [['s1', { hostId: 'pcbzzzzzzzzzzzzzzzzc7vwhhi', startedAt: remoteMark }]] : []),
   };
   const aborted: (string | null)[] = [];
   const marks: (string | null | undefined)[] = [];
@@ -460,7 +460,7 @@ test('chat on another host: the dialog closes without stopping when that host\'s
   const m = mountChat({ remoteMark: 'R1' });
   fireEvent.click(m.abort);
   expect(dialog()).toBeTruthy();
-  m.state.remoteTurnMarks.set('s1', { hostId: 'pc-b', startedAt: 'R2' });
+  m.state.remoteTurnMarks.set('s1', { hostId: 'pcbzzzzzzzzzzzzzzzzc7vwhhi', startedAt: 'R2' });
   m.interrupt.syncStopAndResume();
   expect(m.abort.hidden).toBe(false);
   expect(dialog()).toBeNull();

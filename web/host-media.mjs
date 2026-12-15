@@ -1,3 +1,4 @@
+import { isOwnHost } from './host-ref.mjs';
 // ほかのホストの会話の画像・本文（/local-file・/present-body）を、その会話のホストの口から読む。
 // 画面を配ったホストのサーバーは、ほかのホストの会話のファイルを持たない（docs/decisions/single-screen-multi-host.md）。
 // <img src="/local-file?…"> のまま描くと手元のサーバーへ行き、出ない（同じパスの手元のファイルが出ることもある）。
@@ -9,7 +10,7 @@ const HOST_MEDIA = /^\/(?:local-file|present-body)\?/;
 // 覚えておく blob の数。追い出した blob の URL は放す（描いた <img> は読み終えているので消えない）
 const KEEP = 120;
 
-/** @type {null | { normalizeHost(id?: string|null): string, knownHostOfSession(id: string): string|null, fetchForHost(hostId: string, path: string, init?: object): Promise<any>, readonly currentHostId: string, readonly currentSessionId: string|null }} */
+/** @type {null | { knownHostOfSession(id: string): string|null, fetchForHost(hostId: string, path: string, init?: object): Promise<any>, readonly currentHostId: string|null, readonly currentSessionId: string|null }} */
 let router = null;
 const blobs = new Map();
 
@@ -31,13 +32,13 @@ const queryOf = (url) => new URLSearchParams(url.slice(url.indexOf('?') + 1));
  */
 export function hostMediaTarget(url, scope = {}) {
   if (!router || !isHostMediaUrl(url)) return null;
-  let host = scope?.hostId ? router.normalizeHost(scope.hostId) : null;
+  let host = scope?.hostId || null;
   if (!host) {
     const sessionId = scope?.sessionId || queryOf(url).get('sessionId');
     host = sessionId ? router.knownHostOfSession(sessionId) : null;
   }
-  host = router.normalizeHost(host ?? router.currentHostId);
-  return host === 'local' ? null : host;
+  host ??= router.currentHostId;
+  return host && !isOwnHost(host) ? host : null;
 }
 
 /** ほかのホストへ送る URL。会話だけの接続（Plus のブラウザー）は会話の添付しか読ませないので、会話が分かれば sessionId を付ける */
@@ -50,10 +51,13 @@ function hostPath(url, host, scope) {
   return `${url.slice(0, url.indexOf('?'))}?${query}`;
 }
 
-/** ホストの口から取る（返り値は fetch の Response と同じ形）。手元から読むものは null（呼び手がこれまでどおり fetch する） */
-export function fetchHostMedia(url, scope = {}, init = {}) {
+/**
+ * ホストの口から取る（返り値は fetch の Response と同じ形）。手元から読むものは null（呼び手がこれまでどおり fetch する）。
+ * wake: 人が押した保存・開く操作のときだけ true（止まったクラウドを起こしてから取る）。画像のインライン表示などの自動の取得は起こさない
+ */
+export function fetchHostMedia(url, scope = {}, init = {}, { wake = false } = {}) {
   const host = hostMediaTarget(url, scope);
-  return host ? router.fetchForHost(host, hostPath(url, host, scope), init) : null;
+  return host ? router.fetchForHost(host, hostPath(url, host, scope), init, { wake }) : null;
 }
 
 function release(hit) {
@@ -87,9 +91,9 @@ export function resolveHostMediaSrc(url, scope = {}) {
   return host ? readBlobUrl(host, hostPath(url, host, scope)) : Promise.resolve(url);
 }
 
-/** 保存（ダウンロード）用の URL。ほかのホストのものは取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す） */
+/** 保存（ダウンロード）用の URL。ほかのホストのものは取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す）。人が押した操作なので、止まったクラウドは起こす */
 export async function hostDownloadUrl(url, scope = {}) {
-  const res = await fetchHostMedia(url, scope);
+  const res = await fetchHostMedia(url, scope, {}, { wake: true });
   if (!res) return { url, release: () => {} };
   if (!res.ok) throw new Error(String(res.status));
   const blobUrl = URL.createObjectURL(await res.blob());
@@ -130,8 +134,8 @@ export function hostMediaHtml(html, scope = {}) {
  */
 export function loadHostImage(img, scope = {}) {
   const url = img.dataset.hostSrc;
-  const host = url && router ? router.normalizeHost(img.dataset.mediaHost || hostMediaTarget(url, scope) || 'local') : 'local';
-  if (host === 'local') return;
+  const host = url && router ? img.dataset.mediaHost || hostMediaTarget(url, scope) : null;
+  if (!host || isOwnHost(host)) return;
   readBlobUrl(host, hostPath(url, host, scope)).then(
     (blobUrl) => { if (img.dataset.hostSrc === url) img.setAttribute('src', blobUrl); },
     () => { if (img.dataset.hostSrc === url) img.dispatchEvent(new Event('error')); },

@@ -1,12 +1,12 @@
 // playwright-cli run-code --filename=tests/browser/notification-inbox.cjs
-// 左の縦の列の「通知」の画面（docs/design-system.md「通知の画面」）: ベルと吹き出しが無いこと・空・列の印（◆ と未読）・
+// 左の縦の列の「通知」の画面（docs/design-system.md）: ベルと吹き出しが無いこと・空・列の印（◆ と未読）・
 // 一覧（絞り込み・未読のみ・検索・すべて既読・↑↓ Enter）・行を押して会話の発言へ（輪）・チャンネルのスレッドの投稿へ（輪）・
 // 動きを減らす設定・360 幅の引き出し・開いている間に届く通知。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7434, token inbox-test, fresh data dir). Never run against live data.
 // 通知の元は本物の操作で作る（会話の完了・失敗・承認は fake の台本 echo / fail / ask を別の会話で走らせる。@あなた は bot の投稿）。
 // 狭い幅（360px）の脇は引き出しなので、広い幅で作ってから setViewportSize で狭める。
 async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
-  const URL = url;
+  const URL = typeof url === 'string' ? url : url.url;
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.locator('#onboardingDismiss');

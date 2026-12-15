@@ -25,11 +25,17 @@ export default async function (t) {
   plus.route('GET', '/v1/tenants', async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ tenants: [
-      { id: PERSONAL, kind: 'personal', name: 'Personal', role: 'owner', plan: 'plus' },
+      { id: PERSONAL, kind: 'personal', own: true, name: 'Personal', role: 'owner', plan: 'plus' },
       { id: TEAM_A, kind: 'organization', name: 'Team A', role: 'owner', plan: 'plus' },
       { id: TEAM_B, kind: 'organization', name: 'Team B', role: 'owner', plan: 'plus' },
     ] }));
   });
+  for (const tenantId of [TEAM_A, TEAM_B]) {
+    plus.route('GET', `/v1/tenants/${tenantId}/directory`, (req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ tenantId, members: [{ uid: ACCOUNT.uid, role: 'owner' }] }));
+    });
+  }
   const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, PLEIAD_OS_OPEN: 'dry' };
   let server = null;
   let client = null;

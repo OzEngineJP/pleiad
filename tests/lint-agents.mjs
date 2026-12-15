@@ -2,7 +2,7 @@
 /* ==================== エージェントの種類の漏れの lint（直書きと一覧の入れ忘れ） ====================
    エージェントごとの知識は core/backends/（バックエンドと、エージェントの記述 agents.mjs）に置き、ほかの場所は能力の印
    （core/backends/capability-marks.mjs。エージェントごとの状態は agent-marks.mjs）とエージェントの記述から引く
-   （docs/specs/host.md「エージェントを足す」）。その外に id を書くと、エージェントを足したときに黙って足りなくなる。
+   （docs/specs/host.md）。その外に id を書くと、エージェントを足したときに黙って足りなくなる。
 
      node tests/lint-agents.mjs [--update-baseline] [--json]
 
@@ -26,6 +26,7 @@
      - README の名簿と AGENTS.md の実行ファイルの環境変数（cli.binEnv）の表は tests/unit/agents-lint.mjs が照らす。
 
    npm test からは tests/unit/agents-lint.mjs が lintIds()・lintLists()・selftest() を直接呼ぶ。 */
+import './lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

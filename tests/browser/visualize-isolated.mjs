@@ -3,6 +3,7 @@
 //   - 束の中の相対パスの画像・fetch が読め、localStorage は落ちずに使え（枠の中だけの置き場）、高さが親へ届く
 //   - 束の外（本体の port）・確認の要る外のサイトは CSP で止まり、止まった外のサイトは親へ知らせる
 // 実行: node tests/browser/visualize-isolated.mjs
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -14,14 +15,7 @@ import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { collectBundle } from '../../core/viz-bundle.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-
-async function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = (await fs.readdir(base)).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
 let failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
@@ -42,7 +36,7 @@ try {
     if (req.url.startsWith('/parent')) {
       const src = new URL(req.url, 'http://x').searchParams.get('src');
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(`<!doctype html><script>window.messages=[];addEventListener('message',e=>window.messages.push(e.data))</script><iframe sandbox="allow-scripts allow-downloads allow-forms" src="${src}"></iframe>`);
+      res.end(`<!doctype html><script>window.messages=[];addEventListener('message',e=>window.messages.push(e.data))</script><iframe sandbox="allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-popups allow-pointer-lock" src="${src}"></iframe>`);
       return;
     }
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
@@ -71,7 +65,7 @@ parent.postMessage({type:'result',...r},'*')})()</script></body></html>`;
   isolated = await startIsolatedServer({ routes });
   const src = `http://localhost:${isolated.port}/viz/${bundle.hash}/chart.html?embed=conversation&theme=light`;
 
-  browser = await chromium.launch({ executablePath: await chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -80,7 +74,7 @@ parent.postMessage({type:'result',...r},'*')})()</script></body></html>`;
   const messages = await page.evaluate(() => window.messages);
   const result = messages.find(m => m?.type === 'result');
   ok('束の中の相対パスの画像が読める', result.img === 1, JSON.stringify(result));
-  ok('束の中の相対パスの fetch が読める（不透明な origin からでも）', result.fetch === 42, JSON.stringify(result));
+  ok('束の中の相対パスの fetch が読める', result.fetch === 42, JSON.stringify(result));
   ok('localStorage は落ちずに使える（枠の中だけの置き場）', result.storage === 'v', JSON.stringify(result));
   ok('本体の port へは読みに行けない（CSP）', result.main === 'blocked', JSON.stringify(result));
   const heights = messages.filter(m => m?.type === 'pleiad-visualize-height').map(m => m.height);
@@ -88,7 +82,7 @@ parent.postMessage({type:'result',...r},'*')})()</script></body></html>`;
   ok('止まった外のサイトを親へ知らせる', messages.some(m => m?.type === 'pleiad-preview-blocked' && m.url.startsWith('https://blocked.example/')), JSON.stringify(messages));
   ok('枠の中でスクリプトのエラーが出ない', errors.length === 0, errors.join(' / '));
   const frame = page.frames().find(f => f.url().startsWith(`http://localhost:${isolated.port}/`));
-  ok('枠の origin は不透明（allow-same-origin なし）', await frame.evaluate(() => self.origin) === 'null');
+  ok('枠は本体とは別の専用の origin で動く', await frame.evaluate(() => self.origin) === new URL(src).origin && new URL(src).origin !== new URL(page.url()).origin);
 } catch (error) {
   failures++;
   console.error(error);

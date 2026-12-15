@@ -4,12 +4,14 @@ import { N } from '../lib/dom-stub.mjs';
 import { setupFilePreview } from '../../web/file-preview.mjs';
 import { visualizationOsAllowed } from '../../web/visualize-frame.mjs';
 import { t as tr } from '../../web/i18n.mjs';
+import { placeKey } from '../../web/host-ref.mjs';
 import { hostOfSessionOrNull, pageCapsForHost, panelHostKey } from '../../web/ui/side-tools/panel-host.mjs';
 
 export const name = 'file-preview-viz-menu';
 export const title = '可視化のメニュー: カード・新しいタブの行・保存版のタブの 3 種類が例外なく項目を組み立てる';
 
 const HASH = 'a'.repeat(64);
+const REMOTE_HOST = 'otherhostotherhostotherhoz';
 
 /** 欄の部品の代役: どの部品を引いても空の要素を返す（メニューの組み立てだけを見るので、欄の中身は描かない） */
 class Part extends N {
@@ -47,7 +49,7 @@ export default async function (t) {
   const pageTabs = [];
   const hostOfSession = id => hostOfSessionOrNull(session => {
     if (session === 'dup') throw new Error('ambiguous-id');
-    return 'remote';
+    return REMOTE_HOST;
   }, id);
   const changes = [];
   let currentSession = 'dup';
@@ -124,11 +126,12 @@ export default async function (t) {
     preview.close(false);
     t.ok('ホストが衝突した会話ではページに送らずパネルで開く',
       pageTabs.length === 0 && fetched.some(call => call.sessionId === 'dup'));
-    t.ok('開くときにホストを特定できなくても会話の鍵を作れる',
-      changes[0]?.[0] === '?\ndup' && changes[0][1] === 'file', JSON.stringify(changes));
-    t.ok('閉じるときも同じ鍵で状態を通知する',
-      changes[1]?.[0] === '?\ndup' && changes[1][1] === 'closed', JSON.stringify(changes));
+    t.ok('ホストを特定できない会話を開いてもパネルの状態を保存する鍵は作らない',
+      changes[0]?.[0] === null && changes[0][1] === 'file', JSON.stringify(changes));
+    t.ok('ホストを特定できない会話を閉じてもほかの会話の状態を消す鍵は作らない',
+      changes[1]?.[0] === null && changes[1][1] === 'closed', JSON.stringify(changes));
 
+    changes.length = 0;
     currentSession = 'remote-session';
     preview.open({ path: 'remote.txt' }, null, { sessionId: currentSession });
     t.ok('remote: ページのタブへ送らない', pageTabs.length === 0, JSON.stringify(pageTabs));
@@ -137,6 +140,10 @@ export default async function (t) {
     let closeError = null;
     try { preview.close(false); } catch (error) { closeError = error; }
     t.ok('remote: パネルを閉じても例外が出ない', !closeError, String(closeError));
+    const key = placeKey(REMOTE_HOST, currentSession);
+    t.ok('remote: 開閉ともにホストと会話の組でパネルの状態を通知する',
+      changes[0]?.[0] === key && changes[0][1] === 'file'
+      && changes[1]?.[0] === key && changes[1][1] === 'closed', JSON.stringify(changes));
     preview.configureBrowserUnify(null);
   } finally { preview.dispose(); restoreEnv(); }
 }

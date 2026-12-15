@@ -36,6 +36,7 @@ const EDITABLE_STATES = new Set(['PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW', '
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const nonEmpty = (value) => typeof value === 'string' && value.trim().length > 0;
+const sameText = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
 const chars = (value) => [...value].length;
 
 function fail(message) {
@@ -343,7 +344,7 @@ async function findReviewDetailSource(ctx, versions, targetId) {
   return null;
 }
 
-async function ensureReviewDetail(ctx, versions, target) {
+async function ensureReviewDetail(ctx, versions, target, { checkOnly = false } = {}) {
   const current = await readReviewDetail(ctx, target.id);
   const missing = missingDetailFields(current);
   if (!missing.length) {
@@ -357,6 +358,7 @@ async function ensureReviewDetail(ctx, versions, target) {
   }
   const sourceVersion = source.version.attributes?.versionString ?? source.version.id;
   if (!current) {
+    if (checkOnly) return;
     await call(ctx, 'POST', '/v1/appStoreReviewDetails', {
       data: {
         type: 'appStoreReviewDetails',
@@ -373,16 +375,30 @@ async function ensureReviewDetail(ctx, versions, target) {
   if (stillMissing.length) {
     fail(`appStoreReviewDetail of ${targetVersion} is incomplete (missing: ${missing.join(', ')}), and version ${sourceVersion} cannot fill: ${stillMissing.join(', ')}`);
   }
+  if (checkOnly) return;
   await call(ctx, 'PATCH', `/v1/appStoreReviewDetails/${encodeURIComponent(current.id)}`, {
     data: { type: 'appStoreReviewDetails', id: current.id, attributes },
   });
   console.log(`Filled appStoreReviewDetail from version ${sourceVersion} (${Object.keys(attributes).join(', ')}).`);
 }
 
-/** 新機能を入れる先（ja が無ければ作る。ja と en の空のもの。override なら ja は既にあっても上書きする） */
-async function whatsNewTargets(ctx, target, text, { override = false } = {}) {
+async function previousWhatsNewByLocale(ctx, versions, target) {
+  const previous = versions.find((version) => version.id !== target.id && LIVE_STATES.has(stateOf(version)));
+  if (!previous) return new Map();
+  const localizations = await readLocalizations(ctx, previous.id);
+  return new Map(localizations.map((loc) => [loc.attributes?.locale ?? '', loc.attributes?.whatsNew ?? '']));
+}
+
+function inheritedWhatsNew(localization, previousByLocale) {
+  const text = localization?.attributes?.whatsNew;
+  return nonEmpty(text) && sameText(text, previousByLocale.get(localization?.attributes?.locale ?? ''));
+}
+
+/** 新機能を入れる先（ja が無ければ作る。ja と en の空のもの。前の公開版から写った文は空とみなす。override なら ja は既にあっても上書きする） */
+async function whatsNewTargets(ctx, versions, target, text, { override = false } = {}) {
   const localizations = await readLocalizations(ctx, target.id);
-  const empty = (loc) => !nonEmpty(loc?.attributes?.whatsNew);
+  const previousByLocale = await previousWhatsNewByLocale(ctx, versions, target);
+  const empty = (loc) => !nonEmpty(loc?.attributes?.whatsNew) || inheritedWhatsNew(loc, previousByLocale);
   const ja = localizations.filter((loc) => loc.attributes?.locale === 'ja');
   const english = localizations.filter((loc) => /^en(?:-|$)/.test(loc.attributes?.locale ?? ''));
   const needed = [];
@@ -398,16 +414,13 @@ async function whatsNewTargets(ctx, target, text, { override = false } = {}) {
 }
 
 /** 審査中の提出を取り下げる前に、出し直しに要る新機能と審査用の情報が揃うかを確かめる */
-async function preflight(ctx, versions, target, text) {
-  await whatsNewTargets(ctx, target, text);
-  const missing = missingDetailFields(await readReviewDetail(ctx, target.id));
-  if (missing.length && !await findReviewDetailSource(ctx, versions, target.id)) {
-    fail(`appStoreReviewDetail of ${target.attributes?.versionString ?? target.id} is missing or incomplete (missing: ${missing.join(', ')}), and no previous version has complete review detail to copy. Not canceling the current submission`);
-  }
+async function preflight(ctx, versions, target, text, { override = false } = {}) {
+  await whatsNewTargets(ctx, versions, target, text, { override });
+  await ensureReviewDetail(ctx, versions, target, { checkOnly: true });
 }
 
-async function ensureWhatsNew(ctx, target, text, options = {}) {
-  const needed = await whatsNewTargets(ctx, target, text, options);
+async function ensureWhatsNew(ctx, versions, target, text, options = {}) {
+  const needed = await whatsNewTargets(ctx, versions, target, text, options);
   if (!needed.length) {
     console.log('whatsNew is already present.');
     return;
@@ -430,6 +443,12 @@ async function ensureWhatsNew(ctx, target, text, options = {}) {
     changed.push(item.locale);
   }
   console.log(`Set whatsNew for ${[...new Set(changed)].join(', ')}.`);
+}
+
+async function whatsNewMatches(ctx, target, text) {
+  const localizations = await readLocalizations(ctx, target.id);
+  const ja = localizations.filter((loc) => loc.attributes?.locale === 'ja');
+  return ja.length > 0 && ja.every((loc) => sameText(loc.attributes?.whatsNew, text));
 }
 
 function checkTargetState(target, packageVersion) {
@@ -506,7 +525,7 @@ async function createAndSubmit(ctx, app, target, reusableSubmission, build) {
   console.log(`Submitted version ${target.attributes?.versionString ?? target.id} with build ${build.attributes?.version ?? build.id} for App Review (${state}).`);
 }
 
-async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride = false } = {}) {
+async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride = false, replaceReview = false } = {}) {
   const whatsNew = readWhatsNew(whatsNewFile);
   if (whatsNewOverride && !whatsNew) fail('--whats-new-override needs --whats-new-file with the release notes');
   const app = await readApp(ctx, bundleId);
@@ -535,16 +554,24 @@ async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFil
 
   let attached = target ? await readAttachedBuild(ctx, target.id) : null;
   if (target && activeSubmission && REVIEWING_STATES.has(submissionState(activeSubmission))) {
+    let replacingWhatsNew = false;
     if (attached?.id === build.id) {
-      console.log(`Version ${packageVersion} is already ${submissionState(activeSubmission)} with build ${build.attributes?.version ?? build.id}; nothing to submit.`);
-      return;
+      replacingWhatsNew = replaceReview && whatsNewOverride && !(await whatsNewMatches(ctx, target, whatsNew));
+      if (!replacingWhatsNew) {
+        console.log(`Version ${packageVersion} is already ${submissionState(activeSubmission)} with build ${build.attributes?.version ?? build.id}; nothing to submit.`);
+        return;
+      }
+    } else if (!replaceReview || !requestedBuild) {
+      fail('Replacing an active review requires --replace-review and an explicit --build. Not canceling the current submission');
     }
-    await preflight(ctx, versions, target, whatsNew);
+    if (replacingWhatsNew) console.log('whatsNew differs from --whats-new-file; replacing the active review submission.');
+    await preflight(ctx, versions, target, whatsNew, { override: whatsNewOverride });
     await cancelSubmission(ctx, activeSubmission);
     activeSubmission = null;
     submissions = await readSubmissions(ctx, app.id);
     active = submissions.filter(isActiveSubmission);
     if (active.length) fail(`A review submission is still active after cancellation (${active[0].id}: ${submissionState(active[0])}). Run status again before submitting`);
+    attached = await readAttachedBuild(ctx, target.id);
   }
 
   if (!target) {
@@ -558,7 +585,7 @@ async function submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFil
   }
 
   await ensureReviewDetail(ctx, versions, target);
-  await ensureWhatsNew(ctx, target, whatsNew, { override: whatsNewOverride });
+  await ensureWhatsNew(ctx, versions, target, whatsNew, { override: whatsNewOverride });
 
   if (attached?.id !== build.id) {
     await call(ctx, 'PATCH', `/v1/appStoreVersions/${encodeURIComponent(target.id)}/relationships/build`, {
@@ -577,10 +604,12 @@ async function main() {
   const bundleId = arg('--bundle-id');
   const requestedBuild = arg('--build');
   const whatsNewFile = arg('--whats-new-file');
+  const replaceReview = process.argv.includes('--replace-review');
   const whatsNewOverride = process.argv.includes('--whats-new-override');
-  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file] [--whats-new-override]');
+  if (!['status', 'submit'].includes(mode)) fail('usage: node mobile/scripts/asc-review.mjs <status|submit> --bundle-id <id> [--build n] [--whats-new-file file] [--whats-new-override] [--replace-review]');
   if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) fail('--bundle-id is missing or invalid');
   if (requestedBuild && !/^[0-9]+$/.test(requestedBuild)) fail('--build must be a build number like 6995');
+  if (replaceReview && (mode !== 'submit' || !requestedBuild)) fail('--replace-review requires submit and --build');
   if (mode === 'status' && (requestedBuild || whatsNewFile || whatsNewOverride)) fail('--build, --whats-new-file and --whats-new-override are only for submit');
 
   let credentials;
@@ -598,7 +627,7 @@ async function main() {
   const ctx = { base, token: ascToken(credentials) };
   const packageVersion = readPackageVersion();
   if (mode === 'status') await status(ctx, bundleId, packageVersion);
-  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride });
+  else await submit(ctx, bundleId, packageVersion, requestedBuild, whatsNewFile, { whatsNewOverride, replaceReview });
 }
 
 await main();

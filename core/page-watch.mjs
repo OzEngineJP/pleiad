@@ -70,6 +70,9 @@ export function createPageWatch({ watch = (dir, listener) => fs.watch(dir, liste
     let watcher = null;
     try { watcher = watch(dirPath, (type, name) => onEvent(dirKey, type, name)); }
     catch { return null; }
+    watcher?.on?.('error', () => {
+      if (watched.get(dirKey)?.watcher === watcher) drop(dirKey);
+    });
     if (watched.size >= MAX_WATCHED_DIRS) drop(watched.keys().next().value);
     const entry = { watcher, targets: new Map() };
     watched.set(dirKey, entry);

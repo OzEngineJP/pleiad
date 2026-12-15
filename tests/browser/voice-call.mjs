@@ -1,8 +1,8 @@
-// 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md「確かめ方」）:
+// 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md）:
 //   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 途中の文字が吹き出しに出る → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
-//   Chats の会話（スレッドに通話は無い。チャンネルの通話は、入ると書き起こし・bot の声）。権限なしの一行・キーなしの通話。ライト・ダーク・1280・360。
+//   Chats の会話（スレッドの通話と bot の DM での返事の再生も確認）。権限なしの一行・キーなしの通話。ライト・ダーク・1280・360。
 //   失敗の知らせ（承認済み 2026-10-07）: 聞き取れなかった行（会話の末尾 → 話し始めて畳む・続けて N 回・通話を終えて消える）・読み上げの失敗（返事の下）・通話の状態の一行（× ・会話を移ると消える）。
 // 実行: node tests/browser/voice-call.mjs   （playwright-core は playwright-cli 同梱のものを使う。環境変数 PW_CORE・PW_CHROMIUM で替えられる）
 //   VOICE_SHOTS=<ディレクトリ> を渡すと、場面ごとに撮る（temporary/screenshots/voice-call-<場面>.png）。
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
+import { setupCallReply, startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
 
 const require = createRequire(import.meta.url);
 const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core';
@@ -81,7 +81,7 @@ resetTranscript();
 let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
 const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150 });
 const server = await startServer({
-  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
+  env: { PLEIAD_BACKENDS: 'fake', PLEIAD_VOICE_API: api.url, PLEIAD_OPENROUTER_API: api.url, PLEIAD_STT_REPLY_FILE: sttFile, PLEIAD_FAKE_VOICE_REPLY: replyFile, PLEIAD_LOCALE: 'ja', PLEIAD_FAKE_STEER_CONFIRM_MS: '1500' },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
 });
 const URL_ = `http://127.0.0.1:${server.port}/?token=${server.token}`;
@@ -139,6 +139,164 @@ try {
   // ---- 準備: fake のログイン・設定
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
   await admin.cmd('completeSetup', { backend: 'fake' });
+  await setupCallReply(admin);
+
+  // 配信された画面から Plus の通信ポートまで通す。組織のホストはクラウド 1 台だけ。
+  const cloudId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+  function cloudWorker(enabled, hostId) {
+    self.calls = [];
+    self.sent = [];
+    self.commands = [];
+    const session = { id: 'existing', title: 'Cloud chat', backend: 'fake', updatedAt: Date.now() };
+    self.onmessage = ({ data, ports }) => {
+      if (data.type !== 'bind' || !data.requestsId) return;
+      const bus = ports[0];
+      bus.onmessage = ({ data: request, ports: [port] }) => {
+        const path = request.head.path;
+        if (request.type !== 'ws') return port.postMessage({ type: 'reset' });
+        let index = 0;
+        const frame = value => port.postMessage({ type: 'data', index: ++index, data: JSON.stringify(value) });
+        port.postMessage({ type: 'open' });
+        if (path === '/ws') {
+          self.disconnect = () => port.postMessage({ type: 'close' });
+          frame({ kind: 'ready', hostId, protocolVersion: 4, locale: 'ja', browserAccess: 'conversation',
+            voice: 1, ...(enabled && { cloudChatVoice: 1 }) });
+        }
+        port.onmessage = ({ data }) => {
+          if (data.type !== 'send' || typeof data.data !== 'string') return;
+          const msg = JSON.parse(data.data);
+          if (path === '/ws') {
+            self.commands.push(msg.args.op ?? msg.command);
+            if (msg.command === 'sendMessage') self.sent.push(msg.args);
+            const result = {
+              hostCapabilities: {}, listSessions: [session], loadSession: { ...session, session, messages: [], events: [] },
+              listMessages: [], sendMessage: {},
+            }[msg.command];
+            frame({ kind: 'response', id: msg.id, ok: Boolean(result), result });
+          } else if (path === '/voice-ws' && msg.t === 'hello') {
+            self.calls.push(msg.target);
+            if (self.error) {
+              frame({ t: 'error', code: self.error, fatal: true });
+              port.postMessage({ type: 'close' });
+            } else {
+              frame({ t: 'ready', rate: 24000 });
+              // 確定した言葉を送信前のまとめ待ちに保ち、切断時の扱いを確かめる。
+              frame({ t: 'busy', on: true });
+              frame({ t: 'final', utt: 1, text: '最後の言葉' });
+              self.endAudio = () => port.postMessage({ type: 'close' });
+            }
+          }
+        };
+      };
+      self.postMessage({ type: 'status', state: 'ready', workspace: 'team' });
+    };
+  }
+  for (const enabled of [false, true]) {
+    const page = await browser.newPage({ locale: 'ja', permissions: ['microphone'] });
+    lastPage = page;
+    const release = 'a'.repeat(64);
+    const startup = `/_app/releases/${release}/startup.json`;
+    const team = { id: '10000000-0000-0000-0000-000000000001', kind: 'organization', name: 'Team', role: 'member' };
+    const cloud = { id: cloudId, kind: 'cloud', name: 'Cloud', status: 'ready' };
+    page.on('pageerror', e => { throw e; });
+    await page.route('**/?token=*', async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace('<head>', `<head><meta name="pleiad-plus-startup" content="${startup}">`);
+      await route.fulfill({ response, body });
+    });
+    await page.route('**' + startup, route => route.fulfill({ json: { release, api: { browser: 1 } } }));
+    await page.route('**/session', route => route.fulfill({ json: {
+      accountId: 'fixture', csrf: 'fixture', appApi: { browser: 1 }, tenants: [team], cloudEnabled: true,
+    } }));
+    await page.route('**/session/hosts?*', route => route.fulfill({ json: { hosts: [cloud] } }));
+    await page.route('**/session/cloud-host/*', route => route.fulfill({ json: {
+      state: 'running', relayHostId: cloud.id, relayHostKey: 'fixture', generation: 1,
+      origin: 'https://cloud.example.test', relayUrl: 'wss://relay.example.test/v1/device',
+    } }));
+    await page.route('**/browser-worker.mjs', route => route.fulfill({
+      contentType: 'text/javascript', body: `(${cloudWorker})(${enabled}, ${JSON.stringify(cloud.id)})`,
+    }));
+    const connected = page.waitForEvent('worker', worker => worker.url().endsWith('/browser-worker.mjs'));
+    await page.goto(URL_);
+    const host = await connected;
+    await until(() => host.evaluate(() => self.commands.includes('listMessages')), 'cloud conversation');
+    const button = page.locator(CHAT_CALL);
+    if (!enabled) {
+      check(!await button.isVisible(), 'クラウドが voice だけを通知したら通話を隠す');
+    } else {
+      const note = page.locator('#composer .vc-note.show');
+      await host.evaluate(() => { self.error = 'voice-capacity'; });
+      await button.click();
+      await note.getByText(UI_JA.voice.note.capacity).waitFor();
+      check(await host.evaluate(() => self.calls.length === 1 && self.calls[0].sessionId === 'existing'),
+        '組織の通話ボタンからクラウドの /voice-ws を開き、上限の理由を残す');
+      await host.evaluate(() => { self.error = 'daily-limit'; });
+      await button.click();
+      await note.getByText(UI_JA.voice.note.dailyLimit).waitFor();
+      check(!await note.getByRole('button', { name: '設定を開く' }).count(), 'クラウドの 1 日の上限には設定ボタンを出さない');
+      await host.evaluate(() => { self.error = null; });
+      for (const screen of [false, true]) {
+        await button.click();
+        await page.locator('.vc-live').getByText('最後の言葉').first().waitFor();
+        await host.evaluate(screen => screen ? self.disconnect() : self.endAudio(), screen);
+        await note.getByText(UI_JA.voice.note.link).waitFor();
+        if (!screen) await until(() => host.evaluate(() => self.sent.length), 'cloud send', 3000);
+        const sent = await host.evaluate(() => self.sent);
+        check(sent.length === 1 && sent[0].sessionId === 'existing' && sent[0].prompt === '最後の言葉',
+          screen ? '画面も切れたら送信せず、送信失敗も出さない' : '音声だけ切れたらまとめ待ちの発言を今の会話へ送る');
+      }
+      check(await host.evaluate(() => !self.commands.includes('voice.status')), '一般メンバーに通話設定を要求しない');
+    }
+    await page.close();
+  }
+
+  // 画面の接続はクラウドのまま、入力欄の送信先と会話の所属を別々に変える。
+  {
+    const { page, context } = await newPage();
+    await page.route(/\.mjs$/, route => {
+      const file = new URL(route.request().url()).pathname;
+      if (!/^\/[a-z0-9/-]+\.mjs$/.test(file) || /^\/(generated|vendor)\//.test(file)) return route.continue();
+      return route.fulfill({ path: path.join(ROOT, 'web', file), contentType: 'text/javascript' });
+    });
+    const result = await page.evaluate(async cloudId => {
+      const { createChatVoice } = await import('/composer/chat-voice.mjs');
+      const root = document.createElement('form');
+      const row = document.createElement('div');
+      root.append(row);
+      document.body.append(root);
+      const pcId = 'otherhostotherhostotherhoz';
+      let main = cloudId, current = null, owner = pcId;
+      let starts = 0, settings = 0, opens = 0;
+      const chat = createChatVoice({
+        plusHost: { status: { host: { id: cloudId } }, chatVoiceSignal: new AbortController().signal },
+        runtime: { voice: true }, retiredHere: () => false,
+        sessions: [{ id: 'existing' }], get current() { return current; },
+        mainHostId: () => main, sessionHost: () => owner,
+        conversationSupport: { invoke() { settings++; return Promise.resolve({}); } },
+        openChatVoiceSocket() { opens++; },
+        $: id => document.getElementById(id), thread: document.getElementById('thread'),
+        chatComposer: { voiceSlot: () => ({ root, row, below: row, before: null }) },
+      });
+      const { voiceUi } = chat.initVoice();
+      voiceUi.onStart(() => { starts++; });
+      chat.mountVoice();
+      const entry = chat.callEntry();
+      main = pcId;
+      entry.onClick(); // 送信先を変える前に開いたメニューからも開始できない
+      voiceUi.sync();
+      const blocked = !chat.callEntry() && !starts && !settings && !opens;
+      main = cloudId;
+      current = 'existing';
+      voiceUi.sync();
+      const hidden = !chat.callEntry();
+      owner = cloudId;
+      voiceUi.sync();
+      return { blocked, hidden, visible: Boolean(chat.callEntry()) };
+    }, cloudId);
+    check(result.blocked, '新規の送信先が PC ならクラウド通話を開始せず、設定も /voice-ws も求めない');
+    check(result.hidden && result.visible, '既存の会話では PC 所属なら通話を隠し、クラウド所属なら表示する');
+    await context.close();
+  }
 
   // ===== Chats の会話 =====
   {
@@ -368,8 +526,9 @@ try {
     const rows = page.locator('#thread .mw:not(.vc-live) .m.user');
     await until(async () => (await rows.count()) === 1, 'leftover row', 20000);
     await until(async () => (await page.locator('#thread .vc-live').count()) === 0, 'live bubble removed', 5000);   // 行が足されてから吹き出しが外れるまでの一瞬を待つ
-    check((await rows.nth(0).innerText()).includes('署名の鍵') && (await page.locator('#thread .vc-live').count()) === 0, '通話を終えたとき、まとめ待ちに残っていた言葉が会話へ送られ、声の行に出る（捨てられない）', await rows.allInnerTexts());
+    // 行ができた直後は本文を描画中のことがある。配送の表示まで待って本文を確かめる。
     await until(async () => /AI に渡しました/.test(await rows.nth(0).locator('.outbox-status').innerText().catch(() => '')), 'leftover delivered', 20000);
+    check((await rows.nth(0).innerText()).includes('署名の鍵') && (await page.locator('#thread .vc-live').count()) === 0, '通話を終えたとき、まとめ待ちに残っていた言葉が会話へ送られ、声の行に出る（捨てられない）', await rows.allInnerTexts());
     check((await page.evaluate(() => document.getElementById('prompt').value)) === '', '入力欄は空のまま（通話を終えたときの送信も入力欄を通らない）');
     await context.close();
     await sleep(500);
@@ -402,7 +561,7 @@ try {
   fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
   resetTranscript();
 
-  // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md「通話モード」）=====
+  // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md）=====
   browserFar = await launch(wavFar);
   const ghostText = (page) => page.locator('#thread .vc-ghost .vc-gl').innerText().then((x) => x.replace(/\s+/g, ' ').trim()).catch(() => '');
   const failAll = () => setStt({ fail: true });
@@ -523,6 +682,11 @@ try {
     await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#composer .vc-note.show').count(), 'deny note');
     const microphoneNotice = page.locator('#composer .vc-note');
+    const opacity = await microphoneNotice.evaluate(async note => {
+      await Promise.all(note.getAnimations().map(animation => animation.finished));
+      return getComputedStyle(note).opacity;
+    });
+    check(opacity === '1', '権限なし: 開く動きが終わると通知が不透明になる', opacity);
     const microphoneSettings = microphoneNotice.getByRole('button', { name: '設定を開く' });
     check((await microphoneNotice.innerText()).includes('マイクが許可されていません') && await microphoneSettings.isVisible(), '権限なし: 入力欄の下に 1 行「マイクが許可されていません · 設定を開く」');
     check(await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).isVisible(), '権限なし: 一行に × （名前は「閉じる」）');
@@ -549,58 +713,57 @@ try {
     await context.close();
   }
 
-  // ===== チャンネルの通話（C4・C5）: スレッドに通話は無い。チャンネルの通話に入ると、声が話した人の名前でチャンネルの新しいスレッドへ書かれ、呼ばれた bot が声で返す =====
+  // 通話の音声認識はスレッドに投稿しない。bot の DM も同じ通話画面を開く。
   {
     await sleep(1500);   // 前の場面の聞き取りの読みが出尽くしてから、この場面の字を並べる
     resetTranscript();
-    const SPOKEN = 'Owl echo:了解です';   // 声では @ を言えない。チャンネルのメンバーの bot の名前に @ が付いて bot が起きる
-    setStt(SPOKEN);
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
-    const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } }));
+    const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: 'echo:了解です' } }));
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
     const memo = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: 'リリースのメモ' } });
     const { page, context } = await newPage({ width: 1280, height: 820, scheme: 'dark' });
-    // スレッドを開く口は住所（tests/browser/channels-thread-reads.mjs と同じ）。スレッドの頭・入力欄に通話の口は無い（C5）
-    await page.evaluate(([id, threadId]) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}/${encodeURIComponent(threadId)}`; }, [ch.id, memo.id]);
+    await page.evaluate(([id, threadId]) => { location.hash = '#pleiad/channels/channel/' + id + '/' + threadId; }, [ch.id, memo.id]);
     await page.locator('#chThread .th-top').waitFor({ timeout: 15000 });
     await page.locator('#thComposer').waitFor();
-    check(await page.locator('#chThread .vc-call').count() === 0 && await page.locator('#thComposer .vc-micwrap').count() === 0 && await page.locator('#chThread[data-vc-call]').count() === 0,
-      'スレッドに通話は無い: 頭の通話ボタン・入力欄のマイクを出さない（チャンネルの通話は頭の電話から）');
-    await page.evaluate((id) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}`; }, ch.id);
-    await page.locator('#chFeed').waitFor();
-    const ttsFrom = api.records.tts.length;
+    await page.locator('#chThread').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
+    await page.locator('.cv-win').waitFor();
+    await page.locator('.cv-win .cv-leave').click();
+    await page.locator('.cv-win').waitFor({ state: 'detached' });
+    // fake は通話のプロンプトの先頭（persona）を台本として読む。
+    setStt('確認をお願いします');
+    await page.evaluate(id => {
+      location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id);
+      // 読み上げの音声を予約しただけでは成功にしない。再生側の時計で開始を確かめる。
+      const start = AudioBufferSourceNode.prototype.start;
+      window.__callAudio = [];
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        start.apply(this, args);
+        if (this.buffer?.length) window.__callAudio.push({
+          context: this.context, at: args[0] ?? 0, samples: this.buffer.getChannelData(0).slice(0, 128),
+        });
+      };
+    }, owl.dmChannelId);
+    let replyId, samples;
+    page.on('websocket', socket => {
+      if (!socket.url().includes('/voice-ws?mode=call')) return;
+      socket.on('framereceived', ({ payload }) => {
+        if (typeof payload === 'string') {
+          const msg = JSON.parse(payload);
+          if (msg.t === 'seg' && msg.text.includes('了解です')) replyId = msg.id;
+        } else if (!samples && payload.length >= 7 && payload[0] === 1 && payload.readUInt32LE(1) === replyId) {
+          const count = Math.min(128, Math.floor((payload.length - 5) / 2));
+          samples = Array.from({ length: count }, (_, i) => payload.readInt16LE(5 + i * 2) / 32768);
+        }
+      });
+    });
     await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
-    await page.locator('.chc-card').waitFor({ timeout: 15000 });
-    await until(async () => (await page.locator('.file-toast-text').allInnerTexts()).includes(CH_JA.call.voice.transcribing), 'transcribing notice', 15000);
-    check(true, '通話に入ると「書き起こしています」と知らせる');
-    await shot(page, 'channel-call-transcribing-1280-dark');
-    const readPosts = async (threadId) => (await admin.cmd('invoke', { op: 'channels.read', args: { channelId: ch.id, ...(threadId ? { threadId } : {}) } })).posts ?? [];
-    const root = await until(async () => (await readPosts()).find((p) => p.id !== memo.id && p.text.includes('echo:了解です')), 'transcript root post', 40000);
-    check(root.author?.kind === 'human' && root.text.startsWith('@Owl echo:'), '話した言葉は、話した人（人の身分）の投稿としてチャンネルの新しいスレッドの頭に書かれ、bot の名前に @ が付く', root);
-    await until(async () => (await page.locator('#chFeed').innerText()).includes('echo:了解です'), 'transcript in feed', 15000);
-    check(true, '書き起こしの投稿はチャンネルの流れに出る');
-    const reply = await until(async () => (await readPosts(root.id)).find((p) => p.author?.kind === 'bot' && p.text.includes('了解です')), 'bot reply in thread', 40000);
-    check(Boolean(reply), '呼ばれた bot は、そのスレッドに返事を書く');
-    await until(() => api.records.tts.slice(ttsFrom).some((r) => String(r.input).includes('了解です')), 'bot voice synthesized', 30000);
-    check(true, 'bot の返事を声で合成する（チャンネルの通話の全員へ流す）');
-    check(await page.locator('[data-vc-glow][data-vc-call]').count() >= 1, '通話の間、流れにオーロラ（背景の光）が出たまま');
-    await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.leave, exact: true }).click();
-    await page.locator('.chc-card').waitFor({ state: 'detached' });
-    resetTranscript();
-    // 通話の中でチャットの通話を始めると、チャンネルの通話を出る（マイクと声の口を 2 つの通話で持たない。書き起こしの送信も止まる）
-    await page.evaluate((id) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}`; }, ch.id);
-    await page.locator('.ch-top').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
-    await page.locator('.chc-card').waitFor({ timeout: 15000 });
-    const { sessionId: chatId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
-    await page.evaluate((id) => { location.hash = `#pleiad/chats/${id}`; }, chatId);
-    await page.locator(CHAT_CALL).waitFor({ state: 'visible' });
-    check(await page.locator('.chc-card').count() === 1, '会話へ移っても、チャンネルの通話は脇の札のまま続く');
-    await page.locator(CHAT_CALL).click();
-    await until(async () => (await msOf(page, '#composer')) === 'listening', 'chat call over channel call');
-    await page.locator('.chc-card').waitFor({ state: 'detached', timeout: 10000 });
-    check(true, 'チャンネルの通話の中でチャットの通話を始めると、チャンネルの通話を出る（脇の札が消える）');
-    await page.locator(CHAT_CALL).click();
-    await until(async () => !(await page.locator(CHAT_CALL).evaluate((n) => n.classList.contains('on'))), 'chat call ended', 6000);
+    await page.locator('.cv-stage [data-kind="bot"]').waitFor();
+    check(await page.locator('.cv-stage [data-kind="bot"]').count() === 1, 'DM の相手だけが一度参加する');
+    await until(() => samples, 'DM bot reply audio', 30000);
+    const played = await page.waitForFunction(expected => window.__callAudio.some(({ context, at, samples }) =>
+      context.state === 'running' && context.currentTime > at && expected.every((v, i) => samples[i] === v)), samples);
+    check(await played.jsonValue(), 'DM の bot の返事を受信し、ブラウザーで音声の再生が始まる');
+    await page.locator('.cv-win .cv-leave').click();
     resetTranscript();
     await context.close();
   }

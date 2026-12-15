@@ -487,7 +487,7 @@ export function usageTable(db) {
         insert(record);
       });
     },
-    /** 移行（core/usage-migrations.mjs）の結果を書く。記録は並びも含めて置き換える（件数が同じ間は変わった行だけ） */
+    /** 記録は並びも含めて置き換える（件数が同じ間は変わった行だけ） */
     replace(data) {
       transaction(db, () => {
         setMeta('since', data.since);
@@ -885,6 +885,16 @@ export function notificationTable(db) {
       const row = prepared(db, "SELECT id, data FROM notifications WHERE dedupe_key = ? AND kind = 'wait' AND resolved_at IS NULL").get(dedupeKey);
       if (!row) return false;
       prepared(db, 'UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?), data = ? WHERE id = ?').run(at, at, jsonOf({ ...JSON.parse(row.data), ...extra, outcome }), row.id);
+      return true;
+    },
+    /** 決着済みのあなた待ちを、同じ行のまま未決着へ戻す（再起動後にリモート中継の承認を作り直すとき）。戻したら true */
+    reopen(dedupeKey) {
+      const row = prepared(db, "SELECT id, resolved_at, data FROM notifications WHERE dedupe_key = ? AND kind = 'wait'").get(dedupeKey);
+      if (!row || row.resolved_at == null) return false;
+      const data = JSON.parse(row.data);
+      delete data.outcome;
+      delete data.answeredBy;
+      prepared(db, 'UPDATE notifications SET resolved_at = NULL, data = ? WHERE id = ?').run(jsonOf(data), row.id);
       return true;
     },
     /**

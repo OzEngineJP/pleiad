@@ -24,7 +24,7 @@ export default async function (t) {
     await fs.mkdir(repo, { recursive: true });
     sh(repo, 'init', '-q', '-b', 'main');
     // node_modules は末尾の / を付けない: Linux のシンボリックリンクは git にはファイルなので、`node_modules/` では無視されず未追跡に数えられる
-    await fs.writeFile(`${repo}/.gitignore`, 'node_modules\ndist/\n.vite/\ntemporary/\n');
+    await fs.writeFile(`${repo}/.gitignore`, 'node_modules\ndist/\n.vite/\ntemporary/\ndata/\nbigcache/\n.gradle/\n');
     await fs.writeFile(`${repo}/a.txt`, 'a\n');
     sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'init');
 
@@ -75,20 +75,37 @@ export default async function (t) {
     const rr = await wts.settle(rebased.id);
     t.ok('cherry: ベースが取り込み先から辿れなくても、同じパッチなら消える', rr.action === 'removed' && rr.kind === 'merged' && !(await exists(rebased.path)), JSON.stringify(rr));
 
-    // ---- 無視された生成物: temporary/ の下は残し、release-notes.md だけは消してよい
+    // ---- 無視された生成物: 取り込み済みの worktree を止める理由にしない（temporary/ のメモは退避の隠し ref に撮ってから消す）
     const art = await made('artifacts');
     await fs.mkdir(`${art.path}/temporary`, { recursive: true });
     await fs.writeFile(`${art.path}/temporary/note.txt`, 'keep me\n');
     const ra = await wts.settle(art.id);
-    const artEntry = await wts.get(art.id);
-    t.ok('生成物あり: 無視された temporary/ のファイルがあるものは残し、理由を台帳に残す',
-      ra.action === 'kept' && ra.kind === 'artifacts' && await exists(`${art.path}/temporary/note.txt`) && artEntry.holdReason === 'artifacts', JSON.stringify(ra));
-    await fs.rm(`${art.path}/temporary/note.txt`);
-    await fs.writeFile(`${art.path}/temporary/release-notes.md`, 'notes\n');
-    await fs.mkdir(`${art.path}/dist`, { recursive: true });
-    await fs.writeFile(`${art.path}/dist/out.js`, 'built\n');
-    const rrnotes = await wts.settle(art.id);
-    t.ok('release-notes.md とビルド生成物だけなら消える', rrnotes.action === 'removed' && !(await exists(art.path)), JSON.stringify(rrnotes));
+    t.ok('生成物あり: 無視された temporary/ のファイルがあっても消える（退避の隠し ref に撮る）',
+      ra.action === 'removed' && ra.kind === 'archived' && !(await exists(art.path)) && !(await wts.get(art.id)), JSON.stringify(ra));
+    t.ok('退避の中に、無視されていた temporary/note.txt がある（戻せる）', ra.ref && sh(repo, 'show', `${ra.ref}:temporary/note.txt`) === 'keep me', JSON.stringify(ra));
+    const art2 = await made('artifacts2');
+    await fs.mkdir(`${art2.path}/temporary`, { recursive: true });
+    await fs.writeFile(`${art2.path}/temporary/release-notes.md`, 'notes\n');
+    await fs.mkdir(`${art2.path}/web/dist`, { recursive: true });
+    await fs.writeFile(`${art2.path}/web/dist/out.js`, 'built\n');
+    await fs.mkdir(`${art2.path}/mobile/android/.gradle`, { recursive: true });
+    await fs.writeFile(`${art2.path}/mobile/android/.gradle/x.bin`, 'x\n');
+    const rrnotes = await wts.settle(art2.id);
+    t.ok('release-notes.md と、どの深さのビルド生成物・キャッシュだけなら、退避も要らず消える', rrnotes.action === 'removed' && rrnotes.kind === 'empty' && !rrnotes.ref && !(await exists(art2.path)), JSON.stringify(rrnotes));
+    const empty = await made('emptyignored');
+    await fs.mkdir(`${empty.path}/data`, { recursive: true });
+    const re = await wts.settle(empty.id);
+    t.ok('空の無視されたフォルダー（data/）だけなら、止める理由にならず消える', re.action === 'removed' && !re.ref && !(await exists(empty.path)), JSON.stringify(re));
+    const big = await made('bigignored');
+    await fs.mkdir(`${big.path}/bigcache`, { recursive: true });
+    await fs.writeFile(`${big.path}/bigcache/huge.bin`, Buffer.alloc(3 * 1024 * 1024));
+    await fs.writeFile(`${big.path}/bigcache/small.txt`, 'small\n');
+    const rbig = await wts.settle(big.id);
+    t.ok('大きすぎる無視されたファイルは退避に含めず（名前だけ本文に残す）、小さいものは含めて消える',
+      rbig.action === 'removed' && rbig.kind === 'archived' && !(await exists(big.path))
+      && sh(repo, 'show', `${rbig.ref}:bigcache/small.txt`) === 'small'
+      && !sh(repo, 'ls-tree', '-r', '--name-only', rbig.ref).split('\n').includes('bigcache/huge.bin')
+      && sh(repo, 'log', '-1', '--format=%B', rbig.ref).includes('bigcache/huge.bin'), JSON.stringify(rbig));
 
     // ---- リンクを外せない: 通常の削除ではフォルダー・ブランチ・台帳を残し、理由を残す。直ればやり直せる
     const linked = await made('links');

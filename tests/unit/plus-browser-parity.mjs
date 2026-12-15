@@ -3,24 +3,29 @@
 //   - ホストは会話だけを許したブラウザーの接続に git・worktree の確かめを返さない（core/remote/browser-workspace.mjs）。
 //     確かめに行って毎回「ほかの会話がここに書いているか確かめられませんでした」を出さない（埋め込みの画面と同じく確かめない）。
 //     リモートと同じ接続（個人のワークスペースなど）は確かめる（tests/unit/plus-browser-access.mjs）
-import fs from 'node:fs';
 import { restoreConversationAtStartup } from '../../web/conversation-startup.mjs';
 import { createConversationRepository } from '../../web/repository-status.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'plus-browser-parity';
 export const title = 'Plus のブラウザー版: 起動で新しい会話を作らず最後の会話を開く・確かめられない worktree の警告を出さない';
 
-async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = 'local', listed = false, channels = false, deleted = null }) {
+const OWN = 'ownhostownhostownhoqgp5zic';
+
+async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = OWN, listed = false, channels = false, deleted = null, duringWait }) {
   const calls = { select: [], startNew: 0 };
   await restoreConversationAtStartup({
     wanted: null, initialRoute: initialAddress ? { area: 'chats' } : null, initialAddress,
     currentId: () => current, currentHostId: () => hostId, sessions: () => rows, listReady: () => listed,
     openGate: { checkpoint: () => ({ stale: () => false }) },
     isDelegated: async () => false, onFirstList: () => {}, refreshList: async () => { rows = rows.filter(row => row.id !== deleted); }, loadThreadIndex: () => {},
-    mobile: () => openNewest, chatsVisible: () => !channels,
+    mobile: () => openNewest, lazyNew: async () => {
+      if (duringWait) current = await duringWait();
+      return openNewest;
+    }, chatsVisible: () => !channels,
     newest: (listed = rows) => listed[0] ?? null,
     select: async (id, options) => { calls.select.push(id); calls.options = options; current = id; },
-    startNew: async () => { calls.startNew++; current = 'new'; },
+    startNew: async options => { calls.startNew++; calls.lazy = options.lazy; current = 'new'; },
     openNotification: async () => {}, historyFailed: () => current === deleted, disconnected: () => 'disconnected', startFrame: () => {},
   });
   return calls;
@@ -43,6 +48,7 @@ function repository({ plusBrowser }) {
 }
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
   // ---- 起動で開く会話
   {
     const rows = [{ id: 'recent' }, { id: 'older' }];
@@ -58,7 +64,7 @@ export default async function (t) {
     ]) {
       const result = await boot({ openNewest: true, rows, initialAddress, current: 'reading', listed: true, ...changes });
       t.ok(`${label}でも再接続は今の会話だけを読み直す`,
-        result.select.join() === 'reading' && result.options.reload && result.options.hostId === (changes.hostId ?? 'local') && !result.startNew);
+        result.select.join() === 'reading' && result.options.reload && result.options.hostId === (changes.hostId ?? OWN) && !result.startNew);
     }
     const removed = await boot({ openNewest: true, rows, current: 'older', listed: true, deleted: 'older' });
     t.ok('切断中に今の会話が削除され、履歴が読めず新しい一覧にも無ければ最近の会話を開く',
@@ -77,11 +83,10 @@ export default async function (t) {
     t.ok('会話が 1 つも無いホストでは、新しい会話を作る', empty.startNew === 1);
     const desktop = await boot({ openNewest: false, rows });
     t.ok('PC の窓（前の会話を覚えていない）は今まで通り新しい会話から始める', desktop.startNew === 1 && desktop.select.length === 0);
-    const client = fs.readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-    t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）でも最後の会話を開く側に入れる',
-      /mobile: \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded \|\| app\.inMobileShell\(\)/.test(client));
-    t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）で空の未送信の会話を自動で増やさない',
-      /lazyNew: async \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded/.test(client));
+    t.ok('Plus の空の一覧では送信するまで会話の作成を遅らせる', empty.startNew === 1 && empty.lazy === true);
+    t.ok('デスクトップでは従来どおり作成する', desktop.lazy === false);
+    const chosen = await boot({ openNewest: false, rows, duringWait: async () => 'older' });
+    t.ok('起動でワークスペースを待つ間に選んだ会話を、新しい欄で上書きしない', chosen.startNew === 0);
   }
 
   // ---- worktree の確かめ
@@ -95,7 +100,5 @@ export default async function (t) {
     await pc.repo.refreshWorktree();
     t.ok('PC・リモートの窓は今まで通り確かめ、断られたら「確かめられませんでした」にする',
       pc.calls.worktree === 1 && pc.repo.worktreeCheckState() === 'failed');
-    const wire = fs.readFileSync(new URL('../../web/client-wire/conversation.mjs', import.meta.url), 'utf8');
-    t.ok('会話の配線は会話だけの接続かの判定を渡す', /createConversationRepository\(\{[\s\S]*?conversationOnly: \(\) => app\.runtime\.conversationOnly,[\s\S]*?\}\);/.test(wire));
   }
 }

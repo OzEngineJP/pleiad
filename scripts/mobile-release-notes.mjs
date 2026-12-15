@@ -40,6 +40,7 @@ export const RELEASE_PATHS = {
     'mobile/scripts/ios-testflight.sh',
     'mobile/scripts/asc-build.mjs',
     'mobile/scripts/asc-api.mjs',
+    'mobile/scripts/asc-provision.mjs',
     '.github/workflows/ios-testflight.yml',
     '!mobile/ios/App/AppTests/**',
     '!mobile/ios/remote-core/Tests/**',

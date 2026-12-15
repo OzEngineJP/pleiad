@@ -1,4 +1,4 @@
-// 多言語対応の server 段階（docs/design.md「多言語対応」）。
+// 多言語対応の server 段階（docs/design.md）。
 // core が画面へ返す文言が実行中の言語の切り替えに追従すること、desktop の main の辞書、
 // 保存される文言（変更の理由・添付の見出し・既定のタイトル）の新しい形と、過去の記録をそのまま出すこと。
 import fs from "node:fs/promises";

@@ -161,7 +161,7 @@ export function HostApprovalNotice({ title, host, desktop, settled, openDetail }
   </div>;
 }
 
-/** 組織のチャンネルで、ほかの人が答える承認の知らせ（答えるボタンは無い。docs/specs/host.md「承認のカードに答えられる人」） */
+/** 組織のチャンネルで、ほかの人が答える承認の知らせ（答えるボタンは無い。docs/specs/host.md） */
 export function OthersApprovalNotice({ title, waitingOn, settled }: { title: string; waitingOn?: string; settled?: string }) {
   return <div className={settled ? 'card done' : 'card'}>
     <div className="card-head">

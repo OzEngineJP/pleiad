@@ -80,7 +80,9 @@ export function matchesSearch(row, terms) {
 const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0, n).join('');
 // recipientUid・answeredBy は人ごとの形（第 2 段 A3）。行の data の JSON に置くので、前の版は知らないキーとして読み飛ばす
 // askedIn・answeredIn・placeKind は入力欄の上の「あなた待ち」の形（waitInfo）
-const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'recipientUid', 'answeredBy',
+const MISSED_KEYS = ['event', 'ringId', 'callId', 'room', 'from', 'anchorId', 'recipientUid'];
+const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'answeredBy',
+  ...MISSED_KEYS,
   'askedIn', 'answeredIn', 'placeKind'];
 /** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
 export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
@@ -130,6 +132,8 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
 
   const publicRow = (r) => ({
     id: r.id, seq: r.seq, kind: r.kind, at: r.at, unread: r.readAt == null,
+    ...(r.kind === 'call' && r.data.event === 'missed'
+      ? Object.fromEntries(MISSED_KEYS.filter(key => key in r.data).map(key => [key, r.data[key]])) : {}),
     ...(r.resolvedAt != null ? { resolvedAt: r.resolvedAt } : {}),
     ...(r.data.outcome ? { outcome: r.data.outcome } : {}),
     target: {
@@ -241,6 +245,18 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
         ...(typeof answeredIn === 'string' && answeredIn && answeredIn.length <= 400 ? { answeredIn } : {}),
       };
       if (!open().resolve(dedupeKey, now(), outcome, extra)) return false;
+      changed();
+      return true;
+    },
+    /**
+     * 既にあるあなた待ちの行を、決着済みなら同じ行のまま開き直す（再起動で作り直したリモート中継の承認など）。
+     * 同じ dedupeKey のあなた待ちが既にあれば true（通知を重ねない）。無ければ false
+     */
+    reopen(dedupeKey) {
+      const was = open().byDedupeKey(dedupeKey);
+      if (!was || was.kind !== 'wait') return false;
+      if (was.resolvedAt == null) return true;
+      if (!open().reopen(dedupeKey)) return false;
       changed();
       return true;
     },

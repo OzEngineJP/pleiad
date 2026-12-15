@@ -70,6 +70,7 @@ export const appOps = [
   }),
   ...stopOps,
   defineOp({
+    whenStopped: 'background',
     id: 'app.status',
     summary: 'agent:ops.app.status.summary',
     risk: 'read',
@@ -80,13 +81,16 @@ export const appOps = [
       startedAt: z.number(),
       locale: z.object({ setting: z.string(), lang: z.string() }),
       running: z.number().int(),
+      // 画面で人が最後に操作してからの経過（ミリ秒）。画面が一度も知らせていなければ null（クラウドのホストの停止の判定に使う）
+      userIdleMs: z.number().int().nonnegative().nullable(),
     }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['status'] } },
-    // 版・起動時刻・画面の言語・走っている作業の数。サーバーが ctx.app.status を渡す
+    // 版・起動時刻・画面の言語・走っている作業の数・人の最後の操作からの経過。サーバーが ctx.app.status を渡す
     handler: (ctx) => ctx.app.status(),
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'app.running',
     summary: 'agent:ops.app.running.summary',
     risk: 'read',
@@ -106,6 +110,7 @@ export const appOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'app.cliSetup',
     summary: 'agent:ops.app.cliSetup.summary',
     risk: 'read',
@@ -159,6 +164,7 @@ export const appOps = [
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'app.reportSlow',
     summary: 'agent:ops.app.reportSlow.summary',
     risk: 'write',
@@ -217,5 +223,17 @@ export const appOps = [
     output: z.object({ recorded: z.number().int().nonnegative() }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: (ctx, { entries }) => ctx.app.reportSlow(entries),
+  }),
+
+  defineOp({
+    whenStopped: 'background',
+    id: 'app.userActive',
+    summary: 'agent:ops.app.userActive.summary',
+    risk: 'write',
+    riskReason: 'Records only the current time in host memory as the last moment a person operated the screen (no content, no storage); the cloud host stops after a long quiet period only when no one operated it and nothing is running',
+    input: z.object({}),
+    output: z.object({ recorded: z.literal(true) }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: (ctx) => ctx.app.userActive(),
   }),
 ];

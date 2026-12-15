@@ -1,7 +1,7 @@
 // playwright-cli -s=refresh-batch --raw run-code --filename=tests/browser/refresh-batch.cjs
 // tests/lib/search-seed.mjs のデータを使う隔離した fake サーバー（port 7498、token refresh-batch-test）で流す。
-async (page) => {
-  const url = 'http://127.0.0.1:7498/?token=refresh-batch-test';
+async (page, { url = 'http://127.0.0.1:7498/?token=refresh-batch-test' } = {}) => {
+  const token = new URL(url).searchParams.get('token');
   const check = (value, label) => { if (!value) throw Error(label); return label; };
   const checks = [];
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -15,6 +15,9 @@ async (page) => {
       return send.call(this, data);
     };
   });
+  // 種の ss-nightly は 40 日前の 09:20。正時から 1 分進めても「何日前」の値は変わらない。
+  const start = new Date().setMinutes(0, 0, 0);
+  await page.clock.setSystemTime(start);
   await page.goto(url);
   await page.locator('#groups .row[data-session="ss-nightly"]').waitFor();
   // 初回のあいさつは一覧より少し後に開くので、待ってから閉じる
@@ -22,8 +25,8 @@ async (page) => {
   if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
   checks.push(check(await page.evaluate(() => window.startupListCalls) === 1, '起動時の一覧取得は 1 回'));
 
-  const command = (name, args) => page.evaluate(({ name, args }) => new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?token=refresh-batch-test`);
+  const command = (name, args) => page.evaluate(({ name, args, token }) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`);
     ws.onmessage = (event) => {
       const message = JSON.parse(event.data);
       if (message.kind === 'ready') ws.send(JSON.stringify({ kind: 'command', id: '1', command: name, args }));
@@ -33,14 +36,33 @@ async (page) => {
       }
     };
     ws.onerror = reject;
-  }), { name, args });
+  }), { name, args, token });
 
-  await page.evaluate(() => { window.stableRow = document.querySelector('#groups .row[data-session="ss-nightly"]'); });
+  const before = await page.evaluate(() => {
+    window.stableRow = document.querySelector('#groups .row[data-session="ss-nightly"]');
+    return window.stableRow.textContent;
+  });
+  await page.clock.setSystemTime(start + 60_000);
   await page.evaluate(() => document.querySelector('#groups .row[data-session="ss-paid"]').click());
   await page.waitForFunction(() => document.querySelector('#groups .row.sel')?.dataset.session === 'ss-paid');
   await page.waitForTimeout(500);
-  checks.push(check(await page.evaluate(() => window.stableRow === document.querySelector('#groups .row[data-session="ss-nightly"]')),
-    '別の会話を選んでも変更のない行は同じ DOM'));
+  const stable = await page.evaluate(() => {
+    const row = document.querySelector('#groups .row[data-session="ss-nightly"]');
+    return { same: window.stableRow === row, after: row?.textContent };
+  });
+  checks.push(check(stable.same && stable.after === before,
+    `別の会話を選んでも変更のない行は同じ DOM (${JSON.stringify({ before, ...stable })})`));
+
+  // 日数が変わるときは行を作り直してもよい。選択が切り替わった後の表示を読む。
+  const when = page.locator('#groups .row[data-session="ss-nightly"] .row-when');
+  const previous = await when.textContent();
+  const days = /^(\d+)日前$/.exec(previous);
+  await page.clock.setSystemTime(start + 24 * 60 * 60_000);
+  await page.evaluate(() => document.querySelector('#groups .row[data-session="ss-index"]').click());
+  await page.waitForFunction(() => document.querySelector('#groups .row.sel')?.dataset.session === 'ss-index');
+  const current = await when.textContent();
+  checks.push(check(days && current === `${Number(days[1]) + 1}日前`,
+    `1 日進めると会話の経過日数も 1 日増える (${previous} → ${current})`));
 
   await page.evaluate(() => {
     window.listCalls = 0;
@@ -97,9 +119,10 @@ async (page) => {
   await page.waitForTimeout(650);
   checks.push(check(await page.evaluate(() => window.settingsMutations === 0), '設定画面では隠れた一覧を描かない'));
   await page.evaluate(() => document.getElementById('backToChat').click());
-  checks.push(check(await page.evaluate((expected) => !document.body.classList.contains('settings') &&
-    document.querySelector('#groups .row[data-session="ss-nightly"] .row-t')?.textContent === expected, settingsTitle),
-    '会話へ戻ると最新の題を描く'));
+  // 設定を閉じた後、一覧の描画が終わって対象の行に新しい題が入るまで待つ。
+  await page.waitForFunction((expected) => !document.body.classList.contains('settings') &&
+    document.querySelector('#groups .row[data-session="ss-nightly"] .row-t')?.textContent === expected, settingsTitle);
+  checks.push('会話へ戻ると最新の題を描く');
   await page.evaluate(() => window.settingsObserver.disconnect());
 
   await page.setViewportSize({ width: 390, height: 844 });

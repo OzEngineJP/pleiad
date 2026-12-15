@@ -1,0 +1,64 @@
+// 別のホスト（組織のクラウド・ほかの PC）から届く出来事の扱い（web/client-wire/remote-events.mjs）。
+// ホストが画面へ送る種類のうち、扱い（通す・捨てる）を決めていないものがあれば落ちる。
+// 捨てるのが既定のままだと、別のホストでだけ画面に出ない出来事が気づかれずに生まれる（チャンネルの bot の返事が開き直すまで出なかった不具合）。
+import { EVENTS } from '../../core/protocol.mjs';
+import { BACKEND_EVENTS } from '../../core/backends/contract.mjs';
+import { REMOTE_EVENT_POLICY, remoteEventPolicy } from '../../web/client-wire/remote-events.mjs';
+import { onRemoteHostMessage } from '../../web/client-wire/hosts.mjs';
+import { app } from '../../web/client-app.mjs';
+
+export const name = 'remote-event-policy';
+export const title = '別のホストから届く出来事: 送る種類は全部、通す・捨てるが決まっている（決めていない種類を足すと落ちる）';
+
+const POLICIES = new Set(['channel', 'special', 'session', 'host']);
+/** ターンの外に出さず、画面へ流さない（core/backends/contract.mjs のコメント） */
+const NOT_ON_WIRE = new Set(['task.activity', 'task.command']);
+
+/** 試験用に、表に無い種類があるかを調べる。足りない種類の一覧を返す */
+function undecidedTypes(sent, policy = REMOTE_EVENT_POLICY) {
+  return [...sent].filter(type => !(type in policy)).sort();
+}
+
+export default async function (t) {
+  const sent = new Set([...EVENTS, ...Object.keys(BACKEND_EVENTS).filter(type => !NOT_ON_WIRE.has(type))]);
+  const undecided = undecidedTypes(sent);
+  t.ok('ホストが画面へ送る種類は、全部が web/client-wire/remote-events.mjs で扱い（channel・special・session・host）を決めている'
+    + '（足りない種類は、扱いを表へ足す）', undecided.length === 0, undecided.join(', '));
+  t.ok('表の扱いは 4 種類のどれか', Object.values(REMOTE_EVENT_POLICY).every(policy => POLICIES.has(policy)));
+  const stale = Object.keys(REMOTE_EVENT_POLICY).filter(type => !sent.has(type));
+  t.ok('表に、ホストがもう送らない種類は残っていない', stale.length === 0, stale.join(', '));
+
+  // 決めていない種類を足すと落ちる（見つける関数そのものの確かめ）
+  t.ok('表に無い種類を足すと、決めていない種類として見つかる', undecidedTypes(new Set([...sent, 'newThingChanged'])).join() === 'newThingChanged');
+  t.ok('表に無い種類は、会話の出来事として扱う（今までの動き）', remoteEventPolicy('newThingChanged') === 'session');
+
+  // 表のとおりに onRemoteHostMessage が動く: 通す種類は onEvent へ（hostId つき）、捨てる種類は渡さない
+  const seen = [];
+  const prevApp = { ...app };
+  Object.assign(app, {
+    onEvent: (ev, replay, host) => { seen.push({ type: ev.type, hostId: ev.hostId, host }); },
+    hostRouter: { recordEvent: () => {}, currentHostId: 'local' },
+    approvals: { apply: () => false },
+    state: { current: null, runningIds: new Set() },
+    sys: () => {},
+  });
+  try {
+    const sendOf = (type, extra) => { seen.length = 0; onRemoteHostMessage('cloudorgzzzzzzzzzzzhrk7qn5', { kind: 'event', event: { type, ...extra } }); return seen.slice(); };
+    const wrong = [];
+    for (const [type, policy] of Object.entries(REMOTE_EVENT_POLICY)) {
+      if (policy === 'special') continue;
+      const withoutSession = sendOf(type, { channelId: 'c1' });
+      const withSession = sendOf(type, { sessionId: 's1', channelId: 'c1' });
+      const wantWithout = policy === 'channel';
+      const wantWith = policy === 'channel' || policy === 'session';
+      if ((withoutSession.length === 1) !== wantWithout) wrong.push(`${type}: sessionId なし ${policy}`);
+      if ((withSession.length === 1) !== wantWith) wrong.push(`${type}: sessionId あり ${policy}`);
+      if (policy === 'channel' && withoutSession[0] && (withoutSession[0].hostId !== 'cloudorgzzzzzzzzzzzhrk7qn5' || withoutSession[0].host !== 'cloudorgzzzzzzzzzzzhrk7qn5')) wrong.push(`${type}: hostId を添えない`);
+    }
+    t.ok('onRemoteHostMessage は表のとおりに通す・捨てる（channel は sessionId が無くても hostId を添えて、session は sessionId があるときだけ、host は常に捨てる）',
+      wrong.length === 0, wrong.join(' / '));
+  } finally {
+    for (const key of Object.keys(app)) delete app[key];
+    Object.assign(app, prevApp);
+  }
+}

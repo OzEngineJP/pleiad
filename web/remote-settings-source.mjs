@@ -6,6 +6,7 @@
 // （host_only・HUMAN_ONLY。端末の画面ではホストの画面だけの操作を出さない）。
 import { t } from './i18n.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
+import { isPersonalKind } from './workspace-key.mjs';
 
 /** 状態を 1 つ持ち、変わったら購読者へ知らせる最小のストア（このファイルは束ねずに読まれるので、ライブラリーの import を持たない） */
 function createStore(initial) {
@@ -136,7 +137,7 @@ export function createRemoteSettings(options) {
   /** ワークスペースの共有を切り替える。組織への共有を ON にするときは確認ダイアログを挟む（B1(a)） */
   function requestPcWorkspace(hostId, workspace, enabled) {
     if (!hostId || !workspace?.id) return;
-    if (enabled && workspace.kind !== 'personal') {
+    if (enabled && !isPersonalKind(workspace.kind)) {
       set({ pendingShare: { hostId, workspace } });
       return;
     }

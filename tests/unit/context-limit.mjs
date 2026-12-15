@@ -28,17 +28,19 @@ export default async function (t) {
   t.ok('Claude の窓は環境変数に入れるまで数で持つ', typeof contextLimitWindow(200_000, 1_000_000, {}) === 'number'
     && typeof delegatedCompactWindow(170_000, {}) === 'number' && typeof delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 80_000 }, {})?.window === 'number'
     && typeof botCompactPlan({ enabled: true, minTokens: 150_000 }, {})?.window === 'number');
-  for (const id of ['codex', 'grok']) {
+  for (const [id, form] of [['codex', 'token'], ['grok', 'percent']]) {
+    const backend = { id, capabilities: { autoCompactWindow: form } };
     let reads = 0;
     const read = async () => { reads++; return 1_000_000; };
     const env = { [AUTO_COMPACT_WINDOW_ENV]: '150000' };
-    const selected = await turnCompactLimit({ id }, 990_000, { readListed: read, meta: { contextWindow: { windowTokens: 1_000_000 } } }, env);
-    const bot = botCompactPlan({ enabled: true, minTokens: 150_000 }, env, { id });
-    const child = delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 890_000 }, env, { id });
+    const selected = await turnCompactLimit(backend, 990_000, { readListed: read, meta: { contextWindow: { windowTokens: 1_000_000 } } }, env);
+    const bot = botCompactPlan({ enabled: true, minTokens: 150_000 }, env, backend);
+    const child = delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 890_000 }, env, backend);
     t.ok(id + ' の bot と委譲先の閾値も Claude の設定で変わらない', bot?.threshold === 200_000 && child?.threshold === 990_000);
     t.ok(id + ' は Claude の環境変数に関係なく選択値を使い、モデル一覧を待たない', selected === 990_000 && reads === 0, JSON.stringify({ selected, reads }));
   }
-  const codexLimit = (line, windowTokens, declared) => turnCompactLimit({ id: 'codex' }, line, {
+  const codexBackend = { id: 'codex', capabilities: { autoCompactWindow: 'token' } };
+  const codexLimit = (line, windowTokens, declared) => turnCompactLimit(codexBackend, line, {
     meta: { contextWindow: { windowTokens }, compatEndpoint: declared ? 'test' : null },
     endpointRow: async () => ({ options: { contextTokens: declared } }),
     readListed: () => { throw new Error('unexpected model lookup'); },

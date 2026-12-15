@@ -1,4 +1,4 @@
-// 貼り付けた HTML の画像を取り込む（docs/design-system.md「入力欄の編集欄」）。入力欄（Chats・Channels）が共有する。
+// 貼り付けた HTML の画像を取り込む（docs/design-system.md）。入力欄（Chats・Channels）が共有する。
 //   - data: の画像: その場でファイルにして、今のファイルの添付（断片送り）へ
 //   - https の画像: ホスト（core）が取りに行く（WS の attachImport。画面の fetch は CORS で読めず、Electron の main はリモート・モバイルで使えない）。
 //     取りに行く間は貼った位置に「取り込み中」の札（取得元のホスト名つき。取りやめられる）。取れたら画像の札に替わる。
@@ -99,7 +99,7 @@ export function createPasteImages(h) {
       const sessionId = h.bucketOf(u) ?? null;
       // 宛先のホスト: ほかのホストのチャンネルはそのホスト（u.hostId）、新しい会話の下書きは会話を作るホスト（会話は会話のホストへ送るので null）
       const hostId = u.hostId ?? (sessionId ? null : h.hostOf?.(u) ?? null);
-      r = await operations.importImage({ url: u.import.url, sessionId, name: u.name, importId: u.id, ...(hostId && hostId !== 'local' ? { hostId } : {}) });
+      r = await operations.importImage({ url: u.import.url, sessionId, name: u.name, importId: u.id, ...(hostId ? { hostId } : {}) });
     } catch { /* 取れなかった。理由は出さない */ }
     if (u.cancelled || u.gone) return settle(batch, false);
     if (!r?.path) { await vanish(u); return settle(batch, false); }

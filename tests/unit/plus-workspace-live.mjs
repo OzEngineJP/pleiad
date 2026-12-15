@@ -10,7 +10,7 @@ import { WebSocket } from 'ws';
 import * as Y from 'yjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { collabDocumentName, collabFeed, encodeAwarenessFrame } from '../../core/plus/collab-feed.mjs';
-import { createLiveDatabases, databaseSubscriber } from '../../core/plus/live-page.mjs';
+import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
 import { createPageDocument, makeCursor } from '../../core/workspace-data/document.mjs';
@@ -328,15 +328,23 @@ async function databaseFeedTests(t) {
   const stops = [];
   try {
     const asked = [];
-    const subscribe = databaseSubscriber({ ticket: async databaseId => { asked.push(databaseId); return { token: 'fake-ticket' }; },
-      connect: () => new WebSocket(url) });
+    const destinations = [];
+    const { liveDatabases: live } = createPlusWorkspaceReader({
+      loadScope: async () => ({ scope }),
+      databaseTicket: async databaseId => { asked.push(databaseId); return { token: 'fake-ticket' }; },
+    }, {
+      location: { href: 'https://app.pleiad.dev/?collab=other' },
+      WebSocket: class extends WebSocket {
+        constructor(destination) { super(url); destinations.push(destination); }
+      },
+    });
     const notices = [];
-    const live = createLiveDatabases({ loadScope: async () => ({ scope }), subscribe });
     const stop = live.watch('db-1', notice => notices.push(notice));
     stops.push(stop);
     const target = { ...scope, databaseId: 'db-1' };
     const joined = () => [...fake.state.collab.sockets].some(socket => socket.name === 't/t/w/w/db/db-1');
     await until(joined);
+    t.ok('ブラウザーの購読は固定の共同編集先に直接つなぐ', destinations[0] === 'wss://collab.pleiad.dev/collab');
     fake.state.collab.notifyDatabase(target, { type: 'database_row', rowId: 'r1', version: 2 });
     fake.state.collab.notifyDatabase(target, { type: 'unrelated' });
     fake.state.collab.notifyDatabase({ ...scope, databaseId: 'db-2' }, { type: 'database_row', rowId: 'x', version: 1 });

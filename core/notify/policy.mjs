@@ -1,4 +1,4 @@
-// 離れた端末へ通知を送るかどうかの判定（docs/design.md「通知」）。副作用のない関数だけ。
+// 離れた端末へ通知を送るかどうかの判定（docs/design.md）。副作用のない関数だけ。
 //
 // 種類: approval / question / device（返事が要るとき。device は新しい端末が PC の画面の承認を待っている）・failed / scheduleMissed（確認が要るとき）・done（終わったとき）。
 // 送らない: 端末がその種類を切っている・その会話を見ている（その端末自身の画面、または設定が許す他の画面）・
@@ -36,7 +36,10 @@ export function normalizePcSettings(raw, base = DEFAULT_PC_SETTINGS) {
 /** 設定の項目名。approval・question・device はどれも「返事が要るとき」。 */
 export const settingOf = kind => ['approval', 'question', 'device'].includes(kind) ? 'reply' : ['failed', 'scheduleMissed'].includes(kind) ? 'failed' : kind === 'done' ? 'done' : null;
 
-export const ttlFor = kind => TTL_MS[kind] ?? TTL_MS.cancel;
+export function ttlFor(kind, remainingMs) {
+  if (kind === 'callRing' || kind === 'callClose') return Math.min(30_000, remainingMs ?? 30_000);
+  return TTL_MS[kind] ?? TTL_MS.cancel;
+}
 
 /**
  * スマホへ実際に届く道があるか。remote.status() の自前の中継（links.own）か Plus の中継（links.plus）の

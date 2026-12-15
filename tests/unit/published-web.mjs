@@ -58,8 +58,8 @@ export default async function (t) {
   for (const rel of [...rawServedModules(), ...SERVED_UI_MODULES]) {
     // 型だけの参照（JSDoc の import('./ui/…')）は実行時に読まないので、コメントを外して数える
     const source = fs.readFileSync(path.join(WEB, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    for (const m of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]*)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)/g)) {
-      const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1] ?? m[2]));
+    for (const m of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]*)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)|^\s*import\s+['"](\.{1,2}\/[^'"]*)['"]/gm)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1] ?? m[2] ?? m[3]));
       // plus-workspace.mjs のように core/ を読む配る ui のモジュールもある（ブラウザーでは読まれない）ので、web/ の外は生の .mjs だけ見る
       if (target.startsWith('../') && !SERVED_UI_MODULES.includes(rel)) outsideWeb.push(`${rel} → ${target}`);
       if (!/^ui\//.test(target)) continue;
@@ -70,6 +70,22 @@ export default async function (t) {
   t.ok('web/ の生の .mjs が ui/ から読むものは、全部配る範囲の中', reads.length >= SERVED_UI_MODULES.length && unlisted.length === 0, unlisted.join('\n') || String(reads.length));
 
   t.ok('web/ の生の .mjs が web/ の外を実行時に読まない', outsideWeb.length === 0, outsideWeb.join('\n'));
+
+  // 束ねた chunk は、web/ の外・無いファイルを相対 import で残してはいけない。
+  // 残ると画面は /core/… などを取りに行って 404 になり、その画面ごと止まる（配るのは web/ だけ）。束ねる前の元ファイルを読む試験（right-panel-motion-cost）も同じ
+  const danglingImports = [];
+  const assets = path.join(WEB, 'generated', 'assets');
+  const chunks = fs.existsSync(assets) ? fs.readdirSync(assets).filter(f => f.endsWith('.mjs')) : [];
+  for (const file of chunks) {
+    const source = fs.readFileSync(path.join(assets, file), 'utf8');
+    for (const m of source.matchAll(/\bfrom\s*['"](\.{1,2}\/[^'"]*)['"]|\bimport\s*\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)|\bimport\s*['"](\.{1,2}\/[^'"]*)['"]/g)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      const target = path.posix.normalize(path.posix.join('generated/assets', spec));
+      if (target.startsWith('../') || !fs.existsSync(path.join(WEB, target))) danglingImports.push(`generated/assets/${file} → ${spec}`);
+    }
+  }
+  t.ok('束ねた chunk が、web/ の外・無いファイルを相対 import で残していない', chunks.length > 0 && danglingImports.length === 0,
+    danglingImports.join('\n') || 'chunk が無い（npm run build:web が先）');
 
   // サーバー側（core・desktop・bin）が web/ui/ の生のファイルを直接 import するなら、それも例外の中（無ければ、配布物でサーバーが起動前に落ちる）
   const serverReads = [];

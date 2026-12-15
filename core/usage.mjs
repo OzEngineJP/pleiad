@@ -6,7 +6,6 @@ import { t, agentT } from './i18n.mjs';
 import { openData } from './data-schema.mjs';
 import { usageTable } from './db.mjs';
 import { writeAtomic } from './atomic-file.mjs';
-import { CLAUDE_COST_DELTA } from './usage-migrations.mjs';
 
 export const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 // Thread totals include previous turns; last describes the latest model request.
@@ -386,9 +385,6 @@ export function usageRecord(record, at) {
   }
   return safe;
 }
-// 済んだ移行の名前（core/usage-migrations.mjs）。新しく作る記録は直す必要が無いので、最初から済みにする
-export const USAGE_MIGRATIONS = Object.freeze([CLAUDE_COST_DELTA]);
-
 /**
  * 使用量の記録（SQLite の usage_meta・usage_records。core/db.mjs）。1 ターン 1 行で、足すのは新しい 1 行だけ。
  * 以前の usage.json（全体を毎回書き直す）は形式 2 への移行で取り込む。dir は データ置き場
@@ -408,14 +404,12 @@ export function createUsageStore(dir, { now = Date.now } = {}) {
       return serial(async () => {
         const rows = open();
         const safe = usageRecord(record, now());
-        if (!rows.has(safe.id)) rows.add(safe, { since: now(), migrations: [...USAGE_MIGRATIONS] });
+        if (!rows.has(safe.id)) rows.add(safe, { since: now(), migrations: [] });
       });
     },
-    /** 記録の全体（{ version, since, migrations, records }）。まだ 1 件も書いていなければ null。移行（core/usage-migrations.mjs）が読む */
-    async snapshot() { await writes; return open().snapshot(); },
     /**
      * 1 行だけを補正する（内部呼出しが上限時間で打ち切られた後、遅れて届いた使用量。Issue #180）。
-     * 移行の update（全体の読み書き）とは別で、対象の id の行だけを書き、at は元の記録のまま残す。
+     * 対象の id の行だけを書き、at は元の記録のまま残す。
      * 行が無ければ false（新しく作らない）。
      */
     amend(id, record) {
@@ -425,16 +419,6 @@ export function createUsageStore(dir, { now = Date.now } = {}) {
         if (!existing) return false;
         rows.amend(id, usageRecord({ ...existing, ...record }, existing.at ?? now()));
         return true;
-      });
-    },
-    /** 移行（core/usage-migrations.mjs）。fn が新しい中身を返したときだけ書く。記録が無ければ何もしない */
-    update(fn) {
-      return serial(async () => {
-        const data = open().snapshot();
-        if (!data) return null;
-        const next = await fn(data);
-        if (next?.data) open().replace(next.data);
-        return next?.result ?? null;
       });
     },
     /** DB の接続を離す（データ置き場を消す前。サーバーは閉じない） */

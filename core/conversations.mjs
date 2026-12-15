@@ -18,6 +18,7 @@ import { WORK_NOTES_VERSION } from "./brain/inner.mjs";
 import { isThreadOrDmConversation } from "./channels/types.mjs";
 import { historyGaveUp, readWithRetry, transientStorageError } from "./history-retry.mjs";
 import { rebuildEnabled, buildRebuildPackage } from "./context-rebuild.mjs";
+import { inWorkspace, storedWorkspace } from "../web/workspace-key.mjs";
 
 // 会話の索引（本文を除いたメタ情報）は SQLite の conversations（1 会話 1 行。core/db.mjs）、本文は
 // conversations/<id>.json（会話ごとに 1 ファイル）。索引は変えた会話の行だけを書く。本文はまだ変更のたびに 1 会話分を丸ごと書く
@@ -254,7 +255,7 @@ export async function conversationWorkspaceAccess(workspaceId) {
     if (typeof id !== 'string' || !id) return false;
     const owner = Object.hasOwn(entries, id) ? id : owners.get(id) ?? id;
     const record = Object.hasOwn(entries, owner) ? entries[owner] : null;
-    return (record?.info?.workspaceId ?? null) === workspaceId;
+    return inWorkspace(record?.info, workspaceId);
   };
 }
 
@@ -263,7 +264,7 @@ export async function conversationWorkspaceLookup(id) {
   const entries = await all();
   const owner = Object.hasOwn(entries, id) ? id : await hostConversationOfNative(id);
   if (!owner || !Object.hasOwn(entries, owner)) return { found: false, workspaceId: null };
-  return { found: true, workspaceId: entries[owner].info?.workspaceId ?? null };
+  return { found: true, workspaceId: storedWorkspace(entries[owner].info?.workspaceId) };
 }
 
 export async function conversationWorkspaceId(id) {
@@ -774,6 +775,7 @@ export async function switchBackend(id, source, target, { restart = false } = {}
 
 // ACP のライブの発言の id（liveUuid）は、記録の行（mergeMessages）と同じ形に直して渡す。通知の飛び先や画面の行の照合が記録の行に当たるように
 function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
+  if (event.type === 'text.end' && typeof liveUuid !== 'string') liveUuid = event.uuid;
   return { ...event,
     ...(typeof liveUuid === 'string' && nativeId ? { uuid: `${backend}:${nativeId}:${liveUuid}` } : {}),
     ...(['userMessage.delivered', 'userMessage.dropped'].includes(event.type) && typeof event.nativeId === 'string' && nativeId
@@ -1398,11 +1400,11 @@ export function wrapBackend(native) {
           await store.setSessionData(id, 'bot', { ...bot, workNotesVersion: WORK_NOTES_VERSION }, { durable: true });
         }
       }
-      // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断る。
-      // 失敗の文面には頼らず、resume の前に transcript があるか確かめる。Pleiad 側の記録に本文が残る会話は、使えない会話の作り直し（recover）と同じ道で
-      // 記録から組み立て直して新しい会話へ引き継ぐ。読めなかった・無いと言い切れないときは外さない
-      // backend-allow: transcript の無い id の resume を断るのは Claude Code だけの事情で、古い会話の救済（能力の印にする意味が無い）
-      if (r.nativeId && native.id === "claude" && await nativeTranscriptMissing(r.nativeId)) {
+      // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断り、
+      // Devin は夜の整理（core/backends/devin-retention.mjs）が古い会話を消す。失敗の文面には頼らず、resume の前に記録があるか確かめる
+      // （確かめる口 transcriptFileMissing を持つ接続先だけ。持たなければ何もしない）。Pleiad 側の記録に本文が残る会話は、使えない会話の作り直し（recover）と
+      // 同じ道で記録から組み立て直して新しい会話へ引き継ぐ。読めなかった・無いと言い切れないときは外さない
+      if (r.nativeId && await nativeTranscriptMissing(r.nativeId, r.messages.length > 0)) {
         // i18n-ignore: サーバーのログ
         console.error("  conversations: transcript の無い nativeId を外して新しく始める:", r.nativeId);
         if (r.messages.length) await wrapped.markForRebuild(id, { kind: 'recover' });
@@ -1419,9 +1421,10 @@ export function wrapBackend(native) {
     }
   };
   // resume の前に、nativeId の transcript のファイルが無いと言い切れるか。読めなかった・不明なときは「ある」側に倒す（外すと履歴が消えたように見える）
-  async function nativeTranscriptMissing(nativeId) {
+  // hasMessages: Pleiad 側の記録に発言があるか（Devin は最初の発言を送るまで記録の行を作らないので、発言の無い会話は「消えた」と見なさない）
+  async function nativeTranscriptMissing(nativeId, hasMessages = true) {
     if (typeof native.transcriptFileMissing !== "function") return false;
-    return await native.transcriptFileMissing(nativeId).catch(() => null) === true;
+    return await native.transcriptFileMissing(nativeId, { hasMessages }).catch(() => null) === true;
   }
   async function runOnce(args) {
     const id = args.sessionId;

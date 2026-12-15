@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 設定 › 委譲「レベルごとの候補」に互換の接続先を実ブラウザーで確かめる:
 //   候補の行は ◇ と「モデル · 接続先」、下の行は「エージェント · 使用量は読めない」。確認に失敗した接続先の候補は .off と
 //   「使えない（確認に失敗） · 確認し直す」。押すと確かめ直して使える行に戻る。
@@ -16,19 +17,13 @@ import { open } from '../lib/ws-client.mjs';
 import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const SHOTS = process.env.DELEG_COMPAT_SHOTS || '';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const KEY = 'sk-delegcompat-ui-' + 'e'.repeat(24);
 const MODEL = 'vendor/fake-large';
 const SMALL = 'fake-small';
 
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 
 const [VW, VH] = (process.env.SHOT_VIEWPORT || '1280x900').split('x').map(Number);
 const COLOR = process.env.SHOT_COLOR || 'light';
@@ -71,7 +66,7 @@ try {
   const candSmart = 'fake:smart';
   await admin.cmd('setDelegationRouting', { settings: { tiers: { t1: [candA, candF, 'fake:fast'] } } });
 
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const ctx = await browser.newContext({ viewport: { width: VW, height: VH }, colorScheme: COLOR, locale: 'ja-JP' });
   const page = await ctx.newPage();
   page.on('pageerror', e => { console.log('DBG pageerror:', e.message); failures++; });
@@ -87,6 +82,7 @@ try {
   await page.waitForSelector('#delegationPanel .rt-advanced', { state: 'attached' });
   const row = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"]`);
   await row(candA).waitFor();
+  await row(candF).locator('.rt-recheck').waitFor();
   // ---- 1. 候補の行 ----
   {
     const tx = await row(candA).innerText();
@@ -131,8 +127,8 @@ try {
     await until(async () => (await item('nav:conn').count()) > 0, '接続先の行');
     await item('nav:conn').click();
     const keys = await pop.locator('[data-key]').evaluateAll(ns => ns.map(n => n.dataset.key));
-    const order = keys.filter(k => /^(account:|endpoint:|epmanage)/.test(k));
-    ok('接続先の段の並び: CLI のログイン → 互換の接続先 → 接続先を管理…', JSON.stringify(order) === JSON.stringify(['account:', `endpoint:${A}`, `endpoint:${F}`, 'epmanage']), JSON.stringify(order));
+    const order = keys.filter(k => /^(account:|endpoint:|manage:conn)/.test(k));
+    ok('接続先の段の並び: CLI のログイン → 互換の接続先 → 接続先を管理…', JSON.stringify(order) === JSON.stringify(['account:', `endpoint:${A}`, `endpoint:${F}`, 'manage:conn']), JSON.stringify(order));
     const fRow = item(`endpoint:${F}`);
     ok('確認に失敗した接続先: 選べない', (await fRow.getAttribute('aria-disabled')) === 'true' || await fRow.isDisabled());
     ok('確認に失敗した接続先: 理由が出る', /失敗/.test(await fRow.innerText()), await fRow.innerText());
@@ -180,7 +176,8 @@ try {
     await row(candSmart).locator('.rt-picker-chip').click();
     const effortSlider = page.locator('.rt-picker:not([hidden]) .eslider');
     await effortSlider.waitFor();
-    ok('モデル一覧に段がある保存済み候補はエフォートを選べる', await effortSlider.locator('i').count() > 1);
+    const bars = await effortSlider.locator('i').count();
+    ok('モデル一覧に段がある保存済み候補はエフォートを選べる', bars > 1, `${candSmart}: 段の数 ${bars}（期待 2 以上）`);
     await shot(page, 'saved-effort');
     await page.keyboard.press('Escape');
   }

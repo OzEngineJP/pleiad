@@ -1,5 +1,5 @@
-// チャンネルと投稿・リアクション・スレッド（S1）の操作（`channels.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
-// id・危険度・口・引数と返りの形の契約は docs/specs/host.md「操作」。handler は `ctx.channels`（core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。
+// チャンネルと投稿・リアクション・スレッド（S1）の操作（`channels.*`）。操作の一覧の正本（docs/design.md）。
+// id・危険度・口・引数と返りの形の契約は docs/specs/host.md。handler は `ctx.channels`（core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。
 // 直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。bot の道具（投稿・リアクション）も list_ops / call_op から呼ぶ。
 //
 // 発言者（Author）は主体から決める:
@@ -20,14 +20,15 @@
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { authorKey, HIDDEN_BOT_KINDS, isOwnHumanPost, canRemovePeople, mergePeople, channelPeople } from '../channels/types.mjs';
-import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX } from '../channels/service.mjs';
+import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX, checkChannelCapacity } from '../channels/service.mjs';
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
 import { isBotMention, isPersonMention } from '../channels/mentions.mjs';
-import { OpError, defineOp } from './registry.mjs';
+import { OpError, defineOp, receiptOf } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
 import { modePosition, scopeRank } from '../modes.mjs';
+import { storedWorkspace } from '../../web/workspace-key.mjs';
 
 const D = (id, key) => `agent:ops.channels.${id}.${key}`;
 const channelId = (id) => z.string().min(1).describe(D(id, 'channelId'));
@@ -191,14 +192,13 @@ export async function channelPeopleScope(ctx, channelId) {
  * 入れる: そのチャンネルに居る人（オーナー・作った人を含む）か組織の owner・admin が、組織の名簿に居る人だけ。
  * 外す: 作った人・組織の owner・admin（canRemovePeople）。自分が抜けるのは誰でもできる
  */
-async function peoplePatch(ctx, channelId, uids) {
+async function peoplePatch(ctx, channelId, uids, members) {
   const scope = await channelPeopleScope(ctx, channelId);
   if (!scope) throw new OpError('CHANNEL_PEOPLE_OFF', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_OFF', { id: channelId }));
   const { channel, roster, me, role, ownerUid } = scope;
   const wanted = [...new Set(uids)].filter((uid) => uid !== ownerUid);
   const current = (channel.people ?? []).filter((p) => p?.uid && p.uid !== ownerUid);
   const added = wanted.filter((uid) => !current.some((p) => p.uid === uid));
-  const removed = current.filter((p) => !wanted.includes(p.uid)).map((p) => p.uid);
   if (added.length) {
     const inChannel = channelPeople(channel, ownerUid).some((p) => p.uid === me);
     const manager = role === 'owner' || role === 'admin';
@@ -206,6 +206,15 @@ async function peoplePatch(ctx, channelId, uids) {
     const stranger = added.find((uid) => !roster.has(uid));
     if (stranger) throw new OpError('CHANNEL_PEOPLE_NOT_IN_ORG', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_NOT_IN_ORG', { id: stranger }));
   }
+  if (ctx.principal?.by === 'agent') {
+    const people = mergePeople([], added, { by: me, at: Date.now(), ownerUid });
+    if (added.length) {
+      await run(ctx, () => checkChannelCapacity([...current, ...people], members ?? channel.members, ownerUid));
+      ctx.inviteNames = added.map(uid => roster.get(uid)?.name?.trim() || uid);
+    }
+    return people;
+  }
+  const removed = current.filter((p) => !wanted.includes(p.uid)).map((p) => p.uid);
   const others = removed.filter((uid) => uid !== me);
   if (others.length && !canRemovePeople(channel, { uid: me, ownerUid, role })) {
     throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: channelId }));
@@ -258,6 +267,7 @@ function forViewer(ctx, channel) {
 
 export const channelOps = [
   defineOp({
+    whenStopped: { human: 'wake', background: 'background', backgroundWhen: { absent: 'uid' } },
     id: 'channels.direct', summary: D('direct', 'summary'), risk: 'write',
     riskReason: 'Opens a private conversation with one other member of this organization',
     input: z.object({ uid: z.string().min(1).max(128).optional().describe(D('direct', 'uid')) }), output: z.unknown(),
@@ -275,6 +285,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'read',
     id: 'channels.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ channels: z.array(z.unknown()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
@@ -287,6 +298,7 @@ export const channelOps = [
     },
   }),
   defineOp({
+    whenStopped: 'read',
     id: 'channels.get', summary: D('get', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('get') }), output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'get'], positional: ['channelId'] } },
@@ -297,6 +309,7 @@ export const channelOps = [
     },
   }),
   defineOp({
+    whenStopped: 'read',
     id: 'channels.read', summary: D('read', 'summary'), risk: 'read',
     input: z.object({
       channelId: channelId('read'),
@@ -317,6 +330,7 @@ export const channelOps = [
   }),
   defineOp({
     // スレッドの索引: チャンネルごとの最近のスレッド（題・最後の動き・返信の数・未読・状態・作業中の bot）。脇の 2 つの並べ方の材料
+    whenStopped: 'background',
     id: 'channels.threads', summary: D('threads', 'summary'), risk: 'read',
     input: z.object({
       channelId: z.string().min(1).optional().describe(D('threads', 'channelId')),
@@ -332,6 +346,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.organizeThreads', summary: D('organizeThreads', 'summary'), risk: 'write',
     riskReason: 'Changes the thread statuses of the workspace (create, rename, reorder, icon, delete and restore) and which status a thread is in, including the archive. No post or bot is touched.',
     input: z.object({
@@ -352,6 +367,7 @@ export const channelOps = [
     handler: (ctx, args) => run(ctx, () => ctx.channels.organizeThreads(args)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.setThreadStatus', summary: D('setThreadStatus', 'summary'), risk: 'write',
     riskReason: 'Sets or clears the status of a thread (a channel thread uses the workspace thread statuses, including the archive; a Quick chat thread uses the conversation statuses). It only changes where the thread is listed; no post or bot is touched. A human can do the same, so an agent is treated the same',
     input: z.object({
@@ -364,6 +380,7 @@ export const channelOps = [
     handler: async (ctx, args) => run(ctx, async () => { await refuseHidden(ctx); return ctx.channels.setThreadStatus(args, await authorOf(ctx)); }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.setThreadTitle', summary: D('setThreadTitle', 'summary'), risk: 'write',
     riskReason: 'Sets or clears the title shown for a thread. The root post is not changed, and clearing it goes back to the first line of the root post. A human can do the same, so an agent is treated the same',
     input: z.object({
@@ -376,6 +393,7 @@ export const channelOps = [
   }),
   defineOp({
     // bot スレッドの入力欄で選んだ作業場所（フォルダーと「子にも許可」）。スレッドごと・bot ごとに保存し、次のターンから効かせる。会話がまだ無くても保存できる。画面の道具（人だけ）
+    whenStopped: 'wake',
     id: 'channels.setThreadPlace', summary: D('setThreadPlace', 'summary'), risk: 'write',
     riskReason: 'Saves the working folder and the child hosts a human picked in a bot thread composer, for that thread and bot only. The folder is checked by real path against the folders the bot may already work in (a folder outside them, or a junction leading outside, is refused), so it never widens what the bot may touch. Narrowing the child hosts only closes a gate. Only a human can set it, so no approval card is needed',
     input: z.object({
@@ -392,6 +410,7 @@ export const channelOps = [
     },
   }),
   defineOp({
+    whenStopped: { human: 'wake', background: 'background', backgroundWhen: { absent: 'consumeId' } },
     id: 'channels.nextActions', summary: D('nextActions', 'summary'), risk: 'write',
     riskReason: 'Consumes a suggestion in the conversation composer without sending a post or changing stored data',
     input: z.object({
@@ -411,6 +430,7 @@ export const channelOps = [
   }),
   defineOp({
     // bot へ届く前の人の投稿（送信待ちの行）。画面の道具
+    whenStopped: 'background',
     id: 'channels.pending', summary: D('pending', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('pending'), threadId: postId('pending', 'threadId') }),
     output: z.object({ items: z.array(z.object({ postId: z.string(), botIds: z.array(z.string()),
@@ -420,6 +440,7 @@ export const channelOps = [
   }),
   defineOp({
     // 送信待ちのあなたの投稿を取り下げる（［取り消し］・［編集］で本文を入力欄へ戻す）。どの bot にもまだ届け始めていないときだけ
+    whenStopped: 'wake',
     id: 'channels.withdrawPending', summary: D('withdrawPending', 'summary'), risk: 'write',
     riskReason: 'Takes back your own post before any bot has received it. Nothing has been delivered yet, so nothing else changes',
     input: z.object({ channelId: channelId('withdrawPending'), postId: postId('withdrawPending') }),
@@ -435,6 +456,7 @@ export const channelOps = [
   defineOp({
     // スレッドのあなたの投稿を送り直す（編集して再送信・再送信）。その投稿と後ろを取り下げ、
     // スレッドの bot の会話をその手前まで巻き戻してから、新しい本文を書く。画面の道具（人だけ）
+    whenStopped: 'wake',
     id: 'channels.resend', summary: D('resend', 'summary'), risk: 'write',
     riskReason: 'Withdraws your post and the posts after it in a thread, rewinds the bot conversations of the thread to before it, and posts the new text. Files changed by the bots and posts in other threads are not undone',
     input: z.object({
@@ -463,6 +485,7 @@ export const channelOps = [
   defineOp({
     // スレッドをある投稿のところで分ける（「ここから分岐」）。根からその投稿までを写した新しいスレッドができ、
     // スレッドの bot の会話もその手前で分ける。写した投稿は bot を起こさない。画面の道具（人だけ）
+    whenStopped: 'wake',
     id: 'channels.branchThread', summary: D('branchThread', 'summary'), risk: 'write',
     riskReason: 'Copies the posts of a thread up to one post into a new thread and forks the bot conversations of the thread at that point. The copies wake no bot and the original thread is not changed',
     input: z.object({ channelId: channelId('branchThread'), threadId: postId('branchThread', 'threadId'), atPostId: postId('branchThread', 'atPostId') }),
@@ -477,6 +500,7 @@ export const channelOps = [
   defineOp({
     // エージェントに渡した原文（Chats の「エージェントに渡した原文を見る」と同じ）: スレッドの各 bot の会話の履歴から、
     // その投稿を運んだ発言を、包み（<pleiad-channel post="P">・<pleiad-channel-thread>）を分ける前の生の本文で返す。人だけ（画面の道具）
+    whenStopped: 'wake',
     id: 'channels.deliveries', summary: D('deliveries', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('deliveries'), postId: postId('deliveries') }),
     output: z.object({ deliveries: z.array(z.object({ botId: z.string(), sessionId: z.string(), at: z.string().nullable(), heard: z.boolean(), text: z.string() })) }),
@@ -509,6 +533,7 @@ export const channelOps = [
   }),
   defineOp({
     // スレッドへの返信・チャンネルの流れへの投稿を日時を指定して送る（入力欄の送信の日時）。AI には作らせない（sessions.scheduleSend と同じ）
+    whenStopped: 'wake',
     id: 'channels.schedulePost', summary: D('schedulePost', 'summary'), risk: 'guarded',
     approvalWords: 'schedule',
     confirm: (ctx, args) => agentT(ctx.locale, args.threadId ? 'ops.channels.schedulePost.confirm' : 'ops.channels.schedulePost.confirmFeed', { thread: args.threadId, channel: args.channelId, at: String(args.at), text: String(args.text ?? '').slice(0, 120) }),
@@ -530,6 +555,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'channels.search', summary: D('search', 'summary'), risk: 'read',
     input: z.object({
       query: z.string().trim().min(1).max(200).describe(D('search', 'query')),
@@ -542,6 +568,7 @@ export const channelOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.create', summary: D('create', 'summary'), risk: 'write',
     riskReason: 'Creates an empty channel (a name, purpose, default folder and member list). It runs nothing by itself, and a human can create one too, so an agent is treated the same. An AI setting a default folder is raised to guarded by riskOf, because that folder becomes the working place of bots that have no folders of their own',
     input: z.object({
@@ -555,9 +582,10 @@ export const channelOps = [
     confirm: (_ctx, args) => ({ before: null, loosens: true, rows: [{ path: 'name', before: null, after: args.name }, { path: 'cwd', before: null, after: args.cwd ?? null }] }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'create'], positional: ['name'] } },
     // 作ったチャンネルは、主体のワークスペースのもの（個人は欄なし）。メンバーもそのワークスペースの bot だけ
-    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create({ ...args, workspaceId: ctx.actorWorkspaceId ?? null }, await authorOf(ctx))),
+    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create({ ...args, workspaceId: storedWorkspace(ctx.actorWorkspaceId) }, await authorOf(ctx))),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.update', summary: D('update', 'summary'), risk: 'write',
     riskReason: 'Edits a channel\'s name, purpose, default folder, members, house rules or whether it notifies. Members only decide who is listed there; waking a bot still needs an explicit @ in a post. A human can do the same, so an agent is treated the same, except changing the default folder, which riskOf raises to guarded for an AI (it becomes the working place of bots that have no folders of their own), and turning notifications off, which riskOf also raises to guarded for an AI (it would hide its own completions and failures from the human)',
     input: z.object({
@@ -572,37 +600,40 @@ export const channelOps = [
     }),
     output: z.unknown(),
     riskOf: async (ctx, args) => {
-      if (ctx.principal?.by !== 'agent' || (args.cwd === undefined && args.notify === undefined)) return 'write';
+      if (ctx.principal?.by !== 'agent') return 'write';
+      // 承認を待つ間に外れた人を招き直さないよう、この呼び出しの対象を追加分に絞る。
+      if (args.people) {
+        args.people = (await peoplePatch(ctx, args.channelId, args.people, args.members)).map(p => p.uid);
+        if (!args.people.length) delete args.people;
+        else if (ctx.sharedHost) return 'guarded';
+      }
+      if (args.cwd === undefined && args.notify === undefined) return 'write';
       const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
       if (args.cwd && args.cwd !== (channel.cwd ?? null)) return 'guarded';   // 外す（null）・同じ値は広げないので write
       if (args.notify === false && channel.notify !== false) return 'guarded';   // 通知を止めると AI の完了・失敗が人に届かなくなる。入れる向き・同じ値は write
       return 'write';
     },
     confirm: async (ctx, args) => {
-      const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
+      const channel = args.cwd !== undefined || args.notify !== undefined
+        ? await run(ctx, () => ctx.channels.get({ channelId: args.channelId })) : null;
       const rows = [];
+      const pendingKey = receiptOf('channels.update', [args.channelId], null);
+      if (args.people?.length) rows.push({ path: 'people', before: null, after: ctx.inviteNames.join(', ') });
       if (args.cwd !== undefined) rows.push({ path: 'cwd', before: channel.cwd ?? null, after: args.cwd || null });
       if (args.notify !== undefined) rows.push({ path: 'notify', before: channel.notify !== false, after: args.notify });
-      return { before: channel.cwd ?? null, loosens: true, rows };
+      return { pendingKey, before: args.cwd !== undefined ? channel.cwd ?? null : null, loosens: true, rows };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'update'], positional: ['channelId'] } },
     // people（第 2 段 A5）は組織のチャンネル・名簿・権限を確かめて、欄の形に組んでから渡す。同意の有無では消さない
     handler: async (ctx, args) => run(ctx, async () => {
       const author = await authorOf(ctx);
       if (args.people === undefined) return ctx.channels.update(args, author);
-      const people = await peoplePatch(ctx, args.channelId, args.people);
-      // AI は人を足せるが、人を外す方向は人の画面に限る（外すと、その人はチャンネルを読めなくなる）
-      if (author.kind !== 'human') {
-        const before = new Set((await ctx.channels.get({ channelId: args.channelId })).people?.map((p) => p?.uid).filter(Boolean) ?? []);
-        const after = new Set(people.map((p) => p?.uid).filter(Boolean));
-        if ([...before].some((uid) => !after.has(uid))) {
-          throw new OpError('CHANNEL_PEOPLE_REMOVE_DENIED', agentT(ctx.locale, 'ops.errors.CHANNEL_PEOPLE_REMOVE_DENIED', { id: args.channelId }));
-        }
-      }
+      const people = await peoplePatch(ctx, args.channelId, args.people, args.members);
       return ctx.channels.update({ ...args, people }, author);
     }),
   }),
   defineOp({
+    whenStopped: 'read',
     id: 'channels.people', summary: D('people', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('people') }),
     output: z.object({
@@ -630,6 +661,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.archive', summary: D('archive', 'summary'), risk: 'write',
     riskReason: 'Archiving only hides a channel from the list and stops new posts; nothing is deleted and `on: false` brings it back',
     input: z.object({ channelId: channelId('archive'), on: z.boolean().describe(D('archive', 'on')) }),
@@ -639,6 +671,7 @@ export const channelOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.deleteChannel', summary: D('deleteChannel', 'summary'), risk: 'guarded',
     riskReason: 'Permanently removes an archived channel, its threads, posts, and conversations',
     input: z.object({ channelId: channelId('deleteChannel') }),
@@ -664,6 +697,7 @@ export const channelOps = [
   }),
 
   defineOp({
+    whenStopped: 'background',
     id: 'channels.wakePreview', summary: D('wakePreview', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('wakePreview'), threadId: z.string().min(1).nullable().optional().describe(D('wakePreview', 'threadId')), text: z.string().max(LIMITS.text).describe(D('wakePreview', 'text')) }),
     output: z.object({ required: z.boolean(), botIds: z.array(z.string()) }),
@@ -671,13 +705,14 @@ export const channelOps = [
     handler: async (ctx, args) => run(ctx, async () => {
       const channel = await ctx.channels.get({ channelId: args.channelId });
       const mentions = await ctx.channels.mentionsOf(args.text, { kind: 'human' }, { channelId: args.channelId, actorWorkspaceId: ctx.actorWorkspaceId });
-      const group = await groupTargets(ctx.channels, channel, args.threadId, mentions, groupOpts(ctx, await authorOf(ctx)));
+      const group = await groupTargets(ctx.channels, channel, args.threadId, mentions, { botsOnly: true });
       const botIds = group.groups ? botMentions(expandGroups(mentions, group.botIds)) : [];
       // 起こす bot が 0 人なら確認は要らない（確認の画面は出さない）。投稿のほうも、0 人なら confirmedWake を求めない
       return { required: group.groups && botIds.length > 0, botIds };
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.post', summary: D('post', 'summary'), risk: 'write', modeGate: false,
     riskReason: 'Writing a message in a channel is what a human and a bot are for, so a read-only or plan-mode bot may reply in its own thread or DM (the handler refuses any other place with READ_ONLY_MODE). It only adds a post; an explicit @ may wake another bot, which runs in that bot\'s own approval mode',
     input: z.object({
@@ -690,6 +725,7 @@ export const channelOps = [
       confirmedWake: z.array(z.string()).optional().describe(D('post', 'confirmedWake')),
       to: z.string().min(1).max(80).optional().describe(D('post', 'to')),
       clientId: z.string().min(8).max(100).optional().describe(D('post', 'clientId')),
+      waitId: z.string().min(1).max(100).optional().describe(D('post', 'waitId')),
       answerTo: z.string().min(1).max(100).optional().describe(D('post', 'answerTo')),
       status: z.string().trim().max(THREAD_STATUS_MAX).optional().describe(D('post', 'status')),
     }),
@@ -781,6 +817,7 @@ export const channelOps = [
     },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.wake', summary: D('wake', 'summary'), risk: 'guarded',
     input: z.object({
       channelId: channelId('wake'), postId: postId('wake'),
@@ -830,6 +867,7 @@ export const channelOps = [
     handler: async (ctx, args) => run(ctx, async () => { await ctx.botEnablement?.requireEnabled(); await refuseHidden(ctx); return { ...(await ctx.wake({ channelId: args.channelId, postId: args.postId, botId: args.botId })), botId: args.botId }; }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.edit', summary: D('edit', 'summary'), risk: 'write',
     riskReason: 'Edits only the caller\'s own post (a human their own, a bot its own, an agent its own conversation\'s)',
     input: z.object({
@@ -877,6 +915,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.delete', summary: D('delete', 'summary'), risk: 'write',
     riskReason: 'Deletes only the caller\'s own post, or, for a person, a bot\'s post outside an organization\'s channel (the thread keeps its shape with a "deleted" row and the text stays in the log), so it cannot widen what an agent can do',
     input: z.object({ channelId: channelId('delete'), postId: postId('delete') }),
@@ -889,6 +928,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'channels.react', summary: D('react', 'summary'), risk: 'write', modeGate: false,
     riskReason: 'A reaction is one emoji on a post, added or removed by its own author. It is allowed from a read-only or plan-mode bot on posts of its own thread or DM, like a reply',
     input: z.object({
@@ -906,6 +946,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'background',
     id: 'channels.markRead', summary: D('markRead', 'summary'), risk: 'write',
     riskReason: 'Moves the read position of a channel forward (never back). It only changes unread badges and does not touch any post',
     input: z.object({ channelId: channelId('markRead'), threadId: z.string().min(1).optional().describe(D('markRead', 'threadId')),
@@ -921,6 +962,7 @@ export const channelOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'channels.stopThread', summary: D('stopThread', 'summary'), risk: 'write', modeGate: false,
     riskReason: 'Stopping only narrows what runs: it aborts the bots\' running turns in the thread and keeps them from being woken until a human writes again. It is allowed from a read-only or plan-mode bot',
     input: z.object({

@@ -4,6 +4,9 @@ import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
+import { hostOrOwn, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { settleForSend } from '../host-router.mjs';
+import { failureOf } from '../host-connection.mjs';
 
 export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
@@ -162,7 +165,7 @@ export function createChatDelivery(ports) {
   async function refreshSendSettings(request, read, { retry, cold, waited, createdSession }) {
     const { sessionId, settings } = request;
     // ほかのホストの会話: 押した時の設定がそのホストで使えるか、毎回そのホストの一覧で確かめる（手元の一覧で選んだものを送らない）
-    const host = ports.hostOfSession?.(sessionId) ?? 'local';
+    const host = ports.hostOfSession?.(sessionId) ?? ownHostIdOrNull();
     if (ports.hostAgents?.isRemote(host)) return settings?.backend ? remoteSendSettings(settings, await read('backends', {}), host) : settings;
     if (!retry && !cold && !waited && (!settings || settings.backend)) return settings;
     const backends = await read('backends', {});
@@ -230,7 +233,10 @@ export function createChatDelivery(ports) {
     ports.slashSkills.close();
     const revision = ports.draftRevision;
     const settings = pending ? pending.settings : captureSendSettings();
-    const creationHost = !target && ports.hostConnections?.hostConnection(pending?.creationRequest?.hostId ?? ports.mainHostId?.() ?? 'local');
+    const destination = !target && (pending?.creationRequest?.hostId ?? ports.mainHostId?.());
+    const status = ports.plusHost?.status;
+    const fresh = status?.freshCloud && destination === status.host?.id;
+    const creationHost = !target && ports.hostConnections?.hostConnection(fresh ? destination : hostOrOwn(destination));
     const cold = creationHost?.cloud && creationHost.state !== 'ready';
     const input = pending ? null : { text, ordered, at, agentLang: ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
@@ -240,7 +246,10 @@ export function createChatDelivery(ports) {
       return;
     }
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
-    if (captured && !pending && !target && ports.draft.creationRequest) captured.creationRequest = ports.draft.creationRequest;
+    if (captured && !pending && !target && ports.draft.creationRequest
+        && hostOrOwn(ports.draft.creationRequest.hostId) === hostOrOwn(ports.mainHostId?.())) {
+      captured.creationRequest = ports.draft.creationRequest;
+    }
     if (captured && !pending && ordered.length) ports.provisionalByMessage.set(captured.messageId, ordered.map(ports.provisionalPresent));
     // 押した瞬間に入力欄を空にする。送れなかった発言は入力欄へ戻さず、会話の中の吹き出しに残る（［再送する］は同じ発言を送り直す）
     if (captured && !retry) clearSentDraft(target, undefined, [], revision);
@@ -248,17 +257,25 @@ export function createChatDelivery(ports) {
     let sessionId = target;
     let createdSession;
     const resolveSession = async () => {
+      // 初回は起動すると初めて実 ID が届く。仮の宛先で会話や再送用の要求を作らない。
+      if (fresh && creationHost) {
+        await settleForSend(creationHost);
+        if (creationHost.state !== 'ready') throw failureOf(creationHost.hostId, creationHost.state);
+        const current = ports.plusHost.status;
+        if (current.tenant?.id !== status.tenant?.id || current.accountId !== status.accountId ||
+            !isOwnHost(current.host?.id) || !isOwnHost(ports.mainHostId?.())) throw noHost('first cloud');
+      }
       let id;
       if (pending?.creationRequest && !ports.creatingSession) {
         const result = await conversationWrites.create(pending.creationRequest);
         id = result.sessionId;
         createdSession = result.session;
-        const creationHost = pending.creationRequest.hostId ?? 'local';
+        const creationHost = hostOrOwn(pending.creationRequest.hostId);
         ports.noteSessionHost?.(id, creationHost);
         const inherited = keepsSourceSession(pending.creationRequest.sourceSessionId, creationHost, ports);
         const chosen = Array.isArray(ports.draft?.childHosts) ? ports.draft.childHosts : null;
         if (chosen !== null || !inherited) await Promise.resolve(ports.applyNewChildHosts?.(id, chosen ?? [], { hostId: creationHost })).catch(() => {});
-        if (result.session && creationHost === 'local' && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
+        if (result.session && isOwnHost(creationHost) && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
         const blank = ports.drafts.get('');
         if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
           const { creationRequest: _, ...value } = blank;
@@ -266,7 +283,7 @@ export function createChatDelivery(ports) {
           ports.dropBlankDraft();
         }
       } else {
-        id = await (ports.creatingSession ?? ports.startNew({ onCreated: session => { createdSession = session; } }));
+        id = await (ports.creatingSession ?? ports.startNew({ status: ports.draft.status, onCreated: session => { createdSession = session; } }));
       }
       if (captured?.settings) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。

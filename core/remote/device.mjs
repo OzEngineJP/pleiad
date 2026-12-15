@@ -41,7 +41,7 @@ const pendingKeyOf = hostId => `host-plus-pending:${hostId}`;
 const keyText = k => Buffer.from(k).toString('base64url');
 
 /**
- * 同じ hostId に自分の中継（own）と Pleiad Plus（plus）の両方の記録があるとき、どちらでつなぐか（docs/specs/remote-relay.md「端末の線」）。
+ * 同じ hostId に自分の中継（own）と Pleiad Plus（plus）の両方の記録があるとき、どちらでつなぐか（docs/specs/remote-relay.md）。
  * own を先にする: 自分の中継は Plus のサインイン・中継の券に頼らないので、Plus を使わない設定やサインインが切れた間もつながる。
  * 使えない記録（usable が false。取り消し済み・Plus を使えない間の plus など）は飛ばし、残った方を使う。
  * 選ぶのはここだけ（ensureLink）。窓も AI の口もその線を使う
@@ -394,12 +394,30 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
   const fitBackoff = entry => { entry.link.backoff.offlineMaxMs = proxies.has(entry.hostId) ? entry.link.backoff.maxMs : entry.offlineMaxMs; };
 
   /** 窓の口を今のホストの線へ移す（開いている間に ensureLink が線を張り替えたとき） */
-  const adopt = px => { const cur = links.get(px.hostId); if (cur && !px.closed && px.link !== cur.link) px.useLink(cur.link); };
+  const adopt = px => { const cur = links.get(px.hostId); if (cur && !px.workspaceId && !px.closed && px.link !== cur.link) px.useLink(cur.link); };
 
   /** 窓の口を開く。線は ensureLink の 1 本を借り、張り直しを待っていれば待たずにつなぐ。経路は pickHostRecord だけが決める */
-  async function open(hostId) {
-    if (proxies.has(hostId)) return proxies.get(hostId);
+  async function open(hostId, scope = null) {
+    if (proxies.has(hostId)) {
+      const proxy = await proxies.get(hostId);
+      if (scope && proxy.workspaceId !== scope.tenantId) throw new Error('workspace changed');
+      return proxy;
+    }
     const run = (async () => {
+      if (scope) {
+        const hostPublicKey = Buffer.from(scope.hostPublicKey, 'base64url');
+        if (hostPublicKey.length !== 32 || hostIdFor(hostPublicKey) !== hostId) throw pairError('bad-host', t('remote.pair.keyMismatch'));
+        const link = new DeviceLink({ creds: { hostId, hostPublicKey, relayUrl: scope.relayUrl, workspaceTicket: scope.ticket },
+          keyPair: await store.identity(), via: 'plus', shell: 'browser', name, app, log });
+        link.on('status', status => events.emit('status', { hostId, ...status }));
+        const px = new DeviceProxy({ link, log });
+        px.hostId = hostId;
+        px.workspaceId = scope.tenantId;
+        await px.start();
+        if (proxies.get(hostId) !== run) { await px.close(); throw new Error('window closed'); }
+        link.start();
+        return px;
+      }
       // 取り消された PC も窓は開き、取り消しの案内を出す（線に使える記録が無ければ、窓のためだけに選び直す）
       if (!(await ensureLink(hostId))) await ensureLink(hostId, { forWindow: true });
       const via = links.get(hostId)?.via;
@@ -600,6 +618,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     if (!run) return;
     proxies.delete(hostId);
     const px = await run.catch(() => null);
+    if (px?.workspaceId) px.link.stop();
     await px?.close();
     const entry = links.get(hostId);
     if (entry) fitBackoff(entry);

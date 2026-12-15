@@ -8,7 +8,8 @@
 </head>
 <body>
 <!-- The shell's boot screen. Bundled in the app; no host ever serves it.
-     It is not a host list: the native shell picks the first usable host and opens its chat.
+     It is not a PC host list: the native shell picks the first usable host and opens its chat.
+     Cloud workspaces the phone may open are rows here; opening a row may wake that cloud host.
      Signed-out users with no openable host see both Sign In and Connect Your Own Relay here. -->
 <main id="boot" class="shell">
   <header class="top"><i class="logo"></i><b>Pleiad</b>
@@ -26,6 +27,7 @@
       <button id="bootSignIn" class="btn fill" type="button" data-t="plus.signin"></button>
       <button id="bootOwnRelay" class="btn" type="button" data-t="boot.ownRelay"></button>
     </div>
+    <div id="clouds" class="list" hidden></div>
   </section>
   <!-- Pleiad Plus の状態案内（メンテナンス・更新など） -->
   <div id="plus" class="plus" hidden></div>

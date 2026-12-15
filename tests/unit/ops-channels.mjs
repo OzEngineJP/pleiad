@@ -58,7 +58,8 @@ export default async function (t) {
 
     // ---- 実行
     let clock = 5000;
-    const channels = createChannelService({ dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
+    const events = [];
+    const channels = createChannelService({ emit: event => events.push(event), dir: path.join(tmp, 'channels'), now: () => (clock += 10), listBots: async () => [{ id: 'b_owl', name: 'Owl' }, { id: 'b_lynx', name: 'Lynx' }] });
     await channels.start();
     const bound = { s_bot: { botId: 'b_owl', kind: 'thread' } };
     const modes = { s_ro: { scope: 'readonly', autonomy: 'ask' }, s_plan: { scope: 'readonly', autonomy: 'ask' } };
@@ -69,12 +70,19 @@ export default async function (t) {
     const cid = made.result.id;
     const groupChannel = await run(HUMAN, 'channels.create', { name: 'group', members: ['b_owl', 'b_lynx'] });
     const gid = groupChannel.result.id;
-    const root = await run(HUMAN, 'channels.post', { channelId: gid, text: '集団宛てのスレッド' });
+    const root = await run(HUMAN, 'channels.post', { channelId: gid, text: '集団宛てのスレッド', waitId: 'n_question' });
+    t.ok('質問の ID は追加の通知まで渡し、保存する投稿には載せない', events.some(e => e.type === 'channelPost'
+      && e.op === 'add' && e.post.id === root.result.id && e.waitId === 'n_question') && !root.result.waitId);
     const emptyHere = await run(HUMAN, 'channels.wakePreview', { channelId: gid, threadId: root.result.id, text: '@here まだ誰もいない' });
     t.ok('まだ bot が話していないスレッドの @here は 0 体。起こす bot がいないので確認も要らない', emptyHere.ok && !emptyHere.result.required && emptyHere.result.botIds.length === 0);
     t.ok('0 体の @here は確認なしで投稿できる', (await run(HUMAN, 'channels.post', { channelId: gid, threadId: root.result.id, text: '@here まだ誰もいない' })).ok);
     await run(agent('s_bot'), 'channels.post', { channelId: gid, threadId: root.result.id, text: 'Owl の返事' });
     const hereArgs = { channelId: gid, threadId: root.result.id, text: '@here 続けて' };
+    let scans = 0;
+    const preview = await registry.invoke({ by: 'agent', via: 'mcp' }, 'channels.wakePreview', hereArgs,
+      { ...deps, channels: { ...channels, peopleWhoWrote: async () => { scans++; return []; } } });
+    t.ok('会話に結び付かないプレビューでも人の投稿を探さず発言した bot を返す',
+      preview.ok && preview.result.botIds.join() === 'b_owl' && scans === 0, JSON.stringify(preview));
     const here = await run(HUMAN, 'channels.wakePreview', hereArgs);
     t.ok('@here はそのスレッドで話した bot だけを数える', here.ok && here.result.required && here.result.botIds.join() === 'b_owl', JSON.stringify(here));
     t.ok('確認なし・宛先が違う投稿は保存しない', (await run(HUMAN, 'channels.post', hereArgs)).code === 'INVALID'

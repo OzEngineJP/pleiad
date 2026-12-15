@@ -1,26 +1,72 @@
+import { channelPeople } from '../channels/types.mjs';
 import { randomUUID } from 'node:crypto';
 import { BUNDLE_PATH, staticAssetPath } from '../../web/remote/browser-wire.mjs';
 import { callSignalAllowed } from '../voice/access.mjs';
+import { isPersonalKind } from '../../web/workspace-key.mjs';
 
 export const BROWSER_SCOPE_HEADER = 'x-pleiad-browser-scope';
 const pending = new Map();
 
 // The forwarder and the host HTTP server run in the same process. Pass a
 // single-use handle over loopback, never a workspace supplied by the client.
-export function forwardBrowserScope(scope) {
+export function forwardBrowserScope(scope, path = null) {
   const handle = randomUUID();
-  pending.set(handle, scope);
+  pending.set(handle, { scope, path });
   return { handle, release: () => pending.delete(handle) };
 }
 
-export function takeBrowserScope(handle) {
-  const scope = pending.get(handle);
+export function takeBrowserScope(handle, path = null) {
+  const entry = pending.get(handle);
   pending.delete(handle);
-  return scope;
+  return entry?.path === path ? entry.scope : undefined;
+}
+
+// Plus の検証ごとに作る scope オブジェクト自体が中継接続の識別子。同じ人の別タブとは共有しない。
+export function createVoiceScreens() {
+  const screens = new WeakMap();
+  return {
+    open(scope, ws) {
+      const controller = new AbortController();
+      const drafts = new Set();
+      const screen = {
+        signal: controller.signal,
+        live: () => ws.readyState === ws.OPEN && screens.get(scope) === screen,
+        created(id) { drafts.add(id); },
+        sent(id) {
+          if (drafts.delete(id)) screen.onFirstSend?.(id);
+        },
+        isDraft: id => drafts.has(id),
+        abort: () => controller.abort(),
+      };
+      screens.get(scope)?.abort();
+      screens.set(scope, screen);
+      ws.once('close', () => {
+        if (screens.get(scope) === screen) screens.delete(scope);
+        controller.abort();
+      });
+      return screen;
+    },
+    get(scope) { return screens.get(scope); },
+  };
+}
+
+// 組織のチャット通話だけで追加確認する。人どうしの DM には持ち主を自動で加えない。
+export async function browserChatVisible(scope, meta, channels, ownerUid) {
+  if (!meta || meta.deletedAt || meta.leftAt || meta.channelPost?.deletedAt) return false;
+  const channelId = meta.bot?.channelId ?? meta.channelPost?.channelId;
+  if (!channelId) return true;
+  const channel = await channels?.get({ channelId });
+  if (!channel || channel.archivedAt || channel.deletedAt ||
+      await channels.workspaceOf(channelId) !== browserWorkspaceKey(scope) ||
+      !channelPeople(channel, ownerUid).some(p => p.uid === scope.uid)) return false;
+  const threadId = meta.bot?.threadId ?? meta.channelPost?.threadId;
+  if (!threadId) return true;
+  const root = await channels.getPost({ channelId, postId: threadId });
+  return !!root && !root.deletedAt;
 }
 
 export function browserWorkspaceKey(scope) {
-  return scope.workspaceKind === 'personal' ? null : scope.tenantId;
+  return isPersonalKind(scope.workspaceKind) ? null : scope.tenantId;
 }
 
 // 状態のグループ（statuses.*）は、画面の操作のうち「どのワークスペースの表か」を呼び出しごとに決める。
@@ -66,7 +112,7 @@ const CONVERSATION_COMMANDS = new Set([
 
 // The operations (`invoke`) a 'conversation' connection may call (docs/specs/remote-relay.md, stage 2 B1-5): the
 // channels, the person's own notifications and the call signals. Each op still narrows to that workspace and, for a
-// member, to the channels the person is in (core/ops/workspace-scope.mjs). Left out: making or changing channels,
+// member, to the channels the person is in (core/ops/workspace-scope.mjs). Left out: changing existing channels,
 // a bot's raw prompts (deliveries), moving threads between channels, and anything outside these groups.
 export const CONVERSATION_INVOKE_OPS = new Set([
   'channels.list', 'channels.direct', 'channels.get', 'channels.read', 'channels.threads', 'channels.search',
@@ -101,7 +147,7 @@ export function browserAccess(scope, { cloudTenantId = null } = {}) {
   if (!scope) return null;
   // A member of a shared host (owner:false, core/remote/shared-host.mjs) is never the host's owner: only that workspace's conversations.
   if (scope.owner === false) return 'conversation';
-  if (scope.workspaceKind === 'personal') return 'remote';
+  if (isPersonalKind(scope.workspaceKind)) return 'remote';
   const ownCloud = typeof cloudTenantId === 'string' && cloudTenantId &&
     scope.hostKind === 'cloud' && scope.tenantId === cloudTenantId.toLowerCase();
   if (ownCloud && (scope.workspaceRole === 'owner' || scope.workspaceRole === 'admin')) return 'remote';
@@ -110,7 +156,13 @@ export function browserAccess(scope, { cloudTenantId = null } = {}) {
 
 // The session a browser command touches. null: none (host-wide). undefined: refused.
 // 'conversation' connections have no generic operation or host-management surface.
-export function browserCommandTarget(command, args, access = 'conversation') {
+export function browserCommandTarget(command, args, access = 'conversation', scope = null) {
+  if (command === 'invoke' && ['channels.create', 'bots.create', 'bots.enabled'].includes(args?.op)) {
+    const claimed = claimedWorkspace(args?.args);
+    if (scope && claimed !== undefined && claimed !== browserWorkspaceKey(scope)) return undefined;
+    if (access !== 'remote' && (scope?.workspaceKind !== 'organization' || !scope.tenantId)) return undefined;
+    if (access !== 'remote') return args?.args?.sessionId ?? null;
+  }
   if (WORKSPACE_COMMANDS.has(command)) return args?.sourceSessionId ?? args?.sessionId ?? null;
   if (access === 'remote') {
     const inner = command === 'invoke' ? args?.args : args;

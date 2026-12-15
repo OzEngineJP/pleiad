@@ -2,10 +2,15 @@
 // 運用の PC が無く、クラウドのホストが止まっているアカウントで、会話やボットを選ぶと「接続が切れました。再接続しています…」のまま戻らなかった不具合の試験。
 //   - 状態ごとに文言と次の一手が替わる。「接続が切れました」は本当に切れた（reconnecting）ときだけ
 //   - 止まっているクラウドのホストは、開いただけでは起こさない。人が「起動する」を押したときだけ起こす（起動中 → 接続）
-//   - 起動できない理由（空きが無い・クレジット・ホストの上限）と、使える PC が無いことを、理由と次の一手つきで出す
+//   - 起動できない理由（空きが無い・クレジット・ホストの上限）と、使えるホストが無いことを、理由と次の一手つきで出す
 //   - つながっていない状態で画面に入ったら、やり直す（待ちの間は何もしない）。1.5 秒ごとの空回りはしない
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
+import { requestCreation } from '../../web/bot-enablement.mjs';
+import { classifyHostState } from '../../web/host-connection.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 export const name = 'plus-host-link';
 export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・理由と次の一手・やり直し）';
@@ -47,6 +52,7 @@ function setup({ cloudEnabled = true } = {}) {
 }
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
   // ---- noticeOf: 状態 → 案内
   {
     const n = (state, reason, cloudEnabled = true) => noticeOf({ state, reason, cloudEnabled });
@@ -68,7 +74,7 @@ export default async function (t) {
     t.ok('理由付きでもクラウドが無効なら案内だけ・名簿の外は確かめ直し',
       n('cloud-stopped', 'runtime_exited', false).id === 'cloudOff' && !n('cloud-stopped', 'runtime_exited', false).action
       && n('cloud-stopped', 'cloud_hosts_pending').id === 'cloudPending' && n('cloud-stopped', 'cloud_hosts_pending').action === 'retry');
-    t.ok('使える PC が無い → 「やり直す」の案内', n('no-host').id === 'noHost' && n('no-host').action === 'retry');
+    t.ok('使えるホストが無い → 「やり直す」の案内', n('no-host').id === 'noHost' && n('no-host').action === 'retry');
     t.ok('PC が起きていない → 見に行く（poll）', n('host-offline').id === 'hostOffline' && n('host-offline').poll === true);
     t.ok('エラー・止まったは切れたとは言わず「やり直す」', n('error').id === 'error' && n('stopped').id === 'closed' && n('error').action === 'retry');
     t.ok('クラウドの準備待ち（cloud_hosts_pending）は案内、ほかの access-denied は止まった案内（HELD）',
@@ -79,12 +85,6 @@ export default async function (t) {
       n('access-denied', 'host_unavailable').id === 'hostUnavailable' && n('access-denied', 'host_unavailable').action === 'retry');
     t.ok('URL のワークスペースが見つからない → 案内だけ（別のワークスペースへ黙って移らない）',
       n('access-denied', 'workspace_not_found')?.id === 'workspaceMissing' && !n('access-denied', 'workspace_not_found')?.action);
-    {
-      const pcs = [{ id: 'pc1', name: 'office-pc' }, { id: 'pc2', name: 'home-pc' }];
-      const choice = noticeOf({ state: 'choose-pc', pcs });
-      t.ok('クラウドを使えず PC が複数 → PC を選ぶ案内と、PC ごとのボタン',
-        choice?.id === 'pickPc' && choice.choices?.length === 2 && choice.choices[1].id === 'pc2');
-    }
     t.ok('つなぐ途中・つながった・切れた（reconnecting）は案内にしない', ['idle', 'loading-hosts', 'connecting', 'ready', 'reconnecting', 'sign-in-required', 'version-mismatch']
       .every((s) => n(s) === null));
     const pc = { id: 'pc1', name: 'office-pc', kind: 'pc', status: 'ready' };
@@ -105,6 +105,70 @@ export default async function (t) {
       s.link.enter();
       t.ok('更新の案内のまま画面に入ると、やり直す（PC で更新したあとにつながる）', s.view.kind === 'host' && s.count('retry') === 1);
     }
+  }
+
+  for (const [reason, notice] of [['capacity', 'capacity'], ['tenant_credit_exhausted', 'credit'],
+    ['tenant_host_limit', 'hostLimit'], [undefined, 'cloudOff']]) {
+    const s = setup({ cloudEnabled: Boolean(reason) });
+    s.host.publish({ state: reason === 'capacity' ? 'cloud-unavailable' : 'cloud-stopped', reason, host: { kind: 'cloud' } });
+    const connection = { get state() { return classifyHostState('plus', s.host.status.state); }, cloud: true };
+    const allowed = await requestCreation({ plusHost: s.host, hostConnections: { hostConnection: () => connection } }, OWN);
+    t.ok(`作成時も ${notice} の案内を残して起こさない`, !allowed && s.view.id === notice && s.count('wake') === 0);
+    s.link.dispose();
+  }
+
+  for (const changed of [{ tenant: { id: 'other' } }, { accountId: 'other' }]) {
+    const initial = { host: { id: 'cloud:new' }, freshCloud: true, accountId: 'first', tenant: { id: 'org' } };
+    const plusHost = { status: initial };
+    const connection = {
+      cloud: true, state: 'cloud-stopped',
+      async wake() {
+        plusHost.status = { ...initial, ...changed, freshCloud: false, host: { id: OWN, kind: 'cloud' } };
+        connection.state = 'ready';
+        return true;
+      },
+    };
+    let checked = false;
+    const host = { plusHost, hostConnections: { hostConnection: () => connection },
+      botEnablement: { request() { checked = true; return true; } } };
+    const result = await requestCreation(host, initial.host.id).catch(error => error.code);
+    t.ok('初回起動中に組織かアカウントを切り替えたら設定も読まない', result === 'NO_HOST' && !checked);
+  }
+
+  // PC 版の形: plusHost が無く、作成先の口（組織のクラウド）だけが cloud-stopped。口の状態で起こしてから bots.enabled を読む
+  for (const wakes of [true, false]) {
+    const events = [];
+    const listeners = new Set();
+    const connection = {
+      state: 'cloud-stopped', cloud: true,
+      onState: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      async wake() {
+        events.push('wake');
+        if (!wakes) return false;
+        connection.state = 'ready';
+        for (const fn of listeners) fn({ state: 'ready' });
+        return true;
+      },
+    };
+    const host = {
+      hostConnections: { hostConnection: (id) => (id === 'org-cloud' ? connection : null) },
+      botEnablement: { request: async () => { events.push(`bots.enabled:${connection.state}`); return 'on'; } },
+    };
+    const result = await requestCreation(host, 'org-cloud').then((v) => v, (e) => e);
+    t.ok(wakes ? 'PC 版の形: 停止中のクラウドは、作成の確定で起こしてから bots.enabled を読む' : 'PC 版の形: 起こせなければ bots.enabled を読まず hostUnavailable で失敗する',
+      wakes ? result === 'org-cloud' && events.join() === 'wake,bots.enabled:ready'
+        : result instanceof Error && events.join() === 'wake', `${events.join()} / ${String(result)}`);
+  }
+
+  for (const [kind, freshCloud] of [['organization', false],['personal', false], ['organization', true], ['personal', true]]) {
+    const s = setup();
+    s.host.connect = async () => s.host.publish({ state: 'cloud-stopped', tenant: { kind }, freshCloud });
+    s.link.enter();
+    await tick();
+    s.link.enter();
+    await tick();
+    t.ok(`${kind} の${freshCloud ? '未作成' : '停止中'}のクラウドを開いたときの起動回数`, s.count('wake') === 0);
+    s.link.dispose();
   }
 
   // ---- PC の許可（ブラウザーで「ホストでもう一度の許可が要ります」のまま、押せるものも無く会話が使えなかった不具合）
@@ -224,11 +288,11 @@ export default async function (t) {
     t.ok('クラウドの準備待ち（cloud_hosts_pending）は止まった案内ではなく待ちの案内', s.view.kind === 'host' && s.view.id === 'cloudPending' && s.connStatus.phase === 'online');
   }
 
-  // ---- 使える PC が無い・PC が起きていない
+  // ---- 使えるホストが無い・PC が起きていない
   {
     const s = setup();
     s.host.publish({ state: 'no-host' });
-    t.ok('使える PC が無い: 案内と「やり直す」（切れたとは言わない）', s.view.kind === 'host' && s.view.id === 'noHost' && s.view.action === 'retry' && s.timers().length === 0);
+    t.ok('使えるホストが無い: 案内と「やり直す」（切れたとは言わない）', s.view.kind === 'host' && s.view.id === 'noHost' && s.view.action === 'retry' && s.timers().length === 0);
     s.host.publish({ state: 'host-offline', hosts: [{ id: 'h1' }] });
     t.ok('PC が起きていない: 案内と「やり直す」', s.view.id === 'hostOffline' && s.view.action === 'retry');
     t.ok('PC が起きていない間は、案内を替えずに 10 秒ごとに見に行く', s.timers().length === 1 && s.timers()[0].ms === 10_000);
@@ -301,7 +365,7 @@ export default async function (t) {
     s.advance(3500);
     s.link.enter();
     await tick();
-    t.ok('使える PC が無い・起動できない・PC が起きていない でも、入るたびにやり直す', s.count('retry') === 5);
+    t.ok('使えるホストが無い・起動できない・PC が起きていない でも、入るたびにやり直す', s.count('retry') === 5);
   }
 
   // ---- 片付け

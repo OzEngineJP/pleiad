@@ -1,10 +1,8 @@
-// Claude の起動の記録（段 0。「Claude アカウントで claude.ai のコネクターを使う」計画）。
-// 各起動の経路を、親の env・アカウントの状態・接続先の組み合わせごとに流し、次の 2 つを記録する:
+// Claude の起動の記録。各起動の経路を、親の env・アカウントの状態・接続先の組み合わせごとに流し、次の 2 つを記録する:
 //   sdk   … SDK の query に渡した options（関数・AbortController などは型名にする。env は値まで残す）
 //   proc  … 実際に起こされた CLI の argv・cwd・env（偽の CLI が書く。tests/lib/launch-record-cli.mjs）。起こされなければ null
-// 期待値は変更前のコード（main）で採った tests/fixtures/claude-launch-main.<OS>.json（fixtureFile()。OS ごと）。この記録を作る側は core の置き場（root）を引数に取り、
-// 旧い道に新しい組み立ての関数を挟まない。認証の値はすべて固定の偽物。
-import crypto from 'node:crypto';
+// 使う試験: tests/unit/claude-launch-env.mjs（アカウント指定なし・互換の接続先）・claude-connectors-auth.mjs（登録したアカウント）・claude-own-dir.mjs。
+// 認証の値はすべて固定の偽物。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,14 +18,7 @@ export const FAKE = {
   endpointKey: 'fake-endpoint-key-0005', configDir: 'FAKE_CONFIG_DIR',
 };
 /**
- * 期待値の fixture。OS ごとに 1 つ（どちらも main で採る）。起動の記録が OS で違うため: 製品の側は、Windows は npm の .cmd を SDK の起動では cli.mjs へ解決する・
- * Windows だけの env（SystemRoot など）を子へ渡す。試験の側は、偽の CLI の入口が Windows は .cmd・Linux は sh（sh が子の env に PWD を足す）。
- * win32 以外は linux の記録と比べる（CI は ubuntu と windows。macOS は確かめていない）
- */
-export const fixtureFile = (platform = process.platform) =>
-  fileURLToPath(new URL(`../fixtures/claude-launch-main.${platform === 'win32' ? 'win32' : 'linux'}.json`, import.meta.url));
-/**
- * 記録で入口（createClaudeConnectorsAuth）に渡す OS。macOS は linux とみなす（期待値も linux の記録）。
+ * 記録で入口（createClaudeConnectorsAuth）に渡す OS。macOS は linux とみなす。
  * 記録が見るのは起動の組み立て（専用フォルダの指定と、親の env の扱い）で、鍵束は関わらない
  */
 export const recordPlatform = (platform = process.platform) => platform === 'win32' ? 'win32' : 'linux';
@@ -183,55 +174,12 @@ export async function recordAll({ root, accountFor = (accounts, id, ctx) => acco
     Object.assign(process.env, savedEnv);
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   }
-  // 調べる口: LAUNCH_RECORD_DUMP=<フォルダー> を付けて流すと、比べる前の記録（sha の元）を丸ごと書き出す。
-  //   落ちたときに、main の worktree（root）で同じ口を付けて流した物と、JSON の差分で見比べる（どのキー・どの引数が違うか）
+  // 調べる口: LAUNCH_RECORD_DUMP=<フォルダー> を付けて流すと、記録を丸ごと書き出す。
+  //   落ちたときに、どのキー・どの引数が違うかを見る
   if (dumpDir) {
     await fs.mkdir(dumpDir, { recursive: true });
     await fs.writeFile(path.join(dumpDir, `${dumpName}.json`), JSON.stringify(out, null, 1) + '\n');
   }
   return out;
 }
-
-const AUTH_KEY = /TOKEN|API_KEY|CONFIG_DIR|ANTHROPIC_BASE_URL|CLAUDE_CODE_USE_/i;
-/** 記録を、比べやすい小さい形にする: 経路ごとに全体の sha256 と、認証に関わる env の値（偽物）・env のキーの一覧 */
-export function digest(records) {
-  const out = {};
-  for (const [label, rec] of Object.entries(records)) {
-    out[label] = {};
-    for (const [name, r] of Object.entries(rec)) {
-      const proc = r?.proc;
-      out[label][name] = { sha: crypto.createHash('sha256').update(JSON.stringify(r)).digest('hex').slice(0, 16),
-        ...(proc ? { argv: proc.argv.length, envKeys: Object.keys(proc.env).join(','), auth: Object.fromEntries(Object.entries(proc.env).filter(([k]) => AUTH_KEY.test(k))) } : { proc: null }) };
-    }
-  }
-  return out;
-}
-
-/**
- * 合わなかった組み合わせ × 経路の手がかり（argv の数・env のキーの増減・認証に関わる env の値の違い）を短く返す。
- * 中身まで見るときは LAUNCH_RECORD_DUMP（recordAll の末尾の説明）で記録を書き出し、main の記録と見比べる
- */
-export function explain(want, got, limit = 6) {
-  const bad = [];
-  for (const label of new Set([...Object.keys(want), ...Object.keys(got)])) {
-    for (const route of new Set([...Object.keys(want[label] ?? {}), ...Object.keys(got[label] ?? {})])) {
-      const w = want[label]?.[route], g = got[label]?.[route];
-      if (JSON.stringify(w) === JSON.stringify(g)) continue;
-      const hint = [];
-      if (!w || !g) hint.push(!w ? 'fixture に無い' : '記録が無い');
-      else {
-        if (w.argv !== g.argv) hint.push(`argv の数 ${w.argv}→${g.argv}`);
-        const wk = new Set((w.envKeys ?? '').split(',').filter(Boolean)), gk = new Set((g.envKeys ?? '').split(',').filter(Boolean));
-        const add = [...gk].filter(k => !wk.has(k)), del = [...wk].filter(k => !gk.has(k));
-        if (add.length) hint.push(`env +${add.join(' +')}`);
-        if (del.length) hint.push(`env -${del.join(' -')}`);
-        for (const k of new Set([...Object.keys(w.auth ?? {}), ...Object.keys(g.auth ?? {})])) if (w.auth?.[k] !== g.auth?.[k]) hint.push(`${k} ${JSON.stringify(w.auth?.[k])}→${JSON.stringify(g.auth?.[k])}`);
-        if (('proc' in w) !== ('proc' in g)) hint.push(g.proc === null ? '起動されなかった' : '起動された');
-        if (!hint.length) hint.push('ほかの中身（SDK の options・env の値・argv の中身）');
-      }
-      bad.push(`${label} ${route}: ${hint.join(', ')}`);
-    }
-  }
-  const more = bad.length > limit ? ` …ほか ${bad.length - limit} 件` : '';
-  return { count: bad.length, text: bad.length ? `${bad.slice(0, limit).join(' | ')}${more}（中身は LAUNCH_RECORD_DUMP=<フォルダー> を付けて流し、main の記録と見比べる。tests/unit/claude-launch-main-pinned.mjs の先頭）` : '' };
-}
+

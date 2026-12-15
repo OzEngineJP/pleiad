@@ -1,5 +1,5 @@
 // 頭の行の「ブラウザーを開く」と、タブの列の右端の ✖（パネルを閉じる）の受け渡し
-// （docs/design-system.md「会話の頭の行のアイコン」・§8「動きの語彙」）。
+// （docs/design-system.md）。
 // - 止まっているときは本物のボタンだけ: 閉じていれば頭のアイコン、開いていれば ✖（頭のアイコンは列から外す）
 // - 動いている間（パネルのばね p が 0〜1）は、2 つの間を移る絵（.panel-flier）を 1 つだけ上の層に出す。
 //   位置・大きさ・色・字形を p で混ぜ、止まった時は本物と同じになるので、入れ替わる瞬間に何も変わらない
@@ -66,7 +66,13 @@ export function createPanelHandoff({ entry, target = () => null, onPress = null,
     if (was !== next) geo = null;   // 折り返したら終点が替わる
     const x = target();
     if (geo && geo.x !== x) geo = null;   // ✖ が作り直された
-    if (!geo && !usable(x)) { if (flier) flier.hidden = true; clearEntry(); return; }
+    // 内容の切り替えでタブ列がまだ隠れている間は寸法を読まない。
+    const q = clamp(p);
+    const late = next === 'opening' ? q >= LATE : q <= 1 - LATE;
+    const fresh = !geo || (late && !geo.late);
+    const content = fresh && x?.closest('.file-preview-browser-content');
+    const to = fresh && !content?.hidden && x?.getBoundingClientRect();
+    if (fresh && !to?.width) { if (flier) flier.hidden = true; clearEntry(); return; }
     // 止まった所から開き始めたら、その瞬間の姿（指が乗った色など）を量り直す。最初のコマで色が跳ばない
     if (!rest || (was === 'closed' && next === 'opening')) { clearEntry(); measureRest(); }
     if (!flier && mount) {
@@ -86,21 +92,20 @@ export function createPanelHandoff({ entry, target = () => null, onPress = null,
       const copy = mark?.cloneNode(true); copy?.removeAttribute('hidden');
       markSlot.replaceChildren(copy ?? '');
     }
-    const q = clamp(p);
     entry.classList.remove('entry-handed');
     // 置き場を縮める（幅と左の間を一緒に。p 1 で列から外したのと同じ幅になる）。絵は移る絵が持つので本物は透かす（フォーカスは受けられる）
     entry.style.overflow = 'hidden'; entry.style.minWidth = '0'; entry.style.opacity = '0';
     entry.style.width = `${(rest.width * (1 - q)).toFixed(2)}px`;
     entry.style.marginLeft = `${(-rest.gap * q).toFixed(2)}px`;
     x.style.visibility = 'hidden';
-    // 量るのは動き始めの 1 コマだけ（上で書いた幅・間を当てた姿）。px が届かない呼び方では毎コマ量る
-    const late = next === 'opening' ? q >= LATE : q <= 1 - LATE;
-    const fresh = !geo || (late && !geo.late);
     if (fresh) {
-      const home = entry.getBoundingClientRect(), to = x.getBoundingClientRect();
+      const home = entry.getBoundingClientRect();
+      // 内容が現れるときの縦移動はパネルのばねとは別。止まったときの ✖ の位置へ向かう。
+      const transform = content && getComputedStyle(content).transform;
+      const dy = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m42 : 0;
       const computed = getComputedStyle(x);
       geo = { x, px, late, homeRight: home.right, homeTop: home.top, homeHeight: home.height,
-        toLeft: to.left, toTop: to.top, toHeight: to.height,
+        toLeft: to.left, toTop: to.top - dy, toHeight: to.height,
         glyph: x.querySelector('svg')?.getBoundingClientRect().width || 18,
         color: computed.color, row: x.parentElement ? getComputedStyle(x.parentElement).backgroundColor : 'transparent' };
     }

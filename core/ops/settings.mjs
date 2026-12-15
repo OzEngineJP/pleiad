@@ -5,7 +5,7 @@
 // 同期（Plus の同期）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
 //   関所に関わるもの（human-only・guarded・riskOf）・読むだけのものが当たる。全部の判断は tests/unit/ops-settings.mjs の表。
 //   運ぶのは、そのうちアカウントの範囲に置ける設定の、アカウントの層の値だけ（core/plus/sync/settings.mjs）。
-// 範囲（docs/specs/host.md「設定の範囲」。core/settings-scope.mjs）: settings.get・list・set・reset は scope（account・host・folder）と
+// 範囲（docs/specs/host.md。core/settings-scope.mjs）: settings.get・list・set・reset は scope（account・host・folder）と
 //   folder を受ける。省くとこの PC（アカウントにしか置けない設定はアカウント）。置ける範囲は prefKeys の範囲の表で決まり、危険度は範囲で変わらない
 //   （human-only はアカウントでも人だけ）。get・list は値と出どころ（folder・host・account・default）を返す。
 //   フォルダーの新しい行は FOLDER_LIMIT 件までで、上限なら断る（古い行を押し出さない）。agent からは実在するフォルダーにだけ作れる。
@@ -29,7 +29,7 @@ import { ACCESS_LEVELS, browserAccessOf, browserAccessWrites, browserSitesOf, br
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
 import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
 import { CHROME_WINDOW_REUSE, DEFAULT_CHROME_WINDOW_BACKGROUND, DEFAULT_CHROME_WINDOW_REUSE } from '../chrome/window-reuse.mjs';
-import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
+import { DEFAULTS as VOICE_DEFAULTS, LOCAL_QWEN, LOCAL_STT_2B, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FIELD_KEYS, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, fieldSources, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { routingVersion } from '../routing-history.mjs';
@@ -161,7 +161,7 @@ export const settings = [
       return { after: { ...((await prefs(ctx)).shellTool ?? {}), ...normalized } };
     },
     write: (ctx, v) => ctx.writes.pref('shellTool', v) }),
-  // 入力欄（設定 › 入力。docs/design-system.md「入力欄の呼び出しと候補」）。どちらも既定はオン
+  // 入力欄（設定 › 入力。docs/design-system.md）。どちらも既定はオン
   defineSetting({ key: 'composer.historyRecall', summary: S('composer.historyRecall'), risk: 'write', riskReason: `Whether Up in the message box recalls sent messages. ${WRITE_ABOUT}`,
     prefKeys: ['composerHistoryRecall'], schema: z.boolean(), default: true, read: fromPrefs('composerHistoryRecall'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'composer.historyRecall: boolean'); return { after: v }; },
@@ -184,7 +184,7 @@ export const settings = [
     prefKeys: ['plus'], schema: loose, default: {}, read: async (ctx) => (await prefs(ctx)).plus ?? {},
     normalize: (ctx, v) => { if (v === null) return { after: null }; if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some(k => !['autoNoticeSeen', 'entrance'].includes(k) || typeof v[k] !== 'boolean')) throw invalid(ctx, 'plus: {autoNoticeSeen:boolean,entrance:boolean}'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('plus', v) }),
-  // 承認モードは人間だけが変える（design.md §8.5）。agent には出さない
+  // 承認モードは人間だけが変える（design.md）。agent には出さない
   defineSetting({ key: 'mode', sync: false, summary: S('mode'), risk: 'human-only', schema: z.string(), default: '', read: fromPrefs('mode'), ...plainPref('mode', knownValue('mode')) }),
   // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only
   defineSetting({ key: 'claudeAccount', sync: false, summary: S('claudeAccount'), risk: 'human-only', schema: z.string().nullable(), default: null, read: fromPrefs('claudeAccount'),
@@ -234,7 +234,7 @@ export const settings = [
     schema: z.array(site), default: [], read: fromPrefs(key),
     normalize: (ctx, v) => { if (!validBrowserPref(key, v)) throw invalid(ctx, `${key}: ${JSON.stringify(v)?.slice(0, 80)}`); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref(key, v) })),
-  // 設定 › ブラウザーの操作（docs/specs/host.md「コンピューターとブラウザーの操作」）。権限と許可したサイトは、上の確認のスイッチ・2 つの一覧から作る（web/operation-access.mjs）。
+  // 設定 › ブラウザーの操作（docs/specs/host.md）。権限と許可したサイトは、上の確認のスイッチ・2 つの一覧から作る（web/operation-access.mjs）。
   // 使用しないは会話にブラウザーを渡さず、AI のブラウザーの道具も断る
   defineSetting({ key: 'browserAccess', sync: false, summary: S('browserAccess'), risk: 'write',
     riskReason: 'Whether agents may use the browser: always, ask (confirm sites not allowed yet) or off (no browser for conversations). Narrowing is write; loosening it is raised to guarded by riskOf',
@@ -260,7 +260,7 @@ export const settings = [
     },
     // 2 つの一覧を、途中で止まっても緩くならない順に書く（browserSitesSteps）
     write: async (ctx, steps) => { for (const [key, value] of steps) await ctx.writes.browserPref(key, value); } }),
-  // Chrome・Edge のプロフィールのメモと、新しい会話のプロフィール（docs/specs/web.md「プロフィール」）。
+  // Chrome・Edge のプロフィールのメモと、新しい会話のプロフィール（docs/specs/web.md）。
   // どちらも選ぶ・書き添えるだけで、サイトの許可には触らない（許可の鍵はプロフィールごと）
   defineSetting({ key: 'chromeProfileNotes', sync: false, summary: S('chromeProfileNotes'), risk: 'write', riskReason: `Notes shown next to the Chrome profiles. ${WRITE_ABOUT}`,
     schema: z.array(z.object({ browser: z.string(), dir: z.string(), note: z.string() })), default: [], read: fromPrefs('chromeProfileNotes'),
@@ -363,20 +363,31 @@ export const settings = [
   // 1 回・1 日の上限、話の区切り、割り込み、待っている間の声、マイクの処理は製品の中で決めた値。設定としては残さない
   defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}`,
     riskExamples: [
-      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsVoice: 'vivian' }, risk: 'write' },
+      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsModel: LOCAL_QWEN, ttsVoice: 'vivian' }, risk: 'write' },
     ],
     schema: loose, writeSchema: z.record(z.string(), z.unknown()), default: VOICE_DEFAULTS, read: async (ctx) => normalizeVoiceSettings((await prefs(ctx)).voice),
     normalize: async (ctx, patch, { before }) => {
       const merged = { ...before };
       for (const [key, value] of Object.entries(patch)) { if (value === null) delete merged[key]; else merged[key] = value; }   // null の項目は既定に戻す
+      if (merged.ttsModel !== before.ttsModel && patch.ttsVoice == null) {
+        if (merged.ttsModel === LOCAL_QWEN) delete merged.ttsVoice;
+        else merged.ttsVoice = before.supertonicVoice;
+      }
+      if (merged.ttsModel === LOCAL_QWEN && before.ttsModel !== LOCAL_QWEN && !(await ctx.voice?.status(true))?.tts?.supported) {
+        throw invalid(ctx, 'ttsModel: unavailable');
+      }
+      if (merged.sttModel === LOCAL_STT_2B && before.sttModel !== LOCAL_STT_2B && !(await ctx.voice?.status(true))?.stt?.supported) {
+        throw invalid(ctx, 'sttModel: unavailable');
+      }
       try { return { after: normalizeVoiceSettings(merged, { strict: true }) }; }
       catch (e) { throw invalid(ctx, e instanceof VoiceSettingsError ? e.message : String(e?.message ?? e)); }
     },
     // 前の版の廃止した欄（上限・区切りなど）は、読むときに捨てるだけで、保存のときは知らない欄をそのまま残す（前の版へ戻したとき、その人の値が効くように）
-    write: async (ctx, value) => {
+    write: async (ctx, value, { input, before }) => {
       const stored = (await prefs(ctx)).voice;
       const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
       await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
+      if ((input?.ttsModel === LOCAL_QWEN && before.ttsModel === LOCAL_QWEN) || (input?.sttModel === LOCAL_STT_2B && before.sttModel === LOCAL_STT_2B)) await ctx.voice?.retry?.();
     } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る
@@ -423,8 +434,6 @@ export const settings = [
       catch (e) { throw invalid(ctx, String(e?.message ?? e)); }
     },
     write: (ctx, next) => ctx.writes.plyInstructions(next) }),
-  // 前の版の委譲の指示のスイッチ。plyInstructions に置き換わっていて、読むだけ（plyInstructions を変えると片付く）
-  defineSetting({ key: 'addedContext', sync: false, summary: S('addedContext'), risk: 'guarded', schema: loose, default: null, read: fromPrefs('addedContext') }),
   // context の既定値（設定 › コンテキストの「既定」）。prefs.json ではなく context-settings.json に持つ。読むのは全体の形、書くのは 1 か所の差分:
   //   { kind, value }  その種類の担当と探索元（null で既定に戻す）  /  { kind?, roots }  追加で探すフォルダー（null で空）
   defineSetting({ key: 'context.default', sync: false, summary: S('context.default'), risk: 'guarded', prefKeys: [], schema: loose,
@@ -465,7 +474,7 @@ const SOURCES = [FOLDER, HOST, ACCOUNT, DEFAULT];
 const scopeArg = (id) => z.enum(SCOPES).optional().describe(D(id, 'scope'));
 const folderArg = (id) => z.string().min(1).max(4096).optional().describe(D(id, 'folder'));
 
-// ---- 範囲（docs/specs/host.md「設定の範囲」）
+// ---- 範囲（docs/specs/host.md）
 
 /**
  * どの範囲で読む・書くか（{ scope, folder }）。読むときに scope を省けばこの PC で効いている値（host）。書くときに省けば
@@ -650,6 +659,7 @@ async function prepareReset(ctx, { key, backend, scope, folder, item }) {
 
 export const settingOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'settings.list',
     summary: 'agent:ops.settings.list.summary',
     risk: 'read',
@@ -674,6 +684,7 @@ export const settingOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'settings.get',
     summary: 'agent:ops.settings.get.summary',
     risk: 'read',
@@ -690,6 +701,7 @@ export const settingOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'settings.schema',
     summary: 'agent:ops.settings.schema.summary',
     risk: 'read',
@@ -706,6 +718,7 @@ export const settingOps = [
   // 設定ごとの危険度（defineSetting の risk と riskOf）が、この操作の危険度になる。write の設定は agent も通し、関所を緩める向きは承認カード
   // （会話の承認モードで決まる）、human-only は agent には無いのと同じ。値の検査・保存・配信は画面の setPref と同じ定義を通る
   defineOp({
+    whenStopped: 'wake',
     id: 'settings.set',
     summary: 'agent:ops.settings.set.summary',
     risk: 'write',
@@ -740,6 +753,7 @@ export const settingOps = [
   // 1 つの範囲の層から設定の値を外し、広い範囲の値（無ければ既定）に戻す（画面の ↺）。危険度はその設定の settings.set と同じ決め方
   // （外した後の値で riskOf を通す。関所を緩める向きは承認カード、human-only は agent には無いのと同じ）
   defineOp({
+    whenStopped: 'wake',
     id: 'settings.reset',
     summary: 'agent:ops.settings.reset.summary',
     risk: 'write',

@@ -1,11 +1,10 @@
 // playwright-cli run-code --filename=tests/browser/channels.cjs
-// チャンネルの流れ（docs/design-system.md「チャンネルの流れ」、モック 02）: 投稿・リアクションの付け外し・@ の補完と提案・スレッドの要約の行・出来事での更新・メモと設定・360 幅。
+// チャンネルの流れ（docs/design-system.md、モック 02）: 投稿・リアクションの付け外し・@ の補完と提案・スレッドの要約の行・出来事での更新・メモと設定・360 幅。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7433, token channels-test). Never run against live data.
 // 書き込みは本物のサーバー（channels.create / post / react / update）を通す。bot の定義（bots.list）はまだ本物の操作が無い版でも動くよう、ページの中で答える。
 // bot の投稿・リアクション・スレッドの状態は、サーバーから届く形の出来事（channelPost ほか）をページの WebSocket へ流して確かめる（人は bot の名前で書けないため）。
 // 狭い幅（360px）の画面は新しいセッションの + が引き出しの中なので、広い幅で作ってから setViewportSize で狭める。
-async page => {
-  const URL = 'http://127.0.0.1:7433/?token=channels-test';
+async (page, { url: URL = 'http://127.0.0.1:7433/?token=channels-test' } = {}) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });
@@ -31,6 +30,7 @@ async page => {
         super.onmessage = fn && ((e) => {
           try {
             const m = JSON.parse(e.data);
+            if (m.event?.type === 'waitingCards') window.__waiting = m.event;
             const call = m.kind === 'response' ? window.__calls.get(m.id) : null;
             if (call) { window.__calls.delete(m.id); if (m.ok) call.res(m.result); else call.rej(new Error(String(m.error))); return; }
           } catch {}
@@ -58,8 +58,6 @@ async page => {
       window.__calls.set(id, { res, rej });
       window.__sockets.at(-1).send(JSON.stringify({ kind: 'command', command: 'invoke', id, args: { op, args } }));
     });
-    window.__threadOpened = [];
-    document.addEventListener('channels:openthread', (e) => window.__threadOpened.push(e.detail));
   });
   await page.reload();
   await later.click({ timeout: 5000 }).catch(() => {});
@@ -71,7 +69,7 @@ async page => {
   const name = 'checkout-perf' + String(Date.now()).slice(-5);
   const ch = await rpc('channels.create', { name, purpose: 'チェックアウトの p95 を 300ms 以下に戻す' });
   const members = ['b_owl', 'b_lynx', 'b_kit'];
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+  await page.evaluate((id) => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, ch.id);
   await page.locator('#chFeed').waitFor();
   await page.waitForFunction(() => !document.querySelector('#chFeed .ch-loading'));
   await deliver({ type: 'channelsChanged', channel: { ...ch, members } });
@@ -89,7 +87,7 @@ async page => {
   check(await page.locator('.ch-empty-feed').count() === 1, 'an empty channel says so');
 
   // ---- 投稿（Ctrl+Enter）。Enter は改行
-  const input = page.locator('#chFeedComposerInput');
+  const input = page.locator('#chFeedPrompt');
   await input.click();
   await page.keyboard.type('はじめの投稿');
   await page.keyboard.press('Enter');
@@ -99,7 +97,7 @@ async page => {
   await page.locator('.post').first().waitFor();
   const first = page.locator('.post').first();
   check((await first.locator('.post-name').textContent()) === 'あなた' && (await first.locator('.post-body').textContent()).includes('二行目'), 'Ctrl+Enter posts as you');
-  check(await page.evaluate(() => document.getElementById('chFeedComposerInput').value) === '', 'the composer is cleared after posting');
+  check(await page.evaluate(() => document.getElementById('chFeedPrompt').value) === '', 'the composer is cleared after posting');
   check(await page.locator('.ch-empty-feed').count() === 0, 'the empty note goes away');
   const firstId = await first.getAttribute('data-post-id');
   check((await page.locator('.ch-day').count()) === 1 && (await page.locator('.ch-day').textContent()) === '今日', 'a day separator says 今日');
@@ -133,6 +131,7 @@ async page => {
   await first.locator('.react-add').click();
   await page.locator('#iconPop .egrid button').first().waitFor();
   await page.keyboard.press('Escape');
+  await page.locator('#iconPop').waitFor({ state: 'hidden' });
   check(await page.locator('#iconPop:not([hidden])').count() === 0, 'Esc closes the picker');
   // 別の端末・bot が付けた分は出来事で来る。触れると誰が付けたか
   await deliver({ type: 'channelReaction', channelId: ch.id, postId: firstId, reactions: { [picked]: [{ kind: 'human' }, { kind: 'bot', botId: 'b_owl' }], '🎉': [{ kind: 'bot', botId: 'b_lynx' }] } });
@@ -172,23 +171,30 @@ async page => {
   check(await countOf(summary) === '2 件の返信', 'a second reply updates the count');
   await deliver({ type: 'channelThread', channelId: ch.id, threadId: firstId, thread: { channelId: ch.id, threadId: firstId, sessions: { b_owl: 's1' }, state: 'working', live: { b_owl: 'working' }, tokens: { input: 0, output: 0, cached: 0 }, calls: 1, stopped: null, updatedAt: now } });
   check((await summary.locator('.ts-status').textContent()).includes('Owl 作業中') && await summary.locator('.ts-status .run').count() === 1, 'a working thread shows who is working with the arc');
+  // 待ちの印はスレッドの state だけでなく、会話の待ち一覧から決まる。
+  const snapshot = await page.evaluate(() => window.__waiting);
+  await deliver({ ...snapshot, revision: snapshot.revision + 1, cards: [{ kind: 'question', id: 'q1', sessionId: 's1', questions: [] }] });
   await deliver({ type: 'channelThread', channelId: ch.id, threadId: firstId, thread: { channelId: ch.id, threadId: firstId, sessions: { b_owl: 's1' }, state: 'waiting', live: { b_owl: 'waiting' }, tokens: { input: 0, output: 0, cached: 0 }, calls: 1, stopped: null, updatedAt: now } });
+  await summary.locator('.ts-status.waiting').waitFor();
   check((await summary.locator('.ts-status').textContent()).includes('Owl があなたを待っている'), 'a waiting thread says who is waiting for you');
+  await deliver({ ...snapshot, revision: snapshot.revision + 2 });
   // 状態はスレッド全体の集計。名前は live から選ぶ（返信した最後の bot ではない）。複数なら並べ、多ければ「ほか n」
   await deliver({ type: 'channelThread', channelId: ch.id, threadId: firstId, thread: { channelId: ch.id, threadId: firstId, sessions: { b_owl: 's1', b_lynx: 's2' }, state: 'working', live: { b_lynx: 'working' }, tokens: { input: 0, output: 0, cached: 0 }, calls: 1, stopped: null, updatedAt: now } });
   check(!(await summary.locator('.ts-status').textContent()).includes('Owl') && (await summary.locator('.ts-status').textContent()).includes('Lynx 作業中'), 'the working name comes from the bots that are working, not the last bot that replied');
   await deliver({ type: 'channelThread', channelId: ch.id, threadId: firstId, thread: { channelId: ch.id, threadId: firstId, sessions: { b_owl: 's1', b_lynx: 's2' }, state: 'working', live: { b_owl: 'working', b_lynx: 'working' }, tokens: { input: 0, output: 0, cached: 0 }, calls: 1, stopped: null, updatedAt: now } });
   check((await summary.locator('.ts-status').textContent()).includes('Owl・Lynx 作業中'), 'two working bots are listed together');
   await deliver({ type: 'channelThread', channelId: ch.id, threadId: firstId, thread: { channelId: ch.id, threadId: firstId, sessions: { b_owl: 's1' }, state: 'failed', tokens: { input: 0, output: 0, cached: 0 }, calls: 1, stopped: null, updatedAt: now } });
-  check((await summary.locator('.ts-status').textContent()).includes('✕ 失敗'), 'a failed thread shows ✕ 失敗');
+  check(await summary.locator('.ts-status.failed .warn-mark[aria-label="失敗"]').count() === 1 && (await summary.locator('.ts-status.failed').innerText()).includes('失敗'), 'a failed thread shows the warning mark and 失敗');
   await summary.click();
-  const opened = await page.evaluate(() => window.__threadOpened);
-  check(opened.length === 1 && opened[0].channelId === ch.id && opened[0].threadId === firstId, 'clicking the summary calls host.openThread(channelId, threadId)');
+  const threadHash = '#pleiad/channels/channel/' + [ch.id, firstId].map(encodeURIComponent).join('/');
+  await page.waitForURL(url => url.hash === threadHash);
+  check(await page.evaluate(() => location.hash) === threadHash, 'the summary opens the selected thread');
   await page.locator('#chThread[aria-hidden="false"] .th-close').click();
   await page.locator('#chThread[aria-hidden="true"]').waitFor({ state: 'attached' });
   await first.hover();
   await first.locator('.post-tool.reply').click();
-  check((await page.evaluate(() => window.__threadOpened)).length === 2, 'the reply tool calls host.openThread too');
+  await page.waitForURL(url => url.hash === threadHash);
+  check(await page.evaluate(() => location.hash) === threadHash, 'the reply tool opens the same thread');
   await page.locator('#chThread[aria-hidden="false"] .th-close').click();
   await page.locator('#chThread[aria-hidden="true"]').waitFor({ state: 'attached' });
 
@@ -208,18 +214,18 @@ async page => {
   await page.keyboard.press('ArrowDown');
   check((await list.locator('li.on .lbl').textContent()) === 'Lynx', 'ArrowDown moves the selection');
   await page.keyboard.press('Enter');
-  check(await list.isHidden() && (await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).startsWith('お願い@Lynx '), 'Enter inserts @Lynx and closes the list');
-  check(await page.locator('#chFeedComposerInput .mb[data-bot="b_lynx"]').count() === 1, 'the chosen bot becomes one face+name block (the document stays @Lynx)');
+  check(await list.isHidden() && (await page.evaluate(() => document.getElementById('chFeedPrompt').value)).startsWith('お願い@Lynx '), 'Enter inserts @Lynx and closes the list');
+  check(await page.locator('#chFeedPrompt .mb[data-bot="b_lynx"]').count() === 1, 'the chosen bot becomes one face+name block (the document stays @Lynx)');
   await page.keyboard.type('@k');
   labels = await list.locator('li[role=option] .lbl').allTextContents();
   check(labels.join(',') === 'Kit', 'typing narrows the candidates');
   await page.keyboard.press('Tab');
-  check((await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).includes('@Kit '), 'Tab also commits');
-  check(await page.locator('#chFeedComposerInput .mb').count() === 2, 'two bots make two blocks (both are reached)');
+  check((await page.evaluate(() => document.getElementById('chFeedPrompt').value)).includes('@Kit '), 'Tab also commits');
+  check(await page.locator('#chFeedPrompt .mb').count() === 2, 'two bots make two blocks (both are reached)');
   await page.keyboard.press('Backspace');
-  check(await page.locator('#chFeedComposerInput .mb').count() === 1 && !(await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).includes('Kit'), 'one Backspace removes the whole block');
-  await page.locator('#chFeedComposerInput .mb .mx').click();
-  check(await page.locator('#chFeedComposerInput .mb').count() === 0 && (await page.evaluate(() => document.getElementById('chFeedComposerInput').value)) === 'お願い', 'the × removes the block too');
+  check(await page.locator('#chFeedPrompt .mb').count() === 1 && !(await page.evaluate(() => document.getElementById('chFeedPrompt').value)).includes('Kit'), 'one Backspace removes the whole block');
+  await page.locator('#chFeedPrompt .mb .mx').click();
+  check(await page.locator('#chFeedPrompt .mb').count() === 0 && (await page.evaluate(() => document.getElementById('chFeedPrompt').value)) === 'お願い', 'the × removes the block too');
   await page.keyboard.type('@k');
   await page.keyboard.press('Tab');
   await page.keyboard.type('@');
@@ -239,7 +245,7 @@ async page => {
   await hint.waitFor({ state: 'visible' });
   check((await hint.textContent()).includes('bot は反応しません') && (await hint.locator('button').textContent()) === '@Owl を呼ぶ', 'a sentence with no @ gets a faint suggestion of the last bot to answer');
   await hint.locator('button').click();
-  check((await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).startsWith('@Owl ') && await hint.isHidden(), 'the suggestion button inserts @Owl');
+  check((await page.evaluate(() => document.getElementById('chFeedPrompt').value)).startsWith('@Owl ') && await hint.isHidden(), 'the suggestion button inserts @Owl');
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Backspace');
 
@@ -256,6 +262,10 @@ async page => {
   await page.locator('#chFeed .ch-jump').click();
   check(await page.evaluate(() => { const l = document.querySelector('.ch-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 90; }), 'the jump button returns to the bottom');
   await deliver({ type: 'channelPost', channelId: ch.id, op: 'delete', post: { id: 'p_late', channelId: ch.id, threadId: null, author: { kind: 'bot', botId: 'b_lynx' }, text: '', deletedAt: Date.now(), at: Date.now(), reactions: {} } });
+  // 末尾の削除は畳み、後ろに投稿が続いたら削除の跡を残す。
+  await page.locator('[data-post-id="p_late"]').waitFor({ state: 'detached' });
+  await deliver({ type: 'channelPost', channelId: ch.id, op: 'add', post: { id: 'p_after', channelId: ch.id, threadId: null, author: { kind: 'bot', botId: 'b_lynx' }, text: '次の投稿', mentions: [], at: Date.now() + 200, reactions: {} } });
+  await page.locator('[data-post-id="p_late"].deleted .post-deleted').waitFor();
   check(await page.locator('[data-post-id="p_late"].deleted .post-deleted').count() === 1, 'a delete event leaves a placeholder');
   // 別のチャンネルの出来事は流れに混ぜない
   const before = await page.locator('.post').count();
@@ -268,12 +278,13 @@ async page => {
 
   // ---- 右クリックのメニュー（長押しも同じ contextmenu）
   await page.locator('[data-post-id="p_bot1"] .post-body').click({ button: 'right' });
-  const menu = await page.locator('.pop.menu .li').allTextContents();
-  check(menu.some(m => m.includes('スレッドで返信')) && menu.some(m => m.includes('リアクションを付ける')) && menu.some(m => m.includes('コピー')), 'right-click opens the post menu');
+  await page.locator('.pop.menu.shared-popover .li').first().waitFor();
+  const menu = await page.locator('.pop.menu.shared-popover .li .lbl').allTextContents();
+  check(menu.some(m => m.includes('スレッドで返信')) && await page.locator('.pop.menu.shared-popover .tools [aria-label="ほかの絵文字"]').isVisible() && menu.includes('返答をコピー'), 'right-click opens the post menu');
   await page.keyboard.press('Escape');
 
   // ---- メモ・設定
-  const channelRow = page.getByRole('treeitem', { name, exact: true });
+  const channelRow = page.locator(`[data-key="c:${ch.id}"][role="treeitem"]`);
   await channelRow.hover();
   await channelRow.locator('.row-more').click();
   const channelMenu = page.getByRole('menu').last();
@@ -302,7 +313,7 @@ async page => {
   await page.reload();
   await later.click({ timeout: 5000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1);
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+  await page.evaluate((id) => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, ch.id);
   await page.locator('.post .thread-summary').first().waitFor();
   const again = page.locator('.post').first();
   check(await countOf(again.locator('.thread-summary')) === '1 件の返信', 'after a reload the thread summary comes from the saved replies');
@@ -311,9 +322,9 @@ async page => {
   // ---- 別の面（bot のページ）へ移って同じチャンネルへ戻っても、見出しは「# 名前」のまま（汎用の「Channels」や空にならない）
   const bots = (await rpc('bots.list')).bots ?? [];
   if (bots.length) {
-    await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id } })), bots[0].id);
+    await page.evaluate((id) => { location.hash = '#pleiad/channels/bot/' + encodeURIComponent(id); }, bots[0].id);
     await page.locator('#botView').waitFor({ state: 'visible' });
-    await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+    await page.evaluate((id) => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, ch.id);
     await page.locator('#chFeed .post').first().waitFor();
     const backHead = await page.evaluate(() => { const h = document.getElementById('channelsPageTitle'); return { text: h.textContent, shown: h.getBoundingClientRect().width > 20 }; });
     check(backHead.shown && backHead.text.includes(name), 'coming back from the bot page to the same channel restores the # heading');
@@ -329,7 +340,7 @@ async page => {
       overflowX: document.documentElement.scrollWidth > innerWidth || log.scrollWidth > log.clientWidth,
       composerInView: r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth,
       purposeHidden: getComputedStyle(document.querySelector('.ch-purpose')).display === 'none',
-      placeholder: document.getElementById('chFeedComposerInput').getAttribute('placeholder'),
+      placeholder: document.getElementById('chFeedPrompt').getAttribute('placeholder'),
       tools: getComputedStyle(document.querySelector('.post-tools')).display,
     };
   });

@@ -1,4 +1,5 @@
-// bot を起こす・配る（S4。、docs/specs/host.md「起こし方」）。fake バックエンドのサーバー越しに通す。LLM もネットワークも使わない。
+import { fakeCallRoute } from '../lib/fake-openrouter.mjs';
+// bot を起こす・配る（S4。、docs/specs/host.md）。fake バックエンドのサーバー越しに通す。LLM もネットワークも使わない。
 //   「チャンネルに @Owl やって」→ Owl の会話がターンを走らせ、返事がスレッドの投稿になる → Owl が返事で @Lynx と書くと Lynx が起きる → ［止める］で止まる。
 //   途中送信（Claude・Codex の形）と、途中送信できない形（Antigravity と同じ。承認待ちの間）のたまった出来事・DM・暗黙では起こさない・再起動での戻し。
 //   あわせて inbox.json の保存（状態・壊れたファイル・古いものの整理）を、サーバー無しで確かめる。
@@ -11,6 +12,8 @@ import { createInboxStore } from '../../core/bots/inbox.mjs';
 import { applyThreadPatch } from '../../core/channels/threads.mjs';
 import { createDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
 import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
+import { createCallBots } from '../../core/bots/call-turn.mjs';
+import { i18n } from '../../core/i18n.mjs';
 import { createResting } from '../../core/bots/resting.mjs';
 import { createGrokMapper } from '../../core/backends/grok-normalize.mjs';
 
@@ -139,6 +142,117 @@ export default async function (t) {
       };
       const statusOf = async (w, postId) => (await w.d.inbox.list({})).find((i) => i.postId === postId)?.status;
       const tick = () => sleep(60);
+
+      // 通話の入口から本物の配達・投稿確定までつなぐ。音声とモデルだけは固定する。
+      {
+        const w = world('none', { realStart: true, modes: {} });
+        w.turns.delete('s1');
+        w.channel.members = ['b_1'];
+        const summary = await w.channels.post({ channelId: 'c_1', threadId: 'p_root', text: '金曜に決定' }, { kind: 'system' });
+        await w.d.onPosted(summary, w.channel);
+        t.ok('通話のまとめだけでは起きない', !w.started.length && !(await w.d.inbox.list({ sessionId: 's1' })).length);
+        const request = { ...w.posts[1], id: 'p_next', mentions: ['b_1'], text: '@Owl いつ？' };
+        w.posts.push(request);
+        await w.d.onPosted(request, w.channel);
+        await until(() => w.started.length, { label: 'まとめの後の発言' });
+        t.ok('次の依頼時に通話のまとめが履歴に入る', w.started[0].args.prompt.includes(summary.text));
+        await w.d.stop();
+      }
+
+      for (const scenario of ['rest', 'deny', 'approve', 'image', 'attachment', 'lastReply']) {
+        const filesOnly = scenario === 'image' || scenario === 'attachment';
+        const w = world('none', { realStart: true, modes: {} });
+        if (scenario === 'rest') {
+          await w.d.turnExtras(w.turn);
+          const resetsAt = Date.now() + 3 * 3600_000;
+          await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt } });
+        }
+        w.turns.clear();
+        const approval = Promise.withResolvers();
+        let created;
+        if (scenario === 'deny' || scenario === 'approve') {
+          (await w.d.bots.get({ botId: 'b_1' })).folders = [{ path: process.cwd() }];
+          w.threads['c_1/p_root'].sessions = {};
+          w.threads['c_1/p_root'].initialCwd = await fs.realpath(tmp);
+          const createSession = w.d.bots.createSession;
+          w.d.bots.createSession = args => { created = args; return createSession(args); };
+          // スレッドのフォルダー選択が有効なホスト。保存済みの候補を使うので再判定は不要。
+          w.host.internalCall = () => { throw new Error('unexpected internal call'); };
+          w.host.approveThreadCwd = ({ onOpen }) => { onOpen(); return approval.promise; };
+        }
+        const translate = i18n.getFixedT('ja');
+        const spoken = [], states = [];
+        let speech, summaryPrompt;
+        w.channel.members = ['b_1'];
+        Object.assign(w.host, {
+          botEnablement: { allowed: () => true },
+          getBackend: () => ({ modes: () => ({ default: {} }) }),
+        });
+        const call = createCallBots({
+          replyRoute: () => fakeCallRoute(prompt => {
+            if (!prompt.startsWith('Summarize')) return '[[task]] Report\nOK.';
+            summaryPrompt = prompt;
+            return 'Finished.';
+          }),
+          host: w.host, t: translate, bots: w.d.bots, now: () => 0,
+          rooms: { onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
+          channels: { ...w.channels, async post(args, author) {
+            const post = { ...args, author, id: 'p_call', at: 4000, reactions: {} };
+            w.posts.push(post);
+            await w.d.onPosted(post, w.channel);
+            return post;
+          } },
+          voice: {
+            botReason: async () => null, botReady: () => true, prepareBot: async () => {}, endBots() {},
+            onSpeech(fn) { speech = fn; },
+            async speakBot({ text, played, started }) { started(); played(text); spoken.push(text); },
+          },
+          transcript: { task: ({ row }) => states.push(row.task.status), botPartial() {}, botFinal: () => true },
+        });
+        const actor = { connId: 'a', workspaceId: null };
+        const room = { kind: 'thread', channelId: 'c_1', threadId: 'p_root' };
+        const ref = { version: 5, channelId: room.channelId, room, callId: 'call' };
+        await call.start(actor, ref);
+        await call.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: 'b_1' });
+        spoken.length = 0;
+        await call.onHumanFinal({ callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Report',
+          speaker: { kind: 'person', id: 'user', name: 'A' } } });
+        t.ok(scenario + ' 通話で受け付けてから話す', spoken.join() === 'OK.' && states[0] === 'accepted'
+          && (filesOnly || scenario === 'lastReply' || states.length === 1), JSON.stringify({ states, spoken }));
+        speech('call');
+        if (scenario === 'rest') {
+          w.host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
+          await w.d.recheckResting({ refresh: true });
+        }
+        approval.resolve(scenario === 'approve');
+        await until(() => states.includes('working'), { label: scenario + ' 通話の依頼を配達' });
+        const turn = { ...w.turn, info: { sessionId: w.started[0].args.sessionId } };
+        if (scenario === 'lastReply') {
+          const mine = { channelId: 'c_1', threadId: 'p_root', botId: 'b_1', sessionId: turn.info.sessionId };
+          const first = w.d.claimPost(mine);
+          await w.channels.edit({ channelId: mine.channelId, postId: first.postId, text: '調査中です' });
+          w.d.claimPost(mine);
+          const last = await w.channels.post({ ...mine, text: '原因は設定 A でした' });
+          await w.d.onPosted(last, w.channel, { bySession: mine.sessionId });
+        } else if (scenario === 'attachment') w.posts.find(p => p.turn).attachments = [{ name: 'report.txt' }];
+        else w.d.onTurnEvent(turn, scenario === 'image' ? { type: 'present', kind: 'image', by: 'ai', path: '/tmp/result.png' }
+          : { type: 'text.delta', text: 'Report ready.' });
+        await w.d.onTurnEnd(turn, { outcome: 'ok' });
+        t.ok(scenario + ' 保存した投稿で完了し発話中は待つ', states.join() === 'accepted,working,done' && spoken.length === 1
+          && (!filesOnly || w.posts.some(p => p.state === 'done' && !p.text && (p.presents?.length || p.attachments?.length))));
+        if (scenario === 'deny') t.ok('フォルダーを拒否しても既定の場所で配達する', created && !created.cwd);
+        if (scenario === 'approve') t.ok('承認したフォルダーで配達する', created?.cwd === await fs.realpath(tmp));
+        call.onHumanDrop('call');
+        await new Promise(setImmediate);
+        // 短い返事は要約せず、何の結果かの前置きを付けてそのまま読む。途中経過は含めない。
+        if (scenario === 'lastReply') t.ok('途中経過を含めず最後の返事を読む', !summaryPrompt && !spoken[1].includes('調査中です'));
+        const lead = translate('channels:call.v2.task.resultDone', { title: 'Report' });
+        const expected = filesOnly ? translate('channels:call.v2.task.resultPosted', { title: 'Report' })
+          : `${lead} ${scenario === 'lastReply' ? '原因は設定 A でした' : 'Report ready.'}`;
+        t.ok(scenario + ' 区切りで結果を一度だけ話す', spoken.length === 2 && spoken[1] === expected, JSON.stringify(spoken));
+        call.end('call');
+        await w.d.stop();
+      }
 
       for (const entry of ['onPosted', 'wake']) {
         for (const kind of ['channel', 'direct']) {
@@ -3212,8 +3326,14 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     await call('channels.post', { channelId: dm.id, text: 'echo:もう 1 回' });
     await until(async () => botPost(await read(dm.id), owl, 'done').length === 2, { label: 'DM の 2 回目' });
     t.ok('2 回目も同じ会話', (await call('bots.get', { botId: owl.id })).dmSessionId === dmSession && turnEnds(dmSession, mF).length === 2);
+    // 別の送信が失敗したままでも、人が DM に書けば同じ会話で返事が始まる。
+    const failedId = 'message-dm-failed';
+    const dmQueue = () => c.cmd('listMessages', { sessionId: dmSession });
+    await c.cmd('sendMessage', { sessionId: dmSession, messageId: failedId, prompt: 'undelivered' });
+    await until(async () => (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'), { label: 'DM の送信失敗' });
     await call('channels.post', { channelId: dm.id, text: 'echo:@Lynx 起きて' });
-    await until(async () => botPost(await read(dm.id), owl, 'done').length === 3, { label: 'DM の 3 回目' });
+    await until(async () => botPost(await read(dm.id), owl, 'done').length === 3, { label: '送信失敗後の DM の返事' });
+    t.ok('DM に返事をしても失敗した送信はそのまま残る', (await dmQueue()).some(m => m.id === failedId && m.status === 'failed'));
     await sleep(400);
     t.ok('DM の中の他の bot への @ は起こさない（DM は 1 対 1）', (await read(lynx.dmChannelId)).posts.length === 0 && !(await c.cmd('listSessions')).some((s) => s.bot?.botId === lynx.id && s.bot.kind === 'dm'));
 

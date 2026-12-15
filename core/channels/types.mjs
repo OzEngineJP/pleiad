@@ -63,7 +63,9 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   state?: 'working'|'waiting'|'done'|'checking'|'failed'|'stopped'|'skipped',  // bot のターンの投稿・ルーティンの実行の根だけ
  *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string, requesterUid?: string },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）。requesterUid はそのターンを呼んだメンバー（ターンの払い手の uid）。無ければオーナーが呼んだもの
  *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run } | { kind: 'initialCwd' }  // Pleiad の設定の跡
+ *     | import('../call/contract.mjs').Notice['_output']
  *     | { kind: 'callEnded', call: string, startedAt: number, endedAt: number, keep: boolean },  // 通話が終わった知らせ（core/call/records.mjs。keep: 入った人の PC のページに残すか）
+ *   callEnd?: import('../call/contract.mjs').Notice['_output'], // チャンネルの開始投稿に付ける終了情報
  *   presents?: object[],                                  // そのターンの提示（可視化・添付）の写し。描き方は web/render.mjs の renderPresent
  *   to?: string,                                         // 宛先の bot（人の投稿だけ。入力欄の宛先のチップ。本文の @ が無いときの宛先）
  *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。
@@ -150,10 +152,10 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
 
 /** @typedef {{
  *   id: string, name: string, botId: string, channelId: string, prompt: string,
- *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean }
- *          | { kind: 'weekly', days: number[], at: string }
- *          | { kind: 'interval', minutes: number, window?: { from: string, to: string } }
- *          | { kind: 'cron', expr: string }                // 5 欄。秒は持たない
+ *   trigger: { kind: 'daily', at: string, weekdaysOnly: boolean, timeZone?: string }   // timeZone = 時刻を読む IANA の名前（時刻で動く種類だけ。
+ *          | { kind: 'weekly', days: number[], at: string, timeZone?: string }          //  無ければホストの OS の時刻帯。web/channels/routine-schedule.mjs の zoneOf）
+ *          | { kind: 'interval', minutes: number, window?: { from: string, to: string }, timeZone?: string }   // timeZone は window の読みにだけ効く
+ *          | { kind: 'cron', expr: string, timeZone?: string }   // 5 欄。秒は持たない
  *          | { kind: 'event', on: 'done'|'failed'|'waiting', scope: 'all' | { sessionIds: string[] } }
  *          | { kind: 'webhook', hookId: string },         // P3
  *   mode: string, approvalTimeoutMin: number,             // 既定 30

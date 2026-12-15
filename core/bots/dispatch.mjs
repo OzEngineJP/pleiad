@@ -32,19 +32,21 @@
 //   スレッドの sessions[bot] も書き換えない。切り替えの時点で古い会話に待っていた入力は新しい会話へ移し、その後に古い会話へ向く入力（古い投稿へのリアクション）も今の会話へ回す（#523。liveSessionOf・movePending）。sessions.send と子の完了の知らせは、宛先がこの会話なら今の会話へ転送する（core/ops/conversations.mjs・core/agent-tasks.mjs）。
 //   置き換えは動いていない会話だけ（sessionFor の choose が、動いている・始めかけの会話は残す）。動いているターンは終わるまで止めない。
 //
-// 起こす規則（承認済み。docs/specs/host.md「起こし方」）:
+// 起こす規則（承認済み。docs/specs/host.md）:
 //   - 投稿の本文の明示的な @ だけで起こす（自分自身への @ は、書いた会話のスレッドの中では数えない。別のスレッドへ書いたものは、そのスレッドの自分の会話を起こす）。
 //     チャンネルの流れの投稿で @ されたら、その投稿を根にスレッドを作る。
 //   - DM は人の投稿がすべてその bot 宛て（@ 不要）。スレッドは作らず、会話は bot ごとに 1 本（Bot.dmSessionId）。DM の中の他の bot への @ は起こさない。
-//   - スレッドで @ の無い人の投稿は、宛先の 1 体が受ける: 投稿の `>` の引用がスレッドの bot の投稿と一致すればその bot、
+//   - スレッドで何も @ していない人の投稿は、宛先の 1 体が受ける: 投稿の `>` の引用がスレッドの bot の投稿と一致すればその bot、
 //     当たらなければ、今作業中（始めかけを含む）の bot が 1 体だけならそれ、そうでなければそのスレッドで最後に話した bot
 //     （いちばん新しい bot の投稿の bot）、bot の投稿がまだ無ければスレッドの会話を持つ bot が 1 体だけならそれ。
 //     スレッドの会話を持つほかの bot には、聞こえた投稿（包みに heard="true"）として届く。宛先がこの投稿で新しいターンを始めたら、その返事が
 //     書き終わってから、返事も添えて届ける。返事をするかは各 bot が決め、文章を書かずに終えたら投稿は残らない（聞こえただけのターンは、見せるものができるまで「…」を作らない）。
 //     休憩中の bot には知らせずに届けない。
 //     聞こえた投稿の包みには、誰との話の続きかを to="<宛先の bot の名前>" で付ける（引用した bot か、最後に話した bot）。
-//     足すのは bot の名前だけ（bot の思考は渡さない）。@ のある投稿は @ の相手が受け、引用では宛先を変えない。
-//     ただし @ のある人の投稿が、@ の相手でない bot の投稿を引用しているなら、引用元の bot に聞こえた投稿として、宛先のターンを待たずにすぐ届ける（to は付けない。docs/decisions/quoted-bot-hears-mentioned-post.md）。
+//     足すのは bot の名前だけ（bot の思考は渡さない）。
+//     人だけを @ した人の投稿（bot の @ も宛先の指定 `to` も無い）は、どの bot も宛先にせず、スレッドの会話を持つ bot 全員に聞こえた投稿としてすぐ届ける（to は付けない）。
+//     bot の @ がある投稿は @ の相手が受け、引用では宛先を変えない。
+//     ただし bot の @ がある人の投稿が、@ の相手でない bot の投稿を引用しているなら、引用元の bot に聞こえた投稿として、宛先のターンを待たずにすぐ届ける（to は付けない。docs/decisions/quoted-bot-hears-mentioned-post.md）。
 //     bot・Chats の AI の @ の無い投稿は誰も起こさない（暗黙の宛先は人の投稿だけ。bot 同士が起こし合わない）。
 //   - ThreadState.stopped があれば、人が次に書くまで起こさない。ThreadState.calls は数えるだけ。
 //   - bot の投稿へのリアクションは、その bot の会話へ渡す（包みに reaction="👍"）。人が付けたものは、絵文字・投稿の中身によらずその bot を起こす
@@ -68,7 +70,7 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, HIDDEN_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid } from '../channels/types.mjs';
 import { actorArgs, actorFromArgs, sameActor } from '../remote/shared-host.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
@@ -138,6 +140,12 @@ export function writtenParts(parts, { limited = false, limitError = '' } = {}) {
   const known = squash(limitError);
   return all.filter((part) => !antigravityRefusal(part) && !(known && squash(part) === known));
 }
+
+// 通話でも通常の投稿でも、同じ応答の文をまとめ、沈黙の印は読み飛ばす。
+export function replyText(parts, options) {
+  const text = postText(speakingParts(writtenParts(parts, options)).join('\n\n'));
+  return isSilentReply(text) ? '' : text;
+}
 /** 起こさずに次のターンへ回すリアクションの、会話ごとの上限（古いものから捨てる） */
 export const QUIET_REACTIONS = 20;
 /** 同じ人の同じ投稿へのリアクションで続けて起こさない、短い間（ms）。この間の重ね押し・付け外しは 1 回にまとめる */
@@ -179,6 +187,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const sidecarChains = new Map(); // sessionId → sidecar `bot` の書き換えの直列化
   const threadChains = new Map();  // threadKey → スレッドの状態の書き換えの直列化
   const threadStates = new Map();  // threadKey → 最後に書いた ThreadState.state と live の印
+  const waitingBySession = new Map(); // sessionId → 開いている承認待ちの card id（ターン終了後に残る委譲の子・リモート中継を含む）
+  const waitingPlaces = new Map();    // sessionId → { botId, channelId, threadId, since }（ターンが無くてもスレッド／DM の waiting 印を保つ）
   const creating = new Map();      // threadKey/botId → スレッドの会話を作っている最中
   const choosingCwd = new Map();   // threadKey → 同じスレッドの最初の問い合わせ
   const titling = new Set();       // 題を付けている最中のスレッド（threadKey。同じプロセスでの二重の生成を止める）
@@ -247,8 +257,11 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     const prev = threadChains.get(key) ?? Promise.resolve();
     const run = prev.then(async () => {
       const recs = [...active.values()].filter((r) => r.channelId === channelId && r.threadId === threadId && !r.ended);
+      const idleWaits = [...waitingPlaces.entries()]
+        .filter(([sid, p]) => p.channelId === channelId && p.threadId === threadId && (waitingBySession.get(sid)?.size ?? 0) > 0)
+        .map(([, p]) => p);
       const going = recs.length > 0 || [...starting.values()].some((s) => s.channelId === channelId && s.threadId === threadId);
-      const state = recs.some((r) => r.waiting.size) ? 'waiting' : going ? 'working' : failedKeys.has(key) ? 'failed' : 'idle';
+      const state = recs.some((r) => r.waiting.size) || idleWaits.length > 0 ? 'waiting' : going ? 'working' : failedKeys.has(key) ? 'failed' : 'idle';
       // どの bot が動いているか（state はスレッド全体の集計）。始めたばかりのターンは作業中として数える
       const live = {};
       const liveSince = {};
@@ -257,8 +270,12 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         live[s.botId] = 'working';
         liveSince[s.botId] = s.startedAt;
       }
+      for (const w of idleWaits) {
+        live[w.botId] = 'waiting';
+        liveSince[w.botId] = w.since;
+      }
       for (const r of recs) {
-        live[r.botId] = r.waiting.size ? 'waiting' : 'working';
+        live[r.botId] = r.waiting.size || (waitingBySession.get(r.sessionId)?.size ?? 0) ? 'waiting' : 'working';
         liveSince[r.botId] = r.startedAt;
       }
       const mark = JSON.stringify([state, live, liveSince]);
@@ -568,8 +585,8 @@ ${text}`;
       const ownBot = kind === 'bot' ? post.author.botId : null;
       let threadId = post.threadId;
       let targets = [];
-      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿。@ のある投稿では、引用された @ の相手でない bot）
-      let heardNow = false;                                    // 聞こえた投稿を、宛先のターンの終わりを待たず、to も付けずに届ける（@ のある投稿の引用元）
+      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿・人だけを @ した人の投稿。bot の @ がある投稿では、引用された @ の相手でない bot）
+      let heardNow = false;                                    // 聞こえた投稿を、宛先のターンの終わりを待たず、to も付けずに届ける（bot の @ がある投稿の引用元・人だけを @ した投稿）
       let origin = null;
       if (channel.kind === 'dm') {
         if (kind === 'bot') return;
@@ -597,13 +614,16 @@ ${text}`;
             const quoted = kind === 'human' ? await quotedBot(channel.id, post.threadId, post) : null;
             if (quoted && !mentioned.includes(quoted)) { heard = [quoted]; heardNow = true; }
           } else if (kind === 'human' && !groupRequested) {
-            // @ の無い人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
+            // 人だけを @ した投稿（bot の @ も宛先の指定も無い）は、どの bot も宛先にせず、スレッドにいる bot 全員に聞こえた投稿としてすぐ届ける（to は付けない）。
+            // 何も @ していない人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
             // （作業中なら途中送信、そうでなければ新しいターン）。スレッドにいるほかの bot にも、聞こえた投稿として届く（返事をするかは各 bot が決める。
             // 包みの to に宛先の名前を付ける）。bot・AI の @ の無い投稿は誰も起こさない
-            const botId = chosen ?? (await quotedBot(channel.id, post.threadId, post)) ?? await conversingBot(channel.id, post.threadId, post.id);
+            const personOnly = !chosen && (post.mentions ?? []).some(isPersonMention);
+            const botId = personOnly ? null : (chosen ?? (await quotedBot(channel.id, post.threadId, post)) ?? await conversingBot(channel.id, post.threadId, post.id));
             heard = (await threadBots(channel.id, post.threadId)).filter((id) => id !== botId);
             if (!botId && !heard.length) return;
             targets = botId ? [botId] : [];
+            if (personOnly) heardNow = true;
           } else return;
         }
       }
@@ -642,7 +662,11 @@ ${text}`;
       for (const botId of unique) {
         if (held.has(botId)) continue;
         const nextAction = isNextActionTarget(post, channel, botId);
-        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, actor: extra.actor, onApproval: signalApproval })
+        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, actor: extra.actor,
+          onApproval: () => {
+            if (post.clientId) host.callTaskQueued?.(post, botId, null);
+            signalApproval?.();
+          } })
           .catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
         const wokenItem = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
         if (wokenItem) woken.add(botId);
@@ -660,10 +684,10 @@ ${text}`;
   }
 
   /**
-   * @ の無い人の投稿を、宛先でない bot（heard）に聞こえた投稿として届ける。宛先の bot がこの投稿で新しいターンを始めたなら、
+   * @ の無い人の投稿・人だけを @ した投稿を、宛先でない bot（heard）に聞こえた投稿として届ける。宛先の bot がこの投稿で新しいターンを始めたなら、
    * そのターンが終わってから届ける（宛先の返事も見たうえで、付け足すことがあるかを決められる。全員が同じことを言わない）。
    * 宛先が無い・作業中で途中送信した・起こせなかったときは、すぐ届ける。talkingTo = 誰との話の続きか（包みの to。受け取る bot 自身には付けない）。
-   * immediate = 宛先のターンを待たずにすぐ届ける（@ のある投稿を引用された bot）
+   * immediate = 宛先のターンを待たずにすぐ届ける（bot の @ がある投稿を引用された bot・人だけを @ した投稿）
    */
   async function overhear({ addressed, heard, channel, threadId, post, talkingTo = null, immediate = false, actor = undefined }) {
     const deliver = async () => {
@@ -903,7 +927,7 @@ ${text}`;
     for (const plan of plans) {
       const pending = await inbox.list({ sessionId: plan.sessionId });
       const drop = pending.filter((i) => i.status === 'pending' || i.status === 'delivering').map((i) => i.id);
-      if (drop.length) await inbox.remove(drop);
+      if (drop.length) await discardPending(drop);
       if (!plan.cut) {
         if (host.sessionBusy?.(plan.sessionId)) await host.abortSessions?.({ sessionId: plan.sessionId, reason: 'user' }).catch(() => {});
         leave.push(plan.botId);
@@ -946,13 +970,22 @@ ${text}`;
     }
     return { items: [...byPost.values()].filter((x) => x.pending).map(({ postId, botIds, resting, until }) => ({ postId, botIds, ...(resting ? { resting: true, until: until ?? null } : {}) })) };
   }
+  async function discardPending(ids) {
+    await inbox.remove(ids);
+    host.callTaskState?.(ids, 'failed');
+  }
+
+  function discardWaiting(items) {
+    for (const item of resting.unqueue(items.map(w => w.id))) host.callTaskRejected?.(item.postId, item.botId);
+  }
+
   /** 送信待ちの投稿を取り下げる（［取り消し］・［編集］）。どの bot にもまだ届け始めていないときだけ。届ける前の出来事も捨てる */
   async function withdrawPending({ channelId, postId }) {
     const items = (await inbox.list({ channelId })).filter((i) => i.postId === postId && !i.reaction);
     const queued = resting.waiting({ channelId }).filter((w) => w.postId === postId);
     if ((!items.length && !queued.length) || items.some((i) => i.status !== 'pending')) throw Object.assign(new Error('the post is already on its way to a bot'), { code: 'INVALID' });
-    if (items.length) await inbox.remove(items.map((i) => i.id));
-    if (queued.length) resting.unqueue(queued.map((w) => w.id));
+    if (items.length) await discardPending(items.map((i) => i.id));
+    if (queued.length) discardWaiting(queued);
     await channels.withdraw({ channelId, postIds: [postId] });
     return { withdrawn: true };
   }
@@ -1232,11 +1265,22 @@ ${text}`;
   async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
     if (channel.kind === 'direct') return;
     const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor };
-    if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
-    return wakeOwned(args);
+    let deferred = false;
+    args.onRest = () => {
+      deferred = true;
+      if (post?.clientId) host.callTaskQueued?.(post, botId, null);
+    };
+    let result;
+    try {
+      result = await (bots.withActivity ? bots.withActivity(botId, () => wakeOwned(args)) : wakeOwned(args));
+      return result;
+    } finally {
+      // untilApproval は先に返る。配達の成否は承認の返事まで待ってから通知する。
+      if (!result?.itemId && !deferred && post?.clientId) host.callTaskRejected?.(post.id, botId);
+    }
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor }) {
+  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor, onRest }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
@@ -1250,7 +1294,10 @@ ${text}`;
     if (resting.until(bot)) {
       if (heard) return null;
       // 見直している間に休みが明けていたら（restingWake が false）、積まずにそのまま会話へ配る（落とさない）
-      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post, paid)) return null;
+      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post, paid)) {
+        onRest();
+        return null;
+      }
     }
     const sessionBot = mode ? { ...bot, mode } : bot;
     const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
@@ -1259,7 +1306,7 @@ ${text}`;
     if (!sessionId) {
       if (!heard) {
         await limitReached({ botId, channelId: channel.id, threadId });
-        await restingWake(bot, channel, threadId, post, { ...(replyFrom ? { replyFrom } : {}), ...(fromChannelId ? { fromChannelId } : {}), ...paid });
+        if (await restingWake(bot, channel, threadId, post, { ...(replyFrom ? { replyFrom } : {}), ...(fromChannelId ? { fromChannelId } : {}), ...paid })) onRest();
       }
       return null;
     }
@@ -1283,6 +1330,7 @@ ${text}`;
     // 呼んだのが別の bot なら、この会話のターンが終わったときに返事を返す相手として残す（人・ルーティン・外から来た文には返さない）
     const caller = post.author?.kind === 'bot' && post.author.botId !== botId ? post.author.botId : null;
     const item = await inbox.add({ sessionId, botId, channelId: channel.id, threadId, postId: post.id, nextAction, ...paid, ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(replyFrom ? { reply: replyFrom } : {}), ...(heard ? { heard: true } : {}), ...(heard && talkingTo && talkingTo !== botId ? { heardTo: talkingTo } : {}) });
+    if (item && post.clientId) host.callTaskQueued?.(post, botId, item.id);
     if (threadId) await bumpCalls(channel.id, threadId);
     await pump(sessionId);
     return { sessionId, itemId: item?.id ?? null };
@@ -1336,7 +1384,7 @@ ${text}`;
     const live = [];
     const dropped = [];
     for (const item of pending) ((enablement && item.at < enablement.since()) || await threadStopped(item.channelId, item.threadId) ? dropped : live).push(item);
-    if (dropped.length) await inbox.remove(dropped.map((i) => i.id));
+    if (dropped.length) await discardPending(dropped.map((i) => i.id));
     // 起こさないリアクション（reaction.quiet）だけなら配らない。次に起きたときに一緒に渡す
     if (!live.some((i) => !i.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
     if (host.updating?.()) { deferForUpdate(sessionId, seen); return; }
@@ -1364,10 +1412,10 @@ ${text}`;
     const sb = stored && !rec.committed ? { ...stored, postCursor: rec.cursor ?? stored.postCursor ?? null, changesAt: rec.changesAt ?? stored.changesAt } : stored;
     for (const group of groupByThread(items)) {
       const channel = await channels.get({ channelId: group[0].channelId }).catch(() => null);
-      if (!channel) { await inbox.remove(group.map((i) => i.id)); continue; }
+      if (!channel) { await discardPending(group.map((i) => i.id)); continue; }
       const ids = group.map((i) => i.id);
       const built = await buildPrompt({ sessionId, sb, channel, threadId: group[0].threadId, items: group, lng: await lngOf(sessionId) });
-      if (!built.triggers.length && !built.reactions) { await inbox.remove(ids); continue; }
+      if (!built.triggers.length && !built.reactions) { await discardPending(ids); continue; }
       // Pleiad Agent の途中送信は添付を受けない（core/backends/pleiad-agent.mjs が添付つきを断る）。本文の [添付] パスの行は残すので、そこは今までどおりパスで渡す
       const steerAttachments = target.control?.steerAttachments === false ? [] : built.attachments;
       const message = { id: `channel-${group[0].id}`, args: { prompt: built.prompt, ...(steerAttachments.length ? { attachments: steerAttachments } : {}) } };
@@ -1431,6 +1479,9 @@ ${text}`;
       : null;
     const rec = active.get(sessionId);
     if (rec && !rec.ended) {
+      rec.steeredIds ??= [];
+      rec.steeredIds.push(...ids);
+      host.callTaskState?.(ids, 'working');
       rec.receivedSteer = true;
       rec.suggestionRequest = suggestionRequest;
     }
@@ -1477,7 +1528,7 @@ ${text}`;
     const channel = sb ? await channels.get({ channelId: items[0].channelId }).catch(() => null) : null;
     if (!channel || channel.archivedAt) {
       updateDeferred.delete(sessionId);
-      await inbox.remove(items.map((i) => i.id));   // アーカイブされたチャンネルには、ターンの投稿も作れない
+      await discardPending(items.map((i) => i.id));   // アーカイブされたチャンネルには、ターンの投稿も作れない
       return;
     }
     const threadId = items[0].threadId;
@@ -1492,7 +1543,7 @@ ${text}`;
     const lng = await lngOf(sessionId);
     const built = await buildPrompt({ sessionId, sb, channel, threadId, items, lng });
     const ids = items.map((i) => i.id);
-    if (!built.triggers.length && !built.inner && !built.reactions && !built.notices) { updateDeferred.delete(sessionId); await inbox.remove(ids); return; }
+    if (!built.triggers.length && !built.inner && !built.reactions && !built.notices) { updateDeferred.delete(sessionId); await discardPending(ids); return; }
     // 配達中の印を保存してから、サーバーがターンを確保するまで更新のリースを取らせない
     const release = host.reserveBotStart ? host.reserveBotStart() : () => {};
     if (!release) { deferForUpdate(sessionId, seen); return; }
@@ -1529,6 +1580,7 @@ ${text}`;
     starting.delete(sessionId);
     updateDeferred.delete(sessionId);
     try {
+      if (result !== 'requeue') host.callTaskState?.(ids, 'failed');
       if (result === 'requeue') { await inbox.mark(ids, 'pending'); hold(sessionId, pre.seen); }
       else if (result === 'cancelled') await inbox.remove(ids);
       else {
@@ -1643,9 +1695,11 @@ ${text}`;
       if (closed) return;
       if (!resting.unqueue([item.id]).length) continue;
       const post = await channels.getPost({ channelId: item.fromChannelId ?? item.channelId, postId: item.postId }).catch(() => null);
-      if (!post || post.deletedAt) continue;
       const channel = await channels.get({ channelId: item.channelId }).catch(() => null);
-      if (!channel || channel.archivedAt) continue;
+      if (!post || post.deletedAt || !channel || channel.archivedAt) {
+        host.callTaskRejected?.(item.postId, botId);
+        continue;
+      }
       // 払い手は積んだときのもの（item.actor が正。人の投稿でも、書いた人やオーナーの今の値から決め直さない）
       await wake({ botId: item.botId, channel, threadId: item.threadId, post, actor: item.actor ?? null,
         ...(item.replyFrom ? { replyFrom: item.replyFrom } : {}), ...(item.fromChannelId ? { fromChannelId: item.fromChannelId } : {}) });
@@ -1788,6 +1842,7 @@ ${text}`;
       timer: null, lastFlush: 0, dirty: false, chain: Promise.resolve(),
     };
     active.set(sessionId, rec);
+    host.callTaskState?.(rec.itemIds, 'working');
     if (pre) updateDeferred.delete(sessionId);
     const key = threadKeyOf(channelId, rec.threadId);
     if (key && !superseded) failedKeys.delete(key);
@@ -1889,7 +1944,7 @@ ${text}`;
               }
             }
           }
-          if (dropped.length) await inbox.remove(dropped.map((i) => i.id));
+          if (dropped.length) await discardPending(dropped.map((i) => i.id));
         }
       } catch (e) { log('could not attach pending quiet reactions:', errText(e)); }
     }
@@ -2273,12 +2328,56 @@ ${text}`;
   }
 
   function onPermission(card, phase) {
-    const rec = card?.sessionId ? active.get(card.sessionId) : null;
-    if (!rec || rec.ended) return;
-    if (phase === 'open') rec.waiting.add(card.id); else rec.waiting.delete(card.id);
-    rec.state = rec.waiting.size ? 'waiting' : 'working';
-    progress(rec, { immediate: true });
-    refreshThread(rec.channelId, rec.threadId);
+    const sessionId = card?.sessionId;
+    if (!sessionId || !card?.id) return;
+    const rec = active.get(sessionId);
+    if (phase === 'open') {
+      const askedAt = Date.parse(card.askedAt);
+      const since = Number.isFinite(askedAt) ? askedAt : now();
+      // ターンを止めない承認（settingChange などの detached）は、ターン終了後にスレッドの印を残さない
+      if (!card.detached) {
+        let set = waitingBySession.get(sessionId);
+        if (!set) waitingBySession.set(sessionId, set = new Set());
+        set.add(card.id);
+      }
+      if (rec && !rec.ended) {
+        if (!card.detached) waitingPlaces.set(sessionId, { botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId ?? null, since });
+        rec.waiting.add(card.id);
+        rec.state = 'waiting';
+        progress(rec, { immediate: true });
+        refreshThread(rec.channelId, rec.threadId);
+        return;
+      }
+      if (card.detached) return;
+      // ターンが走っていない間（委譲の子やリモート中継の承認待ちなど）も、bot の会話ならスレッド／DM の印をあなた待ちにする
+      const cached = waitingPlaces.get(sessionId);
+      if (cached) {
+        refreshThread(cached.channelId, cached.threadId);
+        return;
+      }
+      void readSidecar(sessionId).then((sb) => {
+        if (closed || !sb?.botId || !sb.channelId || HIDDEN_BOT_KINDS.has(sb.kind)) return;
+        if (!waitingBySession.get(sessionId)?.size) return;
+        waitingPlaces.set(sessionId, { botId: sb.botId, channelId: sb.channelId, threadId: sb.threadId ?? null, since });
+        refreshThread(sb.channelId, sb.threadId ?? null);
+      });
+      return;
+    }
+    const set = waitingBySession.get(sessionId);
+    if (set) {
+      set.delete(card.id);
+      if (!set.size) waitingBySession.delete(sessionId);
+    }
+    const place = waitingPlaces.get(sessionId);
+    if (!waitingBySession.has(sessionId)) waitingPlaces.delete(sessionId);
+    if (rec && !rec.ended) {
+      rec.waiting.delete(card.id);
+      rec.state = rec.waiting.size ? 'waiting' : 'working';
+      progress(rec, { immediate: true });
+      refreshThread(rec.channelId, rec.threadId);
+      return;
+    }
+    if (place) refreshThread(place.channelId, place.threadId);
   }
 
   async function onCompacted(sessionId) {
@@ -2421,6 +2520,14 @@ ${text}`;
       if (key && !rec.superseded) { if (state === 'failed') failedKeys.add(key); else failedKeys.delete(key); }
     } catch (e) { log('could not finalize the turn post:', errText(e)); }
     finally {
+      if (!retry) {
+        // 本文のない提示・添付も保存済みなら成果物。bot 間の返答先を決める reply とは別に扱う。
+        const saved = post ?? rec.priorPost ?? rec.explicit;
+        const text = saved?.text === PLACEHOLDER ? '' : saved?.text?.trim();
+        const published = text || saved?.presents?.length || saved?.attachments?.length;
+        host.callTaskState?.([...rec.itemIds, ...(rec.steeredIds ?? [])],
+          published && outcome === 'ok' && !interrupted && !rec.stopped ? 'done' : 'failed', reply?.text?.trim() || text);
+      }
       // 次のターンの記録が先にできていたら、それは消さない
       if (active.get(sessionId) === rec) active.delete(sessionId);
       // 渡った合図が来ないまま終わった途中送信は、読まれたか分からない。次のターンで送り直す
@@ -2593,9 +2700,7 @@ ${text}`;
   async function finalizePost(rec, state, ok, { limited = false } = {}) {
     const lng = locale();
     // 上限の文が本文として溜まっていても、bot の発言にしない（#329）
-    let text = postText(speakingParts(writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError })).join('\n\n'));
-    // 黙ったことを表すだけの文（印・「（なし）」のような括弧だけの一言）は、文章を書かずに終えたのと同じ
-    if (isSilentReply(text)) text = '';
+    let text = replyText([...rec.parts, rec.cur], { limited, limitError: rec.limitError });
     const none = { woke: null, reply: null, post: null };
     const current = await channels.getPost({ channelId: rec.channelId, postId: rec.postId }).catch(() => null);
     if (!current || current.deletedAt) return none;
@@ -2611,7 +2716,8 @@ ${text}`;
     // 使用量の上限で終わったターンは、bot の発言に「止めました」も上限の文も書かない（知らせは Pleiad の投稿）。bot が書いた分は残す
     // 何も言わずに終わった（文章を書かずにリアクションだけ・黙ってやめる）・上限で何も書けなかった: 投稿は残さない。
     // 消す（remove）と「削除された投稿」の行が残るので、取り下げる（withdraw。流れ・スレッド・bot の文脈のどれからも消える）
-    if (!text && !bodyByBot && !rec.presents.length && (state === 'done' || limited)) { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); return none; }
+    const hasFiles = rec.presents.length || current.presents?.length || current.attachments?.length;
+    if (!text && !bodyByBot && !hasFiles && (state === 'done' || limited)) { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); return none; }
     const edit = { channelId: rec.channelId, postId: rec.postId, state };
     if (state === 'failed' && hasBody) edit.failedWithBody = true;
     // 返事の無い失敗: 理由は投稿の failure に持つ。画面は本文でなく「✕ 失敗 · 理由」と［やり直す］を返事の場所に出す（本文の失敗文は、画面の外の読み手のために残す）
@@ -2619,7 +2725,7 @@ ${text}`;
     // bot がこのターンの投稿に付けた「要確認」（channels.post の state: 'checking'。ルーティンの実行の状態になる）は、終わりで done に戻さない
     if (state === 'done' && current.state === 'checking') edit.state = 'checking';
     // 文章が無く提示だけで終わったら、待ちの印「…」を空にする（提示があれば本文は空でよい）。何も書けずに止めた投稿は「…」のまま残し、画面が「■ 中断しました」を出す（空の本文は channels.edit が断る）
-    if (text) edit.text = text; else if (!bodyByBot && current.text === PLACEHOLDER && rec.presents.length) edit.text = '';
+    if (text) edit.text = text; else if (!bodyByBot && current.text === PLACEHOLDER && hasFiles) edit.text = '';
     if (rec.presents.length) edit.presents = rec.presents;
     const saved = await channels.edit(edit, botAuthor(rec.botId));
     const deliver = (ok || state === 'failed') && !rec.stopped && !limited && hasBody;
@@ -2690,7 +2796,7 @@ ${text}`;
     try {
       // 保留中の出来事を取り消す（渡している最中のものは、止めるターンの中で扱う）
       const pending = (await inbox.list({ channelId, threadId, status: 'pending' })).map((i) => i.id);
-      if (pending.length) await inbox.remove(pending);
+      if (pending.length) await discardPending(pending);
       const running = [...active.values()].filter((rec) => rec.channelId === channelId && rec.threadId === threadId && !rec.ended);
       for (const rec of running) rec.stopped = true;
       // 走っているターンの有無にかかわらず、このスレッドの bot の会話を止める。abortSessions はその会話が委譲（pleiad_delegate）で作った子のタスクも取り消す。
@@ -2751,6 +2857,8 @@ ${text}`;
     blocked.clear();
     updateDeferred.clear();
     followers.clear();
+    waitingBySession.clear();
+    waitingPlaces.clear();
     resting.stop();
   }
 
@@ -2768,9 +2876,9 @@ ${text}`;
     },
     async cleanupBot(botId) {
       const rows = (await inbox.list()).filter(x => x.botId === botId);
-      if (rows.length) await inbox.remove(rows.map(x => x.id));
+      if (rows.length) await discardPending(rows.map(x => x.id));
       // 休みと送信待ち（resting.json）も残さない。消した bot の分は、配る相手が居ないまま残る
-      resting.unqueue(resting.waiting({ botId }).map((w) => w.id));
+      discardWaiting(resting.waiting({ botId }));
       resting.clear({ id: botId }, { announce: false });
     },
     channels, bots, memory, host, emit, now, inbox,

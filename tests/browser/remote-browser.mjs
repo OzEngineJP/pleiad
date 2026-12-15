@@ -46,6 +46,7 @@ const send = (res, body, type = 'text/html', headers = {}) =>
   res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', ...headers }).end(body);
 const modules = new Map();
 let shellOrigin;
+let deliveryStopped = false;
 const claimsOf = ticket => JSON.parse(Buffer.from(ticket.split('.')[1], 'base64url'));
 
 async function listen(handler, hostname = '127.0.0.1') {
@@ -201,6 +202,12 @@ try {
     await pc.runTurn({ sessionId, prompt: 'echo:hello-' + name }, { ms: 20_000 });
     const loader = await listen((req, res) => {
       const { pathname } = new URL(req.url, 'http://localhost');
+      if (deliveryStopped && name === 'desk' && pathname === '/_pleiad-remote/browser-service-worker.mjs') {
+        return send(res, `
+          self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+          self.addEventListener('activate', event => event.waitUntil(self.registration.unregister()));
+        `, 'text/javascript', { 'service-worker-allowed': '/' });
+      }
       if (pathname === LOADER_PATH) return send(res, '<!doctype html><style>html,body{margin:0;height:100%}</style><p id="status"></p><iframe id="view" style="width:98%;height:90%"></iframe><script type="module" src="/_pleiad-remote/loader.mjs"></script>');
       if (pathname === '/_pleiad-remote/loader.mjs') return send(res,
         `import { startHostLoader } from './browser-loader.mjs';
@@ -228,7 +235,10 @@ startHostLoader({
   }
 
   for (const engine of engines) {
-    const browser = await playwright[engine].launch({ executablePath: process.env['PW_' + engine.toUpperCase()] });
+    const browser = await playwright[engine].launch({
+      executablePath: process.env['PW_' + engine.toUpperCase()],
+      args: engine === 'chromium' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [],
+    });
     const scenarios = [];
     try {
       const context = await browser.newContext({ acceptDownloads: true });
@@ -377,6 +387,17 @@ startHostLoader({
         const callButton = views[i].locator('body > main > header.top .vc-call');
         if (status.access === 'remote') await callButton.first().waitFor({ state: 'visible', timeout: 15_000 });
         assert.equal(await callButton.count() > 0, status.access === 'remote', 'call button should show only for the remote scope');
+        if (engine === 'chromium' && status.access === 'remote') {
+          const recording = await views[i].locator('html').evaluate(async () => {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            try {
+              return stream.getAudioTracks().some(track => track.readyState === 'live');
+            } finally {
+              for (const track of stream.getTracks()) track.stop();
+            }
+          });
+          assert.ok(recording, 'Plus の内側の画面でマイクを使える');
+        }
         const shotDir = process.env.PW_REMOTE_VOICE_SHOTS;
         if (shotDir && status.access === 'remote') {
           await mkdir(shotDir, { recursive: true });
@@ -570,6 +591,21 @@ startHostLoader({
       }
       scenarios.push('download link on each host');
 
+      {
+        const loader = page.frameLocator('#desk').locator('html');
+        deliveryStopped = true;
+        // The stand-in worker unregisters itself as soon as it activates. Firefox settles update() in the same
+        // millisecond as install and activation, so either order is possible: update() resolves, or it rejects
+        // because the registration was already uninstalled. Both mean the stand-in ran. The wait below decides.
+        await loader.evaluate(async () => {
+          await (await navigator.serviceWorker.ready).update().catch(error => {
+            if (!/registration has been uninstalled since the update was scheduled/.test(error.message)) throw error;
+          });
+        });
+        await until(() => loader.evaluate(async () => !(await navigator.serviceWorker.getRegistration())), 'worker unregistered');
+        deliveryStopped = false;
+      }
+
       await page.evaluate(value => {
         window.unmount('desk');
         window.mount(value);
@@ -583,6 +619,13 @@ startHostLoader({
         const content = await organization.locator('body').innerText({ timeout: 2_000 }).catch(() => '');
         throw new Error(`Organization host view did not load. Loader: ${status}. Frame: ${content.slice(0, 240)}`, { cause: error });
       });
+      const registration = await page.frameLocator('#desk-org').locator('html').evaluate(async () => {
+        const { scope, updateViaCache, active } = await navigator.serviceWorker.getRegistration();
+        return { scope, updateViaCache, script: active.scriptURL };
+      });
+      assert.deepEqual(registration, { scope: desk.hostOrigin + '/', updateViaCache: 'none',
+        script: desk.hostOrigin + '/_pleiad-remote/browser-service-worker.mjs' });
+      scenarios.push('normal connection registers the worker again after delivery resumes');
       const execute = (frame, commands, initialSnapshot = false) => frame.locator('html').evaluate(async (_, { commands, initialSnapshot }) => {
         const { createHostSocket } = await import('/remote/browser-view.mjs');
         const app = createHostSocket(new URL('/ws', location.href));

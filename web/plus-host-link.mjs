@@ -4,7 +4,7 @@
 //
 // 状態は 4 つに分けて見せる（「接続が切れました」は、つながっていたものが本当に切れたときだけ）:
 //   つなぐ途中（idle・loading-hosts・connecting）: 何も変えない
-//   待っている・止まっている（クラウドのホストが止まっている・起動中・使える PC が無い・PC の許可が要る…）: 理由と次の一手の案内（notice）
+//   待っている・止まっている（クラウドのホストが止まっている・起動中・使えるホストが無い・PC の許可が要る…）: 理由と次の一手の案内（notice）
 //   待っても戻らない（ログアウト・権限・版）: 止まった案内（HELD）
 //   本当に切れた（reconnecting）: 「接続が切れました。再接続しています…」
 //
@@ -32,14 +32,13 @@ function canWake(status, nowMs) {
  * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
  * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm'|'approve', dialog?: boolean, poll?: boolean, sendable?: boolean, params?: object }}
  */
-export function noticeOf({ state, readOnly, reason, cloudEnabled, host, code, name, pcs }) {
+export function noticeOf({ state, readOnly, reason, cloudEnabled, host, code, name }) {
   switch (state) {
     // 選んだ PC の Pleiad が古く、ブラウザーから開けない（PC で更新すれば、やり直しでつながる）
     case 'update-required': return { id: 'updatePc', action: 'retry', params: { host: host?.name || name || host?.id || '' } };
     case 'approval-required': return { id: 'approve', action: 'approve', params: { host: host?.name || host?.id || '' } };
     case 'approval-waiting': return { id: 'approving', params: { host: host?.name || host?.id || '', code: code ?? '' } };
     case 'cloud-starting': return null;
-    case 'choose-pc': return { id: 'pickPc', choices: pcs ?? [] };
     case 'cloud-stopped':
     case 'cloud-unavailable': {
       // 名簿の外・空きが無い・クレジット切れ・台数上限は、そのままでは起こせない案内
@@ -158,10 +157,6 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
   }
 
   function act(action) {
-    if (action.startsWith('pc:')) return run(() => {
-      wait('connecting');
-      if (!plusHost.choosePc?.(action.slice(3))) throw new Error('PC host unavailable');
-    });
     if (action === 'start') {
       const { status } = plusHost;
       if (status.state === 'cloud-stopped' && status.reason && !COULD_NOT_START[status.reason] && !canWake(status, now())) {

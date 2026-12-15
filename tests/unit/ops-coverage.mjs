@@ -1,15 +1,19 @@
 // 操作の一覧の載せ忘れを落とす lint（tests/lint-ops.mjs。T1 WS のコマンドの網羅・T2 prefs のキーの網羅）と、その自己診断。
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
-import { COMMANDS } from '../../core/protocol.mjs';
+import { COMMANDS, EVENTS } from '../../core/protocol.mjs';
+import { BACKEND_EVENTS } from '../../core/backends/contract.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createRegistry, defineOp, defineSetting } from '../../core/ops/registry.mjs';
 import { HUMAN_ONLY, HUMAN_ONLY_COMMANDS, HUMAN_ONLY_SETTINGS, HUMAN_ONLY_OPS } from '../../core/ops/policy.mjs';
-import { KINDS, checkCoverage, formatBaseline, readBaseline, scanPrefKeys, scanSetPrefCalls, shrinkBaseline } from '../lint-ops.mjs';
+import { DYNAMIC_EVENT_TYPE_SITES, EVENT_SCAN_EXCEPTIONS, KINDS, checkCoverage, checkEmittedEvents, scanEmittedEventTypes, formatBaseline, readBaseline, scanPrefKeys, scanSetPrefCalls, shrinkBaseline } from '../lint-ops.mjs';
 
 export const name = 'ops-coverage';
-export const title = '操作の一覧の載せ忘れ: WS のコマンド・prefs のキーの網羅と、store.setPref を一覧の外から呼んでいないこと（ラチェット）';
+export const title = '操作の一覧の載せ忘れ: WS のコマンド・prefs のキー・画面へ送る出来事の種類の網羅と、store.setPref を一覧の外から呼んでいないこと（ラチェット）';
 
-const op = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, legacyCommand, handler: () => ({}) });
+const op = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, whenStopped: 'wake', legacyCommand, handler: () => ({}) });
 const setting = (key, prefKeys) => defineSetting({ key, summary: `agent:settings.${key}`, risk: 'read', schema: z.string(), default: '', read: () => '', write: () => {}, ...(prefKeys ? { prefKeys } : {}) });
 const rules = (problems) => problems.map((p) => p.rule).sort().join(',');
 
@@ -25,7 +29,7 @@ export default async function (t) {
   t.ok('store.setPref を直に呼ぶ箇所はすべて印（ops-allow-setpref）つきで、savePref の出口が 1 つある', setPrefCalls.length > 0 && setPrefCalls.every((c) => c.allowed)
     && setPrefCalls.some((c) => c.file === 'core/server.mjs' && c.allowed), JSON.stringify(setPrefCalls));
   t.ok('設定の一覧の書ける設定は、内部だけが更新する表などを除いて全部',
-    registry.settings.filter((x) => x.readOnly).map((x) => x.key).sort().join(',') === 'addedContext,repoDefaults');
+    registry.settings.filter((x) => x.readOnly).map((x) => x.key).sort().join(',') === 'repoDefaults');
   t.ok('除外表の理由の種類が決められたものだけ', Object.values(baseline.commands).every((k) => KINDS.includes(k)));
   t.ok('invoke は gateway として載っている', baseline.commands.invoke === 'gateway');
   t.ok('human-only の除外表に承認モード・承認の応答・秘密・リモートのペアリングがある',
@@ -79,7 +83,7 @@ export default async function (t) {
   t.ok('自己診断: 印が減ったら上限を下げさせる', check(good, { calls: [] }) === 'setpref-allowed-shrank');
 
   const checkFive = (b, { reg = empty, cmds = commands } = {}) => rules(checkCoverage({ baseline: b, commands: cmds, registry: reg, prefKeys: [], setPrefCalls: [call(true)], humanOnly: five }));
-  const humanOp = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'human-only', input: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, legacyCommand, handler: () => ({}) });
+  const humanOp = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'human-only', input: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, whenStopped: 'wake', legacyCommand, handler: () => ({}) });
   t.ok('自己診断: human-only が 5 つの一覧の中なら通る', checkFive(good) === '');
   t.ok('自己診断: 5 つに当たらないコマンドを human-only にすると落ちる', checkFive({ ...good, commands: { ...good.commands, b: 'human-only' } }) === 'human-only-outside');
   t.ok('自己診断: 5 つに当たるコマンドを todo のままにすると落ちる', checkFive({ ...good, commands: { ...good.commands, a: 'ui-internal', c: 'todo' }, todoMax: 1 }) === 'human-only-missing');
@@ -94,4 +98,36 @@ export default async function (t) {
     JSON.stringify(shrunk.commands) === JSON.stringify({ b: 'ui-internal', c: 'human-only' }) && shrunk.todoMax === 0 && shrunk.setPrefAllowed === 1, JSON.stringify(shrunk));
   const grown = shrinkBaseline({ baseline: good, commands: new Set([...commands, 'd']), registry: empty, setPrefCalls: [call(true), call(true), call(true)] });
   t.ok('自己診断: --update-baseline は足さない', !('d' in grown.commands) && grown.todoMax === 1 && grown.setPrefAllowed === 1);
+  // ---- T3 画面へ送る出来事の種類の網羅（core/ を読んで、EVENTS ∪ BACKEND_EVENTS に無い種類を落とす）
+  const wire = new Set([...EVENTS, ...Object.keys(BACKEND_EVENTS)]);
+  const scanned = scanEmittedEventTypes();
+  const eventProblems = checkEmittedEvents({ scanned, wire });
+  t.ok('T3 core/ が画面へ送る出来事の type は、すべて EVENTS か BACKEND_EVENTS にある（読めない形は許可の一覧に理由付きで載っている）', eventProblems.length === 0, eventProblems.map((p) => `${p.rule}: ${p.message}`).join(' / '));
+  t.ok('T3 走査が実際に拾えている（リテラルの送り口が 300 か所以上）', scanned.types.length >= 300, String(scanned.types.length));
+  t.ok('T3 読めない形の許可と画面へ行かないものの許可の全部に理由がある', [...EVENT_SCAN_EXCEPTIONS, ...DYNAMIC_EVENT_TYPE_SITES].every((row) => typeof row[row.length - 1] === 'string' && row[row.length - 1].length > 0));
+
+  const withFixture = (files, fn) => {
+    const root = mkdtempSync(path.join(tmpdir(), 'ops-events-'));
+    try {
+      for (const [rel, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); writeFileSync(path.join(root, rel), text); }
+      return fn(scanEmittedEventTypes(root));
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  };
+  const fixtureWire = new Set(['known', 'a', 'b']);
+  const checkFixture = (files, opts = {}) => withFixture(files, (s) => rules(checkEmittedEvents({ scanned: s, wire: fixtureWire, exceptions: [], dynamicSites: [], ...opts })));
+  t.ok('自己診断: EVENTS に無い種類を emitGlobal で送ると落ちる', checkFixture({ 'core/x.mjs': "emitGlobal({ type: 'newThingChanged', sessionId: null });\n" }) === 'event-undeclared');
+  t.ok('自己診断: type が先頭でなくても拾う・emit・event:・const event = の形も拾う', withFixture({ 'core/x.mjs': "emitGlobal({ sessionId: null, type: 'p1' });\nemit({ type: 'p2' });\nsend({ kind: 'event', event: { type: 'p3' } });\nconst event = { type: 'p4' };\n" }, (s) => s.types.map((x) => x.type).join()) === 'p1,p2,p3,p4');
+  t.ok('自己診断: 載っている種類は通る', checkFixture({ 'core/x.mjs': "emitGlobal({ type: 'known' });\n" }) === '');
+  t.ok('自己診断: 三項の両方の種類を見る（?. には惑わされない）', checkFixture({ 'core/x.mjs': "emitGlobal({ type: r?.ok ? 'a' : 'zzz' });\n" }) === 'event-undeclared'
+    && checkFixture({ 'core/x.mjs': "emitGlobal({ type: r?.ok ? 'a' : 'b' });\n" }) === '');
+  t.ok('自己診断: コメントの中の送り口は拾わない', checkFixture({ 'core/x.mjs': "// emitGlobal({ type: 'zzz' });\n/* emit({ type: 'yyy' }) */\n" }) === '');
+  t.ok('自己診断: 入れ子のオブジェクトの type は拾わない', checkFixture({ 'core/x.mjs': "emitGlobal({ type: 'known', data: { type: 'zzz' } });\n" }) === '');
+  t.ok('自己診断: type を式で組み立てた送り口は、許可が無いと落ちる（読めない形を黙って通さない）', checkFixture({ 'core/x.mjs': 'emitGlobal({ type: `${a}.done`, x: 1 });\nemit({ type });\n' }) === 'event-dynamic,event-dynamic');
+  t.ok('自己診断: 理由付きで許可した読めない形は通る・許可が古くなれば落ちる',
+    checkFixture({ 'core/x.mjs': 'emit({ type: kind });\n' }, { dynamicSites: [['core/x.mjs', 'kind', '種類は呼び出し側の表で閉じている']] }) === ''
+    && checkFixture({ 'core/x.mjs': "emit({ type: 'known' });\n" }, { dynamicSites: [['core/x.mjs', 'kind', '種類は呼び出し側の表で閉じている']] }) === 'event-dynamic-stale');
+  t.ok('自己診断: 画面へ行かない内部の message の許可は、そのファイルのその種類だけに効き、無くなれば落ちる',
+    checkFixture({ 'core/x.mjs': "emit({ type: 'zzz' });\n" }, { exceptions: [['core/x.mjs', 'zzz', '内部の message']] }) === ''
+    && checkFixture({ 'core/y.mjs': "emit({ type: 'zzz' });\n" }, { exceptions: [['core/x.mjs', 'zzz', '内部の message']] }) === 'event-exception-stale,event-undeclared'
+    && checkFixture({ 'core/x.mjs': "emit({ type: 'known' });\n" }, { exceptions: [['core/x.mjs', 'zzz', '内部の message']] }) === 'event-exception-stale');
 }

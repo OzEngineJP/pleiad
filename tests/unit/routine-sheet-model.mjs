@@ -1,16 +1,18 @@
+import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
+import { withPage } from '../lib/channels-page.mjs';
 // ルーティンの編集のシート・脇・見出しの決まりごと（web/channels/routine-model.mjs・routine-store.mjs。DOM に触れない）と、入口の配線。
 // 画面の打鍵は tests/browser/routine-sheet.cjs。
-import { readFileSync } from 'node:fs';
 import {
-  KINDS, DISABLED_KINDS, defaultTrigger, defaultRoutineMode, validRoutineMode, newDraft, fromRoutine, switchKind, fieldsOf, sameDraft, validate,
+  KINDS, DISABLED_KINDS, deviceZone, defaultTrigger, defaultRoutineMode, validRoutineMode, newDraft, fromRoutine, switchKind, fieldsOf, sameDraft, validate,
   parseCron, nextCron, describeCron, nextRun, dayKind, sortForSide, lastFailed, listOf, applyChange, minutesText, triggerText, daysText, timeText,
 } from '../../web/channels/routine-model.mjs';
+import { nextFireAt } from '../../web/channels/routine-schedule.mjs';
 import { createRoutineStore, getRoutineStore, routineStoreEvent } from '../../web/channels/routine-store.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'routine-sheet-model';
 export const title = 'ルーティンの編集: 検査・保存する欄・cron の見積もり・脇の並べ方・一覧の写し・入口の配線';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
 const fmtTime = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
@@ -72,7 +74,7 @@ export default async function (t) {
   t.ok('cron: 平日の 9:00 の次は、土曜からなら月曜 10/5', fmtTime(nextCron('0 9 * * 1-5', at(2026, 10, 3, 10, 0))) === '10/5 9:00', fmtTime(nextCron('0 9 * * 1-5', at(2026, 10, 3, 10, 0))));
   t.ok('cron: 今ちょうどの分は含めない（その次）', fmtTime(nextCron('30 9 * * *', at(2026, 10, 5, 9, 30))) === '10/6 9:30' && fmtTime(nextCron('30 9 * * *', at(2026, 10, 5, 9, 29))) === '10/5 9:30');
   t.ok('cron: 日と曜日の両方を指定したときはどちらかに合えばよい（OR）', fmtTime(nextCron('0 0 1 * 1', at(2026, 10, 3, 0, 0))) === '10/5 0:00' && fmtTime(nextCron('0 0 1 * 1', at(2026, 10, 30, 12, 0))) === '11/1 0:00');
-  t.ok('cron: 月の指定・うるう日（2/29）を見る。1 年先までに無ければ null', fmtTime(nextCron('0 12 29 2 *', at(2027, 12, 1))) === '2/29 12:00' && nextCron('0 12 31 2 *', at(2026, 3, 1)) === null && nextCron('0 12 29 2 *', at(2026, 3, 1)) === null);
+  t.ok('cron: 月の指定・うるう日（2/29）を見る。サーバーと同じ探索（数年先まで）でも無ければ null', fmtTime(nextCron('0 12 29 2 *', at(2027, 12, 1))) === '2/29 12:00' && nextCron('0 12 31 2 *', at(2026, 3, 1)) === null && nextCron('0 12 29 2 *', at(2026, 3, 1)) === at(2028, 2, 29, 12, 0));
   t.ok('cron: 読めない式は null', nextCron('x', 0) === null);
   t.ok('cron の読み下し: 毎日・平日・曜日の指定。それ以外は null', JSON.stringify(describeCron('0 9 * * *')) === '{"kind":"daily","at":"09:00"}'
     && JSON.stringify(describeCron('30 7 * * 1-5')) === '{"kind":"weekdays","at":"07:30"}' && JSON.stringify(describeCron('0 9 * * 1,4')) === '{"kind":"weekly","at":"09:00","days":[1,4]}'
@@ -120,6 +122,7 @@ export default async function (t) {
   const calls = [];
   let fail = true;
   const host = { invoke: async (op, args) => { calls.push(op); if (fail) throw new Error('unknown op'); return { routines: [{ id: 'r_1', name: 'a', botId: 'b_owl', channelId: 'c_1', nextAt: 5 }, { id: 'r_2', name: 'b', botId: 'b_lynx', channelId: 'c_1' }] }; } };
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   let clock = 1000;
   const store = createRoutineStore(host, { now: () => clock, backoff: [5, 5] });
   let notified = 0;
@@ -162,28 +165,80 @@ export default async function (t) {
   offSecond();
   t.ok('購読が無い間の出来事のあとは、次の購読で読み直す', refreshCalls.length === 2, `${refreshCalls.length} 回`);
 
-  // ---- ホストごとの写し: 実 ID の手元は 'local' と同じ鍵、ほかのホストは別の一覧。出来事は届いたホストだけへ当てる
+  // ---- ホストごとの写し: 手元は実 ID の鍵、ほかのホストは別の一覧。出来事は届いたホストだけへ当てる
   const scopedCalls = [];
   const scopedHost = {
-    ownHostId: () => 'host-local',
-    invokeBase: async (op) => { scopedCalls.push(['local', op]); return { routines: [{ id: 'r_local', name: 'local' }] }; },
+    invokeBase: async (op) => { scopedCalls.push(['hostownzzzzzzzzzzzzl56od73', op]); return { routines: [{ id: 'r_local', name: 'local' }] }; },
     invokeOn: async (hostId, op) => { scopedCalls.push([hostId, op]); return { routines: [{ id: `r_${hostId}`, name: hostId }] }; },
   };
-  const localStore = getRoutineStore(scopedHost, 'local');
-  const studioStore = getRoutineStore(scopedHost, 'studio');
-  t.ok('手元の実 ID は local と同じ store、ほかのホストは別の store', getRoutineStore(scopedHost, 'host-local') === localStore && studioStore !== localStore);
+  const localStore = getRoutineStore(scopedHost, 'hostownzzzzzzzzzzzzl56od73');
+  const studioStore = getRoutineStore(scopedHost, 'studiozzzzzzzzzzzzzzzzzzzz');
+  t.ok('手元の ID を省いても同じ store、ほかのホストは別の store', getRoutineStore(scopedHost) === localStore && studioStore !== localStore);
   await Promise.all([localStore.refresh(), studioStore.refresh()]);
-  t.ok('一覧は混ざらない（local・studio に分かれて読む）', localStore.list().map((r) => r.id).join() === 'r_local' && studioStore.list().map((r) => r.id).join() === 'r_studio'
-    && scopedCalls.some(([h, op]) => h === 'local' && op === 'routines.list') && scopedCalls.some(([h, op]) => h === 'studio' && op === 'routines.list'), JSON.stringify(scopedCalls));
-  routineStoreEvent(scopedHost, { type: 'routinesChanged', hostId: 'studio', routine: { id: 'r_s2', name: 'remote only' } });
+  t.ok('一覧は混ざらない（local・studio に分かれて読む）', localStore.list().map((r) => r.id).join() === 'r_local' && studioStore.list().map((r) => r.id).join() === 'r_studiozzzzzzzzzzzzzzzzzzzz'
+    && scopedCalls.some(([h, op]) => h === 'hostownzzzzzzzzzzzzl56od73' && op === 'routines.list') && scopedCalls.some(([h, op]) => h === 'studiozzzzzzzzzzzzzzzzzzzz' && op === 'routines.list'), JSON.stringify(scopedCalls));
+  routineStoreEvent(scopedHost, { type: 'routinesChanged', hostId: 'studiozzzzzzzzzzzzzzzzzzzz', routine: { id: 'r_s2', name: 'remote only' } });
   t.ok('hostId 付きの routinesChanged はそのホストだけへ当てる', studioStore.list().length === 2 && localStore.list().length === 1);
   routineStoreEvent(scopedHost, { type: 'routinesChanged', routine: { id: 'r_l2', name: 'local only' } });
   t.ok('hostId の無い routinesChanged は手元だけへ当てる', localStore.list().length === 2 && studioStore.list().length === 2);
 
-  // ---- 配線（ソースの文字列。画面を持たないテストで、つなぎ忘れを見つける）
-  const index = read('web/channels/index.mjs'), sidebar = read('web/channels/sidebar.mjs'), feed = read('web/channels/feed.mjs'), sheet = read('web/channels/routine-sheet.mjs');
-  t.ok('入口: index.mjs がルーティンの経路を開く・脇が行と＋を持つ・見出しがボタンを置く', /routines\.open\(\{ routineId: view\.id/.test(index) && /openRoutine\(\{ routineId/.test(sidebar) && /sortForSide/.test(sidebar) && /headingButton\(host, ch/.test(feed));
-  t.ok('シートは routines.* の操作だけを呼ぶ（新しい WS コマンドを足さない）', ['create', 'update', 'pause', 'resume', 'delete', 'run', 'get'].every((op) => sheet.includes(`routines.${op}`)) && !/cmd\('(?!modes)/.test(sheet.replace(/host\.cmd\('modes'/g, '')));
-  t.ok('試しに動かすは dryRun: true で呼ぶ', /routines\.run', \{ routineId: id, dryRun: true \}/.test(sheet));
-  t.ok('選べない種類はモデルに従う', /DISABLED_KINDS/.test(sheet));
+  await withPage(async ui => {
+    const saved = [], trials = [];
+    const service = {
+      openRoutineDialog: ui.openRoutineDialog,
+      loadModes: async () => ({ modes: MODES }),
+      async invoke(op, args) {
+        if (op === 'bots.list') return { bots: [{ id: 'b_owl', backend: 'claude', name: 'Owl' }] };
+        if (op === 'channels.list') return { channels: [{ id: 'c_daily', kind: 'channel', name: 'daily' }] };
+        if (op === 'routines.run') trials.push(args);
+        if (op === 'routines.get') return { ...base(), id: args.routineId };
+        if (op === 'routines.update') { saved.push(args); return { ...args, id: args.routineId }; }
+        return {};
+      },
+    };
+    const sheet = createRoutineSheet(service, { onClose() {} });
+    await sheet.open({ routineId: 'r1' });
+    const name = document.getElementById('rsName');
+    t.ok('編集を開くと保存済みの名前が出る', name.value === base().name);
+    for (const value of ['', '夕方のまとめ']) {
+      name.value = value;
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('rsSave').click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('空欄は保存せず、有効な名前だけ保存する', saved.length === (value ? 1 : 0));
+    }
+    t.ok('変更したルーティンが脇の一覧にも反映される', saved[0]?.routineId === 'r1'
+      && getRoutineStore(service).get('r1')?.name === '夕方のまとめ');
+    await sheet.open({ routineId: 'r1' });
+    document.getElementById('rsTryBtn').click();
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('試しに動かす操作は保存先を指定して試行だけを頼む', trials[0]?.routineId === 'r1' && trials[0].dryRun === true);
+    sheet.dismiss();
+  });
+
+  // ---- 時刻帯: 画面で入れた時刻 = サーバーが動かす時刻。入力は端末の時刻帯で読み、見積もりもサーバーと同じ式で出す
+  {
+    const dev = deviceZone();
+    const wallIn = (ms, timeZone) => new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms);
+    t.ok('時刻帯: 新しいトリガ（毎日・毎週・間隔・cron）は作る人の端末の時刻帯を持つ。出来事・webhook は持たない',
+      ['daily', 'weekly', 'interval', 'cron'].every((k) => defaultTrigger(k).timeZone === dev) && !('timeZone' in defaultTrigger('event')) && !('timeZone' in defaultTrigger('webhook')));
+    const legacyRow = { id: 'r_1', name: '朝', botId: 'b_owl', channelId: 'c_daily', prompt: 'p', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, paused: false, timeZone: 'Etc/UTC' };
+    const opened = fromRoutine(legacyRow);
+    t.ok('時刻帯: 時刻帯の無い前の版のルーティンを開くと、いま動いている時刻帯（行の timeZone）が入る。直さず保存しても発火の時刻は変わらない',
+      opened.trigger.timeZone === 'Etc/UTC' && fieldsOf(opened).trigger.timeZone === 'Etc/UTC');
+    t.ok('時刻帯: 時刻帯を持つトリガはそのまま開く（行の timeZone で上書きしない）', fromRoutine({ ...legacyRow, trigger: { ...legacyRow.trigger, timeZone: 'Asia/Tokyo' } }).trigger.timeZone === 'Asia/Tokyo');
+    t.ok('時刻帯: 間隔（時間帯なし）は時刻帯を保存しない・時間帯ありなら保存する',
+      !('timeZone' in fieldsOf({ ...base(), trigger: { kind: 'interval', minutes: 30, timeZone: dev } }).trigger)
+      && fieldsOf({ ...base(), trigger: { kind: 'interval', minutes: 30, window: { from: '09:00', to: '18:00' }, timeZone: dev } }).trigger.timeZone === dev);
+    // 画面の見積もり = サーバーの nextFireAt（同じ関数）。クラウドのホスト（UTC）に PC（JST）から作っても、入れた時刻が実際の時刻
+    const after = Date.UTC(2026, 11, 14, 0, 0);
+    const tokyoCron = { kind: 'cron', expr: '0 9 28 * *', timeZone: 'Asia/Tokyo' };
+    t.ok('時刻帯: 見積もり（nextRun）は、トリガの時刻帯で数える（`0 9 28 * *` の Asia/Tokyo は 12/28 00:00Z = 9:00 JST）。UTC なら 09:00Z',
+      nextRun(tokyoCron, after) === Date.UTC(2026, 11, 28, 0, 0) && nextRun({ ...tokyoCron, timeZone: 'UTC' }, after) === Date.UTC(2026, 11, 28, 9, 0) && wallIn(nextRun(tokyoCron, after), 'Asia/Tokyo') === '09:00');
+    t.ok('時刻帯: 毎日・毎週・cron の見積もりも、サーバー（nextFireAt）と同じ瞬間になる（間隔は画面で見積もらない）', [
+      { kind: 'daily', at: '09:00', weekdaysOnly: false, timeZone: 'Asia/Tokyo' }, { kind: 'daily', at: '09:00', weekdaysOnly: true, timeZone: 'America/New_York' }, { kind: 'weekly', days: [1], at: '07:00', timeZone: 'Asia/Tokyo' },
+      { kind: 'cron', expr: '*/15 9-17 * * 1-5', timeZone: 'Europe/London' },
+    ].every((tr) => nextRun(tr, after) === nextFireAt(tr, after) && nextRun(tr, after) !== null));
+    t.ok('時刻帯: 見積もりの時刻帯を省けば端末の時刻帯（画面の入力はそれで読む）', nextCron('0 9 * * *', after) === nextCron('0 9 * * *', after, dev));
+  }
 }

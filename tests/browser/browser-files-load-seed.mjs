@@ -1,9 +1,11 @@
 // tests/browser/browser-files-load.cjs の種。右の欄のファイルの読み直しと待っている間の見せ方を確かめるための、
 // 使い捨てのリポジトリと fake の会話を 1 つ作る。リポジトリには文書・コード・表・HTML と、未追跡の 300 ファイル（変更の件数が重くなる量）を置く。
 // 使い方: node tests/browser/browser-files-load-seed.mjs <空のデータ置き場> <リポジトリを作る空のフォルダー>
+import '../lib/source-read-guard.cjs';
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 const [dir, repo] = process.argv.slice(2);
 if (!dir || !repo) throw new Error("usage: node browser-files-load-seed.mjs <data dir> <repo dir>");
@@ -44,7 +46,7 @@ fs.writeFileSync(path.join(dir, "presents", `${id}.jsonl`), [
   { at: iso(at + 61_000), kind: "visualization", caption: "別の題のグラフ", path: `${repo}/chart.html`, id: "chart", reference: reference2, by: "agent", content: chartHtml },
 ].map((line) => JSON.stringify(line) + "\n").join(""));
 fs.writeFileSync(path.join(dir, "conversations", `${id}.json`), JSON.stringify({ messages }));
-fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify({ [id]: { segments: [{ backend: "claude", nativeId: `n-${id}` }],
-  info: { sessionId: id, title: "ファイルの読み直し", cwd: repo, createdAt: at, lastModified: at + 60_000 }, backend: "fake", nativeId: null, base: messages.length } }));
-fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({ [id]: { backend: "fake", title: "ファイルの読み直し", cwd: repo, createdAt: at, lastModified: at + 60_000 } }));
+writeConversationIndex(dir, { [id]: { segments: [{ backend: "claude", nativeId: `n-${id}` }],
+  info: { sessionId: id, title: "ファイルの読み直し", cwd: repo, createdAt: at, lastModified: at + 60_000 }, backend: "fake", nativeId: null, base: messages.length } });
+writeSessions(dir, { [id]: { backend: "fake", title: "ファイルの読み直し", cwd: repo, createdAt: at, lastModified: at + 60_000 } });
 console.log(`seeded session ${id} in ${repo} (3 committed files + 300 untracked)`);

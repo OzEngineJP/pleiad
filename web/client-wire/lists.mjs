@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 添付・一覧の書き込み・履歴の位置・行の接続メニュー・題・会話の一覧・分岐・通知の移動。
 // 元の client.mjs（分ける前）の L1499–1615 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { hostAccessLost } from '../host-connection.mjs';
 import { createHistoryLocation } from '../conversation-view.mjs';
 import { createHistoryTitle } from '../history/title.mjs';
 import { createHistoryBranches } from '../history/branches.mjs';
@@ -12,6 +13,7 @@ import { createConversationBootTitle } from '../conversation-startup.mjs';
 import { createSaveOperation } from '../generated/store.mjs';
 import { endpointOf } from '../agent-connections.mjs';
 import { app } from '../client-app.mjs';
+import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 /**
  * 小さい一覧に必ず入れておく、通知で開く会話・画面に出している会話の数（上限を超えたら古い方から外す）。
@@ -75,7 +77,7 @@ export function wireLists() {
   });
 
   ({
-    titleSaves: app.titleSaves, syncTitleControls: app.syncTitleControls, selectedMode: app.historySelectedMode, commitTitle: app.saveHistoryTitle,
+    titleSaves: app.titleSaves, syncTitle: app.syncTitleOnly, syncTitleControls: app.syncTitleControls, selectedMode: app.historySelectedMode, commitTitle: app.saveHistoryTitle,
     openMainConversationMenu: app.openMainConversationMenu, conversationContext: app.conversationContext,
     suggestTitle: app.suggestTitle,
   } = createHistoryTitle({
@@ -83,6 +85,11 @@ export function wireLists() {
     canCompactHere: app.canCompactHere, capsOf: app.capsOf, composerError: app.composerError, contextMenu: app.contextMenu, labelOf: app.labelOf, narrowView: app.narrowView, openConversationMenu: app.openConversationMenu,
     paintHeaderEntries: app.paintHeaderEntries, rowMenu: app.rowMenu, selectedBackend: app.selectedBackend, get sessionTodo() { return app.sessionTodo; }, sideNote: app.sideNote, state: app.state,
     transport: app.hostTransport, uiStore: app.uiStore, updateHeaderEntry: app.updateHeaderEntry,
+    // ほかのホスト（止まったクラウドを含む）で開いている会話の題。開いたホストから読んだ行（実行中）か、脇の一覧が持つ行
+    remoteTitle: id => {
+      const host = app.hostRouter?.currentHostId;
+      return !host || isOwnHost(host) ? null : app.openRemote?.peek(id)?.title ?? app.side?.remoteRow(host, id)?.title ?? null;
+    },
   }));
   app.bootHold = null; app.rememberedTitle = "";
   ({ inMobileShell: app.inMobileShell, rememberTitle: app.rememberTitle, readBootTitle: app.readBootTitle } = createConversationBootTitle({
@@ -100,10 +107,9 @@ export function wireLists() {
     listKeep.set(id, typeof hostId === 'string' && hostId ? hostId : null);
     if (listKeep.size > LIST_KEEP_MAX) listKeep.delete(listKeep.keys().next().value);
   };
-  // 今の会話の宛先は、開いたときにルーターが覚える（web/host-router.mjs の setCurrent）。ルーターが無い（1 つのホストだけの）画面は全部が手元
+  // 今の会話の宛先は、開いたときにルーターが覚える（web/host-router.mjs の setCurrent）。宛先が決まらない会話は NO_HOST で失敗する
   const hostRoutes = {
-    hostOfSession: id => app.hostRouter?.hostOfSession(id) ?? 'local',
-    normalizeHost: hostId => app.hostRouter?.normalizeHost(hostId) ?? (hostId || 'local'),
+    hostOfSession: id => app.hostRouter.hostOfSession(id),
   };
   app.clientSessionList = createClientSessionList({
     listWindow: {
@@ -137,6 +143,8 @@ export function wireLists() {
   // つなぎ直したら、見えていない一覧は小さい一覧から頼み直す。通知で開く会話（取り出して返す）は、その一覧に必ず入れる
   app.reconnectListWindow = () => {
     app.sessionList.reconnected();
+    // 端末に残っている保存前の下書き（更新・再起動の前に送れなかった分）も、つながったホストへ送り直す
+    void app.drafts.flush();
     const wanted = app.mobileNotify.takeOpenTarget();
     app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? null : wanted?.hostId);
     return wanted;
@@ -181,13 +189,57 @@ export function wireLists() {
 
   app.chatDelivery.initSender();
 
-  return app.plusHost?.subscribeStatus(({ state }) => {
+  // 自分のホストの口。自分の ID は接続の hello で分かるので、分かった時点で口を張って状態を追う
+  let local = null;
+  let lastState;
+  const syncLocal = state => {
+    if (state === lastState) return;
+    if (hostAccessLost(state) || local.canReadStopped || lastState === 'cloud-stopped') {
+      app.sessionList.invalidate();
+    }
+    lastState = state;
+    app.listLoaded.stoppedRetry = null;
+    if (hostAccessLost(state)) {
+      app.state.sessions = [];
+      app.listLoaded.sessions = false;
+      app.renderSessions();
+    }
+    if (local.canReadStopped) {
+      const refresh = async () => {
+        if (!local.canReadStopped) return;
+        if (app.listLoaded.stoppedRetry) {
+          app.listLoaded.stoppedRetry = null;
+          app.renderSessions();
+        }
+        try { await app.sessionList.refresh({ sessionsOnly: true }); }
+        catch {
+          if (!local.canReadStopped) return;
+          app.listLoaded.stoppedRetry = refresh;
+          app.renderSessions();
+        }
+      };
+      void refresh();
+    }
+  };
+  let offLocal = () => {};
+  const attachLocal = () => {
+    if (local) return true;
+    const id = ownHostIdOrNull();
+    if (!id) return false;
+    local = app.hostConnections.hostConnection(id);
+    offLocal = local.onState(syncLocal);
+    syncLocal(local.state);
+    return true;
+  };
+  const offHello = attachLocal() ? () => {} : app.transport.subscribe?.(frame => { if (frame.kind === 'ready' && attachLocal()) offHello?.(); }) ?? (() => {});
+  const offStatus = app.plusHost?.subscribeStatus(({ state }) => {
     if (state === 'cloud-stopped' || state === 'cloud-starting' || state === 'ready') {
       app.controls.paint();
       app.renderSessions();
       if (app.submittingMessages.has(null)) app.paintOutbox();
     }
   });
+  return () => { offHello(); offLocal(); offStatus?.(); };
 }
 function jumpToConversation(location) { return app.jumpToHistory(location); }
 function rowConnItems(...args) { return app.rowConnectionMenu.rowConnItems(...args); }

@@ -2,6 +2,7 @@
 // 利用者の実データ (~/.agent-host・%APPDATA%\Pleiad) には一切触れないため、--user-data-dir と AGENT_HOST_DATA を一時領域へ逃がす。
 'use strict';
 
+require('../lib/source-read-guard.cjs');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');

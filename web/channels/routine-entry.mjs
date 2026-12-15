@@ -5,6 +5,7 @@ import { t, fmt } from '../i18n.mjs';
 import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from './routine-store.mjs';
 import { foldRow } from '../generated/react.mjs';
 import { dayKind, triggerText, lastFailed, sortForSide } from './routine-model.mjs';
+import { isOwnHost } from '../host-ref.mjs';
 
 export const CLOCK = 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2';
 const PLUS = 'M12 5v14M5 12h14';
@@ -33,7 +34,7 @@ export function stateText(state) {
   return state === 'failed' ? `✕ ${label}` : label;
 }
 
-const hostDetail = (hostId) => (hostId === 'local' ? {} : { hostId });
+const hostDetail = (hostId) => (isOwnHost(hostId) ? {} : { hostId });
 const paintAvailability = (button, host, hostId, baseTitle = '') => {
   const reason = routineHostUnavailable(host, hostId);
   button.disabled = Boolean(reason);
@@ -50,7 +51,7 @@ const paintAvailability = (button, host, hostId, baseTitle = '') => {
  * 押すと、無ければ作るシート、あれば「そのルーティン… / ルーティンを作る」のメニュー（host.showMenu）。
  * 見出しが描き直されて外れたら、自分で購読をやめる。ほかのホストが届かないときは薄く押せなくし、理由を title に出す
  */
-export function headingButton(host, channel, hostId = 'local') {
+export function headingButton(host, channel, hostId) {
   const at = normalizeRoutineHost(host, hostId);
   const store = getRoutineStore(host, at);
   const detailHost = hostDetail(at);
@@ -97,7 +98,7 @@ export function botBlock(host) {
   add.append(glyph(PLUS), t('channels:routines.new'));
   fold.body.append(list, add);
   let botId = null, channels = new Map();
-  let hostId = 'local', store = null, offStore = null;
+  let hostId = null, store = null, offStore = null;
   const useStore = (nextHostId) => {
     const at = normalizeRoutineHost(host, nextHostId);
     if (store && at === hostId) return;
@@ -134,6 +135,6 @@ export function botBlock(host) {
   return {
     el: root,
     /** bot が替わった（null なら畳む）。channels は id → Channel（名前の字に使う）。hostId はその bot のホスト */
-    setBot(id, byId, nextHostId = 'local') { if (id) useStore(nextHostId); botId = id; channels = byId ?? channels; root.hidden = !id; if (!id) root.open = false; paint(); },
+    setBot(id, byId, nextHostId) { if (id) useStore(nextHostId); botId = id; channels = byId ?? channels; root.hidden = !id; if (!id) root.open = false; paint(); },
   };
 }

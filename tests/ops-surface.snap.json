@@ -432,6 +432,21 @@
       "input": "06829c5abea5"
     },
     {
+      "id": "app.userActive",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
       "id": "attachments.cancelImport",
       "risk": "write",
       "riskOf": false,
@@ -503,6 +518,21 @@
       },
       "legacyCommand": null,
       "input": "ca36324b5bf0"
+    },
+    {
+      "id": "bots.enabled",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
     },
     {
       "id": "bots.get",
@@ -1126,6 +1156,96 @@
       "input": "7c2b278271bc"
     },
     {
+      "id": "call.bot.add",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "6a8b1286c9e7"
+    },
+    {
+      "id": "call.bot.list",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "390915eacd10"
+    },
+    {
+      "id": "call.bot.remove",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "6a8b1286c9e7"
+    },
+    {
+      "id": "call.cancel",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "2067dec9d428"
+    },
+    {
+      "id": "call.candidates",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "0e14e1be8a49"
+    },
+    {
+      "id": "call.decline",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "4552cb5a6afd"
+    },
+    {
       "id": "call.ended",
       "risk": "read",
       "riskOf": false,
@@ -1138,7 +1258,22 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "613e341f9d2d"
+      "input": "8175b6a41863"
+    },
+    {
+      "id": "call.invite",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "f474a73a8b58"
     },
     {
       "id": "call.join",
@@ -1153,7 +1288,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "01779c732390"
+      "input": "073e80bb0492"
     },
     {
       "id": "call.leave",
@@ -1168,7 +1303,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "e170dba3d760"
+      "input": "6c67522b1360"
     },
     {
       "id": "call.pagesPolicy",
@@ -1186,6 +1321,21 @@
       "input": "f0341711c9ad"
     },
     {
+      "id": "call.pending",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "7df320391b56"
+    },
+    {
       "id": "call.rooms",
       "risk": "read",
       "riskOf": false,
@@ -1198,7 +1348,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "25c7d85c859a"
+      "input": "7df320391b56"
     },
     {
       "id": "call.setPagesPolicy",
@@ -1228,7 +1378,22 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "9661181df886"
+      "input": "6cb8e61d1892"
+    },
+    {
+      "id": "call.snapshot",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "318c1f76fc87"
     },
     {
       "id": "call.state",
@@ -1243,7 +1408,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "9afb529d1300"
+      "input": "ce0a8dbe01b5"
     },
     {
       "id": "call.transcript",
@@ -1258,7 +1423,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "371d9c838813"
+      "input": "5621b80066e2"
     },
     {
       "id": "callPages.info",
@@ -1288,7 +1453,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "273bfe474413"
+      "input": "700e4fcf3992"
     },
     {
       "id": "channels.archive",
@@ -1588,7 +1753,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "4f7045986e01"
+      "input": "92cebb6e42c7"
     },
     {
       "id": "channels.react",
@@ -4342,7 +4507,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "c3fe04bb0f37"
+      "input": "39a30bbc26f7"
     },
     {
       "id": "routines.delete",
@@ -4515,7 +4680,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "7596e579e00f"
+      "input": "c83e542155cd"
     },
     {
       "id": "secrets.answerRequest",
@@ -6411,15 +6576,6 @@
       "writable": true,
       "prefKeys": [
         "account"
-      ]
-    },
-    {
-      "key": "addedContext",
-      "risk": "guarded",
-      "riskOf": false,
-      "writable": false,
-      "prefKeys": [
-        "addedContext"
       ]
     },
     {

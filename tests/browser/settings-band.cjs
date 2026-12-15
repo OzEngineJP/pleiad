@@ -1,6 +1,6 @@
 // playwright-cli run-code --filename=tests/browser/settings-band.cjs
-// 作業中の設定の変更（docs/design-system.md「作業中の設定の変更」）: 帯「以下の設定に変更予定」・［今すぐ変える］・［取り消す］・会話の跡の行。
-// fake バックエンドを別ポート・別のデータ置き場で立て、最初の案内を済ませてから流す（docs/dev-verification.md「fake で画面を出す」）。
+// 作業中の設定の変更（docs/design-system.md）: 帯「以下の設定に変更予定」・［今すぐ変える］・［取り消す］・会話の跡の行。
+// fake バックエンドを別ポート・別のデータ置き場で立て、最初の案内を済ませてから流す（docs/dev-verification.md）。
 // fake は "slow" で中断されるまで走る。fake のエフォートはその場で切り替えられる（止めずに効かせる）。
 async page => {
   const checks = [];
@@ -50,8 +50,13 @@ async page => {
   });
   await page.reload();
   await page.setViewportSize({ width: 1280, height: 820 });
+  // 再読み込みで開いた会話と、新しく作った会話を区別する。作成中の仮の行には送らない。
+  const previous = await page.locator('#groups .row.sel[data-session]').getAttribute('data-session');
   await page.locator('#newSession').click();
-  await wait(800);
+  await page.waitForFunction(before => {
+    const id = document.querySelector('#groups .row.sel')?.dataset.session;
+    return id && id !== before && !id.startsWith('pending-');
+  }, previous);
   await page.locator('#prompt').fill('slow');
   await page.locator('#send').click();
   await page.waitForFunction(() => document.querySelector('.row.sel .run'));

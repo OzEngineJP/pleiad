@@ -1,4 +1,4 @@
-// 映像のフレームを <img> に描き、描き終えたら ack を返す部品（docs/specs/web.md「リモートから見る」）。
+// 映像のフレームを <img> に描き、描き終えたら ack を返す部品（docs/specs/web.md）。
 // エージェントの Chrome の窓の右パネル（web/chrome-panel.mjs）が使う。
 // フレームは WS の screencast メッセージ（{ seq, data（JPEG の base64）, metadata }）。ホストは ack を受けるまで次を出さないので、
 // 描き終えた（load）ときに onAck(seq) を呼ぶ。
@@ -52,6 +52,7 @@ export function createScreencastInput({ surface, img, mountSheet, getFrame, send
     if (event.target !== surface && event.target !== img) return;
     if (event.button !== 0) return;
     const point = coords(event); if (!point) return;
+    cursorPoint = null; // 押す直前の移動で予約した問い合わせも、ドラッグ中に送らない。
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY }); surface.setPointerCapture?.(event.pointerId);
     if (pointers.size === 2) {
       clearTimeout(longTimer); cancelTap(); phoneInput?.blur();

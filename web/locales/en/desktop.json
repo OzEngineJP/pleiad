@@ -54,6 +54,11 @@
     "back": "Back"
   },
   "notifications": {
+    "callTitle": "Incoming call from {{name}}",
+    "callStarted": "Started a call in {{place}}",
+    "callPlain": "Started a call",
+    "decline": "Decline",
+    "accept": "Join",
     "completed": "Work finished",
     "failed": "Work failed",
     "waitingReply": "Waiting for your reply",
@@ -87,6 +92,7 @@
     "versionChanged": "The target version has changed. Check the version and try again.",
     "stopFailed": "Could not confirm that the server stopped.",
     "serverVersionPending": "The desktop is on {{desktop}} and the server is on {{server}}. Finish switching the server to the desktop version before restarting or applying an update.",
+    "serverVersionRetry": "The desktop is on {{desktop}} and the server is on {{server}}. Switching the server is being retried now. Wait for it to switch, then restart or update again (the reason is shown in Settings > Updates).",
     "unknownVersion": "an unknown version",
     "quitPending": "Pleiad cannot quit while a restart or update is in progress.",
     "inProgress": "A restart or update is in progress. Try again when it finishes.",
@@ -104,6 +110,7 @@
     "rateLimitedAuth": "GitHub's request limit has been reached. Wait a while and try again.",
     "settingsReadFailed": "Could not read the update settings. Check the settings file.",
     "busy": "An update is in progress. Wait for it to finish.",
+    "switchNotWaiting": "The server switch is not waiting. Check its state.",
     "invalidSettings": "The update settings are invalid.",
     "unavailable": "Automatic updates are not available when Pleiad is started this way.",
     "checkFirst": "Check for updates before downloading.",

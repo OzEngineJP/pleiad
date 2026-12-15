@@ -1,8 +1,12 @@
 // 止まっているクラウドのホストを起こさずに、Plus の stopped-read から一覧と履歴を読む写し方。
 // 画面の部品は実行中のホストと同じ命令を使い、ここで stopped-read の形に寄せる。
 
+import { t } from './i18n.mjs';
+import { stoppedTreatment } from './stopped-treatment.mjs';
+import { placeKey } from './host-ref.mjs';
+
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
-// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読めない扱い（空）で返し、次の更新・開き直しで読み直す
+// 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取りを打ち切り、次の更新・開き直しで読み直す
 const RESTORE_POLL_LIMIT = 20;
 const RESTORE_WAIT_MAX_S = 10;
 const EMPTY_REASONS = new Set(['not_found', 'unsupported_backend', 'encrypted', 'too_large']);
@@ -22,9 +26,25 @@ export function stoppedCloudPath({ tenantId, hostId = null, kind, params = {} })
   return text ? `${base}?${text}` : base;
 }
 
-function emptyPage(kind) {
-  if (kind === 'lists') return { sessions: [], channels: [], moreSessions: 0, moreChannels: 0 };
-  if (kind === 'chat') return { messages: [], total: 0, nextBefore: null };
+// i18n-dynamic: chat.sys.bodyReason.
+// チャットの本文を読めなかった理由のうち、文言を持つもの。ここに無い reason（Plus が新しく返すもの）も、同じ案内を総称の理由で出す
+const CHAT_REASON_KEYS = new Set([
+  'not_found', 'unsupported_backend', 'encrypted', 'too_large', 'restore_failed', 'restoring', 'no_snapshot',
+]);
+
+/** 「本文を読み込めません」の案内の文。reason は stopped-read が返した理由（知らないものは総称） */
+export function chatBodyNotice(reason) {
+  const key = CHAT_REASON_KEYS.has(reason) ? reason : 'unknown';
+  return t('chat.sys.bodyUnavailable', { reason: t(`chat.sys.bodyReason.${key}`) });
+}
+
+function emptyPage(kind, reason = null) {
+  // 読めなかった一覧で前回の成功分を上書きしない。
+  if (kind === 'lists') throw stoppedFailure(t('app.noReply'));
+  // 理由つきで空のチャットは、空の会話ではなく案内を出させる（bodyReason に理由を載せ、readChat が案内の文にする）
+  if (kind === 'chat') return { messages: [], total: 0, nextBefore: null, ...(reason ? { bodyReason: reason } : {}) };
+  // 人を読めなかった・戻せなかったときは、人を出さない形（channels.people の enabled: false と同じ。呼び手は今までどおり人なしで動く）
+  if (kind === 'people') return { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null };
   return { posts: [], total: 0, nextBefore: null };
 }
 
@@ -43,26 +63,29 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   async function ready(hostId, kind, params = {}, { signal } = {}) {
     for (let polls = 0; ; polls++) {
       signal?.throwIfAborted();
-      const body = await read(hostId, kind, params);
-      // 戻せなかった（restore_failed）ものは待っても戻らない。読めない理由と同じに、空で返す
-      if (body?.state === 'restore_failed') return emptyPage(kind);
+      const body = await read(hostId, kind, params, signal);
+      signal?.throwIfAborted();
+      // 戻せなかった（restore_failed）ものは待っても戻らない。一覧は失敗、本文は空で返す
+      if (body?.state === 'restore_failed') return emptyPage(kind, 'restore_failed');
       if (body?.state === 'restoring') {
-        if (polls >= RESTORE_POLL_LIMIT) return emptyPage(kind);
+        if (polls >= RESTORE_POLL_LIMIT) return emptyPage(kind, 'restoring');
         await wait(Math.min(RESTORE_WAIT_MAX_S, Math.max(1, Number(body.retryAfter) || 1)) * 1000);
         continue;
       }
       if (body?.state !== 'ready') throw stoppedFailure(`cloud host is ${body?.state ?? 'unavailable'}`, 'host-not-stopped');
-      if (EMPTY_REASONS.has(body.reason)) return emptyPage(kind);
+      if (EMPTY_REASONS.has(body.reason)) return emptyPage(kind, body.reason);
       return body;
     }
   }
 
   async function readLists(hostId, options) {
-    return ready(hostId, 'lists', { limit: 50 }, options);
+    const lists = await ready(hostId, 'lists', { limit: 50 }, options);
+    if (lists.reason || !Array.isArray(lists.channels) || !Array.isArray(lists.sessions)) throw stoppedFailure(t('app.noReply'));
+    return lists;
   }
 
   async function readChat(hostId, args = {}, options) {
-    const key = `${hostId}\0${args.sessionId}`;
+    const key = placeKey(hostId, args.sessionId);
     if (args.older && typeof args.older === 'object') {
       const older = args.older;
       const totalBefore = chatTotals.get(key);
@@ -83,10 +106,16 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     const messages = Array.isArray(page.messages) ? page.messages : [];
     const total = Number.isInteger(page.total) ? page.total : messages.length;
     chatTotals.set(key, total);
+    // 理由つきで本文が空なら、空の会話ではなく「本文を読み込めません」の案内を運ぶ（reason の無い空の messages は今までどおり空の会話）。
+    // ready が空にしたもの（bodyReason）のほか、Plus が新しく返す reason（空の messages つき）も同じ案内にする
+    const bodyReason = messages.length === 0
+      ? page.bodyReason ?? (typeof page.reason === 'string' && page.reason ? page.reason : null)
+      : null;
     return {
       messages, presents: [], compactions: [], rebuilds: [],
       base: Math.max(0, total - messages.length), total,
       presentBase: 0, presentTotal: 0,
+      ...(bodyReason ? { bodyNotice: chatBodyNotice(bodyReason) } : {}),
     };
   }
 
@@ -95,34 +124,87 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     // 止まっている間は流れてくる出来事が無い。見張りは何もせずに終える
     if (name === 'watchSession' || name === 'unwatchSession') return null;
     if (name === 'listSessions') return (await readLists(hostId, options)).sessions ?? [];
-    if (name === 'loadSession') return readChat(hostId, args, options);
+    if (name === 'loadSession') {
+      if (args.older || !options.timeoutMs) return readChat(hostId, args, options);
+      // 復元中の待ちと全通信を合わせて打ち切る。read 自体が返らない場合も画面を解放する。
+      const limit = RESTORE_POLL_LIMIT * RESTORE_WAIT_MAX_S * 1000 + options.timeoutMs;
+      const controller = new AbortController();
+      const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+      let timer;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = Object.assign(stoppedFailure(t('app.noReply')), { noReply: true });
+          controller.abort(error);
+          reject(error);
+        }, limit);
+      });
+      try {
+        const reading = readChat(hostId, args, { signal });
+        if (args.historyRequestId) console.info('[history-request]', args.historyRequestId, 'sent-stopped');
+        return await Promise.race([reading, deadline]);
+      } finally { clearTimeout(timer); }
+    }
     throw stoppedFailure(`${name} is not readable from a stopped cloud host`, 'unsupported-stopped-read');
   }
 
   async function request(hostId, op, args = {}, options = {}) {
-    if (op === 'channels.list') {
-      const lists = await readLists(hostId, options);
-      return { channels: lists.channels ?? [] };
-    }
-    if (op === 'channels.get') {
-      const lists = await readLists(hostId, options);
-      return (lists.channels ?? []).find(channel => channel?.id === args.channelId) ?? null;
-    }
-    if (op === 'channels.read') {
-      const page = await ready(hostId, 'channel', {
-        channelId: args.channelId,
-        ...(args.threadId ? { threadId: args.threadId } : {}),
-        ...(args.limit ? { limit: args.limit } : {}),
-        ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
-      }, options);
-      return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
-    }
-    // stopped-read はチャンネルの一覧を返すが、bot と状態の名簿は返さない。読めないことにして一覧全体を落とさない
-    if (op === 'bots.list') return { bots: [] };
-    if (op === 'statuses.list') return [];
-    if (op === 'statuses.renames') return { renames: [] };
+    const read = stoppedOps.get(op);
+    if (read) return read({ readLists, ready }, hostId, args, options);
     throw stoppedFailure(`${op} is not readable from a stopped cloud host`, 'unsupported-stopped-read');
   }
 
   return { command, request, read: ready };
 }
+
+// 振り分けと実行で同じ読み取り処理の表を使う。
+const stoppedOps = new Map([
+  ['channels.list', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    return { channels: lists.channels ?? [] };
+  }],
+  ['channels.get', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    return (lists.channels ?? []).find(channel => channel?.id === args.channelId) ?? null;
+  }],
+  ['channels.read', async ({ ready }, hostId, args, options) => {
+    const page = await ready(hostId, 'channel', {
+      channelId: args.channelId,
+      ...(args.threadId ? { threadId: args.threadId } : {}),
+      ...(args.limit ? { limit: args.limit } : {}),
+      ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
+    }, options);
+    return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
+  }],
+  // 止まっている間の人（channels.people と同じ形）。外す操作は起こしてからなので、ここでは canRemove を立てない。
+  // Plus が people を持たない（404 など）ときは read が失敗する。読み手（loadChannelPeople）が握りつぶして人なしにする
+  ['channels.people', async ({ ready }, hostId, args, options) => {
+    const page = await ready(hostId, 'people', { channelId: args.channelId }, options);
+    const enabled = page.enabled === true;
+    const people = Array.isArray(page.people) ? page.people : [];
+    // Plus は ownerUid を返さない。ホストの持ち主は people の先頭（実行中の channels.people と同じ ownerUid に写す）
+    const ownerUid = enabled ? page.ownerUid ?? people[0]?.uid ?? null : null;
+    return {
+      enabled,
+      people,
+      candidates: Array.isArray(page.candidates) ? page.candidates : [],
+      canRemove: false,
+      ownerUid,
+      viewerUid: typeof page.viewerUid === 'string' ? page.viewerUid : null,
+    };
+  }],
+  ['bots.list', async ({ readLists }, hostId, args, options) => {
+    const lists = await readLists(hostId, options);
+    if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
+    // 停止中の名簿には DM の ID がない。同じ応答で閲覧を許された DM だけを結び付ける。
+    const dm = new Map(lists.channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));
+    return { bots: lists.bots.map(bot => dm.has(bot.id) ? { ...bot, dmChannelId: dm.get(bot.id) } : bot) };
+  }],
+  ['statuses.list', () => ([])],
+  ['statuses.renames', () => ({ renames: [] })],
+]);
+
+// 止まっていても読めるかは各 op の whenStopped（read）が決める。ここ（stoppedOps）は読み方だけ持ち、
+// whenStopped が read の op と同じ op が並ぶことは tests/unit/stopped-ops.mjs が確かめる
+export function canReadStoppedOp(op) { return stoppedTreatment(op) === 'read' && stoppedOps.has(op); }
+/** 読み方を持つ op（試験用） */
+export function stoppedReaderOps() { return [...stoppedOps.keys()]; }

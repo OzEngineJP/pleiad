@@ -76,7 +76,7 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
       if (c.backend !== b.id) continue;
       const acct = c.account ?? '';
       if (!byAccount.has(acct)) byAccount.set(acct, new Set());
-      if (c.model) byAccount.get(acct).add(c.model);
+      byAccount.get(acct).add(c.model);
     }
     // modelKnown が一覧を引くとき、候補のたびに取り直さないよう、1 回の確認では一覧の取りかけを分け合う（最初の呼び出しの 1 本。引数は問わない）。
     // アカウントの範囲に絞ったバックエンドは、そのアカウントの一覧を別に持つ。範囲に絞らないもの（対象がバックエンドのまま）は 1 本を全員で分け合う
@@ -89,6 +89,7 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
     const accountModels = {};
     const models = {};
     const freeModels = {};
+    const defaultModels = {};
     await Promise.all([...byAccount.entries()].map(async ([acct, set]) => {
       let target = b;
       if (acct && scopeForAccount && perAccountList(b)) {
@@ -101,23 +102,25 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
       const backend = target === b ? shared : shareModels(target);
       // アカウントごとに一覧を持つエージェントは、手元の一覧だけで読む（passive）。アカウントの数だけ一覧の CLI が並んで起きない・使用量の公開を待たせない
       const passive = perAccountList(b);
-      const entries = await Promise.all([...set].map(async m => [m, await modelKnown(backend, m, acct, { passive }).catch(() => false)]));
+      const entries = await Promise.all([...set].map(async m => [m, !m || await modelKnown(backend, m, acct, { passive }).catch(() => false)]));
       accountModels[acct] = Object.fromEntries(entries);
       for (const [m, ok] of entries) models[m] = Boolean(models[m] || ok);
-      // 使用枠を使わないモデル（一覧の行の free: true）。手元の一覧だけで足りる（passive）エージェントは一覧を引かない
-      if (!passive && typeof backend.models === 'function') {
-        const catalog = await backend.models().catch(() => null);
-        for (const [m, info] of Object.entries(catalog ?? {})) if (info?.free === true) freeModels[m] = true;
+      // 既定のモデル（''）の行は、使用量の枠を当てるために実際の id（resolvesTo）を覚える。
+      // 使用枠を使わないモデル（一覧の行の free: true）。passive では modelKnown と同じ手元の一覧を分け合う
+      if (typeof backend.models === 'function' && (!passive || set.has(''))) {
+        const catalog = await backend.models(undefined, passive ? { passive: true } : undefined).catch(() => null);
+        if (catalog?.['']?.resolvesTo) defaultModels[acct] = catalog[''].resolvesTo;
+        if (!passive) for (const [m, info] of Object.entries(catalog ?? {})) if (info?.free === true) freeModels[m] = true;
       }
     }));
-    return { models, accountModels, freeModels };
+    return { models, accountModels, freeModels, defaultModels };
   }
 
   async function one(b, wanted, deferred) {
     // accountable: アカウントを持てるエージェント（登録が無ければ、選ぶのはログイン中のアカウント）
-    const entry = { available: installed(b.id), checkedAt: null, windows: [], models: {}, accountModels: {}, freeModels: {}, accountable: Boolean(b.capabilities?.accounts) };
+    const entry = { available: installed(b.id), checkedAt: null, windows: [], models: {}, accountModels: {}, freeModels: {}, defaultModels: {}, accountable: Boolean(b.capabilities?.accounts) };
     if (!entry.available) return entry;
-    const applyKnown = k => { entry.models = k.models; entry.accountModels = k.accountModels; entry.freeModels = k.freeModels; };
+    const applyKnown = k => { entry.models = k.models; entry.accountModels = k.accountModels; entry.freeModels = k.freeModels; entry.defaultModels = k.defaultModels; };
     const first = await knownFor(b, wanted);
     applyKnown(first);
     if (anyMissing(first)) {
@@ -157,7 +160,7 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
     const list = backends();
     const next = {};
     const deferred = new Set();
-    await Promise.all(list.map(async b => { next[b.id] = await one(b, wanted, deferred).catch(() => ({ available: false, checkedAt: null, windows: [], models: {}, accountModels: {}, freeModels: {} })); }));
+    await Promise.all(list.map(async b => { next[b.id] = await one(b, wanted, deferred).catch(() => ({ available: false, checkedAt: null, windows: [], models: {}, accountModels: {}, freeModels: {}, defaultModels: {} })); }));
     state = next;
     onChange();
     // 公開した後で、一覧の確かめ直し（アカウントごとに一覧を持つエージェント）を回す。公開の遅れは、アカウントの数に比例させない
@@ -172,8 +175,8 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
     const k = await knownFor(b, await parseWanted());
     const current = state[id];
     if (!current) return;
-    if (JSON.stringify([current.models, current.accountModels, current.freeModels]) === JSON.stringify([k.models, k.accountModels, k.freeModels])) return;
-    state = { ...state, [id]: { ...current, models: k.models, accountModels: k.accountModels, freeModels: k.freeModels } };
+    if (JSON.stringify([current.models, current.accountModels, current.freeModels, current.defaultModels]) === JSON.stringify([k.models, k.accountModels, k.freeModels, k.defaultModels])) return;
+    state = { ...state, [id]: { ...current, models: k.models, accountModels: k.accountModels, freeModels: k.freeModels, defaultModels: k.defaultModels } };
     onChange();
   }
   /** 確かめ直しは 1 本で、バックエンドごとに順に回す（同じ取り直しが続けて呼んでも重ならない。一覧の CLI を並べて起こさない） */

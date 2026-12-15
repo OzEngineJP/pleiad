@@ -125,6 +125,7 @@
     "replies_other": "{{count}} 件の返信",
     "openThread": "スレッドを開く（{{count}} 件の返信）",
     "openThreadTitled": "スレッドを開く（{{title}}・{{count}} 件の返信）",
+    "openThreadEmpty": "スレッドを開く",
     "threadWorking": "作業中",
     "liveJoin": "{{a}}・{{b}}",
     "liveMore": "{{first}} ほか {{count}}",
@@ -217,7 +218,7 @@
       "notifyOn": "このチャンネルの通知を受け取る",
       "notifyHint": "切ると、完了・失敗・@あなた の通知（通知の一覧・スマホ・この PC）が届きません。承認・質問の待ちと未読の印は残ります。",
       "callPagesOn": "この組織の通話を、入った人のページに残す",
-      "callPagesHint": "切ると、通話の書き起こしはスレッドにだけ残り、入った人の「この PC › 通話の記録」には残りません。",
+      "callPagesHint": "切ると、通話の記録とスレッドへのまとめを残しません。",
       "callPagesAdminOnly": "変えられるのは、組織の owner・admin だけです。",
       "save": "保存",
       "failed": "保存できませんでした: {{error}}"
@@ -328,6 +329,8 @@
       "restingShort": "{{time}} まで休憩"
     },
     "saveFailed": "保存できませんでした: {{error}}",
+    "hostUnavailable": "作成先のホストに接続できません。",
+    "dmPending": "bot は作成済みです。ダイレクトメッセージの準備ができたら、一覧から開けます。",
     "createFailed": "作れませんでした: {{error}}",
     "notFound": "この bot は見つかりません",
     "loadFailed": "読み込めませんでした: {{error}}",
@@ -457,19 +460,27 @@
     "wake": "予約した時刻に起きました"
   },
   "call": {
+    "history": {
+      "join": "参加",
+      "missed": "{{name}} からの不在着信",
+      "unread": "不在着信",
+      "back": "折り返す",
+      "ended": "通話が終わりました · {{time}}",
+      "card": "通話 · {{time}}",
+      "started": "{{name}} が通話を始めました",
+      "short": "1 分未満",
+      "minutes": "{{count}} 分",
+      "record": "記録を開く",
+      "thread": "スレッド"
+    },
+    "updateRequired": "このホストの更新が必要です",
     "title": "通話",
     "you": "あなた",
-    "lost": "{{name}}（つながっていません）",
-    "muted": "{{name}}（マイク オフ）",
     "start": "通話を始める",
-    "leave": "通話から出る",
     "leaveShort": "退出",
     "join": "通話に入る",
     "meta_other": "{{count}} 人 · {{time}}",
-    "count_other": "{{count}} 人が通話中",
-    "sharingSelf": "「{{name}}」を共有しています",
     "stopShare": "共有をやめる",
-    "sharingBy": "{{name}} が画面を共有しています",
     "micOff": "マイクをオフにする",
     "micOn": "マイクをオンにする",
     "cameraOff": "カメラをオフにする",
@@ -477,7 +488,6 @@
     "share": "画面を共有する",
     "shareBusy": "ほかの人が画面を共有しています",
     "card": "{{name}} の通話",
-    "open": "通話しているチャンネルを開く",
     "pickTitle": "共有する画面を選ぶ",
     "pickKind": "共有するものの種類",
     "pickScreen": "画面全体",
@@ -485,30 +495,131 @@
     "pickNone": "共有できるものがありません",
     "cancel": "キャンセル",
     "shareGo": "共有する",
-    "kept": "書き起こしは、スレッドと入った人のページに残ります",
-    "keptThreadOnly": "書き起こしはスレッドに残ります。組織の決まりで、ページには残しません",
     "saved": {
       "where": "この PC › 通話の記録",
       "open": "開く"
-    },
-    "notice": {
-      "mic": "マイクを使えないので、声は届きません。マイクの許可を確かめてください",
-      "camera": "カメラを使えません。カメラの許可を確かめてください",
-      "cameraUpdate": "このスマホの Pleiad アプリは古いため、通話でカメラを使えません。ストアで最新版に更新してください（声と相手の映像はこのまま使えます）",
-      "share": "画面を共有できませんでした",
-      "shareBusy": "ほかの人が画面を共有しています。共有は 1 人ずつです"
     },
     "error": {
       "full": "通話は {{max}} 人までです。いっぱいなので入れません",
       "failed": "通話に入れませんでした",
       "removed": "チャンネルから外れたので、通話を終えました"
     },
+    "notice": {
+      "cameraUpdate": "このスマホの Pleiad アプリは古いため、通話でカメラを使えません。ストアで最新版に更新してください（声と相手の映像はこのまま使えます）"
+    },
     "voice": {
-      "transcribing": "書き起こしています",
       "failed": "書き起こしを始められませんでした。通話の声はそのまま届きます",
       "limit": {
         "call": "この通話で bot が話せる時間の上限に達しました。書き起こしは続けます",
         "daily": "今日 bot が話せる時間の上限に達しました。書き起こしは続けます"
+      }
+    },
+    "v2": {
+      "elapsed": "通話の時間",
+      "panel": "通話のパネル",
+      "panelClose": "パネルを閉じる",
+      "hostUpdate": "このホストの更新が必要です",
+      "control": {
+        "minimize": "小さくする",
+        "close": "閉じる",
+        "restore": "通話の窓に戻る",
+        "bar": "通話の操作",
+        "more": "その他"
+      },
+      "ring": {
+        "count_other": "{{count}} 人を呼び出し中",
+        "ringing": "呼び出し中",
+        "noAnswer": "応答なし",
+        "again": "もう一度呼ぶ"
+      },
+      "people": {
+        "count_other": "{{count}} 人",
+        "search": "名前で探す",
+        "inCall": "通話中",
+        "invite": "招待できる人",
+        "call": "呼ぶ"
+      },
+      "tab": {
+        "transcript": "書き起こし",
+        "chat": "チャット",
+        "people": "参加者"
+      },
+      "transcription": {
+        "starting": "書き起こしの準備中",
+        "active": "書き起こし中",
+        "partial": "一部を書き起こし中",
+        "off": "書き起こし停止中",
+        "error": "書き起こしできません"
+      },
+      "transcript": {
+        "partialNote": "一部の人の声だけを書き起こしています",
+        "offNote": "書き起こしは止まっています。通話の声はそのまま届きます",
+        "errorNote": "書き起こしを始められませんでした。通話の声はそのまま届きます",
+        "startingNote": "書き起こしを準備しています",
+        "empty": "話すとここに書き起こしが出ます",
+        "speaking": "話し始めました",
+        "latest": "最新へ"
+      },
+      "chat": {
+        "thread": "通話のスレッド",
+        "openMain": "メインの窓で開く",
+        "empty": "まだ書き込みはありません",
+        "placeholder": "スレッドに返信",
+        "send": "送る"
+      },
+      "bot": {
+        "title": "bot を追加",
+        "greeting": "はい、{{name}}です。",
+        "inCall": "通話中",
+        "unavailable": "いまは使えません",
+        "remove": "外す",
+        "add": "追加",
+        "none": "通話に参加できる bot がありません",
+        "reason": {
+          "noVoice": "bot の声を使うには、音声の設定で読み上げを使える状態にしてください",
+          "usage": "今日の使用量を確かめられません。少し待ってから開き直してください",
+          "daily": "今日の bot の声の上限に達しました。明日また使えます",
+          "call": "この通話の bot の声の上限に達しました。新しい通話でまた使えます"
+        },
+        "ownerAway": "追加した人が通話に戻ると、声が再開します",
+        "listening": "聞いています",
+        "fallback": "通話で bot が返事できません",
+        "noKey": "通話の返事に使うキーがありません",
+        "limit": "Plus の今月の上限です（{{date}} に戻ります）",
+        "hearing": "聞き取っています",
+        "speaking": "話しています",
+        "interrupted": "ここで読み上げを止めました",
+        "thinking": "考え中",
+        "error": "応答できません"
+      },
+      "task": {
+        "status": {
+          "accepted": "受け付けました",
+          "working": "作業中",
+          "done": "終わりました",
+          "failed": "渡せませんでした"
+        },
+        "openThread": "スレッドで開く",
+        "request": "【通話からの依頼】{{title}}\n\n直前の書き起こし:\n{{transcript}}\n\nこの依頼は通話から渡されました。",
+        "record": "作業: {{title}} · {{status}}",
+        "acceptedSpoken": "わかりました。やります。",
+        "resultPosted": "{{title}}の結果をスレッドに出しました。",
+        "resultDone": "「{{title}}」が終わりました。",
+        "handoffFailed": "スレッドに渡せませんでした。"
+      },
+      "tile": {
+        "muted": "マイク オフ"
+      },
+      "share": {
+        "yours": "あなたの画面",
+        "whose": "{{name}} の画面"
+      },
+      "incoming": {
+        "title": "{{name}} からの着信",
+        "started": "{{place}} で通話を始めました",
+        "startedPlain": "通話を始めました",
+        "decline": "拒否",
+        "accept": "参加"
       }
     }
   }

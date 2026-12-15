@@ -1,4 +1,4 @@
-// 目次と会話の中の検索（docs/design-system.md「会話の移動」D）。
+// 目次と会話の中の検索（docs/design-system.md）。
 // 広い画面では右パネル（web/file-preview.mjs の openPanel。ファイルプレビューと同じ枠）、狭い画面（700px 以下）では下からのシート。
 // 中身は同じ部品: 検索欄（pill）・対象の区分（発言 / ＋返答 / ＋ツール）・並び順・一覧。
 //
@@ -403,9 +403,20 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     onOpen?.();
     focusFrame = requestAnimationFrame(() => {
       if (!opened) return;
-      input.focus({ preventScroll: true });
-      input.select();
+      // ブラウザーから切り替えると、前の面が消えるまで検索欄の親は hidden のまま。
+      const hidden = input.closest('[hidden]');
+      if (!hidden) return focusInput();
+      focusObserver = new MutationObserver(() => {
+        if (hidden.hidden) return;
+        focusObserver.disconnect();
+        if (opened) focusInput();
+      });
+      focusObserver.observe(hidden, { attributes: true, attributeFilter: ['hidden'] });
     });
+  }
+  function focusInput() {
+    input.focus({ preventScroll: true });
+    input.select();
   }
   function close() {
     if (!opened) return;
@@ -421,6 +432,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   function cleanup() {
     if (!opened) return;
     opened = false;
+    focusObserver?.disconnect();
     carried = false;
     clearMarks();
     if (presentEntry) presentEntry({ expanded: false });
@@ -479,12 +491,13 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   if (!presentEntry) button?.addEventListener('click', onEntry);
 
   // 会話が変わった（発言の増減・ターンの終わり）とき、開いていれば一覧を取り直す。閉じていれば次に開くときに作る
-  let refreshTimer = 0, scrollTimer = 0, focusFrame = 0;
+  let refreshTimer = 0, scrollTimer = 0, focusFrame = 0, focusObserver;
   function clearPending() {
     clearTimeout(typing);
     clearTimeout(refreshTimer);
     clearTimeout(scrollTimer);
     cancelAnimationFrame(focusFrame);
+    focusObserver?.disconnect();
   }
   /** 検索を取り直す。一覧の読んでいる位置と、フォーカスのある行は今のまま（検索語を打ち直したときとは違い、跳ばさない） */
   const reapply = () => {
@@ -532,7 +545,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     /** ターンの終わりなど、内容が変わった。開いていれば取り直す */
     refresh() { entriesDirty = true; if (opened) search({ select: false }); },
     /**
-     * 脇の検索の結果から会話へ飛んだとき、探した語を引き継ぐ（パネルは開かない。の D・docs/design-system.md「会話の移動」）。
+     * 脇の検索の結果から会話へ飛んだとき、探した語を引き継ぐ（パネルは開かない。の D・docs/design-system.md）。
      * 語は検索欄に入り、本文の一致に印を付け、飛んだ先の発言の一致を指す。Ctrl+F・目次のボタンで開けば、同じ語で残りの一致へ進める。
      * scope は対象の段（自分の発言だけを探したなら user、返答も当たるなら answer）。uuid は飛んだ先の発言
      */

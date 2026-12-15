@@ -53,7 +53,8 @@ function useFrame(anchor: HTMLElement | null, open: boolean, paints: number) {
       return prev.left === next.left && prev.bottom === next.bottom && prev.width === next.width && prev.minWidth === next.minWidth && prev.maxWidth === next.maxWidth ? prev : next;
     });
     update();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+    // スマホで入力欄が広がる間は左端と上端が毎コマ動く。描画前の通知で候補も同じコマに合わせる。
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => flushSync(update)) : null;
     observer?.observe(anchor);
     window.addEventListener('resize', update);
     document.addEventListener('scroll', update, true);
@@ -180,7 +181,8 @@ export function mountMentionList(root: ReturnType<MountRoot>, { id, label }: Men
     input.addEventListener('focus', sync);
     input.addEventListener('click', sync);
     input.addEventListener('keyup', (e) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) sync(); });
-    input.addEventListener('blur', () => { setTimeout(close, 120); });
+    // 外れた直後に閉じるのは、一覧の行を押す間（mousedown で取るので普通は外れない）の保険。120ms のうちに入力欄へ戻って @ を打ち直していたら、開き直した一覧を閉じない
+    input.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== input) close(); }, 120); });
 
     /** 候補が開いている間のキーを取る。取ったら true（呼び出し側は以降を処理しない） */
     const keydown = (e: KeyboardEvent) => {

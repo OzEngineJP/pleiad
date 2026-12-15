@@ -1,4 +1,4 @@
-// 入力欄の ↑ で送信済みのメッセージを呼び出す（docs/design-system.md「入力欄の呼び出しと候補」。設定 › 入力でオン・オフ）。
+// 入力欄の ↑ で送信済みのメッセージを呼び出す（docs/design-system.md。設定 › 入力でオン・オフ）。
 //
 // - ↑ が効くのは、カーソルが欄の先頭（左上）にあり、範囲を選んでいないときだけ（欄が空ならそのまま 1 回で呼ぶ。一番上の行の途中では先頭へ動くだけ）。↓ は呼び出している間、カーソルが欄の末尾（右下）にあるときだけ（途中なら末尾へ動くだけ）
 // - 最初の ↑ で書きかけ（字と添付）を脇へ取る。↓ で一番新しいものを越えるか Esc で戻す。呼び出した文を直したら、それが新しい書きかけになる
@@ -80,6 +80,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   let lastOther = false;  // 前に出した分がほかの会話のものだったか（札が入る動きは、移った 1 回目だけ）
 
   const row = el('div', 'recall-row');
+  row.inert = true;
   row.setAttribute('role', 'status');
   row.setAttribute('aria-live', 'polite');
   const pos = el('span', 'recall-pos');
@@ -132,6 +133,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     pos.classList.remove('rm-skel');
     setShownOnChange(esc, !touchMode, { kind: 'fast' });
     for (const b of [older, newer, close]) setShownOnChange(b, touchMode, { kind: 'fast' });
+    row.inert = !item;
     row.classList.toggle('on', Boolean(item));
     if (!item) { lastOther = false; paintOpen(); return; }
     pos.textContent = `${idx + 1} / ${items.length}`;

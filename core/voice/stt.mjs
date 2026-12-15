@@ -1,16 +1,17 @@
 // 聞き取り（STT）。Cohere Transcribe 2 Nano を、伸びていく発話の音を頭から読み直して使う。
-// 直近 2 回の読みで一致した頭を「確定した途中の文字」、残りを「仮の文字」にし、画面へは 2 つをつないだ途中の文字を出す。
-// 無音で区切ったら、その発話全体をもう 1 回読んだ結果を確定にする。外の聞き取り（OpenRouter）へは音を出さない。
+// 途中は毎回最新の全文を表示し、長い発話は短い無音でも区切って読み直す量を抑える。
 import { durationMsOfS16, rmsOfS16 } from './pcm.mjs';
 
 export const SAMPLE_RATE = 16000;
 export const MIN_VOICED_MS = 200;             // 咳・物音だけの短い音は発話にしない
 export const PREROLL_MS = 300;                // 声の頭を欠かさないため、直前の無音を残す
 export const TAIL_COVER_MS = 200;             // 語尾を欠かさないため、発話の行の終わりに残す無音
-export const STT_STEP_MS = 400;               // 速い PC での読み直しの間
-export const STT_ADAPTIVE_IDLE_MS = 160;      // 遅い PC では、1 回の読みにかかった時間 + この間だけ空ける
-export const DEFAULT_CUT = Object.freeze({ endSilenceMs: 600, maxUtteranceMs: 30_000, stepMs: STT_STEP_MS });
-const MAX_AUDIO_MS = 35_000;                  // Cohere Transcribe の 1 回の上限を超えない
+export const STT_STEP_MS = 320;               // 速い PC での読み直しの間
+export const STT_ADAPTIVE_IDLE_MS = 80;       // 遅い PC では、1 回の読みにかかった時間 + この間だけ空ける
+export const DEFAULT_CUT = Object.freeze({ endSilenceMs: 600, maxUtteranceMs: 10_000, stepMs: STT_STEP_MS });
+export const CALL_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 500 });
+const LONG_UTTERANCE_MS = 7200;
+const SHORT_PAUSE_MS = 160;
 const STALL_FINISH_MS = 1500;                 // 音の到着が止まったままなら、いまの発話を終わらせる
 const VOICED_THRESHOLD = 0.012;
 
@@ -19,17 +20,10 @@ export function meaningful(text) {
   return /[\p{L}\p{N}]/u.test(String(text ?? ''));
 }
 
-/** 一致を見るための正規化（大小・濁点の結合の違いは捨てる） */
-function charsOf(text) {
-  return Array.from(String(text ?? '').normalize('NFKC'));
-}
 function commonPrefix(a, b) {
   let n = 0;
   while (n < a.length && n < b.length && a[n] === b[n]) n++;
   return n;
-}
-function joinParts(committed, tentative) {
-  return `${committed}${tentative}`.replace(/^\s+/, '');
 }
 
 /**
@@ -39,12 +33,13 @@ function joinParts(committed, tentative) {
  */
 export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut = {}, keepPcm = false, now = Date.now, log = () => {} }) {
   const endSilenceMs = cut.endSilenceMs ?? DEFAULT_CUT.endSilenceMs;
-  const maxUtteranceMs = Math.min(cut.maxUtteranceMs ?? DEFAULT_CUT.maxUtteranceMs, MAX_AUDIO_MS);
+  const maxUtteranceMs = Math.min(cut.maxUtteranceMs ?? DEFAULT_CUT.maxUtteranceMs, DEFAULT_CUT.maxUtteranceMs);
   const stepMs = cut.stepMs ?? DEFAULT_CUT.stepMs;
   const emit = (event) => { try { emitRaw?.(event); } catch (error) { log('voice.stt.emit_failed', { type: event.type, error: String(error).slice(0, 100) }); } };
 
   let streamMs = 0;
-  let preroll = [], prerollMs = 0, prerollEnd = 0;
+  let forcedEnd = null;
+  let preroll = [], prerollMs = 0;
   let utt = null, nextId = 0, closed = false, discardedUpTo = 0;
   let speakingOn = false, busyOn = false, busyLast = 0;
   let stallTimer = null, statusShown = '';
@@ -75,17 +70,15 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
   function pcmOf(u) {
     return Buffer.concat(u.chunks.map(c => Buffer.from(c.pcm.buffer, c.pcm.byteOffset, c.pcm.byteLength)));
   }
-  function trimAudio(u) {
-    // この Nano は語の時刻を返さないので、確定した分を音から切れない。常に発話全体を読み直す。
-    return pcmOf(u);
-  }
 
-  function makeUtterance() {
-    const startAbs = Math.max(0, prerollEnd - prerollMs);
+  function makeUtterance(start) {
+    const startAbs = preroll[0]?.start ?? start;
     return {
       id: ++nextId, startAbs, lastVoiceAbs: startAbs, endAbs: null, reason: null,
-      chunks: preroll.map(c => ({ ...c })), totalMs: prerollMs, voicedMs: 0, silenceMs: 0,
-      committed: '', prevRead: null, prevNoTime: null, lastFull: null, lastReadEndAbs: 0,
+      chunks: preroll, totalMs: prerollMs, voicedMs: 0, silenceMs: 0,
+      // 上限で切った直後の短い語尾は、単独の物音として捨てない。
+      continuation: start === forcedEnd,
+      committed: '', lastFull: null, lastReadEndAbs: 0,
       reading: false, finishing: false, timer: null, lastDurationMs: 0, lastReadAt: 0, readEndAbs: 0, partial: '', failedReads: 0, lastVoiceAt: now(),
     };
   }
@@ -107,7 +100,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     clearTimeout(u.timer);
     const controller = new AbortController();
     controllers.set(u.id, controller);
-    const pcm = trimAudio(u);
+    const pcm = pcmOf(u);
     const readEndAbs = streamMs;   // 読む音の端。推論の間に音が伸びても、伸びた分は届いていない
     const promise = Promise.resolve().then(() => client.transcribe(pcm, kind, {
       signal: controller.signal, language, onStatus: reportStatus,
@@ -144,29 +137,20 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
 
   function applyRead(u, result, kind) {
     const full = String(result.text ?? '').trim();
-    const nowChars = charsOf(full);
     if (kind === 'final') {
       completeFinal(u, result, full);
       return;
     }
-    // 語の時刻が無いので、直近 2 回の全文どうしの一致した頭を確定の途中の文字にする。
-    let committed = u.committed, tentative = full;
-    if (u.prevNoTime) {
-      const n = commonPrefix(u.prevNoTime, nowChars);
-      // 2 回の一致が固定した頭より長ければ、表記が変わっていても新しい頭とその境目を使う。
-      const fixedLength = charsOf(committed).length;
-      if (n > fixedLength) committed = nowChars.slice(0, n).join('');
-      tentative = nowChars.slice(Math.max(n, fixedLength)).join('');
+    // 直近 2 回の一致は最終認識に失敗したときだけ使う。表記が変わると語の位置もずれる。
+    if (u.lastFull) {
+      const chars = Array.from(full);
+      u.committed = chars.slice(0, commonPrefix(Array.from(u.lastFull), chars)).join('');
     }
-    u.committed = committed;
-    u.prevRead = full;
-    u.prevNoTime = nowChars;
     u.lastFull = full;
     u.lastReadEndAbs = u.readEndAbs;
-    const text = joinParts(committed, tentative);
-    if (!u.finishing && text && text !== u.partial && u.id > discardedUpTo) {
-      u.partial = text;
-      emit({ type: 'partial', utt: u.id, text, startMs: Math.round(u.startAbs) });
+    if (!u.finishing && full && full !== u.partial && u.id > discardedUpTo) {
+      u.partial = full;
+      emit({ type: 'partial', utt: u.id, text: full, startMs: Math.round(u.startAbs) });
     }
     schedule(u);
   }
@@ -174,8 +158,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
   function finalTextOf(u) {
     // 最後の読みが発話の終わりまで届いていれば再利用する（同じ音をすぐ読み直さない）
     if (!u.lastFull) return null;
-    const need = u.endAbs ?? u.lastVoiceAbs;
-    return u.lastReadEndAbs + 250 >= need ? u.lastFull : null;
+    return u.lastReadEndAbs >= u.lastVoiceAbs ? u.lastFull : null;
   }
 
   function endUtterance(u, reason) {
@@ -186,22 +169,22 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     if (u === utt) utt = null;
     clearTimeout(u.timer);
     updateSpeaking();
-    if (u.voicedMs < MIN_VOICED_MS) {
+    if (u.voicedMs < MIN_VOICED_MS && !u.continuation) {
       unfinished++;
       storeFinal(u, { type: 'drop', utt: u.id, voicedMs: Math.round(u.voicedMs) });
       return;
     }
     unfinished++;
     updateBusy();
-    const reused = finalTextOf(u);
-    if (reused !== null) completeFinal(u, { text: reused, model: client.model ?? 'local', tookMs: 0 }, reused);
-    else void finishWhenIdle(u);
+    void finishWhenIdle(u);
   }
 
   async function finishWhenIdle(u) {
-    while (!closed && u.reading && u.id > discardedUpTo) await u.current;   // 走っている読みが終わるのを待つ
+    if (!finalTextOf(u) && u.reading) await u.current;
     if (closed || u.id <= discardedUpTo) return;
-    await read(u, 'final');
+    const reused = finalTextOf(u);
+    if (reused !== null) completeFinal(u, { model: client.model ?? 'local', tookMs: 0 }, reused);
+    else await read(u, 'final');
   }
 
   function completeFinal(u, result, full) {
@@ -270,12 +253,13 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       if (!utt) {
         if (!voiced) {
           preroll.push({ pcm: Uint8Array.from(frame), start, ms });
-          prerollMs += ms; prerollEnd = streamMs;
+          prerollMs += ms;
           while (preroll.length && prerollMs - preroll[0].ms >= PREROLL_MS) prerollMs -= preroll.shift().ms;
           return;
         }
-        utt = makeUtterance();
-        if (utt.id <= discardedUpTo) { utt = null; preroll = []; prerollMs = 0; return; }
+        utt = makeUtterance(start);
+        preroll = []; prerollMs = 0;
+        if (utt.id <= discardedUpTo) { utt = null; return; }
       }
       const u = utt;
       u.chunks.push({ pcm: Uint8Array.from(frame), start, ms });
@@ -285,14 +269,19 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       updateSpeaking();
       updateBusy();
       if (u.voicedMs >= MIN_VOICED_MS) schedule(u);
-      if (u.voicedMs >= MIN_VOICED_MS && u.silenceMs >= endSilenceMs) endUtterance(u, 'silence');
-      else if (u.totalMs >= maxUtteranceMs) endUtterance(u, 'max');
+      const pauseMs = u.totalMs >= LONG_UTTERANCE_MS ? Math.min(endSilenceMs, SHORT_PAUSE_MS) : endSilenceMs;
+      if ((u.voicedMs >= MIN_VOICED_MS || u.continuation) && u.silenceMs >= pauseMs) endUtterance(u, 'silence');
+      else if (u.totalMs >= maxUtteranceMs) {
+        if (voiced) forcedEnd = streamMs;
+        endUtterance(u, 'max');
+      }
       armStall();
     },
     finish() {
       if (utt) endUtterance(utt, 'finish');
     },
     discard() {
+      forcedEnd = null;
       discardedUpTo = nextId;
       if (utt) { clearTimeout(utt.timer); utt = null; }
       for (const controller of controllers.values()) controller.abort();

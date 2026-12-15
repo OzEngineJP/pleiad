@@ -3,6 +3,7 @@
 // ポートは 0 を渡して OS に空きを選ばせる。だから 7420 が塞がっていても、
 // 普段使いのサーバが動いたままでも衝突しない。実際のポートは起動メッセージから読む。
 // sidecar（AGENT_HOST_DATA）も使い捨ての場所へ逃がし、普段の ~/.agent-host を汚さない。
+import './source-read-guard.cjs';
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -114,6 +115,9 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       PLEIAD_OPENROUTER_API: "http://127.0.0.1:9",
       // 通話モード（core/voice/）の OpenRouter へは送らない。通話を確かめるテストは偽の送り先（tests/lib/fake-openrouter.mjs）を渡す
       PLEIAD_VOICE_API: "http://127.0.0.1:9",
+      // Plus の共同編集（core/server.mjs の connectCollab。既定は本番の collab.pleiad.dev）へはつながない。
+      // 偽の Plus の共同編集を使うテストは、その /collab を渡す（tests/lib/plus-host.mjs の startPlusHost）
+      PLEIAD_PLUS_COLLAB_URL: "ws://127.0.0.1:9/collab",
       // ノートテイカーの話者を分けるモデル（core/voice/voiceprint.mjs）を取りに行かない（約 28 MB）
       PLEIAD_VOICE_MODEL: "off",
       // 聞き取りのモデル（core/voice/stt-local.mjs。約 460 MB）を取らず、決まった文字を返す偽の子で読む

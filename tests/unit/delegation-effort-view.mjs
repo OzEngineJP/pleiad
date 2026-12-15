@@ -39,7 +39,7 @@ export default async function (t) {
     && candidateEffort({ settings: normalizeSettings({ tiers: { t2: ['claude:sonnet'] }, efforts: { t2: { 'claude:sonnet': 'medium' } } }), tier: 't2', candidate: 'claude:sonnet', capability: SONNET }).changed === false);
   const conv = candidateEffort({ settings: normalizeSettings({ tiers: { t2: ['claude:sonnet'] }, efforts: { t2: { 'claude:sonnet': '' } } }), tier: 't2', candidate: 'claude:sonnet', capability: SONNET, conversation: 'high' });
   t.ok('会話の既定に従うとき: 今の会話の既定の値（そのモデルに合わせた値）を出す', conv.source === 'conversation' && conv.value === 'high' && conv.conversationValue === 'high' && conv.changed === true);
-  t.ok('会話の既定が未設定なら値は null', candidateEffort({ settings: normalizeSettings({ efforts: { t4: { 'codex:gpt-6-astra': '' } } }), tier: 't4', candidate: 'codex:gpt-6-astra', capability: CODEX, conversation: '' }).value === null);
+  t.ok('会話の既定が未設定なら値は null', candidateEffort({ settings: normalizeSettings({ tiers: { t4: ['codex:gpt-6.3-astra'] }, efforts: { t4: { 'codex:gpt-6.3-astra': '' } } }), tier: 't4', candidate: 'codex:gpt-6.3-astra', capability: CODEX, conversation: '' }).value === null);
   t.ok('強さを持たない候補は none・モデル名に入る候補は fixed（選ばせない）', candidateEffort({ settings: base, tier: 't1', candidate: 'claude:haiku', capability: NONE }).kind === 'none'
     && candidateEffort({ settings: base, tier: 't1', candidate: 'antigravity:gemini-3.8-flash-high', capability: FIXED }).kind === 'fixed'
     && candidateEffort({ settings: base, tier: 't1', candidate: 'antigravity:gemini-3.8-flash-high', capability: FIXED }).value === 'high');

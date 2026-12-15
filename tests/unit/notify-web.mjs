@@ -11,6 +11,7 @@ import { createCompletionNotifications, createClientCompletionNotifications, des
 import { createPresenceReporter, REFRESH_MS } from '../../web/presence.mjs';
 import { setupNotifySettings, phoneState, lastSentText } from '../../web/notify-settings.mjs';
 import { setupMobileNotify } from '../../web/mobile-notify.mjs';
+import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 
 const { createDesktopNotifications } = createRequire(import.meta.url)('../../desktop/notifications.cjs');
 
@@ -19,7 +20,235 @@ export const title = '通知の画面側: この PC の設定・見ている間�
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+function fakeTab() {
+  const document = Object.assign(new EventTarget(), {
+    hidden: false, visibilityState: 'visible', styleSheets: [], documentElement: { getAttribute: () => null },
+  });
+  const timers = new Map(), notices = new Set();
+  let clock = 8000;
+  const host = {
+    document, notices, now: () => clock,
+    focus() { host.show(true); },
+    show(visible) {
+      document.hidden = !visible;
+      document.visibilityState = visible ? 'visible' : 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    setTimeout(fn, ms) {
+      const timer = { fn, at: clock + ms };
+      timers.set(timer, timer);
+      return timer;
+    },
+    clearTimeout(timer) { timers.delete(timer); },
+    tick(ms) {
+      clock += ms;
+      for (const timer of timers.values()) {
+        if (timer.at <= clock) { timers.delete(timer); timer.fn(); }
+      }
+    },
+    Notification: class {
+      static permission = 'granted';
+      constructor(title, options) { Object.assign(this, { title, options }); notices.add(this); }
+      close() { notices.delete(this); }
+    },
+  };
+  return host;
+}
+
+function listen(host, controller = createCallFakes(), self) {
+  const state = { sounds: 0, quiet: false };
+  const notifications = createClientCompletionNotifications({ host, document: host.document });
+  const attention = notifications.createAttention({
+    now: host.now, dispatch: controller.dispatch, quiet: () => state.quiet, self,
+    sound() { state.sounds++; return () => state.sounds--; },
+    renderCards(props) { Object.assign(state, props); },
+  });
+  return Object.assign(state, attention);
+}
+
+async function incomingCalls(t) {
+  const event = signal => fixtures.events.find(f => f.event.signal === signal).event;
+  const pending = fixtures.responses['call.pending'];
+  const ring = event('ring'), closed = event('ringClosed');
+  {
+    const pc = fakeTab(), updates = [];
+    pc.plyDesktop = { callNotification: {
+      update(hostId, data, labels, uid) { updates.push({ hostId, data, uid }); },
+      onAction() { return () => {}; },
+    } };
+    const owner = listen(pc, undefined, id => ({ uid: id === 'local' ? null : 'member' }));
+    pc.show(false);
+    owner.onPending('local', pending);
+    owner.onRing('other', ring);
+    t.ok('背面の着信は自分のホストではオーナー、別のホストではその接続の本人へ渡す',
+      updates.some(x => x.hostId === 'local' && x.uid === null && x.data.kind === 'callRing')
+      && updates.some(x => x.hostId === 'other' && x.uid === 'member' && x.data.kind === 'callRing'));
+    pc.show(true);
+    t.ok('自分のホストのオーナーの着信も前面ではカードで表示', owner.items.some(i => i.hostId === 'local'));
+    owner.dispose();
+  }
+  {
+    const pc = fakeTab(), updates = [], controller = createCallFakes();
+    let action, uid = 'one';
+    pc.plyDesktop = { callNotification: {
+      update(hostId, data, labels) { updates.push({ hostId, data, labels }); },
+      onAction(fn) { action = fn; return () => { action = null; }; },
+    } };
+    const desktop = listen(pc, controller, () => ({ uid }));
+    const answer = { hostId: 'local', ringId: ring.ringId, action: 'accept' };
+    pc.show(false);
+    desktop.onRing('local', { ...ring, label: '' });
+    desktop.refresh();
+    const [first] = updates;
+    t.ok('デスクトップの背面は着信を一度だけ渡す。外部宛ては訳語', updates.length === 1 && !pc.notices.size
+      && first.data.kind === 'callRing' && first.data.fromName === ring.from.name && first.data.label === ''
+      && first.labels.body && first.labels.accept && first.labels.decline && first.labels.title.includes(ring.from.name));
+    pc.show(true);
+    t.ok('前面は通知を消してカードだけ', updates.at(-1).data.kind === 'callClose' && desktop.items.length === 1);
+    pc.show(false);
+    await action({ ...answer, hostId: 'other' }, uid);
+    await action(answer, 'two');
+    t.ok('別ホストと別人の操作は渡さない', !controller.calls.length);
+    await Promise.all([action(answer, uid), action(answer, uid)]);
+    t.ok('通知からも同じ制御部へ一度だけ渡す', controller.calls.length === 1
+      && controller.calls[0].args.value.hostId === 'local' && updates.at(-1).data.kind === 'callClose');
+    desktop.onRing('other', ring);
+    desktop.onRing('other', closed);
+    t.ok('別端末で応答したら消す', updates.at(-1).hostId === 'other' && updates.at(-1).data.kind === 'callClose');
+    desktop.onRing('third', ring);
+    uid = 'two';
+    await action({ ...answer, hostId: 'third' }, 'one');
+    t.ok('別の人への切替後は応答しない', controller.calls.length === 1 && updates.at(-1).data.kind === 'callClose');
+    desktop.onPending('fourth', { ...pending, serverNow: ring.expiresAt - 1000 });
+    pc.tick(1000);
+    t.ok('残り時間で消す', updates.at(-1).hostId === 'fourth' && updates.at(-1).data.kind === 'callClose');
+    desktop.dispose();
+    t.ok('終了時に購読を外す', !action);
+  }
+  const host = fakeTab(), ctrl = createCallFakes(), a = listen(host, ctrl);
+  a.onRing('local', ring);
+  a.onPending('local', pending);
+  a.onRing('other', ring);
+  t.ok('再送は重ねず、別ホストの同じ番号は積み、音は一つ', a.items.length === 2 && a.sounds === 1);
+  await a.dispatch({ requestId: 'accept-1', action: 'accept', value: { hostId: 'other', ringId: ring.ringId } });
+  t.ok('参加を制御部へ渡し対象だけ消す', ctrl.calls[0].args.action === 'accept' && a.items.length === 1 && a.items[0].hostId === 'local');
+  host.show(false);
+  host.tick(500);
+  t.ok('背面は通知だけ', !a.items.length && !a.sounds && host.notices.size === 1);
+  [...host.notices][0].onclick();
+  t.ok('通知を押すと元のタブのカードに戻る', !host.notices.size && a.items.length === 1 && a.sounds === 1);
+  a.quiet = true;
+  a.refresh();
+  t.ok('応答不可では音を止める', !a.sounds);
+  host.show(false);
+  host.tick(500);
+  t.ok('応答不可では通知を出さない', !host.notices.size);
+  a.quiet = false;
+  a.refresh();
+  host.tick(500);
+  a.onRing('local', closed);
+  a.onPending('local', pending);
+  host.show(true);
+  t.ok('別端末で閉じた着信は通知も音も消え、古い一覧で戻らない', !host.notices.size && !a.sounds && !a.items.length);
+  a.dispose();
+
+  const b = listen(host);
+  host.Notification.permission = 'default';
+  host.show(false);
+  b.onPending('local', { ...pending, serverNow: ring.expiresAt - 1000 });
+  host.tick(500);
+  t.ok('未許可の背面ではカードだけで音なし', b.items.length === 1 && !b.sounds && !host.notices.size);
+  host.show(true);
+  b.onRing('local', ring);
+  host.tick(500);
+  t.ok('時計が違っても再送と前面復帰で期限は延びない', !b.items.length && !b.sounds);
+  b.dispose();
+
+  host.Notification.permission = 'granted';
+  const guest = listen(host);
+  const { room, ...fields } = ring;
+  host.show(false);
+  guest.onRing('local', { ...fields, guestRef: 'guest', label: '', serverNow: ring.expiresAt - 1000 });
+  host.tick(500);
+  t.ok('外部招待では場所を含まない訳語を通知に使う', [...host.notices][0].options.body === '通話を始めました');
+  host.tick(500);
+  t.ok('背面でも期限で通知を閉じる', !host.notices.size);
+  guest.dispose();
+  host.show(true);
+  host.plyRemote = {};
+  const ios = listen(host);
+  ios.onRing('local', ring);
+  t.ok('iOS は前面でカードを表示', ios.items.length === 1);
+  host.show(false);
+  host.tick(500);
+  t.ok('iOS の背面は通知も音も出さない', !ios.items.length && !ios.sounds && !host.notices.size);
+  ios.dispose();
+
+  // 同じオリジンのタブで一つのロックを共有。前面への引き渡しも試す。
+  const tabs = [fakeTab(), fakeTab()];
+  const channels = new Set();
+  let tail = Promise.resolve();
+  const locks = { request(key, opts, run) { return tail = tail.then(run); } };
+  class Channel {
+    constructor() { channels.add(this); }
+    postMessage(data) {
+      for (const ch of channels) if (ch !== this) queueMicrotask(() => ch.onmessage({ data }));
+    }
+    close() { channels.delete(this); }
+  }
+  const [first, second] = tabs.map(tab => {
+    tab.navigator = { locks };
+    tab.BroadcastChannel = Channel;
+    const listener = listen(tab);
+    listener.onRing('local', ring);
+    return listener;
+  });
+  await new Promise(setImmediate);
+  t.ok('同じホストのタブ二つでもカードと音は一つ', first.items.length + second.items.length === 1 && first.sounds + second.sounds === 1);
+  tabs[0].show(false);
+  await new Promise(setImmediate);
+  tabs[0].tick(500);
+  t.ok('前面の別タブに譲り通知を重ねない', second.sounds === 1 && !first.sounds && !tabs[0].notices.size);
+  second.onRing('local', closed);
+  await new Promise(setImmediate);
+  tabs[0].tick(500);
+  t.ok('閉じた後に待っていたタブで鳴り直さない', !tabs[0].notices.size && !second.sounds);
+  for (const listener of [first, second]) listener.dispose();
+}
+
+async function miniWindow(t) {
+  const host = fakeTab(), controller = createCallFakes();
+  let mode, props, closed = 0;
+  const notifications = createClientCompletionNotifications({ host, document: host.document });
+  const pip = notifications.createPip({
+    controller, onMode(next) { mode = next; }, renderMini(body, next) { props = next; },
+  });
+  host.show(false);
+  t.ok('小窓非対応なら脇のカードへ', mode === 'card');
+  host.show(true);
+  host.documentPictureInPicture = { requestWindow: async () => { throw new Error(); } };
+  host.show(false);
+  await new Promise(setImmediate);
+  t.ok('小窓を拒否されても脇のカードへ', mode === 'card');
+  const win = Object.assign(new EventTarget(), { document: { body: {} }, close() { closed++; } });
+  host.show(true);
+  host.documentPictureInPicture.requestWindow = async () => win;
+  host.show(false);
+  await new Promise(setImmediate);
+  controller.emitView({ ...fixtures.view, revision: 2 });
+  t.ok('小窓で同じ通話の更新を受ける', mode === 'pip' && props.view.revision === 2);
+  host.show(true);
+  t.ok('復帰で小窓を外して通話は続く', mode === 'page' && !props && closed === 1 && !controller.calls.length);
+  host.show(false);
+  pip.onEnd();
+  await new Promise(setImmediate);
+  t.ok('退出後に開いた窓も閉じる', !props && closed === 2);
+  pip.dispose();
+}
+
 export default async function (t) {
+  await incomingCalls(t);
+  await miniWindow(t);
   // ── この PC の通知 ──
   const shown = [];
   class Fake {

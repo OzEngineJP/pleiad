@@ -1,8 +1,8 @@
 // playwright-cli run-code --filename=tests/browser/composer-fit.cjs
-// 入力欄の下の行の詰め方（docs/design-system.md「入力欄と上端」・web/composer-controls.mjs の fitComposerRow）。
-// fake バックエンドを別ポート・別のデータ置き場で立て、最初の案内を済ませてから流す（docs/dev-verification.md「fake で画面を出す」）。
-// 新しい会話の入力欄で、幅（360・412）× 状態（待機・実行中 = 中断のボタン・通話中 = マイクとスピーカー）× 作業ディレクトリの名前（短い・長い）を作り、
-// 詰める順が「段 → 名前を … で詰める（宛先とモデル 4 字・作業ディレクトリ 7 字まで）→ 作業ディレクトリ → 承認モード → 宛先とモデル の順にアイコンだけ」で、
+// 入力欄の下の行の詰め方（docs/design-system.md・web/composer-controls.mjs の fitComposerRow）。
+// fake バックエンドを別ポート・別のデータ置き場で立て、最初の案内を済ませてから流す（docs/dev-verification.md）。
+// 新しい会話の入力欄で、幅（360・412・1024）× 状態（待機・実行中 = 中断のボタン・通話中 = マイクとスピーカー）× 作業ディレクトリの名前（短い・長い）を作り、
+// スマホは両方の名前を同じ行で省略し、広い画面では詰める順が「段 → 名前を … で詰める（宛先とモデル 4 字・作業ディレクトリ 7 字まで）→ 作業ディレクトリ → 承認モード → 宛先とモデル の順にアイコンだけ」で、
 // 送信が行に収まることを確かめる。実行中・通話中は DOM で形だけ作る（fake では止まったまま走らせ続けられず、headless ではマイクが無い）。
 async page => {
   const checks = [];
@@ -10,7 +10,7 @@ async page => {
   await page.evaluate(() => document.querySelector('#newSession')?.click());
   await page.waitForFunction(() => document.querySelector('#modelChip .v .mn')?.textContent);
   const shortCwd = await page.evaluate(() => document.querySelector('#cwdChip .v').textContent);
-  for (const width of [360, 412]) {
+  for (const width of [360, 412, 1024]) {
     await page.setViewportSize({ width, height: 780 });
     for (const state of ['wait', 'run', 'call']) {
       for (const cwd of [shortCwd, 'very-long-workspace-name']) {
@@ -31,6 +31,10 @@ async page => {
           const last = [...row.children].reverse().find((n) => n.offsetParent);
           const has = (c) => row.classList.contains(c);
           return {
+            mobileNames: ['#modelChip .v .mn', '#cwdChip .v'].every(selector => {
+              const name = document.querySelector(selector);
+              return name.clientWidth > 0 && (name.scrollWidth <= name.clientWidth || getComputedStyle(name).textOverflow === 'ellipsis');
+            }),
             fits: last.getBoundingClientRect().right <= row.getBoundingClientRect().right + 0.5,
             cwdIcon: has('fit-cwd-icon'), modeIcon: has('fit-mode-icon'), whoIcon: has('fit-model-icon'),
             who: has('fit-model-icon') || shows(document.querySelector('#modelChip .v .mn'), 4),
@@ -40,6 +44,10 @@ async page => {
         }, { state, cwd });
         const tag = `${width} ${state} ${cwd.length > 12 ? '長い作業場所' : '短い作業場所'}`;
         check(`${tag}: 送信が行に収まる`, r.fits, r.cls);
+        if (width <= 700) {
+          check(`${tag}: 両方の名前を残し、収まらなければ省略する`, r.mobileNames && !r.cwdIcon && !r.modeIcon && !r.whoIcon, r.cls);
+          continue;
+        }
         check(`${tag}: 宛先とモデルの名前は 4 字より削らない（アイコンだけになるまで）`, r.who, r.cls);
         check(`${tag}: 作業ディレクトリの名前は 7 字より削らない（アイコンだけになるまで）`, r.cwdName, r.cls);
         check(`${tag}: アイコンだけにする順は 作業ディレクトリ → 承認モード → 宛先とモデル`, (!r.modeIcon || r.cwdIcon) && (!r.whoIcon || r.modeIcon), r.cls);

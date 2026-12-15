@@ -32,7 +32,9 @@ try {
   const added = await invoke('todos.add', { items: [{ text: task }] });
   const item = (added.result ?? added).items[0];
 
+  const connecting = client.mark();
   await client.cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${relayAddress.port}`, enrollSecret, enabled: true, hostName: 'Test host' });
+  await client.waitFor(e => e.type === 'remoteStatus' && e.status.connection.state === 'connected', { from: connecting, ms: 10_000 });
   const { payload } = await client.cmd('remotePairingStart');
   const from = client.mark();
   const pairing = device.pair(payload);
@@ -94,11 +96,14 @@ try {
     });
   });
   const mobile = await openChat(mobileContext, proxy.url);
+  // The mobile menu snapshots the current entries on click. CSS hides the header button even when loaded.
+  await mobile.locator('#todoEntry:not([hidden])').waitFor({ state: 'attached' });
   await mobile.locator('#sessionMore').click();
   await mobile.getByRole('menuitem', { name: /ToDo/ }).click();
   const panel = mobile.locator('body > main > .todo-pop');
   const items = panel.locator('.td-item:not(.td-meas)');
-  await panel.getByText('ToDo はありません', { exact: true }).waitFor();
+  await panel.getByText('読み込み中…', { exact: true }).waitFor();
+  assert.equal(listCount, 1, 'opening the panel waits for the in-flight list instead of sending another one');
   function within(promise, failure) {
     return Promise.race([promise, mobile.waitForTimeout(10_000).then(() => assert.fail(failure))]);
   }

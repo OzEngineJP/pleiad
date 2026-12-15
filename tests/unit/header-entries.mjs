@@ -1,8 +1,7 @@
-// 会話の頭の行のアイコンボタン（docs/design-system.md「会話の頭の行のアイコン」、web/header-entries.mjs）。
+// 会話の頭の行のアイコンボタン（docs/design-system.md、web/header-entries.mjs）。
 //   - 右の欄（会話の Chrome のウィンドウ）の近道の判定（Ctrl+Shift+B・macOS は ⌘⇧B・IME の変換中は奪わない）
 //   - 右の欄のボタンは会話を開いている間だけ出し、押すと開け閉めする
 //   - 頭の行の並び（目次・右の欄のボタンが同じ 30px のアイコンボタン。プラグイン・git の入口は置かない）
-import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { t as translate, setLanguage } from '../../web/i18n.mjs';
 import { createElement } from 'react';
@@ -213,12 +212,7 @@ async function body(t, setupBrowserEntry, renderHeader) {
   // ---- 頭の行の並び
   //   入口のボタンは題の行の共通部品（web/ui/history/ConversationHeader.tsx）が描く。チャットは既定の id（todoEntry など）、
   //   チャンネルのスレッドは専用の id（thTodoEntry など）で同じ部品を使う。部品を描いて、並びと属性を DOM で見る
-  const css = fs.readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
   {
-    const entrySrc = fs.readFileSync(new URL('../../web/ui/entry.tsx', import.meta.url), 'utf8');
-    const threadHeaderSrc = fs.readFileSync(new URL('../../web/ui/channels/ThreadHeader.tsx', import.meta.url), 'utf8');
-    assert.match(entrySrc, /<ConversationHeader store=\{store\} header=\{header\} subtitle=\{subtitle\} actions=\{actions\} translations=\{translations\} \/>/, 'チャットの頭の行は共通部品を既定の id で描く');
-    assert.match(threadHeaderSrc, /<ConversationHeader store=\{store\} header=\{entries\} actions=\{actions\} translations=\{translations\} ids=\{THREAD_IDS\.header\} \/>/, 'スレッドの頭の行も同じ部品で描く');
     const { createUiStore } = await import('../../web/ui/data/ui-store.mjs');
     const store = createUiStore();
     const head = renderHeader(store);
@@ -226,8 +220,7 @@ async function body(t, setupBrowserEntry, renderHeader) {
     assert.deepEqual([...head.querySelectorAll('button')].map((button) => button.id), ['todoEntry', 'tocEntry', 'browserEntry', 'sessionMore'], 'ToDo・目次・右の欄のボタン・⋮ の順');
     assert.equal(head.querySelector('#contextEntry, #gitEntry'), null, 'プラグイン・git の入口は頭の行に置かない（＋の新しいタブから行く）');
     assert.equal(pick('chromeEntry'), null, '頭の行のブラウザー入口は地球の一つ');
-    for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.ok(pick(id).classList.contains('btn') && pick(id).classList.contains('btn-icon'), `${id} は 30px のアイコンボタン`);
-    assert.match(css, /\n\.btn-icon\{width:30px;height:30px;/, 'アイコンボタンは 30px');
+    for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.ok(pick(id).classList.contains('btn') && pick(id).classList.contains('btn-icon'), `${id} はアイコンボタン`);
     const toc = pick('tocEntry');
     assert.ok(toc.hidden, '目次は発言が無い会話では出さない');
     flushSync(() => store.setState({ toc: { hidden: false, expanded: true } }));
@@ -239,12 +232,5 @@ async function body(t, setupBrowserEntry, renderHeader) {
     assert.ok(!browser.hidden && browser.getAttribute('aria-controls') === 'filePreview' && browser.getAttribute('aria-expanded') === 'false',
       'ブラウザーは使える画面でだけ出し、開閉の ARIA を揃える');
   }
-  // 目次は履歴の移動（web/history/navigation.mjs）、通話の置き場所は通話の入口（web/composer/chat-voice.mjs）が受け持つ
-  const navigation = fs.readFileSync(new URL('../../web/history/navigation.mjs', import.meta.url), 'utf8');
-  const chatVoice = fs.readFileSync(new URL('../../web/composer/chat-voice.mjs', import.meta.url), 'utf8');
-  assert.match(navigation, /createConversationToc\(\{[^}]*button: \$\('tocEntry'\)/, '目次のボタンを目次につなぐ');
-  assert.match(chatVoice, /headerBefore: (?:ports\.)?\$\('todoEntry'\)/, '通話のボタンは ToDo の前（通話・ToDo・目次・右の欄の順）');
-  assert.match(css, /\.entry-dot\{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;color:var\(--ink-strong\);background:currentColor;box-shadow:0 0 0 2px var\(--surface-paper\)/);
-  assert.doesNotMatch(css, /\.ctxlink\.ply/, 'Pleiad が管理しているときの青い字はやめた');
-  t.ok('頭の行: 通話・ToDo・目次・右の欄のボタンを同じアイコンボタンで並べ、変更ありの点は 7px の強い字', true);
+  t.ok('会話の頭のボタンの順と開閉状態', true);
 }

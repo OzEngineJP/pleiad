@@ -1,3 +1,4 @@
+require('../lib/source-read-guard.cjs');
 // Run against createFixture() from tests/unit/pages-routes.mjs, with page already on
 // its origin. The optional shots directory records desktop, narrow and dark views.
 module.exports = async (page, { shots = '' } = {}) => {
@@ -40,7 +41,7 @@ module.exports = async (page, { shots = '' } = {}) => {
   check(await page.locator('.gp-tabs [data-t]').count() === 2, 'Git keeps the existing graph and Worktree tabs');
   await page.locator('.fr').first().click();
   await page.locator('.dx').waitFor();
-  check((await page.locator('.dx').innerText()).includes('export const ready = true'), 'Git renders parsed hunks through the existing diff renderer');
+  check((await page.locator('.dx').textContent()).includes('export const ready = true'), 'Git renders parsed hunks through the existing diff renderer');
   await page.locator('[data-da="side"]').click();
   check(await page.locator('.sbs').count() === 1, 'Git supports side by side diffs');
   await shot('git-1280');

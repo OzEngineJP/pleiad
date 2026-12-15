@@ -12,6 +12,7 @@ import { createHostConnections } from '../host-connection.mjs';
 import { remoteHostDisplay } from '../remote-shell.mjs';
 import { contextTarget } from '../context-limit.mjs';
 import { fitChangesToHost, fitChoiceToHost, newConversationCwd } from '../host-agents.mjs';
+import { hostOrOwn, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 /**
  * 「エージェントとモデルを自動で選ぶ」のスイッチ。会話の見え方を先に書き換えて描き、予約の保存に失敗したら書き換える前の値へ戻す。
@@ -179,7 +180,7 @@ export function createMainControls(ports) {
   function draftCwd(host = composerHost()) {
     const cwd = ports.draft.cwd || ports.cwd || '';
     if (!host) return cwd;
-    return newConversationCwd({ composerCwd: ports.draft.cwd || '', cwdHost: ports.draft.cwdHost ?? 'local', host,
+    return newConversationCwd({ composerCwd: ports.draft.cwd || '', cwdHost: ports.draft.cwdHost ?? ownHostIdOrNull(), host,
       hostHome: connections.hostConnection(host)?.ready?.homeDir ?? '' });
   }
 
@@ -279,7 +280,7 @@ export function createMainControls(ports) {
         balance: () => ports.plusHost.readCredits(tenant.id),
         cost: async () => {
           if (!sessionId) return 0;
-          const connection = connections.hostConnection(hostId || 'local');
+          const connection = connections.hostConnection(hostOrOwn(hostId));
           if (connection?.state !== 'ready') return null;
           return (await connection.command('loadSession', { sessionId, conversationCost: true })).costUsd;
         },
@@ -330,10 +331,12 @@ export function createMainControls(ports) {
   }
 
   const baseHost = () => ports.plusHost?.status?.host ?? null;
-  const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id ?? '', local: ports.transport, plus: ports.plusHost ?? null });
+  const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id || ownHostIdOrNull() || '', local: ports.transport, plus: ports.plusHost ?? null });
   /** 今のメインのホストが、まだつながっていないクラウド（止まっている・起動中）か。新しい会話の欄を開くだけで起こさないために見る */
   const mainIsColdCloud = () => {
-    const conn = connections.hostConnection(place.mainHostId || 'local');
+    const mainId = place.mainHostId || ownHostIdOrNull();
+    if (!mainId) return false;
+    const conn = connections.hostConnection(mainId);
     return Boolean(conn?.cloud) && conn.state !== 'ready';
   };
   // 組織のワークスペースでは、その組織につないだホストだけを使える
@@ -341,13 +344,30 @@ export function createMainControls(ports) {
     // transport がまだ無いときも同期で投げず、reject で返す（async）
     request: async (command, args) => ports.transport.request(command, args),
     // デスクトップは手元のサーバーが、ブラウザー版は Plus のホストの一覧が同じ形を返す（どちらも workspaces の共有で決める）
-    read: (workspaceId) => baseHost()
-      ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost?.status?.hosts ?? [], localId: baseHost()?.id ?? '' })
+    includePersonal: !ports.plusHost,
+    onError: () => { if (!ports.plusHost) ports.notify?.(t('app.noReply')); },
+    read: (workspaceId) => ports.plusHost
+      ? workspaceHostsFromPlus({ workspaceId, name: currentWorkspaceName(), hosts: ports.plusHost.hosts, localId: baseHost()?.id ?? '' })
       : ports.transport.request('workspaceHosts', {}),
-    enabled: () => !ports.runtime?.conversationOnly,
-    onChange: () => { controls?.paint(); syncPlaceNotice(); ports.channelsUi?.hostsChanged?.(); },
+    // 会話だけの接続でも Plus の一覧は読める。ホストへの管理用の問い合わせは送らない。
+    enabled: () => ports.plusHost ? Boolean(baseHost()) : !ports.runtime?.conversationOnly,
+    onChange: () => {
+      ports.channelsUi?.hostsChanged?.();
+      if (!ports.plusHost) void ports.refreshHostSessions?.();
+      controls?.paint();
+      syncPlaceNotice();
+    },
   });
+  const deferDraft = () => gate.active || (!ports.plusHost && Object.keys(ports.remoteHosts ?? {}).length > 0) || mainIsColdCloud();
+  const plusHosts = () => ports.plusHost?.status?.hosts ?? gate.value?.hosts ?? gate.personalHosts;
   ports.plusHost?.subscribeHosts?.(() => { void gate.load(); });
+  // 一覧の通知の後で土台が決まる。その時点で作成先の「手元」を結び直す。
+  let baseId = baseHost()?.id;
+  ports.plusHost?.subscribeStatus?.(({ host }) => {
+    if (host?.id === baseId) return;
+    baseId = host?.id;
+    void gate.load();
+  });
   /** 送ろうとして止めた会話（その会話にいる間は、前の会話の案内を出し続ける） */
   let attemptedFor = null;
 
@@ -405,32 +425,61 @@ export function createMainControls(ports) {
 
   /** 最後に描いたメインのホスト（手元は ''。place の repaint が選び直しを見分ける） */
   let paintedHost = '';
+  function savedDraft() {
+    if (ports.plusHost || !ports.current || ports.busy || ports.creatingSession || ports.receiptFor?.(ports.current)) return null;
+    const row = currentSession();
+    return row?.unsent ? row : null;
+  }
+
+  function resetHostSettings() {
+    ports.model = ports.effort = ports.account = ports.endpoint = '';
+    ports.switched = null;
+  }
+
   const place = createWorkspacePlace({
     connections,
     workspace: () => workspaceScope(gate.value),
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
-      id: baseHost()?.id || 'local',
+      id: baseHost()?.id || ports.ownHostId?.() || ownHostIdOrNull() || '',
       cloud: baseHost()?.kind === 'cloud',
       name: baseHost()?.kind === 'cloud' ? t('composer.place.cloud') : remoteHostDisplay(globalThis.window?.plyRemote, baseHost()?.name ?? ports.runtime.hostCaps?.hostName),
     }),
-    ownHostId: () => ports.ownHostId?.() ?? '',
+    ownHostId: () => ports.ownHostId?.() ?? ownHostIdOrNull() ?? '',
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
     // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
-    mainFixed: () => ports.current != null && ports.current !== ''
+    mainFixed: () => Boolean(ports.creatingSession) || Boolean(ports.current) && !savedDraft()
       && (ports.sessions.some(s => s.id === ports.current) || ports.sessionHost?.(ports.current) != null),
     // 既にある会話のメインは、その会話を持つホストから毎回求める（別のホストの会話を開いても手元へ戻らない）
     sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
-    plusHosts: () => ports.plusHost?.status?.hosts ?? null,
-    getCwd: () => ports.cwd,
+    plusHosts,
+    // ホームの取得待ちに、前のホストのパスを移動先の履歴に残さない。
+    getCwd: () => ports.current || ports.plusHost ? ports.cwd : ports.draft.cwd ?? ports.cwd,
     setCwd: (path) => ports.applyCwd(path),
+    onDraftMainChange: (hostId, path) => {
+      // メインを選び直したら、同じエージェントが両方にあっても前のホストの設定を引き継がない。
+      if (!ports.plusHost) {
+        ports.draft.cwdHost = hostId;
+        ports.draft.cwd = path;
+        ports.draft.changes = [];
+        ports.draft.base = null;
+        delete ports.draft.creationRequest;
+        const blank = ports.drafts.get('');
+        if (blank?.creationRequest) {
+          const { creationRequest: _, ...input } = blank;
+          ports.drafts.replace('', input);
+        }
+        resetHostSettings();
+      }
+    },
     recent: () => ports.cwdOptions(),
     sessionId: () => ports.current ?? '',
     getDraftChildHosts: () => ports.draft?.childHosts ?? [],
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
     repaint: () => {
       controls?.paint(); syncPlaceNotice();
+      if (ports.plusHost) ports.voiceUi?.sync();
       // メインのホストを選び直した: そのホストのエージェント・モデルで描き直す（ほかのホストの一覧は host-agents が読む）
       const host = controls ? composerHost() : paintedHost;
       if (host !== paintedHost) { paintedHost = host; syncTopbar({ list: false }).catch(() => {}); }
@@ -442,7 +491,7 @@ export function createMainControls(ports) {
     controls = ports.chatComposer.useControls({
       listFolders: (path) => {
         const host = place.mainHostId;
-        if (!host || host === 'local') return ports.sessionStore.listFolders(path);
+        if (!host || isOwnHost(host)) return ports.sessionStore.listFolders(path);
         return ports.requestHost ? ports.requestHost('listDirs', { path, hostId: host }) : ports.sessionStore.listFolders(path);
       },
       agentCard: ports.mountAgentCard,
@@ -459,7 +508,12 @@ export function createMainControls(ports) {
           cwd: vocabCwd(choice.session, choice.draft), hostId: host });
         const modelsReady = vocabReady(ports.vocabKey, wanted), effortsReady = modelsReady && ports.effortsView.ready(effortSelection());
         const placeView = place.place();
+        // 止まっているクラウドは、エージェント・モデル・モードの一覧を答えない（読み取りは止まった側の応答だけ）。読み込み中のままにせず、
+        // 起こす方法を出す。ready になれば hostAgents が読み直し（web/client-wire/hosts.mjs）、普段の欄に戻る
+        const hostConn = host ? connections.hostConnection(host) : null;
+        const cloudStopped = !modelsReady && hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
         return {
+          ...(cloudStopped ? { cloudStopped: true } : {}),
           cwd: ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,
@@ -479,19 +533,19 @@ export function createMainControls(ports) {
             return hostRows ? hostRows.condensed({ id: b.id, label: b.label, capabilities: b.capabilities }) : ports.agentRows.condensed(ports.rowAgent(b));
           },
           agentHint: null,
-          models: modelsReady ? ports.models : {}, modelsPending: !modelsReady && (Boolean(host) || !ports.plusHost?.status?.freshCloud), model: ports.model,
+          models: modelsReady ? ports.models : {}, modelsPending: !modelsReady && !cloudStopped && (Boolean(host) || !ports.plusHost?.status?.freshCloud), model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,
-          efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
+          efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady && !cloudStopped, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
           // コンテキスト（自動圧縮の線）。選んだ値は会話の contextLimit（予約を通さない。web/context-limit.mjs）
           context: contextTarget({
             kind: "conversation", key: `conversation:${ports.current ?? "draft"}`, agent: backends.find((b) => b.id === bid), models: modelsReady ? ports.models : {}, model: ports.model,
-            measured: ports.current ? ports.contextWindow?.windowTokens : null, known: endpointView(bid)?.row?.options?.contextTokens ?? null, loading: !modelsReady,
+            measured: ports.current ? ports.contextWindow?.windowTokens : null, known: endpointView(bid)?.row?.options?.contextTokens ?? null, loading: !modelsReady && !cloudStopped,
             value: choice.draft && Object.hasOwn(choice.draft, "contextLimit") ? choice.draft.contextLimit : choice.session?.contextLimit,
           }),
           accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,
           endpoint: endpointView(bid),
-          modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady, mode: ports.mode,
+          modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady && !cloudStopped, mode: ports.mode,
           // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から）。エージェントの名前と「使用量」の口だけ
           destination: {
             // ほかのホストにしか無いエージェントは、手元の名前の一覧に無い（そのホストの一覧の名前を使う）
@@ -510,8 +564,16 @@ export function createMainControls(ports) {
       },
       on: {
         cwd: ports.applyCwd,
-        openPlace: () => { void place.refresh(); },
-        mainHost: (id) => place.selectMain(id),
+        // hello の前（自分のホストが分からない間）は NO_HOST で何もしない
+        openPlace: () => { void place.refresh().catch(() => {}); },
+        mainHost: (id) => {
+          const draft = savedDraft();
+          if (!draft) return place.selectMain(id);
+          if (id === place.mainHostId || place.blockedHost(id)) return;
+          // 旧版で既に保存した未送信の行は元のホストに残し、本文と添付を新しい欄に引き継ぐ。
+          resetHostSettings();
+          return ports.startNew({ hostId: id, lazy: true, keepInput: true, changes: [], status: draft.status });
+        },
         childHost: (id, allowed) => place.toggleChild(id, allowed),
         connectHost: () => connectThisPc(),
         worktreeSplit: () => ports.startWorktree(),
@@ -587,16 +649,29 @@ export function createMainControls(ports) {
     mainHostId: () => place.mainHostId,
     placeHold,
     workspace: () => workspaceScope(gate.value),
+    plusHosts,
     workspaceHostsSettled: gate.settled,
     defaultHost: () => place.defaultHostId,
     blockedHost: (hostId) => place.blockedHost(hostId),
     presetDraftHost: (hostId) => place.presetDraftMain(hostId),
-    // 組織では、新しい会話の欄を開くだけでサーバーに下書きを作らない（作るのは最初の送信。どのホストで作るかは送るときに決まり、
+    // 組織や複数のホストがある個人のワークスペースでは、新しい会話の欄を開くだけでサーバーに下書きを作らない（作るのは最初の送信。どのホストで作るかは送るときに決まり、
     // 先に手元へ作ると、つないでいない PC の「前の会話」に見えてしまう）
     // 止まっているクラウドがメインのときも同じ（作るのは newSession なので、欄を開いただけでクラウドを起こしてしまう）
-    deferDraft: () => gate.active || mainIsColdCloud(),
-    // 起動のとき: 個人か組織かが読めるまで少しだけ待って決める（読めなければ組織かもしれないので作らない）
-    deferDraftSettled: async () => (await workspaceReadyWithin(1500), gate.active || mainIsColdCloud()),
+    deferDraft,
+    // 起動時はワークスペースの確定と、その通知で読み始めるホスト一覧を合わせて最長 1500 ms 待つ。
+    deferDraftSettled: async () => {
+      const limit = 1500;
+      let timer;
+      const timeout = new Promise(resolve => { timer = setTimeout(resolve, limit); });
+      try {
+        await workspaceReadyWithin(limit);
+        if (deferDraft()) return true;
+        await Promise.race([gate.settled(), timeout]);
+        return deferDraft();
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     warmHosts: () => place.warmHosts(),
     applyNewChildHosts: (sessionId, hosts, options) => place.applyNewSession(sessionId, hosts, options),
     settleChildHosts: (sessionId) => place.settle(sessionId),

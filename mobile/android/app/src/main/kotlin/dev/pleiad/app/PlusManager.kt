@@ -12,6 +12,8 @@ import dev.pleiad.app.plus.PlusApiError
 import dev.pleiad.app.plus.PlusAuth
 import dev.pleiad.app.plus.PlusAvatar
 import dev.pleiad.app.plus.PlusConfig
+import dev.pleiad.app.plus.PlusTenant
+import dev.pleiad.app.plus.InitialHost
 import dev.pleiad.app.plus.PlusProfile
 import dev.pleiad.app.plus.PlusSession
 import dev.pleiad.app.plus.PlusStorePending
@@ -405,9 +407,20 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         val rows = getPlus("/v1/tenants").optJSONArray("tenants") ?: return null
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
-            if (row.optString("kind") == "personal") return row.optString("id").ifEmpty { null }
+            if (row.optBoolean("own")) return row.optString("id").ifEmpty { null }
         }
         return null
+    }
+
+    /** Personal first, then organizations whose role can receive a cloud phone ticket. */
+    fun cloudTenants(): List<PlusTenant> {
+        val rows = getPlus("/v1/tenants").optJSONArray("tenants") ?: return emptyList()
+        val parsed = mutableListOf<PlusTenant>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            parsed += PlusTenant(row.optString("id"), row.optString("name"), row.optString("kind"), row.optString("role"), row.optBoolean("own"))
+        }
+        return InitialHost.cloudTicketTenants(parsed)
     }
 
     fun cloudInspect(tenantId: String): JSONObject = getPlus("/v1/tenants/$tenantId/cloud-host")

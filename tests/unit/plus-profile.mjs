@@ -9,7 +9,7 @@ export const title = '表示名: 値の検査・人に見せる名前の決ま�
 
 const UID = 'account-1';
 const EMAIL = 'person@example.invalid';
-const tenant = { id: 'tenant-1', name: 'Personal', kind: 'personal', role: 'owner' };
+const tenant = { id: 'tenant-1', name: 'Personal', kind: 'personal', own: true, role: 'owner' };
 
 /** Plus の口の代わり。comments が Plus の listComments の答え（範囲なし。文書は開かない）。account は GET /session の応答 */
 function reader(account, comments = []) {

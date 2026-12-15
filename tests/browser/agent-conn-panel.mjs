@@ -1,3 +1,4 @@
+import '../lib/source-read-guard.cjs';
 // 設定 › エージェントのカードの［接続先］（実ブラウザー）:
 //   一覧は灰色の面 1 枚に「CLI のログイン → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］」の順。頭の行は「接続先 N」と［状態を確認］［接続先］だけ。
 //   ［既定にする］で「· 新しい会話の既定」の印が 1 か所だけ移る。［＋ 接続先を追加］→ 種類（公式・互換のプリセット）→ 追加の欄。
@@ -8,7 +9,7 @@
 //   Pleiad から外せない OpenCode は［ログアウト］を出さず、端末のコマンド（opencode auth logout）と［コピー］を案内する。
 //   Antigravity は agy が ACP の logout を申告するので［ログアウト］を出す。押すとカードの中で確かめ（アプリと端末の agy も外れる）、
 //   Esc・［やめる］で閉じ、失敗はカードの中に赤で出し、外れたら「⚠ ログインしていません」と［ログインする］（ブラウザーでのログイン。端末の案内は出さない）。
-//   Claude・Codex・Grok の［ログアウト］は確かめ無しのまま（docs/design-system.md「接続先の一覧」承認済み 2026-11-26）。
+//   Claude・Codex・Grok の［ログアウト］は確かめ無しのまま（docs/design-system.md承認済み 2026-11-26）。
 //   接続先の一覧を持たない Devin の頭の行も同じ印で決める: 外せる Devin は［ログアウト］［状態を確認］のまま。
 //   Antigravity も［＋ 接続先を追加］を 1 回押せばすぐ名前の欄が開く（注意のモーダルは挟まない）。Esc でやめられ、360px に収まる。
 //   SHOT_DIR を渡すと、その追加の画面（ja・1280px と 360px）と、Antigravity のログアウトの各場面（1280・360・ダーク）を PNG で保存する。
@@ -290,15 +291,31 @@ try {
       const cli = `${card(id)} [data-conn="cli"]`;
       const shots = process.env.SHOT_DIR;
       const on = sel => page.evaluate(s => document.activeElement === document.querySelector(s), sel);
-      // 1280・360 のライトとダークで、Antigravity のカードを撮る（360 ではカードの中で横にあふれないことも確かめる）
+      // 1280・360 のライトとダークで、Antigravity のカードを撮る
       const shoot = async (scene) => {
         for (const [theme, width] of [['light', 1280], ['light', 360], ['dark', 1280], ['dark', 360]]) {
           await page.setViewportSize({ width, height: 1000 });
           await page.evaluate(t => { if (t === 'dark') document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme; }, theme);
           await page.waitForTimeout(250);
           if (width === 360) {
-            const fit = await page.evaluate(sel => { const c = document.querySelector(sel); const r = c.getBoundingClientRect(); return { right: r.right, scroll: c.scrollWidth - c.clientWidth, doc: document.documentElement.scrollWidth }; }, cli);
-            check(fit.right <= 360 && fit.scroll <= 1 && fit.doc <= 360, `${id}: ${scene} は 360px でカードの中に収まる（${theme}）`, fit);
+            // 文字ボタンは透明なカードの右へ出るので、設定面と画面の両方で見える範囲と比べる。
+            const fit = await page.evaluate(sel => {
+              const connections = document.querySelector(sel);
+              const panel = connections.closest('.settings-content');
+              const doc = document.documentElement;
+              const left = panel.getBoundingClientRect().left + panel.clientLeft;
+              const buttons = [...connections.querySelectorAll('button')].filter(b => b.checkVisibility({ visibilityProperty: true })).map(b => {
+                const { left, right } = b.getBoundingClientRect();
+                return { label: b.textContent.trim(), left, right };
+              });
+              return {
+                buttons, left: Math.max(0, left), right: Math.min(doc.clientWidth, left + panel.clientWidth),
+                panelOverflow: panel.scrollWidth - panel.clientWidth, docOverflow: doc.scrollWidth - doc.clientWidth,
+              };
+            }, `${card(id)} .agent-conn`);
+            check(fit.buttons.length > 0 && fit.buttons.every(b => b.left >= fit.left && b.right <= fit.right && b.right > b.left)
+              && fit.panelOverflow === 0 && fit.docOverflow === 0,
+              `${id}: ${scene} は 360px で接続先のボタンが設定面と画面に収まり、横スクロールが出ない（${theme}）`, fit);
           }
           if (shots) {
             fs.mkdirSync(shots, { recursive: true });

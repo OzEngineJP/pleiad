@@ -3,10 +3,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { createTodos, normalizeLink, cycleIn, waitingOf, TodoError } from '../../core/todos.mjs';
-import { createDb, dbPath, sessionTable, todoTable } from '../../core/db.mjs';
+import { sessionTable, todoTable } from '../../core/db.mjs';
 import { openData, ensureDataSchemaSync, DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { registry } from '../../core/ops/index.mjs';
 
@@ -280,42 +278,17 @@ export default async function (t) {
     t.ok('再び開いても 500 字を超える文と担当が残る', readLinked().text === long && readLinked().assignee === '山田');
     ops.close();
 
-    // ---- 形式 3 → 4 の移行
-    const seed = async label => {
-      const d = path.join(root, label);
-      await fs.mkdir(d);
-      const raw = createDb(dbPath(d));
-      raw.exec('DROP TABLE IF EXISTS todos; DROP TABLE IF EXISTS todo_scopes;');
-      sessionTable(raw).writeAll('keep', { title: '残る会話' });
-      raw.close();
-      await fs.writeFile(path.join(d, 'data-schema.json'), '{"schema":3}\n');
-      return d;
-    };
+    // ---- 未対応の新しい形式
+    const ok = path.join(root, 'mismatch');
+    await fs.mkdir(ok);
+    ensureDataSchemaSync(ok);
     const schema = async d => JSON.parse(await fs.readFile(path.join(d, 'data-schema.json'), 'utf8')).schema;
-    const tables = async d => { const { DatabaseSync } = await import('node:sqlite'); const x = new DatabaseSync(dbPath(d), { readOnly: true }); try { return x.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name); } finally { x.close(); } };
 
-    const ok = await seed('migrate-ok');
-    const result = ensureDataSchemaSync(ok);
-    t.ok('形式 3 は ToDo の表を作り、現行形式へ移す', await schema(ok) === DATA_SCHEMA && (await tables(ok)).includes('todos') && (await tables(ok)).includes('todo_scopes'));
-    t.ok('移す前の DB と番号の写しを backup-schema3-* に残す', /backup-schema3-/.test(result?.backup ?? '') && await schema(result.backup) === 3 && !(await tables(result.backup)).includes('todos'));
-    const h = openData(ok);
-    try { t.ok('移しても会話は残る', sessionTable(h.db).ids().includes('keep')); } finally { h.release(); }
-
-    const failed = await seed('migrate-fail');
-    let error;
-    try { ensureDataSchemaSync(failed, { afterTodosCreate: () => { throw new Error('injected'); } }); } catch (e) { error = e; }
-    t.ok('移行の途中で失敗したら番号は 3 のまま・表も作らない', !!error && await schema(failed) === 3 && !(await tables(failed)).includes('todos'));
-    ensureDataSchemaSync(failed);
-    t.ok('原因が無くなれば移し直せる', await schema(failed) === DATA_SCHEMA);
-
-    // 旧版（形式 3 まで）の起動入口は、現行形式の置き場を書き込みの前に断る
-    const source = (await fs.readFile(new URL('../../core/data-schema.mjs', import.meta.url), 'utf8'))
-      .replace('export const DATA_SCHEMA = ' + DATA_SCHEMA + ';', 'export const DATA_SCHEMA = 3;')
-      .replace(/from '(\.\/[^']+)'/g, (_all, relative) => `from '${new URL(relative, new URL('../../core/data-schema.mjs', import.meta.url)).href}'`);
-    const oldModule = path.join(root, 'data-schema-v3.mjs');
-    await fs.writeFile(oldModule, source);
-    const old = spawnSync(process.execPath, ['--input-type=module', '-e', `const {ensureDataSchemaSync}=await import(${JSON.stringify(pathToFileURL(oldModule).href)});ensureDataSchemaSync(${JSON.stringify(ok)});`], { encoding: 'utf8' });
-    t.ok('形式 3 までの版は現行形式の置き場を断る', old.status !== 0 && /別の形式|different format/.test(old.stderr) && await schema(ok) === DATA_SCHEMA, old.stderr.slice(-300));
+    // 現行版を「1 つ前の版」として、未対応の形式を開くと書き込む前に拒否する。
+    await fs.writeFile(path.join(ok, 'data-schema.json'), JSON.stringify({ schema: DATA_SCHEMA + 1 }));
+    let mismatchError;
+    try { ensureDataSchemaSync(ok); } catch (e) { mismatchError = e; }
+    t.ok('新しい形式を拒否し、番号を変更しない', /別の形式|different format/.test(mismatchError?.message) && await schema(ok) === DATA_SCHEMA + 1);
   } finally {
     try { store.close(); } catch { /* 既に閉じた */ }
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});

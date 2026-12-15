@@ -1,4 +1,94 @@
 {
+  "stopped": {
+    "unavailable": "Unavailable while the cloud is stopped. Available once it starts.",
+    "background": "Not updated while the cloud is stopped. Updates once it starts."
+  },
+  "cloudSettings": {
+    "pattern": {
+      "scope": {
+        "host": "Cloud"
+      }
+    },
+    "chatgpt": {
+      "hint": "Use your ChatGPT plan in Pleiad Agent in the cloud.",
+      "logoutConfirm": "Sign out of ChatGPT in the cloud?",
+      "revokeUnconfirmed": "Signed out in the cloud. Could not confirm that OpenAI revoked access."
+    },
+    "settings": {
+      "scopeTitle": {
+        "host": "{{name}} · Cloud"
+      },
+      "plugins": {
+        "fromHost": "Cloud setting",
+        "pcWide": "This applies across the cloud host. It cannot be changed per folder",
+        "mcpPcWide": "Add, edit and delete in Cloud settings. Here you choose whether to use each one in this folder",
+        "hostOnlyFold": "Cloud only ({{n}})",
+        "moveToHostAria": "Keep {{name}} in the cloud only",
+        "accountUnsupported": "Configure external MCP and Hooks in Cloud or Folder settings",
+        "hostOverrideOn": "Turned on in the cloud",
+        "hostOverrideOff": "Turned off in the cloud",
+        "skillShadowed": "A Skill with the same name in the cloud takes priority",
+        "skillLayer": {
+          "host": "Cloud"
+        }
+      },
+      "nav": {
+        "remote": "Connections to the cloud"
+      },
+      "shell": {
+        "hostNote": "This setting applies in the cloud and is chosen per agent."
+      },
+      "memory": {
+        "changes": {
+          "scope": "These are the organization changes for the entire cloud host."
+        }
+      },
+      "notify": {
+        "pc": {
+          "title": "Cloud",
+          "switch": "Cloud: {{label}}"
+        },
+        "phone": {
+          "empty": "No phones are paired. Add one under Hosts and devices › Connections to the cloud."
+        }
+      },
+      "plus": {
+        "syncWhatItem": {
+          "settings": "Settings (account-wide values only, excluding cloud and folder overrides)"
+        }
+      }
+    },
+    "app": {
+      "frame": {
+        "settingsAccountGroup": "Account and Cloud"
+      }
+    },
+    "secrets": {
+      "row": {
+        "overridden": "Overridden in the cloud",
+        "overrides": "Overrides the account in the cloud",
+        "overridesValue": "Overrides the account in the cloud (account: {{value}})"
+      },
+      "layer": {
+        "host": "Cloud",
+        "apiKeyHostOnly": "API keys are stored in the cloud only. They can't be kept in the account."
+      },
+      "release": {
+        "message": "Remove {{name}} from the cloud and go back to the account's value."
+      },
+      "leave": {
+        "message": "If you keep {{name}} only in the cloud, it will be removed from the account and other PCs will lose access.",
+        "confirm": "Keep in the cloud only",
+        "alternative": "To keep using it on other PCs, leave it in the account and add an item with the same name and a different value in the cloud."
+      },
+      "account": {
+        "otherOwner": "The cloud host belongs to another account, so account items aren't synced. The cloud host uses the current account’s values."
+      }
+    },
+    "contextRebuild": {
+      "hostOnly": "This setting applies in the cloud. Choose Cloud to change it."
+    }
+  },
   "pattern": {
     "settingRow": {
       "default": "Default",
@@ -376,6 +466,7 @@
       },
       "status": {
         "organizeFailed": "Could not organize memories.",
+        "limitWait": "Waiting for usage limits to reset ({{groups}}). Next retry at {{at}}.",
         "billingSkipped": "Memory organizing is being skipped because of a Plus usage limit or a workspace issue.",
         "billingSkippedOld": "Older statements may not be organized."
       },
@@ -445,6 +536,7 @@
       "later": "Later",
       "blockers": "Conversations holding the update",
       "blockerUntitled": "Untitled conversation",
+      "switchNow": "Switch now",
       "channel": "Release channel",
       "channelStable": "Stable",
       "channelBeta": "Beta",
@@ -2720,6 +2812,17 @@
       "unknownReason": "unknown reason",
       "modeSaveFailed": "Couldn't save the approval mode: {{error}}",
       "historyFailed": "Couldn't load the history: {{error}}",
+      "bodyUnavailable": "Can't load the conversation body: {{reason}} · Sending starts the cloud",
+      "bodyReason": {
+        "not_found": "the cloud has no record of this conversation",
+        "unsupported_backend": "this agent's conversations can't be read while the cloud is stopped",
+        "encrypted": "encrypted conversations can't be read while the cloud is stopped",
+        "too_large": "the record is too large to read while the cloud is stopped",
+        "restore_failed": "the record couldn't be restored from the cloud",
+        "restoring": "restoring the record hasn't finished",
+        "no_snapshot": "the cloud has no saved record yet",
+        "unknown": "the cloud record couldn't be read"
+      },
       "sessionNotFound": "Conversation not found"
     },
     "model": {
@@ -3222,8 +3325,7 @@
       "progress": "Update progress",
       "view": "View update",
       "later": "Later",
-      "loading": "Update after the conversation finishes loading.",
-      "draftNoSession": "Open a conversation to save the draft to, then update."
+      "draftNotKept": "Could not save your unsaved draft on this device (check free disk space). The update was stopped so the draft is not lost."
     },
     "connLost": "Disconnected",
     "connLostRelay": "Can't reach the relay",
@@ -3255,11 +3357,10 @@
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
       "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },
-      "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host. No permitted PC was found. Open Pleiad on a PC and sign in to this account." },
-      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "No permitted PC was found. Open Pleiad on a PC and sign in to this account, or wait until cloud hosts are available to you.", "action": "Check again" },
-      "pickPc": { "title": "Choose a PC to use", "body": "Cloud hosts are unavailable, so Pleiad will open on a permitted PC instead." },
+      "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host." },
+      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "Check again when cloud hosts are available to you.", "action": "Check again" },
       "unavailable": { "title": "Can't reach the cloud host", "body": "It isn't ready to start yet. Try connecting again in a little while.", "action": "Connect again" },
-      "noHost": { "title": "No host is available", "body": "Sign in to this account in Pleiad on a PC and turn on \"Allow other devices to control this PC\" under Settings › Remote. Then you can use it from here.", "action": "Check again" },
+      "noHost": { "title": "No host is available", "body": "Check again for available hosts in this workspace.", "action": "Check again" },
       "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
       "approve": { "title": "The PC \"{{host}}\" needs to allow this browser", "body": "Press \"Ask the PC to allow\" and a window with a confirmation code opens on that PC. Press \"Allow\" there.", "action": "Ask the PC to allow" },
       "approving": { "title": "Allow it on the PC \"{{host}}\"", "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed." },
@@ -3651,7 +3752,7 @@
       "unverified": {
         "mark": "Unverified",
         "count": "Unverified {{n}}",
-        "open": "Open Settings › Computer use",
+        "open": "Open Settings › {{page}}",
         "reason": {
           "credit": "Pleiad Plus reached this month's limit, so it waited on screen changes only (back on {{date}}).",
           "creditError": "Pleiad Plus reached this month's limit, so the question couldn't be checked (back on {{date}}).",
@@ -3746,6 +3847,8 @@
       "childUnsupported": "This host needs an update to save child host permissions",
       "childLoadingSummary": "Loading…",
       "childLoading": "Loading child host permissions…",
+      "childStoppedSummary": "Stopped",
+      "childStopped": "The cloud is stopped · It starts when you send a message. Once it is running, you can choose which child hosts to allow.",
       "childLoadFailedSummary": "Failed to load",
       "childLoadFailed": "Could not load child host permissions. Open this menu again to retry",
       "childSaveFailed": "Could not save child host permissions",
@@ -3811,6 +3914,8 @@
       "other": "Other models",
       "notListed": "Not in the list. Press Enter to use this ID as is.",
       "noList": "No list available. Enter an ID.",
+      "cloudStopped": "The cloud is stopped · It starts when you send a message. Once it is running, you can choose the agent and model.",
+      "cloudStoppedChip": "Cloud stopped",
       "chipTitle": "{{label}} (agent, model, effort; applies from the next turn)",
       "switchedTitle": "{{model}} is answering because of a safeguard",
       "loading": "Loading the model list",
@@ -4124,6 +4229,16 @@
       "more": "Show more",
       "current": "Current version"
     },
+    "switch": {
+      "reason": " ({{reason}})",
+      "waiting": "Waiting to switch the server{{reason}}",
+      "held": "The server switch is on hold{{reason}}",
+      "incompatible": "Switching the server needs your confirmation{{reason}}",
+      "failed": "The server switch stopped{{reason}}",
+      "done": "The server is running the previous version{{reason}}",
+      "next": "Pleiad switches automatically once the running work finishes. It checks again around {{when}}. To switch sooner, press Switch now.",
+      "hint": "Pleiad switches automatically once the running work finishes. To switch sooner, press Switch now."
+    },
     "lastChecked": "Last checked: {{when}}",
     "retry": "Retry",
     "settingsHasUpdate": "Settings · update available",
@@ -4134,6 +4249,12 @@
     "stopsTurns_other": "{{count}} running conversations can't carry over an update. You can update after they finish",
     "stopsTruncated_one": "{{count}} running conversation can't carry over an update because its long turn outgrew the record limit. You can update after the turn ends",
     "stopsTruncated_other": "{{count}} running conversations can't carry over an update because their long turns outgrew the record limit. You can update after the turns end",
+    "stopsApprovals_one": "{{count}} approval request can't carry over an update. Answer or withdraw it before updating",
+    "stopsApprovals_other": "{{count}} approval requests can't carry over an update. Answer or withdraw them before updating",
+    "stopsDelegation_one": "{{count}} delegated task can't carry over an update. You can update after it finishes",
+    "stopsDelegation_other": "{{count}} delegated tasks can't carry over an update. You can update after they finish",
+    "stopsBackground_one": "{{count}} background task can't carry over an update. You can update after it finishes",
+    "stopsBackground_other": "{{count}} background tasks can't carry over an update. You can update after they finish",
     "notesFailed": "Couldn't load the release notes.",
     "restartedForUpdate": "The update disconnected voice calls, computer use, and viewers. Reconnect if needed."
   },
@@ -4309,7 +4430,11 @@
       "details": "View details",
       "answer": "Answer",
       "dismiss": "Dismiss without answering",
-      "reply": "Answer in the conversation",
+      "reply": "Write a reply",
+      "ok": "Reply OK",
+      "okText": "OK",
+      "removed": "Removed from Waiting for you",
+      "failed": "That didn’t work. Please try again.",
       "close": "Close",
       "closeEsc": "Close (Esc)",
       "askMark": "This message is waiting for your answer",
@@ -4594,6 +4719,14 @@
     }
   },
   "apiKeys": {
+    "call": {
+      "title": "Key for call replies",
+      "note": "Bot instructions, recent thread or channel posts, and the call transcript go to OpenRouter, via Pleiad Plus if selected.",
+      "missing": "No key is available for bot replies in calls.",
+      "limit": "Plus monthly limit reached. The bot can’t reply in calls until {{date}}.",
+      "choose": "Choose a key",
+      "nextMonth": "next month"
+    },
     "unnamed": "Unnamed key",
     "loadFailed": "Couldn't load the API keys: {{error}}",
     "failed": "Couldn't complete that: {{error}}",
@@ -4674,6 +4807,7 @@
       "aria": "Where {{name}} is used",
       "endpoint": "{{agent}} connection \"{{name}}\"",
       "judge": "Automatic delegate selection",
+      "call": "Call replies",
       "computer": "wait_until questions",
       "more": "{{count}} more",
       "less": "Show fewer",
@@ -4681,6 +4815,7 @@
     },
     "effect": {
       "endpoint": "Conversations that use it must choose again",
+      "call": "The bot can’t reply in calls",
       "computer": "wait_until stops asking and waits by screen changes only",
       "judge": "No longer used for automatic delegate selection"
     },
@@ -5710,6 +5845,7 @@
       "sttMissing": "Part of that could not be heard · please say it again",
       "sttRepeat": "Could not hear that {{n}} times in a row",
       "sttRepeatHint": "Check the microphone's direction and volume, and your connection.",
+      "cloudVoiceCredit": "Your organization has insufficient credits. Read-aloud has stopped for this call. You can still read replies on screen.",
       "ttsDownloading": "Downloading the speech model · {{percent}}% (first time only)",
       "sttDownloading": "Downloading the listening model · {{percent}}% (first time only)",
       "sttUnavailable": "The listening model is unavailable",
@@ -5719,6 +5855,8 @@
       "notSent": "It could not be sent right now",
       "sentOnLeave": "When the call ended, the words still waiting to be sent went to the conversation you were speaking in",
       "start": "Could not start the call ·",
+      "capacity": "Another call is in progress on this host. Try again after it ends.",
+      "cloudStart": "Could not prepare the call on the cloud host. Please try again.",
       "startTimeout": "The call did not get ready in time",
       "appUpdate": "This phone's Pleiad app is too old to make calls ·"
     },
@@ -5728,10 +5866,30 @@
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "callPages": "Keep ended calls as pages",
-      "callPagesHint": "When a channel call ends, its transcript is kept as a page in “This PC › Call records”",
+      "callPagesHint": "Save transcripts in “This PC › Call records”. When this PC hosts the call, also post a recap in the thread.",
       "models": {
+        "engine": "Text to speech",
+        "standard": "Supertonic 3 (default)",
+        "download": "Qwen3-TTS 1.7B (about 2.3 GB on first use)",
+        "extra": "The Supertonic 3 fallback needs another {{mb}} MB.",
+        "progress": "Downloading {{model}} · {{percent}}%",
+        "fallback": "Using Supertonic 3 for now.",
+        "unavailable": "No compatible GPU found. Check your drivers.",
+        "recheck": "Check again",
+        "space": "Free up disk space and try again.",
+        "memory": "Close other apps to free up GPU memory.",
+        "checksum": "Model verification failed. Download it again.",
+        "network": "Download failed. Check your connection.",
+        "fallbackFailed": "Supertonic 3 is unavailable. Check your connection and disk space. You can still read the transcript.",
+        "startFailed": "Could not prepare Qwen3-TTS.",
         "tts": "Speech · Supertonic 3 · BigScience OpenRAIL-M",
         "restrictions": "Use restrictions (Attachment A)",
+        "sttEngine": "Speech recognition model",
+        "sttStandard": "Standard (Nano)",
+        "sttHigh": "High accuracy (2B, GPU)",
+        "sttDownload": "High accuracy (2B, GPU) (about {{size}} on first use)",
+        "sttFallback": "Using the standard model (Nano) for now.",
+        "sttStartFailed": "Could not prepare the high-accuracy (2B) model.",
         "voice": "Voice",
         "language": "Listening and speech language",
         "auto": "Auto (the display language)",

@@ -4,6 +4,12 @@
 async page => {
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.locator('.row').last().click();
+  // 履歴は直近の20件から表示する。先頭にスクロールして前のページを読む。
+  await page.locator('.mw[data-key="m:11"]').waitFor({state:'attached'});
+  await page.locator('#log').evaluate(log => {
+    log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    log.scrollTop = 0;
+  });
   await page.waitForFunction(()=>document.querySelectorAll('.mw[data-key]').length>=24);
   const m=page.locator('.m[data-role=assistant]').nth(5);
   await page.evaluate(()=>{

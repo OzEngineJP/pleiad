@@ -1,5 +1,6 @@
 // 会話のプラグインの取得状態。別ポート・使い捨てデータと fake の応答だけを使う。
-// node tests/browser/session-context-loading.mjs。画像・確認結果は temporary/ に残す。
+// node tests/browser/session-context-loading.mjs。CONTEXT_OUT=<dir> を指定したときだけ画像・確認結果を残す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,18 +9,13 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { waitUntil } from '../lib/child-modal-rig.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
-const out = path.join(ROOT, 'temporary/mockups/session-context-loading-impl');
-fs.mkdirSync(out, { recursive: true });
-const dataRoot = fs.mkdtempSync(path.join(out, 'data-'));
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
+const out = process.env.CONTEXT_OUT;
+if (out) fs.mkdirSync(out, { recursive: true });
+const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-context-loading-'));
 const cwd = path.join(dataRoot, 'work'); fs.mkdirSync(cwd);
 execFileSync('git', ['init', '--quiet', cwd]);
 fs.writeFileSync(path.join(cwd, 'AGENTS.md'), '# Working agreements\n\nRead the project instructions before editing files.\n');
@@ -43,11 +39,11 @@ try {
   const native = await client.cmd('newSession', { cwd: nativeCwd, backend: 'codex' });
   await client.runTurn({ ...native, prompt: '表示を確認します', mode: 'full' });
   const unstarted = await client.cmd('newSession', { cwd, backend: 'fake' });
-  browser = await chromium.launch({ executablePath: chromiumPath(), args: ['--use-angle=d3d11'] });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM, args: ['--use-angle=d3d11'] });
 
   async function scenario(state, width, theme = 'light') {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: theme, locale: 'ja-JP' });
-    const commands = new Map(), held = [], counts = {};
+    const commands = new Map(), held = [], pendingRequests = [], counts = {};
     let downstream;
     const behavior = { hold: new Set(), fail: new Set(), replace: {} };
     if (['pending', 'report-race'].includes(state)) behavior.hold.add('sessionContext');
@@ -69,7 +65,8 @@ try {
       ws.onMessage(raw => {
         const m = JSON.parse(String(raw));
         if (m.kind === 'command') { commands.set(m.id, m.command); counts[m.command] = (counts[m.command] ?? 0) + 1; }
-        upstream.send(raw);
+        if (state === 'report-race' && m.command === 'sessionContext') pendingRequests.push(() => upstream.send(raw));
+        else upstream.send(raw);
       });
       upstream.onMessage(raw => {
         const m = JSON.parse(String(raw));
@@ -86,10 +83,10 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     const usesNative = ['unknown', 'partial-pending', 'partial-error', 'native-empty', 'partial-refreshing'].includes(state);
     const id = (state === 'unstarted' ? unstarted : usesNative ? native : managed).sessionId;
-    await page.goto(`http://127.0.0.1:${host.port}/?token=${host.token}`, { waitUntil: 'load' });
-    await page.waitForSelector(`[data-session="${id}"]`, { state: 'attached' });
-    await page.evaluate(() => document.querySelector('#onboardingDialog')?.close());
-    await page.locator(`[data-session="${id}"]`).first().click();
+    await page.goto(`http://127.0.0.1:${host.port}/?token=${host.token}#pleiad/chats/${id}`, { waitUntil: 'load' });
+    await page.locator(`#groups .row.sel[data-session="${id}"]`).waitFor();
+    await page.locator('html[data-agent-gate]').waitFor();
+    if (await page.locator('#onboardingDialog').isVisible()) await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#sessionMore').hidden);
     await page.setViewportSize({ width, height: 1000 });
     async function shot(suffix = '') {
@@ -98,6 +95,7 @@ try {
         panel: document.querySelector('.file-preview-content').scrollWidth > document.querySelector('.file-preview-content').clientWidth }));
       assert.equal(overflow.page, false, `${state}/${width}: page overflow`);
       assert.equal(overflow.panel, false, `${state}/${width}: panel overflow`);
+      if (!out) return;
       const name = `${state}-${width}-${theme}${suffix}`;
       await page.screenshot({ path: path.join(out, `${name}.png`), animations: 'allow' });
       evidence.push({ name, text: await page.locator('.scx').count() ? await page.locator('.scx').innerText() : '', overflow });
@@ -118,8 +116,15 @@ try {
     const expectText = async text => { await page.waitForFunction(text => document.querySelector('.scx')?.innerText.includes(text), text); };
     if (state === 'report-race') {
       await page.waitForFunction(() => document.querySelector('.scx')?.innerText.includes('読み込み中'));
-      const record = held.find(r => r.name === 'sessionContext' && r.message.result?.report)?.message.result;
-      assert(record);
+      // Force loading to precede the response on every platform, rather than relying on network speed.
+      assert.equal(held.length, 0, 'the sessionContext request has not reached the server yet');
+      await waitUntil(() => pendingRequests.length, 'sessionContext request');
+      pendingRequests.splice(0).forEach(send => send());
+      // Loading is painted when the request starts, before its response reaches this proxy.
+      // Wait for the held response, then still require its report (do not wait away a missing report).
+      const response = await waitUntil(() => held.find(r => r.name === 'sessionContext'), 'held sessionContext response');
+      const record = response.message.result;
+      assert(record?.report);
       const newer = { ...record.report, entries: record.report.entries.map(e => e.kind === 'instruction' ? { ...e, name: 'newer-instructions.md' } : e) };
       record.refreshedAt = Date.UTC(2020, 0, 2, 3, 4);
       downstream.send(JSON.stringify({ kind: 'event', event: { type: 'contextUsage', sessionId: id, report: newer, plyParts: record.plyParts } }));
@@ -213,8 +218,10 @@ try {
       await shot('-retried');
     }
     } catch (error) {
-      await page.screenshot({ path: path.join(out, 'failure.png') });
-      fs.writeFileSync(path.join(out, 'failure.txt'), await page.locator('body').innerText());
+      if (out) {
+        await page.screenshot({ path: path.join(out, 'failure.png') });
+        fs.writeFileSync(path.join(out, 'failure.txt'), await page.locator('body').innerText());
+      }
       throw error;
     } finally { await ctx.close(); }
   }
@@ -226,11 +233,13 @@ try {
     }
   }
   assert.deepEqual(errors, [], 'no browser exceptions');
-  fs.writeFileSync(path.join(out, 'screenshots.txt'), evidence.map(r => path.join(out, r.name + '.png')).join('\n') + '\n');
-  console.log(`PASS ${evidence.length} screenshots`);
+  if (out) {
+    fs.writeFileSync(path.join(out, 'screenshots.txt'), evidence.map(r => path.join(out, r.name + '.png')).join('\n') + '\n');
+    console.log(`PASS ${evidence.length} screenshots`);
+  }
 } finally {
-  fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify({ evidence, errors }, null, 2));
+  if (out) fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify({ evidence, errors }, null, 2));
   await browser?.close(); client?.close(); await host?.stop();
-  assert.equal(path.dirname(path.resolve(dataRoot)), path.resolve(out));
+  assert.equal(path.dirname(path.resolve(dataRoot)), path.resolve(os.tmpdir()));
   fs.rmSync(dataRoot, { recursive: true, force: true });
 }

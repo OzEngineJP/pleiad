@@ -1,4 +1,4 @@
-// API キー（設定 › API キー。docs/design.md「API キー」）の、画面とサーバーが同じに持つ決まり。
+// API キー（設定 › API キー。docs/design.md）の、画面とサーバーが同じに持つ決まり。
 // プロバイダーの名前と、接続先（プリセットか URL のホスト）からプロバイダーを決める規則。core/api-keys.mjs も読む。
 
 /** 名前を持つプロバイダー。ここに無いもの（接続先のプリセット名・カスタム）は、キーの名前（label）で見せる */
@@ -6,7 +6,7 @@ export const PROVIDER_NAMES = Object.freeze({ openai: 'OpenAI', anthropic: 'Anth
 export const providerName = provider => PROVIDER_NAMES[provider] ?? '';
 
 /** 自動選択・wait_until の問いに割り当てられるキーのプロバイダー（どれも OpenRouter。自動選択の判定モデルは judge:routing のキーを使う） */
-export const USE_PROVIDER = Object.freeze({ 'judge:routing': 'openrouter', 'computer:decider': 'openrouter' });
+export const USE_PROVIDER = Object.freeze({ 'call:reply': 'openrouter', 'judge:routing': 'openrouter', 'computer:decider': 'openrouter' });
 
 const PRESET = /^[a-z0-9-]{1,32}$/;
 

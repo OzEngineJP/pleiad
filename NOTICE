@@ -43,3 +43,10 @@ Converted to GGUF and quantized to Q8_0 by sakasegawa (Apache License 2.0):
 https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF/tree/a72e6c6575d67652488cdffc1c863215a9899978
 File: Qwen3-TTS-12Hz-1.7B-CustomVoice-Q8_0.gguf
 See LICENSE for the Apache License 2.0 text.
+
+Cohere Transcribe 2.0 (optional weights, distributed separately)
+Original model by CohereLabs (Apache License 2.0).
+Converted to GGUF and quantized (Q4_K, Q8_0) by sakasegawa (Apache License 2.0):
+https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188
+File: cohere-transcribe-2.1B-v2.0-Q4_K.gguf
+See LICENSE for the Apache License 2.0 text.

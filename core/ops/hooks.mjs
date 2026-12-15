@@ -82,6 +82,7 @@ const WRITE_PREVIEW = 'A dry run (dryRun: true) writes nothing and only returns 
 const defs = [
   // ---- 各エージェントの設定ファイル
   defineOp({
+    whenStopped: 'unavailable',
     id: 'hooks.scan', summary: 'agent:ops.hooks.scan.summary', risk: 'read',
     input: z.object({
       cwd,
@@ -94,6 +95,7 @@ const defs = [
     handler: async (ctx, args) => run(ctx, async () => shown(ctx, await ctx.hooks.scan({ ...args, cwd: await cwdFor(ctx, args.cwd) }))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'hooks.read',
     summary: 'agent:ops.hooks.read.summary',
     risk: 'read',
@@ -118,6 +120,7 @@ const defs = [
     handler: async (ctx, args) => masked(ctx, await ctx.hooks.read({ ...args, base: args.base ?? undefined, file: args.file ?? undefined })),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.saveNative', summary: 'agent:ops.hooks.saveNative.summary', risk: 'write', riskReason: WRITE_PREVIEW,
     riskOf: unlessDryRun,
     input: z.object({
@@ -146,6 +149,7 @@ const defs = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.copy', summary: 'agent:ops.hooks.copy.summary', risk: 'write', riskReason: WRITE_PREVIEW,
     riskOf: async (ctx, args) => { await refuseIfMoved(ctx, 'hooks.copy'); return unlessDryRun(ctx, args); },
     input: z.object({
@@ -166,6 +170,7 @@ const defs = [
     handler: (ctx, { reason: _r, ...args }) => run(ctx, async () => shown(ctx, await ctx.hooks.copy(args))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'hooks.session', summary: 'agent:ops.hooks.session.summary', risk: 'read', scope: 'session',
     input: z.object({
       sessionId: z.string().max(200).optional().describe(A('sessionId')),
@@ -184,6 +189,7 @@ const defs = [
 
   // ---- Pleiad の登録と担当
   defineOp({
+    whenStopped: 'unavailable',
     id: 'hooks.list', summary: 'agent:ops.hooks.list.summary', risk: 'read',
     input: z.object({ cwd }),
     output: z.object({ hooks: z.array(loose) }).passthrough(),
@@ -192,6 +198,7 @@ const defs = [
     handler: async (ctx, { cwd: dir }) => run(ctx, async () => shown(ctx, await ctx.hooks.view((await cwdFor(ctx, dir)) ?? null))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'hooks.readPly',
     summary: 'agent:ops.hooks.readPly.summary',
     risk: 'read',
@@ -202,6 +209,7 @@ const defs = [
     handler: async (ctx, { id }) => masked(ctx, await ctx.hooks.readPly(id)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.save', summary: 'agent:ops.hooks.save.summary', risk: 'guarded',
     input: z.object({ value: loose.describe(D('save', 'value')), cwd, reason }),
     approvalWords: 'hooks',
@@ -223,6 +231,7 @@ const defs = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.remove', summary: 'agent:ops.hooks.remove.summary', risk: 'guarded',
     input: z.object({ id: z.string().min(1).max(100).describe(A('id')), cwd, reason }),
     approvalWords: 'hookDelete',
@@ -236,6 +245,7 @@ const defs = [
     handler: (ctx, { id, cwd: dir }) => run(ctx, async () => shown(ctx, await ctx.hooks.remove(id, (await cwdFor(ctx, dir)) ?? null))),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.toggle', summary: 'agent:ops.hooks.toggle.summary', risk: 'write',
     riskReason: 'Turning a registered hook off only narrows what runs; turning it on is raised to guarded by riskOf (it starts running a command)',
     riskOf: (_ctx, { enabled }) => (enabled === false ? 'write' : 'guarded'),
@@ -253,6 +263,7 @@ const defs = [
   }),
   // 担当を変える前の見込み（取り込む定義・止める定義と、hooks.setOwner に渡す imports の digest と revision）。何も書かない
   defineOp({
+    whenStopped: 'unavailable',
     id: 'hooks.unifyPreview', summary: 'agent:ops.hooks.unifyPreview.summary', risk: 'read',
     input: z.object({ cwd: z.string().max(4096).nullable().optional().describe(A('cwd')), direction: z.enum(['ply', 'native']).optional().describe(D('unifyPreview', 'direction')) }),
     output: z.object({ revision: z.unknown() }).passthrough(),
@@ -264,6 +275,7 @@ const defs = [
     },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.setOwner', summary: 'agent:ops.hooks.setOwner.summary', risk: 'guarded',
     riskOf: async (ctx) => { await refuseIfMoved(ctx, 'hooks.setOwner'); return 'guarded'; },
     input: z.object({
@@ -285,6 +297,7 @@ const defs = [
     handler: (ctx, { reason: _r, ...args }) => run(ctx, async () => shown(ctx, await ctx.hooks.setOwner(args))),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.repair', summary: 'agent:ops.hooks.repair.summary', risk: 'guarded',
     input: z.object({ cwd, reason }),
     approvalWords: 'hooks',
@@ -300,6 +313,7 @@ const defs = [
   // ---- Hook × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。外部 MCP の一覧（context.mcpMatrix・setMcpAgent）と同じ形
   // 移行していなければ、今の担当の動きを写した形を返す（押した時点で写して保存する）。押せないセル（mode が toggle でない）は断る
   defineOp({
+    whenStopped: 'unavailable',
     id: 'hooks.matrix', summary: 'agent:ops.hooks.matrix.summary', risk: 'read',
     input: z.object({ cwd, trust: z.boolean().optional().describe(D('scan', 'trust')) }),
     output: z.object({ agents: z.array(z.string()), rows: z.array(loose), adopted: z.boolean(), revision: z.string() }).passthrough(),
@@ -308,6 +322,7 @@ const defs = [
     handler: (ctx, { cwd: dir, trust }) => run(ctx, async () => shown(ctx, await ctx.hooks.agents.matrix({ cwd: (await cwdFor(ctx, dir)) ?? null, trust: trust !== false }))),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.setAgent', summary: 'agent:ops.hooks.setAgent.summary', risk: 'write', riskReason: NARROWS,
     riskOf: (_ctx, { on, key }) => (on === false && isReg(key) ? 'write' : 'guarded'),
     input: z.object({
@@ -332,6 +347,7 @@ const defs = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.setRow', summary: 'agent:ops.hooks.setRow.summary', risk: 'write', riskReason: NARROWS,
     riskOf: (_ctx, { on, key }) => (on === false && isReg(key) ? 'write' : 'guarded'),
     input: z.object({ key: z.string().min(1).max(40).describe(D('setAgent', 'key')), on: z.boolean().describe(D('setRow', 'on')), cwd, revision, reason }),
@@ -351,6 +367,7 @@ const defs = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.setGroup', summary: 'agent:ops.hooks.setGroup.summary', risk: 'write', riskReason: NARROWS,
     riskOf: (_ctx, { on, group }) => (on === false && group === 'ply' ? 'write' : 'guarded'),
     input: z.object({
@@ -375,6 +392,7 @@ const defs = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.setPlace', summary: 'agent:ops.hooks.setPlace.summary', risk: 'write',
     riskReason: 'Not using a Pleiad registration (h-…) in a place only narrows what runs there. Not using an agent\'s own definition or the workspace hooks there, using a hook again, or dropping the place override is raised to guarded by riskOf',
     riskOf: (_ctx, { use, reset, key }) => (use === false && reset !== true && isReg(key) ? 'write' : 'guarded'),
@@ -403,6 +421,7 @@ const defs = [
   }),
   // フォルダーの差分（形式 2）。行の差分を消して受け継ぐ値へ戻す・フォルダーの差分を全部消す。戻すと切った Hook がまた動きうるので、書くときは guarded
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.revertRow', summary: 'agent:ops.hooks.revertRow.summary', risk: 'write', riskReason: WRITE_PREVIEW,
     riskOf: unlessDryRun,
     input: z.object({
@@ -430,6 +449,7 @@ const defs = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.removePlace', summary: 'agent:ops.hooks.removePlace.summary', risk: 'write', riskReason: WRITE_PREVIEW,
     riskOf: unlessDryRun,
     input: z.object({ cwd: z.string().min(1).max(4096).describe(A('cwd')), dryRun: z.boolean().optional().describe(A('dryRun')), revision, reason }),
@@ -449,6 +469,7 @@ const defs = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'hooks.resetAgents', summary: 'agent:ops.hooks.resetAgents.summary', risk: 'guarded',
     input: z.object({ reason }),
     approvalWords: 'hooks',

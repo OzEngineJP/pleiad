@@ -1,5 +1,5 @@
-// ルーティン（P2 の R1。sessions.send は core/ops/conversations.mjs。bot の検査は P3 の X1 が足す）の操作（`routines.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
-// id・危険度・口・引数と返りの形の契約は docs/specs/host.md「操作」。handler は `ctx.routines`（core/bots-host.mjs の BotHost.opsDeps → core/routines/service.mjs）を呼ぶ。
+// ルーティン（P2 の R1。sessions.send は core/ops/conversations.mjs。bot の検査は P3 の X1 が足す）の操作（`routines.*`）。操作の一覧の正本（docs/design.md）。
+// id・危険度・口・引数と返りの形の契約は docs/specs/host.md。handler は `ctx.routines`（core/bots-host.mjs の BotHost.opsDeps → core/routines/service.mjs）を呼ぶ。
 // 直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。
 //
 // 危険度（human-only は承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリングの 5 つだけ）:
@@ -18,7 +18,7 @@ import { defineOp, OpError } from './registry.mjs';
 import { authorOf } from './channels.mjs';
 import { RoutineError, describeTrigger } from '../routines/service.mjs';
 import { RoutineStoreError, NAME_MAX, PROMPT_MAX, APPROVAL_TIMEOUT_MAX_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from '../routines/store.mjs';
-import { INTERVAL_MAX_MINUTES } from '../routines/schedule.mjs';
+import { INTERVAL_MAX_MINUTES } from '../../web/channels/routine-schedule.mjs';
 
 const D = (id, key) => `agent:ops.routines.${id}.${key}`;
 const routineId = (id) => z.string().min(1).max(100).describe(D(id, 'routineId'));
@@ -36,11 +36,12 @@ async function run(ctx, fn) {
   }
 }
 
+const timeZone = z.string().min(1).max(64).optional();
 const trigger = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('daily'), at: hhmm, weekdaysOnly: z.boolean().optional() }),
-  z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), at: hhmm }),
-  z.object({ kind: z.literal('interval'), minutes: z.number().int().min(1).max(INTERVAL_MAX_MINUTES), window: z.object({ from: hhmm, to: hhmm }).optional() }),
-  z.object({ kind: z.literal('cron'), expr: z.string().min(1).max(100) }),
+  z.object({ kind: z.literal('daily'), at: hhmm, weekdaysOnly: z.boolean().optional(), timeZone }),
+  z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), at: hhmm, timeZone }),
+  z.object({ kind: z.literal('interval'), minutes: z.number().int().min(1).max(INTERVAL_MAX_MINUTES), window: z.object({ from: hhmm, to: hhmm }).optional(), timeZone }),
+  z.object({ kind: z.literal('cron'), expr: z.string().min(1).max(100), timeZone }),
   z.object({ kind: z.literal('event'), on: z.enum(['done', 'failed', 'waiting']), scope: z.union([z.literal('all'), z.object({ sessionIds: z.array(z.string().min(1)).min(1).max(100) })]).optional() }),
   z.object({ kind: z.literal('webhook'), hookId: z.string().max(100).optional() }),
 ]).describe('agent:ops.routines.create.trigger');
@@ -49,7 +50,7 @@ const lastShape = z.object({ at: z.number(), runId: z.string(), state: z.string(
 const routineRow = z.object({
   id: z.string(), name: z.string(), botId: z.string(), channelId: z.string(), prompt: z.string(), trigger: z.unknown(),
   mode: z.string(), approvalTimeoutMin: z.number(), notify: z.enum(ROUTINE_NOTIFY), paused: z.boolean(), createdBy: z.unknown(), createdAt: z.number(),
-  armedAt: z.number().optional(), last: lastShape.optional(), nextAt: z.number().nullable(),
+  armedAt: z.number().optional(), last: lastShape.optional(), nextAt: z.number().nullable(), timeZone: z.string().nullable(),
 });
 
 const clip = (s, n = 80) => { const a = [...String(s ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
@@ -61,6 +62,7 @@ const agentGuarded = (ctx, plan) => ctx.principal?.by === 'agent' && plan.rows.s
 
 export const routineOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.rotateSecret', summary: D('rotateSecret', 'summary'), risk: 'human-only',
     input: z.object({ routineId: routineId('rotateSecret') }),
     output: z.object({ secret: z.string() }), humanSecretOutput: true,
@@ -69,6 +71,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'routines.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ routines: z.array(routineRow) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'list'] } },
@@ -80,6 +83,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'routines.get', summary: D('get', 'summary'), risk: 'read',
     input: z.object({ routineId: routineId('get') }),
     output: routineRow,
@@ -92,6 +96,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.create', summary: D('create', 'summary'), risk: 'write',
     riskReason: 'A new routine only stores a definition: a trigger, an instruction and a bot to run it. It runs in the approval mode it is given (by default the bot\'s own; only a person can raise a bot\'s mode, bots.setMode). A human can create one from the screen, so an agent is treated the same unless it is an AI creating work that will run unattended: riskOf raises that to guarded, and the card shows the mode it will run in',
     input: z.object({
@@ -122,6 +127,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.update', summary: D('update', 'summary'), risk: 'write',
     riskReason: 'Changing the name, the bot, the channel, the wait for approval or the notifications, or narrowing the trigger (fewer runs), the mode or the scope, only changes a definition. Raising the frequency, strengthening the mode or widening the conversations an event trigger watches is raised to guarded by riskOf, and so is an AI rewriting the instruction (it runs unattended, and text from outside could rewrite it) or making the notifications quieter (it could then run without a person hearing of it)',
     input: z.object({
@@ -150,6 +156,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.pause', summary: D('pause', 'summary'), risk: 'write',
     riskReason: 'Pausing only narrows what runs: the routine stops firing until it is resumed. A run already going is not stopped (use channels.stopThread)',
     input: z.object({ routineId: routineId('pause') }),
@@ -159,6 +166,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.resume', summary: D('resume', 'summary'), risk: 'guarded',
     input: z.object({ routineId: routineId('resume'), reason: z.string().max(500).optional().describe(D('resume', 'reason')) }),
     output: routineRow,
@@ -172,6 +180,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.run', summary: D('run', 'summary'), risk: 'guarded',
     input: z.object({
       routineId: routineId('run'),
@@ -189,6 +198,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.delete', summary: D('delete', 'summary'), risk: 'guarded',
     input: z.object({ routineId: routineId('delete'), reason: z.string().max(500).optional().describe(D('delete', 'reason')) }),
     output: z.object({ routineId: z.string(), deleted: z.boolean() }),

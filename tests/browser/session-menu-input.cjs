@@ -2,7 +2,12 @@
 async page => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
   if (await later.isVisible()) await later.click();
+  const previous = await page.locator('.row.sel').getAttribute('data-session');
   await page.locator('#newSession').click();
+  await page.waitForFunction(old => {
+    const id = document.querySelector('.row.sel')?.dataset.session;
+    return id && id !== old && !id.startsWith('pending-');
+  }, previous);
   await page.locator('.row.sel[data-session]').waitFor();
   const id = await page.locator('.row.sel').getAttribute('data-session');
   const status = `入力確認-${Date.now()}`;
@@ -18,12 +23,11 @@ async page => {
   await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
   if (!await input.isVisible()) throw Error('IME Enter closed status editor');
   await input.press('Enter');
-  await page.getByRole('button', { name: status, exact: true }).waitFor();
+  await page.locator('.status-head[role="treeitem"]').getByText(status, { exact: true }).waitFor();
   await page.reload();
-  // Fake has no configured account, so onboarding reappears asynchronously.
-  await later.waitFor();
-  await later.click();
-  await page.getByRole('button', { name: status, exact: true }).waitFor();
+  await page.locator('html[data-agent-gate]').waitFor();
+  if (await page.locator('#onboardingDialog').isVisible()) await page.keyboard.press('Escape');
+  await page.locator('.status-head[role="treeitem"]').getByText(status, { exact: true }).waitFor();
   await page.locator(`.row[data-session="${id}"]`).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'タイトルを変更…', exact: false }).click();
   const title = page.getByPlaceholder('新しいタイトル');

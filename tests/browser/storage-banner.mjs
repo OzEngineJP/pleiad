@@ -5,6 +5,7 @@
 // 設定の「ストレージ」の行も確かめる（デスクトップ相当のページ）。契約が無い起動の固定の「Pleiad Plus」のページは、Plus の account の storageEnabled が真のときだけ行を出す。
 // 契約がある起動の行は Plus が返す項目 plus-storage（Pleiad は決め打ちの行を足さない）。本物の本文は Plus が描くので、ここでは契約を差し込み、本文は撮影用の代わりの文字にしている。
 // PLEIAD_TEST_STORAGE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す（storage-settings-* が設定の行）。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -265,6 +266,8 @@ try {
       //        ここは実ホスト（デスクトップ）で、Plus の本文を持たないので、契約をその場で登録して左の列と枠の動きだけを見る（本文は撮影用の代わりの文字）
       const tenantId = id();
       await desk.evaluate(async tenant => {
+        // Vite が manifest の web/ui/entry.tsx から作る固定入口。entry-*.mjs は複数あるので、
+        // ファイルや読み込みの並び順では選ばない（別の入口には契約の登録口が無い）。
         const react = await import('/generated/react.mjs');
         window.__storageContract = react.registerPlusSettingsContract({
           entries: [

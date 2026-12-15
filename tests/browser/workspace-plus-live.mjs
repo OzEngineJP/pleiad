@@ -6,6 +6,7 @@
 // 5. 在席とカーソル: 別の人（書く人・読むだけの人）が開くと、見出しの横に頭文字の丸が出る（自分は出ない）。書く人のカーソル（色の線・名前の札・選択の帯）が
 //    本文の上に出て、読むだけの人のカーソルは出ない。閉じると消える。暗い配色と 360 px の幅も確かめる
 // 動かす条件: ビルドした画面（npm run build:web の web/generated）。PLEIAD_TEST_PLUS_LIVE_SHOTS=<dir> を付けると、各段の 2 つの窓を並べた画像と動画を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -146,6 +147,8 @@ try {
   await pair('3b-caught-up', a, b, `3. つなぎ直した: 右が ${timings.catchUp} ms で追いついた`);
 
   // 4. 読むだけの人の窓: 入力欄にならない。ほかの人の変更は届く
+  // 両方が編集者として再接続してから、閲覧者のために偽の Plus の権限を切り替える。
+  assert.ok(await until(() => plus.state.collab.sockets.size === 2) >= 0, '編集する窓が再接続していない');
   await b.close();
   assert.ok(await until(() => plus.state.collab.sockets.size === 1) >= 0, '閉じた窓の購読が残る');
   plus.state.stage = 'read';

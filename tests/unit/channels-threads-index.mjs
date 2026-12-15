@@ -1,4 +1,4 @@
-// スレッドの索引（core/channels/service.mjs の threads・setThreadStatus・markRead の threadId。docs/specs/host.md「操作」）。
+// スレッドの索引（core/channels/service.mjs の threads・setThreadStatus・markRead の threadId。docs/specs/host.md）。
 // 脇の 2 つの並べ方（チャンネル｜状態）の材料: チャンネルごとの最近のスレッド・件数・未読・状態。実ファイルを一時ディレクトリに置いて確かめる。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -44,7 +44,11 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-threads-index-'));
   let clock = 1_000;
   const events = [];
-  const service = createChannelService({ dir: path.join(tmp, 'channels'), now: () => ++clock, emit: (e) => events.push(e), listBots: () => bots });
+  const member = { uid: 'u_member', name: '花子' };
+  const service = createChannelService({
+    dir: path.join(tmp, 'channels'), now: () => ++clock, emit: (e) => events.push(e),
+    listBots: () => bots, listPeople: () => [member], ownerUid: () => 'u_owner',
+  });
   try {
     await service.start();
     const a = (await service.create({ name: 'alpha' }, HUMAN)).id ?? (await service.list()).find((c) => c.name === 'alpha').id;
@@ -68,6 +72,21 @@ export default async function (t) {
     t.ok('all で全部', (await service.threadIndex({ all: true })).threads.filter((x) => x.channelId === a).length === 6);
     t.ok('channelId でそのチャンネルだけ', (await service.threadIndex({ channelId: b })).threads.map((x) => x.threadId).join() === bRoot);
     t.ok('知らないチャンネルは断る', await codeOf(() => service.threadIndex({ channelId: 'c_nope' })) === 'CHANNEL_NOT_FOUND');
+
+    // ---- 進行中の通話の開始の投稿は、返信が無くてもスレッドとして出る（終わったら外れる。ほかの system の投稿は今までどおり出ない）
+    const g = (await service.create({ name: 'gamma' }, HUMAN)).id ?? (await service.list()).find((c) => c.name === 'gamma').id;
+    const room = { kind: 'channel', channelId: g };
+    const startedAt = 1_000;
+    const callStart = (call) => ({ kind: 'callStarted', call, room, startedAt });
+    const live = await service.writeCallNotice({ channelId: g, threadId: null, text: '通話が始まりました', notice: callStart('call-live') });
+    const done = await service.writeCallNotice({ channelId: g, threadId: null, text: '通話が始まりました', notice: callStart('call-done') });
+    await service.writeCallNotice({ channelId: g, threadId: done.id, text: '通話が終わりました',
+      notice: { kind: 'callEnded', call: 'call-done', startId: done.id, startedAt, endedAt: 2_000, keep: false, count: 1 } });
+    const plain = await service.post({ channelId: g, text: '知らせ' }, { kind: 'system' });
+    const gammaRows = (await service.threadIndex({ channelId: g, all: true })).threads;
+    t.ok('進行中の通話の開始の投稿は返信 0 件でもスレッドの一覧に出る', gammaRows.some((x) => x.threadId === live.id && x.count === 0));
+    t.ok('終わった通話は一覧に出る（リカップが返信）が、ほかの system の投稿は出ない', gammaRows.some((x) => x.threadId === done.id && x.count === 1) && !gammaRows.some((x) => x.threadId === plain.id));
+    t.ok('進行中の通話の投稿は全チャンネルの一覧にも出る', (await service.threadIndex({ all: true })).threads.some((x) => x.channelId === g && x.threadId === live.id));
 
     // ---- 状態（チャンネルのスレッドはチャンネルの状態の組。会話の状態とは別）
     const st = await service.setThreadStatus({ channelId: a, threadId: roots[2], status: 'レビュー' }, HUMAN);
@@ -120,7 +139,7 @@ export default async function (t) {
     const before = (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[0]);
     await service.markRead({ channelId: a, threadId: roots[0], at: clock });
     const after = await service.threadIndex({ channelId: a, all: true });
-    t.ok('スレッドを読むと、その行の未読が消える（チャンネルの既読も同じ値へ進む）', before.unread === true && after.threads.find((x) => x.threadId === roots[0]).unread === false);
+    t.ok('スレッドを読むと、その行の未読が消える', before.unread === true && after.threads.find((x) => x.threadId === roots[0]).unread === false);
     const later = await post(a, '新しい返信', roots[1], BOT);
     t.ok('読んだ後の返信は未読', Boolean(later) && (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[1]).unread === true);
 
@@ -227,6 +246,28 @@ export default async function (t) {
     for (const threadId of roots) await organize('moveThread', { threadId, statusId: 'archive' });
     const empty = await readFeed();
     t.ok('A feed with every thread archived is empty and has no next page', !empty.posts.length && !empty.nextBefore);
+
+    const channelId = (await service.create({ name: 'board' }, HUMAN)).id;
+    await service.update({ channelId, people: [{ uid: member.uid, addedBy: 'u_owner', addedAt: clock }] }, HUMAN);
+    const threadId = await post(channelId, '@あなた @花子 最初の投稿', null, BOT);
+    await post(channelId, '返信', threadId, BOT);
+    const counts = async (uid) => (await service.list({ uid })).find(c => c.id === channelId);
+    const readers = [[undefined, 'オーナー'], [member.uid, 'メンバー']];
+    for (const [uid, who] of readers) {
+      const feedAt = await service.readPosition({ channelId, uid });
+      const initial = await counts(uid);
+      t.ok(who + 'は読む前に最初の投稿と返信が未読でメンションが1件', initial.unread === 2 && initial.directUnread === 1 && initial.mentions === 1);
+      await service.markRead({ channelId, threadId, uid, at: clock });
+      const read = await counts(uid);
+      t.ok(who + 'がボードでスレッドを読むと最初の投稿も既読になる', read.unread === 0 && read.directUnread === 0 && read.mentions === 0);
+      const all = await service.markAllRead({ uid, at: clock, visible: c => c.id === channelId });
+      t.ok(who + 'の投稿一覧の既読は一括既読でも進まない', all.marked === 0 && await service.readPosition({ channelId, uid }) === feedAt);
+    }
+    await post(channelId, '次の返信', threadId, BOT);
+    for (const [uid, who] of readers) {
+      const next = await counts(uid);
+      t.ok(who + 'は新しい返信だけが未読', next.unread === 1 && next.directUnread === 0);
+    }
   } finally {
     await service.close().catch(() => {});
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});

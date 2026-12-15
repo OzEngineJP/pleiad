@@ -49,6 +49,7 @@
 //         そのほかのターンでは、時刻と対象の記憶の差分を渡す。
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
+import { localDay } from '../local-day.mjs';
 import { canonicalWorkspace, slashPath } from '../git-root.mjs';
 import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine, isUse, isOrg, isExpires, isRef, isScene, tierOfUse } from './store.mjs';
 import { createMemoryIndex } from './index.mjs';
@@ -68,8 +69,8 @@ const IMPORTANCE_REVERT_MIGRATION = 'memory-importance-revert';
 /** 保存だけの記憶か（会話・検索・夜の整理の AI へ渡さない。一覧には出る） */
 const archived = (entry) => entry?.tier === 'archive';
 
-/** 今日の日付（UTC。期日 expires と比べる） */
-const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
+/** 今日の日付（この PC の時刻帯。期日 expires と比べる） */
+const dayOf = localDay;
 /** 期日を過ぎているか（期日の当日は過ぎていない） */
 const pastDue = (entry, at) => Boolean(entry.expires) && entry.expires < dayOf(at);
 
@@ -98,6 +99,14 @@ const relatable = (here, at, used) => (entry) => {
 const visibleIn = (here) => (entry) => entry.kind !== 'promise' && (
   (entry.tier === 'always' && !entry.workspace) || (entry.tier === 'workspace' && sameWorkspace(entry.workspace, here))
 );
+
+// 「いつも」は公開の印ではない。通話には記憶の本文を出さず、今も同じ場所で読める出典だけを使う。
+export function callMemoryQuotes(entries, channelId, posts) {
+  const bodies = new Map(posts.map(p => [p.id, p.text]));
+  return entries.filter(visibleIn(null)).filter(e => e.sources?.length && e.sources.every(src =>
+    src.kind === 'post' && src.channelId === channelId && src.quote && bodies.get(src.postId)?.includes(src.quote)))
+    .flatMap(e => e.sources.map(src => src.quote)).slice(-8);
+}
 
 export function createMemoryService({ dataDir, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace } = {}) {
   const dir = path.join(dataDir, 'memory');

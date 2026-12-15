@@ -36,6 +36,18 @@ class InitialHostTest {
         assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("unknown")))
     }
 
+    @Test fun organizationCloudRowsAreOnlyTicketedRolesAndPersonalComesFirst() {
+        val rows = listOf(
+            PlusTenant("org-owner", "Oz Engine", "organization", "owner"),
+            PlusTenant("shared-personal", "Shared Personal", "personal", "guest"),
+            PlusTenant("personal", "自分のワークスペース", "personal", "owner", own = true),
+            PlusTenant("org-admin", "Admin Org", "organization", "admin"),
+            PlusTenant("org-member", "Member Org", "organization", "member"),
+            PlusTenant("org-guest", "Guest Org", "organization", "guest"),
+        )
+        assertEquals(listOf("personal", "org-owner", "org-admin"), InitialHost.cloudTicketTenants(rows).map { it.tenantId })
+    }
+
     @Test fun cloudErrorsMapPendingCapacityAndRetryAt() {
         val pending = InitialHost.cloudFromApi(403, JSONObject("""{"error":{"code":"cloud_hosts_pending"}}"""))
         assertEquals(true, pending.pending)

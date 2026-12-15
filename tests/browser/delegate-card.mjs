@@ -1,10 +1,10 @@
 // Run: node tests/browser/delegate-card.mjs
-// Uses the conversation's agent-browser window and an isolated fake server.
+import '../lib/source-read-guard.cjs';
 // DELEGATE_CARD_SHOTS sets the optional screenshot directory.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { chromium } from 'playwright-core';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -13,15 +13,13 @@ const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'delegate-card-'));
 const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.DELEGATE_CARD_SHOTS;
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
-const evaluate = (fn, arg) => {
-  const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
-  return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;
-};
+const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
+const page = await browser.newPage();
+const evaluate = (fn, arg) => page.evaluate(fn, arg);
 const wait = async (fn, label) => {
   const until = Date.now() + 30_000;
   while (Date.now() < until) {
-    if (fn()) return;
+    if (await fn()) return;
     await new Promise(r => setTimeout(r, 150));
   }
   throw new Error(`timeout: ${label}`);
@@ -33,15 +31,16 @@ try {
   console.log(`fake server pid=${server.child.pid} port=${server.port}`);
   client = await open({ ...server, autoAllow: true });
   await client.cmd('authLogin', { backend: 'fake' });
+  await client.cmd('completeSetup', { backend: 'fake' });
   const first = await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:Delegate card regression' });
   const parent = first.sessionId;
-  ab('open', `http://127.0.0.1:${server.port}/?token=${server.token}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`);
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   // Close onboarding deliberately before selecting the parent conversation.
-  evaluate(() => document.getElementById('onboardingDialog')?.close());
-  evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
+  await evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
   await wait(() => evaluate(() => !!document.querySelector('#prompt')), 'composer');
-  evaluate(sel => {
+  await evaluate(sel => {
     window.__delegateBeforeResult = [];
     window.__delegateObserver?.disconnect();
     window.__delegateObserver = new MutationObserver(() => {
@@ -66,44 +65,50 @@ try {
   const C = await delegate('C: follow up A and B', `echo:Compare ${A.taskId} and ${B.taskId}`);
   const ids = [A.taskId, B.taskId, C.taskId];
   const readCards = () => evaluate(sel => [...document.querySelectorAll(sel)].map(card => ({
-    id: card.dataset.taskId, result: JSON.parse(card.querySelector('.tc-output pre').textContent).taskId,
+    id: card.dataset.taskId, result: card.dataset.taskId && JSON.parse(card.querySelector('.tc-output pre').textContent).taskId,
     arrows: card.querySelectorAll(':scope > .tc-delegate-action > button[aria-label]').length,
     state: card.querySelector('.tc-head').getAttribute('aria-label'),
   })), selector);
-  await wait(() => evaluate(sel => document.querySelectorAll(`${sel}[data-task-id]`).length === 3, selector), 'three linked cards');
-  const pending = evaluate(() => window.__delegateBeforeResult);
+  // Tool results bind the ids before agentTasks supplies the states used by the headings.
+  const checkCards = async phase => {
+    let rows;
+    try {
+      await wait(async () => {
+        rows = await readCards();
+        return rows.length === 3 && rows.every(row => row.id)
+          && rows[0].state?.includes('停止済み') && rows.slice(1).every(row => row.state?.includes('完了'));
+      }, `${phase} delegate card states`);
+      assert.deepEqual(rows.map(row => row.id), ids);
+      assert.ok(rows.every(row => row.id === row.result && row.arrows === 1));
+    } finally {
+      console.log(phase, JSON.stringify(rows));
+    }
+  };
+  await checkCards('live:');
+  const pending = await evaluate(() => window.__delegateBeforeResult);
   assert.ok(pending.length, 'observed tool starts before their results');
   assert.ok(pending.every(row => row.id === null && !row.go), 'no task binding before result');
-  const checkCards = () => {
-    const rows = readCards();
-    assert.deepEqual(rows.map(row => row.id), ids);
-    assert.ok(rows.every(row => row.id === row.result && row.arrows === 1));
-    assert.ok(rows[0].state.includes('停止済み'));
-    assert.ok(rows.slice(1).every(row => row.state.includes('完了')));
-    return rows;
-  };
-  console.log('live:', JSON.stringify(checkCards()));
-  if (shots) { fs.mkdirSync(shots, { recursive: true }); ab('screenshot', path.join(shots, 'delegate-card-fix-live.png')); }
+  if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, 'delegate-card-fix-live.png') }); }
 
-  ab('reload');
-  await wait(() => evaluate(sel => document.querySelectorAll(`${sel}[data-task-id]`).length === 3, selector), 'history cards');
-  console.log('history:', JSON.stringify(checkCards()));
+  await page.reload();
+  await checkCards('history:');
   // The arrow must select B's child, even though B's request contains A's id.
-  evaluate(sel => {
+  await evaluate(sel => {
     const card = document.querySelectorAll(sel)[1];
     card.querySelector('.tc-details').open = true;
     card.querySelector('.tc-tabs button').click();
     card.scrollIntoView({ block: 'center' });
   }, selector);
-  if (shots) ab('screenshot', path.join(shots, 'delegate-card-fix-history.png'));
-  evaluate(sel => document.querySelectorAll(sel)[1].querySelector('.tc-go').click(), selector);
+  if (shots) await page.screenshot({ path: path.join(shots, 'delegate-card-fix-history.png') });
+  await evaluate(sel => document.querySelectorAll(sel)[1].querySelector('.tc-go').click(), selector);
   await wait(() => evaluate(() => !!document.querySelector('#workDialog[open]')), 'child dialog');
   await wait(() => evaluate(() => !!document.querySelector('#workList [aria-current="true"]')), 'selected child');
-  const selected = evaluate(() => document.querySelector('#workList [aria-current="true"]').dataset.key);
+  const selected = await evaluate(() => document.querySelector('#workList [aria-current="true"]').dataset.key);
   assert.equal(selected, `t:${B.taskId}`);
-  if (shots) ab('screenshot', path.join(shots, 'delegate-card-fix-child.png'));
+  if (shots) await page.screenshot({ path: path.join(shots, 'delegate-card-fix-child.png') });
   console.log('PASS: live starts, cancellation, three delegates, history and child arrow');
 } finally {
+  await browser.close();
   client?.close();
   await server?.stop();
   // base is created by this test, entirely inside the worktree.

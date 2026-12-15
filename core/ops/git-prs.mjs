@@ -17,6 +17,7 @@ const pr = z.object({
 
 export const gitPrsOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'git.prs', summary: 'agent:ops.git.prs.summary', risk: 'read',
     input: z.object({ sessionId, states: z.boolean().optional().describe(D('prs', 'states')) }),
     output: z.object({ prs: z.array(pr), reason: z.enum(['no-gh', 'no-auth']).nullable() }),

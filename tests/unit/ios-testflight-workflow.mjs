@@ -1,4 +1,4 @@
-// TestFlight へ上げるワークフロー（.github/workflows/ios-testflight.yml、docs/ios.md「TestFlight への自動の配布」）。
+// TestFlight へ上げるワークフロー（.github/workflows/ios-testflight.yml、docs/ios.md）。
 // 起動の条件・試験の後に上げること・版の決め方が Android の流れと同じことを突き合わせ、Secrets の確かめを bash で流し、
 // App Store Connect の確かめ（mobile/scripts/asc-build.mjs）を偽の API へ向けて動かす。Apple も GitHub も呼ばない。
 import fs from 'node:fs';
@@ -6,9 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { findBash } from '../lib/find-bash.mjs';
 
 export const name = 'ios-testflight-workflow';
 export const title = 'TestFlight へ上げるワークフローは main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げ、同じビルド番号は二度上げない';
@@ -21,17 +22,11 @@ const APK = parse(read('.github/workflows/android-release.yml'));
 const steps = FLIGHT.jobs.upload.steps;
 const step = (n) => steps.find((s) => s.name === n);
 const ASC_SCRIPT = path.join(ROOT, 'mobile/scripts/asc-build.mjs');
-const SECRETS = ['IOS_TEAM_ID', 'IOS_DISTRIBUTION_P12_BASE64', 'IOS_DISTRIBUTION_P12_PASSWORD', 'IOS_PROVISION_PROFILE_BASE64', 'ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY_BASE64'];
-
-/** Git for Windows の bash（Windows の PATH の bash は WSL のことがある）。無ければ null */
-function findBash() {
-  if (process.platform !== 'win32') return 'bash';
-  try {
-    const exec = execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim();
-    const bash = path.resolve(exec, '../../../bin/bash.exe');
-    return fs.existsSync(bash) ? bash : null;
-  } catch { return null; }
-}
+const PROV_SCRIPT = path.join(ROOT, 'mobile/scripts/asc-provision.mjs');
+const PROV = parse(read('.github/workflows/ios-provision.yml'));
+const SECRETS = ['IOS_TEAM_ID', 'IOS_DISTRIBUTION_P12_BASE64', 'IOS_DISTRIBUTION_P12_PASSWORD', 'ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY_BASE64'];
+// プロファイルは ASC API で毎回取る（ios-provision.yml）。Secrets は取れなかったときの任意の代替なので必須ではない
+const PROFILE_SECRETS = ['IOS_PROVISION_PROFILE_BASE64', 'IOS_NSE_PROVISION_PROFILE_BASE64'];
 
 /** App Store Connect API の偽物。JWT を検証し、apps・builds・betaBuildLocalizations に答える */
 function fakeAsc({ publicKey, keyId, issuerId, apps, builds, localizations = {} }) {
@@ -87,11 +82,11 @@ function fakeAsc({ publicKey, keyId, issuerId, apps, builds, localizations = {} 
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, requests, writes, base: `http://127.0.0.1:${server.address().port}` })));
 }
 
-function runAsc(args, env) {
+function runScript(script, args, env) {
   return new Promise((resolve) => {
     const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-asc-out-')), 'out');
     fs.writeFileSync(out, '');
-    const child = spawn(process.execPath, [ASC_SCRIPT, ...args], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...env }, windowsHide: true });
+    const child = spawn(process.execPath, [script, ...args], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...env }, windowsHide: true });
     let log = '';
     child.stdout.on('data', (d) => { log += d; });
     child.stderr.on('data', (d) => { log += d; });
@@ -101,6 +96,98 @@ function runAsc(args, env) {
       resolve({ code, log, output });
     });
   });
+}
+
+const runAsc = (args, env) => runScript(ASC_SCRIPT, args, env);
+
+/** プロビジョニングの API の偽物。JWT を検証し、bundleIds・bundleIdCapabilities・certificates・profiles に答える */
+function fakeAscProvision({ publicKey, keyId, issuerId }) {
+  const state = {
+    bundleIds: [],            // {id, identifier, name}
+    caps: {},                 // bundleId -> [capabilityType]
+    profiles: [],             // {id, name, bundleId, profileState, profileContent, expirationDate}
+    certs: [{ id: 'cert-1', certificateType: 'DISTRIBUTION' }, { id: 'cert-2', certificateType: 'IOS_DISTRIBUTION' }],
+    forbidden: false,
+  };
+  const created = { bundleIds: [], capabilities: [], profiles: [] };
+  const deleted = [];
+  const writes = [];
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const body = await new Promise((done) => { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => done(b ? JSON.parse(b) : null)); });
+    const [h, p, sig] = (req.headers.authorization ?? '').replace(/^Bearer /, '').split('.');
+    let header, payload;
+    try {
+      header = JSON.parse(Buffer.from(h, 'base64url'));
+      payload = JSON.parse(Buffer.from(p, 'base64url'));
+    } catch { return send(401, { errors: [{ status: '401' }] }); }
+    const valid = crypto.verify('sha256', Buffer.from(`${h}.${p}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'));
+    const now = Math.floor(Date.now() / 1000);
+    if (!valid || header.kid !== keyId || payload.iss !== issuerId || state.forbidden || payload.exp <= now) {
+      return send(401, { errors: [{ status: '401' }] });
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/bundleIds') {
+      const idf = url.searchParams.get('filter[identifier]');
+      return send(200, { data: state.bundleIds.filter((b) => b.identifier === idf).map((b) => ({ type: 'bundleIds', id: b.id, attributes: { identifier: b.identifier, name: b.name } })) });
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/bundleIds') {
+      const a = body.data.attributes;
+      const b = { id: `bid-${a.identifier}`, identifier: a.identifier, name: a.name };
+      state.bundleIds.push(b);
+      created.bundleIds.push(a.identifier);
+      writes.push({ method: 'POST', path: url.pathname, body });
+      return send(201, { data: { type: 'bundleIds', id: b.id, attributes: { identifier: b.identifier } } });
+    }
+    const capsMatch = url.pathname.match(/^\/v1\/bundleIds\/([^/]+)\/bundleIdCapabilities$/);
+    if (req.method === 'GET' && capsMatch) {
+      return send(200, { data: (state.caps[capsMatch[1]] ?? []).map((c) => ({ type: 'bundleIdCapabilities', id: `cap-${c}`, attributes: { capabilityType: c } })) });
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/bundleIdCapabilities') {
+      const d = body.data;
+      (state.caps[d.relationships.bundleId.data.id] ??= []).push(d.attributes.capabilityType);
+      created.capabilities.push(d);
+      writes.push({ method: 'POST', path: url.pathname, body });
+      return send(201, { data: { type: 'bundleIdCapabilities', id: 'cap-new' } });
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/certificates') {
+      return send(200, { data: state.certs.map((c) => ({ type: 'certificates', id: c.id, attributes: { certificateType: c.certificateType } })) });
+    }
+    // 本物の ASC は GET /v1/profiles に filter[bundleId] を付けると 400 にする。App ID の下の一覧だけが引ける
+    if (req.method === 'GET' && url.pathname === '/v1/profiles') {
+      return send(400, { errors: [{ status: '400', code: 'PARAMETER_ERROR.ILLEGAL', detail: 'GET /v1/profiles is not used (use /v1/bundleIds/{id}/profiles)' }] });
+    }
+    const bundleProfilesMatch = url.pathname.match(/^\/v1\/bundleIds\/([^/]+)\/profiles$/);
+    if (req.method === 'GET' && bundleProfilesMatch) {
+      const bid = decodeURIComponent(bundleProfilesMatch[1]);
+      return send(200, {
+        data: state.profiles
+          .filter((r) => r.bundleId === bid)
+          .map((r) => ({ type: 'profiles', id: r.id, attributes: { name: r.name, profileType: r.profileType, profileState: r.profileState, expirationDate: r.expirationDate, profileContent: r.profileContent } })),
+      });
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/profiles') {
+      const d = body.data;
+      const pr = {
+        id: `prof-${d.attributes.name}`, name: d.attributes.name, bundleId: d.relationships.bundleId.data.id,
+        profileType: d.attributes.profileType, profileState: 'ACTIVE',
+        expirationDate: new Date(Date.now() + 300 * 86400_000).toISOString(),
+        profileContent: Buffer.from(d.relationships.bundleId.data.id === 'bid-dev.pleiad.app' ? 'APP-PROVISION-BYTES' : 'NSE-PROVISION-BYTES').toString('base64'),
+      };
+      state.profiles.push(pr);
+      created.profiles.push(d);
+      writes.push({ method: 'POST', path: url.pathname, body });
+      return send(201, { data: { type: 'profiles', id: pr.id, attributes: { name: pr.name, profileType: pr.profileType, profileState: 'ACTIVE', profileContent: pr.profileContent } } });
+    }
+    const delMatch = url.pathname.match(/^\/v1\/profiles\/([^/]+)$/);
+    if (req.method === 'DELETE' && delMatch) {
+      const i = state.profiles.findIndex((r) => r.id === decodeURIComponent(delMatch[1]));
+      if (i >= 0) { deleted.push(state.profiles[i].name); state.profiles.splice(i, 1); }
+      return send(204, {});
+    }
+    return send(404, { errors: [{ status: '404' }] });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, state, created, deleted, writes, certs: state.certs, profiles: state.profiles, base: `http://127.0.0.1:${server.address().port}` })));
 }
 
 export default async function (t) {
@@ -113,7 +200,7 @@ export default async function (t) {
     ['mobile/ios/**', 'mobile/www/**', 'mobile/capacitor.config.json', 'mobile/package.json', 'mobile/package-lock.json'].every((p) => paths.includes(p))
       && ['mobile/www/**', 'mobile/capacitor.config.json', 'mobile/package.json', 'mobile/package-lock.json'].every((p) => apkPaths.includes(p)), JSON.stringify(paths));
   t.ok('試験だけの変更では上げない', paths.includes('!mobile/ios/App/AppTests/**') && paths.includes('!mobile/ios/remote-core/Tests/**'), JSON.stringify(paths));
-  t.ok('上げる道具（スクリプト）の変更でも動く', ['mobile/scripts/ios-testflight.sh', 'mobile/scripts/asc-build.mjs', '.github/workflows/ios-testflight.yml'].every((p) => paths.includes(p)));
+  t.ok('上げる道具（スクリプト）の変更でも動く', ['mobile/scripts/ios-testflight.sh', 'mobile/scripts/asc-build.mjs', 'mobile/scripts/asc-provision.mjs', '.github/workflows/ios-testflight.yml'].every((p) => paths.includes(p)));
   t.ok('上げるジョブは ios-v* のタグを push する分の権限だけ持つ（contents: write。ほかは read）',
     FLIGHT.permissions?.contents === 'read' && Object.keys(FLIGHT.jobs.upload.permissions ?? {}).join(',') === 'contents' && FLIGHT.jobs.upload.permissions.contents === 'write',
     JSON.stringify(FLIGHT.jobs.upload.permissions));
@@ -152,6 +239,8 @@ export default async function (t) {
     && upload.env.IOS_BUILD_NUMBER === '${{ steps.version.outputs.code }}' && upload.env.IOS_MARKETING_VERSION === '${{ steps.version.outputs.base }}'
     && upload.env.IOS_BUNDLE_ID === '${{ steps.version.outputs.bundle }}', JSON.stringify(upload.env));
   t.ok('Secrets はすべて渡す', SECRETS.every((k) => upload.env[k] === `\${{ secrets.${k} }}` && step('Check secrets').env[k] === `\${{ secrets.${k} }}`));
+  t.ok('プロファイルの代替 Secrets は任意（必須の確かめには無く、上げる段へだけ渡す）',
+    PROFILE_SECRETS.every((k) => upload.env[k] === `\${{ secrets.${k} }}` && !(k in step('Check secrets').env)));
   const order2 = steps.map((s) => s.name ?? s.uses);
   const wtt = step('Set What to Test');
   const tag = step('Tag uploaded commit');
@@ -166,20 +255,30 @@ export default async function (t) {
   const scripts = steps.filter((s) => s.run).map((s) => s.run).join('\n');
   t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !scripts.includes('${{'), scripts.match(/.*\$\{\{.*/)?.[0]);
 
-  const sh = read('mobile/scripts/ios-testflight.sh');
-  t.ok('ios-testflight.sh は渡された版で archive する（実行番号を使わない）', sh.includes('CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" MARKETING_VERSION="$IOS_MARKETING_VERSION"')
-    && !sh.includes('GITHUB_RUN_NUMBER'));
   const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj');
   const appRelease = project.match(/504EC3181FED79650016851F \/\* Release \*\/ = \{[\s\S]*?name = Release;/)?.[0] ?? '';
   const appSigningSettings = ['CODE_SIGN_IDENTITY', 'CODE_SIGN_STYLE', 'DEVELOPMENT_TEAM', 'PROVISIONING_PROFILE_SPECIFIER'];
   t.ok('配布用の署名設定はアプリ本体の Release にだけ適用する', appSigningSettings.every((setting) =>
-    sh.includes('PLEIAD_APP_' + setting + '=') && !new RegExp('\\s' + setting + '=').test(sh)
-      && appRelease.includes(setting + ' = "$(PLEIAD_APP_' + setting + ')";')));
-  t.ok('ios-testflight.sh はプロファイルの Bundle ID を確かめ、Keychain の検索リストを元に戻す', sh.includes("os.environ.get('IOS_BUNDLE_ID')")
-    && /cleanup\(\) \{\r?\n\s+if \[ \$\{#original_keychains\[@\]\} -gt 0 \]; then security list-keychains -d user -s "\$\{original_keychains\[@\]\}"/.test(sh));
+    appRelease.includes(setting + ' = "$(PLEIAD_APP_' + setting + ')";')));
   t.ok('暗号は免除のものだけと Info.plist で宣言する（ビルドごとの輸出コンプライアンスの質問を出さない。docs/ios.md）',
     /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/.test(read('mobile/ios/App/App/Info.plist')));
-  t.ok('Bundle ID は Xcode の設定と同じ', read('mobile/ios/App/App.xcodeproj/project.pbxproj').includes(`PRODUCT_BUNDLE_IDENTIFIER = ${JSON.parse(read('mobile/capacitor.config.json')).appId};`));
+  const appId = JSON.parse(read('mobile/capacitor.config.json')).appId;
+  const pbx = read('mobile/ios/App/App.xcodeproj/project.pbxproj');
+  t.ok('Bundle ID の既定値は xcconfig（capacitor.config.json の appId。拡張は +.notify）',
+    read('mobile/ios/pleiad.xcconfig').includes(`PLEIAD_APP_BUNDLE = ${appId}`) && read('mobile/ios/pleiad.xcconfig').includes(`PLEIAD_NSE_BUNDLE = ${appId}.notify`));
+  const nseRelease = pbx.match(/E17400000000000000000406 \/\* Release \*\/ = \{[\s\S]*?name = Release;/)?.[0] ?? '';
+  t.ok('ターゲットの Bundle ID は変数経由', pbx.includes('PRODUCT_BUNDLE_IDENTIFIER = "$(PLEIAD_APP_BUNDLE)"')
+    && pbx.includes('PRODUCT_BUNDLE_IDENTIFIER = "$(PLEIAD_NSE_BUNDLE)"'));
+  t.ok('通知拡張の署名設定も Release にだけ、PLEIAD_NSE_* の変数で掛ける', appSigningSettings.every((setting) =>
+    nseRelease.includes(setting + ' = "$(PLEIAD_NSE_' + setting + ')";')));
+  t.ok('通知拡張のターゲットがある', pbx.includes('com.apple.product-type.app-extension') && pbx.includes('NotifyService'));
+
+  // ===== プロビジョニングのワークフロー（ios-provision.yml） =====
+  t.ok('ios-provision.yml は手動の起動だけ（自動では走らない）', Object.keys(PROV.on ?? {}).join(',') === 'workflow_dispatch', JSON.stringify(PROV.on));
+  const prov = PROV.jobs.provision;
+  t.ok('ASC の Secrets は Environment「release」から読む', prov?.environment === 'release');
+  t.ok('asc-provision.mjs で App ID とプロファイルを整える', /asc-provision\.mjs --bundle-id "\$bundle" --out-dir/.test(prov?.steps.find((s) => s.name === 'Provision App IDs and profiles')?.run ?? ''));
+  t.ok('Secret の名前をログに出さない（確かめは名前だけ）', !steps.concat(prov?.steps ?? []).some((s) => (s.run ?? '').includes('echo $') && /SECRET|KEY|P12/i.test(s.run ?? '')));
 
   // ===== Secrets の確かめを bash で流す =====
   const bash = findBash();
@@ -187,6 +286,26 @@ export default async function (t) {
   else {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-ios-check-'));
     try {
+      const archive = bundle => spawnSync(bash, [
+        '-s', '--', path.join(ROOT, 'mobile/scripts/ios-testflight.sh'),
+      ], { cwd: dir, encoding: 'utf8', windowsHide: true,
+        input: read('tests/lib/ios-archive.sh').replaceAll('\r\n', '\n'),
+        env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '', IOS_BUNDLE_ID: bundle } });
+      const built = archive('example.app');
+      const args = built.stdout.trim().split(/\r?\n/);
+      t.ok('渡した版とビルド番号で archive する', built.status === 0 && args.includes('archive')
+        && args.includes('CURRENT_PROJECT_VERSION=81') && args.includes('MARKETING_VERSION=1.2.3'), built.stderr);
+      t.ok('署名設定は本体と通知拡張のターゲットごとの変数で渡す（全体への上書きは無い）', appSigningSettings.every(setting =>
+        ['APP', 'NSE'].every(tag => args.some(arg => arg.startsWith('PLEIAD_' + tag + '_' + setting + '='))) && !args.some(arg => arg.startsWith(setting + '='))), JSON.stringify(args));
+      t.ok('プロファイルは本体と通知拡張の 2 つ（名前は Pleiad <bundle> / Pleiad <bundle>.notify）で、Bundle ID は変数で渡す',
+        args.includes('PLEIAD_APP_PROVISIONING_PROFILE_SPECIFIER=Pleiad example.app')
+          && args.includes('PLEIAD_NSE_PROVISIONING_PROFILE_SPECIFIER=Pleiad example.app.notify')
+          && args.includes('PLEIAD_APP_BUNDLE=example.app') && args.includes('PLEIAD_NSE_BUNDLE=example.app.notify'), JSON.stringify(args));
+      const mismatch = archive('wrong.app');
+      t.ok('別のアプリのプロファイルなら archive しない', mismatch.status !== 0 && !mismatch.stdout.includes('archive')
+        && mismatch.stderr.includes('not wrong.app'), mismatch.stderr);
+      t.ok('成功・失敗の両方でキーチェーンの検索先を戻す', [built, mismatch].every(result =>
+        result.stdout.trim().endsWith('list-keychains -d user -s original keychain')));
       const file = path.join(dir, 'check.sh');
       fs.writeFileSync(file, step('Check secrets').run);
       const all = Object.fromEntries(SECRETS.map((k) => [k, `do-not-print-${k}`]));
@@ -292,5 +411,58 @@ export default async function (t) {
   } finally {
     fake.server.close();
     fake2.server.close();
+  }
+
+  // ===== プロビジョニング（mobile/scripts/asc-provision.mjs。偽の API） =====
+  const prof = await fakeAscProvision({ publicKey, keyId, issuerId });
+  const provEnv = { ASC_KEY_ID: keyId, ASC_ISSUER_ID: issuerId, ASC_PRIVATE_KEY_BASE64: Buffer.from(p8).toString('base64'), ASC_API_BASE: prof.base };
+  const runProv = (args, env) => runScript(PROV_SCRIPT, args, env);
+  try {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-prov-'));
+    try {
+      const fresh = await runProv(['--bundle-id', 'dev.pleiad.app', '--out-dir', outDir], provEnv);
+      t.ok('何も無ければ App ID 2 つ・Push の capability・App Store プロファイル 2 つを作る', fresh.code === 0
+        && prof.created.bundleIds.filter((b) => ['dev.pleiad.app', 'dev.pleiad.app.notify'].includes(b)).length === 2
+        && prof.created.capabilities.some((c) => c.attributes?.capabilityType === 'PUSH_NOTIFICATIONS' && c.relationships?.bundleId?.data?.id === 'bid-dev.pleiad.app')
+        && prof.created.profiles.filter((p) => p.attributes?.profileType === 'IOS_APP_STORE').length === 2, JSON.stringify(fresh));
+      t.ok('プロファイルは名前 "Pleiad <bundle>" で配布証明書を全部含む',
+        prof.created.profiles.every((p) => /^Pleiad dev\.pleiad\.app/.test(p.attributes?.name)
+          && p.relationships?.certificates?.data?.length === prof.certs.length), JSON.stringify(prof.created.profiles));
+      t.ok('出来上がった .mobileprovision を --out-dir に書く',
+        fs.existsSync(path.join(outDir, 'app.mobileprovision')) && fs.existsSync(path.join(outDir, 'nse.mobileprovision'))
+          && fs.readFileSync(path.join(outDir, 'app.mobileprovision'), 'utf8') === 'APP-PROVISION-BYTES');
+
+      const again = await runProv(['--bundle-id', 'dev.pleiad.app'], provEnv);
+      const before = prof.writes.length;
+      t.ok('すでにあれば何も作り直さない（冪等）', again.code === 0 && prof.writes.length === before, JSON.stringify(again));
+
+      // 期限切れのプロファイルは作り直す
+      prof.profiles.find((p) => p.name === 'Pleiad dev.pleiad.app.notify').profileState = 'EXPIRED';
+      const rerun = await runProv(['--bundle-id', 'dev.pleiad.app'], provEnv);
+      t.ok('期限切れのプロファイルだけ消して作り直す', rerun.code === 0
+        && prof.deleted.length === 1 && prof.created.profiles.length === 3, JSON.stringify(prof.deleted));
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+
+    const fetchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-prov-fetch-'));
+    try {
+      const fetched = await runProv(['--bundle-id', 'dev.pleiad.app', '--fetch', '--out-dir', fetchDir], provEnv);
+      t.ok('--fetch は既存のプロファイルを取る（作成しない）', fetched.code === 0
+        && fs.existsSync(path.join(fetchDir, 'app.mobileprovision')) && fs.existsSync(path.join(fetchDir, 'nse.mobileprovision')),
+        JSON.stringify(fetched));
+      const missing = await runProv(['--bundle-id', 'dev.pleiad.other', '--fetch', '--out-dir', fetchDir], provEnv);
+      t.ok('--fetch で無ければ失敗し、確かめる側が代替（Secrets）に回れる', missing.code === 1
+        && missing.log.includes('not on App Store Connect yet'), JSON.stringify(missing));
+    } finally {
+      fs.rmSync(fetchDir, { recursive: true, force: true });
+    }
+
+    const denied = await runProv(['--bundle-id', 'dev.pleiad.app'], { ...provEnv, ASC_KEY_ID: 'WRONG00000' });
+    t.ok('鍵の役割が足りなければ、人が Developer のサイトでやる道を示して止まる',
+      denied.code === 1 && denied.log.includes('refused the key') && denied.log.includes('Developer site'), JSON.stringify(denied));
+    t.ok('プロビジョニングでも秘密を出さない', !denied.log.includes('BEGIN PRIVATE KEY') && !denied.log.includes('do-not-print'));
+  } finally {
+    prof.server.close();
   }
 }

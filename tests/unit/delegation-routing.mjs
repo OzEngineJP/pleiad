@@ -2,6 +2,7 @@
 // 自動選択のモデルは偽の fetch とだけ話す（本物の OpenRouter へは送らない）。LLM は呼ばない
 import { buildAgyModels } from '../../core/backends/antigravity-models.mjs';
 import { effortCapability } from '../../core/effort.mjs';
+import { createSlotLimits } from '../../core/slot-limits.mjs';
 import { KINDS, SIGNALS, DEFAULTS, DEFAULT_JUDGE, DECISION_THRESHOLD, levelOrder, kindOrder, EFFORT_LEVELS, normalizeSettings, migrateLegacySettings, pruneEfforts, fitEffort, decideEffort, effortTierFor, RoutingSettingsError, difficultyOf, judgeWindows, windowsFor, checkCandidate, pickAccount, sameIdentity, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, candidateId,
   route, routeFromLevel, pinnedRouting, manualRouting, candidateStates, settingsWarnings, parseCandidate, elapsedPercent, formatSkippedCandidates } from '../../core/delegation-routing.mjs';
 import { askJudge, judgeDifficulty, normalizeKey, TASK_LIMIT, JUDGE_USE, JUDGE_SERVICE } from '../../core/delegation-judges.mjs';
@@ -19,7 +20,7 @@ const zero = Object.fromEntries(SIGNALS.map(k => [k, false]));
 const week = (used, elapsed, extra = {}) => ({ label: 'week', usedPercent: used, minutes: 10080, resetsAt: new Date(NOW + (100 - elapsed) / 100 * 7 * DAY).toISOString(), ...extra });
 const h5 = (used, extra = {}) => ({ label: '5h', usedPercent: used, minutes: 300, resetsAt: new Date(NOW + HOUR).toISOString(), ...extra });
 const models = ids => Object.fromEntries(ids.map(id => [id, true]));
-const ALL_MODELS = { claude: models(['haiku', 'sonnet', 'opus', 'fable']), codex: models(['gpt-6-luna', 'gpt-6-sol', 'gpt-6-astra']),
+const ALL_MODELS = { claude: models(['haiku', 'sonnet', 'opus', 'fable']), codex: models(['gpt-6-luna', 'gpt-6-sol', 'gpt-6-astra', 'gpt-6.3-astra']),
   antigravity: models(['gemini-4-neon-high', 'claude-opus-5-5-high']) };
 /** 検証（policy.mjs）の場面を振り分けの snapshot にする。claude は main（ログイン中）と oz（登録）の 2 アカウント */
 function scenario({ main, oz, codex, agGemini, agClaude }) {
@@ -67,9 +68,12 @@ export default async function (t) {
   t.ok('未設定なら既定値（既定で有効・判定は既定のモデル・レベルと種類は既定）', settings.enabled === true && settings.judge === DEFAULT_JUDGE
     && levelOrder(settings).join() === 't1,t2,t3,t4' && kindOrder(settings).join() === KINDS.join()
     && JSON.stringify(settings.tiers) === JSON.stringify(DEFAULTS.tiers) && settings.avoidPercent === 80 && settings.paceLimit === 1.2 && !Object.hasOwn(settings, 'staleMinutes'));
-  t.ok('既定の候補に、固定の一覧に無いモデル名が無い', Object.values(DEFAULTS.tiers).flat().every(candidate => {
-    const parsed = parseCandidate(candidate);
-    return parsed && ALL_MODELS[parsed.backend]?.[parsed.model] === true;
+  t.ok('各段はエージェントの順を保ち、重複しない', JSON.stringify(DEFAULTS.tiers) === JSON.stringify({
+    t1: ['antigravity:', 'claude:'], t2: ['antigravity:', 'codex:', 'claude:'], t3: ['codex:', 'claude:'], t4: ['claude:', 'codex:'],
+  }));
+  t.ok('既定の候補はモデル名を持たず、エージェントの既定に任せる', Object.values(DEFAULTS.tiers).flat().every(candidate => {
+    const parsed = parseCandidate(candidate, { allowDefault: true });
+    return parsed && parsed.model === null;
   }), JSON.stringify(Object.values(DEFAULTS.tiers).flat()));
   const partial = normalizeSettings({ judge: 'someone/other-model', tiers: { t4: ['claude:fable'] }, avoidPercent: 70 });
   t.ok('一部だけの設定は既定で補う', partial.judge === 'someone/other-model' && partial.tiers.t4.join() === 'claude:fable' && partial.tiers.t1.length === 2 && partial.avoidPercent === 70);
@@ -192,53 +196,68 @@ export default async function (t) {
     && windowsFor('antigravity', 'gemini-3.1-pro-high', aq3.windows).length === 0);
 
   // ---- 振り分け（検証の場面 S1〜S4 と同じ答え。temporary の policy.mjs の自己テスト）
-  t.ok('S1: 種類 trivial・低 → Antigravity Gemini 4 Neon', target(routeAt('trivial', 'low', S1)) === 'antigravity:gemini-4-neon-high');
-  t.ok('S1: design・高 → 書かない候補はログイン中のアカウントの Opus', target(routeAt('design', 'high', S1)) === 'claude:opus@main');
+  t.ok('S1: 種類 trivial・低 → Antigravity の既定', target(routeAt('trivial', 'low', S1)) === 'antigravity:null');
+  t.ok('S1: design・高 → 書かない候補はログイン中の Claude の既定', target(routeAt('design', 'high', S1)) === 'claude:null@main');
   const inOrder = routeAt('design', 'high', S1, withOz).routing;
-  t.ok('ログイン中に余裕があれば、段の後ろの oz の候補は見ない（自動で釣り合わせない）', target({ ok: true, routing: inOrder }) === 'claude:opus@main'
+  t.ok('ログイン中に余裕があれば、段の後ろの oz の候補は見ない（自動で釣り合わせない）', target({ ok: true, routing: inOrder }) === 'claude:null@main'
     && inOrder.skipped.length === 0, JSON.stringify(inOrder));
   const s2 = routeAt('design', 'high', S2, withOz);
-  t.ok('S2: ログイン中が週次 85% なら、同じ段の次の候補（oz の Opus。5 時間 96% でも週次に余裕）', target(s2) === 'claude:opus@acct-oz'
-    && !s2.routing.selectedWithLowHeadroom && s2.routing.skipped.length === 1 && s2.routing.skipped[0].candidate === 'claude:opus'
+  t.ok('S2: ログイン中が週次 85% なら、同じ段の次の候補（oz の Claude。5 時間 96% でも週次に余裕）', target(s2) === 'claude:null@acct-oz'
+    && !s2.routing.selectedWithLowHeadroom && s2.routing.skipped.length === 1 && s2.routing.skipped[0].candidate === 'claude:'
     && s2.routing.skipped[0].account === '' && s2.routing.skipped[0].reason === 'quota_high', JSON.stringify(s2.routing));
   const s2plain = routeAt('design', 'high', S2);
-  t.ok('S2: 段に oz が無ければ、ほかのアカウントへ落とさず、同じ段の次の候補（旧 tv から畳んだ gpt-6-astra）へ', target(s2plain) === 'codex:gpt-6-astra'
-    && s2plain.routing.skipped.length === 2 && s2plain.routing.skipped.every(s => s.reason === 'quota_high'), JSON.stringify(s2plain.routing));
-  t.ok('S3: investigate・中 → Codex が週次 92% なので Sonnet（ログイン中）', target(routeAt('investigate', 'mid', S3)) === 'claude:sonnet@main');
-  t.ok('S3: visual は t4（創作の段は廃止）。ログイン中の Opus に余裕があればそこへ', DEFAULTS.table.visual.join() === 't4,t4,t4'
-    && target(routeAt('visual', 'mid', S3)) === 'claude:opus@main');
+  t.ok('S2: 段に oz が無ければ、ほかのアカウントへ落とさず、同じ段の次の候補（Codex）へ', target(s2plain) === 'codex:null'
+    && s2plain.routing.skipped.length === 1 && s2plain.routing.skipped.every(s => s.reason === 'quota_high'), JSON.stringify(s2plain.routing));
+  t.ok('S3: investigate・中 → Codex が週次 92% なので Claude の既定（ログイン中）', target(routeAt('investigate', 'mid', S3)) === 'claude:null@main');
+  t.ok('S3: visual は t4（創作の段は廃止）。ログイン中の Claude に余裕があればそこへ', DEFAULTS.table.visual.join() === 't4,t4,t4'
+    && target(routeAt('visual', 'mid', S3)) === 'claude:null@main');
   const newUx = routeAt('ux_new', 'mid', S1);
-  t.ok('ux_new は既定で t4（Opus が先頭）へ行く', DEFAULTS.table.ux_new.join() === 't4,t4,t4' && newUx.routing.tier === 't4'
-    && target(newUx).startsWith('claude:opus'), JSON.stringify(newUx.routing));
-  t.ok('S4: investigate・中 → Codex gpt-6-sol', target(routeAt('investigate', 'mid', S4)) === 'codex:gpt-6-sol');
-  t.ok('S4: design・高 → oz の方が空いていても、段の順のとおりログイン中の Opus（5 時間 96% は後回しにしない）', target(routeAt('design', 'high', S4, withOz)) === 'claude:opus@main');
+  t.ok('ux_new は既定で t4（Claude が先頭）へ行く', DEFAULTS.table.ux_new.join() === 't4,t4,t4' && newUx.routing.tier === 't4'
+    && target(newUx).startsWith('claude:null'), JSON.stringify(newUx.routing));
+  t.ok('S4: investigate・中 → Codex の既定', target(routeAt('investigate', 'mid', S4)) === 'codex:null');
+  t.ok('S4: design・高 → oz の方が空いていても、段の順のとおりログイン中の Claude（5 時間 96% は後回しにしない）', target(routeAt('design', 'high', S4, withOz)) === 'claude:null@main');
   const s3m = routeAt('mechanical', 'mid', S3);
   t.ok('記録: 種類・難しさ・段・自動選択のモデル・取得時刻', s3m.routing.mode === 'auto' && s3m.routing.kind === 'mechanical' && s3m.routing.difficulty === 'mid' && s3m.routing.tier === 't2'
     && s3m.routing.baseTier === 't2' && s3m.routing.judge === DEFAULT_JUDGE && s3m.routing.usageAt === new Date(NOW - 60_000).toISOString() && s3m.routing.fallback === null);
   const stale = { ...S1, antigravity: { ...S1.antigravity, checkedAt: NOW - STALE_MS - 60_000 } };
   const st = routeAt('trivial', 'low', stale);
-  t.ok('取得間隔の 3 倍（STALE_MS）を超えた使用量は usage_stale で飛ばし、次の候補（Haiku）へ', target(st) === 'claude:haiku@main' && st.routing.skipped[0].reason === 'usage_stale');
+  t.ok('取得間隔の 3 倍（STALE_MS）を超えた使用量は usage_stale で飛ばし、次の候補（Claude）へ', target(st) === 'claude:null@main' && st.routing.skipped[0].reason === 'usage_stale');
   t.ok('usageAt は選んだ候補の取得時刻（飛ばした古い候補の時刻ではない）。飛ばした候補には各自の取得時刻', st.routing.usageAt === new Date(NOW - 60_000).toISOString()
     && st.routing.skipped[0].checkedAt === new Date(NOW - STALE_MS - 60_000).toISOString());
-  const again = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:gemini-4-neon-high': 'model_unknown' } });
-  t.ok('選んだ後の確かめで落ちた候補（rejected）は理由を付けて飛ばし、次の候補へ', target(again) === 'claude:haiku@main' && again.routing.skipped[0].reason === 'model_unknown');
+  {
+    const limits = createSlotLimits({ now: () => NOW });
+    const usage = { ...S1, antigravity: { ...S1.antigravity, defaultModels: { '': 'gemini-4-neon-high' } } };
+    const blocked = (...args) => limits.get(...args) && { reason: 'recently_limited' };
+    const check = limitsOnly => checkCandidate('antigravity:', { usage, settings, now: NOW, blocked, limitsOnly });
+    limits.record({ backend: 'antigravity', model: '' });
+    t.ok('既定のモデル名が分かっても通常・上限のみの両方で停止中の枠を飛ばす',
+      check(false).reason === 'recently_limited' && check(true).reason === 'recently_limited');
+    limits.clear('antigravity', '', null);
+    t.ok('既定の枠の解除後は両方で選べる', check(false).ok && check(true).ok);
+  }
+  const again = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:': 'model_unknown' } });
+  t.ok('選んだ後の確かめで落ちた候補（rejected）は理由を付けて飛ばし、次の候補へ', target(again) === 'claude:null@main' && again.routing.skipped[0].reason === 'model_unknown');
   const rejectedClaude = route({ kind: 'design', judged: { judge: DEFAULT_JUDGE, signals: byDifficulty.high }, settings: withOz, usage: S1, now: NOW,
-    rejected: { 'claude:opus': 'model_unknown' } });
-  t.ok('モデルの再確認で落ちたのはその候補（そのアカウント）の行だけで、同じ段の次の候補（oz の Opus）へ進む', target(rejectedClaude) === 'claude:opus@acct-oz'
+    rejected: { 'claude:': 'model_unknown' } });
+  t.ok('モデルの再確認で落ちたのはその候補（そのアカウント）の行だけで、同じ段の次の候補（oz の Claude）へ進む', target(rejectedClaude) === 'claude:null@acct-oz'
     && rejectedClaude.routing.skipped.length === 1 && rejectedClaude.routing.skipped[0].account === '' && rejectedClaude.routing.skipped[0].reason === 'model_unknown',
     JSON.stringify(rejectedClaude.routing.skipped));
   const unknownModel = { ...S1, antigravity: { ...S1.antigravity, models: { 'gemini-4-neon-high': false } } };
-  const unlisted = routeAt('trivial', 'low', unknownModel);
+  const explicitT1 = normalizeSettings({ tiers: { t1: ['antigravity:gemini-4-neon-high', 'claude:haiku'] } });
+  const unlisted = routeAt('trivial', 'low', unknownModel, explicitT1);
   t.ok('一覧に無いモデルでも飛ばさず選ぶ（使えるかは CLI が決める）', target(unlisted) === 'antigravity:gemini-4-neon-high' && unlisted.routing.skipped.length === 0, JSON.stringify(unlisted.routing));
-  t.ok('一覧に無い候補は、選べるまま「一覧に無い」知らせを付ける（modelNotListed）', (s => s?.usable === true && s.modelNotListed === true)(candidateStates({ settings, usage: unknownModel, now: NOW }).find(s => s.candidate === 'antigravity:gemini-4-neon-high')));
-  const refused = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:gemini-4-neon-high': 'model_rejected' } });
-  t.ok('CLI に断られた候補（model_rejected）は理由を付けて飛ばし、次の候補へ', target(refused) === 'claude:haiku@main' && refused.routing.skipped[0].reason === 'model_rejected');
+  t.ok('一覧に無い候補は、選べるまま「一覧に無い」知らせを付ける（modelNotListed）', (s => s?.usable === true && s.modelNotListed === true)(candidateStates({ settings: explicitT1, usage: unknownModel, now: NOW }).find(s => s.candidate === 'antigravity:gemini-4-neon-high')));
+  const refused = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:': 'model_rejected' } });
+  t.ok('CLI に断られた候補（model_rejected）は理由を付けて飛ばし、次の候補へ', target(refused) === 'claude:null@main' && refused.routing.skipped[0].reason === 'model_rejected');
   const gone = { ...S1, antigravity: { available: false, checkedAt: null, windows: [], models: {} } };
+  const signedOut = routeAt('design', 'high', { ...S1, claude: { ...S1.claude, accounts: [{ account: '', runnable: false }] } });
+  t.ok('未ログインの Claude は理由を残して Codex に進む', target(signedOut) === 'codex:null'
+    && signedOut.routing.skipped[0].reason === 'unavailable' && signedOut.routing.skipped[0].detail === 'no_token');
   t.ok('未接続のバックエンドは unavailable で飛ばす', routeAt('trivial', 'low', gone).routing.skipped[0].reason === 'unavailable');
   const climb = { ...S1, antigravity: { ...S1.antigravity, windows: [week(90, 80, { group: 'Gemini Models' }), week(90, 80, { group: 'Claude and GPT models' })] },
     claude: { ...S1.claude, accounts: S1.claude.accounts.map(a => ({ ...a, windows: [h5(95), week(90, 80)] })) } };
   const up = routeAt('trivial', 'low', climb);
-  t.ok('段の候補が全部だめなら 1 つ上の段へ（t1 → t2 の Codex luna）', target(up) === 'codex:gpt-6-luna' && up.routing.tier === 't2' && up.routing.baseTier === 't1' && up.routing.skipped.length === 3, JSON.stringify(up.routing.skipped.map(s => s.candidate + ':' + s.reason)));
+  t.ok('段の候補が全部だめなら 1 つ上の段へ（t1 → t2 の Codex）', target(up) === 'codex:null' && up.routing.tier === 't2' && up.routing.baseTier === 't1' && up.routing.skipped.length === 3, JSON.stringify(up.routing.skipped.map(s => s.candidate + ':' + s.reason)));
   const softSettings = normalizeSettings({ avoidPercent: 70, tiers: { t4: ['claude:opus', 'claude:fable'], t3: ['codex:gpt-6-sol'] } });
   const softUsage = { ...S1, claude: { ...S1.claude, accounts: [
     { account: '', label: 'main', runnable: true, windows: [h5(20), week(83, 70)] },
@@ -395,14 +414,14 @@ export default async function (t) {
   t.ok('人がやり直すときも線を超えた候補を選べ、理由と線を残す', retryCheck.ok && retryCheck.deferred
     && retried.selectedWithLowHeadroom.reason === 'quota_high' && retried.selectedWithLowHeadroom.avoidPercent === 80);
   const states = candidateStates({ settings, usage: S3, now: NOW });
-  t.ok('候補ごとの今の使用量と選べるかどうか（段・理由・アカウントごと）', states.length === 9 && states.find(s => s.candidate === 'codex:gpt-6-sol').reason === 'quota_high'
-    && states.find(s => s.candidate === 'codex:gpt-6-sol').usable && states.find(s => s.candidate === 'codex:gpt-6-sol').deferred
-    && states.find(s => s.candidate === 'claude:sonnet').scoped && states.find(s => s.candidate === 'claude:sonnet').account === ''
-    && states.find(s => s.candidate === 'claude:sonnet').tiers.join() === 't2,t3' && !states.find(s => s.candidate === 'codex:gpt-6-sol').scoped);
+  t.ok('候補ごとの今の使用量と選べるかどうか（段・理由・アカウントごと）', states.length === 3 && states.find(s => s.candidate === 'codex:').reason === 'quota_high'
+    && states.find(s => s.candidate === 'codex:').usable && states.find(s => s.candidate === 'codex:').deferred
+    && states.find(s => s.candidate === 'claude:').scoped && states.find(s => s.candidate === 'claude:').account === ''
+    && states.find(s => s.candidate === 'claude:').tiers.join() === 't1,t2,t3,t4' && !states.find(s => s.candidate === 'codex:').scoped);
   const ozStates = candidateStates({ settings: withOz, usage: S3, now: NOW });
-  t.ok('同じモデルのアカウントごとの候補は、別々の行でそれぞれのアカウントの使用量', ozStates.length === 13
-    && (o => o.account === 'acct-oz' && o.accountLabel === 'acct-oz' && o.windows.find(w => w.label === 'week').usedPercent === 10)(ozStates.find(s => s.candidate === 'claude@acct-oz:sonnet'))
-    && ozStates.find(s => s.candidate === 'claude:sonnet').windows.find(w => w.label === 'week').usedPercent === 40);
+  t.ok('同じモデルのアカウントごとの候補は、別々の行でそれぞれのアカウントの使用量', ozStates.length === 4
+    && (o => o.account === 'acct-oz' && o.accountLabel === 'acct-oz' && o.windows.find(w => w.label === 'week').usedPercent === 10)(ozStates.find(s => s.candidate === 'claude@acct-oz:'))
+    && ozStates.find(s => s.candidate === 'claude:').windows.find(w => w.label === 'week').usedPercent === 40);
   const warn = settingsWarnings({ settings: normalizeSettings({ tiers: { t1: ['antigravity:gemini-9', 'fake:x'] } }), usage: S1 });
   t.ok('今の一覧に無い候補・使えないバックエンドを知らせる（消さない）', warn.some(w => w.candidate === 'antigravity:gemini-9' && w.reason === 'model_unknown') && warn.some(w => w.candidate === 'fake:x' && w.reason === 'unavailable'));
   const warnAccounts = settingsWarnings({ settings: normalizeSettings({ tiers: { t1: ['claude@acct-gone:haiku', 'claude@acct-oz:haiku', 'codex@acct-x:gpt-6-luna'] } }), usage: S1 });
@@ -881,8 +900,8 @@ export default async function (t) {
   t.ok('決まり方 10: 語彙の外の強さしか持たないモデルは送らない', decide(undefined, 'x:y', 't3', { levels: ['minimal'], fixed: null }).source === 'none');
 
   t.ok('やり直しの段: 元の段にその候補があればそれ、無ければ入っている最初の段、どこにも無ければ null',
-    effortTierFor({ settings: tiersFor, candidate: 'claude:sonnet', preferred: 't3' }) === 't3' && effortTierFor({ settings: settings, candidate: 'claude:sonnet', preferred: 't3' }) === 't3' && effortTierFor({ settings: settings, candidate: 'claude:sonnet', preferred: 't4' }) === 't2'
-    && effortTierFor({ settings: settings, candidate: 'claude:sonnet', preferred: null }) === 't2' && effortTierFor({ settings: settings, candidate: 'claude:sonnet', preferred: 't2' }) === 't2'
+    effortTierFor({ settings: tiersFor, candidate: 'claude:sonnet', preferred: 't3' }) === 't3' && effortTierFor({ settings: settings, candidate: 'codex:', preferred: 't3' }) === 't3' && effortTierFor({ settings: settings, candidate: 'codex:', preferred: 't1' }) === 't2'
+    && effortTierFor({ settings: settings, candidate: 'codex:', preferred: null }) === 't2' && effortTierFor({ settings: settings, candidate: 'codex:', preferred: 't2' }) === 't2'
     && effortTierFor({ settings: settings, candidate: 'claude:nope' }) === null);
   const manual = manualRouting({ kind: 'implement', candidate: 'claude:sonnet', check: { ok: true, account: '', checkedAt: NOW }, of: 'ply-task-x', from: null, effortTier: 't3' });
   t.ok('人が選び直した記録は強さを引く段を持つ（段が無ければ付けない）', manual.effortTier === 't3'

@@ -9,6 +9,7 @@ import { folderBrowser, isDanger, resolvedModel } from '../../composer-controls.
 import { defaultModeOf } from '../../mode-defaults.mjs';
 import { compatModelLabel } from '../../compat-models.mjs';
 import { channelHosts } from '../../workspace-hosts.mjs';
+import { requestCreation } from '../../bot-enablement.mjs';
 import { currentWorkspaceId } from '../../current-workspace.mjs';
 import { createMemoryList } from '../../channels/memory-list.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
@@ -25,7 +26,8 @@ import { BotColorPicker, BotOnboarding } from './BotOnboarding';
 import { RoutingLevels } from './RoutingLevels';
 import { MemoryOrganizer, useBotsEnabled } from './MemoryOrganizer';
 import { MORE_PATH } from '../../icons.mjs';
-import { normalizeRoutineHost, routineHostUnavailable } from '../../channels/routine-store.mjs';
+import { routineHostUnavailable } from '../../channels/routine-store.mjs';
+import { hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
 type Loose = Record<string, any>;
 type BotDraft = { step: number; name: string; color: number; persona: string; hostId: string; folders: { path: string; access: string }[]; backend?: string };
@@ -52,7 +54,7 @@ function Glyph({ paths, className = 'i' }: { paths: string[]; className?: string
 }
 
 function MoreGlyph() {
-  // 「…」は縦の 3 点（docs/design-system.md「「…」の形」。web/icons.mjs の moreIcon と同じ形）
+  // 「…」は縦の 3 点（docs/design-system.mdの形」。web/icons.mjs の moreIcon と同じ形）
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={MORE_PATH} strokeWidth="2.6" /></svg>;
 }
 
@@ -352,6 +354,13 @@ function BotPageInner({ host, mountPoints, bind }: {
     }
   }, [applyBot, host]);
 
+  const applyRoutingVersion = useCallback((version: string) => {
+    const S = stateRef.current;
+    if (!S.routingData) return;
+    S.routingData = { ...S.routingData, version };
+    setRoutingData(S.routingData);
+  }, []);
+
   const update = useCallback(async (patch: Loose) => {
     const S = stateRef.current;
     if (S.draft || !S.id) return;
@@ -360,7 +369,10 @@ function BotPageInner({ host, mountPoints, bind }: {
     await queue(async () => {
       try {
         const updated = await host.invoke('bots.update', { botId: id, ...patch });
-        if (S.id === id) applyBot(updated);
+        if (S.id !== id) return;
+        applyBot(updated);
+        if (updated.updatedAt != null) applyRoutingVersion(String(updated.updatedAt));
+        else await refreshRouting();
       } catch (e) {
         if (S.id === id) {
           setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
@@ -372,7 +384,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         }
       }
     });
-  }, [applyBot, host, queue]);
+  }, [applyBot, applyRoutingVersion, host, queue, refreshRouting]);
 
   const setMode = useCallback(async (mode: string) => {
     const S = stateRef.current;
@@ -405,11 +417,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         const version = S.routingData?.version;
         const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
         const { routingVersion, ...updatedBot } = result;
-        if (routingVersion && S.id === id) {
-          const withVersion = { ...S.routingData, version: routingVersion };
-          S.routingData = withVersion;
-          setRoutingData(withVersion);
-        }
+        if (routingVersion && S.id === id) applyRoutingVersion(routingVersion);
         if (S.id === id) applyBot(updatedBot);
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {
@@ -424,7 +432,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       }
       if (serial === S.routingSerial && S.id === id) await refreshRouting();
     });
-  }, [applyBot, host, queue, refreshRouting]);
+  }, [applyBot, applyRoutingVersion, host, queue, refreshRouting]);
 
   const loadChannels = useCallback(async () => {
     try {
@@ -438,7 +446,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     const S = stateRef.current;
     try {
       const at = S.draft?.hostId;
-      if (S.id === 'new' && currentWorkspaceId() && (!at || host.blockedHost?.(at))) return;
+      if (S.id === 'new' && (!isHostId(at) || (currentWorkspaceId() && host.blockedHost?.(at)))) return;
       const r = S.id === 'new' && currentWorkspaceId() && at && host.invokeOn ? await host.invokeOn(at, 'bots.list', {}) : await host.invoke('bots.list', {});
       for (const b of r?.bots ?? []) S.bots.set(b.id, b);
       if (S.id && S.id !== 'new' && S.bots.has(S.id)) {
@@ -476,10 +484,10 @@ function BotPageInner({ host, mountPoints, bind }: {
     if (id === 'new') {
       S.bot = null;
       const preset: Loose = creationDefaults({ ...(host.side?.filter ?? {}), host: host.side?.filteredHost ?? null },
-        { defaultHost: host.defaultHost?.() ?? 'local', defaultBackend: host.defaultBackend?.() ?? null, blockedHost: (id: string) => Boolean(host.blockedHost?.(id)) }, 'bot');
+        { defaultHost: host.defaultHost?.() ?? ownHostIdOrNull(), defaultBackend: host.defaultBackend?.() ?? null, blockedHost: (id: string) => Boolean(host.blockedHost?.(id)) }, 'bot');
       const usable = createHosts().filter(h => h.askable);
       const hostId = currentWorkspaceId() ? host.defaultHost?.() ?? '' :
-        (usable.find(h => h.id === preset.hostId) ?? usable[0])?.id ?? 'local';
+        (usable.find(h => h.id === preset.hostId) ?? usable[0])?.id ?? ownHostIdOrNull() ?? '';
       const d = M.newDraft([...S.bots.values()], { ...preset, hostId });
       S.draft = d;
       S.memory?.setBot(null);
@@ -499,6 +507,14 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     S.draft = null;
     setDraft(null);
+    if (host.hostStateOf?.(S.hostId) === 'cloud-stopped') {
+      S.bot = null;
+      S.gone = true;
+      setBot(null);
+      setGone(true);
+      setNoticeText(t('composer.place.cloudWake'));
+      return;
+    }
     const have = S.bots.get(id) ?? null;
     S.bot = have;
     setBot(have);
@@ -579,7 +595,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         if (view?.kind !== 'bot' || !view.id) { hide(); return; }
         const S = stateRef.current;
         S.visible = true;
-        S.hostId = typeof view.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : 'local';
+        S.hostId = typeof view.hostId === 'string' && view.hostId ? view.hostId : ownHostIdOrNull();
         const top = mountPoints.getTop();
         S.topEl = top;
         top?.classList.add('bot-top');
@@ -694,7 +710,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const colorNames = useMemo(() => COLOR_KEYS.map(key => t(key)), []);
 
   const createHosts = () => channelHosts(host, 'create');
-  const createHostLabel = (item: { id: string; name: string }) => (item.id === 'local' && !currentWorkspaceId() ? host.localHost?.()?.name : item.name) || t('sidebar.filter.thisPc');
+  const createHostLabel = (item: { id: string; name: string }) => (isOwnHost(item.id) && !currentWorkspaceId() ? host.localHost?.()?.name : item.name) || t('sidebar.filter.thisPc');
 
   // 作成フロー（3 段）
   // 下書きを直す（作るときに読む stateRef の下書きと、画面の写しの両方へ）
@@ -731,26 +747,33 @@ function BotPageInner({ host, mountPoints, bind }: {
     setCreateBusy(true);
     try {
       // 作るホスト（U-4-3）。ほかのホストならその口へ（ホストをまたいで操作しない）
-      const at = d.hostId ?? 'local';
-      if (currentWorkspaceId() && !createHosts().some(h => h.id === at && h.askable)) return;
+      const selected = d.hostId;
+      if (!selected || (currentWorkspaceId() && !createHosts().some(h => h.id === selected && h.askable))) throw new Error(t('channels:bot.hostUnavailable'));
       // 「bot を使う」の確認も作るホストの設定で（ほかのホストに作るとき、この PC の bot を ON にしない）
-      const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
-      if (enablement && !await enablement.request()) return;
-      if (host.blockedHost?.(at)) return;
+      const at = await requestCreation(host, selected);
+      if (!at || stateRef.current.draft !== d || (selected !== d.hostId && at !== d.hostId)) return;
+      if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));
       // エージェントは脇で絞り込んだもの（無ければ既定）
       const backend = backends().find(b => b.id === d.backend)?.id ?? backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;
-      const call = (op: string, args: Loose) => (at === 'local' ? host.invoke(op, args) : host.invokeOn(at, op, args));
+      const call = (op: string, args: Loose) => (isOwnHost(at) ? host.invoke(op, args) : host.invokeOn(at, op, args));
       let made = await call('bots.create', {
         name: trimmed, color: d.color,
-        ...(at === 'local' && backend ? { backend } : {}),   // ほかのホストでは backend はそのホストの既定に任せる
+        ...(isOwnHost(at) && backend ? { backend } : {}),   // ほかのホストでは backend はそのホストの既定に任せる
         ...(d.persona.trim() ? { persona: d.persona } : {}),
       });
       // 触れてよいフォルダーは作った後に付ける（bots.create には欄が無い）
-      if (d.folders?.length) made = { ...made, ...await call('bots.update', { botId: made.id, folders: d.folders }) };
-      if (at === 'local') stateRef.current.bots.set(made.id, made);
+      if (!host.conversationOnly?.() && d.folders?.length) made = { ...made, ...await call('bots.update', { botId: made.id, folders: d.folders }) };
+      if (isOwnHost(at)) stateRef.current.bots.set(made.id, made);
       if (stateRef.current.draft === d) {
+        if (host.conversationOnly?.()) {
+          host.reloadSidebar?.();
+          if (!made.dmChannelId) {
+            setCreateError(t('channels:bot.dmPending'));
+            return;
+          }
+        }
         const where = made.dmChannelId ? { kind: 'channel', id: made.dmChannelId } : { kind: 'bot', id: made.id };
-        host.navigate(at === 'local' ? where : { ...where, hostId: at });
+        host.navigate(isOwnHost(at) ? where : { ...where, hostId: at });
       }
     } catch (e) {
       if (stateRef.current.draft === d) setCreateError(t('channels:bot.createFailed', { error: messageOf(e) }));
@@ -823,10 +846,12 @@ function BotPageInner({ host, mountPoints, bind }: {
     return list;
   }, [backends().length, learnBackend]);
 
-  const routineHostId = normalizeRoutineHost(host, stateRef.current.hostId ?? 'local');
-  const routineUnavailable = routineHostUnavailable(host, routineHostId);
+  const routineHostId = hostOrOwnOrNull(stateRef.current.hostId);
+  // ほかのホストの bot なら、そのホストの ID（手元・まだ分からないときは null）
+  const foreignHostId = routineHostId && !isOwnHost(routineHostId) ? routineHostId : null;
+  const routineUnavailable = routineHostId ? routineHostUnavailable(host, routineHostId) : '';
   // 記憶の整理は、その bot があるホストのものを読み書きする。OFF のホストでは記憶の自動整理の行を出さない
-  const memoryOps = routineHostId === 'local' ? host.memoryOps : host.memoryOpsFor?.(routineHostId);
+  const memoryOps = foreignHostId ? host.memoryOpsFor?.(foreignHostId) : host.memoryOps;
   const botsOn = useBotsEnabled(visible ? memoryOps : undefined);
   const topTarget = visible && !gone && !creating ? mountPoints.getTop() : null;
   const topControls = topTarget && createPortal(<>
@@ -837,7 +862,12 @@ function BotPageInner({ host, mountPoints, bind }: {
       onKeyDown={e => {
         if (isComposingKey(e.nativeEvent)) return;
         if (e.key === 'Enter') { e.preventDefault(); nameRef.current?.blur(); }
-        if (e.key === 'Escape') { e.preventDefault(); setNameDraft(bot?.name ?? ''); nameRef.current?.blur(); }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          // blur が古い下書きを保存する前に、取り消した名前を反映する。
+          flushSync(() => setNameDraft(bot?.name ?? ''));
+          nameRef.current?.blur();
+        }
       }}
       onBlur={() => { void commitName(); }} />
     {!bot?.plain && <Button ref={moreRef} type="button" className="btn btn-icon bp-more"
@@ -930,10 +960,10 @@ function BotPageInner({ host, mountPoints, bind }: {
             personaPlaceholder: t('channels:bot.persona.placeholder'), back: t('channels:bot.onboard.back'),
             next: t('channels:bot.onboard.next'), create: t('channels:bot.createButton'),
           }}
-          go={goStep}
+          editDraft={editDraft} go={goStep}
           create={() => { void createBot(); }}
           hostPick={id => { setObFocus(false); editDraft({ hostId: id }); }}
-          folders={<>
+          folders={!host.conversationOnly?.() && <>
             <span className="bp-ob-l bp-ob-folderlabel">{t('channels:bot.folders.title')}</span>
             <div className="bp-folders bp-ob-folders">
               <BotFolders folders={draftFolders} unlimited={false}
@@ -1086,7 +1116,7 @@ function BotPageInner({ host, mountPoints, bind }: {
             <div className="bp-kvr bp-publish">
               <span className="k">{t('channels:bot.publish.label')}</span>
               <Button type="button" className="btn link bp-publish-btn" disabled={Boolean(routineUnavailable)} title={routineUnavailable || undefined}
-                onClick={() => { if (bot) host.openRoutine?.({ botId: bot.id, ...(routineHostId === 'local' ? {} : { hostId: routineHostId }) }); }}>
+                onClick={() => { if (bot) host.openRoutine?.({ botId: bot.id, ...(foreignHostId ? { hostId: foreignHostId } : {}) }); }}>
                 {t('channels:bot.publish.manage')}
               </Button>
             </div>
@@ -1095,7 +1125,7 @@ function BotPageInner({ host, mountPoints, bind }: {
           <div className="bp-blk bp-memory">
             <h4 ref={memHeadRef} tabIndex={-1}>{t('channels:bot.memory.title')}</h4>
             <div ref={memorySlotRef} />
-            {visible && memoryOps && <MemoryOrganizer key={routineHostId} host={host} operations={memoryOps} remote={routineHostId !== 'local'} t={t} />}
+            {visible && memoryOps && <MemoryOrganizer key={routineHostId} host={host} operations={memoryOps} remote={Boolean(foreignHostId)} t={t} />}
             {botsOn !== false && <div className="bp-memory-settings">
               <div className="bp-kvr bp-learn">
                 <span className="k">{t('channels:bot.memory.autoLearn')}</span>
@@ -1173,7 +1203,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         })}
       />}
 
-      {draftFolderOpen && draftAddFolderRef.current && draft && <FolderPicker
+      {!host.conversationOnly?.() && draftFolderOpen && draftAddFolderRef.current && draft && <FolderPicker
         opener={draftAddFolderRef.current}
         close={() => setDraftFolderOpen(false)}
         chooseFolder={chooseFolder}

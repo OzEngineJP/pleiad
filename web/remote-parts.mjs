@@ -5,6 +5,7 @@ import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { closeDialog, openDialog } from './motion.mjs';
 import { openExternalLink } from './link-open.mjs';
+import { isPersonalKind } from './workspace-key.mjs';
 
 /** 16×16 の線画（svg.i と同じ線幅・丸端）。端末の種類と、画面の小さな印 */
 const ICONS = {
@@ -138,7 +139,7 @@ export function workspaceBox({ row, opened, busy, failed, rows, labels, onGear, 
       check.checked = workspace.enabled;
       onToggle(workspace, enabled);
     };
-    choice.append(check, el('span', null, workspace.kind === 'personal' ? labels.personal : workspace.name));
+    choice.append(check, el('span', null, isPersonalKind(workspace.kind) ? labels.personal : workspace.name));
     if (workspace.reason === 'pc_not_allowed') choice.append(el('small', null, labels.pcNotAllowed));
     fieldset.append(choice);
   }

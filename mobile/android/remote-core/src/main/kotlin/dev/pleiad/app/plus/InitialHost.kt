@@ -7,6 +7,10 @@ import org.json.JSONObject
 /** The host a phone boots into. A usable PC comes first; a stopped cloud host is only woken by the person's retry. */
 data class InitialTarget(val hostId: String, val via: String)
 
+/** A workspace in Plus's /v1/tenants answer, reduced to what the phone's cloud rows need. */
+/** own: Plus marks only the caller's own personal workspace (a guest's row of someone else's personal workspace is kind=personal too). */
+data class PlusTenant(val tenantId: String, val name: String, val kind: String, val role: String, val own: Boolean = false)
+
 /** The cloud host state the Plus api answers with, reduced to what booting needs. */
 data class MobileCloudHost(
     val state: String,
@@ -19,6 +23,17 @@ data class MobileCloudHost(
 )
 
 object InitialHost {
+    /**
+     * Workspaces whose cloud host a phone may ask a ticket for. Plus refuses an organization's member/guest
+     * (cloud_host_role), so listing them as openable would wake a host the phone cannot enter.
+     */
+    fun cloudTicketTenants(rows: List<PlusTenant>): List<PlusTenant> {
+        val usable = rows.filter { row ->
+            row.tenantId.isNotEmpty() && (row.own || (row.kind == "organization" && (row.role == "owner" || row.role == "admin")))
+        }
+        return usable.sortedWith(compareBy { if (it.own) 0 else 1 })
+    }
+
     /**
      * The first usable PC in the account ledger's order. A Plus-online PC is usable without measuring it first;
      * a legacy own-relay pairing is the next candidate unless already skipped.

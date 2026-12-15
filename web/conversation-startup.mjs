@@ -1,6 +1,7 @@
 import { remoteInfo } from './remote-shell.mjs';
 import { childRoute, restoredSession } from './child-route.mjs';
 import { channelNoticeAddress } from './view-address.mjs';
+import { isOwnHost } from './host-ref.mjs';
 
 /** Restore the requested conversation without waiting for the sidebar when its root is known. */
 export function restoreConversationAtStartup({
@@ -16,10 +17,10 @@ export function restoreConversationAtStartup({
   const address = startup && !channels ? initialAddress : null;
   const restore = current ?? address?.sessionId;
   const restoreHost = current ? currentHostId() : address?.hostId;
-  const remote = restoreHost && restoreHost !== 'local';
+  const remote = restoreHost && !isOwnHost(restoreHost);
   const restored = restore && (remote ? restore : restoredSession(restore, sessions()));
   const notification = openGate.checkpoint();
-  const wantedRemote = typeof wanted === 'object' && wanted !== null && Boolean(wanted.hostId && wanted.hostId !== 'local');
+  const wantedRemote = typeof wanted === 'object' && wanted !== null && Boolean(wanted.hostId && !isOwnHost(wanted.hostId));
   const channelNotice = typeof wanted === 'string' && channelNoticeAddress(wanted);
   async function openWanted() {
     if (!wantedRemote && !channelNotice && !listReady()) {
@@ -57,7 +58,12 @@ export function restoreConversationAtStartup({
     if (recent) await select(recent.id, { keepDrawer: true });
     // ブラウザー版と、デスクトップ版の組織のワークスペース（lazyNew）は、開くだけでは「未送信」の会話をサーバーに作らない。
     // 新しい会話の欄を整えるだけで、最初の送信で作る。デスクトップ版の個人は今まで通り作る
-    else await startNew({ keepDrawer: true, lazy: await lazyNew() });
+    else {
+      const lazy = await lazyNew();
+      // ワークスペースを待つ間に開いた会話を、新しい欄で上書きしない。
+      if (ticket?.stale() || currentId() !== bootSelection) return;
+      await startNew({ keepDrawer: true, lazy });
+    }
   }
 
   return listing.then(async () => {

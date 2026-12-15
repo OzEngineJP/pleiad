@@ -1,11 +1,12 @@
-// 片付いた承認を画面へ知らせる（permissionSettled。docs/specs/host.md「承認の中継と承認待ちの伝達」）。fake バックエンドのサーバー越し。LLM は呼ばない。
+// 片付いた承認を画面へ知らせる（permissionSettled。docs/specs/host.md）。fake バックエンドのサーバー越し。LLM は呼ばない。
 //   - 子の承認に答えると、子のカードと依頼元への中継の複製のそれぞれの id で permissionSettled が出る（答えた画面を含む全接続へ）
 //   - 中断（子のタスクの取り消し）でも、複製の分まで出る（allow: false・reason: aborted）
 //   - 片付いた承認への resolvePermission は ALREADY_RESOLVED（画面は失敗にせず畳む）。知らない id も同じ
 //   - 画面の配線（client.mjs）: 受ける・突き合わせる・ALREADY_RESOLVED を畳む・辞書
 import fs from 'node:fs/promises';
-import { createTaskIndex } from '../../web/task-cards.mjs';
-import { readClient } from '../lib/cut-source.mjs';
+import { clientEvents } from '../lib/client-events.mjs';
+import { createClientTaskCards } from '../../web/task-cards.mjs';
+import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +18,6 @@ export const name = 'server-permission-settled';
 export const title = '承認が片付いた知らせ: 子と中継の複製の id ごとに出る・中断でも出る・片付いた承認への答えは ALREADY_RESOLVED・画面の配線';
 
 const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 export default async function (t) {
   t.ok('決着は waitingCards に載せて送る', P.EVENTS.has('waitingCards'));
@@ -75,35 +75,56 @@ export default async function (t) {
     const parent2 = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'ask' }) })).sessionId;
     const task2 = await awaitTask(parent2);
     const cards2 = await awaitCards(parent2, task2.sessionId);
+    const approvals = createHistoryApprovals({});
+    const latest = () => c.turnResult(0).events.findLast(event => event.type === 'waitingCards');
+    const snapshot = latest();
+    approvals.connect(snapshot.hostInstance);
+    approvals.apply(snapshot);
+    t.ok('中断の前は子と依頼元に承認がある', approvals.cards.has(cards2.own.id) && approvals.cards.has(cards2.relay.id));
     const from2 = c.mark();
     await c.cmd('cancelAgentTask', { taskId: task2.taskId });
     const abortedOwn = await settledOf(c, cards2.own.id, from2);
     const abortedRelay = await settledOf(c, cards2.relay.id, from2);
     t.ok('中断では allow: false と理由の印（aborted）つきで、子のカードと複製の両方に出る',
       abortedOwn.allow === false && abortedRelay.allow === false && abortedOwn.reason === 'aborted' && abortedRelay.reason === 'aborted', JSON.stringify([abortedOwn, abortedRelay]));
+    approvals.apply(latest());
+    approvals.apply(snapshot);
+    t.ok('中断後は古い待ち一覧が届いても両方の承認が消えたまま',
+      !approvals.cards.has(cards2.own.id) && !approvals.cards.has(cards2.relay.id));
     const lateAbort = await c.cmd('resolvePermission', { id: cards2.relay.id, allow: true }).then(() => null, (e) => e);
     t.ok('中断で片付いた複製に、遅れて押しても ALREADY_RESOLVED', lateAbort?.code === 'ALREADY_RESOLVED');
   } finally { other.close(); c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 
-  const client = readClient();
+  const noop = () => {};
   const fetched = [];
-  const index = createTaskIndex({ tasks: async ids => {
-    fetched.push(...ids);
-    return [{ taskId: 't', status: 'completed', updatedAt: 1 }];
-  } });
-  index.watch(['conversation', 'channel'], undefined, { load: false });
-  index.add('channel', [{ taskId: 't', status: 'completed', updatedAt: 2 }]);
-  await index.fetch(['t'], { known: true });
-  t.ok('画面: 委譲カードの取得結果は更新時刻で比べ、古い行で新しい行を上書きしない', index.get('t')?.updatedAt === 2);
-  t.ok('画面: 委譲の更新は、チャンネルの写しにしか無いカードも取り直す', fetched.join(',') === 't'
-    && /taskIndex\.fetch\(\[ev\.taskId\], \{ known: true \}\)/.test(read('web/task-cards.mjs'))
-    && client.includes('cards.receiveTaskSettings(ev)'));
-  index.dispose();
-  const nav = read('web/thread-nav.mjs');
-  t.ok('画面: スクロールの補正は表示の世代（generation）が変わったらやめる', /const gen = generation\(\)/.test(nav) && /if \(generation\(\) !== gen\) \{ run\.abort\(\); return; \}/.test(nav)
-    && /generation: \(\) => dependencies\.bg\.view\?\.key \?\? null/.test(read('web/work-detail.mjs')));
+  const cards = createClientTaskCards({
+    sessionStore: { invalidateTaskTrees: noop, async tasks(ids) {
+      fetched.push(...ids);
+      return [{ taskId: 't', status: 'completed', updatedAt: fetched.length === 1 ? 3 : 1 }];
+    } },
+    paintDelegateCards: noop, syncWorkEntry: noop, activity: { sync: noop }, restoreChildSubagents: noop, $: () => ({}),
+  });
+  const previous = globalThis.addEventListener;
+  globalThis.addEventListener = noop;
+  let index;
+  try { index = cards.mountTaskIndex().taskIndex; }
+  finally {
+    if (previous) globalThis.addEventListener = previous;
+    else delete globalThis.addEventListener;
+  }
+  try {
+    index.watch(['conversation', 'channel'], undefined, { load: false });
+    index.add('channel', [{ taskId: 't', status: 'completed', updatedAt: 2 }]);
+    const deliver = await clientEvents({ cards, sessionLoads: { capture: () => false } });
+    deliver({ type: 'agentTaskChanged', taskId: 't' });
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('更新通知でチャンネルだけにある完了済みカードを取り直す', fetched.join(',') === 't' && index.get('t')?.updatedAt === 3);
+    deliver({ type: 'agentTaskChanged', taskId: 't' });
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('古い取得結果で新しい行を上書きしない', fetched.length === 2 && index.get('t')?.updatedAt === 3);
+  } finally { index.dispose(); }
   for (const lng of ['ja', 'en']) {
-    const ui = JSON.parse(read(`web/locales/${lng}/ui.json`));
+    const ui = JSON.parse(readFileSync(new URL(`../../web/locales/${lng}/ui.json`, import.meta.url), 'utf8'));
     t.ok(`辞書（${lng}）: 別の場所で処理された`, typeof ui.chat?.approval?.elsewhere === 'string' && ui.chat.approval.elsewhere.length > 0);
   }
 }

@@ -167,6 +167,8 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision, leve
       workingDirectory={source.workingDirectory}
       portalContainer={root.current}
       modelsRevision={modelsRevision}
+      allowDefault
+      contextKind="delegation"
       levelReset={levelReset}
     />
     <div className="visually-hidden" role="status" aria-atomic="true">{status}</div>
@@ -339,7 +341,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   useEffect(() => {
     if (folderMissing) return;
     const unsubscribe = operations.subscribe((change?: string) => void refresh(change === 'usage' || change === 'endpoints'));
-    void refresh();
+    void refresh(false, true);
     return () => { readKeysVersion.current++; unsubscribe(); };
   }, [operations, refresh, folderMissing]);
 
@@ -396,7 +398,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。フォルダーの範囲では選ばせず、警告も出さない
   const lacksKey = hostScope && settings?.judge !== 'none' && !data?.key?.hasKey;
   // 使用量・インストール・アカウントをまだ読んでいない間（起動の直後）は、候補は「使えない」のではなく「未確認」。
-  // 「使える候補がありません」を出さず、場所取りの骨組みで待つ（docs/design-system.md「待ちの文言を出さない」）
+  // 「使える候補がありません」を出さず、場所取りの骨組みで待つ（docs/design-system.md）
   const usageUnread = Boolean(settings?.enabled) && data?.usageRead === false;
   const lacksCandidates = !usageUnread && !candidates.some((candidate: { usable: boolean }) => candidate.usable);
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];

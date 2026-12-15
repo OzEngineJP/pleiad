@@ -122,10 +122,10 @@
     <div id="appFrameListMount"></div>
     <div class="pop" id="iconPop" hidden></div>
     <div id="updateNoticesHost" class="support-host"></div>
-    <!-- 更新で中断した会話が残っている間の一行（docs/design-system.md「中断と再開」）。× は閉じたときの最大の中断時刻を覚える -->
+    <!-- 更新で中断した会話が残っている間の一行（docs/design-system.md）。× は閉じたときの最大の中断時刻を覚える -->
     <div id="resumeStripHost" class="support-host"></div>
-    <!-- チャンネルの通話に入っている間の札（web/call/index.mjs・web/ui/channels/ChannelCall.tsx）。どのチャンネルを見ていても出る -->
-    <div id="callCardHost" class="support-host"></div>
+    <!-- チャンネルの通話に入っている間の札（web/ui/channels/ConversationCall.tsx）。どのチャンネルを見ていても出る -->
+    <div id="callCardHost" tabindex="-1" class="support-host"></div>
     <!-- 一覧にキーボードのフォーカスがある間だけ出る操作キーの一行（web/side.mjs）。読み上げには役割と aria-keyshortcuts で伝える -->
     <div class="key-hint" id="searchHint" hidden aria-hidden="true"><span><kbd>↑↓</kbd><span data-i18n="sidebar.search.keyHint.move"></span></span><span><kbd>Enter</kbd><span data-i18n="sidebar.search.keyHint.open"></span></span><span><kbd>Esc</kbd><span data-i18n="sidebar.search.keyHint.clear"></span></span></div>
     <div class="key-hint" id="keyHint" hidden aria-hidden="true"><span><kbd>↑↓</kbd><span data-i18n="sidebar.keyHint.move"></span></span><span><kbd>Enter</kbd><span data-i18n="sidebar.keyHint.open"></span></span><span><kbd>Shift+F10</kbd><span data-i18n="sidebar.keyHint.menu"></span></span><span><kbd>Ctrl+B</kbd><span data-i18n="sidebar.keyHint.sidebar"></span></span></div>
@@ -177,15 +177,16 @@
       <!-- 700px 以下の引き出しを開くハンバーガー（広い画面の開閉は P の印 #sideMark が持つ）。名前（aria-label）は件数を入れて
            client.mjs が書く（web/open-sidebar-mark.mjs）。data-i18n-aria-label は置かない（訳し直しで件数の無い名前に戻るため） -->
       <button type="button" class="btn btn-icon side-toggle side-opener" id="openSidebar" data-shortcut="B" data-i18n-title="app.openSidebarTitle" aria-controls="sidebar" aria-keyshortcuts="Control+B"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-      <!-- タイトルの列（docs/design-system.md「会話の頭（狭い画面）」）。題と、所属・出どころの行（#titleSub）。
+      <!-- タイトルの列（docs/design-system.md）。題と、所属・出どころの行（#titleSub）。
            700px 以下は 2 行で、題の下に「⇄ ホスト名」（モバイル版の殻・リモートの窓の狭い幅。web/remote-shell.mjs）・
            「↖ 依頼元の会話」・「⇄ 端末の AI から」を弱い字で並べる -->
       <div class="title-col">
         <span id="conversationTitle"></span><i class="history-line ws-sw-title-line" aria-hidden="true"></i>
         <div class="title-sub" id="titleSub"></div>
       </div>
-      <!-- 頭の行のアイコン（docs/design-system.md「会話の頭の行のアイコン」）。通話・ToDo・目次・右の欄の開け閉めの順に同じ大きさで並べる（通話のボタンは web/voice が ToDo の前に差し込む） -->
+      <!-- 頭の行のアイコン（docs/design-system.md）。通話・ToDo・目次・右の欄の開け閉めの順に同じ大きさで並べる（通話のボタンは web/voice が ToDo の前に差し込む） -->
     </header>
+    <div id="callStrip"></div>
     <!-- スマホのアプリで、最初の作業が終わったときの「離れていても知らせますか？」（web/mobile-notify.mjs）。ほかでは出ない -->
     <div class="notify-band" id="notifyBand" role="region" data-i18n-aria-label="settings.nav.notify" hidden></div>
     <!-- 保存容量の帯（80/95/100%）。Plus にログインしていて使用量が読めて、しきい値を越えているときだけ中身が出る（web/ui/storage） -->
@@ -215,7 +216,7 @@
       <div class="composer-note" id="composerNote" role="status" hidden></div>
       <!-- 接続の一行（脇が見えていないときだけ）と、トークンが古いときの案内（脇の幅によらず）。web/connection-status.mjs -->
       <div id="connNoteHost" class="support-host"></div>
-      <!-- 入力の箱（docs/design-system.md「入力欄と上端」）。1 つの角丸の面に
+      <!-- 入力の箱（docs/design-system.md）。1 つの角丸の面に
            字の欄（1 行から伸びる）→ チップと送信の行 を入れる。デスクトップもスマホも同じ。
            添付は字の欄の中の、置いた位置にある札だけで見せる（取り消し・外す・再試行も札の上） -->
       <div class="cbox" id="cbox">
@@ -236,7 +237,7 @@
           <!-- 添付の + 。押すと添付の面（web/attach-menu.mjs）。開いている間は × に回る -->
           <button type="button" class="btn btn-icon attach-plus" id="attach" data-i18n-title="chat.composer.attach" data-i18n-aria-label="chat.composer.attach"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <input type="file" id="fileIn" multiple hidden>
-          <!-- 入力欄の設定は 2 つのチップ（web/composer-controls.mjs、docs/design-system.md「入力欄の設定」）。
+          <!-- 入力欄の設定は 2 つのチップ（web/composer-controls.mjs、docs/design-system.md）。
                誰が・どれだけ考えて・どこまで任せるか（エージェント・モデル・エフォート・アカウント・承認モード）と、どこで（作業ディレクトリ）。
                承認モードはモデルの面の下端の切り替えで選び、既定でないときだけモデルのチップに印を出す。
                2 つとも同じ書体・大きさ・太さ・高さ・余白・アイコン・▾。チップは実際に使う値を出す。中身は押すと上に浮く面で選ぶ。
@@ -292,7 +293,7 @@
   <!-- 組織のリンクを PC 版へ渡したタブの「PC 版で開いています」（web/pc-app-handoff.mjs）。出すときだけ中身が入る -->
   <div id="pcHandoffHost"></div>
 
-  <!-- バックグラウンド（サブエージェント・委譲したタスク・裏のコマンド）。左に一覧、右に詳細（docs/design-system.md「バックグラウンド」）。
+  <!-- バックグラウンド（サブエージェント・委譲したタスク・裏のコマンド）。左に一覧、右に詳細（docs/design-system.md）。
        承認ではないので dialog でよい。詳細の中身（#workBody）は会話と同じ部品で描く -->
   <dialog id="workDialog" aria-labelledby="workTitle"></dialog>
 
@@ -309,5 +310,8 @@
   <div id="connLiveHost" class="support-host"></div>
 
   <script type="module" src="/generated/client.mjs"></script>
+<div id="callPage" tabindex="-1"></div>
+<div id="callIncoming"></div>
+<div id="callPicker"></div>
 </body>
 </html>

@@ -1,7 +1,9 @@
 // tests/browser/visualize-widen.cjs の種。会話内の可視化（visualize の提示）を 1 件だけ持つ短い会話を fake のデータ置き場に置く。
 // 使い方: node tests/browser/visualize-widen-seed.mjs <空のデータ置き場> <作業ディレクトリ>
+import '../lib/source-read-guard.cjs';
 import fs from "node:fs";
 import path from "node:path";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 const [dir, cwd] = process.argv.slice(2);
 if (!dir || !cwd) throw new Error("usage: node visualize-widen-seed.mjs <data dir> <cwd>");
@@ -24,11 +26,11 @@ const messages = [
 ];
 const info = { sessionId: ID, title: "Visualize widen", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
 fs.writeFileSync(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify({
+writeConversationIndex(dir, {
   [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: `n-${ID}`, base: messages.length },
-}));
-fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({
+});
+writeSessions(dir, {
   [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
-}));
+});
 fs.writeFileSync(path.join(dir, "presents", `${ID}.jsonl`), presents.map((p) => JSON.stringify(p)).join("\n") + "\n");
 console.log(`seeded ${ID}: ${messages.length} messages, ${presents.length} presents`);

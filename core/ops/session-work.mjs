@@ -54,6 +54,7 @@ export function loosens(from, to) {
 
 export const sessionWorkOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.switchBackend',
     summary: 'agent:ops.sessions.switchBackend.summary',
     risk: 'guarded',
@@ -88,6 +89,7 @@ export const sessionWorkOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.setGrouped',
     summary: 'agent:ops.sessions.setGrouped.summary',
     risk: 'write',
@@ -102,6 +104,7 @@ export const sessionWorkOps = [
 
   // ---- バックグラウンドの処理（端末・裏のエージェント）
   defineOp({
+    whenStopped: 'background',
     id: 'sessions.background',
     summary: 'agent:ops.sessions.background.summary',
     risk: 'read',
@@ -127,6 +130,7 @@ export const sessionWorkOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.stopBackground',
     summary: 'agent:ops.sessions.stopBackground.summary',
     risk: 'write',
@@ -141,6 +145,7 @@ export const sessionWorkOps = [
 
   // ---- サブエージェント（会話の中の委譲ツールが生んだ子）
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.subagents',
     summary: 'agent:ops.sessions.subagents.summary',
     risk: 'read',
@@ -167,6 +172,7 @@ export const sessionWorkOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.subagentPage',
     summary: 'agent:ops.sessions.subagentPage.summary',
     risk: 'read',
@@ -192,6 +198,7 @@ export const sessionWorkOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.readSubagent',
     summary: 'agent:ops.sessions.readSubagent.summary',
     risk: 'read',

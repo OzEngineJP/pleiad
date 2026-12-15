@@ -75,7 +75,7 @@ export default async function (t) {
 
     const models = await c.cmd("models", { backend: "codex" });
     t.ok("model/list からモデルが来る", "" in models && "fake-model-1" in models, Object.keys(models).join(","));
-    t.ok("model/list の 2 ページ目（nextCursor の先）も読む", "gpt-5.6-luna" in models, Object.keys(models).join(","));
+    t.ok("model/list の 2 ページ目（nextCursor の先）も読む", "fake-model-3" in models, Object.keys(models).join(","));
     t.ok("hidden なモデルは出さない", !("fake-hidden" in models), Object.keys(models).join(","));
     t.ok("既定（''）は config/read の model に解決され、その段と既定の段を持つ",
       models[""].resolvesTo === "fake-model-1" && models[""].defaultEffort === "medium" && models[""].efforts?.includes("high"),
@@ -119,8 +119,8 @@ export default async function (t) {
     const countBeforeTitle = (await c.cmd("listSessions")).length;
     const approvalsBeforeTitle = asked.length;
     const suggestion = await c.cmd("suggestTitle", { sessionId: sid });
-    // Luna は model/list の 2 ページ目にだけ居る。fake（FAKE_CODEX_CHECK_TITLE）が Luna / low 以外を撥ねる
-    t.ok("Codex generates a title with Luna/low, independently of the conversation and native defaults", b.capabilities.suggestTitle && Boolean(suggestion.title));
+    // タイトル生成はモデルを指定せず codex の既定を使い、段だけ low を送る。fake（FAKE_CODEX_CHECK_TITLE）がモデル指定や low 以外を撥ねる
+    t.ok("Codex generates a title with the default model at low effort", b.capabilities.suggestTitle && Boolean(suggestion.title));
     t.ok("Title does not add sessions", (await c.cmd("listSessions")).length === countBeforeTitle);
     t.ok("Title does not ask user permission", asked.length === approvalsBeforeTitle);
     await c.cmd("setPref", { key: "backend", value: "codex" });

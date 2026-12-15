@@ -1,7 +1,7 @@
 // tests/run.mjs の「何を・どの順で・どう分けて走らせるか」。副作用は無い（ファイルを読むだけ）ので、tests/unit/runner-contract.mjs が直に確かめる。
 //
 //   - 引数の解釈（--jobs / --shard / --timings / --weights / --list / --json と、suite 名の絞り込み）。値を取る引数の値は suite 名にならない
-//   - 登録の検査（重複・読めない名前・ファイルが無い・tests/unit に有るのに登録していない）。落とすのは、走らない suite を黙って作らないため
+//   - 登録の検査（重複・読めない名前・ファイルが無い）。落とすのは、走らない suite を黙って作らないため
 //   - 時間の重み（tests/suite-weights.<win32|linux>.json）と、その重みでの決定的な分割（LPT）・worker に配る順
 import fs from "node:fs";
 import os from "node:os";
@@ -47,11 +47,23 @@ export function lockPlan({ args, filtered, sumMs = 0, env = process.env, held = 
   return { lock: false, why: "small" };
 }
 
+/**
+ * suite の「性質」。--also <性質> で、--shard の分け方にかかわらず、その性質の suite を（shard に入っていれば二重にせず）足して流す。
+ * 性質は suite のファイル（読み込まず本文）から機械が拾う。新しい suite を足しても、一覧に書き足さずに対象へ入る。
+ *   - desktop-main: desktop/main.cjs を偽の部品で読み込んで動かす suite。本文が main.cjs か tests/lib/desktop-boot.mjs（bootDesktop）に触れるもの。
+ *     main.cjs が使う部品（switch.cjs など）の形を変えると、偽の部品を持つ suite が落ちる。PR の速い検査の shard に入らないと、main に入ってから気づく
+ *     （PR #1065 → #1067）。ほかにも、suite 自身が `export const traits = ["desktop-main"]` で名乗れる（main.cjs を読まなくても、その形の契約を持つもの）。
+ */
+export const TRAITS = {
+  "desktop-main": /\bmain\.cjs\b|\blib\/desktop-boot\.mjs\b/,
+};
+
 export const USAGE = `使い方: node tests/run.mjs [絞り込み…] [オプション]
 
   絞り込み           suite 名の部分一致（複数なら OR）。無ければ全部
   --jobs N, -j N     子プロセスの worker を N 本使う（1〜${MAX_JOBS}。既定は手元 ${LOCAL_JOBS}・CI は利用可能な CPU 数（最大 12）。1 は同じプロセスで順に）
   --shard k/N        N 分割したうちの k 番目だけ走らせる（時間の重みで決定的に分ける。k は 1〜N）
+  --also <性質>      --shard の分け方にかかわらず、その性質の suite も足す（shard に入っていれば二重にしない）。性質: ${Object.keys(TRAITS).join(" / ")}（本文から機械が拾う。TRAITS を見る）。--shard と一緒に使う
   --timings <path>   suite ごとの時間・判定数・skip・worker を JSON で書く
   --weights <path>   時間の重みの JSON（既定 tests/suite-weights.<win32|linux>.json。OS で選ぶ）
   --retry-failed n   落ちた suite だけを n 回（0 か 1。既定 0 = 流し直さない）新しい worker で流し直す。通ったら緑として扱い、流し直したことを必ず出す（CI 用）
@@ -78,7 +90,7 @@ const intIn = (name, text, min, max) => {
 
 /** argv（node tests/run.mjs の後ろ）を解釈する。おかしければ ArgError */
 export function parseArgs(argv, env = process.env) {
-  const o = { names: [], jobs: defaultJobs(env), shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false };
+  const o = { names: [], jobs: defaultJobs(env), shard: null, also: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false };
   const seen = new Set();
   const once = (key) => {
     if (seen.has(key)) throw new ArgError(`${key} が 2 回指定されている`);
@@ -119,6 +131,13 @@ export function parseArgs(argv, env = process.env) {
         o.shard = { index, total };
         break;
       }
+      case "--also": {
+        once(key);
+        const trait = need();
+        if (!Object.hasOwn(TRAITS, trait)) throw new ArgError(`--also は ${Object.keys(TRAITS).join(" / ")} のどれか: ${JSON.stringify(trait)}`);
+        o.also = trait;
+        break;
+      }
       case "--timings": { once(key); const p = need(); if (!p) throw new ArgError("--timings のパスが空"); o.timings = p; break; }
       case "--retry-failed": { once(key); o.retryFailed = intIn("--retry-failed", need(), 0, MAX_RETRY); break; }
       case "--weights": { once(key); const p = need(); if (!p) throw new ArgError("--weights のパスが空"); o.weights = p; break; }
@@ -139,6 +158,16 @@ export function extractSuiteName(source) {
   return m ? m[2] : null;
 }
 
+/** suite の本文から性質の一覧を取る（宣言 `export const traits = ["…"]` と、TRAITS の本文の判定の和）。読み込まない */
+export function extractSuiteTraits(source) {
+  const text = String(source);
+  const found = new Set();
+  const m = /^export\s+const\s+traits\s*=\s*\[([^\]]*)\]/m.exec(text);
+  if (m) for (const t of m[1].matchAll(/["'`]([\w-]+)["'`]/g)) found.add(t[1]);
+  for (const [trait, re] of Object.entries(TRAITS)) if (re.test(text)) found.add(trait);
+  return [...found].sort();
+}
+
 /** 失敗の表示に使う題（読めなければ null。名前で代える） */
 export function extractSuiteTitle(source) {
   const m = /^export\s+const\s+title\s*=\s*(["'`])(.*)\1\s*;?\s*$/m.exec(String(source));
@@ -148,13 +177,21 @@ export function extractSuiteTitle(source) {
 /**
  * 登録した suite のファイル（baseDir からの相対 "./unit/x.mjs"）を検査して、{ entries, problems } を返す。
  * entries は登録の順。problems が空でなければ走らせない。
- * unitDir を渡すと、その直下の *.mjs が全部登録されているかも見る（登録漏れ。走らない suite を作らない）。
+ * files を省略すると unitDir 直下の *.mjs をファイル名順に検出する。
  */
 export function loadRegistry({ baseDir, files, unitDir = null }) {
   const problems = [];
   const entries = [];
   const byFile = new Map();
   const byName = new Map();
+  if (files === undefined && unitDir) {
+    try {
+      files = fs.readdirSync(unitDir).filter((f) => f.endsWith(".mjs")).sort()
+        .map((f) => "./" + path.relative(baseDir, path.join(unitDir, f)).replaceAll(path.sep, "/"));
+    } catch (e) {
+      return { entries, problems: [`${unitDir} が読めない: ${e.message}`] };
+    }
+  }
   if (!Array.isArray(files) || !files.length) problems.push("登録した suite が 1 本も無い");
   for (const [order, raw] of (Array.isArray(files) ? files : []).entries()) {
     const file = String(raw);
@@ -172,16 +209,9 @@ export function loadRegistry({ baseDir, files, unitDir = null }) {
     if (!name) { problems.push(`${file}: \`export const name = "…"\` が読めない`); continue; }
     if (name.startsWith("-")) { problems.push(`${file}: 名前が - で始まる（絞り込みに使えない）: ${name}`); continue; }
     if (byName.has(name)) { problems.push(`名前が重複: ${name}（${byName.get(name).file} と ${file}）`); continue; }
-    const entry = { file, abs, name, title: extractSuiteTitle(source), order };
+    const entry = { file, abs, name, title: extractSuiteTitle(source), traits: extractSuiteTraits(source), order };
     byName.set(name, entry);
     entries.push(entry);
-  }
-  if (unitDir) {
-    let onDisk = [];
-    try { onDisk = fs.readdirSync(unitDir).filter((f) => f.endsWith(".mjs")); } catch (e) { problems.push(`${unitDir} が読めない: ${e.message}`); }
-    for (const f of onDisk.sort()) {
-      if (!byFile.has(path.resolve(unitDir, f).toLowerCase())) problems.push(`登録漏れ: ${path.relative(baseDir, path.resolve(unitDir, f)).replaceAll("\\", "/")} が tests/run.mjs の一覧に無い`);
-    }
   }
   return { entries, problems };
 }

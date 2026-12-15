@@ -1,10 +1,11 @@
-// 使えるエージェントが無いときの知らせ（実ブラウザー。docs/specs/desktop.md「使えるエージェントが無いとき」・docs/design-system.md「エージェントの行」）:
+// 使えるエージェントが無いときの知らせ（実ブラウザー。docs/specs/desktop.md・docs/design-system.md）:
 //   起動時の案内 → Esc・× で閉じる／歯車で設定へ行き、戻ると案内が戻る／SDK とログインがそろうと自動で閉じる
 //   確かめられない（未確認）だけのときは案内を出さない
 //   使っている途中で 0 個になる → 会話の中の一覧が出て送信ボタンだけ無効（下書きは書ける）／直ると一覧が消えて送れる
 //   エージェントの選択欄は使えないエージェントを選べない／送れなかった行から直して再送できる
 // 実行: node tests/browser/missing-agent.mjs   （MISSING_AGENT_REPEAT=5 で絞った場面を続けて流す。playwright-core は Windows の node の大域のもの。PW_CORE・PW_CHROMIUM で替えられる。MISSING_AGENT_ONLY=<場面名の一部> で絞る）
 // 本物のサーバー（偽の Claude Code CLI・一時のデータ置き場・別ポート）だけと話す。LLM も実データも使わない。
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,7 +58,7 @@ const unseedSdk = dataDir => fs.rmSync(path.join(dataDir, 'claude-sdk'), { recur
 
 /**
  * Claude Code の行の、文字の左端（getBoundingClientRect().left）を全部読む。名前・説明・SDK の名前・規約の行は、ロゴの右の
- * 同じ位置から始まる（docs/design-system.md「エージェントの行」）。取得中・失敗の行は同じ親へ足して、実際の文脈の CSS で読む。
+ * 同じ位置から始まる（docs/design-system.md）。取得中・失敗の行は同じ親へ足して、実際の文脈の CSS で読む。
  * ロゴの無い文脈（送れなかった行）は、行の左端が基準
  */
 async function leftEdges(page, scope) {
@@ -222,7 +223,7 @@ const settingsOpen = page => page.evaluate(() => document.body.classList.contain
 const listShown = page => page.evaluate(() => { const e = document.getElementById('noAgent'); return Boolean(e && !e.hidden && e.offsetParent); });
 const sendDisabled = page => page.evaluate(() => document.getElementById('send').disabled);
 const backToChat = page => page.evaluate(() => document.getElementById('backToChat').click());
-const recheckButton = (page, root) => page.locator(`${root} button:has-text("状態を再確認")`).first();
+const recheckButton = page => page.locator('#noAgent').getByRole('button', { name: '状態を再確認', exact: true });
 
 try {
   browser = await chromium.launch({ executablePath: chromiumPath() });
@@ -250,7 +251,7 @@ try {
     check(true, '設定から戻ると案内が戻る');
     // SDK だけ先に済ませる（ログインはまだ）→ まだ使えない
     seedSdk(s.dataDir);
-    await recheckButton(page, '#onboardingDialog').click().catch(() => {});
+    // 案内の窓には再確認ボタンがない。裏の自動確認を待つ。
     await nextRecheck(page);   // 裏の確かめ直しが 1 巡して、SDK だけの状態が読まれた後
     check(await dialogOpen(page), 'SDK だけでは案内が閉じない');
     // ログインを済ませる → 裏の確かめで見つかり、案内が自動で閉じる
@@ -327,8 +328,9 @@ try {
     await page.keyboard.type('下書きは書ける');
     check((await page.textContent('#prompt')).includes('下書きは書ける'), '下書きは書ける');
     check(await sendDisabled(page), '一覧が出ている間は送信ボタンが無効');
+    await nextRecheck(page);
     s.login();
-    await recheckButton(page, '#noAgent').click();
+    await recheckButton(page).click();
     await page.waitForFunction(() => { const e = document.getElementById('noAgent'); return !e || e.hidden || !e.offsetParent; }, null, { timeout: 20_000 });
     check(true, '直ると一覧が消える');
     check(!(await sendDisabled(page)), '送信ボタンが使える');
@@ -359,8 +361,10 @@ try {
         const send = document.getElementById('send');
         new MutationObserver(() => { if (!send.disabled && t.start == null) t.start = performance.now(); }).observe(send, { attributes: true });
       });
+      // 自動の再確認がログインを先に拾うと、押す前にボタンごと消える。未ログインのまま一巡させる。
+      await nextRecheck(page);
       s.login();
-      await recheckButton(page, '#noAgent').click();
+      await recheckButton(page).click();
       await page.waitForFunction(() => window.__leave.hidden != null, null, { timeout: 20_000 });
       const t = await page.evaluate(() => window.__leave);
       const hold = Math.round(t.leave - t.start), fade = Math.round(t.hidden - t.leave), all = Math.round(t.hidden - t.start);
@@ -379,7 +383,6 @@ try {
         new MutationObserver(() => { if (t.start == null) t.start = performance.now(); }).observe(live, { childList: true, characterData: true, subtree: true });
       });
       w.login();
-      await recheckButton(w.page, '#onboardingDialog').click().catch(() => {});
       await w.page.waitForFunction(() => window.__win.closed != null, null, { timeout: 20_000 });
       const u = await w.page.evaluate(() => window.__win);
       const whold = Math.round((u.leave ?? u.closed) - u.start), wfade = Math.round(u.closed - (u.leave ?? u.closed)), wall = Math.round(u.closed - u.start);
@@ -876,8 +879,16 @@ try {
   for (const [name, fn] of scenes) {
     if (only && !name.includes(only)) continue;
     for (let rep = 0; rep < (Number(process.env.MISSING_AGENT_REPEAT) || 1); rep++) {
-    try { await fn(); console.log(`ok: ${name}`); } catch (e) { failed++; console.log(`FAIL: ${name}\n  ${e.message} @ ${(e.stack||"").split(String.fromCharCode(10)).find(l=>l.includes("missing-agent.mjs"))}
-  （直前に通った確認: ${results.at(-1) ?? 'なし'}）${await diagnose()}`); }
+      try { await fn(); console.log(`ok: ${name}`); } catch (e) {
+        failed++;
+        console.log(`FAIL: ${name}\n  ${e.message} @ ${(e.stack||"").split(String.fromCharCode(10)).find(l=>l.includes("missing-agent.mjs"))}
+  （直前に通った確認: ${results.at(-1) ?? 'なし'}）${await diagnose()}`);
+      } finally {
+        // 前の場面の自動再確認を走らせたままにしない。
+        await Promise.all(browser.contexts().map(context => context.close()));
+        await Promise.all(servers.splice(0).map(server => server.stop()));
+        lastScene = null;
+      }
     }
   }
   console.log(`${results.length} checks, ${failed} failed`);

@@ -1,6 +1,6 @@
 # iOS の殻と TestFlight
 
-iPhone・iPad（iOS / iPadOS 16 以上）向けの Capacitor の殻は `mobile/ios/App/`。ホスト一覧は Android と同じ `mobile/www`、暗号とループバックの中継は `mobile/ios/remote-core/` を使う。通知は対象外。
+iPhone・iPad（iOS / iPadOS 16 以上）向けの Capacitor の殻は `mobile/ios/App/`。ホスト一覧は Android と同じ `mobile/www`、暗号とループバックの中継は `mobile/ios/remote-core/` を使う。通知は Plus の経路の PC だけ APNs で届く（`docs/specs/mobile.md`）。
 
 Pleiad Plus のログインと Plus のホストへの接続は Android と同じだけ入っている（`pleiad://auth` + `ASWebAuthenticationSession` + PKCE。`mobile/ios/App/App/` の `PlusStore`・`PlusManager`・`PleiadPlusPlugin`）。
 
@@ -11,7 +11,7 @@ Android と iOS のホスト一覧から開く「Pleiad Plus」では、各ス�
 - **Plus へのログイン・ホストの一覧からの Plus の行・ホストの窓**: Android と同じ。Plus のホストは QR 無しで一覧に並び、初回に開いても確認コードやホスト側の承認は要らない。自分の中継で追加したホストと `hostId` ごとに 1 行にまとめ、経路は `HostRoute` の規則（docs/specs/remote-relay.md）
 - **ホストの窓の中**: PC が Plus にログインしているとホストの画面に Plus のまとまりが並ぶが、モバイルの殻（`shell: 'mobile'`。`web/remote-shell.mjs` の `inMobileShell()`）の中では購入・支払い・アップグレードへの誘導を出さない（Android でも同じ）
 - **アカウントと契約の管理**: アカウントの削除はプロフィールのページから行う。Web で購入済みの契約はアカウントサイトの管理ページを開く。新規購入の入口は各ストアに限る
-- **通知**: iOS は通知の対象外なので、通知の線・通知からの `pleiad://open`・通知の入口は Android だけ。Plus の回線と通知の回線を分ける Android の取り決めのうち、通知の側は iOS に無い
+- **通知**: iOS の通知は Plus の経路の持ち主の PC だけが APNs で届く（自分の中継だけの組とクラウドは対象外）。Android の通知の線（前面サービス）は iOS に無い。通知の拡張（`mobile/ios/App/NotifyService`）が共有の Keychain の通知鍵で開く。Apple 側の準備は `ios-provision.yml`（手動）で整える
 
 Windows で確かめられるのは下の `swift test` と `node tests/run.mjs ios-shell`・`mobile-shell`・`mobile-web`（殻と JS の取り決め・画面の分岐の単体試験）。Xcode の型検査・全体のビルド・実機での見え方は macOS CI と TestFlight の確認に委ねる。
 
@@ -65,9 +65,13 @@ Secrets は Environment `release` に置く。秘密ファイルはリポジト�
 
 ### App Store の審査
 
-Actions の **iOS App Review**（`.github/workflows/ios-review.yml`）を `main` から手動で起動する。TestFlight のワークフローと同じ順番待ちに入る。`mode=status` は読むだけで、`mobile/package.json` の版の状態・審査の提出・最近のビルド・審査用の連絡先とデモアカウントの有無・ja の「新機能」の有無を出す（パスワードの値は出さない）。`mode=submit` は、処理済みの最新ビルド（`build` を入れたときはその番号）を選び、その版を審査に出す。`whats_new_override` は `submit` のときだけ使う入力で、既定は false。
+Actions の **iOS App Review**（`.github/workflows/ios-review.yml`）を `main` から手動で起動する。提出時だけ TestFlight のワークフローと同じ順番待ちに入る。`mode=status` は読むだけで、`mobile/package.json` の版の状態・審査の提出・最近のビルド・審査用の連絡先とデモアカウントの有無・ja の「新機能」の有無を出す（パスワードの値は出さない）。`mode=submit` は、処理済みの最新ビルド（`build` を入れたときはその番号）を選び、その版を審査に出す。`whats_new_override` は `submit` のときだけ使う入力で、既定は false。
 
-`submit` は、その版が無ければ手動公開で作り、審査用の連絡先とデモアカウントが欠けていれば前の版から写す。ja（あれば en も）の「新機能」が空なら `whats_new` を入れるので、空のときは `whats_new` が要る（`whats_new_override` を付けると、ja に既に入っていても `whats_new` の文で上書きする）。古いビルドで審査待ち・審査中なら提出を取り下げ、新しいビルドに付け替えて出し直す。公開済みの版では止まるので、`mobile/package.json` の `version` を上げてからやり直す。承認済みで公開待ちの版は出し直さず止まる（公開もしない）。手元から同じことをするときは、Environment `release` と同じ名前の環境変数を付けて `node mobile/scripts/asc-review.mjs status --bundle-id dev.pleiad.app`（または `submit`）を実行する。
+`submit` は、その版が無ければ手動公開で作り、審査用の連絡先とデモアカウントが欠けていれば前の版から写す。ja（あれば en も）の「新機能」が空なら `whats_new` を入れる。前の公開版から写った文だけなら空とみなすので、そのときも `whats_new` が要る。`whats_new_override` を付けると、ja に既に入っていても `whats_new` の文で上書きする。
+
+審査待ち・審査中の提出を取り下げて出し直すには、`build` と `replace_review=true` を指定する（手元では `--build 番号 --replace-review`）。同じビルドで「新機能」だけを入れ直すときは、`whats_new` と `whats_new_override=true` も付ける。文が同じなら何もせず、違えば文と審査情報を入れられるか確かめてから取り下げ、文を入れて同じビルドで出し直す。審査情報を補えない場合は取り下げる前に止まる。
+
+公開済みの版では止まるので、`mobile/package.json` の `version` を上げてからやり直す。承認済みで公開待ちの版は出し直さず止まる（公開もしない）。手元から同じことをするときは、Environment `release` と同じ名前の環境変数を付けて `node mobile/scripts/asc-review.mjs status --bundle-id dev.pleiad.app`（または `submit`）を実行する。
 
 承認済みで公開待ち（`PENDING_DEVELOPER_RELEASE`）の版に別のビルドを出し直すときは、次の順にする。API では取り下げられない（`reviewSubmissionItems` の `removed` は 404 になる）ので、取り下げだけは画面で行う。
 
@@ -86,7 +90,7 @@ Actions の **iOS App Review**（`.github/workflows/ios-review.yml`）を `main`
 
 ## アイコンとスプラッシュ（承認済み（2026-10-09））
 
-アイコンとスプラッシュは Pleiad の印（青 `#3a499e` の地に白い印。Android と同じ形）。形と作り方は [android-releases.md](android-releases.md)「アイコンとスプラッシュ」、書き出しは `mobile/scripts/generate-icons.mjs`（`cd mobile && npm run icons`）。
+アイコンとスプラッシュは Pleiad の印（青 `#3a499e` の地に白い印。Android と同じ形）。形と作り方は [android-releases.md](android-releases.md)、書き出しは `mobile/scripts/generate-icons.mjs`（`cd mobile && npm run icons`）。
 
 - **AppIcon**: `Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png`（1024×1024・透過なし。OS が角を丸めるので、角は丸めない全面塗り）。印の幅は全体の約 60%。
 - **Splash**: `Splash.imageset` の `splash-2732x2732{,-1,-2}.png`（明。白地に ink 色の印）と `splash-2732x2732-dark{,-1,-2}.png`（暗。`#1b1c23` の地に明るい印。`Contents.json` の `appearances` が `luminosity: dark`）。`LaunchScreen.storyboard` は `scaleAspectFill` で全面に出すので、印は 2732 の正方形の中央に全体の約 14% の幅で置いてある（iPhone で幅の約 3 割、iPad の横向きでも切れない）。1x/2x/3x は同じ画素（既定の `@capacitor/assets` と同じ作り）。
@@ -100,6 +104,6 @@ App Store Connect で処理が終わった後、内部テスターのグルー�
 - 起動してチャットが開くこと（PC が無ければクラウドホストを起こして待つこと）、初回に出る 6 桁のコードをホストで承認することを確かめる。ログインしていない・ホストが無いときの表示も見る。
 - 会話の表示・送信、添付の選択と保存、可視化の別窓、外部リンク、縦横の回転・キーボード・Split View を試す。
 - 背面・画面ロック・Wi-Fi の切替後に戻り、接続と最後の会話が復帰するか見る。再起動、一旦チャットを離れた後の起動、端末の失効、ホスト削除も試す。
-- WKWebView のループバックで `isSecureContext`・`crypto.randomUUID()`・Cookie・WebSocket が動くか確認する（[docs/specs/mobile.md](specs/mobile.md#起動とホストの表示)）。端末移行後は Keychain の鍵が移らず、再ペアリングすることを確かめる。
+- WKWebView のループバックで `isSecureContext`・`crypto.randomUUID()`・Cookie・WebSocket が動くか確認する（[docs/specs/mobile.md](specs/mobile.md)）。端末移行後は Keychain の鍵が移らず、再ペアリングすることを確かめる。
 
 Windows では UIKit・WebKit・AVFoundation・Security の型検査と署名を実行できない。Swift の核と JS の試験が通っても、アプリ全体のビルド・Keychain の試験は macOS CI、カメラ・中断復帰・配布は実機で初めて確かめられる。

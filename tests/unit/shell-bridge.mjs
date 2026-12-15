@@ -432,6 +432,9 @@ export default async function (t) {
     await longBridge.closeAll();
     server.close();
     longServer.close();
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // Windows では、止めた子がフォルダーを掴んだまま少し残り EBUSY になることがある（CI で 1 回目も 2 回目も落ちた）。
+    // 待ってやり直し、それでも消せなければ一時フォルダーが残るだけなので、警告だけにして試験は赤にしない
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    catch (e) { console.warn(`shell-bridge: 一時フォルダーを消せなかった（警告だけ）: ${dir}: ${e.code ?? e.message}`); }
   }
 }

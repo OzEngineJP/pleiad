@@ -15,6 +15,7 @@ import { reopenAfterWorkspaceSwitch } from '../workspace-switch.mjs';
 import { currentWorkspaceId, currentWorkspaceReady } from '../current-workspace.mjs';
 import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 import { app } from '../client-app.mjs';
+import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 /** 口が connecting のままのとき、検索を待つ長さ（sessions.search の打ち切り 10 秒に合わせる） */
 const HOST_WAIT_MS = 10_000;
@@ -50,7 +51,7 @@ export function wireSession() {
     get syncAuthDot() { return app.syncAuthDot; }, repaintSendFailures: app.repaintSendFailures, sys: app.sys, historyActions: app.historyActions, historyBodies: app.historyBodies,
     messageRow: app.messageRow, syncHistory: app.syncHistory, composerError: app.composerError, resendFrom: app.resendFrom, conversationRequests: app.conversationRequests, rewindSend: app.rewindSend,
     messageAttachments: app.messageAttachments, thread: app.thread, wrap: app.wrap, relayoutBranches: (...args) => app.relayoutBranches(...args), append: app.append,
-    hostOfSession: id => app.hostRouter?.hostOfSession(id) ?? 'local',
+    hostOfSession: id => app.hostRouter.hostOfSession(id),
   });
   ({ agentConnections: app.agentConnections, connIsDefault: app.connIsDefault, setConnDefault: app.setConnDefault, askConnLists: app.askConnLists, connCounts: app.connCounts,
     askLogout: app.askLogout, revealAgentConns: app.revealAgentConns, closeAgentConns: app.closeAgentConns, toggleAgentConn: app.toggleAgentConn,
@@ -58,7 +59,7 @@ export function wireSession() {
     agentRows: app.agentRows, focusTargets: app.focusTargets,
     authListeners: app.authListeners } = app.agentAuthentication);
   // ---------------------------------------------------------------- 入力欄の combo
-  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
+  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md）。
 
   app.mainSessionSettings = mountMainSessionSettings({
     transport: app.hostTransport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
@@ -121,11 +122,11 @@ export function wireSession() {
     hosts() {
       return channelHosts({
         workspace: () => app.mainControls?.workspace?.(),
-        localHost: () => ({ name: app.runtime?.hostCaps?.hostName ?? '' }),
+        localHost: () => ({ name: app.runtime?.hostName ?? '' }),
         ownHostId: app.ownHostId,
-        plusHosts: () => app.plusHost?.status?.hosts,
+        plusHosts: () => app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.(),
         remoteHosts: () => app.state?.work?.remoteHosts,
-        hostStateOf: id => id === 'local' ? (app.transport?.connected ? 'ready' : 'connecting') : app.hostConnections?.hostStateIfOpen?.(id),
+        hostStateOf: id => isOwnHost(id) ? (app.transport?.connected ? 'ready' : 'connecting') : app.hostConnections?.hostStateIfOpen?.(id),
       });
     },
     async search(hostId, input) {
@@ -154,13 +155,13 @@ export function wireSession() {
     createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
     mountSidebarFilter, searchHosts: sidebarSearchHosts,
     // 状態の見出しの作成・改名・アイコンを届くほかのホストにも送る（U-4-3）
-    hostTargets: () => sidebarSearchHosts.hosts().filter((h) => h.id !== 'local' && h.askable),
+    hostTargets: () => sidebarSearchHosts.hosts().filter((h) => !isOwnHost(h.id) && h.askable),
     // ほかのホストの会話の一覧の取得（U-5-1）。口は取りに行く条件を通ったホストにだけ張る（web/remote-session-lists.mjs）
     remoteConnection: (hostId) => app.hostConnections.hostConnection(hostId),
-    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
+    currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     // 作る入口の初期値（web/new-item-defaults.mjs）。新しいチャットの既定のホスト（組織で使えるホストが無ければ null）・既定のエージェント
     defaultHost: () => app.plusHost?.status?.readOnly ? app.plusHost.status.hosts[0]?.id
-      : (app.defaultHost ? app.defaultHost() : 'local'),
+      : (app.defaultHost ? app.defaultHost() : ownHostIdOrNull()),
     blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
     defaultBackend: () => app.state.backendId ?? null,
     deferDraft: () => Boolean(app.deferDraft?.()),
@@ -174,12 +175,13 @@ export function wireSession() {
     get newGroupItem() { return app.newGroupItem; }, get openSettings() { return app.openSettings; },
     get narrowView() { return app.narrowView; }, get drawerOpen() { return app.drawerOpen; },
     get copy() { return app.copy; }, get workComposer() { return app.workComposer; },
-    get cloudStatus() { return app.plusHost?.status; },
+    get cloudStatus() { return app.plusHost?.status; }, get hostConnections() { return app.hostConnections; },
     get firstSend() { return app.submittingMessages?.has(null) ? app.receipts?.get('') : null; },
     get visibleSessionRows() { return app.visibleSessionRows; }, get sidebarWrites() { return app.sidebarWrites; },
     get nativeAddress() { return app.nativeAddress; }, get pendingRows() { return app.pendingRows; },
     get pendingStatuses() { return app.pendingStatuses; }, get schedules() { return app.schedules; },
     get syncResumeStrip() { return app.syncResumeStrip; }, get syncResume() { return app.syncResume; },
+    get syncTitleOnly() { return app.syncTitleOnly; },
     // Pleiad の外で作った会話の読み足し（一覧の終わりまで来たとき）。一覧の受け手（app.sessionList）は後で作る
     externalState: () => app.sessionList?.externalState(),
     loadMoreExternal: () => app.sessionList?.loadMoreExternal(),
@@ -192,7 +194,7 @@ export function wireSession() {
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
   ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
 
-  // ---------------------------------------------------------------- 中断と再開（docs/design-system.md「中断と再開」）
+  // ---------------------------------------------------------------- 中断と再開（docs/design-system.md）
 
   ({ resume: app.resume, resumeSettled: app.resumeSettled } = app.interrupt.bindResume());
   ({ limitOp: app.limitOp, schedules: app.schedules } = app.chatOutbox.initSchedules());
@@ -206,14 +208,14 @@ export function wireSession() {
   app.historyWaitId = 0;
   app.mainConversationSelection = createMainConversationSelection({
     state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
-    mainHostId: () => app.mainHostId?.() ?? 'local',
+    mainHostId: () => app.mainHostId?.() ?? ownHostIdOrNull(),
     // ほかのホストに作る会話のエージェントの一覧（web/host-agents.mjs）とホーム（READY の homeDir）
     get hostAgents() { return app.hostAgents; }, get hostConnections() { return app.hostConnections; },
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
     noteSessionHost: app.noteSessionHost,
-    hostOfSession: (id) => app.hostRouter?.hostOfSession(id) ?? 'local',
+    hostOfSession: (id) => app.hostRouter.hostOfSession(id),
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
-    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
+    currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     setCurrentHost: (hostId, id) => app.hostRouter?.setCurrent(hostId, id),
     prepareHost: app.prepareHost,
     resolveConversationTarget: app.resolveConversationTarget,
@@ -276,10 +278,15 @@ export function wireSession() {
       lastWorkspaceSwitchId = switchId;
     }
     const mine = ++workspaceSwitchRun;
+    app.resetDesktopHosts?.();
     // 読み直しと開き直しが終わるまで、前のワークスペースの画面を帯で覆っておく（web/workspace-switch-gate.mjs）。次の切り替えに替わったら外す
     const release = holdWorkspaceSwitch('chat', event.detail?.workspaceId);
     void (async () => {
       // 切り替えた先で開き直す会話は小さい一覧に入っていないことがある。全部を頼む
+      app.sessionList.invalidate();
+      app.state.sessions = [];
+      app.listLoaded.sessions = false;
+      app.renderSessions();
       app.sessionList.widen({ refetch: false });
       await app.clientSessionList.refresh();
       if (mine !== workspaceSwitchRun) return;

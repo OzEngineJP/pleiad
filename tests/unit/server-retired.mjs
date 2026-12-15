@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { startServer, ROOT } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
+import { writeSessions } from "../lib/data-store.mjs";
 
 export const name = "server-retired";
 export const title = "procway-code の会話と設定が残っていても安全に動く（読むだけ・送信は断る）";
@@ -14,11 +15,11 @@ async function rejects(p) { try { await p; return null; } catch (e) { return e; 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-retired-"));
   const now = Date.now();
-  await fs.writeFile(path.join(scratch, "sessions.json"), JSON.stringify({
+  writeSessions(scratch, {
     "old-procway": { backend: "procway", title: "procway の古い会話", cwd: ROOT, createdAt: now - 1000, lastModified: now - 1000, model: "ply-x/gpt-5", procwayLimits: { context: 1000 } },
     // 旧版で「次のターンから procway」を予約したまま残った、使えるエージェントの会話
     "reserved-procway": { backend: "fake", title: "procway を予約した会話", cwd: ROOT, createdAt: now - 500, lastModified: now - 500, nextSettings: { backend: "procway", model: "ply-x/gpt-5" } },
-  }));
+  });
   await fs.writeFile(path.join(scratch, "prefs.json"), JSON.stringify({ backend: "procway", backends: { procway: { model: "ply-x/gpt-5" } } }));
   const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: "fake,procway" } });
   const c = await open({ port: server.port, token: server.token });

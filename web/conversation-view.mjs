@@ -34,6 +34,11 @@ import { revealFold } from "./fold.mjs";
 import { readHistoryUpdate, retainPlan } from "./history-sync.mjs";
 import { createScrollFollow } from "./scroll-follow.mjs";
 
+/** 履歴の末尾を見ているか。読み込み中に取り置いた出来事を流し直している間は、末尾へ追わない */
+export function atBottomOf(log, replaying) {
+  return !replaying && log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+}
+
 /**
  * 役ごとの設定。主は今の動きのまま（読むのは child の仕事だけ。主の行は client.mjs の既存の経路が描く）。
  * child は、作業のダイアログの子の会話（client.mjs の readonlyThread・refreshDetail が今描いているもの）と同じ見え方の設定:
@@ -82,7 +87,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   // ---------------------------------------------------------------- 筋への置き方
 
-  const atBottom = () => !replaying && log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const atBottom = () => atBottomOf(log, replaying);
 
   // 末尾への追従は Chats と同じ部品（web/scroll-follow.mjs）。読み込み中に取り置いた出来事を流し直している間は追わない
   const scrollFollow = createScrollFollow(log, { atBottom });
@@ -150,6 +155,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     relayoutBranches();
     if (stick) log.scrollTop = log.scrollHeight;
     return w;
+  }
+
+  /** 筋の直下の key 付きの案内の行を、node で置き直す（node が無ければ消すだけ）。読み直しで重ならない */
+  function setNote(key, node) {
+    for (const old of thread.children) if (old.dataset?.key === key) old.remove();
+    return node ? append(node, key) : null;
   }
 
   // ---------------------------------------------------------------- 部品
@@ -344,7 +355,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   // ---------------------------------------------------------------- 送った発言の行（途中送信の配達。server の userMessage.pending / delivered）
   //
   // 受理（吹き出しを出す）と「エージェントに渡った」は別の瞬間。渡るまでの間だけ、吹き出しの下に
-  // 回る弧と一言を出す（docs/design-system.md §6。印は待っている間しか DOM に置かない）。
+  // 回る弧と一言を出す（docs/design-system.md。印は待っている間しか DOM に置かない）。
   // 渡ったら「AIへ送信済み」に戻し、渡らないままターンが終わったら、次のターンで答えることを言う。
   const NO_VOICE = { isVoice: () => false, owns: () => false, adopt() {}, mark: () => false, queued() {} };
   const voiceDelivery = hooks.voiceDelivery ?? NO_VOICE;   // 声で送った発言の配送の一行（web/voice/delivery.mjs）。入力欄から送った発言の言い方は変えない
@@ -408,7 +419,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   const clearDeliveryTimer = (row) => clearTimeout(deliveryTimers.get(row));
 
   /**
-   * 渡っていない発言の吹き出しの下を、送信待ち・保留・結果不明・送れなかったの姿にする（docs/design-system.md「送信の表示」）。
+   * 渡っていない発言の吹き出しの下を、送信待ち・保留・結果不明・送れなかったの姿にする（docs/design-system.md）。
    * 送信待ちと保留は薄い面にして会話の一番下へ並べる。押したら opts.act の動きをして、取り消し・編集なら吹き出しを会話から下げる
    * @param {HTMLElement} row 発言の行（.mw）
    * @param {'queued'|'paused'|'unknown'|'failed'} kind
@@ -698,7 +709,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         if (ev.outcome === "ok") { hooks.onTurnOk?.(); return; }
         closeTurnEl();
         // 作業中の設定の変更のために止めた（すぐ新しい設定で続く）。止めたことは出さず、「変えました」の跡の行だけを残す
-        // （docs/design-system.md「作業中の設定の変更」）
+        // （docs/design-system.md）
         if (ev.outcome === 'aborted' && ev.reason === 'settings') return;
         // 中断の一行は保存された状態と同じ形で描く（paintInterruptLine が二重に出さない）
         if (ev.outcome === "aborted" || ev.outcome === 'limited') hooks.paintInterruptLine({ at: ev.at ?? Date.now(),
@@ -1037,7 +1048,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     apply, messageRow, markDelivery, ensureMessageRow, paintUnsentRow, syncOutboxRows, settleSending, clearDeliveryTimer,
     userWord, historyRowOptions, skipsPresent, instructionRow, activityRow,
     childState, childItems, setChild, setInstructions, syncInstructions, isInstructionEvent, dispose,
-    atBottom, followBottom, scrollToEnd, relayoutBranches, wrap, place, append,
+    atBottom, followBottom, scrollToEnd, relayoutBranches, wrap, place, append, setNote,
   };
 }
 

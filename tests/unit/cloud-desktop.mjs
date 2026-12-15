@@ -16,8 +16,9 @@ const running = { state: 'running', relayHostId: HOST, relayHostKey: KEY, relayU
 
 export default async function (tAssert) {
   const ok = (label, cond, detail) => tAssert.ok(label, cond, detail);
-  ok('個人のワークスペースの id だけ通す', personalTenantId({ tenants: [{ kind: 'org', id: TENANT }, { kind: 'personal', id: TENANT }] }) === TENANT
-    && personalTenantId([{ kind: 'personal', id: 'nope' }]) === null
+  ok('個人のワークスペースの id だけ通す', personalTenantId({ tenants: [{ kind: 'org', id: TENANT }, { kind: 'personal', id: TENANT, own: true }] }) === TENANT
+    && personalTenantId([{ kind: 'personal', id: 'nope', own: true }]) === null
+    && personalTenantId([{ kind: 'personal', id: TENANT }]) === null
     && personalTenantId(null) === null);
 
   ok('Plus に入っていなければクラウドのまとまりは出さない',
@@ -35,6 +36,7 @@ export default async function (tAssert) {
 
   const up = cloudFromApi({ signedIn: true, accountStatus: 'plus', status: 200, body: running });
   ok('動いているホストは中継の材料を main に残す', up.state === 'running' && up.relayHostId === HOST && up.relayHostKey === KEY && up.relayUrl === RELAY);
+  ok('WebSocket の中継 URL でも接続できる', nextCloudAction(cloudFromApi({ signedIn: true, accountStatus: 'plus', body: { ...running, relayUrl: 'wss://relay.example.test' } })).action === 'open');
   const screen = cloudForScreen(up);
   ok('画面へは中継の URL と鍵を渡さない', screen.visible === true && screen.state === 'running' && !('relayHostId' in screen) && !('relayHostKey' in screen) && !('relayUrl' in screen) && !('pending' in screen));
   ok('隠すときは画面にも出さない', cloudForScreen(pending).visible === false && !('pending' in cloudForScreen(pending)));
@@ -57,6 +59,14 @@ export default async function (tAssert) {
     && cloudDelay('2026-12-02T00:00:00.100Z', now) === 1000
     && cloudDelay('2026-12-02T00:01:00.000Z', now) === 10_000
     && cloudDelay(null, now) === 1500);
+  const retrying = { visible: true, state: 'stopped', reason: null, retryAt: '2026-12-02T00:00:07.000Z' };
+  ok('止まっていて retryAt が先なら、その時刻まで起こしを送り直さず待つ（間隔は 1〜10 秒の範囲）',
+    nextCloudAction(retrying, { wakes: 0, now }).action === 'wait' && nextCloudAction(retrying, { wakes: 0, now }).waitMs === 7000
+    && nextCloudAction({ ...retrying, retryAt: '2026-12-02T00:05:00.000Z' }, { now }).waitMs === 10_000);
+  ok('retryAt を過ぎた・無い・読めない止まりは、今までどおり起こす',
+    nextCloudAction(retrying, { wakes: 0, now: Date.parse('2026-12-02T00:00:07.000Z') }).action === 'wake'
+    && nextCloudAction({ ...retrying, retryAt: null }, { now }).action === 'wake'
+    && nextCloudAction({ ...retrying, retryAt: 'not-a-date' }, { now }).action === 'wake');
   ok('動いていれば開く材料を返す', nextCloudAction(up, { now }).action === 'open' && nextCloudAction(up, { now }).hostId === HOST);
   ok('中継が無ければ開かない', nextCloudAction({ visible: true, state: 'running' }, { now }).action === 'fail');
   ok('unknown は起こさない', nextCloudAction({ visible: true, state: 'unknown', reason: 'network' }, { wakes: 0, now }).action === 'fail');

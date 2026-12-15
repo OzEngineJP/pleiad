@@ -39,6 +39,42 @@ const base = { agentLang: 'ja', attachedKey, attachmentLine, inDoc: new Set(), o
 
 export default async function (t) {
   {
+    const models = [];
+    let model = 'first';
+    const sender = createSender({
+      receipts: new Map(), saveReceipts() {},
+      async accept(request, options) {
+        const payload = await options.prepareSend(request);
+        models.push(payload.settings.model);
+        if (models.length === 1) throw Object.assign(new Error('denied'), { commandRejected: true });
+      },
+    });
+    const send = () => sender.sendCaptured('a', { sessionId: 'a', messageId: 'm', revision: 1 },
+      null, () => ({ model }));
+    t.ok('初回の送信準備後に拒否される', (await send().catch(e => e)).commandRejected);
+    model = 'changed';
+    await send();
+    t.ok('初回が拒否されたら再送で変更後のモデルを使う', models.join() === 'first,changed');
+  }
+  {
+    const sent = [];
+    let attempt = 0;
+    const sender = createSender({
+      receipts: new Map(), saveReceipts() {},
+      async accept(request, options) {
+        if (++attempt === 2) throw Object.assign(new Error('denied'), { commandRejected: true });
+        sent.push(await options.prepareSend(request));
+        if (attempt === 1) throw new Error('lost');
+      },
+    });
+    const send = () => sender.sendCaptured('a', { sessionId: 'a', messageId: 'm', revision: 1 },
+      null, () => ({ model: String(attempt) }));
+    t.ok('初回は応答を失う', (await send().catch(e => e)).message === 'lost');
+    t.ok('再送は準備前に拒否される', (await send().catch(e => e)).commandRejected);
+    await send();
+    t.ok('再々送でも初回の設定を保つ', sent[0].settings.model === '1' && sent[1].settings.model === '1');
+  }
+  {
     const atts = [{ path: 'a.txt', name: 'a', mime: 'text/plain' }, { path: 'b.png', name: 'b' }];
     t.ok('文中に無い添付は末尾に印を足す', composeSend({ text: ' hi ', attachments: atts, inDoc: new Set(), attachedKey, attachmentLine, agentLang: 'ja' })
       === 'hi\n\n[ja] a.txt\n[ja] b.png');

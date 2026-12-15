@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ==================== CSS デザイン lint ====================
    「薄い背景色 + 同系の濃い文字色」の札を機械的に落とす。依存なし・Node 20+。
-   規則の一覧と閾値の理由は docs/design-system.md §5。
+   規則の一覧と閾値の理由は docs/design-system.md。
 
      node tests/lint-design.mjs <file...> [--strict] [--json] [--selftest]
 
@@ -13,6 +13,7 @@
 
    npm test からは tests/unit/design-lint.mjs が lint() と selftest() を直接呼ぶ。 */
 
+import './lib/source-read-guard.cjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';

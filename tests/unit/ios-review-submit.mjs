@@ -1,13 +1,14 @@
 // App Store の審査に出す道具（mobile/scripts/asc-review.mjs）と手動ワークフロー（.github/workflows/ios-review.yml）。
-// 偽の App Store Connect API で、版なし・公開済み・古いビルドの審査待ち・whatsNew 空・reviewDetail の複写・API の失敗を確かめる。Apple は呼ばない。
+// 偽の App Store Connect API で、版なし・公開済み・古い/同じビルドの審査待ち・whatsNew の引き継ぎと空・reviewDetail の複写・API の失敗を確かめる。Apple は呼ばない。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { findBash } from '../lib/find-bash.mjs';
 
 export const name = 'ios-review-submit';
 export const title = 'App Store の審査に出す道具は状態を読み、版を作り、古い提出を取り下げて新しいビルドを出し直す';
@@ -126,8 +127,14 @@ function fakeAsc(initial) {
       const attrs = body.data.attributes;
       const id = `v-new-${++counters.version}`;
       const created = { id, platform: attrs.platform, versionString: attrs.versionString, state: 'PREPARE_FOR_SUBMISSION', releaseType: attrs.releaseType, createdDate: '2026-12-11T01:00:00Z', buildId: null };
+      const sourceLocalizations = state.versions.map((candidate) => state.localizations[candidate.id]).find((list) => list?.length) ?? [];
+      const localeCounts = {};
       state.versions.unshift(created);
-      state.localizations[id] = [{ id: `loc-${id}-ja`, locale: 'ja', whatsNew: '' }];
+      state.localizations[id] = sourceLocalizations.length ? sourceLocalizations.map((loc) => {
+        localeCounts[loc.locale] = (localeCounts[loc.locale] ?? 0) + 1;
+        const suffix = localeCounts[loc.locale] === 1 ? '' : `-${localeCounts[loc.locale]}`;
+        return { ...loc, id: `loc-${id}-${loc.locale}${suffix}` };
+      }) : [{ id: `loc-${id}-ja`, locale: 'ja', whatsNew: '' }];
       return send(201, { data: versionResource(created) });
     }
     if (req.method === 'POST' && url.pathname === '/v1/appStoreReviewDetails') {
@@ -254,7 +261,8 @@ export default async function (t) {
   t.ok('build と whats_new を入力に持つ', inputs.build?.type === 'string' && inputs.whats_new?.type === 'string');
   t.ok('whatsNew の上書きは明示の入力（既定 false）', inputs.whats_new_override?.type === 'boolean' && inputs.whats_new_override?.default === false, JSON.stringify(inputs));
   t.ok('API では効かない公開待ちの取り下げの入力は持たない', !('reject_pending_release' in inputs), JSON.stringify(inputs));
-  t.ok('TestFlight と同じ順番待ちに入る', WORKFLOW.concurrency?.group === 'ios-testflight' && WORKFLOW.concurrency?.['cancel-in-progress'] === false);
+  t.ok('審査の取り下げは既定で無効', inputs.replace_review?.type === 'boolean' && inputs.replace_review.default === false);
+  t.ok('実行中の処理を中止しない', WORKFLOW.concurrency?.['cancel-in-progress'] === false);
   t.ok('Environment release と読み取り権限だけ', WORKFLOW.jobs.review?.environment === 'release' && WORKFLOW.permissions?.contents === 'read');
   const steps = WORKFLOW.jobs.review.steps;
   const loose = steps.filter((s) => s.uses && !/@[0-9a-f]{40}$/.test(s.uses)).map((s) => s.uses);
@@ -267,6 +275,22 @@ export default async function (t) {
   t.ok('上書きは入力が true のときだけ args に足す',
     run?.run.includes('--whats-new-override') && run?.run.includes('[ "$WHATS_NEW_OVERRIDE" != "true" ]') && !run?.run.includes('--reject-pending-release'));
   t.ok('run の中に ${{ }} を書かない（値は env で渡す）', !steps.filter((s) => s.run).map((s) => s.run).join('\n').includes('${{'));
+
+  // 提出ステップの引数だけを受け取り、審査スクリプトも外部サービスも呼ばない。
+  const bash = findBash();
+  if (!bash) t.skip('Git for Windows の bash が無い');
+  else for (const consent of ['false', 'true']) {
+    const script = `node() {
+      if [ "$1" = "-p" ]; then echo test.app; else printf '%s\\n' "$@"; fi
+    }
+    ${run.run}`;
+    const args = execFileSync(bash, ['-e', '-c', script], {
+      encoding: 'utf8', windowsHide: true,
+      env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '', MODE: 'submit', BUILD: '6995', REPLACE_REVIEW: consent },
+    }).trim().split(/\r?\n/);
+    t.ok(`差し替え同意が ${consent} のときの提出引数`, args.includes('submit') && args.includes('6995')
+      && args.includes('--replace-review') === (consent === 'true'), args.join(' '));
+  }
 
   // ===== 偽の API =====
   const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -312,8 +336,31 @@ export default async function (t) {
       t.ok('前の版の reviewDetail を写す（デモアカウント込み。値はログに出さない）',
         detail?.body?.data?.attributes?.demoAccountRequired === true && detail?.body?.data?.attributes?.demoAccountPassword === DEMO_PASSWORD
           && !result.log.includes(DEMO_PASSWORD));
-      t.ok('空の ja の whatsNew に入力の文を入れる', locPatch?.body?.data?.attributes?.whatsNew === notes);
+      t.ok('前の版から写った ja の whatsNew は入力の文に置き換える', locPatch?.body?.data?.attributes?.whatsNew === notes);
       t.ok('既定では処理済みの最新ビルドを付ける', attach?.body?.data?.id === 'build-new');
+    }
+
+    // 新しい版に前の版の文が写っている: 作ったかどうかに関わらず入力の文にし、入力が無ければ止まる
+    {
+      for (const existing of [false, true]) {
+        const state = baseState();
+        if (existing) {
+          state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', null));
+          state.reviewDetails['v-target'] = completeDetail('rd-target');
+          state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '前の版' }];
+        }
+        const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
+        const locPatch = write(fake, 'PATCH', `/v1/appStoreVersionLocalizations/${existing ? 'loc-target-ja' : 'loc-v-new-1-ja'}`);
+        t.ok(`${existing ? '既存の' : '新しく作った'}版に前の版と同じ whatsNew だけなら入力の文にする`,
+          result.code === 0 && locPatch?.body?.data?.attributes?.whatsNew === notes, JSON.stringify(result));
+      }
+      const state = baseState();
+      state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', null));
+      state.reviewDetails['v-target'] = completeDetail('rd-target');
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '前の版' }];
+      const { result, fake } = await runCase(state, args(), key);
+      t.ok('前の版と同じ whatsNew だけなら入力なしでは提出前に止まる',
+        result.code === 1 && result.log.includes('whatsNew is empty or missing for ja') && fake.writes.length === 0, JSON.stringify(result));
     }
 
     // 公開済み: 版上げが要ると出し、何も書かない
@@ -365,13 +412,56 @@ export default async function (t) {
         result.code === 1 && result.log.includes('--whats-new-override needs --whats-new-file') && fake.writes.length === 0, JSON.stringify(result));
     }
 
+    // 同じビルドで審査待ち: 文が違えば取り下げて入れ直して同じビルドで出し、同じなら何もしない
+    {
+      const state = baseState();
+      state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-new'));
+      state.reviewDetails['v-target'] = completeDetail('rd-target');
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: 'いま審査に出ている文' }];
+      state.submissions.push({ id: 'sub-current', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-current', versionId: 'v-target' }] });
+      const { result, fake } = await runCase(state, args(['--replace-review', '--build', '6995', '--whats-new-file', notesFile, '--whats-new-override']), key);
+      const index = (predicate) => fake.writes.findIndex(predicate);
+      const cancelAt = index((w) => w.path === '/v1/reviewSubmissions/sub-current' && w.body?.data?.attributes?.canceled === true);
+      const locPatchAt = index((w) => w.path === '/v1/appStoreVersionLocalizations/loc-target-ja' && w.body?.data?.attributes?.whatsNew === notes);
+      const submitAt = index((w) => w.method === 'PATCH' && w.path.startsWith('/v1/reviewSubmissions/sub-new-') && w.body?.data?.attributes?.submitted === true);
+      t.ok('同じビルドの審査待ちでも文が違えば取り下げ、文を入れて同じビルドで出し直す',
+        result.code === 0 && cancelAt >= 0 && locPatchAt > cancelAt && submitAt > locPatchAt, JSON.stringify(result));
+
+      const same = baseState();
+      same.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-new'));
+      same.reviewDetails['v-target'] = completeDetail('rd-target');
+      same.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: notes }];
+      same.submissions.push({ id: 'sub-current', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-current', versionId: 'v-target' }] });
+      const sameRun = await runCase(same, args(['--replace-review', '--build', '6995', '--whats-new-file', notesFile, '--whats-new-override']), key);
+      t.ok('同じビルドの審査待ちで文も同じなら nothing to submit で抜ける',
+        sameRun.result.code === 0 && sameRun.result.log.includes('nothing to submit') && sameRun.fake.writes.length === 0, JSON.stringify(sameRun.result));
+    }
+
+    for (const [label, options, incomplete] of [
+      ['同意なし', ['--build', '6995']],
+      ['番号なし', ['--replace-review']],
+      ['前の版でデモ情報を補えない', ['--build', '6995', '--replace-review'], true],
+    ]) {
+      const state = baseState();
+      state.versions.push(targetVersion('IN_REVIEW', 'build-old'));
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '更新' }];
+      state.submissions.push({ id: 'sub-old', state: 'IN_REVIEW', items: [{ id: 'item-old', versionId: 'v-target' }] });
+      if (incomplete) {
+        state.reviewDetails['v-target'] = { ...completeDetail('rd-target'), demoAccountPassword: '' };
+        state.reviewDetails['v-prev'] = { ...completeDetail('rd-prev'), demoAccountRequired: false, demoAccountPassword: '' };
+      }
+      const { result, fake } = await runCase(state, args(options), key);
+      t.ok(label + 'なら審査を取り下げず止まる', result.code === 1 && fake.writes.length === 0
+        && (incomplete ? result.log.includes('cannot fill: demoAccountPassword') : result.log.includes('--replace-review')), JSON.stringify(result));
+    }
+
     // 古いビルドで審査待ち: 取り下げてから新しいビルドに付け替えて出し直す
     {
       const state = baseState();
       state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-old'));
       state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
       state.submissions.push({ id: 'sub-old', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-old', versionId: 'v-target' }] });
-      const { result, fake } = await runCase(state, args(['--build', '6995', '--whats-new-file', notesFile]), key);
+      const { result, fake } = await runCase(state, args(['--replace-review', '--build', '6995', '--whats-new-file', notesFile]), key);
       const index = (predicate) => fake.writes.findIndex(predicate);
       const cancelAt = index((w) => w.path === '/v1/reviewSubmissions/sub-old' && w.body?.data?.attributes?.canceled === true);
       const attachAt = index((w) => w.path === '/v1/appStoreVersions/v-target/relationships/build' && w.body?.data?.id === 'build-new');
@@ -386,7 +476,7 @@ export default async function (t) {
       state.versions.push(targetVersion('WAITING_FOR_REVIEW', 'build-old'));
       state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
       state.submissions.push({ id: 'sub-old', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-10T01:00:00Z', items: [{ id: 'item-old', versionId: 'v-target' }] });
-      const { result, fake } = await runCase(state, args(['--build', '6995']), key);
+      const { result, fake } = await runCase(state, args(['--replace-review', '--build', '6995']), key);
       t.ok('出し直しに要るものが足りなければ、審査待ちの提出を取り下げずに止まる',
         result.code === 1 && result.log.includes('whatsNew is empty or missing for ja') && fake.writes.length === 0, JSON.stringify(result));
     }

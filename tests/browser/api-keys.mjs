@@ -1,9 +1,10 @@
-// 設定 › 秘密情報と変数の打鍵（実ブラウザー。docs/design-system.md「設定 › 秘密情報と変数」）:
+// 設定 › 秘密情報と変数の打鍵（実ブラウザー。docs/design-system.md）:
 //   範囲の帯（この PC・アカウント）→ 追加のダイアログ → 上書きをやめる（確認）→ アカウントからこの PC へ移す（確認）→ .env の取り込み
 //   → API キーの移行の案内（まとめる）→ 差し替えの確かめ直し → 削除の確認 → 委譲の「使うキー」→ 接続先のフォームの「登録済みのキー」。
 //   ライト・ダーク・1280・360 で横にはみ出さない。値が DOM に出ない。コンソールのエラーが 0。
-// 実行: node tests/browser/api-keys.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる。API_KEYS_SHOTS=<ディレクトリ> で場面ごとに撮る）
+// 実行: node tests/browser/api-keys.mjs   （PW_CORE・PW_CHROMIUM で替えられる。API_KEYS_SHOTS=<ディレクトリ> で場面ごとに撮る）
 // 本物のサーバー（fake と codex の身代わり・一時のデータ置き場・別ポート）、偽の OpenRouter・偽の互換 API だけと話す。実データには触れない。値はすべて偽物。
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const SHOTS = process.env.API_KEYS_SHOTS || '';
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
@@ -24,12 +25,6 @@ const A = 'sk-or-v1-' + 'a'.repeat(24), B = 'sk-or-v1-' + 'b'.repeat(24), C = 'c
 const SECRET_VALUES = ['fake-account-secret-0001', 'fake-host-secret-0002', 'fake-imported-secret-0003', 'fake-login-password-0004', 'fake-new-api-key-0005',
   'fake-memo-secret-0006', 'fake-shown-secret-0007'];
 
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-secrets-ui-'));
 const fakeOr = await startFakeOpenRouter();
@@ -62,7 +57,7 @@ try {
     await invoke('secrets.save', { kind: 'var', label: 'NODE_ENV', note: '実行の種別', env: { name: 'NODE_ENV', scope: 'all' }, value: 'fake-account-value', layer: 'account' });
     await invoke('secrets.save', { kind: 'var', label: 'NODE_ENV', note: '', env: { name: 'NODE_ENV', scope: 'all' }, value: 'fake-host-value', layer: 'host' });
     await invoke('secrets.save', { kind: 'secret', label: 'API_TOKEN', note: '共通の検証用トークン', env: { name: 'API_TOKEN', scope: 'all' }, value: SECRET_VALUES[0], layer: 'account' });
-    await invoke('secrets.save', { kind: 'secret', label: 'LOCAL_TOKEN', note: 'この PC だけ', env: { name: 'LOCAL_TOKEN', scope: { folders: ['D:\\'] } }, value: SECRET_VALUES[1], layer: 'host' });
+    await invoke('secrets.save', { kind: 'secret', label: 'LOCAL_TOKEN', note: 'この PC だけ', env: { name: 'LOCAL_TOKEN', scope: { folders: [process.platform === 'win32' ? 'D:\\' : '/'] } }, value: SECRET_VALUES[1], layer: 'host' });
     // 渡さない秘密の値・表示名と環境変数の名前が違う値・サイトが 3 つのログイン情報（最後の入力の記録つき）
     await invoke('secrets.save', { kind: 'secret', label: 'MEMO_ONLY', note: '渡さない控え', env: null, value: SECRET_VALUES[5], layer: 'host' });
     await invoke('secrets.save', { kind: 'secret', label: 'Shown name', note: '', env: { name: 'NAME_X', scope: 'all' }, value: SECRET_VALUES[6], layer: 'host' });
@@ -80,15 +75,24 @@ try {
   fs.writeFileSync(ledgerFile, JSON.stringify(ledger));
   server = await boot();
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
   const consoleErrors = [];
   async function session({ width = 1280, scheme = 'light' } = {}) {
     const ctx = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: scheme, locale: 'ja-JP' });
     const page = await ctx.newPage();
-    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+    // ログイン前のワークスペース一覧だけは 401 でこの PC に戻る（session-open と同じ）。
+    const workspaces = '/workspace-data/workspaces';
+    page.on('console', message => {
+      if (message.type() !== 'error') return;
+      const url = message.location().url;
+      if (url && new URL(url).pathname === workspaces && message.text().includes('status of 401')) return;
+      consoleErrors.push(message.text());
+    });
+    const signedOut = page.waitForResponse(response => new URL(response.url()).pathname === workspaces);
     page.on('pageerror', error => consoleErrors.push(String(error)));
     await page.goto(url, { waitUntil: 'load' });
+    check((await signedOut).status() === 401, '未ログインのワークスペース一覧は 401 を返す');
     await openSettings(page);
     return { ctx, page };
   }
@@ -113,7 +117,7 @@ try {
   const text = (page, sel) => page.locator(sel).innerText();
   const panel = '#apiKeysPanel';
   const dialog = page => page.locator('dialog[open]');
-  const band = (page, name) => page.locator(`${panel} .scope-header-bar-seg`).getByRole('button', { name, exact: true });
+  const band = (page, name) => page.locator('#settingsView .scope-header-bar-seg').getByRole('button', { name, exact: true });
   const rowOf = (page, name) => page.locator(`${panel} .secrets-row`).filter({ has: page.locator('.secrets-name', { hasText: new RegExp(`^${name}$`) }) });
   const noOverflow = page => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
   const noSecretInDom = async page => {
@@ -132,7 +136,8 @@ try {
   check(hostRows.filter(name => name === 'NODE_ENV').length === 2, '上書き: この PC の NODE_ENV の直下に、上書きされているアカウントの NODE_ENV が薄く並ぶ', hostRows);
   check((await rowOf(page, 'NODE_ENV').first().innerText()).includes('この PC で上書き（アカウント: fake-account-value）'), '上書き: 1 行目に「この PC で上書き（アカウント: 値）」');
   const localText = await rowOf(page, 'LOCAL_TOKEN').innerText();
-  check(localText.includes('渡す場所: D:'), '渡す場所: ドライブの直下（サーバーの正規形 D:）を空にせずパスのまま出す', localText);
+  const root = process.platform === 'win32' ? 'D:' : '/';
+  check(localText.includes(`渡す場所: ${root}`), '渡す場所: ルートを空にせずパスのまま出す', localText);
   check((await rowOf(page, 'API_TOKEN').innerText()).includes('アカウントから継承') && await rowOf(page, 'API_TOKEN').getByRole('button', { name: /^編集/ }).isDisabled(), '継承: アカウントの項目はこの PC では編集できない');
   check((await text(page, panel)).includes('OpenRouter のキーが 2 つあります'), 'API キー: 移行の案内が 1 回出る');
   check(await noSecretInDom(page), 'DOM にキー・秘密の値が無い');

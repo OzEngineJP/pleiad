@@ -1,8 +1,10 @@
 // tests/browser/history-heights.cjs の種。長い会話（240 件、実寸は仮の高さ 160px より大きいものも小さいものもある）を、
 // 切り替え済みの会話の保存分として fake のデータ置き場に置く（fake の会話は起動ごとに消えるが、保存分は残る）。
 // 使い方: node tests/browser/history-heights-seed.mjs <空のデータ置き場> <作業ディレクトリ>
+import '../lib/source-read-guard.cjs';
 import fs from "node:fs";
 import path from "node:path";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 const [dir, cwd] = process.argv.slice(2);
 if (!dir || !cwd) throw new Error("usage: node history-heights-seed.mjs <data dir> <cwd>");
@@ -26,10 +28,10 @@ for (let i = 0; i < 120; i++) {
 }
 const info = { sessionId: ID, title: "History heights", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
 fs.writeFileSync(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify({
+writeConversationIndex(dir, {
   [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: null, base: messages.length },
-}));
-fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({
+});
+writeSessions(dir, {
   [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
-}));
+});
 console.log(`seeded ${ID}: ${messages.length} messages`);

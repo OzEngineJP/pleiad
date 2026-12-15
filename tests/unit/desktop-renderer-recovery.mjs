@@ -197,6 +197,7 @@ function runMainForRecovery({
           calls.updatesInstance = this;
         }
         on() {}
+        patch(value) { Object.assign(this.state, value); }
         async init() {}
         snapshot() { return this.state; }
       },
@@ -230,6 +231,8 @@ function runMainForRecovery({
     './login-item.cjs': loginItem,
     './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {}, update: () => {}, find: () => null, check: () => { throw new Error('no'); }, entries: () => [] }) },
+    './call-window.cjs': { attachCallWindows() {} },
+    './call-toast.cjs': createRequire(import.meta.url)('../../desktop/call-toast.cjs'),
     './panel-window.cjs': { attachPanelWindow: () => ({ close() {}, reconnect() {} }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: () => Promise.resolve() },
@@ -276,8 +279,14 @@ function runMainForRecovery({
     },
     './boot-wait.cjs': require('../../desktop/boot-wait.cjs'),
     './switch.cjs': {
-      startSwitch: opts => { switchReload = opts.reload; return { replacing: false, cancel() {} }; },
+      // 本物（desktop/switch.cjs の createSwitch）と同じ形: onState は購読を外す関数を返し、retry は断られた切り替えのやり直し（待っていなければ false）
+      startSwitch: opts => {
+        switchReload = opts.reload;
+        const listeners = new Set();
+        return { replacing: false, cancel() {}, onState(listener) { listeners.add(listener); return () => listeners.delete(listener); }, retry() { return false; } };
+      },
       incompatibleDialog: () => async () => 'later',
+      pendingNotice: () => null,
     },
     './worker-messages.cjs': workerMessages,
     './server-restart.cjs': { createServerRestarter: () => ({ restart: async () => ({ ok: false }) }) },

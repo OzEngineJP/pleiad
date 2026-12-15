@@ -8,9 +8,10 @@
 //   5. 確かめを開いている間に応答が入れ替わり、画面がまだそれを知らないまま「中断する」を押した（チャット・スレッド）:
 //      サーバーは何も止めない。黙って閉じず、入力欄の上に「応答が入れ替わりました。もう一度押すと今の応答を止めます」を出す。
 //      知らせの後でもう一度押せば、今の応答が止まる。知らせは 1280・360・ライト・ダークで、切れず窓の中に収まる
-//      （画面へ届く出来事だけを止めておく道を挟み、入れ替わりを画面が知る前に起こす）
+//      （画面へ届く出来事と問い合わせの返事を止め、入れ替わりを画面が知る前に起こす）
 // 実行: node tests/browser/abort-confirm.mjs   （ABORT_CONFIRM_SHOTS=<dir> で、1280・360・ダークの画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,17 +23,28 @@ const DIALOG = 'dialog.abort-confirm[open]';
 
 const rig = await startRig({ tag: 'abort-confirm' });
 const { page } = rig;
-// 画面へ届く「出来事」（kind: 'event'）だけを止めておける道。応答（kind: 'response'）は止めない。
+// 画面へ届く出来事と問い合わせの返事を止める。通知だけを止めても、発行済みの running などの返事で
+// 画面が終了・入れ替わりを知り、正しく確認を閉じてしまう。確認を押した後の返事（読み直しを含む）は通す。
 // 止めている間に応答が入れ替われば、画面はまだ古い応答が走っていると思ったまま「中断する」を押す（画面とサーバーの食い違いの再現）
 const held = [];
+const commands = new Map();
 let hold = false;
+let stopSubmitted = false;
 let failNextAbort = false;
 let pageSocket = null;
+let parkRunning = false;
+const pendingRunning = [];
 await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
   pageSocket = browserSocket;
   const serverSocket = browserSocket.connectToServer();
   browserSocket.onMessage((raw) => {
     const frame = JSON.parse(String(raw));
+    if (frame.kind === 'command') commands.set(frame.id, frame.command);
+    if (parkRunning && frame.command === 'running') {
+      pendingRunning.push(() => serverSocket.send(raw));
+      return;
+    }
+    if (hold && (frame.command === 'abort' || (frame.command === 'invoke' && frame.args?.op === 'channels.stopThread'))) stopSubmitted = true;
     // 中断の要求だけをサーバーへ届けず、返事が失敗したことにする（server には届かないので、止まらない失敗を再現できる）
     if (failNextAbort && frame.kind === 'command' && frame.command === 'abort') {
       failNextAbort = false;
@@ -42,18 +54,24 @@ await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
     serverSocket.send(raw);
   });
   serverSocket.onMessage((raw) => {
-    if (hold && JSON.parse(String(raw)).kind === 'event') { held.push(raw); return; }
+    const frame = JSON.parse(String(raw));
+    if (hold && (frame.kind === 'event' || (frame.kind === 'response' && !stopSubmitted))) {
+      held.push({ raw, command: commands.get(frame.id), frame });
+      return;
+    }
     browserSocket.send(raw);
   });
 });
-const releaseHeld = () => { hold = false; for (const raw of held.splice(0)) pageSocket.send(raw); };
+const releaseHeld = () => { hold = false; stopSubmitted = false; for (const { raw } of held.splice(0)) pageSocket.send(raw); };
 try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
 
   // 開いているダイアログの様子（字・ボタンの大きさ・はみ出し）
-  const look = () => page.evaluate((sel) => {
+  const look = (settled = false) => page.evaluate(({ sel, settled }) => {
     const d = document.querySelector(sel);
     if (!d) return null;
+    // 狭い画面では開く途中の移動分だけ下端が窓を越える。位置と大きさは動きが終わった後に測る。
+    if (settled && d.getAnimations().some(a => a.playState !== 'finished')) return null;
     const box = (n) => { const r = n.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), l: Math.round(r.left), r: Math.round(r.right) }; };
     const msg = d.querySelector('.confirm-dialog-message');
     const dr = d.getBoundingClientRect();
@@ -65,8 +83,8 @@ try {
       buttons: [...d.querySelectorAll('button')].map((b) => ({ text: b.textContent.trim(), label: b.getAttribute('aria-label'), danger: b.classList.contains('danger'), ...box(b) })),
       focus: document.activeElement?.textContent.trim(),
     };
-  }, DIALOG);
-  const dialogOpen = (label) => waitUntil(async () => (await look()), label, 8_000, 50);
+  }, { sel: DIALOG, settled });
+  const dialogOpen = (label) => waitUntil(() => look(true), label, 8_000, 50);
   const dialogGone = (label) => waitUntil(async () => !(await look()), label, 8_000, 50);
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
   const turnEnds = (sessionId, from) => rig.client.since(from).filter((e) => e.type === 'turnEnd' && e.sessionId === sessionId);
@@ -99,7 +117,6 @@ try {
     checkLook(await dialogOpen(`${name} dialog 1280`), { ...opts, width: 1280 });
     await shot(`${name}-1280`);
     await page.setViewportSize({ width: 360, height: 740 });
-    await sleep(250);
     checkLook(await dialogOpen(`${name} dialog 360`), { ...opts, width: 360 });
     await shot(`${name}-360`);
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -140,6 +157,7 @@ try {
   await page.keyboard.press('Enter');        // 危険のボタンにフォーカスがあるので、Enter で確かめる
   await waitUntil(() => page.evaluate(() => !!document.querySelector('.m.sys.interrupted')), 'the interrupt line (Enter confirms)', 20_000);
   await dialogGone('the dialog is gone after confirming');
+  await page.waitForFunction(() => document.getElementById('abort').hidden);
   assert.ok(await page.evaluate(() => document.getElementById('abort').hidden), 'the stop button is gone');
   console.log('PASS: chat — ✖ keeps it running; Enter on 「中断する」 stops it and leaves 「中断しました」');
 
@@ -247,11 +265,21 @@ try {
   await page.waitForFunction(() => { const a = document.getElementById('abort'); return a && !a.hidden && a.offsetParent !== null; }, null, { timeout: 20_000 });
   await page.click('#abort');
   await dialogOpen('chat dialog before the response is replaced');
-  hold = true;                                   // ここから画面へ出来事が届かない（開いた応答が走っていると思ったまま）
+  // 保留の直前に一覧の再取得が始まり、その running の返事が入れ替わり後に来る順序を固定する。
+  parkRunning = true;
+  pageSocket.send(JSON.stringify({ kind: 'event', event: { type: 'sessionsChanged' } }));
+  await waitUntil(() => pendingRunning.length, 'an in-flight running request');
+  hold = true;                                   // ここから画面は開いた応答が走っていると思ったまま
+  parkRunning = false;
   const swapMark = rig.client.mark();
   await rig.client.cmd('abort', { sessionId: swapped });
   await waitUntil(() => turnEnds(swapped, swapMark).length === 1, 'the first response ended behind the dialog', 20_000);
   await startSlowTurn(swapped);                  // 次の応答（別のターン）が走り始める
+  const nextTurn = (await rig.client.cmd('running')).turns.find(turn => turn.sessionId === swapped);
+  assert.ok(nextTurn, 'the replacement response is running');
+  pendingRunning.splice(0).forEach(send => send());
+  await waitUntil(() => held.some(({ command, frame }) => command === 'running' && frame.result?.turns?.some(turn =>
+    turn.sessionId === swapped && turn.startedAt === nextTurn.startedAt)), 'the replacement running snapshot is held');
   await sleep(400);
   assert.ok(await look(), 'the dialog is still open (the page does not know about the new response)');
   const noticeAt = Date.now();

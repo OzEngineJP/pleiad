@@ -3,11 +3,14 @@
 import { createTransport } from '../transport.mjs';
 import { createHostConnections, resolveConversation } from '../host-connection.mjs';
 import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
+import { noticeOf } from '../plus-host-link.mjs';
 import { createHostRouter } from '../host-router.mjs';
+import { hostIdOf, noHost, setOwnHostSource } from '../host-ref.mjs';
 import { installHostMedia } from '../host-media.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
 import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
+import { remoteEventPolicy } from './remote-events.mjs';
 import { escText } from '../client-format.mjs';
 import { app } from '../client-app.mjs';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../stopped-cloud-read.mjs';
@@ -27,33 +30,57 @@ function declareMainWatch(hostId, send) {
 }
 
 export function wireHosts({ protocolVersion }) {
+  // 画面が最初につないだホスト（この画面を配ったホスト）の実 ID。接続の hello（ready フレームの hostId）で分かる。
+  // Plus のブラウザーは土台のクラウドのホストの ID。分からない間は空（宛先を手元へ倒さず NO_HOST で失敗する）
+  function ownHostId() {
+    return app.transport?.helloHostId || (app.plusHost ? app.plusHost.status?.host?.id : app.runtime?.hostCaps?.hostId) || '';
+  }
   app.localRequestHost = app.requestHost;
   // 手元の口の ready。入口（web/client.mjs の onHostMessage）より先に購読するので、起動の会話の読み込み（loadSession の watch）より前に届く
   app.transport.subscribe?.(frame => {
-    if (frame.kind === 'ready' && frame.protocolVersion === protocolVersion) declareMainWatch('local', (command, args) => app.transport.request(command, args));
+    if (frame.kind === 'ready' && frame.protocolVersion === protocolVersion) declareMainWatch(ownHostId(), (command, args) => app.transport.request(command, args));
   });
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
     || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
+  let noticeHost = null;
+  function clearNotice() {
+    if (noticeHost) app.connStatus?.setHostNotice(null);
+    noticeHost = null;
+  }
+  if (window.plyDesktop?.hostConnections) app.resetDesktopHosts = () => {
+    clearNotice();
+    for (const id of app.hostConnections.openHosts()) {
+      if (id !== ownHostId()) app.hostConnections.closeHost(id);
+    }
+  };
   const desktopHostBridge = window.plyDesktop?.hostConnections ? {
     create: hostId => createDesktopHostConnection(hostId, {
+      onWakeFailure(reason) {
+        const notice = noticeOf({ state: 'cloud-unavailable', reason });
+        if (notice?.action !== 'start') return;
+        noticeHost = hostId;
+        app.connStatus?.setHostNotice({ ...notice, run: () => {
+          clearNotice();
+          void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
+        } });
+      },
       bridge: window.plyDesktop.hostConnections, createTransport,
       message: key => t(`app.${key}`), canSend: canSendToRemoteHost(hostId), protocolVersion,
     }),
   } : null;
 
-  // 画面が最初につないだホストの実 ID。Plus のブラウザーでは土台のクラウドのホスト（'local' はその別名）、デスクトップは手元のホスト
-  const ownHostId = () => app.plusHost ? app.plusHost.status?.host?.id ?? '' : app.runtime?.hostCaps?.hostId ?? '';
   app.ownHostId = ownHostId;
+  setOwnHostSource(ownHostId);
   // 止まったクラウドの読み取り。ブラウザーは Plus の窓口を直接読み、PC 版は手元のサーバー経由で同じ API を読む
   const stoppedRead = createStoppedCloudAccess({
-    async read(hostId, kind, params) {
-      const browserRow = (app.plusHost?.status?.hosts ?? []).find(host => host?.id === hostId);
+    async read(hostId, kind, params, signal) {
+      const browserRow = (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).find(host => host?.id === hostId);
       const desktopRow = app.state?.work?.remoteHosts?.[hostId];
       const shared = browserRow?.mine === false || desktopRow?.mine === false;
       const tenantId = app.plusHost?.status?.tenant?.id ?? currentWorkspaceId();
       if (app.plusHost) {
         if (!tenantId) throw new Error('stopped-read tenant is not ready');
-        const res = await fetch('/session' + stoppedCloudPath({ tenantId, hostId: shared ? hostId : null, kind, params }), { cache: 'no-store', credentials: 'same-origin' });
+        const res = await fetch('/session' + stoppedCloudPath({ tenantId, hostId: shared ? hostId : null, kind, params }), { cache: 'no-store', credentials: 'same-origin', signal });
         const body = await res.json().catch(() => null);
         if (body && typeof body === 'object' && typeof body.state === 'string') return body;
         throw new Error(`stopped-read failed (${res.status})`);
@@ -61,22 +88,36 @@ export function wireHosts({ protocolVersion }) {
       return app.localRequestHost('plusCloudStoppedRead', { tenantId, hostId: shared ? hostId : null, kind, params });
     },
   });
+  const isCloudHost = hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
+    || app.mainControls?.plusHosts?.()?.some(h => h.id === hostId && h.kind === 'cloud') === true;
+  /**
+   * 受信箱・あなた待ちが、手元のほかに読むホスト: 今つながっている（ready）クラウドのホスト（組織の共有ホストなど）。
+   * 組織のホストで起きた bot の完了・@ の知らせ・承認待ちは、そのホストの受信箱にある。手元の受信箱だけでは見えない
+   */
+  app.notificationHosts = () => (app.hostConnections?.openHosts?.() ?? [])
+    .filter(id => id && id !== ownHostId()
+      && (isCloudHost(id) || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === id && h.kind === 'cloud'))
+      && app.hostConnections.hostConnection(id).state === 'ready');
   app.hostConnections = createHostConnections({
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
-    isCloudHost: hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
-      || app.mainControls?.workspace?.()?.hosts?.some(h => h.id === hostId && h.kind === 'cloud') === true,
+    isCloudHost,
     stoppedRead,
     onOpen(hostId, connection) {
-      if (connection.kind === 'local' || connection.kind === 'base') return;
+      if (connection.kind === 'own' || connection.kind === 'base') return;
       let prevState = null;
       connection.onState(state => {
+        if (state === 'ready' && noticeHost === hostId) clearNotice();
         if (state === 'ready' && prevState !== 'ready') {
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
+          // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
+          void app.notificationInbox?.reconnected();
+          void app.openWaits?.reconnected();
+          void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
         } else if (state !== 'ready' && prevState === 'ready') {
           app.approvals?.disconnectHost?.(hostId);
@@ -88,16 +129,9 @@ export function wireHosts({ protocolVersion }) {
     },
   });
 
-  // ほかのホストを開いているのに宛先の無かった、ホストのものを書く操作（host.unrouted）。まだ記録だけで、送り先は今までどおり手元
-  const unrouted = new Map();
-  app.hostUnrouted = () => Object.fromEntries(unrouted);
   app.hostRouter = createHostRouter({
-    onUnrouted({ command, op, currentHostId }) {
-      const key = op ? `invoke:${op}` : command;
-      if (!unrouted.has(key)) console.warn('host.unrouted', key, currentHostId);
-      unrouted.set(key, (unrouted.get(key) ?? 0) + 1);
-    },
     localHostId: ownHostId,
+    ownHasSession: id => app.state?.sessions?.some(row => row.id === id) === true,
     localRequestHost: app.localRequestHost,
     hostConnections: app.hostConnections,
     localGeneration: () => app.transport.generation,
@@ -106,20 +140,21 @@ export function wireHosts({ protocolVersion }) {
   app.noteSessionHost = app.hostRouter.noteSessionHost;
   app.hostStatusMessage = state => hostStatusText(state);
   app.resolveConversationTarget = ({ hostId = null, sessionId = '', issuerHostId = null } = {}) => {
-    const target = hostId || issuerHostId || 'local';
-    if (app.blockedHost?.(target === ownHostId() ? 'local' : target)) return { kind: 'not-found', hostId: target, sessionId };
+    const target = hostId || issuerHostId || ownHostId();
+    if (!target) throw noHost('resolveConversationTarget');
+    if (app.blockedHost?.(target)) return { kind: 'not-found', hostId: target, sessionId };
     const known = new Set();
     for (const id of Object.keys(app.state?.work?.remoteHosts ?? {})) known.add(id);
-    for (const h of app.plusHost?.status?.hosts ?? []) if (h?.id) known.add(h.id);
+    for (const h of app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []) if (h?.id) known.add(h.id);
     for (const id of app.hostConnections.openHosts()) known.add(id);
     for (const h of app.mainControls?.workspace?.()?.hosts ?? []) known.add(h.id);
     return resolveConversation({ hostId, sessionId }, {
-      issuerHostId,
+      issuerHostId: issuerHostId || (hostId ? null : target),
       localHostId: ownHostId(),
       knownHosts: known,
       // 止まったクラウドも、読み取りは stopped-read で答えるので開ける（送るときに起こす）
       stateOf: id => {
-        if (id === 'local') return app.transport.connected ? 'ready' : 'connecting';
+        if (id === ownHostId()) return app.transport.connected ? 'ready' : 'connecting';
         const connection = app.hostConnections.hostConnection(id);
         return connection.canReadStopped ? 'ready' : connection.state;
       },
@@ -129,10 +164,9 @@ export function wireHosts({ protocolVersion }) {
   const HOST_POLL_MS = 50;
   const HOST_DIRECTORY_WAIT_MS = 3000;
   app.prepareHost = async (hostId, { waitMs = 10_000 } = {}) => {
-    if (!hostId || hostId === 'local' || hostId === ownHostId() || app.blockedHost?.(hostId)) return;
+    if (!hostId || hostId === ownHostId() || app.blockedHost?.(hostId)) return;
     const hasDirectory = () => Object.keys(app.state?.work?.remoteHosts ?? {}).includes(hostId)
-      || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === hostId)
-      || app.mainControls?.workspace?.()?.hosts?.some(h => h.id === hostId)
+      || (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).some(h => h?.id === hostId)
       || app.hostConnections.openHosts().includes(hostId);
     if (!hasDirectory()) {
       const deadline = Date.now() + Math.min(waitMs, HOST_DIRECTORY_WAIT_MS);
@@ -158,11 +192,11 @@ export function wireHosts({ protocolVersion }) {
   // 中断の返事が無かった後に、その会話を持つホストの running を読み直す。手元は通常の running 反映へ流し、
   // ほかのホストは手元の稼働一覧を上書きせず、対象の会話の実行中・中断中とターンの印だけを直す
   app.readRunning = async (sessionId) => {
-    const normalize = app.hostRouter.normalizeHost;
-    const target = normalize(app.hostRouter.knownHostOfSession(sessionId) ?? 'local');
+    const own = hostIdOf(ownHostId(), 'readRunning');
+    const target = app.hostRouter.knownHostOfSession(sessionId) ?? own;
     const work = await app.hostRouter.requestHost('running', { hostId: target }, { timeoutMs: RUNNING_REREAD_TIMEOUT_MS });
-    if (target === 'local') {
-      const remoteRunning = [...app.state.runningIds].filter((id) => normalize(app.hostRouter.knownHostOfSession(id) ?? 'local') !== 'local');
+    if (target === own) {
+      const remoteRunning = [...app.state.runningIds].filter((id) => (app.hostRouter.knownHostOfSession(id) ?? own) !== own);
       app.applyRunning?.(work);
       for (const id of remoteRunning) app.state.runningIds.add(id);
       return work;
@@ -227,10 +261,12 @@ export function onRemoteHostMessage(hostId, m) {
       }
       return;
     }
-    if (ev.type === 'routinesChanged') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
-    // 手元へ渡すのは会話（sessionId を持つ）のイベントだけ。prefs・remotePairing・plusStatus・usageChanged などの
-    // ホスト全体のイベントは、相手のホストの値が手元の設定・承認の画面・通知を上書きするので捨てる
-    if (ev.type === 'sessionsChanged' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;
+    // 種類ごとの扱いは remote-events.mjs の表が決める。channel は sessionId が無くても hostId を添えて渡す（受ける側 web/channels/index.mjs が
+    // 見ているホストと違う面へは渡さない。捨てると、別のホストのチャンネルで bot の返事が開き直すまで出ない）。host（prefs・remotePairing・
+    // plusStatus・usageChanged など）は、相手の値が手元の設定・承認の画面・通知を上書きするので、会話の id があっても捨てる
+    const policy = remoteEventPolicy(ev.type);
+    if (policy === 'channel') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
+    if (policy === 'host' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;
     return app.onEvent(savedEvent(ev), false, hostId);
   }
   if (m.kind === 'error') app.sys(`error: ${escText(m.error)}`);

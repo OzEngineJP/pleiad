@@ -70,6 +70,11 @@ async function rawOpen({ port, token, host = "127.0.0.1", onEvent, autoAllow = f
       return m.ok ? p?.res(m.result) : p?.rej(Object.assign(new Error(String(m.error)), { code: m.code, issues: m.issues }));
     }
     if (m.kind !== "event") return;
+    // 画面が宛先を知らないまま通知から一覧を要求しないよう、再接続でも受信の順を確かめる。
+    if (!helloDone) {
+      ws.close();
+      return rejectHello(new Error(`ready より先に通知を受信: ${m.event.type}`));
+    }
     const ev = m.event;
     if (ev.type === 'permission') return record({ ...ev, type: 'permissionNotice' });
     if (ev.type !== 'waitingCards') return record(ev);

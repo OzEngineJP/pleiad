@@ -2,6 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslations } from './history/ConversationTitle';
 import { Button } from './components/Button';
 import { createRoot } from 'react-dom/client';
+import { presentCallWindow } from './call-window';
 import { lazy, Suspense, useReducer, useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import { createUiStore } from './data/ui-store.mjs';
@@ -21,14 +22,20 @@ import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
-import { getSelfPerson, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
+import { getSelfPerson, personSrc, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
 import { ReactionAddButton, ReactionRow } from './channels/Reactions';
 import { ThreadFoot } from './channels/ThreadFoot';
 import { ChannelBoard, type ChannelBoardProps } from './channels/ChannelBoard';
 import { BoardDest, type BoardDestProps } from './channels/BoardDest';
 import { LayoutSegment, ViewSegment, type ChannelViewSwitchProps } from './channels/ChannelViewSwitch';
 import { FoldRow, type FoldRowApi } from './channels/FoldRow';
-import { ChannelCallBlock, ChannelCallCard, ChannelCallHead, ChannelCallMark, SharePicker, type ChannelCallProps } from './channels/ChannelCall';
+import { CallEntry, RoomMarks, ContinuedCall, type Entry } from './channels/ConversationCall';
+import { requestId } from './call/parts';
+import { createCallController } from './call/controller.mjs';
+import { CALL_VERSION, PageChunk, POST_LIMIT, parseCallOutput } from '../../core/call/contract.mjs';
+import { SharePicker, type CallPicker } from './channels/ChannelCall';
+import { CallScreen, IncomingCards, MiniWindow, type CallWindowProps } from './call';
+import { bindAndroidCalls } from './call/android.mjs';
 import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
 import { createBotPage as mountBotPage } from './channels/BotPage';
 import { createDeleteConfirmation as mountDeleteConfirmation } from './channels/BotDeleteDialog';
@@ -79,7 +86,7 @@ import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/R
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
 import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus, ContextUsage } from './history/ContextUsage';
-import type { ComponentProps, ComponentType } from 'react';
+import type { ComponentProps, ComponentType, ReactNode } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
 import { mountFilePreviewPane as presentFilePreviewPane, mountFilePreviewState as presentFilePreviewState } from './side-tools/filePresentation';
@@ -255,8 +262,8 @@ export function renderReactions(post: Parameters<typeof ReactionRow>[0]['post'],
   return host;
 }
 
-/** 今の自分（ホストのオーナーの名前・uid。web/ui/parts/PersonFace.tsx） */
-export { getSelfPerson };
+/** 今の自分（ホストのオーナーの名前・uid。web/ui/parts/PersonFace.tsx）と、人の顔の画像の URL（宛先の塊の顔が使う） */
+export { getSelfPerson, personSrc };
 
 // 人の顔の取り付け（投稿の行・チャンネルの頭のメンバー）。投稿の行は mjs が描き直すたびに作り直し、外した根を unmount しない。
 // 根ごとに自分の知らせを受けると捨てた行が残り続けるので、器は弱い参照で持ち、自分が替わったときは画面にある器だけを描き直す。
@@ -277,7 +284,7 @@ function sweepPersonFaces(paint: boolean) {
 subscribeSelfPerson(() => sweepPersonFaces(true));
 
 /**
- * 人の顔（docs/design-system.md「人の顔」）を描いた器（display: contents）を返す。reuse に前に返した器を渡すと、
+ * 人の顔（docs/design-system.md）を描いた器（display: contents）を返す。reuse に前に返した器を渡すと、
  * 同じ根で描き直して返す（読み込んだ画像を捨てない。描き直すたびに 1 字へ戻らない）
  */
 export function personFace(props: PersonFaceProps, reuse?: Element | null): HTMLElement {
@@ -306,7 +313,7 @@ export function threadFoot(props: ComponentProps<typeof ThreadFoot>) {
   return host;
 }
 
-/** チャンネルのボード（docs/design-system.md「チャンネルのボード」）。器は #chFeed の中の .bd-host。key はチャンネル（替わるとアーカイブの開閉を畳み直す） */
+/** チャンネルのボード（docs/design-system.md）。器は #chFeed の中の .bd-host。key はチャンネル（替わるとアーカイブの開閉を畳み直す） */
 export function createChannelBoard() {
   const host = plainHost();
   host.className = 'bd-host';
@@ -364,38 +371,61 @@ export function createChannelViewSwitch() {
   };
 }
 
-/**
- * チャンネルの通話（C2。web/call/index.mjs）。置き場が 4 つあるので器を返し、1 つの根から portal で描く:
- * head（頭の電話。display:contents）・block（流れの先頭の .chc-block）・card（脇の下の札の器）・mark（脇の行の印は callMark）
- */
-export function createChannelCallView(card: Element | null) {
-  const head = contentsHost();
-  const block = plainHost();
-  block.className = 'chc-block';
-  const root = createRoot(head);
-  return {
-    head,
-    block,
-    render(props: ChannelCallProps) {
-      // 画面選びは札の器に置く（頭は面を移ると外れるので、選んでいる間に消えない所）
-      const side = <><ChannelCallCard card={props.card} /><SharePicker picker={props.picker} /></>;
-      flushSync(() => root.render(<>
-        <ChannelCallHead head={props.head} />
-        {createPortal(<ChannelCallBlock row={props.row} stage={props.stage} />, block)}
-        {card ? createPortal(side, card) : side}
-      </>));
-    },
-  };
-}
+/** 新しい通話を使う画面だけが、頭と脇の部品を取り付ける。 */
+export const conversationCallUI = {
+  requestId,
+  createController: createCallController,
+  bindAndroidCalls, getSelfPerson,
+  displays(page: HTMLElement, cards: HTMLElement, picker: HTMLElement) {
+    const roots = new Map<Element, ReturnType<typeof createRoot>>();
+    function show(el: Element, node: ReactNode) {
+      if (!roots.has(el)) roots.set(el, createRoot(el));
+      roots.get(el)!.render(node);
+    }
+    return {
+      render(props: CallWindowProps | null) {
+        show(page, props && <CallScreen {...props} />);
+      },
+      pick(value: CallPicker | null) { show(picker, <SharePicker picker={value} />); },
+      renderCards(props: Parameters<typeof IncomingCards>[0]) { show(cards, <IncomingCards {...props} />); },
+      renderMini(body: HTMLElement, props: CallWindowProps | null) {
+        if (props) show(body, <MiniWindow {...props} frame="os" />);
+        else { roots.get(body)?.unmount(); roots.delete(body); }
+      },
+      dispose() {
+        for (const root of roots.values()) root.unmount();
+      },
+    };
+  },
+  contract: { CALL_VERSION, PageChunk, POST_LIMIT, parseCallOutput },
+  head() {
+    const el = contentsHost();
+    const root = createRoot(el);
+    return (entry: Entry | null) => {
+      flushSync(() => root.render(<CallEntry entry={entry} />));
+      return el;
+    };
+  },
+  card(side: Element | null, strip: Element | null) {
+    if (!side || !strip) return () => {};
+    const root = createRoot(side);
+    return (view: Parameters<typeof ContinuedCall>[0]['view'] | null, dispatch: Parameters<typeof ContinuedCall>[0]['dispatch']) =>
+      root.render(view ? <ContinuedCall strip={strip} view={view} dispatch={dispatch} /> : null);
+  },
+  mark(props: Parameters<typeof RoomMarks>[0], reuse?: HTMLElement) {
+    return renderCallMark(<RoomMarks {...props} />, reuse);
+  },
+};
 
-/** 脇の行の右端の通話の印（電話と人数）。reuse に前に返した器を渡すと同じ根で描き直す */
 const callMarks = new WeakMap<Element, ReturnType<typeof createRoot>>();
-export function callMark(props: { count: number; joined: boolean }, reuse?: Element | null): HTMLElement {
+
+/** 脇の印は同じ器に描き直す。 */
+function renderCallMark(mark: ReactNode, reuse?: Element | null) {
   const known = reuse ? callMarks.get(reuse) : undefined;
   const host = known ? reuse as HTMLElement : contentsHost();
   const root = known ?? createRoot(host);
   callMarks.set(host, root);
-  flushSync(() => root.render(<ChannelCallMark {...props} />));
+  flushSync(() => root.render(mark));
   return host;
 }
 
@@ -420,12 +450,16 @@ export function foldRow({ id, title }: { id?: string; title: string }) {
   return { el: api.el, body: api.body, setValue: api.setValue };
 }
 
-// 取り付け先は #channelsBody（呼ぶ側が渡す）。その親の #channelsView と、その直下の .top（流れの見出し）はそこから辿る
-export const createBotPage = (host: Parameters<typeof mountBotPage>[1], body: HTMLElement | null) => mountBotPage(createRoot, host, {
-  body,
-  getTop: () => Array.from(body?.closest('#channelsView')?.children ?? []).find(child => child.classList.contains('top')) as HTMLElement | undefined ?? null,
-  getChannelsView: () => body?.closest<HTMLElement>('#channelsView') ?? null,
-});
+// 見出しは流れを開くと #chFeed に移る。画面の初期化時に一度だけ参照を取る。
+export const createBotPage = (host: Parameters<typeof mountBotPage>[1], body: HTMLElement | null) => {
+  const view = body?.closest<HTMLElement>('#channelsView') ?? null;
+  const top = Array.from(view?.children ?? []).find(child => child.classList.contains('top')) as HTMLElement | undefined;
+  return mountBotPage(createRoot, host, {
+    body,
+    getTop: () => top ?? null,
+    getChannelsView: () => view,
+  });
+};
 export const createDeleteConfirmation = mountDeleteConfirmation.bind(null, createRoot);
 // 入力欄の「中断」の確かめ。チャット（web/interrupt.mjs）とスレッド（ChannelComposer）で同じ部品を使う
 export const createAbortConfirmation = mountAbortConfirmation.bind(null, createRoot);
@@ -567,7 +601,7 @@ export function mountThreadHeader(translations: ThreadHeaderTranslations, action
     tocButton: button(THREAD_IDS.header.toc),
     moreButton: button(THREAD_IDS.header.more),
     setCrumb(next: ThreadCrumb) {
-      if (next.channel === crumb.channel && next.home === crumb.home) return;
+      if (next.channel === crumb.channel && next.home === crumb.home && next.call === crumb.call) return;
       crumb = { ...next };
       render();
     },
@@ -646,7 +680,10 @@ export const mountOnboardingAgents = (container: HTMLElement, props: Parameters<
 
 type OnboardingAuthProps = { backend: Parameters<typeof LoginBox>[0]['backend'] | null; pending: Parameters<typeof LoginBox>[0]['pending'] | null; submitCode: Parameters<typeof LoginBox>[0]['submitCode'] };
 function OnboardingAuth({ backend, pending, submitCode }: OnboardingAuthProps) {
-  return backend && pending ? <LoginBox key={backend.id} backend={backend} pending={pending} submitCode={submitCode} t={t} /> : null;
+  return backend && pending ? <>
+    <div className="auth-links"><AuthLinkContents value={pending.url} /></div>
+    <LoginBox key={backend.id} backend={backend} pending={pending} submitCode={submitCode} t={t} />
+  </> : null;
 }
 export const mountOnboardingAuth = (container: HTMLElement, props: OnboardingAuthProps) =>
   mountContent(container, OnboardingAuth, props, true);
@@ -731,6 +768,7 @@ function mountAt<Args extends unknown[], Result>(present: (root: ReturnType<type
   return (host: Parameters<typeof createRoot>[0], ...args: Args) => present(createRoot(host), ...args);
 }
 
+export const mountCallWindow = mountAt(presentCallWindow);
 export const mountLatestButton = mountDetached(presentLatestButton);
 export const mountResendBand = mountDetached(presentResendBand);
 export const mountMermaid = mountDetached(presentMermaid);

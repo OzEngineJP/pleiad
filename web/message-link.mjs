@@ -2,6 +2,7 @@
 // - リンクはアプリの URL そのもの: 今の住所 + #pleiad/… + ?msg=<発言の id>（web/frame-routes.mjs）
 // - Plus は ?workspace=<ワークスペースの id> を住所に足す（開いたページがそのワークスペースで探す。web/transport.mjs の loadSession）
 // - ほかのホストの発言は ?host=<ホストの id> を足す（会話だけでなくチャンネル・スレッドでも同じ形）
+import { isOtherHost } from './host-ref.mjs';
 import { frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 /** 組織のリンクを開く Plus の住所 */
@@ -24,7 +25,7 @@ export const isLoopback = (hostname) => {
  * @param {{ sessionId: string, uuid?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null }} target
  * @param {{ origin: string, pathname: string }} loc
  * @param {string | null} [workspace] Plus のワークスペースの id（あれば組織のリンク: 住所は PLUS_APP_URL）
- * @param {{ hostId?: string | null }} [opts] リンクに載せるホスト（既定は target.hostId）。'local' は載せない
+ * @param {{ hostId?: string | null }} [opts] リンクに載せるホスト（既定は target.hostId）。自分のホストは載せない
  */
 export function buildMessageLink(target, loc, workspace = null, { hostId = target?.hostId ?? null } = {}) {
   const route = target?.sessionId ? routeForNativeView({ sessionId: target.sessionId }, 'chats')
@@ -33,7 +34,7 @@ export function buildMessageLink(target, loc, workspace = null, { hostId = targe
   const id = target.uuid ?? target.postId ?? null;
   const params = new URLSearchParams();
   if (workspace) params.set('workspace', workspace);
-  if (hostId && hostId !== 'local') params.set('host', hostId);
+  if (isOtherHost(hostId)) params.set('host', hostId);
   const search = params.toString() ? `?${params.toString()}` : '';
   const base = workspace ? PLUS_APP_URL : `${loc.origin}${loc.pathname}`;
   return `${base}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
@@ -79,7 +80,7 @@ export function readMessageLink(href) {
   }
   const view = route && nativeViewForRoute(route);
   if (!view || !(view.sessionId || view.channelId)) return null;
-  const hostId = (hostParam ?? view.hostId ?? null) !== 'local' ? (hostParam ?? view.hostId ?? null) : null;
+  const hostId = hostParam ?? view.hostId ?? null;
   const scope = scopeOf(hostId);
   const hostPart = hostId ? { hostId } : {};
   const msg = frameMessageTarget(url.hash);

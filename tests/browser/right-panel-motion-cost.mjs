@@ -1,5 +1,6 @@
+import '../lib/source-read-guard.cjs';
 // 右の欄の開け閉めの間、重い処理を走らせないことを本物の画面（身代わりのバックエンドのサーバー）で確かめる
-// （docs/design-system.md §8「動きの語彙」。web/panel-moving.mjs・web/panel-handoff.mjs）。
+// （docs/design-system.md。web/panel-moving.mjs・web/panel-handoff.mjs）。
 // - 頭のアイコンと ✖ の受け渡しは、動き始めに量って、あとのコマは書くだけ（量り直しは何度も強制レイアウトする）
 // - 筋・会話の目次のように列の幅に反応する処理は、動いている間は走らせず、止まったときに 1 度だけやり直す
 // - 毎コマ量り直す版（窓の大きさの変化で量り直させる）と動きが同じなこと、折り返し・窓の大きさ・会話の切り替えを挟んでも止まったままにならないこと
@@ -108,6 +109,8 @@ async function prepare(page, base, ws) {
   await page.addInitScript(() => {
     for (const key of ['showModal', 'show']) { const original = HTMLDialogElement.prototype[key]; HTMLDialogElement.prototype[key] = function(...args) { if (this.id === 'onboardingDialog') return undefined; return original.apply(this, args); }; }
   });
+  // 計測元をスタックのファイル名で識別するため、同じ入口を束ねる前のモジュールで実行する。
+  await page.route('**/generated/client.mjs', route => route.fulfill({ contentType: 'text/javascript', body: "import '/client.mjs';" }));
   await page.goto(base);
   await page.locator('#prompt').waitFor({ timeout: 30000 });
   await page.waitForTimeout(800);

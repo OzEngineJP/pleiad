@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createClientTransport, createTransport } from '../../web/transport.mjs';
 import { createPlusHostTransport } from '../../web/plus-host-transport.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
+import { workspaceHostsFromPlus, pickerHosts, defaultMainHost } from '../../web/workspace-hosts.mjs';
 
 export const name = 'plus-host-transport';
 export const title = 'Plus 固定版とホストの通信契約（土台はクラウドのホスト・PC は窓の接続）';
@@ -30,8 +31,8 @@ export default async function (t) {
 }
 
 const team = { id: 'team', name: 'Team', kind: 'organization', role: 'member' };
-const personal = { id: 'personal', name: 'Personal', kind: 'personal', role: 'owner' };
-const pc = { id: 'pc-host', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
+const personal = { id: 'personal', name: 'Personal', kind: 'personal', own: true, role: 'owner' };
+const pc = { id: 'pchostzzzzzzzzzzzzz5ho3tqr', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
 const cloud = { ...pc, id: 'cloud-host', name: 'Cloud', kind: 'cloud', origin: 'https://cloud.example.test' };
 const cloudRunning = { state: 'running', relayHostId: cloud.id, relayHostKey: cloud.publicKey,
   generation: 2, origin: cloud.origin, relayUrl: 'wss://relay.example.test/v1/device' };
@@ -54,7 +55,7 @@ function waitForStatus(transport, state) {
 }
 
 // 土台はクラウドのホスト（既定は、一覧にクラウドが 1 つあり、起動している）。PC は openWindow で窓に開く
-function fixture(after, { account = basicAccount, hosts = [cloud], send, canSend, hostMemory = createHostMemory({ storage: null }) } = {}) {
+function fixture(after, { account = basicAccount, hosts = [cloud], send, canSend, hostMemory = createHostMemory({ storage: null }), wait } = {}) {
   const requests = [];
   const mounts = [];
   const transport = createPlusHostTransport({ createTransport, protocolVersion: 4, message: key => key, canSend, hostMemory,
@@ -102,7 +103,7 @@ function fixture(after, { account = basicAccount, hosts = [cloud], send, canSend
       mounts.push(mount);
       return mount;
     },
-    wait: async (_ms, signal) => signal.throwIfAborted(),
+    wait: wait ?? (async (_ms, signal) => signal.throwIfAborted()),
   });
   after(() => transport.close());
   return { transport, requests, mounts };
@@ -203,6 +204,55 @@ scenario('ready gates commands, correlates replies, forwards events and reads bu
   assert.deepEqual(await history, ['履歴']);
   assert.deepEqual(frames, [[hostReady, 1], [event, 1]]);
   unsubscribe();
+});
+
+scenario('cloud chat streams audio independently and cancels opening on screen disconnect', async t => {
+  const { transport, mounts } = fixture(t);
+  await transport.connect();
+  const screen = await open(mounts[0]);
+  assert.throws(() => transport.openChatVoiceSocket());
+  assert.throws(() => transport.openChatVoiceSocket('call'));
+  screen.frame({ ...hostReady, cloudChatVoice: 1, cloudCallVoice: 1 });
+  await waitForStatus(transport, 'ready');
+  const pending = mounts[0].stream();
+  const voice = transport.openChatVoiceSocket();
+  const audio = await pending;
+  assert.deepEqual(audio.head, { path: '/voice-ws' });
+  const opened = new Promise(resolve => { voice.onopen = resolve; });
+  audio.raw({ type: 'open' });
+  await opened;
+  const reply = new Promise(resolve => { voice.onmessage = resolve; });
+  const credit = audio.receive('credit');
+  const bytes = new Uint8Array([1, 2, 0, 0, 0, 4, 0]);
+  audio.raw({ type: 'data', index: 9, data: bytes });
+  assert.deepEqual((await reply).data, bytes);
+  assert.equal((await credit).index, 9);
+  const upstream = once(audio.port, 'message');
+  voice.send(bytes.buffer);
+  assert.deepEqual((await upstream)[0].data, bytes.buffer);
+  const command = screen.receive('send');
+  const result = transport.request('listSessions');
+  screen.frame({ kind: 'response', id: (await command).id, ok: true, result: [] });
+  await result;
+  const closed = new Promise(resolve => { voice.onclose = resolve; });
+  audio.raw({ type: 'reset' });
+  assert.equal((await closed).code, 1006);
+  assert.ok(transport.connected);
+  const opening = mounts[0].stream();
+  const next = transport.openChatVoiceSocket('call');
+  const dm = await opening;
+  assert.deepEqual(dm.head, { path: '/voice-ws?mode=call' });
+  const cancel = dm.receive('cancel');
+  mounts[0].report({ state: 'disconnected' });
+  await cancel;
+  assert.equal(next.readyState, WebSocket.CLOSED);
+  screen.frame({ ...hostReady, cloudChatVoice: 1, cloudCallVoice: 1 });
+  const second = await open(mounts[0]);
+  // 通話の声だけ開く画面（組織のメンバー）: AI チャットの声は開かない
+  second.frame({ ...hostReady, voice: 1, cloudCallVoice: 1 });
+  await waitForStatus(transport, 'ready');
+  assert.throws(() => transport.openChatVoiceSocket());
+  assert.ok(transport.callVoiceSignal && !transport.chatVoiceSignal);
 });
 
 scenario('reconnect advances the generation and cancels pending requests and bulk from the prior connection', async t => {
@@ -724,12 +774,28 @@ scenario('a never-started cloud is offered as stopped, without asking Plus for i
   await transport.connect();
   assert.equal(transport.status.state, 'cloud-stopped');
   assert.equal(transport.status.host.id, freshCloud);
+  assert.deepEqual(transport.status.host.workspaces, [{ tenantId: 'team', shared: false }]);
   assert.deepEqual(transport.status.hosts.map(host => [host.id, host.kind]), [[freshCloud, 'cloud']]);
+  assert.deepEqual(transport.status.hosts[0].workspaces, [{ tenantId: 'team', shared: false }]);
   assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false);
+  const ws = workspaceHostsFromPlus({ workspaceId: 'team', name: 'Team', hosts: transport.hosts, localId: transport.status.host.id });
+  assert.equal(ws.localShared, true);
+  assert.deepEqual(ws.hosts.map(host => host.id), [freshCloud]);
+  const local = { id: transport.status.host.id, cloud: true, name: 'クラウド' };
+  const list = pickerHosts({ local, workspace: ws, stateOf: () => 'cloud-stopped' });
+  assert.equal(defaultMainHost(list, { localId: local.id, workspace: ws }), freshCloud);
+  await transport.refreshHosts();
+  assert.deepEqual(transport.hosts.map(host => host.id), [freshCloud], 'refreshHosts keeps the never-started cloud in the workspace list');
+  assert.deepEqual(transport.hosts[0].workspaces, [{ tenantId: 'team', shared: false }]);
+  const announced = [];
+  const stop = transport.subscribeHosts(hosts => announced.push([transport.status.host.id, hosts.map(h => h.id)]));
   const waking = transport.wakeCloud();
   assert.equal(transport.status.host.id, freshCloud);
   await waking;
+  stop();
+  assert.deepEqual(announced, [[cloud.id, [cloud.id]]], 'host list and connection change together');
   assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
+  assert.deepEqual(transport.hosts.map(host => host.id), [cloud.id], 'real cloud replaces cloud:new without duplicating');
 });
 
 scenario('wakeCloud reports false when the cloud is still stopped afterwards, so callers do not wait for ready', async t => {
@@ -778,46 +844,223 @@ scenario('with only a cloud host that is not mine, the base is my never-started 
   assert.equal(cannotStart.mounts.length, 0);
 });
 
-// A stopped cloud with no reason: an approved online PC is the base, and opening never wakes the cloud
-scenario('a stopped cloud without a reason uses an approved online PC and does not wake it', async t => {
-  const onlinePc = { ...pc, relayUrl: 'wss://pc.example.test/relay' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, personal.id, onlinePc);
-  const { transport, mounts, requests } = fixture(t, { hostMemory, hosts: [cloud, onlinePc],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
-  await transport.connect({ tenantId: personal.id });
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, onlinePc.id);
-  assert.equal(mounts[0].options.hostOrigin, onlinePc.origin);
-  assert.equal(mounts[0].options.hostKey, onlinePc.publicKey);
-  assert.equal(mounts[0].options.relayUrl, onlinePc.relayUrl);
-  assert.equal(transport.hosts.find(host => host.id === onlinePc.id).publicKey, undefined);
-  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
+// ---- ほかの人のクラウド（共有の行）は、PC と同じ自前の口で開く。起こす・つなぐは Plus の共有の道（/shared/{hostId}）を通る
+const sharedPath = '/session/cloud-host/team/shared/' + othersCloud.id;
+const othersRunning = { ...cloudRunning, relayHostId: othersCloud.id, origin: othersCloud.origin };
+
+scenario('a shared cloud row opens as a stopped connection without waking; waking goes through the shared path and then mounts it', async t => {
+  let awake = false;
+  const { transport, mounts, requests } = fixture(t, { hosts: [cloud, { ...othersCloud, status: 'offline' }],
+    send({ path, method }) {
+      if (path === sharedPath + '/wake') { awake = true; return json(othersRunning); }
+      if (path === sharedPath) return json(awake ? othersRunning : { state: 'stopped' });
+    } });
+  await transport.connect();
+  assert.equal(mounts.length, 1, 'only my own cloud is mounted');
+  const states = [];
+  const peer = transport.openConnection(othersCloud.id, { onState: event => states.push(event) });
+  await until(() => states.some(event => event.state === 'cloud-stopped'));
+  assert.equal(states.at(-1).host.mine, false, 'the row keeps the not-mine mark');
+  assert.equal(mounts.length, 1, 'opening a stopped shared cloud mounts nothing');
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening never wakes');
+  assert.equal(requests.some(request => request.path.startsWith('/session/cloud-host/team/shared/') && request.method !== 'GET'), false);
+
+  assert.equal(await peer.wake(), true);
+  assert.equal(requests.filter(request => request.path === sharedPath + '/wake').length, 1);
+  assert.equal(requests.some(request => request.path === '/session/cloud-host/team/wake'), false, 'my own cloud is not woken');
+  assert.equal(mounts.length, 2);
+  assert.equal(mounts[1].options.hostId, othersCloud.id);
+  assert.equal(mounts[1].options.hostOrigin, othersCloud.origin);
+  assert.equal('iframe' in mounts[1].options, false);
+  await mounts[1].tickets();
+  const socket = await open(mounts[1]);
+  socket.frame(hostReady);
+  await until(() => peer.connected);
+  assert.equal(states.at(-1).state, 'ready');
+  assert.equal(transport.status.host.id, cloud.id, 'the base is untouched');
 });
 
-// A stopped cloud with no reason and no usable PC stays stopped, and is not woken
-scenario('a stopped cloud without a reason and no usable PC stays stopped and is not woken', async t => {
-  const { transport, mounts, requests } = fixture(t, { hosts: [cloud],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
-  await transport.connect();
-  assert.equal(transport.status.state, 'cloud-stopped');
-  assert.equal(mounts.length, 0);
-  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
+scenario('a shared cloud row that is already running connects when opened, and one that stays stopped after a wake reports false', async t => {
+  const running = fixture(t, { hosts: [cloud, othersCloud], send({ path }) { if (path === sharedPath) return json(othersRunning); } });
+  await running.transport.connect();
+  running.transport.openConnection(othersCloud.id, { onState() {} });
+  await until(() => running.mounts.length === 2);
+  assert.equal(running.mounts[1].options.hostId, othersCloud.id);
+  assert.equal(running.requests.some(request => request.path.endsWith('/wake')), false);
+
+  const stuck = fixture(t, { hosts: [cloud, { ...othersCloud, status: 'offline' }],
+    send({ path }) { if (path.startsWith(sharedPath)) return json({ state: 'stopped', reason: 'runtime_exited' }); } });
+  await stuck.transport.connect();
+  const states = [];
+  const peer = stuck.transport.openConnection(othersCloud.id, { onState: event => states.push(event.state) });
+  await until(() => states.includes('cloud-stopped'));
+  assert.equal(await peer.wake(), false);
+  assert.equal(states.at(-1), 'cloud-stopped');
+  assert.equal(stuck.mounts.length, 1);
 });
 
-// A never-started cloud: with an approved online PC, the PC is the base and the cloud is not created
-scenario('a never-started cloud with an approved online PC uses the PC and creates no cloud', async t => {
-  const onlinePc = { ...pc, status: 'online' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
-  const { transport, mounts, requests } = fixture(t, { hostMemory, account: { ...basicAccount, cloudEnabled: true }, hosts: [onlinePc],
-    send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [onlinePc] }); } });
+// ---- 開いたままの画面で、ホストが（30 分の静けさなどで）止まった後。チケットの要求は 404 になる。
+// 起こさずに見守り、別の人の投稿・ルーティンが起こしたらつなぎ直す。送信だけが起こす
+function gate() {
+  const waiting = [];
+  return { waiting,
+    wait: (_ms, signal) => {
+      signal.throwIfAborted();
+      return new Promise((resolve, reject) => {
+        waiting.push(resolve);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    },
+    release() { waiting.splice(0).forEach(resolve => resolve()); } };
+}
+const gone = { error: { code: 'not_found' } };
+
+scenario('an open screen whose cloud stopped shows stopped, never wakes it, and reconnects when someone else wakes it', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts, requests } = fixture(t, { wait: timer.wait,
+    send({ path }) {
+      if (path === '/session/cloud-host/team') return json(state === 'running' ? cloudRunning : { state: 'stopped' });
+      if (path.endsWith('/challenge')) return state === 'running' ? undefined : json(gone, 404);
+    } });
   await transport.connect();
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, onlinePc.id);
-  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
-  assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false, 'opening the page never creates the cloud');
+  state = 'stopped';
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => transport.status.state === 'cloud-stopped' && timer.waiting.length === 1);
+  assert.equal(transport.status.cloudState, 'stopped');
+  assert.equal(mounts.length, 1);
+  timer.release();
+  await until(() => timer.waiting.length === 1);
+  assert.equal(transport.status.state, 'cloud-stopped', 'it keeps watching while the host stays stopped');
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'watching never wakes the host');
+  assert.equal(requests.some(request => request.path.startsWith('/session/cloud-host/') && request.method !== 'GET'), false);
+
+  state = 'running';
+  timer.release();
+  await until(() => mounts.length === 2);
+  assert.equal(mounts[1].options.hostId, cloud.id, 'the open screen mounts the host again');
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'reconnecting is not a wake');
+  assert.equal(timer.waiting.length, 0, 'the watch ended');
 });
+
+scenario('a send after the stop still wakes the cloud through wakeCloud and ends the watch', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts, requests } = fixture(t, { wait: timer.wait, account: { ...basicAccount, cloudEnabled: true },
+    send({ path }) {
+      if (path === '/session/cloud-host/team/wake') { state = 'running'; return json(cloudRunning); }
+      if (path === '/session/cloud-host/team') return json(state === 'running' ? cloudRunning : { state: 'stopped' });
+      if (path.endsWith('/challenge')) return state === 'running' ? undefined : json(gone, 404);
+    } });
+  await transport.connect();
+  state = 'stopped';
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => transport.status.state === 'cloud-stopped' && timer.waiting.length === 1);
+  assert.equal(await transport.wakeCloud(), true);
+  assert.equal(requests.filter(request => request.path.endsWith('/wake')).length, 1);
+  assert.equal(mounts.length, 2);
+  timer.release();
+  await Promise.resolve();
+  assert.equal(mounts.length, 2, 'the ended watch does not mount a second time');
+});
+
+scenario('a removed cloud still ends in access-denied while the screen watches it', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts } = fixture(t, { wait: timer.wait,
+    send({ path }) {
+      if (path === '/session/cloud-host/team') return state === 'running' ? json(cloudRunning) : json(gone, 404);
+      if (path.endsWith('/challenge')) return state === 'running' ? undefined : json(gone, 404);
+    } });
+  await transport.connect();
+  state = 'removed';
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => transport.status.state === 'access-denied');
+  assert.equal(transport.status.httpStatus, 404);
+});
+
+scenario('a shared cloud screen left open watches the stopped host without waking it, and reconnects when it runs again', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts, requests } = fixture(t, { wait: timer.wait, hosts: [cloud, othersCloud],
+    send({ path }) {
+      if (path === sharedPath) return json(state === 'running' ? othersRunning : { state: 'stopped' });
+      if (path.endsWith('/challenge') && path.includes(othersCloud.id)) return state === 'running' ? undefined : json(gone, 404);
+    } });
+  await transport.connect();
+  const states = [];
+  transport.openConnection(othersCloud.id, { onState: event => states.push(event.state) });
+  await until(() => mounts.length === 2);
+  state = 'stopped';
+  await mounts[1].tickets();
+  mounts[1].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => states.at(-1) === 'cloud-stopped' && timer.waiting.length === 1);
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false);
+  state = 'running';
+  timer.release();
+  await until(() => mounts.length === 3);
+  assert.equal(mounts[2].options.hostId, othersCloud.id);
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false);
+});
+
+scenario('a PC connection that gets a ticket 404 is not treated as a stopped cloud', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, pc], send({ path }) {
+    if (path.endsWith('/challenge') && path.includes(pc.id)) return json(gone, 404);
+  } });
+  await transport.connect();
+  const states = [];
+  transport.openConnection(pc.id, { onState: event => states.push(event.state) });
+  await until(() => mounts.length === 2);
+  await mounts[1].tickets();
+  mounts[1].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => states.includes('access-denied'));
+  assert.equal(states.includes('cloud-stopped'), false);
+});
+
+scenario('a PC connection has no wake, and my own cloud row is never opened as a shared connection', async t => {
+  const { transport } = fixture(t, { hosts: [cloud, otherPc] });
+  await transport.connect();
+  const states = [];
+  const pcPeer = transport.openConnection(otherPc.id, { onState() {} });
+  assert.equal(await pcPeer.wake(), false);
+  const own = transport.openConnection(cloud.id, { onState: event => states.push(event) });
+  await until(() => states.some(event => event.state === 'access-denied'));
+  assert.equal(states.at(-1).reason, 'host_removed');
+  assert.equal(await own.wake(), false);
+});
+
+for (const tenant of [personal, team]) {
+  scenario(tenant.kind + ': approved online PCs never replace the cloud', async t => {
+    const online = { ...pc, status: 'online' };
+    const second = { ...otherPc, status: 'online' };
+    const hostMemory = createHostMemory({ storage: null });
+    for (const host of [online, second]) hostMemory.used(basicAccount.accountId, tenant.id, host);
+    for (const [hosts, inspected, state, id] of [
+      [[online, stoppedCloud], { state: 'stopped' }, 'cloud-stopped', cloud.id],
+      [[online, second, stoppedCloud], { state: 'stopped', reason: 'capacity' }, 'cloud-stopped', cloud.id],
+      [[online, cloud], { state: 'unavailable', reason: 'credit' }, 'cloud-unavailable', cloud.id],
+      [[online], null, 'cloud-stopped', freshCloud],
+      [[online, second], null, 'access-denied', undefined],
+    ]) {
+      const { transport, mounts, requests } = fixture(t, {
+        hostMemory, hosts, account: { ...basicAccount, cloudEnabled: state !== 'access-denied' },
+        send({ path }) { if (path === '/session/cloud-host/' + tenant.id) return json(inspected); },
+      });
+      await transport.connect({ tenantId: tenant.id });
+      assert.equal(transport.hosts.find(host => host.id === online.id).approved, true);
+      assert.equal(transport.status.state, state);
+      assert.equal(transport.status.host?.id, id);
+      if (id) assert.equal(transport.status.host.kind, 'cloud');
+      assert.equal(mounts.length, 0);
+      assert.equal(requests.some(r => r.path.endsWith('/wake')), false);
+      if (!inspected) assert.equal(requests.some(r => r.path.startsWith('/session/cloud-host/')), false);
+    }
+  });
+}
+
 scenario('an account that cannot use the cloud keeps the screen shape: PCs are reachable through a notice state, no host is mounted', async t => {
   const empty = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [] }); } });
   await empty.transport.connect();
@@ -845,76 +1088,6 @@ scenario('an account that cannot use the cloud keeps the screen shape: PCs are r
   await until(() => stopped.mounts.length === 1);
   stopped.mounts[0].report({ state: 'stopped', reason: 'approval' });
   assert.equal(win.last().state, 'approval-required', 'the PC window still asks the PC for approval');
-});
-
-scenario('when the cloud cannot be used, one approved online PC becomes the base', async t => {
-  const onlinePc = { ...pc, status: 'online' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
-  const { transport, mounts } = fixture(t, { hostMemory, hosts: [onlinePc],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason: 'capacity' }); } });
-  await transport.connect();
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, onlinePc.id);
-  assert.equal(transport.status.state, 'connecting');
-});
-
-scenario('when the cloud cannot be used, several approved online PCs ask for a choice', async t => {
-  const first = { ...pc, status: 'online' };
-  const second = { ...pc, id: 'pc-second', name: 'Second PC', status: 'online',
-    origin: 'https://second.example.test', publicKey: 'second-key' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, first);
-  hostMemory.used(basicAccount.accountId, team.id, second);
-  const { transport, mounts } = fixture(t, { hostMemory, hosts: [first, second],
-    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason: 'tenant_credit_exhausted' }); } });
-  await transport.connect();
-  assert.equal(transport.status.state, 'choose-pc');
-  assert.equal(mounts.length, 0);
-  assert.equal(transport.choosePc(second.id), true);
-  await until(() => mounts.length === 1);
-  assert.equal(mounts[0].options.hostId, second.id);
-  assert.equal(mounts[0].options.hostOrigin, second.origin);
-  assert.equal(mounts[0].options.hostKey, second.publicKey);
-  assert.equal(mounts[0].options.relayUrl, basicAccount.relayUrl);
-});
-
-scenario('when the cloud cannot be used and no approved online PC exists, only guidance is shown', async t => {
-  const offlinePc = { ...pc, status: 'offline' };
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.used(basicAccount.accountId, team.id, offlinePc);
-  const { transport, mounts } = fixture(t, { hostMemory, hosts: [offlinePc] });
-  await transport.connect();
-  assert.equal(transport.status.state, 'access-denied');
-  assert.equal(transport.status.reason, 'cloud_hosts_pending');
-  assert.equal(mounts.length, 0);
-});
-
-// クラウドを使えない理由ごとに、PC へ移るか、PC が無いと案内だけになるか
-const cloudUnusableReasons = ['cloud_hosts_pending', 'cloud_off', 'tenant_credit_exhausted', 'capacity', 'unavailable'];
-
-scenario('every reason the cloud cannot be used moves to a PC when one approved online PC exists', async t => {
-  for (const reason of cloudUnusableReasons) {
-    const onlinePc = { ...pc, status: 'online' };
-    const hostMemory = createHostMemory({ storage: null });
-    hostMemory.used(basicAccount.accountId, team.id, onlinePc);
-    const { transport, mounts } = fixture(t, { hostMemory, hosts: [cloud, onlinePc],
-      send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason }); } });
-    await transport.connect();
-    await until(() => mounts.length === 1);
-    assert.equal(mounts[0].options.hostId, onlinePc.id, reason);
-  }
-});
-
-scenario('every reason the cloud cannot be used shows only guidance when no PC can be used', async t => {
-  for (const reason of cloudUnusableReasons) {
-    const offlinePc = { ...pc, status: 'offline' };
-    const { transport, mounts } = fixture(t, { hosts: [cloud, offlinePc],
-      send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason }); } });
-    await transport.connect();
-    assert.equal(mounts.length, 0, reason);
-    assert.ok(['cloud-stopped', 'cloud-unavailable'].includes(transport.status.state), reason);
-  }
 });
 
 scenario('an organization whose only PC is too old for the browser gets an update notice', async t => {

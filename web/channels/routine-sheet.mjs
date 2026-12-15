@@ -1,4 +1,4 @@
-// ルーティンの編集のシート（W5。承認済みのモック 06、docs/specs/host.md「ルーティン」）。
+// ルーティンの編集のシート（W5。承認済みのモック 06、docs/specs/host.md）。
 // 白い <dialog>#routineSheet（広い画面は浮く面、狭い画面は全画面）。いつ（毎日・毎週・間隔・cron・イベント・webhook）・
 // 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・知らせ（core/routines/notice.mjs）・［試しに動かす］［取り消す］［作る］。
 // 操作はすべて routines.* を開いているホストへ呼ぶ（新しい WS コマンドは足さない）。一覧は routine-store.mjs。出来事 routinesChanged で脇・見出し・bot のページが更新される。
@@ -12,6 +12,7 @@
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { remoteInfo } from '../remote-shell.mjs';
+import { hostTimeText } from '../schedule-times.mjs';
 import { runMark } from '../arc.mjs';
 import { backendLogo } from '../side.mjs';
 import { panel, renderMode, isDanger } from '../composer-controls.mjs';
@@ -21,6 +22,7 @@ import { sideChannels } from './side-model.mjs';
 import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHostState, routineStoreEvent } from './routine-store.mjs';
 import { glyph, CLOCK, whenText, stateText, botBlock } from './routine-entry.mjs';
 import * as M from './routine-model.mjs';
+import { isOwnHost } from '../host-ref.mjs';
 
 const SHIELD = 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z';
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
@@ -34,9 +36,9 @@ export function createRoutineSheet(host, { onClose }) {
   let sheet = null;          // 開いているシート { onEvent(ev), focus() }
   let opening = 0;
   let routineId = null;
-  let sheetHostId = 'local';
+  let sheetHostId = null;
 
-  const detailHost = (detail = {}) => normalizeRoutineHost(host, detail.hostId ?? host.viewHostId?.() ?? 'local');
+  const detailHost = (detail = {}) => normalizeRoutineHost(host, detail.hostId ?? host.viewHostId?.());
 
   async function open(detail = {}) {
     // 閉じた直後（close の出来事が届く前）に次の入口が来ても、閉じたシートは「開いている」と見なさない
@@ -44,7 +46,7 @@ export function createRoutineSheet(host, { onClose }) {
     const at = detailHost(detail);
     if (host.blockedHost?.(at)) return;
     if (sheet?.isOpen() && routineId === targetId && sheetHostId === at) { sheet.focus(); return; }
-    if (at !== 'local' && routineHostState(host, at) !== 'ready') return;
+    if (!isOwnHost(at) && routineHostState(host, at) !== 'ready') return;
     const ticket = ++opening;
     const oldSheet = sheet;
     sheet = null;
@@ -78,7 +80,7 @@ export function createRoutineSheet(host, { onClose }) {
   const block = botBlock(host);
   let channelsById = new Map();
   let blockRevision = 0;
-  async function mountBlock(botId, nextHostId = 'local') {
+  async function mountBlock(botId, nextHostId) {
     const at = normalizeRoutineHost(host, nextHostId);
     const revision = ++blockRevision;
     const slot = document.getElementById('botRoutinesSlot');
@@ -149,9 +151,10 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
     promptPlaceholder: t('channels:routines.prompt.placeholder'), mode: t('channels:routines.mode.label'),
     timeout: t('channels:routines.timeout.label'), notify: t('channels:routines.notify.label'),
   }, isNew, CLOCK, {
-    dismiss() {
-      if (modePanel.open) modePanel.hide();
-      else closeSheet();
+    escape() {
+      if (!modePanel.open) return true;
+      modePanel.hide();
+      return false;
     },
     cancel: closeSheet, save, tryRun, remove,
     editName() { fName.fe.hidden = true; },
@@ -359,16 +362,21 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
   const syncKinds = () => { for (const b of kindSeg.querySelectorAll('button')) { const on = b.dataset.when === D.trigger.kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
 
   // ---- いつ（種類ごとの欄）
+  // 次の時刻は、動く時刻を見ている端末の時刻帯で出す（サイドバーと同じ）。ルーティンの時刻帯がこの端末と違うときは、その時刻帯での時刻も添える
+  const nextWhen = (tr, next) => {
+    const there = hostTimeText(next, tr.timeZone);
+    return t('channels:routines.next', { when: whenText(next) }) + (there ? ` (${there})` : '');
+  };
   function nextText(tr) {
     if (tr.kind === 'cron') {
       if (!M.parseCron(tr.expr)) return t('channels:routines.cron.hint');
       const described = M.describeCron(tr.expr);
       const next = M.nextRun(tr);
-      return [described ? cronText(described) : '', next ? t('channels:routines.next', { when: whenText(next) }) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
+      return [described ? cronText(described) : '', next ? nextWhen(tr, next) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
     }
     if (tr.kind === 'daily' || tr.kind === 'weekly') {
       const next = M.nextRun(tr);
-      return next ? t('channels:routines.next', { when: whenText(next) }) : '';
+      return next ? nextWhen(tr, next) : '';
     }
     if (tr.kind === 'interval') return t('channels:routines.interval.hint');
     if (tr.kind === 'event') return t(`channels:routines.event.hint.${tr.on}`);   // i18n-dynamic: channels:routines.event.hint.
@@ -378,8 +386,9 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
     : d.kind === 'weekdays' ? t('channels:routines.cron.weekdays', { time: M.timeText(d.at) })
       : t('channels:routines.cron.weekly', { days: M.daysText(d.days, t), time: M.timeText(d.at) }));
 
+  // 時刻・曜日・式などを直したら、入れた時刻はこの端末の時刻帯で読む（直さない限り、ルーティンの今の時刻帯のまま）
   function updateTrigger(fields) {
-    Object.assign(D.trigger, fields);
+    Object.assign(D.trigger, fields, { timeZone: M.deviceZone() });
     paintTrigger();
   }
 
@@ -420,6 +429,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
       items = [
         { key: 'allday', main: t('channels:routines.interval.allDay'), on: !tr.window, pick: () => {
           delete D.trigger.window;
+          D.trigger.timeZone = M.deviceZone();
           paintTrigger();
         } },
         { key: 'window', main: t('channels:routines.interval.window'), on: Boolean(tr.window),
@@ -674,7 +684,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
   offBtn.onclick = () => setPaused(true);
   openChannelBtn.onclick = () => {
     closeSheet();
-    host.navigate({ kind: 'channel', id: D.channelId, ...(hostId === 'local' ? {} : { hostId }) });
+    host.navigate({ kind: 'channel', id: D.channelId, ...(isOwnHost(hostId) ? {} : { hostId }) });
   };
   kindSeg.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-when]');

@@ -51,6 +51,23 @@ export default async function (t) {
     t.ok('新規スレッドの ID 確定後も設定パスを保ち、鍵を更新する', rebound.AGENT_BROWSER_CONFIG === env.AGENT_BROWSER_CONFIG && rebound.AGENT_BROWSER_SESSION === env.AGENT_BROWSER_SESSION && JSON.parse(await readFile(env.AGENT_BROWSER_CONFIG, 'utf8')).cdp === endpointUrl);
     t.ok('デスクトップ以外では渡さない', await browserEnvironment({ bridge: null, dataDir: dir, sessionId: 'one' }) === null);
     t.ok('指示は中継があるターンだけ', browserInstruction(env, 'ja', (_locale, key) => key) === 'browser.instructions' && browserInstruction(null, 'ja', () => 'wrong') === null);
+    {
+      // プロフィールの一覧: 使ってよいものが 2 つ以上のときだけ、選び方の文と一覧（表示名・フォルダー名・メモ）を足す
+      const say = (_locale, key, params = {}) => `${key}${Object.keys(params).length ? JSON.stringify(params) : ''}`;
+      const one = [{ name: '個人', dir: 'Default', note: '' }];
+      const two = [...one, { name: '仕事', dir: 'Profile 1', note: '社内サイト用' }];
+      t.ok('プロフィールが 0・1 つなら一覧も選び方も足さない', browserInstruction(env, 'ja', say) === 'browser.instructions' && browserInstruction(env, 'ja', say, one) === 'browser.instructions' && browserInstruction(env, 'ja', say, null) === 'browser.instructions');
+      const text = browserInstruction(env, 'ja', say, two);
+      const plain = (_locale, key, p = {}) => (key.endsWith('.item') ? `${p.name}[${p.dir}]${p.note}` : key.endsWith('.note') ? `|${p.note}` : key.endsWith('.list') ? `LIST:${p.list}` : key.endsWith('.separator') ? ';' : key);
+      t.ok('2 つ以上なら選び方と、表示名・フォルダー名・メモの一覧を足す', browserInstruction(env, 'ja', plain, two) === 'browser.instructions\nbrowser.profile.choose\nLIST:個人[Default];仕事[Profile 1]|社内サイト用' && text.startsWith('browser.instructions\nbrowser.profile.choose\n'));
+      // 実際の訳での形（ja・en）
+      const { agentT } = await import('../../core/i18n.mjs');
+      const ja = browserInstruction(env, 'ja', agentT, two).split('\n');
+      const en = browserInstruction(env, 'en', agentT, two).split('\n');
+      t.ok('実際の訳: ja・en とも選び方の文と一覧の行（表示名 [フォルダー名] · メモ）が出る',
+        ja.length === 3 && ja[1].includes('use_browser_profile') && ja[1].includes('close_browser_window') && ja[2].endsWith('個人 [Default]、仕事 [Profile 1] · 社内サイト用')
+        && en.length === 3 && en[1].includes('use_browser_profile') && en[2].endsWith('個人 [Default], 仕事 [Profile 1] · 社内サイト用'));
+    }
   } finally {
     for (const socketDir of socketDirs) await rm(socketDir, { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });

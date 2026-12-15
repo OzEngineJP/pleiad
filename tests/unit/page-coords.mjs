@@ -1,15 +1,13 @@
+import { makeEnv } from '../lib/window-env.mjs';
+import { mountChromeSurfaceFixture } from '../lib/chrome-surface-fixture.mjs';
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
+import { setupChromePanel, createWindowTable } from '../../web/chrome-panel.mjs';
 // 映像の座標の変換（web/page-coords.mjs）。前の内蔵ブラウザーの全面の表示から引っ越した前後で同じ値を返す。
 // 下の期待値は、引っ越す前の関数で出したもの。
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { containRect, pageMetadata, toPageCoords, toPageDelta } from '../../web/page-coords.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
-
 export const name = 'page-coords';
-export const title = '映像の座標の変換（web/page-coords.mjs）: 引っ越しの前後で同じ値・ページの倍率で割る・使う側の import';
+export const title = '映像上の点と移動量をページの倍率に合わせる';
 
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 const sameRect = (a, b) => ['left', 'top', 'width', 'height'].every(k => near(a[k], b[k]));
@@ -54,8 +52,37 @@ export default async function (t) {
   t.ok('倍率 1・倍率の無い metadata はそのまま', JSON.stringify(pageMetadata({ deviceWidth: 390, deviceHeight: 700, offsetTop: 56, pageScaleFactor: 1 })) === JSON.stringify({ deviceWidth: 390, deviceHeight: 700, offsetTop: 56, pageScaleFactor: 1 })
     && pageMetadata({ deviceWidth: 390, deviceHeight: 700 }).deviceWidth === 390 && pageMetadata({}).offsetTop === 0);
   t.ok('移動量も倍率で割る', near(toPageDelta(10, { left: 0, top: 0, width: 393, height: 700 }, wide), 10 / 0.4010204076766968));
-  t.ok('screencast-frame.mjs・chrome-panel.mjs は metadata を pageMetadata で直してから使う', /pageMetadata\(getFrame/.test(read('web/screencast-frame.mjs')) && (read('web/chrome-panel.mjs').match(/pageMetadata\(frameMeta/g) ?? []).length >= 2);
 
-  // 使う側は page-coords.mjs から読む
-  t.ok('chrome-panel.mjs は page-coords.mjs から読む', /from '\.\/page-coords\.mjs'/.test(read('web/chrome-panel.mjs')));
+  const env = makeEnv();
+  let active;
+  try {
+    const calls = [];
+    const operations = createSideToolOperations({ request: async (name, args) => {
+      calls.push({ name, ...args });
+      return { state: { suspended: false } };
+    } }).browser;
+    const windows = createWindowTable();
+    windows.apply({ sessionId: 'conv', windows: 1, windowIds: [7], currentWindowId: 7 });
+    const panel = setupChromePanel({
+      mountSurface: mountChromeSurfaceFixture, operations, windows, session: () => 'conv',
+      preview: { openPanel(view) { active = view; }, panelOpen: () => Boolean(active) },
+    });
+    panel.mountBrowserChrome(document.createElement('div'), document.createElement('div'));
+    panel.useInput({ phone: () => false });
+    panel.open();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const metadata = { deviceWidth: 400, deviceHeight: 300, pageScaleFactor: 0.5 };
+    panel.onMessage({ source: 'chrome', sessionId: 'conv', type: 'frame', seq: 1, data: 'AAAA', metadata });
+    const screen = active.body.querySelector('.cp-screen');
+    screen.querySelector('.cp-frame').getBoundingClientRect = () => ({ left: 10, top: 20, width: 400, height: 300 });
+    const point = panel.toScreen({ x: 200, y: 100 });
+    t.ok('パネルが倍率を戻した大きさと映像上の位置を返す', panel.frameSize().width === 800 && point.x === 110 && point.y === 70, JSON.stringify(point));
+    screen.dispatchEvent(new window.WheelEvent('wheel', { clientX: 110, clientY: 70, deltaY: 15 }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const sent = calls.find(call => call.input?.type === 'scroll');
+    t.ok('映像上のホイール操作を会話のページ座標で送る', sent?.sessionId === 'conv' && sent.input.x === 200 && sent.input.y === 100 && sent.input.dy === 30, JSON.stringify(calls));
+  } finally {
+    active?.onClose();
+    env.restore();
+  }
 }

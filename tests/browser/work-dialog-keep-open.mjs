@@ -10,6 +10,7 @@
 //   「筋が作り直される」のを 15 秒待って timeout した（running の配信は、中身が変わらないと送らなくなった = 7d0ef930 より前に書いた試験だった）
 // 実行: node tests/browser/work-dialog-keep-open.mjs   （会話の agent-browser の窓を使う。WORK_DIALOG_KEEP_SHOTS=<dir> で画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +73,8 @@ try {
     { tool: 'Read', input: { file_path: 'D:/x/a.mjs' }, result: '1\ta', ms: 50 },
     { tool: 'Grep', input: { pattern: 'foo' }, result: 'No matches found', ms: 50 },
     { tool: 'Bash', input: { command: 'node a.mjs' }, result: 'hello from a', ms: 50 },
-    { text: 'ここまで調べました。' },
+    // ホバーできない環境は長押しメニューのため本文を選べない。どちらでも選べるインラインコードを使う。
+    { text: '`ここまで調べました。`' },
     { tool: 'Read', input: { file_path: 'D:/x/b.mjs' }, result: '1\tb', ms: 50 },
     { tool: 'Bash', input: { command: 'node b.mjs' }, result: 'hello from b', ms: 50 },
     { tool: 'Edit', input: { file_path: 'D:/x/gate1.txt' }, result: 'edited', ms: 50, ask: true },

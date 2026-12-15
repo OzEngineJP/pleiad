@@ -122,8 +122,8 @@ export function createSessionTodo(o) {
   const { canvas, svg, measBox } = o.mountCanvas(canvasHost, startCanvasGesture);
   // 成果物の表示（頭の「成果物」）は中身の末尾に描く。リスト・フローの間は空
   const renderArtifacts = frame.renderArtifacts;
-  const invoke = async (op, args = {}) => {
-    const response = await o.invoke(op, args);
+  const invoke = async (op, args = {}, options) => {
+    const response = await o.invoke(op, args, options);
     return response?.result ?? response;
   };
   let directBotOwner = null;
@@ -136,13 +136,13 @@ export function createSessionTodo(o) {
     get items() { return o.items ? o.items.get() : localItems; },
     set items(next) { if (o.items) o.items.set(next); else localItems = next; },
   };
-  let conversationId = null, conversationRev = -1, conversationStats = { done: 0, n: 0 }, boardActive = false;
+  let conversationId = null, conversationRev = -1, conversationStats = { done: 0, n: 0 }, boardActive = false, needsOpenReload = false;
   const listScope = key => key?.startsWith('list:');
   const botScope = key => key?.startsWith('bot:');
-  const nativeCall = (verb, key, args = {}) => listScope(key)
-    ? invoke(`todoLists.${verb}`, { listId: key.slice(5), ...args })
-    : botScope(key) ? invoke(`todos.${verb}`, { botId: key.slice(4), ...args })
-    : invoke(`todos.${verb}`, { sessionId: key, ...args });
+  const nativeCall = (verb, key, args = {}, options) => listScope(key)
+    ? invoke(`todoLists.${verb}`, { listId: key.slice(5), ...args }, options)
+    : botScope(key) ? invoke(`todos.${verb}`, { botId: key.slice(4), ...args }, options)
+    : invoke(`todos.${verb}`, { sessionId: key, ...args }, options);
   const badges = new Map();       // id → { text, backend }（AI が変えた印。パネルを閉じるまで）
   const unseen = new Set();       // 閉じている間に AI が変えた id（開いたときに光らせる）
   /**
@@ -168,6 +168,8 @@ export function createSessionTodo(o) {
   let artsShown = false, artsChecked = null;
   /** 書き込み中の会話（会話ごとに 1 本。A の更新中でも B は操作できる） */
   const busy = new Set();
+  /** 今走っている読み込み（会話と token）。open() が、同じ会話の最新の読み込みを待つか判断するためだけに持つ */
+  let listFlight = null;
   const V = { x: 0, y: 0, z: 1, mode: 'home' };
   let flowCamera = null;
   const els = new Map(), edgeEls = new Map(), edges = new Map();
@@ -670,12 +672,13 @@ export function createSessionTodo(o) {
     for (const [id, node] of els) if (!ids.has(id)) { els.delete(id); node.style.transition = 'opacity 120ms'; node.style.opacity = '0'; node.style.pointerEvents = 'none'; setTimeout(() => node._unmount(), 130); }
     const st = stats();
     const unavailable = listScope(S.session) && S.rev < 0;
+    const loading = isOpen && !boardActive && S.session && S.rev < 0;
     countEl.textContent = !boardActive && st.n ? `${st.done}/${st.n}` : '';
-    emptyEl.hidden = st.n > 0;
+    emptyEl.hidden = st.n > 0 || loading;
     seg.hidden = boardActive || st.n === 0;
-    editBtn.hidden = boardActive || unavailable;
-    body.hidden = unavailable;
-    nativeStatus.hidden = !unavailable;
+    editBtn.hidden = boardActive || unavailable || loading;
+    body.hidden = unavailable || loading;
+    nativeStatus.hidden = !(unavailable || loading);
     const current = flowView() ? 'flow' : linksView() ? 'links' : 'list';
     for (const b of seg.children) { const on = b.dataset.v === current; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
     if (isOpen) { apply(anim, how); ensureOrigins(); }
@@ -757,18 +760,40 @@ export function createSessionTodo(o) {
   }
   async function reload() {
     const sid = S.session;
-    if (!sid) return;
+    if (!sid) return false;
     const token = ++S.loading;
+    const flight = { sid, token };
+    listFlight = flight;
     try {
-      const out = await nativeCall('list', sid);
-      if (S.session !== sid || token !== S.loading || !out?.items || out.rev < S.rev) return;
+      return await readList(sid, token, !isOpen);
+    } finally {
+      if (listFlight === flight) listFlight = null;
+    }
+  }
+  /** 今の会話の、最新の読み込みが走っているか（古い会話・先に追い越された読み込みは数えない） */
+  const listInFlight = () => !!listFlight && listFlight.sid === S.session && listFlight.token === S.loading;
+  async function readList(sid, token, background) {
+    if (isOpen && S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
+    try {
+      const out = await nativeCall('list', sid, {}, background ? { background: true } : undefined);
+      if (S.session !== sid || token !== S.loading || !out?.items || out.rev < S.rev) return false;
+      const firstOpen = isOpen && S.rev < 0;
+      needsOpenReload = false;
       setItems(out.items, out.rev);
       refresh(isOpen ? undefined : false);
-      if (isOpen && !boardActive) flashUnseen();
+      if (isOpen && !boardActive) {
+        if (firstOpen) shown();
+        else flashUnseen();
+      }
       if (peekTodoReveal()) tryReveal();
       return true;
-    } catch {
-      if (S.session === sid && token === S.loading && listScope(sid)) {
+    } catch (error) {
+      if (S.session !== sid || token !== S.loading) return false;
+      if (background) {
+        needsOpenReload = true;
+        if (isOpen && error?.messageKey === 'stopped.background') return readList(sid, token, false);
+      }
+      if (isOpen) {
         nativeStatus.textContent = t('todoTabs.listFailed');
         refresh(false);
       }
@@ -1285,7 +1310,15 @@ export function createSessionTodo(o) {
     placeTop();
     root.hidden = false; root.classList.remove('out'); root.classList.add('in');
     if (narrow.matches) veil.classList.add('on');
-    if (!boardActive) shown();
+    if (!boardActive) {
+      // 止まったクラウドで裏の読み取りが断られたときは、開いた操作として全件を読み直す。読めていれば今ある中身をそのまま出す
+      if (S.rev < 0 || needsOpenReload) {
+        if (!listInFlight()) void reload();
+        else if (S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
+        refresh(false);
+      }
+      else shown();
+    }
     paintDot(); tabs.refresh();
     (edit ? editBtn : closeBtn).focus({ preventScroll: true });
   }
@@ -1433,7 +1466,7 @@ export function createSessionTodo(o) {
     if (isOpen) tabs.refresh();
     if (S.session === conversationId) return reload();
     const sid = conversationId;
-    if (sid) void nativeCall('list', sid).then(out => {
+    if (sid) void nativeCall('list', sid, {}, isOpen ? undefined : { background: true }).then(out => {
       if (conversationId !== sid) return;
       updateConversationStats(out.items, out.rev);
       paintDot();

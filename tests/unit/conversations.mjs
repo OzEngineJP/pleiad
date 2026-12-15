@@ -721,6 +721,18 @@ export async function abandonedSessionContracts() {
     await assert.rejects(guarded.runTurn({ ...base, sessionId: guardedId, prompt: 'x' }), new RegExp(ghost));
     assert.equal((await conversation(guardedId)).nativeId, ghost, `${label} では nativeId を外さない`);
   }
+  // Claude 以外でも、記録の有無を確かめる口（transcriptFileMissing）を持つ接続先は同じ道で救う（Devin は夜の整理が古い会話を消す）
+  {
+    const devinLike = { ...native, id: 'devin', async transcriptFileMissing(id) { return id === 'devin-swept'; } };
+    const swept = wrapBackend(devinLike);
+    const sweptId = await createConversation(devinLike, {});
+    Object.assign(await conversation(sweptId), { nativeId: 'devin-swept', segments: [{ backend: 'devin', nativeId: 'devin-swept' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
+    calls.length = 0; rebuildReports.length = 0;
+    await swept.runTurn({ ...base, sessionId: sweptId, prompt: 'after-sweep' });
+    assert.ok(calls.every(c => c.sessionId !== 'devin-swept'), '消えた Devin の会話を resume しない');
+    assert.ok(rebuildReports.some(info => info.kind === 'recover' && info.phase === 'complete'), '記録から組み立て直して新しい会話へ引き継ぐ');
+    assert.match(calls.at(-1).prompt, /kept[\s\S]*after-sweep/, '本文は記録から引き継ぐ');
+  }
   // 言い切れなかったのに、Claude が resume を断った（nativeUnusable。プロンプトは渡す前）ときは、記録からの引き継ぎで 1 回だけやり直す。二重には送らない
   {
     const refusing = { ...native, async transcriptFileMissing() { return null; },

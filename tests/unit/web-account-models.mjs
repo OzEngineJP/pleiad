@@ -7,10 +7,8 @@ import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 //   - web/ui/channels/ChannelComposer.tsx: 宛先・設定のチップを持たず、語彙を取りに行かない
 //   - web/history-pane.mjs / web/client.mjs: 作業の詳細（読むだけの筋）の発言者のモデル名は、会話のアカウントの一覧で引く
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
 import { lang, setLanguage, t as tr } from '../../web/i18n.mjs';
 import { modelDisplayName } from '../../web/composer-labels.mjs';
-import { cutFunction, readClientAndLiveTurn, readHistoryPane } from '../lib/cut-source.mjs';
 import { routingLine, skippedPhrase, parseRoutingFailure, routingFailureView, retryOptions } from '../../web/delegation-routing-view.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { COMPOSER_PARTS, rememberComposerTemplate } from '../../web/composer/composer.mjs';
@@ -19,6 +17,10 @@ import { N, stubPickerGeometry } from '../lib/dom-stub.mjs';
 import { keepProps } from '../lib/keep-props.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder } from '../../core/bots/routing.mjs';
 import { parseCandidate } from '../../core/delegation-routing.mjs';
+import { withReactHistory, historyBodies } from '../lib/history-react.mjs';
+import { createMainHistory, mountHistoryView } from '../../web/conversation-presentation.mjs';
+import { createClientWorkDetail } from '../../web/work-detail.mjs';
+import { createDelegateCards } from '../../web/history/delegate-cards.mjs';
 
 export const name = 'web-account-models';
 export const title = '画面: 委譲設定・委譲表示・bot ページ・スレッド入力欄のアカウント別モデル一覧';
@@ -226,44 +228,50 @@ export default async function (t) {
     // アカウント別の語彙・モデルの保存・互換の接続先・スレッド入力欄の配線は tests/browser/bot-model-pick.mjs と tests/browser/react-bot-page.test.tsx が見る
 
     // ---- 作業の詳細（読むだけの筋）の発言者のモデル名は、会話のアカウントの一覧で引く（最後に読んだ別アカウントの一覧で引かない）
-    {
-      const source = readClientAndLiveTurn();
-      const whoSpan = { textContent: '' };
+    await withReactHistory(async () => {
       const asked = [];
       // 一覧の行の名前が、id の形から読んだ名前（Mythos 5.2）と違う形にして、どの一覧で引いたかを見分ける
       const vocabs = {
         verified: { models: { 'claude-mythos-5-2': { label: 'Mythos 5.2（一覧の名前）' } } },
         plain: { models: { sonnet: { label: 'Sonnet 5.5' } } },
       };
-      const context = vm.createContext({
-        systemHistoryNode: () => undefined,
-        historyBodies: null,
-        aiMsg: () => ({ querySelector: () => whoSpan, append() {} }),
-        modelDisplayName,
-        backendVocab: (backend, account) => { asked.push([backend, account]); return vocabs[account] ?? null; },
-        toolNodes: () => [], subagentToolsOf: () => new Set(), activeBackendId: () => 'claude', currentSession: () => 's1',
-      });
-      vm.runInContext(`${cutFunction(readHistoryPane(), 'historyRow')}\nthis.historyRow = historyRow;`, context);
-      const speak = (account, extra = {}) => {
-        whoSpan.textContent = '';
-        context.historyRow({ role: 'assistant', model: 'claude-mythos-5-2', toolCalls: [] }, { readonly: true, backend: 'claude', account, ...extra });
-        return whoSpan.textContent;
+      const deps = {
+        state: { current: 'target', stopping: new Set() }, thread: document.querySelector('main'), log: document.body,
+        $: () => document.body, sessionStore: {}, historyBodies: historyBodies(), mountHistoryView,
+        systemHistoryNode: () => undefined, subagentToolsOf: () => new Set(), activeBackendId: () => 'claude',
+        itemAccount: item => item.account, syncWorkEntry() {}, stripActions() {},
+        aiMsg: () => {
+          const node = el('div', 'm ai');
+          node.innerHTML = '<div class="who"><span></span></div>';
+          return node;
+        },
+        cachedVocabFor: (backend, account) => { asked.push([backend, account]); return vocabs[account] ?? null; },
+      };
+      const { mainView } = createMainHistory(deps);
+      const pane = mainView.historyPane;
+      const speak = (account, source = pane) => {
+        const { node } = source.historyRow({ role: 'assistant', model: 'claude-mythos-5-2', toolCalls: [] }, { readonly: true, backend: 'claude', account });
+        return node.querySelector('.who > span:not(.row-be)')?.textContent ?? '';
       };
       t.ok('読むだけの筋: 発言者のモデル名は、会話のアカウントの一覧の名前で出す', speak('verified') === 'Mythos 5.2（一覧の名前）' && asked.at(-1)?.join('|') === 'claude|verified', JSON.stringify(asked));
       t.ok('読むだけの筋: 一覧に無いモデルは、そのアカウントの一覧でも別のアカウントの一覧の名前を借りず、id の形から読む', speak('plain') === 'Mythos 5.2' && asked.at(-1)?.join('|') === 'claude|plain', JSON.stringify(asked));
-      whoSpan.textContent = '';
       asked.length = 0;
-      context.historyRow({ role: 'assistant', model: 'claude-mythos-5-2', toolCalls: [] }, { backend: 'claude', account: 'verified' });
-      t.ok('読むだけの筋でない行（メインパネル）は発言者の名前を替えず、一覧も引かない', whoSpan.textContent === '' && asked.length === 0);
+      const mainRow = pane.historyRow({ role: 'assistant', model: 'claude-mythos-5-2', toolCalls: [] }, { backend: 'claude', account: 'verified' });
+      t.ok('読むだけの筋でない行（メインパネル）は発言者の名前を替えず、一覧も引かない',
+        (mainRow.node.querySelector('.who > span:not(.row-be)')?.textContent ?? '') === '' && asked.length === 0, JSON.stringify(asked));
 
-      // 配線: 詳細の筋・子の会話の面・主の面が、会話のアカウントの一覧（cachedVocabFor）を引く。最後に読んだ一覧（state.vocab）を引かない
-      const body = (name) => cutFunction(source, name);
-      t.ok('詳細の筋は historyRow へ項目のアカウントを渡す', body('readonlyThread').includes('account: itemAccount(item)'));
-      t.ok('子の会話の面の backendVocab は、その会話のアカウントの一覧を引く', body('createModalChildView').includes('backendVocab: (backend, acct = \'\') => dependencies.cachedVocabFor(backend, acct || account)'));   // 作業の詳細は web/work-detail.mjs の factory。client の部品は dependencies 越しに読む
-      t.ok('主の面の backendVocab も、渡されたアカウントの一覧を引く', source.includes('backendVocab: (backend, account = \'\') => cachedVocabFor(backend, account)')
-        && !source.includes('backendVocab: (backend) => state.vocab.get(backend)'));
-      t.ok('固定の委譲の内訳の承認モードの見出しも、委譲先のアカウントの一覧を引く', body('pinnedFacts').includes('cachedVocabFor(routing.target.backend, routing.target.account ?? task.account ?? \'\')'));
-    }
+      const child = createClientWorkDetail(deps).createModalChildView({
+        childId: 'c', backend: 'claude', account: 'verified',
+      }, el('div'));
+      t.ok('子の会話は子のアカウントを使い、行で指定された場合はそちらを使う',
+        speak('', child.historyPane) === 'Mythos 5.2（一覧の名前）' && speak('plain', child.historyPane) === 'Mythos 5.2');
+      vocabs.verified.modes = { test: { label: '委譲先の承認モード' } };
+      const cards = createDelegateCards({ cachedVocabFor: deps.cachedVocabFor, taskById: () => ({ mode: 'test', account: 'plain' }) });
+      const facts = cards.pinnedFacts(el('div'), { target: { backend: 'claude', account: 'verified' } });
+      t.ok('固定の委譲の承認モードは委譲先のアカウントの名前を使う', facts.mode === '委譲先の承認モード');
+      child.dispose();
+      mainView.dispose();
+    })(t);
   } finally {
     for (const restore of restores) restore();
     await setLanguage(prevLang);

@@ -5,11 +5,12 @@ import {
   REMOTE_LIST_ROWS, REMOTE_LIST_MIN_INTERVAL_MS,
 } from '../../web/remote-session-lists.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'remote-session-lists';
 export const title = '脇の一覧: ほかのホストの会話の取得（既定では 0 回・止まったクラウドは起こさない・60 秒の下限・50 行）';
 
-const LOCAL = { id: 'local', name: 'この PC', state: 'ready', askable: true };
+const LOCAL = { id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC', state: 'ready', askable: true };
 const STUDIO = { id: 'studio', name: 'Studio', state: 'ready', askable: true };
 const MAC = { id: 'mac', name: 'MacBook', state: 'ready', askable: true };
 const CLOUD = { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped', askable: false };
@@ -50,7 +51,11 @@ function harness({ hosts, hostPass = () => true, view = CHATS, connections = {},
     connectionOf: (hostId) => { env.opened.push(hostId); return connections[hostId] ?? (connections[hostId] = fakeConnection('ready', [rowsOf(3, hostId)])); },
     createSync: createSessionListSync,
     publish: (hostId, rows) => { env.publishLog.push([hostId, rows]); if (rows) env.published.set(hostId, rows); else env.published.delete(hostId); },
-    schedule: (fn) => { env.queue.push(fn); return () => {}; },
+    schedule: (fn) => {
+      const entry = () => fn();
+      env.queue.push(entry);
+      return () => { const i = env.queue.indexOf(entry); if (i >= 0) env.queue.splice(i, 1); };
+    },
     now: () => env.clock,
     setTimer: (fn, delay) => { const timer = { fn, delay, at: env.clock + delay }; env.timers.push(timer); return timer; },
     clearTimer: (timer) => { const i = env.timers.indexOf(timer); if (i >= 0) env.timers.splice(i, 1); },
@@ -71,6 +76,8 @@ function harness({ hosts, hostPass = () => true, view = CHATS, connections = {},
 const commandsOf = (c) => c.calls.filter((x) => x.name === 'listSessions');
 
 export default async function (t) {
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
+  t.after?.(() => setOwnHostSource(null));
   // ---- 門（remoteListTargets）
   const open = { ...CHATS };
   t.ok('門: すべて満たすホストだけ通る（local は外れる）',
@@ -78,7 +85,7 @@ export default async function (t) {
   t.ok('組織のクラウドだけならその会話を読む', remoteListTargets({ hosts: [CLOUD], view: open })[0] === CLOUD);
   t.ok('門: 手元だけなら通さない', remoteListTargets({ hosts: [LOCAL], view: open }).length === 0);
   t.ok('門: 絞り込みに入らないホストは通さない（デスクトップの既定＝この PC だけ）',
-    remoteListTargets({ hosts: [LOCAL, STUDIO], hostPass: (id) => id === 'local', view: open }).length === 0);
+    remoteListTargets({ hosts: [LOCAL, STUDIO], hostPass: (id) => id === 'hostownzzzzzzzzzzzzl56od73', view: open }).length === 0);
   t.ok('門: 止まっているクラウドは通す（起こさず stopped-read から読む）', remoteListTargets({ hosts: [LOCAL, CLOUD], view: open }).map((h) => h.id).join() === 'cloud');
   t.ok('門: 止まっていないのに askable でないホストは通さない', remoteListTargets({ hosts: [LOCAL, { ...CLOUD, state: 'offline' }], view: open }).length === 0);
   t.ok('門: チャットの面でなければ通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, face: 'channels' } }).length === 0);
@@ -98,7 +105,7 @@ export default async function (t) {
 
   // ---- デスクトップの既定（この PC だけを見ている）: 問い合わせも口を張ることも 0 回
   {
-    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'local' });
+    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'hostownzzzzzzzzzzzzl56od73' });
     h.lists.onShown();
     h.lists.onHostsChanged();
     h.listeners.get('doc:visibilitychange')?.();
@@ -220,7 +227,7 @@ export default async function (t) {
     await h.flush();
     t.ok('同じ ready の繰り返し（能力の読み込みなど）は取り直しにならない', commandsOf(conn).length === 1 && h.queue.length === 0);
     conn.set('offline');
-    t.ok('切れたら、そのホストの行を消す', !h.published.has('studio') && h.publishLog.at(-1)[0] === 'studio' && h.publishLog.at(-1)[1] === null);
+    t.ok('切れても、そのホストの行を保つ', h.published.get('studio')?.length === 3 && h.publishLog.at(-1)[1]?.length === 3);
     conn.set('ready');
     await h.flush();
     t.ok('つなぎ直したら、全部から取り直す', commandsOf(conn).length === 2 && !('since' in commandsOf(conn)[1].args) && h.published.get('studio')?.length === 3);
@@ -231,10 +238,10 @@ export default async function (t) {
     const h = harness({ hosts: [LOCAL, STUDIO, MAC] });
     await h.lists.refresh({ force: true });
     t.ok('2 つのホストを取る', h.published.size === 2 && h.lists.size === 2);
-    h.hosts = [LOCAL, STUDIO, { ...MAC, askable: false, state: 'offline' }];
+    h.hosts = [LOCAL, STUDIO, { ...MAC, askable: false, state: 'no-access' }];
     h.lists.onHostsChanged();
     await h.flush();
-    t.ok('届かなくなったホストの行を消し、口の聞き手も外す', !h.published.has('mac') && h.published.has('studio') && h.connections.mac.listenerCount() === 0 && !h.lists.has('mac'));
+    t.ok('権限を失ったホストの行を消し、口の聞き手も外す', !h.published.has('mac') && h.published.has('studio') && h.connections.mac.listenerCount() === 0 && !h.lists.has('mac'));
     h.hosts = [LOCAL];
     h.lists.onHostsChanged();
     await h.flush();
@@ -244,7 +251,7 @@ export default async function (t) {
   {
     const h = harness({ hosts: [LOCAL, STUDIO] });
     await h.lists.refresh({ force: true });
-    h.hostPass = (id) => id === 'local';
+    h.hostPass = (id) => id === 'hostownzzzzzzzzzzzzl56od73';
     h.lists.onHostsChanged();
     await h.flush();
     const sent = commandsOf(h.connections.studio).length;
@@ -367,7 +374,7 @@ export default async function (t) {
   }
   // デスクトップの既定（この PC だけを見ている）: 切り替えても問い合わせは 0 回
   {
-    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'local' });
+    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'hostownzzzzzzzzzzzzl56od73' });
     h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
     await h.flush();
     t.ok('既定のこの PC では、切り替えてもほかのホストの口を張らない（0 回）', h.opened.length === 0 && h.lists.size === 0);
@@ -409,6 +416,15 @@ export default async function (t) {
   }
 
   // ---- 後始末
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO] });
+    h.lists.onShown();
+    t.ok('最初の描画の後に回した取得が待っている', h.queue.length === 1);
+    h.lists.dispose();
+    t.ok('dispose で、最初の描画の後に回した取得を止める', h.queue.length === 0);
+    await h.flush();
+    t.ok('止めた取得は走らない', h.opened.length === 0);
+  }
   {
     const h = harness({ hosts: [LOCAL, STUDIO] });
     await h.lists.refresh({ force: true });

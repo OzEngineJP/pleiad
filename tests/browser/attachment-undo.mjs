@@ -9,6 +9,7 @@
 // ごみ箱へ移す・戻すのあとは使用量（帯）を読み直す。
 // 前提: ビルド済みの web/generated（vite build）。実行: node tests/browser/attachment-undo.mjs
 // PLEIAD_TEST_ATTACH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像（知らせが出ている所）を書き出す。
+import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -300,6 +301,7 @@ try {
       const copy = withCopy.find(item => !fixture.order.includes(item));
       assert.ok(copy, '複製したブロックが出ない');
       assert.equal(withCopy.indexOf(copy), withCopy.indexOf(blockId.image) + 1, '複製は元の直後に入る');
+      await page.locator('img.wp-image').nth(1).waitFor();
       assert.equal(await page.locator('img.wp-image').count(), 2, '複製の画像が出ていない');
       await until(() => plusOrder().includes(copy));
       blockId.copy = copy;

@@ -1,4 +1,94 @@
 {
+  "stopped": {
+    "unavailable": "停止中のため使えません。起動すると使えます",
+    "background": "停止中は更新されません。起動すると反映されます"
+  },
+  "cloudSettings": {
+    "pattern": {
+      "scope": {
+        "host": "クラウド"
+      }
+    },
+    "chatgpt": {
+      "hint": "クラウドの Pleiad Agent で、ご自身の ChatGPT プランの利用枠を使います。",
+      "logoutConfirm": "クラウドで ChatGPT からログアウトしますか？",
+      "revokeUnconfirmed": "クラウドからログアウトしました。OpenAI でのアクセス失効は確認できませんでした。"
+    },
+    "settings": {
+      "scopeTitle": {
+        "host": "クラウドの{{name}}"
+      },
+      "plugins": {
+        "fromHost": "クラウドの設定",
+        "pcWide": "クラウド全体の設定です。フォルダーごとには変えられません",
+        "mcpPcWide": "追加・編集・削除はクラウドの設定で行います。ここでは、このフォルダーで使うかどうかを選べます",
+        "hostOnlyFold": "クラウドだけの指示（{{n}}）",
+        "moveToHostAria": "{{name}} をクラウドだけにする",
+        "accountUnsupported": "外部 MCP と Hooks は、クラウドとフォルダーで設定します",
+        "hostOverrideOn": "クラウドでは入にしています",
+        "hostOverrideOff": "クラウドでは切にしています",
+        "skillShadowed": "クラウドの同名の Skill が優先されています",
+        "skillLayer": {
+          "host": "クラウド"
+        }
+      },
+      "nav": {
+        "remote": "クラウドへの接続"
+      },
+      "shell": {
+        "hostNote": "クラウドの設定です。エージェントごとに決めます"
+      },
+      "memory": {
+        "changes": {
+          "scope": "クラウド全体の整理の記録です。"
+        }
+      },
+      "notify": {
+        "pc": {
+          "title": "クラウド",
+          "switch": "クラウド：{{label}}"
+        },
+        "phone": {
+          "empty": "ペアリングしたスマホはありません。ホストと端末 › クラウドへの接続で追加します。"
+        }
+      },
+      "plus": {
+        "syncWhatItem": {
+          "settings": "設定（アカウント全体の値。クラウド・フォルダーだけの値は除く）"
+        }
+      }
+    },
+    "app": {
+      "frame": {
+        "settingsAccountGroup": "アカウントとクラウド"
+      }
+    },
+    "secrets": {
+      "row": {
+        "overridden": "クラウドで上書きされています",
+        "overrides": "クラウドで上書き",
+        "overridesValue": "クラウドで上書き（アカウント: {{value}}）"
+      },
+      "layer": {
+        "host": "クラウド",
+        "apiKeyHostOnly": "API キーはクラウドにだけ保存します。アカウントには置けません。"
+      },
+      "release": {
+        "message": "クラウドの {{name}} を消して、アカウントの値に戻します。"
+      },
+      "leave": {
+        "message": "{{name}} をクラウドだけに移すと、アカウントから外れ、ほかの PC では使えなくなります。",
+        "confirm": "クラウドだけにする",
+        "alternative": "ほかの PC でも使いたいときは、保存先をアカウントのままにして、クラウドには同じ名前で別の値を追加してください。"
+      },
+      "account": {
+        "otherOwner": "クラウドのアカウントは別の持ち主のため、アカウントの項目は同期されません（クラウドでは今のアカウントの値を使います）。"
+      }
+    },
+    "contextRebuild": {
+      "hostOnly": "クラウドの設定です。「クラウド」を選ぶと変えられます"
+    }
+  },
   "pattern": {
     "settingRow": {
       "default": "既定値",
@@ -373,6 +463,7 @@
       },
       "status": {
         "organizeFailed": "記憶を整理できませんでした。",
+        "limitWait": "使用量の上限で {{groups}} 組の整理を待っています。次の再試行は {{at}} です。",
         "billingSkipped": "Plus の利用枠・ワークスペースの都合で、整理を飛ばしています。",
         "billingSkippedOld": "古い発言は整理されないことがあります。"
       },
@@ -442,6 +533,7 @@
       "later": "あとで",
       "blockers": "止めている会話",
       "blockerUntitled": "無題の会話",
+      "switchNow": "今すぐ切り替える",
       "channel": "配布チャネル",
       "channelStable": "正式版",
       "channelBeta": "ベータ",
@@ -2668,6 +2760,17 @@
       "unknownReason": "理由不明",
       "modeSaveFailed": "承認モードを保存できませんでした: {{error}}",
       "historyFailed": "履歴を読めなかった: {{error}}",
+      "bodyUnavailable": "本文を読み込めません: {{reason}} · 送ると起動します",
+      "bodyReason": {
+        "not_found": "クラウドにこの会話の記録がありません",
+        "unsupported_backend": "このエージェントの会話は、止まっている間は読めません",
+        "encrypted": "暗号化された会話は、止まっている間は読めません",
+        "too_large": "記録が大きすぎて、止まっている間は読めません",
+        "restore_failed": "クラウドから記録を戻せませんでした",
+        "restoring": "記録を戻す処理が終わっていません",
+        "no_snapshot": "クラウドに保存された記録がまだありません",
+        "unknown": "クラウドの記録を読めませんでした"
+      },
       "sessionNotFound": "会話が見つかりません"
     },
     "model": {
@@ -3155,8 +3258,7 @@
       "progress": "更新の進捗",
       "view": "更新を見る",
       "later": "あとで",
-      "loading": "会話の読み込みが完了してから更新してください。",
-      "draftNoSession": "下書きを保存する会話を開いてから更新してください。"
+      "draftNotKept": "書きかけの下書きをこの端末に保存できませんでした（空き容量を確認してください）。下書きを失わないよう、更新を止めました。"
     },
     "connLost": "接続が切れました",
     "connLostRelay": "中継につながりません",
@@ -3188,11 +3290,10 @@
       "capacity": { "title": "いまクラウドのホストを起動できません", "body": "空きがありません。しばらくしてから、もう一度起動してください。", "action": "もう一度起動する" },
       "credit": { "title": "クラウドのホストを起動できません", "body": "この組織のクレジットが足りません。組織の管理者に、クレジットの追加を頼んでください。", "action": "もう一度起動する" },
       "hostLimit": { "title": "クラウドのホストを起動できません", "body": "この組織で同時に使えるホストの数に達しています。使っていないホストを止めてから、もう一度起動してください。", "action": "もう一度起動する" },
-      "cloudOff": { "title": "クラウドのホストが止まっています", "body": "このアカウントでは、クラウドのホストを起動できません。許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。" },
-      "cloudPending": { "title": "このアカウントでは、クラウドのホストをまだ使えません", "body": "許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。クラウドが使えるようになるまで待つこともできます。", "action": "もう一度確かめる" },
-      "pickPc": { "title": "使う PC を選んでください", "body": "クラウドのホストを使えないため、許可済みの PC で開きます。" },
+      "cloudOff": { "title": "クラウドのホストが止まっています", "body": "このアカウントでは、クラウドのホストを起動できません。" },
+      "cloudPending": { "title": "このアカウントでは、クラウドのホストをまだ使えません", "body": "クラウドのホストが使えるようになってから、もう一度確かめてください。", "action": "もう一度確かめる" },
       "unavailable": { "title": "クラウドのホストにつながりません", "body": "起動の準備が整っていません。しばらくしてから、もう一度つないでください。", "action": "もう一度つなぐ" },
-      "noHost": { "title": "使えるホストがありません", "body": "Pleiad を入れた PC でこのアカウントにログインし、設定 › リモートの「ほかの端末からの操作を許可する」をオンにすると、ここから使えます。", "action": "もう一度確かめる" },
+      "noHost": { "title": "使えるホストがありません", "body": "このワークスペースで使えるホストがあるか、もう一度確かめてください。", "action": "もう一度確かめる" },
       "hostOffline": { "title": "この PC の Pleiad が起動していません", "body": "PC で Pleiad を開くと、自動でつながります。", "action": "今すぐ確かめる" },
       "approve": { "title": "PC「{{host}}」で、このブラウザーの許可が要ります", "body": "「PC に許可を頼む」を押すと、その PC の画面に許可の窓と確認コードが出ます。PC で「許可する」を押してください。", "action": "PC に許可を頼む" },
       "approving": { "title": "PC「{{host}}」の画面で許可してください", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
@@ -3567,7 +3668,7 @@
       "unverified": {
         "mark": "未確認",
         "count": "未確認 {{n}}",
-        "open": "設定 › コンピューターの操作 を開く",
+        "open": "設定 › {{page}} を開く",
         "reason": {
           "credit": "今月の Pleiad Plus の上限に達しているため、画面の差分だけで待ちました（{{date}} に戻ります）。",
           "creditError": "今月の Pleiad Plus の上限に達したため、問いを確かめられませんでした（{{date}} に戻ります）。",
@@ -3658,6 +3759,8 @@
       "childUnsupported": "このホストは古い版のため、「子にも許可」を保存できません。ホストを更新してください",
       "childLoadingSummary": "読み込み中…",
       "childLoading": "許可の一覧を読み込んでいます…",
+      "childStoppedSummary": "止まっています",
+      "childStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、「子にも許可」を選べます",
       "childLoadFailedSummary": "読み込みに失敗",
       "childLoadFailed": "「子にも許可」の一覧を読み込めませんでした。もう一度開いて確かめてください",
       "childSaveFailed": "「子にも許可」を保存できませんでした",
@@ -3723,6 +3826,8 @@
       "other": "ほかのモデル",
       "notListed": "一覧にありません。Enter でこの ID をそのまま使います。",
       "noList": "一覧がありません。ID を入力してください。",
+      "cloudStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます",
+      "cloudStoppedChip": "クラウド停止",
       "chipTitle": "{{label}}（エージェント・モデル・エフォート。次のターンから適用）",
       "switchedTitle": "安全装置で {{model}} が答えています",
       "loading": "モデルの一覧を読み込んでいます",
@@ -4023,6 +4128,16 @@
       "more": "さらに表示",
       "current": "現在のバージョン"
     },
+    "switch": {
+      "reason": "（{{reason}}）",
+      "waiting": "サーバーの切り替えを待っています{{reason}}",
+      "held": "サーバーの切り替えを保留しています{{reason}}",
+      "incompatible": "サーバーを新しい版へ切り替えられるか確認が必要です{{reason}}",
+      "failed": "サーバーの切り替えが止まりました{{reason}}",
+      "done": "サーバーは前の版で動いています{{reason}}",
+      "next": "動いている作業が終わると自動で切り替えます。次の確認は {{when}} ごろです。急ぐときは「今すぐ切り替える」を押してください。",
+      "hint": "動いている作業が終わると自動で切り替えます。急ぐときは「今すぐ切り替える」を押してください。"
+    },
     "lastChecked": "最終確認：{{when}}",
     "retry": "再試行",
     "settingsHasUpdate": "設定・更新があります",
@@ -4031,6 +4146,9 @@
     "promptAvailable": "Pleiad {{target}} を利用できます",
     "stopsTurns_other": "更新で引き継げない会話が {{count}} 件動いています。終わるまで更新できません",
     "stopsTruncated_other": "長いターンの記録が上限を超え、更新で引き継げない会話が {{count}} 件動いています。ターンが終わるまで更新できません",
+    "stopsApprovals_other": "更新で引き継げない承認待ちが {{count}} 件あります。答えるか取り下げるまで更新できません",
+    "stopsDelegation_other": "更新で引き継げない委譲の作業が {{count}} 件あります。終わるまで更新できません",
+    "stopsBackground_other": "更新で引き継げないバックグラウンド作業が {{count}} 件あります。終わるまで更新できません",
     "notesFailed": "リリースノートを読み込めませんでした。",
     "restartedForUpdate": "更新のため音声通話・コンピューター操作・ビューアーの接続が切れました。必要に応じて再接続してください。"
   },
@@ -4203,7 +4321,11 @@
       "details": "詳細を見る",
       "answer": "回答する",
       "dismiss": "答えずに外す",
-      "reply": "会話で答える",
+      "reply": "返信を書く",
+      "ok": "OK と返す",
+      "okText": "OK です",
+      "removed": "あなた待ちから外しました",
+      "failed": "操作に失敗しました。もう一度お試しください。",
       "close": "閉じる",
       "closeEsc": "閉じる（Esc）",
       "askMark": "この発言はあなたの答えを待っています",
@@ -4481,6 +4603,14 @@
     }
   },
   "apiKeys": {
+    "call": {
+      "title": "通話の返事に使うキー",
+      "note": "bot の設定、スレッドやチャンネルの最近の投稿、通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
+      "missing": "通話の返事に使えるキーがないため、bot が通話で返事できません。",
+      "limit": "今月の Plus の上限に達したため、{{date}} まで bot が通話で返事できません。",
+      "choose": "キーを選ぶ",
+      "nextMonth": "来月"
+    },
     "unnamed": "名前のないキー",
     "loadFailed": "API キーを読み込めませんでした: {{error}}",
     "failed": "操作できませんでした: {{error}}",
@@ -4561,6 +4691,7 @@
       "aria": "{{name}} を使っている所",
       "endpoint": "{{agent}} の接続先「{{name}}」",
       "judge": "委譲先の自動選択",
+      "call": "通話の返事",
       "computer": "wait_until の問い",
       "more": "ほか {{count}} か所",
       "less": "たたむ",
@@ -4568,6 +4699,7 @@
     },
     "effect": {
       "endpoint": "選んでいる会話は選び直しが必要になります",
+      "call": "通話で bot が返事できません",
       "computer": "wait_until の問いは使われず、画面の差分だけで待ちます",
       "judge": "委譲先の自動選択では使われなくなります"
     },
@@ -5587,6 +5719,7 @@
       "sttMissing": "聞き取れなかった部分があります · もう一度話してください",
       "sttRepeat": "続けて {{n}} 回、聞き取れませんでした",
       "sttRepeatHint": "マイクの向きや音量、つながりを確かめてください。",
+      "cloudVoiceCredit": "組織のクレジットが不足したため、この通話の読み上げを停止しました。返事は画面で読めます。",
       "ttsDownloading": "読み上げのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttDownloading": "聞き取りのモデルを取り込んでいます · {{percent}}%（初回だけ）",
       "sttUnavailable": "聞き取りのモデルを使えません",
@@ -5596,6 +5729,8 @@
       "notSent": "いまは送れませんでした",
       "sentOnLeave": "通話を終えたとき、まとめ待ちだった言葉を、話していた会話へ送りました",
       "start": "通話を始められませんでした ·",
+      "capacity": "このホストでは別の通話が進行中です。終了後にもう一度お試しください",
+      "cloudStart": "クラウドで通話を準備できませんでした。もう一度お試しください",
       "startTimeout": "通話の準備が整いませんでした",
       "appUpdate": "このスマホの Pleiad アプリは古いため通話できません ·"
     },
@@ -5605,10 +5740,30 @@
       "saved": "保存しました",
       "failed": "保存できませんでした: {{error}}",
       "callPages": "終わった通話をページに残す",
-      "callPagesHint": "チャンネルの通話が終わったら、書き起こしを「この PC › 通話の記録」のページに残します",
+      "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します",
       "models": {
+        "engine": "読み上げ",
+        "standard": "Supertonic 3（標準）",
+        "download": "Qwen3-TTS 1.7B（初回 約2.3 GB）",
+        "extra": "代読用の Supertonic 3 も約 {{mb}} MB 取り込みます。",
+        "progress": "{{model}} を取り込み中 {{percent}}%",
+        "fallback": "現在は Supertonic 3 で読み上げます。",
+        "unavailable": "対応する GPU が見つかりません。ドライバーを確認してください。",
+        "recheck": "再確認",
+        "space": "ディスクの空き容量を増やしてください。",
+        "memory": "GPU のメモリが不足しています。他のアプリを閉じてください。",
+        "checksum": "モデルの検証に失敗しました。もう一度取り込んでください。",
+        "network": "取得に失敗しました。通信状態を確認してください。",
+        "fallbackFailed": "Supertonic 3 を準備できません。通信状態と空き容量を確認してください。通話の内容は文字で確認できます。",
+        "startFailed": "Qwen3-TTS を準備できませんでした。",
         "tts": "読み上げ · Supertonic 3 · BigScience OpenRAIL-M",
         "restrictions": "利用制限（Attachment A）",
+        "sttEngine": "聞き取りのモデル",
+        "sttStandard": "標準（Nano）",
+        "sttHigh": "高精度（2B・GPU）",
+        "sttDownload": "高精度（2B・GPU）（初回 約 {{size}}）",
+        "sttFallback": "現在は標準（Nano）で聞き取ります。",
+        "sttStartFailed": "高精度（2B）のモデルを準備できませんでした。",
         "voice": "声",
         "language": "聞き取りと読み上げの言語",
         "auto": "自動（画面の言語）",

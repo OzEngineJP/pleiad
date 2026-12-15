@@ -50,7 +50,7 @@ const peopleCatalog = [
 ];
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
-// 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus の docs/ops/workspace-page-sync.md の取り決め）が本文に持てるブロック。
+// 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus 側の workspace-page-sync の文書の取り決め）が本文に持てるブロック。
 // 画像・ファイル・Mermaid・Markdown の表・リンクしたビュー（databaseView）・子ページ・ノートテイカーを含む。それ以外は 400（unsupported_block）、
 // 持たない属性は unsupported_attr、形の誤りは invalid_attr、新しく書いた参照が読めない所を指すと invalid_reference
 // （本物はどれも 400 bad_request で、理由は線に出ない。この偽は理由を WorkspaceError の message に残す）
@@ -175,7 +175,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   fs.mkdirSync(dataDir, { recursive: true });
   const workspaceId = crypto.randomUUID();
   // ワークスペースの一覧（入れた順に GET /v1/tenants が返す）。個人は state.stage をそのまま使う（今までの試験が触る口）
-  const primary = { tenantId, workspaceId, dataDir, name: 'Personal', kind: 'personal', role: 'owner',
+  const primary = { tenantId, workspaceId, dataDir, name: 'Personal', kind: 'personal', role: 'owner', own: true,
     get stage() { return state.stage; } };
   const workspaces = new Map([[tenantId, primary]]);
   const extraDirs = [];
@@ -203,6 +203,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     // restoreFail に { status, body } を入れると、戻す口の次の 1 回がその誤り（容量が足りない 413 workspace_storage_limit など）
     storage: { usage: { usedBytes: 0, limitBytes: 1_000_000_000, filesBytes: 0, hostsBytes: null, hostsKnown: false, canAddCapacity: false },
       usageFail: null, trashed: new Map(), restoreFail: null, trashPurged: null },
+    cloudHosts: [],    // 組織のホスト一覧（host-catalog）へ載せるクラウドのホストの行。tests/lib/cloud-host-screen.mjs が足す
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
@@ -226,7 +227,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   /** 所属が外れた（組織から抜けた・ゲストの共有が解かれた）ことにする。中身は残す */
   const removeWorkspace = id => workspaces.delete(id);
   /** ブラウザー版のセッションが知る所属（GET /session と、作った後の POST /session/workspaces が返す形） */
-  const sessionTenants = () => [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role,
+  const sessionTenants = () => [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role, own: item.own === true,
     ...(item.deleteAt && { deleteAt: item.deleteAt }) }));
   const structural = new Set(['createPage', 'createDatabase', 'deletePage', 'movePage', 'restorePage', 'saveDefinition']);
   const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
@@ -377,8 +378,28 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
 
   plus.route('GET', '/v1/tenants', (req, res) => bearer(req)
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
-      role: item.role, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
+      role: item.role, own: item.own === true, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
+  // PC 版が読むワークスペース別の一覧。GET /v1/hosts と同じ登録から、ここにつないだ PC だけを返す。
+  plus.route('GET', new RegExp('^/v1/tenants/[^/]+/host-catalog$'), (req, res, url) => {
+    if (!bearer(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    const found = workspaces.get(decodeURIComponent(url.pathname.split('/')[3]));
+    if (!found || found.role === 'guest') return send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
+    const hosts = [];
+    for (const host of Object.values(plus.state.hosts)) {
+      const link = host.workspaces?.find(w => w.tenantId === found.tenantId);
+      if (!link || (host.uid !== state.session.uid && !link.shared)) continue;
+      hosts.push({ id: host.hostId, name: host.name, kind: 'pc', status: host.online ? 'ready' : 'offline',
+        publicKey: host.publicKey, workspaces: [{ tenantId: found.tenantId, shared: link.shared === true }] });
+    }
+    // 組織のクラウドのホスト（state.cloudHosts の行: { id, name, status, mine?, ownerName?, tenantId }）。tenantId が合う組織の一覧にだけ載る
+    for (const row of state.cloudHosts) {
+      if (row.tenantId !== found.tenantId) continue;
+      const { tenantId, ...rest } = row;
+      hosts.push({ kind: 'cloud', mine: true, ...rest, workspaces: [{ tenantId, shared: true }] });
+    }
+    return send(res, 200, { hosts, updatesRequired: [] });
+  });
   // 組織の名簿（本物の Plus の GET /v1/tenants/{id}/directory）。ホストが bot の管理の関所（core/plus/org-roles.mjs）で読む。
   // 偽のアカウント（session.uid）だけが、足したときの role で並ぶ。本物と同じく、ゲスト・所属の無い組織は 404
   plus.route('GET', new RegExp('^/v1/tenants/[^/]+/directory$'), (req, res, url) => {

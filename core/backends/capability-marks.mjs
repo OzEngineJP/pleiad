@@ -93,7 +93,7 @@ export const CAPABILITIES = {
   mcpApproval: { valid: oneOf('agent', 'host'), hint: "'agent' or 'host'" },
   login: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['auth'] : []) },
   // Pleiad の画面（設定 › エージェント設定の「CLI のログイン」のカード）の［ログアウト］で、本当に接続先を外せる（auth.logout()）。
-  // 外せないエージェントはカードに［ログアウト］を出さず、端末で打つコマンド（auth.logoutCommand）を案内する（docs/design-system.md「接続先」）
+  // 外せないエージェントはカードに［ログアウト］を出さず、端末で打つコマンド（auth.logoutCommand）を案内する（docs/design-system.md）
   logout: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['auth'] : []) },
   // 会話ごとにアカウントを選べる。token: Pleiad が台帳を持ち、server は account を渡す（Claude。値の名前は歴史的。専用フォルダのログイン）。
   // agent: アカウントごとの置き場でエージェント自身がログインし、server は account（core/agent-accounts.mjs の resolve）を渡す
@@ -101,8 +101,9 @@ export const CAPABILITIES = {
   compatEndpoints: { valid: yes, absent: false, hint: 'true' },
   // true は compact() で圧縮する。prompt は /compact を発言として送る（Claude。server の compactConversation）
   compact: { valid: oneOf(true, 'prompt'), absent: false, hint: "true (with compact()) or 'prompt' (send /compact)", requires: (v) => (v === true ? ['compact'] : []) },
-  // 委譲の子の自動圧縮の閾値を受け取る（runArgs.autoCompactWindow）
-  autoCompactWindow: { valid: yes, absent: false, hint: 'true' },
+  // 委譲の子の自動圧縮の閾値の受け取り方。true は Claude の窓（runArgs.autoCompactWindow）。
+  // token / percent はトークン数の閾値（runArgs.autoCompactThreshold。percent はバックエンドがモデルの長さに対する割合に直す）
+  autoCompactWindow: { valid: oneOf(true, 'token', 'percent'), absent: false, hint: "true (window) or 'token' or 'percent'" },
   // 次の発言の候補をターンの中で受け取る（native）。covered はターンの後に suggestNext で作る
   promptSuggestions: { valid: oneOf('native'), absent: false, covered: true, coveredRequires: ['suggestNext'], hint: "'native'" },
   // 履歴に残さない内部呼出し（記憶の整理・心拍・要約・次の発言の候補・題名。Issue #180。host.internalCall → backend.internalTurn）。
@@ -131,7 +132,7 @@ export const CAPABILITIES = {
   // 走っているターンへ途中で入力を渡せる（runArgs.control.steer。委譲の追加指示・完了通知）。
   // 無いなら追加指示は待機のまま、次のターンの入力として渡す（server.mjs の childTarget。画面は「次のターンで届く」と出す）
   steer: { valid: yes, absent: false, hint: 'true' },
-  // 更新で走っているターンを止めない（無停止の更新。CLI・共有のサーバーを保持役に載せ、新しいサーバーが adoptTurn で付け直す。docs/specs/host.md「保持役と再起動」）
+  // 更新で走っているターンを止めない（無停止の更新。CLI・共有のサーバーを保持役に載せ、新しいサーバーが adoptTurn で付け直す。docs/specs/host.md）
   handover: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['adoptTurn'] : []) },
   // エージェントのブラウザー（会話の Chrome の窓。AGENT_BROWSER_* の環境変数と pleiad_browser と指示）を受け取る（docs/specs/web.md）
   browser: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },

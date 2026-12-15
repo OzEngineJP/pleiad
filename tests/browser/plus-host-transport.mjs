@@ -22,7 +22,7 @@ const plusRoot = process.env.PLEIAD_PLUS_ROOT;
 const runBrowser = webDir && plusRoot && process.env.PLEIAD_APP_WORKSPACE_E2E === '1';
 const runUI = process.env.PLEIAD_PLUS_CHAT_UI_E2E === '1';
 const uid = 'user-1';
-const tenant = { id: '10000000-0000-0000-0000-000000000001', kind: 'personal', name: 'Personal', role: 'owner', pcAllowed: true };
+const tenant = { id: '10000000-0000-0000-0000-000000000001', kind: 'personal', own: true, name: 'Personal', role: 'owner', pcAllowed: true };
 const importPlus = file => import(pathToFileURL(path.join(plusRoot, 'services', file)).href);
 
 async function listen(server, port = 0) {
@@ -208,6 +208,11 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
   assert.equal(pairing.code, await page.evaluate(() => window.fixture.plusHost.status.code));
   await pc.cmd('remotePairingApprove', { id: pairing.id });
   await waitForState('ready');
+
+  assert.equal(await page.evaluate(() => {
+    const { plusHost } = window.fixture;
+    try { plusHost.openChatVoiceSocket(); return false; } catch { return !plusHost.chatVoiceSignal; }
+  }), true, 'PC fallback does not grant cloud voice');
 
   const command = (name, args, options) => page.evaluate(({ name, args, options }) =>
     window.fixture.requestHost(name, args, { timeoutMs: 20_000, ...options }), { name, args, options });

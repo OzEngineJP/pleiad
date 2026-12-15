@@ -58,6 +58,7 @@ export function foldOp(posts, op) {
     if (op.failedWithBody === true && post.turn) post.failedWithBody = true;
     if (typeof op.failure === 'string' && post.turn) post.failure = op.failure;
     if (op.presents !== undefined) post.presents = op.presents;
+    if (op.callEnd && post.notice?.kind === 'callStarted' && op.callEnd.call === post.notice.call) post.callEnd = op.callEnd;
     if (op.attachments !== undefined) post.attachments = op.attachments;
     if (op.mentions !== undefined) post.mentions = op.mentions;
     return post;
@@ -259,7 +260,20 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
       const prefix = (await endsWithNewline(file)) ? '' : '\n';
       await fs.appendFile(file, `${prefix}${JSON.stringify(op)}\n`, 'utf8');
       const post = foldOp(entry.posts, op);
+      if (post?.author?.kind === 'bot') entry.lastBot = null;
       return post ? structuredClone(post) : null;
+    }),
+    // 候補と bot の投稿が同じ間は、直前の問い合わせの答えだけを再利用する。
+    lastBot: (channelId, candidates) => serial(`log:${channelId}`, async () => {
+      const entry = await loadLog(channelId);
+      const key = JSON.stringify([...candidates]);
+      if (entry.lastBot?.key === key) return entry.lastBot.id;
+      let id = null;
+      for (const p of entry.posts.values()) {
+        if (!p.withdrawnAt && !p.deletedAt && p.author?.kind === 'bot' && candidates.has(p.author.botId)) id = p.author.botId;
+      }
+      entry.lastBot = { key, id };
+      return id;
     }),
     snapshot: (channelId) => serial(`log:${channelId}`, async () => [...(await loadLog(channelId)).posts.values()].filter((p) => !p.withdrawnAt)),
     stats: (channelId) => serial(`log:${channelId}`, async () => { const e = await loadLog(channelId); return { posts: e.posts.size, skipped: e.skipped }; }),

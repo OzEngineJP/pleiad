@@ -1,6 +1,7 @@
-// スレッドと空間モデルの画面試験（tests/browser/thread-deck.cjs）を、サーバーとブラウザーを立てて最後まで流す。夜間の CI（test.yml の ui-thread-deck）と手元用。
+// スレッドと空間モデルの画面試験（tests/browser/thread-deck.cjs）を、サーバーとブラウザーを立てて最後まで流す。PR・夜間の CI（test.yml の ui-thread-deck）と手元用。
 // 中身は playwright-cli の run-code 用の式（.cjs）のままにして、ここでは rig の page と url を渡して呼ぶだけ。
 // 実行: npm run build:web のあと node tests/browser/thread-deck.mjs
+import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { startRig } from '../lib/child-modal-rig.mjs';

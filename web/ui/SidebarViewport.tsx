@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { observeElementOffset, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { elementScroll, observeElementOffset, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { createPortal, flushSync } from 'react-dom';
 import { SidebarSearchResult } from './conversation-support/SearchResults';
 import type { createUiStore } from './data/ui-store.mjs';
@@ -60,22 +60,8 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   let update: (layout: Layout) => void;
   let reveal: (index: number) => number | undefined;
   let revealFrame = 0;
+  let revealTop = 0;
   let syncScroll: ((top?: number) => void) | undefined;
-  let maxScroll: ((height?: number) => number) | undefined;
-  let viewportHeight: (() => number) | undefined;
-
-  // The browser scroll limit (scrollHeight - clientHeight) includes the vertical
-  // padding of #groups, but the virtualizer total does not. Read the padding once
-  // (never in the switch path) and keep it: it does not change between faces.
-  let padding: { start: number; end: number } | undefined;
-  const scrollPadding = () => {
-    if (!padding) {
-      const style = getComputedStyle(scroll);
-      padding = { start: parseFloat(style.paddingTop) || 0, end: parseFloat(style.paddingBottom) || 0 };
-    }
-    return padding;
-  };
-  scrollPadding();
 
   function Viewport() {
     const [layout, setLayout] = useState<Layout>();
@@ -84,27 +70,24 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     const virtual = useVirtualizer({
       count: entries?.length ?? 0,
       getScrollElement: () => scroll,
+      // 行の高さを測り直した分も含め、一覧自身が送った位置を覚える。
+      scrollToFn(offset, options, instance) {
+        revealTop = offset + (options.adjustments ?? 0);
+        elementScroll(offset, options, instance);
+      },
       observeElementOffset(instance, callback) {
         // tanstack は scrollend を使わず、最後の scroll の後に cb(その時の位置, false) を遅らせて呼ぶ
         // （isScrollingResetDelay）。面を切り替えた後にそれが届くと、前の面（長い一覧）の位置が
         // 短い一覧に渡り、先頭の行を描かず空きだけが残る。終わりの知らせは今の位置で渡し直す
         // （scroll の最中の値はそのまま。syncScroll は下の callback を直に呼ぶ）。
-        const stop = observeElementOffset(instance, (offset, isScrolling) =>
-          callback(isScrolling ? offset : scroll.scrollTop, isScrolling));
+        const stop = observeElementOffset(instance, (offset, isScrolling) => {
+          // Home などの後に利用者がスクロールしたら、次のフレームで元の行へ引き戻さない。
+          if (isScrolling && Math.abs(offset - revealTop) > 1) cancelAnimationFrame(revealFrame);
+          callback(isScrolling ? offset : scroll.scrollTop, isScrolling);
+        });
         // Moving the list between faces can reset scrollTop without a scroll event.
-        // 一覧が短くなった後は、保存していた位置が下端を超える。ブラウザーに詰められた結果と
-        // 写しがずれないよう、virtualizer が持っている全体の高さと窓の高さで詰めてから渡す。
-        // The height saved with the offset is passed in: ResizeObserver may not
-        // have caught up yet, and clamping with a stale height moves the position.
-        const limit = (height = instance.scrollRect?.height ?? 0) => {
-          if (!(height > 0)) return Infinity;
-          const pad = scrollPadding();
-          return Math.max(0, instance.getTotalSize() + instance.options.scrollMargin - height + pad.start + pad.end);
-        };
-        maxScroll = limit;
-        viewportHeight = () => instance.scrollRect?.height ?? 0;
         syncScroll = (top) => callback(Math.max(0, top ?? scroll.scrollTop), false);
-        return () => { syncScroll = undefined; maxScroll = undefined; viewportHeight = undefined; stop?.(); };
+        return () => { syncScroll = undefined; stop?.(); };
       },
       getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),
       estimateSize: useCallback((index: number) => entries?.[index]?.size ?? 40, [entries]),
@@ -138,6 +121,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
           }
           if (attempt < 3) revealFrame = requestAnimationFrame(() => move(attempt + 1));
         }
+        revealTop = virtual.scrollOffset ?? 0;
         move(0);
         return moved;
       };
@@ -179,9 +163,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   return {
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
-    syncScroll: (top?: number) => syncScroll?.(top),
-    maxScroll: (height?: number) => maxScroll?.(height) ?? Infinity,
-    height: () => viewportHeight?.() ?? 0,
+    syncScroll: (top: number, measure = false) => measure ? flushSync(() => syncScroll?.(top)) : syncScroll?.(top),
     destroy: () => root.unmount(),
     createLists: (connect: Parameters<typeof createSidebarListSections>[1], scrollTop?: () => number) => createSidebarListSections(scroll, connect, scrollTop),
   };

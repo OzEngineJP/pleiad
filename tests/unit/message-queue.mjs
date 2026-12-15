@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { createMessageQueue } from '../../core/message-queue.mjs';
+import { blocksNotice, createMessageQueue } from '../../core/message-queue.mjs';
 import { readSessions } from '../lib/data-store.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 
@@ -225,6 +225,11 @@ export default async function(t) {
   await requeue.kick('r');
   for (let i = 0; i < 50 && (await requeue.list('r'))[1].status !== 'sent'; i++) await new Promise(r => setTimeout(r, 10));
   t.ok('相手のターンが終わると同じ順で送り直す', JSON.stringify(starts) === JSON.stringify(['after wake', 'after wake', 'next']), JSON.stringify(starts));
+
+  for (const [status, blocks] of Object.entries({ failed: false, paused: false, unknown: false, queued: true, sending: true })) {
+    const items = [{ status: 'sent' }, { status: 'cancelled' }, { status }, { status: 'queued' }];
+    t.ok(`通知は送信待ちの先頭（${status}）が自動で進む間だけ待つ`, blocksNotice(items) === blocks);
+  }
 
   // 送信待ちが何を待っているかを画面へ渡す
   const waitData = {};

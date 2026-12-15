@@ -1,22 +1,18 @@
-// playwright-cli run-code --filename=tests/browser/git-panel.cjs
-// git パネル（docs/design-system.md「git の動き」）: Ctrl+Shift+G・タブ（線画 + 語）・コミットの行を開く箱（同時に 1 つ・Esc）・
+// node tests/run-browser.mjs git-panel.cjs
+// git パネル（docs/design-system.md）: Ctrl+Shift+G・タブ（線画 + 語）・コミットの行を開く箱（同時に 1 つ・Esc）・
 // 差分（左右は常に折り返す・新規のファイルは 1 列）・キーボード。
-// Open an isolated PLEIAD_BACKENDS=fake server first (token git-panel-test, port 7433, PLEIAD_LOCALE=ja). Never run against live data.
 // 「コミットしていない分」の一覧はグラフの下に出さず、「未コミットの変更」の行の箱にまとめる（作業場所に未コミットの変更があれば、その箱を初めから開く。
-// 無いと、その節は「変更が無い」の 1 行を確かめる。両方を通すなら、ROOT に未コミットの変更（ステージ済みと変更の両方）がある状態と無い状態で 1 回ずつ流す）。
-// 作業場所に使うのはこのリポジトリ自身（コミットが 3 つ以上あり、ファイルを足したコミットが直近 40 件のどこかにある git の作業場所なら何でもよい）。
-async (page) => {
-  // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する。
-  const ROOT = 'C:/path/to/ply';
-  if (ROOT.startsWith('C:/path/to/')) throw Error('ROOT をこのリポジトリの絶対パスに書き換えてください');
+// 無いと、その節は「変更が無い」の 1 行を確かめる。両方を通すなら、REPO に未コミットの変更（ステージ済みと変更の両方）がある状態と無い状態で 1 回ずつ流す）。
+// tests/lib/git-panel-seed.mjs で用意した専用のリポジトリを使う。変更なしの回だけ GIT_PANEL_CLEAN=1 を指定する。
+async (page, { url, work: REPO }) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.goto('http://127.0.0.1:7433/?token=git-panel-test');
+  await page.goto(url);
   await page.waitForTimeout(800);
   if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
   await page.locator('#cwdChip').click();
-  await page.locator('#cwdPop .cpath').fill(ROOT);
+  await page.locator('#cwdPop .cpath').fill(REPO);
   await page.locator('#cwdPop .cpath').press('Enter');
   await page.locator('#prompt').fill('echo:git panel');
   await page.locator('#send').click();
@@ -216,8 +212,9 @@ async (page) => {
     check(await page.locator('.dv .dx.side').count() === 0 && /1 列/.test(await page.locator('.dv .dnote').textContent()), 'a new file is shown in one column with the reason');
     sawNew = true;
     await backToList();
-    await openFiles.filter({ hasText: /\.(mjs|cjs|css|md|json)/ }).and(page.locator('[aria-label*="変更"]')).first().locator('.nm').click().catch(() => null);
-    if (await page.locator('.dv .dx.side').count()) check(true, 'moving to another file returns to side by side');
+    await openFiles.filter({ hasText: /\.(mjs|cjs|css|md|json)/ }).and(page.locator('[aria-label*="変更"]')).first().locator('.nm').click();
+    await page.locator('.dv .dx').waitFor();
+    check(await page.locator('.dv .dx.side').count() === 1, 'moving to another file returns to side by side');
     await backToList();
   }
   check(sawNew, 'found a new file shown in one column');
