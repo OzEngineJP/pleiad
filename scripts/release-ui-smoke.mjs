@@ -24,18 +24,29 @@ export async function packagedRoots(directory) {
 /**
  * 1 つの窓を起こして待つ上限。
  * macOS の x64 は Apple Silicon の runner で Rosetta 2 の下で動かす。最初の 1 回だけ Electron の x64 のコードを変換するので、起動に約 75 秒かかる
- * （2 回目からは約 6 秒。2026-12-14 の測定）。窓の中の待ち（ui-startup-smoke.cjs の 45 秒）は起動した後から数えるので、外側だけ 4 分にする
+ * （2 回目からは約 6 秒。2026-12-14 の測定）。窓の中の待ちには外側と同じ起点の期限を渡し、変換に掛かった時間もその中に入れる
  */
 export function windowTimeoutMs({ platform = process.platform, arch = process.arch } = {}) {
   return platform === 'darwin' && arch === 'x64' ? 240000 : 60000;
+}
+
+/** 内側が時間切れの JSON と画面を出してから外側が止められるよう残す余白。上限は windowTimeoutMs だけが持つ */
+export const UI_STARTUP_REPORT_GRACE_MS = 10000;
+
+/** 外側の窓の上限と同じ起点で、内側の起動判定が終える期限。x64 の Rosetta だけに渡し、ほかの環境の 45 秒は変えない */
+export function uiStartupDeadlineEnv({ platform = process.platform, arch = process.arch, now = Date.now() } = {}) {
+  if (platform !== 'darwin' || arch !== 'x64') return {};
+  return { PLEIAD_SMOKE_UI_DEADLINE_MS: String(now + windowTimeoutMs({ platform, arch }) - UI_STARTUP_REPORT_GRACE_MS) };
 }
 
 async function checkWindow(host, sessionId, scratch, label) {
   const executable = createRequire(import.meta.url)('electron');
   const env = { ...process.env, PLEIAD_SMOKE_URL: `http://127.0.0.1:${host.port}/?token=${host.token}`, PLEIAD_SMOKE_PROFILE: path.join(scratch, label), PLEIAD_SMOKE_SESSION: sessionId || '', PLEIAD_SMOKE_SHOT: path.join(scratch, `${label}.png`) };
   delete env.ELECTRON_RUN_AS_NODE;
+  delete env.PLEIAD_SMOKE_UI_DEADLINE_MS;
   await fs.mkdir(env.PLEIAD_SMOKE_PROFILE, { recursive: true });
   await new Promise((resolve, reject) => {
+    Object.assign(env, uiStartupDeadlineEnv());
     const child = spawn(executable, [path.join(ROOT, 'tests/desktop/ui-startup-smoke.cjs')], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-16000); });

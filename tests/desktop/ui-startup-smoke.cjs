@@ -3,6 +3,7 @@ require('../lib/source-read-guard.cjs');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { startupTimeoutMs } = require('../lib/ui-startup-timeout.cjs');
 if (!app) throw new Error('Unset ELECTRON_RUN_AS_NODE');
 app.setPath('userData', path.join(process.env.PLEIAD_SMOKE_PROFILE, 'chromium'));
 app.disableHardwareAcceleration();
@@ -11,7 +12,7 @@ const errors = [];
 let win;
 let finished = false;
 let stage = 'Electron ready';
-const timer = setTimeout(() => finish(1, 'UI startup timed out'), 45000);
+const timer = setTimeout(() => finish(1, 'UI startup timed out'), startupTimeoutMs());
 function finish(code, detail) {
   if (finished) return;
   finished = true;
