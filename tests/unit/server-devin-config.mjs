@@ -118,9 +118,9 @@ export default async function (t) {
           && row.limit.backend === 'devin' && row.limit.model === 'swe-2-high', JSON.stringify(row?.limit ?? row));
       const parent = await pc.cmd('loadSession', { sessionId: pinned.sessionId });
       const notice = parent.messages.filter(m => m.internalTaskNotice).map(m => m.text).join('\n');
-      t.ok('固定の子が上限で止まったときも、taskId 付きの見出しと、解除の見込み・次にすることを持つ全文で知らせる',
+      t.ok('固定の子が上限で止まったときも、taskId 付きの見出しと、解除の見込み・回復後に使える操作を含む全文で知らせる',
         notice.includes(`[Pleiad タスク完了通知 / ${taskId}]`) && /使用量の上限で止まりました。.+ に枠が戻ります。/.test(notice)
-          && notice.includes('pleiad_task_send') && notice.includes('pleiad_delegate'), notice.slice(0, 600));
+          && notice.includes('使用枠が回復した後は、pleiad_task_send で同じ子に追加の指示を送れます。'), notice.slice(0, 600));
 
       const usage = await pc.cmd('providerUsage', { backend: 'devin' });
       const heldSlot = usage.held?.find(x => x.model === 'swe-2-high');

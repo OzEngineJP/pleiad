@@ -50,13 +50,3 @@ export function rowHidden(id: string, settings: readonly SettingsEntry[], plus: 
     || Boolean(extension.requiresPlus && !plus.connected);
   return id === 'plus' || id === 'workspace' ? !plus.connected : id === 'browser';
 }
-
-/** 分類の中に、左の列に出す項目があるか（無い分類は 1 段目ごと出さない） */
-export function categoryEntries(category: SettingsCategory, settings: readonly SettingsEntry[], plus: Plus) {
-  const rows = settingsGroups.find(([id]) => id === category)?.[2] ?? [];
-  const registered = settings.filter(entry => isRegistered(entry) && registeredCategory(entry) === category);
-  return {
-    rows: rows.filter(([id]) => !rowHidden(id, settings, plus)),
-    registered: registered.filter(entry => !entryHidden(entry, plus)),
-  };
-}

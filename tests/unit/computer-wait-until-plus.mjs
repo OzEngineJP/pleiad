@@ -107,7 +107,7 @@ export default async function (t) {
         const r = await h3.connect({ sessionId: 'p-token' }).call('wait_until', { title: 'x', until: UNTIL });
         const w = mark(r).wait;
         t.ok('ID トークンを取れない: 送らず、error・unauthenticated・via plus（no_key にしない）', sent().length === b3 && w.status === 'error' && w.reason === 'unauthenticated' && w.via === 'plus', JSON.stringify(w) + ' ' + body(r));
-        t.ok('エージェントが読む文はログインの切れを言い、キーが無いとは言わない', /ログイン|log/i.test(body(r)) && !/キーが(選ばれて|無い|ない)/.test(body(r)), body(r));
+        t.ok('エージェントが読む文はPleiad Plus の認証が無効だと伝え、キーが無いとは言わない', body(r).includes('Pleiad Plus の認証が有効ではありません') && !/キーが(選ばれて|無い|ない)/.test(body(r)), body(r));
       } finally { session.calls.failToken = false; await h3.close(); }
     }
 

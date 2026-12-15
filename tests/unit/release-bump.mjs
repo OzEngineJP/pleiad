@@ -1,5 +1,5 @@
 // 版上げのスクリプト（scripts/release-bump.mjs。正式版と α）: 引数・版の書き換え（CRLF を保つ）・原稿の検査と、一時の git リポジトリ（origin は bare）での一連の流れ。
-//   先行版（β）は手で打てない: main に入ると Evaluation release が自動で出す（scripts/release-version.mjs）
+//   先行版（β）は手で打てない: main から手動で出す（scripts/release-version.mjs）
 //   - 前提が外れたら何も書かずに止まる（clean でない・版が古い・タグがある・origin より遅れている・原稿の雛形のまま）
 //   - 通れば package.json 1 か所・package-lock.json 2 か所・原稿・web/release-info.json・web/release-info-full.json の 5 ファイルだけを commit し、タグ v<版> を作る
 //   - push は --push のときだけ（`git push --atomic origin main v<版>` で main とタグが一緒に届く）。既定は次に打つ命令を出すだけ
@@ -51,7 +51,7 @@ export default async function (t) {
     const bad = [[[], '版が無い'], [['abc'], '版の形'], [['1.0'], '版の形'], [['1.0.0-rc.1'], 'beta 以外'], [['1.0.0', '--stable', '1.0.1'], '版が 2 つ'], [['1.0.0', '--stable', '--wat'], '知らないオプション'], [['1.0.0', '--stable', '--notes'], '値が無い'], [['1.0.0', '--stable', '--notes', '--push'], '値が無い（次が別のオプション）'], [['1.0.0', '--stable', '--push', '--dry-run'], '同時に使えない'], [['1.0.0'], '正式版に --stable が無い'], [['1.0.0-beta.1'], '先行版は手で打たない'], [['1.0.0-beta.1', '--stable'], '先行版は --stable でも打てない'], [['1.0.0-beta.1', '--push-existing'], '先行版は --push-existing でも送れない'], [['0.12.1-alpha.1', '--push-existing'], 'α に --push-existing']];
     for (const [argv, why] of bad) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
     const beta = throws(() => parseArgs(['0.12.0-beta.1']));
-    t.ok('先行版（X.Y.Z-beta.N）は「main に入ると自動で出る」と案内して止まる', beta instanceof UsageError && beta.message.includes('main に入ると自動で出る') && beta.message.includes('0.12.0-beta.1'), beta?.message);
+    t.ok('先行版（X.Y.Z-beta.N）は「main からタグなしで手動実行する」と案内して止まる', beta instanceof UsageError && beta.message.includes('main からタグなしで手動実行する') && beta.message.includes('0.12.0-beta.1'), beta?.message);
     const al = parseArgs(['alpha-v0.12.1-alpha.2']);
     t.ok('α: 版（先頭の alpha-v も外す）は --stable なしで通り、種類は alpha（正式版は stable）', al.version === '0.12.1-alpha.2' && al.kind === 'alpha' && parseArgs(['0.12.1-alpha.1']).kind === 'alpha' && parseArgs(['0.12.0', '--stable']).kind === 'stable');
     for (const [argv, why] of [[['0.12.1-alpha.1', '--stable'], 'α に --stable'], [['0.12.1-alpha.1', '--from', 'integ/x'], 'α に --from'], [['0.12.1-alpha.1', '--push', '--offline'], 'α の --push に --offline（守りと形式を確かめずに送らない）']]) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
@@ -200,14 +200,14 @@ export default async function (t) {
       sh('git', ['tag', '-d', 'v0.1.0'], work);   // pull が、消す前に origin にあったタグを取ってくることがある
     }
 
-    // 先行版は手で打たない（main に入ると自動で出る）。正式版は --stable を明示する。引数は版や原稿を書き換える前に検査する。
+    // 先行版は手で打たない（main からタグなしで手動実行する）。正式版は --stable を明示する。引数は版や原稿を書き換える前に検査する。
     {
       const head = git(work, 'rev-parse', 'HEAD');
       for (const [args, message] of [
         [['0.2.0'], '正式版 0.2.0 には --stable を付ける'],
-        [['0.2.0-beta.1'], '先行版 0.2.0-beta.1 は main に入ると自動で出る'],
-        [['0.2.0-beta.1', '--stable'], '先行版 0.2.0-beta.1 は main に入ると自動で出る'],
-        [['0.2.0-beta.1', '--push-existing'], '先行版 0.2.0-beta.1 は main に入ると自動で出る'],
+        [['0.2.0-beta.1'], '先行版 0.2.0-beta.1 は main からタグなしで手動実行する'],
+        [['0.2.0-beta.1', '--stable'], '先行版 0.2.0-beta.1 は main からタグなしで手動実行する'],
+        [['0.2.0-beta.1', '--push-existing'], '先行版 0.2.0-beta.1 は main からタグなしで手動実行する'],
       ]) {
         const rejected = bump(args);
         t.ok(`引数: ${args.join(' ')} は案内を出して何も書かずに止まる`,
@@ -260,7 +260,7 @@ export default async function (t) {
       git(work, 'config', '--unset', 'core.hooksPath');
       const head = git(work, 'rev-parse', 'HEAD');
       t.ok('送るときの push フックには main の更新許可が届く', fs.existsSync(path.join(work, '.git', 'push-checked')), r.out);
-      t.ok('断片を削除した版も親の検査結果を使える', releaseCommitParent(head, work)?.parent === git(work, 'rev-parse', 'HEAD~1'));
+      t.ok('断片を削除した版も版上げだけの変更と認める', releaseCommitParent(head, work)?.parent === git(work, 'rev-parse', 'HEAD~1'));
       t.ok('--push-existing: main とタグ v<版> が origin に一緒に届く（push の命令は --atomic）', r.code === 0 && git(origin, 'rev-parse', 'main') === head && git(origin, 'rev-parse', 'v0.1.1^{commit}') === head && r.out.includes('git push --atomic origin main v0.1.1'), r.out);
       t.ok('--consume-notes-fragments: 版の commit で releases/unreleased の断片を消す', files(head).includes('releases/unreleased/test-change.json') && !fs.existsSync(path.join(work, 'releases', 'unreleased', 'test-change.json')) && untouched(), `${files(head)}\n${r.out}`);
       t.ok('origin に届いた版上げ commit（0.1.0 を含む 1 つ前も）が押し流されない', git(origin, 'rev-parse', 'main~1') === git(work, 'rev-parse', 'v0.1.0^{commit}'));
@@ -287,7 +287,7 @@ export default async function (t) {
       t.ok('--stable 付きの正式版は版を更新し、正式版のタグを作る',
         r.code === 0 && untouched() && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG(version)
         && git(work, 'rev-parse', 'refs/tags/v0.2.0^{commit}') === git(work, 'rev-parse', 'HEAD'), r.out);
-      t.ok('正式版の commit は先行版の番号の起点を次の X.Y.(Z+1)・正式版のタグ・番号 0 にし、親の検査を使える版の commit のまま',
+      t.ok('正式版の commit は先行版の番号の起点を次の X.Y.(Z+1)・正式版のタグ・番号 0 にし、版上げだけの変更として扱う',
         JSON.stringify(JSON.parse(fs.readFileSync(path.join(work, 'scripts', 'release-beta-base.json'), 'utf8'))) === JSON.stringify({ base: '0.2.1', anchor: 'v0.2.0', number: 0 })
         && files('HEAD').includes('scripts/release-beta-base.json') && releaseCommitParent(git(work, 'rev-parse', 'HEAD'), work) !== null);
     }
@@ -435,7 +435,7 @@ export default async function (t) {
       const r = bump(['0.3.1-alpha.1', '--skip-checks']);
       const head = git(work, 'rev-parse', 'HEAD');
       t.ok('α: 統合ブランチに 5 ファイルだけの commit とタグ alpha-v<版>（v<版> は作らない）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integTip && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.3.1-alpha.1.json', 'web/release-info-full.json', 'web/release-info.json'].join() && git(work, 'rev-parse', 'alpha-v0.3.1-alpha.1^{commit}') === head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.3.1-alpha.1'], work).code !== 0 && untouched(), `${r.code} ${r.out}`);
-      t.ok('α: main の CI と文書の確かめは飛ばすと知らせる', r.out.includes('main の CI を待たない') && r.out.includes('α は飛ばす'), r.out);
+      t.ok('α: タグの全統合試験と文書検査の省略を案内する', r.out.includes('タグの commit で全統合試験を実行する') && r.out.includes('α は飛ばす'), r.out);
       t.ok('α: 形式の番号が origin/main と同じなら通ると知らせ、origin が GitHub でなければ GitHub の守りの確かめは飛ばす', r.out.includes('origin/main を超えていない') && r.out.includes('GitHub の守りの確かめは飛ばす'), r.out);
       t.ok('α を push しないときは、統合ブランチとタグを送る命令・公開を起こす命令・やめる手順を出す（origin は動かない）', r.out.includes('git push --atomic origin integ/a alpha-v0.3.1-alpha.1') && r.out.includes('gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.3.1-alpha.1') && r.out.includes('git reset --hard origin/integ/a') && git(origin, 'rev-parse', 'integ/a') === integTip && git(origin, 'rev-parse', 'main') === mainTip, r.out);
       const web = JSON.parse(fs.readFileSync(path.join(work, 'web', 'release-info.json'), 'utf8'));

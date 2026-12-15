@@ -75,9 +75,9 @@ export default async function (t) {
   t.ok('人の発言に関係する記憶は、末尾に 3 件まで添える', (() => {
     const related = Array.from({ length: 9 }, (_, i) => ({ text: `関係${i}` }));
     const text = turnContext({ now: AT, related, locale: 'ja' });
-    return tail.RELATED_MAX === 3 && (text.match(/関係\d/g) ?? []).length === 3 && text.includes('この発言に関係しそうな記憶');
+    return tail.RELATED_MAX === 3 && (text.match(/関係\d/g) ?? []).length === 3 && text.includes('この発言に関係しそうな保存済みの記憶');
   })());
-  t.ok('関係する記憶が無ければ見出しも付けない', !turnContext({ now: AT, related: [], locale: 'ja' }).includes('関係する記憶'));
+  t.ok('関係する記憶が無ければ見出しも付けない', !turnContext({ now: AT, related: [], locale: 'ja' }).includes('この発言に関係しそうな保存済みの記憶'));
   t.ok('使われなくなった定数（RELATED_ITEM_TOKENS・RELATED_TOTAL_TOKENS）は export していない', !('RELATED_ITEM_TOKENS' in tail) && !('RELATED_TOTAL_TOKENS' in tail));
 
   // ---- 段 2 単位 3: 段と作業場所で配送する（pickTieredCore・fitEntries・coreFitCounts）
@@ -222,7 +222,7 @@ export default async function (t) {
     // 関係する記憶（渡し済みを除く・自分の層だけ）
     const fresh = { snapshotDue: false, memRev: svc.rev(), delivered: [] };
     const rel = await ask(fresh, 'いま', { text: 'acme-web の本番デプロイの手順を見直したい' });
-    t.ok('人の発言に関係する記憶は、末尾へ添える（渡していないもの）', turnNote(rel.notes).includes('この発言に関係しそうな記憶') && turnNote(rel.notes).includes('acme-web の本番デプロイは金曜に出さない'));
+    t.ok('人の発言に関係する記憶は、末尾へ添える（渡していないもの）', turnNote(rel.notes).includes('この発言に関係しそうな保存済みの記憶') && turnNote(rel.notes).includes('acme-web の本番デプロイは金曜に出さない'));
     t.ok('添えた記憶は delivered に入り、次の発言では繰り返さない', rel.delivered.length > 0 && !turnNote((await ask({ ...fresh, delivered: rel.delivered }, 'いま', { text: 'acme-web の本番デプロイの手順を見直したい' })).notes).includes('金曜に出さない'));
     t.ok('始めに渡した記憶（delivered）は、関係していても繰り返さない', !turnNote((await ask({ ...fresh, delivered: start.delivered }, 'いま', { text: 'acme-web の本番デプロイの手順を見直したい' })).notes).includes('金曜に出さない'));
     t.ok('ほかの bot の層の記憶は、関係していても付けない', !turnNote((await ask(fresh, 'いま', { text: 'キツネの話をしたい フォックスだけの記憶' })).notes).includes('キツネ'));
@@ -259,7 +259,7 @@ export default async function (t) {
     // 圧縮の後: 核の写しをもう一度・delivered は空から
     const afterCompact = await ask({ snapshotDue: true, memRev: rel.memRev, delivered: rel.delivered }, 'acme-web の本番デプロイ');
     t.ok('圧縮の完了後（snapshotDue）は核の写しをもう一度付ける', hasCore(afterCompact.notes) && afterCompact.notes[0].includes('金曜に出さない') && afterCompact.snapshotDue === false);
-    t.ok('核の写しに入れた記憶は、同じターンの「関係する記憶」で重ねない', !turnNote((await ask({ snapshotDue: true, memRev: rel.memRev, delivered: [] }, 'いま', { text: 'acme-web の本番デプロイの手順を見直したい' })).notes).includes('この発言に関係しそうな記憶'));
+    t.ok('核の写しに入れた記憶は、同じターンの「関係する記憶」で重ねない', !turnNote((await ask({ snapshotDue: true, memRev: rel.memRev, delivered: [] }, 'いま', { text: 'acme-web の本番デプロイの手順を見直したい' })).notes).includes('この発言に関係しそうな保存済みの記憶'));
 
     // 英語の会話・包みを破る本文
     const en = await ask({ snapshotDue: false, memRev: 0, delivered: [] }, 'deploy', { locale: 'en' });

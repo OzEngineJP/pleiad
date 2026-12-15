@@ -428,6 +428,7 @@ class PleiadRemotePlugin : Plugin() {
                     .put("kind", tenant.kind)
                     .put("role", tenant.role)
                     .put("state", cloud.state)
+                    .put("canConnect", InitialHost.cloudAction(cloud) == "open")
                     .put("reason", cloud.reason ?: org.json.JSONObject.NULL)
                     .put("retryAt", cloud.retryAt ?: org.json.JSONObject.NULL))
             }

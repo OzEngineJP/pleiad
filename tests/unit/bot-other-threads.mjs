@@ -77,7 +77,7 @@ export default async function (t) {
     const lineA = lines.find((l) => l.includes('threadId=p_a'));
     const lineB = lines.find((l) => l.includes('threadId=p_b'));
     const lineDm = lines.find((l) => l.includes('sessionId=s_dm'));
-    t.ok('文は材料として包まれ、見出しが付く（会話の始まりは全部）', first.text.startsWith('<w>あなたがほかのスレッドで進めている作業') && first.text.endsWith('</w>') && lines.length === 4, first.text);
+    t.ok('文は材料として包まれ、見出しが付く（会話の始まりは全部）', first.text.startsWith('<w>同じ bot が参加しているほかのスレッドの作業') && first.text.endsWith('</w>') && lines.length === 4, first.text);
     t.ok('スレッドの行: #チャンネル・スレッドの題・状態・相対時刻・threadId と sessionId', Boolean(lineA && lineA.includes('#dev「型の見直し」') && lineA.includes('作業中・1 分前') && lineA.includes('sessionId=s_a')), lineA);
     t.ok('スレッドの行: 会話の題がスレッドの題と同じなら出さない／進行中の ToDo の本文と数', Boolean(lineA && !lineA.includes('会話の題') && lineA.includes('進行中: API の型を直す') && lineA.includes('自分の番 2')), lineA);
     t.ok('cwd は今の会話と違うときだけ', Boolean(lineB && lineB.includes('cwd=D:/work/other') && !lineA.includes('cwd=') && !lineDm.includes('cwd=')), `${lineA}\n${lineB}`);

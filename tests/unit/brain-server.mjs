@@ -144,7 +144,7 @@ export default async function (t) {
     const hist = (await c.cmd('loadSession', { sessionId: dmSession })).messages;
     const innerRow = hist.find((m) => m.kind === 'contextNote' && m.tag === 'inner');
     t.ok('賢いモデルの会話の履歴には <pleiad-inner> の行（人の吹き出しにならない）。起きた理由が入り、別途渡す気がかりは重ねない',
-      innerRow && innerRow.body.includes(why) && !innerRow.body.includes('聞いてみよう') && !innerRow.body.includes('(doc)') && innerRow.body.includes('現在の依頼への回答に必要な情報だけ') && !hist.some((m) => m.role === 'user' && !m.kind && String(m.text).includes('pleiad-inner')), JSON.stringify(innerRow)?.slice(0, 300));
+      innerRow && innerRow.body.includes(why) && !innerRow.body.includes('聞いてみよう') && !innerRow.body.includes('(doc)') && innerRow.body.includes('本文が空の場合は投稿が残りません。') && !hist.some((m) => m.role === 'user' && !m.kind && String(m.text).includes('pleiad-inner')), JSON.stringify(innerRow)?.slice(0, 300));
     const rowsNow = (await view(owl.id)).stream;
     t.ok('独り言が投稿に写らない（思考の行の 40 字以上が投稿の本文にない）', findLeaks(rowsNow.slice().reverse(), spoke.text).length === 0 && !spoke.text.includes('聞いてみよう'));
     t.ok('起きたターンの投稿は DM の流れにあり、スレッドは作られない（DM の根の投稿）', spoke.threadId === null);

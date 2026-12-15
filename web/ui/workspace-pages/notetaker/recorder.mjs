@@ -8,6 +8,10 @@ import { CaptureError, captureErrorReason, UPLINK_RATE } from '../../../voice/ca
 const FRAME_SAMPLES = 4096;   // 48kHz で約 85ms（通話と同じ）
 const RETRY_MS = 400;          // 使用中・不明のときに 1 回だけやり直すまで（通話と同じ）
 
+const RECOVERY_WINDOW_MS = 30_000;
+const MAX_RECOVERIES = 2;
+const RESUME_TIMEOUT_MS = 5000; // resume() が許可待ちのまま返らない場合も止める
+
 const WORKLET_SOURCE = `
 class PlyNotesCapture extends AudioWorkletProcessor {
   constructor(options) {
@@ -70,22 +74,29 @@ async function openSystem() {
   const w = /** @type {any} */ (globalThis);
   try {
     if (!(await w.plyDesktop.systemAudio.arm())) return null;
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: /** @type {any} */ ({ restrictOwnAudio: true }) });
+    // 自分の音を除く指定は Windows で音声サービスごと落ちるため、通知音を含む PC 全体の音を取る。
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
     for (const track of stream.getVideoTracks()) { track.stop(); stream.removeTrack(track); }
     const audio = stream.getAudioTracks()[0];
     if (audio && audio.readyState === 'live') return stream;
     for (const track of stream.getTracks()) track.stop();
     return null;
-  } catch { return null; }
+  } catch (error) {
+    console.warn('Could not capture system audio', error);
+    return null;
+  }
 }
 
 /**
- * @param {{ onFrame: (channel: 'mic' | 'system', pcm: ArrayBuffer) => void, onLevel?: (level: number) => void, onSystemLost?: () => void }} o
+ * @param {{ onFrame: (channel: 'mic' | 'system', pcm: ArrayBuffer) => void, onLevel?: (level: number) => void, onSystem?: (system: 'on' | 'lost' | 'off') => void, onFailure?: () => void }} o
  */
-export function createRecorder({ onFrame, onLevel, onSystemLost }) {
+export function createRecorder({ onFrame, onLevel, onSystem, onFailure }) {
   let context = null, mic = null, system = null, node = null, sink = null, moduleUrl = null, sources = [];
 
-  async function stop() {
+  let stopped = false, recoveries = [];
+
+  async function release() {
+    if (context) context.onstatechange = null;
     if (node) { node.port.onmessage = null; node.disconnect(); node = null; }
     for (const source of sources) source.disconnect();
     sources = [];
@@ -97,7 +108,24 @@ export function createRecorder({ onFrame, onLevel, onSystemLost }) {
     await closing?.close().catch(() => {});
   }
 
-  return {
+  // 同じ障害でマイクと AudioContext の両方から通知が来る。先に監視を外し、取り込みだけを交換する。
+  async function recover(wantSystem) {
+    const now = performance.now();
+    recoveries = recoveries.filter(time => now - time < RECOVERY_WINDOW_MS);
+    onSystem?.('off');
+    await release();
+    if (stopped) return;
+    if (recoveries.length >= MAX_RECOVERIES) return onFailure?.();
+    recoveries.push(now);
+    try {
+      const result = await recorder.start({ system: wantSystem });
+      if (!stopped) onSystem?.(result.system);
+    } catch {
+      if (!stopped) onFailure?.();
+    }
+  }
+
+  const recorder = {
     /**
      * 録り始める（押した操作の中で呼ぶ。AudioContext とマイクの許可が要る）。
      * @param {{ system: boolean }} o  system = PC の音も取りにいく
@@ -107,10 +135,23 @@ export function createRecorder({ onFrame, onLevel, onSystemLost }) {
       context = new AudioContext();
       try {
         mic = await openMic();
+        // 許可を待つ間に停止されたら、遅れて届いたトラックも catch で解放する。
+        if (stopped) throw new CaptureError('unavailable');
         system = wantSystem ? await openSystem() : null;
-        if (context.state === 'suspended') await context.resume();
+        if (stopped) throw new CaptureError('unavailable');
+        if (context.state === 'suspended') {
+          let timer;
+          try {
+            await Promise.race([context.resume(), new Promise(resolve => { timer = setTimeout(resolve, RESUME_TIMEOUT_MS); })]);
+          } finally { clearTimeout(timer); }
+          if (context?.state !== 'running') throw new CaptureError('unavailable');
+        }
         moduleUrl = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
         await context.audioWorklet.addModule(moduleUrl);
+        const micTrack = mic?.getAudioTracks()[0];
+        if (micTrack?.readyState !== 'live' || context.state !== 'running') throw new CaptureError('unavailable');
+        micTrack.onended = () => recover(wantSystem);
+        context.onstatechange = () => { if (context.state !== 'running') void recover(wantSystem); };
         const inputs = system ? 2 : 1;
         node = new AudioWorkletNode(context, 'pleiad-notes-capture', { numberOfInputs: inputs, numberOfOutputs: 1, channelCount: 1, processorOptions: { frameSamples: FRAME_SAMPLES, inputs } });
         const rate = context.sampleRate;
@@ -127,18 +168,19 @@ export function createRecorder({ onFrame, onLevel, onSystemLost }) {
         });
         // PC の音のトラックが途中で切れた（共有の停止・機器の変化）ら知らせる。マイクは続ける
         const systemTrack = system?.getAudioTracks()[0];
-        if (systemTrack) systemTrack.onended = () => onSystemLost?.();
+        if (systemTrack) systemTrack.onended = () => onSystem?.('lost');
         sink = context.createGain();
         sink.gain.value = 0;
         node.connect(sink);
         sink.connect(context.destination);
-        return { system: system ? 'on' : wantSystem ? 'lost' : 'off' };
+        return { system: systemTrack?.readyState === 'live' ? 'on' : wantSystem ? 'lost' : 'off' };
       } catch (e) {
-        await stop();
+        await release();
         throw e instanceof CaptureError ? e : new CaptureError('unavailable', e);
       }
     },
     /** 何度呼んでも安全 */
-    stop,
+    stop() { stopped = true; return release(); },
   };
+  return recorder;
 }

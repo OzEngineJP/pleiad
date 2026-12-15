@@ -1,31 +1,26 @@
 name: Evaluation release
 on:
   push:
-    # v0.1.0（正式）のタグ。先行版（v0.2.0-beta.1）のタグは除く: 先行版は main の push で出し、publish がタグを App のトークンで作るので、
+    # 正式版のタグだけで起動する。先行版は手動で起動し、publish が App のトークンでタグを作るので、
     # そのタグで二重に走らせない（正式版のタグは人が打つ）。android-v... と alpha-v...（α）のタグでも発火しない。
     # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md）
     tags: ['v[0-9]*', '!v[0-9]*-beta.*']
-    # main では最後の公開から出荷物が変わっていれば先行版を出す。
-    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag (v0.1.0 or v0.2.0-beta.1 on main, alpha-v0.2.1-alpha.1 on an integ/* branch)
-        required: true
+        description: Leave empty for a new beta on main, or specify an existing release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)
+        required: false
         type: string
 permissions:
   contents: read
 concurrency:
-  # 自動先行版は進行中の 1 本を最後まで通し、待ちは最新の 1 本だけにする。手動・タグは別枠。
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'desktop-release-main' || 'desktop-release' }}
+  # 新しい先行版の待ち行列は既存タグと分ける。
+  group: ${{ github.event_name == 'workflow_dispatch' && !inputs.tag && 'desktop-release-main' || 'desktop-release' }}
   cancel-in-progress: false
 jobs:
-  # この run が何を出すかを決める。タグ・手動のときは渡されたタグをそのまま（mode=tag）、main の push のときは先行版にするかと版を決める（mode=auto。起点からの commit 数）。
-  # 出せるのは、タグ・手動のときはリポジトリの持ち主と Repository Variable PLY_RELEASE_ACTORS（JSON の配列。例 ["tekalu1"]）にある人だけ。
-  # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md）。
-  # main に入った commit は、レビューと CI を通ったものだけなので、人は問わない。ほかのジョブはここ（source）が動いたときだけ動く
+  # 新しい先行版は PLY_RELEASE_ACTORS に明記した人だけ。既存タグは持ち主も扱える。
   plan:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || ((github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main'))
+    if: (github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -48,19 +43,19 @@ jobs:
         name: Decide what to release
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          BEFORE_SHA: ${{ github.event.before }}
-          INPUT_TAG: ${{ inputs.tag || github.ref_name }}
+          INPUT_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$INPUT_TAG" ]; then
             echo 'mode=auto' >> "$GITHUB_OUTPUT"
-            node scripts/release-version.mjs plan --sha "$GITHUB_SHA" --before "$BEFORE_SHA" --repo "$GITHUB_REPOSITORY"
+            node scripts/release-version.mjs plan --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
           else
+            [[ "$INPUT_TAG" != *$'\n'* && "$INPUT_TAG" != *$'\r'* ]] || exit 1
             { echo 'mode=tag'; echo 'release=true'; echo "tag=$INPUT_TAG"; echo 'since='; } >> "$GITHUB_OUTPUT"
           fi
   # タグを commit に解くのは、ここの 1 回だけ。ほかのジョブはこの commit（outputs.sha）で checkout し、タグがまだ同じ commit を指すかを確かめる
   # （途中でタグが動いても、別の commit を組んだり公開したりしない。push でも手動実行でも同じ）。
   # α（alpha-v のタグ）は、ここで GitHub の守りとデータの形式の番号も確かめる（scripts/release-alpha-guard.mjs。読むだけの権限で足りる）
-  # main の push（mode=auto）では、タグはまだ無い。commit は push された commit（GITHUB_SHA）で、タグは公開のジョブが作る
+  # 新しい先行版は手動実行時点の GITHUB_SHA に固定し、公開時にタグを作る。
   source:
     needs: plan
     if: needs.plan.outputs.release == 'true'
@@ -87,8 +82,7 @@ jobs:
         run: |
           [[ "$RELEASE_TAG" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?|alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+)$ ]] || { echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1; }
           if [ "$RELEASE_MODE" = auto ]; then
-            # main の push: 組むのは push された commit。タグはまだ無い（あれば、別の run が同じ版を出している）
-            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo 'Automatic releases are beta only'; exit 1; }
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo 'Untagged releases are beta only'; exit 1; }
             ! git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" > /dev/null || { echo 'Release tag already exists'; exit 1; }
             sha="$(git rev-parse "$GITHUB_SHA^{commit}")"
           else
@@ -106,217 +100,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
         run: node scripts/release-alpha-guard.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --base origin/main
-  # β は対象 commit、版上げだけの正式版は親の merge_group、α は同じタグの push の成功を使う（docs/release-ci-reuse.md）。
-  # 書く権限を持たない別のジョブにし、待つ間は Windows の runner を使わない。
-  # ビルド（windows・mac）はこの判定を待たずに並んで走る。CI が赤ければここで止まり、publish が走らない（赤い commit は公開しない）
-  ci-gate:
+  integration:
     needs: source
-    runs-on: ubuntu-latest
-    # 待つ上限（--wait-minutes 40）より少し長く。test.yml のジョブの上限は 25 分（shard に分けた 1 ジョブは 6〜9 分。PR #234 の実測）
-    timeout-minutes: 50
     permissions:
+      contents: read
       actions: read
-      contents: read
-    env:
-      RELEASE_TAG: ${{ needs.source.outputs.tag }}
-      RELEASE_MODE: ${{ needs.source.outputs.mode }}
-      RELEASE_SINCE: ${{ needs.source.outputs.since }}
-      SOURCE_SHA: ${{ needs.source.outputs.sha }}
-    outputs:
-      decision: ${{ steps.gate.outputs.decision }}
-      sha: ${{ steps.gate.outputs.sha }}
-    steps:
-      # 照合のスクリプトはこのワークフローの commit のもの（手動でやり直す古いタグには、まだスクリプトが無い）。タグを commit に解くため履歴とタグを取る
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.16"
-      # main の push（mode=auto）では、タグがまだ無いので、ローカルに置いてから照合する（版は書かない。タグを置くだけで足りる）
-      - name: Place local release tag
-        if: env.RELEASE_MODE == 'auto'
-        run: git tag "$RELEASE_TAG" "$SOURCE_SHA"
-      # --sha: タグが source の解いた commit から動いていたら止める（exit 2。publish は走らない）
-      - id: gate
-        name: Check CI result for the release commit
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release-ci-gate.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --wait-minutes 40 --interval-seconds 30 --missing-grace-minutes 5 --request-timeout-seconds 20
-  # CI の結果を使えないとき（run が無い・cancelled・一部だけ・期限までに終わらない・API の失敗。reuse 以外の値はすべて）に、release の中で全部のテストを回す。
-  # α も通常は ci-gate が同じタグの CI を使い回して reuse になり、ここは走らない。走るのは、そのタグの test.yml が無い・赤くはないが使えないときの逃げ道。
-  # 逃げ道は 1 本のジョブにせず 6 つの束（試験の shard 2 つ + 画面の検査 + 速さの比べの shard 3 つ）を並べる（1 本だと α 0.49.1-alpha.2 で 70 分 / 上限 75 分まで伸びた）。
-  # 速さの比べの判定は、3 つの測定がそろってから release-ui-perf がする。
-  # ビルドとは別のジョブにして並べる（ビルドはテストを待たない）。publish がこの結果を待つので、どの束も通らなければ公開しない。reuse のときは走らない（skipped）。
-  # test.yml と同じく、落ちた suite だけを 1 回流し直す（--retry-failed 1。流し直したことは注釈とまとめに残る）。PowerShell は `npm test -- …` の `--` を食べるので node を直に呼ぶ
-  release-tests:
-    needs: [source, ci-gate]
-    if: needs.ci-gate.outputs.decision != 'reuse'
-    strategy:
-      # 片方が落ちても残りを最後まで流す（どれが落ちたかを 1 回で見られるように）。publish はどれが落ちても公開しない
-      fail-fast: false
-      matrix:
-        include:
-          # 全部の suite を重みで 2 つに割った試験（tests/run.mjs --shard。重みは tests/suite-weights.win32.json）。1 つ 約 18 分 + 前後の手順
-          - { part: tests, shard: '1/2', label: 'tests 1/2' }
-          - { part: tests, shard: '2/2', label: 'tests 2/2' }
-          # 画面の検査（test:web・下書き）。約 2 分 + 前後の手順
-          - { part: ui, shard: '', label: ui }
-          # 速さの比べ（compare:web）を block で 3 つに分けて測るだけ（scripts/compare-react-perf.mjs --shard。block 1,4・2,5・3,6）。
-          # 1 本では約 31 分。1 つ 約 10〜12 分（block 2 つ 約 9〜11 分 + 上限を越えたときの測り直しの候補 2 つ 約 2 分）+ 前後の手順 約 1.5 分。判定は release-ui-perf
-          - { part: compare, shard: '1/3', label: 'compare 1/3' }
-          - { part: compare, shard: '2/3', label: 'compare 2/3' }
-          - { part: compare, shard: '3/3', label: 'compare 3/3' }
-    name: release-tests (${{ matrix.label }})
-    runs-on: windows-latest
-    # 1 本にまとめていたとき（全部の試験 約 36 分 + compare:web 約 31 分 + 前後）は約 70 分かかった。
-    # 3 つの束のとき（compare:web を分ける前）は ui の束で約 34 分（α の run 48282019582）。今は一番長い tests 2/2 の束で約 20 分
-    # 上限は 1 本のときのまま 75 分にしておく（遅い runner でも、ここで切れて公開が止まるのを避ける）
-    timeout-minutes: 75
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: powershell
-    env:
-      RELEASE_TAG: ${{ needs.source.outputs.tag }}
-      RELEASE_MODE: ${{ needs.source.outputs.mode }}
-      RELEASE_SINCE: ${{ needs.source.outputs.since }}
-      SOURCE_SHA: ${{ needs.source.outputs.sha }}
-      CI_SHA: ${{ needs.ci-gate.outputs.sha }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.source.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
-      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
-      - name: Stamp beta version
-        if: env.RELEASE_MODE == 'auto'
-        run: |
-          node scripts/release-version.mjs stamp --tag $env:RELEASE_TAG --sha $env:SOURCE_SHA
-          if ($LASTEXITCODE -ne 0) { throw 'Could not stamp the beta version' }
-      - name: Validate release source
-        run: |
-          if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
-            git merge-base --is-ancestor HEAD origin/main
-            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
-          } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
-            if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
-            if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }
-            node desktop/release-channel.cjs $env:RELEASE_TAG | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'Alpha release source must know the alpha channel and match the package version' }
-          } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
-          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
-          if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
-          if ((git rev-parse HEAD) -cne $env:CI_SHA) { throw 'Checkout does not match the commit checked against main CI' }
-      # test.yml の Windows の脚と同じ Node
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.16"
-          cache: npm
-      - name: Configure isolated test paths
-        run: |
-          $testTemp = Join-Path $env:RUNNER_TEMP 'ply-tests'
-          New-Item -ItemType Directory -Force -Path $testTemp | Out-Null
-          "TEMP=$testTemp" >> $env:GITHUB_ENV
-          "TMP=$testTemp" >> $env:GITHUB_ENV
-      - run: npm ci
-      - run: npm run build:web
-      - name: Full test (CI result not reusable)
-        if: matrix.part == 'tests'
-        run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard ${{ matrix.shard }}
-      - if: matrix.part == 'ui' || matrix.part == 'compare'
-        run: node node_modules/playwright-core/cli.js install --only-shell chromium
-      - if: matrix.part == 'ui'
-        run: npm run test:web
-      - if: matrix.part == 'ui'
-        run: node tests/browser/react-stage1-drafts.mjs
-      # 速さの比べの自分の shard を測って保存する（判定はしない）。α でも測定の印が欠ければ release-ui-perf が止まる（速さの判定だけは警告にする）
-      - name: Measure UI performance (shard)
-        id: compare-web-shard
-        if: matrix.part == 'compare'
-        continue-on-error: ${{ startsWith(env.RELEASE_TAG, 'alpha-') }}
-        run: node scripts/compare-react-perf.mjs --shard ${{ matrix.shard }}
-      - name: Upload UI measurements (shard)
-        if: always() && matrix.part == 'compare'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-react-ui-shard-${{ strategy.job-index }}
-          path: temporary/react-perf/comparison/*.json
-  # 速さの比べ（compare:web）の判定。release-tests の 3 つの shard が測った block を集め、1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --judge）。
-  # 測らないので Linux の小さな runner で足りる（npm ci も要らない）。試験の束が落ちても判定は出す（どこが遅いかを残す）。
-  # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md）
-  release-ui-perf:
-    needs: [source, ci-gate, release-tests]
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    env:
-      RELEASE_TAG: ${{ needs.source.outputs.tag }}
-      RELEASE_MODE: ${{ needs.source.outputs.mode }}
-      RELEASE_SINCE: ${{ needs.source.outputs.since }}
-      SOURCE_SHA: ${{ needs.source.outputs.sha }}
-      CI_SHA: ${{ needs.ci-gate.outputs.sha }}
-    steps:
-      # 判定のスクリプトは、shard が測ったのと同じ source の commit のもの。タグを照らすため履歴とタグを取る
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.source.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      # release-tests と同じ確かめ（試験の束が落ちても判定は走るので、ここでも source の commit を自分で確かめる）
-      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
-      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
-      - name: Stamp beta version
-        if: env.RELEASE_MODE == 'auto'
-        run: node scripts/release-version.mjs stamp --tag "$RELEASE_TAG" --sha "$SOURCE_SHA"
-      - name: Validate release source
-        run: |
-          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
-            git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
-          elif [[ "$RELEASE_TAG" =~ ^alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
-            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo 'Alpha releases start from workflow_dispatch on main'; exit 1; }
-            git branch -r --contains HEAD --format='%(refname:short)' | grep -q '^origin/integ/' || { echo 'Alpha release source must be on an integ/* branch'; exit 1; }
-            node desktop/release-channel.cjs "$RELEASE_TAG" > /dev/null || { echo 'Alpha release source must know the alpha channel and match the package version'; exit 1; }
-          else
-            echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1
-          fi
-          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo 'Checkout does not match the commit resolved by the source job'; exit 1; }
-          [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ] || { echo 'Release tag moved after the source job resolved it'; exit 1; }
-          [ "$(git rev-parse HEAD)" = "$CI_SHA" ] || { echo 'Checkout does not match the commit checked against main CI'; exit 1; }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.16"
-      # 1 つも上がっていなくても、ここでは止めない。次の確認で測定の欠けを（α でも）はっきり落とす
-      - name: Collect the shard measurements
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: release-react-ui-shard-*
-          merge-multiple: true
-          path: temporary/react-perf/comparison
-      - name: Check shard measurements are complete
-        run: node scripts/compare-react-perf.mjs --check-shards
-      - name: Compare UI performance
-        id: compare-web
-        continue-on-error: ${{ startsWith(env.RELEASE_TAG, 'alpha-') }}
-        run: node scripts/compare-react-perf.mjs --judge
-      - name: Report UI performance excess as a warning (alpha)
-        if: always() && steps.compare-web.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')
-        run: |
-          echo "::warning title=compare:web exceeded (alpha, not blocking)::compare:web failed for $RELEASE_TAG. Alpha releases only warn; see the release-react-ui-measurements artifact."
-          printf '### compare:web exceeded (alpha: warning only)\n\n%s: the UI performance comparison exceeded its limits. Alpha does not block publishing. Details: comparison.json in the release-react-ui-measurements artifact.\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload UI measurements
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-react-ui-measurements
-          path: temporary/react-perf/comparison/*.json
+    uses: ./.github/workflows/test.yml
+    with:
+      source_sha: ${{ needs.source.outputs.sha }}
   # macOS 固有の実行環境と、認証用ディレクトリ・CLI の接続・Keychain を公開前に検査する。実サービスや利用者の資格情報は使わない。
   # 署名・公証のビルド（mac）とは別のジョブにして並べ、ビルドを遅らせない。publish がこの結果を待つ
   mac-smoke:
@@ -343,7 +134,7 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # タグなしの手動実行（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
       # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
       - name: Stamp beta version
         if: env.RELEASE_MODE == 'auto'
@@ -366,7 +157,7 @@ jobs:
           node-version: "22.16"
           cache: npm
       - run: npm ci
-      # web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読む。下の検査の suite にも web/ を読むもの（account で選ばれる web-account-models）があるので、test.yml・release-tests と同じく先に作る
+      # web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読む。下の検査の suite にも web/ を読むもの（account で選ばれる web-account-models）があるので、test.yml と同じく先に作る
       - run: npm run build:web
       # 準備スクリプトはワークフローの commit から取る。古いタグには scripts/prepare-electron.mjs が無い。検査するソースは上の checkout のまま
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -390,7 +181,7 @@ jobs:
         run: npm run test:safe-storage
   # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md）。リポジトリの変数 PLY_MAC_RELEASE が on のときだけ走る。
   # 時間の大半は Apple の公証の待ちなので、CPU ごとのジョブに分けて並べる（PLY_MAC_ARCH。scripts/release-signing.cjs の macArchTargets）。
-  # ci-gate・windows のジョブとも並んで走り、publish のジョブが両方の配布物を同じ下書きに入れてから公開する（immutable releases なので、公開した後には足せない）。
+  # integration・windows のジョブとも並んで走り、publish のジョブが両方の配布物を同じ下書きに入れてから公開する（immutable releases なので、公開した後には足せない）。
   # どれかが落ちたら publish は走らず、Windows だけで公開しない
   mac:
     # 署名・公証の Secrets は Environment「release」にだけ置く
@@ -420,7 +211,7 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # タグなしの手動実行（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
       # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
       - name: Stamp beta version
         if: env.RELEASE_MODE == 'auto'
@@ -541,7 +332,7 @@ jobs:
             dist-desktop/*.blockmap
             dist-desktop/*-mac.yml
             dist-desktop/source-commit.txt
-  # Windows のビルド・署名。ci-gate・mac のジョブと並んで走り、配布物を artifact windows-release に置く（公開は publish のジョブ。全部のテストは release-tests）
+  # Windows のビルド・署名。integration・mac のジョブと並んで走り、配布物を artifact windows-release に置く（公開は publish のジョブ）
   windows:
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
     environment: release
@@ -564,7 +355,7 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # タグなしの手動実行（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
       # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
       - name: Stamp beta version
         if: env.RELEASE_MODE == 'auto'
@@ -584,12 +375,12 @@ jobs:
           } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
           if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
           if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
-      # test.yml の Windows の脚と同じ Node（CI の結果を使うとき、OS・Node・lockfile・commit が CI と同じになる）
+      # test.yml の Windows と同じ Node
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
           cache: npm
-      # --require-new-notes は人が書き写す正式版・α 用。main の push（auto）の原稿は断片から作るので、見える変更が無い版（前の版と同じ「内部の改善」）も止めない
+      # --require-new-notes は人が書き写す正式版・α 用。タグなしの手動実行（auto）の原稿は断片から作るので、見える変更が無い版（前の版と同じ「内部の改善」）も止めない
       - name: Validate release notes
         run: |
           if ($env:RELEASE_MODE -eq 'auto') { node scripts/release-info.mjs } else { node scripts/release-info.mjs --require-new-notes }
@@ -632,7 +423,7 @@ jobs:
           }
       # CI に無い release だけの差は、npm ci の後に --force で足した koffi の arm64 本体。足した後の node_modules でネイティブを読めるかと、
       # 配布の手順（desktop-updates）・本物の koffi の構造体の配置（computer-native）を確かめる。
-      # 全部のテスト（CI の結果を使えないとき）は別のジョブ release-tests。ビルドは CI の判定を待たないので、この検査は毎回回す
+      # 全統合試験とは並行して配布環境を毎回確認する。
       - name: Release environment smoke
         run: |
           node -e "require('koffi'); require('node-pty')"
@@ -684,15 +475,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: release-assets/
-  # 両 OS の配布物を 1 つの下書きに入れ、照合してから一緒に公開する。秘密は使わず、書く権限はこのジョブだけが持つ。
-  # 公開してよいかの判定はここで初めて待つ: 同じ commit の CI が通ったこと（ci-gate が success）、CI の結果を使えないときは release-tests の全部の束と
-  # 速さの比べの判定（release-ui-perf）が通ったこと（reuse のときはどちらも skipped）、
-  # macOS の検査（mac-smoke）と配布物（mac）が通ったこと。mac・mac-smoke は PLY_MAC_RELEASE が on でなければ skipped（Windows だけで公開）。
-  # どれかが落ちた・取り消されたら走らない（赤い commit も macOS を欠いた版も公開しない）
+  # 両 OS の配布物を 1 つの下書きに入れ、照合してから一緒に公開する。書く権限はこのジョブだけが持つ。
   publish:
-    needs: [source, ci-gate, release-tests, release-ui-perf, windows, mac, mac-smoke]
+    needs: [source, integration, windows, mac, mac-smoke]
     environment: release
-    if: ${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || (needs.release-tests.result == 'success' && needs.release-ui-perf.result == 'success')) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -712,7 +499,7 @@ jobs:
       RELEASE_MODE: ${{ needs.source.outputs.mode }}
       RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
-      CI_SHA: ${{ needs.ci-gate.outputs.sha }}
+      CI_SHA: ${{ needs.integration.outputs.verified_sha }}
     steps:
       # 履歴（main にあるか・integ/* にあるかの確かめに要る）は全部取り、ファイルの中身（blob）は checkout する commit の分だけ取る
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -721,7 +508,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      # main の push（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
+      # タグなしの手動実行（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
       # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
       - name: Stamp beta version
         if: env.RELEASE_MODE == 'auto'
@@ -741,7 +528,7 @@ jobs:
           } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
           if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
           if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
-          # ビルド（windows・mac）も照合（ci-gate）も、source が解いた同じ commit を使っていること
+          # ビルド（windows・mac）も照合（integration）も、source が解いた同じ commit を使っていること
           if ($env:CI_SHA -cne $env:SOURCE_SHA) { throw 'Checked commit does not match the commit resolved by the source job' }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -793,7 +580,7 @@ jobs:
           $version = $env:RELEASE_TAG -creplace '^(alpha-)?v', ''
           node scripts/release-mac-merge.mjs (Join-Path $env:RUNNER_TEMP 'mac-release') $version (Join-Path $builds 'mac-x64') (Join-Path $builds 'mac-arm64')
           if ($LASTEXITCODE -ne 0) { throw 'macOS builds could not be merged' }
-      # main の push（mode=auto）の先行版だけ、公開の直前に確かめる: 同じかより新しい先行版（正式版も）が公開済みなら出さない（遅れて着いた古い版で戻さない）。
+      # タグなしの手動実行（mode=auto）の先行版だけ、公開の直前に確かめる: 同じかより新しい先行版（正式版も）が公開済みなら出さない（遅れて着いた古い版で戻さない）。
       # 前の公開が途中で止まって残った下書きは消し、GitHub にタグを作る。タグが作れなければここで止まり、何も公開されない。
       # リポジトリの守りがタグ（v*）の作成を App と管理者にしか許さないので、タグの作成だけ App のトークンで行う（下書きの掃除・Release は GITHUB_TOKEN）。
       # 先行版のタグは on.push.tags から除いてあるので、App のトークンで作ってもこの workflow は二重に起きない

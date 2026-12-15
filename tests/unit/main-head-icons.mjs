@@ -1,6 +1,6 @@
 import { JSDOM } from 'jsdom';
 import { fileURLToPath } from 'node:url';
-import { MENU_PATH, menuIcon, searchIcon, wandIcon, moreIcon } from '../../web/icons.mjs';
+import { MENU_PATH, menuIcon, moreIcon } from '../../web/icons.mjs';
 
 export const name = 'main-head-icons';
 export const title = '会話とチャンネルのメニューとアイコンの読み上げ';
@@ -14,7 +14,7 @@ export default async function (t) {
       t.ok(id + ' は共通のメニュー', button.matches('.side-opener') && button.querySelector('svg path').getAttribute('d') === MENU_PATH);
       t.ok(id + ' の件数を翻訳で上書きしない', !button.hasAttribute('data-i18n-aria-label'));
     }
-    for (const icon of [menuIcon, searchIcon, wandIcon, moreIcon]) {
+    for (const icon of [menuIcon, moreIcon]) {
       const node = document.createElement('div');
       node.innerHTML = icon;
       t.ok('絵は読み上げない', node.querySelector('svg').getAttribute('aria-hidden') === 'true');

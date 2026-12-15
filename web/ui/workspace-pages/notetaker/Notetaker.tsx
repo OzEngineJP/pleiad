@@ -41,7 +41,7 @@ const NO_PANEL: Panel = { phase: 'idle', summary: 'idle', summaryError: null, er
 
 const token = () => new URL(location.href).searchParams.get('token') ?? '';
 const uiLanguage = () => lang;
-const ERRORS = new Set(['denied', 'no-device', 'busy', 'unavailable', 'daily-limit', 'not_plus', 'account_disabled', 'start', 'stt', 'stt-downloading', 'stt-unavailable', 'lost']);
+const ERRORS = new Set(['denied', 'no-device', 'busy', 'unavailable', 'daily-limit', 'not_plus', 'account_disabled', 'start', 'stt', 'stt-downloading', 'stt-unavailable', 'capture-stopped', 'lost']);
 
 function speakerText(transcript: Transcript, key: string) {
   const label = speakerLabel(transcript, key);

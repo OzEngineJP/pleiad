@@ -1,5 +1,6 @@
 import { clearBrowserHostCache, mountBrowserHost } from './remote/browser-shell.mjs';
 import { createHostMemory } from './plus-host-memory.mjs';
+import { hostSummary } from './host-ref.mjs';
 import { isOwnPersonal } from './workspace-key.mjs';
 
 const STREAM_TIMEOUT = 30_000;
@@ -198,16 +199,6 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     for (const listener of statusListeners) listener(status);
   }
 
-  // updateRequired: Plus が「このブラウザーで開けない古い版の PC」と印を付けたもの
-  // mine: false は、ほかの人のクラウドの印（共有の道・止まっているときの読みの道が、自分のものと分かれる）
-  function hostSummary({ id, name, kind, status, mine, updateRequired, workspaces, ownerName, ownerDisplayName, owner }) {
-    const displayName = [ownerName, ownerDisplayName, owner?.displayName, owner?.name]
-      .find((value) => typeof value === 'string' && value.trim());
-    return { id, name, kind, status, ...(mine === false && { mine: false }),
-      ...(updateRequired === true && { updateRequired: true }),
-      ...(displayName && { ownerName: displayName.trim() }),
-      ...(Array.isArray(workspaces) && { workspaces }) };
-  }
   const remembered = connection => [connection.account?.accountId, connection.tenant?.id];
 
   function closeRemote(connection) {

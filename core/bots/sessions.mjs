@@ -42,7 +42,7 @@ function botSessionContext(bot, candidate = null) {
 }
 import { WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { isThreadOrDmConversation, isChannelThreadConversation } from '../channels/types.mjs';
-import { storedWorkspace } from '../../web/workspace-key.mjs';
+import { botOwnedWorkspaceId } from '../routines/workspace.mjs';
 
 /**
  * bot の名前・本人の人格・操作の要点。区切りは空行 1 つ、末尾の改行なし。
@@ -71,8 +71,6 @@ export function botInstructions(bot, locale, { session, origin = null } = {}) {
     origin && !(session != null && !isThreadOrDmConversation(session)) ? agentT(locale, 'guide.bot.msgLink', { origin }) : null,
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
     bot?.plain || (session != null && !isThreadOrDmConversation(session)) ? null : agentT(locale, 'guide.bot.wake'),
-    // 同じ bot がほかのスレッドでも同じ共有リポジトリの main を使う。作業途中のコミットは main に積まず、worktree で進める
-    agentT(locale, 'guide.bot.mainWip'),
   ].filter(Boolean).join('\n\n');
 }
 
@@ -186,9 +184,7 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       const { backend, mode, cwd, model, effort, endpoint } = target
         ? { ...target, cwd: cwdHint ?? pickCwd(bot, channel, target.backend.modes()[target.mode]) }
         : await resolve(bot, channel, cwdHint, backendHint);
-      // bot の会話は bot のワークスペースに属する（個人の bot は付けない）。組み込みの plain は「どのワークスペースにも居る」ので、
-      // 起きた部屋の持ち主を写す（ルーティンの所の決め方 core/routines/workspace.mjs と同じ。部屋が無ければ個人）
-      const workspaceId = storedWorkspace(bot.plain === true ? channel?.workspaceId : bot.workspaceId);
+      const workspaceId = await botOwnedWorkspaceId(bot, () => channel?.workspaceId);
       const info = { title: sessionTitle(bot, channel, rootText), cwd, createdAt: now(), lastModified: now(),
         ...(workspaceId ? { workspaceId } : {}) };
       const sessionId = await host.createConversation(backend, info);

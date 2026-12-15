@@ -28,6 +28,15 @@ export function turnBilling({ workspaceId = null, actorUid = null, actorProofRef
   };
 }
 
+export function botInternalBilling(row) {
+  return turnBilling({
+    workspaceId: row?.workspaceId,
+    unavailable: row?.workspaceUnavailable === true || !row,
+    bot: true,
+    internal: true,
+  });
+}
+
 /**
  * 会話のターン・題名・候補の料金の払い先。記録があって workspaceId が無いときだけ個人（null）。
  * 記録が無い・読めない（例外）ときは unavailable（個人へ寄せない。R9）。

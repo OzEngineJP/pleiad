@@ -800,6 +800,11 @@ export const backend = {
         const response = await fetch(contextRuntime.url, { method: 'POST', headers: { ...contextRuntime.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) });
         out.text = (await response.json()).result.content[0].text;
         await say(emit, out.text, out.uuid);
+      } else if (text === 'agent-tools') {
+        const response = await fetch(agentRuntime.url, { method: 'POST', headers: { ...agentRuntime.headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+        out.text = JSON.stringify((await response.json()).result.tools);
+        await say(emit, out.text, out.uuid);
       } else if (text === 'instructions') {
         // 実際に渡った pleiad_agents の instructions（Pleiad が入れた指示を含む）をそのまま返す。親と子で中身が違うことを確かめる台本
         out.text = agentRuntime?.instructions ?? '(none)';

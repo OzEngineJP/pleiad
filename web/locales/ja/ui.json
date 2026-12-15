@@ -1066,12 +1066,9 @@
     "computer": {
       "access": "コンピューターの操作",
       "enable": "エージェントに PC のアプリを操作させる",
-      "enableNote": "Claude・Codex・Antigravity の会話で使えます。操作の間は、マウスとキーボードをエージェントが使います。Esc で止められます。",
       "allowAll": "すべてのアプリを許可",
-      "allowAllNote": "承認を聞かずに、どのアプリも操作させます。ただし下の「操作できないアプリ」（ターミナル・パスワード管理・セキュリティソフト・エージェント自身など）は、オンでも操作できません。",
       "antigravity": "Antigravity は、承認モードが「全部自動」の会話では承認を聞かず、操作できないアプリ以外は承認なしで操作します。ほかのモードでは、ほかのエージェントと同じく承認を聞きます。",
       "allowedTitle": "常に許可したアプリ",
-      "allowedAll": "すべて許可中",
       "empty": "まだありません",
       "remove": "消す",
       "removeApp": "「{{name}}」を常に許可から消す",
@@ -1727,7 +1724,6 @@
         "forParent": "依頼元の会話向けなので入れていない",
         "agent": "このエージェントには入れない設定",
         "agentOnly": "このエージェントには入れない設定（{{agents}} だけ）",
-        "routingOff": "委譲先の自動選択がオフなので入れていない",
         "noBridge": "委譲の橋（pleiad_agents）を受け取らないエージェントなので入れていない"
       }
     },
@@ -1881,18 +1877,8 @@
       "pickSaveNote": "最初に変えたときに、このフォルダーの設定として保存します。",
       "fromParent": "{{name}} の設定",
       "reverted": "{{from}}に戻しました",
-      "tabChanges": "変更 {{n}}",
-      "revert": "戻す",
-      "revertToGlobalAria": "{{name}} を全体の設定に戻す",
-      "revertToParentAria": "{{name}} を {{parent}} の設定に戻す",
-      "tipAria": "{{name}}について",
       "mark": {
-        "changed": "変更",
-        "added": "追加",
-        "from": "{{name}} の設定",
-        "fromAria": "{{name}} の設定を開く",
-        "elsewhereOne": "{{name}} で別の設定",
-        "elsewhereMany_other": "{{count}} か所で別の設定"
+        "changed": "変更"
       },
       "sec": {
         "plyInstruction": "Pleiad の指示",
@@ -1933,8 +1919,7 @@
         "on": "使う"
       },
       "aria": "{{name}}（{{state}}）。押すと「{{next}}」",
-      "ariaState": "{{name}}（{{state}}）",
-      "reasonName": "止められない理由"
+      "ariaState": "{{name}}（{{state}}）"
     },
     "matrix": {
       "tokensTotal": "約 {{n}} トークン",
@@ -1969,11 +1954,6 @@
       "unavailable": "Pleiad の指示を読めませんでした",
       "add": "指示を追加",
       "heavy": "毎ターン入るので、長いとそのぶん使用量が増えます",
-      "badge": {
-        "default": "既定",
-        "modified": "既定から変更",
-        "linked": "委譲と連動"
-      },
       "target": {
         "all": "すべての会話",
         "parent": "依頼元の会話",
@@ -1984,11 +1964,9 @@
         "parent": "依頼元の会話だけ",
         "child": "委譲された会話だけ"
       },
-      "routingOff": "委譲先の自動選択がオフなので入りません",
       "edit": "編集",
       "delete": "削除",
       "deleteConfirm": "もう一度押して削除",
-      "gotoDelegation": "設定 › 委譲で変える →",
       "sheet": {
         "addTitle": "指示を追加",
         "editTitle": "指示を編集",
@@ -6417,6 +6395,7 @@
         "stt": { "title": "聞き取れなかった所があります", "detail": "録音は続けています。" },
         "stt-downloading": { "title": "聞き取りのモデルを取り込んでいます · {{percent}}%（初回だけ）", "detail": "取り込みが終わるまでは、話しても文字になりません。" },
         "stt-unavailable": { "title": "聞き取りのモデルを使えません", "detail": "ネットワークとディスクの空きを確かめて、もう一度試してください。" },
+        "capture-stopped": { "title": "録音が止まりました", "detail": "音を取り込めなくなりました。マイクを確認して、もう一度録音を始めてください。" },
         "lost": { "title": "接続が切れました", "detail": "ここまでの文字起こしは残しました。続けて録れます。" }
       }
     },

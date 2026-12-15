@@ -63,6 +63,7 @@ export const USAGE = `使い方: node tests/run.mjs [絞り込み…] [オプシ
   絞り込み           suite 名の部分一致（複数なら OR）。無ければ全部
   --jobs N, -j N     子プロセスの worker を N 本使う（1〜${MAX_JOBS}。既定は手元 ${LOCAL_JOBS}・CI は利用可能な CPU 数（最大 12）。1 は同じプロセスで順に）
   --shard k/N        N 分割したうちの k 番目だけ走らせる（時間の重みで決定的に分ける。k は 1〜N）
+  --covered-by ui|pr 分割後に画面検査の 2 本を除く。pr は単独で走る待ちの文言・書き込みの検査も除く
   --also <性質>      --shard の分け方にかかわらず、その性質の suite も足す（shard に入っていれば二重にしない）。性質: ${Object.keys(TRAITS).join(" / ")}（本文から機械が拾う。TRAITS を見る）。--shard と一緒に使う
   --timings <path>   suite ごとの時間・判定数・skip・worker を JSON で書く
   --weights <path>   時間の重みの JSON（既定 tests/suite-weights.<win32|linux>.json。OS で選ぶ）
@@ -131,6 +132,13 @@ export function parseArgs(argv, env = process.env) {
         o.shard = { index, total };
         break;
       }
+      case "--covered-by": {
+        once(key);
+        const group = need();
+        if (group !== "ui" && group !== "pr") throw new ArgError("--covered-by は ui または pr");
+        o.coveredBy = group;
+        break;
+      }
       case "--also": {
         once(key);
         const trait = need();
@@ -149,6 +157,7 @@ export function parseArgs(argv, env = process.env) {
     }
   }
   if (o.json && !o.list) throw new ArgError("--json は --list と一緒に使う");
+  if (o.coveredBy && !o.shard) throw new ArgError("--covered-by は --shard と一緒に使う");
   return o;
 }
 

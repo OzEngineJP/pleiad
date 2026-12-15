@@ -140,3 +140,35 @@ export function isOwnHost(hostId) {
 export function isOtherHost(hostId) {
   return isHostId(hostId) && !isOwnHost(hostId);
 }
+
+/** @typedef {{ ownerName?: unknown, ownerDisplayName?: unknown, owner?: { displayName?: unknown, name?: unknown } }} HostOwnerFields */
+
+/**
+ * Plus の版によって異なる持ち主の表示名を読む。無ければ空文字。
+ * @param {HostOwnerFields} host
+ */
+export function hostOwnerName(host) {
+  const owner = host?.owner;
+  for (const value of [host?.ownerName, host?.ownerDisplayName, owner?.displayName, owner?.name]) {
+    const name = typeof value === 'string' ? value.trim() : '';
+    if (name) return name;
+  }
+  return '';
+}
+
+/**
+ * Plus のホスト一覧で画面と通信が共有する項目。ほかの人のホストには mine: false を残す。
+ * @param {HostOwnerFields & { id: string, name?: string, kind?: string, status?: string,
+ *   mine?: boolean, updateRequired?: boolean, workspaces?: readonly object[] }} host
+ */
+export function hostSummary(host) {
+  const { id, name, kind, status, mine, updateRequired, workspaces } = host;
+  const ownerName = hostOwnerName(host);
+  return {
+    id, name, kind, status,
+    ...(mine === false && { mine: false }),
+    ...(updateRequired === true && { updateRequired: true }),
+    ...(ownerName && { ownerName }),
+    ...(Array.isArray(workspaces) && { workspaces }),
+  };
+}

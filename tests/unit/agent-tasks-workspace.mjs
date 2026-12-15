@@ -27,18 +27,18 @@ export default async function (t) {
     ready: async () => false,
   });
   try {
-    // ---- 子への指示: 作業場所の中だけに書く・元の場所の絶対パスに書かない・コミットする
+    // ---- 子への指示: 作業場所の中だけに書く・元の場所のそこへの書き込みはこの worktree に記録されません・コミットする
     const plain = await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'plain job' });
     await until(() => manager.get(plain.taskId).status === 'completed');
     t.ok('分けていない子には作業場所の指示も行も足さない', prompts[0] === 'plain job' && !manager.get(plain.taskId).worktree);
     const iso = await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'iso job', isolate: true }, undefined, 'ja');
     await until(() => manager.get(iso.taskId).status === 'completed');
-    t.ok('分けた子の最初の依頼に worktree の指示が付く（場所・ブランチ・元・コミット）', prompts[1].startsWith('iso job') && prompts[1].includes(wt.path) && prompts[1].includes(wt.branch) && prompts[1].includes(wt.origin)
-      && /作業はこの worktree の中だけ/.test(prompts[1]) && /絶対パスに書かない/.test(prompts[1]) && /コミットする/.test(prompts[1]), prompts[1]);
+    t.ok('分けた子の最初の依頼に worktree の指示が付く（場所・ブランチ・元・変更の反映）', prompts[1].startsWith('iso job') && prompts[1].includes(wt.path) && prompts[1].includes(wt.branch) && prompts[1].includes(wt.origin)
+      && /このタスクに割り当てられた作業場所/.test(prompts[1]) && /そこへの書き込みはこの worktree に記録されません/.test(prompts[1]) && /元の作業場所には自動で反映されません/.test(prompts[1]), prompts[1]);
     t.ok('pleiad_delegate の返り値にも作業場所（依頼元が知る）', iso.worktree?.branch === wt.branch && iso.worktree.origin === wt.origin);
     const withCtx = await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'ctx job', context: '背景', isolate: true }, undefined, 'ja');
     await until(() => manager.get(withCtx.taskId).status === 'completed');
-    t.ok('コンテキストと一緒でも、指示は最後に付く', prompts[2].includes('背景') && prompts[2].endsWith('依頼元がする。') && prompts[2].indexOf('背景') < prompts[2].indexOf('worktree'), prompts[2]);
+    t.ok('コンテキストと一緒でも、指示は最後に付く', prompts[2].includes('背景') && prompts[2].endsWith('元の作業場所には自動で反映されません。') && prompts[2].indexOf('背景') < prompts[2].indexOf('worktree'), prompts[2]);
     t.ok('isolate が真偽でなければ断る', await manager.call('p1', 'pleiad_delegate', { backend: 'fake', task: 'x', isolate: 'yes' }, undefined, 'ja').then(() => false, (e) => /isolate/.test(e.message)));
 
     // ---- 完了の状態と status の 1 行
@@ -58,7 +58,7 @@ export default async function (t) {
 
     // ---- 文（言語）
     const ja = (state) => workspaceLine('ja', wt, state);
-    t.ok('未取り込み: 場所と元・取り込みは依頼元の作業', ja({ state: 'unmerged', files: 2, branch: wt.branch, path: wt.path, origin: wt.origin }) === `作業場所: worktree ${wt.branch}（未取り込み · 2 ファイル）\n  場所: ${wt.path}（元: ${wt.origin}）。取り込みは依頼元の作業です`);
+    t.ok('未取り込み: 場所と元・自動で取り込まれていない旨', ja({ state: 'unmerged', files: 2, branch: wt.branch, path: wt.path, origin: wt.origin }) === `作業場所: worktree ${wt.branch}（未取り込み · 2 ファイル）\n  場所: ${wt.path}（元: ${wt.origin}）。変更は元の作業場所に自動で取り込まれていません`);
     t.ok('変更なし・取り込み済み・片付け済み・不明', ja({ state: 'empty' }).includes('変更なし。片付けました') && ja({ state: 'merged' }).includes('取り込み済み。片付けました') && ja({ state: 'gone', removedAs: 'empty' }).includes('変更なし。片付けました')
       && ja({ state: 'gone', removedAs: 'unmerged' }).includes('片付け済み') && ja({ state: 'unknown' }).includes('状態を確かめられません') && ja(null).includes('状態を確かめられません'));
     t.ok('英語の文', workspaceLine('en', wt, { state: 'unmerged', files: 2, branch: wt.branch, path: wt.path, origin: wt.origin }).startsWith(`Workspace: worktree ${wt.branch} (not merged · 2 files)`));

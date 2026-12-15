@@ -102,7 +102,7 @@
 - サーバー: `core/i18n.mjs`。同じ辞書を fs で読む別のインスタンスで、`t()` の既定の名前空間は `server`。サーバーは全体で 1 つの言語を持つ（ローカルの 1 人の利用者が前提）。
 - ログ（console.*）は訳さない。会話の中身・状態の名前・保存済みの変更理由は訳さない。
 - `web/locales/*/ui.json` は `JSON.stringify(…, null, 2)` の整形と一致しないので、読んで書き直さず、キーは文字の置き換えで足す（`sed` の行単位の削除は別の節の同じキーまで消す）。
-- 用語の英訳は `docs/i18n-glossary.md`（ja → en の対応表）に従う。新しい語を訳したらそこに足す。
+- 用語の英訳と追加は `docs/i18n-glossary.json`、英語の書き方は `docs/i18n-glossary.md` に従う。
 
 **保存される文言（2026-09-23、段階 server/web）。** 変更履歴・イベントの理由は従来どおり `reason`（日本語の文。過去の記録・旧い画面との互換のため残す）に加え、新しい記録には `reasonKey`（`ui` の `saved.reason.*`）と `reasonParams` を持たせる（`core/server.mjs` の `savedReason(key, params)`）。添付の見出しも同様に `caption` に加え `captionKey` / `captionParams` を持つ。画面は `web/saved-text.mjs` がキーのある分だけ今の言語に訳し直し、キーが無い・辞書に無いものは保存された文のまま出す。新しい会話の既定タイトルは保存しない（`title: ""`）。一覧・行・通知は画面側が既定名を出し、既定タイトルを保存していた過去の記録の「新しいセッション」はそのまま出る。
 - 書いた時点の言語のまま残る文言（キー化していない）: `core/compat-endpoints.mjs` の `lastCheck.error`、context-session・context-runtime・context-bridge の `row.reason` / `report.reason`（`contextSession` としてセッションに保存）、`core/visualize.mjs` の既定の caption「可視化」とエラーのカード、`core/agent-tasks.mjs` の保存されるエラー、`antigravity.mjs` / `conversations.mjs` の「…（以下略）」の印、Claude・Codex・Antigravity の `turnResult` のエラー文（会話の記録に残ることがある）。

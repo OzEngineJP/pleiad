@@ -166,18 +166,15 @@ test('Skills: この PC の同名の Skill が覆っていても、アカウン�
   expect(row.querySelector('.cx-sw')).toBeNull();
 });
 
-test('指示: アカウントの範囲では、この PC の上書きを除いた値でスイッチを出し、↺（既定値に戻す）はアカウントで変えた行だけに出す', async () => {
+test('指示: アカウントの範囲では、この PC の上書きを除いた値でスイッチを出し、利用者が追加した指示に既定値へのリセットは出さない', async () => {
   band.current = ACCOUNT;
-  const base = { ...plyState.items[0], tag: 'default', modified: true };
+  const base = plyState.items[0];
   const state = { ...plyState, items: [
     // この PC で切に上書き（アカウントの層は入）
     { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, accountOn: true, from: { on: 'host' }, changed: { account: false, host: true } } },
     // アカウントも切で、この PC も切（アカウントの層の値は切。重ねた値の逆ではない）
-    { ...base, id: 'p', name: '両方切の決まり', on: false, layer: { account: true, host: true, accountOn: false, from: { on: 'host' }, changed: { account: true, host: false } } },
-    // この PC で本文を直した既定（アカウントの層は触っていない）
-    { ...base, id: 'm', name: 'この PC で直した既定', on: true, layer: { account: false, host: true, accountOn: null, from: { on: 'default', body: 'host' }, changed: { account: false, host: true } } },
-    // アカウントの層が本文を直した既定
-    { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' }, changed: { account: true, host: false } } },
+    { ...base, id: 'p', name: '両方切の決まり', on: false, layer: { account: true, host: true, accountOn: false, from: { on: 'host' }, changed: { account: false, host: false } } },
+    { ...base, id: 'u', name: 'アカウントの指示', on: true, layer: { account: true, host: false, accountOn: true, from: { on: 'account', body: 'account' }, changed: { account: false, host: false } } },
   ] };
   const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
   const { container } = render(<InstructionsSettings source={source} />);
@@ -191,26 +188,22 @@ test('指示: アカウントの範囲では、この PC の上書きを除い�
   expect(both.className).toContain('off');
   fireEvent.click(both.querySelector('.cx-sw') as HTMLElement);
   await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'p', on: true, scope: 'account' }));
-  // 一番上の範囲なので「既定値に戻す」。この PC だけで変えた行（o・m）には出さない
-  const resetOf = (id: string) => container.querySelector(`[data-id="${id}"] .setting-row-reset`);
-  expect(resetOf('o')).toBeNull();
-  expect(resetOf('m')).toBeNull();
-  expect(resetOf('p')?.getAttribute('aria-label')).toBe('pattern.settingRow.resetNamed');
-  fireEvent.click(resetOf('u') as HTMLElement);
-  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'revert', id: 'u', scope: 'account' }));
-  // 行の中の「既定に戻す」（下の範囲でも既定へ戻していたボタン）は無くした
-  for (const id of ['m', 'u']) fireEvent.click(container.querySelector(`[data-id="${id}"] .cx-open`) as HTMLElement);
-  expect([...container.querySelectorAll('.cx-peek .btn')].filter(b => b.textContent === 'context.ply.reset')).toHaveLength(0);
-  expect(container.querySelector('[data-id="m"]')?.textContent).toContain('context.ply.badge.default');
-  expect(container.querySelector('[data-id="u"]')?.textContent).toContain('context.ply.badge.modified');
+  expect(container.querySelector('.setting-row-reset')).toBeNull();
+  fireEvent.click(container.querySelector('[data-id="u"] .cx-open') as HTMLElement);
+  const row = container.querySelector('[data-id="u"]') as HTMLElement;
+  const peek = row.parentElement!.querySelector('.cx-peek') as HTMLElement;
+  expect(peek.textContent).toContain('context.ply.delete');
+  expect(peek.textContent).not.toContain('context.ply.reset');
+  expect(row.textContent).not.toContain('context.ply.badge.default');
+  expect(row.textContent).not.toContain('context.ply.badge.modified');
 });
 
 test('指示: この PC の範囲では、この PC で変えた行だけに「アカウントの値に戻す」を出し、action revert・scope host で書く', async () => {
   band.current = HOST;
-  const base = { ...plyState.items[0], tag: 'default', modified: true };
+  const base = plyState.items[0];
   const state = { ...plyState, items: [
     { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, accountOn: true, from: { on: 'host' }, changed: { account: false, host: true } } },
-    { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' }, changed: { account: true, host: false } } },
+    { ...base, id: 'u', name: 'アカウントの指示', on: true, layer: { account: true, host: false, accountOn: true, from: { on: 'account', body: 'account' }, changed: { account: false, host: false } } },
   ] };
   const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
   const { container } = render(<InstructionsSettings source={source} />);

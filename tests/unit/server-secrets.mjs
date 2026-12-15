@@ -290,7 +290,7 @@ async function liveSecrets(t, scratch, repo, native, locale) {
     await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { from: end, ms: 20_000 });
     if (!native) {
       const continued = await c.waitFor(e => e.type === 'taskNotice' && e.sessionId === sessionId && e.text?.includes(card.secretRequest.requestId), { from: end, ms: 20_000 });
-      t.ok('反映できないターンが終わると、新しいターンに今から使える旨と継続依頼が届く', /available now/i.test(continued.text) && /continue/i.test(continued.text), continued.text);
+      t.ok('反映できないターンが終わると、新しいターンに保存した名前と今から環境変数として使える旨が届く', continued.text.includes('the user saved LIVE_TOKEN. It is available now') && continued.text.includes('use it as an environment variable'), continued.text);
       await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { from: c.events.indexOf(continued), ms: 20_000 });
     }
     await new Promise(r => setTimeout(r, 1200));

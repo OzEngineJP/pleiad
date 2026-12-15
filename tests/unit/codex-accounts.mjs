@@ -30,7 +30,7 @@ export default async function test(t) {
   Object.assign(process.env, vars);
   const { backend, codexRpcForAccount, codexBackendForAccount } = await import('../../core/backends/codex.mjs');
   const { rpc: defaultRpc } = await import('../../core/backends/codex-rpc.mjs');
-  const { prepareCodexAccount, removeCodexAccountDirectory, codexAccountChildId, codexHomesOverlap } = await import('../../core/backends/codex-accounts.mjs');
+  const { prepareCodexAccount, codexAccountChildId, codexHomesOverlap } = await import('../../core/backends/codex-accounts.mjs');
   const { acquireHeldAppServer, configureCodexHeld, expandCodexHeld, hasHeldCodexThread, heldAppServer } = await import('../../core/backends/codex-held.mjs');
   const accounts = [];
   const make = async (suffix, credential = null) => {
@@ -221,7 +221,7 @@ export default async function test(t) {
     await prepareCodexAccount(a);
     assert.deepEqual(JSON.parse(await fs.readFile(path.join(a.dir, 'auth.json'), 'utf8')), refreshed);
     await backend.accountRemove({ account: a });
-    await removeCodexAccountDirectory(a);
+    await fs.rm(a.dir, { recursive: true, force: true });
     await assert.rejects(codexBackendForAccount(a), { message: translate('accounts.backend.removedOrRemoving', { agent: 'Codex' }) });
     await assert.rejects(boundA.getMessages(ta), { message: translate('accounts.backend.removedOrRemoving', { agent: 'Codex' }) });
     if (process.platform === 'win32') await assert.rejects(backend.accountLogin({ account: { ...a, dir: path.join(path.dirname(a.dir).toUpperCase(), path.basename(a.dir)) } }), { message: translate('accounts.backend.removedOrRemoving', { agent: 'Codex' }) });
@@ -341,7 +341,7 @@ export default async function test(t) {
     await defaultRpc.stop();
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     // The deletion helper unlinks every junction before removing account roots.
-    for (const account of accounts) if (await fs.lstat(account.dir).catch(e => { if (e.code === 'ENOENT') return null; throw e; })) await removeCodexAccountDirectory(account);
+    for (const account of accounts) if (await fs.lstat(account.dir).catch(e => { if (e.code === 'ENOENT') return null; throw e; })) await fs.rm(account.dir, { recursive: true, force: true });
     assert.ok(path.basename(root).startsWith('pleiad-codex-accounts-'));
     await fs.rm(root, { recursive: true, force: true });
   }

@@ -143,13 +143,6 @@ export function chunks(buf, size = CHUNK) {
   return out;
 }
 
-/** WebSocket の 1 メッセージを WS_MSG の payload の列にする（最後の断片にだけ fin）。空のメッセージも 1 断片。 */
-export function fragmentWsMessage(data, { text = typeof data === 'string', size = CHUNK } = {}) {
-  const parts = chunks(data, size);
-  if (!parts.length) parts.push(Buffer.alloc(0));
-  return parts.map((p, i) => encodeWsFragment(p, { text, fin: i === parts.length - 1 }));
-}
-
 /**
  * WS_MSG の断片を組み立てる。最初の断片の印で文字 / バイナリを決め、途中で変わったら誤り。
  * 組み立て途中の大きさが maxBytes を超えたら FrameError（RESET TOO_LARGE にする）。

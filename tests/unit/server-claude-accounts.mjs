@@ -86,8 +86,8 @@ export default async function (t) {
     const from = c.mark();
     await c.runTurn({ sessionId: plain, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'whoami' }) });
     const refusedDelegate = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === plain, { from, ms: 60000 });
-    t.ok('段にそのエージェントのアカウントが 1 つも無ければ、固定の委譲を断り、自動の選択を勧める',
-      refusedDelegate.isError && refusedDelegate.text.includes('段') && refusedDelegate.text.includes('自動'), refusedDelegate.text);
+    t.ok('段にそのエージェントのアカウントが 1 つも無ければ、固定の委譲を断り、account 省略時の候補の範囲を示す',
+      refusedDelegate.isError && refusedDelegate.text.includes('account_not_in_tiers') && refusedDelegate.text.includes('account を省略した場合に使用できる接続先は、委譲の設定の候補に限られます'), refusedDelegate.text);
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: [`fake@${work}:fake-model`] } } });
 
     // 委譲した子の会話も親のアカウントを継ぐ（継ぐアカウントが段にある）

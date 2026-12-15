@@ -4,24 +4,25 @@
 //
 //   NEEDS_JSON='{"decision-ledger":{"result":"success"},"test-pr":{"result":"success"},"ui":{"result":"success"}}' GITHUB_EVENT_NAME=pull_request node scripts/ci-summary.mjs
 //
-// PR では速い検査（decision-ledger・test-pr・ui）だけが通ったことを確かめ、重いジョブが skipped であることも確かめる。
-// merge_group・push（integ/* と α のタグ）・workflow_dispatch では、その逆に全部の重いジョブが通り、PR 専用の test-pr が skipped であることを確かめる。
+// 提出時とマージ待ちでは速い検査だけを行い、配布時には全項目を要求する。
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const QUICK_SKIPPED_JOBS = Object.freeze(['test', 'safe-storage', 'browser', 'windows-installers']);
-export const FULL_SKIPPED_JOBS = Object.freeze(['test-pr']);
-const COMMON_REQUIRED = ['decision-ledger', 'ui'];
-const QUICK_REQUIRED = [...COMMON_REQUIRED, ...FULL_SKIPPED_JOBS];
-const FULL_REQUIRED = [...COMMON_REQUIRED, ...QUICK_SKIPPED_JOBS];
-export const FULL_EVENTS = Object.freeze(['push', 'merge_group', 'workflow_dispatch']);
+const common = ['decision-ledger', 'ui'];
+const heavy = ['test', 'safe-storage', 'browser', 'windows-installers'];
+const full = { required: [...common, ...heavy], skipped: ['test-pr'] };
+const checks = new Map([
+  ['pull_request', { required: [...common, 'test-pr'], skipped: heavy }],
+  ['merge_group', { required: common, skipped: [...heavy, 'test-pr'] }],
+  ['push', full],
+  ['workflow_dispatch', full],
+]);
 
 /** needs に追加されたジョブも、明示的に飛ばすもの以外は成功を必須にする。 */
 export function evaluateNeeds({ eventName, needs }) {
-  const pr = eventName === 'pull_request';
-  if (!pr && !FULL_EVENTS.includes(eventName)) return [`unsupported event: ${eventName || 'missing'}`];
-  const skipped = pr ? QUICK_SKIPPED_JOBS : FULL_SKIPPED_JOBS;
-  const required = pr ? QUICK_REQUIRED : FULL_REQUIRED;
+  const policy = checks.get(eventName);
+  if (!policy) return [`unsupported event: ${eventName || 'missing'}`];
+  const { required, skipped } = policy;
   const failures = [];
   for (const name of required) {
     if (!Object.hasOwn(needs ?? {}, name)) failures.push(`${name}: missing`);
@@ -30,7 +31,7 @@ export function evaluateNeeds({ eventName, needs }) {
     const result = job?.result ?? 'missing';
     const skip = skipped.includes(name);
     // browser は PR では外すが、Chromium の入れ方を変える PR だけは流す（test.yml の browser.if）。流したなら通っていること
-    if (pr && name === 'browser' && result === 'success') continue;
+    if (eventName === 'pull_request' && name === 'browser' && result === 'success') continue;
     if (result !== (skip ? 'skipped' : 'success')) {
       const expected = skip ? `skipped in ${eventName}` : 'success';
       failures.push(`${name}: expected ${expected}, got ${result}`);
@@ -68,9 +69,7 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  console.log(eventName === 'pull_request'
-    ? 'ci-summary: decision-ledger、test-pr、ui が通り、重いジョブは PR では飛ばされた'
-    : `ci-summary: ${eventName} の全部のジョブが通り、PR 専用の test-pr は飛ばされた`);
+  console.log(`ci-summary: ${eventName} の必須検査に合格`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
