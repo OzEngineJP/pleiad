@@ -39,6 +39,70 @@ export function uiStartupDeadlineEnv({ platform = process.platform, arch = proce
   return { PLEIAD_SMOKE_UI_DEADLINE_MS: String(now + windowTimeoutMs({ platform, arch }) - UI_STARTUP_REPORT_GRACE_MS) };
 }
 
+
+function compactSample(sample) {
+  if (!sample) return null;
+  const out = {};
+  for (const key of ['elapsedMs', 'waitMs', 'remainingMs', 'readyState', 'rows', 'visibleRows', 'resources', 'documentHeight']) if (typeof sample[key] === 'number') out[key] = sample[key];
+  for (const key of ['fixtureMatch', 'promptVisible', 'promptUsable', 'promptEditable', 'promptDisabled', 'promptReadOnly', 'composerVisible', 'composerAriaBusy', 'composerBusyVisible', 'onboardingOpen', 'completePresent', 'completeEnabled']) if (typeof sample[key] === 'boolean') out[key] = sample[key];
+  if (sample.missing && typeof sample.missing === 'object') {
+    out.missing = {};
+    for (const [key, value] of Object.entries(sample.missing)) if (typeof value === 'boolean') out.missing[key] = value;
+  }
+  return out;
+}
+
+function renderMeasurement(output) {
+  let parsed = null;
+  for (const line of output.split(/\r?\n/).reverse()) {
+    const text = line.trim();
+    if (!text.startsWith('{') || !text.includes('"ok"')) continue;
+    try { parsed = JSON.parse(text); break; } catch {}
+  }
+  if (!parsed) return { outputLength: output.length };
+  const measurement = { ok: parsed.ok === true, errorCount: Array.isArray(parsed.errors) ? parsed.errors.length : 0 };
+  const render = parsed.render;
+  if (!render || typeof render !== 'object') return measurement;
+  measurement.render = {};
+  for (const key of ['sharedDeadline', 'timedOut', 'userClickAttempted', 'userClickEnabled', 'userClicked', 'userClickError']) if (typeof render[key] === 'boolean') measurement.render[key] = render[key];
+  for (const key of ['waitLimitMs', 'finalWaitMs', 'finalRemainingMs', 'userClickWaitMs']) if (typeof render[key] === 'number') measurement.render[key] = render[key];
+  measurement.render.marksMs = {};
+  for (const mark of Array.isArray(render.marks) ? render.marks : []) if (typeof mark?.name === 'string' && typeof mark.elapsedMs === 'number') measurement.render.marksMs[mark.name] = mark.elapsedMs;
+  measurement.render.samples = (Array.isArray(render.samples) ? render.samples : []).map(compactSample);
+  measurement.render.final = compactSample(render.final);
+  measurement.render.last = compactSample(render.last);
+  return measurement;
+}
+
+async function serverFacts(host, fixtureId = '') {
+  const client = await open(host);
+  try {
+    const [sessions, onboarding, auth] = await Promise.all([
+      client.cmd('listSessions').catch(() => null),
+      client.cmd('onboardingStatus').catch(() => null),
+      client.cmd('authStatus', { backend: 'fake' }).catch(() => null),
+    ]);
+    return {
+      sessionCount: Array.isArray(sessions) ? sessions.length : null,
+      fixturePresent: Boolean(fixtureId && Array.isArray(sessions) && sessions.some(row => row?.id === fixtureId)),
+      onboardingSeen: typeof onboarding?.seen === 'boolean' ? onboarding.seen : null,
+      setupComplete: typeof onboarding?.setupComplete === 'boolean' ? onboarding.setupComplete : null,
+      agentCount: Array.isArray(onboarding?.agents) ? onboarding.agents.length : null,
+      fakeLoggedIn: typeof auth?.loggedIn === 'boolean' ? auth.loggedIn : null,
+      fakeInstalled: typeof auth?.installed === 'boolean' ? auth.installed : null,
+    };
+  } finally { client.close(); }
+}
+
+async function checkedWindow(host, sessionId, scratch, label) {
+  let failure = null;
+  try { await checkWindow(host, sessionId, scratch, label); }
+  catch (error) { failure = error.message; }
+  const server = await serverFacts(host, sessionId).catch(() => null);
+  if (server) console.log(`${label}: server facts ${JSON.stringify(server)}`);
+  return failure;
+}
+
 async function checkWindow(host, sessionId, scratch, label) {
   const executable = createRequire(import.meta.url)('electron');
   const env = { ...process.env, PLEIAD_SMOKE_URL: `http://127.0.0.1:${host.port}/?token=${host.token}`, PLEIAD_SMOKE_PROFILE: path.join(scratch, label), PLEIAD_SMOKE_SESSION: sessionId || '', PLEIAD_SMOKE_SHOT: path.join(scratch, `${label}.png`) };
@@ -54,8 +118,9 @@ async function checkWindow(host, sessionId, scratch, label) {
     child.on('error', error => { clearTimeout(timer); reject(error); });
     child.on('exit', code => {
       clearTimeout(timer);
-      if (code !== 0 || !output.includes('"ok":true')) reject(new Error(`${label}: ${output.replaceAll(host.token, '[redacted]')}`));
-      else { console.log(`${label}: UI startup passed`); resolve(); }
+      const measurement = renderMeasurement(output);
+      if (code !== 0 || measurement.ok !== true) reject(new Error(`${label}: UI startup failed ${JSON.stringify(measurement)}`));
+      else { console.log(`${label}: render measurement ${JSON.stringify(measurement)}`); resolve(); }
     });
   });
 }
@@ -67,7 +132,9 @@ export async function smoke(root) {
     const options = { lazy: true, entry: path.join(root, 'core/server.mjs'), dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_CHROME_USER_DATA: path.join(scratch, 'no-chrome') } };
     host = await startServer(options);
     await host.ready();
-    await checkWindow(host, '', scratch, 'fresh');
+    const failures = [];
+    const freshFailure = await checkedWindow(host, '', scratch, 'fresh');
+    if (freshFailure) failures.push(freshFailure);
     client = await open(host);
     const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd: scratch });
     await client.cmd('setTitle', { sessionId, title: 'Release startup fixture' });
@@ -75,7 +142,9 @@ export async function smoke(root) {
     await host.stop(); host = null;
     host = await startServer(options);
     await host.ready();
-    await checkWindow(host, sessionId, scratch, 'existing');
+    const existingFailure = await checkedWindow(host, sessionId, scratch, 'existing');
+    if (existingFailure) failures.push(existingFailure);
+    if (failures.length) throw new Error(failures.join(' | '));
     passed = true;
   } finally {
     client?.close();

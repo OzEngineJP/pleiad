@@ -66,6 +66,8 @@ function probeSource(fixture) {
       composerAriaBusy: Boolean(box && box.hasAttribute('aria-busy')),
       composerBusyVisible: visible(busy),
       onboardingOpen: Boolean(document.querySelector('#onboardingDialog')?.open),
+      completePresent: Boolean(document.querySelector('#completeSetup')),
+      completeEnabled: Boolean(document.querySelector('#completeSetup') && !document.querySelector('#completeSetup').disabled),
       openDialogs: [...document.querySelectorAll('dialog')].filter(dialog => dialog.open).length,
       scripts: document.scripts.length,
       stylesheets: document.styleSheets.length,
@@ -125,6 +127,11 @@ app.whenReady().then(async () => {
   const sharedUntil = startupDeadline - STARTUP_SETTLE_MS - RENDER_POLL_MS;
   const until = useSharedDeadline ? sharedUntil : fixedUntil;
   const samples = [];
+  let userClickAttempted = false;
+  let userClickEnabled = false;
+  let userClicked = false;
+  let userClickError = false;
+  let userClickWaitMs = null;
   let lastSample = null;
   let lastTraceAt = -RENDER_TRACE_INTERVAL_MS;
   let lastTraceKey = '';
@@ -165,12 +172,22 @@ app.whenReady().then(async () => {
     note(sample, crossedFallback);
     previousWaitMs = sample.waitMs;
     lastSample = sample;
+    if (!fixture && !userClickAttempted && sample.waitMs >= RENDER_WAIT_MS && sample.onboardingOpen) {
+      userClickAttempted = true;
+      userClickEnabled = sample.completeEnabled;
+      userClickWaitMs = sample.waitMs;
+      if (sample.completeEnabled) {
+        try { userClicked = await wc.executeJavaScript(`document.querySelector('#completeSetup')?.click() === undefined`) === true; }
+        catch { userClickError = true; }
+      }
+    }
+    const userProgress = { userClickAttempted, userClickEnabled, userClicked, userClickError, userClickWaitMs };
     if (renderReady(sample)) {
       note(sample, true);
       // Let deferred startup work and rejected promises run before accepting.
       await new Promise(resolve => setTimeout(resolve, STARTUP_SETTLE_MS));
       if (errors.length) throw new Error('Unhandled JavaScript exception');
-      renderDiagnostics = { ...renderDiagnostics, final: sample, finalWaitMs: sample.waitMs, finalRemainingMs: startupDeadline - Date.now() };
+      renderDiagnostics = { ...renderDiagnostics, ...userProgress, final: sample, finalWaitMs: sample.waitMs, finalRemainingMs: startupDeadline - Date.now() };
       return finish(0, fixture ? 'Persisted session and composer rendered' : 'Fresh session list and composer rendered');
     }
     await new Promise(resolve => setTimeout(resolve, RENDER_POLL_MS));
@@ -187,7 +204,8 @@ app.whenReady().then(async () => {
     timedOut: true,
     last: lastSample,
     finalWaitMs: lastSample ? lastSample.waitMs : null,
-    finalRemainingMs: startupDeadline - Date.now()
+    finalRemainingMs: startupDeadline - Date.now(),
+    userClickAttempted, userClickEnabled, userClicked, userClickError, userClickWaitMs
   };
   throw new Error('Session list or usable composer did not render');
 }).catch(error => finish(1, error.message, renderDiagnostics));
