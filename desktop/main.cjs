@@ -947,7 +947,7 @@ async function boot() {
           throw new Error(retrying ? t('lifecycle.serverVersionRetry', versions) : t('lifecycle.serverVersionPending', versions));
         }
         if (quitting || exitInProgress || crashRestarting || serverSwitch?.replacing) throw new Error(t('update.busy'));
-        const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked) });
+        const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked), resumeQueued: Boolean(linked) }, { timeoutMs: 18000 });
         if (!result.ok) {
           blockers = Array.isArray(result.sessions) ? result.sessions : [];
           throw new Error(linked ? t('lifecycle.blocked', { reason: result.reason }) : t('update.blocked', { reason: result.reason }));
