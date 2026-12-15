@@ -234,12 +234,12 @@ export default async function (t) {
 
     // ---- 指示の渡す場所（turnInstructions の cwd）
     const anywhere = { id: 'u-anywhere', name: 'どこでも', body: '本文', target: 'all', agents: [...AGENTS], on: true };
-    const hostList = normalizePlyInstructions({ items: [{ id: 'todos', on: true, places: { folders: [proj] } }, anywhere] }, 'ja', { keepStubs: true });
+    const hostList = normalizePlyInstructions({ items: [{ ...anywhere, id: 'u-local', on: true, places: { folders: [proj] } }, anywhere] }, 'ja', { keepStubs: true });
     const turn = (cwd) => turnInstructions({ list: layerInstructions(hostList, []), locale: 'ja', routing: true, supported: true, canDelegate: true, bridge: true, child: false, agent: 'claude', cwd });
-    t.ok('指示: 場所の中の会話には入る', turn(path.join(proj, 'x')).find((i) => i.id === 'todos').inserted === true);
-    const outside = turn(other).find((i) => i.id === 'todos');
+    t.ok('指示: 場所の中の会話には入る', turn(path.join(proj, 'x')).find((i) => i.id === 'u-local').inserted === true);
+    const outside = turn(other).find((i) => i.id === 'u-local');
     t.ok('指示: 場所の外の会話には入れず、理由は place', outside.inserted === false && outside.reason === 'place');
-    t.ok('指示: cwd を渡さない呼び出しは場所を見ない（前の呼び出しのまま）', turn(undefined).find((i) => i.id === 'todos').inserted === true);
+    t.ok('指示: cwd を渡さない呼び出しは場所を見ない（前の呼び出しのまま）', turn(undefined).find((i) => i.id === 'u-local').inserted === true);
     t.ok('指示: 場所を持たない項目は、どこでも入る', turn(other).find((i) => i.id === 'u-anywhere').inserted === true);
 
     // ---- 廃止した既定の指示（child・codexPolicy・ask）の移行
@@ -257,8 +257,8 @@ export default async function (t) {
     const hostIds = (list) => list.map((i) => `${i.id}:${i.on}`).join();
     const oldPrefs = { items: [{ id: 'child', on: false }, { id: 'u-a1b2c3', name: '前の自分の指示', body: '本文', target: 'all', agents: ['claude', 'codex'], on: true }, { id: 'todos', on: true }] };
     const oldHost = normalizePlyInstructions(oldPrefs, 'ja', { keepStubs: true });
-    t.ok('前の版の prefs.plyInstructions: 廃止した既定は読まず、自分で足した項目と todos はこの PC の層として読める',
-      !oldHost.some((i) => ['child', 'codexPolicy', 'ask'].includes(i.id)) && oldHost.find((i) => i.id === 'u-a1b2c3').name === '前の自分の指示' && oldHost.find((i) => i.id === 'todos').on === true, JSON.stringify(oldHost));
+    t.ok('前の版の prefs.plyInstructions: 廃止した既定は読まず、自分で足した項目だけ はこの PC の層として読める',
+      !oldHost.some((i) => ['child', 'codexPolicy', 'ask'].includes(i.id)) && oldHost.find((i) => i.id === 'u-a1b2c3').name === '前の自分の指示' && oldHost.length === 1, JSON.stringify(oldHost));
     const same = layerInstructions(oldHost, []);
     t.ok('アカウントの層が空なら、重ねた結果はこの PC の層そのまま（並びも on も変わらない）・出どころは host', hostIds(same) === hostIds(oldHost) && same.every((i) => i.layer.account === false));
     const resolvedOld = resolvePlyInstructions(same, 'ja');
@@ -266,26 +266,26 @@ export default async function (t) {
       resolvedOld.find((i) => i.id === 'u-a1b2c3').tag === 'custom' && resolvedOld.find((i) => i.id === 'u-a1b2c3').body === '本文');
 
     const accountRaw = { version: 1, items: [
-      { id: 'todos', on: false, body: 'アカウントで直した本文', name: 'ToDo のしかた', target: 'all', agents: [...AGENTS] },
+      { id: 'u-report', on: false, body: 'アカウントで直した本文', name: '報告のしかた', target: 'all', agents: [...AGENTS] },
       { id: 'u-team', name: 'チームの指示', body: 'チームの本文', target: 'all', agents: [...AGENTS] },
       { id: 'u-bad001', name: '本文なし' },
     ] };
     const account = normalizeAccountInstructions(accountRaw);
-    t.ok('アカウントの層の読み込み: 変えた項目だけ持つ・自分で足した物は全欄がそろわなければ落とす・既定の項目は足さない', account.map((i) => i.id).join() === 'todos,u-team');
+    t.ok('アカウントの層の読み込み: 変えた項目だけ持つ・自分で足した物は全欄がそろわなければ落とす・既定の項目は足さない', account.map((i) => i.id).join() === 'u-report,u-team');
     t.ok('アカウントの層の読み込み: 形が違う中身は空の層', normalizeAccountInstructions(null).length === 0 && normalizeAccountInstructions({ items: 'x' }).length === 0);
     const effective = layerInstructions(oldHost, account);
     const eff = (id) => effective.find((i) => i.id === id);
-    t.ok('層を重ねる: この PC が選んでいない既定の項目の on・本文はアカウントの値', eff('todos').on === false && eff('todos').body === 'アカウントで直した本文' && eff('todos').layer.from.on === 'account' && eff('todos').layer.from.body === 'account');
+    t.ok('層を重ねる: この PC が選んでいない項目の on・本文はアカウントの値', eff('u-report').on === false && eff('u-report').body === 'アカウントで直した本文' && eff('u-report').layer.from.on === 'account' && eff('u-report').layer.from.body === 'account');
     t.ok('層を重ねる: アカウントで足した項目が入り、この PC の自分の項目は残る', Boolean(eff('u-team')) && Boolean(eff('u-a1b2c3')) && eff('u-team').layer.account === true && eff('u-a1b2c3').layer.host === true);
-    t.ok('並び: アカウントの足した項目は最後の既定の項目の後ろに入る', effective.findIndex((i) => i.id === 'u-team') > effective.findLastIndex((i) => i.id === 'todos'));
+    t.ok('並び: この PC の指示の後にアカウントの指示が並ぶ', effective.map(i => i.id).join() === 'u-a1b2c3,u-report,u-team');
 
-    const pinned = changeHostInstructions(oldHost, account, { action: 'toggle', id: 'todos', on: true }, 'ja');
-    t.ok('この PC で入れ直す: pin（選んだ印）が付き、アカウントの切る指定に勝つ', pinned.find((i) => i.id === 'todos').pin === true && layerInstructions(pinned, account).find((i) => i.id === 'todos').on === true
-      && layerInstructions(pinned, account).find((i) => i.id === 'todos').layer.from.on === 'host');
+    const pinned = changeHostInstructions(oldHost, account, { action: 'toggle', id: 'u-report', on: true }, 'ja');
+    t.ok('この PC で入れ直す: pin（選んだ印）が付き、アカウントの切る指定に勝つ', pinned.find((i) => i.id === 'u-report').pin === true && layerInstructions(pinned, account).find((i) => i.id === 'u-report').on === true
+      && layerInstructions(pinned, account).find((i) => i.id === 'u-report').layer.from.on === 'host');
     const accountOnOf = (host, acc, id) => layerInstructions(host, normalizeAccountInstructions({ items: acc })).find((i) => i.id === id).layer;
-    t.ok('layer.accountOn: アカウント切・この PC 切 → accountOn も切（上書きの逆ではない）', accountOnOf([{ id: 'todos', on: false }], [{ id: 'todos', on: false }], 'todos').accountOn === false);
-    t.ok('layer.accountOn: アカウント入・この PC 切 → accountOn は入。アカウントに行が無ければ null', accountOnOf([{ id: 'todos', on: false }], [{ id: 'todos', on: true }], 'todos').accountOn === true
-      && accountOnOf([{ id: 'todos', on: false }], [], 'todos').accountOn === null);
+    t.ok('layer.accountOn: アカウント切・この PC 切 → accountOn も切（上書きの逆ではない）', accountOnOf([{ id: 'u-report', on: false }], account, 'u-report').accountOn === false);
+    t.ok('layer.accountOn: アカウント入・この PC 切 → accountOn は入。アカウントに行が無ければ null', accountOnOf([{ id: 'u-report', on: false }], [{ ...account[0], on: true }], 'u-report').accountOn === true
+      && accountOnOf(oldHost, [], 'u-a1b2c3').accountOn === null);
 
     // アカウントの項目を、この PC だけ切る（札）
     const stubbed = changeHostInstructions(oldHost, account, { action: 'toggle', id: 'u-team', on: false }, 'ja');
@@ -305,7 +305,7 @@ export default async function (t) {
     const movedItem = toAccount.account.find((i) => i.id === 'u-a1b2c3');
     t.ok('アカウントに移す: アカウントの層へ全欄が入り、この PC の層から消える（受け手が先・元の並びは保つ）',
       movedItem && movedItem.name === '前の自分の指示' && movedItem.body === '本文' && movedItem.on === true
-      && !toAccount.host.some((i) => i.id === 'u-a1b2c3') && toAccount.account.map((i) => i.id).join() === 'todos,u-team,u-a1b2c3'
+      && !toAccount.host.some((i) => i.id === 'u-a1b2c3') && toAccount.account.map((i) => i.id).join() === 'u-report,u-team,u-a1b2c3'
       && toAccount.host.map((i) => i.id).join() === oldHost.filter((i) => i.id !== 'u-a1b2c3').map((i) => i.id).join());
     t.ok('アカウントに移す: 切っていた指示は切のまま移る', moveInstruction([{ ...oldHost.find((i) => i.id === 'u-a1b2c3'), on: false }], [], { id: 'u-a1b2c3', to: 'account' }).account[0].on === false);
     const leaveWithout = await fails(async () => moveInstruction(toAccount.host, toAccount.account, { id: 'u-a1b2c3', to: 'host' }));
@@ -335,22 +335,22 @@ export default async function (t) {
 
     // この PC の層には、重ねた値と違う欄だけを書く（アカウントのあとの変更に付いて行く）
     const accountLater = normalizeAccountInstructions({ version: 1, items: [
-      { id: 'todos', on: false, body: 'アカウントがあとで直した本文', name: 'ToDo のしかた（改）', target: 'all', agents: [...AGENTS] },
+      { id: 'u-report', on: false, body: 'アカウントがあとで直した本文', name: '報告のしかた（改）', target: 'all', agents: [...AGENTS] },
       { id: 'u-team', name: 'チームの指示', body: 'チームの本文（改）', target: 'all', agents: [...AGENTS] },
     ] });
     const effOf = (host, acc, id) => layerInstructions(host, acc).find((i) => i.id === id);
-    const layeredTodo = effOf(oldHost, account, 'todos');
-    const savedSame = changeHostInstructions(oldHost, account, { action: 'save', id: 'todos', name: layeredTodo.name, body: layeredTodo.body, target: layeredTodo.target, agents: layeredTodo.agents }, 'ja');
-    const sameRow = savedSame.find((i) => i.id === 'todos');
+    const layeredReport = effOf(oldHost, account, 'u-report');
+    const savedSame = changeHostInstructions(oldHost, account, { action: 'save', id: 'u-report', name: layeredReport.name, body: layeredReport.body, target: layeredReport.target, agents: layeredReport.agents }, 'ja');
+    const sameRow = savedSame.find((i) => i.id === 'u-report');
     t.ok('この PC の保存: 重ねた値のままなら、本文・名前・渡す先をこの PC に書かない', !sameRow || (sameRow.body === undefined && sameRow.name === undefined && sameRow.target === undefined && sameRow.agents === undefined), JSON.stringify(sameRow));
-    const followed = effOf(savedSame, accountLater, 'todos');
-    t.ok('アカウントが本文を変えると、重ねた値はアカウントの新しい本文・名前に付いて行く', followed.body === 'アカウントがあとで直した本文' && followed.name === 'ToDo のしかた（改）' && followed.layer.from.body === 'account', JSON.stringify(followed.layer));
-    const savedBody = changeHostInstructions(oldHost, account, { action: 'save', id: 'todos', name: layeredTodo.name, body: 'この PC の本文', target: layeredTodo.target, agents: layeredTodo.agents }, 'ja');
-    const bodyRow = savedBody.find((i) => i.id === 'todos');
+    const followed = effOf(savedSame, accountLater, 'u-report');
+    t.ok('アカウントが本文を変えると、重ねた値はアカウントの新しい本文・名前に付いて行く', followed.body === 'アカウントがあとで直した本文' && followed.name === '報告のしかた（改）' && followed.layer.from.body === 'account', JSON.stringify(followed.layer));
+    const savedBody = changeHostInstructions(oldHost, account, { action: 'save', id: 'u-report', name: layeredReport.name, body: 'この PC の本文', target: layeredReport.target, agents: layeredReport.agents }, 'ja');
+    const bodyRow = savedBody.find((i) => i.id === 'u-report');
     t.ok('この PC で本文だけ変える: 書くのは本文だけ（名前・渡す先は書かない）', bodyRow.body === 'この PC の本文' && bodyRow.name === undefined && bodyRow.target === undefined && bodyRow.agents === undefined, JSON.stringify(bodyRow));
-    const accountEnabled = account.map((i) => (i.id === 'todos' ? { ...i, on: true } : i));
-    const toggled = changeHostInstructions(oldHost, accountEnabled, { action: 'toggleAgent', id: 'todos', agent: 'claude', on: false }, 'ja');
-    const togRow = toggled.find((i) => i.id === 'todos');
+    const accountEnabled = account.map((i) => (i.id === 'u-report' ? { ...i, on: true } : i));
+    const toggled = changeHostInstructions(oldHost, accountEnabled, { action: 'toggleAgent', id: 'u-report', agent: 'claude', on: false }, 'ja');
+    const togRow = toggled.find((i) => i.id === 'u-report');
     t.ok('この PC でエージェントを 1 つ切る: 書くのは渡す先（agents）だけ（本文・名前・target は書かない）', togRow.body === undefined && togRow.name === undefined && togRow.target === undefined
       && Array.isArray(togRow.agents) && !togRow.agents.includes('claude') && togRow.agents.includes('codex'), JSON.stringify(togRow));
     const toggledTeam = changeHostInstructions(oldHost, account, { action: 'toggleAgent', id: 'u-team', agent: 'codex', on: false }, 'ja');
@@ -358,10 +358,6 @@ export default async function (t) {
     t.ok('アカウントの項目のエージェントを切る: 書くのは渡す先だけ・本文はアカウントのあとの変更に付いて行く', teamRow.body === undefined && teamRow.name === undefined && effOf(toggledTeam, accountLater, 'u-team').body === 'チームの本文（改）' && !effOf(toggledTeam, accountLater, 'u-team').agents.includes('codex'), JSON.stringify(teamRow));
 
     // アカウントの層の変更: 変えた欄だけ。自分で足した項目は全部の欄を保ったまま入り切りできる
-    const acc1 = changeAccountInstructions([], { action: 'toggle', id: 'todos', on: false }, 'ja');
-    t.ok('アカウントの層で既定の項目を切る: 持つのは変えた項目の { id, on } だけ', JSON.stringify(acc1) === '[{"id":"todos","on":false}]', JSON.stringify(acc1));
-    const acc2 = changeAccountInstructions(acc1, { action: 'toggle', id: 'todos', on: true }, 'ja');
-    t.ok('入れ直した既定の項目は「入れる」という選びとして残り、reset で項目ごと外れる', JSON.stringify(acc2) === '[{"id":"todos","on":true}]' && changeAccountInstructions(acc2, { action: 'reset', id: 'todos' }, 'ja').length === 0, JSON.stringify(acc2));
     const acc3 = changeAccountInstructions([], { action: 'save', name: '共有の指示', body: '本文', target: 'all', agents: ['claude', 'codex'] }, 'ja');
     t.ok('アカウントの層に足す: 全部の欄を持つ自分の項目', acc3.length === 1 && acc3[0].id.startsWith('u-') && acc3[0].name === '共有の指示' && acc3[0].on === true);
     const acc3off = changeAccountInstructions(acc3, { action: 'toggle', id: acc3[0].id, on: false }, 'ja');
@@ -373,26 +369,26 @@ export default async function (t) {
     t.ok('アカウントの層で場所を絞る', JSON.stringify(acc4[0].places) === JSON.stringify(inProj));
     const acc5 = changeAccountInstructions(acc4, { action: 'delete', id: acc4[0].id }, 'ja');
     t.ok('アカウントの層で足した項目を消す', acc5.length === 0);
-    const acc6 = changeAccountInstructions(account, { action: 'reset', id: 'todos' }, 'ja');
-    t.ok('アカウントの層の reset は項目ごと外す（既定を継ぐ）', !acc6.some((i) => i.id === 'todos') && acc6.some((i) => i.id === 'u-team'));
+    const acc6 = changeAccountInstructions(account, { action: 'reset', id: 'u-report' }, 'ja');
+    t.ok('アカウントの層の reset は項目ごと外す', !acc6.some((i) => i.id === 'u-report') && acc6.some((i) => i.id === 'u-team'));
     t.ok('渡す場所の形が違えば断る', Boolean(await fails(async () => changeAccountInstructions(acc3, { action: 'places', id: acc3[0].id, places: { folders: [] } }, 'ja'))));
 
     // 戻す（revert）: その層の上書きを外して上の層を受け継ぐ。画面の ↺ を出すかは layer.changed（その層で上から変えたか）
     const changedOf = (host, acc, id) => layerInstructions(host, acc).find((i) => i.id === id).layer.changed;
-    t.ok('layer.changed: アカウントが既定を変えた項目だけアカウントの変更・自分で足した項目は変更に数えない',
-      changedOf(oldHost, account, 'todos').account === true && changedOf(oldHost, account, 'u-team').account === false && changedOf(oldHost, [], 'todos').account === false);
+    t.ok('layer.changed: 自分で足した項目は既定からの変更に数えない',
+      changedOf(oldHost, account, 'u-report').account === false && changedOf(oldHost, account, 'u-team').account === false && changedOf(oldHost, [], 'u-a1b2c3').account === false);
     t.ok('layer.changed: この PC の札・本文・入れ直し（pin）は変更・何も選んでいなければ変更ではない',
-      changedOf(stubbed, account, 'u-team').host === true && changedOf(savedBody, account, 'todos').host === true
-      && changedOf(pinned, account, 'todos').host === true && changedOf(oldHost, account, 'todos').host === false && changedOf(oldHost, account, 'u-team').host === false);
-    const revBody = changeHostInstructions(savedBody, account, { action: 'revert', id: 'todos' }, 'ja');
-    const revBodyEff = effOf(revBody, account, 'todos');
-    t.ok('この PC の revert（既定の項目）: 上書きを外し、本文・入り切りはアカウントの値になる',
+      changedOf(stubbed, account, 'u-team').host === true && changedOf(savedBody, account, 'u-report').host === true
+      && changedOf(pinned, account, 'u-report').host === true && changedOf(oldHost, account, 'u-report').host === false && changedOf(oldHost, account, 'u-team').host === false);
+    const revBody = changeHostInstructions(savedBody, account, { action: 'revert', id: 'u-report' }, 'ja');
+    const revBodyEff = effOf(revBody, account, 'u-report');
+    t.ok('この PC の revert（共有の指示）: 上書きを外し、本文・入り切りはアカウントの値になる',
       revBodyEff.body === 'アカウントで直した本文' && revBodyEff.on === false && revBodyEff.layer.changed.host === false && revBodyEff.layer.from.body === 'account', JSON.stringify(revBodyEff.layer));
     const revStub = changeHostInstructions(stubbed, account, { action: 'revert', id: 'u-team' }, 'ja');
     t.ok('この PC の revert（アカウントの項目）: 札を外してアカウントの値を受け継ぐ', !revStub.some((i) => i.id === 'u-team') && effOf(revStub, account, 'u-team').on === true);
     t.ok('この PC の revert: 存在しない項目は断る', Boolean(await fails(async () => changeHostInstructions(oldHost, account, { action: 'revert', id: 'u-none01' }, 'ja'))));
-    const revAcc = changeAccountInstructions(account, { action: 'revert', id: 'todos' }, 'ja');
-    t.ok('アカウントの revert: 既定の項目は項目ごと外して既定に戻る（ほかの項目は残る）', !revAcc.some((i) => i.id === 'todos') && revAcc.some((i) => i.id === 'u-team'));
+    const revAcc = changeAccountInstructions(account, { action: 'revert', id: 'u-report' }, 'ja');
+    t.ok('アカウントの revert: 指定した項目だけ外す（ほかの項目は残る）', !revAcc.some((i) => i.id === 'u-report') && revAcc.some((i) => i.id === 'u-team'));
 
     // ---- 同期: アカウントの層だけ運ぶ
     const syncData = path.join(tmp, 'sync');

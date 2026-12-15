@@ -132,7 +132,7 @@ export default async function (t) {
     t.ok('待っている run は、少し走ると裏の一覧に出る（人が 1 本だけ止められる）', Boolean(waitingJob?.listed) && bridge.sessionsWithJobs().includes('s1') && changed.some((x) => x.job.jobId === waitingJob.jobId && x.job.kind === 'run' && x.job.listed));
     const humanStopped = await bridge.stop('s1', waitingJob.jobId);
     r = await waiting;
-    t.ok('待っている run を人が止めると、run の戻りで「人が止めた」と返る（結果として返り、呼び出しは失敗しない）', humanStopped && r.isError && r.text.includes('人がこのコマンドだけを止めました') && r.text.includes('ターンは続いています'), r.text);
+    t.ok('待っている run を人が止めると、run の戻りで「人が止めた」と返る（結果として返り、呼び出しは失敗しない）', humanStopped && r.isError && r.text.includes('人がこのコマンドだけを停止しました') && r.text.includes('ターンは続いています'), r.text);
     t.ok('… 戻りで返したので、終わりの知らせの対象にしない（kind: run のまま・stoppedBy: human）', (({ job }) => job.kind === 'run' && job.stoppedBy === 'human' && job.stopped)(ended.find((x) => x.job.jobId === waitingJob.jobId)));
 
     // 裏へ移った後に人が止める: 終わりの知らせ（server の deliverJobEnd）の対象で、止めたのは人と分かる
@@ -142,7 +142,7 @@ export default async function (t) {
     const humanEnd = ended.find((x) => x.job.jobId === movedForHuman)?.job;
     t.ok('裏へ移ったジョブを人が止めると、終わりの知らせの対象になる（kind: start・stoppedBy: human）', humanEnd?.kind === 'start' && humanEnd.stoppedBy === 'human' && humanEnd.stopped);
     r = await call('output', { jobId: movedForHuman });
-    t.ok('output にも「人が止めた」と出る', r.text.includes('人がこのコマンドだけを止めました'), r.text);
+    t.ok('output にも「人が止めた」と出る', r.text.includes('人がこのコマンドだけを停止しました'), r.text);
 
     // ターンが止まったとき: 待っている run は止める（戻りを受け取る側が居ない）。裏へ移したものは止めない（start と同じ）
     const turn1 = new AbortController();
@@ -172,8 +172,8 @@ export default async function (t) {
       const tools = shellTools(lng);
       const x = { output: tools.find((y) => y.name === 'output').description, run: tools.find((y) => y.name === 'run').description, arg: waitArgOf(tools),
         instructions: agentT(lng, 'shell.instructions'), promoted: agentT(lng, 'shell.promoted', { seconds: 30, jobId: 'sh-x', since: 0 }), stillRunning: agentT(lng, 'shell.stillRunning', { jobId: 'sh-x', since: 0 }) };
-      t.ok(`説明（${lng}）: output・run・使い方の指示・「まだ走っています」の文に、waitMs で待てることと、sleep を挟んで何度も呼ばなくてよいことがある。引数の説明に上限がある`,
-        [x.output, x.run, x.instructions, x.promoted, x.stillRunning].every((s) => s.includes('waitMs')) && [x.output, x.instructions, x.promoted, x.stillRunning].every((s) => s.includes('sleep')) && x.arg.includes(String(RUN_WAIT_MAX_MS)), JSON.stringify(x));
+      t.ok(`説明（${lng}）: output・run・使い方の指示・「まだ走っています」の文に、waitMs で待てることと、output と実行中の通知に sleep が不要なことを示す。使い方と引数の説明に上限がある`,
+        [x.output, x.run, x.instructions, x.promoted, x.stillRunning].every((s) => s.includes('waitMs')) && x.instructions.includes(String(RUN_WAIT_MAX_MS)) && [x.output, x.promoted, x.stillRunning].every((s) => s.includes('sleep')) && x.arg.includes(String(RUN_WAIT_MAX_MS)), JSON.stringify(x));
     }
 
     // 待っている間に終われば、終わった時点で戻る（出力と終了コード）
@@ -213,7 +213,7 @@ export default async function (t) {
     await bridge.stop('s1', humanId);
     const human = await humanWait;
     t.ok('待っている間に人がそのジョブを止めたら、止めるまで戻らず、止めたらすぐ戻って「人が止めた」と返す（60 秒は待たない）',
-      !returnedBeforeStop && human.ms < 20_000 && human.value.text.includes('人がこのコマンドだけを止めました') && !human.value.text.includes('まだ走っています'), `${human.ms}ms ${human.value.text}`);
+      !returnedBeforeStop && human.ms < 20_000 && human.value.text.includes('人がこのコマンドだけを停止しました') && !human.value.text.includes('まだ走っています'), `${human.ms}ms ${human.value.text}`);
 
     // ターンが止まった・呼び出した側が切れたら、待つのをやめるだけ。ジョブは止めない（裏のジョブなので）
     const keepId = await startJob(longNode);

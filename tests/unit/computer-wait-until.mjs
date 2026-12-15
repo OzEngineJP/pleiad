@@ -296,8 +296,8 @@ export default async function (t) {
     for (const [status, words] of [[429, '回数の上限に達しました（HTTP 429）'], [503, 'OpenRouter 側の障害です（HTTP 503）'], [401, 'キーが受け付けられませんでした（HTTP 401）']]) {
       answers.push({ status });
       const r = await callB({ until: 'Is it done?' });
-      t.ok(`聞けなかった（${status}）: 差分に黙って落とさず error・http_${status}、「決定モデルに聞けなかった」と理由を書く（state は ok）`, mark(r).state === 'ok' && mark(r).wait.status === 'error'
-        && mark(r).wait.reason === `http_${status}` && mark(r).wait.answer === 'none' && !('p_yes' in mark(r).wait) && body(r).includes('決定モデルに聞けなかった') && body(r).includes(words), JSON.stringify(mark(r).wait) + ' ' + body(r));
+      t.ok(`聞けなかった（${status}）: 差分に黙って落とさず error・http_${status}、「決定モデルに問い合わせられませんでした」と理由を書く（state は ok）`, mark(r).state === 'ok' && mark(r).wait.status === 'error'
+        && mark(r).wait.reason === `http_${status}` && mark(r).wait.answer === 'none' && !('p_yes' in mark(r).wait) && body(r).includes('決定モデルに問い合わせられませんでした') && body(r).includes(words) && body(r).includes('完了は確認できていません。'), JSON.stringify(mark(r).wait) + ' ' + body(r));
     }
     answers.push({ body: { nope: true } });
     t.ok('読めない応答: error・bad_response', mark(await callB({ until: 'Is it done?' })).wait.reason === 'bad_response');

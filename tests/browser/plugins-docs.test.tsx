@@ -436,9 +436,9 @@ const insItem = (id: string, extra: Record<string, unknown> = {}) => ({
 const insState = (items: unknown[]) => ({ items, agents: [{ id: 'claude', label: 'Claude' }], routing: true, total: 10 });
 const noDocs = { docMatrix: () => grid([]) };
 
-test('指示の並べ替え: 先頭の ↑・末尾の ↓ は押せず、押した行は order の id の並びで保存する（連携の行は動かさない）', async () => {
+test('指示の並べ替え: 先頭の ↑・末尾の ↓ は押せず、押した行は order の id の並びで保存する（追加した指示だけ）', async () => {
   band.current = HOST;
-  const items = [insItem('a'), insItem('link', { tag: 'linked' }), insItem('b'), insItem('c')];
+  const items = [insItem('a'), insItem('b'), insItem('c')];
   const { source, calls } = makeSource({
     ...noDocs, plyInstructions: () => insState(items),
     setPlyInstructions: (args: any) => insState(args.action === 'order' ? args.ids.map((id: string) => items.find(i => i.id === id)) : items),
@@ -449,12 +449,12 @@ test('指示の並べ替え: 先頭の ↑・末尾の ↓ は押せず、押し
   expect(btn('a', 0).disabled).toBe(true);
   expect(btn('a', 1).disabled).toBe(false);
   expect(btn('c', 1).disabled).toBe(true);
-  expect(container.querySelector('[data-id="link"] .tmove')).toBeNull();
+  expect([...container.querySelectorAll('[data-id]')].map(row => row.getAttribute('data-id'))).toEqual(['a', 'b', 'c']);
   // 端は押しても何も送らない
   fireEvent.click(btn('a', 0));
   fireEvent.click(btn('c', 1));
   expect(calls('setPlyInstructions')).toHaveLength(0);
-  // 連携の行をまたいで、a の下は b
+  // a の下は b
   fireEvent.click(btn('a', 1));
   await waitFor(() => expect(calls('setPlyInstructions')).toEqual([{ action: 'order', ids: ['b', 'a', 'c'], scope: 'host' }]));
   expect((await screen.findByRole('status')).textContent).toContain('context.saved');

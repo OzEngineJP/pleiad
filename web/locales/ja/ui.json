@@ -1724,7 +1724,6 @@
         "forParent": "依頼元の会話向けなので入れていない",
         "agent": "このエージェントには入れない設定",
         "agentOnly": "このエージェントには入れない設定（{{agents}} だけ）",
-        "routingOff": "委譲先の自動選択がオフなので入れていない",
         "noBridge": "委譲の橋（pleiad_agents）を受け取らないエージェントなので入れていない"
       }
     },
@@ -1955,11 +1954,6 @@
       "unavailable": "Pleiad の指示を読めませんでした",
       "add": "指示を追加",
       "heavy": "毎ターン入るので、長いとそのぶん使用量が増えます",
-      "badge": {
-        "default": "既定",
-        "modified": "既定から変更",
-        "linked": "委譲と連動"
-      },
       "target": {
         "all": "すべての会話",
         "parent": "依頼元の会話",
@@ -1970,11 +1964,9 @@
         "parent": "依頼元の会話だけ",
         "child": "委譲された会話だけ"
       },
-      "routingOff": "委譲先の自動選択がオフなので入りません",
       "edit": "編集",
       "delete": "削除",
       "deleteConfirm": "もう一度押して削除",
-      "gotoDelegation": "設定 › 委譲で変える →",
       "sheet": {
         "addTitle": "指示を追加",
         "editTitle": "指示を編集",

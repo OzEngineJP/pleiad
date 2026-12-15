@@ -45,7 +45,7 @@ export default async function (t) {
     const wPromise = (author, ctx, extra = {}) => svc.write({ layer: BOT, text: '来週までに見積もりを出す約束', sources: grounds, kind: 'promise', ...extra }, author, ctx);
     t.ok('AI が約束を書くと MEMORY_REJECTED（promiseTodo）。保存もされない',
       await code(() => wPromise(BOT_AUTHOR, botCtx())) === 'MEMORY_REJECTED:promiseTodo' && !svc.store.entries().some((e) => e.kind === 'promise'));
-    t.ok('ToDo のある会話（ctx.hasTodos）は promiseTodo（ToDo へ）', await code(() => wPromise(BOT_AUTHOR, botCtx({ hasTodos: true }))) === 'MEMORY_REJECTED:promiseTodo');
+    t.ok('ToDo のある会話（ctx.hasTodos）は promiseTodo（保存不可）', await code(() => wPromise(BOT_AUTHOR, botCtx({ hasTodos: true }))) === 'MEMORY_REJECTED:promiseTodo');
     t.ok('bot でない AI・夜の整理（learner）も同じ。保存もされない',
       await code(() => wPromise({ kind: 'agent', sessionId: 'sx' }, { sessions, botOfSession, sessionId: 'sx' })) === 'MEMORY_REJECTED:promiseTodo'
       && await code(() => wPromise(LEARNER, botCtx({ sessionId: undefined }))) === 'MEMORY_REJECTED:promiseTodo' && svc.store.entries().length === 0);
@@ -78,11 +78,11 @@ export default async function (t) {
     const agentP = (sessionId) => ({ by: 'agent', via: 'mcp', sessionId });
     const write = (sessionId, extra = {}) => registry.invoke(agentP(sessionId), 'memory.write', { layer: 'self', text: '週明けに連絡する約束', sources: grounds, kind: 'promise', ...extra }, deps);
     const withTodo = await write('sbot-todo');
-    t.ok('memory.write: ToDo のある会話では「ToDo へ」と案内して断る（promiseTodo の案内文）', withTodo.code === 'MEMORY_REJECTED' && /todos\.add/.test(withTodo.error ?? withTodo.message ?? JSON.stringify(withTodo)), JSON.stringify(withTodo));
+    t.ok('memory.write: ToDo のある会話では保存できない旨を伝えて断る（promiseTodo）', withTodo.code === 'MEMORY_REJECTED' && /約束・作業の経過は記憶として保存できません/.test(withTodo.error ?? withTodo.message ?? JSON.stringify(withTodo)), JSON.stringify(withTodo));
     const noTodo = await write('sbot-none');
-    t.ok('memory.write: ToDo に直接保存できない会話では「ToDo へ」と案内して断る（promiseTodo の案内文）', noTodo.code === 'MEMORY_REJECTED' && /todos\.add/.test(noTodo.error ?? noTodo.message ?? JSON.stringify(noTodo)), JSON.stringify(noTodo));
+    t.ok('memory.write: ToDo に直接保存できない会話では保存できない旨を伝えて断る（promiseTodo）', noTodo.code === 'MEMORY_REJECTED' && /約束・作業の経過は記憶として保存できません/.test(noTodo.error ?? noTodo.message ?? JSON.stringify(noTodo)), JSON.stringify(noTodo));
     const noList = await write('sbot-unknown');
-    t.ok('ToDo の一覧が引けない会話も promiseTodo（ToDo へ）', noList.code === 'MEMORY_REJECTED' && /todos\.add/.test(noList.error ?? noList.message ?? JSON.stringify(noList)));
+    t.ok('ToDo の一覧が引けない会話も promiseTodo（保存不可）', noList.code === 'MEMORY_REJECTED' && /約束・作業の経過は記憶として保存できません/.test(noList.error ?? noList.message ?? JSON.stringify(noList)));
     t.ok('どれも保存されない', !svcOps.store.entries().some((e) => e.kind === 'promise'));
     t.ok('約束でない書き込みは ToDo の有無に関わらず通る', (await write('sbot-todo', { kind: 'stop', text: '本番は金曜に出さない' })).ok === true);
 
@@ -124,7 +124,7 @@ export default async function (t) {
       const fallbackLoop = await invoke('sbot-todo', 'memory.write', { layer: 'self', text: '別の約束です、ToDo に入らないとき', sources: grounds, kind: 'promise' }, { ...deps2, todos: failing });
       t.ok('ToDo へ足せないときはエラーを返し、気がかりへの追加はない', fallbackLoop.code === 'MEMORY_REJECTED' && !loopTexts().includes('別の約束です、ToDo に入らないとき'));
       const noPlace = await invoke('sbot-todo', 'memory.write', { layer: 'self', text: '置き先が無いときの約束です', sources: grounds, kind: 'promise' }, { ...deps, todos: failing });
-      t.ok('どこにも置けないときは元の案内（todos.add）のまま断る。何も足さない', noPlace.code === 'MEMORY_REJECTED' && /todos\.add/.test(reasonOf(noPlace)) && !/追加しました|置きました/.test(reasonOf(noPlace))
+      t.ok('どこにも置けないときは保存できない旨を伝えて断る。何も足さない', noPlace.code === 'MEMORY_REJECTED' && /約束・作業の経過は記憶として保存できません/.test(reasonOf(noPlace)) && !/追加しました|置きました/.test(reasonOf(noPlace))
         && !todoTexts('sbot-todo').includes('置き先が無いときの約束です') && !loopTexts().includes('置き先が無いときの約束です'));
 
       // 約束でない書き込み・edit・保存は置かない
