@@ -530,11 +530,29 @@ function groupPlurals(flat) {
   return out;
 }
 
+// 同じ日本語に別の文脈が増えたら、全辞書に一つの訳を強制しない。
+function glossaryIndex(entries) {
+  const seen = new Set(), terms = new Map();
+  for (const { ja, en, check } of entries) {
+    const translations = Array.isArray(en) ? en : [en];
+    if (typeof ja !== 'string' || !ja.trim() || !translations.length ||
+        translations.some(v => typeof v !== 'string' || !v.trim()) ||
+        (check !== undefined && typeof check !== 'boolean'))
+      throw new Error(`docs/i18n-glossary.json: 用語の形式が不正「${ja}」`);
+    if ((check && (seen.has(ja) || Array.isArray(en))) || terms.has(ja))
+      throw new Error(`docs/i18n-glossary.json: 「${ja}」の訳が複数あるため check を外す`);
+    seen.add(ja);
+    if (check) terms.set(ja, en);
+  }
+  return terms;
+}
+
 /**
  * 辞書を検査する。dicts は { lng: { ns: nested } }。ja が正本。
  * allow は { sameAsJa: ['ns:key', …] }
  */
-export function checkDicts(dicts, allow = {}) {
+export function checkDicts(dicts, allow = {}, glossary = []) {
+  const terms = glossaryIndex(glossary);
   const problems = [];
   const lngs = Object.keys(dicts);
   const same = new Set(allow.sameAsJa ?? []);
@@ -572,6 +590,12 @@ export function checkDicts(dicts, allow = {}) {
         const e = grouped[lng][base];
         if (!e) continue;
         const values = e.forms ? Object.values(e.forms) : [e.value];
+        if (lng === 'en' && !ja.forms && !e.forms && typeof e.value === 'string') {
+          const expected = terms.get(ja.value);
+          if (expected && expected.toLowerCase() !== e.value.toLowerCase())
+            problems.push({ rule: 'dict-glossary', file: where(lng, ns), line: 0,
+              message: `${id}: 「${ja.value}」の訳は「${expected}」（現在「${e.value}」）。docs/i18n-glossary.json を確認` });
+        }
         const lv = new Set(values.flatMap((v) => [...vars(v)]));
         if (!sameSet(lv, jaVars)) problems.push({ rule: 'dict-interpolation', file: where(lng, ns), line: 0,
           message: `${id}: 差し込みが ja と違う（ja: ${[...jaVars].join(', ') || 'なし'} / ${lng}: ${[...lv].join(', ') || 'なし'}）` });
@@ -697,7 +721,8 @@ export function lintRepo({ root = ROOT, baselineFile = BASELINE_FILE, allowFile 
   if (!baseline) problems.push({ rule: 'baseline-missing', file: path.relative(root, baselineFile), line: 0, message: '基準が無い（node tests/lint-i18n.mjs --update-baseline で作る）' });
   else problems.push(...checkBaseline(counts, baseline.files ?? {}, items, gitAdded(root)));
   const dicts = readDicts(localesDir);
-  problems.push(...checkDicts(dicts, readJson(allowFile, {})));
+  const glossary = JSON.parse(readFileSync(path.join(root, 'docs', 'i18n-glossary.json'), 'utf8'));
+  problems.push(...checkDicts(dicts, readJson(allowFile, {}), glossary));
   problems.push(...checkUsage(dicts, used, dynamic, defaultVariables(root)));
   return { problems, counts, items, total: Object.values(counts).reduce((a, b) => a + b, 0) };
 }
@@ -725,6 +750,20 @@ export function updateBaseline({ root = ROOT, baselineFile = BASELINE_FILE, move
 export function selftest(log = console.log) {
   const count = (name, text) => scanFile(name, text).items.length;
   const cases = [
+    ['用語は指定した日本語の全文と英訳だけを照合し、文中・別の言語・複数形・文脈別の訳を除く', () => {
+      const glossary = [{ ja: '承認モード', en: 'approval mode', check: true },
+        { ja: '端末', en: 'terminal' }, { ja: '端末', en: 'device' }];
+      const ja = { bad: '承認モード', good: '承認モード', text: '承認モードを選ぶ', remote: '端末', n_other: '承認モード' };
+      const en = { bad: 'Permission', good: 'Approval mode', text: 'Choose permissions', remote: 'Device', n_one: 'Mode', n_other: 'Modes' };
+      const problems = checkDicts({ ja: { ui: ja }, en: { ui: en }, fr: { ui: { ...en, good: 'Mode' } } }, {}, glossary);
+      const hits = problems.filter(p => p.rule === 'dict-glossary');
+      return hits.length === 1 && hits[0].file === 'web/locales/en/ui.json' && hits[0].message.includes('ui:bad');
+    }],
+    ['検査する用語に別の訳が加わったら見直しを促す', () => {
+      try { glossaryIndex([{ ja: '段', en: 'tier', check: true }, { ja: '段', en: 'effort' }]); }
+      catch (e) { return e.message.includes('段'); }
+      return false;
+    }],
     ['文字列の日本語を数え、コメントは数えない', () => count('web/a.mjs', "// 日本語のコメント\n/* 複数行の\n  コメント */\nconst a = '日本語';\nconst b = \"English\";") === 1],
     ['テンプレートは日本語を含む行ごと、式の中の文字列も数える', () => count('web/a.mjs', 'const a = `一行目\n二行目 ${x ? "内側" : `入れ子${y}の中`}\nthird`;') === 4],
     ['console.* の引数は数えない', () => count('web/a.mjs', "console.log('ログ', `x ${'中'}`);\nconsole.error?.('失敗');\nfoo('数える');") === 1],
