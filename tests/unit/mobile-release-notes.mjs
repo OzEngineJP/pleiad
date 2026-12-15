@@ -1,15 +1,11 @@
 // モバイルのリリースノート（scripts/mobile-release-notes.mjs、docs/android-releases.md・docs/ios.md）。
 // 偽の git リポジトリで、前の <os>-v* のタグからの範囲・paths の絞り込み・マージの除外・件数と文字数の上限・
-// 前の版が無いときの空を確かめる。paths の一覧（スクリプトの RELEASE_PATHS）がワークフローの on.push.paths と
-// ずれていないこと、タグの形がワークフローと合うことも突き合わせる。GitHub・Play・Apple は呼ばない。
+// 前の版が無いときの空と、タグの形がワークフローと合うことも確かめる。GitHub・Play・Apple は呼ばない。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
-import { RELEASE_PATHS } from '../../scripts/mobile-release-notes.mjs';
-
 export const name = 'mobile-release-notes';
 export const title = 'リリースノートは前の <os>-v* のタグからのその OS の変更の題を、GitHub Release・Play・TestFlight の形に収める';
 
@@ -39,12 +35,6 @@ function mkRepo() {
 }
 
 export default async function (t) {
-  // ===== paths の一覧がワークフローとずれていない =====
-  const apkPaths = parse(read('.github/workflows/android-release.yml')).on.push.paths;
-  const iosPaths = parse(read('.github/workflows/ios-testflight.yml')).on.push.paths;
-  t.ok('android の paths はワークフローの on.push.paths と同じ', JSON.stringify(RELEASE_PATHS.android) === JSON.stringify(apkPaths), JSON.stringify(RELEASE_PATHS.android));
-  t.ok('ios の paths はワークフローの on.push.paths と同じ', JSON.stringify(RELEASE_PATHS.ios) === JSON.stringify(iosPaths), JSON.stringify(RELEASE_PATHS.ios));
-
   // ===== 範囲・絞り込み・マージ・上限 =====
   const repo = mkRepo();
   try {

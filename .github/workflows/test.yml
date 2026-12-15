@@ -4,16 +4,21 @@ name: test
 
 on:
   push:
-    # main は取り込み前の merge_group で全試験を通す。
     branches: ['integ/*']
-    # α は同じタグの push で全試験を回し、
-    # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
   pull_request:
   merge_group:
     types: [checks_requested]
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+    outputs:
+      verified_sha:
+        value: ${{ jobs.test-summary.outputs.verified_sha }}
   schedule:
     - cron: '17 21 * * 0' # safe-storage-macos（週次）
     - cron: '47 21 * * *' # ui-perf（毎晩）
@@ -21,12 +26,11 @@ on:
 permissions:
   contents: read
 
-# PR・統合ブランチ（integ/*）への push・同じ merge queue の仮ブランチは、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
-# α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
-# release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
-# 次の push で取り消されるので、α のタグの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
+# PR・統合ブランチ（integ/*）への push は、続けて作り直したときに古い実行を止める（見たいのは先端の状態だけ）。
+# merge queue の仮ブランチは組み直しで名前が変わるのでここでは一致せず、消えた仮ブランチの古い test run は merge-queue-cleanup.yml が止める。
+# 配布ごとに実行を分け、同じコミットの別の配布を取り消さない。
 concurrency:
-  group: test-${{ github.event_name }}-${{ github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
+  group: test-${{ github.event_name }}-${{ (inputs.source_sha && github.run_id) || github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
 
 jobs:
@@ -35,12 +39,21 @@ jobs:
     timeout-minutes: 5
     outputs:
       # PR が Chromium の入れ方（scripts/ci-install-chromium.mjs・install-chromium と drop-microsoft-apt の action・test.yml の Playwright の入れ方）を変えたか。
-      # browser は PR では外している（通常は merge_group で流す）が、入れ方が変わると描画（フォント）が変わりうるので、そのときだけ PR でも流す
+      # Chromium の入れ方を変える PR では、描画も提出時に確かめる。
       chromium-install-changed: ${{ steps.chromium-install.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.source_sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Check the pinned release commit
+        if: inputs.source_sha
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.16.0'
@@ -67,7 +80,7 @@ jobs:
       - name: Check the document tree and Git trailers
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          HEAD: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           if [ -n "$BASE" ]; then
             if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
@@ -83,8 +96,8 @@ jobs:
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
   test:
     needs: decision-ledger
-    # 定期実行の試験は safe-storage-macos と ui-perf（ui-perf-reference・ui-perf-measure を含む）が受け持つ。PR では重い全部の shard を外し、test-pr の ubuntu の一部だけを走らせる。
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
+    # マージ待ちの列では decision-ledger、ui と集計だけを実行する。
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     strategy:
       fail-fast: false
       matrix:
@@ -101,6 +114,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -125,7 +139,7 @@ jobs:
           source tests/ci-parallel.sh
           run_shard() {
             if [[ '${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo; fi
-            node tests/run.mjs --jobs 2 --retry-failed 1 --shard "$1/$2" --timings "$GITHUB_WORKSPACE/temporary/test-timings-$1.json"
+            node tests/run.mjs --jobs 2 --retry-failed 1 --shard "$1/$2" ${{ matrix.node == '22.16' && '--covered-by ui' || '' }} --timings "$GITHUB_WORKSPACE/temporary/test-timings-$1.json"
           }
           parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2
       # suite ごとの時間・判定数・skip の記録（tests/run.mjs --timings）だけを残す。ログや環境変数・トークンは上げない。
@@ -143,7 +157,7 @@ jobs:
           retention-days: 30
 
   # PR の速い検査。ubuntu の 1/2 shard は実測 10〜12 分なので、PR では 1/6 shard 1 本に絞る。
-  # 全 suite は merge_group、統合ブランチ・α タグの push、手動で回す。
+  # 全試験は配布時、統合ブランチ・αタグの push と手動検査で実行する。
   test-pr:
     needs: decision-ledger
     if: github.event_name == 'pull_request'
@@ -168,8 +182,8 @@ jobs:
       # --also desktop-main: desktop/main.cjs を偽の部品（switch.cjs・updates.cjs など）で動かす suite は、shard の分け方にかかわらず必ず足す。
       # shard 1/6 に入っているものは二重に流さない。どの suite が対象かは suite の本文から機械が拾う（tests/lib/runner-plan.mjs の TRAITS。一覧は workflow に書かない）。
       # 偽の部品が本物の形から離れても、shard に入らないと main に入るまで落ちなかった（PR #1065 の onState・retry → main の試験が落ちてベータが 2 回止まった）
-      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。merge_group の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
-      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main --timings temporary/test-timings.json
+      # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。全試験の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
+      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main --timings temporary/test-timings.json --covered-by pr
         env:
           TZ: Asia/Tokyo
       # 待ちの文言の lint は軽く、shard の分け方に依存させず PR の速い検査で必ず通す
@@ -195,8 +209,8 @@ jobs:
 
   browser:
     needs: decision-ledger
-    # PR では外す。ただし Chromium の入れ方を変える PR は、フォントなどの描画が変わりうるので、merge queue まで待たずここでも流す
-    if: (github.event_name != 'schedule' && github.event_name != 'pull_request') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
+    # Chromium の導入方法を変更する場合は提出時にも実行する。
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -206,6 +220,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -234,6 +249,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -270,10 +286,9 @@ jobs:
   # 毎晩の速さの比べ（compare:web）。1 本では約 31 分かかるので、block で 3 つに分けて並べて測り（ui-perf-measure）、
   # 3 つがそろってから ui-perf が 1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --shard・--judge。evaluation-release.yml の release-tests と同じ分け方）。
   # 比べる直前版は ui-perf-reference が 1 回だけ決め、3 つの測定と判定が同じ版を使う。
-  # どれも push では飛ばす（scripts/release-ci-gate.mjs の SKIPPED_ON_PUSH に名前を入れてある）
   ui-perf-reference:
     needs: decision-ledger
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    if: (!inputs.source_sha && github.event_name == 'workflow_dispatch') || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -307,14 +322,13 @@ jobs:
 
   ui-perf-measure:
     needs: [decision-ledger, ui-perf-reference]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    if: (!inputs.source_sha && github.event_name == 'workflow_dispatch') || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     strategy:
       # 1 つでも測れなければ判定できないので、残りも止める
       fail-fast: true
       matrix:
         # block 1,4・2,5・3,6。1 つ 約 7〜11 分（Ubuntu の block 2 つ）+ 上限を越えたときの測り直しの候補 2 つ + 前後の手順
         shard: ['1/3', '2/3', '3/3']
-    # 名前に matrix の式を入れない（push で飛ばしたジョブは式を展開しない名前で残り、SKIPPED_ON_PUSH と照らすため）
     name: ui-perf-measure
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
     runs-on: ubuntu-24.04
@@ -345,7 +359,7 @@ jobs:
   # 長い返事の検査（perf:stream-reply）は画面を組んで Chromium で測るので入れる。ジョブの成功は両方が通ったこと（直前の通過版はこの成功で選ぶ）
   ui-perf:
     needs: [decision-ledger, ui-perf-reference, ui-perf-measure]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    if: (!inputs.source_sha && github.event_name == 'workflow_dispatch') || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -389,7 +403,7 @@ jobs:
   # ここが落ちても性能の基準の探し方（ui-perf の成功を見る）を巻き込まないため。
   ui-thread-deck:
     needs: decision-ledger
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    if: github.event_name == 'pull_request' || (!inputs.source_sha && github.event_name == 'workflow_dispatch') || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -414,7 +428,7 @@ jobs:
   # 順序づけのためだけの依存なので、browser が失敗しても文書と履歴の検査が通っていれば実行し、結果は test-summary が集計する。
   safe-storage:
     needs: [decision-ledger, browser]
-    if: ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.decision-ledger.result == 'success' }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.decision-ledger.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -430,6 +444,9 @@ jobs:
       SMOKE_EXPECT_ENCRYPTED: ${{ matrix.expect }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -476,11 +493,14 @@ jobs:
   # 順序づけのためだけの依存なので、ui が失敗しても文書と履歴の検査が通っていれば実行し、結果は test-summary が集計する。
   windows-installers:
     needs: [decision-ledger, ui]
-    if: ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.decision-ledger.result == 'success' }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.decision-ledger.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
@@ -510,25 +530,35 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # イベントごとに必要なジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
-  # shard の数や matrix を変えても ci-gate は直さなくてよい。merge queue ではこの名前を必須の検査にして、全部の試験が main に入る直前にそろったことを見る。
-  # PR では test-pr・ui・decision-ledger が通り重いジョブが飛ばされたこと、merge_group・push・手動ではその逆を scripts/ci-summary.mjs が確かめる。
+  # 必須検査名は維持し、配布時だけ全試験に合格したコミットを呼び元に返す。
   # needs の結果が failure でも起きるように !cancelled() を入れる（入れなければ依存の失敗で summary 自身が走らず、fail か skipped かを区別しにくい）。
   test-summary:
     needs: [decision-ledger, test-pr, test, safe-storage, ui, browser, windows-installers]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      verified_sha: ${{ steps.verified.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node scripts/ci-summary.mjs
+      - id: verified
+        if: success() && inputs.source_sha && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
 
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:
     needs: decision-ledger
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 21 * * 0')
+    if: (!inputs.source_sha && github.event_name == 'workflow_dispatch') || (github.event_name == 'schedule' && github.event.schedule == '17 21 * * 0')
     runs-on: macos-latest
     timeout-minutes: 15
     env:

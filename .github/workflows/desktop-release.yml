@@ -23,7 +23,27 @@ concurrency:
   group: desktop-release
   cancel-in-progress: false
 jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - name: Require a stable or beta tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - id: commit
+        run: |
+          sha=$(git rev-parse --verify 'HEAD^{commit}')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
   package:
+    needs: source
     environment: desktop-release
     strategy:
       fail-fast: false
@@ -50,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.source.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -178,7 +198,7 @@ jobs:
             dist-desktop/beta*.yml
             dist-desktop/latest*.yml
   draft:
-    needs: package
+    needs: [source, package]
     runs-on: ubuntu-latest
     environment: desktop-release
     permissions:
@@ -192,7 +212,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.source.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -205,6 +225,11 @@ jobs:
           merge-multiple: true
           path: release-assets
       - name: Validate complete release and create draft
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
         run: |
+          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$SOURCE_SHA"
+          jq -n --arg sourceCommit "$SOURCE_SHA" --arg version "${RELEASE_TAG#v}" '{sourceCommit: $sourceCommit, version: $version}' > release-assets/BUILD-INFO.json
           node scripts/release-artifacts.mjs release-assets "${RELEASE_TAG#v}" "$ROLLOUT" temporary/release-notes.md "$RELEASE_PLATFORMS"
           node scripts/release-publish.mjs draft release-assets

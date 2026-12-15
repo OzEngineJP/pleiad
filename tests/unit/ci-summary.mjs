@@ -1,10 +1,10 @@
-// CI のまとめジョブ（scripts/ci-summary.mjs）: PR では速い検査だけ、merge_group・push・手動では全部の検査を必要にする判定。
+// 提出時、マージ待ち、配布時のそれぞれで必須の試験が揃っていることを確かめる。
 import { evaluateNeeds } from '../../scripts/ci-summary.mjs';
 import { chromiumInstallChanged } from '../../scripts/ci-chromium-install-changed.mjs';
 import { prefetchUbuntu } from '../../scripts/ci-install-chromium.mjs';
 
 export const name = 'ci-summary';
-export const title = 'CI のまとめは PR の速い検査と merge_group の全部の検査をイベントごとに確かめる';
+export const title = '提出時・マージ待ち・配布時の必須検査の集計';
 
 const needs = (success, skipped) => Object.fromEntries([
   ...success.map(name => [name, { result: 'success' }]),
@@ -13,6 +13,7 @@ const needs = (success, skipped) => Object.fromEntries([
 const heavy = ['test', 'safe-storage', 'browser', 'windows-installers'];
 const quick = () => needs(['decision-ledger', 'test-pr', 'ui'], heavy);
 const full = () => needs(['decision-ledger', 'ui', ...heavy], ['test-pr']);
+const queued = () => needs(['decision-ledger', 'ui'], [...heavy, 'test-pr']);
 
 export default async function (t) {
   const sha = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
@@ -46,12 +47,16 @@ export default async function (t) {
   t.ok('Chromium の入れ方の変更: 入れる script・action の変更は true', chromiumInstallChanged('docs/desktop-releases.md\nscripts/ci-install-chromium.mjs\n', '') && chromiumInstallChanged('.github/actions/install-chromium/action.yml\n', '') && chromiumInstallChanged('.github/actions/drop-microsoft-apt/action.yml\n', ''));
   t.ok('Chromium の入れ方の変更: test.yml の Playwright の入れ方の行を変えたときだけ true', chromiumInstallChanged('.github/workflows/test.yml\n', '+      - uses: ./.github/actions/install-chromium\n') && !chromiumInstallChanged('.github/workflows/test.yml\n', '+    timeout-minutes: 20\n'));
   t.ok('Chromium の入れ方の変更: 関係ない変更は false', !chromiumInstallChanged('src/a.ts\ndocs/ci-install-chromium.md\n', ''));
-  for (const eventName of ['push', 'merge_group', 'workflow_dispatch']) {
+  t.ok('マージ待ちでは文書検査と画面試験の合格が必要', !evaluateNeeds({ eventName: 'merge_group', needs: queued() }).length);
+  for (const [eventName, wrong] of [['merge_group', full()], ['push', queued()], ['workflow_dispatch', queued()]]) {
+    t.ok(`${eventName}: 全試験とマージ待ちの結果は相互に代用できない`, evaluateNeeds({ eventName, needs: wrong }).length > 0);
+  }
+  for (const eventName of ['push', 'workflow_dispatch']) {
     t.ok(`${eventName}: 全部の重いジョブが success で、test-pr が skipped なら通る`, evaluateNeeds({ eventName, needs: full() }).length === 0, JSON.stringify(evaluateNeeds({ eventName, needs: full() })));
   }
 
   for (const eventName of ['pull_request', 'push', 'merge_group', 'workflow_dispatch']) {
-    const base = eventName === 'pull_request' ? quick() : full();
+    const base = eventName === 'pull_request' ? quick() : eventName === 'merge_group' ? queued() : full();
     for (const [name, job] of Object.entries(base)) {
       if (job.result !== 'success') continue;
       const partial = { ...base };
@@ -73,21 +78,21 @@ export default async function (t) {
 
   const fullMissing = full();
   fullMissing.browser = { result: 'skipped' };
-  const fullFailures = evaluateNeeds({ eventName: 'merge_group', needs: fullMissing });
-  t.ok('merge_group: browser が飛ばされていれば落とす（全部の試験が必須）', fullFailures.some(x => x === 'browser: expected success, got skipped'), JSON.stringify(fullFailures));
+  const fullFailures = evaluateNeeds({ eventName: 'workflow_dispatch', needs: fullMissing });
+  t.ok('workflow_dispatch: browser が飛ばされていれば落とす（全部の試験が必須）', fullFailures.some(x => x === 'browser: expected success, got skipped'), JSON.stringify(fullFailures));
   const fullSeveralFailed = full();
   fullSeveralFailed.browser = { result: 'failure' };
   fullSeveralFailed['safe-storage'] = { result: 'failure' };
-  const severalErrors = evaluateNeeds({ eventName: 'merge_group', needs: fullSeveralFailed });
-  t.ok('merge_group: 複数の重いジョブの失敗を個別に集計する',
+  const severalErrors = evaluateNeeds({ eventName: 'workflow_dispatch', needs: fullSeveralFailed });
+  t.ok('workflow_dispatch: 複数の重いジョブの失敗を個別に集計する',
     severalErrors.includes('browser: expected success, got failure') && severalErrors.includes('safe-storage: expected success, got failure'), JSON.stringify(severalErrors));
   const fullPrRan = full();
   fullPrRan['test-pr'] = { result: 'success' };
-  t.ok('merge_group: PR 専用の test-pr が走れば落とす（同じ試験を重ねない）', evaluateNeeds({ eventName: 'merge_group', needs: fullPrRan }).some(x => x.includes('test-pr: expected skipped in merge_group, got success')));
+  t.ok('workflow_dispatch: PR 専用の test-pr が走れば落とす（同じ試験を重ねない）', evaluateNeeds({ eventName: 'workflow_dispatch', needs: fullPrRan }).some(x => x.includes('test-pr: expected skipped in workflow_dispatch, got success')));
   t.ok('schedule など未知のイベントは落とす', evaluateNeeds({ eventName: 'schedule', needs: full() }).some(x => x.startsWith('unsupported event')));
   t.ok('空の needs は落とす', evaluateNeeds({ eventName: 'merge_group', needs: {} }).length > 0);
   for (const eventName of ['pull_request', 'merge_group']) {
-    const base = eventName === 'pull_request' ? quick() : full();
+    const base = eventName === 'pull_request' ? quick() : eventName === 'merge_group' ? queued() : full();
     for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
       const errors = evaluateNeeds({ eventName, needs: { ...base, extra: { result } } });
       t.ok(`${eventName}: 追加ジョブが ${result} のとき成功だけを通す`, result === 'success' ? !errors.length : errors.some(x => x.startsWith('extra:')));
