@@ -410,9 +410,11 @@ jobs:
   # 外部 MCP の秘密の暗号化を、本物の Electron の safeStorage で確かめる（tests/desktop/safe-storage-smoke.cjs）。
   # main ↔ utilityProcess の橋渡し（desktop/secret-bridge.cjs）を通して暗号化・復号が往復するか、
   # 暗号化できない環境（Linux で鍵束が無い = basic_text）では平文に切り替えて理由を出すかを見る。ウィンドウは出さない。
+  # browser の 3 台が終わってから 2 台を始め、同時に使う実行機を 9 台までに抑える。
+  # 順序づけのためだけの依存なので、browser が失敗しても文書と履歴の検査が通っていれば実行し、結果は test-summary が集計する。
   safe-storage:
-    needs: decision-ledger
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
+    needs: [decision-ledger, browser]
+    if: ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.decision-ledger.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -470,9 +472,11 @@ jobs:
 
   # 更新と旧版への復元は、それぞれ専用のアプリ識別子と保存先を使う。
   # 同じ Windows でインストーラーの用意を共有し、レジストリの変更が重ならないよう順に試す。
+  # 画面検査（ui）が終わってから始め、同時に使う実行機を 9 台までに抑える。
+  # 順序づけのためだけの依存なので、ui が失敗しても文書と履歴の検査が通っていれば実行し、結果は test-summary が集計する。
   windows-installers:
-    needs: decision-ledger
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
+    needs: [decision-ledger, ui]
+    if: ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.decision-ledger.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

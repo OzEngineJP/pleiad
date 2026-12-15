@@ -75,6 +75,12 @@ export default async function (t) {
   fullMissing.browser = { result: 'skipped' };
   const fullFailures = evaluateNeeds({ eventName: 'merge_group', needs: fullMissing });
   t.ok('merge_group: browser が飛ばされていれば落とす（全部の試験が必須）', fullFailures.some(x => x === 'browser: expected success, got skipped'), JSON.stringify(fullFailures));
+  const fullSeveralFailed = full();
+  fullSeveralFailed.browser = { result: 'failure' };
+  fullSeveralFailed['safe-storage'] = { result: 'failure' };
+  const severalErrors = evaluateNeeds({ eventName: 'merge_group', needs: fullSeveralFailed });
+  t.ok('merge_group: 複数の重いジョブの失敗を個別に集計する',
+    severalErrors.includes('browser: expected success, got failure') && severalErrors.includes('safe-storage: expected success, got failure'), JSON.stringify(severalErrors));
   const fullPrRan = full();
   fullPrRan['test-pr'] = { result: 'success' };
   t.ok('merge_group: PR 専用の test-pr が走れば落とす（同じ試験を重ねない）', evaluateNeeds({ eventName: 'merge_group', needs: fullPrRan }).some(x => x.includes('test-pr: expected skipped in merge_group, got success')));
