@@ -20,12 +20,12 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json`（起動で読む最初の 5 版）・`web/release-info-full.json`（設定を開いたときに読む全版）と公開用 `temporary/release-notes.md` を生成する。
 
-### 先行版は main に入った出荷物の変更ごとに出す
+### 先行版は main に入った未公開の変更をまとめて出す
 
-main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、この push の範囲（push 前の先端から push された commit まで）で変わっていれば出す。docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
+main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、履歴に含まれる最後の公開済み先行版・正式版のタグから今回の commit までで変わっていれば出す。未公開の出荷変更がなければ、docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
 番号は git だけで決まる。`<X.Y.Z>-beta.<N>` の N は、起点の番号 + 起点のタグから push された commit までの first-parent の commit 数。起点は `scripts/release-beta-base.json`（`base` = X.Y.Z、`anchor` = 起点のタグ、`number` = 起点の番号）に書く。番号に飛びがあるのは構わず、戻る・重複することは許さない。`plan` は、決めた版が今あるタグの最新以下なら止まる。正式版を出すとき `release-bump.mjs --stable` がこのファイルを `{base: X.Y.(Z+1), anchor: 正式版のタグ, number: 0}` に書き換える。
 版は、ビルドする各ジョブの作業ツリーにだけ書く（`release-version.mjs stamp`。package.json・package-lock.json・`web/release-info.json`・`web/release-info-full.json`・`releases/<版>.json`。commit しない）。タグはローカルに置き、GitHub には公開のジョブが作る。リポジトリの守り（ruleset `release tags`）が `v*` のタグの作成を App `oz-pleiad-auto-release` と管理者にしか許さないので、タグの作成だけ App のトークンで行う（`actions/create-github-app-token`。Environment `release` の Variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` と Secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY`、権限は `contents: write` だけ。ほかの API は `GITHUB_TOKEN`）。App のトークンで作ったタグは push のイベントを起こすので、`on.push.tags` から先行版のタグ（`!v[0-9]*-beta.*`）を除き、同じ版を二重に出さない。
-ビルドは commit ごとに並ぶ。新しい run が始まると、`plan` が公開に入っていない古い main の run を取り消す（macOS の並列の枠を詰まらせない）。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
+自動先行版は進行中の 1 本を最後まで通し、待ちは最新の 1 本だけ残す。試験だけの push が待ちを置き換えても、前のビルドが失敗しても、未公開の出荷変更は次の実行で拾う。タグだけが残った版や下書きは公開済みに数えない。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
 タグの push（正式版）と手動実行は今までどおり、渡されたタグをそのまま出す。版の commit だけの push（正式版の `--stable`）は、起点がその正式版のタグなので出さない（タグの run が出す）。先行版を `release-bump.mjs` で手に打つ道は無い（`X.Y.Z-beta.N` を渡すと、main に入ると自動で出ると言って止まる）。
 アプリ内の履歴（`web/release-info.json`）は、ビルドのときに `releases/` の原稿から組む。起点より後の途中の先行版は原稿が commit に無いので、`stamp` が git のタグと履歴だけから組み立てて足す（公開済みのタグで sha に含まれるものごとに、前のタグからそのタグまでに足された断片で作る。現在の版を含み、どのジョブでも同じ結果になる）。公開が途中で止まってタグだけ残った版も公開済みと同じに数えるので、その版の断片は次の版の本文には入らず、履歴にその版の項目として載る。
 
@@ -481,7 +481,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
    配信率は自動で上げない。障害・問い合わせの確認に基づき判断する。
    ただし、リポジトリは 2026-10-14 から immutable releases を有効にしている。公開済みのリリースの資産は差し替えられないので、公開後に `latest.yml` を上げ直す `rollout` は失敗する。段階配信が要るときは、下書きのうちに配信率を決めて `publish` する（公開後に率を変えるなら、immutable releases を外すか、次の版で行う）。
 
-先行版は main に入った出荷物の変更ごとに自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs`（正式版と α）は `--push` または `--push-existing` を付けたときだけ送信する。
+先行版は main に入った未公開の出荷変更をまとめて自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs`（正式版と α）は `--push` または `--push-existing` を付けたときだけ送信する。
 既存の `Desktop packages` は未署名の評価用生成として残す。
 
 ## 配信停止と先行版
