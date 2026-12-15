@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { t } from '../../web/i18n.mjs';
 import { botConsent } from './remote-bot-enablement';
 import { createBotEnablement } from '../../web/bot-enablement.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
 import { createComposerNotices, createThreadComposer } from '../../web/ui/channels/ChannelComposer';
 
 // jsdom でも投稿エラーに理由が差し込まれるところまで確かめる。
@@ -273,6 +274,63 @@ test('posting wakes the channel cloud and waits for its connection before readin
   await m.submit();
   expect(events).toEqual(['wake', 'studio/bots.enabled/ready', 'post']);
   expect(m.prompt.value).toBe('');
+  m.composer.destroy();
+});
+
+test('switching hosts during wake leaves the original draft unsent', async () => {
+  const m = mountThreadComposer();
+  let view = 'studio';
+  const connection = {
+    cloud: true, state: 'cloud-stopped',
+    async wake() {
+      view = 'other';
+      connection.state = 'ready';
+      return true;
+    },
+  };
+  Object.assign(m.host, {
+    viewHostId: () => view,
+    hostConnections: { hostConnection: () => connection },
+    botEnablementOn: () => createBotEnablement(async () => ({ value: true })),
+  });
+  m.prompt.value = '@Fox hello';
+  await m.submit();
+  expect(view).toBe('other');
+  expect(m.sentPosts).toEqual([]);
+  expect(m.prompt.value).toBe('@Fox hello');
+  m.composer.destroy();
+});
+
+test.each(['@everyone', '@here'])('%s wakes before preview and posts only after confirmation through the router', async mention => {
+  const events: string[] = [];
+  const connection = {
+    cloud: true, state: 'cloud-stopped',
+    async wake() {
+      events.push('wake');
+      connection.state = 'ready';
+      return true;
+    },
+    async command(_command: string, { op, args }: Loose) {
+      events.push(op);
+      if (op === 'channels.wakePreview') return { required: true, botIds: [fox.id] };
+      if (op === 'channels.post') return args;
+      return { value: true };
+    },
+  };
+  const hostConnections = { hostConnection: () => connection };
+  const hostId = 'b'.repeat(26);
+  const router = createHostRouter({ localHostId: () => 'a'.repeat(26), hostConnections });
+  const invoke = (op: string, args: Loose) => router.requestHost('invoke', { hostId, op, args });
+  const post = vi.fn((body: Loose) => invoke('channels.post', body));
+  const m = mountThreadComposer({ wakePreview: (text: string) => invoke('channels.wakePreview', { text }), onSend: post });
+  Object.assign(m.host, { hostConnections, viewHostId: () => hostId, botEnablementOn: () => createBotEnablement(invoke) });
+  m.prompt.value = mention;
+  await m.submit();
+  expect(events).toEqual(['wake', 'channels.wakePreview']);
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: t('channels:feed.wakeConfirm.wake') }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ text: mention, confirmedWake: [fox.id] })));
+  expect(events).toEqual(['wake', 'channels.wakePreview', 'bots.enabled', 'channels.post']);
   m.composer.destroy();
 });
 

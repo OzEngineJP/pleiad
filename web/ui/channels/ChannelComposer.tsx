@@ -1,6 +1,6 @@
 import type { MountRoot } from '../entry';
-import { ownHostId } from '../../host-ref.mjs';
-import { requestBotAccess } from '../../bot-enablement.mjs';
+import { ownHostIdOrNull, noHost } from '../../host-ref.mjs';
+import { requestBotAccess, waitForBotHost } from '../../bot-enablement.mjs';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import { createAbortConfirmation } from '../patterns/AbortConfirm';
@@ -276,7 +276,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   const notices = host.createComposerNotices(t, {
     cancelWake: () => dismissWake(),
     confirmWake: () => {
-      if (pendingWake && !busy() && !disabled) void sendBody(pendingWake.body, pendingWake.botIds);
+      if (pendingWake && !busy() && !disabled) void sendBody(pendingWake.body, pendingWake.target, pendingWake.botIds);
     },
   });
   const { wakeCard, wakeText, wakeButton } = notices;
@@ -356,7 +356,7 @@ export function createThreadComposer(createRoot: MountRoot, {
 
   let disabled = false, noteTimer: ReturnType<typeof setTimeout> | null = null;
   let draftKey: string | null = null, saveTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingWake: { body: Loose; botIds: string[] } | null = null, pendingEdit: Loose | null = null;
+  let pendingWake: { body: Loose; target: string; botIds: string[] } | null = null, pendingEdit: Loose | null = null;
   let nextActions: Loose | undefined;
   let recall: Loose | null = null;
   const sending = new Set<string>();
@@ -589,7 +589,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     persistDrafts();
     if (owner) host.invoke('drafts.save', { key: owner, text, at: Date.now() }).catch(() => {});
   }
-  async function sendBody(body: Loose, confirmedWake?: string[] | null, at: number | null = null) {
+  // 下書きのキーが同じでも、投稿と下書き保存に使う表示中のホストは変わり得る。
+  const postHost = (): string | null => host.viewHostId?.() ?? ownHostIdOrNull();
+  async function sendBody(body: Loose, target: string | null, confirmedWake?: string[] | null, at: number | null = null) {
     const owner = draftKey ?? '';
     const version = versionOf(input.value, c.attach.items);
     const clientId = clientIdOf(owner, body, at);
@@ -600,11 +602,15 @@ export function createThreadComposer(createRoot: MountRoot, {
     say('');
     let taken: Loose | null = null;
     try {
+      if (target !== postHost()) { dismissWake(); return; }
       if (host.botEnablementOn || host.botEnablement) {
-        const target = host.viewHostId?.() ?? ownHostId();
-        if (!await requestBotAccess(host, target, input)) return;
+        if (!target) throw noHost('channels.post');
+        const allowed = await requestBotAccess(host, target, input);
+        if (!allowed) return;
+        target = allowed;
       }
       if ((draftKey ?? '') !== owner) return;
+      if (target !== postHost()) { dismissWake(); return; }
       taken = takeSent(version);
       await onSend({ ...body, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
@@ -646,16 +652,20 @@ export function createThreadComposer(createRoot: MountRoot, {
       finally { sending.delete(owner); syncSend(); }
       return;
     }
-    if (at) { await sendBody(body, null, at); return; }
+    let target = postHost();
+    if (at) { await sendBody(body, target, null, at); return; }
     if (wakePreview && /[@＠](?:here|everyone)(?![\p{L}\p{N}_-])/iu.test(body.text)) {
       const owner = draftKey ?? '';
       sending.add(owner);
       syncSend();
       try {
+        if (!target) throw noHost('channels.wakePreview');
+        target = await waitForBotHost(host, target);
+        if (!target || target !== postHost() || owner !== (draftKey ?? '')) return;
         const preview = await wakePreview(body.text);
-        if (owner !== (draftKey ?? '') || JSON.stringify(composePost()) !== JSON.stringify(body)) return;
+        if (target !== postHost() || owner !== (draftKey ?? '') || JSON.stringify(composePost()) !== JSON.stringify(body)) return;
         if (preview.required) {
-          pendingWake = { body, botIds: preview.botIds };
+          pendingWake = { body, target, botIds: preview.botIds };
           wakeText.textContent = t('channels:feed.wakeConfirm.count', { count: String(preview.botIds.length) });
           wakeCard.hidden = false;
           wakeButton.focus();
@@ -664,7 +674,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       } catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: err?.message ?? String(err) }), true); return; }
       finally { sending.delete(owner); syncSend(); }
     }
-    await sendBody(body);
+    await sendBody(body, target);
   }
   input.addEventListener('input', () => { recall?.input(); dismissWake(); if (els.settingsError.textContent && !busy()) say(''); paintHint(); saveDraftSoon(); });
   // 入力欄を離れる・画面が隠れる・閉じるときは、端末の写しと一緒にサーバーの写しも待たずに書く
