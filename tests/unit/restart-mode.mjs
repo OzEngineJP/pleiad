@@ -13,7 +13,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { readSessions, readUsage } from '../lib/data-store.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { installRestartMode, uninstallRestartMode } from '../lib/restart.mjs';
-import { PLY_SHELL_MARK } from '../../core/pleiad-shell-held.mjs';
+import { PLEIAD_SHELL_MARK } from '../../core/pleiad-shell-held.mjs';
 
 export const name = 'restart-mode';
 export const title = '途中でサーバーを止めて起こし直す: 保持役の子（held:）のターンも pleiad_shell の start のジョブも続く';
@@ -158,7 +158,7 @@ export default async function (t) {
     {
       const probe = await connectHolder({ dataDir, root });
       for (const child of probe.welcome.children) if (child.pid) childPids.add(child.pid);
-      assert.deepEqual(probe.welcome.children.filter(child => !child.marks?.[PLY_SHELL_MARK]).map(child => child.id), [], '終わったターンの子の記録は捨てられている');
+      assert.deepEqual(probe.welcome.children.filter(child => !child.marks?.[PLEIAD_SHELL_MARK]).map(child => child.id), [], '終わったターンの子の記録は捨てられている');
       probe.close();
     }
   } finally {

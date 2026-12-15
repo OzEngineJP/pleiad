@@ -15,9 +15,9 @@ import { holderSource } from './adopt.mjs';
 import { start as startProcess, holderRootFor } from './process.mjs';
 
 const CHILD = fileURLToPath(new URL('./shell-held-child.mjs', import.meta.url));
-export const PLY_SHELL_MARK = 'pleiad_shell';
-export const PLY_SHELL_CARD_KIND = 'pleiad_shell';
-export const PLY_SHELL_CARD_VERSION = 1;
+export const PLEIAD_SHELL_MARK = 'pleiad_shell';
+const PLEIAD_SHELL_CARD_KIND = 'pleiad_shell';
+const PLEIAD_SHELL_CARD_VERSION = 1;
 /** 札の上限（保持役の label の上限 256 KB より十分小さく。越える行は保持役に載せない） */
 const CARD_MAX_BYTES = 64 * 1024;
 
@@ -25,16 +25,16 @@ const lineOf = value => `${JSON.stringify(value)}\n`;
 const parse = line => { try { const value = JSON.parse(line); return value && typeof value === 'object' ? value : null; } catch { return null; } };
 
 /** 保持役に載せる切り替え。既定は載せる（置き場は core/process.mjs が決める）。PLEIAD_TOOL_SHELL_HOLDER=off で載せない（戻し道） */
-export const plyShellHolderEnabled = (env = process.env) => String(bootEnv('PLEIAD_TOOL_SHELL_HOLDER') ?? env.PLEIAD_TOOL_SHELL_HOLDER ?? '').trim().toLowerCase() !== 'off';
+const pleiadShellHolderEnabled = (env = process.env) => String(bootEnv('PLEIAD_TOOL_SHELL_HOLDER') ?? env.PLEIAD_TOOL_SHELL_HOLDER ?? '').trim().toLowerCase() !== 'off';
 
 /** 走っているジョブの札 */
-export const plyShellCard = job => ({ kind: PLY_SHELL_CARD_KIND, v: PLY_SHELL_CARD_VERSION, sessionId: job.sessionId, jobId: job.id, jobKind: job.kind,
+const pleiadShellCard = job => ({ kind: PLEIAD_SHELL_CARD_KIND, v: PLEIAD_SHELL_CARD_VERSION, sessionId: job.sessionId, jobId: job.id, jobKind: job.kind,
   command: job.command, cwd: job.cwd, shell: job.shell, startedAt: job.startedAt, ...(job.stoppedBy ? { stoppedBy: job.stoppedBy } : {}),
   ...(job.endReceived ? { endReceived: true } : {}) });
 
 /** 札からジョブの形を戻す。形が合わなければ null */
-export function readPlyShellCard(card) {
-  if (card?.kind !== PLY_SHELL_CARD_KIND || card.v !== PLY_SHELL_CARD_VERSION) return null;
+function readPleiadShellCard(card) {
+  if (card?.kind !== PLEIAD_SHELL_CARD_KIND || card.v !== PLEIAD_SHELL_CARD_VERSION) return null;
   const { sessionId, jobId, jobKind, command, startedAt } = card;
   if (![sessionId, jobId, command].every(value => typeof value === 'string' && value)) return null;
   if (jobKind !== 'run' && jobKind !== 'start') return null;
@@ -64,7 +64,7 @@ function heldJob(source) {
     get unsettled() { return source.state.alive !== false || (Number.isInteger(source.state.acked) ? source.state.acked : 0) < (Number.isInteger(source.state.seq) ? source.state.seq : 0); },
     async drive({ onOutput, signal }) {
       const acked = source.state.acked ?? 0;
-      const from = source.state.marks?.[PLY_SHELL_MARK] ?? 1;
+      const from = source.state.marks?.[PLEIAD_SHELL_MARK] ?? 1;
       let result = null;
       const onAbort = () => write({ t: 'stop' });
       if (signal?.aborted) onAbort(); else signal?.addEventListener?.('abort', onAbort, { once: true });
@@ -111,7 +111,7 @@ function heldJob(source) {
       source.release();
       source.dispose();
     },
-    label: job => client.label(source.id, plyShellCard(job)),
+    label: job => client.label(source.id, pleiadShellCard(job)),
   };
 }
 
@@ -120,12 +120,12 @@ function heldJob(source) {
  *   start(job, { timeoutMs }) … 保持役に子を起こし、heldJob を返す。載せないとき（切り替えが off・つなげない・札が大きすぎる）は null（今の流れ）
  *   adoptable()               … 起動で拾うジョブ（[{ card, held }]）。居る保持役にだけつなぐ
  */
-export function createPlyShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), key = bootEnv('PLEIAD_RUNTIME_KEY') ?? '', appVersion = '',
-  enabled = plyShellHolderEnabled, log = console.error } = {}) {
+export function createPleiadShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_ROOT'), key = bootEnv('PLEIAD_RUNTIME_KEY') ?? '', appVersion = '',
+  enabled = pleiadShellHolderEnabled, log = console.error } = {}) {
   return {
     async start(job, { timeoutMs }) {
       if (!enabled() || !dataDir) return null;
-      const card = plyShellCard(job);
+      const card = pleiadShellCard(job);
       if (Buffer.byteLength(JSON.stringify(card), 'utf8') > CARD_MAX_BYTES) return null;
       const id = `pleiad-${job.id}-${crypto.randomBytes(3).toString('hex')}`;
       let started;
@@ -134,7 +134,7 @@ export function createPlyShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_R
           dataDir, root, key, appVersion,
           id, command: process.execPath, args: [CHILD], cwd: job.cwd || undefined,
           // job.env は秘密情報と変数（shell-bridge の prepare）。札（label）には載せない
-          env: { ...process.env, ...(job.env ?? {}) }, policy: 'none', label: card, marks: { [PLY_SHELL_MARK]: 1 }, log,
+          env: { ...process.env, ...(job.env ?? {}) }, policy: 'none', label: card, marks: { [PLEIAD_SHELL_MARK]: 1 }, log,
         });
       } catch (error) {
         // i18n-ignore: サーバーのログ（log は console.error）
@@ -153,8 +153,8 @@ export function createPlyShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_R
       try { client = await holderLink({ dataDir, root: holderRoot, appVersion, launch: false }); }
       catch (error) { if (error?.code === 'HOLDER_NONE') return []; throw error; }
       return (client.welcome?.children ?? [])
-        .filter(child => readPlyShellCard(child.label) && Number.isInteger(child.marks?.[PLY_SHELL_MARK]))
-        .map(child => ({ card: readPlyShellCard(child.label), held: heldJob(holderSource(client, child)) }));
+        .filter(child => readPleiadShellCard(child.label) && Number.isInteger(child.marks?.[PLEIAD_SHELL_MARK]))
+        .map(child => ({ card: readPleiadShellCard(child.label), held: heldJob(holderSource(client, child)) }));
     },
   };
 }

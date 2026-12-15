@@ -652,7 +652,7 @@ import { createShellRuns, shellMode } from './shell-runs.mjs';
 import { createSessionCommands } from './session-commands.mjs';
 import { createShellBridge, SHELL_MCP_PATH } from './shell-bridge.mjs';
 import { createShellHolder } from './shell-held.mjs';
-import { createPlyShellHolder } from './pleiad-shell-held.mjs';
+import { createPleiadShellHolder } from './pleiad-shell-held.mjs';
 import { createHostSessionSearch } from './session-search-host.mjs';
 import { INDEX_FILE as SEARCH_INDEX_FILE } from './session-search-index.mjs';
 import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptionNote, heldNoticeNote, settingsResumePrompt } from './interrupt-stops.mjs';
@@ -3380,7 +3380,7 @@ function controlRuntimeFor(turn) {
 // ジョブは長いコマンドの見張り（sessionCommands）と会話の裏の一覧に載せ、start のジョブ（待ちを過ぎて裏へ移った run を含む）が終わったら会話へ知らせる（エージェントが自分で止めたものを除く）。
 // 少し待っている run も、裏の一覧に出して人が 1 本だけ止められる（止めた結果は、待っているエージェントへ run の戻りとして返る。ターンは続く）。
 // 保持役があればジョブは保持役の子に載り、サーバーを入れ替えても続く（core/pleiad-shell-held.mjs）
-const shellJobHolder = createPlyShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
+const shellJobHolder = createPleiadShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.PLEIAD_RUNTIME_ROOT, key: BOOT_ENV.PLEIAD_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
 // ジョブを始めたターンの払い手（B1-3）。終わりの知らせのターンはこの人で動かす。起動で引き取ったジョブ（shellJobsRestoring の間）は控えず、会話の最後の払い手に戻す
 const shellJobActors = createJobActors();
 let shellJobsRestoring = false;

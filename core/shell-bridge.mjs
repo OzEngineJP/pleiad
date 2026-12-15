@@ -20,7 +20,7 @@
 //     rememberAlwaysAllow(sessionId)    この会話に「常に許可」の印を残す（server は store.setSessionData で会話データへ保存）
 //     onJobStart(sessionId, job)・onJobChange(sessionId, job)・onJobEnd(sessionId, job)  見張り（core/session-commands.mjs）・裏の一覧・終わりの知らせ
 //       onJobChange は、裏の一覧に出るかどうか（listed）が変わったとき（待っている run が一覧に出始めた・run が裏へ移った）
-//     holder                           保持役の口（core/pleiad-shell-held.mjs の createPlyShellHolder）。無ければジョブはサーバーの子
+//     holder                           保持役の口（core/pleiad-shell-held.mjs の createPleiadShellHolder）。無ければジョブはサーバーの子
 //   bridge.open({ origin, locale, token?, owner })  owner() → { sessionId, cwd, mode: { scope, autonomy }, signal, env }
 //   bridge.jobs(sessionId)・bridge.job(sessionId, jobId)・bridge.stop(sessionId, jobId)・bridge.stopSession(sessionId)・bridge.stopAll({ keepHeld? })・bridge.cwds()
 //   bridge.restore(items)  起動で、保持役に残ったジョブを復元する（core/pleiad-shell-held.mjs の adoptable）
