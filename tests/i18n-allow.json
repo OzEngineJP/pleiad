@@ -48,7 +48,7 @@
     "ui:compaction.scheduledShort",
     "ui:changeLog.by.ai",
     "ui:changeLog.by.agent",
-    "ui:changeLog.by.ply",
+    "ui:changeLog.by.pleiad",
     "ui:chat.shell.exit",
     "ui:hooks.matrix.wsRow",
     "ui:hooks.row.matcher",
