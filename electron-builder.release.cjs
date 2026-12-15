@@ -13,7 +13,7 @@ const { releaseKind, builderChannel } = require('./desktop/release-channel.cjs')
 const signing = releaseSigning();
 if (signing.win) config.win = { ...config.win, ...signing.win };
 if (signing.mac) config.mac = { ...config.mac, ...signing.mac, target: macArchTargets(config.mac.target, process.env.PLY_MAC_ARCH) };
-module.exports = { ...config, ...(process.env.PLY_ELECTRON_DIST ? { electronDist: process.env.PLY_ELECTRON_DIST } : {}), forceCodeSigning: true, extraMetadata: { plyRelease: true },
+module.exports = { ...config, ...(process.env.PLY_ELECTRON_DIST ? { electronDist: process.env.PLY_ELECTRON_DIST } : {}), forceCodeSigning: true, extraMetadata: { pleiadRelease: true },
   // mac の公証は自前の afterSign（scripts/notarize-mac.cjs。長い間隔の再試行つき）で行う。mac 以外では何もしない
   afterSign: require.resolve('./scripts/notarize-mac.cjs'),
   // β・安定版は latest*.yml（prerelease の印で β と安定版を分ける。名前では分けない）、α は alpha*.yml だけを作る。

@@ -57,13 +57,13 @@ export default async function(t) {
       return metadata('0.2.0');
     } } });
     const withList = await provider(() => JSON.stringify(list)).getLatestVersion();
-    t.ok('Stable check carries the notes of every version between', withList.version === '0.2.0' && withList.plyReleases?.map(n => n.version).join() === '0.2.0,0.2.0-beta.2,0.2.0-beta.1');
+    t.ok('Stable check carries the notes of every version between', withList.version === '0.2.0' && withList.pleiadReleases?.map(n => n.version).join() === '0.2.0,0.2.0-beta.2,0.2.0-beta.1');
     const failedList = await provider(() => { throw new Error('rate limited'); }).getLatestVersion();
-    t.ok('A list that cannot be fetched does not fail the check', failedList.version === '0.2.0' && failedList.plyReleases === undefined);
+    t.ok('A list that cannot be fetched does not fail the check', failedList.version === '0.2.0' && failedList.pleiadReleases === undefined);
     const brokenList = await provider(() => 'not json').getLatestVersion();
-    t.ok('An unreadable list does not fail the check either', brokenList.version === '0.2.0' && brokenList.plyReleases === undefined);
+    t.ok('An unreadable list does not fail the check either', brokenList.version === '0.2.0' && brokenList.pleiadReleases === undefined);
     const emptyList = await provider(() => '[]').getLatestVersion();
-    t.ok('An empty list adds nothing', emptyList.plyReleases === undefined);
+    t.ok('An empty list adds nothing', emptyList.pleiadReleases === undefined);
 
     // ---- Updates: 前に入っていた版を次の更新まで覚える。途中の版のノートは state に載り、確認し直しで消える
     const file = path.join(dir, 'updates.json');
@@ -90,7 +90,7 @@ export default async function(t) {
     t.ok('A previous version equal to the current one is dropped', same.updates.snapshot().previousVersion === null);
 
     const notesOf = [{ version: '0.9.0', date: '2026-11-01', title: '題', body: '本文' }, { version: 3 }, null];
-    const found = make('0.3.0', { plyReleases: notesOf });
+    const found = make('0.3.0', { pleiadReleases: notesOf });
     await found.updates.init(); await found.updates.command('preferences', { channel: 'stable' }); await found.updates.command('check');
     t.ok('Notes between versions reach the state, keeping only well-formed entries', JSON.stringify(found.updates.snapshot().releases) === JSON.stringify([notesOf[0]]) && found.updates.snapshot().notes === 'latest notes');
     const fallback = make('0.3.0');
@@ -113,7 +113,7 @@ export default async function(t) {
 
     // ---- 進みの通知では、変わっていない一覧を送らない（変わったとき・最初だけ送る）
     const sent = [];
-    const noisy = make('0.3.0', { plyReleases: notesOf });
+    const noisy = make('0.3.0', { pleiadReleases: notesOf });
     await noisy.updates.init();
     noisy.updates.on('state', state => sent.push(state));
     noisy.fake.downloadUpdate = async () => { noisy.fake.emit('download-progress', { percent: 10 }); noisy.fake.emit('download-progress', { percent: 60 }); noisy.fake.emit('update-downloaded'); };
@@ -125,7 +125,7 @@ export default async function(t) {
     const progress = sent.slice(sent.indexOf(found1[0]) + 1);
     t.ok('Progress and download notifications leave the unchanged list out', progress.length >= 3 && progress.every(s => !('releases' in s)) && progress.some(s => s.progress === 60));
     t.ok('The snapshot a screen asks for still carries the list', noisy.updates.snapshot().releases.length === 1);
-    const clearing = make('0.3.0', { plyReleases: notesOf });
+    const clearing = make('0.3.0', { pleiadReleases: notesOf });
     await clearing.updates.init();
     await clearing.updates.command('preferences', { channel: 'stable' });
     await clearing.updates.command('check');

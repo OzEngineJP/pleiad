@@ -108,7 +108,7 @@ function newestReleaseProvider({ macNewId = false, distribution = DEFAULT_CHANNE
       try { result = await super.getLatestVersion(); } finally { this.picked = null; }
       const current = this.updater.currentVersion?.version;
       const releases = current ? notesBetween(this.releaseList, current, result.version, semver, { alpha: this.alpha }) : [];
-      if (releases.length) result.plyReleases = releases;
+      if (releases.length) result.pleiadReleases = releases;
       return result;
     }
     // フィードの名前は desktop/release-channel.cjs の feedName だけで決める（α の Release は alpha*.yml だけを持ち、latest*.yml を持たない）。

@@ -18,16 +18,16 @@ function defaultChannel(version) {
 }
 
 /**
- * Microsoft Store の版か。Store 用の設定（electron-builder.store.cjs）が package.json に plyStore: true を焼き込む。
+ * Microsoft Store の版か。Store 用の設定（electron-builder.store.cjs）が package.json に pleiadStore: true を焼き込む。
  * MSIX のパッケージとして動いていれば Electron の process.windowsStore も立つ（docs/microsoft-store.md）
  */
-function isStoreBuild({ pkg, windowsStore }) { return pkg?.plyStore === true || windowsStore === true; }
+function isStoreBuild({ pkg, windowsStore }) { return pkg?.pleiadStore === true || windowsStore === true; }
 /**
- * electron-updater で自動更新するか。release 設定の配布版（plyRelease と更新フィードの app-update.yml）だけ。
+ * electron-updater で自動更新するか。release 設定の配布版（pleiadRelease と更新フィードの app-update.yml）だけ。
  * Store の版は Store が更新するので、フィードがあっても使わない（MSIX の入れ先は読み取り専用で、electron-updater では更新できない）
  */
 function updaterEnabled({ packaged, pkg, windowsStore, feed }) {
-  return Boolean(packaged && !isStoreBuild({ pkg, windowsStore }) && pkg?.plyRelease === true && feed);
+  return Boolean(packaged && !isStoreBuild({ pkg, windowsStore }) && pkg?.pleiadRelease === true && feed);
 }
 
 // 更新の自動の確認とダウンロードは設定ではない（いつもオン）。以前の版が updates.json に書いた autoCheck / autoDownload は読まずに、
@@ -51,7 +51,7 @@ class Updates extends EventEmitter {
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
     // 準備済みの更新があるときの確認（recheck）では、同じ版なら準備済みのまま置き、より新しい版だけを知らせる
-    updater.on('update-available', info => this.recheck === info.version ? undefined : this.patch({ phase: 'available', target: info.version, notes: notesText(info.releaseNotes), releases: releaseList(info.plyReleases), progress: null, error: null }));
+    updater.on('update-available', info => this.recheck === info.version ? undefined : this.patch({ phase: 'available', target: info.version, notes: notesText(info.releaseNotes), releases: releaseList(info.pleiadReleases), progress: null, error: null }));
     updater.on('update-not-available', () => this.recheck ? undefined : this.patch({ phase: 'current', target: null, notes: '', releases: [], error: null }));
     updater.on('download-progress', p => this.patch({ phase: 'downloading', progress: Math.round(p.percent) }));
     updater.on('update-downloaded', () => this.patch({ phase: 'downloaded', progress: 100, error: null }));

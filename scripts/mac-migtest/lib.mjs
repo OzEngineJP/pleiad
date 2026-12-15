@@ -189,7 +189,7 @@ export function builderConfig(root, variant, outputDir) {
   delete config.nsis;
   config.forceCodeSigning = true;
   config.extraMetadata = {
-    plyRelease: true,
+    pleiadRelease: true,
     migtest: true,
     version: variant.version,
     ...(variant.bridge ? { macBridge: { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId } } : {}),
