@@ -11,7 +11,6 @@
   ["tests/lint-child-process.mjs","{bin,core,desktop}/**/*.{cjs,mjs}","子プロセス起動の規約"],
   ["tests/lint-data-paths.mjs","{bin,core,desktop,scripts,web}/**/*.{cjs,js,mjs,ts,tsx}","データ保存先を直書きしない規約"],
   ["tests/lint-design.mjs","{core/auth/oauth-page.mjs,core/remote/device-proxy.mjs,packages/design-tokens/tokens.css,desktop/**/*.{cjs,css,html},mobile/www/*.{js,css,html},mobile/**/DeviceProxy.{kt,swift},web/**/*.{css,html,mjs,ts,tsx}}","デザイン・フォント・動きの規約"],
-  ["tests/lint-fs-watch.mjs","{core,desktop}/**/*.{cjs,js,mjs}","fs.watch の error 受け手の規約"],
   ["tests/lint-i18n.mjs","{bin,core,desktop,web}/**/*.{cjs,css,html,mjs,ts,tsx}","翻訳キーと文言の規約"],
   ["tests/lint-magic-numbers.mjs","{core,desktop,relay,web}/**/*.{cjs,mjs,ts,tsx}","待ち時間の記述規約"],
   ["tests/lint-motion.mjs","{mobile,web}/**/*.{js,mjs,ts,tsx}","動きの記述規約"],
