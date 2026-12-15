@@ -113,7 +113,7 @@ async function checkWindow(host, sessionId, scratch, label) {
     Object.assign(env, uiStartupDeadlineEnv());
     const child = spawn(executable, [path.join(ROOT, 'tests/desktop/ui-startup-smoke.cjs')], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
-    for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-16000); });
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-128000); });
     const timer = setTimeout(() => { child.kill(); }, windowTimeoutMs());
     child.on('error', error => { clearTimeout(timer); reject(error); });
     child.on('exit', code => {
@@ -132,6 +132,9 @@ export async function smoke(root) {
     const options = { lazy: true, entry: path.join(root, 'core/server.mjs'), dataDir: path.join(scratch, 'data'), env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', PLEIAD_CHROME_USER_DATA: path.join(scratch, 'no-chrome') } };
     host = await startServer(options);
     await host.ready();
+    client = await open(host);
+    await client.cmd('authLogin', { backend: 'fake' });
+    client.close(); client = null;
     const failures = [];
     const freshFailure = await checkedWindow(host, '', scratch, 'fresh');
     if (freshFailure) failures.push(freshFailure);
@@ -142,6 +145,9 @@ export async function smoke(root) {
     await host.stop(); host = null;
     host = await startServer(options);
     await host.ready();
+    client = await open(host);
+    await client.cmd('authLogin', { backend: 'fake' });
+    client.close(); client = null;
     const existingFailure = await checkedWindow(host, sessionId, scratch, 'existing');
     if (existingFailure) failures.push(existingFailure);
     if (failures.length) throw new Error(failures.join(' | '));
