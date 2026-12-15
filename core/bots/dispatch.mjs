@@ -32,7 +32,7 @@
 //   スレッドの sessions[bot] も書き換えない。切り替えの時点で古い会話に待っていた入力は新しい会話へ移し、その後に古い会話へ向く入力（古い投稿へのリアクション）も今の会話へ回す（#523。liveSessionOf・movePending）。sessions.send と子の完了の知らせは、宛先がこの会話なら今の会話へ転送する（core/ops/conversations.mjs・core/agent-tasks.mjs）。
 //   置き換えは動いていない会話だけ（sessionFor の choose が、動いている・始めかけの会話は残す）。動いているターンは終わるまで止めない。
 //
-// 起こす規則（承認済み。docs/specs/host.md「起こし方」）:
+// 起こす規則（承認済み。docs/specs/host.md）:
 //   - 投稿の本文の明示的な @ だけで起こす（自分自身への @ は、書いた会話のスレッドの中では数えない。別のスレッドへ書いたものは、そのスレッドの自分の会話を起こす）。
 //     チャンネルの流れの投稿で @ されたら、その投稿を根にスレッドを作る。
 //   - DM は人の投稿がすべてその bot 宛て（@ 不要）。スレッドは作らず、会話は bot ごとに 1 本（Bot.dmSessionId）。DM の中の他の bot への @ は起こさない。
@@ -70,7 +70,7 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, HIDDEN_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid } from '../channels/types.mjs';
 import { actorArgs, actorFromArgs, sameActor } from '../remote/shared-host.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
@@ -187,6 +187,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const sidecarChains = new Map(); // sessionId → sidecar `bot` の書き換えの直列化
   const threadChains = new Map();  // threadKey → スレッドの状態の書き換えの直列化
   const threadStates = new Map();  // threadKey → 最後に書いた ThreadState.state と live の印
+  const waitingBySession = new Map(); // sessionId → 開いている承認待ちの card id（ターン終了後に残る委譲の子・リモート中継を含む）
+  const waitingPlaces = new Map();    // sessionId → { botId, channelId, threadId, since }（ターンが無くてもスレッド／DM の waiting 印を保つ）
   const creating = new Map();      // threadKey/botId → スレッドの会話を作っている最中
   const choosingCwd = new Map();   // threadKey → 同じスレッドの最初の問い合わせ
   const titling = new Set();       // 題を付けている最中のスレッド（threadKey。同じプロセスでの二重の生成を止める）
@@ -255,8 +257,11 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     const prev = threadChains.get(key) ?? Promise.resolve();
     const run = prev.then(async () => {
       const recs = [...active.values()].filter((r) => r.channelId === channelId && r.threadId === threadId && !r.ended);
+      const idleWaits = [...waitingPlaces.entries()]
+        .filter(([sid, p]) => p.channelId === channelId && p.threadId === threadId && (waitingBySession.get(sid)?.size ?? 0) > 0)
+        .map(([, p]) => p);
       const going = recs.length > 0 || [...starting.values()].some((s) => s.channelId === channelId && s.threadId === threadId);
-      const state = recs.some((r) => r.waiting.size) ? 'waiting' : going ? 'working' : failedKeys.has(key) ? 'failed' : 'idle';
+      const state = recs.some((r) => r.waiting.size) || idleWaits.length > 0 ? 'waiting' : going ? 'working' : failedKeys.has(key) ? 'failed' : 'idle';
       // どの bot が動いているか（state はスレッド全体の集計）。始めたばかりのターンは作業中として数える
       const live = {};
       const liveSince = {};
@@ -265,8 +270,12 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         live[s.botId] = 'working';
         liveSince[s.botId] = s.startedAt;
       }
+      for (const w of idleWaits) {
+        live[w.botId] = 'waiting';
+        liveSince[w.botId] = w.since;
+      }
       for (const r of recs) {
-        live[r.botId] = r.waiting.size ? 'waiting' : 'working';
+        live[r.botId] = r.waiting.size || (waitingBySession.get(r.sessionId)?.size ?? 0) ? 'waiting' : 'working';
         liveSince[r.botId] = r.startedAt;
       }
       const mark = JSON.stringify([state, live, liveSince]);
@@ -2319,12 +2328,56 @@ ${text}`;
   }
 
   function onPermission(card, phase) {
-    const rec = card?.sessionId ? active.get(card.sessionId) : null;
-    if (!rec || rec.ended) return;
-    if (phase === 'open') rec.waiting.add(card.id); else rec.waiting.delete(card.id);
-    rec.state = rec.waiting.size ? 'waiting' : 'working';
-    progress(rec, { immediate: true });
-    refreshThread(rec.channelId, rec.threadId);
+    const sessionId = card?.sessionId;
+    if (!sessionId || !card?.id) return;
+    const rec = active.get(sessionId);
+    if (phase === 'open') {
+      const askedAt = Date.parse(card.askedAt);
+      const since = Number.isFinite(askedAt) ? askedAt : now();
+      // ターンを止めない承認（settingChange などの detached）は、ターン終了後にスレッドの印を残さない
+      if (!card.detached) {
+        let set = waitingBySession.get(sessionId);
+        if (!set) waitingBySession.set(sessionId, set = new Set());
+        set.add(card.id);
+      }
+      if (rec && !rec.ended) {
+        if (!card.detached) waitingPlaces.set(sessionId, { botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId ?? null, since });
+        rec.waiting.add(card.id);
+        rec.state = 'waiting';
+        progress(rec, { immediate: true });
+        refreshThread(rec.channelId, rec.threadId);
+        return;
+      }
+      if (card.detached) return;
+      // ターンが走っていない間（委譲の子やリモート中継の承認待ちなど）も、bot の会話ならスレッド／DM の印をあなた待ちにする
+      const cached = waitingPlaces.get(sessionId);
+      if (cached) {
+        refreshThread(cached.channelId, cached.threadId);
+        return;
+      }
+      void readSidecar(sessionId).then((sb) => {
+        if (closed || !sb?.botId || !sb.channelId || HIDDEN_BOT_KINDS.has(sb.kind)) return;
+        if (!waitingBySession.get(sessionId)?.size) return;
+        waitingPlaces.set(sessionId, { botId: sb.botId, channelId: sb.channelId, threadId: sb.threadId ?? null, since });
+        refreshThread(sb.channelId, sb.threadId ?? null);
+      });
+      return;
+    }
+    const set = waitingBySession.get(sessionId);
+    if (set) {
+      set.delete(card.id);
+      if (!set.size) waitingBySession.delete(sessionId);
+    }
+    const place = waitingPlaces.get(sessionId);
+    if (!waitingBySession.has(sessionId)) waitingPlaces.delete(sessionId);
+    if (rec && !rec.ended) {
+      rec.waiting.delete(card.id);
+      rec.state = rec.waiting.size ? 'waiting' : 'working';
+      progress(rec, { immediate: true });
+      refreshThread(rec.channelId, rec.threadId);
+      return;
+    }
+    if (place) refreshThread(place.channelId, place.threadId);
   }
 
   async function onCompacted(sessionId) {
@@ -2804,6 +2857,8 @@ ${text}`;
     blocked.clear();
     updateDeferred.clear();
     followers.clear();
+    waitingBySession.clear();
+    waitingPlaces.clear();
     resting.stop();
   }
 

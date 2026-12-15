@@ -44,7 +44,7 @@ export const COMMANDS = new Set([
   'invoke',   // { op, args } -> その操作の返り値。失敗は code（NOT_FOUND・INVALID・READ_ONLY_MODE・NEEDS_UI・NEEDS_APPROVAL など）と、INVALID のとき issues: [{ path, code, message }]
   'agentTasks', 'agentTaskInstructions', 'cancelAgentTask',
   'retryAgentTask',             // { taskId, candidate: 'backend:model', account?, stop?, approved? } -> { task } | { confirm: { agent, mode } }。Claude の account は選んだ認証（'' はログイン中）。委譲カードの「別の候補でやり直す」
-  // 委譲先の自動選択（core/delegation-routing.mjs。docs/specs/host.md「委譲先の自動選択」）。自動選択に使うキーは返さない（hasKey だけ）
+  // 委譲先の自動選択（core/delegation-routing.mjs。docs/specs/host.md）。自動選択に使うキーは返さない（hasKey だけ）
   'delegationRouting',          // { refresh? } -> { settings, defaults, difficulties, signals, conversationEfforts, key: { hasKey, via, keyRef }, limit, storage, warnings, candidates, accounts }
   'setDelegationRouting',       // { settings } -> 同上。prefs.json の delegationRouting に重ねて保存（null の項目は既定に戻す）。不正なら全体を断る
   'setApiKey',          // { id?, provider, label?, key } -> { id }（id があれば値の差し替え）。キーは返さない。人だけ（秘密の値）
@@ -271,7 +271,7 @@ export const COMMANDS = new Set([
   'browserScreencastInput',  // { sessionId, tabId?, input: { type: tap|scroll|text|key, x?, y?, dx?, dy?, text?, key? } } -> {}
   // コンピューターの操作（docs/specs/desktop.md）。ホストの OS を操作する命令ではなく止める側なので、リモートの端末からも受ける
   'computerStop',            // { sessionId } -> { stopped }。その会話の走っているターン（貸している先の子のターンも）に止めた印を付け、main へ computer-stop を送る
-  // エージェントのブラウザー（PC の Chrome）への接続（docs/specs/web.md「Chrome への接続」）。つなぐ・切る・前に出すはホストの PC の画面だけ（browser.chrome*）
+  // エージェントのブラウザー（PC の Chrome）への接続（docs/specs/web.md）。つなぐ・切る・前に出すはホストの PC の画面だけ（browser.chrome*）
   'chromeStatus',            // {} -> { state: off|setup|permission|denied|connected|unsupported, reason, dialog, product }。変わったら chromeBrowser イベント
   'chromeConnect',           // {} -> 状態。つなぐ（denied のときは「もう一度」）
   'chromeDisconnect',        // {} -> 状態。切る・やめる（確認が出ていれば閉じる）
@@ -302,7 +302,7 @@ export const EVENTS = new Set([
   // { taskId, instructionId, text, at } 委譲の子への追加指示を受け付けた（pleiad_task_send）。会話の中の位置はこの出来事の位置。
   // 状態は instructions の記録（agentTaskInstructions）が正で、渡るまではこの行が「送信中」になる
   'taskInstruction',
-  // { text, messageId? } 中断で止めたものを、このターンの発言の前に添えてエージェントへ伝えた（text は伝えた中身。docs/design.md「中断と再開」）
+  // { text, messageId? } 中断で止めたものを、このターンの発言の前に添えてエージェントへ伝えた（text は伝えた中身。docs/design.md）
   'interruptionNote',
   // { phase: 'switched'|'stopped', from, to?, category?, notice?, nativeId? } 安全装置でモデルが替わった（switched）/ 替え先が無く応答が止まった（stopped）。会話の中の位置はこの出来事の位置（承認済み 2026-11-13）
   'modelSwitch',
@@ -335,7 +335,7 @@ export const EVENTS = new Set([
   "nextSettings", // { sessionId, nextSettings, worktreePending?, applied?, contextLimit? }。contextLimit は自動圧縮の線を書いたときだけ付く（null は未選択へ戻した印）。applied: true は予約を今のターンへ効かせて消した印（送った・［今すぐ変える］）。今の値に戻した・取り消しには付かない
   "worktreesChanged", // worktree が増えた・消えた（sessionId は null）。右パネルの「残っている worktree」を取り直す
   "agentTaskChanged", // { taskId } 依頼元が委譲の子の設定を替えた（sessionId は null）。画面はその行を読み直す
-  // ---- チャンネル・bot・記憶・ルーティン（docs/specs/host.md「WS の出来事」。どれも sessionId は null で全接続へ。リモートの端末にも届く）
+  // ---- チャンネル・bot・記憶・ルーティン（docs/specs/host.md。どれも sessionId は null で全接続へ。リモートの端末にも届く）
   "channelsChanged", // { channel?: Channel, removed?: string } チャンネル・DM の定義と一覧の変化
   "channelPost",     // { channelId, op: add|edit|delete, post } 投稿の追加・編集・削除（bot のターンの投稿の進み具合は 1 秒に 1 回まで）
   "botNextActionsChanged", // { channelId, threadId } 入力欄に出す bot の候補の変化
@@ -358,7 +358,7 @@ export const EVENTS = new Set([
   "claudeAccountsChanged", // Claude のアカウント一覧が変わった（sessionId は null）。中身は claudeAccounts コマンドで取り直す。アカウントごとのモデルの一覧が手元に入った・変わったときも送る（画面は固定の一覧を持ち続けず models も取り直す）
   "compatEndpointsChanged", // 互換の接続先の一覧・既定が変わった（sessionId は null）。中身は compatEndpoints コマンドで取り直す
   // { channelId, signal: joined|left|state|offer|answer|ice, from?, peer?, media?, sharing?, sdp?, candidate?, reason? } チャンネルの通話（core/call/）の合図。
-  // 全接続へは配らない。同じ部屋の参加者の接続（offer・answer・ice は宛先の接続）だけへ送る（sessionId は null。docs/specs/host.md「チャンネルの通話」）
+  // 全接続へは配らない。同じ部屋の参加者の接続（offer・answer・ice は宛先の接続）だけへ送る（sessionId は null。docs/specs/host.md）
   "call",
   "apiKeysChanged", // API キーの登録・差し替え・削除・割り当て・確認の結果が変わった（sessionId は null）。中身は invoke の apiKeys.list で取り直す
   "secretsChanged", // 秘密情報と変数の項目・使い道・最後の入力が変わった（sessionId は null）。中身は invoke の secrets.list で取り直す。値は載せない

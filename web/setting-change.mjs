@@ -1,4 +1,4 @@
-// 設定の変更の承認カード（permission の settingChange。、docs/design-system.md「設定の変更の承認カード」）の中身。
+// 設定の変更の承認カード（permission の settingChange。、docs/design-system.md）の中身。
 // 型は computer use の承認カード（web/computer-use.mjs の approvalBody）と同じ: 「承認を待っている」の見出し・太字の一文・弱い字・理由・⚠ と強い字の一言・「拒否」と塗りのボタン。
 // 項目と値は、設定画面と同じ名前（辞書）と値の言い方（オン/オフ・サイトの一覧）で出す。設定のキーは出さない（辞書に無い設定だけ、名前の代わりに等幅で出す）。
 // 「常に許可」は出さない（設定の変更は、その 1 回の内容を見て決める）。置き場とボタンの動きは web/client.mjs の settingChangeApproval。ここは数え方（純粋）と画面に出す形（settingApprovalPresentation）。

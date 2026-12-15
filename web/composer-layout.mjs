@@ -1,5 +1,5 @@
-// 入力欄と上端の、DOM を触らない決まり（docs/design-system.md「入力欄と上端」
-// 「入力欄の設定」）。client.mjs・composer-controls.mjs・attach-menu.mjs が使い、
+// 入力欄と上端の、DOM を触らない決まり（docs/design-system.md）。
+// client.mjs・composer-controls.mjs・attach-menu.mjs が使い、
 // tests/unit/composer-layout.mjs が直接確かめる。
 
 /** 字の欄の上限の行数。マウスは 10 行、タッチは 6 行。その先は欄の中でスクロール */
@@ -72,7 +72,7 @@ export function joinPath(dir, name) {
 }
 
 /**
- * 添付の札に添える、見分けのためのフォルダー（docs/design-system.md「添付の札」）。
+ * 添付の札に添える、見分けのためのフォルダー（docs/design-system.md）。
  * 名前が重なった札にだけ、ほかと違いが出るところまで親のフォルダーを遡って返す（a/x/f と b/x/f → 'a/x' と 'b/x'）。
  * 名前が重ならない札・置き場まで同じ札は ''。items は { name, path, from }、返すのは同じ順の文字列の配列。
  * 端末から送った札（from: 'device'）は置き場のフォルダー名に意味が無いので、deviceLabel（「この端末」）を場所にする

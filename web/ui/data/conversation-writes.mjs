@@ -912,48 +912,42 @@ export function createMainConversationSelection(ports) {
   };
 }
 
+/** 更新の前にサーバーへの保存を待つ長さ。越えた分は端末に残したまま更新を進め、再起動の後に送り直す */
+export const UPDATE_FLUSH_LIMIT_MS = 2500;
+
 function createConversationUpdateFlush({
-  isLoading, hasUnownedDraft, saveCurrentDraft, pendingWrites, flushDrafts,
+  waitCreating, saveCurrentDraft = () => {}, pendingWrites, flushDrafts, keepDrafts, limit = UPDATE_FLUSH_LIMIT_MS,
   translate = t,
 }) {
   // 文言は呼び出し側から渡される translate（既定は t）で引くので、翻訳の検査は t('…') として数えられない。使うキーを印で示す
-  // i18n-dynamic: app.update.loading
-  // i18n-dynamic: app.update.draftNoSession
+  // i18n-dynamic: app.update.draftNotKept
   return async function flushBeforeUpdate() {
-    if (isLoading()) throw new Error(translate('app.update.loading'));
-    if (hasUnownedDraft()) throw new Error(translate('app.update.draftNoSession'));
-    // 設定・モードの保存は、走っている分が終わるのを待つだけにする。失敗した書き込みは次に書けるまで拒否のまま残るが、
-    // 失敗の知らせは入力欄の上や会話に出ていて選び直しでしか解けない。ここで止めると「再起動して更新」がその理由で進まなくなる。
-    // 下書きの保存に失敗したら、書きかけを失うおそれがあるので更新を止める
-    if (!saveCurrentDraft) {
-      await Promise.allSettled(pendingWrites());
-      await flushDrafts();
-      return;
-    }
-    await saveCurrentDraft();
-    await Promise.all([
-      ...Array.from(pendingWrites(), write => write.catch(() => {})),
-      flushDrafts(),
-    ]);
+    // 下書きは端末が正。サーバーへの保存は短く試すだけで、間に合わない・失敗した分は端末に dirty のまま残り、再起動の後に送り直す。
+    // 設定・モードの保存も、走っている分が終わるのを待つだけ（失敗した書き込みは別の所で知らせ済みで、ここで止めない）。
+    // 断るのは、端末に書けたことを確かめられないときだけ
+    // 画面の下書きは先に端末へ書く。会話の作成中は、作り終わるのを（上の長さまで）待ってから、作った会話の分を送る。読み込み中は止める理由が無い
+    const current = Promise.resolve().then(saveCurrentDraft).catch(() => {});
+    const attempt = (async () => {
+      await Promise.resolve(waitCreating()).catch(() => {});
+      await current;
+      await Promise.all([...Array.from(pendingWrites(), write => write.catch(() => {})), flushDrafts()]);
+    })();
+    let timer;
+    await Promise.race([attempt, new Promise(resolve => { timer = setTimeout(resolve, limit); })]);
+    clearTimeout(timer);
+    if (!keepDrafts()) throw new Error(translate('app.update.draftNotKept'));
   };
 }
 
 export function createMainUpdateFlush(ports) {
-  const { state, $, saveDraft, settingsWrites, modeWrites, drafts, translate } = ports;
+  const { settingsWrites, modeWrites, drafts, saveDraft, translate, limit } = ports;
   return createConversationUpdateFlush({
-    isLoading: () => ports.creatingSession || state.loadingSession,
-    hasUnownedDraft: () => !state.current && ($('prompt').value || state.attached.length),
-    saveCurrentDraft: async () => {
-      try { await saveDraft(); }
-      catch (error) {
-        // ホストの口が使えない・ホスト自身が「会話が無い」と答えた下書きは、更新を止めない（drafts.flush と同じ判断）
-        if (state.current && await drafts.settleFailure?.(state.current, error)) return;
-        throw error;
-      }
-    },
+    waitCreating: () => ports.creatingSession,
+    saveCurrentDraft: saveDraft,
     pendingWrites: function* () { yield* settingsWrites.values(); yield* modeWrites.values(); },
     flushDrafts: drafts.flush,
-    translate,
+    keepDrafts: drafts.keep,
+    translate, limit,
   });
 }
 

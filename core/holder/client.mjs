@@ -1,4 +1,4 @@
-// サーバー側から保持役を起こす・見つける・つなぐ口（無停止の更新 段階 2 の 2a。docs/specs/desktop.md・plan.md「2a 保持役」）。
+// サーバー側から保持役を起こす・見つける・つなぐ口（無停止の更新 段階 2 の 2a。docs/specs/desktop.md）。
 // 規約は core/holder/protocol.mjs、保持役の本体は core/holder/holder.mjs、起動口は core/holder/main.mjs。**まだサーバーのターンには配線しない**（2b・2c）。
 //   ensureHolder  つなげる保持役が居ればつなぐ。居なければ起こしてつなぐ（起こし方は段階 1 のサーバーと同じ: detached・stdio なし・windowsHide。Job の分岐は desktop/job.cjs）
 //   connectHolder 居る保持役だけにつなぐ（起こさない）
@@ -58,7 +58,7 @@ export const holderLogFile = root => path.join(root, 'logs', 'holder.log');
 /**
  * 保持役への口。'out' { id, seq, line, redelivered? }・'err' { id, chunk }・'exit' { id, code, signal, error? }・'overflow' { id, reason, ... }・
  * 'fault' { id?, op, reason }（保持役が断った依頼）・'disconnect'（つながりが切れた。reason は保持役の bye か 'closed'）。
- * spawn・attach は、SDK の最初の stdin の書き込みより前に送る（design.md §4.4。同じ接続の中の順序は保たれる）
+ * spawn・attach は、SDK の最初の stdin の書き込みより前に送る（design.md。同じ接続の中の順序は保たれる）
  */
 export class HolderClient extends EventEmitter {
   constructor({ pipe, secret, appVersion = '', range = HOLDER_RANGE, pid = process.pid, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, maxFrameBytes = DEFAULT_MAX_FRAME_BYTES, log = () => {} } = {}) {
@@ -222,7 +222,7 @@ export class HolderClient extends EventEmitter {
   unmark(id, name) { return this.send({ t: 'unmark', id, name }); }
   label(id, label) { return this.send({ t: 'label', id, label }); }
   release(id) { this.spawned.delete(id); this.attached.delete(id); return this.send({ t: 'release', id }); }
-  /** 手を離す（id 無しは全部）。答えが来た時点で、この親からの write・end・kill は転送されない。その後に SDK の query を閉じる（design.md §4.4） */
+  /** 手を離す（id 無しは全部）。答えが来た時点で、この親からの write・end・kill は転送されない。その後に SDK の query を閉じる（design.md） */
   detach(id) {
     const answer = this.wait(`detached:${id ?? '*'}`);
     if (!this.send({ t: 'detach', ...(id ? { id } : {}) })) { this.waiters.delete(`detached:${id ?? '*'}`); return Promise.reject(holderError('HOLDER_CLOSED', 'not connected')); }
@@ -319,7 +319,7 @@ export class HolderClient extends EventEmitter {
 
 /**
  * 居る保持役につなぐ（起こさない）。居なければ code 'HOLDER_NONE'。つなげたが付けられないときは connect のエラー。
- * generation はつなぐ保持役の世代（規約の版。既定はこの版が起こす世代。1 つ前の世代の保持役の子を付け直すときは、その版で呼ぶ。design.md §4.3）
+ * generation はつなぐ保持役の世代（規約の版。既定はこの版が起こす世代。1 つ前の世代の保持役の子を付け直すときは、その版で呼ぶ。design.md）
  */
 export async function connectHolder({ dataDir, root, appVersion = '', generation = HOLDER_PROTOCOL, platform, log = () => {}, ...options } = {}) {
   const range = [generation, generation];

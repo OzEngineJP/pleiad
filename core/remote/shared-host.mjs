@@ -1,6 +1,6 @@
 // 共有ホスト（ワークスペースのメンバーがオーナーの PC を使う）の受け入れと、外されたときの受け口。
 //
-// 受け入れ（docs/specs/remote-relay.md「共有ホスト」）:
+// 受け入れ（docs/specs/remote-relay.md）:
 //   ・オーナーが 設定 › 共有 で同意した PC（shared-host-policy.mjs）と組織のクラウドのホストは、登録（PUT /v1/hosts/{hostId}）と
 //     host の券（POST /v1/tickets）に capabilities.sharedHost: true を毎回載せる。同意の無い PC は載せず、受け入れでもメンバーを断る。
 //     載せない・古いホストは Plus が非オーナーを通さない（updateRequired）

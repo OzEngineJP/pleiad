@@ -1,4 +1,4 @@
-// 委譲先の自動選択の記録（routing）の見せ方（docs/design-system.md「委譲カード」、docs/specs/host.md「委譲先の自動選択」）。
+// 委譲先の自動選択の記録（routing）の見せ方（docs/design-system.md、docs/specs/host.md）。
 //
 // - 委譲カードの 1 行の理由（routingLine）と、開いたときの内訳（routingDetail）
 // - 内訳の「別の候補でやり直す」の面（retryPanel）。候補は設定 › 委譲と同じ delegationRouting の candidates から
@@ -299,7 +299,7 @@ export function groupText({ reason, items }, names = defaultNames) {
 }
 
 /**
- * 失敗した自動の委譲のカードに足す部品（docs/design-system.md「委譲カード」）。開かなくても見える、理由ごとにまとめた行と、
+ * 失敗した自動の委譲のカードに足す部品（docs/design-system.md）。開かなくても見える、理由ごとにまとめた行と、
  * 候補ごとの一覧の折りたたみ。open(reason) は直す場所を開く口を返す（{ label, run } か null）
  */
 export function routingFailureView(failure, { names = defaultNames, open = () => null } = {}) {

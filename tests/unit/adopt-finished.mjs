@@ -2,7 +2,7 @@
 // 通常停止した A と、A 不在中に終わった保持役の子から、B が札と記録を読み直す:
 //   1. 記録の再生の道（core/adopt.mjs の replayRecord）: 印から ack までは replay、続きは普通に流して ack、uuid で冪等
 //   2. B の起動復元: turnEnd・completedAt・使用量を 1 回だけ残し、A 不在中の完了を拾い直す
-//   3. 付け直せない子（札が読めない）は、B が起動で止めて記録を捨てる（持ち主のいない CLI を残さない。docs/specs/host.md「記録の欠け」）
+//   3. 付け直せない子（札が読めない）は、B が起動で止めて記録を捨てる（持ち主のいない CLI を残さない。docs/specs/host.md）
 //   4. 記録が保持役の上限で欠けたターン: running に updateStops: truncated（更新の前の知らせ）が付き、更新の門は断る
 //   5. 札と印は正しいが、バックエンドの adoptTurn が記録の再生で投げる子（逃がした区切りのファイルが読めない）: B が止めて記録を捨てる
 //      （adoptTurn を呼んだだけでは子の始末はバックエンドへ移らない。投げたら持ち主のいない CLI として残さない）
@@ -131,7 +131,7 @@ export default async function (t) {
   }
 
   // 4. 付け直しに要る記録が保持役の上限で欠けたターン（逃がし場所の無い保持役。古い保持役と同じ答え）: running のターンに updateStops: 'truncated'
-  //    （更新の前の知らせ）が付き、更新の門（update-lock）は札が置けても断る（docs/specs/host.md「記録の欠け」）
+  //    （更新の前の知らせ）が付き、更新の門（update-lock）は札が置けても断る（docs/specs/host.md）
   {
     const h = await startHolder({ maxRecordBytes: 4000 });
     let s = null, c = null, link = null;

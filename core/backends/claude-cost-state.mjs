@@ -3,7 +3,7 @@
 // CLI 2.1.280 以降は、query（CLI のプロセス）の終わりに `{ type: "cost-state", totalCostUSD, modelUsage, … }` を
 // transcript へ書き、resume のたびにその最後の行を読み戻す。そのため resume した query の result の
 // `total_cost_usd` / `modelUsage` は会話を作ったときからの累計になる。Pleiad はターンごとに resume するので、
-// ターンを始める前に最後の cost-state を「開始時点の累計」として読み、result の累計から引く（docs/design.md「使用量」、
+// ターンを始める前に最後の cost-state を「開始時点の累計」として読み、result の累計から引く（docs/design.md、
 // ）。cost-state は文書に無い CLI の内部の形なので、読めないときは数えすぎるより null にする。
 //
 // SDK を import しない（claude-normalize.mjs と移行（core/usage-migrations.mjs）から使う）。
@@ -45,7 +45,7 @@ export function resultCost(m) {
     ?? { totalCostUSD: finite(m.total_cost_usd) ? m.total_cost_usd : null, modelUsage: null };
 }
 
-/** 累計を記録の 4 つの数値にする（入力はキャッシュを含む。docs/design.md「使用量」） */
+/** 累計を記録の 4 つの数値にする（入力はキャッシュを含む。docs/design.md） */
 export function usageTotals(cost) {
   const models = cost?.modelUsage ? Object.values(cost.modelUsage) : null;
   const sum = key => models.reduce((n, u) => n + u[key], 0);

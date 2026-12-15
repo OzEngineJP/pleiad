@@ -1,5 +1,5 @@
 // 模型の分岐。web/branch-view.mjs（makeBranchRow・grow・promote・layoutBranchSpine）と
-// web/client.mjs の forkFrom → changeBranch の流れを、寸法・時間・加減速まで同じに写す（docs/design-system.md §7）。
+// web/client.mjs の forkFrom → changeBranch の流れを、寸法・時間・加減速まで同じに写す（docs/design-system.md）。
 // アプリと違うのは、札が押せないこと（舞台は aria-hidden）と、スクロール・フォーカスを動かさないことだけ。
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;

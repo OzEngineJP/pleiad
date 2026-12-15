@@ -280,7 +280,7 @@ const compFrag = /* glsl */ `
   }
 `;
 
-// docs/design-system.md §6 の弧。先端も尾も戻らない
+// docs/design-system.md の弧。先端も尾も戻らない
 const theta = (t) => Math.PI * (t - (0.6 * 2.4 / (2 * Math.PI)) * Math.cos((2 * Math.PI * t) / 2.4) - (0.3 * 1.7 / (2 * Math.PI)) * Math.cos((2 * Math.PI * t) / 1.7 + 1.1));
 
 export function initSky({ canvas, labelsEl, labels, avoid, onSlow }) {

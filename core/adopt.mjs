@@ -1,4 +1,4 @@
-// 走っているターンの付け直し（無停止の更新 2b-4。docs/specs/host.md、design.md §4.5）。
+// 走っているターンの付け直し（無停止の更新 2b-4。docs/specs/host.md、design.md）。
 // サーバーの adoptTurn とバックエンドの adoptTurn が使う、付け直す元（source）の形と、記録の再生の道。
 // サーバーは起動のたびに、保持役の子の一覧から自分の分（札とターンの印を持つ子）を拾う。
 //
@@ -25,7 +25,7 @@ export const ABANDON_WAIT_MS = 3000;
 export const RECORD_PROBE_MS = 2000;
 
 /**
- * 付け直しに要る記録（印から後）が欠けていないか（更新の前の知らせ・更新の門。docs/specs/host.md「記録の欠け」）。
+ * 付け直しに要る記録（印から後）が欠けていないか（更新の前の知らせ・更新の門。docs/specs/host.md）。
  * 空の範囲 [mark, mark - 1] を読み直し、答えの truncated（印が記録の先頭より前）で見る。行は返らないので軽く、
  * 古い保持役（spool の無い版）も同じ答えを返す。欠けていれば false、欠けていなければ true、印が分からない・答えが無い・時間切れは null
  */
@@ -183,7 +183,7 @@ function eventKey(event) {
 /**
  * 記録を印から流す（バックエンドの adoptTurn が呼ぶ）。normalize(line) は記録の 1 行を今の正規化の出来事の配列にする。
  * - 印から ack までは emit(event, { replay: true })（画面へ出さず、実行中のスナップショットとメモリの状態だけを作る。server の makeEmit）
- * - ack より後ろは普通に emit し、出来事を流し終えた行で ack する（design.md §4.5 の 3）
+ * - ack より後ろは普通に emit し、出来事を流し終えた行で ack する（design.md の 3）
  * - uuid・ツールの id で冪等（重なって届いた発言の終わり・ツールの始まりと結果は 1 回だけ。終わった発言の text.delta も捨てる）
  * 戻り値は { exit, replayed, live, acked }。exit は子の終わり（記録に exit が無いまま列が尽きたら null）
  */

@@ -10,7 +10,7 @@ import { isLazy, presentBodyUrl, fetchPresentBody, whenNear } from '../../web/pr
 import { settingsTraceParts, settingsTraceHandoff } from '../../web/settings-trace.mjs';
 import { localTime, toolTimeShort } from '../../web/server-clock.mjs';
 
-// 作業中に設定を変えた跡の行の前の描画（docs/design-system.md「作業中の設定の変更」）。値は太字、エージェントの切り替えだけ開ける行
+// 作業中に設定を変えた跡の行の前の描画（docs/design-system.md）。値は太字、エージェントの切り替えだけ開ける行
 function settingsChangeNodes(change) {
   return settingsTraceParts(change).map(part => {
     if (typeof part === 'string') return document.createTextNode(part);
@@ -98,7 +98,7 @@ export function renderPresent(ev) {
   // 返答の下の変更の行（kind: 'git'）は、記録をやめた。古い保存分はここへ来る前に省く（web/timeline.mjs）が、
   // 来ても「未知の種類」のカードにせず、何も出さない
   if (e.kind === 'git') { const none = el('div'); none.hidden = true; return none; }
-  // 作業中に設定を変えた跡の行（docs/design-system.md「作業中の設定の変更」）
+  // 作業中に設定を変えた跡の行（docs/design-system.md）
   if (e.kind === 'settingsChange') return renderSettingsChangeLine(e);
   const kind =["image", "html", "text", "file", "visualization"].includes(e.kind) ? e.kind : "text";
   const card = el("figure", `present present-${kind}`);

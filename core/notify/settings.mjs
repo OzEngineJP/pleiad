@@ -1,4 +1,4 @@
-// この PC に出す通知の種類（設定 › 通知 › この PC の 3 つ）。設定の notifyEvents（アカウントの範囲。docs/specs/host.md「設定の範囲」）に
+// この PC に出す通知の種類（設定 › 通知 › この PC の 3 つ）。設定の notifyEvents（アカウントの範囲。docs/specs/host.md）に
 // { done, reply, failed } で持ち、書くのは設定の口（core/server.mjs の savePref）だけ。
 // 前の版は <data>/notify.json の pc に持っていた。設定の範囲の移行（core/prefs-migrations.mjs）が 1 回だけ写し、ここからは書かない
 // （前の版へ戻したときのために消さずに残す）。移行が済んでいない間（失敗して次の起動でやり直す間）だけ notify.json を読む。

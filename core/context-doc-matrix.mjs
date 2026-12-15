@@ -32,7 +32,7 @@ import {
 /**
  * 設定の表（名前 × エージェント）を作るための探索の計画。どのエージェントの分も並べるため、形式は全部・除外は無しで探し、
  * 探す場所（roots）と Skills の設定だけ今の保存（effectivePlan。core/context-settings.mjs の get の plan）から取る。
- * core/server.mjs の docScanContext と試験（tests/unit/context-doc-main-equivalence.mjs）が同じ関数を使う
+ * core/server.mjs の docScanContext と試験（tests/unit/context-doc-matrix.mjs）が同じ関数を使う
  */
 export function docScanPlan(effectivePlan, kind) {
   return {
@@ -277,7 +277,7 @@ export class DocTouchError extends Error {
 /**
  * 表のスイッチ 1 回分（設定のマス = setDocAgent、行のスイッチ = setDocRow）を cfg（context-agents.json の中身）に書く。
  * 初めて触れる場所（か旧い保存の方が深い場所）は、触る前の動きを写した基準を先に書いてから変える。
- * agent があれば keys[0] の 1 マス、無ければ keys の行ごと。core/server.mjs と試験（tests/unit/context-doc-main-equivalence.mjs）が同じ関数を使う
+ * agent があれば keys[0] の 1 マス、無ければ keys の行ごと。core/server.mjs と試験（tests/unit/context-doc-matrix.mjs）が同じ関数を使う
  */
 export function applyDocTouch(cfg, { kind, entries = [], legacyConfig, matrixCwd = null, home = os.homedir(), place = null, placeKey = null, agent = null, keys, on, devinImportsStopped = false }) {
   const matrix = buildDocMatrix({ kind, entries, legacyConfig, docAgentsConfig: cfg, cwd: matrixCwd, home, devinImportsStopped });

@@ -1,4 +1,4 @@
-// 流れの根の投稿の足元に出すスレッドの題（docs/design-system.md「スレッドの要約の行」）。DOM を持たない。
+// 流れの根の投稿の足元に出すスレッドの題（docs/design-system.md）。DOM を持たない。
 // channels.threads の行（title・autoTitle）だけで決め、スレッドの本文は読まない。
 
 const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();

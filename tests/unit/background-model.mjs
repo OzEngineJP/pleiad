@@ -32,7 +32,7 @@ export default async function(t) {
   const stale = backgroundTotals([{ group: 'agent', live: true }, { group: 'agent', live: false, hostStale: true }, { group: 'agent', live: false }]);
   t.ok('しばらく読めていないホストの孫の行（hostStale）は、稼働中にも完了にも数えない', stale.live === 1 && stale.ended === 1);
 
-  // ---- 入口のチップ（docs/design-system.md「入力欄の上の帯」）
+  // ---- 入口のチップ（docs/design-system.md）
   // ロゴのあるエージェントはサーバーのエージェントの記述から（web/agent-brands.mjs）。並びは一覧の順
   setAgentBrands(['claude', 'codex', 'antigravity'].map((id) => ({ id, label: id, brand: { logo: `${id}.svg`, mark: id !== 'claude' } })));
   const agent = (backend, extra = {}) => ({ group: 'agent', backend, live: true, ...extra });

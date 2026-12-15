@@ -14,7 +14,7 @@ if [ "$PLEIAD_MAIN_UPDATE" != 1 ]; then
   done)
   if [ -n "$blocked" ]; then
     {
-      echo "main への直接の push を断りました。merge queue で取り込み前に全試験を通してください。"
+      echo "main への直接の push を断りました。main への push では全試験が走りません。merge queue で取り込み前に全試験を通してください。"
       echo "代わりに作業ブランチを push して PR を出し、速い検査が通ったら merge queue に入れてください。"
       echo "  git push origin <branch>"
       echo "  gh pr create"

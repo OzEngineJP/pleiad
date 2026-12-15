@@ -132,7 +132,7 @@ function personOf(state) {
 /** Plus の文書名（services/api/src/page-ticket.mjs と同じ形） */
 export const collabDocumentName = ({ tenantId, workspaceId, pageId, generation }) =>
   `t/${tenantId}/w/${workspaceId}/p/${pageId}/g/${generation}`;
-/** データベースの変更の知らせの文書名（Plus の docs/ops/workspace-databases.md の connection-ticket の document と同じ） */
+/** データベースの変更の知らせの文書名（Plus 側の workspace-databases の文書の connection-ticket の document と同じ） */
 export const databaseDocumentName = ({ tenantId, workspaceId, databaseId }) => `t/${tenantId}/w/${workspaceId}/db/${databaseId}`;
 
 /**

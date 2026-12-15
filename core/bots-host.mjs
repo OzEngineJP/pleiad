@@ -317,7 +317,7 @@ export function createBotHost(deps) {
     onTurnEnd: guard('onTurnEnd', async (turn, end) => {
       try { await dispatch.onTurnEnd(turn, end); } finally { await routines.onTurnEnd(turn, end); }
     }),
-    onPermission: guard('onPermission', (card, phase) => { dispatch.onPermission(card, phase); routines.onPermission(card, phase); }),
+    onPermission: guard('onPermission', (card, phase, options) => { dispatch.onPermission(card, phase); routines.onPermission(card, phase, options); }),
     onSessionDone: guard('onSessionDone', (sessionId, outcome) => routines.onSessionDone(sessionId, outcome)),
     routineNoticeQuiet: guard('routineNoticeQuiet', (args) => routines.noticeQuiet(args), false),
     onCompacted: guard('onCompacted', (sessionId) => dispatch.onCompacted(sessionId)),

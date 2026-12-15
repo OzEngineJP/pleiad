@@ -4,7 +4,7 @@
 // 主体は 2 つ。
 //   human   画面（PC・リモートの端末・モバイル）。全部通す。
 //   agent   Pleiad の中の AI の MCP・CLI・`pleiad mcp` をまとめたもの。どこから来たかは via（記録のため）、
-//           どの会話に束縛されているかは sessionId。権限は記録の by や via ではなく、この判定で決める（design.md §5）。
+//           どの会話に束縛されているかは sessionId。権限は記録の by や via ではなく、この判定で決める（design.md）。
 //
 // 危険度は 4 段。
 //   read        読むだけ
@@ -29,7 +29,7 @@ export const DECISIONS = ['allow', 'ask', 'deny', 'hidden'];
  * 足すときは docs/decisions/human-only-controls.md に従う。
  */
 export const HUMAN_ONLY = Object.freeze({
-  // 承認モード。AI が自分の関所を緩められると承認フローが意味を失う（design.md §8.5）。承認カードへの応答も同じ。bot の承認モード（bots.setMode）も
+  // 承認モード。AI が自分の関所を緩められると承認フローが意味を失う（design.md）。承認カードへの応答も同じ。bot の承認モード（bots.setMode）も
   // bot の全体スイッチも人が決める。bot が実行中に全体を止めると、自分の応答を待つことになる。
   // 休憩中の bot を起こす（bots.wake）も、上限の枠を誰が使い始めるかを決めることなので人だけ。
   mode: { commands: ['setMode', 'resolvePermission'], settings: ['mode', 'botEnabled'], ops: ['bots.setMode', 'bots.wake'] },

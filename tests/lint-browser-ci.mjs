@@ -15,9 +15,10 @@ const testYmlFiles = new Set();
 const runs = [];
 const errors = [];
 // GitHub の Linux ランナーに最初からある packages.microsoft.com の apt 配布元が 403 を返すと、apt-get update が落ちる（Playwright の --with-deps も同じ）。
+// scripts/ci-install-chromium.mjs は、runner に足りない lib・フォントがあるときだけ apt を使うので、apt を使う step と同じに数える（使うのは composite action の中。下で確かめる）。
 // apt を使う step は、同じジョブのそれより前の step で drop-microsoft-apt を使って、その配布元を外してからにする。
 const DROP_APT = './.github/actions/drop-microsoft-apt';
-const usesApt = run => /(^|[\s;&|(])(sudo\s+)?apt(-get)?\s|install-deps\b|--with-deps\b/.test(run);
+const usesApt = run => /(^|[\s;&|(])(sudo\s+)?apt(-get)?\s|install-deps\b|--with-deps\b|ci-install-chromium\b/.test(run);
 for (const workflow of files('.github/workflows').filter(f => /\.ya?ml$/.test(f))) {
   for (const [jobId, job] of Object.entries(parse(read('.github/workflows/' + workflow)).jobs)) {
     const steps = job.steps ?? [];
@@ -49,6 +50,18 @@ if (commands.includes('npm run test:web') && /vitest run --dir tests\/browser\b/
 const dropApt = read(DROP_APT.slice(2) + '/action.yml');
 if (!dropApt.includes('packages.microsoft.com') || !dropApt.includes('/etc/apt/sources.list.d') || !/runner\.os == 'Linux'/.test(dropApt)) {
   errors.push(DROP_APT + ' は Linux だけで、/etc/apt/sources.list.d の中の packages.microsoft.com を含むファイルを外す必要があります');
+}
+// Chromium は test.yml の全ジョブがこの composite action で入れる。中で apt を使うので、script の前に drop-microsoft-apt を呼び、.deb を cache に置く必要がある。
+const INSTALL_CHROMIUM = './.github/actions/install-chromium';
+const installSteps = parse(read(INSTALL_CHROMIUM.slice(2) + '/action.yml')).runs?.steps ?? [];
+const scriptIndex = installSteps.findIndex(step => /ci-install-chromium\.mjs/.test(step.run ?? ''));
+if (scriptIndex < 0) errors.push(INSTALL_CHROMIUM + ' は scripts/ci-install-chromium.mjs を呼ぶ step が要ります');
+else if (!installSteps.slice(0, scriptIndex).some(step => step.uses === DROP_APT)) errors.push(INSTALL_CHROMIUM + ' は script の前に ' + DROP_APT + ' が要ります');
+if (!installSteps.some(step => /^actions\/cache@/.test(step.uses ?? ''))) errors.push(INSTALL_CHROMIUM + ' は apt の .deb を actions/cache に置く step が要ります');
+for (const [jobId, job] of Object.entries(parse(read('.github/workflows/test.yml')).jobs)) {
+  for (const step of job.steps ?? []) {
+    if (/ci-install-chromium\b|playwright-core\/cli\.js\s+install|--with-deps\b/.test(step.run ?? '')) errors.push('test.yml の ' + jobId + ' は Chromium を ' + INSTALL_CHROMIUM + ' で入れてください（直に入れると apt の遅い日に落ち、フォントも揃わない）');
+  }
 }
 // 揺れで 1 本だけ落ちても赤にしないよう、どちらも --retry-failed 1（落ちたファイルだけを 1 回流し直す）で呼ぶ。
 for (const option of ['--retry-failed 1 ', '--list pr --retry-failed 1 ']) {

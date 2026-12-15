@@ -1,4 +1,4 @@
-// 会話ごとの専用の Chrome の窓（docs/specs/web.md「Chrome の中継（開発中）」）。中継（core/chrome/relay.mjs）の scope の口。
+// 会話ごとの専用の Chrome の窓（docs/specs/web.md）。中継（core/chrome/relay.mjs）の scope の口。
 //
 // 窓は最小化しない。画面の外へ置き、タスクバーと Alt+Tab から外し、透明度 0・マウスの素通しにする（OS の層の conceal。desktop/chrome-os/win32.cjs）。
 //   - 会話の最初の窓: chrome.exe --profile-directory --new-window（プロフィールは Local State の profile.last_used。PLEIAD_CHROME_USER_DATA があれば
@@ -28,7 +28,7 @@ import { readLastUsedProfile, PROFILE_DIR } from './locate.mjs';
 
 /**
  * 窓の大きさ（DIP。外形）。右パネルの映像（第 5 段）の元の大きさで、右パネルの幅（既定で約 430〜540 px）に縮めて映すので、窓が広いほど字が小さくなる。
- * 1100×720（第 4 段の想定）は 0.4〜0.5 倍で本文の 14px が 6px 前後になり読めなかったため、800×800 にした（実機 2026-10-08。理由は docs/specs/web.md「窓の大きさ」）。
+ * 1100×720（第 4 段の想定）は 0.4〜0.5 倍で本文の 14px が 6px 前後になり読めなかったため、800×800 にした（実機 2026-10-08。理由は docs/specs/web.md）。
  * 画面は 800×800 の外形のとき、ページ（viewport）が約 800×660 になる
  */
 export const WINDOW_DIP = Object.freeze({ width: 800, height: 800 });

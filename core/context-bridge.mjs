@@ -610,7 +610,10 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
           request.via = 'mcp_call';
           request.phase = 'authorize';
         }
-        if (call && !await b.authorize(call.item.name, call.name, callArgs)) return { isError: true, content: [{type:'text',text:agentT(b.runtime.locale, 'context.errors.mcpDeclined')}] };
+        const verdict = call ? await b.authorize(call.item.name, call.name, callArgs) : true;
+        // 更新で承認の依頼を取り下げた（断ったのではない）。取り下げの文をそのまま返す
+        if (verdict?.withdrawn) return { isError: true, content: [{type:'text',text:verdict.withdrawn}] };
+        if (!verdict) return { isError: true, content: [{type:'text',text:agentT(b.runtime.locale, 'context.errors.mcpDeclined')}] };
         if (b.closed || !b.isActive()) throw new Error('Turn ended');
         const isMetadata = ['mcp_resources', 'mcp_prompts'].includes(toolName);
         request.phase = isMetadata ? 'metadata' : 'call';

@@ -45,7 +45,7 @@ Download from [pleiad.dev/download](https://pleiad.dev/download/) or [Releases](
 See [docs/desktop-releases.md](docs/desktop-releases.md) for how releases are built, signed, and updated.
 
 Pleiad uses the agents' own CLIs and sign-ins. Install and sign in to the agents you want to use; Pleiad does not issue credentials for them.
-See [agent setup](docs/specs/host.md#エージェントの設定).
+See [agent setup](docs/specs/host.md).
 
 ## Run from source
 
@@ -86,7 +86,7 @@ Details: [Design](docs/design.md) ("操作の一覧").
 Detailed documentation is currently in Japanese.
 
 - [Design](docs/design.md)
-- [Agent setup](docs/specs/host.md#エージェントの設定)
+- [Agent setup](docs/specs/host.md)
 - [Releases](docs/desktop-releases.md)
 - [Pleiad Plus](https://pleiad.dev/plus/)
 - [Decision ledger](docs/decisions/)

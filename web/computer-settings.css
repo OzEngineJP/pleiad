@@ -1,4 +1,4 @@
-/* 設定 › コンピューターの操作（web/ui/frame/settings/ComputerSettings.tsx。docs/design-system.md「設定 › コンピューターの操作」） */
+/* 設定 › コンピューターの操作（web/ui/frame/settings/ComputerSettings.tsx。docs/design-system.md） */
 .cu-appic{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
 .cu-app-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak)}
 .cu-deny{margin-top:18px}
