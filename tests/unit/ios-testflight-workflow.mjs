@@ -12,7 +12,7 @@ import { parse } from 'yaml';
 import { findBash } from '../lib/find-bash.mjs';
 
 export const name = 'ios-testflight-workflow';
-export const title = 'TestFlight へ上げるワークフローは main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げ、同じビルド番号は二度上げない';
+export const title = 'TestFlight へ上げるワークフローは main で手動実行し、試験の後に Android と同じ版の決め方で上げ、同じビルド番号は二度上げない';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');

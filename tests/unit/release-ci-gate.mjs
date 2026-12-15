@@ -32,6 +32,23 @@ export default async function (t) {
     const checkoutIndex = summary.steps.findIndex(step => step.uses?.startsWith('actions/checkout@'));
     const runIndex = summary.steps.findIndex(step => step.run === 'node scripts/ci-summary.mjs');
     t.ok('test-summary は集計スクリプトの実行前に checkout する', checkoutIndex >= 0 && checkoutIndex < runIndex);
+    const call = testYml.on.workflow_call;
+    const verified = summary.steps.find(step => step.id === 'verified');
+    const fullJobs = ['decision-ledger', 'test', 'ui', 'browser', 'safe-storage', 'windows-installers'];
+    t.ok('配布時は全試験と集計で呼び元が指定したコミットを取得する',
+      call.inputs.source_sha.required && call.inputs.source_sha.type === 'string' &&
+      !call.secrets && fullJobs.every(id => summary.needs.includes(id)) &&
+      [...fullJobs, 'test-summary'].every(id => {
+        const checkout = testYml.jobs[id].steps.find(step => step.uses?.startsWith('actions/checkout@'));
+        return checkout?.with?.ref === '${{ inputs.source_sha }}' && checkout.with['persist-credentials'] === false;
+      }));
+    t.ok('集計成功後に実際のコミットを照合して呼び元へ返す',
+      !summary.steps[runIndex]['continue-on-error'] && summary.steps.indexOf(verified) > runIndex &&
+      verified.if.includes('success() && inputs.source_sha') &&
+      verified.run.includes('test "$(git rev-parse HEAD)" = "$SOURCE_SHA"') &&
+      verified.env.SOURCE_SHA === '${{ inputs.source_sha }}' &&
+      summary.outputs.verified_sha === '${{ steps.verified.outputs.sha }}' &&
+      call.outputs.verified_sha.value === '${{ jobs.test-summary.outputs.verified_sha }}');
 
     // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る。スレッドの画面試験（ui-thread-deck）も同じ cron
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);

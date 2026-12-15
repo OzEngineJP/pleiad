@@ -1,4 +1,4 @@
-// main への push ごとの先行版: 版の番号・原稿・ビルドの印付け・公開の可否と、リリースノート断片の形と集約
+// main から手動で出す先行版: 版の番号・原稿・ビルドの印付け・公開の可否と、リリースノート断片の形と集約
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

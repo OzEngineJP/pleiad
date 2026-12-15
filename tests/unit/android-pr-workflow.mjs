@@ -15,7 +15,7 @@ const steps = wf.jobs.test.steps;
 const uses = steps.filter((s) => s.uses).map((s) => s.uses);
 
 export default function (t) {
-  t.ok('PR と手動だけで動く（main への push は release 側の仕事）',
+  t.ok('PR と手動だけで動く',
     Object.keys(wf.on).sort().join(',') === 'pull_request,workflow_dispatch', JSON.stringify(Object.keys(wf.on)));
   const paths = wf.on.pull_request.paths;
   t.ok('mobile/android/** の変更で動く（試験の変更も外さない）',
