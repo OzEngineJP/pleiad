@@ -68,6 +68,8 @@
 ::highlight(dictation){color:var(--ink-weak)}
 .cbox[data-pill=closed] .dic{display:none}
 @media(max-width:700px){
+  /* 丸を押して広がる途中も、中断・再開は送信の隣から動かさない。 */
+  .crow:has(> .crow-slot > .dic) > :is(.abort,.resume,.send,.send-more){order:1}
   .dictating .crow>:is(.chip,.draft-saved,.send-more,.recall-open){display:none}
   .dictating .crow>.crow-slot .dic-x{margin-left:auto}
   .crow .crow-slot :is(.dic,.dic-x){width:var(--hit);height:var(--hit);flex:none}
