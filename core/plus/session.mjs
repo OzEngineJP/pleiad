@@ -72,14 +72,14 @@ function pickAccount(body) {
 export function createPlusSession({ config, secrets, openExternal = () => {}, lang = () => 'en', fetchFn = fetch,
   now = Date.now, timers = { setTimeout, clearTimeout },
   loginTtlMs = 10 * 60_000, refreshRetryMs = 60_000, refreshRetries = 5, accountIntervalMs = 15 * 60_000, accountThrottleMs = 30_000,
-  appVersion = '0.0.0' } = {}) {
+  appVersion = '0.0.0', log = console.error } = {}) {
   const wait = ms => new Promise(r => { const id = timers.setTimeout(r, ms); id?.unref?.(); });
 
   let stored = null;            // { refreshToken, uid, email, tokenProjectId, apiKey, savedAt }
   let idToken = null, idTokenExpiresAt = 0;
   let account = null;           // 最後に読めた account
   let reachable = true;
-  let error = null;             // { code: 'relogin' | 'locked' } | null
+  let error = null;             // { code: 'relogin' | 'locked' | 'undecryptable' | 'save_failed' } | null
   let host = null;              // B4 が埋める（この PC の登録の結果）
   let loginPhase = 'idle';      // 'idle' | 'waiting' | 'finishing' | 'failed'
   let flow = null;              // 進行中のログイン { server, state, verifier, redirectUri, timer }
@@ -154,8 +154,8 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   }
 
   async function saveStored(value) {
-    stored = value;
     await secrets.set(STORE_KEY, value);
+    stored = value;
   }
 
   // ---- /v1/auth/config と tokenProjectId の照合 -----------------------------------------------------------
@@ -200,12 +200,12 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     }
     if (!res.ok) throw new PlusError({ status: res.status, code: 'network', message: `HTTP ${res.status}` });
     if (typeof body?.id_token !== 'string' || !body.id_token) throw new PlusError({ code: 'network', message: 'bad refresh response' });
-    idToken = body.id_token;
-    idTokenExpiresAt = now() + (Number(body.expires_in) || 3600) * 1000;
     // refresh_token が替わったら保管し直す
     if (typeof body.refresh_token === 'string' && body.refresh_token !== stored.refreshToken) {
       await saveStored({ ...stored, refreshToken: body.refresh_token, savedAt: new Date(now()).toISOString() });
     }
+    idToken = body.id_token;
+    idTokenExpiresAt = now() + (Number(body.expires_in) || 3600) * 1000;
     if (!reachable) { reachable = true; emit('account'); }
     return idToken;
   }
@@ -263,8 +263,12 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
 
   // ---- ログイン（ループバック + PKCE） -----------------------------------------------------------------------
 
-  function failLogin(message) {
+  function failLogin(message, cause) {
     if (!flow) return;
+    // 外部から届いたエラー文や URL のパラメーターは記録しない。
+    const code = ['SECRET_LOCKED', 'SECRET_FILE_BROKEN', 'SECRET_UNDECRYPTABLE', 'EACCES', 'EPERM', 'ENOSPC', 'EIO', 'EROFS'].includes(cause?.code)
+      ? cause.code : error?.code === 'save_failed' ? 'save_failed' : 'login_failed';
+    log(`plus login: ${code} (${message})`);
     const f = flow;
     flow = null;
     timers.clearTimeout(f.timer);
@@ -286,20 +290,28 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       if (!r.ok) throw new PlusError({ status: r.status, code: body?.error?.code ?? 'http', message: 'token exchange failed' });
     } catch (e) {
       page(res, 400, oauthErrorHtml(t('plus.signInFailed')));
-      failLogin(String(e?.message ?? e));
+      if (flow === f) failLogin('token exchange failed');
       return;
     }
+    if (flow !== f) return;
     if (typeof body?.idToken !== 'string' || typeof body?.refreshToken !== 'string') {
       page(res, 400, oauthErrorHtml(t('plus.signInFailed')));
       failLogin('bad token response');
       return;
     }
+    try {
+      await saveStored({
+        refreshToken: body.refreshToken, uid: body.uid ?? null, email: body.email ?? null,
+        tokenProjectId: body.tokenProjectId ?? null, apiKey: body.apiKey ?? null, savedAt: new Date(now()).toISOString(),
+      });
+    } catch (e) {
+      if (flow !== f) return;
+      error = { code: 'save_failed' };
+      page(res, 500, oauthErrorHtml(t('plus.saveFailed')));
+      return failLogin('could not save login', e);
+    }
     idToken = body.idToken;
     idTokenExpiresAt = Number(body.expiresAt) || now() + 3600_000;
-    await saveStored({
-      refreshToken: body.refreshToken, uid: body.uid ?? null, email: body.email ?? null,
-      tokenProjectId: body.tokenProjectId ?? null, apiKey: body.apiKey ?? null, savedAt: new Date(now()).toISOString(),
-    });
     page(res, 200, oauthSuccessHtml(t('plus.signedIn')));
     timers.clearTimeout(f.timer);
     closeServer(f.server);
@@ -318,6 +330,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     let url;
     try { url = new URL(req.url ?? '/', f.redirectUri); } catch { return page(res, 400, oauthErrorHtml(t('plus.signInFailed'))); }
     if (url.pathname !== '/callback') return page(res, 404, oauthErrorHtml('Not found.'));
+    if (flow !== f || loginPhase !== 'waiting') return page(res, 409, oauthErrorHtml(t('plus.signInFailed')));
     // state を定数時間で照合（長さが違えば不一致）
     const got = Buffer.from(String(url.searchParams.get('state') ?? ''));
     const want = Buffer.from(f.state);
@@ -328,13 +341,14 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     const errParam = url.searchParams.get('error');
     if (errParam) {
       page(res, 400, oauthErrorHtml(t('plus.signInFailed')));
-      return failLogin(errParam);
+      return failLogin('authorization failed');
     }
     const code = url.searchParams.get('code');
     if (!code) {
       page(res, 400, oauthErrorHtml(t('plus.signInFailed')));
       return failLogin('no code');
     }
+    timers.clearTimeout(f.timer);
     loginPhase = 'finishing';
     emit('login');
     void finishLogin(f, code, res);
@@ -368,6 +382,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     f.timer = timers.setTimeout(() => failLogin('timeout'), loginTtlMs);
     f.timer?.unref?.();
     flow = f;
+    if (error?.code === 'save_failed') error = null;
     loginPhase = 'waiting';
     emit('login');
     const url = `${cfg.urls.login}?client=desktop&redirect_uri=${encodeURIComponent(f.redirectUri)}&state=${encodeURIComponent(state)}&code_challenge=${challenge}&code_challenge_method=S256&lang=${encodeURIComponent(lang())}`;
@@ -396,7 +411,11 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       try { stored = (await secrets.get(STORE_KEY)) ?? null; }
       catch (e) {
         if (e?.code === 'SECRET_LOCKED' || e?.code === 'SECRET_FILE_BROKEN') lockSession();
-        else throw e;
+        else if (e?.code === 'SECRET_UNDECRYPTABLE') {
+          lockSession();
+          error = { code: 'undecryptable' };
+          log('plus: SECRET_UNDECRYPTABLE (could not decrypt saved login)');
+        } else throw e;
       }
       await loadConfig();
       emit('config');
@@ -452,12 +471,12 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       if (typeof body?.idToken !== 'string' || typeof body?.refreshToken !== 'string') {
         throw new PlusError({ code: 'network', message: 'bad sign-in response' });
       }
-      idToken = body.idToken;
-      idTokenExpiresAt = now() + (Number(body.expiresIn) || 3600) * 1000;
       await saveStored({
         refreshToken: body.refreshToken, uid: body.localId ?? null, email: body.email ?? email,
         tokenProjectId: cfg.token.projectId || null, apiKey, savedAt: new Date(now()).toISOString(),
       });
+      idToken = body.idToken;
+      idTokenExpiresAt = now() + (Number(body.expiresIn) || 3600) * 1000;
       error = null;
       reachable = true;
       emit('signedIn');

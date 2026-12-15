@@ -50,11 +50,11 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
   if (phase === 'waiting' || phase === 'finishing') return <>{warning}<p className="rm-wait" role="status">
     <RemoteSpinner /><span>{t('settings.plus.signingIn')}</span></p>
     <div className="rm-acts"><Button className="btn" data-fk="cancel" onClick={() => source.send('plusLoginCancel')}>{t('settings.plus.cancel')}</Button></div></>;
-  if (phase === 'failed') return <>{warning}<p className="rm-err" role="alert">{t('settings.plus.signInFailed')}</p>
+  if (phase === 'failed') return <>{warning}<p className="rm-err" role="alert">{status.error?.code === 'save_failed' ? t('settings.plus.saveFailed') : t('settings.plus.signInFailed')}</p>
     <div className="rm-acts"><Button className="btn btn-primary" data-fk="retry" onClick={() => source.send('plusLogin')}>{t('settings.plus.tryAgain')}</Button></div></>;
   if (status.error?.code === 'locked') return <>{warning}<p className="rm-warn">{t('mcp.state.locked')}</p></>;
   if (!status.signedIn) return <>{warning}{heading}<div className="rm-mrow">
-    <span className="rm-lbl rm-plain">{status.error?.code === 'relogin' ? t('settings.plus.relogin') : t('settings.plus.signedOut')}</span>
+    <span className="rm-lbl rm-plain">{status.error?.code === 'undecryptable' ? t('settings.plus.undecryptable') : status.error?.code === 'relogin' ? t('settings.plus.relogin') : t('settings.plus.signedOut')}</span>
     <ExternalButton className="btn btn-primary" focusKey="login" onClick={() => source.send('plusLogin')}>{t('settings.plus.signIn')}</ExternalButton>
   </div></>;
   const mobile = inMobileShell();

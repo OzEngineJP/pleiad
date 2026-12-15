@@ -1632,6 +1632,7 @@
   "plus": {
     "signedIn": "ログインしました。このタブは閉じてかまいません。",
     "signInFailed": "ログインできませんでした",
+    "saveFailed": "認証には成功しましたが、この PC にログイン情報を保存できませんでした。",
     "maintenance": "Pleiad Plus はメンテナンス中です",
     "needsUpdate": "Pleiad を更新してください",
     "unreachable": "サーバーへの接続に失敗しました",

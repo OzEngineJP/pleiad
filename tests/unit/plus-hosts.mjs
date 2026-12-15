@@ -84,6 +84,17 @@ export default async function (t) {
   });
 
   try {
+    const logs = [];
+    const unreadable = async () => { throw Object.assign(new Error('private detail'), { code: 'SECRET_UNDECRYPTABLE' }); };
+    const blocked = createPlusHost({
+      session, store: { identity: unreadable, peekIdentity: unreadable }, log: line => logs.push(line),
+      timers: { setTimeout: () => null, clearTimeout: () => {} },
+    });
+    await blocked.maybeRegister();
+    t.ok('ホスト鍵を読めないときは理由だけ記録して登録しない', blocked.host().state === 'error'
+      && logs.some(line => line.includes('SECRET_UNDECRYPTABLE') && line.includes('decrypt')) && !logs.join('').includes('private detail')
+      && callsTo(plus, 'POST', '/v1/hosts/challenge').length === 0);
+
     // ---- 新規登録（challenge → proof → PUT）
     await host.maybeRegister();
     const identity = await remote.store.peekIdentity();

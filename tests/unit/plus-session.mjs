@@ -22,10 +22,11 @@ async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion =
   const clock = fakeClock(Date.now());
   const opened = [];
   const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url, ...env }, dataDir: dir, appVersion, now: clock.now, optIn });
-  const session = createPlusSession({ config, secrets, openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn: fetch, appVersion });
+  const logs = [];
+  const session = createPlusSession({ config, secrets, log: line => logs.push(line), openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn: fetch, appVersion });
   const events = [];
   session.onChange(ev => events.push(ev));
-  return { plus, dir, secrets, clock, opened, session, events };
+  return { plus, dir, secrets, clock, opened, session, events, logs };
 }
 
 /** 外のブラウザーの代わり: ログインのページを開き、302 の戻り先（ループバック）を叩く */
@@ -51,6 +52,52 @@ async function signedInSession(opts) {
 }
 
 export default async function (t) {
+  {
+    const { plus, secrets, opened, session, events, logs } = await setup();
+    const get = secrets.get, set = secrets.set;
+    secrets.get = async () => { throw Object.assign(new Error('private detail'), { code: 'SECRET_UNDECRYPTABLE' }); };
+    const initial = await session.init();
+    t.ok('復号できなければ理由を付けて未ログインで起動する', !initial.signedIn && initial.error?.code === 'undecryptable'
+      && logs.length === 1 && logs[0].includes('SECRET_UNDECRYPTABLE'));
+    secrets.get = get;
+    secrets.set = async () => { throw Object.assign(new Error('private detail'), { code: 'ENOSPC' }); };
+    plus.state.nextLogin = { uid: 'user-1' };
+    await session.login();
+    const back = await browse(opened);
+    const status = await session.status({ refresh: true });
+    t.ok('認証後の保存失敗をブラウザーに返す', back.status === 500 && /保存できませんでした|couldn.t save/.test(back.text));
+    t.ok('保存失敗ではログインを確定せず待ち受けを閉じる', !status.signedIn && !status.account && !status.uid
+      && status.error?.code === 'save_failed' && status.login.phase === 'failed' && !events.some(e => e.type === 'signedIn')
+      && await fetch(back.location).then(() => false, () => true));
+    t.ok('保存の失敗理由に例外の本文を載せない', logs.some(line => line.includes('ENOSPC')) && !logs.join('').includes('private detail'));
+    secrets.set = set;
+    plus.state.nextLogin = { uid: 'user-1' };
+    await session.login();
+    await browse(opened);
+    const retry = await session.status();
+    t.ok('再ログインで復旧し理由が消える', retry.signedIn && !retry.error && (await get('plus:session'))?.uid === retry.uid);
+    await plus.close();
+  }
+  {
+    const { plus, secrets, opened, session, events } = await setup();
+    await session.init();
+    plus.state.nextLogin = { uid: 'user-1' };
+    await session.login();
+    const started = Promise.withResolvers(), resume = Promise.withResolvers();
+    const set = secrets.set;
+    secrets.set = async (...args) => { started.resolve(); await resume.promise; return set(...args); };
+    const redirect = await fetch(opened[0], { redirect: 'manual' });
+    const location = redirect.headers.get('location');
+    const first = fetch(location);
+    await started.promise;
+    const second = await fetch(location);
+    t.ok('保存中の再通知を断り、まだログイン済みにしない', second.status === 409 && !(await session.status()).signedIn);
+    resume.resolve();
+    t.ok('最初の通知だけでログインを終える', (await first).status === 200 && events.filter(e => e.type === 'signedIn').length === 1
+      && plus.state.calls.filter(c => c.path === '/v1/auth/token').length === 1);
+    await plus.close();
+  }
+
   // ---- 1. ログインの往復 ----------------------------------------------------
   {
     const { plus, dir, secrets, opened, session, events } = await setup();
