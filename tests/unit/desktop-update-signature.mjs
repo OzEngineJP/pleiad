@@ -7,6 +7,7 @@
 //   - 方針（update-trust.json）の形・同梱、electron-updater の差し込み口、リリースのビルドの検査（scripts/release-signing.cjs）、
 //     無署名を出す前の確かめ（scripts/release-unsigned-guard.mjs）
 //   - 本物（Windows）: 本物の koffi で WinVerifyTrust を呼べる（実ファイルの確かめは scripts/verify-update-signature.ps1）
+import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -322,14 +323,19 @@ export default async function (t) {
       const checkRetry = async (label, env, count, gap, overrides = {}) => {
         const waits = [];
         let calls = 0;
-        const failure = new Error('mock');
+        let lastFailure;
+        const originalError = console.error;
+        console.error = (...args) => {
+          if (args.length === 1 && args[0] === `notarize Example.app: attempt ${calls}/${count} failed (mock)`) return;
+          originalError(...args);
+        };
         try {
-          await notarizeApp({ electronPlatformName: 'darwin', appOutDir }, {
+          await assert.rejects(notarizeApp({ electronPlatformName: 'darwin', appOutDir }, {
             env: { APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'c', ...env },
-            run: async () => { calls++; throw failure; },
+            run: async () => { calls++; lastFailure = new Error('mock'); throw lastFailure; },
             wait: ms => waits.push(ms), ...overrides,
-          });
-        } catch (err) { if (err !== failure) throw err; }
+          }), err => err === lastFailure, '公証の最後の失敗を返す: ' + label);
+        } finally { console.error = originalError; }
         t.ok('公証の再試行: ' + label, calls === count && waits.length === count - 1 && waits.every(ms => ms === gap));
       };
       await checkRetry('既定', {}, 5, 90000);
