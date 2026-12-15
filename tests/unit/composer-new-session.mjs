@@ -194,6 +194,12 @@ export default withReactHistory(async function (t) {
     onboarding: { gated: () => false },
     usableNow: () => ({ levels: new Map(), usable: [{}], count0: false }),
   };
+  const fetching = context.schedules.refresh();
+  const entry = { kind: 'send', id: 'plan', sessionId: 'chat', at: 100 };
+  context.schedules.receive([entry]);
+  await fetching;
+  t.ok('取得中に届いた送信予定は遅れて空の一覧が返っても残る', context.schedules.forSession('chat')[0]?.id === entry.id);
+
   const interrupt = createClientInterrupt(context);
   interrupt.bindResume();
   context.syncStopAndResume = interrupt.syncStopAndResume;

@@ -151,6 +151,9 @@ export default async function (t) {
   const full = makeDrafts({ storage: { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } } });
   const fullFlush = createMainUpdateFlush({ ...context, drafts: full, saveDraft: () => Promise.resolve() });
   t.ok('残す下書きが無ければ、端末に書けなくても進む', (await throws(fullFlush())) === null);
+  full.replace('', { text: '会話作成前', attached: [], dirty: true });
+  t.ok('会話作成前の下書きだけでも端末に書けなければ更新を断る', (await throws(fullFlush())) === 'app.update.draftNotKept');
+  full.discard('');
   full.replace('d1', { hostId, text: '書けない書きかけ', attached: [], dirty: true });
   const refused = fullFlush();
   await settle();
