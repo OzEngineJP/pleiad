@@ -41,8 +41,6 @@ const base = p => String(p ?? '').split(/[\\/]/).pop();
 /** ホーム（C:\Users\名前・/home/名前・/Users/名前）の下は ~ で短くする */
 const shortPath = p => { const m = /^([A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/]+/.exec(String(p ?? '')); return m ? `~${String(p).slice(m[0].length)}` : String(p ?? ''); };
 const dir = p => String(p ?? '').replace(/[\\/][^\\/]*$/, '');
-/** 同じ行（id）を 1 つに。外したファイルは探索が出典ごとに別の行で返す（core/context-scan.mjs の add） */
-export const uniqueRows = rows => { const seen = new Set(); return rows.filter(e => !seen.has(e.id) && seen.add(e.id)); };
 /** 行の出どころ。足した場所（root）で見つかったもの／ユーザーの範囲（home）／この場所と親フォルダー（Git のルートから作業場所まで） */
 const groupOf = e => e.root ? 'extra' : (e.scope ?? e.origins?.[0]?.scope) === 'user' ? 'user' : 'dir';
 function button(text, className = 'btn', onClick) {

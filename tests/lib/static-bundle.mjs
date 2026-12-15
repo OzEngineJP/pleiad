@@ -1,6 +1,7 @@
-import { BUNDLE_FORMAT, bundleKey, validBundleKey } from '../../core/remote/static-bundle.mjs';
+import { BUNDLE_FORMAT, bundleKey } from '../../core/remote/static-bundle.mjs';
 
 const MAGIC = Buffer.from('PLSB', 'latin1');
+const validBundleKey = key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key);
 const PATH_RE = /^\/[A-Za-z0-9._\-/]+$/;
 
 /** 束を読む。形・大きさ・key が合わなければ例外。{ key, files: Map<path, { type, body }> } を返す。 */

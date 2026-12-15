@@ -4,7 +4,7 @@
  */
 import os from 'node:os';
 import { agentShortName, agentShortNames } from './backends/agents.mjs';
-import { SOURCES, containsPath, pathKey } from './context-settings.mjs';
+import { SOURCES, pathKey } from './context-settings.mjs';
 import {
   DOC_AGENT_IDS,
   DOC_AGENT_TRAITS,
@@ -533,9 +533,4 @@ function resolveLegacyPlyDoc(matrix, kind, agent, lockCtx) {
     suppress,
     deliver,
   };
-}
-
-/** Utility: resolve entries scoped cleanly for `cwd` check (matches containsPath for place deletion/queries). */
-export function isPlaceRelevantToCwd(placeKey, cwd) {
-  return Boolean(placeKey && cwd && containsPath(placeKey, cwd));
 }

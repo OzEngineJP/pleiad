@@ -19,7 +19,6 @@ export const STATIC_FILES_HEADER = 'x-pleiad-static-files';
 export const STATIC_FILES_PREFIX = '/_static/';
 export const isStaticDocument = pathname => pathname === '/' || pathname === '/index.html';
 const MAGIC = Buffer.from('PLSB', 'latin1');
-const KEY_RE = /^[0-9a-f]{64}$/;
 
 /** files（{ path, type, body }）の key。 */
 export function bundleKey(files) {
@@ -39,5 +38,3 @@ export function encodeBundle(files) {
   len.writeUInt32BE(head.length);
   return { key, body: Buffer.concat([MAGIC, len, head, ...files.map(f => f.body)]) };
 }
-
-export const validBundleKey = key => typeof key === 'string' && KEY_RE.test(key);

@@ -56,17 +56,6 @@ function button(text, className = 'btn', onClick) {
   if (onClick) b.onclick = onClick;
   return b;
 }
-const plus = () => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
-  s.innerHTML = '<path d="M12 5v14M5 12h14"/>';
-  return s;
-};
-export function addButton(text, onClick) {
-  const b = button('', 'cx-add', onClick);
-  b.append(plus(), document.createTextNode(text));
-  return b;
-}
 
 /** 行の中身（②）。出どころ・定義の単位・matcher・型・timeout・async・状態と、伏せ字の定義 */
 export function peekHook(e, { short = p => p, onEdit = null, onDelete = null, onToggle = null } = {}) {

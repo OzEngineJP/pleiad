@@ -21,8 +21,6 @@
 import { modePosition, scopeRank } from '../modes.mjs';
 
 export const RISKS = ['read', 'write', 'guarded', 'human-only'];
-export const PRINCIPALS = ['human', 'agent'];
-export const VIAS = ['mcp', 'cli', 'mcp-stdio'];
 export const DECISIONS = ['allow', 'ask', 'deny', 'hidden'];
 
 /**

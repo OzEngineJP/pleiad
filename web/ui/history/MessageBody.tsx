@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from 'react';
+import { useCallback } from 'react';
 import { mountRenderedMarkdown } from '../../render.mjs';
 import { renderMarkdown } from '../../md-render.mjs';
 import { withoutVisualizeReferences } from '../../visualize-reference.mjs';
@@ -48,13 +48,4 @@ export function AttachmentListControl({ attachments, openList }: {
     <svg viewBox="0 0 24 24" className="i"><path d="M21.4 11.05l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.9-9.9a4 4 0 0 1 5.66 5.66l-9.9 9.9a2 2 0 0 1-2.83-2.83l9.2-9.2" /></svg>
     <span className="msg-tool-n" aria-hidden="true">{count}</span><span className="msg-tool-caret" aria-hidden="true">▾</span>
   </Button>;
-}
-
-export function HistoryMessage({ role, at, uuid, hitUuid, className, heading, children }: {
-  role: 'user' | 'assistant'; at?: string; uuid?: string; hitUuid?: string; className?: string;
-  heading?: ReactNode; children: ReactNode;
-}) {
-  const type = role === 'user' ? 'user' : 'ai';
-  return <div className={['m', type, className].filter(Boolean).join(' ')} data-role={role}
-    data-at={at || undefined} data-uuid={uuid} data-hit-uuid={hitUuid}>{heading}{children}</div>;
 }

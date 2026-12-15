@@ -14,18 +14,6 @@ import { ensureLockTips, lockReasonText, lockAriaLabel, joinLockReasons, spokenL
  */
 export const freshAgents = () => conversationContextAgents();
 
-/** 指示・Skills の表の前と後で、Antigravity・Grok のマスのオン・オフが変わったか（前と後の両方にある行だけ比べる。読み直しで増えた・消えた行は数えない） */
-export function docFreshChanged(before, after) {
-  const rows = (d) => new Map([...(d?.rows ?? []), ...(d?.summaryRow ? [d.summaryRow] : [])].map((r) => [r.key, r]));
-  const a = rows(before), b = rows(after);
-  for (const [key, row] of b) {
-    const prev = a.get(key);
-    if (!prev) continue;
-    if (freshAgents().some((agent) => (prev.cells?.[agent]?.on === true) !== (row.cells?.[agent]?.on === true))) return true;
-  }
-  return false;
-}
-
 /**
  * 保存の知らせの文。fresh = Antigravity・Grok に渡る物が変わった。
  * pruned = 上限に届いて外した、もう無いフォルダー・ファイルの設定の数（{ places, keys }。黙って外さない。2 回目のレビュー B1）
@@ -357,17 +345,6 @@ export function docBundleMeta(agentIds, items) {
   };
 }
 
-/** 1 つのマスを押した直後の見た目（保存の後に読み直す）。最後の変えられるオンを外したときは、core と同じく外す前の選択を覚えた扱いにする */
-export function applyDocAgentLocal(row, agentIds, agent, on) {
-  const c = row.cells[agent];
-  if (!c || c.locked) return;
-  const lastOn = !on && c.on && !agentIds.some(a => a !== agent && row.cells[a] && !row.cells[a].locked && row.cells[a].on);
-  if (lastOn) row.rule = { ...(row.rule ?? {}), was: { off: [...(row.rule?.off ?? [])], spread: [...(row.rule?.spread ?? [])] } };
-  c.on = Boolean(on);
-  c.mode = on ? (c.native ? 'native' : 'spread') : 'off';
-  recalcDocRow(row, agentIds, lastOn ? 'was' : null);
-}
-
 const setCellOn = (c, next) => { c.on = next; c.mode = next ? (c.native ? 'native' : 'spread') : 'off'; };
 
 /**
@@ -434,22 +411,4 @@ export function docReasonKey(doc, rows) {
   b.dataset.tip = reason;
   b.append(matrixLockGlyph());
   return [b];
-}
-
-/**
- * 全体のスイッチ 1 つ分（行・まとまり・作業場所の行で共通）。meta は行の集計（rowLocked・rowMixed・rowFixed・rowChangeableOn・rowRestore…）か
- * docBundleMeta の返り値。rows は鍵つきでオンのマスの理由を集める行（まとまりは子の配列）
- */
-export function docRowSwitch({ doc, meta, rows, name, key, keyAttr = 'cxFk', onToggle }) {
-  return wholeSwitch({
-    state: wholeState(meta),
-    fixed: Boolean(meta.rowFixed) && !meta.rowChangeableOn,
-    fixedReason: docFixedReasons(doc, rows),
-    name,
-    next: wholeNext(meta),
-    disabledReason: meta.rowLocked ? docRowLockSummary(doc, [].concat(rows)) : null,
-    key,
-    keyAttr,
-    onToggle,
-  });
 }

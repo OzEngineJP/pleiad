@@ -29,7 +29,7 @@ function writeList(file, list) {
 }
 
 const argv = process.argv.slice(2);
-// 次の発言の候補を作る 1 回（core/backends/antigravity-suggest.mjs）は、使い捨てのホーム（pleiad-agy-suggest）で起きる。会話の agy ではないので、
+// 次の発言の候補を作る 1 回は、使い捨てのホーム（pleiad-agy-suggest）で起きる。会話の agy ではないので、
 // 起こした数・引数の控え（FAKE_AGY_PID_FILE・FAKE_AGY_ARGS_FILE）には入れない（会話の agy の起こし直しを数える試験のため）
 const forSuggestion = path.basename(process.env.USERPROFILE ?? "") === "pleiad-agy-suggest";
 // 起こされた pid を控える。**呼び出し側が落としたかどうか**をテストから見るため
@@ -330,7 +330,7 @@ function lastParagraph(wire) {
 
 // ---- 1 回呼び出し（`agy --print=`）------------------------------------------------
 //
-// 本体の会話は ACP（agy acp）に移った。ここに残すのは core/backends/antigravity-suggest.mjs（次の発言の候補づくり）が使う 1 回呼び出しだけ。
+// 本体の会話は ACP（agy acp）に移った。ここに残すのは 1 回呼び出しだけ（tests/unit/fake-agy-acp.mjs が口を確かめる）。
 // stdin の 1 行（{ event: "user", message: { content } }）に stream-json で 1 回答えて、stdin が閉じたら落ちる。
 function runPrintOnce() {
   if (!authorized) {

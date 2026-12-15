@@ -10,8 +10,6 @@ import { hostOrOwn, isOwnHost, ownHostId, ownHostIdOrNull } from '../host-ref.mj
 export const SYNC_MS = 60_000;
 /** さかのぼって写す通話の幅（この間に終わった通話だけ。閉じていた間の分もここまでは拾う） */
 export const WINDOW_MS = 14 * 24 * 60 * 60_000;
-/** 古いホスト（call.ended を受けない）・つながらないホストに、もう一度聞くまでの間 */
-export const SKIP_MS = 10 * 60_000;
 /** ブロックの頭のチャンネルを押したときの合図（web/ui/workspace-pages/notetaker/Notetaker.tsx が出す） */
 export const OPEN_THREAD_EVENT = 'pleiad:open-call-thread';
 

@@ -161,11 +161,6 @@ export function mayReadNatively(agent, kind, entryOrSummary) {
   return agent === 'claude' && kind === 'instruction' && entryOrigins(entryOrSummary).some((o) => !o.custom && isWorkspaceAgentsMd(o));
 }
 
-/** Return the list of agents that natively read `entryOrSummary`. */
-export function nativeReaders(kind, entryOrSummary) {
-  return DOC_AGENT_IDS.filter((agent) => isEntryNativeTo(agent, kind, entryOrSummary));
-}
-
 /** Whether Pleiad can deliver external file instructions/skills to `agent`. */
 export function canRelayDocToAgent(agent) {
   // DOC_AGENT_IDS の外（試験用の fake）は Pleiad が渡せる。表の中は relay を必ず持つ
@@ -265,12 +260,4 @@ export function docToolRequirements(agent, docs, conditionalCount = 0, instructi
       || docs.instruction.spreadSummary),
   );
   return { needLoadSkill, needInstructionsForPath };
-}
-
-/** True when Stage 2 docs for `agent` diverge from native behavior and need runtime wiring. */
-export function docHasWorkForAgent(docs) {
-  return Boolean(
-    (docs?.instruction && !docs.instruction.untouchedNative)
-    || (docs?.skill && !docs.skill.untouchedNative),
-  );
 }

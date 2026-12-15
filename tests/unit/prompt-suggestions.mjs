@@ -1,25 +1,21 @@
-// 次の発言の候補と、入力欄の ↑ の呼び出しの部品（core/prompt-suggestions.mjs・core/backends/antigravity-suggest.mjs・core/session-search.mjs）。
-// LLM は呼ばない。agy は身代わり（tests/lib/fake-agy.mjs）。
+// 次の発言の候補と、入力欄の ↑ の呼び出しの部品（core/prompt-suggestions.mjs・core/session-search.mjs）。
+// LLM は呼ばない。
 //   - 要約: 人と AI の本文だけ・最後が AI の返答でなければ作らない・件数と字数の上限
 //   - 返りの読み取り: 前後の字・``` を許す・1 行に畳む・引用符を落とす・空・null・上限超え・JSON でないものは null
 //   - 作りかけ: 同じ会話で始め直すと前のものは捨てる・止めたら知らせない・時間切れ
 //   - Claude の予測（prompt_suggestion）を promptSuggestion の出来事にする。頼むターンだけ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION を付ける
-//   - Antigravity: 使い捨てのホーム（USERPROFILE・HOME）で起こし、その回の会話の置き場を消す。軽い Flash を選ぶ
 //   - 送信済みの並び: 指定の会話が先・新しい順・同じ文は 1 つ・`!` のコマンドは別の並び
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { SUGGESTION_MAX, cleanSuggestion, createSuggestionJobs, parseSuggestion, suggestionGist, suggestionPrompt } from '../../core/prompt-suggestions.mjs';
 import { normalizeSdkMessage } from '../../core/backends/claude-normalize.mjs';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
-import { STALE_MS, forgetConversation, runAgySuggestion, suggestArgs, suggestHome, suggestModel, sweepStale, trimSummaries } from '../../core/backends/antigravity-suggest.mjs';
 import { createSessionSearch } from '../../core/session-search.mjs';
 
 export const name = 'prompt-suggestions';
-export const title = '次の発言の候補（要約・読み取り・作りかけ・Claude の予測・Antigravity の使い捨てのホーム）と、↑ の呼び出しの並び';
+export const title = '次の発言の候補（要約・読み取り・作りかけ・Claude の予測）と、↑ の呼び出しの並び';
 
-const FAKE_AGY = fileURLToPath(new URL('../lib/fake-agy.mjs', import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default async function (t) {
@@ -105,46 +101,6 @@ export default async function (t) {
       if (prevFlag !== undefined) process.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = prevFlag;
       fs.rmSync(claudeDir, { recursive: true, force: true });
     }
-  }
-
-  // ---- Antigravity
-  t.ok('軽い Flash の low を選ぶ（無ければ Flash、無ければ既定）', suggestModel({ 'gemini-3.1-pro-high': {}, 'gemini-3.8-flash-high': {}, 'gemini-3.8-flash-low': {} }) === 'gemini-3.8-flash-low'
-    && suggestModel({ 'gemini-3.8-flash': {} }) === 'gemini-3.8-flash' && suggestModel({ 'claude-sonnet-5-5-low': {} }) === null);
-  t.ok('引数は stream-json の --print と時間の上限・モデル', JSON.stringify(suggestArgs('m')) === JSON.stringify(['--print=', '--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', '60s', '--model', 'm']));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-agy-suggest-'));
-  const envFile = path.join(dir, 'env.json');
-  const realHome = process.env.USERPROFILE;
-  process.env.FAKE_AGY_ENV_FILE = envFile;
-  try {
-    const raw = await runAgySuggestion({ prompt: suggestionPrompt(gist), model: 'gemini-3.8-flash-low', dir, command: [process.execPath, FAKE_AGY] });
-    t.ok('agy の返りを返す', parseSuggestion(raw) === 'テストを流して', String(raw));
-    const seen = JSON.parse(fs.readFileSync(envFile, 'utf8'))[0];
-    const home = suggestHome(dir);
-    t.ok('使い捨てのホームで起こす（USERPROFILE・HOME を一時の場所へ。利用者のホームではない）', seen.USERPROFILE === home && seen.HOME === home && seen.USERPROFILE !== realHome, JSON.stringify(seen));
-    // 子の process.cwd() は実体のパスを返す（macOS の一時フォルダーは /var → /private/var のシンボリックリンク）ので、実体どうしで比べる（issue #84）
-    t.ok('作業場所はホームの下の空のフォルダー', fs.realpathSync(seen.cwd) === fs.realpathSync(path.resolve(home, 'work')), seen.cwd);
-    const base = path.join(home, '.gemini', 'antigravity-cli');
-    t.ok('その回の会話の置き場は消す', fs.readdirSync(path.join(base, 'conversations')).length === 0 && fs.readdirSync(path.join(base, 'brain')).length === 0);
-    const stopped = new AbortController();
-    stopped.abort();
-    t.ok('止めてあれば起こさない', await runAgySuggestion({ prompt: 'x', dir, command: [process.execPath, FAKE_AGY], signal: stopped.signal }) === null && JSON.parse(fs.readFileSync(envFile, 'utf8')).length === 1);
-    const summaries = path.join(base, 'conversation_summaries.db');
-    fs.writeFileSync(summaries, Buffer.alloc(64));
-    t.ok('要約の DB は上限までは残す', trimSummaries(home, 1024) === false && fs.existsSync(summaries));
-    fs.writeFileSync(summaries, Buffer.alloc(2048));
-    t.ok('上限を超えたら要約の DB を消す', trimSummaries(home, 1024) === true && !fs.existsSync(summaries));
-    const left = path.join(base, 'conversations', 'left.db');
-    const fresh = path.join(base, 'conversations', 'fresh.db');
-    fs.writeFileSync(left, '');
-    fs.writeFileSync(fresh, '');
-    const old = new Date(Date.now() - STALE_MS - 60_000);
-    fs.utimesSync(left, old, old);
-    t.ok('消せずに残った古い会話の置き場は消し、新しいもの（ほかの回が使っている）は残す', sweepStale(home) === 1 && !fs.existsSync(left) && fs.existsSync(fresh));
-    forgetConversation(home, '../escape');
-    t.ok('会話の id に見えないものでは何も消さない', fs.existsSync(base));
-  } finally {
-    delete process.env.FAKE_AGY_ENV_FILE;
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   // ---- 送信済みの並び（↑ の呼び出し。索引の発言から引く）

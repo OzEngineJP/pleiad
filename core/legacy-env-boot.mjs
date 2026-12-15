@@ -2,4 +2,4 @@
 // 読み込み時に process.env.PLEIAD_* を読むより前に、旧名の環境変数（AGENT_HOST_*・PLY_*）を写す。
 import { adoptLegacyEnv } from './legacy-names.mjs';
 
-export const adoptedLegacyEnv = adoptLegacyEnv(process.env);
+adoptLegacyEnv(process.env);

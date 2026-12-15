@@ -9,7 +9,6 @@
 //   texts    { instructions, listOps, listOpsId, listOpsPrefix, callOp, callOpOp, callOpArgs, notFound } 会話（または PC）の言語の文
 
 export const CONTROL_SERVER = 'pleiad_control';
-export const META_TOOLS = ['list_ops', 'call_op'];
 
 const object = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false });
 

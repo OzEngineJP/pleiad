@@ -164,8 +164,6 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   armedAt?: number,                                     // 予定を数え始める基準の時刻（作った・再開した・トリガを変えた・発火した時刻）。取りこぼしの判定に使う
  *   last?: { at: number, runId: string, state: Post['state'], postId?: string } }} Routine */   // postId = その実行の根の投稿
 
-/** bot の会話の sidecar の `bot.kind`（ThreadState.sessions・Bot.dmSessionId の会話がどれか） */
-export const BOT_SESSION_KINDS = Object.freeze(['thread', 'dm', 'routine', 'learner', 'pulse']);
 /** スレッド・DM に返事を投稿する bot の会話（ルーティンは実行のスレッドに書く）。正常完了の知らせは、そのターンの投稿が残ったときだけ投稿を付けて出す */
 export const POSTING_BOT_KINDS = new Set(['thread', 'dm', 'routine']);
 /**
@@ -191,8 +189,6 @@ export const isInternalConversationMeta = (meta) => {
 export const POST_STATES = Object.freeze(['working', 'waiting', 'done', 'checking', 'failed', 'stopped', 'skipped']);
 /** ThreadState.state の値 */
 export const THREAD_STATES = Object.freeze(['idle', 'working', 'waiting', 'failed']);
-/** Author.kind の値 */
-export const AUTHOR_KINDS = Object.freeze(['human', 'bot', 'agent', 'routine', 'system']);
 
 // ------------------------------------------------------------------ id
 // 接頭辞 + 時刻の base36 + 乱数 6 字（並べ替えやすく、推測されにくい）

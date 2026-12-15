@@ -14,7 +14,6 @@ import { ComputerApprovalBody, PermissionCard } from '../../web/ui/history/Permi
 import { approvalApps, approvalHeading, lockWaitBox } from '../../web/computer-use.mjs';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
-import { TimelineRow } from '../../web/ui/history/TimelineRow';
 import { PresentContents } from '../../web/ui/history/PresentCard';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
 import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
@@ -1043,25 +1042,6 @@ test('the auth failure of another host shows only the sign-in-on-the-host senten
     expect(view.getByText(t('remote.loginOnHost'))).toBeTruthy();
     expect(view.queryAllByRole('button')).toHaveLength(0);
     view.unmount();
-  }
-});
-
-test.each([
-  { kind: 'text', caption: 'Output', content: '<example>' },
-  { kind: 'html', caption: 'Preview', content: '<body>Preview</body>' },
-  { kind: 'image', caption: 'Preview', source: 'data:image/png;base64,AAAA' },
-] as const)('timeline output matches the old presentation (%j)', presentation => {
-  const old = renderPresent({ ...presentation, dataUri: 'source' in presentation ? presentation.source : undefined });
-  const oldMedia = old.querySelector('iframe, img');
-  // jsdom does not reflect assignments to the loading property. Browsers reflect them to the attribute.
-  if (oldMedia) oldMedia.setAttribute('loading', oldMedia.loading);
-  const view = render(<TimelineRow {...presentation} />);
-  expect(view.container.firstChild).toEqual(old);
-  if (presentation.kind === 'html') {
-    const buttonIndex = 2;
-    old.querySelectorAll('button')[buttonIndex].click();
-    fireEvent.click(view.getAllByRole('button')[buttonIndex]);
-    expect(view.container.firstChild).toEqual(old);
   }
 });
 

@@ -31,8 +31,6 @@ const READ_PAGE = 100;
 const READ_PAGES = 20;
 /** 引いた中身を使い回す時間。消した・直した投稿は、この後に描き直すと新しい中身になる */
 const CACHE_MS = 60_000;
-/** 長押しのメニューが開いた直後の click はカードの移動にしない（長押しはシートだけ開く） */
-const MENU_CLICK_GUARD_MS = 600;
 
 const DENY = new Set(['CHANNEL_NOT_FOUND', 'FORBIDDEN', 'NOT_ALLOWED', 'NEEDS_UI']);
 const GONE = new Set(['POST_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'SESSION_NOT_FOUND', 'NOT_FOUND']);
@@ -784,10 +782,6 @@ export function whenText(at) {
   return fmt.dateTime(at, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-let menuAt = 0;
-/** 長押しでメニューが開いた直後か（その click ではカードを開かない） */
-export const justOpenedMenu = () => Date.now() - menuAt < MENU_CLICK_GUARD_MS;
-
 const plainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
 /** 本文の中のリンク（入力欄の中は除く） */
@@ -844,5 +838,4 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('click', onClick, true);
   document.addEventListener('click', onOutsideClick, true);
   document.addEventListener('auxclick', onOutsideClick, true);
-  document.addEventListener('contextmenu', () => { menuAt = Date.now(); }, true);
 }

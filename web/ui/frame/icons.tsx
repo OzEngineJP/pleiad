@@ -125,11 +125,7 @@ export function AccountIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/></svg>;
 }
 
-/** プロフィール画像の部品用。カメラ（顔の角の札）・画像・ファイル・ごみ箱・小さく・大きく・→（削除の絵）・▾（開くボタン） */
-export function CameraIcon() {
-  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>;
-}
-
+/** プロフィール画像の部品用。画像・ファイル・ごみ箱・小さく・大きく・→（削除の絵）・▾（開くボタン） */
 export function ImageIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>;
 }

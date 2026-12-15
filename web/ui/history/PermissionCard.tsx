@@ -24,18 +24,6 @@ export function PermissionButtons({ site, always, disabled, decide }: {
   return <>{site ? [allow, forever, deny] : [forever, deny, allow]}</>;
 }
 
-export function InlinePermission({ id, label, subject, heading, editor, editedInput, canAlways, status, decide }: {
-  id: string; label: string; subject: string; heading: ReactNode; editor?: ReactNode;
-  editedInput?: string; canAlways?: boolean; status?: CardStatus; decide: (choice: PermissionChoice) => void;
-}) {
-  const mark = t('chat.approval.headingMark');
-  return <div className={status?.sending ? 'tc-appr sending' : 'tc-appr'} role="group"
-    data-perm-id={id} data-sending={status?.sending ? '1' : undefined} aria-label={`${mark}: ${label} ${subject}`.trim()}>
-    <InlinePermissionContents heading={heading} editor={editor} canAlways={canAlways} status={status}
-      decide={choice => decide(choice.allow && editedInput !== undefined ? { ...choice, editedInput } : choice)} />
-  </div>;
-}
-
 export function InlinePermissionContents({ heading, parts, editor, editableText, canAlways, status, decide }: {
   heading?: ReactNode; parts?: { className: string; text: string; title?: string }[]; editor?: ReactNode;
   editableText?: string; canAlways?: boolean; status?: CardStatus; decide: (choice: PermissionChoice) => void;
@@ -55,22 +43,6 @@ export function InlinePermissionContents({ heading, parts, editor, editableText,
           ? { allow, always, editedInput: draft } : { allow, always })} />
     </div>
   </>;
-}
-
-export function ActionApproval({ body, heading, allowLabel, alwaysLabel, status, settled, inlineId, decide }: {
-  body: ReactNode; heading: string; allowLabel: string; alwaysLabel?: string; status?: CardStatus;
-  settled?: { text: string; at: string }; inlineId?: string;
-  decide: (choice: 'allow' | 'always' | 'deny') => void;
-}) {
-  const props = { body, heading, allowLabel, alwaysLabel, status, settled, inlineId, decide };
-  if (inlineId !== undefined) {
-    const mark = t('chat.approval.headingMark');
-    return settled ? null : <div className={status?.sending ? 'tc-appr sending' : 'tc-appr'} role="group"
-      data-perm-id={inlineId} data-sending={status?.sending ? '1' : undefined} aria-label={`${mark}: ${heading}`}>
-      <ActionApprovalContents {...props} />
-    </div>;
-  }
-  return <div className={settled ? 'm card done' : 'm card'}><ActionApprovalContents {...props} /></div>;
 }
 
 export function ActionApprovalContents({ body, heading, allowLabel, alwaysLabel, status, settled, inlineId, decide,
