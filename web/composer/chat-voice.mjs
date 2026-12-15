@@ -42,6 +42,7 @@ export function createChatVoice(ports) {
   }
 
   function mountVoice() {
+    voiceUi.dictation.mount(ports.chatComposer, () => ports.current, () => sameHost(ports.current) && !ports.retiredHere());
     chatCall = voiceUi.mount({
       id: 'chat',
       canStart: () => !ports.retiredHere() && sameHost(ports.current),

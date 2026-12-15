@@ -724,7 +724,7 @@
     "boundYes": "この会話に束縛",
     "boundNo": "会話に束縛されない",
     "notRunning": "Pleiad が起動していません。",
-    "howToStart": "デスクトップ版を開くか、リポジトリで npm start を実行してください。別のデータ置き場なら AGENT_HOST_DATA を付けて pleiad を呼びます。",
+    "howToStart": "デスクトップ版を開くか、リポジトリで npm start を実行してください。別のデータ置き場なら PLEIAD_DATA を付けて pleiad を呼びます。",
     "listedWhenRunning": "起動していると一覧が出ます",
     "callUsage": "使い方: pleiad call <操作の id> [--args '{…}']",
     "unknownCommand": "「{{command}}」というコマンドはありません。pleiad だけで一覧が出ます。",

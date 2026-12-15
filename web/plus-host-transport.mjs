@@ -411,7 +411,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
       socket.onclose?.({ code });
     }
     const fail = () => finish(1006);
-    const stream = openStream(active.bus, 'ws', { path: mode === 'call' ? '/voice-ws?mode=call' : '/voice-ws' }, ({ type, data }) => {
+    const stream = openStream(active.bus, 'ws', { path: mode === 'call' || mode === 'dictate' ? `/voice-ws?mode=${mode}` : '/voice-ws' }, ({ type, data }) => {
       if (socket.readyState === WebSocket.CLOSED) return;
       if (type === 'open') {
         clearTimeout(deadline);

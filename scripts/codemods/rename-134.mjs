@@ -142,8 +142,8 @@ function transformEnvLine(line, relPath) {
   // テスト専用プレフィックス
   out = out.replace(/\bAGENT_HOST_FAKE_([A-Z0-9_]+)\b/g, 'PLEIAD_FAKE_$1');
   out = out.replace(/\bAGENT_HOST_E2E_([A-Z0-9_]+)\b/g, 'PLEIAD_TEST_E2E_$1');
-  // 残りの AGENT_HOST_* → PLEIAD_*。データ置き場と実行場所の 2 つは core/paths.cjs が新旧両方を決めた順で読み・書く（#134 S1 PR-1。旧名が先）ので、
-  // 旧名の行は書き換えない（書き換えると、子へ渡した新名より継いだ旧名が優先されて、試験の一時の置き場が効かなくなる）
+  // 残りの AGENT_HOST_* → PLEIAD_*。データ置き場と実行場所の 2 つは core/paths.cjs が新名を優先し、旧名も読むので、
+  // 旧名の行は書き換えない（書き換えると、旧名の互換を試す意図的な行まで消える）
   out = out.replace(/\bAGENT_HOST_([A-Z0-9_]+)\b/g, (whole, rest) => (PATHS_CJS_ENV.has(rest) ? whole : `PLEIAD_${rest}`));
   // 小文字のテスト用キー（例: agent_host_port）
   out = out.replace(/\bagent_host_port\b/g, 'pleiad_port');

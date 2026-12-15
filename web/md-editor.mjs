@@ -669,7 +669,7 @@ export function createMarkdownEditor(root, o) {
   }
 
   /** 文書を反映する。reason は履歴の分け方（'type' 以外はまとめない）。native: false なら input イベントを自分で出す */
-  function apply(next, reason = 'edit', { silent = false } = {}) {
+  function apply(next, reason = 'edit', { silent = false, preview = false } = {}) {
     clearAtomSel();
     // 操作の結果を構造に合わせて読み直す（親の項目を消した子・字下げを変えた行の種類）。キャレットも同じ字の上に置き直す
     next = { ...next, blocks: next.blocks.slice(), sel: { ...next.sel, s: { ...next.sel.s }, e: { ...next.sel.e } } };
@@ -677,7 +677,7 @@ export function createMarkdownEditor(root, o) {
     fixPids(next.blocks);
     paint(next.blocks);
     if (hasFocus()) { setDomSel(next.sel, next.sel.after); reveal(next.sel); } else lastSel = next.sel;
-    history.push(next, reason);
+    if (!preview) history.push(next, reason);
     report();
     if (!silent) fire();
   }
@@ -1164,6 +1164,30 @@ export function createMarkdownEditor(root, o) {
   // ------------------------------------------------------------ 外から使う窓口
   const editor = {
     getState,
+    whenIdle,
+    // 途中の読みは同じ位置で差し替え、最後に一度だけ元に戻せるようにする。
+    beginDictation() {
+      finishComposition();
+      const before = getState();
+      const at = hasFocus() ? offsets().start : root.value.length;
+      let expected = root.value;
+      return (fixed, partial, done = false) => {
+        CSS.highlights?.delete('dictation');
+        if (composing || expected !== root.value) return false;
+        const value = fixed + partial;
+        const next = value ? replaceMarkdownRange(before, value, at, at, { resolve, plain: plain() }) : before;
+        apply(next, 'edit', { preview: !done || !value });
+        expected = root.value;
+        if (partial && CSS.highlights) {
+          const blocks = readDoc(), lay = layout();
+          const range = document.createRange();
+          range.setStart(...posToDom(offsetToPos(blocks, at + fixed.length, lay), false));
+          range.setEnd(...posToDom(offsetToPos(blocks, at + value.length, lay), false));
+          CSS.highlights.set('dictation', new Highlight(range));
+        }
+        return true;
+      };
+    },
     /** 行の要素と送信する Markdown。表示名が同じでも、リンク先やコードの印が違えば別の字になる。 */
     *markdownRows() {
       const divs = blockDivs();
