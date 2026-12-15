@@ -1,0 +1,43 @@
+# merge queue が組み直されて消えた仮ブランチの、不要になった test.yml の実行だけを止める。
+# 書き込みが要るのはこの小さなワークフローだけにし、PR のコードを実行する test.yml には actions: write を渡さない。
+# workflow_run は既定ブランチ側のワークフローとして動く。merge_group の destroyed は Actions では checks_requested だけなので使わない。
+name: merge-queue-cleanup
+
+on:
+  workflow_run:
+    workflows: [test]
+    types: [requested]
+    branches: ['gh-readonly-queue/main/**']
+
+permissions:
+  contents: read
+
+# 同じ新しい実行から重なって起きても、止める確認を順番にする（二重に止めることはない）。
+concurrency:
+  group: merge-queue-cleanup-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  cancel-obsolete-test-run:
+    name: Cancel obsolete test run
+    if: github.event.workflow_run.event == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # 古い workflow run の cancel だけに使う
+      contents: read # 既定ブランチの信頼した掃除スクリプトを読む
+    steps:
+      # 起こした run の枝（merge queue の仮ブランチ）ではなく、既定ブランチの信頼したコードを取る。PR のコードは実行しない。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+      - name: Cancel obsolete runs for the same pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_JSON: ${{ toJSON(github.event.workflow_run) }}
+        run: node scripts/cancel-destroyed-merge-group.mjs
