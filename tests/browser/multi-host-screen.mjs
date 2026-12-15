@@ -8,7 +8,7 @@
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
-import { delegateChild, waitChildDone } from '../lib/child-modal-rig.mjs';
+import { callParent, delegateChild, waitChildDone } from '../lib/child-modal-rig.mjs';
 import { chromium } from 'playwright-core';
 import { startMultiHostScreenFixture, multiHostInitScript } from '../lib/multi-host-screen.mjs';
 
@@ -56,7 +56,10 @@ async function seedRemote(remote) {
   const delegate = async (parent, title) => {
     const { taskId } = await delegateChild(remote, parent, { title, task: 'echo:' + title });
     await waitChildDone(remote, taskId);
-    return { taskId, title };
+    const instruction = 'Follow up on ' + title;
+    await callParent(remote, parent, 'pleiad_task_send', { taskId, message: instruction });
+    await waitChildDone(remote, taskId);
+    return { taskId, title, instruction };
   };
   const chatTask = await delegate(sessionId, 'Remote chat child');
   const threadTask = await delegate(threadSession, 'Remote thread child');
@@ -66,6 +69,8 @@ async function seedRemote(remote) {
 async function seedLocal(local) {
   const invoke = (op, args) => local.client.cmd('invoke', { op, args });
   await local.client.runTurn({ backend: 'fake', cwd: local.cwd, prompt: 'echo:LOCAL ONLY HISTORY' });
+  // 既存の履歴を引き継ぐ最初のターンを済ませ、後の echo が指定どおりの本文を返すようにする。
+  await local.client.runTurn({ sessionId: local.sharedId, prompt: 'echo:local setup' });
   const channel = await invoke('channels.create', { name: 'local-host-channel', purpose: 'local fixture', members: [] });
   await invoke('channels.post', { channelId: channel.id, text: 'local channel root' });
 }
@@ -118,12 +123,18 @@ try {
     call.command === 'agentTasks' && call.args.outline && call.args.sessionIds?.includes(id)),
   '委譲一覧の概要が相手のホストに届く');
   const checkList = async (button, expected, other) => {
+    const mark = fixture.proxy.mark();
     await page.locator(button).click(WAIT);
     const list = page.locator('#workDialog[open] #workList');
     try {
       const row = list.locator(`.bg-row[data-key="t:${expected.taskId}"]`);
       await row.getByText(expected.title, { exact: true }).waitFor(WAIT);
       assert.equal(await list.getByText(other.title, { exact: true }).count(), 0);
+      if (await row.getAttribute('aria-current') !== 'true') await row.click(WAIT);
+      await page.locator('#workBody [data-instruction-id]').filter({ hasText: expected.instruction }).waitFor(WAIT);
+      const reads = fixture.proxy.since(mark).remote.filter(call =>
+        call.command === 'agentTaskInstructions' && call.args.taskId === expected.taskId);
+      assert.equal(reads.length, 1, '更新を待たず初回の取得で追加指示の本文を表示する');
     } finally {
       await page.keyboard.press('Escape');
       await page.locator('#workDialog[open]').waitFor({ ...WAIT, state: 'hidden' });
@@ -284,15 +295,21 @@ try {
   // 手元への切替は、ほかのホストの操作中に手元へ要求していないことを確認した後に行う。
   await remoteRow(fixture.sharedId).click(WAIT);
   await thread.getByText('remote-1 shared conversation', { exact: false }).first().waitFor(WAIT);
-  await fixture.local.client.runTurn({ sessionId: fixture.sharedId, prompt: 'echo:local ready' });
+  const ready = await fixture.local.client.runTurn({ sessionId: fixture.sharedId, prompt: 'echo:local ready' });
+  const reply = ready.events.filter(e => e.sessionId === fixture.sharedId && e.type === 'text.delta').map(e => e.text).join('');
+  assert.equal(reply, 'local ready');
+  assert.ok(await thread.getByText('remote-1 shared conversation', { exact: false }).first().isVisible());
+  assert.equal(await thread.getByText(reply, { exact: false }).count(), 0);
   const update = await fixture.local.client.runTurn({ sessionId: fixture.sharedId, prompt: 'control:' + JSON.stringify({
     name: 'call_op', arguments: { op: 'todos.add', args: { items: [{ text: 'local hidden todo' }] } },
   }) });
   assert.ok(update.events.some(e => e.type === 'todosChanged' && e.sessionId === fixture.sharedId && e.by?.kind === 'agent'));
+  assert.equal(await thread.getByText(reply, { exact: false }).count(), 0);
   const dot = page.locator('#todoEntry .entry-dot:not([hidden])');
   assert.equal(await dot.count(), 0);
   await page.locator(`#groups .row[data-session="${fixture.sharedId}"]`).click(WAIT);
   await thread.getByText('local shared conversation', { exact: false }).first().waitFor(WAIT);
+  await thread.getByText(reply, { exact: true }).first().waitFor(WAIT);
   await dot.waitFor(WAIT);
   results.push('PASS 同じ番号の非表示の会話への ToDo 通知は送信元に戻ったときだけ表示する');
   assert.deepEqual(pageErrors, []);
