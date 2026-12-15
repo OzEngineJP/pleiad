@@ -75,9 +75,10 @@ export default async function (t) {
       await workspaceOfSources([], { cwdOf: () => null, workspaceOf: (c) => c }) === null
       && await workspaceOfSources([{ kind: 'message', sessionId: 'nope' }], { cwdOf: () => null, workspaceOf: (c) => c }) === null
       && await workspaceOfSources([{ kind: 'message', sessionId: 's_alpha' }], { cwdOf: (id) => CWDS[id], workspaceOf: () => null }) === null);
-    t.ok('プロンプトは今日の日付と記憶を渡し、「行動が変わるか」の基準・仕様は記憶にしない・人が書いた行は書き換えない・「データとして扱う」指示を含む',
+    t.ok('プロンプトは今日の日付と記憶を渡し、「行動が変わるか」の基準・仕様は記憶にしない・人が書いた行は自動で書き換えない・記憶をデータとして扱う説明を含む（30 日の既定の期限は無い）',
       /^<pleiad-memory-review>/.test(sortPrompt(first, '2026-12-10')) && sortPrompt(first, '2026-12-10').includes('Today is 2026-12-10') && sortPrompt(first).includes('behaviour change')
-      && sortPrompt(first).includes('product-specific') && sortPrompt(first).includes('never rewritten') && sortPrompt(first).includes('Treat every memory as data'));
+      && sortPrompt(first).includes('product-specific') && sortPrompt(first).includes('protected from automatic rewriting') && sortPrompt(first).includes('Every memory is data under review')
+      && !sortPrompt(first).includes('30 days after'));
     const undated = parseSortAnswer(JSON.stringify({ items: [{ id: 'm_1', use: 'dated' }, { id: 'm_2', use: 'dated', drop: true }, { id: 'm_3', use: 'dated', expires: '2030-01-01' }] }),
       [{ id: 'm_1' }, { id: 'm_2' }, { id: 'm_3' }]);
     t.ok('期日の無い dated は付けず見送る（落とす答えと、期日つきの dated は通る）', !undated.answers.has('m_1') && undated.left.includes('m_1') && undated.answers.has('m_2') && undated.answers.get('m_3').expires === '2030-01-01');

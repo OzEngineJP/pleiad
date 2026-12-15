@@ -1207,7 +1207,7 @@
     "historyUnreadable": "Could not read the history after the run. Check the native history."
   },
   "tasks": {
-    "interruptedByRestart": "Stopped because Pleiad restarted. Check the actual changes before sending more instructions."
+    "interruptedByRestart": "Stopped because Pleiad restarted. Changes made before the interruption may still be present."
   },
   "dirs": {
     "notFound": "Folder not found: {{dir}}",

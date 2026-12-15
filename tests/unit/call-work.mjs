@@ -40,8 +40,7 @@ export default async function (t) {
             if (posts.length === 2) return new Response(null, { status: 500 });
             chunks = ['Finished.'];
           }
-          if (prompt.endsWith('Send it')) chunks = ['Send the report to Sam?'];
-          if (prompt.endsWith('Yes')) chunks = ['[[task]] Send report to Sam\nOK.'];
+          if (prompt.endsWith('Send it')) chunks = ['[[task]] Send report to Sam\nOK.'];
           if (prompt.endsWith('Mid')) chunks = ['Sure. Let me look. [[ta', 'sk]] Look at logs\nOn it.'];
           if (prompt.endsWith('FailMid')) chunks = ['I will look. [[ta', 'sk]] Look at failure\nDo not say this.'];
           if (prompt.endsWith('Another')) chunks = ['[[task]] Check logs\nOK.'];
@@ -153,13 +152,10 @@ export default async function (t) {
       background.resolve('Friday deadline');
       await new Promise(setImmediate);
       await say('Send it');
-      t.ok('変更の対象と内容を確認する指示があり、確認中は渡さない',
-        prompts.at(-1).includes('restate the target and content') && prompts.at(-1).includes('requester explicitly confirms')
-        && events.at(-1) === 'Send the report to Sam?' && posts.length === 1);
-      await say('Yes');
-      t.ok('肯定と確認のやり取りを添えて依頼を渡す', posts.length === 2 && posts[1].text.includes('Send report to Sam')
-        && posts[1].text.includes('Send the report to Sam?') && posts[1].text.includes('A: Yes'));
-      t.ok('参加時の要点を読み直さず毎回使う', memoryReads === 1 && prompts.slice(-2).every(p => p.includes('Friday deadline')));
+      t.ok('変更や外部への操作でも追加の確認手順を課さず、依頼を直接渡す',
+        !prompts.at(-1).includes('restate the target and content') && !prompts.at(-1).includes('requester explicitly confirms')
+        && posts.length === 2 && posts[1].text.includes('Send report to Sam') && posts[1].text.includes('A: Send it'));
+      t.ok('参加時の要点を読み直さず毎回使う', memoryReads === 1 && prompts.at(-1).includes('Friday deadline'));
       host.callTaskState(['item2'], 'done', 'Sent. Delivered. Confirmed. ' + 'More details. '.repeat(20));
       await new Promise(setImmediate);
       t.ok('要約の一時的な失敗ではキーの案内を出さず本文の先頭を読む',
@@ -194,7 +190,7 @@ export default async function (t) {
       t.ok('作業の記録（依頼した・作業中・終わった）が文脈に入り、事実だけを言う指示がある',
         last.includes('Task record: requested "Send report to Sam"') && last.includes('Task record: working on "Look at logs"')
         && last.includes('Task record: done "Check logs": Both finished.')
-        && last.includes('Task record:" are the only facts') && last.includes('MUST write the [[task]] marker')
+        && last.includes('Task record:" are the recorded status') && last.includes('A [[task]] marker requests work and does not establish completion')
         && last.includes('never in both places') && last.includes('Sure. Let me look.') && !last.includes('On it.'));
 
       // 受け付けの一言より先に結果が出ていたら、受け付けは読まない。

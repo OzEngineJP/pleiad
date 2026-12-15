@@ -262,7 +262,7 @@ export default async function (t) {
       const a = await r.agent('one');
       const pages = r.fake.targets().length;
       const created = await a.cmd('Target.createTarget', { url: 'about:blank' });
-      t.ok('選んだプロフィールで開けなければ、探し直して 1 回だけやり直し、次の手（やり直す・人に確かめる・use_browser_profile）を書いたエラーで返す', created.error?.message === PROFILE_LAUNCH_FAILED
+      t.ok('選んだプロフィールで開けなければ、探し直して 1 回だけやり直し、別のプロフィールで開かなかった事実と利用できる操作を書いたエラーで返す', created.error?.message === PROFILE_LAUNCH_FAILED
         && /use_browser_profile/.test(created.error.message) && r.os.calls('launchWindow').length === 2 && r.os.calls('launchWindow').every(c => c.args.profileDir === 'Profile 1')
         && r.chrome.calls.filter(c => c.method === 'Target.createTarget').length === 0 && r.fake.targets().length === pages, JSON.stringify({ created, targets: r.fake.targets() }));
     } finally { await r.stop(); }
@@ -330,7 +330,7 @@ export default async function (t) {
       const a = await r.agent('one');
       const windowsBefore = r.fake.windows().length;
       const created = await a.cmd('Target.createTarget', { url: 'about:blank' });
-      t.ok('範囲に Chrome のプロフィールが無ければ、窓を開かずに次の手（use_browser_profile・人に頼む）を書いたエラーで返す', noProfileRefused(created) && /use_browser_profile/.test(created.error.message)
+      t.ok('範囲に Chrome のプロフィールが無ければ、窓を開かずに許可範囲と利用できる操作を書いたエラーで返す', noProfileRefused(created) && /use_browser_profile/.test(created.error.message)
         && r.os.calls('launchWindow').length === 0 && !r.chrome.calls.some(c => c.method === 'Target.createTarget') && r.fake.windows().length === windowsBefore, JSON.stringify(created));
     } finally { await r.stop(); }
   }
