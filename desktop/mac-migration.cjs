@@ -23,7 +23,7 @@ const nodeOs = require('node:os');
 const nodeCrypto = require('node:crypto');
 const { parse: parseYaml } = require('yaml');
 const { run: runProcess } = require('./process.cjs');
-const { moveUserData, OLD_NAME, NEW_NAME, isComplete } = require('./identity-move.cjs');
+const { moveUserData, keepUserData } = require('./identity-move.cjs');
 const { FLAG: LEGACY_SECRETS_FLAG } = require('./legacy-secrets.cjs');
 const { LEGACY_DIR, LEGACY_APP_NAME, isNewIdApp, legacyExecutable, bridgeConfig, removeBridgeStage } = require('./mac-bridge.cjs');
 const { overlapsData } = require('../core/paths.cjs');
@@ -72,17 +72,8 @@ function applyMacIdentity({ app, pkg, explicitData, argv = process.argv, execPat
   if (!isNewIdApp({ pkg, execPath, platform, fs })) return null;
   app.setName(NEW_APP_NAME);
   const root = typeof appData === 'function' ? appData() : appData;
-  if (explicitData) {
-    const old = nodePath.join(root, OLD_NAME);
-    const current = nodePath.join(root, NEW_NAME);
-    // 旧設定の移動も、新しい場所の一時退避も、指定先を巻き込むときは行わない。
-    // 設定をその場で使い、単一起動の確認は main でこの場所に対して行う。
-    if (overlapsData(fs, old, explicitData) || overlapsData(fs, current, explicitData)) {
-      const userData = isComplete(fs, current) || !fs.existsSync(old) ? current : old;
-      app.setPath('userData', userData);
-      return { quit: false, action: 'keep', userData };
-    }
-  }
+  const kept = keepUserData({ app, appData: root, explicitData, fs });
+  if (kept) return { quit: false, action: 'keep', userData: kept };
   const moved = moveUserData({ app, appData: root, fs, now, version: version || app.getVersion?.() || '', probes });
   return { quit: moved.action === 'old-alive', action: moved.action, userData: moved.userData, ...(moved.code ? { code: moved.code } : {}) };
 }

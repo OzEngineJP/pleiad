@@ -50,7 +50,7 @@ const config = {
   nsis: { ...base.nsis, include },
   publish: { provider: 'generic', url: `http://127.0.0.1:${ZD.feedPort}/`, updaterCacheDirName: ZD.updaterCache },
 };
-const extraMetadata = version => ({ name: ZD.packageName, version, main: 'scripts/zero-downtime/stage1-7/entry.cjs', pleiadRelease: true });
+const extraMetadata = version => ({ name: ZD.packageName, version, main: 'scripts/zero-downtime/stage1-7/entry.cjs', pleiadRelease: true, migtest: true });
 const writeConfig = (file, version) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ ...config, extraMetadata: extraMetadata(version) }, null, 2)); return file; };
 
 const dirOf = variant => path.join(work, variant);
