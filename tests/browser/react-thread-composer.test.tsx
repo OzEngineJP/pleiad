@@ -4,7 +4,19 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { t } from '../../web/i18n.mjs';
 import { botConsent } from './remote-bot-enablement';
+import { createBotEnablement } from '../../web/bot-enablement.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
 import { createComposerNotices, createThreadComposer } from '../../web/ui/channels/ChannelComposer';
+
+// jsdom でも投稿エラーに理由が差し込まれるところまで確かめる。
+vi.mock('../../web/i18n.mjs', async importOriginal => {
+  const original = await importOriginal<Record<string, unknown>>();
+  const { default: i18next } = await import('i18next');
+  const { default: channels } = await import('../../web/locales/ja/channels.json');
+  const translations = i18next.createInstance();
+  await translations.init({ lng: 'ja', resources: { ja: { channels } } });
+  return { ...original, t: translations.t.bind(translations) };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 
@@ -144,6 +156,7 @@ function mountThreadComposer(overrides: Loose = {}) {
     composer,
     host,
     prompt,
+    settingsError,
     abort,
     fit,
     sentPosts,
@@ -231,6 +244,106 @@ test('@Bot /compact compacts the mentioned bot session, keeps non-bot/extra text
   expect(compactCalls).toHaveLength(3);
   expect(m.sentPosts.map((p) => p.text)).toEqual(['@Unknown /compact', '@Fox /compact extra']);
 
+  m.composer.destroy();
+});
+
+test('posting wakes the channel cloud and waits for its connection before reading bot settings', async () => {
+  const events: string[] = [];
+  const connection = {
+    cloud: true, state: 'cloud-stopped',
+    async wake() {
+      events.push('wake');
+      connection.state = 'connecting';
+      return true;
+    },
+    onState(ready: () => void) {
+      queueMicrotask(() => { connection.state = 'ready'; ready(); });
+    },
+  };
+  const m = mountThreadComposer({ onSend: async () => { events.push('post'); } });
+  Object.assign(m.host, {
+    viewHostId: () => 'studio',
+    hostConnections: { hostConnection: (id: string) => id === 'studio' ? connection : null },
+    botEnablementOn: (id: string) => createBotEnablement(async (op: string) => {
+      events.push([id, op, connection.state].join('/'));
+      if (connection.state !== 'ready') throw new Error('offline');
+      return { value: true };
+    }),
+  });
+  m.prompt.value = '@Fox hello';
+  await m.submit();
+  expect(events).toEqual(['wake', 'studio/bots.enabled/ready', 'post']);
+  expect(m.prompt.value).toBe('');
+  m.composer.destroy();
+});
+
+test('switching hosts during wake leaves the original draft unsent', async () => {
+  const m = mountThreadComposer();
+  let view = 'studio';
+  const connection = {
+    cloud: true, state: 'cloud-stopped',
+    async wake() {
+      view = 'other';
+      connection.state = 'ready';
+      return true;
+    },
+  };
+  Object.assign(m.host, {
+    viewHostId: () => view,
+    hostConnections: { hostConnection: () => connection },
+    botEnablementOn: () => createBotEnablement(async () => ({ value: true })),
+  });
+  m.prompt.value = '@Fox hello';
+  await m.submit();
+  expect(view).toBe('other');
+  expect(m.sentPosts).toEqual([]);
+  expect(m.prompt.value).toBe('@Fox hello');
+  m.composer.destroy();
+});
+
+test.each(['@everyone', '@here'])('%s wakes before preview and posts only after confirmation through the router', async mention => {
+  const events: string[] = [];
+  const connection = {
+    cloud: true, state: 'cloud-stopped',
+    async wake() {
+      events.push('wake');
+      connection.state = 'ready';
+      return true;
+    },
+    async command(_command: string, { op, args }: Loose) {
+      events.push(op);
+      if (op === 'channels.wakePreview') return { required: true, botIds: [fox.id] };
+      if (op === 'channels.post') return args;
+      return { value: true };
+    },
+  };
+  const hostConnections = { hostConnection: () => connection };
+  const hostId = 'b'.repeat(26);
+  const router = createHostRouter({ localHostId: () => 'a'.repeat(26), hostConnections });
+  const invoke = (op: string, args: Loose) => router.requestHost('invoke', { hostId, op, args });
+  const post = vi.fn((body: Loose) => invoke('channels.post', body));
+  const m = mountThreadComposer({ wakePreview: (text: string) => invoke('channels.wakePreview', { text }), onSend: post });
+  Object.assign(m.host, { hostConnections, viewHostId: () => hostId, botEnablementOn: () => createBotEnablement(invoke) });
+  m.prompt.value = mention;
+  await m.submit();
+  expect(events).toEqual(['wake', 'channels.wakePreview']);
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: t('channels:feed.wakeConfirm.wake') }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ text: mention, confirmedWake: [fox.id] })));
+  expect(events).toEqual(['wake', 'channels.wakePreview', 'bots.enabled', 'channels.post']);
+  m.composer.destroy();
+});
+
+test('failed bot settings lookup shows the reason and keeps the mention and message', async () => {
+  const m = mountThreadComposer();
+  const read = vi.fn(async () => { throw new Error('offline'); });
+  Object.assign(m.host, { viewHostId: () => 'studio', botEnablementOn: () => createBotEnablement(read) });
+  m.prompt.value = '@Fox hello';
+  await m.submit();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(m.sentPosts).toEqual([]);
+  expect(m.prompt.value).toBe('@Fox hello');
+  expect(m.settingsError.textContent).toContain('offline');
   m.composer.destroy();
 });
 
