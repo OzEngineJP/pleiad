@@ -2047,7 +2047,12 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     setPagePorts(ports) {
       const next = ports ? Object.freeze({ main: ports.main ?? null, pages: ports.pages ?? null, isolated: ports.isolated ?? null }) : null;
       if (JSON.stringify(next) === JSON.stringify(pagePorts)) return;
+      const pagesChanged = next?.pages !== pagePorts?.pages;
       pagePorts = next;
+      // 再参加したタブの URL が同じなら、ポート確定後に targetInfoChanged は来ない。
+      if (pagesChanged && up && !up.cdp.closed) {
+        for (const tab of up.tabs.values()) callHook('pageBridge', () => pageBridge.changed(tabHandle(up, tab)));
+      }
       callHook('tabInfo', () => tabInfo.setPagePorts?.(next ?? {}));   // ファイルのページの印（page）と、favicon を取りに行かない port
       refreshInterception(up);   // 後から決まった port を、もう開いているタブの Fetch にも効かせる
     },
