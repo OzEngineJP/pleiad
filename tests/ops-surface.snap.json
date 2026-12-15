@@ -432,6 +432,21 @@
       "input": "06829c5abea5"
     },
     {
+      "id": "app.userActive",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
       "id": "attachments.cancelImport",
       "risk": "write",
       "riskOf": false,
@@ -1738,7 +1753,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "4f7045986e01"
+      "input": "92cebb6e42c7"
     },
     {
       "id": "channels.react",
@@ -6561,15 +6576,6 @@
       "writable": true,
       "prefKeys": [
         "account"
-      ]
-    },
-    {
-      "key": "addedContext",
-      "risk": "guarded",
-      "riskOf": false,
-      "writable": false,
-      "prefKeys": [
-        "addedContext"
       ]
     },
     {

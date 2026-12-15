@@ -3,6 +3,7 @@
 
 import { t } from './i18n.mjs';
 import { stoppedTreatment } from './stopped-treatment.mjs';
+import { placeKey } from './host-ref.mjs';
 
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
 // 1 回の待ちは retryAfter（最長 RESTORE_WAIT_MAX_S 秒）。尽きたら読み取りを打ち切り、次の更新・開き直しで読み直す
@@ -84,7 +85,7 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   }
 
   async function readChat(hostId, args = {}, options) {
-    const key = `${hostId}\0${args.sessionId}`;
+    const key = placeKey(hostId, args.sessionId);
     if (args.older && typeof args.older === 'object') {
       const older = args.older;
       const totalBefore = chatTotals.get(key);

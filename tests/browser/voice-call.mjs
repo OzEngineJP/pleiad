@@ -1,4 +1,4 @@
-// 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md「確かめ方」）:
+// 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md）:
 //   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 途中の文字が吹き出しに出る → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
@@ -142,7 +142,8 @@ try {
   await setupCallReply(admin);
 
   // 配信された画面から Plus の通信ポートまで通す。組織のホストはクラウド 1 台だけ。
-  function cloudWorker(enabled) {
+  const cloudId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+  function cloudWorker(enabled, hostId) {
     self.calls = [];
     self.sent = [];
     self.commands = [];
@@ -158,7 +159,7 @@ try {
         port.postMessage({ type: 'open' });
         if (path === '/ws') {
           self.disconnect = () => port.postMessage({ type: 'close' });
-          frame({ kind: 'ready', protocolVersion: 4, locale: 'ja', browserAccess: 'conversation',
+          frame({ kind: 'ready', hostId, protocolVersion: 4, locale: 'ja', browserAccess: 'conversation',
             voice: 1, ...(enabled && { cloudChatVoice: 1 }) });
         }
         port.onmessage = ({ data }) => {
@@ -196,7 +197,7 @@ try {
     const release = 'a'.repeat(64);
     const startup = `/_app/releases/${release}/startup.json`;
     const team = { id: '10000000-0000-0000-0000-000000000001', kind: 'organization', name: 'Team', role: 'member' };
-    const cloud = { id: 'cloud', kind: 'cloud', name: 'Cloud', status: 'ready' };
+    const cloud = { id: cloudId, kind: 'cloud', name: 'Cloud', status: 'ready' };
     page.on('pageerror', e => { throw e; });
     await page.route('**/?token=*', async route => {
       const response = await route.fetch();
@@ -213,7 +214,7 @@ try {
       origin: 'https://cloud.example.test', relayUrl: 'wss://relay.example.test/v1/device',
     } }));
     await page.route('**/browser-worker.mjs', route => route.fulfill({
-      contentType: 'text/javascript', body: `(${cloudWorker})(${enabled})`,
+      contentType: 'text/javascript', body: `(${cloudWorker})(${enabled}, ${JSON.stringify(cloud.id)})`,
     }));
     const connected = page.waitForEvent('worker', worker => worker.url().endsWith('/browser-worker.mjs'));
     await page.goto(URL_);
@@ -257,16 +258,17 @@ try {
       if (!/^\/[a-z0-9/-]+\.mjs$/.test(file) || /^\/(generated|vendor)\//.test(file)) return route.continue();
       return route.fulfill({ path: path.join(ROOT, 'web', file), contentType: 'text/javascript' });
     });
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async cloudId => {
       const { createChatVoice } = await import('/composer/chat-voice.mjs');
       const root = document.createElement('form');
       const row = document.createElement('div');
       root.append(row);
       document.body.append(root);
-      let main = 'local', current = null, owner = 'pc';
+      const pcId = 'otherhostotherhostotherhoz';
+      let main = cloudId, current = null, owner = pcId;
       let starts = 0, settings = 0, opens = 0;
       const chat = createChatVoice({
-        plusHost: { status: { host: { id: 'cloud' } }, chatVoiceSignal: new AbortController().signal },
+        plusHost: { status: { host: { id: cloudId } }, chatVoiceSignal: new AbortController().signal },
         runtime: { voice: true }, retiredHere: () => false,
         sessions: [{ id: 'existing' }], get current() { return current; },
         mainHostId: () => main, sessionHost: () => owner,
@@ -279,18 +281,18 @@ try {
       voiceUi.onStart(() => { starts++; });
       chat.mountVoice();
       const entry = chat.callEntry();
-      main = 'pc';
+      main = pcId;
       entry.onClick(); // 送信先を変える前に開いたメニューからも開始できない
       voiceUi.sync();
       const blocked = !chat.callEntry() && !starts && !settings && !opens;
-      main = 'local';
+      main = cloudId;
       current = 'existing';
       voiceUi.sync();
       const hidden = !chat.callEntry();
-      owner = 'local';
+      owner = cloudId;
       voiceUi.sync();
       return { blocked, hidden, visible: Boolean(chat.callEntry()) };
-    });
+    }, cloudId);
     check(result.blocked, '新規の送信先が PC ならクラウド通話を開始せず、設定も /voice-ws も求めない');
     check(result.hidden && result.visible, '既存の会話では PC 所属なら通話を隠し、クラウド所属なら表示する');
     await context.close();
@@ -559,7 +561,7 @@ try {
   fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
   resetTranscript();
 
-  // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md「通話モード」）=====
+  // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md）=====
   browserFar = await launch(wavFar);
   const ghostText = (page) => page.locator('#thread .vc-ghost .vc-gl').innerText().then((x) => x.replace(/\s+/g, ' ').trim()).catch(() => '');
   const failAll = () => setStt({ fail: true });

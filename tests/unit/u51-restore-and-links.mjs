@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { createPlusBrowserTransport, PLUS_WORKSPACE_KEY } from '../../web/transport.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createClientNativeRoutes, readAddress, writeAddress, VIEW_KEY } from '../../web/view-address.mjs';
 import { currentFrameRoute, nativeViewForRoute, readFrameRoute } from '../../web/frame-routes.mjs';
 import { setupMobileNotify } from '../../web/mobile-notify.mjs';
@@ -13,6 +14,19 @@ export const name = 'u51-restore-and-links';
 export const title = 'U-5-1: 自分の中継の守り・ワークスペース/会話復元・古い会話リンク解決';
 
 const require = createRequire(import.meta.url);
+
+// 偽のホストの実 ID（/^[a-z2-7]{26}$/）
+const LOCAL_PC = 'hostlocalpczzzzzzzzzzzzzzz';
+const OWN_PC = 'hostownpcazzzzzzzzzzzzzzzz';
+const OWN_CLOUD = 'ownhostownhostownhoqgp5zic';
+const MAC = 'hostmaczzzzzzzzzzzzmhyuywm';
+const WIN = 'hostwinzzzzzzzzzzzzzzzzzzz';
+const CLOUD = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+const COLD = 'coldzzzzzzzzzzzzzzzzzzzzzz';
+const CLOUD_X = 'cloudxzzzzzzzzzzzzzznwevlo';
+const HOST_A = 'hostazzzzzzzzzzzzzzw6qh4kg';
+const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+const UNREACHABLE = 'hostunreachablezzzzzzzzzzz';
 
 const memoryStorage = (init = {}) => {
   const m = new Map(Object.entries(init));
@@ -29,7 +43,7 @@ export default async function (t) {
   {
     const called = [];
     const router = createHostRouter({
-      localHostId: 'local-pc',
+      localHostId: LOCAL_PC,
       localRequestHost: async (cmd, args) => { called.push(['local', cmd, args]); return []; },
       hostConnections: {
         hostConnection: id => ({
@@ -41,7 +55,7 @@ export default async function (t) {
       localGeneration: () => 1,
     });
     // web/channels/index.mjs の invokeOn は args.args.hostId に載せるため、hostForRequest は 'local' を返す
-    await router.requestHost('invoke', { op: 'channels.list', args: { hostId: 'own-pc-1' } });
+    await router.requestHost('invoke', { op: 'channels.list', args: { hostId: OWN_PC } });
     t.ok('U-4-3 の channels.list (invokeOn) は現状 local へ流れてしまい、自分の中継ホストを読めない',
       called.length === 1 && called[0][0] === 'local', JSON.stringify(called));
   }
@@ -63,7 +77,7 @@ export default async function (t) {
       appApi: { browser: 1 },
       preferredTenant: 'personal',
       tenants: [
-        { id: 'personal', kind: 'personal', name: 'Personal' },
+        { id: 'personal', kind: 'personal', own: true, name: 'Personal' },
         { id: 'team-a', kind: 'organization', name: 'Team A' },
       ],
     };
@@ -106,10 +120,10 @@ export default async function (t) {
   // ---- 4. 前回の会話復元（デスクトップ・Plus ブラウザー・リモートホストの会話・ワークスペース分離）
   {
     const ls = memoryStorage();
-    writeAddress(ls, { sessionId: 'rem-s1', hostId: 'host-mac' }, { workspaceId: 'ws-a' });
+    writeAddress(ls, { sessionId: 'rem-s1', hostId: MAC }, { workspaceId: 'ws-a' });
     t.ok('VIEW_KEY にリモートホストの会話とワークスペースを保存できる',
       readAddress(ls, { workspaceId: 'ws-a' })?.sessionId === 'rem-s1'
-      && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === 'host-mac'
+      && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === MAC
       && readAddress(ls, { workspaceId: 'ws-b' }) === null);
 
     const prevLoc = globalThis.location;
@@ -126,17 +140,17 @@ export default async function (t) {
       };
       const routes = createClientNativeRoutes(ports);
       t.ok('Plus ブラウザーでも URL ハッシュ無しで前回のリモート会話と hostId を復元候補にする',
-        routes.initialNativeAddress?.sessionId === 'rem-s1' && routes.initialNativeAddress?.hostId === 'host-mac');
+        routes.initialNativeAddress?.sessionId === 'rem-s1' && routes.initialNativeAddress?.hostId === MAC);
 
-      routes.noteNativeAddress({ sessionId: 'rem-s2', hostId: 'host-win' });
+      routes.noteNativeAddress({ sessionId: 'rem-s2', hostId: WIN });
       t.ok('リモートの会話を表示しても URL の履歴（frame.noteNative）には載せず、保存値（VIEW_KEY）は更新する',
         frameNoted.length === 0
         && readAddress(ls, { workspaceId: 'ws-a' })?.sessionId === 'rem-s2'
-        && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === 'host-win');
+        && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === WIN);
 
       const previousHistory = globalThis.history;
       try {
-        for (const hostId of ['host-win', 'cloud']) {
+        for (const hostId of [WIN, CLOUD]) {
           globalThis.location = new URL('https://example.test/?workspace=ws-a#pleiad/chats/local');
           globalThis.history = { replaceState(_, __, url) { location.href = new URL(url, location); } };
           ports.state.current = 'reading';
@@ -153,7 +167,7 @@ export default async function (t) {
       }
 
       // デスクトップ側では、リモート→ローカルへ戻したら古いリモート VIEW_KEY を消して pleiad-current に保つ
-      const deskLs = memoryStorage({ [VIEW_KEY]: JSON.stringify({ channelId: 'home', sessionId: 'rem-old', hostId: 'host-mac' }) });
+      const deskLs = memoryStorage({ [VIEW_KEY]: JSON.stringify({ channelId: 'home', sessionId: 'rem-old', hostId: MAC }) });
       const deskRoutes = createClientNativeRoutes({
         plusBrowser: null,
         storage: () => deskLs,
@@ -176,7 +190,7 @@ export default async function (t) {
     await restoreConversationAtStartup({
       wanted: null,
       initialRoute: { area: 'chats', path: ['rem-s2'] },
-      initialAddress: { sessionId: 'rem-s2', hostId: 'host-mac' },
+      initialAddress: { sessionId: 'rem-s2', hostId: MAC },
       currentId: () => null,
       sessions: () => [{ id: 'local-only' }],
       listReady: () => false,
@@ -197,7 +211,7 @@ export default async function (t) {
       startFrame: () => {},
     });
     t.ok('起動復元はリモートホスト会話を hostId 付きで開き、届かない時も別のローカル会話に上書きしない',
-      openedRemote.length === 1 && openedRemote[0][0] === 'rem-s2' && openedRemote[0][1]?.hostId === 'host-mac'
+      openedRemote.length === 1 && openedRemote[0][0] === 'rem-s2' && openedRemote[0][1]?.hostId === MAC
       && fallbackCount === 0);
   }
 
@@ -212,13 +226,13 @@ export default async function (t) {
       globalThis.window = {};
       globalThis.addEventListener = () => {};
       const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
-      Object.assign(app, { transport: {}, requestHost: async () => ({}), state: { work: { remoteHosts: { cold: { cloud: true } } } } });
+      Object.assign(app, { transport: {}, requestHost: async () => ({}), state: { work: { remoteHosts: { [COLD]: { cloud: true } } } } });
       wireHosts({ protocolVersion: 4 });
       app.hostConnections.hostConnection = () => {
         lookups++;
         return { state: 'cloud-stopped', wake: () => { wakes++; } };
       };
-      await app.prepareHost('cold');
+      await app.prepareHost(COLD);
       t.ok('起動時の復元は止まったクラウドを起こさない', lookups > 0 && wakes === 0);
     } finally {
       for (const k of Object.keys(app)) delete app[k];
@@ -240,16 +254,16 @@ export default async function (t) {
       state,
       html: { t: (key, args) => (args ? `${key}:${args.error}` : key) },
       sys(text, options = {}) { messages.push({ text, action: options.action ?? null }); return {}; },
-      resolveConversationTarget: () => ({ kind: 'unavailable', state: 'cloud-stopped', hostId: 'cloud-x' }),
+      resolveConversationTarget: () => ({ kind: 'unavailable', state: 'cloud-stopped', hostId: CLOUD_X }),
       hostStatusMessage: s => `status-${s}`,
       wakeHost: hostId => { wakes.push(hostId); return Promise.resolve(); },
       noteSessionHost: () => {},
       $: () => ({ open: false, close() {} }),
-      currentHostId: () => 'cloud-x',
+      currentHostId: () => CLOUD_X,
       narrowView: { matches: false },
       revealMessage: jump => { revealed = jump; },
     });
-    const opened = await selection.openConversation('s-cloud', { hostId: 'cloud-x', jump: 'message' });
+    const opened = await selection.openConversation('s-cloud', { hostId: CLOUD_X, jump: 'message' });
     t.ok('復元済みのクラウドの会話で指定した投稿へ移動する', opened && revealed === 'message');
     t.ok('止まっているクラウドの会話リンクは、止まっている知らせも「起動する」も出さず、起こさない',
       wakes.length === 0 && messages.every(m => m.action === null && !/cloudStopped|historyFailed:status-cloud-stopped/.test(m.text)), JSON.stringify(messages));
@@ -259,6 +273,8 @@ export default async function (t) {
     const { createMainControls } = await import('../../web/composer/main-controls.mjs');
     const { watchCurrentWorkspace } = await import('../../web/current-workspace.mjs');
     const stop = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: null }) });
+    // 自分のクラウドの ID（hello で分かったもの）。分からないうちは、どのホストが冷えたクラウドかも決められない
+    setOwnHostSource(() => OWN_CLOUD);
     try {
       const conn = { cloud: true };
       const controls = createMainControls({ runtime: { conversationOnly: true },
@@ -269,27 +285,27 @@ export default async function (t) {
         t.ok(state + ' の下書き保留を復元の前後で揃える',
           controls.deferDraft() === expected && await controls.deferDraftSettled() === expected);
       }
-    } finally { stop(); }
+    } finally { stop(); setOwnHostSource(null); }
   }
   {
     const linkHost = {
-      location: { href: 'http://127.0.0.1:41000/?token=t1&open=s-old&host=host-a' },
+      location: { href: `http://127.0.0.1:41000/?token=t1&open=s-old&host=${HOST_A}` },
       history: { replaceState: (_s, _t, url) => { linkHost.location.href = `http://127.0.0.1:41000${url}`; } },
     };
     const notify = setupMobileNotify({ host: linkHost, present: () => {}, openSession: () => {}, managedLifecycle: true });
     const req = notify.takeOpenTarget();
     t.ok('?open=<id>&host=<hostId> の古いリンクを取り出して URL から消す',
-      req?.sessionId === 's-old' && req?.hostId === 'host-a' && linkHost.location.href === 'http://127.0.0.1:41000/?token=t1');
+      req?.sessionId === 's-old' && req?.hostId === HOST_A && linkHost.location.href === 'http://127.0.0.1:41000/?token=t1');
 
-    const r1 = readFrameRoute('#pleiad/hosts/host-a/chats/sess-1');
+    const r1 = readFrameRoute(`#pleiad/hosts/${HOST_A}/chats/sess-1`);
     const a1 = r1 && nativeViewForRoute(r1);
     t.ok('#pleiad/hosts/<hostId>/chats/<sessionId> を (hostId, sessionId) に解決する',
-      a1?.hostId === 'host-a' && a1?.sessionId === 'sess-1');
+      a1?.hostId === HOST_A && a1?.sessionId === 'sess-1');
 
-    const r2 = currentFrameRoute({ area: 'chats', path: ['host-b', 'sess-2'] });
+    const r2 = currentFrameRoute({ area: 'chats', path: [HOST_B, 'sess-2'] });
     const a2 = nativeViewForRoute(r2);
     t.ok('#pleiad/chats/<hostId>/<sessionId> も (hostId, sessionId) に解決する',
-      a2?.hostId === 'host-b' && a2?.sessionId === 'sess-2');
+      a2?.hostId === HOST_B && a2?.sessionId === 'sess-2');
 
     const navSeen = [];
     const nav = createNotificationNavigation({
@@ -299,14 +315,14 @@ export default async function (t) {
       closeDrawer: () => {},
       resolveSession: () => ({ bot: true }),
     });
-    await nav.open({ sessionId: 'sess-remote', hostId: 'host-a' });
+    await nav.open({ sessionId: 'sess-remote', hostId: HOST_A });
     t.ok('通知からのリンク解決はリモート hostId をそのまま openSession へ渡す',
-      navSeen.length === 1 && navSeen[0][0] === 'sess-remote' && navSeen[0][1]?.hostId === 'host-a');
+      navSeen.length === 1 && navSeen[0][0] === 'sess-remote' && navSeen[0][1]?.hostId === HOST_A);
 
     // wanted に { sessionId, hostId } を渡した起動で、ローカル一覧待ちせずに openNotification へ流す
     const wantedCalls = [];
     await restoreConversationAtStartup({
-      wanted: { sessionId: 's-old', hostId: 'host-unreachable' },
+      wanted: { sessionId: 's-old', hostId: UNREACHABLE },
       initialRoute: null,
       initialAddress: null,
       currentId: () => null,
@@ -328,6 +344,6 @@ export default async function (t) {
       startFrame: () => {},
     });
     t.ok('リモートリンク指定（wanted）はローカル検索を待たずに解決へ渡す',
-      wantedCalls.length === 1 && wantedCalls[0]?.sessionId === 's-old' && wantedCalls[0]?.hostId === 'host-unreachable');
+      wantedCalls.length === 1 && wantedCalls[0]?.sessionId === 's-old' && wantedCalls[0]?.hostId === UNREACHABLE);
   }
 }

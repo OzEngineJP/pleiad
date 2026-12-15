@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import type { CreateFailure, WorkspaceItem, WorkspaceSwitcher } from '../workspace-pages/workspaces';
 import { sectionUrls } from './settings/plus-page';
 import type { FrameState, Translate } from './types';
+import { isPersonalKind } from '../../workspace-key.mjs';
 
 /** ワークスペースの名前の長さの上限（Plus が受ける上限と同じ） */
 const nameLimit = 100;
@@ -19,10 +20,10 @@ const burst = [0, 1, 2, 3, 4, 5];
 const retryDelays = [3_000, 10_000, 30_000];
 
 /** Plus が付けた名前（個人のものは「〈表示名〉's workspace」）。名前が空なら、個人のものだけアカウントの名前で埋める */
-const nameOf = (item: WorkspaceItem, account: string) => item.name || (item.kind === 'personal' ? account : '');
+const nameOf = (item: WorkspaceItem, account: string) => item.name || (isPersonalKind(item.kind) ? account : '');
 /** 角丸の四角の頭文字。個人のものはアカウント（personName: 表示名、無ければメールの @ より前）の、ほかはワークスペースの名前の 1 文字目 */
 const initialOf = (item: WorkspaceItem, account: string) =>
-  (Array.from(((item.kind === 'personal' ? account : '') || nameOf(item, account)).trim())[0] ?? '').toLocaleUpperCase();
+  (Array.from(((isPersonalKind(item.kind) ? account : '') || nameOf(item, account)).trim())[0] ?? '').toLocaleUpperCase();
 
 /**
  * 左のアイコンの列の、Pleiad のアイコンのすぐ下にあるワークスペースのボタン。押すとワークスペースの一覧と

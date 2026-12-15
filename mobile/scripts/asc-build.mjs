@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // TestFlight へ上げる前に、App Store Connect にアプリがあり、同じビルド番号がまだ無いことを確かめる
-// （.github/workflows/ios-testflight.yml、docs/ios.md「TestFlight への自動の配布」）。依存なし（Node の組み込みだけ）。
+// （.github/workflows/ios-testflight.yml、docs/ios.md）。依存なし（Node の組み込みだけ）。
 //
 //   node mobile/scripts/asc-build.mjs --bundle-id dev.pleiad.app --build 1234
 //

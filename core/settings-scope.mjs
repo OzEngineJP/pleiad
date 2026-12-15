@@ -1,4 +1,4 @@
-// 設定の範囲（docs/specs/host.md「設定の範囲」）。保存の形と、どの範囲の値が効くかの解決を 1 か所に持つ。
+// 設定の範囲（docs/specs/host.md）。保存の形と、どの範囲の値が効くかの解決を 1 か所に持つ。
 //
 // prefs.json の scopes に、範囲ごとの層を持つ（層の形は prefs と同じ。backends[id] も同じ形）:
 //   scopes.account … A: アカウント。どの PC でも同じにしたいもの
@@ -43,7 +43,7 @@ const HF = [HOST, FOLDER];
 const H = [HOST];
 const F = [FOLDER];
 
-/** prefs のキーごとに置ける範囲（docs/specs/host.md「設定の範囲」）。ここに無いキーは頂にだけ置く */
+/** prefs のキーごとに置ける範囲（docs/specs/host.md）。ここに無いキーは頂にだけ置く */
 export const SCOPE_TABLE = Object.freeze({
   locale: A, composerHistoryRecall: A, composerSuggestions: A, notifyEvents: A,
   autoCompaction: AH, primaryHost: AH, delegationRouting: HF, claudeAccount: AH,
@@ -54,7 +54,7 @@ export const SCOPE_TABLE = Object.freeze({
   browserAccess: H, chromeProfiles: H,
   computerUse: H, voice: H, botEnablement: H, plus: H,
   memoryLearnBackend: H, memoryLearnAt: H, memoryLearnPaused: H, memoryAutoLearn: H, memoryLearnFrom: H,
-  plyInstructions: H, addedContext: H,
+  plyInstructions: H,
 });
 
 /** 項目ごとに層を重ねるキー（オブジェクトの設定）。層には自分で変えた項目だけを置く */

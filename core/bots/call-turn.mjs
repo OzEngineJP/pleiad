@@ -8,6 +8,7 @@ import { callBrief, callReply } from './call-reply.mjs';
 import { callMemoryQuotes } from '../memory/service.mjs';
 import { SILENT_MARK } from './silence.mjs';
 import { OWNER, chatThread } from '../call/record-format.mjs';
+import { inWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 
 // 参加中の名前だけを照合する。発話そのものは書き換えない。
 function calledNames(text, members) {
@@ -141,8 +142,8 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     const channel = await channels.get({ channelId });
     if (!channel || channel.archivedAt) return [];
     const all = await bots.list();
-    if (channelWorkspaceId(channel, id => all.find(b => b.id === id)?.workspaceId ?? null) !== workspaceId) return [];
-    return all.filter(b => !b.plain && (b.workspaceId ?? null) === workspaceId
+    if (channelWorkspaceId(channel, id => storedWorkspace(all.find(b => b.id === id)?.workspaceId)) !== storedWorkspace(workspaceId)) return [];
+    return all.filter(b => !b.plain && inWorkspace(b, workspaceId)
       && (channel.kind === 'dm' ? channel.botId === b.id && b.dmChannelId === channelId
         : channel.members?.includes(b.id)));
   }

@@ -23,11 +23,11 @@ final class InitialHostTests: XCTestCase {
     func testOrganizationCloudRowsAreOnlyTicketedRolesAndPersonalComesFirst() {
         let rows = [
             PlusTenant(tenantId: "org-owner", name: "Oz Engine", kind: "organization", role: "owner"),
-            PlusTenant(tenantId: "personal", name: "自分のワークスペース", kind: "personal", role: "owner"),
+            PlusTenant(tenantId: "shared-personal", name: "Shared Personal", kind: "personal", role: "guest"),
+            PlusTenant(tenantId: "personal", name: "自分のワークスペース", kind: "personal", role: "owner", own: true),
             PlusTenant(tenantId: "org-admin", name: "Admin Org", kind: "organization", role: "admin"),
             PlusTenant(tenantId: "org-member", name: "Member Org", kind: "organization", role: "member"),
             PlusTenant(tenantId: "org-guest", name: "Guest Org", kind: "organization", role: "guest"),
-            PlusTenant(tenantId: "shared-personal", name: "Shared Personal", kind: "personal", role: "guest"),
         ]
         XCTAssertEqual(InitialHost.cloudTicketTenants(rows).map { $0.tenantId }, ["personal", "org-owner", "org-admin"])
     }

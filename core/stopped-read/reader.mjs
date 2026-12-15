@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../ops/index.mjs';
 import { createFixedScopeNarrow } from '../ops/workspace-scope.mjs';
+import { storedWorkspace } from '../../web/workspace-key.mjs';
 import { channelFilter } from '../ops/channels.mjs';
 import { createChannelService } from '../channels/service.mjs';
 import { createBotService } from '../bots/service.mjs';
@@ -87,7 +88,7 @@ function parseWho(request) {
     });
   }
   const locale = typeof request.locale === 'string' && request.locale ? request.locale : 'ja';
-  return { uid, owner, workspaceId, hostOwnerUid, roster, locale };
+  return { uid, owner, workspaceId: storedWorkspace(workspaceId), hostOwnerUid, roster, locale };
 }
 
 function parsePage(request) {
@@ -245,9 +246,9 @@ export function createStoppedReader({
         for (const th of rows) {
           if (!th.status) continue;
           if (!cache.has(th.channelId)) {
-            cache.set(th.channelId, await channels.workspaceOf(th.channelId).then((v) => v ?? null, () => null));
+            cache.set(th.channelId, await channels.workspaceOf(th.channelId).catch(() => undefined));
           }
-          if (cache.get(th.channelId) === (workspaceId ?? null)) {
+          if (cache.get(th.channelId) === workspaceId) {
             extra.push({ status: th.status, at: th.updatedAt });
           }
         }

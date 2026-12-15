@@ -86,6 +86,15 @@ export default async function (t) {
       for (const op of ['channels.post', 'bots.get', 'unknown']) assert.equal((await reader.handle({ op })).code, 'OP_NOT_ALLOWED');
       assert.equal((await reader.handle({ command: 'deleteSession' })).code, 'COMMAND_NOT_ALLOWED');
       const { access } = conversationScope(entries);
+      const guest = { ...ownerA, uid: 'guest', owner: false };
+      for (const workspaceId of [null, 'personal']) {
+        const who = { ...guest, workspaceId };
+        assert.deepEqual((await reader.handle({ ...who, kind: 'lists' })).sessions, []);
+        assert.equal((await reader.handle({ ...who, kind: 'chat', sessionId: 'personal' })).reason, 'not_found');
+        assert.deepEqual(ids((await reader.handle({ ...ownerA, workspaceId, kind: 'lists' })).sessions), ['personal']);
+        assert.deepEqual((await reader.handle({ ...ownerA, workspaceId, kind: 'chat', sessionId: 'personal' })).messages, [saved]);
+      }
+      t.ok('個人の指定がどちらの形式でも、所有者だけが個人の会話を読める', true);
       for (const { uid, workspaceId, owner: isOwner, bots, channels: listed, people } of answers) {
         const who = { uid, workspaceId, owner: isOwner, hostOwnerUid: owner };
         const ask = q => reader.handle({ ...who, ...q });

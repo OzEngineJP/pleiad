@@ -2,7 +2,6 @@
 //
 // SDK は Anthropic の独自ライセンス（© Anthropic PBC. All rights reserved）なので、配布物（インストーラー・アプリ）には入れない。
 // 配布物では、Claude を初めて使うとき（か設定の画面）に、利用者の同意を得てから npm のレジストリから取り、データ置き場に置いて読む。
-// 前の版（SDK を同梱していた版）から Claude を使っていた人は、同意済みとみなして案内なしに取る（core/claude-sdk-legacy.mjs）。
 //   local     アプリの node_modules の SDK を読む。開発（npm で直に動かす）と試験。node_modules に SDK があればこちら
 //   download  <データ置き場>/claude-sdk/<版>/ に取ったものを読む。配布物（SDK は devDependencies なので入らない）
 // PLEIAD_CLAUDE_SDK=local|download で強制できる（配布物と同じ道を開発機で試すとき）。
@@ -20,7 +19,6 @@ import module from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { t } from './i18n.mjs';
 import { checkPin, installedSdk, installSdk, cleanupSdk, markUsed, ClaudeSdkFetchError } from './claude-sdk-install.mjs';
-import { settleLegacyConsent } from './claude-sdk-legacy.mjs';
 
 export const SDK_NAME = '@anthropic-ai/claude-agent-sdk';
 const APP_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -63,21 +61,15 @@ const consentFile = (root) => path.join(root, 'consent.json');
 export function claudeSdkConsent(root = claudeSdkRoot()) {
   try { return Boolean(JSON.parse(fs.readFileSync(consentFile(root), 'utf8'))?.acceptedAt); } catch { return false; }
 }
-/** 同意を書く。あれば書き直さない（みなし同意の reason を、後から「取得」を押しても消さない）。reason は押したのでなく、みなしたとき */
-function writeConsent(root, reason = null, evidence = null) {
+/** 同意を書く。あれば書き直さない */
+function writeConsent(root) {
   if (claudeSdkConsent(root)) return;
   fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(consentFile(root), JSON.stringify({ acceptedAt: new Date().toISOString(), ...(reason ? { reason, evidence } : {}) }));
+  fs.writeFileSync(consentFile(root), JSON.stringify({ acceptedAt: new Date().toISOString() }));
 }
-/**
- * 同意があるか。無ければ、前の版から Claude を使っていた人かを見て（一度だけ。core/claude-sdk-legacy.mjs）、そうなら同意済みとみなして書く。
- * 同意を見るところ（状態・取得・読み込み・先取り・起動の裏の取得）はこれを通す
- */
+/** 同意があるか。同意を見るところ（状態・取得・読み込み・先取り・起動の裏の取得）はこれを通す */
 export function claudeSdkConsented(env = process.env) {
-  const root = claudeSdkRoot(env);
-  if (claudeSdkConsent(root)) return true;
-  if (claudeSdkSource(env) !== 'download') return false;
-  return settleLegacyConsent({ dataDir: claudeDataDir(env), root, writeConsent: (reason, evidence) => writeConsent(root, reason, evidence) });
+  return claudeSdkConsent(claudeSdkRoot(env));
 }
 
 // ---------------------------------------------------------------- 状態と取得
@@ -143,7 +135,7 @@ export function claudeSdkErrorMessage(error) {
 export function ensureClaudeSdk({ consent = false, env = process.env } = {}) {
   if (claudeSdkSource(env) === 'local') return Promise.resolve({ source: 'local', fetched: false });
   const root = claudeSdkRoot(env);
-  if (consent) { claudeSdkConsented(env); writeConsent(root); }   // 先にみなし同意を見る（押す前から使っていた人の reason を、押した同意で隠さない）
+  if (consent) writeConsent(root);
   if (!claudeSdkConsented(env)) return Promise.reject(new ClaudeSdkFetchError('consent', 'the user has not agreed to fetch the SDK yet'));
   if (state.job) return state.job;
   const have = installedSdk(root, CLAUDE_SDK_PIN);

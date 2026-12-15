@@ -17,11 +17,9 @@ const LEGACY_ID = 'acct-legacy0000000';
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-login-server-'));
   const log = path.join(scratch, 'fake-cli.log');
-  // 前の版の置き場: 会話用のトークン（暗号化した秘密）・持ち主の照合の記録・setup-token の使い捨てフォルダ
-  await fs.writeFile(path.join(scratch, 'claude-account-secrets.json'), JSON.stringify({ version: 1, entries: { [`claude-account:${LEGACY_ID}`]: 'opaque' } }));
+  // 前の版の置き場: ログインの無いアカウント 1 件
   await fs.writeFile(path.join(scratch, 'claude-accounts.json'), JSON.stringify({ version: 1, accounts: [
-    { id: LEGACY_ID, name: '前の版', createdAt: '2026-01-01T00:00:00.000Z', tokenOrg: ORG_WORK, tokenCheckedAt: '2026-01-01T00:00:00.000Z' }] }));
-  await fs.mkdir(path.join(scratch, 'claude-login-tmp', 'scratch-1'), { recursive: true });
+    { id: LEGACY_ID, name: '前の版', createdAt: '2026-01-01T00:00:00.000Z' }] }));
   const server = await startServer({ dataDir: scratch, env: {
     PLEIAD_BACKENDS: 'fake', PLEIAD_CLAUDE_BIN: `"${process.execPath}" "${FAKE_CLI}"`, FAKE_CLAUDE_LOG: log,
     CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-from-parent-shell-should-not-leak',
@@ -33,14 +31,6 @@ export default async function (t) {
   const phase = (loginId, p, from) => c.waitFor(e => e.type === 'claudeLogin' && e.loginId === loginId && e.phase === p, { ms: 30_000, from });
   const exists = p => fs.access(p).then(() => true, () => false);
   try {
-    // ---- 前の版の会話用のトークンを消す
-    const legacyRowNow = async () => JSON.parse(await fs.readFile(path.join(scratch, 'claude-accounts.json'), 'utf8')).accounts.find(a => a.id === LEGACY_ID);
-    // 起動の後で消す（トークンのファイル → 使い捨てフォルダ → 一覧の順）。一覧まで済むのを待つ
-    for (let i = 0; i < 200 && 'tokenOrg' in ((await legacyRowNow()) ?? {}); i++) await sleep(50);
-    t.ok('起動したら、前の版の会話用のトークンのファイルを消す', !(await exists(path.join(scratch, 'claude-account-secrets.json'))));
-    t.ok('setup-token の使い捨てフォルダも消す', !(await exists(path.join(scratch, 'claude-login-tmp'))));
-    const legacyRow = await legacyRowNow();
-    t.ok('一覧から持ち主の照合の記録を消し、アカウントは残す', legacyRow?.name === '前の版' && !('tokenOrg' in legacyRow) && !('tokenCheckedAt' in legacyRow));
     const legacy = (await c.cmd('claudeAccounts')).accounts.find(a => a.id === LEGACY_ID);
     t.ok('ログインの無い前の版のアカウントは「ログインがまだ」で、トークンの項目は無い', legacy?.usageLogin === false && !('hasToken' in legacy) && !('tokenCheck' in legacy), JSON.stringify(legacy));
 

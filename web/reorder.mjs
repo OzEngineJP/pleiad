@@ -1,5 +1,5 @@
 // 一覧の行の並べ替え（取っ手を引く・押すとメニュー・↑↓ Home End）。設定 › 委譲の候補と、設定 › コンテキストの「Pleiad の指示」が同じ部品を使う
-// （docs/design-system.md「設定 › 委譲」の「候補の並べ替え」、「コンテキスト」の「Pleiad の指示の行」）。
+// （docs/design-system.md）。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { reducedMotion, switchTiming } from './motion.mjs';

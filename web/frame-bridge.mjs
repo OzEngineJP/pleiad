@@ -1,4 +1,5 @@
 // Connect the React shell to the existing drawer, view address and settings controllers.
+import { isOtherHost } from './host-ref.mjs';
 import { mountAppFrame } from './generated/react.mjs';
 import { applyDom, onLanguageChange, t } from './i18n.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
@@ -305,7 +306,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   function noteNative(address) {
     // ほかのホストの画面は URL・履歴に載せない（U-4-3 修正 3）
-    if (address?.hostId && address.hostId !== 'local') return;
+    if (isOtherHost(address?.hostId)) return;
     const tab = nativeTab();
     selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
     const host = frame().route.area;

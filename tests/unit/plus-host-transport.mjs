@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createClientTransport, createTransport } from '../../web/transport.mjs';
 import { createPlusHostTransport } from '../../web/plus-host-transport.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
+import { workspaceHostsFromPlus, pickerHosts, defaultMainHost } from '../../web/workspace-hosts.mjs';
 
 export const name = 'plus-host-transport';
 export const title = 'Plus 固定版とホストの通信契約（土台はクラウドのホスト・PC は窓の接続）';
@@ -30,8 +31,8 @@ export default async function (t) {
 }
 
 const team = { id: 'team', name: 'Team', kind: 'organization', role: 'member' };
-const personal = { id: 'personal', name: 'Personal', kind: 'personal', role: 'owner' };
-const pc = { id: 'pc-host', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
+const personal = { id: 'personal', name: 'Personal', kind: 'personal', own: true, role: 'owner' };
+const pc = { id: 'pchostzzzzzzzzzzzzz5ho3tqr', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
 const cloud = { ...pc, id: 'cloud-host', name: 'Cloud', kind: 'cloud', origin: 'https://cloud.example.test' };
 const cloudRunning = { state: 'running', relayHostId: cloud.id, relayHostKey: cloud.publicKey,
   generation: 2, origin: cloud.origin, relayUrl: 'wss://relay.example.test/v1/device' };
@@ -54,7 +55,7 @@ function waitForStatus(transport, state) {
 }
 
 // 土台はクラウドのホスト（既定は、一覧にクラウドが 1 つあり、起動している）。PC は openWindow で窓に開く
-function fixture(after, { account = basicAccount, hosts = [cloud], send, canSend, hostMemory = createHostMemory({ storage: null }) } = {}) {
+function fixture(after, { account = basicAccount, hosts = [cloud], send, canSend, hostMemory = createHostMemory({ storage: null }), wait } = {}) {
   const requests = [];
   const mounts = [];
   const transport = createPlusHostTransport({ createTransport, protocolVersion: 4, message: key => key, canSend, hostMemory,
@@ -102,7 +103,7 @@ function fixture(after, { account = basicAccount, hosts = [cloud], send, canSend
       mounts.push(mount);
       return mount;
     },
-    wait: async (_ms, signal) => signal.throwIfAborted(),
+    wait: wait ?? (async (_ms, signal) => signal.throwIfAborted()),
   });
   after(() => transport.close());
   return { transport, requests, mounts };
@@ -773,12 +774,28 @@ scenario('a never-started cloud is offered as stopped, without asking Plus for i
   await transport.connect();
   assert.equal(transport.status.state, 'cloud-stopped');
   assert.equal(transport.status.host.id, freshCloud);
+  assert.deepEqual(transport.status.host.workspaces, [{ tenantId: 'team', shared: false }]);
   assert.deepEqual(transport.status.hosts.map(host => [host.id, host.kind]), [[freshCloud, 'cloud']]);
+  assert.deepEqual(transport.status.hosts[0].workspaces, [{ tenantId: 'team', shared: false }]);
   assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false);
+  const ws = workspaceHostsFromPlus({ workspaceId: 'team', name: 'Team', hosts: transport.hosts, localId: transport.status.host.id });
+  assert.equal(ws.localShared, true);
+  assert.deepEqual(ws.hosts.map(host => host.id), [freshCloud]);
+  const local = { id: transport.status.host.id, cloud: true, name: 'クラウド' };
+  const list = pickerHosts({ local, workspace: ws, stateOf: () => 'cloud-stopped' });
+  assert.equal(defaultMainHost(list, { localId: local.id, workspace: ws }), freshCloud);
+  await transport.refreshHosts();
+  assert.deepEqual(transport.hosts.map(host => host.id), [freshCloud], 'refreshHosts keeps the never-started cloud in the workspace list');
+  assert.deepEqual(transport.hosts[0].workspaces, [{ tenantId: 'team', shared: false }]);
+  const announced = [];
+  const stop = transport.subscribeHosts(hosts => announced.push([transport.status.host.id, hosts.map(h => h.id)]));
   const waking = transport.wakeCloud();
   assert.equal(transport.status.host.id, freshCloud);
   await waking;
+  stop();
+  assert.deepEqual(announced, [[cloud.id, [cloud.id]]], 'host list and connection change together');
   assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
+  assert.deepEqual(transport.hosts.map(host => host.id), [cloud.id], 'real cloud replaces cloud:new without duplicating');
 });
 
 scenario('wakeCloud reports false when the cloud is still stopped afterwards, so callers do not wait for ready', async t => {
@@ -880,6 +897,127 @@ scenario('a shared cloud row that is already running connects when opened, and o
   assert.equal(await peer.wake(), false);
   assert.equal(states.at(-1), 'cloud-stopped');
   assert.equal(stuck.mounts.length, 1);
+});
+
+// ---- 開いたままの画面で、ホストが（30 分の静けさなどで）止まった後。チケットの要求は 404 になる。
+// 起こさずに見守り、別の人の投稿・ルーティンが起こしたらつなぎ直す。送信だけが起こす
+function gate() {
+  const waiting = [];
+  return { waiting,
+    wait: (_ms, signal) => {
+      signal.throwIfAborted();
+      return new Promise((resolve, reject) => {
+        waiting.push(resolve);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    },
+    release() { waiting.splice(0).forEach(resolve => resolve()); } };
+}
+const gone = { error: { code: 'not_found' } };
+
+scenario('an open screen whose cloud stopped shows stopped, never wakes it, and reconnects when someone else wakes it', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts, requests } = fixture(t, { wait: timer.wait,
+    send({ path }) {
+      if (path === '/session/cloud-host/team') return json(state === 'running' ? cloudRunning : { state: 'stopped' });
+      if (path.endsWith('/challenge')) return state === 'running' ? undefined : json(gone, 404);
+    } });
+  await transport.connect();
+  state = 'stopped';
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => transport.status.state === 'cloud-stopped' && timer.waiting.length === 1);
+  assert.equal(transport.status.cloudState, 'stopped');
+  assert.equal(mounts.length, 1);
+  timer.release();
+  await until(() => timer.waiting.length === 1);
+  assert.equal(transport.status.state, 'cloud-stopped', 'it keeps watching while the host stays stopped');
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'watching never wakes the host');
+  assert.equal(requests.some(request => request.path.startsWith('/session/cloud-host/') && request.method !== 'GET'), false);
+
+  state = 'running';
+  timer.release();
+  await until(() => mounts.length === 2);
+  assert.equal(mounts[1].options.hostId, cloud.id, 'the open screen mounts the host again');
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'reconnecting is not a wake');
+  assert.equal(timer.waiting.length, 0, 'the watch ended');
+});
+
+scenario('a send after the stop still wakes the cloud through wakeCloud and ends the watch', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts, requests } = fixture(t, { wait: timer.wait, account: { ...basicAccount, cloudEnabled: true },
+    send({ path }) {
+      if (path === '/session/cloud-host/team/wake') { state = 'running'; return json(cloudRunning); }
+      if (path === '/session/cloud-host/team') return json(state === 'running' ? cloudRunning : { state: 'stopped' });
+      if (path.endsWith('/challenge')) return state === 'running' ? undefined : json(gone, 404);
+    } });
+  await transport.connect();
+  state = 'stopped';
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => transport.status.state === 'cloud-stopped' && timer.waiting.length === 1);
+  assert.equal(await transport.wakeCloud(), true);
+  assert.equal(requests.filter(request => request.path.endsWith('/wake')).length, 1);
+  assert.equal(mounts.length, 2);
+  timer.release();
+  await Promise.resolve();
+  assert.equal(mounts.length, 2, 'the ended watch does not mount a second time');
+});
+
+scenario('a removed cloud still ends in access-denied while the screen watches it', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts } = fixture(t, { wait: timer.wait,
+    send({ path }) {
+      if (path === '/session/cloud-host/team') return state === 'running' ? json(cloudRunning) : json(gone, 404);
+      if (path.endsWith('/challenge')) return state === 'running' ? undefined : json(gone, 404);
+    } });
+  await transport.connect();
+  state = 'removed';
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => transport.status.state === 'access-denied');
+  assert.equal(transport.status.httpStatus, 404);
+});
+
+scenario('a shared cloud screen left open watches the stopped host without waking it, and reconnects when it runs again', async t => {
+  let state = 'running';
+  const timer = gate();
+  const { transport, mounts, requests } = fixture(t, { wait: timer.wait, hosts: [cloud, othersCloud],
+    send({ path }) {
+      if (path === sharedPath) return json(state === 'running' ? othersRunning : { state: 'stopped' });
+      if (path.endsWith('/challenge') && path.includes(othersCloud.id)) return state === 'running' ? undefined : json(gone, 404);
+    } });
+  await transport.connect();
+  const states = [];
+  transport.openConnection(othersCloud.id, { onState: event => states.push(event.state) });
+  await until(() => mounts.length === 2);
+  state = 'stopped';
+  await mounts[1].tickets();
+  mounts[1].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => states.at(-1) === 'cloud-stopped' && timer.waiting.length === 1);
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false);
+  state = 'running';
+  timer.release();
+  await until(() => mounts.length === 3);
+  assert.equal(mounts[2].options.hostId, othersCloud.id);
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false);
+});
+
+scenario('a PC connection that gets a ticket 404 is not treated as a stopped cloud', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, pc], send({ path }) {
+    if (path.endsWith('/challenge') && path.includes(pc.id)) return json(gone, 404);
+  } });
+  await transport.connect();
+  const states = [];
+  transport.openConnection(pc.id, { onState: event => states.push(event.state) });
+  await until(() => mounts.length === 2);
+  await mounts[1].tickets();
+  mounts[1].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => states.includes('access-denied'));
+  assert.equal(states.includes('cloud-stopped'), false);
 });
 
 scenario('a PC connection has no wake, and my own cloud row is never opened as a shared connection', async t => {

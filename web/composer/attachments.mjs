@@ -1,4 +1,4 @@
-// 入力欄の添付（Chats の入力欄とチャンネル・スレッドの入力欄が共有する。docs/design-system.md「入力欄の編集欄」・「添付の出どころ」）。
+// 入力欄の添付（Chats の入力欄とチャンネル・スレッドの入力欄が共有する。docs/design-system.md）。
 // 入力欄 1 つ分の持ち物: 添付の実体（パス・名前・出どころ）・送っている途中のもの（仮の ID）・
 // 字の欄の札（web/md-editor.mjs の原子）へ渡す口・貼り付け・ドロップ・送れない理由。添付は札だけで見せる（一覧の面・入口は持たない）。
 // 違いは引数で受ける: 持ち主（下書きの key）・置き場の分け先・添付の実体の置き場（Chats は state.attached）・ボタンと隠した file input を
@@ -13,7 +13,7 @@ import { createAttachmentOperations } from '../attachment-operations.mjs';
 import { attachFolderHints } from '../composer-layout.mjs';
 import { attachedKey, composeBody } from '../channels/ch-attach-model.mjs';
 
-/** 添付の + （入力欄の行の先頭。docs/design-system.md「入力欄と上端」） */
+/** 添付の + （入力欄の行の先頭。docs/design-system.md） */
 export const PLUS = 'M12 5v14M5 12h14';
 
 /** 添付の画像を大きく見る URL（/local-file。認証はクッキー）。パスが無ければ縮小の data URI */

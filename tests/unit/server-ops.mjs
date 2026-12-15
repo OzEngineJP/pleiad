@@ -20,6 +20,18 @@ export default async function (t) {
       && status.locale.lang === 'ja' && status.running === 0, JSON.stringify(status));
     t.ok('args を省いても {} として通る', (await c.cmd('invoke', { op: 'app.status' })).running === 0);
 
+    // 人の操作の印（app.userActive）: 画面が知らせるまでは null。裏の読み取り（app.status・app.running）は時計を動かさない
+    t.ok('画面が知らせるまで userIdleMs は null', status.userIdleMs === null, JSON.stringify(status));
+    await c.cmd('invoke', { op: 'app.running', args: {} });
+    t.ok('裏の読み取りは人の操作に数えない', (await c.cmd('invoke', { op: 'app.status', args: {} })).userIdleMs === null);
+    const marked = await c.cmd('invoke', { op: 'app.userActive', args: {} });
+    t.ok('app.userActive は印を残す', marked.recorded === true, JSON.stringify(marked));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const idle = (await c.cmd('invoke', { op: 'app.status', args: {} })).userIdleMs;
+    t.ok('userIdleMs は印からの経過（ミリ秒の整数）になり、時間とともに伸びる', Number.isInteger(idle) && idle >= 50 && idle < 30_000, String(idle));
+    await c.cmd('invoke', { op: 'app.userActive', args: {} });
+    t.ok('もう一度知らせると経過が縮む', (await c.cmd('invoke', { op: 'app.status', args: {} })).userIdleMs < idle);
+
     const miss = await c.cmd('invoke', { op: 'nothing.here', args: {} }).catch((e) => e);
     t.ok('無い操作は NOT_FOUND（code 付きの失敗）', miss.code === 'NOT_FOUND' && miss.message.includes('nothing.here'), `${miss.code} ${miss.message}`);
 

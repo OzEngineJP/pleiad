@@ -19,6 +19,7 @@ export const STOPPED_OPS = {
   'app.reportSlow': 'background',
   'app.running': 'background',
   'app.status': 'background',
+  'app.userActive': 'background',
   'attachments.cancelImport': 'unavailable',
   'attachments.importImage': 'wake',
   'bots.create': 'wake',

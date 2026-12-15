@@ -1,3 +1,4 @@
+import { isOtherHost } from './host-ref.mjs';
 import { notify } from './file-actions.mjs';
 import { usableReport } from './agent-usable.mjs';
 import { createRowKit } from './agent-row-core.mjs';
@@ -247,7 +248,7 @@ export function createAgentAuthentication(dependencies) {
   }
 
   /**
-   * ターンがログインの期限切れ（401）で失敗した行を、何が切れたかの一文と直す入口にする（docs/design-system.md「ログインの期限切れ」）。
+   * ターンがログインの期限切れ（401）で失敗した行を、何が切れたかの一文と直す入口にする（docs/design-system.md）。
    * CLI のログインなら、設定の行にも期限切れを出す（server も覚えている。開いていない窓は次の authStatus で知る）
    */
   function authFailureRow(node, ev) {
@@ -258,7 +259,9 @@ export function createAgentAuthentication(dependencies) {
     const before = auth.mode === 'cli' ? auth.email ?? state.auth.get(ev.backend)?.account ?? null : null;
     const accountName = auth.accountId ? accountList(ev.backend).find(a => a.id === auth.accountId)?.name ?? '' : '';
     // 別のホストの会話の失敗: ログインもアカウントの開き直しもそのホストの PC のこと。この PC のログインを始めず、設定の行も触らない
-    const elsewhere = Boolean(ev.sessionId) && (dependencies.hostOfSession?.(ev.sessionId) ?? 'local') !== 'local';
+    let sessionHost = null;
+    try { sessionHost = ev.sessionId ? dependencies.hostOfSession?.(ev.sessionId) ?? null : null; } catch { /* 持ち主が分からない会話は、この PC のものとして扱わない（別のホストとも決めない） */ }
+    const elsewhere = isOtherHost(sessionHost);
     const row = paintAuthFailure(node, {
       auth, pristine, agent, accountName, before, remote: Boolean(window.plyRemote) || !b, elsewhere,
       login: () => authLogin(b, { fromRow: true }),
@@ -368,7 +371,7 @@ export function createAgentAuthentication(dependencies) {
   }
 
   // ---------------------------------------------------------------- 入力欄の combo
-  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
+  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md）。
 
   /**
    * 互換の接続先の会話で Web 検索が失敗したら、そのカードに理由を一文足す（画面 4）。

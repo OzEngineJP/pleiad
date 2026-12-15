@@ -13,6 +13,7 @@ import { createConversationBootTitle } from '../conversation-startup.mjs';
 import { createSaveOperation } from '../generated/store.mjs';
 import { endpointOf } from '../agent-connections.mjs';
 import { app } from '../client-app.mjs';
+import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 /**
  * 小さい一覧に必ず入れておく、通知で開く会話・画面に出している会話の数（上限を超えたら古い方から外す）。
@@ -86,8 +87,8 @@ export function wireLists() {
     transport: app.hostTransport, uiStore: app.uiStore, updateHeaderEntry: app.updateHeaderEntry,
     // ほかのホスト（止まったクラウドを含む）で開いている会話の題。開いたホストから読んだ行（実行中）か、脇の一覧が持つ行
     remoteTitle: id => {
-      const host = app.hostRouter?.currentHostId ?? 'local';
-      return host === 'local' ? null : app.openRemote?.peek(id)?.title ?? app.side?.remoteRow(host, id)?.title ?? null;
+      const host = app.hostRouter?.currentHostId;
+      return !host || isOwnHost(host) ? null : app.openRemote?.peek(id)?.title ?? app.side?.remoteRow(host, id)?.title ?? null;
     },
   }));
   app.bootHold = null; app.rememberedTitle = "";
@@ -106,10 +107,9 @@ export function wireLists() {
     listKeep.set(id, typeof hostId === 'string' && hostId ? hostId : null);
     if (listKeep.size > LIST_KEEP_MAX) listKeep.delete(listKeep.keys().next().value);
   };
-  // 今の会話の宛先は、開いたときにルーターが覚える（web/host-router.mjs の setCurrent）。ルーターが無い（1 つのホストだけの）画面は全部が手元
+  // 今の会話の宛先は、開いたときにルーターが覚える（web/host-router.mjs の setCurrent）。宛先が決まらない会話は NO_HOST で失敗する
   const hostRoutes = {
-    hostOfSession: id => app.hostRouter?.hostOfSession(id) ?? 'local',
-    normalizeHost: hostId => app.hostRouter?.normalizeHost(hostId) ?? (hostId || 'local'),
+    hostOfSession: id => app.hostRouter.hostOfSession(id),
   };
   app.clientSessionList = createClientSessionList({
     listWindow: {
@@ -143,6 +143,8 @@ export function wireLists() {
   // つなぎ直したら、見えていない一覧は小さい一覧から頼み直す。通知で開く会話（取り出して返す）は、その一覧に必ず入れる
   app.reconnectListWindow = () => {
     app.sessionList.reconnected();
+    // 端末に残っている保存前の下書き（更新・再起動の前に送れなかった分）も、つながったホストへ送り直す
+    void app.drafts.flush();
     const wanted = app.mobileNotify.takeOpenTarget();
     app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? null : wanted?.hostId);
     return wanted;
@@ -187,7 +189,8 @@ export function wireLists() {
 
   app.chatDelivery.initSender();
 
-  const local = app.hostConnections.hostConnection('local');
+  // 自分のホストの口。自分の ID は接続の hello で分かるので、分かった時点で口を張って状態を追う
+  let local = null;
   let lastState;
   const syncLocal = state => {
     if (state === lastState) return;
@@ -218,8 +221,17 @@ export function wireLists() {
       void refresh();
     }
   };
-  const offLocal = local.onState(syncLocal);
-  syncLocal(local.state);
+  let offLocal = () => {};
+  const attachLocal = () => {
+    if (local) return true;
+    const id = ownHostIdOrNull();
+    if (!id) return false;
+    local = app.hostConnections.hostConnection(id);
+    offLocal = local.onState(syncLocal);
+    syncLocal(local.state);
+    return true;
+  };
+  const offHello = attachLocal() ? () => {} : app.transport.subscribe?.(frame => { if (frame.kind === 'ready' && attachLocal()) offHello?.(); }) ?? (() => {});
   const offStatus = app.plusHost?.subscribeStatus(({ state }) => {
     if (state === 'cloud-stopped' || state === 'cloud-starting' || state === 'ready') {
       app.controls.paint();
@@ -227,7 +239,7 @@ export function wireLists() {
       if (app.submittingMessages.has(null)) app.paintOutbox();
     }
   });
-  return () => { offLocal(); offStatus?.(); };
+  return () => { offHello(); offLocal(); offStatus?.(); };
 }
 function jumpToConversation(location) { return app.jumpToHistory(location); }
 function rowConnItems(...args) { return app.rowConnectionMenu.rowConnItems(...args); }

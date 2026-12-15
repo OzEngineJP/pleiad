@@ -1,4 +1,4 @@
-// チャンネルの流れ（W2。docs/design-system.md「チャンネルの流れ」、モック 02）。
+// チャンネルの流れ（W2。docs/design-system.md、モック 02）。
 // #channelsBody の中に section#chFeed.ch-feed を作る: 投稿の列（.ch-log）と入力欄（#chFeedComposer）。見出し（# 名前・目的・メンバー）は
 // メインの頭（#channelsView > .top）に出す。読み書きはすべて channels.* の操作を invoke で呼ぶ（新しい WS コマンドは足さない）。
 // 出来事 channelPost・channelReaction・channelThread・channelRead・channelsChanged・botsChanged で、その場で描き直す。
@@ -42,6 +42,7 @@ import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs
 import { liveRun, usageArg, runVocab } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -122,7 +123,7 @@ export function createFeed(host) {
   // 待ち一覧の初回描画後に作業ボタンを隠すので、空になった帯もここで閉じる。
   composer.syncStripVisible();
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => composer.syncStripVisible() });
-  // ボード（docs/design-system.md「チャンネルのボード」）。投稿の列・入力欄と同じ #chFeed の中に置き、root.dataset.view で入れ替える（CSS）
+  // ボード（docs/design-system.md）。投稿の列・入力欄と同じ #chFeed の中に置き、root.dataset.view で入れ替える（CSS）
   const board = createChannelBoard();
   const viewSwitch = createChannelViewSwitch();
   let viewPref = readChannelView();
@@ -353,7 +354,7 @@ export function createFeed(host) {
     if (ch.kind !== 'direct') x(members);
     // チャンネルとダイレクトメッセージの通話
     if (calls) x(updateCall());
-    if (ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, S.hostId ?? 'local'));   // ［ルーティン n］（W5）
+    if (ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, hostOrOwn(S.hostId)));   // ［ルーティン n］（W5）
     if (dmBot) x(todoEntry);
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));
@@ -637,6 +638,30 @@ export function createFeed(host) {
     if (!S.summaries[id]?.count) return statusIdOfRow(id, r);
     return r ? [r.unread, r.statusId, r.title, r.autoTitle, r.cwd].join('\n') : '';
   };
+  /**
+   * 目次の行（channels.threads）の読みを、流れに読み込んだ根の返信の数・スレッドの状態へ当てる。
+   * 要約の行（N 件の返信・作業中）は出来事（channelPost・channelThread）で動くので、取りこぼした・順が前後した分が残る。
+   * 返信の数が 0 とそれ以外をまたいだら true（行ごと描き直す）
+   */
+  function adoptRow(id, r) {
+    if (!S.index.has(id)) return false;
+    const th = S.threads[id];
+    // 動いていないスレッドの行は live を持たない。出来事の写しに前の live が残ると「作業中」が消えない（{ ...row, ...th } は欠けた欄を足さない）
+    if (th && (th.state !== r.state || JSON.stringify(th.live ?? null) !== JSON.stringify(r.live ?? null))) {
+      const next = { ...th, state: r.state };
+      if (r.live) next.live = r.live; else { delete next.live; delete next.liveSince; }
+      S.threads[id] = next;
+    }
+    if (!Number.isFinite(r.count)) return false;
+    const s = S.summaries[id];
+    const was = s?.count ?? 0;
+    if (was === r.count) return false;
+    if (r.count > 0) S.summaries[id] = { count: r.count, lastAt: Math.max(s?.lastAt ?? 0, r.lastAt ?? 0), authors: s?.authors ?? [] };
+    else delete S.summaries[id];
+    if (!was || !r.count) return true;
+    repaint(id);
+    return false;
+  }
   async function loadRows() {
     clearTimeout(rowsTimer);
     if (!['channel', 'direct'].includes(S.channel?.kind)) { S.rows = new Map(); return; }
@@ -647,7 +672,14 @@ export function createFeed(host) {
       const prev = S.rows;
       S.rows = new Map((got?.threads ?? []).filter((r) => r.channelId === S.id).map((r) => [r.threadId, r]));
       pendingThreads = pendingThreads.filter((p) => !landed(p));
-      for (const [id, r] of S.rows) if (rowSig(id, prev.get(id)) !== rowSig(id, r) && postEls.has(id)) repaint(id);
+      // 目次は返信の数・状態・動いている bot の最新の読み。出来事を取りこぼした・順が前後した分は、ここで正す
+      const crossed = new Set();
+      for (const [id, r] of S.rows) {
+        if (adoptRow(id, r)) crossed.add(id);
+        if (rowSig(id, prev.get(id)) !== rowSig(id, r) && postEls.has(id)) repaint(id);
+      }
+      if (crossed.size) paintAll();
+      workChanged();
       paintBoard();
     } catch { /* 目次が読めなくても投稿は読める。札・未読の点を出さないだけ */ }
   }
@@ -663,7 +695,9 @@ export function createFeed(host) {
     const row = ['channel', 'direct'].includes(S.channel?.kind) ? S.rows.get(id) : null;
     const th = S.threads[id];
     if (!row && !th) return null;
-    return threadMarkState({ ...row, ...th, unread: row?.unread ?? false }, host.state ?? {}, { remote: Boolean(S.hostId) });
+    // 動いていないスレッドの写しは live を持たない。出来事の写し（th）が新しいので、欠けた live は行の古い値で埋めない
+    const live = th ? { live: th.live, liveSince: th.liveSince } : {};
+    return threadMarkState({ ...row, ...th, ...live, unread: row?.unread ?? false }, host.state ?? {}, { remote: Boolean(S.hostId) });
   }
   function cachedNodes(scope, id, state, make) {
     const sig = markSig(state);
@@ -722,7 +756,7 @@ export function createFeed(host) {
     return threadMenuItems({ t, row, statuses: statusSet(), writable: organizable(), act: threadActs(writes, id, {
       notify, botName: (botId) => S.bots.get(botId)?.name ?? botId, renamed: reloadRows }) });
   }
-  // ---------------------------------------------------------------- ボード（docs/design-system.md「チャンネルのボード」。web/ui/channels/ChannelBoard.tsx）
+  // ---------------------------------------------------------------- ボード（docs/design-system.md。web/ui/channels/ChannelBoard.tsx）
   // 表示（投稿｜ボード）・並べ方（列｜縦）・畳んだ節は、この機械の localStorage に 1 つ（channel-view-prefs.mjs）。開くたびに読み直す
   const boardable = () => S.channel?.kind === 'channel' && Array.isArray(S.channel.threadStatuses);
   const boardOn = () => boardable() && viewPref.view === 'board';
@@ -773,7 +807,7 @@ export function createFeed(host) {
         viewPref = writeChannelView({ fold: nextFold(viewPref.fold, names, [...mine]) });
         paintBoard();
       },
-    }, `${S.hostId ?? 'local'}:${S.id}`);
+    }, `${hostOrOwnOrNull(S.hostId)}:${S.id}`);
   }
   function setView(view) {
     viewPref = writeChannelView({ view });
@@ -868,7 +902,7 @@ export function createFeed(host) {
   }
   window.matchMedia?.('(max-width: 700px)').addEventListener?.('change', () => { if (S.ready && !root.hidden) paintView(); });
 
-  // ---- ボードから新しいスレッドを始める（頭の ＋。docs/design-system.md「チャンネルのボード」の「新しいスレッド」）
+  // ---- ボードから新しいスレッドを始める（頭の ＋。docs/design-system.md）
   // 入力欄はいつもの部品（下書き・@・/・添付・送り方はそのまま）。行き先の列・節の先頭に置き場を開き、送るとその状態のスレッドになる。
   // 閉じても（× ・Esc）下書きは残る。別の ＋ を押すと、書きかけのまま行き先だけ移る
   const firstLineOf = (text) => String(text ?? '').split('\n').map((s) => s.trim()).find(Boolean) ?? '';
@@ -1343,7 +1377,7 @@ export function createFeed(host) {
     },
     show(view) {
       if (view?.kind !== 'channel' || !view.id) { this.hide(); return; }
-      const hostId = typeof view.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : null;
+      const hostId = typeof view.hostId === 'string' && view.hostId && !isOwnHost(view.hostId) ? view.hostId : null;
       const same = S.id === view.id && S.hostId === hostId && S.ready;
       S.id = view.id;
       S.hostId = hostId;

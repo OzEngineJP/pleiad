@@ -84,6 +84,7 @@ import { Notice } from '../call/contract.mjs';
 import { createThreadStore, emptyThread, threadKey, threadTitle } from './threads.mjs';
 import { createPersonReads } from './reads-by.mjs';
 import { isBotMention, parseMentions, personMention, YOU } from './mentions.mjs';
+import { inWorkspace } from '../../web/workspace-key.mjs';
 
 export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
 /** 失敗した返事の理由（Post.failure）の長さの上限。返事の場所に 1 行で出す */
@@ -258,9 +259,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   // （書く側が分からない呼び出し = 画面・bot の中の処理は、今までどおり全部）
   const botsOf = async (channel, actorWorkspaceId) => {
     const all = await bots();
-    if (channel.home) return actorWorkspaceId === undefined ? all : all.filter((b) => (b.workspaceId ?? null) === actorWorkspaceId);
+    if (channel.home) return actorWorkspaceId === undefined ? all : all.filter((b) => inWorkspace(b, actorWorkspaceId));
     const ws = workspaceOfChannel(channel, all);
-    return all.filter((b) => (b.workspaceId ?? null) === ws);
+    return all.filter((b) => inWorkspace(b, ws));
   };
 
   /**
@@ -330,7 +331,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   /** メンバーは同じ PC の bot で、チャンネルと同じワークスペースのものだけ（ほかのワークスペースの bot は無い bot と同じ断り方） */
   async function checkMembers(ids, workspaceId = null) {
     if (!ids.length || !listBots) return;
-    const known = new Set((await bots()).filter((b) => (b.workspaceId ?? null) === (workspaceId ?? null)).map((b) => b.id));
+    const known = new Set((await bots()).filter((b) => inWorkspace(b, workspaceId)).map((b) => b.id));
     const unknown = ids.filter((id) => !known.has(id));
     if (unknown.length) throw invalid(`unknown bot: ${unknown.join(', ')}`);
   }
@@ -985,7 +986,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId, status, actorProofRef }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, waitId, failure, notice, answerTo, actorWorkspaceId, status, actorProofRef }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       author = stampAuthor(author);
@@ -1060,7 +1061,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const saved = await store.append(channelId, { op: 'post', post });
       const updated = await store.updateChannel(channelId, (c) => ({ ...c, lastPostAt: Math.max(c.lastPostAt ?? 0, at) })) ?? channel;
       // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
-      emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
+      emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(waitId ? { waitId } : {}), ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
       // 新しいスレッドの状態（脇の状態の絞り込みを引き継ぐ）。根の投稿ができた直後に付ける
       // チャンネル（一時チャットを除く）は、そのチャンネルの状態の組に同じ名前があるときだけ付ける（チャットの状態の名前から状態を作らない）
       if (status && !usesStatusSet(channel)) emitThread(await threadStore.update(channelId, saved.id, { status: String(status) }));

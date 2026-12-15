@@ -5,6 +5,7 @@ import path from 'node:path';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { seedSearchData } from '../lib/search-seed.mjs';
+import { readConversationIndex, readSessions, writeConversationIndex, writeSessions } from '../lib/data-store.mjs';
 import { registry } from '../../core/ops/index.mjs';
 
 export const name = 'sessions-search-op';
@@ -19,10 +20,8 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-sessions-search-')));
   const dataDir = path.join(scratch, 'data');
   seedSearchData(dataDir, path.join(scratch, 'cwd'));
-  const indexFile = path.join(dataDir, 'conversations.json');
-  const sessionFile = path.join(dataDir, 'sessions.json');
-  const saved = JSON.parse(await fs.readFile(indexFile, 'utf8'));
-  const sessions = JSON.parse(await fs.readFile(sessionFile, 'utf8'));
+  const saved = readConversationIndex(dataDir);
+  const sessions = readSessions(dataDir);
   for (const id of ['ss-rebuilding-1', 'ss-rebuilding-2']) {
     sessions[id] = { ...sessions['ss-search'], title: id, lastModified: Date.now() };
     saved[id] = { ...saved['ss-search'], info: { ...sessions[id], sessionId: id } };
@@ -34,8 +33,8 @@ export default async function (t) {
   sessions['ss-team'] = { ...sessions['ss-gateway'], title: 'team gateway' };
   saved['ss-team'] = { ...saved['ss-gateway'], info: { ...saved['ss-gateway'].info, sessionId: 'ss-team', title: 'team gateway', workspaceId: 'tenant-a' } };
   await fs.copyFile(path.join(dataDir, 'conversations', 'ss-gateway.json'), path.join(dataDir, 'conversations', 'ss-team.json'));
-  await fs.writeFile(indexFile, JSON.stringify(saved));
-  await fs.writeFile(sessionFile, JSON.stringify(sessions));
+  writeConversationIndex(dataDir, saved);
+  writeSessions(dataDir, sessions);
   const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const search = (args) => c.cmd('invoke', { op: 'sessions.search', args });

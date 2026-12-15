@@ -1,4 +1,4 @@
-// 承認カード・質問カード（docs/design-system.md §4.5）。
+// 承認カード・質問カード（docs/design-system.md）。
 //   - 押したらサーバーが受け取るまで「◯◯を送っています…」。受け取ってから決着の一行に畳む（先に「拒否した」にしない）
 //   - 送れなかったら押す前の形に戻し、理由をカードの中に出す（会話の末尾のシステム行に逃がさない）。押し直せる
 //   - 決着後の一行に対象の要約（web/approval-summary.mjs）。押すと承認したときの入力を開ける
@@ -266,7 +266,7 @@ export default withReactHistory(async function (t) {
     const localSent = [];
     const remoteSent = [];
     const router = createHostRouter({
-      localHostId: () => 'host-local',
+      localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
       localRequestHost: async (command, args) => { localSent.push({ command, args }); return {}; },
       hostConnections: {
         hostConnection: id => ({
@@ -275,7 +275,7 @@ export default withReactHistory(async function (t) {
         }),
       },
     });
-    router.setCurrent('host-b', 's-b');
+    router.setCurrent('hostbzzzzzzzzzzzzzzq4kuqxt', 's-b');
     const unrecordedApprovals = createHistoryApprovals();
     const unrecordedCards = createHistoryApprovalCards({
       approvals: unrecordedApprovals,

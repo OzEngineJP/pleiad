@@ -1,5 +1,5 @@
 // チャンネルの通話（第 2 段 C3）の TURN の鍵。ホストが Plus から取り、合図（call.join・call.state の返り）で参加者に配る
-// （docs/specs/host.md「チャンネルの通話」）。画面・スマホは Plus を直に呼ばない。
+// （docs/specs/host.md）。画面・スマホは Plus を直に呼ばない。
 // 取り方はホストの種類で 2 つ（turnRequester で選ぶ）:
 //   - PC: オーナーのサインインと PC の証明（モデルの券と同じ証明）で POST /v1/workspace-turn-credentials { tenantId, pcProof }
 //   - 組織のクラウドのホスト: ホストの起動時の資格情報で POST /v1/cloud-runtime/turn-credentials { tenantId, cloudHostId, generation }

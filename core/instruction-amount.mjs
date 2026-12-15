@@ -1,4 +1,4 @@
-// 毎ターン最初に読み込まれる指示のうち、Pleiad が足した文の量（「① 量を見せる」、docs/design.md「指示の量」）。
+// 毎ターン最初に読み込まれる指示のうち、Pleiad が足した文の量（「① 量を見せる」、docs/design.md）。
 // 会話の右パネルの「指示の量」の面が、自分で書いた指示（記録の行の tokens）と並べて出す。
 // 数えるのは、このターンで実際にエージェントへ渡した文だけ。数え方は画面と同じ estimateTokens（実際のトークナイザーではない）
 import { estimateTokens } from '../web/token-estimate.mjs';

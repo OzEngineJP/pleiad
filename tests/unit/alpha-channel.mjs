@@ -1,4 +1,4 @@
-// α 版の配布（docs/desktop-releases.md「α 版」）: 版の種類とタグ・フィードの名前（desktop/release-channel.cjs）、
+// α 版の配布（docs/desktop-releases.md）: 版の種類とタグ・フィードの名前（desktop/release-channel.cjs）、
 // 自前の provider（desktop/update-auth.cjs）のチャンネルごとの Release の選び方、α を外したときに前の版へ戻らないこと。
 // β・安定版の利用者は、α の版番号が新しく見えても α を選ばない（公開済みの版と同じタグの読み方で示す）
 import fs from 'node:fs/promises';

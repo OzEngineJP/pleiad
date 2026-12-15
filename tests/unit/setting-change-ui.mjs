@@ -1,4 +1,4 @@
-// 設定の変更の承認カードの中身（web/setting-change.mjs。、docs/design-system.md「設定の変更の承認カード」）と通知の見出し。
+// 設定の変更の承認カードの中身（web/setting-change.mjs。、docs/design-system.md）と通知の見出し。
 // 型は computer use の承認カードと同じ（承認を待っている・太字の一文・設定画面と同じ名前と値・理由・⚠・ボタンは「拒否」と「変更を許可」）。
 // 置き場と押したときの動き（受領証つきの resolvePermission・畳み方）は実ブラウザーで見る（tests/browser/setting-approval.cjs）。
 //
@@ -34,10 +34,10 @@ export default async function (t) {
   // プラグインの設定は 4 つの画面に分かれている。path に種類が入っていればその画面、無ければ指示の画面
   const sec = (path) => labelOf(path).section;
   t.ok("プラグインの設定の節: 種類が path にあればその画面（Skills・MCP・Hooks）、無ければ指示",
-    sec("context.default") === "指示" && sec("addedContext.skill.x") === "Skills" && sec("context.mcp.off") === "外部 MCP"
+    sec("context.default") === "指示" && sec("context.skill.x") === "Skills" && sec("context.mcp.off") === "外部 MCP"
     && sec("mcp.servers") === "外部 MCP" && sec("hooks.rows") === "Hooks" && sec("plyInstructions") === "指示",
-    [sec("context.default"), sec("addedContext.skill.x"), sec("context.mcp.off"), sec("mcp.servers"), sec("hooks.rows")].join(" / "));
-  t.ok("プラグインの設定でも辞書に無ければキーを等幅で出す", labelOf("addedContext.skill.x").mono === true && labelOf("plyInstructions").mono === false);
+    [sec("context.default"), sec("context.skill.x"), sec("context.mcp.off"), sec("mcp.servers"), sec("hooks.rows")].join(" / "));
+  t.ok("プラグインの設定でも辞書に無ければキーを等幅で出す", labelOf("context.skill.x").mono === true && labelOf("plyInstructions").mono === false);
 
   const body = changeBody(c);
   const keyEl = body.querySelector(".ap-key");

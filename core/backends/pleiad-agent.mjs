@@ -18,6 +18,8 @@ import { PlusError } from '../plus/client.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
 import { ACTOR_PROOF_STOP_CODES as ACTOR_PROOF_STOPS } from '../plus/actor-proofs.mjs';
 import { managedFailure, managedFailureBody, managedRetryWait, waitForRetry } from './pleiad-agent-retry.mjs';
+import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
+import { CHILD_PREFIX, HOLDER_ENV, heldChunks, historyLines } from './pleiad-agent-held.mjs';
 
 const ID = 'pleiad-agent';
 const require = createRequire(import.meta.url);
@@ -111,31 +113,62 @@ export function historyMessages(messages) {
   return rows;
 }
 
-function liveEvents(emit, trigger) {
+const DELTA_EVENTS = new Set(['assistant.message.delta', 'assistant.reasoning.delta']);
+
+/**
+ * 子の出来事を画面の出来事にする。付け直したターン（無停止の更新）だけ、本文と考えの差分を発言ごとに控える（hold）:
+ * 更新で落ちた回のモデルの応答は、新しいサーバーが model.retry で取り直し、途中まで流れていた発言は assistant.message.reset で捨てられる。
+ * 画面へ流した本文は取り消せないので、取り直しの結果が分かる（reset・別の出来事・回の終わり）まで流さない。
+ * replaying は、今の行が保持役の記録の再生か（再生の出来事は画面へ出さず、状態だけを作る）
+ */
+function liveEvents(emit, trigger, replaying = () => false) {
   const textIds = new Set();
   const computerCalls = new Set();
   const usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
   let costKnown = true;
-  return event => {
+  let holding = false;
+  const held = new Map();
+  const deltaOut = (messageId, event) => {
+    if (!holding) return emit(event, replaying() ? { replay: true } : undefined);
+    if (!held.has(messageId)) held.set(messageId, []);
+    held.get(messageId).push({ event, replay: replaying() });
+  };
+  const flush = () => {
+    for (const items of held.values()) for (const item of items) emit(item.event, item.replay ? { replay: true } : undefined);
+    held.clear();
+  };
+  const out = event => emit(event, replaying() ? { replay: true } : undefined);
+  const handle = event => {
+    if (holding && !DELTA_EVENTS.has(event.type)) {
+      if (event.type === 'assistant.message.reset') {
+        held.delete(event.messageId);
+        textIds.delete(event.messageId);
+        if (!replaying()) holding = false;
+        return;
+      }
+      // reset 以外の出来事が来たら、取り直しは無かった（応答は最後まで届いていた）
+      flush();
+      if (!replaying()) holding = false;
+    }
     switch (event.type) {
       case 'assistant.message.delta':
         textIds.add(event.messageId);
-        emit({ type: 'text.delta', text: event.deltaText });
+        deltaOut(event.messageId, { type: 'text.delta', text: event.deltaText });
         break;
       case 'assistant.reasoning.delta':
-        emit({ type: 'thinking.delta', text: event.deltaText });
+        deltaOut(event.messageId, { type: 'thinking.delta', text: event.deltaText });
         break;
       case 'assistant.message.completed': {
         const text = textOf(event.content);
         const streamed = textIds.delete(event.messageId);
-        if (!streamed && text) emit({ type: 'text.delta', text });
-        if (streamed || text) emit({ type: 'text.end', uuid: event.messageId });
+        if (!streamed && text) out({ type: 'text.delta', text });
+        if (streamed || text) out({ type: 'text.end', uuid: event.messageId });
         break;
       }
       case 'tool.call.scheduled': {
         const computer = isComputerTool(event.name);
         if (computer) computerCalls.add(event.toolCallId);
-        emit({ type: 'tool.start', id: event.toolCallId, name: event.name,
+        out({ type: 'tool.start', id: event.toolCallId, name: event.name,
           input: computer ? computerToolInput(event.name, event.args) : event.args });
         break;
       }
@@ -144,14 +177,14 @@ function liveEvents(emit, trigger) {
         const raw = computerCalls.delete(event.toolCallId) && event.result?.data?.response;
         const display = raw ? computerResult(mcpText(raw), text => ({ text }))
           : { text: typeof text === 'string' ? text : JSON.stringify(text) };
-        emit({ type: 'tool.result', id: event.toolCallId, ...display, isError: !event.ok });
+        out({ type: 'tool.result', id: event.toolCallId, ...display, isError: !event.ok });
         break;
       }
       case 'compact.started':
-        emit({ type: 'compaction', phase: 'start', trigger });
+        out({ type: 'compaction', phase: 'start', trigger });
         break;
       case 'compact.applied':
-        emit({ type: 'compaction', phase: 'complete', trigger, summary: event.summary, compacted: event.compacted !== false });
+        out({ type: 'compaction', phase: 'complete', trigger, summary: event.summary, compacted: event.compacted !== false });
         break;
       case 'usage.recorded':
         usage.inputTokens += event.inputTokens ?? 0;
@@ -159,10 +192,16 @@ function liveEvents(emit, trigger) {
         usage.cachedTokens += event.cacheReadTokens ?? 0;
         costKnown &&= Number.isFinite(event.costUsd);
         usage.costUsd = costKnown ? (usage.costUsd ?? 0) + event.costUsd : null;
-        emit({ type: 'usage', ...usage });
+        out({ type: 'usage', ...usage });
         break;
     }
   };
+  return Object.assign(handle, {
+    // 付け直しの前に呼ぶ（本文を控え始める）
+    hold() { holding = true; },
+    // 取り直しが要らないと分かった・回が終わった: 控えた分を流して、控えをやめる
+    release() { flush(); holding = false; },
+  });
 }
 
 // Keep authentication in the parent, including when a provider returns an error.
@@ -292,18 +331,32 @@ async function replyToHook(runner, frame, signal) {
   }
 }
 
+// adopt は付け直し（{ source, card }。adoptTurn だけが渡す）。無ければ普通のターン（保持役に載せるかは acp-held.mjs の heldAcpPlan が決める）
 async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model, mode, effort, endpoint, emit, onPromptDelivered,
   signal: controller, control, askPermission, agentRuntime, contextRuntime, controlRuntime, shellRuntime,
   computerRuntime, browserRuntime, browserInstructions, pendingDecision, addedInstructions, botInstructions, visualizeInstructions,
-  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError }) {
+  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError, restoredSteers }, adopt = null) {
   const signal = controller?.signal;
   const cli = cliPath();
   if (!cli) throw new Error('Configure the Pleiad Agent executable first');
+  // 付け直しに要る、再生では作れないもの（backendCard が置いた分）
+  const resumed = adopt?.card?.pleiadAgent;
+  if (adopt) {
+    if (!adopt.card?.held || !resumed?.turnId || typeof adopt.source?.write !== 'function') throw new Error('pleiad-agent: the turn was not on the holder');
+    hostSessionId = resumed.hostSessionId ?? undefined;
+    trigger = resumed.trigger ?? undefined;
+    model = resumed.model;
+  }
   const conversation = hostSessionId ?? sessionId ?? messageId;
   if (active.has(conversation)) throw new Error('A Pleiad Agent turn is already active for this conversation');
   active.add(conversation);
-  const id = pendingDecision?.turnId ?? messageId ?? randomUUID();
-  const pendingSteers = new Map();
+  const id = resumed?.turnId ?? pendingDecision?.turnId ?? messageId ?? randomUUID();
+  const pendingSteers = new Map(restoredSteers?.map(item => [item.id, true]));
+  // 付け直しの履歴（印から ack まで。保持役の記録）で見つけた、まだ答えが無いもの
+  const replayed = { decisions: new Map(), request: null };
+  const state = { replay: false };
+  const replayOption = () => state.replay ? { replay: true } : undefined;
+  let held = null;
   const requests = new Map();
   const decisions = new Map();
   const modes = new Map();
@@ -320,10 +373,11 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     onManagedError?.(failure);
   };
   let hostMode = mode ?? 'default';
-  let agentMode = hostMode;
+  let agentMode = resumed?.agentMode ?? hostMode;
   let deferredMode = null;
   const sendMode = next => {
     agentMode = next;
+    control?.touch?.();
     const request = randomUUID();
     return new Promise(resolve => {
       const timer = setTimeout(() => settle(false), 3000);
@@ -359,12 +413,38 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     deferredMode = null;
     return next === agentMode ? true : sendMode(next);
   } };
-  let send, supportsTools = false;
+  let send, supportsTools = Boolean(resumed?.supportsTools);
   let child, closed, exit, timer, stopTimer, abort, protocolError;
   let outcome = 'error';
-  let turnSent = false;
-  let nativeId = sessionId;
-  const normalize = liveEvents(emit, trigger);
+  let turnSent = Boolean(adopt);
+  let nativeId = resumed?.nativeId ?? sessionId;
+  const normalize = liveEvents(emit, trigger, () => state.replay);
+  // 保持役に載せたターンの札の欄（server の takeCard が control.backendCard から読み、付け直す側の adoptTurn の card になる）。
+  // 付け直しに要る、再生では作れないもの: 子の session の id・今のモード・billing の外のもの
+  const backendCard = () => ({ held: true, pleiadAgent: { turnId: id, nativeId, model: modelName,
+    hostSessionId: hostSessionId ?? null, trigger: trigger ?? null, agentMode, supportsTools } });
+  let modelName = model;
+  const bindHolder = () => {
+    if (!control || !held) return;
+    control.holder = { label: card => held.label(card) };
+    control.backendCard = backendCard;
+    control.touch?.();
+  };
+  // 答えを待つ承認・質問を、人へ出す（bypass の承認は自分で通す）。付け直しで出し直すものも同じ道
+  const present = (frame, restoring = false) => {
+    if (frame.type === 'approval.request' && hostMode === 'bypass') return allowNow(frame);
+    const decision = new AbortController();
+    decisions.set(frame.id, decision);
+    if (frame.type === 'approval.request') approvals.set(frame.id, { frame, decision });
+    const decisionSignal = signal ? AbortSignal.any([signal, decision.signal]) : decision.signal;
+    void resolveDecision(frame, { sessionId: hostSessionId ?? nativeId, askPermission, signal: decisionSignal, restoring })
+      .catch(() => ({ allow: false }))
+      .then(answer => {
+        approvals.delete(frame.id);
+        if (!decisionSignal.aborted) return send({ type: frame.type.replace('.request', '.resolve'), id: randomUUID(),
+          requestId: frame.id, turnId: id, ...answer });
+      }).finally(() => decisions.delete(frame.id));
+  };
   const hooks = new AbortController();
   const hookSignal = signal ? AbortSignal.any([signal, hooks.signal]) : hooks.signal;
   let hookRunner;
@@ -399,12 +479,18 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
       getKey.invalidate = key => plus.invalidate?.(key);
     }
     if (!config.model) throw new Error('Select a Pleiad Agent model');
+    modelName = config.model;
     if (!internal) await mkdir(homeDir, { recursive: true });
     const { VERSION, readFrames, writeFrame } = await adapter(cli, 'frames');
     if (signal?.aborted) { outcome = 'aborted'; return; }
-    child = spawnCli([process.execPath, cli], ['stdio'], {
-      cwd, env: childEnvironment(), stdio: ['pipe', 'pipe', 'ignore'],
-    });
+    // 保持役に載せるか（実行場所の置き場があるときだけ。acp-held.mjs）。載せると、CLI はサーバーの入れ替えをまたいで走り続ける。
+    // 接続先（endpoint）のターンは、鍵が札に残らず新しいサーバーが渡し直せないので載せない。独立した呼び出し（internal）も載せない
+    const argv = [process.execPath, cli, 'stdio'];
+    const plan = adopt || internal || endpoint ? null : await heldAcpPlan({ dataDir, argv, envName: HOLDER_ENV });
+    if (adopt) held = createHeldAcp({ source: adopt.source, childPrefix: CHILD_PREFIX });
+    else if (plan) held = createHeldAcp({ client: plan.client, childPrefix: CHILD_PREFIX });
+    child = held ? held.start({ argv, cwd, env: childEnvironment() })
+      : spawnCli(argv.slice(0, 2), argv.slice(2), { cwd, env: childEnvironment(), stdio: ['pipe', 'pipe', 'ignore'] });
     child.on('error', () => {});
     child.stdin.on('error', () => { child.kill(); });
     closed = new Promise(resolve => child.once('close', (code) => { exit = code; resolve(); }));
@@ -419,9 +505,27 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     };
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
-    timer = setTimeout(() => child.kill(), 15000);
-    let greeted = false;
-    for await (const frame of readFrames(child.stdout)) {
+    // 付け直しは hello も open も済んでいる（印の前）。答えの無い承認の出し直しと model.retry は、履歴を読み終えたところで出す
+    const onHistory = async () => {
+      for (const frame of replayed.decisions.values()) present(frame, true);
+      replayed.decisions.clear();
+      if (replayed.request) {
+        // 子は、ヘッダの前なら同じ要求を送り直し、後なら本文を捨てて新しい要求を出す（その前に assistant.message.reset）。答え済みの id は無視する
+        void send({ type: 'model.retry', id: replayed.request.id });
+        replayed.request = null;
+      } else normalize.release();
+      if (hostMode !== agentMode) void sendMode(hostMode);
+    };
+    const chunks = held ? heldChunks(held, child, { history: adopt ? historyLines(adopt.source) : null, onHistory, state }) : child.stdout;
+    if (adopt) {
+      normalize.hold();
+      if (hooksRuntime) hookRunner = createHookRunner(hooksRuntime, {
+        base: { cwd, session_id: hostSessionId ?? nativeId }, onRun: run => emit({ type: 'hookRun', ...run }),
+      });
+      bindHolder();
+    } else timer = setTimeout(() => child.kill(), 15000);
+    let greeted = Boolean(adopt);
+    for await (const frame of readFrames(chunks)) {
       if (!greeted) {
         if (frame.type !== 'hello' || frame.version !== VERSION) throw new Error('Unsupported Pleiad Agent protocol');
         if (config.chatGpt && !frame.capabilities?.includes('openai-chatgpt')) throw new Error('Update Pleiad Agent to use ChatGPT sign-in');
@@ -454,6 +558,12 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         if (hooksRuntime) hookRunner = createHookRunner(hooksRuntime, {
           base: { cwd, session_id: hostSessionId ?? nativeId }, onRun: run => emit({ type: 'hookRun', ...run }),
         });
+        // 札を先に置き、印を打ってから書く（落ちたとき、新しいサーバーがこのターンを拾えるように）。印は子の次の出力（accepted）から
+        if (held) {
+          bindHolder();
+          await new Promise(resolve => setImmediate(resolve));
+          held.markTurn();
+        }
         await write(trigger ? { type: 'compact', id } : pendingDecision
           ? { type: 'turn.resume', id, requestId: pendingDecision.id } : { type: 'turn', id, prompt });
         turnSent = true;
@@ -473,10 +583,17 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
           };
         }
       } else if (frame.type === 'delivered' && frame.turnId === id) {
-        if (frame.id === id) onPromptDelivered?.(frame.messageId);
-        else if (pendingSteers.delete(frame.id)) emit({ type: 'userMessage.delivered', messageId: frame.id, nativeId: frame.messageId });
+        if (frame.id === id) { if (!state.replay) onPromptDelivered?.(frame.messageId); }
+        else if (pendingSteers.delete(frame.id)) emit({ type: 'userMessage.delivered', messageId: frame.id, nativeId: frame.messageId }, replayOption());
       } else if (frame.type === 'event' && frame.turnId === id) {
         normalize(frame.event);
+        if (state.replay) {
+          // 履歴の中で答えが付いたものを外す（答えの無いものだけを、履歴の後に出し直す）
+          if (frame.event?.type === 'tool.call.completed') {
+            for (const [requestId, pending] of replayed.decisions) if (pending.toolCallId === frame.event.toolCallId) replayed.decisions.delete(requestId);
+          }
+          if (!DELTA_EVENTS.has(frame.event?.type)) replayed.request = null;
+        }
         if (frame.event?.type === 'tool.call.completed') {
           for (const [requestId, toolCallId] of allowed) if (toolCallId === frame.event.toolCallId) allowed.delete(requestId);
           releaseMode();
@@ -484,32 +601,25 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
       } else if (frame.type === 'context' && frame.turnId === id && Number.isFinite(frame.estimatedTokens)) {
         const windowTokens = config.windowTokens ?? frame.estimatedTokensThreshold;
         if (Number.isFinite(windowTokens) && windowTokens > 0) {
-          emit({ type: 'contextWindow', usedTokens: frame.estimatedTokens, windowTokens });
+          emit({ type: 'contextWindow', usedTokens: frame.estimatedTokens, windowTokens }, replayOption());
         }
-      } else if (frame.type === 'hook.request' && frame.turnId === id && hookRunner) {
+        // 履歴の hook.request は、答えを返したか分からない（やり直すと副作用が二重になる）ので動かさない
+      } else if (frame.type === 'hook.request' && frame.turnId === id && hookRunner && !state.replay) {
         void replyToHook(hookRunner, frame, hookSignal).catch(() => ({ blocked: true })).then(result => {
           if (!hookSignal.aborted) return send({ type: 'hook.resolve', id: frame.id, turnId: id, ...result });
         });
       } else if ((frame.type === 'accepted' || frame.type === 'error') && modes.has(frame.id)) {
         modes.get(frame.id)(frame.type === 'accepted');
       } else if (frame.type === 'decision.cancel' && frame.turnId === id) {
+        replayed.decisions.delete(frame.id);
         decisions.get(frame.id)?.abort();
         if (allowed.delete(frame.id)) releaseMode();
-      } else if (frame.type === 'approval.request' && frame.turnId === id && hostMode === 'bypass' && !decisions.has(frame.id)) {
-        allowNow(frame);
+      } else if ((frame.type === 'approval.request' || frame.type === 'interaction.request') && frame.turnId === id && state.replay) {
+        replayed.decisions.set(frame.id, frame);
       } else if ((frame.type === 'approval.request' || frame.type === 'interaction.request') && frame.turnId === id && !decisions.has(frame.id)) {
-        const decision = new AbortController();
-        decisions.set(frame.id, decision);
-        if (frame.type === 'approval.request') approvals.set(frame.id, { frame, decision });
-        const decisionSignal = signal ? AbortSignal.any([signal, decision.signal]) : decision.signal;
-        void resolveDecision(frame, { sessionId: hostSessionId ?? nativeId, askPermission, signal: decisionSignal,
-          restoring: pendingDecision?.id === frame.id })
-          .catch(() => ({ allow: false }))
-          .then(answer => {
-            approvals.delete(frame.id);
-            if (!decisionSignal.aborted) return send({ type: frame.type.replace('.request', '.resolve'), id: randomUUID(),
-              requestId: frame.id, turnId: id, ...answer });
-          }).finally(() => decisions.delete(frame.id));
+        present(frame, pendingDecision?.id === frame.id);
+      } else if (frame.type === 'model.request' && frame.turnId === id && state.replay) {
+        replayed.request = frame;
       } else if (frame.type === 'model.request' && frame.turnId === id && !requests.has(frame.id)) {
         const request = new AbortController();
         requests.set(frame.id, request);
@@ -524,6 +634,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
           if (!request.signal.aborted) return send({ type: 'model.error', id: frame.id });
         }).finally(() => requests.delete(frame.id));
       } else if (frame.type === 'model.cancel') {
+        if (replayed.request?.id === frame.id) replayed.request = null;
         requests.get(frame.id)?.abort();
       } else if (frame.type === 'finished' && frame.turnId === id) {
         outcome = ({ ok: 'ok', duplicate: 'ok', aborted: 'aborted' })[frame.outcome] ?? 'error';
@@ -537,7 +648,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         }
         break;
       } else if (frame.type === 'error' && pendingSteers.delete(frame.id)) {
-        emit({ type: 'userMessage.dropped', messageId: frame.id });
+        emit({ type: 'userMessage.dropped', messageId: frame.id }, replayOption());
       } else if ((frame.type === 'error' && [id, openId].includes(frame.id)) || frame.type === 'fatal') {
         protocolError = 'Pleiad Agent rejected the request';
         break;
@@ -554,8 +665,12 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
     for (const decision of decisions.values()) decision.abort();
     for (const settle of modes.values()) settle(false);
     if (control) { control.steer = null; control.steerConfirms = false; control.steerAttachments = true; if (control.handle === handle) control.handle = null; }
+    normalize.release?.();
+    // ターンが終わった子は、付け直す対象から外してから止める
+    held?.endTurn();
+    if (control && held) { control.holder = null; control.backendCard = null; }
     if (child) {
-      child.stdin.end();
+      if (!held?.exited) child.stdin.end();
       const reap = setTimeout(() => child.kill(), 3000);
       await closed;
       clearTimeout(reap);
@@ -675,4 +790,8 @@ export const backend = {
   },
   compact: runTurn,
   runTurn,
+  // 付け直し（無停止の更新。acp-held.mjs）: 保持役が持つ走っているターンの続きを受ける。card は runTurn が札に置いた分（control.backendCard）、
+  // source は保持役の子（core/adopt.mjs の holderSource）。印から ack までは記録を読み直して状態を作り、答えの無い承認の出し直しと
+  // model.retry（モデルの応答の取り直し）を出してから、続きを普通に流す
+  adoptTurn: args => runTurn(args, { source: args.source, card: args.card }),
 };

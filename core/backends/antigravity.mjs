@@ -96,7 +96,7 @@ const IDLE_MS = idleDelay(process.env.PLEIAD_AGY_IDLE_MS ?? 30 * 60_000);
  *
  * **組織の管理ポリシーは skip より強い。** Gemini Enterprise の管理者が確認を求める設定にしていると、
  * `--dangerously-skip-permissions` を付けても `permission_mode` は `request-review` になり、確認の要るツールは拒否される。
- * 黙らせずに知らせる（下の adminNotice。docs/specs/host.md「組織の管理ポリシー」）
+ * 黙らせずに知らせる（下の adminNotice。docs/specs/host.md）
  */
 const MODES = {
   default: {

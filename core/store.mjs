@@ -12,22 +12,22 @@
 //   history         … いつ・誰が・何を・なぜ変えたか
 //   parent          … fork 元。Claude の forkSession は transcript 内の親子は保つが listSessions に出ない
 //   ungrouped       … 人が「グループから外した／解除した」と決めた印。グループは親子と状態から自動で決まるので、
-//                     外したことだけを覚える（docs/design-system.md §4.1）
+//                     外したことだけを覚える（docs/design-system.md）
 //   mode / model    … 承認モードとモデルの記憶（人間だけが変えられる）
 //   readAt          … 確認済みの完了時刻（completedAt のうち人が見たもの）。ホストに 1 つで、どの端末・窓から見ても同じ
-//                     （markRead。大きい方だけを採り、completedAt を超えない。docs/design.md「完了・未確認」）
+//                     （markRead。大きい方だけを採り、completedAt を超えない。docs/design.md）
 //   routing         … 委譲の子の会話が、どう選ばれたか（pleiad_delegate の返り値の routing と同じ形。core/delegation-routing.mjs）
 //   interrupted     … 中断したまま次のターンが始まっていない印 { at, reason }（reason: user|update|quit|hostAway|restart|hostRemoved）。
-//                     ターンが中断で終わったら書き、次のターンの開始で null にする（core/server.mjs。docs/design.md「中断と再開」）
+//                     ターンが中断で終わったら書き、次のターンの開始で null にする（core/server.mjs。docs/design.md）
 //   stops           … 中断（と再起動）で Pleiad が止めたもののうち、まだエージェントに伝えていないもの
 //                     { tasks: [{ key, taskId, title, status, unread, restart? }], background: [{ key, id, kind, label }],
 //                       approvals: [{ key, tool, target }], waits: [{ key, tool, target }], dropped, reason }。次のターンで 1 回だけ伝え、渡った分を消す（addStops / takeStops。
-//                     docs/design.md「中断と再開」）。waits はターンの外の待ち（Chrome の接続・ログイン）を再起動で取り下げたもの
+//                     docs/design.md）。waits はターンの外の待ち（Chrome の接続・ログイン）を再起動で取り下げたもの
 //   turnStartedAt   … 走っているターンの開始時刻。終わりで片付ける。起動時に残っていれば、落ちて終わりが記録されなかったターン（restart）
 //   compacting      … 走っている圧縮のターン { trigger, at }。終わりで片付ける。起動時に残っていれば、落ちて終わらなかった圧縮
 //                     （新しいサーバーが中断として残し、もう一度頼む）
 //   agentLocale     … 会話の言語（ja|en）。エージェントに渡す文（指示・ツールの説明・通知）の言語。会話を始めたときに
-//                     画面の言語で決め、以後は変えない（core/server.mjs。docs/design.md「多言語対応」）
+//                     画面の言語で決め、以後は変えない（core/server.mjs。docs/design.md）
 import fs from "node:fs/promises";
 import path from "node:path";
 import { dataDir as defaultDataDir } from "./paths.cjs";
@@ -39,7 +39,7 @@ import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
 import { BROWSER_SITE_LIMIT } from "../web/operation-access.mjs";
 import { FIELD_KEYS, HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
-import { PERSONAL_WORKSPACE_KEY } from "./plus/workspace-selection.mjs";
+import { PERSONAL, recordWorkspace } from "../web/workspace-key.mjs";
 
 const DIR = defaultDataDir();
 const PREFS = path.join(DIR, "prefs.json");
@@ -419,7 +419,7 @@ export async function forgetComputerApp(id) {
 // 保存は 2 つのファイルに分ける。古い版は statuses.json の最上位のキーを全部「状態の名前」として読むので、
 //   statuses.json            個人の表そのまま { [status]: { icon?, createdAt? } }（古い版と同じ平らな形。version・workspaces を足さない）
 //   statuses.workspaces.json 組織の表 { version: 2, workspaces: { <tenant id>: { [status]: { icon?, createdAt? } } } }（古い版は読まない・触らない）
-// 新しい版は両方を読み、内部ではワークスペースごと（個人は PERSONAL_WORKSPACE_KEY）の表に合わせて持つ。
+// 新しい版は両方を読み、内部ではワークスペースごと（個人は 'personal'）の表に合わせて持つ。
 // 開発中の版が statuses.json を { version: 2, workspaces } の形に書き換えた置き場は、最初に読んだときに 1 回だけ分け直す
 // （workspaces の組織分を別ファイルへ移し、個人分を平らな statuses.json へ戻す。書き換える前の写しを残す）。
 
@@ -429,7 +429,7 @@ const cleanEntry = (v) => {
   if (typeof v?.createdAt === "string" && v.createdAt) out.createdAt = v.createdAt;
   return out;
 };
-const statusWorkspaceKey = (workspaceId) => typeof workspaceId === "string" && workspaceId ? workspaceId : PERSONAL_WORKSPACE_KEY;
+const statusWorkspaceKey = (workspaceId) => recordWorkspace({ workspaceId });
 const cleanStatusMap = (value) => {
   const out = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
@@ -442,7 +442,7 @@ const isWorkspacesForm = (raw) => raw?.version === 2 && Boolean(raw.workspaces) 
 const cleanOrganizationTables = (raw) => {
   const out = {};
   if (!isWorkspacesForm(raw)) return out;
-  for (const [workspace, entries] of Object.entries(raw.workspaces)) if (workspace !== PERSONAL_WORKSPACE_KEY) out[workspace] = cleanStatusMap(entries);
+  for (const [workspace, entries] of Object.entries(raw.workspaces)) if (workspace !== PERSONAL) out[workspace] = cleanStatusMap(entries);
   return out;
 };
 let statusMigration = null;
@@ -480,7 +480,7 @@ async function migrateStatuses() {
     for (const [workspace, table] of Object.entries(existing)) merged[workspace] = { ...(merged[workspace] ?? {}), ...table };
     await writeStatusFiles({ organizations: merged });
   }
-  await writeStatusFiles({ personal: cleanStatusMap(raw.workspaces[PERSONAL_WORKSPACE_KEY]) });
+  await writeStatusFiles({ personal: cleanStatusMap(raw.workspaces[PERSONAL]) });
 }
 /** { <workspaceKey>: 表 }。個人は statuses.json（平ら）、組織は statuses.workspaces.json から合わせる */
 async function readStatusData() {
@@ -488,7 +488,7 @@ async function readStatusData() {
     if (!statusMigration) statusMigration = migrateStatuses().finally(() => { statusMigration = null; });
     await statusMigration;
   }
-  return { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(await statuses.read()), ...cleanOrganizationTables(await statusWorkspaces.read()) };
+  return { [PERSONAL]: cleanStatusMap(await statuses.read()), ...cleanOrganizationTables(await statusWorkspaces.read()) };
 }
 /** 渡した方のファイルだけを書く。個人は古い版と同じ平らな statuses.json、組織は statuses.workspaces.json（先に組織・あとで個人） */
 async function writeStatusFiles({ personal, organizations }) {
@@ -497,8 +497,8 @@ async function writeStatusFiles({ personal, organizations }) {
 }
 /** そのワークスペースの表が入っているファイルだけを書く */
 async function writeStatusTable(all, key) {
-  if (key === PERSONAL_WORKSPACE_KEY) return writeStatusFiles({ personal: all[PERSONAL_WORKSPACE_KEY] ?? {} });
-  const { [PERSONAL_WORKSPACE_KEY]: _personal, ...organizations } = all;
+  if (key === PERSONAL) return writeStatusFiles({ personal: all[PERSONAL] ?? {} });
+  const { [PERSONAL]: _personal, ...organizations } = all;
   return writeStatusFiles({ organizations });
 }
 
@@ -511,9 +511,9 @@ export function readStatusesFromObjects(statusesRaw, workspacesRaw, workspaceId 
     for (const [workspace, table] of Object.entries(existing)) {
       organizations[workspace] = { ...(organizations[workspace] ?? {}), ...table };
     }
-    all = { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(statusesRaw.workspaces[PERSONAL_WORKSPACE_KEY]), ...organizations };
+    all = { [PERSONAL]: cleanStatusMap(statusesRaw.workspaces[PERSONAL]), ...organizations };
   } else {
-    all = { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(statusesRaw), ...cleanOrganizationTables(workspacesRaw) };
+    all = { [PERSONAL]: cleanStatusMap(statusesRaw), ...cleanOrganizationTables(workspacesRaw) };
   }
   return { ...(all[statusWorkspaceKey(workspaceId)] ?? {}) };
 }

@@ -30,7 +30,7 @@ function fakeSockets() {
 async function rig(readyExtra) {
   const { FakeWebSocket, sockets } = fakeSockets();
   const hostConnections = createHostConnections({
-    localHostId: 'local-relay-id',
+    localHostId: 'localrelayidzzzzzzzzzzzzzz',
     local: { connected: true, generation: 1, ready: { protocolVersion: 4 }, request: () => Promise.resolve({}), subscribe: () => () => {}, subscribeStatus: () => () => {} },
     desktop: {
       create: hostId => createDesktopHostConnection(hostId, {
@@ -39,7 +39,7 @@ async function rig(readyExtra) {
       }),
     },
   });
-  const conn = hostConnections.hostConnection('org-cloud');
+  const conn = hostConnections.hostConnection('orgcloudzzzzzzzzzzzzzzzzzz');
   await settle();
   sockets[0].open();
   sockets[0].receive({ kind: 'ready', protocolVersion: 4, hostInstance: 'inst', ...readyExtra });

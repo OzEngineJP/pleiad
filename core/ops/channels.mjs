@@ -1,5 +1,5 @@
-// チャンネルと投稿・リアクション・スレッド（S1）の操作（`channels.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
-// id・危険度・口・引数と返りの形の契約は docs/specs/host.md「操作」。handler は `ctx.channels`（core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。
+// チャンネルと投稿・リアクション・スレッド（S1）の操作（`channels.*`）。操作の一覧の正本（docs/design.md）。
+// id・危険度・口・引数と返りの形の契約は docs/specs/host.md。handler は `ctx.channels`（core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。
 // 直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。bot の道具（投稿・リアクション）も list_ops / call_op から呼ぶ。
 //
 // 発言者（Author）は主体から決める:
@@ -28,6 +28,7 @@ import { OpError, defineOp, receiptOf } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
 import { modePosition, scopeRank } from '../modes.mjs';
+import { storedWorkspace } from '../../web/workspace-key.mjs';
 
 const D = (id, key) => `agent:ops.channels.${id}.${key}`;
 const channelId = (id) => z.string().min(1).describe(D(id, 'channelId'));
@@ -581,7 +582,7 @@ export const channelOps = [
     confirm: (_ctx, args) => ({ before: null, loosens: true, rows: [{ path: 'name', before: null, after: args.name }, { path: 'cwd', before: null, after: args.cwd ?? null }] }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'create'], positional: ['name'] } },
     // 作ったチャンネルは、主体のワークスペースのもの（個人は欄なし）。メンバーもそのワークスペースの bot だけ
-    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create({ ...args, workspaceId: ctx.actorWorkspaceId ?? null }, await authorOf(ctx))),
+    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create({ ...args, workspaceId: storedWorkspace(ctx.actorWorkspaceId) }, await authorOf(ctx))),
   }),
   defineOp({
     whenStopped: 'wake',
@@ -724,6 +725,7 @@ export const channelOps = [
       confirmedWake: z.array(z.string()).optional().describe(D('post', 'confirmedWake')),
       to: z.string().min(1).max(80).optional().describe(D('post', 'to')),
       clientId: z.string().min(8).max(100).optional().describe(D('post', 'clientId')),
+      waitId: z.string().min(1).max(100).optional().describe(D('post', 'waitId')),
       answerTo: z.string().min(1).max(100).optional().describe(D('post', 'answerTo')),
       status: z.string().trim().max(THREAD_STATUS_MAX).optional().describe(D('post', 'status')),
     }),

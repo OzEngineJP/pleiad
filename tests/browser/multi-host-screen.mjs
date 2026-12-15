@@ -135,8 +135,8 @@ try {
 
   // スレッドを開くと手元へ届く、直っていない口（報告書の F の束）
   // （H5 の watchSession・H7 の loadSession は #798 で直った）
-  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['presence', 'agentTasks'],
-    'H19（在席の presence）・H20（任せた子の agentTasks）');
+  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['agentTasks'],
+    'H20（任せた子の agentTasks）');
 
   await scenario('ほかのホストのチャンネルのスレッドを開く', async () => {
     await channelRow.click();
@@ -145,6 +145,9 @@ try {
     assert.equal(await page.locator('#chFeed').getByText('local channel root', { exact: false }).count(), 0);
     await rootPost.locator('.thread-summary').click();
     await page.locator('#chThread').getByText('remote channel reply', { exact: false }).first().waitFor(WAIT);
+    await until(() => fixture.proxy.calls.remote.some(call => call.command === 'presence'
+      && call.args.slot === 'channel' && call.args.visible
+      && call.args.sessionId === `channel:${remoteSeed.channel.id}:${remoteSeed.root.id}:`), 'スレッドの在席が相手のホストに届く');
   }, { leaks: threadLeaks });
 
   await scenario('ほかのホストのスレッドの ToDo を開く（#783）', async () => {

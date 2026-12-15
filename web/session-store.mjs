@@ -1,4 +1,5 @@
 import { createCandidateQueries } from './candidate-queries.mjs';
+import { ownHostId } from './host-ref.mjs';
 import { createAccountRequestCache } from './account-utils.mjs';
 import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.mjs';
 import { syncRequest, joinReply, OPEN_MESSAGES, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
@@ -298,7 +299,8 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     },
     async isDelegated(id) {
       if (restricted()) return false;
-      const row = await request('invoke', { op: 'sessions.get', args: { sessionId: id } });
+      // 手元の通知を一覧の取得前に開く。会話 ID だけではルーターがまだ宛先を引けない。
+      const row = await request('invoke', { op: 'sessions.get', args: { sessionId: id }, hostId: ownHostId() });
       return row?.delegated;
     },
   };

@@ -6,6 +6,7 @@ import { mountConversationPresence } from '../presence.mjs';
 import { createMobileNotifyBand } from '../generated/react.mjs';
 import { watchRemoteReason } from '../connection-status.mjs';
 import { watchShellBack } from '../client-keyboard.mjs';
+import { createUserActivityReporter } from '../user-activity.mjs';
 import { app } from '../client-app.mjs';
 
 export function wireStartup() {
@@ -17,6 +18,9 @@ export function wireStartup() {
     displayed: app.displayed, channelActions: app.channelActions, channelsUi: app.channelsUi, modalPresence: app.modalPresence,
     get shellStopped() { return app.shellStopped; }, set shellStopped(value) { app.shellStopped = value; },
   }));
+  // 人の入力（キー・クリック・タップ・ホイール）だけを、ホストへ知らせる。クラウドのホストの「30 分の静けさで止める」の物差し
+  app.userActivity = createUserActivityReporter({ send: () => app.requestHost('invoke', { op: 'app.userActive', args: {} }) });
+  app.userActivity.start();
   // 設定 › 委譲（委譲先の自動選択）。モデルの名前は入力欄と同じ語彙から
   app.clientSettings.registerSettings();
   app.clearThread();

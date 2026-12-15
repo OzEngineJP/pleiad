@@ -1,5 +1,5 @@
 #!/bin/bash
-# TestFlight へ署名した archive を上げる（.github/workflows/ios-testflight.yml、docs/ios.md「TestFlight への自動の配布」）。
+# TestFlight へ署名した archive を上げる（.github/workflows/ios-testflight.yml、docs/ios.md）。
 # 秘密はランナーの一時領域だけに復元し、終了時に消す。
 # 版は IOS_BUILD_NUMBER（CFBundleVersion。Android の versionCode と同じ git rev-list --count HEAD）と
 # IOS_MARKETING_VERSION（CFBundleShortVersionString。mobile/package.json の version）で渡す。

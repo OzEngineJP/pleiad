@@ -21,6 +21,7 @@ import { savedEvent } from './saved-text.mjs';
 import { hash53 } from './hash53.mjs';
 import { messageSig } from './history-sync.mjs';
 import { captureViewState, restoreViewState } from './view-state.mjs';
+import { ownHostIdOrNull } from './host-ref.mjs';
 
 // 読むだけの筋の行（.mw）ごとの署名と役割（readonlyThread の reuse・into）。行が捨てられれば消える
 const rowMeta = new WeakMap();
@@ -144,6 +145,7 @@ export function createMountedApprovals(dependencies) {
   const approvals = createHistoryApprovals({
     canPrune: () => !dependencies.sessionLoads.isPending(dependencies.state.displayLoad),
     onChange: (...args) => dependencies.paintWaitingCards(...args),
+    ownHostId: () => dependencies.ownHostId?.() ?? '',
   });
 
   return {
@@ -158,7 +160,7 @@ export function createHistoryRequests(dependencies) {
   const historyActions = createHistoryActions(requestHost);
 
   const requestHandoff = (...args) => {
-    let targetHost = 'local';
+    let targetHost = ownHostIdOrNull();
     try {
       if (hostForRequest) targetHost = hostForRequest(...args);
     } catch (error) {

@@ -23,6 +23,7 @@ import { createRemoteDevice } from '../../core/remote/device.mjs';
 import { CHILD_LIST_PAGE, CHILD_ROWS_PER_PARENT } from '../../web/background-model.mjs';
 import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { writeAgentTasks, writeConversationIndex, writeSessions } from '../lib/data-store.mjs';
 
 const ARCHIVE_COUNT = 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
 
@@ -108,8 +109,11 @@ async function seed(data, cwd) {
     conversations[id] = { backend: 'fake', nativeId: null, base: 1, segments: [], info };
     return id;
   });
+  writeSessions(data, sessions);
+  writeConversationIndex(data, conversations);
+  writeAgentTasks(data, tasks);
   await Promise.all(Object.entries({
-    'sessions.json': sessions, 'conversations.json': conversations, 'agent-tasks.json': tasks, 'fake-subagents.json': natives,
+    'fake-subagents.json': natives,
     'prefs.json': { memoryAutoLearn: false, composerSuggestions: false, externalHistoryAutoDiscover: false },
   }).map(([file, value]) => fs.writeFile(path.join(data, file), JSON.stringify(value))));
   return Object.assign(ids, { longChat: long.id });

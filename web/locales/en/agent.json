@@ -70,6 +70,7 @@
       "declined": "The user declined. Do not continue operating the browser; explain why and discuss the next step.",
       "skipped": "The user chose to continue without Chrome. Do not use agent-browser; proceed another way. For anything that needs Chrome, explain what you cannot do and discuss the next step.",
       "aborted": "Stopped waiting (the conversation was stopped).",
+      "withdrawn": "The request to the user was withdrawn because Pleiad is updating (restarting). It was not declined. Once the update finishes, call hand_to_user again.",
       "none": "No request is waiting. Call hand_to_user again.",
       "noTurn": "This call is not tied to any conversation turn.",
       "invalidArgs": "The arguments to hand_to_user are invalid ({{problems}}). reason must be one of login, captcha, two_factor, payment, other; message is required and must be a non-empty string telling the user what to do (e.g. log in to example.com). Put the request text in message, not in reason, fix the arguments and call again. Nothing has been shown to the user yet."
@@ -160,6 +161,7 @@
       "locked": "The screen is locked, or an administrator confirmation screen is showing. Unlock it and continue.",
       "forbidden": "\"{{app}}\" cannot be operated (terminals, password managers, security software, agents themselves are never operated). Use another way.",
       "denied": "The user did not allow operating \"{{app}}\". The same app will not be asked again in this turn.",
+      "withdrawn": "The request to allow operating \"{{app}}\" was withdrawn because Pleiad is updating (restarting). It was not denied. Once the update finishes, request the same action again.",
       "busy": "Another conversation ({{title}}) is operating the computer, so it cannot be used now.",
       "uipi": "Input cannot reach apps running with administrator rights.",
       "windows_key": "The Windows key cannot be used.",
@@ -480,6 +482,7 @@
     "turnEnded": "The turn ended",
     "userDenied": "The user denied it",
     "chromeSkipped": "The user chose to continue without Chrome",
+    "updateWithdrawn": "This approval request was withdrawn because Pleiad is updating (restarting). It was not denied. Once the update finishes, request the same action again.",
     "noHandler": "{{tool}} cannot run because there is nowhere to ask for approval",
     "failed": "Could not get approval: {{error}}",
     "notAllowed": "The user did not allow it",
@@ -881,6 +884,9 @@
         "chooseInput": "Specify either the profile ID or the duration.",
         "unknown": "No result is available for this profile ID.",
         "busy": "A host CPU profile is already running."
+      },
+      "userActive": {
+        "summary": "Tell the host that a person just operated the screen (typing, sending, opening or switching screens). Only the time is kept, in memory."
       },
       "reportSlow": {
         "summary": "Append client-side slow-command and submit-wait diagnostic entries to the server log.",
@@ -1389,7 +1395,6 @@
       "computerUse": "Computer use",
       "delegationRouting": "Automatic delegate selection",
       "plyInstructions": "Pleiad's instructions",
-      "addedContext": "Delegation instruction switch (previous version)",
       "context": {
         "default": "Plugin defaults"
       }
@@ -2124,7 +2129,7 @@
       "archive": {"summary": "Archive a channel (nothing is deleted; it leaves the list and takes no new posts). on: false brings it back.", "channelId": "Channel id.", "on": "true to archive, false to bring it back."},
       "deleteChannel": {"summary": "Permanently delete an archived channel and its posts, threads, and conversations.", "channelId": "Channel ID."},
       "wakePreview": {"summary": "Preview bots a human @here / @everyone post would wake before posting.", "channelId": "Channel ID.", "threadId": "Thread root post ID.", "text": "Text to post."},
-      "post": {"summary": "Post to a channel (an @name in the text wakes that bot). When a bot's conversation writes to its own thread (or DM), that becomes the turn's reply: the turn's first one goes into the working turn post, later ones become new posts, and any assistant text written afterward is also added to the turn post (so this is mainly for writing to another channel or thread). When you @ a bot whose approval mode is stronger than your conversation's, the post is kept but the bot is not woken and a person is asked (Wake it?).", "channelId": "Channel id.", "threadId": "Id of the thread's root post. In a bot's conversation, omitting it means that conversation's thread (to write to the channel flow, pass threadId: null together with new: true). Otherwise omit for the channel flow.", "text": "Post text.", "attachments": "Files to attach (path is the absolute path of a readable file; files attached from the screen live in Pleiad's upload folder). The file appears where the text has a line \"[Attachment] path\" (the same mark as an attachment in Chats); a file without a mark is listed after the text.", "new": "true writes it as a new post (in a bot's conversation, writing to the channel flow also needs threadId: null). In a bot conversation's own thread, the turn's first one goes into the turn post either way.", "state": "checking marks a routine run as needing a look (bots only).", "confirmedWake": "For a human @here / @everyone post, preview the targets with channels.wakePreview and pass the confirmed botIds.", "to": "Bot id to address (human posts only; the composer's destination chip). With no @ in the text, that bot receives it; on the channel flow the post becomes a thread root.", "clientId": "An id the composer makes for each send (human posts only). One post per id.", "answerTo": "Id of the post being replied to in the same thread (human posts only). The bot receives a quote of the start of that post.", "status": "Status to set on the new thread (only without threadId; the same status groups as conversations). Human posts only."},
+      "post": {"summary": "Post to a channel (an @name in the text wakes that bot). When a bot's conversation writes to its own thread (or DM), that becomes the turn's reply: the turn's first one goes into the working turn post, later ones become new posts, and any assistant text written afterward is also added to the turn post (so this is mainly for writing to another channel or thread). When you @ a bot whose approval mode is stronger than your conversation's, the post is kept but the bot is not woken and a person is asked (Wake it?).", "channelId": "Channel id.", "threadId": "Id of the thread's root post. In a bot's conversation, omitting it means that conversation's thread (to write to the channel flow, pass threadId: null together with new: true). Otherwise omit for the channel flow.", "text": "Post text.", "attachments": "Files to attach (path is the absolute path of a readable file; files attached from the screen live in Pleiad's upload folder). The file appears where the text has a line \"[Attachment] path\" (the same mark as an attachment in Chats); a file without a mark is listed after the text.", "new": "true writes it as a new post (in a bot's conversation, writing to the channel flow also needs threadId: null). In a bot conversation's own thread, the turn's first one goes into the turn post either way.", "state": "checking marks a routine run as needing a look (bots only).", "confirmedWake": "For a human @here / @everyone post, preview the targets with channels.wakePreview and pass the confirmed botIds.", "to": "Bot id to address (human posts only; the composer's destination chip). With no @ in the text, that bot receives it; on the channel flow the post becomes a thread root.", "clientId": "An id the composer makes for each send (human posts only). One post per id.", "waitId": "Notification id to mark only this question as answered (human posts only). Omit for ordinary posts.", "answerTo": "Id of the post being replied to in the same thread (human posts only). The bot receives a quote of the start of that post.", "status": "Status to set on the new thread (only without threadId; the same status groups as conversations). Human posts only."},
       "edit": {"summary": "Edit the text of your own post.", "channelId": "Channel id.", "postId": "Post id.", "text": "New text. It can be empty only when attachments remain.", "attachments": "People only. To change the attachments, pass every attachment to keep ([] removes them all). Leave it out to keep them as they are."},
       "delete": {"summary": "Delete your own post (the thread keeps its shape with a deleted row).", "channelId": "Channel id.", "postId": "Post id."},
       "react": {"summary": "Add or remove a one-emoji reaction on a post.", "channelId": "Channel id.", "postId": "Post id.", "emoji": "Exactly one emoji.", "on": "true adds (default), false removes."},
@@ -2621,7 +2626,6 @@
     "computerUse": "Computer use settings (enabled, allow all apps, always-allowed apps). access is the permission (always: always allow, ask: ask first, off: don't use), derived from enabled and allowAllApps (off = enabled: false, always = allowAllApps: true, otherwise ask). Passing access sets both switches to match. Loosening needs the user's approval (except in a conversation in a mode with no confirmations and no limits).",
     "delegationRouting": "Automatic delegate selection (per-kind auto-select, tiers, candidates, per-tier thinking effort; no keys).",
     "plyInstructions": "The instruction items Pleiad adds to conversations.",
-    "addedContext": "The previous version's delegation-instruction switch (replaced by plyInstructions).",
     "context": {
       "default": "The default owner and scan settings for context (instructions, skills, MCP)."
     }

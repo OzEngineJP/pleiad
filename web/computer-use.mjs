@@ -60,7 +60,7 @@ export function computerInfo(result) {
 }
 
 /**
- * wait_until の問いを確かめられなかったか（印の wait。docs/specs/desktop.md「wait_until の待ち方」）。
+ * wait_until の問いを確かめられなかったか（印の wait。docs/specs/desktop.md）。
  * error と、unverified のうち理由が no_key（使わない）・protected_app（保護されたアプリ）でないものが対象。
  * 失敗・止めたには数えない。戻り: { reason, via, resetAt, error } か null
  */

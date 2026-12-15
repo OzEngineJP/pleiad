@@ -178,7 +178,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     setTimeout(release, DOWNLOAD_RELEASE_MS);
   }
   // ツリーは畳んで始める（本文を広く読む）。開いたら今のファイルまで祖先を開いて、その行を見える位置へ送る。
-  // 開閉は同じパネルの中では保ち、閉じたら畳みに戻す（docs/design-system.md「右パネル」）
+  // 開閉は同じパネルの中では保ち、閉じたら畳みに戻す（docs/design-system.md）
   const setTreeOpen = (on) => {
     treePane.classList.toggle('collapsed', !on);
     treeToggle.setAttribute('aria-expanded', String(on));
@@ -305,7 +305,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     handle.setAttribute('aria-valuenow', String(Math.round(percentage)));
     onLayout?.();
   };
-  // ---- 開閉の動き（内蔵ブラウザーの中身だけ。docs/design-system.md §8「動きの語彙」の smooth）。
+  // ---- 開閉の動き（内蔵ブラウザーの中身だけ。docs/design-system.mdの smooth）。
   // 0 = 閉じた・1 = 開いた。横に並ぶときは列の幅（--file-preview-shown）を、全面のときは横の位置を動かす。
   // 中身は動く間も全幅のまま描き（押しつぶさない）、閉じる間は中身を残して、止まってから片付ける
   let leaving = null;   // 閉じる動きの間だけ、閉じた中身（custom）を持つ。論理の上ではもう閉じている（panel.hidden）
@@ -625,7 +625,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     layout(); panel.focus({preventScroll:true}); load();
     onPanelState?.({ kind: 'file', ref: { ...reference }, base: context.base, sessionId: context.sessionId ?? null });
   }
-  // ---- ファイルの操作（docs/design-system.md「ファイルの操作」）。メニューの中身は web/file-actions.mjs
+  // ---- ファイルの操作（docs/design-system.md）。メニューの中身は web/file-actions.mjs
   /** サーバーへ渡す場所の手がかり。相対パスは発言の時刻（at）かプレビュー中の文書（base）で解く */
   /** 「会話で使う」を出すか。作業のダイアログの中（子の会話・その右の欄）は、受ける入力欄（子の会話の入力欄）が出ているときだけ（canUse が答える）。
    *  ほかのダイアログの中には入力欄が無いので出さない */

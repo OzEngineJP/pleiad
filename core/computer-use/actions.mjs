@@ -1,4 +1,4 @@
-// pleiad_computer の各ツールの中身（docs/specs/desktop.md「ツール」「入力の前のゲート」）。
+// pleiad_computer の各ツールの中身（docs/specs/desktop.md）。
 // 呼ばれる前にロックは取ってある（ロックを取らないツールを除く）。失敗は ToolFail を投げ、橋が印の行と文にする。
 import { agentT } from '../i18n.mjs';
 import { SHOT_LIMITS, toPhysical, toImage, inShot, regionToPhysical, displayAt } from './coords.mjs';
@@ -150,10 +150,12 @@ export function createActions({ driver, shots, access, askPermission, translate,
       // i18n-dynamic: server:permission.computerApp
       const names = need.map(({ app }) => nameOf(app)).join(translate('permission.computerAppJoin'));
       const answer = await askPermission({
-        toolName: 'pleiad_computer', input: {}, sessionId: ctx.sessionId, kind: 'tool', canAlways: true, signal: ctx.signal, locale: ctx.locale,
+        toolName: 'pleiad_computer', input: {}, sessionId: ctx.sessionId, kind: 'tool', canAlways: true, signal: ctx.signal, locale: ctx.locale, withdrawable: true,
         title: translate('permission.computerApp', { agent: ctx.agent.label, app: names }),
         computerApp: { agent: { id: ctx.agent.id, label: ctx.agent.label }, apps: need.map(({ app, risk }) => ({ id: app.id, name: nameOf(app), risk })), ...(reason ? { reason } : {}), first },
       });
+      // 更新のために取り下げた依頼。断られたのではないので、このターンの「拒否済み」には入れず、聞き直せるままにする
+      if (answer?.withdrawn) fail('withdrawn', { app: names });
       if (first) await access.markIntroduced().catch(() => {});
       if (ctx.signal?.aborted) fail('stop');
       const scope = answer?.scope ?? (answer?.always ? 'always' : 'once');
