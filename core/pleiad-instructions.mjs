@@ -49,8 +49,6 @@ const CONTENT_FIELDS = ['name', 'body', 'target', 'agents'];
 const isStub = item => !CONTENT_FIELDS.every(k => item[k] !== undefined);
 const cleanStored = ({ pin, places, ...rest }) => ({ ...rest, ...(places !== undefined ? { places: normalizeScope(places) } : {}), ...(pin ? { pin: true } : {}) });
 
-/** 既定の項目は無い */
-const defaults = () => [];
 /** 製品から外した前の版の既定。保存に残っていても読まない */
 export const RETIRED_DEFAULT_INSTRUCTION_IDS = Object.freeze(['child', 'codexPolicy', 'ask']);
 // 前の版の既定の項目。本文を編集していたら、この id の自分で足した指示に変える
@@ -76,7 +74,7 @@ function fromFormerDelegate(value, locale) {
  * 既定は落とす = 今までの読み方）
  */
 export function normalizePlyInstructions(raw, locale = 'ja', { keepStubs = false } = {}) {
-  if (!raw || !Array.isArray(raw.items)) return defaults();
+  if (!raw || !Array.isArray(raw.items)) return [];
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
     const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : stored;
@@ -89,7 +87,6 @@ export function normalizePlyInstructions(raw, locale = 'ja', { keepStubs = false
     seen.add(v.id);
     out.push({ ...cleanStored(v), on: v.on !== false });
   }
-  for (const [i, item] of defaults().entries()) if (!seen.has(item.id)) out.splice(Math.min(i, out.length), 0, item);
   return out;
 }
 
@@ -346,7 +343,7 @@ function overrideFields(list, account, args, locale, accItem) {
     const upper = upperField(a.id, f, accItem, locale);
     if (upper !== undefined && sameField(f, v, upper)) delete h[f]; else h[f] = v;
   }
-  if (nextOn !== eff.on) { h.on = nextOn; }
+  if (nextOn !== eff.on) { h.on = nextOn; h.pin = true; }
   const next = list.map(item => ({ ...item }));
   next[at] = h;
   return next;
@@ -391,6 +388,7 @@ export function changeHostInstructions(host, account, args, locale) {
   const next = changePlyInstructions(list, a, locale);
   const item = id ? next.find(i => i.id === id) : null;
   if (item) {
+    if (a.action === 'toggle' && accItem) item.pin = true;
     if (a.action === 'places') tidyPlaces(item, accItem);
   }
   return next;
