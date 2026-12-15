@@ -6,6 +6,34 @@ import { createSidebarViewport } from '../../web/ui/SidebarViewport';
 
 afterEach(cleanup);
 
+test.each([5, 10, 40])('rechecks the scroll position when the same list receives %i replacement rows', count => {
+  const list = document.createElement('div');
+  Object.defineProperties(list, { offsetHeight: { value: 400 }, clientHeight: { value: 400 } });
+  let viewport!: ReturnType<typeof createSidebarViewport>;
+  act(() => { viewport = createSidebarViewport(createRoot(document.createDocumentFragment()), list); });
+  let visible: number[] = [];
+  const replace = (length: number) => act(() => viewport.update({
+    entries: Array.from({ length }, (_, index) => ({ key: length + '-' + index, size: 32 })),
+    paint(items) {
+      visible = items.map(item => item.index);
+      return [];
+    },
+  }));
+  try {
+    replace(60);
+    list.scrollTop = 306;
+    act(() => viewport.syncScroll(list.scrollTop));
+    expect(visible[0]).toBe(3);
+    // The browser resets the offset without a scroll event. The face stays mounted.
+    list.scrollTop = 0;
+    replace(count);
+    expect(visible[0]).toBe(0);
+    if (count <= 10) expect(visible).toHaveLength(count);
+  } finally {
+    act(() => viewport.destroy());
+  }
+});
+
 test('restores the list element, scroll position, and focus when a frame remounts', () => {
   const original = document.body.appendChild(document.createElement('aside'));
   const list = original.appendChild(document.createElement('div'));
