@@ -42,6 +42,7 @@ import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs
 import { liveRun, usageArg, runVocab } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -353,7 +354,7 @@ export function createFeed(host) {
     if (ch.kind !== 'direct') x(members);
     // チャンネルとダイレクトメッセージの通話
     if (calls) x(updateCall());
-    if (ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, S.hostId ?? 'local'));   // ［ルーティン n］（W5）
+    if (ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, hostOrOwn(S.hostId)));   // ［ルーティン n］（W5）
     if (dmBot) x(todoEntry);
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));
@@ -806,7 +807,7 @@ export function createFeed(host) {
         viewPref = writeChannelView({ fold: nextFold(viewPref.fold, names, [...mine]) });
         paintBoard();
       },
-    }, `${S.hostId ?? 'local'}:${S.id}`);
+    }, `${hostOrOwnOrNull(S.hostId)}:${S.id}`);
   }
   function setView(view) {
     viewPref = writeChannelView({ view });
@@ -1376,7 +1377,7 @@ export function createFeed(host) {
     },
     show(view) {
       if (view?.kind !== 'channel' || !view.id) { this.hide(); return; }
-      const hostId = typeof view.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : null;
+      const hostId = typeof view.hostId === 'string' && view.hostId && !isOwnHost(view.hostId) ? view.hostId : null;
       const same = S.id === view.id && S.hostId === hostId && S.ready;
       S.id = view.id;
       S.hostId = hostId;

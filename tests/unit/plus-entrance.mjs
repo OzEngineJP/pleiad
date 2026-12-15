@@ -271,7 +271,7 @@ export default async function (t) {
   assert.equal(refused.status, 403);
   assert.equal(refused.reason, 'not_plus');
   assert.equal(refused.code, 'FORBIDDEN');
-  reply = () => json(200, { csrf: 'x', appApi: { browser: 1 }, tenants: [{ id: tenant, kind: 'personal' }] });
+  reply = () => json(200, { csrf: 'x', appApi: { browser: 1 }, tenants: [{ id: tenant, kind: 'personal', own: true }] });
   const loaded = await make().loadSession({ quiet: true });
   assert.equal(loaded.tenant.id, tenant);
   assert.equal(loaded.account.csrf, 'x');
@@ -285,7 +285,7 @@ export default async function (t) {
 async function startupOrder(t) {
   const release = 'b'.repeat(64);
   const startup = `/_app/releases/${release}/startup.json`;
-  const account = { csrf: 'x', appApi: { browser: 1 }, pagesEnabled: true, tenants: [{ id: tenant, kind: 'personal' }] };
+  const account = { csrf: 'x', appApi: { browser: 1 }, pagesEnabled: true, tenants: [{ id: tenant, kind: 'personal', own: true }] };
   /** signedIn: /session が通るか。expired: ログインの後の読み込みが 401 になるか */
   function boot({ signedIn, expired = false, memory = new Map() }) {
     const sessionStorage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };

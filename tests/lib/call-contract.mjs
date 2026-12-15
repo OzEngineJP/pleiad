@@ -1,7 +1,20 @@
 // ほかの担当モジュールを読み込まず、引数と順序を記録する。
-import { Action, Change, Delivery, Row, View, fixtures } from '../../core/call/contract.mjs';
+import { Action, Change, Delivery, Row, View, fixtures, POST_LIMIT, TEXT_LIMIT } from '../../core/call/contract.mjs';
 
-export { fixtures, transcriptPages } from '../../core/call/contract.mjs';
+export { fixtures };
+
+// 大きい例は使うときだけ作る。最後だけ nextOffset が null。
+export function transcriptPages() {
+  const page = fixtures.requests['call.transcript'];
+  const transcript = fixtures.responses['call.transcript'];
+  const [post] = transcript.posts;
+  const first = Array.from({ length: POST_LIMIT }, (_, i) => ({ ...post, id: String(i) }));
+  first[0].text = 'x'.repeat(TEXT_LIMIT);
+  return [
+    { input: page, output: { ...transcript, posts: first, nextOffset: POST_LIMIT } },
+    { input: { ...page, offset: POST_LIMIT }, output: transcript },
+  ];
+}
 
 /** @typedef {import('../../web/call/contract').CallPorts} CallPorts */
 /** @param {Partial<CallPorts>} [overrides] */

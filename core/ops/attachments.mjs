@@ -8,6 +8,7 @@ const D = (id, key) => `agent:ops.attachments.${id}.${key}`;
 
 export const attachmentOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'attachments.importImage',
     summary: 'agent:ops.attachments.importImage.summary',
     risk: 'write',
@@ -29,6 +30,7 @@ export const attachmentOps = [
     },
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'attachments.cancelImport',
     summary: 'agent:ops.attachments.cancelImport.summary',
     risk: 'write',

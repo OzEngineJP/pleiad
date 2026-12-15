@@ -12,6 +12,8 @@ import { t as tr } from '../../web/i18n.mjs';
 // 読む場所の突き合わせの正規化・吹き出しの語の割り方・端末の権限。画面の打鍵は tests/browser/voice-call.mjs（実ブラウザー）。
 import { readFileSync } from 'node:fs';
 import { createSendGate, HANGOVER_MS, PREROLL_MS, VAD_THRESHOLD } from '../../web/voice/send-gate.mjs';
+import { CALL_CUT, createTranscriber, DEFAULT_CUT } from '../../core/voice/stt.mjs';
+import { NOTES_CUT } from '../../core/voice/notes-session.mjs';
 import { downsample, floatTo16BitPcm, rms, s16leToFloat32 } from '../../web/voice/pcm.mjs';
 import { createPlayer } from '../../web/voice/player.mjs';
 import { createCallEngine } from '../../web/voice/engine.mjs';
@@ -53,7 +55,7 @@ export default async function (t) {
     const calls = { entry: (at, room) => ({ at, room }) };
     const entry = botCallEntry(sidebar, calls, 'other', 'dm-session');
     t.ok('bot の会話は同じホストの DM だけを開く', entry.at === 'other' && entry.room.kind === 'dm'
-      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'local', 'dm-session') === null);
+      && entry.room.channelId === peer.dmChannelId && botCallEntry(sidebar, calls, 'hostownzzzzzzzzzzzzl56od73', 'dm-session') === null);
     t.ok('bot の一覧が遅れても通常チャットの通話へ戻さない',
       Boolean(botCallEntry(sidebar, null, 'other', 'dm-session', { botId: 'a' })));
   }
@@ -118,10 +120,37 @@ export default async function (t) {
     t.ok('ゲート: 開いている間は全部送る', gate.push(f(false)).length === 1 && gate.push(f(true)).length === 1);
     let sent = 0, frames = 0;
     while (gate.open() && frames < 100) { sent += gate.push(f(false)).length; frames++; }
-    t.ok(`ゲート: 最後の声のあと ${HANGOVER_MS}ms（ホストの区切りの無音 600ms を見られる長さ）流してから閉じる`, !gate.open() && frames >= 10 && frames <= 12, String(frames));
+    t.ok(`ゲート: 最後の声のあと ${HANGOVER_MS}ms 流してから閉じる。閉じるフレームも送る（ホストが区切りの無音を数えられる）`, !gate.open() && frames >= 10 && frames <= 12 && sent === frames, `frames=${frames} sent=${sent}`);
     gate.push(f(true)); gate.reset();
     t.ok('ゲート: reset で閉じる', !gate.open());
     t.ok(`ゲートの閾値はホストの区切りと同じ（${VAD_THRESHOLD}）`, VAD_THRESHOLD === 0.012 && hostThreshold === VAD_THRESHOLD);
+    t.ok('ゲートを通る通話の区切りはハングオーバーより短く、会議メモの区切りは変えない',
+      HANGOVER_MS > CALL_CUT.endSilenceMs && HANGOVER_MS > DEFAULT_CUT.endSilenceMs && NOTES_CUT.endSilenceMs === 900,
+      `hangover=${HANGOVER_MS} call=${CALL_CUT.endSilenceMs} chat=${DEFAULT_CUT.endSilenceMs} notes=${NOTES_CUT.endSilenceMs}`);
+  }
+
+  {
+    const events = [];
+    const transcriber = createTranscriber({
+      client: { model: 'fake-local', async transcribe() { return { text: '通話の確認', model: 'fake-local', tookMs: 1 }; } },
+      language: 'ja', cut: CALL_CUT, emit: (e) => events.push(e),
+    });
+    const gate = createSendGate();
+    const captureFrame = (voiced) => {
+      const source = new Float32Array(4096);
+      if (voiced) for (let i = 0; i < source.length; i++) source[i] = Math.sin((2 * Math.PI * 220 * i) / 48000) * 0.2;
+      return { pcm: floatTo16BitPcm(downsample(source, 48000, 16000)), rms: rms(source), ms: (4096 / 48000) * 1000 };
+    };
+    const push = (voiced) => {
+      for (const pcmBytes of gate.push(captureFrame(voiced))) transcriber.push(new Uint8Array(pcmBytes));
+    };
+    for (let i = 0; i < 8; i++) push(true);
+    for (let i = 0; gate.open() && i < 20; i++) push(false);
+    await waitFor(() => events.some((e) => e.type === 'final'));
+    const final = events.find((e) => e.type === 'final');
+    t.ok('ゲートを通った 48kHz・約85ms の声→無音は、通信途切れ（stall）ではなく無音で区切る',
+      !gate.open() && final?.reason === 'silence', JSON.stringify(events.map((e) => `${e.type}:${e.reason ?? ''}`)));
+    transcriber.close();
   }
 
   // ---- PCM

@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { writeConversationIndex, writeSessions } from '../lib/data-store.mjs';
 import { blobDir } from '../../core/viz-bundle.mjs';
 
 const arg = (name, fallback) => {
@@ -73,8 +74,8 @@ async function seed(dir, cwd) {
     records[id] = { segments: [{ backend: 'claude', nativeId: `n-${id}` }], info, backend: 'fake', nativeId: null, base: 1 };
     sessions[id] = { backend: 'fake', title: info.title, cwd, status: null, statusChangedAt: new Date(at).toISOString(), createdAt: at, lastModified: at };
   }
-  await fs.writeFile(path.join(dir, 'conversations.json'), JSON.stringify(records));
-  await fs.writeFile(path.join(dir, 'sessions.json'), JSON.stringify(sessions));
+  writeConversationIndex(dir, records);
+  writeSessions(dir, sessions);
   return bytes;
 }
 

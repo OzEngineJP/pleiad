@@ -231,7 +231,8 @@ export default async function (t) {
       releaseLock = acquireDataLock(dir);
       old = await oldListener(port);
       next = await startServer({ env: newServerEnv(port), dataDir: dir, lazy: true, timeoutMs: 120_000 });
-      await sleep(1500);   // 新サーバーは起動し、ポートも鍵も塞がっているので待っている
+      // 新サーバーが旧サーバーのポートを取りに来てから解放し、起動自体の時間を引き継ぎの計測に含めない。
+      await next.waitLine(new RegExp(`port ${port} .*?(?:EADDRINUSE|EACCES)`));
       assert.equal(next.child.exitCode, null, `新サーバーは待っている\n${next.tail()}`);
       // 旧サーバーがポートを手放す。鍵はまだ旧サーバーが持っている（実際の旧サーバーは、この後に後始末をしてから放す）
       const closedAt = Date.now();

@@ -1021,7 +1021,6 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
       messages.push({
         role: "assistant", text: "", uuid: toolCalls[0].id, at,
         ...(thinking ? { thinking } : {}),
-        tools: toolCalls.map((c) => c.name),
         toolCalls,
       });
       thinking = "";
@@ -1059,7 +1058,6 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
         const msg = { role: "assistant", text: String(item.text ?? ""), uuid: item.id, at };
         if (thinking) { msg.thinking = thinking; thinking = ""; }
         if (toolCalls.length) {
-          msg.tools = toolCalls.map((c) => c.name);
           msg.toolCalls = toolCalls;
           // 畳んだツールは本文より前に走った（追加指示の置き場がツールの錨で発言を分けるときに使う。web/task-instructions.mjs）
           msg.textAfterTools = true;

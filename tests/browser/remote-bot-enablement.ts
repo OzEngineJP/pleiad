@@ -1,4 +1,5 @@
 import { createBotEnablement, createHostBotEnablements } from '../../web/bot-enablement.mjs';
+import { hostOrOwn, ownHostIdOrNull } from '../../web/host-ref.mjs';
 
 // 確認ダイアログでは「使う」を選ぶ。どのホストの設定を読み書きするかは画面と本物の切り替えに任せる。
 export function botConsent() {
@@ -15,6 +16,6 @@ export function botConsent() {
       return 'enabled';
     } };
   };
-  const botEnablement = create((op: string, args: object) => invoke('local', op, args));
-  return { enabled, botEnablement, botEnablementOn: createHostBotEnablements(botEnablement, invoke, { create }) };
+  const botEnablement = create((op: string, args: object) => invoke(hostOrOwn(), op, args));
+  return { enabled, botEnablement, botEnablementOn: createHostBotEnablements(botEnablement, invoke, { create, ownHostId: ownHostIdOrNull }) };
 }

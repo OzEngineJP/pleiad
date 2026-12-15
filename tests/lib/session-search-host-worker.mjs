@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
+import { writeConversationIndex } from "./data-store.mjs";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-search-"));
 process.env.AGENT_HOST_DATA = scratch;
@@ -26,7 +27,7 @@ const stored = {
     { role: "assistant", uuid: "h4", text: "", toolCalls: [{ id: "t", name: "Bash", input: { command: "npm test" }, result: { text: "tool-output-word" } }], at: "2026-10-01T00:00:03Z" },
   ] },
 };
-await fs.writeFile(path.join(scratch, "conversations.json"), JSON.stringify(index));
+writeConversationIndex(scratch, index);
 await fs.writeFile(path.join(scratch, "conversations", "hosted.json"), JSON.stringify(stored.hosted));
 await fs.writeFile(path.join(scratch, "conversations", "team.json"), JSON.stringify(stored.team));
 

@@ -6,6 +6,7 @@ import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { overlaySessions } from '../../web/pending-sidebar.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'sidebar-client-moves';
 export const title = '脇の移動の受け口: 削除は移動の保存の後・元に戻すは生きている行だけ・失敗の札は覆われない行を知らせる';
@@ -18,6 +19,8 @@ function gate() {
 }
 
 export default async function (t) {
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
+  t.after?.(() => setOwnHostSource(null));
   const calls = [];
   const holds = new Map();   // `${command}:${sessionId}` → 手で終わらせる保存
   const notes = [], undos = [];
@@ -29,7 +32,7 @@ export default async function (t) {
   const context = vm.createContext({
     settleAll,
     cmd: async (command, args = {}) => {
-      if (command === 'deleteUnsentSession') t.ok('手元の行の削除は、開いているホストにかかわらず手元に送る', args.hostId === 'local');
+      if (command === 'deleteUnsentSession') t.ok('手元の行の削除は、開いているホストにかかわらず手元に送る', args.hostId === 'hostownzzzzzzzzzzzzl56od73');
       calls.push(`${command}:${args.sessionId}${args.status !== undefined ? `=${args.status}` : ''}`);
       const hold = holds.get(`${command}:${args.sessionId}`);
       const value = hold ? await hold.promise : {};

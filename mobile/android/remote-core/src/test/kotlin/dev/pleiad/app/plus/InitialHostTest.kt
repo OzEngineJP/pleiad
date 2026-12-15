@@ -39,11 +39,11 @@ class InitialHostTest {
     @Test fun organizationCloudRowsAreOnlyTicketedRolesAndPersonalComesFirst() {
         val rows = listOf(
             PlusTenant("org-owner", "Oz Engine", "organization", "owner"),
-            PlusTenant("personal", "自分のワークスペース", "personal", "owner"),
+            PlusTenant("shared-personal", "Shared Personal", "personal", "guest"),
+            PlusTenant("personal", "自分のワークスペース", "personal", "owner", own = true),
             PlusTenant("org-admin", "Admin Org", "organization", "admin"),
             PlusTenant("org-member", "Member Org", "organization", "member"),
             PlusTenant("org-guest", "Guest Org", "organization", "guest"),
-            PlusTenant("shared-personal", "Shared Personal", "personal", "guest"),
         )
         assertEquals(listOf("personal", "org-owner", "org-admin"), InitialHost.cloudTicketTenants(rows).map { it.tenantId })
     }

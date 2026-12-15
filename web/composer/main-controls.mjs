@@ -12,6 +12,7 @@ import { createHostConnections } from '../host-connection.mjs';
 import { remoteHostDisplay } from '../remote-shell.mjs';
 import { contextTarget } from '../context-limit.mjs';
 import { fitChangesToHost, fitChoiceToHost, newConversationCwd } from '../host-agents.mjs';
+import { hostOrOwn, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 /**
  * 「エージェントとモデルを自動で選ぶ」のスイッチ。会話の見え方を先に書き換えて描き、予約の保存に失敗したら書き換える前の値へ戻す。
@@ -179,7 +180,7 @@ export function createMainControls(ports) {
   function draftCwd(host = composerHost()) {
     const cwd = ports.draft.cwd || ports.cwd || '';
     if (!host) return cwd;
-    return newConversationCwd({ composerCwd: ports.draft.cwd || '', cwdHost: ports.draft.cwdHost ?? 'local', host,
+    return newConversationCwd({ composerCwd: ports.draft.cwd || '', cwdHost: ports.draft.cwdHost ?? ownHostIdOrNull(), host,
       hostHome: connections.hostConnection(host)?.ready?.homeDir ?? '' });
   }
 
@@ -279,7 +280,7 @@ export function createMainControls(ports) {
         balance: () => ports.plusHost.readCredits(tenant.id),
         cost: async () => {
           if (!sessionId) return 0;
-          const connection = connections.hostConnection(hostId || 'local');
+          const connection = connections.hostConnection(hostOrOwn(hostId));
           if (connection?.state !== 'ready') return null;
           return (await connection.command('loadSession', { sessionId, conversationCost: true })).costUsd;
         },
@@ -330,10 +331,12 @@ export function createMainControls(ports) {
   }
 
   const baseHost = () => ports.plusHost?.status?.host ?? null;
-  const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id ?? '', local: ports.transport, plus: ports.plusHost ?? null });
+  const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id || ownHostIdOrNull() || '', local: ports.transport, plus: ports.plusHost ?? null });
   /** 今のメインのホストが、まだつながっていないクラウド（止まっている・起動中）か。新しい会話の欄を開くだけで起こさないために見る */
   const mainIsColdCloud = () => {
-    const conn = connections.hostConnection(place.mainHostId || 'local');
+    const mainId = place.mainHostId || ownHostIdOrNull();
+    if (!mainId) return false;
+    const conn = connections.hostConnection(mainId);
     return Boolean(conn?.cloud) && conn.state !== 'ready';
   };
   // 組織のワークスペースでは、その組織につないだホストだけを使える
@@ -438,11 +441,11 @@ export function createMainControls(ports) {
     workspace: () => workspaceScope(gate.value),
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
-      id: baseHost()?.id || 'local',
+      id: baseHost()?.id || ports.ownHostId?.() || ownHostIdOrNull() || '',
       cloud: baseHost()?.kind === 'cloud',
       name: baseHost()?.kind === 'cloud' ? t('composer.place.cloud') : remoteHostDisplay(globalThis.window?.plyRemote, baseHost()?.name ?? ports.runtime.hostCaps?.hostName),
     }),
-    ownHostId: () => ports.ownHostId?.() ?? '',
+    ownHostId: () => ports.ownHostId?.() ?? ownHostIdOrNull() ?? '',
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
     // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
     mainFixed: () => Boolean(ports.creatingSession) || Boolean(ports.current) && !savedDraft()
@@ -488,7 +491,7 @@ export function createMainControls(ports) {
     controls = ports.chatComposer.useControls({
       listFolders: (path) => {
         const host = place.mainHostId;
-        if (!host || host === 'local') return ports.sessionStore.listFolders(path);
+        if (!host || isOwnHost(host)) return ports.sessionStore.listFolders(path);
         return ports.requestHost ? ports.requestHost('listDirs', { path, hostId: host }) : ports.sessionStore.listFolders(path);
       },
       agentCard: ports.mountAgentCard,
@@ -561,7 +564,8 @@ export function createMainControls(ports) {
       },
       on: {
         cwd: ports.applyCwd,
-        openPlace: () => { void place.refresh(); },
+        // hello の前（自分のホストが分からない間）は NO_HOST で何もしない
+        openPlace: () => { void place.refresh().catch(() => {}); },
         mainHost: (id) => {
           const draft = savedDraft();
           if (!draft) return place.selectMain(id);

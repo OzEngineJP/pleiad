@@ -1331,7 +1331,6 @@ Codex は OpenAI Blossom、Claude Code は Claude マーク、Antigravity は An
 
 チェックボックスは Tab でフォーカスでき、Space または関連付けたラベルのクリックで切り替わる。フォーカスは `--line-blue` の 2 px の輪を 2 px 離して付ける。強制色では標準の外観を使う。無効のときは標準の `disabled` を使って印を薄くし、必要なら理由を `aria-describedby` でつなぐ。押せる箱は `--hit` の 30 px、狭い画面またはタッチ入力では 44 px。ラベル付きの配置には `.ui-checkbox-label` を使い、ラベルは入力を内包するか `for` と `id` でつなぐ。表示ラベルが無い入力には `aria-label` を付ける。
 
-チェックボックスの React 入口は `Checkbox.tsx`、素の JavaScript 入口は `web/controls/checkbox.mjs` の `createCheckbox`。両方で `web/controls/checkbox.css` を使う。React は部品から CSS を読み込み、素の JavaScript の画面はスタイルシートとして読み込む。一部選択は入力の `indeterminate` で設定し、操作後の状態は利用側が決める。フォームの送信値は標準入力の `checked`、`name`、`value` に従う。
 
 未選択の面（`--fill-checkbox-off`）は、スイッチのオフ（§2.3.3）と違い淡くしない。チェックボックスには丸が無く、塗りの四角だけが「ここに部品がある」と「未選択」を示すため、面に対して 3:1 以上を保つ（ライト `#7079a5` は標準の面 5 色に対して 3.15〜4.23、ダーク `#8a91b8` は 4.58〜6.03）。2026-12-04 にスイッチのオフを淡くしたとき、この値はスイッチと切り離して直接書いた。
 

@@ -8,6 +8,7 @@
 
 import { entryRoutePath } from './plus-entrance-return.mjs';
 import { settingsGroups } from './frame-settings.mjs';
+import { isPersonalKind, tenantKind } from './workspace-key.mjs';
 
 const RELEASE = /^[a-f0-9]{64}$/;
 const BODY = /^[\w./-]+\.mjs$/;
@@ -177,7 +178,7 @@ export function plusSectionEntryId(entries, section, kind) {
   const workspace = findEntry(entries, 'plus-workspace');
   if (workspace) {
     const leaf = section === 'storage' ? 'storage'
-      : section === 'billing' ? (kind === 'personal' || kind === 'organization' ? 'usage' : null)
+      : section === 'billing' ? (isPersonalKind(kind) || kind === 'organization' ? 'usage' : null)
         : section === 'organization' ? 'overview' : null;
     if (!leaf) return null;
     if (typeof workspace === 'object' && Array.isArray(workspace.sections)
@@ -186,7 +187,7 @@ export function plusSectionEntryId(entries, section, kind) {
   }
   const id = section === 'organization' ? 'plus-organization'
     : section === 'storage' ? 'plus-storage'
-    : section === 'billing' ? (kind === 'organization' ? 'plus-organization-billing' : kind === 'personal' ? 'plus-billing' : null) : null;
+    : section === 'billing' ? (kind === 'organization' ? 'plus-organization-billing' : isPersonalKind(kind) ? 'plus-billing' : null) : null;
   return id && findEntry(entries, id) ? id : null;
 }
 
@@ -215,7 +216,7 @@ export function startupSettingsEntry(entries, location, tenants) {
   if (!section) return null;
   const requested = new URLSearchParams(location.search ?? '').get('tenant')?.toLowerCase();
   const tenant = requested ? tenants.find(item => typeof item?.id === 'string' && item.id.toLowerCase() === requested) : undefined;
-  const kind = tenant?.kind === 'organization' ? 'organization' : tenant?.kind === 'personal' ? 'personal' : undefined;
+  const kind = tenant ? tenantKind(tenant) : undefined;
   const id = plusSectionEntryId(entries, /** @type {'organization' | 'billing' | 'storage'} */ (section), kind);
   return id ? { id, replace: '/' + (location.hash ?? '') } : null;
 }

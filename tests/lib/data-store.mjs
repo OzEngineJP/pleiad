@@ -2,6 +2,7 @@
 // 記録は JSON ファイルではなく pleiad.db にある。サーバーが動いている間でも読める（WAL）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { openRaw, openReadOnly, dbPath, sessionTable, taskTable, usageTable, conversationTable, waitingCardTable, transaction } from '../../core/db.mjs';
 
 function withDb(dir, fn, { write = false } = {}) {
@@ -25,7 +26,7 @@ export const readWaitingCards = dir => withDb(dir, db => {
 
 /**
  * 会話の記録を置き換える（サーバーを止めている間に、記録を書き換えて起動し直すテスト用）。
- * 形式番号（data-schema.json）が無ければ 2 にする
+ * 形式番号（data-schema.json）が無ければ今の番号にする
  */
 export function writeSessions(dir, sessions) {
   fs.mkdirSync(dir, { recursive: true });
@@ -43,9 +44,19 @@ export function writeAgentTasks(dir, records) {
   withDb(dir, db => taskTable(db).save(Object.entries(records).map(([id, record]) => [id, JSON.stringify(record)])), { write: true });
 }
 
+/** 会話の一覧（conversations の行）を置き換える。index は { 会話 id: 一覧の 1 件 } */
+export function writeConversationIndex(dir, index) {
+  fs.mkdirSync(dir, { recursive: true });
+  ensureSchemaFile(dir);
+  withDb(dir, db => transaction(db, () => {
+    const table = conversationTable(db);
+    table.save(Object.entries(index).map(([id, entry]) => [id, JSON.stringify(entry)]), table.loadRows().map(([id]) => id).filter(id => !(id in index)));
+  }), { write: true });
+}
+
 function ensureSchemaFile(dir) {
   const file = path.join(dir, 'data-schema.json');
-  if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ schema: 2 }) + '\n');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ schema: DATA_SCHEMA }) + '\n');
 }
 
 /** 使用量の記録を置き換える。data は { since, migrations?, records } */

@@ -16,6 +16,7 @@ import { t } from '../../i18n.mjs';
 import { keepsSourceSession } from '../../workspace-hosts.mjs';
 import { fitChangesToHost, fitChoiceToHost, newConversationCwd } from '../../host-agents.mjs';
 import { streamSkills } from './skill-stream.mjs';
+import { hostOrOwn, hostOrOwnOrNull, isNoHost, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
 const timeout = { timeoutMs: 15_000 };
 const receiptStorageKey = 'pleiad-message-receipts';
@@ -228,8 +229,8 @@ export function createMainConversationSelection(ports) {
     // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
     const composerCwd = keepInput ? '' : state.cwd;
     // （入力欄の値が下書きの値と違えば、どのホストのものか分からない: ほかのホストにはそのホストのホームで作る）
-    const composerCwdHost = source ? (state.sessions.some((s) => s.id === source) ? 'local' : null)
-      : state.draft.cwd === composerCwd ? state.draft.cwdHost ?? 'local' : null;
+    const composerCwdHost = source ? (state.sessions.some((s) => s.id === source) ? ownHostIdOrNull() : null)
+      : state.draft.cwd === composerCwd ? state.draft.cwdHost ?? ownHostIdOrNull() : null;
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
     // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
     const draftChanges = changes ?? (source ? [] : state.draft.changes ?? []);
@@ -248,14 +249,14 @@ export function createMainConversationSelection(ports) {
     // hostId: 脇の絞り込みから引き継ぐメインのホスト（web/new-item-defaults.mjs）。渡されたときだけ下書きの選択を置き換える
     if (hostId !== undefined && !retryRequest) ports.presetDraftHost?.(hostId);
     // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
-    const creationHost = retryRequest ? retryRequest.hostId ?? 'local' : ports.mainHostId?.() ?? 'local';
+    const creationHost = hostOrOwn(retryRequest ? retryRequest.hostId : ports.mainHostId?.());
     // 削除した会話の作成要求が空の欄に残っていても、別のホストへは持ち越さない。
     const saved = !source ? ports.drafts.get('')?.creationRequest : null;
-    const previousRequest = retryRequest ?? ((saved?.hostId ?? 'local') === creationHost ? saved : null);
+    const previousRequest = retryRequest ?? (hostOrOwnOrNull(saved?.hostId) === creationHost ? saved : null);
     const remoteCreation = Boolean(ports.hostAgents?.isRemote(creationHost));
     // ほかのホストに作るときは、そのホストのエージェント・フォルダーで作る（手元で選んだものがそのホストに無いことがある）
     const hostList = remoteCreation ? ports.hostAgents.listOn(creationHost) : null;
-    const requestedCwd = newConversationCwd({ cwd, composerCwd, cwdHost: composerCwdHost, localHome: runtime.homeDir, host: remoteCreation ? creationHost : 'local',
+    const requestedCwd = newConversationCwd({ cwd, composerCwd, cwdHost: composerCwdHost, localHome: runtime.homeDir, host: remoteCreation ? creationHost : ownHostIdOrNull(),
       hostHome: remoteCreation ? ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir ?? '' : '' });
     const carried = fitChangesToHost(lazy && backend ? [{ backend }, ...draftChanges] : draftChanges, hostList);
     const chosen = draftView(carried);
@@ -263,11 +264,11 @@ export function createMainConversationSelection(ports) {
       ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
       : null;
     const creationRequest = previousRequest ?? fitChoiceToHost({ requestId: randomId(), includeSession: true, sourceSessionId: source,
-      hostId: creationHost === 'local' ? undefined : creationHost,
+      hostId: isOwnHost(creationHost) ? undefined : creationHost,
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
       ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) }, hostList);
     // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
-    const draft = { status, cwd: requestedCwd, cwdHost: remoteCreation && requestedCwd ? creationHost : 'local', changes: [...carried],
+    const draft = { status, cwd: requestedCwd, cwdHost: remoteCreation && requestedCwd ? creationHost : ownHostIdOrNull(), changes: [...carried],
       childHosts: carriedChildHosts ? [...carriedChildHosts] : null, base, created: null, ...(lazy ? {} : { creationRequest }) };
     state.draft = draft;
     const firstSend = !source && receipts.get('');
@@ -304,9 +305,9 @@ export function createMainConversationSelection(ports) {
         ports.noteSessionHost?.(result.sessionId, creationHost);
         side.keep(status);
         // 別のホストで作った会話の行は手元の一覧に入れない（手元の一覧は手元の会話だけ。入れると手元の会話に見え、メインの固定の判定も揺れる）
-        if (result.session && creationHost === 'local') ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
+        if (result.session && isOwnHost(creationHost)) ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
         draft.created = draft.sessionId = result.sessionId;
-        const targetHost = creationRequest.hostId ?? 'local';
+        const targetHost = hostOrOwn(creationRequest.hostId);
         const inherited = keepsSourceSession(creationRequest.sourceSessionId, targetHost, ports);
         const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd, { inherited, hostId: targetHost });
         let opening;
@@ -363,7 +364,7 @@ export function createMainConversationSelection(ports) {
         await settingsWrites.get(source)?.catch(() => {});
         await modeWrites.get(source);
         // 見直しの会話は、元の会話（今開いている会話）と同じホストに作る（newSession は sessionId を持たないので、宛先を付けないと手元に作ってしまう）
-        const hostId = ports.currentHostId?.() ?? 'local';
+        const hostId = hostOrOwn(ports.currentHostId?.());
         const { sessionId } = await conversationRequests.draftReview({ sourceSessionId: source, cwd: cwd || state.cwd || runtime.homeDir || "", draft: text, hostId });
         await ports.refresh().catch(() => {});
         await select(sessionId, { hostId });
@@ -383,18 +384,23 @@ export function createMainConversationSelection(ports) {
   async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
     let targetHost = hostId;
     if (targetHost == null) {
-      try { targetHost = ports.hostOfSession?.(id) ?? 'local'; } catch (e) {
+      try { targetHost = hostOrOwn(ports.hostOfSession?.(id)); } catch (e) {
+        // 宛先の無いリンク（#pleiad/chats/<id>）で、起動直後に会話の一覧がまだ無くルーターが知らない id は、この画面のホストの会話として開く。
+        // 無ければ開くときにそのホストが断る（ほかのホストへは振らない）
+        if (isNoHost(e)) targetHost = hostOrOwn(null);
         // 2 つ以上のホストが同じ ID を持つ（ambiguous-id）。どちらかへ黙って振らず、何も開かないまま黙りもしない
-        if (e?.code !== 'ambiguous-id') throw e;
-        sys(html.t("chat.sys.historyFailed", { error: e.message }));
-        return;
+        else if (e?.code !== 'ambiguous-id') throw e;
+        else {
+          sys(html.t("chat.sys.historyFailed", { error: e.message }));
+          return;
+        }
       }
     }
-    const currentHost = ports.currentHostId?.() ?? 'local';
+    const currentHost = hostOrOwnOrNull(ports.currentHostId?.());
     const sameTarget = id === state.current && targetHost === currentHost;
     let stoppedCloud = false;
     if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;
-    if (targetHost !== 'local') {
+    if (!isOwnHost(targetHost)) {
       const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
       if (resolved && resolved.kind !== 'open') {
         // 止まっているクラウドは「止まっています」を出さず、ふつうに開く（起こさない。履歴は読み込み中の形で、送れば起こす）
@@ -427,7 +433,7 @@ export function createMainConversationSelection(ports) {
       state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
       state.rebuilds = []; state.rebuildPhase = null; state.handoff = null; closedQuestions.replace();
       paintContextStrip();
-      if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(targetHost && targetHost !== 'local' ? { hostId: targetHost } : {}) });
+      if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(targetHost && !isOwnHost(targetHost) ? { hostId: targetHost } : {}) });
       state.loadingSession = id;
       ports.syncWorkEntry();
       if (fresh) ports.freshSessionId = id;
@@ -487,7 +493,7 @@ export function createMainConversationSelection(ports) {
   async function openConversation(id, { jump = null, keepDrawer = false, hostId = null, issuerHostId = null } = {}) {
     if (!id) return false;
     let resolvedHost = hostId ?? null;
-    if (ports.prepareHost && ((hostId !== null && hostId !== 'local') || issuerHostId !== null)) {
+    if (ports.prepareHost && ((hostId !== null && !isOwnHost(hostId)) || issuerHostId !== null)) {
       await ports.prepareHost(hostId ?? issuerHostId);
     }
     if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
@@ -503,7 +509,7 @@ export function createMainConversationSelection(ports) {
     }
     if (resolvedHost) ports.noteSessionHost?.(id, resolvedHost);
     const ticket = openGate.begin();
-    const localHost = !resolvedHost || resolvedHost === 'local';
+    const localHost = !resolvedHost || isOwnHost(resolvedHost);
     // 一覧を閉じている間（小さい一覧）に行がまだ無い会話は、行を頼んでから行き先を決める（委譲の子なら根の会話の上のモーダルで開く）
     if (localHost && ports.ensureListRows && !state.sessions.some(s => s.id === id)) {
       await ports.ensureListRows([id]);
@@ -513,7 +519,7 @@ export function createMainConversationSelection(ports) {
     const dialog = $('workDialog');
     if (!route) {
       if (dialog.open) void closeDialog(dialog);
-      const sameHost = !resolvedHost || resolvedHost === (ports.currentHostId?.() ?? 'local');
+      const sameHost = !resolvedHost || resolvedHost === hostOrOwnOrNull(ports.currentHostId?.());
       if (jump && id === state.current && sameHost && !state.loadingSession) {
         if (ports.narrowView.matches) ports.setDrawer(false);
         ports.revealMessage(jump);
@@ -658,8 +664,8 @@ export function createMainConversationSelection(ports) {
     if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
     paintOutbox();
     if (!empty) refreshOutbox(id).catch(() => {});
-    const paintedHost = ports.currentHostId?.() ?? 'local';
-    if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(paintedHost !== 'local' ? { hostId: paintedHost } : {}) });
+    const paintedHost = hostOrOwnOrNull(ports.currentHostId?.());
+    if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(paintedHost && !isOwnHost(paintedHost) ? { hostId: paintedHost } : {}) });
     state.awaitingSession = false;
     state.submitting = false;
     mainView.adopt(data);   // 発言・窓の先頭・提示・開いた直後の発言の id は本文の面の持ち物
@@ -887,7 +893,7 @@ export function createMainConversationSelection(ports) {
       const transition = row ? { key: row.dataset.key, snapshot: row.snapshot() } : null;
       if (state.current !== source) return;
       // 枝の切り替えは select を通らない。以後の配信を新しい枝で受け取る。
-      ports.setCurrentHost?.(ports.currentHostId?.() ?? 'local', id);
+      ports.setCurrentHost?.(hostOrOwn(ports.currentHostId?.()), id);
       await paintSession(id, data, { keepUpTo: keep, transition, load });
       painted = true;
     } finally {

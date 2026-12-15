@@ -20,9 +20,10 @@ import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
+import { hostOrOwnOrNull } from '../host-ref.mjs';
 
-/** 本文の画像を読むホスト。見ている面のホスト（手元は 'local'。web/channels/index.mjs の viewHostId。web/host-media.mjs） */
-export const postMedia = (ctx) => ({ hostId: ctx.host?.viewHostId?.() ?? 'local' });
+/** 本文の画像を読むホスト。見ている面のホスト（手元は自分のホストの ID。web/channels/index.mjs の viewHostId。web/host-media.mjs） */
+export const postMedia = (ctx) => ({ hostId: hostOrOwnOrNull(ctx.host?.viewHostId?.()) });
 
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);

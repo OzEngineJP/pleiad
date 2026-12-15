@@ -32,7 +32,6 @@ const within = (p, ms, label) => {
   let timer;
   return Promise.race([Promise.resolve(p).finally(() => clearTimeout(timer)), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${label} が ${ms}ms で終わらない`)), ms); })]);
 };
-const rejects = p => p.then(() => null, e => e);
 
 export default async function (t) {
   // ---- 純粋な部品
@@ -342,7 +341,7 @@ export default async function (t) {
     const phone = await pair('Pixel 9', 'android');
 
     // ---- 許可は「ほかの端末からの操作を許可する」の 1 つ。つないだデスクトップ版の端末は、AI からの依頼も受ける
-    const list0 = await cmd('remoteDevices');
+    const list0 = (await cmd('remoteStatus')).devices;
     const lap0 = list0.find(d => d.id === laptop.id), pho0 = list0.find(d => d.id === phone.id);
     t.ok('端末の行に agent が出る: デスクトップ版は available（受ける）、スマホは available でない', lap0.agent.available === true && lap0.agent.enabled === true && pho0.agent.available === false && pho0.agent.enabled === false, JSON.stringify([lap0.agent, pho0.agent]));
     const a0 = await agent(laptop);
@@ -351,16 +350,11 @@ export default async function (t) {
     t.ok('/agent を HTTP で取りに来ても、ローカルのサーバーへは通さない（RESET 3）', http.reset === 3, String(http.reset ?? http.status));
     const wsOther = await laptop.d.ws('/agent/x');
     t.ok('/agent の下のパスも通さない（/ws 以外の WebSocket は RESET 3）', wsOther.reset === 3, JSON.stringify(wsOther.reset ?? wsOther.status));
-    t.ok('知らない端末の「すべて止める」は断る', Boolean(await rejects(cmd('setRemoteDeviceAgent', { id: 'dNOPE', stopAll: true }))));
     const phoneAgent = await agent(phone);
     t.ok('スマホの端末の口の ready は allowed が false（スマホには AI が無い）', phoneAgent.ready.allowed === false);
     const denied0 = await phoneAgent.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' });
     t.ok('スマホの端末からの依頼は NOT_ALLOWED で、タスクは作られない', denied0.ok === false && denied0.code === 'NOT_ALLOWED' && (await hostRows()).length === 0, JSON.stringify(denied0));
 
-    // ---- 前の版の画面が送る「切る」（enabled: false）は効かない。端末ごとの許可はもう無い
-    const legacy = await cmd('setRemoteDeviceAgent', { id: laptop.id, enabled: false });
-    t.ok('enabled を送っても端末の行は受けるまま', legacy.agent?.enabled === true);
-    t.ok('つながっている口へ allowed: false は届かない', (await a0.none(e => e.t === 'allowed' && e.allowed === false)) === true);
     const devFile = JSON.parse(await fs.readFile(path.join(dataDir, 'remote', 'devices.json'), 'utf8'));
     t.ok('devices.json に agentDelegation は書かない', devFile.devices.every(d => !('agentDelegation' in d)));
 
@@ -404,15 +398,15 @@ export default async function (t) {
     const aCh = await agent(lapCh);
     const ownHostId = lapCh.creds.hostId;
     const rowsBefore = (await hostRows()).length;
-    const chOther = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: ['other-host'] });
+    const chOther = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: ['otherhostzzzzzzzzzzjpwmnbn'] });
     t.ok('依頼元の一覧にこのホストが無ければ NOT_ALLOWED で、子は作られない', chOther.ok === false && chOther.code === 'NOT_ALLOWED' && (await hostRows()).length === rowsBefore, JSON.stringify(chOther));
     const chEmpty = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: [] });
     t.ok('空の一覧（どのホストにも任せない）でも NOT_ALLOWED', chEmpty.ok === false && chEmpty.code === 'NOT_ALLOWED' && (await hostRows()).length === rowsBefore, JSON.stringify(chEmpty));
-    const chOk = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CH_OK', title: '一覧の内' }, { ...requesterOf('conv-CH'), childHosts: [ownHostId, 'other-host'] });
+    const chOk = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CH_OK', title: '一覧の内' }, { ...requesterOf('conv-CH'), childHosts: [ownHostId, 'otherhostzzzzzzzzzzjpwmnbn'] });
     const chRow = chOk.ok ? (await hostRows()).find(r => r.taskId === chOk.result.task.taskId) : null;
     t.ok('一覧にこのホストが入っていれば受ける。一覧は便り・台帳の requester・子の会話に残る',
-      chOk.ok && JSON.stringify(chOk.result.task.childHosts) === JSON.stringify([ownHostId, 'other-host']) && JSON.stringify(chRow?.requester?.childHosts) === JSON.stringify([ownHostId, 'other-host'])
-        && JSON.stringify((await cmd('listSessions')).find(s => s.id === chRow?.sessionId)?.delegation?.remote?.childHosts) === JSON.stringify([ownHostId, 'other-host']), JSON.stringify(chOk).slice(0, 300));
+      chOk.ok && JSON.stringify(chOk.result.task.childHosts) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn']) && JSON.stringify(chRow?.requester?.childHosts) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn'])
+        && JSON.stringify((await cmd('listSessions')).find(s => s.id === chRow?.sessionId)?.delegation?.remote?.childHosts) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn']), JSON.stringify(chOk).slice(0, 300));
     // 壊れた一覧（項目はあるが配列でない）は制限なしではなく「どこへも任せない」として断る
     const chBroken = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: 'oops' });
     t.ok('壊れた一覧（配列でない）は制限なしと見なさず NOT_ALLOWED で、子は作られない', chBroken.ok === false && chBroken.code === 'NOT_ALLOWED', JSON.stringify(chBroken));
@@ -421,14 +415,14 @@ export default async function (t) {
     const chList = async () => (await cmd('listSessions')).find(s => s.id === chRow?.sessionId)?.delegation?.remote?.childHosts;
     const reqCh = (childHosts) => ({ ...requesterOf('conv-CH'), ...(childHosts ? { childHosts } : {}) });
     await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh(null));
-    t.ok('一覧を載せない依頼（古い端末）は、子の一覧を変えない', JSON.stringify(await chList()) === JSON.stringify([ownHostId, 'other-host']));
-    await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId, 'other-host', 'third-host']));
-    t.ok('依頼元が広い一覧を送っても、子の一覧は広がらない', JSON.stringify(await chList()) === JSON.stringify([ownHostId, 'other-host']));
+    t.ok('一覧を載せない依頼（古い端末）は、子の一覧を変えない', JSON.stringify(await chList()) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn']));
+    await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn', 'third-host']));
+    t.ok('依頼元が広い一覧を送っても、子の一覧は広がらない', JSON.stringify(await chList()) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn']));
     const chNarrow = await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId]));
     t.ok('依頼元が狭めた一覧を送れば、走り出した子の一覧もその共通部分へ狭まる（status は通る）', chNarrow.ok && JSON.stringify(await chList()) === JSON.stringify([ownHostId]), JSON.stringify([chNarrow.ok, await chList()]));
-    await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId, 'other-host']));
+    await aCh.call('status', { taskId: chOk.result.task.taskId }, reqCh([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn']));
     t.ok('狭めた後に、もう一度広い一覧が届いても戻らない', JSON.stringify(await chList()) === JSON.stringify([ownHostId]));
-    const chSendOut = await aCh.call('send', { taskId: chOk.result.task.taskId, message: 'echo:NO' }, reqCh(['other-host']));
+    const chSendOut = await aCh.call('send', { taskId: chOk.result.task.taskId, message: 'echo:NO' }, reqCh(['otherhostzzzzzzzzzzjpwmnbn']));
     t.ok('終わった子を起こし直す send は、一覧にこのホストが無ければ NOT_ALLOWED', chSendOut.ok === false && chSendOut.code === 'NOT_ALLOWED', JSON.stringify(chSendOut));
     const chSendIn = await aCh.call('send', { taskId: chOk.result.task.taskId, message: 'echo:CH_AGAIN' }, reqCh([ownHostId]));
     t.ok('一覧にこのホストが入っていれば、終わった子も起こし直せる', chSendIn.ok && chSendIn.result.instruction?.text === 'echo:CH_AGAIN', JSON.stringify(chSendIn).slice(0, 200));
@@ -515,20 +509,20 @@ export default async function (t) {
 
     // ---- 上限: 動いているタスクは 8 件まで
     // 前の段のタスク（引き上げの確定で作った子・孫を任せた子の木）が動いている間は、その分も枠を使う。遅い環境で残っていると、8 件の途中で上限に当たったり、over が通ったりするので、0 になるのを待ってから始める
-    await within((async () => { for (;;) { if ((await cmd('remoteDevices')).find(d => d.id === laptop.id).agent.active === 0) return; await sleep(50); } })(), 30_000, '前の段のタスクが終わる');
+    await within((async () => { for (;;) { if ((await cmd('remoteStatus')).devices.find(d => d.id === laptop.id).agent.active === 0) return; await sleep(50); } })(), 30_000, '前の段のタスクが終わる');
     const slowIds = [];
     for (let i = 0; i < AGENT_LIMITS.active; i++) {
       const r = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }, requesterOf('conv-S'));
       if (r.ok && r.result.task) slowIds.push(r.result.task.taskId);
     }
     t.ok(`動いているタスクは ${AGENT_LIMITS.active} 件まで（その分は通る）`, slowIds.length === AGENT_LIMITS.active, String(slowIds.length));
-    const stats = (await cmd('remoteDevices')).find(d => d.id === laptop.id).agent;
+    const stats = (await cmd('remoteStatus')).devices.find(d => d.id === laptop.id).agent;
     t.ok('端末の行に任された作業の数が出る', stats.active >= slowIds.length, JSON.stringify(stats));
     const over = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }, requesterOf('conv-S'));
     t.ok('上限を超えると TOO_MANY_TASKS', over.ok === false && over.code === 'TOO_MANY_TASKS', JSON.stringify(over));
-    const stopped = await cmd('setRemoteDeviceAgent', { id: laptop.id, stopAll: true });
+    for (const taskId of slowIds) await a0.call('cancel', { taskId }, requesterOf('conv-S'));
     await within((async () => { for (;;) { const rows = await hostRows(); if (rows.filter(r => r.parentSessionId?.startsWith(`remote:${laptop.id}:`)).every(r => !['queued', 'running', 'cancelling'].includes(r.status))) return; await sleep(100); } })(), 20_000, 'すべて止める');
-    t.ok('「すべて止める」で任された作業がすべて止まる（許可は残る）', stopped.agent.enabled === true && (await cmd('remoteDevices')).find(d => d.id === laptop.id).agent.active === 0);
+    t.ok('全件の取り消し後は動いている作業がない', (await cmd('remoteStatus')).devices.find(d => d.id === laptop.id).agent.active === 0);
     const cancelLive = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }, requesterOf('conv-C'));
     const cancelId = cancelLive.result.task.taskId;
     await a0.next(e => e.t === 'task' && e.task.taskId === cancelId && e.task.status === 'running', 15_000, '実行中');
@@ -548,7 +542,7 @@ export default async function (t) {
     const deepRoot = await ax.call('delegate', { kind: 'mechanical', backend: 'fake', task: deepTask, title: '深い根' }, requesterOf('conv-D'));
     const deepRows = await within((async () => { for (;;) { const rows = (await hostRows()).filter(r => r.title === '深い根' || r.title === '深い孫'); if (rows.length === 6 && rows.every(r => r.status === 'completed')) return rows; await sleep(150); } })(), 30_000, '深い鎖の完了');
     t.ok('端末の AI から任された鎖は、4 階層を超えて 6 階層まで委譲できる（深さの上限が無い）', deepRoot.ok && Math.max(...deepRows.map(r => r.depth)) === 6 && deepRows.some(r => r.result === 'DEEP'), JSON.stringify(deepRows.map(r => [r.title, r.depth, r.status, String(r.result).slice(0, 60)])));
-    const hostTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '先のホスト', task: 'echo:X', host: 'other-host' } });
+    const hostTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '先のホスト', task: 'echo:X', host: 'otherhostzzzzzzzzzzjpwmnbn' } });
     const hostRoot = await ax.call('delegate', { kind: 'mechanical', backend: 'fake', task: hostTask, title: 'host 指定の根' }, requesterOf('conv-H'));
     const hostRow = await within((async () => { for (;;) { const r = (await hostRows()).find(x => x.title === 'host 指定の根'); if (r && r.status === 'completed') return r; await sleep(150); } })(), 20_000, 'host 指定の根の完了');
     t.ok('任された会話からの host の指定は、「任された会話からは任せられない」で断られない（この PC には任せる口が無いので、その理由で断られる）', hostRoot.ok && !/任された会話|handed over/.test(hostRow.result) && /任せる口を持っていません|no way to hand work to a host/.test(hostRow.result), String(hostRow.result).slice(0, 200));
@@ -565,7 +559,7 @@ export default async function (t) {
     const childP = waitingEv.task.sessionId;
     const hostCard = await c.waitFor(e => e.type === 'permission' && e.toolName === 'fake_write' && e.sessionId === childP, { from: 0, ms: 10_000 }).catch(() => null);
     t.ok('ホストの画面にも子の会話のカードが出る（常に許可も今どおり）', Boolean(hostCard) && hostCard.canAlways === true);
-    t.ok('端末の行の「承認待ち」の数が増える', (await cmd('remoteDevices')).find(d => d.id === desk2.id).agent.waiting === 1);
+    t.ok('端末の行の「承認待ち」の数が増える', (await cmd('remoteStatus')).devices.find(d => d.id === desk2.id).agent.waiting === 1);
     // 受領証が違う・別の ID・別の端末は答えられない
     await ax.send({ t: 'answer', id: relay1.id, receipt: 'f'.repeat(64), allow: true });
     const mismatch = await ax.fresh(e => e.t === 'answered' && e.id === relay1.id, 5000, '受領証の違う答え');

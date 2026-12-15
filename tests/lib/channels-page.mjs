@@ -5,8 +5,12 @@ import * as ui from '../../web/generated/react.mjs';
 import { getRoutineStore } from '../../web/channels/routine-store.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
 import { createThread } from '../../web/channels/thread.mjs';
+import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
 export async function withPage(run) {
+  // 自分のホストの ID（hello で分かる）。'local' の別名は無い
+  const previousOwn = ownHostIdOrNull();
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   const { window } = await JSDOM.fromFile(fileURLToPath(new URL('../../web/index.html', import.meta.url)),
     { url: 'https://example.test/', pretendToBeVisual: true });
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -29,6 +33,7 @@ export async function withPage(run) {
     rememberComposerTemplate(document.getElementById('composer'));
     await run(ui);
   } finally {
+    setOwnHostSource(() => previousOwn ?? '');
     window.close();
     for (const [key, desc] of previous) {
       if (desc) Object.defineProperty(globalThis, key, desc);

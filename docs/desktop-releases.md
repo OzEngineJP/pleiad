@@ -20,12 +20,12 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json`（起動で読む最初の 5 版）・`web/release-info-full.json`（設定を開いたときに読む全版）と公開用 `temporary/release-notes.md` を生成する。
 
-### 先行版は main に入った出荷物の変更ごとに出す
+### 先行版は main に入った未公開の変更をまとめて出す
 
-main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、この push の範囲（push 前の先端から push された commit まで）で変わっていれば出す。docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
+main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、履歴に含まれる最後の公開済み先行版・正式版のタグから今回の commit までで変わっていれば出す。未公開の出荷変更がなければ、docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
 番号は git だけで決まる。`<X.Y.Z>-beta.<N>` の N は、起点の番号 + 起点のタグから push された commit までの first-parent の commit 数。起点は `scripts/release-beta-base.json`（`base` = X.Y.Z、`anchor` = 起点のタグ、`number` = 起点の番号）に書く。番号に飛びがあるのは構わず、戻る・重複することは許さない。`plan` は、決めた版が今あるタグの最新以下なら止まる。正式版を出すとき `release-bump.mjs --stable` がこのファイルを `{base: X.Y.(Z+1), anchor: 正式版のタグ, number: 0}` に書き換える。
 版は、ビルドする各ジョブの作業ツリーにだけ書く（`release-version.mjs stamp`。package.json・package-lock.json・`web/release-info.json`・`web/release-info-full.json`・`releases/<版>.json`。commit しない）。タグはローカルに置き、GitHub には公開のジョブが作る。リポジトリの守り（ruleset `release tags`）が `v*` のタグの作成を App `oz-pleiad-auto-release` と管理者にしか許さないので、タグの作成だけ App のトークンで行う（`actions/create-github-app-token`。Environment `release` の Variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` と Secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY`、権限は `contents: write` だけ。ほかの API は `GITHUB_TOKEN`）。App のトークンで作ったタグは push のイベントを起こすので、`on.push.tags` から先行版のタグ（`!v[0-9]*-beta.*`）を除き、同じ版を二重に出さない。
-ビルドは commit ごとに並ぶ。新しい run が始まると、`plan` が公開に入っていない古い main の run を取り消す（macOS の並列の枠を詰まらせない）。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
+自動先行版は進行中の 1 本を最後まで通し、待ちは最新の 1 本だけ残す。試験だけの push が待ちを置き換えても、前のビルドが失敗しても、未公開の出荷変更は次の実行で拾う。タグだけが残った版や下書きは公開済みに数えない。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
 タグの push（正式版）と手動実行は今までどおり、渡されたタグをそのまま出す。版の commit だけの push（正式版の `--stable`）は、起点がその正式版のタグなので出さない（タグの run が出す）。先行版を `release-bump.mjs` で手に打つ道は無い（`X.Y.Z-beta.N` を渡すと、main に入ると自動で出ると言って止まる）。
 アプリ内の履歴（`web/release-info.json`）は、ビルドのときに `releases/` の原稿から組む。起点より後の途中の先行版は原稿が commit に無いので、`stamp` が git のタグと履歴だけから組み立てて足す（公開済みのタグで sha に含まれるものごとに、前のタグからそのタグまでに足された断片で作る。現在の版を含み、どのジョブでも同じ結果になる）。公開が途中で止まってタグだけ残った版も公開済みと同じに数えるので、その版の断片は次の版の本文には入らず、履歴にその版の項目として載る。
 
@@ -120,27 +120,24 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 独立サーバーを使うデスクトップ配布版では、会話からも更新の状態照会・ダウンロード・適用・同じ版での再起動を依頼できる。適用と再起動では、会話の承認設定に従い、設定画面と同じ下書きの保存と更新ロックを通る。呼び出し元が指定した依頼番号を停止前に記録するため、元の会話は再接続後に同じ番号で結果を確認できる。
 
 デスクトップの終了も同じ形にする。実行中の作業があれば「作業に戻る」と「中断して終了」を選ばせ、中断して終了は worker に全部の中断（理由 `quit`）を頼み、実行中が 0 になるのを待ってから（上限 30 秒。超えたら残っている件数を出して終了しない）終了する（`desktop/main.cjs` の closeSafely）。
-データ置き場の形式番号（`data-schema.json`）は 6（形式 3〜6 への移行は下の段落）。形式 1 は記録ごとの JSON（`sessions.json`・`agent-tasks.json`・`usage.json`・`conversations.json`と、0.6.0 が書く `channels/threads.json`・`memory/learn-state.json`）、形式 2 は SQLite（`pleiad.db`）で、件数とともに増える記録は行に置く。
-形式 1（または形式番号が無い置き場）の起動では、書き込みを始める前に 1 回だけ移行する（`core/schema-migration.mjs`）:
+データ置き場の形式番号（`data-schema.json`）は 8。データは SQLite（`pleiad.db`）に置き、件数とともに増える記録は行に置く。
+最低の対応版は 0.48.0（形式 6。`core/data-schema.mjs` の `MIN_SUPPORTED` の 1 か所だけで宣言する）。それより前の版が作った置き場（形式 5 以前、または形式番号が無く記録ごとの JSON だけがある置き場）は移行せず、書き込みを始める前に起動を止める。理由には入れる版（0.48.0）を示し、データには触れない。0.48.0 を一度入れて起動し、移行してから更新する。
+形式 6 の置き場の起動では、書き込みを始める前に 1 回だけ移行する（`core/schema-migration.mjs`）:
 
 0. データ置き場のロック（`pleiad.lock.db` の SQLite の排他ロック。OS がプロセスの終了で外す）を取る。別のプロセスが持っていれば、移行を始めずに起動を止める
-1. 対象の JSON と `data-schema.json` を `<データ置き場>/backup-schema1-<日時>/` へ写す
-2. 作りかけの `pleiad.db` があれば消し、新しい DB へ取り込む（1 つのトランザクション）
-3. DB から読み戻し、元の JSON と 1 つ残らず突き合わせる
-4. 成功したら `data-schema.json` を 2 にし、移行した元の JSON をデータ置き場から外す（写しにバイトまで同じ中身があるものだけ。写しは残る。自動では消さないので、確かめてから利用者が消す）。外せなくても起動は止めず、形式 2 の次の起動が、DB を確かめたうえでもう一度外す。形式 2 では元の JSON を読まない
+1. DB 全体と `data-schema.json` を `<データ置き場>/backup-schema<元の番号>-<日時>/` へ写す（`VACUUM INTO`）
+2. 1 つのトランザクションで移し、読み戻して確かめる。違えば失敗にする
+3. 成功してから `data-schema.json` を新しい番号にする
 
-3 の突き合わせは元の JSON の全体と読み戻した値を比べ、保存できない項目があれば失敗にする。失敗したら作りかけの DB と写しを消し、元の JSON にも形式番号にも触れず、理由を出して起動を止める（直せば次の起動でやり直す）。
-形式 2 の起動では、`pleiad.db` の存在・`user_version`・必要な表を確かめ、合わなければ空の DB を作らずに起動を止める。新しい置き場（JSON も DB も無い）だけが DB を新しく作る。形式番号 2 の置き場を見た古い版は、未知の形式として起動を止める（既存の検査。次の行）。
+形式 7 は bot のスレッドの会話の ToDo を、会話ではなく「bot とスレッド」（`scopeKind` が `thread`、`scopeId` が `<botId>:<threadId>`）の持ち主へまとめた形、形式 8 はルーティンが立てたスレッドの ToDo も同じにした形。行の id と件数は変えず、移す行が無ければ何も変えないので、やり直しても同じ結果になる。失敗したら番号は元のままで、次の起動でやり直す。古い版へ手で戻すなら `backup-schema<元の番号>-*` が移行前のデータで、まとめた ToDo は会話ごとの一覧には戻らない。
+新しい置き場（DB も形式番号も無い）だけが DB を新しく作る。現在の形式の起動では、`pleiad.db` の存在・`user_version`・必要な表を確かめ、合わなければ空の DB を作らずに起動を止める。
 会話の本文の検索の索引（`search-index.db`）は、会話から作り直せる写しで、形式番号に含めない。開けない・形式が違うときは起動の中で消して作り直し、更新の前後でデータを失わない。データの写しには入れない。
-未知の形式や壊れた形式番号では起動を止め、データを上書きしない。
-形式番号を導入する以前の0.0.0はこの検査を持たないため、古い実行ファイルへの手動切り戻しは対象外。
+未知の形式（この版より新しい番号）や壊れた形式番号では起動を止め、データを上書きしない。
 
 今後のデータ形式変更では、全書き込みを停止してから対象ファイルをバックアップし、コピー上で移行と検証を行い、
 成功後に形式番号を更新する移行処理とテストを同じPRに追加する。失敗時に元データを維持することを公開条件とする。
-形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する（例: `usage.json` の Claude の記録）。
-0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/specs/host.md](specs/host.md)）。
-形式 3 は記憶のログ（`memory/log.jsonl`）を DB の行へ移した形（移行前の写しは `backup-schema2-<日時>/`）。形式 4 は会話の ToDo の表（`todos`・`todo_scopes`）を足した形。形式 3 の起動では、書き込みを始める前に DB 全体を `backup-schema3-<日時>/` へ写し（`VACUUM INTO`）、表を作って確かめてから番号を 4 にする。失敗したら番号は 3 のままで、次の起動でやり直す（表は `IF NOT EXISTS` なので同じ結果になる）。形式 4 を見た 0.42.6-beta.5 以前の版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema3-*` の DB が移行前のデータで、移行後の ToDo は戻らない。
-形式 5 はワークスペースのページとデータベースの表を足した形（移行前の写しは `backup-schema4-<日時>/`）。形式 6 は全 bot で共通の記憶の層（`user` 層）を無くした形。形式 5 の起動では、書き込みを始める前に DB 全体と `memory/user.md`・旧ログ `memory/log.jsonl` を `backup-schema5-<日時>/` へ写し、`memory/user.md` と記憶の履歴の `user` 層の行を消してから番号を 6 にする（消す行が無ければ履歴には触れない。bot の層の記憶は変えない）。失敗したら番号は 5 のままで、次の起動でやり直す。形式 6 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema5-*` が移行前のデータで、共通の層の記憶はそこにだけ残る。形式 7 は bot のスレッドの会話の ToDo を、会話ではなく「bot とスレッド」（`scopeKind` が `thread`、`scopeId` が `<botId>:<threadId>`）の持ち主へまとめた形（移行前の写しは `backup-schema6-<日時>/`）。形式 6 の起動では、書き込みを始める前に DB 全体と `data-schema.json` を写し、同じ bot・スレッドの会話の行を会話の作成順 → 項目の順に並べて 1 つの持ち主へ移し、order を 1 から振り直してから番号を 7 にする（行の id と件数は変えない。移す行が無ければ何も変えないので、やり直しても同じ結果になる）。失敗したら番号は 6 のままで、次の起動でやり直す。形式 7 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema6-*` が移行前のデータで、まとめた ToDo は会話ごとの一覧には戻らない。
+形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する。
+最低の対応版を上げるときは、`MIN_SUPPORTED` を変え、それより前の移行とその試験を同じ PR で消す。
 アプリの自動ダウングレードは無効。問題があれば修正版の番号を上げて配る。
 
 ## 公開前の準備（管理者が一度設定）
@@ -371,7 +368,7 @@ N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:`
 
 配布物（インストーラー・Store 版・macOS・Linux）には、Anthropic のライセンス（OSI のライセンスではない）のコードを 1 バイトも入れない（SignPath Foundation の無償の署名の条件）。
 
-- **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。ただし、前の版（SDK を同梱していた版）から Claude を使っていた人（使用量の記録・送った Claude の会話・Claude のアカウントの登録のどれかが、データ置き場にある）は同意済みとみなし、案内なしに取る（更新の前後で Claude の会話が途切れない。`core/claude-sdk-legacy.mjs`、 8）。新しく入れた人には案内を出す
+- **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。一度同意した人には、以後は案内を出さずに取る。同意をまだ済ませていない人には、最初に案内を出す
 - **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](specs/desktop.md)）
 - **Claude Code の実行ファイル**（SDK の optionalDependencies の `@anthropic-ai/claude-agent-sdk-<os>-<arch>`、win32-x64 で約 238MB）も `files` で除く。Pleiad は Claude の起動で必ず `pathToClaudeCodeExecutable` に利用者が入れた claude（`claudeExecutable()`）を渡すので、SDK 同梱の実行ファイルは読まれない（見つからなければ「未インストール」のエラー）。取得する SDK も tarball だけで、optionalDependencies は取らない
 - 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/node_modules/@anthropic-ai/` が無い（中身が空）。`dist-desktop/win-unpacked/` の全体を `claude-agent-sdk`・`@anthropic-ai/sdk`・`All rights reserved` で探して、アプリのコード（`core/claude-sdk*.mjs` の名前の参照）のほかに当たらない。取得の経路は、`AGENT_HOST_CLAUDE_SDK=download` と一時の `AGENT_HOST_DATA` で開発版を立てても試せる
@@ -484,7 +481,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
    配信率は自動で上げない。障害・問い合わせの確認に基づき判断する。
    ただし、リポジトリは 2026-10-14 から immutable releases を有効にしている。公開済みのリリースの資産は差し替えられないので、公開後に `latest.yml` を上げ直す `rollout` は失敗する。段階配信が要るときは、下書きのうちに配信率を決めて `publish` する（公開後に率を変えるなら、immutable releases を外すか、次の版で行う）。
 
-先行版は main に入った出荷物の変更ごとに自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs`（正式版と α）は `--push` または `--push-existing` を付けたときだけ送信する。
+先行版は main に入った未公開の出荷変更をまとめて自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs`（正式版と α）は `--push` または `--push-existing` を付けたときだけ送信する。
 既存の `Desktop packages` は未署名の評価用生成として残す。
 
 ## 配信停止と先行版
@@ -611,7 +608,7 @@ appId が `jp.ply.desktop`（GUID `6cc4cb2e-13ed-5673-aa7d-7c6340bf0fe9`・`Prog
 - 新 GUID の HKCU・HKLM の `InstallLocation` を読み、そのアンインストーラーを `/S /KEEP_APP_DATA --updated --keep-shortcuts _?=<インストール先>`（全ユーザー向けは `/allusers` も）で待って走らせる。データ（userData・データ置き場・実行場所）は消さない。
 - 外側のプロセスの終了コードは UAC の昇格で当てにならないので、新 GUID のレジストリが消えたこと（最大 約 15 秒）で成功を判定する。消えなければ、旧版は入れずにメッセージを出して終了コード 3 で止める（2 つ並べない。新しい版を「アプリ」から消してから、もう一度実行する）。
 - 新 GUID が無い PC では何もしない（旧 → 旧の更新は変わらない）。新 GUID の版自身のインストーラーは自分を消さない。
-- 動きの確認は CI の `windows-revert`（`scripts/zero-downtime/revert/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、新 → 旧の順に入れて、新が片付くこと・アンインストールの項目が 1 つだけ残ること・データが無傷なことを見る（片付けの無い対照のインストーラーでは 2 つ並ぶことも見る）。旧 → 旧は本番の更新と同じ引数（`--updated /S --force-run`）で入れ、入れ先に置いた目印のファイルが消える（前の版のアンインストーラーが実際に走る）ことと、旧版のアンインストーラーが 0 以外を返すときはテンプレートと同じく終了コード 2 で止まることも見る（テンプレート既定のエラーの窓は `/SD` が無く、黙って入れるときも利用者に出る。製品の installer.nsh はこれを変えず、片付けに失敗して終了コード 3 で止まるときの窓も同じく `/SD` を付けない（黙って入れるときも出す）。試験のビルドだけ、試験用の .nsh が `PLEIAD_TEST_SILENT_DIALOG` を定義して `/SD IDOK` を付け、窓で止まらないようにする。製品の .nsh がこの定義を持たないことは `verifyWindowsInstallerRevert` と単体試験が見る）。手元でも `node scripts/zero-downtime/revert/run.mjs` で同じ確認ができる（`temporary/revert` に作り、本物のインストール先・GUID とは重ならないことを毎回確かめる）。
+- 動きの確認は CI の `windows-installers`（`scripts/zero-downtime/revert/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、新 → 旧の順に入れて、新が片付くこと・アンインストールの項目が 1 つだけ残ること・データが無傷なことを見る（片付けの無い対照のインストーラーでは 2 つ並ぶことも見る）。旧 → 旧は本番の更新と同じ引数（`--updated /S --force-run`）で入れ、入れ先に置いた目印のファイルが消える（前の版のアンインストーラーが実際に走る）ことと、旧版のアンインストーラーが 0 以外を返すときはテンプレートと同じく終了コード 2 で止まることも見る（テンプレート既定のエラーの窓は `/SD` が無く、黙って入れるときも利用者に出る。製品の installer.nsh はこれを変えず、片付けに失敗して終了コード 3 で止まるときの窓も同じく `/SD` を付けない（黙って入れるときも出す）。試験のビルドだけ、試験用の .nsh が `PLEIAD_TEST_SILENT_DIALOG` を定義して `/SD IDOK` を付け、窓で止まらないようにする。製品の .nsh がこの定義を持たないことは `verifyWindowsInstallerRevert` と単体試験が見る）。手元でも `node scripts/zero-downtime/revert/run.mjs` で同じ確認ができる（`temporary/revert` に作り、本物のインストール先・GUID とは重ならないことを毎回確かめる）。
 - リリースのビルドが、この処理を持つ `installer.nsh` を使っていることは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerRevert`）が見る。コンパイル済みの NSIS は圧縮されていて中身を直接は探せないので、ビルドの設定（`builder-effective-config.yaml`）が指す `.nsh` を確かめる。
 - 未確認: タスクバーのピン留めを元の版へ付け直す手順（片付けの手順 3 の逆。ピンは残るが、指す先が消えた新版のままになりうる）、UAC の実際の昇格の画面、実際の N+1 の版と本物の Pleiad が起動中のときの動き。
 - N+1 の版（新 GUID）のアンインストーラーも、データは `--updated` と `/KEEP_APP_DATA` で消さない。PR-7w は新 GUID のアンインストーラーにデータを消す処理を足していない（`installer.nsh` のファイルを置く前の部分に `RMDir`・`Delete` が無いことは単体試験が見る）。
@@ -625,7 +622,7 @@ appId が `dev.pleiad.desktop`（GUID `9981391c-98cf-550f-9988-a89c2581609e`・�
 - `customInstall`: タスクバーの固定（`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`）のうち、旧い `Ply.exe` を指すものを `Pleiad.exe`（アイコン・作業フォルダーも）へ書き換えて AUMID を付け直す。旧い版にあった（利用者が消していなかった）デスクトップ・スタートメニューのショートカットだけを新しい exe・AUMID で残し、名前が違う旧いものは外す。
 - 起動後（`desktop/`）: `pleiad://` とログイン時の起動は、起動のたびに今の exe へ直す既存の処理がそのまま新しい exe を登録する。ログイン時の起動の Run の値は、名前が AUMID なので旧い名前（`jp.ply.desktop`）の値を引き継いで消す（`desktop/login-item.cjs`）。更新の置き場 `%LOCALAPPDATA%\agent-host-updater` は、package.json の `name` を変える版（PR-6）以降に消す（`desktop/legacy-cleanup.cjs`。今の置き場と同じ名前の間は消さない）。
 - データは消さない: 旧いアンインストーラーへ `--delete-app-data` を渡さず、`/KEEP_APP_DATA` を渡す。userData・`~/.agent-host`・実行場所には触れない。
-- 動きの確認は CI の `windows-forward`（`scripts/zero-downtime/forward/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、旧 → 新を本番の更新と同じ引数（`--updated /S --force-run`）で入れて、次を見る: 旧い入れ先とアンインストールの項目が消え、新しい項目が 1 つだけ残る・データが無傷・ショートカットと試験用のタスクバーの固定（偽のフォルダー）が新しい exe を指す・選んだ入れ先を引き継ぐ・全ユーザー向け（ランナーは管理者）・旧い版のアンインストーラーが失敗する／無いときは入れずに終了コード 3 で止まる・旧い版が無い PC は変わらない・引き継ぎの無い対照のインストーラーでは 2 つ並ぶ・旧い exe が起動中のまま入れても、旧いアンインストーラーが止めて入れ替わる（止められなければ終了コード 3 で旧い版が使えるまま残る）かのどちらかで、データは無傷（場面 12。試験用の旧い exe は 2 プロセス起動する。electron-builder の NSIS は入れ先の下のプロセスを PowerShell の `(…).Count -gt 0` で数えるため、Windows PowerShell 5.1 では 1 件だけだと止めるべきものが無いと見なし、止めずに入れ先のファイルだけ動かして入れ替える。Electron は複数のプロセスで動くので実物では起きにくい）。本物の Pleiad のインストール先・GUID・タスクバーには触れないことを `assertForwardIsolated` が毎回確かめる。手元でも `node scripts/zero-downtime/forward/run.mjs` で同じ確認ができる（全ユーザー向けの場面は管理者で走らせたときだけ）。
+- 動きの確認は CI の `windows-installers`（`scripts/zero-downtime/forward/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、旧 → 新を本番の更新と同じ引数（`--updated /S --force-run`）で入れて、次を見る: 旧い入れ先とアンインストールの項目が消え、新しい項目が 1 つだけ残る・データが無傷・ショートカットと試験用のタスクバーの固定（偽のフォルダー）が新しい exe を指す・選んだ入れ先を引き継ぐ・全ユーザー向け（ランナーは管理者）・旧い版のアンインストーラーが失敗する／無いときは入れずに終了コード 3 で止まる・旧い版が無い PC は変わらない・引き継ぎの無い対照のインストーラーでは 2 つ並ぶ・旧い exe が起動中のまま入れても、旧いアンインストーラーが止めて入れ替わる（止められなければ終了コード 3 で旧い版が使えるまま残る）かのどちらかで、データは無傷（場面 12。試験用の旧い exe は 2 プロセス起動する。electron-builder の NSIS は入れ先の下のプロセスを PowerShell の `(…).Count -gt 0` で数えるため、Windows PowerShell 5.1 では 1 件だけだと止めるべきものが無いと見なし、止めずに入れ先のファイルだけ動かして入れ替える。Electron は複数のプロセスで動くので実物では起きにくい）。本物の Pleiad のインストール先・GUID・タスクバーには触れないことを `assertForwardIsolated` が毎回確かめる。手元でも `node scripts/zero-downtime/forward/run.mjs` で同じ確認ができる（全ユーザー向けの場面は管理者で走らせたときだけ）。
 - リリースのビルドが appId・実行ファイル名・この処理を持つことは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerForward`）が見る。製品の `installer.nsh` が試験用の差し替え（`PLEIAD_TEST_PIN_DIR`・`PLEIAD_TEST_SILENT_DIALOG`）を定義しないことも見る。
 
 **利用者が 1 度だけすること**

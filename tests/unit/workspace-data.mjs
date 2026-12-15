@@ -16,11 +16,10 @@ import { pageSync } from '../../core/workspace-data/sync.mjs';
 import { parseCsv } from '../../core/workspace-data/transfer.mjs';
 import { parseMarkdown, writeMarkdown } from '../../core/workspace-data/markdown.mjs';
 import { fromBase64, toBase64 } from '../../core/workspace-data-core/validation.mjs';
-import { createDb, dbPath, openRaw } from '../../core/db.mjs';
-import { DATA_SCHEMA, ensureDataSchemaSync, openData } from '../../core/data-schema.mjs';
+import { openData } from '../../core/data-schema.mjs';
 
 export const name = 'workspace-data';
-export const title = 'ページ・データベースの保存、参照、移行、共同編集';
+export const title = 'ページ・データベースの保存、参照、復元、共同編集';
 const code = name => ({ code: name });
 const uuid = randomUUID;
 const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }] });
@@ -919,28 +918,6 @@ export default async function (t) {
     finally { restored.close(); }
     t.ok('データの置き場を開き直し、既存の控え作成コマンドで本文・添付を復元できる', true);
     attachmentPublicationTests(t, s, { dir, restoreDir: path.join(root, 'overlap'), pageId: page.id, previousId: attachmentId });
-    const legacyDir = path.join(root, 'legacy');
-    fs.mkdirSync(legacyDir);
-    const db = createDb(dbPath(legacyDir));
-    db.exec('DROP TABLE workspace_search; DROP TABLE workspace_requests; DROP TABLE workspace_attachments; DROP TABLE workspace_relations;'
-      + ' DROP TABLE workspace_rows; DROP TABLE workspace_databases; DROP TABLE workspace_comments; DROP TABLE workspace_pages;');
-    db.close();
-    fs.writeFileSync(path.join(legacyDir, 'data-schema.json'), '{"schema":4}');
-    assert.throws(() => ensureDataSchemaSync(legacyDir, {
-      afterWorkspaceCreate: () => { throw new Error('workspace migration interrupted'); },
-    }), /workspace migration interrupted/);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(legacyDir, 'data-schema.json'))).schema, 4);
-    const interrupted = openRaw(dbPath(legacyDir), { readOnly: true });
-    try { assert.equal(interrupted.prepare("SELECT name FROM sqlite_master WHERE name = 'workspace_pages'").get(), undefined); }
-    finally { interrupted.close(); }
-    t.ok('ページの表を作る途中で失敗した場合は、元の形式とデータベースを保つ', true);
-    const migration = ensureDataSchemaSync(legacyDir);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(migration.backup, 'data-schema.json'))).schema, 4);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(legacyDir, 'data-schema.json'))).schema, DATA_SCHEMA);
-    const prior = openRaw(dbPath(migration.backup), { readOnly: true });
-    try { assert.equal(prior.prepare("SELECT name FROM sqlite_master WHERE name = 'workspace_pages'").get(), undefined); }
-    finally { prior.close(); }
-    t.ok('データ形式 4 は元のデータベースと形式番号の控えを残して移行する', true);
     await httpTests(t, dir);
   } finally {
     s.close();

@@ -100,7 +100,7 @@ export async function loadSession(msg, reply, {
     // `outline: true`（古い画面）は今までの形。本文・ツール名を返す
     if (msg.args?.outline) timing.note({ served: data.messages.length, total: data.messages.length });
     if (msg.args?.outline) return loadReply(true, { messages: msg.args.outline?.digest === true ? data.messages.map(digestOf) : data.messages.map(m => ({
-      uuid: m.uuid, role: m.role, text: m.text, tools: m.tools,
+      uuid: m.uuid, role: m.role, text: m.text,
       ...(m.toolCalls ? { toolCalls: m.toolCalls.map(call => ({ name: call.name })) } : {}),
     })) });
     data.messages = placeBotStartFailures(data.messages, sidecar.botStartFailures);

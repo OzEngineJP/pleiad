@@ -234,7 +234,7 @@ export default async function (t) {
 
     // ---- 指示の渡す場所（turnInstructions の cwd）
     const anywhere = { id: 'u-anywhere', name: 'どこでも', body: '本文', target: 'all', agents: [...AGENTS], on: true };
-    const hostList = normalizePlyInstructions({ items: [{ id: 'todos', on: true, places: { folders: [proj] } }, anywhere] }, null, 'ja', { keepStubs: true });
+    const hostList = normalizePlyInstructions({ items: [{ id: 'todos', on: true, places: { folders: [proj] } }, anywhere] }, 'ja', { keepStubs: true });
     const turn = (cwd) => turnInstructions({ list: layerInstructions(hostList, []), locale: 'ja', routing: true, supported: true, canDelegate: true, bridge: true, child: false, agent: 'claude', cwd });
     t.ok('指示: 場所の中の会話には入る', turn(path.join(proj, 'x')).find((i) => i.id === 'todos').inserted === true);
     const outside = turn(other).find((i) => i.id === 'todos');
@@ -256,7 +256,7 @@ export default async function (t) {
     // ---- 指示の層: アカウント → この PC
     const hostIds = (list) => list.map((i) => `${i.id}:${i.on}`).join();
     const oldPrefs = { items: [{ id: 'child', on: false }, { id: 'u-a1b2c3', name: '前の自分の指示', body: '本文', target: 'all', agents: ['claude', 'codex'], on: true }, { id: 'todos', on: true }] };
-    const oldHost = normalizePlyInstructions(oldPrefs, null, 'ja', { keepStubs: true });
+    const oldHost = normalizePlyInstructions(oldPrefs, 'ja', { keepStubs: true });
     t.ok('前の版の prefs.plyInstructions: 廃止した既定は読まず、自分で足した項目と todos はこの PC の層として読める',
       !oldHost.some((i) => ['child', 'codexPolicy', 'ask'].includes(i.id)) && oldHost.find((i) => i.id === 'u-a1b2c3').name === '前の自分の指示' && oldHost.find((i) => i.id === 'todos').on === true, JSON.stringify(oldHost));
     const same = layerInstructions(oldHost, []);
@@ -293,8 +293,8 @@ export default async function (t) {
     t.ok('アカウントの項目をこの PC だけ切る: この PC には「入れる・切る」だけの札を置く（本文は写さない）', stub && stub.on === false && stub.body === undefined && stub.name === undefined);
     const afterStub = layerInstructions(stubbed, account).find((i) => i.id === 'u-team');
     t.ok('札を重ねると、本文はアカウントのまま・on だけこの PC の値', afterStub.on === false && afterStub.body === 'チームの本文' && afterStub.layer.from.on === 'host' && afterStub.layer.from.body === 'account');
-    t.ok('札はこの PC の層の保存を通っても残る（keepStubs）・通常の読み込みでは本文の無い項目として落ちる', normalizePlyInstructions({ items: stubbed }, null, 'ja', { keepStubs: true }).some((i) => i.id === 'u-team')
-      && !normalizePlyInstructions({ items: stubbed }, null, 'ja').some((i) => i.id === 'u-team'));
+    t.ok('札はこの PC の層の保存を通っても残る（keepStubs）・通常の読み込みでは本文の無い項目として落ちる', normalizePlyInstructions({ items: stubbed }, 'ja', { keepStubs: true }).some((i) => i.id === 'u-team')
+      && !normalizePlyInstructions({ items: stubbed }, 'ja').some((i) => i.id === 'u-team'));
     const delAccountItem = await fails(async () => changeHostInstructions(oldHost, account, { action: 'delete', id: 'u-team' }, 'ja'));
     t.ok('アカウントの項目は、この PC からは消せない（アカウントの層で消す）', Boolean(delAccountItem));
     const resetStub = changeHostInstructions(stubbed, account, { action: 'reset', id: 'u-team' }, 'ja');

@@ -9,6 +9,7 @@ const D = (id, key) => `agent:ops.files.${id}.${key}`;
 
 export const fileOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'files.listDirs',
     summary: 'agent:ops.files.listDirs.summary',
     risk: 'read',

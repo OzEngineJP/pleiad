@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { startServer } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 export const name = "server-missing-subagent";
 export const title = "子の会話の内容が消えていても、記録に残る結果の文でカードを開ける（missingContent）";
@@ -24,12 +25,12 @@ async function seed(dir, cwd) {
   ];
   const info = { sessionId: ID, title: "Missing subagent", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
   await fs.writeFile(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-  await fs.writeFile(path.join(dir, "conversations.json"), JSON.stringify({
+  writeConversationIndex(dir, {
     [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: null, base: messages.length },
-  }));
-  await fs.writeFile(path.join(dir, "sessions.json"), JSON.stringify({
+  });
+  writeSessions(dir, {
     [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
-  }));
+  });
 }
 
 export default async function (t) {

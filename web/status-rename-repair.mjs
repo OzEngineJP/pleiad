@@ -1,3 +1,4 @@
+import { isOwnHost } from './host-ref.mjs';
 // 状態の見出しの改名・削除を、届かなかったホストへ後から揃える（純粋な関数。画面 U-4-3 が各ホストの答えを集めて渡し、返った行動を実行する）。
 // 改名の時にオフラインだったホストは旧名のまま残る。各ホストが持つ改名の記録（statuses.renames。core/store.mjs の status-renames.json。90 日分）を
 // 突き合わせて、旧名が「今ある」ホストだけを新しい名前に直す。直す・直さないの決めはここ、実行（statuses.rename を repair: true で呼ぶ）は画面。
@@ -5,13 +6,13 @@
 // 入力: ホストごとに { hostId, statuses, renames }（届いたホスト）か { hostId, unreached: { state } }（届かなかったホスト）。
 //   statuses … 状態の名前の配列、か statuses.list の行（{ status, currentCount?, kept?, activeAt?, lastUsedAt?, statusChangedAt?, createdAt? }）の配列。
 //   renames  … [{ from, to, at, by }]（to が null は削除）
-//   options.targets … 修復してよい hostId の集合（届かない→届くに変わったホストだけ。省くと 'local' 以外の全ホスト）
+//   options.targets … 修復してよい hostId の集合（届かない→届くに変わったホストだけ。省くと自分のホスト以外の全ホスト）
 // 出力: { actions, skipped }
 //   actions … [{ hostId, from, to }]（to が null は削除。statuses.rename には to: '' と repair: true で渡す）。hostId → from の順
 //   skipped … [{ hostId, state }]。届かなかった・更新が必要（update-required）のホストは直さない。理由はそのホストの状態
 //
 // 決まり:
-//   - 手元の PC（'local'）と、その改名の記録を既に持つホスト自身には送らない
+//   - この PC のホスト（自分のホスト）と、その改名の記録を既に持つホスト自身には送らない
 //   - 「今ある名前」だけを対象にする（currentCount > 0 または kept === true。履歴の回数 count だけでは対象にしない）
 //   - 同じ旧名への記録が複数あれば、新しい方（at が後）が勝つ。A→B の後に B→C があれば A も C まで進める（輪になる記録は止める）
 //   - 削除（to が null）も直す。記録の後に付け直した・作り直した名前（activeAt / statusChangedAt / createdAt / lastUsedAt が記録の at より後）は直さない（firstUsedAt は見ない）
@@ -42,7 +43,7 @@ function cleanRecords(hosts, workspaceId) {
   const seen = new Set();
   const out = [];
   for (const host of hosts) {
-    for (const r of cleanHostRenames(host.renames, host.workspaceId ?? null)) {
+    for (const r of cleanHostRenames(host.renames, storedWorkspace(host.workspaceId))) {
       if (r.workspaceId !== workspaceId) continue;
       const key = `${r.workspaceId}\0${r.from}\0${r.to}\0${r.at}`;
       if (seen.has(key)) continue;
@@ -99,6 +100,8 @@ function hostAlreadyRecorded(ownRenames, from, found) {
     && r.at >= found.at - RECORD_MATCH_SKEW_MS);
 }
 
+import { storedWorkspace } from './workspace-key.mjs';
+
 export function planStatusRepair(hosts, { targets = null, workspaceId = null } = {}) {
   const wantedWorkspace = typeof workspaceId === 'string' && workspaceId ? workspaceId : null;
   const list = (Array.isArray(hosts) ? hosts : []).filter((h) => typeof h?.hostId === 'string' && h.hostId);
@@ -112,9 +115,9 @@ export function planStatusRepair(hosts, { targets = null, workspaceId = null } =
   const records = cleanRecords(usable, wantedWorkspace);
   const actions = [];
   for (const host of usable) {
-    if (host.hostId === 'local') continue;
+    if (isOwnHost(host.hostId)) continue;
     if (targetSet && !targetSet.has(host.hostId)) continue;
-    const own = cleanHostRenames(host.renames, host.workspaceId ?? null).filter((r) => r.workspaceId === wantedWorkspace);
+    const own = cleanHostRenames(host.renames, storedWorkspace(host.workspaceId)).filter((r) => r.workspaceId === wantedWorkspace);
     for (const row of host.statuses ?? []) {
       if (!isPresent(row)) continue;
       const name = typeof row === 'string' ? row : row.status;

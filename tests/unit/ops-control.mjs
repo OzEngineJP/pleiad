@@ -239,8 +239,8 @@ export default async function (t) {
       cliExit === 0 && JSON.parse(cliOutput).profileId === profileId && profileResult?.state === 'completed'
       && path.dirname(profileResult.path) === path.join(dataDir, 'diagnostics', 'cpu-profiles')
       && !cliOutput.includes(MARKER), cliOutput);
-    t.ok('5 つのコマンドの名前で call_op を呼んでも NOT_FOUND（setMode・resolvePermission・claudeAccounts・remoteDevices・compatEndpointDefault・setRemoteSettings・compatEndpointSave）',
-      (await Promise.all(['setMode', 'resolvePermission', 'claudeAccounts', 'remoteDevices', 'compatEndpointDefault', 'setRemoteSettings', 'compatEndpointSave'].map((n) => callCode(n)))).every((code) => code === 'NOT_FOUND'));
+    t.ok('5 つのコマンドの名前で call_op を呼んでも NOT_FOUND（setMode・resolvePermission・claudeAccounts・remoteRevoke・compatEndpointDefault・setRemoteSettings・compatEndpointSave）',
+      (await Promise.all(['setMode', 'resolvePermission', 'claudeAccounts', 'remoteRevoke', 'compatEndpointDefault', 'setRemoteSettings', 'compatEndpointSave'].map((n) => callCode(n)))).every((code) => code === 'NOT_FOUND'));
     // ---- 画面の中だけ（ui-internal）から移した操作
     const { MOVED: UI_MOVED, KEPT: UI_KEPT } = await import('./ops-session-work.mjs');
     t.ok('画面の中だけから移した 24 の操作は pleiad_control の list_ops に出て、残した ui-internal の 11 はどの操作にも当たらない',

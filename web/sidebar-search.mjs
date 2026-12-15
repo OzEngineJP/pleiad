@@ -16,7 +16,7 @@ export function plusHostState(host) {
 }
 
 /**
- * 検索が問い合わせるホストの一覧。先頭は手元（'local'）。
+ * 検索が問い合わせるホストの一覧。先頭は手元（自分のホスト）。
  * @param {object} o
  * @param {{ id: string, name?: string, state: string }} o.local 手元
  * @param {string} [o.ownHostId] Plus の土台のホストの ID（手元と同じものなので重ねない）

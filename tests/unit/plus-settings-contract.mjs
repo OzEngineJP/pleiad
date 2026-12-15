@@ -188,7 +188,7 @@ export default async function (t) {
   t.ok('ストレージ → plus-storage（種類は問わない）。項目が登録されていない（古い Plus・ストレージが無効）なら null で、今までどおり別の画面へ移る', true);
 
   // 起動の URL の解釈
-  const tenants = [{ id: 'tenant-personal', kind: 'personal' }, { id: 'tenant-org', kind: 'organization' }];
+  const tenants = [{ id: 'tenant-personal', kind: 'personal', own: true }, { id: 'tenant-org', kind: 'organization' }];
   const at = (pathname, search = '', hash = '', list = tenants, entries = ids) => startupSettingsEntry(entries, { pathname, search, hash }, list);
   assert.deepEqual(at('/settings/organization', '?tenant=tenant-org&return=%2F&theme=dark'), { id: 'plus-organization', replace: '/' });
   assert.deepEqual(at('/settings/billing', '?tenant=tenant-personal&return=%2F'), { id: 'plus-billing', replace: '/' });

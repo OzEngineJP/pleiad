@@ -7,6 +7,7 @@ import { createLink as createVoiceLink } from '../../voice/link.mjs';
 import { startCallUplink } from '../../call/voice-uplink.mjs';
 import { shellAllowsCallCamera } from '../../remote-shell.mjs';
 import { t } from '../../i18n.mjs';
+import { isOwnHost } from '../../host-ref.mjs';
 
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const route = ({ room, guestRef }) => room ? { room } : { guestRef };
@@ -52,9 +53,9 @@ export function createCallController(host, deps = {}) {
     const link = host.hostConnections.hostConnection(requestedId);
     if (!link) fail('CALL_NEEDS_CONNECTION');
     if (hosts.has(link)) return hosts.get(link);
-    // 通知のホスト ID と local が同じ接続を指すときは購読も音声経路も共有する。
-    const local = link === host.hostConnections.hostConnection('local');
-    const hostId = local ? 'local' : requestedId;
+    // 自分のホスト（この画面を配ったホスト）の接続は、音声経路をそのホストの口で持つ。
+    const local = isOwnHost(requestedId);
+    const hostId = requestedId;
     const h = { hostId, link, local, epoch: 0 };
     hosts.set(link, h);
     const listen = () => link.subscribe(frame => {

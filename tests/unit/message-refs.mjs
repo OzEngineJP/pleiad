@@ -6,9 +6,15 @@ import { configureMessageRefs, messageLink, parseMessageLink, shortAddress, MAX_
 import { absoluteAppLink, isAppLink, isLoopback } from '../../web/message-link.mjs';
 import { frameMessageTarget, readFrameRoute } from '../../web/frame-routes.mjs';
 import { renderMarkdown } from '../../web/md-render.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'message-refs';
 export const title = '発言へのリンク: 今の住所 + ?msg= で作り、読み戻せる / ループバック・ワークスペース・別の Pleiad・古い返信の見分け';
+
+// 自分のホストの実 ID（手元を表す別名は持たない）
+const OWN = 'ownhostownhostownhoqgp5zic';
+const CLOUD = 'cloudzzzzzzzzzzzzzzsuqzjlw'; // 組織のクラウドのホストの実 ID（/^[a-z2-7]{26}$/）
+setOwnHostSource(() => OWN);
 
 const ORIGIN = 'http://127.0.0.1:7777';
 const loc = (search = '') => ({ origin: ORIGIN, pathname: '/', search });
@@ -63,24 +69,24 @@ export default async function (t) {
 
   // ---- Plus のワークスペース（組織のリンクは app.pleiad.dev + ?workspace= + 持ち主のホスト。どこで開いていても同じ形）
   const APP = 'https://app.pleiad.dev';
-  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => 'cloud-1' });
+  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => CLOUD });
   const plusLoc = { origin: 'https://plus.example', pathname: '/app/' };
   const pcLoc = { origin: 'http://127.0.0.1:7777', pathname: '/' };
   const plus = messageLink({ channelId: 'ch-1', threadId: 'th-1', postId: 'p-1' }, plusLoc);
   t.ok('組織のリンクは app.pleiad.dev + ?workspace= + ?host= を持つ（開いている場所の住所は使わない）',
-    plus === APP + '/?workspace=tenant-a&host=cloud-1#pleiad/channels/channel/ch-1/th-1?msg=p-1', plus);
+    plus === APP + `/?workspace=tenant-a&host=${CLOUD}#pleiad/channels/channel/ch-1/th-1?msg=p-1`, plus);
   t.ok('PC 版（127.0.0.1）でも同じ形（その PC でしか開けない住所を写さない）',
-    messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === APP + '/?workspace=tenant-a&host=cloud-1#pleiad/chats/s-1?msg=u-1',
+    messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === APP + `/?workspace=tenant-a&host=${CLOUD}#pleiad/chats/s-1?msg=u-1`,
     messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc));
   configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => null });
   t.ok('持ち主のホストが分からなければリンクにしない（開けないリンクを渡さない）', messageLink({ sessionId: 's-1', uuid: 'u-1' }, pcLoc) === null);
-  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => 'cloud-1' });
+  configureMessageRefs({ local: () => true, workspace: () => 'tenant-a', linkHost: () => CLOUD });
   const hosted = parseMessageLink(plus, pcLoc.origin);
   t.ok('組織のリンクは、PC 版からでも今の組織ならここで読める（here）',
-    hosted?.here === true && hosted.workspace === 'tenant-a' && hosted.hostId === 'cloud-1' && hosted.elsewhere === false, JSON.stringify(hosted));
+    hosted?.here === true && hosted.workspace === 'tenant-a' && hosted.hostId === CLOUD && hosted.elsewhere === false, JSON.stringify(hosted));
   const same = parseMessageLink(plus, APP);
   t.ok('同じワークスペースのリンクはここで探す', same?.workspace === 'tenant-a' && same.here === true && same.elsewhere === false);
-  configureMessageRefs({ local: () => true, workspace: () => 'tenant-b', linkHost: () => 'cloud-1' });
+  configureMessageRefs({ local: () => true, workspace: () => 'tenant-b', linkHost: () => CLOUD });
   const away = parseMessageLink(plus, APP);
   t.ok('違うワークスペースのリンクは elsewhere（そのワークスペースのページを開き直す）', away?.here === true && away.elsewhere === true);
   t.ok('ワークスペースが違えば鍵も違う（中身を取り違えない）', away.key !== parseMessageLink(thread, ORIGIN).key);
@@ -214,7 +220,7 @@ export default async function (t) {
 const text = (s) => ({ type: 'text', text: s });
 const para = (s) => ({ type: 'paragraph', content: [text(s)] });
 const item = (s) => ({ type: 'listItem', content: [para(s)] });
-const LOCAL_VIEW = () => ({ hostId: 'local', sessionId: null });
+const LOCAL_VIEW = () => ({ hostId: OWN, sessionId: null });
 
 /** ページへのリンク（#pleiad/pages/<id>）: カードにし、画面に映ったらページの頭を読み、押すとアプリの中で開く */
 async function pageLinks(t) {
@@ -316,7 +322,7 @@ async function pageLinks(t) {
   const card = await resolveMessageRef(pageRef).promise;
   t.ok('ページのカード: 題・置き場所（この PC）・頭の数段・右の画像', card.state === 'ok' && card.page === true && card.kind === 'page' && card.name === '設計メモ'
     && card.where === 'pc' && card.peek?.length === 6 && card.image === 'data:image/png;base64,iVBOR' && card.view === false, JSON.stringify(card));
-  t.ok('この PC から読み、画像は使える最初の 1 枚だけ読む', isDeepStrictEqual(pageReads[0], { pageId: 'pg-1', place: 'pc', hostId: 'local', sessionId: null })
+  t.ok('この PC から読み、画像は使える最初の 1 枚だけ読む', isDeepStrictEqual(pageReads[0], { pageId: 'pg-1', place: 'pc', hostId: OWN, sessionId: null })
     && thumbReads.length === 1 && thumbReads[0].attachmentId === 'ok', JSON.stringify({ pageReads, thumbReads }));
   t.ok('読んだ中身は覚え、次のカードは映るのを待たずに出す', cachedMessageRef(pageRef)?.name === '設計メモ');
   await resolveMessageRef(at('pg-1')).promise;
@@ -343,7 +349,7 @@ async function pageLinks(t) {
   const loosePage = parseMessageLink(ORIGIN.replace(':7777', ':8888') + '/#pleiad/pages/pg-missing', ORIGIN);
   t.ok('番号の違うループバックで見つからないページは、消えたと言わず別の Pleiad の札', (await resolveMessageRef(loosePage).promise).state === 'ext');
   t.ok('別の Pleiad のページは読みに行かない', (await resolveMessageRef(parseMessageLink('https://other.example/#pleiad/pages/pg-1', ORIGIN)).promise).state === 'ext'
-    && !pageReads.some((read) => read.pageId === 'pg-1' && read.hostId !== 'local'));
+    && !pageReads.some((read) => read.pageId === 'pg-1' && read.hostId !== OWN));
   t.ok('大きすぎる画像・画像でない添付は右に出さない', (await resolveMessageRef(at('pg-huge')).promise).image === null
     && (await resolveMessageRef(at('pg-html')).promise).image === null);
 
@@ -359,16 +365,16 @@ async function pageLinks(t) {
 
   // ---- ほかの PC の会話の中のページのリンク（その PC から読み、見るだけ）
   const opened = [];
-  configureMessageRefs({ pagesWorkspace: async () => null, viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }),
-    hostName: (id) => (id === 'host-b' ? '家の PC' : null), openPage: (id, block) => opened.push([id, block]) });
+  configureMessageRefs({ pagesWorkspace: async () => null, viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }),
+    hostName: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? '家の PC' : null), openPage: (id, block) => opened.push([id, block]) });
   const remote = parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1`, ORIGIN);
   t.ok('ほかの PC の会話の中のページのリンクは、その PC のページ（この PC の同じ id と鍵を分ける）',
-    remote?.via?.hostId === 'host-b' && remote.via.sessionId === 'sess-b' && remote.key !== pageRef.key, JSON.stringify(remote));
+    remote?.via?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remote.via.sessionId === 'sess-b' && remote.key !== pageRef.key, JSON.stringify(remote));
   const remoteCard = await resolveMessageRef(remote).promise;
   t.ok('その PC からその会話を通して読み、見るだけのカードにする（置き場所はその PC の名前）', remoteCard.state === 'ok' && remoteCard.view === true
-    && remoteCard.place === '家の PC' && pageReads.at(-1).hostId === 'host-b' && pageReads.at(-1).sessionId === 'sess-b', JSON.stringify(remoteCard));
+    && remoteCard.place === '家の PC' && pageReads.at(-1).hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && pageReads.at(-1).sessionId === 'sess-b', JSON.stringify(remoteCard));
   t.ok('ほかの PC のページは押しても開かない', openMessageRef(remote, null) === false && opened.length === 0);
-  configureMessageRefs({ viewHost: () => ({ hostId: 'host-b', sessionId: null }) });
+  configureMessageRefs({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: null }) });
   t.ok('その PC の会話の外では読みに行けない（カードを出さない）', (await resolveMessageRef(parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1`, ORIGIN)).promise).state === 'none');
 
   // ---- 押すとアプリの中で開き、「会話に戻る」で元の発言へ戻る

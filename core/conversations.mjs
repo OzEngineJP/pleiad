@@ -18,6 +18,7 @@ import { WORK_NOTES_VERSION } from "./brain/inner.mjs";
 import { isThreadOrDmConversation } from "./channels/types.mjs";
 import { historyGaveUp, readWithRetry, transientStorageError } from "./history-retry.mjs";
 import { rebuildEnabled, buildRebuildPackage } from "./context-rebuild.mjs";
+import { inWorkspace, storedWorkspace } from "../web/workspace-key.mjs";
 
 // 会話の索引（本文を除いたメタ情報）は SQLite の conversations（1 会話 1 行。core/db.mjs）、本文は
 // conversations/<id>.json（会話ごとに 1 ファイル）。索引は変えた会話の行だけを書く。本文はまだ変更のたびに 1 会話分を丸ごと書く
@@ -236,7 +237,7 @@ export async function conversationWorkspaceAccess(workspaceId) {
     if (typeof id !== 'string' || !id) return false;
     const owner = Object.hasOwn(entries, id) ? id : owners.get(id) ?? id;
     const record = Object.hasOwn(entries, owner) ? entries[owner] : null;
-    return (record?.info?.workspaceId ?? null) === workspaceId;
+    return inWorkspace(record?.info, workspaceId);
   };
 }
 
@@ -245,7 +246,7 @@ export async function conversationWorkspaceLookup(id) {
   const entries = await all();
   const owner = Object.hasOwn(entries, id) ? id : await hostConversationOfNative(id);
   if (!owner || !Object.hasOwn(entries, owner)) return { found: false, workspaceId: null };
-  return { found: true, workspaceId: entries[owner].info?.workspaceId ?? null };
+  return { found: true, workspaceId: storedWorkspace(entries[owner].info?.workspaceId) };
 }
 
 export async function conversationWorkspaceId(id) {

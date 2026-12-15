@@ -21,6 +21,7 @@ function remoteShown(ctx, status) {
 
 export const remoteOps = [
   defineOp({
+    whenStopped: 'background',
     id: 'remote.status', summary: 'agent:ops.remote.status.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ enabled: z.boolean(), connection: loose, devices: z.array(loose) }).passthrough(),
@@ -29,6 +30,7 @@ export const remoteOps = [
     handler: (ctx) => run(ctx, async () => remoteShown(ctx, await ctx.remote.status())),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'remote.setResident', summary: 'agent:ops.remote.setResident.summary', risk: 'write',
     riskReason: 'Only decides whether the desktop app keeps the PC awake for remote devices; it does not pair, revoke or change the relay, and a human can undo it',
     // 前の版の keepRunning が来ても、形の検査は通して捨てる（z.object は知らない項目を落とす）
@@ -40,6 +42,7 @@ export const remoteOps = [
     handler: (ctx, patch) => run(ctx, async () => remoteShown(ctx, await ctx.remote.setResident(patch))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'endpoints.list', summary: 'agent:ops.endpoints.list.summary', risk: 'read',
     input: z.object({ agent: z.string().max(40).optional().describe('agent:ops.endpoints.list.agent') }),
     output: z.object({ endpoints: z.array(loose), defaults: loose }).passthrough(),

@@ -534,4 +534,3 @@ function resolveLegacyPlyDoc(matrix, kind, agent, lockCtx) {
     deliver,
   };
 }
-

@@ -8,6 +8,7 @@ const D = (id, key) => `agent:ops.statuses.${id}.${key}`;
 
 export const statusOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'statuses.setIcon',
     summary: 'agent:ops.statuses.setIcon.summary',
     risk: 'write',
@@ -23,6 +24,7 @@ export const statusOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'statuses.create',
     summary: 'agent:ops.statuses.create.summary',
     risk: 'write',
@@ -36,6 +38,7 @@ export const statusOps = [
 
   // 使われた状態の一覧（既出順）。事前定義ではなく補完候補。会話の状態の選び方は sessions.setStatus
   defineOp({
+    whenStopped: 'read',
     id: 'statuses.list',
     summary: 'agent:ops.statuses.list.summary',
     risk: 'read',
@@ -58,6 +61,7 @@ export const statusOps = [
 
   // グループの名前を替える（付いている会話の状態を全部、空にすればグループを消して状態を外す）。会話ごとに変更の記録が残る
   defineOp({
+    whenStopped: { human: 'wake', background: 'background', backgroundWhen: { is: ['repair', true] } },
     id: 'statuses.rename',
     summary: 'agent:ops.statuses.rename.summary',
     risk: 'write',
@@ -77,6 +81,7 @@ export const statusOps = [
 
   // 人が替えた・消したグループの記録（90 日分）。複数のホストの画面が、改名の時に届かなかったホストの旧名を直すために読む。AI には出さない
   defineOp({
+    whenStopped: 'read',
     id: 'statuses.renames',
     summary: 'agent:ops.statuses.renames.summary',
     risk: 'read',

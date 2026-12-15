@@ -150,4 +150,3 @@ export function CommandContents({ message, stop }: { message: CommandMessage; st
 export function ShellHeading({ label, skip }: { label: string; skip?: { skipped: boolean; change: (skip: boolean) => Promise<void> } }) {
   return <>{' · '}<span className="handed">{label}</span>{skip && <ShellSkipAction {...skip} />}</>;
 }
-

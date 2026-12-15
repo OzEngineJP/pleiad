@@ -10,6 +10,7 @@ import { personName, validDisplayName } from '../../../plus-profile.mjs';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
 import type { AvatarActions, FrameState, ProfileActions, Translate } from '../types';
+import { isPersonalKind } from '../../../workspace-key.mjs';
 
 /** 運営者の画面（Plus の運営者だけ）。ブラウザー版もデスクトップ版も外のブラウザーで開く。 */
 export const operatorUrl = 'https://account.pleiad.dev/admin/tenant-billing';
@@ -115,8 +116,8 @@ export type WorkspaceGroupId = 'overview' | 'members' | 'hosts' | 'policy' | 'us
  */
 export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: FrameState['plus']) {
   const kind: 'personal' | 'organization' = workspace?.kind ?? (plus.settings?.organizationName ? 'organization' : 'personal');
-  const role = workspace?.role ?? (kind === 'personal' ? 'owner' : 'admin');
-  const personal = kind === 'personal';
+  const role = workspace?.role ?? (isPersonalKind(kind) ? 'owner' : 'admin');
+  const personal = isPersonalKind(kind);
   const guest = !personal && role === 'guest';
   const manages = personal || role === 'owner' || role === 'admin';
   const groups: WorkspaceGroupId[] = ['overview'];

@@ -80,10 +80,8 @@ export default async function (t) {
     const paired = dev.pair(offer.payload, { onCode: () => {} });
     const req = await ch.waitFor(e => e.type === 'remotePairing' && e.phase === 'request', { from: fromPair, ms: 10_000 });
     await hostCmd('remotePairingApprove', { id: req.request.id });
-    const rec = await within(paired, 20_000, 'ペアリング');
+    const { hostId, deviceId } = await within(paired, 20_000, 'ペアリング');
     await dev.closeAll();
-    const hostId = rec.hostId;
-    const deviceId = (await hostCmd('remoteDevices'))[0].id;
 
     await startTerm();
     const termCmd = (command, args = {}) => within(ct.cmd(command, args), 15_000, `端末の ${command}`);

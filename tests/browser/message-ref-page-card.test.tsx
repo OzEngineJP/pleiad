@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { configureMessageRefs, getReturn, setReturn } from '../../web/message-refs.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { openExternalLink } from '../../web/link-open.mjs';
 import { registerMessageRefs } from '../../web/ui/history/MessageRefs';
 import { BackToChat } from '../../web/ui/workspace-pages/BackToChat';
@@ -80,6 +81,8 @@ const WITH_LINK = {
   ],
   references: {},
 };
+/** 自分のホストの実 ID（hello で分かる。別名 'local' は無い） */
+const OWN = 'ownhostownhostownhoqgp5zic';
 const refuse = (code: string) => Object.assign(new Error(code), { code });
 
 let readPage: ReturnType<typeof vi.fn>;
@@ -89,6 +92,7 @@ let navigate: ReturnType<typeof vi.fn>;
 const pageUrl = (id: string) => `${location.origin}/#pleiad/pages/${id}`;
 
 function configure(extra: Record<string, unknown> = {}) {
+  setOwnHostSource(() => OWN);
   readPage = vi.fn(async ({ pageId }: { pageId: string }) => {
     if (pageId === 'pg-1') return PAGE;
     if (pageId === 'pg-images') return IMAGE_PAGE;
@@ -104,7 +108,7 @@ function configure(extra: Record<string, unknown> = {}) {
   openPage = vi.fn();
   navigate = vi.fn();
   configureMessageRefs({
-    local: () => true, workspace: () => null, viewHost: () => ({ hostId: 'local', sessionId: null }), hostName: () => null,
+    local: () => true, workspace: () => null, viewHost: () => ({ hostId: OWN, sessionId: null }), hostName: () => null,
     readPage, readAttachment, pagesWorkspace: async () => null,
     openPage, navigate, viewAddress: (mark: { uuid: string | null }) => ({ sessionId: 'sess-1', uuid: mark.uuid }),
     ...extra,
@@ -267,12 +271,12 @@ test('消えたページ・見る権限の無いページは札にし、読め�
 });
 
 test('ほかの PC の会話の中のページは、その PC から読み、見るだけ（押しても開かない）', async () => {
-  configure({ viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }), hostName: () => '家の PC' });
+  configure({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }), hostName: () => '家の PC' });
   const host = place('msg-ref-card', pageUrl('pg-1'));
   expect(host.textContent).toContain('家の PC');
   show();
   await screen.findByText('設計メモ');
-  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'host-b', sessionId: 'sess-b' });
+  expect(readPage).toHaveBeenCalledWith({ pageId: 'pg-1', place: 'pc', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' });
   const card = host.querySelector<HTMLElement>('.page-ref')!;
   expect(card.getAttribute('role')).toBeNull();
   fireEvent.click(card);
@@ -307,7 +311,7 @@ test('本文のページのリンクは Ctrl で外のブラウザーで開き�
   fireEvent.click(bodyLink('#pleiad/pages/pg-1'), { ctrlKey: true });
   expect(openExternalLink).toHaveBeenLastCalledWith(pageUrl('pg-1'));
 
-  configure({ viewHost: () => ({ hostId: 'host-b', sessionId: 'sess-b' }) });
+  configure({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }) });
   const remote = bodyLink('#pleiad/pages/pg-1');
   const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
   const middle = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });

@@ -6,6 +6,7 @@ import { statusOps } from '../../core/ops/statuses.mjs';
 import { currentWorkspaceReady, onCurrentWorkspace, watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { ownHostIdOrNull, setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'status-workspace-claim';
 export const title = '状態のワークスペースの決め方: scope があれば scope で決め違えば断る・scope の無い接続は送り側の workspaceId に従う・渡さない古い端末は個人';
@@ -13,9 +14,21 @@ export const title = '状態のワークスペースの決め方: scope があ�
 const PERSONAL_SCOPE = { workspaceKind: 'personal', tenantId: 'tenant-personal', uid: 'user-1' };
 const ORG_SCOPE = { workspaceKind: 'organization', tenantId: 'tenant-a', uid: 'user-1' };
 const refused = { ok: false, code: WORKSPACE_MISMATCH };
+// 自分のホストの実 ID（hello で分かる。別名 'local' は無い）
+const OWN = 'ownhostownhostownhoqgp5zic';
 const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
 
 export default async function (t) {
+  const previousOwn = ownHostIdOrNull();
+  setOwnHostSource(() => OWN);
+  try {
+    await body(t);
+  } finally {
+    setOwnHostSource(() => previousOwn ?? '');
+  }
+}
+
+async function body(t) {
   // ---- 1) 決め方
   t.ok('引数に workspaceId が無ければ undefined・null は個人として区別する',
     claimedWorkspace(undefined) === undefined && claimedWorkspace({}) === undefined && claimedWorkspace({ workspaceId: null }) === null && claimedWorkspace({ workspaceId: 'tenant-a' }) === 'tenant-a');
@@ -67,7 +80,7 @@ export default async function (t) {
   try {
     const calls = [];
     const request = (command, args) => { calls.push({ command, args }); return Promise.resolve({}); };
-    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }, { tenantId: 'tenant-b', shared: true }] }]);
+    const actions = createSidebarActions(request, () => [{ id: OWN }, { id: 'peer', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }, { tenantId: 'tenant-b', shared: true }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     await actions.renameStatus('旧', '新');
@@ -78,7 +91,7 @@ export default async function (t) {
 
     calls.length = 0;
     switchTo('personal');
-    const personalActions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer' }]);
+    const personalActions = createSidebarActions(request, () => [{ id: OWN }, { id: 'peer' }]);
     await personalActions.setIcon('進行中', '◎');
     await personalActions.createStatus('器');
     await personalActions.renameStatus('旧', '新');
@@ -91,11 +104,11 @@ export default async function (t) {
     const sent = [];
     const channelActions = createChannelActions((command, args) => { sent.push({ command, args }); return Promise.resolve({}); });
     await channelActions.invokeOn('peer', 'statuses.rename', { from: 'a', to: 'b', repair: true }, { workspaceId: null });
-    await channelActions.invokeOn('local', 'statuses.list', {}, { workspaceId: 'tenant-a' });
+    await channelActions.invokeOn(OWN, 'statuses.list', {}, { workspaceId: 'tenant-a' });
     await channelActions.invokeOn('peer', 'channels.list', {});
     t.ok('invokeOn は外側の欄を envelope に載せ、op の入力には混ぜない',
       same(sent[0], { command: 'invoke', args: { workspaceId: null, op: 'statuses.rename', args: { from: 'a', to: 'b', repair: true }, hostId: 'peer' } })
-      && same(sent[1], { command: 'invoke', args: { workspaceId: 'tenant-a', op: 'statuses.list', args: {} } })
+      && same(sent[1], { command: 'invoke', args: { workspaceId: 'tenant-a', op: 'statuses.list', args: {}, hostId: OWN } })
       && same(sent[2], { command: 'invoke', args: { op: 'channels.list', args: {}, hostId: 'peer' } }), JSON.stringify(sent));
   } finally {
     // このモジュールは画面全体で 1 つの状態を持つ。ほかの suite を個人のワークスペースに戻しておく
@@ -137,7 +150,7 @@ export default async function (t) {
       return Promise.resolve(next === undefined ? applied : next);
     };
     const tick = () => new Promise((done) => setTimeout(done, 0));
-    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }, { tenantId: 'tenant-b', shared: true }] }]);
+    const actions = createSidebarActions(request, () => [{ id: OWN }, { id: 'peer', kind: 'pc', workspaces: [{ tenantId: 'tenant-a', shared: true }, { tenantId: 'tenant-b', shared: true }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     t.ok('loading の間は workspaceClaim が個人（workspaceId: null）を返さない', !Object.hasOwn(workspaceClaim(), 'workspaceId') && currentWorkspaceReady() === false);

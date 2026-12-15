@@ -10,7 +10,7 @@ import { createRelay } from '../../relay/server.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
-import { openNotice } from '../../core/notify/crypto.mjs';
+import { openNotice } from '../lib/notify-crypto.mjs';
 import { passesFilters } from '../../core/session-search.mjs';
 
 export const name = 'bot-sessions-list';

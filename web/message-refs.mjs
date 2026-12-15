@@ -10,6 +10,7 @@
 //   読むのは画面に映ったカードだけ（描く側が待つ）で、60 秒覚える。押すとアプリの中でページを開き、ページの頭の「会話に戻る」で元の発言へ戻る。
 //   ほかの PC の会話の中のこの PC のページ（ほかの PC のページ）は、その PC から読んで見せるだけにする（開くのはまだできない）
 import { t, fmt } from './i18n.mjs';
+import { isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
 import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
 import { readFrameRoute } from './frame-routes.mjs';
@@ -34,8 +35,6 @@ const CACHE_MS = 60_000;
 const DENY = new Set(['CHANNEL_NOT_FOUND', 'FORBIDDEN', 'NOT_ALLOWED', 'NEEDS_UI']);
 const GONE = new Set(['POST_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'SESSION_NOT_FOUND', 'NOT_FOUND']);
 
-/** この PC（画面を配ったホスト）の id */
-const LOCAL_HOST = 'local';
 /** ページのカードに持つ本文の段の数（カードは 4 行で切る。それより先は読んでも見えない） */
 const PEEK_BLOCKS = 6;
 /** 1 段に持つ字数 */
@@ -69,7 +68,7 @@ const ports = {
   /** @type {null | ((at: { pageId: string, attachmentId: string, place: 'pc' | 'plus', hostId: string, sessionId: string | null }) => Promise<{ bytes?: string, mediaType?: string }>)} */
   readAttachment: null,
   /** @type {() => { hostId: string, sessionId: string | null }} 見ている会話・チャンネルのホストと、会話の id */
-  viewHost: () => ({ hostId: LOCAL_HOST, sessionId: null }),
+  viewHost: () => ({ hostId: ownHostIdOrNull(), sessionId: null }),
   /** @type {(hostId: string) => string | null} ほかの PC の名前 */ hostName: () => null,
   /** @type {() => Promise<string | null>} ページの画面が今開いているワークスペースの id（分からなければ null） */
   pagesWorkspace: async () => null,
@@ -141,7 +140,7 @@ export function parseMessageLink(href, origin = globalThis.location?.origin) {
   // その PC から読み（via）、同じ id のこの PC のページと取り違えないよう、鍵にホストを足す
   if (parsed.pageId && parsed.here && !parsed.workspace) {
     const view = ports.viewHost();
-    if (view?.hostId && view.hostId !== LOCAL_HOST) {
+    if (view?.hostId && !isOwnHost(view.hostId)) {
       return { ...parsed, via: { hostId: view.hostId, sessionId: view.sessionId ?? null },
         key: `${view.hostId}|${parsed.key}`, place: `${view.hostId}|${parsed.place}` };
     }
@@ -630,7 +629,7 @@ function pageReadTarget(ref) {
   return {
     pageId: ref.pageId,
     place: ref.workspace ? 'plus' : 'pc',
-    hostId: ref.via?.hostId ?? LOCAL_HOST,
+    hostId: ref.via?.hostId ?? ownHostIdOrNull(),
     sessionId: ref.via?.sessionId ?? null,
   };
 }

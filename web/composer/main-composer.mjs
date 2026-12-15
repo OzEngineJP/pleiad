@@ -10,6 +10,7 @@ import { inputPrefs } from './input-prefs.mjs';
 import { ATTACHMENT_LINE } from '../timeline.mjs';
 import { createSuggestion } from './suggestion.mjs';
 import { setShownOnChange } from '../ui/shown-state.mjs';
+import { hostOrOwn } from '../host-ref.mjs';
 
 export function createMainComposer(ports) {
   let chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion;
@@ -142,7 +143,7 @@ export function createMainComposer(ports) {
           // 新しい会話の下書きの添付は、会話を作るホストへ置く（chat-delivery.mjs の作るホストと同じ選び方）
           draftHost: () => {
             const request = ports.draft?.creationRequest;
-            return request ? (request.hostId ?? 'local') : (ports.mainHostId?.() ?? 'local');
+            return hostOrOwn(request ? request.hostId : ports.mainHostId?.());
           } },
         owner: () => ports.current ?? null,
         store: { get: () => ports.attached, set: (items) => { ports.attached = items; } },

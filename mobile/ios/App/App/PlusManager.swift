@@ -429,7 +429,7 @@ final class PlusManager {
     /// The caller's own personal workspace (the cloud host a phone boots into lives there).
     func personalTenantId() throws -> String? {
         for row in try getPlus("/v1/tenants")["tenants"]?.array ?? [] {
-            if row["kind"]?.string == "personal" { return row["id"]?.string }
+            if row["own"]?.bool == true { return row["id"]?.string }
         }
         return nil
     }
@@ -439,7 +439,7 @@ final class PlusManager {
         let rows = try getPlus("/v1/tenants")["tenants"]?.array ?? []
         return InitialHost.cloudTicketTenants(rows.map {
             PlusTenant(tenantId: $0["id"]?.string ?? "", name: $0["name"]?.string ?? "",
-                       kind: $0["kind"]?.string ?? "", role: $0["role"]?.string ?? "")
+                       kind: $0["kind"]?.string ?? "", role: $0["role"]?.string ?? "", own: $0["own"]?.bool ?? false)
         })
     }
 

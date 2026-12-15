@@ -261,4 +261,3 @@ export function docToolRequirements(agent, docs, conditionalCount = 0, instructi
   );
   return { needLoadSkill, needInstructionsForPath };
 }
-

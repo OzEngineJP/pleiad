@@ -1,3 +1,4 @@
+import { isOwnHost } from '../../web/host-ref.mjs';
 import { withChannel } from '../lib/channels-page.mjs';
 // スレッドの頭のブラウザーの入口（#thBrowserEntry）の出し分け。チャットと同じ決まり: 会話を開いていれば出す（部品の読み込みを待たない）。
 // 実ブラウザーの配線は tests/browser/channels-todo.cjs（頭の並び）。ここは画面を持たない判定（実の web/channels/thread.mjs・jsdom）。
@@ -13,7 +14,7 @@ export default async function (t) {
   await withChannel(async () => {
     t.ok('前提: 部品がまだ読まれていない（body に browser-unify が無い）', !document.body.classList.contains('browser-unify'));
     t.ok('ホストが右の欄を返していれば、部品の読み込み前でもスレッドの頭に出る', shown(), entry()?.outerHTML);
-  },{ services: { browserAvailable: (hostId) => hostId === 'local' } });
+  }, { services: { browserAvailable: isOwnHost } });
 
   // ホストが右の欄を返さない（古い本体・ほかのホスト）なら、押しても何も開かないので出さない
   await withChannel(async () => {

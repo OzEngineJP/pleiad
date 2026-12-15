@@ -5,6 +5,7 @@
 //   会話（一時チャットのスレッド）は channelId 'home' と sessionId。発言へ送るなら uuid。
 //   スレッドは channelId と threadId。投稿へ送るなら postId。bot のページは botId、ルーティンは routineId。
 // web/view-state.mjs（バックグラウンドの詳細の開閉の引き継ぎ）とは別物。
+import { isHostId, isOtherHost } from './host-ref.mjs';
 import { nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 export const HOME = 'home';
@@ -34,7 +35,8 @@ export function channelNoticeAddress(id) {
 export function toAddress(input) {
   const base = addressOf(input);
   // 複数のホストの画面では、どのホストの場所かを hostId で持つ（無ければ今のホスト。通知・検索の行き先が渡す）。URL の経路には載せない（読み直しには保存値を使う）
-  return base && str(input?.hostId) ? { ...base, hostId: input.hostId } : base;
+  // HostId の形でない印（前の版が手元の印として保存した 'local' など）は「印なし」＝今のホストの意味に落とす
+  return base && isHostId(input?.hostId) ? { ...base, hostId: input.hostId } : base;
 }
 
 function addressOf(input) {
@@ -129,7 +131,7 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       const address = toAddress(input);
       if (!address) return;
       // ほかのホストの場所は URL の経路に載せない（読み直しには保存値を使う）。URL を通さず、ホストを添えて直接開く
-      if (address.hostId && address.hostId !== 'local') {
+      if (isOtherHost(address.hostId)) {
         const opened = openHostView?.(address);
         if (opened !== undefined) return opened;
         // ほかのホストの会話も URL を通さない（URL の経路はホストを持たず、手元の同じ id の会話を開いてしまう）
@@ -178,7 +180,8 @@ export function createClientNativeRoutes(ports) {
   const explicitHostId = (() => {
     try {
       const q = new URLSearchParams(location.search ?? '');
-      return str(q.get('host') ?? q.get('hostId'));
+      const id = str(q.get('host') ?? q.get('hostId'));
+      return isHostId(id) ? id : null;
     } catch { return null; }
   })();
   const explicitFrameRoute = readFrameRoute(location.hash);
@@ -195,7 +198,7 @@ export function createClientNativeRoutes(ports) {
     const address = ports.nativeAddress;
     const area = readFrameRoute(location.hash)?.area;
     // 他のホストの会話では URL に前の場所が残る。読み直す直前にだけ外し、保存した会話から開く。
-    if (state.current && address?.sessionId === state.current && address.hostId && address.hostId !== 'local' && (!location.hash || area === 'chats' || area === 'channels')) {
+    if (state.current && address?.sessionId === state.current && isOtherHost(address.hostId) && (!location.hash || area === 'chats' || area === 'channels')) {
       const storage = getStorage();
       const options = { workspaceId: workspaceIdOf() };
       writeAddress(storage, address, options);
@@ -209,7 +212,7 @@ export function createClientNativeRoutes(ports) {
   function noteNativeAddress(view) {
     const address = toAddress(view);
     ports.nativeAddress = address;
-    const remote = Boolean(address?.hostId && address.hostId !== 'local');
+    const remote = isOtherHost(address?.hostId);
     const storage = getStorage();
     const workspaceId = workspaceIdOf();
     if (address && storage) {
@@ -272,4 +275,3 @@ export function createClientNativeRoutes(ports) {
 
   return { initialNativeRoute, initialNativeAddress, noteNativeAddress, reloadView, forgetChannelViews, nativeNavigation };
 }
-

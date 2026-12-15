@@ -43,7 +43,7 @@ export default async function (t) {
     sys: () => {},
   });
   try {
-    const sendOf = (type, extra) => { seen.length = 0; onRemoteHostMessage('cloud-org', { kind: 'event', event: { type, ...extra } }); return seen.slice(); };
+    const sendOf = (type, extra) => { seen.length = 0; onRemoteHostMessage('cloudorgzzzzzzzzzzzhrk7qn5', { kind: 'event', event: { type, ...extra } }); return seen.slice(); };
     const wrong = [];
     for (const [type, policy] of Object.entries(REMOTE_EVENT_POLICY)) {
       if (policy === 'special') continue;
@@ -53,7 +53,7 @@ export default async function (t) {
       const wantWith = policy === 'channel' || policy === 'session';
       if ((withoutSession.length === 1) !== wantWithout) wrong.push(`${type}: sessionId なし ${policy}`);
       if ((withSession.length === 1) !== wantWith) wrong.push(`${type}: sessionId あり ${policy}`);
-      if (policy === 'channel' && withoutSession[0] && (withoutSession[0].hostId !== 'cloud-org' || withoutSession[0].host !== 'cloud-org')) wrong.push(`${type}: hostId を添えない`);
+      if (policy === 'channel' && withoutSession[0] && (withoutSession[0].hostId !== 'cloudorgzzzzzzzzzzzhrk7qn5' || withoutSession[0].host !== 'cloudorgzzzzzzzzzzzhrk7qn5')) wrong.push(`${type}: hostId を添えない`);
     }
     t.ok('onRemoteHostMessage は表のとおりに通す・捨てる（channel は sessionId が無くても hostId を添えて、session は sessionId があるときだけ、host は常に捨てる）',
       wrong.length === 0, wrong.join(' / '));
