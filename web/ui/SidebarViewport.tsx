@@ -13,7 +13,7 @@ type Row = HTMLElement & { sidebarSearchIndex?: number; sidebarParts?: RowPart[]
 type Layout = {
   entries: Entry[];
   paint: (items: VirtualItem[], total: number) => Row[];
-  afterPaint?: () => void;
+  afterPaint?: (top: number) => void;
   wait?: { target: HTMLElement; label: string; count: number };
 };
 
@@ -140,7 +140,14 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
       for (const row of mountedRows) virtual.measureElement(row);
       virtual.measureElement(null);
     }, [mountedRows, virtual]);
-    useLayoutEffect(() => { layout?.afterPaint?.(); }, [mountedRows, layout]);
+    useLayoutEffect(() => {
+      if (!layout) return;
+      // 同じ面でも一覧の差し替えで位置が変わり、scroll が届かないことがある。
+      // 行を置いた後の実位置なら、全行が収まるときは 0、長いときは実測した下端まで戻せる。
+      const top = scroll.scrollTop;
+      if (virtual.scrollOffset !== top) syncScroll?.(top);
+      layout.afterPaint?.(top);
+    }, [mountedRows, layout, virtual]);
     const wait = layout?.wait;
     return <>
       {mountedRows.map(row => {

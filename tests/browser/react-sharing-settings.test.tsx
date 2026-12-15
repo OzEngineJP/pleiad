@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
-import { categoryEntries } from '../../web/ui/frame/settings-categories';
+import { entryHidden, isRegistered, registeredCategory } from '../../web/ui/frame/settings-categories';
 import { createSharingSettings } from '../../web/sharing-settings-source.mjs';
 
 afterEach(cleanup);
@@ -38,9 +38,8 @@ test('the sharing page shows on every PC, before and after consent (not on an or
     expect(entry.visible).toBe(false);
     await source.refresh();
     expect(entry.visible).toBe(shown);
-    const hosts = categoryEntries('hosts', [entry], plus);
-    expect(hosts.registered.map(item => item.id)).toEqual(shown ? ['sharing'] : []);
-    expect(categoryEntries('general', [entry], plus).registered).toEqual([]);
+    expect(isRegistered(entry) && registeredCategory(entry) === 'hosts' && !entryHidden(entry, plus)).toBe(shown);
+    expect(registeredCategory(entry)).not.toBe('general');
   }
 });
 

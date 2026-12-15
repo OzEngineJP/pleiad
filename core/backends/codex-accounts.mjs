@@ -119,17 +119,3 @@ export async function prepareCodexAccount(account, { login = false, allowUnauthe
   delete env.CODEX_API_KEY;
   return env;
 }
-
-// Parent calls accountDispose before removing the directory. This helper is also
-// useful for failed provisioning: link targets must survive even partial setup.
-export async function removeCodexAccountDirectory(account) {
-  const dir = await accountDir(account);
-  const walk = async p => {
-    const s = await stat(p);
-    if (!s) return;
-    if (s.isSymbolicLink()) { await fs.unlink(p); return; }
-    if (s.isDirectory()) { for (const name of await fs.readdir(p)) await walk(path.join(p, name)); await fs.rmdir(p); }
-    else await fs.unlink(p);
-  };
-  await walk(dir);
-}

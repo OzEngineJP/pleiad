@@ -81,17 +81,6 @@ export function plusRemoteLine(plusStatus, remoteStatus) {
   return { kind: 'connecting', text: t('settings.remote.plus.connecting') };
 }
 
-/** 自分の中継サーバーの状態行。つながらないとき（connectionFailed）は kind 'text' の失敗の一行 */
-export function ownRemoteLine(remoteStatus) {
-  if (!remoteStatus?.enabled) return null;
-  if (connectionFailed(remoteStatus)) return { kind: 'text', text: t('settings.remote.failed') };
-  // 秘密を読めずに止まっている（locked）。「未設定」ではないので、理由は画面上部の一行（lockedReason）だけで伝える
-  if (remoteStatus.connection?.error?.code === 'locked') return null;
-  if (remoteStatus.configured === false || !remoteStatus.relayUrl) return { kind: 'off', text: t('settings.remote.state.notSet') };
-  if (remoteStatus.connection?.state === 'connected') return { kind: 'ok', text: t('settings.remote.state.connected', { where: relayHost(remoteStatus.relayUrl) }) };
-  return { kind: 'connecting', text: t('settings.remote.plus.connecting') };
-}
-
 /**
  * null=status の初期化前、hide=条件行、disabled=状態表示、enabled=操作可。
  * 中継が 4401 account で閉じた（link の error account）だけなら、アカウントは plus と読めているので操作可のまま

@@ -1,11 +1,10 @@
 // 入力欄の Markdown 文書モデル（web/md-doc.mjs）: 往復で文字が変わらない・整形の規則と元に戻す・行の操作・添付の位置
 import {
-  markdownToDoc, docToMarkdown, classifyLine, parseInline, serializeRuns, sliceRaw, fenceRoles, ensureShape,
+  markdownToDoc, docToMarkdown, classifyLine, parseInline, serializeRuns, sliceRaw, ensureShape,
   caret, deleteSelection, insertText, insertPlain, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom, atomKeys,
   pasteText, pasteRich, removeAtomsTidy, normalizeRows, applyTriggers, toggleMark, marksInRange, selectionMarkdown, createHistory,
   posToOffset, offsetToPos, runsText, runsLength, normalizeAttachmentPath, docLayout, renumber, indentList,
 } from "../../web/md-doc.mjs";
-import { codeFenceMask } from "../../web/render.mjs";
 
 export const name = "md-doc";
 export const title = "入力欄の文書モデル: 往復で文字が変わらない・打った直後の整形と元に戻す・行の操作・添付の位置";
@@ -49,9 +48,6 @@ export default async function (t) {
   t.ok("添付の印は、結び付く添付があるときだけ原子。無ければ平文の行のまま", kind(`[添付] ${P}`) === "att" && kind("[添付] C:\\other\\x.png") === "p" && kind("[Attachment] C:\\UP\\A.PNG") === "att");
   t.ok("コードフェンスの中の行（印・記号）は code。フェンスは codeFenceMask と同じ範囲",
     kinds({ blocks: doc(`\`\`\`\n# x\n[添付] ${P}\n\`\`\`\n# y`) }) === "code,code,code,code,h");
-  const roleSamples = ["```js\na\n```\nb", "```\nopen", "~~~\nx\n~~~\n```\ny\n```", "  ```\n  z\n  ```", "````\n```\n````"];
-  t.ok("fenceRoles は web/render.mjs の codeFenceMask と同じ範囲を返す",
-    roleSamples.every(s => JSON.stringify(fenceRoles(s.split("\n")).map(Boolean)) === JSON.stringify(codeFenceMask(s.split("\n")))));
   t.ok("本文の行の ``` はフェンスにしない（字のまま送る）・開きのフェンスを消すと、コードの行は読み直し、残った ``` から後ろがコードになる（normalizeRows）", (() => {
     const s = st("a\n- b\nc"); s.blocks[0].runs = [{ text: "```", marks: [] }];
     const p = !normalizeRows(s.blocks) && kinds(s) === "p,ul,cont" && md(s) === "\\```\n- b\n  c";

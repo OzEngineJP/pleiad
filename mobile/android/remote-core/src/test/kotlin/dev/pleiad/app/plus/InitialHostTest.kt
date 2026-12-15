@@ -26,6 +26,8 @@ class InitialHostTest {
         assertEquals("stopped", InitialHost.cloudFromApi(404, null).state)
         val running = InitialHost.cloudFromApi(200, JSONObject("""{"state":"running","relayHostId":"aaaaaaaaaaaaaaaaaaaaaaaaaa","relayHostKey":"key","relayUrl":"https://relay.example"}"""))
         assertEquals("open", InitialHost.cloudAction(running))
+        assertEquals("fail", InitialHost.cloudAction(running.copy(reason = "denied")))
+        assertEquals("fail", InitialHost.cloudAction(running.copy(relayHostKey = null)))
     }
 
     @Test fun stoppedWakesTwiceThenFailsAndStartingWaits() {

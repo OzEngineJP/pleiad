@@ -1,6 +1,6 @@
 // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）: 払うワークスペースは会話の記録の値だけ、出どころの優先、使った人は文字列だけ。
 import assert from 'node:assert/strict';
-import { turnBilling, conversationBilling, requesterTurnBilling } from '../../core/plus/turn-billing.mjs';
+import { turnBilling, conversationBilling, requesterTurnBilling, botInternalBilling } from '../../core/plus/turn-billing.mjs';
 import { RUN_ARG_PLUMBING } from '../../core/backends/contract.mjs';
 
 export const name = 'plus-turn-billing';
@@ -33,6 +33,13 @@ export default async function (t) {
 
   assert.ok(RUN_ARG_PLUMBING.has?.('billing') ?? RUN_ARG_PLUMBING.includes?.('billing'));
   t.ok('billing はバックエンドの契約の配管の引数に登録されている', true);
+
+  assert.deepEqual(botInternalBilling(null), { tenantId: null, purpose: 'conversation', source: 'internal', unavailable: true });
+  assert.deepEqual(botInternalBilling({ workspaceId: W, workspaceUnavailable: true }), { tenantId: W, purpose: 'conversation', source: 'internal', unavailable: true });
+  assert.deepEqual(botInternalBilling({}), { tenantId: null, purpose: 'conversation', source: 'internal' });
+  assert.deepEqual(botInternalBilling({ workspaceId: W }), { tenantId: W, purpose: 'conversation', source: 'internal' });
+  assert.deepEqual(botInternalBilling({ workspaceId: 'personal' }), { tenantId: 'personal', purpose: 'conversation', source: 'internal' });
+  t.ok('bot の内部呼び出しは、行なしを不明、控え不明を unavailable、個人を null、組織をその tenantId に写す（古い personal の文字列は今までどおり正規化しない）', true);
 
   // 会話の記録から払い先を読む: 記録があって workspaceId が無いときだけ個人。読めない・記録が無いときは個人へ寄せず unavailable
   assert.equal(turnBilling({ unavailable: true }).unavailable, true);

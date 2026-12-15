@@ -3,7 +3,6 @@ import { createChildSubagentIndex } from '../../web/background-model.mjs';
 import { createModalWatch } from '../../web/detail-follow.mjs';
 import { createResumeController } from '../../web/interrupt.mjs';
 import { createNotificationNavigation } from '../../web/notifications.mjs';
-import { createConversationTargets } from '../../web/session-find.mjs';
 import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
 import { createClientWorkDetail, createWorkDetail } from '../../web/work-detail.mjs';
 import { createUsageSource } from '../../web/usage-source.mjs';
@@ -114,28 +113,10 @@ export default async function(t) {
 
   await verifyDetail(t);
   await verifyUsage(t);
-  await verifyTargets(t);
+  await verifyChildArchive(t);
 }
 
-async function verifyTargets(t) {
-  const log = [];
-  let here;
-  const target = {
-    sessionId: 'child',
-    toc: { reset: () => log.push('reset toc'), carry: (_query, { scope }) => log.push(scope) },
-    history: { prepareReveal: async uuid => () => log.push(uuid) },
-  };
-  const targets = createConversationTargets({
-    openTarget: async () => { here = target; return target; },
-    currentTarget: () => here,
-    todo: { load: id => log.push(id), reset: () => log.push('reset todo') },
-  });
-  await targets.setTarget(target);
-  await targets.openResult({ uuid: 'message', query: 'word', role: 'tool' });
-  targets.dispose();
-  t.ok('検索語を選んだ履歴の目次に引き継いでから発言に移動し、ToDo の対象を解除する',
-    log.join() === 'child,tool,message,reset toc,reset todo');
-
+async function verifyChildArchive(t) {
   const read = [];
   const archive = createChildSubagentIndex({
     subagents: async id => { read.push(id); return { subagents: [{ agentId: 'native', origin: 'tool', description: 'saved' }] }; },

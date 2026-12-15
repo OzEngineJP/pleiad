@@ -4,7 +4,7 @@ import path from 'node:path';
 import { recordBackendShapeMismatch } from '../../core/backend-shape-diagnostics.mjs';
 import { promptShape, observePromptShape, resetPromptShapes } from '../../core/backends/claude-prompt-shape.mjs';
 import { readTurnRejections } from '../../core/backends/codex-rejections.mjs';
-import { invalidSubagentTranscript, invalidQueuedCommandTranscript } from '../../core/backends/claude-normalize.mjs';
+import { invalidSubagentTranscript } from '../../core/backends/claude-normalize.mjs';
 
 export const name = 'backend-shape-diagnostics';
 export const title = '外部エージェントの非公開形式の不一致を一度だけ安全に記録する';
@@ -39,9 +39,8 @@ export default async function (t) {
     t.ok('記録項目は限定される', records.every(r => Object.keys(r).sort().join() === 'at,backend,detectedVersion,kind,verifiedVersion'));
 
     const goodSub = JSON.stringify({ type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'secret' }, version: '2.1.282' }) + '\n';
-    const goodQueued = JSON.stringify({ type: 'attachment', uuid: 'q1', attachment: { type: 'queued_command', prompt: 'secret' }, version: '2.1.282' }) + '\n';
-    t.ok('Claude の正常な transcript の形は通す', !invalidSubagentTranscript(goodSub) && !invalidQueuedCommandTranscript(goodQueued));
-    t.ok('Claude の壊れた transcript の形を検知する', invalidSubagentTranscript('{"type":"user","message":{}}\n') && invalidQueuedCommandTranscript('{"type":"attachment","attachment":{"type":"queued_command"}}\n'));
+    t.ok('Claude の正常な transcript の形は通す', !invalidSubagentTranscript(goodSub));
+    t.ok('Claude の壊れた transcript の形を検知する', invalidSubagentTranscript('{"type":"user","message":{}}\n'));
 
     // bot のターンの system prompt の append・ツールの一覧が前のターンから変わったら、変わった部分のハッシュだけを 1 行残す
     resetPromptShapes();

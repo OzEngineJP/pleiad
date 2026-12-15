@@ -43,16 +43,6 @@ export function attachSources({ remote, osActions } = {}) {
 }
 
 /**
- * 添付の札に付ける出どころ（'host' | 'device'）。出どころを選べない接続（ホストの画面）では付けない（null）。
- * 印の無い古い下書きは、画像（手元から送ったもの）だけ device とみなし、それ以外は付けない
- */
-export function attachOrigin(item, sources) {
-  if (!sources || !item) return null;
-  if (item.from === 'host' || item.from === 'device') return item.from;
-  return item.dataUri ? 'device' : null;
-}
-
-/**
  * パスを場所のパンくずに分ける。区切りごとに押せるよう、先頭からそこまでのパスを添える。
  *   Windows: D:\dev\pleiad → [{ name: 'D:', path: 'D:\' }, { name: 'dev', path: 'D:\dev' }, { name: 'pleiad', path: 'D:\dev\pleiad' }]
  *   POSIX:   /home/me → [{ name: '/', path: '/' }, { name: 'home', path: '/home' }, { name: 'me', path: '/home/me' }]

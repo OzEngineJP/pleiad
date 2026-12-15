@@ -18,7 +18,7 @@
 //
 // 操作はどれも状態 { blocks, sel } を受けて新しい状態を返す（元は変えない）。DOM との結び付けは md-editor.mjs。
 import { editingState, textHash } from './md-editing-state.mjs';
-import { parseStructure, codeRoles, prefixEnd, containersOf } from './md-structure.mjs';
+import { parseStructure, prefixEnd, containersOf } from './md-structure.mjs';
 import { createMatcher, sepBetween, escapeContent, unescapeContent, RE_HR } from './md-rows.mjs';
 import { ATTACHMENT_LINE, ATTACHMENT_MARKS, attachmentLine, normalizeAttachmentPath } from './timeline.mjs';
 
@@ -524,9 +524,6 @@ export function classifyLine(line, opts = {}) {
   const { src, ...b } = markdownToDoc(line, opts).find((x) => !x.pad);
   return b;
 }
-
-/** フェンスの行の役割: 'open' | 'close' | 'in' | null（md-structure.mjs の codeRoles。web/render.mjs の codeFenceMask と同じ範囲） */
-export const fenceRoles = (lines) => codeRoles(parseStructure(lines).lines);
 
 /** キャレットを置けるように、添付の前後・閉じたコードブロックの後ろに空の pad を足す（Markdown には出ない） */
 export function ensureShape(blocks) {
