@@ -9,16 +9,18 @@ const config = parse(fs.readFileSync(path.join(__dirname, 'electron-builder.yml'
 // Partner Center が割り当てる値。「製品の管理」→「製品 ID」の Package/Identity/Name・Package/Identity/Publisher・
 // Package/Properties/PublisherDisplayName を、そのまま環境変数で渡す。無ければ仮の値で作る（Store は受け付けない）
 const PLACEHOLDER = { identityName: 'PleiadPlaceholder.Pleiad', publisher: 'CN=00000000-0000-0000-0000-000000000000', publisherDisplayName: 'Pleiad' };
+// 新名が未指定のときだけ旧名を読む。空文字は各項目の既定値を使う。
+const storeEnv = (key) => process.env[`PLEIAD_STORE_${key}`] ?? process.env[`PLY_STORE_${key}`];
 const identity = {
-  identityName: process.env.PLY_STORE_IDENTITY_NAME || PLACEHOLDER.identityName,
-  publisher: process.env.PLY_STORE_PUBLISHER || PLACEHOLDER.publisher,
-  publisherDisplayName: process.env.PLY_STORE_PUBLISHER_DISPLAY_NAME || PLACEHOLDER.publisherDisplayName,
+  identityName: storeEnv('IDENTITY_NAME') || PLACEHOLDER.identityName,
+  publisher: storeEnv('PUBLISHER') || PLACEHOLDER.publisher,
+  publisherDisplayName: storeEnv('PUBLISHER_DISPLAY_NAME') || PLACEHOLDER.publisherDisplayName,
   // Store で予約した名前。予約した名前と違うと提出で止まる
-  displayName: process.env.PLY_STORE_DISPLAY_NAME || 'Pleiad',
+  displayName: storeEnv('DISPLAY_NAME') || 'Pleiad',
 };
-if (!/^CN=/.test(identity.publisher)) throw new Error('PLY_STORE_PUBLISHER must start with CN= (Partner Center: Package/Identity/Publisher)');
-if (process.env.PLY_STORE_REQUIRE_IDENTITY === '1' && identity.identityName === PLACEHOLDER.identityName) {
-  throw new Error('PLY_STORE_IDENTITY_NAME / PLY_STORE_PUBLISHER are required for a Store upload');
+if (!/^CN=/.test(identity.publisher)) throw new Error('PLEIAD_STORE_PUBLISHER must start with CN= (Partner Center: Package/Identity/Publisher)');
+if (storeEnv('REQUIRE_IDENTITY') === '1' && identity.identityName === PLACEHOLDER.identityName) {
+  throw new Error('PLEIAD_STORE_IDENTITY_NAME / PLEIAD_STORE_PUBLISHER are required for a Store upload');
 }
 
 module.exports = {
