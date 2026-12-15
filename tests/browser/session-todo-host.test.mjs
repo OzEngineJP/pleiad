@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../lib/source-read-guard.cjs';
 import { expect, test, vi } from 'vitest';
 import { createSessionTodo } from '../../web/session-todo.mjs';
 import { stoppedTreatment } from '../../web/stopped-treatment.mjs';
