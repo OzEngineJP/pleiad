@@ -15,7 +15,7 @@ import dev.pleiad.app.remote.NotifySettings
 import dev.pleiad.app.remote.NotifySink
 
 /**
- * Turns the planner's [NotifyAction]s into Android notifications (docs/design.md).
+ * Turns the planner's [NotifyAction]s into Android notifications.
  *
  * Texts are built here in the app's language from what the host sent (kind, host name, conversation name): the title
  * is the conversation name, the body says what happened (never message text), the sub-text is the host name — so a

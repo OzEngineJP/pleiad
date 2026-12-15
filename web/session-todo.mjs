@@ -1,3 +1,4 @@
+import { placeKey } from './host-ref.mjs';
 import { dismissPopup } from './dismiss-popup.mjs';
 import { createTodoTabs } from './session-todo-tabs.mjs';
 // 会話の ToDo のパネル（承認済み 2026-11-19。モック temporary/mockups/session-todo.html の createTodo・createFrame を移したもの）。
@@ -95,7 +96,7 @@ const BY_KEY = { done: 'done', started: 'started', added: 'added', reopened: 'ch
  * @param {HTMLElement} o.header      会話の頭（パネルの上端をその下に合わせる）
  * @param {HTMLElement} o.entry       頭の ToDo の入口（PC）
  * @param {MediaQueryList} o.narrow   700px 以下
- * @param {(op: string, args: object) => Promise<any>} o.invoke
+ * @param {(op: string, args: object, options?: object, hostId?: string|null) => Promise<any>} o.invoke
  * @param {() => Promise<any>} o.login
  * @param {(text: string) => void} [o.notify]
  * @param {(link: object) => void} o.openLink          成果物を開く（ファイル・フォルダーは Pleiad のページ、URL はブラウザー）
@@ -123,7 +124,7 @@ export function createSessionTodo(o) {
   // 成果物の表示（頭の「成果物」）は中身の末尾に描く。リスト・フローの間は空
   const renderArtifacts = frame.renderArtifacts;
   const invoke = async (op, args = {}, options) => {
-    const response = await o.invoke(op, args, options);
+    const response = await o.invoke(op, args, options, conversationHostId);
     return response?.result ?? response;
   };
   let directBotOwner = null;
@@ -132,11 +133,11 @@ export function createSessionTodo(o) {
 
   /* ---- 状態 ---- */
   let localItems = [];
-  const S = { session: null, rev: -1, hasDependencies: false, autoFlow: false, view: 'auto', expand: false, L: null, loading: 0,
+  const S = { session: null, hostId: null, rev: -1, hasDependencies: false, autoFlow: false, view: 'auto', expand: false, L: null,
     get items() { return o.items ? o.items.get() : localItems; },
     set items(next) { if (o.items) o.items.set(next); else localItems = next; },
   };
-  let conversationId = null, conversationRev = -1, conversationStats = { done: 0, n: 0 }, boardActive = false, needsOpenReload = false;
+  let conversationId = null, conversationHostId = null, conversationRev = -1, conversationStats = { done: 0, n: 0 }, boardActive = false, needsOpenReload = false;
   const listScope = key => key?.startsWith('list:');
   const botScope = key => key?.startsWith('bot:');
   const nativeCall = (verb, key, args = {}, options) => listScope(key)
@@ -146,7 +147,7 @@ export function createSessionTodo(o) {
   const badges = new Map();       // id → { text, backend }（AI が変えた印。パネルを閉じるまで）
   const unseen = new Set();       // 閉じている間に AI が変えた id（開いたときに光らせる）
   /**
-   * 表示していない会話の変更の印（会話 ID → { badges, unseen, rev }）。切り替えで捨てず、戻ったときに戻す。
+   * 表示していない会話の変更の印（ホストと会話 ID → { badges, unseen, rev }）。切り替えで捨てず、戻ったときに戻す。
    * 表示していない会話に届いた AI の変更（todosChanged）もここへ覚える（rev が覚えより新しいものだけ）
    */
   const kept = new Map();
@@ -168,7 +169,8 @@ export function createSessionTodo(o) {
   let artsShown = false, artsChecked = null;
   /** 書き込み中の会話（会話ごとに 1 本。A の更新中でも B は操作できる） */
   const busy = new Set();
-  /** 今走っている読み込み（会話と token）。open() が、同じ会話の最新の読み込みを待つか判断するためだけに持つ */
+  const scopeKey = (id = S.session, hostId = S.hostId) => hostId && id ? placeKey(hostId, id) : id;
+  /** 最新の一覧の要求。切替前や、後から出した要求に追い越された応答は捨てる */
   let listFlight = null;
   const V = { x: 0, y: 0, z: 1, mode: 'home' };
   let flowCamera = null;
@@ -653,7 +655,7 @@ export function createSessionTodo(o) {
     p.badge.title = lab; p.badge.setAttribute('aria-label', lab);
   }
   function stats(items = S.items) { return { done: items.filter((i) => i.status === 'done').length, n: items.length }; }
-  const entryUnseen = () => S.session === conversationId ? unseen.size : kept.get(conversationId)?.unseen.size ?? 0;
+  const entryUnseen = () => S.session === conversationId ? unseen.size : kept.get(scopeKey(conversationId, conversationHostId))?.unseen.size ?? 0;
   function entryLabel() {
     const st = conversationStats;
     const base = st.n ? t('todo.entryCount', { done: st.done, total: st.n }) : t('todo.entry');
@@ -704,10 +706,10 @@ export function createSessionTodo(o) {
   }
   /** ファイル・フォルダーの成果物が今もあるかを読み、無いものを「見つかりません」にする（成果物の表示を開いたときに 1 回） */
   async function checkArtifactLinks() {
-    const sid = S.session;
+    const key = scopeKey(), sid = S.session;
     const items = S.items.filter(it => it.links.some(l => l.kind !== 'url'));
     const outs = await Promise.all(items.map(it => nativeCall('checkLinks', sid, { id: it.id }).catch(() => null)));
-    if (S.session !== sid || artsChecked !== sid) return;
+    if (scopeKey() !== key || artsChecked !== sid) return;
     let changed = false;
     for (const out of outs) for (const x of out?.links ?? []) if (!x.exists && !artsMissing.has(x.id)) { artsMissing.add(x.id); changed = true; }
     if (changed) drawArtifacts();
@@ -732,7 +734,7 @@ export function createSessionTodo(o) {
     }
     S.items = [...list].sort((a, b) => a.order - b.order);
     S.rev = rev;
-    if (S.session === conversationId) updateConversationStats(S.items, rev);
+    if (S.session === conversationId && S.hostId === conversationHostId) updateConversationStats(S.items, rev);
     if (!S.items.length) S.view = 'auto';
     S.hasDependencies = hasFlowDependencies(S.items);
     S.autoFlow = isFlowGraph(S.items);
@@ -742,41 +744,38 @@ export function createSessionTodo(o) {
   }
   async function send(op, args, touched = []) {
     const sid = S.session, rev = S.rev;
-    if (!sid || busy.has(sid)) return null;
-    busy.add(sid);
+    const key = scopeKey();
+    if (!sid || busy.has(key)) return null;
+    busy.add(key);
     try {
       const out = await nativeCall(op.split('.')[1], sid, { ...args, ifRev: rev });
-      if (S.session !== sid || !out?.items) return out;
+      if (key !== scopeKey() || !out?.items) return out;
       for (const id of touched) badges.delete(id);
       if (out.rev > S.rev) setItems(out.items, out.rev);
       return out;
     } catch (e) {
-      if (S.session !== sid) return null;
+      if (key !== scopeKey()) return null;
       if (e?.code === 'TODO_CONFLICT') o.notify?.(t('todo.conflict'));
       else o.notify?.(t('todo.failed'));
       await reload();
       return null;
-    } finally { busy.delete(sid); }
+    } finally { busy.delete(key); }
   }
   async function reload() {
-    const sid = S.session;
-    if (!sid) return false;
-    const token = ++S.loading;
-    const flight = { sid, token };
+    if (!S.session) return false;
+    const flight = { sid: S.session };
     listFlight = flight;
     try {
-      return await readList(sid, token, !isOpen);
+      return await readList(flight, !isOpen);
     } finally {
       if (listFlight === flight) listFlight = null;
     }
   }
-  /** 今の会話の、最新の読み込みが走っているか（古い会話・先に追い越された読み込みは数えない） */
-  const listInFlight = () => !!listFlight && listFlight.sid === S.session && listFlight.token === S.loading;
-  async function readList(sid, token, background) {
+  async function readList(flight, background) {
     if (isOpen && S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
     try {
-      const out = await nativeCall('list', sid, {}, background ? { background: true } : undefined);
-      if (S.session !== sid || token !== S.loading || !out?.items || out.rev < S.rev) return false;
+      const out = await nativeCall('list', flight.sid, {}, background ? { background: true } : undefined);
+      if (flight !== listFlight || !out?.items || out.rev < S.rev) return false;
       const firstOpen = isOpen && S.rev < 0;
       needsOpenReload = false;
       setItems(out.items, out.rev);
@@ -788,10 +787,10 @@ export function createSessionTodo(o) {
       if (peekTodoReveal()) tryReveal();
       return true;
     } catch (error) {
-      if (S.session !== sid || token !== S.loading) return false;
+      if (flight !== listFlight) return false;
       if (background) {
         needsOpenReload = true;
-        if (isOpen && error?.messageKey === 'stopped.background') return readList(sid, token, false);
+        if (isOpen && error?.messageKey === 'stopped.background') return readList(flight, false);
       }
       if (isOpen) {
         nativeStatus.textContent = t('todoTabs.listFailed');
@@ -910,7 +909,7 @@ export function createSessionTodo(o) {
   let cancelReorder = null, cancelLink = null;
   function startCanvasGesture(e) {
     const node = e.target.closest('.td-item');
-    if (!node || e.button || busy.has(S.session)) return;
+    if (!node || e.button || busy.has(scopeKey())) return;
     if (flowView()) { if (edit && e.target.closest('.td-port')) startLink(e, node); return; }
     if (!edit || S.hasDependencies) return;
     // 題（ページを開くボタン）はマウスならつかんで並べ替えられる。ほかのボタンはつかまない
@@ -1313,7 +1312,7 @@ export function createSessionTodo(o) {
     if (!boardActive) {
       // 止まったクラウドで裏の読み取りが断られたときは、開いた操作として全件を読み直す。読めていれば今ある中身をそのまま出す
       if (S.rev < 0 || needsOpenReload) {
-        if (!listInFlight()) void reload();
+        if (!listFlight) void reload();
         else if (S.rev < 0) nativeStatus.textContent = t('todoTabs.loading');
         refresh(false);
       }
@@ -1424,37 +1423,48 @@ export function createSessionTodo(o) {
     return loadScope(scope ?? conversationId);
   }
   async function loadScope(sessionId) {
-    if (S.session === sessionId) { refresh(false); return sessionId ? reload() : false; }
+    const hostId = conversationHostId;
+    if (S.session === sessionId && S.hostId === hostId) { refresh(false); return sessionId ? reload() : false; }
     // 離れる会話の印は覚えておく（開いて見た印は close が消している）
-    if (S.session && (badges.size || unseen.size)) Object.assign(keptOf(S.session), { badges: new Map(badges), unseen: new Set(unseen), rev: S.rev });
-    else if (S.session) kept.delete(S.session);
+    if (S.session && (badges.size || unseen.size)) Object.assign(keptOf(scopeKey()), { badges: new Map(badges), unseen: new Set(unseen), rev: S.rev });
+    else if (S.session) kept.delete(scopeKey());
+    // 同じ番号でもホストが変われば、切替前の応答と開いた時の再試行を引き継がない。
+    listFlight = null;
+    needsOpenReload = false;
     clearView();
+    artsChecked = null;
+    artsMissing.clear();
     S.session = sessionId || null;
+    S.hostId = S.session ? hostId : null;
     nativeStatus.textContent = t('todoTabs.loading');
-    const back = S.session ? kept.get(S.session) : null;
-    if (back) { for (const [id, b] of back.badges) badges.set(id, b); for (const id of back.unseen) unseen.add(id); kept.delete(S.session); }
+    const back = S.session ? kept.get(scopeKey()) : null;
+    if (back) { for (const [id, b] of back.badges) badges.set(id, b); for (const id of back.unseen) unseen.add(id); kept.delete(scopeKey()); }
     if (!S.session) { refresh(false); paintDot(); return false; }
     refresh(false);
     const ok = await reload();
     paintDot();
     return ok;
   }
-  function load(id) {
-    if (conversationId === id && !directBotOwner) return;
+  function load(id, hostId = null) {
+    const nextHostId = id ? hostId ?? null : null;
+    const hostChanged = conversationHostId !== nextHostId;
+    if (conversationId === id && !hostChanged && !directBotOwner) return;
     directBotOwner = null;
     conversationId = id;
+    conversationHostId = nextHostId;
     conversationRev = -1;
     conversationStats = stats([]);
     if (o.presentEntry) paintDot();
     else entry.hidden = !id;
     if (!id) close();
-    return tabs.load(id, isOpen);
+    return tabs.load(id, isOpen, hostChanged, nextHostId);
   }
   /** bot の設定画面から、その bot の ToDo を開く */
   function openBot(owner) {
     if (!owner?.id) return false;
     directBotOwner = owner;
     conversationId = null;
+    conversationHostId = null;
     conversationRev = -1;
     conversationStats = stats([]);
     tabs.loadBot(owner);
@@ -1465,9 +1475,9 @@ export function createSessionTodo(o) {
   function reconnected() {
     if (isOpen) tabs.refresh();
     if (S.session === conversationId) return reload();
-    const sid = conversationId;
+    const sid = conversationId, hostId = conversationHostId;
     if (sid) void nativeCall('list', sid, {}, isOpen ? undefined : { background: true }).then(out => {
-      if (conversationId !== sid) return;
+      if (conversationId !== sid || conversationHostId !== hostId) return;
       updateConversationStats(out.items, out.rev);
       paintDot();
     }).catch(() => {});
@@ -1475,13 +1485,14 @@ export function createSessionTodo(o) {
   }
   function reset() { load(null); }
   /** 表示していない会話に届いた変更。AI の変更の印を覚え、人の変更なら印を外す（開いたときの一覧は読み直す） */
-  function keepHidden(ev) {
+  function keepHidden(ev, sourceHost) {
     if (!ev.sessionId) return;
-    const k = kept.get(ev.sessionId);
+    const hiddenKey = scopeKey(ev.sessionId, sourceHost);
+    const k = kept.get(hiddenKey);
     if (k && !(ev.rev > k.rev)) return;
     const agent = ev.by?.kind === 'agent';
     if (!agent && !k) return;
-    const into = keptOf(ev.sessionId);
+    const into = keptOf(hiddenKey);
     into.rev = ev.rev;
     const alive = new Set((ev.items ?? []).map((i) => i.id));
     for (const c of ev.changed ?? []) {
@@ -1493,9 +1504,9 @@ export function createSessionTodo(o) {
       into.badges.set(c.id, { text: t(`todo.by.${key}`, { name }), backend: ev.by.backend ?? null });
       into.unseen.add(c.id);
     }
-    if (!into.badges.size && !into.unseen.size) kept.delete(ev.sessionId);
+    if (!into.badges.size && !into.unseen.size) kept.delete(hiddenKey);
   }
-  function onEvent(ev) {
+  function onEvent(ev, sourceHost = ev?.hostId ?? null) {
     if (ev?.type === 'plusStatus') { tabs.plusStatus(ev.status, isOpen); return; }
     if (ev?.type === 'brainChanged') {
       const botId = botScope(S.session) ? S.session.slice(4) : o.botForSession?.(conversationId)?.id;
@@ -1508,9 +1519,10 @@ export function createSessionTodo(o) {
     }
     if (ev?.type !== 'todosChanged') return;
     const eventScope = ev.scopeKind === 'bot' ? `bot:${ev.botId}` : ev.sessionId;
+    if (ev.scopeKind !== 'bot' && sourceHost !== conversationHostId) return keepHidden(ev, sourceHost);
     if (eventScope !== S.session) {
       if (ev.scopeKind === 'bot') return;
-      keepHidden(ev);
+      keepHidden(ev, sourceHost);
       if (ev.sessionId === conversationId) { updateConversationStats(ev.items ?? [], ev.rev); paintDot(); }
       return;
     }

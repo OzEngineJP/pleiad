@@ -1,4 +1,4 @@
-// 多言語対応の土台（docs/design.md）。
+// 多言語対応の土台。
 // 言語の解決（強制 → 設定 → OS → en）、画面の書式（fmt）の ja / en の出力、辞書の引き当て、
 // サーバーの setPref locale と ready・prefs イベントに言語が載ること。
 import fs from "node:fs/promises";

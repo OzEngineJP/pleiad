@@ -1,4 +1,4 @@
-// スレッド（W3。docs/design-system.md）。
+// スレッド（W3）。
 // 実体は bot の作業の会話なので、Chats の会話と同じ画面の形にする: 見出し（入口は目次・git・内蔵ブラウザー）・投稿の列・入力欄。
 //   根の投稿 → 返信。bot の返事は進捗のチェックリストを同じ投稿の編集で更新（S4 が畳んだターンの投稿）、道具は「道具 n 件」の折りたたみ
 //   （Chats と同じ Bundle）、可視化は投稿の中にインライン、ファイルのリンク・HTML・ブラウザーは右パネル（host.filePreview）。
@@ -123,7 +123,7 @@ export function createThread(host) {
   const frame = el('div', 'log-frame th-frame');
   frame.append(log);
   // サブエージェントの入口（入力欄のすぐ上の右端。Chats の「バックグラウンド」と同じチップ。bot が委譲した子がいなければ出さない）。
-  // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md）
+  // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品）
   // 入力欄は Chats の会話と同じ部品（web/ui/channels/ChannelComposer.tsx）。宛先は本文の @ だけ
   // 「/」のスキル候補: 本文で @ した bot（居なければ受ける bot）の動く場所のスキル。場所は会話を持つ bot なら会話の作業場所（web/channels/feed-skills.mjs）
   const threadSkills = createFeedSkills({
@@ -399,7 +399,7 @@ export function createThread(host) {
     },
   });
 
-  // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md）
+  // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品）
   // 発言の並びは、投稿の列のあなたの投稿（根と返信）。吹き出しは .post-body（あなたの投稿は dataset.raw に原文）
   const narrow = matchMedia('(max-width: 700px)');
   const coarse = matchMedia('(pointer:coarse)');
@@ -824,6 +824,7 @@ export function createThread(host) {
   }
   /** client.mjs の一覧・カードに渡す範囲: このスレッドの bot の会話から委譲した子 */
   const scope = {
+    get hostId() { return hostOrOwnOrNull(host.viewHostId?.()); },
     sessions: () => sessionIds(),
     group: (sessionId) => {
       const bot = botOfSession(sessionId);
@@ -856,7 +857,7 @@ export function createThread(host) {
   }
   host.background?.subscribe(paintSubs);
   /** このスレッドの bot の会話が変わった（委譲の子の行を読む範囲）。変わっていなければ何もしない */
-  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...stopScope.sessions()] : []); paintSubs(); };
+  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...stopScope.sessions()] : [], scope.hostId); paintSubs(); };
   /** 作業ログの委譲カードを、Chats と同じ形（状態の印・経過・子の会話への矢印）に仕上げさせる。カードが DOM に入ってから 1 回にまとめる */
   let delegatesQueued = false;
   function paintDelegates() {

@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/setting-approval.cjs
-// 設定の変更の承認カード（docs/design-system.md）を、本物の経路で実ブラウザーに出して確かめる:
+// 設定の変更の承認カードを、本物の経路で実ブラウザーに出して確かめる:
 // fake の会話（承認モード「都度確認」）が `control:` の台本で pleiad_control の set_setting を呼ぶ → サーバーが会話に承認カード（permission の settingChange）を出し、
 // 呼び出しは待たずに承認待ち（status: pending）で返ってターンが終わる → 会話の単独のカード（見出し・設定画面と同じ名前と値・理由・⚠・「拒否」と「変更を許可」だけ。
 // 稼働表示に「承認を待っている」を出さない）→ 許可で設定が変わってカードが 1 行に畳まれ、結果の通知（「設定の変更の結果（変更した）」の 1 行）が会話に届く。拒否も同じ。

@@ -6,7 +6,7 @@
 //
 //   channel … 会話の id を持たないが、そのホストのチャンネル・DM・スレッド・ルーティン・受信箱の画面を動かす。hostId を添えて渡す
 //             （受ける側 web/channels/index.mjs は、見ているホストと違うものを開いている面へ渡さない）
-//   special … onRemoteHostMessage が種類ごとに処理する（承認の札・稼働の一覧）。手元の状態を上書きしない
+//   special … onRemoteHostMessage が種類ごとに処理する（承認の札・稼働の一覧・委譲の設定）。手元の状態を上書きしない
 //   session … 会話の出来事。sessionId があれば、出所のホストを添えて手元へ渡す。無ければ捨てる（そのホスト全体の値で手元を上書きしない）
 //   host    … そのホスト全体の設定・状態・一覧。相手の値が手元の設定・承認の画面・通知を上書きするので、常に捨てる
 const POLICY_GROUPS = {
@@ -15,7 +15,7 @@ const POLICY_GROUPS = {
     'botNextActionsChanged',   // 入力欄の bot の候補。bot の返事のあとに変わる
     'notificationsChanged',   // 受信箱・あなた待ちの件数が変わった印。受ける側（web/notifications.mjs inboxChanged）は届いた数ではなく、手元とつながっているクラウドのホストを読み直して数える
   ],
-  special: ['waitingCards', 'running'],
+  special: ['waitingCards', 'running', 'agentTaskChanged'],
   session: [
     // ターンの流れ（core/backends/contract.mjs の BACKEND_EVENTS）
     'session', 'text.delta', 'text.end', 'thinking.start', 'thinking.delta', 'tool.start', 'tool.result', 'activity', 'turnResult', 'usage',
@@ -36,7 +36,7 @@ const POLICY_GROUPS = {
     'notifyStatus', 'plusStatus', 'plusSyncStatus', 'remoteStatus', 'remotePairing', 'workspaceHostsChanged', 'statusProgress', 'chromeBrowser',
     'botEnablementChanged', 'todoWaits',   // ToDo の待ちの一覧は手元のもの
     'call',   // 通話の合図は通話の部品が口のフレームを直接読む（web/call/engine.mjs）
-    'memoryChanged', 'brainChanged', 'todoListChanged', 'worktreesChanged', 'agentTaskChanged', 'read', 'statusIcon',
+    'memoryChanged', 'brainChanged', 'todoListChanged', 'worktreesChanged', 'read', 'statusIcon',
   ],
 };
 

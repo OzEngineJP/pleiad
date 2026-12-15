@@ -1,5 +1,5 @@
 // Electron main プロセスの出来事（renderer の終了・読み込み失敗・応答なし・子プロセスの終了）を時刻つきで追記し、
-// 一定量（1 MB）を超えたら 1 世代前（.old）へ回して肥大を防ぐ同期ログ（docs/design.md、desktop/update-log.cjs と同じ置き場）。
+// 一定量（1 MB）を超えたら 1 世代前（.old）へ回して肥大を防ぐ同期ログ（desktop/update-log.cjs と同じ置き場）。
 const fs = require('node:fs');
 const path = require('node:path');
 

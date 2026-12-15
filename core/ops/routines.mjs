@@ -1,4 +1,4 @@
-// ルーティン（P2 の R1。sessions.send は core/ops/conversations.mjs。bot の検査は P3 の X1 が足す）の操作（`routines.*`）。操作の一覧の正本（docs/design.md）。
+// ルーティン（P2 の R1。sessions.send は core/ops/conversations.mjs。bot の検査は P3 の X1 が足す）の操作（`routines.*`）。操作の一覧の正本。
 // id・危険度・口・引数と返りの形の契約は docs/specs/host.md。handler は `ctx.routines`（core/bots-host.mjs の BotHost.opsDeps → core/routines/service.mjs）を呼ぶ。
 // 直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。
 //

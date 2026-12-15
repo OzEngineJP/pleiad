@@ -107,7 +107,7 @@ export default async function (t) {
   const previous = globalThis.addEventListener;
   globalThis.addEventListener = noop;
   let index;
-  try { index = cards.mountTaskIndex().taskIndex; }
+  try { index = cards.mountTaskIndex().taskIndex.forHost(); }
   finally {
     if (previous) globalThis.addEventListener = previous;
     else delete globalThis.addEventListener;

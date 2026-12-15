@@ -1,4 +1,4 @@
-// ターンの札（無停止の更新 2b-2。docs/specs/host.md、design.md）。
+// ターンの札（無停止の更新 2b-2。docs/specs/host.md）。
 // 保持役の子ごとの label（札）に置き、新しいサーバーが付け直し（adoptTurn）で読む純粋な JSON。
 //   - cardOf(ctx): ctx から札本体（card）と秘密の欄（secrets）を分けて取り出す。版 v: 1。
 //   - restoreFields(card): 札から復元用のフィールド群を取り出す。知らない版は null を返す。

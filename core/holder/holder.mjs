@@ -519,7 +519,7 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     });
 
     function handshake(hello) {
-      // 秘密が合うまでは何も返さない（パイプの既定の権限は同じ利用者以外にも開いているかもしれない。design.md）
+      // 秘密が合うまでは何も返さない（パイプの既定の権限は同じ利用者以外にも開いているかもしれない）
       if (hello?.t !== 'hello' || typeof hello.secret !== 'string' || !sameSecret(hello.secret, secret)) { log('rejected a connection: bad hello'); return void socket.destroy(); }
       const base = { range, generation, appVersion, pid: process.pid };
       if (hello.role !== 'server' || !validRange(hello.protocol) || hello.protocol[1] < range[0] || hello.protocol[0] > range[1]) {

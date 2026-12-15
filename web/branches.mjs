@@ -177,7 +177,7 @@ export function createBranches({ request, lineageOf = sessionId => request('line
   }
 
   /**
-   * 分岐点の札で、名前が兄弟とぶつかる枝だけに見分けを足す（docs/design-system.md）。
+   * 分岐点の札で、名前が兄弟とぶつかる枝だけに見分けを足す。
    * label は仮の名前（「枝 N」）、excerpt は分岐後の最初の自分の発言（無ければ null）。ぶつからない枝はそのまま返す。
    * entries の n は分岐後の件数（履歴の末尾 n 件が分岐後）。current は今の枝の最新の履歴（家族の写しより新しい）
    * @param {Array<{id:string,name:string,n:number}>} entries

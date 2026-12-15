@@ -9,7 +9,7 @@ import '../lib/source-read-guard.cjs';
 //   Pleiad から外せない OpenCode は［ログアウト］を出さず、端末のコマンド（opencode auth logout）と［コピー］を案内する。
 //   Antigravity は agy が ACP の logout を申告するので［ログアウト］を出す。押すとカードの中で確かめ（アプリと端末の agy も外れる）、
 //   Esc・［やめる］で閉じ、失敗はカードの中に赤で出し、外れたら「⚠ ログインしていません」と［ログインする］（ブラウザーでのログイン。端末の案内は出さない）。
-//   Claude・Codex・Grok の［ログアウト］は確かめ無しのまま（docs/design-system.md承認済み 2026-11-26）。
+//   Claude・Codex・Grok の［ログアウト］は確かめ無しのまま。
 //   接続先の一覧を持たない Devin の頭の行も同じ印で決める: 外せる Devin は［ログアウト］［状態を確認］のまま。
 //   Antigravity も［＋ 接続先を追加］を 1 回押せばすぐ名前の欄が開く（注意のモーダルは挟まない）。Esc でやめられ、360px に収まる。
 //   SHOT_DIR を渡すと、その追加の画面（ja・1280px と 360px）と、Antigravity のログアウトの各場面（1280・360・ダーク）を PNG で保存する。

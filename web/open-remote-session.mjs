@@ -40,7 +40,7 @@ export function createOpenRemoteSession({ request, changed }) {
     rowOf,
     patch,
     /** 持っている行（同期。読まない） */
-    peek: (sessionId) => (held?.id === sessionId ? held.row : null),
+    peek: (sessionId, hostId = held?.hostId) => (held?.id === sessionId && held.hostId === hostId ? held.row : null),
     forget() { held = null; },
   };
 }

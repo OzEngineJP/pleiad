@@ -612,7 +612,7 @@ try {
   fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
   resetTranscript();
 
-  // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md）=====
+  // ===== 失敗の知らせ（承認済み 2026-10-07）=====
   browserFar = await launch(wavFar);
   const ghostText = (page) => page.locator('#thread .vc-ghost .vc-gl').innerText().then((x) => x.replace(/\s+/g, ' ').trim()).catch(() => '');
   const failAll = () => setStt({ fail: true });

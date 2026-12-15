@@ -1,5 +1,5 @@
 // playwright-cli run-code --filename=tests/browser/notification-inbox.cjs
-// 左の縦の列の「通知」の画面（docs/design-system.md）: ベルと吹き出しが無いこと・空・列の印（◆ と未読）・
+// 左の縦の列の「通知」の画面: ベルと吹き出しが無いこと・空・列の印（◆ と未読）・
 // 一覧（絞り込み・未読のみ・検索・すべて既読・↑↓ Enter）・行を押して会話の発言へ（輪）・チャンネルのスレッドの投稿へ（輪）・
 // 動きを減らす設定・360 幅の引き出し・開いている間に届く通知。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7434, token inbox-test, fresh data dir). Never run against live data.

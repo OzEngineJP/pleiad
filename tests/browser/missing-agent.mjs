@@ -1,4 +1,4 @@
-// 使えるエージェントが無いときの知らせ（実ブラウザー。docs/specs/desktop.md・docs/design-system.md）:
+// 使えるエージェントが無いときの知らせ（実ブラウザー。docs/specs/desktop.md）:
 //   起動時の案内 → Esc・× で閉じる／歯車で設定へ行き、戻ると案内が戻る／SDK とログインがそろうと自動で閉じる
 //   確かめられない（未確認）だけのときは案内を出さない
 //   使っている途中で 0 個になる → 会話の中の一覧が出て送信ボタンだけ無効（下書きは書ける）／直ると一覧が消えて送れる
@@ -58,7 +58,7 @@ const unseedSdk = dataDir => fs.rmSync(path.join(dataDir, 'claude-sdk'), { recur
 
 /**
  * Claude Code の行の、文字の左端（getBoundingClientRect().left）を全部読む。名前・説明・SDK の名前・規約の行は、ロゴの右の
- * 同じ位置から始まる（docs/design-system.md）。取得中・失敗の行は同じ親へ足して、実際の文脈の CSS で読む。
+ * 同じ位置から始まる。取得中・失敗の行は同じ親へ足して、実際の文脈の CSS で読む。
  * ロゴの無い文脈（送れなかった行）は、行の左端が基準
  */
 async function leftEdges(page, scope) {

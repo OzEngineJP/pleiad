@@ -1,7 +1,7 @@
 import { t } from './i18n.mjs';
 import { relTime } from './dom.mjs';
 import { requestTodoReveal } from './todo-reveal.mjs';
-// 通知の画面（承認済み 2026-10-06 の一覧を、左のアイコンの列の 1 画面へ昇格。docs/design-system.md）。
+// 通知の画面（承認済み 2026-10-06 の一覧を、左のアイコンの列の 1 画面へ昇格）。
 // 左の列のアイコン「通知」→ 左に一覧（検索・絞り込み・未読のみ・すべて既読）、右に通知先（会話・スレッド・承認）の 2 面。
 // サーバーの notifications.*（core/ops/notifications.mjs）を読む。未読の元は core/read-marks.mjs の 1 つで、この画面は未読を数えない。
 //

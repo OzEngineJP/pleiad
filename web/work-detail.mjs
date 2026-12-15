@@ -327,7 +327,7 @@ export function createClientWorkDetail(dependencies) {
   const clockOf = (ms) => (ms ? hhmm(new Date(ms)) : "");
 
   function mountHostTree() {
-    // ---- ホストに任せた子の経過（docs/specs/remote-relay.md、docs/design-system.md） ----
+    // ---- ホストに任せた子の経過（docs/specs/remote-relay.md） ----
     // 詳細を開いている間だけ、ホストの子の会話を delegation.hostView で読む（今の読み直し refreshDetail と同じ作り。購読は持たない）。
     /** 根のタスク id → 読み出しで知ったホストの子孫の要約。一覧へ字下げの行で出す（端末の台帳には保存しない。詳細を一度でも開いた後に出る） */
     hostTree = createWorkHostTree({ changed: () => setTimeout(dependencies.repaintTasks, 0) });
@@ -402,7 +402,7 @@ export function createClientWorkDetail(dependencies) {
       item,
       running: Boolean(item.childId) && dependencies.state.runningIds.has(item.childId),
       approval: Boolean(item.childId) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === item.childId),
-      grandchild: Boolean(item.childId) && dependencies.allTasks().some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
+      grandchild: Boolean(item.childId) && dependencies.allTasks(undefined, dependencies.bg.scope?.hostId).some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
     });
     if (!plan.show) return;
     if (plan.via === 'cancelAgentTask') {
@@ -884,17 +884,21 @@ export function createClientWorkDetail(dependencies) {
     if (!mc.ready) { mc.instrStale = true; return; }
     if (mc.instrBusy) { mc.instrAgain = true; return; }
     mc.instrBusy = true;
-    dependencies.conversationSupport.instructions(mc.owner.item.taskId)
+    readInstructions(mc.owner.item)
       .then((r) => { if (dependencies.modalChild === mc) mc.view.syncInstructions(r.instructions ?? []); })
       .catch(() => {})
       .finally(() => { mc.instrBusy = false; if (mc.instrAgain && dependencies.modalChild === mc) { mc.instrAgain = false; refreshModalInstructions(); } });
+  }
+
+  function readInstructions(item) {
+    return dependencies.conversationSupport.instructions(item.taskId, dependencies.bg.scope?.hostId);
   }
 
   function readVisibleInstructions(item) {
     // These messages are part of the visible child timeline. A revision of zero
     // means the task has no additional instructions to place in that timeline.
     return item.instructionRevision === 0 ? { instructions: [] }
-      : dependencies.conversationSupport.instructions(item.taskId);
+      : readInstructions(item);
   }
 
   /**

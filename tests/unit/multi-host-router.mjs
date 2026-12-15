@@ -517,11 +517,14 @@ export default async function (t) {
       const { app } = await import('../../web/client-app.mjs');
       const seen = [];
       const recorded = [];
+      const taskHosts = [];
       const prevApp = { ...app };
       Object.assign(app, {
         onEvent: (ev, replay, host) => { seen.push({ type: ev.type, sessionId: ev.sessionId, host }); },
         hostRouter: { recordEvent: (host, ev) => recorded.push({ host, type: ev.type }), currentHostId: OWN },
         approvals: { apply: () => false },
+        taskIndex: { update: (rows, host) => taskHosts.push(host) },
+        cards: { receiveTaskSettings: (ev, host) => taskHosts.push(host) },
         state: { current: null, runningIds: new Set() },
         sys: () => {},
       });
@@ -547,6 +550,9 @@ export default async function (t) {
         t.ok('別のホストの会話の印は、このホストの running では消さない', app.state.remoteTurnMarks.has('r9') && !app.state.remoteTurnMarks.has('r1'), marks());
         onRemoteHostMessage(HOST_PC_B, { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r3' }] } });
         t.ok('印の無い行は覚えない（印なし = 今までどおり今の応答を止める）', !app.state.remoteTurnMarks.has('r3'), marks());
+        onRemoteHostMessage(HOST_CLOUD_ORG, { kind: 'event', event: { type: 'agentTaskChanged', taskId: 'same' } });
+        t.ok('実行中の配信と委譲の変更通知は送信元の索引へ渡す', taskHosts.length === 5
+          && taskHosts.slice(0, 4).every(host => host === HOST_PC_B) && taskHosts[4] === HOST_CLOUD_ORG);
         t.ok('running は手元の onEvent へ渡さない', seen.length === 1);
 
         // チャンネル・DM・スレッドの出来事は会話の id を持たないが、そのホストの画面を動かす。捨てず hostId を添えて渡す

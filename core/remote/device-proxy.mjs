@@ -136,7 +136,7 @@ export class DeviceProxy extends EventEmitter {
     try { await listen(this.wantPort); }
     catch (e) {
       if (!this.wantPort || !['EADDRINUSE', 'EACCES'].includes(e.code)) throw e;
-      this.log(`remote proxy: port ${this.wantPort} は使えない (${e.code})`);   // i18n-ignore: ログは訳さない（docs/design.md）
+      this.log(`remote proxy: port ${this.wantPort} は使えない (${e.code})`);   // i18n-ignore: ログは訳さない
       await listen(0);
     }
     this.port = this.server.address().port;

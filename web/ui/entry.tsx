@@ -285,7 +285,7 @@ function sweepPersonFaces(paint: boolean) {
 subscribeSelfPerson(() => sweepPersonFaces(true));
 
 /**
- * 人の顔（docs/design-system.md）を描いた器（display: contents）を返す。reuse に前に返した器を渡すと、
+ * 人の顔を描いた器（display: contents）を返す。reuse に前に返した器を渡すと、
  * 同じ根で描き直して返す（読み込んだ画像を捨てない。描き直すたびに 1 字へ戻らない）
  */
 export function personFace(props: PersonFaceProps, reuse?: Element | null): HTMLElement {
@@ -314,7 +314,7 @@ export function threadFoot(props: ComponentProps<typeof ThreadFoot>) {
   return host;
 }
 
-/** チャンネルのボード（docs/design-system.md）。器は #chFeed の中の .bd-host。key はチャンネル（替わるとアーカイブの開閉を畳み直す） */
+/** チャンネルのボード。器は #chFeed の中の .bd-host。key はチャンネル（替わるとアーカイブの開閉を畳み直す） */
 export function createChannelBoard() {
   const host = plainHost();
   host.className = 'bd-host';

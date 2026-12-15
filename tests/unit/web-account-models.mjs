@@ -266,8 +266,14 @@ export default async function (t) {
       t.ok('子の会話は子のアカウントを使い、行で指定された場合はそちらを使う',
         speak('', child.historyPane) === 'Mythos 5.2（一覧の名前）' && speak('plain', child.historyPane) === 'Mythos 5.2');
       vocabs.verified.modes = { test: { label: '委譲先の承認モード' } };
-      const cards = createDelegateCards({ cachedVocabFor: deps.cachedVocabFor, taskById: () => ({ mode: 'test', account: 'plain' }) });
-      const facts = cards.pinnedFacts(el('div'), { target: { backend: 'claude', account: 'verified' } });
+      const card = el('div'), scope = { hostId: 'a'.repeat(26) };
+      card.dataset.taskId = 'pinned';
+      const tasks = new Map([['pinned', { mode: 'test', account: 'plain' }]]);
+      const cards = createDelegateCards({
+        cachedVocabFor: deps.cachedVocabFor, cardCtx: new WeakMap([[card, { scope }]]),
+        taskIndex: { forScope: value => value === scope ? tasks : new Map() },
+      });
+      const facts = cards.pinnedFacts(card, { target: { backend: 'claude', account: 'verified' } });
       t.ok('固定の委譲の承認モードは委譲先のアカウントの名前を使う', facts.mode === '委譲先の承認モード');
       child.dispose();
       mainView.dispose();

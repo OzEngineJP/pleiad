@@ -1,24 +1,10 @@
 # Android 版の配布
 
-Android 版（`mobile/`、Capacitor 8）の署名済み APK は、Actions の「Android release」を `main` で手動実行して GitHub Release へ出す。デスクトップのリリース（[desktop-releases.md](desktop-releases.md)）とは別の流れで、別のタグを使う。ワークフローは `.github/workflows/android-release.yml`。
+GitHub Actions の「Android release」を `main` で手動実行し、署名済み APK を GitHub Release に公開する。
 
-Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workflows/android-play.yml` で上げる。新しい APK を出したら、同じコミットの AAB を内部テストへ自動で上げてすぐ公開し、ほかのトラック・状態へは手動で上げる（下の「[Google Play](#google-play)」）。
+同じコミットの Android App Bundle（AAB）も Google Play の内部テストに配る。別のトラックへは Play Console で昇格する。
 
-## いつ出るか
-
-`main` に取り込んだだけでは配布しない。手動実行時のコミットを固定し、`test.yml` の全統合試験と集計が成功し、結果の `verified_sha` がそのコミットと一致した場合だけ配布する。
-
-流れ: ルートと `mobile/` の `npm ci` → `npx cap sync android` → `./gradlew :remote-core:test` → 版の決定 → 署名付き `assembleRelease` → 署名の検証 → リリース作成 → Play の内部テストへ上げる（`android-play.yml` を `track: internal`・`status: completed` で呼ぶ。下の「[自動の流れ](#自動の流れ内部テスト)」）。リリースまでのどこかで落ちたらリリースは作られず、Play へも上げない。
-
-## 版とタグ
-
-- `versionCode` = `git rev-list --count HEAD`（`main` で単調に増える）。
-- `versionName` = `<mobile/package.json の version>-<versionCode>`（例 `0.2.0-1234`）。
-- タグ = `android-v<versionName>`。そのタグ（またはリリース）が既にあるときは、リリースを作らずに正常終了する。
-
-リリースは prerelease で、`--latest=false` で作る。成果物は `Pleiad-Android-<versionName>.apk` と `SHA256SUMS.txt`。本文は、頭に「変更」の節（前の `android-v*` のタグから今のコミットまでの、Android に効く変更のコミットの題。`scripts/mobile-release-notes.mjs` が対象のパスを絞って作り、マージは除く。20 件で切って残りは「ほか N 件」。前のタグが無い・変更が無いときは節を出さない）と、Android 版であること・インストールの仕方・提供元不明のアプリの許可・上書き更新・対応 Android 13 以上（`minSdk` 33）の短い定型。同じ作り方の一覧を Play の「新機能」と iOS の TestFlight の「テスト内容」にも使う。
-
-`mobile/package.json` の `version` を上げると、次の版の頭が変わる。`versionCode` は頭の番号に関わらず増え続けるので、上げても下げても上書き更新はできる。
+Android のアプリ ID は `dev.pleiad.android`。`com.procway.pleiad` と `dev.pleiad.app` の旧版は上書きできないので、入れ直して再ペアリングする。旧名の第三者利用を防ぐため、Play の `dev.pleiad.app` は未公開のまま登録を残す。iOS の識別子は変更しない。
 
 ## 署名鍵
 
@@ -34,7 +20,13 @@ Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workf
 
 Secret は Repository Secrets ではなく Environment `release`（`main` と `v*` のタグからしか使えない）に置く。この節と下の Play の表の Secret も同じ。どれかが空なら、ワークフローは署名の手順で明確なエラーを出して落ちる。keystore は実行の間だけ `$RUNNER_TEMP` に復元し、成否にかかわらず最後に消す。
 
-署名の後、最新の build-tools の `apksigner verify --print-certs` で、署名証明書の SHA-256 が `PLY_ANDROID_CERT_SHA256` と一致することを確かめる。一致しない（別の鍵で署名された・変数が空）ときはリリースを作らない。
+Play のアプリ署名鍵は GitHub 配布の APK と共通にし、アップロードには別の鍵を使う。両者の証明書を取り違えない。
+
+| 種類 | 名前 | 内容 |
+|---|---|---|
+| Secret | `PLY_ANDROID_PLAY_SERVICE_ACCOUNT_JSON` | サービスアカウントの鍵の JSON の全文（下の「サービスアカウント」） |
+| Secret・変数 | `PLY_ANDROID_KEYSTORE_*`・`PLY_ANDROID_KEY_*`・`PLY_ANDROID_CERT_SHA256` | APK と同じ署名鍵（上の「署名鍵」）。既定ではこれをアップロード鍵にも使う |
+| Secret・変数（任意） | `PLY_ANDROID_UPLOAD_KEYSTORE_BASE64`・`PLY_ANDROID_UPLOAD_KEYSTORE_PASSWORD`・`PLY_ANDROID_UPLOAD_KEY_ALIAS`・`PLY_ANDROID_UPLOAD_KEY_PASSWORD`・`PLY_ANDROID_UPLOAD_CERT_SHA256` | 別のアップロード鍵を Play に登録したときだけ。5 つ全部あればこちらで署名し、APK の鍵の Secrets は使わない。一部だけなら止まる |
 
 ## 手元で署名付きビルドを作る
 
@@ -49,84 +41,19 @@ PLY_ANDROID_KEY_PASSWORD=…
 
 環境変数を付けて `mobile/` で `npm run build:release`（`cap sync android` → `gradlew assembleRelease`）。版を決めるときは `-PplyVersionCode=<整数> -PplyVersionName=<文字列>` を `gradlew assembleRelease` に付ける（省くと `1` / `mobile/package.json` の `version`）。出力は `mobile/android/app/build/outputs/apk/release/app-release.apk`。JDK 21 と Android SDK（`local.properties` の `sdk.dir`）が要る。
 
-## やり直し
-
-Secrets や変数の設定漏れで落ちたときは、直してから Actions の画面で「Android release」を手動で実行する。同じコミット数のタグが既にあると何もしないので、二重には出ない（Play へも上げない）。リリースはできて Play へ上げる手順だけが落ちたときは、「Android Play upload」を `track: internal`・`status: completed` で手動で実行する。実行は 1 つずつ順に走る（`concurrency: android-release`）。
-
-## 通知に要る権限（2026-10-03）
-
-離れていても届く通知のため、APK は `POST_NOTIFICATIONS`・`FOREGROUND_SERVICE`・`FOREGROUND_SERVICE_REMOTE_MESSAGING`・`RECEIVE_BOOT_COMPLETED` を宣言する。通知の許可はインストール時には尋ねず、利用者が通知をオンにしたときに尋ねる。前面サービス（`NotifyService`、`remoteMessaging`）は通知がオンの間だけ動き、端末の再起動・アプリの更新の後は `BootReceiver` が戻す。Google Play 開発者サービス（FCM）には依存しない。
-
-`./gradlew :remote-core:test` には通知の試験（`NotifyCryptoTest`: 暗号と Node との突き合わせ、`NotifyPlannerTest`: 束ね方・上書き・取り消し、`NotifyInteropTest`: Node の中継と fake のホストを相手にした登録・受信・溜めて渡す）が入る。`NotifyInteropTest` は `node` が PATH に無いとき（または `-Dpleiad.interop=off`）は飛ばす。
-
-## アイコンとスプラッシュ（承認済み（2026-10-09））
-
-モバイル版（Android・iOS）のアイコンとスプラッシュは Pleiad の印（Fold）で、Capacitor の既定の青い X ではない。形は 2026-10-09 にモックで承認済み。
-
-- **形**: 地は `desktop/icon.png`・`web/favicon.svg` と同じ青 `#3a499e`、印は白（折り目の面は `#dfe3f2`）。印の幅は見える面積の約 60%（デスクトップのアイコンと同じ比）。adaptive アイコンでは、どのランチャーの形（丸・スクワークル・角丸四角）でも欠けない 66dp の円の中に収まる。
-- **Android のアイコン**: `res/mipmap-*/` の `ic_launcher`（旧式の角丸）・`ic_launcher_round`（旧式の丸）・`ic_launcher_foreground`（adaptive の前景。透過）・`ic_launcher_monochrome`（Android 13 のテーマアイコン）。adaptive の地は `values/ic_launcher_background.xml`（`#3A499E`）、`mipmap-anydpi-v26/ic_launcher(_round).xml` が前景・地・monochrome をまとめる。テーマアイコンは本体と尾を 1 色、折り目だけ 55% の濃さにして、1 色でも P の折り目が残る形。
-- **スプラッシュ**: `res/drawable*/splash.png`（明。白地に ink 色の印）と `drawable-night/`・`drawable-{port,land}-night-*/`（暗。`#1b1c23` の地に明るい印）。印は短い辺の約 30%。Android 12 以降の起動画面は OS が adaptive アイコンを出すので、このアイコンが自動で効く。
-- **通知の小アイコン**（`drawable/ic_stat_pleiad.xml`）は今の P の線画のまま替えない（24dp のステータスバーでは、印のシルエットだと折り目が潰れる）。
-- **iOS**: 同じ印を [ios.md](ios.md)に書いた。Play ストアの 512 px のアイコンは `docs/play-store/icon-512.png`（アップロードは下の「Play Console でやること」の手作業で、ここでは上げない）。
-
-### 作り方（再生成）
-
-全サイズを 1 本のスクリプトが `web/favicon.svg`・`web/brand/pleiad-icon.svg`（印の 3 つのパス）から書き出す。依存は Node の組み込みだけ。
-
-```
-cd mobile
-npm run icons          # 全部書き直す（node scripts/generate-icons.mjs）
-npm run icons:check    # コミット済みの PNG が今の SVG と一致するかだけ見る（書かない）
-```
-
-ロゴを変えたら `npm run icons` で書き直して、PNG ごとコミットする。`npm test` の `mobile-icons` が `--check` を走らせるので、SVG だけ替えて PNG を忘れると落ちる。出すもの: Android のランチャー 5 密度 × 4 種・スプラッシュ 11 枚 × 明暗・iOS の AppIcon 1024・Splash（明・暗 × 1x/2x/3x）・Play の 512 px。
+手元で AAB を作るときは `mobile/android` で `./gradlew bundleRelease -PplyVersionCode=<整数> -PplyVersionName=<文字列>` を使う。署名設定が無ければ無署名になる。
 
 ## Google Play
 
-GitHub Release の APK の流れはそのまま残し、Google Play へは同じ鍵（Play App Signing のアプリ署名鍵に今の鍵を登録する）・同じ `versionCode` の決め方の AAB を上げる。内部テストへは APK の流れから自動で、ほかのトラックへは人が決めたときに手動で上げる。同じ鍵なので、GitHub の APK を入れた端末は入れ直さずに Play の版へ移れる（逆も同じ）。端末は、入っているものより `versionCode` が大きい方から更新を受け取る。
-
-**アプリ ID（2026-10-09 に変えた）。** Play Console でアプリを作る前に、アプリ ID（パッケージ名）を `com.procway.pleiad` から `dev.pleiad.app` に替えた（パッケージ名は作ったあとで変えられないため。iOS の Bundle ID も同じ値）。`com.procway.pleiad` の GitHub の APK を入れた端末は別のアプリ扱いになり、`dev.pleiad.app` の APK は上書きにならない。旧版を消して入れ直し、ペアリングを 1 回やり直す。
-
-**アプリ ID と署名鍵（2026-10-23 に Android だけ変えた）。** Android のアプリ ID を `dev.pleiad.app` から `dev.pleiad.android` に替え、APK と Play のアプリ署名鍵も新しい鍵（SHA-256 `7F:BC:3F:2A:…:E1:F8:C8`）にした。前の鍵（`70:4C:…`）が Android デベロッパーの確認で別のデベロッパーの名義に `dev.pleiad.app` と登録されていて外せず、Play が `dev.pleiad.app` の AAB を受け付けなかったため。iOS の Bundle ID は `dev.pleiad.app` のまま（`mobile/capacitor.config.json` の `appId` は iOS の値で、Android は `mobile/android/app/build.gradle` の `applicationId`）。`dev.pleiad.app` の APK を入れた端末は別のアプリ扱いになり、`dev.pleiad.android` の APK は上書きにならない。旧版を消して入れ直し、ペアリングを 1 回やり直す。Play の `dev.pleiad.app` のアプリと、そのパッケージ名の登録は消さずに未公開のまま残す（同じ名前を第三者に使わせないため）。「同じ鍵なので GitHub の APK から Play へ移れる」は、`dev.pleiad.android` の APK 以降の話である。
+Google Play だけに送るときは「Android Play upload」を `main` で手動実行し、内部テストかクローズドテストを選ぶ。`draft` は下書き、`completed` は即時公開。自動で審査に送れない場合は `changes_not_sent_for_review` を指定し、Play Console から送る。
 
 申請に要る資料の下書きは [play-store/](play-store/) にある（掲載文・前面サービスの申告・コンテンツのレーティング）。プライバシーポリシーはサイトの `site/privacy/`（https://pleiad.dev/privacy/ ）で、アプリのホスト一覧の下からも開ける。
 
-### 自動の流れ（内部テスト）
+### 配布が途中で止まったとき
 
-「Android release」が新しい版（`android-v…` のタグ）を出したら、同じワークフローの `play` のジョブが「Android Play upload」を `workflow_call` で呼び、同じコミットの AAB を内部テスト（`internal`）へ上げてすぐ公開する（`completed`。内部テストは審査が無く、テスターにすぐ届く）。版がもうあって APK を出さなかったときは上げない（同じ `versionCode` は Play が二度と受け取らない）。Play の手順が落ちても GitHub の APK のリリースは残る。2026-10-23 に、`dev.pleiad.app` のまま同じ入力（`internal`・`completed`）で手動で実行し、ビルド・アップロード鍵での署名と照合・Play の API への認証と鍵の受け付けまで通ることを確かめた（Play は上の「アプリ ID と署名鍵」の理由で受け付けなかった）。同じ日に、`dev.pleiad.android` の Play のアプリを作り、手元でアップロード鍵で署名した AAB（2582）を Play Console から内部テストへ公開した。未公開のアプリは API で下書きしか作れないので、最初の 1 回は Play Console で公開する。CI からの自動の流れは、`main` に入った後の最初の実行で確かめる。
-
-### ワークフロー（Android Play upload）
-
-Actions の画面で「Android Play upload」を `main` で手動で実行する。単独の手動実行でも同じ全統合試験と集計を通す。「Android release」からの呼び出しでは、その実行で合格したコミットと一致することを確認する。
-
-| 入力 | 既定 | 意味 |
-|---|---|---|
-| `track` | `internal` | 上げ先のトラック。`internal`（内部テスト）・`alpha`（既定のクローズドテスト）・自分で作ったクローズドテストのトラックの名前。`production`・`beta`（オープンテスト）・`wear:` などのフォームファクターのトラックは弾く |
-| `status` | `draft` | `draft`（下書き。Play Console で確かめてから公開する）・`completed`（すぐ公開）・`inProgress`（段階公開） |
-| `user_fraction` | 空 | 段階公開で配る割合（0 より大きく 1 より小さい）。`inProgress` のときだけ書く。Google の説明では段階公開は製品版のトラックのもので、テストのトラックでは Play がエラーを返すことがある |
-| `changes_not_sent_for_review` | オフ | 変更を審査へ送らずに残す（Play が「自動では審査に送れない」と返したときに使い、Play Console から送る） |
-
-流れ: 入力と Secrets の確かめ → ルートと `mobile/` の `npm ci` → `npx cap sync android` → `./gradlew :remote-core:test` → 版の決定（APK の流れと同じ行） → 署名付き `bundleRelease` → `jarsigner -verify` と `keytool -printcert -jarfile` で署名と証明書の SHA-256 を照合（AAB は jar の署名なので `apksigner` は使わない） → 「新機能」のノートを作る → Google Play Developer API で上げる（`r0adkll/upload-google-play`、版は commit の SHA で固定） → 鍵を消す。リリース名は `versionName`。
-
-「新機能」（whatsnew）は、`scripts/mobile-release-notes.mjs` が GitHub Release と同じ一覧を Play の形（箇条書き・言語ごとに 500 文字まで）に収めたものを、`whatsnew-ja-JP` として `whatsNewDirectory` で渡す。今のコミットに `android-v*` のタグが付いているとき（APK の流れから呼ばれたとき）は 1 つ前のタグを基点にする。ノートが空なら `whatsNewDirectory` は渡さない。ノートの生成が失敗しても上げる手順は止めない。
-
-| 種類 | 名前 | 内容 |
-|---|---|---|
-| Secret | `PLY_ANDROID_PLAY_SERVICE_ACCOUNT_JSON` | サービスアカウントの鍵の JSON の全文（下の「サービスアカウント」） |
-| Secret・変数 | `PLY_ANDROID_KEYSTORE_*`・`PLY_ANDROID_KEY_*`・`PLY_ANDROID_CERT_SHA256` | APK と同じ署名鍵（上の「署名鍵」）。既定ではこれをアップロード鍵にも使う |
-| Secret・変数（任意） | `PLY_ANDROID_UPLOAD_KEYSTORE_BASE64`・`PLY_ANDROID_UPLOAD_KEYSTORE_PASSWORD`・`PLY_ANDROID_UPLOAD_KEY_ALIAS`・`PLY_ANDROID_UPLOAD_KEY_PASSWORD`・`PLY_ANDROID_UPLOAD_CERT_SHA256` | 別のアップロード鍵を Play に登録したときだけ。5 つ全部あればこちらで署名し、APK の鍵の Secrets は使わない。一部だけなら止まる |
-
-2026-10-23 の設定: Play のアプリは `dev.pleiad.android`。アプリ署名鍵は APK と同じ鍵（SHA-256 `7F:BC:3F:2A:…:E1:F8:C8`。PEPK で登録）。アップロード鍵は別の鍵（SHA-256 `07:86:73:DD:…:87:D8:B1`）で、`PLY_ANDROID_UPLOAD_*` に入れてある。どちらも Android デベロッパーの確認で `dev.pleiad.android` に登録済み。サービスアカウントは Pleiad 専用のもの（Cloud の役割なし。Play では Pleiad の閲覧とテストのトラックへのリリースだけ）。
-
-どれかが足りない・サービスアカウントの JSON の形でない・入力の組み合わせがおかしい（`inProgress` に割合が無い、`draft` に割合がある、呼び出しの `status` が知らない値、など）ときは、ビルドの前に `::error::` で名前を出して止まる。Secrets の値はログに出さない（壊れた JSON の例外も出さない）。`tests/unit/android-play-workflow.mjs` が、この確かめを bash で流し、APK の流れからの呼び出し（新しい版のときだけ・内部テストにすぐ公開）と版の決め方・署名鍵の Secrets・アクションの版が同じことを突き合わせる。
-
-注意:
-
-- **まだ一度も公開していないアプリには、下書き（`draft`）しか作れない**（Play の API が拒む）。最初は `draft` で上げ、Play Console で内部テストへロールアウトする。
+- APK の公開前なら設定を直して `main` から「Android release」を再実行する。
+- APK だけ公開済みなら、Play Console で受理済みかを先に調べる。未受理なら `main` の対象を確認し「Android Play upload」で内部テストに送る（`track=internal`、公開済みアプリなら `status=completed`）。
 - **同じ `versionCode` は二度と上げられない。** 同じコミットでやり直すと Play が拒むので、新しいコミットを `main` に入れてから上げ直す。上げた AAB を別のトラックへ移すときは、Play Console でリリースを昇格させる。
-- 実行は 1 つずつ順に走る（ジョブの `concurrency: android-play`。自動の流れからの呼び出しも同じ組）。
-
-手元で AAB を作るときは、`mobile/android` で `./gradlew bundleRelease -PplyVersionCode=<整数> -PplyVersionName=<文字列>`。出力は `mobile/android/app/build/outputs/bundle/release/app-release.aab`。署名は APK と同じく `PLY_ANDROID_KEYSTORE` ほかの環境変数があるときだけ付く（無ければ署名なし）。2026-10-06 に JDK 23・Android SDK（platform 36）で、署名なし・使い捨ての鍵での署名つきの両方が通ることを確かめた。
 
 ### Play Console でやること（順番）
 
@@ -135,22 +62,15 @@ Actions の画面で「Android Play upload」を `main` で手動で実行する
 1. **開発者アカウントを作る（個人）。** Google アカウントで Play Console に登録し、デベロッパー配布契約に同意して登録料 25 米ドルを払う（18 歳以上）。デベロッパー名・法的な氏名と住所・連絡先のメールと電話番号・デベロッパーのメールを入れる。Google Play に出るのは、法的な氏名・国（住所から）・デベロッパーのメールで、収益化すると住所全体も出る。連絡先の電話番号とメールは出ない。[^start][^info]
 2. **本人確認を済ませる。** 政府発行の身分証で本人確認をし、連絡先の電話とメールを確かめる。新しい個人アカウントは、Play Console のモバイルアプリで実機の Android 端末を持っていることも確かめる（済まないとアプリを公開できない）。[^verify]
 3. **サイトのプライバシーポリシーを公開する。** `main` に入れると Cloudflare がサイトを出し直す（[site/README.md](../site/README.md)）。https://pleiad.dev/privacy/ が開けることを確かめる。
-4. **アプリを作る。** 既定の言語（日本語）・アプリ名「Pleiad」（30 字まで）・アプリ（ゲームではない）・無料・連絡先のメールを入れ、宣言（デベロッパー プログラム ポリシー・米国の輸出法・Play App Signing の利用規約）に同意する。パッケージ名は最初に上げる AAB の `dev.pleiad.app` になり、後から変えられない。[^create]
-5. **アプリのコンテンツ（申告）を埋める。** 下書きは [play-store/](play-store/)。
-   - プライバシーポリシー: https://pleiad.dev/privacy/
-   - 広告: 無し
-   - アプリへのアクセス: 審査で必要な操作を確認できるように準備する。
-   - コンテンツのレーティング: [play-store/content-rating.md](play-store/content-rating.md)
-   - ターゲット層: 18 歳以上だけ（[play-store/content-rating.md](play-store/content-rating.md)）
-   - データセーフティ: アプリの実装と公開のプライバシーポリシーに合わせて記入する。
+4. **アプリを作る。** 既定の言語（日本語）・アプリ名「Pleiad」（30 字まで）・アプリ（ゲームではない）・無料・連絡先のメールを入れ、宣言（デベロッパー プログラム ポリシー・米国の輸出法・Play App Signing の利用規約）に同意する。パッケージ名は最初に上げる AAB の `dev.pleiad.android` になり、後から変えられない。[^create]
+5. **申告を埋める。** [申告と掲載の資料](play-store/README.md) を使い、審査用のアクセス方法、対象年齢（18 歳以上）、データセーフティを実装・公開方針と照合する。
    - 前面サービス（AAB を上げた後に出る）: [前面サービスと通知の動作](play-store/foreground-service.md)を確認し、申告用の動画を用意する。
-   - ニュース・政府・金融・健康などの申告: どれも当てはまらない
 6. **ストアの掲載情報を入れる。** 文は [play-store/listing.md](play-store/listing.md)。アイコン（512×512 の PNG。`docs/play-store/icon-512.png`）・フィーチャー グラフィック（1024×500）・スクリーンショット（2 枚以上）が要る。[^listing]
 7. **Play App Signing に今の鍵を登録する（最初のリリースを出す前に）。** 新しいアプリは、既定で Google が作る鍵になる。自分の鍵に変えられるのは、オープンテストか製品版にリリースを出す前まで。[^signing]
    1. 鍵が条件を満たすか確かめる: `keytool -list -v -storetype PKCS12 -keystore <keystore>`。自分の鍵は RSA 2048 ビット以上が要る（「2048 ビット RSA 鍵」以上と出ること）。証明書の SHA-256 が変数 `PLY_ANDROID_CERT_SHA256` と同じことも見る。
    2. Play Console の［Google Play による保護］→［Google Play ストアでの配信］→［Play アプリ署名に移動］で［アプリ署名鍵を変更］を押す。
    3. Java キーストアから鍵を書き出して上げる選択肢（英語の画面では「Export and upload a key from Java keystore」）を選び、画面の PEPK と暗号化の公開鍵を落とす。画面に出るコマンド（`java -jar pepk.jar --keystore=<keystore> --alias=<別名> --output=<出力.zip> --include-cert --rsa-aes-encryption --encryption-key-path=<公開鍵>` の形）を、そのまま手元で実行して鍵を暗号化し、出力の ZIP を上げる。
-   4. アップロード鍵: 既定では同じ鍵を使う（ワークフローは APK の Secrets で署名する）。Google はアプリ署名鍵と別の鍵を勧めている。別にするなら `keytool -genkeypair -storetype PKCS12 -keyalg RSA -keysize 4096 …` で作り、証明書（`keytool -export -rfc …`）を Play に登録し、ワークフローの `PLY_ANDROID_UPLOAD_*` を入れる。アップロード鍵は失くしても Play にリセットを頼めるが、アプリ署名鍵は失くすと戻せない。
+   4. アップロード鍵の公開証明書を登録し、`PLY_ANDROID_UPLOAD_*` の設定をそろえる。紛失時に Play にリセットを依頼できるのはアップロード鍵。アプリ署名鍵は別途保管する。
    5. 登録後、Play アプリ署名のページの「アプリ署名鍵の証明書」の SHA-256 が `PLY_ANDROID_CERT_SHA256` と同じことを確かめる。PEPK の出力の ZIP は消す。
 8. **サービスアカウントを作り、Play に招待する。** Play Console の「API アクセス」でプロジェクトをつなぐ手順は要らなくなった。[^api]
    1. Google Cloud Console でプロジェクトを作り、「Google Play Android Developer API」を有効にする。
@@ -160,8 +80,8 @@ Actions の画面で「Android Play upload」を `main` で手動で実行する
 9. **最初の AAB を上げる。** 「Android Play upload」を `track: internal`・`status: draft` で実行する。Play Console で内部テストのテスター（自分のアカウント）を決めてロールアウトする。内部テストは 100 人まで・アプリの設定が終わっていなくても作れる。[^testing] ここで前面サービスの申告が出るので、5 の申告を済ませる。
 10. **鍵が同じことを実機で確かめる。** `dev.pleiad.android` の GitHub の APK が入った端末で、テスターの登録の後に Play から更新し、入れ直し無しで上書きされ、ペアリングしたホストが残ることを見る。
 11. **クローズドテストを 14 日続ける。** 既定のクローズドテストのトラックにテスターのリスト（メールアドレスのリストか Google グループ）を付け、配布する国を選び、ワークフローを `track: alpha` で実行するか内部テストのリリースを昇格させて、審査に出す。テスターは参加用のリンクから参加する。**12 人以上が 14 日続けて参加**している必要があり、途中で抜けて入り直した人は数え直しになる。内部テストは数えない。[^test-req][^testing]
-12. **製品版を申請する。** ダッシュボードの「製品版へのアクセスを申請」で、クローズドテスト（テスターの集め方・使われた機能・フィードバック）・アプリ（対象の利用者・価値・1 年目のインストール数の見込み）・準備（テストで直したこと）について答える。審査はふつう 7 日以内。[^test-req]
-13. **（任意）APK の配布もデベロッパー検証に登録する。** Google は、2026 年 9 月 30 日からブラジル・インドネシア・シンガポール・タイで、2027 年からほかの国でも、認定された端末に入るアプリに登録済みのデベロッパーであることを求める。Play のアプリは Play が登録し、Play の外で配るものは Play Console で登録できる。GitHub の APK は同じパッケージ名・同じ鍵なので、Play Console で登録の状態を確かめる。[^devverify]
+12. **製品版を申請する。** ダッシュボードの「製品版へのアクセスを申請」で、クローズドテスト（テスターの集め方・使われた機能・フィードバック）・アプリ（対象の利用者・価値・1 年目のインストール数の見込み）・準備（テストで直したこと）について答える。[^test-req]
+13. Google Play 以外で配る APK も同じパッケージ名と署名鍵でデベロッパー確認に登録されているか見る。[^devverify]
 
 [^start]: Google Play Console を使ってみる — https://support.google.com/googleplay/android-developer/answer/6112435
 [^info]: Google Play Console デベロッパー アカウントを作成する場合に必要な情報 — https://support.google.com/googleplay/android-developer/answer/13628312
@@ -173,9 +93,3 @@ Actions の画面で「Android Play upload」を `main` で手動で実行する
 [^testing]: オープンテスト版、クローズド テスト版、内部テスト版をセットアップする — https://support.google.com/googleplay/android-developer/answer/9845334
 [^test-req]: 新しい個人用デベロッパー アカウント向けのアプリテスト要件 — https://support.google.com/googleplay/android-developer/answer/14151465
 [^devverify]: Android デベロッパーの確認 — https://developer.android.com/developer-verification
-
-## デスクトップの自動更新と干渉しない理由
-
-- デスクトップの自動更新（`desktop/update-auth.cjs` の `newestRelease`）は、タグから `v` を外して semver として有効なものだけを見る。`android-v0.1.0-1234` は有効な semver ではないので無視される。
-- stable の更新は `releases/latest` を見る。Android のリリースは `--latest=false` の prerelease なので、`latest` を奪わない。
-- Android 版の APK はデスクトップのタグ（`v…`）とリリースノート（`releases/<version>.json`）に含まれない。

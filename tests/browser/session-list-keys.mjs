@@ -1,7 +1,7 @@
 import '../lib/source-read-guard.cjs';
 import { makeRoot, openPage, startRig } from '../lib/child-modal-rig.mjs';
 
-// 会話一覧のキー操作（docs/design-system.md）。一覧はひとつのツリーで、Tab 1 回で入って 1 回で抜ける。
+// 会話一覧のキー操作。一覧はひとつのツリーで、Tab 1 回で入って 1 回で抜ける。
 // 状態の付いた会話が 2 つ以上と、fork でできたグループ（器）が 1 つ要る。
 const run = async (page) => {
   const results = [];

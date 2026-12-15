@@ -463,7 +463,7 @@ async function chooseLinkedServer(portFile, queuedResumeVersion) {
   }
 }
 
-/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる（design.md） */
+/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる */
 async function reloadWindow(next, portFile) {
   serverReady = next;
   origin = `http://127.0.0.1:${next.port}`;
@@ -907,7 +907,7 @@ async function boot() {
   // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md）
   const pkg = require('../package.json');
   // 内部名を変える前の版の更新の置き場（%LOCALAPPDATA%\agent-host-updater）はもう使わないので消す（データには触れない）
-  try { if (removeLegacyUpdaterCache({ packageName: pkg.name })) log('removed the legacy updater cache'); } catch { /* 片付けの失敗で起動を止めない */ }
+  try { if (removeLegacyUpdaterCache({ packageName: pkg.name, dataDir: settled, migrationAction: windowsIdentity?.action })) log('removed the legacy updater cache'); } catch { /* 片付けの失敗で起動を止めない */ }
   const updaterOn = updaterEnabled({ packaged: app.isPackaged, pkg, windowsStore: process.windowsStore, feed: fs.existsSync(path.join(process.resourcesPath, 'app-update.yml')) });
   // 更新のインストーラーを desktop/update-trust.json の方針で確かめる（desktop/update-signature.cjs）。中身は latest.yml の sha512 と
   // 突き合わせ、無署名・指紋で固定した自己署名・認めた発行元の署名を受け入れる。Store 版・開発起動は今のまま

@@ -398,7 +398,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。フォルダーの範囲では選ばせず、警告も出さない
   const lacksKey = hostScope && settings?.judge !== 'none' && !data?.key?.hasKey;
   // 使用量・インストール・アカウントをまだ読んでいない間（起動の直後）は、候補は「使えない」のではなく「未確認」。
-  // 「使える候補がありません」を出さず、場所取りの骨組みで待つ（docs/design-system.md）
+  // 「使える候補がありません」を出さず、場所取りの骨組みで待つ
   const usageUnread = Boolean(settings?.enabled) && data?.usageRead === false;
   const lacksCandidates = !usageUnread && !candidates.some((candidate: { usable: boolean }) => candidate.usable);
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
