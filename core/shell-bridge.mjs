@@ -22,7 +22,7 @@
 //       onJobChange は、裏の一覧に出るかどうか（listed）が変わったとき（待っている run が一覧に出始めた・run が裏へ移った）
 //     holder                           保持役の口（core/pleiad-shell-held.mjs の createPleiadShellHolder）。無ければジョブはサーバーの子
 //   bridge.open({ origin, locale, token?, owner })  owner() → { sessionId, cwd, mode: { scope, autonomy }, signal, env }
-//   bridge.jobs(sessionId)・bridge.job(sessionId, jobId)・bridge.stop(sessionId, jobId)・bridge.stopSession(sessionId)・bridge.stopAll({ keepHeld? })・bridge.cwds()
+//   bridge.jobs(sessionId)・bridge.job(sessionId, jobId)・bridge.stop(sessionId, jobId)・bridge.stopSession(sessionId)・bridge.stopAll()・bridge.cwds()
 //   bridge.restore(items)  起動で、保持役に残ったジョブを復元する（core/pleiad-shell-held.mjs の adoptable）
 //   ジョブの見え方: { jobId, kind: 'run' | 'start', listed, command, cwd, shell, startedAt, running, stoppedBy?: 'agent' | 'human' | 'turn' | 'session', endedAt?, exitCode?, … }
 //     listed: 裏の一覧に出すか（start のジョブ・裏へ移った run・RUN_LISTED_AFTER_MS を過ぎて待っている run）。人が止められるのは listed のもの

@@ -646,17 +646,13 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     ]);
     return folded + unused.length;
   };
-  /**
-   * 口を閉じる。keepHeld: true はサーバーの終わり（更新・落ちたとき）で、保持役の子を止めずに手を離す
-   * （止めるのはアプリの終了と、会話の後片付け＝ warm の idle・worktree を消す前だけ）。
-   * アプリの終了（keepHeld: false）では、起動で拾ってまだ使っていない子も止める（忘れるだけだと保持役に残る）
-   */
-  function dispose({ keepHeld = false } = {}) {
+  /** 使用中の子と、起動で拾ってまだ使っていない子を止める。 */
+  function dispose() {
     disposed = true;
     const unused = [...held.values()];
     for (const key of [...held.keys()]) forgetHeld(key);
     const closed = [...new Set([...bindings.values(), ...opening])].map(b => { b.discard = true; return b.close(); });
-    return Promise.allSettled([connections.dispose({ keepHeld }), ...closed, ...(keepHeld ? [] : unused.map(entry => stopHeldChild(entry)))]);
+    return Promise.allSettled([connections.dispose(), ...closed, ...unused.map(entry => stopHeldChild(entry))]);
   }
   return { open, handle, reserve, closeUnder, dispose, adoptHeld };
 }
