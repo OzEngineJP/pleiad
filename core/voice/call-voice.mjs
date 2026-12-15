@@ -1,11 +1,10 @@
 import { EventEmitter, once } from 'node:events';
 import { START_MS, RECHECK_MS } from './cloud.mjs';
-import { createTranscriber } from './stt.mjs';
+import { CALL_CUT, createTranscriber } from './stt.mjs';
 import { CALL_VERSION, VoiceHello } from '../call/contract.mjs';
 import { createReplyReader } from './reply-reader.mjs';
 import { createSpeaker } from './speaker.mjs';
 import { createTtsClient, TTS_SAMPLE_RATE } from './tts.mjs';
-import { NOTES_CUT } from './notes-session.mjs';
 import { BINARY_AUDIO } from './session.mjs';
 import { CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, languageOf, normalizeVoiceSettings } from './settings.mjs';
 
@@ -245,7 +244,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       return emit => {
         const client = (v?.cloud?.slot.clients ?? clients).stt;
         if (!client.begin) emit({ type: 'status', status: 'ready' });
-        return createTranscriber({ client, language, cut: NOTES_CUT, now, emit: event => {
+        return createTranscriber({ client, language, cut: CALL_CUT, now, emit: event => {
           if (cloud && event.type === 'final') v.cloud?.activity();
           emit(event);
         } });

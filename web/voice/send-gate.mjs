@@ -1,6 +1,6 @@
 // 送信ゲート（通話モード。純粋）。静かな間の音声をホストへ送らない（費用と帯域）。声で開き、最後の声のあと一定時間は流して閉じる。
 // 出どころ: 運営者の別の製品の web/src/lib/audio/send-gate.ts の考え方（プリロール・開始窓・ハングオーバー）。区切りはホストが決める（core/voice/stt.mjs）ので、
-// ゲートはホストの区切りが「声のあとの無音 600ms」を見られるだけ流し続ける（ハングオーバー 900ms。Soniox 向けの 3.5 秒は要らない）。
+// ゲートはホストの区切りが「声のあとの無音」（チャンネルの通話 500ms・会話の通話 600ms）を見られるだけ流し続ける（ハングオーバー 900ms。Soniox 向けの 3.5 秒は要らない）。
 //
 // 閾値はホストの区切りと同じ値（VAD_THRESHOLD = 0.012）。片方だけ変えると「話しているのに送られない声」ができる。
 export const VAD_THRESHOLD = 0.012;
@@ -22,7 +22,7 @@ export function createSendGate({ threshold = VAD_THRESHOLD, prerollMs = PREROLL_
       const voiced = frame.rms >= threshold;
       if (open) {
         silentMs = voiced ? 0 : silentMs + frame.ms;
-        if (silentMs >= hangoverMs) { open = false; silentMs = 0; ring = []; ringMs = 0; return []; }
+        if (silentMs >= hangoverMs) { open = false; silentMs = 0; ring = []; ringMs = 0; }
         return [frame.pcm];
       }
       if (voiced) {
