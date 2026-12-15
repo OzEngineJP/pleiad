@@ -8,7 +8,7 @@ import { registry } from '../ops/index.mjs';
 import { createFixedScopeNarrow } from '../ops/workspace-scope.mjs';
 import { storedWorkspace } from '../../web/workspace-key.mjs';
 import { channelFilter } from '../ops/channels.mjs';
-import { createChannelService } from '../channels/service.mjs';
+import { createChannelService, summariesOf } from '../channels/service.mjs';
 import { createBotService } from '../bots/service.mjs';
 import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
@@ -317,7 +317,7 @@ export function createStoppedReader({
       return sanitizeChannelRow(result);
     }
     if (opId === 'channels.read' && result && Array.isArray(result.posts)) {
-      return { posts: result.posts.map(sanitizePost), nextBefore: result.nextBefore };
+      return { posts: result.posts.map(sanitizePost), summaries: result.summaries, nextBefore: result.nextBefore };
     }
     if (opId === 'channels.people') {
       return sanitizePeopleAnswer(result, { includeRoster: true });
@@ -421,7 +421,8 @@ export function createStoppedReader({
       shown.push(sanitizePost(post));
     }
     const page = paged(shown, limit, before);
-    return { state: 'ready', posts: page.rows, total: page.total, nextBefore: page.nextBefore };
+    const summaries = threadId === null ? summariesOf(all, page.rows.map(post => post.id)) : {};
+    return { state: 'ready', posts: page.rows, summaries, total: page.total, nextBefore: page.nextBefore };
   }
 
   async function handlePeople(st, who, request) {

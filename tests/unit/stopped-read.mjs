@@ -4,6 +4,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { withChannel } from '../lib/channels-page.mjs';
+import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { buildSamples } from './stopped-read-samples.mjs';
 import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
 import { parseCliArgs } from '../../core/stopped-read/cli.mjs';
@@ -71,7 +73,11 @@ export default async function (t) {
     await big.truncate(64 * 1024 * 1024 + 1);
     await big.close();
     const general = channelIds.find(id => aliases.get(id) === 'c_general');
-    await channels.post({ channelId: general, text: 'first', presents: [{ html: 'hidden' }] }, { kind: 'human' });
+    const root = await channels.post({ channelId: general, text: 'first', presents: [{ html: 'hidden' }] }, { kind: 'human' });
+    const reply = uid => channels.post({ channelId: general, threadId: root.id, text: 'reply' }, { kind: 'human', uid });
+    await reply('bob');
+    await reply('alice');
+    const last = await reply('bob');
     await json(path.join(dataDir, 'statuses.json'), { version: 2, workspaces: { org_a: { sample: { createdAt: 1 } } } });
     const nativeMessages = historyMessages((await readAgentHistory('native', agentDir)).messages);
     const before = await snapshot(tmp);
@@ -125,11 +131,28 @@ export default async function (t) {
           const expectedChannel = sanitizeChannelRow((await invoke('channels.get')).result);
           assert.deepEqual(get.result, expectedChannel);
           assert.deepEqual(lists.channels.find(c => c.id === channelId), expectedChannel);
-          const posts = (await invoke('channels.read')).result.posts;
+          const { posts, summaries } = (await invoke('channels.read')).result;
+          assert.deepEqual(channel.summaries, summaries);
+          assert.deepEqual(read.result.summaries, summaries);
           assert.deepEqual(channel.posts, posts.map(({ presents, ...post }) =>
             presents?.length ? { ...post, presentsOmitted: true } : post));
           assert.deepEqual(read.result.posts, channel.posts);
           if (channelId === general) {
+            assert.equal(summaries[root.id].count, 3);
+            assert.equal(summaries[root.id].lastAt, last.at);
+            assert.deepEqual(summaries[root.id].authors, [last.author]);
+            const access = createStoppedCloudAccess({ read: async () => channel });
+            const stopped = await access.request('host', 'channels.read', args);
+            assert.deepEqual(stopped.summaries, summaries);
+            for (const page of [{ posts, summaries }, stopped]) {
+              const opened = [];
+              await withChannel(() => {
+                const button = document.querySelector(`#chFeed [data-post-id="${root.id}"] .thread-summary`);
+                assert.match(button.textContent, /3/);
+                button.click();
+                assert.deepEqual(opened, [channelId, root.id]);
+              }, { ...page, services: { openThread: (...ids) => opened.push(...ids) } });
+            }
             assert.equal(channel.posts[0].presentsOmitted, true);
             assert.ok(!('presents' in channel.posts[0]));
           }

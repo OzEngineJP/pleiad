@@ -139,6 +139,20 @@ function quoteInfoOf(answerTo, target) {
 const foldName = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
 const clone = (v) => (v === undefined ? v : structuredClone(v));
 
+export const summariesOf = (all, rootIds) => {
+  const wanted = new Set(rootIds);
+  const out = {};
+  for (const p of all) {
+    if (!p.threadId || !wanted.has(p.threadId) || p.deletedAt) continue;
+    const s = (out[p.threadId] ??= { count: 0, lastAt: 0, authors: [] });
+    s.count++;
+    s.lastAt = Math.max(s.lastAt, p.at);
+    const key = authorKey(p.author);
+    if (key && s.authors.length < 5 && !s.authors.some((a) => authorKey(a) === key)) s.authors.push(clone(p.author));
+  }
+  return out;
+};
+
 /** チャンネルの名前の整え方: 前後の空白と先頭の # を除く。空・改行入り・長すぎるものは断る */
 export function normalizeChannelName(name) {
   const n = String(name ?? '').trim().replace(/^#+\s*/, '').trim();
@@ -463,20 +477,6 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     if (slot?.timer) { clearTimeout(slot.timer); timers.delete(slot.timer); }
     edits.delete(postId);
   }
-
-  const summariesOf = (all, rootIds) => {
-    const wanted = new Set(rootIds);
-    const out = {};
-    for (const p of all) {
-      if (!p.threadId || !wanted.has(p.threadId) || p.deletedAt) continue;
-      const s = (out[p.threadId] ??= { count: 0, lastAt: 0, authors: [] });
-      s.count++;
-      s.lastAt = Math.max(s.lastAt, p.at);
-      const key = authorKey(p.author);
-      if (key && s.authors.length < 5 && !s.authors.some((a) => authorKey(a) === key)) s.authors.push(clone(p.author));
-    }
-    return out;
-  };
 
   // ---- 一時チャット: 今の Chats の会話の置き場。会話（session）はここに記録を持たず、bot に話しかけた投稿だけがここの投稿になる。
   // 実体は home: true の普通のチャンネル（kind は channel）。最初に bot へ話しかけたとき（投稿のとき）に作る。op の channelId 'home' はこれの id へ解く
