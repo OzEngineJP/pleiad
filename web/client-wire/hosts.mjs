@@ -238,6 +238,14 @@ function recordRemoteTurnMarks(hostId, turns) {
   for (const [id, mark] of marks) if (mark.hostId === hostId && !seen.has(id)) marks.delete(id);
 }
 
+/** 開いている会話と同じ番号でも別ホストの出来事は混ぜない。会話の ToDo だけは通知元に印を残す。 */
+export function handleOtherHostSessionEvent(ev, sourceHost) {
+  if (!ev.sessionId || ev.sessionId !== app.state.current || !app.hostRouter) return false;
+  if (app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return false;
+  if (ev.type === 'todosChanged' && ev.scopeKind !== 'bot') app.sessionTodo.onEvent(ev, sourceHost);
+  return true;
+}
+
 /** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
 export function onRemoteHostMessage(hostId, m) {
   if (!m || m.kind === 'ready') return;
