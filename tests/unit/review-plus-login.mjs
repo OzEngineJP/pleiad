@@ -41,21 +41,23 @@ async function until(fn, ms, label) {
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-review-plus-')));
-  const plus = await startFakePlus();
-  plus.state.passwordUsers[EMAIL] = { password: PASSWORD, uid: UID };
-  plus.state.accounts[UID] = {
-    uid: UID, email: EMAIL, provider: 'password', status: 'plus', plan: { id: 'plus', name: 'Plus' },
-    limits: { hosts: 4, devicesPerHost: 2, sessionsPerHost: 2 }, usage: { devices: 0, sessions: 0 }, sync: {},
-  };
-
-  const makeSession = (dir) => {
-    const secrets = createSecretStore({ file: path.join(dir, 'plus-secrets.json'), cipher: plainCipher });
-    const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url, PLEIAD_PLUS: '1' }, dataDir: dir, appVersion: 'test' });
-    const session = createPlusSession({ config, secrets, openExternal: () => {}, fetchFn: fetch, appVersion: 'test', refreshRetries: 1, refreshRetryMs: 10 });
-    return { session, secrets };
-  };
-
+  const hosts = [];
+  let plus, relay, rev;
   try {
+    plus = await startFakePlus();
+    plus.state.passwordUsers[EMAIL] = { password: PASSWORD, uid: UID };
+    plus.state.accounts[UID] = {
+      uid: UID, email: EMAIL, provider: 'password', status: 'plus', plan: { id: 'plus', name: 'Plus' },
+      limits: { hosts: 4, devicesPerHost: 2, sessionsPerHost: 2 }, usage: { devices: 0, sessions: 0 }, sync: {},
+    };
+
+    const makeSession = (dir) => {
+      const secrets = createSecretStore({ file: path.join(dir, 'plus-secrets.json'), cipher: plainCipher });
+      const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url, PLEIAD_PLUS: '1' }, dataDir: dir, appVersion: 'test' });
+      const session = createPlusSession({ config, secrets, openExternal: () => {}, fetchFn: fetch, appVersion: 'test', refreshRetries: 1, refreshRetryMs: 10 });
+      return { session, secrets };
+    };
+
     // ---- A. ログイン -------------------------------------------------------------------------
     t.ok('審査モードでなければ、環境変数があっても対象にしない', reviewPlusCredentials({ ...REVIEW, PLEIAD_REVIEW: '' }) === null);
     t.ok('メールかパスワードが欠けていれば対象にしない', reviewPlusCredentials({ PLEIAD_REVIEW: '1', PLEIAD_REVIEW_PLUS_EMAIL: EMAIL }) === null);
@@ -72,7 +74,7 @@ export default async function (t) {
     t.ok('登録の無いメールも入れない', noUser?.code === 'unauthenticated' && a.session.snapshot().signedIn === false);
 
     const logs = [];
-    const rev = startReviewPlusLogin({ session: a.session, env: REVIEW, log: line => logs.push(line), sleep: ms => sleep(Math.min(ms, 20)), backoff: { minMs: 20, maxMs: 40 } });
+    rev = startReviewPlusLogin({ session: a.session, env: REVIEW, log: line => logs.push(line), sleep: ms => sleep(Math.min(ms, 20)), backoff: { minMs: 20, maxMs: 40 } });
     t.ok('審査用アカウントを設定すると、入る前の uid は null', rev !== null && rev.uid() === null);
     // 先に 2 回失敗させ、取り直しで入る
     const realPass = plus.state.passwordUsers[EMAIL].password;
@@ -92,18 +94,18 @@ export default async function (t) {
     const calls0 = plus.state.calls.filter(c => c.path.startsWith('/v1/accounts:signInWithPassword')).length;
     const b = makeSession(dirA);
     await b.session.init();
-    const rev2 = startReviewPlusLogin({ session: b.session, env: REVIEW, log: () => {} });
-    await rev2.ensure();
+    rev = startReviewPlusLogin({ session: b.session, env: REVIEW, log: () => {} });
+    await rev.ensure();
     const calls1 = plus.state.calls.filter(c => c.path.startsWith('/v1/accounts:signInWithPassword')).length;
-    t.ok('再起動しても入ったまま（パスワードでの入り直しをしない）', rev2.uid() === UID && calls1 === calls0, `${calls0} -> ${calls1}`);
+    t.ok('再起動しても入ったまま（パスワードでの入り直しをしない）', rev.uid() === UID && calls1 === calls0, `${calls0} -> ${calls1}`);
 
     // 失効（Firebase が更新を拒む）→ 入り直す
     plus.state.refreshError = 'TOKEN_EXPIRED';
     await b.session.getIdToken({ force: true }).catch(() => {});
     plus.state.refreshError = null;
-    await until(() => rev2.uid() === UID && b.session.snapshot().signedIn, 5000, '失効のあと入り直す');
+    await until(() => rev.uid() === UID && b.session.snapshot().signedIn, 5000, '失効のあと入り直す');
     t.ok('更新を拒まれて出された（signedOut）あとは、自動で入り直す', plus.state.calls.filter(c => c.path.startsWith('/v1/accounts:signInWithPassword')).length === calls1 + 1);
-    rev2.stop();
+    rev.stop();
 
     // 別のメールの保管が残っていたら、入り直す
     const dirC = path.join(scratch, 'c');
@@ -115,11 +117,11 @@ export default async function (t) {
       tokenProjectId: 'test-project', apiKey: 'test-api-key', savedAt: new Date().toISOString(),
     });
     await c.session.init();
-    const rev3 = startReviewPlusLogin({ session: c.session, env: REVIEW, log: () => {}, sleep: () => sleep(10) });
-    t.ok('別のアカウントの保管のままでは uid を返さない', rev3.uid() === null);
-    await rev3.ensure();
-    t.ok('別のメールの保管は消して、審査用アカウントで入り直す', rev3.uid() === UID && c.session.snapshot().email === EMAIL);
-    rev3.stop();
+    rev = startReviewPlusLogin({ session: c.session, env: REVIEW, log: () => {}, sleep: () => sleep(10) });
+    t.ok('別のアカウントの保管のままでは uid を返さない', rev.uid() === null);
+    await rev.ensure();
+    t.ok('別のメールの保管は消して、審査用アカウントで入り直す', rev.uid() === UID && c.session.snapshot().email === EMAIL);
+    rev.stop();
 
     // ---- B. 自動承認 -------------------------------------------------------------------------
     const relaySecret = crypto.randomBytes(32).toString('base64url');
@@ -128,7 +130,7 @@ export default async function (t) {
       verify: token => verifier.verify(token), keysUrl: plus.ticketKeysUrl,
       isBound: async (uid, hostId) => plus.state.hosts[hostId]?.uid === uid,
     });
-    const relay = createRelay({ enrollSecret: relaySecret, trustProxy: false, logger: () => {}, authz, admitPerMinute: 100 });
+    relay = createRelay({ enrollSecret: relaySecret, trustProxy: false, logger: () => {}, authz, admitPerMinute: 100 });
     const addr = await relay.listen(0, '127.0.0.1');
     const relayUrl = `http://127.0.0.1:${addr.port}`;
     const account = plus.state.accounts[UID];
@@ -139,24 +141,23 @@ export default async function (t) {
       client: createPlusClient({ config: plusConfig, getIdToken: async () => plus.issueIdToken(UID), appVersion: 'test' }),
       setHost: () => {}, onChange: () => {},
     };
-    const hosts = [];
 
     /** 1 つのホストを立てて、公式の中継へつなぐ（env と reviewPlusUid だけが違う） */
     async function startHost(label, env, reviewPlusUid) {
       const dataDir = path.join(scratch, label);
       const remote = createRemoteHost({ dataDir, cipher: plainCipher, target: () => ({ host: '127.0.0.1', port: 1 }), token: 'tok', env,
         backoff: { minMs: 60, maxMs: 200 }, log: () => {}, reviewPlusUid });
+      hosts.push(remote);
       const link = createPlusLink({ session: fakeSession, verifier, remote, log: () => {} });
-      remote.setPlusProvider(link.provider);
-      await remote.setSettings({ relayUrl, enrollSecret: relaySecret, enabled: true, hostName: label, plusConnect: true });
-      const id = await remote.store.peekIdentity();
+      await remote.setPlusProvider(link.provider);
+      // 自前用の接続も同じ中継へ向けると、認証失敗の繰り返しで Plus まで遮断される。
+      await remote.setSettings({ enabled: true, hostName: label, plusConnect: true });
+      const id = await remote.store.identity();
       plus.state.hosts[id.hostId] = { hostId: id.hostId, publicKey: id.publicKey, name: label, platform: 'linux', online: true, uid: UID, createdAt: new Date().toISOString(), deviceCount: 0 };
       link.update({ enabled: true, signedIn: true, uid: UID, accountStatus: 'plus', accountReadAt: Date.now(), connect: true, hostState: 'registered', limits: account.limits, relayUrl });
-      remote.refreshPlus();
+      await remote.refreshPlus();
       await until(async () => (await remote.status()).links.plus?.state === 'connected', 20_000, `${label} が公式の中継につながる`);
-      const h = { remote, id, label };
-      hosts.push(h);
-      return h;
+      return { remote, id, label };
     }
     const admit = (h, opts = {}) => admitDevice({ relayUrl, hostId: h.id.hostId, hostPublicKey: h.id.publicKey, idToken: plus.issueIdToken(UID), ...opts });
 
@@ -195,6 +196,9 @@ export default async function (t) {
     const o2 = await admit(otherUid, { name: 'Phone', platform: 'ios' });
     t.ok('審査用ホストでも、uid が審査用アカウントと違えば自動承認しない', o2?.denied === true && o2?.reason === 'approval', JSON.stringify(o2));
   } finally {
-    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+    rev?.stop();
+    for (const remote of hosts) remote.stop();
+    await Promise.all([relay?.close(), plus?.close()]);
+    await fs.rm(scratch, { recursive: true, force: true });
   }
 }
