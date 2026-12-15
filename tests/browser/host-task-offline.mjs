@@ -95,7 +95,7 @@ try {
   const first = await delegate(null, { host: 'desk-test', kind: 'mechanical', backend: 'fake', title: 'オフラインの作業', task: 'slow\n\n## 進捗メモ\n\n- **一項目** の箇条書き' });
   const sid = first.sessionId;
   const liveId = toolJson(first).taskId;
-  check(/^ply-task-/.test(liveId ?? ''), '走り続ける依頼をホストへ任せた', toolJson(first));
+  check(/^pleiad-task-/.test(liveId ?? ''), '走り続ける依頼をホストへ任せた', toolJson(first));
   await until(async () => (await tRows()).find(r => r.taskId === liveId && r.status === 'running'), 20_000, '走り続ける依頼が実行中');
   const done = await delegate(sid, { host: 'desk-test', kind: 'mechanical', backend: 'fake', title: 'レポート作り', task: 'echo:## 完了レポート\n\n- **終了** の確認' });
   const doneId = toolJson(done).taskId;

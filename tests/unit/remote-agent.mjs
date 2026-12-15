@@ -361,7 +361,7 @@ export default async function (t) {
     // ---- 委譲・状態・完了
     const req1 = requesterOf('conv-A', { title: 'CI を緑にする' });
     const d1 = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:HELLO', title: 'ホストで挨拶', host: 'nested', remote: { evil: true } }, req1);
-    t.ok('委譲が通り、taskId（ply-task-）とタスクの形が返る', d1.ok && /^ply-task-/.test(d1.result.task.taskId) && d1.result.task.requesterSessionId === 'conv-A', JSON.stringify(d1).slice(0, 200));
+    t.ok('対応表明のない端末には旧番号とタスクの形が返る', d1.ok && /^ply-task-/.test(d1.result.task.taskId) && d1.result.task.requesterSessionId === 'conv-A', JSON.stringify(d1).slice(0, 200));
     const taskId = d1.result.task.taskId;
     const done1 = await a0.next(e => e.t === 'task' && e.task.taskId === taskId && e.task.status === 'completed', 15_000, '完了の便り');
     t.ok('完了すると task の便りで結果（最初のページ）が届く', done1.task.result === 'HELLO' && done1.task.resultLength === 5, JSON.stringify(done1.task).slice(0, 200));
@@ -402,8 +402,10 @@ export default async function (t) {
     t.ok('依頼元の一覧にこのホストが無ければ NOT_ALLOWED で、子は作られない', chOther.ok === false && chOther.code === 'NOT_ALLOWED' && (await hostRows()).length === rowsBefore, JSON.stringify(chOther));
     const chEmpty = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:NO' }, { ...requesterOf('conv-CH'), childHosts: [] });
     t.ok('空の一覧（どのホストにも任せない）でも NOT_ALLOWED', chEmpty.ok === false && chEmpty.code === 'NOT_ALLOWED' && (await hostRows()).length === rowsBefore, JSON.stringify(chEmpty));
-    const chOk = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CH_OK', title: '一覧の内' }, { ...requesterOf('conv-CH'), childHosts: [ownHostId, 'otherhostzzzzzzzzzzjpwmnbn'] });
+    const chOk = await aCh.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:CH_OK', title: '一覧の内' }, { ...requesterOf('conv-CH'), supportsPleiadTaskIds: true, childHosts: [ownHostId, 'otherhostzzzzzzzzzzjpwmnbn'] });
     const chRow = chOk.ok ? (await hostRows()).find(r => r.taskId === chOk.result.task.taskId) : null;
+    t.ok('対応表明ありならホストの台帳も新番号で、表明自体は残さない',
+      /^pleiad-task-/.test(chRow?.taskId) && chRow.requester.supportsPleiadTaskIds === undefined);
     t.ok('一覧にこのホストが入っていれば受ける。一覧は便り・台帳の requester・子の会話に残る',
       chOk.ok && JSON.stringify(chOk.result.task.childHosts) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn']) && JSON.stringify(chRow?.requester?.childHosts) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn'])
         && JSON.stringify((await cmd('listSessions')).find(s => s.id === chRow?.sessionId)?.delegation?.remote?.childHosts) === JSON.stringify([ownHostId, 'otherhostzzzzzzzzzzjpwmnbn']), JSON.stringify(chOk).slice(0, 300));

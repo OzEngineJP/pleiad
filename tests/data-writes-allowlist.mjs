@@ -188,7 +188,7 @@ export const DATA_WRITES = [
     { name: 'worktrees.json', limit: 'worktree の数。削除で行が消える', reason: '台帳。通常は数個から数十。件数に上限は無い', unbounded: true },
     { name: 'worktrees.log', limit: 'LOG_MAX_BYTES=64KB（超えたら古い半分を捨てて書き直す）', reason: '片付けの出来事の追記（消せなかった経緯の調査用）。1 行 1 出来事' },
     { name: 'worktree-sweeps.log', limit: 'SWEEP_LOG_MAX_BYTES=48KB（超えたら古い半分を捨てて書き直す）', reason: '自動の片付け 1 回ごとの集計（範囲・時間・git の本数・省略と点検の件数）。本番で点検を省けているかを読む。1 行 1 回' },
-    { name: '(置き場の外) <wt>.ply-removing', limit: 'worktree ごとに 1 つ（rename の往復で残るのは戻せなかったときだけ。次の機会に戻す）', reason: '消す前にフォルダーが掴まれていないか rename で確かめる一時名' },
+    { name: '(置き場の外) <wt>.pleiad-removing', limit: 'worktree ごとに 1 つ（rename の往復で残るのは戻せなかったときだけ。次の機会に戻す）', reason: '消す前にフォルダーが掴まれていないか rename で確かめる一時名' },
   ] },
   { file: 'core/context-settings.mjs', sites: 5, targets: [
     { name: 'context-scans.json', limit: 'ユーザーが設定した場所（places）の数。通常は数個から数十', reason: '探索の設定。件数に上限は無い', unbounded: true },

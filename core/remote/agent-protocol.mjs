@@ -199,6 +199,7 @@ export function normalizeRequester(value) {
     },
     ...(childHosts ? { childHosts } : {}),
     ...(billing ? { billing } : {}),
+    ...(r.supportsPleiadTaskIds === true ? { supportsPleiadTaskIds: true } : {}),
   };
 }
 

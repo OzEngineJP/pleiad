@@ -293,6 +293,9 @@ export const acceptOwnerValueS1 = (value) => (value === 'pleiad' ? 'ply' : value
 export const TASK_ID_RE = /^(?:pleiad|ply)-task-[0-9a-f-]{36}$/;
 export const isTaskId = (id) => typeof id === 'string' && TASK_ID_RE.test(id);
 
+/** 移行中、依頼元が新番号への対応を明示しなかったリモート委譲だけに発行する。 */
+export const legacyTaskId = uuid => `ply-task-${uuid}`;
+
 /** worktree ID（新旧両方） */
 export const WORKTREE_ID_RE = /^(?:pleiad|ply)-[0-9a-f]{4,12}$/;
 

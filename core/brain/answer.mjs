@@ -79,7 +79,7 @@ export function parseBeat(raw, { now = Date.now() } = {}) {
     if (l.op === 'add' && !text) continue;
     if (l.op !== 'add' && !id) continue;
     const sourcePostId = typeof l.sourcePostId === 'string' && /^[\w-]{1,80}$/.test(l.sourcePostId) ? l.sourcePostId : null;
-    const taskId = ['add', 'update'].includes(l.op) && isTaskId(l.taskId) && l.taskId.startsWith('ply-') ? l.taskId : null;
+    const taskId = ['add', 'update'].includes(l.op) && isTaskId(l.taskId) ? l.taskId : null;
     loops.push({ op: l.op, ...(taskId ? { taskId } : {}), ...(sourcePostId ? { sourcePostId } : {}), ...(id ? { id } : {}), ...(text ? { text } : {}), ...(l.wakeOn !== undefined ? { wakeOn: parseWakeOn(l.wakeOn, now) } : {}), ...(l.due !== undefined ? { due: parseTime(l.due, now) } : {}) });
   }
   const why = clip(o.handoff?.why, WHY_MAX);

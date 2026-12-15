@@ -33,7 +33,7 @@ export default async function (t) {
   const en = agentInstructions("en"), ja = agentInstructions("ja");
   t.ok("en の instructions は英語の文", en.startsWith("Pleiad delegation tools (pleiad_agents MCP): use pleiad_delegate to create a Pleiad-managed child conversation. Always give kind")
     && en.endsWith("Use delegation only when authorized by the user's task and applicable instructions.") && !JP.test(en), en.slice(0, 80));
-  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "ply-task-", "status: waiting", "pleiad_usage"].every(s => ja.includes(s)), ja.slice(0, 80));
+  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "pleiad-task-", "ply-task-", "status: waiting", "pleiad_usage"].every(s => ja.includes(s)), ja.slice(0, 80));
   const toolsEn = agentTools("en"), toolsJa = agentTools("ja");
   t.ok("ツールの名前と引数は言語に依らない", JSON.stringify(toolsEn.map(x => [x.name, x.inputSchema])) === JSON.stringify(toolsJa.map(x => [x.name, x.inputSchema])));
   t.ok("en のツールの説明は英語", toolsEn.find(x => x.name === "pleiad_delegate").description.startsWith("Start a Pleiad-managed task.") && toolsEn.every(x => !JP.test(x.description)));

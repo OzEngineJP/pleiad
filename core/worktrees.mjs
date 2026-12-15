@@ -51,7 +51,7 @@ const LINK_WALK_LIMIT_MS = 120_000;
 /** 作ったばかりのものを、使われていない（予約の前）と見て自動で消さない時間 */
 const NEW_GRACE_MS = 60_000;
 /** rename の確かめで使う一時の名前の語尾（落ちても分かるよう、フォルダー名から決まる） */
-const PROBE_SUFFIX = '.ply-removing';
+const PROBE_SUFFIX = '.pleiad-removing';
 /** 片付けの出来事の記録（worktrees.log）の大きさの上限。超えたら新しい半分だけ残す */
 const LOG_MAX_BYTES = 64 * 1024;
 /** 自動の片付け 1 回ごとの集計（worktree-sweeps.log）の大きさの上限。超えたら新しい半分だけ残す（1 行 約 250 バイト） */
@@ -219,7 +219,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   const busyIds = new Set();   // 作成・片付けの途中の id（同じものを二重に動かさない）
   /** id → { key, at }。前の回に未取り込みと確かめたときのファイルの印。PR の答えが古くなる（prRecheckMs）と外す */
   const retained = new Map();
-  /** 台帳に無い、Pleiad の形の作業場所（<repo>.pleiad/ply-xxxx）。id → { id, path, repoDir, registered, branch }。自動では消さない */
+  /** 台帳に無い、Pleiad の形の作業場所（<repo>.pleiad/pleiad-xxxx）。id → { id, path, repoDir, registered, branch }。自動では消さない */
   const strays = new Map();
   const looseSeen = new Map();
   /**
@@ -318,7 +318,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
 
   /** probeMovable で残った一時名（新旧両方）を元に戻す（落ちた・戻せなかった次の機会）。戻せなければ busy。残っていなければ ok */
   async function restoreProbe(entry) {
-    const candidates = [probeName(entry.path), `${trimEnd(entry.path)}.pleiad-removing`];
+    const candidates = [probeName(entry.path), `${trimEnd(entry.path)}.ply-removing`];
     if (await exists(entry.path)) { for (const tmp of candidates) await io.rmdir(tmp).catch(() => {}); return { ok: true }; }
     for (const tmp of candidates) {
       if (!await exists(tmp)) continue;
@@ -413,7 +413,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     }
     let id = null;
     for (let i = 0; i < 30 && !id; i++) {
-      const pick = `ply-${crypto.randomBytes(2).toString('hex')}`;
+      const pick = `pleiad-${crypto.randomBytes(2).toString('hex')}`;
       if (entries[pick] || await exists(`${parent}/${pick}`) || await wt.branchTip(info.root, `pleiad/${pick}`)) continue;
       id = pick;
     }
@@ -1065,7 +1065,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   const pleiadDirOf = (repoDir) => `${path.dirname(slash(repoDir))}/${path.basename(slash(repoDir))}.pleiad`;
 
   /**
-   * 置き場（<repo>.pleiad）の中の、台帳に無い Pleiad の形の作業場所（名前が ply-xxxx のフォルダー）を拾い直す。
+   * 置き場（<repo>.pleiad）の中の、台帳に無い Pleiad の形の作業場所（名前が pleiad-xxxx または旧名 ply-xxxx のフォルダー）を拾い直す。
    * 台帳の書き込みが落ちた・台帳を作り直した・古い版が作ったものなど。自動では消さない（中身が利用者の作業かもしれない）。
    * 画面に「台帳の外」として出し、人が片付けを押したときだけ cleanupStray が片付ける。
    * repoDirs を渡すと、台帳に無いリポジトリ（パネルで開いたもの）の置き場も見る。

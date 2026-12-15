@@ -2459,6 +2459,7 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
   const row = await agentTasks.call(owner, 'pleiad_delegate', {
     ...routed, cwd, isolate: verdict.isolate, ...(decided.mode ? { mode: decided.mode } : {}),
     remote: { deviceId: device.id, deviceName: device.name, sessionId: requester.sessionId, title: requester.title, locale: lng, mode: requester.mode,
+      supportsPleiadTaskIds: requester.supportsPleiadTaskIds,
       ...(Array.isArray(requester.childHosts) ? { childHosts: requester.childHosts } : {}),
       ...(typeof billing?.workspaceId === 'string' ? { workspaceId: billing.workspaceId } : {}) },
   }, signal, lng);
