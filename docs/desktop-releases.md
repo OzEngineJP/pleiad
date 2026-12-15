@@ -45,7 +45,7 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 `--dry-run` は前提の検査だけ（何も書かない）。`--offline` は origin を見ない（一時の clone での練習用）。
 
 **手元の main は、push の直前にだけ動かす。** `.githooks/reference-transaction` が、origin/main に無いコミットへの main の更新（commit・merge・早送り・reset・rebase）を断る。通るのは、origin/main への追いつき（`git pull --ff-only`・`git reset --hard origin/main`）、環境変数 `PLEIAD_MAIN_UPDATE=1` を付けたとき、origin/main の無いリポジトリ。`release-bump.mjs` は自分が動かす git にだけ `PLEIAD_MAIN_UPDATE=1` を付ける。統合したブランチの出し方は 2 通り。
-- worktree のブランチで検証が通ったら、そのブランチを push して PR を出し、PR の速い検査の後に merge queue へ入れる。入れた後は `node scripts/pr-wait.mjs <番号>` で main への反映か queue から外れた理由を確かめ、main で `git pull --ff-only` する（main は追いつくだけ）。直接 `HEAD:main` へは push しない。
+- worktree のブランチで検証が通ったら、そのブランチを push して PR を出し、PR の速い検査の後に merge queue へ入れる。入れた後は `node scripts/pr-wait.mjs <番号> --retry-invalid` で main への反映か queue から外れた理由を確かめ、main で `git pull --ff-only` する（main は追いつくだけ）。直接 `HEAD:main` へは push しない。
 - 版上げと一緒に出すときは、統合ブランチを `node scripts/release-bump.mjs <版> --from <ブランチ> --push` に渡す（早送り・版の commit・タグ・push を 1 回で行う）。
 
 α は main を動かさず、統合ブランチ（`integ/*`）の上で `node scripts/release-bump.mjs <X.Y.Z-alpha.N> --push` を打つ（下の「α 版」）。

@@ -19,7 +19,7 @@ if [ "$PLEIAD_MAIN_UPDATE" != 1 ]; then
       echo "  git push origin <branch>"
       echo "  gh pr create"
       echo "  gh pr merge <番号> --auto"
-      echo "  node scripts/pr-wait.mjs <番号>   (merge queue の結果を待つ)"
+      echo "  node scripts/pr-wait.mjs <番号> --retry-invalid   (merge queue の結果を待つ)"
       echo "版上げだけは release-bump.mjs が PLEIAD_MAIN_UPDATE=1 を付けて送ります。手で迂回するためにこの環境変数を付けないでください。"
     } >&2
     exit 1
