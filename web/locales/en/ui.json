@@ -5749,7 +5749,7 @@
   },
   "voice": {
     "dictation": {
-      "start": "Dictate (Ctrl+Shift+Space)",
+      "start": "Dictate ({{key}})",
       "finishing": "Transcribing…",
       "inCall": "Dictation is unavailable during a call."
     },

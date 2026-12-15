@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { setupCallReply, startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
+import { shortcutAria, shortcutLabel } from '../../web/keyboard.mjs';
 
 const require = createRequire(import.meta.url);
 const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core';
@@ -299,11 +300,10 @@ try {
   }
 
   // ===== 音声入力 =====
-  for (const width of [1280, 360]) {
+  for (const [width, modifier] of [[1280, 'Control'], [360, 'Meta']]) {
     const { page, context } = await newPage({ width, scheme: width === 360 ? 'dark' : 'light' });
     const field = page.locator('#prompt');
     const mic = page.locator('#composer .dic');
-    const shortcut = () => page.keyboard.press('Control+Shift+Space');
     const capture = async name => {
       if (!SHOTS) return;
       fs.mkdirSync(SHOTS, { recursive: true });
@@ -321,8 +321,11 @@ try {
     await field.fill('前後');
     await field.evaluate(n => n.setSelectionRange(1, 1));
     await capture('idle');
-    check(await mic.getAttribute('aria-label') === UI_JA.voice.dictation.start, '音声入力の名前とショートカット');
-    await shortcut();
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    const keyLabel = shortcutLabel('Space', { shift: true }, mac);
+    check(await mic.getAttribute('aria-label') === UI_JA.voice.dictation.start.replace('{{key}}', keyLabel), '音声入力の名前とショートカット');
+    check(await mic.getAttribute('aria-keyshortcuts') === shortcutAria('Space', { shift: true }, mac), '音声入力の aria-keyshortcuts');
+    await page.keyboard.press(modifier + '+Shift+Space');
     await page.locator('#composer .dic-rec[aria-pressed=true]').waitFor({ timeout: 10000 });
     await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
     await capture('recording');
@@ -336,7 +339,7 @@ try {
       await page.locator('#thread .m.user').filter({ hasText: QUESTION }).first().waitFor({ timeout: 10000 });
       check(await field.evaluate(n => !n.value), '最後の読みを入れて送信');
     } else {
-      await shortcut();
+      await page.keyboard.press('Control+Shift+Space');
       await mic.waitFor();
       check(await field.evaluate((n, q) => n.value.includes(q), QUESTION), '停止で最後の読みを残す');
     }

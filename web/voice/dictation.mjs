@@ -4,6 +4,7 @@ import { createCapture } from './capture.mjs';
 import { mountDictation } from '../generated/react.mjs';
 import { inMobileShell } from '../remote-shell.mjs';
 import { t } from '../i18n.mjs';
+import { shortcutLabel } from '../keyboard.mjs';
 
 const METER_MS = 100;
 const SILENCE_MS = 60_000;
@@ -25,7 +26,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
     const canUse = () => usable() && allowed();
     let run, note = '', previous;
     const view = mountDictation(slot, { toggle, cancel, close: () => { note = ''; paint(); } }, {
-      start: t('voice.dictation.start'), stop: t('voice.hint.stop'), cancel: t('voice.hold.cancel'),
+      start: t('voice.dictation.start', { key: shortcutLabel('Space', { shift: true }) }), stop: t('voice.hint.stop'), cancel: t('voice.hold.cancel'),
       close: t('voice.note.close'), finishing: t('voice.dictation.finishing'),
     });
 
@@ -152,7 +153,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
     }
     function key(e) {
       if (e.isComposing || e.keyCode === 229) return;
-      const shortcut = e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'Space';
+      const shortcut = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'Space';
       if (!run && (!shortcut || !form.contains(e.target) || !canUse())) return;
       if (shortcut || e.key === 'Escape') {
         e.preventDefault();

@@ -7,6 +7,7 @@ import { useRef, type ReactNode } from 'react';
 import { Shown, ShownButton } from '../components/Shown';
 import { ARC_PATH } from '../../run-arc-path.mjs';
 import { MIC_OFF_PATHS, PHONE_PATH } from '../../voice/view.mjs';
+import { shortcutAria } from '../../keyboard.mjs';
 
 type Slot = {
   header: HTMLElement;
@@ -96,7 +97,7 @@ export function mountDictation(root: SurfaceRoot, slot: Slot['composer'], action
       const finishing = phase === 'finishing';
       flushSync(() => root.render(<>
         {createPortal(phase === 'hidden' ? null : phase === 'idle' || phase === 'starting'
-          ? <Button className="btn btn-icon dic" aria-label={labels.start} title={labels.start} aria-pressed={phase === 'starting'} onMouseDown={e => e.preventDefault()} onClick={actions.toggle}>
+          ? <Button className="btn btn-icon dic" aria-label={labels.start} title={labels.start} aria-keyshortcuts={shortcutAria('Space', { shift: true })} aria-pressed={phase === 'starting'} onMouseDown={e => e.preventDefault()} onClick={actions.toggle}>
               <Microphone muted={false} />
               {phase === 'starting' && <svg className="vc-mring" viewBox="0 0 32 32" aria-hidden="true"><circle className="vc-rs" cx="16" cy="16" r="14" /></svg>}
             </Button>
