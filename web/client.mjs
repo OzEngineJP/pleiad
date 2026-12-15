@@ -90,7 +90,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (app.conversationPanels.browserEvent(ev)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay, sourceHost)) return;
   if (app.notificationEvents.inboxChanged(ev)) return;
-  if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev); return; }
+  if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev, sourceHost); return; }
   if (ev.type?.startsWith('shell.')) return app.chatShell.receiveShell(ev);
   if (app.notificationEvents.completion(ev, replay)) return;
   if (ev.type === 'outbox') return app.chatDelivery.receiveOutbox(ev);

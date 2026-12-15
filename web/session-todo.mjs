@@ -1485,9 +1485,9 @@ export function createSessionTodo(o) {
   }
   function reset() { load(null); }
   /** 表示していない会話に届いた変更。AI の変更の印を覚え、人の変更なら印を外す（開いたときの一覧は読み直す） */
-  function keepHidden(ev) {
+  function keepHidden(ev, sourceHost) {
     if (!ev.sessionId) return;
-    const hiddenKey = scopeKey(ev.sessionId, ev.hostId ?? conversationHostId);
+    const hiddenKey = scopeKey(ev.sessionId, sourceHost);
     const k = kept.get(hiddenKey);
     if (k && !(ev.rev > k.rev)) return;
     const agent = ev.by?.kind === 'agent';
@@ -1506,7 +1506,7 @@ export function createSessionTodo(o) {
     }
     if (!into.badges.size && !into.unseen.size) kept.delete(hiddenKey);
   }
-  function onEvent(ev) {
+  function onEvent(ev, sourceHost = ev?.hostId ?? null) {
     if (ev?.type === 'plusStatus') { tabs.plusStatus(ev.status, isOpen); return; }
     if (ev?.type === 'brainChanged') {
       const botId = botScope(S.session) ? S.session.slice(4) : o.botForSession?.(conversationId)?.id;
@@ -1521,7 +1521,7 @@ export function createSessionTodo(o) {
     const eventScope = ev.scopeKind === 'bot' ? `bot:${ev.botId}` : ev.sessionId;
     if (eventScope !== S.session) {
       if (ev.scopeKind === 'bot') return;
-      keepHidden(ev);
+      keepHidden(ev, sourceHost);
       if (ev.sessionId === conversationId) { updateConversationStats(ev.items ?? [], ev.rev); paintDot(); }
       return;
     }

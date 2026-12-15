@@ -10,14 +10,7 @@ import { mountTodoCanvas, mountTodoEdges, mountTodoMap } from '../../web/ui/conv
 vi.mock('../../web/i18n.mjs', () => ({ t: key => key }));
 const mount = render => (host, ...args) => render(createRoot(host), ...args);
 
-test('同じ会話番号でホストを切り替えると、前のホストの遅い一覧は残らない', async () => {
-  const first = 'a'.repeat(26), second = 'b'.repeat(26);
-  const old = Promise.withResolvers();
-  const reads = [];
-  const invoke = (op, args, options, hostId) => {
-    reads.push([hostId, op, args.sessionId, stoppedTreatment(op, args, options)]);
-    return hostId === first ? old.promise : { rev: 1, items: [] };
-  };
+function setup(invoke) {
   const host = document.createElement('main');
   document.body.append(host);
   const todo = createSessionTodo({
@@ -28,6 +21,38 @@ test('同じ会話番号でホストを切り替えると、前のホストの�
     mountTabs: () => ({ drawTabRail() {}, presentBoard() {}, picker: { show() {} } }),
     mountCanvas: mount(mountTodoCanvas), mountEdges: mount(mountTodoEdges), mountMap: mount(mountTodoMap),
   });
+  return { todo, host };
+}
+
+test('非表示の会話の更新の印は、同じ番号でも通知元のホストにだけ付く', async () => {
+  const first = 'a'.repeat(26), second = 'b'.repeat(26);
+  const items = [{ id: 'item', text: 'shared', status: 'todo', links: [] }];
+  const { todo, host } = setup(async () => ({ rev: 2, items }));
+  try {
+    await todo.load('other', first);
+    todo.onEvent({
+      type: 'todosChanged', sessionId: 'same', rev: 2, items,
+      by: { kind: 'agent' }, changed: [{ id: 'item', action: 'added' }],
+    }, second);
+    await todo.load('same', first);
+    expect(todo.hasUnseen()).toBe(false);
+    await todo.load('same', second);
+    expect(todo.hasUnseen()).toBe(true);
+  } finally {
+    todo.reset();
+    host.remove();
+  }
+});
+
+test('同じ会話番号でホストを切り替えると、前のホストの遅い一覧は残らない', async () => {
+  const first = 'a'.repeat(26), second = 'b'.repeat(26);
+  const old = Promise.withResolvers();
+  const reads = [];
+  const invoke = (op, args, options, hostId) => {
+    reads.push([hostId, op, args.sessionId, stoppedTreatment(op, args, options)]);
+    return hostId === first ? old.promise : { rev: 1, items: [] };
+  };
+  const { todo, host } = setup(invoke);
   todo.load('same', first);
   const late = todo.reconnected();
   todo.load('same', second);
