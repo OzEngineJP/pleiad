@@ -102,10 +102,10 @@ export function mountDictation(root: SurfaceRoot, slot: Slot['composer'], action
               {phase === 'starting' && <svg className="vc-mring" viewBox="0 0 32 32" aria-hidden="true"><circle className="vc-rs" cx="16" cy="16" r="14" /></svg>}
             </Button>
           : <>
-            {!finishing && <Button className="btn btn-icon dic-x" title={labels.cancel} aria-label={labels.cancel} onClick={actions.cancel}>{cross}</Button>}
-            <Button className="btn btn-quiet dic-rec" aria-pressed={!finishing} aria-disabled={finishing} title={label} aria-label={label} onClick={actions.toggle}>
+            <Button className="btn btn-icon dic-x" title={labels.cancel} aria-label={labels.cancel} onClick={actions.cancel}>{cross}</Button>
+            <Button className="btn btn-quiet dic-rec" aria-pressed={!finishing} aria-disabled={finishing} aria-busy={finishing} title={label} aria-label={label} onClick={actions.toggle}>
               {finishing ? <svg className="dic-arc" viewBox="0 0 14 14" aria-hidden="true"><path d={ARC_PATH} /></svg> : <span className="nt-dot"><i className="nt-fill" style={{ '--lvl': level } as React.CSSProperties} /><Microphone muted={false} /></span>}
-              <span className="nt-tm">{finishing ? label : time}</span>
+              <span className="nt-tm">{time}</span>
             </Button>
           </>, slot.row)}
         {text && createPortal(<div className="vc-notew on"><div><div className="vc-note show" role="status">
