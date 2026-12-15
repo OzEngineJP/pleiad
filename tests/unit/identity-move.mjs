@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { bootDesktop } from '../lib/desktop-boot.mjs';
+import { defaultDataDirs, settleDataDir, dataDirFromEnv, MIN_MOVE_SCHEMA } from '../../core/paths.cjs';
 
 const require = createRequire(import.meta.url);
-const { moveUserData, isComplete, IDENTITY_FILE, RETRY_FILE, OLD_NAME } = require('../../desktop/identity-move.cjs');
+const { applyWindowsIdentity, moveUserData, isComplete, IDENTITY_FILE, RETRY_FILE, OLD_NAME } = require('../../desktop/identity-move.cjs');
 const { createMacBridge, removeBridgeStage, MARKER_FILE: FAILED_MARKER, ADMIN_GUIDANCE_FILE: GUIDANCE_MARKER } = require('../../desktop/mac-bridge.cjs');
 
 export const name = 'identity-move';
@@ -47,6 +49,62 @@ export default async function (t) {
   const now = () => 1700000000000;
 
   try {
+    const windows = ({ appData }, env) => {
+      const app = { ...fakeApp(), setName() {}, getPath: () => appData, getVersion: () => '1' };
+      const dataDir = settleDataDir({ home: appData, env, platform: 'win32', probes: [] });
+      const result = applyWindowsIdentity({ app, home: appData, dataDir, explicitData: dataDirFromEnv(env) });
+      return { action: result.action, userData: app.state.userData, dataDir };
+    };
+    {
+      const c = setup();
+      const [current, old] = defaultDataDirs(c.appData);
+      fs.mkdirSync(old);
+      fs.writeFileSync(path.join(old, 'data-schema.json'), JSON.stringify({ schema: MIN_MOVE_SCHEMA }));
+      const first = windows(c, { AGENT_HOST_DATA: old });
+      t.ok('旧い保存先を引き継いだ起動は元の鍵を使い、新しい場所を作らない',
+        first.action === 'retry-later' && first.userData === c.oldDir && read(first.userData, 'Local State') === 'OLD-KEY' && !fs.existsSync(c.newDir));
+      const next = windows(c, {});
+      t.ok('次の通常起動でデータと同じ鍵が移る', next.dataDir === current && next.action === 'moved'
+        && next.userData === c.newDir && read(next.userData, 'Local State') === 'OLD-KEY');
+    }
+    for (const custom of [false, true]) {
+      const c = setup();
+      const explicit = custom ? path.join(c.appData, 'custom') : defaultDataDirs(c.appData)[0];
+      const r = windows(c, { PLEIAD_DATA: explicit });
+      t.ok(`${custom ? '独自' : '新しい既定'}の指定でも鍵を移す`, r.action === 'moved' && read(r.userData, 'Local State') === 'OLD-KEY');
+    }
+    for (const [old, neu, target, expected] of [
+      [true, 'half', 'oldDir', 'oldDir'], [true, 'half', 'newDir', 'oldDir'],
+      [true, 'complete', 'oldDir', 'newDir'], [false, 'half', 'newDir', 'newDir'],
+    ]) {
+      const c = setup({ old, neu });
+      const before = fs.readdirSync(c.appData).join();
+      const r = windows(c, { PLEIAD_DATA: path.join(c[target], 'data') });
+      t.ok(`指定先を巻き込まない（${target}, ${neu}, 旧あり=${old}）`, r.action === 'skipped'
+        && r.userData === c[expected] && before === fs.readdirSync(c.appData).join());
+    }
+    {
+      const c = setup({ neu: 'complete' });
+      const r = windows(c, { PLEIAD_DATA: defaultDataDirs(c.appData)[1] });
+      t.ok('新しい場所が完成済みなら両方をそのまま残す', r.action === 'use-new' && r.userData === c.newDir
+        && read(c.newDir, 'Local State') === 'NEW-KEY' && read(c.oldDir, 'Local State') === 'OLD-KEY');
+    }
+    for (const broken of [false, true]) {
+      const c = setup();
+      const link = path.join(c.appData, 'alias');
+      fs.symlinkSync(broken ? path.join(c.appData, 'missing') : c.oldDir, link, 'junction');
+      const r = windows(c, { PLEIAD_DATA: path.join(link, 'data') });
+      t.ok(`リンク先が${broken ? '解決できない' : '旧設定の中'}場合は移さない`,
+        r.action === 'skipped' && r.userData === c.oldDir && !fs.existsSync(c.newDir));
+    }
+    {
+      const options = { packaged: true, platform: 'win32', explicitData: tmp };
+      const calls = await bootDesktop(options);
+      t.ok('Windows 配布版は環境の指定を移行に渡す', calls.identity?.explicitData === tmp);
+      t.ok('移行の記録はパスを含まない一行', calls.logs.filter(line => line.startsWith('[identity]')).join() ===
+        '[identity] action=fresh code=- data=custom explicit=true');
+      t.ok('試験用の配布版は移行を呼ばない', !(await bootDesktop({ ...options, migtest: true })).identity);
+    }
     // ---- 冷えた起動: 旧いだけがある → 移して、鍵の入った Local State も新しい場所にある
     {
       const c = setup(); const app = fakeApp();

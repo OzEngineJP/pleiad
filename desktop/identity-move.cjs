@@ -14,7 +14,7 @@
 const nodePath = require('node:path');
 const nodeFs = require('node:fs');
 
-const { OLD_USER_DATA_NAME: OLD_NAME, usesOldDataDir } = require('../core/paths.cjs');
+const { OLD_USER_DATA_NAME: OLD_NAME, usesOldDataDir, overlapsData } = require('../core/paths.cjs');
 const NEW_NAME = 'Pleiad';
 const IDENTITY_FILE = 'pleiad-identity.json';
 const RETRY_FILE = 'pleiad-move-retry.json';
@@ -116,10 +116,23 @@ function moveUserDataInner({ app, appData, fs = nodeFs, now = Date.now, version 
   return { action: 'moved', userData: newDir, ...(stray ? { stray } : {}) };
 }
 
-// 以前の保持役に引き継ぐ間は、ポートの記録と鍵も元の場所にそろえておく。
-function applyWindowsIdentity({ app, dataDir, home }) {
+// 旧設定の移動も新しい場所の一時退避も、指定先を巻き込むときは行わない。
+function keepUserData({ app, appData, explicitData, fs = nodeFs }) {
+  if (!explicitData) return null;
+  const old = nodePath.join(appData, OLD_NAME);
+  const current = nodePath.join(appData, NEW_NAME);
+  if (!overlapsData(fs, old, explicitData) && !overlapsData(fs, current, explicitData)) return null;
+  const userData = isComplete(fs, current) || !fs.existsSync(old) ? current : old;
+  app.setPath('userData', userData);
+  return userData;
+}
+
+function applyWindowsIdentity({ app, dataDir, explicitData, home }) {
   app.setName(NEW_NAME);
   const appData = app.getPath('appData');
+  const kept = keepUserData({ app, appData, explicitData });
+  if (kept) return { action: 'skipped', userData: kept };
+  // 以前の保持役に引き継ぐ間は、ポートの記録と鍵も元の場所にそろえておく。
   const old = nodePath.join(appData, OLD_NAME);
   if (usesOldDataDir(dataDir, home) && nodeFs.existsSync(old) && !isComplete(nodeFs, nodePath.join(appData, NEW_NAME))) {
     app.setPath('userData', old);
@@ -128,4 +141,4 @@ function applyWindowsIdentity({ app, dataDir, home }) {
   return moveUserData({ app, appData, version: app.getVersion() });
 }
 
-module.exports = { applyWindowsIdentity, moveUserData, isComplete, PRESERVED_ENTRIES, OLD_NAME, NEW_NAME, IDENTITY_FILE, RETRY_FILE };
+module.exports = { applyWindowsIdentity, keepUserData, moveUserData, isComplete, PRESERVED_ENTRIES, OLD_NAME, NEW_NAME, IDENTITY_FILE, RETRY_FILE };

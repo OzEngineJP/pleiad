@@ -12,10 +12,11 @@ const explicitData = paths.dataDirFromEnv(process.env);
 const settled = paths.settleDataDir({ env: process.env, dev: !app.isPackaged, platform: process.platform });
 paths.publishDataDir(path.resolve(settled), process.env);
 require('./dev-identity.cjs').applyDevIdentity({ app, env: process.env });
-// データ置き場を指定した人にも、Mac の名前・設定と秘密の引き継ぎが必要。
-const macIdentity = require('./mac-migration.cjs').applyMacIdentity({ app, pkg: require('../package.json'), explicitData });
-const windowsIdentity = process.platform === 'win32' && !explicitData && app.isPackaged
-  && require('./identity-move.cjs').applyWindowsIdentity({ app, dataDir: settled });
+// データ置き場を指定した人にも、設定と秘密の引き継ぎが必要。試験用の配布物だけは独自の userData を保つ。
+const pkg = require('../package.json');
+const macIdentity = require('./mac-migration.cjs').applyMacIdentity({ app, pkg, explicitData });
+const windowsIdentity = process.platform === 'win32' && app.isPackaged && pkg.migtest !== true
+  && require('./identity-move.cjs').applyWindowsIdentity({ app, dataDir: settled, explicitData });
 const processStartedAt = Date.now();
 const { createDesktopLog } = require('./desktop-log.cjs');
 const { startCrashReporting, attachChildProcessCrashLogging, attachWindowHealth, createLoopPrompter, pruneCrashDumps } = require('./renderer-recovery.cjs');
@@ -905,7 +906,6 @@ async function boot() {
   autoUpdater.logger = bootLogger = createUpdateLog(path.join(app.getPath('userData'), 'logs', 'updater.log'));
   for (const line of pendingServerLog.splice(0)) bootLogger.info?.(`[server] ${line}`);
   // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md）
-  const pkg = require('../package.json');
   // 内部名を変える前の版の更新の置き場（%LOCALAPPDATA%\agent-host-updater）はもう使わないので消す（データには触れない）
   try { if (removeLegacyUpdaterCache({ packageName: pkg.name, dataDir: settled, migrationAction: windowsIdentity?.action })) log('removed the legacy updater cache'); } catch { /* 片付けの失敗で起動を止めない */ }
   const updaterOn = updaterEnabled({ packaged: app.isPackaged, pkg, windowsStore: process.windowsStore, feed: fs.existsSync(path.join(process.resourcesPath, 'app-update.yml')) });
@@ -1100,6 +1100,13 @@ function closeAgentWindows() {
   if (updateInProgress || keepAgentWindows) { try { chromeOs?.stopGuard?.(); } catch { /* 見張りが無い層 */ } return; }
   try { chromeOs?.closeAllAgents?.(); } catch (error) { console.warn('[chrome-os]', `closeAllAgents failed: ${error.message}`); }
 }
+// 旧い版が動いていて終了する場合も、移行の判断だけは残す。
+if (windowsIdentity) {
+  const [current, old] = paths.defaultDataDirs();
+  const data = !path.relative(old, settled) ? 'old' : !path.relative(current, settled) ? 'new' : 'custom';
+  desktopLog = createDesktopLog(path.join(windowsIdentity.userData, 'logs', 'desktop.log'));
+  desktopLog.info(`[identity] action=${windowsIdentity.action} code=${windowsIdentity.code ?? '-'} data=${data} explicit=${!!explicitData}`);
+}
 // 橋が残した旧い版を、新しい版が子として起こす入口。窓も単一起動の鎖も持たず、暗号文を復号して返すだけ（desktop/legacy-secrets.cjs）
 // 頼まれなくても平文を返す口なので、親が新しい id で署名された実物で、自分が legacy-app の中の版のときだけ答える（checkLegacyCaller）
 if (macIdentity?.quit || windowsIdentity?.action === 'old-alive') app.quit(); // 旧い版がまだ動いている。そちらに second-instance が届く
@@ -1110,7 +1117,7 @@ else if (isLegacySecretsMode(process.argv)) {
 }
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  desktopLog = createDesktopLog(path.join(app.getPath('userData'), 'logs', 'desktop.log'));
+  desktopLog ??= createDesktopLog(path.join(app.getPath('userData'), 'logs', 'desktop.log'));
   crashReporting = startCrashReporting({ app, crashReporter, logger: desktopLog });
   attachChildProcessCrashLogging({ app, logger: desktopLog, startedAt: processStartedAt });
   // 配布版だけプロトコルを OS に登録する。開発（electron .）は electron.exe を登録してしまい、インストール版の登録を奪うので呼ばない

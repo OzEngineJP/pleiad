@@ -19,11 +19,11 @@ const paths = load('../core/paths.cjs');
 const rendererRecovery = load('./renderer-recovery.cjs');
 const bootWait = load('./boot-wait.cjs');
 const displayMedia = load('./display-media.cjs');
-const desktopLogMock = { createDesktopLog: () => ({ info() {}, warn() {}, error() {} }) };
 const bridge = () => ({ close() {} });
 
-export async function bootDesktop({ linked = false, packaged = false, platform = 'linux', argv = [], execPath = 'Ply.exe', callToasts } = {}) {
+export async function bootDesktop({ linked = false, packaged = false, platform = 'linux', argv = [], execPath = 'Ply.exe', callToasts, explicitData, migtest } = {}) {
   const env = { PLEIAD_HANDOVER: linked ? 'on' : 'off' };
+  if (explicitData) env.PLEIAD_DATA = explicitData;
   if (linked) env.PLEIAD_RUNTIME_RESOURCES = 'resources';
   const resourcesPath = 'resources';
   const calls = { logs: [], bootSteps: [], ipc: {}, actions: [], messages: [], relaunches: [], loads: [], crashStarts: [], switches: [] };
@@ -97,14 +97,18 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
     './msix.cjs': { packagedIdentity: () => false, stableLauncher: () => 'C:\\inst\\Ply.exe' },
     './update-auth.cjs': { prepareUpdateCheck: () => {} },
     './update-log.cjs': { createUpdateLog: () => ({}) },
-    './desktop-log.cjs': desktopLogMock,
+    './desktop-log.cjs': { createDesktopLog: () => ({ info(line) { calls.logs.push(line); }, warn() {}, error() {} }) },
     './renderer-recovery.cjs': rendererRecovery,
     './external-url.cjs': load('./external-url.cjs'),
     './update-signature.cjs': { installUpdateSignatureVerifier: () => false },
     './server-port.cjs': { savedPort: () => 7499, rememberPort: (_file, port) => { calls.remembered = port; } },
     './dev-identity.cjs': devIdentity,
-    '../core/paths.cjs': { ...paths, settleDataDir: () => process.env.PLEIAD_DATA },
-    './identity-move.cjs': { applyWindowsIdentity: ({ app }) => app.setName('Pleiad') },
+    '../core/paths.cjs': { ...paths, settleDataDir: () => explicitData ?? process.env.PLEIAD_DATA },
+    './identity-move.cjs': { applyWindowsIdentity: ({ app, explicitData }) => {
+      calls.identity = { explicitData };
+      app.setName('Pleiad');
+      return { action: 'fresh', userData: app.getPath('userData') };
+    } },
     './secret-bridge.cjs': { attachSecretBridge: (worker, options) => { calls.auth = options; return bridge(); }, warmSecretStorage: () => { calls.bootSteps.push('secret-warm'); return true; } },
     './mac-bridge.cjs': { createMacBridge: () => null, appPathOf: () => null, bridgeConfig: () => ({}), isNewIdApp: () => false },
     './mac-migration.cjs': { applyMacIdentity: () => null },
@@ -160,7 +164,7 @@ export async function bootDesktop({ linked = false, packaged = false, platform =
   const require = id => {
     if (id === 'electron') return electron;
     if (id.startsWith('node:')) return load(id);
-    if (id === '../package.json') return {};
+    if (id === '../package.json') return { migtest };
     if (id in modules) return modules[id];
     throw new Error(`unexpected require ${id}`);
   };
