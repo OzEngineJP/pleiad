@@ -52,8 +52,9 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 α の bump の commit は統合ブランチに直接入る（その push でも CI が回る）。タグの CI はタグを送った時に回る（`release-bump.mjs --push` が commit とタグを `--atomic` で一緒に送る）。
 使い回せるのは、`test.yml` が α のタグで起きる版（この変更が統合ブランチに入った後の commit）から。それより前の commit のタグには run が無く、5 分待って `fallback` になる（`release-tests` が全部回す）。
 
-必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は、PR の速い検査（`decision-ledger`・`test-pr`・`ui`）と full CI（`decision-ledger`・`test`・`safe-storage`・`ui`・`browser`・`windows-revert`・`windows-forward`）の両方を `needs` に持ち、`scripts/ci-summary.mjs` がイベントごとの `success` / `skipped` を確かめる。PR では重いジョブが `skipped`、merge_group・push・手動では `test-pr` が `skipped` であることも検査する。
-`test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
+必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は、PR の速い検査（`decision-ledger`・`test-pr`・`ui`）と full CI（`decision-ledger`・`test`・`safe-storage`・`ui`・`browser`・`windows-installers`）の両方を `needs` に持ち、`scripts/ci-summary.mjs` がイベントごとの `success` / `skipped` を確かめる。PR では重いジョブが `skipped`、merge_group・push・手動では `test-pr` が `skipped` であることも検査する。
+`test` は `npm test` を shard ごとのジョブに分けている（Windows は3台に分け、Linux は Node.js の版ごとに1台で2組を並行実行）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
+取り込み前の統合試験と統合ブランチ・α タグの push では、通常試験（`test`）5 台、ブラウザー機能（`browser`）3 台、画面検査（`ui`）1 台の最大 9 台を同時に使う。画面検査の終了後に Windows の更新・復元（`windows-installers`）を、ブラウザー機能の 3 台すべての終了後に暗号化（`safe-storage`）2 台を始める。文書と履歴の検査が通り、実行が取り消されていなければ、先の試験が失敗しても後続を実行し、`test-summary` で両方の結果を判定する。
 PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせる（`test-pr` は `--also desktop-main` で、`desktop/main.cjs` を偽の部品で動かす suite も shard にかかわらず流す。対象は suite の本文から機械が拾う: `tests/lib/runner-plan.mjs` の `TRAITS`）。全部の `test` shard・`safe-storage`・`browser`・Windows の移行検査は `merge_group`・push（`integ/*`・α のタグ）と手動で実行する。
 週次の `safe-storage-macos` と毎晩の速さの比べ（`ui-perf-reference`・`ui-perf-measure`・`ui-perf`）・スレッドの検査（`ui-thread-deck`）は定期・手動だけ、`test-pr` は PR だけで、merge_group・push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。matrix の `ui-perf-measure` は、飛ばすと `name` の式が展開されないまま API に出るので、式を入れない名前にしてある。
 test.yml に full CI で回るジョブを足したら、`test-summary` の `needs` と `scripts/ci-summary.mjs` の一覧に入れる。`tests/unit/release-ci-gate.mjs` が test.yml を読んで形を突き合わせるので、入れ忘れるとその commit の CI が赤くなり、そのままではリリースできない。
@@ -61,7 +62,7 @@ test.yml に full CI で回るジョブを足したら、`test-summary` の `nee
 
 ## CI の流し直しと同時実行
 
-- test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs 2 --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。3 つの束に並べる。下の「環境の差」の shard の行）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤。
+- test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs <並列数> --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。3 つの束に並べる。下の「環境の差」の shard の行）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤。
 - 流し直したことは、ジョブの警告の注釈（`::warning`）とジョブのまとめ（step summary）に、どの suite が 1 回目のどの判定で落ちたかと一緒に残る。`test-timings-*` の成果物の `suites[].retried` にも入る。リリースの前後で気になったら、test.yml の run のまとめを見る。
 - test.yml の `concurrency` は、PR・統合ブランチ（`integ/*`）への push・同じ merge queue の仮ブランチで古い run を止める。α のタグの push・手動の起動は、group を commit ごとに分けて取り消さない（タグを打った commit の run が後の push で `cancelled` になって `fallback` に落ち、release が全部のテストを回し直すのを避ける）。main への push では test.yml を起こさない。
 - 統合ブランチは先端の commit の run だけを最後まで走らせるので、途中の commit には CI の結果が残らないことがある（α の `ci-gate` はタグの run を読むので影響しない）。古い commit の run を再実行すると同じ group になり、走っている先端の run が止まる。
@@ -69,7 +70,7 @@ test.yml に full CI で回るジョブを足したら、`test-summary` の `nee
 
 ## 待ち方
 
-- 30 秒ごとに読み直し、40 分で打ち切る（`--wait-minutes 40`。test.yml の `test` の 1 ジョブ（1 shard）の上限は 25 分で、shard は並んで走る。runner の順番待ちなどで 40 分を超えて終わらないときは、待ちを打ち切って `fallback` になる）。打ち切ったら `fallback`。
+- 30 秒ごとに読み直し、40 分で打ち切る（`--wait-minutes 40`。test.yml の `test` の 1 ジョブの上限は 25 分で、shard は並んで走る。runner の順番待ちなどで 40 分を超えて終わらないときは、待ちを打ち切って `fallback` になる）。打ち切ったら `fallback`。
 - ビルドは判定を待たずに走っているので、ここで待つ間も `windows`・`mac` は進む。待ちが長くても、公開までの時間は「ビルド・公証」と「判定」の長いほうで決まる。
 - α だけはタグの push と公開の開始が前後するため、run が現れるまで最長 5 分待つ（`--missing-grace-minutes 5`）。
 - API の 1 回の呼び出しは、応答の本文を読み終えるまでを 20 秒で打ち切る（`--request-timeout-seconds 20`）。接続や本文が止まっても、待ちの期限の判定へ戻る。
@@ -87,7 +88,7 @@ test.yml に full CI で回るジョブを足したら、`test-summary` の `nee
 | 依存 | 同じ lockfile から `npm ci`。release だけ、その後に koffi の arm64 の本体を `--force` で足す。`windows` ジョブは（判定を待たずに）毎回、足した後の `node_modules` で、`koffi`・`node-pty` を読めるかと、`computer-native`（本物の koffi の構造体の配置）・`desktop-updates`（配布の手順のスクリプト）の 2 本を回す |
 | `TEMP`・`TMP` | release はテストの一時ファイルを `RUNNER_TEMP` の下に分けている。テストの置き場の違いで、配布物には入らない。`release-tests`（全部のテスト）と `windows` の短い検査の両方に効く |
 | runner の image | どちらも `windows-latest`。image の版までは揃えない |
-| shard | CI は `npm test` を（Windows は 6 つの）shard に分けて並べる。`release-tests`（`fallback` のとき）は、`npm test` を 2 つの shard（`--shard 1/2`・`2/2`）、画面の検査（`test:web`・下書き）、速さの比べ（`compare:web --shard 1/3`〜`3/3`）の 6 つの束に並べ、`release-ui-perf` が 3 つの測りを集めて 1 本で測ったときと同じ判定をする（`compare:web --judge`。1 本のときは α で約 70 分、束 3 つ（画面の検査に `compare:web` を含めた）ときは約 34 分かかった）。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。どの束か判定が落ちても `publish` は走らない（α では速さの比べの判定だけは警告で公開を止めないが、測定の欠けは止める） |
+| shard | CI は `npm test` を（Windows は3つの）shard に分けて並べる。`release-tests`（`fallback` のとき）は、`npm test` を 2 つの shard（`--shard 1/2`・`2/2`）、画面の検査（`test:web`・下書き）、速さの比べ（`compare:web --shard 1/3`〜`3/3`）の 6 つの束に並べ、`release-ui-perf` が 3 つの測りを集めて 1 本で測ったときと同じ判定をする（`compare:web --judge`。1 本のときは α で約 70 分、束 3 つ（画面の検査に `compare:web` を含めた）ときは約 34 分かかった）。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。どの束か判定が落ちても `publish` は走らない（α では速さの比べの判定だけは警告で公開を止めないが、測定の欠けは止める） |
 
 署名・ビルド・配布物の検査（`build-evaluation.ps1` の署名の確認、`release-artifacts.mjs`、アップロードしたものの SHA-256 の照合）は今までどおり release で行う。
 

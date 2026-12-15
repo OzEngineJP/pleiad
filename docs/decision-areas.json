@@ -31,14 +31,12 @@
       "site/"
     ],
     "delivery": [
-      "deploy/",
       "releases/"
     ],
     "repository": [
       ".agents/",
       ".githooks/",
       ".github/",
-      ".dockerignore",
       ".gitattributes",
       ".gitignore",
       "AGENTS.md",

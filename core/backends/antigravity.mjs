@@ -325,8 +325,6 @@ export async function sweepIdleAtStart({ dataDir, log = console.error } = {}) {
   return sweepIdleOnce(client);
 }
 
-/** テスト用: sweepIdleOnce の「1 回だけ」を戻す */
-export function resetSweep() { sweptIdle = false; }
 /**
  * Pleiad が渡した hooks の発火（アダプターが置き場の runs.jsonl に書いたもの）を記録にする。agy は hooks の実行を stream に出さないため。
  * ネイティブの定義の発火は分からない（止めたはずの定義が走ったかは観測できない）
@@ -774,7 +772,7 @@ export const backend = {
       ...(sent === null || retracted ? [] : [{ role: 'user', text: sent, uuid: userUuid(), at: new Date(sentAt).toISOString() }]),
       ...(text || toolCalls.length ? [{
         role: 'assistant', text, uuid: `${conversationId}:a${sentAt}`, at: new Date(at).toISOString(),
-        ...(toolCalls.length ? { tools: toolCalls.map((c) => c.name), toolCalls: [...toolCalls] } : {}),
+        ...(toolCalls.length ? { toolCalls: [...toolCalls] } : {}),
       }] : []),
     ];
     const save = ({ last = false } = {}) => {

@@ -393,9 +393,9 @@ async function probeCodex({ scratch, caps }) {
   let sessionId = null;
   await withEnv({ PLEIAD_CODEX_BIN: node('fake-codex.mjs'), FAKE_CODEX_LOG: log, FAKE_CODEX_STATE_DIR: stateDir }, async () => {
     try {
-      const first = await codex.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'full', hooksRuntime: hooks, autoCompactWindow: 183_000 }));
+      const first = await codex.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'full', hooksRuntime: hooks, autoCompactThreshold: 150_000 }));
       sessionId = first.sessionId;
-      await codex.runTurn(deliveryArgs(caps, { cwd: scratch, sessionId, mode: 'full', hooksRuntime: hooks, autoCompactWindow: 183_000 }));
+      await codex.runTurn(deliveryArgs(caps, { cwd: scratch, sessionId, mode: 'full', hooksRuntime: hooks, autoCompactThreshold: 150_000 }));
     }
     finally { await codexRpc.stop().catch(() => {}); }
   });

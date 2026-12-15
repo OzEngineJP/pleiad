@@ -6,6 +6,7 @@ import { OpError, stableStringify } from '../ops/registry.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusWorkspacePages, listWorkspaceTenants, relayErrorOf } from './workspace-pages.mjs';
 import { scheduledForDeletion, workspaceItem } from './workspace-operations.mjs';
+import { isPersonalKind, ownPersonalTenant } from '../../web/workspace-key.mjs';
 import { localAgent, localScreen, PLUS_ONLY_SCREEN } from '../workspace-data/agent.mjs';
 import { isKnownBlock } from '../workspace-data/document.mjs';
 import { writeMarkdown } from '../workspace-data/markdown.mjs';
@@ -126,7 +127,7 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
       throw new OpError('WORKSPACE_FORBIDDEN', 'Pleiad Plus account changed');
     }
     items = items.filter(item => conversationWorkspace === 'personal' || item.id === conversationWorkspace);
-    const selected = items.find(item => workspace === 'personal' ? item.kind === 'personal' : item.id === workspace);
+    const selected = items.find(item => workspace === 'personal' ? isPersonalKind(item.kind) : item.id === workspace);
     return { uid, items, selected };
   }
 
@@ -143,7 +144,7 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
       if (agentError(error)?.code === 'WORKSPACE_UNAVAILABLE') return { tenant: null, unreachable: true };
       throw agentError(error);
     }
-    const tenant = tenants.find(item => item.kind === 'personal');
+    const tenant = ownPersonalTenant(tenants);
     const usable = tenant && (!status.account || status.account.status === 'plus' || scheduledForDeletion(tenant));
     return { tenant: usable ? tenant : null };
   }
@@ -316,16 +317,16 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
           plusUnavailable = true;
         }
       }
-      const tenant = items.find(item => item.kind === 'personal');
+      const tenant = items.find(item => isPersonalKind(item.kind));
       const onPlus = Boolean(tenant) && (!status.account || status.account.status === 'plus' || Boolean(tenant.deleteAt));
-      items = items.map(item => item.kind !== 'personal' ? { ...item, places: ['plus'] }
+      items = items.map(item => !isPersonalKind(item.kind) ? { ...item, places: ['plus'] }
         : { ...item, writable: local ? true : item.writable, places: [...(local ? ['pc'] : []), ...(onPlus ? ['plus'] : [])] })
         .filter(item => item.places.length);
-      if (conversationWorkspace === 'personal' && local && !items.some(item => item.kind === 'personal')) {
-        items.unshift({ ...workspaceItem({ id: 'personal', name: pcUserName() + "'s workspace", kind: 'personal', role: 'owner' }),
+      if (conversationWorkspace === 'personal' && local && !items.some(item => isPersonalKind(item.kind))) {
+        items.unshift({ ...workspaceItem({ id: 'personal', name: pcUserName() + "'s workspace", kind: 'personal', role: 'owner', own: true }),
           places: ['pc'] });
       }
-      const personal = items.find(item => item.kind === 'personal');
+      const personal = items.find(item => isPersonalKind(item.kind));
       const current = conversationWorkspace === 'personal' ? personal?.id ?? null
         : items.find(item => item.id === conversationWorkspace)?.id ?? null;
       const place = conversationWorkspace !== 'personal' || !local ? 'plus'

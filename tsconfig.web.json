@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["web/ui/**/*.ts", "web/ui/**/*.tsx"]
+  "include": ["web/ui/**/*.ts", "web/ui/**/*.tsx", "web/host-ref.mjs", "tests/types/*.ts"]
 }

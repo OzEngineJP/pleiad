@@ -253,7 +253,7 @@ export default async function (t) {
       const badRefresh = [
         ['別の uid の証', h.plus.actorProof({ uid: 'user-3', tenantId: TENANT, hostId })],
         ['別の組織の証', h.plus.actorProof({ uid: MEMBER, tenantId: OTHER_TENANT, hostId })],
-        ['別のホストの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId: 'other-host' })],
+        ['別のホストの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId: 'otherhostzzzzzzzzzzjpwmnbn' })],
         ['期限切れの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId, ttlSec: -60 })],
         ['aud の違う券', pcProof],
         ['署名の壊れた証', `${fresh.slice(0, -4)}AAAA`],
@@ -276,7 +276,7 @@ export default async function (t) {
       const bad = [
         ['別の uid の証', h.plus.actorProof({ uid: 'user-3', tenantId: TENANT, hostId })],
         ['別の組織の証', h.plus.actorProof({ uid: MEMBER, tenantId: OTHER_TENANT, hostId })],
-        ['別のホストの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId: 'other-host' })],
+        ['別のホストの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId: 'otherhostzzzzzzzzzzjpwmnbn' })],
         ['期限切れの証', h.plus.actorProof({ uid: MEMBER, tenantId: TENANT, hostId, ttlSec: -60 })],
         ['aud の違う券', pcProof],
         ['署名の壊れた証', `${proof.slice(0, -4)}AAAA`],

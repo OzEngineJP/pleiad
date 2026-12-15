@@ -94,7 +94,6 @@
     "ops:workspace": "reference/ops",
     "ops:worktrees": "reference/ops",
     "setting:account": "reference/settings",
-    "setting:addedContext": "reference/settings",
     "setting:agentSitePermissions": "reference/settings",
     "setting:backend": "reference/settings",
     "setting:browserAccess": "reference/settings",

@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT } from '../lib/server.mjs';
-import { readSessions } from '../lib/data-store.mjs';
+import { readSessions, writeSessions } from '../lib/data-store.mjs';
 
 export const name = 'store-flush';
-export const title = '会話ストアの即時保存（変えた項目の行だけ）・旧ファイルの移行・終了時の保存・同じ値の省略';
+export const title = '会話ストアの即時保存（変えた項目の行だけ）・終了時の保存・同じ値の省略';
 
 const run = (dir, script) => new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', script], {
   env: { ...process.env, PLEIAD_DATA: dir, STORE_URL: pathToFileURL(path.join(ROOT, 'core', 'store.mjs')).href,
@@ -18,8 +18,7 @@ const run = (dir, script) => new Promise((resolve, reject) => execFile(process.e
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-store-flush-'));
   try {
-    // 整形済みの旧 sessions.json（形式 1）を置いておく。最初に触ったときに SQLite へ移る
-    await fs.writeFile(path.join(dir, 'sessions.json'), JSON.stringify({ old: { history: [], title: '以前' } }, null, 2));
+    writeSessions(dir, { old: { history: [], title: '以前' } });
     const result = JSON.parse(await run(dir, `
       const { openReadOnly } = await import(process.env.DB_URL);
       const store = await import(process.env.STORE_URL);
@@ -41,14 +40,12 @@ export default async function (t) {
       const untouched = row('history');
       console.log(JSON.stringify({ old, title, context, same, durable, untouched }));
     `));
-    t.ok('旧 sessions.json（整形済み）を読んで SQLite へ移す', result.old === '以前');
+    t.ok('DB に置いた会話を読める', result.old === '以前');
     t.ok('setMeta は最新値をすぐ DB に書く（デバウンスしない）', result.title === JSON.stringify('変更2'));
     t.ok('setSessionData も変えた項目の行をすぐ書く', result.context === JSON.stringify({ report: 1 }));
     t.ok('同じ値の setSessionData・setMeta は書き直さない', result.same === true);
     t.ok('durable 指定の setSessionData も復帰前に書く', JSON.parse(result.durable)[0].id === 'queued');
     t.ok('触っていない項目の行は残る', result.untouched === '[]');
-    t.ok('移行した元の JSON は消え、写しが残る', !(await fs.stat(path.join(dir, 'sessions.json')).then(() => true, () => false))
-      && (await fs.readdir(dir)).some(name => name.startsWith('backup-schema1-')));
 
     await run(dir, `
       const store = await import(process.env.STORE_URL);

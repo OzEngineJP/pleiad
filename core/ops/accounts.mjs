@@ -15,6 +15,7 @@ export const accountOps = [
   ['setConnectors', z.object({ id, enabled: z.boolean(), cwd: cwd.optional() })],
   ['refreshConnectors', z.object({ id, cwd: cwd.optional() })],
 ].map(([verb, input]) => defineOp({
+  whenStopped: verb === 'list' ? 'unavailable' : 'wake',
   id: `accounts.${verb}`, summary: `agent:ops.accounts.${verb}.summary`, risk: 'human-only',
   surfaces: { ui: true, mcp: false, cli: false },
   input: z.object(Object.fromEntries(Object.entries(input.shape).map(([key, schema]) => [key, schema.describe(`agent:ops.accounts.${verb}.${key}`)]))),

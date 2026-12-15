@@ -11,6 +11,7 @@ import WebSocket from 'ws';
 import { DEFAULT_APP_EXTENSIONS, defaultAppAllowed, launchPlan, defaultOpener, parentPortOpener, bridgeError } from '../../core/os-open.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
 
 const require = createRequire(import.meta.url);
 const { checkRequest, createFileHandler } = require('../../desktop/file-bridge.cjs');
@@ -125,7 +126,7 @@ export default async function (t) {
   t.ok('デスクトップ版（本物のファイル）: ジャンクションの先の実体を開き、先が実行形式なら断る', true, fileLink ? 'ファイルのリンクも確かめた' : 'ファイルのリンクは権限が無く省いた');
 
   // ---- サーバー（起動はしない: PLEIAD_OS_OPEN=dry）
-  await fs.writeFile(path.join(data, 'sessions.json'), JSON.stringify({ fixture: { cwd: work, backend: 'fake' } }));
+  writeSessions(data, { fixture: { cwd: work, backend: 'fake' } });
   const server = await startServer({ dataDir: data, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_OS_OPEN: 'dry' } });
   let client, remote;
   try {

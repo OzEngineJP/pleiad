@@ -1,5 +1,6 @@
 // bot のページの、DOM に触れない決まりごと（テストから直接呼ぶ。・docs/specs/host.md）。
 // 画面の部品は web/ui/channels/BotPage.tsx・memory-list.mjs。
+import { ownHostIdOrNull } from '../host-ref.mjs';
 
 /** 読み書きの範囲を限れないモードか。範囲 full（Claude の Bypass・Antigravity の yolo・Codex の sandbox なしの yolo）だけ。
  *  Codex の「全部自動」(full) は sandbox が作業場所に書き込みを限るので、限れる扱いのまま（実際の動きと表示を合わせる。計画 §7.2-2） */
@@ -101,8 +102,8 @@ export function nextColor(bots) {
  * preset は脇の絞り込みから決めた初期値（作るホスト（U-4-3。無ければこの PC）・触れてよいフォルダー・エージェント）
  * @param {any[]} bots
  * @param {{ hostId?: string, folders?: { path: string, access: string }[], backend?: string }} [preset] */
-export function newDraft(bots, { hostId = 'local', folders = [], backend } = {}) {
-  return { step: 1, name: '', color: nextColor(bots), persona: '', hostId: hostId ?? 'local', folders, backend };
+export function newDraft(bots, { hostId, folders = [], backend } = {}) {
+  return { step: 1, name: '', color: nextColor(bots), persona: '', hostId: hostId ?? ownHostIdOrNull() ?? '', folders, backend };
 }
 
 /** フォルダー 1 行の読み書きを切り替えた新しい配列（bots.update の folders は置き換え） */

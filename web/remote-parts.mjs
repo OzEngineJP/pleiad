@@ -5,6 +5,7 @@ import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { closeDialog, openDialog } from './motion.mjs';
 import { openExternalLink } from './link-open.mjs';
+import { isPersonalKind } from './workspace-key.mjs';
 
 /** 16×16 の線画（svg.i と同じ線幅・丸端）。端末の種類と、画面の小さな印 */
 const ICONS = {
@@ -138,7 +139,7 @@ export function workspaceBox({ row, opened, busy, failed, rows, labels, onGear, 
       check.checked = workspace.enabled;
       onToggle(workspace, enabled);
     };
-    choice.append(check, el('span', null, workspace.kind === 'personal' ? labels.personal : workspace.name));
+    choice.append(check, el('span', null, isPersonalKind(workspace.kind) ? labels.personal : workspace.name));
     if (workspace.reason === 'pc_not_allowed') choice.append(el('small', null, labels.pcNotAllowed));
     fieldset.append(choice);
   }
@@ -182,23 +183,8 @@ export function installPcBody() {
   return box;
 }
 
-/** つなぎ方 の段で選ぶ接続方法。配列、または { current, onPick, items }、または単一の sub（後方互換） */
-export function methodOptions(arg = null, currentVal = 'own', onPickFn = null) {
-  let items = [], current = 'own', onPick = () => {};
-  if (Array.isArray(arg)) {
-    items = arg;
-    current = currentVal;
-    onPick = onPickFn ?? (() => {});
-  } else if (arg && typeof arg === 'object' && Array.isArray(arg.items)) {
-    items = arg.items;
-    current = arg.current ?? 'plus';
-    onPick = arg.onPick ?? (() => {});
-  } else {
-    const sub = arg;
-    items = [{ value: 'own', label: t('settings.remote.groups.own'), sub }];
-    current = 'own';
-  }
-
+/** つなぎ方 の段で選ぶ接続方法。{ current, onPick, items } */
+export function methodOptions({ current, onPick, items }) {
   const opts = el('div', 'rm-opts');
   opts.setAttribute('role', 'radiogroup');
   opts.setAttribute('aria-label', t('settings.remote.detail.method'));

@@ -9,7 +9,7 @@ import path from 'node:path';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import { startServer, ROOT } from '../lib/server.mjs';
-import { decodeBundle } from '../../core/remote/static-bundle.mjs';
+import { decodeBundle } from '../lib/static-bundle.mjs';
 import { createStaticBundle } from '../../core/static-bundle.mjs';
 import { publishedWebFile } from '../../core/published-web.mjs';
 import { NAMESPACES } from '../../web/i18n-namespaces.mjs';
@@ -20,8 +20,7 @@ import {
 export const name = 'static-bundle-omit';
 export const title = '静的な束の大きさを守る: 束ねた元ファイル・画面が読まない辞書を外す規則と、本物の束に「読まれないファイル」が増えないこと';
 
-/** 誰も読まないまま配っている .mjs の gzip の合計の上限（B）。未使用の旧画面（git-diff・updates・browser-settings・plus-settings・pages/activity・dom-patch・effort-select）は撤去済みで、
- *  残りは素の JS チェックボックス入口（controls/checkbox.mjs）のみ。
+/** 誰も読まないまま配っている .mjs の gzip の合計の上限（B）。
  *  増えるなら、画面から読まれるようにするか、使っていない画面を消す（この数を上げて済ませない） */
 const UNREAD_SERVED_GZIP_BUDGET = 2_000;
 

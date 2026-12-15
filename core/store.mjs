@@ -39,7 +39,7 @@ import { sessionTable, transaction, waitingCardTable, ON_DEMAND_FIELD } from "./
 import { COMPUTER_APP_LIMIT, computerAppRow, computerUsePrefs } from "../web/computer-prefs.mjs";
 import { BROWSER_SITE_LIMIT } from "../web/operation-access.mjs";
 import { FIELD_KEYS, HOST, PER_BACKEND_KEYS, importTop, scoped, withScopedValue, withoutScopedValue } from "./settings-scope.mjs";
-import { PERSONAL_WORKSPACE_KEY } from "./plus/workspace-selection.mjs";
+import { PERSONAL, recordWorkspace } from "../web/workspace-key.mjs";
 
 const DIR = defaultDataDir();
 const PREFS = path.join(DIR, "prefs.json");
@@ -419,7 +419,7 @@ export async function forgetComputerApp(id) {
 // 保存は 2 つのファイルに分ける。古い版は statuses.json の最上位のキーを全部「状態の名前」として読むので、
 //   statuses.json            個人の表そのまま { [status]: { icon?, createdAt? } }（古い版と同じ平らな形。version・workspaces を足さない）
 //   statuses.workspaces.json 組織の表 { version: 2, workspaces: { <tenant id>: { [status]: { icon?, createdAt? } } } }（古い版は読まない・触らない）
-// 新しい版は両方を読み、内部ではワークスペースごと（個人は PERSONAL_WORKSPACE_KEY）の表に合わせて持つ。
+// 新しい版は両方を読み、内部ではワークスペースごと（個人は 'personal'）の表に合わせて持つ。
 // 開発中の版が statuses.json を { version: 2, workspaces } の形に書き換えた置き場は、最初に読んだときに 1 回だけ分け直す
 // （workspaces の組織分を別ファイルへ移し、個人分を平らな statuses.json へ戻す。書き換える前の写しを残す）。
 
@@ -429,7 +429,7 @@ const cleanEntry = (v) => {
   if (typeof v?.createdAt === "string" && v.createdAt) out.createdAt = v.createdAt;
   return out;
 };
-const statusWorkspaceKey = (workspaceId) => typeof workspaceId === "string" && workspaceId ? workspaceId : PERSONAL_WORKSPACE_KEY;
+const statusWorkspaceKey = (workspaceId) => recordWorkspace({ workspaceId });
 const cleanStatusMap = (value) => {
   const out = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
@@ -442,7 +442,7 @@ const isWorkspacesForm = (raw) => raw?.version === 2 && Boolean(raw.workspaces) 
 const cleanOrganizationTables = (raw) => {
   const out = {};
   if (!isWorkspacesForm(raw)) return out;
-  for (const [workspace, entries] of Object.entries(raw.workspaces)) if (workspace !== PERSONAL_WORKSPACE_KEY) out[workspace] = cleanStatusMap(entries);
+  for (const [workspace, entries] of Object.entries(raw.workspaces)) if (workspace !== PERSONAL) out[workspace] = cleanStatusMap(entries);
   return out;
 };
 let statusMigration = null;
@@ -480,7 +480,7 @@ async function migrateStatuses() {
     for (const [workspace, table] of Object.entries(existing)) merged[workspace] = { ...(merged[workspace] ?? {}), ...table };
     await writeStatusFiles({ organizations: merged });
   }
-  await writeStatusFiles({ personal: cleanStatusMap(raw.workspaces[PERSONAL_WORKSPACE_KEY]) });
+  await writeStatusFiles({ personal: cleanStatusMap(raw.workspaces[PERSONAL]) });
 }
 /** { <workspaceKey>: 表 }。個人は statuses.json（平ら）、組織は statuses.workspaces.json から合わせる */
 async function readStatusData() {
@@ -488,7 +488,7 @@ async function readStatusData() {
     if (!statusMigration) statusMigration = migrateStatuses().finally(() => { statusMigration = null; });
     await statusMigration;
   }
-  return { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(await statuses.read()), ...cleanOrganizationTables(await statusWorkspaces.read()) };
+  return { [PERSONAL]: cleanStatusMap(await statuses.read()), ...cleanOrganizationTables(await statusWorkspaces.read()) };
 }
 /** 渡した方のファイルだけを書く。個人は古い版と同じ平らな statuses.json、組織は statuses.workspaces.json（先に組織・あとで個人） */
 async function writeStatusFiles({ personal, organizations }) {
@@ -497,9 +497,25 @@ async function writeStatusFiles({ personal, organizations }) {
 }
 /** そのワークスペースの表が入っているファイルだけを書く */
 async function writeStatusTable(all, key) {
-  if (key === PERSONAL_WORKSPACE_KEY) return writeStatusFiles({ personal: all[PERSONAL_WORKSPACE_KEY] ?? {} });
-  const { [PERSONAL_WORKSPACE_KEY]: _personal, ...organizations } = all;
+  if (key === PERSONAL) return writeStatusFiles({ personal: all[PERSONAL] ?? {} });
+  const { [PERSONAL]: _personal, ...organizations } = all;
   return writeStatusFiles({ organizations });
+}
+
+/** 読んだ JSON の中身からワークスペースの状態の表を組み直す（書き込み・移行なし。stopped-read 用） */
+export function readStatusesFromObjects(statusesRaw, workspacesRaw, workspaceId = null) {
+  let all;
+  if (isWorkspacesForm(statusesRaw)) {
+    const organizations = cleanOrganizationTables(statusesRaw);
+    const existing = cleanOrganizationTables(workspacesRaw);
+    for (const [workspace, table] of Object.entries(existing)) {
+      organizations[workspace] = { ...(organizations[workspace] ?? {}), ...table };
+    }
+    all = { [PERSONAL]: cleanStatusMap(statusesRaw.workspaces[PERSONAL]), ...organizations };
+  } else {
+    all = { [PERSONAL]: cleanStatusMap(statusesRaw), ...cleanOrganizationTables(workspacesRaw) };
+  }
+  return { ...(all[statusWorkspaceKey(workspaceId)] ?? {}) };
 }
 
 /** 状態 -> { icon?, createdAt? }。そのワークスペースの statuses.json にある状態は全部（空のグループも） */
@@ -584,12 +600,17 @@ const liveRenames = (list, now) => (Array.isArray(list) ? list : []).map(cleanRe
   .filter((r) => r && now - Date.parse(r.at) <= STATUS_RENAME_RETENTION_MS)
   .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-STATUS_RENAME_MAX);
 
-/** 保持の中にある改名の記録（古い順）。workspaceId を渡すとそのワークスペースだけ。画面が各ホストから読んで、旧名のままのホストを直すのに使う */
-export async function getStatusRenames({ now = Date.now(), workspaceId } = {}) {
-  const rows = liveRenames((await statusRenames.read()).renames, now);
+/** 読んだ status-renames.json の中身から保持期間内の記録だけを返す（書き込みなし。stopped-read 用） */
+export function filterStatusRenames(raw, { now = Date.now(), workspaceId } = {}) {
+  const rows = liveRenames(raw?.renames, now);
   if (workspaceId === undefined) return rows;
   const wanted = typeof workspaceId === "string" && workspaceId ? workspaceId : null;
   return rows.filter((r) => r.workspaceId === wanted);
+}
+
+/** 保持の中にある改名の記録（古い順）。workspaceId を渡すとそのワークスペースだけ。画面が各ホストから読んで、旧名のままのホストを直すのに使う */
+export async function getStatusRenames({ now = Date.now(), workspaceId } = {}) {
+  return filterStatusRenames(await statusRenames.read(), { now, workspaceId });
 }
 
 /** 人の改名・削除を 1 件残す。to が空なら削除。AI の操作（by が human でない）は残さない */

@@ -16,6 +16,7 @@ const choiceOf = ([id, v]) => ({ id, label: String(v?.label ?? id), ...(v?.note 
 
 export const agentOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'agents.list',
     summary: 'agent:ops.agents.list.summary',
     risk: 'read',
@@ -30,6 +31,7 @@ export const agentOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'agents.models',
     summary: 'agent:ops.agents.models.summary',
     risk: 'read',
@@ -50,6 +52,7 @@ export const agentOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'agents.modes',
     summary: 'agent:ops.agents.modes.summary',
     risk: 'read',
@@ -65,6 +68,7 @@ export const agentOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'agents.efforts',
     summary: 'agent:ops.agents.efforts.summary',
     risk: 'read',
@@ -83,6 +87,7 @@ export const agentOps = [
 
   // ログインしているかだけ。メールアドレス・トークン・資格情報は返さない（ログイン・ログアウトは画面だけ）
   defineOp({
+    whenStopped: 'background',
     id: 'agents.authStatus',
     summary: 'agent:ops.agents.authStatus.summary',
     risk: 'read',

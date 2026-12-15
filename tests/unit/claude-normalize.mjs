@@ -143,7 +143,6 @@ export default function (t) {
   t.ok("結果の来ていない呼び出しは result が null", msgs[2]?.toolCalls?.[1]?.result === null);
   t.ok("isMeta は出さない", !msgs.some((m) => m.text === "注入されたメモ"));
   t.ok("サブエージェントのメッセージは本流に出さない", !msgs.some((m) => m.text === "子"));
-  t.ok("tools（旧形）も並ぶ", msgs[2]?.tools?.join(",") === "Write,Bash");
 
   const nested = transcriptToMessages(
     [{ type: "assistant", uuid: "n1", parent_tool_use_id: "t2", message: { content: [{ type: "text", text: "子" }] } }],

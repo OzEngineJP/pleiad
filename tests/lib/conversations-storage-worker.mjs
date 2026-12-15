@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { readConversationIndex } from "./data-store.mjs";
+import { readConversationIndex, writeConversationIndex } from "./data-store.mjs";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-conv-storage-"));
 process.env.PLEIAD_DATA = scratch;
 
-const convFile = path.join(scratch, "conversations.json");
 const oldData = {
   "migrated-1": {
     backend: "fake",
@@ -19,7 +18,7 @@ const oldData = {
     presents: [{ path: "one.png" }],
   },
 };
-await fs.writeFile(convFile, JSON.stringify(oldData), "utf8");
+writeConversationIndex(scratch, oldData);
 
 const { conversation, createConversation, deleteUnsentConversation } = await import("../../core/conversations.mjs");
 

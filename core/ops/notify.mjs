@@ -1,5 +1,5 @@
 // notify.*: 通知の設定（設定 › 通知）。画面と AI が同じ本体を通る（core/server.mjs の opsNotify）。
-// 返すのは変えた値だけ。スマホの一覧（remoteDevices）は human-onlyなので、AI への返り値に混ぜない。
+// 返すのは変えた値だけ。スマホの一覧は human-onlyなので、AI への返り値に混ぜない。
 // 画面の WS コマンドは、返したあとに設定 › 通知の材料（notifyStatus）を自分で返す。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
@@ -9,6 +9,7 @@ const D = (id, key) => `agent:ops.notify.${id}.${key}`;
 export const notifyOps = [
   // 通知の状態。画面（設定 › 通知）にはスマホの一覧ごと返し、AI・CLI には端末を数だけで返す（一覧は human-only の「リモートのペアリング」）
   defineOp({
+    whenStopped: 'background',
     id: 'notify.status',
     summary: 'agent:ops.notify.status.summary',
     risk: 'read',
@@ -25,6 +26,7 @@ export const notifyOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'notify.setPc',
     summary: 'agent:ops.notify.setPc.summary',
     risk: 'write',
@@ -41,6 +43,7 @@ export const notifyOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'notify.setDevice',
     summary: 'agent:ops.notify.setDevice.summary',
     risk: 'write',

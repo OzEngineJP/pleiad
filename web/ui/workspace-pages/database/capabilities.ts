@@ -54,8 +54,6 @@ export const kindAllowed = (capabilities: PagesCapabilities, kind: PropertyKind)
 export const changeAllowed = (capabilities: PagesCapabilities) =>
   capabilities.propertyChange ?? capabilities.propertyEdit !== false;
 export const structureAllowed = (capabilities: PagesCapabilities) => capabilities.structure !== false;
-export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
-  !capabilities.blocks || capabilities.blocks.includes(block);
 
 /**
  * Asks the host which entries it can save. A host without the operation (NOT_FOUND) has them all;

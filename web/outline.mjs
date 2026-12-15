@@ -6,8 +6,8 @@ import { hash53 } from "./hash53.mjs";
 /** 札に出す発言の抜粋。1 行に畳み、長ければ切る（札は省略で縮むので、全文は title と読み上げ名で渡す） */
 export const excerptOf = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
 
-/** 発言のツール名の並び（toolCalls の名前 → tools の順） */
-export const toolNames = (m) => (m.toolCalls ?? []).map((c) => c.name).concat(m.tools ?? []).join("\0");
+/** 発言のツール名の並び */
+export const toolNames = (m) => (m.toolCalls ?? []).map((c) => c.name).join("\0");
 
 /** 概要の発言か（本文の代わりに指紋 fp を持つ） */
 export const isDigest = (m) => typeof m?.fp === "number";

@@ -54,9 +54,6 @@ export function isolatedHostOk(header, port) {
   return !!match && match[2] === String(port) && (match[1] === 'localhost' || LOCALHOST_MARK.test(match[1]));
 }
 
-/** アプリの出どころと URL */
-export const appOrigin = (mark, port) => `http://${mark}.localhost:${port}`;
-
 /**
  * port が替わったあとの開いているタブ・枠の URL の付け替え（再起動・取り違え・衝突のあと）。
  * @param {object} options

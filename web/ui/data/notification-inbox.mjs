@@ -1,5 +1,6 @@
 import * as z from 'zod/mini';
 import { notificationTarget } from '../../notification-inbox.mjs';
+import { isOwnHost } from '../../host-ref.mjs';
 
 const target = z.looseObject({
   sessionId: z.optional(z.string()), uuid: z.optional(z.string()), channelId: z.optional(z.string()),
@@ -62,7 +63,7 @@ export function createNotificationInbox({ store, invoke, openTarget, narrow = ()
   const read = () => store.getState().notificationInbox;
   /** 読む先（null = 手元）。手元が先 */
   const sources = () => {
-    const extra = invokeOn ? [...new Set(hosts())].filter(id => id && id !== 'local') : [];
+    const extra = invokeOn ? [...new Set(hosts())].filter(id => id && !isOwnHost(id)) : [];
     return [null, ...extra];
   };
   const call = (hostId, op, args) => (hostId ? invokeOn(hostId, op, args) : invoke(op, args));

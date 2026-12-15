@@ -27,15 +27,14 @@ export default async function (t) {
   const authFile = path.join(dir, 'auth.ok');
   const envFile = path.join(dir, 'env.json');
   const saved = {};
-  for (const key of ['PLEIAD_AGY_BIN', 'PLEIAD_DATA', 'PLEIAD_AGY_SUGGEST_HOME', 'PLEIAD_AGY_MODELS_TTL_MS',
-    'PLEIAD_AGY_MODELS_GATE_RETRY_MS', 'PLEIAD_AGY_EMPTY_SUCCESS_MS',
+  for (const key of ['PLEIAD_AGY_BIN', 'PLEIAD_DATA', 'PLEIAD_AGY_MODELS_TTL_MS',
+    'PLEIAD_AGY_MODELS_GATE_RETRY_MS',
     'FAKE_AGY_NEEDS_AUTH', 'FAKE_AGY_AUTH_FILE', 'FAKE_AGY_ARGS_FILE', 'FAKE_AGY_ENV_FILE', 'FAKE_AGY_VERSION', 'FAKE_AGY_MODELS_FAIL', 'FAKE_AGY_DEFAULT_LABEL']) {
     saved[key] = process.env[key];
   }
   // node は PATH から解く（空白を含む実行ファイルのパスは parseCommand を崩す）
   process.env.PLEIAD_AGY_BIN = `node "${FAKE}"`;
   process.env.PLEIAD_DATA = dir;   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
-  process.env.PLEIAD_AGY_SUGGEST_HOME = path.join(dir, 'pleiad-agy-suggest');   // 候補づくりの使い捨ての home も閉じ込める
   process.env.FAKE_AGY_NEEDS_AUTH = '1';
   process.env.FAKE_AGY_AUTH_FILE = authFile;
   process.env.FAKE_AGY_ARGS_FILE = argsFile;

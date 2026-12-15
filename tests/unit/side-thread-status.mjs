@@ -12,6 +12,7 @@ import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 import { createDescribeRoute } from '../../web/frame-describe-route.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
@@ -105,6 +106,8 @@ const dragEvent = (type, store = {}) => ({
 });
 
 export default async function (t) {
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
+  t.after?.(() => setOwnHostSource(null));
   const channel = { id: 'c1', kind: 'channel', name: 'dev' };
   const titleDom = installDom();
   try {
@@ -187,7 +190,7 @@ export default async function (t) {
     dom.restore();
   }
 
-  // ---- 手元の一覧の行から開くとき、行き先のホストは 'local' と明示する（別のホストが同じ ID を名乗っていても手元へ行く）
+  // ---- 手元の一覧の行から開くとき、行き先のホストは 'hostownzzzzzzzzzzzzl56od73' と明示する（別のホストが同じ ID を名乗っていても手元へ行く）
   const openHostDom = installDom();
   try {
     const opened = [];
@@ -198,14 +201,14 @@ export default async function (t) {
     const row = rowOf(root, 's_dup');
     row.treeOpen();
     row.onclick({ target: { closest: () => null } });
-    t.ok('枠が無い面: 行から開くと onOpen に hostId local を渡す（行の onclick も・キーボードの open も）',
-      j2(opened) === j2([['s_dup', null, 'local'], ['s_dup', null, 'local']]), j2(opened));
+    t.ok('枠が無い面: 行から開くと onOpen に hostId に自分のホストの ID を渡す（行の onclick も・キーボードの open も）',
+      j2(opened) === j2([['s_dup', null, 'hostownzzzzzzzzzzzzl56od73'], ['s_dup', null, 'hostownzzzzzzzzzzzzl56od73']]), j2(opened));
     const disconnect = side.connectFrameList('chats', { active: true, navigate: (path, target) => navigated.push([path, target]), closeList: () => {} });
     await Promise.resolve();
     opened.length = 0;
     rowOf(root, 's_dup').treeOpen();
-    t.ok('枠のある面: 行から開くと frame.navigate に hostId local を渡し、onOpen は通らない',
-      j2(navigated) === j2([[['s_dup'], { hostId: 'local' }]]) && !opened.length, j2({ navigated, opened }));
+    t.ok('枠のある面: 行から開くと frame.navigate に自分のホストの ID を渡し、onOpen は通らない',
+      j2(navigated) === j2([[['s_dup'], { hostId: 'hostownzzzzzzzzzzzzl56od73' }]]) && !opened.length, j2({ navigated, opened }));
     disconnect();
   } finally {
     openHostDom.restore();

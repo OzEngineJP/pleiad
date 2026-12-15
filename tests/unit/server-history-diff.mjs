@@ -9,6 +9,7 @@ import path from "node:path";
 import { startServer, ROOT } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
 import { syncRequest, joinReply } from "../../web/history-sync.mjs";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 export const name = "server-history-diff";
 export const title = "loadSession { from }: 応答の量は増えた分に比例し（提示も差分）、合わなければ全量に戻る";
@@ -33,12 +34,12 @@ async function seed(dir, cwd) {
   messages.length = 2000;
   const info = { sessionId: ID, title: "Diff 2000", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
   await fs.writeFile(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-  await fs.writeFile(path.join(dir, "conversations.json"), JSON.stringify({
+  writeConversationIndex(dir, {
     [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: null, base: messages.length },
-  }));
-  await fs.writeFile(path.join(dir, "sessions.json"), JSON.stringify({
+  });
+  writeSessions(dir, {
     [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
-  }));
+  });
   // 提示は、それを出した発言の後に置く（visualize の印の行を持つ AI の発言と対応する）
   const rows = Array.from({ length: 20 }, (_, i) => JSON.stringify({
     at: messages[i * 100 + 2].at, kind: "html", caption: `図 ${i}`, path: null, by: "ai", content: `<div>${`図の中身 ${i} `.repeat(1500)}</div>`,

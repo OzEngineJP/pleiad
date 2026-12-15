@@ -5,11 +5,11 @@ import path from 'node:path';
 import http from 'node:http';
 import {
   LEGACY_ENV_MAP, LEGACY_BOOT_ENV_MAP, BOOT_LEGACY_TO_NEW, LEGACY_SERVER_NAMES, LEGACY_TOOL_NAMES,
-  RESERVED_MCP_NAMES, LEGACY_STORAGE_KEYS, LEGACY_STORAGE_PREFIXES, MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME,
-  STARTUP_URL_RE, adoptLegacyEnv, legacyBootEnv, stripSecretsEnv,
+  RESERVED_MCP_NAMES, LEGACY_STORAGE_KEYS, MAIN_COOKIE_NAME, LEGACY_MAIN_COOKIE_NAME,
+  adoptLegacyEnv, legacyBootEnv, stripSecretsEnv,
   resolveLegacyToolName, normalizeLegacyToolName,
-  isPleiadValue, readLegacyValue, acceptOwnerValueS1,
-  isTaskId, isWorktreeId, isShellRunId, isLegacyId, findLegacyPlyRefs,
+  isPleiadValue, acceptOwnerValueS1,
+  isTaskId, findLegacyPlyRefs,
 } from '../../core/legacy-names.mjs';
 import { createAgentBridge, agentTools } from '../../core/agent-bridge.mjs';
 import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
@@ -98,19 +98,12 @@ export default async function (t) {
   // 3. 値・ID・Cookie・起動出力・localStorage
   {
     t.ok('isPleiadValue は ply / pleiad のみ true', isPleiadValue('ply') && isPleiadValue('pleiad') && !isPleiadValue('native'));
-    t.ok('readLegacyValue は ply → pleiad', readLegacyValue('ply') === 'pleiad' && readLegacyValue('native') === 'native');
     t.ok('acceptOwnerValueS1 は pleiad → ply（S1 書込互換）', acceptOwnerValueS1('pleiad') === 'ply' && acceptOwnerValueS1('ply') === 'ply');
 
     const uuid = '11111111-2222-3333-4444-555555555555';
     t.ok('isTaskId は新旧両方を受ける', isTaskId(`pleiad-task-${uuid}`) && isTaskId(`ply-task-${uuid}`) && !isTaskId('other-task'));
-    t.ok('isWorktreeId は新旧両方を受ける', isWorktreeId('pleiad-a1b2') && isWorktreeId('ply-1de0') && !isWorktreeId('main'));
-    t.ok('isShellRunId は新旧両方を受ける', isShellRunId(`pleiad-${uuid}`) && isShellRunId(`ply-${uuid}`));
-    t.ok('isLegacyId は旧形式だけ true', isLegacyId(`ply-task-${uuid}`) && isLegacyId('ply-1de0') && !isLegacyId(`pleiad-task-${uuid}`));
 
     t.ok('Cookie 名の新旧定数が正しい', MAIN_COOKIE_NAME === 'pleiad_token' && LEGACY_MAIN_COOKIE_NAME === 'agent_host_token');
-    t.ok('STARTUP_URL_RE は新旧両方の起動出力を受ける',
-      STARTUP_URL_RE.exec('  pleiad      http://127.0.0.1:4123/')?.[1] === '4123'
-      && STARTUP_URL_RE.exec('  agent-host  http://127.0.0.1:5234/')?.[1] === '5234');
 
     const local = memoryStorage({ 'agent-host-theme': 'dark', 'agent-host-lang': 'en', 'pleiad-lang': 'ja' });
     const session = memoryStorage({ 'ply-version-reload': '1' });
@@ -124,8 +117,7 @@ export default async function (t) {
     const allWebKeys = { ...LEGACY_LOCAL_STORAGE_KEYS, ...LEGACY_SESSION_STORAGE_KEYS };
     t.ok('web/legacy-storage.mjs と core/legacy-names.mjs のストレージ表が一致する（個別のキー・接頭辞の両方、過不足なし）',
       Object.keys(LEGACY_STORAGE_KEYS).length === Object.keys(allWebKeys).length
-      && Object.keys(LEGACY_STORAGE_KEYS).every(k => allWebKeys[k] === LEGACY_STORAGE_KEYS[k])
-      && JSON.stringify(LEGACY_STORAGE_PREFIXES) === JSON.stringify(LEGACY_SESSION_STORAGE_PREFIXES));
+      && Object.keys(LEGACY_STORAGE_KEYS).every(k => allWebKeys[k] === LEGACY_STORAGE_KEYS[k]));
     t.ok('ストレージの表に ply-message-receipts（localStorage）と ply-update-notice（sessionStorage）がある',
       LEGACY_LOCAL_STORAGE_KEYS['ply-message-receipts'] === 'pleiad-message-receipts'
       && LEGACY_SESSION_STORAGE_KEYS['ply-update-notice'] === 'pleiad-update-notice');

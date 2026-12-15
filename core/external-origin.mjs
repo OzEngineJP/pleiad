@@ -10,8 +10,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-export const ORIGIN_PLACES = Object.freeze(['terminal', 'app', 'vscode', 'unknown']);
-
 const PLEIAD = Object.freeze({ by: 'pleiad' });
 const external = (place) => ({ by: 'external', place });
 const automated = (place = 'terminal') => ({ by: 'automated', place });

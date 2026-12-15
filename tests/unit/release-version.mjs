@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  betaVersion, cancelOlderRuns, commitDateJst, latestPublishedVersion, latestReleaseVersion, planBeta, priorBetaChain, publishGuard, shippingChanges, stampBeta,
+  betaVersion, commitDateJst, latestPublishedVersion, latestReleaseVersion, planBeta, priorBetaChain, publishGuard, shippingChanges, stampBeta,
 } from '../../scripts/release-version.mjs';
 import { betaBaseAfterStable, betaBaseText, readBetaBase } from '../../scripts/release-files.mjs';
 import { aggregateNotes, isShippingPath, validateFragment } from '../../scripts/release-notes-fragments.mjs';
@@ -67,8 +67,9 @@ export default async function (t) {
   t.ok('版 = base-beta.(起点の番号 + 進んだ commit 数)', betaVersion({ base: '0.49.1', number: 48 }, 1) === '0.49.1-beta.49' && betaVersion({ base: '0.50.0', number: 0 }, 7) === '0.50.0-beta.7');
   t.ok('進んだ commit が 0 以下・小数なら版を作らない', [0, -1, 1.5, NaN].every((n) => throws(() => betaVersion({ base: '1.0.0', number: 0 }, n)) !== null));
   t.ok('正式版の次の起点は X.Y.(Z+1)・起点のタグは正式版・番号は 0', JSON.stringify(betaBaseAfterStable('0.50.3')) === JSON.stringify({ base: '0.50.4', anchor: 'v0.50.3', number: 0 }) && throws(() => betaBaseAfterStable('0.50.3-beta.1')) !== null);
+  const stable = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const repoBase = readBetaBase(ROOT);
-  t.ok('リポジトリの起点ファイルは、今の最新の β（0.49.1-beta.48）から数える', repoBase.base === '0.49.1' && repoBase.anchor === 'v0.49.1-beta.48' && repoBase.number === 48, JSON.stringify(repoBase));
+  t.ok('先行版の起点はリポジトリの正式版と一致する', betaBaseText(repoBase) === betaBaseText(betaBaseAfterStable(stable)), JSON.stringify(repoBase));
 
   // ---- 出荷物の範囲 ----
   t.ok('出荷物: core・web・desktop・mobile・relay・bin・packages・skills・配布の設定は対象', ['core/a.mjs', 'web/a.mjs', 'desktop/a.cjs', 'mobile/a.ts', 'relay/a.mjs', 'bin/pleiad.mjs', 'packages/design-tokens/tokens.json', 'skills/visualize/SKILL.md', 'electron-builder.yml', 'package.json'].every(isShippingPath));
@@ -93,9 +94,19 @@ export default async function (t) {
     const plan = planBeta({ root: dir, sha: ship, before: docs });
     t.ok('plan: 出荷物が変わる push は、起点から数えた版（48 + 2）で先行版にする', plan.release === true && plan.version === '0.49.1-beta.50' && plan.tag === 'v0.49.1-beta.50' && plan.since === 'v0.49.1-beta.48', JSON.stringify(plan));
     t.ok('plan: before が無い・全部 0（新しい branch・強制 push）ときは、前のタグからの差で出荷物を見る', planBeta({ root: dir, sha: ship, before: '0'.repeat(40) }).release === true && planBeta({ root: dir, sha: ship, before: null }).release === true && planBeta({ root: dir, sha: docs, before: null }).release === false);
-    put(dir, 'docs/b.md', 'doc2\n');
-    const prCommit = commit(dir, 'second');
-    t.ok('plan: 同じ起点なら commit が進むほど番号は増える（飛んでもよい・減らない）', planBeta({ root: dir, sha: prCommit, before: ship }).release === false && betaVersion(readBetaBase(dir), 3) === '0.49.1-beta.51');
+    put(dir, 'tests/b.mjs', '// test');
+    const prCommit = commit(dir, 'tests only');
+    const next = { root: dir, sha: prCommit, before: ship };
+    const published = new Set([plan.since]);
+    const pending = planBeta({ ...next, published });
+    t.ok('plan: 保留中の出荷変更を試験だけの push が置き換えても次の版に含める', pending.release && pending.version === '0.49.1-beta.51' && pending.since === plan.since);
+    git(dir, 'tag', plan.tag, ship);
+    const retry = planBeta({ ...next, published });
+    t.ok('plan: タグ作成後に公開が失敗しても、次の試験だけの push で前の公開から拾う', retry.release && retry.since === plan.since);
+    published.add(plan.tag);
+    const done = planBeta({ ...next, published });
+    t.ok('plan: 公開が完了していれば試験だけの後続は出さない', !done.release && done.since === plan.tag);
+    git(dir, 'tag', '-d', plan.tag);
     t.ok('plan: git の履歴だけで決まる（何度呼んでも同じ）', JSON.stringify(planBeta({ root: dir, sha: ship, before: docs })) === JSON.stringify(plan));
 
     // 版の commit だけの push（正式版・手で打った β）は、その版のタグの run に任せる
@@ -245,23 +256,6 @@ export default async function (t) {
     return e !== null && e.message.includes('v0.49.1-beta.50') && e.message.includes('Resource not accessible');
   })());
   t.ok('latestPublishedVersion: draft を除いて最新を選ぶ', latestPublishedVersion([rel('v0.49.1-beta.9'), rel('v0.49.1-beta.10'), rel('v0.49.1-beta.11', true)]) === '0.49.1-beta.10' && latestPublishedVersion([]) === null);
-
-  // ---- 古い run の取り消し ----
-  const cancels = [];
-  const runs = [{ databaseId: 10, status: 'in_progress' }, { databaseId: 11, status: 'queued' }, { databaseId: 12, status: 'in_progress' }, { databaseId: 13, status: 'completed' }, { databaseId: 20, status: 'queued' }];
-  const publishStatus = { 10: 'in_progress', 11: 'queued', 12: 'waiting', 13: 'completed', 20: 'queued' };
-  const runGh = (args) => {
-    const a = args.join(' ');
-    if (a.startsWith('run list')) return { ok: true, out: JSON.stringify(runs), err: '' };
-    const view = /^run view (\d+)/.exec(a);
-    if (view) return { ok: true, out: JSON.stringify({ jobs: [{ name: 'windows', status: 'in_progress' }, { name: 'publish', status: publishStatus[view[1]] }] }), err: '' };
-    const cancel = /^run cancel (\d+)/.exec(a);
-    if (cancel) { cancels.push(Number(cancel[1])); return { ok: true, out: '', err: '' }; }
-    return { ok: false, out: '', err: '' };
-  };
-  const cancelled = cancelOlderRuns({ repo: 'o/r', runId: 15, gh: runGh });
-  t.ok('古い run の取り消し: 自分より古く、公開が始まっていない run だけを取り消す（公開中・終わった run・新しい run は触らない）', JSON.stringify(cancelled) === JSON.stringify([11, 12]) && JSON.stringify(cancels) === JSON.stringify([11, 12]), JSON.stringify([cancelled, cancels]));
-  t.ok('古い run の取り消し: 一覧が読めなくても何もせず終わる', cancelOlderRuns({ repo: 'o/r', runId: 15, gh: () => ({ ok: false, out: '', err: 'x' }) }).length === 0);
 
   // ---- 断片の形 ----
   t.ok('断片: 見える変更は section と 1〜2 行の items で通る', validateFragment('a-pr.json', visible()).length === 0 && validateFragment('a-pr.json', visible({ items: ['1 行目', '2 行目'] })).length === 0);

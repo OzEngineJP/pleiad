@@ -122,11 +122,12 @@ async (page, { url, work: REPO }) => {
   // ---- 4. 待ちが 150ms を超えたら線・印・骨組み。届いたら消える（PC の幅）
   delay.preview = 1600;
   await address(SRC);
-  await page.waitForTimeout(450);
+  // ファイルの読み込み表示は、外側のタブより後にページが描画を始めてから出る。
+  const sf = await waitFrame(/app\.js/);
+  await sf.waitForSelector('.sk', { timeout: 8000 });
   check(await page.locator('.bu-load:not([hidden])').count() === 1, 'PC の幅でもアドレスバーの下に読み込み線が出る');
   check(await page.locator('.bu-tab .bu-loading').count() >= 1, 'ファイルのタブにも脈の印が付く');
   const host = page.locator('.bu-page-host[aria-busy="true"]');   // 本体側の入れ物（右の欄のページの箱）
-  const sf = await waitFrame(/app\.js/);
   check(await sf.locator('.sk[aria-hidden="true"]').count() >= 1, 'ファイルのページの中身の位置に骨組みが出る（押せず読み上げない）');
   check(await sf.locator('#content[aria-busy="true"]').count() === 1, 'ページの入れ物（#content）に aria-busy が付く');
   check(await host.count() === 1, '本体側の入れ物（.bu-page-host）にも aria-busy が付く');

@@ -34,12 +34,10 @@ export const LEGACY_ENV_MAP = Object.freeze({
   AGENT_HOST_WAITING_TRACE: 'PLEIAD_WAITING_TRACE',
 
   // 利用者・運用・サーバーの設定
-  AGENT_HOST_ADOPT_HOLDER: 'PLEIAD_ADOPT_HOLDER',
   AGENT_HOST_AGENT_BROWSER_PRESTART: 'PLEIAD_AGENT_BROWSER_PRESTART',
   AGENT_HOST_AGY_BACKGROUND_MS: 'PLEIAD_AGY_BACKGROUND_MS',
   AGENT_HOST_AGY_BIN: 'PLEIAD_AGY_BIN',
   AGENT_HOST_AGY_CANCEL_MS: 'PLEIAD_AGY_CANCEL_MS',
-  AGENT_HOST_AGY_EMPTY_SUCCESS_MS: 'PLEIAD_AGY_EMPTY_SUCCESS_MS',
   AGENT_HOST_AGY_IDLE_MS: 'PLEIAD_AGY_IDLE_MS',
   AGENT_HOST_AGY_LOGIN_MS: 'PLEIAD_AGY_LOGIN_MS',
   AGENT_HOST_AGY_MODELS_GATE_RETRY_MS: 'PLEIAD_AGY_MODELS_GATE_RETRY_MS',
@@ -47,7 +45,6 @@ export const LEGACY_ENV_MAP = Object.freeze({
   AGENT_HOST_AGY_SAVE_MS: 'PLEIAD_AGY_SAVE_MS',
   AGENT_HOST_AGY_START_MS: 'PLEIAD_AGY_START_MS',
   AGENT_HOST_AGY_STOP_WAIT_MS: 'PLEIAD_AGY_STOP_WAIT_MS',
-  AGENT_HOST_AGY_SUGGEST_HOME: 'PLEIAD_AGY_SUGGEST_HOME',
   AGENT_HOST_BACKENDS: 'PLEIAD_BACKENDS',
   AGENT_HOST_CHROME_USER_DATA: 'PLEIAD_CHROME_USER_DATA',
   AGENT_HOST_CLAUDE_BIN: 'PLEIAD_CLAUDE_BIN',
@@ -82,7 +79,6 @@ export const LEGACY_ENV_MAP = Object.freeze({
   AGENT_HOST_GROK_POLL_MS: 'PLEIAD_GROK_POLL_MS',
   AGENT_HOST_ISOLATED_PORT: 'PLEIAD_ISOLATED_PORT',
   AGENT_HOST_LOCALE: 'PLEIAD_LOCALE',
-  AGENT_HOST_MAX_TURNS: 'PLEIAD_MAX_TURNS',
   AGENT_HOST_NOTIFY_MIN_TURN_MS: 'PLEIAD_NOTIFY_MIN_TURN_MS',
   AGENT_HOST_OFFLINE_MINUTES: 'PLEIAD_OFFLINE_MINUTES',
   AGENT_HOST_OFFLINE_REPEAT_MINUTES: 'PLEIAD_OFFLINE_REPEAT_MINUTES',
@@ -292,9 +288,6 @@ export function normalizeLegacyToolName(name) {
 /** 保存された値で Pleiad を指すか（S1/S2 の読み取りで新旧両方を認める） */
 export const isPleiadValue = (value) => value === 'ply' || value === 'pleiad';
 
-/** S2 以降で 'ply' を 'pleiad' へ読み替える preprocess 用の関数 */
-export const readLegacyValue = (value) => (value === 'ply' ? 'pleiad' : value);
-
 /** S1（書くのは旧の形 'ply' のまま）の zod preprocess 用: 新名 'pleiad' も受け付けて 'ply' にそろえる */
 export const acceptOwnerValueS1 = (value) => (value === 'pleiad' ? 'ply' : value);
 
@@ -304,25 +297,10 @@ export const isTaskId = (id) => typeof id === 'string' && TASK_ID_RE.test(id);
 
 /** worktree ID（新旧両方） */
 export const WORKTREE_ID_RE = /^(?:pleiad|ply)-[0-9a-f]{4,12}$/;
-export const isWorktreeId = (id) => typeof id === 'string' && WORKTREE_ID_RE.test(id);
-
-/** シェル実行の runId（新旧両方） */
-export const SHELL_RUN_ID_RE = /^(?:pleiad|ply)-[0-9a-f-]{36}$/;
-export const isShellRunId = (id) => typeof id === 'string' && SHELL_RUN_ID_RE.test(id);
-
-/** 旧形式の ID か（ply-task- / ply-<hex> / ply-<uuid>） */
-export const isLegacyId = (id) => typeof id === 'string' && (
-  /^ply-task-[0-9a-f-]{36}$/.test(id) ||
-  /^ply-[0-9a-f]{4,12}$/.test(id) ||
-  /^ply-[0-9a-f-]{36}$/.test(id)
-);
 
 /** 本体の認証 Cookie（新名・旧名） */
 export const MAIN_COOKIE_NAME = 'pleiad_token';
 export const LEGACY_MAIN_COOKIE_NAME = 'agent_host_token';
-
-/** 起動出力の URL 行（新旧両方の接頭辞を受ける正規表現） */
-export const STARTUP_URL_RE = /(?:agent-host|pleiad)\s+http:\/\/[^:]+:(\d+)\//;
 
 /** localStorage / sessionStorage の旧キー → 新キー（S1 で 1 回写し、旧キーはダウングレード用に S3 まで残す） */
 export const LEGACY_STORAGE_KEYS = Object.freeze({
@@ -350,11 +328,6 @@ export const LEGACY_STORAGE_KEYS = Object.freeze({
   'ply-update-notice': 'pleiad-update-notice',
   'ply-version-reload': 'pleiad-version-reload',
   'ply-voice-debug': 'pleiad-voice-debug',
-});
-
-/** 接頭辞つきの動くキー（sessionStorage）。接頭辞が合う旧キーを、後ろの部分をそのままに新しい接頭辞へ写す */
-export const LEGACY_STORAGE_PREFIXES = Object.freeze({
-  'ply-update-deferred:': 'pleiad-update-deferred:',
 });
 
 /** 利用者の指示・Skill ファイルから旧 MCP 名（ply_*）を検出する正規表現（context-scan 用） */

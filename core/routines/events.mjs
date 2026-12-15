@@ -5,6 +5,8 @@
 //                                                            委譲の子の会話は server.mjs が onSessionDone に渡さない
 //   matchingRoutines(routines, { on, sessionId, sessionWorkspace?, routineWorkspace? }) → Routine[]  … 有効（paused でない）なイベントのルーティンで、on と対象（scope）が当たるもの。
 //                                                            ワークスペースを渡すと、ルーティンと同じワークスペースの会話だけ
+import { sameWorkspace } from '../../web/workspace-key.mjs';
+
 export const eventOfOutcome = (outcome) => (outcome === 'ok' ? 'done' : outcome === 'error' ? 'failed' : null);
 
 /** sidecar の `bot`（SessionBot）があれば bot の側の会話。kind を問わない（thread・dm・routine・learner のどれも対象にしない） */
@@ -19,7 +21,7 @@ export const fromBotSide = (sidecarBot) => Boolean(sidecarBot?.botId);
 export function matchingRoutines(routines, { on, sessionId, sessionWorkspace, routineWorkspace }) {
   return routines.filter((r) => {
     if (r.paused || r.trigger?.kind !== 'event' || r.trigger.on !== on) return false;
-    if (routineWorkspace && (routineWorkspace(r) ?? null) !== (sessionWorkspace ?? null)) return false;
+    if (routineWorkspace && !sameWorkspace({ workspaceId: routineWorkspace(r) }, { workspaceId: sessionWorkspace })) return false;
     const { scope } = r.trigger;
     return scope === 'all' || (Array.isArray(scope?.sessionIds) && scope.sessionIds.includes(sessionId));
   });

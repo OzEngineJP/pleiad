@@ -21,6 +21,7 @@ export default async function (t) {
     const events = [], rows = [], posts = [], reads = [], botRows = [];
     let speech, summarySignal, memoryReads = 0, fast = false;
     const prompts = [];
+    const failures = [];
     const background = Promise.withResolvers();
     const source = { kind: 'post', channelId: 'ch', postId: 'existing', quote: 'Friday' };
     const entry = { tier: 'always', text: 'private note', sources: [source] };
@@ -29,6 +30,7 @@ export default async function (t) {
     };
     const translate = i18n.getFixedT(kind === 'thread' ? 'ja' : 'en');
     const turns = createCallBots({
+      log(event, fields) { failures.push({ event, ...fields }); },
       replyRoute: () => ({
         endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
         fetchImpl: async (_url, options) => {
@@ -40,8 +42,7 @@ export default async function (t) {
             if (posts.length === 2) return new Response(null, { status: 500 });
             chunks = ['Finished.'];
           }
-          if (prompt.endsWith('Send it')) chunks = ['Send the report to Sam?'];
-          if (prompt.endsWith('Yes')) chunks = ['[[task]] Send report to Sam\nOK.'];
+          if (prompt.endsWith('Send it')) chunks = ['[[task]] Send report to Sam\nOK.'];
           if (prompt.endsWith('Mid')) chunks = ['Sure. Let me look. [[ta', 'sk]] Look at logs\nOn it.'];
           if (prompt.endsWith('FailMid')) chunks = ['I will look. [[ta', 'sk]] Look at failure\nDo not say this.'];
           if (prompt.endsWith('Another')) chunks = ['[[task]] Check logs\nOK.'];
@@ -86,6 +87,9 @@ export default async function (t) {
         botReason: async () => null, botReady: () => true, prepareBot: async () => {}, endBots() {},
         onSpeech(fn) { speech = fn; },
         async speakBot({ text, stream, signal, played, started }) {
+          if (kind === 'failure' && text === translate('channels:call.v2.bot.greeting', { name: bot.name })) {
+            throw new DOMException('', 'TimeoutError');
+          }
           if (stream) text = (await Array.fromAsync(stream)).join('');
           started();
           played(text);
@@ -101,6 +105,13 @@ export default async function (t) {
     const actor = { connId: 'a', workspaceId: null };
     await turns.start(actor, ref, null, chat && room.kind === 'channel' ? chat : null);
     if (kind !== 'dm') await turns.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: bot.id });
+    if (kind === 'failure') {
+      await new Promise(resolve => setImmediate(resolve));
+      const view = turns.live(ref.callId).bots[0];
+      t.ok('挨拶の読み上げ失敗は一度だけ記録してエラーを表示する', !events.length && !botRows.length
+        && failures.length === 1 && failures[0].event === 'call.reply_failed' && failures[0].kind === 'greeting'
+        && failures[0].attempt === 1 && view.status === 'error' && view.reason === 'tts');
+    }
     const input = { callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Check dates',
       speaker: { kind: 'person', id: 'user', name: 'A' } } };
     const say = text => turns.onHumanFinal({ ...input, row: { ...input.row, id: text, text } });
@@ -153,13 +164,10 @@ export default async function (t) {
       background.resolve('Friday deadline');
       await new Promise(setImmediate);
       await say('Send it');
-      t.ok('変更の対象と内容を確認する指示があり、確認中は渡さない',
-        prompts.at(-1).includes('restate the target and content') && prompts.at(-1).includes('requester explicitly confirms')
-        && events.at(-1) === 'Send the report to Sam?' && posts.length === 1);
-      await say('Yes');
-      t.ok('肯定と確認のやり取りを添えて依頼を渡す', posts.length === 2 && posts[1].text.includes('Send report to Sam')
-        && posts[1].text.includes('Send the report to Sam?') && posts[1].text.includes('A: Yes'));
-      t.ok('参加時の要点を読み直さず毎回使う', memoryReads === 1 && prompts.slice(-2).every(p => p.includes('Friday deadline')));
+      t.ok('変更や外部への操作でも追加の確認手順を課さず、依頼を直接渡す',
+        !prompts.at(-1).includes('restate the target and content') && !prompts.at(-1).includes('requester explicitly confirms')
+        && posts.length === 2 && posts[1].text.includes('Send report to Sam') && posts[1].text.includes('A: Send it'));
+      t.ok('参加時の要点を読み直さず毎回使う', memoryReads === 1 && prompts.at(-1).includes('Friday deadline'));
       host.callTaskState(['item2'], 'done', 'Sent. Delivered. Confirmed. ' + 'More details. '.repeat(20));
       await new Promise(setImmediate);
       t.ok('要約の一時的な失敗ではキーの案内を出さず本文の先頭を読む',
@@ -194,7 +202,7 @@ export default async function (t) {
       t.ok('作業の記録（依頼した・作業中・終わった）が文脈に入り、事実だけを言う指示がある',
         last.includes('Task record: requested "Send report to Sam"') && last.includes('Task record: working on "Look at logs"')
         && last.includes('Task record: done "Check logs": Both finished.')
-        && last.includes('Task record:" are the only facts') && last.includes('MUST write the [[task]] marker')
+        && last.includes('Task record:" are the recorded status') && last.includes('A [[task]] marker requests work and does not establish completion')
         && last.includes('never in both places') && last.includes('Sure. Let me look.') && !last.includes('On it.'));
 
       // 受け付けの一言より先に結果が出ていたら、受け付けは読まない。

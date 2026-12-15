@@ -10,12 +10,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, startServer } from '../lib/server.mjs';
 import { assertNotGuarded, guardedDirectories } from '../../core/test-guard.mjs';
+import { readSessions, writeSessions } from '../lib/data-store.mjs';
 
 export const name = 'test-guard';
 export const title = '再発防止: テスト中に本物の既定のデータ置き場を開こうとすると例外（DB・ロック・移行・設定）。run.mjs は置き場を一時ディレクトリへ向ける';
 
 const url = file => pathToFileURL(path.join(ROOT, file)).href;
-const tree = dir => fs.readdirSync(dir, { recursive: true }).map(String).sort();
+// 読むだけで SQLite が作る -wal・-shm は、置き場の中身の変化に数えない
+const tree = dir => fs.readdirSync(dir, { recursive: true }).map(String).filter(name => !/-(wal|shm)$/.test(name)).sort();
 const throws = fn => { try { fn(); return null; } catch (e) { return e; } };
 
 /** 偽の家（USERPROFILE・HOME）で子プロセスを走らせる。守る置き場は偽の家の .pleiad。本物には届かない */
@@ -51,12 +53,12 @@ export default async function (t) {
     const inherited = await new Promise(resolve => execFile(process.execPath, ['-e', 'console.log(JSON.stringify([process.env.AGENT_HOST_DATA, process.env.PLEIAD_TEST_GUARD_HOME]))'], (error, stdout) => resolve(JSON.parse(stdout))));
     t.ok('子プロセスは AGENT_HOST_DATA と守る置き場を引き継ぐ', inherited[0] === process.env.AGENT_HOST_DATA && inherited[1] === process.env.PLEIAD_TEST_GUARD_HOME);
 
-    // ---- 守っている置き場を開こうとすると、中身に触れずに例外（偽の家。形式 1 の JSON を置いておき、移行されないことを見る）
+    // ---- 守っている置き場を開こうとすると、中身に触れずに例外（偽の家。今の形式のデータを置いておき、中身が変わらないことを見る）
     const fakeHome = path.join(root, 'fake-home');
     const data = path.join(fakeHome, '.pleiad');
     await fsp.mkdir(data, { recursive: true });
-    await fsp.writeFile(path.join(data, 'sessions.json'), '{"keep":{"title":"本物の代わり"}}');
-    await fsp.writeFile(path.join(data, 'data-schema.json'), '{"schema":1}\n');
+    writeSessions(data, { keep: { title: '本物の代わり' } });
+    const schemaText = fs.readFileSync(path.join(data, 'data-schema.json'), 'utf8');
     const before = tree(data);
     const attempts = {
       'store.get（既定の置き場。開いただけで移行が走る作りだった）': "const store = await import(process.env.CORE + '/store.mjs'); await store.get('x');",
@@ -74,7 +76,7 @@ export default async function (t) {
       t.ok(`${label}: 守っている置き場を開こうとすると例外（コード TEST_GUARD）`, result.code !== 0 && /test guard/.test(result.stderr), result.stderr.slice(0, 200));
     }
     t.ok('どの試みでも、守っている置き場の中身は 1 つも変わらない（移行されず、DB・ロックも作られない）', JSON.stringify(tree(data)) === JSON.stringify(before)
-      && fs.readFileSync(path.join(data, 'sessions.json'), 'utf8') === '{"keep":{"title":"本物の代わり"}}' && fs.readFileSync(path.join(data, 'data-schema.json'), 'utf8') === '{"schema":1}\n', tree(data).join(','));
+      && readSessions(data).keep?.title === '本物の代わり' && fs.readFileSync(path.join(data, 'data-schema.json'), 'utf8') === schemaText, tree(data).join(','));
 
     // 置き場を指定すれば（守っていない）、同じ操作が通る
     const ok = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.setMeta('x', { title: 'y' }); console.log('ok'); store.closeStore();", { AGENT_HOST_DATA: path.join(root, 'other-data') });
@@ -82,14 +84,14 @@ export default async function (t) {
     const same = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.get('x');", { AGENT_HOST_DATA: data });
     t.ok('AGENT_HOST_DATA で本物に向けても、例外（置き場の指定では回避できない）', same.code !== 0 && /test guard/.test(same.stderr) && JSON.stringify(tree(data)) === JSON.stringify(before));
     const off = await inFakeHome(fakeHome, "const store = await import(process.env.CORE + '/store.mjs'); await store.setMeta('x', { title: 'y' }); console.log('ok'); store.closeStore();", { PLEIAD_TEST_GUARD_HOME: '' });
-    t.ok('守る置き場が空なら、これまでどおり開く（普段の起動は変わらない）。ただしこの確認は偽の家だけ', off.code === 0 && fs.existsSync(path.join(data, 'pleiad.db')));
+    t.ok('守る置き場が空なら、これまでどおり開く（普段の起動は変わらない）。ただしこの確認は偽の家だけ', off.code === 0 && readSessions(data).x?.title === 'y');
 
     // ---- サーバーを子プロセスで立てるテストにも効く: 守っている置き場を指す起動は、移行せずに終わる
     const serverHome = path.join(root, 'server-home');
     const serverData = path.join(serverHome, '.pleiad');
     await fsp.mkdir(serverData, { recursive: true });
-    await fsp.writeFile(path.join(serverData, 'sessions.json'), '{"keep":{"title":"サーバー"}}');
-    await fsp.writeFile(path.join(serverData, 'data-schema.json'), '{"schema":1}\n');
+    writeSessions(serverData, { keep: { title: 'サーバー' } });
+    const serverSchemaText = fs.readFileSync(path.join(serverData, 'data-schema.json'), 'utf8');
     const serverBefore = tree(serverData);
     // テストの補助（startServer）は、守っている置き場に prefs.json を置くことも、サーバーを立てることもしない
     const helper = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TEST_GUARD_HOME: serverData }, dataDir: serverData, timeoutMs: 30_000 }).then(server => { server.stop(); return null; }, e => e);
@@ -99,7 +101,7 @@ export default async function (t) {
       env: { ...process.env, PLEIAD_PORT: '0', PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja', USERPROFILE: serverHome, HOME: serverHome, PLEIAD_TEST_GUARD_HOME: serverData, PLEIAD_DATA: serverData } },
       (error, stdout, stderr) => resolve({ code: error ? error.code ?? 1 : 0, stderr })));
     t.ok('サーバー本体も、守っている置き場なら起動せず（終了コード ≠ 0）、置き場に触れない（移行・DB・ロック・prefs.json が作られない）', child.code !== 0 && /test guard/.test(child.stderr) && JSON.stringify(tree(serverData)) === JSON.stringify(serverBefore)
-      && fs.readFileSync(path.join(serverData, 'data-schema.json'), 'utf8') === '{"schema":1}\n', JSON.stringify({ code: child.code, after: tree(serverData) }));
+      && fs.readFileSync(path.join(serverData, 'data-schema.json'), 'utf8') === serverSchemaText, JSON.stringify({ code: child.code, after: tree(serverData) }));
   } finally {
     await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
   }

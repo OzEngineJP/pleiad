@@ -1,3 +1,4 @@
+import { isOwnHost, noHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { settleForSend } from './host-router.mjs';
 import { creationGate } from './workspace-hosts.mjs';
@@ -5,19 +6,36 @@ import { openDialog, closeDialog } from './motion.mjs';
 
 const READ_TIMEOUT_MS = 3000; // wait: 設定の読み取りが返らなくても、bot の面の一覧を押せないままにしない
 
-// 停止中は bots.enabled も読めない。作成の確定時に、作成先の口の状態を見て、送信と同じ順で起こしてから設定を確認する。
+// 停止中は bots.enabled も一斉メンションのプレビューも読めない。先に宛先を起こす。
 // 案内つきの停止（blocked）は、起こさずに止める。
-export function requestCreation(host, at, anchor = undefined) {
-  const gate = creationGate(host.hostConnections, host.plusHost?.status, at);
-  if (gate === 'blocked') return false;
-  const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
-  const check = () => !enablement || enablement.request(anchor, { throwOnError: true });
-  if (!gate) return check();
-  const connection = host.hostConnections.hostConnection(at);
-  return Promise.resolve(settleForSend(connection)).then(() => {
+// 初回起動では作成先の実 ID がここで決まる。起動前の印を設定の確認や作成に使わない。
+export async function waitForBotHost(host, at) {
+  const status = host.plusHost?.status;
+  const gate = creationGate(host.hostConnections, status, at);
+  if (gate === 'blocked') return null;
+  const fresh = status?.freshCloud && status.host?.id === at;
+  const account = status?.accountId;
+  const tenant = status?.tenant?.id;
+  if (gate) {
+    const connection = host.hostConnections.hostConnection(at);
+    await settleForSend(connection);
     if (connection.state !== 'ready') throw new Error(t('channels:bot.hostUnavailable'));
-    return check();
-  });
+  }
+  if (fresh) {
+    const current = host.plusHost.status;
+    if (current.tenant?.id !== tenant || current.accountId !== account || current.host?.kind !== 'cloud'
+        || !isOwnHost(current.host.id)) throw noHost('first cloud');
+    at = current.host.id;
+  }
+  return at;
+}
+
+export async function requestBotAccess(host, at, anchor = undefined) {
+  at = await waitForBotHost(host, at);
+  if (!at) return null;
+  const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
+  if (enablement && !await enablement.request(anchor, { throwOnError: true })) return null;
+  return at;
 }
 
 export function createBotEnablement(invoke) {
@@ -110,14 +128,14 @@ export function createBotEnablement(invoke) {
         if (!answer) throw new Error(t('channels:bot.hostUnavailable'));
         return answer === 'cancelled' ? false : answer;
       }).finally(() => { checking = null; });
-      // 作成欄では読み取りの失敗と取り消しを区別する。
+      // 作成・投稿では読み取りの失敗と取り消しを区別する。
       return throwOnError ? checking : checking.catch(() => false);
     },
   };
 }
 
 /**
- * ホストごとの「bot を使う」の確認（botEnabled はホストごとの設定）。手元は local をそのまま返し、ほかのホストはそのホストの口で読み書きする。
+ * ホストごとの「bot を使う」の確認（botEnabled はホストごとの設定）。自分のホストは local をそのまま返し、ほかのホストはそのホストの口で読み書きする。
  * ほかの PC に作る bot・ルーティンや、ほかの PC のチャンネルへの投稿で、この PC の bot を ON にしない
  * @param {ReturnType<typeof createBotEnablement>|null|undefined} local
  * @param {(hostId: string, op: string, args?: object) => Promise<any>} invokeOn
@@ -128,7 +146,8 @@ export function createHostBotEnablements(local, invokeOn, { ownHostId = () => nu
   const byHost = new Map();
   return (hostId) => {
     if (!local) return null;
-    if (!hostId || hostId === 'local' || hostId === ownHostId()) return local;
+    if (!hostId) throw noHost('botEnablement');
+    if (hostId === ownHostId()) return local;
     if (!byHost.has(hostId)) byHost.set(hostId, create((op, args) => invokeOn(hostId, op, args)));
     return byHost.get(hostId);
   };

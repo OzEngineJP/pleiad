@@ -34,6 +34,7 @@ export const patchText = (hunks) => (hunks ?? []).map((h) => [h.header, ...(h.li
 
 export const gitOps = [
   defineOp({
+    whenStopped: 'background',
     id: 'git.status', summary: 'agent:ops.git.status.summary', risk: 'read',
     input: z.object({ sessionId, cwd, fresh: z.boolean().optional().describe(D('status', 'fresh')) }),
     output: z.object({ git: loose.nullable() }),
@@ -42,6 +43,7 @@ export const gitOps = [
     handler: (ctx, args) => run(ctx, () => ctx.git.status({ ...args, ...where(ctx, args) })),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'git.changes', summary: 'agent:ops.git.changes.summary', risk: 'read',
     input: z.object({
       sessionId, cwd,
@@ -68,6 +70,7 @@ export const gitOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'git.diff', summary: 'agent:ops.git.diff.summary', risk: 'read',
     input: z.object({
       sessionId, cwd,
@@ -98,6 +101,7 @@ export const gitOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'git.history', summary: 'agent:ops.git.history.summary', risk: 'read',
     input: z.object({
       sessionId, cwd,
@@ -111,6 +115,7 @@ export const gitOps = [
     handler: (ctx, args) => run(ctx, async () => maskTree(await historyOf(ctx, { ...args, ...where(ctx, args) }))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'git.commit', summary: 'agent:ops.git.commit.summary', risk: 'read',
     input: z.object({
       sessionId, cwd, hash,
@@ -129,6 +134,7 @@ export const gitOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'git.worktrees', summary: 'agent:ops.git.worktrees.summary', risk: 'read',
     input: z.object({ sessionId, cwd, only: z.enum(['list']).optional().describe(D('worktrees', 'only')) }),
     output: z.object({ worktrees: loose.nullable() }),
@@ -138,6 +144,7 @@ export const gitOps = [
     handler: (ctx, args) => run(ctx, async () => maskTree(await ctx.git.worktrees({ ...args, ...where(ctx, args) }))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'git.worktree', summary: 'agent:ops.git.worktree.summary', risk: 'read',
     input: z.object({ sessionId, cwd, worktree: z.string().max(4096).describe(A('worktree')), limit: z.number().int().min(1).max(PAGE_MAX).optional().describe(A('limit')) }),
     output: z.object({ worktree: loose.nullable() }),

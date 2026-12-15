@@ -22,9 +22,8 @@ import { configureMessageRefs, noteRoute } from '../message-refs.mjs';
 import { settingsPages } from '../frame-settings.mjs';
 import { app } from '../client-app.mjs';
 import { currentWorkspaceId } from '../current-workspace.mjs';
+import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
-
-const LOCAL_HOST = 'local';
 
 export function wireFrame() {
   // 入力欄（web/md-editor.mjs）。Markdown をその場で整える編集欄。textarea と同じ窓口（value・selectionStart・placeholder…）を持つので、
@@ -65,13 +64,15 @@ export function wireFrame() {
   } = createMountedApprovals({
     get paintWaitingCards() { return app.paintWaitingCards; }, get sessionLoads() { return app.sessionLoads; },
     get state() { return app.state; },
+    ownHostId: () => app.ownHostId?.() ?? '',
   }));
   app.settingsOperations = createSettingsOperations(app.requestHost);
-  app.hostStartup = createHostStartupOperations({ request: app.localRequestHost, transport: app.transport, hostConnections: app.hostConnections });
+  app.hostStartup = createHostStartupOperations({ request: app.localRequestHost, transport: app.transport, hostConnections: app.hostConnections,
+    ownHostId: () => app.ownHostId?.() ?? '' });
   // 書く操作（子の止め・取り消し・やり直し・既読）は会話のホストを宛先に付ける（ほかのホストの会話の操作を手元へ送らない）
   app.conversationSupport = createConversationSupportOperations(app.requestHost, {
     knownHostOf: (sessionId) => app.hostRouter?.knownHostOfSession(sessionId) ?? null,
-    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
+    currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
   });
   // 発言へのリンクと引用カード（web/message-refs.mjs）。中身はこの PC のサーバーから読み、押すとアプリの中で移る。
   // ほかの PC の会話・チャンネルを見ている間はリンクにしない（住所がこの PC の id を指してしまう）。
@@ -79,13 +80,12 @@ export function wireFrame() {
   let plusWorkspace = null;
   app.plusBrowser?.loadSession({ quiet: true }).then((session) => { plusWorkspace = session?.tenant?.id ?? null; }, () => {});
   // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）
-  const viewHostId = () => (app.uiStore?.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? LOCAL_HOST;
+  const viewHostId = () => (app.uiStore?.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? ownHostIdOrNull();
   // ページのリンクのカード: 手元のページはページの画面と同じ client、ほかの PC の会話の中のページはその PC の workspace.get で読む
   const readOnHost = (at, action) => app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, place: 'pc', action }, hostId: at.hostId });
   // 組織のリンクに載せる持ち主のホストの実 ID（手元のホストは ownHostId。ほかのホストを見ている間はそのホストの id）
   const linkHost = (target) => {
-    const id = (target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? LOCAL_HOST;
-    return id !== LOCAL_HOST ? id : (app.ownHostId?.() || null);
+    return (target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull();
   };
   configureMessageRefs({
     // Plus のブラウザーは Plus のワークスペース、デスクトップは選んでいるワークスペース（個人は null）
@@ -93,13 +93,13 @@ export function wireFrame() {
     linkHost,
     invoke: (op, args) => app.conversationSupport.invoke(op, args),
     navigate: (address) => app.nativeNavigation?.open(address),
-    local: (target) => (target?.sessionId ? (app.hostRouter?.currentHostId ?? LOCAL_HOST) : (app.nativeAddress?.hostId ?? LOCAL_HOST)) === LOCAL_HOST,
+    local: (target) => isOwnHost((target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull()),
     sessionTitle: (id) => app.state?.sessions?.find((s) => s.id === id)?.title ?? null,
     agentName: (backend) => app.state?.backends?.find((b) => b.id === backend)?.label ?? null,
     selfUid: () => getSelfPerson().uid ?? null,
-    readPage: (at) => (at.hostId === LOCAL_HOST ? readLinkedPage(at.pageId, at.place)
+    readPage: (at) => (isOwnHost(at.hostId) ? readLinkedPage(at.pageId, at.place)
       : readOnHost(at, { operation: 'getPage', id: at.pageId })),
-    readAttachment: (at) => (at.hostId === LOCAL_HOST ? readLinkedAttachment(at.attachmentId, at.pageId, at.place)
+    readAttachment: (at) => (isOwnHost(at.hostId) ? readLinkedAttachment(at.attachmentId, at.pageId, at.place)
       : readOnHost(at, { operation: 'getAttachment', id: at.attachmentId, pageId: at.pageId })),
     viewHost: () => {
       const hostId = viewHostId();
@@ -113,7 +113,7 @@ export function wireFrame() {
     viewAddress: ({ uuid, postId }) => {
       const view = app.nativeAddress;
       const hostId = viewHostId();
-      const host = hostId !== LOCAL_HOST ? { hostId } : {};
+      const host = hostId && !isOwnHost(hostId) ? { hostId } : {};
       if (app.uiStore?.getState().frame.route.area !== 'channels') {
         const sessionId = view?.sessionId ?? app.hostRouter?.currentSessionId ?? null;
         return sessionId ? { sessionId, ...(uuid ? { uuid } : {}), ...host } : null;

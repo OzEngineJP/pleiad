@@ -37,6 +37,7 @@ const wire = (ice) => (ice ? {
 
 const pageOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'call.pagesPolicy',
     summary: 'agent:ops.call.pagesPolicy.summary',
     risk: 'read',
@@ -54,6 +55,7 @@ const pageOps = [
     },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'call.setPagesPolicy',
     summary: 'agent:ops.call.setPagesPolicy.summary',
     // 組織の全員のページに関わる決まり。画面（ui）だけに出し、変えられるのは組織の owner・admin だけ
@@ -72,6 +74,7 @@ const pageOps = [
   }),
   // ---- この PC の側（core/call/pages.mjs）。入った人の画面が、通話のホストから読んだ控えと投稿を、自分の PC のページへ写す
   defineOp({
+    whenStopped: 'wake',
     id: 'callPages.save',
     summary: 'agent:ops.callPages.save.summary',
     risk: 'write',
@@ -99,6 +102,7 @@ const pageOps = [
     },
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'callPages.info',
     summary: 'agent:ops.callPages.info.summary',
     risk: 'read',
@@ -119,6 +123,14 @@ const pageOps = [
   }),
 ];
 
+// 止まったクラウドの間の扱い（id ごと）。画面が裏で回す読み取り・更新は起こさず、人が押す・開くものは起こして届ける
+const WHEN_STOPPED = {
+  'call.rooms': 'background', 'call.state': 'background', 'call.signal': 'background', 'call.snapshot': 'background',
+  'call.pending': 'background', 'call.candidates': 'background', 'call.bot.list': 'background',
+  'call.leave': 'unavailable', 'call.decline': 'unavailable', 'call.cancel': 'unavailable',
+  'call.join': 'wake', 'call.invite': 'wake', 'call.bot.add': 'wake', 'call.bot.remove': 'wake', 'call.ended': 'wake', 'call.transcript': 'wake',
+};
+
 // 登録簿は単一の object を要求する。操作ごとの入力候補を束ね、組み合わせは契約で検証する。
 function screenCall(id) {
   const schema = inputs[id];
@@ -132,6 +144,7 @@ function screenCall(id) {
   })));
   const read = ['call.rooms', 'call.ended', 'call.transcript', 'call.pending', 'call.snapshot', 'call.candidates', 'call.bot.list'].includes(id);
   return defineOp({
+    whenStopped: WHEN_STOPPED[id],
     ...(['call.join', 'call.state'].includes(id) ? { risk: 'human-only', humanSecretOutput: true, riskReason: WHY } : { risk: read ? 'read' : 'write', riskReason: 'A participant uses the call screen to manage invitations and bot participation in the current call only' }),
     id, summary: 'agent:ops.' + id + '.summary', surfaces: SURFACES, input,
     output: outputs[id],

@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { writeConversationIndex, writeSessions } from "./data-store.mjs";
 
 /** 今日の 0 時（ローカル）から days 日前の hh:mm */
 const at = (days, hm) => {
@@ -106,8 +107,8 @@ export function seedSearchData(dir, cwdRoot) {
       createdAt: info.createdAt, lastModified: last, ...(c.delegation ? { delegation: c.delegation } : {}),
     };
   }
-  fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify(records));
-  fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify(sessions));
+  writeConversationIndex(dir, records);
+  writeSessions(dir, sessions);
   return { ids: Object.fromEntries(Object.keys(convs).map((id) => [id, id])), cwds, uuidOf: (id, i) => convs[id].messages[i].uuid, convs };
 }
 

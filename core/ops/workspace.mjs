@@ -141,6 +141,12 @@ function wireInput(name, input) {
   return { ...input, change: { kind: 'appendBlocks', blocks } };
 }
 
+// 止まったクラウドの間の扱い（id ごと）。読み取りは起動すると使える、一覧は画面が裏で読む、書きは起こして届ける
+const WHEN_STOPPED = {
+  listWorkspaces: 'background', search: 'unavailable', readPage: 'unavailable', queryDatabase: 'unavailable', get: 'unavailable',
+  writePage: 'wake', createTask: 'wake', edit: 'wake',
+};
+
 function workspaceOp(name, shape, output, write = false, screen = false) {
   const prepared = new WeakMap();
   // Each call goes to one place (or, for a search or a list, both): the place given, else where the page is kept
@@ -148,6 +154,7 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
     ? ctx.workspace.prepareScreen(sessionId, workspaceId, place, input.action)
     : ctx.workspace.prepare(sessionId, name, input, workspaceId, place);
   return defineOp({
+    whenStopped: WHEN_STOPPED[name],
     id: 'workspace.' + name,
     summary: 'agent:ops.workspace.' + name + '.summary',
     risk: write ? 'guarded' : 'read',
@@ -189,6 +196,7 @@ function movePagesOp() {
   const shape = { ...session, ...workspaceSelection, pageIds: z.array(id).min(1).max(50), to: placeName, requestId: id };
   const checked = new WeakSet();
   return defineOp({
+    whenStopped: 'wake',
     id: 'workspace.movePages',
     summary: 'agent:ops.workspace.movePages.summary',
     risk: 'guarded',

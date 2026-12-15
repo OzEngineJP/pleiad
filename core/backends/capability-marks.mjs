@@ -101,8 +101,9 @@ export const CAPABILITIES = {
   compatEndpoints: { valid: yes, absent: false, hint: 'true' },
   // true は compact() で圧縮する。prompt は /compact を発言として送る（Claude。server の compactConversation）
   compact: { valid: oneOf(true, 'prompt'), absent: false, hint: "true (with compact()) or 'prompt' (send /compact)", requires: (v) => (v === true ? ['compact'] : []) },
-  // 委譲の子の自動圧縮の閾値を受け取る（runArgs.autoCompactWindow）
-  autoCompactWindow: { valid: yes, absent: false, hint: 'true' },
+  // 委譲の子の自動圧縮の閾値の受け取り方。true は Claude の窓（runArgs.autoCompactWindow）。
+  // token / percent はトークン数の閾値（runArgs.autoCompactThreshold。percent はバックエンドがモデルの長さに対する割合に直す）
+  autoCompactWindow: { valid: oneOf(true, 'token', 'percent'), absent: false, hint: "true (window) or 'token' or 'percent'" },
   // 次の発言の候補をターンの中で受け取る（native）。covered はターンの後に suggestNext で作る
   promptSuggestions: { valid: oneOf('native'), absent: false, covered: true, coveredRequires: ['suggestNext'], hint: "'native'" },
   // 履歴に残さない内部呼出し（記憶の整理・心拍・要約・次の発言の候補・題名。Issue #180。host.internalCall → backend.internalTurn）。

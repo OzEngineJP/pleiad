@@ -86,8 +86,6 @@ const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'chann
   'askedIn', 'answeredIn', 'placeKind'];
 /** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
 export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
-/** 待ちの答え方。approval … 許可のカード、form … カードで答える（質問・Chrome・端末・同期など）、text … 文字の質問（ToDo の humanWaiting） */
-export const WAIT_ASKS = Object.freeze(['approval', 'form', 'text']);
 /** 決着の言葉（行の outcome）→ 待ちの決着（waitInfo の outcome） */
 const WAIT_OUTCOMES = { allowed: 'approved', denied: 'rejected', answered: 'answered', dismissed: 'dismissed', cancelled: 'cancelled' };
 /** 場所の鍵（web/message-link.mjs の readMessageLink の place と同じ形。ワークスペースの頭は付けない） */

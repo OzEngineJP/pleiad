@@ -11,7 +11,8 @@ import { createRelay } from '../../relay/server.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
-import { encodeBundle, decodeBundle, bundleKey, STATIC_FILES_HEADER } from '../../core/remote/static-bundle.mjs';
+import { encodeBundle, bundleKey, STATIC_FILES_HEADER } from '../../core/remote/static-bundle.mjs';
+import { decodeBundle } from '../lib/static-bundle.mjs';
 import { createStaticBundle } from '../../core/static-bundle.mjs';
 
 export const name = 'remote-static-bundle';

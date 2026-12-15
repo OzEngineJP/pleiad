@@ -124,12 +124,12 @@ export default async function (t) {
     }
     {
       const dir = await tmp('migration');
-      await fs.writeFile(path.join(dir, 'sessions.json'), '{"a":{"title":"x"}}');
-      await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":1}');
+      await ensureDataSchema(dir);
+      await fs.writeFile(path.join(dir, 'data-schema.json'), '{"schema":6}');
       const other = await holder(dir);
       const error = await ensureDataSchema(dir).then(() => null, e => e);
-      t.ok('別のプロセスが持っている間は、形式の移行も始めない（元の JSON はそのまま）', error?.code === 'DATA_LOCKED' && (await fs.readFile(path.join(dir, 'sessions.json'), 'utf8')) === '{"a":{"title":"x"}}'
-        && !(await exists(path.join(dir, 'pleiad.db'))), error?.message);
+      t.ok('別のプロセスが持っている間は、形式の移行も始めない（形式番号はそのまま・写しも作らない）', error?.code === 'DATA_LOCKED' && (await fs.readFile(path.join(dir, 'data-schema.json'), 'utf8')) === '{"schema":6}'
+        && !(await fs.readdir(dir)).some(name => name.startsWith('backup-schema')), error?.message);
       await other.kill();
     }
 

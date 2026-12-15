@@ -115,7 +115,7 @@ export default async function(t) {
     let retired = false, proceed, handled = 0;
     const withSessionWrite = async (_id, fn) => { if (retired) throw new OpError('READ_ONLY', 'read only'); return bots.withActivity(origin.id, fn); };
     const registry = createRegistry({ ops: [defineOp({ id: 'probe.send', summary: 'agent:ops.probe.send.summary', risk: 'guarded',
-      input: z.object({}), surfaces: { ui: true, mcp: 'catalog', cli: true }, confirm: () => ({ before: null }),
+      input: z.object({}), surfaces: { ui: true, mcp: 'catalog', cli: true }, whenStopped: 'wake', confirm: () => ({ before: null }),
       handler: async () => { handled++; return {}; } })] });
     const deps = { withSessionWrite, modeOf: () => ({ scope: 'workspace', autonomy: 'ask' }), approve: ({ proceed: run }) => { proceed = run; return { pending: true, requestId: 'req' }; } };
     const principal = { by: 'agent', via: 'mcp', sessionId: 'origin' };

@@ -107,11 +107,3 @@ export function sectionHead(name, { tip = '', right = [], level = 'h5' } = {}) {
   }
   return head;
 }
-
-/** 「＋ スキャン場所を追加」などの文字ボタン（.tbtn）。cls に danger・weak・fill を足せる */
-export function textButton(label, cls = '', onClick) {
-  const b = el('button', 'tbtn' + (cls ? ` ${cls}` : ''), label);
-  b.type = 'button';
-  if (onClick) b.onclick = onClick;
-  return b;
-}

@@ -39,7 +39,7 @@ export default async function (t) {
     clock += 45_000;
     t.ok('最後に触ってから 60 秒未満は人の操作のまま', gate('t1') === HUMAN_MESSAGE);
     clock += 15_001;
-    t.ok('最後に触ってから 60 秒で AI に戻す（最初の操作のコマンドは撮り直しを求めて 1 回だけ断る）', gate('t1') === RESNAPSHOT_MESSAGE && /snapshot を撮り直してから/.test(RESNAPSHOT_MESSAGE));
+    t.ok('最後に触ってから 60 秒で AI に戻す（最初の操作のコマンドは以前の snapshot が古い可能性を示して 1 回だけ断る）', gate('t1') === RESNAPSHOT_MESSAGE && /現在の状態と異なる可能性/.test(RESNAPSHOT_MESSAGE));
     t.ok('2 回目以降は通る・戻したことを tab:holder で知らせる', gate('t1') === null && events.at(-1)?.[1].holder === 'ai', JSON.stringify(events.slice(-3)));
 
     holder.touch({ sessionId: 'one', targetId: 't2' });
@@ -126,7 +126,7 @@ export default async function (t) {
 
       r.relay.unify.tabHolder.releaseAll('one');
       const first = await a.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: 2, y: 2, button: 'left', clickCount: 1 }, s1);
-      t.ok('戻した直後の最初の操作は撮り直しを求めて 1 回だけ断る', first.error?.message === RESNAPSHOT_MESSAGE);
+      t.ok('戻した直後の最初の操作は以前の snapshot が古い可能性を示して 1 回だけ断る', first.error?.message === RESNAPSHOT_MESSAGE);
       t.ok('次からは通る', !(await a.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: 2, y: 2, button: 'left', clickCount: 1 }, s1)).error);
       r.relay.unify.tabHolder.touch({ sessionId: 'one', targetId: t1 });
       r.relay.unify.tabHolder.release('one', t1);

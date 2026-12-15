@@ -10,9 +10,7 @@
 import { isId } from '../channels/types.mjs';
 import { MEMORY_TEXT_MAX, oneLine } from './store.mjs';
 
-export const MEMORY_CODES = Object.freeze(['MEMORY_SOURCE', 'MEMORY_REJECTED', 'MEMORY_NOT_FOUND']);
 export const SOURCES_MAX = 8;
-export const QUOTE_MAX = 300;
 /** 引用の最小の長さ（空白を除いた字数）。1 字・数字の引用でどの投稿にも当たるのを断る */
 export const QUOTE_MIN = 8;
 

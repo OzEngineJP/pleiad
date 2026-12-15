@@ -6,7 +6,11 @@
 //   - つながっていない状態で画面に入ったら、やり直す（待ちの間は何もしない）。1.5 秒ごとの空回りはしない
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
-import { requestCreation } from '../../web/bot-enablement.mjs';
+import { requestBotAccess } from '../../web/bot-enablement.mjs';
+import { classifyHostState } from '../../web/host-connection.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 export const name = 'plus-host-link';
 export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・理由と次の一手・やり直し）';
@@ -48,6 +52,7 @@ function setup({ cloudEnabled = true } = {}) {
 }
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
   // ---- noticeOf: 状態 → 案内
   {
     const n = (state, reason, cloudEnabled = true) => noticeOf({ state, reason, cloudEnabled });
@@ -106,10 +111,28 @@ export default async function (t) {
     ['tenant_host_limit', 'hostLimit'], [undefined, 'cloudOff']]) {
     const s = setup({ cloudEnabled: Boolean(reason) });
     s.host.publish({ state: reason === 'capacity' ? 'cloud-unavailable' : 'cloud-stopped', reason, host: { kind: 'cloud' } });
-    const connection = { get state() { return s.host.status.state; }, cloud: true };
-    const allowed = await requestCreation({ plusHost: s.host, hostConnections: { hostConnection: () => connection } }, 'local');
+    const connection = { get state() { return classifyHostState('plus', s.host.status.state); }, cloud: true };
+    const allowed = await requestBotAccess({ plusHost: s.host, hostConnections: { hostConnection: () => connection } }, OWN);
     t.ok(`作成時も ${notice} の案内を残して起こさない`, !allowed && s.view.id === notice && s.count('wake') === 0);
     s.link.dispose();
+  }
+
+  for (const changed of [{ tenant: { id: 'other' } }, { accountId: 'other' }]) {
+    const initial = { host: { id: 'cloud:new' }, freshCloud: true, accountId: 'first', tenant: { id: 'org' } };
+    const plusHost = { status: initial };
+    const connection = {
+      cloud: true, state: 'cloud-stopped',
+      async wake() {
+        plusHost.status = { ...initial, ...changed, freshCloud: false, host: { id: OWN, kind: 'cloud' } };
+        connection.state = 'ready';
+        return true;
+      },
+    };
+    let checked = false;
+    const host = { plusHost, hostConnections: { hostConnection: () => connection },
+      botEnablement: { request() { checked = true; return true; } } };
+    const result = await requestBotAccess(host, initial.host.id).catch(error => error.code);
+    t.ok('初回起動中に組織かアカウントを切り替えたら設定も読まない', result === 'NO_HOST' && !checked);
   }
 
   // PC 版の形: plusHost が無く、作成先の口（組織のクラウド）だけが cloud-stopped。口の状態で起こしてから bots.enabled を読む
@@ -131,9 +154,9 @@ export default async function (t) {
       hostConnections: { hostConnection: (id) => (id === 'org-cloud' ? connection : null) },
       botEnablement: { request: async () => { events.push(`bots.enabled:${connection.state}`); return 'on'; } },
     };
-    const result = await requestCreation(host, 'org-cloud').then((v) => v, (e) => e);
+    const result = await requestBotAccess(host, 'org-cloud').then((v) => v, (e) => e);
     t.ok(wakes ? 'PC 版の形: 停止中のクラウドは、作成の確定で起こしてから bots.enabled を読む' : 'PC 版の形: 起こせなければ bots.enabled を読まず hostUnavailable で失敗する',
-      wakes ? result === 'on' && events.join() === 'wake,bots.enabled:ready'
+      wakes ? result === 'org-cloud' && events.join() === 'wake,bots.enabled:ready'
         : result instanceof Error && events.join() === 'wake', `${events.join()} / ${String(result)}`);
   }
 

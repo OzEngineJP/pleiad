@@ -13,7 +13,7 @@ import { DYNAMIC_EVENT_TYPE_SITES, EVENT_SCAN_EXCEPTIONS, KINDS, checkCoverage, 
 export const name = 'ops-coverage';
 export const title = '操作の一覧の載せ忘れ: WS のコマンド・prefs のキー・画面へ送る出来事の種類の網羅と、store.setPref を一覧の外から呼んでいないこと（ラチェット）';
 
-const op = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, legacyCommand, handler: () => ({}) });
+const op = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, whenStopped: 'wake', legacyCommand, handler: () => ({}) });
 const setting = (key, prefKeys) => defineSetting({ key, summary: `agent:settings.${key}`, risk: 'read', schema: z.string(), default: '', read: () => '', write: () => {}, ...(prefKeys ? { prefKeys } : {}) });
 const rules = (problems) => problems.map((p) => p.rule).sort().join(',');
 
@@ -29,18 +29,18 @@ export default async function (t) {
   t.ok('store.setPref を直に呼ぶ箇所はすべて印（ops-allow-setpref）つきで、savePref の出口が 1 つある', setPrefCalls.length > 0 && setPrefCalls.every((c) => c.allowed)
     && setPrefCalls.some((c) => c.file === 'core/server.mjs' && c.allowed), JSON.stringify(setPrefCalls));
   t.ok('設定の一覧の書ける設定は、内部だけが更新する表などを除いて全部',
-    registry.settings.filter((x) => x.readOnly).map((x) => x.key).sort().join(',') === 'addedContext,repoDefaults');
+    registry.settings.filter((x) => x.readOnly).map((x) => x.key).sort().join(',') === 'repoDefaults');
   t.ok('除外表の理由の種類が決められたものだけ', Object.values(baseline.commands).every((k) => KINDS.includes(k)));
   t.ok('invoke は gateway として載っている', baseline.commands.invoke === 'gateway');
   t.ok('human-only の除外表に承認モード・承認の応答・秘密・リモートのペアリングがある',
-    ['setMode', 'resolvePermission', 'saveClaudeAccount', 'setDelegationRoutingKey', 'compatEndpointSave', 'remotePairingApprove'].every((n) => baseline.commands[n] === 'human-only'));
+    ['setMode', 'resolvePermission', 'saveClaudeAccount', 'setApiKeyUse', 'compatEndpointSave', 'remotePairingApprove'].every((n) => baseline.commands[n] === 'human-only'));
 
   // ---- human-only は 5 つだけ
   const humanOnlyListed = Object.entries(baseline.commands).filter(([, k]) => k === 'human-only').map(([n]) => n).sort();
   t.ok('human-only は 5 つ（AI の稼働と承認・秘密の値・アカウント・接続先の既定・リモートのペアリング）で、除外表の human-only はその一覧とちょうど同じ',
     Object.keys(HUMAN_ONLY).join() === 'mode,secrets,accounts,endpointDefault,remotePairing' && JSON.stringify(humanOnlyListed) === JSON.stringify([...HUMAN_ONLY_COMMANDS].sort()), humanOnlyListed.join(' '));
-  t.ok('5 つの一覧: アカウントの一覧（claudeAccounts）・端末の一覧（remoteDevices）・外に開く設定（setRemoteSettings）も human-only',
-    ['claudeAccounts', 'remoteDevices', 'setRemoteSettings', 'compatEndpointDefault', 'mcpAuthStart', 'authLogin'].every((n) => baseline.commands[n] === 'human-only'));
+  t.ok('5 つの一覧: アカウントの一覧（claudeAccounts）・端末の取り消し（remoteRevoke）・外に開く設定（setRemoteSettings）も human-only',
+    ['claudeAccounts', 'remoteRevoke', 'setRemoteSettings', 'compatEndpointDefault', 'mcpAuthStart', 'authLogin'].every((n) => baseline.commands[n] === 'human-only'));
   t.ok('human-only の設定は承認モードの既定・bot の全体スイッチ・既定のアカウント',
     registry.settings.filter((x) => x.risk === 'human-only').map((x) => x.key).sort().join() === [...HUMAN_ONLY_SETTINGS].sort().join()
       && [...HUMAN_ONLY_SETTINGS].sort().join() === 'account,botEnabled,claudeAccount,mode');
@@ -83,7 +83,7 @@ export default async function (t) {
   t.ok('自己診断: 印が減ったら上限を下げさせる', check(good, { calls: [] }) === 'setpref-allowed-shrank');
 
   const checkFive = (b, { reg = empty, cmds = commands } = {}) => rules(checkCoverage({ baseline: b, commands: cmds, registry: reg, prefKeys: [], setPrefCalls: [call(true)], humanOnly: five }));
-  const humanOp = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'human-only', input: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, legacyCommand, handler: () => ({}) });
+  const humanOp = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'human-only', input: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, whenStopped: 'wake', legacyCommand, handler: () => ({}) });
   t.ok('自己診断: human-only が 5 つの一覧の中なら通る', checkFive(good) === '');
   t.ok('自己診断: 5 つに当たらないコマンドを human-only にすると落ちる', checkFive({ ...good, commands: { ...good.commands, b: 'human-only' } }) === 'human-only-outside');
   t.ok('自己診断: 5 つに当たるコマンドを todo のままにすると落ちる', checkFive({ ...good, commands: { ...good.commands, a: 'ui-internal', c: 'todo' }, todoMax: 1 }) === 'human-only-missing');

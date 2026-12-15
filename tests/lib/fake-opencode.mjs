@@ -36,6 +36,17 @@ const STATE_FILE = ACCOUNT_DATA ? path.join(ACCOUNT_DATA, 'fake-sessions.json')
   : ISOLATED_DB ? path.join(path.dirname(process.env.OPENCODE_DB), 'fake-sessions.json')
   : process.env.FAKE_OPENCODE_STATE_DIR ? path.join(process.env.FAKE_OPENCODE_STATE_DIR, 'sessions.json') : null;
 const readState = () => { try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return {}; } };
+// 別プロセスの試験が保存途中に読んでも、前後どちらかの完全な会話一覧を返す。
+function writeState(all) {
+  const tmp = `${STATE_FILE}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(all));
+    fs.renameSync(tmp, STATE_FILE);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
 /** 変えた会話だけをファイルに書く（ほかのプロセスが変えた会話は上書きしない） */
 function persist(id) {
   const s = id && STATE_FILE ? sessions.get(id) : null;
@@ -44,7 +55,7 @@ function persist(id) {
   const { run, compacting, ...rest } = s;
   all[id] = rest;
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-  fs.writeFileSync(STATE_FILE, JSON.stringify(all));
+  writeState(all);
 }
 /** 会話を引く。走っていなければファイルの最新で置き換える（別のプロセスが続けたかもしれない） */
 function lookup(id) {
@@ -445,7 +456,7 @@ const server = http.createServer(async (req, res) => {
     dir=s.directory;url.pathname=wire.slice(4);
     if(!action&&req.method==='DELETE') {
       if(process.env.FAKE_OPENCODE_LOG)fs.appendFileSync(process.env.FAKE_OPENCODE_LOG,`${JSON.stringify({event:'delete',session:s.id,permissions:s.permission})}\n`);
-      sessions.delete(s.id);if(STATE_FILE){const all=readState();delete all[s.id];fs.writeFileSync(STATE_FILE,JSON.stringify(all));}return direct(204);
+      sessions.delete(s.id);if(STATE_FILE){const all=readState();delete all[s.id];writeState(all);}return direct(204);
     }
     if(['model','agent','environment'].includes(action)) {const b=await body(req);s[action]=b.model??b.agent??b.variables;persist(sid);return direct(204);}
     if(action==='inbox') {

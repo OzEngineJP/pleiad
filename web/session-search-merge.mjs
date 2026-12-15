@@ -14,7 +14,8 @@
 //   relevance  score の高い順（ホストどうしの点数はそのまま比べる）。同じなら lastModified の新しい順、hostId・sessionId の昇順
 
 /** 口の状態の 8 分類（画面が見るのはこれだけ。元の名前では分けない） */
-export const HOST_STATES = Object.freeze(['connecting', 'offline', 'cloud-stopped', 'approval-required', 'sign-in-required', 'no-access', 'update-required', 'error']);
+import { HOST_STATES } from './host-connection.mjs';
+export { HOST_STATES };
 
 /** 1 ホストの問い合わせを待つ長さ。サーバーは索引が古いとき最長 1.5 秒待って答える（core/session-search.mjs の staleWaitMs）。中継を越える分を足した */
 export const HOST_SEARCH_TIMEOUT_MS = 10_000;
@@ -26,9 +27,6 @@ const rowIdOf = (row) => row?.sessionId ?? row?.id;
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const modifiedOf = (row) => (Number.isFinite(row?.lastModified) ? row.lastModified : 0);
 const scoreOf = (row) => (Number.isFinite(row?.score) ? row.score : 0);
-
-/** 行の同一は (hostId, sessionId)。画面が「出した行」を覚えるときの鍵にも使う */
-export const rowKey = (hostId, sessionId) => `${hostId}\u0000${sessionId}`;
 
 const settle = (page) => ({ ...page, done: page.nextCursor === null && page.rows.length === 0 });
 

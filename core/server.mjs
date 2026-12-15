@@ -8,8 +8,7 @@ import { STALE_SETTINGS, createRoutingHistory, createRoutingWrites, routingAttem
 import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
-import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, migrateSettingScopesOnce, moveRoutingAccountToHostOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
+import { removeRetiredDefaultInstructionsOnce, migrateSettingScopesOnce, moveRoutingAccountToHostOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layerFields, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -30,13 +29,13 @@ import { createComputerLock } from './computer-use/lock.mjs';
 import { createShots as createComputerShots } from './computer-use/shots.mjs';
 import { parentPortComputer, fakeComputerDriver } from './computer-use/driver.mjs';
 import { normalizeComputerUse } from './computer-use/policy.mjs';
-import { appendFileSync, statSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
-import { isDeepStrictEqual, promisify } from 'node:util';
+import { inspect, isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { channelThreadScopes } from './bots/todo-scope.mjs';
-import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
+import { judgeDifficulty, JUDGE_USE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
@@ -101,7 +100,7 @@ import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
-  validContextLimit, contextLimitWindow, botRebuildTokens } from './compaction-settings.mjs';
+  validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens } from './compaction-settings.mjs';
 import { PLUS_BACKEND_ID, agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
@@ -175,6 +174,7 @@ import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
 import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
+import { isPersonalKind, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
 import { createPlusSync } from './plus/sync/index.mjs';
 import { createSyncSettings } from './plus/sync/settings.mjs';
 import { createPlusLink } from './remote/plus-link.mjs';
@@ -446,12 +446,6 @@ const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (!EARLY_LISTEN) beginListen(PORT_WAIT_MS);   // main が起こしたのでなければ、鍵とスキーマの後に待ち受ける（上の「早い待ち受け」）
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
-// 委譲の段の Devin の候補を 1 回だけ外す（prefs.json の印で 1 回きり。core/prefs-migrations.mjs）。store が prefs.json を読む前に済ませる
-// （store の設定の書き込みの口 migratePrefs を通る）。画面には出さず、起動のログに 1 行だけ残す。失敗しても起動は止めない（印が立たないので、次の起動でやり直す）
-try {
-  const devin = await store.migratePrefs(removeDevinCandidatesOnce);
-  if (devin?.count) console.log(`  ${t('data.devinCandidatesRemoved', devin)}`);
-} catch (e) { console.error(`  ${t('data.devinCandidatesFailed')}`, String(e?.message ?? e)); }
 // 設定の範囲（アカウント・この PC・フォルダー）の層を 1 回だけ作り（印で 1 回きり）、起動のたびに前の版が頂だけを書いた差分を
 // この PC の層へ取り込む（core/settings-scope.mjs の importTop）。効く値（頂）は変えない。失敗しても起動は止めない（頂はそのまま効き、次の起動でやり直す）
 // 今までの利用者は、承認モードを保存していないエージェントの始まりのモードを前の版のまま書き残す（新しく入れた人は Bypass から始まる）。
@@ -481,11 +475,6 @@ const routingHistory = createRoutingHistory({ dataDir: store.dataDir });
 const routingWrites = createRoutingWrites();
 let wsInFlight = 0;
 const usageStore = createUsageStore(store.dataDir);
-// Claude の記録に入っていた会話の累計を、ターンの分へ一度だけ直す（core/usage-migrations.mjs）。
-// transcript を読むので起動は待たせない。記録の書き込みとは usageStore の中で直列になる
-migrateClaudeUsage({ store: usageStore, projects: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects') })
-  .then(result => { if (result) console.log(`  ${t('usage.migrated', result)}`); })
-  .catch(err => console.error(`  ${t('usage.migrateFailed')}`, String(err?.message ?? err)));
 // 内部 AI 呼出し（Issue #180。host.internalCall → core/internal-call.mjs）。会話も接続先の履歴も作らない 1 回きりの呼び出し。
 // journal は memory_state（'internal.calls'）、使用量は usageStore（internalTask 欄）。起動時の sweep は起動前に残った running だけ中断にする
 const internalCalls = createInternalCalls({
@@ -1151,12 +1140,12 @@ const PLUS_HOSTS_CACHE_TTL_MS = 30_000;
 // 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-windows が cloudForScreen で落としてから渡す。
 const cloudCache = new Map();
 const workspaceCatalogs = new Map();
-let cloudTenantId = null;
+let cloudTenant = null; // { uid, id }: ログインした人ごとの、自分の個人のワークスペース
 
 function clearCloudCache() {
   cloudCache.clear();
   workspaceCatalogs.clear();
-  cloudTenantId = null;
+  cloudTenant = null;
 }
 
 async function checkDesktopWorkspace({ uid, tenantId }) {
@@ -1175,12 +1164,13 @@ async function desktopCatalog(tenantId, fresh = false) {
   return result.hosts;
 }
 
-/** 個人のワークスペース。取れなければ null（隠す。名簿の外とは別） */
+/** 自分の個人のワークスペース（Plus の own）。取れなければ null（隠す。名簿の外とは別）。覚えるのはログインした人ごと */
 async function cloudPersonalTenant() {
-  if (cloudTenantId) return cloudTenantId;
+  const uid = plusSession.snapshot().uid;
+  if (cloudTenant && cloudTenant.uid === uid) return cloudTenant.id;
   const res = await plusSession.client.request('GET', '/v1/tenants');
   const id = personalTenantId(res);
-  if (id) cloudTenantId = id;
+  if (id && uid) cloudTenant = { uid, id };
   return id;
 }
 
@@ -1353,6 +1343,20 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
     void plusHost?.maybeRegister();
   },
   log: line => console.log(`  ${line}`) });
+// このホスト自身の ID。画面は ready（hello）でこれを受け取り、宛先に使う（web/host-ref.mjs）。
+// リモートを有効にしたホストは中継の ID（ほかの画面もこれで指す）。有効にしていないホストは、データの置き場に 1 度だけ作る安定した ID
+// （鍵は作らない。リモートの「無効のうちは鍵もファイルも作らない」を守る）。読み書きできないときだけ hello に載せない
+const OWN_HOST_ID_FILE = path.join(store.dataDir, 'own-host-id');
+const ownStableHostId = (() => {
+  try {
+    const saved = readFileSync(OWN_HOST_ID_FILE, 'utf8').trim();
+    if (/^[a-z2-7]{26}$/.test(saved)) return saved;
+  } catch { /* まだ無い */ }
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  const made = Array.from(crypto.randomBytes(26), (byte) => alphabet[byte % 32]).join('');
+  try { writeFileSync(OWN_HOST_ID_FILE, `${made}\n`, { mode: 0o600 }); return made; } catch { return null; }
+})();
+const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ
@@ -1471,7 +1475,7 @@ async function sharedHostPolicyView() {
     try {
       const out = await plusSession.client.request('GET', `/v1/hosts/${hostId}/workspaces`);
       for (const w of Array.isArray(out?.workspaces) ? out.workspaces : []) {
-        if (!w || typeof w.id !== 'string' || w.kind === 'personal' || w.enabled === false) continue;
+        if (!w || typeof w.id !== 'string' || isPersonalKind(w.kind) || w.enabled === false) continue;
         rows.set(w.id.toLowerCase(), { id: w.id.toLowerCase(), name: typeof w.name === 'string' ? w.name : '' });
       }
     } catch (e) { workspacesError = e?.code ?? 'error'; }
@@ -2582,10 +2586,10 @@ function managedRoutingSettings(settings) {
   })) };
 }
 let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store.getPrefs()).delegationRouting));
-// Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ前の版の addedContext（委譲の指示のスイッチ）から作る
+// Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ既定の組
 // これは「この PC の層」（札・場所・pin を含む）。アカウントの層は <data>/skills/.account/instructions.json（Plus の同期が運ぶ。変えた項目だけ）。
 // 今の指示は 2 つの層を項目ごと・欄ごとに重ねたもの（layerInstructions）。アカウントの層が空なら、この PC の層そのまま
-let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, prefs.addedContext, currentLocale(), { keepStubs: true }); })();
+let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, currentLocale(), { keepStubs: true }); })();
 const pleiadLayerFiles = createLayerFiles(store.dataDir);
 const pleiadSkills = createPleiadSkills(store.dataDir, { files: pleiadLayerFiles });
 // アカウントの層も同じ移行で外す。済んだ印は instructions.json の migrations に残し、Plus の同期でほかの PC へも届く
@@ -2639,22 +2643,6 @@ async function secretsChanged(change = {}) {
   if ((change.layers ?? []).includes('account') && !change.synced && !change.use) {
     for (const fn of accountSecretsListeners) { try { fn(); } catch {} }
   }
-}
-/**
- * 古い口（setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
- * 移行を保留している間は古い置き場へ直に書く。key が null なら使わない
- */
-async function legacyUseKey(use, service, key) {
-  if (!(await apiKeys.migrated())) {
-    const store = compatSecrets;
-    const name = `delegation-routing:${service}`;
-    if (key) await store.set(name, { key }); else await store.delete(name);
-    return;
-  }
-  if (!key) { await apiKeys.setUse(use, null); return; }
-  const provider = 'openrouter';
-  const id = await apiKeys.findByValue(provider, key) ?? (await apiKeys.add({ provider, label: '', key })).id;
-  await apiKeys.setUse(use, id);
 }
 const routingUsage = createUsageMonitor({
   backends: listAutomaticDelegationBackends,
@@ -6356,11 +6344,10 @@ async function dropScopedCandidates(id, field) {
   await applyRoutingSettings({ tiers: { ...tiers, ...changed } }, undefined, { actor: { by: 'system', via: `drop-${field}` } });
 }
 
-/** Pleiad の指示の項目を保存する。前の版の委譲の指示のスイッチ（addedContext）は plyInstructions に写したので消す（残すと古い版に戻したときだけ効く） */
+/** Pleiad の指示の項目を保存する */
 async function applyPlyInstructions(next) {
   // agentsMigrated は、前の版の「Claude・Codex だけ」を今の全部へ広げる移行を済ませた印
   await savePref('plyInstructions', { items: next, agentsMigrated: true });
-  await savePref('addedContext', null);
   plyInstructionsCache = next;
   return next;
 }
@@ -7442,7 +7429,7 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   };
   const threadHits = [];
   for (const th of threadRows) {
-    if (th.status === from && (await workspaceOfChannel(th.channelId)) === (workspaceId ?? null)) threadHits.push(th);
+    if (th.status === from && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) threadHits.push(th);
   }
   const total = hit.length + threadHits.length;
   let done = 0;
@@ -7594,7 +7581,7 @@ const workspaceOperations = createWorkspaceOperations({
   fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
-    return await conversationWorkspaceId(id) ?? 'personal';
+    return recordWorkspace({ workspaceId: await conversationWorkspaceId(id) });
   },
 });
 
@@ -7832,7 +7819,7 @@ const opsStatusesFor = (workspaceId = null) => ({
     for (const th of rows) {
       if (!th.status) continue;
       if (!cache.has(th.channelId)) cache.set(th.channelId, await channels.workspaceOf(th.channelId).then((v) => v ?? null, () => null));
-      if (cache.get(th.channelId) === (workspaceId ?? null)) extra.push({ status: th.status, at: th.updatedAt });
+      if (cache.get(th.channelId) === storedWorkspace(workspaceId)) extra.push({ status: th.status, at: th.updatedAt });
     }
     return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend), extra,
       workspaceId, workspaceOf: (id) => sessionView.workspaceOf(id) });
@@ -8398,12 +8385,11 @@ async function inspectAccountConnectors(acct, { cwd = null } = {}) {
 
 /**
  * 更新のあとの起動で、既存のアカウントの専用フォルダを準備する（リンク・退避）。コネクターのオン・オフに関係なく全アカウント。
- * 先に、前の版が保存した会話用のトークン（setup-token）と持ち主の照合の記録を消す。1 件の失敗が残りを止めない
+ * 1 件の失敗が残りを止めない
  */
 async function prepareAllAccountConnectors() {
-  const dropped = await claudeAccounts.dropLegacyTokens().catch(() => ({ removed: false }));
   const { accounts } = await claudeAccounts.list();
-  let changed = dropped.removed === true;
+  let changed = false;
   for (const acct of accounts) {
     const had = accountConnectorPrepared.has(acct.id);
     await prepareAccountConnectors(acct).catch(() => {});
@@ -10942,7 +10928,10 @@ calls = createCallHost({
     if (ws?.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
   },
   push: delivery => pushNotifier.deliver(delivery), callMissed: inboxSources.callMissed,
-  log: error => console.warn('call.host', error?.code ?? 'INVALID'),
+  log: (error, fields) => {
+    if (error === 'call.reply_failed') console.warn(error, inspect(fields, { breakLength: Infinity }));
+    else console.warn('call.host', error?.code ?? 'INVALID');
+  },
 });
 await calls.recover();
 const adopting = await restoreAdoptedTurns();
@@ -12789,7 +12778,7 @@ async function beginTurn(ctx) {
     }
   }
   // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md）
-  const autoCompactWindow = await delegatedCompaction(ctx);
+  const compactLimit = await delegatedCompaction(ctx);
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
   const delegatedChild = Boolean(sessionMeta?.delegation);
@@ -12861,7 +12850,7 @@ async function beginTurn(ctx) {
     ...(account ? { account } : {}),
     // 互換の接続先（キーを含む。backend の中でだけ使い、ログ・イベントには出さない。core/compat-endpoints.mjs）
     ...(endpoint ? { endpoint } : {}),
-    ...(autoCompactWindow ? { autoCompactWindow } : {}),
+    ...(compactLimit ? (usesTokenThreshold(backend) ? { autoCompactThreshold: compactLimit } : { autoCompactWindow: compactLimit }) : {}),
     ...(wantsSuggestion ? { promptSuggestions: true } : {}),
   };
   if (runArgs.browserEnv) {
@@ -12897,7 +12886,7 @@ async function beginTurn(ctx) {
 }
 
 /**
- * 委譲の子と bot の Claude のターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。対象でない・オフ・利用者の環境変数があれば null。
+ * ターンの自動圧縮の設定。Claude は窓、Codex と Grok は閾値（トークン数）を受け取る。
  * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
  * 使った閾値と内訳をタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）。
  * bot: 閾値 = minTokens + 5 万（botCompactPlan。ターンの途中で育ちすぎたときの安全網）
@@ -12905,15 +12894,14 @@ async function beginTurn(ctx) {
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
-  // 人が選んだ線（コンテキスト）。選んでいなければ今までの値。モデルの長さ以上（CLI の既定で足りる）なら渡さない
+  const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : null;
-  const tokens = line ? await modelContextTokens(backend, model, cwd, meta) : null;
-  const chosen = line ? contextLimitWindow(line, tokens) : null;
+  const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
   // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。
   // 線を選んだ bot の CLI の線は「選んだ線」そのもの（chosen）。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。
   // 安全網の式（minTokens + 5 万）に通すと、7 万の床のせいで 70k・100k を選んでも 153k になる。自動圧縮が全体でオフなら付けないのは今までどおり
   if (!meta.delegation) {
-    if (meta.bot) return line ? (compactionSettings.enabled ? chosen : null) : botCompactPlan(compactionSettings)?.window ?? null;
+    if (meta.bot) return line ? (compactionSettings.enabled ? chosen : null) : limitOf(botCompactPlan(compactionSettings, process.env, backend));
     return chosen;
   }
   turn.contextBaseKey = { cwd, model: model || '' };
@@ -12925,27 +12913,18 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   }
   const own = meta.contextBase?.tokens;
   const base = validContextBase(own) ? { tokens: own, source: 'own' } : contextBases.estimate(turn.contextBaseKey);
-  const plan = delegatedCompactPlan(compactionSettings, base);
+  const plan = delegatedCompactPlan(compactionSettings, base, process.env, backend);
   const recorded = plan ? { threshold: plan.threshold, base: plan.base, source: plan.source, headroom: plan.headroom } : null;
   const changed = await agentTasks?.compaction(sessionId, recorded).catch(() => null);
   if (changed) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: changed });
-  return plan?.window ?? null;
+  return limitOf(plan);
 }
 
-/**
- * いま使うモデルの長さ（トークン）。互換の接続先に書いてある長さ（options.contextTokens）→ モデルの一覧の長さ
- * （Claude は contextTokens〈「… with 1M context」・[1m]〉、Grok は contextWindowTokens）→ 前のターンで測った窓
- * （contextWindow.windowTokens）の順。分からなければ null（呼ぶ側は 40 万に丸める）
- */
-async function modelContextTokens(backend, model, cwd, meta) {
-  const declared = meta?.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
-  if (Number.isInteger(declared) && declared > 0) return declared;
+async function listedContextTokens(backend, model, cwd) {
   const models = await backend.models(cwd, { passive: true }).catch(() => null);
   const entry = models?.[model ?? ''];
   const listed = entry?.contextTokens ?? entry?.contextWindowTokens ?? (entry?.resolvesTo ? models?.[entry.resolvesTo]?.contextTokens ?? models?.[entry.resolvesTo]?.contextWindowTokens : undefined);
-  if (Number.isInteger(listed) && listed > 0) return listed;
-  const measured = meta?.contextWindow?.windowTokens;
-  return Number.isInteger(measured) && measured > 0 ? measured : null;
+  return listed;
 }
 
 /** 委譲の子の新しい会話の最初の返答が出した固定の部分（contextBase）を、子自身の値と直近の値に残す */
@@ -14716,7 +14695,6 @@ wss.on("connection", (ws, req) => {
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
   const resumed = runtime.turns.size > 0;
-  attach(ws);
   // ready はこの接続にだけ返す。全部に配ると、受けた側のクライアントは初期化し直す
   // （一覧と開いている会話を読み込み直す）ので、別の端末がつながるたびに他の画面が揺れる（issue #11）。
   ws.send(JSON.stringify({
@@ -14725,6 +14703,8 @@ wss.on("connection", (ws, req) => {
     version: APP_VERSION,
     build: BUILD,
     hostInstance,
+    // このホスト自身の ID。画面は 'local' のような別名を持たず、これを自分のホストの宛先にする
+    ...(ownHostIdNow() ? { hostId: ownHostIdNow() } : {}),
     homeDir: os.homedir(),
     resumedTurn: (!browserScope || browserRemote) && resumed,
     // Plus のブラウザーの接続だけ。画面は 'conversation' のとき、ホストが答えない確かめ（git・worktree）をしない
@@ -14748,6 +14728,8 @@ wss.on("connection", (ws, req) => {
     slow: slowLog.clientConfig(),
     waitingTrace,
   }));
+  // 切断中の通知を受けた画面が一覧を取り直せるよう、宛先の hostId を送ってから通知を再送する。
+  attach(ws);
   waitingConnections.set(ws, { id: crypto.randomUUID(), sent: -1, visible: new Set() });
   deliverWaiting(ws);
   if (!browserScope || browserRemote) notifyWaiting(ws, browserScope);
@@ -14994,10 +14976,7 @@ wss.on("connection", (ws, req) => {
         case 'plusProfileSet':
           return reply(true, await plusProfile.setName({ displayName: msg.args?.displayName }));
         case 'remotePcWorkspaces': {
-          const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
-          // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る（ルーターは args.hostId を宛先として外すので、hostId では PC の ID が届かない）。
-          // hostId は、ルーターを通らない古い画面の互換のためだけに受ける
-          const hostId = pcHostId !== undefined ? pcHostId : legacyHostId;
+          const { pcHostId: hostId, tenantId, enabled } = args ?? {};
           if (!plusSession.snapshot().signedIn || typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) {
             return reply(false, t('remote.pcWorkspacesInvalid'));
           }
@@ -15250,9 +15229,6 @@ wss.on("connection", (ws, req) => {
           return reply(true, await remote.approve(msg.args?.id));
         case 'remotePairingDeny':
           return reply(true, withResident(await remote.deny(msg.args?.id)));
-        case 'remoteDevices':
-          return reply(true, await remote.devices());
-
         // 通知。この PC の設定とスマホの一覧は設定 › 通知。スマホの通知鍵と設定の登録は、端末の画面（中継越し）からだけ
         case 'notifyStatus':
           return await viaOp('notify.status');
@@ -15278,12 +15254,6 @@ wss.on("connection", (ws, req) => {
           return reply(true, withResident(await remote.resumePlusRequests()));
         case 'plusHostRebind':
           return reply(true, withResident(await remote.plusHostRebind()));
-        // この端末から任された作業をすべて止める（人だけ。docs/specs/remote-relay.md）。端末ごとの許可は無くした
-        case 'setRemoteDeviceAgent': {
-          const a = msg.args ?? {};
-          return reply(true, await remote.setDeviceAgent(a.id, { ...(a.stopAll === true ? { stopAll: true } : {}) }));
-        }
-
         // Claude のアカウント（会話ごとに選ぶ）。返すのは名前と専用フォルダのログインの有無だけ
         // 互換の接続先（core/compat-endpoints.mjs）。キーは返さない。確認の失敗は例外ではなく { ok: false, error, lines } で返す（理由の行を画面に出すため）
         case 'compatEndpoints':
@@ -15507,16 +15477,6 @@ wss.on("connection", (ws, req) => {
         // 移行の案内。{ keep: キーの id }（ほかの同じプロバイダーのキーをまとめる）か { keep: null }（このままにする）。どちらでも案内は二度と出ない
         case 'resolveApiKeyGuide':
           return reply(true, await apiKeys.resolveGuide(msg.args?.keep ?? null));
-        // 古い版の口（自動選択のキー）。設定 › API キーへ移した後の互換で、同じ値のキーがあればそれを、無ければ登録して、使うキーに選ぶ。後片付けで外す
-        case 'setDelegationRoutingKey':
-        case 'deleteDelegationRoutingKey': {
-          const service = String(msg.args?.service ?? '');
-          if (service !== JUDGE_SERVICE) throw new Error(t('routing.key.unknownService', { service }));
-          const key = msg.command === 'setDelegationRoutingKey' ? normalizeKey(msg.args?.key) : null;
-          if (msg.command === 'setDelegationRoutingKey' && !key) throw new Error(t('routing.key.invalid'));
-          await legacyUseKey(JUDGE_USE, service, key);
-          return reply(true, await delegationRoutingState());
-        }
         case "resolvePermission": {
           const { id, allow, always, scope, message, messageKey, answers, annotations, response, receipt, editedInput } = msg.args ?? {};
           const w = runtime.waiting.get(id);
@@ -15686,10 +15646,10 @@ wss.on("connection", (ws, req) => {
         // ホストで開く・検査済みのパスを画面へ返す操作は遠隔から断る。開けるのは HTML だけ
         case "hostCapabilities": {
           // hostName は添付の「ホストから <ホスト名>」の見出し（リモートの印の無いブラウザーで使う）
-          // hostId はこのホストの実 ID（デスクトップ版で別ホストへ childHosts を送受するとき 'local' と写し合う）
+          // hostId はこのホストの実 ID（hello の hostId と同じ）
           // chromeWindow: 会話の Chrome の窓の映像を見られるか（リモートの端末も。見るだけ）
           // features.childHosts: この接続で会話ごとの「子にも許可」（sessions.childHosts / sessions.setChildHosts）を読み書きできるか
-          const ownHostId = remote.hostInfo()?.hostId ?? null;
+          const ownHostId = ownHostIdNow();
           const childHosts = (!browserScope || browserRemote)
             && Boolean(opsRegistry.get('sessions.childHosts')?.surfaces?.ui && opsRegistry.get('sessions.setChildHosts')?.surfaces?.ui);
           return reply(true, { osActions: local, hostName: remote.hostInfo()?.hostName ?? os.hostname(), ...(ownHostId ? { hostId: ownHostId } : {}), ...(isReviewMode() ? { reviewMode: true } : {}), chromeWindow: Boolean(chromeScreencast),

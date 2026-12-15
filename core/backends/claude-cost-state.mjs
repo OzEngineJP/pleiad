@@ -6,7 +6,7 @@
 // ターンを始める前に最後の cost-state を「開始時点の累計」として読み、result の累計から引く（docs/design.md、
 // ）。cost-state は文書に無い CLI の内部の形なので、読めないときは数えすぎるより null にする。
 //
-// SDK を import しない（claude-normalize.mjs と移行（core/usage-migrations.mjs）から使う）。
+// SDK を import しない（claude-normalize.mjs から使う）。
 import fs from 'node:fs/promises';
 
 const TOKEN_KEYS = ['inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens'];

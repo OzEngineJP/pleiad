@@ -8,6 +8,7 @@ import { t } from '../../i18n.mjs';
 import { relTime } from '../../dom.mjs';
 import { isComposingKey } from '../../keyboard.mjs';
 import { parentOf, baseName } from '../../path-names.mjs';
+import { ownHostIdOrNull } from '../../host-ref.mjs';
 
 // 入力欄の「作業場所」のポップ（#cwdPop・スレッド・作業の欄の同じ面）。上にホスト（HostPickerList）、下にフォルダー。
 //   target.place があるときだけホストの 1 行を出す（Chats の入力欄）。無い欄（作業の欄など）はフォルダーだけ。
@@ -170,7 +171,8 @@ function FolderSection({ state }: { state: PlaceState }) {
   }
 
   const desktop = (window as Loose).plyDesktop;
-  const mainIsLocal = !d.place || d.place.mainHostId === (d.place.localHostId ?? 'local');
+  const ownHost = d.place?.localHostId ?? ownHostIdOrNull();
+  const mainIsLocal = !d.place || (ownHost != null && d.place.mainHostId === ownHost);
 
   const chooseFolder = async () => {
     setError('');

@@ -135,7 +135,7 @@ export async function startConversationWorktree({
   const visible = () => currentSession() === sessionId && (sessionId || currentDraft() === draft);
   try {
     // hostId: 下書きの作業場所のホスト（会話が無いときだけ使う。会話があれば会話のホストへ送る）
-    const result = await split({ sessionId, cwd, ...(hostId && hostId !== 'local' ? { hostId } : {}) });
+    const result = await split({ sessionId, cwd, ...(hostId ? { hostId } : {}) });
     const target = sessionId ?? draft.sessionId;
     if (target) await reserve({ cwd: result.cwd, worktreePending: false }, target);
     else {

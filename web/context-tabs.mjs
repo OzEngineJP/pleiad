@@ -13,7 +13,6 @@ export const CONTEXT_TABS = ['instruction', 'skill', 'mcp', 'hooks'];
 export const BUNDLE_COLLAPSE_AFTER = 8;
 
 const TAB_FALLBACK = new Map();
-const ICON_CHEVRON = '<path d="m9 6 6 6-6 6"/>';
 const ICON_FIND = '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>';
 
 function svgIcon(d) {
@@ -24,7 +23,6 @@ function svgIcon(d) {
   return s;
 }
 
-export const chevronIcon = () => svgIcon(ICON_CHEVRON);
 export const findIcon = () => svgIcon(ICON_FIND);
 
 /** 最後に開いていたタブを読む（localStorage が使えない環境はメモリへ退避） */

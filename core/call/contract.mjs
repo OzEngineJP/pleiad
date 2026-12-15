@@ -429,13 +429,3 @@ export const fixtures = {
     { op: 'call.transcript', input: { ...page, limit: POST_LIMIT + 1 }, code: 'INVALID' },
   ],
 };
-
-// 大きい例は使うときだけ作る。最後だけ nextOffset が null。
-export function transcriptPages() {
-  const first = Array.from({ length: POST_LIMIT }, (_, i) => ({ ...post, id: String(i) }));
-  first[0].text = 'x'.repeat(TEXT_LIMIT);
-  return [
-    { input: page, output: { ...transcript, posts: first, nextOffset: POST_LIMIT } },
-    { input: { ...page, offset: POST_LIMIT }, output: transcript },
-  ];
-}

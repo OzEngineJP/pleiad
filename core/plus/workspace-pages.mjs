@@ -13,7 +13,8 @@ import { validDisplayName } from '../../web/plus-profile.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
-import { conversationWorkspaceOfTenant, createWorkspaceSelection, tenantKind } from './workspace-selection.mjs';
+import { conversationWorkspaceOfTenant, createWorkspaceSelection } from './workspace-selection.mjs';
+import { ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
   isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, sharingReason, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
@@ -94,7 +95,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     if (wanted && !chosen) selection?.set(uid, undefined);
     // 種類を覚える（会話・bot に付ける workspaceId の元。古い版が書き直して落とした種類もここで戻る）
     if (chosen) selection?.learn?.(uid, chosen.id, tenantKind(chosen));
-    return chosen ?? tenants.find(item => item.kind === 'personal') ?? tenants[0];
+    return chosen ?? ownPersonalTenant(tenants) ?? tenants[0];
   }
 
   async function loadWorkspace() {

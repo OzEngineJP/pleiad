@@ -16,24 +16,43 @@ import { personReadTable } from '../db.mjs';
 const checkUid = (uid) => { if (typeof uid !== 'string' || !uid || uid.length > 128) throw new Error('uid must be a non-empty string'); return uid; };
 const checkAt = (at) => { if (!(Number.isFinite(at) && at >= 0)) throw new Error('read time must be a number'); return at; };
 
-export function createPersonReads({ dataDir }) {
+const EMPTY_PERSON_READS = Object.freeze({
+  channel: () => null,
+  thread: () => null,
+  allOf: () => ({ channels: {}, threads: {} }),
+});
+
+export function createPersonReads({ dataDir, readOnly = false, db = null }) {
   let handle = null, table = null;
   // 表は最初に使うときに開く（オーナー 1 人の間は誰も書かないので、DB に触らない）
-  const open = () => { if (!table) { handle = openData(dataDir); table = personReadTable(handle.db); } return table; };
+  const open = () => {
+    if (!table) {
+      if (readOnly) {
+        table = db ? personReadTable(db, { ensure: false }) : EMPTY_PERSON_READS;
+      } else {
+        handle = openData(dataDir);
+        table = personReadTable(handle.db);
+      }
+    }
+    return table;
+  };
+  const refuseWrite = () => { if (readOnly) throw new Error('person reads store is read-only'); };
   return {
     channelRead: (uid, channelId) => open().channel(checkUid(uid), channelId),
     markChannel(uid, channelId, readAt, mentionAt = readAt) {
+      refuseWrite();
       open().markChannel(checkUid(uid), channelId, checkAt(readAt), checkAt(mentionAt));
       return open().channel(uid, channelId);
     },
     threadRead: (uid, key) => open().thread(checkUid(uid), key),
     markThread(uid, channelId, key, readAt) {
+      refuseWrite();
       open().markThread(checkUid(uid), channelId, key, checkAt(readAt));
       return open().thread(uid, key);
     },
     allOf: (uid) => open().allOf(checkUid(uid)),
     // チャンネルを消したとき。前の起動で書いた行も消すので、まだ開いていなくても開く
-    removeChannel: (channelId) => open().removeChannel(channelId),
+    removeChannel: (channelId) => { refuseWrite(); return open().removeChannel(channelId); },
     close() { handle?.release(); handle = null; table = null; },
   };
 }

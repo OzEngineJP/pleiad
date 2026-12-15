@@ -95,7 +95,7 @@ export function wireComposer() {
     get placeHold() { return app.placeHold; },
     ownHostId: () => app.ownHostId?.() ?? '',
     noteSessionHost: (id, hostId) => app.noteSessionHost?.(id, hostId),
-    hostOfSession: (id) => app.hostRouter?.hostOfSession(id) ?? 'local',
+    hostOfSession: (id) => app.hostRouter.hostOfSession(id),
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
     get remoteHosts() { return app.state.work?.remoteHosts ?? null; },
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; },

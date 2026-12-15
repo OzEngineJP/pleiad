@@ -15,6 +15,7 @@ import { writeAtomic } from "./atomic-file.mjs";
 import { splitLeadingNotes } from "./system-messages.mjs";
 import { cleanBundle, entryName, htmlOnlyBundle } from "./viz-bundle.mjs";
 import { inputSig } from "../web/history-sync.mjs";
+import { storedWorkspace } from '../web/workspace-key.mjs';
 
 const PRESENT_DIR = path.join(store.dataDir, "presents");
 
@@ -67,8 +68,7 @@ function presentFile(sessionId) {
  * セッションが無くても throw しない（{messages: [], presents: []} を返す）。
  *
  * messages はバックエンドが返す NormalizedMessage:
- *   { role, text, uuid, at, thinking?, tools?, toolCalls? }
- *   tools     … 名前だけの配列（旧形。後方互換で残している）
+ *   { role, text, uuid, at, thinking?, toolCalls? }
  *   toolCalls … [{ id, name, input, result: { text, isError, truncated } | null,
  *                  at?, startedAt?, endAt? }]
  *   at / startedAt … 呼び出しの始まり（バックエンドが記録を持つときだけ。時計はバックエンドのまま。
@@ -379,13 +379,20 @@ export async function forgetPresents(sessionId) {
  *                              （ネイティブに tag を持てるバックエンドだけ）
  * list はネイティブ一覧の読み方。サーバーは照合済みの一覧（core/session-list.mjs の statusRows）を渡す
  */
-export async function listStatuses(backends = [], { list = (b, limit) => b.listSessions({ limit }), extra = [], workspaceId, workspaceOf = () => null } = {}) {
+export async function listStatuses(backends = [], {
+  list = (b, limit) => b.listSessions({ limit }),
+  extra = [],
+  workspaceId,
+  workspaceOf = () => null,
+  loadSidecar = () => store.getAll(),
+  loadStatusEntries = (ws) => store.getStatusEntries(ws),
+} = {}) {
   const scoped = workspaceId !== undefined;
-  const wanted = workspaceId ?? null;
-  const inScope = (id) => !scoped || (workspaceOf(id) ?? null) === wanted;
+  const wanted = storedWorkspace(workspaceId);
+  const inScope = (id) => !scoped || storedWorkspace(workspaceOf(id)) === wanted;
   const [sideAll, entries, ...lists] = await Promise.all([
-    store.getAll().catch(() => ({})),
-    store.getStatusEntries(scoped ? wanted : null).catch(() => ({})),
+    Promise.resolve().then(() => loadSidecar()).catch(() => ({})),
+    Promise.resolve().then(() => loadStatusEntries(scoped ? wanted : null)).catch(() => ({})),
     ...backends.map((b) =>
       b.capabilities?.tag ? Promise.resolve().then(() => list(b, 500)).catch(() => []) : Promise.resolve([]),
     ),

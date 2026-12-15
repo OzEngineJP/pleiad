@@ -10,9 +10,9 @@ const needs = (success, skipped) => Object.fromEntries([
   ...success.map(name => [name, { result: 'success' }]),
   ...skipped.map(name => [name, { result: 'skipped' }]),
 ]);
-const heavy = ['test', 'safe-storage', 'browser', 'windows-revert', 'windows-forward'];
-const quick = () => needs(['decision-ledger', 'test-pr', 'ui-web', 'ui-browser', 'ui'], heavy);
-const full = () => needs(['decision-ledger', 'ui-web', 'ui-browser', 'ui', ...heavy], ['test-pr']);
+const heavy = ['test', 'safe-storage', 'browser', 'windows-installers'];
+const quick = () => needs(['decision-ledger', 'test-pr', 'ui'], heavy);
+const full = () => needs(['decision-ledger', 'ui', ...heavy], ['test-pr']);
 
 export default async function (t) {
   const sha = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
@@ -35,7 +35,7 @@ export default async function (t) {
   await prefetchUbuntu(plan, save, async () => new Response('xyz'));
   await prefetchUbuntu(plan, save, async () => { throw new Error('timeout'); });
   t.ok('同じ長さでもハッシュが違う場合と時間切れは保存せず apt に戻す', saved.length === 1);
-  t.ok('PR: decision-ledger・test-pr・ui-web・ui-browser・ui が success で、重いジョブが skipped なら通る', evaluateNeeds({ eventName: 'pull_request', needs: quick() }).length === 0);
+  t.ok('PR: decision-ledger・test-pr・ui が success で、重いジョブが skipped なら通る', evaluateNeeds({ eventName: 'pull_request', needs: quick() }).length === 0);
   // Chromium の入れ方を変える PR だけ browser を流す（test.yml の browser.if）。流したなら success でよく、落ちたら落とす。ほかの重いジョブは PR で success にならない
   const withBrowser = { ...quick(), browser: { result: 'success' } };
   t.ok('PR: browser を流して success なら通る', evaluateNeeds({ eventName: 'pull_request', needs: withBrowser }).length === 0);
@@ -75,6 +75,12 @@ export default async function (t) {
   fullMissing.browser = { result: 'skipped' };
   const fullFailures = evaluateNeeds({ eventName: 'merge_group', needs: fullMissing });
   t.ok('merge_group: browser が飛ばされていれば落とす（全部の試験が必須）', fullFailures.some(x => x === 'browser: expected success, got skipped'), JSON.stringify(fullFailures));
+  const fullSeveralFailed = full();
+  fullSeveralFailed.browser = { result: 'failure' };
+  fullSeveralFailed['safe-storage'] = { result: 'failure' };
+  const severalErrors = evaluateNeeds({ eventName: 'merge_group', needs: fullSeveralFailed });
+  t.ok('merge_group: 複数の重いジョブの失敗を個別に集計する',
+    severalErrors.includes('browser: expected success, got failure') && severalErrors.includes('safe-storage: expected success, got failure'), JSON.stringify(severalErrors));
   const fullPrRan = full();
   fullPrRan['test-pr'] = { result: 'success' };
   t.ok('merge_group: PR 専用の test-pr が走れば落とす（同じ試験を重ねない）', evaluateNeeds({ eventName: 'merge_group', needs: fullPrRan }).some(x => x.includes('test-pr: expected skipped in merge_group, got success')));

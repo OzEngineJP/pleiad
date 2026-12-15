@@ -329,7 +329,7 @@
       "restingShort": "{{time}} まで休憩"
     },
     "saveFailed": "保存できませんでした: {{error}}",
-    "hostUnavailable": "作成先のホストに接続できません。",
+    "hostUnavailable": "選択したホストに接続できません。",
     "dmPending": "bot は作成済みです。ダイレクトメッセージの準備ができたら、一覧から開けます。",
     "createFailed": "作れませんでした: {{error}}",
     "notFound": "この bot は見つかりません",
@@ -570,6 +570,7 @@
       "bot": {
         "title": "bot を追加",
         "greeting": "はい、{{name}}です。",
+        "replyFailed": "すみません、うまく返事ができませんでした。もう一度お願いします。",
         "inCall": "通話中",
         "unavailable": "いまは使えません",
         "remove": "外す",
