@@ -9,24 +9,49 @@ import { fileURLToPath } from 'node:url';
 import { remoteInfo, badgeView, inMobileShell, shellPassesVoice, shellAllowsCallCamera, SHELL_CALL_CAMERA } from '../../web/remote-shell.mjs';
 
 export const name = 'mobile-shell';
-export const title = 'モバイルの殻: plyRemote の形・平文はループバックだけ・依存の版の固定・殻の辞書';
+export const title = 'モバイルの殻: pleiadRemote（旧 plyRemote）の形・平文はループバックだけ・依存の版の固定・殻の辞書';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const APP = 'mobile/android/app/src/main';
 
 export default async function (t) {
-  // ---- plyRemote（HostActivity が入れるもの）を web/remote-shell.mjs が読める
+  // ---- pleiadRemote（HostActivity が入れるもの。旧名 plyRemote も同じ）を web/remote-shell.mjs が読める
   const host = read(`${APP}/kotlin/dev/pleiad/app/HostActivity.kt`);
   const script = host.slice(host.indexOf('private fun remoteScript'), host.indexOf('private fun pushStatus'));
   const keys = ['hostId:', 'hostName:', 'relay:', 'device:', "shell: 'mobile'", 'status:', 'onStatus:', 'retry:', 'backToHosts:', 'closeWindow:', 'setTheme:'];
-  t.ok('plyRemote に web/ が使う口がそろう（status・onStatus・retry・closeWindow・backToHosts・setTheme・shell: mobile）',
+  t.ok('pleiadRemote に web/ が使う口がそろう（status・onStatus・retry・closeWindow・backToHosts・setTheme・shell: mobile）',
     keys.every(k => script.includes(k)), keys.filter(k => !script.includes(k)).join(', '));
-  t.ok('plyRemote は凍結し、書き換え・再定義できない', script.includes('Object.freeze') && /writable: false, configurable: false/.test(script));
+  t.ok('pleiadRemote と旧名 plyRemote は同じ凍結した api で、書き換え・再定義できない',
+    script.includes('Object.freeze')
+      && /defineProperty\(window, 'pleiadRemote', \{ value: api, writable: false, configurable: false, enumerable: false \}\)/.test(script)
+      && /defineProperty\(window, 'plyRemote', \{ value: api, writable: false, configurable: false, enumerable: false \}\)/.test(script)
+      && /window\.top !== window \|\| window\.pleiadRemote \|\| window\.plyRemote/.test(script));
   t.ok('注入は殻のプロキシのオリジンだけ（本体フレームの確認つき）。Capacitor のブリッジは使わない',
     /addDocumentStartJavaScript\(w, remoteScript\(info\), setOf\(origin\)\)/.test(host) && /addWebMessageListener\(w, BRIDGE, setOf\(origin\)\)/.test(host)
       && /!isMainFrame \|\| sourceOrigin\.toString\(\) != origin/.test(host) && !/com\.getcapacitor/.test(host));
-  t.ok('window.backToHosts も plyRemote.backToHosts と同じものを入れる（再定義できない）', /defineProperty\(window, 'backToHosts', \{ value: api\.backToHosts, writable: false, configurable: false/.test(script));
+  t.ok('window.backToHosts も pleiadRemote.backToHosts と同じものを入れる（再定義できない）', /defineProperty\(window, 'backToHosts', \{ value: api\.backToHosts, writable: false, configurable: false/.test(script));
+  // 埋め込むスクリプトをそのまま実行して確かめる（Kotlin の $BRIDGE と $info だけ差し替える）
+  const body = script.slice(script.indexOf('"""') + 3, script.lastIndexOf('"""'))
+    .replaceAll('$BRIDGE', 'plyRemoteBridge').replace('$info', '{ hostId: "h", hostName: "n" }');
+  function androidRun(window) { vm.runInNewContext(body, { window }); }
+  function androidLoad(overrides) {
+    const sent = [];
+    const window = { plyRemoteBridge: { postMessage: text => sent.push(JSON.parse(text)) } };
+    window.top = window;
+    Object.assign(window, overrides);
+    androidRun(window);
+    return { window, sent };
+  }
+  const android = androidLoad();
+  t.ok('両名は同じオブジェクトで、凍結されていて書き換え・再定義・列挙ができない', android.window.pleiadRemote === android.window.plyRemote
+    && Object.isFrozen(android.window.pleiadRemote)
+    && ['pleiadRemote', 'plyRemote'].every(name => { const d = Object.getOwnPropertyDescriptor(android.window, name); return d && !d.writable && !d.configurable && !d.enumerable; }));
+  t.ok('window.backToHosts も同じ関数', android.window.backToHosts === android.window.pleiadRemote.backToHosts);
+  androidRun(android.window);
+  t.ok('再注入では公開し直さない（hello は一度だけ）', android.sent.length === 1 && android.sent[0].type === 'hello');
+  const androidFrame = androidLoad({ top: {} });
+  t.ok('子フレームには公開しない', !androidFrame.window.pleiadRemote && !androidFrame.window.plyRemote && androidFrame.sent.length === 0);
   // システムバーの下には画面を描かない（2026-09-24）。WebView はバーとキーボードの分だけ内側に寄せ、insets を消費する（env() は 0）
   t.ok('ホストの窓はシステムバー・切り欠き・キーボードの分だけ内側に寄せ、insets を WebView へ渡さない',
     /frame\.setPadding\(bars\.left, bars\.top, bars\.right, maxOf\(bars\.bottom, ime\.bottom\)\)/.test(host) && /WindowInsetsCompat\.CONSUMED/.test(host)
@@ -119,19 +144,30 @@ export default async function (t) {
   // ---- 表示名を変える口（PC 版と同じ PATCH /v1/account/profile。Plus を通したホストだけ）
   // iOS の WebView が与える値をグローバルに置き、配布するスクリプト全体を実行する。
   const messages = [];
+  function run(window) {
+    vm.runInNewContext(read('mobile/ios/App/App/plyremote.js'), { window, __PLY_RECEIVER__: 'receive',
+      __PLY_ORIGIN__: 'https://host.example', __PLY_INFO__: { hostId: 'h' }, setTimeout() {} });
+  }
   function inject(overrides) {
     const window = { origin: 'https://host.example', webkit: { messageHandlers: {
       plyRemoteBridge: { postMessage: text => messages.push(JSON.parse(text)) },
     } } };
     window.top = window;
     Object.assign(window, overrides);
-    vm.runInNewContext(read('mobile/ios/App/App/plyremote.js'), { window, __PLY_RECEIVER__: 'receive',
-      __PLY_ORIGIN__: 'https://host.example', __PLY_INFO__: { hostId: 'h' }, setTimeout() {} });
+    run(window);
     return window;
   }
-  t.ok('別のサイトや子フレームには公開しない', !inject({ origin: 'https://other.example' }).plyRemote && !inject({ top: {} }).plyRemote && !inject({ opener: {} }).plyRemote);
+  const blocked = [{ origin: 'https://other.example' }, { top: {} }, { opener: {} }].map(inject);
+  t.ok('別のサイトや子フレーム・別窓には公開しない', blocked.every(w => !w.pleiadRemote && !w.plyRemote) && messages.length === 0);
   const window = inject();
-  const api = window.plyRemote;
+  const api = window.pleiadRemote;
+  t.ok('pleiadRemote と旧名 plyRemote は同じ凍結したオブジェクト', api === window.plyRemote && Object.isFrozen(api));
+  t.ok('両名とも書き換え・再定義・列挙できない', ['pleiadRemote', 'plyRemote'].every(name => {
+    const d = Object.getOwnPropertyDescriptor(window, name);
+    return d && !d.writable && !d.configurable && !d.enumerable;
+  }));
+  run(window);
+  t.ok('再注入では公開し直さない（hello は一度だけ）', messages.filter(m => m.type === 'hello').length === 1 && window.pleiadRemote === api);
   t.ok('iOS の通話とカメラ', Object.isFrozen(api) && shellPassesVoice(api) && api.voice === true && api.call === SHELL_CALL_CAMERA && api.call === 2);
   api.setTheme(true, { top: 'red', bottom: 'blue' });
   t.ok('画面の上下の色を通知', messages.at(-1).top === 'red' && messages.at(-1).bottom === 'blue');

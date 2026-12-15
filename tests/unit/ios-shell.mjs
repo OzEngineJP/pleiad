@@ -13,39 +13,47 @@ export default async function (t) {
   const info = { hostId: 'host', hostName: '机"\n</script>', relay: 'https://relay.example', device: 'iPad' };
   const source = template.replaceAll('__PLY_ORIGIN__', JSON.stringify('http://127.0.0.1:51234'))
     .replaceAll('__PLY_RECEIVER__', JSON.stringify('__receive')).replaceAll('__PLY_INFO__', JSON.stringify(info));
+  function run(w) { vm.runInNewContext(source, { window: w }); }
   function load({ origin = 'http://127.0.0.1:51234', frame = false, opener = false } = {}) {
     const sent = [];
     const w = { origin, opener, webkit: { messageHandlers: { plyRemoteBridge: { postMessage: s => sent.push(JSON.parse(s)) } } } };
     w.top = frame ? {} : w;
-    vm.runInNewContext(source, { window: w });
+    run(w);
     return { w, sent };
   }
   const { w, sent } = load();
-  t.ok('ホスト名の引用符・改行を壊さず渡す', w.plyRemote.hostName === info.hostName);
+  const api = w.pleiadRemote;
+  t.ok('ホスト名の引用符・改行を壊さず渡す', api.hostName === info.hostName);
   t.ok('iOS の殻は OS の印を付けない（モバイルは shell: mobile で共通）',
-    !w.plyRemote.platform && w.plyRemote.shell === 'mobile');
+    !api.platform && api.shell === 'mobile');
   t.ok('開いたら hello を一度送る', sent.length === 1 && sent[0].type === 'hello');
-  t.ok('API は書換え・再定義できない', Object.isFrozen(w.plyRemote) && !Object.getOwnPropertyDescriptor(w, 'plyRemote').configurable);
-  t.ok('初期状態は未受信', await w.plyRemote.status() === null);
+  t.ok('pleiadRemote と旧名 plyRemote は同じ凍結したオブジェクト', api === w.plyRemote && Object.isFrozen(api));
+  t.ok('両名とも書き換え・再定義・列挙できない', ['pleiadRemote', 'plyRemote'].every(name => {
+    const d = Object.getOwnPropertyDescriptor(w, name);
+    return d && !d.writable && !d.configurable && !d.enumerable;
+  }));
+  run(w);
+  t.ok('再注入では公開し直さない（hello は一度だけ）', sent.length === 1 && w.pleiadRemote === api);
+  t.ok('初期状態は未受信', await api.status() === null);
   let received = 0;
-  const off = w.plyRemote.onStatus(() => { received++; });
-  w.plyRemote.onStatus(() => { throw new Error('listener'); });
+  const off = api.onStatus(() => { received++; });
+  api.onStatus(() => { throw new Error('listener'); });
   w.__receive('{broken');
   w.__receive(JSON.stringify({ type: 'status', status: { state: 'connected' } }));
-  t.ok('状態を記憶し、他の購読の例外で止まらない', received === 1 && (await w.plyRemote.status()).state === 'connected');
+  t.ok('状態を記憶し、他の購読の例外で止まらない', received === 1 && (await api.status()).state === 'connected');
   off();
   w.__receive(JSON.stringify({ type: 'status', status: { state: 'offline' } }));
-  t.ok('購読を解除できる', received === 1 && (await w.plyRemote.status()).state === 'offline');
-  await w.plyRemote.retry();
-  w.plyRemote.setTheme(true, { top: '#123456', bottom: '#abcdef' });
+  t.ok('購読を解除できる', received === 1 && (await api.status()).state === 'offline');
+  await api.retry();
+  api.setTheme(true, { top: '#123456', bottom: '#abcdef' });
   w.backToHosts();
-  w.plyRemote.closeWindow();
+  api.closeWindow();
   t.ok('操作がネイティブの受ける形になる', JSON.stringify(sent.slice(1)) === JSON.stringify([
     { type: 'retry' }, { type: 'theme', dark: true, top: '#123456', bottom: '#abcdef' }, { type: 'back' }, { type: 'back' },
   ]));
   for (const options of [{ origin: 'https://evil.example' }, { origin: 'null' }, { frame: true }, { opener: {} }]) {
     const blocked = load(options);
-    t.ok(`外部・子フレーム・別窓に API を渡さない ${JSON.stringify(options)}`, !blocked.w.plyRemote && blocked.sent.length === 0);
+    t.ok(`外部・子フレーム・別窓に API を渡さない ${JSON.stringify(options)}`, !blocked.w.pleiadRemote && !blocked.w.plyRemote && blocked.sent.length === 0);
   }
   const plugin = read(`${APP}/PleiadRemotePlugin.swift`);
   const methods = [...plugin.matchAll(/CAPPluginMethod\(name: "([^"]+)"/g)].map(m => m[1]).sort();

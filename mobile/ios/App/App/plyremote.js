@@ -1,7 +1,7 @@
 // ホストの main frame 用の口。アプリがオリジン・受信関数名・端末情報を埋める。
 (() => {
   const ORIGIN = __PLY_ORIGIN__;
-  if (window.top !== window || window.opener || window.origin !== ORIGIN || window.plyRemote) return;
+  if (window.top !== window || window.opener || window.origin !== ORIGIN || window.pleiadRemote || window.plyRemote) return;
   const handlers = window.webkit && window.webkit.messageHandlers;
   const bridge = handlers && handlers.plyRemoteBridge;
   if (!bridge) return;
@@ -70,6 +70,8 @@
     notify,
     openPair: () => { post('pair.open'); return Promise.resolve(); },
   });
+  Object.defineProperty(window, 'pleiadRemote', { value: api, writable: false, configurable: false, enumerable: false });
+  // Screens from before the rename read the old name: both names are the same frozen object.
   Object.defineProperty(window, 'plyRemote', { value: api, writable: false, configurable: false, enumerable: false });
   Object.defineProperty(window, 'backToHosts', { value: api.backToHosts, writable: false, configurable: false, enumerable: false });
   post('hello');
