@@ -143,8 +143,8 @@
     return row.kind === 'organization' ? t('cloud.orgName', { name: row.tenantName || '' }) : t('cloud.personal');
   }
 
-  function cloudStateText(row) {
-    if (row.state === 'running') return t('cloud.running');
+  function cloudStateText(row, online) {
+    if (online) return t('cloud.running');
     if (row.state === 'stopped') return t('cloud.stopped');
     if (row.state === 'starting' || row.state === 'stopping') return t('cloud.starting');
     return t(`err.${row.reason}`) || t('cloud.unavailable');
@@ -167,8 +167,9 @@
       const state = document.createElement('span');
       state.className = 'st';
       const dot = document.createElement('span');
-      dot.className = row.state === 'running' ? 'dot on' : 'dot';
-      state.append(dot, document.createTextNode(cloudStateText(row)));
+      const online = row.state === 'running' && !row.reason && row.canConnect === true;
+      dot.className = online ? 'dot on' : 'dot';
+      state.append(dot, document.createTextNode(cloudStateText(row, online)));
       open.append(name, state);
       open.onclick = () => openCloud(row);
       item.append(open);

@@ -159,6 +159,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                     "kind": tenant.kind,
                     "role": tenant.role,
                     "state": cloud.state,
+                    "canConnect": InitialHost.cloudAction(cloud) == "open",
                     "reason": cloud.reason.map { $0 as Any } ?? NSNull(),
                     "retryAt": cloud.retryAt.map { $0 as Any } ?? NSNull(),
                 ])
