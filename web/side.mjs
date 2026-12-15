@@ -665,7 +665,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const retry = noticeButton(t("pending.retry"), last.stoppedRetry);
       retry.classList.add("btn-quiet");
       retry.dataset.key = "stopped-retry";
-      addTo(plan.tree, keyed(retry, "stopped-retry"));
+      const error = keyed(emptyRow(t("app.noReply")), "stopped-error");
+      error.append(retry);
+      addTo(plan.tree, error);
     }
     buildPlaces(plan.tree);
     if (last.threadsPending) addTo(plan.tree, sideSkeleton('thread-index-wait'));

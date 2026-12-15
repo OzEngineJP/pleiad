@@ -135,8 +135,8 @@ export default async function (t) {
     let retries = 0;
     side.render([], { statuses: [], threads: [], stoppedRetry: () => retries++ });
     const retry = findAll(root, n => n.dataset.key === 'stopped-retry')[0];
-    t.ok('停止中の一覧の取得に失敗したら再試行だけを残す', retry?.textContent === translate('pending.retry')
-      && !textOf(root).includes(translate('app.noReply')) && !textOf(root).includes(translate('sidebar.empty')) && !root.dataset.loading, textOf(root));
+    t.ok('停止中の一覧に失敗と再試行を残し、読み込みの帯を外す', retry?.textContent === translate('pending.retry')
+      && textOf(root).includes(translate('app.noReply')) && !textOf(root).includes(translate('sidebar.empty')) && !root.dataset.loading, textOf(root));
     retry?.onclick();
     t.ok('再試行を押すと再取得する', retries === 1);
     paint('s1', OWN);
