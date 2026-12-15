@@ -6,7 +6,7 @@ import { storedWorkspace } from '../../web/workspace-key.mjs';
 const PLUS_CALL_PATH = '/v1/call/reply';
 // 同じモデルでプロンプトを保存しない提供元を測り、1 番手は日本語の自然さと言い切りの少なさ、2 番手は速さ・日本語・料金の釣り合いで選んだ。
 const CALL_REPLY = {
-  model: 'deepseek/deepseek-v4.1-flash-1017',
+  model: 'deepseek/deepseek-v4.1-flash-1214',
   reasoning: { effort: 'none', exclude: true },
   provider: { order: ['fireworks', 'baseten'], allow_fallbacks: true, data_collection: 'deny' },
   max_tokens: 768,
