@@ -138,8 +138,10 @@ export function normalizeBot(raw, now = Date.now()) {
   };
 }
 
-export function createBotStore({ file } = {}) {
+export function createBotStore({ file, readOnly = false, readFile = null } = {}) {
   if (!file) throw new Error('createBotStore: file is required');
+  const readText = (target) => (readFile ? readFile(target, 'index') : fs.readFile(target, 'utf8'));
+  const refuseWrite = () => { if (readOnly) throw new Error('bot store is read-only'); };
   let bots = [];
   let loaded = false;           // load() が一度成功したか。まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
   let broken = null;            // 読めなかった理由（BotStoreError）。立っている間は書かない
@@ -165,11 +167,15 @@ export function createBotStore({ file } = {}) {
   let workspaceUnreadable = false;
   const readWorkspaces = async () => {
     try {
-      const data = JSON.parse(await fs.readFile(workspaceFile, 'utf8'));
+      const data = JSON.parse(await readText(workspaceFile));
       const map = data?.version === 1 && data.bots && typeof data.bots === 'object' ? data.bots : {};
       workspaceUnreadable = false;
       return Object.fromEntries(Object.entries(map).filter(([id, ws]) => id && typeof ws === 'string' && ws));
-    } catch (e) { workspaceUnreadable = e?.code !== 'ENOENT'; return {}; }
+    } catch (e) {
+      if (e?.code === 'UNSAFE_PATH' || e?.code === 'TOO_LARGE') throw e;
+      workspaceUnreadable = e?.code !== 'ENOENT';
+      return {};
+    }
   };
   let queue = Promise.resolve();
   const serial = (fn) => { const task = queue.catch(() => {}).then(fn); queue = task; return task; };
@@ -187,6 +193,7 @@ export function createBotStore({ file } = {}) {
     if (bots.some((x) => x.id !== bot.id && !x.plain && nameKey(x.name) === nameKey(bot.name))) throw new BotStoreError('BOT_NAME_TAKEN', `the name is already used: ${bot.name}`, { name: bot.name });
   };
   const save = async () => {
+    refuseWrite();
     await fs.mkdir(path.dirname(file), { recursive: true });
     await writeAtomic(file, `${JSON.stringify({ version: BOTS_VERSION, bots }, null, 2)}\n`);
     await saveWorkspaces();
@@ -196,8 +203,9 @@ export function createBotStore({ file } = {}) {
   const load = async () => {
     let text;
     for (let attempt = 0; ; attempt++) {
-      try { text = await fs.readFile(file, 'utf8'); break; }
+      try { text = await readText(file); break; }
       catch (e) {
+        if (e?.code === 'UNSAFE_PATH' || e?.code === 'TOO_LARGE') throw e;
         if (e.code === 'ENOENT') { bots = []; broken = null; loaded = true; workspaceSaved = JSON.stringify(await readWorkspaces()); return; }
         if (TRANSIENT_READ.has(e.code) && attempt < READ_RETRIES.length) { await wait(READ_RETRIES[attempt]); continue; }
         // 読めなかっただけで「bot が 0 件」と見なさない（次の保存で bots.json を空の一覧で上書きしてしまう）。読み直すには再起動する
@@ -239,6 +247,7 @@ export function createBotStore({ file } = {}) {
     byName: (name) => { const key = nameKey(name); const b = key ? bots.find((x) => !x.plain && nameKey(x.name) === key) : null; return b ? copy(b) : null; },
     put(bot) {
       return serial(async () => {
+        refuseWrite();
         await ready();
         const next = normalizeBot(bot, bot?.createdAt);
         if (!next) throw new BotStoreError('BOT_INVALID', 'bot needs id and name');
@@ -252,6 +261,7 @@ export function createBotStore({ file } = {}) {
     },
     update(id, fn) {
       return serial(async () => {
+        refuseWrite();
         await ready();
         const i = bots.findIndex((x) => x.id === id);
         if (i < 0) throw new BotStoreError('BOT_NOT_FOUND', `no such bot: ${id}`);
@@ -272,6 +282,7 @@ export function createBotStore({ file } = {}) {
      */
     seedMemory(memory) {
       return serial(async () => {
+        refuseWrite();
         await ready();
         if (!memory) return 0;
         const marked = await fs.access(seededMarker).then(() => true, () => false);
@@ -292,6 +303,7 @@ export function createBotStore({ file } = {}) {
     },
     remove(id) {
       return serial(async () => {
+        refuseWrite();
         await ready();
         const found = bots.find((x) => x.id === id);
         if (!found) return null;

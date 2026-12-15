@@ -379,13 +379,20 @@ export async function forgetPresents(sessionId) {
  *                              （ネイティブに tag を持てるバックエンドだけ）
  * list はネイティブ一覧の読み方。サーバーは照合済みの一覧（core/session-list.mjs の statusRows）を渡す
  */
-export async function listStatuses(backends = [], { list = (b, limit) => b.listSessions({ limit }), extra = [], workspaceId, workspaceOf = () => null } = {}) {
+export async function listStatuses(backends = [], {
+  list = (b, limit) => b.listSessions({ limit }),
+  extra = [],
+  workspaceId,
+  workspaceOf = () => null,
+  loadSidecar = () => store.getAll(),
+  loadStatusEntries = (ws) => store.getStatusEntries(ws),
+} = {}) {
   const scoped = workspaceId !== undefined;
   const wanted = storedWorkspace(workspaceId);
   const inScope = (id) => !scoped || storedWorkspace(workspaceOf(id)) === wanted;
   const [sideAll, entries, ...lists] = await Promise.all([
-    store.getAll().catch(() => ({})),
-    store.getStatusEntries(scoped ? wanted : null).catch(() => ({})),
+    Promise.resolve().then(() => loadSidecar()).catch(() => ({})),
+    Promise.resolve().then(() => loadStatusEntries(scoped ? wanted : null)).catch(() => ({})),
     ...backends.map((b) =>
       b.capabilities?.tag ? Promise.resolve().then(() => list(b, 500)).catch(() => []) : Promise.resolve([]),
     ),

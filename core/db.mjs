@@ -529,12 +529,18 @@ export function usageTable(db) {
 
 // ---- スレッドの状態（channels/threads.json の後継）。1 スレッド 1 行 -----------------------------------
 // スレッドの状態は、bot のターンのたびにトークンの足し算などで書き換わり、スレッドの数だけ増える。全体を書き直さない
-export function threadTable(db) {
-  ensureLateTables(db);
+function hasTable(db, name) {
+  return Boolean(prepared(db, "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+}
+
+export function threadTable(db, { ensure = true } = {}) {
+  if (ensure) ensureLateTables(db);
+  const exists = () => ensure || hasTable(db, 'channel_threads');
   return {
     /** { [thread_key]: ThreadState }。作った順は問わない */
     loadAll() {
       const out = {};
+      if (!exists()) return out;
       for (const row of prepared(db, 'SELECT thread_key, data FROM channel_threads').iterate()) out[row.thread_key] = JSON.parse(row.data);
       return out;
     },
@@ -997,10 +1003,13 @@ export function mcpProcessTable(db, { limit = 256 } = {}) {
 // ---- 人ごとの既読（ホストのオーナー以外。第 2 段 A3。core/channels/reads-by.mjs）------------------
 // オーナーの既読は今までどおり channels/index.json の reads と channel_threads.read_at。ここはほかの人の分だけ。
 // 欠けても失った記録は無い（無ければ招かれた時から読む）ので後から足す表。形式番号は上げない。既読は進める向きにだけ動く
-export function personReadTable(db) {
-  ensureLateTables(db);
+export function personReadTable(db, { ensure = true } = {}) {
+  if (ensure) ensureLateTables(db);
+  const hasChannel = () => ensure || hasTable(db, 'channel_reads_by');
+  const hasThread = () => ensure || hasTable(db, 'channel_thread_reads_by');
   return {
     channel(uid, channelId) {
+      if (!hasChannel()) return null;
       const r = prepared(db, 'SELECT read_at, mention_at FROM channel_reads_by WHERE uid = ? AND channel_id = ?').get(uid, channelId);
       return r ? { readAt: r.read_at, mentionAt: r.mention_at } : null;
     },
@@ -1009,6 +1018,7 @@ export function personReadTable(db) {
         .run(uid, channelId, readAt, mentionAt);
     },
     thread(uid, threadKey) {
+      if (!hasThread()) return null;
       const r = prepared(db, 'SELECT read_at FROM channel_thread_reads_by WHERE uid = ? AND thread_key = ?').get(uid, threadKey);
       return r ? r.read_at : null;
     },
@@ -1019,8 +1029,8 @@ export function personReadTable(db) {
     /** その人の既読を全部（{ channels: { [channelId]: { readAt, mentionAt } }, threads: { [thread_key]: readAt } }） */
     allOf(uid) {
       const channels = {}, threads = {};
-      for (const r of prepared(db, 'SELECT channel_id, read_at, mention_at FROM channel_reads_by WHERE uid = ?').iterate(uid)) channels[r.channel_id] = { readAt: r.read_at, mentionAt: r.mention_at };
-      for (const r of prepared(db, 'SELECT thread_key, read_at FROM channel_thread_reads_by WHERE uid = ?').iterate(uid)) threads[r.thread_key] = r.read_at;
+      if (hasChannel()) for (const r of prepared(db, 'SELECT channel_id, read_at, mention_at FROM channel_reads_by WHERE uid = ?').iterate(uid)) channels[r.channel_id] = { readAt: r.read_at, mentionAt: r.mention_at };
+      if (hasThread()) for (const r of prepared(db, 'SELECT thread_key, read_at FROM channel_thread_reads_by WHERE uid = ?').iterate(uid)) threads[r.thread_key] = r.read_at;
       return { channels, threads };
     },
     removeChannel(channelId) {
