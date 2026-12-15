@@ -510,9 +510,9 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
   function noteUsed(entry) { if (entry) entry.lastUsedAt = now(); }
 
   /** タブを会話の範囲に入れる。発見中の接続に targetCreated を送り、真似た自動 attach と確認の Fetch を付ける */
-  function adopt(state, entry, info, { windowId = null, opener = null, human = false } = {}) {
+  function adopt(state, entry, info, { windowId = null, opener = null, human = false, live = true } = {}) {
     if (state.tabs.has(info.targetId)) return state.tabs.get(info.targetId);
-    noteUsed(entry);
+    if (live) noteUsed(entry);   // 復元時の既存タブの登録では、保存した最終利用時刻を保つ
     const tab = newTab(entry, info, windowId, opener);
     state.tabs.set(tab.targetId, tab);
     addWindow(state, entry, windowId);
@@ -641,7 +641,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     const opener = info.openerId ? (state.tabs.get(info.openerId) ?? state.frameTabs.get(info.openerId) ?? null) : null;
     if (opener) {
       // 範囲のタブが開いたタブ（window.open）。popup の別窓なら、その窓も範囲に足す
-      const tab = adopt(state, opener.entry, info, { opener });
+      const tab = adopt(state, opener.entry, info, { opener, live });
       const where = await state.cdp.send('Browser.getWindowForTarget', { targetId: info.targetId }).catch(() => null);
       if (where?.windowId != null && state.tabs.get(tab.targetId) === tab) {
         const isNewWindow = !tab.entry.windows.has(where.windowId);
@@ -664,7 +664,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       if (fresh && up === state && decide(fresh, false) === 'wait') fresh = await settleUrl(state, fresh);
       if (!fresh || up !== state || state.tabs.has(info.targetId)) return;
       if (decide(fresh, true) === 'relocate' && await relocateExternalTab(state, entry, fresh)) return;
-      if (up === state && !state.tabs.has(info.targetId)) adopt(state, entry, fresh, { windowId: where.windowId });
+      if (up === state && !state.tabs.has(info.targetId)) adopt(state, entry, fresh, { windowId: where.windowId, live });
     }
   }
 
