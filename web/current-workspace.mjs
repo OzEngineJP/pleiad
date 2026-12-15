@@ -81,11 +81,6 @@ export async function enterWorkspace(workspaceId) {
   return after?.current === item.id && !after?.failed;
 }
 
-/** 切り替えの一覧上の ID。個人もアカウントごとに区別する。 */
-export function selectedWorkspaceId() {
-  return switcher?.getState?.()?.current ?? null;
-}
-
 /** 今のワークスペース（個人は null。まだ読めていないときも null） */
 export function currentWorkspaceId() {
   return current;

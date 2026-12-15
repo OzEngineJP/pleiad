@@ -12,7 +12,7 @@ import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
-import { enteringWorkspace, selectedWorkspaceId } from '../current-workspace.mjs';
+import { enteringWorkspace } from '../current-workspace.mjs';
 import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 // bot・Channels・ルーティンの画面の入口（docs/specs/host.md）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
@@ -148,31 +148,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
   let lastView = null;
   const noteOuter = host.noteView;
-  // PC は窓内で切り替わる。Plus のブラウザーはページを読み直すので同じタブ内だけ引き継ぐ。
-  const channelsByWorkspace = new Map();
-  const storageKey = id => 'pleiad-workspace-channel:' + id;
-  host.noteView = (view) => {
-    lastView = view;
-    const id = selectedWorkspaceId();
-    if (id && view?.kind === 'channel' && view.id && view.id !== 'home') {
-      channelsByWorkspace.set(id, view);
-      if (host.plusBrowser?.()) {
-        try { sessionStorage.setItem(storageKey(id), JSON.stringify(view)); } catch { /* 保存不可 */ }
-      }
-    }
-    noteOuter?.(view);
-  };
-  async function savedChannel() {
-    const id = selectedWorkspaceId();
-    if (!id) return null;
-    let view = channelsByWorkspace.get(id);
-    if (!view && host.plusBrowser?.()) {
-      try { view = JSON.parse(sessionStorage.getItem(storageKey(id))); } catch { /* 保存不可 */ }
-    }
-    // channels.get だけでは所属が分からない。先に切替先の一覧でホストとチャンネルを照合する。
-    if (view?.kind !== 'channel' || !sidebar.inWorkspace(view)) return null;
-    return await sidebar.validView(view) ? view : null;
-  }
+  host.noteView = (view) => { lastView = view; noteOuter?.(view); };
   const sameView = (a, b) => Boolean(a && b) && a.kind === b.kind && a.id === b.id && (a.threadId ?? null) === (b.threadId ?? null) && hostOrOwnOrNull(a.hostId) === hostOrOwnOrNull(b.hostId);
   // 非同期の操作のあと画面を開く部品が、押した時から利用者が動いていないかを確かめる口。Chats へ移っていれば今の場所は無い
   host.currentView = () => tabs.tab === 'channels' && lastView ? { ...lastView } : null;
@@ -383,8 +359,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       if (!view.id) {
         const revision = ++displayRevision;
         tabs.set('channels');
-        const first = await sidebar.defaultView({ refresh: refreshDefault });
-        const destination = await savedChannel() ?? first;
+        const destination = await sidebar.defaultView({ refresh: refreshDefault });
         if (revision !== displayRevision || signal.aborted) return false;
         // 住所の無い開き方は「bot の面へ切り替えた」。その既定の面を開くだけなので、狭い画面の脇は開いたままにする
         if (destination) keepDrawerFor = destination;
@@ -496,8 +471,6 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // （lastView・app.lastChannelAddress・pleiad-view・pleiad-bot-view）を消す。面は替えない（チャットの面の会話は web/client-wire/session.mjs が替える）
   function closeWorkspaceViews() {
     displayRevision++;
-    access = null;
-    hold(false);
     cancelRequestedView();
     keepDrawerFor = null;
     beforeRoutine = null;
@@ -509,15 +482,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     thread.forgetWorkspace?.();
     feed.forgetChannel?.();
   }
-  // 切替先に前回のチャンネルがあればそこへ戻る。無ければ初回と同じ行を開く。
+  // bot の面にいれば、新しいワークスペースの一番上（脇の既定の行: 最初の bot の DM・最初のチャンネル）を開く。
   // 新しい一覧を読み終えてから決める（読み込み中の一覧は前のワークスペースのもの）。読めなければ何も開かない（前のものを開かない）
   async function openWorkspaceTop() {
     const revision = displayRevision;
     const current = () => !signal.aborted && revision === displayRevision && tabs.tab === 'channels';
-    if (!current() || !await sidebar.loadFresh?.() || !current()) return;
-    const saved = await savedChannel();
-    if (!current()) return;
-    if (saved) return host.navigate(saved);
+    if (!current() || access?.checking) return;   // 設定を確かめている途中なら、その確かめが記憶の消えた後の既定を開く
+    if (!await sidebar.loadFresh?.()) return;
     await sidebar.openDefault({ current });
   }
   let lastSwitchId = 0;

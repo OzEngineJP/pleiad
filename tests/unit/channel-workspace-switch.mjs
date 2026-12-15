@@ -14,7 +14,6 @@ export default async function (t) {
       subscribe(fn) { update = fn; },
     });
     const channel = id => ({ id, name: id, kind: 'channel', members: [] });
-    let personal = ['first', 'second'], hasThread = true;
     const ui = setupChannels({
       createChannelPosts: react.createChannelPosts, createThreadComposer: react.createThreadComposer,
       createComposerNotices: react.createComposerNotices, createTocRowsPresentation: react.createTocRowsPresentation,
@@ -25,9 +24,9 @@ export default async function (t) {
       renderAssistantMarkdown: text => text, watchSession: async () => ({}),
       navigate(view) { destination = view; },
       async invoke(op, args) {
-        if (op === 'channels.list') return { channels: (current === 'personal' ? personal : ['other']).map(channel) };
+        if (op === 'channels.list') return { channels: (current === 'personal' ? ['first', 'second'] : ['other']).map(channel) };
         if (op === 'channels.get') return channel(args.channelId);
-        if (op === 'channels.read') return { posts: args.threadId && hasThread ? [{ id: 'root', at: 1, text: 'Reply' }] : [] };
+        if (op === 'channels.read') return { posts: args.threadId ? [{ id: 'root', at: 1, text: 'Reply' }] : [] };
         return { bots: [] };
       },
     }, { legacyEvents: false });
@@ -50,13 +49,9 @@ export default async function (t) {
       t.ok('初回は切替先の先頭を開く', team?.id === 'other', JSON.stringify(team));
       await ui.show(team);
       const back = await select('personal');
-      t.ok('戻ると選んでいたチャンネルとスレッドを開く', back?.id === 'second' && back.threadId === 'root', JSON.stringify(back));
-      await ui.show(await select('team'));
-      hasThread = false;
-      t.ok('スレッドが無ければ先頭を開く', (await select('personal'))?.id === 'first');
-      await ui.show(await select('team'));
-      personal = ['first'];
-      t.ok('前のチャンネルが一覧に無ければ先頭を開く', (await select('personal'))?.id === 'first');
+      t.ok('戻ったときもスレッドを開かず先頭を開く', back?.id === 'first' && !back.threadId, JSON.stringify(back));
+      await ui.show(back);
+      t.ok('戻った後の見出しは先頭のチャンネル', title.dataset.channel === 'first', title.textContent);
     } finally {
       ui.dispose();
       stop();

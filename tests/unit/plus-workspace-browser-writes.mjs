@@ -85,10 +85,10 @@ async function browserTests(t, legacyWorkspaceData) {
   };
   const startup = `/_app/releases/${session.release}/startup.json`;
   const assigned = [];
-  const open = (search = '', hash = '#pages') => {
+  const open = (search = '') => {
     const transport = createPlusBrowserTransport(startup, { search }, send);
     const app = transport;
-    const reader = createPlusWorkspaceReader(app, { location: { href: 'http://app.localhost/?x=1' + hash, assign: url => assigned.push(url) }, fetch: send });
+    const reader = createPlusWorkspaceReader(app, { location: { href: 'http://app.localhost/?x=1#pages', assign: url => assigned.push(url) }, fetch: send });
     return { transport, app, reader, run: (operation, input = {}, options) => reader.requestWorkspace(operation, input, options) };
   };
   const failure = async promise => promise.then(() => undefined, error => error);
@@ -136,9 +136,6 @@ async function browserTests(t, legacyWorkspaceData) {
       && new URL(assigned[0]).searchParams.get('workspace') === acme.tenantId && new URL(assigned[0]).hash === '#pleiad/pages');
     t.ok('一覧に無い所への切り替えは 404 NOT_FOUND で、アドレスは変えない',
       (await failure(personal.run('selectWorkspace', { id: randomUUID() })))?.code === 'NOT_FOUND' && assigned.length === 1);
-    await open('', '#pleiad/channels/channel/old/root').run('selectWorkspace', { id: acme.tenantId });
-    t.ok('チャンネルから切り替えたら前のチャンネルとスレッドを URL に残さずチャンネルの面を開く',
-      new URL(assigned[1]).hash === '#pleiad/channels');
 
     // 作る: 画面が決めた id と requestId のまま、セッション + CSRF で Plus に届く
     const id = randomUUID(), requestId = randomUUID();
