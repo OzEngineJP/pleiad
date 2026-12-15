@@ -43,7 +43,7 @@ import { CARRY_MAX_BYTES } from './link-wire.mjs';
 import { createPagePolicy, safeUrl } from './page-policy.mjs';
 import { createTabHolder, PAUSED_MESSAGE, HUMAN_MESSAGE } from './tab-holder.mjs';
 import { createTabInfo } from './tab-info.mjs';
-import { createPageBridge } from './page-bridge.mjs';
+import { createPageBridge, PAGE_BINDINGS } from './page-bridge.mjs';
 import { createChromeDownloads } from './downloads.mjs';
 import { classifyNewTab, allowRelocation, isRelocatableUrl } from './external-tab.mjs';
 
@@ -91,8 +91,8 @@ const CLAIMS = new RegExp('^(' + [
 ].join('|') + ')$');
 /** AI のタブの履歴（新しい順）と、人が開いたタブの印を持ち越す数の上限（閉じたタブは外すので、ふつうは窓のタブの数より少ない） */
 const AI_HISTORY_MAX = 20;
-/** 中継の口が使う binding の名前（page-bridge.mjs の plyPage・input.mjs の pleiadInput と既存タブに残り得る旧名 plyInput）。エージェントには足させない・外させない */
-const RESERVED_BINDINGS = new Set(['plyPage', 'pleiadInput', 'plyInput']);
+/** 中継のページ操作と入力監視に使う名前。エージェントには足させない・外させない */
+const RESERVED_BINDINGS = new Set([...PAGE_BINDINGS, 'pleiadInput', 'plyInput']);
 /** 確認のセッションとその子の iframe に付ける自動 attach（子は止めたまま付き、Fetch を付けてから走らせる） */
 const CHILD_AUTO_ATTACH = Object.freeze({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
 
