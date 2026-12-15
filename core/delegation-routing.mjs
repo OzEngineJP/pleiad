@@ -1,4 +1,4 @@
-// 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」。決定は ）。
+// 委譲先の自動選択（docs/specs/host.md。決定は ）。
 //
 // ここはプロセスも HTTP も起こさない純粋な関数だけを置く。難しさを自動で決めるモデル（HTTP）は core/delegation-judges.mjs、
 // 使用量の取り置き（定期的な取得）は core/delegation-usage.mjs。「古い」の閾値（STALE_MS）はそちらの定数を使う。

@@ -1,4 +1,4 @@
-// 画面の多言語対応（docs/design.md「多言語対応」）。i18next の初期化・t()・静的 HTML の置き換え・日付と数の書き方。
+// 画面の多言語対応（docs/design.md）。i18next の初期化・t()・静的 HTML の置き換え・日付と数の書き方。
 //
 // 言語はサーバーが決める（prefs.json の locale と OS の言語から解決した ja|en。ready と prefs イベントで届く）。
 // ここではそれを待たずに、index.html のインライン script が localStorage の写しから先に決めた <html lang> で始める。
@@ -25,7 +25,7 @@ const pickLang = (v) => (LOCALES.includes(v) ? v : null);
 /** macOS か（送信キーの表記を ⌘ にする）。Node（テスト）では違う（web/keyboard.mjs） */
 export { isMac };
 /**
- * キーの表記（docs/design-system.md「入力欄と上端」）。辞書の {{sendKeys}}・{{scheduleKeys}} に入る（i18next の既定の変数。静的な HTML の data-i18n にも効く）。
+ * キーの表記（docs/design-system.md）。辞書の {{sendKeys}}・{{scheduleKeys}} に入る（i18next の既定の変数。静的な HTML の data-i18n にも効く）。
  * 押すキーは Mac でも Ctrl+Enter と ⌘+Enter の両方が効く（web/composer/composer.mjs）。表記だけを Mac の書き方（⌘⇧B と同じ記号）にする
  */
 export const KEY_LABELS = { sendKeys: shortcutLabel('Enter'), scheduleKeys: shortcutLabel('Enter', { shift: true }) };

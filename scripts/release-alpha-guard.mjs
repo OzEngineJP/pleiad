@@ -1,4 +1,4 @@
-// α を出す前の確かめ（docs/desktop-releases.md「α 版」）。release-bump の α と、公開の CI（evaluation-release の source ジョブ）の両方が使う。
+// α を出す前の確かめ（docs/desktop-releases.md）。release-bump の α と、公開の CI（evaluation-release の source ジョブ）の両方が使う。
 // 依存は node の組み込みだけ（CI の source ジョブは npm ci をしない）。
 //   1. データの形式の番号: 出す commit の DATA_SCHEMA・PROTOCOL_VERSION・IPC_RANGE が main より上なら止める。
 //      形式を上げる変更は先に main へ入れて β で出す（α の利用者が β へ移っても、データがそのまま読める）
@@ -67,7 +67,7 @@ export function refPatternMatches(pattern, ref) {
   return new RegExp(`^${re}$`).test(ref);
 }
 
-/** α に要る GitHub の守り（docs/desktop-releases.md「α 版」）。samples の全部が守られていること */
+/** α に要る GitHub の守り（docs/desktop-releases.md）。samples の全部が守られていること */
 export const ALPHA_PROTECTION = [
   { target: 'tag', what: 'alpha-v* のタグ', pattern: 'refs/tags/alpha-v*', samples: ['refs/tags/alpha-v0.0.1-alpha.1', 'refs/tags/alpha-v99.99.99-alpha.99'], rules: ['creation', 'update', 'deletion'] },
   { target: 'branch', what: 'integ/* のブランチ', pattern: 'refs/heads/integ/*', samples: ['refs/heads/integ/n1', 'refs/heads/integ/workspace-redesign'], rules: ['deletion', 'non_fast_forward'] },
@@ -113,7 +113,7 @@ export async function loadRulesets(getJson, repo) {
 export const ALPHA_RELEASE_WARN = 30;
 export function alphaReleaseCountWarning(tags) {
   const n = tags.filter((tag) => /^alpha-v/.test(tag)).length;
-  return n > ALPHA_RELEASE_WARN ? `α の Release が ${n} 件ある（${ALPHA_RELEASE_WARN} 件を超えた）。古い版は Release の一覧の 1 ページ目（100 件）しか見ないので、古い α の Release を消す（docs/desktop-releases.md「α 版」）` : null;
+  return n > ALPHA_RELEASE_WARN ? `α の Release が ${n} 件ある（${ALPHA_RELEASE_WARN} 件を超えた）。古い版は Release の一覧の 1 ページ目（100 件）しか見ないので、古い α の Release を消す（docs/desktop-releases.md）` : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

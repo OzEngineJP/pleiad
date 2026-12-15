@@ -1,6 +1,6 @@
 // 互換の接続先のプリセットと語彙（画面と core/compat-endpoints.mjs の両方が読む。DOM に触らない）。
 //
-// エージェントごとに形式が決まっている（docs/design.md「互換の接続先」）:
+// エージェントごとに形式が決まっている（docs/design.md）:
 //   claude → Anthropic Messages 互換（Claude Code が {URL}/v1/messages に送る）
 //   codex  → OpenAI Responses 互換（Codex が {URL}/responses に送る。Chat Completions だけの先は使えない）
 //   grok   → OpenAI Chat Completions 互換（Grok が {URL}/chat/completions に送る）

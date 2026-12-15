@@ -5,7 +5,7 @@
 //   NEEDS_JSON='{"decision-ledger":{"result":"success"},"test-pr":{"result":"success"},"ui-web":{"result":"success"},"ui-browser":{"result":"success"},"ui":{"result":"success"}}' GITHUB_EVENT_NAME=pull_request node scripts/ci-summary.mjs
 //
 // PR では速い検査（decision-ledger・test-pr・ui-web・ui-browser・ui）だけが通ったことを確かめ、重いジョブが skipped であることも確かめる。
-// merge_group・push（移行中の main・integ/* と α のタグ）・workflow_dispatch では、その逆に全部の重いジョブが通り、PR 専用の test-pr が skipped であることを確かめる。
+// merge_group・push（integ/* と α のタグ）・workflow_dispatch では、その逆に全部の重いジョブが通り、PR 専用の test-pr が skipped であることを確かめる。
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +29,8 @@ export function evaluateNeeds({ eventName, needs }) {
   for (const [name, job] of Object.entries(needs ?? {})) {
     const result = job?.result ?? 'missing';
     const skip = skipped.includes(name);
+    // browser は PR では外すが、Chromium の入れ方を変える PR だけは流す（test.yml の browser.if）。流したなら通っていること
+    if (pr && name === 'browser' && result === 'success') continue;
     if (result !== (skip ? 'skipped' : 'success')) {
       const expected = skip ? `skipped in ${eventName}` : 'success';
       failures.push(`${name}: expected ${expected}, got ${result}`);

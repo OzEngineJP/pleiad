@@ -59,6 +59,17 @@ export default async function (t) {
     const failed = await effects.startNew({ root: 'r', key: 'k', appDir: 'a', nodeExe: 'n' }, 'detached').then(() => null, (error) => error);
     t.ok('切り替え: S2 を待つ上限は READY_TIMEOUT_MS（60 秒）で、起動の上限（10 分）を使わない', sw.READY_TIMEOUT_MS === 60_000 && seen[0] === 60_000 && failed?.message === 'stop here', JSON.stringify(seen));
   }
+  {
+    // createSwitchEffects: 切り替え先の版を PLEIAD_QUEUED_RESUME_VERSION として渡し、新しいサーバーが委譲の待ち行列を復元する
+    const seen = [];
+    const boot = { SERVER_START_TIMEOUT_MS: 600_000, serverEnv: options => { seen.push(options); return { queued: options.queuedResumeVersion }; }, serverLogFile: () => 'server.log', launchServer: async () => ({ pid: 1 }),
+      startAndConnect: async options => { await options.launch(); throw new Error('stop here'); } };
+    const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,
+      runtimeLib: () => ({ stableCliEnv: () => ({}) }), queuedResumeVersion: () => '1.0.1' });
+    await effects.startNew({ root: 'r', key: 'k', appDir: 'a', nodeExe: 'n' }, 'detached').catch(() => {});
+    t.ok('切り替えで起こすサーバーへ、切り替え先の版を委譲の待ち行列の復元の印として渡す', seen[0]?.queuedResumeVersion === '1.0.1', JSON.stringify(seen));
+  }
+
   t.ok('ビルドが異なれば更新する', sw.needsSwitch(OLD, NEW));
   t.ok('同じ版とビルドなら更新しない', !sw.needsSwitch(OLD, { ...OLD }));
   t.ok('互換性検査が通る', sw.judgeCheck({ check: 1, ipc: [1, 1], dataSchema: 2, dataSchemaFound: 2 }).ok);
@@ -266,7 +277,7 @@ export default async function (t) {
     const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {}, postMessage() {} }, ready: { port: 1, token: 't' }, request: async (type, extra) => { sent.push({ type, extra }); return { ok: true }; } });
     const lock = await effects.lock();
     t.ok('切り替えの update-lock は preserveTurns: true で頼む（再開できる実行中の会話では断られない）',
-      lock.ok && sent.length === 1 && sent[0].type === 'update-lock' && sent[0].extra?.preserveTurns === true, JSON.stringify(sent));
+      lock.ok && sent.length === 1 && sent[0].type === 'update-lock' && sent[0].extra?.preserveTurns === true && sent[0].extra?.resumeQueued === true, JSON.stringify(sent));
     const canRetry = () => true;
     t.ok('canRetry は effects にそのまま渡る', sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, request: async () => ({}), canRetry }).canRetry === canRetry);
   }

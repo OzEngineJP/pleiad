@@ -1,7 +1,7 @@
 import { createChannelStore } from '../../core/channels/store.mjs';
 import { ACTOR_PROOF_PATH, sendActorProof } from '../../web/remote/actor-proof-refresh.mjs';
 import { RESET_CODE } from '../../core/remote/frames.mjs';
-// 共有ホストの受け入れと、外されたときの受け口（U-1-9。core/remote/shared-host.mjs・docs/specs/remote-relay.md「共有ホスト」）。
+// 共有ホストの受け入れと、外されたときの受け口（U-1-9。core/remote/shared-host.mjs・docs/specs/remote-relay.md）。
 // 1) 受け入れ: 実物の中継と偽の Plus の券で、メンバー（ホストのアカウントと別の uid）の端末が入る・入れない場合を確かめる
 // 2) 同意: 同意の無い PC（plus-link・plus/hosts の既定）は capabilities を送らず・メンバーを断る。同意した PC とクラウド（server の sharedHostOn）は登録（PUT /v1/hosts）と host の券に capabilities.sharedHost が毎回載り・メンバーが入る。同意を外すと次の券から載せず・断る。共有先（workspaces）の差分が外された通知になる
 // 3) 経路ごとの「非オーナー拒否・オーナー許可」: 画面の経路（WS の命令・HTTP・操作の関所）の関所の部品を、同じ入力で非オーナーとオーナーに掛ける

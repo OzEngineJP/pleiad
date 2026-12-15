@@ -1209,7 +1209,7 @@ export const backend = {
       ...(ownDir ? { connectorsMode: OWN_DIR } : {}),
       steers: pendingSteers.map(p => ({ id: p.id, uuid: p.uuid, hash: p.hash, sawResult: p.sawResult })), pushed: tracker.pending });
     // 札を保持役の子に置く口（server の touchCard が、札の中身が変わるたびに呼ぶ）。最初の 1 回は子を起こした直後・付け直した直後に置く。
-    // intact は、付け直しに要る記録が保持役の上限で欠けていないか（server の更新の前の知らせと更新の門が見る。docs/specs/host.md「記録の欠け」）
+    // intact は、付け直しに要る記録が保持役の上限で欠けていないか（server の更新の前の知らせと更新の門が見る。docs/specs/host.md）
     const bindHolder = () => {
       if (!control || !held?.source) return;
       control.holder = { label: card => held.source.client.label(held.id, card), intact: () => held.intact() };

@@ -7,8 +7,8 @@ import { remoteOwnerId } from '../../../core/remote/agent-protocol.mjs';
 
 const ready = start();
 let release, entered;
-let card, answer, relay, updated;
-async function run({ action, sessionId }) {
+let card, answer, relay, updated, childAnswer;
+async function run({ action, sessionId, extra }) {
   const { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors, restoreTurn } = await ready;
   switch (action) {
     case 'remoteChild': {
@@ -39,6 +39,38 @@ async function run({ action, sessionId }) {
     case 'duringDelete': await entered.promise; return ports.lock();
     case 'release': release.resolve(); return true;
     case 'lock': return ports.lock();
+    case 'lockInfo': return ports.lockInfo();
+    // 削除の操作を止めたまま update-lock を叩き、ドレインが始まる時間を置いてから操作を終わらせる
+    case 'drainLock': {
+      const lock = ports.lockInfo();
+      setTimeout(() => release.resolve(), 500);   // wait: update-lock が新規着手を止めて待つ時間
+      return lock;
+    }
+    // ホストの子の承認の写し（別の PC の子の承認を、この PC の依頼元の会話に出すカード）
+    case 'remoteCard': return ports.cards.open({ kind: 'tool', toolName: 'Bash', input: {}, sessionId, hostId: 'other', hostName: 'Other',
+      relayId: 'fixture', taskId: 'ply-task-fixture' });
+    // この PC の子の承認（祖先の会話へ複製が出る）。sessionId の会話を extra（親の会話）の委譲の子として置いて、承認を出す
+    case 'localChildCard':
+      await setSessionData(sessionId, 'delegation', { parentSessionId: extra, taskId: 'ply-task-' + crypto.randomUUID() });
+      askPermission({ sessionId, locale: 'ja', toolName: 'Bash', input: {}, toolUseID: 'fixture-tool' }).catch(() => {});
+      return true;
+    case 'localChildWithdrawableCard':
+      await setSessionData(sessionId, 'delegation', { parentSessionId: extra, taskId: 'ply-task-' + crypto.randomUUID() });
+      childAnswer = askPermission({ sessionId, locale: 'ja', toolName: 'pleiad_shell', input: {}, toolUseID: 'fixture-withdrawable', withdrawable: true })
+        .catch(error => ({ error: String(error?.message ?? error) }));
+      return true;
+    case 'childAnswer': return childAnswer ?? null;
+    // detached の承認カード（extra: setting / secret / thread）。ターンを止めないので更新も止めない
+    case 'detachedCard': {
+      const agent = { id: 'fake', label: 'fake' };
+      askPermission({ sessionId, locale: 'ja', toolName: 'pleiad_control', input: {}, toolUseID: 'fixture-detached-' + extra, detached: true,
+        title: 'detached fixture',
+        ...(extra === 'setting' ? { settingChange: { op: 'settings.write', key: 'fixture', requestId: 'fixture-setting', rows: [], agent } } : {}),
+        ...(extra === 'secret' ? { secretRequest: { requestId: 'fixture-secret', kind: 'login', sites: ['example.com'], label: 'example', reason: 'fixture', agent } } : {}),
+        ...(extra === 'thread' ? { thread: { channelId: 'fixture-channel', threadId: 'fixture-thread' } } : {}),
+      }).catch(() => {});
+      return true;
+    }
     case 'handoff': return Boolean(ports.handoffs.ask(sessionId, { reason: 'login', message: 'login' }));
     case 'current': return ports.handoffs.current(sessionId);
     case 'receive': return ports.cards.open({ ...relay.payload, sessionId, hostId: 'other', hostName: 'Other',

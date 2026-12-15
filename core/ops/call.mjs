@@ -1,4 +1,4 @@
-// call.*: チャンネルの通話（C1）の部屋と合図（core/call/、docs/specs/host.md「チャンネルの通話」）。
+// call.*: チャンネルの通話（C1）の部屋と合図（core/call/、docs/specs/host.md）。
 // 画面（人）が /ws の invoke で呼ぶだけ。合図は呼んだ接続に結び付くので、MCP・CLI には出さない（ctx.call が無い呼び出しは CALL_NEEDS_CONNECTION）。
 // TURN の鍵を返す call.join・call.state は human-only（core/ops/policy.mjs の HUMAN_ONLY の「秘密の値」）。
 // 旧方式はチャンネルの参加者だけ。新方式は DM と、本人に発行した招待にも対応する。

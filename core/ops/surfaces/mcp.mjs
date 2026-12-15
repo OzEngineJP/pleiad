@@ -3,7 +3,7 @@
 // Node の組み込みだけで書く（CLI が読み込む。zod・i18n には依存しない）。説明の文は呼び出し側が texts で渡す。
 //
 // 直に出すツールは少数（surfaces.mcp が 'direct' の操作）。残りは list_ops（説明と入力の JSON Schema）と call_op で呼ぶ。
-// 操作を足しても、直に出す印を付けない限りツールの量は変わらない（docs/design.md「操作の一覧」）。
+// 操作を足しても、直に出す印を付けない限りツールの量は変わらない（docs/design.md）。
 //
 //   catalog  registry.describe の返り（GET /api/ops の ops）。その口に出す操作だけ
 //   texts    { instructions, listOps, listOpsId, listOpsPrefix, callOp, callOpOp, callOpArgs, notFound } 会話（または PC）の言語の文

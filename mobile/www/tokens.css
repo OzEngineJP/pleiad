@@ -46,7 +46,7 @@
   /* -- 塗り（fill）。主要操作と選択操作の印に使う。文字と記号は --on-fill 固定 -- */
   --fill-primary:#3a499e;     /* 送信・許可・回答する */
   --fill-primary-hover:#2f3c86;
-  --fill-off:#cdd1e2;         /* スイッチのオフのトラック。淡くして、オン（--fill-primary）の濃い塗りとの差を大きくする（オンとの比 5.26）。オン・オフは丸の位置とオンの塗りで見分ける（docs/design-system.md「スイッチ」） */
+  --fill-off:#cdd1e2;         /* スイッチのオフのトラック。淡くして、オン（--fill-primary）の濃い塗りとの差を大きくする（オンとの比 5.26）。オン・オフは丸の位置とオンの塗りで見分ける（docs/design-system.md） */
   --fill-checkbox-off:#7079a5; /* 未選択の四角。丸が無いので、スイッチのオフと違い面に対して 3:1 以上を保つ */
   --fill-checkbox-on:var(--fill-primary); /* 選択と一部選択の四角 */
   --on-fill:#f4f5ff;          /* 塗りの上に乗る文字・アイコン。ほぼ白 */
@@ -83,7 +83,7 @@
   --ink-code-keyword:#3a499e;
   --ink-code-fn:#1c2247;
 
-  /* -- 差分の色（--diff-*）。git パネルの差分と、変更の一覧の状態の文字（M / A / D / U）と +a −d にだけ使う。面は彩度を持つので、他の面・文字に流用しない（docs/design-system.md §2.1。tests/lint-design.mjs が web/git.css の外を落とす） -- */
+  /* -- 差分の色（--diff-*）。git パネルの差分と、変更の一覧の状態の文字（M / A / D / U）と +a −d にだけ使う。面は彩度を持つので、他の面・文字に流用しない（docs/design-system.md。tests/lint-design.mjs が web/git.css の外を落とす） -- */
   --diff-add-line:#e3f4e7;--diff-add-word:#b4e0c0;--diff-add-gutter:#d2ebd9;
   --diff-del-line:#fce8eb;--diff-del-word:#f4bdc5;--diff-del-gutter:#f6d5da;
   --diff-add-ink:#25773f;--diff-del-ink:#b2303e;--diff-mod-ink:#875900;
@@ -98,7 +98,7 @@
   --scrim-solid:color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*100%),transparent);
 
   /* -- 通話の光（--glow-*）。通話中のメインの背景（web/voice.css の .vc-aurora）だけ。面は無彩色という規則の例外で、radial-gradient の色と濃さにだけ使う（lint-design が場所を絞る）。
-        --glow-ink-* は通話中だけ弱い字・リンクを 1 段濃く（ダークは明るく）して、光の上でも 4.5:1 を保つ。承認済み 2026-10-06（docs/design-system.md「通話モード」） -- */
+        --glow-ink-* は通話中だけ弱い字・リンクを 1 段濃く（ダークは明るく）して、光の上でも 4.5:1 を保つ。承認済み 2026-10-06（docs/design-system.md） -- */
   --glow-1:#4b63e8;--glow-2:#b04ee6;--glow-strength:.40;
   --glow-ink-weak:#454d7a;--glow-ink-blue:#34428f;
 
@@ -123,7 +123,7 @@
      リストは 1 段目 1.5em・2 段目から 1 段ごとに +1.2em、引用は 12px・入れ子 1 段ごとに +4px。承認済み（2026-11-06） */
   --md-list-indent:1.5em;--md-list-step:1.2em;--md-quote-indent:12px;--md-quote-nest:4px;
   /* 役割の大きさ。部品は段（--fs-*）ではなく役割で指す。PC は上の段と同じ値で、700px 以下だけ下の @media で上げる。
-     ポップ・メニューは本文の子とは限らないので :root に置く。承認済み（2026-10-23、・docs/design-system.md「スマホの大きさの段階」） */
+     ポップ・メニューは本文の子とは限らないので :root に置く。承認済み（2026-10-23、・docs/design-system.md） */
   --fs-body:var(--fs);        /* 本文・入力欄 */
   --fs-title:var(--fs-l);     /* 上部の題 */
   --fs-ui:var(--fs-s);        /* 操作の字: メニュー・候補・ポップ・待ちの文言（PC のチップは --fs のまま） */
@@ -151,7 +151,7 @@
   --ease-out:cubic-bezier(.2,.7,.2,1);       /* 部品の出入り */
   --ease-organic:cubic-bezier(.65,0,.25,1);  /* 枝。ゆっくり始まり、ゆっくり止まる */
   /* ばね（応答の長さ・弾み）。JS は web/motion.mjs が読む。smooth は大きな面の出入りと幅、snappy は浮かぶ一覧だけ。
-     承認済み（2026-11-11、docs/design-system.md §8「動きの語彙」）。動きを減らす設定は web/motion.mjs が判定して終わりの値へ飛ばす */
+     承認済み（2026-11-11、docs/design-system.md）。動きを減らす設定は web/motion.mjs が判定して終わりの値へ飛ばす */
   --spring-smooth-response:.45s;--spring-smooth-bounce:0;
   --spring-snappy-response:.3s;--spring-snappy-bounce:.15;
 

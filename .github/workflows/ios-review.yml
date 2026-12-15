@@ -1,4 +1,4 @@
-# App Store の審査の状態を読み、手動で審査に出す（docs/ios.md「App Store の審査」）。
+# App Store の審査の状態を読み、手動で審査に出す（docs/ios.md）。
 # 提出だけ TestFlight へ上げる ios-testflight.yml と同じ concurrency に入れ、同時には走らない。
 name: iOS App Review
 on:

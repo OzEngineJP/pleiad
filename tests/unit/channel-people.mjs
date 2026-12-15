@@ -1,4 +1,4 @@
-// 共有ホストの人の土台（第 2 段 A3。docs/specs/host.md の「共有ホストの人の土台」）: チャンネルの people・createdBy、投稿の uid、人ごとの既読の表、
+// 共有ホストの人の土台（第 2 段 A3。docs/specs/host.md）: チャンネルの people・createdBy、投稿の uid、人ごとの既読の表、
 // 通知の宛先（recipientUid）と答えた人（answeredBy）、承認のカードの呼んだ人（requesterUid）、自分の投稿を uid で決める ownPost。
 // 古い形のデータが読めること・前の版の書き直し（{...c, ...patch}）で欄が残ること・後から足す表が無い DB でも開けることを確かめる。
 import fs from 'node:fs/promises';

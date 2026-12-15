@@ -1,4 +1,4 @@
-// 互換の接続先の管理の面（旧 web/compat-endpoints.mjs の面。docs/design-system.md「互換の接続先の管理」）。状態は web/ui/data/connections/compat-endpoints-store.mjs。
+// 互換の接続先の管理の面（旧 web/compat-endpoints.mjs の面。docs/design-system.md）。状態は web/ui/data/connections/compat-endpoints-store.mjs。
 // 一覧（登録した互換の接続先のカード。既定にする・接続を確認・編集・削除）と、追加・編集の 5 段の流れ
 //   ① 種類（プリセット）→ ② 接続情報 → ③ 接続を確認 → ④ モデル → ⑤ 保存
 // 見出し・説明・［＋ 接続先を追加］は持たない（接続先の一覧の面が持つ）。追加・編集の欄は一覧のカードの中（編集）・末尾の白いカード（追加）に出す。
