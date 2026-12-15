@@ -151,6 +151,11 @@ export default async function (t) {
       const hostBundle = decodeBundle(full.body);
       const clientFile = await fs.readFile(path.join(ROOT, 'web', 'client.mjs'));
       const generatedClientFile = await fs.readFile(path.join(ROOT, 'web', 'generated', 'client.mjs'));
+      t.ok('リモート配信に初回描画と共通読取の新旧名がそろう',
+        ['/index.html', '/shell-bridge.mjs'].every(file => {
+          const source = hostBundle.files.get(file)?.body.toString();
+          return ['pleiadDesktop', 'plyDesktop', 'pleiadRemote', 'plyRemote'].every(key => source?.includes(key));
+        }));
       t.ok('200 で束が返り、key の見出しと中身（client.mjs・辞書・i18next・版を埋めた index.html）が合う',
         full.status === 200 && full.headers['x-pleiad-bundle-key'] === hostBundle.key && !full.headers['content-encoding']
         && hostBundle.files.get('/generated/client.mjs').body.equals(generatedClientFile) && hostBundle.files.has('/locales/ja/ui.json') && hostBundle.files.has('/vendor/i18next.mjs')

@@ -893,9 +893,10 @@ function BotPageInner({ host, mountPoints, bind }: {
     slot.append(botIcon({ color }, className, size));
   }, []);
 
-  const chooseFolder = typeof window !== 'undefined' && desktopBridge(window)?.chooseFolder
+  const pickFolder = typeof window !== 'undefined' ? desktopBridge(window)?.chooseFolder : undefined;
+  const chooseFolder = pickFolder
     ? async () => {
-      const folder = await desktopBridge(window).chooseFolder().catch(() => null);
+      const folder = await pickFolder().catch(() => null);
       return typeof folder === 'string' ? folder : folder?.path ?? folder?.[0] ?? null;
     }
     : undefined;
