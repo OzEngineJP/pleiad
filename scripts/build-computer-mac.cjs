@@ -22,25 +22,11 @@ function build({ root = path.resolve(__dirname, '..'), run = execFileSync, macAr
   fs.chmodSync(path.join(dist, 'pleiad-computer-helper'), 0o755);
 }
 
-// リリースのジョブは、ヘルパーを先に（キャッシュから戻すか node scripts/build-computer-mac.cjs で）置き、PLY_COMPUTER_HELPER_PREBUILT=1 を付ける。
-// そのとき、置いてあるヘルパーがこの CPU 向けなら作り直さない。CPU が合わない・無いときは、今までどおり作る
-function prebuilt({ root, macArch = process.env.PLY_MAC_ARCH, env = process.env, run = execFileSync } = {}) {
-  if (env.PLY_COMPUTER_HELPER_PREBUILT !== '1' || !ARCHS[macArch]) return false;
-  const helper = path.join(root, 'desktop', 'computer', 'mac', 'dist', 'pleiad-computer-helper');
-  if (!fs.existsSync(helper)) return false;
-  try {
-    run('lipo', [helper, '-verify_arch', ...ARCHS[macArch]], { stdio: 'ignore' });
-    return true;
-  } catch { return false; }
-}
-
 let built = false;
 module.exports = async context => {
   if (context.electronPlatformName !== 'darwin' || built) return;
-  const root = context.packager.projectDir;
-  if (!prebuilt({ root })) build({ root });
+  build({ root: context.packager.projectDir });
   built = true;
 };
 module.exports.build = build;
-module.exports.prebuilt = prebuilt;
 if (require.main === module) build();
