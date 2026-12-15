@@ -94,7 +94,6 @@ export function mountDictation(root: SurfaceRoot, slot: Slot['composer'], action
   return {
     paint({ phase, note: text, time, level }: DictationState) {
       const finishing = phase === 'finishing';
-      const label = finishing ? labels.finishing : labels.stop;
       flushSync(() => root.render(<>
         {createPortal(phase === 'hidden' ? null : phase === 'idle' || phase === 'starting'
           ? <Button className="btn btn-icon dic" aria-label={labels.start} title={labels.start} aria-pressed={phase === 'starting'} onMouseDown={e => e.preventDefault()} onClick={actions.toggle}>
@@ -103,7 +102,7 @@ export function mountDictation(root: SurfaceRoot, slot: Slot['composer'], action
             </Button>
           : <>
             <Button className="btn btn-icon dic-x" title={labels.cancel} aria-label={labels.cancel} onClick={actions.cancel}>{cross}</Button>
-            <Button className="btn btn-quiet dic-rec" aria-pressed={!finishing} aria-disabled={finishing} aria-busy={finishing} title={label} aria-label={label} onClick={actions.toggle}>
+            <Button className="btn btn-quiet dic-rec" aria-pressed={!finishing} aria-disabled={finishing} aria-busy={finishing} title={finishing ? undefined : labels.stop} aria-label={finishing ? labels.finishing : labels.stop} onClick={actions.toggle}>
               {finishing ? <svg className="dic-arc" viewBox="0 0 14 14" aria-hidden="true"><path d={ARC_PATH} /></svg> : <span className="nt-dot"><i className="nt-fill" style={{ '--lvl': level } as React.CSSProperties} /><Microphone muted={false} /></span>}
               <span className="nt-tm">{time}</span>
             </Button>
