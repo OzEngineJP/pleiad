@@ -7,6 +7,7 @@ export const name = "codex-mode";
 export const title = "既存 Codex 会話の承認モードをターンごとに更新する";
 
 export default async function (t) {
+  const originalFetch = globalThis.fetch;
   const originals = { request: rpc.request, attach: rpc.attach, claimOrphan: rpc.claimOrphan };
   const threads = new Map();
   let handlers;
@@ -156,6 +157,39 @@ export default async function (t) {
       t.ok(`選んだ線 ${line} が Codex の model_auto_compact_token_limit にそのまま入る`, limit(started) === line, String(limit(started)));
     }
 
+    const calls = [];
+    globalThis.fetch = async (url, options) => {
+      const { method, params } = JSON.parse(options.body);
+      calls.push({ url, method, params, auth: options.headers.Authorization });
+      const result = method === "tools/list"
+        ? { tools: [{ name: "probe", description: "Test", inputSchema: { type: "object" } }] }
+        : { content: [{ type: "text", text: "ok" }, { type: "image", mimeType: "image/png", data: "YQ==" }] };
+      return Response.json({ result });
+    };
+    const endpoint = { id: "ep-bbbbbbbbbbbb", name: "Test", baseUrl: "https://example.invalid/v1", roles: { main: "x" }, auth: "none" };
+    const probe = (endpoint, sessionId, auth) => backend.runTurn({
+      mode: "ask", cwd: process.cwd(), prompt: "test", endpoint, sessionId, emit() {},
+      shellRuntime: { url: "http://localhost/shell", headers: { Authorization: auth } },
+    });
+    await probe(null, null, "official");
+    t.ok("公式は MCP の設定だけを渡す", lastThread.config["mcp_servers.pleiad_shell"]?.enabled
+      && !("dynamicTools" in lastThread) && !calls.length);
+    const created = await probe(endpoint, null, "first");
+    const tool = lastThread.dynamicTools?.[0];
+    t.ok("互換は個別の関数だけを登録し、定義に認証情報を含めない", tool?.type === "function"
+      && tool.name === "pleiad_shell__probe" && tool.deferLoading === false && tool.inputSchema.type === "object"
+      && !JSON.stringify(tool).includes("first") && !lastThread.config["mcp_servers.pleiad_shell"]);
+    await probe(endpoint, created.sessionId, "second");
+    const result = await handlers.onRequest("item/tool/call", { tool: tool.name, arguments: { value: 1 } });
+    const call = calls.at(-1);
+    t.ok("再開は今の会話の認証で元の名前と引数を送り、テキストと画像を返す",
+      !lastThread.dynamicTools && call.auth === "second" && call.method === "tools/call" && call.params.name === "probe"
+      && call.params.arguments.value === 1 && result.success && result.contentItems[0].text === "ok"
+      && result.contentItems[1].imageUrl === "data:image/png;base64,YQ==");
+    const count = calls.length;
+    const rejected = await handlers.onRequest("item/tool/call", { tool: "pleiad_control__probe" }).then(() => false, () => true);
+    t.ok("この会話にないツールは呼ばない", rejected && calls.length === count);
+
     // 共有の app-server を切り替えたら、model/list の覚え書きは捨てる（切り替えた版と一覧が食い違わない）
     await backend.models(process.cwd());
     const cachedReads = modelReads;
@@ -165,6 +199,7 @@ export default async function (t) {
     await backend.models(process.cwd());
     t.ok("実行ファイルの切り替えの後はモデルの一覧を取り直す", modelReads === cachedReads + 1, `${cachedReads} -> ${modelReads}`);
   } finally {
+    globalThis.fetch = originalFetch;
     Object.assign(rpc, originals);
   }
 }

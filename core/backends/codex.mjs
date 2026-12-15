@@ -28,6 +28,7 @@ import { codexHooksState, codexListProblem } from '../hooks-plan.mjs';
 import { maskText } from '../hooks-config.mjs';
 import crypto from 'node:crypto';
 import { undelivered } from './undelivered.mjs';
+import { codexCompatTools } from './codex-compat-tools.mjs';
 import { codexCompatThread, isCodexCompatProviderId, redactSecret } from '../compat-endpoints.mjs';
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
@@ -1877,7 +1878,9 @@ const backend = {
 
     // child は子スレッドから来た要求のときだけ入る（{ threadId, nickname?, path?, role? }）。
     // 承認は親の会話（sessionId = 親の threadId）に出し、どの子の要求かを title に添える
+    let compatTools;
     const onRequest = async (method, params, child = null) => {
+      if (method === "item/tool/call" && compatTools && !child) return compatTools.call(params);
       if (typeof askPermission !== "function") throw new Error(t("codex.errors.noApprover"));
       const title = child ? subagentLabel(child) : null;
 
@@ -2025,6 +2028,10 @@ const backend = {
         ...(model ? { model } : {}),
       };
 
+      if (compat) {
+        compatTools = await codexCompatTools(common.config, { signal: signal?.signal, starting: !threadId });
+        if (!threadId && compatTools.dynamicTools.length) common.dynamicTools = compatTools.dynamicTools;
+      }
       let effectiveSandbox, effectiveModel;
       // 接続先の中身が変わったかの印（記録された id の名前とは別。API キー・URL が変われば別の値になる）
       const providerKey = compat ? compat.providerKey : 'default';
