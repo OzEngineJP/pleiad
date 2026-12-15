@@ -8,7 +8,7 @@ import { startHolder, fakeChild, waitFor, isAlive } from '../lib/holder-harness.
 import { createContextBridge } from '../../core/context-bridge.mjs';
 
 export const name = 'context-held-stop';
-export const title = '起動で拾った MCP の子: 付けていない子への kill は保持役が捨てる・札の壊れた子と重複は直ちに止める・worktree を消す前とアプリの終了で止めて記録を捨てる・更新の終わりは止めない';
+export const title = '起動で拾った MCP の子: 付けていない子への kill は保持役が捨てる・札の壊れた子と重複は直ちに止める・worktree を消す前とアプリの終了で止めて記録を捨てる';
 
 const init = { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'fake', version: '1.0.0' } };
 const labelOf = (key, cwd, withInit = true) => ({ k: 'mcp', v: 1, key, serverId: key, name: key, cwd, ...(withInit ? { init } : {}) });
@@ -32,7 +32,7 @@ async function withHolder(fn) {
   const bridges = [];
   try { await fn(h, options => { const bridge = createContextBridge({ dataDir: h.dataDir, ...options }); bridges.push(bridge); return bridge; }); }
   finally {
-    for (const bridge of bridges) await bridge.dispose({ keepHeld: true }).catch(() => {});
+    for (const bridge of bridges) await bridge.dispose().catch(() => {});
     if (saved.root === undefined) delete process.env.PLEIAD_RUNTIME_ROOT; else process.env.PLEIAD_RUNTIME_ROOT = saved.root;
     if (saved.mcp !== undefined) process.env.PLEIAD_MCP_HOLDER = saved.mcp;
     await h.stop();
@@ -89,17 +89,5 @@ export default async function (t) {
     assert.equal(killLogged(h, 'mcp-orphan'), true);
     await waitFor(() => !isAlive(pids['mcp-orphan']) && !recorded(h, 'mcp-orphan'), 8000, 'mcp-orphan stopped and released');
     t.ok('付けていない子への kill は保持役が捨てる。stopChild は先に付けてから止め、止まったのを見て記録を捨てる', true);
-  });
-
-  // 更新・落ちたとき（dispose keepHeld）は、拾った子を止めない（次のサーバーが拾う）
-  await withHolder(async (h, bridgeOf) => {
-    const pids = await previousServer(h, [{ id: 'mcp-keep', label: labelOf('k-keep', h.dir) }]);
-    const bridge = bridgeOf();
-    assert.equal(await bridge.adoptHeld(), 1);
-    await bridge.dispose({ keepHeld: true });
-    assert.equal(killLogged(h, 'mcp-keep'), false);
-    assert.equal(isAlive(pids['mcp-keep']), true);
-    assert.equal(recorded(h, 'mcp-keep'), true);
-    t.ok('サーバーの終わり（keepHeld）は拾った子を止めず、記録も残す', true);
   });
 }

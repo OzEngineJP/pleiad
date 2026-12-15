@@ -83,7 +83,7 @@ const parse = line => { try { const value = JSON.parse(line); return value && ty
  * - start()  子の記録を読む列を始める。付け直した子は attach（state.acked + 1 から）してから始める
  * - send()   子の stdin へ 1 行書く。**initialize は付け直した子には送らない**（札に残した結果を返す）。
  *            requests の id は、前のサーバーが飛ばしたままの依頼とぶつからないよう、この口だけの文字列に付け替える
- * - close()  子を木ごと止めて記録を捨てる（keepHeld のときは手を離すだけ。サーバーの終わり）
+ * - close()  子を木ごと止めて記録を捨てる
  *
  * 前のサーバーの依頼への返事（この口が知らない id）は捨てる（別の依頼の返事として渡さない）。
  */
@@ -102,7 +102,6 @@ export class HeldMcpTransport {
     this.from = 1;
     this.closed = false;
     this.exited = null;
-    this.keepHeld = false;
     this.pumping = null;
     this.onmessage = undefined;
     this.onclose = undefined;
@@ -184,13 +183,9 @@ export class HeldMcpTransport {
     return message;
   }
 
-  /** サーバーの終わり（手を離すだけ）にする。connections の dispose が close の前に呼ぶ */
-  setKeepHeld(flag) { this.keepHeld = Boolean(flag); }
-
   async close() {
     if (this.closed) return;
     this.closed = true;
-    if (this.keepHeld) { this.source.stop(); this.source.dispose(); return; }
     // 起こした時の口が切れていたら（後から合格した親に入れ替わった・つなぎ直し）、kill も release も切れた口へ出て捨てられ、
     // 子は保持役に残り続ける（keepMs は親が居る間は働かない）。今の口を取り直し、付けてから止める（stopChild）
     if (this.source.client?.connected === false) {

@@ -4,7 +4,7 @@ import { holderSource } from '../../core/adopt.mjs';
 import { HeldMcpTransport } from '../../core/context-mcp-held.mjs';
 
 export const name = 'context-mcp-held';
-export const title = '保持役の MCP の口: 閉じると読みの列を終え、止めて記録を捨てる・手を離す';
+export const title = '保持役の MCP の口: 接続が切れた後も、閉じると子を止めて記録を捨てる';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 /** 保持役の口（core/holder/client.mjs の HolderClient）の身代わり。kill したら子の exit を返す */
@@ -44,20 +44,6 @@ export default async function (t) {
     assert.equal(closed, 1);
     assert.equal(listeners(client), 0);
     t.ok('閉じると子を木ごと止め、止まってから記録を捨て、読みの列を終えて onclose を 1 回出す', true);
-  }
-  {
-    const client = fakeClient();
-    const transport = new HeldMcpTransport({ id: 'mcp-b', source: holderSource(client, { id: 'mcp-b' }, { spawned: true }) });
-    let closed = 0;
-    transport.onclose = () => { closed++; };
-    await transport.start();
-    transport.setKeepHeld(true);
-    await transport.close();
-    await tick();
-    assert.deepEqual(client.sent.map(f => f.t), []);
-    assert.equal(closed, 1);
-    assert.equal(listeners(client), 0);
-    t.ok('サーバーの終わり（keepHeld）は子を止めず記録も残し、読みの列だけを終える', true);
   }
   {
     // 起こした時の口が切れていた（保持役の親の入れ替わり）: 切れた口へ kill・release を出さず、今の口で付けてから止める

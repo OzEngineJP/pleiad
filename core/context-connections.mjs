@@ -39,7 +39,6 @@ function envKeyOf(definition, config) {
 export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snapshots = null } = {}) {
   const entries = new Map(), all = new Set(), cache = new Map();
   let disposed = false;
-  let keepOnClose = false;   // dispose({ keepHeld: true }) の後は、どの entry も保持役の子を止めずに手を離す
   // 鍵には、定義と、定義が参照している env の値だけを入れる（サーバーの起動ごとに変わる値が入らないように。
   // 利用者が変えうる秘密・変数（${env:…} の参照先）を変えたら、同じ MCP でも別の鍵にして起こし直す）
   const keyFor = (item, config) => `${item.id}:${hash([item.definition, { ...config, env: envKeyOf(item.definition, config), fetch: undefined }])}`;
@@ -66,8 +65,6 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     entry.retired = true;
     // 起きていない（standby）ままの回収は、接続も client も無いので map から外すだけ
     if (!entry.started) { all.delete(entry); return entry.closing = Promise.resolve(); }
-    // サーバーの終わり（dispose({ keepHeld: true })）は、保持役の子を止めずに手を離す
-    entry.transport?.setKeepHeld?.(keepOnClose);
     // connect が終わる前に dispose/abort されても、後から生まれた client を回収する。
     // exit イベントでも stdin を同期的に閉じ始める。通常の終了経路は完了まで await する。
     // 口が先に切れた（保持役の親の入れ替わりなど）と、SDK の client は transport を手放していて client.close() は transport を閉じない。
@@ -216,9 +213,8 @@ export function createContextConnections({ connect, idleMs = WARM_IDLE_MS, snaps
     }
     snapshots?.prune(new Set([...keys].map(k => k.split(':')[0])), keys);
   }
-  function dispose({ keepHeld = false } = {}) {
+  function dispose() {
     disposed = true;
-    keepOnClose = Boolean(keepHeld);
     cache.clear();
     return Promise.allSettled([...all].map(close));
   }
