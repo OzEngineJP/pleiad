@@ -211,7 +211,7 @@ export default async function (t) {
         });
         const actor = { connId: 'a', workspaceId: null };
         const room = { kind: 'thread', channelId: 'c_1', threadId: 'p_root' };
-        const ref = { version: 5, channelId: room.channelId, room, callId: 'call' };
+        const ref = { version: 6, channelId: room.channelId, room, callId: 'call' };
         await call.start(actor, ref);
         await call.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: 'b_1' });
         spoken.length = 0;

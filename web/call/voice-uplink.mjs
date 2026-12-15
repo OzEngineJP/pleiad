@@ -30,7 +30,7 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
   const gate = (deps.createSendGate ?? createSendGate)();
   let context = null, capture = null, player = null, link = null;
   let closed = false, ready = false, speaking = false, warned = false;
-  let voiced = 0, hearing = false, interrupted = false;
+  let voiced = 0, hearing = false, paused = false;
   let bargeRing = [];
   let mic = track, micMuted = muted;
 
@@ -76,6 +76,12 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
   const setSpeaking = (on) => { if (speaking === on) return; speaking = on; onChange(); };
   const warn = (text) => { if (warned) return; warned = true; notify(text); };
 
+  function pause() {
+    paused = true;
+    player?.pause();
+    setSpeaking(false);
+  }
+
   async function openCapture() {
     if (!mic || closed || capture) return;
     let echoUntil = 0;
@@ -85,14 +91,14 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       onFrame: frame => {
         if (micMuted || capture !== mine) return;
         const now = deps.now?.() ?? performance.now();
-        const playing = speaking; // cancel で speaking が下がる前の状態で送る音を決める
+        const playing = speaking; // pause で speaking が下がる前の状態で送る音を決める
         if (playing) {
           if (!bargeRing.length) { voiced = 0; hearing = false; gate.reset(); }
           bufferBargeFrame(bargeRing, frame);
           echoUntil = now + ECHO_TAIL_MS;
         } else {
           if (bargeRing.length) { bargeRing = []; voiced = 0; }
-          if (now < echoUntil) return;
+          if (!paused && now < echoUntil) return;
         }
         voiced = Math.min(BARGE_MS, advanceBarge(voiced, frame, playing ? BARGE_THRESHOLD : VAD_THRESHOLD));
         if (playing && voiced < BARGE_MS) return;
@@ -100,11 +106,8 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
         if (voiced >= BARGE_MS && !hearing) {
           hearing = true;
           link?.send({ t: 'speech' });
-          if (player?.busy?.() || playing) {
-            interrupted = true;
-            player?.cancel();
-            echoUntil = 0;
-          }
+          pause();
+          echoUntil = 0;
         }
         // 割り込みの判定に使った最後のフレームも含め、頭から一度だけ送る。
         for (const f of playing ? bargeRing : [frame]) {
@@ -135,7 +138,6 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       case 'limit': notify(t(`channels:call.voice.limit.${msg.reason === 'daily' ? 'daily' : 'call'}`)); break;
       case 'end': stop(); break;
       case 'seg':
-        if (interrupted) break;
         if (onCaption && msg.caption) {
           if (caption?.id !== msg.caption.id) {
             caption = msg.caption;
@@ -148,8 +150,13 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
         break;
       case 'seg.end': player?.end(msg.id); break;
       case 'seg.fail': player?.fail(msg.id); break;
-      case 'speech.ack': interrupted = false; break;
-      case 'cancel': interrupted = false; player?.cancel(); break;
+      case 'pause': pause(); break;
+      case 'resume':
+        paused = false;
+        player?.resume();
+        setSpeaking(!!player?.position());
+        break;
+      case 'cancel': paused = false; player?.cancel(); break;
       default: break;   // partial・final・turn.end は画面に出さない（書き起こしはスレッドの投稿で見える）
     }
   }

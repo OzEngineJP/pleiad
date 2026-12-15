@@ -135,7 +135,12 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
   const byClient = new Map();
   const byPost = new Map();
   const byItem = new Map();
-  const live = callId => ({ bots: [...(calls.get(callId)?.members.values() ?? [])].map(m => m.view) });
+  function live(callId) {
+    const c = calls.get(callId);
+    // 停止中も返事は進むので、表示だけを聞き取り中にする。
+    return { bots: [...(c?.members.values() ?? [])].map(m =>
+      c.paused && !m.inactive ? { ...m.view, status: 'hearing' } : m.view) };
+  }
   const announce = callId => rooms.publishBots({ callId, ...live(callId) });
 
   async function roster(channelId, workspaceId) {
@@ -190,7 +195,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         announce(c.callId);
         return;
       }
-      if (member.latest || member.view.status === 'hearing') return;
+      if (member.latest || c.paused) return;
       const current = new AbortController();
       const greeting = AbortSignal.any([signal, current.signal]);
       member.current = current;
@@ -469,7 +474,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
   }
 
   function tasksQuiet(c) {
-    return [...c.members.values()].every(m => m.inactive || m.view.status === 'error'
+    return !c.paused && [...c.members.values()].every(m => m.inactive || m.view.status === 'error'
       || (!m.current && !m.latest && m.view.status === 'listening'));
   }
 
@@ -646,28 +651,26 @@ Lines starting with "${RECORD_NAME}:" are the recorded status of work delegated 
 
   function hearing(callId) {
     const c = calls.get(callId);
-    if (!c) return;
-    for (const member of c.members.values()) {
-      if (member.inactive) continue;
-      member.latest = null;
-      member.current?.abort();
-      member.view.status = 'hearing';
-    }
+    if (!c || c.paused) return;
+    c.paused = true;
+    voice.pause?.(callId);
+    // wait: 音が書き起こしに届かず、結果が一切来ないときだけ再開する。
+    c.resumeTimer = setTimeout(() => onHumanDrop(callId), 3000);
     announce(callId);
   }
   voice.onSpeech?.(hearing);
 
+  function onHumanPartial(callId) {
+    clearTimeout(calls.get(callId)?.resumeTimer);
+  }
+
   function onHumanDrop(callId) {
     const c = calls.get(callId);
-    if (!c) return;
-    let changed = false;
-    for (const member of c.members.values()) {
-      if (member.view.status !== 'hearing' || member.latest) continue;
-      member.view.status = 'listening';
-      member.addressed = false;
-      changed = true;
-    }
-    if (changed) announce(callId);
+    if (!c?.paused) return;
+    clearTimeout(c.resumeTimer);
+    c.paused = false;
+    voice.resume?.(callId);
+    announce(callId);
     void drainTaskSummaries(c);
   }
 
@@ -675,12 +678,18 @@ Lines starting with "${RECORD_NAME}:" are the recorded status of work delegated 
     const c = calls.get(callId);
     if (!c || row.phase !== 'final' || row.speaker.kind !== 'person' || !row.text.trim() || c.seen.has(row.id)) return;
     c.seen.add(row.id);
-    if (!c.members.size) return;
+    clearTimeout(c.resumeTimer);
+    const paused = c.paused;
+    c.paused = false;
+    if (!c.members.size) {
+      if (paused) voice.cancelPaused?.(callId);
+      return;
+    }
     const alone = rooms.onlyPerson(callId, row.speaker.id === OWNER ? null : row.speaker.id);
     const matched = alone ? null : calledNames(row.text, c.members.values());
     for (const member of c.members.values()) {
       if (member.inactive || row.at < member.since) continue;
-      const continued = member.addressed && (member.current || member.view.status === 'hearing');
+      const continued = member.addressed && (member.current || paused);
       member.current?.abort();
       member.latest = null;
       remember(member, row);
@@ -696,16 +705,19 @@ Lines starting with "${RECORD_NAME}:" are the recorded status of work delegated 
       member.latest = turn.turnId;
       c.tail = c.tail.then(() => respond(c, member, turn));
     }
+    // まだ合成前なら abort には再生を取り消す処理が登録されていない。
+    if (paused) voice.cancelPaused?.(callId);
     void drainTaskSummaries(c);
     return c.tail;
   }
 
   function end(callId) {
     const c = calls.get(callId);
+    clearTimeout(c?.resumeTimer);
     calls.delete(callId);
     for (const task of c?.tasks ?? []) forgetTask(c, task);
     for (const member of c?.members.values() ?? []) member.controller.abort();
     voice.endBots(callId);
   }
-  return { start, run, live, onHumanFinal, onHumanDrop, refreshReplies, end };
+  return { start, run, live, onHumanFinal, onHumanPartial, onHumanDrop, refreshReplies, end };
 }

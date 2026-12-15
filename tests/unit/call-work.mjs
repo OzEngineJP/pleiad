@@ -16,7 +16,7 @@ export default async function (t) {
       ...(kind === 'thread' ? { threadId: 'existing' } : {}) };
     // 通話のスレッド: チャンネルの通話は開始の投稿、スレッドの通話はそのスレッド、DM は無し。
     const chat = room.kind === 'channel' ? 'start' : room.kind === 'thread' ? 'existing' : null;
-    const ref = { version: 5, channelId: 'ch', room, callId: 'call' };
+    const ref = { version: 6, channelId: 'ch', room, callId: 'call' };
     const bot = { id: 'owl', name: 'Owl', backend: 'fake', dmChannelId: 'ch' };
     const events = [], rows = [], posts = [], reads = [], botRows = [];
     let speech, summarySignal, memoryReads = 0, fast = false;
@@ -86,7 +86,7 @@ export default async function (t) {
       voice: {
         botReason: async () => null, botReady: () => true, prepareBot: async () => {}, endBots() {},
         onSpeech(fn) { speech = fn; },
-        async speakBot({ text, stream, signal, played, started }) {
+        async speakBot({ text, stream, signal, played, started, onStopped }) {
           if (kind === 'failure' && text === translate('channels:call.v2.bot.greeting', { name: bot.name })) {
             throw new DOMException('', 'TimeoutError');
           }
@@ -96,7 +96,10 @@ export default async function (t) {
           events.push(text);
           if (text.endsWith(' Finished.')) {
             summarySignal = signal;
-            await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+            await new Promise(resolve => signal.addEventListener('abort', () => {
+              onStopped();
+              resolve();
+            }, { once: true }));
           }
         },
       },
@@ -150,7 +153,11 @@ export default async function (t) {
       t.ok(kind + ' 長い結果は要約し、何の結果かの前置きを付けて話す（終了後は話さない）',
         kind === 'dm' || events.at(-1) ===translate('channels:call.v2.task.resultDone', { title: 'Check dates' }) + ' Finished.');
       speech('call');
-      t.ok(kind + ' 区切りで話し割り込みで止まる。終了後は話さない', kind === 'dm' ? !summarySignal : summarySignal?.aborted);
+      t.ok(kind + ' 物音だけでは要約を捨てない', !summarySignal?.aborted);
+      if (kind !== 'thread') {
+        await say('Status');
+        t.ok(kind + ' 発言が確定したら要約を止める。終了後は話さない', kind === 'dm' ? !summarySignal : summarySignal?.aborted);
+      }
     }
     if (kind === 'channel') {
       t.ok('チャンネルの通話も通話のスレッドを読み、親の投稿は読まない', reads[0]?.threadId === chat
@@ -164,6 +171,7 @@ export default async function (t) {
       background.resolve('Friday deadline');
       await new Promise(setImmediate);
       await say('Send it');
+      t.ok('次の発言が確定したら要約を止める', summarySignal?.aborted);
       t.ok('変更や外部への操作でも追加の確認手順を課さず、依頼を直接渡す',
         !prompts.at(-1).includes('restate the target and content') && !prompts.at(-1).includes('requester explicitly confirms')
         && posts.length === 2 && posts[1].text.includes('Send report to Sam') && posts[1].text.includes('A: Send it'));
