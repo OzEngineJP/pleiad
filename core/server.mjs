@@ -120,7 +120,7 @@ import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePlyInstructions, migrateRetiredDefaultInstructionsFile, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePlyInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { createLayerFiles } from './pleiad-account.mjs';
 import { createPleiadSkills, skillsItem } from './pleiad-skills.mjs';
 import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, pruneInherited, resolveConfig, scanDirectory, setKindValue } from './context-settings.mjs';
@@ -2591,7 +2591,7 @@ let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store
 // Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ既定の組
 // これは「この PC の層」（札・場所・pin を含む）。アカウントの層は <data>/skills/.account/instructions.json（Plus の同期が運ぶ。変えた項目だけ）。
 // 今の指示は 2 つの層を項目ごと・欄ごとに重ねたもの（layerInstructions）。アカウントの層が空なら、この PC の層そのまま
-let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, currentLocale(), { keepStubs: true }); })();
+let hostInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, currentLocale(), { keepStubs: true }); })();
 const pleiadLayerFiles = createLayerFiles(store.dataDir);
 const pleiadSkills = createPleiadSkills(store.dataDir, { files: pleiadLayerFiles });
 // アカウントの層も同じ移行で外す。済んだ印は instructions.json の migrations に残し、Plus の同期でほかの PC へも届く
@@ -2605,21 +2605,21 @@ async function loadAccountInstructions() {
   return accountInstructionsCache;
 }
 await loadAccountInstructions();
-const effectivePlyInstructions = () => layerInstructions(plyInstructionsCache, accountInstructionsCache);
+const effectiveInstructions = () => layerInstructions(hostInstructionsCache, accountInstructionsCache);
 /** 設定 › コンテキストの「Pleiad の指示」。文は画面の言語。委譲と連動の項目は今の委譲先の自動選択の有無を反映する */
-const plyInstructionsState = () => plyInstructionsScreen(effectivePlyInstructions(), currentLocale(), { routing: routingSettingsCache.enabled });
+const instructionsState = () => screenState(effectiveInstructions(), currentLocale(), { routing: routingSettingsCache.enabled });
 /** 1 つの変更を、どちらの層へ入れるか決める（action.scope: account / host（既定））。保存はしない。重ねた後の並びも返す */
-function planPlyInstructions(action) {
+function planInstructions(action) {
   if (action?.action === 'move') {
-    const moved = moveInstruction(plyInstructionsCache, accountInstructionsCache, { id: action.id, to: action.to, leaveAccount: action.leaveAccount });
+    const moved = moveInstruction(hostInstructionsCache, accountInstructionsCache, { id: action.id, to: action.to, leaveAccount: action.leaveAccount });
     return { scope: 'move', ...moved, effective: layerInstructions(moved.host, moved.account) };
   }
   const { scope = 'host', ...rest } = action ?? {};
   if (scope === 'account') {
     const account = changeAccountInstructions(accountInstructionsCache, rest, currentLocale());
-    return { scope, account, effective: layerInstructions(plyInstructionsCache, account) };
+    return { scope, account, effective: layerInstructions(hostInstructionsCache, account) };
   }
-  const host = changeHostInstructions(plyInstructionsCache, accountInstructionsCache, rest, currentLocale());
+  const host = changeHostInstructions(hostInstructionsCache, accountInstructionsCache, rest, currentLocale());
   return { scope, host, effective: layerInstructions(host, accountInstructionsCache) };
 }
 const routingEndpoint = (billing = null) => apiKeys.useEndpoint(JUDGE_USE, billing);
@@ -3446,7 +3446,7 @@ async function shellRuntimeFor(turn) {
   return { url: entry.shell.url, headers: entry.shell.headers, nativeOff, instructions: nativeOff ? agentT(entry.locale, 'shell.instructions') : null };
 }
 /** pleiad_shell をこの会話に渡しているか（知らせの文に使い方を添えるか） */
-function plyShellOffered(sessionId) {
+function pleiadShellOffered(sessionId) {
   return [...agentConnections.values()].some(e => e.sessionId === sessionId && e.shell);
 }
 /** pleiad_shell のジョブの裏の一覧（会話の裏の処理。kind: shell。終わりは deliverJobEnd が会話へ届けるので waitable）。保持役の子は held。listed: start・裏へ移った run・少し待っている run */
@@ -6371,10 +6371,10 @@ async function dropScopedCandidates(id, field) {
 }
 
 /** Pleiad の指示の項目を保存する */
-async function applyPlyInstructions(next) {
+async function applyInstructions(next) {
   // agentsMigrated は、前の版の「Claude・Codex だけ」を今の全部へ広げる移行を済ませた印
   await savePref('plyInstructions', { items: next, agentsMigrated: true });
-  plyInstructionsCache = next;
+  hostInstructionsCache = next;
   return next;
 }
 
@@ -6382,13 +6382,13 @@ async function applyPlyInstructions(next) {
  * 一度だけ、前の版の「Claude・Codex だけ」（当時の全部）を今の全部へ広げる（2026-10-24）。
  * 印が無いときだけ。以後に 2 つだけ選び直した分は広げない
  */
-async function migratePlyInstructionAgents() {
+async function migrateInstructionAgents() {
   const prefs = await store.getPrefs();
   if (prefs.plyInstructions?.agentsMigrated) return;
-  const widened = widenLegacyAgents(plyInstructionsCache);
+  const widened = widenLegacyAgents(hostInstructionsCache);
   // 起動時の移行なので画面へ流さない（利用者の操作ではない）
   await savePref('plyInstructions', { items: widened, agentsMigrated: true }, undefined, { quiet: true });
-  plyInstructionsCache = widened;
+  hostInstructionsCache = widened;
 }
 
 /** ブラウザーの操作の権限・確認（ファイルの外部の読み込み・エージェントのサイト）と「このサイトは常に」。保存して、中継にも伝える（savePref の applyOperationAccess）。値の検査は呼び出し側 */
@@ -8459,9 +8459,9 @@ async function knownDenyNames(cwd = null) {
     readClaudePlugins({ cwd }).catch(() => []),
     contextSettings.read().catch(() => ({})),
   ]);
-  const plyNames = await plyMcp.list?.().then(r => r.map(x => x.name)).catch(() => []) ?? [];
+  const registeredNames = await plyMcp.list?.().then(r => r.map(x => x.name)).catch(() => []) ?? [];
   const cfgNames = Object.keys(rawCtx?.mcp?.servers ?? {});
-  return [...new Set([...plyNames, ...cfgNames, ...plugins.map(p => p.key)])].filter(n => !String(n).startsWith('claude.ai '));
+  return [...new Set([...registeredNames, ...cfgNames, ...plugins.map(p => p.key)])].filter(n => !String(n).startsWith('claude.ai '));
 }
 
 async function accountConnectorsList({ cwd = null, refresh = false, wait = false, targetId = null, force = false } = {}) {
@@ -8853,10 +8853,10 @@ const opsContext = {
     if (done) settingsChanged(['context.default'], actor);
     return { ok: true, repaired: Boolean(done), backup: done?.backup ?? null };
   },
-  plyInstructions: async () => { await loadAccountInstructions(); return plyInstructionsState(); },
+  plyInstructions: async () => { await loadAccountInstructions(); return instructionsState(); },
   // 承認カードの前後。どちらも重ねた今の姿（変更が account でも host でも、効く値で比べる）
-  plyInstructionItems: async () => { await loadAccountInstructions(); return effectivePlyInstructions(); },
-  previewPlyInstructions: (action) => planPlyInstructions(action).effective,
+  plyInstructionItems: async () => { await loadAccountInstructions(); return effectiveInstructions(); },
+  previewPlyInstructions: (action) => planInstructions(action).effective,
   setPlyInstructions: async (action, actor) => {
     await loadAccountInstructions();
     const { scope: _scope, ...rest } = action ?? {};
@@ -8864,17 +8864,17 @@ const opsContext = {
       // 層のあいだで移す。受け取る側に先に書き、そのあとで元を外す（途中で止まっても指示が消えない。重なった間は同じ id が 2 つの層にあるだけ）
       const args = { id: action.id, to: action.to, leaveAccount: action.leaveAccount };
       const wrap = (fn) => { try { return fn(); } catch (e) { throw e?.code ? new OpError(e.code, e.message) : e; } };
-      const first = wrap(() => moveInstruction(plyInstructionsCache, accountInstructionsCache, args));
+      const first = wrap(() => moveInstruction(hostInstructionsCache, accountInstructionsCache, args));
       if (action.to === 'account') {
         let next = null;
         await pleiadLayerFiles.account.update('instructions', (cur) => {
-          next = wrap(() => moveInstruction(plyInstructionsCache, normalizeAccountInstructions(cur), args)).account;
+          next = wrap(() => moveInstruction(hostInstructionsCache, normalizeAccountInstructions(cur), args)).account;
           return { items: next };
         });
         accountInstructionsCache = next;
-        await applyPlyInstructions(first.host);
+        await applyInstructions(first.host);
       } else {
-        await applyPlyInstructions(first.host);
+        await applyInstructions(first.host);
         let next = null;
         await pleiadLayerFiles.account.update('instructions', (cur) => {
           next = normalizeAccountInstructions(cur).filter(i => i.id !== action.id);
@@ -8891,10 +8891,10 @@ const opsContext = {
       });
       accountInstructionsCache = next;
     } else {
-      await applyPlyInstructions(planPlyInstructions(action).host);
+      await applyInstructions(planInstructions(action).host);
     }
     settingsChanged(['plyInstructions'], actor);
-    return plyInstructionsState();
+    return instructionsState();
   },
   // Pleiad の Skills（core/pleiad-skills.mjs）。名前なしは一覧、あれば本文つきの 1 件
   pleiadSkills: async ({ name } = {}) => (name ? pleiadSkills.get(name) : { skills: await pleiadSkills.list() }),
@@ -9510,7 +9510,7 @@ function settingNotice(lng, notices, { live = null, sessionId = null } = {}) {
     if (n.op === 'secrets.request') {
       const waiting = n.outcome === 'allowed' && n.envRequested !== false && live && !live.secretsLive;
       return agentT(lng, `ops.secrets.request.notice.${waiting ? 'allowedWaiting' : n.outcome}`, { requestId: n.requestId, name: n.key ?? '', error: n.error ?? '' })
-        + (waiting && plyShellOffered(sessionId) ? '\n' + agentT(lng, 'ops.secrets.request.notice.plyShell') : '')
+        + (waiting && pleiadShellOffered(sessionId) ? '\n' + agentT(lng, 'ops.secrets.request.notice.plyShell') : '')
         + (n.nextTurn ? '\n' + agentT(lng, 'ops.secrets.request.notice.continue') : '')
         + (n.via ? '\n' + agentT(lng, 'ops.settingNotice.opFromChild', { taskId: n.via.taskId, title: n.via.title ?? '', state: n.via.status }) : '');
     }
@@ -9798,7 +9798,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       },
       accountIds: async (backendId) => (backendId ? await accountRows(getBackend(backendId)) : (await claudeAccounts.list()).accounts).map(a => a.id),
       // settings.set の plyInstructions は「この PC の層」への変更（アカウントの層は context.setPlyInstructions の scope: account）
-      changePlyInstructions: (action) => changeHostInstructions(plyInstructionsCache, accountInstructionsCache, action, currentLocale()),
+      changePlyInstructions: (action) => changeHostInstructions(hostInstructionsCache, accountInstructionsCache, action, currentLocale()),
       // フォルダーの範囲のキー（本体のリポジトリへまとめたパス。新しい会話の既定を引くときと同じ）
       folderKey: (folder) => repoDefaultKey(folder),
       // 実行ファイルの選択を持つバックエンドの probe（設定 codexCliPath の検査。core/backends/ 側の知識）
@@ -9820,7 +9820,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       compaction: (value, patch) => applyAutoCompaction(value, undefined, patch),
       contextRebuild: applyContextRebuild,
       routing: applyRoutingSettings,
-      plyInstructions: applyPlyInstructions,
+      plyInstructions: applyInstructions,
       context: async (args) => setContextSettingsWithDocAgents(args, { by: 'agent' }),
       // アカウント・フォルダーの範囲へ書く（where は { scope, folder }。core/settings-scope.mjs）
       scoped: {
@@ -9839,7 +9839,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     },
     approve: askSettingChange,
     routingSettings: () => routingSettingsCache,
-    plyInstructions: () => plyInstructionsCache,
+    plyInstructions: () => hostInstructionsCache,
     contextDefaults: () => contextSettings.get(os.homedir(), { level: 'default' }),
     // channels・bots・memory・routines・botOfSession（ops の handler が ctx.channels などで呼ぶ）
     ...botHost?.opsDeps(),
@@ -11935,7 +11935,7 @@ sessionCommands = createSessionCommands({
     const lng = await ensureAgentLocale(sessionId);
     // i18n-dynamic: agent:shell.command
     const prompt = agentT(lng, command.startUnconfirmed ? 'shell.commandStartNotice' : 'shell.commandNotice', { noticeId: `${command.source}:${command.id}`, command: redactForPeer(command.command, 200),
-      minutes: command.elapsedMinutes, hint: plyShellOffered(sessionId) ? agentT(lng, 'shell.commandHint') : '' });
+      minutes: command.elapsedMinutes, hint: pleiadShellOffered(sessionId) ? agentT(lng, 'shell.commandHint') : '' });
     const actor = await sessionLastActor(sessionId);
     const live = await noticeTarget(sessionId, actor);
     if (live) return steerNotice(live, sessionId, prompt, [], null, { delivered: accept, redeliver: requeue });
@@ -12417,8 +12417,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
   let policy = { ...followed, agent: backend.id };
   // Pleiad 担当のコンテキストを受け取れないバックエンド（antigravity）では、担当が Pleiad でもエージェント任せとして扱う。
   // 開いても届かない上に、外部 MCP へ無駄に接続（stdio なら起動）してしまう
-  let plyContext = managed(policy) && acceptsPlyContext(backend, policy);
-  let resolvedContext = plyContext ? await resolveRuntime(policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: backend.id,
+  let useManagedContext = managed(policy) && acceptsPlyContext(backend, policy);
+  let resolvedContext = useManagedContext ? await resolveRuntime(policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: backend.id,
     devinImportsStopped: await hooksAgents.importsStoppedFor(backend.id, cwd) }) : null;
   // 読めなかった・扱えなかったファイルはターンを止めずに渡さない。どのファイルが・なぜ（OS のコード）を server.log に残す（エージェントにはプロンプトで伝える）
   for (const d of resolvedContext?.report.diagnostics ?? []) console.error(`  context: 渡せなかったファイル（${sessionId ?? '-'}）: ${d.path} — ${d.message}${d.code ? ` (${d.code})` : ''}`);
@@ -12428,12 +12428,12 @@ async function prepareTurn(args, hooks, compactionRevision) {
   let unstopped = [];
   if (nativeEquivalentTurn(policy, resolvedContext)) {
     unstopped = unstoppedMcp(resolvedContext.report);
-    plyContext = false; resolvedContext = null;
+    useManagedContext = false; resolvedContext = null;
   }
   // 開始時の固定と違う＝指示・Skills が変わった。止めずに今の内容で続ける（resolvedContext が今のファイルで解き直した結果なので、
   // 記録も pin も自動で新しくなる）。指示本文は毎ターン指示欄へ渡し直し、Skills はカタログしか渡していないので技術的な制約は無い。
   // 右パネルの「渡したもの」との食い違いだけが問題なので、読み込み直したことを履歴と会話に残す
-  const refreshedContext = Boolean(plyContext && previousContext?.pin && resolvedContext?.pin !== previousContext.pin);
+  const refreshedContext = Boolean(useManagedContext && previousContext?.pin && resolvedContext?.pin !== previousContext.pin);
   // コンテキストの設定の変更（担当・探す範囲・外部 MCP の登録や有効／無効）を、このターンから反映した
   const appliedSettings = Boolean(previousContext && settingsChanged.length);
   // instructions_for_path / load_skill で渡し済みの本文の控え（行の id → 本文のハッシュ）。会話の記録に残して
@@ -12445,7 +12445,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   if (resolvedContext) resolvedContext.delivered = delivered;
   // エージェント任せにしたターンでも固定（pin）は捨てない。Pleiad 担当を受け取れるエージェントへ戻したときに突き合わせる
   const contextRecord = { policy: refreshedContext || appliedSettings ? { ...policy, refreshedAt: new Date().toISOString() } : policy,
-    pin: resolvedContext?.pin ?? (plyContext ? null : previousContext?.pin ?? null), report: resolvedContext?.report ?? nativeContextReport(policy, cwd, backend, undefined, unstopped),
+    pin: resolvedContext?.pin ?? (useManagedContext ? null : previousContext?.pin ?? null), report: resolvedContext?.report ?? nativeContextReport(policy, cwd, backend, undefined, unstopped),
     delivered: { backend: backend.id, entries: delivered },
     // Pleiad が足した文の量。渡す文が出そろった所（下の runArgs の後）で数え直す。それまでは前のターンの値を見せる
     ...(previousContext?.plyParts ? { plyParts: previousContext.plyParts } : {}) };
@@ -12455,7 +12455,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   await loadAccountInstructions();
   // 渡す場所は、作業場所と git の本体のフォルダーの両方で合わせる（worktree の会話も、本体のフォルダーに絞った項目に当たる。秘密情報と同じ）
   const placeDirs = [cwd, await repoRootMemo.root(cwd).catch(() => null)].filter(Boolean);
-  const instructed = turnInstructions({ list: effectivePlyInstructions(), locale: agentLocale, routing: routingSettingsCache.enabled,
+  const instructed = turnInstructions({ list: effectiveInstructions(), locale: agentLocale, routing: routingSettingsCache.enabled,
     child: Boolean(sessionId && (await store.get(sessionId)).delegation), supported: Boolean(backend.capabilities?.plyInstructions),
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
     agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null, cwd: cwd === undefined ? undefined : placeDirs });
@@ -12468,7 +12468,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 組み立てられなければ送らない（ネイティブと登録が二重に動くか、どちらも動かないため）
   let hooksTurn = null;
   try { if (backend.capabilities?.hooks) hooksTurn = await prepareHooksTurn({ agent: backend.id, cwd, ctx: { plyHooks, hooksConfig, hooksAgents, dataDir: store.dataDir, findNode: findNodeOnPath,
-    context: { owners: policy.owners, delivered: plyContext } } }); }
+    context: { owners: policy.owners, delivered: useManagedContext } } }); }
   catch (e) { throw new Error(t('hooksUnify.prepareFailed', { error: String(e?.message ?? e) })); }
   if (hooksTurn) contextRecord.hooks = hooksTurn.record;
   if (appliedSettings) {
@@ -12622,9 +12622,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     attachments,
     baselineLength: baseline.messages.length,
     policy,
-    plyContext,
     resolvedContext,
-    hasContext: Boolean(resolvedContext),
     contextRecord,
     hooksTurn,
     turn,
@@ -13492,9 +13490,7 @@ async function restoreTurn(card, source) {
     attachments: fields.attachments,
     baselineLength: count,
     policy: contextRecord?.policy ?? null,
-    plyContext: false,
     resolvedContext: null,
-    hasContext: false,
     contextRecord,
     hooksTurn: null,
     turn,
@@ -16648,7 +16644,7 @@ setTimeout(() => { for (const row of schedule.list()) if (row.kind === 'send' &&
 // 届ける前の出来事の戻し・ルーティンの取りこぼし（ターンを始めるので、ポートが決まった後）
 await botHost.start();
 // 前の版の「Claude・Codex だけ」（当時の全部）を今の全部へ広げる（一度だけ）
-await migratePlyInstructionAgents().catch(err => console.error('  Pleiad の指示の移行に失敗:', String(err?.message ?? err)));
+await migrateInstructionAgents().catch(err => console.error('  Pleiad の指示の移行に失敗:', String(err?.message ?? err)));
 
 export { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors };
 export { runTurn, prepareTurn, beginTurn, launchTurn, driveTurn, releaseTurn, endTurn, restoreTurn, adoptTurn };

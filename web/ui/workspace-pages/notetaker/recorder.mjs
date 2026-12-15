@@ -14,7 +14,7 @@ const MAX_RECOVERIES = 2;
 const RESUME_TIMEOUT_MS = 5000; // resume() が許可待ちのまま返らない場合も止める
 
 const WORKLET_SOURCE = `
-class PlyNotesCapture extends AudioWorkletProcessor {
+class NotesCapture extends AudioWorkletProcessor {
   constructor(options) {
     super();
     this.frameSamples = options.processorOptions.frameSamples;
@@ -40,7 +40,7 @@ class PlyNotesCapture extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('pleiad-notes-capture', PlyNotesCapture);
+registerProcessor('pleiad-notes-capture', NotesCapture);
 `;
 
 /** PC の音を取れる窓か（デスクトップのこの PC の窓だけ。リモートの窓・ブラウザーは取らない） */

@@ -24,8 +24,8 @@ const nativeWhere = async (ctx, args) => ({ format: args.format, scope: args.sco
 /** 各エージェントの登録 1 つ（値は伏せる。agent には引数も） */
 const nativeShown = (ctx, found) => ({ ...found, value: maskMcp(found.value, byAgent(ctx)) });
 /** Pleiad の登録の一覧の行・編集欄の値 */
-const plyRow = (ctx, row) => maskMcp(row, byAgent(ctx));
-const plyList = (ctx, data) => ({ ...data, servers: (data.servers ?? []).map((s) => ({ ...plyRow(ctx, s), ...(s.authStatus ? { authStatus: authRow(ctx, s.authStatus) } : {}) })) });
+const maskedServer = (ctx, row) => maskMcp(row, byAgent(ctx));
+const maskedServerList = (ctx, data) => ({ ...data, servers: (data.servers ?? []).map((s) => ({ ...maskedServer(ctx, s), ...(s.authStatus ? { authStatus: authRow(ctx, s.authStatus) } : {}) })) });
 /** 認証の状態。ログインの途中なら承認の URL（state と PKCE の値を含む）を返すが、agent には伏せる（ログインは人の操作） */
 const authRow = (ctx, row) => (row && typeof row.url === 'string' && byAgent(ctx) ? { ...row, url: maskUrl(row.url) } : row);
 
@@ -96,7 +96,7 @@ export const mcpOps = [
     output: z.object({ file: z.string(), revision: z.string(), servers: z.array(z.record(z.string(), z.unknown())) }).passthrough(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['mcp-servers', 'list'] } },
     legacyCommand: 'listPlyMcp',
-    handler: (ctx) => run(ctx, async () => plyList(ctx, await ctx.mcp.list())),
+    handler: (ctx) => run(ctx, async () => maskedServerList(ctx, await ctx.mcp.list())),
   }),
   defineOp({
     whenStopped: 'unavailable',
@@ -105,7 +105,7 @@ export const mcpOps = [
     output: z.object({ name: z.string(), revision: z.string(), value: z.record(z.string(), z.unknown()) }).passthrough(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['mcp-servers', 'read'], positional: ['name'] } },
     legacyCommand: 'readPlyMcp',
-    handler: (ctx, { name }) => run(ctx, async () => { const r = await ctx.mcp.read(name); return { ...r, value: plyRow(ctx, r.value) }; }),
+    handler: (ctx, { name }) => run(ctx, async () => { const r = await ctx.mcp.read(name); return { ...r, value: maskedServer(ctx, r.value) }; }),
   }),
   defineOp({
     whenStopped: 'wake',

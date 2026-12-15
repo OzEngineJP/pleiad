@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 
 const SECRET = process.env.PLEIAD_OPENCODE_SECRET ?? '';
 const ACCOUNT = process.env.PLEIAD_OPENCODE_ACCOUNT ?? 'login';
-const PLY_INSTRUCTIONS=process.env.PLEIAD_OPENCODE_INSTRUCTION_OWNER==='ply'||process.env.PLEIAD_OPENCODE_INSTRUCTION_OWNER==='pleiad';
+const MANAGED_INSTRUCTIONS=process.env.PLEIAD_OPENCODE_INSTRUCTION_OWNER==='ply'||process.env.PLEIAD_OPENCODE_INSTRUCTION_OWNER==='pleiad';
 function omitSynthetic(value,texts) {
   if(typeof value==='string') {
     for(const text of texts)value=value.replaceAll('[Synthetic context]: '+text,'');
@@ -117,8 +117,8 @@ export default {
     }
     // v2 の再圧縮は、フック後に保存済み recent を取り直す場合がある。
     // その再構成分も、provider へ送る直前に同じ本文一致で除く。
-    if(PLY_INSTRUCTIONS)registrations.push(await ctx.session.hook('http.request',async event=>{
-      let guarded=PLY_INSTRUCTIONS;
+    if(MANAGED_INSTRUCTIONS)registrations.push(await ctx.session.hook('http.request',async event=>{
+      let guarded=MANAGED_INSTRUCTIONS;
       try {
         const context=await call('env',event.sessionID,undefined,true,true);
         if(!context.omitTexts?.length || !event.request.headers.get('content-type')?.includes('application/json'))return;
@@ -135,7 +135,7 @@ export default {
         event.request=new Request(event.request,{headers,body:codec.encode(Buffer.from(next))});
       }catch { if(guarded)event.request=blockedRequest(event.sessionID); }
     }));
-    if(PLY_INSTRUCTIONS)registrations.push(await ctx.session.hook('experimental.ws.send',async event=>{
+    if(MANAGED_INSTRUCTIONS)registrations.push(await ctx.session.hook('experimental.ws.send',async event=>{
       try {
         const context=await call('env',event.sessionID,undefined,true,true);
         if(context.omitTexts?.length)event.frame=JSON.stringify(omitSynthetic(JSON.parse(event.frame),context.omitTexts));
