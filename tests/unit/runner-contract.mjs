@@ -181,6 +181,19 @@ export default async function (t) {
         also.every((s) => s.code === 0 && traitNames.every((n) => s.doc.suites.some((x) => x.name === n)) && new Set(s.doc.suites.map((x) => x.name)).size === s.doc.suites.length));
       t.ok("--also desktop-main: 足すのは性質の suite だけ（元の shard の suite は消えず、それ以外は増えない）",
         also.every((s, i) => plain[i].doc.suites.every((x) => s.doc.suites.some((y) => y.name === x.name)) && s.doc.suites.every((y) => plain[i].doc.suites.some((x) => x.name === y.name) || traitNames.includes(y.name))));
+      for (const group of ["ui", "pr"]) {
+        const covered = ["react-ui-lint", "react-stage1-sync"];
+        if (group === "pr") covered.push("wait-text-lint", "data-writes");
+        const result = await list(["--shard", "1/3", "--covered-by", group]);
+        t.ok(`--covered-by ${group} は分割後に別手順の試験だけを外す`,
+          result.code === 0 && same(result.doc.suites.map(s => s.name), parts[0].filter(n => !covered.includes(n))));
+        const full = await list(["--shard", "1/1", "--covered-by", group]);
+        t.ok(`--covered-by ${group} は全件でも過不足なく外す`,
+          full.code === 0 && covered.every(n => names.includes(n)) && same(full.doc.suites.map(s => s.name).sort(), names.filter(n => !covered.includes(n)).sort()));
+      }
+      t.ok("--covered-by は分割指定が必要で未知の値を断る",
+        throws(() => parseArgs(["--covered-by", "ui"])) instanceof ArgError
+        && throws(() => parseArgs(["--shard", "1/2", "--covered-by", "other"])) instanceof ArgError);
       const unknownAlso = await spawnNode([RUN, "--list", "--also", "no-such-trait"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("--also に知らない性質を渡すと 2", unknownAlso.code === 2, String(unknownAlso.code));
       const emptyShard = await spawnNode([RUN, "--list", "markdown-xss", "--shard", "2/3"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });

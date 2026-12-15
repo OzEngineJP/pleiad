@@ -435,7 +435,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       : entry.item ? [entry] : []);
     logicalByKey = new Map(logicalItems.map(entry => [entry.item.key, entry]));
     viewport.update({ entries: plan.entries, paint: paintWindow, wait,
-      afterPaint: searchOn ? () => paintOption(false) : undefined });
+      afterPaint(top) {
+        scrollTopNow = top;
+        if (searchOn) paintOption(false);
+      } });
   }
   let dragId = null;                            // つかんでいる行（またはグループの根）の sessionId
   let dragKind = null;                          // "row" = 1 本 / "group" = グループごと

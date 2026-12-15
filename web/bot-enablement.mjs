@@ -6,10 +6,10 @@ import { openDialog, closeDialog } from './motion.mjs';
 
 const READ_TIMEOUT_MS = 3000; // wait: 設定の読み取りが返らなくても、bot の面の一覧を押せないままにしない
 
-// 停止中は bots.enabled も読めない。作成の確定時に、作成先の口の状態を見て、送信と同じ順で起こしてから設定を確認する。
+// 停止中は bots.enabled も一斉メンションのプレビューも読めない。先に宛先を起こす。
 // 案内つきの停止（blocked）は、起こさずに止める。
 // 初回起動では作成先の実 ID がここで決まる。起動前の印を設定の確認や作成に使わない。
-export async function requestCreation(host, at, anchor = undefined) {
+export async function waitForBotHost(host, at) {
   const status = host.plusHost?.status;
   const gate = creationGate(host.hostConnections, status, at);
   if (gate === 'blocked') return null;
@@ -27,6 +27,12 @@ export async function requestCreation(host, at, anchor = undefined) {
         || !isOwnHost(current.host.id)) throw noHost('first cloud');
     at = current.host.id;
   }
+  return at;
+}
+
+export async function requestBotAccess(host, at, anchor = undefined) {
+  at = await waitForBotHost(host, at);
+  if (!at) return null;
   const enablement = host.botEnablementOn ? host.botEnablementOn(at) : host.botEnablement;
   if (enablement && !await enablement.request(anchor, { throwOnError: true })) return null;
   return at;
@@ -122,7 +128,7 @@ export function createBotEnablement(invoke) {
         if (!answer) throw new Error(t('channels:bot.hostUnavailable'));
         return answer === 'cancelled' ? false : answer;
       }).finally(() => { checking = null; });
-      // 作成欄では読み取りの失敗と取り消しを区別する。
+      // 作成・投稿では読み取りの失敗と取り消しを区別する。
       return throwOnError ? checking : checking.catch(() => false);
     },
   };

@@ -22,7 +22,41 @@ concurrency:
   group: desktop-release
   cancel-in-progress: false
 jobs:
+  source:
+    if: inputs.operation == 'publish'
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - name: Require a stable or beta tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - id: commit
+        run: |
+          sha=$(git rev-parse --verify 'HEAD^{commit}')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+  integration:
+    needs: source
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/test.yml
+    with:
+      source_sha: ${{ needs.source.outputs.source_sha }}
   publish:
+    needs: [source, integration]
+    if: >-
+      !cancelled() && (inputs.operation == 'rollout' ||
+      (inputs.operation == 'publish' && needs.source.result == 'success' &&
+      needs.integration.result == 'success' && needs.source.outputs.source_sha != '' &&
+      needs.integration.outputs.verified_sha == needs.source.outputs.source_sha))
     environment: desktop-release
     runs-on: ubuntu-latest
     permissions:
@@ -41,7 +75,17 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Download, verify, and publish metadata
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          VERIFIED_SHA: ${{ needs.integration.outputs.verified_sha }}
         run: |
           gh release download "$RELEASE_TAG" --repo "$GH_REPO" --dir release-assets
           node scripts/release-artifacts.mjs release-assets "${RELEASE_TAG#v}" "$PERCENTAGE"
+          if [[ "$OPERATION" == publish ]]; then
+            [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$VERIFIED_SHA" == "$SOURCE_SHA" ]]
+            jq -se --arg sha "$SOURCE_SHA" --arg version "${RELEASE_TAG#v}" \
+              'length == 1 and .[0].sourceCommit == $sha and .[0].version == $version' release-assets/BUILD-INFO.json
+            git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+            test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$SOURCE_SHA"
+          fi
           node scripts/release-publish.mjs "$OPERATION" release-assets

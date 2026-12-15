@@ -1,20 +1,12 @@
 # Android 版の配布
 
-Android 版（`mobile/`、Capacitor 8）の署名済み APK は、`main` への push で Android に効く変更があったときに GitHub Release へ自動で出る。デスクトップのリリース（[desktop-releases.md](desktop-releases.md)）とは別の流れで、別のタグを使う。ワークフローは `.github/workflows/android-release.yml`。
+Android 版（`mobile/`、Capacitor 8）の署名済み APK は、Actions の「Android release」を `main` で手動実行して GitHub Release へ出す。デスクトップのリリース（[desktop-releases.md](desktop-releases.md)）とは別の流れで、別のタグを使う。ワークフローは `.github/workflows/android-release.yml`。
 
 Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workflows/android-play.yml` で上げる。新しい APK を出したら、同じコミットの AAB を内部テストへ自動で上げてすぐ公開し、ほかのトラック・状態へは手動で上げる（下の「[Google Play](#google-play)」）。
 
 ## いつ出るか
 
-`main` への push のうち、次のいずれかに変更があるとき。
-
-- `mobile/android/**`
-- `mobile/www/**`
-- `mobile/capacitor.config.json`
-- `mobile/package.json`・`mobile/package-lock.json`
-- `.github/workflows/android-release.yml` 自身
-
-ただし `mobile/android/**/src/test/**` と `mobile/android/**/src/androidTest/**`（JVM・instrumented テスト）だけの変更では出ない。デスクトップやサーバー（`core/`・`web/` など）だけの変更でも出ない（画面はホストが配るため、殻の APK は変わらない）。
+`main` に取り込んだだけでは配布しない。手動実行時のコミットを固定し、`test.yml` の全統合試験と集計が成功し、結果の `verified_sha` がそのコミットと一致した場合だけ配布する。
 
 流れ: ルートと `mobile/` の `npm ci` → `npx cap sync android` → `./gradlew :remote-core:test` → 版の決定 → 署名付き `assembleRelease` → 署名の検証 → リリース作成 → Play の内部テストへ上げる（`android-play.yml` を `track: internal`・`status: completed` で呼ぶ。下の「[自動の流れ](#自動の流れ内部テスト)」）。リリースまでのどこかで落ちたらリリースは作られず、Play へも上げない。
 
@@ -24,7 +16,7 @@ Google Play へは、同じ鍵・同じ版の決め方の AAB を `.github/workf
 - `versionName` = `<mobile/package.json の version>-<versionCode>`（例 `0.2.0-1234`）。
 - タグ = `android-v<versionName>`。そのタグ（またはリリース）が既にあるときは、リリースを作らずに正常終了する。
 
-リリースは prerelease で、`--latest=false` で作る。成果物は `Pleiad-Android-<versionName>.apk` と `SHA256SUMS.txt`。本文は、頭に「変更」の節（前の `android-v*` のタグから今のコミットまでの、Android に効く変更のコミットの題。`scripts/mobile-release-notes.mjs` が上の paths と同じ範囲から作り、マージは除く。20 件で切って残りは「ほか N 件」。前のタグが無い・変更が無いときは節を出さない）と、Android 版であること・インストールの仕方・提供元不明のアプリの許可・上書き更新・対応 Android 13 以上（`minSdk` 33）の短い定型。同じ作り方の一覧を Play の「新機能」と iOS の TestFlight の「テスト内容」にも使う。
+リリースは prerelease で、`--latest=false` で作る。成果物は `Pleiad-Android-<versionName>.apk` と `SHA256SUMS.txt`。本文は、頭に「変更」の節（前の `android-v*` のタグから今のコミットまでの、Android に効く変更のコミットの題。`scripts/mobile-release-notes.mjs` が対象のパスを絞って作り、マージは除く。20 件で切って残りは「ほか N 件」。前のタグが無い・変更が無いときは節を出さない）と、Android 版であること・インストールの仕方・提供元不明のアプリの許可・上書き更新・対応 Android 13 以上（`minSdk` 33）の短い定型。同じ作り方の一覧を Play の「新機能」と iOS の TestFlight の「テスト内容」にも使う。
 
 `mobile/package.json` の `version` を上げると、次の版の頭が変わる。`versionCode` は頭の番号に関わらず増え続けるので、上げても下げても上書き更新はできる。
 
@@ -59,7 +51,7 @@ PLY_ANDROID_KEY_PASSWORD=…
 
 ## やり直し
 
-ワークフローは `workflow_dispatch` でも動かせる（`main` の上だけ。他のブランチでは何もしない）。Secrets や変数の設定漏れで落ちたときは、直してから Actions の画面で「Android release」を手動で実行する。同じコミット数のタグが既にあると何もしないので、二重には出ない（Play へも上げない）。リリースはできて Play へ上げる手順だけが落ちたときは、「Android Play upload」を `track: internal`・`status: completed` で手動で実行する。実行は 1 つずつ順に走る（`concurrency: android-release`）。
+Secrets や変数の設定漏れで落ちたときは、直してから Actions の画面で「Android release」を手動で実行する。同じコミット数のタグが既にあると何もしないので、二重には出ない（Play へも上げない）。リリースはできて Play へ上げる手順だけが落ちたときは、「Android Play upload」を `track: internal`・`status: completed` で手動で実行する。実行は 1 つずつ順に走る（`concurrency: android-release`）。
 
 ## 通知に要る権限（2026-10-03）
 
@@ -105,7 +97,7 @@ GitHub Release の APK の流れはそのまま残し、Google Play へは同じ
 
 ### ワークフロー（Android Play upload）
 
-Actions の画面で「Android Play upload」を `main` で手動で実行する（`main` 以外では最初の手順で止まる）。push では直に動かず、上の自動の流れから呼ばれる。
+Actions の画面で「Android Play upload」を `main` で手動で実行する。単独の手動実行でも同じ全統合試験と集計を通す。「Android release」からの呼び出しでは、その実行で合格したコミットと一致することを確認する。
 
 | 入力 | 既定 | 意味 |
 |---|---|---|

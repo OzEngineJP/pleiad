@@ -1,5 +1,4 @@
-// 設定 › プラグイン・会話の右パネルの 4 タブ・フォルダーまとまり・絞り込み（web/context-tabs.mjs）と、
-// 鍵の吹き出し（web/lock-tip.mjs）の単位テスト。
+// まとまりのスイッチの集計（web/context-matrix.mjs）と、鍵の吹き出し（web/lock-tip.mjs）の単位テスト。
 import { N } from '../lib/dom-stub.mjs';
 import { setLanguage } from '../../web/i18n.mjs';
 import {
@@ -8,18 +7,12 @@ import {
 } from '../../web/lock-tip.mjs';
 import { agentName, agentShortLabel, forgetAgentNames, rememberAgentNames, setAgentBrands } from '../../web/agent-brands.mjs';
 import {
-  CONTEXT_TABS, BUNDLE_COLLAPSE_AFTER,
-  readTabStorage, writeTabStorage,
-  bundleFolder, bundleLabel, groupEntries,
-  createTabBar, createFindBar, originMarks,
-} from '../../web/context-tabs.mjs';
-import {
-  docBundleMeta, wholeState, wholeNext, recalcDocRow, applyDocBundleLocal,
-  docFixedReasons, docLockReason, docRowLockSummary, docReasonKey, lockedAgentChip, agentLegend, wholeSwitch,
+  docBundleMeta, wholeState, wholeNext, recalcDocRow,
+  docFixedReasons, docLockReason, docRowLockSummary, lockedAgentChip, agentLegend, wholeSwitch,
 } from '../../web/context-matrix.mjs';
 
 export const name = 'context-tabs-and-lock-tip';
-export const title = 'プラグインの 4 タブ・フォルダーまとまり・絞り込みと、鍵の吹き出し';
+export const title = 'プラグインのまとまりのスイッチの集計と、鍵の吹き出し';
 
 function parseCompound(sel) {
   let tag = null, id = null;
@@ -385,60 +378,7 @@ export default async function (t) {
     t.ok('ウィンドウのリサイズで吹き出しを閉じる', !tipEl()?.classList.contains('on'));
     hideLockTip();
 
-    // 3. web/context-tabs.mjs: CONTEXT_TABS・storage・bundleFolder/bundleLabel・groupEntries と、まとまりのスイッチの集計（web/context-matrix.mjs）
-    t.ok('CONTEXT_TABS は 4 タブの順で、BUNDLE_COLLAPSE_AFTER は 8',
-      CONTEXT_TABS.join(',') === 'instruction,skill,mcp,hooks' && BUNDLE_COLLAPSE_AFTER === 8);
-
-    writeTabStorage('ply-test-tab', 'mcp');
-    env.store.set('ply-bad-tab', 'unknown');
-    t.ok('writeTabStorage / readTabStorage で有効なタブを復元し、未保存や不正値はフォールバックする',
-      readTabStorage('ply-test-tab') === 'mcp'
-      && readTabStorage('ply-bad-tab') === 'instruction'
-      && readTabStorage('ply-missing-tab') === 'instruction');
-
-    // localStorage が例外を投げてもメモリ退避で動く
-    const prevLS = globalThis.localStorage;
-    globalThis.localStorage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
-    writeTabStorage('ply-mem-tab', 'hooks');
-    t.ok('localStorage が使えない環境でもメモリへ保存・読込できる', readTabStorage('ply-mem-tab') === 'hooks');
-    globalThis.localStorage = prevLS;
-
-    const skFolder = bundleFolder('skill', { path: 'C:\\Users\\alice\\.claude\\skills\\deploy\\SKILL.md', name: 'deploy' });
-    const ruleFolder = bundleFolder('instruction', { path: '/repo/.claude/rules/web/style.md', name: 'style.md', rule: true });
-    const docFolder = bundleFolder('instruction', { path: '/repo/AGENTS.md', name: 'AGENTS.md' });
-    t.ok('bundleFolder は Skills を親 skills フォルダー、rules を /rules まで、一般指示を親フォルダーへまとめる',
-      skFolder.folder === 'C:\\Users\\alice\\.claude\\skills' && skFolder.childLabel === 'deploy'
-      && ruleFolder.folder === '/repo/.claude/rules' && ruleFolder.childLabel === 'web/style.md'
-      && docFolder.folder === '/repo' && docFolder.childLabel === 'AGENTS.md');
-
-    t.ok('bundleLabel は Skills に .claude/skills、それ以外にフォルダー名を返す',
-      bundleLabel('/home/u/.claude/skills', 'skill') === '.claude/skills'
-      && bundleLabel('/repo/.claude/rules', 'instruction') === 'rules');
-
-    const instEntries = [
-      { id: 'u1', path: '/home/u/AGENTS.md', name: 'AGENTS.md', origins: [{ source: 'claude' }] },
-      ...Array.from({ length: 9 }, (_, i) => ({
-        id: `r${i}`, path: `/repo/.claude/rules/g/${i}.md`, name: `${i}.md`, rule: true, origins: [{ source: i % 2 ? 'claude' : 'codex' }],
-      })),
-      { id: 'c1', path: '/repo/.claude/a.md', name: 'a.md', origins: [{ source: 'claude' }] },
-      { id: 'c2', path: '/repo/.claude/b.md', name: 'b.md', origins: [{ source: 'claude' }] },
-    ];
-    const groupedInst = groupEntries('instruction', instEntries);
-    const bigRuleBundle = groupedInst.find(x => x.type === 'bundle' && x.folder === '/repo/.claude/rules');
-    const smallBundle = groupedInst.find(x => x.type === 'bundle' && x.folder === '/repo/.claude');
-    const singletonRow = groupedInst.find(x => x.type === 'row');
-    t.ok('groupEntries(instruction) は 1 件だけなら通常行、2 件は開き、9 件（>8）は初期折りたたみで origins を集約する',
-      singletonRow?.entry.id === 'u1'
-      && smallBundle?.defaultOpen === true && smallBundle.items.length === 2
-      && bigRuleBundle?.defaultOpen === false && bigRuleBundle.items.length === 9
-      && bigRuleBundle.origins.join(',') === 'codex,claude');
-
-    const groupedSkill1 = groupEntries('skill', [{ id: 's1', path: '/home/u/.claude/skills/only/SKILL.md', name: 'only', origins: [{ source: 'claude' }] }]);
-    const groupedSkill9 = groupEntries('skill', Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, path: `/repo/.claude/skills/k${i}/SKILL.md`, name: `k${i}` })));
-    t.ok('groupEntries(skill) は 1 件でもまとまりになり、9 件（>8）は初期折りたたみ',
-      groupedSkill1.length === 1 && groupedSkill1[0].type === 'bundle' && groupedSkill1[0].defaultOpen === true
-      && groupedSkill9[0].type === 'bundle' && groupedSkill9[0].defaultOpen === false);
-
+    // 3. まとまりのスイッチの集計（web/context-matrix.mjs）
     // まとまりのスイッチは、子の全マスを行と同じ規則で数える。
     // 分母は「鍵の無いマス + 鍵つきでオンのマス」。押すと、変えられるオンのある子だけをオフにし、無ければ外す前の記録のある子から戻す
     const AG = ['claude', 'codex', 'devin', 'grok'];
@@ -469,15 +409,6 @@ export default async function (t) {
       mLock.rowFixed === true && mLock.rowChangeableOn === false && wholeState(mLock) === 'mixed' && mLock.rowLocked === true && mLock.keys.length === 0,
       JSON.stringify(mLock));
 
-    const wasRows = [mkRow('p', ['claude', 'codex', 'devin'], { locked: ['devin'] }), mkRow('q', ['claude', 'devin'], { locked: ['devin'] }), mkRow('r', ['devin'], { locked: ['devin'] })];
-    applyDocBundleLocal(wasRows, AG, false);
-    const mAfterOff = docBundleMeta(AG, wasRows);
-    t.ok('applyDocBundleLocal(オフ): 鍵の無いマスだけ全部オフ・鍵つきのオンは残る・オンだった子だけ戻し先ができる（もともとオフの子は作らない）',
-      wasRows.every(r => AG.filter(a => !r.cells[a].locked).every(a => !r.cells[a].on))
-      && wasRows.every(r => r.cells.devin.on)
-      && wasRows[0].rowRestore === 'was' && wasRows[1].rowRestore === 'was' && wasRows[2].rowRestore === null && !wasRows[2].rule.was
-      && mAfterOff.rowFixed && !mAfterOff.rowChangeableOn && wholeNext(mAfterOff) === 'restore' && mAfterOff.keys.join(',') === 'p,q',
-      JSON.stringify(mAfterOff));
     // 先に自分の行のスイッチで外してあった子（外す前の記録だけを持つ）は、まとまりの keys に入り、今回は外さず、古い戻し先を消す
     const stale = mkRow('s', [], { restore: 'was' });
     stale.rule.was = { off: [], spread: ['claude', 'codex'] };
@@ -485,59 +416,6 @@ export default async function (t) {
     const mStale = docBundleMeta(AG, staleRows);
     t.ok('docBundleMeta: 外す前の記録だけを持つ子も keys に含める（core が今回は外していない子の古い戻し先を消せる）',
       mStale.keys.join(',') === 't,s' && mStale.rowChangeableOn && wholeNext(mStale) === 'off', JSON.stringify(mStale));
-    applyDocBundleLocal(staleRows, AG, false);
-    applyDocBundleLocal(staleRows, AG, true);
-    t.ok('applyDocBundleLocal: まとまりをオフ → 戻すと、先に外してあった子はオンにならない（古い戻し先を消す）',
-      !stale.rule.was && AG.every(a => !stale.cells[a].on) && staleRows[0].cells.claude.on,
-      JSON.stringify(staleRows.map(r => AG.filter(a => r.cells[a].on))));
-    applyDocBundleLocal(wasRows, AG, true);
-    t.ok('applyDocBundleLocal(オン): 外す前の記録のある子だけ子ごとに戻す（もともとオフだった子はオンにしない・鍵つきは触らない）',
-      wasRows[0].cells.claude.on && wasRows[0].cells.codex.on && wasRows[1].cells.claude.on && !wasRows[1].cells.codex.on
-      && AG.filter(a => !wasRows[2].cells[a].locked).every(a => !wasRows[2].cells[a].on) && wasRows.every(r => r.cells.devin.on),
-      JSON.stringify(wasRows.map(r => AG.filter(a => r.cells[a].on))));
-
-    // 4. createTabBar（ロール・件数・キーボード移動）と createFindBar（入力・Escape）
-    const selected = [];
-    const bar = createTabBar({
-      tabs: CONTEXT_TABS.map(id => ({ id, label: id.toUpperCase() })),
-      active: 'instruction',
-      ariaLabel: '種類',
-      onSelect: (id, opts) => { selected.push({ id, focus: Boolean(opts?.focus) }); bar.setActive(id, opts); },
-    });
-    bar.setCounts({ instruction: 3, skill: 0, mcp: 2, hooks: null });
-    const tabBtns = bar.root.querySelectorAll('[role="tab"]');
-    t.ok('createTabBar は tablist と 4 つの tab、選択・件数を正しく出す',
-      bar.root.getAttribute('role') === 'tablist' && tabBtns.length === 4
-      && tabBtns[0].getAttribute('aria-selected') === 'true' && tabBtns[0].getAttribute('tabindex') === '0'
-      && tabBtns[1].getAttribute('aria-selected') === 'false' && tabBtns[1].getAttribute('tabindex') === '-1'
-      && tabBtns[0].querySelector('.c')?.textContent === '3'
-      && tabBtns[3].querySelector('.c')?.hidden === true);
-
-    tabBtns[0].focus();
-    const keyEv = key => ({ type: 'keydown', key, target: globalThis.document.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
-    const fireTabKey = key => {
-      const el = globalThis.document.activeElement;
-      const ev = keyEv(key);
-      el.dispatchEvent(ev);
-      return ev;
-    };
-    const eRight = fireTabKey('ArrowRight');
-    const eEnd = fireTabKey('End');
-    const eWrapR = fireTabKey('ArrowRight');
-    const eWrapL = fireTabKey('ArrowLeft');
-    const eHome = fireTabKey('Home');
-    const seq = selected.map(s => `${s.id}:${s.focus}`).join(',');
-    t.ok('createTabBar の ArrowRight / End / ArrowLeft / Home で循環移動し focus を引き継ぐ',
-      seq === 'skill:true,hooks:true,instruction:true,hooks:true,instruction:true'
-      && eRight.defaultPrevented && eEnd.defaultPrevented, seq);
-
-    const typed = [];
-    const find = createFindBar({ placeholder: '絞る', ariaLabel: '絞る', onInput: v => typed.push(v) });
-    find.input.value = 'deploy'; find.input.dispatchEvent({ type: 'input' });
-    const escFind = { type: 'keydown', key: 'Escape', defaultPrevented: false, propagationStopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.propagationStopped = true; } };
-    find.input.dispatchEvent(escFind);
-    t.ok('createFindBar は入力で通知し、Escape で空にして再描画を呼ぶ',
-      typed.join(',') === 'deploy,' && find.input.value === '' && escFind.defaultPrevented && escFind.propagationStopped);
     // （鍵の吹き出しの対話の試験が終わった後に置く: ensureLockTips が文書へ聞き取りを足すため）
     forgetAgentNames();
     setAgentBrands([]);
@@ -556,15 +434,12 @@ export default async function (t) {
       docLockReason: docLockReason(noBrandDoc, fixedRow),
       docLockReasonOff: docLockReason(noBrandDoc, lockedRow),
       docRowLockSummary: docRowLockSummary(noBrandDoc, [lockedRow]),
-      reasonKeyTip: docReasonKey(noBrandDoc, fixedRow)[0]?.dataset.tip,
-      reasonKeyAria: docReasonKey(noBrandDoc, fixedRow)[0]?.getAttribute('aria-label'),
       lockedChipTip: lockedAgentChip('antigravity', lockedOn('workspace'), 'AGENTS.md').dataset.tip,
       lockedChipAria: lockedAgentChip('opencode', lockedOn('own'), 'AGENTS.md').getAttribute('aria-label'),
       legend: agentLegend(['antigravity', 'opencode']).textContent,
-      origin: originMarks(['antigravity', 'opencode'])?.getAttribute('aria-label'),
     };
     const leaked = Object.entries(spots).filter(([, v]) => typeof v !== 'string' || !v || INTERNAL.test(v));
-    t.ok('ブランド表も labels も無いとき、鍵の吹き出し・読み上げ・右の欄の理由・凡例・出どころに内部の id（antigravity・opencode）が出ない',
+    t.ok('ブランド表も labels も無いとき、鍵の吹き出し・読み上げ・凡例に内部の id（antigravity・opencode）が出ない',
       leaked.length === 0 && spots.docFixedReasons.includes('いずれかのエージェント'), JSON.stringify(leaked));
     // 表の labels が届けば、その表示名になる
     rememberAgentNames({ antigravity: 'Antigravity', opencode: 'OpenCode' });

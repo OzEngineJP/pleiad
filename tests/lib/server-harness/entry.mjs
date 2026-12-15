@@ -6,7 +6,7 @@ import { setSessionData } from '../../../core/store.mjs';
 import { remoteOwnerId } from '../../../core/remote/agent-protocol.mjs';
 
 const ready = start();
-let release, entered;
+let release, entered, drainingLock;
 let card, answer, relay, updated, childAnswer;
 async function run({ action, sessionId, extra }) {
   const { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors, restoreTurn } = await ready;
@@ -40,12 +40,16 @@ async function run({ action, sessionId, extra }) {
     case 'release': release.resolve(); return true;
     case 'lock': return ports.lock();
     case 'lockInfo': return ports.lockInfo();
-    // 削除の操作を止めたまま update-lock を叩き、ドレインが始まる時間を置いてから操作を終わらせる
+    // 削除は WebSocket、更新準備は親プロセスから届くので、送信順だけでは削除が先とは限らない。
     case 'drainLock': {
-      const lock = ports.lockInfo();
-      setTimeout(() => release.resolve(), 500);   // wait: update-lock が新規着手を止めて待つ時間
-      return lock;
+      await entered.promise;
+      const started = Date.now();
+      drainingLock = ports.lockInfo().then(result => ({ ...result, elapsed: Date.now() - started }));
+      return true;
     }
+    case 'finishDrain':
+      release.resolve();
+      return drainingLock;
     // ホストの子の承認の写し（別の PC の子の承認を、この PC の依頼元の会話に出すカード）
     case 'remoteCard': return ports.cards.open({ kind: 'tool', toolName: 'Bash', input: {}, sessionId, hostId: 'other', hostName: 'Other',
       relayId: 'fixture', taskId: 'ply-task-fixture' });

@@ -1,5 +1,5 @@
 ---
-title: "Android は Play の内部テスト、iOS は TestFlight を main からの自動配布先にする"
+title: "Android は Play の内部テスト、iOS は TestFlight を手動実行時の既定の配布先にする"
 area: delivery
 paths:
   - releases/
@@ -9,7 +9,7 @@ enforced_by:
 
 ## 決定
 
-main から自動で配るモバイルの配布先は、Android が Google Play の内部テスト、iOS が TestFlight に限る。Play の製品版・ベータのトラックへは自動で配らない。
+main への取り込みでは配布しない。全統合試験と集計を通したコミットを手動で配布するときのストアの既定の配布先は、Android が Google Play の内部テスト、iOS が TestFlight に限る。Play の製品版・ベータのトラックへは自動で配らない。
 
 ## 理由
 

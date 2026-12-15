@@ -40,7 +40,7 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 
 ## 設計の決まり
 
-- 設計は `docs/design.md`、画面は `docs/design-system.md`、訳語は `docs/i18n-glossary.md`。
+- 設計は `docs/design.md`、画面は `docs/design-system.md`、訳語は `docs/i18n-glossary.json`、英語の書き方は `docs/i18n-glossary.md`。
 - サーバーはいつ落ちてもよい作りにする: 続きに要る状態は DB か保持役の記録に置き、通常の起動で復元する。
 - データ置き場の保存は決定台帳に従う。DB の形を変えるときは形式番号を上げ、`core/schema-migration.mjs` の形で移行を足す（`docs/desktop-releases.md`）。
 - リリースは `docs/desktop-releases.md`。

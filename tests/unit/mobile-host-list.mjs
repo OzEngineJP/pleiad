@@ -12,6 +12,7 @@ export const title = 'モバイルの起動: 組織クラウドの行・二重�
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const I18N = read('mobile/www/i18n.js');
 const APP = read('mobile/www/app.js');
 const MOTION = read('mobile/www/motion.js');
 
@@ -75,15 +76,16 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null, c
     addListener(ev, fn) { (plusListeners.get(ev) ?? plusListeners.set(ev, []).get(ev)).push(fn); },
   };
   const window = {
-    shellI18n: { t: (key, params = {}) => key === 'cloud.orgName' ? `${params.name} のクラウド` : key, apply() {}, ago: () => '', lang: 'ja' },
     Capacitor: { getPlatform: () => 'android', Plugins: { PleiadRemote: Remote, PleiadPlus: Plus } },
     scrollY: 0, innerWidth: 360, addEventListener() {},
   };
   const sandbox = vm.createContext({
+    navigator: { language: 'ja' },
     window, document, console, Date, Map, Promise, WeakMap,
     setTimeout: fn => { fn(); return 1; }, clearTimeout() {},
   });
   // 切り替えの口（animate の無い DOM の身代わりなので、その場で切り替わる）
+  vm.runInContext(I18N, sandbox);
   vm.runInContext(MOTION, sandbox);
   vm.runInContext(APP, sandbox);
   const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
@@ -116,14 +118,14 @@ export default async function (t) {
   // 2. 未ログイン + plus === "off" でも「ログイン」と「自分の中継サーバーにつなぐ」の 2 ボタンが出る（判断3・2.6a）
   r = await runShell({ bootResults: [{ status: 'signed-out' }], plusState: { plus: 'off', login: 'out' } });
   t.ok('signed-out（plus: off を含む）ではログイン・自前中継の 2 つのボタンを出す',
-    r.nodes.get('bootStatus')?.textContent === 'boot.signIn'
+    r.nodes.get('bootStatus')?.textContent === 'Pleiad Plus にログインするか、自分の中継サーバーの PC をつないでください。'
       && r.nodes.get('bootSignIn')?.hidden === false
       && r.nodes.get('bootOwnRelay')?.hidden === false);
 
   // 3. reauth-required のとき再ログイン導線を出し、再ログイン完了で boot() を 1 度だけやり直す（判断1）
   r = await runShell({ bootResults: [{ status: 'reauth-required' }, { status: 'opened' }] });
   t.ok('reauth-required では案内とログインボタンを出す',
-    r.nodes.get('bootStatus')?.textContent === 'boot.reauth' && r.nodes.get('bootSignIn')?.hidden === false);
+    r.nodes.get('bootStatus')?.textContent === '安全のためもう一度 Pleiad Plus にログインしてください。' && r.nodes.get('bootSignIn')?.hidden === false);
   await r.emitPlus({ plus: 'on', login: 'pending' });
   await r.emitPlus({ plus: 'on', login: 'in', status: 'plus' });
   await r.emitPlus({ plus: 'on', login: 'in', status: 'plus', tick: 2 });
@@ -170,16 +172,27 @@ export default async function (t) {
 
   // 7. 組織のクラウドは個人のクラウドと同じ形の行で出す。一覧を出すだけでは開かず・起こさず、行を開いたときだけ openCloud(wakeCloud: true) で進む
   const cloudRows = [
-    { tenantId: 'personal-1', tenantName: '自分のワークスペース', kind: 'personal', role: 'owner', state: 'running' },
+    { tenantId: 'personal-1', tenantName: '自分のワークスペース', kind: 'personal', role: 'owner', state: 'running', canConnect: true },
     { tenantId: 'org-1', tenantName: 'Oz Engine', kind: 'organization', role: 'owner', state: 'stopped' },
+    { tenantId: 'org-2', state: 'starting' },
+    { tenantId: 'org-3', state: 'running', reason: 'denied', canConnect: false },
+    { tenantId: 'org-4', state: 'running', canConnect: false },
   ];
   r = await runShell({ bootResults: [{ status: 'unavailable', code: 'cloud-offline' }], clouds: cloudRows });
   await r.flush();
   t.ok('クラウドの一覧を読む', r.calls.some(c => c[0] === 'clouds'), JSON.stringify(r.calls));
   t.ok('一覧を出すだけではクラウドを開かない（起こさない）', !r.calls.some(c => c[0] === 'openCloud'), JSON.stringify(r.calls));
   const cloudList = r.nodes.get('clouds');
-  t.ok('クラウドの行を起動画面に出す', cloudList?.hidden === false && cloudList.children.length === 2,
+  t.ok('選択前に起動を要求しない', !r.calls.some(([, args]) => args?.wakeCloud), JSON.stringify(r.calls));
+  t.ok('クラウドの行を起動画面に出す', cloudList?.hidden === false && cloudList.children.length === cloudRows.length,
     `hidden=${cloudList?.hidden} rows=${cloudList?.children?.length}`);
+  const labels = ['オンライン', '停止中', '起動中', 'ホストで断られました。', '利用できません'];
+  labels.forEach((label, i) => {
+    const [dot, text] = cloudList.children[i].children[0].children[1].children;
+    t.ok(`クラウドの表示「${label}」とランプが一致する`,
+      text.textContent === label && dot.className === (i === 0 ? 'dot on' : 'dot'),
+      JSON.stringify([text.textContent, dot.className]));
+  });
   const orgRow = cloudList?.children?.[1];
   const orgButton = orgRow?.children?.[0];
   t.ok('組織の行は個人と同じ host/open/nm/st の形で「Oz Engine のクラウド」',

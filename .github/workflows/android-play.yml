@@ -31,6 +31,9 @@ on:
   # android-release.yml の自動の流れ。入力の意味は上と同じ（status の値は Check inputs and secrets が確かめる）
   workflow_call:
     inputs:
+      verified_sha:
+        required: true
+        type: string
       track:
         type: string
         required: true
@@ -48,7 +51,23 @@ on:
 permissions:
   contents: read
 jobs:
+  integration:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.verified_sha
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/test.yml
+    with:
+      source_sha: ${{ github.sha }}
   upload:
+    needs: integration
+    # 同じ実行で試験結果のファイルが衝突しないよう、APK 公開後だけ呼び元の合格結果を使う。
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      ((needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha) ||
+       (needs.integration.result == 'skipped' &&
+        github.workflow_ref == format('{0}/.github/workflows/android-release.yml@refs/heads/main', github.repository) &&
+        inputs.verified_sha == github.sha))
     # 呼び出し（workflow_call）でも効くように、ジョブの単位で 1 つずつ順に走らせる
     concurrency:
       group: android-play
@@ -126,6 +145,7 @@ jobs:
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

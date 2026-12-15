@@ -9,7 +9,7 @@ import { folderBrowser, isDanger, resolvedModel } from '../../composer-controls.
 import { defaultModeOf } from '../../mode-defaults.mjs';
 import { compatModelLabel } from '../../compat-models.mjs';
 import { channelHosts } from '../../workspace-hosts.mjs';
-import { requestCreation } from '../../bot-enablement.mjs';
+import { requestBotAccess } from '../../bot-enablement.mjs';
 import { currentWorkspaceId } from '../../current-workspace.mjs';
 import { createMemoryList } from '../../channels/memory-list.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
@@ -750,7 +750,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       const selected = d.hostId;
       if (!selected || (currentWorkspaceId() && !createHosts().some(h => h.id === selected && h.askable))) throw new Error(t('channels:bot.hostUnavailable'));
       // 「bot を使う」の確認も作るホストの設定で（ほかのホストに作るとき、この PC の bot を ON にしない）
-      const at = await requestCreation(host, selected);
+      const at = await requestBotAccess(host, selected);
       if (!at || stateRef.current.draft !== d || (selected !== d.hostId && at !== d.hostId)) return;
       if (host.blockedHost?.(at)) throw new Error(t('channels:bot.hostUnavailable'));
       // エージェントは脇で絞り込んだもの（無ければ既定）

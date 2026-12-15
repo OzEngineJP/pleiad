@@ -13,7 +13,14 @@ final class InitialHostTests: XCTestCase {
     func testCloudStates() {
         XCTAssertEqual(InitialHost.cloudFromApi(status: 404, body: nil).state, "stopped")
         let running: JSON = ["state": "running", "relayHostId": "h", "relayHostKey": "k", "relayUrl": "https://relay.example"]
-        XCTAssertEqual(InitialHost.cloudAction(InitialHost.cloudFromApi(status: 200, body: running)), "open")
+        let cloud = InitialHost.cloudFromApi(status: 200, body: running)
+        XCTAssertEqual(InitialHost.cloudAction(cloud), "open")
+        var denied = cloud
+        denied.reason = "denied"
+        XCTAssertEqual(InitialHost.cloudAction(denied), "fail")
+        var incomplete = cloud
+        incomplete.relayHostKey = nil
+        XCTAssertEqual(InitialHost.cloudAction(incomplete), "fail")
         XCTAssertEqual(InitialHost.cloudAction(MobileCloudHost(state: "stopped")), "cloud-stopped")
         XCTAssertEqual(InitialHost.cloudAction(MobileCloudHost(state: "stopped"), wake: true), "wake")
         XCTAssertEqual(InitialHost.cloudAction(MobileCloudHost(state: "stopped"), wakes: 2, wake: true), "fail")

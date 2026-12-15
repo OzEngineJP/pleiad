@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   T, CHUNK, MAX_PAYLOAD, MAX_FRAME, WsAssembler,
-  encodeFrame, decodeFrame, chunks, fragmentWsMessage, decodeWsFragment, encodeWsClose, decodeWsClose, json,
+  encodeFrame, decodeFrame, chunks, encodeWsFragment, decodeWsFragment, encodeWsClose, decodeWsClose, json,
 } from '../../core/remote/frames.mjs';
 import { MAX_MESSAGE, TAGLEN } from '../../core/remote/noise.mjs';
 
@@ -53,6 +53,11 @@ export default async function (t) {
   t.ok('WS_CLOSE は close code + 理由（123 バイトまで）', c.code === 4401 && c.reason.length === 123);
 
   // WebSocket のメッセージ
+  const fragmentWsMessage = (data, { text = typeof data === 'string' } = {}) => {
+    const parts = chunks(data);
+    if (!parts.length) parts.push(Buffer.alloc(0));
+    return parts.map((p, i) => encodeWsFragment(p, { text, fin: i === parts.length - 1 }));
+  };
   const big = crypto.randomBytes(3 * 1024 * 1024 + 5);
   const frags = fragmentWsMessage(big);
   const flags = frags.map(f => decodeWsFragment(f));

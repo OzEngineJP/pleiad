@@ -866,20 +866,6 @@ export function invalidSubagentTranscript(text) {
   return messages === 0 && String(text ?? '').includes('"message"');
 }
 
-/** queued_command の attachment が期待する形で読めたか。 */
-export function invalidQueuedCommandTranscript(text) {
-  let candidates = 0, valid = 0;
-  for (const line of String(text ?? '').split('\n')) {
-    if (!line.includes('"attachment"') || !line.includes('queued_command')) continue;
-    candidates++;
-    try {
-      const row = JSON.parse(line);
-      if (row?.type === 'attachment' && typeof row.uuid === 'string' && row.attachment?.type === 'queued_command' && typeof row.attachment.prompt === 'string') valid++;
-    } catch {}
-  }
-  return candidates > 0 && valid !== candidates;
-}
-
 /**
  * サブエージェントの transcript（`<sessionId>/subagents/agent-<id>.jsonl` の中身）を、
  * SDK の getSubagentMessages と同じ形のエントリ列にする。
