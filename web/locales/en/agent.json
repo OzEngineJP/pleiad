@@ -724,7 +724,7 @@
     "boundYes": "bound to this conversation",
     "boundNo": "not bound to a conversation",
     "notRunning": "Pleiad is not running.",
-    "howToStart": "Open the desktop app, or run npm start in the repository. For another data folder, set AGENT_HOST_DATA when you call pleiad.",
+    "howToStart": "Open the desktop app, or run npm start in the repository. For another data folder, set PLEIAD_DATA when you call pleiad.",
     "listedWhenRunning": "the list appears while Pleiad is running",
     "callUsage": "Usage: pleiad call <operation id> [--args '{…}']",
     "unknownCommand": "There is no command \"{{command}}\". Run pleiad alone to list them.",
