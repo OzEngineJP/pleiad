@@ -36,6 +36,8 @@ export default async function (t) {
 
   assert.deepEqual(botInternalBilling(null), { tenantId: null, purpose: 'conversation', source: 'internal', unavailable: true });
   assert.deepEqual(botInternalBilling({ workspaceId: W, workspaceUnavailable: true }), { tenantId: W, purpose: 'conversation', source: 'internal', unavailable: true });
+  assert.equal(botInternalBilling({ workspaceUnavailable: true }).unavailable, true);
+  assert.equal(botInternalBilling({ workspaceId: null, workspaceUnavailable: true }).unavailable, true);
   assert.deepEqual(botInternalBilling({}), { tenantId: null, purpose: 'conversation', source: 'internal' });
   assert.deepEqual(botInternalBilling({ workspaceId: W }), { tenantId: W, purpose: 'conversation', source: 'internal' });
   assert.deepEqual(botInternalBilling({ workspaceId: 'personal' }), { tenantId: 'personal', purpose: 'conversation', source: 'internal' });
