@@ -436,6 +436,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     onSubmit: () => submit(),
     onSchedule: () => c.sendMenu?.open(),
   });
+  const dictation = host.voice?.dictation?.mount(c, () => draftKey);
   const att = c.attach;
   const mention = attachMention({ input, candidates: candidates as never, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
   // 人の塊の顔: 自分（「あなた」）は今の自分の名前の 1 字と画像、ほかの人は名簿の画像の版があるときだけ画像（無ければ名前の 1 字）
@@ -864,6 +865,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       leave();
       edit.reset();
       pendingEdit = null;
+      dictation?.reset();
       draftKey = key;
       const d = key ? draftStore().get(key) : null;
       att.restore(d?.attached);
@@ -899,6 +901,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       leave();
+      dictation?.destroy();
       abortConfirm.dispose();
       waitsBar?.destroy();
       placePanel?.hide(false);

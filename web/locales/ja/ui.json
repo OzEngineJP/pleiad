@@ -5623,6 +5623,11 @@
     }
   },
   "voice": {
+    "dictation": {
+      "start": "音声入力（Ctrl+Shift+Space）",
+      "finishing": "文字起こし中…",
+      "inCall": "通話中は音声入力を使えません"
+    },
     "call": {
       "start": "通話を始める",
       "endAt": "通話を終える · {{time}}"

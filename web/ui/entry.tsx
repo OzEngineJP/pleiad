@@ -70,7 +70,7 @@ import { WorkDialog, type WorkDialogLabels } from './conversation-support/WorkDi
 import { openMountedDialog } from './components/Dialog';
 import { WorkDetailHead, type WorkDetailHeadProps } from './conversation-support/WorkDetailHead';
 import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/UpdateNotices';
-import { mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
+import { mountDictation as presentDictation, mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
 import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
 import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
@@ -138,6 +138,8 @@ import { setShownOnChange } from './shown-state.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
 import { PersonalBanner, StorageBanner } from './storage/StorageBanner';
 import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
+
+export const mountDictation = mountDetached(presentDictation);
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);

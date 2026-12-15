@@ -275,7 +275,7 @@ try {
         conversationSupport: { invoke() { settings++; return Promise.resolve({}); } },
         openChatVoiceSocket() { opens++; },
         $: id => document.getElementById(id), thread: document.getElementById('thread'),
-        chatComposer: { voiceSlot: () => ({ root, row, below: row, before: null }) },
+        chatComposer: { els: { composer: root, prompt: row }, voiceSlot: () => ({ root, row, below: row, refit() {} }) },
       });
       const { voiceUi } = chat.initVoice();
       voiceUi.onStart(() => { starts++; });
@@ -298,6 +298,51 @@ try {
     await context.close();
   }
 
+  // ===== 音声入力 =====
+  for (const width of [1280, 360]) {
+    const { page, context } = await newPage({ width, scheme: width === 360 ? 'dark' : 'light' });
+    const field = page.locator('#prompt');
+    const mic = page.locator('#composer .dic');
+    const shortcut = () => page.keyboard.press('Control+Shift+Space');
+    const capture = async name => {
+      if (!SHOTS) return;
+      fs.mkdirSync(SHOTS, { recursive: true });
+      await page.locator('#composer').screenshot({ path: path.join(SHOTS, 'dictation-' + width + '-' + name + '.png'), animations: 'disabled' });
+    };
+    await mic.waitFor({ state: 'attached', timeout: 10000 });
+    if (width === 360) {
+      await field.blur();
+      await page.locator('#cbox[data-pill=closed]:not(.pill-moving)').waitFor({ timeout: 5000 });
+      await capture('closed');
+      check(!await mic.isVisible(), '閉じた丸ではマイクを隠す');
+    }
+    await field.focus();
+    await mic.waitFor();
+    await field.fill('前後');
+    await field.evaluate(n => n.setSelectionRange(1, 1));
+    await capture('idle');
+    check(await mic.getAttribute('aria-label') === UI_JA.voice.dictation.start, '音声入力の名前とショートカット');
+    await shortcut();
+    await page.locator('#composer .dic-rec[aria-pressed=true]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+    await capture('recording');
+    check(await field.evaluate(n => n.value.startsWith('前署名') && n.value.endsWith('後')), '途中の読みはカーソルの位置');
+    await page.keyboard.press('Escape');
+    check(await field.evaluate(n => n.value === '前後'), 'Esc で元の文に戻す');
+    await mic.click();
+    await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+    if (width === 1280) {
+      await page.locator('#send').click();
+      await page.locator('#thread .m.user').filter({ hasText: QUESTION }).first().waitFor({ timeout: 10000 });
+      check(await field.evaluate(n => !n.value), '最後の読みを入れて送信');
+    } else {
+      await shortcut();
+      await mic.waitFor();
+      check(await field.evaluate((n, q) => n.value.includes(q), QUESTION), '停止で最後の読みを残す');
+    }
+    await context.close();
+  }
+
   // ===== Chats の会話 =====
   {
     const { page, context } = await newPage();
@@ -317,6 +362,12 @@ try {
     check(await page.locator('main[data-vc-call]').count() === 1, '通話中はメインに data-vc-call（背景の光）');
     check((await page.locator('#composer .vc-mic').getAttribute('aria-label')).startsWith('マイクをミュート · '), 'マイクの名前に状態の語（ボタンの名前と title）');
     await shot(page, 'chat-listening-1280-light');
+    check(!await page.locator('#composer .dic').count(), '通話中は音声入力を隠す');
+    await page.locator('#prompt').focus();
+    await page.keyboard.press('Control+Shift+Space');
+    await page.getByText(UI_JA.voice.dictation.inCall).waitFor({ timeout: 3000 });
+    await shot(page, 'dictation-in-call');
+    await page.locator('#composer .dic-note .vc-nx').click();
 
     // 声 → 聞き取り中 → 途中の文字
     await until(async () => (await msOf(page, '#composer')) === 'hearing', 'hearing', 20000);
@@ -725,10 +776,19 @@ try {
     await page.evaluate(([id, threadId]) => { location.hash = '#pleiad/channels/channel/' + id + '/' + threadId; }, [ch.id, memo.id]);
     await page.locator('#chThread .th-top').waitFor({ timeout: 15000 });
     await page.locator('#thComposer').waitFor();
+    await page.locator('#thComposer .dic').click();
+    await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+    await shot(page, 'dictation-thread-dark');
     await page.locator('#chThread').getByRole('button', { name: CH_JA.call.start, exact: true }).click();
     await page.locator('.cv-win').waitFor();
+    await page.locator('#thComposer .dic-rec').waitFor({ state: 'detached' });
+    check(!await page.locator('#thComposer .dic').count() && await page.locator('#thPrompt').evaluate(n => Boolean(n.value)), '通話を始めると音声入力を止めて文を残す');
     await page.locator('.cv-win .cv-leave').click();
     await page.locator('.cv-win').waitFor({ state: 'detached' });
+    await page.evaluate(id => { location.hash = '#pleiad/channels/channel/' + id; }, ch.id);
+    await page.locator('#chFeedComposer .dic').click({ timeout: 10000 });
+    await page.locator('#chFeedComposer .dic-x').click({ timeout: 10000 });
+    check(await page.locator('#chFeedComposer .dic').isVisible(), 'フィードでも音声入力と取り消し');
     // fake は通話のプロンプトの先頭（persona）を台本として読む。
     setStt('確認をお願いします');
     await page.evaluate(id => {

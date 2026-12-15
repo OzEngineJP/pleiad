@@ -14,6 +14,7 @@ import { CLOUD_TTS_MODEL, createCloudTts } from './cloud-tts.mjs';
 import { createCloudVoice, createVoiceSlot } from './cloud.mjs';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
+import { createDictateSession } from './dictate-session.mjs';
 import { createCallVoice } from './call-voice.mjs';
 import { createVoiceprint } from './voiceprint.mjs';
 import { createLocalStt } from './stt-local.mjs';
@@ -267,6 +268,30 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
     ws.on('error', () => {});
   }
 
+  // ---- 音声入力（ディクテーション）の接続（core/voice/dictate-session.mjs）。通話の許可（voiceAllowed）を通った接続。
+  // 声は入力欄へ入れるためだけに使い、音は残さない。払い先は通話と同じ規則（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）
+  function connectDictate(ws, screen) {
+    const disconnect = () => ws.close();
+    if (screen && !screen.live()) return disconnect();
+    screen?.signal.addEventListener('abort', disconnect, { once: true });
+    ws.once('close', () => screen?.signal.removeEventListener('abort', disconnect));
+    const session = createDictateSession({
+      send: (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); },
+      close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
+      log,
+      now,
+      clients: voiceClients,
+      hello: async () => {
+        const settings = normalizeVoiceSettings((await getPrefs()).voice);
+        return { settings, uiLang: uiLang() };
+      },
+    });
+    sockets.set(session, ws);
+    ws.on('message', (data, isBinary) => { session.onMessage(isBinary ? data : data.toString(), isBinary).catch(() => {}); });
+    ws.on('close', () => { session.close(); sockets.delete(session); });
+    ws.on('error', () => {});
+  }
+
   // ---- 接続
   const connectCloud = createCloudVoice({ reserve });
   function connect(ws, connection) {
@@ -310,6 +335,7 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
     /** server.on('upgrade') から。トークンと「この接続に通話を許すか」（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）は呼び出し側が確かめ済み */
     upgrade(req, socket, head, connection) {
       if (connection?.notes) notesWss.handleUpgrade(req, socket, head, (ws) => connectNotes(ws));
+      else if (connection?.dictate) wss.handleUpgrade(req, socket, head, (ws) => connectDictate(ws, connection.screen));
       else if (connection?.call) wss.handleUpgrade(req, socket, head, (ws) => callVoice.connect(ws, connection));
       else wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },

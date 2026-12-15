@@ -1,9 +1,11 @@
+import '../components/recording.css';
 import { HostUpdateNotice } from '../call/parts';
 import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 import { useRef, type ReactNode } from 'react';
 import { Shown, ShownButton } from '../components/Shown';
+import { ARC_PATH } from '../../run-arc-path.mjs';
 import { MIC_OFF_PATHS, PHONE_PATH } from '../../voice/view.mjs';
 
 type Slot = {
@@ -75,12 +77,50 @@ function Microphone({ muted }: { muted: boolean }) {
   return <Icon>{muted ? MIC_OFF_PATHS.map(d => <path key={d} d={d} />) : <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>}</Icon>;
 }
 
-export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actions, labels: Labels) {
-  const makeSlot = () => {
-    const element = slot.header.ownerDocument.createElement('div');
-    element.className = 'vc-slot';
-    return element;
+function voiceSlot(owner: Element) {
+  const element = owner.ownerDocument.createElement('div');
+  element.className = 'vc-slot';
+  return element;
+}
+
+type DictationState = { phase: string; note: string; time: string; level: number };
+type DictationLabels = Record<'start' | 'stop' | 'cancel' | 'close' | 'finishing', string>;
+
+export function mountDictation(root: SurfaceRoot, slot: Slot['composer'], actions: Record<'toggle' | 'cancel' | 'close', () => void>, labels: DictationLabels) {
+  const note = voiceSlot(slot.below);
+  note.classList.add('dic-note');
+  slot.below.after(note);
+  const cross = <Icon><path d="M6 6l12 12M18 6L6 18" /></Icon>;
+  return {
+    paint({ phase, note: text, time, level }: DictationState) {
+      const finishing = phase === 'finishing';
+      const label = finishing ? labels.finishing : labels.stop;
+      flushSync(() => root.render(<>
+        {createPortal(phase === 'hidden' ? null : phase === 'idle' || phase === 'starting'
+          ? <Button className="btn btn-icon dic" aria-label={labels.start} title={labels.start} aria-pressed={phase === 'starting'} onMouseDown={e => e.preventDefault()} onClick={actions.toggle}>
+              <Microphone muted={false} />
+              {phase === 'starting' && <svg className="vc-mring" viewBox="0 0 32 32" aria-hidden="true"><circle className="vc-rs" cx="16" cy="16" r="14" /></svg>}
+            </Button>
+          : <>
+            {!finishing && <Button className="btn btn-icon dic-x" title={labels.cancel} aria-label={labels.cancel} onClick={actions.cancel}>{cross}</Button>}
+            <Button className="btn btn-quiet dic-rec" aria-pressed={!finishing} aria-disabled={finishing} title={label} aria-label={label} onClick={actions.toggle}>
+              {finishing ? <svg className="dic-arc" viewBox="0 0 14 14" aria-hidden="true"><path d={ARC_PATH} /></svg> : <span className="nt-dot"><i className="nt-fill" style={{ '--lvl': level } as React.CSSProperties} /><Microphone muted={false} /></span>}
+              <span className="nt-tm">{finishing ? label : time}</span>
+            </Button>
+          </>, slot.row)}
+        {text && createPortal(<div className="vc-notew on"><div><div className="vc-note show" role="status">
+          <Icon><path d="M12 3l10 18H2zM12 10v5M12 18v.01" /></Icon>
+          <span className="vc-nt">{text}</span>
+          <Button className="vc-nx" aria-label={labels.close} title={labels.close} onClick={actions.close}>{cross}</Button>
+        </div></div></div>, note)}
+      </>));
+    },
+    destroy() { root.unmount(); note.remove(); },
   };
+}
+
+export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actions, labels: Labels) {
+  const makeSlot = () => voiceSlot(slot.header);
   const header = makeSlot(), composer = makeSlot(), note = makeSlot(), hint = makeSlot(), jump = makeSlot();
   slot.header.insertBefore(header, slot.headerBefore ?? slot.header.firstChild);
   slot.composer.row.insertBefore(composer, slot.composer.before);
