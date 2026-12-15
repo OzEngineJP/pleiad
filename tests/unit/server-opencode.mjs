@@ -145,20 +145,26 @@ export default async function (t) {
     t.ok('会話のシェルに操作の一覧の CLI の接続先が入る', /PLEIAD_CONTROL_URL/.test(text(env)), text(env));
 
     // ---- 途中送信
+    // 途中の操作が先に失敗しても、残ったターンの時間切れを別の試験に持ち越さない。
+    function runHeldTurn(options, during) {
+      const from = c.mark();
+      const turn = c.runTurn({ sessionId: sid, prompt: 'hold on', ...options });
+      const activity = c.waitFor((e) => e.type === 'activity' && e.sessionId === sid, { ms: 30_000, from });
+      return Promise.all([turn, activity.then(during)]);
+    }
     const mark = c.mark();
-    const holding = c.runTurn({ sessionId: sid, prompt: 'hold on' });
-    await c.waitFor((e) => e.type === 'activity' && e.sessionId === sid, { ms: 30_000, from: mark });
-    // environment API は実行の途中にも全体を置き換える（値を会話・診断の出力へ出さない）。
-    const nativeEnv = async () => JSON.parse(await fs.readFile(path.join(fakeState, 'sessions.json'), 'utf8'))[sid]?.environment ?? {};
-    const savedLive = await c.cmd('invoke', { op: 'secrets.save', args: { kind: 'secret', label: 'live environment', value: 'oc-' + 'j'.repeat(28), env: { name: 'OC_LIVE_TOKEN', scope: 'all' } } });
-    t.ok('途中の保存: 同じ OpenCode セッションの environment API に値を入れ直す', Boolean((await nativeEnv()).OC_LIVE_TOKEN));
-    await c.cmd('invoke', { op: 'secrets.save', args: { id: savedLive.id, env: { name: 'OC_RENAMED_TOKEN', scope: 'all' } } });
-    const renamed = await nativeEnv();
-    t.ok('途中の名前変更: environment API から古い名前が消え、新しい名前だけになる', !Object.hasOwn(renamed, 'OC_LIVE_TOKEN') && Boolean(renamed.OC_RENAMED_TOKEN));
-    await c.cmd('invoke', { op: 'secrets.delete', args: { id: savedLive.id } });
-    t.ok('途中の削除: 同じ OpenCode セッションの environment API から値を外す', !Object.hasOwn(await nativeEnv(), 'OC_RENAMED_TOKEN'));
-    await c.cmd('sendMessage', { sessionId: sid, messageId: 'oc-steer-0001', prompt: 'steer-me' });
-    const held = await holding;
+    const [held] = await runHeldTurn({}, async () => {
+      // environment API は実行の途中にも全体を置き換える（値を会話・診断の出力へ出さない）。
+      const nativeEnv = async () => JSON.parse(await fs.readFile(path.join(fakeState, 'sessions.json'), 'utf8'))[sid]?.environment ?? {};
+      const savedLive = await c.cmd('invoke', { op: 'secrets.save', args: { kind: 'secret', label: 'live environment', value: 'oc-' + 'j'.repeat(28), env: { name: 'OC_LIVE_TOKEN', scope: 'all' } } });
+      t.ok('途中の保存: 同じ OpenCode セッションの environment API に値を入れ直す', Boolean((await nativeEnv()).OC_LIVE_TOKEN));
+      await c.cmd('invoke', { op: 'secrets.save', args: { id: savedLive.id, env: { name: 'OC_RENAMED_TOKEN', scope: 'all' } } });
+      const renamed = await nativeEnv();
+      t.ok('途中の名前変更: environment API から古い名前が消え、新しい名前だけになる', !Object.hasOwn(renamed, 'OC_LIVE_TOKEN') && Boolean(renamed.OC_RENAMED_TOKEN));
+      await c.cmd('invoke', { op: 'secrets.delete', args: { id: savedLive.id } });
+      t.ok('途中の削除: 同じ OpenCode セッションの environment API から値を外す', !Object.hasOwn(await nativeEnv(), 'OC_RENAMED_TOKEN'));
+      await c.cmd('sendMessage', { sessionId: sid, messageId: 'oc-steer-0001', prompt: 'steer-me' });
+    });
     t.ok('途中送信が同じ実行で読まれ、渡った合図が出る', text(held).includes('受け取った: steer-me')
       && c.since(mark).some((e) => e.type === 'userMessage.delivered' && e.messageId === 'oc-steer-0001'), text(held));
 
@@ -189,16 +195,15 @@ export default async function (t) {
     t.ok('手動の圧縮は summarize で終わり、要約を持つ', done.phase === 'complete' && /Summary/.test(done.summary ?? ''), JSON.stringify(done));
 
     // ---- 実行中のモデル・承認モード変更（OpenCode v2 の session API）
-    const liveMark = c.mark();
-    const liveTurn = c.runTurn({ sessionId: sid, prompt: 'hold on', mode: 'full', model: 'fake/echo' });
-    await c.waitFor((e) => e.type === 'activity' && e.sessionId === sid, { ms: 30_000, from: liveMark });
-    // 人の面からの作業中の変更は予約に入り、帯の［今すぐ変える］（applyTurnSettingsNow）でその場の口へ渡る
-    const modelReserved = await c.cmd('setModel', { sessionId: sid, model: 'fake/tiny' });
-    const modeReserved = await c.cmd('setMode', { sessionId: sid, mode: 'plan' });
-    t.ok('作業中に選んだモデル・承認モードはまず予約に入る', modelReserved?.live === false && modeReserved?.live === false, JSON.stringify({ modelReserved, modeReserved }));
-    const applied = await c.cmd('applyTurnSettingsNow', { sessionId: sid });
-    await c.cmd('sendMessage', { sessionId: sid, messageId: 'oc-live-0001', prompt: 'release' });
-    const liveDone = await liveTurn;
+    const [liveDone, applied] = await runHeldTurn({ mode: 'full', model: 'fake/echo' }, async () => {
+      // 人の面からの作業中の変更は予約に入り、帯の［今すぐ変える］（applyTurnSettingsNow）でその場の口へ渡る
+      const modelReserved = await c.cmd('setModel', { sessionId: sid, model: 'fake/tiny' });
+      const modeReserved = await c.cmd('setMode', { sessionId: sid, mode: 'plan' });
+      t.ok('作業中に選んだモデル・承認モードはまず予約に入る', modelReserved?.live === false && modeReserved?.live === false, JSON.stringify({ modelReserved, modeReserved }));
+      const applied = await c.cmd('applyTurnSettingsNow', { sessionId: sid });
+      await c.cmd('sendMessage', { sessionId: sid, messageId: 'oc-live-0001', prompt: 'release' });
+      return applied;
+    });
     const liveState = JSON.parse(await fs.readFile(path.join(fakeState, 'sessions.json'), 'utf8'))[sid];
     t.ok('［今すぐ変える］のモデル変更は OpenCode の v2 session API で届く', applied?.applied === 'live'
       && liveState?.model?.providerID === 'fake' && liveState?.model?.id === 'tiny', JSON.stringify({ applied, model: liveState?.model }));
