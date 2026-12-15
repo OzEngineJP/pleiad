@@ -127,7 +127,7 @@ export function createPlyShellHolder({ dataDir, root = bootEnv('PLEIAD_RUNTIME_R
       if (!enabled() || !dataDir) return null;
       const card = plyShellCard(job);
       if (Buffer.byteLength(JSON.stringify(card), 'utf8') > CARD_MAX_BYTES) return null;
-      const id = `ply-${job.id}-${crypto.randomBytes(3).toString('hex')}`;
+      const id = `pleiad-${job.id}-${crypto.randomBytes(3).toString('hex')}`;
       let started;
       try {
         started = await startProcess({

@@ -73,6 +73,9 @@ export default async function (t) {
 
     // ---- ログインの印と切れの印
     const usageDir = accounts.usageDir(work);
+    const marker = (id, name) => path.join(accounts.usageDir(id), name);
+    const exists = file => fs.access(file).then(() => true, () => false);
+    t.ok('追加の印は新しい名前で、旧名は残さない', await exists(marker(work, 'pleiad-usage-login.json')) && !(await exists(marker(work, 'ply-usage-login.json'))));
     t.ok('設定フォルダはデータ置き場の claude-usage/<id>', path.resolve(usageDir) === path.resolve(dir, 'claude-usage', work));
     let badId = null; try { accounts.usageDir('../x'); } catch (e) { badId = e; }
     t.ok('id でないものからフォルダを作らない', Boolean(badId));
@@ -84,11 +87,71 @@ export default async function (t) {
     t.ok('clearUsageExpired でも消える', (await accounts.clearUsageExpired(work)).changed === true && !(await accounts.isUsageExpired(work)));
     let unknown = null; try { await accounts.markUsageLogin('acct-none'); } catch (e) { unknown = e; }
     t.ok('登録していないアカウントにはログインの印を付けない', Boolean(unknown));
-    await fs.rm(path.join(accounts.usageDir(home), 'ply-usage-login.json'));
+    await fs.rm(marker(home, 'pleiad-usage-login.json'));
     t.ok('ログインの印が無いアカウントには切れの印も付けない', (await accounts.markUsageExpired(home)).changed === false);
     const targets = await accounts.usageTargets();
     t.ok('使用量の対象は設定フォルダとログインの有無', targets.length === 2 && targets.find(x => x.id === work).usageLogin === true
       && targets.find(x => x.id === home).usageLogin === false && targets.every(x => x.configDir === accounts.usageDir(x.id)));
+
+    // ---- 旧名の印: 前の版でログインしたアカウントのログイン済みを失わない。書き込みは新しい名前に寄せ、旧名は残さない
+    const legacy = newAccountId();
+    await accounts.add({ id: legacy, name: '前の版のログイン' });
+    await fs.rm(marker(legacy, 'pleiad-usage-login.json'));
+    await fs.writeFile(marker(legacy, 'ply-usage-login.json'), '{"at":"old"}\n');
+    t.ok('旧名だけの印でもログイン済み', await accounts.hasUsageLogin(legacy));
+    await fs.writeFile(marker(legacy, 'pleiad-usage-login.json'), '{broken');
+    t.ok('新旧の両方にあっても（中身は見ずに）ログイン済み', await accounts.hasUsageLogin(legacy));
+    await fs.rm(marker(legacy, 'ply-usage-login.json'));
+    t.ok('新しい名前だけでもログイン済み', await accounts.hasUsageLogin(legacy));
+    await fs.writeFile(marker(legacy, 'ply-usage-login.json'), '{}\n');
+    await accounts.markUsageLogin(legacy);
+    t.ok('ログインし直すと旧名の印は消え、新しい名前だけになる', await exists(marker(legacy, 'pleiad-usage-login.json'))
+      && !(await exists(marker(legacy, 'ply-usage-login.json'))) && await accounts.hasUsageLogin(legacy));
+    await fs.rm(marker(legacy, 'pleiad-usage-login.json'));
+    t.ok('どちらの印も無ければログインしていない', !(await accounts.hasUsageLogin(legacy)));
+    const adopted = newAccountId();
+    await fs.mkdir(accounts.usageDir(adopted), { recursive: true });
+    await fs.writeFile(marker(adopted, 'ply-usage-login.json'), '{}\n');
+    await accounts.add({ id: adopted, name: '引き継ぐログイン' });
+    t.ok('追加のときも旧名の印を残さない', await exists(marker(adopted, 'pleiad-usage-login.json')) && !(await exists(marker(adopted, 'ply-usage-login.json'))));
+    await fs.writeFile(marker(legacy, 'ply-usage-login.json'), '{}\n');
+    await accounts.remove(legacy);
+    await accounts.remove(adopted);
+    t.ok('削除すると設定フォルダごと消え、旧名の印も残らない', !(await exists(accounts.usageDir(legacy))) && !(await exists(accounts.usageDir(adopted))));
+
+    // ---- 期限切れの印の旧名: 前の版が置いた ply-usage-expired.json も読み、書き込みと解消は新しい名前に寄せる
+    const expiryStates = [
+      ['旧名だけ', ['ply-usage-expired.json']],
+      ['新名だけ', ['pleiad-usage-expired.json']],
+      ['新旧の両方', ['ply-usage-expired.json', 'pleiad-usage-expired.json']],
+    ];
+    for (const [label, names] of expiryStates) {
+      const id = newAccountId();
+      await accounts.add({ id, name: `期限切れ ${label}` });
+      for (const n of names) await fs.writeFile(marker(id, n), '{"at":"old"}\n');
+      t.ok(`期限切れの印は${label}でも検出する`, await accounts.isUsageExpired(id));
+      t.ok(`clearUsageExpired は${label}の印を両名とも消す`, (await accounts.clearUsageExpired(id)).changed === true
+        && !(await exists(marker(id, 'pleiad-usage-expired.json'))) && !(await exists(marker(id, 'ply-usage-expired.json'))));
+      t.ok(`clearUsageExpired の後は期限切れでない（${label}）`, !(await accounts.isUsageExpired(id)));
+      t.ok(`再発行は新しい名前だけに書く（${label}から）`, (await accounts.markUsageExpired(id, 'again')).changed === true
+        && (await exists(marker(id, 'pleiad-usage-expired.json'))) && !(await exists(marker(id, 'ply-usage-expired.json'))));
+      for (const n of names) await fs.writeFile(marker(id, n), '{"at":"old"}\n');
+      await accounts.markUsageLogin(id);
+      t.ok(`ログインし直すと${label}の期限切れの印も両名とも消える`, !(await accounts.isUsageExpired(id))
+        && !(await exists(marker(id, 'pleiad-usage-expired.json'))) && !(await exists(marker(id, 'ply-usage-expired.json'))));
+      await accounts.remove(id);
+    }
+    const expA = newAccountId(), expB = newAccountId();
+    await accounts.add({ id: expA, name: '期限切れ A' });
+    await accounts.add({ id: expB, name: '期限切れ B' });
+    await fs.writeFile(marker(expA, 'ply-usage-expired.json'), '{}\n');
+    await fs.writeFile(marker(expB, 'ply-usage-expired.json'), '{}\n');
+    await fs.writeFile(marker(expB, 'pleiad-usage-expired.json'), '{}\n');
+    await accounts.clearUsageExpired(expA);
+    t.ok('片方の解消は別のアカウントの印に影響しない', !(await accounts.isUsageExpired(expA)) && (await accounts.isUsageExpired(expB))
+      && (await exists(marker(expB, 'ply-usage-expired.json'))) && (await exists(marker(expB, 'pleiad-usage-expired.json'))));
+    await accounts.remove(expA);
+    await accounts.remove(expB);
 
     // ---- 本人の見分け（委譲の振り分け）
     await fs.writeFile(path.join(usageDir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: ORG_WORK, emailAddress: 'work@example.com' } }));

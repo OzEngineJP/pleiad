@@ -277,9 +277,9 @@ export default async function (t) {
       await c.cmd('setTurnSettings', { sessionId, account: s.id });
       const turns = () => fss.existsSync(s.probeLog) ? fss.readFileSync(s.probeLog, 'utf8').trim().split('\n') : [];
       before = turns().length;
-      // 前に付いた期限切れの印（使用量の読み取りが控えに回っている間も残っていた）
-      const expiredMarker = path.join(dir, 'ply-usage-expired.json');
-      await fs.writeFile(expiredMarker, JSON.stringify({ at: new Date().toISOString(), reason: 'no-login' }));
+      // 前に付いた期限切れの印（使用量の読み取りが控えに回っている間も残っていた）。前の版の名前と今の名前の両方
+      const expiredMarkers = ['ply-usage-expired.json', 'pleiad-usage-expired.json'].map(name => path.join(dir, name));
+      for (const file of expiredMarkers) await fs.writeFile(file, JSON.stringify({ at: new Date().toISOString(), reason: 'no-login' }));
       const markedBefore = (await c.cmd('claudeAccounts')).accounts.find(a => a.id === s.id)?.usageExpired === true;
       const turn = await c.runTurn({ sessionId, prompt: 'hello' });
       const launches = turns().slice(before);
@@ -287,10 +287,10 @@ export default async function (t) {
         turn.outcome === 'ok' && launches.length === 1 && launches[0] === 'login', JSON.stringify({ outcome: turn.outcome, launches }));
       let cleared = false;
       for (let i = 0; i < 100 && !cleared; i++) {
-        cleared = !fss.existsSync(expiredMarker) && (await c.cmd('claudeAccounts')).accounts.find(a => a.id === s.id)?.usageExpired === false;
+        cleared = expiredMarkers.every(file => !fss.existsSync(file)) && (await c.cmd('claudeAccounts')).accounts.find(a => a.id === s.id)?.usageExpired === false;
         if (!cleared) await sleep(50);
       }
-      t.ok('専用フォルダ方式: そのアカウントのログインで会話が通ったら、前に付いた期限切れの印（ply-usage-expired.json）を外す',
+      t.ok('専用フォルダ方式: そのアカウントのログインで会話が通ったら、前に付いた期限切れの印（新旧両方の名前）を外す',
         markedBefore && cleared, JSON.stringify({ markedBefore, cleared }));
       await set(false);
       const offModels = await models().then(r => r, e => ({ error: e.message }));

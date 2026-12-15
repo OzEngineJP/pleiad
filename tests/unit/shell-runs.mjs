@@ -83,6 +83,20 @@ export default async function (t) {
     t.ok('鍵は履歴の読み方と揃う（改行・末尾の空白）', shellKey({ command: 'a', stdout: 'x\r\n', stderr: '' }) === shellKey({ command: 'a', stdout: 'x', stderr: null }));
   }
 
+  // ---- 旧形式で明示された番号と、同じ末尾の新しい番号を取り違えない
+  {
+    const store = fakeStore();
+    const events = [];
+    const runs = createShellRuns({ store, emit: (e) => events.push(e) });
+    const oldId = 'ply-00000000-0000-4000-8000-000000000001';
+    const newId = `pleiad-${oldId.slice('ply-'.length)}`;
+    await runs.start({ sessionId: 's3', runId: oldId, command: 'echo old', cwd: process.cwd(), backend: HOST });
+    const fresh = await runs.start({ sessionId: 's3', runId: newId, command: 'echo new', cwd: process.cwd(), backend: HOST });
+    const again = await runs.start({ sessionId: 's3', runId: oldId, command: 'echo old again', cwd: process.cwd(), backend: HOST });
+    await until(() => events.filter(e => e.type === 'shell.done').length === 2);
+    t.ok('旧形式で明示された番号と、同じ末尾の新規の番号は別の実行として扱う', fresh.duplicate !== true && again.duplicate === true
+      && events.filter(e => e.type === 'shell.start').map(e => e.runId).sort().join() === [oldId, newId].sort().join(), JSON.stringify(events.map(e => [e.type, e.runId])));
+  }
   // ---- 止める・上限
   {
     const store = fakeStore();

@@ -68,7 +68,7 @@ export default async function (t) {
       && first.options.env.AGENT_BROWSER_CDP === 'ws://127.0.0.1:1/devtools/browser/key' && first.options.env.AGENT_BROWSER_IDLE_TIMEOUT_MS === '86400000'
       && first.options.env.AGENT_BROWSER_PIN_TAB === '1' && first.options.env.PATH === 'x', JSON.stringify(first.options.env));
     t.ok('デーモンの作業場所は会話の作業場所（相対パスの保存先）', first.options.cwd === dataDir);
-    t.ok('CLI が見る設定の指紋と、先に起こした印（pid）を書く', await f.read('config') === 'c0f0068199d04f06' && await f.read('ply-prestart') === String(first.pid));
+    t.ok('CLI が見る設定の指紋と、先に起こした印（pid）を書く', await f.read('config') === 'c0f0068199d04f06' && await f.read('pleiad-prestart') === String(first.pid));
     t.ok('起こしたデーモンがポートにつながるまで待ってから返す（その間に CLI が自分で起こさない）', await f.read('port') === '50001' && await f.read('pid') === String(first.pid));
     const pid1 = await boot(env);
 
@@ -77,8 +77,10 @@ export default async function (t) {
     t.ok('使えるデーモンが居れば起こさない', spawned.length === 1 && killed.length === 0);
     // 版が違う（Pleiad を更新した）デーモンは、CLI が起こし直す前に Pleiad が止めて起こし直す
     await f.write('version', '0.37.0');
+    await f.write('ply-prestart', '999999');
     t.ok('版が違うデーモンは止めて起こし直す', await prestartBrowserDaemon({ dir: path.dirname(env.AGENT_BROWSER_CONFIG), env, cdp: 'ws://x', ...daemon }) === 'started'
-      && killed.includes(pid1) && spawned.length === 2 && await f.read('version') === '0.38.1' && await f.read('pid') === String(spawned[1].pid) && await f.read('ply-prestart') === String(spawned[1].pid));
+      && killed.includes(pid1) && spawned.length === 2 && await f.read('version') === '0.38.1' && await f.read('pid') === String(spawned[1].pid) && await f.read('pleiad-prestart') === String(spawned[1].pid));
+    t.ok('起こし直すとき旧い印を消し、新しい印だけ残す', await f.read('ply-prestart') === null);
     const pid2 = await boot(env);
     await f.write('config', 'ffffffffffffffff');
     t.ok('指紋が違う（エージェントが --debug などで起こし直した）デーモンも、止めて起こし直す', await prestartBrowserDaemon({ dir: path.dirname(env.AGENT_BROWSER_CONFIG), env, cdp: 'ws://x', ...daemon }) === 'started'
@@ -105,7 +107,7 @@ export default async function (t) {
     socketDirs.add(slow.AGENT_BROWSER_SOCKET_DIR);
     silent = false;
     t.ok('上限の内にポートにつながらなければ、待つのをやめてログだけ残す（ターンの環境は返す）', slow.AGENT_BROWSER_SESSION && slowLog.some(line => line.includes('slow'))
-      && Date.now() - startedAt < 2000 && await files(slow).read('ply-prestart') === String(spawned.at(-1).pid), JSON.stringify(slowLog));
+      && Date.now() - startedAt < 2000 && await files(slow).read('pleiad-prestart') === String(spawned.at(-1).pid), JSON.stringify(slowLog));
     const before = spawned.length;
     const unix = await browserEnvironment({ bridge, dataDir, sessionId: 'pre-unix', daemon: { ...daemon, platform: 'linux' } });
     socketDirs.add(unix.AGENT_BROWSER_SOCKET_DIR);
@@ -122,6 +124,23 @@ export default async function (t) {
     const idlePid = await boot(idle);
     t.ok('タブを一度も使わなかった先に起こしたデーモンは、ターンの終わりに止めて置き場を消す', await settleBrowserEnvironment({ bridge, dataDir, sessionId: 'idle-1', ...fakes }) === true
       && killed.includes(idlePid) && !(await exists(idle.AGENT_BROWSER_SOCKET_DIR)) && !(await exists(path.dirname(idle.AGENT_BROWSER_CONFIG))));
+    const legacyIdle = await browserEnvironment({ bridge, dataDir, sessionId: 'legacy-idle-1', daemon });
+    socketDirs.add(legacyIdle.AGENT_BROWSER_SOCKET_DIR);
+    const legacyPid = await boot(legacyIdle);
+    const legacyFiles = files(legacyIdle);
+    await fs.rename(legacyFiles.at('pleiad-prestart'), legacyFiles.at('ply-prestart'));
+    const currentDir = legacyIdle.AGENT_BROWSER_SOCKET_DIR;
+    const oldDir = process.platform === 'win32'
+      ? path.join(path.dirname(currentDir), path.basename(currentDir).replace(/^pleiad-ab-/, 'ply-ab-'))
+      : currentDir;   // Unix では先に起こさない。旧い印の読み取りだけ確かめる
+    if (oldDir !== currentDir) await fs.rename(currentDir, oldDir);
+    socketDirs.add(oldDir);
+    const count = spawned.length;
+    const resumed = await browserEnvironment({ bridge, dataDir, sessionId: 'legacy-idle-1', daemon });
+    t.ok('旧名のデーモンを止めずに再利用し、印も書き換えない', resumed.AGENT_BROWSER_SOCKET_DIR === oldDir
+      && spawned.length === count && !killed.includes(legacyPid) && await files(resumed).read('pleiad-prestart') === null);
+    t.ok('旧い印だけの先に起こしたデーモンも、タブを使っていなければ止めて置き場を消す', await settleBrowserEnvironment({ bridge, dataDir, sessionId: 'legacy-idle-1', ...fakes }) === true
+      && killed.includes(legacyPid) && !(await exists(oldDir)) && !(await exists(path.dirname(legacyIdle.AGENT_BROWSER_CONFIG))));
     const usedEnv = await browserEnvironment({ bridge, dataDir, sessionId: 'used-1', daemon });
     socketDirs.add(usedEnv.AGENT_BROWSER_SOCKET_DIR);
     const usedPid = await boot(usedEnv);
@@ -132,6 +151,7 @@ export default async function (t) {
     socketDirs.add(restarted.AGENT_BROWSER_SOCKET_DIR);
     await boot(restarted);
     await files(restarted).write('pid', 999999);   // CLI が起こし直した（印の pid と違う）
+    await files(restarted).write('ply-prestart', 999999);   // 旧い印だけ一致しても止めない
     t.ok('CLI が起こし直したデーモンは、今までどおり止めない', await settleBrowserEnvironment({ bridge, dataDir, sessionId: 'restarted-1', ...fakes }) === false && !killed.includes(999999));
     const running = await browserEnvironment({ bridge, dataDir, sessionId: 'busy-1', daemon });
     socketDirs.add(running.AGENT_BROWSER_SOCKET_DIR);
@@ -166,7 +186,7 @@ async function realBinary(t) {
   try {
     env = await browserEnvironment({ bridge, dataDir, sessionId: 'real-1', daemon: { exe, version }, cwd: dataDir });
     const at = suffix => path.join(env.AGENT_BROWSER_SOCKET_DIR, `${env.AGENT_BROWSER_SESSION}.${suffix}`);
-    pid = Number(await fs.readFile(at('ply-prestart'), 'utf8'));
+    pid = Number(await fs.readFile(at('pleiad-prestart'), 'utf8'));
     for (let i = 0; i < 100 && !existsSync(at('port')); i++) await sleep(50);
     const daemonPid = Number(await fs.readFile(at('pid'), 'utf8').catch(() => '0'));
     t.ok('先に起こしたデーモンが起き、自分の pid を書く（起こした pid と同じ）', existsSync(at('port')) && daemonPid === pid, JSON.stringify({ pid, daemonPid }));

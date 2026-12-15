@@ -34,8 +34,21 @@ export default async function (t) {
     const longDir = path.join(dir, '長'.repeat(100));
     const shortSocket = browserSocketDirectory(longDir, 'darwin');
     t.ok('Unix の長い UTF-8 パスは短い置き場へ切り替える', Buffer.byteLength(path.join(shortSocket, `${env.AGENT_BROWSER_SESSION}.sock`)) < 104 && shortSocket !== path.join(longDir, 'sock'));
-    t.ok('Windows は既定の一時領域に短い会話別の置き場を作る', path.dirname(browserSocketDirectory(dir, 'win32')) === os.tmpdir() && /^ply-ab-[a-f0-9]{24}$/.test(path.basename(browserSocketDirectory(dir, 'win32'))));
-    t.ok('Unix は短い設定パスでも既定で書ける /tmp を使う', browserSocketDirectory('/short', 'linux').startsWith(path.join('/tmp', 'ply-ab-')));
+    const currentWin = browserSocketDirectory(dir, 'win32');
+    t.ok('Windows は既定の一時領域に短い会話別の置き場を作る', path.dirname(currentWin) === os.tmpdir() && /^pleiad-ab-[a-f0-9]{24}$/.test(path.basename(currentWin)));
+    t.ok('Unix は短い設定パスでも既定で書ける /tmp を使う', browserSocketDirectory('/short', 'linux').startsWith(path.join('/tmp', 'pleiad-ab-')));
+    const legacyWin = path.join(os.tmpdir(), path.basename(currentWin).replace(/^pleiad-ab-/, 'ply-ab-'));
+    try {
+      await mkdir(legacyWin, { recursive: true });
+      t.ok('空の旧い Windows の置き場は再利用せず新しい名前を作る', browserSocketDirectory(dir, 'win32') === currentWin);
+      await writeFile(path.join(legacyWin, 'state'), '1');
+      t.ok('無関係なファイルだけの旧フォルダーを使わない', browserSocketDirectory(dir, 'win32') === currentWin);
+      const target = path.basename(currentWin).replace('pleiad-ab-', 'ply-') + '.target';
+      await writeFile(path.join(legacyWin, target), 'tab');
+      t.ok('タブの記録が残る会話は旧フォルダーを使い続ける', browserSocketDirectory(dir, 'win32') === legacyWin);
+    } finally {
+      await rm(legacyWin, { recursive: true, force: true });
+    }
     bridge.rebind('conversation-1', 'native-thread-1');
     t.ok('rebind は中継へ渡す', JSON.stringify(rebinds) === JSON.stringify([['conversation-1', 'native-thread-1']]));
     endpointUrl = 'ws://127.0.0.1:1234/devtools/browser/new-key';
