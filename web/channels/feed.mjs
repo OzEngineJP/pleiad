@@ -1273,15 +1273,20 @@ export function createFeed(host) {
     }
   }
 
+  function hideFeed() {
+    // 切り替え先に前の投稿を残さないよう、フェードの完了を待たずに隠す。
+    root.hidden = true;
+    clearHead();
+    if (emptyNote) emptyNote.hidden = false;
+  }
+
   function forgetChannel() {
     S.seq++;
     S.id = S.hostId = S.channel = S.viewThread = null;
     S.ready = false;
     S.queue = [];
-    root.hidden = true;
+    hideFeed();
     composer.setDraftKey(null);
-    clearHead();
-    if (emptyNote) emptyNote.hidden = false;
   }
 
   function onChannelsChanged(ev) {
@@ -1412,11 +1417,9 @@ export function createFeed(host) {
     },
     forgetChannel,
     hide() {
-      root.hidden = true;
+      hideFeed();
       calls?.placeStrip();
       composer.nextActions.refresh();
-      clearHead();
-      if (emptyNote) emptyNote.hidden = false;
     },
     onEvent(ev) { events[ev?.type]?.(ev); },
     sideTabChanged(tab) { syncUsage(); if (tab === 'channels' && S.ready) markRead(); },
