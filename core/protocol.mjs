@@ -294,6 +294,31 @@ export const COMMANDS = new Set([
   'pageWatch',               // { sessionId, path, kind? } -> { removed }。閉じたタブのファイル・フォルダーの見張りを外す
 ]);
 
+// 受信時だけ新名を既存のコマンドに戻す。権限表と操作一覧には同じ操作を二重に載せない。
+const incomingAliases = new Map([
+  ['pleiadInstructions', 'plyInstructions'],
+  ['setPleiadInstructions', 'setPlyInstructions'],
+  ['listPleiadMcp', 'listPlyMcp'],
+  ['readPleiadMcp', 'readPlyMcp'],
+  ['savePleiadMcp', 'savePlyMcp'],
+  ['deletePleiadMcp', 'deletePlyMcp'],
+  ['renamePleiadMcp', 'renamePlyMcp'],
+  ['importPleiadMcp', 'importPlyMcp'],
+  ['setPleiadMcpSettings', 'setPlyMcpSettings'],
+  ['pleiadHooks', 'plyHooks'],
+  ['readPleiadHook', 'readPlyHook'],
+  ['savePleiadHook', 'savePlyHook'],
+  ['removePleiadHook', 'removePlyHook'],
+  ['togglePleiadHook', 'togglePlyHook'],
+  ['pleiadHookPreview', 'plyHookPreview'],
+  ['repairPleiadHooks', 'repairPlyHooks'],
+]);
+
+export function incomingCommand(name) {
+  const command = incomingAliases.get(name) ?? name;
+  return COMMANDS.has(command) ? command : null;
+}
+
 // event.type の一覧（server -> client の EVENT ペイロード）。
 // 全イベントに sessionId が付く（emitGlobal が補う）。
 export const EVENTS = new Set([

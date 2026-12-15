@@ -14811,7 +14811,9 @@ wss.on("connection", (ws, req) => {
   ws.on("message", async (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
-    if (msg?.kind !== P.COMMAND || !P.COMMANDS.has(msg.command)) return;
+    if (msg?.kind !== P.COMMAND) return;
+    msg.command = P.incomingCommand(msg.command);
+    if (!msg.command) return;
     if (switched && !currentSelection()) {
       if (!pendingLogout) ws.close(1000);
       return;
