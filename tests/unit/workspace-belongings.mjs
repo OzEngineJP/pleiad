@@ -260,6 +260,16 @@ export default async function (t) {
       await routinesDep.workspaceOf(routineRows[0]) === null && await routinesDep.workspaceOf(routineRows[1]) === TEAM
       && await routinesDep.workspaceOf(routineRows[2]) === null && await routinesDep.workspaceOf(routineRows[3]) === TEAM && await routinesDep.workspaceOf(routineRows[4]) === null);
     t.ok('ルーティンの持ち主: bot もチャンネルも引けない（消えた）ものは個人', await routineWorkspaceId({ botId: 'b_gone', channelId: 'c_gone' }, { bot: async () => null, channelWorkspace: async () => undefined }) === null);
+    let channelReads = 0;
+    const countedChannelWorkspace = async () => { channelReads += 1; return TEAM; };
+    t.ok('ルーティンの持ち主: 通常 bot では部屋を引かず、plain では部屋を 1 回引く',
+      await routineWorkspaceId({ botId: 'b_team', channelId: teamCh }, { bot: async () => bots[1], channelWorkspace: countedChannelWorkspace }) === TEAM && channelReads === 0
+      && await routineWorkspaceId({ botId: 'b_agent', channelId: teamCh }, { bot: async () => bots[2], channelWorkspace: countedChannelWorkspace }) === TEAM && channelReads === 1);
+    t.ok('ルーティンの bot が見つからないときは投稿先の所属を使う',
+      await routineWorkspaceId({ botId: 'b_gone', channelId: teamCh }, { bot: async () => null, channelWorkspace: countedChannelWorkspace }) === TEAM);
+    channelReads = 0;
+    t.ok('「bot なし」で投稿先の指定がなければチャンネルを取得せず個人に属する',
+      await routineWorkspaceId({ botId: 'b_agent' }, { bot: async () => bots[2], channelWorkspace: countedChannelWorkspace }) === null && channelReads === 0);
 
     // 一覧
     const rList = (await rMe('routines.list', {})).result.routines.map((r) => r.id).sort().join();
