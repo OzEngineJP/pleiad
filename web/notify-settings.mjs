@@ -1,4 +1,4 @@
-// 設定 › 通知（docs/design.md）の、画面（web/ui/frame/settings/NotificationSettings.tsx）が使う文言と状態の取り方。
+// 設定 › 通知の画面（web/ui/frame/settings/NotificationSettings.tsx）が使う文言と状態の取り方。
 import { t, fmt } from './i18n.mjs';
 
 /** 最後に送った時刻。今日なら時刻、それより前なら日付。無ければ「まだ送っていません」 */

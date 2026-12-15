@@ -1,4 +1,4 @@
-// 走っている印（docs/design-system.md）。形はここで作り、動きは CSS に任せる。
+// 走っている印。形はここで作り、動きは CSS に任せる。
 // display:none の祖先の中では描画されず、document.hidden の間はアニメーションを一時停止する。
 import { svgEl } from "./dom.mjs";
 import { ARC_CENTER, ARC_PATH, STILL_PATHS } from './run-arc-path.mjs';
@@ -47,7 +47,7 @@ export function satMark(n, title) {
   return span;
 }
 
-// 終わったサブエージェント・Pleiad タスクの印（docs/design-system.md）。動かない。
+// 終わったサブエージェント・Pleiad タスクの印。動かない。
 // 弧・衛星と同じ 14×14・線幅 1.6・端は丸・currentColor（CSS は .state-mark）。色で意味を足さない。
 // 青い丸（完了・未確認。塗りの円・--ink-unread）とは形で見分ける: どれも塗らない線画で、円を含まない。
 //   done: チェック。web/icons.mjs の checkIcon（24×24 の m5 12 4 4L19 6）を中心 (12,11) から 0.6 倍して (7,7) に置いたもの

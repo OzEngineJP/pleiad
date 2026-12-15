@@ -1,4 +1,4 @@
-// 会話の頭の行のアイコンボタン（docs/design-system.md、web/header-entries.mjs）。
+// 会話の頭の行のアイコンボタン（web/header-entries.mjs）。
 //   - 右の欄（会話の Chrome のウィンドウ）の近道の判定（Ctrl+Shift+B・macOS は ⌘⇧B・IME の変換中は奪わない）
 //   - 右の欄のボタンは会話を開いている間だけ出し、押すと開け閉めする
 //   - 頭の行の並び（目次・右の欄のボタンが同じ 30px のアイコンボタン。プラグイン・git の入口は置かない）

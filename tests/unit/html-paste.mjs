@@ -1,4 +1,4 @@
-// 貼り付けの HTML → 入力欄の形（web/html-paste.mjs。、docs/design-system.md）。
+// 貼り付けの HTML → 入力欄の形（web/html-paste.mjs）。
 //   - Chrome の選択 HTML の形（ブロックに長い style・語の間の <span> </span>・絶対 URL の img）・Slack 風・Google ドキュメント風・色だけの span（VS Code 風）
 //   - 見出し・リスト（入れ子・番号）・引用・pre・インラインコード・太字・斜体・取り消し線・リンク・表・画像（data: / https / 小さな画像 / 非表示 / 上限）
 //   - 構造の無い HTML は null（text/plain を使う）。非表示・script・style は読まない。字の中の記号の逃がし方

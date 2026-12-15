@@ -1,5 +1,5 @@
 // 人が書いていないのに user の行として履歴に残る「システム側のメッセージ」の見分けと、表示用の形
-// （docs/design-system.md、docs/specs/host.md）。
+// （docs/specs/host.md）。
 //
 // 見分けは行の形・フィールドを優先する。Claude は transcript から拾った印（claude-normalize.mjs の
 // transcriptSystemMarks: 要約の uuid・コマンドの行の子の出力の uuid）を marks で渡す。
@@ -13,7 +13,7 @@ const INTERRUPTS = new Set(["[Request interrupted by user]", "[Request interrupt
 // 文面: agent teams の teammate からの知らせの書き出し
 const TEAMMATE_PREFIX = "Another Claude session sent a message:";
 
-// Pleiad が中断の後の最初の発言の前に添える「止めたもの」の文の印（core/interrupt-stops.mjs。docs/design.md）。
+// Pleiad が中断の後の最初の発言の前に添える「止めたもの」の文の印（core/interrupt-stops.mjs）。
 // 発言と同じ user の行に入る（Claude は別の text ブロック、Codex は別の入力、agy は本文の前）ので、履歴で切り分ける
 export const INTERRUPTION_TAG = "pleiad-interruption";
 // 作業中の設定の変更で止めたときは reason="settings" が付く（画面には出さない。hidden）
@@ -44,7 +44,7 @@ export function splitInterruptionNotes(messages) {
   return out;
 }
 
-// bot の会話の user の行の先頭に付く包み（docs/design.md）。発言と同じ user の行に入る
+// bot の会話の user の行の先頭に付く包み。発言と同じ user の行に入る
 // （Claude は別の text ブロック、Codex は別の入力、agy は本文の前）ので、履歴で切り分ける。組み立ては core/channels/types.mjs
 export const MEMORY_CORE_TAG = "pleiad-memory-core";       // 会話の始まり・圧縮の後の最初のターンに 1 回だけ付く、核の記憶の写し
 export const BOT_RECENT_TAG = "pleiad-bot-recent";          // bot の会話の最初に 1 回だけ付く、最近のスレッドの申し送り

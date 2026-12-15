@@ -58,7 +58,7 @@ export default async function (t) {
     && findDuplicates([{ path: '/a', content: 'x'.repeat(40) }, { path: '/b', content: 'x'.repeat(40) }]).items.length === 1);
 
   // ---- 無いパスの形
-  const yes = ['docs/design.md', 'tests/unit/old.mjs', './web/app.css', 'core/server.mjs:120', 'temporary/reports/', '.github/workflows/ci.yml', '../sibling/README.md'];
+  const yes = ['docs/specs/web.md', 'tests/unit/old.mjs', './web/app.css', 'core/server.mjs:120', 'temporary/reports/', '.github/workflows/ci.yml', '../sibling/README.md'];
   const no = ['https://example.com/a.md', 'C:/Users/x/a.md', '/etc/hosts.conf', '~/.claude/CLAUDE.md', 'src/**/*.ts', 'temporary/reports/<題>.md', 'docs/{a,b}.md',
     'npm test', 'feat/context-review', 'origin/main', 'package.json', 'example.com/page.html', '$HOME/x/a.md', 'a/.../b.md', '--out=dist/a.js'];
   t.ok('相対パスの形（/ を含み、拡張子で終わるかディレクトリの形）だけを調べる', yes.every(pathCandidate), yes.filter(s => !pathCandidate(s)).join());

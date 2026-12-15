@@ -1,4 +1,4 @@
-// 文中の URL のリンク（docs/design-system.md）: 範囲の判定・リンクにする場所としない場所・行き先と右クリックのメニュー
+// 文中の URL のリンク: 範囲の判定・リンクにする場所としない場所・行き先と右クリックのメニュー
 import assert from 'node:assert/strict';
 import { bareUrl, wholeUrl, findUrls } from '../../web/url-detect.mjs';
 import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';

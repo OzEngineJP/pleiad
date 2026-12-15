@@ -1,4 +1,4 @@
-// 投稿 1 件の描画（チャンネルの流れ。docs/design-system.md）。
+// 投稿 1 件の描画（チャンネルの流れ）。
 //   .post[data-post-id] > .post-av・.post-main（.post-head・.post-body・.post-state・.reactions・.thread-summary）・.post-tools
 // 本文は host.renderAssistantMarkdown（エスケープ済みの HTML。bot の返事と同じ描き方）。@ の呼びかけだけ後から色を付ける。
 // 発言者は Author（core/channels/types.mjs）。bot は bots.list の定義（アイコン・名前・バックエンド）から引く。
@@ -183,7 +183,7 @@ const replyIcon = () => {
 };
 const moreIcon = () => {
   const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  // 縦の 3 点（docs/design-system.mdの形」）
+  // 縦の 3 点
   for (const cy of [5.5, 12, 18.5]) svg.append(svgEl('circle', { cx: 12, cy, r: 1.5, fill: 'currentColor', stroke: 'none' }));
   return svg;
 };

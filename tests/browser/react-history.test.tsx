@@ -1297,6 +1297,7 @@ test.each<TimelineEventData>([
   if (event.kind === 'settingsChange' && event.settingsChange?.changes?.some(change => change.field === 'backend')) {
     fireEvent.click(view.container.querySelector('summary')!);
     const details = view.container.querySelector('details[open] dl')!;
+    expect(details.querySelector('dd')?.textContent).toContain('ツールの入力と結果');
     expect(details.textContent).not.toMatch(/中断|止め/);
   }
 });

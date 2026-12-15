@@ -1,6 +1,6 @@
 // 保持役の最小の身代わり（段階 0 の実測用）。子（codex app-server / agy）の stdio を持ち、
 // 出力の行に通番を振って溜め、いまの接続（sink）へ流す。接続が無い間は溜めるだけ。
-// 設計の保持役（design.md）の「通番の記録」と「付け直しでの再生」だけを真似る。
+// 保持役の「通番の記録」と「付け直しでの再生」だけを真似る。
 import { spawn } from 'node:child_process';
 
 export class HolderSim {

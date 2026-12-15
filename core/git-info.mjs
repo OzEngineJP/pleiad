@@ -1,4 +1,4 @@
-// ホストの git の問い合わせ（docs/design.md）。
+// ホストの git の問い合わせ。
 //
 // execFile('git', …) でシェルを通さない。windowsHide・タイムアウト・GIT_OPTIONAL_LOCKS=0・読み取り系だけ。
 // 書くのは隠し ref（worktree を退避する refs/pleiad/archive/…。既存の refs/pleiad/turn/… は削除だけ行う）と、

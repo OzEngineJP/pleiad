@@ -582,7 +582,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     limitations: ['preview', 'excluded', 'unsupported', 'rules', 'directories', 'mcp', 'ply'].map(k => t(`context.scan.limitations.${k}`)) };
 }
 
-/** 入力欄「/」の候補。コンテキスト画面と同じ探索結果から作る（docs/design-system.md） */
+/** 入力欄「/」の候補。コンテキスト画面と同じ探索結果から作る */
 export function skillList(report) {
   const label = (entry) => {
     if (entry.scope === 'user' || entry.origins?.some(o => o.scope === 'user')) return t('context.scan.fromUser');

@@ -1,4 +1,4 @@
-// チャンネルのボード（docs/design-system.md）の中身。DOM を持たない。
+// チャンネルのボードの中身。DOM を持たない。
 // 並びは 状態なし → チャンネルの状態（組の順） → アーカイブ。スレッドは channels.threads の行（本文は読まない）を状態ごとに分け、最後の動き（activeAt）の新しい順。
 // 組に無い状態の id（消した直後・古い行）は状態なしに入れる。
 // 印は脇のスレッドの行と同じ印の状態（web/sidebar-rows.mjs の threadMarkState）。畳んだ節の見出しは脇のチャンネルの行と同じまとめ方（combineMarkStates）。

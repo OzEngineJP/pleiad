@@ -301,7 +301,7 @@ export const EVENTS = new Set([
   // { taskId, instructionId, text, at } 委譲の子への追加指示を受け付けた（pleiad_task_send）。会話の中の位置はこの出来事の位置。
   // 状態は instructions の記録（agentTaskInstructions）が正で、渡るまではこの行が「送信中」になる
   'taskInstruction',
-  // { text, messageId? } 中断で止めたものを、このターンの発言の前に添えてエージェントへ伝えた（text は伝えた中身。docs/design.md）
+  // { text, messageId? } 中断で止めたものを、このターンの発言の前に添えてエージェントへ伝えた（text は伝えた中身）
   'interruptionNote',
   // { phase: 'switched'|'stopped', from, to?, category?, notice?, nativeId? } 安全装置でモデルが替わった（switched）/ 替え先が無く応答が止まった（stopped）。会話の中の位置はこの出来事の位置（承認済み 2026-11-13）
   'modelSwitch',

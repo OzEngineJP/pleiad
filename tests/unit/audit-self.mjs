@@ -24,7 +24,7 @@ const clean = [
   ["属性値に onerror= という文字", `<code>onerror=alert(1)</code>`],
   ["href に見える文字列を含む本文", `<p>href="javascript:alert(1)" と書いた</p>`],
   ["普通のリンク", `<a href="https://example.com">ok</a>`],
-  ["相対リンク", `<a href="./docs/design.md">rel</a>`],
+  ["相対リンク", `<a href="./docs/specs/web.md">rel</a>`],
   ["アンカー", `<a href="#top">top</a>`],
   ["表", `<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>`],
 ];

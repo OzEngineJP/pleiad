@@ -355,7 +355,7 @@ body.channels #cbox .recall-open{display:none}
 .ts-bot-icon{display:inline-grid;place-items:center;width:15px;height:15px;vertical-align:-3px;border-radius:50%;overflow:hidden}
 .th-band-icon{display:inline-grid;place-items:center;width:18px;height:18px;vertical-align:middle;border-radius:50%;overflow:hidden}
 
-/* ==================== チャンネルのボード（web/ui/channels/ChannelBoard.tsx・ChannelViewSwitch.tsx。docs/design-system.md） ====================
+/* ==================== チャンネルのボード（web/ui/channels/ChannelBoard.tsx・ChannelViewSwitch.tsx） ====================
    投稿の列・入力欄と同じ #chFeed の中に置き、[data-view=board] で入れ替える。列・節の面は明: 面 1・暗: 面 2、重ねている間は面 3。カードは一段明るい面 */
 /* 頭（.top）はデッキが流れの面の中へ移すことがあるので残す */
 .ch-feed[data-view=board] > :not(.bd-host,.bd-compose,.top){display:none}

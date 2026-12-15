@@ -1,4 +1,4 @@
-// ボードから書くときの行き先の段（docs/design-system.md）。入力欄の箱の上に置き、ボードの外では CSS で隠す。
+// ボードから書くときの行き先の段。入力欄の箱の上に置き、ボードの外では CSS で隠す。
 // 状態の札（押すと状態の一覧のメニュー。メニューは呼ぶ側 web/channels/feed.mjs）と、閉じる ×（下書きは残す）。
 import { t } from '../../i18n.mjs';
 import { closeIcon } from '../../icons.mjs';

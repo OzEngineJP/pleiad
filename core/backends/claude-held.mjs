@@ -188,7 +188,7 @@ export function createHeldCli({ mode, client = null, source = null, from = 1, on
       const target = heldCommand(options);
       if (!target) throw new Error('claude: the CLI cannot be started by the holder');
       const id = `claude-${crypto.randomUUID().slice(0, 8)}`;
-      // 出来事の購読は spawn より前。spawn と印は、SDK の最初の stdin の書き込み（initialize）より前（design.md）
+      // 出来事の購読は spawn より前。spawn と印は、SDK の最初の stdin の書き込み（initialize）より前
       source = holderSource(client, { id, acked: 0, seq: 0, marks: { [ADOPT_TURN_MARK]: 1 } }, { spawned: true });
       const onSpawned = frame => { if (frame.id === id) Object.assign(source.state, frame); };
       client.on('spawned', onSpawned);

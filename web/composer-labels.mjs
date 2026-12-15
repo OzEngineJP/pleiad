@@ -1,5 +1,5 @@
 // 入力欄の設定のチップ・一覧に出す字を決める関数（DOM を触らない。tests/unit/composer-labels.mjs から直接呼ぶ）。
-// 画面の組み立ては web/composer-controls.mjs、仕様は docs/design-system.md。
+// 画面の組み立ては web/composer-controls.mjs。
 import { t } from "./i18n.mjs";
 import { EFFORT_LEVELS } from "./delegation-effort.mjs";
 
@@ -90,7 +90,7 @@ const newer = (a, b) => {
 };
 
 /**
- * モデルの一覧を「上（今の世代）」と「ほかのモデル」に分ける（docs/design-system.md）。
+ * モデルの一覧を「上（今の世代）」と「ほかのモデル」に分ける。
  * 分け方はエージェントの id ではなく一覧の中身で決める:
  * - 段違いを系統（family）にまとめた一覧（Antigravity）は分けない（系統の行がもう 1 つずつ）
  * - 系統と版で名乗る一覧（Claude。名前の頭が CLAUDE_FAMILIES）は、系統ごとに一番新しい版だけを上に、古い版と知らない系統は下へ。
@@ -135,7 +135,7 @@ export function splitModelRows(models, ids) {
 
 /**
  * エージェントの行（1 段目と一覧）に出す週の使用量。使用量の棒は、使用枠を決める行に 1 本だけ置く
- * （承認済み（2026-11-24）。docs/design-system.md）。
+ * （承認済み（2026-11-24））。
  *   - アカウントの行がある面は、棒をアカウントの行だけにする。エージェントの行の値は「ログイン中」のもので、選んでいるアカウントとは別のものを指す
  *   - 互換の接続先はアカウントの枠を使わないので、その接続先で動くエージェントの行に棒を出さない
  *   - アカウントの行が無い面（アカウント未登録・アカウントの無いエージェント・スレッドの面）は、エージェントの行に 1 本

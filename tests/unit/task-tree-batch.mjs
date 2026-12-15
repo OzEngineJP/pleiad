@@ -1,7 +1,7 @@
 // 画面の委譲の行: 会話が多いスレッドを開いたとき、会話の数だけ agentTasks を出さない（Issue #466）。
 // まだ読んでいない会話の木は 1 回にまとめ、running の放送で読み直す行も会話をまたいで 1 回にまとめる。
 // 行の中身・会話ごとの持ち方・読み直しの規則は今までどおり。
-import { createTaskIndex } from '../../web/task-cards.mjs';
+import { createHostTaskIndexes, createTaskIndex } from '../../web/task-cards.mjs';
 
 export const name = 'task-tree-batch';
 export const title = '委譲の行の読み方: スレッドの会話の木を 1 回の要求にまとめる（会話の数だけ出さない）・分けた行の順は今までどおり';
@@ -96,4 +96,45 @@ export default async function (t) {
   t.ok('一度読んだ会話は、まとめて読んでも要求しない', calls.length === 2, String(calls.length));
   await store.taskTrees(many, { refresh: true });
   t.ok('読み直しの指定は控えを使わず読み直す（開いたパネルで増えた子を拾う）', calls.length === 4, String(calls.length));
+
+  // 同じ会話番号・委譲番号を同時に開く。取得中も取得後もホストをまたいで共有しない。
+  const sent = [];
+  const scoped = createSessionStore({ cmd: async (command, args) => {
+    sent.push(args);
+    return (args.sessionIds ?? args.taskIds.map(id => id.slice(0, -2))).map(id =>
+      ({ ...treeOf(id)[0], title: args.hostId }));
+  } });
+  const indexes = createHostTaskIndexes(scoped);
+  const hosts = ['left', 'right'];
+  const roots = ['same', 'other'];
+  const [left, right] = hosts.map(hostId => indexes.forHost(hostId));
+  for (const index of [left, right]) index.watch(roots, undefined, { load: false, outline: true });
+  await Promise.all(hosts.map(hostId => scoped.taskOutlines(roots, { hostId })));
+  await flush();
+  t.ok('概要はホストごとに一括取得し、処理中の要求は同じホストだけで共有する',
+    sent.length === 2 && sent.every(a => a.outline && a.sessionIds.length === 2)
+    && left.get('same-1', { outline: true })?.title === 'left' && right.get('same-1', { outline: true })?.title === 'right');
+  await Promise.all([left.refresh(), right.refresh()]);
+  await Promise.all(hosts.map(hostId => scoped.taskTrees(roots, { hostId })));
+  t.ok('全件の保存先と表示を分け、ホスト内の一括取得を保つ', sent.length === 4
+    && sent.slice(2).every(a => !a.outline && a.sessionIds.length === 2)
+    && left.get('same-1')?.title === 'left' && right.get('same-1')?.title === 'right');
+  await right.fetch(['same-1', 'other-1'], { known: true });
+  t.ok('既知の行の更新は対象ホストへ一度だけ送る', sent.length === 5 && sent[4].hostId === 'right' && sent[4].taskIds.length === 2);
+  indexes.update([{ ...treeOf('same')[0], title: 'live', status: 'running' }], 'right');
+  await Promise.all(hosts.map(hostId => scoped.taskTrees(roots, { hostId })));
+  t.ok('実行中の配信と保存結果の無効化はそのホストだけ', left.get('same-1').title === 'left'
+    && right.get('same-1').title === 'live' && sent.length === 6 && sent[5].hostId === 'right' && sent[5].sessionIds.join() === 'same');
+  const release = left.watch(['reopen'], undefined, { load: false });
+  await left.refreshOutline(['reopen'], { force: false });
+  release();
+  left.watch(['reopen'], undefined, { load: false });
+  await left.refreshOutline(['reopen'], { force: false });
+  const reads = () => sent.filter(a => a.outline && a.sessionIds.includes('reopen'));
+  t.ok('同じホストで会話に戻ると保存済みの概要を使う', reads().length === 1
+    && left.get('reopen-1', { outline: true })?.title === 'left');
+  await left.refreshOutline(['reopen']);
+  t.ok('明示的な更新は対象ホストの概要だけをもう一度読む',
+    reads().length === 2 && reads().every(a => a.hostId === 'left'));
+  indexes.dispose();
 }

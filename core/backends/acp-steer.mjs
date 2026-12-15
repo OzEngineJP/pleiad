@@ -6,7 +6,7 @@ export const PROTOCOL_REJECT_CODES = new Set([-32600, -32601, -32602]);
 
 /**
  * confirmOnAccept … 呼び出しが即座に拒否されなかった時点で「渡った」を出す。Devin のように
- * session/prompt の応答が回の終わりまで返らないバックエンド用（折り込んだ時点＝渡った時点。docs/design.md）。
+ * session/prompt の応答が回の終わりまで返らないバックエンド用（折り込んだ時点＝渡った時点）。
  * 受理後の cancelled・接続断は、読まれたかを区別できないので合図を出さない（送信待ちへ戻さない）
  */
 export function createAcpSteer({ client, sessionId, emit, ready, onSent, interject = null, confirmOnAccept = false, onCall = null }) {

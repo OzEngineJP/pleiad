@@ -1,4 +1,4 @@
-// Electron の main プロセスの多言語対応（docs/design.md）。ダイアログ・通知・更新のエラー文。
+// Electron の main プロセスの多言語対応。ダイアログ・通知・更新のエラー文。
 // 辞書は画面・サーバーと同じ web/locales/<言語>/desktop.json（名前空間 desktop）。main は CJS なので fs で読む。
 //
 // 言語の決め方（サーバーの core/i18n.mjs の resolveLocale と同じ順）:

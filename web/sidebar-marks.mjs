@@ -1,4 +1,4 @@
-// 脇の行と見出しの印の「決め方」を 1 か所で決める（docs/design-system.md）。
+// 脇の行と見出しの印の「決め方」を 1 か所で決める。
 // 描き方（markNode）は web/side.mjs。ここは DOM を持たない（CI の web 全体の DOM 操作の基準を増やさないため、描く側は side.mjs に置く）。
 
 /**

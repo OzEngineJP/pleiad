@@ -1,4 +1,4 @@
-// 中断と再開の画面の部品（web/interrupt.mjs、docs/design-system.md）。
+// 中断と再開の画面の部品（web/interrupt.mjs）。
 // 三角の未読・既読、理由の文言、再開ボタンの出し方、更新で止めた会話の数え方、更新の確認に並べる作業、中断の進み。
 import { groupMarkState, rowMarkState } from '../../web/sidebar-marks.mjs';
 import { withReactHistory, historyBodies } from '../lib/history-react.mjs';
@@ -105,7 +105,7 @@ export default async function (t) {
   t.ok('保留の未送信だけを数える', pausedCount([{ status: 'paused' }, { status: 'queued' }, { status: 'paused' }, null]) === 2 && pausedCount(undefined) === 0);
   t.ok('保留が無ければ「再開」、あれば「保留中の N 件を送って再開」', resumeLabel(0) === '再開' && resumeLabel(2) === '保留中の 2 件を送って再開');
   t.ok('通常中断の注記は保留があるときだけ', resumeNoteText(0) === '' && resumeNoteText(3) === '送ると、保留中の 3 件の後にこの指示で続けます');
-  // 上限で止まった会話（docs/design-system.md）。解除時刻は末尾の 2 行目に載せる情報だけ。再開は先回りして待たせない。
+  // 上限で止まった会話。解除時刻は末尾の 2 行目に載せる情報だけ。再開は先回りして待たせない。
   // 解除の前でも普通の「再開」（押せる・時計にしない）。まだ上限なら、送ってもう一度止まるだけ
   const nowMs = Date.parse('2026-10-04T10:00:00');
   const soon = nowMs + 2 * 3600_000;

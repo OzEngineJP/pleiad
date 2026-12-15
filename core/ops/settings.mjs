@@ -161,7 +161,7 @@ export const settings = [
       return { after: { ...((await prefs(ctx)).shellTool ?? {}), ...normalized } };
     },
     write: (ctx, v) => ctx.writes.pref('shellTool', v) }),
-  // 入力欄（設定 › 入力。docs/design-system.md）。どちらも既定はオン
+  // 入力欄（設定 › 入力）。どちらも既定はオン
   defineSetting({ key: 'composer.historyRecall', summary: S('composer.historyRecall'), risk: 'write', riskReason: `Whether Up in the message box recalls sent messages. ${WRITE_ABOUT}`,
     prefKeys: ['composerHistoryRecall'], schema: z.boolean(), default: true, read: fromPrefs('composerHistoryRecall'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'composer.historyRecall: boolean'); return { after: v }; },
@@ -184,7 +184,7 @@ export const settings = [
     prefKeys: ['plus'], schema: loose, default: {}, read: async (ctx) => (await prefs(ctx)).plus ?? {},
     normalize: (ctx, v) => { if (v === null) return { after: null }; if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some(k => !['autoNoticeSeen', 'entrance'].includes(k) || typeof v[k] !== 'boolean')) throw invalid(ctx, 'plus: {autoNoticeSeen:boolean,entrance:boolean}'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('plus', v) }),
-  // 承認モードは人間だけが変える（design.md）。agent には出さない
+  // 承認モードは人間だけが変える。agent には出さない
   defineSetting({ key: 'mode', sync: false, summary: S('mode'), risk: 'human-only', schema: z.string(), default: '', read: fromPrefs('mode'), ...plainPref('mode', knownValue('mode')) }),
   // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only
   defineSetting({ key: 'claudeAccount', sync: false, summary: S('claudeAccount'), risk: 'human-only', schema: z.string().nullable(), default: null, read: fromPrefs('claudeAccount'),
