@@ -6,7 +6,7 @@ import { setSessionData } from '../../../core/store.mjs';
 import { remoteOwnerId } from '../../../core/remote/agent-protocol.mjs';
 
 const ready = start();
-let release, entered, drainingLock;
+let release, entered, drainingLock, deleteFinished;
 let card, answer, relay, updated, childAnswer;
 async function run({ action, sessionId, extra }) {
   const { askPermission, remoteAgentPort, steerNotice, claudeAccounts, claudeAccountConnectors, restoreTurn } = await ready;
@@ -23,6 +23,7 @@ async function run({ action, sessionId, extra }) {
     }
     case 'stopped': return ports.stopped;
     case 'holdDelete': {
+      deleteFinished = false;
       entered = Promise.withResolvers();
       release = Promise.withResolvers();
       const invoke = registry.invoke;
@@ -31,6 +32,9 @@ async function run({ action, sessionId, extra }) {
           registry.invoke = invoke;
           entered.resolve();
           await release.promise;
+          const result = await invoke(...args);
+          deleteFinished = true;
+          return result;
         }
         return invoke(...args);
       };
@@ -43,8 +47,8 @@ async function run({ action, sessionId, extra }) {
     // 削除は WebSocket、更新準備は親プロセスから届くので、送信順だけでは削除が先とは限らない。
     case 'drainLock': {
       await entered.promise;
-      const started = Date.now();
-      drainingLock = ports.lockInfo().then(result => ({ ...result, elapsed: Date.now() - started }));
+      // 親が返事を読む順序ではなく、ロックの応答時点で削除が終わっていたかを記録する。
+      drainingLock = ports.lockInfo().then(result => ({ ...result, deleteFinished }));
       return true;
     }
     case 'finishDrain':
