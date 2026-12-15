@@ -293,6 +293,8 @@ export default async function (t) {
     t.ok('Codex は modelProvider と model_providers.<id> を渡す', /^ply_ep_b+_[0-9a-f]{8}$/.test(thread.modelProvider) && def.base_url === cep.baseUrl && def.wire_api === 'responses');
     t.ok('Codex の鍵は experimental_bearer_token（argv に出ない）', def.experimental_bearer_token === KEY && !def.env_key);
     t.ok('Codex のコンテキスト長', thread.config.model_context_window === 32768);
+    const catalogModel = thread.config.model_catalog?.models?.[0];
+    t.ok('互換のモデルは直接の道具に固定する（tool_search を要求しない）', catalogModel?.slug === 'x' && catalogModel?.supports_search_tool === false && catalogModel?.tool_mode === 'direct');
     t.ok('画像を扱えるか不明なモデルでは view_image を閉じる', thread.config['features.view_image'] === false);
     const seen = { ...cep, modelInfo: { x: { vision: true }, y: { vision: false }, z: { vision: true } } };
     t.ok('vision が真なら view_image を閉じない', !('features.view_image' in codexCompatThread(seen).config));

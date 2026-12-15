@@ -94,6 +94,7 @@ export default async function (t) {
   t.ok("指示文: Claude は共通の文だけ、Codex は遅延ロードと image() の渡し方を足す", computerPrompt(runtime, { locale: "ja", agent: "claude" }) === runtime.instructions
     && /tool_search/.test(computerPrompt(runtime, { locale: "ja", agent: "codex" })) && /image\(r\.content\[1\]\)/.test(computerPrompt(runtime, { locale: "en", agent: "codex" }))
     && computerPrompt(null, { locale: "ja", agent: "codex" }) === null);
+  t.ok("指示文: 互換の接続先の Codex には直接の名前空間を伝え、tool_search を探させない", /mcp__pleiad_computer/.test(computerPrompt(runtime, { locale: "ja", agent: "codex", compat: true })) && /tool_search は使わない|Do not use tool_search/.test(computerPrompt(runtime, { locale: "ja", agent: "codex", compat: true })));
 
   const alone = await relayAlone([
     { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },

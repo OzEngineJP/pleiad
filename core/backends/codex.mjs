@@ -1969,7 +1969,7 @@ const backend = {
       if (browserEnv && m.sandbox === 'read-only') {
         browserInstructions = agentT(locale, 'browser.readonlyInstructions');
       }
-      const computerInstructions = computerPrompt(computerRuntime, { locale, agent: 'codex' });
+      const computerInstructions = computerPrompt(computerRuntime, { locale, agent: 'codex', compat: Boolean(compat) });
       const compactLimit = Number.isInteger(autoCompactThreshold) && autoCompactThreshold > 0 ? autoCompactThreshold : null;
       // 既にある互換の会話の再開は、記録された id の名前で行う（API キーを変えると計算した id が変わる。別の接頭辞の版が作った会話もある）
       if (compat && threadId && !adopt) {
