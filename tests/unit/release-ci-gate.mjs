@@ -135,7 +135,6 @@ export default async function (t) {
     const windows = rel.jobs.windows;
     const publishJob = rel.jobs.publish;
     const mac = rel.jobs.mac;
-    const macSmoke = rel.jobs['mac-smoke'];
     const sourceJob = rel.jobs.source;
     const planJob = rel.jobs.plan;
     // サイトの組み直し（site/README.md）は秘密を使うので、書く権限を持つ publish から分け、publish が通ったときだけ走る
@@ -151,23 +150,24 @@ export default async function (t) {
       && !('secrets' in integration) && !integration.if
       && Object.values(rel.jobs).filter(job => job.uses === integration.uses).length === 1);
     t.ok('配布ジョブに過去の試験結果を使う経路や部分試験の代替経路がない',
-      Object.keys(rel.jobs).sort().join() === 'integration,mac,mac-smoke,plan,plus-app-release,publish,site-rebuild,source,windows');
+      Object.keys(rel.jobs).sort().join() === 'integration,mac,plan,plus-app-release,publish,site-rebuild,source,windows');
     t.ok('新しい先行版は main から許可リストの人だけ。タグのときは持ち主も許可',
       planJob.if === "(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')))");
     t.ok('出荷変更がなければ全統合試験と全ビルドを飛ばす',
       sourceJob.needs === 'plan' && sourceJob.if === "needs.plan.outputs.release == 'true'" && !windows.if
-      && [windows, mac, macSmoke].every(job => job.needs === 'source')
-      && [mac, macSmoke].every(job => job.if === "vars.PLY_MAC_RELEASE == 'on'"));
+      && [windows, mac].every(job => job.needs === 'source')
+      && mac.if === "vars.PLY_MAC_RELEASE == 'on'");
     t.ok('公開には全統合試験の成功と対象 commit の一致、各ビルドの成功が必要',
-      publishJob.needs.join() === 'source,integration,windows,mac,mac-smoke'
-      && publishJob.if === "${{ !cancelled() && needs.source.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') }}");
+      publishJob.needs.join() === 'source,integration,windows,mac'
+      && publishJob.if === "${{ !cancelled() && needs.source.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}");
     t.ok('公開後だけ通知する', siteRebuild.if === SITE_REBUILD_IF && plusRelease.if === PLUS_RELEASE_IF);
     t.ok('Plus への通知は publish（と source のタグ）だけを待ち、権限を何も持たず、checkout せず、使う秘密は PLUS_ACTIONS_TOKEN だけ（publish と同じ release の環境）', JSON.stringify(plusRelease?.needs) === JSON.stringify(['publish', 'source']) && JSON.stringify(plusRelease.permissions) === '{}' && !plusRelease.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout'))
       && JSON.stringify(JSON.stringify(plusRelease).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.PLUS_ACTIONS_TOKEN']) && plusRelease.environment === publishJob.environment, JSON.stringify(plusRelease));
     t.ok('Plus への通知は起こせなくても公開を失敗にしない（警告だけ）', /::warning::PLUS_ACTIONS_TOKEN/.test(plusRelease?.steps?.[0]?.run ?? '') && !/exit 1/.test(plusRelease?.steps?.[0]?.run ?? ''));
-    t.ok('mac と mac-smoke は CPU ごとのジョブで、片方が落ちたらもう片方も止める', [mac, macSmoke].every(job => JSON.stringify(job.strategy?.matrix?.arch) === JSON.stringify(['x64', 'arm64']) && job.strategy['fail-fast'] === true && job['runs-on'] === mac['runs-on']) && mac.env.PLY_MAC_ARCH === '${{ matrix.arch }}');
-    t.ok('書く権限は publish だけ。統合試験はソースと実行履歴の読み取りだけ', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) && JSON.stringify(integration.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) && [sourceJob, windows, mac, macSmoke].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
-    t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・macOS の検査・全統合試験は秘密を使わない（release の環境も持たない）', [sourceJob, macSmoke, integration].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');
+    t.ok('mac は CPU ごとに 1 台で、片方が落ちたらもう片方も止める',
+      JSON.stringify(mac.strategy?.matrix?.arch) === JSON.stringify(['x64', 'arm64']) && mac.strategy['fail-fast'] === true && mac.env.PLY_MAC_ARCH === '${{ matrix.arch }}');
+    t.ok('書く権限は publish だけ。統合試験はソースと実行履歴の読み取りだけ', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) && JSON.stringify(integration.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) && [sourceJob, windows, mac].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
+    t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・全統合試験は秘密を使わない（release の環境も持たない）', [sourceJob, integration].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');
     t.ok('publish が使う秘密は、タグを作る App の鍵（PLY_AUTO_RELEASE_APP_PRIVATE_KEY）だけ', [...JSON.stringify(publishJob).matchAll(/secrets\.[A-Z0-9_]+/g)].map(m => m[0]).every(n => n === 'secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY'));
     t.ok('サイトの組み直しは publish だけを待ち、権限を何も持たず、checkout しない', siteRebuild?.needs === 'publish' && JSON.stringify(siteRebuild.permissions) === '{}' && !siteRebuild.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout')), JSON.stringify(siteRebuild));
     t.ok('サイトの組み直しが使う秘密は CF_SITE_DEPLOY_HOOK だけ（publish と同じ release の環境）', JSON.stringify(JSON.stringify(siteRebuild).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.CF_SITE_DEPLOY_HOOK']) && siteRebuild.environment === publishJob.environment, JSON.stringify(siteRebuild?.environment));
@@ -182,17 +182,12 @@ export default async function (t) {
     const builds = steps.map((s, i) => /publish-evaluation\.ps1 -Tag \$env:RELEASE_TAG -BuildOnly/.test(s.run ?? '') ? i : -1).filter(i => i >= 0);
     t.ok('windows のジョブは署名あり・無署名のどちらでも、公開せずにビルドだけをする', builds.length === 2 && !steps.some(s => /publish-evaluation\.ps1/.test(s.run ?? '') && !/-BuildOnly/.test(s.run)));
     t.ok('windows のジョブは全部のテストを回さず、release の環境の短い検査だけを毎回ビルドの前に回す', !steps.some(s => /tests\/run\.mjs --jobs 2 --retry-failed 1/.test(s.run ?? '')) && smoke >= 0 && steps[smoke].if == null && /require\('koffi'\)/.test(steps[smoke].run) && builds.every(i => smoke < i));
-    const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');
-    const macBuildRuns = mac.steps.map(s => s.run ?? '').join('\n');
-    // x64 のビルドと起動試験は Intel の runner（macos-15-intel）へ戻し、Rosetta 2・CPU 指定の Node・Swift ヘルパーの先行作成とキャッシュは使わない
     const MAC_RUNS_ON = "${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}";
-    t.ok('mac と mac-smoke は x64 を Intel（macos-15-intel）、arm64 を Apple Silicon（macos-15）で動かし、Rosetta 2 と CPU 指定の Node を使わない',
-      [mac, macSmoke].every(job => job['runs-on'] === MAC_RUNS_ON
-        && !job.steps.some(s => s.name === 'Ensure Rosetta 2')
-        && !job.steps.some(s => String(s.uses ?? '').startsWith('actions/setup-node') && s.with?.architecture != null)));
-    t.ok('mac のビルドは Swift ヘルパーを beforePack で作り、先行作成・キャッシュ・再利用の印を置かない',
-      !mac.steps.some(s => ['Xcode version', 'Cache Swift helper', 'Check Swift helper reuse support', 'Build Swift helper'].includes(s.name))
-      && !/PLY_COMPUTER_HELPER_PREBUILT/.test(JSON.stringify(mac)));
+    t.ok('x64 は Intel、arm64 は Apple Silicon で試験とビルドを行う',
+      mac['runs-on'] === MAC_RUNS_ON && !mac.steps.some(s => s.name === 'Ensure Rosetta 2')
+      && !mac.steps.some(s => String(s.uses ?? '').startsWith('actions/setup-node') && s.with?.architecture != null));
+    t.ok('Swift の生成物を別の実行から持ち込まず beforePack のビルドと検証を維持する',
+      !mac.steps.some(s => s.name === 'Cache Swift helper') && !/PLY_COMPUTER_HELPER_PREBUILT/.test(JSON.stringify(mac)));
     const packagedSmoke = mac.steps.find(s => s.name === 'Packaged UI startup smoke');
     t.ok('Packaged UI startup smoke は 5 分で、タグ側の scripts/release-ui-smoke.mjs をそのまま使う',
       packagedSmoke?.['timeout-minutes'] === 5 && packagedSmoke.run === 'node scripts/release-ui-smoke.mjs', JSON.stringify(packagedSmoke));
@@ -200,20 +195,28 @@ export default async function (t) {
       publishJob.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.filter === 'blob:none')
       && !publishJob.steps.some(s => /npm ci/.test(s.run ?? '') || s.with?.cache === 'npm')
       && publishJob.steps.some(s => /npm install --prefix \$deps[^\n]*--ignore-scripts[^\n]*"yaml@\$version"/.test(s.run ?? '')));
-    t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない',/require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
-    // web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読むので、web/ を読む suite を回す前に作る（0.47.0-beta.8 の mac-smoke はこれが無く web-account-models が落ちた）
-    const buildsWebBeforeTests = job => {
-      const at = re => job.steps.findIndex(s => re.test(s.run ?? ''));
-      const build = at(/^npm run build:web$/);
-      return build >= 0 && build < at(/node tests\/run\.mjs/);
-    };
-    t.ok('mac-smoke は試験前に Web をビルドする', buildsWebBeforeTests(macSmoke));
+    const web = mac.steps.findIndex(s => s.run === 'npm run build:web');
+    const envTest = mac.steps.findIndex(s => s.run?.includes('node tests/run.mjs'));
+    const storage = mac.steps.findIndex(s => s.run === 'npm run test:safe-storage');
+    const key = mac.steps.findIndex(s => s.name === 'Prepare notarization key');
+    const probe = mac.steps[envTest];
+    t.ok('mac は画面を作り、環境と Keychain の検査に通ってから公証鍵を用意する',
+      web >= 0 && web < envTest && envTest < storage && storage < key
+      && key < mac.steps.findIndex(s => s.name === 'Build, sign and notarize')
+      && !/secrets\./.test(JSON.stringify([mac.env, mac.steps.slice(0, key)]))
+      && mac.steps[storage].env?.SMOKE_EXPECT_ENCRYPTED === '1'
+      && [web, envTest, storage].every(i => mac.steps[i].if == null && !mac.steps[i]['continue-on-error']));
+    t.ok('mac は環境試験と Swift の両方の結果を待ち、どちらの失敗も伝える',
+      probe?.['timeout-minutes'] === 15 && probe.run.includes("require('node-pty')")
+      && probe.run.includes('set -e') && probe.run.includes('node scripts/build-computer-mac.cjs &')
+      && probe.run.includes('helper_pid=$!') && probe.run.includes('node tests/run.mjs --jobs 2 ')
+      && probe.run.includes('|| smoke_status=$?') && probe.run.includes('wait "$helper_pid"')
+      && probe.run.indexOf('wait "$helper_pid"') < probe.run.indexOf('exit "$smoke_status"'));
     const signing = mac.steps.find(s => s.name === 'Build, sign and notarize');
     const notarizationKey = mac.steps.find(s => s.name === 'Prepare notarization key');
     const verifyMac = mac.steps.find(s => s.name === 'Verify macOS signature and notarization');
     t.ok(' macOS のネイティブ依存、署名、公証の検証を省かない',
-      macSmoke.steps.filter(s => /node-pty|test:safe-storage/.test(s.run ?? '')).every(s => s.if == null && !s['continue-on-error'])
-      && verifyMac != null && verifyMac.if == null && !verifyMac['continue-on-error']
+      verifyMac != null && verifyMac.if == null && !verifyMac['continue-on-error']
       && /codesign --verify/.test(verifyMac.run) && /stapler validate/.test(verifyMac.run));
     t.ok('macOS の公開ビルドに署名証明書と App Store Connect の公証資格情報を渡す',
       signing?.env?.CSC_LINK === '${{ secrets.MAC_CSC_LINK }}'
@@ -228,16 +231,16 @@ export default async function (t) {
     const validateRun = job => job.steps.find(s => s.name === 'Validate release source')?.run ?? '';
     const resolveRun = sourceJob?.steps?.find(s => s.id === 'resolve')?.run ?? '';
     t.ok('source のジョブはタグを 1 回だけ commit に解いて outputs.sha に出し、タグの push のときは github.sha とも照らす', sourceJob?.outputs?.sha === '${{ steps.resolve.outputs.sha }}' && /rev-parse --verify --quiet "refs\/tags\/\$RELEASE_TAG\^\{commit\}"/.test(resolveRun) && /GITHUB_EVENT_NAME.*push.*GITHUB_SHA\^\{commit\}/.test(resolveRun) && /sha=\$sha.*GITHUB_OUTPUT/.test(resolveRun) && /Expected release tag/.test(resolveRun), resolveRun);
-    const pinnedJobs = [windows, mac, macSmoke, publishJob];
+    const pinnedJobs = [windows, mac, publishJob];
     t.ok('ほかのジョブはどれも source の commit を SOURCE_SHA で受け取る', pinnedJobs.every(job => job.env?.SOURCE_SHA === '${{ needs.source.outputs.sha }}'), JSON.stringify(pinnedJobs.map(job => job.env?.SOURCE_SHA)));
     t.ok('github.sha でタグを照らすのは source だけ（ほかのジョブは SOURCE_SHA に揃える。plan は 選択した commit を版の計算に渡すだけ）', Object.entries(rel.jobs).every(([id, job]) => id === 'source' || id === 'plan' || !/GITHUB_SHA|github\.sha/.test(JSON.stringify(job))));
-    t.ok('ビルド・検査・公開の「Validate release source」は、checkout とタグの両方が source の commit と同じかを確かめる', [windows, mac, macSmoke, publishJob].every(job => {
+    t.ok('ビルド・検査・公開の「Validate release source」は、checkout とタグの両方が source の commit と同じかを確かめる', pinnedJobs.every(job => {
       const text = validateRun(job);
       const powershell = text.includes('(git rev-parse HEAD) -cne $env:SOURCE_SHA') && text.includes('(git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA');
       const bash = text.includes('[ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]') && text.includes('[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ]');
       return powershell || bash;
     }));
-    t.ok('ビルド・macOS の検査は照合（CI_SHA）を待たない', [windows, mac, macSmoke].every(job => !/CI_SHA/.test(JSON.stringify(job))));
+    t.ok('ビルド・macOS の検査は照合（CI_SHA）を待たない', [windows, mac].every(job => !/CI_SHA/.test(JSON.stringify(job))));
     t.ok('公開時にも検証済みの commit を照合する', publishJob.env.CI_SHA === '${{ needs.integration.outputs.verified_sha }}');
     t.ok('公開のジョブは、照合した commit が source の commit と同じかも確かめる', /\$env:CI_SHA -cne \$env:SOURCE_SHA/.test(validateRun(publishJob)));
     // 配布物に付けた「組んだ commit」の印（source-commit.txt）を、publish が source の commit と照らしてから公開する
@@ -255,13 +258,12 @@ export default async function (t) {
     t.ok('source のジョブは α のタグのときだけ release-alpha-guard.mjs を、source の commit と origin/main で回す', alphaGuard?.if === "startsWith(env.RELEASE_TAG, 'alpha-')" && /--tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA" --repo "\$GITHUB_REPOSITORY" --base origin\/main/.test(alphaGuard.run) && alphaGuard.env?.GITHUB_TOKEN === '${{ github.token }}' && alphaGuard.env?.SOURCE_SHA === '${{ steps.resolve.outputs.sha }}', JSON.stringify(alphaGuard));
     // α（docs/desktop-releases.md）: v のタグは今までどおり main にある commit だけ。alpha-v のタグは main からの手動実行だけで、
     // origin の integ/* にある commit、かつ α を知るソース（desktop/release-channel.cjs がタグと package.json の版を照らす）だけ
-    const sourceJobs = [windows, mac, macSmoke, publishJob];
-    t.ok('どの「Validate release source」も、v のタグは main にあるか（merge-base --is-ancestor HEAD origin/main）を確かめる', sourceJobs.every(job => /'\^v\\d\+.*\(-beta\\\.\\d\+\)\?\$'|\^v\[0-9\]\+.*\(-beta\\\.\[0-9\]\+\)\?\$/.test(validateRun(job)) && /merge-base --is-ancestor HEAD origin\/main/.test(validateRun(job))), JSON.stringify(sourceJobs.map(validateRun)));
-    t.ok('どの「Validate release source」も、alpha-v のタグは手動実行（workflow_dispatch）・origin の integ/* にある commit・release-channel.cjs の照合を求め、ほかの形は止める', sourceJobs.every(job => {
+    t.ok('どの「Validate release source」も、v のタグは main にあるか（merge-base --is-ancestor HEAD origin/main）を確かめる', pinnedJobs.every(job => /'\^v\\d\+.*\(-beta\\\.\\d\+\)\?\$'|\^v\[0-9\]\+.*\(-beta\\\.\[0-9\]\+\)\?\$/.test(validateRun(job)) && /merge-base --is-ancestor HEAD origin\/main/.test(validateRun(job))), JSON.stringify(pinnedJobs.map(validateRun)));
+    t.ok('どの「Validate release source」も、alpha-v のタグは手動実行（workflow_dispatch）・origin の integ/* にある commit・release-channel.cjs の照合を求め、ほかの形は止める', pinnedJobs.every(job => {
       const text = validateRun(job);
       return /\^alpha-v(\\d|\[0-9\])\+.*-alpha\\\.(\\d|\[0-9\])\+\$/.test(text) && /workflow_dispatch/.test(text) && /branch -r --contains HEAD/.test(text) && /origin\/integ\//.test(text) && /node desktop\/release-channel\.cjs/.test(text) && /Expected release tag/.test(text);
-    }), JSON.stringify(sourceJobs.map(validateRun)));
-    t.ok('全部の履歴を取り（integ/* のブランチも見えるように fetch-depth: 0）、source が解いた commit を checkout する', sourceJobs.every(job => job.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.ref === '${{ needs.source.outputs.sha }}')));
+    }), JSON.stringify(pinnedJobs.map(validateRun)));
+    t.ok('全部の履歴を取り（integ/* のブランチも見えるように fetch-depth: 0）、source が解いた commit を checkout する', pinnedJobs.every(job => job.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.ref === '${{ needs.source.outputs.sha }}')));
     t.ok('source のジョブはワークフローの commit を全部の履歴とタグごと取る（タグと origin/main を読む）', sourceJob?.steps?.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.ref == null));
     t.ok('タグの push の起動は正式版の v のタグだけ（先行版のタグは App のトークンで作るので、除かないと 2 本目が走る。alpha-v でも起きない）', JSON.stringify(rel.on.push.tags) === JSON.stringify(['v[0-9]*', '!v[0-9]*-beta.*']), JSON.stringify(rel.on.push));
     const plan = planJob.steps.find(step => step.id === 'plan');
@@ -274,7 +276,7 @@ export default async function (t) {
     t.ok('plan は読み取り権限だけで、履歴とタグを全部取り、タグなしの手動実行で版を決める', JSON.stringify(planJob.permissions) === JSON.stringify({ contents: 'read' }) && planJob.steps.some(st => String(st.uses ?? '').startsWith('actions/checkout') && st.with?.['fetch-depth'] === 0 && st.with?.['persist-credentials'] === false) && planJob.steps.some(st => /release-version\.mjs plan --sha "\$GITHUB_SHA".*--repo "\$GITHUB_REPOSITORY"/.test(st.run ?? '')), JSON.stringify(planJob.permissions));
     t.ok('plan から進行中の実行を取り消さない', !planJob.steps.some(st => /cancel-older|gh run cancel/.test(st.run ?? '')));
     const stampSteps = Object.entries(rel.jobs).filter(([, job]) => (job.steps ?? []).some(st => /release-version\.mjs stamp/.test(st.run ?? ''))).map(([id]) => id).sort();
-    t.ok('版を書くのは各ビルド・検査・公開でタグと版を検証する前', stampSteps.join() === 'mac,mac-smoke,publish,windows'
+    t.ok('版を書くのは各ビルド・検査・公開でタグと版を検証する前', stampSteps.join() === 'mac,publish,windows'
       && stampSteps.every(id => { const names = rel.jobs[id].steps.map(st => st.name); return names.indexOf('Stamp beta version') >= 0 && names.indexOf('Stamp beta version') < names.indexOf('Validate release source') && rel.jobs[id].steps[names.indexOf('Stamp beta version')].if === "env.RELEASE_MODE == 'auto'"; }), JSON.stringify(stampSteps));
     t.ok('どのジョブの RELEASE_TAG も plan が決めた値（source の outputs）で、inputs.tag・github.ref_name を直接読むのは plan だけ', Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.tag|github\.ref_name/.test(JSON.stringify(job))) && Object.entries(rel.jobs).filter(([id]) => !['plan', 'source', 'integration', 'plus-app-release', 'site-rebuild'].includes(id)).every(([, job]) => job.env?.RELEASE_TAG === '${{ needs.source.outputs.tag }}'));
     const guardIdx = publishJob.steps.findIndex(st => st.id === 'guard');
