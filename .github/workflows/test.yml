@@ -485,6 +485,21 @@ jobs:
       # NSIS の道具は、リリースと同じ固定したチェックサムの取得（GitHub の 504 に強い）で用意する
       - name: Prepare verified installer tools
         run: node scripts/prepare-electron.mjs --release
+      # 既に用意した Electron だけをそのまま渡す。main は展開前に各 ZIP のハッシュを照合する。
+      - if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: node_modules/electron/verified-archives/electron-v*-win32-x64.zip
+          archive: false
+          retention-days: 1
+      - if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: node_modules/electron/verified-archives/electron-v*-win32-arm64.zip
+          archive: false
+          retention-days: 1
       - name: Revert cleanup (new GUID installed, then older installer)
         run: node scripts/zero-downtime/revert/run.mjs --work temporary/revert
       - name: Upload revert results

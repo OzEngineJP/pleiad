@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
-import { electronDownloader, officialReleaseDownloader, windowsInstallerTools } from '../../scripts/prepare-electron.mjs';
+import { electronDownloader, officialReleaseDownloader, windowsInstallerTools, queueArchives } from '../../scripts/prepare-electron.mjs';
 import { verifyWindowsArchitectures } from '../../scripts/verify-windows-architectures.mjs';
 
 export const name = 'prepare-electron';
@@ -46,6 +46,47 @@ export default async function (t) {
 
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const workflow = parse(await fs.readFile(path.join(repo, '.github/workflows/evaluation-release.yml'), 'utf8'));
+  const ci = parse(await fs.readFile(path.join(repo, '.github/workflows/test.yml'), 'utf8'));
+  const installer = ci.jobs['windows-installers'];
+  const uploads = installer.steps.filter(s => s.with?.archive === false);
+  assert.deepEqual(installer.permissions ?? ci.permissions, { contents: 'read' });
+  assert.equal(installer.environment, undefined);
+  assert.deepEqual(uploads.map(s => s.with.path), ['x64', 'arm64'].map(cpu => `node_modules/electron/verified-archives/electron-v*-win32-${cpu}.zip`));
+  assert.ok(uploads.every(s => s.if === "github.event_name == 'merge_group'" && s['continue-on-error'] && s.with['retention-days'] === 1));
+  assert.ok(!JSON.stringify(uploads).includes('secrets.'));
+  assert.match(workflow.jobs.windows.steps.find(s => s.name === 'Prepare verified Electron').env.ELECTRON_ARCHIVE_TOKEN,
+    /github.event_name == 'push' && github.ref == 'refs\/heads\/main' && env.RELEASE_MODE == 'auto'/);
+  const sha = 'a'.repeat(40);
+  const env = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'test/repo',
+    RELEASE_MODE: 'auto', SOURCE_SHA: sha, GITHUB_SHA: sha, ELECTRON_ARCHIVE_TOKEN: 'fixture' };
+  const repository = { full_name: env.GITHUB_REPOSITORY };
+  const run = { id: 7, run_attempt: 1, event: 'merge_group', path: '.github/workflows/test.yml',
+    head_sha: sha, head_branch: 'gh-readonly-queue/main/pr-1', repository, head_repository: repository,
+    status: 'completed', conclusion: 'success' };
+  const names = ['x64', 'arm64'].map(cpu => `electron-v1.0.0-win32-${cpu}.zip`);
+  const data = names.map(name => Buffer.from(name));
+  const hashes = Object.fromEntries(names.map((name, i) => [name, createHash('sha256').update(data[i]).digest('hex')]));
+  const artifacts = names.map((name, id) => ({ name, id, digest: 'sha256:' + hashes[name], expired: false,
+    workflow_run: { id: run.id, head_sha: sha } }));
+  const read = (change = {}, files = artifacts, bytes = data, overrides = {}) =>
+    queueArchives(names, hashes, { ...env, ...overrides }, async url => {
+      if (url.includes('workflows/test.yml/runs?')) return Response.json({ workflow_runs: [{ ...run, ...change }] });
+      if (url.includes('runs/7/artifacts?')) return Response.json({ artifacts: files });
+      return new Response(bytes[Number(url.split('/').at(-2))]);
+    });
+  assert.deepEqual(await read(), data);
+  for (const change of [{ event: 'push' }, { head_sha: 'other' }, { path: 'other' }, { head_branch: 'main' },
+    { conclusion: 'failure' }, { run_attempt: 2 }, { head_repository: { full_name: 'fork/repo' } }]) {
+    assert.equal(await read(change), undefined);
+  }
+  for (const change of [{ name: 'electron-v2.zip' }, { expired: true }, { digest: 'wrong' }, { workflow_run: { id: 8, head_sha: sha } }]) {
+    assert.equal(await read({}, [artifacts[0], { ...artifacts[1], ...change }]), undefined);
+  }
+  assert.equal(await read({}, artifacts.slice(1)), undefined);
+  assert.equal(await read({}, artifacts, [data[0], data[0]]), undefined);
+  assert.equal(await read({}, artifacts, data, { RELEASE_MODE: 'manual' }), undefined);
+  assert.equal(await queueArchives(names, hashes, env, async () => { throw new Error('offline'); }), undefined);
+  t.ok('自動先行版は同じ取り込み前試験の両 CPU の Electron が固定ハッシュに一致するときだけ再利用する', true);
   const pin = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262';
   for (const jobName of ['mac', 'windows']) {
     const steps = workflow.jobs[jobName].steps;

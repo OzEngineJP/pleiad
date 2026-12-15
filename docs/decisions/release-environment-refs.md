@@ -17,4 +17,6 @@ enforced_by:
 
 ## 守り方
 
-`release` を使うワークフローを足す・変える PR では、GitHub の Settings の Environments で、許可された参照が main と `v*` タグだけのままかを配布管理者が実際に確かめる。ワークフローの記述は試験で読めるが、GitHub 側の設定はリポジトリから確認できない。`alpha-v*` のタグと `integ/*` のブランチの ruleset は、`scripts/release-alpha-guard.mjs` が α を出す前に読んで確かめる。
+自動先行版は、秘密も書き込み権限もない Windows 試験が保存した Electron の ZIP だけ再利用する。main で同じリポジトリ・コミットの `.github/workflows/test.yml` の成功（main 向け `merge_group`）を照合し、版・CPU 別の SHA-256 を依存パッケージと照らす。不一致・欠落なら公式から取得する。アプリの生成・署名・公証・公開は main に限る。
+
+`release` を使うワークフローの追加・変更時は、配布管理者が GitHub の Environments で main と `v*` タグだけを許す設定を確認する。α の配布前に `scripts/release-alpha-guard.mjs` が `alpha-v*` タグと `integ/*` ブランチの ruleset を確認する。

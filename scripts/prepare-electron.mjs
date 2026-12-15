@@ -1,5 +1,6 @@
 // Keep the npm package's pinned checksums on both official download routes.
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -44,6 +45,55 @@ export function windowsInstallerTools(source) {
   });
 }
 
+// The queue can upload arbitrary bytes. Only accept entire, unwrapped Electron
+// archives pinned by the main checkout. Never unpack an Actions container.
+export async function queueArchives(filenames, checksums, env = process.env, fetchImpl = fetch) {
+  const { GITHUB_REPOSITORY: repo, SOURCE_SHA: sha, ELECTRON_ARCHIVE_TOKEN: token } = env;
+  if (!token || env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== 'refs/heads/main'
+      || env.RELEASE_MODE !== 'auto' || !/^[a-f0-9]{40}$/.test(sha) || sha !== env.GITHUB_SHA) return;
+  const signal = AbortSignal.timeout(20_000);
+  const get = async route => {
+    const response = await fetchImpl(`https://api.github.com/repos/${repo}/actions/${route}`, {
+      signal, headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error('Archive unavailable');
+    return response;
+  };
+  try {
+    const { workflow_runs: [run] } = await (await get(`workflows/test.yml/runs?event=merge_group&head_sha=${sha}&per_page=1`)).json();
+    if (!run || run.status !== 'completed' || run.conclusion !== 'success' || run.run_attempt !== 1
+        || run.event !== 'merge_group' || run.path !== '.github/workflows/test.yml'
+        || !run.head_branch?.startsWith('gh-readonly-queue/main/') || run.head_sha !== sha
+        || run.repository?.full_name !== repo || run.head_repository?.full_name !== repo) return;
+    const { artifacts } = await (await get(`runs/${run.id}/artifacts?per_page=100`)).json();
+    const selected = filenames.map(name => {
+      const matches = artifacts.filter(a => a.name === name);
+      const [item] = matches;
+      if (matches.length !== 1 || item.expired !== false || item.workflow_run?.id !== run.id
+          || item.workflow_run.head_sha !== sha || !/^[a-f0-9]{64}$/.test(checksums[name])
+          || item.digest !== `sha256:${checksums[name]}`) throw new Error('Archive mismatch');
+      return item;
+    });
+    const bytes = await Promise.all(selected.map(async item => {
+      const response = await get(`artifacts/${item.id}/zip`);
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > 256 * 1024 * 1024) throw new Error('Oversized Electron archive');
+        chunks.push(chunk);
+      }
+      const data = Buffer.concat(chunks);
+      if (createHash('sha256').update(data).digest('hex') !== checksums[item.name]) throw new Error('Invalid Electron archive');
+      return data;
+    }));
+    console.log('Verified both Windows Electron archives from the merge queue.');
+    return bytes;
+  } catch {
+    console.log('Using official Electron downloads.');
+  }
+}
+
 export async function prepareElectron({ release = false } = {}) {
   const require = createRequire(import.meta.url);
   const packageFile = require.resolve('electron/package.json');
@@ -56,12 +106,18 @@ export async function prepareElectron({ release = false } = {}) {
   await fs.mkdir(archives, { recursive: true });
   const architectures = release && process.platform === 'win32' ? ['x64', 'arm64'] : [process.arch];
   let nativeZip;
-  for (const arch of architectures) {
-    const filename = `electron-v${version}-${process.platform}-${arch}.zip`;
+  const filenames = architectures.map(arch => `electron-v${version}-${process.platform}-${arch}.zip`);
+  const cached = release && process.platform === 'win32' && await queueArchives(filenames, checksums);
+  for (const [index, arch] of architectures.entries()) {
+    const filename = filenames[index];
     if (!/^[a-f0-9]{64}$/i.test(checksums[filename] ?? '')) throw new Error('Missing pinned Electron checksum');
-    const zip = await downloadArtifact({ version, artifactName: 'electron', platform: process.platform, arch,
-      checksums, downloader: electronDownloader(version) });
-    await fs.copyFile(zip, path.join(archives, filename));
+    const zip = path.join(archives, filename);
+    if (cached) await fs.writeFile(zip, cached[index]);
+    else {
+      const official = await downloadArtifact({ version, artifactName: 'electron', platform: process.platform, arch,
+        checksums, downloader: electronDownloader(version) });
+      await fs.copyFile(official, zip);
+    }
     if (arch === process.arch) nativeZip = zip;
   }
   const { extract } = electronRequire('@electron-internal/extract-zip');
