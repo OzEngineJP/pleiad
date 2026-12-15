@@ -2,6 +2,7 @@
 //   - 自動更新の分岐（desktop/updates.cjs の isStoreBuild・updaterEnabled と、Updates の store）
 //   - パッケージの識別子と版に依らない起動口（desktop/msix.cjs）
 //   - Store 用の設定（electron-builder.store.cjs）と manifest（build/appx-manifest.xml）・タイルの画像（build/appx/）
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { requireWithStubs } from '../lib/require-with-stubs.mjs';
 import os from 'node:os';
@@ -19,7 +20,12 @@ export const name = 'desktop-store';
 export const title = 'Microsoft Store (MSIX) build: updater off, package identity, store config';
 
 /** 環境変数を替えて Store 用の設定を読み直す */
-function loadStoreConfig(env) {
+function loadStoreConfig(overrides = {}) {
+  const env = {};
+  for (const key of ['IDENTITY_NAME', 'PUBLISHER', 'PUBLISHER_DISPLAY_NAME', 'DISPLAY_NAME', 'REQUIRE_IDENTITY']) {
+    env[`PLEIAD_STORE_${key}`] = env[`PLY_STORE_${key}`] = undefined;
+  }
+  Object.assign(env, overrides);
   const file = path.join(ROOT, 'electron-builder.store.cjs');
   const saved = {};
   for (const key of Object.keys(env)) { saved[key] = process.env[key]; if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key]; }
@@ -68,18 +74,37 @@ export default async function (t) {
   t.ok('NSIS の版は今までどおり実行ファイル', stableLauncher({ proc: plain, env: launcherEnv }) === plain.execPath);
 
   // ---------------------------------------------------------------- Store 用の設定
-  const placeholder = loadStoreConfig({ PLY_STORE_IDENTITY_NAME: undefined, PLY_STORE_PUBLISHER: undefined, PLY_STORE_REQUIRE_IDENTITY: undefined });
+  const placeholder = loadStoreConfig();
   const base = require('yaml').parse(fs.readFileSync(path.join(ROOT, 'electron-builder.yml'), 'utf8'));
   t.ok('Store 用は appx だけを作り、更新フィードを入れない', JSON.stringify(placeholder.win.target) === JSON.stringify([{ target: 'appx', arch: ['x64', 'arm64'] }]) && placeholder.publish === null);
   t.ok('Store 用は pleiadStore を焼き込み、pleiadRelease は入れない', placeholder.extraMetadata.pleiadStore === true && placeholder.extraMetadata.pleiadRelease === undefined);
   t.ok('識別子（appId・実行ファイル名・package の name）は NSIS と同じ',
     placeholder.appId === base.appId && placeholder.appId === 'dev.pleiad.desktop' && placeholder.win.executableName === base.win.executableName && placeholder.win.executableName === 'Pleiad' && placeholder.extraMetadata.name === undefined && base.win.target[0].target === 'nsis');
   t.ok('Store が割り当てる値が無ければ仮の値', placeholder.appx.identityName === 'PleiadPlaceholder.Pleiad' && /^CN=0{8}-/.test(placeholder.appx.publisher));
-  const assigned = loadStoreConfig({ PLY_STORE_IDENTITY_NAME: '12345Example.Pleiad', PLY_STORE_PUBLISHER: 'CN=11111111-2222-3333-4444-555555555555', PLY_STORE_PUBLISHER_DISPLAY_NAME: 'Example' });
+  const legacy = {
+    PLY_STORE_IDENTITY_NAME: '12345Example.Pleiad', PLY_STORE_PUBLISHER: 'CN=11111111-2222-3333-4444-555555555555',
+    PLY_STORE_PUBLISHER_DISPLAY_NAME: 'Example', PLY_STORE_DISPLAY_NAME: 'Example App', PLY_STORE_REQUIRE_IDENTITY: '1',
+  };
+  const assigned = loadStoreConfig(legacy);
   t.ok('Partner Center の値は環境変数から入る', assigned.appx.identityName === '12345Example.Pleiad' && assigned.appx.publisher === 'CN=11111111-2222-3333-4444-555555555555' && assigned.appx.publisherDisplayName === 'Example');
-  let required = false;
-  try { loadStoreConfig({ PLY_STORE_IDENTITY_NAME: undefined, PLY_STORE_REQUIRE_IDENTITY: '1' }); } catch { required = true; }
-  t.ok('提出用（PLY_STORE_REQUIRE_IDENTITY=1）は仮の値で作らない', required);
+  t.ok('旧名だけでも予約した名前を使う', assigned.appx.displayName === 'Example App');
+  const current = {
+    PLEIAD_STORE_IDENTITY_NAME: 'Example.New', PLEIAD_STORE_PUBLISHER: 'CN=New',
+    PLEIAD_STORE_PUBLISHER_DISPLAY_NAME: 'New', PLEIAD_STORE_DISPLAY_NAME: 'New App',
+  };
+  for (const env of [current, { ...legacy, ...current }]) {
+    const { appx } = loadStoreConfig(env);
+    t.ok('新名の値を優先する', appx.identityName === 'Example.New' && appx.publisher === 'CN=New'
+      && appx.publisherDisplayName === 'New' && appx.displayName === 'New App');
+  }
+  for (const prefix of ['PLEIAD_STORE_', 'PLY_STORE_']) {
+    assert.throws(() => loadStoreConfig({ [prefix + 'REQUIRE_IDENTITY']: '1' }), /required for a Store upload/);
+    assert.throws(() => loadStoreConfig({ [prefix + 'PUBLISHER']: 'invalid' }), /must start with CN=/);
+  }
+  assert.deepEqual(loadStoreConfig({
+    ...legacy, PLEIAD_STORE_IDENTITY_NAME: '', PLEIAD_STORE_PUBLISHER: '',
+    PLEIAD_STORE_PUBLISHER_DISPLAY_NAME: '', PLEIAD_STORE_DISPLAY_NAME: '', PLEIAD_STORE_REQUIRE_IDENTITY: '',
+  }).appx, placeholder.appx);
 
   const manifest = fs.readFileSync(path.join(ROOT, 'build', placeholder.appx.customManifestPath), 'utf8');
   t.ok('manifest に App Execution Alias の Ply.exe がある', /<uap3:Extension Category="windows\.appExecutionAlias" Executable="\$\{executable\}"/.test(manifest) && /<desktop:ExecutionAlias Alias="Ply\.exe" \/>/.test(manifest));

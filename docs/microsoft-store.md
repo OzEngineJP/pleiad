@@ -6,7 +6,7 @@ Store の版は Store が更新する。electron-updater の確認もダウン�
 ## 作り方
 
 ```
-PLY_STORE_IDENTITY_NAME=<Package/Identity/Name> PLY_STORE_PUBLISHER=<Package/Identity/Publisher> PLY_STORE_PUBLISHER_DISPLAY_NAME=<Package/Properties/PublisherDisplayName> PLY_STORE_REQUIRE_IDENTITY=1 npm run desktop:store
+PLEIAD_STORE_IDENTITY_NAME=<Package/Identity/Name> PLEIAD_STORE_PUBLISHER=<Package/Identity/Publisher> PLEIAD_STORE_PUBLISHER_DISPLAY_NAME=<Package/Properties/PublisherDisplayName> PLEIAD_STORE_REQUIRE_IDENTITY=1 npm run desktop:store
 ```
 
 - 設定は `electron-builder.store.cjs`。`electron-builder.yml` を読み、Windows の対象だけを `appx`（x64・arm64）に替える。出力は `dist-desktop/Pleiad-<版>-store-<arch>.msix`。署名はしない（Store が署名する）。
@@ -14,12 +14,13 @@ PLY_STORE_IDENTITY_NAME=<Package/Identity/Name> PLY_STORE_PUBLISHER=<Package/Ide
 
   | 環境変数 | manifest の場所 | 無いとき |
   |---|---|---|
-  | `PLY_STORE_IDENTITY_NAME` | `Package/Identity/Name` | `PleiadPlaceholder.Pleiad` |
-  | `PLY_STORE_PUBLISHER` | `Package/Identity/Publisher`（`CN=` で始まる） | `CN=00000000-0000-0000-0000-000000000000` |
-  | `PLY_STORE_PUBLISHER_DISPLAY_NAME` | `Package/Properties/PublisherDisplayName` | `Pleiad` |
-  | `PLY_STORE_DISPLAY_NAME` | `Properties/DisplayName`（Store で予約した名前） | `Pleiad` |
+  | `PLEIAD_STORE_IDENTITY_NAME` | `Package/Identity/Name` | `PleiadPlaceholder.Pleiad` |
+  | `PLEIAD_STORE_PUBLISHER` | `Package/Identity/Publisher`（`CN=` で始まる） | `CN=00000000-0000-0000-0000-000000000000` |
+  | `PLEIAD_STORE_PUBLISHER_DISPLAY_NAME` | `Package/Properties/PublisherDisplayName` | `Pleiad` |
+  | `PLEIAD_STORE_DISPLAY_NAME` | `Properties/DisplayName`（Store で予約した名前） | `Pleiad` |
 
-  `PLY_STORE_REQUIRE_IDENTITY=1` を付けると、仮の値のままでは作らずに止まる（提出用）。
+  `PLEIAD_STORE_REQUIRE_IDENTITY=1` を付けると、仮の値のままでは作らずに止まる（提出用）。
+  5 項目とも、新名が未指定のときだけ対応する旧名 `PLY_STORE_*` を使う。新名が空文字なら表の既定値を使い、`PLEIAD_STORE_REQUIRE_IDENTITY` の空文字は提出用の検証を有効にしない。
 - 手元で入れて試すには、自己署名で署名して、その証明書をコンピューターの「信頼されたユーザー」（`LocalMachine\TrustedPeople`。管理者権限が要る）に入れる。ユーザーの証明書ストアでは `0x800B0109` で入らない。署名なしの MSIX（発行元に `OID.2.25.311729368913984317654407730594956997722=1`）は、実行ファイルを持つアプリを入れられない（`0x80073D2B`）。管理者権限が無ければ、開発者モードで展開したフォルダーを登録する（`makeappx unpack` → `Add-AppxPackage -Register <フォルダー>\AppxManifest.xml`）。識別子・仮想化・エイリアスは同じで、置き場だけが WindowsApps ではなくそのフォルダーになる。署名は Windows SDK の `signtool`（10.0.22621）で行う。electron-builder が持ってくる古い `signtool`（winCodeSign 2.6.0）は MSIX に署名できない（`A required function is not present`）。
 
 ## 提出前の実機確認
