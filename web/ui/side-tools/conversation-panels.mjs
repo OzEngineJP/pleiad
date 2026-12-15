@@ -1,3 +1,4 @@
+import { remoteBridge } from '../../shell-bridge.mjs';
 import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
@@ -99,8 +100,8 @@ export function createConversationPanels(dependencies) {
     browserOptions: {
       banner: $('chromeBanner'),
       chrome: {
-        canOperateHere: id => Boolean(window.plyRemote) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
-        menuItems: id => window.plyRemote && panelControl(id).state !== 'paused'
+        canOperateHere: id => Boolean(remoteBridge(window)) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
+        menuItems: id => remoteBridge(window) && panelControl(id).state !== 'paused'
           ? [{ label: t('chromeControl.takeOverPc'), onClick: () => sideTools.browser.takeOver({ sessionId: id }).catch(reportPanelError) }] : [],
         openConversation: async id => { await openConversation(id); if (modalPaneTarget() === id) modalRightPane.open(); },
       },
@@ -516,7 +517,7 @@ export function createConversationPanels(dependencies) {
       dependencies.deviceSettings.receiveCapabilities(runtime.hostCaps);
       // エージェントのブラウザー（PC の Chrome）への接続の入口。使える環境なら今の状態を取る（設定 › ブラウザー）
       dependencies.browserSettings.receiveHost(c?.chromeBrowser ?? null);
-      runtime.receiveHostScreen(c, window.plyRemote);
+      runtime.receiveHostScreen(c, remoteBridge(window));
       dependencies.remoteSettings.setHostScreen(runtime.osActions);
       // 可視化を隔離の originの localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
       // （端末のアプリは端末の中のプロキシの port が来る）

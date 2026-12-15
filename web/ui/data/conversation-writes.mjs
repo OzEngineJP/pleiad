@@ -1,3 +1,4 @@
+import { desktopBridge } from '../../shell-bridge.mjs';
 import { randomId } from '../../dom.mjs';
 import { createOpenGate } from '../../child-route.mjs';
 import { html as formatted, escText } from '../../client-format.mjs';
@@ -962,7 +963,7 @@ export function mountUpdateDraftFlush(ports) {
   // 設定画面・会話・コマンドラインからの操作を同じ保存処理に通す。
   // 保存した後に入力される下書きも失わないよう、停止または取り消しまで入力を止める。
   let updateDraftLock = null;
-  window.plyDesktop?.onUpdateDrafts?.(async id => {
+  desktopBridge(window)?.onUpdateDrafts?.(async id => {
     updateDraftLock = id;
     document.body.inert = true;
     await flushUpdateDrafts();

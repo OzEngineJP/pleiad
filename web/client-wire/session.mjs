@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 効き・認証・設定・接続の選択・使用量・左の一覧・会話の選択。
 // 元の client.mjs（分ける前）の L1024–1215 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { remoteBridge } from '../shell-bridge.mjs';
 import { createSidebarActions, createSidebarViewport, mountRecentSearch, mountSidebarFilter } from '../generated/react.mjs';
 import { createEffortsView } from '../composer-vocab.mjs';
 import { watchDisplayedCompletions } from '../unread.mjs';
@@ -44,7 +45,7 @@ export function wireWorkspaceConnection(desktop) {
     disconnected() { if (connected) connected.disconnected(); },
     receive(change) {
       // 手元の切り替えは旧接続の一覧処理より先に受け取る。
-      if (!connected || !change || !(switched || desktopHost() || window.plyRemote)) return false;
+      if (!connected || !change || !(switched || desktopHost() || remoteBridge(window))) return false;
       const detail = workspaceSwitchDetail(change);
       if (!detail) return false;
       announceWorkspaceSwitch(detail);

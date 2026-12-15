@@ -1,3 +1,4 @@
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { setupMobileNotify } from './mobile-notify.mjs';
 import { channelNoticeId } from './view-address.mjs';
 // 「いま見ている会話」をホストへ知らせる（presence。core/server.mjs の 'presence'）。
@@ -64,7 +65,7 @@ export function mountConversationPresence(ports) {
   // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
   const mobileNotify = setupMobileNotify({ present: presentMobileNotify, openSession: openNotificationTarget });
   // 手元の窓の中継のカードの「子の会話を見る」で、このリモートの窓の会話を開く（desktop/remote-windows.cjs の openHost）
-  window.plyRemote?.onOpenSession?.(id => { if (id) openNotificationTarget(id); });
+  remoteBridge(window)?.onOpenSession?.(id => { if (id) openNotificationTarget(id); });
   // 見ている会話をホストへ知らせる。スマホへの通知を送らない・消すのに使う
   // shownAt（描き終えた履歴の時点）があるときだけ、ホストは通知の一覧を既読にする
   const presenceReporter = createPresenceReporter({ send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt),
@@ -81,7 +82,7 @@ export function mountConversationPresence(ports) {
   };
   document.addEventListener('visibilitychange', () => reportPresence());
   // デスクトップ版: 窓が OS の前面に出た・外れた（focus・blur・最小化・復元・表示・非表示）。通知の判定も在席の報告も、すぐ同じ「見ている」にそろえる
-  window.plyDesktop?.windowFront?.onChange?.(() => { channelsUi.foregroundChanged(); reportPresence(); });
+  desktopBridge(window)?.windowFront?.onChange?.(() => { channelsUi.foregroundChanged(); reportPresence(); });
   addEventListener('plyremote:stop', () => { ports.shellStopped = true; channelsUi.foregroundChanged(); reportPresence(); });
   addEventListener('plyremote:start', () => { ports.shellStopped = false; channelsUi.foregroundChanged(); reportPresence(true); });
   presenceReporter.start();

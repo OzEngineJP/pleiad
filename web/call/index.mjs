@@ -1,3 +1,4 @@
+import { desktopBridge } from '../shell-bridge.mjs';
 import { notify } from '../file-actions.mjs';
 import { hostOrOwn } from '../host-ref.mjs';
 import { createDesktopWindow } from './desktop-window.mjs';
@@ -11,7 +12,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
   const self = at => ({ name: ui.getSelfPerson().name || host.t('channels:feed.you'), avatarVersion: null, uid: uids.get(at) ?? null });
   const failed = (code, max) => notify(code === 'CALL_FULL' ? host.t('channels:call.error.full', { max })
     : code === 'CALL_NOT_MEMBER' ? host.t('channels:call.error.removed') : host.t('channels:call.error.failed'));
-  const share = globalThis.plyDesktop?.callShare;
+  const share = desktopBridge(globalThis)?.callShare;
   let cancel, android, view, closed = false, page = true;
   async function prepareShare() {
     cancel?.();
@@ -90,7 +91,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
     if (!streams.has(track)) streams.set(track, new MediaStream([track]));
     return streams.get(track);
   }
-  const desktop = globalThis.plyDesktop?.callWindow && createDesktopWindow(controller, {
+  const desktop = desktopBridge(globalThis)?.callWindow && createDesktopWindow(controller, {
     getPerson: ui.getSelfPerson, onClosed: close,
   });
   const pip = desktop ? null : options.createPip({

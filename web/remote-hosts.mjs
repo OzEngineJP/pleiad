@@ -8,6 +8,7 @@
 // - ＋ の流れ（PC を追加）: アプリを入れる › つなぎ方（Plus / 自分の中継）› つなぐ（待つ/コード貼り付け）› 完了
 //
 // ホストの一覧と資格情報は desktop 側が持つ（サーバーの設定・AI の操作の一覧には置かない）。見え方は web/manage-panel.css の .rm-*。
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
 import {
@@ -74,7 +75,7 @@ export function agentLine(host) {
 
 /** @param onChange 見え方が変わった（設定 › リモートが描き直す） */
 export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspaces }) {
-  const bridge = typeof window !== 'undefined' && !window.plyRemote ? window.plyDesktop?.hosts : null;
+  const bridge = typeof window !== 'undefined' && !remoteBridge(window) ? desktopBridge(window)?.hosts : null;
   /** ホストの一覧・この PC の資格情報を暗号化できるか・読めなかった理由 */
   let hosts = [], loadError = '', inited = null;
   /** Pleiad Plus の状態 */

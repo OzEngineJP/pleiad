@@ -1,3 +1,4 @@
+import { desktopBridge, remoteBridge } from '../../shell-bridge.mjs';
 import { setupOnboarding } from '../../onboarding.mjs';
 import { folderBrowser } from '../../composer-controls.mjs';
 import { t } from '../../i18n.mjs';
@@ -180,14 +181,14 @@ export function createClientSettings(dependencies) {
     deviceSettings = createDeviceSettings({
       transport: settingsTransport, connection: settingsConnection,
       initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
-      loginItem: !window.plyRemote ? window.plyDesktop?.loginItem : undefined,
-      platform: window.plyDesktop?.platform,
+      loginItem: !remoteBridge(window) ? desktopBridge(window)?.loginItem : undefined,
+      platform: desktopBridge(window)?.platform,
       botEnablement,
     });
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
     memorySettings = { power: deviceSettings.general };
     dependencies.updatesUi = createUpdateSettings({
-      desktop: window.plyDesktop, remote: Boolean(window.plyRemote),
+      desktop: desktopBridge(window), remote: Boolean(remoteBridge(window)),
       releaseInfoUrl: new URL(releaseInfoPath, import.meta.url), fullReleaseInfoUrl: new URL(fullReleaseInfoPath, import.meta.url),
       open: () => {
         if ($('onboardingDialog').open) $('onboardingDialog').close();
@@ -254,8 +255,8 @@ export function createClientSettings(dependencies) {
       openEndpoints: openAgentConns, openPage: (name) => settingsConnection.openSettings(name),
       recentFolders: () => cwdOptions().map((o) => o.value),
       // デスクトップ版のフォルダー選択。ブラウザー版には無く、パスを打つ（結果は文字列・{path}・[パス] のどれでも受ける）
-      chooseFolder: window.plyDesktop?.chooseFolder ? async () => {
-        const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+      chooseFolder: desktopBridge(window)?.chooseFolder ? async () => {
+        const picked = await desktopBridge(window).chooseFolder().catch(() => null);
         const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
         return typeof chosen === 'string' && chosen ? chosen : null;
       } : undefined };
@@ -328,7 +329,7 @@ export function createClientSettings(dependencies) {
           authListeners.add(listener);
           return () => authListeners.delete(listener);
         },
-        agentRows, rowAgent, isRemote: () => Boolean(window.plyRemote),
+        agentRows, rowAgent, isRemote: () => Boolean(remoteBridge(window)),
         checkAuthNow, submitCode: submitAuthCode, focusTargets,
         // 接続先の一覧の状態と操作（web/ui/data/connections/connection-controller.mjs）と、管理の面の store
         conn: agentConnections, stores: { claudeAccounts, agentAccounts, compatEndpoints },
@@ -357,8 +358,8 @@ export function createClientSettings(dependencies) {
       scope: {
         invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),
         // デスクトップ版だけ、パス入力の面から OS のフォルダー選択ダイアログを開ける
-        chooseFolder: window.plyDesktop?.chooseFolder ? async () => {
-          const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+        chooseFolder: desktopBridge(window)?.chooseFolder ? async () => {
+          const picked = await desktopBridge(window).chooseFolder().catch(() => null);
           return typeof picked === 'string' ? picked : picked?.path ?? picked?.[0] ?? null;
         } : undefined,
       },

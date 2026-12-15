@@ -1,3 +1,4 @@
+import { remoteBridge } from '../../shell-bridge.mjs';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { avatarVersionOf, mobileAvatarActions } from '../../plus-avatar.mjs';
@@ -116,7 +117,7 @@ export function useMobileProfile(remote: MobileRemoteBridge | undefined, state: 
 }
 
 export function getMobileRemote(): MobileRemoteBridge | undefined {
-  const remote = typeof window !== 'undefined' ? (window as Window & { plyRemote?: MobileRemoteBridge }).plyRemote : undefined;
+  const remote = typeof window !== 'undefined' ? remoteBridge(window) : undefined;
   return remote?.shell === 'mobile' ? remote : undefined;
 }
 

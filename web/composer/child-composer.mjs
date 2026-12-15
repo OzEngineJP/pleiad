@@ -1,3 +1,4 @@
+import { remoteBridge } from '../shell-bridge.mjs';
 import { createEffortsView } from '../composer-vocab.mjs';
 import { createWorkControls } from './work-controls.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
@@ -73,7 +74,7 @@ export function createChildComposer(ports) {
     environment: () => ports.channelActions.scheduleEnvironment(ports.runtime.hostTimeZone),
     cwdOf: (id) => workControls.selection(id).cwd || '',
     backendOf: (id) => workControls.selection(id).backend || '',
-    hostName: () => remoteHostDisplay(window.plyRemote, ports.runtime.hostCaps?.hostName),
+    hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),
     compactNote: (id) => t('compaction.agentManaged', { agent: ports.labelOf(workControls.selection(id).backend) }),
     onStop: (item) => ports.stopFromDialog(item),
     onStripLevel: () => ports.syncWorkContext(),

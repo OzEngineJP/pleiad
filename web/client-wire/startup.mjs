@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 端末ごとの起動の下ごしらえ（テーマ・長押し・戻る・ドロップなど）。
 // 元の client.mjs（分ける前）の L1767–1796 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { remoteBridge } from '../shell-bridge.mjs';
 import { setupHostBar } from '../remote-shell.mjs';
 import { setupLongPress } from '../long-press.mjs';
 import { mountConversationPresence } from '../presence.mjs';
@@ -33,7 +34,7 @@ export function wireStartup() {
   setupLongPress();
   // モバイル版の殻（mobile/android・ios）の上端の帯。デスクトップのサイドバーのリモート印・Plus 窓・localhost 遮断は撤去済み
   setupHostBar();
-  watchRemoteReason(window.plyRemote, app.connStatus.setRemoteState);
+  watchRemoteReason(remoteBridge(window), app.connStatus.setRemoteState);
   app.watchTitleBar();
   app.watchShellTheme();
   watchShellBack({

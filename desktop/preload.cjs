@@ -7,7 +7,7 @@ ipcRenderer.on('pleiad:window-front-changed', (_event, value) => {
   windowFront = value === true;
   for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
 });
-contextBridge.exposeInMainWorld('plyDesktop', {
+const desktopBridge = {
   callNotification: {
     update: (hostId, data, labels, uid) => ipcRenderer.send('callNotification.update', hostId, data, labels, uid),
     onAction: listener => {
@@ -109,4 +109,6 @@ contextBridge.exposeInMainWorld('plyDesktop', {
     sources: () => ipcRenderer.invoke('pleiad:call-share-sources'),
     arm: id => ipcRenderer.invoke('pleiad:call-share-arm', id),
   },
-});
+};
+contextBridge.exposeInMainWorld('pleiadDesktop', desktopBridge);
+contextBridge.exposeInMainWorld('plyDesktop', desktopBridge);

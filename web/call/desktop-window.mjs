@@ -1,3 +1,4 @@
+import { desktopBridge } from '../shell-bridge.mjs';
 // 各映像に片方向の接続を 1 本。音声と元の track の寿命は所有画面に残す。
 const gatherLimit = 5000;
 async function description(pc, local) {
@@ -130,7 +131,7 @@ function sendFaces(send, read) {
 }
 
 // controller の onEnd から end を呼び、onClosed で脇のカードに戻す。
-export function createDesktopWindow(controller, { bridge = globalThis.plyDesktop?.callWindow, onClosed, getPerson, read = readFace } = {}) {
+export function createDesktopWindow(controller, { bridge = desktopBridge(globalThis)?.callWindow, onClosed, getPerson, read = readFace } = {}) {
   let faces, picker;
   let ref, last, unsubscribe, requestedMode, ending = false;
   const results = new Map();

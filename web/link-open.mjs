@@ -1,8 +1,9 @@
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 // Shared destination for external links from the app (conversation, work dialog, side panel documents) and preview frames.
 // They always go to the default browser: on the desktop host screen through the shell (ply:open-external, which also
 // takes http for localhost), elsewhere as a new tab. Pleiad's own pages open in the conversation's Chrome tab.
 /** デスクトップ版のホストの画面か（殻が既定のブラウザーへ渡す口を持つ）。リモートの窓は持たない */
-export const desktopHost = () => typeof window !== 'undefined' && typeof window.plyDesktop?.openExternal === 'function' && !window.plyRemote;
+export const desktopHost = () => typeof window !== 'undefined' && typeof desktopBridge(window)?.openExternal === 'function' && !remoteBridge(window);
 
 /** 既定のブラウザーで開く。http/https だけ（ユーザー名・パスワード付きは断る） */
 export function openExternalLink(url) {
@@ -11,7 +12,7 @@ export function openExternalLink(url) {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return false;
   // The desktop window refuses new windows and only passes https on; the shell's open-external also takes http (localhost).
   if (desktopHost()) {
-    Promise.resolve(window.plyDesktop.openExternal(parsed.href)).catch(() => {});
+    Promise.resolve(desktopBridge(window).openExternal(parsed.href)).catch(() => {});
     return true;
   }
   const link = document.createElement('a');

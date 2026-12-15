@@ -9,6 +9,7 @@
 //
 // トップレベルで辞書を読み終えてから抜けるので、import したモジュールは読み込みの時点から t() を使える。
 // Node（テスト）では fetch の代わりにファイルを読む。i18next は index.html の import map で /vendor/i18next.mjs に向く。
+import { remoteBridge } from './shell-bridge.mjs';
 import i18next from 'i18next';
 import { isMac, parseShortcut, shortcutLabel, shortcutAria } from './keyboard.mjs';
 import { NAMESPACES } from './i18n-namespaces.mjs';
@@ -121,7 +122,7 @@ export async function setLanguage(lng) {
  */
 export function isRemoteLocaleClient(doc = globalThis.document, win = globalThis.window) {
   if (isPlusBrowser(doc)) return true;
-  if (/** @type {any} */ (win)?.plyRemote) return true;
+  if (remoteBridge(win)) return true;
   try {
     return Boolean(win && win.parent && win.parent !== win && new URLSearchParams(win.location?.search ?? '').has('__pleiad_remote'));
   } catch { return false; }

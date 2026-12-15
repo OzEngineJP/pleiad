@@ -1,3 +1,4 @@
+import { remoteBridge } from './shell-bridge.mjs';
 import { isOtherHost } from './host-ref.mjs';
 import { notify } from './file-actions.mjs';
 import { usableReport } from './agent-usable.mjs';
@@ -58,7 +59,7 @@ export function createAgentAuthentication(dependencies) {
     state, capsOf, accountList, loadAccounts, settingsOperations, renderAuth, refreshAuth, forgetVocab, syncTopbar,
     readPanels: () => ({ claudeAccounts: dependencies.claudeAccounts, agentAccounts: dependencies.agentAccounts, compatEndpoints: dependencies.compatEndpoints }),
     login: b => { focusTargets.auth = { agent: b.id, pending: true }; authLogin(b); },
-    isRemote: () => Boolean(window.plyRemote), notify, t, focusTargets,
+    isRemote: () => Boolean(remoteBridge(window)), notify, t, focusTargets,
     setupErrorLine: () => $('setupError'),
   });
   const { connIsDefault, setConnDefault, askConnLists, connCounts, askLogout,
@@ -97,7 +98,7 @@ export function createAgentAuthentication(dependencies) {
   const agentRows = createRowKit({
     getAuth: (id) => state.auth.get(id),
     getEndpoints: () => confirmedEndpoints,
-    isRemote: () => Boolean(window.plyRemote),
+    isRemote: () => Boolean(remoteBridge(window)),
     termsUrl: CLAUDE_TERMS_URL,
     actions: {
       login: (b) => { focusTargets.auth = { agent: b.id, pending: true }; authLogin(state.backends.find((x) => x.id === b.id) ?? b); },
@@ -125,7 +126,7 @@ export function createAgentAuthentication(dependencies) {
     else if (need.length) {
       const names = need.join(t("app.listSeparator"));
       // リモートの窓ではログインはホストの PC で行う（行の押し先は設定。一覧の行と同じ言い方にそろえる）
-      line.textContent = window.plyRemote ? `${names} · ${t("remote.loginOnHostShort")}` : t("app.authNeed", { agents: names });
+      line.textContent = remoteBridge(window) ? `${names} · ${t("remote.loginOnHostShort")}` : t("app.authNeed", { agents: names });
     }
     dependencies.syncAuthDot();
     dependencies.noAgent?.sync();
@@ -169,7 +170,7 @@ export function createAgentAuthentication(dependencies) {
    * そのときだけ、終わりを待てる約束（成功ならログインの状態、失敗・取り消しは reject）を返す
    */
   function authLogin(b, { fromRow = false } = {}) {
-    if (window.plyRemote) { sys(html.t("remote.loginOnHost")); return Promise.resolve(null); }   // リモートの窓からは始めない（renderAuth と同じ理由）
+    if (remoteBridge(window)) { sys(html.t("remote.loginOnHost")); return Promise.resolve(null); }   // リモートの窓からは始めない（renderAuth と同じ理由）
     state.auth.set(b.id, { ...(state.auth.get(b.id) ?? {}), supported: true, pending: true });
     loginActive.set(b.id, Date.now());
     state.authNote.delete(b.id);
@@ -263,7 +264,7 @@ export function createAgentAuthentication(dependencies) {
     try { sessionHost = ev.sessionId ? dependencies.hostOfSession?.(ev.sessionId) ?? null : null; } catch { /* 持ち主が分からない会話は、この PC のものとして扱わない（別のホストとも決めない） */ }
     const elsewhere = isOtherHost(sessionHost);
     const row = paintAuthFailure(node, {
-      auth, pristine, agent, accountName, before, remote: Boolean(window.plyRemote) || !b, elsewhere,
+      auth, pristine, agent, accountName, before, remote: Boolean(remoteBridge(window)) || !b, elsewhere,
       login: () => authLogin(b, { fromRow: true }),
       cancel: () => historyActions.cancelLogin(ev.backend).catch(() => {}),
       resend: ({ auto }) => resendFailedTurn({ sessionId: ev.sessionId, messageId: ev.messageId, node, auto, pristine, auth, agent }),
@@ -336,7 +337,7 @@ export function createAgentAuthentication(dependencies) {
       state.auth.set(ev.backend, { ...(state.auth.get(ev.backend) ?? {}), supported: true, pending: true });
       state.authNote.delete(ev.backend);
       // URL はホストの窓にだけ出す（リモートの窓で開いても、ログインの戻り先はホストの PC。docs/specs/remote-relay.md）
-      if (window.plyRemote) { renderAuth(); dependencies.onboarding.paint(); return; }
+      if (remoteBridge(window)) { renderAuth(); dependencies.onboarding.paint(); return; }
       // URL はサーバ経由とはいえ外から来うる。http(s) だと確かめたものだけリンクにする（web/auth-link-utils.mjs）
       state.authUrl.set(ev.backend, { url: String(ev.url ?? ""), message: ev.message ? String(ev.message) : "" });
       renderAuth();

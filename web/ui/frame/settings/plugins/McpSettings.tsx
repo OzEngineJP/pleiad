@@ -1,3 +1,4 @@
+import { remoteBridge } from '../../../../shell-bridge.mjs';
 import { useEffect, useRef, useState } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
@@ -35,7 +36,7 @@ type Loaded = { matrix: Matrix | null; registry: Registry | null; view: View | n
 type Note = { text: string; url?: string };
 
 const pathKey = (p: string | null | undefined) => String(p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-const remoteWindow = () => Boolean((globalThis as { window?: { plyRemote?: unknown } }).window?.plyRemote);
+const remoteWindow = () => Boolean(remoteBridge(globalThis.window));
 
 function stateText(state: string | undefined): string {
   switch (state) {

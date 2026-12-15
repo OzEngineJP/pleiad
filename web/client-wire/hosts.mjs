@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が呼ぶ複数ホストの配線: ホストごとの口（hostConnections）・ルーター（hostRouter）・
 // 手元以外のホストからのイベント受信（onRemoteHostMessage）・会話の鍵の解決（resolveConversationTarget）。
+import { desktopBridge } from '../shell-bridge.mjs';
 import { createTransport } from '../transport.mjs';
 import { createHostConnections, resolveConversation } from '../host-connection.mjs';
 import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
@@ -48,13 +49,13 @@ export function wireHosts({ protocolVersion }) {
     if (noticeHost) app.connStatus?.setHostNotice(null);
     noticeHost = null;
   }
-  if (window.plyDesktop?.hostConnections) app.resetDesktopHosts = () => {
+  if (desktopBridge(window)?.hostConnections) app.resetDesktopHosts = () => {
     clearNotice();
     for (const id of app.hostConnections.openHosts()) {
       if (id !== ownHostId()) app.hostConnections.closeHost(id);
     }
   };
-  const desktopHostBridge = window.plyDesktop?.hostConnections ? {
+  const desktopHostBridge = desktopBridge(window)?.hostConnections ? {
     create: hostId => createDesktopHostConnection(hostId, {
       onWakeFailure(reason) {
         const notice = noticeOf({ state: 'cloud-unavailable', reason });
@@ -65,7 +66,7 @@ export function wireHosts({ protocolVersion }) {
           void app.hostConnections.hostConnection(hostId).wake().catch(() => {});
         } });
       },
-      bridge: window.plyDesktop.hostConnections, createTransport,
+      bridge: desktopBridge(window).hostConnections, createTransport,
       message: key => t(`app.${key}`), canSend: canSendToRemoteHost(hostId), protocolVersion,
     }),
   } : null;

@@ -1,9 +1,10 @@
+import { remoteBridge } from '../../shell-bridge.mjs';
 import { Action, CALL_VERSION, NotificationAction, outputs } from '../../../core/call/contract.mjs';
 
 // Bind once the authenticated host connection and the call controller are ready.
 // The shell retains a cold-start tap until takeCall consumes it.
 export function bindAndroidCalls({ host = window, hostConnection, dispatch, onError = () => {} }) {
-  const remote = host.plyRemote;
+  const remote = remoteBridge(host);
   if (!remote?.notify?.takeCall) return () => {};
   let disposed = false;
   async function respond() {

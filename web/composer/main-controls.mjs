@@ -1,3 +1,4 @@
+import { remoteBridge } from '../shell-bridge.mjs';
 import { PLEIAD_AGENT } from '../agent-brands.mjs';
 import { composerAccount } from '../account-utils.mjs';
 import { t } from '../i18n.mjs';
@@ -443,7 +444,7 @@ export function createMainControls(ports) {
     localHost: () => ({
       id: baseHost()?.id || ports.ownHostId?.() || ownHostIdOrNull() || '',
       cloud: baseHost()?.kind === 'cloud',
-      name: baseHost()?.kind === 'cloud' ? t('composer.place.cloud') : remoteHostDisplay(globalThis.window?.plyRemote, baseHost()?.name ?? ports.runtime.hostCaps?.hostName),
+      name: baseHost()?.kind === 'cloud' ? t('composer.place.cloud') : remoteHostDisplay(remoteBridge(globalThis.window), baseHost()?.name ?? ports.runtime.hostCaps?.hostName),
     }),
     ownHostId: () => ports.ownHostId?.() ?? ownHostIdOrNull() ?? '',
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。

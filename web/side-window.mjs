@@ -1,3 +1,4 @@
+import { desktopBridge } from './shell-bridge.mjs';
 import { inMobileShell } from './remote-shell.mjs';
 
 const restoreKey = 'pleiad.sidePanel';
@@ -5,7 +6,7 @@ const page = '/side-panel.html';
 
 export function createSideWindow({ preview, title, resume, bind, connectPanelDocument, signal }) {
   let child, pending, cleanup;
-  const desktop = Boolean(window.plyDesktop);
+  const desktop = Boolean(desktopBridge(window));
   const detached = () => Boolean(child);
   const focus = () => {
     if (!child || child.closed) return false;

@@ -1,3 +1,4 @@
+import { remoteBridge } from './shell-bridge.mjs';
 // 狭い画面の脇のスワイプ。
 // 判定は DOM から分け、確定とアクセシビリティの後始末は既存の setDrawer に任せる。
 export function outsideGestureEdges(x, y, width, height, insets = {}) {
@@ -86,7 +87,7 @@ export function setupDrawerSwipe({ doc = document, sidebar, veil, narrowView, is
     const open = isOpen();
     if (!(open ? sidebar.contains(e.target) || veil.contains(e.target) : e.target.closest('main'))) return;
     if (drawerBlockingOverlay(doc) || excludedDrawerTarget(e.target, { open, boundary: root })) return;
-    if (!outsideGestureEdges(e.clientX, e.clientY, win.innerWidth, win.innerHeight, win.plyRemote?.gestureInsets?.())) return;
+    if (!outsideGestureEdges(e.clientX, e.clientY, win.innerWidth, win.innerHeight, remoteBridge(win)?.gestureInsets?.())) return;
     const width = sidebar.getBoundingClientRect().width;
     drag = { id: e.pointerId, width, gesture: createDrawerGesture({ x: e.clientX, y: e.clientY, time: win.performance.now(), width, open }) };
   }, { signal });

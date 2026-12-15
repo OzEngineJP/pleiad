@@ -2,6 +2,7 @@
 // 取り込みの作りは通話（web/voice/capture.mjs）に揃える（Worklet を Blob の文字列で登録・元レートで測ってから箱平均で 16kHz・出力を gain 0 で destination へ）。
 // 違うのは入力が 2 つあること: 2 本を同じ刻みで送る（片方が黙っていれば無音で埋める）ので、サーバーの区切りが 2 本で揃う。
 // PC の音は、デスクトップのこの PC の窓（plyDesktop.systemAudio。Windows と macOS）でだけ取る。ほか（Linux・ブラウザー・リモートの窓）はマイクだけ。
+import { desktopBridge, remoteBridge } from '../../../shell-bridge.mjs';
 import { downsample, floatTo16BitPcm, rms } from '../../../voice/pcm.mjs';
 import { CaptureError, captureErrorReason, UPLINK_RATE } from '../../../voice/capture.mjs';
 
@@ -45,15 +46,15 @@ registerProcessor('pleiad-notes-capture', PlyNotesCapture);
 /** PC の音を取れる窓か（デスクトップのこの PC の窓だけ。リモートの窓・ブラウザーは取らない） */
 export function systemAudioAvailable() {
   const w = /** @type {any} */ (globalThis);
-  return Boolean(w.plyDesktop?.systemAudio?.supported && !w.plyRemote);
+  return Boolean(desktopBridge(w)?.systemAudio?.supported && !remoteBridge(w));
 }
 
 /** PC の音を取れない理由（画面が伝える）。取れる窓なら null。remote = リモートの窓、linux = Linux のデスクトップ版（Issue #738）、browser = ブラウザー版（Issue #739） */
 export function systemAudioReason() {
   const w = /** @type {any} */ (globalThis);
   if (systemAudioAvailable()) return null;
-  if (w.plyRemote) return 'remote';
-  return w.plyDesktop ? 'linux' : 'browser';
+  if (remoteBridge(w)) return 'remote';
+  return desktopBridge(w) ? 'linux' : 'browser';
 }
 
 async function openMic() {
@@ -73,7 +74,7 @@ async function openMic() {
 async function openSystem() {
   const w = /** @type {any} */ (globalThis);
   try {
-    if (!(await w.plyDesktop.systemAudio.arm())) return null;
+    if (!(await desktopBridge(w).systemAudio.arm())) return null;
     // 自分の音を除く指定は Windows で音声サービスごと落ちるため、通知音を含む PC 全体の音を取る。
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
     for (const track of stream.getVideoTracks()) { track.stop(); stream.removeTrack(track); }

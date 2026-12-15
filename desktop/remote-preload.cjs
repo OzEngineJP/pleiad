@@ -15,7 +15,7 @@ try {
 
 if (info) {
   const text = v => (typeof v === 'string' ? v.slice(0, 200) : '');
-  contextBridge.exposeInMainWorld('plyRemote', {
+  const remoteBridge = {
     hostId: info.hostId, hostName: text(info.hostName), relay: text(info.relay), device: text(info.device), shell: 'desktop',
     status: () => ipcRenderer.invoke('pleiad:remote-status'),
     onStatus: listener => {
@@ -31,7 +31,9 @@ if (info) {
       return () => ipcRenderer.removeListener('pleiad:remote-open-session', handler);
     },
     closeWindow: () => ipcRenderer.send('pleiad:remote-close'),
-  });
+  };
+  contextBridge.exposeInMainWorld('pleiadRemote', remoteBridge);
+  contextBridge.exposeInMainWorld('plyRemote', remoteBridge);
   // この窓が OS で前面にあるか（desktop/window-front.cjs）。初めの値は main に 1 度だけ同期で聞き、以後は変わるたびに届く
   let windowFront = true;
   try { windowFront = ipcRenderer.sendSync('pleiad:remote-window-front-get') === true; } catch { windowFront = true; }
@@ -40,7 +42,7 @@ if (info) {
     windowFront = value === true;
     for (const listener of [...frontListeners]) { try { listener(windowFront); } catch { /* 1 つの失敗で止めない */ } }
   });
-  contextBridge.exposeInMainWorld('plyDesktop', {
+  const desktopBridge = {
     callNotification: {
       update: (hostId, data, labels, uid) => ipcRenderer.send('callNotification.update', hostId, data, labels, uid),
       onAction: listener => {
@@ -70,5 +72,7 @@ if (info) {
       ipcRenderer.on('pleiad:notification-click', handler);
       return () => ipcRenderer.removeListener('pleiad:notification-click', handler);
     },
-  });
+  };
+  contextBridge.exposeInMainWorld('pleiadDesktop', desktopBridge);
+  contextBridge.exposeInMainWorld('plyDesktop', desktopBridge);
 }

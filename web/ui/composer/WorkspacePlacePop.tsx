@@ -1,3 +1,4 @@
+import { desktopBridge } from '../../shell-bridge.mjs';
 import { flushSync } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
@@ -170,7 +171,7 @@ function FolderSection({ state }: { state: PlaceState }) {
     commit(found?.path || value);
   }
 
-  const desktop = (window as Loose).plyDesktop;
+  const desktop = desktopBridge(window);
   const ownHost = d.place?.localHostId ?? ownHostIdOrNull();
   const mainIsLocal = !d.place || (ownHost != null && d.place.mainHostId === ownHost);
 

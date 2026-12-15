@@ -1,3 +1,4 @@
+import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
 // 制御部の onRing / onPending を受け、現在のチャンネルに依存せず IncomingCards に渡す。
 
 const RING_MS = 30_000;
@@ -52,10 +53,10 @@ function claim(host, key, front, change, onClosed) {
 
 export function createCallAttention({
   host = window, renderCards, dispatch, quiet = () => false, self, notifyDesktop,
-  web = !host.plyDesktop && !host.plyRemote, now = Date.now, sound, notify, front,
+  web = !desktopBridge(host) && !remoteBridge(host), now = Date.now, sound, notify, front,
 }) {
   const doc = host.document;
-  const desktop = !web && host.plyDesktop?.callNotification;
+  const desktop = !web && desktopBridge(host)?.callNotification;
   const active = new Map();
   const closed = new Map();
   let stop, disposed = false;
@@ -157,7 +158,7 @@ export function createCallAttention({
   doc.addEventListener('visibilitychange', refresh);
   host.addEventListener?.('plyremote:stop', refresh);
   host.addEventListener?.('plyremote:start', refresh);
-  const off = host.plyDesktop?.windowFront?.onChange?.(refresh);
+  const off = desktopBridge(host)?.windowFront?.onChange?.(refresh);
   // カードと同じく、制御部が本人の call.pending を取り直してから参加・拒否する。
   const offAction = desktop && desktop.onAction(({ hostId, ringId, action }, uid) => {
     if ((active.get(keyOf(hostId, ringId))?.uid ?? null) !== uid) return;

@@ -1,3 +1,4 @@
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { t } from './i18n.mjs';
 import { usableReport, gateKind } from './agent-usable.mjs';
@@ -152,7 +153,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
     if (!checked) {
       checked = true;
       const report = usableReport({ agents: agentsOf(), auth: getAuth(), endpoints: getEndpoints?.() ?? null });
-      gate = gateKind({ status, report, remote: Boolean(globalThis.window?.plyRemote) });
+      gate = gateKind({ status, report, remote: Boolean(remoteBridge(globalThis.window)) });
       if (gate === 'first') {
         try { await operations.markOnboardingSeen(); status.seen = true; }
         catch (e) {
@@ -238,8 +239,8 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   $('onboardingCwdChoose').onclick = async () => {
     cwdError.textContent = '';
     // デスクトップ版は OS のダイアログ。ブラウザー版（リモートの窓も）は簡易ブラウザーを案内の中に開く。開いていれば閉じる
-    if (globalThis.window?.plyDesktop?.chooseFolder) {
-      const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+    if (desktopBridge(globalThis.window)?.chooseFolder) {
+      const picked = await desktopBridge(window).chooseFolder().catch(() => null);
       const path = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
       if (path) useCwd(path);
       return;

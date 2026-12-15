@@ -1,5 +1,6 @@
 // モバイル版の殻（mobile/android・mobile/ios の HostActivity が window.plyRemote を渡すとき）の補助と上端の帯。
 // U-5-1: デスクトップ側のサイドバーのリモート印（web/remote-badge.mjs）は撤去した。
+import { remoteBridge } from './shell-bridge.mjs';
 import { t } from './i18n.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
 import { el, icon } from './dom.mjs';
@@ -27,14 +28,14 @@ export function remoteHostDisplay(remote, fallback = '') {
  * モバイル（Android・iOS）のアプリの殻の中か。殻が plyRemote に shell: 'mobile' を付ける。
  * モバイルでは Plus の購入への誘導（値段・プランの案内・Web の購入画面へのリンク）を出さない。
  */
-export const inMobileShell = (remote = globalThis.window?.plyRemote) => remoteInfo(remote)?.shell === 'mobile';
+export const inMobileShell = (remote = remoteBridge(globalThis.window)) => remoteInfo(remote)?.shell === 'mobile';
 
 /**
  * この窓から通話の音声（/voice-ws）がホストへ届くか。デスクトップのリモートの窓（core/remote/device-proxy.mjs）とローカル・ブラウザーは通す。
  * モバイルのアプリは、殻のプロキシ（DeviceProxy.kt・DeviceProxy.swift）が /voice-ws を通す版だけが plyRemote.voice を付ける。
  * 付けていない古いアプリは /voice-ws を 404 で断るので、マイクを求めずに「アプリを更新する」と知らせる（web/voice/index.mjs・設定 › 通話）
  */
-export const shellPassesVoice = (remote = globalThis.window?.plyRemote) => !inMobileShell(remote) || remote.voice === true;
+export const shellPassesVoice = (remote = remoteBridge(globalThis.window)) => !inMobileShell(remote) || remote.voice === true;
 
 /** チャンネルの通話でカメラを許す殻の印（plyRemote.call）。HostActivity.kt・plyremote.js が付ける */
 export const SHELL_CALL_CAMERA = 2;
@@ -44,7 +45,7 @@ export const SHELL_CALL_CAMERA = 2;
  * 古いアプリは映像の要求を断るので、カメラを求めずに声と見るだけにして、アプリの更新を知らせる（web/ui/call/controller.mjs）。
  * モバイル以外は今のまま（デスクトップのリモートの窓のカメラの扱いはここでは変えない）
  */
-export const shellAllowsCallCamera = (remote = globalThis.window?.plyRemote) =>
+export const shellAllowsCallCamera = (remote = remoteBridge(globalThis.window)) =>
   !inMobileShell(remote) || (Number.isInteger(remote.call) && remote.call >= SHELL_CALL_CAMERA);
 
 /**
@@ -70,7 +71,7 @@ export function badgeView(info, status) {
  * モバイル版の殻（docs/specs/remote-relay.md の H1 配置・塗りなし）。
  * 殻のウィンドウ以外（plyRemote.shell !== 'mobile'）では何もしない（null）。
  */
-export function setupHostBar({ remote = globalThis.window?.plyRemote, doc = document, back } = {}) {
+export function setupHostBar({ remote = remoteBridge(globalThis.window), doc = document, back } = {}) {
   const info = remoteInfo(remote);
   if (!info || info.shell !== 'mobile') return null;
   doc.documentElement.classList.add('remote', 'remote-mobile');
