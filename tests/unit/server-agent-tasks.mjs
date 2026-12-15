@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
+import { readSessions } from '../lib/data-store.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 export const name = 'server-agent-tasks';
 export const title = 'Pleiad MCP 経由の委譲から結果通知・子会話・停止まで';
@@ -56,7 +57,10 @@ export default async function(t) {
     const child = rows[0];
     t.ok('MCP 委譲で別の子会話を開始する', child.sessionId !== sid && child.parentSessionId === sid && child.result === 'CHILD_RESULT');
     const sessions = await c.cmd('listSessions');
-    t.ok('一覧に管理元と親を保存する', sessions.find(s => s.id === child.sessionId)?.delegation?.parentSessionId === sid);
+    const delegation = readSessions(scratch)[child.sessionId]?.delegation;
+    t.ok('子会話に管理元と親と委譲番号を保存する',
+      delegation?.manager === 'pleiad' && delegation.parentSessionId === sid && delegation.taskId === reply.taskId);
+    t.ok('一覧に親を返す', sessions.find(s => s.id === child.sessionId)?.delegation?.parentSessionId === sid);
     t.ok('タスクと子会話で整形したタイトルが一致する', child.title === '子の 短い 名前' && sessions.find(s => s.id === child.sessionId)?.title === child.title);
     const ends = c.events.filter(e => e.type === 'turnEnd');
     t.ok('子の会話の turnEnd には delegated が付き、親には付かない',

@@ -132,8 +132,10 @@ export default async function (t) {
     t.ok('全体の設定の変更が、次のターンから始まっている会話に効く', turn.outcome === 'ok' && record.report.owners.mcp === 'ply'
       && record.report.entries.find(e => e.name === 'fixture')?.status === 'connected' && await count() === beforeFollow + 1, JSON.stringify(record.report.owners));
     t.ok('反映したことを記録する（開始時刻は保つ）', typeof record.refreshedAt === 'string' && record.startedAt === followStarted);
+    t.ok('設定の反映通知には変更者を追加しない', client.events.some(e => e.type === 'contextRefreshed'
+      && e.sessionId === fs1.sessionId && e.settings === true && !('by' in e)));
     const history = readSessions(dataDir)[fs1.sessionId]?.history ?? [];
-    t.ok('反映したことが会話の履歴に残る', history.some(h => h.field === 'context' && h.reasonKey === 'contextSettingsApplied'), JSON.stringify(history).slice(0, 400));
+    t.ok('反映したことが会話の履歴に残る', history.some(h => h.field === 'context' && h.by === 'pleiad' && h.reasonKey === 'contextSettingsApplied'), JSON.stringify(history).slice(0, 400));
     await client.cmd('setContextSettings', { cwd: follow, place: null, kind: 'mcp', value: { owner: 'ply', user: none, directory: { sources: ['claude'], excludePaths: [] }, disabled: ['fixture'] } });
     await client.runTurn({ ...fs1, prompt: 'echo:follow-3' }, { ms: 60_000 });
     record = await client.cmd('sessionContext', fs1);

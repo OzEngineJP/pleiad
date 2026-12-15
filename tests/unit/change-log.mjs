@@ -11,6 +11,8 @@ export default async function (t) {
     { at: '2026-09-30T00:04:00.000Z', by: 'ai', field: 'title', from: null, to: '会話の地図を筋と節にする', reason: null },
   ];
   const rows = changeRows(changes);
+  t.ok('新旧どちらの管理元でも内部の変更を表示しない',
+    changeRows([{ ...changes[2], by: 'pleiad' }, changes[2]]).length === 0);
   t.ok('内部の記録（context・parent）は出さない', rows.length === 3 && rows.every(r => r.field !== 'context'));
   t.ok('新しい順', rows[0].field === 'title' && rows.at(-1).at === changes[0].at);
   t.ok('前 → 後。空は「なし」', rows.at(-1).from === 'なし' && rows.at(-1).to === '進行中' && rows[1].from === '進行中' && rows[1].to === '保留');

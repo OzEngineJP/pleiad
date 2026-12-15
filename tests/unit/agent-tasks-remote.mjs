@@ -332,6 +332,9 @@ export default async function (t) {
             const remote = normalizeRequester(wire);
             if (side === '旧ホスト') return { task: { taskId: ID(50), status: 'running' } };
             issued = await manager.call('remote:d:conv', 'pleiad_delegate', { ...args, remote });
+            const stored = JSON.parse(new Map(hooked.taskStorage.loadRows()).get(issued.taskId));
+            t.ok(side + ' の依頼でも委譲元と子会話を新しい管理元名で保存する',
+              stored.manager === 'pleiad' && stored.parentSessionId === 'remote:d:conv' && stored.sessionId === manager.get(issued.taskId).sessionId);
             return { task: issued };
           };
           const result = await rd.delegate({ owner: 'conv', args: { host: 'desk2', backend: 'fake', kind: 'mechanical', task: 'hello' }, lng: 'ja' });
