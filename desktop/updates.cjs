@@ -4,6 +4,10 @@ const { EventEmitter } = require('node:events');
 const { t } = require('./i18n.cjs');
 const { KINDS, releaseKind } = require('./release-channel.cjs');
 
+// 裏の自動確認と利用者の操作が重なっただけなら、断らずに終わるのを待つ。長く占有しているときだけ update.busy にする
+const UPDATE_BUSY_DRAIN_MS = 4000;
+const UPDATE_BUSY_WAIT_SLICE_MS = 100;
+
 /**
  * 設定が無いときの更新のチャンネル。入っている版の種類（α の版は α、β の版は β、正式な版は安定版）。
  * 前の版はこの値を知らないので、α を外した利用者の updates.json を前の版が読んでも（channel: 'alpha'）、前の版は自分の既定に戻る
@@ -105,13 +109,28 @@ class Updates extends EventEmitter {
     // 見つけた版を利用者の操作待ちで出している間は確認し直さない（案内が一瞬消える）
     if (!this.enabled || this.busy || this.state.phase === 'available') return false;
     if (this.lastAttempt && Date.now() - this.lastAttempt < minGap) return false;
-    try { await this.command('check'); } catch { /* state に出ている */ }
+    try { await this.command('check', undefined, { automatic: true }); } catch { /* state に出ている */ }
     return true;
   }
-  async command(action, value) {
+  async command(action, value, { automatic = false } = {}) {
     if (action === 'status') return this.snapshot();
-    if (this.busy) throw new Error(t('update.busy'));
+    if (this.busy) {
+      // 待つのは裏の自動確認だけ。ダウンロード・入れ替えへ進んだら長いので、今までどおりすぐ断る
+      const drainable = () => this.busyDrainable && !['downloading', 'installing'].includes(this.state.phase);
+      if (!drainable()) throw new Error(t('update.busy'));
+      const deadline = Date.now() + UPDATE_BUSY_DRAIN_MS;
+      while (this.busy && drainable() && Date.now() < deadline) {
+        const remaining = deadline - Date.now();
+        await new Promise(resolve => {
+          const done = () => { clearTimeout(timer); this.off('update-idle', done); resolve(); };
+          const timer = setTimeout(done, Math.min(UPDATE_BUSY_WAIT_SLICE_MS, remaining));   // wait: 自動確認の終わりか短い期限
+          this.on('update-idle', done);
+        });
+      }
+      if (this.busy) throw new Error(t('update.busy'));
+    }
     this.busy = true;
+    this.busyDrainable = automatic && action === 'check';
     try {
       if (action === 'dismiss') { this.patch({ notice: false }); return this.snapshot(); }
       if (action === 'preferences') {
@@ -176,7 +195,7 @@ class Updates extends EventEmitter {
     } catch (e) {
       if (action !== 'preferences' && ['checking', 'downloading', 'error'].includes(this.state.phase)) this.patch({ phase: 'error', error: updateError(e, this.authenticated) });
       throw e;
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.busyDrainable = false; this.emit('update-idle'); }
   }
   /** 橋の版を見つけた。準備済み（ready）の版と同じなら、その状態のまま置く（electron-updater の recheck と同じ） */
   offerBridge(offer, ready) {

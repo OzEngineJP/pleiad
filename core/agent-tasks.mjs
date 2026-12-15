@@ -295,6 +295,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   const noticeRetryAt = new WeakMap(), noticeFailureShown = new Set();
   const live = new Map(), notices = new Set(), noticeOwners = new Set(), waited = new Map(), silenceNotices = new Set(), silenceWaiting = new Map(), listeners = new Set();
+  // pleiad_delegate の prepare（子の会話を作る・worktree を切る）の最中。行はまだ無いので、更新の門のドレインだけが見る
+  const pendingPrepares = new Map();
   // 外から起きた子のターン（人の送信・Chrome を戻した続き・再開・別の会話からの送信）。
   // joiners: 走っている回（結果の確定の前）に合流して走るターンの数（taskId -> 数）。回の結果の確定は、これが 0 になるまで待つ
   // closing: 走っている回が結果の確定に入った（server の finishChild が closeRun を呼んだ）taskId。この後に来たターンは、回が終わるのを待って次の回で受ける
@@ -1274,7 +1276,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       const add = (taskId, settling) => {
         if (out.get(taskId)?.settling) return;
         const r = records[taskId];
-        out.set(taskId, { taskId, sessionId: r?.sessionId ?? null, parentSessionId: r?.parentSessionId ?? null, title: r?.title ?? null, settling });
+        out.set(taskId, { taskId, sessionId: r?.sessionId ?? null, parentSessionId: r?.parentSessionId ?? null, title: r?.title ?? null, settling,
+        status: r?.status ?? null, preparing: live.has(taskId) && r?.status === 'queued' });
       };
       for (const id of [...notices, ...silenceNotices, ...backgroundNotices, ...commandNotices.values()]) add(id, true);
       for (const r of index.rows()) if (r.notification === 'delivering' || (!preserve && r.notification === 'pending')) add(r.taskId, true);
@@ -1299,6 +1302,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         if (records[id] ? blocking(records[id]) : !preserve) add(id, false);
       }
       for (const r of index.rows()) if (!out.has(r.taskId) && blocking(r)) add(r.taskId, false);
+      for (const pending of pendingPrepares.values()) {
+        if (!out.has(pending.taskId)) out.set(pending.taskId, { taskId: pending.taskId, sessionId: null, parentSessionId: pending.parentSessionId,
+          title: pending.title, settling: false, status: 'preparing', preparing: true });
+      }
       return [...out.values()];
     },
     blocksRestart(preservedTasks, handover) { return this.restartBlockers({ preservedTasks, handover }).length > 0; },
@@ -1765,7 +1772,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           const parent = Object.values(records).find(r => r.sessionId === owner);
           const depth = (parent?.depth ?? 0) + 1;
           const taskId = `ply-task-${crypto.randomUUID()}`;
-          const prepared = await prepare(owner, args, taskId, signal);
+          pendingPrepares.set(taskId, { taskId, parentSessionId: owner, title: args.title ?? null });
+          let prepared;
+          try { prepared = await prepare(owner, args, taskId, signal); }
+          finally { pendingPrepares.delete(taskId); }
           try {
           if (signal?.aborted) throw new Error(agentT(locale, 'tasks.aborted'));
           const row = { ...prepared, taskId, parentSessionId: owner, manager: 'ply', depth, task: args.task, title: args.title, ...(args.context !== undefined ? { context: args.context } : {}),

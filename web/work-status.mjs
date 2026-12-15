@@ -168,7 +168,7 @@ export function createClientWorkStatus(dependencies) {
     dependencies.activity.sync();
     dependencies.paintSettingsNotice();
     // 今更新すると引き継げない会話（ターンの updateStops）を、更新の促しと「入れて再起動」のそばの印へ（docs/specs/host.md）
-    dependencies.updatesUi?.setRunningTurns?.(dependencies.state.work.turns ?? []);
+    dependencies.updatesUi?.setRunningTurns?.(dependencies.state.work.turns ?? [], dependencies.state.work.updateStops);
     if (changed) dependencies.renderSessions();
     // バックグラウンドはこの会話の分だけ稼働表示に出す。他所の分は一覧の行に付く
     dependencies.syncWorkEntry();
