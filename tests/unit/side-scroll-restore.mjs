@@ -30,7 +30,10 @@ function createSide(options) {
   const state = options.state;
   const side = createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
     update: ({ entries, paint }) => {
+      state.entries = entries;
+      state.rows = new Map();
       for (const row of paint(entries, 0)) {
+        if (row.dataset.session) state.rows.set(row.dataset.session, row);
         const host = row.sidebarContent ?? row;
         if (host.sidebarParts) host.replaceChildren(...host.sidebarParts.map(partNode));
       }
@@ -83,6 +86,7 @@ function installDom() {
 
 export default async function (t) {
   const env = installDom();
+  const now = Date.now;
   try {
     const state = { syncs: [], reveals: [], revealResult: undefined, max: Infinity };
     const side = createSide({ state });
@@ -95,6 +99,29 @@ export default async function (t) {
     side.setDirectory({ hosts: [{ id: OWN, name: 'この PC', state: 'ready' }], channels: [], bots: [] });
     const rows = Array.from({ length: 40 }, (_, i) => ({ id: `s${i}`, title: `会話 ${i}`, lastModified: 1000 - i }));
     const paint = (currentId = 's20') => side.render(rows, { statuses: [], threads: [], currentId, currentHostId: OWN });
+    // 分の境目で相対時刻の更新が入らないようにする。
+    const instant = now();
+    Date.now = () => instant;
+    side.render(rows, { currentId: 's1' });
+    const entries = state.entries;
+    side.render(rows, { currentId: 's35' });
+    const selected = entries.filter(e => e.item?.selected);
+    t.ok('選択のみなら並びを保ち、新しい選択行までスクロールする',
+      state.entries === entries && selected.length === 1 && selected[0].item.key === 's:s35'
+      && state.reveals.at(-1) === selected[0].index);
+    const old = state.rows.get('s1'), next = state.rows.get('s35');
+    t.ok('前後の行の見た目と読み上げの選択を一緒に移す',
+      !old.classList.contains('sel') && old.getAttribute('aria-selected') === 'false' && !old.getAttribute('aria-current')
+      && next.classList.contains('sel') && next.getAttribute('aria-selected') === 'true' && next.getAttribute('aria-current') === 'page');
+    side.render(rows, { currentId: 's1', unreadIds: new Set(['s35']) });
+    t.ok('未読が変われば一覧を組み直す', state.entries !== entries);
+    const family = [rows[0], { ...rows[1], parent: { sessionId: 's0' } }, rows[2]];
+    side.render(family, { currentId: 's2' });
+    const collapsed = state.entries;
+    side.render(family, { currentId: 's1' });
+    t.ok('子を選ぶと親子を展開して子の行へ移る', state.entries !== collapsed
+      && state.entries[state.reveals.at(-1)]?.item?.key === 's:s1');
+    Date.now = now;
     paint();
 
     // 一覧を大きくスクロールした（scroll の知らせで写しが付いてくる）
@@ -131,6 +158,7 @@ export default async function (t) {
     t.ok('一覧の長さが変わらなければ元の位置を保つ', root.scrollTop === 1000 && state.syncs.at(-1) === 1000,
       'scrollTop=' + root.scrollTop + ' sync=' + state.syncs.at(-1));
   } finally {
+    Date.now = now;
     env.restore();
   }
 }
