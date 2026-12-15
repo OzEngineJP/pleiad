@@ -427,7 +427,7 @@ export function createMainConversationSelection(ports) {
       // （後で作る別の会話に紛れ込まない。届いたら "" の下書きに積む）
       if (state.current === null && !fresh && !ports.creatingSession) chatAttach.adoptOwner(null, "");
       state.current = id;
-      ports.watchTaskRoot(id);
+      ports.watchTaskRoot(id, targetHost);
       ports.taskChromeRows.clear(); ports.chromeWindowRows = [];
       if (fresh) ports.adoptUploads(id);
       state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
@@ -536,7 +536,7 @@ export function createMainConversationSelection(ports) {
       if (delegation.taskId && ports.taskById(delegation.taskId)?.sessionId !== child) taskIds.push(delegation.taskId);
       child = delegation.parentSessionId;
     }
-    const requested = sessionStore.tasks(taskIds).catch(() => []);
+    const requested = sessionStore.tasks(taskIds, { hostId: ownHostIdOrNull() }).catch(() => []);
     if (state.current !== route.root) {
       // 別の根の会話のモーダルを残さない。閉じる動きは読み込みと並べ、このあとモーダルを開き直す前に閉じ終わらせる
       const closing = dialog.open ? closeDialog(dialog) : null;
@@ -549,7 +549,7 @@ export function createMainConversationSelection(ports) {
     if (ticket.stale() || state.current !== route.root) return false;
     if (rows.length) {
       ports.watchTaskRoot(route.root);
-      ports.taskIndex.add(route.root, rows);
+      ports.taskIndex.forHost().add(route.root, rows);
     }
     const key = `t:${route.taskId}`;
     // 上書きされた古い会話（タスクが今の子として指す会話が別）・まだ行が無い子は開けない。根の会話だけを開いたままにする
@@ -741,7 +741,7 @@ export function createMainConversationSelection(ports) {
     }
     if (ports.panels.isContextOpen()) ports.refreshContextInfo().catch(() => {});
     if (ports.rightPane.isOpen() || $('workDialog').open) ports.refreshTaskChromeWindows();
-    void ports.loadTaskCards(id);
+    void ports.loadTaskCards(id, { force: false });
     thread.classList.toggle("branched", ports.branches.has(id));   // 枝があるとき、筋は「今いる枝」として青く太い
     if (ports.isRunningHere()) activity.show(activity.text || ACTIVITY_LABEL.running);   // 走っている会話を開いたら末尾に弧
     else if (behindHere() || ports.backgroundCounts().live) activity.show(t("activity.waitingBackground"));     // ターンは終わったが裏の子が残っている会話は衛星（待てないものだけなら印なし）

@@ -4,7 +4,7 @@
 import { EVENTS } from '../../core/protocol.mjs';
 import { BACKEND_EVENTS } from '../../core/backends/contract.mjs';
 import { REMOTE_EVENT_POLICY, remoteEventPolicy } from '../../web/client-wire/remote-events.mjs';
-import { onRemoteHostMessage } from '../../web/client-wire/hosts.mjs';
+import { handleOtherHostSessionEvent, onRemoteHostMessage } from '../../web/client-wire/hosts.mjs';
 import { app } from '../../web/client-app.mjs';
 
 export const name = 'remote-event-policy';
@@ -33,17 +33,36 @@ export default async function (t) {
   t.ok('表に無い種類は、会話の出来事として扱う（今までの動き）', remoteEventPolicy('newThingChanged') === 'session');
 
   // 表のとおりに onRemoteHostMessage が動く: 通す種類は onEvent へ（hostId つき）、捨てる種類は渡さない
-  const seen = [];
+  const seen = [], settings = [], todos = [];
   const prevApp = { ...app };
   Object.assign(app, {
     onEvent: (ev, replay, host) => { seen.push({ type: ev.type, hostId: ev.hostId, host }); },
-    hostRouter: { recordEvent: () => {}, currentHostId: 'local' },
+    hostRouter: { recordEvent: () => {}, currentHostId: 'local', matchesCurrent: host => host === 'local' },
+    cards: { receiveTaskSettings: (ev, host) => settings.push([ev.taskId, host]) },
+    sessionTodo: { onEvent: (ev, host) => todos.push([ev.sessionId, host]) },
     approvals: { apply: () => false },
     state: { current: null, runningIds: new Set() },
     sys: () => {},
   });
   try {
     const sendOf = (type, extra) => { seen.length = 0; onRemoteHostMessage('cloudorgzzzzzzzzzzzhrk7qn5', { kind: 'event', event: { type, ...extra } }); return seen.slice(); };
+    const remote = 'cloudorgzzzzzzzzzzzhrk7qn5';
+    const withoutId = sendOf('agentTaskChanged', { taskId: 'one' });
+    const withId = sendOf('agentTaskChanged', { taskId: 'two', sessionId: 's1' });
+    t.ok('委譲の設定変更は会話番号の有無によらず送信元を添えてカードだけに渡す',
+      remoteEventPolicy('agentTaskChanged') === 'special' && !withoutId.length && !withId.length
+      && JSON.stringify(settings) === JSON.stringify([['one', remote], ['two', remote]]), JSON.stringify(settings));
+
+    app.state.current = 's1';
+    const todo = { type: 'todosChanged', sessionId: 's1' };
+    t.ok('同じ番号の別ホストの出来事は隔離し、会話の ToDo だけ通知元に印を残す',
+      handleOtherHostSessionEvent(todo, remote)
+      && handleOtherHostSessionEvent({ ...todo, scopeKind: 'bot' }, remote)
+      && handleOtherHostSessionEvent({ ...todo, type: 'text.delta' }, remote)
+      && !handleOtherHostSessionEvent(todo, 'local')
+      && !handleOtherHostSessionEvent({ ...todo, sessionId: 's2' }, remote)
+      && JSON.stringify(todos) === JSON.stringify([['s1', remote]]));
+    app.state.current = null;
     const wrong = [];
     for (const [type, policy] of Object.entries(REMOTE_EVENT_POLICY)) {
       if (policy === 'special') continue;

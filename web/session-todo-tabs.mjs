@@ -1,3 +1,4 @@
+import { isOtherHost, placeKey } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 
 const storageKey = 'pleiad.todoTabs';
@@ -111,8 +112,9 @@ export function createTodoTabs({ invoke, showNative, frame, openLink, login, mou
     if (active.key === ref.key) activate(tabRefs[index - 1] ?? conversation, { focus: true });
     else { requestFocus = true; drawTabs(); }
   }
-  function load(id, visible) {
-    if (sessionId === id && !directBotMode) return;
+  function load(session, visible, fresh = false, hostId = null) {
+    const id = session && isOtherHost(hostId) ? placeKey(hostId, session) : session;
+    if (sessionId === id && !directBotMode && !fresh) return;
     directBotMode = false;
     sessionId = id;
     const owner = id ? botRef?.() : null;

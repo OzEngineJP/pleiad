@@ -139,7 +139,6 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
 
     return {
       cache, read,
-      reset() { cache.invalidate(); loads.clear(); generation++; },
       invalidate(task) {
         if (!task) { generation++; loads.clear(); return cache.invalidate(); }
         for (const id of cache.keys()) {
@@ -153,8 +152,15 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     };
   }
 
-  const trees = createTreeReader();
-  const outlines = createTreeReader({ outline: true });
+  // 保存済み・読み込み中の木と無効化の世代はホストごとに持つ。
+  const readers = new Map();
+  function taskReaders(hostId) {
+    if (!readers.has(hostId)) {
+      const target = hostId ? { hostId } : {};
+      readers.set(hostId, { trees: createTreeReader(target), outlines: createTreeReader({ ...target, outline: true }) });
+    }
+    return readers.get(hostId);
+  }
 
   function invalidateVocab(backend) {
     models.invalidate(key => !backend || JSON.parse(key)[0] === backend);
@@ -217,7 +223,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     reconnect() {
       header = null;
       modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitStatus.invalidate(); folders.invalidate(); usageReads.invalidate();
-      gitRoots.clear(); trees.reset(); outlines.reset(); lineages.invalidate();
+      gitRoots.clear(); lineages.invalidate();
     },
     connections,
     gitStatus: (args, { cwd = args.cwd, fresh = false } = {}) => gitStatus.get([{ ...args, fresh }, cwd ?? ''], { refresh: fresh }),
@@ -230,16 +236,17 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
         return affects(args, value, gitRoots.get(args.cwd));
       });
     },
-    taskTree: id => restricted() ? Promise.resolve(null) : trees.cache.get(id),
+    taskTree: (id, { hostId } = {}) => restricted() ? Promise.resolve(null) : taskReaders(hostId).trees.cache.get(id),
     // いくつかの会話の木を 1 回に読む（id -> 行の Map）。持っている分は読み直さない
-    taskTrees: (ids, options) => trees.read(ids, options),
+    taskTrees: (ids, options) => taskReaders(options?.hostId).trees.read(ids, options),
     // いくつかの会話の木の骨組み（taskId・親・子の会話・状態・題・時刻だけの短い行）を 1 回に読む。補助パネルを閉じている間の入口の数に使う
-    taskOutlines: (ids, options) => outlines.read(ids, options),
-    invalidateTaskTrees(task) {
+    taskOutlines: (ids, options) => taskReaders(options?.hostId).outlines.read(ids, options),
+    invalidateTaskTrees(task, { hostId } = {}) {
+      const { trees, outlines } = taskReaders(hostId);
       trees.invalidate(task);
       outlines.invalidate(task);
     },
-    tasks: async ids => restricted() || !ids.length ? [] : await request('agentTasks', { taskIds: ids }) ?? [],
+    tasks: async (ids, { hostId } = {}) => restricted() || !ids.length ? [] : await request('agentTasks', { taskIds: ids, ...(hostId ? { hostId } : {}) }) ?? [],
     lineage: id => restricted() ? Promise.resolve(null) : lineages.get(id),
     invalidateLineage: () => lineages.invalidate(),
     invalidateLineageHistory(id) {

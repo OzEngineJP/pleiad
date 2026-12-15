@@ -402,7 +402,7 @@ export function createClientWorkDetail(dependencies) {
       item,
       running: Boolean(item.childId) && dependencies.state.runningIds.has(item.childId),
       approval: Boolean(item.childId) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === item.childId),
-      grandchild: Boolean(item.childId) && dependencies.allTasks().some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
+      grandchild: Boolean(item.childId) && dependencies.allTasks(undefined, dependencies.bg.scope?.hostId).some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
     });
     if (!plan.show) return;
     if (plan.via === 'cancelAgentTask') {
@@ -884,17 +884,21 @@ export function createClientWorkDetail(dependencies) {
     if (!mc.ready) { mc.instrStale = true; return; }
     if (mc.instrBusy) { mc.instrAgain = true; return; }
     mc.instrBusy = true;
-    dependencies.conversationSupport.instructions(mc.owner.item.taskId)
+    readInstructions(mc.owner.item)
       .then((r) => { if (dependencies.modalChild === mc) mc.view.syncInstructions(r.instructions ?? []); })
       .catch(() => {})
       .finally(() => { mc.instrBusy = false; if (mc.instrAgain && dependencies.modalChild === mc) { mc.instrAgain = false; refreshModalInstructions(); } });
+  }
+
+  function readInstructions(item) {
+    return dependencies.conversationSupport.instructions(item.taskId, dependencies.bg.scope?.hostId);
   }
 
   function readVisibleInstructions(item) {
     // These messages are part of the visible child timeline. A revision of zero
     // means the task has no additional instructions to place in that timeline.
     return item.instructionRevision === 0 ? { instructions: [] }
-      : dependencies.conversationSupport.instructions(item.taskId);
+      : readInstructions(item);
   }
 
   /**

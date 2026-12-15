@@ -1,3 +1,4 @@
+import { ownHostIdOrNull } from './host-ref.mjs';
 import { runMark, stillMark } from "./arc.mjs";
 import { t } from "./i18n.mjs";
 // 委譲のタスクの行を画面に持つ（docs/specs/host.md）。
@@ -44,6 +45,37 @@ export function tasksToFetch({ cards, live = [], prevLive = new Map(), sessionId
 export function staleTasks(rows, live = []) {
   const now = new Set(live.map(r => r.taskId));
   return rows.filter(r => (LIVE.has(r.status) || UNDELIVERED.has(r.notification)) && !now.has(r.taskId)).map(r => r.taskId);
+}
+
+// 会話番号と委譲番号はホスト内でだけ一意。監視・実行中の配信・表示用の行を同じ単位で分ける。
+export function createHostTaskIndexes(store, repaint, currentHostId = ownHostIdOrNull) {
+  const indexes = new Map();
+  function forHost(hostId = ownHostIdOrNull()) {
+    if (!indexes.has(hostId)) {
+      const index = createTaskIndex({
+        taskTrees: (ids, options) => store.taskTrees(ids, { ...options, hostId }),
+        taskOutlines: (ids, options) => store.taskOutlines(ids, { ...options, hostId }),
+        tasks: ids => store.tasks(ids, { hostId }),
+        invalidateTaskTrees: item => store.invalidateTaskTrees(item, { hostId }),
+      });
+      if (repaint) index.subscribe(repaint);
+      indexes.set(hostId, index);
+    }
+    return indexes.get(hostId);
+  }
+  return {
+    forHost,
+    forScope: scope => forHost(scope?.hostId ?? currentHostId()),
+    update: (rows, hostId) => forHost(hostId).update(rows),
+    // 切断中に始まって終わった委譲は running に出ない。監視中だけ今読み直し、ほかは次に開くときに読む。
+    reconnect(hostId) {
+      const index = indexes.get(hostId);
+      if (!index) return;
+      store.invalidateTaskTrees(undefined, { hostId });
+      return index.refreshOutline();
+    },
+    dispose() { for (const index of indexes.values()) index.dispose(); indexes.clear(); },
+  };
 }
 
 /** One index for the main conversation, work dialog and channel threads. */
@@ -175,6 +207,7 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, tasks, inva
   }
 
   return {
+    askedTasks: new Set(),
     // outline: true なら、全部の行をまだ読んでいない子の骨組みの行（stub: true）も含める（入口の数・パネルの一覧）
     all: ({ outline = false } = {}) => outline ? [...merged.values(), ...stubRows().values()] : [...merged.values()],
     get: (id, { outline = false } = {}) => merged.get(id) ?? (outline ? stubRows().get(id) : undefined),
@@ -227,9 +260,9 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, tasks, inva
     refresh(ids = [...roots.keys()]) {
       return loadMany(ids.map(id => roots.get(id)).filter(Boolean), true);
     },
-    /** 木の骨組みを読み直す（全部の行は読まない） */
-    refreshOutline(ids = [...roots.keys()]) {
-      return loadOutline(ids.map(id => roots.get(id)).filter(Boolean), true);
+    /** 会話を開くときはそのホストの保存済みの骨組みを使い、明示的な更新では読み直す。 */
+    refreshOutline(ids = [...roots.keys()], { force = true } = {}) {
+      return loadOutline(ids.map(id => roots.get(id)).filter(Boolean), force);
     },
     update(rows = []) {
       if (disposed) return;
@@ -298,14 +331,14 @@ export function createClientTaskCards(dependencies) {
 
   let releaseTaskRoot;
 
-  let askedTasks;
-
-  function watchTaskRoot(id) {
-    if (id === taskRoot) return;
+  let taskRootHostId;
+  function watchTaskRoot(id, hostId = dependencies.currentHostId()) {
+    if (id === taskRoot && hostId === taskRootHostId) return;
+    taskRootHostId = hostId;
     const previous = releaseTaskRoot;
     taskRoot = id;
-    askedTasks.clear();
-    releaseTaskRoot = id ? taskIndex.watch([id], undefined, { load: false }) : undefined;
+    taskIndex.forHost(taskRootHostId).askedTasks.clear();
+    releaseTaskRoot = id ? taskIndex.forHost(hostId).watch([id], undefined, { load: false }) : undefined;
     previous?.();
   }
 
@@ -328,21 +361,13 @@ export function createClientTaskCards(dependencies) {
       cancelled: t('dialog.tasks.status.cancelled'), interrupted: t('dialog.tasks.status.interrupted'),
       stopUnconfirmed: t('dialog.tasks.status.stopUnconfirmed') };
     TASK_LIVE = new Set(['queued', 'running', 'cancelling']);
-    taskIndex = createTaskIndex({
-      taskTree: id => dependencies.sessionStore.taskTree(id),
-      taskTrees: ids => dependencies.sessionStore.taskTrees(ids),
-      taskOutlines: ids => dependencies.sessionStore.taskOutlines(ids),
-      tasks: ids => dependencies.sessionStore.tasks(ids),
-      invalidateTaskTrees: item => dependencies.sessionStore.invalidateTaskTrees(item),
-    });
-    askedTasks = new Set();
-    taskIndex.subscribe(() => {
+    taskIndex = createHostTaskIndexes(dependencies.sessionStore, () => {
       if (taskPaintPending) return;
       taskPaintPending = true;
       queueMicrotask(() => { taskPaintPending = false; repaintTasks(); });
-    });
+    }, dependencies.currentHostId);
     addEventListener('pagehide', event => { if (!event.persisted) taskIndex.dispose(); });
-    return { TASK_STATUS, TASK_LIVE, taskIndex, askedTasks };
+    return { TASK_STATUS, TASK_LIVE, taskIndex };
   }
 
   let channelTaskListeners;
@@ -364,23 +389,26 @@ export function createClientTaskCards(dependencies) {
 
   let taskById;
 
-  function loadTaskCards(id) {
+  function loadTaskCards(id, options) {
     if (dependencies.state.current !== id || !id) return;
     watchTaskRoot(id);
-    askedTasks.clear();
+    taskIndex.forHost(taskRootHostId).askedTasks.clear();
     // 木の全部の行は、パネルを開いていても読まない。入口の数・一覧の構造に要る骨組みだけ読み、
     // 全部の行は、パネルに出している行・会話の中のカードの行を id で読む
-    return taskIndex.refreshOutline([id]);
+    return taskIndex.forHost(taskRootHostId).refreshOutline([id], options);
   }
 
-  function watchSessions(ids, { force = false } = {}) {
-    if (ids.length !== channelTaskRoots.length || ids.some(id => !channelTaskRoots.includes(id))) {
+  let channelHostId;
+  function watchSessions(ids, { force = false, hostId } = {}) {
+    if (hostId !== channelHostId || ids.length !== channelTaskRoots.length || ids.some(id => !channelTaskRoots.includes(id))) {
       const previous = releaseChannelTasks;
+      taskIndex.forHost(hostId).askedTasks.clear();
+      channelHostId = hostId;
       channelTaskRoots = ids;
-      releaseChannelTasks = taskIndex.watch(ids, undefined, { load: false, outline: !force });
+      releaseChannelTasks = taskIndex.forHost(hostId).watch(ids, undefined, { load: false, outline: !force });
       previous?.();
     }
-    if (force) void taskIndex.refreshOutline(ids);
+    if (force) void taskIndex.forHost(hostId).refreshOutline(ids);
     notifyWatchers();
   }
 
@@ -392,11 +420,11 @@ export function createClientTaskCards(dependencies) {
     if (dependencies.$('workDialog').open) dependencies.renderBackground();
   }
 
-  function receiveTaskSettings(ev) {
+  function receiveTaskSettings(ev, hostId = ownHostIdOrNull()) {
     if (ev.type !== 'agentTaskChanged') return false;
     // 終わったタスクは running に載らないため、既知の行を取り直す。
-    dependencies.sessionStore.invalidateTaskTrees(ev);
-    void taskIndex.fetch([ev.taskId], { known: true });
+    dependencies.sessionStore.invalidateTaskTrees(ev, { hostId });
+    void taskIndex.forHost(hostId).fetch([ev.taskId], { known: true });
     return true;
   }
 
@@ -406,13 +434,13 @@ export function createClientTaskCards(dependencies) {
     /** Channels の画面の委譲カード（スレッドの作業ログ）の置き場 → そのスレッドの範囲。card → { scope, sessionId, backend }（linkDelegateCard が覚える） */
     channelRoots = new Map();
     cardCtx = new WeakMap();
-    allTasks = taskIndex.all;
-    taskById = taskIndex.get;
+    allTasks = (options, hostId = dependencies.currentHostId()) => taskIndex.forHost(hostId).all(options);
+    taskById = (id, options, hostId = dependencies.currentHostId()) => taskIndex.forHost(hostId).get(id, options);
     return { channelTaskListeners, channelRoots, cardCtx, allTasks, taskById };
   }
 
   return {
-    belongsHere, subagentsHere, subagentLive, stateMark, taskRoot, watchTaskRoot,
+    belongsHere, subagentsHere, subagentLive, stateMark, get taskRoot() { return taskRoot; }, watchTaskRoot,
     mountTaskIndex, delegateRoots, notifyWatchers, loadTaskCards, watchSessions, repaintTasks,
     taskSubscriptions, receiveTaskSettings,
   };

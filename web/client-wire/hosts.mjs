@@ -27,6 +27,7 @@ function declareMainWatch(hostId, send) {
   const router = app.hostRouter;
   const sessionId = router ? (router.matchesCurrent(hostId, router.currentSessionId) ? router.currentSessionId : '') : app.state?.current || '';
   send('watchSession', { sessionId }).catch(() => {});
+  app.taskIndex.reconnect(hostId);
 }
 
 export function wireHosts({ protocolVersion }) {
@@ -238,6 +239,14 @@ function recordRemoteTurnMarks(hostId, turns) {
   for (const [id, mark] of marks) if (mark.hostId === hostId && !seen.has(id)) marks.delete(id);
 }
 
+/** 開いている会話と同じ番号でも別ホストの出来事は混ぜない。会話の ToDo だけは通知元に印を残す。 */
+export function handleOtherHostSessionEvent(ev, sourceHost) {
+  if (!ev.sessionId || ev.sessionId !== app.state.current || !app.hostRouter) return false;
+  if (app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return false;
+  if (ev.type === 'todosChanged' && ev.scopeKind !== 'bot') app.sessionTodo.onEvent(ev, sourceHost);
+  return true;
+}
+
 /** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
 export function onRemoteHostMessage(hostId, m) {
   if (!m || m.kind === 'ready') return;
@@ -251,7 +260,9 @@ export function onRemoteHostMessage(hostId, m) {
       return;
     }
     // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない。今開いている会話の実行中だけ追う
+    if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
     if (ev.type === 'running') {
+      app.taskIndex.update(ev.tasks, hostId);
       recordRemoteTurnMarks(hostId, ev.turns);
       if (app.hostRouter.currentHostId === hostId && app.state.current) {
         const active = Array.isArray(ev.turns) && ev.turns.some(turn => turn.sessionId === app.state.current);

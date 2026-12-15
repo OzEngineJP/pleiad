@@ -15,7 +15,7 @@ import { reloadForVersion } from './connection-status.mjs';
 import { escText, html } from './client-format.mjs';
 import { wireComposer } from './client-wire/composer.mjs';
 import { subscribeRuntimeHost, wireRuntime } from './client-wire/runtime.mjs';
-import { wireHosts } from './client-wire/hosts.mjs';
+import { handleOtherHostSessionEvent, wireHosts } from './client-wire/hosts.mjs';
 import { enterPlus, wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
 import { wireHistory } from './client-wire/history.mjs';
@@ -86,12 +86,12 @@ if (app.plusBrowser) {
   connect();
 }
 function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
-  if (ev.sessionId && ev.sessionId === app.state.current && app.hostRouter && !app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return;
+  if (handleOtherHostSessionEvent(ev, sourceHost)) return;
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay, sourceHost)) return;
   if (app.notificationEvents.inboxChanged(ev)) return;
-  if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev); return; }
+  if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev, sourceHost); return; }
   if (ev.type?.startsWith('shell.')) return app.chatShell.receiveShell(ev);
   if (app.notificationEvents.completion(ev, replay)) return;
   if (ev.type === 'outbox') return app.chatDelivery.receiveOutbox(ev);

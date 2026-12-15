@@ -8,6 +8,7 @@ import { createClientWorkDetail } from '../work-detail.mjs';
 import { createRoot } from '../generated/react.mjs';
 import { mountHistoryView } from '../conversation-presentation.mjs';
 import { createConversationBrowserWindows } from '../ui/side-tools/browser-windows.mjs';
+import { ownHostIdOrNull } from '../host-ref.mjs';
 import { app } from '../client-app.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
@@ -21,6 +22,7 @@ export function wireWork() {
   // 詳細はメインパネルと同じ部品（筋・節・発言者と時刻・考えた内容・ツールカード・画像）で描く（docs/design-system.md）。
 
   app.cards = createClientTaskCards({
+    currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     get $() { return app.$; },
     get activity() { return app.activity; },
     get paintDelegateCards() { return app.paintDelegateCards; },
@@ -32,10 +34,10 @@ export function wireWork() {
     get thread() { return app.thread; },
   });
   ({
-    belongsHere: app.belongsHere, subagentsHere: app.subagentsHere, subagentLive: app.subagentLive, stateMark: app.stateMark, taskRoot: app.taskRoot, watchTaskRoot: app.watchTaskRoot,
+    belongsHere: app.belongsHere, subagentsHere: app.subagentsHere, subagentLive: app.subagentLive, stateMark: app.stateMark, watchTaskRoot: app.watchTaskRoot,
     delegateRoots: app.delegateRoots, notifyWatchers: app.notifyWatchers, loadTaskCards: app.loadTaskCards, watchSessions: app.watchSessions, repaintTasks: app.repaintTasks,
   } = app.cards);
-  ({ TASK_STATUS: app.TASK_STATUS, TASK_LIVE: app.TASK_LIVE, taskIndex: app.taskIndex, askedTasks: app.askedTasks } = app.cards.mountTaskIndex());
+  ({ TASK_STATUS: app.TASK_STATUS, TASK_LIVE: app.TASK_LIVE, taskIndex: app.taskIndex } = app.cards.mountTaskIndex());
   /** browser.chromeWindows の行そのまま（この会話と直接の子。入口の窓数と ⋯ の一覧が読む）。会話を替えたら捨てる */
   app.chromeWindowRows = [];
   app.conversationBrowserWindows = createConversationBrowserWindows({
@@ -155,12 +157,12 @@ export function wireWork() {
     isDelegateTool: app.isDelegateTool, clockIcon: app.clockIcon, goButton: app.goButton, watchValueWidth: app.watchValueWidth, linkDelegateCard: app.linkDelegateCard, routingNames: app.routingNames, routingLogo: app.routingLogo,
     paintDelegateCards: app.paintDelegateCards, paintDelegateStates: app.paintDelegateStates, cardNote: app.cardNote,
   } = createDelegateCards({
-    $: app.$, activeBackendId: app.activeBackendId, allTasks: app.allTasks, askedTasks: app.askedTasks, backgroundItems: app.backgroundItems, cachedVocabFor: app.cachedVocabFor, capsOf: app.capsOf, cardCtx: app.cardCtx, clockOf: app.clockOf,
+    $: app.$, activeBackendId: app.activeBackendId, backgroundItems: app.backgroundItems, cachedVocabFor: app.cachedVocabFor, capsOf: app.capsOf, cardCtx: app.cardCtx, clockOf: app.clockOf,
     clockText: app.clockText, closeChildChromeWindow: app.closeChildChromeWindow, closingChildWindows: app.closingChildWindows, conversationSupport: app.conversationSupport, delegateRoots: app.delegateRoots, elapsedText: app.elapsedText,
     hostMark: app.hostMark, labelOf: app.labelOf, loadVocab: app.loadVocab, markOf: app.markOf, modelText: app.modelText, get onboarding() { return app.onboarding; },
     openChildChromeWindow: app.openChildChromeWindow, openFromCard: app.openFromCard, openWork: app.openWork, get settingsConnection() { return app.settingsConnection; },
-    state: app.state, subagentToolsOf: app.subagentToolsOf, TASK_LIVE: app.TASK_LIVE, TASK_STATUS: app.TASK_STATUS, taskById: app.taskById, taskChromeRows: app.taskChromeRows, taskIndex: app.taskIndex,
-    get taskRoot() { return app.taskRoot; }, thread: app.thread, timeOf: app.timeOf,
+    state: app.state, subagentToolsOf: app.subagentToolsOf, TASK_LIVE: app.TASK_LIVE, TASK_STATUS: app.TASK_STATUS, taskChromeRows: app.taskChromeRows, taskIndex: app.taskIndex,
+    get taskRoot() { return app.cards.taskRoot; }, thread: app.thread, timeOf: app.timeOf,
   }));
 
   // ---- 委譲カードの振り分けの理由（docs/design-system.md）
