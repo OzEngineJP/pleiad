@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { listThreads } from '../../core/backends/codex-list.mjs';
 import {
   claudeOrigin, codexOrigin, claudeEntrypointOf, codexMetaOf, handoffUuidOf, readHead,
   createClaudeOrigins, createCodexOrigins,
@@ -116,6 +117,31 @@ export default async function (t) {
     await fs.writeFile(rollout, lines({ type: 'session_meta', payload: { id: 'x1', originator: 'codex_vscode', source: 'vscode' } }, { type: 'event_msg' }));
     const codex = createCodexOrigins();
     t.ok('行の originator をそのまま使う', (await codex.one({ id: 'x0', originator: 'agent-host', source: 'appServer' })).by === 'pleiad');
+    const rows = [];
+    const cases = [
+      ['pleiad', { by: 'pleiad' }],
+      ['agent-host', { by: 'pleiad' }],
+      ['pleiad-desktop', { by: 'external', place: 'app' }],
+      ['agent-host-cli', { by: 'external', place: 'terminal' }],
+      ['Pleiad', { by: 'pleiad' }],
+      ['Agent-Host', { by: 'pleiad' }],
+      ['AGENT-HOST', { by: 'pleiad' }],
+      ['other', { by: 'external', place: 'unknown' }],
+    ];
+    for (const [originator] of cases) {
+      const file = path.join(root, `session-${rows.length}.jsonl`);
+      await fs.writeFile(file, lines({ type: 'session_meta', payload: { originator } }));
+      rows.push({ id: originator, originator, path: rollout }, { id: `file-${originator}`, path: file });
+    }
+    const threads = await listThreads({ request: async method => {
+      t.ok('Codex の一覧を取得する', method === 'thread/list');
+      return { data: rows };
+    } });
+    const origins = await codex.lookup(threads);
+    for (const [id, origin] of cases) {
+      t.ok(`thread/list の ${id} を記録より優先する`, same(origins.get(id), origin));
+      t.ok(`一覧に作成元がなければ記録の ${id} で判定する`, same(origins.get(`file-${id}`), origin));
+    }
     t.ok('originator が無い行は rollout の先頭 session_meta から読む', (await codex.one({ id: 'x1', path: rollout })).place === 'vscode');
     await fs.rm(rollout);
     t.ok('読んだ rollout は覚える', (await codex.one({ id: 'x1', path: rollout })).place === 'vscode');
