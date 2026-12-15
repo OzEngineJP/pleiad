@@ -1,4 +1,4 @@
-// worktree を安全に消す。Pleiad の管理下かどうかを作業場所の台帳で確認し、登録されているものは worktrees.discard を使い、それ以外はこれを使う。
+// 手動で作った worktree 専用。Pleiad が作ったものは「台帳の外」も含め、元の作業場所の Git パネルで「片付ける」（worktrees.discard）を使う。未取り込みのコミットがある作業場所とブランチは残す。
 //
 //   node scripts/worktree-remove.mjs <worktree のパス> [--force]
 //
