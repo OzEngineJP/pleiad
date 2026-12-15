@@ -28,6 +28,12 @@ final class ShellBridgeTests: XCTestCase {
         XCTAssertEqual(e["closeCode"]?.int, 4404)
     }
 
+    func testReplyMatchesTheRequestIdAndPreservesTheResult() {
+        let result: JSON = ["displayName": "Example"]
+        let reply = ShellBridge.reply(id: 42, result: result)
+        XCTAssertEqual(reply, ["id": 42, "kind": "reply", "result": result])
+    }
+
     func testFailuresHaveTheCodesThePageTranslates() {
         let p = ShellBridge.failure(PairError("denied", "by user", closeCode: 4403))
         XCTAssertEqual(p.code, "denied")
