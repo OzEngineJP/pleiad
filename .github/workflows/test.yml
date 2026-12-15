@@ -225,7 +225,7 @@ jobs:
           }
           parallel_shards ${{ matrix.shard }} ${{ strategy.job-total }} 2
 
-  ui-web:
+  ui:
     needs: decision-ledger
     if: github.event_name != 'schedule'
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
@@ -235,6 +235,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.16.0'
@@ -244,24 +245,6 @@ jobs:
       - run: npm run test:web
         env:
           PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
-
-  ui-browser:
-    needs: decision-ledger
-    if: github.event_name != 'schedule'
-    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22.16.0'
-          cache: npm
-      - run: npm ci
-      - uses: ./.github/actions/install-chromium
-      - run: npm run build:web
       - name: Browser UI tests
         shell: bash
         run: |
@@ -283,14 +266,6 @@ jobs:
             echo '::warning::Chromium の通信経路が変わったため会話を開く試験を 1 回やり直す'
             node tests/browser/session-open.mjs
           fi
-
-  ui:
-    needs: [decision-ledger, ui-web, ui-browser]
-    if: always() && github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - run: test "${{ needs.decision-ledger.result }}" = success && test "${{ needs.ui-web.result }}" = success && test "${{ needs.ui-browser.result }}" = success
 
   # 毎晩の速さの比べ（compare:web）。1 本では約 31 分かかるので、block で 3 つに分けて並べて測り（ui-perf-measure）、
   # 3 つがそろってから ui-perf が 1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --shard・--judge。evaluation-release.yml の release-tests と同じ分け方）。
@@ -493,16 +468,13 @@ jobs:
             status=$?; pkill -x gnome-keyring-daemon || true; exit $status'
           # 止めるのは鍵束だけ。-f だと、同じ文字列を含むこの sh 自身も一緒に殺してしまう（exit 143）
 
-  # Windows のインストーラーの「戻す」の確認（Issue #134・PR-4w）。内部名を変えた版（新 GUID）が入った PC に、古い内部名の版を入れたとき、
-  # 新しい版が片付いて 1 つだけが残り、データが無傷なことを、試験用の 2 つの appId で本物の NSIS のインストーラーを作って確かめる
-  # （scripts/zero-downtime/revert/）。署名の秘密は使わない（無署名）。本物の Pleiad のインストール先・GUID には触れない。
-  # ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
-  windows-revert:
+  # 更新と旧版への復元は、それぞれ専用のアプリ識別子と保存先を使う。
+  # 同じ Windows でインストーラーの用意を共有し、レジストリの変更が重ならないよう順に試す。
+  windows-installers:
     needs: decision-ledger
     if: github.event_name != 'schedule' && github.event_name != 'pull_request'
-    name: windows-revert
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -523,26 +495,6 @@ jobs:
           path: temporary/revert/results.json
           if-no-files-found: warn
           retention-days: 7
-
-  # Windows のインストーラーの「進む」の確認（Issue #134・PR-7w）。改名前の内部名（旧 GUID）の版が入った PC に、新しい内部名の版を入れたとき、
-  # 旧い版が片付いて 1 つだけが残り、入れ先・全員用・ショートカット・タスクバーの固定が引き継がれ、データが無傷なことと、旧い版を消せなければ入れずに止まることを、
-  # 試験用の 2 つの appId で本物の NSIS のインストーラーを作って確かめる（scripts/zero-downtime/forward/）。署名の秘密は使わない（無署名）。
-  # 本物の Pleiad のインストール先・GUID・タスクバーには触れない。ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
-  windows-forward:
-    needs: decision-ledger
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
-    name: windows-forward
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.16"
-          cache: npm
-      - run: npm ci
-      - name: Prepare verified installer tools
-        run: node scripts/prepare-electron.mjs --release
       - name: Forward migration (older-name installed, then the new installer)
         run: node scripts/zero-downtime/forward/run.mjs --work temporary/forward
       - name: Upload forward results
@@ -556,10 +508,10 @@ jobs:
 
   # イベントごとに必要なジョブが全部通ったことを、1 つの名前にまとめる。リリースの ci-gate（scripts/release-ci-gate.mjs）が必須とするのはこのジョブだけで、
   # shard の数や matrix を変えても ci-gate は直さなくてよい。merge queue ではこの名前を必須の検査にして、全部の試験が main に入る直前にそろったことを見る。
-  # PR では test-pr・ui-web・ui-browser・ui・decision-ledger が通り重いジョブが飛ばされたこと、merge_group・push・手動ではその逆を scripts/ci-summary.mjs が確かめる。
+  # PR では test-pr・ui・decision-ledger が通り重いジョブが飛ばされたこと、merge_group・push・手動ではその逆を scripts/ci-summary.mjs が確かめる。
   # needs の結果が failure でも起きるように !cancelled() を入れる（入れなければ依存の失敗で summary 自身が走らず、fail か skipped かを区別しにくい）。
   test-summary:
-    needs: [decision-ledger, test-pr, test, safe-storage, ui-web, ui-browser, ui, browser, windows-revert, windows-forward]
+    needs: [decision-ledger, test-pr, test, safe-storage, ui, browser, windows-installers]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

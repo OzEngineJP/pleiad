@@ -67,7 +67,7 @@ for (const [jobId, job] of Object.entries(jobs)) {
 // 揺れで 1 本だけ落ちても赤にしないよう、どちらも --retry-failed 1（落ちたファイルだけを 1 回流し直す）で呼ぶ。
 for (const [id, option, args] of [
   ['browser', '', '${{ matrix.shard }} ${{ strategy.job-total }} 2'],
-  ['ui-browser', '--list pr ', '1 1 3'],
+  ['ui', '--list pr ', '1 1 3'],
 ]) {
   const job = jobs[id];
   const shards = job.strategy?.matrix?.shard;
