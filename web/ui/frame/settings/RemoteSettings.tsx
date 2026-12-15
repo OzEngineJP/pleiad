@@ -14,6 +14,7 @@ import { Input } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
+import { isPersonalKind } from '../../../workspace-key.mjs';
 import './remote-settings.css';
 
 export type RemoteSettingsSource = ReturnType<typeof createRemoteSettings>;
@@ -266,7 +267,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
             <Checkbox checked={w.enabled} disabled={pcBusy || w.reason !== null} data-workspace={w.id}
               ref={w.id === focusWorkspace ? focusBox : undefined}
               onChange={event => void source.requestPcWorkspace(thisPcId, w, event.currentTarget.checked)} />
-            <span>{w.kind === 'personal' ? t('settings.remote.workspaces.personal') : w.name}</span>
+            <span>{isPersonalKind(w.kind) ? t('settings.remote.workspaces.personal') : w.name}</span>
             {w.reason === 'pc_not_allowed' && <small>{t('settings.remote.workspaces.pcNotAllowed')}</small>}
           </label>)}
           {pcBusy && pcRows.length === 0 && <p className="hs-empty" role="status">{t('settings.remote.workspaces.loading')}</p>}

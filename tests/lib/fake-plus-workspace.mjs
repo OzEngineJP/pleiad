@@ -175,7 +175,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   fs.mkdirSync(dataDir, { recursive: true });
   const workspaceId = crypto.randomUUID();
   // ワークスペースの一覧（入れた順に GET /v1/tenants が返す）。個人は state.stage をそのまま使う（今までの試験が触る口）
-  const primary = { tenantId, workspaceId, dataDir, name: 'Personal', kind: 'personal', role: 'owner',
+  const primary = { tenantId, workspaceId, dataDir, name: 'Personal', kind: 'personal', role: 'owner', own: true,
     get stage() { return state.stage; } };
   const workspaces = new Map([[tenantId, primary]]);
   const extraDirs = [];
@@ -227,7 +227,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   /** 所属が外れた（組織から抜けた・ゲストの共有が解かれた）ことにする。中身は残す */
   const removeWorkspace = id => workspaces.delete(id);
   /** ブラウザー版のセッションが知る所属（GET /session と、作った後の POST /session/workspaces が返す形） */
-  const sessionTenants = () => [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role,
+  const sessionTenants = () => [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role, own: item.own === true,
     ...(item.deleteAt && { deleteAt: item.deleteAt }) }));
   const structural = new Set(['createPage', 'createDatabase', 'deletePage', 'movePage', 'restorePage', 'saveDefinition']);
   const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
@@ -378,7 +378,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
 
   plus.route('GET', '/v1/tenants', (req, res) => bearer(req)
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
-      role: item.role, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
+      role: item.role, own: item.own === true, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
   // PC 版が読むワークスペース別の一覧。GET /v1/hosts と同じ登録から、ここにつないだ PC だけを返す。
   plus.route('GET', new RegExp('^/v1/tenants/[^/]+/host-catalog$'), (req, res, url) => {

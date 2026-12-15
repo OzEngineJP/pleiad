@@ -21,6 +21,7 @@ import { frameHash } from '../../frame-routes.mjs';
 import './settings-frame.css';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry, Translate } from './types';
 import type { WorkspaceItem, WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspace-pages/workspaces';
+import { isPersonalKind } from '../../workspace-key.mjs';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
 export type FrameOutlets = Record<'rail' | 'header' | 'list' | 'body' | 'settingsNav' | 'settingsHeader' | 'settingsBody', HTMLElement>;
@@ -381,10 +382,10 @@ export function AppFrame(props: AppFrameProps) {
   const settings = [...props.settings, ...desktopEntries.filter(entry => !props.settings.some(setting => setting.id === entry.id))];
   const workspaceEntrySub = settings.find(entry => entry.id === 'plus-workspace' && entry.contract)?.sub;
   const workspaceName = currentWorkspace
-    ? (currentWorkspace.name || (currentWorkspace.kind === 'personal' ? personName({ displayName: workspaceState.displayName, email: workspaceState.email }) : ''))
+    ? (currentWorkspace.name || (isPersonalKind(currentWorkspace.kind) ? personName({ displayName: workspaceState.displayName, email: workspaceState.email }) : ''))
     : workspaceEntrySub;
   // 設定の左の列の下の段の見出し。個人は「個人」（アカウントの名前は上の段の「アカウント」と紛れる）。ページの上の帯は workspaceName のまま
-  const navWorkspaceName = currentWorkspace?.kind === 'personal' ? props.translate('settings.remote.workspaces.personal') : workspaceName;
+  const navWorkspaceName = isPersonalKind(currentWorkspace?.kind) ? props.translate('settings.remote.workspaces.personal') : workspaceName;
   const { route, translate: t, outlets, onNavigate, onListChange, narrow } = props;
   // 通知はチャンネルとページの間。登録（props.areas）があるときだけ出す
   const notified = props.areas.some(entry => entry.id === 'notifications');

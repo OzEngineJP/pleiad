@@ -1299,7 +1299,7 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
     ? err(res, 400, 'bad_request', 'unexpected authentication')
     : json(res, 200, { data: [{ id: model, name: 'Fixture model', reasoning_efforts: ['high'] }] }));
   plus.route('GET', '/v1/tenants', (req, res) => req.headers.authorization === 'Bearer ' + desktopToken
-    ? json(res, 200, { tenants: [{ id: runtime.tenantId, kind: 'personal' }, ...(v2?.tenants ?? [])] })
+    ? json(res, 200, { tenants: [{ id: runtime.tenantId, kind: 'personal', own: true }, ...(v2?.tenants ?? [])] })
     : err(res, 401, 'unauthenticated', 'desktop identity'));
   plus.route('POST', '/v1/model-tickets', async (req, res) => {
     const body = JSON.parse(await readBody(req));

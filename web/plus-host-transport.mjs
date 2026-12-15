@@ -1,5 +1,6 @@
 import { clearBrowserHostCache, mountBrowserHost } from './remote/browser-shell.mjs';
 import { createHostMemory } from './plus-host-memory.mjs';
+import { isOwnPersonal } from './workspace-key.mjs';
 
 const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
@@ -192,7 +193,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       tenant: active?.tenant, tenants: active?.tenants ?? [], hosts: active?.hosts ?? [],
       updatesRequired: active?.updatesRequired ?? [], cloudEnabled: Boolean(active?.cloudEnabled),
       freshCloud: host?.id === NEW_CLOUD.id,
-      canReadCredits: active?.tenant?.kind === 'personal' || active?.tenant?.role === 'owner',
+      canReadCredits: isOwnPersonal(active?.tenant) || active?.tenant?.role === 'owner',
       host: host && hostSummary(host), ...details });
     for (const listener of statusListeners) listener(status);
   }
@@ -610,7 +611,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         }
       }
       if (!tenant || tenant.role === 'guest') return publish('access-denied');
-      if (account.personalAccess?.mode === 'read_only' && tenant.kind === 'personal' && tenant.role === 'owner') {
+      if (account.personalAccess?.mode === 'read_only' && isOwnPersonal(tenant)) {
         // Stopped reads address the owner's disk by workspace. Never discover PCs, connect or wake during grace.
         const id = account.personalAccess.stoppedHostId;
         connection.hosts = id ? [hostSummary({ kind: 'cloud', id, status: 'stopped', name: tenant.name })] : [];

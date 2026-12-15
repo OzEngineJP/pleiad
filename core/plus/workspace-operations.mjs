@@ -13,6 +13,7 @@ import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { propertyKinds } from '../workspace-data-core/database.mjs';
 import { personName } from '../../web/plus-profile.mjs';
+import { tenantKind } from '../../web/workspace-key.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
   ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UPDATE_REQUIRED', 426], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
@@ -156,10 +157,10 @@ export const capabilitiesFor = tenant => tenant?.role === 'guest' || scheduledFo
   ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
-const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
+const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenantKind(tenant);
 /** 画面が「今の所が変わった」と知る印。ログインした人と tenant の組 */
 export const workspaceKey = (uid, tenantId) => `${uid}:${tenantId}`;
-export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.name ?? ''), kind: tenant.kind === 'personal' ? 'personal' : 'organization',
+export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.name ?? ''), kind: tenantKind(tenant),
   role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' && !scheduledForDeletion(tenant),
   // 削除予定の組織だけ、その日時（ISO 8601）を付ける。切り替えの一覧が「削除予定」と出す
   ...(scheduledForDeletion(tenant) && { deleteAt: tenant.deleteAt }) });

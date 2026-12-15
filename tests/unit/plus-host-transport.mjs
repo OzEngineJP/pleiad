@@ -31,7 +31,7 @@ export default async function (t) {
 }
 
 const team = { id: 'team', name: 'Team', kind: 'organization', role: 'member' };
-const personal = { id: 'personal', name: 'Personal', kind: 'personal', role: 'owner' };
+const personal = { id: 'personal', name: 'Personal', kind: 'personal', own: true, role: 'owner' };
 const pc = { id: 'pc-host', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
 const cloud = { ...pc, id: 'cloud-host', name: 'Cloud', kind: 'cloud', origin: 'https://cloud.example.test' };
 const cloudRunning = { state: 'running', relayHostId: cloud.id, relayHostKey: cloud.publicKey,

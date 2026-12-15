@@ -42,7 +42,7 @@ function cleanRecords(hosts, workspaceId) {
   const seen = new Set();
   const out = [];
   for (const host of hosts) {
-    for (const r of cleanHostRenames(host.renames, host.workspaceId ?? null)) {
+    for (const r of cleanHostRenames(host.renames, storedWorkspace(host.workspaceId))) {
       if (r.workspaceId !== workspaceId) continue;
       const key = `${r.workspaceId}\0${r.from}\0${r.to}\0${r.at}`;
       if (seen.has(key)) continue;
@@ -99,6 +99,8 @@ function hostAlreadyRecorded(ownRenames, from, found) {
     && r.at >= found.at - RECORD_MATCH_SKEW_MS);
 }
 
+import { storedWorkspace } from './workspace-key.mjs';
+
 export function planStatusRepair(hosts, { targets = null, workspaceId = null } = {}) {
   const wantedWorkspace = typeof workspaceId === 'string' && workspaceId ? workspaceId : null;
   const list = (Array.isArray(hosts) ? hosts : []).filter((h) => typeof h?.hostId === 'string' && h.hostId);
@@ -114,7 +116,7 @@ export function planStatusRepair(hosts, { targets = null, workspaceId = null } =
   for (const host of usable) {
     if (host.hostId === 'local') continue;
     if (targetSet && !targetSet.has(host.hostId)) continue;
-    const own = cleanHostRenames(host.renames, host.workspaceId ?? null).filter((r) => r.workspaceId === wantedWorkspace);
+    const own = cleanHostRenames(host.renames, storedWorkspace(host.workspaceId)).filter((r) => r.workspaceId === wantedWorkspace);
     for (const row of host.statuses ?? []) {
       if (!isPresent(row)) continue;
       const name = typeof row === 'string' ? row : row.status;

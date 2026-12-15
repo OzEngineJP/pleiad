@@ -41,6 +41,7 @@ import { searchAcrossHosts } from './sidebar-search.mjs';
 import { currentWorkspaceId, onCurrentWorkspace } from './current-workspace.mjs';
 import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SIDE_STORE_KEY } from './side-status-prefs.mjs';
 import { externalPlace, placeLabel, placeTip } from './row-origin.mjs';
+import { storedWorkspace } from './workspace-key.mjs';
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -461,7 +462,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let dirty = true;
 
   const applyStatusWorkspace = (workspaceId) => {
-    statusWorkspace = workspaceId ?? null;
+    statusWorkspace = storedWorkspace(workspaceId);
     const scoped = statusPrefsOf(readSidePrefs(), statusWorkspace);
     if (scoped.status === undefined) delete filter.status;
     else filter.status = scoped.status;
@@ -471,10 +472,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     render();
   };
   const offCurrentWorkspace = onCurrentWorkspace((workspaceId) => {
-    if ((workspaceId ?? null) !== (statusWorkspace ?? null)) applyStatusWorkspace(workspaceId);
+    if (storedWorkspace(workspaceId) !== storedWorkspace(statusWorkspace)) applyStatusWorkspace(workspaceId);
   });
   const offStatusPrefsChanged = onStatusPrefsChanged((workspaceId) => {
-    if ((workspaceId ?? null) === (statusWorkspace ?? null)) applyStatusWorkspace(workspaceId);
+    if (storedWorkspace(workspaceId) === storedWorkspace(statusWorkspace)) applyStatusWorkspace(workspaceId);
   });
 
   const keyed = (node, key) => {
@@ -488,7 +489,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     try {
       const existing = readSidePrefs();
       const personal = statusPrefsOf(existing, null);
-      const inPersonal = (statusWorkspace ?? null) === null;
+      const inPersonal = storedWorkspace(statusWorkspace) === null;
       const filterOut = { backends: filter.backends, dir: filter.dir, ...(filter.period ? { period: filter.period } : {}),
         ...(filter.origin ? { origin: filter.origin } : {}),
         ...(filter.host === undefined ? {} : { host: filter.host }) };
@@ -1728,7 +1729,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   searchBox.setAttribute("aria-keyshortcuts", searchShortcutAria());
 
   // ワークスペースも入れる（切り替える前に送った問い合わせの答えを、新しいワークスペースの結果として出さない）
-  const searchKey = (q) => JSON.stringify([statusWorkspace ?? null, q, filter.backends, filter.dir, filter.status === undefined ? 0 : [filter.status], filter.period, filter.origin, hostFilter(), scope.speaker, scope.delegated, scope.tools, sortMode]);
+  const searchKey = (q) => JSON.stringify([storedWorkspace(statusWorkspace), q, filter.backends, filter.dir, filter.status === undefined ? 0 : [filter.status], filter.period, filter.origin, hostFilter(), scope.speaker, scope.delegated, scope.tools, sortMode]);
 
   const searchInput = (q) => ({
     query: q,

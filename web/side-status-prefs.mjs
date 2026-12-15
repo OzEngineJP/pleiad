@@ -1,9 +1,10 @@
 // 脇の状態の絞り込み・状態の見出しの畳みを、ワークスペースごとに localStorage へ入れる部品。
 // 既存の pleiad-side の最上段（filter.status・collapsed）は個人のワークスペースの値として読み、古い版も同じ場所を読めるように残す。
 // 組織の分は workspaces.<tenantId> に入れる。状態名をキーにするものだけを分け、場所・エージェント・ホストの絞り込みは今までどおり端末ごと。
+import { PERSONAL, recordWorkspace, storedWorkspace } from './workspace-key.mjs';
+
 export const SIDE_STORE_KEY = 'pleiad-side';
-const PERSONAL_KEY = 'personal';
-const keyOf = (workspaceId) => typeof workspaceId === 'string' && workspaceId ? workspaceId : PERSONAL_KEY;
+const keyOf = (workspaceId) => recordWorkspace({ workspaceId });
 const cleanStatusList = (value) => Array.isArray(value) ? value.filter((x) => typeof x === 'string') : [];
 
 export function readSidePrefs(storage = globalThis.localStorage) {
@@ -23,7 +24,7 @@ export function statusPrefsOf(raw, workspaceId) {
       collapsed: cleanStatusList(scoped.collapsed),
     };
   }
-  if (key !== PERSONAL_KEY) return { status: undefined, collapsed: [] };
+  if (key !== PERSONAL) return { status: undefined, collapsed: [] };
   return {
     status: Object.hasOwn(raw?.filter ?? {}, 'status') ? raw.filter.status ?? null : undefined,
     collapsed: cleanStatusList(raw?.collapsed),
@@ -40,7 +41,7 @@ export function withStatusPrefs(raw, workspaceId, { status, collapsed }) {
   scoped.collapsed = [...collapsed];
   workspaces[key] = scoped;
   next.workspaces = workspaces;
-  if (key === PERSONAL_KEY) {
+  if (key === PERSONAL) {
     next.filter = { ...(next.filter ?? {}) };
     if (status === undefined) delete next.filter.status;
     else next.filter.status = status;
@@ -77,7 +78,7 @@ export function migrateStatusPrefs(from, to, workspaceId, storage = globalThis.l
   if (!changed) return false;
   try {
     storage?.setItem(SIDE_STORE_KEY, JSON.stringify(withStatusPrefs(raw, workspaceId, { status, collapsed })));
-    notify(workspaceId ?? null);
+    notify(storedWorkspace(workspaceId));
     return true;
   } catch { return false; }
 }

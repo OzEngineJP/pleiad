@@ -59,6 +59,7 @@ import { PlusModelError } from '../plus/model-connection.mjs';
 import { PlusError } from '../plus/client.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
 import { PLUS_BACKEND_ID } from '../backends/agents.mjs';
+import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 
 export const LEARNER_ID = 'b_learner';
 export const DEFAULT_LEARN_AT = '02:00';
@@ -364,7 +365,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       memoryLearnAt: [...live, ...rows].map((bot) => bot.memory.at).sort()[0] ?? DEFAULT_LEARN_AT,
       memoryLearnBackend: '',
       memoryLearnFrom: sinces.length ? Math.max(...sinces) : 0, memoryLearnFloor: sinces.length ? Math.min(...sinces) : 0,
-      learnBots: new Map(live.map((bot) => [bot.id, { ...bot.memory, workspaceId: bot.workspaceId ?? null,
+      learnBots: new Map(live.map((bot) => [bot.id, { ...bot.memory, workspaceId: storedWorkspace(bot.workspaceId),
         ...(bot.workspaceUnavailable === true ? { workspaceUnavailable: true } : {}) }])) };
   }
   async function readPrefs() {
@@ -497,7 +498,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
 
   // 記憶の整理の AI の料金は、整理する bot のワークスペースが払う（pulse・threadCwd と同じ形）。
   // 払い先・接続先の違う bot を 1 回の呼び出しに混ぜられないので、夜の整理も振り分けも払い先と接続先ごとに分ける。
-  const billingKey = (billing) => billing.unavailable === true ? 'unavailable' : billing.tenantId ?? 'personal';
+  const billingKey = (billing) => billing.unavailable === true ? 'unavailable' : recordWorkspace({ workspaceId: billing.tenantId });
   const defaultBackendId = (prefs) => prefs.backend || host.listBackends()[0]?.id || '';
   const backendOfBot = (prefs, botId = null) => (prefs.learnBots ? (botId ? prefs.learnBots.get(botId)?.backend : '') || '' : prefs.memoryLearnBackend || '');
   const backendIdOf = (prefs, botId = null) => backendOfBot(prefs, botId) || defaultBackendId(prefs);
@@ -1660,7 +1661,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const entries = [...byPayer.values()];
     const since = Math.min(...entries.map((entry) => entry.since));
     const learnSince = Math.min(...raw.filter(([, entry]) => !entry.sortOnly).map(([, entry]) => entry.since));
-    const personal = entries.filter((entry) => entry.kind === 'personal').length;
+    const personal = entries.filter((entry) => entry.kind === 'personal').length; // workspace-key: 記憶の持ち主の種類（ワークスペースの個人ではない）
     return {
       count: entries.length, personal, org: entries.length - personal,
       codes: [...new Set(entries.flatMap((entry) => entry.codes))].sort(),

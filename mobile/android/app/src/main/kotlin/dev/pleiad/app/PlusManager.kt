@@ -407,7 +407,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         val rows = getPlus("/v1/tenants").optJSONArray("tenants") ?: return null
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
-            if (row.optString("kind") == "personal") return row.optString("id").ifEmpty { null }
+            if (row.optBoolean("own")) return row.optString("id").ifEmpty { null }
         }
         return null
     }
@@ -418,7 +418,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         val parsed = mutableListOf<PlusTenant>()
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
-            parsed += PlusTenant(row.optString("id"), row.optString("name"), row.optString("kind"), row.optString("role"))
+            parsed += PlusTenant(row.optString("id"), row.optString("name"), row.optString("kind"), row.optString("role"), row.optBoolean("own"))
         }
         return InitialHost.cloudTicketTenants(parsed)
     }

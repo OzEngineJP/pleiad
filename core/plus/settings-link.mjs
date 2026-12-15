@@ -1,3 +1,5 @@
+import { ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
+
 const tenantIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const navigationId = /^[A-Za-z0-9_-]{43}$/;
 /** Plus が配る設定のページ。storage（保存容量の管理）は請求と違い、組織の種類を問わず、今のワークスペースのものを開く。 */
@@ -34,7 +36,7 @@ export async function plusSettingsNavigation(client) {
   return {
     organizationName: organization?.name ?? '',
     organizationBilling: Boolean(organization),
-    personalBilling: tenants.some(tenant => tenant.kind === 'personal'),
+    personalBilling: Boolean(ownPersonalTenant(tenants)),
     storageEnabled: storage,
   };
 }
@@ -50,7 +52,7 @@ export async function plusSettingsLink(client, { section, kind, theme, tenantId 
   const workspaceKind = section === 'organization' ? 'organization' : kind;
   const workspaces = await workspacesOf(client);
   const tenants = section === 'storage' ? notGuest(workspaces) : manageable(workspaces);
-  const target = tenants.find(tenant => (!tenantId || tenant.id === tenantId) && (!workspaceKind || tenant.kind === workspaceKind));
+  const target = tenants.find(tenant => (!tenantId || tenant.id === tenantId) && (!workspaceKind || tenantKind(tenant) === workspaceKind));
   if (!target) throw new Error('Plus setting unavailable');
 
   const query = new URLSearchParams({ tenant: target.id, return: '/' });
