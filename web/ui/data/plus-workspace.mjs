@@ -1,5 +1,6 @@
 import { createPlusStorageOperations, storageOperations, storagePath } from '../../../core/plus/storage.mjs';
 import { collabSubscriber, createLiveDatabases, createLivePages, databaseSubscriber } from '../../../core/plus/live-page.mjs';
+import { readFrameRoute } from '../../frame-routes.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
   scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
@@ -187,7 +188,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       const url = new URL(location.href);
       url.searchParams.set('workspace', id);
       for (const name of ['tenant', 'page', 'view']) url.searchParams.delete(name);
-      url.hash = '#pleiad/pages';
+      url.hash = readFrameRoute(url.hash)?.area === 'channels' ? '#pleiad/channels' : '#pleiad/pages';
       location.assign(url.href);
       return { key: workspaceKey(uid, id), current: id, reload: true };
     }

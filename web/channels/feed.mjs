@@ -1273,8 +1273,19 @@ export function createFeed(host) {
     }
   }
 
+  function forgetChannel() {
+    S.seq++;
+    S.id = S.hostId = S.channel = S.viewThread = null;
+    S.ready = false;
+    S.queue = [];
+    root.hidden = true;
+    composer.setDraftKey(null);
+    clearHead();
+    if (emptyNote) emptyNote.hidden = false;
+  }
+
   function onChannelsChanged(ev) {
-    if (ev.removed === S.id) { S.seq += 1; S.id = null; S.hostId = null; S.channel = null; root.hidden = true; composer.setDraftKey(null); clearHead(); if (emptyNote) emptyNote.hidden = false; return; }
+    if (ev.removed === S.id) return forgetChannel();
     if (ev.channel?.id !== S.id) return;
     if (!S.ready) { S.queue.push(ev); return; }
     const statusesBefore = JSON.stringify(S.channel?.threadStatuses ?? null);
@@ -1399,6 +1410,7 @@ export function createFeed(host) {
         if (S.id === view.id && !root.hidden && !view.threadId && !boardOn()) composer.focus();
       });
     },
+    forgetChannel,
     hide() {
       root.hidden = true;
       calls?.placeStrip();
