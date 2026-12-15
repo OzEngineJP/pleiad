@@ -55,6 +55,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
+import { UPDATE_BLOCKER_REASONS, waitingCardKind, assertWaitingCardKind, waitBlocksUpdate, waitCountsAsWork, waitAttachesToTurn } from './update-blockers.mjs';
 import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
@@ -696,6 +697,16 @@ const TOKEN = BOOT_ENV.PLEIAD_TOKEN ?? crypto.randomBytes(16).toString("hex");
 
 const NL = String.fromCharCode(10);
 const switching = new Set();
+const switchingReasons = new Map();
+function markSwitching(sessionId, reason = 'switching') {
+  if (!sessionId) return;
+  switching.add(sessionId);
+  switchingReasons.set(sessionId, reason);
+}
+function unmarkSwitching(sessionId) {
+  switching.delete(sessionId);
+  switchingReasons.delete(sessionId);
+}
 // 会話ごとの最後の自動圧縮の区切り（効果の分からない連続した自動圧縮を 1 つに畳む。2026-10-24）
 const lastAutoCompaction = new Map();
 const forking = new Set(); // Separate ownership: a running turn retains its own lock.
@@ -7201,7 +7212,7 @@ async function deleteUnsentSessionOf(args) {
   if (!sessionId || switching.has(sessionId) || forking.has(sessionId) || runtime.turns.has(sessionId)
       || (await outbox.list(sessionId)).some(m => !['sent', 'cancelled'].includes(m.status))
       || schedule.list().some(row => row.sessionId === sessionId && row.kind === 'send')) throw new Error(t('session.cannotDeleteBusy'));
-  switching.add(sessionId);
+  markSwitching(sessionId, 'deleting');
   try {
     if (!(await store.get(sessionId)).unsent) throw new Error(t('session.onlyUnsentDeletable'));
     compactionScheduler.cancel(sessionId);
@@ -7213,7 +7224,7 @@ async function deleteUnsentSessionOf(args) {
     settleWorktreesOf(sessionId).catch(() => {});
     emitGlobal({ type: "sessionsChanged", sessionId: null, deleted: sessionId });
     return "deleted";
-  } finally { switching.delete(sessionId); notifyFree(sessionId); completionNotices.changed(sessionId); }
+  } finally { unmarkSwitching(sessionId); notifyFree(sessionId); completionNotices.changed(sessionId); }
 }
 
 /**
@@ -7249,7 +7260,7 @@ async function deleteSessionOf(sessionId, options) {
   if (!backend && !options?.bot) throw new Error(t('session.notFound'));
   // 上の確かめの間（await）に始まったターン・準備は、ここで同期に見直してから押さえる（switching の間は送信も準備も始まらない）
   if (sessionBusy(sessionId)) throw deleteRefusal(t('session.deleteBusy'));
-  switching.add(sessionId);
+  markSwitching(sessionId, 'deleting');
   let deleted = false;
   try {
     settleOutlivingWaits(sessionId);   // ターンの終わった後も残る待ち。普通の待ちは上の sessionBusy で無い
@@ -7290,7 +7301,7 @@ async function deleteSessionOf(sessionId, options) {
     return "deleted";
   } finally {
     if (!deleted) chromeWindowCloser?.revive(sessionId);
-    switching.delete(sessionId); notifyFree(sessionId);
+    unmarkSwitching(sessionId); notifyFree(sessionId);
     if (!deleted) completionNotices.changed(sessionId);
   }
 }
@@ -9150,7 +9161,7 @@ const opsSessionWork = {
     assertBackendAllowed(targetId);
     if (runtime.turns.has(sessionId) || switching.has(sessionId) || forking.has(sessionId)) throw new Error(t('session.finishBeforeSwitch'));
     compactionScheduler.cancel(sessionId);
-    switching.add(sessionId);
+    markSwitching(sessionId, 'switchBackend');
     try {
       const source = refuseRetired(await resolveBackendForSession(sessionId));
       const target = getBackend(targetId);
@@ -9164,7 +9175,7 @@ const opsSessionWork = {
       emitGlobal({ type: "backend", sessionId, backend: target.id });
       return { sessionId, backend: target.id };
     } finally {
-      switching.delete(sessionId); notifyFree(sessionId);
+      unmarkSwitching(sessionId); notifyFree(sessionId);
       completionNotices.changed(sessionId);
     }
   },
@@ -10097,6 +10108,7 @@ async function runningWork() {
     sessionId: w.payload.sessionId ?? null,
     askedAt: w.askedAt ?? null,
     relay: Boolean(w.relay),   // 祖先の会話へ中継した複製。元のカードと同じ1件を指す
+    cardKind: w.kind,
     ...(w.remote ? { remote: { hostId: w.remote.hostId, hostName: w.remote.hostName, online: w.remote.online !== false } } : {}),   // ホストの子の承認の中継（docs/specs/remote-relay.md）
     ...(w.detached ? { detached: true } : {}),   // ターンを止めていない承認（設定の変更）
     ...(w.outlivesTurn ? { outlivesTurn: true } : {}),   // ターンが終わっても残る待ち
@@ -10161,11 +10173,12 @@ async function runningWork() {
   const dueRows = schedule.list();
   // 委譲のタスクは、終わっていないものと完了通知が届いていないものだけ（agentTasks.running）。過去の分は会話ごとに delegation.tasks で読む
   const tasks = withWorktreeLive(agentTasks?.running() ?? []);
-  const count = turns.length + permissions.filter((p) => !p.relay && p.blocking).length
+  const count = turns.length + [...runtime.waiting.values()].filter((w) => waitCountsAsWork(w) && blocksTurn(w)).length
     + subagents.filter((a) => a.status === "running" || a.status == null).length + tasks.filter(r => !r.host && ["queued", "running", "cancelling"].includes(r.status) && !runtime.turns.has(r.sessionId)).length;
   return {
     turns,
     permissions,
+    updateStops: updatePreStops(turns),
     subagents,
     // 終了している間は動かない予定（送信予定）。終了の確認に件数と次の時刻を出す
     scheduled: { send: dueRows.filter(r => r.kind === 'send' && !r.held).length, held: dueRows.filter(r => r.kind === 'send' && r.held).length,
@@ -10609,7 +10622,10 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     // requesterUid: 承認を呼んだ人（メンバーのターン）。答えられる人を決める（第 2 段 A6。resolvePermission・sendWaitingCards）
     // withdrawable: 更新の準備が、人の答えを待つこの承認を取り下げてよい（サーバー側の道具の承認。reply = この道具の呼び出しの応答の口）
     const reply = withdrawable ? mcpReplies.getStore() ?? null : null;
-    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid, withdrawable, reply });
+    for (const card of cards) {
+      const kind = assertWaitingCardKind(waitingCardKind({ payload: card.payload, relay: card.relay, detached, replayable }));
+      runtime.waiting.set(card.id, { kind, settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid, withdrawable, reply });
+    }
     // 続きに要る状態（カードの中身）を DB に置く。中継の複製は元のカードから作り直せるので置かない。
     // 起動で拾えなかった行は、取り下げを会話へ届ける（core/waiting-cards.mjs・withdrawRestoredCards）
     if (!thread) waitingCards.put({
@@ -11316,7 +11332,7 @@ const remoteCards = {
     // 同じ承認のあなた待ちが既に受信箱にあれば開き直すだけで、通知を重ねない（この PC の再起動で作り直したとき）
     const reopened = Boolean(payload.sessionId) && inbox.reopen(`wait:${id}`);
     // settle は使わない（決着はホストの便りか、画面の人の答え。remoteDelegation が closeRelay で消す）
-    runtime.waiting.set(id, { settle: () => {}, payload, askedAt, relay: true, notified: reopened, detached: false, remote });
+    runtime.waiting.set(id, { kind: assertWaitingCardKind('remoteRelay'), settle: () => {}, payload, askedAt, relay: true, notified: reopened, detached: false, remote });
     waitingChanged();
     announcePermissionOpened({ id, payload, askedAt, silent: reopened, deferNotice: Boolean(payload.sessionId) });
     permissionsChanged();
@@ -12004,7 +12020,7 @@ function makeBotHost() {
       for (const id of ids) outbox.kick(id).catch(() => {});
     },
     updating: () => updateGate.locked,
-    reserveBotStart: () => updateGate.locked ? null : updateGate.enter(),
+    reserveBotStart: () => updateGate.locked ? null : updateGate.enter({ label: 'botStart' }),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
     // スレッドの最初の返事の後に付ける AI の題（✦ ボタンと同じ処理。会話の id から { title } を返す）
@@ -12108,7 +12124,7 @@ for (const b of listBackends({ includeUnavailable: true })) {
 
 async function runTurn(args, onStarted = () => {}, hooks = {}) {
   if (hooks.internal && updateGate.locked) return 'requeue';
-  const releaseUpdateGate = updateGate.enter({ turn: true });
+  const releaseUpdateGate = updateGate.enter({ turn: true, label: 'runTurn', sessionId: args?.sessionId ?? null });
   try {
     return await withWritableSession(args.sessionId, async () => {
       const gate = botHost?.enablement;
@@ -12147,7 +12163,7 @@ async function runTurnInternal(args, onStarted, hooks) {
   // 次の発言の候補の作りかけは、次のターンが始まったら要らない
   if (sessionId) promptSuggestions.cancel(sessionId);
   const compactionRevision = sessionId ? compactionScheduler.revision(sessionId) : null;
-  if (sessionId) switching.add(sessionId);
+  if (sessionId) markSwitching(sessionId, 'turnPreparing');
   if (args?.settings) preparingSends.add(sessionId);
   try {
     const prepare = () => prepareTurn(args, hooks, compactionRevision);
@@ -13103,7 +13119,7 @@ async function closeTurn(ctx) {
 }
 
 async function releaseTurn(sessionId, { adopted = false } = {}) {
-  if (!adopted && sessionId) switching.delete(sessionId);
+  if (!adopted && sessionId) unmarkSwitching(sessionId);
   completionNotices.changed(sessionId);
   notifyFree(sessionId);
   await kickQueued();
@@ -13113,7 +13129,7 @@ async function releaseTurn(sessionId, { adopted = false } = {}) {
 
 /** 出している承認のカード（中継の複製・設定の変更の承認・ホストへ任せた子の承認を除く）の id。札の waits */
 const openWaitIds = sessionId => !sessionId ? [] : [...runtime.waiting]
-  .filter(([, w]) => !w.relay && blocksTurn(w) && !w.remote && w.payload.sessionId === sessionId).map(([id]) => id);
+  .filter(([, w]) => waitAttachesToTurn(w) && blocksTurn(w) && w.payload.sessionId === sessionId).map(([id]) => id);
 
 /** 完了通知の本文を札に置く文字数の上限。長い結果が載る通知で札が上限を超えないよう、本文は切る（付け直した先の画面の通知の一行が短くなるだけ。ハッシュと元の文字数は残す） */
 const NOTICE_CARD_CHARS = 4000;
@@ -13272,6 +13288,48 @@ function updateStopReason(turn) {
   if (!turn.backend?.adoptTurn) return 'unadoptable';
   if (!restorableCard(turn, ctx)) return 'card';
   return null;
+}
+
+/**
+ * 更新を押す前の印（running の updateStops）。update-lock と同じ正本の preNotice: true の理由だけを載せる。
+ * replayable でターンごと引き継げる承認・更新時に取り下げられる承認、中継の写し・複製、detached は残存ブロックではないので載せない。
+ * 返り値: { count, truncated, reasons: [{ id, sessionIds }] }。count は理由をまたいだ会話のユニーク数
+ */
+function updatePreStops(turnRows) {
+  const empty = { count: 0, truncated: 0, reasons: [] };
+  const sessionsByReason = new Map();
+  const add = (id, sessionId) => {
+    if (!UPDATE_BLOCKER_REASONS[id]?.preNotice || typeof sessionId !== 'string' || !sessionId) return;
+    if (!sessionsByReason.has(id)) sessionsByReason.set(id, new Set());
+    sessionsByReason.get(id).add(sessionId);
+  };
+  for (const row of turnRows) {
+    if (!row.updateStops) continue;
+    add(row.updateStops === 'truncated' ? 'truncated' : 'nonResumable', row.sessionId);
+  }
+  const preservedSessions = new Set(turnRows.filter(row => !row.updateStops).map(row => row.sessionId).filter(Boolean));
+  const preservedTasks = new Set([...runtime.turns.values()].filter(turn => preservedSessions.has(turn.info.sessionId)).map(turn => {
+    const ctx = turnContexts.get(turn);
+    return ctx?.taskId ?? ctx?.hooks?.taskId;
+  }).filter(Boolean));
+  for (const wait of runtime.waiting.values()) {
+    if (!waitBlocksUpdate(wait) || !blocksTurn(wait) || wait.withdrawable === true) continue;
+    if (wait.replayable && preservedSessions.has(wait.origin)) continue;
+    add('approvals', wait.payload?.sessionId ?? wait.origin);
+  }
+  const blockers = agentTasks?.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: true, resumeQueued: Boolean(mainLink) }) ?? [];
+  for (const blocker of blockers) {
+    if (blocker.settling || blocker.status === 'cancelling' || blocker.preparing) continue;
+    add('delegation', blocker.sessionId ?? blocker.parentSessionId);
+  }
+  for (const sessionId of [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground)) add('background', sessionId);
+  const all = new Set();
+  for (const ids of sessionsByReason.values()) for (const id of ids) all.add(id);
+  return {
+    count: all.size,
+    truncated: sessionsByReason.get('truncated')?.size ?? 0,
+    reasons: [...sessionsByReason].map(([id, ids]) => ({ id, count: ids.size, sessionIds: [...ids] })),
+  };
 }
 
 /**
@@ -13483,7 +13541,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
   const { turn, sessionId, backend, agentLocale } = ctx;
   const emit = ctx.emit;
   let retryCompact = null;
-  const releaseUpdateGate = updateGate.enter({ turn: true });
+  const releaseUpdateGate = updateGate.enter({ turn: true, label: 'adoptTurn', sessionId: ctx?.card?.sessionId ?? card?.sessionId ?? null });
   // pleiad_context の口は下で開き直す。それまでに CLI から届いた呼び出しは断らずに待たせる（待ち受けた直後から呼べる。外部の MCP の起こし直しは数秒かかりうる）
   const contextToken = ctx.card.connectionTokens?.context;
   const releaseContext = contextToken ? contextBridge.reserve(contextToken) : () => {};
@@ -14824,6 +14882,7 @@ wss.on("connection", (ws, req) => {
     };
 
     let releaseUpdateGate;
+    let browserTarget = null;
     try {
       if (browserScope) {
         if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) {
@@ -14853,13 +14912,14 @@ wss.on("connection", (ws, req) => {
             (await Promise.all(args.attachments.map(file => browserAttachment(target, file?.path)))).some(file => !file)) {
           return reply(false, t('send.invalidAttachments'));
         }
+        browserTarget = target ?? null;
       }
       const operation = msg.command === 'invoke' ? opsRegistry.get(msg.args?.op) : opsRegistry.getLegacy(msg.command);
       // Only definitions guaranteed to remain reads can be abandoned during
       // shutdown. Dynamic risks and unknown commands keep protecting writes.
       const readOnly = operation?.risk === 'read' && !operation.riskOf;
       // runTurn holds its own lease, classified by whether it can be resumed.
-      releaseUpdateGate = updateGate.enter({ blocking: !readOnly && msg.command !== 'runTurn' });
+      releaseUpdateGate = updateGate.enter({ blocking: !readOnly && msg.command !== 'runTurn', label: operation?.id ?? msg.command, sessionId: browserTarget ?? msg.args?.sessionId ?? null });
       // ブラウザーの一本化の WS のコマンド（core/browser-unify-ws.mjs）
       if (isBrowserUnifyCommand(msg.command)) {
         try {
@@ -16140,63 +16200,149 @@ mainPort.on("message", async ({ data }) => {
   if (data?.type === 'wake') await schedule.check();
   if (data?.type === 'update-lock') {
     const UPDATE_LOCK_TITLE_MS = 1500;
-    // 付け直しに要る記録が保持役の上限で欠けたターンは、札が置けても新しいサーバーが付け直せない（docs/specs/host.md「記録の欠け」）。
-    // 今の状態を読み直してから判じる（探りは RECORD_PROBE_MS で打ち切る。答えが無いときは欠けとみなさない）
-    const truncated = new Set();
-    if (data.preserveTurns) {
-      await Promise.all([...runtime.turns.values()].map(async turn => { if (await probeRecord(turn, { fresh: true }) === false) truncated.add(turn); }));
-    }
-    const turns = [...runtime.turns.values()];
-    const nonResumable = turns.filter(turn => !data.preserveTurns || truncated.has(turn) || !heldTurn(turn) ||
-      !turn.backend?.adoptTurn || !writeTurnCard(turn, undefined, { requireRestorable: true }));
-    const lost = nonResumable.filter(turn => truncated.has(turn)).length;
-    const preserved = new Set(data.preserveTurns && !nonResumable.length ? turns.map(turn => turn.info.sessionId) : []);
-    const preservedTasks = new Set(turns.filter(turn => preserved.has(turn.info.sessionId)).map(turn => {
-      const ctx = turnContexts.get(turn);
-      return ctx?.taskId ?? ctx?.hooks?.taskId;
-    }).filter(Boolean));
-    // Native approvals are replayed from the holder. A server-side tool callback is not.
-    // 中継のカード（祖先の会話への複製と、ホストの子の承認の写し。どちらも relay: true）は数えない（runningWork と同じ）。
-    // 複製は元の承認が 1 件として数えられる。ホストのカードは表示用の写しで、つなぎ直したホストが中継の一覧を送り直して作り直す
-    const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
-    // 人の答えを待つサーバー側の承認（withdrawable）は、ほかに止める理由が無いときだけ取り下げて更新を通す。ここでは数えない（取り下げは下、lock を取れた後）
-    const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
-    const waits = blockingWaits().filter(wait => !wait.relay && stopping(wait) && !withdrawing(wait));
-    // 委譲の子。返答を終えて保持役のジョブ・引き継げる孫だけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHandover）。
-    // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
-    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: Boolean(data.preserveTurns), resumeQueued: Boolean(data.preserveTurns && data.resumeQueued) });
-    const onBackground = blockers.length > 0 && blockers.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
-    const steering = outbox.busySessions().filter(id => !preserved.has(id));
-    const switchingIds = [...switching].filter(id => !runtime.turns.has(id));
-    const backgroundIds = data.preserveTurns ? [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground) : [];
-    // 断るときは何が止めているかを、理由と、止めている会話（開けるように id と題名）で返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
-    // 子の行は、動いている子ならその子の会話、完了の知らせを渡している最中なら届け先（依頼元）の会話を指す
-    const [reason, sessions] = nonResumable.length ? [data.preserveTurns
-      ? (lost ? t('updateLock.truncated', { count: lost }) : t('updateLock.nonResumable', { count: nonResumable.length }))
-      : t('updateLock.turns', { count: nonResumable.length }), nonResumable.map(turn => turn.info.sessionId)]
-      : waits.length ? [t('updateLock.approvals', { count: waits.length }), waits.map(wait => wait.payload?.sessionId ?? wait.origin)]
-      : blockers.length ? [onBackground ? t('updateLock.background') : t('updateLock.delegation'),
-        blockers.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)]
-      : steering.length ? [t('updateLock.steer'), steering]
-      : switchingIds.length || forking.size ? [t('updateLock.switching'), [...switchingIds, ...forking]]
-      : backgroundIds.length ? [t('updateLock.background'), backgroundIds]
-      : [null, []];
-    const ok = updateGate.acquire(Boolean(reason), {
-      preservedTurns: data.preserveTurns ? turns.length : 0, owner: data.leaseId,
-    });
-    if (ok) lifecycleLeaseId = data.leaseId ?? null;
-    // lock が取れた（ほかの理由が無く、答えを送っている最中の承認も無い）ので、残る承認を取り下げる。lock 中の出し直しは askPermission が取り下げのまま返す。
-    // 後で更新が別の理由で失敗しても元に戻さない（AI は同じ操作をもう一度求める）
-    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => !wait.relay && stopping(wait) && withdrawing(wait))) : null;
-    // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
-    const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
+    // 一瞬の書き込み・切り替え・通知配送は、新規着手を止めてから終わるのを待つ。時間切れのときだけ理由にする
+    const UPDATE_LOCK_DRAIN_MS = 4000;
+    const UPDATE_LOCK_DRAIN_POLL_MS = 50;
+    const uniq = list => [...new Set(list.filter(id => typeof id === 'string' && id))];
+    const drainSleep = () => new Promise(resolve => setTimeout(resolve, UPDATE_LOCK_DRAIN_POLL_MS));   // wait: ドレイン中の状態変化を見る間隔
+    const blockerDef = id => {
+      const def = UPDATE_BLOCKER_REASONS[id];
+      if (!def) throw new Error(`undeclared update blocker reason: ${String(id)}`);
+      return def;
+    };
+    const reasonText = (id, params = {}) => {
+      const key = blockerDef(id).i18nKey;
+      // i18n-dynamic: updateLock.
+      return t(key.replace(/^server:/, ''), params);
+    };
+    const reasonEntry = (id, sessionIds = [], params = {}, extra = {}) => {
+      const def = blockerDef(id);
+      return { id, reason: reasonText(id, params), sessionIds: uniq(sessionIds), preNotice: def.preNotice, handover: def.handover, retryable: def.retryable, ...extra };
+    };
+    const collect = async ({ probe = true } = {}) => {
+      const truncated = new Set();
+      const turns = [...runtime.turns.values()];
+      if (data.preserveTurns) {
+        // probe は保持役へ読み直すが、欠けの判定は確定済みの recordProbe.lost だけを見る。
+        // ドレイン中の再収集で truncated を空に作り直し、確定済みの欠けを ok にすり替えない。
+        if (probe) await Promise.all(turns.map(turn => probeRecord(turn, { fresh: true })));
+        for (const turn of turns) if (turn.recordProbe?.lost === true) truncated.add(turn);
+      }
+      const nonResumable = turns.filter(turn => !data.preserveTurns || truncated.has(turn) || !heldTurn(turn) ||
+        !turn.backend?.adoptTurn || !writeTurnCard(turn, undefined, { requireRestorable: true }));
+      const preserved = new Set(data.preserveTurns ? turns.filter(turn => !nonResumable.includes(turn)).map(turn => turn.info.sessionId) : []);
+      const preservedTasks = new Set(turns.filter(turn => preserved.has(turn.info.sessionId)).map(turn => {
+        const ctx = turnContexts.get(turn);
+        return ctx?.taskId ?? ctx?.hooks?.taskId;
+      }).filter(Boolean));
+      // Native approvals are replayed from the holder. A server-side tool callback is not.
+      // 写し・複製は WAITING_CARD_POLICY が除く。元のカードだけを数える
+      const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
+      const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
+      const waits = blockingWaits().filter(wait => waitBlocksUpdate(wait) && stopping(wait) && !withdrawing(wait));
+      // 委譲の子。返答を終えて保持役のジョブ・引き継げる孫だけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHandover）
+      const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: Boolean(data.preserveTurns), resumeQueued: Boolean(data.preserveTurns && data.resumeQueued) });
+      const transientDelegation = blockers.filter(b => b.settling || b.status === 'cancelling' || b.preparing);
+      const hardDelegation = blockers.filter(b => !transientDelegation.includes(b));
+      const onBackground = hardDelegation.length > 0 && hardDelegation.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
+      const steering = outbox.busySessions().filter(id => !preserved.has(id));
+      const switchingAll = [...switching].filter(id => !runtime.turns.has(id));
+      const turnPreparingIds = switchingAll.filter(id => switchingReasons.get(id) === 'turnPreparing');
+      const switchingIds = switchingAll.filter(id => switchingReasons.get(id) !== 'turnPreparing');
+      const backgroundIds = data.preserveTurns ? [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground) : [];
+      const gate = updateGate.state();
+      const operations = gate.entries.filter(entry => !entry.turn);
+      const closingTurns = gate.entries.filter(entry => entry.turn && entry.sessionId && !runtime.turns.has(entry.sessionId));
+      return { turns, truncated, nonResumable, preserved, waits, blockers, hardDelegation, transientDelegation, onBackground,
+        steering, switchingIds, turnPreparingIds, forkingIds: [...forking], backgroundIds, gate, operations, closingTurns };
+    };
+    const reasonsFrom = (state, { includeTransient = false } = {}) => {
+      const reasons = [];
+      if (!data.preserveTurns && state.nonResumable.length) {
+        reasons.push(reasonEntry('turns', state.nonResumable.map(turn => turn.info.sessionId), { count: state.nonResumable.length }));
+      } else if (state.nonResumable.length) {
+        const lost = state.nonResumable.filter(turn => state.truncated.has(turn));
+        const other = state.nonResumable.filter(turn => !state.truncated.has(turn));
+        if (lost.length) reasons.push(reasonEntry('truncated', lost.map(turn => turn.info.sessionId), { count: lost.length }));
+        if (other.length) reasons.push(reasonEntry('nonResumable', other.map(turn => turn.info.sessionId), { count: other.length }));
+      }
+      if (state.waits.length) reasons.push(reasonEntry('approvals', state.waits.map(wait => wait.payload?.sessionId ?? wait.origin), { count: state.waits.length }));
+      if (state.hardDelegation.length) {
+        reasons.push(reasonEntry(state.onBackground ? 'background' : 'delegation',
+          state.hardDelegation.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)));
+      }
+      if (includeTransient && state.transientDelegation.length) {
+        reasons.push(reasonEntry('delegation', state.transientDelegation.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)));
+      }
+      if (includeTransient && state.steering.length) reasons.push(reasonEntry('steer', state.steering));
+      if (includeTransient && state.turnPreparingIds.length) reasons.push(reasonEntry('turnPreparing', state.turnPreparingIds));
+      if (includeTransient && (state.switchingIds.length || state.forkingIds.length)) reasons.push(reasonEntry('switching', [...state.switchingIds, ...state.forkingIds]));
+      if (state.backgroundIds.length) reasons.push(reasonEntry('background', state.backgroundIds));
+      const operations = [...state.operations, ...state.closingTurns];
+      if (includeTransient && operations.length) {
+        const labels = [...new Set(operations.map(entry => entry.label).filter(Boolean))].slice(0, 3);
+        reasons.push(reasonEntry('operation', operations.map(entry => entry.sessionId), { count: operations.length, operation: labels.join(', ') },
+          { operations: operations.slice(0, 10).map(entry => ({ label: entry.label, sessionId: entry.sessionId ?? null, turn: entry.turn === true, startedAt: entry.startedAt })) }));
+      }
+      return reasons;
+    };
+    const hasDrainWork = state => Boolean(state.transientDelegation.length || state.steering.length || state.turnPreparingIds.length ||
+      state.switchingIds.length || state.forkingIds.length || state.operations.length || state.closingTurns.length);
     const titleOf = sessionId => new Promise(resolve => {
       const timer = setTimeout(resolve, UPDATE_LOCK_TITLE_MS, '');
       void conversationTitleOf(sessionId).catch(() => '').then(title => { clearTimeout(timer); resolve(title); });
     });
-    const blocking = ok ? [] : await Promise.all([...new Set(sessions.filter(id => typeof id === 'string' && id))].slice(0, 20)
-      .map(async sessionId => ({ sessionId, title: (await titleOf(sessionId)) || taskTitles.get(sessionId) || '' })));
-    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other'), sessions: blocking, ...(withdrawn?.count ? { withdrawn } : {}) });
+    const attachTitles = async (reasons, blockers) => {
+      const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
+      const ids = uniq(reasons.flatMap(entry => entry.sessionIds)).slice(0, 20);
+      const titled = new Map(await Promise.all(ids.map(async sessionId => [sessionId, (await titleOf(sessionId)) || taskTitles.get(sessionId) || ''])));
+      return reasons.map(entry => ({ ...entry, sessions: entry.sessionIds.slice(0, 20).map(sessionId => ({ sessionId, title: titled.get(sessionId) || taskTitles.get(sessionId) || '' })) }));
+    };
+
+    let state = await collect();
+    let reasons = reasonsFrom(state);
+    // 長期の理由があるときはドレインを始めず、同時に当たっている過渡期の理由も全部返す（1 種類だけに隠さない）
+    if (reasons.length) reasons = reasonsFrom(state, { includeTransient: true });
+    let acquired = false;
+    if (!reasons.length) {
+      acquired = updateGate.forceAcquire(data.leaseId);
+      if (!acquired) {
+        const lease = updateGate.state().lease;
+        reasons = [reasonEntry('other', [], {}, { operations: lease ? [{ label: 'updateLockLease', sessionId: null, turn: false, startedAt: lease.since }] : [] })];
+      } else {
+        // forceAcquire より前の collect と lease の間に始まった操作を取りこぼさないよう、新規着手を止めてから必ず読み直す
+        state = await collect({ probe: false });
+        const deadline = Date.now() + UPDATE_LOCK_DRAIN_MS;
+        let drained = false;
+        while (hasDrainWork(state) && Date.now() < deadline) {
+          drained = true;
+          await drainSleep();
+          state = await collect({ probe: false });
+        }
+        // ドレイン中に記録が欠けたときも取りこぼさない。最後に 1 回だけ保持役へ読み直す
+        if (drained) state = await collect();
+        reasons = reasonsFrom(state, { includeTransient: true });
+      }
+    }
+    const ok = acquired && reasons.length === 0;
+    if (!ok && acquired) updateGate.release(data.leaseId);
+    if (ok) lifecycleLeaseId = data.leaseId ?? null;
+    // lock が取れた（ほかの理由が無く、答えを送っている最中の承認も無い）ので、残る承認を取り下げる。lock 中の出し直しは askPermission が取り下げのまま返す。
+    // 後で更新が別の理由で失敗しても元に戻さない（AI は同じ操作をもう一度求める）
+    const stoppingForWithdraw = wait => !wait.replayable || !state.preserved.has(wait.origin);
+    const withdrawingForUpdate = wait => data.preserveTurns && wait.withdrawable === true;
+    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => waitBlocksUpdate(wait) && stoppingForWithdraw(wait) && withdrawingForUpdate(wait))) : null;
+    const detailed = ok ? [] : await attachTitles(reasons, state.blockers);
+    const sessions = uniq(detailed.flatMap(entry => entry.sessionIds)).slice(0, 20)
+      .map(sessionId => detailed.flatMap(entry => entry.sessions).find(row => row.sessionId === sessionId) ?? { sessionId, title: '' });
+    const operations = detailed.flatMap(entry => entry.operations ?? []).slice(0, 20);
+    if (!ok) {
+      console.log(`  update-lock: refused (${detailed.map(entry => entry.id).join(', ') || 'unknown'})`,
+        detailed.map(entry => ({ id: entry.id, sessions: entry.sessionIds, operations: entry.operations ?? [] })));
+    }
+    mainPort.postMessage({ type: 'update-lock', id: data.id, ok,
+      reason: ok ? null : detailed.map(entry => entry.reason).join(' / ') || t('updateLock.other'),
+      reasons: detailed, sessions, operations, ...(withdrawn?.count ? { withdrawn } : {}) });
   }
   if (data?.type === 'update-unlock') {
     updateGate.release(data.leaseId);

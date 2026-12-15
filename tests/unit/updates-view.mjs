@@ -89,6 +89,15 @@ export default async function (t) {
     source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]);
     const truncatedLabel = translate('updates.stopsTruncated', { count: 1 });
     t.ok('Update stops: a truncated record wins the label (it cannot be fixed by waiting for a reconnect)', notices.prompt.stops === truncatedLabel && truncatedLabel !== turnsLabel);
+    const serverStops = { count: 2, truncated: 0, reasons: [
+      { id: 'approvals', count: 1, sessionIds: ['a'] },
+      { id: 'background', count: 1, sessionIds: ['b'] },
+    ] };
+    flushSync(() => source.setRunningTurns([], serverStops));
+    const serverLabel = `${translate('updates.stopsApprovals', { count: 1 })} / ${translate('updates.stopsBackground', { count: 1 })}`;
+    t.ok('Update stops: server-side prenotice reasons are shown before install (approvals and background work)', notices.prompt.stops === serverLabel,
+      `${notices.prompt.stops} != ${serverLabel}`);
+    flushSync(() => source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]));
     const present = notices;
     source.setRunningTurns([{ sessionId: 'c', updateStops: 'card' }, { sessionId: 'a', updateStops: 'truncated' }]);
     t.ok('Update stops: the same counts do not repaint', notices === present);

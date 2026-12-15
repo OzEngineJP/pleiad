@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createTransport } from '../../web/transport.mjs';
 import { withServer } from '../lib/server-harness/server.mjs';
+import { sleep } from '../lib/ws-client.mjs';
 import { createSessionListRefresh, REFRESH_REPLY_TIMEOUT_MS } from '../../web/session-list-sync.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 
@@ -22,6 +23,24 @@ export default async function (t) {
     } finally { await run('release'); }
     await deletion;
     t.ok('削除が終われば更新を開始できる', await run('lock') === true);
+
+    // ドレイン: 更新の準備は新しい書き込みを先に断り、走っている短い操作が終われば lock を通す
+    const second = (await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() })).sessionId;
+    await run('holdDelete');
+    const drainingDeletion = client.cmd('deleteSession', { sessionId: second });
+    const drainStarted = Date.now();
+    const drainingLock = run('drainLock');
+    let refusedNewWrite = false;
+    for (let tries = 0; tries < 80 && !refusedNewWrite; tries++) {
+      try { await client.cmd('deleteSession', { sessionId: 'missing' }, { ms: 1000 }); }
+      catch (error) { refusedNewWrite = /更新の準備中|Preparing an update/.test(String(error?.message ?? error)); }
+      if (!refusedNewWrite) await sleep(25);   // wait: update-lock が新規着手を止めるまで
+    }
+    t.ok('ドレインの間は新しい書き込みを断つ（古い操作だけを待つ）', refusedNewWrite);
+    const drained = await drainingLock;
+    await drainingDeletion;
+    t.ok('走っていた操作がドレインで終われば、update-lock は断らず通す', drained.ok === true && Date.now() - drainStarted >= 450,
+      JSON.stringify({ drained, elapsed: Date.now() - drainStarted }));
   });
   const original = { setTimeout, clearTimeout };
   try {
