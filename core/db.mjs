@@ -487,7 +487,7 @@ export function usageTable(db) {
         insert(record);
       });
     },
-    /** 移行（core/usage-migrations.mjs）の結果を書く。記録は並びも含めて置き換える（件数が同じ間は変わった行だけ） */
+    /** 記録は並びも含めて置き換える（件数が同じ間は変わった行だけ） */
     replace(data) {
       transaction(db, () => {
         setMeta('since', data.since);

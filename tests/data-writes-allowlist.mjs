@@ -35,13 +35,8 @@ export const DATA_WRITES = [
   { file: 'core/pleiad-skills.mjs', sites: 1, targets: [
     { name: 'skills/<名前>/SKILL.md（アカウントの層）/ skills-host/<名前>/SKILL.md（この PC の層）', limit: 'MAX_SKILLS=100 個・1 つ MAX_BODY=64KB（保存のとき検査）', reason: 'Pleiad が持つ Skill の手順書。1 つ 1 ファイルで、保存のたびにその 1 つだけ書く（削除は、その Skill のフォルダーだけを消す）' },
   ] },
-  { file: 'core/schema-migration.mjs', sites: 9, targets: [
+  { file: 'core/schema-migration.mjs', sites: 3, targets: [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
-    { name: 'backup-schema1-<日時>/（移行前の JSON と形式番号の写し）', limit: '移行 1 回につき JSON 5 つまで。移行前の大きさのまま増えない', reason: '移行前のデータの写し（docs/desktop-releases.md）。書き換えない。自動では消さない' },
-    { name: 'backup-schema2-<日時>/（pleiad.db・data-schema.json・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大3ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式2→3の照合・復旧用の写し。追加した2箇所は形式番号のコピーと旧記憶履歴の保存。DBはVACUUM INTOで写し、以後の履歴更新はmemory_stateの行で行う（docs/specs/host.md）' },
-    { name: 'backup-schema3-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式3→4（会話の ToDo の表を足す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
-    { name: 'backup-schema4-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式4→5（ページとデータベースの表を足す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
-    { name: 'backup-schema5-<日時>/（pleiad.db・data-schema.json・memory/user.md・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大 4 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式5→6（全 bot 共通の記憶の層を無くす）の復旧用の写し。写しを書く箇所は 1 つの部品（無ければ何もしない）にまとめた。DB は VACUUM INTO で写す。自動では消さない' },
     { name: 'backup-schema6-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式6→7（スレッドの bot の ToDo を会話から bot とスレッドの組へ移す）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
   ] },
   { file: 'core/workspace-data/store.mjs', sites: 2, targets: [
@@ -61,9 +56,6 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/agent-tasks.mjs', sites: 2, targets: [
     { name: 'agent-tasks-errors.log', limit: 'LOG_MAX=64KiB。超えたら新しい半分だけ残す', reason: '保存障害の記録。DB に書けないときの記録なので DB には置けない' },
-  ] },
-  { file: 'core/usage-migrations.mjs', sites: 1, targets: [
-    { name: 'usage.v1-backup.json', limit: '移行の前に 1 回だけ（flag wx。既にあれば書かない）', reason: '直す前の記録の写し。増えない' },
   ] },
   { file: 'core/usage.mjs', sites: 1, targets: [
     { name: 'usage-quota.json', limit: 'エージェントごとに 1 つ（QUOTA_SNAPSHOTS_MAX=20）。固定の小ささ', reason: '使用枠の正本（quotaStore）の最後の値。再起動直後に stale 付きで出すための写し。取れたときだけ書く' },
@@ -238,10 +230,7 @@ export const DATA_WRITES = [
     { name: '(置き場の外) 共有の設定フォルダ（~/.claude）の .claude.json', limit: 'CLI 自身が丸ごと書く設定のファイル。足すのは許可した項目（mcpServers・作業場所ごとの数項目）だけで、足りない分だけ。数 KB', reason: 'コネクターを使う会話の CLI に、ホームの設定の許可した項目を渡す。足す物が無ければ書かない。CLI と同じ印（<ファイル>.lock のフォルダ）を取り、印の中で読み直して足りない分だけ足し、一時ファイルに書いて名前を付け替える（途中の状態を CLI に読ませない。付け替えの直前に変わっていたらやり直し、書いた後に読み直して確かめる）。壊れている・オブジェクトでなければ書かない' },
   ] },
   { file: 'core/claude-sdk.mjs', sites: 1, targets: [
-    { name: 'claude-sdk/consent.json', limit: '固定（{ acceptedAt, reason?, evidence? }）', reason: 'Claude Agent SDK の取得への同意の印。「取得する」を押したときと、前の版から Claude を使っていた人をみなしたときだけ書く' },
-  ] },
-  { file: 'core/claude-sdk-legacy.mjs', sites: 1, targets: [
-    { name: 'claude-sdk/legacy-check.json', limit: '固定（{ checkedAt, existingClaudeUser }）', reason: '前の版から Claude を使っていた形跡を見た結果（無かった）の印。一度だけ書き、以後は見直さない' },
+    { name: 'claude-sdk/consent.json', limit: '固定（{ acceptedAt, reason?, evidence? }）', reason: 'Claude Agent SDK の取得への同意の印。「取得する」を押したときだけ書く' },
   ] },
   { file: 'core/claude-sdk-install.mjs', sites: 4, targets: [
     { name: 'claude-sdk/<版>/（npm の tarball の中身）', limit: 'MAX_UNPACKED=256MiB（実物は 0.3.288 で 5 MB ほど）。固定の版と、最後に使った 1 つ前の版だけ残す（cleanupSdk）', reason: '取ってきた SDK。一時フォルダーに展開して確かめてから名前を替えて置き、書き換えない' },

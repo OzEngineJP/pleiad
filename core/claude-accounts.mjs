@@ -12,9 +12,6 @@
 //   <data>/claude-accounts.json   一覧（id と表示名。秘密は入れない）
 //   <data>/claude-usage/<id>/     そのアカウントの設定フォルダ（CLAUDE_CONFIG_DIR）。Pleiad がここで `claude auth login` を回す
 //                                 （core/claude-login.mjs）。済むと ply-usage-login.json を置く。会話・使用量・モデル一覧・コネクターが使う
-//
-// 0.43.0-beta.24 より前は、会話用の長期トークン（claude setup-token）を <data>/claude-account-secrets.json に置いていた。
-// 起動時に dropLegacyTokens() で消す
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,10 +26,6 @@ const USAGE_EXPIRED_MARKER = 'ply-usage-expired.json';
 const NEW_USAGE_MARKER = 'pleiad-usage-login.json';
 const NEW_USAGE_EXPIRED_MARKER = 'pleiad-usage-expired.json';
 const ORG = /^[A-Za-z0-9-]{8,64}$/;
-// 0.43.0-beta.24 より前の置き場
-const LEGACY_SECRETS = 'claude-account-secrets.json';
-const LEGACY_LOGIN_SCRATCH = 'claude-login-tmp';
-const LEGACY_FIELDS = ['tokenOrg', 'tokenCheckedAt'];
 
 export function normalizeName(value) {
   const name = String(value ?? '').trim();
@@ -209,28 +202,6 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
           await write({ ...data, accounts: next });
           await rm();
         });
-      });
-    },
-    /**
-     * 0.43.0-beta.24 より前の会話用トークン（setup-token）と持ち主の照合の記録を消す。起動時に 1 度。
-     * トークンは以後読まない。復号は要らない（ファイルごと消す）。{ removed } は消したものがあったか
-     */
-    dropLegacyTokens() {
-      return serial(async () => {
-        let removed = false;
-        for (const name of [LEGACY_SECRETS, `${LEGACY_SECRETS}.lock`]) {
-          const target = path.join(dataDir, name);
-          if (await fs.rm(target, { force: false }).then(() => true, () => false)) removed = true;
-        }
-        await fs.rm(path.join(dataDir, LEGACY_LOGIN_SCRATCH), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
-        let data;
-        try { data = await read(); } catch { return { removed }; }
-        if (data.accounts.some(a => LEGACY_FIELDS.some(f => Object.hasOwn(a, f)))) {
-          for (const a of data.accounts) for (const f of LEGACY_FIELDS) delete a[f];
-          await write(data);
-          removed = true;
-        }
-        return { removed };
       });
     },
     /** そのアカウントの設定フォルダ（CLAUDE_CONFIG_DIR）。作りはしない */

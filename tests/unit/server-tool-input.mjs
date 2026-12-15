@@ -12,6 +12,7 @@ import { startServer } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
 import { findToolInput } from "../../core/history.mjs";
 import { syncRequest, joinReply, joinOlder, anchorSig, inputSig, INPUT_HEAD, LAZY_MIN } from "../../web/history-sync.mjs";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 export const name = "server-tool-input";
 export const title = "loadSession の入力の遅延: 大きい入力は頭だけの印、全文は /tool-input から。古い頼みは全文のまま";
@@ -37,12 +38,12 @@ async function seed(dir, cwd) {
   }
   const info = { sessionId: ID, title: "Tool input", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
   await fs.writeFile(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-  await fs.writeFile(path.join(dir, "conversations.json"), JSON.stringify({
+  writeConversationIndex(dir, {
     [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: null, base: messages.length },
-  }));
-  await fs.writeFile(path.join(dir, "sessions.json"), JSON.stringify({
+  });
+  writeSessions(dir, {
     [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
-  }));
+  });
   return messages;
 }
 

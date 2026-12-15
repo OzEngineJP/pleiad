@@ -10,6 +10,7 @@ import { createTransport } from '../../web/transport.mjs';
 import { createHostConnections, HOST_READY } from '../../web/host-connection.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { t } from '../../web/i18n.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
 
 export const name = 'workspace-place-roundtrip';
 export const title = '本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離';
@@ -30,10 +31,10 @@ export default async function (tt) {
   await fs.mkdir(data, { recursive: true });
   await fs.mkdir(work, { recursive: true });
   // 既存会話: legacy-a は childHosts 欄なし（null = 従来どおり制限なし）、sess-b は ['h2'] を持つ
-  await fs.writeFile(path.join(data, 'sessions.json'), JSON.stringify({
+  writeSessions(data, {
     'legacy-a': { cwd: work, backend: 'fake' },
     'sess-b': { cwd: work, backend: 'fake', childHosts: { hosts: ['h2'], by: 'human', via: 'ui', at: '2026-12-06T00:00:00.000Z' } },
-  }));
+  });
   const server = await startServer({ dataDir: data, env: { PLEIAD_BACKENDS: 'fake' } });
   let transport;
   let connections;
