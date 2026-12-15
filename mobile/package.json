@@ -19,7 +19,7 @@
     "@capacitor/ios": "8.5.2"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.2"
+    "@capacitor/cli": "9.1.1"
   },
   "overrides": {
     "tar": "^8.0.2"
