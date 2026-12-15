@@ -8,6 +8,7 @@ import { createLink } from '../voice/link.mjs';
 import { createCapture } from '../voice/capture.mjs';
 import { createSendGate, VAD_THRESHOLD } from '../voice/send-gate.mjs';
 import { createPlayer } from '../voice/player.mjs';
+import { readingProgress } from '../voice/reading-mark.mjs';
 import { t } from '../i18n.mjs';
 import { advanceBarge, BARGE_MS, BARGE_THRESHOLD } from '../voice/engine.mjs';
 
@@ -18,11 +19,11 @@ const DOWNLINK_RATE = 24000;
 /**
  * @param {{ token?: string, channelId?: string, peer?: string, target?: import('./contract').VoiceHello['target'],
  *   track: MediaStreamTrack | null, muted?: boolean,
- *   notify: (text: string) => void, onChange?: () => void,
+ *   notify: (text: string) => void, onChange?: () => void, onCaption?: Function,
  *   AudioContextImpl?: typeof AudioContext, deps?: { createLink?: Function, createCapture?: Function, createPlayer?: Function, createSendGate?: Function } }} o
  *   deps は試験用の差し替え
  */
-export function startCallUplink({ token, channelId, peer, target, track, muted = false, notify, onChange = () => {}, AudioContextImpl = globalThis.AudioContext, deps = {} }) {
+export function startCallUplink({ token, channelId, peer, target, track, muted = false, notify, onChange = () => {}, onCaption, AudioContextImpl = globalThis.AudioContext, deps = {} }) {
   const makeLink = deps.createLink ?? createLink;
   const makeCapture = deps.createCapture ?? createCapture;
   const makePlayer = deps.createPlayer ?? createPlayer;
@@ -31,6 +32,45 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
   let closed = false, ready = false, speaking = false, warned = false;
   let voiced = 0, hearing = false, interrupted = false;
   let mic = track, micMuted = muted;
+
+  // 合成は並行でも、再生は文の順。音が届いただけでは文字を進めない。
+  const pending = new Map();
+  let frame = null, caption, spoken = '', current = '';
+  const join = text => spoken + (text && /[.!?]$/.test(spoken) ? ' ' : '') + text;
+  function show(cancelled = false) {
+    onCaption({ ...caption, text: join(current) }, { pending: pending.size > 0, cancelled });
+  }
+  function tick() {
+    frame = requestAnimationFrame(tick);
+    const pos = player.position();
+    const part = pos && pending.get(pos.id);
+    if (part) {
+      const count = Math.max(1, Math.floor(readingProgress(pos, part.chars.length) * part.chars.length));
+      if (count > part.shown) {
+        part.shown = count;
+        current = part.chars.slice(0, count).join('');
+        show();
+      }
+    }
+  }
+
+  function playback(ev) {
+    if (!pending.size) return;
+    const part = pending.get(ev.id);
+    if (ev.type === 'segstart' && part && frame === null) tick();
+    if (ev.type === 'cancel') pending.clear();
+    else if (ev.type === 'segend' && part) {
+      pending.delete(ev.id);
+      spoken = join(part.chars.join(''));
+      current = '';
+    } else if (ev.type === 'segfail') pending.delete(ev.id);
+    else return;
+    if (!pending.size && frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    show(ev.type === 'cancel');
+  }
 
   const setSpeaking = (on) => { if (speaking === on) return; speaking = on; onChange(); };
   const warn = (text) => { if (warned) return; warned = true; notify(text); };
@@ -75,7 +115,18 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       // i18n-dynamic: channels:call.voice.limit.
       case 'limit': notify(t(`channels:call.voice.limit.${msg.reason === 'daily' ? 'daily' : 'call'}`)); break;
       case 'end': stop(); break;
-      case 'seg': if (!interrupted) player?.seg(msg.id, { text: msg.text }); break;
+      case 'seg':
+        if (interrupted) break;
+        if (onCaption && msg.caption) {
+          if (caption?.id !== msg.caption.id) {
+            caption = msg.caption;
+            spoken = current = '';
+          }
+          pending.set(msg.id, { chars: Array.from(msg.text), shown: 0 });
+          show();
+        }
+        player?.seg(msg.id, { text: msg.text });
+        break;
       case 'seg.end': player?.end(msg.id); break;
       case 'seg.fail': player?.fail(msg.id); break;
       case 'speech.ack': interrupted = false; break;
@@ -106,6 +157,7 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       player = makePlayer({
         context, sampleRate: DOWNLINK_RATE,
         onEvent: (ev) => {
+          playback(ev);
           if (ev.type === 'segstart' || ev.type === 'segend') link?.send({ t: ev.type, id: ev.id });
           if (ev.type === 'segstart') setSpeaking(true); else if (ev.type === 'idle' || ev.type === 'cancel') setSpeaking(false);
         },

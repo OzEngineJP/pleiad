@@ -181,6 +181,7 @@ export default async function (t) {
     const events = [];
     const player = createPlayer({ context: ctx, onEvent: (e) => events.push(e) });
     player.seg(1, { text: '一文目' }); player.seg(2, { text: '二文目' });
+    t.ok('再生: 文の受信だけでは再生位置はない', player.position() === null);
     player.chunk(2, pcm(2400));                       // 後の文の音が先に届く
     t.ok('再生: 前の文が終わるまで、後の文の音は予約しない', ctx.starts.length === 0);
     player.chunk(1, pcm(2400));
@@ -215,6 +216,7 @@ export default async function (t) {
     player.end(2);
     player.cancel();
     s2.onended();
+    t.ok('再生: 割り込んだ後に再生位置は残らない', player.position() === null);
     t.ok('取り消した文の ended は再生完了にしない', ended() === 1);
     await sleep(70);
     t.ok('止める: 予約済みの source を全部止め、位置も空にする（クリックを避けて音量を絞ってから）', s2.stopped && player.position() === null && events.some((e) => e.type === 'cancel'));

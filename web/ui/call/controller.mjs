@@ -28,6 +28,8 @@ async function request(host, op, args = { version }) {
 function append(rows, row) {
   const prev = rows.get(row.id);
   if (prev === null || (prev?.phase === 'final' && !(prev.task && row.task)) || (prev && row.rev <= prev.rev)) return;
+  // 手元で文を読み切った後に、それより短い途中行が届いても巻き戻さない。
+  if (prev?.rev === 0 && !prev.task && prev.speaker.kind === 'bot' && row.phase === 'partial' && prev.text.startsWith(row.text)) return;
   // 取り消した発話は id だけ残し、遅れた途中行や再取得で復活させない。
   rows.set(row.id, row.phase === 'final' && row.text === '' && !row.task ? null : row);
 }
@@ -142,6 +144,17 @@ export function createCallController(host, deps = {}) {
         } });
         s.voice = (deps.startCallUplink ?? startCallUplink)({
           token: link?.token, target, ...mic, notify: deps.notify ?? (() => {}),
+          onCaption(caption, { pending, cancelled }) {
+            const row = { ...caption, rev: 0, phase: 'partial' };
+            // 別の席が先に読み終えても、手元で再生中の行だけはこちらを優先する。
+            s.preview = pending ? row : null;
+            if (cancelled) {
+              s.rows.set(row.id, row.text ? { ...row, phase: 'final', interrupted: true } : null);
+            } else if (row.text && s.rows.get(row.id)?.phase !== 'final') {
+              s.rows.set(row.id, row);
+            }
+            changed(s);
+          },
           deps: createLink ? { createLink } : {},
         });
       }
@@ -188,7 +201,8 @@ export function createCallController(host, deps = {}) {
     const view = {
       callId: s.ref.callId, revision: ++s.revision, mode: s.mode, startedAt: s.live.startedAt,
       self: snap.self, tiles, sharing: snap.sharing, people, transcription, bots, rings,
-      rows: [...s.rows.values()].filter(row => row !== null), tab: s.tab,
+      rows: [...s.rows.values()].map(row => s.preview && row?.id === s.preview.id ? s.preview : row)
+        .filter(row => row && (row !== s.preview || row.text)), tab: s.tab,
       permissions: { chat: member, invite: member, bots: member },
       label: chat?.label ?? '', chatRows: chat?.chatRows ?? [],
       candidates: chat?.candidates ?? [], botChoices: chat?.botChoices ?? [],

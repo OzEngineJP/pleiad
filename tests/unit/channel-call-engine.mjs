@@ -213,6 +213,24 @@ async function controllerTests(t) {
   event(local, { ...signal, seq: 12, row: next });
   t.ok('新しい空の確定行で対象だけを消し、遅れた途中行は戻さない',
     latest.rows.length === 1 && latest.rows[0].id === row.id);
+  const bot = { ...row, id: 'reply', speaker: { ...row.speaker, kind: 'bot' }, text: 'こんにちは' };
+  const { onCaption } = voices[0].options;
+  onCaption({ ...bot, text: '' }, { pending: true });
+  event(local, { ...signal, seq: 13, row: { ...bot, phase: 'partial' } });
+  t.ok('別の席が読み終えても手元で鳴る前は出さない', latest.rows.length === 1);
+  onCaption({ ...bot, text: 'こん' }, { pending: true });
+  t.ok('字幕とパネルに手元の途中行だけを渡す', latest.rows.length === 2 && latest.rows[1].text === 'こん');
+  onCaption({ ...bot, text: 'こん' }, { cancelled: true });
+  event(local, { ...signal, seq: 14, row: { ...bot, rev: 5 } });
+  t.ok('割り込み後の確定で先の文字を出さない', latest.rows[1].text === 'こん' && latest.rows[1].interrupted);
+  event(local, { ...signal, seq: 15, row: { ...bot, id: 'silent' } });
+  t.ok('手元に音のない発言はホストの行を使う', latest.rows[2].text === bot.text);
+  const finished = { ...bot, id: 'finished' };
+  onCaption(finished, { pending: false });
+  event(local, { ...signal, seq: 16, row: { ...finished, phase: 'partial', text: 'こん' } });
+  t.ok('読み切った後に短い途中行が届いても戻らない', latest.rows[3].text === bot.text);
+  event(local, { ...signal, seq: 17, row: finished });
+  t.ok('通常の確定は同じ行を置き換える', latest.rows.length === 4 && latest.rows[3].phase === 'final');
   await ui.dispatch(fixtures.action);
   await act('mic', true);
   await ui.dispatch(fixtures.action);
