@@ -37,7 +37,7 @@ export default async function (t) {
     const releases = put(path.join(home, '.codex', 'packages', 'standalone', 'releases', '0.999.0', 'bin', exeName));
     const onPath = put(path.join(pathDir, exeName));
     const dataDir = path.join(root, 'data');
-    const env = { PATH: pathDir, HOME: home, USERPROFILE: home, AGENT_HOST_DATA: dataDir };
+    const env = { PATH: pathDir, HOME: home, USERPROFILE: home, PLEIAD_DATA: dataDir };
     const versions = new Map();
     let probes = 0;
     const probeVersion = (command) => {
@@ -111,7 +111,7 @@ export default async function (t) {
       // PATH 先頭の 1 件だけが候補になるように、daemon だけを置いた別の home で試す
       const home2 = path.join(root, 'home2');
       const only = put(path.join(home2, '.codex', 'packages', 'app-server-daemon', 'current', 'bin', exeName));
-      const env2 = { PATH: path.join(root, 'empty'), HOME: home2, USERPROFILE: home2, AGENT_HOST_DATA: dataDir };
+      const env2 = { PATH: path.join(root, 'empty'), HOME: home2, USERPROFILE: home2, PLEIAD_DATA: dataDir };
       const flakyDir = path.join(root, 'cache-flaky');
       const flakyProbe = (command) => {
         calls++;
@@ -138,7 +138,7 @@ export default async function (t) {
     {
       const home3 = path.join(root, 'home3');
       const odd = put(path.join(home3, '.codex', 'packages', 'app-server-daemon', 'current', 'bin', exeName));
-      const env3 = { PATH: path.join(root, 'empty'), HOME: home3, USERPROFILE: home3, AGENT_HOST_DATA: dataDir };
+      const env3 = { PATH: path.join(root, 'empty'), HOME: home3, USERPROFILE: home3, PLEIAD_DATA: dataDir };
       const oddDir = path.join(root, 'cache-odd');
       let oddCalls = 0;
       const oddProbe = () => { oddCalls++; return { ok: true, output: 'garbage\n' }; };
