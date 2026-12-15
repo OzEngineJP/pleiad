@@ -3,10 +3,9 @@
 import { t } from './i18n.mjs';
 import { hostStateOf } from './host-state.mjs';
 import { noticeOf } from './plus-host-link.mjs';
-import { hostOwnerName } from './plus-host-transport.mjs';
 import { searchHostList, plusHostState } from './sidebar-search.mjs';
 import { currentWorkspaceId, currentWorkspaceName, hostInWorkspace } from './current-workspace.mjs';
-import { isOwnHost } from './host-ref.mjs';
+import { hostOwnerName, hostSummary, isOwnHost } from './host-ref.mjs';
 // i18n-dynamic: ui:composer.place.status.
 
 const STATUS_KEY = Object.freeze({
@@ -162,16 +161,7 @@ export function channelHosts(host, purpose = 'directory') {
  * Plus の行は既に今の組織で絞られている。workspaces の無い行は組織のものと見なさない（古い Plus 向けの分岐は持たない）
  */
 export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], localId = '' }) {
-  const rows = (hosts ?? []).filter((host) => host?.id && hostInWorkspace(host, workspaceId)).map(host => {
-    const ownerName = hostOwnerName(host);
-    return {
-      id: host.id, name: host.name, kind: host.kind, status: host.status,
-      ...(host.mine === false ? { mine: false } : {}),
-      ...(host.updateRequired === true ? { updateRequired: true } : {}),
-      ...(ownerName ? { ownerName } : {}),
-      ...(Array.isArray(host.workspaces) ? { workspaces: host.workspaces } : {}),
-    };
-  });
+  const rows = (hosts ?? []).filter(host => host?.id && hostInWorkspace(host, workspaceId)).map(hostSummary);
   return {
     id: workspaceId,
     name: name || workspaceId,

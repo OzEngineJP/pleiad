@@ -1,5 +1,6 @@
 import { clearBrowserHostCache, mountBrowserHost } from './remote/browser-shell.mjs';
 import { createHostMemory } from './plus-host-memory.mjs';
+import { hostSummary } from './host-ref.mjs';
 import { isOwnPersonal } from './workspace-key.mjs';
 
 const STREAM_TIMEOUT = 30_000;
@@ -11,13 +12,6 @@ const HTTP_MAX_BYTES = 36 * 1024 * 1024;
 const bulkPath = /^\/bulk\/[0-9a-f]{32}$/;
 /** まだ作っていないクラウドのホスト（Plus の一覧に無い）。id は中継の id と重ならない形にする */
 const NEW_CLOUD = Object.freeze({ id: 'cloud:new', kind: 'cloud', status: 'offline' });
-
-/** Plus のホストの行に載る持ち主の表示名（Plus の版で名前が違っても読む）。無ければ '' */
-export function hostOwnerName(host) {
-  const owner = host?.owner;
-  return [host?.ownerName, host?.ownerDisplayName, owner?.displayName, owner?.name]
-    .find((value) => typeof value === 'string' && value.trim())?.trim() ?? '';
-}
 
 function pause(ms, signal) {
   signal.throwIfAborted();
@@ -205,16 +199,6 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     for (const listener of statusListeners) listener(status);
   }
 
-  // updateRequired: Plus が「このブラウザーで開けない古い版の PC」と印を付けたもの
-  // mine: false は、ほかの人のクラウドの印（共有の道・止まっているときの読みの道が、自分のものと分かれる）
-  function hostSummary(host) {
-    const { id, name, kind, status, mine, updateRequired, workspaces } = host;
-    const ownerName = hostOwnerName(host);
-    return { id, name, kind, status, ...(mine === false && { mine: false }),
-      ...(updateRequired === true && { updateRequired: true }),
-      ...(ownerName && { ownerName }),
-      ...(Array.isArray(workspaces) && { workspaces }) };
-  }
   const remembered = connection => [connection.account?.accountId, connection.tenant?.id];
 
   function closeRemote(connection) {

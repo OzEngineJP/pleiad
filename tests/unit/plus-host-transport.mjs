@@ -396,7 +396,7 @@ async function until(check) {
 scenario('Plus のホスト一覧と組織の行で所有者名の優先順・空欄・他人の印を保つ', async t => {
   const owner = { displayName: ' C ', name: ' D ' };
   const hosts = [
-    { ...pc, mine: false, ownerName: ' A ', ownerDisplayName: ' B ', owner },
+    { ...pc, mine: false, updateRequired: true, ownerName: ' A ', ownerDisplayName: ' B ', owner },
     { ...otherPc, ownerName: ' ', ownerDisplayName: ' B ', owner },
     { ...cloud, ownerName: '  ' },
   ].map(host => ({ ...host, workspaces: [{ tenantId: team.id, shared: true }] }));
@@ -406,8 +406,12 @@ scenario('Plus のホスト一覧と組織の行で所有者名の優先順・�
   for (const rows of [transport.hosts, workspace(hosts).hosts]) {
     assert.deepEqual(rows.map(row => row.ownerName), ['A', 'B', undefined]);
     assert.equal('ownerName' in rows[2], false);
-    assert.equal(rows[0].mine, false);
+    assert.deepEqual(rows[0], {
+      id: pc.id, name: pc.name, kind: pc.kind, status: pc.status, mine: false,
+      updateRequired: true, ownerName: 'A', workspaces: hosts[0].workspaces,
+    });
     assert.equal('mine' in rows[1], false);
+    assert.equal('updateRequired' in rows[1], false);
   }
   assert.equal(workspace(transport.hosts).localShared, true);
 });
