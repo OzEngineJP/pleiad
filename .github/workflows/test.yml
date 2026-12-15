@@ -444,8 +444,7 @@ jobs:
         include:
           # macOS の鍵束はリリース時と週次・手動の safe-storage-macos で確かめる。
           - { os: windows-latest, name: windows-dpapi, expect: "1" }
-          - { os: ubuntu-latest, name: linux-gnome-keyring, keyring: true, expect: "1" }
-          - { os: ubuntu-latest, name: linux-no-keyring, keyring: false, expect: "0" }
+          - { os: ubuntu-latest, name: linux, expect: "1" }
     name: safe-storage (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     # 鍵束や D-Bus が常駐して終わらなくなったときに、実行枠を占有し続けないための上限
@@ -471,10 +470,16 @@ jobs:
       - name: Install xvfb and gnome-keyring
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
+      # 鍵束なし: D-Bus も鍵束も無い。safeStorage は basic_text に落ちるので、Pleiad は「暗号化できない」と判定するはず
+      - name: Smoke (no keyring)
+        if: runner.os == 'Linux'
+        env:
+          SMOKE_EXPECT_ENCRYPTED: '0'
+        run: xvfb-run -a npx electron --no-sandbox tests/desktop/safe-storage-smoke.cjs
       # 鍵束あり: D-Bus のセッションで gnome-keyring を空のパスワードで解錠し、libsecret を使わせる。
       # 解錠の途中で gcr の確認画面が立ち上がるため、xvfb は鍵束ごと外側で包む（内側だと「cannot open display」で解錠に失敗する）
       - name: Smoke (gnome-keyring)
-        if: runner.os == 'Linux' && matrix.keyring
+        if: runner.os == 'Linux'
         run: |
           # 既定のキーリングを空のパスワードで先に作る。無いと解錠の途中で gcr の確認画面が出て、
           # 画面があると待ち続け、画面が無いと解錠に失敗する（どちらでもこの検査は終わらない）
@@ -487,10 +492,6 @@ jobs:
             npx electron --no-sandbox --password-store=gnome-libsecret tests/desktop/safe-storage-smoke.cjs
             status=$?; pkill -x gnome-keyring-daemon || true; exit $status'
           # 止めるのは鍵束だけ。-f だと、同じ文字列を含むこの sh 自身も一緒に殺してしまう（exit 143）
-      # 鍵束なし: D-Bus も鍵束も無い。safeStorage は basic_text に落ちるので、Pleiad は「暗号化できない」と判定するはず
-      - name: Smoke (no keyring)
-        if: runner.os == 'Linux' && !matrix.keyring
-        run: xvfb-run -a npx electron --no-sandbox tests/desktop/safe-storage-smoke.cjs
 
   # Windows のインストーラーの「戻す」の確認（Issue #134・PR-4w）。内部名を変えた版（新 GUID）が入った PC に、古い内部名の版を入れたとき、
   # 新しい版が片付いて 1 つだけが残り、データが無傷なことを、試験用の 2 つの appId で本物の NSIS のインストーラーを作って確かめる

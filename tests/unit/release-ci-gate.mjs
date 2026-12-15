@@ -632,6 +632,15 @@ export default async function (t) {
       && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
       && linux.includes('--retry-failed 1 --shard "$1/$2"')
       && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
+    const storage = testYml.jobs['safe-storage'];
+    const withoutKeyring = storage.steps.findIndex(s => s.name === 'Smoke (no keyring)');
+    const withKeyring = storage.steps.findIndex(s => s.name === 'Smoke (gnome-keyring)');
+    t.ok('Linux は鍵束なしを先に確認し、同じ実行機で鍵束ありも確認する',
+      withoutKeyring >= 0 && withoutKeyring < withKeyring
+      && [withoutKeyring, withKeyring].every(i => storage.steps[i].if === "runner.os == 'Linux'")
+      && storage.steps[withoutKeyring].env?.SMOKE_EXPECT_ENCRYPTED === '0'
+      && storage.env?.SMOKE_EXPECT_ENCRYPTED === '${{ matrix.expect }}'
+      && storage.strategy.matrix.include.some(m => m.os === 'ubuntu-latest' && m.expect === '1'));
     const conc = testYml.concurrency;
     const SUPERSEDABLE = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
     t.ok('test.yml: 作り直しで取り消すのは PR・統合ブランチ（integ/*）の push・同じ merge queue の仮ブランチ（α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));
