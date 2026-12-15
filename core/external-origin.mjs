@@ -2,7 +2,7 @@
 //
 // 作成元は会話を作ったときに記録へ刻まれる値で、あとから変わらない（Pleiad から続けても変わらない）。
 //   Claude   記録（projects/<場所>/<id>.jsonl）の先頭の発言の entrypoint（cli・claude-vscode・claude-desktop・sdk-ts・sdk-cli ...）
-//   Codex    記録（rollout）の先頭 session_meta の originator（Pleiad = agent-host・codex_exec・codex_cli_rs ...）と source
+//   Codex    記録（rollout）の先頭 session_meta の originator（Pleiad は pleiad または旧名 agent-host）と source
 // 判定の結果は { by, place } で、by は次のどれか。
 //   'pleiad'     Pleiad が作った会話。印を付けない（今までどおり）
 //   'external'   人が Pleiad の外のアプリで作った会話。place は 'terminal' | 'app' | 'vscode' | 'unknown'
@@ -36,7 +36,7 @@ export function claudeOrigin(entrypoint) {
 export function codexOrigin({ originator, source } = {}) {
   const by = String(originator ?? '').toLowerCase();
   const src = typeof source === 'string' ? source.toLowerCase() : '';
-  if (by === 'agent-host') return PLEIAD;
+  if (by === 'agent-host' || by === 'pleiad') return PLEIAD;
   // サブエージェントのスレッド（source がオブジェクト）は人が開いた会話ではない
   if (source && typeof source === 'object') return automated();
   if (by.includes('exec') || src === 'exec') return automated();
