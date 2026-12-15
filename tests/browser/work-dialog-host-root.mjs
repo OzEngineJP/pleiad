@@ -66,34 +66,31 @@ try {
   //   この行には知らせが来ないので、親の会話を開いて木を初めて読む前に仕掛ける
   evaluate((parentId) => {
     window.__hostStatus = 'running';  // 返事に足す行の状態
+    // 一覧の骨組みと、表示する行を番号で読む要求の両方に答える。個別取得ではサーバーの返事が空になる。
+    const pending = new Set();
+    const log = window.__cmds = [];
     const parse = JSON.parse;
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (typeof data === 'string') {
+        const { command, args, id } = parse(data);
+        if (command) log.push({ command, args: args ?? null });
+        if (command === 'agentTasks' && (args?.sessionIds?.includes(parentId) || args?.taskIds?.includes('fake-host-task'))) pending.add(id);
+      }
+      return send.call(this, data);
+    };
     JSON.parse = function (text, reviver) {
       const m = parse.call(this, text, reviver);
-      try {
-        if (m && m.kind === 'response' && Array.isArray(m.result) && m.result.some(r => r && r.taskId && r.parentSessionId)) {
-          const sample = m.result.find(r => r && r.taskId && r.parentSessionId);
-          const now = Date.now();
-          if (!m.result.some(r => r.taskId === 'fake-host-task')) {
-            m.result.push({ ...sample, taskId: 'fake-host-task', sessionId: null, status: window.__hostStatus, task: 'ホストに任せた子', title: 'ホストの子',
-              parentSessionId: parentId, host: { hostId: 'h-fake', name: 'ホストA' }, remoteSessionId: 'rs-fake', createdAt: now - 60_000, updatedAt: now });
-          } else {
-            const row = m.result.find(r => r.taskId === 'fake-host-task'); row.status = window.__hostStatus;
-          }
-        }
-      } catch { /* 形が違う返事はそのまま */ }
+      if (m?.kind === 'response' && pending.delete(m.id) && Array.isArray(m.result)) {
+        const now = Date.now();
+        m.result.push({ taskId: 'fake-host-task', sessionId: null, status: window.__hostStatus, task: 'ホストに任せた子', title: 'ホストの子',
+          parentSessionId: parentId, host: { hostId: 'h-fake', name: 'ホストA' }, remoteSessionId: 'rs-fake', createdAt: now - 60_000, updatedAt: now });
+      }
       return m;
     };
   }, parent);
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
   await wait(() => evaluate(() => !!document.querySelector('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go')), 'delegate card');
-  evaluate(() => {
-    const log = window.__cmds = [];
-    const send = WebSocket.prototype.send;
-    WebSocket.prototype.send = function (data) {
-      try { const m = JSON.parse(data); if (m.command) log.push({ command: m.command, args: m.args ?? null }); } catch { /* 文字でないフレーム */ }
-      return send.call(this, data);
-    };
-  });
   const cmds = (name) => evaluate(n => window.__cmds.filter(c => c.command === n), name);
   const clickOn = (sel, label) => {
     const ok = evaluate(s => { const n = document.querySelector(s); if (!n) return false; n.dataset.probe = 'pick'; n.scrollIntoView({ block: 'center', behavior: 'instant' }); return true; }, sel);

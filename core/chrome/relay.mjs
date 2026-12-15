@@ -91,8 +91,8 @@ const CLAIMS = new RegExp('^(' + [
 ].join('|') + ')$');
 /** AI のタブの履歴（新しい順）と、人が開いたタブの印を持ち越す数の上限（閉じたタブは外すので、ふつうは窓のタブの数より少ない） */
 const AI_HISTORY_MAX = 20;
-/** 中継の口が使う binding の名前（page-bridge.mjs の plyPage・input.mjs の plyInput）。エージェントには足させない・外させない */
-const RESERVED_BINDINGS = new Set(['plyPage', 'plyInput']);
+/** 中継の口が使う binding の名前（page-bridge.mjs の plyPage・input.mjs の pleiadInput と既存タブに残り得る旧名 plyInput）。エージェントには足させない・外させない */
+const RESERVED_BINDINGS = new Set(['plyPage', 'pleiadInput', 'plyInput']);
 /** 確認のセッションとその子の iframe に付ける自動 attach（子は止めたまま付き、Fetch を付けてから走らせる） */
 const CHILD_AUTO_ATTACH = Object.freeze({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
 
@@ -2047,7 +2047,12 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     setPagePorts(ports) {
       const next = ports ? Object.freeze({ main: ports.main ?? null, pages: ports.pages ?? null, isolated: ports.isolated ?? null }) : null;
       if (JSON.stringify(next) === JSON.stringify(pagePorts)) return;
+      const pagesChanged = next?.pages !== pagePorts?.pages;
       pagePorts = next;
+      // 再参加したタブの URL が同じなら、ポート確定後に targetInfoChanged は来ない。
+      if (pagesChanged && up && !up.cdp.closed) {
+        for (const tab of up.tabs.values()) callHook('pageBridge', () => pageBridge.changed(tabHandle(up, tab)));
+      }
       callHook('tabInfo', () => tabInfo.setPagePorts?.(next ?? {}));   // ファイルのページの印（page）と、favicon を取りに行かない port
       refreshInterception(up);   // 後から決まった port を、もう開いているタブの Fetch にも効かせる
     },

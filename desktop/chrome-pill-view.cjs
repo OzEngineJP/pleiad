@@ -1,6 +1,6 @@
 const button = document.getElementById('resume');
 let sessionId = null;
-window.plyChromePill.onLabel(message => {
+window.pleiadChromePill.onLabel(message => {
   sessionId = message.sessionId;
   button.textContent = message.label;
   if (message.enter && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -8,4 +8,4 @@ window.plyChromePill.onLabel(message => {
     requestAnimationFrame(() => requestAnimationFrame(() => button.classList.add('in')));
   } else button.classList.add('in');
 });
-button.addEventListener('click', () => { if (sessionId) window.plyChromePill.resume(sessionId); });
+button.addEventListener('click', () => { if (sessionId) window.pleiadChromePill.resume(sessionId); });

@@ -7,7 +7,7 @@ import { createHostSocket } from '../remote/browser-view.mjs';
 export const BINARY_AUDIO = 1;
 
 /**
- * @param {{ token: string, mode?: 'call', onJson: (msg: object) => void, onAudio: (id: number, bytes: Uint8Array) => void, onClose: (info: { clean: boolean }) => void, openChatVoiceSocket?: (mode?: string) => any, WebSocketImpl?: typeof WebSocket }} o
+ * @param {{ token: string, mode?: 'call' | 'dictate', onJson: (msg: object) => void, onAudio: (id: number, bytes: Uint8Array) => void, onClose: (info: { clean: boolean }) => void, openChatVoiceSocket?: (mode?: string) => any, WebSocketImpl?: typeof WebSocket }} o
  *   mode = 'call' はチャンネルの通話の声（core/voice/call-voice.mjs）。無ければチャットの通話モード。
  *   WebSocketImpl は試験用の差し替え。無ければ画面の /ws と同じ createHostSocket
  */

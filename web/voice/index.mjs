@@ -32,6 +32,7 @@
 //   follow()      足したあと、末尾にいるなら下へ追従させる
 //
 // 通話は 1 度に 1 本。別の slot で始めると前の通話は終わる。見ている会話・スレッドが別のものに変わったら通話は終わる（新しい会話の id が決まっただけなら続ける）。
+import { createDictation } from './dictation.mjs';
 import { createCallEngine } from './engine.mjs';
 import { createGlow, createListenFail } from './view.mjs';
 import { mountVoiceControls } from '../generated/react.mjs';
@@ -147,7 +148,8 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
       speakerMuted: on && engine.speakerMuted, speakerLabel: spkLabel }, hintMode ? { mode: hintMode, text: hintText } : null);
     if (rec === active || rec === deniedRec) announce(ms);
   }
-  const paintAll = () => { for (const rec of recs) paint(rec); };
+  const dictation = createDictation({ token, openChatVoiceSocket, usable, calling: () => engine.active });
+  const paintAll = () => { dictation.refresh(); for (const rec of recs) paint(rec); };
 
   /** 状態の変化は静かに知らせる（聞いています ↔ 聞き取っています・考え中・話しています は知らせない。頻繁なため） */
   function announce(ms) {
@@ -477,6 +479,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     },
     /** 設定（設定 › 通話）が変わった（changed: true。上限の一行が消える）・ホストの対応が分かった */
     refresh({ changed = false } = {}) { loadSettings(); if (changed) fixed('fixed-settings'); paintAll(); },
+    dictation,
     sync() { watchTarget(); paintAll(); },
     /** 通話中か */
     get active() { return engine.active; },

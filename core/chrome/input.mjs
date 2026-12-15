@@ -83,7 +83,9 @@ export function deviceViewport({ width, height, scale } = {}) {
 
 // Isolated world only: no values (especially passwords), URLs, or page script objects leave this world.
 function fieldProbe() {
-  if (globalThis.__plyInput) { globalThis.__plyInput.refresh(); return; }
+  // Keep the 'ply-input' world so we can disconnect a pre-update probe left in an open tab.
+  globalThis.__plyInput?.dispose();
+  if (globalThis.__pleiadInput) { globalThis.__pleiadInput.refresh(); return; }
   const nodes = new Map(), ids = new WeakMap(); let next = 0, scheduled = false;
   const id = node => { if (!ids.has(node)) { ids.set(node, ++next); nodes.set(next, node); } return ids.get(node); };
   const publish = () => {
@@ -98,7 +100,7 @@ function fieldProbe() {
       if (fields.length === 500) break;
     }
     for (const [key, node] of nodes) if (!node.isConnected) nodes.delete(key);
-    globalThis.plyInput(JSON.stringify({ type: 'fields', fields }));
+    globalThis.pleiadInput(JSON.stringify({ type: 'fields', fields }));
   };
   let animation = null;
   const schedule = () => { if (!scheduled) { scheduled = true; animation = requestAnimationFrame(publish); } };
@@ -116,11 +118,11 @@ function fieldProbe() {
     }
     return { text: String(window.getSelection?.() ?? '').slice(0, 20000), editable: !!el?.isContentEditable };
   };
-  globalThis.__plyInput = {
+  globalThis.__pleiadInput = {
     refresh: publish,
     dispose() {
       removeEventListener('scroll', schedule, true); removeEventListener('resize', schedule); removeEventListener('focusin', schedule, true);
-      mutations.disconnect(); sizes.disconnect(); cancelAnimationFrame(animation); delete globalThis.__plyInput;
+      mutations.disconnect(); sizes.disconnect(); cancelAnimationFrame(animation); delete globalThis.__pleiadInput;
     },
     select(fieldId, selected) {
       const node = nodes.get(fieldId);
@@ -131,7 +133,7 @@ function fieldProbe() {
     open(fieldId) {
       const node = nodes.get(fieldId);
       if (node instanceof HTMLSelectElement) {
-        globalThis.plyInput(JSON.stringify({ type: 'select', id: fieldId, multiple: node.multiple,
+        globalThis.pleiadInput(JSON.stringify({ type: 'select', id: fieldId, multiple: node.multiple,
           options: Array.from(node.options, (option, index) => ({ index, label: option.label.slice(0, 1000), selected: option.selected, disabled: option.disabled || !!option.parentElement.disabled })).slice(0, 1000) }));
         return true;
       }
@@ -191,7 +193,7 @@ export function createPageInput({ send, emit = () => {}, keepDialogs = () => fal
   return {
     async start() {
       await send('Page.enable'); await send('Runtime.enable');
-      await send('Runtime.addBinding', { name: 'plyInput', executionContextName: 'ply-input' });
+      await send('Runtime.addBinding', { name: 'pleiadInput', executionContextName: 'ply-input' });
       const script = await send('Page.addScriptToEvaluateOnNewDocument', { source, worldName: 'ply-input' });
       scriptId = script.identifier;
       await send('Page.setInterceptFileChooserDialog', { enabled: true });
@@ -199,7 +201,7 @@ export function createPageInput({ send, emit = () => {}, keepDialogs = () => fal
     },
     event(method, params) {
       if (disposed) return;
-      if (method === 'Runtime.bindingCalled' && params.name === 'plyInput' && params.executionContextId === contextId) {
+      if (method === 'Runtime.bindingCalled' && params.name === 'pleiadInput' && params.executionContextId === contextId) {
         try { const message = JSON.parse(params.payload); if (['fields', 'select'].includes(message.type)) emit(message); } catch {}
       } else if (method === 'Page.frameNavigated' && !params.frame?.parentId) {
         contextId = null; chooser = null; emit({ type: 'fields', fields: [] }); install().catch(() => {});
@@ -217,11 +219,11 @@ export function createPageInput({ send, emit = () => {}, keepDialogs = () => fal
         await send('Page.handleJavaScriptDialog', { accept: value.accept, promptText: typeof value.text === 'string' ? value.text.slice(0, 2000) : '' }); return true;
       }
       if (value?.type === 'field' && Number.isSafeInteger(value.id) && contextId != null) {
-        const result = await send('Runtime.evaluate', { expression: `globalThis.__plyInput.open(${value.id})`, contextId, returnByValue: true, userGesture: true });
+        const result = await send('Runtime.evaluate', { expression: `globalThis.__pleiadInput.open(${value.id})`, contextId, returnByValue: true, userGesture: true });
         return result?.result?.value === true;
       }
       if (value?.type === 'select' && Number.isSafeInteger(value.id) && Array.isArray(value.selected) && value.selected.length <= 1000 && value.selected.every(n => Number.isInteger(n) && n >= 0 && n < 1000) && contextId != null) {
-        const result = await send('Runtime.evaluate', { expression: `globalThis.__plyInput.select(${value.id},${JSON.stringify(value.selected)})`, contextId, returnByValue: true });
+        const result = await send('Runtime.evaluate', { expression: `globalThis.__pleiadInput.select(${value.id},${JSON.stringify(value.selected)})`, contextId, returnByValue: true });
         return result?.result?.value === true;
       }
       if (value?.type === 'files' && chooser != null && Array.isArray(value.files) && value.files.length <= 10) {
@@ -244,8 +246,8 @@ export function createPageInput({ send, emit = () => {}, keepDialogs = () => fal
       // 読むための問い合わせ（コピーの選択・右クリックのメニュー・カーソル）。式はここで決めた 3 つだけで、端末の文字は式に入らない
       if (['selection', 'inspect', 'cursor'].includes(value?.type) && contextId != null) {
         const point = Number.isFinite(value.x) && Number.isFinite(value.y) ? `${Math.round(value.x)},${Math.round(value.y)}` : null;
-        const expression = value.type === 'selection' ? 'globalThis.__plyInput.selection()'
-          : point && (value.type === 'cursor' ? `globalThis.__plyInput.cursorAt(${point})` : `globalThis.__plyInput.inspect(${point})`);
+        const expression = value.type === 'selection' ? 'globalThis.__pleiadInput.selection()'
+          : point && (value.type === 'cursor' ? `globalThis.__pleiadInput.cursorAt(${point})` : `globalThis.__pleiadInput.inspect(${point})`);
         if (!expression) return null;
         const result = await send('Runtime.evaluate', { expression, contextId, returnByValue: true });
         return result?.result?.value ?? null;
@@ -261,7 +263,7 @@ export function createPageInput({ send, emit = () => {}, keepDialogs = () => fal
     async dispose() {
       await cancelDialogs();
       disposed = true;
-      if (contextId != null) await send('Runtime.evaluate', { expression: 'globalThis.__plyInput?.dispose()', contextId }).catch(() => {});
+      if (contextId != null) await send('Runtime.evaluate', { expression: 'globalThis.__pleiadInput?.dispose()', contextId }).catch(() => {});
       if (scriptId) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: scriptId }).catch(() => {});
       await send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
       const fs = await import('node:fs/promises');

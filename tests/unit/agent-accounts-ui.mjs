@@ -290,6 +290,19 @@ export default async function test(t) {
       check('the task tree and lineage share pending and completed requests until reconnect');
     }
     {
+      const hosts = [];
+      const store = createSessionStore({ cmd: async (_, args) => {
+        hosts.push(args.hostId);
+        return [{ taskId: args.hostId ?? 'local' }];
+      } });
+      const read = () => Promise.all([store.taskTree('parent'), store.taskTree('parent', { hostId: 'remote' })]);
+      const before = await read();
+      store.reconnect();
+      assert.deepEqual(await read(), before);
+      assert.deepEqual(hosts, [undefined, 'remote', undefined]);
+      check('reconnecting the default task reader keeps the other host cached');
+    }
+    {
       const asks = [];
       const store = createSessionStore({ cmd: async (command, args) => {
         asks.push(args.sessionId);

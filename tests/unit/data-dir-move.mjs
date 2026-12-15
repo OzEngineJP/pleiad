@@ -110,12 +110,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === os
   const after = path.join(uploadDir, 'a');
   fs.mkdirSync(uploadDir);
   fs.writeFileSync(after, 'new');
-  assert.equal((await inspectFile(before, access)).file, fs.realpathSync(after));
+  assert.equal((await inspectFile(before, access)).file, fs.realpathSync.native(after));
   assert.equal((await listTreeFolder(path.dirname(before), { access })).children[0].name, 'a');
   await assert.rejects(inspectFile(before, { ...access, guard() { throw Error('denied'); } }), /denied/);
   await assert.rejects(inspectFile(path.join(old, 'data-schema.json'), access), { code: 'protected-data' });
   fs.mkdirSync(path.dirname(before));
   fs.writeFileSync(before, 'old');
-  assert.equal((await inspectFile(before, access)).file, fs.realpathSync(before));
+  assert.equal((await inspectFile(before, access)).file, fs.realpathSync.native(before));
   console.log('ok');
 }

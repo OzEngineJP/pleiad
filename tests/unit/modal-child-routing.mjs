@@ -13,9 +13,9 @@ export default async function (t) {
   function build({ mc, current }) {
     const calls = [];
     const detail = createClientWorkDetail({
-      modalChild: mc, state: { current },
+      modalChild: mc, state: { current }, bg: { scope: { hostId: "host-1" } },
       conversationSupport: {
-        instructions: async () => { calls.push("instructions"); return {}; },
+        instructions: async (taskId, hostId) => { calls.push({ taskId, hostId }); return {}; },
       },
     });
     return { calls, route: detail.routeModalChild };
@@ -73,7 +73,8 @@ export default async function (t) {
     const mc = makeMc();
     const c = build({ mc, current: "root-1" });
     t.ok("待ち一覧は会話の出来事として振り分けない", !c.route({ type: "waitingCards", sessionId: "child-1" }));
-    t.ok("追加の指示の出来事: 一覧の読み直しへ（処理済み・本文へは描かない）", c.route({ type: "taskInstruction", sessionId: "child-1" }) === true && c.calls.join() === "instructions" && mc.applied.length === 0);
+    t.ok("追加の指示の出来事: 一覧の読み直しへ（処理済み・本文へは描かない）", c.route({ type: "taskInstruction", sessionId: "child-1" }) === true && c.calls.length === 1 && mc.applied.length === 0);
+    t.ok("追加の指示は作業一覧のホストと選択した委譲番号で読む", c.calls[0]?.hostId === "host-1" && c.calls[0]?.taskId === "task-1");
     t.ok("描かない種類の出来事（prefs など）: false（主の経路へ）", c.route({ type: "prefs", sessionId: "child-1" }) === false && mc.applied.length === 0);
   }
   // ---- 読み込みの間は取り置く
