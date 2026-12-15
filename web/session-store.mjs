@@ -224,6 +224,8 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
       header = null;
       modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitStatus.invalidate(); folders.invalidate(); usageReads.invalidate();
       gitRoots.clear(); lineages.invalidate();
+      // 引数なしで読んだ手元の委譲だけを捨てる。ホスト指定分は各接続の監視再開時に更新する。
+      readers.delete(undefined);
     },
     connections,
     gitStatus: (args, { cwd = args.cwd, fresh = false } = {}) => gitStatus.get([{ ...args, fresh }, cwd ?? ''], { refresh: fresh }),
