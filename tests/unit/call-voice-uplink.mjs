@@ -18,6 +18,7 @@ function rig({ muted = false, connectFails = false, target } = {}) {
   let resolveConnected;
   const connected = new Promise((r) => { resolveConnected = r; });
   const deps = {
+    now: () => state.time ?? 0,
     createLink: (o) => {
       state.link = {
         o,
@@ -30,7 +31,9 @@ function rig({ muted = false, connectFails = false, target } = {}) {
     },
     createCapture: (o) => { state.captures++; state.capture = { o, started: false, stopped: false, async start() { this.started = true; }, async stop() { this.stopped = true; } }; return state.capture; },
     createPlayer: (o) => {
-      state.player = { o, seg: (...a) => playerCalls.push(['seg', ...a]), chunk: (...a) => playerCalls.push(['chunk', ...a]), end: (...a) => playerCalls.push(['end', ...a]), fail: (...a) => playerCalls.push(['fail', ...a]), cancel: () => playerCalls.push(['cancel']), close: () => playerCalls.push(['close']) };
+      state.player = { o, seg: (...a) => playerCalls.push(['seg', ...a]), chunk: (...a) => playerCalls.push(['chunk', ...a]), end: (...a) => playerCalls.push(['end', ...a]), fail: (...a) => playerCalls.push(['fail', ...a]), close: () => playerCalls.push(['close']) };
+      state.player.cancel = () => { playerCalls.push(['cancel']); o.onEvent({ type: 'cancel' }); };
+      state.player.busy = () => state.busy;
       return state.player;
     },
   };
@@ -45,6 +48,36 @@ const settle = () => new Promise((r) => setImmediate(r));   // wait: 約束の�
 
 export default async function (t) {
   {
+    const r = rig();
+    await r.connected;
+    r.state.link.o.onJson({ t: 'ready' });
+    const { onFrame } = r.state.capture.o;
+    const echo = () => ({ ...quiet(), rms: VAD_THRESHOLD * 2 });
+    r.state.busy = true;
+    onFrame(echo());
+    r.state.player.o.onEvent({ type: 'segstart', id: 1 });
+    for (let i = 0; i < 50; i++) onFrame(echo());
+    t.ok('再生待ちと再生中の回り込みは送らない', !r.audio.length && !r.sent.some(m => m.t === 'speech'), String(r.audio.length));
+    r.state.busy = false;
+    r.state.player.o.onEvent({ type: 'idle' });
+    r.state.time = 299;
+    onFrame(echo());
+    t.ok('再生後の残響は送らない', !r.audio.length);
+    r.state.time = 300;
+    const voice = echo();
+    onFrame(voice);
+    t.ok('300ms 後は普通の声だけを送る', r.audio.length === 1 && r.audio[0] === voice.pcm);
+    for (let i = 0; i < 12; i++) onFrame(echo());
+    t.ok('普通の声でも発話開始を知らせる', r.sent.filter(m => m.t === 'speech').length === 1);
+    r.state.player.o.onEvent({ type: 'segstart', id: 2 });
+    onFrame(loud());
+    r.up.sync({ muted: true });
+    r.up.sync({ muted: false });
+    for (let i = 0; i < 13; i++) onFrame(loud());
+    t.ok('割り込みにミュート前の音は含めない', r.audio.length === 26 && r.sent.filter(m => m.t === 'speech').length === 2);
+    r.up.stop();
+  }
+  {
     const { room, callId, self } = fixtures.responses['call.join'];
     const target = { kind: 'call', version: 5, room, callId, peer: self };
     const r = rig({ target });
@@ -53,11 +86,20 @@ export default async function (t) {
     r.state.link.o.onJson({ t: 'ready' });
     t.ok('新しい宛先を送り、ready が重なってもマイクを一本だけ使う', r.sent[0].target === target && r.state.captures === 1);
     r.state.player.o.onEvent({ type: 'segstart', id: 1 });
-    const speak = () => r.state.capture.o.onFrame({ ...loud(), rms: 0.2 });
+    const frames = [];
+    const speak = (rms = 0.2) => {
+      const frame = { ...loud(), rms };
+      frames.push(frame.pcm);
+      r.state.capture.o.onFrame(frame);
+    };
+    for (let i = 0; i < 25; i++) speak(VAD_THRESHOLD);
     for (let i = 0; i < 12; i++) speak();
-    t.ok('短い音では止めない', !r.playerCalls.length);
+    t.ok('短い音では止めず、音も送らない', !r.playerCalls.length && !r.audio.length);
     speak();
+    const lead = frames.slice(-30);
+    t.ok('割り込んだ瞬間に直近 600ms を順に一度だけ送る', r.audio.length === lead.length && lead.every((pcm, i) => r.audio[i] === pcm));
     speak();
+    t.ok('割り込み直後の声も送る', r.audio.length === lead.length + 1 && r.audio.at(-1) === frames.at(-1));
     r.state.link.o.onJson({ t: 'seg', id: 2, text: '残り' });
     t.ok('声が250ms続いたら端末ですぐ止め、届いた続きも読まない', r.playerCalls.length === 1
       && r.playerCalls[0][0] === 'cancel' && r.sent.filter(m => m.t === 'speech').length === 1);

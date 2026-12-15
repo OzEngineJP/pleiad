@@ -9,7 +9,7 @@ import { createCapture } from '../voice/capture.mjs';
 import { createSendGate, VAD_THRESHOLD } from '../voice/send-gate.mjs';
 import { createPlayer } from '../voice/player.mjs';
 import { t } from '../i18n.mjs';
-import { advanceBarge, BARGE_MS, BARGE_THRESHOLD } from '../voice/engine.mjs';
+import { advanceBarge, bufferBargeFrame, BARGE_MS, BARGE_THRESHOLD, ECHO_TAIL_MS } from '../voice/engine.mjs';
 
 /** bot の声（ホストの TTS）の標本化レート */
 const DOWNLINK_RATE = 24000;
@@ -19,7 +19,7 @@ const DOWNLINK_RATE = 24000;
  * @param {{ token?: string, channelId?: string, peer?: string, target?: import('./contract').VoiceHello['target'],
  *   track: MediaStreamTrack | null, muted?: boolean,
  *   notify: (text: string) => void, onChange?: () => void,
- *   AudioContextImpl?: typeof AudioContext, deps?: { createLink?: Function, createCapture?: Function, createPlayer?: Function, createSendGate?: Function } }} o
+ *   AudioContextImpl?: typeof AudioContext, deps?: { now?: () => number, createLink?: Function, createCapture?: Function, createPlayer?: Function, createSendGate?: Function } }} o
  *   deps は試験用の差し替え
  */
 export function startCallUplink({ token, channelId, peer, target, track, muted = false, notify, onChange = () => {}, AudioContextImpl = globalThis.AudioContext, deps = {} }) {
@@ -30,6 +30,7 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
   let context = null, capture = null, player = null, link = null;
   let closed = false, ready = false, speaking = false, warned = false;
   let voiced = 0, hearing = false, interrupted = false;
+  let bargeRing = [];
   let mic = track, micMuted = muted;
 
   const setSpeaking = (on) => { if (speaking === on) return; speaking = on; onChange(); };
@@ -37,21 +38,39 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
 
   async function openCapture() {
     if (!mic || closed || capture) return;
+    let echoUntil = 0;
+    bargeRing = [];
     const mine = makeCapture({
       context, track: mic,
       onFrame: frame => {
         if (micMuted || capture !== mine) return;
-        voiced = Math.min(BARGE_MS, advanceBarge(voiced, frame, speaking ? BARGE_THRESHOLD : VAD_THRESHOLD));
+        const now = deps.now?.() ?? performance.now();
+        const playing = speaking || player?.busy?.();
+        if (playing) {
+          if (!bargeRing.length) { voiced = 0; hearing = false; gate.reset(); }
+          bufferBargeFrame(bargeRing, frame);
+          if (speaking) echoUntil = now + ECHO_TAIL_MS;
+        } else {
+          if (bargeRing.length) { bargeRing = []; voiced = 0; }
+          if (now < echoUntil) return;
+        }
+        voiced = Math.min(BARGE_MS, advanceBarge(voiced, frame, playing ? BARGE_THRESHOLD : VAD_THRESHOLD));
+        if (playing && voiced < BARGE_MS) return;
         if (!voiced) hearing = false;
         if (voiced >= BARGE_MS && !hearing) {
           hearing = true;
           link?.send({ t: 'speech' });
-          if (player?.busy?.() || speaking) {
+          if (playing) {
             interrupted = true;
             player?.cancel();
+            echoUntil = 0;
           }
         }
-        for (const buf of gate.push(frame)) link?.sendAudio(buf);
+        // 割り込みの判定に使った最後のフレームも含め、頭から一度だけ送る。
+        for (const f of playing ? bargeRing : [frame]) {
+          for (const buf of gate.push(f)) link?.sendAudio(buf);
+        }
+        if (playing) bargeRing = [];
       },
     });
     capture = mine;
@@ -128,7 +147,7 @@ export function startCallUplink({ token, channelId, peer, target, track, muted =
       if (closed) return;
       if (nextMuted !== micMuted) {
         micMuted = nextMuted;
-        voiced = 0; hearing = false;
+        voiced = 0; hearing = false; bargeRing = [];
         gate.reset();
         link?.send({ t: 'mute', on: micMuted });
       }

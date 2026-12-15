@@ -27,7 +27,7 @@ import { createPlayer } from './player.mjs';
 import { createSendGate } from './send-gate.mjs';
 import { createTurnHold } from './turn-hold.mjs';
 
-const ECHO_TAIL_MS = 300;          // 半二重のとき、読み上げが終わってから聞き始めるまで（スピーカーの残響）
+export const ECHO_TAIL_MS = 300;   // 半二重のとき、読み上げが終わってから聞き始めるまで（スピーカーの残響）
 const HEARING_HOLD_MS = 350;       // 最後の声のフレームから、聞き取り中の表示を続ける長さ
 const HEARING_MIN_FRAMES = 2;      // 声のフレームがこれだけ続いたら聞き取り中（物音の一瞬で円を広げない）
 const READY_TIMEOUT_MS = 12000;
@@ -40,6 +40,12 @@ export function advanceBarge(ms, frame, threshold = BARGE_THRESHOLD) {
 }
 const BARGE_RING_MS = 600;                             // 止める前に持っておく長さ（止めたら頭から送る）
 const TURN_TICK_MS = 100;
+
+export function bufferBargeFrame(ring, frame) {
+  ring.push(frame);
+  let ringMs = ring.reduce((sum, f) => sum + f.ms, 0);
+  while (ring.length > 1 && ringMs - ring[0].ms >= BARGE_RING_MS) ringMs -= ring.shift().ms;
+}
 
 /** parts: テストが録音・接続・再生を偽物に替える口（既定は本物） */
 export function createCallEngine({ token, now = () => performance.now(), AudioContextImpl = globalThis.AudioContext, WebSocketImpl, openChatVoiceSocket, parts = {} }) {
@@ -95,9 +101,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
 
   /** 読み上げ中のフレーム。高い閾値を超えた声が BARGE_MS 続いたら、読み上げを止めて聞き取りへ移る */
   function listenForBarge(frame, t) {
-    bargeRing.push(frame);
-    let ringMs = bargeRing.reduce((sum, f) => sum + f.ms, 0);
-    while (bargeRing.length > 1 && ringMs - bargeRing[0].ms >= BARGE_RING_MS) ringMs -= bargeRing.shift().ms;
+    bufferBargeFrame(bargeRing, frame);
     bargeMs = advanceBarge(bargeMs, frame);
     if (bargeMs >= BARGE_MS) fireBarge(t);
   }
