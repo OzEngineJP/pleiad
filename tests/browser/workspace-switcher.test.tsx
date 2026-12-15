@@ -463,7 +463,7 @@ async function ask() {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
   return dialog;
 }
-test.each(['close', 'timeout', 'superseded'])('creation closes before reconnect and handles %s', async failure => {
+test.each(['success', 'close', 'timeout', 'superseded'])('creation closes before reconnect and handles %s', async failure => {
   resetWorkspaceSwitch();
   const controller = new AbortController();
   const transport = createTransport({ message: String, canSend: () => true });
@@ -487,13 +487,22 @@ test.each(['close', 'timeout', 'superseded'])('creation closes before reconnect 
   }, { signal: controller.signal });
   try {
     notify.mockClear();
-    const fake = host([personal]);
+    const items = [personal];
+    const fake = host(items);
+    const reads = () => fake.request.mock.calls.filter(([op]) => op === 'workspaces').length;
     const store = createWorkspaceSwitcher(fake.transport);
     rail(store);
     await ask();
     expect(store.getState().current).toBe('made-1');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(notify).not.toHaveBeenCalled();
+    const ready = () => socket.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready' }) }));
+    if (failure === 'success') {
+      const before = reads();
+      await act(async () => { ready(); });
+      expect(reads()).toBe(before + 1);
+      return;
+    }
     if (failure === 'superseded') {
       const previous = socket!;
       const change = { workspaceId: personal.id, switchId: 3 };
@@ -523,13 +532,34 @@ test.each(['close', 'timeout', 'superseded'])('creation closes before reconnect 
     expect.soft(notify).toHaveBeenCalledWith('app.frame.switchWorkspaceFailed');
     expect.soft(notify).toHaveBeenCalledTimes(1);
     expect(shown).toEqual([]);
+    // 復帰前に始めた一覧は旧名のまま。復帰時の読み直しより遅れて返す。
+    const old = Promise.withResolvers<void>();
+    const snapshot = { key: 'user-1:made-1', current: 'made-1', items: [...items] };
+    if (failure === 'timeout') {
+      fake.request.mockImplementationOnce(async () => { await old.promise; return snapshot; });
+      void store.refresh();
+    }
+    items[1] = { ...items[1], name: 'Renamed elsewhere' };
+    const before = reads();
     await act(async () => {
-      socket.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready' }) }));
+      ready();
       await vi.advanceTimersByTimeAsync(1);
     });
+    expect.soft(reads()).toBe(before + 1);
+    expect.soft(store.getState().items[1].name).toBe('Renamed elsewhere');
+    await act(async () => { old.resolve(); });
+    expect(store.getState().items[1].name).toBe('Renamed elsewhere');
     expect(shown).toEqual(['made-1']);
     expect(document.documentElement.dataset.wsVeil).toBeUndefined();
     expect(notify).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      const next = store.select(personal.id);
+      await Promise.resolve();
+      ready();
+      await next;
+    });
+    expect(store.getState().current).toBe(personal.id);
+    expect(reads()).toBe(before + 2);
   } finally {
     controller.abort();
     transport.retire();
