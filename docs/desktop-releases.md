@@ -51,7 +51,7 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 
 配布手順を変えたら管理者が GitHub の Settings → Environments で `release` の許可対象が main と `v*` タグだけか確認する（[許可する参照](decisions/release-environment-refs.md)）。
 通常の `Evaluation release` は Environment `release` を使う。Windows の署名方式はリポジトリ変数 `PLY_WINDOWS_SIGNING` を確認し、`none` のときだけ無署名、それ以外は自己署名として扱う。
-アプリに焼き込む更新フィード（`app-update.yml` の owner/repo）は `PLY_RELEASE_REPOSITORY`、未指定なら `OzEngineJP/pleiad`。`GITHUB_REPOSITORY` からは導かない。
+アプリに焼き込む更新フィード（`app-update.yml` の owner/repo）は `PLEIAD_RELEASE_REPOSITORY` で指定する。新名が未指定のときだけ旧名 `PLY_RELEASE_REPOSITORY` を読む。未指定または空なら `OzEngineJP/pleiad`。`GITHUB_REPOSITORY` からは導かない。
 
 ### 更新の確かめ（Windows）
 
@@ -99,6 +99,8 @@ powershell -NoProfile -File scripts/build-evaluation.ps1
 証明書の削除・切替は利用者が対象の拇印を確認して行う。正式署名への切替時も更新検証を行う。
 
 ### macOS の署名と公証
+
+公証の試行回数は `PLEIAD_NOTARIZE_ATTEMPTS`（既定 5 回）、間隔は `PLEIAD_NOTARIZE_DELAY_MS`（既定 90,000 ミリ秒）で指定する。それぞれ新名が未指定のときだけ旧名 `PLY_NOTARIZE_ATTEMPTS`、`PLY_NOTARIZE_DELAY_MS` を読む。空文字、0、数値に変換できない値では既定値を使う。
 
 Repository Variable `PLY_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
 
