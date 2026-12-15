@@ -11564,7 +11564,7 @@ agentTasks = await createAgentTasks({
       const childLimit = auto ? contextLimitFor({ settings: routedSettings, tier: routedTier ?? effortTierFor({ settings: routedSettings, candidate: routedCandidate }), candidate: routedCandidate }) : null;
       if (childLimit) await store.setSessionData(sessionId, 'contextLimit', childLimit, { durable: true });
       // 端末の AI から任された子は、出どころ（どの端末の・どの会話の AI か。画面の「⇄ <端末> の AI から」）と、依頼元の承認モードを残す
-      await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'ply',
+      await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'pleiad',
         ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
           ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
@@ -11697,7 +11697,7 @@ agentTasks = await createAgentTasks({
       // 次の候補の線（無ければ null。失敗した子の線は持ち越さない）
       await store.setSessionData(sessionId, 'contextLimit', nextLimit, { durable: true });
       const previous = await store.get(oldSessionId).catch(() => null);
-      await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'ply',
+      await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'pleiad',
         ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
       if (account) await store.setSessionData(sessionId, 'claudeAccount', account);
@@ -12466,7 +12466,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   catch (e) { throw new Error(t('hooksUnify.prepareFailed', { error: String(e?.message ?? e) })); }
   if (hooksTurn) contextRecord.hooks = hooksTurn.record;
   if (appliedSettings) {
-    await store.recordChange(sessionId, { by: 'ply', field: 'context', from: previousContext.pin ?? null, to: contextRecord.pin,
+    await store.recordChange(sessionId, { by: 'pleiad', field: 'context', from: previousContext.pin ?? null, to: contextRecord.pin,
       ...savedReason('contextSettingsApplied'), backend });
     emitGlobal({ type: 'contextRefreshed', sessionId, settings: true, kinds: settingsChanged, names: [], count: 0 });
   } else if (refreshedContext) {
@@ -12476,7 +12476,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     const reason = !names.length ? savedReason('contextReloaded')
       : changed.length > names.length ? savedReason('contextChangedMore', { names, count: changed.length - names.length })
       : savedReason('contextChanged', { names });
-    await store.recordChange(sessionId, { by: 'ply', field: 'context', from: previousContext.pin, to: resolvedContext.pin, ...reason, backend });
+    await store.recordChange(sessionId, { by: 'pleiad', field: 'context', from: previousContext.pin, to: resolvedContext.pin, ...reason, backend });
     emitGlobal({ type: 'contextRefreshed', sessionId, names, count: changed.length });
   }
   const turn = {

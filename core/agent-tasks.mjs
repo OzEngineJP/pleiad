@@ -1779,7 +1779,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           finally { pendingPrepares.delete(taskId); }
           try {
           if (signal?.aborted) throw new Error(agentT(locale, 'tasks.aborted'));
-          const row = { ...prepared, taskId, parentSessionId: owner, manager: 'ply', depth, task: args.task, title: args.title, ...(args.context !== undefined ? { context: args.context } : {}),
+          const row = { ...prepared, taskId, parentSessionId: owner, manager: 'pleiad', depth, task: args.task, title: args.title, ...(args.context !== undefined ? { context: args.context } : {}),
             createdAt: Date.now(), updatedAt: Date.now(), status: 'queued', notification: 'none',
             result: '', error: null, instructions: [], instructionRevision: 0,
             queue: [(args.context ? agentT(locale, 'tasks.withContext', { task: args.task, context: args.context }) : args.task)
