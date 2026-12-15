@@ -47,7 +47,7 @@ export default async function (t) {
     }
     const ev = await c.waitFor((e) => e.type === 'tool.result' && e.sessionId === sessionId, { from, ms: 60_000 });
     if (ev.isError) return { error: ev.text };
-    // codex の身代わりは MCP の戻り（{ content: [{ text }] }）をそのまま返す
+    // Codex の動的ツールも MCP と同じ形（{ content: [{ text }] }）で届く
     const got = JSON.parse(ev.text);
     return Array.isArray(got?.content) ? JSON.parse(got.content[0].text) : got;
   };
@@ -144,8 +144,12 @@ export default async function (t) {
     await c.cmd('setTurnSettings', { sessionId: compatSession, endpoint: A });
     await c.runTurn({ sessionId: compatSession, prompt: 'hello compat parent' });
     before = (await turns()).length;
+    const logStart = (await entries()).length;
     const inherited = await call('pleiad_delegate', { kind: 'mechanical', backend: 'codex', task: 'hello-inherit' }, compatSession, 'agents:');
     t.ok('互換の会話（codex）から委譲できる', !inherited.error && inherited.taskId, JSON.stringify(inherited).slice(0, 400));
+    t.ok('互換の依頼元が動的ツールで委譲する', (await entries()).slice(logStart).some(e =>
+      e.method === 'item/tool/call' && e.tool === 'pleiad_agents__pleiad_delegate'));
+    if (!inherited.taskId) return;
     done = await settle(inherited.taskId, compatSession);
     turn = await childTurn(inherited.sessionId, before);
     t.ok('同じエージェントへの委譲は親の互換の接続先を継ぐ', onEndpoint(turn) && (await row(inherited.sessionId))?.compatEndpoint === A, shown(turn));

@@ -708,17 +708,28 @@ function applyProvider(t, params) {
 }
 
 /**
- * pleiad_computer のツールを呼ぶターン（"computer:<JSON>"。{ name, arguments } か、その配列）。
- * thread/start の config の mcp_servers.pleiad_computer（url・http_headers）へ tools/call を送り、本物と同じ mcpToolCall のアイテムで返す
+ * "computer:<JSON>" と "agents:<JSON>" のターン（{ name, arguments } か、その配列）。
+ * thread/start で登録された動的ツールは依頼元に呼び出しを頼み、それ以外は MCP へ直接送る。
  */
 async function runComputerTurn(t, turnId, text, { prefix = "computer:", server = "pleiad_computer", target = t.computer } = {}) {
   notify("turn/started", { threadId: t.id, turn: { id: turnId, items: [], status: "inProgress" } });
   const items = [];
   for (const [i, call] of [].concat(JSON.parse(text.slice(prefix.length))).entries()) {
-    const item = { id: `mcp_${turnId}_${i}`, type: "mcpToolCall", server, tool: call.name, arguments: call.arguments ?? {}, status: "inProgress", result: null, error: null };
+    const tool = `${server}__${call.name}`;
+    const dynamic = t.dynamicTools?.some(d => d.type === "function" && d.name === tool);
+    const base = { id: `mcp_${turnId}_${i}`, arguments: call.arguments ?? {}, status: "inProgress" };
+    const item = dynamic
+      ? { ...base, type: "dynamicToolCall", tool, contentItems: null, success: null }
+      : { ...base, type: "mcpToolCall", server, tool: call.name, result: null, error: null };
     notify("item/started", { threadId: t.id, turnId, startedAtMs: Date.now(), item });
     let done;
-    if (!target?.url) done = { ...item, status: "failed", error: { message: `${server} is not configured` } };
+    if (dynamic) {
+      record({ method: "item/tool/call", threadId: t.id, tool });
+      const { success, contentItems } = await ask("item/tool/call", {
+        threadId: t.id, turnId, callId: item.id, tool, arguments: item.arguments,
+      }).catch(err => ({ success: false, contentItems: [{ type: "inputText", text: err.message }] }));
+      done = { ...item, success, contentItems, status: success ? "completed" : "failed" };
+    } else if (!target?.url) done = { ...item, status: "failed", error: { message: `${server} is not configured` } };
     else {
       const response = await fetch(target.url, { method: "POST", headers: { ...(target.http_headers ?? {}), "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name: call.name, arguments: call.arguments ?? {} } }) });
@@ -763,6 +774,7 @@ async function handle(method, params) {
 
     case "thread/start": {
       const t = makeThread({ cwd: params?.cwd });
+      t.dynamicTools = params?.dynamicTools ?? [];
       t.plyConfig = params?.config?.['mcp_servers.ply'];
       t.ephemeral = Boolean(params?.ephemeral);
       t.model = params?.model;
