@@ -5,8 +5,7 @@ on:
     # そのタグで二重に走らせない（正式版のタグは人が打つ）。android-v... と alpha-v...（α）のタグでも発火しない。
     # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md）
     tags: ['v[0-9]*', '!v[0-9]*-beta.*']
-    # main への push（出荷物が変わるもの）は、そのたびに先行版（β）を出す。版の commit は作らない（docs/desktop-releases.md）。
-    # 出すかどうか・版は plan のジョブが決める（scripts/release-version.mjs）。出荷物が変わらない push では何も動かない
+    # main では最後の公開から出荷物が変わっていれば先行版を出す。
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -17,9 +16,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  # タグ・手動の run は 1 本ずつ順に（待ちの正式版が後から来た run に置き換えられないように）。main の push は commit ごとに別の群にして、互いを待たせない。
-  # 公開は 1 本ずつ・最新だけが待つ（publish のジョブの concurrency）
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('desktop-release-main-{0}', github.sha) || 'desktop-release' }}
+  # 自動先行版は進行中の 1 本を最後まで通し、待ちは最新の 1 本だけにする。手動・タグは別枠。
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'desktop-release-main' || 'desktop-release' }}
   cancel-in-progress: false
 jobs:
   # この run が何を出すかを決める。タグ・手動のときは渡されたタグをそのまま（mode=tag）、main の push のときは先行版にするかと版を決める（mode=auto。起点からの commit 数）。
@@ -31,7 +29,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      actions: write
       contents: read
     outputs:
       release: ${{ steps.plan.outputs.release }}
@@ -56,16 +53,10 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo 'mode=auto' >> "$GITHUB_OUTPUT"
-            node scripts/release-version.mjs plan --sha "$GITHUB_SHA" --before "$BEFORE_SHA"
+            node scripts/release-version.mjs plan --sha "$GITHUB_SHA" --before "$BEFORE_SHA" --repo "$GITHUB_REPOSITORY"
           else
             { echo 'mode=tag'; echo 'release=true'; echo "tag=$INPUT_TAG"; echo 'since='; } >> "$GITHUB_OUTPUT"
           fi
-      # 新しい先行版を出す run が始まったら、公開に入っていない古い main の run を取り消す（macOS の並列の枠を詰まらせない）。取り消せなくても公開は止めない
-      - name: Cancel older main runs
-        if: steps.plan.outputs.mode == 'auto' && steps.plan.outputs.release == 'true'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release-version.mjs cancel-older --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" || true
   # タグを commit に解くのは、ここの 1 回だけ。ほかのジョブはこの commit（outputs.sha）で checkout し、タグがまだ同じ commit を指すかを確かめる
   # （途中でタグが動いても、別の commit を組んだり公開したりしない。push でも手動実行でも同じ）。
   # α（alpha-v のタグ）は、ここで GitHub の守りとデータの形式の番号も確かめる（scripts/release-alpha-guard.mjs。読むだけの権限で足りる）

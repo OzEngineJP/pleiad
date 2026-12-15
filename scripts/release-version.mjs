@@ -1,14 +1,12 @@
 // main への push ごとに出す先行版（β）の、版の決め方・ビルドの印付け・公開の可否。npm の部品に依存しない（plan・stamp の job は npm ci をしない）。
 // 使うのは .github/workflows/evaluation-release.yml。版の commit は作らない（docs/desktop-releases.md）。
 //
-//   node scripts/release-version.mjs plan --sha <40hex> [--before <40hex>]
+//   node scripts/release-version.mjs plan --sha <40hex> [--before <40hex>] [--repo owner/repo]
 //       この push で先行版を出すか、版は何かを決める。GITHUB_OUTPUT に release / tag / version / since を書く
 //   node scripts/release-version.mjs stamp --tag v<版> --sha <40hex> --since <タグ>
 //       ビルドする job の作業ツリーだけに版を書く（commit しない）。ローカルのタグ・原稿・package*.json・release-info*.json
 //   node scripts/release-version.mjs publish-guard --tag v<版> --sha <40hex> --repo owner/repo
 //       公開の直前。より新しい先行版が公開済みなら skip=true。古い draft を消し、タグを GitHub に作る。タグを作れるのは App だけなので、タグの作成だけ環境変数 RELEASE_TAG_TOKEN（App のトークン）で行う
-//   node scripts/release-version.mjs cancel-older --repo owner/repo --run-id <id>
-//       公開に入っていない古い main の run を取り消す（macOS の並列枠を詰まらせない）。失敗しても公開を止めない
 //
 // 版 = `<base>-beta.<number + 起点（anchor のタグ）から sha まで first-parent で進んだ commit 数>`（scripts/release-beta-base.json）。
 // 番号は git の履歴だけで決まるので、どの job でも同じになり、新しい commit ほど必ず大きい。飛ぶことは許す。減る・重なることは許さない。
@@ -24,7 +22,6 @@ import {
 import { UNRELEASED_DIR, aggregateNotes, isShippingPath, validateFragment } from './release-notes-fragments.mjs';
 
 const SHA_RE = /^[0-9a-f]{40}$/;
-const ZERO_SHA = /^0+$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-(?:beta|alpha)\.\d+)?$/;
 export class UsageError extends Error {}
 
@@ -56,9 +53,9 @@ export function betaVersion({ base, number }, count) {
 }
 
 /** sha までに含まれる β・安定版のタグのうち最新のもの（タグ名）。無ければ null */
-export function latestMergedTag(root, sha) {
+export function latestMergedTag(root, sha, published = null) {
   const tags = git(root, ['tag', '--merged', sha, '--list', 'v*']).out.split(/\r?\n/).filter(Boolean);
-  const latest = latestReleaseVersion(tags);
+  const latest = latestReleaseVersion(published ? tags.filter(tag => published.has(tag)) : tags);
   return latest ? releaseChannel.releaseTag(latest) : null;
 }
 
@@ -67,11 +64,11 @@ function changedFiles(root, from, to) {
 }
 
 /**
- * この push（before..sha）で先行版を出すか。
+ * 最後の公開からの差分で先行版を出すか。
  * 出さない: 出荷物が変わっていない / 版の commit だけ（正式版・旧形式の β の commit）/ 起点そのもの。
  * 版が最新の公開済みタグ以下になる形は、番号が減る・重なる危険なので止める（例外）
  */
-export function planBeta({ root = defaultRoot, sha, before = null }) {
+export function planBeta({ root = defaultRoot, sha, before = null, published = null }) {
   if (!SHA_RE.test(sha ?? '')) throw new UsageError('--sha に 40 桁の commit を指定する');
   const base = readBetaBase(root);
   const anchor = git(root, ['rev-parse', '--verify', '--quiet', `refs/tags/${base.anchor}^{commit}`], { allowFail: true });
@@ -81,19 +78,20 @@ export function planBeta({ root = defaultRoot, sha, before = null }) {
   if (count < 1) return { release: false, reason: `起点（${base.anchor}）そのもの。先行版は出さない` };
   const version = betaVersion(base, count);
   const tag = releaseChannel.releaseTag(version);
-  const since = latestMergedTag(root, sha);
-  if (since) {
-    const sinceVersion = versionOfTag(since);
-    if (compareVersions(version, sinceVersion) <= 0) throw new Error(`版 ${version} が最新のタグ ${since} 以下になる。scripts/release-beta-base.json の起点が古い（番号は増える方向にしか進めない）`);
+  const latest = latestMergedTag(root, sha);
+  if (latest && compareVersions(version, versionOfTag(latest)) <= 0) {
+    throw new Error(`版 ${version} が最新のタグ ${latest} 以下になる。scripts/release-beta-base.json の起点が古い（番号は増える方向にしか進めない）`);
   }
-  const prior = before && !ZERO_SHA.test(before) && git(root, ['cat-file', '-e', `${before}^{commit}`], { allowFail: true }).ok ? before : since;
-  const files = prior ? changedFiles(root, prior, sha) : [];
-  if (prior && !shippingChanges(files).length) return { release: false, reason: '出荷物は変わっていない', version, tag, since };
+  // タグ作成後に公開が失敗しても、次の push で未公開の変更と原稿を拾う。
+  const since = published ? latestMergedTag(root, sha, published) : latest;
+  if (!since) throw new Error('履歴に公開済みの先行版・正式版が無い');
+  const shipping = shippingChanges(changedFiles(root, since, sha)).length;
+  if (!shipping) return { release: false, reason: '出荷物は変わっていない', version, tag, since };
   // 版の commit（正式版・手で打った β）だけの push は、その版のタグの run が公開する
-  if (prior === before && Number(git(root, ['rev-list', '--count', `${before}..${sha}`]).out) === 1 && releaseCommitParent(sha, root)) {
+  if (before && releaseCommitParent(sha, root)?.parent === before) {
     return { release: false, reason: '版の commit だけ', version, tag, since };
   }
-  return { release: true, version, tag, since: since ?? '', shipping: shippingChanges(files).length };
+  return { release: true, version, tag, since, shipping };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -243,25 +241,6 @@ const ghRunner = (args, token = '') => {
   return { ok: r.status === 0, out: String(r.stdout ?? '').trim(), err: String(r.stderr ?? '').trim() };
 };
 
-/**
- * 公開に入っていない古い main の run を取り消す。公開 job が走り出した run・終わった run は触らない。
- * gh(args) は { ok, out, err }。取り消した run の id の配列を返す
- */
-export function cancelOlderRuns({ repo, runId, gh }) {
-  const listed = gh(['run', 'list', '--repo', repo, '--workflow', 'evaluation-release.yml', '--event', 'push', '--branch', 'main', '--limit', '30', '--json', 'databaseId,status']);
-  if (!listed.ok) return [];
-  const cancelled = [];
-  for (const run of JSON.parse(listed.out || '[]')) {
-    if (!(run.databaseId < Number(runId)) || !['queued', 'in_progress', 'waiting', 'pending'].includes(run.status)) continue;
-    const view = gh(['run', 'view', String(run.databaseId), '--repo', repo, '--json', 'jobs']);
-    if (!view.ok) continue;
-    const publish = (JSON.parse(view.out || '{}').jobs ?? []).find((j) => j.name === 'publish');
-    if (publish && !['queued', 'waiting', 'pending'].includes(publish.status)) continue; // 公開が始まっている
-    if (gh(['run', 'cancel', String(run.databaseId), '--repo', repo]).ok) cancelled.push(run.databaseId);
-  }
-  return cancelled;
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 
 function parseArgs(argv) {
@@ -287,12 +266,18 @@ export async function main(argv) {
   let o;
   try { o = parseArgs(argv); } catch (e) {
     if (!(e instanceof UsageError)) throw e;
-    console.error(`${e.message}\nusage: node scripts/release-version.mjs plan|stamp|publish-guard|cancel-older …`);
+    console.error(`${e.message}\nusage: node scripts/release-version.mjs plan|stamp|publish-guard …`);
     return 2;
   }
   try {
     if (o.command === 'plan') {
-      const plan = planBeta({ root: o.root, sha: o.sha, before: o.before ?? null });
+      let published = null;
+      if (o.repo) {
+        const listed = ghRunner(['api', `repos/${o.repo}/releases?per_page=100`, '--paginate', '--jq', '.[] | select(.draft == false) | .tag_name']);
+        if (!listed.ok) throw new Error(`公開済みの版を取得できなかった: ${listed.err}`);
+        published = new Set(listed.out.split(/\r?\n/));
+      }
+      const plan = planBeta({ root: o.root, sha: o.sha, before: o.before, published });
       console.log(`release-version: ${plan.release ? `${plan.version} を出す（前のタグ ${plan.since || 'なし'}）` : `出さない: ${plan.reason}`}`);
       writeOutputs({ release: plan.release ? 'true' : 'false', tag: plan.tag ?? '', version: plan.version ?? '', since: plan.since ?? '' });
       return 0;
@@ -315,14 +300,9 @@ export async function main(argv) {
       writeOutputs({ skip: r.skip ? 'true' : 'false' });
       return 0;
     }
-    if (o.command === 'cancel-older') {
-      const ids = cancelOlderRuns({ repo: o.repo, runId: o.runId, gh: ghRunner });
-      console.log(`release-version: 古い run を ${ids.length} 件取り消した${ids.length ? `（${ids.join(', ')}）` : ''}`);
-      return 0;
-    }
     throw new UsageError(`知らないサブコマンド: ${o.command}`);
   } catch (e) {
-    if (e instanceof UsageError) { console.error(`${e.message}\nusage: node scripts/release-version.mjs plan|stamp|publish-guard|cancel-older …`); return 2; }
+    if (e instanceof UsageError) { console.error(`${e.message}\nusage: node scripts/release-version.mjs plan|stamp|publish-guard …`); return 2; }
     console.error(`release-version: ${e.message}`);
     return 1;
   }
