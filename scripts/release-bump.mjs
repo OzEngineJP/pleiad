@@ -322,19 +322,19 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
         if (!releases.ok) warnings.push(`α の Release の数を読めなかった（${releases.err}）`);
         else { const w = alphaReleaseCountWarning(releases.out.split(/\r?\n/).filter(Boolean)); if (w) warnings.push(w); }
       } else info.push('origin が GitHub でないので、GitHub の守りの確かめは飛ばす（公開も起こさない）');
-      info.push('α は main の CI を待たない（公開の CI が全部のテストを回す）');
+      info.push('α は main の CI を待たない。同じタグの push で回る全試験を公開時に確認する');
     } else {
       const behind = Number(git(['rev-list', '--count', 'HEAD..origin/main']).out);
       const ahead = Number(git(['rev-list', '--count', 'origin/main..HEAD']).out);
       if (behind > 0 && !fromOk) errors.push(`main が origin/main より ${behind} commit 遅れている。git pull --ff-only してから`);
       else if (ahead > 0) info.push(`main は origin/main より ${ahead} commit 進んでいる（push するとこれも一緒に送られる）`);
-      const ci = run('gh', ['run', 'list', '--workflow', 'test.yml', '--branch', 'main', '--limit', '1', '--json', 'status,conclusion,headSha,url'], { allowFail: true });
+      const ci = run('gh', ['run', 'list', '--workflow', 'test.yml', '--event', 'merge_group', '--commit', git(['rev-parse', 'HEAD']).out, '--json', 'status,conclusion,headSha,headBranch,url'], { allowFail: true });
       if (ci.ok) {
         try {
-          const [r] = JSON.parse(ci.out);
+          const r = JSON.parse(ci.out).find(run => run.headBranch?.startsWith('gh-readonly-queue/main/'));
           if (r) {
             const state = r.status === 'completed' ? r.conclusion : r.status;
-            (state === 'success' ? info : warnings).push(`origin/main の最新の CI（${String(r.headSha).slice(0, 8)}）: ${state}${state === 'success' ? '' : '（赤い commit の上に版を上げることになる。ci-gate は赤い commit を公開しない）'} ${r.url}`);
+            (state === 'success' ? info : warnings).push(`版上げ前の commit の merge_group（${String(r.headSha).slice(0, 8)}）: ${state}${state === 'success' ? '' : '（赤い commit の上に版を上げることになる。ci-gate は赤い commit を公開しない）'} ${r.url}`);
           }
         } catch { /* gh の出力が読めなければ知らせない */ }
       }

@@ -115,7 +115,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
         run: node scripts/release-alpha-guard.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --base origin/main
-  # 同じ commit の CI（test.yml の push の run。β・正式版は main、α は同じタグ）を読み、release の npm test を省けるかを決める（docs/release-ci-reuse.md）。
+  # β は対象 commit、版上げだけの正式版は親の merge_group、α は同じタグの push の成功を使う（docs/release-ci-reuse.md）。
   # 書く権限を持たない別のジョブにし、待つ間は Windows の runner を使わない。
   # ビルド（windows・mac）はこの判定を待たずに並んで走る。CI が赤ければここで止まり、publish が走らない（赤い commit は公開しない）
   ci-gate:

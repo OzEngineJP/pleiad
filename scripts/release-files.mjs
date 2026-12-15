@@ -92,7 +92,7 @@ function onlyVersionChanged(file, parent, sha, cwd) {
 
 /**
  * 版の commit なら、その親の commit。版の commit とは、親が 1 つで、変えたファイルが版上げで変わるものだけの commit。
- * β・安定版では版上げだけの場合に親の merge_group / main push の CI を使う。
+ * β・安定版では版上げだけの場合に親の merge_group の CI を使う。
  * releases/ の下は原稿と断片の置き場なので丸ごと許す。一覧の外のファイルが 1 つでもあれば null（その commit 自身の CI だけを見る）。
  */
 export function releaseCommitParent(sha, cwd = process.cwd()) {

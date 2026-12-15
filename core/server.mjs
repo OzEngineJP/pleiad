@@ -3401,6 +3401,7 @@ const shellBridge = createShellBridge({
   rememberAlwaysAllow: async sessionId => store.setSessionData(sessionId, 'shellAlwaysAllow', true),
   holder: shellJobHolder,
   onJobStart: (sessionId, job) => {
+    void agentTasks?.shellJob(sessionId, job.jobId, { unheld: true }).catch(() => {});
     sessionCommands?.track(sessionId, { id: job.jobId, command: job.command, cwd: job.cwd, startedAt: job.startedAt });
     // ジョブはエージェントの道具の呼び出しの中で始まる: その会話の走っているターンの払い手を控える（台帳の値が正。無ければ turn.actor）
     const live = shellJobsRestoring ? null : runtime.turns.get(sessionId);
@@ -3409,6 +3410,8 @@ const shellBridge = createShellBridge({
   },
   // 待っている run が裏の一覧に出始めた・run が待ちを過ぎて裏へ移った
   onJobChange: (sessionId) => shellJobsChanged(sessionId),
+  // 保持役に載ったジョブは、始まった時点の保守的な印を外す。載らなかったものは印を残し、クラッシュ後の復元で誤って完了にしない
+  onJobPlacement: (sessionId, job, held) => { if (held) void agentTasks?.shellJob(sessionId, job.jobId, { unheld: false }).catch(() => {}); },
   onJobEnd: (sessionId, job, tail) => {
     sessionCommands?.untrack(sessionId, job.jobId);
     shellJobsChanged(sessionId);
@@ -11416,6 +11419,8 @@ agentTasks = await createAgentTasks({
   adopting: adopting.flatMap(a => a.ctx.taskId ? [a.ctx.taskId] : []),
   // 保持役のジョブだけを待っていた子も interrupted にしない（結果の確定は、pleiad_shell のジョブを引き取るところで引き継ぐ）
   adoptingSessions: heldWaitingSessions,
+  // ターンの途中で止まった会話は、孫が残っていても「返答を終えて孫を待っている」とは判じない
+  interruptedSessions: interruptedAtStart,
   stopUnconfirmed: taskStopUnconfirmed,
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
   recoverNotice: async task => isRemoteOwner(task.parentSessionId) ? 'unknown'
@@ -13312,7 +13317,7 @@ function updatePreStops(turnRows) {
     if (wait.replayable && preservedSessions.has(wait.origin)) continue;
     add('approvals', wait.payload?.sessionId ?? wait.origin);
   }
-  const blockers = agentTasks?.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: true }) ?? [];
+  const blockers = agentTasks?.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: true, resumeQueued: Boolean(mainLink) }) ?? [];
   for (const blocker of blockers) {
     if (blocker.settling || blocker.status === 'cancelling' || blocker.preparing) continue;
     add('delegation', blocker.sessionId ?? blocker.parentSessionId);
@@ -14162,17 +14167,19 @@ function unheldBackground(sessionId) {
 }
 
 /**
- * 返答を終えて、保持役に載った pleiad_shell のジョブだけを待っている委譲の子か（更新・再起動を止めない。docs/specs/host.md「保持役と再起動」）。
- * finishChild が待つもののうち、ジョブのほかに残っているもの（ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせ・孫）が無いときだけ true。
- * 新しいサーバーは起動で子を付け直し（agentTasks の adoptingSessions）、ジョブの終わりを子へ届けて結果を確定する
+ * 返答を終えた委譲の子が、委譲の孫を除けば新しいサーバーへ引き継げない待ちを残していないか（更新・再起動を止めない判定の一部。
+ * docs/specs/host.md「保持役と再起動」）。孫が引き継げるかは agentTasks.restartBlockers が再帰で見る。
+ * finishChild が待つもののうち、ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせが無く、
+ * pleiad_shell のジョブは全部保持役に載っているときだけ true（待つものは、保持役のジョブか委譲の孫が要る）
  */
-function childWaitsOnHeldJobs(task) {
+function childWaitsOnHandover(task) {
   const id = task.sessionId;
   if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
   if (awaitedBackground(id) || shellEndWaiting(id)) return false;
-  if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
   const running = shellBridge.jobs(id).filter(job => job.running);
-  return running.length > 0 && running.every(job => job.held);
+  if (!running.every(job => job.held)) return false;
+  const children = agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification));
+  return running.length > 0 || children;
 }
 
 /** 委譲の結果にする子の返答（agent-tasks.mjs の finalReply。Stop フックの続きの一言は飛ばす）。無ければ空文字 */
@@ -15433,7 +15440,7 @@ wss.on("connection", (ws, req) => {
           const accepted = await acceptMessage(sessionId, messageId, args, { rewind });
           voiceScreen?.sent(sessionId);
           // 人の発言: 同じ会話の文字の質問と、リンクが指す質問に答えた（入力欄の上の「あなた待ち」から消す）。送った人が受け手の質問だけ（メンバーは actorUid、オーナーは null）
-          void inboxSources.humanSaid({ place: `s/${sessionId}`, text: prompt, answeredIn: `s/${sessionId}/${messageId}`, byUid: actorOf(browserScope)?.actorUid ?? null });
+          void inboxSources.humanSaid({ place: `s/${sessionId}`, waitId: msg.args.waitId, text: prompt, answeredIn: `s/${sessionId}/${messageId}`, byUid: actorOf(browserScope)?.actorUid ?? null });
           return reply(true, accepted);
         }
         // 入力欄の `!`（シェルの行）。人の操作なので承認モードは掛けない。送信待ちにも送り直しの控えにも積まない
@@ -16233,7 +16240,8 @@ mainPort.on("message", async ({ data }) => {
       const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
       const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
       const waits = blockingWaits().filter(wait => waitBlocksUpdate(wait) && stopping(wait) && !withdrawing(wait));
-      const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
+      // 委譲の子。返答を終えて保持役のジョブ・引き継げる孫だけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHandover）
+      const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: Boolean(data.preserveTurns), resumeQueued: Boolean(data.preserveTurns && data.resumeQueued) });
       const transientDelegation = blockers.filter(b => b.settling || b.status === 'cancelling' || b.preparing);
       const hardDelegation = blockers.filter(b => !transientDelegation.includes(b));
       const onBackground = hardDelegation.length > 0 && hardDelegation.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
