@@ -854,7 +854,7 @@ export default async function (t) {
     const stream = await callReply({ endpoint, signal, prompt: 'Hi', fetchImpl: async (url, options) => {
       const body = JSON.parse(options.body);
       t.ok(kind + ' の送信先・学習利用の制限・上限', url.endsWith(kind === 'plus' ? '/v1/call/reply' : '/v1/chat/completions') && body.stream
-        && body.max_tokens === 768 && body.model === 'deepseek/deepseek-v4.1-flash-1017'
+        && body.max_tokens === 768 && body.model === 'deepseek/deepseek-v4.1-flash-1214'
         && body.reasoning.effort === 'none' && body.reasoning.exclude === true
         && Object.keys(body.provider).sort().join() === 'allow_fallbacks,data_collection,order'
         && body.provider.order.join() === 'fireworks,baseten'
