@@ -36,7 +36,7 @@ export default async function (t) {
     fs.writeFileSync(path.join(bin, exeName), '');
     if (!win) fs.chmodSync(path.join(bin, exeName), 0o755);
     let probes = 0;
-    const options = (n) => ({ env: { PATH: bin, HOME: home, USERPROFILE: home, AGENT_HOST_DATA: path.join(root, 'data') }, home, cacheDir: path.join(root, `cache-${n}`), log: () => {},
+    const options = (n) => ({ env: { PATH: bin, HOME: home, USERPROFILE: home, PLEIAD_DATA: path.join(root, 'data') }, home, cacheDir: path.join(root, `cache-${n}`), log: () => {},
       probeVersion: () => { probes++; return { ok: true, output: 'codex-cli 0.177.3\n' }; } });
 
     rpc.proc = null;
