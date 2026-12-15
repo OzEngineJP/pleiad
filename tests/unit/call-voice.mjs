@@ -319,7 +319,8 @@ async function testCallBots(t, dir) {
   allowed = true;
   t.ok('別の席と余分な項目を拒否', (await error(edit('add', '3', { ...actor, connId: 'b' })))?.code === 'CALL_NOT_JOINED'
     && (await error(turns.run('call.bot.list', actor, { ...ref, owner: true })))?.code === 'INVALID');
-  const human = (id, patch = {}) => turns.onHumanFinal({ callId, row: { id, rev: 1, at: 10, phase: 'final',
+  const startedAt = clock.now();
+  const human = (id, patch = {}) => turns.onHumanFinal({ callId, row: { id, rev: 1, at: clock.now() - startedAt, phase: 'final',
     speaker: { kind: 'person', name: 'B', id: 'b', avatarVersion: null }, text: 'Owl ' + id, ...patch } });
   await human('before');
   await clock.advance(10);
@@ -440,8 +441,27 @@ async function testCallBots(t, dir) {
     && prompts.at(-1).prompt.endsWith('B: previous\n> B: next') && !prompts.at(-1).prompt.includes('Owl pending'));
   await human('silent');
   t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 4);
-  result = { text: 'One. Two.' };
   sockets[1].msg({ t: 'spk', on: false });
+  sockets[1].hold = true;
+  const speechAt = clock.now() - startedAt;
+  sockets[1].msg({ t: 'speech' });
+  await clock.advance(1);
+  const beforeFox = sockets[1].json.length;
+  const beforeRows = transcript.live(callId).rows.length;
+  await turns.run('call.bot.add', other, { ...ref, requestId: 'paused-add', botId: 'fox' });
+  await clock.flush();
+  const foxHeld = sockets[1].json.slice(beforeFox).some(m => m.t === 'seg.end');
+  sockets[1].hold = false;
+  result = { text: 'Immediate answer.' };
+  const immediate = human('during-greeting', { at: speechAt });
+  await clock.flush();
+  t.ok('発言中に参加した bot の挨拶を捨てると、再生完了を待たず別の bot が答える',
+    foxHeld && turns.live(callId).bots.find(b => b.botId === 'fox')?.status === 'listening'
+    && transcript.live(callId).rows.length === beforeRows + 1
+    && replies().at(-1).speaker.id === bot.id && replies().at(-1).text === result.text);
+  await turns.run('call.bot.remove', other, { ...ref, requestId: 'paused-remove', botId: 'fox' });
+  await immediate;
+  result = { text: 'One. Two.' };
   sockets[1].hold = true;
   const reading = human('interrupt');
   await clock.flush();

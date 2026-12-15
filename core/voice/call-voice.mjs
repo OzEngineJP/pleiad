@@ -434,6 +434,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     }
     const playback = {
       caption,
+      cancel,
       track(id, sentence) {
         segments.set(id, { sentence, seats: new Set() });
       },
@@ -469,7 +470,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v.playback = playback;
     let cancelled = false, timedOut = false;
     let content = text ?? '';
-    const cancel = () => {
+    function cancel() {
       if (cancelled) return;
       cancelled = true;
       // 割り込みでは先の文を待っていた再生済みの文だけ、時間切れでは残りも文字で残す。
@@ -487,7 +488,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       for (const m of v.members) m.segments.clear();
       playbackControl(v, 'cancel');
       done.resolve();
-    };
+    }
     // 合成が終わっても端末には未再生の音がある。次の応答に移るまで解除で止められるようにする。
     v.detachPlayback?.();
     v.cancel = cancel;
@@ -553,7 +554,9 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     cancelPaused(callId) {
       const v = voices.get(callId);
       if (!v?.paused) return;
-      playbackControl(v, 'cancel');
+      // 発言開始後に参加した bot の挨拶など、abort されなかった再生の待ちも終える。
+      if (v.playback) v.playback.cancel();
+      else playbackControl(v, 'cancel');
     },
     onSpeech(listener) { speech = listener; },
     botReason,
