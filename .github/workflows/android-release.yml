@@ -122,8 +122,8 @@ jobs:
           PLY_ANDROID_KEY_PASSWORD: ${{ secrets.PLY_ANDROID_KEY_PASSWORD }}
         run: >
           ./gradlew assembleRelease
-          -PplyVersionCode=${{ steps.version.outputs.code }}
-          -PplyVersionName=${{ steps.version.outputs.name }}
+          -PpleiadVersionCode=${{ steps.version.outputs.code }}
+          -PpleiadVersionName=${{ steps.version.outputs.name }}
       - name: Verify signature
         if: steps.version.outputs.skip != 'true'
         env:

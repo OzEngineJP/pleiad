@@ -39,9 +39,11 @@ PLY_ANDROID_KEY_ALIAS=…
 PLY_ANDROID_KEY_PASSWORD=…
 ```
 
-環境変数を付けて `mobile/` で `npm run build:release`（`cap sync android` → `gradlew assembleRelease`）。版を決めるときは `-PplyVersionCode=<整数> -PplyVersionName=<文字列>` を `gradlew assembleRelease` に付ける（省くと `1` / `mobile/package.json` の `version`）。出力は `mobile/android/app/build/outputs/apk/release/app-release.apk`。JDK 21 と Android SDK（`local.properties` の `sdk.dir`）が要る。
+環境変数を付けて `mobile/` で `npm run build:release`（`cap sync android` → `gradlew assembleRelease`）。版を決めるときは `-PpleiadVersionCode=<整数> -PpleiadVersionName=<文字列>` を `gradlew assembleRelease` に付ける（省くと `1` / `mobile/package.json` の `version`）。出力は `mobile/android/app/build/outputs/apk/release/app-release.apk`。JDK 21 と Android SDK（`local.properties` の `sdk.dir`）が要る。
 
-手元で AAB を作るときは `mobile/android` で `./gradlew bundleRelease -PplyVersionCode=<整数> -PplyVersionName=<文字列>` を使う。署名設定が無ければ無署名になる。
+手元で AAB を作るときは `mobile/android` で `./gradlew bundleRelease -PpleiadVersionCode=<整数> -PpleiadVersionName=<文字列>` を使う。署名設定が無ければ無署名になる。
+
+従来の `-PplyVersionCode` と `-PplyVersionName` も使える。番号と名前のそれぞれで、新旧両方を指定すると新しい指定を優先する。
 
 ## Google Play
 

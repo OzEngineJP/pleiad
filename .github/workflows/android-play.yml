@@ -220,7 +220,7 @@ jobs:
           else
             export PLY_ANDROID_KEYSTORE_PASSWORD="$APP_KEYSTORE_PASSWORD" PLY_ANDROID_KEY_ALIAS="$APP_KEY_ALIAS" PLY_ANDROID_KEY_PASSWORD="$APP_KEY_PASSWORD"
           fi
-          ./gradlew bundleRelease -PplyVersionCode="$VERSION_CODE" -PplyVersionName="$VERSION_NAME"
+          ./gradlew bundleRelease -PpleiadVersionCode="$VERSION_CODE" -PpleiadVersionName="$VERSION_NAME"
       # AAB は jar の署名（v1）なので apksigner ではなく jarsigner と keytool で確かめる
       - name: Verify signature
         env:
