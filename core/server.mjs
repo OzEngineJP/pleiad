@@ -106,6 +106,7 @@ import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
 import { windowRows } from './session-list-window.mjs';
+import { workspaceEvents } from './workspace-events.mjs';
 import { createSessionList, eventForDesktop, searchWithExternal, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
@@ -3879,6 +3880,10 @@ const callPages = localPages ? createCallPages({
 // 選びはページだけでなく、この PC で作る会話・bot と、一覧・検索の範囲にも効く
 const workspaceSelection = createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') });
 const lastConversations = createLastConversations({ file: path.join(store.dataDir, 'workspace-last.json') });
+let latestWorkspaceSwitch = null;
+let switchOwner;
+const workspaceFeeds = new WeakMap();
+const bufferedSelection = new WeakMap();
 const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, onWrite: pinVoicesForPlus,
   selection: workspaceSelection, lastConversation: workspaceId => lastConversations.get(workspaceId),
   // ワークスペースを切り替えたら、画面の一覧（会話・bot・チャンネル）に取り直しの知らせを出す。既存の受け口
@@ -3887,7 +3892,9 @@ const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, o
   onSwitch: ({ tenantId, lastSessionId, switchId }) => {
     // どの窓が切り替えたかは分からないので、全員へ「ワークスペースの切り替えによるもの」の印付きで送る。受け取った窓も
     // 切り替えた窓と同じ開き直しの道へ流れ、同じ切り替えを 2 回動かさないように switchId で重複を捨てる
-    emitGlobal({ type: 'sessionsChanged', sessionId: null, workspaceSwitch: { workspaceId: tenantId, lastSessionId, switchId } });
+    switchOwner = plusSession.snapshot().uid;
+    latestWorkspaceSwitch = { workspaceId: tenantId, lastSessionId, switchId };
+    emitGlobal({ type: 'sessionsChanged', sessionId: null, workspaceSwitch: latestWorkspaceSwitch });
     emitGlobal({ type: 'botsChanged' });
     emitGlobal({ type: 'channelsChanged' });
     // ルーティンの一覧も所で絞る（routines.list）。欄の無い知らせは、受け口（web/channels/routine-store.mjs）が一覧を読み直すだけ
@@ -5011,7 +5018,15 @@ function sendTo(frame, waiting, { replay = false } = {}) {
     }
     // 見ていない会話の分は送らないが、届け先が居たことにする（誰も居ないときだけ溜める）
     sent = true;
-    if (!event || wanted(ws, event)) ws.send(textForDesktop());
+    if (event && !wanted(ws, event)) continue;
+    const feed = workspaceFeeds.get(ws);
+    if (!feed || waiting) ws.send(textForDesktop());
+    else if (event?.workspaceSwitch) {
+      if (!replay) ws.send(text);
+    } else if (!replay || bufferedSelection.get(frame) === latestWorkspaceSwitch) {
+      const payload = textForDesktop();
+      feed(event, () => ws.send(payload));
+    }
   }
   if (scoped.length) {
     const card = waiting && { ...waiting.payload, remote: waiting.remote };
@@ -5446,6 +5461,7 @@ function emitOne(event) {
   const frame = P.eventFrame(event);
   if (!sendTo(frame)) {
     if (graceExpired()) giveUp();
+    bufferedSelection.set(frame, latestWorkspaceSwitch);
     runtime.buffer.push(frame);
     if (runtime.buffer.length > EVENT_BUFFER_MAX) {
       runtime.buffer.splice(0, runtime.buffer.length - EVENT_BUFFER_MAX);
@@ -14670,6 +14686,19 @@ wss.on("connection", (ws, req) => {
   if (browserHandle !== undefined && !browserScope) return ws.close(1008);
   if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) return ws.close(4401, 'account');
   if (browserScope) browserConnections.set(ws, browserScope);
+  // 切替後の画面だけが要求する。ブラウザーの券や別ホストの接続には適用しない。
+  const switched = !browserScope && new URL(req.url, 'http://localhost').searchParams.has('workspaceEvents');
+  const selection = latestWorkspaceSwitch;
+  const connectedWorkspace = switched ? desktopWorkspaceNow() : undefined;
+  const connectedUid = switched ? plusSession.snapshot().uid : undefined;
+  const currentSelection = () => selection === latestWorkspaceSwitch
+    && connectedUid === plusSession.snapshot().uid && connectedWorkspace === desktopWorkspaceNow();
+  if (switched) workspaceFeeds.set(ws, workspaceEvents({
+    workspaceId: connectedWorkspace,
+    current: () => ws.readyState === ws.OPEN && currentSelection(),
+    sessionWorkspace: id => sessionView.workspaceOf(id),
+    channelOwner: opsBelongings.channel,
+  }));
   const voiceScreen = cloudCallAvailable(browserScope) ? voiceScreens.open(browserScope, ws) : null;
   if (isNonOwnerScope(browserScope)) {
     sharedWsConnections.add(ws);
@@ -14699,6 +14728,8 @@ wss.on("connection", (ws, req) => {
   // （一覧と開いている会話を読み込み直す）ので、別の端末がつながるたびに他の画面が揺れる（issue #11）。
   ws.send(JSON.stringify({
     kind: P.READY,
+    ...(switched && selection && switchOwner && switchOwner === connectedUid && workspaceSelection.get(connectedUid) === selection.workspaceId
+      ? { workspaceSwitch: selection } : {}),
     protocolVersion: P.PROTOCOL_VERSION,
     version: APP_VERSION,
     build: BUILD,
@@ -14772,6 +14803,7 @@ wss.on("connection", (ws, req) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg?.kind !== P.COMMAND || !P.COMMANDS.has(msg.command)) return;
+    if (switched && !currentSelection()) return ws.close(1000);
 
     const cmdStart = performance.now();
     // 接続ごとに重複する msg.id の代わりに、画面が読み出しごとに振った UUID だけを記録する。
@@ -14812,6 +14844,7 @@ wss.on("connection", (ws, req) => {
       }
       finishCmd();
       if (ws.readyState !== ws.OPEN) return;
+      if (switched && !currentSelection()) return ws.close(1000);
       const bulk = ok && msg.bulk === true && !local
         ? bulkReplies.offer(secretMasker.json(JSON.stringify(payload ?? null)), browserPartition(browserScope)) : null;
       ws.send(secretMasker.json(JSON.stringify(P.commandResponse(msg.id, ok, payload, { bulk, code, extra }))));
@@ -14840,7 +14873,7 @@ wss.on("connection", (ws, req) => {
         if (!r.ok) throw Object.assign(new Error(t('statuses.workspaceMismatch')), { code: r.code });
         workspaceId = r.workspaceId;
       } else if (browserScope) workspaceId = browserWorkspaceKey(browserScope);
-      if (workspaceId === undefined) workspaceId = await desktopWorkspaceId({ wait: id === 'sessions.new' });
+      if (workspaceId === undefined) workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: id === 'sessions.new' });
       return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid };
     };
     const known = (id, raw) => {
@@ -15035,7 +15068,7 @@ wss.on("connection", (ws, req) => {
           }
         }
         case 'workspaceHosts': {
-          const workspaceId = await desktopWorkspaceId({ wait: true });
+          const workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: true });
           if (!plusSession.snapshot().signedIn) return reply(true, { workspaceId, hosts: [], localShared: false });
           const wanted = workspaceId?.toLowerCase() ?? await cloudPersonalTenant();
           if (!wanted || !/^[0-9a-f-]{36}$/i.test(wanted)) throw new Error('workspace unavailable');

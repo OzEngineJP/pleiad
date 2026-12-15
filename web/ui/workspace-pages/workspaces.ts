@@ -1,3 +1,4 @@
+import { announceWorkspaceSwitch } from '../../workspace-switch.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { beginWorkspaceSwitch, failWorkspaceSwitch, workspaceSwitchAnswered } from '../../workspace-switch-gate.mjs';
 import type { WorkspaceTransport } from '../data/workspace-http';
@@ -75,15 +76,6 @@ const offline = (error: unknown) => ['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'].i
 type Switched = { key?: unknown; current?: unknown; reload?: unknown; lastSessionId?: unknown; switchId?: unknown } | null | undefined;
 type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
-
-/**
- * The screen's lists and the open conversation hear that the workspace really changed (not the browser's reload: the page is
- * loaded again there). `lastSessionId` is the conversation the person had open in the new workspace, when the host knows one.
- */
-function announceSwitch(workspaceId: string, lastSessionId: string | null, switchId?: number) {
-  if (typeof document === 'undefined') return;
-  document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { workspaceId, lastSessionId, ...(switchId !== undefined && { switchId }) } }));
-}
 
 function parse(value: unknown): Answer | undefined {
   const answer = value as { key?: unknown; current?: unknown; email?: unknown; displayName?: unknown; items?: unknown } | null;
@@ -168,7 +160,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     set({ current, items });
     advance();
     workspaceSwitchAnswered();
-    announceSwitch(current, lastSessionId, switchId);
+    await announceWorkspaceSwitch({ workspaceId: current, lastSessionId, ...(switchId !== undefined && { switchId }) });
     await pending; // a read started before the switch answers the old list
     void refresh();
   }

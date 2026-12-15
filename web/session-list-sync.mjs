@@ -5,8 +5,6 @@ import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
 import { createRemoteSessionLists } from './remote-session-lists.mjs';
 import { childRoute } from './child-route.mjs';
-import { desktopHost } from './link-open.mjs';
-import { workspaceSwitchDetail } from './workspace-switch.mjs';
 import { creationDefaults } from './new-item-defaults.mjs';
 import { creationGate } from './workspace-hosts.mjs';
 import { isOwnHost, ownHostIdOrNull } from './host-ref.mjs';
@@ -600,14 +598,6 @@ export function createClientSessionList(ports) {
   }
 
   function receiveSessionsChanged(event) {
-    if (event.workspaceSwitch) {
-      // 同じ PC のほかの窓にも届く。切り替えた窓と同じ開き直しの道へ流す（ブラウザー版・リモートの窓は自分の所の鍵が
-      // 違うので流さない。切り替えた窓自身は switchId で重複を捨てる）
-      const detail = workspaceSwitchDetail(event.workspaceSwitch);
-      if (detail && (desktopHost() || globalThis.window?.plyRemote) && typeof document !== 'undefined') {
-        document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail }));
-      }
-    }
     if (event.places) {
       if (applySessionListDelta({ rows: event.places, existingOnly: true })) renderSessions();
       return;

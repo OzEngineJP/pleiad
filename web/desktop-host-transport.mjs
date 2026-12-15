@@ -99,7 +99,9 @@ export function createDesktopHostConnection(hostId, {
   async function http(path, { method = 'GET', headers = {}, body = null } = {}) {
     const bodyBase64 = typeof body === 'string' ? bytesToBase64(new TextEncoder().encode(body))
       : body instanceof Uint8Array ? bytesToBase64(body) : undefined;
+    const started = run;
     const result = await bridge.http(hostId, { path, method, headers, ...(bodyBase64 ? { bodyBase64 } : {}) });
+    if (closed || started !== run) throw Object.assign(new Error('Host connection changed'), { disconnected: true });
     if (!result?.ok) throw Object.assign(new Error(result?.message ?? 'Host HTTP request failed'), { code: result?.code });
     const bytes = base64ToBytes(result.bodyBase64);
     return {
@@ -234,8 +236,8 @@ export function createDesktopHostConnection(hostId, {
       clearTimeout(retryTimer);
       unsubscribeStatus?.();
       run += 1;
-      transport.close();
-      socket?.close?.();
+      ready = null;
+      transport.retire();
       void Promise.resolve(bridge.close?.(hostId)).catch(() => {});
     },
     onState(listener) { stateListeners.add(listener); return () => stateListeners.delete(listener); },

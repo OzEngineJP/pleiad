@@ -294,7 +294,10 @@ export function createTransport({ message, canSend, fetchBulk, onHostChanged, on
         readyFrame = frame;
         if (isHostId(frame.hostId)) helloHostId = frame.hostId;
       }
-      for (const listener of listeners) listener(frame, opened.generation);
+      for (const listener of listeners) {
+        if (connection !== opened) return;
+        listener(frame, opened.generation);
+      }
       if (frame.kind === 'ready') notifyStatus();
       return;
     }
@@ -335,6 +338,12 @@ export function createTransport({ message, canSend, fetchBulk, onHostChanged, on
     get ready() { return readyFrame; },
     get helloHostId() { return helloHostId; },
     close() { connection?.socket.close(); },
+    // 接続を捨てるときは close イベントを待たない。遅れた応答や通知、自動再接続をここで止める。
+    retire() {
+      const socket = connection?.socket;
+      disconnect();
+      socket?.close();
+    },
     /** @param {(frame: any, generation: number) => void} listener */
     subscribe(listener) {
       listeners.add(listener);
