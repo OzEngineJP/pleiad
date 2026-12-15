@@ -4293,9 +4293,11 @@ server.on("upgrade", (req, socket, head) => {
     const local = handle === undefined && isLocalRequest(req);
     const via = local || handle !== undefined ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
     const modes = url.searchParams.getAll('mode');
-    const cloudChat = !modes.length && sharedHostCloud && (cloudRuntime.tenantId || browserScope?.workspaceKind === 'organization');
+    const dictate = modes.length === 1 && modes[0] === 'dictate';
+    const cloudChat = (!modes.length || dictate) && sharedHostCloud && (cloudRuntime.tenantId || browserScope?.workspaceKind === 'organization');
     const screen = cloudChat ? voiceScreens.get(browserScope) : null;
     if (screen?.live() && cloudVoiceAvailable(browserScope)) {
+      if (dictate) return voiceHost.upgrade(req, socket, head, { dictate, screen });
       return voiceHost.upgrade(req, socket, head, {
         screen, check: id => checkVoiceChat(browserScope, id),
         actor: actorOf(browserScope) ?? { actorUid: browserScope.uid },
@@ -4314,7 +4316,7 @@ server.on("upgrade", (req, socket, head) => {
         actor: actorOf(browserScope) ?? { actorUid: browserScope.uid },
       });
     }
-    const allowed = !cloudChat && modes.length <= 1 && (!modes.length || ['call', 'notes'].includes(modes[0])) &&
+    const allowed = !cloudChat && modes.length <= 1 && (!modes.length || ['call', 'notes', 'dictate'].includes(modes[0])) &&
       (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
     if (!allowed) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
     // ノートテイカー（?mode=notes）は この PC のページだけで使うので、払い先はいつも個人（core/voice/notes-session.mjs）。
@@ -4322,6 +4324,10 @@ server.on("upgrade", (req, socket, head) => {
     if (url.searchParams.get("mode") === "notes") {
       if (!notesAccess({ local, via, browserLevel: browserScope ? browserLevel(browserScope) : undefined })) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
       return voiceHost.upgrade(req, socket, head, { notes: true });
+    }
+    // 音声入力（?mode=dictate。core/voice/dictate-session.mjs）。声は入力欄へ入れるだけ。通話と同じ許可（voiceAllowed）
+    if (url.searchParams.get("mode") === "dictate") {
+      return voiceHost.upgrade(req, socket, head, { dictate: true });
     }
     // チャンネルの通話の声（?mode=call。core/voice/call-voice.mjs）。話した人の身分で書き起こしをスレッドへ書く
     // （画面の操作と同じ人: メンバーは札の actorUid、オーナーはホストのオーナー。部屋の席の uid と比べる）

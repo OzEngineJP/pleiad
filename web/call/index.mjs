@@ -55,6 +55,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
       if (closed) open(at, callId, mode);
     },
     onEnd() {
+      host.voice?.dictation?.channelCall(false);
       view = null;
       cancel?.();
       desktop?.end('leave');
@@ -128,6 +129,7 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
     });
   }
   const unsubscribe = controller.subscribe(next => {
+    if (!view) host.voice?.dictation?.channelCall(true);
     if (view?.callId !== next.callId) open(controller.hostId, next.callId, next.mode);
     view = next;
     paint();

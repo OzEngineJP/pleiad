@@ -29,10 +29,10 @@
   transition:background-color var(--dur) var(--ease-out)}
 .vc-btn:hover{background:var(--surface-3)}
 .vc-mic .vc-mfill{position:absolute;inset:0;border-radius:50%;background:var(--fill-primary);color:var(--on-fill);opacity:0;transform:scale(.5)}
-.vc-mic .vc-mring{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.vc-mic .vc-mring circle{fill:none;transform-box:view-box;transform-origin:16px 16px}
+:is(.vc-mic,.dic) .vc-mring{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+:is(.vc-mic,.dic) .vc-mring circle{fill:none;transform-box:view-box;transform-origin:16px 16px}
 .vc-mic .vc-rb{stroke:var(--fill-primary);stroke-width:0}
-.vc-mic .vc-rs{stroke:var(--ink);stroke-width:1.8;stroke-linecap:round;stroke-dasharray:66 22;opacity:0}
+:is(.vc-mic,.dic) .vc-rs{stroke:var(--ink);stroke-width:1.8;stroke-linecap:round;stroke-dasharray:66 22;opacity:0}
 .vc-mic .vc-mico{position:relative;z-index:1;display:grid}
 .vc-mic .vc-mico svg{color:var(--ink-strong)}
 .vc-mic .vc-mbang{position:absolute;right:4px;bottom:4px;z-index:2;display:none;width:11px;height:11px;border-radius:50%;background:var(--fill-primary);color:var(--on-fill);font-size:8px;font-weight:800;line-height:11px;text-align:center}
@@ -53,6 +53,31 @@
 .vc-micwrap[data-ms=speaking-live] .vc-rs{opacity:1;stroke:var(--ink-weak);stroke-width:1.4;stroke-dasharray:88 0}
 .vc-micwrap[data-ms=speaking-live] .vc-mfill{transform:scale(.6);opacity:.12}
 @keyframes vc-spin{to{transform:rotate(360deg)}}
+
+/* 音声入力（承認済み 2026-12-15）。録音の丸と時計は議事録と共通 */
+.dic{position:relative}
+.dic .vc-rs{opacity:1;animation:vc-spin var(--dur-spin) linear infinite}
+.btn.dic-rec{height:30px;padding:0 10px 0 4px;gap:6px;flex:none}
+.dic-rec,.dic-x,.dic,.dic-note>.vc-notew.on{animation:dic-in var(--dur) var(--ease-out)}
+@keyframes dic-in{from{opacity:0;transform:scale(.85)}}
+.dic-rec .nt-dot{background:var(--surface-paper)}
+.dic-rec .nt-dot svg.i{position:relative;width:12px;height:12px}
+.dic-rec .nt-tm{min-width:2.6em;text-align:left}
+.dic-arc{width:14px;height:14px;margin:4px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;border-radius:50%;animation:vc-spin var(--dur-spin) linear infinite}
+.btn.dic-rec[aria-disabled=true]{cursor:default;color:var(--ink-weak)}
+::highlight(dictation){color:var(--ink-weak)}
+.cbox[data-pill=closed] .dic{display:none}
+@media(max-width:700px){
+  /* 丸を押して広がる途中も、中断・再開は送信の隣から動かさない。 */
+  .crow:has(> .crow-slot > .dic) > :is(.abort,.resume,.send,.send-more){order:1}
+  .dictating .crow>:is(.chip,.draft-saved,.send-more,.recall-open){display:none}
+  .dictating .crow>.crow-slot .dic-x{margin-left:auto}
+  .crow .crow-slot :is(.dic,.dic-x){width:var(--hit);height:var(--hit);flex:none}
+  .btn.dic-rec{height:var(--hit)}
+}
+@media(prefers-reduced-motion:reduce){
+  .dic,.dic-x,.dic-rec,.dic-arc,.dic .vc-rs,.dic-note>.vc-notew.on{animation:none}
+}
 /* スピーカーのボタン: 音波はボタンの中。読み上げ中は地が付く */
 .vc-spk{background:transparent}
 .vc-spk:hover{background:var(--surface-2)}

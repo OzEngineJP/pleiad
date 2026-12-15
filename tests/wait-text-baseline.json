@@ -1253,6 +1253,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:voice.dictation.finishing": {
+      "kind": "aria",
+      "reason": "音声入力の停止後、最後の言葉を確定している間の録音の札の読み上げだけに使う。札には弧の印と経過時間だけを表示する"
+    },
     "ui:voice.spk.speaking": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

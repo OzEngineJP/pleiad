@@ -36,7 +36,7 @@ export function attachPill({ form, cbox, prompt }) {
     const active = document.activeElement;
     if (active instanceof Element && form.contains(active)) return true;
     if (prompt.dataset.empty === 'false') return true;
-    if (form.classList.contains('vc-in-call')) return true;
+    if (form.classList.contains('vc-in-call') || form.classList.contains('dictating')) return true;
     if ([...expanded].some(node => node.isConnected && cbox.contains(node) && node.getAttribute('aria-expanded') === 'true')) return true;
     return [...cbox.children]
       .some(node => node instanceof HTMLElement && node.matches(ROWS) && !node.hidden && node.offsetHeight > 0);

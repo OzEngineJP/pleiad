@@ -1,3 +1,4 @@
+import { createDictateSession } from '../../core/voice/dictate-session.mjs';
 import { createCloudVoice } from '../../core/voice/cloud.mjs';
 import { createLocalTts, createTtsClient } from '../../core/voice/tts.mjs';
 // 通話 1 本の状態（core/voice/session.mjs）。偽の聞き取り・読み上げ・時計で、プロトコルの一巡と限度・ミュート・止める・遅延の内訳・キーを出さないことを確かめる。
@@ -116,6 +117,22 @@ async function cloudPreparation(t) {
 }
 
 export default async function (t) {
+  for (const action of ['stop', 'cancel']) {
+    const events = [];
+    const session = createDictateSession({
+      hello: async () => ({ settings: normalizeVoiceSettings({}), uiLang: 'ja' }),
+      clients: { stt: { transcribe: async () => ({ text: '下書き' }) } },
+      send: msg => events.push(msg), close() {},
+    });
+    await session.onMessage('{"t":"hello"}');
+    for (let i = 0; i < 10; i++) await session.onMessage(toneFrame(true), true);
+    await session.onMessage(JSON.stringify({ t: action }));
+    const final = events.filter(e => e.t === 'final');
+    t.ok('音声入力の停止は最後の確定を待ち、取り消しでは捨てる ' + action, action === 'stop'
+      ? final.length === 1 && final[0].text === '下書き' && events.at(-1).t === 'stopped'
+      : !final.length && !session.active);
+    session.close();
+  }
   await cloudPreparation(t);
   {
     const read = [];
