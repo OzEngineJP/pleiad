@@ -119,8 +119,11 @@ export default async function (t) {
         JSON.stringify(refused.map((m, i) => [writes[i][0], m.error?.message?.slice(0, 20) ?? 'passed']).filter(([, m]) => m !== HUMAN_MESSAGE.slice(0, 20))));
       t.ok('人の操作のタブは閉じさせない', (await a.cmd('Target.closeTarget', { targetId: t1 })).error?.message === HUMAN_MESSAGE);
       t.ok('ほかのタブへの操作は通る', !(await a.cmd('Runtime.evaluate', { expression: '1' }, s2)).error);
-      const binding = await Promise.all([a.cmd('Runtime.addBinding', { name: 'plyPage' }, s2), a.cmd('Runtime.addBinding', { name: 'plyInput', executionContextName: 'ply-input' }, s2), a.cmd('Runtime.removeBinding', { name: 'plyPage' }, s2)]);
-      t.ok('中継の口の binding（plyPage・plyInput）は、AI の操作のタブでもエージェントに足させない・外させない', binding.every(m => /binding denied/.test(m.error?.message ?? '')), JSON.stringify(binding));
+      const binding = await Promise.all(['plyPage', 'pleiadInput', 'plyInput'].flatMap(name => [
+        a.cmd('Runtime.addBinding', { name, executionContextName: 'ply-input' }, s2),
+        a.cmd('Runtime.removeBinding', { name }, s2),
+      ]));
+      t.ok('中継の口の binding（plyPage・pleiadInput・plyInput）は、AI の操作のタブでもエージェントに足させない・外させない', binding.every(m => /binding denied/.test(m.error?.message ?? '')), JSON.stringify(binding));
       t.ok('ほかの名前の binding は AI の操作のタブで足せる', !(await a.cmd('Runtime.addBinding', { name: 'mine' }, s2)).error);
       t.ok('tab:holder の出来事が届く', events.some(e => e[0] === 'tab:holder' && e[1].targetId === t1 && e[1].holder === 'human'));
 
