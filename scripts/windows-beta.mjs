@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 
 const workflow = '.github/workflows/windows-beta.yml';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trimEnd();
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: 'pipe' }).trimEnd();
 const hash = data => createHash('sha256').update(data).digest('hex');
 const sha = /^[0-9a-f]{40}$/;
 const validId = id => Number.isSafeInteger(id) && id > 0;
@@ -56,18 +56,22 @@ export async function locate(get, { repo, repoId, head, name }) {
   const definition = await get('workflows/windows-beta.yml');
   check(definition.path === workflow && definition.state === 'active' && validId(definition.id));
   const list = await get(`workflows/${definition.id}/runs?event=merge_group&head_sha=${head}&per_page=2`);
+  if (list.total_count === 0 && list.workflow_runs.length === 0) return 'no candidate';
   check(list.total_count === 1 && list.workflow_runs.length === 1);
   const [run] = list.workflow_runs;
   check(validId(run.id) && run.workflow_id === definition.id && run.path === workflow &&
-    run.event === 'merge_group' && run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'success' &&
+    run.event === 'merge_group' && run.run_attempt === 1 &&
     run.head_sha === head && run.head_branch.startsWith('gh-readonly-queue/main/') &&
     run.repository.full_name === repo && run.head_repository.full_name === repo &&
     validId(repoId) && run.repository.id === repoId && run.head_repository.id === repoId);
+  if (['queued', 'in_progress', 'waiting', 'pending', 'requested'].includes(run.status)) return 'not ready';
+  check(run.status === 'completed' && run.conclusion === 'success');
   const jobs = await get('runs/' + run.id + '/attempts/1/jobs');
   const [job] = jobs.jobs;
   check(jobs.total_count === 1 && jobs.jobs.length === 1 && job.name === 'package' &&
     job.run_id === run.id && job.run_attempt === 1 && job.head_sha === head && job.conclusion === 'success');
   const result = await get(`runs/${run.id}/artifacts`);
+  if (result.total_count === 0 && result.artifacts.length === 0) return 'no candidate';
   check(result.total_count === 1 && result.artifacts.length === 1);
   const [a] = result.artifacts;
   const source = a.workflow_run;
@@ -106,7 +110,8 @@ export function autoBeta(env) {
 }
 
 async function fetchBuild(env) {
-  if (!autoBeta(env) || !env.ARCHIVE_TOKEN || !eligible(env)) return;
+  if (!eligible(env)) return 'not eligible';
+  check(env.ARCHIVE_TOKEN);
   const name = artifactName(env);
   const repo = env.GITHUB_REPOSITORY;
   const signal = AbortSignal.timeout(75_000);
@@ -119,6 +124,7 @@ async function fetchBuild(env) {
   };
   const get = async route => (await request(route)).json();
   const a = await locate(get, { repo, repoId: Number(env.GITHUB_REPOSITORY_ID), head: env.SOURCE_SHA, name });
+  if (typeof a === 'string') return a;
   const temp = env.BETA_STAGE;
   const zip = path.join(temp, 'payload.zip');
   await download(await request(`artifacts/${a.id}/zip`), a, zip);
@@ -128,7 +134,7 @@ async function fetchBuild(env) {
   // No archive parser or executable sees the payload before the digest and
   // independent run checks. Only fixed root-level files may be extracted.
   const version = env.RELEASE_TAG.slice(1);
-  const run = (bin, ...args) => execFileSync(bin, args, { encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+  const run = (bin, ...args) => execFileSync(bin, args, { encoding: 'utf8', stdio: 'pipe', windowsHide: true, timeout: 30_000 });
   const tar = path.join(env.SystemRoot, 'System32', 'tar.exe');
   checkFiles(run(tar, '-tf', zip).trimEnd().split(/\r?\n/), version);
   const dist = path.join(temp, 'dist');
@@ -153,6 +159,16 @@ async function fetchBuild(env) {
   const { verifyWindowsArchitectures } = await import('./verify-windows-architectures.mjs');
   await verifyWindowsArchitectures(dist);
   fs.renameSync(dist, path.join(temp, name));
+  return 'verified';
+}
+
+// Only fixed local states cross the process boundary. Never forward API data,
+// archive names, exceptions or child process output to the release log.
+export function fallbackReason(stage) {
+  for (const reason of ['not eligible', 'no candidate', 'mismatch']) {
+    if (fs.existsSync(path.join(stage, reason))) return reason;
+  }
+  return fs.existsSync(path.join(stage, 'verified')) ? null : 'not ready';
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -164,15 +180,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     case 'name':
       fs.appendFileSync(env.GITHUB_OUTPUT, `name=${artifactName(env)}\n`);
       break;
-    case 'fetch':
+    case 'fetch': {
       // Independent of the release path. Never wait for an incomplete build.
-      await fetchBuild(env).catch(() => {});
+      if (!autoBeta(env)) break;
+      const reason = await fetchBuild(env).catch(error =>
+        ['TimeoutError', 'AbortError'].includes(error?.name) || error?.code === 'ETIMEDOUT' ? 'not ready' : 'mismatch');
+      fs.writeFileSync(path.join(env.BETA_STAGE, reason), '');
       break;
+    }
     case 'accept':
       try {
-        if (!autoBeta(env) || env.PLY_WINDOWS_SIGNING !== 'none' || !eligible(env)) break;
+        check(autoBeta(env) && env.PLY_WINDOWS_SIGNING === 'none');
+        const reason = fallbackReason(env.BETA_STAGE);
+        if (reason) {
+          console.log(reason);
+          break;
+        }
         const dir = path.join(env.BETA_STAGE, artifactName(env));
-        if (!fs.existsSync(dir)) break;
+        check(eligible(env));
         const { parse } = await import('yaml');
         const feed = parse(fs.readFileSync(path.join(dir, 'latest.yml'), 'utf8'));
         check(feed.version === env.RELEASE_TAG.slice(1) && feed.files.length === 3);
@@ -185,7 +210,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         }
         fs.renameSync(dir, 'dist-desktop');
         console.log('Verified unsigned Windows beta');
-      } catch { /* use the normal builder */ }
+      } catch { console.log('mismatch'); }
       break;
     default: throw new Error('Unknown Windows beta command');
   }

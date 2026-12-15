@@ -14,13 +14,25 @@ if (!$unsigned) {
 # Update feed baked into the app. Upload destination (GH_REPO) is chosen separately by publish-evaluation.ps1.
 if (!$env:PLY_RELEASE_REPOSITORY) { $env:PLY_RELEASE_REPOSITORY = 'OzEngineJP/pleiad' }
 $prepared = $false
+$reason = 'not eligible'
 if ($unsigned -and $env:CHECK_WINDOWS_BETA -eq 'true' -and $OutputDirectory -eq 'dist-desktop') {
-  $result = & node.exe scripts/windows-beta.mjs accept
-  $prepared = $LASTEXITCODE -eq 0 -and $result -ceq 'Verified unsigned Windows beta'
+  $reason = 'mismatch'
+  try {
+    $result = & node.exe scripts/windows-beta.mjs accept 2>$null
+    if ($LASTEXITCODE -eq 0 -and $result -is [string]) {
+      switch -CaseSensitive ($result) {
+        'Verified unsigned Windows beta' { $prepared = $true }
+        'not eligible' { $reason = 'not eligible' }
+        'no candidate' { $reason = 'no candidate' }
+        'not ready' { $reason = 'not ready' }
+      }
+    }
+  } catch { $reason = 'mismatch' }
 }
 if ($prepared) {
   Write-Output 'Using verified unsigned Windows beta installers.'
 } else {
+  if ($env:RELEASE_MODE) { Write-Output "Windows beta prebuild skipped: $reason" }
   & npm.cmd run desktop:dist -- --config electron-builder.release.cjs --win --x64 --publish never "--config.directories.output=$OutputDirectory"
   if ($LASTEXITCODE -ne 0) { throw 'Evaluation build failed.' }
 }

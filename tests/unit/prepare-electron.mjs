@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { electronDownloader, officialReleaseDownloader, windowsInstallerTools } from '../../scripts/prepare-electron.mjs';
 import { verifyWindowsArchitectures } from '../../scripts/verify-windows-architectures.mjs';
-import { allowedChanges, artifactName, autoBeta, checkFiles, download, locate } from '../../scripts/windows-beta.mjs';
+import { allowedChanges, artifactName, autoBeta, checkFiles, download, fallbackReason, locate } from '../../scripts/windows-beta.mjs';
 
 export const name = 'prepare-electron';
 export const title = 'Electronの代替取得でも固定したチェックサムを検証する';
@@ -117,6 +117,9 @@ export default async function (t) {
     t.ok('Arm64配布物へのx64実行ファイル混入と破損した実行ファイルを公開前に拒否する', true);
   } finally { await fs.rm(builds, { recursive: true, force: true }); }
   const winSteps = workflow.jobs.windows.steps;
+  const writes = winSteps.flatMap(step => (step.run ?? '').split('\n')).filter(line => line.includes('$env:GITHUB_ENV'));
+  assert.equal(writes.length, 2);
+  for (const line of writes) assert.match(line, /Out-File -FilePath \$env:GITHUB_ENV -Encoding utf8 -Append/);
   const producer = parse(await fs.readFile(path.join(repo, '.github/workflows/windows-beta.yml'), 'utf8'));
   const suite = parse(await fs.readFile(path.join(repo, '.github/workflows/test.yml'), 'utf8')).jobs.test;
   assert.deepEqual(producer.on, { merge_group: { types: ['checks_requested'], branches: ['main'] } });
@@ -175,11 +178,15 @@ async function testWindowsBeta(t) {
     workflow_run: { id: 13, head_sha: head, head_branch: branch, repository_id: 11, head_repository_id: 11 } };
   const find = (r = {}, a = {}, jobs = [job]) => locate(async route => ({
     'workflows/windows-beta.yml': definition,
-    ['workflows/12/runs?event=merge_group&head_sha=' + head + '&per_page=2']: { total_count: 1, workflow_runs: [{ ...run, ...r }] },
+    ['workflows/12/runs?event=merge_group&head_sha=' + head + '&per_page=2']: r === null
+      ? { total_count: 0, workflow_runs: [] } : { total_count: 1, workflow_runs: [{ ...run, ...r }] },
     'runs/13/attempts/1/jobs': { total_count: jobs.length, jobs },
-    'runs/13/artifacts': { total_count: 1, artifacts: [{ ...artifact, ...a }] },
+    'runs/13/artifacts': a === null ? { total_count: 0, artifacts: [] } : { total_count: 1, artifacts: [{ ...artifact, ...a }] },
   })[route], { repo, repoId: 11, head, name });
   assert.deepEqual(await find(), artifact);
+  assert.equal(await find(null), 'no candidate');
+  assert.equal(await find({}, null), 'no candidate');
+  assert.equal(await find({ status: 'in_progress', conclusion: null }), 'not ready');
   for (const r of [{ run_attempt: 2 }, { event: 'push' }, { workflow_id: 9 }, { path: 'other' }, { head_sha: env.BASE_SHA },
     { head_repository: { ...repository, id: 10 } }, { conclusion: 'failure' }]) await assert.rejects(find(r));
   await assert.rejects(find({}, {}, [job, job]));
@@ -187,6 +194,17 @@ async function testWindowsBeta(t) {
     { workflow_run: { ...artifact.workflow_run, id: 1 } }]) await assert.rejects(find({}, a));
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'beta-'));
   try {
+    await fs.writeFile(path.join(temp, 'unexpected'), 'unverified output');
+    assert.equal(fallbackReason(temp), 'not ready');
+    for (const reason of ['not eligible', 'no candidate', 'mismatch']) {
+      const marker = path.join(temp, reason);
+      await fs.writeFile(marker, 'unverified output');
+      assert.equal(fallbackReason(temp), reason);
+      await fs.unlink(marker);
+    }
+    await fs.writeFile(path.join(temp, 'verified'), '');
+    assert.equal(fallbackReason(temp), null);
+    t.ok('準備済み配布物を使わない理由は固定の4種類だけを返す', true);
     await download(new Response('abc'), artifact, path.join(temp, 'ok'));
     for (const bad of ['abd', 'a', 'abcd']) await assert.rejects(download(new Response(bad), artifact, path.join(temp, bad)));
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
