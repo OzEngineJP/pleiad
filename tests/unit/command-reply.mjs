@@ -28,19 +28,22 @@ export default async function (t) {
     const second = (await client.cmd('newSession', { backend: 'fake', cwd: process.cwd() })).sessionId;
     await run('holdDelete');
     const drainingDeletion = client.cmd('deleteSession', { sessionId: second });
-    await run('drainLock');
-    let refusedNewWrite = false;
-    for (let tries = 0; tries < 80 && !refusedNewWrite; tries++) {
-      try { await client.cmd('deleteSession', { sessionId: 'missing' }, { ms: 1000 }); }
-      catch (error) { refusedNewWrite = /更新の準備中|Preparing an update/.test(String(error?.message ?? error)); }
-      if (!refusedNewWrite) await sleep(25);   // wait: update-lock が新規着手を止めるまで
+    let drained;
+    try {
+      await run('drainLock');
+      const preparing = /更新の準備中|Preparing an update/;
+      let refusedNewWrite = false;
+      for (let tries = 0; tries < 80 && !refusedNewWrite; tries++) {
+        try { await client.cmd('deleteSession', { sessionId: 'missing' }, { ms: 1000 }); }
+        catch (error) { refusedNewWrite = preparing.test(String(error?.message ?? error)); }
+        if (!refusedNewWrite) await sleep(25);   // wait: update-lock が新規着手を止めるまで
+      }
+      t.ok('ドレインの間は新しい書き込みを断つ（古い操作だけを待つ）', refusedNewWrite);
+      await assert.rejects(client.cmd('newSession', { backend: 'fake', cwd: process.cwd() }), preparing);
+    } finally {
+      [drained] = await Promise.all([run('finishDrain'), drainingDeletion]);
     }
-    t.ok('ドレインの間は新しい書き込みを断つ（古い操作だけを待つ）', refusedNewWrite);
-    // 拒否を確認する前にタイマーで削除を再開すると、短いドレインを見逃す。
-    await sleep(500);   // wait: 更新準備が進行中の削除を待ち続けることを確かめる
-    const drained = await run('finishDrain');
-    await drainingDeletion;
-    t.ok('走っていた操作がドレインで終われば、update-lock は断らず通す', drained.ok === true && drained.elapsed >= 450,
+    t.ok('削除が完了してから更新ロックが成功する', drained.ok === true && drained.deleteFinished,
       JSON.stringify(drained));
   });
   const original = { setTimeout, clearTimeout };
