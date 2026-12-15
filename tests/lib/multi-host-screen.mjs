@@ -90,6 +90,8 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   const hosts = Object.fromEntries(remoteHosts.map(host => [host.hostId, host]));
   const byToken = new Map([[local.token, ['local', local]], ...remoteHosts.map(host => [host.token, [host.hostId, host]])]);
   const calls = { local: [], remote: [], httpLocal: [], httpRemote: [] };
+  const connections = new Map();
+  const offline = new Set();
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer((req, res) => {
     if (req.url.startsWith(HOST_HTTP_PREFIX)) {
@@ -104,6 +106,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
     const selected = byToken.get(token);
     if (!selected) return socket.destroy();
     const [key, host] = selected;
+    if (offline.has(key)) return socket.destroy();
     const upstream = new WebSocket(`ws://127.0.0.1:${host.port}/ws?token=${encodeURIComponent(host.token)}`);
     let browserSocket = null;
     const toBrowser = [];
@@ -135,6 +138,8 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
       for (const [data, binary] of toUpstream.splice(0)) upstream.send(data, { binary });
       wss.handleUpgrade(req, socket, head, browser => {
         browserSocket = browser;
+        connections.set(browser, key);
+        browser.once('close', () => connections.delete(browser));
         for (const [data, binary] of toBrowser.splice(0)) browser.send(data, { binary });
         browser.on('message', (data, binary) => {
           if (!binary) {
@@ -160,6 +165,18 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
     calls,
+    async whileDisconnected(hostId, run) {
+      const peer = [...connections.keys()].find(socket => connections.get(socket) === hostId);
+      if (!peer) throw new Error('host is not connected');
+      offline.add(hostId);
+      try {
+        peer.close();
+        await once(peer, 'close');
+        return await run();
+      } finally {
+        offline.delete(hostId);
+      }
+    },
     mark: () => ({ local: calls.local.length, remote: calls.remote.length, httpLocal: calls.httpLocal.length }),
     since(mark) {
       return { local: calls.local.slice(mark.local), remote: calls.remote.slice(mark.remote), httpLocal: calls.httpLocal.slice(mark.httpLocal) };

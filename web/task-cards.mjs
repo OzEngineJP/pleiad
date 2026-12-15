@@ -67,6 +67,13 @@ export function createHostTaskIndexes(store, repaint, currentHostId = ownHostIdO
     forHost,
     forScope: scope => forHost(scope?.hostId ?? currentHostId()),
     update: (rows, hostId) => forHost(hostId).update(rows),
+    // 切断中に始まって終わった委譲は running に出ない。監視中だけ今読み直し、ほかは次に開くときに読む。
+    reconnect(hostId) {
+      const index = indexes.get(hostId);
+      if (!index) return;
+      store.invalidateTaskTrees(undefined, { hostId });
+      return index.refreshOutline();
+    },
     dispose() { for (const index of indexes.values()) index.dispose(); indexes.clear(); },
   };
 }

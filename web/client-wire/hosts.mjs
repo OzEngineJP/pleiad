@@ -27,6 +27,7 @@ function declareMainWatch(hostId, send) {
   const router = app.hostRouter;
   const sessionId = router ? (router.matchesCurrent(hostId, router.currentSessionId) ? router.currentSessionId : '') : app.state?.current || '';
   send('watchSession', { sessionId }).catch(() => {});
+  app.taskIndex.reconnect(hostId);
 }
 
 export function wireHosts({ protocolVersion }) {

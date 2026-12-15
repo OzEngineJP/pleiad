@@ -223,7 +223,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     reconnect() {
       header = null;
       modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitStatus.invalidate(); folders.invalidate(); usageReads.invalidate();
-      gitRoots.clear(); readers.clear(); lineages.invalidate();
+      gitRoots.clear(); lineages.invalidate();
     },
     connections,
     gitStatus: (args, { cwd = args.cwd, fresh = false } = {}) => gitStatus.get([{ ...args, fresh }, cwd ?? ''], { refresh: fresh }),

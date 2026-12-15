@@ -82,6 +82,7 @@ const results = [];
 try {
   const remoteSeed = await seedRemote(fixture.remote);
   await seedLocal(fixture.local);
+  await fixture.remote.client.runTurn({ sessionId: fixture.sharedId, prompt: 'echo:remote setup' });
   const hostId = fixture.remote.hostId;
   // 手元に届いてはいけない id（ほかのホストの会話・チャンネル・worktree・同じ id の会話）
   const needles = [remoteSeed.sessionId, remoteSeed.wtSession, remoteSeed.threadSession, remoteSeed.worktree.id,
@@ -312,6 +313,52 @@ try {
   await thread.getByText(reply, { exact: true }).first().waitFor(WAIT);
   await dot.waitFor(WAIT);
   results.push('PASS 同じ番号の非表示の会話への ToDo 通知は送信元に戻ったときだけ表示する');
+
+  // 切断前も再接続後も実行中の委譲はない。一覧を手動で開く前に概要が更新されること。
+  const sharedReads = calls => calls.filter(call => call.command === 'agentTasks' && call.args.sessionIds?.includes(fixture.sharedId));
+  await until(() => sharedReads(fixture.proxy.calls.local).length, '手元の初回取得');
+  assert.equal(sharedReads(fixture.proxy.calls.remote).length, 1);
+  const idle = async host => (await host.client.cmd('running')).tasks.length === 0;
+  const finishOffline = (host, key, name) => fixture.proxy.whileDisconnected(key, async () => {
+    assert.ok(await idle(host));
+    const child = await delegateChild(host, fixture.sharedId, { title: name, task: 'echo:offline' });
+    assert.equal((await waitChildDone(host, child.taskId)).status, 'completed');
+    await until(() => idle(host), '実行中の委譲なし', WAIT);
+    return child.taskId;
+  });
+
+  const reconnect = fixture.proxy.mark();
+  const title = 'Remote offline child';
+  const taskId = await finishOffline(fixture.remote, hostId, title);
+  await until(() => fixture.proxy.since(reconnect).remote.some(call => call.command === 'watchSession'), '相手の再接続', WAIT);
+  assert.deepEqual(sharedReads(fixture.proxy.since(reconnect).remote), []);
+  await remoteRow(fixture.sharedId).click(WAIT);
+  await thread.getByText('remote-1 shared conversation', { exact: false }).first().waitFor(WAIT);
+  await until(() => sharedReads(fixture.proxy.since(reconnect).remote).some(call => call.args.outline), '再接続後の概要取得', WAIT);
+  assert.equal(sharedReads(fixture.proxy.since(reconnect).remote).length, 1);
+  await page.locator('#workEntryButton').click(WAIT);
+  const list = page.locator('#workDialog[open] #workList');
+  await list.locator(`[data-key="t:${taskId}"]`).getByText(title, { exact: true }).waitFor(WAIT);
+  assert.equal(await list.getByText(remoteSeed.chatTask.title, { exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator(`#groups .row[data-session="${fixture.sharedId}"]`).click(WAIT);
+  await thread.getByText(reply, { exact: true }).first().waitFor(WAIT);
+  assert.equal(sharedReads(fixture.proxy.calls.local).length, 1);
+  assert.deepEqual(fixture.proxy.since(reconnect).local.filter(call => call.command === 'agentTasks'), []);
+  results.push('PASS 相手の切断中に完了した委譲を開き直しで取得し、手元の同じ番号は再取得しない');
+
+  await page.locator('#workEntryButton').waitFor({ ...WAIT, state: 'hidden' });
+  const localMark = fixture.proxy.mark();
+  const localTitle = 'Local offline child';
+  const localId = await finishOffline(fixture.local, 'local', localTitle);
+  await until(() => fixture.proxy.since(localMark).local.some(call => call.command === 'watchSession'), '手元の再接続', WAIT);
+  await until(() => sharedReads(fixture.proxy.since(localMark).local).some(call => call.args.outline), '手元の再接続後の概要取得', WAIT);
+  assert.equal(sharedReads(fixture.proxy.since(localMark).local).filter(call => call.args.outline).length, 1);
+  await page.locator('#workEntryButton').click(WAIT);
+  await list.locator(`[data-key="t:${localId}"]`).getByText(localTitle, { exact: true }).waitFor(WAIT);
+  assert.equal(await list.getByText(title, { exact: true }).count(), 0);
+  assert.deepEqual(fixture.proxy.since(localMark).remote.filter(call => call.command === 'agentTasks'), []);
+  results.push('PASS 手元の会話を開いたまま再接続しても切断中に完了した委譲が出る');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   failures.push(`fixture: ${error?.stack ?? error}`);
