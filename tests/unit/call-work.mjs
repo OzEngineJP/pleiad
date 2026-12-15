@@ -7,9 +7,13 @@ export const title = '通話の依頼を通話のスレッドの通常投稿に�
 const LONG = 'Checked dates. '.repeat(20);
 
 export default async function (t) {
-  const found = splitTaskMarker('Sure. [[task]] Title\r\nOK');
-  t.ok('印は返事のどこにあっても拾い、前の文・題・受け付けに分ける', found?.before === 'Sure. ' && found.title === 'Title'
-    && found.text === 'OK' && splitTaskMarker('[[task]]\nTitle\nOK')?.text === 'OK');
+  for (const mark of ['[[task]] 題', '[[タスク]] 題', '[[題]]', '[[タスク: 題]]', '[[TASK]] 題',
+    '[[Ｔａｓｋ：題]]', '[[ﾀｽｸ]] 題', '[[題]] 別の文', '[[題', '[[task: 題']) {
+    const found = splitTaskMarker('Sure. ' + mark + '\r\nOK');
+    t.ok(mark + ' を前の文・題・受け付けに分ける', found?.before === 'Sure. ' && found.title === '題' && found.text === 'OK');
+  }
+  t.ok('次の行を題にしない', !splitTaskMarker('[[task]]\nTitle\nOK'));
+  t.ok('文中の無応答の印は依頼にしない', !splitTaskMarker('Hi [[no-reply]] Title\nOK'));
   t.ok('印が無い・題が空なら依頼にしない', !splitTaskMarker('Hi there') && !splitTaskMarker('Hi [[task]]\n'));
   for (const kind of ['channel', 'thread', 'dm', 'failure']) {
     const room = { kind: kind === 'failure' ? 'channel' : kind, channelId: 'ch',
@@ -43,7 +47,8 @@ export default async function (t) {
             chunks = ['Finished.'];
           }
           if (prompt.endsWith('Send it')) chunks = ['[[task]] Send report to Sam\nOK.'];
-          if (prompt.endsWith('Mid')) chunks = ['Sure. Let me look. [[ta', 'sk]] Look at logs\nOn it.'];
+          if (prompt.endsWith('Mid')) chunks = ['Sure. Let me look. [', '[Look at logs]]\nOn it.'];
+          if (prompt.endsWith('Silent')) chunks = ['Hello. [', '[no-reply]] Title\nOK'];
           if (prompt.endsWith('FailMid')) chunks = ['I will look. [[ta', 'sk]] Look at failure\nDo not say this.'];
           if (prompt.endsWith('Another')) chunks = ['[[task]] Check logs\nOK.'];
           if (prompt.endsWith('Fast')) chunks = ['[[task]] Quick one\nOK.'];
@@ -179,7 +184,10 @@ export default async function (t) {
       await say('Mid');
       t.ok('印の前に受け付けを話したら、印の後の受け付けは読まず書き起こしにも残さない',
         posts.length === 3 && events.slice(mark).join('|') === 'Sure. Let me look. |queued'
-        && !botRows.some(row => row.text.includes('On it.')));
+        && !botRows.some(row => row.text.includes('On it.') || row.text.includes('[[')));
+      const silent = events.length;
+      await say('Silent');
+      t.ok('無応答の印の前だけを話し、作業も受け付けも出さない', posts.length === 3 && events.slice(silent).join('|') === 'Hello. ');
       await say('Empty');
       t.ok('題の無い印は依頼にせず、印を除いて話す', posts.length === 3 && events.at(-1) === 'Hello ');
 
