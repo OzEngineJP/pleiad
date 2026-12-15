@@ -49,19 +49,18 @@ export function violations(text) {
   return out;
 }
 
-function walk(dir, out = []) {
-  for (const name of readdirSync(dir)) {
-    if (name === 'node_modules') continue;
-    const full = path.join(dir, name);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (CODE_EXT.has(path.extname(name))) out.push(full);
+function walk(root, dir, out = []) {
+  for (const name of readdirSync(path.join(root, dir))) {
+    if (name === 'node_modules' || (dir === 'web' && name === 'generated')) continue;
+    const file = `${dir}/${name}`;
+    if (statSync(path.join(root, file)).isDirectory()) walk(root, file, out);
+    else if (CODE_EXT.has(path.extname(name))) out.push(file);
   }
   return out;
 }
 
 export function listFiles(root = ROOT) {
-  return SCAN_DIRS.filter((dir) => existsSync(path.join(root, dir))).flatMap((dir) => walk(path.join(root, dir)))
-    .map((file) => path.relative(root, file).replace(/\\/g, '/')).sort();
+  return SCAN_DIRS.filter((dir) => existsSync(path.join(root, dir))).flatMap((dir) => walk(root, dir)).sort();
 }
 
 /** リポジトリ全体。problems が空なら合格 */
