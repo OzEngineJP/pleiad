@@ -3,7 +3,7 @@ require('../lib/source-read-guard.cjs');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { startupTimeoutMs } = require('./ui-startup-timeout.cjs');
+const { startupTimeoutMs } = require('../lib/ui-startup-timeout.cjs');
 if (!app) throw new Error('Unset ELECTRON_RUN_AS_NODE');
 app.setPath('userData', path.join(process.env.PLEIAD_SMOKE_PROFILE, 'chromium'));
 app.disableHardwareAcceleration();

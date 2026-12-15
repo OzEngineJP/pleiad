@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { windowsInstaller, installedRuntimeSmoke, uiStartupDeadlineEnv, windowTimeoutMs } from '../../scripts/release-ui-smoke.mjs';
 
 const require = createRequire(import.meta.url);
-const { startupTimeoutMs } = require('../desktop/ui-startup-timeout.cjs');
+const { startupTimeoutMs } = require('../lib/ui-startup-timeout.cjs');
 
 export const name = 'release-ui-smoke-install';
 export const title = 'リリースの起動の確かめ: インストールした版で実行場所が組めるかの検査の、インストーラーの選び方と手元での飛ばし方';
