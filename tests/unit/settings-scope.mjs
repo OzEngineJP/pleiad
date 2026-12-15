@@ -177,7 +177,7 @@ const write = (dir, prefs) => fs.writeFile(path.join(dir, 'prefs.json'), JSON.st
 const options = JSON.parse(process.env.OPTIONS);
 const scope = await import(process.env.SCOPE_URL);
 const mig = await import(process.env.MIG_URL);
-const load = async dir => { process.env.AGENT_HOST_DATA = dir; return import(process.env.STORE_URL + '?boot=' + n++); };
+const load = async dir => { process.env.PLEIAD_DATA = dir; return import(process.env.STORE_URL + '?boot=' + n++); };
 const boot = async dir => {
   const store = await load(dir);
   let result = null, imported = null, error = null;

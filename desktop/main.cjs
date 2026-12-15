@@ -6,13 +6,16 @@ const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { createLifecycle, claimQueuedResume } = require('./lifecycle.cjs');
 const { forkUtility } = require('./process.cjs');
-// 開発版はインストール版と別の名前・userData・データ置き場で起こす（desktop/dev-identity.cjs）。userData・safeStorage を使う前に決める
+// データの場所を確定してから子へ渡す。開発版が既定を環境に書く前、保持役を探す前に行う。
+const paths = require('../core/paths.cjs');
+const explicitData = paths.dataDirFromEnv(process.env);
+const settled = paths.settleDataDir({ env: process.env, dev: !app.isPackaged, platform: process.platform });
+paths.publishDataDir(path.resolve(settled), process.env);
 require('./dev-identity.cjs').applyDevIdentity({ app, env: process.env });
-// 新しい製品 id（dev.pleiad.desktop）の mac の版だけ、名前を Pleiad にして userData を <appData>/agent-host から移す（desktop/mac-migration.cjs）。
-// 旧い版がまだ動いていれば quit: true（下で終わる）。ほかの環境では null で何もしない
-const macIdentity = require('./mac-migration.cjs').applyMacIdentity({ app, pkg: require('../package.json') });
-// データ置き場は main が 1 度だけ決め、子（サーバー・CLI・切り替え先）へ AGENT_HOST_DATA と PLEIAD_DATA の両方で渡す（core/paths.cjs）
-{ const paths = require('../core/paths.cjs'); paths.publishDataDir(paths.dataDir({ env: process.env, absolute: true }), process.env); }
+// データ置き場を指定した人にも、Mac の名前・設定と秘密の引き継ぎが必要。
+const macIdentity = require('./mac-migration.cjs').applyMacIdentity({ app, pkg: require('../package.json'), explicitData });
+const windowsIdentity = process.platform === 'win32' && !explicitData && app.isPackaged
+  && require('./identity-move.cjs').applyWindowsIdentity({ app, dataDir: settled });
 const processStartedAt = Date.now();
 const { createDesktopLog } = require('./desktop-log.cjs');
 const { startCrashReporting, attachChildProcessCrashLogging, attachWindowHealth, createLoopPrompter, pruneCrashDumps } = require('./renderer-recovery.cjs');
@@ -605,7 +608,7 @@ async function guideRelogin() {
 }
 async function settleMacCleanup() {
   try {
-    const cleanup = await macMigration.cleanupOldIdentity({ userData: app.getPath('userData'), log: line => console.warn('[mac-cleanup]', line),
+    const cleanup = await macMigration.cleanupOldIdentity({ userData: app.getPath('userData'), dataDir: settled, log: line => console.warn('[mac-cleanup]', line),
       currentUpdaterCache: macMigration.updaterCacheDirName({ feedFile: path.join(process.resourcesPath, 'app-update.yml'), appName: app.getName() }) });
     if (!macMigration.shouldGuideRegrant(cleanup)) return;
     const { response } = await dialog.showMessageBox({ type: 'info', title: 'Pleiad', message: t('macMigration.regrantTitle'), detail: t('macMigration.regrantDetail'),
@@ -624,7 +627,7 @@ async function boot() {
     updateRequest = notice === '1' ? undefined : notice;
   } catch { updateRestartNotice = false; }
   // 待たない（大きい保存領域を消すのに時間が掛かっても、起動を遅らせない）。失敗しても投げない
-  void clearOldBrowserPartition({ userData: app.getPath('userData'), session, log: line => log(`browser partition: ${line}`) });
+  void clearOldBrowserPartition({ userData: app.getPath('userData'), dataDir: settled, session, log: line => log(`browser partition: ${line}`) });
   // 新しい製品 id の mac の版は、サーバーが秘密のファイルを読む前に旧い鍵の暗号文を書き直す（上の settleMacSecrets）
   await settleMacSecrets();
   // キーチェーンの確認は、サーバーの起動の待ちを始める前に済ませる（desktop/secret-bridge.cjs の warmSecretStorage）
@@ -1099,7 +1102,7 @@ function closeAgentWindows() {
 }
 // 橋が残した旧い版を、新しい版が子として起こす入口。窓も単一起動の鎖も持たず、暗号文を復号して返すだけ（desktop/legacy-secrets.cjs）
 // 頼まれなくても平文を返す口なので、親が新しい id で署名された実物で、自分が legacy-app の中の版のときだけ答える（checkLegacyCaller）
-if (macIdentity?.quit) app.quit(); // 旧い版（agent-host の userData）がまだ動いている。そちらに second-instance が届く
+if (macIdentity?.quit || windowsIdentity?.action === 'old-alive') app.quit(); // 旧い版がまだ動いている。そちらに second-instance が届く
 else if (isLegacySecretsMode(process.argv)) {
   runLegacySecrets({ app, safeStorage, guard: () => checkLegacyCaller({
     execPath: process.execPath, ppid: process.ppid, supportDir: path.join(app.getPath('appData'), 'Pleiad'), config: bridgeConfig(require('../package.json')),

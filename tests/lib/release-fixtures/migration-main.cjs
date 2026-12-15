@@ -47,7 +47,7 @@ const load = Module._load;
 Module._load = function (id, parent, ...rest) {
   if (id === 'electron') return { app, autoUpdater: native, ipcMain: { handle() {}, on() {} } };
   if (id === 'electron-updater') return { autoUpdater: updater };
-  if (parent?.filename === main && id.startsWith('.') && id !== './migtest-mode.cjs') {
+  if (parent?.filename === main && id.startsWith('.') && id !== './migtest-mode.cjs' && id !== '../core/paths.cjs') {
     if (id === './call-toast.cjs') return { createCallToasts: () => ({ update() {}, handle: () => false }) };
     if (id === './legacy-secrets.cjs') return {
       isLegacySecretsMode: () => source === 'legacy',

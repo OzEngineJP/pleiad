@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-fork-storage-"));
-process.env.AGENT_HOST_DATA = scratch;
+process.env.PLEIAD_DATA = scratch;
 const { wrapBackend, conversation } = await import("../../core/conversations.mjs");
 const { recordPresent } = await import("../../core/history.mjs");
 const at = "2026-09-11T10:00:00Z";

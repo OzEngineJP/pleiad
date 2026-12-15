@@ -56,7 +56,7 @@ export default async function(t) {
         && JSON.stringify(app.calls.set[0].args) === JSON.stringify([HIDDEN_ARG]) && HIDDEN_ARG === '--hidden', JSON.stringify(app.calls.set));
     t.ok('登録した後の状態は OS から読んだ値（オン）', after.enabled === true && item.info().enabled === true);
     t.ok('読むときも同じパスと引数で照合する', app.calls.get.every(call => call.path === INSTALLED && JSON.stringify(call.args) === JSON.stringify([HIDDEN_ARG])));
-    t.ok('登録のパスに版ごとの実行場所（agent-host-runtime）を含まない', !/agent-host-runtime/i.test(app.calls.set[0].path));
+    t.ok('登録のパスに版ごとの実行場所（pleiad-runtime）を含まない', !/pleiad-runtime/i.test(app.calls.set[0].path));
     item.set(false);
     t.ok('オフにすると登録を外す（同じパスと引数で）', app.calls.set[1].openAtLogin === false && app.calls.set[1].path === INSTALLED && item.info().enabled === false);
     // ほかの道（設定アプリ・タスクマネージャー・レジストリの削除）で外されたら画面もオフになる
@@ -74,7 +74,7 @@ export default async function(t) {
   }
   // 更新・再インストールで入れ先が変わった／古い版のパスが残った登録は、起動のときに今のパスへ直す
   {
-    const stale = { name: AUMID, path: 'C:\\Users\\u\\AppData\\Local\\agent-host-runtime\\app\\0.13.0-beta.2-abcd\\Pleiad.exe', args: ['--hidden'], scope: 'user', enabled: true };
+    const stale = { name: AUMID, path: 'C:\\Local\\pleiad-runtime\\app\\0.13.0-beta.2-abcd\\Pleiad.exe', args: ['--hidden'], scope: 'user', enabled: true };
     const app = fakeApp({ items: [stale] });
     const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, store: false });
     t.ok('古いパスの登録だけがあるとき、状態は オフ（今の exe では起動しない）', item.info().enabled === false);

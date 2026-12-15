@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const { OLD_NAME } = require('../../desktop/identity-move.cjs');
 const mig = require('../../desktop/mac-migration.cjs');
 const { FLAG } = require('../../desktop/legacy-secrets.cjs');
 
@@ -79,6 +80,14 @@ export default async function (t) {
     });
     return { result, logs, keychain: keychain.length };
   };
+  // 実際のリンクを作らず、存在する親の実体だけを差し替える。
+  const aliasFs = (base, alias, target) => ({
+    ...base, realpathSync(file) {
+      if (file !== alias) return fs.realpathSync(file);
+      if (!target) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return fs.realpathSync(target);
+    },
+  });
   /** 標準の入れ物: 2 つのファイルに旧い鍵の暗号文 3 つ（1 つは同じ暗号文が両方のファイルに） */
   const standard = c => {
     const a = oldCipher(SECRET_A); const b = oldCipher(SECRET_B); const cc = oldCipher(SECRET_C);
@@ -137,6 +146,12 @@ export default async function (t) {
       const done = stageCase({ done: true, outcome: 'rewritten' });
       const r2 = await run(done.c);
       t.ok('済んだ印の起動でも、残っている stage/ を消す（印は残す）', r2.result.status === 'already' && !exists(done.stage) && exists(path.join(done.bridgeDir, 'bridge-failed.json')));
+      const linked = stageCase({ done: true });
+      const alias = linked.c.dataDir;
+      linked.c.dataDir = path.join(alias, 'pending', 'data');
+      await run(linked.c, { fs: aliasFs(fs, alias, linked.stage) });
+      t.ok('移行済みでも未作成の保存先の親が指す stage は残し、無関係な旧版だけ消す',
+        exists(path.join(linked.stage, 'update.zip')) && !exists(linked.c.legacyDir));
       const unavailable = stageCase(null); standard(unavailable.c);
       const r3 = await run(unavailable.c, { safeStorage: fakeSafeStorage(false) });
       t.ok('暗号化が使えない起動でも stage/ は消える（zip を残さない）', r3.result.status === 'unavailable' && !exists(unavailable.stage));
@@ -357,6 +372,32 @@ export default async function (t) {
       t.ok('v10 でない暗号文・違う合言葉では平文が出ない', bad === 0);
     }
 
+    for (const location of ['stage', 'legacy', 'parent', 'same']) {
+      const c = setup();
+      const stage = path.join(c.supportDir, 'bridge', 'stage');
+      const staged = c.write('keep', 'stage', stage);
+      const legacy = c.write('keep', 'legacy', c.legacyDir);
+      c.dataDir = { parent: c.supportDir, same: stage, stage: path.join(stage, 'data'), legacy: path.join(c.legacyDir, 'data') }[location];
+      const file = c.write('mcp-secrets.json', secretFile({ a: encEntry(oldCipher(SECRET_A)) }), c.dataDir);
+      const first = await run(c);
+      const second = await run(c);
+      t.ok(`保存先と重なる物だけ残し、暗号文を移して次回も保つ（${location}）`,
+        first.result.status === 'rewritten' && second.result.status === 'already' && exists(file)
+        && readJson(file).sealedBy === mig.SEALED_BY && exists(staged) === (location !== 'legacy')
+        && exists(legacy) === (location === 'parent' || location === 'legacy'));
+    }
+    for (const kind of ['child', 'parent', 'alias', 'unknown']) {
+      const c = setup();
+      const caches = path.join(c.root, 'Library', 'Caches');
+      const old = path.join(caches, mig.OLD_BUNDLE_ID);
+      const keep = c.write('keep', 'cache', old);
+      const sibling = c.write('remove', 'cache', old + '.ShipIt');
+      const dataDir = kind === 'parent' ? caches : path.join(kind === 'child' ? old : c.dataDir, 'pending', 'data');
+      const io = kind === 'alias' || kind === 'unknown' ? aliasFs(fs, c.dataDir, kind === 'alias' ? old : null) : fs;
+      await mig.cleanupOldIdentity({ userData: c.userData, dataDir, home: c.root, platform: 'darwin', fs: io });
+      t.ok(`旧キャッシュの削除は指定先と重ならない物だけ（${kind}）`,
+        exists(keep) && exists(sibling) === (kind === 'parent' || kind === 'unknown'));
+    }
     // ---- 名前と userData（applyMacIdentity）----
     {
       const exec = '/Applications/Pleiad.app/Contents/MacOS/Pleiad';
@@ -369,27 +410,49 @@ export default async function (t) {
           requestSingleInstanceLock() { if (state.locks.has(state.userData)) return false; state.locks.add(state.userData); state.mine = state.userData; return true; },
           releaseSingleInstanceLock() { state.locks.delete(state.mine); state.mine = null; } };
       };
-      const caseDir = () => { const appData = path.join(tmp, `identity-${n++}`); fs.mkdirSync(path.join(appData, 'agent-host'), { recursive: true }); fs.writeFileSync(path.join(appData, 'agent-host', 'Local State'), 'OLD'); return appData; };
+      const caseDir = () => { const appData = path.join(tmp, `identity-${n++}`); fs.mkdirSync(path.join(appData, OLD_NAME), { recursive: true }); fs.writeFileSync(path.join(appData, OLD_NAME, 'Local State'), 'OLD'); return appData; };
       const base = { pkg: {}, argv: ['Pleiad'], execPath: exec, platform: 'darwin', now: () => 1700000000000, version: '9.9.9' };
       const NEW_ID = 'dev.pleiad.desktop';
       let app = fakeApp(); let appData = caseDir();
-      t.ok('配布版の新しい id: 名前を Pleiad にし、userData を agent-host から Pleiad へ移す', (() => {
+      t.ok('配布版の新しい id: 名前を Pleiad にし、userData を旧フォルダーから Pleiad へ移す', (() => {
         const result = mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID) });
-        return result?.quit === false && app.state.names.join() === 'Pleiad' && result.action === 'moved' && path.basename(result.userData) === 'Pleiad' && fs.readFileSync(path.join(appData, 'Pleiad', 'Local State'), 'utf8') === 'OLD' && !fs.existsSync(path.join(appData, 'agent-host'));
+        return result?.quit === false && app.state.names.join() === 'Pleiad' && result.action === 'moved' && path.basename(result.userData) === 'Pleiad' && fs.readFileSync(path.join(appData, 'Pleiad', 'Local State'), 'utf8') === 'OLD' && !fs.existsSync(path.join(appData, OLD_NAME));
       })());
-      t.ok('データ置き場（~/.agent-host）は動かさない（userData だけ）', !mig.DATA_SECRET_FILES.some(name => name.includes('Pleiad/')));
+      t.ok('データ置き場（~/.pleiad）は動かさない（userData だけ）', !mig.DATA_SECRET_FILES.some(name => name.includes('Pleiad/')));
+      for (const parent of ['custom', OLD_NAME, 'Pleiad']) {
+        app = fakeApp(); appData = caseDir();
+        const explicitData = path.join(appData, parent, 'data');
+        fs.mkdirSync(explicitData, { recursive: true });
+        const marker = path.join(explicitData, 'marker');
+        fs.writeFileSync(marker, 'keep');
+        const result = mig.applyMacIdentity({ ...base, app, appData, explicitData, fs: idFs(NEW_ID) });
+        t.ok(`保存先を指定しても名前と旧設定を引き継ぎ、指定先を動かさない（${parent}）`,
+          result?.quit === false && app.state.names.join() === 'Pleiad' && exists(marker)
+          && fs.readFileSync(path.join(result.userData, 'Local State'), 'utf8') === 'OLD'
+          && (parent !== 'custom' || result.action === 'moved'));
+      }
       app = fakeApp(); appData = caseDir();
+      {
+        const root = caseDir();
+        const alias = path.join(root, 'alias');
+        fs.mkdirSync(alias);
+        const old = path.join(root, OLD_NAME);
+        const result = mig.applyMacIdentity({ ...base, app: fakeApp(), appData: root,
+          explicitData: path.join(alias, 'pending', 'data'), fs: aliasFs(idFs(NEW_ID), alias, old) });
+        t.ok('未作成の保存先の親が旧設定を指すときは旧設定を改名しない',
+          result.userData === old && exists(path.join(old, 'Local State')));
+      }
       const noop = overrides => mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID), ...overrides });
       t.ok('mac 以外は何もしない', noop({ platform: 'win32' }) === null && app.state.names.length === 0);
       app = fakeApp([], false);
       t.ok('開発（配布でない）の起動は何もしない', mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID) }) === null && app.state.names.length === 0);
       app = fakeApp();
       t.ok('旧い id の版は何もしない（N までは agent-host のまま）', noop({ fs: idFs('jp.ply.desktop') }) === null && app.state.names.length === 0); // legacy-name-ok
-      t.ok('通し試験のビルド（pkg.migtest）は本物のデータへ触れない', noop({ pkg: { migtest: true } }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, 'agent-host')));
-      t.ok('--pleiad-legacy-secrets の子は名前も userData も替えない（旧い鍵のまま復号する）', noop({ argv: ['Pleiad', FLAG] }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, 'agent-host')));
-      app = fakeApp([path.join(appData, 'agent-host')]);
+      t.ok('通し試験のビルド（pkg.migtest）は本物のデータへ触れない', noop({ pkg: { migtest: true } }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, OLD_NAME)));
+      t.ok('--pleiad-legacy-secrets の子は名前も userData も替えない（旧い鍵のまま復号する）', noop({ argv: ['Pleiad', FLAG] }) === null && app.state.names.length === 0 && fs.existsSync(path.join(appData, OLD_NAME)));
+      app = fakeApp([path.join(appData, OLD_NAME)]);
       const alive = mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID) });
-      t.ok('旧い版が動いている間は移さず quit（旧い版に second-instance が届く）', alive.quit === true && alive.action === 'old-alive' && fs.existsSync(path.join(appData, 'agent-host', 'Local State')));
+      t.ok('旧い版が動いている間は移さず quit（旧い版に second-instance が届く）', alive.quit === true && alive.action === 'old-alive' && fs.existsSync(path.join(appData, OLD_NAME, 'Local State')));
     }
 
     // ---- 片付け（§1.5）----

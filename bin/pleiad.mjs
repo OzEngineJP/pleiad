@@ -9,7 +9,7 @@
 //   pleiad mcp                              同じ一覧を stdio の MCP として出す（外の AI 向け）
 //
 // つなぎ先: 環境変数 PLEIAD_CONTROL_URL / PLEIAD_CONTROL_TOKEN（Pleiad が会話のシェルに渡す。その会話に束縛される）→
-//           <AGENT_HOST_DATA か ~/.agent-host>/control.json（会話に束縛されない）。居なければ終了コード 3。
+//           <PLEIAD_DATA か ~/.pleiad>/control.json（会話に束縛されない）。居なければ終了コード 3。
 // 終了コード: 0 成功 / 2 入力の誤り / 3 Pleiad が起動していない / 4 拒否または画面での操作が必要 / 5 その他 /
 //           6 受け付けて承認待ち（会話の承認カードを出した。まだ変わっていない。結果は後で会話に届く）。--json で結果を JSON にする。
 import fs from 'node:fs';

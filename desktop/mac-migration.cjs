@@ -1,7 +1,7 @@
 // mac の bundle id 移行の N+1（#134 PR-6 の mac の部分。計画 §1.4・§1.5・§5.2）。
 // 新しい id（dev.pleiad.desktop）のアプリが、最初の起動で次の 3 つをする。呼ぶのは desktop/main.cjs だけ（小さい関数に分けてある）。
 //
-//   1. applyMacIdentity  アプリの名前を Pleiad にし（鍵束の項目は "Pleiad Safe Storage"）、userData を <appData>/agent-host → <appData>/Pleiad へ移す（identity-move.cjs）
+//   1. applyMacIdentity  アプリの名前を Pleiad にし（鍵束の項目は "Pleiad Safe Storage"）、userData を 旧フォルダー → <appData>/Pleiad へ移す（identity-move.cjs）
 //   2. migrateSecretKeys 旧い鍵（"agent-host Safe Storage"）で暗号化された秘密を、新しい鍵で書き直す
 //   3. cleanupOldIdentity 旧い id が残した物（Caches・Preferences）を片付ける
 //
@@ -23,9 +23,10 @@ const nodeOs = require('node:os');
 const nodeCrypto = require('node:crypto');
 const { parse: parseYaml } = require('yaml');
 const { run: runProcess } = require('./process.cjs');
-const { moveUserData } = require('./identity-move.cjs');
+const { moveUserData, OLD_NAME, NEW_NAME, isComplete } = require('./identity-move.cjs');
 const { FLAG: LEGACY_SECRETS_FLAG } = require('./legacy-secrets.cjs');
 const { LEGACY_DIR, LEGACY_APP_NAME, isNewIdApp, legacyExecutable, bridgeConfig, removeBridgeStage } = require('./mac-bridge.cjs');
+const { overlapsData } = require('../core/paths.cjs');
 
 const NEW_APP_NAME = 'Pleiad';
 const SEALED_BY = 'Pleiad';
@@ -62,7 +63,7 @@ const PERMISSION_PANES = [
  * 旧い版（agent-host の userData）がまだ動いていれば quit: true（呼び出し側は終わる。旧い版に second-instance が届く）
  * @returns {null | { quit: boolean, action: string, userData: string }}
  */
-function applyMacIdentity({ app, pkg, argv = process.argv, execPath = process.execPath, platform = process.platform, appData = () => app.getPath('appData'), fs = nodeFs, now = Date.now, version = '', probes = [] }) {
+function applyMacIdentity({ app, pkg, explicitData, argv = process.argv, execPath = process.execPath, platform = process.platform, appData = () => app.getPath('appData'), fs = nodeFs, now = Date.now, version = '', probes = [] }) {
   if (platform !== 'darwin' || !app.isPackaged) return null;
   // 橋の通し試験（scripts/mac-migtest）の署名つきビルドは、試験用の id でも agent-host の userData を持つ。本物のデータへ触れないよう動かさない
   if (pkg?.migtest === true) return null;
@@ -70,7 +71,19 @@ function applyMacIdentity({ app, pkg, argv = process.argv, execPath = process.ex
   if (Array.isArray(argv) && argv.includes(LEGACY_SECRETS_FLAG)) return null;
   if (!isNewIdApp({ pkg, execPath, platform, fs })) return null;
   app.setName(NEW_APP_NAME);
-  const moved = moveUserData({ app, appData: typeof appData === 'function' ? appData() : appData, fs, now, version: version || app.getVersion?.() || '', probes });
+  const root = typeof appData === 'function' ? appData() : appData;
+  if (explicitData) {
+    const old = nodePath.join(root, OLD_NAME);
+    const current = nodePath.join(root, NEW_NAME);
+    // 旧設定の移動も、新しい場所の一時退避も、指定先を巻き込むときは行わない。
+    // 設定をその場で使い、単一起動の確認は main でこの場所に対して行う。
+    if (overlapsData(fs, old, explicitData) || overlapsData(fs, current, explicitData)) {
+      const userData = isComplete(fs, current) || !fs.existsSync(old) ? current : old;
+      app.setPath('userData', userData);
+      return { quit: false, action: 'keep', userData };
+    }
+  }
+  const moved = moveUserData({ app, appData: root, fs, now, version: version || app.getVersion?.() || '', probes });
   return { quit: moved.action === 'old-alive', action: moved.action, userData: moved.userData, ...(moved.code ? { code: moved.code } : {}) };
 }
 
@@ -195,10 +208,10 @@ function decryptViaKeychain({ password, ciphers }) {
   return values;
 }
 
-function removeLegacyApp({ fs, supportDir, log }) {
+function removeLegacyApp({ fs, supportDir, dataDir, log }) {
   const dir = nodePath.join(supportDir, LEGACY_DIR);
   try {
-    if (!fs.existsSync(dir)) return false;
+    if (!fs.existsSync(dir) || overlapsData(fs, dir, dataDir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
     log('legacy-app removed');
     return true;
@@ -254,8 +267,8 @@ async function migrateSecretKeys({
   const marker = readMarker(fs, markerFile);
   const wrapped = createMigratingSafeStorage(safeStorage);
   // 橋の作業場所（途中の zip・空の extracted/）は、新しい id の版には要らない。印と legacy-app はここでは消さない
-  removeBridgeStage({ fs, supportDir, log });
-  if (marker?.done) { removeLegacyApp({ fs, supportDir, log }); return { status: 'already', safeStorage: wrapped }; }
+  removeBridgeStage({ fs, supportDir, dataDir, log });
+  if (marker?.done) { removeLegacyApp({ fs, supportDir, dataDir, log }); return { status: 'already', safeStorage: wrapped }; }
 
   let available = false;
   try { available = Boolean(safeStorage.isEncryptionAvailable()); } catch { available = false; }
@@ -277,7 +290,7 @@ async function migrateSecretKeys({
   };
   function finish(outcome, extra = {}) {
     writeMarker({ done: true, outcome, files: [], ...extra });
-    removeLegacyApp({ fs, supportDir, log });
+    removeLegacyApp({ fs, supportDir, dataDir, log });
   }
 
   // b. 集める
@@ -381,7 +394,7 @@ function updaterCacheDirName({ fs = nodeFs, feedFile, appName = NEW_APP_NAME }) 
  * 移し終えた後（秘密の移行の印が done）にだけ呼ぶ。失敗しても投げない。
  * @returns {Promise<{ ran: boolean, removed: string[] }>}
  */
-async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = nodeFs, platform = process.platform, currentUpdaterCache, now = Date.now, log = () => {} }) {
+async function cleanupOldIdentity({ userData, dataDir, home = nodeOs.homedir(), fs = nodeFs, platform = process.platform, currentUpdaterCache, now = Date.now, log = () => {} }) {
   const markerFile = nodePath.join(userData, CLEANUP_MARKER_FILE);
   if (platform !== 'darwin' || readMarker(fs, markerFile)?.done) return { ran: false, removed: [] };
   const targets = [
@@ -394,7 +407,7 @@ async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = node
   const removed = [];
   for (const target of targets) {
     try {
-      if (!fs.existsSync(target)) continue;
+      if (!fs.existsSync(target) || overlapsData(fs, target, dataDir)) continue;
       fs.rmSync(target, { recursive: true, force: true });
       removed.push(nodePath.basename(target));
     } catch (error) { log(`cleanup failed: ${nodePath.basename(target)} (${error?.code ?? 'error'})`); }

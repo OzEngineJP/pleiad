@@ -3,7 +3,7 @@
 // 通常の会話本文はバックエンド、切り替え済みの会話は conversations.mjs が正本を持つ。
 // 読み出しは backend.getMessages に委譲し、ここは形を知らない。
 // present だけはどのバックエンドも持たないので sidecar に JSONL で積む。
-//   ~/.agent-host/presents/<sessionId>.jsonl
+//   ~/.pleiad/presents/<sessionId>.jsonl
 //
 // ステータスの候補一覧も「事前定義された設定」ではなく、
 // バックエンドの tag と sidecar の history から**既に使われたもの**を集めて作る（設計メモ §6）。

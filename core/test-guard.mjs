@@ -1,4 +1,4 @@
-// テストの間、本物のデータ置き場（利用者の ~/.agent-host など）を開かせないための防御。
+// テストの間、本物のデータ置き場（利用者の ~/.pleiad など）を開かせないための防御。
 //
 // tests/run.mjs（tests/lib/test-env.mjs）が PLEIAD_TEST_GUARD_HOME に本物の置き場のパスを入れる（複数なら path.delimiter 区切り）。
 // 値がある間、そのパスの中を DB・ロック・形式の移行・設定の JSON で開こうとすると例外にする。子プロセス（サーバー・worker）は
@@ -26,7 +26,7 @@ export function assertNotGuarded(target, what = 'open', env = process.env) {
   const resolved = normalize(target);
   for (const home of guarded) {
     if (resolved === home || resolved.startsWith(home + path.sep)) {
-      throw Object.assign(new Error(`test guard: refusing to ${what} the real data directory during tests: ${target}. Set AGENT_HOST_DATA to a temporary directory.`), { code: 'TEST_GUARD' });
+      throw Object.assign(new Error(`test guard: refusing to ${what} the real data directory during tests: ${target}. Set PLEIAD_DATA to a temporary directory.`), { code: 'TEST_GUARD' });
     }
   }
 }

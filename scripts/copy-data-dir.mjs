@@ -2,7 +2,7 @@
 //
 //   node scripts/copy-data-dir.mjs <写し先> [--source <元>] [--keep-tasks] [--light]
 //
-// 元は既定で AGENT_HOST_DATA、無ければ ~/.agent-host。**元は読むだけ**（DB は読み取り専用の接続で VACUUM INTO する。
+// 元は既定で PLEIAD_DATA、無ければ ~/.pleiad。**元は読むだけ**（DB は読み取り専用の接続で VACUUM INTO する。
 // 動いているサーバーの DB のファイルをそのままコピーしない。WAL に未反映の分が -wal にあり、途中の写しは壊れる）。
 //   写さないもの: remote/（同じホストの鍵で中継へつなぎ、本物のホストの接続を追い出す）・名前に secret を含むもの（秘密の値。下の isSecret）・
 //                 *.lock・pleiad.lock*（データ置き場のロック）・control.json（接続情報）・search-index.db（検索の索引。写した先で作り直す）・

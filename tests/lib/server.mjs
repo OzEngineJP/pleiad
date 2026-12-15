@@ -1,8 +1,9 @@
+import { dataDirFromEnv } from '../../core/paths.cjs';
 // テスト用に core/server.mjs を別プロセスで起動する。
 //
 // ポートは 0 を渡して OS に空きを選ばせる。だから 7420 が塞がっていても、
 // 普段使いのサーバが動いたままでも衝突しない。実際のポートは起動メッセージから読む。
-// sidecar（AGENT_HOST_DATA）も使い捨ての場所へ逃がし、普段の ~/.agent-host を汚さない。
+// sidecar（AGENT_HOST_DATA）も使い捨ての場所へ逃がし、普段の ~/.pleiad を汚さない。
 import './source-read-guard.cjs';
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -83,8 +84,11 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
   // 次の発言の候補（core/prompt-suggestions.mjs）も止めておく（ターンのたびに候補を作る裏の 1 回が、ターンや保持役の数え方の試験に混ざる）。
   // 確かめるテスト（server-prompt-suggestions）は起動後に設定でオンにする
   // 本物のデータ置き場（PLEIAD_TEST_GUARD_HOME。tests/lib/test-env.mjs）には、prefs.json を置くことも、サーバーを立てることもしない
+  // env だけで置き場を渡す試験（審査用の初回起動など）は、設定を書かず空のまま起動する。
+  const seedPrefs = Boolean(dataDir);
+  dataDir = dataDirFromEnv(env) ?? dataDir;
   if (dataDir) assertNotGuarded(dataDir, "start a test server on", { ...process.env, ...env });
-  if (dataDir) {
+  if (seedPrefs) {
     const file = path.join(dataDir, "prefs.json");
     let prefs = {};
     try { prefs = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* 無ければ空から */ }
@@ -93,6 +97,7 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       fs.writeFileSync(file, JSON.stringify({ memoryAutoLearn: false, composerSuggestions: false, ...prefs }));
     }
   }
+  const testRoot = dataDir ?? dataDirFromEnv() ?? os.tmpdir();
   const childEnv = {
       // main がサーバーを起こすときにだけ渡す変数（PLEIAD_HANDOVER・SERVER_LOG・RUNTIME_KEY など。core/boot-env.mjs）と、Pleiad が会話のシェルへ渡す
       // PLEIAD_CLI_*・PLEIAD_CONTROL_* などは、実行元から継がない（tests/lib/inherited-env.mjs の serverBaseEnv）。test-env を読まずに startServer を使う入口
@@ -102,9 +107,9 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       // Devin・Grok の試験だけが env で身代わりを指定する。
       PLEIAD_DEVIN_BIN: 'missing-pleiad-test-devin-cli',
       PLEIAD_GROK_BIN: 'missing-pleiad-test-grok-cli',
-      GROK_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'grok-home'),
-      DEVIN_CONFIG_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'devin-config'),
-      DEVIN_SESSIONS_DIR: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), 'devin-sessions'),
+      GROK_HOME: path.join(testRoot, 'grok-home'),
+      DEVIN_CONFIG_HOME: path.join(testRoot, 'devin-config'),
+      DEVIN_SESSIONS_DIR: path.join(testRoot, 'devin-sessions'),
       PLEIAD_PORT: "0",
       PLEIAD_TOKEN: token,
       // 保持役（core/holder/）は、子も親も居なくなったら 5 秒で終わる。テストの後片付けで保持役のプロセスを残さない
@@ -131,19 +136,19 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       // 言語は日本語に固定する。テストは日本語の文言に依存している（CI の OS の言語で変わらないように）
       PLEIAD_LOCALE: process.env.PLEIAD_LOCALE || "ja",
       // Antigravity・Grok・Devin・OpenCode の内部呼出しの使い捨てホームは、利用者の一時フォルダーでなくデータ置き場の下に
-      PLEIAD_AGY_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-agy-internal"),
-      PLEIAD_GROK_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-grok-internal"),
-      PLEIAD_DEVIN_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-devin-internal"),
-      PLEIAD_OPENCODE_INTERNAL_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "pleiad-opencode-internal"),
+      PLEIAD_AGY_INTERNAL_HOME: path.join(testRoot, "pleiad-agy-internal"),
+      PLEIAD_GROK_INTERNAL_HOME: path.join(testRoot, "pleiad-grok-internal"),
+      PLEIAD_DEVIN_INTERNAL_HOME: path.join(testRoot, "pleiad-devin-internal"),
+      PLEIAD_OPENCODE_INTERNAL_HOME: path.join(testRoot, "pleiad-opencode-internal"),
       // バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らし、外れたら [backend-contract] の行を出させる。
       // 下の stop() がその行を見つけたら落とす（どの試験のサーバーでも、契約に外れたイベントを見逃さない）
       PLEIAD_BACKEND_CONTRACT: "strict",
       // OpenCode の会話の DB・資格情報の置き場（core/backends/opencode.mjs）。利用者の本物（~/.local/share/opencode）を読まない
-      PLEIAD_OPENCODE_DATA: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "opencode-data"),
+      PLEIAD_OPENCODE_DATA: path.join(testRoot, "opencode-data"),
       // コンテキスト探索の home（agy が発言の前に足すネイティブの指示ファイルなど）。利用者の本物（~/.gemini など）を読まない
-      PLEIAD_SCAN_HOME: path.join(dataDir ?? process.env.AGENT_HOST_DATA ?? os.tmpdir(), "scan-home"),
-      ...(dataDir ? { AGENT_HOST_DATA: dataDir, PLEIAD_DATA: dataDir } : {}),
+      PLEIAD_SCAN_HOME: path.join(testRoot, "scan-home"),
       ...env,
+      ...(dataDir ? { AGENT_HOST_DATA: dataDir, PLEIAD_DATA: dataDir } : {}),
   };
   const holderDataDir = childEnv.AGENT_HOST_DATA;
   if (holderDataDir) {

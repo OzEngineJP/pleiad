@@ -40,7 +40,7 @@ const week = used => ({ label: '週次（7日間）', usedPercent: used, remaini
 // トークンが無いときの CLI の応答（制限の情報もプランも無い）
 const NO_LIMITS = { rate_limits_available: false, subscription_type: null, rate_limits: null };
 
-/** 偽のログイン情報のファイル。値は試験用の作り物（本物の ~/.claude・~/.agent-host には触らない） */
+/** 偽のログイン情報のファイル。値は試験用の作り物（本物の ~/.claude・~/.pleiad には触らない） */
 async function credentials(dir, body) {
   await fs.mkdir(dir, { recursive: true });
   if (body !== undefined) await fs.writeFile(path.join(dir, '.credentials.json'), typeof body === 'string' ? body : JSON.stringify(body));

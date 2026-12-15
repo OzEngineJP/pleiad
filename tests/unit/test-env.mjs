@@ -1,6 +1,6 @@
 // 再発防止: パッケージ版 Pleiad の会話のシェルから npm test を走らせたとき（AGENT_HOST_DATA / PLEIAD_DATA に本物の既定置き場が引き継がれている）、
 // tests/lib/test-env.mjs が一時ディレクトリへ切り替え、PLEIAD_DATA も同期すること。
-// 確かめるときも本物は開かない: 子プロセスは USERPROFILE / HOME を偽の家へ向け、その中の .agent-host を本物の代わりにする。
+// 確かめるときも本物は開かない: 子プロセスは USERPROFILE / HOME を偽の家へ向け、その中の .pleiad を本物の代わりにする。
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -54,7 +54,7 @@ export default async function (t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-test-env-'));
   try {
     const fakeHome = path.join(root, 'fake-home');
-    const realDefault = path.join(fakeHome, '.agent-host');
+    const realDefault = path.join(fakeHome, '.pleiad');
     await fs.mkdir(realDefault, { recursive: true });
 
     // 1) パッケージ版から AGENT_HOST_DATA に本物の既定置き場が引き継がれた場合
@@ -109,10 +109,10 @@ export default async function (t) {
         JSON.stringify({ code: r.code, data: r.data, stderr: r.stderr.slice(0, 300) }));
     }
 
-    // 6) 利用者が意図的に別の一時ディレクトリを AGENT_HOST_DATA に渡した場合（PLEIAD_DATA が本物のまま残っていても旧名が優先され同期される）
+    // 6) 利用者が意図的に別の一時ディレクトリを AGENT_HOST_DATA に渡した場合（新名は未指定）
     {
       const custom = path.join(root, 'custom-agent-host');
-      const r = await probeTestEnv(fakeHome, { AGENT_HOST_DATA: custom, PLEIAD_DATA: realDefault });
+      const r = await probeTestEnv(fakeHome, { AGENT_HOST_DATA: custom });
       t.ok('AGENT_HOST_DATA に本物以外の置き場を渡せばそれを使い、PLEIAD_DATA も同期する',
         r.code === 0 && r.data?.testDataOwned === false
         && r.data?.agentHostData === custom && r.data?.pleiadData === custom,

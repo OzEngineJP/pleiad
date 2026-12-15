@@ -5,7 +5,7 @@ description: Create interactive diagrams, charts and UI previews inside a Pleiad
 
 # Visualize in Pleiad
 
-Pleiad supports the Visualize reference format for all its agents. For an inline visual, write a UTF-8 HTML fragment anywhere on the host (for example `output/visualizations/comparison.html`), then output a standalone line with its absolute path: `visualize{"path":"<absolute-path>/comparison.html","title":"Comparison"}`. UNC and device paths are not allowed. Pleiad's data directory (by default `~/.agent-host`, configurable with `AGENT_HOST_DATA`) is also blocked except for attachments in `uploads`, including through symbolic links and junctions.
+Pleiad supports the Visualize reference format for all its agents. For an inline visual, write a UTF-8 HTML fragment anywhere on the host (for example `output/visualizations/comparison.html`), then output a standalone line with its absolute path: `visualize{"path":"<absolute-path>/comparison.html","title":"Comparison"}`. UNC and device paths are not allowed. Pleiad's data directory (by default `~/.pleiad`, configurable with `PLEIAD_DATA`) is also blocked except for attachments in `uploads`, including through symbolic links and junctions.
 
 The Codex native form `visualize{"path":"<absolute-path>/comparison.html","title":"Comparison"}` is equivalent. Transports that cannot preserve special Unicode markers can use the ASCII form. Both forms use exactly the same renderer and storage.
 

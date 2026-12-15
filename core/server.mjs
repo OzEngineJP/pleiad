@@ -1,4 +1,4 @@
-// 最先頭に置く: 旧名の環境変数（AGENT_HOST_*・PLY_*）を PLEIAD_* へ写してから、ログ・設定などのモジュールを読む
+// 最先頭に置く: 環境変数を読み替え、データ置き場の移動を済ませてから store・設定などを読む
 import './legacy-env-boot.mjs';
 // 先頭に置く: PLEIAD_SERVER_LOG があれば、他のモジュールの読み込みの失敗も含めて出力をファイルへ向ける（stdio の無い起動）
 import './server-log-boot.mjs';

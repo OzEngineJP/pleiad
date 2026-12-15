@@ -49,11 +49,11 @@ Store の版は Store が更新する。electron-updater の確認もダウン�
 | 　`desktop/main.cjs` の `setAppUserModelId`・`setAppDetails` | 窓に `jp.ply.desktop` が付き、スタートメニューのタイル（`<パッケージファミリー名>!Pleiad`）と別のアプリとして並ぶ（実測）。パッケージのアプリは自分の AUMID しか使えない（Microsoft の文書） | 直した。識別子があれば付けない（`desktop/msix.cjs`）。窓の AUMID が空になり、パッケージの AUMID で並ぶことを実測 |
 | 　`desktop/remote-windows.cjs` の `setUserTasks`（ジャンプリスト） | パッケージの中の実行ファイルはジャンプリストから直に起こせない（自分の exe の絶対パスは例外。Microsoft の文書） | 直した。エイリアスを起動口にする。2 回目の起動（`--remote-hosts`）が動いている方に渡ることを実測 |
 | 通知 | パッケージの AUMID で届く（実測） | 不要 |
-| Electron の userData | 新しく入れると `%LOCALAPPDATA%\Packages\<パッケージファミリー名>\LocalCache\Roaming\agent-host` に置かれる（実測）。アンインストールで消える。NSIS 版の `%APPDATA%\agent-host` が先にあれば、その中のファイルは本物を読み書きする（既存のフォルダーへの書き込みは本物へ。実測） | 下の「仮想化」 |
+| Electron の userData（製品名は現在 `Pleiad`） | 新しく入れると `%LOCALAPPDATA%\Packages\<パッケージファミリー名>\LocalCache\Roaming\<製品名>` に置かれる（実測）。アンインストールで消える。NSIS 版の `%APPDATA%\<製品名>` が先にあれば、その中のファイルは本物を読み書きする（既存のフォルダーへの書き込みは本物へ。実測） | 下の「仮想化」 |
 | 　`updates.json` | 仮想化された userData に置かれる（実測）。Store の版では使わない値だけ | 不要 |
-| 　safeStorage | 鍵（userData の `Local State` の `os_crypt.encrypted_key`）が仮想化された側に別に作られる（実測）。暗号文は `~/.agent-host` の `*-secrets.json` で共有なので、NSIS 版と Store 版で互いに復号できず、Store 版を消すと鍵も消える（鍵の置き場は実測、復号の失敗は推定） | 下の「仮想化」 |
+| 　safeStorage | 鍵（userData の `Local State` の `os_crypt.encrypted_key`）が仮想化された側に別に作られる（実測）。暗号文は `~/.pleiad` の `*-secrets.json` で共有なので、NSIS 版と Store 版で互いに復号できず、Store 版を消すと鍵も消える（鍵の置き場は実測、復号の失敗は推定） | 下の「仮想化」 |
 | 　単一起動の鍵 | Chromium は userData のパスの文字列で相手を探すので、NSIS 版が動いていれば Store 版はそちらに引き渡して終わる（推定） | 同じ PC で両方を使わない案内 |
-| `~/.agent-host`（データ置き場） | 仮想化されない（ホームの直下は対象外。実測）。NSIS 版と共有。同時に 2 台はデータ置き場のロックで立たない | 不要 |
+| `~/.pleiad`（データ置き場） | 仮想化されない（ホームの直下は対象外。実測）。NSIS 版と共有。同時に 2 台はデータ置き場のロックで立たない | 不要 |
 | 外部の CLI（claude・codex・agy・git・gh） | パッケージの中から起動できる（実測。2.1.284・0.160.0・1.2.17） | 不要 |
 | 子プロセスの書き込み | 子プロセスもパッケージの中で走り（実測）、AppData の新しいフォルダーと HKCU への書き込みが仮想化される（実測。`reg add` の値が外から見えない）。エージェントのシェルで入れた道具・設定（例: 初めての `gh auth login` の `%APPDATA%\GitHub CLI`、`setx`）がほかのアプリから見えず、アンインストールで消える | 下の「仮想化」 |
 | node-pty（ConPTY） | `cmd.exe` を起こしてエコーが返る（実測） | 不要 |
@@ -84,7 +84,7 @@ Store の版は Store が更新する。electron-updater の確認もダウン�
     </Capabilities>
   ```
 
-  アプリ・子プロセスの書き込みも userData も本物の場所になった（実測。userData は `%APPDATA%\agent-host` で NSIS 版と同じ）。
+  アプリ・子プロセスの書き込みも userData も本物の場所になった（実測。userData は `%APPDATA%\<製品名>` で NSIS 版と同じ）。
 - `Application` を `uap10:RuntimeBehavior="win32App" uap10:TrustLevel="mediumIL"` にする。識別子は付いたまま仮想化が無くなり、子プロセスはパッケージの外で走った（実測）。開発者モードでは `unvirtualizedResources` 無しで登録できたが、Microsoft のメンテナーは要ると述べている（WindowsAppSDK の議論 #410、2021-02）。
 
 capability を使わずに子プロセスだけを外に出す方法として、`CreateProcessW` の `PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY` に `PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE` を付ける API がある。パッケージの外の実行ファイル（`node.exe`）に付けると、その子も孫もパッケージの外で走り、書き込みは本物の場所に行った（実測）。パッケージの中の実行ファイル（`Ply.exe`）に付けても、その子は中のままだった（実測）。Node の `child_process` と node-pty はこの属性を渡せないので、使うなら起動の部分を作り直す。
@@ -112,7 +112,7 @@ Store 版の MCP 設定は `command` をこのエイリアスにし、`args` の
 | capability（10.6・制限付きの承認） | 宣言する capability は機能に正当に関係すること。制限付きは提出時に理由を書いて承認を受ける | `runFullTrust` の理由。`unvirtualizedResources` を使うならその理由（想定外の用途とされている） |
 | カスタムの AUMID・ジャンプリスト | パッケージの AUMID しか使えない。ジャンプリストはエイリアスを指す | 直した |
 | コマンドの起動と Windows 10 S | MSIX の準備の文書は、Store のアプリは Windows 10 S（S モード）で動くこと、`cmd.exe`・PowerShell の起動を避けることを求めている | シェルと外部 CLI の起動は Pleiad の中心なので、S モードでは使えない。審査で問われうる |
-| きれいなアンインストール（10.2.7） | アンインストールできることを示す | 仮想化を切ると `%APPDATA%\agent-host`・`~/.agent-host` が残る。消し方を案内する |
+| きれいなアンインストール（10.2.7） | アンインストールできることを示す | 仮想化を切ると `%APPDATA%\Pleiad`・`~/.pleiad` が残る。消し方を案内する |
 | アカウントの種類（10.14） | 個人の開発者は個人のアカウントでよい。製品名・発行元名が会社に見えるなら会社のアカウント | 個人の登録で出す |
 
 出典:

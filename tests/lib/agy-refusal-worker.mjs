@@ -1,5 +1,5 @@
 // 上限の 1 行を流したあと agy が session/prompt の応答を返さない回（Issue #339）の、内部呼び出し（internalTurn）と /compact を、別プロセスで確かめる。
-// 会話のターン本体は tests/unit/server-antigravity.mjs。バックエンドは置き場（AGENT_HOST_DATA）を掃除・書き込みするので、置き場を一時ディレクトリにしてから読み込む。
+// 会話のターン本体は tests/unit/server-antigravity.mjs。バックエンドは置き場（PLEIAD_DATA）を掃除・書き込みするので、置き場を一時ディレクトリにしてから読み込む。
 // 判定は { label, pass, detail } の配列を JSON で stdout に出す（tests/unit/antigravity-refusal-hang.mjs が t.ok にする）
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-agy-refusal-")));
-process.env.AGENT_HOST_DATA = scratch;
+process.env.PLEIAD_DATA = scratch;
 process.env.PLEIAD_AGY_BIN = `node "${path.join(ROOT, "tests", "lib", "fake-agy.mjs")}"`;
 process.env.PLEIAD_AGY_REFUSAL_GRACE_MS = "400";
 process.env.FAKE_AGY_ACP_LOG = path.join(scratch, "acp.log");

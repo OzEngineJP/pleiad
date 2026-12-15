@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { moveUserData, isComplete, IDENTITY_FILE, RETRY_FILE } = require('../../desktop/identity-move.cjs');
+const { moveUserData, isComplete, IDENTITY_FILE, RETRY_FILE, OLD_NAME } = require('../../desktop/identity-move.cjs');
 const { createMacBridge, removeBridgeStage, MARKER_FILE: FAILED_MARKER, ADMIN_GUIDANCE_FILE: GUIDANCE_MARKER } = require('../../desktop/mac-bridge.cjs');
 
 export const name = 'identity-move';
@@ -37,11 +37,11 @@ export default async function (t) {
   const setup = ({ old = true, neu = null } = {}) => {
     const appData = path.join(tmp, `case-${n++}`);
     fs.mkdirSync(appData, { recursive: true });
-    if (old) { fs.mkdirSync(path.join(appData, 'agent-host', 'logs'), { recursive: true }); fs.writeFileSync(path.join(appData, 'agent-host', 'Local State'), 'OLD-KEY'); fs.writeFileSync(path.join(appData, 'agent-host', 'logs', 'a.log'), 'log'); }
+    if (old) { fs.mkdirSync(path.join(appData, OLD_NAME, 'logs'), { recursive: true }); fs.writeFileSync(path.join(appData, OLD_NAME, 'Local State'), 'OLD-KEY'); fs.writeFileSync(path.join(appData, OLD_NAME, 'logs', 'a.log'), 'log'); }
     if (neu === 'complete') { fs.mkdirSync(path.join(appData, 'Pleiad')); fs.writeFileSync(path.join(appData, 'Pleiad', 'Local State'), 'NEW-KEY'); }
     if (neu === 'empty') fs.mkdirSync(path.join(appData, 'Pleiad'));
     if (neu === 'half') { fs.mkdirSync(path.join(appData, 'Pleiad', 'Cache'), { recursive: true }); fs.writeFileSync(path.join(appData, 'Pleiad', 'Cache', 'x'), 'x'); }
-    return { appData, oldDir: path.join(appData, 'agent-host'), newDir: path.join(appData, 'Pleiad') };
+    return { appData, oldDir: path.join(appData, OLD_NAME), newDir: path.join(appData, 'Pleiad') };
   };
   const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
   const now = () => 1700000000000;
@@ -54,7 +54,7 @@ export default async function (t) {
       t.ok('冷えた起動: 移した', r.action === 'moved' && r.userData === c.newDir && app.state.userData === c.newDir);
       t.ok('旧い場所は無くなり、中身（Local State・logs）は新しい場所へ', !fs.existsSync(c.oldDir) && read(c.newDir, 'Local State') === 'OLD-KEY' && read(c.newDir, 'logs', 'a.log') === 'log');
       const mark = JSON.parse(read(c.newDir, IDENTITY_FILE));
-      t.ok('印（movedFrom・at・version）を新しい場所に書く', mark.movedFrom === 'agent-host' && mark.version === '9.9.9' && mark.at === '2023-11-14T22:13:20.000Z');
+      t.ok('印（movedFrom・at・version）を新しい場所に書く', mark.movedFrom === OLD_NAME && mark.version === '9.9.9' && mark.at === '2023-11-14T22:13:20.000Z');
       t.ok('移した後にロックを持っていない（最後のロックは呼び出し側が取る）', app.state.mine === null && app.state.locks.size === 0);
 
       // 2 回目の起動: 新しい場所を使い、旧い場所に触れない（setPath も旧い場所へ向けない）

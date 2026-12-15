@@ -1,6 +1,6 @@
 // 段階 1 の 1-7 の実機の確認（本物のインストーラーで更新する）の共通の部品。
-// 試験用のアプリは、利用者のインストール版（appId jp.ply.desktop・%LOCALAPPDATA%\Programs\Ply・~/.agent-host・
-// %LOCALAPPDATA%\agent-host-runtime・%APPDATA%\agent-host）と、名前・場所・ポートの全部が重ならない（docs/specs/desktop.md）。
+// 試験用のアプリは、利用者のインストール版（appId dev.pleiad.desktop・%LOCALAPPDATA%\Programs\Pleiad・~/.pleiad・
+// %LOCALAPPDATA%\pleiad-runtime・%APPDATA%\Pleiad）と、名前・場所・ポートの全部が重ならない（docs/specs/desktop.md）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,30 +11,44 @@ import { dataDir, runtimeCandidates } from '../../../core/paths.cjs';
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 
+const productName = 'ZdTestPleiad';
+
 /** 試験用の構成。利用者のものと重ならない名前・場所・ポート */
 export const ZD = {
-  appId: 'jp.ply.zdtest',
-  productName: 'PleiadZdTest',
-  exe: 'PleiadZdTest.exe',
+  appId: 'test.pleiad.zdtest',
+  productName,
+  exe: `${productName}.exe`,
   packageName: 'pleiad-zdtest',
   updaterCache: 'pleiad-zdtest-updater',
-  installDir: path.join(LOCAL, 'Programs', 'PleiadZdTest'),
+  installDir: path.join(LOCAL, 'Programs', productName),
   /** データ置き場・実行場所・userData・設定。$INSTDIR の前方一致にならない場所 */
   home: path.join(LOCAL, 'pleiad-zdtest'),
   port: 17420,
   feedPort: 17499,
 };
+
+export function arg(name, fallback, argv = process.argv) {
+  const index = argv.indexOf(name);
+  return index < 0 ? fallback : argv[index + 1];
+}
+
+/** 一部の版だけを作り直しても、別の appId の版を配信・実行しない。 */
+export function buildsDir(argv = process.argv, zd = ZD) {
+  const work = arg('--work', 'temporary/zd17', argv);
+  return path.resolve(repoRoot, work, zd.appId);
+}
+
 export const zdPaths = home => ({
   data: path.join(home, 'data'), runtime: path.join(home, 'runtime'), userData: path.join(home, 'userdata'), config: path.join(home, 'config.json'),
 });
 
 /** 利用者のインストール版の場所（触れない。重ならないことの確認に使う） */
 export const USER_INSTALL = {
-  installDir: path.join(LOCAL, 'Programs', 'Ply'),
+  installDir: path.join(LOCAL, 'Programs', 'Pleiad'),
   data: dataDir({ env: {} }),
   runtime: runtimeCandidates({ env: {}, localAppData: LOCAL })[0],
-  userData: path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'agent-host'),
-  appId: 'jp.ply.desktop',
+  userData: path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Pleiad'),
+  appId: 'dev.pleiad.desktop',
   port: 7420,
 };
 

@@ -5,7 +5,7 @@ import path from "node:path";
 import { readConversationIndex, writeConversationIndex } from "./data-store.mjs";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-conv-storage-"));
-process.env.AGENT_HOST_DATA = scratch;
+process.env.PLEIAD_DATA = scratch;
 
 const oldData = {
   "migrated-1": {

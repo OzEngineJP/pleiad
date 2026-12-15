@@ -20,6 +20,7 @@ const { pipeline } = require('node:stream/promises');
 const { parse } = require('yaml');
 const { run: runProcess, spawnDetached } = require('./process.cjs');
 
+const { overlapsData } = require('../core/paths.cjs');
 const { macFeedNames } = require('./mac-feeds.cjs');
 
 const FEED_NAME = macFeedNames().newFeed;
@@ -366,10 +367,10 @@ function takeFailureMarker({ fs = nodeFs, file, legacyFile }) {
  * N+1 の最初の起動: 橋の作業場所（stage/）を消す。途中で止まった zip や、入れ替えの後に残った空の extracted/ が対象。
  * 印（bridge-failed.json・bridge-admin-guidance.json）と legacy-app は触らない。消せなければ false（次の起動でもう一度）
  */
-function removeBridgeStage({ fs = nodeFs, supportDir, log = () => {} }) {
+function removeBridgeStage({ fs = nodeFs, supportDir, dataDir, log = () => {} }) {
   const dir = nodePath.join(supportDir, WORK_DIR, STAGE_DIR);
   try {
-    if (!fs.existsSync(dir)) return false;
+    if (!fs.existsSync(dir) || overlapsData(fs, dir, dataDir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
     log('bridge stage removed');
     return true;

@@ -7,19 +7,19 @@
 //   C 0.10.4  core/server.mjs の頭で throw する（新しいサーバーが立たない版。前の版へ戻すことの確認）
 //   D 0.10.5  データの形式番号（core/data-schema.mjs の DATA_SCHEMA）を 1 つ上げた版（自動で切り替えない確認）
 //   E 0.10.6・F 0.10.7  A と同じコードで版だけ違う（B → E → F と更新を重ねて、実行場所の古い版の掃除を見る）
-// 出力: <work>/<変種>/（installer・latest.yml・win-unpacked）。electron は env -u ELECTRON_RUN_AS_NODE で動かす必要は無い（electron-builder は node で動く）
+// 出力: <work>/<appId>/<変種>/（installer・latest.yml・win-unpacked）。electron は env -u ELECTRON_RUN_AS_NODE で動かす必要は無い（electron-builder は node で動く）
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { assertIsolated, cleanEnv, repoRoot, ZD } from './lib.mjs';
+import { arg, assertIsolated, buildsDir, cleanEnv, repoRoot, ZD } from './lib.mjs';
+import { guidOf, NO_MATCH_GUID } from '../revert/config.mjs';
 
 const require = createRequire(import.meta.url);
 const { buildManifest, MANIFEST_FILE } = require('../../../desktop/runtime-manifest.cjs');
 const yaml = require('yaml');
 
-const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : fallback; };
-const work = path.resolve(repoRoot, arg('--work', 'temporary/zd17'));
+const work = buildsDir();
 const wanted = arg('--variants', 'A,B,C,D,E,F').split(',');
 const VERSIONS = { A: '0.10.2', B: '0.10.3', C: '0.10.4', D: '0.10.5', E: '0.10.6', F: '0.10.7' };
 assertIsolated();
@@ -31,6 +31,15 @@ function builder(args) {
 }
 
 const base = yaml.parse(fs.readFileSync(path.join(repoRoot, 'electron-builder.yml'), 'utf8'));
+// 試験版の更新で、製品の新旧どちらのアンインストーラーも探さない。
+const include = path.join(work, 'installer-test.nsh');
+fs.mkdirSync(work, { recursive: true });
+fs.writeFileSync(include, [
+  `!define PLEIAD_NEW_GUID "${guidOf(ZD.appId)}"`,
+  `!define PLEIAD_OLD_GUID "${NO_MATCH_GUID}"`,
+  `!include "${path.join(repoRoot, 'build', 'installer.nsh')}"`,
+  '',
+].join('\n'));
 const config = {
   ...base,
   appId: ZD.appId, productName: ZD.productName, artifactName: `${ZD.productName}-\${version}.\${ext}`,
@@ -38,7 +47,7 @@ const config = {
   compression: 'store',
   files: [...base.files, 'scripts/zero-downtime/stage1-7/entry.cjs'],
   win: { ...base.win, icon: path.join(repoRoot, 'desktop', 'icon.ico'), executableName: ZD.productName, target: [{ target: 'nsis', arch: ['x64'] }] },
-  nsis: { ...base.nsis, include: path.join(repoRoot, 'build', 'installer.nsh') },
+  nsis: { ...base.nsis, include },
   publish: { provider: 'generic', url: `http://127.0.0.1:${ZD.feedPort}/`, updaterCacheDirName: ZD.updaterCache },
 };
 const extraMetadata = version => ({ name: ZD.packageName, version, main: 'scripts/zero-downtime/stage1-7/entry.cjs', plyRelease: true });
@@ -70,13 +79,14 @@ function patchVariant(variant) {
   if (variant === 'D') {
     const file = path.join(app, 'core', 'data-schema.mjs');
     const text = fs.readFileSync(file, 'utf8');
-    if (!/export const DATA_SCHEMA = 2;/.test(text)) throw new Error('DATA_SCHEMA line not found');
-    fs.writeFileSync(file, text.replace('export const DATA_SCHEMA = 2;', 'export const DATA_SCHEMA = 3;'));
+    const next = text.replace(/^export const DATA_SCHEMA = (\d+);/m, (_, n) => 'export const DATA_SCHEMA = ' + (Number(n) + 1) + ';');
+    if (next === text) throw new Error('DATA_SCHEMA line not found');
+    fs.writeFileSync(file, next);
   }
 }
 
 const summary = {};
-if (wanted.includes('A') || !fs.existsSync(unpacked('A'))) {
+if (wanted.includes('A') || !fs.existsSync(path.join(unpacked('A'), ZD.exe))) {
   const configFile = writeConfig(path.join(work, 'builder-A.json'), VERSIONS.A);
   builder(['--config', configFile, '--win', 'nsis', '--x64', '--publish', 'never', `-c.directories.output=${dirOf('A')}`]);
 }

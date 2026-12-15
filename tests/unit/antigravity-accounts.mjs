@@ -15,7 +15,7 @@ export default async function run(t) {
   const argsFile = path.join(dir, 'args.json');
   const env = {
     PLEIAD_AGY_BIN: `${JSON.stringify(process.execPath)} ${JSON.stringify(fake)}`,
-    AGENT_HOST_DATA: dir,   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
+    PLEIAD_DATA: dir,   // 一覧の写し（antigravity/models.json）をこの試験の置き場に向ける
     FAKE_AGY_ARGS_FILE: argsFile,
   };
   // 置き場の根は store が最初に読まれたときの dataDir（全体の実行では別の suite が先に読む。CI の Windows では一時フォルダーが D:、ユーザーフォルダーが C:）

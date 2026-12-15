@@ -6,6 +6,7 @@
 //   - どこで失敗しても投げない（起動を止めない）
 const fs = require('node:fs');
 const path = require('node:path');
+const { overlapsData } = require('../core/paths.cjs');
 
 const PARTITION = 'persist:pleiad-browser';
 const MARKER = 'browser-partition-cleared';
@@ -21,16 +22,19 @@ function readMarker(file) {
  * userData: Electron の userData。session: Electron の session（fromPartition だけ使う）。
  * 戻り値は { state: 'done' | 'skipped' | 'retry', attempts }。試験は fs を差し替えずに一時のフォルダーで呼ぶ
  */
-async function clearOldBrowserPartition({ userData, session, log = () => {}, timeoutMs = CLEAR_TIMEOUT_MS }) {
+async function clearOldBrowserPartition({ userData, dataDir, session, log = () => {}, timeoutMs = CLEAR_TIMEOUT_MS }) {
   const marker = path.join(userData, MARKER);
   const dir = path.join(userData, 'Partitions', PARTITION.slice('persist:'.length));
   const before = readMarker(marker);
-  if (before?.done) return { state: 'skipped', attempts: before.attempts ?? 0 };
-  const attempts = (Number.isInteger(before?.attempts) ? before.attempts : 0) + 1;
+  const previous = Number.isInteger(before?.attempts) ? before.attempts : 0;
+  if (before?.done) return { state: 'skipped', attempts: previous };
+  const attempts = previous + 1;
   const write = done => {
     try { fs.writeFileSync(marker, JSON.stringify({ done, attempts }), 'utf8'); } catch (error) { log(`marker could not be saved: ${error.message}`); }
   };
   if (!fs.existsSync(dir)) { write(true); return { state: 'done', attempts }; }
+  // 保存先が変われば次の起動で掃除できるよう、試行回数も印も更新しない。
+  if (overlapsData(fs, dir, dataDir)) return { state: 'skipped', attempts: previous };
   try {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   } catch (error) { log(`partition folder could not be removed: ${error.message}`); }

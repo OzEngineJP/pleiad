@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { relocatedPath } from './paths.cjs';
 import { fileReference } from '../web/file-reference.mjs';
 import { t } from './i18n.mjs';
 
@@ -46,7 +47,12 @@ export async function inspectFile(requested, { dataDir, uploadDir, guard = null,
   // Check before realpath: even resolving a UNC path can send SMB credentials.
   rejectNetworkPath(requested);
   if (typeof requested !== 'string' || !path.isAbsolute(requested)) throw new PreviewError('invalid-path', t('filePreview.invalidPath'));
-  const file = await fs.realpath(requested);
+  const file = await fs.realpath(requested).catch(error => {
+    const moved = error.code === 'ENOENT' && relocatedPath(requested, dataDir);
+    if (!moved) throw error;
+    // 読み替えた先も、通常と同じ実体パス・保護領域・会話ごとの検査を通す。
+    return fs.realpath(moved);
+  });
   rejectNetworkPath(file);
   rejectNetworkPath(dataDir);
   const protectedDir = await fs.realpath(dataDir);
@@ -112,8 +118,8 @@ async function treeEntry(dir, name, access) {
  * more は続きの件数（足した pin は数えない）、next は続きを読むときの offset
  */
 async function listEntries(dir, access, { offset = 0, pin = null } = {}) {
-  await inspectFile(dir, access);
-  const entries = (await fs.readdir(dir, { withFileTypes: true })).sort(byKindAndName);
+  const { file } = await inspectFile(dir, access);
+  const entries = (await fs.readdir(file, { withFileTypes: true })).sort(byKindAndName);
   const end = offset + TREE_PAGE;
   const children = (await Promise.all(entries.slice(offset, end).map(entry => treeEntry(dir, entry.name, access)))).filter(Boolean);
   let more = Math.max(0, entries.length - end);

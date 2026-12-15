@@ -1,6 +1,6 @@
 // 実機 1・2（plan.md「実機で確かめる項目」の段階 1）を、fake ではない本物のエージェント（Claude・Codex・agy）で。
 //   node scripts/zero-downtime/stage1-7/s5-real-backend.mjs --backend claude|codex|antigravity --mode running|approval [--model haiku] [--out temporary/zd17/s5-claude-running]
-// 試験用のデータ置き場（利用者の ~/.agent-host ではない）に、利用者の CLI の認証（~/.claude・~/.codex・~/.gemini）をそのまま使って短いターンを走らせる。
+// 試験用のデータ置き場（利用者の ~/.pleiad ではない）に、利用者の CLI の認証（~/.claude・~/.codex・~/.gemini）をそのまま使って短いターンを走らせる。
 //   running:  承認は自動で許可し、100 秒ほどかかる 1 コマンド（PowerShell の Start-Sleep）を走らせたまま更新（A→B）。ターンが中断されずに終わり、切り替えは終わった後。
 //   approval: 承認待ちのまま更新し、新しい main の画面に承認が 1 つだけ出る・答えるとターンが進んで終わる。
 // ターンは Bash/shell のコマンド 1 つ（ping でなく Start-Sleep。何も書かない・消さない）。作業ディレクトリは試験用の work\ で、終わったら消す。

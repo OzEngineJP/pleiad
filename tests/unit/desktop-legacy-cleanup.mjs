@@ -50,7 +50,7 @@ export default async function (t) {
     t.ok('消せなくても投げない（起動を止めない）', !threw && result === false);
   }
   {
-    // 消す先は更新の置き場だけ。userData・データ置き場・実行場所（~/.agent-host など）や Programs 以下には触れない
+    // 消す先は更新の置き場だけ。userData・データ置き場・実行場所（~/.pleiad など）や Programs 以下には触れない
     const fs = fakeFs();
     removeLegacyUpdaterCache({ platform: 'win32', env: { LOCALAPPDATA: LOCAL, APPDATA: 'C:\\Users\\u\\AppData\\Roaming', USERPROFILE: 'C:\\Users\\u' }, packageName: 'pleiad', fs });
     t.ok('触れるのは %LOCALAPPDATA% 直下の旧い置き場だけ（Roaming・Programs・ホームの下は触れない）', fs.calls.rm.every(c => c.p === `${LOCAL}\\${LEGACY_UPDATER_CACHE}`) && fs.calls.exists.every(p => p === `${LOCAL}\\${LEGACY_UPDATER_CACHE}`));

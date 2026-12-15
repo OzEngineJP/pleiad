@@ -370,7 +370,7 @@ export default async function (t) {
     const root = tempDir();
     const logFile = boot.serverLogFile(root);
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ memoryLearnPaused: true }));
-    const baseEnv = { ...process.env, AGENT_HOST_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'off', PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9',
+    const baseEnv = { ...process.env, PLEIAD_DATA: dataDir, PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'off', PLEIAD_OPENROUTER_API: 'http://127.0.0.1:9',
       PLEIAD_WORKTREES: 'off', PLEIAD_LOCALE: 'ja' };
     delete baseEnv.PLEIAD_TOKEN;
     let pid = null;

@@ -246,9 +246,9 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
 - N+1 で入る（mac はこの文書の「mac の橋」、Windows は「改名前の内部名の版から上がるときの引き継ぎ」）:
   - mac: bundle id と mac の appId は `dev.pleiad.desktop`、mac の userData は `appData/Pleiad`
   - Windows: appId は `dev.pleiad.desktop`（新しい GUID `9981391c-98cf-550f-9988-a89c2581609e`）、実行ファイル `Pleiad.exe`、入れ先 `Programs\Pleiad`
-- 改名前の版からの更新とデータを保つため、まだ変えていない（目標だが未導入）: `package.json` の `name: agent-host`、署名証明書の発行元名（`CN=Ply Evaluation …`）、データの置き場（今は `~/.agent-host`、目標 `~/.pleiad`）、runtime（目標 `%LOCALAPPDATA%\pleiad-runtime`）、環境変数（今は `PLY_*`・`AGENT_HOST_*`、目標 `PLEIAD_*`）、MCP のサーバー名とツール名（目標 `pleiad_*`）、Codex の provider id（目標 `pleiad_<id>_<hash8>`）。入った版からこの文書を「入った」に書き換える
+- 改名前の版からの更新とデータを保つため、まだ変えていない（目標だが未導入）: `package.json` の `name: agent-host`、署名証明書の発行元名（`CN=Ply Evaluation …`）、環境変数（今は `PLY_*`・`AGENT_HOST_*`、目標 `PLEIAD_*`）、MCP のサーバー名とツール名（目標 `pleiad_*`）、Codex の provider id（目標 `pleiad_<id>_<hash8>`）。入った版からこの文書を「入った」に書き換える
 
-旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/identity-move.cjs` だけ（N〜）。
+起動時に `core/paths.cjs` が既定のデータを `~/.pleiad`（開発版は `~/.pleiad-dev`）へ改名する。データのロック・保持役・本体の接続が残る間や改名できないときは、旧い置き場と実行場所を使い次回再試行する。保存済みの添付パスは開くときだけ読み替える。Windows では実行場所を `%LOCALAPPDATA%/pleiad-runtime` に切り替え、`desktop/identity-move.cjs` で userData を `%APPDATA%/Pleiad` へ移す。環境変数でデータを指定した場合は移動しない。
 
 外した後も消さないもの:
 
@@ -319,7 +319,7 @@ N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:`
 - 旧 id の feed（`latest-mac.yml`・`<channel>-mac.yml`）は、どの channel でも版 N のまま。新 id の版・`bundleId`・新 id の zip を載せない。`assertFrozenOldFeed` が、付け直し・公開前・公開後の 3 か所で同じ決まりを確かめる。版 N は既定の channel だけで公開されたので、N の zip の取り元は N の `latest-mac.yml`、置き先の名前だけが channel の旧 id の feed になる
 - 旧 id のまま α を入れている人: 橋（`desktop/mac-bridge.cjs` の `offerFor`）は「配布先の版が今の版より新しい」ときだけ入る（`semver.gt`）。α の番号は β・安定版より新しい（`X.Y.(Z+1)-alpha.N`）ので、新 id の β・安定版が今の α より古ければ橋は断り、版を下げる入れ替えをしない。新 id の α の入口は `pleiad-alpha-mac.yml`（`prepareUpdateCheck` / `fetchBridgeFeed` の `channel: 'alpha'`）。橋の取り口も、`updater.channel` が `alpha` のときは `alpha-v` のタグを候補に入れ（`check` の `alpha` 引数 → `bridgeFeed(allowPrerelease, { alpha })` → `fetchBridgeFeed`）、選んだ Release の種類の新 id の feed（β・安定版は `pleiad-mac.yml`、α は `pleiad-alpha-mac.yml`）を取る。α を受け取らない人には α の Release を見せない
 - 起動の流れ（`desktop/main.cjs` の呼び出しは小さな関数に分けてある）:
-  1. `applyMacIdentity`（`desktop/mac-migration.cjs`。import 直後）: mac・配布版・新 id・`--pleiad-legacy-secrets` でないときだけ、`app.setName('Pleiad')`（safeStorage の鍵束の項目が `Pleiad Safe Storage` になる）にし、`desktop/identity-move.cjs` の `moveUserData` で userData を `<appData>/agent-host` → `<appData>/Pleiad` へ移す。旧い版が動いていれば（`old-alive`）何も動かさず終わる（旧い版に 2 つ目の起動が届く）。データの置き場（`~/.agent-host`）は動かさない。通し試験のビルド（`pkg.migtest`）は何もしない
+  1. `applyMacIdentity`（`desktop/mac-migration.cjs`。import 直後）: mac・配布版・新 id・`--pleiad-legacy-secrets` でないときだけ、`app.setName('Pleiad')`（safeStorage の鍵束の項目が `Pleiad Safe Storage` になる）にし、`desktop/identity-move.cjs` の `moveUserData` で userData を 旧フォルダーから `<appData>/Pleiad` へ移す。旧い版が動いていれば（`old-alive`）何も動かさず終わる（旧い版に 2 つ目の起動が届く）。通し試験のビルド（`pkg.migtest`）は何もしない
   2. `settleMacSecrets` → `migrateSecretKeys`（起動の `boot()` の中、秘密を読む前）: 旧い鍵（`agent-host Safe Storage`）で暗号化された秘密を、新しい鍵で書き直す（下の「秘密の書き直し」）
   3. `followUpMacMigration`（i18n の初期化の後）: 入れ直しになったときの案内（`guideRelogin`）と、片付け（`settleMacCleanup` → `cleanupOldIdentity`）。片付けは 1 回だけ（`<userData>/mac-identity-cleanup.json`）で、旧 id の `Caches/jp.ply.desktop`・`Caches/jp.ply.desktop.ShipIt`・`Preferences/jp.ply.desktop.plist`・旧い更新の保存先 `Caches/agent-host-updater`（今の保存先と同じでないときだけ）を消す（旧 id の許可の行は消さない。旧い app が消えた後は `tccutil reset` が `No such bundle identifier` で必ず失敗する）。走った起動だけ、画面収録・アクセシビリティ・マイクの許可し直しの案内を出し、設定（画面収録）を開く
 - 秘密の書き直し（`migrateSecretKeys`）: 対象は `enc: 'safeStorage'` の項目を持つ秘密のファイル（データの置き場と userData の `remote-hosts`。`DATA_SECRET_FILES`・`USER_DATA_SECRET_FILES`）。書き直したファイルには `sealedBy: 'Pleiad'` を付け、元のファイルは `<ファイル>.legacy-key.bak` に 1 つだけ残す（書くのは一時ファイル + rename・モード 0600・ファイルごとのロック）。新しい鍵で開ける暗号文と `sealedBy` つきのファイルは送らない
@@ -590,7 +590,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 インストーラーの引数は**更新前の版**の `quitAndInstall` が決める。`installer.nsh` と一緒に引数を変えても、その版から先の更新にしか効かない。
 
 appId・製品名を変え、中身を「起動を記録して終わるだけ」の stub に差し替えて作る。
-同じ appId だと導入済みの Pleiad を終了・上書きし、本物のアプリだと再起動時に `~/.agent-host` の実データで2台目が立つため。
+同じ appId だと導入済みの Pleiad を終了・上書きし、本物のアプリだと再起動時に `~/.pleiad` の実データで2台目が立つため。
 
 ```
 npx electron-builder --win nsis --x64 --publish never -c.appId=jp.ply.updtest -c.productName=PlyUpdTest -c.extraMetadata.main=desktop/<stub>.cjs -c.directories.output=<出力先>
@@ -621,7 +621,7 @@ appId が `dev.pleiad.desktop`（GUID `9981391c-98cf-550f-9988-a89c2581609e`・�
 - `customUnInstallCheck`（ファイルを置く前）: 旧 GUID のアンインストーラー（`Uninstall Ply.exe`）を `$PLUGINSDIR` に写し、`/S /KEEP_APP_DATA --updated [--keep-shortcuts] _?=<旧い入れ先>`（全ユーザー向けは `/allusers`、自分のみは `/currentuser`）で待って走らせる。新しい版の入れ方と同じ側の旧版はショートカットを残し、反対側の旧版は旧いアンインストーラーが自分のショートカットと AUMID を外す。消えたことは旧 GUID のレジストリで確かめる（最大 約 15 秒）。消せなければ、新しい版は入れずにメッセージを出して終了コード 3 で止める（2 つ並べない。窓には `/SD` を付けず、黙って入れるときも利用者に出す。試験のビルドだけ `PLEIAD_TEST_SILENT_DIALOG` で `/SD IDOK`）。成功したら、旧い入れ先が既定（`Programs\Ply`）以外で、`/D=` の指定が無く、画面で選ぶ機会が無い（更新・黙って入れる）ときは、その入れ先を新しい版の入れ先にする。
 - `customInstall`: タスクバーの固定（`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`）のうち、旧い `Ply.exe` を指すものを `Pleiad.exe`（アイコン・作業フォルダーも）へ書き換えて AUMID を付け直す。旧い版にあった（利用者が消していなかった）デスクトップ・スタートメニューのショートカットだけを新しい exe・AUMID で残し、名前が違う旧いものは外す。
 - 起動後（`desktop/`）: `pleiad://` とログイン時の起動は、起動のたびに今の exe へ直す既存の処理がそのまま新しい exe を登録する。ログイン時の起動の Run の値は、名前が AUMID なので旧い名前（`jp.ply.desktop`）の値を引き継いで消す（`desktop/login-item.cjs`）。更新の置き場 `%LOCALAPPDATA%\agent-host-updater` は、package.json の `name` を変える版（PR-6）以降に消す（`desktop/legacy-cleanup.cjs`。今の置き場と同じ名前の間は消さない）。
-- データは消さない: 旧いアンインストーラーへ `--delete-app-data` を渡さず、`/KEEP_APP_DATA` を渡す。userData・`~/.agent-host`・実行場所には触れない。
+- データは消さない: 旧いアンインストーラーへ `--delete-app-data` を渡さず、`/KEEP_APP_DATA` を渡す。userData・`~/.pleiad`・実行場所には触れない。
 - 動きの確認は CI の `windows-installers`（`scripts/zero-downtime/forward/run.mjs`）。試験用の 2 つの appId で NSIS のインストーラーを署名なしで作り、旧 → 新を本番の更新と同じ引数（`--updated /S --force-run`）で入れて、次を見る: 旧い入れ先とアンインストールの項目が消え、新しい項目が 1 つだけ残る・データが無傷・ショートカットと試験用のタスクバーの固定（偽のフォルダー）が新しい exe を指す・選んだ入れ先を引き継ぐ・全ユーザー向け（ランナーは管理者）・旧い版のアンインストーラーが失敗する／無いときは入れずに終了コード 3 で止まる・旧い版が無い PC は変わらない・引き継ぎの無い対照のインストーラーでは 2 つ並ぶ・旧い exe が起動中のまま入れても、旧いアンインストーラーが止めて入れ替わる（止められなければ終了コード 3 で旧い版が使えるまま残る）かのどちらかで、データは無傷（場面 12。試験用の旧い exe は 2 プロセス起動する。electron-builder の NSIS は入れ先の下のプロセスを PowerShell の `(…).Count -gt 0` で数えるため、Windows PowerShell 5.1 では 1 件だけだと止めるべきものが無いと見なし、止めずに入れ先のファイルだけ動かして入れ替える。Electron は複数のプロセスで動くので実物では起きにくい）。本物の Pleiad のインストール先・GUID・タスクバーには触れないことを `assertForwardIsolated` が毎回確かめる。手元でも `node scripts/zero-downtime/forward/run.mjs` で同じ確認ができる（全ユーザー向けの場面は管理者で走らせたときだけ）。
 - リリースのビルドが appId・実行ファイル名・この処理を持つことは `scripts/verify-windows-architectures.mjs`（`verifyWindowsInstallerForward`）が見る。製品の `installer.nsh` が試験用の差し替え（`PLEIAD_TEST_PIN_DIR`・`PLEIAD_TEST_SILENT_DIALOG`）を定義しないことも見る。
 
@@ -640,7 +640,7 @@ appId が `dev.pleiad.desktop`（GUID `9981391c-98cf-550f-9988-a89c2581609e`・�
 
 コードを疑う前に、Pleiad がトーストを出したか・Windows が表示を止めたかを分ける（2026-09-23 に調べたときは、完了はすべて Windows に届いていた）。
 
-- **Pleiad が出したか**: `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`（`-wal` / `-shm` も一緒に）を作業用の場所へコピーし、python の sqlite3 で読む。`NotificationHandler.PrimaryId = 'jp.ply.desktop'` の `RecordId` で `Notification` を引くと、`ArrivalTime`（FILETIME、UTC）と `Payload`（トーストの XML。2 つ目の `<text>` が会話名）が出る。これを `~/.agent-host/sessions.json` の `completedAt` と突き合わせる。コピーには通知の本文が入っているので、見終わったら消す。
+- **Pleiad が出したか**: `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`（`-wal` / `-shm` も一緒に）を作業用の場所へコピーし、python の sqlite3 で読む。`NotificationHandler.PrimaryId = 'jp.ply.desktop'` の `RecordId` で `Notification` を引くと、`ArrivalTime`（FILETIME、UTC）と `Payload`（トーストの XML。2 つ目の `<text>` が会話名）が出る。これを `~/.pleiad/sessions.json` の `completedAt` と突き合わせる。コピーには通知の本文が入っているので、見終わったら消す。
 - **Windows が止めていないか**: `CreateToastNotifier('jp.ply.desktop').Setting` が `Enabled` であることを確かめる。そのうえで同じ notifier からテストのトーストを出し、バナーが出るかを利用者に見てもらう。
 - **応答不可がオンか**: WNF の `0x0D83063EA3BF1C75`（QUIETHOURS_ACTIVE_PROFILE）を `NtQueryWnfStateData` で読むと分かる。0 はオフ（制限なし）。1 は重要な通知のみ、2 はアラームのみ（未確認の解釈）。全画面の使用中とゲーム中は自動の規則で切り替わるので、調べた時点の値だけでは過去の状態は分からない。
 

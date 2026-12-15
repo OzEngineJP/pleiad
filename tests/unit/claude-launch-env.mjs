@@ -44,7 +44,7 @@ export default async function (t) {
     every('allAuth/none/compat', compatTurns, (env) => ![FAKE.apiKey, FAKE.parentOauth, FAKE.authToken].some((v) => Object.values(env).includes(v))));
 
   // 旧名（AGENT_HOST_*・PLY_*）の env を子へ渡さない（移行期間に併せて渡す変数が増えたら、許可の一覧に明示して足す） // legacy-name-ok
-  const ALLOWED_LEGACY = new Set(['AGENT_HOST_DATA']); // データ置き場は core/paths.cjs が旧名で渡す。旧名を先に読む
+  const ALLOWED_LEGACY = new Set(['AGENT_HOST_DATA']); // データ置き場は core/paths.cjs が旧名で渡す。新名を先に読む
   const legacy = [];
   for (const [label, byRoute] of Object.entries(rec)) for (const [route, r] of Object.entries(byRoute)) {
     for (const k of Object.keys(r.proc?.env ?? {})) if (/^(AGENT_HOST_|PLY_)/.test(k) && !ALLOWED_LEGACY.has(k)) legacy.push(`${label} ${route} ${k}`); // legacy-name-ok

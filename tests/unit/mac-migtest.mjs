@@ -68,7 +68,7 @@ export default async function (t) {
   const clash = (patch) => { try { lib.assertMacMigtestIsolated({ ...MIGTEST, ...patch }); return false; } catch { return true; } };
   t.ok('本物の旧い id・新しい id は止める', clash({ oldId: 'jp.ply.desktop' }) && clash({ newId: 'dev.pleiad.desktop' }));
   t.ok('旧い id と新しい id が同じなら止める', clash({ newId: MIGTEST.oldId }));
-  t.ok('本物の製品名・鍵束の項目・置き場の名前は止める', clash({ productName: 'Pleiad' }) && clash({ keychainService: 'Pleiad Safe Storage' }) && clash({ dataDirName: '.agent-host' }) && clash({ runtimeDirName: 'pleiad-runtime' }));
+  t.ok('本物の製品名・鍵束の項目・置き場の名前は止める', clash({ productName: 'Pleiad' }) && clash({ keychainService: 'Pleiad Safe Storage' }) && clash({ dataDirName: '.pleiad' }) && clash({ runtimeDirName: 'pleiad-runtime' }));
   t.ok('試験用の名前に旧い名前（ply・agent-host）を使わない', !/ply|agent-host/i.test(`${MIGTEST.oldId} ${MIGTEST.newId} ${MIGTEST.productName} ${MIGTEST.dataDirName} ${MIGTEST.runtimeDirName} ${MIGTEST.keychainService}`));
   t.ok('Team は本物の橋の既定と同じ（公開の値）', MIGTEST.teamId === bridge.DEFAULT_TEAM_ID);
 
@@ -85,7 +85,8 @@ export default async function (t) {
       const pristine = lib.realIdentity();
       lib.patchMigtestSource(gitDir);
       const onDisk = require(path.join(gitDir, 'core/paths.cjs'));
-      t.ok('書き換え後の置き場は試験専用', onDisk.DATA_DIR_NAME === MIGTEST.dataDirName && onDisk.RUNTIME_DIR_NAME === MIGTEST.runtimeDirName);
+      t.ok('書き換え後の置き場は試験専用', onDisk.DATA_DIR_NAME === MIGTEST.dataDirName && onDisk.RUNTIME_DIR_NAME === MIGTEST.runtimeDirName
+        && onDisk.defaultDataDirs(gitDir).every(dir => path.basename(dir).startsWith(MIGTEST.dataDirName)));
       const after = lib.realIdentity(gitDir);
       t.ok('書き換え後でも、本物の置き場の名前は書き換える前の値（git の HEAD）から取れる',
         JSON.stringify(after.pathNames) === JSON.stringify(pristine.pathNames) && !after.pathNames.includes(MIGTEST.dataDirName) && !after.pathNames.includes(MIGTEST.runtimeDirName));
