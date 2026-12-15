@@ -20,7 +20,7 @@ import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
-import { requestCreation } from '../bot-enablement.mjs';
+import { requestBotAccess } from '../bot-enablement.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
@@ -685,7 +685,7 @@ export function createSidebar(host, getTabs) {
         const workspaceId = currentWorkspaceId();
         if (workspaceId || deferredEnablement || creationGate(host.hostConnections, host.plusHost?.status, at)) {
           if (!channelHosts(host, 'create').some(h => h.id === at && h.askable)) throw new Error(t('channels:bot.hostUnavailable'));
-          at = await requestCreation(host, selected, input);
+          at = await requestBotAccess(host, selected, input);
           if (!at) return;
         }
         if (!S.creating || workspaceId !== currentWorkspaceId() || (selected !== S.createHost && at !== S.createHost)) return;
