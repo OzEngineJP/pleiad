@@ -571,7 +571,8 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     const host = await findHost(args.host, lng, childHosts, { needs: args.account !== undefined ? 'accounts' : null });
     const clean = {};
     for (const k of DELEGATE_KEYS) if (args[k] !== undefined) clean[k] = args[k];
-    const requester = await requesterOf(owner, turn, lng, childHosts);
+    // 移行中は新規委譲だけ、台帳と気がかりの両方で新番号を扱えると伝える。旧ホストは無視する。
+    const requester = { ...await requesterOf(owner, turn, lng, childHosts), supportsPleiadTaskIds: true };
     let res;
     try { res = await bridge.request(host.hostId, 'delegate', clean, requester, { signal }); }
     catch (e) { throw wrapped(e, host, lng); }

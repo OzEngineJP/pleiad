@@ -120,7 +120,7 @@ export default async function (t) {
     // ---- 1. ホストの子の承認 -> あなた待ち・ベル・PC 通知に出る、つなぎ直し・再起動で二重にならない、この PC で答えると消える
     const m1 = ct.mark();
     const ask1 = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask', title: 'リモートで確認' }));
-    t.ok('準備: ホストへの委譲が開始できる', !ask1.isError && /^ply-task-/.test(ask1.json?.taskId ?? ''), ask1.text);
+    t.ok('準備: ホストへの委譲が開始できる', !ask1.isError && /^pleiad-task-/.test(ask1.json?.taskId ?? ''), ask1.text);
     const card1 = await ct.waitFor(e => e.type === 'permission' && e.remote?.taskId === ask1.json.taskId, { from: m1, ms: 30_000 });
     const notice1 = await ct.waitFor(e => e.type === 'permissionNotice' && e.id === card1.id, { from: m1, ms: 10_000 }).catch(() => null);
     t.ok('中継の承認が開くと PC の通知（permissionNotice）が 1 回届く', Boolean(notice1) && notice1.sessionId === sid && notice1.notifyReply === true, JSON.stringify(notice1));

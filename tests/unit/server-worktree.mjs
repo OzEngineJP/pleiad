@@ -153,6 +153,8 @@ export default async function (t) {
     t.ok('isolate: true は、書き手が居なくても分ける', Boolean(forcedTask?.worktree), JSON.stringify(forcedTask?.worktree));
     // 子（forced）が worktree に変更を残して終わる → 未取り込みで残り、通知・status・一覧に出る
     const forcedPath = forcedTask.worktree.path;
+    const createdBranch = sh(forcedPath, 'branch', '--show-current');
+    t.ok('新規の専用ブランチが委譲に記録される', /^pleiad\/pleiad-[0-9a-f]{4}$/.test(createdBranch) && forcedTask.worktree.branch === createdBranch);
     await sleep(500);
     await fs.writeFile(`${forcedPath}/feature.txt`, 'a\nb\n');
     sh(forcedPath, 'add', '.'); sh(forcedPath, 'commit', '-q', '-m', 'child: feature');
@@ -194,7 +196,7 @@ export default async function (t) {
     await quiet();
     const afterStatus = await parentTurn({ sessionId: first.sessionId, prompt: ply('pleiad_task_status', { taskId: forcedTask.taskId }) });
     const afterReply = (await c.cmd('loadSession', { sessionId: afterStatus.sessionId })).messages.filter((m) => m.role === 'assistant').at(-1)?.text ?? '';
-    t.ok('片付いた後の pleiad_task_status は「片付け済み」', /作業場所: worktree pleiad\/ply-[0-9a-f]+（片付け済み）/.test(afterReply), afterReply.slice(0, 400));
+    t.ok('片付いた後の pleiad_task_status は「片付け済み」', afterReply.includes(`作業場所: worktree ${createdBranch}（片付け済み）`), afterReply.slice(0, 400));
     // 片付いた子へ人が直接送る: タスクが動き直し、作業場所を作り直してからターンを走らせ、止まったら依頼元へ知らせる
     await quiet();
     const wakeFrom = c.mark();

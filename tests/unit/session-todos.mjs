@@ -270,6 +270,10 @@ export default async function (t) {
       task = { parentSessionId: 'me', status: 'running', humanWaiting: false };
       const linkOwn = await registry.invoke(agent('me'), 'todos.update', { items: [{ id: plainId, taskId }] }, deps);
       t.ok('同じ会話の taskId は今までどおり結べる', linkOwn.ok && ops.list({ id: 'me' }).items.find(x => x.id === plainId).taskId === taskId, JSON.stringify(linkOwn).slice(0, 300));
+      const newId = taskId.replace('ply-task-', 'pleiad-task-');
+      const relink = await registry.invoke(agent('me'), 'todos.update', { items: [{ id: plainId, taskId: newId }] }, deps);
+      t.ok('末尾が同じ新旧の委譲番号を別々の ToDo に保持する', relink.ok && readLinked().taskId === taskId
+        && ops.list({ id: 'me' }).items.find(x => x.id === plainId).taskId === newId);
       task = { parentSessionId: 'other', status: 'running', humanWaiting: false };
       const unlink = await registry.invoke(agent('me'), 'todos.update', { items: [{ id: plainId, taskId: null }] }, deps);
       t.ok('null での解除は今までどおり通る', unlink.ok && ops.list({ id: 'me' }).items.find(x => x.id === plainId).taskId === null, JSON.stringify(unlink).slice(0, 300));

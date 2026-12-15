@@ -222,9 +222,14 @@ try {
   const sectionOf = (text, id) => {
     const at = text.indexOf(id);
     if (at < 0) return null;
-    const next = text.indexOf('\n--- ply-task-', at);
-    return text.slice(at, next < 0 ? undefined : next);
+    return text.slice(at).split(/\n--- (?:pleiad|ply)-task-[0-9a-f-]+ ---\r?$/m, 1)[0];
   };
+  for (const prefix of ['pleiad-task-', 'ply-task-']) {
+    const nextId = prefix + '00000000-0000-4000-8000-000000000001';
+    const notice = `--- ${runT.taskId} ---\n完了\n--- ${nextId} ---\n人が止めました`;
+    assert.equal(sectionOf(notice, runT.taskId), `${runT.taskId} ---\n完了`);
+    assert.ok(sectionOf(notice, nextId).includes('人が止めました'));
+  }
   const stoppedNotice = id => client.since(0).filter(e => e.type === 'taskNotice' && e.sessionId === parent)
     .map(e => sectionOf(String(e.text), id)).find(s => s && s.includes('人が止めました'));
   for (const [id, label] of [[runT.taskId, 'running'], [askT.taskId, 'approval'], [grT.taskId, 'grandchild wait']]) {

@@ -55,7 +55,7 @@ export default async function(t) {
     t.ok('backend enum に procway は無い（対応を終えた）', !delegateTool?.inputSchema?.properties?.backend?.enum?.includes('procway'));
     const result = await client.callTool({ name: 'pleiad_delegate', arguments: { backend: 'codex', task: 'hold' } });
     const job = JSON.parse(result.content[0].text);
-    t.ok('結果を待たずに Pleiad の ID を返す', job.taskId.startsWith('ply-task-'));
+    t.ok('結果を待たずに Pleiad の ID を返す', /^pleiad-task-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(job.taskId));
     t.ok('title 未指定は依頼文に戻して返す', job.title === 'hold');
     await until(() => release);
     for (const operation of ['pleiad_task_status', 'pleiad_task_wait']) {

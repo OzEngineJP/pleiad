@@ -344,7 +344,7 @@ export default async function (t) {
       let teamTask;
       for (let i = 0; i < 300 && teamTask?.result?.result !== 'TEAM_CHILD'; i++) { teamTask = await callOp(team.token, 'delegation.status', { taskId }); if (teamTask?.result?.result !== 'TEAM_CHILD') await new Promise(r => setTimeout(r, 100)); }
       const childConv = teamTask?.result?.sessionId;
-      t.ok('チームの会話の AI は、自分の委譲を一覧・結果・指示で見る', /^ply-task-/.test(taskId ?? '') && teamTask.result?.result === 'TEAM_CHILD'
+      t.ok('チームの会話の AI は、自分の委譲を一覧・結果・指示で見る', /^pleiad-task-/.test(taskId ?? '') && teamTask.result?.result === 'TEAM_CHILD'
         && (await callOp(team.token, 'delegation.tasks', {})).result?.tasks.some(r => r.taskId === taskId)
         && (await callOp(team.token, 'delegation.instructions', { taskId })).ok !== false, JSON.stringify([delegated, teamTask]).slice(0, 400));
       const mineTasks = await callOp(mine.token, 'delegation.tasks', {});

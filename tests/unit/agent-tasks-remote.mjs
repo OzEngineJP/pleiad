@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { createRemoteDelegation } from '../../core/remote-delegation.mjs';
+import { normalizeRequester } from '../../core/remote/agent-protocol.mjs';
+import { parseBeat } from '../../core/brain/answer.mjs';
 import { hookedTaskStorage } from '../lib/task-storage.mjs';
 
 export const name = 'agent-tasks-remote';
@@ -42,11 +44,16 @@ export default async function (t) {
   try {
     // ---- adopt の検査
     const rejects = async p => p.then(() => null, e => e);
-    t.ok('adopt: ply-task- の形でない taskId（__proto__・短い・手元の形でない）は受けない',
-      (await Promise.all(['__proto__', 'constructor', 'x', 'ply-task-zzz', ID(1) + 'x'].map(id => rejects(manager.adopt({ taskId: id, parentSessionId: 'p', host: { hostId: 'h1', name: 'd' }, status: 'running' }, 'ja'))))).every(Boolean));
+    t.ok('adopt: 委譲番号の形でない taskId（__proto__・短い・手元の形でない）は受けない',
+      (await Promise.all(['__proto__', 'constructor', 'x', 'ply-task-zzz', 'pleiad-task-zzz', ID(1) + 'x'].map(id => rejects(manager.adopt({ taskId: id, parentSessionId: 'p', host: { hostId: 'h1', name: 'd' }, status: 'running' }, 'ja'))))).every(Boolean));
     await adopt(1);
+    const newId = ID(1).replace('ply-task-', 'pleiad-task-');
+    await adopt(1, { taskId: newId, status: 'completed' });
+    t.ok('adopt: 末尾が同じ新旧の番号は別の委譲として扱う',
+      manager.get(ID(1)).status === 'running' && manager.get(newId).status === 'completed');
     t.ok('adopt: 同じ taskId は 2 度入れない（既にある行を返さず断る）', Boolean(await rejects(adopt(1))));
     const local = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'local', title: 'local' });
+    t.ok('ローカルの委譲には新番号を発行する', local.taskId.startsWith('pleiad-task-'));
     t.ok('adopt: 手元のタスクと同じ ID は受けない', Boolean(await rejects(manager.adopt({ taskId: local.taskId, parentSessionId: 'parent', host: { hostId: 'h1', name: 'd' }, status: 'running' }, 'ja'))));
     await adopt(2, { status: 'completed', result: 'done' });
     t.ok('adopt: 最初から終わっている行は完了通知を送らない（read）', manager.get(ID(2)).notification === 'read');
@@ -130,7 +137,7 @@ export default async function (t) {
         onReady: f => { handlers.ready.push(f); return () => {}; },
         onHosts: f => { handlers.hosts.push(f); return () => {}; },
         refresh: async () => {},
-        request: async (hostId, op, args) => { requests.push([op, args.taskId]); if (respond) return respond(op, args); if (!online) throw Object.assign(new Error('offline'), { code: 'OFFLINE' }); return { ok: true }; },
+        request: async (hostId, op, args, requester) => { requests.push([op, args.taskId]); if (respond) return respond(op, args, requester); if (!online) throw Object.assign(new Error('offline'), { code: 'OFFLINE' }); return { ok: true }; },
         answer: async (hostId, msg) => { answers.push(msg); return { ok: true }; },
         sync: async (hostId, ids) => { syncs.push(ids); },
         view: async (hostId, taskId) => viewReply({ hostId, taskId }),
@@ -315,7 +322,26 @@ export default async function (t) {
         t.ok('send の答えの指示: その呼び出しが受け付けたものを載せる（並行する send で別の指示を指さない）',
           sA.instruction?.text === 'first' && sB.instruction?.text === 'second' && sA.instruction.id !== sB.instruction.id
           && insIds.includes(sA.instruction.id) && insIds.includes(sB.instruction.id), JSON.stringify([sA.instruction, sB.instruction]));
-        respond = null;
+        // manager がホスト、m2 が依頼元。送受信の境目だけ旧版の振る舞いに差し替える。
+        for (const side of ['両方新', '旧端末', '誤った型', '旧ホスト']) {
+          let issued;
+          respond = async (op, args, requester) => {
+            const wire = { ...requester };
+            if (side === '旧端末') delete wire.supportsPleiadTaskIds;
+            if (side === '誤った型') wire.supportsPleiadTaskIds = 'true';
+            const remote = normalizeRequester(wire);
+            if (side === '旧ホスト') return { task: { taskId: ID(50), status: 'running' } };
+            issued = await manager.call('remote:d:conv', 'pleiad_delegate', { ...args, remote });
+            return { task: issued };
+          };
+          const result = await rd.delegate({ owner: 'conv', args: { host: 'desk2', backend: 'fake', kind: 'mechanical', task: 'hello' }, lng: 'ja' });
+          const taskId = result.taskId;
+          const beat = parseBeat(JSON.stringify({ loops: [{ op: 'add', text: '進捗', taskId }, { op: 'update', id: 'progress', taskId }] }));
+          t.ok(side + ' で発行した番号を依頼元の台帳と気がかりがそのまま使う',
+            taskId.startsWith(side === '両方新' ? 'pleiad-task-' : 'ply-task-')
+            && (side === '旧ホスト' ? taskId === ID(50) : manager.get(taskId)?.taskId === issued.taskId)
+            && m2.get(taskId)?.host?.hostId === 'h2' && beat.loops.length === 2 && beat.loops.every(l => l.taskId === taskId));
+        }
       } finally {
         await m2.close();
         await fs.rm(dir2, { recursive: true, force: true }).catch(() => {});

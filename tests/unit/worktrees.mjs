@@ -19,7 +19,7 @@ export default async function (t) {
     const created = await wts.create({ cwd: repo, sessionId: 's1', purpose: 'conversation' });
     const e = created.entry;
     t.ok('作成: リポジトリの隣の <名前>.pleiad/<id>・ブランチ pleiad/<id>・ベースは今の HEAD',
-      created.ok && e.path === `${realRepo}.pleiad/${e.id}` && e.origin === slash(repo) && /^ply-[0-9a-f]{4}$/.test(e.id) && e.branch === `pleiad/${e.id}` && e.base === sh(repo, 'rev-parse', 'HEAD').trim() && e.baseBranch === 'main' && e.state === 'ready', JSON.stringify(created));
+      created.ok && e.path === `${realRepo}.pleiad/${e.id}` && e.origin === slash(repo) && /^pleiad-[0-9a-f]{4}$/.test(e.id) && e.branch === `pleiad/${e.id}` && e.base === sh(repo, 'rev-parse', 'HEAD').trim() && e.baseBranch === 'main' && e.state === 'ready', JSON.stringify(created));
     t.ok('作成: git に登録され、ブランチ付き（detached ではない）で、依存は張らない', (await wtgit.worktreeList(repo)).some((w) => w.path === e.path && w.branch === e.branch && !w.detached) && !(await exists(`${e.path}/node_modules`)));
     t.ok('作成: 台帳に残る（worktrees.json）・ユーザーのブランチの先頭は動かない', JSON.parse(await fs.readFile(`${dataDir}/worktrees.json`, 'utf8')).entries[e.id].path === e.path && sh(repo, 'rev-parse', 'main').trim() === e.base);
     t.ok('作成: worktree の中からは分けない（already-split）・git 管理外は not-git', (await wts.create({ cwd: e.path })).reason === 'already-split' && (await wts.create({ cwd: scratch })).reason === 'not-git');

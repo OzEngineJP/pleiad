@@ -7,7 +7,7 @@ import { taskTitle } from './task-title.mjs';
 import { openData } from './data-schema.mjs';
 import { taskTable } from './db.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
-import { TASK_ID_RE } from './legacy-names.mjs';
+import { TASK_ID_RE, legacyTaskId } from './legacy-names.mjs';
 import { redactForPeer } from './redact.mjs';
 import { createTaskIndex } from './agent-tasks-index.mjs';
 
@@ -1771,7 +1771,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           // 同時の件数・1 会話の件数・深さに上限は置かない（2026-09-27 に廃止。端末の AI から任された作業の鎖の深さの上限も、2026-10-09 に外した。depth は記録だけ残す）
           const parent = Object.values(records).find(r => r.sessionId === owner);
           const depth = (parent?.depth ?? 0) + 1;
-          const taskId = `ply-task-${crypto.randomUUID()}`;
+          const uuid = crypto.randomUUID();
+          const taskId = args.remote && args.remote.supportsPleiadTaskIds !== true ? legacyTaskId(uuid) : `pleiad-task-${uuid}`;
           pendingPrepares.set(taskId, { taskId, parentSessionId: owner, title: args.title ?? null });
           let prepared;
           try { prepared = await prepare(owner, args, taskId, signal); }

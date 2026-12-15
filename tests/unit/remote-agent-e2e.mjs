@@ -98,7 +98,7 @@ export default async function (t) {
     await hostCmd('setRemoteSettings', { enabled: true });
     const readyBy = async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:REMOTE_HELLO', title: 'ホストで挨拶' })); return r.isError ? null : r; };
     const started = await until(readyBy, 30_000, 'ホストの許可で host が使える');
-    t.ok('ホストの許可を入れると host が使え、taskId・host の名前・状態が返る', /^ply-task-/.test(started.json?.taskId ?? '') && started.json.host === 'desk-test' && started.json.title === 'ホストで挨拶', started.text.slice(0, 200));
+    t.ok('ホストの許可を入れると host が使え、taskId・host の名前・状態が返る', /^pleiad-task-/.test(started.json?.taskId ?? '') && started.json.host === 'desk-test' && started.json.title === 'ホストで挨拶', started.text.slice(0, 200));
     const taskId = started.json.taskId;
     const done = await until(async () => (await tRows()).find(r => r.taskId === taskId && r.status === 'completed' && r.notification === 'sent'), 30_000, '完了と完了通知');
     t.ok('端末の台帳にホストのタスクの写しがあり、完了して結果が写る', done.host?.name === 'desk-test' && done.result === 'REMOTE_HELLO' && done.parentSessionId === sid, JSON.stringify([done.host, done.result]));
@@ -316,7 +316,7 @@ export default async function (t) {
     t.ok('ホストが受付を切ると、端末の AI は任せられない', cut.isError === true);
     await hostCmd('setRemoteSettings', { enabled: true });
     const back = await until(async () => { const r = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:BACK_AGAIN' })); return r.isError ? null : r; }, 40_000, '入れ直した後に任せられる');
-    t.ok('ホストが受付を入れ直すと、端末の線が開き直してまた任せられる', /^ply-task-/.test(back.json?.taskId ?? ''), back.text.slice(0, 160));
+    t.ok('ホストが受付を入れ直すと、端末の線が開き直してまた任せられる', /^pleiad-task-/.test(back.json?.taskId ?? ''), back.text.slice(0, 160));
 
     // ---- 子にも許可のホスト（会話ごとの一覧）: 名指しのホストが一覧に無ければ断る・一覧の内なら任せられる・走り出した子は一覧から外れても続く
     const setHosts = hosts => termCmd('invoke', { op: 'sessions.setChildHosts', args: { sessionId: sid, hosts } });
