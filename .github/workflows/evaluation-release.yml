@@ -108,79 +108,8 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       source_sha: ${{ needs.source.outputs.sha }}
-  # macOS 固有の実行環境と、認証用ディレクトリ・CLI の接続・Keychain を公開前に検査する。実サービスや利用者の資格情報は使わない。
-  # 署名・公証のビルド（mac）とは別のジョブにして並べ、ビルドを遅らせない。publish がこの結果を待つ
-  mac-smoke:
-    needs: source
-    if: vars.PLY_MAC_RELEASE == 'on'
-    strategy:
-      # 片方が落ちたら公開しないので、もう片方を待たない
-      fail-fast: true
-      matrix:
-        arch: [x64, arm64]
-    name: mac-smoke (${{ matrix.arch }})
-    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    env:
-      RELEASE_TAG: ${{ needs.source.outputs.tag }}
-      RELEASE_MODE: ${{ needs.source.outputs.mode }}
-      RELEASE_SINCE: ${{ needs.source.outputs.since }}
-      SOURCE_SHA: ${{ needs.source.outputs.sha }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.source.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      # タグなしの手動実行（mode=auto）では、版を作業ツリーにだけ書き、タグはローカルに置く（commit しない。scripts/release-version.mjs）。
-      # 下の検査（タグ = HEAD・package.json の版 = タグ・git status が clean）は変えずに通る
-      - name: Stamp beta version
-        if: env.RELEASE_MODE == 'auto'
-        run: node scripts/release-version.mjs stamp --tag "$RELEASE_TAG" --sha "$SOURCE_SHA"
-      - name: Validate release source
-        run: |
-          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
-            git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
-          elif [[ "$RELEASE_TAG" =~ ^alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
-            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo 'Alpha releases start from workflow_dispatch on main'; exit 1; }
-            git branch -r --contains HEAD --format='%(refname:short)' | grep -q '^origin/integ/' || { echo 'Alpha release source must be on an integ/* branch'; exit 1; }
-            node desktop/release-channel.cjs "$RELEASE_TAG" > /dev/null || { echo 'Alpha release source must know the alpha channel and match the package version'; exit 1; }
-          else
-            echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1
-          fi
-          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo 'Checkout does not match the commit resolved by the source job'; exit 1; }
-          [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ] || { echo 'Release tag moved after the source job resolved it'; exit 1; }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.16"
-          cache: npm
-      - run: npm ci
-      # web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読む。下の検査の suite にも web/ を読むもの（account で選ばれる web-account-models）があるので、test.yml と同じく先に作る
-      - run: npm run build:web
-      # 準備スクリプトはワークフローの commit から取る。古いタグには scripts/prepare-electron.mjs が無い。検査するソースは上の checkout のまま
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: release-prep
-          sparse-checkout: scripts
-          persist-credentials: false
-      - name: Prepare verified Electron
-        run: node release-prep/scripts/prepare-electron.mjs --release
-      - name: Release environment smoke
-        run: |
-          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
-          node -p "JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version })"
-          node -e "require('node-pty')"
-          node tests/run.mjs --jobs 2 desktop-updates account usage claude-login mcp-secret-store delegation-routing opencode-adopt devin backend-contract backend-common backend-registry backend-test-env context-owner-capability
-      - name: macOS credential storage smoke
-        timeout-minutes: 5
-        env:
-          SMOKE_EXPECT_ENCRYPTED: "1"
-        run: npm run test:safe-storage
   # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md）。リポジトリの変数 PLY_MAC_RELEASE が on のときだけ走る。
-  # 時間の大半は Apple の公証の待ちなので、CPU ごとのジョブに分けて並べる（PLY_MAC_ARCH。scripts/release-signing.cjs の macArchTargets）。
+  # 環境試験と配布ビルドは CPU ごとの 1 台にまとめる。時間の大半は Apple の公証の待ちなので、CPU ごとのジョブに分けて並べる（PLY_MAC_ARCH。scripts/release-signing.cjs の macArchTargets）。
   # integration・windows のジョブとも並んで走り、publish のジョブが両方の配布物を同じ下書きに入れてから公開する（immutable releases なので、公開した後には足せない）。
   # どれかが落ちたら publish は走らず、Windows だけで公開しない
   mac:
@@ -239,6 +168,9 @@ jobs:
           node-version: "22.16"
           cache: npm
       - run: npm ci
+      # web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読む。下の検査の suite にも web/ を読むもの（account で選ばれる web-account-models）があるので、test.yml と同じく先に作る。
+      # 配布ビルドは試験の後でだけ動かし、web/generated を同時に書き換えない
+      - run: npm run build:web
       # 準備スクリプトはワークフローの commit から取る。古いタグには scripts/prepare-electron.mjs が無い。配布するソースは上の checkout のまま
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -248,7 +180,30 @@ jobs:
           persist-credentials: false
       - name: Prepare verified Electron
         run: node release-prep/scripts/prepare-electron.mjs --release
-      # macOS 固有の実行環境の検査（Release environment smoke・credential storage smoke）は、別のジョブ mac-smoke に出した
+      # macOS 固有の実行環境と、認証用ディレクトリ・CLI の接続を公開前に検査する。実サービスや利用者の資格情報は使わない。
+      # 署名・公証の資格情報を置く前に終える。Swift ヘルパーは web/generated や node_modules に触れないので、この検査と並べて作り、
+      # 後の electron-builder の beforePack が Swift の増分キャッシュを使えるようにする。ヘルパーを持たない古いタグでは先行作成を省く
+      - name: Release environment smoke and Swift helper
+        timeout-minutes: 15
+        run: |
+          set -e
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          node -p "JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version })"
+          node -e "require('node-pty')"
+          helper_pid=''
+          if [ -f scripts/build-computer-mac.cjs ]; then
+            node scripts/build-computer-mac.cjs &
+            helper_pid=$!
+          fi
+          smoke_status=0
+          node tests/run.mjs --jobs 2 desktop-updates account usage claude-login mcp-secret-store delegation-routing opencode-adopt devin backend-contract backend-common backend-registry backend-test-env context-owner-capability || smoke_status=$?
+          if [ -n "$helper_pid" ]; then wait "$helper_pid"; fi
+          exit "$smoke_status"
+      - name: macOS credential storage smoke
+        timeout-minutes: 5
+        env:
+          SMOKE_EXPECT_ENCRYPTED: "1"
+        run: npm run test:safe-storage
       # App Store Connect の API キー（.p8）は中身を Secret に置き、electron-builder にはファイルの場所を渡す（scripts/release-signing.cjs）
       - name: Prepare notarization key
         env:
@@ -477,9 +432,9 @@ jobs:
           path: release-assets/
   # 両 OS の配布物を 1 つの下書きに入れ、照合してから一緒に公開する。書く権限はこのジョブだけが持つ。
   publish:
-    needs: [source, integration, windows, mac, mac-smoke]
+    needs: [source, integration, windows, mac]
     environment: release
-    if: ${{ !cancelled() && needs.source.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
