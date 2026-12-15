@@ -51,6 +51,12 @@ export function getRoutineStore(host, hostId) {
   return store;
 }
 
+// 再接続中はホスト一覧が空になりうる。購読が外れたホストの写しも切り替え前のもの。
+export async function reloadWorkspaceRoutines(host) {
+  const byHost = stores.get(host);
+  if (byHost) await Promise.all([...byHost.values()].map(store => store.reload()));
+}
+
 /** 出来事を、届いたホストの store だけへ渡す。hostId の無い出来事は自分のホスト */
 export function routineStoreEvent(host, ev) {
   if (!ev) return;
@@ -120,7 +126,13 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     if (!reset && listedGeneration === null) return loading ?? refresh();
     generation += 1;
     loading = null;
-    if (reset) { rows = []; emit('reset'); }
+    if (reset) {
+      clearReloadTimer();
+      rows = [];
+      stale = true;
+      emit('reset');
+      if (!listeners.size) return;
+    }
     return refresh();
   }
 
