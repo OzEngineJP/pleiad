@@ -21,6 +21,7 @@ export default async function (t) {
     const events = [], rows = [], posts = [], reads = [], botRows = [];
     let speech, summarySignal, memoryReads = 0, fast = false;
     const prompts = [];
+    const failures = [];
     const background = Promise.withResolvers();
     const source = { kind: 'post', channelId: 'ch', postId: 'existing', quote: 'Friday' };
     const entry = { tier: 'always', text: 'private note', sources: [source] };
@@ -29,6 +30,7 @@ export default async function (t) {
     };
     const translate = i18n.getFixedT(kind === 'thread' ? 'ja' : 'en');
     const turns = createCallBots({
+      log(event, fields) { failures.push(JSON.parse(fields)); },
       replyRoute: () => ({
         endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
         fetchImpl: async (_url, options) => {
@@ -86,6 +88,9 @@ export default async function (t) {
         botReason: async () => null, botReady: () => true, prepareBot: async () => {}, endBots() {},
         onSpeech(fn) { speech = fn; },
         async speakBot({ text, stream, signal, played, started }) {
+          if (kind === 'failure' && text === translate('channels:call.v2.bot.greeting', { name: bot.name })) {
+            throw new DOMException('', 'TimeoutError');
+          }
           if (stream) text = (await Array.fromAsync(stream)).join('');
           started();
           played(text);
@@ -101,6 +106,12 @@ export default async function (t) {
     const actor = { connId: 'a', workspaceId: null };
     await turns.start(actor, ref, null, chat && room.kind === 'channel' ? chat : null);
     if (kind !== 'dm') await turns.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: bot.id });
+    if (kind === 'failure') {
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('挨拶が二度失敗したら記録だけ残して発言を待つ', !events.length && !botRows.length
+        && failures.map(f => f.kind + f.attempt).join() === 'greeting1,greeting2'
+        && turns.live(ref.callId).bots[0].status === 'listening');
+    }
     const input = { callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Check dates',
       speaker: { kind: 'person', id: 'user', name: 'A' } } };
     const say = text => turns.onHumanFinal({ ...input, row: { ...input.row, id: text, text } });

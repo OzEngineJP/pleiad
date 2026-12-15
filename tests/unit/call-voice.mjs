@@ -275,7 +275,9 @@ async function testCallBots(t, dir) {
   });
   let route = normal;
   const translate = i18n.getFixedT('en');
+  const failures = [];
   const createTurns = voice => createCallBots({
+    log(event, fields) { failures.push({ event, ...JSON.parse(fields) }); },
     t: translate,
     replyRoute: () => route,
     rooms, transcript, voice, now: clock.now,
@@ -446,6 +448,30 @@ async function testCallBots(t, dir) {
   await human('unavailable');
   t.ok('モデル停止中もエージェントを起こさない', available === false && !agents
     && turns.live(callId).bots[0].fallback?.reason === 'key' && replies().length === beforeFailure);
+  t.ok('上限とモデル停止は再試行しない', failures.map(f => f.code).join() === 'credit_exhausted,model_unavailable');
+  const bodies = [];
+  route.fetchImpl = async (_, { body }) => {
+    bodies.push(body);
+    if (bodies.length === 1) return new Response('private body', { status: 502 });
+    return new Response('data: {"choices":[{"delta":{"content":"Recovered."}}]}\n\ndata: [DONE]\n\n');
+  };
+  await human('retry-success');
+  const failure = failures.at(-1);
+  t.ok('502 は同じ依頼を一度やり直し、成功した返事だけを話す', bodies.length === 2 && bodies[0] === bodies[1]
+    && replies().length === beforeFailure + 1 && replies().at(-1).text === 'Recovered.');
+  t.ok('失敗の記録は本文を含まない', failure.event === 'call.reply_failed' && failure.callId === callId
+    && failure.botId === bot.id && failure.turnId > 0 && failure.kind === 'reply' && failure.status === 502
+    && failure.attempt === 1 && failure.elapsedMs >= 0 && !/private body|retry-success/.test(JSON.stringify(failure)));
+  for (const cancelAt of [1, 2]) {
+    let attempts = 0;
+    route.fetchImpl = async () => {
+      if (++attempts === cancelAt) sockets[1].msg({ t: 'speech' });
+      return new Response(null, { status: 504 });
+    };
+    await human('cancel-' + cancelAt);
+    t.ok('割り込み後は再試行も定型文もなし ' + cancelAt, attempts === cancelAt && replies().length === beforeFailure + 1);
+    turns.onHumanDrop(callId);
+  }
   let output;
   const body = new ReadableStream({ start(controller) { output = controller; } });
   route.fetchImpl = async () => new Response(body);
@@ -541,16 +567,26 @@ async function testCallBots(t, dir) {
     mock.timers.reset();
     sockets[1].hold = false;
   }
-  for (const status of [401, 402, 403, 500, 0, 200]) {
+  for (const status of [401, 402, 403, 500, 429, 0, 'timeout', 200]) {
+    const offset = failures.length;
+    const spoken = audio.length;
+    let attempts = 0;
     route = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
       fetchImpl: async () => {
+        attempts++;
+        if (status === 'timeout') throw new DOMException('', 'TimeoutError');
         if (!status) throw new Error();
         return new Response('data: {"error":{}}\n\ndata: [DONE]\n\n', { status });
       } };
     const count = replies().length;
     await human('retry-' + status);
     const fallback = turns.live(callId).bots[0].fallback;
-    t.ok('生成失敗時にエージェントを起こさない ' + status, !agents && replies().length === count &&
+    const retry = [500, 429, 0, 'timeout'].includes(status);
+    t.ok('一時的な失敗だけ一度やり直し、毎回記録 ' + status, attempts === (retry ? 2 : 1)
+      && failures.slice(offset).map(f => f.attempt).join() === (retry ? '1,2' : '1'));
+    t.ok('再試行に失敗したときだけ定型文を読み上げて残す ' + status, !agents && replies().length === count + Number(retry)
+      && (!retry || (audio.length > spoken && replies().at(-1).phase === 'final'
+        && replies().at(-1).text === translate('channels:call.v2.bot.replyFailed'))) &&
       ([401, 402, 403].includes(status) ? fallback?.reason === 'key' : fallback === undefined));
   }
   route = normal;
