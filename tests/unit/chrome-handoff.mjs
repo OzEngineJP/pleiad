@@ -399,8 +399,8 @@ export default async function (t) {
     t.ok('chromeSkipped は declined に skipped が付いて返る（続けるメッセージは送らない）', got.kind === 'declined' && got.skipped === true && r.env.sent.length === 0, JSON.stringify(got));
     const skipped = handToUserResult('ja', got);
     const declined = handToUserResult('ja', { kind: 'declined' });
-    t.ok('skipped の文は「Chrome を使わずに進めて」と伝え、エラーにしない。人が断ったときの文とは別', skipped.isError === false && /Chrome を使わずに/.test(skipped.text) && declined.isError === true && skipped.text !== declined.text, skipped.text);
-    t.ok('英語の文もある（辞書の欠け落ちが無い）', /without Chrome/i.test(handToUserResult('en', got).text), handToUserResult('en', got).text);
+    t.ok('skipped の文は人が Chrome なしで続けると選んだことを伝え、エラーにしない。人が断ったときの文とは別', skipped.isError === false && /人が今回の作業を Chrome なしで続けることを選びました/.test(skipped.text) && declined.isError === true && skipped.text !== declined.text, skipped.text);
+    t.ok('英語の文もある（辞書の欠け落ちが無い）', /user chose to continue this work without Chrome/i.test(handToUserResult('en', got).text), handToUserResult('en', got).text);
     r.handoffs.close();
     const d = rig({ connection: 'setup' });
     d.handoffs.connect('s1');

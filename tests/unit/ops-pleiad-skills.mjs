@@ -33,8 +33,8 @@ function fakeDeps(dataDir) {
       savePleiadSkill: async (args) => { log.writes.push(['save', args.name]); return store.save(args); },
       setPleiadSkill: async (args) => { log.writes.push(['set', args.name]); return store.setState(args); },
       deletePleiadSkill: async ({ name }) => { log.writes.push(['delete', name]); return store.remove(name); },
-      plyInstructionItems: async (scope) => { log.itemScopes.push(scope ?? null); return [{ id: 'todos', on: true }]; },
-      previewPlyInstructions: () => [{ id: 'todos', on: false }],
+      plyInstructionItems: async (scope) => { log.itemScopes.push(scope ?? null); return [{ id: 'u-team', on: true }]; },
+      previewPlyInstructions: () => [{ id: 'u-team', on: false }],
       setPlyInstructions: async (action) => { log.writes.push(['instructions', action.scope ?? 'host', action.action]); return {}; },
     },
   };
@@ -143,8 +143,8 @@ export default async function (t) {
     t.ok('アカウントの層の Skill を消す・切り替える承認カードにも同じ 1 文がある', accDel.pending === true && (dc.log.approvals.at(-1).change.note ?? '').includes('Plus の同期でほかの PC'));
     const accOn = await call(ask, 'context.setPleiadSkill', { name: 'shared', on: true }, dc);
     t.ok('アカウントの層の Skill を入れる承認カードにも同じ 1 文がある', accOn.pending === true && (dc.log.approvals.at(-1).change.note ?? '').includes('Plus の同期でほかの PC'));
-    const accIns = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'todos', on: false, scope: 'account' }, dc);
-    const hostIns = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'todos', on: false }, dc);
+    const accIns = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'u-team', on: false, scope: 'account' }, dc);
+    const hostIns = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'u-team', on: false }, dc);
     const insNotes = dc.log.approvals.slice(-2).map((a) => a.change.note ?? '');
     t.ok('Pleiad の指示をアカウントの層に書く承認カードにも同じ 1 文がある（この PC の層のカードには無い）', accIns.pending === true && hostIns.pending === true && insNotes[0].includes('Plus の同期でほかの PC') && !insNotes[1].includes('Plus の同期でほかの PC'), insNotes.join(' / '));
     // 作れない理由に、層の内部名（account・host）をそのまま出さない
@@ -166,15 +166,15 @@ export default async function (t) {
 
     // ---- 指示の層（scope）
     const d6 = fakeDeps(path.join(tmp, 'd6'));
-    const insAccount = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'todos', on: false, scope: 'account' }, d6);
+    const insAccount = await call(ask, 'context.setPlyInstructions', { action: 'toggle', id: 'u-team', on: false, scope: 'account' }, d6);
     t.ok('AI がアカウントの層の指示を変える: 承認カード・前の値はアカウントの層の姿で取る・まだ書かない', insAccount.pending === true && d6.log.itemScopes.includes('account') && d6.log.writes.length === 0, JSON.stringify(insAccount));
     await d6.log.approvals[0].proceed();
     t.ok('許可すると scope を付けたまま書く', d6.log.writes.some(([k, scope, action]) => k === 'instructions' && scope === 'account' && action === 'toggle'));
-    const insPlaces = await call(ask, 'context.setPlyInstructions', { action: 'places', id: 'todos', places: { folders: [tmp] }, scope: 'host' }, d6);
+    const insPlaces = await call(ask, 'context.setPlyInstructions', { action: 'places', id: 'u-team', places: { folders: [tmp] }, scope: 'host' }, d6);
     t.ok('渡す場所の変更（places）も承認が要る', insPlaces.pending === true);
-    const insHuman = await call(human, 'context.setPlyInstructions', { action: 'places', id: 'todos', places: 'all' }, d6);
+    const insHuman = await call(human, 'context.setPlyInstructions', { action: 'places', id: 'u-team', places: 'all' }, d6);
     t.ok('人は承認なし（scope は省けば この PC）', insHuman.ok && d6.log.writes.at(-1)[1] === 'host');
-    const insBad = await call(human, 'context.setPlyInstructions', { action: 'toggle', id: 'todos', on: true, scope: 'cloud' }, d6);
+    const insBad = await call(human, 'context.setPlyInstructions', { action: 'toggle', id: 'u-team', on: true, scope: 'cloud' }, d6);
     t.ok('層の名前が違えば断る', insBad.ok === false);
     // 層のあいだで移す（move）は人の画面だけ。AI からは承認の札も出さずに断る
     const moveAi = await call(ask, 'context.setPlyInstructions', { action: 'move', id: 'u-abc123', to: 'account', scope: 'host' }, d6);

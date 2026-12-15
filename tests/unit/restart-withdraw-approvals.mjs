@@ -98,8 +98,8 @@ export default async function (t) {
       lock.ok === true && lock.withdrawn?.count === 1 && lock.withdrawn.kinds.includes('pleiad_shell'),
       JSON.stringify({ ok: lock.ok, reason: lock.reason, withdrawn: lock.withdrawn, tail: lock.ok ? undefined : s.tail(20) }));
     const result = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === held && WITHDRAWN.test(String(e.text)), { ms: WAIT_MS, from: mark });
-    t.ok('道具の結果は断られたと読めない取り下げの文で返る（もう一度求めるよう添える）',
-      !DENIED.test(String(result.text)) && /もう一度|again/.test(String(result.text)), String(result.text));
+    t.ok('道具の結果は断られたと読めない取り下げの文で返る（拒否ではない旨を明記）',
+      !DENIED.test(String(result.text)) && /断られたのではありません|It was not denied/.test(String(result.text)), String(result.text));
     await until(() => !cardPending(), WAIT_MS, 'カードが消える');
     const settled = c.since(mark).some(e => e.type === 'permissionSettled' && e.id === card.id);
     t.ok('カードは消え（決着が画面へ届く）、承認待ちの一覧にも残らない', settled && !cardPending());
