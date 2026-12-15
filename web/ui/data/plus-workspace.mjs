@@ -1,5 +1,6 @@
 import { createPlusStorageOperations, storageOperations, storagePath } from '../../../core/plus/storage.mjs';
 import { collabSubscriber, createLiveDatabases, createLivePages, databaseSubscriber } from '../../../core/plus/live-page.mjs';
+import { rememberBrowserChoice } from '../../pc-app-handoff.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
   scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
@@ -188,6 +189,8 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       url.searchParams.set('workspace', id);
       for (const name of ['tenant', 'page', 'view']) url.searchParams.delete(name);
       url.hash = '#pleiad/pages';
+      // Stay in this browser tab when switching, even though the new address looks like an external link.
+      rememberBrowserChoice(url.href);
       location.assign(url.href);
       return { key: workspaceKey(uid, id), current: id, reload: true };
     }

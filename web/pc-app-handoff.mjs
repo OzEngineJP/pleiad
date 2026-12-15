@@ -10,6 +10,14 @@ const DONE_KEY = 'pleiad.pcHandoff.v1';
 export const HANDOFF_WAIT_MS = 4000;
 const MOBILE = /Android|iPhone|iPad|iPod/i;
 
+/** このタブでブラウザー表示を選んだ行き先を覚える。
+ * @param {string} href
+ * @param {Pick<Storage, 'setItem'> | null} [storage]
+ */
+export function rememberBrowserChoice(href, storage) {
+  try { (storage === undefined ? globalThis.sessionStorage : storage)?.setItem(`${DONE_KEY}:${href}`, '1'); } catch { /* 保存できなくても移動は続ける */ }
+}
+
 /**
  * このタブの住所が PC 版へ渡せる組織のリンクなら、pleiad://open の住所。そうでなければ null
  * @param {{ search: string, hash: string }} loc
@@ -35,7 +43,11 @@ export function handoffUrl(loc) {
 export function mountPcAppHandoff({ location, document, show, storage = null, userAgent = '', desktop = false, wait = HANDOFF_WAIT_MS }) {
   const url = handoffUrl(location);
   if (!url || desktop || MOBILE.test(userAgent)) return null;
-  const mark = `${DONE_KEY}:${location.href}`;
+  // 再読み込みは外からリンクを開いた操作ではない。外部アプリの確認が残ると画面をクリックできなくなる。
+  const navigation = /** @type {PerformanceNavigationTiming | undefined} */ (document.defaultView?.performance.getEntriesByType?.('navigation')[0]);
+  if (navigation?.type === 'reload') return null;
+  const { href } = location;
+  const mark = `${DONE_KEY}:${href}`;
   try { if (storage?.getItem(mark)) return null; } catch { /* 読めなければ投げる */ }
 
   let timer = 0;
@@ -48,7 +60,7 @@ export function mountPcAppHandoff({ location, document, show, storage = null, us
     clearTimeout(timer);
     for (const [name, target] of events) target?.removeEventListener?.(name, away);
     hide();
-    if (remember) { try { storage?.setItem(mark, '1'); } catch { /* 覚えられなくても動く */ } }
+    if (remember) rememberBrowserChoice(href, storage);
   };
   hide = show(() => close({ remember: true }));
   // PC 版へ移った（このタブが前面でなくなった）なら画面を残し、動かなければ PC 版が無いのでブラウザーで続ける
