@@ -6,13 +6,13 @@ import { isOwnHost } from './host-ref.mjs';
 
 /** Restore the requested conversation without waiting for the sidebar when its root is known. */
 export function restoreConversationAtStartup({
-  wanted, initialRoute, initialAddress, currentId, currentHostId, sessions, listReady, openGate, isDelegated,
+  wanted, initialRoute, initialAddress, firstSend = false, currentId, currentHostId, sessions, listReady, openGate, isDelegated,
   onFirstList, refreshList, loadThreadIndex, mobile, lazyNew = () => false, chatsVisible, newest, select, startNew,
   openHostSession = null, openNotification, historyFailed, disconnected, startFrame,
 }) {
   const current = currentId();
-  // 一覧を受け取った後の未選択は新しい会話の欄。初回の自動選択・作成は行わない。
-  const startup = !current && !listReady();
+  // クラウドを起こした初回送信中は、一覧がまだなくても新しい会話の欄。作成の返事でその会話を開く。
+  const startup = !current && !firstSend && !listReady();
   const channels = startup && initialRoute?.area === 'channels';
   if (!wanted && channels) startFrame();
   const address = startup && !channels ? initialAddress : null;
