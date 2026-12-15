@@ -12,6 +12,9 @@ export default async function (t) {
     const found = splitTaskMarker('Sure. ' + mark + '\r\nOK');
     t.ok(mark + ' を前の文・題・受け付けに分ける', found?.before === 'Sure. ' && found.title === '題' && found.text === 'OK');
   }
+  for (const title of ['タスクの状況を確かめる', 'taskbar の不具合を調べる']) {
+    t.ok(title + ' の先頭をラベルとして削らない', splitTaskMarker('[[' + title + ']]')?.title === title);
+  }
   t.ok('次の行を題にしない', !splitTaskMarker('[[task]]\nTitle\nOK'));
   t.ok('文中の無応答の印は依頼にしない', !splitTaskMarker('Hi [[no-reply]] Title\nOK'));
   t.ok('印が無い・題が空なら依頼にしない', !splitTaskMarker('Hi there') && !splitTaskMarker('Hi [[task]]\n'));

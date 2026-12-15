@@ -44,7 +44,7 @@ export function splitTaskMarker(text) {
   const label = inside.trim();
   if (label === 'no-reply') return null;
   // 表記をそろえるのはラベルの判定だけにして、題は元の文字を保つ。
-  const prefix = /^(?:task|タスク)\s*:?/i.exec(label.normalize('NFKC'));
+  const prefix = /^(?:task|タスク)(?:\s*:|\s+|$)/i.exec(label.normalize('NFKC'));
   const title = label.slice(prefix?.[0].length ?? 0).trim() || rest.join(']]').trim();
   if (!title) return null;
   return { before: source.slice(0, at), title: Array.from(title).slice(0, 240).join(''), text: after.join('\n').trimStart() };
