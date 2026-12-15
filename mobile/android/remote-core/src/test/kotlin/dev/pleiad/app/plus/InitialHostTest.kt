@@ -30,6 +30,23 @@ class InitialHostTest {
         assertEquals("fail", InitialHost.cloudAction(running.copy(relayHostKey = null)))
     }
 
+    @Test fun cloudRowsAreConnectableOnlyWhenOpenableAndCarryNoRelay() {
+        val tenant = PlusTenant("t", "T", "personal", "owner", own = true)
+        val running = InitialHost.cloudFromApi(200, JSONObject("""{"state":"running","relayHostId":"aaaaaaaaaaaaaaaaaaaaaaaaaa","relayHostKey":"key","relayUrl":"https://relay.example"}"""))
+        val row = InitialHost.cloudRow(tenant, running)
+        assertEquals(true, row.getBoolean("canConnect"))
+        assertEquals(false, row.has("relayHostId"))
+        assertEquals(false, row.has("relayHostKey"))
+        assertEquals(false, row.has("relayUrl"))
+        assertEquals(false, InitialHost.cloudRow(tenant, running.copy(reason = "denied")).getBoolean("canConnect"))
+        assertEquals(false, InitialHost.cloudRow(tenant, running.copy(relayHostId = null)).getBoolean("canConnect"))
+        assertEquals(false, InitialHost.cloudRow(tenant, running.copy(relayHostKey = null)).getBoolean("canConnect"))
+        assertEquals(false, InitialHost.cloudRow(tenant, running.copy(relayUrl = null)).getBoolean("canConnect"))
+        assertEquals(false, InitialHost.cloudRow(tenant, MobileCloudHost("stopped")).getBoolean("canConnect"))
+        assertEquals(JSONObject.NULL, row.get("reason"))
+        assertEquals("capacity", InitialHost.cloudRow(tenant, MobileCloudHost("unknown", reason = "capacity")).get("reason"))
+    }
+
     @Test fun stoppedWakesTwiceThenFailsAndStartingWaits() {
         assertEquals("cloud-stopped", InitialHost.cloudAction(InitialHost.cloudFromApi(200, JSONObject("""{"state":"stopped"}"""))))
         assertEquals("wake", InitialHost.cloudAction(InitialHost.cloudFromApi(200, JSONObject("""{"state":"stopped"}""")), wake = true))

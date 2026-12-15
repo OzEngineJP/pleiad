@@ -82,6 +82,20 @@ object InitialHost {
         return "fail"
     }
 
+    /**
+     * One row of the phone's cloud list. canConnect is the same decision boot makes, so a row is
+     * only marked online when tapping it can open the host. Relay credentials stay out of the list.
+     */
+    fun cloudRow(tenant: PlusTenant, cloud: MobileCloudHost): JSONObject = JSONObject()
+        .put("tenantId", tenant.tenantId)
+        .put("tenantName", tenant.name)
+        .put("kind", tenant.kind)
+        .put("role", tenant.role)
+        .put("state", cloud.state)
+        .put("canConnect", cloudAction(cloud) == "open")
+        .put("reason", cloud.reason ?: JSONObject.NULL)
+        .put("retryAt", cloud.retryAt ?: JSONObject.NULL)
+
     /** The next inspect delay in milliseconds, bounded like the desktop's cloud opening loop. */
     fun cloudDelayMs(retryAt: String?, now: Long = System.currentTimeMillis()): Long {
         val at = try { java.time.Instant.parse(retryAt ?: return 1500).toEpochMilli() } catch (_: Exception) { return 1500 }
