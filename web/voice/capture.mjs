@@ -7,7 +7,7 @@ export const UPLINK_RATE = 16000;
 const FRAME_SAMPLES = 4096;   // 48kHz で約 85ms。小さくするとフレームが増え、大きくするとゲートの分解能が落ちる
 
 const WORKLET_SOURCE = `
-class PlyVoiceCapture extends AudioWorkletProcessor {
+class VoiceCapture extends AudioWorkletProcessor {
   constructor(options) {
     super();
     this.frameSamples = options.processorOptions.frameSamples;
@@ -28,7 +28,7 @@ class PlyVoiceCapture extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('pleiad-voice-capture', PlyVoiceCapture);
+registerProcessor('pleiad-voice-capture', VoiceCapture);
 `;
 
 /** getUserMedia の失敗を分類する（未知を「権限あり」にしない）: denied（権限）・no-device・busy・unavailable */

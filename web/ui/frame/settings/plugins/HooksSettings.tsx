@@ -136,15 +136,15 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
   const confirmed = useRef(new Set<string>());
   const [ask, setAsk] = useState<Ask | null>(null);
   const [opened, setOpened] = useState<Set<string>>(new Set());
-  const { data, error, reload } = useLoad<{ grid: HookGrid; ply: { hooks?: PlyHook[] } | null; scan: HookScan }>(source, async () => {
-    const [grid, ply, scan] = await Promise.all([
+  const { data, error, reload } = useLoad<{ grid: HookGrid; hookList: { hooks?: PlyHook[] } | null; scan: HookScan }>(source, async () => {
+    const [grid, hookList, scan] = await Promise.all([
       source.request('hooksMatrix', { ...(place.cwd ? { cwd: place.cwd } : {}), trust: false }),
       source.request('plyHooks', {}).catch(() => null),
       // 読むだけ（新しい場所を探さない）。読めなくても登録の Hook は出す
       source.request('scanHooks', { scope: 'user' }).catch(() => null),
     ]);
     rememberAgentNames(grid?.labels);
-    return { grid, ply, scan };
+    return { grid, hookList, scan };
   }, [place.cwd, place.scope], !place.noFolder && place.scope !== 'account');
   if (place.noFolder) return <NoFolder />;
   if (place.scope === 'account') return <p className="cx-empty">{t('settings.plugins.accountUnsupported')}</p>;
@@ -161,7 +161,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
   </p>;
   if (repairable && !data?.grid?.rows) return <>{repairBox(error?.message ?? '')}{status.node}</>;
   if (!data) return <LoadState error={error} loading />;
-  const { grid, ply, scan } = data;
+  const { grid, hookList, scan } = data;
   if (grid.unreadable) return <>{repairBox(grid.error ?? '')}{status.node}</>;
 
   const cwdArg = place.cwd ? { cwd: place.cwd } : {};
@@ -270,7 +270,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
 
   const renderRow = (row: HookRow, own: boolean) => {
     const name = own ? ownRowName(row) : rowName(row);
-    const hook = own ? undefined : ply?.hooks?.find(h => h.id === row.key);
+    const hook = own ? undefined : hookList?.hooks?.find(h => h.id === row.key);
     const open = opened.has(row.key);
     const state: SwitchState = row.rowMixed ? 'mixed' : row.on ? 'true' : 'false';
     const next: SwitchNext = row.rowChangeableOn ? 'off' : row.rowRestore === 'was' ? 'restore' : 'on';

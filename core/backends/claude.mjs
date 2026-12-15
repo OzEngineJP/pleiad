@@ -1113,7 +1113,7 @@ export const backend = {
 
     // Pleiad 自身が渡す MCP。MCP を Pleiad が担当するときの「ネイティブ MCP を止められたか」の確認でも、これらは除く
     // pleiad_computer はロックを最長 10 分待つ。HTTP の MCP は既定で 60 秒（と無通信 300 秒）で切れるので、timeout で両方を上げる（実測 2026-10-01）
-    const plyServers = { host: buildToolServer(ctx, api), ...(agentRuntime ? { pleiad_agents: { type: "http", url: agentRuntime.url, headers: agentRuntime.headers } } : {}), ...(contextRuntime ? { pleiad_context: { type: 'http', url: contextRuntime.url, headers: contextRuntime.headers } } : {}),
+    const runtimeServers = { host: buildToolServer(ctx, api), ...(agentRuntime ? { pleiad_agents: { type: "http", url: agentRuntime.url, headers: agentRuntime.headers } } : {}), ...(contextRuntime ? { pleiad_context: { type: 'http', url: contextRuntime.url, headers: contextRuntime.headers } } : {}),
       ...(computerRuntime ? { [COMPUTER_SERVER]: { type: 'http', url: computerRuntime.url, headers: computerRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
       // エージェントのブラウザー操作（core/browser-bridge.mjs）。hand_to_user は人が戻すまで最長 BROWSER_WAIT_SLICE_MS（600 秒）待つので、pleiad_computer と同じ上限にする
       ...(browserRuntime ? { [BROWSER_SERVER]: { type: 'http', url: browserRuntime.url, headers: browserRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
@@ -1128,7 +1128,7 @@ export const backend = {
     // mcpServers に入れたものは SDK が --mcp-config の JSON に直列化して argv に載せるので、
     // HTTP 系は 0600 のファイルに書き、--mcp-config にはパスだけを渡す（core/claude-mcp-file.mjs）
     const sdkServers = {}, httpServers = {};
-    for (const [name, s] of Object.entries(plyServers)) (s && s.type === 'sdk' && s.instance ? sdkServers : httpServers)[name] = s;
+    for (const [name, s] of Object.entries(runtimeServers)) (s && s.type === 'sdk' && s.instance ? sdkServers : httpServers)[name] = s;
     const computerInstructions = computerPrompt(computerRuntime, { locale, agent: 'claude' });
     // 互換の接続先（core/compat-endpoints.mjs）。env を組み替え（親の ANTHROPIC_* と OAuth トークンを外して接続先の値を入れる）、
     // 同じ値をフラグ設定のファイルにも書く（ユーザーの settings.json の env が options.env に勝つため。オブジェクトで渡すと argv にキーが載る）。
@@ -1608,7 +1608,7 @@ export const backend = {
         }
         if (contextRuntime.owners.mcp === 'ply' && !contextRuntime.mcp?.named) {
           const native = await q.mcpServerStatus();
-          const left = unexpectedNativeMcp(native, Object.keys(plyServers));
+          const left = unexpectedNativeMcp(native, Object.keys(runtimeServers));
           if (left.length) throw new Error(t('claude.errors.nativeMcp', { names: left.join(t('claude.listSeparator')) }));
         }
         releaseContext();

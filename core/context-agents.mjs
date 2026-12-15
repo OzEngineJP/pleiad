@@ -285,21 +285,21 @@ export function docAgentsFromLegacy(kind, entryOrSummary, legacyRule, opts = {})
   const included = typeof opts.included === 'boolean' ? opts.included : legacyEntryIncluded(kind, entryOrSummary, legacyRule, opts);
   const off = [];
   const spread = [];
-  const isPly = legacyRule?.owner === 'ply';
+  const isManaged = legacyRule?.owner === 'ply';
   const ctx = { legacyOwner: legacyRule?.owner ?? 'native' };
   for (const agent of DOC_AGENT_IDS) {
     if (docCellLock(agent, kind, entryOrSummary, ctx)) {
       // 鍵のマスは表では変わらない。旧い「Pleiad がそろえる」で外していた物だけ off に覚え、触った後も Pleiad が渡さない（main と同じ）
-      if (isPly && !included && canRelayDocToAgent(agent)) off.push(agent);
+      if (isManaged && !included && canRelayDocToAgent(agent)) off.push(agent);
       continue;
     }
     if (!included) {
       // 旧い「Pleiad がそろえる」でも、自分で読む物を止めていなかったエージェント（Devin）は、外していた物もそのまま読んでいた
-      if (isPly && DOC_AGENT_TRAITS[agent]?.legacyPlyKeepsNative && isEntryNativeTo(agent, kind, entryOrSummary)) continue;
+      if (isManaged && DOC_AGENT_TRAITS[agent]?.legacyPlyKeepsNative && isEntryNativeTo(agent, kind, entryOrSummary)) continue;
       off.push(agent);
       continue;
     }
-    if (isPly && !isEntryNativeTo(agent, kind, entryOrSummary) && canRelayDocToAgent(agent)) {
+    if (isManaged && !isEntryNativeTo(agent, kind, entryOrSummary) && canRelayDocToAgent(agent)) {
       spread.push(agent);
     }
   }

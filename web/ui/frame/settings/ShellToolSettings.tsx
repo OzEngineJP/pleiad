@@ -34,10 +34,10 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
   }, [source, revision]);
 
   if (!agents.length) return null;
-  async function choose(agent: Agent, plyOnly: boolean) {
+  async function choose(agent: Agent, pleiadOnly: boolean) {
     setError('');
     try {
-      await source.invoke('settings.set', { key: 'shellTool', scope: 'host', value: { [agent.id]: plyOnly ? 'ply' : 'native' } });
+      await source.invoke('settings.set', { key: 'shellTool', scope: 'host', value: { [agent.id]: pleiadOnly ? 'ply' : 'native' } });
       setRevision(value => value + 1);
     } catch (failure) {
       setError(t('settings.shell.saveFailed', { error: String((failure as Error)?.message ?? failure) }));
@@ -48,12 +48,12 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
     <p className="mp-note">{t('settings.shell.hostNote')}</p>
     {agents.map(agent => {
       const own = stored?.[agent.id];
-      const plyOnly = (own ?? agent.shellDefault ?? 'native') === 'ply';
+      const pleiadOnly = (own ?? agent.shellDefault ?? 'native') === 'ply';
       return <SettingRow key={agent.id} label={t('settings.shell.plyOnly', { agent: agent.label })}
         description={t('settings.shell.description')}
         source={own ? { kind: 'local', scopeName: t('pattern.scope.host') } : { kind: 'default' }}
-        toggle={{ checked: plyOnly, name: t('settings.shell.plyOnly', { agent: agent.label }), disabled: !stored,
-          onChange: () => void choose(agent, !plyOnly) }} />;
+        toggle={{ checked: pleiadOnly, name: t('settings.shell.plyOnly', { agent: agent.label }), disabled: !stored,
+          onChange: () => void choose(agent, !pleiadOnly) }} />;
     })}
     <p className="mp-note rm-strong" role="status" aria-live="polite">{error}</p>
   </section>;

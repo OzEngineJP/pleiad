@@ -102,7 +102,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
   const nativeCache = new Map(); // cwd|エージェント -> nativeInstructions の結果（結果と取得状態）。パネルを開くたびに読み直す
-  let plyOpen = false;          // 指示の量の面の「Pleiad が足す分」を開いているか
+  let addedContextOpen = false;          // 指示の量の面の「Pleiad が足す分」を開いているか
   const findingsCache = new Map(); // 会話|場所|エージェント -> contextFindings の結果（結果と取得状態）。パネルを開くたびに計算し直す
   let issuesOpen = true;        // 「気になる所」を開いているか（最初は開く）
   let reviewing = null, reviewError = ''; // 「見直しを頼む」で会話を作っている途中か（二度押しで 2 つ作らない）・作れなかった理由
@@ -251,10 +251,10 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (openRemote) n.append(button(t('sessionContext.remote.open', { host: name }), 'btn lnk', () => openRemote()));
     return n;
   }
-  function kindBox(label, who, ply) {
+  function kindBox(label, who, isManaged) {
     const k = el('section', 'scx-kind');
     const head = el('div', 'cx-khead');
-    head.append(el('h4', null, label), el('span', 'scx-who' + (ply ? ' ply' : ''), who));
+    head.append(el('h4', null, label), el('span', 'scx-who' + (isManaged ? ' ply' : ''), who));
     k.append(head);
     return k;
   }
@@ -291,7 +291,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const props = {
       amount: a, estimated, unknown, parts, status: native ? nativeStatusInfo(native) : null,
       findings: findingsModel(found), review: askReview && rows.length ? reviewModel({ rows, amount: a, found, cwd: cwdOf(data) }) : null,
-      expanded: plyOpen, onExpand: open => { plyOpen = open; }, translate: t, number: (value, options) => fmt.number(value, options),
+      expanded: addedContextOpen, onExpand: open => { addedContextOpen = open; }, translate: t, number: (value, options) => fmt.number(value, options),
     };
     if (amountContent) amountContent.view.update(props);
     else {
@@ -428,14 +428,14 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
 
   function instructions(data) {
-    const ply = managed(data, 'instruction');
+    const isManaged = managed(data, 'instruction');
     const rows = data.report.entries.filter(e => e.kind === 'instruction');
     const given = rows.filter(e => e.status === 'supplied' || e.status === 'loaded' || e.status === 'native');
     const title = t('sessionContext.word.instruction');
-    const owner = ply ? t('sessionContext.instruction.who', { count: given.length }) : t('sessionContext.native');
-    const section = { title, owner, managed: ply };
+    const owner = isManaged ? t('sessionContext.instruction.who', { count: given.length }) : t('sessionContext.native');
+    const section = { title, owner, managed: isManaged };
     const amount = entry => Number.isFinite(entry.tokens) ? about(entry.tokens) : '';
-    if (!ply) {
+    if (!isManaged) {
       // Pleiad が同じ規則で探したもの（指示の量の「推定」の中身）。畳んで出す
       const part = nativeFound(data), found = part.value?.entries;
       return { ...section, hint: t('sessionContext.instruction.native', { agent: backendLabel() }), status: nativeStatusInfo(part),
@@ -453,11 +453,11 @@ export function setupSessionContext({ operations, preview, session, info, refres
         rows: left.map(e => ({ mark: '–', name: e.name, description: `${shortPath(dir(e.path))} · ${reasonOf(e)}` })) } : undefined };
   }
   function skills(data) {
-    const ply = managed(data, 'skill');
+    const isManaged = managed(data, 'skill');
     const rows = data.report.entries.filter(e => e.kind === 'skill');
     const offered = rows.filter(e => ['available', 'manual-only', 'loaded', 'native'].includes(e.status));
-    const section = { title: 'Skills', owner: ply ? t('sessionContext.skill.who', { count: offered.length }) : t('sessionContext.native'), managed: ply };
-    if (!ply) return { ...section, hint: t('sessionContext.skill.native', { agent: backendLabel() }) };
+    const section = { title: 'Skills', owner: isManaged ? t('sessionContext.skill.who', { count: offered.length }) : t('sessionContext.native'), managed: isManaged };
+    if (!isManaged) return { ...section, hint: t('sessionContext.skill.native', { agent: backendLabel() }) };
     // 使ったものを先に。多いので最初の数件だけ並べ、残りは畳む
     const sorted = [...offered.filter(e => e.status === 'loaded'), ...offered.filter(e => e.status !== 'loaded')];
     // 同じ名前の定義が複数あったとき、使わなかった方（core/context-runtime.mjs の markChoices）
@@ -530,15 +530,15 @@ export function setupSessionContext({ operations, preview, session, info, refres
     };
   }
   function mcp(data) {
-    const ply = managed(data, 'mcp');
+    const isManaged = managed(data, 'mcp');
     // off にしたのにエージェント自身の側を止められなかった行（nativeLock。作業場所の定義・リンクを作れない PC）も出す。
     // エージェントが自分でつなぐので「使う」側に置き、一覧と同じ鍵のアイコンと吹き出しで理由を出す
     const rows = data.report.entries.filter(e => e.kind === 'mcp' && (['connected', 'standby', 'starting', 'pending', 'needs-auth', 'failed', 'removed'].includes(e.status)
       || (e.status === 'excluded' && e.nativeLock)));
-    const section = { title: 'MCP', managed: ply, connectors: accountConnectors(data), owner: ply
+    const section = { title: 'MCP', managed: isManaged, connectors: accountConnectors(data), owner: isManaged
       ? t('sessionContext.mcp.who', { count: rows.filter(e => e.status !== 'removed' && e.status !== 'excluded').length })
       : t('sessionContext.native') };
-    if (!ply) return { ...section, ...nativeMcp(data) };
+    if (!isManaged) return { ...section, ...nativeMcp(data) };
     if (!rows.length) section.lead = t('sessionContext.mcp.none');
     const primaryFree = !data.changed?.differs;
     let waiting = false;
@@ -571,8 +571,8 @@ export function setupSessionContext({ operations, preview, session, info, refres
       // 同じ名前の定義が複数あったとき、どれを使ったか（core/context-runtime.mjs の markChoices）
       if (e.choice) row.extra = t('sessionContext.mcp.choice', { n: e.choice.others + 1, source: SOURCE[e.choice.source] ?? e.choice.source ?? '',
         by: e.choice.by === 'prefer' ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst') });
-      const fromPly = e.origins?.[0]?.source === 'ply';
-      if (e.status === 'needs-auth' && fromPly && e.auth === 'oauth' && !login?.done && !remote()) row.action = { label: t('sessionContext.mcp.login'), className: primaryFree ? 'btn btn-primary' : 'btn btn-quiet', run: () => startLogin(e.name) };
+      const fromPleiad = e.origins?.[0]?.source === 'ply';
+      if (e.status === 'needs-auth' && fromPleiad && e.auth === 'oauth' && !login?.done && !remote()) row.action = { label: t('sessionContext.mcp.login'), className: primaryFree ? 'btn btn-primary' : 'btn btn-quiet', run: () => startLogin(e.name) };
       if (e.status === 'needs-auth' && e.auth !== 'oauth') row.action = { label: t('sessionContext.mcp.openSettings'), className: 'btn', run: () => openPage('mcp', data) };
       if (unstopped && session()?.backend) row.lock = lockChip(session().backend, e.nativeLock, e.name);
       if (['needs-auth', 'failed', 'removed'].includes(raw.status) || pending) {
