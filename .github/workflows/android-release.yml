@@ -1,6 +1,6 @@
 # Android の署名済み APK を、main への push で Android に効く変更があったときに GitHub Release へ出す
 # （docs/android-releases.md）。新しい版を出したら、同じコミットの AAB を Google Play の
-# 内部テストへ上げてすぐ公開する（android-play.yml を呼ぶ。docs/android-releases.md「Google Play」）。
+# 内部テストへ上げてすぐ公開する（android-play.yml を呼ぶ。docs/android-releases.md）。
 #
 # デスクトップの更新とは干渉しない:
 # - デスクトップの自動更新（desktop/update-auth.cjs の newestRelease）はタグから `v` を外して

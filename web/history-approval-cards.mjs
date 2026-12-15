@@ -252,7 +252,7 @@ export function createHistoryApprovalCards({
   }
 
   /**
-   * 秘密情報の入力のカード（permission の secretRequest。、docs/design-system.md「秘密情報の入力のカード」）。
+   * 秘密情報の入力のカード（permission の secretRequest。、docs/design-system.md）。
    * AI が secrets.request で人に値を頼んだ。値は画面から保存先へ直に送り（secrets.answerRequest）、AI には保存した名前だけが後で届く。
    * カードは承認カードと同じ並びで、ターンが終わっても残る。保存・やめると 1 行に畳む。
    */

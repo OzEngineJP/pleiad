@@ -1,4 +1,4 @@
-// セッション検索（会話の本文まで）。画面・MCP・CLI が同じ search(input) を呼ぶ（docs/design.md「セッション検索」）。
+// セッション検索（会話の本文まで）。画面・MCP・CLI が同じ search(input) を呼ぶ（docs/design.md）。
 //
 // 方式: 本文はデータ置き場の別ファイル search-index.db（SQLite FTS5・2 字ずつの語。core/session-search-index.mjs）に持ち、
 // 語ごとに候補の発言を引いて、今までと同じ照合で確かめる（全部の語が字の連なりなら、候補がそのまま本物の一致なので確かめない）。
@@ -10,6 +10,7 @@
 // ほかは NFKC と小文字に畳んだ部分一致。場所は作業ディレクトリのフォルダー名だけに当てる。
 import { isInternalConversationMeta } from './channels/types.mjs';
 import { openSearchIndex, termQuery, exactInIndex } from './session-search-index.mjs';
+import { inWorkspace } from '../web/workspace-key.mjs';
 
 const DAY_MS = 86_400_000;
 // 新しさの減点の上限（30 日で 1、3 まで = 90 日以上は同じ）
@@ -609,7 +610,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     await start();
     const list = first ? rows : await refreshRows();
     const scope = list.filter((r) => !deleted.has(r.id) && passesFilters(r, f)
-      && (workspaceId === undefined || (r.workspaceId ?? null) === workspaceId));
+      && (workspaceId === undefined || inWorkspace(r, workspaceId)));
 
     // 探されている会話を先に読む。索引より新しい会話は少しだけ待って読み直す
     const pendingReads = [];

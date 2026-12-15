@@ -3,9 +3,9 @@ on:
   push:
     # v0.1.0（正式）のタグ。先行版（v0.2.0-beta.1）のタグは除く: 先行版は main の push で出し、publish がタグを App のトークンで作るので、
     # そのタグで二重に走らせない（正式版のタグは人が打つ）。android-v... と alpha-v...（α）のタグでも発火しない。
-    # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md「α 版」）
+    # α は main から手動で起こし、tag に統合ブランチ（integ/*）の alpha-v のタグを渡す（scripts/release-bump.mjs <X.Y.Z-alpha.N> --push が送ってから起こす。docs/desktop-releases.md）
     tags: ['v[0-9]*', '!v[0-9]*-beta.*']
-    # main への push（出荷物が変わるもの）は、そのたびに先行版（β）を出す。版の commit は作らない（docs/desktop-releases.md「先行版」）。
+    # main への push（出荷物が変わるもの）は、そのたびに先行版（β）を出す。版の commit は作らない（docs/desktop-releases.md）。
     # 出すかどうか・版は plan のジョブが決める（scripts/release-version.mjs）。出荷物が変わらない push では何も動かない
     branches: [main]
   workflow_dispatch:
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   # この run が何を出すかを決める。タグ・手動のときは渡されたタグをそのまま（mode=tag）、main の push のときは先行版にするかと版を決める（mode=auto。起点からの commit 数）。
   # 出せるのは、タグ・手動のときはリポジトリの持ち主と Repository Variable PLY_RELEASE_ACTORS（JSON の配列。例 ["tekalu1"]）にある人だけ。
-  # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md「自己署名の配布」）。
+  # 組織のリポジトリでは持ち主が組織になり、人の push と一致しないので、出す人を変数で決める（docs/desktop-releases.md）。
   # main に入った commit は、レビューと CI を通ったものだけなので、人は問わない。ほかのジョブはここ（source）が動いたときだけ動く
   plan:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || ((github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main'))
@@ -257,7 +257,7 @@ jobs:
           path: temporary/react-perf/comparison/*.json
   # 速さの比べ（compare:web）の判定。release-tests の 3 つの shard が測った block を集め、1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --judge）。
   # 測らないので Linux の小さな runner で足りる（npm ci も要らない）。試験の束が落ちても判定は出す（どこが遅いかを残す）。
-  # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md「α 版」）
+  # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md）
   release-ui-perf:
     needs: [source, ci-gate, release-tests]
     if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' }}
@@ -337,9 +337,7 @@ jobs:
       matrix:
         arch: [x64, arm64]
     name: mac-smoke (${{ matrix.arch }})
-    # x64 も Apple Silicon の runner で、x64 の Node（Rosetta 2）で回す（mac のジョブと同じ。Intel の runner を待たない）。
-    # 本物の x64 の Electron と node-pty の x64 のビルドを実行するので、公開前の x64 の検査は毎回省かない
-    runs-on: macos-15
+    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -372,17 +370,9 @@ jobs:
           fi
           [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo 'Checkout does not match the commit resolved by the source job'; exit 1; }
           [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ] || { echo 'Release tag moved after the source job resolved it'; exit 1; }
-      - name: Ensure Rosetta 2
-        if: matrix.arch == 'x64'
-        run: |
-          if ! arch -x86_64 /usr/bin/true 2> /dev/null; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-          arch -x86_64 /usr/bin/true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
-          architecture: ${{ matrix.arch }}
           cache: npm
       - run: npm ci
       # web/ の部品は npm run build:web が作る web/generated/（git に入れない）を読む。下の検査の suite にも web/ を読むもの（account で選ばれる web-account-models）があるので、test.yml・release-tests と同じく先に作る
@@ -400,7 +390,6 @@ jobs:
         run: |
           export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
           node -p "JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version })"
-          [ "$(node -p process.arch)" = "${{ matrix.arch }}" ] || { echo "Node is not ${{ matrix.arch }}"; exit 1; }
           node -e "require('node-pty')"
           node tests/run.mjs --jobs 2 desktop-updates account usage claude-login mcp-secret-store delegation-routing opencode-adopt devin backend-contract backend-common backend-registry backend-test-env context-owner-capability
       - name: macOS credential storage smoke
@@ -408,7 +397,7 @@ jobs:
         env:
           SMOKE_EXPECT_ENCRYPTED: "1"
         run: npm run test:safe-storage
-  # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md「macOS の配布」）。リポジトリの変数 PLY_MAC_RELEASE が on のときだけ走る。
+  # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md）。リポジトリの変数 PLY_MAC_RELEASE が on のときだけ走る。
   # 時間の大半は Apple の公証の待ちなので、CPU ごとのジョブに分けて並べる（PLY_MAC_ARCH。scripts/release-signing.cjs の macArchTargets）。
   # ci-gate・windows のジョブとも並んで走り、publish のジョブが両方の配布物を同じ下書きに入れてから公開する（immutable releases なので、公開した後には足せない）。
   # どれかが落ちたら publish は走らず、Windows だけで公開しない
@@ -423,9 +412,7 @@ jobs:
       matrix:
         arch: [x64, arm64]
     name: mac (${{ matrix.arch }})
-    # 両 CPU とも Apple Silicon の runner で作る。x64 は Intel の runner（macos-15-intel）が遅く台数も少なく、公開までの一番長い道（中央値 約 10 分）だった。
-    # x64 は x64 の Node（Rosetta 2）で npm ci・prepare-electron・electron-builder を回し、ネイティブ依存・Electron・app-builder を x64 のまま取る（下の「Build CPU」で Node の CPU を確かめる）
-    runs-on: macos-15
+    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
     # 手元（Apple Silicon）で 1 つの CPU の署名・公証・dmg・zip が約 4.5 分（2026-10-17）。公証の待ちは Apple 次第で揺れるので余裕を持たせる
     timeout-minutes: 45
     permissions:
@@ -465,33 +452,10 @@ jobs:
       # 同梱する Swift のヘルパー（scripts/build-computer-mac.cjs）を computer-mac-helper.yml と同じ Xcode で作る
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_16.4.app
-      # キャッシュの鍵は、選んだ Xcode そのものから作る（Xcode を変えるときに鍵の文字列を別に直さない）
-      - name: Xcode version
-        id: xcode
-        run: |
-          xcode_version="$(xcodebuild -version)"
-          version="$(printf '%s\n' "$xcode_version" | sed -n 's/^Xcode //p')"
-          build="$(printf '%s\n' "$xcode_version" | sed -n 's/^Build version //p')"
-          [ -n "$version" ] && [ -n "$build" ] || { echo "Could not read xcodebuild -version"; exit 1; }
-          echo "key=$version-$build" >> "$GITHUB_OUTPUT"
-      # x64 を Apple Silicon で作るには Rosetta 2 が要る（runner の image に入っていなければ入れる）
-      - name: Ensure Rosetta 2
-        if: matrix.arch == 'x64'
-        run: |
-          if ! arch -x86_64 /usr/bin/true 2> /dev/null; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-          arch -x86_64 /usr/bin/true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
-          architecture: ${{ matrix.arch }}
           cache: npm
-      # Node の CPU が配布物の CPU と同じこと（x64 で arm64 の Electron・ネイティブ依存を取ると、配布物が壊れる）
-      - name: Build CPU
-        run: |
-          node -p "JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version })"
-          [ "$(node -p process.arch)" = "$PLY_MAC_ARCH" ] || { echo "Node is not $PLY_MAC_ARCH"; exit 1; }
       - run: npm ci
       # 準備スクリプトはワークフローの commit から取る。古いタグには scripts/prepare-electron.mjs が無い。配布するソースは上の checkout のまま
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -502,28 +466,6 @@ jobs:
           persist-credentials: false
       - name: Prepare verified Electron
         run: node release-prep/scripts/prepare-electron.mjs --release
-      # 同梱する Swift のヘルパーは、ソース（desktop/computer/mac・scripts/build-computer-mac.cjs）・Xcode・CPU が同じなら作り直さない。
-      # 約 1〜2 分の swift build を省く。キャッシュは main（と手動実行・タグの実行が自分で作ったもの）から読める。
-      # 作るのはここ（node scripts/build-computer-mac.cjs。PLY_MAC_ARCH でその CPU の分だけ）で、electron-builder の beforePack は PLY_COMPUTER_HELPER_PREBUILT=1 のとき、置いてあるヘルパーが CPU に合えば作り直さない
-      - name: Cache Swift helper
-        id: helper
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: desktop/computer/mac/dist
-          key: computer-helper-mac-${{ matrix.arch }}-xcode${{ steps.xcode.outputs.key }}-${{ hashFiles('desktop/computer/mac/Package.swift', 'desktop/computer/mac/Sources/**', 'scripts/build-computer-mac.cjs') }}
-      # 先行ビルドで増やすのは、タグ側の beforePack が置いてあるヘルパーを再利用できるときだけ。
-      # PLY_COMPUTER_HELPER_PREBUILT を読まない古いタグでは、ここで作ると beforePack がもう一度作って遅くなるので、beforePack に任せる
-      - name: Check Swift helper reuse support
-        id: helper-reuse
-        run: |
-          if [ -f scripts/build-computer-mac.cjs ] && grep -q 'PLY_COMPUTER_HELPER_PREBUILT' scripts/build-computer-mac.cjs; then
-            echo 'supported=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'supported=false' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Build Swift helper
-        if: steps.helper.outputs.cache-hit != 'true' && steps.helper-reuse.outputs.supported == 'true'
-        run: node scripts/build-computer-mac.cjs
       # macOS 固有の実行環境の検査（Release environment smoke・credential storage smoke）は、別のジョブ mac-smoke に出した
       # App Store Connect の API キー（.p8）は中身を Secret に置き、electron-builder にはファイルの場所を渡す（scripts/release-signing.cjs）
       - name: Prepare notarization key
@@ -540,8 +482,6 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          # 上の「Build Swift helper」かキャッシュが置いたヘルパーをそのまま使う（beforePack が作り直さない）
-          PLY_COMPUTER_HELPER_PREBUILT: "1"
         # codesign のタイムスタンプ（Apple のサーバー）に届かないエラーのときだけ、dist-desktop を消して 120 秒・240 秒あけて最大 2 回やり直す。
         # 署名の後の公証には進んでいないので二重に出さない。ほかの失敗はそのまま落とす。古いタグのやり直しでも動くよう、包みはワークフローの commit（release-prep）から呼ぶ
         run: node release-prep/scripts/retry-on-codesign-timestamp.mjs --clean dist-desktop -- npm run desktop:dist -- --config electron-builder.release.cjs --mac --publish never
@@ -593,13 +533,9 @@ jobs:
       - name: Remove notarization key
         if: always()
         run: rm -f "$RUNNER_TEMP/apple-api-key.p8"
-      # x64 は Rosetta 2 の下で動かすので、最初の Electron の起動に約 75 秒かかる（release-ui-smoke.mjs の windowTimeoutMs）。
-      # 古いタグのスクリプトは 60 秒で止めるので、起動を待つ入口だけはワークフローの commit のものに付け替える。配布物とテスト素材はタグのものを使う
       - name: Packaged UI startup smoke
-        timeout-minutes: 8
-        run: |
-          cp release-prep/scripts/release-ui-smoke.mjs scripts/release-ui-smoke.mjs
-          node scripts/release-ui-smoke.mjs
+        timeout-minutes: 5
+        run: node scripts/release-ui-smoke.mjs
       # 組んだ commit の印。publish が source の commit と照らし、違えば公開しない（Release には載せない。publish-evaluation.ps1 は名前で選ぶ）
       - name: Record build commit
         run: git rev-parse HEAD > dist-desktop/source-commit.txt
@@ -712,7 +648,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native modules failed to load' }
           node tests/run.mjs computer-native desktop-updates
           if ($LASTEXITCODE -ne 0) { throw 'Release smoke tests failed' }
-      # Windows の配布は、リポジトリの変数 PLY_WINDOWS_SIGNING で選ぶ（docs/desktop-releases.md「無署名への移り方」）。
+      # Windows の配布は、リポジトリの変数 PLY_WINDOWS_SIGNING で選ぶ（docs/desktop-releases.md）。
       # none でなければ、今までどおり自己署名で署名する。none なら署名の秘密を 1 つも渡さずに無署名で作る
       - name: Sign, verify and build
         if: vars.PLY_WINDOWS_SIGNING != 'none'
@@ -896,9 +832,9 @@ jobs:
           # BUILD-INFO.json の signing と、無署名のときの確かめ（windows のジョブの配布物と食い違えば止まる）
           PLY_WINDOWS_SIGNING: ${{ vars.PLY_WINDOWS_SIGNING == 'none' && 'none' || '' }}
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG
-  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。α（alpha-v のタグ）では起こさない（docs/desktop-releases.md「α 版」）。
+  # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。α（alpha-v のタグ）では起こさない（docs/desktop-releases.md）。
   # 版は名指ししない: 古いタグのやり直しで本番が後戻りしないよう、Plus 側が公開済みの最新を選ぶ。
-  # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md「Plus への通知」）。
+  # トークンは Plus の Actions の起動だけができるもの（docs/desktop-releases.md）。
   # 秘密を使うので site-rebuild と同じく publish から分け、権限も checkout も持たず、release の環境に置く。
   # 起こせなくても公開は済んでいて Plus の毎時の定時が拾うので、警告だけにする
   plus-app-release:

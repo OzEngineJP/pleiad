@@ -16,8 +16,9 @@ const running = { state: 'running', relayHostId: HOST, relayHostKey: KEY, relayU
 
 export default async function (tAssert) {
   const ok = (label, cond, detail) => tAssert.ok(label, cond, detail);
-  ok('個人のワークスペースの id だけ通す', personalTenantId({ tenants: [{ kind: 'org', id: TENANT }, { kind: 'personal', id: TENANT }] }) === TENANT
-    && personalTenantId([{ kind: 'personal', id: 'nope' }]) === null
+  ok('個人のワークスペースの id だけ通す', personalTenantId({ tenants: [{ kind: 'org', id: TENANT }, { kind: 'personal', id: TENANT, own: true }] }) === TENANT
+    && personalTenantId([{ kind: 'personal', id: 'nope', own: true }]) === null
+    && personalTenantId([{ kind: 'personal', id: TENANT }]) === null
     && personalTenantId(null) === null);
 
   ok('Plus に入っていなければクラウドのまとまりは出さない',

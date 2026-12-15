@@ -77,7 +77,7 @@ export default async function (t) {
       appApi: { browser: 1 },
       preferredTenant: 'personal',
       tenants: [
-        { id: 'personal', kind: 'personal', name: 'Personal' },
+        { id: 'personal', kind: 'personal', own: true, name: 'Personal' },
         { id: 'team-a', kind: 'organization', name: 'Team A' },
       ],
     };

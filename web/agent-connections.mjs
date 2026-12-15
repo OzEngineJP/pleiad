@@ -248,7 +248,7 @@ export function createAgentAuthentication(dependencies) {
   }
 
   /**
-   * ターンがログインの期限切れ（401）で失敗した行を、何が切れたかの一文と直す入口にする（docs/design-system.md「ログインの期限切れ」）。
+   * ターンがログインの期限切れ（401）で失敗した行を、何が切れたかの一文と直す入口にする（docs/design-system.md）。
    * CLI のログインなら、設定の行にも期限切れを出す（server も覚えている。開いていない窓は次の authStatus で知る）
    */
   function authFailureRow(node, ev) {
@@ -371,7 +371,7 @@ export function createAgentAuthentication(dependencies) {
   }
 
   // ---------------------------------------------------------------- 入力欄の combo
-  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
+  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md）。
 
   /**
    * 互換の接続先の会話で Web 検索が失敗したら、そのカードに理由を一文足す（画面 4）。

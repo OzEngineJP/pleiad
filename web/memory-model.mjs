@@ -1,4 +1,4 @@
-// 毎晩の整理の状態の決まり（DOM に触れない。設定 › bot と、bot のページの「毎晩の整理: …」の導線が使う。docs/design-system.md「設定 › bot」）。
+// 毎晩の整理の状態の決まり（DOM に触れない。設定 › bot と、bot のページの「毎晩の整理: …」の導線が使う。docs/design-system.md）。
 // 材料は memory.learnStatus の返り（core/ops/memory.mjs）と、整理に使うエージェントの受動のログイン状態（probe なし）。
 // 検査は tests/unit/memory-model.mjs。
 import { shortTime } from './channels/bot-model.mjs';

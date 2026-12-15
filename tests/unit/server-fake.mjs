@@ -526,7 +526,7 @@ async function readyCase(t, scratch) {
 }
 
 /**
- * host が消えたまま戻らなかったとき（design.md §8.5 の猶予切れ）。
+ * host が消えたまま戻らなかったとき（design.md の猶予切れ）。
  * 既定では打ち切らないので、PLEIAD_GRACE_MS を明示したときだけの挙動。
  *
  * 承認を聞かれたところで切ると、サーバは猶予のあいだ黙って待つ。

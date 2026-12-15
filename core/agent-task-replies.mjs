@@ -1,5 +1,5 @@
 // pleiad_agents（依頼元の AI）へ返す委譲タスクの形。記録・画面・リモートの便りは詳しい形のままにし、
-// この境目だけ依頼の写しと振り分けの内訳を畳む（docs/specs/host.md「委譲と通知」）。
+// この境目だけ依頼の写しと振り分けの内訳を畳む（docs/specs/host.md）。
 
 const clip = (value, max = 300) => typeof value === 'string' && value.length > max ? `${value.slice(0, max)}…` : value ?? null;
 

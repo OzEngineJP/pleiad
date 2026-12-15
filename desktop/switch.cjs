@@ -330,13 +330,13 @@ function waitForReady(link, timeoutMs) {
 /**
  * main の部品から effects を組む。
  *   link      S1 につながっている ServerLink（S2 にも同じ包みでつなぐ。'message' の登録が残る）
- *   ready     S1 の ready（port・token・runtimeKey。S2 は同じトークン・ポートで起こす。design.md §8）
+ *   ready     S1 の ready（port・token・runtimeKey。S2 は同じトークン・ポートで起こす。design.md）
  *   prepared  この版の実行場所（chooseServer の prepared）
  *   ask / reload / restart / fallback / failed  main の窓と互換性ダイアログ（main.cjs が渡す）
  *   rearm     同じ包みにつなぎ直した後に呼ぶ（main.cjs が once('exit') の見張りを付け直す）
  */
 function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, execPath, systemLocale = '', cwd, env = process.env,
-  request, ask, reload, restart, fallback, failed, rearm = () => {}, canRetry, log = () => {},
+  request, ask, reload, restart, fallback, failed, rearm = () => {}, canRetry, queuedResumeVersion = '', log = () => {},
   boot = require('./server-boot.cjs'), job = () => require('./job.cjs'), runtimeLib = () => require('./runtime.cjs'), check = runCompatCheck, fetchClaudeSdk = runClaudeSdkFetch,
   alive = pid => boot.isAlive(pid), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => Date.now(),
   stopTimeoutMs = STOP_TIMEOUT_MS, readyTimeoutMs = READY_TIMEOUT_MS,
@@ -347,7 +347,8 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
   let early = null;
   const launchOf = (runtime, mode) => {
     const env2 = boot.serverEnv({ baseEnv: env, agentBrowserDir: runtime.agentBrowserDir, root: runtime.root, key: runtime.key, logFile: boot.serverLogFile(runtime.root),
-      port: ready.port, token: ready.token, systemLocale, execPath, resourcesPath, stableCliEnv: runtimeLib().stableCliEnv({ execPath, resourcesPath, runtimeRoot: runtime.root }) });
+      port: ready.port, token: ready.token, systemLocale, execPath, resourcesPath, stableCliEnv: runtimeLib().stableCliEnv({ execPath, resourcesPath, runtimeRoot: runtime.root }),
+      queuedResumeVersion: typeof queuedResumeVersion === 'function' ? queuedResumeVersion() : queuedResumeVersion });
     return boot.launchServer({ mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: env2 });
   };
 
@@ -391,7 +392,7 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
     // 実行中のターンは保持役が引き継ぐので、preserveTurns: true で取る（main の lifecycle と同じ）。付けないと、サーバーは実行中のターンを
     // 全部「引き継げない」と数えて断る（core/server.mjs の update-lock）。引き継げない会話（記録の欠け・付け直せないバックエンド）は今までどおり断られ、
     // createSwitch が間隔を置いてやり直す
-    lock: () => request('update-lock', { preserveTurns: true }),
+    lock: () => request('update-lock', { preserveTurns: true, resumeQueued: true }),
     canRetry,
     unlock: () => { link.postMessage({ type: 'update-unlock' }); },
     async prelaunch(runtime, mode) {
@@ -481,16 +482,18 @@ function pendingNotice(snap) {
 function startSwitch({ linked, ready, resourcesPath, log = () => {}, readManifest = dir => require('./runtime-manifest.cjs').readManifest(dir), ...rest }) {
   const { shortBuildHash } = require('./runtime-manifest.cjs');
   const server = { appVersion: ready.appVersion ?? linked.link.serverInfo?.appVersion ?? '', build: ready.build ?? null };
+  let targetVersion = '';
   const target = async () => {
     try {
       const manifest = await readManifest(path.join(resourcesPath, 'app'));
+      targetVersion = manifest.appVersion;
       return { appVersion: manifest.appVersion, build: shortBuildHash(manifest.buildHash) };
     } catch (error) {
       log(`the manifest of this version could not be read (${errorText(error)}): not switching`);
       return null;
     }
   };
-  const effects = createSwitchEffects({ link: linked.link, ready, prepared: linked.prepared, resourcesPath, log, ...rest });
+  const effects = createSwitchEffects({ link: linked.link, ready, prepared: linked.prepared, resourcesPath, log, queuedResumeVersion: () => targetVersion, ...rest });
   const control = createSwitch({ server, target, effects, log });
   logStates(control, log);
   control.run().catch(error => log(`switching failed: ${errorText(error)}`));

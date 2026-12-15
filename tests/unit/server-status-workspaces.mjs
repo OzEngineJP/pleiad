@@ -25,7 +25,7 @@ export default async function (t) {
   plus.route('GET', '/v1/tenants', async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ tenants: [
-      { id: PERSONAL, kind: 'personal', name: 'Personal', role: 'owner', plan: 'plus' },
+      { id: PERSONAL, kind: 'personal', own: true, name: 'Personal', role: 'owner', plan: 'plus' },
       { id: TEAM_A, kind: 'organization', name: 'Team A', role: 'owner', plan: 'plus' },
       { id: TEAM_B, kind: 'organization', name: 'Team B', role: 'owner', plan: 'plus' },
     ] }));

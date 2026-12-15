@@ -1,6 +1,7 @@
 import { isHostId } from './host-ref.mjs';
 import { createSlowClient } from './slow-client.mjs';
 import { createPlusHostTransport } from './plus-host-transport.mjs';
+import { ownPersonalTenant } from './workspace-key.mjs';
 
 /**
  * Workspace data uses the host's authenticated HTTP channel.
@@ -135,7 +136,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
       const tenant = (requested ? account.tenants.find(item => item.id === requested.toLowerCase()) : null)
         ?? (savedWorkspace ? account.tenants.find(item => item.id === savedWorkspace) : null)
         ?? account.tenants.find(item => item.id === account.preferredTenant)
-        ?? account.tenants.find(item => item.kind === 'personal') ?? account.tenants[0];
+        ?? ownPersonalTenant(account.tenants) ?? account.tenants[0];
       if (uid && tenant?.id) {
         try { workspaceStorage()?.setItem(PLUS_WORKSPACE_KEY, JSON.stringify({ uid, tenantId: tenant.id })); } catch {}
       }

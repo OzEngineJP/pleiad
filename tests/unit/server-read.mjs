@@ -1,4 +1,4 @@
-// 完了の確認（既読）はホストに 1 つ。別の窓・別の端末（リモート）から見ても同じ（docs/design.md「完了・未確認」）。
+// 完了の確認（既読）はホストに 1 つ。別の窓・別の端末（リモート）から見ても同じ（docs/design.md）。
 // fake バックエンドでサーバーを立て、2 本の WebSocket で確かめる。LLM もネットワークも要らない。
 import fs from "node:fs/promises";
 import os from "node:os";

@@ -1,5 +1,5 @@
 // 端末（デスクトップ版）のローカルのサーバーの側: この PC の AI から、リモートのホストへ作業を任せる
-// （docs/specs/host.md「リモートのホストへ任せる」、docs/specs/remote-relay.md）。
+// （docs/specs/host.md、docs/specs/remote-relay.md）。
 //
 //   parentPortRemoteAgent(port)   main との口。ホストへの依頼（request）・人の答え（answer）・経過の読み出し（view）・つなぎ直しの同期（sync）と、ホストの便りの受け取り
 //   createRemoteDelegation(deps)  pleiad_delegate の host・ホストのタスクの写し（agent-tasks の host の行）の追跡と追いつき・中継された承認のカード

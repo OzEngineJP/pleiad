@@ -50,7 +50,7 @@ const peopleCatalog = [
 ];
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
-// 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus の docs/ops/workspace-page-sync.md の取り決め）が本文に持てるブロック。
+// 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus 側の workspace-page-sync の文書の取り決め）が本文に持てるブロック。
 // 画像・ファイル・Mermaid・Markdown の表・リンクしたビュー（databaseView）・子ページ・ノートテイカーを含む。それ以外は 400（unsupported_block）、
 // 持たない属性は unsupported_attr、形の誤りは invalid_attr、新しく書いた参照が読めない所を指すと invalid_reference
 // （本物はどれも 400 bad_request で、理由は線に出ない。この偽は理由を WorkspaceError の message に残す）
@@ -175,7 +175,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   fs.mkdirSync(dataDir, { recursive: true });
   const workspaceId = crypto.randomUUID();
   // ワークスペースの一覧（入れた順に GET /v1/tenants が返す）。個人は state.stage をそのまま使う（今までの試験が触る口）
-  const primary = { tenantId, workspaceId, dataDir, name: 'Personal', kind: 'personal', role: 'owner',
+  const primary = { tenantId, workspaceId, dataDir, name: 'Personal', kind: 'personal', role: 'owner', own: true,
     get stage() { return state.stage; } };
   const workspaces = new Map([[tenantId, primary]]);
   const extraDirs = [];
@@ -227,7 +227,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   /** 所属が外れた（組織から抜けた・ゲストの共有が解かれた）ことにする。中身は残す */
   const removeWorkspace = id => workspaces.delete(id);
   /** ブラウザー版のセッションが知る所属（GET /session と、作った後の POST /session/workspaces が返す形） */
-  const sessionTenants = () => [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role,
+  const sessionTenants = () => [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role, own: item.own === true,
     ...(item.deleteAt && { deleteAt: item.deleteAt }) }));
   const structural = new Set(['createPage', 'createDatabase', 'deletePage', 'movePage', 'restorePage', 'saveDefinition']);
   const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
@@ -378,7 +378,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
 
   plus.route('GET', '/v1/tenants', (req, res) => bearer(req)
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
-      role: item.role, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
+      role: item.role, own: item.own === true, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
   // PC 版が読むワークスペース別の一覧。GET /v1/hosts と同じ登録から、ここにつないだ PC だけを返す。
   plus.route('GET', new RegExp('^/v1/tenants/[^/]+/host-catalog$'), (req, res, url) => {

@@ -5,6 +5,7 @@
 //   - 終了した A は結果を書かない・通知しない（結果は起動した B が 1 回だけ書く）
 //   - 途中送信で渡している最中の追加指示（sending）は claim として引き継ぎ、渡った合図（steered）で配送済みにする。合図なしで終われば待機へ戻して次のターンで 1 回
 //   - 付け直せなかった子は停止確認に従う。取り消しの最中（cancelling）のタスクは、付け直しても cancelled で終わる
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,7 +28,9 @@ export default async function(t) {
     prepare: async (_owner, a) => ({ sessionId: `child-${++seq}`, backend: a.backend }),
     execute: async (task, prompt, signal) => {
       executed.push([task.taskId, prompt]);
-      return execute ? execute(task, prompt, signal) : new Promise(resolve => {
+      if (execute) return execute(task, prompt, signal);
+      if (signal.aborted) return { outcome: 'aborted' };
+      return new Promise(resolve => {
         hands.set(task.taskId, () => {});
         signal.addEventListener('abort', () => resolve({ outcome: 'aborted' }), { once: true });
       });
@@ -194,7 +197,7 @@ export default async function(t) {
     b = null;
 
     // ---- 更新の門が数える子（restartBlockers）。返答を終えて保持役のジョブだけを待つ子（handover が true）は止めない。
-    //      付け直さない更新（preserve: false）は handover を見ない（docs/specs/host.md「更新の前の知らせ」）
+    //      付け直さない更新（preserve: false）は handover を見ない（docs/specs/host.md）
     a = await open({});
     const id7 = await start(a, 'work7');
     const blockers7 = a.restartBlockers();
@@ -238,6 +241,67 @@ export default async function(t) {
     t.ok('結果は引き継いだ側の返答で 1 回だけ確定し、完了通知も 1 回', b.get(id9).result === 'job ended'
       && delivered.filter(x => x[0] === id9).length === 1 && !executed.some(x => x[0] === id9 && x[1] !== 'work9'), JSON.stringify(delivered));
     t.ok('引き継いだ後は waitingAdoptions に載らない', b.waitingAdoptions().length === 0);
+
+    await b.close();
+    b = null;
+
+    // ---- 返答を終えた子がホストに任せた孫だけを待っている: 更新を止めず、起動の復元でも interrupted にしない
+    a = await open({});
+    const id11 = await start(a, 'waits remote grandchild');
+    const session11 = a.get(id11).sessionId;
+    const remote11 = `ply-task-${randomUUID()}`;
+    await a.adopt({ taskId: remote11, parentSessionId: session11, host: { hostId: 'h1', name: 'host' }, title: 'remote grandchild', task: 'remote', status: 'running' }, 'ja');
+    const handover11 = task => task.taskId === id11;
+    t.ok('ホストに任せた孫だけを待つ子は更新を止めない', a.restartBlockers({ handover: handover11 }).length === 0,
+      JSON.stringify(a.restartBlockers({ handover: handover11 })));
+    await a.close();
+    a = null;
+    b = await open({ execute: async () => { throw new Error('execute は呼ばれない'); } });
+    t.ok('ホストに任せた孫だけを待つ子は起動の復元で running のまま', b.get(id11).status === 'running'
+      && b.waitingAdoptions().some(x => x.taskId === id11) && b.get(remote11).status === 'running', JSON.stringify({ child: b.get(id11).status, remote: b.get(remote11).status }));
+    await b.close();
+    b = null;
+
+    // ---- 引き継げないローカル孫を待つ子は、handover が true でも止める
+    a = await open({});
+    const id12 = await start(a, 'waits local grandchild');
+    const session12 = a.get(id12).sessionId;
+    const grandchild12 = (await a.call(session12, 'pleiad_delegate', { backend: 'fake', task: 'unheld grandchild' })).taskId;
+    await until(() => a.get(grandchild12).status === 'running');
+    const blockers12 = a.restartBlockers({ handover: task => task.taskId === id12 }).map(x => x.taskId);
+    t.ok('引き継げないローカル孫を待つ子は更新を止める', blockers12.includes(id12) && blockers12.includes(grandchild12), JSON.stringify(blockers12));
+    await a.close();
+    a = null;
+
+    // ---- 次のサーバーが待ち行列を復元するときだけ、queued の孫は引き継げる
+    let canStart13 = true;
+    a = await open({ canStart: () => canStart13 });
+    const id13 = await start(a, 'waits queued grandchild');
+    const session13 = a.get(id13).sessionId;
+    canStart13 = false;
+    const grandchild13 = (await a.call(session13, 'pleiad_delegate', { backend: 'fake', task: 'queued grandchild' })).taskId;
+    await until(() => a.get(grandchild13)?.status === 'queued');
+    t.ok('queued の孫を復元しない更新では、待つ子は門を止める',
+      a.restartBlockers({ handover: task => task.taskId === id13 }).some(x => x.taskId === id13), JSON.stringify(a.restartBlockers({ handover: task => task.taskId === id13 })));
+    t.ok('queued の孫を復元する更新では、待つ子は門を止めない',
+      !a.restartBlockers({ handover: task => task.taskId === id13, resumeQueued: true }).some(x => x.taskId === id13 || x.taskId === grandchild13), JSON.stringify(a.restartBlockers({ handover: task => task.taskId === id13, resumeQueued: true })));
+    await a.close();
+    a = null;
+
+    // ---- 保持役に載らない pleiad_shell のジョブが 1 度でも走った子は、クラッシュ後の孫待ち復元に入れない
+    a = await open({});
+    const id14 = await start(a, 'shell and remote grandchild');
+    const session14 = a.get(id14).sessionId;
+    await a.shellJob(session14, 'sh-unheld', { unheld: true });
+    const remote14 = `ply-task-${randomUUID()}`;
+    await a.adopt({ taskId: remote14, parentSessionId: session14, host: { hostId: 'h1', name: 'host' }, title: 'remote grandchild', task: 'remote', status: 'running' }, 'ja');
+    await a.close();
+    a = null;
+    b = await open({ execute: async () => { throw new Error('execute は呼ばれない'); } });
+    t.ok('未保持のシェルジョブの印がある子は、ホスト孫がいても復元せず interrupted になる',
+      b.get(id14).status === 'interrupted' && !b.waitingAdoptions().some(x => x.taskId === id14), JSON.stringify({ child: b.get(id14), waiting: b.waitingAdoptions() }));
+    await b.close();
+    b = null;
   } finally {
     await a?.close().catch(() => {});
     await b?.close().catch(() => {});

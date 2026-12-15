@@ -1,4 +1,4 @@
-// Google Play へ上げるワークフロー（.github/workflows/android-play.yml、docs/android-releases.md「Google Play」）。
+// Google Play へ上げるワークフロー（.github/workflows/android-play.yml、docs/android-releases.md）。
 // android-release.yml が新しい版の後に呼ぶ形と、GitHub Release へ APK を出す android-release.yml と、版の決め方・署名鍵・アクションの版がずれていないことを突き合わせ、
 // 入力と Secrets を確かめる手順（Check inputs and secrets）を bash で実際に流す。Play も GitHub も呼ばない。
 import fs from 'node:fs';

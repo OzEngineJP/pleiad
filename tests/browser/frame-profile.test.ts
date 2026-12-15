@@ -121,7 +121,7 @@ test('opening the storage setting goes to Plus\'s plus-storage item inside the f
 test('opening billing for a named organization goes to that organization\'s destination, not to the frame\'s billing item of another one', async () => {
   const owner = (id: string) => ({ id, kind: 'organization', role: 'owner' });
   const loadSession = vi.fn(async () => ({ manifest: { api: { settings: 1 } }, tenant: owner('tenant-a'),
-    account: { appApi: { settings: 1 }, billingEnabled: true, tenants: [{ id: 'tenant-p', kind: 'personal', role: 'owner' }, owner('tenant-a'), owner('tenant-new')] } }));
+    account: { appApi: { settings: 1 }, billingEnabled: true, tenants: [{ id: 'tenant-p', kind: 'personal', own: true, role: 'owner' }, owner('tenant-a'), owner('tenant-new')] } }));
   const asked: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(url); return { ok: false, status: 503 }; }));
   const { frame, store } = startFrame({ loadSession });

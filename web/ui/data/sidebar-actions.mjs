@@ -1,4 +1,5 @@
 import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, onCurrentWorkspace, workspaceClaim } from '../../current-workspace.mjs';
+import { storedWorkspace } from '../../workspace-key.mjs';
 import { isOwnHost, ownHostId } from '../../host-ref.mjs';
 
 /**
@@ -15,7 +16,7 @@ export function createSidebarActions(request, hostTargets = () => []) {
   const sendFanout = (command, args, workspaceId) => {
     const claim = workspaceId === undefined ? workspaceClaim() : { workspaceId };
     for (const target of hostTargets() ?? []) {
-      if (!target?.id || isOwnHost(target.id) || target.askable === false || !hostInWorkspace(target, claim.workspaceId ?? null)) continue;
+      if (!target?.id || isOwnHost(target.id) || target.askable === false || !hostInWorkspace(target, storedWorkspace(claim.workspaceId))) continue;
       request(command, { ...args, ...claim, hostId: target.id }).catch(() => {});
     }
   };

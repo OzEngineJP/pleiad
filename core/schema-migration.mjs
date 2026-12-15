@@ -1,6 +1,6 @@
 // データ置き場の形式 1 → 2 の移行。形式 1 は記録ごとの JSON ファイル、形式 2 は SQLite（pleiad.db）。
 //
-// 手順（docs/desktop-releases.md「適用とデータ保護」）。起動時、書き込みを始める前に 1 回だけ走る:
+// 手順（docs/desktop-releases.md）。起動時、書き込みを始める前に 1 回だけ走る:
 //   1. 対象の JSON を <data>/backup-schema1-<日時>/ へ写す
 //   2. 作りかけの pleiad.db があれば消し、新しい DB に取り込む
 //   3. DB から読み戻して、元の JSON と突き合わせる（1 つでも違えば失敗）

@@ -1,4 +1,4 @@
-// 脇の置き場所の木（docs/design-system.md「脇」）。一時チャットは状態へドラッグ、チャンネルは行のメニュー。
+// 脇の置き場所の木（docs/design-system.md）。一時チャットは状態へドラッグ、チャンネルは行のメニュー。
 // web/side.mjs を dom-stub で実際に描き、行の dragstart → 節の dragover → drop で onSetStatus が呼ばれるまで確かめる。
 // onSetStatus からサーバーへの振り分け（スレッドの行 id → channels.setThreadStatus。会話は今までどおり setStatus）は、
 // web/client.mjs の該当部分を vm で走らせて確かめる（tests/unit/sidebar-client-moves.mjs と同じやり方）。
@@ -300,7 +300,7 @@ export default async function (t) {
     } finally { d.restore(); }
   }
 
-  // ---- チャンネルの長い名前（docs/design-system.md「スレッドの行」）。名前は 2 行で切れても全文をツールチップに持ち、
+  // ---- チャンネルの長い名前（docs/design-system.md）。名前は 2 行で切れても全文をツールチップに持ち、
   //      bot の面の絞り込みの「長い名前をすべて表示」で #groups.full-names を切り替え、端末に残す
   for (const prefs of [{}, { fullNames: true }]) {
     const d = installDom(prefs);
@@ -387,7 +387,7 @@ export default async function (t) {
     t.ok('チャンネルの ⋮ は設定とアーカイブだけ', JSON.stringify(labels({ id: 'c1', name: 'dev' })) === JSON.stringify(['チャンネルの設定', 'アーカイブ']), JSON.stringify(labels({ id: 'c1', name: 'dev' })));
   }
 
-  // ---- 並びは新しい順だけ。状態が長く動いていない会話も浮かせず、印（◌ と日数）も出さない（docs/design-system.md §4.1「行」）
+  // ---- 並びは新しい順だけ。状態が長く動いていない会話も浮かせず、印（◌ と日数）も出さない（docs/design-system.md）
   const orderDom = installDom();
   try {
     const side = createSide({});
@@ -422,7 +422,7 @@ export default async function (t) {
       && !root.textContent.includes('compaction.'));
   } finally { compactDom.restore(); }
 
-  // ---- 畳んだ器の要約は印だけ。状態ごとの件数は出さない（docs/design-system.md §4.1「グループの要約」）
+  // ---- 畳んだ器の要約は印だけ。状態ごとの件数は出さない（docs/design-system.md）
   const sumDom = installDom();
   try {
     const side = createSide({});
@@ -563,7 +563,7 @@ export default async function (t) {
     }
   }
 
-  // ---- 「状態を変更」の候補は、脇の見出しと同じもの・同じ順だけ（side.statusChoices。docs/design-system.md §4.1「状態の候補」）
+  // ---- 「状態を変更」の候補は、脇の見出しと同じもの・同じ順だけ（side.statusChoices。docs/design-system.md）
   for (const prefs of [{}, { filter: { status: 'A' } }, { filter: { backends: ['codex'] } }]) {
     const d = installDom(prefs);
     try {

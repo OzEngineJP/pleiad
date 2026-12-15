@@ -641,7 +641,7 @@ function reader(tenants: unknown[], current: string, href = 'https://plus.exampl
   return { reader: createPlusWorkspaceReader(app as never, { location, fetch: send as never }), location, send };
 }
 const memberships = [
-  { id: 't-me', kind: 'personal', name: 'Personal', role: 'owner' },
+  { id: 't-me', kind: 'personal', own: true, name: 'Personal', role: 'owner' },
   { id: 't-acme', kind: 'organization', name: 'Acme', role: 'admin' },
   { id: 't-ext', kind: 'organization', name: 'Partner', role: 'guest' },
 ];

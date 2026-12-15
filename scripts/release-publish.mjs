@@ -6,7 +6,7 @@ import { verifyPublished } from './release-feed.mjs';
 import releaseChannel from '../desktop/release-channel.cjs';
 const [mode, directory] = process.argv.slice(2);
 const tag = process.env.RELEASE_TAG, repo = process.env.GH_REPO;
-// タグは v<版>（安定版・β）か alpha-v<版>（α）。β・α は prerelease で出し、Latest にしない（docs/desktop-releases.md「α 版」）
+// タグは v<版>（安定版・β）か alpha-v<版>（α）。β・α は prerelease で出し、Latest にしない（docs/desktop-releases.md）
 const version = releaseChannel.versionOfTag(tag);
 if (!version || !/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !process.env.GH_TOKEN) throw new Error('Release tag, repository and token required');
 const prerelease = releaseChannel.releaseKind(version) !== 'stable';

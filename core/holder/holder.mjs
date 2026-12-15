@@ -1,4 +1,4 @@
-// ターンの保持役の本体（無停止の更新 段階 2 の 2a。docs/specs/desktop.md、plan.md「2a 保持役」）。
+// ターンの保持役の本体（無停止の更新 段階 2 の 2a。docs/specs/desktop.md）。
 // エージェントの CLI を子として起こし、stdin・stdout・stderr と終了コードを持つ。サーバーが入れ替わっても子は止まらない。規約は core/holder/protocol.mjs。
 //   - 子の stdout・stderr は、親が居ても居なくても、親が読んでいなくても**常に読む**（読まないと CLI が止まる。stage0-claude §5）。行ごとに通番を振って記録する
 //   - 記録は、印（mark）と ack より前を捨てる。上限（maxRecordBytes）を超えたら古い行から捨てて truncated を立てる
@@ -519,7 +519,7 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     });
 
     function handshake(hello) {
-      // 秘密が合うまでは何も返さない（パイプの既定の権限は同じ利用者以外にも開いているかもしれない。design.md §4.2）
+      // 秘密が合うまでは何も返さない（パイプの既定の権限は同じ利用者以外にも開いているかもしれない。design.md）
       if (hello?.t !== 'hello' || typeof hello.secret !== 'string' || !sameSecret(hello.secret, secret)) { log('rejected a connection: bad hello'); return void socket.destroy(); }
       const base = { range, generation, appVersion, pid: process.pid };
       if (hello.role !== 'server' || !validRange(hello.protocol) || hello.protocol[1] < range[0] || hello.protocol[0] > range[1]) {

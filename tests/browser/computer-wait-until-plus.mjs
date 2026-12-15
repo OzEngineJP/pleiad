@@ -1,5 +1,5 @@
 // 設定 › 操作の権限の「wait_until の問いに使うキー」（Pleiad Plus / OpenRouter / 使わない）と、
-// 会話の行の「未確認」を実ブラウザーで確かめる（2026-11-13、docs/specs/desktop.md「wait_until の待ち方」）。
+// 会話の行の「未確認」を実ブラウザーで確かめる（2026-11-13、docs/specs/desktop.md）。
 // 偽の Plus（tests/lib/fake-plus.mjs）と fake のバックエンドだけと話す。データ置き場は一時ディレクトリ。
 // 実行: node tests/browser/computer-wait-until-plus.mjs   （WU_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import '../lib/source-read-guard.cjs';

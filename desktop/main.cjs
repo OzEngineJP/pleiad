@@ -49,7 +49,7 @@ const { attachComputerService, withPerMonitorDpi } = require('./computer/service
 const { loadWin32 } = require('./computer/win32.cjs');
 // macOS の層（Swift のヘルパーに頼む）
 const { loadMac } = require('./computer/mac.cjs');
-// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/specs/web.md「OS ごとの層」）
+// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/specs/web.md）
 const { createChromeOs, attachChromeOs } = require('./chrome-os/index.cjs');
 const { attachChromePill } = require('./chrome-pill.cjs');
 const { createWorkerMessages } = require('./worker-messages.cjs');
@@ -460,7 +460,7 @@ async function chooseLinkedServer(portFile, queuedResumeVersion) {
   }
 }
 
-/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる（design.md §8） */
+/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる（design.md） */
 async function reloadWindow(next, portFile) {
   serverReady = next;
   origin = `http://127.0.0.1:${next.port}`;
@@ -901,7 +901,7 @@ async function boot() {
   // 記録は userData/logs/updater.log に残す。トークンと配信の署名付きの URL は伏せて書く（desktop/update-log.cjs）
   autoUpdater.logger = bootLogger = createUpdateLog(path.join(app.getPath('userData'), 'logs', 'updater.log'));
   for (const line of pendingServerLog.splice(0)) bootLogger.info?.(`[server] ${line}`);
-  // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md「自動更新」）
+  // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md）
   const pkg = require('../package.json');
   // 内部名を変える前の版の更新の置き場（%LOCALAPPDATA%\agent-host-updater）はもう使わないので消す（データには触れない）
   try { if (removeLegacyUpdaterCache({ packageName: pkg.name })) log('removed the legacy updater cache'); } catch { /* 片付けの失敗で起動を止めない */ }
@@ -947,7 +947,7 @@ async function boot() {
           throw new Error(retrying ? t('lifecycle.serverVersionRetry', versions) : t('lifecycle.serverVersionPending', versions));
         }
         if (quitting || exitInProgress || crashRestarting || serverSwitch?.replacing) throw new Error(t('update.busy'));
-        const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked) });
+        const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked), resumeQueued: Boolean(linked) }, { timeoutMs: 18000 });
         if (!result.ok) {
           blockers = Array.isArray(result.sessions) ? result.sessions : [];
           throw new Error(linked ? t('lifecycle.blocked', { reason: result.reason }) : t('update.blocked', { reason: result.reason }));

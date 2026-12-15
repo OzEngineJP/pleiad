@@ -60,7 +60,7 @@ export default async function (t) {
     const session = {
       status: async () => ({ signedIn: true, uid: 'user' }),
       client: { async request(method, p) {
-        if (method === 'GET' && p === '/v1/tenants') return { tenants: [{ id: personal, kind: 'personal', name: 'Mine', role: 'owner' }] };
+        if (method === 'GET' && p === '/v1/tenants') return { tenants: [{ id: personal, kind: 'personal', own: true, name: 'Mine', role: 'owner' }] };
         if (p.endsWith('/grant')) return { tenantId: personal, ticket: 'opaque' };
         throw Object.assign(new Error('not found'), { status: 404 });
       } },

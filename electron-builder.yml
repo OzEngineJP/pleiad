@@ -1,5 +1,5 @@
 # 内部名の移行（Issue #134）: 改名前は jp.ply.desktop（GUID 6cc4cb2e-…）。appId から作る GUID は変わる（9981391c-…）ので、nsis.guid は固定しない。
-# 古い GUID の版の引き継ぎは build/installer.nsh（docs/desktop-releases.md「内部名を変えた版への更新」）
+# 古い GUID の版の引き継ぎは build/installer.nsh（docs/desktop-releases.md）
 appId: dev.pleiad.desktop
 productName: Pleiad
 # pleiad:// リンク（plus/enable|disable）を受けるプロトコル（desktop/plus-link.cjs・desktop/main.cjs。MSIX は build/appx-manifest.xml の Extensions）
@@ -88,7 +88,7 @@ nsis:
   include: build/installer.nsh
 mac:
   # 新しい製品 id（#134 PR-7m）。先頭の appId は Windows（AUMID・NSIS）が使うので PR-7w まで残す。
-  # 旧い id の版（版 N の橋）がこの版へ入れ替わる（docs/desktop-releases.md「mac の橋」）
+  # 旧い id の版（版 N の橋）がこの版へ入れ替わる（docs/desktop-releases.md）
   appId: dev.pleiad.desktop
   extraFiles:
     - from: desktop/computer/mac/dist/pleiad-computer-helper
@@ -97,7 +97,7 @@ mac:
     - Contents/Helpers/pleiad-computer-helper
   icon: desktop/icon.icns
   category: public.app-category.productivity
-  # 通話モード（docs/specs/web.md）とノートテイカー（docs/specs/workspace-pages.md）のマイク、ノートテイカーの PC の音（desktop/system-audio.cjs）。
+  # 通話モード（docs/specs/web.md）とノートテイカー（docs/specs/host.md）のマイク、ノートテイカーの PC の音（desktop/system-audio.cjs）。
   # チャンネルの通話（web/call/）のカメラ。
   # 説明文と、署名・公証した版の entitlement（audio-input・camera）。Mac の実機では確かめていない
   extendInfo:

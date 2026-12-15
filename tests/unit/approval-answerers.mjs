@@ -1,4 +1,4 @@
-// 承認のカードに答えられる人（第 2 段 A6。docs/specs/host.md「承認のカードに答えられる人」・core/approval-answerers.mjs）。
+// 承認のカードに答えられる人（第 2 段 A6。docs/specs/host.md・core/approval-answerers.mjs）。
 //   - 答えられるのは 呼んだ人・組織の owner と admin・ホストのオーナー。ほかの人は断る（4 通り）
 //   - カードを呼んだ人（A7）: メンバーが呼んだ bot のターンはそのメンバー、オーナーが呼べば今と同じ null
 //   - 組織の名簿（Plus の directory）: 覚える・期限で読み直す・読めないときは役割なし（覚えない）・同時の読みは 1 回

@@ -1,5 +1,5 @@
 // Pleiad の完了通知（core が依頼元のエージェントへ渡す文。web/locales/<言語>/agent.json の delegation.notice）を読む。
-// 画面はこれを「委譲の結果」の 1 行にする（docs/design-system.md「システム側のメッセージ」）。まとめ通知（N 件）と、読めない形は null。
+// 画面はこれを「委譲の結果」の 1 行にする（docs/design-system.md）。まとめ通知（N 件）と、読めない形は null。
 // 文は会話の言語で組まれるので、日本語と英語の両方を読む。
 
 // i18n-ignore: core が会話の言語で組んで依頼元のエージェントへ渡す文を読む正規表現（web/locales/<言語>/agent.json の delegation.notice と対）

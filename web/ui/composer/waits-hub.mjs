@@ -1,4 +1,4 @@
-// 入力欄の上の「あなた待ち」の操作の口（承認済みのモック temporary/mockups/waiting-for-you。docs/design-system.md「あなた待ち」）。
+// 入力欄の上の「あなた待ち」の操作の口（承認済みのモック temporary/mockups/waiting-for-you。docs/design-system.md）。
 // 元はサーバーの開いた待ちの一覧（uiStore.openWaits。web/ui/data/open-waits.mjs）。ここは DOM の札を描かず、操作だけを持つ:
 //   answer(id)   … 文字の質問: その場所の入力欄へ（ほかの場所なら移ってから）質問した発言のリンクを入れる。承認・フォーム: カードへ移る
 //   dismiss(id)  … 「答えずに外す」（notifications.dismiss。押したらすぐ一覧から外す）

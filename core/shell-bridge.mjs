@@ -106,7 +106,7 @@ function outputBuffer() {
   };
 }
 
-export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways, rememberAlwaysAllow: givenRemember, onJobStart = () => {}, onJobChange = () => {}, onJobEnd = () => {}, now = Date.now, holder = null, withSessionWrite = (_id, fn) => fn(), listedAfterMs = RUN_LISTED_AFTER_MS } = {}) {
+export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways, rememberAlwaysAllow: givenRemember, onJobStart = () => {}, onJobChange = () => {}, onJobPlacement = () => {}, onJobEnd = () => {}, now = Date.now, holder = null, withSessionWrite = (_id, fn) => fn(), listedAfterMs = RUN_LISTED_AFTER_MS } = {}) {
   const sessions = new Map();   // sessionId -> Map(jobId -> job)
   const memoryAlways = new Set();
   const isAlwaysAllowed = givenAlways ?? ((sessionId) => memoryAlways.has(sessionId));
@@ -170,10 +170,12 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
       const held = holder && !job.ac.signal.aborted ? await holder.start(job, { timeoutMs }).catch(e => { console.error('shell: 保持役に載せられなかった:', e?.message ?? e); return null; }) : null;
       if (held) {
         job.held = held;
+        onJobPlacement(sessionId, viewOf(job), true);
         // 保持役に載せる前に裏へ移っていたら、札（jobKind）を置き直す
         if (job.promoted) { try { held.label(job); } catch { /* 札は次の更新で直る */ } }
         return driveHeld(job, held);
       }
+      onJobPlacement(sessionId, viewOf(job), false);
       return runHostShell({ command: plan.command, cwd: plan.cwd, timeoutMs, signal: job.ac.signal, env: plan.env,
         onOutput: (_stream, piece) => job.out.push(piece) });
     })().then((r) => {
@@ -357,7 +359,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
           onJobEnd(card.sessionId, viewOf(job), job.out.tail(4000));
           return job;
         }).finally(() => held.finished());
-      if (held.alive) onJobStart(card.sessionId, viewOf(job));
+      if (held.alive) { onJobStart(card.sessionId, viewOf(job)); onJobPlacement(card.sessionId, viewOf(job), true); }
       n++;
     }
     return n;

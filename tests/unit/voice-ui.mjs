@@ -387,7 +387,7 @@ export default async function (t) {
     t.ok('吹き出し: 語に割る（日本語は語ごと・英語は空白も 1 語）。割れば連結で元に戻る', tokensOf('鍵はどこで更新する？').join('') === '鍵はどこで更新する？' && tokensOf('hello world').length >= 3 && tokensOf('').length === 0);
   }
 
-  // ---- 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md「通話モード」）: 出し分けと消える条件。DOM は持たず、画面への口の呼ばれ方を見る
+  // ---- 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md）: 出し分けと消える条件。DOM は持たず、画面への口の呼ばれ方を見る
   {
     const rig = () => {
       const log = { listen: [], status: [], tts: [] };

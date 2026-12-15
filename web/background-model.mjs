@@ -78,7 +78,7 @@ export function backgroundKind(item) {
 }
 
 /**
- * 入口のチップに出す中身（docs/design-system.md「入力欄の上の帯」）。動いているものを種類ごとにまとめる。
+ * 入口のチップに出す中身（docs/design-system.md）。動いているものを種類ごとにまとめる。
  * 承認待ちを含む種類だけ先頭へ寄せ、残りは固定の並び。並べるのは 3 種類まで（残りは hidden に数える）だが、承認待ちの種類は隠さない
  */
 export function backgroundSummary(items, maxVisible = 3) {
