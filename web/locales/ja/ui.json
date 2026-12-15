@@ -5624,7 +5624,7 @@
   },
   "voice": {
     "dictation": {
-      "start": "音声入力（Ctrl+Shift+Space）",
+      "start": "音声入力（{{key}}）",
       "finishing": "文字起こし中…",
       "inCall": "通話中は音声入力を使えません"
     },
