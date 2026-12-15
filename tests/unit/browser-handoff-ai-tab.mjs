@@ -250,7 +250,7 @@ export default async function (t) {
         t.ok(`見るだけの間は ${input.type} も view-only で断る（ページへ何も送らない）`, res.ok === false && res.code === 'view-only' && calls.length === sent, JSON.stringify([res, calls.slice(sent).map(call => call.method)]));
       }
       t.ok('断った入力では、ファイルを入れず（DOM.setFileInputFiles）選択肢も選ばず、人の操作にもならない',
-        !calls.some(call => call.method === 'DOM.setFileInputFiles' || /__plyInput\.select/.test(call.params?.expression ?? '')) && holder.holder('s', 'T').holder === 'ai');
+        !calls.some(call => call.method === 'DOM.setFileInputFiles' || /__pleiadInput\.select/.test(call.params?.expression ?? '')) && holder.holder('s', 'T').holder === 'ai');
       holder.touch({ sessionId: 's', targetId: 'T', by: 'pc' });   // [引き継ぐ]（chromeTakeOver by: screen）が行うのと同じ持ち手の触り
       const after = await cmd({ type: 'tap', x: 30, y: 40 });
       t.ok('引き継いだあとは入力が通り、ページへ届く', after.ok === true && mouse().some(call => call.params.type === 'mouseReleased'), JSON.stringify(after));

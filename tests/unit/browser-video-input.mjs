@@ -36,11 +36,11 @@ export default async function (t) {
     try {
       await input.start();
       const info = await input.input({ type: 'inspect', x: 10, y: 20 });
-      t.ok('右クリックの問い合わせは隔離 world の inspect で、結果を返す', info.text === '選んだ文字' && calls.at(-1).params.expression === 'globalThis.__plyInput.inspect(10,20)' && calls.at(-1).params.contextId === 7);
+      t.ok('右クリックの問い合わせは隔離 world の inspect で、結果を返す', info.text === '選んだ文字' && calls.at(-1).params.expression === 'globalThis.__pleiadInput.inspect(10,20)' && calls.at(-1).params.contextId === 7);
       await input.input({ type: 'selection' });
-      t.ok('コピーは今の選択を読む', calls.at(-1).params.expression === 'globalThis.__plyInput.selection()');
+      t.ok('コピーは今の選択を読む', calls.at(-1).params.expression === 'globalThis.__pleiadInput.selection()');
       await input.input({ type: 'cursor', x: 1.6, y: 2.4 });
-      t.ok('カーソルは点の下のものだけを読む', calls.at(-1).params.expression === 'globalThis.__plyInput.cursorAt(2,2)');
+      t.ok('カーソルは点の下のものだけを読む', calls.at(-1).params.expression === 'globalThis.__pleiadInput.cursorAt(2,2)');
       const before = calls.length;
       const bad = await input.input({ type: 'inspect', x: '1);bad()', y: 2 });
       t.ok('式に端末の文字を混ぜない（数でない座標は断る）', bad === null && calls.length === before);
@@ -72,11 +72,11 @@ export default async function (t) {
       const wasHuman = holder_() === 'human';
       const hovered = await cmd({ type: 'cursor', x: 30, y: 40 });
       const cursorCall = calls.at(-1);
-      t.ok('カーソルの問い合わせは人の操作にしない（読むだけ）', hovered.ok && hovered.result?.info?.cursor === 'pointer' && cursorCall.params.expression === 'globalThis.__plyInput.cursorAt(30,40)' && (holder_() === 'human') === wasHuman);
+      t.ok('カーソルの問い合わせは人の操作にしない（読むだけ）', hovered.ok && hovered.result?.info?.cursor === 'pointer' && cursorCall.params.expression === 'globalThis.__pleiadInput.cursorAt(30,40)' && (holder_() === 'human') === wasHuman);
       const copy = await cmd({ type: 'copy' });
-      t.ok('コピーは選択を読んで人の操作になる', copy.ok && copy.result?.info?.text === '選択' && holder_() === 'human' && calls.at(-1).params.expression === 'globalThis.__plyInput.selection()');
+      t.ok('コピーは選択を読んで人の操作になる', copy.ok && copy.result?.info?.text === '選択' && holder_() === 'human' && calls.at(-1).params.expression === 'globalThis.__pleiadInput.selection()');
       const menu = await cmd({ type: 'menu', x: 5, y: 6 });
-      t.ok('右クリックのメニューは点の下のものを読む', menu.ok && menu.result?.info?.link === 'https://a/b' && calls.at(-1).params.expression === 'globalThis.__plyInput.inspect(5,6)');
+      t.ok('右クリックのメニューは点の下のものを読む', menu.ok && menu.result?.info?.link === 'https://a/b' && calls.at(-1).params.expression === 'globalThis.__pleiadInput.inspect(5,6)');
       t.ok('座標の無いメニューは断る', (await cmd({ type: 'menu' })).code === 'invalid-input');
       t.ok('見ていない接続からの問い合わせは断る', (await screencastCommand({ command: 'browserScreencastInput', args: { source: 'chrome', sessionId: 's', tabId: 'T', input: { type: 'cursor', x: 1, y: 1 } }, chrome: { hub, bridge }, client: { send() {} } })).code === 'not-watching');
     } finally { await hub.unwatch(pc, 's'); bridge.close(); holder.forget({ sessionId: 's' }); }
@@ -112,7 +112,7 @@ export default async function (t) {
       t.ok('引き継ぐ前の AI のタブではコピーを断る（選択を読まない）', copy.code === 'view-only' && reads(mark).length === 0 && holderOf() === 'ai', JSON.stringify({ copy, reads: reads(mark) }));
       mark = calls.length;
       const cursor = await ask({ type: 'cursor', x: 30, y: 40 });
-      t.ok('引き継ぐ前でもカーソルの問い合わせだけは通る（人の操作にしない）', cursor.ok && cursor.result?.info?.cursor === 'pointer' && reads(mark).join() === 'globalThis.__plyInput.cursorAt(30,40)' && holderOf() === 'ai',
+      t.ok('引き継ぐ前でもカーソルの問い合わせだけは通る（人の操作にしない）', cursor.ok && cursor.result?.info?.cursor === 'pointer' && reads(mark).join() === 'globalThis.__pleiadInput.cursorAt(30,40)' && holderOf() === 'ai',
         JSON.stringify({ cursor, reads: reads(mark) }));
       holder.touch({ sessionId: 's', targetId: 'A', by: 'pc' });   // [引き継ぐ]
       const copied = await ask({ type: 'copy' });
