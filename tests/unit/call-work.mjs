@@ -21,6 +21,7 @@ export default async function (t) {
     const events = [], rows = [], posts = [], reads = [], botRows = [];
     let speech, summarySignal, memoryReads = 0, fast = false;
     const prompts = [];
+    const failures = [];
     const background = Promise.withResolvers();
     const source = { kind: 'post', channelId: 'ch', postId: 'existing', quote: 'Friday' };
     const entry = { tier: 'always', text: 'private note', sources: [source] };
@@ -29,6 +30,7 @@ export default async function (t) {
     };
     const translate = i18n.getFixedT(kind === 'thread' ? 'ja' : 'en');
     const turns = createCallBots({
+      log(event, fields) { failures.push({ event, ...fields }); },
       replyRoute: () => ({
         endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
         fetchImpl: async (_url, options) => {
@@ -86,6 +88,9 @@ export default async function (t) {
         botReason: async () => null, botReady: () => true, prepareBot: async () => {}, endBots() {},
         onSpeech(fn) { speech = fn; },
         async speakBot({ text, stream, signal, played, started }) {
+          if (kind === 'failure' && text === translate('channels:call.v2.bot.greeting', { name: bot.name })) {
+            throw new DOMException('', 'TimeoutError');
+          }
           if (stream) text = (await Array.fromAsync(stream)).join('');
           started();
           played(text);
@@ -101,6 +106,13 @@ export default async function (t) {
     const actor = { connId: 'a', workspaceId: null };
     await turns.start(actor, ref, null, chat && room.kind === 'channel' ? chat : null);
     if (kind !== 'dm') await turns.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: bot.id });
+    if (kind === 'failure') {
+      await new Promise(resolve => setImmediate(resolve));
+      const view = turns.live(ref.callId).bots[0];
+      t.ok('挨拶の読み上げ失敗は一度だけ記録してエラーを表示する', !events.length && !botRows.length
+        && failures.length === 1 && failures[0].event === 'call.reply_failed' && failures[0].kind === 'greeting'
+        && failures[0].attempt === 1 && view.status === 'error' && view.reason === 'tts');
+    }
     const input = { callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Check dates',
       speaker: { kind: 'person', id: 'user', name: 'A' } } };
     const say = text => turns.onHumanFinal({ ...input, row: { ...input.row, id: text, text } });
