@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 
-// release-bump.mjs・release-version.mjs・release-ci-gate.mjs が共用する、版の commit で変わってよいファイルの一覧。
+// release-bump.mjs・release-version.mjs が共用する、版の commit で変わってよいファイルの一覧。
 // releases/ の下は丸ごと版のための原稿・断片として扱う（正式版の commit は releases/unreleased/ の断片を消す）。
 // release-beta-base.json は先行版の番号の起点で、正式版の commit が次の起点に書き換える。
 export const BETA_BASE_FILE = 'scripts/release-beta-base.json';
@@ -66,7 +66,7 @@ function isReleaseOnlyPath(file) {
 }
 
 // package ファイルは既存の version 欄だけを親と同じ値に戻して全体を比較する。
-// scripts・依存・依存先の version など、ほかの値が違えば親の検査を使わない。
+// scripts・依存・依存先の version など、ほかの値が違えば版上げだけの変更とは認めない。
 function onlyVersionChanged(file, parent, sha, cwd) {
   const read = ref => JSON.parse(execFileSync('git', ['show', `${ref}:${file}`], {
     cwd, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
@@ -92,8 +92,8 @@ function onlyVersionChanged(file, parent, sha, cwd) {
 
 /**
  * 版の commit なら、その親の commit。版の commit とは、親が 1 つで、変えたファイルが版上げで変わるものだけの commit。
- * β・安定版では版上げだけの場合に親の merge_group の CI を使う。
- * releases/ の下は原稿と断片の置き場なので丸ごと許す。一覧の外のファイルが 1 つでもあれば null（その commit 自身の CI だけを見る）。
+ * release-bump の既存タグ送信時に版上げだけの commit か確かめる。
+ * releases/ の下は原稿と断片の置き場なので丸ごと許す。一覧の外のファイルが 1 つでもあれば null。
  */
 export function releaseCommitParent(sha, cwd = process.cwd()) {
   const line = execFileSync('git', ['rev-list', '--parents', '-n', '1', sha], { cwd, encoding: 'utf8' }).trim();
