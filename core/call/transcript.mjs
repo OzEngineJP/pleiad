@@ -101,6 +101,7 @@ export function createCallTranscript({
       clearTimer(timer);
       if (forced && (busy || pending.size)) write(c);
       for (const row of pending.values()) discard(row);
+      if (pending.size) onHumanDrop?.(callId);
       stt?.close();
       done.resolve();
       disconnect();

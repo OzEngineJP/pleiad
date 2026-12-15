@@ -195,7 +195,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
         announce(c.callId);
         return;
       }
-      if (member.latest || c.paused) return;
+      if (member.latest) return;
       const current = new AbortController();
       const greeting = AbortSignal.any([signal, current.signal]);
       member.current = current;

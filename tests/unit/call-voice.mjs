@@ -226,7 +226,7 @@ async function testCallBots(t, dir) {
   const fakes = createCallFakes();
   const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
   const other = { ...actor, owner: false, uid: 'b', connId: 'b' };
-  const sent = [], posts = [], prompts = [], audio = [];
+  const sent = [], posts = [], prompts = [], audio = [], gaps = [];
   let allowed = true, answer, synthesis, fail = false, result, qwenPhase = 'loading';
   const qwenVoices = [];
   let prepared = false, preparationFails = false;
@@ -240,6 +240,8 @@ async function testCallBots(t, dir) {
   const transcript = createCallTranscript({
     ...fakes, now: clock.now, voiceSeat: rooms.voiceSeat, publishRow: rooms.publishRow,
     publishTranscription: rooms.publishTranscription, onHumanFinal: args => turns.onHumanFinal(args),
+    markGap: ({ callId }) => gaps.push(callId),
+    onHumanPartial: id => turns.onHumanPartial(id), onHumanDrop: id => turns.onHumanDrop(id),
   });
   const voice = createCallVoice({
     transcript, sockets: new Map(), now: clock.now, uiLang: () => 'en', phrases: () => ({}),
@@ -384,8 +386,22 @@ async function testCallBots(t, dir) {
   await edit('remove', '9');
   t.ok('端末の再生待ちも止め、追加要求の再送では戻さない', sockets[0].json.at(-1).t === 'cancel'
     && !(await edit('add', '8')).bots.length);
+  const speaker = sockets[0];
+  speaker.hold = true;
+  speaker.msg({ t: 'speech' });
+  const beforeGreeting = speaker.json.length;
   await edit('add', '10');
-  await answered(7);
+  await clock.flush();
+  const heldGreeting = speaker.json.slice(beforeGreeting).find(m => m.t === 'seg.end');
+  turns.onHumanDrop(callId);
+  speaker.hold = false;
+  const resumed = speaker.json.at(-1).t === 'resume';
+  if (heldGreeting) {
+    speaker.msg({ t: 'segstart', id: heldGreeting.id });
+    speaker.msg({ t: 'segend', id: heldGreeting.id });
+  }
+  t.ok('一時停止中に参加した bot は再開後に挨拶を読み終えて待ち受けに戻る',
+    heldGreeting && resumed && await answered(7));
   qwenPhase = 'ready';
   await voice.speakBot({ callId, text: 'Qwen voice check.', signal: new AbortController().signal });
   t.ok('チャンネル通話で選んだ Qwen の声を送る', qwenVoices.join() === 'aiden' && sockets[0].audio.length === 8);
@@ -410,6 +426,14 @@ async function testCallBots(t, dir) {
   turns.onHumanDrop(callId);
   t.ok('同じ部屋の全員に一時停止と再開を送る', sockets.every(ws =>
     ws.json.slice(-2).map(m => m.t).join() === 'pause,resume'));
+  const beforeDisconnect = sockets[1].json.length;
+  speaker.msg({ t: 'speech' });
+  speaker.frames(true, 8);
+  const partialReceived = await waitFor(() => transcript.live(callId).rows.some(row =>
+    row.phase === 'partial' && row.speaker.kind === 'person'));
+  speaker.close(1006);
+  t.ok('途中の文字が届いた後に話者が切断すると、残った席に一度だけ再開を送る',
+    partialReceived && gaps.at(-1) === callId && sockets[1].json.slice(beforeDisconnect).map(m => m.t).join() === 'pause,resume');
   rooms.disconnect('a');
   await Promise.all([human('stale', { text: 'previous' }), human('latest', { text: 'next' })]);
   t.ok('1人なら呼びかけ不要で古い要求は文脈だけに残す', prompts.length === 8
