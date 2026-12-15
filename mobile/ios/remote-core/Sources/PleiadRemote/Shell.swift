@@ -18,6 +18,9 @@ public enum ShellBridge {
                 "known": .bool(try known(o.hostId))]
     }
     public static func statusEvent(_ hostId: String, _ s: LinkStatus) -> JSON { s.json.with("hostId", .string(hostId)) }
+    public static func reply(id: Int, result: JSON) -> JSON {
+        ["id": .int(Int64(id)), "kind": .string("reply"), "result": result]
+    }
     public static func failure(_ e: Error) -> (code: String, message: String, data: JSON?) {
         if let p = e as? PairError {
             return (p.code, p.description, ["detail": .string(p.detail), "closeCode": p.closeCode.map { .int(Int64($0)) } ?? .null])

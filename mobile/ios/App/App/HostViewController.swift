@@ -291,7 +291,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     private func replyTo(_ id: Int?, _ result: JSON) {
         guard let id, let w = web else { return }
-        w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ["type": .int(Int64(id)), "kind": .string("reply"), "result": result]))
+        w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ShellBridge.reply(id: id, result: result)))
     }
     func enterBackground() {
         web?.evaluateJavaScript("window.dispatchEvent(new Event('plyremote:stop'))")
