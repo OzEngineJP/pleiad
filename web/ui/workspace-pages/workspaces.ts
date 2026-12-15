@@ -97,6 +97,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   let epoch = 0;
   let key: string | undefined;
   let pending: Promise<void> | undefined;
+  let pendingTarget: string | undefined;
   let listVersion = 0;
   let chosen = 0;
   let latestSwitch = 0;
@@ -113,7 +114,14 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     for (const listener of [...scopeListeners]) listener();
   };
 
-  function refresh() {
+  function restartList(): Promise<void> {
+    listVersion += 1;
+    pending = undefined;
+    pendingTarget = undefined;
+    return refresh();
+  }
+
+  function refresh(): Promise<void> {
     pending ??= (async () => {
       const before = chosen;
       const version = listVersion;
@@ -134,6 +142,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
           } catch { /* the host keeps nothing on this PC either */ }
         }
         if (version !== listVersion || before !== chosen) return;
+        if (pendingTarget !== undefined && answer?.current !== pendingTarget) return restartList();
         if (!answer) {
           if (failure !== undefined && state.status === 'ready') return;
           set({ status: 'unavailable', items: [], current: undefined, local: undefined, fallback: undefined });
@@ -146,7 +155,10 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
       } catch {
         if (version === listVersion && before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined, fallback: undefined });
       } finally {
-        if (version === listVersion) pending = undefined;
+        if (version === listVersion) {
+          pending = undefined;
+          pendingTarget = undefined;
+        }
       }
     })();
     return pending;
@@ -165,12 +177,16 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   function connected(event: Event) {
     const { switchId, workspaceId } = (event as CustomEvent).detail;
     if (typeof switchId === 'number') latestSwitch = Math.max(latestSwitch, switchId);
-    // 通常の成功は switched が読み直す。失敗後は同じ組織でも、復帰前の一覧を待たずに取り直す。
-    if (!state.failed && workspaceId === state.current) return;
-    listVersion += 1;
-    pending = undefined;
-    if (state.failed) set({ failed: false });
-    void refresh();
+    if (state.failed) {
+      // 復旧前の一覧は同じ組織でも古い名前を含み得る。
+      set({ failed: false });
+      void restartList();
+    } else if (pending) {
+      // 別窓の切替中に届く一覧は、最後の切替先と合えばそのまま使う。
+      pendingTarget = workspaceId;
+    } else if (workspaceId !== state.current) {
+      void refresh();
+    }
   }
 
   /** The host switched (to a chosen workspace or one it just made): show it now, then read the list again. */

@@ -463,6 +463,40 @@ async function ask() {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
   return dialog;
 }
+test.each(['matching', 'stale', 'next'])('another window switches during a list read: %s', async scenario => {
+  const controller = new AbortController();
+  const connected = wireWorkspaceReconnect({
+    doc: document, signal: controller.signal, hold: () => () => {}, reconnectPeers() {}, reconnect() {},
+  });
+  const list = (current: string, name: string) => ({
+    key: 'user-1:' + current, current, items: [personal, { ...acme, name }],
+  });
+  const reading = Promise.withResolvers<unknown>();
+  const requestWorkspace = vi.fn()
+    .mockResolvedValueOnce(list(personal.id, 'Initial'))
+    .mockReturnValueOnce(reading.promise);
+  if (scenario === 'matching') requestWorkspace.mockRejectedValueOnce(new Error('temporary'));
+  else requestWorkspace.mockResolvedValueOnce(list(scenario === 'next' ? personal.id : acme.id, 'Fresh'));
+  const store = createWorkspaceSwitcher({ requestWorkspace });
+  await store.refresh();
+  const seen: string[] = [];
+  const unsubscribe = store.subscribe(() => seen.push(store.getState().items[1].name));
+  try {
+    const pending = store.refresh();
+    connected({ switchId: 1, workspaceId: acme.id });
+    if (scenario === 'next') connected({ switchId: 2, workspaceId: personal.id });
+    expect(requestWorkspace).toHaveBeenCalledTimes(2);
+    reading.resolve(scenario === 'stale' ? list(personal.id, 'Stale') : list(acme.id, 'Matching'));
+    await pending;
+    expect(store.getState().current).toBe(scenario === 'next' ? personal.id : acme.id);
+    expect(seen).toEqual([scenario === 'matching' ? 'Matching' : 'Fresh']);
+    expect(requestWorkspace).toHaveBeenCalledTimes(scenario === 'matching' ? 2 : 3);
+  } finally {
+    unsubscribe();
+    controller.abort();
+  }
+});
+
 test.each(['success', 'close', 'timeout', 'superseded'])('creation closes before reconnect and handles %s', async failure => {
   resetWorkspaceSwitch();
   const controller = new AbortController();
