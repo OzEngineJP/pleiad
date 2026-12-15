@@ -9,6 +9,7 @@ const D = (id, key) => `agent:ops.notify.${id}.${key}`;
 export const notifyOps = [
   // 通知の状態。画面（設定 › 通知）にはスマホの一覧ごと返し、AI・CLI には端末を数だけで返す（一覧は human-only の「リモートのペアリング」）
   defineOp({
+    whenStopped: 'background',
     id: 'notify.status',
     summary: 'agent:ops.notify.status.summary',
     risk: 'read',
@@ -25,6 +26,7 @@ export const notifyOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'notify.setPc',
     summary: 'agent:ops.notify.setPc.summary',
     risk: 'write',
@@ -41,6 +43,7 @@ export const notifyOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'notify.setDevice',
     summary: 'agent:ops.notify.setDevice.summary',
     risk: 'write',

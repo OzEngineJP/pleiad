@@ -1,7 +1,7 @@
 // 人の操作の報告（web/user-activity.mjs）: 物理の入力だけを、REPORT_MS に 1 回まで app.userActive へ知らせる。
 // 開きっぱなしのタブが（自動の読み直し・つなぎ直しで）クラウドのホストの時計を延ばし続けないこと。
 import { createUserActivityReporter, INPUT_EVENTS, REPORT_MS } from '../../web/user-activity.mjs';
-import { stoppedPolicyOf, wakesStopped } from '../../web/stopped-op-policy.mjs';
+import { stoppedTreatment, stoppedMessageKey } from '../../web/stopped-treatment.mjs';
 
 export const name = 'user-activity';
 export const title = '人の操作の報告: 物理の入力だけを間引いて知らせる・失敗したら次の入力で送り直す・止まったクラウドは起こさない';
@@ -64,6 +64,6 @@ export default async function (t) {
   t.ok('stop で聞くのをやめる', f.listeners.size === 0);
 
   // 止まったクラウドの扱い: 起こさない（人の入力ごとに起こすと、止めた意味が無い）
-  t.ok('app.userActive は止まったクラウドを起こさない', wakesStopped('app.userActive', {}) === false);
-  t.ok('app.userActive は裏の op として分類済み', stoppedPolicyOf('app.userActive')?.messageKey === 'stopped.background');
+  t.ok('app.userActive は止まったクラウドを起こさない', stoppedTreatment('app.userActive', {}) === 'background');
+  t.ok('app.userActive は裏の op として分類済み', stoppedMessageKey(stoppedTreatment('app.userActive')) === 'stopped.background');
 }

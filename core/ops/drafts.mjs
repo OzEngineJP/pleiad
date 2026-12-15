@@ -11,6 +11,7 @@ const needUi = (ctx) => { if (ctx.principal?.by !== 'human' || !ctx.drafts) thro
 
 export const draftOps = [
   defineOp({
+    whenStopped: 'background',
     id: 'drafts.save', summary: D('save', 'summary'), risk: 'write',
     riskReason: 'Keeps your own unsent text for a composer so you can continue it on another device. It sends nothing and changes no conversation',
     input: z.object({ key: key('save'), text: z.string().max(DRAFT_TEXT_MAX).describe(D('save', 'text')), editing: z.unknown().optional().describe(D('save', 'editing')), at: z.number().optional().describe(D('save', 'at')) }),
@@ -19,6 +20,7 @@ export const draftOps = [
     handler: async (ctx, args) => { needUi(ctx); return ctx.drafts.save(args); },
   }),
   defineOp({
+    whenStopped: 'background',
     id: 'drafts.load', summary: D('load', 'summary'), risk: 'read',
     input: z.object({ key: key('load') }),
     output: z.object({ text: z.string(), at: z.number(), editing: z.unknown().optional() }).nullable(),

@@ -9,6 +9,9 @@
 // v4: 待ちカードを waitingCards の一覧で配信する。
 export const PROTOCOL_VERSION = 4;
 
+// ホストの状態の語（HostState）。画面・Plus・スマホはこの語に合わせる（正本は web/host-state.mjs。web は core を読めないので、ここは再公開）
+export { HOST_STATE_WORDS, hostStateOf, isHostState } from "../web/host-state.mjs";
+
 /**
  * イベントに sessionId を付ける。全イベントに sessionId が付く（無いものは null）のが契約。
  * バックエンドが書かなかったものだけターンの id で補う。**明示的な null は残す**

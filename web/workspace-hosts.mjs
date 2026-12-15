@@ -1,6 +1,7 @@
 // 入力欄の「作業場所」ポップ（web/ui/composer/WorkspacePlacePop.tsx）に渡すホストの一覧と、メイン変更の連動。画面のない純粋な関数。
 // ホストの状態は web/host-connection.mjs の 8 分類（と ready）で受け取り、元の状態の名前では分けない。
 import { t } from './i18n.mjs';
+import { hostStateOf } from './host-state.mjs';
 import { noticeOf } from './plus-host-link.mjs';
 import { searchHostList, plusHostState } from './sidebar-search.mjs';
 import { currentWorkspaceId, currentWorkspaceName, hostInWorkspace } from './current-workspace.mjs';
@@ -117,9 +118,6 @@ export function workspaceHosts(options, purpose = 'place') {
   });
 }
 
-/** クラウドの口がまだ ready でなく、作成の確定時に起こして待つ状態。 */
-export const CLOUD_SETTLING_STATES = ['cloud-stopped', 'cloud-starting', 'cloud-unavailable', 'connecting'];
-
 /**
  * 作成先 at の口がクラウドで、まだ ready でないときの作成の扱い（PC 版・ブラウザー版・土台以外のクラウドで同じ基準）。
  * 'wait': 設定の確認を作成の確定まで延ばし、確定で起こして待つ。 'blocked': 案内つきの停止・readOnly なので起こさず止める。null: 普通に確かめる。
@@ -128,7 +126,7 @@ export const CLOUD_SETTLING_STATES = ['cloud-stopped', 'cloud-starting', 'cloud-
  */
 export function creationGate(connections, status, at) {
   const connection = at ? connections?.hostConnection(at) : null;
-  if (connection?.cloud !== true || !CLOUD_SETTLING_STATES.includes(connection.state)) return null;
+  if (connection?.cloud !== true || !['starting', 'stopped'].includes(hostStateOf(connection.state))) return null;
   const guarded = isOwnHost(at) && status && !status.freshCloud;
   return guarded && (status.readOnly || noticeOf(status)) ? 'blocked' : 'wait';
 }

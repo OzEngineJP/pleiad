@@ -35,6 +35,7 @@ export function narrowApiKeyList(list, only) {
 export const apiKeyOps = [
   // 設定 › API キーの画面と、AI が「どのキーがあり、どこで使っているか」を見るための読み取り
   defineOp({
+    whenStopped: 'unavailable',
     id: 'apiKeys.list',
     summary: 'agent:ops.apiKeys.list.summary',
     risk: 'read',
@@ -53,6 +54,7 @@ export const apiKeyOps = [
     handler: (ctx) => mapped(async () => narrowApiKeyList(await ctx.apiKeys.list(), await onlyOf(ctx))),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'apiKeys.check',
     summary: 'agent:ops.apiKeys.check.summary',
     risk: 'write',

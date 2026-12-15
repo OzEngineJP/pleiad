@@ -186,6 +186,7 @@ const searchOutput = z.object({
 
 const searchOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.search',
     summary: 'agent:ops.sessions.search.summary',
     risk: 'read',
@@ -204,6 +205,7 @@ const searchOps = [
   }),
   // 入力欄の ↑ で呼び出す送信済みのメッセージ（docs/design-system.md）。画面だけが使う。本文は検索の写しから
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.sentMessages',
     summary: 'agent:ops.sessions.sentMessages.summary',
     risk: 'read',
@@ -218,6 +220,7 @@ const searchOps = [
   }),
   // 一時チャットの流れ（docs/design-system.md）: 会話ごとに、最初のあなたの発言を根の投稿に見立てた行。新しい順に limit 件
   defineOp({
+    whenStopped: 'background',
     id: 'sessions.roots',
     summary: 'agent:ops.sessions.roots.summary',
     risk: 'read',
@@ -266,6 +269,7 @@ export const sessionOps = [
   ...searchOps,
 
   defineOp({
+    whenStopped: 'background',
     id: 'sessions.list',
     summary: 'agent:ops.sessions.list.summary',
     risk: 'read',
@@ -291,6 +295,7 @@ export const sessionOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.get',
     summary: 'agent:ops.sessions.get.summary',
     risk: 'read',
@@ -311,6 +316,7 @@ export const sessionOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.read',
     summary: 'agent:ops.sessions.read.summary',
     risk: 'read',
@@ -337,6 +343,7 @@ export const sessionOps = [
 
   // 画面の引用カード専用。発言 1 件の全文と、その発言に付いた提示（visualize・画像・HTML）を返す。bot・CLI には出さない（本文は sessions.read）
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.messageBody',
     summary: 'agent:ops.sessions.messageBody.summary',
     risk: 'read',
@@ -360,6 +367,7 @@ export const sessionOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.setTitle',
     summary: 'agent:ops.sessions.setTitle.summary',
     risk: 'write',
@@ -383,6 +391,7 @@ export const sessionOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.setStatus',
     summary: 'agent:ops.sessions.setStatus.summary',
     risk: 'write',
@@ -410,6 +419,7 @@ export const sessionOps = [
 
   // 会話の「子にも許可」のホスト。この会話の AI が、ほかの PC（ホスト）へ子を任せてよい範囲。まだ決めていない会話は一覧の制限なし（hosts: null）
   defineOp({
+    whenStopped: 'unavailable',
     id: 'sessions.childHosts',
     summary: 'agent:ops.sessions.childHosts.summary',
     risk: 'read',
@@ -428,6 +438,7 @@ export const sessionOps = [
   // 人は承認カードなしで変えられる。AI が広げる向き（一覧を増やす・制限なしに戻す）は関所を緩めるので承認カード（guarded）を挟み、
   // 狭める向きは確認なしで通す。変えた人・経路は変更の記録に残る
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.setChildHosts',
     summary: 'agent:ops.sessions.setChildHosts.summary',
     risk: 'write',
@@ -461,6 +472,7 @@ export const sessionOps = [
 
   // 会話を分ける（画面の「ここから分岐」と同じ経路）。親の履歴をそのまま写した新しい会話ができるだけで、親は変わらない。分岐は親と同じ承認モードで始まる
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.fork',
     summary: 'agent:ops.sessions.fork.summary',
     risk: 'write',
@@ -488,6 +500,7 @@ export const sessionOps = [
 
   // 会話のモデルを替える。走っているターンにも即時に伝える（できるエージェントだけ）。人間の操作は、新しい会話の既定のモデルとしても覚える
   defineOp({
+    whenStopped: 'wake',
     id: 'sessions.setModel',
     summary: 'agent:ops.sessions.setModel.summary',
     risk: 'write',

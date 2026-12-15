@@ -8,6 +8,7 @@ const D = (id, key) => `agent:ops.compatEndpoints.${id}.${key}`;
 
 export const compatOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'compatEndpoints.recheck',
     summary: 'agent:ops.compatEndpoints.recheck.summary',
     risk: 'write',
@@ -19,6 +20,7 @@ export const compatOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'compatEndpoints.delete',
     summary: 'agent:ops.compatEndpoints.delete.summary',
     // 消すとキーも消え、人がキーを入れ直さないと戻せない。既定だった接続先なら、新しい会話の既定は公式に戻る（別の接続先へは替わらない）

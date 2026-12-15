@@ -37,6 +37,7 @@ const RISK_REASON_RECONNECT = 'Only connects once with a registration a human (o
 export const mcpOps = [
   // ---- 各エージェントの設定ファイルの登録
   defineOp({
+    whenStopped: 'unavailable',
     id: 'mcp.nativeList', summary: 'agent:ops.mcp.nativeList.summary', risk: 'read',
     input: z.object(where),
     output: z.object({ path: z.string(), format: z.string(), scope: z.string(), revision: z.string(), servers: z.array(z.string()) }).passthrough(),
@@ -45,6 +46,7 @@ export const mcpOps = [
     handler: async (ctx, args) => run(ctx, async () => ctx.mcp.native.list(await nativeWhere(ctx, args))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'mcp.nativeRead', summary: 'agent:ops.mcp.nativeRead.summary', risk: 'read',
     input: z.object({ ...where, name: NAME.describe(A('nativeName')) }),
     output: z.object({ name: z.string(), revision: z.string(), value: z.record(z.string(), z.unknown()) }).passthrough(),
@@ -53,6 +55,7 @@ export const mcpOps = [
     handler: async (ctx, args) => run(ctx, async () => nativeShown(ctx, await ctx.mcp.native.get({ ...(await nativeWhere(ctx, args)), name: args.name }))),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'mcp.nativeSave', summary: 'agent:ops.mcp.nativeSave.summary', risk: 'guarded',
     input: z.object({
       ...where,
@@ -87,6 +90,7 @@ export const mcpOps = [
 
   // ---- Pleiad の登録
   defineOp({
+    whenStopped: 'unavailable',
     id: 'mcp.list', summary: 'agent:ops.mcp.list.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ file: z.string(), revision: z.string(), servers: z.array(z.record(z.string(), z.unknown())) }).passthrough(),
@@ -95,6 +99,7 @@ export const mcpOps = [
     handler: (ctx) => run(ctx, async () => plyList(ctx, await ctx.mcp.list())),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'mcp.read', summary: 'agent:ops.mcp.read.summary', risk: 'read',
     input: z.object({ name: NAME.describe(A('name')) }),
     output: z.object({ name: z.string(), revision: z.string(), value: z.record(z.string(), z.unknown()) }).passthrough(),
@@ -103,6 +108,7 @@ export const mcpOps = [
     handler: (ctx, { name }) => run(ctx, async () => { const r = await ctx.mcp.read(name); return { ...r, value: plyRow(ctx, r.value) }; }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'mcp.save', summary: 'agent:ops.mcp.save.summary', risk: 'guarded',
     input: z.object({
       name: NAME.describe(A('name')),
@@ -130,6 +136,7 @@ export const mcpOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'mcp.delete', summary: 'agent:ops.mcp.delete.summary', risk: 'guarded',
     input: z.object({ name: NAME.describe(A('name')), reason: z.string().max(500).optional().describe(A('reason')) }),
     approvalWords: 'mcpDelete',
@@ -142,6 +149,7 @@ export const mcpOps = [
     handler: (ctx, { name }) => run(ctx, () => ctx.mcp.remove(name)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'mcp.rename', summary: 'agent:ops.mcp.rename.summary', risk: 'guarded',
     input: z.object({ name: NAME.describe(A('name')), to: NAME.describe(D('rename', 'to')), reason: z.string().max(500).optional().describe(A('reason')) }),
     approvalWords: 'mcp',
@@ -154,6 +162,7 @@ export const mcpOps = [
     handler: (ctx, { name, to }) => run(ctx, () => ctx.mcp.rename(name, to)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'mcp.import', summary: 'agent:ops.mcp.import.summary', risk: 'guarded',
     input: z.object({
       items: z.array(z.object({
@@ -174,6 +183,7 @@ export const mcpOps = [
     handler: async (ctx, { items, includeSecrets }) => run(ctx, async () => ctx.mcp.import(await Promise.all(items.map(async (i) => ({ ...i, cwd: await cwdFor(ctx, i.cwd) }))), includeSecrets === true)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'mcp.setSettings', summary: 'agent:ops.mcp.setSettings.summary', risk: 'guarded',
     input: z.object({ clientMetadataUrl: z.string().max(4096).nullable().optional().describe(D('setSettings', 'clientMetadataUrl')), reason: z.string().max(500).optional().describe(A('reason')) }),
     approvalWords: 'mcp',
@@ -186,6 +196,7 @@ export const mcpOps = [
     handler: (ctx, { reason, ...value }) => run(ctx, () => ctx.mcp.setSettings(value)),
   }),
   defineOp({
+    whenStopped: 'background',
     id: 'mcp.authStatus', summary: 'agent:ops.mcp.authStatus.summary', risk: 'read',
     input: z.object({ name: NAME.optional().describe(D('authStatus', 'name')) }),
     output: z.object({ servers: z.array(z.record(z.string(), z.unknown())) }).passthrough(),
@@ -194,6 +205,7 @@ export const mcpOps = [
     handler: (ctx, { name }) => run(ctx, async () => { const r = await ctx.mcp.authStatus(name); return { ...r, servers: r.servers.map((s) => authRow(ctx, s)) }; }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'mcp.reconnect', summary: 'agent:ops.mcp.reconnect.summary', risk: 'write', riskReason: RISK_REASON_RECONNECT,
     input: z.object({ name: NAME.describe(A('name')), cwd: z.string().max(4096).optional().describe(A('cwd')) }),
     output: z.object({ name: z.string(), status: z.string(), tools: z.number(), reason: z.string().nullable() }),

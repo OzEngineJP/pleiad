@@ -3,6 +3,9 @@
 //   - failureOf: { hostId, state, code?, message? } の失敗の形
 //   - 手元・土台のクラウド・ほかの PC・口を張れないホストの 4 通りの口の状態と request
 import { classifyHostState, failureOf, createHostConnections, HOST_STATES, HOST_READY } from '../../web/host-connection.mjs';
+import { HOST_STATE_WORDS, hostStateOf, isHostState } from '../../core/protocol.mjs';
+import { HOST_STATES as MERGE_STATES } from '../../web/host-scoped-merge.mjs';
+import { HOST_STATES as SEARCH_STATES } from '../../web/session-search-merge.mjs';
 
 export const name = 'host-connection';
 export const title = 'ホストごとの口（8 分類・失敗の形・手元／土台／PC／口なしの状態と request）';
@@ -49,6 +52,14 @@ export default async function (t) {
     t.ok('知らない名前は error', classifyHostState('plus', 'weird') === 'error' && classifyHostState('nope', 'ready') === 'error');
     t.ok('Object のもとの名前（toString など）を状態にしない', classifyHostState('plus', 'toString') === 'error' && classifyHostState('plus', '__proto__') === 'error');
     t.ok('8 分類は 8 つ', HOST_STATES.length === 8 && new Set(HOST_STATES).size === 8);
+    t.ok('一覧・検索の 8 分類は、口の 8 分類と同じ定義（3 か所に書き写さない）', MERGE_STATES === HOST_STATES && SEARCH_STATES === HOST_STATES);
+    // HostState（core/protocol.mjs）は 1 つ。画面の語は全部これに写り、ready と HostState の語以外は返らない
+    t.ok('HostState は 6 語', HOST_STATE_WORDS.length === 6 && new Set(HOST_STATE_WORDS).size === 6 && HOST_STATE_WORDS.every(isHostState));
+    t.ok('画面の 8 分類と ready は、全部 HostState に写る', [HOST_READY, ...HOST_STATES].every((w) => isHostState(hostStateOf(w))));
+    t.ok('写し方: 停止=stopped・接続中=starting・届かない=unreachable・承認待ちとサインインは no-access',
+      hostStateOf('cloud-stopped') === 'stopped' && hostStateOf('connecting') === 'starting' && hostStateOf('offline') === 'unreachable'
+      && hostStateOf('approval-required') === 'no-access' && hostStateOf('sign-in-required') === 'no-access' && hostStateOf('update-required') === 'update-required');
+    t.ok('知らない語・Object のもとの名前は届かない扱い', hostStateOf('weird') === 'unreachable' && hostStateOf('toString') === 'unreachable' && hostStateOf(undefined) === 'unreachable');
   }
 
   // ---- 失敗の形

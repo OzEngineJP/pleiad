@@ -659,6 +659,7 @@ async function prepareReset(ctx, { key, backend, scope, folder, item }) {
 
 export const settingOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'settings.list',
     summary: 'agent:ops.settings.list.summary',
     risk: 'read',
@@ -683,6 +684,7 @@ export const settingOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'settings.get',
     summary: 'agent:ops.settings.get.summary',
     risk: 'read',
@@ -699,6 +701,7 @@ export const settingOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'settings.schema',
     summary: 'agent:ops.settings.schema.summary',
     risk: 'read',
@@ -715,6 +718,7 @@ export const settingOps = [
   // 設定ごとの危険度（defineSetting の risk と riskOf）が、この操作の危険度になる。write の設定は agent も通し、関所を緩める向きは承認カード
   // （会話の承認モードで決まる）、human-only は agent には無いのと同じ。値の検査・保存・配信は画面の setPref と同じ定義を通る
   defineOp({
+    whenStopped: 'wake',
     id: 'settings.set',
     summary: 'agent:ops.settings.set.summary',
     risk: 'write',
@@ -749,6 +753,7 @@ export const settingOps = [
   // 1 つの範囲の層から設定の値を外し、広い範囲の値（無ければ既定）に戻す（画面の ↺）。危険度はその設定の settings.set と同じ決め方
   // （外した後の値で riskOf を通す。関所を緩める向きは承認カード、human-only は agent には無いのと同じ）
   defineOp({
+    whenStopped: 'wake',
     id: 'settings.reset',
     summary: 'agent:ops.settings.reset.summary',
     risk: 'write',

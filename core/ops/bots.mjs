@@ -63,6 +63,7 @@ const clip = (s, n = 80) => { const a = [...String(s ?? '')]; return a.length > 
 
 export const botOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'bots.enabled',
     summary: 'agent:ops.bots.enabled.summary',
     risk: 'read',
@@ -72,6 +73,7 @@ export const botOps = [
     handler: guarded(async ctx => ({ value: (await ctx.botEnablement.load()).enabled })),
   }),
   defineOp({
+    whenStopped: 'read',
     id: 'bots.list',
     summary: 'agent:ops.bots.list.summary',
     risk: 'read',
@@ -86,6 +88,7 @@ export const botOps = [
   }),
 
   defineOp({
+    whenStopped: 'cloudWake',
     id: 'bots.get',
     summary: 'agent:ops.bots.get.summary',
     risk: 'read',
@@ -96,6 +99,7 @@ export const botOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.create',
     summary: 'agent:ops.bots.create.summary',
     risk: 'write',
@@ -144,6 +148,7 @@ export const botOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.update',
     summary: 'agent:ops.bots.update.summary',
     risk: 'write',
@@ -195,6 +200,7 @@ export const botOps = [
 
   // 候補と接続先の設定は人だけが扱う
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.routing',
     summary: 'agent:ops.bots.routing.summary',
     risk: 'human-only',
@@ -204,6 +210,7 @@ export const botOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.setRouting',
     summary: 'agent:ops.bots.setRouting.summary',
     risk: 'human-only',
@@ -226,6 +233,7 @@ export const botOps = [
 
   // 承認モードは人だけが決める
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.setMode',
     summary: 'agent:ops.bots.setMode.summary',
     risk: 'human-only',
@@ -243,6 +251,7 @@ export const botOps = [
   // どの接続先（＝誰の使用枠・請求）で動くかも人だけが決める。account '' = CLI のログイン。endpoint は互換の接続先（'' = 公式）。
   // bot のエージェントに登録の無い id・使えない（トークン・資格情報の無い）アカウント・登録の無い接続先は INVALID。アカウントを持てない backend の bot は '' だけ
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.setAccount',
     summary: 'agent:ops.bots.setAccount.summary',
     risk: 'human-only',
@@ -261,6 +270,7 @@ export const botOps = [
   // 休憩中（使用量の上限）の bot を起こす。使用量を読み直し、使える候補があれば休みを解いて送信待ちを送る。
   // 状態を変える操作なので人だけ（エージェントが上限の枠を勝手に使い始めないため）
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.wake',
     summary: 'agent:ops.bots.wake.summary',
     risk: 'human-only',
@@ -271,6 +281,7 @@ export const botOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'bots.delete',
     summary: 'agent:ops.bots.delete.summary',
     risk: 'guarded',

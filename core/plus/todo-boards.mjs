@@ -57,22 +57,26 @@ export function createTodoBoards(session) {
 
 export const todoBoardOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'todoBoards.targets', summary: 'agent:ops.todoBoards.targets.summary', risk: 'read',
     input: z.object({}), output: targets, surfaces: { ui: true, mcp: false, cli: false },
     handler: ctx => ctx.todoBoards.targets(),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'todoBoards.create', summary: 'agent:ops.todoBoards.create.summary', risk: 'write',
     riskReason: 'The signed-in user explicitly submits the new board form; creation leaves existing boards intact.',
     input: createInput, output: entry, surfaces: { ui: true, mcp: false, cli: false },
     handler: (ctx, args) => ctx.todoBoards.create(args),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'todoBoards.catalog', summary: 'agent:ops.todoBoards.catalog.summary', risk: 'read',
     input: z.object({}), output: catalog, surfaces: { ui: true, mcp: false, cli: false },
     handler: ctx => ctx.todoBoards.catalog(),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'todoBoards.read', summary: 'agent:ops.todoBoards.read.summary', risk: 'read',
     input: ref.extend({
       tenantId: ref.shape.tenantId.describe('agent:ops.todoBoards.read.tenantId'),

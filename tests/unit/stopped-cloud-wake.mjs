@@ -1,4 +1,4 @@
-// 止まったクラウドへの、人が押した操作（web/stopped-op-policy.mjs の分類どおり）の振り分けの試験。
+// 止まったクラウドへの、人が押した操作（各 op の whenStopped どおり）の振り分けの試験。
 //   - 起こす操作（反応・bot の設定・ToDo・添付など）: 止まっていれば 1 回起こして、起きてから届ける。起きなければ届けずに cloud-stopped
 //   - 使えない操作（検索・通知の数など）: 起こさず、画面に出す文言の鍵（messageKey）つきで失敗する。黙って握りつぶさない
 //   - 読める操作: 起こさない（stopped-read）
@@ -6,7 +6,7 @@
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
-import { backgroundFormEntries, backgroundReadEntries, stoppedPolicyOf } from '../../web/stopped-op-policy.mjs';
+import { STOPPED_MESSAGE_KEYS, treatmentOf } from '../../web/stopped-when.mjs';
 import { registry } from '../../core/ops/index.mjs';
 
 export const name = 'stopped-cloud-wake';
@@ -44,17 +44,21 @@ function setup({ wakes }) {
   return { router, hosts, sent, get woke() { return woke; } };
 }
 const ARGS = { requestId: 'r1', channelId: 'c1' };
-// 同じ op を呼び分ける書く op（web/stopped-op-policy.mjs の裏の形）: 人が押す形の引数と、裏で回す形の引数
+// 同じ op を呼び分ける書く op（whenStopped の backgroundWhen が引数で見分けるもの）: 人が押す形の引数と、裏で回す形の引数
 const PRESSED = { 'channels.direct': { uid: 'u1' }, 'channels.nextActions': { consumeId: 'n1' }, 'statuses.rename': { from: 'a', to: 'b' } };
 const BACKGROUND = { 'channels.direct': {}, 'channels.nextActions': { channelId: 'c1' }, 'statuses.rename': { from: 'a', to: 'b', repair: true } };
 
 const fail = (promise) => promise.then(() => null, (error) => error);
 
 export default async function (t) {
-  // 画面から呼べる op 全部（registry）。表に無い op は書く op とみなして起こす（表に無い読み取りは lint が落とす）
-  const entries = registry.list({ by: 'human', via: 'ui', local: true })
-    .map((op) => [op.id, stoppedPolicyOf(op.id) ?? { kind: 'wake' }]);
+  // 画面から呼べる op 全部（registry）と、人が押す・開く呼び方の扱い（whenStopped の human 側）
+  const uiOps = registry.list({ by: 'human', via: 'ui', local: true });
+  const entries = uiOps.map((op) => [op.id, { kind: typeof op.whenStopped === 'string' ? op.whenStopped : op.whenStopped.human, whenStopped: op.whenStopped }]);
   const kinds = (kind) => entries.filter(([, entry]) => entry.kind === kind);
+  // 裏の形・裏の読み取りがある op（whenStopped が { human, background, backgroundWhen } のもの）
+  const split = entries.filter(([, entry]) => typeof entry.whenStopped === 'object');
+  const forms = split.filter(([, entry]) => !entry.whenStopped.backgroundWhen.option);
+  const backgroundReads = split.filter(([, entry]) => entry.whenStopped.backgroundWhen.option).map(([op]) => op);
 
   // ---- 起こす操作: 全部。起こせたら届く（1 回だけ起こす）・起こせなければ届かず cloud-stopped
   {
@@ -74,11 +78,10 @@ export default async function (t) {
 
   // ---- 同じ書く op の裏の形（開いたとき・スレッドを開いたとき・修復）は起こさず、人が押す形は起こす
   {
-    const forms = backgroundFormEntries();
     const bad = [];
-    t.ok('裏の形の試験が、表の裏の形の op を全部覆う', forms.map(([op]) => op).sort().join() === Object.keys(BACKGROUND).sort().join(), forms.map(([op]) => op).join());
-    for (const [op, form] of forms) {
-      if (!form.when(BACKGROUND[op]) || form.when(PRESSED[op])) { bad.push(`${op}/見分けが合わない`); continue; }
+    t.ok('裏の形の試験が、whenStopped の裏の形の op を全部覆う', forms.map(([op]) => op).sort().join() === Object.keys(BACKGROUND).sort().join(), forms.map(([op]) => op).join());
+    for (const [op, { whenStopped }] of forms) {
+      if (treatmentOf(whenStopped, BACKGROUND[op]) !== 'background' || treatmentOf(whenStopped, PRESSED[op]) !== 'wake') { bad.push(`${op}/見分けが合わない`); continue; }
       const idle = setup({ wakes: true });
       const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { ...BACKGROUND[op] } }));
       if (!(idle.woke === 0 && idle.sent.length === 0 && error?.code === 'stopped-unavailable' && error.messageKey === 'stopped.background')) bad.push(`${op}/裏で起こした`);
@@ -94,7 +97,7 @@ export default async function (t) {
   // ---- 読む op の裏の読み取り（transport の options）: 起こさず、人が開いた読み取りは起こす
   {
     const bad = [];
-    for (const op of backgroundReadEntries()) {
+    for (const op of backgroundReads) {
       const idle = setup({ wakes: true });
       const error = await fail(idle.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: {} }, { background: true }));
       if (!(idle.woke === 0 && idle.sent.length === 0 && error?.code === 'stopped-unavailable' && error.messageKey === 'stopped.background')) bad.push(`${op}/裏で起こした`);
@@ -110,10 +113,10 @@ export default async function (t) {
   // ---- 使えない操作: 起こさず、文言の鍵つきで失敗する
   {
     const bad = [];
-    for (const [op, entry] of kinds('unavailable')) {
+    for (const [op] of kinds('unavailable')) {
       const s = setup({ wakes: true });
       const error = await fail(s.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { ...ARGS } }));
-      if (!(s.woke === 0 && s.sent.length === 0 && error?.state === 'cloud-stopped' && error.code === 'stopped-unavailable' && error.messageKey === entry.messageKey)) bad.push(op);
+      if (!(s.woke === 0 && s.sent.length === 0 && error?.state === 'cloud-stopped' && error.code === 'stopped-unavailable' && error.messageKey === STOPPED_MESSAGE_KEYS.unavailable)) bad.push(op);
       s.hosts.closeAll();
     }
     t.ok(`使えない操作 ${kinds('unavailable').length} 個: 起こさず、messageKey つきで失敗する`, bad.length === 0, bad.slice(0, 8).join(' '));
