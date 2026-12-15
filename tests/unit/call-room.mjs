@@ -111,9 +111,9 @@ async function testRoomsV2(t) {
   const join = (who, place = room, extra = {}) => run('call.join', who,
     { ...start, room: place, channelId: place.channelId, ...extra });
   t.ok('部屋一覧は自分のホストのオーナーと共有先の本人を区別する',
-    (await run('call.rooms', owner, { version: 5 })).selfUid === null &&
-    (await run('call.rooms', member, { version: 5 })).selfUid === member.uid);
-  const list = async who => (await run('call.rooms', who, { version: 5 })).rooms;
+    (await run('call.rooms', owner, { version: 6 })).selfUid === null &&
+    (await run('call.rooms', member, { version: 6 })).selfUid === member.uid);
+  const list = async who => (await run('call.rooms', who, { version: 6 })).rooms;
   async function denied(promise, code) {
     try { await promise; } catch (e) { return (e.code ?? e.message) === code; }
     return false;
@@ -136,7 +136,7 @@ async function testRoomsV2(t) {
   const active = (await list(owner)).find(r => r.callId === a.callId);
   t.ok('部屋の参加者に人数と同じだけ顔の情報がある', active.count === 2 && active.people.length === active.count &&
     active.people.some(p => p.uid === member.uid && p.name === member.name && p.avatarVersion === member.avatarVersion));
-  const ref = { version: 5, channelId, room, callId: a.callId };
+  const ref = { version: 6, channelId, room, callId: a.callId };
   const share = { ...ref, media: { ...media, screen: true } };
   const signal = { ...fixtures.requests['call.signal'], ...ref };
   t.ok('同時開始は同じ回。チャンネルと二つのスレッドは別々の回',
@@ -164,7 +164,7 @@ async function testRoomsV2(t) {
   t.ok('DM に入れるのは当事者。所有者の一覧にも出ない', direct.chat.threadId === null
     && !(await list(owner)).some(e => e.callId === direct.callId));
   for (const n of [1, 2, 3]) rooms.disconnect(actor(n).connId);
-  const guestRef = { version: 5, callId: a.callId, guestRef: 'guest' };
+  const guestRef = { version: 6, callId: a.callId, guestRef: 'guest' };
   const previous = fixtures.responses['call.snapshot'].rows[0];
   const task = { title: 'Report', status: 'accepted', target: { channelId, threadId: 'root', postId: 'post' } };
   const work = { ...previous, id: 'work', text: '', task };

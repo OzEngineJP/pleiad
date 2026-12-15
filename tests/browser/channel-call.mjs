@@ -271,7 +271,7 @@ try {
   // 共有ホストから参加者本人の PC へ、画面の同期と同じ形で記録を写す。
   const member = await open({ port: server.port, token: server.token, headers: { cookie: 'member=alice' } });
   try {
-    const read = (op, args) => member.cmd('invoke', { op, args: { version: 5, ...args } });
+    const read = (op, args) => member.cmd('invoke', { op, args: { version: 6, ...args } });
     const { calls } = await read('call.ended', { since: 0 });
     const call = calls.find(c => c.callId === humanId);
     const tx = await read('call.transcript', { callId: humanId, offset: 0, limit: 10 });
@@ -332,7 +332,7 @@ try {
   check(localPosts.length === 3 && localPosts[1].notice?.kind === 'callEnded'
     && localPosts[2].author.kind === 'system' && localPosts[2].text === recap && localPosts[2].threadId === startPost.id,
   '開始と終了のほかは開始スレッドに通話のまとめが一度だけ届く');
-  const tx = await invoke('call.transcript', { version: 5, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
+  const tx = await invoke('call.transcript', { version: 6, callId: localPosts[0].notice.call, offset: 0, limit: 10 });
   const [hello, question, answer, after] = tx.posts;
   check(tx.posts.length === 4
     && hello.author.kind === 'bot' && hello.text.includes(owl.name)

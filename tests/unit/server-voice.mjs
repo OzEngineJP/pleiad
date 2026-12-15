@@ -134,10 +134,10 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       await call.closed;
 
       const { callId } = await rooms.run('call.join', actor, { ...fixtures.requests['call.join'], room, channelId: 'dm' });
-      await turns.start(actor, { version: 5, room, channelId: 'dm', callId });
+      await turns.start(actor, { version: 6, room, channelId: 'dm', callId });
       const dm = async (targetRoom = room, peer = actor.connId) => {
         const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call' });
-        c.send({ t: 'hello', target: { version: 5, kind: 'call', room: targetRoom, callId, peer } });
+        c.send({ t: 'hello', target: { version: 6, kind: 'call', room: targetRoom, callId, peer } });
         await waitFor(() => c.json.length);
         return c;
       };
@@ -183,7 +183,7 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       speak();
       await waitFor(() => member.json.some(m => m.code === 'cloud-voice-credit'));
       const edit = action => turns.run('call.bot.' + action, actor, {
-        version: 5, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
+        version: 6, room, channelId: 'dm', callId, requestId: action, botId: bot.id,
       });
       await edit('remove');
       await edit('add');
@@ -201,11 +201,11 @@ async function cloudCalls(t, dataDir, creditTest = false) {
       // チャンネルの通話: 持ち主でないメンバーが bot を入れ、その人の券で読む。声は誰のものも聞く。
       const channelRoom = { kind: 'channel', channelId: 'general' };
       const general = await rooms.run('call.join', memberActor, { ...fixtures.requests['call.join'], room: channelRoom, channelId: 'general' });
-      const generalRef = { version: 5, room: channelRoom, channelId: 'general', callId: general.callId };
+      const generalRef = { version: 6, room: channelRoom, channelId: 'general', callId: general.callId };
       await turns.start(memberActor, generalRef);
       const channelCall = async (who, query) => {
         const c = await voiceSocket({ port: server.address().port, token: 'fixture', query: '&mode=call&who=' + query });
-        c.send({ t: 'hello', target: { version: 5, kind: 'call', room: channelRoom, callId: general.callId, peer: who.connId } });
+        c.send({ t: 'hello', target: { version: 6, kind: 'call', room: channelRoom, callId: general.callId, peer: who.connId } });
         await waitFor(() => c.json.length);
         return c;
       };

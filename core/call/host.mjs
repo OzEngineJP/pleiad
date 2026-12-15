@@ -134,6 +134,7 @@ export function createCallHost({ db, botHost, replyRoute, enabled, voice, hostIn
   });
   const transcript = createCallTranscript({ voiceSeat: rooms.voiceSeat, publishRow: rooms.publishRow,
     publishTranscription: rooms.publishTranscription, appendFinal: journal.appendFinal, markGap: journal.markGap,
+    onHumanPartial: callId => bots.onHumanPartial(callId),
     onHumanFinal: row => bots.onHumanFinal(row), onHumanDrop: callId => bots.onHumanDrop(callId) });
   const bots = botHost.createCallBots({ rooms, transcript, voice, replyRoute, t, log });
 

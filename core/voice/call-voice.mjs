@@ -47,14 +47,18 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     return v;
   }
 
-  function deliver(v, send, id = null) {
+  function deliver(v, send, id = null, control = false) {
     for (const m of v.members) {
-      if (m.spkMuted || m.ws.readyState !== m.ws.OPEN || (m.receiving && !m.receiving())) continue;
+      if ((!control && m.spkMuted) || m.ws.readyState !== m.ws.OPEN || (m.receiving && !m.receiving())) continue;
       if (id !== null && m.segments && !m.segments.has(id)) continue;
       try { send(m); } catch { /* ひとつの切断でほかの席を止めない */ }
     }
   }
-  const everyone = (v, o) => deliver(v, m => sendJson(m.ws, o));
+  // 消音した席も、解除したときに停止状態がずれないようにする。
+  function playbackControl(v, t) {
+    v.paused = t === 'pause';
+    deliver(v, m => sendJson(m.ws, { t }), null, true);
+  }
 
   function segmentDone(v, id, o, failed) {
     deliver(v, m => sendJson(m.ws, o), id);
@@ -278,6 +282,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       v.members.add(session);
       v.connections.emit('connected');
       sendJson(ws, { t: 'ready', rate: TTS_SAMPLE_RATE, streamId: input.streamId });
+      if (v.paused) sendJson(ws, { t: 'pause' });
     }
     sockets.set(session, ws);
     const receive = (data, binary) => {
@@ -297,7 +302,6 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         setup(parsed.data.target).catch(() => reject('INVALID'));
       } else if (msg?.t === 'speech' && !muted && joined && session.receiving()) {
         speech?.(v.callId);
-        sendJson(ws, { t: 'speech.ack' });
       } else if ((msg?.t === 'segstart' || msg?.t === 'segend') && joined && session.receiving()) {
         v.playback?.ack(msg.id, session, msg.t);
       } else if (msg?.t === 'spk') {
@@ -430,6 +434,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     }
     const playback = {
       caption,
+      cancel,
       track(id, sentence) {
         segments.set(id, { sentence, seats: new Set() });
       },
@@ -465,7 +470,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     v.playback = playback;
     let cancelled = false, timedOut = false;
     let content = text ?? '';
-    const cancel = () => {
+    function cancel() {
       if (cancelled) return;
       cancelled = true;
       // 割り込みでは先の文を待っていた再生済みの文だけ、時間切れでは残りも文字で残す。
@@ -481,9 +486,9 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       v.speaker.cancel();
       v.bytes.clear();
       for (const m of v.members) m.segments.clear();
-      everyone(v, { t: 'cancel' });
+      playbackControl(v, 'cancel');
       done.resolve();
-    };
+    }
     // 合成が終わっても端末には未再生の音がある。次の応答に移るまで解除で止められるようにする。
     v.detachPlayback?.();
     v.cancel = cancel;
@@ -536,6 +541,23 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
   }
 
   return {
+    pause(callId) {
+      const v = voices.get(callId);
+      if (!v) return;
+      playbackControl(v, 'pause');
+    },
+    resume(callId) {
+      const v = voices.get(callId);
+      if (!v) return;
+      playbackControl(v, 'resume');
+    },
+    cancelPaused(callId) {
+      const v = voices.get(callId);
+      if (!v?.paused) return;
+      // 発言開始後に参加した bot の挨拶など、abort されなかった再生の待ちも終える。
+      v.playback?.cancel();
+      if (v.paused) playbackControl(v, 'cancel');
+    },
     onSpeech(listener) { speech = listener; },
     botReason,
     prepareBot,

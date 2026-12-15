@@ -81,7 +81,9 @@ async function testTranscript(t) {
     ...timers, ...fakes, canRead: () => true, send: (to, event) => sent.push({ to, event }),
     onSeats: (...args) => transcript.onSeats(...args), live: id => transcript.live(id),
   });
+  let partialCall;
   const transcript = createCallTranscript({
+    onHumanPartial(id) { partialCall = id; },
     ...timers, ...fakes, voiceSeat: rooms.voiceSeat, publishTranscription: rooms.publishTranscription,
     publishRow(args) { fakes.publishRow(args); rooms.publishRow(args); },
     markGap: ({ callId }) => gaps.push(callId),
@@ -91,7 +93,7 @@ async function testTranscript(t) {
   const join = actor => rooms.run('call.join', actor, fixtures.requests['call.join']);
   const { callId, room } = await join(owner);
   await join(other);
-  const target = { kind: 'call', version: 5, callId, room, peer: owner.connId };
+  const target = { kind: 'call', version: 6, callId, room, peer: owner.connId };
   const results = [];
   const clients = { stt: { transcribe: () => results.shift() } };
   const voice = createCallVoice({
@@ -120,7 +122,7 @@ async function testTranscript(t) {
   await clock.advance(300);
   results.push({ text: 'first' });
   a.frames(true, 8);
-  t.ok('途中は配信のみ', await waitFor(() => live().rows.length === 1) && !calls('appendFinal').length);
+  t.ok('途中は配信のみ', await waitFor(() => live().rows.length === 1) && partialCall === callId && !calls('appendFinal').length);
   const partial = live().rows[0];
   results.push({ text: 'second' });
   b.frames(false, 3); b.frames(true, 8); b.frames(false, 7);
@@ -162,7 +164,7 @@ async function testTranscript(t) {
   const delayed = Promise.withResolvers();
   results.push(delayed.promise);
   b.frames(true, 8);
-  const ref = { version: 5, callId, room, channelId: room.channelId };
+  const ref = { version: 6, callId, room, channelId: room.channelId };
   await rooms.run('call.leave', owner, ref);
   await rooms.run('call.leave', other, ref);
   const ending = transcript.flush(callId);
@@ -224,7 +226,7 @@ async function testCallBots(t, dir) {
   const fakes = createCallFakes();
   const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
   const other = { ...actor, owner: false, uid: 'b', connId: 'b' };
-  const sent = [], posts = [], prompts = [], audio = [];
+  const sent = [], posts = [], prompts = [], audio = [], gaps = [];
   let allowed = true, answer, synthesis, fail = false, result, qwenPhase = 'loading';
   const qwenVoices = [];
   let prepared = false, preparationFails = false;
@@ -238,6 +240,8 @@ async function testCallBots(t, dir) {
   const transcript = createCallTranscript({
     ...fakes, now: clock.now, voiceSeat: rooms.voiceSeat, publishRow: rooms.publishRow,
     publishTranscription: rooms.publishTranscription, onHumanFinal: args => turns.onHumanFinal(args),
+    markGap: ({ callId }) => gaps.push(callId),
+    onHumanPartial: id => turns.onHumanPartial(id), onHumanDrop: id => turns.onHumanDrop(id),
   });
   const voice = createCallVoice({
     transcript, sockets: new Map(), now: clock.now, uiLang: () => 'en', phrases: () => ({}),
@@ -293,12 +297,12 @@ async function testCallBots(t, dir) {
   const join = fixtures.requests['call.join'];
   const { room, callId } = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const ref = { version: 5, channelId: room.channelId, room, callId };
+  const ref = { version: 6, channelId: room.channelId, room, callId };
   await turns.start(actor, ref);
   const connect = person => {
     const ws = fakeWs();
     voice.connect(ws, person);
-    ws.hello({ version: 5, kind: 'call', room, callId, peer: person.connId });
+    ws.hello({ version: 6, kind: 'call', room, callId, peer: person.connId });
     return ws;
   };
   const sockets = [actor, other].map(connect);
@@ -315,7 +319,8 @@ async function testCallBots(t, dir) {
   allowed = true;
   t.ok('別の席と余分な項目を拒否', (await error(edit('add', '3', { ...actor, connId: 'b' })))?.code === 'CALL_NOT_JOINED'
     && (await error(turns.run('call.bot.list', actor, { ...ref, owner: true })))?.code === 'INVALID');
-  const human = (id, patch = {}) => turns.onHumanFinal({ callId, row: { id, rev: 1, at: 10, phase: 'final',
+  const startedAt = clock.now();
+  const human = (id, patch = {}) => turns.onHumanFinal({ callId, row: { id, rev: 1, at: clock.now() - startedAt, phase: 'final',
     speaker: { kind: 'person', name: 'B', id: 'b', avatarVersion: null }, text: 'Owl ' + id, ...patch } });
   await human('before');
   await clock.advance(10);
@@ -382,8 +387,22 @@ async function testCallBots(t, dir) {
   await edit('remove', '9');
   t.ok('端末の再生待ちも止め、追加要求の再送では戻さない', sockets[0].json.at(-1).t === 'cancel'
     && !(await edit('add', '8')).bots.length);
+  const speaker = sockets[0];
+  speaker.hold = true;
+  speaker.msg({ t: 'speech' });
+  const beforeGreeting = speaker.json.length;
   await edit('add', '10');
-  await answered(7);
+  await clock.flush();
+  const heldGreeting = speaker.json.slice(beforeGreeting).find(m => m.t === 'seg.end');
+  turns.onHumanDrop(callId);
+  speaker.hold = false;
+  const resumed = speaker.json.at(-1).t === 'resume';
+  if (heldGreeting) {
+    speaker.msg({ t: 'segstart', id: heldGreeting.id });
+    speaker.msg({ t: 'segend', id: heldGreeting.id });
+  }
+  t.ok('一時停止中に参加した bot は再開後に挨拶を読み終えて待ち受けに戻る',
+    heldGreeting && resumed && await answered(7));
   qwenPhase = 'ready';
   await voice.speakBot({ callId, text: 'Qwen voice check.', signal: new AbortController().signal });
   t.ok('チャンネル通話で選んだ Qwen の声を送る', qwenVoices.join() === 'aiden' && sockets[0].audio.length === 8);
@@ -404,14 +423,45 @@ async function testCallBots(t, dir) {
     && prompts[5].botId === 'fox' && !prompts[5].prompt.includes('Owl failed')
     && prompts[6].prompt.includes('Fox: Owl can help.'));
   await turns.run('call.bot.remove', actor, { ...ref, requestId: '12', botId: 'fox' });
+  sockets[1].msg({ t: 'speech' });
+  turns.onHumanDrop(callId);
+  t.ok('同じ部屋の全員に一時停止と再開を送る', sockets.every(ws =>
+    ws.json.slice(-2).map(m => m.t).join() === 'pause,resume'));
+  const beforeDisconnect = sockets[1].json.length;
+  speaker.msg({ t: 'speech' });
+  speaker.frames(true, 8);
+  const partialReceived = await waitFor(() => transcript.live(callId).rows.some(row =>
+    row.phase === 'partial' && row.speaker.kind === 'person'));
+  speaker.close(1006);
+  t.ok('途中の文字が届いた後に話者が切断すると、残った席に一度だけ再開を送る',
+    partialReceived && gaps.at(-1) === callId && sockets[1].json.slice(beforeDisconnect).map(m => m.t).join() === 'pause,resume');
   rooms.disconnect('a');
   await Promise.all([human('stale', { text: 'previous' }), human('latest', { text: 'next' })]);
   t.ok('1人なら呼びかけ不要で古い要求は文脈だけに残す', prompts.length === 8
     && prompts.at(-1).prompt.endsWith('B: previous\n> B: next') && !prompts.at(-1).prompt.includes('Owl pending'));
   await human('silent');
   t.ok('沈黙の印は読み上げず記録しない', prompts.at(-1).prompt.includes(result.text) && replies().length === 4);
-  result = { text: 'One. Two.' };
   sockets[1].msg({ t: 'spk', on: false });
+  sockets[1].hold = true;
+  const speechAt = clock.now() - startedAt;
+  sockets[1].msg({ t: 'speech' });
+  await clock.advance(1);
+  const beforeFox = sockets[1].json.length;
+  const beforeRows = transcript.live(callId).rows.length;
+  await turns.run('call.bot.add', other, { ...ref, requestId: 'paused-add', botId: 'fox' });
+  await clock.flush();
+  const foxHeld = sockets[1].json.slice(beforeFox).some(m => m.t === 'seg.end');
+  sockets[1].hold = false;
+  result = { text: 'Immediate answer.' };
+  const immediate = human('during-greeting', { at: speechAt });
+  await clock.flush();
+  t.ok('発言中に参加した bot の挨拶を捨てると、再生完了を待たず別の bot が答える',
+    foxHeld && turns.live(callId).bots.find(b => b.botId === 'fox')?.status === 'listening'
+    && transcript.live(callId).rows.length === beforeRows + 1
+    && replies().at(-1).speaker.id === bot.id && replies().at(-1).text === result.text);
+  await turns.run('call.bot.remove', other, { ...ref, requestId: 'paused-remove', botId: 'fox' });
+  await immediate;
+  result = { text: 'One. Two.' };
   sockets[1].hold = true;
   const reading = human('interrupt');
   await clock.flush();
@@ -425,12 +475,55 @@ async function testCallBots(t, dir) {
   t.ok('再生中の名札を保ち、読み終えた文だけを表示', turns.live(callId).bots[0].status === 'speaking'
     && replies().at(-1).text === 'One.');
   sockets[1].msg({ t: 'speech' });
-  await reading;
-  t.ok('割り込みで未再生の残りを捨てる', replies().at(-1).interrupted && replies().at(-1).text === 'One.'
-    && turns.live(callId).bots[0].status === 'hearing');
+  const lastControl = () => sockets[1].json.findLast(m => ['pause', 'resume', 'cancel'].includes(m.t))?.t;
+  t.ok('音を聞いた時点では読み上げを保留', lastControl() === 'pause' && turns.live(callId).bots[0].status === 'hearing');
   turns.onHumanDrop(callId);
-  t.ok('声が言葉にならなければ待ち受けに戻る', turns.live(callId).bots[0].status === 'listening');
+  t.ok('文字にならなければ同じ返事を再開', lastControl() === 'resume' && turns.live(callId).bots[0].status === 'speaking');
+  sockets[1].msg({ t: 'speech' });
   sockets[1].hold = false;
+  result = { text: 'New answer.' };
+  await Promise.all([reading, human('replacement')]);
+  t.ok('文字になったら残りを捨て、新しい発言に答える', lastControl() === 'cancel'
+    && replies().at(-2).interrupted && replies().at(-2).text === 'One.' && replies().at(-1).text === result.text);
+  const stopped = new AbortController();
+  sockets[1].hold = true;
+  const pendingPlayback = voice.speakBot({ callId, text: 'Stopped.', signal: stopped.signal, played() {} });
+  await clock.flush();
+  stopped.abort();
+  // 取り消した読み上げの finally が走る前に、次の発言が確定する。
+  const afterStop = sockets[1].json.length;
+  const audioAtStop = sockets[1].audio.length;
+  sockets[1].hold = false;
+  sockets[1].msg({ t: 'speech' });
+  result = { text: 'After cancellation.' };
+  await Promise.all([pendingPlayback, human('after-stop')]);
+  t.ok('取り消し済みの読み上げが残っていても発言確定で一時停止を解除し、次の返事を鳴らす',
+    sockets[1].json.slice(afterStop, afterStop + 3).map(m => m.t).join() === 'pause,cancel,seg'
+    && sockets[1].audio.length > audioAtStop && replies().at(-1).text === result.text);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    sockets[1].msg({ t: 'speech' });
+    mock.timers.tick(2999);
+    t.ok('3秒未満では再開しない', lastControl() === 'pause');
+    mock.timers.tick(1);
+    t.ok('書き起こしがないまま3秒で再開', lastControl() === 'resume');
+    sockets[1].msg({ t: 'speech' });
+    turns.onHumanPartial(callId);
+    mock.timers.tick(3000);
+    t.ok('途中の文字が届いたら3秒経っても止めておく', lastControl() === 'pause');
+    turns.onHumanDrop(callId);
+  } finally { mock.timers.reset(); }
+  answer = Promise.withResolvers();
+  const thinking = human('thinking');
+  await clock.flush();
+  const generating = prompts.at(-1);
+  sockets[1].msg({ t: 'speech' });
+  const kept = !generating.signal.aborted;
+  turns.onHumanDrop(callId);
+  result = { text: 'Still here.' };
+  answer.resolve();
+  await thinking;
+  t.ok('返事の生成中も物音なら同じ返事を最後まで話す', kept && replies().at(-1).text === result.text);
   const resetAt = '2030-01-01T00:00:00Z';
   let noted;
   route = {
@@ -465,19 +558,28 @@ async function testCallBots(t, dir) {
   t.ok('失敗の記録は本文を含まない', failure.event === 'call.reply_failed' && failure.callId === callId
     && failure.botId === bot.id && failure.turnId > 0 && failure.kind === 'reply' && failure.status === 502
     && failure.attempt === 1 && failure.elapsedMs >= 0 && !/private body|retry-success/.test(JSON.stringify(failure)));
+  let replacement;
+  function interrupt(id) {
+    sockets[1].msg({ t: 'speech' });
+    route = fakeCallRoute(async () => '[[no-reply]]');
+    replacement = human(id);
+  }
+  const failingRoute = route;
   for (const cancelAt of [1, 2]) {
     let attempts = 0;
+    route = failingRoute;
     route.fetchImpl = async () => {
-      if (++attempts === cancelAt) sockets[1].msg({ t: 'speech' });
+      if (++attempts === cancelAt) interrupt('replace-' + cancelAt);
       return new Response(null, { status: 504 });
     };
     await human('cancel-' + cancelAt);
     t.ok('割り込み後は再試行も定型文もなし ' + cancelAt, attempts === cancelAt && replies().length === beforeFailure + 1);
-    turns.onHumanDrop(callId);
+    await replacement;
   }
+  route = failingRoute;
   let closed = false;
   route.fetchImpl = async () => {
-    sockets[1].msg({ t: 'speech' });
+    interrupt('replace-late');
     return new Response(new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Late."}}]}\n\n'));
@@ -488,7 +590,8 @@ async function testCallBots(t, dir) {
   await human('late-success');
   await clock.flush();
   t.ok('割り込み後に届いた成功の返事は話さず受信を閉じる', closed && replies().length === beforeFailure + 1);
-  turns.onHumanDrop(callId);
+  await replacement;
+  route = failingRoute;
   let output;
   const body = new ReadableStream({ start(controller) { output = controller; } });
   route.fetchImpl = async () => new Response(body);
@@ -554,11 +657,10 @@ async function testCallBots(t, dir) {
   feed.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
   feed.close();
   await clock.flush();
-  sockets[1].msg({ t: 'speech' });
-  await interrupted;
+  interrupt('replace-listener');
+  await Promise.all([interrupted, replacement]);
   t.ok('途中参加者だけが二文目を聞き終えた後の割り込みで二文目だけ残す',
     joined.audio.length === 1 && replies().at(-1).text === '聞きました。' && replies().at(-1).interrupted);
-  turns.onHumanDrop(callId);
   joined.close(1006);
   rooms.disconnect(listener.connId);
   route = normal;
@@ -719,7 +821,7 @@ async function testCallBots(t, dir) {
   const ws = fakeWs();
   cloudVoice.connect(ws, { ...actor, actor: { actorUid: 'owner' }, check: async () => true,
     screen: { signal: new AbortController().signal, live: () => true } });
-  ws.hello({ version: 5, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
+  ws.hello({ version: 6, kind: 'call', room: dmRoom, callId: leaving, peer: actor.connId });
   await clock.flush();
   const pendingReply = turns.onHumanFinal({ callId: leaving, row: { id: 'dm-question', rev: 1, at: 10,
     phase: 'final', speaker: { kind: 'person', name: 'A', id: 'owner' }, text: 'Owl?' } });
@@ -765,12 +867,12 @@ async function testCallBots(t, dir) {
   turns = createTurns(cloudChannel);
   const channel = await rooms.run('call.join', actor, join);
   await rooms.run('call.join', other, join);
-  const channelRef = { version: 5, channelId: channel.room.channelId, room: channel.room, callId: channel.callId };
+  const channelRef = { version: 6, channelId: channel.room.channelId, room: channel.room, callId: channel.callId };
   const seat = (person, uid, callRef = channelRef) => {
     const ws = fakeWs();
     cloudChannel.connect(ws, { ...person, actor: { actorUid: uid }, check: async () => true,
       screen: { signal: new AbortController().signal, live: () => true } });
-    ws.hello({ version: 5, kind: 'call', room: callRef.room, callId: callRef.callId, peer: person.connId });
+    ws.hello({ version: 6, kind: 'call', room: callRef.room, callId: callRef.callId, peer: person.connId });
     return ws;
   };
   await turns.start(actor, channelRef);

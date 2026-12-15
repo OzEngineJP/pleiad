@@ -42,7 +42,7 @@ class FakeContext {
   createBuffer(_c, n, rate) { return { n, rate, copyToChannel() {} }; }
   createBufferSource() {
     const ctx = this;
-    const s = { buffer: null, onended: null, stopped: false, connect() {}, disconnect() {}, start(at) { s.at = at; ctx.starts.push(s); }, stop() { s.stopped = true; } };
+    const s = { buffer: null, onended: null, stopped: false, connect() {}, disconnect() {}, start(at, offset) { s.offset = offset; s.at = at; ctx.starts.push(s); }, stop() { s.stopped = true; } };
     return s;
   }
 }
@@ -169,6 +169,41 @@ export default async function (t) {
   }
 
   // ---- 再生キュー
+  {
+    const ctx = new FakeContext();
+    const starts = [];
+    const player = createPlayer({ context: ctx, onEvent: e => { if (e.type === 'segstart') starts.push(e.id); } });
+    player.seg(1);
+    player.chunk(1, pcm(2400));
+    player.chunk(1, pcm(2400));
+    ctx.currentTime = 0.06;
+    player.pause();
+    // wait: 元の開始予約（20ms）を過ぎても停止中の開始通知は出さない。
+    await new Promise(resolve => setTimeout(resolve, 40));
+    t.ok('一時停止で開始通知も待たせる', !starts.length);
+    ctx.currentTime = 2.06;
+    player.pause();
+    player.chunk(1, pcm(2400));
+    player.end(1);
+    player.seg(2);
+    player.chunk(2, pcm(1200));
+    player.end(2);
+    const near = (a, b) => Math.abs(a - b) < 1e-8;
+    t.ok('停止中は位置を保ち、続きも次の文も予約しない',
+      near(player.position().elapsed, 0.04) && player.busy() && ctx.starts.length === 2);
+    player.resume();
+    const [a, b, c, d] = ctx.starts.slice(2);
+    t.ok('同じ音の途中から予約し直し、停止中に届いた音も文間を保って再生',
+      a.buffer === ctx.starts[0].buffer && near(a.at, 2.06) && near(a.offset, 0.04)
+      && near(b.at, 2.12) && b.offset === 0 && near(c.at, 2.22) && near(d.at, 2.44));
+    ctx.currentTime = 2.09;
+    t.ok('字幕の位置も再び進む', near(player.position().elapsed, 0.07));
+    player.pause();
+    player.cancel();
+    player.resume();
+    t.ok('停止中の取り消し後は音を戻さない', !player.busy() && ctx.starts.length === 6);
+    player.close();
+  }
   {
     const events = [];
     const player = createPlayer({ context: new FakeContext(), onEvent: e => events.push(e) });

@@ -7,7 +7,7 @@ const FINAL_WAIT_MS = 2000;
 const RECENT_ROWS = 100;
 
 export function createCallTranscript({
-  voiceSeat, publishRow, publishTranscription, appendFinal, markGap, onHumanFinal, onHumanDrop,
+  voiceSeat, publishRow, publishTranscription, appendFinal, markGap, onHumanPartial, onHumanFinal, onHumanDrop,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   const calls = new Map();
@@ -101,6 +101,7 @@ export function createCallTranscript({
       clearTimer(timer);
       if (forced && (busy || pending.size)) write(c);
       for (const row of pending.values()) discard(row);
+      if (pending.size) onHumanDrop?.(callId);
       stt?.close();
       done.resolve();
       disconnect();
@@ -158,7 +159,10 @@ export function createCallTranscript({
         at,
         speaker, text: e.text, phase: type,
       });
-      if (type === 'partial') pending.set(utt, row);
+      if (type === 'partial') {
+        onHumanPartial?.(callId);
+        pending.set(utt, row);
+      }
       if (type === 'final' && !row.text.trim()) {
         onHumanDrop?.(callId);
         return discard(row);

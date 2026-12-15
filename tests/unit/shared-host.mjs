@@ -1634,7 +1634,7 @@ async function runServerIntegration(t) {
     await denied('call.join', { media: { audio: true } }, 'CALL_UPDATE_REQUIRED');
     await denied('call.join', { version: 2, media: { audio: true } }, 'CALL_UPDATE_REQUIRED');
     await denied('call.join', {
-      version: 5, room: { kind: 'channel', channelId: ownerChannel.id },
+      version: 6, room: { kind: 'channel', channelId: ownerChannel.id },
       media: { audio: true, camera: false, screen: false }, intent: 'start', requestId: 'private-channel',
     }, 'CHANNEL_NOT_FOUND');
     // B1-5: チャンネルの出来事は、メンバーの接続へは people に居るチャンネルのものだけ流す（core/remote/member-channel-events.mjs）。
@@ -1651,7 +1651,7 @@ async function runServerIntegration(t) {
       ticket: await makeMemberTicket(phoneKey, TENANT, callee) });
     const phone = await phoneConn.openAppWs();
     try {
-      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 5, ...args } });
+      const invoke = (client, id, args = {}) => client.cmd('invoke', { op: 'call.' + id, args: { version: 6, ...args } });
       const room = { kind: 'channel', channelId: callChannel };
       const media = { audio: true, camera: false, screen: false };
       const start = { room, channelId: callChannel, media, intent: 'start', requestId: 'start' };
