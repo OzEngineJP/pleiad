@@ -130,7 +130,7 @@ export default async function (t) {
   t.ok('shell.run: 承認カードはどの会話で何を動かすか（コマンドの行・説明・緩める印）', card?.[1] === 'shell.run' && card[2].rows[0].path === 'shell.command' && card[2].rows[0].before === undefined && card[2].rows[0].after.includes('echo') && card[2].note.includes('会話 s1') && card[2].loosens === true, JSON.stringify(card?.[2]));
   const ran = await call(agent('bypass'), 'shell.run', { command: 'echo hi' });
   const runArgs = ran.deps.calls.find((c) => c[0] === 'shell.run')?.[1];
-  t.ok('shell.run: 承認なしの会話（bypass）は確認なしで通り、記録（audit）が残る。会話を省くとその会話、runId は作る', ran.r.ok && runArgs?.sessionId === 's1' && /^ply-[0-9a-f-]{36}$/.test(runArgs.runId)
+  t.ok('shell.run: 承認なしの会話（bypass）は確認なしで通り、記録（audit）が残る。会話を省くとその会話、runId は作る', ran.r.ok && runArgs?.sessionId === 's1' && /^pleiad-[0-9a-f-]{36}$/.test(runArgs.runId)
     && ran.deps.calls.some((c) => c[0] === 'audit' && c[1] === 'shell.run' && c[2] === 'guarded'), JSON.stringify(runArgs));
   t.ok('shell.run: 終わるまで待った結果を返し、出力は末尾を残して切る', ran.r.result.status === 'done' && ran.r.result.exitCode === 0 && ran.r.result.stdout.endsWith('END')
     && ran.r.result.stdout.length === SHELL_OUTPUT_CHARS && ran.r.result.truncated === true && ran.deps.calls.find((c) => c[0] === 'shell.wait')?.[2] === 30_000, JSON.stringify({ ...ran.r.result, stdout: ran.r.result.stdout?.length }));

@@ -11,7 +11,7 @@
 // 置き場:
 //   <data>/claude-accounts.json   一覧（id と表示名。秘密は入れない）
 //   <data>/claude-usage/<id>/     そのアカウントの設定フォルダ（CLAUDE_CONFIG_DIR）。Pleiad がここで `claude auth login` を回す
-//                                 （core/claude-login.mjs）。済むと ply-usage-login.json を置く。会話・使用量・モデル一覧・コネクターが使う
+//                                 （core/claude-login.mjs）。済むと pleiad-usage-login.json を置く（前の版の ply-usage-login.json も読む）。会話・使用量・モデル一覧・コネクターが使う
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,10 +21,10 @@ import { unlinkClaudeOwnDirLinks, withClaudeUsageDir } from './claude-own-dir.mj
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_NAME = 60;
-const USAGE_MARKER = 'ply-usage-login.json';
-const USAGE_EXPIRED_MARKER = 'ply-usage-expired.json';
-const NEW_USAGE_MARKER = 'pleiad-usage-login.json';
-const NEW_USAGE_EXPIRED_MARKER = 'pleiad-usage-expired.json';
+const USAGE_MARKER = 'pleiad-usage-login.json';
+const LEGACY_USAGE_MARKER = 'ply-usage-login.json';
+const USAGE_EXPIRED_MARKER = 'pleiad-usage-expired.json';
+const LEGACY_USAGE_EXPIRED_MARKER = 'ply-usage-expired.json';
 const ORG = /^[A-Za-z0-9-]{8,64}$/;
 
 export function normalizeName(value) {
@@ -100,12 +100,32 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
     return path.join(usageRoot, id);
   };
   const usageMarker = id => path.join(usageDir(id), USAGE_MARKER);
+  const legacyUsageMarker = id => path.join(usageDir(id), LEGACY_USAGE_MARKER);
   const expiredMarker = id => path.join(usageDir(id), USAGE_EXPIRED_MARKER);
-  const hasUsageLogin = async id => (await fs.access(path.join(usageDir(id), NEW_USAGE_MARKER)).then(() => true, () => false))
-    || fs.access(usageMarker(id)).then(() => true, () => false);
-  const isUsageExpired = async id => (await fs.access(path.join(usageDir(id), NEW_USAGE_EXPIRED_MARKER)).then(() => true, () => false))
-    || fs.access(expiredMarker(id)).then(() => true, () => false);
+  const legacyExpiredMarker = id => path.join(usageDir(id), LEGACY_USAGE_EXPIRED_MARKER);
+  const markerExists = file => fs.access(file).then(() => true, () => false);
+  /** 今の名前か旧名のどちらかがあれば真（旧名は前の版が置いた印） */
+  const anyMarker = async (...files) => {
+    for (const file of files) if (await markerExists(file)) return true;
+    return false;
+  };
+  const hasUsageLogin = id => anyMarker(usageMarker(id), legacyUsageMarker(id));
+  const isUsageExpired = id => anyMarker(expiredMarker(id), legacyExpiredMarker(id));
   const writeMarker = (target, data) => fs.writeFile(target, JSON.stringify(data) + '\n', { mode: 0o600 });
+  /** 今の名前の印を置き、旧名の印は消す（旧名が残ると、印を消したのに復活して見える） */
+  const putMarker = async (current, legacy, data) => {
+    await writeMarker(current, data);
+    await fs.rm(legacy, { force: true }).catch(() => {});
+  };
+  /** 新旧どちらの名前の印も消す */
+  const dropMarker = async (...files) => {
+    for (const file of files) await fs.rm(file, { force: true }).catch(() => {});
+  };
+  const markLogin = async id => {
+    await fs.mkdir(usageDir(id), { recursive: true });
+    await putMarker(usageMarker(id), legacyUsageMarker(id), { at: new Date().toISOString() });
+  };
+  const clearExpired = id => dropMarker(expiredMarker(id), legacyExpiredMarker(id));
   const usageAccount = id => readOauthAccount(path.join(usageDir(id), '.claude.json'));
   /** 名前の重複（比べ方は normalizeName と同じ: 前後の空白だけ除く・大文字小文字は区別する） */
   const taken = (data, label, skip = null) => data.accounts.some(a => a.id !== skip && a.name.trim() === label);
@@ -176,8 +196,7 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
         try { label = normalizeName(name); } catch (e) { throw badName(e); }
         if (taken(data, label)) throw badName(new Error(t('claude.accounts.nameDuplicate')));
         if (data.accounts.some(a => a.id === id)) throw new Error(t('claude.accounts.badId'));
-        await fs.mkdir(usageDir(id), { recursive: true });
-        await writeMarker(usageMarker(id), { at: new Date().toISOString() });
+        await markLogin(id);
         data.accounts.push({ id, name: label, createdAt: new Date().toISOString() });
         await write(data);
         return { id };
@@ -213,20 +232,19 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
       if (!(await hasUsageLogin(id))) return { changed: false };
       if (await isUsageExpired(id)) return { changed: false };
       await fs.mkdir(usageDir(id), { recursive: true });
-      await writeMarker(expiredMarker(id), { at: new Date().toISOString(), reason });
+      await putMarker(expiredMarker(id), legacyExpiredMarker(id), { at: new Date().toISOString(), reason });
       return { changed: true };
     },
     async clearUsageExpired(id) {
       if (!(await isUsageExpired(id))) return { changed: false };
-      await fs.rm(expiredMarker(id), { force: true }).catch(() => {});
+      await clearExpired(id);
       return { changed: true };
     },
     /** 登録済みのアカウントのログイン（`claude auth login`）が済んだ印を置く（期限切れの印があれば消す） */
     async markUsageLogin(id) {
       if (!(await read()).accounts.some(a => a.id === id)) throw new Error(t('claude.accounts.notRegistered'));
-      await fs.mkdir(usageDir(id), { recursive: true });
-      await writeMarker(usageMarker(id), { at: new Date().toISOString() });
-      await fs.rm(expiredMarker(id), { force: true }).catch(() => {});
+      await markLogin(id);
+      await clearExpired(id);
     },
     /**
      * 委譲の振り分けで同じ人のアカウントを見分ける手がかり（core/delegation-routing.mjs の sameIdentity）。

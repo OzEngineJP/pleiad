@@ -822,7 +822,7 @@ async function markConnectorsLoginExpired(accountId, reason) {
   const result = await claudeAccounts.markUsageExpired(accountId, reason).catch(() => null);
   if (result?.changed) emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
 }
-// そのアカウントのログインで会話が通った = ログインは生きている。期限切れの印（ply-usage-expired.json）を外す
+// そのアカウントのログインで会話が通った = ログインは生きている。期限切れの印（pleiad-usage-expired.json と前の版の ply-usage-expired.json）を外す
 async function clearConnectorsLoginExpired(accountId) {
   const result = await claudeAccounts.clearUsageExpired(accountId).catch(() => null);
   if (result?.changed) emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });

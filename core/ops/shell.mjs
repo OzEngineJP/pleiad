@@ -61,7 +61,7 @@ export const shellOps = [
     uiHandler: (ctx, { sessionId: id, runId: given, command, cwd }) => ctx.shell.run({ sessionId: id, runId: given, command, cwd }),
     handler: (ctx, { sessionId: given, command, cwd, runId: given2, waitMs = SHELL_WAIT_DEFAULT }) => run(ctx, async () => {
       const id = target(ctx, given);
-      const started = await ctx.shell.run({ sessionId: id, runId: given2 ?? `ply-${crypto.randomUUID()}`, command, cwd });
+      const started = await ctx.shell.run({ sessionId: id, runId: given2 ?? `pleiad-${crypto.randomUUID()}`, command, cwd });
       if (started.duplicate || waitMs === 0) return { runId: started.runId, status: started.duplicate ? 'duplicate' : 'running' };
       const done = await ctx.shell.wait(started.runId, waitMs);
       if (!done) return { runId: started.runId, status: 'running' };

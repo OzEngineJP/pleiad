@@ -108,14 +108,20 @@ export default async function (t) {
     await fs.mkdir(unusedNew, { recursive: true });
     await fs.writeFile(path.join(unusedNew, 'agent-browser.json'), '{}');
     // この Pleiad の置き場に当たらないソケットの置き場（socketRoot の中だけ。本物の一時領域は試験では触らない）
-    const foreignName = process.platform === 'win32' ? hash => `ply-ab-${hash}` : hash => hash;
-    const emptyOld = path.join(socketRoot, foreignName('a'.repeat(24))), emptyNew = path.join(socketRoot, foreignName('b'.repeat(24))), busyForeign = path.join(socketRoot, foreignName('c'.repeat(24)));
-    for (const d of [emptyOld, emptyNew, busyForeign]) await fs.mkdir(d);
+    const foreignRoot = prefix => process.platform === 'win32' ? socketRoot : path.join(socketRoot, `${prefix}-ab-test`);
+    const currentForeignRoot = foreignRoot('pleiad'), legacyForeignRoot = foreignRoot('ply');
+    for (const root of new Set([currentForeignRoot, legacyForeignRoot])) await fs.mkdir(root, { recursive: true });
+    const foreignName = (prefix, hash) => process.platform === 'win32' ? `${prefix}-ab-${hash}` : hash;
+    const legacyEmptyOld = path.join(legacyForeignRoot, foreignName('ply', 'a'.repeat(24)));
+    const currentEmptyOld = path.join(currentForeignRoot, foreignName('pleiad', 'd'.repeat(24)));
+    const emptyNew = path.join(legacyForeignRoot, foreignName('ply', 'b'.repeat(24)));
+    const busyForeign = path.join(currentForeignRoot, foreignName('pleiad', 'c'.repeat(24)));
+    for (const d of [legacyEmptyOld, currentEmptyOld, emptyNew, busyForeign]) await fs.mkdir(d);
     await fs.writeFile(path.join(busyForeign, 'ply-x.pid'), '1');
-    await fs.utimes(emptyOld, old, old); await fs.utimes(busyForeign, old, old);
+    await fs.utimes(legacyEmptyOld, old, old); await fs.utimes(currentEmptyOld, old, old); await fs.utimes(busyForeign, old, old);
     let listed = 0;
     const result = await sweepBrowserEnvironments({
-      bridge: { ...bridge, bindings: () => [['native-2', 'temp-key-2']] }, dataDir, socketRoot,
+      bridge: { ...bridge, bindings: () => [['native-2', 'temp-key-2']] }, dataDir, socketRoot: [...new Set([currentForeignRoot, legacyForeignRoot])],
       sessions: ['finished-child', 'running-child', 'parent-1', 'native-2', 'parent-2', 'parent-3'],
       finished: id => id === 'finished-child' || id === 'running-child', busy: id => id === 'running-child',
       ...fakes, processes: async () => { listed++; return new Map(table); },
@@ -125,8 +131,8 @@ export default async function (t) {
     t.ok('走っている会話（busy）は終わった子でも触らない', !killed.includes(running.pid) && await exists(running.dir));
     t.ok('依頼元の会話のデーモンは止めない（ID 確定前の id の置き場も持ち主を引く）', !killed.includes(parent.pid) && !killed.includes(bound.pid) && await exists(parent.dir) && await exists(bound.dir));
     t.ok('デーモンが一度も起きていない古い置き場は消し、新しいものは残す', !(await exists(unusedOld)) && await exists(unusedNew));
-    t.ok('当たらないソケットの置き場は、空で古いものだけ消す', !(await exists(emptyOld)) && await exists(emptyNew) && await exists(path.join(busyForeign, 'ply-x.pid')));
-    t.ok('掃除の数を返し、プロセスの一覧は 1 回だけ引く', result.stopped === 2 && result.removed === 2 && result.unused === 1 && result.empty === 1 && listed === 1, JSON.stringify({ result, listed }));
+    t.ok('当たらないソケットの置き場は、空で古いものだけ消す（新旧両方の名前）', !(await exists(legacyEmptyOld)) && !(await exists(currentEmptyOld)) && await exists(emptyNew) && await exists(path.join(busyForeign, 'ply-x.pid')));
+    t.ok('掃除の数を返し、プロセスの一覧は 1 回だけ引く', result.stopped === 2 && result.removed === 2 && result.unused === 1 && result.empty === 2 && listed === 1, JSON.stringify({ result, listed }));
 
     // ---- 委譲の子が止まったら ended を呼ぶ（依頼元の会話には呼ばない）
     const tasksDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-ab-tasks-'));
