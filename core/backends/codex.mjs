@@ -28,7 +28,7 @@ import { codexHooksState, codexListProblem } from '../hooks-plan.mjs';
 import { maskText } from '../hooks-config.mjs';
 import crypto from 'node:crypto';
 import { undelivered } from './undelivered.mjs';
-import { codexCompatTools } from './codex-compat-tools.mjs';
+import { codexCompatTools, normalizeCompatTool } from './codex-compat-tools.mjs';
 import { codexCompatThread, isCodexCompatProviderId, redactSecret } from '../compat-endpoints.mjs';
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
@@ -686,18 +686,19 @@ const loadedInstructions = new Map();
 // thread の config で hooks と hooks.state を渡すが、ロード済みのスレッドへの resume は config を無視する（実機で確認。2026-09-28）。
 // 指紋が変わったら外してから読み直し、外せなければターンを始めない（二重実行か未実行になるため）
 const loadedHooks = new Map();
-// 互換の接続先の会話が、作られたときに記録した provider id（thread/read の modelProvider）。Codex は記録と違う id での再開を断るので、
+// 互換の接続先の会話が、作られたときに記録した provider id と記録のパス（thread/read の modelProvider・path）。Codex は記録と違う id での再開を断るので、
 // 再開はこの名前で行う（中身は今の接続先）。loadedProvider の値（中身が変わったかを見る印）とは別物。読み直せるので app-server が落ちたら捨てる
 const recordedProvider = new Map();
 nativeRpc.onDown(() => { loadedProvider.clear(); loadedInstructions.clear(); loadedHooks.clear(); recordedProvider.clear(); });
-/** 会話に記録された互換の provider id。互換の id でなければ（公式で作った会話・読めない）null */
+/** 会話に記録された互換の provider id と記録のパス。互換の id でなければ（公式で作った会話・読めない）null */
 async function recordedCompatProvider(rpc, threadId) {
   if (rpc === nativeRpc && recordedProvider.has(threadId)) return recordedProvider.get(threadId);
   const read = await rpc.request('thread/read', { threadId }).catch(() => null);
   const id = read?.thread?.modelProvider;
   if (!isCodexCompatProviderId(id)) return null;
-  if (rpc === nativeRpc) recordedProvider.set(threadId, id);
-  return id;
+  const recorded = { id, path: rolloutPathOf(read) };
+  if (rpc === nativeRpc) recordedProvider.set(threadId, recorded);
+  return recorded;
 }
 /**
  * 再開が「記録された id と違う」と断られたとき、その記録された id をエラー文から取る（codex-cli 0.169 の実測の 2 つの文）:
@@ -1030,7 +1031,8 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
     // A replayed notification with the same id is still the same invocation.
     const unique = new Map();
     for (const item of turn.items ?? []) unique.set(item.id ?? Symbol(), item);
-    for (const item of unique.values()) {
+    for (const raw of unique.values()) {
+      const item = normalizeCompatTool(raw);
       if (item?.type === 'contextCompaction') {
         onCompaction?.(item, turn, messages.length);
         continue;
@@ -1774,7 +1776,7 @@ const backend = {
           return emit({ type: "thinking.delta", text: String(params?.delta ?? "") });
 
         case "item/started": {
-          const item = params?.item;
+          const item = normalizeCompatTool(params?.item);
           if (!item?.id) return;
           if (item.type === "agentMessage" && turnId && params?.turnId && params.turnId !== turnId) return;
           // 入力欄の `!` の結果はエージェントのツールではない。backend.shell が拾って shell.* で出す
@@ -1796,7 +1798,7 @@ const backend = {
         }
 
         case "item/completed": {
-          const item = params?.item;
+          const item = normalizeCompatTool(params?.item);
           if (!item?.id) return;
           if (isUserShell(item)) return;
           if (item.type === 'contextCompaction') emit(codexCompactionEvent(method, params));
@@ -1977,7 +1979,10 @@ const backend = {
       // 既にある互換の会話の再開は、記録された id の名前で行う（API キーを変えると計算した id が変わる。別の接頭辞の版が作った会話もある）
       if (compat && threadId && !adopt) {
         const recorded = await recordedCompatProvider(rpc, threadId);
-        if (recorded) compat = codexCompatThread(endpoint, { recordedProvider: recorded, model });
+        if (recorded) {
+          compat = codexCompatThread(endpoint, { recordedProvider: recorded.id, model });
+          rolloutPath = recorded.path;
+        }
       }
       const common = {
         cwd,
@@ -2029,7 +2034,7 @@ const backend = {
       };
 
       if (compat) {
-        compatTools = await codexCompatTools(common.config, { signal: signal?.signal, starting: !threadId });
+        compatTools = await codexCompatTools(common.config, { signal: signal?.signal, starting: !threadId, rolloutPath, locale });
         if (!threadId && compatTools.dynamicTools.length) common.dynamicTools = compatTools.dynamicTools;
       }
       let effectiveSandbox, effectiveModel;
@@ -2099,7 +2104,7 @@ const backend = {
           if (rpc === nativeRpc) { loadedProvider.set(threadId, isCodexCompatProviderId(resumed.modelProvider) ? resumed.modelProvider : 'default'); heldAppServer()?.touchLabel(); }
           throw new Error(t("codex.errors.stillOldEndpoint"));
         }
-        if (compat && rpc === nativeRpc) recordedProvider.set(threadId, compat.modelProvider);
+        if (compat && rpc === nativeRpc) recordedProvider.set(threadId, { id: compat.modelProvider, path: rolloutPathOf(resumed) ?? rolloutPath });
         effectiveSandbox = resumed?.sandbox;
         effectiveModel = resumed?.model;
         if (!ephemeral) rolloutPath = rolloutPathOf(resumed);

@@ -1,5 +1,8 @@
 // ロード済み thread/resume が以前の設定を返しても、次の turn には選択を適用する。
 // 子プロセスも LLM も使わず、実バックエンドと状態を持つ RPC の境界を検証する。
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { backend, approvalTitle } from "../../core/backends/codex.mjs";
 import { rpc } from "../../core/backends/codex-rpc.mjs";
 
@@ -7,6 +10,7 @@ export const name = "codex-mode";
 export const title = "既存 Codex 会話の承認モードをターンごとに更新する";
 
 export default async function (t) {
+  let rollout;
   const originalFetch = globalThis.fetch;
   const originals = { request: rpc.request, attach: rpc.attach, claimOrphan: rpc.claimOrphan };
   const threads = new Map();
@@ -37,6 +41,7 @@ export default async function (t) {
     }
     const state = threads.get(params.threadId);
     // 既存会話の設定を保持する。resume の引数を反射するだけの fake では回帰を見逃す。
+    if (method === "thread/read" && rollout) return { thread: { modelProvider: lastThread.modelProvider, path: rollout } };
     if (method === "thread/resume") { lastThread = params; return state; }
     if (method === "thread/unsubscribe") return { status: "unsubscribed" };
     if (method !== "turn/start") throw new Error(`unexpected RPC: ${method}`);
@@ -163,12 +168,12 @@ export default async function (t) {
       calls.push({ url, method, params, auth: options.headers.Authorization });
       const result = method === "tools/list"
         ? { tools: [{ name: "probe", description: "Test", inputSchema: { type: "object" } }] }
-        : { content: [{ type: "text", text: "ok" }, { type: "image", mimeType: "image/png", data: "YQ==" }] };
+        : { content: [{ type: "text", text: "saved: probe.png" }, { type: "image", mimeType: "image/png", data: "YQ==" }] };
       return Response.json({ result });
     };
     const endpoint = { id: "ep-bbbbbbbbbbbb", name: "Test", baseUrl: "https://example.invalid/v1", roles: { main: "x" }, auth: "none" };
-    const probe = (endpoint, sessionId, auth) => backend.runTurn({
-      mode: "ask", cwd: process.cwd(), prompt: "test", endpoint, sessionId, emit() {},
+    const probe = (endpoint, sessionId, auth, model) => backend.runTurn({
+      mode: "ask", cwd: process.cwd(), prompt: "test", locale: "ja", model, endpoint, sessionId, emit() {},
       shellRuntime: { url: "http://localhost/shell", headers: { Authorization: auth } },
     });
     await probe(null, null, "official");
@@ -179,13 +184,30 @@ export default async function (t) {
     t.ok("互換は個別の関数だけを登録し、定義に認証情報を含めない", tool?.type === "function"
       && tool.name === "pleiad_shell__probe" && tool.deferLoading === false && tool.inputSchema.type === "object"
       && !JSON.stringify(tool).includes("first") && !lastThread.config["mcp_servers.pleiad_shell"]);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ply-compat-tools-"));
+    rollout = path.join(dir, "rollout.jsonl");
+    const save = dynamic_tools => fs.writeFile(rollout, JSON.stringify({ type: "session_meta",
+      payload: { instructions: "x".repeat(70000), dynamic_tools } }) + "\n");
+    await save([tool]);
     await probe(endpoint, created.sessionId, "second");
+    t.ok("再開時に Codex が保存した関数と同じサーバーを二重登録しない", !lastThread.config["mcp_servers.pleiad_shell"]);
     const result = await handlers.onRequest("item/tool/call", { tool: tool.name, arguments: { value: 1 } });
     const call = calls.at(-1);
-    t.ok("再開は今の会話の認証で元の名前と引数を送り、テキストと画像を返す",
+    t.ok("再開は今の会話の認証で元の名前と引数を送り、画像対応が不明なら保存先の文字だけを残す",
       !lastThread.dynamicTools && call.auth === "second" && call.method === "tools/call" && call.params.name === "probe"
-      && call.params.arguments.value === 1 && result.success && result.contentItems[0].text === "ok"
-      && result.contentItems[1].imageUrl === "data:image/png;base64,YQ==");
+      && call.params.arguments.value === 1 && result.success && result.contentItems[0].text === "saved: probe.png"
+      && result.contentItems[1].text.includes("画像") && !JSON.stringify(result).includes("YQ=="));
+    await save(undefined);
+    const models = { ...endpoint, modelInfo: { x: { vision: true }, y: { vision: false } } };
+    await probe(models, created.sessionId, "third", "y");
+    const hidden = await handlers.onRequest("item/tool/call", { tool: tool.name });
+    t.ok("旧会話は MCP を残し、選択したモデルが画像非対応なら画像を省く",
+      lastThread.config["mcp_servers.pleiad_shell"]?.enabled && hidden.contentItems.every(b => b.type === "inputText"));
+    await fs.unlink(rollout);
+    await probe(models, created.sessionId, "fourth", "x");
+    const shown = await handlers.onRequest("item/tool/call", { tool: tool.name });
+    t.ok("記録を読めなければ MCP を残し、画像対応なら画像を渡す",
+      lastThread.config["mcp_servers.pleiad_shell"]?.enabled && shown.contentItems[1].imageUrl === "data:image/png;base64,YQ==");
     const count = calls.length;
     const rejected = await handlers.onRequest("item/tool/call", { tool: "pleiad_control__probe" }).then(() => false, () => true);
     t.ok("この会話にないツールは呼ばない", rejected && calls.length === count);
@@ -200,6 +222,7 @@ export default async function (t) {
     t.ok("実行ファイルの切り替えの後はモデルの一覧を取り直す", modelReads === cachedReads + 1, `${cachedReads} -> ${modelReads}`);
   } finally {
     globalThis.fetch = originalFetch;
+    if (rollout) await fs.rm(path.dirname(rollout), { recursive: true, force: true });
     Object.assign(rpc, originals);
   }
 }

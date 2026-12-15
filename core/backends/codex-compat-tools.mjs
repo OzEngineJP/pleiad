@@ -1,7 +1,25 @@
+import { agentT } from '../i18n.mjs';
+import { rolloutMeta } from './codex-rejections.mjs';
+
+// ライブ通知・履歴とも MCP の表示処理に渡す。全文表示にも画像のデータを残さない。
+export function normalizeCompatTool(item) {
+  if (item?.type !== 'dynamicToolCall') return item;
+  const match = /^(pleiad_[a-z]+)__(.+)$/.exec(item.tool);
+  if (!match) return item;
+  const [, server, tool] = match;
+  const content = (item.contentItems ?? []).filter(block => block.type === 'inputText')
+    .map(({ text }) => ({ type: 'text', text }));
+  const status = item.success === false ? 'failed' : item.status;
+  return {
+    type: 'mcpToolCall', id: item.id, server, tool, arguments: item.arguments, status,
+    result: status === 'inProgress' ? null : { content, isError: status === 'failed' },
+  };
+}
+
 // Codex 0.177 は MCP を namespace にまとめる。function しか読まない互換 API には
 // thread/start の dynamicTools で個別に渡す。mcp__ は Codex の予約語。
 // 定義は Codex がスレッドに保存する。呼び先と認証は毎ターンの会話専用の橋だけから取る。
-export async function codexCompatTools(config, { signal, starting }) {
+export async function codexCompatTools(config, { signal, starting, rolloutPath, locale }) {
   const routes = new Map();
   const servers = Object.entries(config).filter(([key, port]) =>
     /^mcp_servers\.pleiad_(agents|browser|computer|context|control|shell)$/.test(key) && port.enabled);
@@ -34,17 +52,24 @@ export async function codexCompatTools(config, { signal, starting }) {
     });
   }));
 
-  // 更新前のスレッドは再開時に dynamicTools を追加できないので従来の MCP 設定を残す。
-  if (starting) for (const [key] of servers) delete config[key];
+  // 再開時は Codex の記録で登録済みと分かるサーバーだけ外す。旧会話や記録が読めない場合は MCP を残す。
+  const saved = !starting && servers.length ? (await rolloutMeta(rolloutPath))?.dynamic_tools : null;
+  for (const [key] of servers) {
+    const prefix = key.slice('mcp_servers.'.length) + '__';
+    if (starting || (Array.isArray(saved) && saved.some(t => t?.type === 'function' && t.name?.startsWith(prefix)))) delete config[key];
+  }
   return {
     dynamicTools: definitions.flat(),
     async call({ tool, arguments: args }) {
       const route = routes.get(tool);
       if (!route) throw new Error('Unknown Pleiad tool');
       const result = await request(route.port, 'tools/call', { name: route.name, arguments: args });
-      const contentItems = result.content.map(item => item.type === 'image'
-        ? { type: 'inputImage', imageUrl: `data:${item.mimeType};base64,${item.data}` }
-        : { type: 'inputText', text: item.text ?? JSON.stringify(item) });
+      const contentItems = result.content.map(item => {
+        if (item.type !== 'image') return { type: 'inputText', text: item.text ?? JSON.stringify(item) };
+        // codexCompatThread が選択中のモデルに対して決めた画像の可否をそのまま使う。
+        if (config['features.view_image'] === false) return { type: 'inputText', text: agentT(locale, 'compatImageOmitted') };
+        return { type: 'inputImage', imageUrl: `data:${item.mimeType};base64,${item.data}` };
+      });
       return { success: !result.isError, contentItems };
     },
   };
