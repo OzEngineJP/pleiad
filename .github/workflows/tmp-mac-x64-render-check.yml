@@ -1,0 +1,38 @@
+name: tmp mac x64 render check
+# 一時の実測用。PR には入れない（verify/intel-mac-render-20261215 の push でだけ走る）
+on:
+  push:
+    branches: ['verify/intel-mac-render-20261215']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  x64-render:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Ensure Rosetta 2
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          arch -x86_64 /usr/bin/true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.16"
+          architecture: x64
+          cache: npm
+      - run: npm ci
+      - name: Prepare verified Electron
+        run: node scripts/prepare-electron.mjs --release
+      - name: Measure packaged UI startup under Rosetta
+        timeout-minutes: 15
+        env:
+          PLEIAD_SMOKE_RENDER_TRACE: "1"
+        run: |
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          [ "$(node -p process.arch)" = x64 ] || { echo "Node is not x64"; exit 1; }
+          node scripts/release-ui-smoke.mjs --source
