@@ -29,7 +29,7 @@ jobs:
           TRIGGER_SHA: ${{ github.sha }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::error::PLUS_ACTIONS_TOKEN is not set. Create a token that can only run Actions in OzEngineJP/pleiad-plus (docs/desktop-releases.md「Plus への通知」)."
+            echo "::error::PLUS_ACTIONS_TOKEN is not set. Create a token that can only run Actions in OzEngineJP/pleiad-plus (docs/desktop-releases.md)."
             exit 1
           fi
           [[ "$TRIGGER_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "trigger SHA が不正: $TRIGGER_SHA" >&2; exit 1; }

@@ -5,11 +5,12 @@ import {
   REMOTE_LIST_ROWS, REMOTE_LIST_MIN_INTERVAL_MS,
 } from '../../web/remote-session-lists.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'remote-session-lists';
 export const title = '脇の一覧: ほかのホストの会話の取得（既定では 0 回・止まったクラウドは起こさない・60 秒の下限・50 行）';
 
-const LOCAL = { id: 'local', name: 'この PC', state: 'ready', askable: true };
+const LOCAL = { id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC', state: 'ready', askable: true };
 const STUDIO = { id: 'studio', name: 'Studio', state: 'ready', askable: true };
 const MAC = { id: 'mac', name: 'MacBook', state: 'ready', askable: true };
 const CLOUD = { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped', askable: false };
@@ -75,6 +76,8 @@ function harness({ hosts, hostPass = () => true, view = CHATS, connections = {},
 const commandsOf = (c) => c.calls.filter((x) => x.name === 'listSessions');
 
 export default async function (t) {
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
+  t.after?.(() => setOwnHostSource(null));
   // ---- 門（remoteListTargets）
   const open = { ...CHATS };
   t.ok('門: すべて満たすホストだけ通る（local は外れる）',
@@ -82,7 +85,7 @@ export default async function (t) {
   t.ok('組織のクラウドだけならその会話を読む', remoteListTargets({ hosts: [CLOUD], view: open })[0] === CLOUD);
   t.ok('門: 手元だけなら通さない', remoteListTargets({ hosts: [LOCAL], view: open }).length === 0);
   t.ok('門: 絞り込みに入らないホストは通さない（デスクトップの既定＝この PC だけ）',
-    remoteListTargets({ hosts: [LOCAL, STUDIO], hostPass: (id) => id === 'local', view: open }).length === 0);
+    remoteListTargets({ hosts: [LOCAL, STUDIO], hostPass: (id) => id === 'hostownzzzzzzzzzzzzl56od73', view: open }).length === 0);
   t.ok('門: 止まっているクラウドは通す（起こさず stopped-read から読む）', remoteListTargets({ hosts: [LOCAL, CLOUD], view: open }).map((h) => h.id).join() === 'cloud');
   t.ok('門: 止まっていないのに askable でないホストは通さない', remoteListTargets({ hosts: [LOCAL, { ...CLOUD, state: 'offline' }], view: open }).length === 0);
   t.ok('門: チャットの面でなければ通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, face: 'channels' } }).length === 0);
@@ -102,7 +105,7 @@ export default async function (t) {
 
   // ---- デスクトップの既定（この PC だけを見ている）: 問い合わせも口を張ることも 0 回
   {
-    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'local' });
+    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'hostownzzzzzzzzzzzzl56od73' });
     h.lists.onShown();
     h.lists.onHostsChanged();
     h.listeners.get('doc:visibilitychange')?.();
@@ -248,7 +251,7 @@ export default async function (t) {
   {
     const h = harness({ hosts: [LOCAL, STUDIO] });
     await h.lists.refresh({ force: true });
-    h.hostPass = (id) => id === 'local';
+    h.hostPass = (id) => id === 'hostownzzzzzzzzzzzzl56od73';
     h.lists.onHostsChanged();
     await h.flush();
     const sent = commandsOf(h.connections.studio).length;
@@ -371,7 +374,7 @@ export default async function (t) {
   }
   // デスクトップの既定（この PC だけを見ている）: 切り替えても問い合わせは 0 回
   {
-    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'local' });
+    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'hostownzzzzzzzzzzzzl56od73' });
     h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
     await h.flush();
     t.ok('既定のこの PC では、切り替えてもほかのホストの口を張らない（0 回）', h.opened.length === 0 && h.lists.size === 0);

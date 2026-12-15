@@ -5,6 +5,7 @@ import { normalizeAttachmentPath } from '../timeline.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
 import { remoteHostDisplay } from '../remote-shell.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
+import { hostOrOwn } from '../host-ref.mjs';
 
 export function createChatAttachments(ports) {
   let folderUpload, currentAttachSources;
@@ -14,7 +15,7 @@ export function createChatAttachments(ports) {
     if (ports.current) return ports.reserveSettings({ cwd: v });
     ports.draft.cwd = ports.cwd = v;
     // どのホストのフォルダーかを添える。新しい会話を別のホストに作るとき、ほかのホストのパスを使わない（conversation-writes の startNew）
-    ports.draft.cwdHost = ports.mainHostId?.() ?? 'local';
+    ports.draft.cwdHost = hostOrOwn(ports.mainHostId?.());
     ports.controls.paint();
     ports.adoptEfforts().catch(() => {});
   }

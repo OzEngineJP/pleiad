@@ -12,12 +12,15 @@ public struct PlusTenant: Equatable {
     public var name: String
     public var kind: String
     public var role: String
+    /// Plus marks only the caller's own personal workspace (a guest's row of someone else's personal workspace is kind=personal too).
+    public var own: Bool
 
-    public init(tenantId: String, name: String, kind: String, role: String) {
+    public init(tenantId: String, name: String, kind: String, role: String, own: Bool = false) {
         self.tenantId = tenantId
         self.name = name
         self.kind = kind
         self.role = role
+        self.own = own
     }
 }
 
@@ -49,10 +52,9 @@ public enum InitialHost {
     /// (cloud_host_role), so listing them as openable would wake a host the phone cannot enter.
     public static func cloudTicketTenants(_ rows: [PlusTenant]) -> [PlusTenant] {
         let usable = rows.filter { row in
-            !row.tenantId.isEmpty && ((row.kind == "personal" && row.role != "guest") ||
-                (row.kind == "organization" && (row.role == "owner" || row.role == "admin")))
+            !row.tenantId.isEmpty && (row.own || (row.kind == "organization" && (row.role == "owner" || row.role == "admin")))
         }
-        return usable.filter { $0.kind == "personal" } + usable.filter { $0.kind == "organization" }
+        return usable.filter { $0.own } + usable.filter { !$0.own }
     }
 
     /// The first usable PC in the account ledger's order. Offline ledger PCs do not keep the cloud host asleep.

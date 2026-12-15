@@ -1,9 +1,10 @@
-// 終わった通話を、入った人の「この PC › 通話の記録」のページへ写す画面の側（docs/specs/host.md「終わった通話をページに残す」）。
+// 終わった通話を、入った人の「この PC › 通話の記録」のページへ写す画面の側（docs/specs/host.md）。
 //   読む先    通話のホスト（call.ended・call.transcript）。手元のホストもほかのホストも同じ口で読む。
 //   書く先    いつも手元の PC（callPages.save）。ページを書くのは core/call/pages.mjs。Plus のブラウザー（PC の無い画面）では何もしない。
 //   いつ      開いた時（閉じていた間に終わった通話・直された投稿をまとめて合わせ直す）、通話の終わりの行が届いた時、
 //             写した通話のスレッドの投稿が直された・消された時、開いているホストを SYNC_MS ごとに。
 //   画面      スレッドの「通話が終わりました」の下の「開く」の行（saved）と、ブロックの頭のチャンネル（pleiad:open-call-thread）。
+import { hostOrOwn, isOwnHost, ownHostId, ownHostIdOrNull } from '../host-ref.mjs';
 
 /** 開いているホストに、新しく終わった通話が無いか見る間隔 */
 export const SYNC_MS = 60_000;
@@ -36,11 +37,7 @@ export function createCallPagesSync(host, deps = {}) {
   const again = new Set();
   const listeners = new Set();
 
-  const hostKey = (hostId) => {
-    if (!hostId || hostId === 'local') return 'local';
-    const own = typeof host.ownHostId === 'function' ? host.ownHostId() : host.ownHostId;
-    return own && hostId === own ? 'local' : hostId;
-  };
+  const hostKey = (hostId) => hostOrOwn(hostId);
   const changed = () => { for (const fn of [...listeners]) fn(); };
 
   const pageKey = (at, id) => JSON.stringify([at, id]);
@@ -48,7 +45,7 @@ export function createCallPagesSync(host, deps = {}) {
     const pages = [];
     const batch = 200; // callPages.info の上限
     for (let i = 0; i < ids.length; i += batch) {
-      const result = await host.invokeOn('local', 'callPages.info', { callIds: ids.slice(i, i + batch) });
+      const result = await host.invokeOn(ownHostId(), 'callPages.info', { callIds: ids.slice(i, i + batch) });
       pages.push(...result.pages);
     }
     return new Map(pages.filter(p => p.room && hostKey(p.hostId) === at).map(p => [p.callId, p]));
@@ -70,7 +67,7 @@ export function createCallPagesSync(host, deps = {}) {
           const args = { version: CALL_VERSION, callId: call.callId, offset, limit: POST_LIMIT };
           const tx = parseCallOutput('call.transcript', args, await host.invokeOn(at, 'call.transcript', args));
           if (disposed) return;
-          const result = await host.invokeOn('local', 'callPages.save', PageChunk.parse({
+          const result = await host.invokeOn(ownHostId(), 'callPages.save', PageChunk.parse({
             hostId: at, call, selfId: tx.selfId, selfName: host.conversationCalls.selfName(at),
             posts: tx.posts, offset, complete: tx.nextOffset === null,
           }));
@@ -102,7 +99,7 @@ export function createCallPagesSync(host, deps = {}) {
 
   async function syncHost(hostId) {
     if (disabled || disposed) return;
-    const state = hostId === 'local' ? undefined : host.hostConnections?.hostStateIfOpen?.(hostId);
+    const state = isOwnHost(hostId) ? undefined : host.hostConnections?.hostStateIfOpen?.(hostId);
     if (state !== undefined && state !== 'ready') return;
     try { await syncRecords(hostId); }
     catch (error) {
@@ -131,7 +128,7 @@ export function createCallPagesSync(host, deps = {}) {
   }
 
   function openHosts() {
-    return [...new Set(['local', ...(host.hostConnections?.openHosts?.() ?? []).map(hostKey)])];
+    return [...new Set([ownHostIdOrNull(), ...(host.hostConnections?.openHosts?.() ?? []).map(hostKey)])].filter(Boolean);
   }
 
   /** 開いているホストのうち、まだ全部を合わせ直していないもの（つながった後・開いた時）と、全部（時間ごと） */
@@ -151,12 +148,12 @@ export function createCallPagesSync(host, deps = {}) {
   async function openCallThread({ call, channel, thread } = {}) {
     if (!channel || !thread) return;
     if (call) {
-      const info = await host.invokeOn('local', 'callPages.info', { callIds: [call] }).catch(() => null);
+      const info = await host.invokeOn(ownHostId(), 'callPages.info', { callIds: [call] }).catch(() => null);
       const matches = info?.pages.filter(p => p.pageId && p.channelId === channel && (p.threadId ?? p.startId) === thread);
       if (matches?.length !== 1) return;
       const p = matches[0];
       return host.navigate?.({ channelId: channel, ...(p.room?.kind === 'dm' ? { postId: p.startId } : { threadId: thread }),
-        ...(hostKey(p.hostId) !== 'local' ? { hostId: p.hostId } : {}) });
+        ...(!isOwnHost(hostKey(p.hostId)) ? { hostId: p.hostId } : {}) });
     }
     await host.navigate?.({ channelId: channel, threadId: thread });
   }

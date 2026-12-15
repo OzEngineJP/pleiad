@@ -1,6 +1,6 @@
 import { concernSources } from '../brain/store.mjs';
 // i18n-dynamic: agent:brain.loop.
-// bot の頭の中（思考の流れ・気がかり・心拍）の操作（`brain.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。
+// bot の頭の中（思考の流れ・気がかり・心拍）の操作（`brain.*`）。操作の一覧の正本（docs/design.md）。
 // handler は `ctx.brain`（core/brain/store.mjs）と `ctx.pulse`（core/brain/pulse.mjs）を呼ぶ（core/bots-host.mjs の BotHost.opsDeps）。直のツール（mcp: 'direct'）は足さない。
 //
 // 誰がしたか: 人は botId を渡す。bot の会話に束縛された AI は自分の bot だけ（botId は省ける。別の bot のものは BOT_NOT_FOUND と同じに見せる）。

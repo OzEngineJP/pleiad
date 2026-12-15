@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { loadPageSecrets, vizMark, fileMark, isolatedHostOk, movedPageUrl, LOCALHOST_MARK } from '../../core/isolated-origins.mjs';
 import { createPageWatch } from '../../core/page-watch.mjs';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
@@ -130,6 +131,35 @@ export default async function (t) {
     watch.removeSession('s3'); watch.removeSession('s4');
     watch.close();
     t.ok('close は全部の watch を畳む', watchers.size === 0 && watch.stats().targets === 0);
+
+    // fs.watch の error: 受け手が無いと uncaughtException でサーバーが落ちる。見張りだけを外し、次は張り直す
+    const errorEvents = [];
+    const errorWatchers = [];
+    const errorWatch = createPageWatch({
+      watch: (dir, listener) => {
+        const watcher = new EventEmitter();
+        watcher.listener = listener;
+        watcher.closed = false;
+        watcher.close = () => { watcher.closed = true; };
+        errorWatchers.push(watcher);
+        return watcher;
+      },
+      emit: (sessionId, file) => errorEvents.push({ sessionId, file }), debounceMs: 20 });
+    const goneFile = path.join(scratch, 'gone', 'a.md');
+    errorWatch.add('s8', goneFile, 'file');
+    const firstWatcher = errorWatchers[0];
+    let threw = false;
+    try { firstWatcher.emit('error', new Error('watch failed')); } catch { threw = true; }
+    t.ok('watch の error は外へ出さず、そのフォルダーの見張りだけを外す',
+      !threw && firstWatcher.listenerCount('error') === 1 && firstWatcher.closed
+      && errorWatch.stats().dirs === 0 && errorWatch.stats().targets === 0);
+    errorWatch.add('s8', goneFile, 'file');
+    t.ok('同じフォルダーが要るときは watch を張り直せる',
+      errorWatchers.length === 2 && errorWatch.stats().dirs === 1 && errorWatch.stats().targets === 1);
+    errorWatchers[1].listener('change', 'a.md');
+    await waitFor(() => errorEvents.length === 1, 2000);
+    t.ok('張り直した watch は変化を知らせる', errorEvents[0]?.sessionId === 's8' && errorEvents[0]?.file === goneFile);
+    errorWatch.close();
   } finally {
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }

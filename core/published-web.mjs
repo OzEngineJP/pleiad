@@ -43,6 +43,8 @@ export const SHARED_BROWSER_MODULES = [
   // 画面が今選んでいるワークスペース（workspace-client が写し、client.mjs 側の脇の fanout・状態の好みが読む）。
   // 束ねると束の中に別の写しができ、写した値が client.mjs から見えない
   'current-workspace.mjs',
+  // 接続時に受け取った自分のホストの ID を、直接読み込む画面と React の束で共有する。
+  'host-ref.mjs',
   // 発言へのリンクと引用カード（client-wire/frame.mjs が configureMessageRefs で口をつなぐ）。
   // user-message.mjs（束ねない）と React の束の両方が読むので、束ねると口のつながっていない写しが引用カードを出せない
   'message-refs.mjs',

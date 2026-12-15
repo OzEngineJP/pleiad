@@ -106,14 +106,14 @@ export default async function(t) {
   // 読み直し（web/channels/stop-read.mjs）。印は開いたときの画面の状態ではなく、そのホストの今のスレッドから
   const calls = [];
   const hostWith = (handlers) => (hostId, op, args) => { calls.push([hostId, op, args]); return handlers[op]?.(args) ?? Promise.reject(new Error(`no ${op}`)); };
-  const run = (invokeOn, timeoutMs = 1000) => readRemoteStop({ invokeOn, hostId: 'pc-b', channelId: 'c1', threadId: 'P', timeoutMs });
+  const run = (invokeOn, timeoutMs = 1000) => readRemoteStop({ invokeOn, hostId: 'pcbzzzzzzzzzzzzzzzzc7vwhhi', channelId: 'c1', threadId: 'P', timeoutMs });
   const fresh = await run(hostWith({
     'channels.read': async () => ({ posts: [], threads: [{ threadId: 'Q', liveSince: { owl: 1 } }, { threadId: 'P', state: 'working', liveSince: { owl: 222 } }] }),
     'channels.threads': async () => ({ threads: rows, totals: {} }),
   }));
   t.ok('そのホストの今の印と索引を読む（そのホストへ、チャンネルとスレッドを指して）',
     fresh.liveSince.owl === 222 && fresh.index === rows
-    && calls.every(([hostId]) => hostId === 'pc-b') && calls.some(([, op, a]) => op === 'channels.read' && a.channelId === 'c1' && a.threadId === 'P')
+    && calls.every(([hostId]) => hostId === 'pcbzzzzzzzzzzzzzzzzc7vwhhi') && calls.some(([, op, a]) => op === 'channels.read' && a.channelId === 'c1' && a.threadId === 'P')
     && calls.some(([, op, a]) => op === 'channels.threads' && a.channelId === 'c1' && a.all === true));
   const noIndex = await run(hostWith({ 'channels.read': async () => ({ threads: [{ threadId: 'P', liveSince: { owl: 5 } }] }), 'channels.threads': () => Promise.reject(new Error('boom')) }));
   t.ok('索引だけ読めなければ index: null（印は取れる。子の数は数えられないので出さない）', noIndex.liveSince.owl === 5 && noIndex.index === null);

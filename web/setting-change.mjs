@@ -1,4 +1,4 @@
-// 設定の変更の承認カード（permission の settingChange。、docs/design-system.md「設定の変更の承認カード」）の中身。
+// 設定の変更の承認カード（permission の settingChange。、docs/design-system.md）の中身。
 // 型は computer use の承認カード（web/computer-use.mjs の approvalBody）と同じ: 「承認を待っている」の見出し・太字の一文・弱い字・理由・⚠ と強い字の一言・「拒否」と塗りのボタン。
 // 項目と値は、設定画面と同じ名前（辞書）と値の言い方（オン/オフ・サイトの一覧）で出す。設定のキーは出さない（辞書に無い設定だけ、名前の代わりに等幅で出す）。
 // 「常に許可」は出さない（設定の変更は、その 1 回の内容を見て決める）。置き場とボタンの動きは web/client.mjs の settingChangeApproval。ここは数え方（純粋）と中身の DOM。
@@ -48,7 +48,7 @@ const LABELS = {
 };
 // 項目の名前が辞書に無い設定でも、節だけは分かる（委譲先の自動選択・コンテキストの既定。MCP・Hooks・コンテキストの操作の行）
 // プラグインの設定は 1 つの画面ではなく、指示・Skills・外部 MCP・Hooks の画面に分かれている。種類（指示・Skills・MCP・Hooks）が path に入っていればその画面、無ければ指示の画面
-const SECTION_OF_ROOT = { delegationRouting: "delegation", "context.default": "instructions", addedContext: "instructions", context: "instructions", mcp: "mcp", hooks: "hooks", plyInstructions: "instructions" };
+const SECTION_OF_ROOT = { delegationRouting: "delegation", "context.default": "instructions", context: "instructions", mcp: "mcp", hooks: "hooks", plyInstructions: "instructions" };
 const SECTION_OF_KIND = { instruction: "instructions", skill: "skills", mcp: "mcp", hooks: "hooks" };
 
 /** 項目（path）の表示用の名前・節・値の種類。辞書に無ければ名前は path のまま（等幅で出す。mono: true） */

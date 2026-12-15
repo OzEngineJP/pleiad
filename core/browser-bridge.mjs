@@ -78,7 +78,7 @@ export const profileTools = locale => [{
   },
 }];
 
-/** 会話の Chrome のウィンドウで始まったダウンロードの一覧（docs/specs/web.md「ダウンロード」）。中継のあるホストだけに載せる（createBrowserBridge の useDownloads） */
+/** 会話の Chrome のウィンドウで始まったダウンロードの一覧（docs/specs/web.md）。中継のあるホストだけに載せる（createBrowserBridge の useDownloads） */
 export const DOWNLOAD_TOOLS = ['list_downloads'];
 export const downloadTools = locale => [{
   name: 'list_downloads',

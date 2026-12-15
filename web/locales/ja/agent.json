@@ -1394,7 +1394,6 @@
       "computerUse": "コンピューターの操作",
       "delegationRouting": "委譲先の自動選択",
       "plyInstructions": "Pleiad の指示",
-      "addedContext": "委譲の指示のスイッチ（前の版）",
       "context": {
         "default": "プラグインの既定"
       }
@@ -2626,7 +2625,6 @@
     "computerUse": "コンピューターの操作の設定（有効・全アプリの許可・常に許可のアプリ）。access は権限（always: 常に許可・ask: 確認する・off: 使用しない）で、enabled と allowAllApps から決まる（off = enabled: false、always = allowAllApps: true、それ以外は ask）。access を渡すと 2 つのスイッチをそれに合わせる。緩める向きはユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。",
     "delegationRouting": "委譲先の自動選択の設定（種類ごとの自動選択・段・候補・段ごとの思考の強さ。キーは含まない）。",
     "plyInstructions": "Pleiad が会話に足す指示の項目。",
-    "addedContext": "前の版の委譲の指示のスイッチ（plyInstructions に置き換わった）。",
     "context": {
       "default": "コンテキスト（指示・Skills・MCP）の既定の担当と探索の設定。"
     }

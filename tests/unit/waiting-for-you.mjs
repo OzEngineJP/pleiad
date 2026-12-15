@@ -19,6 +19,10 @@ import {
 import { askMarks } from '../../web/ui/composer/ask-marks.mjs';
 import { paintAskMarks as paintMarks } from '../../web/md-decorations.mjs';
 import { JSDOM } from 'jsdom';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+
+const OWN = 'ownhostownhostownhoqgp5zic';
+const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt'; // 別のホストの実 ID（/^[a-z2-7]{26}$/）
 
 export const name = 'waiting-for-you';
 export const title = 'あなた待ち: サーバーの開いた待ちの一覧が 1 つの元・文字の質問の決着（発言・リンク・外す・後の項目）・入力欄の上の一覧の操作';
@@ -29,6 +33,7 @@ const settleTick = () => new Promise((resolve) => setImmediate(resolve));
 const inboxForOpsLike = (inbox, uid) => inboxForRecipient({ ...inbox, dismiss: async () => true }, uid);
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'waiting-for-you-'));
   const inbox = createNotifications({ dataDir: dir });
   try {
@@ -277,12 +282,12 @@ export default async function (t) {
   state = { openWaits: { items: [remoteRow], waiting: 1, loaded: true } };
   configureMessageRefs({ local: (target) => !target?.sessionId, workspace: () => null });
   const remote = { place: () => 's/chat', input: fakeInput(), form: { contains: () => false, querySelectorAll: () => [] }, visible: () => true };
-  configureWaitsHub({ hostId: () => 'host-b' });
+  configureWaitsHub({ hostId: () => HOST_B });
   const offRemote = registerWaitsHost(/** @type {any} */ (remote));
   t.ok('リモートの入力欄でも「回答する」は質問した発言のリンクを入れる（ホスト付き）', (await answer('nr')) === true
-    && remote.input.value.includes('host=host-b') && parseMessageLink(remote.input.value.trim())?.hostId === 'host-b', remote.input.value);
+    && remote.input.value.includes(`host=${HOST_B}`) && parseMessageLink(remote.input.value.trim())?.hostId === HOST_B, remote.input.value);
   offRemote();
-  configureWaitsHub({ hostId: () => 'local' });
+  configureWaitsHub({ hostId: () => OWN });
   configureMessageRefs({ local: () => true, workspace: () => null });
   state = { openWaits: { items, waiting: 2, loaded: true } };
 
@@ -303,8 +308,8 @@ export default async function (t) {
   t.ok('入力欄の札の「詳細を見る」: 開いた文字の質問のリンクならその待ちの詳細', waitsSnapshot().detail?.id === 'n1' && waitsSnapshot().detail?.href === askLink);
   closeDetail();
   const sends = [];
-  configureWaitsHub({ send: async (_host, args) => {
-    sends.push(args);
+  configureWaitsHub({ send: async (hostId, args) => {
+    sends.push({ ...args, hostId });
     if (sends.length === 1) throw new Error('offline');
   } });
   openDetail('n1', there);
@@ -313,7 +318,7 @@ export default async function (t) {
   t.ok('失敗後は詳細が残り、再試行できる', waitsSnapshot().detail?.id === 'n1' && !waitsSnapshot().sending.size);
   const results = await Promise.all([quickReply('n1', 'OK です'), quickReply('n1', 'OK です')]);
   t.ok('連打は 1 発言。再試行は同じ ID でリンクと OK だけを送り、下書きと詳細は残す',
-    results.join() === 'true,false' && sends.length === 2 && sends[0].messageId === sends[1].messageId && sends[1].waitId === 'n1'
+    results.join() === 'true,false' && sends.length === 2 && sends.every(s => s.hostId === OWN) && sends[0].messageId === sends[1].messageId && sends[1].waitId === 'n1'
     && sends[1].prompt === `${askLink} OK です` && !sends[1].attachments && there.input.value === '書きかけ' && waitsSnapshot().detail?.id === 'n1');
   closeDetail();
   await dismiss('n1');

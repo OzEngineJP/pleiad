@@ -1,4 +1,4 @@
-/* 設定 › コンピューターの操作（web/computer-settings.mjs。docs/design-system.md「設定 › コンピューターの操作」） */
+/* 設定 › コンピューターの操作（web/computer-settings.mjs。docs/design-system.md） */
 #computerPanel{max-width:680px}
 #computerPanel .rm-state[hidden],#computerPanel [hidden]{display:none}
 .cu-switch{min-height:34px}

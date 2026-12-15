@@ -522,7 +522,7 @@ export default async function (t) {
     JSON.stringify({ before: sumBeforeOn, after: { summary: sumOnOf(sumOn.summaryRow) } }));
 
   // ---- Pleiad の指示（Grok 解放・委譲と連動だけ別扱い・toggleAgent）
-  const initList = normalizePlyInstructions(null, null, 'ja');
+  const initList = normalizePlyInstructions(null, 'ja');
   const st = screenState(initList, 'ja', { routing: true });
   t.ok('Pleiad の指示 screenState は全 6 エージェントを含む',
     st.agents.map((a) => a.id).join(',') === PLY_AGENTS.join(','));

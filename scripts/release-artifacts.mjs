@@ -13,7 +13,7 @@ export async function prepareArtifacts(directory, version, percentage, notes, pl
   const kind = releaseKind(version);
   if (!kind) throw new Error('Invalid version');
   const names = await fs.readdir(directory);
-  // α の Release に latest*.yml（β・安定版の利用者が読むフィード）を、β・安定版に alpha*.yml を載せない（docs/desktop-releases.md「α 版」）
+  // α の Release に latest*.yml（β・安定版の利用者が読むフィード）を、β・安定版に alpha*.yml を載せない（docs/desktop-releases.md）
   const foreign = KINDS.filter(other => builderChannel(other) !== builderChannel(kind)).flatMap(allFeedFiles);
   const stray = names.filter(n => foreign.includes(n));
   if (stray.length) throw new Error(`Update feeds of another channel: ${stray.join(', ')}`);

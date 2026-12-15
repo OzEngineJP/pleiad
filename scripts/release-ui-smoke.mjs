@@ -21,15 +21,6 @@ export async function packagedRoots(directory) {
   return result;
 }
 
-/**
- * 1 つの窓を起こして待つ上限。
- * macOS の x64 は Apple Silicon の runner で Rosetta 2 の下で動かす。最初の 1 回だけ Electron の x64 のコードを変換するので、起動に約 75 秒かかる
- * （2 回目からは約 6 秒。2026-12-14 の測定）。窓の中の待ち（ui-startup-smoke.cjs の 45 秒）は起動した後から数えるので、外側だけ 4 分にする
- */
-export function windowTimeoutMs({ platform = process.platform, arch = process.arch } = {}) {
-  return platform === 'darwin' && arch === 'x64' ? 240000 : 60000;
-}
-
 async function checkWindow(host, sessionId, scratch, label) {
   const executable = createRequire(import.meta.url)('electron');
   const env = { ...process.env, PLEIAD_SMOKE_URL: `http://127.0.0.1:${host.port}/?token=${host.token}`, PLEIAD_SMOKE_PROFILE: path.join(scratch, label), PLEIAD_SMOKE_SESSION: sessionId || '', PLEIAD_SMOKE_SHOT: path.join(scratch, `${label}.png`) };
@@ -39,7 +30,7 @@ async function checkWindow(host, sessionId, scratch, label) {
     const child = spawn(executable, [path.join(ROOT, 'tests/desktop/ui-startup-smoke.cjs')], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-16000); });
-    const timer = setTimeout(() => { child.kill(); }, windowTimeoutMs());
+    const timer = setTimeout(() => { child.kill(); }, 60000);
     child.on('error', error => { clearTimeout(timer); reject(error); });
     child.on('exit', code => {
       clearTimeout(timer);

@@ -10,7 +10,7 @@ export const PLY_SERVERS = ['pleiad_agents', 'pleiad_control', 'pleiad_computer'
 
 /**
  * OpenCode のツールの名前 -> 表示の名前。Pleiad の MCP のツールは、Claude と同じ `mcp__<サーバー>__<ツール>` にそろえる
- * （pleiad_computer の結果の表示・委譲のツールの見分けがこの名前を見る。docs/specs/desktop.md「tool.start / tool.result」）
+ * （pleiad_computer の結果の表示・委譲のツールの見分けがこの名前を見る。docs/specs/desktop.md）
  */
 export function toolName(name) {
   const raw = String(name ?? '');

@@ -20,12 +20,12 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
 `npm run release:prepare` はアプリ内の `web/release-info.json`（起動で読む最初の 5 版）・`web/release-info-full.json`（設定を開いたときに読む全版）と公開用 `temporary/release-notes.md` を生成する。
 
-### 先行版は main に入った出荷物の変更ごとに出す
+### 先行版は main に入った未公開の変更をまとめて出す
 
-main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、この push の範囲（push 前の先端から push された commit まで）で変わっていれば出す。docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
+main への push で `Evaluation release`（`.github/workflows/evaluation-release.yml`）が起きる。最初の `plan` ジョブが `scripts/release-version.mjs plan` で出すかを決める。出荷物（アプリに入るコード。`core/`・`web/`・`desktop/`・`mobile/`・`relay/`・`bin/`・`packages/`・`skills/`・`build/`・`assets/`、配布の設定と依存）が、履歴に含まれる最後の公開済み先行版・正式版のタグから今回の commit までで変わっていれば出す。未公開の出荷変更がなければ、docs・tests・`.github`・scripts・site だけの変更では出さない。版の commit は作らない。
 番号は git だけで決まる。`<X.Y.Z>-beta.<N>` の N は、起点の番号 + 起点のタグから push された commit までの first-parent の commit 数。起点は `scripts/release-beta-base.json`（`base` = X.Y.Z、`anchor` = 起点のタグ、`number` = 起点の番号）に書く。番号に飛びがあるのは構わず、戻る・重複することは許さない。`plan` は、決めた版が今あるタグの最新以下なら止まる。正式版を出すとき `release-bump.mjs --stable` がこのファイルを `{base: X.Y.(Z+1), anchor: 正式版のタグ, number: 0}` に書き換える。
 版は、ビルドする各ジョブの作業ツリーにだけ書く（`release-version.mjs stamp`。package.json・package-lock.json・`web/release-info.json`・`web/release-info-full.json`・`releases/<版>.json`。commit しない）。タグはローカルに置き、GitHub には公開のジョブが作る。リポジトリの守り（ruleset `release tags`）が `v*` のタグの作成を App `oz-pleiad-auto-release` と管理者にしか許さないので、タグの作成だけ App のトークンで行う（`actions/create-github-app-token`。Environment `release` の Variable `PLY_AUTO_RELEASE_APP_CLIENT_ID` と Secret `PLY_AUTO_RELEASE_APP_PRIVATE_KEY`、権限は `contents: write` だけ。ほかの API は `GITHUB_TOKEN`）。App のトークンで作ったタグは push のイベントを起こすので、`on.push.tags` から先行版のタグ（`!v[0-9]*-beta.*`）を除き、同じ版を二重に出さない。
-ビルドは commit ごとに並ぶ。新しい run が始まると、`plan` が公開に入っていない古い main の run を取り消す（macOS の並列の枠を詰まらせない）。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
+自動先行版は進行中の 1 本を最後まで通し、待ちは最新の 1 本だけ残す。試験だけの push が待ちを置き換えても、前のビルドが失敗しても、未公開の出荷変更は次の実行で拾う。タグだけが残った版や下書きは公開済みに数えない。公開は 1 本ずつ（`desktop-publish-beta`）で、待ちは最新の 1 本だけ。公開の直前に `publish-guard` が、同じかより新しい先行版（正式版も）が公開済みなら何も出さずに終える。前の公開が途中で止まって残った同じタグの下書きは、ここで消して作り直す。
 タグの push（正式版）と手動実行は今までどおり、渡されたタグをそのまま出す。版の commit だけの push（正式版の `--stable`）は、起点がその正式版のタグなので出さない（タグの run が出す）。先行版を `release-bump.mjs` で手に打つ道は無い（`X.Y.Z-beta.N` を渡すと、main に入ると自動で出ると言って止まる）。
 アプリ内の履歴（`web/release-info.json`）は、ビルドのときに `releases/` の原稿から組む。起点より後の途中の先行版は原稿が commit に無いので、`stamp` が git のタグと履歴だけから組み立てて足す（公開済みのタグで sha に含まれるものごとに、前のタグからそのタグまでに足された断片で作る。現在の版を含み、どのジョブでも同じ結果になる）。公開が途中で止まってタグだけ残った版も公開済みと同じに数えるので、その版の断片は次の版の本文には入らず、履歴にその版の項目として載る。
 
@@ -67,8 +67,8 @@ CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通�
 
 ## 利用者の操作
 
-設定の左メニュー「アプリ情報・更新」にバージョン、更新の状態と操作、更新の設定、リリースノートをまとめる（見え方は [design-system.md](design-system.md)「アプリの更新」）。
-ブラウザー版と、release 設定を使わずに作ったパッケージ（`npm run desktop:pack`・`Desktop packages`）では履歴を読めるが自動更新はしない。Microsoft Store 版は Store が更新するので、electron-updater を使わず、Store で更新する案内を出す（[microsoft-store.md](microsoft-store.md)「自動更新」）。
+設定の左メニュー「アプリ情報・更新」にバージョン、更新の状態と操作、更新の設定、リリースノートをまとめる（見え方は [design-system.md](design-system.md)）。
+ブラウザー版と、release 設定を使わずに作ったパッケージ（`npm run desktop:pack`・`Desktop packages`）では履歴を読めるが自動更新はしない。Microsoft Store 版は Store が更新するので、electron-updater を使わず、Store で更新する案内を出す（[microsoft-store.md](microsoft-store.md)）。
 release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` と配布先を埋め込む。Windows の無署名の配布（`PLY_WINDOWS_SIGNING=none`）もこの設定で作るので、自動更新を持つ。
 
 自動確認（起動15秒後、以降30分ごと。ウィンドウへ戻ったときも、前回の確認から10分以上あいていれば確認する）と自動ダウンロードは常にオンで、設定では切れない。適用は明示的な再起動のみ。
@@ -113,34 +113,31 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 
 更新を適用すると Electron main はサーバーのロックを取り、旧サーバーを通常停止し、新しい版を通常起動する。保持役の子プロセスは止めず、通常起動の復元で続ける。
 更新ロックは保存などの書き込みが終わるまで取得できない。操作の定義で読み取り専用と確定している WebSocket の依頼（会話一覧など）は、その応答待ちで更新を止めない。危険度が引数で変わる操作と未知のコマンドは書き込み側として扱い、ロック取得後は読み取りを含め新しい依頼を断る。
-切り替えのロック（`desktop/switch.cjs`）は `update-lock` に `preserveTurns: true` を付けるので、新サーバーが引き取れる（再開できる）実行中の会話は切り替えを止めない。再開できない会話・承認待ち・委譲・背景ジョブ・保存中は、今までどおりサーバーの判定で断られる（人の答えを待つサーバー側の承認 — pleiad_delegate・pleiad_shell・外部 MCP の確認、Chrome の操作待ち、PC の操作の許可 — だけが残るときは、サーバーが依頼を取り下げて通す。AI には「断られたのではない。更新の後にもう一度求めてほしい」と返し、取り下げた数と種類は updater.log に `update-lock: withdrew N approval request(s)` で残る。ほかの理由があれば取り下げずに断る。詳細は `docs/specs/host.md`「更新の前の知らせ」）。断られたときは `failed` にせず `waiting` に入り、30 秒・60 秒・120 秒・300 秒（以後 300 秒）の間隔で自動でやり直す。やり直しは、前のやり直し・main の終了・ほかの切り替え・利用者の更新や再起動と重ならない（`canRetry`。ロックを頼む前に加え、やり直しのロックが通った後にも見て、false ならロックを返して待ちに戻る。終了確認のダイアログの答えを待たずに旧サーバーを止めないため）。やり直しのロックを頼んでいる最中の「今すぐ切り替える」は、断らず受け付ける。更新の確認が失敗しても、切り替えの待ちの案内（理由・会話・ボタン）は消さない。画面の「今すぐ切り替える」と版が違う間の再起動・更新は、待ちを切り上げてすぐやり直す。
+切り替えのロック（`desktop/switch.cjs`）は `update-lock` に `preserveTurns: true` を付けるので、新サーバーが引き取れる（再開できる）実行中の会話は切り替えを止めない。再開できない会話・承認待ち・委譲・背景ジョブ・保存中は、今までどおりサーバーの判定で断られる（人の答えを待つサーバー側の承認 — pleiad_delegate・pleiad_shell・外部 MCP の確認、Chrome の操作待ち、PC の操作の許可 — だけが残るときは、サーバーが依頼を取り下げて通す。AI には「断られたのではない。更新の後にもう一度求めてほしい」と返し、取り下げた数と種類は updater.log に `update-lock: withdrew N approval request(s)` で残る。ほかの理由があれば取り下げずに断る。詳細は `docs/specs/host.md`）。断られたときは `failed` にせず `waiting` に入り、30 秒・60 秒・120 秒・300 秒（以後 300 秒）の間隔で自動でやり直す。やり直しは、前のやり直し・main の終了・ほかの切り替え・利用者の更新や再起動と重ならない（`canRetry`。ロックを頼む前に加え、やり直しのロックが通った後にも見て、false ならロックを返して待ちに戻る。終了確認のダイアログの答えを待たずに旧サーバーを止めないため）。やり直しのロックを頼んでいる最中の「今すぐ切り替える」は、断らず受け付ける。更新の確認が失敗しても、切り替えの待ちの案内（理由・会話・ボタン）は消さない。画面の「今すぐ切り替える」と版が違う間の再起動・更新は、待ちを切り上げてすぐやり直す。
 更新の適用・再起動・切り替えを断った（preflight・保存・ロック・`update.busy`・ダウンロード前・版の変化・切り替えの待ち）ときは、画面からでも会話からでも、理由を `updater.log` に 1 行残す（`install refused (screen)` / `switch refused (…)` など。以前は画面にだけ出て記録が無く、適用を押したのに何も起きなかった原因を後から追えなかった）。
 更新では作業の中断確認を出さない。長く生きる子は保持役に残り、新サーバーが通常起動で DB と保持役の記録から復元する。旧サーバーが停止しない場合は再接続し、新版が起動しない場合は旧版を起こし直す。
 
 独立サーバーを使うデスクトップ配布版では、会話からも更新の状態照会・ダウンロード・適用・同じ版での再起動を依頼できる。適用と再起動では、会話の承認設定に従い、設定画面と同じ下書きの保存と更新ロックを通る。呼び出し元が指定した依頼番号を停止前に記録するため、元の会話は再接続後に同じ番号で結果を確認できる。
 
 デスクトップの終了も同じ形にする。実行中の作業があれば「作業に戻る」と「中断して終了」を選ばせ、中断して終了は worker に全部の中断（理由 `quit`）を頼み、実行中が 0 になるのを待ってから（上限 30 秒。超えたら残っている件数を出して終了しない）終了する（`desktop/main.cjs` の closeSafely）。
-データ置き場の形式番号（`data-schema.json`）は 6（形式 3〜6 への移行は下の段落）。形式 1 は記録ごとの JSON（`sessions.json`・`agent-tasks.json`・`usage.json`・`conversations.json`と、0.6.0 が書く `channels/threads.json`・`memory/learn-state.json`）、形式 2 は SQLite（`pleiad.db`）で、件数とともに増える記録は行に置く。
-形式 1（または形式番号が無い置き場）の起動では、書き込みを始める前に 1 回だけ移行する（`core/schema-migration.mjs`）:
+データ置き場の形式番号（`data-schema.json`）は 8。データは SQLite（`pleiad.db`）に置き、件数とともに増える記録は行に置く。
+最低の対応版は 0.48.0（形式 6。`core/data-schema.mjs` の `MIN_SUPPORTED` の 1 か所だけで宣言する）。それより前の版が作った置き場（形式 5 以前、または形式番号が無く記録ごとの JSON だけがある置き場）は移行せず、書き込みを始める前に起動を止める。理由には入れる版（0.48.0）を示し、データには触れない。0.48.0 を一度入れて起動し、移行してから更新する。
+形式 6 の置き場の起動では、書き込みを始める前に 1 回だけ移行する（`core/schema-migration.mjs`）:
 
 0. データ置き場のロック（`pleiad.lock.db` の SQLite の排他ロック。OS がプロセスの終了で外す）を取る。別のプロセスが持っていれば、移行を始めずに起動を止める
-1. 対象の JSON と `data-schema.json` を `<データ置き場>/backup-schema1-<日時>/` へ写す
-2. 作りかけの `pleiad.db` があれば消し、新しい DB へ取り込む（1 つのトランザクション）
-3. DB から読み戻し、元の JSON と 1 つ残らず突き合わせる
-4. 成功したら `data-schema.json` を 2 にし、移行した元の JSON をデータ置き場から外す（写しにバイトまで同じ中身があるものだけ。写しは残る。自動では消さないので、確かめてから利用者が消す）。外せなくても起動は止めず、形式 2 の次の起動が、DB を確かめたうえでもう一度外す。形式 2 では元の JSON を読まない
+1. DB 全体と `data-schema.json` を `<データ置き場>/backup-schema<元の番号>-<日時>/` へ写す（`VACUUM INTO`）
+2. 1 つのトランザクションで移し、読み戻して確かめる。違えば失敗にする
+3. 成功してから `data-schema.json` を新しい番号にする
 
-3 の突き合わせは元の JSON の全体と読み戻した値を比べ、保存できない項目があれば失敗にする。失敗したら作りかけの DB と写しを消し、元の JSON にも形式番号にも触れず、理由を出して起動を止める（直せば次の起動でやり直す）。
-形式 2 の起動では、`pleiad.db` の存在・`user_version`・必要な表を確かめ、合わなければ空の DB を作らずに起動を止める。新しい置き場（JSON も DB も無い）だけが DB を新しく作る。形式番号 2 の置き場を見た古い版は、未知の形式として起動を止める（既存の検査。次の行）。
+形式 7 は bot のスレッドの会話の ToDo を、会話ではなく「bot とスレッド」（`scopeKind` が `thread`、`scopeId` が `<botId>:<threadId>`）の持ち主へまとめた形、形式 8 はルーティンが立てたスレッドの ToDo も同じにした形。行の id と件数は変えず、移す行が無ければ何も変えないので、やり直しても同じ結果になる。失敗したら番号は元のままで、次の起動でやり直す。古い版へ手で戻すなら `backup-schema<元の番号>-*` が移行前のデータで、まとめた ToDo は会話ごとの一覧には戻らない。
+新しい置き場（DB も形式番号も無い）だけが DB を新しく作る。現在の形式の起動では、`pleiad.db` の存在・`user_version`・必要な表を確かめ、合わなければ空の DB を作らずに起動を止める。
 会話の本文の検索の索引（`search-index.db`）は、会話から作り直せる写しで、形式番号に含めない。開けない・形式が違うときは起動の中で消して作り直し、更新の前後でデータを失わない。データの写しには入れない。
-未知の形式や壊れた形式番号では起動を止め、データを上書きしない。
-形式番号を導入する以前の0.0.0はこの検査を持たないため、古い実行ファイルへの手動切り戻しは対象外。
+未知の形式（この版より新しい番号）や壊れた形式番号では起動を止め、データを上書きしない。
 
 今後のデータ形式変更では、全書き込みを停止してから対象ファイルをバックアップし、コピー上で移行と検証を行い、
 成功後に形式番号を更新する移行処理とテストを同じPRに追加する。失敗時に元データを維持することを公開条件とする。
-形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する（例: `usage.json` の Claude の記録）。
-0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/specs/host.md](specs/host.md#チャンネルボットルーティン記憶)「データ」）。
-形式 3 は記憶のログ（`memory/log.jsonl`）を DB の行へ移した形（移行前の写しは `backup-schema2-<日時>/`）。形式 4 は会話の ToDo の表（`todos`・`todo_scopes`）を足した形。形式 3 の起動では、書き込みを始める前に DB 全体を `backup-schema3-<日時>/` へ写し（`VACUUM INTO`）、表を作って確かめてから番号を 4 にする。失敗したら番号は 3 のままで、次の起動でやり直す（表は `IF NOT EXISTS` なので同じ結果になる）。形式 4 を見た 0.42.6-beta.5 以前の版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema3-*` の DB が移行前のデータで、移行後の ToDo は戻らない。
-形式 5 はワークスペースのページとデータベースの表を足した形（移行前の写しは `backup-schema4-<日時>/`）。形式 6 は全 bot で共通の記憶の層（`user` 層）を無くした形。形式 5 の起動では、書き込みを始める前に DB 全体と `memory/user.md`・旧ログ `memory/log.jsonl` を `backup-schema5-<日時>/` へ写し、`memory/user.md` と記憶の履歴の `user` 層の行を消してから番号を 6 にする（消す行が無ければ履歴には触れない。bot の層の記憶は変えない）。失敗したら番号は 5 のままで、次の起動でやり直す。形式 6 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema5-*` が移行前のデータで、共通の層の記憶はそこにだけ残る。形式 7 は bot のスレッドの会話の ToDo を、会話ではなく「bot とスレッド」（`scopeKind` が `thread`、`scopeId` が `<botId>:<threadId>`）の持ち主へまとめた形（移行前の写しは `backup-schema6-<日時>/`）。形式 6 の起動では、書き込みを始める前に DB 全体と `data-schema.json` を写し、同じ bot・スレッドの会話の行を会話の作成順 → 項目の順に並べて 1 つの持ち主へ移し、order を 1 から振り直してから番号を 7 にする（行の id と件数は変えない。移す行が無ければ何も変えないので、やり直しても同じ結果になる）。失敗したら番号は 6 のままで、次の起動でやり直す。形式 7 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema6-*` が移行前のデータで、まとめた ToDo は会話ごとの一覧には戻らない。
+形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する。
+最低の対応版を上げるときは、`MIN_SUPPORTED` を変え、それより前の移行とその試験を同じ PR で消す。
 アプリの自動ダウングレードは無効。問題があれば修正版の番号を上げて配る。
 
 ## 公開前の準備（管理者が一度設定）
@@ -251,7 +248,7 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
   - Windows: appId は `dev.pleiad.desktop`（新しい GUID `9981391c-98cf-550f-9988-a89c2581609e`）、実行ファイル `Pleiad.exe`、入れ先 `Programs\Pleiad`
 - 改名前の版からの更新とデータを保つため、まだ変えていない（目標だが未導入）: `package.json` の `name: agent-host`、署名証明書の発行元名（`CN=Ply Evaluation …`）、データの置き場（今は `~/.agent-host`、目標 `~/.pleiad`）、runtime（目標 `%LOCALAPPDATA%\pleiad-runtime`）、環境変数（今は `PLY_*`・`AGENT_HOST_*`、目標 `PLEIAD_*`）、MCP のサーバー名とツール名（目標 `pleiad_*`）、Codex の provider id（目標 `pleiad_<id>_<hash8>`）。入った版からこの文書を「入った」に書き換える
 
-旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/identity-move.cjs` だけ（N〜。外す条件は `docs/decisions/<日付>-rename.md`）。
+旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/identity-move.cjs` だけ（N〜）。
 
 外した後も消さないもの:
 
@@ -371,8 +368,8 @@ N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:`
 
 配布物（インストーラー・Store 版・macOS・Linux）には、Anthropic のライセンス（OSI のライセンスではない）のコードを 1 バイトも入れない（SignPath Foundation の無償の署名の条件）。
 
-- **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。ただし、前の版（SDK を同梱していた版）から Claude を使っていた人（使用量の記録・送った Claude の会話・Claude のアカウントの登録のどれかが、データ置き場にある）は同意済みとみなし、案内なしに取る（更新の前後で Claude の会話が途切れない。`core/claude-sdk-legacy.mjs`、 8）。新しく入れた人には案内を出す
-- **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](specs/desktop.md#起動と更新) §5.1）
+- **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。一度同意した人には、以後は案内を出さずに取る。同意をまだ済ませていない人には、最初に案内を出す
+- **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](specs/desktop.md)）
 - **Claude Code の実行ファイル**（SDK の optionalDependencies の `@anthropic-ai/claude-agent-sdk-<os>-<arch>`、win32-x64 で約 238MB）も `files` で除く。Pleiad は Claude の起動で必ず `pathToClaudeCodeExecutable` に利用者が入れた claude（`claudeExecutable()`）を渡すので、SDK 同梱の実行ファイルは読まれない（見つからなければ「未インストール」のエラー）。取得する SDK も tarball だけで、optionalDependencies は取らない
 - 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/node_modules/@anthropic-ai/` が無い（中身が空）。`dist-desktop/win-unpacked/` の全体を `claude-agent-sdk`・`@anthropic-ai/sdk`・`All rights reserved` で探して、アプリのコード（`core/claude-sdk*.mjs` の名前の参照）のほかに当たらない。取得の経路は、`AGENT_HOST_CLAUDE_SDK=download` と一時の `AGENT_HOST_DATA` で開発版を立てても試せる
 
@@ -403,7 +400,7 @@ release 設定を使わない未署名のパッケージ（`Desktop packages`）
 
 ## リリース手順
 
-リリースごとに [接続先の検証](specs/host.md#接続先の検証) を見直し、検証した版と非公開形式の依存を更新する。検証した版は `core/backend-shape-diagnostics.mjs` の `VERIFIED` に記録する。
+リリースごとに [接続先の検証](specs/host.md) を見直し、検証した版と非公開形式の依存を更新する。検証した版は `core/backend-shape-diagnostics.mjs` の `VERIFIED` に記録する。
 Claude の CLI は既定で保持役に載るので（無停止の更新）、新しい CLI の版が出ていたら、`scripts/zero-downtime/claude/held-server.mjs` の実機の確かめ（承認待ちを A → B で付け直す）をその版でやり直す。
 載せる版の条件は `core/backends/claude-held.mjs` の `HELD_CLI_MIN_VERSION`（確かめた最も古い版。以上で同じ major を載せる）。付け直しに要る口（`pending_permission_requests` など）が無い版・合わなくなった版が出たときだけ、下限を上げるか上限を足す。
 
@@ -432,14 +429,14 @@ GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CS
 #### macOS の配布
 
 Repository Variable `PLY_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
-- ジョブは `ci-gate` を待たずに並んで走る: `windows`（ビルド・署名。配布物を artifact `windows-release` に置く）と、`mac (x64)`・`mac (arm64)`（どちらも Apple Silicon の `macos-15`。CPU ごとに 1 つ。x64 は x64 の Node（Rosetta 2）で回す）、macOS の検査の `mac-smoke (x64)`・`mac-smoke (arm64)`（実行環境の確かめと Keychain。署名・公証のビルドを遅らせないよう別のジョブにした）。`ci-gate` の判定が `reuse` 以外のときだけ、全部のテストを回す `release-tests`（Windows）が `ci-gate` の後に走る。最後に `publish` が、`ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` の結果を待ち、全部を 1 つの下書きに入れて公開する。赤い commit はビルド・公証まで進むことがあるが、`publish` が走らないので公開はされない（[release-ci-reuse.md](release-ci-reuse.md)）。書く権限（`contents: write`）は `publish` だけが持ち、秘密は使わない。公開が通ったら、`site-rebuild`（権限も checkout も持たない）がサイトを組み直す（秘密 `CF_SITE_DEPLOY_HOOK` だけを使う。`site/README.md`）。
-- `mac` のジョブは CPU ごとに分け、署名と公証の待ちを重ねる。x64 も Apple Silicon の runner で作る（Intel の `macos-15-intel` は遅く台数も少なく、公開までの一番長い道だった）。`actions/setup-node` の `architecture: x64` で x64 の Node を入れ、`npm ci`・`prepare-electron`・electron-builder を Rosetta 2 の下で回すので、Electron・ネイティブ依存（koffi・sherpa-onnx・node-pty・canvas）・app-builder は x64 のものが入る（arm64 の物を x64 の配布物に混ぜない。`Build CPU` の手順が Node の CPU と `PLY_MAC_ARCH` の一致を確かめ、`lipo` が配布物の CPU を確かめる）。Rosetta が runner に無ければ `softwareupdate --install-rosetta` で入れる。Rosetta の下の最初の Electron の起動は変換のため約 75 秒かかる（2 回目からは約 6 秒。2026-12-14 の測定）ので、組んだ後の画面の起動の確かめ（`release-ui-smoke.mjs`）は x64 の窓の待ちの上限を 4 分にしている。古いタグのやり直しでは、待つ入口だけ workflow の commit の `scripts/release-ui-smoke.mjs` を使う（配布物とテスト素材はタグのもの）。x64 の画面の確かめは毎回の beta で残し、公開を待たせる検査のまま Intel の runner を使わない。`PLY_MAC_ARCH`（`x64`・`arm64`）で `electron-builder.release.cjs` の target を 1 つの CPU に絞る（`scripts/release-signing.cjs` の `macArchTargets`）。同梱する Swift のヘルパー（`scripts/build-computer-mac.cjs`）も同じ変数で、その CPU の分だけを 1 回作る（`swift build --arch`。変数が無いときは今までどおり両 CPU 向けの universal）。ヘルパーは `actions/cache` に、`desktop/computer/mac` のソースと `scripts/build-computer-mac.cjs`・選択した Xcode（`xcodebuild -version`）・CPU を鍵にして置き、同じなら作り直さない（`PLY_COMPUTER_HELPER_PREBUILT=1` のとき beforePack は、置いてあるヘルパーが CPU に合えば `swift build` を飛ばす）。キャッシュは main の先行版の実行が作ったものが次の main の実行で効く。`PLY_COMPUTER_HELPER_PREBUILT` を読まない古いタグのやり直しでは先行ビルドをせず、beforePack に任せる。署名は Mach-O だけを 1 つずつ行う（`electron-builder.yml` の `mac.signIgnore`）。@electron/osx-sign は `.pak`・`.bcmap` などのデータも 1 つずつ署名してタイムスタンプを取りに行き、921 個で約 6.7 分かかっていた。データは `.app` の署名（CodeResources）の封に入る。2026-10-17 の手元（Apple Silicon）の測定で、1 つの CPU の署名・公証・dmg・zip が約 10 分から約 4.5 分になり、2 つの CPU を並べても約 4.5 分。
+- ジョブは `ci-gate` を待たずに並んで走る: `windows`（ビルド・署名。配布物を artifact `windows-release` に置く）と、`mac (x64)`（`macos-15-intel`）・`mac (arm64)`（`macos-15`。CPU ごとに 1 つ）、macOS の検査の `mac-smoke (x64)`・`mac-smoke (arm64)`（実行環境の確かめと Keychain。署名・公証のビルドを遅らせないよう別のジョブにした）。`ci-gate` の判定が `reuse` 以外のときだけ、全部のテストを回す `release-tests`（Windows）が `ci-gate` の後に走る。最後に `publish` が、`ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` の結果を待ち、全部を 1 つの下書きに入れて公開する。赤い commit はビルド・公証まで進むことがあるが、`publish` が走らないので公開はされない（[release-ci-reuse.md](release-ci-reuse.md)）。書く権限（`contents: write`）は `publish` だけが持ち、秘密は使わない。公開が通ったら、`site-rebuild`（権限も checkout も持たない）がサイトを組み直す（秘密 `CF_SITE_DEPLOY_HOOK` だけを使う。`site/README.md`）。
+- `mac` のジョブは CPU ごとに分け、署名と公証の待ちを重ねる。`PLY_MAC_ARCH`（`x64`・`arm64`）で `electron-builder.release.cjs` の target を 1 つの CPU に絞る（`scripts/release-signing.cjs` の `macArchTargets`）。同梱する Swift のヘルパー（`scripts/build-computer-mac.cjs`）も同じ変数で、その CPU の分だけを 1 回作る（`swift build --arch`。変数が無いときは今までどおり両 CPU 向けの universal）。署名は Mach-O だけを 1 つずつ行う（`electron-builder.yml` の `mac.signIgnore`）。@electron/osx-sign は `.pak`・`.bcmap` などのデータも 1 つずつ署名してタイムスタンプを取りに行き、921 個で約 6.7 分かかっていた。データは `.app` の署名（CodeResources）の封に入る。2026-10-17 の手元（Apple Silicon）の測定で、1 つの CPU の署名・公証・dmg・zip が約 10 分から約 4.5 分になり、2 つの CPU を並べても約 4.5 分。
 - `mac` のジョブは Developer ID Application の証明書で署名し（hardened runtime）、App Store Connect の API キーで公証する。公証は electron-builder 任せにせず `afterSign`（`scripts/notarize-mac.cjs`）で行う（`mac.notarize: false`）。@electron/notarize の既定の再試行は合計数秒しか待たず、Apple 側の一時的な接続断（`xcrun stapler staple` が NSURLError -1005 などで落ちる）を拾えずジョブごと失敗したため。提出から数回・長い間隔でやり直す（`PLY_NOTARIZE_ATTEMPTS`・`PLY_NOTARIZE_DELAY_MS` で変えられる。既定 5 回・90 秒間隔）。`.app` を `codesign --verify --deep --strict`・`xcrun stapler validate`・`spctl --assess` と `lipo`（CPU）で確かめる。`stapler`・`spctl` は Apple のサーバーへ出るので、一時的な切れ（`NSURLErrorDomain`・終了コード 68・`CloudKit query` の失敗など）だけを `verify_apple` が試し直す（最大 5 回。待ちは 30・60・120・240 秒で、試し直すたびに `::warning::` を残す。署名が無い・公証が無い失敗は試し直さない）。1 つの呼び出しの最悪の待ちは 450 秒で、`stapler` と `spctl` の 2 つで 900 秒（15 分）。ビルドのやり直しの待ち（下）の 360 秒と合わせても、ジョブの上限（45 分）に収まる。
 - ビルド（`Build, sign and notarize`）は `scripts/retry-on-codesign-timestamp.mjs` を通して呼ぶ。electron-builder の署名（codesign）が Apple のタイムスタンプのサーバーに届かず `The timestamp service is not available.` で落ちたときだけ、`::warning::` を出し、作りかけの `dist-desktop` を消して、120 秒・240 秒あけて最大 2 回やり直す（合計 3 回まで）。ほかの失敗は、やり直さずに同じ終了コードで落とす。別のタイムスタンプのサーバーは使えない（macOS が受け付けるのは `timestamp.apple.com` だけ）。署名は公証（`afterSign`）より前なので、やり直しで公証を二重に出さない。署名・鍵の検査・公証の手順は変えない（electron-builder の `mac.sign` のフックを使うと、鍵が無いときにビルドですぐ止まる検査が外れるため使わない）。古いタグのやり直しでも動くよう、`mac` のジョブは包みを準備スクリプトと同じく `release-prep/scripts/` から呼ぶ。`Desktop signed release` の macOS のビルドも同じ包みを通し、`verify_apple` は同じ形（5 回・30〜240 秒）。落ちたジョブの自動の再実行はしない（人が見てから `rerun --failed` する）。
 - 確かめた後、dmg・zip・blockmap・mac のフィード（β・安定版は `latest-mac.yml`、α は `alpha-mac.yml`）を artifact `mac-x64`・`mac-arm64` に置く。
 - `publish` のジョブは、履歴は全部・ファイルの中身は checkout する commit の分だけ取り（`filter: blob:none`。途中の先行版の原稿を組む `git show` は足りない blob をその場で取る）、npm の依存は照合に使う `yaml` だけを入れて始める（`node_modules` は追跡外なので、`publish-evaluation.ps1` の `git status` の検査は変わらない）。CPU ごとの mac のフィードを `scripts/release-mac-merge.mjs` で 1 つにまとめ（名前は版の種類から `feedFile` で決め、別のチャンネルの名前のフィードは受け付けない）（版・名前・checksum が合わない、CPU が欠ける・重なると止まる）、`scripts/publish-evaluation.ps1 -WindowsAssets … -MacAssets …` で Windows の配布物と同じ下書きに入れ、`platforms=all` で照合してから一緒に公開する（`RELEASE-PLATFORMS.json`・`BUILD-INFO.json` の `platforms`）。immutable releases なので、公開した後に macOS の分を足せない。`windows` のジョブは同じスクリプトを `-BuildOnly` で呼ぶ。
 - `ci-gate`・`release-tests`・`windows`・`mac`・`mac-smoke` のどれかが落ちる・取り消されると、`publish` のジョブは走らない（macOS を欠いた版を Windows だけで公開しない）。`mac`・`mac-smoke` は片方の CPU が落ちたらもう片方も止める。macOS を出さずに急ぐときは、`PLY_MAC_RELEASE` を外して手動実行し直す。
-- main の通常 CI は Windows と Linux の全件を受け持つ。`mac-smoke` のジョブ（`mac` のビルドとは別）は node-pty、配布、アカウント管理・使用枠、Devin とバックエンド契約の関連試験、および本物の Electron / Keychain の暗号化を公開前に確かめる。関連試験では偽の CLI を使い、実サービスの認証やモデルは呼ばない。試験はその CPU の Node で実行し、実行環境もログに残す。
+- main の通常 CI は Windows と Linux の全件を受け持つ。`mac-smoke` のジョブ（`mac` のビルドとは別）は node-pty、配布、アカウント管理・使用枠、Devin とバックエンド契約の関連試験、および本物の Electron / Keychain の暗号化を公開前に確かめる。関連試験では偽の CLI を使い、実サービスの認証やモデルは呼ばない。ビルドの CPU 指定と試験を実行する Node の CPU は別なので、実行環境もログに残す。
 - macOS の自動更新は electron-updater（Squirrel.Mac）で、zip と `latest-mac.yml` を使う。macOS には `LOCALAPPDATA` が無く、版ごとの実行場所を決められないので、無停止の更新は使わず `utilityProcess` の流れ（作業が無いのを確かめてから入れ替えて起動し直す）になる。Squirrel.Mac は更新後のアプリの署名が今のアプリと同じ Developer ID であることを求めるので、署名の無い macOS 版は自動更新できない。
 
 初回設定（Apple Developer Program の管理者）:
@@ -484,7 +481,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
    配信率は自動で上げない。障害・問い合わせの確認に基づき判断する。
    ただし、リポジトリは 2026-10-14 から immutable releases を有効にしている。公開済みのリリースの資産は差し替えられないので、公開後に `latest.yml` を上げ直す `rollout` は失敗する。段階配信が要るときは、下書きのうちに配信率を決めて `publish` する（公開後に率を変えるなら、immutable releases を外すか、次の版で行う）。
 
-先行版は main に入った出荷物の変更ごとに自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs`（正式版と α）は `--push` または `--push-existing` を付けたときだけ送信する。
+先行版は main に入った未公開の出荷変更をまとめて自動で出す。正式版は人が指示したときだけ出す。`release-bump.mjs`（正式版と α）は `--push` または `--push-existing` を付けたときだけ送信する。
 既存の `Desktop packages` は未署名の評価用生成として残す。
 
 ## 配信停止と先行版
@@ -501,7 +498,7 @@ macOS 版の初回の公開の前に、実機で、新規インストール（Ga
 
 ### 公開前の画面起動検査
 
-`Evaluation release` の Windows・macOS 各ジョブと `Desktop signed release` は、ビルド後、artifact のアップロード前に `node scripts/release-ui-smoke.mjs` を必ず通す。main の通常テストを再利用できた場合も省略しない。macOS の評価版は x64・arm64 とも Apple Silicon の runner（`macos-15`）で作り、x64 は x64 の Node（Rosetta 2）で回す。
+`Evaluation release` の Windows・macOS 各ジョブと `Desktop signed release` は、ビルド後、artifact のアップロード前に `node scripts/release-ui-smoke.mjs` を必ず通す。main の通常テストを再利用できた場合も省略しない。macOS の評価版は x64 を Intel、arm64 を Apple Silicon の runner で作る。
 
 検査は実行中の runner の OS・CPU に合う展開済みパッケージを見つけ、その `core/server.mjs` と `web/` を使う。パッケージが見つからない場合は失敗する。非表示の Electron の Chromium で、本物の HTML と ESM を実行し、未処理の例外・Promise の拒否、renderer の終了、会話一覧・操作可能な入力欄の表示を確かめる。実データ・実エージェントは使わず、fake と一時データで初回起動、会話の保存、サーバー再起動後の既存会話表示を確認する。失敗時は診断と画面を一時ディレクトリに残す。
 
@@ -548,14 +545,14 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 
 1. 統合ブランチに origin/main を取り込み、検証して origin に置く（`release-bump.mjs` は、ブランチが origin/main を含み、origin/<ブランチ> より遅れていないことを確かめる）。
 2. 統合ブランチの上で `node scripts/release-bump.mjs 0.49.1-alpha.1 --push` を打つ。上の確かめを通してから、原稿・版の commit・タグ `alpha-v0.49.1-alpha.1` を作り、`git push --atomic origin <ブランチ> alpha-v0.49.1-alpha.1` で送ってから、`gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.49.1-alpha.1` で公開を起こす。main の CI は待たない。文書の確かめは飛ばす（α は site に出さない。統合後の β で確かめる）。`--from`・`--stable` は付けられず、`--push` は `--offline` と一緒に使えない。起こせなかったときは、打つ命令を出して止まる。
-3. `Evaluation release` は main のワークフローで動く。最初の `source` ジョブがタグを 1 回だけ commit に直し（push のときは `GITHUB_SHA` と同じことも確かめる）、α なら上の確かめを通す。後のジョブはその commit を checkout し、タグがまだその commit を指していることを確かめてから組む（β・安定版も同じ）。どのジョブも、手動実行であること・タグの commit が origin の `integ/*` に含まれること・`node desktop/release-channel.cjs <タグ>` が版と合うことを確かめる（v のタグは今までどおり main に含まれることを確かめる）。`ci-gate` は α でも、同じ commit・同じタグの push で回った CI（`test.yml` の `on.push.tags`）を使い回し、通っていれば `release-tests` を飛ばす（[release-ci-reuse.md](release-ci-reuse.md)「α のタグ」）。使えないとき（その commit の `test.yml` がタグで回らない・run が無い・取り消された）だけ、`release-tests` が全部のテストを回す。これは試験の 2 つの shard・画面の検査・速さの比べ（`compare:web`）の 3 つの shard の 6 つの束に並べてあり（1 本だと約 70 分、束 3 つだと約 34 分）、上限は束ごとに 75 分。速さの比べは `release-ui-perf` が 3 つの測りを集めて判定する。α では速さの比べの判定は警告だけで、越えても公開は止めないが、測りが欠けたときは止める（β・正式版はどちらも止める）。
+3. `Evaluation release` は main のワークフローで動く。最初の `source` ジョブがタグを 1 回だけ commit に直し（push のときは `GITHUB_SHA` と同じことも確かめる）、α なら上の確かめを通す。後のジョブはその commit を checkout し、タグがまだその commit を指していることを確かめてから組む（β・安定版も同じ）。どのジョブも、手動実行であること・タグの commit が origin の `integ/*` に含まれること・`node desktop/release-channel.cjs <タグ>` が版と合うことを確かめる（v のタグは今までどおり main に含まれることを確かめる）。`ci-gate` は α でも、同じ commit・同じタグの push で回った CI（`test.yml` の `on.push.tags`）を使い回し、通っていれば `release-tests` を飛ばす（[release-ci-reuse.md](release-ci-reuse.md)）。使えないとき（その commit の `test.yml` がタグで回らない・run が無い・取り消された）だけ、`release-tests` が全部のテストを回す。これは試験の 2 つの shard・画面の検査・速さの比べ（`compare:web`）の 3 つの shard の 6 つの束に並べてあり（1 本だと約 70 分、束 3 つだと約 34 分）、上限は束ごとに 75 分。速さの比べは `release-ui-perf` が 3 つの測りを集めて判定する。α では速さの比べの判定は警告だけで、越えても公開は止めないが、測りが欠けたときは止める（β・正式版はどちらも止める）。
 4. `publish` は、Windows・macOS の配布物に添えた組んだ commit（`source-commit.txt`）が `source` の commit と同じことを確かめてから、Pre-release として公開し、`release-feed.mjs` が `alpha*.yml` だけが載っていることを確かめる。`plus-app-release` は起こさない。サイト（`site/tools/build-site.mjs`）は安定版だけを拾うので、α は載らない。
 
 同じ `desktop-release` の並びに入るので、α と β の公開は重ならない。古い `Desktop signed release`・`Desktop publish or rollout` は α を扱わない（β・安定版だけ）。
 
 ### 利用者の操作
 
-設定の「アプリ情報・更新」の「試験的な機能」に「α 版を受け取る」のスイッチを置く（release 設定の配布版だけ。見え方は [design-system.md](design-system.md)「アプリの更新」）。
+設定の「アプリ情報・更新」の「試験的な機能」に「α 版を受け取る」のスイッチを置く（release 設定の配布版だけ。見え方は [design-system.md](design-system.md)）。
 - オンにするときは確かめの窓を出す。α は不安定なことがある・オフにすると今の α より新しい β か安定版が出たときにそちらへ移り、前の版には戻らない・新しい β か安定版へ移ってもデータはそのまま読める（上の「形式を上げる変更は先に main へ入れる」で守る）・不具合を知らせてほしい、を書き、「受け取る」で `channel` を `alpha` にする。窓を閉じたら何も変えない。
 - オフは確かめずに `channel` を `beta` にする（先行版は受け取り続ける）。「先行版も受け取る」をオフにすると、α も外れて安定版になる。
 - α を外しても `allowDowngrade` は常に `false` なので、今の α より新しい β・安定版が出るまで今の α のまま。
@@ -582,7 +579,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 | 更新通知 | 初回導入は通知なし、更新後1回、リロードで再表示なし |
 
 通常テストでは状態機械・保存・配布物照合・ロックを検証する。ブラウザーではIPCを模した画面状態を検証する。
-未署名Windowsパッケージ生成は署名済みのOS更新テストの代わりにはならない。無停止の更新の本物のインストーラー（NSIS・electron-updater）での確認は、署名なしで appId・製品名・インストール先・データ置き場・実行場所・ポートを別にした試験用のインストーラーで行える（`scripts/zero-downtime/stage1-7/`。手順と結果は [docs/specs/desktop.md](specs/desktop.md#起動と更新)）。署名・スマホ・利用者の操作が要るものは同じ文書の「利用者に頼む確認」。
+未署名Windowsパッケージ生成は署名済みのOS更新テストの代わりにはならない。無停止の更新の本物のインストーラー（NSIS・electron-updater）での確認は、署名なしで appId・製品名・インストール先・データ置き場・実行場所・ポートを別にした試験用のインストーラーで行える（`scripts/zero-downtime/stage1-7/`。手順と結果は [docs/specs/desktop.md](specs/desktop.md)）。署名・スマホ・利用者の操作が要るものは同じ文書の「利用者に頼む確認」。
 選んだOSで署名済み旧版から新版へのインストール試験が終わるまで一般公開しない。macOSを追加するときは実機・公証も確認する。
 自己署名版の更新（2026-09-18、beta.2）で未確認: GitHub Releases からの実際の配信での更新、Windows ARM64。
 無署名への移り方で未確認: 実際の配信での、自己署名の旧版 → 橋渡しの版 → 無署名の版の更新。無署名の NSIS のインストーラーが作れること（`NotSigned`・`app-update.yml` に `publisherName` が無い・`latest.yml` の sha512 と一致・方針で受け入れる）は 2026-10-14 に手元で確かめた。

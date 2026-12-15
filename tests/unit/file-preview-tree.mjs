@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readPreview, listTreeFolder, TREE_PAGE } from '../../core/file-preview.mjs';
 import { startServer } from '../lib/server.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
 
 export const name = 'file-preview-tree';
 export const title = 'プレビューのツリー: 経路の段・遅延読み込み・件数の枠・除外名も全部出す';
@@ -105,7 +106,7 @@ export default async function (t) {
     t.ok('データ置き場・ファイルは読めない', true);
 
     // ---- サーバーの口（/file-preview?list=1） ----
-    await fs.writeFile(path.join(data, 'sessions.json'), JSON.stringify({ fixture: { cwd: ws, backend: 'fake' } }));
+    writeSessions(data, { fixture: { cwd: ws, backend: 'fake' } });
     const server = await startServer({ dataDir: data, env: { PLEIAD_BACKENDS: 'fake' } });
     try {
       const auth = { headers: { cookie: `pleiad_token=${server.token}` } };

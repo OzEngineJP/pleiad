@@ -9,6 +9,7 @@ export const TAIL_COVER_MS = 200;             // 語尾を欠かさないため�
 export const STT_STEP_MS = 320;               // 速い PC での読み直しの間
 export const STT_ADAPTIVE_IDLE_MS = 80;       // 遅い PC では、1 回の読みにかかった時間 + この間だけ空ける
 export const DEFAULT_CUT = Object.freeze({ endSilenceMs: 600, maxUtteranceMs: 10_000, stepMs: STT_STEP_MS });
+export const CALL_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 500 });
 const LONG_UTTERANCE_MS = 7200;
 const SHORT_PAUSE_MS = 160;
 const STALL_FINISH_MS = 1500;                 // 音の到着が止まったままなら、いまの発話を終わらせる

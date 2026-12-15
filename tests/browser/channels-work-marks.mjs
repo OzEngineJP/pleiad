@@ -1,5 +1,5 @@
 // node tests/browser/channels-work-marks.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
-// bot のスレッドの実行の印（docs/design-system.md「チャンネルのボード」「チャンネルの流れ」）を実ブラウザーで確かめる:
+// bot のスレッドの実行の印（docs/design-system.md）を実ブラウザーで確かめる:
 // 実行中の弧・委譲（裏のジョブ）の衛星・承認待ちの ◆・失敗の三角を、脇のチャンネルの行（まとめ）・投稿の下・ボードの列・縦の一覧に出し、
 // 終われば弧・衛星・◆ が消える（失敗は次のターンまで残る）。ボードの列は人の状態のまま、実行の状態は行の印だけで出す。
 // SHOT_DIR を渡すと、それぞれの画面を明暗で撮る。

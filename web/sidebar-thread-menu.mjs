@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import { isOwnHost } from './host-ref.mjs';
 
 /**
  * 脇のチャンネルの行の ⋮。チャンネルの設定とアーカイブだけ（スレッドの整理はチャンネルの画面の状態で行う）。
@@ -6,7 +7,7 @@ import { t } from './i18n.mjs';
  * 設定はどのホストの行でも同じ入口で、送り先は行のホスト（止まっていれば設定を開く側で起こす）。
  */
 export function threadFolderItems({ channel, onOpen, onOpenSettings, onToggleArchive, onDelete }) {
-  const hostId = channel.hostId && channel.hostId !== 'local' ? channel.hostId : undefined;
+  const hostId = channel.hostId && !isOwnHost(channel.hostId) ? channel.hostId : undefined;
   const settings = { label: t('channels:side.channelSettings'), onClick: () => onOpenSettings?.(channel) };
   if (hostId) {
     return [settings, ...(onOpen ? [{ label: t('channels:routines.openChannel'), onClick: () => onOpen(channel) }] : [])];

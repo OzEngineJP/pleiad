@@ -35,7 +35,7 @@ const isZodObject = (schema) => schema?._zod?.def?.type === 'object' && typeof s
 const fail = (what, why) => { throw new Error(`ops: ${what}: ${why}`); };
 
 /**
- * 操作を定義する。欄の意味は docs/design.md「操作の一覧」。
+ * 操作を定義する。欄の意味は docs/design.md。
  * 必須: id・summary・risk・input・surfaces・handler。read は output も。write は riskReason（なぜ guarded でないか）も。
  * surfaces.ui の op は whenStopped（組織のクラウドが止まっている間の扱い。web/stopped-when.mjs）も。
  */
@@ -104,7 +104,7 @@ export function defineOp(def) {
  *   riskOf(before, after) は、関所を緩める向きだけ 'guarded' を返す（定義の risk を下げられない）。riskOf を持つ設定は riskExamples
  *   （[{ before, after, risk }]。tests/unit/ops-settings.mjs が riskOf と突き合わせる）を書く。
  *   sync（boolean、既定 true）: Plus の同期でほかの PC へ運ぶか。human-only・guarded・riskOf・読むだけの設定は false にする
- *   範囲（docs/specs/host.md「設定の範囲」）: 置ける範囲は prefKeys の範囲の表（core/settings-scope.mjs）で決まる。
+ *   範囲（docs/specs/host.md）: 置ける範囲は prefKeys の範囲の表（core/settings-scope.mjs）で決まる。
  *     reset: false   settings.reset で範囲の層から外すのを断る（書く順や、モジュールが持つ状態を崩す設定）
  *     perBackend     読む値が既定のエージェントの行（backends[backend]）にある設定。出どころもその行で見る
  */

@@ -33,11 +33,14 @@ import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createSideToolOperations, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
 import { mountMainConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites, createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
 export default withReactHistory(async function (t) {
+  setOwnHostSource(() => 'hostlocalzzzzzzzzzzuqtvcue');
+  t.after?.(() => setOwnHostSource(null));
   const noop = () => {};
   const els = new Map();
   const $ = (id) => { if (!els.has(id)) { const n = new N(id === 'prompt' ? 'textarea' : 'div'); n.id = id; if (id === 'prompt') n.value = ''; els.set(id, n); } return els.get(id); };
@@ -227,7 +230,7 @@ export default withReactHistory(async function (t) {
     setTimer: (fn) => { const h = { fn }; timers.push(h); return h; }, clearTimer: (h) => { timers = timers.filter(x => x !== h); } });
   // 添付（web/composer/attachments.mjs）は client.mjs と同じ引数で作る。断片の送り手は手で終わらせる
   context.chatAttach = createComposerAttachments({
-    host: { cmd, draftHost: () => 'host-b' }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
+    host: { cmd, draftHost: () => 'hostbzzzzzzzzzzzzzzq4kuqxt' }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
     accepts: () => context.composerWait.accepts(), say: noop, onChange: () => { context.saveDraft().catch(() => {}); }, changeOnAtoms: false,
     onRender: () => context.syncRunState(), adopt: (owner, item) => context.adoptAttachment(owner, item),
     sendFile: (o) => new Promise((res, rej) => uploading.push({ o, res, rej })),
@@ -240,6 +243,7 @@ export default withReactHistory(async function (t) {
     setTimeout: (fn, ms) => { draftTimer = { fn, ms }; return 1; },
     clearTimeout: () => { draftTimer = null; },
   };
+  context.hostOfSession = () => 'hostlocalzzzzzzzzzzuqtvcue';
   const mountedDrafts = mountMainConversationDrafts(context);
   Object.assign(context, mountedDrafts, mountMainSessionSettings(context));
   const sessionListSync = createSessionListSync();
@@ -390,7 +394,7 @@ export default withReactHistory(async function (t) {
   t.ok('作り始めた（state.current は null）', state.current === null);
   const attaching = context.attachFiles([{ name: 'a.png', size: 10, type: 'image/png' }]);
   t.ok('作っている間に始めた添付は、この欄の送信中として数える', context.uploadsHere().length === 1 && inserted === 1);
-  t.ok('会話の id がまだ無い添付は、会話を作るホスト（draftHost）へ置く', uploading[0]?.o.sessionId === null && uploading[0]?.o.hostId === 'host-b',
+  t.ok('会話の id がまだ無い添付は、会話を作るホスト（draftHost）へ置く', uploading[0]?.o.sessionId === null && uploading[0]?.o.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
     JSON.stringify({ sessionId: uploading[0]?.o.sessionId, hostId: uploading[0]?.o.hostId }));
   await reply('newSession', { sessionId: 'up1' });
   for (let k = 0; k < 5; k++) await new Promise(setImmediate);
@@ -755,7 +759,7 @@ export default withReactHistory(async function (t) {
     ? new Promise(resolve => { finishWorktree = resolve; })
     : command === 'setTurnSettings' ? Promise.resolve({ cwd: args.cwd, backend: 'fake', model: '', effort: '' })
       : cmdBefore(command, args);
-  const remoteDraft = { cwd: '/repo', cwdHost: 'host-b' };
+  const remoteDraft = { cwd: '/repo', cwdHost: 'hostbzzzzzzzzzzzzzzq4kuqxt' };
   const requested = splitConversationWorktree({
     ...context, state: { current: null, draft: remoteDraft, cwd: remoteDraft.cwd },
     panels: { startWorktree: input => input },
@@ -898,9 +902,9 @@ export default withReactHistory(async function (t) {
       noteSessionHost: context.noteSessionHost,
       applyNewChildHosts: context.applyNewChildHosts,
     };
-    context.mainHostId = () => 'host-b';
-    context.sessionHost = (sid) => (sid === 'host-b-src' ? 'host-b' : sid === a.id ? 'local' : null);
-    context.hostOfSession = (sid) => context.sessionHost(sid) ?? 'local';
+    context.mainHostId = () => 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    context.sessionHost = (sid) => (sid === 'host-b-src' ? 'hostbzzzzzzzzzzzzzzq4kuqxt' : sid === a.id ? 'hostlocalzzzzzzzzzzuqtvcue' : null);
+    context.hostOfSession = (sid) => context.sessionHost(sid) ?? 'hostlocalzzzzzzzzzzuqtvcue';
     context.noteSessionHost = noop;
     context.applyNewChildHosts = (sid, hosts, opts) => {
       savedCalls.push({ sid, hosts, hostId: opts?.hostId });
@@ -917,7 +921,7 @@ export default withReactHistory(async function (t) {
       await cross;
       t.ok('startNew: 元の会話と別のホスト（host-b）で作るときは、draft.childHosts が null でも [] を保存する',
         savedCalls.length === 1 && savedCalls[0].sid === 's_cross_host'
-        && JSON.stringify(savedCalls[0].hosts) === '[]' && savedCalls[0].hostId === 'host-b',
+        && JSON.stringify(savedCalls[0].hosts) === '[]' && savedCalls[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
         JSON.stringify(savedCalls));
 
       // 5-2. chat-delivery.mjs（pending.creationRequest の再送パス）: 同様に [] を保存する
@@ -926,14 +930,14 @@ export default withReactHistory(async function (t) {
       state.draft = { status: null, cwd: state.homeDir, changes: [], childHosts: null, base: null, created: null };
       context.receipts.set('', {
         id: 'm_retry_cross', messageId: 'm_retry_cross', prompt: '再送', settings: { cwd: state.homeDir }, revision: 'rev-cross',
-        creationRequest: { requestId: 'req-cross', includeSession: true, sourceSessionId: a.id, hostId: 'host-b', cwd: state.homeDir },
+        creationRequest: { requestId: 'req-cross', includeSession: true, sourceSessionId: a.id, hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', cwd: state.homeDir },
       });
       const retrying = context.submit({ retry: true });
       await reply('newSession', { sessionId: 's_retry_cross' });
       await retrying;
       t.ok('chat-delivery: 作成やり直し経路でも別ホスト作成なら [] を保存する',
         savedCalls.length === 1 && savedCalls[0].sid === 's_retry_cross'
-        && JSON.stringify(savedCalls[0].hosts) === '[]' && savedCalls[0].hostId === 'host-b',
+        && JSON.stringify(savedCalls[0].hosts) === '[]' && savedCalls[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
         JSON.stringify(savedCalls));
 
       // 5-3. 元の会話と作成先が同じホスト（host-b → host-b）なら引き継ぐため保存を飛ばす
@@ -942,7 +946,7 @@ export default withReactHistory(async function (t) {
       state.draft = { status: null, cwd: state.homeDir, changes: [], childHosts: null, base: null, created: null };
       context.receipts.set('', {
         id: 'm_retry_same', messageId: 'm_retry_same', prompt: '同ホスト再送', settings: { cwd: state.homeDir }, revision: 'rev-same',
-        creationRequest: { requestId: 'req-same', includeSession: true, sourceSessionId: 'host-b-src', hostId: 'host-b', cwd: state.homeDir },
+        creationRequest: { requestId: 'req-same', includeSession: true, sourceSessionId: 'host-b-src', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', cwd: state.homeDir },
       });
       const retryingSame = context.submit({ retry: true });
       await reply('newSession', { sessionId: 's_retry_same' });
@@ -965,7 +969,7 @@ export default withReactHistory(async function (t) {
     };
     const hostCalls = [];
     const ready = (id, homeDir) => ({ hostId: id, kind: 'desktop', state: 'ready', generation: 1, ready: { homeDir } });
-    const hostB = { ...ready('host-b', '/home/b'), command: async (command, args) => {
+    const hostB = { ...ready('hostbzzzzzzzzzzzzzzq4kuqxt', '/home/b'), command: async (command, args) => {
       hostCalls.push({ command, args });
       if (command === 'backends') return [{ id: 'codex', label: 'Codex' }];
       if (command === 'prefs') return { backend: 'codex' };
@@ -973,18 +977,18 @@ export default withReactHistory(async function (t) {
       return cmd(command, args);
     } };
     hostB.cloud = true;
-    const hostConnections = { hostConnection: (id) => (id === 'host-b' ? hostB : ready(id, state.homeDir)) };
-    const router = createHostRouter({ localHostId: () => 'host-local', localRequestHost: (command, args) => cmd(command, args), hostConnections });
+    const hostConnections = { hostConnection: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? hostB : ready(id, state.homeDir)) };
+    const router = createHostRouter({ localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue', localRequestHost: (command, args) => cmd(command, args), hostConnections });
     context.cmd = router.requestHost;
     context.hostConnections = hostConnections;
-    context.mainHostId = () => 'host-b';
-    context.sessionHost = (sid) => router.hostOfSession(sid);
+    context.mainHostId = () => 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    context.sessionHost = (sid) => router.knownHostOfSession(sid);
     context.hostOfSession = (sid) => router.hostOfSession(sid);
     context.noteSessionHost = (sid, hostId) => router.noteSessionHost(sid, hostId);
     context.applyNewChildHosts = () => Promise.resolve();
     context.hostAgents = createHostAgents({ request: (command, args) => router.requestHost(command, args) });
     try {
-      await context.hostAgents.load('host-b');
+      await context.hostAgents.load('hostbzzzzzzzzzzzzzzq4kuqxt');
       const fresh = (draft) => {
         state.current = null;
         state.cwd = draft.cwd;
@@ -998,18 +1002,18 @@ export default withReactHistory(async function (t) {
       context.mainHostId = mainControls.mainHostId;
       drafts.replace('', { text: '選び直す', creationRequest: { requestId: 'saved-local' } });
       prompt.value = '選び直す';
-      on.mainHost('host-b');
+      on.mainHost('hostbzzzzzzzzzzzzzzq4kuqxt');
       t.ok('下書きの本文を残してホストを替え、同じエージェントでも元の設定を持ち込まない',
-        prompt.value === '選び直す' && state.draft.cwdHost === 'host-b' && state.draft.cwd !== 'C:/work/local'
+        prompt.value === '選び直す' && state.draft.cwdHost === 'hostbzzzzzzzzzzzzzzq4kuqxt' && state.draft.cwd !== 'C:/work/local'
         && !state.draft.changes.length && !state.draft.base && !drafts.get('')?.creationRequest, JSON.stringify(state.draft));
 
       state.sessions.push({ id: 'old-draft', unsent: true, cwd: 'C:/work/local' });
       state.current = 'old-draft';
       context.presetDraftHost = mainControls.presetDraftHost;
       prompt.value = '以前の下書き';
-      await on.mainHost('host-b');
+      await on.mainHost('hostbzzzzzzzzzzzzzzq4kuqxt');
       t.ok('作成済みでも未送信なら入力を残して別のホストの新規チャットに移れる',
-        !state.current && prompt.value === '以前の下書き' && mainControls.mainHostId() === 'host-b'
+        !state.current && prompt.value === '以前の下書き' && mainControls.mainHostId() === 'hostbzzzzzzzzzzzzzzq4kuqxt'
         && state.draft.cwd === hostB.ready.homeDir && !state.draft.base, JSON.stringify(state.draft));
       state.sessions.pop();
       delete context.presetDraftHost;
@@ -1034,9 +1038,9 @@ export default withReactHistory(async function (t) {
         sent?.prompt === 'ほかのホストへ' && sent.settings?.backend !== 'fake'
         && hostCalls.some(c => c.command === 'backends'), JSON.stringify(sent));
 
-      context.mainHostId = () => 'host-b';
+      context.mainHostId = () => 'hostbzzzzzzzzzzzzzzq4kuqxt';
       // 7-2. そのホストで選んだフォルダーとエージェントは、そのまま使う
-      fresh({ cwd: '/home/b/repo', cwdHost: 'host-b', changes: [{ backend: 'codex', model: 'gpt-5' }] });
+      fresh({ cwd: '/home/b/repo', cwdHost: 'hostbzzzzzzzzzzzzzzq4kuqxt', changes: [{ backend: 'codex', model: 'gpt-5' }] });
       const making = context.startNew();
       await reply('newSession', { sessionId: 's_remote_kept' });
       await reply('watchSession', { empty: true });
@@ -1046,7 +1050,7 @@ export default withReactHistory(async function (t) {
         kept?.cwd === '/home/b/repo' && kept.backend === 'codex' && kept.model === 'gpt-5', JSON.stringify(kept));
 
       // 7-3. 手元に作るとき（mainHostId が local）は、今までどおり入力欄のフォルダーと選んだエージェントで作る
-      context.mainHostId = () => 'local';
+      context.mainHostId = () => 'hostlocalzzzzzzzzzzuqtvcue';
       calls.length = 0;
       fresh({ cwd: 'C:/work/local', changes: [{ backend: 'claude', model: 'opus' }] });
       const local = context.startNew();
@@ -1071,6 +1075,7 @@ export default withReactHistory(async function (t) {
     const hostCalls = [];
     let sendError;
     const router = createHostRouter({
+      localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
       hostConnections: { hostConnection: () => cloud },
       localRequestHost: (command, args) => {
         hostCalls.push({ command, args, state: cloud.state });
@@ -1080,8 +1085,12 @@ export default withReactHistory(async function (t) {
     });
     const previousCmd = context.cmd;
     const previousSelection = context.composerSelection;
+    const previousHostPorts = { noteSessionHost: context.noteSessionHost, setCurrentHost: context.setCurrentHost, currentHostId: context.currentHostId };
     context.cmd = router.requestHost;
     context.hostConnections = { hostConnection: () => cloud };
+    context.noteSessionHost = (id, hostId) => router.noteSessionHost(id, hostId);
+    context.setCurrentHost = (hostId, id) => router.setCurrent(hostId, id);
+    context.currentHostId = () => router.currentHostId;
     context.composerSelection = () => ({ ...previousSelection(), backend: state.sessions.find(s => s.id === state.current)?.backend ?? null });
     try {
       state.current = null;
@@ -1124,6 +1133,7 @@ export default withReactHistory(async function (t) {
     } finally {
       context.cmd = previousCmd;
       context.composerSelection = previousSelection;
+      Object.assign(context, previousHostPorts);
       delete context.hostConnections;
     }
   }
@@ -1136,8 +1146,9 @@ export default withReactHistory(async function (t) {
     };
     const routed = [];
     const router = createHostRouter({
-      localHostId: () => 'host-local',
-      localRequestHost: async (command, args) => { routed.push({ host: 'local', command, sessionId: args.sessionId }); return {}; },
+      localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
+      ownHasSession: id => state.sessions.some(row => row.id === id),
+      localRequestHost: async (command, args) => { routed.push({ host: 'hostlocalzzzzzzzzzzuqtvcue', command, sessionId: args.sessionId }); return {}; },
       hostConnections: { hostConnection: (id) => ({ hostId: id, kind: 'desktop', state: 'ready', generation: 1,
         command: async (command, args) => { routed.push({ host: id, command, sessionId: args.sessionId }); return {}; } }) },
     });
@@ -1146,21 +1157,21 @@ export default withReactHistory(async function (t) {
     context.setCurrentHost = (hostId, id) => router.setCurrent(hostId, id);
     context.noteSessionHost = (id, hostId) => router.noteSessionHost(id, hostId);
     try {
-      // 6-1. 別のホストが 1 度名乗った手元の会話を、一覧の行（hostId 'local' を渡す）から開くと手元へ行く
-      router.recordEvent('host-b', { type: 'status', sessionId: 's_local_dup' });
+      // 6-1. 別のホストが 1 度名乗った手元の会話を、一覧の行（hostId 'hostlocalzzzzzzzzzzuqtvcue' を渡す）から開くと手元へ行く
+      router.recordEvent('hostbzzzzzzzzzzzzzzq4kuqxt', { type: 'status', sessionId: 's_local_dup' });
       await switchTo(a.id);
-      const opening = context.openFromSearch('s_local_dup', null, 'local');
+      const opening = context.openFromSearch('s_local_dup', null, 'hostlocalzzzzzzzzzzuqtvcue');
       await reply('loadSession', { messages: [] });
       await opening;
       await settle();
       await router.requestHost('sendMessage', { sessionId: 's_local_dup', prompt: 'x' });
       t.ok('別のホストが名乗った手元の会話を、hostId local で開くと手元の会話になり、以後の送信も手元へ行く',
-        state.current === 's_local_dup' && router.currentHostId === 'local'
-        && routed.at(-1)?.host === 'local' && routed.at(-1)?.command === 'sendMessage', JSON.stringify({ current: state.current, routed }));
+        state.current === 's_local_dup' && router.currentHostId === 'hostlocalzzzzzzzzzzuqtvcue'
+        && routed.at(-1)?.host === 'hostlocalzzzzzzzzzzuqtvcue' && routed.at(-1)?.command === 'sendMessage', JSON.stringify({ current: state.current, routed }));
 
       // 6-2. 2 つのホストが持つ ID を hostId なしで開くと、どちらへも振らず、失敗の一言を出す（黙って何も開かない状態にしない）
-      router.recordEvent('host-b', { type: 'status', sessionId: 's_both' });
-      router.recordEvent('host-c', { type: 'status', sessionId: 's_both' });
+      router.recordEvent('hostbzzzzzzzzzzzzzzq4kuqxt', { type: 'status', sessionId: 's_both' });
+      router.recordEvent('hostczzzzzzzzzzzzzzbt5w52p', { type: 'status', sessionId: 's_both' });
       for (const [label, open] of [['select', () => context.select('s_both')], ['openConversation', () => context.openConversation('s_both')]]) {
         if (state.current !== a.id) await switchTo(a.id);
         sysNotes.length = 0;
@@ -1176,15 +1187,15 @@ export default withReactHistory(async function (t) {
       // 別の会話から停止中のクラウドへ移るときも、履歴の取得や起動は送信まで待つ。
       const previous = { resolveConversationTarget: context.resolveConversationTarget, wakeHost: context.wakeHost, revealMessage: context.revealMessage };
       let wakes = 0, revealed;
-      context.resolveConversationTarget = () => ({ kind: 'unavailable', state: 'cloud-stopped', hostId: 'cold' });
+      context.resolveConversationTarget = () => ({ kind: 'unavailable', state: 'cloud-stopped', hostId: 'coldzzzzzzzzzzzzzzzzzzzzzz' });
       context.wakeHost = async () => { wakes++; };
       context.revealMessage = jump => { revealed = jump; };
       try {
         calls.length = 0;
         sysNotes.length = 0;
-        const opened = await context.openConversation('s_cold', { hostId: 'cold', jump: 'message' });
+        const opened = await context.openConversation('s_cold', { hostId: 'coldzzzzzzzzzzzzzzzzzzzzzz', jump: 'message' });
         t.ok('停止中のクラウドへのリンクで警告や起動をせず空の履歴を表示する',
-          opened && state.current === 's_cold' && router.currentHostId === 'cold' && revealed === 'message'
+          opened && state.current === 's_cold' && router.currentHostId === 'coldzzzzzzzzzzzzzzzzzzzzzz' && revealed === 'message'
           && state.messages.length === 0 && !calls.some(c => c.command === 'loadSession') && !wakes && !sysNotes.length, sysNotes);
       } finally { Object.assign(context, previous); }
 

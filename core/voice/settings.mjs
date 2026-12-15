@@ -20,7 +20,7 @@ export const DEFAULTS = Object.freeze({
   callPages: true,                                      // 終わった通話をページに残す（この PC › 通話の記録。core/call/pages.mjs）
 });
 
-/** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md「まとめ待ち」） */
+/** 区切り（まとめ待ち）の長さ（ms）。最後の声から数える。標準は考えながら話す人が 1 通にまとまる長さ（docs/specs/web.md） */
 export const TURN_HOLD_MS = 1200;
 /** 話して読み上げを止める（マイクのエコー除去・ノイズ抑制・自動音量は、録音の側 web/voice/capture.mjs でいつも入れる） */
 export const BARGE_IN = true;

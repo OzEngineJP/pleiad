@@ -1,4 +1,4 @@
-// main に入る版が α でないことの確かめ（scripts/release-main-guard.mjs、docs/desktop-releases.md「α 版」）。
+// main に入る版が α でないことの確かめ（scripts/release-main-guard.mjs、docs/desktop-releases.md）。
 //   - 4 ファイル（package.json・package-lock.json・web/release-info.json・web/release-info-full.json）のどれかに α の版が入っていれば止める
 //   - test.yml は、base が main の PR・main 向けの merge_group のときだけ呼ぶ（統合ブランチ自身の PR は呼ばない）
 import fs from 'node:fs';

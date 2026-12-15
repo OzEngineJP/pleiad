@@ -8,7 +8,7 @@
 // ::warning:: を出し、--clean のディレクトリ（作りかけの出力）を消して、120 秒・240 秒あけて最大 2 回やり直す（合計 3 回）。
 // それ以外の失敗は、やり直さずに同じ終了コードで落とす。最後まで落ちたら最後の終了コードで落とす。
 // このエラーは署名（公証の前）で起きるので、やり直しで公証を二重に出すことは無い
-// （electron-builder は署名 → afterSign の公証 → dmg・zip の順。docs/desktop-releases.md「macOS の配布」）。
+// （electron-builder は署名 → afterSign の公証 → dmg・zip の順。docs/desktop-releases.md）。
 // 署名・鍵・公証の手順には触れない。環境変数はそのまま子に継がせるだけで、値は出力にもファイルにも残さない。
 import fs from 'node:fs';
 import path from 'node:path';

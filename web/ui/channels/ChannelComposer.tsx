@@ -1,4 +1,5 @@
 import type { MountRoot } from '../entry';
+import { ownHostId } from '../../host-ref.mjs';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import { createAbortConfirmation } from '../patterns/AbortConfirm';
@@ -599,7 +600,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     let taken: Loose | null = null;
     try {
       // 「bot を使う」の確認は、見ているチャンネルのホストの設定で（ほかのホストのチャンネルへの投稿で、この PC の bot を ON にしない）
-      const enablement = host.botEnablementOn ? host.botEnablementOn(host.viewHostId?.() ?? 'local') : host.botEnablement;
+      const enablement = host.botEnablementOn ? host.botEnablementOn(host.viewHostId?.() ?? ownHostId()) : host.botEnablement;
       if (enablement && !await enablement.request(input)) return;
       if ((draftKey ?? '') !== owner) return;
       taken = takeSent(version);

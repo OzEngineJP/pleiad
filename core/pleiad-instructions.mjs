@@ -1,4 +1,4 @@
-// Pleiad の指示（設定 › コンテキストの「指示」のカード。docs/specs/host.md「Pleiad の指示」）。
+// Pleiad の指示（設定 › コンテキストの「指示」のカード。docs/specs/host.md）。
 // 指示ファイル・Skills・外部 MCP の担当によらず、能力の印 plyInstructions を持つ会話へ毎ターン入れる。
 // 入れる経路は のまま: core/server.mjs の runTurn が pleiad_agents の instructions の後ろに足す（印 plyAgents）、
 // 橋を持たないバックエンドには addedInstructions で渡す。Claude は append、Codex は developerInstructions、
@@ -91,11 +91,11 @@ function fromFormerDelegate(value, locale) {
 
 /**
  * 保存された値（prefs.json の plyInstructions）を読む。壊れた項目は落とし、既定の項目が欠けていれば足す。
- * legacy は前の版の addedContext。plyInstructions が無いときだけ使う。locale は前の版の delegate を変えるときの名前の言語
+ * locale は前の版の delegate を変えるときの名前の言語
  * keepStubs は、アカウントの層の自分で足した項目に「入れる・切る」だけを重ねる札（isStub）を残す（層を重ねる側だけが true。
  * 既定は落とす = 今までの読み方）
  */
-export function normalizePlyInstructions(raw, legacy = null, locale = 'ja', { keepStubs = false } = {}) {
+export function normalizePlyInstructions(raw, locale = 'ja', { keepStubs = false } = {}) {
   if (!raw || !Array.isArray(raw.items)) return defaults();
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
@@ -285,7 +285,7 @@ export function changePlyInstructions(list, args, locale) {
   return next;
 }
 
-// ---- アカウントの層 → この PC の層（docs/specs/host.md「Pleiad の指示と Skills の範囲」）
+// ---- アカウントの層 → この PC の層（docs/specs/host.md）
 //
 // 保存は 2 つ。この PC の層は今までどおり prefs.plyInstructions（前の版の値は、そのままこの PC の層）。アカウントの層は
 // <data>/skills/.account/instructions.json（core/pleiad-account.mjs。Plus の同期がほかの PC へ運ぶ）で、変えた項目だけを持つ:

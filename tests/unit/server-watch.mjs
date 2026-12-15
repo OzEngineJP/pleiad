@@ -53,20 +53,40 @@ export default async function (t) {
     t.ok("発言がある会話では履歴を読む必要がある", existing.empty === false);
 
     // ---- main の窓口だけを宣言した接続（modal を開いていない）でも、流れ以外の出来事は、宣言していない接続と同じだけ届く ----
-    // （スレッドの帯の「コンテキスト N%」・Channels の投稿・一覧の状態・通知は、開いていない会話の分も要る。は絞りを広げるだけで、狭めない）
+    // remoteStatus などは両方に配られても、受信する時刻はずれる。タイトル変更の一斉通知を
+    // 両端の目印にして、各接続でその間に届いた分だけを比べる。目印自体は件数に入れない。
+    async function measureTurn(client, sessionId, prompt) {
+      const clients = [client, runner];
+      async function boundary(title) {
+        const marks = clients.map((c) => c.mark());
+        await runner.cmd("setTitle", { sessionId, title });
+        return Promise.all(clients.map(async (c, i) => {
+          const marker = await c.waitFor((e) => e.type === "title" && e.sessionId === sessionId && e.title === title,
+            { from: marks[i], ms: 20_000 });
+          return c.events.indexOf(marker, marks[i]);
+        }));
+      }
+      const start = await boundary("計測開始");
+      await runner.cmd("runTurn", { ...turn, prompt, sessionId });
+      await Promise.all(clients.map((c, i) => endOf(c, sessionId, start[i] + 1)));
+      // turnEnd の後に配る完了通知まで含める。比較先で欠けた場合は件数の差として検出する。
+      await runner.waitFor((e) => e.type === "completionReady" && e.sessionId === sessionId,
+        { from: start[1] + 1, ms: 20_000 });
+      const end = await boundary("計測終了");
+      return clients.map((c, i) => c.events.slice(start[i] + 1, end[i]));
+    }
+    function countsOf(events) {
+      const counts = {};
+      for (const e of events) {
+        if (streamEvents.has(e.type) || e.type === "reply") continue;
+        const key = e.sessionId ? `${e.type}@${e.sessionId}` : e.type;
+        counts[key] = (counts[key] || 0) + 1;
+      }
+      return counts;
+    }
     {
-      const nonStream = (c, f) => c.since(f).filter((e) => !streamEvents.has(e.type) && e.type !== "reply");
-      const countsOf = (list) => list.reduce((m, e) => { const k = e.sessionId ? `${e.type}@${e.sessionId === x ? "x" : e.sessionId === y ? "y" : "?"}` : e.type; m[k] = (m[k] || 0) + 1; return m; }, {});
-      // 起動直後の plusBoot（/v1/auth/config の読み取り）が mark() と sleep の間に割り込むと、片方のソケットだけ
-      // plusStatus 等を拾って件数がずれる。先に読み込みを終え、両ソケットを 1 往復させてから境界を取る。
-      await runner.cmd("plusStatus").catch(() => {});
-      await Promise.all([phone.cmd("listSessions"), runner.cmd("listSessions")]);
-      from = phone.mark(); runFrom = runner.mark();
-      await runner.cmd("runTurn", { ...turn, prompt: "echo:開いていない会話の分の出来事", sessionId: x });
-      await Promise.all([endOf(phone, x, from), endOf(runner, x, runFrom)]);
-      await sleep(100);
-      const forPhone = countsOf(nonStream(phone, from)), forRunner = countsOf(nonStream(runner, runFrom));
-      t.ok("開いていない会話の、流れ以外の出来事（一覧・使用量・通知など）が届く", Object.keys(forRunner).some((k) => k.endsWith("@x")), JSON.stringify(forRunner));
+      const [forPhone, forRunner] = (await measureTurn(phone, x, "echo:開いていない会話の分の出来事")).map(countsOf);
+      t.ok("開いていない会話の、流れ以外の出来事（一覧・使用量・通知など）が届く", Object.keys(forRunner).some((k) => k.endsWith(`@${x}`)), JSON.stringify(forRunner));
       t.ok("main の窓口だけの接続にも、流れ以外の出来事が宣言していない接続と同じだけ届く", JSON.stringify(forPhone) === JSON.stringify(forRunner), JSON.stringify({ forPhone, forRunner }));
     }
 
@@ -111,20 +131,14 @@ export default async function (t) {
     const idle = await open({ port: server.port, token: server.token });
     try {
       t.ok("空の watchSession は ok を返す", await idle.cmd("watchSession", { sessionId: "" }) === "ok");
-      const nonStream = (c, f) => c.since(f).filter((e) => !streamEvents.has(e.type) && e.type !== "reply");
-      const countsOf = (list) => list.reduce((m, e) => { const k = e.sessionId ? `${e.type}@${e.sessionId === y ? "y" : "?"}` : e.type; m[k] = (m[k] || 0) + 1; return m; }, {});
-      await runner.cmd("plusStatus").catch(() => {});
-      await Promise.all([idle.cmd("listSessions"), runner.cmd("listSessions")]);
-      from = idle.mark(); runFrom = runner.mark();
-      await runner.cmd("runTurn", { ...turn, prompt: "echo:どの会話も開いていない接続への返答", sessionId: y });
-      await Promise.all([endOf(idle, y, from), endOf(runner, y, runFrom)]);
-      await sleep(100);
+      const [idleEvents, runnerEvents] = await measureTurn(idle, y, "echo:どの会話も開いていない接続への返答");
+      const runnerDeltas = runnerEvents.filter((e) => e.type === "text.delta" && e.sessionId === y).length;
       t.ok("空で宣言した接続には、どの会話の本文の流れも届かない",
-        idle.since(from).filter((e) => streamEvents.has(e.type) && e.type !== "turnEnd" && e.sessionId).length === 0,
-        JSON.stringify(idle.since(from).filter((e) => streamEvents.has(e.type)).map((e) => e.type)));
-      t.ok("空で宣言した接続にも完了（turnEnd）は届く", idle.since(from).some((e) => e.type === "turnEnd" && e.sessionId === y));
-      t.ok("宣言していない接続には今までどおり本文の流れが届く", deltas(runner, runFrom, y) > 0, String(deltas(runner, runFrom, y)));
-      const forIdle = countsOf(nonStream(idle, from)), forRunner = countsOf(nonStream(runner, runFrom));
+        idleEvents.filter((e) => streamEvents.has(e.type) && e.type !== "turnEnd" && e.sessionId).length === 0,
+        JSON.stringify(idleEvents.filter((e) => streamEvents.has(e.type)).map((e) => e.type)));
+      t.ok("空で宣言した接続にも完了（turnEnd）は届く", idleEvents.some((e) => e.type === "turnEnd" && e.sessionId === y));
+      t.ok("宣言していない接続には今までどおり本文の流れが届く", runnerDeltas > 0, String(runnerDeltas));
+      const forIdle = countsOf(idleEvents), forRunner = countsOf(runnerEvents);
       t.ok("空で宣言した接続にも、流れ以外の出来事が宣言していない接続と同じだけ届く", JSON.stringify(forIdle) === JSON.stringify(forRunner), JSON.stringify({ forIdle, forRunner }));
 
       // 空の main に modal の枠を重ねると、その会話の流れだけが届く

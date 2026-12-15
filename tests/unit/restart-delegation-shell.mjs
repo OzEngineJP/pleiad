@@ -1,4 +1,4 @@
-// 更新の門（update-lock）と、返答を終えて pleiad_shell のジョブを待っている委譲の子（docs/specs/host.md「更新の前の知らせ」）。
+// 更新の門（update-lock）と、返答を終えて pleiad_shell のジョブを待っている委譲の子（docs/specs/host.md）。
 // 2026-12 の α6 で、ほかの会話の子 2 つが「再起動して更新」を断らせた（理由は委譲）。子の返答は終わっていて、
 // 残っていたのは保持役に載った pleiad_shell のジョブ（pnpm run dev・エミュレータ・flutter run）だけだった。
 //   1. 保持役に載ったジョブだけを待つ子は門を止めない。止めて起こし直したサーバーが子を running のまま付け直し、
@@ -58,6 +58,21 @@ async function delegateWaitingChild(c, gate, childTitle) {
   // 依頼元のターンも終わっている（走っているターンは付け直しの判定に入るので、門の答えを子のぶんだけにする）
   await until(async () => !(await c.cmd('running')).turns?.some(row => row.sessionId === parent || row.sessionId === task.sessionId), WAIT_MS, 'ターンが残っていない');
   return { parent, task };
+}
+
+/** 委譲の子が孫を委譲して返答を終え、孫の完了を待つところまで進める。戻り値は { parent, child, grandchild } */
+async function delegateWaitingGrandchild(c, { childTitle, grandchildTitle, grandchildTask }) {
+  const parent = (await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'echo:parent' }, { ms: WAIT_MS })).sessionId;
+  const grandchildCall = tool('pleiad_delegate', { kind: 'mechanical', backend: 'fake', title: grandchildTitle, task: grandchildTask });
+  const childCall = tool('pleiad_delegate', { kind: 'mechanical', backend: 'fake', title: childTitle, task: grandchildCall });
+  const from = c.mark();
+  const turn = await c.runTurn({ sessionId: parent, prompt: childCall }, { ms: WAIT_MS });
+  assert.equal(turn.outcome, 'ok');
+  const child = await until(async () => (await c.cmd('agentTasks')).find(row => row.parentSessionId === parent) ?? null, WAIT_MS, '子のタスク');
+  const grandchild = await until(async () => (await c.cmd('agentTasks')).find(row => row.parentSessionId === child.sessionId) ?? null, WAIT_MS, '孫のタスク');
+  await c.waitFor(event => event.type === 'turnEnd' && event.sessionId === child.sessionId, { ms: WAIT_MS, from });
+  await until(async () => !(await c.cmd('running')).turns?.some(row => row.sessionId === parent || row.sessionId === child.sessionId), WAIT_MS, '親と子のターンが残っていない');
+  return { parent, child, grandchild };
 }
 
 /** 偽の main（core/main-link.mjs の口）: パイプにつなぎ、受けたメッセージを溜める（adopt-finished と同じ） */
@@ -183,6 +198,82 @@ export default async function (t) {
       link?.leave();
       await a?.stop().catch(() => {});
       await fs.writeFile(gate, 'open').catch(() => {});
+      if (holderPid && alive(holderPid)) {
+        const probe = await connectHolder({ dataDir, root }).catch(() => null);
+        probe?.shutdown();
+        probe?.close();
+        await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
+      }
+      await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // ---- 1c. 付け直せるターンを持つ孫だけを待つ子: 門を止めず、再起動後に孫 → 子 → 親の順で結果が確定する
+  {
+    const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-restart-delegation-grandchild-')));
+    const dataDir = path.join(scratch, 'data');
+    const root = path.join(scratch, 'runtime');
+    const gates = path.join(scratch, 'gates');
+    await fs.mkdir(gates, { recursive: true });
+    const version = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
+    const env = {
+      PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: root, PLEIAD_FAKE_GATE_DIR: gates,
+      PLEIAD_FAKE_CHILD_SESSION_MS: '10', PLEIAD_FAKE_TURN_CARD_MS: '10', AGENT_HOST_VERSION: version,
+    };
+    let holderPid = null, a = null, b = null, c = null, d = null, link = null;
+    try {
+      const found = await ensureHolder({ dataDir, root, idleMs: 60_000, timeoutMs: 20_000 });
+      holderPid = found.pid;
+      found.client.close();
+      a = await startServer({ env: { ...env, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 30_000 });
+      link = await attachMain(dataDir, a);
+      c = await open({ port: a.port, token: a.token, autoAllow: true });
+      const { parent, child, grandchild } = await delegateWaitingGrandchild(c, {
+        childTitle: '孫を待つ子',
+        grandchildTitle: '保持される孫',
+        grandchildTask: `held:steps:${JSON.stringify({ steps: [{ tool: 'Read', input: { path: 'x' }, result: 'done', ms: 10_000 }, { text: 'grandchild finished' }] })}`,
+      });
+      await until(async () => (await c.cmd('agentTasks')).find(row => row.taskId === grandchild.taskId)?.status === 'running', WAIT_MS, '孫が running');
+      await until(async () => (await c.cmd('running')).turns?.some(row => row.sessionId === grandchild.sessionId && row.held === true), WAIT_MS, '孫のターンが保持役に載る');
+      const lock = await link.lock();
+      t.ok('付け直せる孫を待つ子は、更新の門を止めない', lock.ok === true && lock.sessions.length === 0,
+        JSON.stringify({ ok: lock.ok, reason: lock.reason, sessions: lock.sessions, tail: lock.ok ? undefined : a.tail(20) }));
+      await a.stop();
+      a = null;
+
+      b = await startServer({ env: { ...env, PLEIAD_HANDOVER: 'on' }, dataDir, timeoutMs: 30_000 });
+      d = await open({ port: b.port, token: b.token, autoAllow: true });
+      await until(async () => {
+        const rows = await d.cmd('agentTasks');
+        return rows.find(row => row.taskId === child.taskId)?.status === 'running' && rows.find(row => row.taskId === grandchild.taskId)?.status === 'running';
+      }, WAIT_MS, '再起動後も子と孫が running');
+      await fs.writeFile(path.join(gates, 'grand-gate'), 'open');
+      await until(async () => {
+        const rows = await d.cmd('agentTasks');
+        const childRow = rows.find(row => row.taskId === child.taskId);
+        const grandchildRow = rows.find(row => row.taskId === grandchild.taskId);
+        return childRow?.status === 'completed' && childRow?.notification === 'sent'
+          && grandchildRow?.status === 'completed' && grandchildRow?.notification === 'sent';
+      }, WAIT_MS, '孫の完了が子を起こし、子の完了が親へ届く');
+      const rows = Object.values(await readAgentTasks(dataDir));
+      const childRow = rows.find(row => row.taskId === child.taskId);
+      const grandchildRow = rows.find(row => row.taskId === grandchild.taskId);
+      t.ok('再起動後も子と孫の行が残り、interrupted にならない',
+        childRow && grandchildRow && !childRow.error && !grandchildRow.error,
+        JSON.stringify({ child: childRow?.status, childError: childRow?.error, grandchild: grandchildRow?.status, grandchildError: grandchildRow?.error }));
+      const textOf = loaded => loaded.messages.flatMap(m => [m.text, ...(m.toolCalls ?? []).map(call => call.result?.text)]).filter(Boolean).join('\n');
+      const childLoaded = await d.cmd('loadSession', { sessionId: child.sessionId });
+      const parentLoaded = await d.cmd('loadSession', { sessionId: parent });
+      t.ok('再起動後、子へ孫の結果（grandchild finished）が届き、親へ子の完了が届く',
+        textOf(childLoaded).includes('grandchild finished') && /completed|完了|保持される孫/.test(textOf(parentLoaded)),
+        JSON.stringify({ child: textOf(childLoaded).slice(-500), parent: textOf(parentLoaded).slice(-500) }));
+    } finally {
+      d?.close();
+      c?.close();
+      link?.leave();
+      await b?.stop().catch(() => {});
+      await a?.stop().catch(() => {});
+      await fs.writeFile(path.join(gates, 'grand-gate'), 'open').catch(() => {});
       if (holderPid && alive(holderPid)) {
         const probe = await connectHolder({ dataDir, root }).catch(() => null);
         probe?.shutdown();

@@ -166,7 +166,7 @@ async function signedInTests(t, dir, { page }) {
     client: { async request(method, p, { body } = {}) {
       calls.push(p);
       if (!reachable) throw new PlusError({ code: 'network' });
-      if (method === 'GET' && p === '/v1/tenants') return { tenants: [{ id: personal, kind: 'personal', name: 'Mine', role: 'owner' }] };
+      if (method === 'GET' && p === '/v1/tenants') return { tenants: [{ id: personal, kind: 'personal', own: true, name: 'Mine', role: 'owner' }] };
       if (p.endsWith('/grant')) return { tenantId: personal, ticket: 'opaque' };
       if (p.endsWith('/search')) return { pages: [{ pageId: plusPage, title: 'Plus のメモ', kind: 'page', databaseId: null }], more: false };
       if (p.endsWith('/readPage')) return { pageId: body.pageId, title: 'Plus のメモ', version: '1:1', markdown: '', blocks: [] };
@@ -463,7 +463,7 @@ async function moveTests(t, pcDir, plusDir) {
   let member = true;
   const client = createPlusClient({ config: { apiBase: 'https://plus.test' }, getIdToken: async () => 'token', fetchFn: async url =>
     new URL(url).pathname !== '/v1/tenants' ? reply(404, { error: { code: 'not_found', message: 'not_found' } })
-      : member ? reply(200, { tenants: [{ id: randomUUID(), kind: 'personal', name: 'Mine', role: 'owner' }] }) : notPlus() });
+      : member ? reply(200, { tenants: [{ id: randomUUID(), kind: 'personal', own: true, name: 'Mine', role: 'owner' }] }) : notPlus() });
   const session = { status: async () => ({ signedIn: true, uid: 'user' }), client };
   const hostMoves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir) });
   const screen = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend: { async run() { return {}; } }, local: true, moves: hostMoves });
@@ -574,7 +574,7 @@ async function hostStopTests(t, pcDir, plusDir) {
     return { arrived, release };
   };
   const session = { status: async () => ({ signedIn: true, uid: 'user' }),
-    client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', name: 'Mine', role: 'owner' }] }; } } };
+    client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', own: true, name: 'Mine', role: 'owner' }] }; } } };
   const moves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir),
     relayOf: () => ({ run: async (operation, input) => { await gate?.(operation); return plus.remote(operation, input); } }) });
 
@@ -713,7 +713,7 @@ async function voiceSweepTests(t, pcDir, plusDir, dataDir) {
       } };
     };
     const session = { status: async () => ({ signedIn: true, uid: 'user' }),
-      client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', name: 'Mine', role: 'owner' }] }; } } };
+      client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', own: true, name: 'Mine', role: 'owner' }] }; } } };
     const moves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir), relayOf, onPlusWrite });
 
     await moves.move({ pageIds: [movedPage.id], to: 'plus', requestId: randomUUID() });

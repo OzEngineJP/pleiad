@@ -201,6 +201,7 @@ export default function (t) {
     copyFileSync(join(root, '.githooks/pre-commit'), preCommitPath);
     chmodSync(preCommitPath, 0o755);
     write('tests/lint-design.mjs', 'export {};\n');
+    write('scripts/lint-doc-refs.mjs', 'export {};\n');
     git('config', 'core.hooksPath', '.git/hooks');
 
     write(spec, 'invalid staged contents\n');

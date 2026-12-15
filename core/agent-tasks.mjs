@@ -53,7 +53,7 @@ const responseOutputAnyOfError = error => {
   const text = String(error ?? '');
   return text.includes('invalid_request_error') && /input\/\d+\/output/.test(text) && text.includes('anyOf');
 };
-// 子が返答を終えて裏の作業だけを待つ間の、最初の知らせまでの猶予（docs/specs/host.md「子に残った裏の作業」）。
+// 子が返答を終えて裏の作業だけを待つ間の、最初の知らせまでの猶予（docs/specs/host.md）。
 // すぐ終わる裏の作業（短いサブエージェントなど）のたびに、依頼元のターンを起こさない。知らせ直す周期がこれより短ければ周期に合わせる
 const BACKGROUND_FIRST_MS = 60_000;
 // 子の再試行の待ちを「待っている」（status: waiting・依頼元への知らせ）に数える長さ。上限による待ちは長さによらず数える。
@@ -77,7 +77,7 @@ const text = (locale, value, name, max = 60000) => {
 };
 
 /**
- * 子の会話の記録（getMessages）から、委譲の結果にする返答を選ぶ（docs/specs/host.md「子の結果」）。
+ * 子の会話の記録（getMessages）から、委譲の結果にする返答を選ぶ（docs/specs/host.md）。
  * この回（最後の user の発言より後）の assistant の本文のうち、最後のもの。ただし、バックエンドが
  * stopHookFollowUp を付けた発言（Stop フックに止められて書いた、中身の仕事をしていない続き。Claude の
  * claude-normalize.mjs の stopHookFollowUps）は飛ばす。飛ばすと何も残らないときは、今までどおり最後の本文
@@ -116,7 +116,7 @@ export function finalReply(messages) {
 
 // Pleiad owns these tasks, independently of each engine's native subagent registry.
 // Writes are serialized; only the scheduler starts work. No blind replay after a crash.
-// 保存の失敗（docs/specs/host.md「保存・画面・再起動」）:
+// 保存の失敗（docs/specs/host.md）:
 // - 保存に失敗しても manager は閉じない。closed は close()（正常終了）だけが立てる。
 // - 先へ進む前に保存が要る書き換え（受け付け・子の実行の開始・通知を送る前の delivering）は、失敗したらメモリを戻して進まない（commit）。
 // - 起きたことの記録（結果・送った通知・止めたこと）は取り消せないので、メモリはそのままにして後で書き直す（record）。
@@ -141,9 +141,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 自動の振り分けの子が仕事を始める前に断られたとき、次の候補で新しい子の会話を作る口。
   // (task, failed: { outcome, error }) → prepare の戻り値と同じ形、次の候補が無ければ null
   reroute = async () => null,
-  // リモートのホストに任せたタスクの写し（row.host を持つ行。docs/specs/host.md「リモートのホストへ任せる」）: 今、依頼元の会話に中継された承認を待っているか・ホストのタスクを止める口
+  // リモートのホストに任せたタスクの写し（row.host を持つ行。docs/specs/host.md）: 今、依頼元の会話に中継された承認を待っているか・ホストのタスクを止める口
   remoteWaiting = () => false, cancelHost = async () => {},
-  // コンピューターの操作のロックを待っているか（docs/specs/desktop.md「ロック・待ち・止めた印」）。承認待ちではないので status: waiting にはせず、沈黙の通知にだけ数えない
+  // コンピューターの操作のロックを待っているか（docs/specs/desktop.md）。承認待ちではないので status: waiting にはせず、沈黙の通知にだけ数えない
   lockWaiting = () => false,
   // 子の worktree の今の状態（core/worktree-host.mjs の taskState）。pleiad_task_status・pleiad_task_wait の workspaceSummary に使う
   workspaceState = async () => null,
@@ -153,7 +153,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 子が返答を終えて裏の作業だけを待っているか。待っていれば { since（待ち始めた時刻 ms）, tasks: [{ kind, label }] }、無ければ null。
   // 待っている間は止めず、依頼元へ deliverBackground で知らせ、backgroundMinutes ごとに知らせ直す
   backgroundWaiting = () => null, deliverBackground = async () => 'ok',
-  // 止まったタスクに残った裏のコマンド（state: background）が、まだ生きているか（docs/specs/host.md「子に残った裏の作業」）。
+  // 止まったタスクに残った裏のコマンド（state: background）が、まだ生きているか（docs/specs/host.md）。
   // (sessionId, { toolCallId, nativeTaskId, processId }) で引き、true / false、分からなければ null。false なら記録から外す。
   // OS のプロセス ID を渡すバックエンドは無いので、server はバックエンドが挙げている裏の作業の一覧（findBackgroundTask）で答える
   commandAlive = () => null,
@@ -172,8 +172,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 付け直すターン（無停止の更新 2b-7）の委譲の子のタスク id。起動の復元で interrupted にせず、adoptRun() が結果の確定を引き継ぐ（docs/specs/host.md S8）
   adopting = [], stopUnconfirmed = () => false, reportUnconfirmedStop = async () => {},
   // 返答を終えて、保持役に残った pleiad_shell のジョブ（まだ終わりを受け取っていないもの）だけを待っていた子の会話の id。
-  // その会話の running の子は起動の復元で interrupted にせず、server が adoptRun() で結果の確定を引き継ぐ（waitingAdoptions。docs/specs/host.md「保持役と再起動」）
+  // その会話の running の子は起動の復元で interrupted にせず、server が adoptRun() で結果の確定を引き継ぐ（waitingAdoptions。docs/specs/host.md）
   adoptingSessions = new Set(),
+  // 起動の復元で中断として残した会話。ターンの途中で止まった会話は、孫が残っていても「孫待ち」とは判じない
+  interruptedSessions = new Set(),
   recoverNotice = async () => 'unknown',
   // 依頼元の会話が置き換えられているとき、通知を届ける今の会話の id（#261）。(sessionId) → 今の会話の id。置き換えられていなければ sessionId 自身。
   // 候補の切り替えで依頼元の会話が作り直されると、子は不変の parentSessionId（古い会話）を指したままになる。通知はスレッドの今の会話へ届ける
@@ -234,7 +236,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 子の回が終わった（run.result・run.error）。前景のコマンド（running・承認待ち）は回と一緒に終わっている。
   // 終わりの合図（tool.result・task.command）が来ないまま回が終わった分（上限・バックエンドの異常終了で途中で止まった）を外す。
   // 裏へ回ったもの（background）と、再起動・app-server の入れ替わりで生存が分からないもの（unknown）は残す
-  // （docs/specs/host.md「子に残った裏の作業」）
+  // （docs/specs/host.md）
   const endTurnCommands = r => {
     if (r.activeCommands?.length) r.activeCommands = r.activeCommands.filter(c => ['background', 'unknown'].includes(c.state));
   };
@@ -293,6 +295,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   const noticeRetryAt = new WeakMap(), noticeFailureShown = new Set();
   const live = new Map(), notices = new Set(), noticeOwners = new Set(), waited = new Map(), silenceNotices = new Set(), silenceWaiting = new Map(), listeners = new Set();
+  // pleiad_delegate の prepare（子の会話を作る・worktree を切る）の最中。行はまだ無いので、更新の門のドレインだけが見る
+  const pendingPrepares = new Map();
   // 外から起きた子のターン（人の送信・Chrome を戻した続き・再開・別の会話からの送信）。
   // joiners: 走っている回（結果の確定の前）に合流して走るターンの数（taskId -> 数）。回の結果の確定は、これが 0 になるまで待つ
   // closing: 走っている回が結果の確定に入った（server の finishChild が closeRun を呼んだ）taskId。この後に来たターンは、回が終わるのを待って次の回で受ける
@@ -424,7 +428,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     code: fault.code, since: fault.since, failures: fault.failures } } : {};
   // 再起動: 実行中だったものは再実行しない。まだ親に渡っていない pending はそのまま送り直す。
   // 途中で止まった通知は依頼元の受領記録と照合する。
-  // restored: 再起動で止まった（interrupted にした）タスク。server が依頼元の会話の「止めたもの」に残す（docs/design.md「中断と再開」）
+  // restored: 再起動で止まった（interrupted にした）タスク。server が依頼元の会話の「止めたもの」に残す（docs/design.md）
   function interrupt(row) {
     row.status = 'interrupted'; row.error = t('tasks.interruptedByRestart');
     delete row.heldQuit;
@@ -447,10 +451,26 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     if (r.status === 'cancelling') ac.abort();
     adoptable.set(taskId, ac);
   }
-  // 保持役のジョブだけを待っていた子（ターンは無い）。ジョブの終わりで子の会話が続き、その返答で結果が決まる
+  // 返答を終えた子（ターンは無い）が、新しいサーバーで続く孫・保持役のジョブだけを待っているか。
+  // 引き継げる孫: 付け直すターンの孫・ホストに任せた孫・ queued のまま再開する孫・結果が保存済みで通知だけ残った孫、
+  // そして同じ条件で待てる孫。循環は引き継げないものとして扱う（記録は親子の木なので、通常は起きない）
+  const busyChild = r => ACTIVE.has(r.status) || ['pending', 'delivering'].includes(r.notification);
+  const continuable = (r, trail = new Set()) => {
+    if (!r) return false;
+    if (adoptable.has(r.taskId) || r.host) return true;
+    if (resumeQueued && r.status === 'queued') return true;
+    if (!ACTIVE.has(r.status) && ['pending', 'delivering'].includes(r.notification)) return true;
+    if (r.status !== 'running' || !r.sessionId || r.heldQuit || interruptedSessions.has(r.sessionId) || trail.has(r.taskId) || Object.keys(r.unheldShellJobs ?? {}).length) return false;
+    const children = index.childrenOf(r.sessionId).filter(busyChild);
+    if (!children.length) return adoptingSessions.has(r.sessionId);
+    const next = new Set(trail);
+    next.add(r.taskId);
+    return children.every(child => continuable(child, next));
+  };
+  // 保持役のジョブか引き継げる孫だけを待っていた子は interrupted にしない。ジョブや孫の終わりで子の会話が続き、その返答で結果が決まる
   const waitingAdopted = [];
   for (const r of Object.values(records)) {
-    if (adoptable.has(r.taskId) || r.host || r.heldQuit || r.status !== 'running' || !r.sessionId || !adoptingSessions.has(r.sessionId)) continue;
+    if (adoptable.has(r.taskId) || r.host || r.heldQuit || r.status !== 'running' || !r.sessionId || interruptedSessions.has(r.sessionId) || Object.keys(r.unheldShellJobs ?? {}).length || !continuable(r)) continue;
     adoptable.set(r.taskId, new AbortController());
     waitingAdopted.push({ taskId: r.taskId, sessionId: r.sessionId });
   }
@@ -698,7 +718,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // eventWritten: この回の終わりの出来事（runEvent）を書いた（依存の ended・外の runEnded と名前を分ける）。取り消しの締め（run.cancelled）で二重に書かない
     let stalled = false, requeued = false, unstarted = false, eventWritten = false, activeInstructionIds, wake = null;
     // close()（正常終了）の abort。止めたことは書かず、走っていた状態のままファイルに残す（再起動で interrupted になる。
-    // docs/specs/host.md「保存・画面・再起動」）。利用者の取り消しは先に cancelling にするので、それは cancelled を書く
+    // docs/specs/host.md）。利用者の取り消しは先に cancelling にするので、それは cancelled を書く
     const halted = () => quitStops.has(r.taskId) || (closed && r.status !== 'cancelling');
     // 子の worktree の片付けは、切り替えを含む回全体が終わるときに 1 回だけ行う。回の途中（上限・ログイン切れで次の委譲先へ続くとき）ではしない
     // 片付けたら workspaceSettled。次のターンを始めたら（片付けた後に指示が積まれた）戻す。
@@ -878,7 +898,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       // 外から起きたターンが始まらなかった: 起こす前の状態のまま手を離す（積まれた指示・前の回の通知は kick が拾う）
       if (unstarted && !controller.signal.aborted) { live.delete(r.taskId); settlingInstructions.delete(r.taskId); kick(); return; }
       // 止まった後（run.result / run.error で cancelled）に pleiad_task_send で積まれた指示は、止めた回の分ではない。
-      // cancelled に戻して捨てず、下の kick で次の実行にする（docs/specs/host.md「ツール」の pleiad_task_send）
+      // cancelled に戻して捨てず、下の kick で次の実行にする（docs/specs/host.mdの pleiad_task_send）
       // 結果を書かずに止まった回（取り直しの途中・始まる前に止めた）も、止めた側が分かれば回の終わりの出来事を残す
       if (r.status === 'cancelling' || controller.signal.aborted) {
         if (!(!requeued && r.status === 'queued' && r.queue.length)) await settleRunWorkspace(null);
@@ -1244,17 +1264,20 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // 以下の settling・blocksRestart・settlingSessions・busy・running は、動きのある行（索引）だけを見る。見る条件はどれも動きのある行の一部（ACTIVE・delivering・pending）
     get settling() { return notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || index.some(r => r.notification === 'delivering'); },
     /**
-     * 更新・再起動を止めている子の行。断るときに、どの会話が止めているかを画面に出す（docs/specs/host.md「更新の前の知らせ」）。
+     * 更新・再起動を止めている子の行。断るときに、どの会話が止めているかを画面に出す（docs/specs/host.md）。
      * settling: true は完了通知などを渡している最中の行（引き継ぐ前に終わるのを待つ）、false は動いている子の行。
      * preserve: 走っているターンを新しいサーバーが付け直す更新（preservedTasks はそのターンが持つ子）。false なら付け直さない更新で、まだ渡していない通知（pending）も数える。
-     * handover({ taskId, sessionId, status }): 返答を終えて、新しいサーバーが引き継げる裏の作業（保持役に載った pleiad_shell のジョブ）だけを待っている子か。そうなら止めない（preserve のときだけ見る）
+     * handover({ taskId, sessionId, status }): 返答を終えた子が、委譲の孫を除けば新しいサーバーへ引き継げない待ち（ターン・引き継げない裏の作業など）を残していないか。
+     * 孫はここで再帰的に判じる: preservedTasks に入るローカル孫・次のサーバーが復元する queued の孫・ホストに任せた孫・結果が保存済みで通知だけ残った孫は引き継げる。
+     * それ以外のローカル孫も、handover が true で、その孫の待つ先が全部引き継げるなら引き継げる（循環は引き継げない）
      */
-    restartBlockers({ preservedTasks = new Set(), handover = () => false, preserve = true } = {}) {
+    restartBlockers({ preservedTasks = new Set(), handover = () => false, preserve = true, resumeQueued = false } = {}) {
       const out = new Map();
       const add = (taskId, settling) => {
         if (out.get(taskId)?.settling) return;
         const r = records[taskId];
-        out.set(taskId, { taskId, sessionId: r?.sessionId ?? null, parentSessionId: r?.parentSessionId ?? null, title: r?.title ?? null, settling });
+        out.set(taskId, { taskId, sessionId: r?.sessionId ?? null, parentSessionId: r?.parentSessionId ?? null, title: r?.title ?? null, settling,
+        status: r?.status ?? null, preparing: live.has(taskId) && r?.status === 'queued' });
       };
       for (const id of [...notices, ...silenceNotices, ...backgroundNotices, ...commandNotices.values()]) add(id, true);
       for (const r of index.rows()) if (r.notification === 'delivering' || (!preserve && r.notification === 'pending')) add(r.taskId, true);
@@ -1262,12 +1285,27 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       const moving = r => preserve
         ? !r.host && !preservedTasks.has(r.taskId) && (live.has(r.taskId) || r.status === 'running' || r.status === 'cancelling')
         : live.has(r.taskId) || (!r.host && ACTIVE.has(r.status));
-      const blocking = r => moving(r) && !(preserve && handover({ taskId: r.taskId, sessionId: r.sessionId ?? null, status: r.status }));
+      const busyChild = r => ACTIVE.has(r.status) || ['pending', 'delivering'].includes(r.notification);
+      const continuable = (r, trail = new Set()) => {
+        if (r.host || (resumeQueued && r.status === 'queued') || preservedTasks.has(r.taskId)) return true;
+        if (!ACTIVE.has(r.status) && ['pending', 'delivering'].includes(r.notification)) return true;
+        if (!r.sessionId || trail.has(r.taskId) || !handover({ taskId: r.taskId, sessionId: r.sessionId ?? null, status: r.status })) return false;
+        const children = index.childrenOf(r.sessionId).filter(busyChild);
+        if (!children.length) return true;
+        const next = new Set(trail);
+        next.add(r.taskId);
+        return children.every(child => continuable(child, next));
+      };
+      const blocking = r => moving(r) && !(preserve && continuable(r));
       for (const id of live.keys()) {
         if (out.has(id)) continue;
         if (records[id] ? blocking(records[id]) : !preserve) add(id, false);
       }
       for (const r of index.rows()) if (!out.has(r.taskId) && blocking(r)) add(r.taskId, false);
+      for (const pending of pendingPrepares.values()) {
+        if (!out.has(pending.taskId)) out.set(pending.taskId, { taskId: pending.taskId, sessionId: null, parentSessionId: pending.parentSessionId,
+          title: pending.title, settling: false, status: 'preparing', preparing: true });
+      }
       return [...out.values()];
     },
     blocksRestart(preservedTasks, handover) { return this.restartBlockers({ preservedTasks, handover }).length > 0; },
@@ -1314,7 +1352,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     /** 止まった（終わった・中断された）委譲の子の会話の id。エージェントのブラウザーの掃除に使う（core/agent-browser.mjs の sweepBrowserEnvironments） */
     finishedSessions() { return new Set(Object.values(records).filter(r => r.sessionId && !r.host && !ACTIVE.has(r.status)).map(r => r.sessionId)); },
     /**
-     * 全端末へ配る running に載せる行（docs/specs/host.md「保存・画面・再起動」）。終わっていないものと、完了通知がまだ依頼元に
+     * 全端末へ配る running に載せる行（docs/specs/host.md）。終わっていないものと、完了通知がまだ依頼元に
      * 届いていないものだけ。依頼文・振り分けの記録・結果は載せない（過去のタスクは画面が会話ごとに delegation.tasks で読む）
      */
     running() {
@@ -1532,6 +1570,21 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       await record(r.taskId, row => { if (plan) row.compaction = structuredClone(plan); else delete row.compaction; }, 'compaction');
       return r.taskId;
     },
+    /**
+     * 委譲の子で始まった pleiad_shell のジョブの置き場を記録する。保持役に載らないジョブは出力と終わりの知らせを
+     * サーバーのメモリだけに持つので、1 度でも載らないまま走った子はクラッシュ後の「孫待ち」復元に入れない。
+     * ジョブは始まった時点で未保持として記録し、保持役に載ったものだけ外す（終わっても消さない。出力を取り込んだかをここでは判じない）。
+     */
+    async shellJob(sessionId, jobId, { unheld }) {
+      const r = bySession.get(sessionId);
+      if (!r || r.host || typeof jobId !== 'string' || !jobId) return null;
+      await record(r.taskId, row => {
+        const jobs = { ...(row.unheldShellJobs ?? {}) };
+        if (unheld) jobs[jobId] = true; else delete jobs[jobId];
+        if (Object.keys(jobs).length) row.unheldShellJobs = jobs; else delete row.unheldShellJobs;
+      }, 'shell.unheld');
+      return r.taskId;
+    },
     instructions(taskId) { const r = records[taskId]; return r ? { taskId, revision: r.instructionRevision ?? 0, instructions: structuredClone(r.instructions) } : null; },
     /**
      * 委譲の子の会話で、依頼元の指示（execute）でないターンを始める（人の送信・Chrome を戻した続き・再開・別の会話からの送信。送信待ちの start が通す）。
@@ -1641,7 +1694,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     /** 最初の依頼（task と context）。やり直しで同じ依頼を渡す。context を持つ前に作ったタスクは task だけ */
     request(taskId) { const r = records[taskId]; return r ? { task: r.task, title: r.title ?? null, context: r.context ?? null } : null; },
     /**
-     * ホストに任せたタスクの写しの行を足す（docs/specs/host.md「リモートのホストへ任せる」）。ホストが正本で、走らせるのはホスト。
+     * ホストに任せたタスクの写しの行を足す（docs/specs/host.md）。ホストが正本で、走らせるのはホスト。
      * row は { taskId（ホストのもの）, parentSessionId（依頼元の会話）, host: { hostId, name }, … }。同じ taskId が既にあれば何もしない。保存できなければ断る
      */
     async adopt(row, locale) {
@@ -1719,7 +1772,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           const parent = Object.values(records).find(r => r.sessionId === owner);
           const depth = (parent?.depth ?? 0) + 1;
           const taskId = `ply-task-${crypto.randomUUID()}`;
-          const prepared = await prepare(owner, args, taskId, signal);
+          pendingPrepares.set(taskId, { taskId, parentSessionId: owner, title: args.title ?? null });
+          let prepared;
+          try { prepared = await prepare(owner, args, taskId, signal); }
+          finally { pendingPrepares.delete(taskId); }
           try {
           if (signal?.aborted) throw new Error(agentT(locale, 'tasks.aborted'));
           const row = { ...prepared, taskId, parentSessionId: owner, manager: 'ply', depth, task: args.task, title: args.title, ...(args.context !== undefined ? { context: args.context } : {}),
@@ -1879,7 +1935,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // 中断した会話を勝手に再開しないので、終わっていて完了通知が届いていない（none / pending）タスクの通知も止める。
     // その結果は捨てずに返す（unread: true。pleiad_task_status で読める）。走っていた・待っていたタスクは止めた時点の状態で返す。
     // 返すのは [{ taskId, parentSessionId, title, status, unread }]。server が依頼元の会話ごとに「止めたもの」に残し、
-    // 次のターンでエージェントへ伝える（docs/design.md「中断と再開」）
+    // 次のターンでエージェントへ伝える（docs/design.md）
     // since（ミリ秒）を渡すと、その時刻以後に作ったタスクだけを対象にする（巻き戻しで消える範囲で生まれた子。core/server.mjs の rewindConversation）
     // by（'human'）を渡すと、止まった子の終了通知を止めない。終わったら終了通知を 1 つ作り、依頼元の会話の次のターンの始めに渡す
     // （ownerStop・takeHeld）。そのとき返すのは、決まりの外のホストに任せた子だけ（server が今までどおり「止めたもの」に残す）

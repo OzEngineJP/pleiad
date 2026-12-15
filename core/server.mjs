@@ -8,8 +8,7 @@ import { STALE_SETTINGS, createRoutingHistory, createRoutingWrites, routingAttem
 import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
-import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, migrateSettingScopesOnce, moveRoutingAccountToHostOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
+import { removeRetiredDefaultInstructionsOnce, migrateSettingScopesOnce, moveRoutingAccountToHostOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layerFields, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -30,7 +29,7 @@ import { createComputerLock } from './computer-use/lock.mjs';
 import { createShots as createComputerShots } from './computer-use/shots.mjs';
 import { parentPortComputer, fakeComputerDriver } from './computer-use/driver.mjs';
 import { normalizeComputerUse } from './computer-use/policy.mjs';
-import { appendFileSync, statSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
@@ -55,6 +54,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
+import { UPDATE_BLOCKER_REASONS, waitingCardKind, assertWaitingCardKind, waitBlocksUpdate, waitCountsAsWork, waitAttachesToTurn } from './update-blockers.mjs';
 import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
@@ -174,6 +174,7 @@ import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
 import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
+import { isPersonalKind, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
 import { createPlusSync } from './plus/sync/index.mjs';
 import { createSyncSettings } from './plus/sync/settings.mjs';
 import { createPlusLink } from './remote/plus-link.mjs';
@@ -445,12 +446,6 @@ const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (!EARLY_LISTEN) beginListen(PORT_WAIT_MS);   // main が起こしたのでなければ、鍵とスキーマの後に待ち受ける（上の「早い待ち受け」）
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
-// 委譲の段の Devin の候補を 1 回だけ外す（prefs.json の印で 1 回きり。core/prefs-migrations.mjs）。store が prefs.json を読む前に済ませる
-// （store の設定の書き込みの口 migratePrefs を通る）。画面には出さず、起動のログに 1 行だけ残す。失敗しても起動は止めない（印が立たないので、次の起動でやり直す）
-try {
-  const devin = await store.migratePrefs(removeDevinCandidatesOnce);
-  if (devin?.count) console.log(`  ${t('data.devinCandidatesRemoved', devin)}`);
-} catch (e) { console.error(`  ${t('data.devinCandidatesFailed')}`, String(e?.message ?? e)); }
 // 設定の範囲（アカウント・この PC・フォルダー）の層を 1 回だけ作り（印で 1 回きり）、起動のたびに前の版が頂だけを書いた差分を
 // この PC の層へ取り込む（core/settings-scope.mjs の importTop）。効く値（頂）は変えない。失敗しても起動は止めない（頂はそのまま効き、次の起動でやり直す）
 // 今までの利用者は、承認モードを保存していないエージェントの始まりのモードを前の版のまま書き残す（新しく入れた人は Bypass から始まる）。
@@ -480,11 +475,6 @@ const routingHistory = createRoutingHistory({ dataDir: store.dataDir });
 const routingWrites = createRoutingWrites();
 let wsInFlight = 0;
 const usageStore = createUsageStore(store.dataDir);
-// Claude の記録に入っていた会話の累計を、ターンの分へ一度だけ直す（core/usage-migrations.mjs）。
-// transcript を読むので起動は待たせない。記録の書き込みとは usageStore の中で直列になる
-migrateClaudeUsage({ store: usageStore, projects: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects') })
-  .then(result => { if (result) console.log(`  ${t('usage.migrated', result)}`); })
-  .catch(err => console.error(`  ${t('usage.migrateFailed')}`, String(err?.message ?? err)));
 // 内部 AI 呼出し（Issue #180。host.internalCall → core/internal-call.mjs）。会話も接続先の履歴も作らない 1 回きりの呼び出し。
 // journal は memory_state（'internal.calls'）、使用量は usageStore（internalTask 欄）。起動時の sweep は起動前に残った running だけ中断にする
 const internalCalls = createInternalCalls({
@@ -635,7 +625,7 @@ const SERVER_STARTED_AT = Date.now();
 let lastUserActiveAt = null;
 const WEB = process.env.PLEIAD_WEB_DIR
   ? path.resolve(process.env.PLEIAD_WEB_DIR) : path.join(HERE, "..", "web");
-// 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md「多言語対応」）。
+// 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md）。
 // main が渡した OS の言語（PLEIAD_SYSTEM_LOCALE）は process.env から外したので、写しを重ねて見る
 const localeEnv = () => ({ ...process.env, ...BOOT_ENV });
 let locale = localeInfo(await store.getPrefs(), localeEnv());
@@ -696,6 +686,16 @@ const TOKEN = BOOT_ENV.PLEIAD_TOKEN ?? crypto.randomBytes(16).toString("hex");
 
 const NL = String.fromCharCode(10);
 const switching = new Set();
+const switchingReasons = new Map();
+function markSwitching(sessionId, reason = 'switching') {
+  if (!sessionId) return;
+  switching.add(sessionId);
+  switchingReasons.set(sessionId, reason);
+}
+function unmarkSwitching(sessionId) {
+  switching.delete(sessionId);
+  switchingReasons.delete(sessionId);
+}
 // 会話ごとの最後の自動圧縮の区切り（効果の分からない連続した自動圧縮を 1 つに畳む。2026-10-24）
 const lastAutoCompaction = new Map();
 const forking = new Set(); // Separate ownership: a running turn retains its own lock.
@@ -1030,7 +1030,7 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 apiKeys.init().catch(() => {});
 // 通話の聞き取りと読み上げはホスト PC で行う。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
-// チャンネルの通話（C1。core/call/、docs/specs/host.md「チャンネルの通話」）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
+// チャンネルの通話（C1。core/call/、docs/specs/host.md）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
 // 接続ごとの ID（/ws の接続 1 本に 1 つ）→ その接続。今のスレッドの通話・チャットの通話（/voice-ws）とは別のもの
 const callSockets = new Map();
 const callScreens = new Map();
@@ -1140,12 +1140,12 @@ const PLUS_HOSTS_CACHE_TTL_MS = 30_000;
 // 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-windows が cloudForScreen で落としてから渡す。
 const cloudCache = new Map();
 const workspaceCatalogs = new Map();
-let cloudTenantId = null;
+let cloudTenant = null; // { uid, id }: ログインした人ごとの、自分の個人のワークスペース
 
 function clearCloudCache() {
   cloudCache.clear();
   workspaceCatalogs.clear();
-  cloudTenantId = null;
+  cloudTenant = null;
 }
 
 async function checkDesktopWorkspace({ uid, tenantId }) {
@@ -1164,12 +1164,13 @@ async function desktopCatalog(tenantId, fresh = false) {
   return result.hosts;
 }
 
-/** 個人のワークスペース。取れなければ null（隠す。名簿の外とは別） */
+/** 自分の個人のワークスペース（Plus の own）。取れなければ null（隠す。名簿の外とは別）。覚えるのはログインした人ごと */
 async function cloudPersonalTenant() {
-  if (cloudTenantId) return cloudTenantId;
+  const uid = plusSession.snapshot().uid;
+  if (cloudTenant && cloudTenant.uid === uid) return cloudTenant.id;
   const res = await plusSession.client.request('GET', '/v1/tenants');
   const id = personalTenantId(res);
-  if (id) cloudTenantId = id;
+  if (id && uid) cloudTenant = { uid, id };
   return id;
 }
 
@@ -1342,6 +1343,20 @@ const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, 
     void plusHost?.maybeRegister();
   },
   log: line => console.log(`  ${line}`) });
+// このホスト自身の ID。画面は ready（hello）でこれを受け取り、宛先に使う（web/host-ref.mjs）。
+// リモートを有効にしたホストは中継の ID（ほかの画面もこれで指す）。有効にしていないホストは、データの置き場に 1 度だけ作る安定した ID
+// （鍵は作らない。リモートの「無効のうちは鍵もファイルも作らない」を守る）。読み書きできないときだけ hello に載せない
+const OWN_HOST_ID_FILE = path.join(store.dataDir, 'own-host-id');
+const ownStableHostId = (() => {
+  try {
+    const saved = readFileSync(OWN_HOST_ID_FILE, 'utf8').trim();
+    if (/^[a-z2-7]{26}$/.test(saved)) return saved;
+  } catch { /* まだ無い */ }
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  const made = Array.from(crypto.randomBytes(26), (byte) => alphabet[byte % 32]).join('');
+  try { writeFileSync(OWN_HOST_ID_FILE, `${made}\n`, { mode: 0o600 }); return made; } catch { return null; }
+})();
+const ownHostIdNow = () => remote.hostInfo()?.hostId ?? ownStableHostId;
 /**
  * 新しい端末が PC の画面の承認を待っている。通知の一覧の「あなた待ち」と承認済みのスマホへ知らせ、決着したら消す。
  * OS の通知は画面（web/notifications.mjs）が出す。許可は PC の画面だけ
@@ -1460,7 +1475,7 @@ async function sharedHostPolicyView() {
     try {
       const out = await plusSession.client.request('GET', `/v1/hosts/${hostId}/workspaces`);
       for (const w of Array.isArray(out?.workspaces) ? out.workspaces : []) {
-        if (!w || typeof w.id !== 'string' || w.kind === 'personal' || w.enabled === false) continue;
+        if (!w || typeof w.id !== 'string' || isPersonalKind(w.kind) || w.enabled === false) continue;
         rows.set(w.id.toLowerCase(), { id: w.id.toLowerCase(), name: typeof w.name === 'string' ? w.name : '' });
       }
     } catch (e) { workspacesError = e?.code ?? 'error'; }
@@ -1858,7 +1873,7 @@ const agentConnections = new Map();
 const taskExecutions = new Map();
 // ターンから ctx を引く（札を作るとき。無停止の更新 2b-4）
 const turnContexts = new WeakMap();
-// 実行前に拒否されたコマンド（Codex の core/backends/codex-rejections.mjs・Antigravity の組織の管理ポリシー）を依頼元へ返す形（docs/specs/host.md「実行前に拒否されたコマンド」）。
+// 実行前に拒否されたコマンド（Codex の core/backends/codex-rejections.mjs・Antigravity の組織の管理ポリシー）を依頼元へ返す形（docs/specs/host.md）。
 // 依頼元は別のエージェント・別の提供元のモデルのこともあるので、command・reason・raw は形で秘密を伏せて切る
 const REJECTION_TEXT_MAX = 300;
 const pick = (v, max = 100) => (typeof v === 'string' && v ? v.slice(0, max) : null);
@@ -1923,7 +1938,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (name === 'pleiad_usage') return readAgentUsage(args.backend, lng);
   const mutation = DELEGATING_TOOLS.includes(name);
   if (mutation && !canDelegate(turn.backend.modes()[turn.info.mode])) throw new Error(agentT(lng, 'delegation.readOnly'));
-  // リモートのホストへ任せる（pleiad_delegate の host と、写しの行があるタスクへの pleiad_task_*。docs/specs/host.md「リモートのホストへ任せる」）
+  // リモートのホストへ任せる（pleiad_delegate の host と、写しの行があるタスクへの pleiad_task_*。docs/specs/host.md）
   // account はホストの Claude のアカウント（pleiad_usage の host の名前）で、ホストが手元の account と同じ規則で確かめる（この PC では確かめない）
   if (name === 'pleiad_delegate' && args.host !== undefined) {
     // 互換の接続先はこの PC に登録したもの（ホストの接続先は別）
@@ -1935,7 +1950,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   }
   // 一覧のホストのタスクの行は、pleiad_task_status と同じ形（host は名前）にする
   if (name === 'pleiad_task_list') return agentTaskReply(name, remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng)));
-  // 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
+  // 委譲先の自動選択（docs/specs/host.md）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
   if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'), owner);
   // pleiad_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
@@ -2025,7 +2040,7 @@ async function callRemoteDelegate(owner, turn, args, lng) {
   });
 }
 
-// ---- 委譲した子の設定を親が替える（pleiad_task_send の backend・model・effort・account。docs/specs/host.md「ツール」）
+// ---- 委譲した子の設定を親が替える（pleiad_task_send の backend・model・effort・account。docs/specs/host.md）
 const TASK_SETTINGS = ['backend', 'model', 'effort', 'account'];
 
 /**
@@ -2274,7 +2289,7 @@ async function accountLabelMap() {
   return { '': maskEmail(t('claude.usage.loginAccount')), ...Object.fromEntries(accounts.map(a => [a.id, maskEmail(a.name)])) };
 }
 
-// ---- 端末の AI からの委譲（ホストの側。docs/specs/remote-relay.md、docs/specs/host.md「リモートのホストへ任せる」）------------
+// ---- 端末の AI からの委譲（ホストの側。docs/specs/remote-relay.md、docs/specs/host.md）------------
 // 端末（リモートでつないだデスクトップ版）の会話の AI が、pleiad_delegate の host と pleiad_task_* でこのホストの Pleiad に仕事を任せる。
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
@@ -2476,7 +2491,7 @@ function remoteDescendantEvent(row, parentTaskId) {
     backend: ev.backend, model: ev.model, effort: ev.effort, createdAt: ev.createdAt, updatedAt: ev.updatedAt, error: ev.error };
 }
 /**
- * 端末の画面の経過の読み出し（口の view。docs/specs/remote-relay.md「経過の読み出し」）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
+ * 端末の画面の経過の読み出し（口の view。docs/specs/remote-relay.md）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
  * 読むだけ。末尾 40 発言・ツールの出力 1 つ 2 KB・考えた内容 4 KB・画像と添付は枠だけ・発言 1 件 48 KB・答え全体を口の上限の内側に絞って返す
  * （core/remote/agent-view.mjs）。task は子孫の要約と同じ形（結果・作業場所は運ばない。端末は一覧の行の状態を替えるだけに使う）。
  * 走っているターンは、手元の委譲の詳細と同じく履歴＋出来事の畳み込み（streamMessages）を 1 つの発言の並びにして返す。cursor は続きの位置（発言の位置と先頭の署名）
@@ -2571,10 +2586,10 @@ function managedRoutingSettings(settings) {
   })) };
 }
 let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store.getPrefs()).delegationRouting));
-// Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ前の版の addedContext（委譲の指示のスイッチ）から作る
+// Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ既定の組
 // これは「この PC の層」（札・場所・pin を含む）。アカウントの層は <data>/skills/.account/instructions.json（Plus の同期が運ぶ。変えた項目だけ）。
 // 今の指示は 2 つの層を項目ごと・欄ごとに重ねたもの（layerInstructions）。アカウントの層が空なら、この PC の層そのまま
-let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, prefs.addedContext, currentLocale(), { keepStubs: true }); })();
+let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, currentLocale(), { keepStubs: true }); })();
 const pleiadLayerFiles = createLayerFiles(store.dataDir);
 const pleiadSkills = createPleiadSkills(store.dataDir, { files: pleiadLayerFiles });
 // アカウントの層も同じ移行で外す。済んだ印は instructions.json の migrations に残し、Plus の同期でほかの PC へも届く
@@ -3098,7 +3113,7 @@ async function routingAccounts(usage) {
 const routingSettingsError = e => e instanceof RoutingSettingsError ? new Error(t(`routing.settings.${e.code}`, e.detail)) : e;
 
 /**
- * 委譲カードの「別の候補でやり直す」（docs/specs/host.md「別の候補でやり直す」）。人が選んだ候補で、同じ依頼を
+ * 委譲カードの「別の候補でやり直す」（docs/specs/host.md）。人が選んだ候補で、同じ依頼を
  * 新しいタスクとして作る。元のタスクと「人が委譲先を変えた」ことは新しいタスクの routing.retry に残す（mode: manual）。
  * - 候補は今使えるものだけ（使用量の取り置きで確かめる）。元と同じ委譲先は断る
  * - 元のタスクが動いていれば、止めるかどうか（stop）を画面で確かめてから来る。stop が無ければ断る
@@ -3239,7 +3254,7 @@ function localOrigin() {
 }
 
 /**
- * 会話の言語（エージェントに渡す文の言語。docs/design.md「多言語対応」）。記録（agentLocale）にあればそれを使い、
+ * 会話の言語（エージェントに渡す文の言語。docs/design.md）。記録（agentLocale）にあればそれを使い、
  * 無ければ今の画面の言語で決めて保存する。途中で画面の言語を変えても、決めた会話の言語は変えない
  * （応答の一貫性とプロンプトのキャッシュのため）。この値を持たない既存の会話は、次にエージェントを動かすときに決まる
  */
@@ -3275,7 +3290,7 @@ function releaseAgentConnection(key) {
 }
 
 /**
- * 会話ごとの pleiad_computer の口（docs/specs/desktop.md「MCP サーバー」）。会話の橋（conversationConnection）と同じ入れ物に持つので、
+ * 会話ごとの pleiad_computer の口（docs/specs/desktop.md）。会話の橋（conversationConnection）と同じ入れ物に持つので、
  * 会話の id が決まったときの付け替えも片付けも同じ。会話の途中でエージェントを替えたら、渡し方（delivery）が変わるので開き直す
  */
 function computerConnection(turn) {
@@ -3390,6 +3405,7 @@ const shellBridge = createShellBridge({
   rememberAlwaysAllow: async sessionId => store.setSessionData(sessionId, 'shellAlwaysAllow', true),
   holder: shellJobHolder,
   onJobStart: (sessionId, job) => {
+    void agentTasks?.shellJob(sessionId, job.jobId, { unheld: true }).catch(() => {});
     sessionCommands?.track(sessionId, { id: job.jobId, command: job.command, cwd: job.cwd, startedAt: job.startedAt });
     // ジョブはエージェントの道具の呼び出しの中で始まる: その会話の走っているターンの払い手を控える（台帳の値が正。無ければ turn.actor）
     const live = shellJobsRestoring ? null : runtime.turns.get(sessionId);
@@ -3398,6 +3414,8 @@ const shellBridge = createShellBridge({
   },
   // 待っている run が裏の一覧に出始めた・run が待ちを過ぎて裏へ移った
   onJobChange: (sessionId) => shellJobsChanged(sessionId),
+  // 保持役に載ったジョブは、始まった時点の保守的な印を外す。載らなかったものは印を残し、クラッシュ後の復元で誤って完了にしない
+  onJobPlacement: (sessionId, job, held) => { if (held) void agentTasks?.shellJob(sessionId, job.jobId, { unheld: false }).catch(() => {}); },
   onJobEnd: (sessionId, job, tail) => {
     sessionCommands?.untrack(sessionId, job.jobId);
     shellJobsChanged(sessionId);
@@ -3593,7 +3611,7 @@ function refreshRunningSecrets() {
 /** ターンを始めるときに秘密情報と変数を読む上限（ms） */
 const SECRETS_TURN_WAIT_MS = 10_000;
 
-/** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md「エージェントへの渡し方」） */
+/** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md） */
 async function computerRuntimeFor(turn) {
   if (!computerBridge || computerDriver.state()?.supported !== true) return null;
   if (!turn.backend.capabilities?.computerUse) return null;
@@ -3865,7 +3883,7 @@ const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspace
 // ページを Plus へ移す・Plus のページへブロックを書く（画面・AI）のどれも、この 3 つの中継を通る
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
 const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages, onPlusWrite: pinVoicesForPlus }) : undefined;
-// 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md「終わった通話をページに残す」）。この PC のページなのでクラウドには無い
+// 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md）。この PC のページなのでクラウドには無い
 const callPagesEnabled = async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false;
 const callPages = localPages ? createCallPages({
   file: path.join(store.dataDir, 'call-pages.json'), openLocal: localPages,
@@ -4330,7 +4348,7 @@ server.on("upgrade", (req, socket, head) => {
 
 const toMs = (v) => (Number.isFinite(v) ? v : (v ? Date.parse(v) || null : null));
 
-// ---- 中断と再開（docs/design.md「中断と再開」） ----------------------------
+// ---- 中断と再開（docs/design.md） ----------------------------
 // 中断の理由。user = 中断ボタン、update = 更新のため、quit = 終了のため、hostAway = ホスト不在の猶予切れ、
 // restart = Pleiad が落ちた・強制終了で終わりが記録されていないターン（起動時に store.recoverInterruptedTurns が付ける）、
 // timeout = ルーティンの承認待ちが期限（approvalTimeoutMin）を過ぎて止めた、
@@ -4390,9 +4408,9 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     compactionAt,
     compacted: Boolean(extra.compacted),
     autoCompactionOff: Boolean(extra.autoCompactionOff),
-    // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null（docs/design.md「中断と再開」）
+    // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null（docs/design.md）
     interrupted: interruptedOf(extra.interrupted),
-    // 確認済みの完了時刻。ホストに 1 つで、どの端末から見ても同じ（store.markRead・docs/design.md「完了・未確認」）
+    // 確認済みの完了時刻。ホストに 1 つで、どの端末から見ても同じ（store.markRead・docs/design.md）
     readAt: Number.isFinite(extra.readAt) ? extra.readAt : null,
     parent: extra.parent ?? s?.parent ?? null,
     // 人が外した／解除したグループ。まとまり自体は親子と状態から決まる（web/family.mjs）
@@ -4552,7 +4570,7 @@ async function sessionList({ limit = 100, track = true, includeInternal = false,
 }
 
 /**
- * セッション検索（会話の本文まで。docs/design.md「セッション検索」）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
+ * セッション検索（会話の本文まで。docs/design.md）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
  * ここから呼ぶ（画面・MCP・CLI への口は core/ops/ が持つ）。起動後に裏で索引を作り、ターンの終わり・loadSession で更新する。
  * 一覧は workspaceRoots に足さない（検索が読むだけで、ファイルの許可を広げない）。
  */
@@ -5544,7 +5562,7 @@ chromeRelay?.view.onChange((sessionId, kind, from) => sendChromeWindow(kind === 
 chromeScreencast?.onPin(sessionId => sendChromeWindow([sessionId]));
 
 /**
- * グループ（fork でつながった会話のまとまり、docs/design-system.md §4.1）を一覧の行から数える。
+ * グループ（fork でつながった会話のまとまり、docs/design-system.md）を一覧の行から数える。
  * まとまりは持ち物ではなく、**親子でつながり・状態が同じ・人が外していない**ことで決まる。
  * 脇の描画は web/family.mjs が同じ規則で組む。ここはサーバ側で「根を動かすと中も動く」を守るためだけに使う。
  */
@@ -5606,7 +5624,7 @@ async function applyStatus(backend, sessionId, status, why, actor) {
   emitGlobal({ type: "status", sessionId, status, by: who.by, ...reason });
 }
 
-// ---- 保存される変更理由（docs/design.md「多言語対応」） ------------------------
+// ---- 保存される変更理由（docs/design.md） ------------------------
 // 変更履歴（会話の記録の history）とイベントの reason は、従来どおり日本語の文を持つ（過去の記録・古い画面と互換）。
 // 新しい記録には reasonKey（ui:saved.reason.<key>）と reasonParams を足し、画面が今の言語で出す（web/saved-text.mjs）。
 // 過去の記録は reason の文のまま出る。reasonParams の配列（names）は、ja は「・」、画面は言語の区切りでつなぐ。
@@ -6342,11 +6360,10 @@ async function dropScopedCandidates(id, field) {
   await applyRoutingSettings({ tiers: { ...tiers, ...changed } }, undefined, { actor: { by: 'system', via: `drop-${field}` } });
 }
 
-/** Pleiad の指示の項目を保存する。前の版の委譲の指示のスイッチ（addedContext）は plyInstructions に写したので消す（残すと古い版に戻したときだけ効く） */
+/** Pleiad の指示の項目を保存する */
 async function applyPlyInstructions(next) {
   // agentsMigrated は、前の版の「Claude・Codex だけ」を今の全部へ広げる移行を済ませた印
   await savePref('plyInstructions', { items: next, agentsMigrated: true });
-  await savePref('addedContext', null);
   plyInstructionsCache = next;
   return next;
 }
@@ -6517,7 +6534,7 @@ async function awaitTurnStopped(sessionId, turn, failure) {
   } finally { clearTimeout(timer); }
 }
 
-// ---- 作業中の設定の変更（docs/design-system.md「作業中の設定の変更」） ------------------
+// ---- 作業中の設定の変更（docs/design-system.md） ------------------
 // 作業中に面で選んだ値は予約（nextSettings）に入り、入力欄の上の帯「以下の設定に変更予定」に並ぶ。
 // ［今すぐ変える］か、作業中に送ったとき（message-queue の applyReserved）に、今のターンへ効かせる。
 // 全部がその場で効くなら止めずに切り替える。1 つでも効かないものがあれば、今のターンを止め、次のターンの prepareTurn が予約を適用する。
@@ -7198,7 +7215,7 @@ async function deleteUnsentSessionOf(args) {
   if (!sessionId || switching.has(sessionId) || forking.has(sessionId) || runtime.turns.has(sessionId)
       || (await outbox.list(sessionId)).some(m => !['sent', 'cancelled'].includes(m.status))
       || schedule.list().some(row => row.sessionId === sessionId && row.kind === 'send')) throw new Error(t('session.cannotDeleteBusy'));
-  switching.add(sessionId);
+  markSwitching(sessionId, 'deleting');
   try {
     if (!(await store.get(sessionId)).unsent) throw new Error(t('session.onlyUnsentDeletable'));
     compactionScheduler.cancel(sessionId);
@@ -7210,7 +7227,7 @@ async function deleteUnsentSessionOf(args) {
     settleWorktreesOf(sessionId).catch(() => {});
     emitGlobal({ type: "sessionsChanged", sessionId: null, deleted: sessionId });
     return "deleted";
-  } finally { switching.delete(sessionId); notifyFree(sessionId); completionNotices.changed(sessionId); }
+  } finally { unmarkSwitching(sessionId); notifyFree(sessionId); completionNotices.changed(sessionId); }
 }
 
 /**
@@ -7246,7 +7263,7 @@ async function deleteSessionOf(sessionId, options) {
   if (!backend && !options?.bot) throw new Error(t('session.notFound'));
   // 上の確かめの間（await）に始まったターン・準備は、ここで同期に見直してから押さえる（switching の間は送信も準備も始まらない）
   if (sessionBusy(sessionId)) throw deleteRefusal(t('session.deleteBusy'));
-  switching.add(sessionId);
+  markSwitching(sessionId, 'deleting');
   let deleted = false;
   try {
     settleOutlivingWaits(sessionId);   // ターンの終わった後も残る待ち。普通の待ちは上の sessionBusy で無い
@@ -7287,7 +7304,7 @@ async function deleteSessionOf(sessionId, options) {
     return "deleted";
   } finally {
     if (!deleted) chromeWindowCloser?.revive(sessionId);
-    switching.delete(sessionId); notifyFree(sessionId);
+    unmarkSwitching(sessionId); notifyFree(sessionId);
     if (!deleted) completionNotices.changed(sessionId);
   }
 }
@@ -7428,7 +7445,7 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   };
   const threadHits = [];
   for (const th of threadRows) {
-    if (th.status === from && (await workspaceOfChannel(th.channelId)) === (workspaceId ?? null)) threadHits.push(th);
+    if (th.status === from && (await workspaceOfChannel(th.channelId)) === storedWorkspace(workspaceId)) threadHits.push(th);
   }
   const total = hit.length + threadHits.length;
   let done = 0;
@@ -7580,7 +7597,7 @@ const workspaceOperations = createWorkspaceOperations({
   fileAccess: fileAccessFor,
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
-    return await conversationWorkspaceId(id) ?? 'personal';
+    return recordWorkspace({ workspaceId: await conversationWorkspaceId(id) });
   },
 });
 
@@ -7780,7 +7797,7 @@ async function changeModel(sessionId, model, { actor, reason, backend: given } =
   ));
   // 走っている最中でも切り替える（できるエージェントだけ。能力の印 liveModel。次ターンの先が替わっていれば予約を保つ）。
   // 人の面からの変更は、その場で効くものも予約に入れ、帯の［今すぐ変える］か次の送信で効かせる（applyReservedNow。
-  // docs/design-system.md「作業中の設定の変更」）。AI の sessions.setModel は今までどおりその場で切り替える
+  // docs/design-system.md）。AI の sessions.setModel は今までどおりその場で切り替える
   let live = false;
   if (who.by !== 'human' && !nextSwitched && model && liveTurn?.control.handle && backend.setModelLive) {
     live = await backend.setModelLive(liveTurn.control.handle, model)
@@ -7818,7 +7835,7 @@ const opsStatusesFor = (workspaceId = null) => ({
     for (const th of rows) {
       if (!th.status) continue;
       if (!cache.has(th.channelId)) cache.set(th.channelId, await channels.workspaceOf(th.channelId).then((v) => v ?? null, () => null));
-      if (cache.get(th.channelId) === (workspaceId ?? null)) extra.push({ status: th.status, at: th.updatedAt });
+      if (cache.get(th.channelId) === storedWorkspace(workspaceId)) extra.push({ status: th.status, at: th.updatedAt });
     }
     return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend), extra,
       workspaceId, workspaceOf: (id) => sessionView.workspaceOf(id) });
@@ -7953,7 +7970,7 @@ const opsChrome = chromeConnection ? {
   },
 } : null;
 
-// コンピューターの操作を止める（computer.stop。docs/specs/desktop.md「computerStop」）。止める側なので、リモートの端末からも AI からも受ける
+// コンピューターの操作を止める（computer.stop。docs/specs/desktop.md）。止める側なので、リモートの端末からも AI からも受ける
 const opsComputer = {
   stop: (sessionId) => {
     const result = computerLock.stopSession(sessionId, 'stop');
@@ -8384,12 +8401,11 @@ async function inspectAccountConnectors(acct, { cwd = null } = {}) {
 
 /**
  * 更新のあとの起動で、既存のアカウントの専用フォルダを準備する（リンク・退避）。コネクターのオン・オフに関係なく全アカウント。
- * 先に、前の版が保存した会話用のトークン（setup-token）と持ち主の照合の記録を消す。1 件の失敗が残りを止めない
+ * 1 件の失敗が残りを止めない
  */
 async function prepareAllAccountConnectors() {
-  const dropped = await claudeAccounts.dropLegacyTokens().catch(() => ({ removed: false }));
   const { accounts } = await claudeAccounts.list();
-  let changed = dropped.removed === true;
+  let changed = false;
   for (const acct of accounts) {
     const had = accountConnectorPrepared.has(acct.id);
     await prepareAccountConnectors(acct).catch(() => {});
@@ -9147,7 +9163,7 @@ const opsSessionWork = {
     assertBackendAllowed(targetId);
     if (runtime.turns.has(sessionId) || switching.has(sessionId) || forking.has(sessionId)) throw new Error(t('session.finishBeforeSwitch'));
     compactionScheduler.cancel(sessionId);
-    switching.add(sessionId);
+    markSwitching(sessionId, 'switchBackend');
     try {
       const source = refuseRetired(await resolveBackendForSession(sessionId));
       const target = getBackend(targetId);
@@ -9161,7 +9177,7 @@ const opsSessionWork = {
       emitGlobal({ type: "backend", sessionId, backend: target.id });
       return { sessionId, backend: target.id };
     } finally {
-      switching.delete(sessionId); notifyFree(sessionId);
+      unmarkSwitching(sessionId); notifyFree(sessionId);
       completionNotices.changed(sessionId);
     }
   },
@@ -9928,7 +9944,7 @@ async function browserCanSeeCard(scope, card) {
     && (await Promise.all([...new Set(ids.filter(Boolean))].map(id => browserCanUseSession(scope, id)))).every(Boolean);
 }
 
-// ---- 承認のカードに答えられる人（第 2 段 A6。core/approval-answerers.mjs・docs/specs/host.md「承認のカードに答えられる人」）
+// ---- 承認のカードに答えられる人（第 2 段 A6。core/approval-answerers.mjs・docs/specs/host.md）
 /** 接続の答える人。共有ホストのメンバーの接続だけ uid と組織を持つ。ほか（オーナーの画面・端末・ブラウザー）はオーナー */
 function cardAnswerer(scope) {
   if (!isNonOwnerScope(scope)) return { owner: true };
@@ -10094,6 +10110,7 @@ async function runningWork() {
     sessionId: w.payload.sessionId ?? null,
     askedAt: w.askedAt ?? null,
     relay: Boolean(w.relay),   // 祖先の会話へ中継した複製。元のカードと同じ1件を指す
+    cardKind: w.kind,
     ...(w.remote ? { remote: { hostId: w.remote.hostId, hostName: w.remote.hostName, online: w.remote.online !== false } } : {}),   // ホストの子の承認の中継（docs/specs/remote-relay.md）
     ...(w.detached ? { detached: true } : {}),   // ターンを止めていない承認（設定の変更）
     ...(w.outlivesTurn ? { outlivesTurn: true } : {}),   // ターンが終わっても残る待ち
@@ -10158,11 +10175,12 @@ async function runningWork() {
   const dueRows = schedule.list();
   // 委譲のタスクは、終わっていないものと完了通知が届いていないものだけ（agentTasks.running）。過去の分は会話ごとに delegation.tasks で読む
   const tasks = withWorktreeLive(agentTasks?.running() ?? []);
-  const count = turns.length + permissions.filter((p) => !p.relay && p.blocking).length
+  const count = turns.length + [...runtime.waiting.values()].filter((w) => waitCountsAsWork(w) && blocksTurn(w)).length
     + subagents.filter((a) => a.status === "running" || a.status == null).length + tasks.filter(r => !r.host && ["queued", "running", "cancelling"].includes(r.status) && !runtime.turns.has(r.sessionId)).length;
   return {
     turns,
     permissions,
+    updateStops: updatePreStops(turns),
     subagents,
     // 終了している間は動かない予定（送信予定）。終了の確認に件数と次の時刻を出す
     scheduled: { send: dueRows.filter(r => r.kind === 'send' && !r.held).length, held: dueRows.filter(r => r.kind === 'send' && r.held).length,
@@ -10215,7 +10233,7 @@ async function broadcastRunning({ poll = false } = {}) {
  */
 const RUNNING_POLL_MS = 4000;
 /**
- * 走っているターンの記録の欠けを探り直す間隔（runningWork が裏で probeRecord を呼ぶ。docs/specs/host.md「記録の欠け」）。探りは保持役への空の読み直し 1 回で軽いが、
+ * 走っているターンの記録の欠けを探り直す間隔（runningWork が裏で probeRecord を呼ぶ。docs/specs/host.md）。探りは保持役への空の読み直し 1 回で軽いが、
  * 記録が上限に届くのは長いターンが何十 MB も出した後なので、running の見直し（RUNNING_POLL_MS）ごとには要らない。更新の門は間隔によらず読み直す
  */
 const RECORD_PROBE_INTERVAL_MS = 15_000;
@@ -10606,7 +10624,10 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     // requesterUid: 承認を呼んだ人（メンバーのターン）。答えられる人を決める（第 2 段 A6。resolvePermission・sendWaitingCards）
     // withdrawable: 更新の準備が、人の答えを待つこの承認を取り下げてよい（サーバー側の道具の承認。reply = この道具の呼び出しの応答の口）
     const reply = withdrawable ? mcpReplies.getStore() ?? null : null;
-    for (const card of cards) runtime.waiting.set(card.id, { settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid, withdrawable, reply });
+    for (const card of cards) {
+      const kind = assertWaitingCardKind(waitingCardKind({ payload: card.payload, relay: card.relay, detached, replayable }));
+      runtime.waiting.set(card.id, { kind, settle, payload: card.payload, askedAt: new Date().toISOString(), relay: card.relay, notified: false, detached, outlivesTurn, replayable, origin: sessionId ?? null, requesterUid, withdrawable, reply });
+    }
     // 続きに要る状態（カードの中身）を DB に置く。中継の複製は元のカードから作り直せるので置かない。
     // 起動で拾えなかった行は、取り下げを会話へ届ける（core/waiting-cards.mjs・withdrawRestoredCards）
     if (!thread) waitingCards.put({
@@ -11005,14 +11026,14 @@ try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.
 try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifications: ${e.message}`); }
 // ToDo の人の返事待ちは ToDo の表が正本（起動時の決着から外してある）。今の返事待ちに通知の行と画面の印をそろえる
 refreshTodoWaits();
-// 親が走っている・裏の作業が残っている・送信待ちの先頭が自動で進むときは完了通知を送らない（docs/specs/host.md「完了通知」）
+// 親が走っている・裏の作業が残っている・送信待ちの先頭が自動で進むときは完了通知を送らない（docs/specs/host.md）
 const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || blocksNotice(await outbox.list(owner));
 // bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
 // 休みが明けたら botHost の restingChanged が配り直す（agentTasks.wake・outbox の kick）。通知を落とさず、明けるまで待たせる
 const noticeBlocked = async owner => (await noticeOccupied(owner)) || Boolean(await botHost?.restingSession(owner));
 
 /**
- * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/specs/host.md「完了通知」。
+ * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/specs/host.md。
  * 人間の送信待ちを優先する決まりは変えない（outbox に未送があれば渡さない）。
  * 渡してよい条件は completion-notices.mjs の canSteerNotice
  */
@@ -11199,7 +11220,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   // 履歴の読み出しが一時的な SQLite のエラーで失敗したら、間を空けて読み直す（core/history-retry.mjs）。
   // 読み直しても読めなければ、子の作業は終わっているので失敗にせず、流れてきた最後の返答を注意書き付きで結果にする。
   // Codex の履歴が大きすぎる・応答が無い（historyGaveUp）ときも読み直さずに同じく扱う。
-  // それ以外のエラーは今までどおり投げて失敗にする（docs/specs/host.md「子の結果」）
+  // それ以外のエラーは今までどおり投げて失敗にする（docs/specs/host.md）
   let last, historyNote = null;
   try {
     last = await readWithRetry(() => lastReply(task.sessionId), {
@@ -11293,7 +11314,7 @@ async function settleWorktreesOf(sessionId) {
     if (e.purpose === 'conversation' && e.sessionId === sessionId && e.state === 'ready') await worktreeHost.worktrees.settle(e.id).catch(() => {});
   }
 }
-// この PC の AI からリモートのホストへ任せる（docs/specs/host.md「リモートのホストへ任せる」）。main との口は parentPort（デスクトップ版だけ）。
+// この PC の AI からリモートのホストへ任せる（docs/specs/host.md）。main との口は parentPort（デスクトップ版だけ）。
 // ホストの子の承認は、依頼元の会話の中継のカードとして出す（手元の委譲の中継と同じ runtime.waiting。ただし答えはホストへ運ぶ）
 /** 端末へ中継する Chrome の操作待ちの印。端末のカードが「ホストの Chrome で何をするか」を書き分けるのに要る分だけ（core/chrome/handoff.mjs の状態） */
 const chromeWaitOf = bh => ({ reason: bh?.reason ?? null, state: bh?.state ?? null, dialog: bh?.dialog === true,
@@ -11313,7 +11334,7 @@ const remoteCards = {
     // 同じ承認のあなた待ちが既に受信箱にあれば開き直すだけで、通知を重ねない（この PC の再起動で作り直したとき）
     const reopened = Boolean(payload.sessionId) && inbox.reopen(`wait:${id}`);
     // settle は使わない（決着はホストの便りか、画面の人の答え。remoteDelegation が closeRelay で消す）
-    runtime.waiting.set(id, { settle: () => {}, payload, askedAt, relay: true, notified: reopened, detached: false, remote });
+    runtime.waiting.set(id, { kind: assertWaitingCardKind('remoteRelay'), settle: () => {}, payload, askedAt, relay: true, notified: reopened, detached: false, remote });
     waitingChanged();
     announcePermissionOpened({ id, payload, askedAt, silent: reopened, deferNotice: Boolean(payload.sessionId) });
     permissionsChanged();
@@ -11400,6 +11421,8 @@ agentTasks = await createAgentTasks({
   adopting: adopting.flatMap(a => a.ctx.taskId ? [a.ctx.taskId] : []),
   // 保持役のジョブだけを待っていた子も interrupted にしない（結果の確定は、pleiad_shell のジョブを引き取るところで引き継ぐ）
   adoptingSessions: heldWaitingSessions,
+  // ターンの途中で止まった会話は、孫が残っていても「返答を終えて孫を待っている」とは判じない
+  interruptedSessions: interruptedAtStart,
   stopUnconfirmed: taskStopUnconfirmed,
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
   recoverNotice: async task => isRemoteOwner(task.parentSessionId) ? 'unknown'
@@ -11452,7 +11475,7 @@ agentTasks = await createAgentTasks({
     if (!(await fs.stat(cwd)).isDirectory()) throw new Error(agentT(lng, 'delegation.cwdNotDirectory'));
     // 自動の振り分けで選んだ委譲先（agentBridge の call の routeDelegation）と、人が使用量を見て選び直した委譲先。
     // 公式の候補は使用枠で選んでいるので、接続先は継がず公式で走らせ、アカウントも選んだものを使う。
-    // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/specs/host.md「委譲先の自動選択」）
+    // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/specs/host.md）
     const auto = args.routing?.mode === 'auto' || manual;
     // 振り分け・依頼元の名指し（pleiad_delegate の endpoint）で決めた互換の接続先
     const routedEndpoint = endpointCapable(backend) ? String(args.routing?.target?.endpoint ?? args.endpoint ?? '') : '';
@@ -11912,7 +11935,7 @@ sessionCommands = createSessionCommands({
   settle: (sessionId, command) => { void inboxSources.commandSettled({ sessionId, id: `${command.source}:${command.id}` }); },
 });
 // 前の起動で走っていて、再起動で止まった委譲タスクを、依頼元の会話の「止めたもの」に残す（次のターンで伝える）。
-// 裏の作業と承認待ちは保存していないので分からない（docs/design.md「中断と再開」）
+// 裏の作業と承認待ちは保存していないので分からない（docs/design.md）
 syncTodoTasks();
 await recordTaskStops(agentTasks.restored, 'restart', { restart: true });
 bootStage('tasks');
@@ -11999,7 +12022,7 @@ function makeBotHost() {
       for (const id of ids) outbox.kick(id).catch(() => {});
     },
     updating: () => updateGate.locked,
-    reserveBotStart: () => updateGate.locked ? null : updateGate.enter(),
+    reserveBotStart: () => updateGate.locked ? null : updateGate.enter({ label: 'botStart' }),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
     // スレッドの最初の返事の後に付ける AI の題（✦ ボタンと同じ処理。会話の id から { title } を返す）
@@ -12103,7 +12126,7 @@ for (const b of listBackends({ includeUnavailable: true })) {
 
 async function runTurn(args, onStarted = () => {}, hooks = {}) {
   if (hooks.internal && updateGate.locked) return 'requeue';
-  const releaseUpdateGate = updateGate.enter({ turn: true });
+  const releaseUpdateGate = updateGate.enter({ turn: true, label: 'runTurn', sessionId: args?.sessionId ?? null });
   try {
     return await withWritableSession(args.sessionId, async () => {
       const gate = botHost?.enablement;
@@ -12142,7 +12165,7 @@ async function runTurnInternal(args, onStarted, hooks) {
   // 次の発言の候補の作りかけは、次のターンが始まったら要らない
   if (sessionId) promptSuggestions.cancel(sessionId);
   const compactionRevision = sessionId ? compactionScheduler.revision(sessionId) : null;
-  if (sessionId) switching.add(sessionId);
+  if (sessionId) markSwitching(sessionId, 'turnPreparing');
   if (args?.settings) preparingSends.add(sessionId);
   try {
     const prepare = () => prepareTurn(args, hooks, compactionRevision);
@@ -12599,7 +12622,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     backendInvoked: false,
     runtimeContext: null,
     initialDelivered: false,
-    // 中断で止めたもの（stops）を伝える文。このターンの発言の前に 1 回だけ添え、渡ったら会話から消す（docs/design.md「中断と再開」）
+    // 中断で止めたもの（stops）を伝える文。このターンの発言の前に 1 回だけ添え、渡ったら会話から消す（docs/design.md）
     interruption: null,
     interruptionTaken: false,
     shellHandoff,
@@ -12767,12 +12790,12 @@ async function beginTurn(ctx) {
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
-  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md「自動圧縮」）
+  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md）
   const autoCompactWindow = await delegatedCompaction(ctx);
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
   const delegatedChild = Boolean(sessionMeta?.delegation);
-  // 送った設定はフォルダーの既定に覚えない（フォルダーの値は人が設定で選んだものだけ。docs/specs/host.md「設定の範囲」）
+  // 送った設定はフォルダーの既定に覚えない（フォルダーの値は人が設定で選んだものだけ。docs/specs/host.md）
   if (!args.settings && sessionId && sessionMeta?.worktreePending) await store.setSessionData(sessionId, 'worktreePending', false);
   // 次の発言の候補（Claude はターンの中で予測を受ける。core/prompt-suggestions.mjs）。設定がオフ・委譲の子・bot・圧縮のターンでは頼まない
   const wantsSuggestion = !delegatedChild && !sessionMeta?.bot && !hooks.compact && (await store.getPrefs()).composerSuggestions !== false;
@@ -13098,7 +13121,7 @@ async function closeTurn(ctx) {
 }
 
 async function releaseTurn(sessionId, { adopted = false } = {}) {
-  if (!adopted && sessionId) switching.delete(sessionId);
+  if (!adopted && sessionId) unmarkSwitching(sessionId);
   completionNotices.changed(sessionId);
   notifyFree(sessionId);
   await kickQueued();
@@ -13108,7 +13131,7 @@ async function releaseTurn(sessionId, { adopted = false } = {}) {
 
 /** 出している承認のカード（中継の複製・設定の変更の承認・ホストへ任せた子の承認を除く）の id。札の waits */
 const openWaitIds = sessionId => !sessionId ? [] : [...runtime.waiting]
-  .filter(([, w]) => !w.relay && blocksTurn(w) && !w.remote && w.payload.sessionId === sessionId).map(([id]) => id);
+  .filter(([, w]) => waitAttachesToTurn(w) && blocksTurn(w) && w.payload.sessionId === sessionId).map(([id]) => id);
 
 /** 完了通知の本文を札に置く文字数の上限。長い結果が載る通知で札が上限を超えないよう、本文は切る（付け直した先の画面の通知の一行が短くなるだけ。ハッシュと元の文字数は残す） */
 const NOTICE_CARD_CHARS = 4000;
@@ -13226,7 +13249,7 @@ function restorableCard(turn, ctx = turnContexts.get(turn)) {
 }
 
 /**
- * 付け直しに要る記録（ターンの印から後）が保持役の上限で欠けていないかを探る（docs/specs/host.md「記録の欠け」）。札の口が intact を持つバックエンド
+ * 付け直しに要る記録（ターンの印から後）が保持役の上限で欠けていないかを探る（docs/specs/host.md）。札の口が intact を持つバックエンド
  * （Claude・fake の held。印の通番を正確に知っているもの）だけ。控えは turn.recordProbe = { at, lost, pending }。欠けは戻らないので、lost になったら探り直さない。
  * 欠けたのを初めて見たら running を配り直す（画面の更新の印をすぐ出す）。fresh: true は前の結果の古さによらず読み直す（更新の門）。
  * 戻りは欠けていれば false、欠けていなければ true、探れない・答えが無いときは null
@@ -13267,6 +13290,48 @@ function updateStopReason(turn) {
   if (!turn.backend?.adoptTurn) return 'unadoptable';
   if (!restorableCard(turn, ctx)) return 'card';
   return null;
+}
+
+/**
+ * 更新を押す前の印（running の updateStops）。update-lock と同じ正本の preNotice: true の理由だけを載せる。
+ * replayable でターンごと引き継げる承認・更新時に取り下げられる承認、中継の写し・複製、detached は残存ブロックではないので載せない。
+ * 返り値: { count, truncated, reasons: [{ id, sessionIds }] }。count は理由をまたいだ会話のユニーク数
+ */
+function updatePreStops(turnRows) {
+  const empty = { count: 0, truncated: 0, reasons: [] };
+  const sessionsByReason = new Map();
+  const add = (id, sessionId) => {
+    if (!UPDATE_BLOCKER_REASONS[id]?.preNotice || typeof sessionId !== 'string' || !sessionId) return;
+    if (!sessionsByReason.has(id)) sessionsByReason.set(id, new Set());
+    sessionsByReason.get(id).add(sessionId);
+  };
+  for (const row of turnRows) {
+    if (!row.updateStops) continue;
+    add(row.updateStops === 'truncated' ? 'truncated' : 'nonResumable', row.sessionId);
+  }
+  const preservedSessions = new Set(turnRows.filter(row => !row.updateStops).map(row => row.sessionId).filter(Boolean));
+  const preservedTasks = new Set([...runtime.turns.values()].filter(turn => preservedSessions.has(turn.info.sessionId)).map(turn => {
+    const ctx = turnContexts.get(turn);
+    return ctx?.taskId ?? ctx?.hooks?.taskId;
+  }).filter(Boolean));
+  for (const wait of runtime.waiting.values()) {
+    if (!waitBlocksUpdate(wait) || !blocksTurn(wait) || wait.withdrawable === true) continue;
+    if (wait.replayable && preservedSessions.has(wait.origin)) continue;
+    add('approvals', wait.payload?.sessionId ?? wait.origin);
+  }
+  const blockers = agentTasks?.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: true, resumeQueued: Boolean(mainLink) }) ?? [];
+  for (const blocker of blockers) {
+    if (blocker.settling || blocker.status === 'cancelling' || blocker.preparing) continue;
+    add('delegation', blocker.sessionId ?? blocker.parentSessionId);
+  }
+  for (const sessionId of [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground)) add('background', sessionId);
+  const all = new Set();
+  for (const ids of sessionsByReason.values()) for (const id of ids) all.add(id);
+  return {
+    count: all.size,
+    truncated: sessionsByReason.get('truncated')?.size ?? 0,
+    reasons: [...sessionsByReason].map(([id, ids]) => ({ id, count: ids.size, sessionIds: [...ids] })),
+  };
 }
 
 /**
@@ -13478,7 +13543,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
   const { turn, sessionId, backend, agentLocale } = ctx;
   const emit = ctx.emit;
   let retryCompact = null;
-  const releaseUpdateGate = updateGate.enter({ turn: true });
+  const releaseUpdateGate = updateGate.enter({ turn: true, label: 'adoptTurn', sessionId: ctx?.card?.sessionId ?? card?.sessionId ?? null });
   // pleiad_context の口は下で開き直す。それまでに CLI から届いた呼び出しは断らずに待たせる（待ち受けた直後から呼べる。外部の MCP の起こし直しは数秒かかりうる）
   const contextToken = ctx.card.connectionTokens?.context;
   const releaseContext = contextToken ? contextBridge.reserve(contextToken) : () => {};
@@ -13739,7 +13804,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   const stopped = !requeued && (limited || turn.outcome === "aborted" || (turn.ac.signal.aborted && turn.outcome !== "ok"));
   // 上限で止まった会話は自動では再開しない。解除時刻がもう過ぎている（取得元が古い）なら、分からないものとして残す
   // 作業中の設定の変更のために止めた（settings）ターンは中断として残さない。すぐ新しい設定で続きのターンが始まり、
-  // 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md「作業中の設定の変更」）
+  // 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md）
   const settingsStop = stopped && !limited && turn.abortReason === 'settings';
   // ログインが切れて（401・トークンの失効）止まったターン（Issue #232）。会話を開き直しても「ログイン切れ（どのアカウント）」と
   // ログインし直す入口が出るように、中断（reason: auth）として残す。止めたもの（承認待ち・裏の作業）も記録する
@@ -14104,17 +14169,19 @@ function unheldBackground(sessionId) {
 }
 
 /**
- * 返答を終えて、保持役に載った pleiad_shell のジョブだけを待っている委譲の子か（更新・再起動を止めない。docs/specs/host.md「保持役と再起動」）。
- * finishChild が待つもののうち、ジョブのほかに残っているもの（ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせ・孫）が無いときだけ true。
- * 新しいサーバーは起動で子を付け直し（agentTasks の adoptingSessions）、ジョブの終わりを子へ届けて結果を確定する
+ * 返答を終えた委譲の子が、委譲の孫を除けば新しいサーバーへ引き継げない待ちを残していないか（更新・再起動を止めない判定の一部。
+ * docs/specs/host.md）。孫が引き継げるかは agentTasks.restartBlockers が再帰で見る。
+ * finishChild が待つもののうち、ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせが無く、
+ * pleiad_shell のジョブは全部保持役に載っているときだけ true（待つものは、保持役のジョブか委譲の孫が要る）
  */
-function childWaitsOnHeldJobs(task) {
+function childWaitsOnHandover(task) {
   const id = task.sessionId;
   if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
   if (awaitedBackground(id) || shellEndWaiting(id)) return false;
-  if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
   const running = shellBridge.jobs(id).filter(job => job.running);
-  return running.length > 0 && running.every(job => job.held);
+  if (!running.every(job => job.held)) return false;
+  const children = agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification));
+  return running.length > 0 || children;
 }
 
 /** 委譲の結果にする子の返答（agent-tasks.mjs の finalReply。Stop フックの続きの一言は飛ばす）。無ければ空文字 */
@@ -14126,7 +14193,7 @@ async function lastReply(sessionId) {
 /**
  * 委譲の子のターンで、main が返答を終えて裏の作業だけを待ち始めた時刻を控える（phase: waiting）。
  * 裏の作業は止めない。agentTasks が控えを見て依頼元へ知らせ（backgroundWaiting・deliverBackground）、終われば main が再開して完了になる。
- * 以前は 10 分で止めていたが、裏へ回った長い試験を止め、途中の報告が完了として届いた（2026-10-08。docs/specs/host.md「子に残った裏の作業」）
+ * 以前は 10 分で止めていたが、裏へ回った長い試験を止め、途中の報告が完了として届いた（2026-10-08。docs/specs/host.md）
  */
 function watchChildBackground(turn) {
   const execution = taskExecutions.get(turn.info.sessionId);
@@ -14136,7 +14203,7 @@ function watchChildBackground(turn) {
 
 /**
  * 会話に紐づく、ターンの外で裏に残っている作業。バックエンドが全量で渡し、空で消える。
- * running の background に載り、web は一覧の行と稼働表示を衛星にする（design-system.md §6.1）。
+ * running の background に載り、web は一覧の行と稼働表示を衛星にする（design-system.md）。
  */
 function setBackground(backend, sessionId, tasks, { account = null } = {}) {
   if (!sessionId) return;
@@ -14651,7 +14718,6 @@ wss.on("connection", (ws, req) => {
   // 「新しい方に付け替える」と互いに閉じ合って永久に落ち着かなくなる。
   // タブが複数あってもよい設計にして、イベントは全部に配る（流れの出来事だけは開いている会話の分。sendTo）。
   const resumed = runtime.turns.size > 0;
-  attach(ws);
   // ready はこの接続にだけ返す。全部に配ると、受けた側のクライアントは初期化し直す
   // （一覧と開いている会話を読み込み直す）ので、別の端末がつながるたびに他の画面が揺れる（issue #11）。
   ws.send(JSON.stringify({
@@ -14660,6 +14726,8 @@ wss.on("connection", (ws, req) => {
     version: APP_VERSION,
     build: BUILD,
     hostInstance,
+    // このホスト自身の ID。画面は 'local' のような別名を持たず、これを自分のホストの宛先にする
+    ...(ownHostIdNow() ? { hostId: ownHostIdNow() } : {}),
     homeDir: os.homedir(),
     resumedTurn: (!browserScope || browserRemote) && resumed,
     // Plus のブラウザーの接続だけ。画面は 'conversation' のとき、ホストが答えない確かめ（git・worktree）をしない
@@ -14683,6 +14751,8 @@ wss.on("connection", (ws, req) => {
     slow: slowLog.clientConfig(),
     waitingTrace,
   }));
+  // 切断中の通知を受けた画面が一覧を取り直せるよう、宛先の hostId を送ってから通知を再送する。
+  attach(ws);
   waitingConnections.set(ws, { id: crypto.randomUUID(), sent: -1, visible: new Set() });
   deliverWaiting(ws);
   if (!browserScope || browserRemote) notifyWaiting(ws, browserScope);
@@ -14817,6 +14887,7 @@ wss.on("connection", (ws, req) => {
     };
 
     let releaseUpdateGate;
+    let browserTarget = null;
     try {
       if (browserScope) {
         if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) {
@@ -14846,13 +14917,14 @@ wss.on("connection", (ws, req) => {
             (await Promise.all(args.attachments.map(file => browserAttachment(target, file?.path)))).some(file => !file)) {
           return reply(false, t('send.invalidAttachments'));
         }
+        browserTarget = target ?? null;
       }
       const operation = msg.command === 'invoke' ? opsRegistry.get(msg.args?.op) : opsRegistry.getLegacy(msg.command);
       // Only definitions guaranteed to remain reads can be abandoned during
       // shutdown. Dynamic risks and unknown commands keep protecting writes.
       const readOnly = operation?.risk === 'read' && !operation.riskOf;
       // runTurn holds its own lease, classified by whether it can be resumed.
-      releaseUpdateGate = updateGate.enter({ blocking: !readOnly && msg.command !== 'runTurn' });
+      releaseUpdateGate = updateGate.enter({ blocking: !readOnly && msg.command !== 'runTurn', label: operation?.id ?? msg.command, sessionId: browserTarget ?? msg.args?.sessionId ?? null });
       // ブラウザーの一本化の WS のコマンド（core/browser-unify-ws.mjs）
       if (isBrowserUnifyCommand(msg.command)) {
         try {
@@ -15326,7 +15398,7 @@ wss.on("connection", (ws, req) => {
           const { sessionId, text = "", attached = [], version, revision } = msg.args ?? {};
           if (!sessionId || !(await resolveBackendForSession(sessionId))) throw new Error(t('session.notFound'));
           if (typeof text !== "string" || text.length > 2_000_000 || !Array.isArray(attached)) throw new Error(t('session.draftTooLarge'));
-          // 件数の上限は無い（添付の上限は 1 件 100MB だけ。docs/design-system.md「入力欄」）。from は札の出どころの印（ホスト / この端末）
+          // 件数の上限は無い（添付の上限は 1 件 100MB だけ。docs/design-system.md）。from は札の出どころの印（ホスト / この端末）
           const files = attached.map(a => ({ name: String(a.name ?? ""), path: String(a.path ?? ""), kind: String(a.kind ?? "file"), mime: String(a.mime ?? ""),
             ...(a?.from === "host" || a?.from === "device" ? { from: a.from } : {}),
             // size: 一覧の面に出す大きさ（分かるときだけ）
@@ -15401,7 +15473,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.abort', { sessionId: args?.sessionId, kind: ['user', 'update', 'quit'].includes(args?.reason) ? args.reason : undefined,
             ...(typeof args?.turn === 'string' && args.turn.trim() ? { turn: args.turn } : {}) });
 
-        // 中断した会話を続ける（docs/design.md「中断と再開」）。{ sessionId } -> { sent: "outbox"|"text", count }
+        // 中断した会話を続ける（docs/design.md）。{ sessionId } -> { sent: "outbox"|"text", count }
         case "resume":
           return await viaOp('sessions.resume', args);
 
@@ -15619,10 +15691,10 @@ wss.on("connection", (ws, req) => {
         // ホストで開く・検査済みのパスを画面へ返す操作は遠隔から断る。開けるのは HTML だけ
         case "hostCapabilities": {
           // hostName は添付の「ホストから <ホスト名>」の見出し（リモートの印の無いブラウザーで使う）
-          // hostId はこのホストの実 ID（デスクトップ版で別ホストへ childHosts を送受するとき 'local' と写し合う）
+          // hostId はこのホストの実 ID（hello の hostId と同じ）
           // chromeWindow: 会話の Chrome の窓の映像を見られるか（リモートの端末も。見るだけ）
           // features.childHosts: この接続で会話ごとの「子にも許可」（sessions.childHosts / sessions.setChildHosts）を読み書きできるか
-          const ownHostId = remote.hostInfo()?.hostId ?? null;
+          const ownHostId = ownHostIdNow();
           const childHosts = (!browserScope || browserRemote)
             && Boolean(opsRegistry.get('sessions.childHosts')?.surfaces?.ui && opsRegistry.get('sessions.setChildHosts')?.surfaces?.ui);
           return reply(true, { osActions: local, hostName: remote.hostInfo()?.hostName ?? os.hostname(), ...(ownHostId ? { hostId: ownHostId } : {}), ...(isReviewMode() ? { reviewMode: true } : {}), chromeWindow: Boolean(chromeScreencast),
@@ -15635,7 +15707,7 @@ wss.on("connection", (ws, req) => {
             // このホストの持ち物（チャンネル・bot・ToDo・記憶・brain）の関所がワークスペースで狭まっているか。無いホストは新しい画面で update-required に数える
             hostScoped: true });
         }
-        // コンピューターの操作を止める（docs/specs/desktop.md「computerStop」）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
+        // コンピューターの操作を止める（docs/specs/desktop.md）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
         case "computerStop":
           return await viaOp('computer.stop');
         // エージェントのブラウザー（PC の Chrome）への接続。つなぐ・切る・前に出すはホストの PC の画面だけ（browser.chrome*。ops が断る）
@@ -15937,7 +16009,7 @@ wss.on("connection", (ws, req) => {
           const liveTurn = runtime.turns.get(sessionId);
           const live = false;
           // 作業中の変更は、その場で効くものも含めて予約（nextSettings）に入れる。入力欄の上の帯「以下の設定に変更予定」の
-          // ［今すぐ変える］か、次の送信で適用する（applyReservedNow。docs/design-system.md「作業中の設定の変更」）。
+          // ［今すぐ変える］か、次の送信で適用する（applyReservedNow。docs/design-system.md）。
           // 返答の間でも予約があれば予約を書き直す: 次のターンは予約を使うので（prepareTurn の reserved.mode）、
           // store.setMode だけでは選び直しが予約に負ける
           if (liveTurn || meta.nextSettings) {
@@ -16133,63 +16205,149 @@ mainPort.on("message", async ({ data }) => {
   if (data?.type === 'wake') await schedule.check();
   if (data?.type === 'update-lock') {
     const UPDATE_LOCK_TITLE_MS = 1500;
-    // 付け直しに要る記録が保持役の上限で欠けたターンは、札が置けても新しいサーバーが付け直せない（docs/specs/host.md「記録の欠け」）。
-    // 今の状態を読み直してから判じる（探りは RECORD_PROBE_MS で打ち切る。答えが無いときは欠けとみなさない）
-    const truncated = new Set();
-    if (data.preserveTurns) {
-      await Promise.all([...runtime.turns.values()].map(async turn => { if (await probeRecord(turn, { fresh: true }) === false) truncated.add(turn); }));
-    }
-    const turns = [...runtime.turns.values()];
-    const nonResumable = turns.filter(turn => !data.preserveTurns || truncated.has(turn) || !heldTurn(turn) ||
-      !turn.backend?.adoptTurn || !writeTurnCard(turn, undefined, { requireRestorable: true }));
-    const lost = nonResumable.filter(turn => truncated.has(turn)).length;
-    const preserved = new Set(data.preserveTurns && !nonResumable.length ? turns.map(turn => turn.info.sessionId) : []);
-    const preservedTasks = new Set(turns.filter(turn => preserved.has(turn.info.sessionId)).map(turn => {
-      const ctx = turnContexts.get(turn);
-      return ctx?.taskId ?? ctx?.hooks?.taskId;
-    }).filter(Boolean));
-    // Native approvals are replayed from the holder. A server-side tool callback is not.
-    // 中継のカード（祖先の会話への複製と、ホストの子の承認の写し。どちらも relay: true）は数えない（runningWork と同じ）。
-    // 複製は元の承認が 1 件として数えられる。ホストのカードは表示用の写しで、つなぎ直したホストが中継の一覧を送り直して作り直す
-    const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
-    // 人の答えを待つサーバー側の承認（withdrawable）は、ほかに止める理由が無いときだけ取り下げて更新を通す。ここでは数えない（取り下げは下、lock を取れた後）
-    const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
-    const waits = blockingWaits().filter(wait => !wait.relay && stopping(wait) && !withdrawing(wait));
-    // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
-    // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
-    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
-    const onBackground = blockers.length > 0 && blockers.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
-    const steering = outbox.busySessions().filter(id => !preserved.has(id));
-    const switchingIds = [...switching].filter(id => !runtime.turns.has(id));
-    const backgroundIds = data.preserveTurns ? [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground) : [];
-    // 断るときは何が止めているかを、理由と、止めている会話（開けるように id と題名）で返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
-    // 子の行は、動いている子ならその子の会話、完了の知らせを渡している最中なら届け先（依頼元）の会話を指す
-    const [reason, sessions] = nonResumable.length ? [data.preserveTurns
-      ? (lost ? t('updateLock.truncated', { count: lost }) : t('updateLock.nonResumable', { count: nonResumable.length }))
-      : t('updateLock.turns', { count: nonResumable.length }), nonResumable.map(turn => turn.info.sessionId)]
-      : waits.length ? [t('updateLock.approvals', { count: waits.length }), waits.map(wait => wait.payload?.sessionId ?? wait.origin)]
-      : blockers.length ? [onBackground ? t('updateLock.background') : t('updateLock.delegation'),
-        blockers.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)]
-      : steering.length ? [t('updateLock.steer'), steering]
-      : switchingIds.length || forking.size ? [t('updateLock.switching'), [...switchingIds, ...forking]]
-      : backgroundIds.length ? [t('updateLock.background'), backgroundIds]
-      : [null, []];
-    const ok = updateGate.acquire(Boolean(reason), {
-      preservedTurns: data.preserveTurns ? turns.length : 0, owner: data.leaseId,
-    });
-    if (ok) lifecycleLeaseId = data.leaseId ?? null;
-    // lock が取れた（ほかの理由が無く、答えを送っている最中の承認も無い）ので、残る承認を取り下げる。lock 中の出し直しは askPermission が取り下げのまま返す。
-    // 後で更新が別の理由で失敗しても元に戻さない（AI は同じ操作をもう一度求める）
-    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => !wait.relay && stopping(wait) && withdrawing(wait))) : null;
-    // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
-    const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
+    // 一瞬の書き込み・切り替え・通知配送は、新規着手を止めてから終わるのを待つ。時間切れのときだけ理由にする
+    const UPDATE_LOCK_DRAIN_MS = 4000;
+    const UPDATE_LOCK_DRAIN_POLL_MS = 50;
+    const uniq = list => [...new Set(list.filter(id => typeof id === 'string' && id))];
+    const drainSleep = () => new Promise(resolve => setTimeout(resolve, UPDATE_LOCK_DRAIN_POLL_MS));   // wait: ドレイン中の状態変化を見る間隔
+    const blockerDef = id => {
+      const def = UPDATE_BLOCKER_REASONS[id];
+      if (!def) throw new Error(`undeclared update blocker reason: ${String(id)}`);
+      return def;
+    };
+    const reasonText = (id, params = {}) => {
+      const key = blockerDef(id).i18nKey;
+      // i18n-dynamic: updateLock.
+      return t(key.replace(/^server:/, ''), params);
+    };
+    const reasonEntry = (id, sessionIds = [], params = {}, extra = {}) => {
+      const def = blockerDef(id);
+      return { id, reason: reasonText(id, params), sessionIds: uniq(sessionIds), preNotice: def.preNotice, handover: def.handover, retryable: def.retryable, ...extra };
+    };
+    const collect = async ({ probe = true } = {}) => {
+      const truncated = new Set();
+      const turns = [...runtime.turns.values()];
+      if (data.preserveTurns) {
+        // probe は保持役へ読み直すが、欠けの判定は確定済みの recordProbe.lost だけを見る。
+        // ドレイン中の再収集で truncated を空に作り直し、確定済みの欠けを ok にすり替えない。
+        if (probe) await Promise.all(turns.map(turn => probeRecord(turn, { fresh: true })));
+        for (const turn of turns) if (turn.recordProbe?.lost === true) truncated.add(turn);
+      }
+      const nonResumable = turns.filter(turn => !data.preserveTurns || truncated.has(turn) || !heldTurn(turn) ||
+        !turn.backend?.adoptTurn || !writeTurnCard(turn, undefined, { requireRestorable: true }));
+      const preserved = new Set(data.preserveTurns ? turns.filter(turn => !nonResumable.includes(turn)).map(turn => turn.info.sessionId) : []);
+      const preservedTasks = new Set(turns.filter(turn => preserved.has(turn.info.sessionId)).map(turn => {
+        const ctx = turnContexts.get(turn);
+        return ctx?.taskId ?? ctx?.hooks?.taskId;
+      }).filter(Boolean));
+      // Native approvals are replayed from the holder. A server-side tool callback is not.
+      // 写し・複製は WAITING_CARD_POLICY が除く。元のカードだけを数える
+      const stopping = wait => !wait.replayable || !preserved.has(wait.origin);
+      const withdrawing = wait => data.preserveTurns && wait.withdrawable === true;
+      const waits = blockingWaits().filter(wait => waitBlocksUpdate(wait) && stopping(wait) && !withdrawing(wait));
+      // 委譲の子。返答を終えて保持役のジョブ・引き継げる孫だけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHandover）
+      const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHandover, preserve: Boolean(data.preserveTurns), resumeQueued: Boolean(data.preserveTurns && data.resumeQueued) });
+      const transientDelegation = blockers.filter(b => b.settling || b.status === 'cancelling' || b.preparing);
+      const hardDelegation = blockers.filter(b => !transientDelegation.includes(b));
+      const onBackground = hardDelegation.length > 0 && hardDelegation.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
+      const steering = outbox.busySessions().filter(id => !preserved.has(id));
+      const switchingAll = [...switching].filter(id => !runtime.turns.has(id));
+      const turnPreparingIds = switchingAll.filter(id => switchingReasons.get(id) === 'turnPreparing');
+      const switchingIds = switchingAll.filter(id => switchingReasons.get(id) !== 'turnPreparing');
+      const backgroundIds = data.preserveTurns ? [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground) : [];
+      const gate = updateGate.state();
+      const operations = gate.entries.filter(entry => !entry.turn);
+      const closingTurns = gate.entries.filter(entry => entry.turn && entry.sessionId && !runtime.turns.has(entry.sessionId));
+      return { turns, truncated, nonResumable, preserved, waits, blockers, hardDelegation, transientDelegation, onBackground,
+        steering, switchingIds, turnPreparingIds, forkingIds: [...forking], backgroundIds, gate, operations, closingTurns };
+    };
+    const reasonsFrom = (state, { includeTransient = false } = {}) => {
+      const reasons = [];
+      if (!data.preserveTurns && state.nonResumable.length) {
+        reasons.push(reasonEntry('turns', state.nonResumable.map(turn => turn.info.sessionId), { count: state.nonResumable.length }));
+      } else if (state.nonResumable.length) {
+        const lost = state.nonResumable.filter(turn => state.truncated.has(turn));
+        const other = state.nonResumable.filter(turn => !state.truncated.has(turn));
+        if (lost.length) reasons.push(reasonEntry('truncated', lost.map(turn => turn.info.sessionId), { count: lost.length }));
+        if (other.length) reasons.push(reasonEntry('nonResumable', other.map(turn => turn.info.sessionId), { count: other.length }));
+      }
+      if (state.waits.length) reasons.push(reasonEntry('approvals', state.waits.map(wait => wait.payload?.sessionId ?? wait.origin), { count: state.waits.length }));
+      if (state.hardDelegation.length) {
+        reasons.push(reasonEntry(state.onBackground ? 'background' : 'delegation',
+          state.hardDelegation.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)));
+      }
+      if (includeTransient && state.transientDelegation.length) {
+        reasons.push(reasonEntry('delegation', state.transientDelegation.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)));
+      }
+      if (includeTransient && state.steering.length) reasons.push(reasonEntry('steer', state.steering));
+      if (includeTransient && state.turnPreparingIds.length) reasons.push(reasonEntry('turnPreparing', state.turnPreparingIds));
+      if (includeTransient && (state.switchingIds.length || state.forkingIds.length)) reasons.push(reasonEntry('switching', [...state.switchingIds, ...state.forkingIds]));
+      if (state.backgroundIds.length) reasons.push(reasonEntry('background', state.backgroundIds));
+      const operations = [...state.operations, ...state.closingTurns];
+      if (includeTransient && operations.length) {
+        const labels = [...new Set(operations.map(entry => entry.label).filter(Boolean))].slice(0, 3);
+        reasons.push(reasonEntry('operation', operations.map(entry => entry.sessionId), { count: operations.length, operation: labels.join(', ') },
+          { operations: operations.slice(0, 10).map(entry => ({ label: entry.label, sessionId: entry.sessionId ?? null, turn: entry.turn === true, startedAt: entry.startedAt })) }));
+      }
+      return reasons;
+    };
+    const hasDrainWork = state => Boolean(state.transientDelegation.length || state.steering.length || state.turnPreparingIds.length ||
+      state.switchingIds.length || state.forkingIds.length || state.operations.length || state.closingTurns.length);
     const titleOf = sessionId => new Promise(resolve => {
       const timer = setTimeout(resolve, UPDATE_LOCK_TITLE_MS, '');
       void conversationTitleOf(sessionId).catch(() => '').then(title => { clearTimeout(timer); resolve(title); });
     });
-    const blocking = ok ? [] : await Promise.all([...new Set(sessions.filter(id => typeof id === 'string' && id))].slice(0, 20)
-      .map(async sessionId => ({ sessionId, title: (await titleOf(sessionId)) || taskTitles.get(sessionId) || '' })));
-    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other'), sessions: blocking, ...(withdrawn?.count ? { withdrawn } : {}) });
+    const attachTitles = async (reasons, blockers) => {
+      const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
+      const ids = uniq(reasons.flatMap(entry => entry.sessionIds)).slice(0, 20);
+      const titled = new Map(await Promise.all(ids.map(async sessionId => [sessionId, (await titleOf(sessionId)) || taskTitles.get(sessionId) || ''])));
+      return reasons.map(entry => ({ ...entry, sessions: entry.sessionIds.slice(0, 20).map(sessionId => ({ sessionId, title: titled.get(sessionId) || taskTitles.get(sessionId) || '' })) }));
+    };
+
+    let state = await collect();
+    let reasons = reasonsFrom(state);
+    // 長期の理由があるときはドレインを始めず、同時に当たっている過渡期の理由も全部返す（1 種類だけに隠さない）
+    if (reasons.length) reasons = reasonsFrom(state, { includeTransient: true });
+    let acquired = false;
+    if (!reasons.length) {
+      acquired = updateGate.forceAcquire(data.leaseId);
+      if (!acquired) {
+        const lease = updateGate.state().lease;
+        reasons = [reasonEntry('other', [], {}, { operations: lease ? [{ label: 'updateLockLease', sessionId: null, turn: false, startedAt: lease.since }] : [] })];
+      } else {
+        // forceAcquire より前の collect と lease の間に始まった操作を取りこぼさないよう、新規着手を止めてから必ず読み直す
+        state = await collect({ probe: false });
+        const deadline = Date.now() + UPDATE_LOCK_DRAIN_MS;
+        let drained = false;
+        while (hasDrainWork(state) && Date.now() < deadline) {
+          drained = true;
+          await drainSleep();
+          state = await collect({ probe: false });
+        }
+        // ドレイン中に記録が欠けたときも取りこぼさない。最後に 1 回だけ保持役へ読み直す
+        if (drained) state = await collect();
+        reasons = reasonsFrom(state, { includeTransient: true });
+      }
+    }
+    const ok = acquired && reasons.length === 0;
+    if (!ok && acquired) updateGate.release(data.leaseId);
+    if (ok) lifecycleLeaseId = data.leaseId ?? null;
+    // lock が取れた（ほかの理由が無く、答えを送っている最中の承認も無い）ので、残る承認を取り下げる。lock 中の出し直しは askPermission が取り下げのまま返す。
+    // 後で更新が別の理由で失敗しても元に戻さない（AI は同じ操作をもう一度求める）
+    const stoppingForWithdraw = wait => !wait.replayable || !state.preserved.has(wait.origin);
+    const withdrawingForUpdate = wait => data.preserveTurns && wait.withdrawable === true;
+    const withdrawn = ok ? await withdrawApprovals(() => blockingWaits().filter(wait => waitBlocksUpdate(wait) && stoppingForWithdraw(wait) && withdrawingForUpdate(wait))) : null;
+    const detailed = ok ? [] : await attachTitles(reasons, state.blockers);
+    const sessions = uniq(detailed.flatMap(entry => entry.sessionIds)).slice(0, 20)
+      .map(sessionId => detailed.flatMap(entry => entry.sessions).find(row => row.sessionId === sessionId) ?? { sessionId, title: '' });
+    const operations = detailed.flatMap(entry => entry.operations ?? []).slice(0, 20);
+    if (!ok) {
+      console.log(`  update-lock: refused (${detailed.map(entry => entry.id).join(', ') || 'unknown'})`,
+        detailed.map(entry => ({ id: entry.id, sessions: entry.sessionIds, operations: entry.operations ?? [] })));
+    }
+    mainPort.postMessage({ type: 'update-lock', id: data.id, ok,
+      reason: ok ? null : detailed.map(entry => entry.reason).join(' / ') || t('updateLock.other'),
+      reasons: detailed, sessions, operations, ...(withdrawn?.count ? { withdrawn } : {}) });
   }
   if (data?.type === 'update-unlock') {
     updateGate.release(data.leaseId);

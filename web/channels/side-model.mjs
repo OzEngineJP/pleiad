@@ -1,6 +1,7 @@
 // 脇の Channels 側（web/channels/sidebar.mjs）の、DOM に触らない決まりごと。
 // 並べ方・bot の状態・タブの点・検索の行の形。テストは tests/unit/channels-side-ui.mjs。
 import { fold } from '../session-find.mjs';
+import { hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 /** 脇に出すチャンネル（DM は bot の行が受け持つので出さない）。アーカイブしたものは後ろに弱く。中は名前順 */
 export function sideChannels(channels) {
@@ -87,9 +88,9 @@ export function showDetail(row) {
  *  ほかのホストの面（view.hostId）は、同じ id の別の行を選ばないよう hostId を添える（今のホストは付けない） */
 export function selectedRow(view, bots = []) {
   if (!view?.id) return null;
-  const hostId = view.hostId && view.hostId !== 'local' ? view.hostId : null;
+  const hostId = view.hostId && !isOwnHost(view.hostId) ? view.hostId : null;
   const at = hostId ? { hostId } : {};
-  const sameHost = (b) => (b.hostId ?? 'local') === (hostId ?? 'local');
+  const sameHost = (b) => hostOrOwnOrNull(b.hostId) === hostOrOwnOrNull(hostId);
   if (view.kind === 'bot') return view.id === 'new' ? null : { kind: 'bot', id: view.id, ...at };
   if (view.kind === 'channel') {
     const owner = bots.find((b) => sameHost(b) && b.dmChannelId === view.id);

@@ -33,6 +33,10 @@ jobs:
   decision-ledger:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      # PR が Chromium の入れ方（scripts/ci-install-chromium.mjs・install-chromium と drop-microsoft-apt の action・test.yml の Playwright の入れ方）を変えたか。
+      # browser は PR では外している（通常は merge_group で流す）が、入れ方が変わると描画（フォント）が変わりうるので、そのときだけ PR でも流す
+      chromium-install-changed: ${{ steps.chromium-install.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -41,8 +45,15 @@ jobs:
         with:
           node-version: '22.16.0'
           cache: npm
+      - name: Detect a change of the Chromium install
+        id: chromium-install
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-chromium-install-changed.mjs
       # base が main の PR と main 向けの merge_group だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
-      # 統合ブランチを main に入れるとき、版の 4 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
+      # 統合ブランチを main に入れるとき、版の 4 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md）
       - name: Main must not carry an alpha version
         if: github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'
         run: node scripts/release-main-guard.mjs
@@ -66,6 +77,7 @@ jobs:
           else
             npm run lint:decisions
           fi
+          npm run lint:doc-refs
 
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
@@ -76,44 +88,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # (os, node) は 3 本（直積の 4 本から Windows の node 24 を外した）。Windows の実行枠は 2 倍で計上されるので、1 本あたりの費用は ubuntu の約 4 倍になる。
-        # shard の数は、重みの合計（Windows 約 61 分・ubuntu 約 33 分。worker 2 本）から、1 ジョブが 5〜8 分になるように決めた。
+        # Linux は各版で2組を同時実行。Windows は3台で各4並列。
         include:
-          # 下限（engines の node>=22.16。node:sqlite の FTS5 が使える最初の版）と最新。プラットフォーム非依存の壊れ方は実績上ここで捕まる
-          - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 2 }
-          - { os: ubuntu-latest, node: "22.16", shard: 2, shards: 2 }
-          - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
-          # 時刻帯は 1 本だけ日本（Asia/Tokyo）にし、残りは runner の UTC のまま流す。ホストと利用者の時刻帯がずれた形（クラウドのホストは UTC、利用者は日本）は、
-          # 時刻帯の指定が CI のどこにも無かった #1080（ルーティンの時刻が 9 時間ずれた）が試験をすり抜けたので、全 shard が流れる merge_group で両方の時刻帯で試す。増やすジョブは無い。
-          - { os: ubuntu-latest, node: "24", shard: 2, shards: 2, tz: Asia/Tokyo }
-          # Windows は (os, node) を 1 本だけ残す。Windows 固有の経路（パス・ファイルの掴み合い・疑似端末など）を
-          # merge_group・push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
-          # 発火はリリースのタグ v* のみ）。PR では実行枠の取り合いを避けるため外す。
-          # node 24 ではなく下限（22.16）を残す理由: リリースは node 22、開発機は node 24 なので、
-          # 下限 × Windows はここを外すとどこでも検証されなくなる。
-          # 直近30日の Windows 固有の失敗 4 件は node の版と相関していない（20 が 3、24 が 2）。
-          - { os: windows-latest, node: "22.16", shard: 1, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 2, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 3, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 4, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 5, shards: 6 }
-          - { os: windows-latest, node: "22.16", shard: 6, shards: 6 }
+          - { os: ubuntu-latest, node: "22.16", shard: 1, shards: 1 }
+          - { os: ubuntu-latest, node: "24", shard: 1, shards: 1 }
+          - { os: windows-latest, node: "22.16", shard: 1, shards: 3 }
+          - { os: windows-latest, node: "22.16", shard: 2, shards: 3 }
+          - { os: windows-latest, node: "22.16", shard: 3, shards: 3 }
     name: test (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ${{ matrix.os }}
-    # 1 shard は worker 2 本で Windows が 5〜8 分・ubuntu が 8 分ほど。止まったときに枠を占有し続けないための上限
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run build:web
-      # tz を持つ shard だけ、以降の手順の TZ をその時刻帯にする（ほかは runner の UTC のまま。Windows には tz を持たせない）
-      - name: Set the time zone of this shard
-        if: matrix.tz
-        run: echo "TZ=${{ matrix.tz }}" >> "$GITHUB_ENV"
       # 本物の Electron を起こす検査は Windows の 1 本目の shard だけで回す（npm test の suite は Electron の実体を使わない）
       - name: Prepare verified Electron
         if: matrix.os == 'windows-latest' && matrix.shard == 1
@@ -122,12 +116,18 @@ jobs:
         if: matrix.os == 'windows-latest' && matrix.shard == 1
         timeout-minutes: 5
         run: node scripts/release-ui-smoke.mjs --source
-      # 共有ランナーでは worker 2 本に固定する（ローカルの CPU 数に応じた既定値は使わない）。
-      # npm test を通さず直に呼ぶ。Windows の既定の shell（pwsh）は `npm test -- --jobs 2` の `--` を食べ、
-      # npm が --jobs を自分の設定として取るので、tests/run.mjs には `2 temporary/…` だけが suite 名として届いて落ちる（0.8.0 で起きた）
-      # --retry-failed 1: 落ちた suite だけを新しい worker で 1 回流し直し、通れば緑にする（Windows の負荷で時々 1 本だけ落ちる試験を、リリースの足止めにしない。
-      # 手元の npm test は流し直さない）。流し直したら、警告の注釈とジョブのまとめに、どの suite が 1 回目に落ちたかが必ず残る。2 回目も落ちたら赤
-      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard ${{ matrix.shard }}/${{ matrix.shards }} --timings temporary/test-timings.json
+      - if: runner.os == 'Windows'
+        run: node tests/run.mjs --jobs 4 --retry-failed 1 --shard ${{ matrix.shard }}/${{ matrix.shards }} --timings temporary/test-timings.json
+      # Node.js 24 の後半だけ日本時間にして、UTC と日本時間のずれも検出する。
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          source tests/ci-parallel.sh
+          run_shard() {
+            if [[ '${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo; fi
+            node tests/run.mjs --jobs 2 --retry-failed 1 --shard "$1/$2" --timings "$GITHUB_WORKSPACE/temporary/test-timings-$1.json"
+          }
+          parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2
       # suite ごとの時間・判定数・skip の記録（tests/run.mjs --timings）だけを残す。ログや環境変数・トークンは上げない。
       # 落ちた実行でも残し（always）、npm test が引数の不正などで書けなかったときは警告だけ（失敗にしない）
       - name: Upload test timings
@@ -135,7 +135,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard }}
-          path: temporary/test-timings.json
+          path: |
+            temporary/test-timings.json
+            temporary/test-timings-1.json
+            temporary/test-timings-2.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -192,29 +195,35 @@ jobs:
 
   browser:
     needs: decision-ledger
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
+    # PR では外す。ただし Chromium の入れ方を変える PR は、フォントなどの描画が変わりうるので、merge queue まで待たずここでも流す
+    if: (github.event_name != 'schedule' && github.event_name != 'pull_request') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
       - run: npm install --global agent-browser@0.39.1
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run build:web
       - run: |
           export PW_CHROMIUM="$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell -print -quit)"
           test -x "$PW_CHROMIUM"
           export AGENT_BROWSER_EXECUTABLE_PATH="$PW_CHROMIUM"
-          node tests/run-browser.mjs --retry-failed 1 ${{ matrix.shard }}/${{ strategy.job-total }}
+          source tests/ci-parallel.sh
+          run_shard() {
+            node tests/run-browser.mjs --retry-failed 1 "$1/$2"
+          }
+          parallel_shards ${{ matrix.shard }} ${{ strategy.job-total }} 2
 
   ui-web:
     needs: decision-ledger
@@ -231,8 +240,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run test:web
         env:
           PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
@@ -243,23 +251,26 @@ jobs:
     # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run build:web
-      - run: node tests/run-browser.mjs --list pr --retry-failed 1 ${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Browser UI tests
+        shell: bash
+        run: |
+          source tests/ci-parallel.sh
+          run_shard() {
+            node tests/run-browser.mjs --list pr --retry-failed 1 "$1/$2"
+          }
+          parallel_shards 1 1 3
       - name: Open a conversation
-        if: matrix.shard == 1
         run: |
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
@@ -343,8 +354,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - name: Measure UI performance (shard)
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
@@ -386,10 +396,8 @@ jobs:
         run: node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --judge
       - if: always()
         run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
+      - uses: ./.github/actions/install-chromium
         if: always()
-      - if: always()
-        run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       # 長い返事が流れている間のスマホ幅の重さ。基準の版との比べではなく、直した後の実測から決めた上限（tests/perf/stream-long-reply.mjs の LIMITS）で見る
       - name: Check long reply streaming on a phone
         if: always()
@@ -420,8 +428,7 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/drop-microsoft-apt
-      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - uses: ./.github/actions/install-chromium
       - run: npm run build:web
       - run: node tests/browser/thread-deck.mjs
 
@@ -437,8 +444,7 @@ jobs:
         include:
           # macOS の鍵束はリリース時と週次・手動の safe-storage-macos で確かめる。
           - { os: windows-latest, name: windows-dpapi, expect: "1" }
-          - { os: ubuntu-latest, name: linux-gnome-keyring, keyring: true, expect: "1" }
-          - { os: ubuntu-latest, name: linux-no-keyring, keyring: false, expect: "0" }
+          - { os: ubuntu-latest, name: linux, expect: "1" }
     name: safe-storage (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     # 鍵束や D-Bus が常駐して終わらなくなったときに、実行枠を占有し続けないための上限
@@ -464,10 +470,16 @@ jobs:
       - name: Install xvfb and gnome-keyring
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
+      # 鍵束なし: D-Bus も鍵束も無い。safeStorage は basic_text に落ちるので、Pleiad は「暗号化できない」と判定するはず
+      - name: Smoke (no keyring)
+        if: runner.os == 'Linux'
+        env:
+          SMOKE_EXPECT_ENCRYPTED: '0'
+        run: xvfb-run -a npx electron --no-sandbox tests/desktop/safe-storage-smoke.cjs
       # 鍵束あり: D-Bus のセッションで gnome-keyring を空のパスワードで解錠し、libsecret を使わせる。
       # 解錠の途中で gcr の確認画面が立ち上がるため、xvfb は鍵束ごと外側で包む（内側だと「cannot open display」で解錠に失敗する）
       - name: Smoke (gnome-keyring)
-        if: runner.os == 'Linux' && matrix.keyring
+        if: runner.os == 'Linux'
         run: |
           # 既定のキーリングを空のパスワードで先に作る。無いと解錠の途中で gcr の確認画面が出て、
           # 画面があると待ち続け、画面が無いと解錠に失敗する（どちらでもこの検査は終わらない）
@@ -480,10 +492,6 @@ jobs:
             npx electron --no-sandbox --password-store=gnome-libsecret tests/desktop/safe-storage-smoke.cjs
             status=$?; pkill -x gnome-keyring-daemon || true; exit $status'
           # 止めるのは鍵束だけ。-f だと、同じ文字列を含むこの sh 自身も一緒に殺してしまう（exit 143）
-      # 鍵束なし: D-Bus も鍵束も無い。safeStorage は basic_text に落ちるので、Pleiad は「暗号化できない」と判定するはず
-      - name: Smoke (no keyring)
-        if: runner.os == 'Linux' && !matrix.keyring
-        run: xvfb-run -a npx electron --no-sandbox tests/desktop/safe-storage-smoke.cjs
 
   # Windows のインストーラーの「戻す」の確認（Issue #134・PR-4w）。内部名を変えた版（新 GUID）が入った PC に、古い内部名の版を入れたとき、
   # 新しい版が片付いて 1 つだけが残り、データが無傷なことを、試験用の 2 つの appId で本物の NSIS のインストーラーを作って確かめる

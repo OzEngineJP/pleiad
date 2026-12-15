@@ -1,4 +1,4 @@
-// 右パネル「Claude の Chrome」の固定タブの道具の列に置く、プロフィールの選択 pill（docs/specs/web.md「プロフィール」）。
+// 右パネル「Claude の Chrome」の固定タブの道具の列に置く、プロフィールの選択 pill（docs/specs/web.md）。
 // .cp-profile-slot へ差し込み、今のプロフィールの名前（メモがあれば弱い字）を出す。
 // 押すと web/chrome-profile-menu.mjs の profileMenuItems でメニューを出し、選ぶと browser.useProfile を呼ぶ。
 import { t as translate } from './i18n.mjs';

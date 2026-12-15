@@ -29,6 +29,8 @@ export function evaluateNeeds({ eventName, needs }) {
   for (const [name, job] of Object.entries(needs ?? {})) {
     const result = job?.result ?? 'missing';
     const skip = skipped.includes(name);
+    // browser は PR では外すが、Chromium の入れ方を変える PR だけは流す（test.yml の browser.if）。流したなら通っていること
+    if (pr && name === 'browser' && result === 'success') continue;
     if (result !== (skip ? 'skipped' : 'success')) {
       const expected = skip ? `skipped in ${eventName}` : 'success';
       failures.push(`${name}: expected ${expected}, got ${result}`);

@@ -4,6 +4,8 @@
 // 名簿の外かどうかは、起こす前には分からない（見るだけの GET は名簿を見ない。404 は「まだ行が無い」）。
 // 起こしたときの 403 cloud_hosts_pending だけが名簿の外。見るためだけに起こさない。
 
+import { ownPersonalTenant } from '../../web/workspace-key.mjs';
+
 const HOST_ID = /^[a-z2-7]{26}$/;
 const HOST_KEY = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -11,10 +13,9 @@ const STATES = new Set(['stopped', 'starting', 'stopping', 'running', 'unknown']
 const WAIT_MIN_MS = 1000;
 const WAIT_MAX_MS = 10_000;
 
-/** 個人のワークスペースの id。無ければ null（クラウドのホストは個人のワークスペースに付く） */
+/** 自分の個人のワークスペースの id。無ければ null（クラウドのホストは自分の個人に付く。guest として入った他人の個人ではない） */
 export function personalTenantId(tenants) {
-  const rows = Array.isArray(tenants) ? tenants : tenants?.tenants;
-  const id = rows?.find(row => row?.kind === 'personal')?.id;
+  const id = ownPersonalTenant(tenants)?.id;
   return UUID.test(id ?? '') ? id : null;
 }
 

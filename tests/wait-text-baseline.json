@@ -241,6 +241,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "server:updateLock.operation": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
     "server:updateLock.other": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
@@ -250,6 +254,10 @@
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
     "server:updateLock.switching": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:updateLock.turnPreparing": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },

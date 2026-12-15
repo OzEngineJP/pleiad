@@ -3,7 +3,7 @@
 import { newHostPage, unreachedPage, fillHostPages, mergeSearchPage } from './session-search-merge.mjs';
 
 export const SIDEBAR_SEARCH_LIMIT = 50;
-/** 問い合わせを張ってよい口の状態。止まったクラウド・未承認・権限無しなどは張らず、最初から「届かなかった」側に回す（contract-multi-host.md §3） */
+/** 問い合わせを張ってよい口の状態。止まったクラウド・未承認・権限無しなどは張らず、最初から「届かなかった」側に回す（contract-multi-host.md） */
 const ASKABLE = new Set(['ready', 'connecting']);
 
 /** Plus のホストの一覧の 1 件 → 口の状態の 8 分類（または ready / connecting） */
@@ -16,7 +16,7 @@ export function plusHostState(host) {
 }
 
 /**
- * 検索が問い合わせるホストの一覧。先頭は手元（'local'）。
+ * 検索が問い合わせるホストの一覧。先頭は手元（自分のホスト）。
  * @param {object} o
  * @param {{ id: string, name?: string, state: string }} o.local 手元
  * @param {string} [o.ownHostId] Plus の土台のホストの ID（手元と同じものなので重ねない）

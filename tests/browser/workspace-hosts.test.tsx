@@ -363,7 +363,7 @@ test('member sees add control only when members-add policy is on, never sees adm
   expect(on.ops).toEqual(['PUT h-mine']);
   on.view.unmount();
 
-  const personal = { id: 'me', kind: 'personal', name: "佐藤's workspace", role: 'owner' };
+  const personal = { id: 'me', kind: 'personal', own: true, name: "佐藤's workspace", role: 'owner' };
   const ro = await mountWorkspaceHostsFrame(personal, {
     kind: 'personal', role: 'owner', pcAllowed: true, membersAddHosts: false, canAdd: false,
     hosts: [

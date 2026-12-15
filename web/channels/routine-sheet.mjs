@@ -1,4 +1,4 @@
-// ルーティンの編集のシート（W5。承認済みのモック 06、docs/specs/host.md「ルーティン」）。
+// ルーティンの編集のシート（W5。承認済みのモック 06、docs/specs/host.md）。
 // 白い <dialog>#routineSheet（広い画面は浮く面、狭い画面は全画面）。いつ（毎日・毎週・間隔・cron・イベント・webhook）・
 // 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・知らせ（core/routines/notice.mjs）・［試しに動かす］［取り消す］［作る］。
 // 操作はすべて routines.* を開いているホストへ呼ぶ（新しい WS コマンドは足さない）。一覧は routine-store.mjs。出来事 routinesChanged で脇・見出し・bot のページが更新される。
@@ -22,6 +22,7 @@ import { sideChannels } from './side-model.mjs';
 import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHostState, routineStoreEvent } from './routine-store.mjs';
 import { glyph, CLOCK, whenText, stateText, botBlock } from './routine-entry.mjs';
 import * as M from './routine-model.mjs';
+import { isOwnHost } from '../host-ref.mjs';
 
 const SHIELD = 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z';
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
@@ -35,9 +36,9 @@ export function createRoutineSheet(host, { onClose }) {
   let sheet = null;          // 開いているシート { onEvent(ev), focus() }
   let opening = 0;
   let routineId = null;
-  let sheetHostId = 'local';
+  let sheetHostId = null;
 
-  const detailHost = (detail = {}) => normalizeRoutineHost(host, detail.hostId ?? host.viewHostId?.() ?? 'local');
+  const detailHost = (detail = {}) => normalizeRoutineHost(host, detail.hostId ?? host.viewHostId?.());
 
   async function open(detail = {}) {
     // 閉じた直後（close の出来事が届く前）に次の入口が来ても、閉じたシートは「開いている」と見なさない
@@ -45,7 +46,7 @@ export function createRoutineSheet(host, { onClose }) {
     const at = detailHost(detail);
     if (host.blockedHost?.(at)) return;
     if (sheet?.isOpen() && routineId === targetId && sheetHostId === at) { sheet.focus(); return; }
-    if (at !== 'local' && routineHostState(host, at) !== 'ready') return;
+    if (!isOwnHost(at) && routineHostState(host, at) !== 'ready') return;
     const ticket = ++opening;
     const oldSheet = sheet;
     sheet = null;
@@ -79,7 +80,7 @@ export function createRoutineSheet(host, { onClose }) {
   const block = botBlock(host);
   let channelsById = new Map();
   let blockRevision = 0;
-  async function mountBlock(botId, nextHostId = 'local') {
+  async function mountBlock(botId, nextHostId) {
     const at = normalizeRoutineHost(host, nextHostId);
     const revision = ++blockRevision;
     const slot = document.getElementById('botRoutinesSlot');
@@ -683,7 +684,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
   offBtn.onclick = () => setPaused(true);
   openChannelBtn.onclick = () => {
     closeSheet();
-    host.navigate({ kind: 'channel', id: D.channelId, ...(hostId === 'local' ? {} : { hostId }) });
+    host.navigate({ kind: 'channel', id: D.channelId, ...(isOwnHost(hostId) ? {} : { hostId }) });
   };
   kindSeg.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-when]');

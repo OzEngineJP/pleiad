@@ -14,6 +14,7 @@ import { createConversationSheet, conversationMenuItems, menuMeter, contextMetri
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
+import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
 // ほかのホストから取って保存した blob を放すまでの時間（保存が始まるまで持っておく）
 const DOWNLOAD_RELEASE_MS = 60_000;
@@ -41,6 +42,12 @@ export function createConversationPanels(dependencies) {
   });
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+  // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
+  const hostOfSession = id => {
+    const channels = dependencies.channelsUi;
+    if (channels?.tab === 'channels' && (!id || id === channels.panelSession?.())) return channels.currentHostId();
+    return (id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.()) ?? null;
+  };
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
@@ -58,13 +65,11 @@ export function createConversationPanels(dependencies) {
     },
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
-    hostOfSession: id => {
-      const hostId = dependencies.hostOfSession?.(id);
-      return hostId === undefined ? dependencies.currentHostId?.() ?? 'local' : hostId;
-    },
+    hostOfSession,
     getCapabilities: id => {
-      const hostId = id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.();
-      return hostStartup?.capabilitiesFor?.(hostId ?? 'local') ?? (hostId && hostId !== 'local' ? null : runtime.hostCaps);
+      const hostId = hostOfSession(id);
+      const host = hostOrOwnOrNull(hostId);
+      return hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
     },
     fetchForSession: dependencies.fetchForSession,
     onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
@@ -201,7 +206,7 @@ export function createConversationPanels(dependencies) {
     );
   }
 
-  // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
+  // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md）。
   // 出所はどちらも sessionContext の記録で、ターンの開始に届く contextUsage で更新する。
 
   /**
@@ -218,8 +223,8 @@ export function createConversationPanels(dependencies) {
   }
   /** 開いている会話がほかの PC のものなら、その PC の名前（分からなければ「ほかの PC」）。手元の会話は null */
   function remoteContextHost() {
-    const hostId = dependencies.currentHostId?.() ?? 'local';
-    if (!hostId || hostId === 'local') return null;
+    const hostId = hostOrOwnOrNull(dependencies.currentHostId?.());
+    if (!hostId || isOwnHost(hostId)) return null;
     return hostStartup?.capabilitiesFor?.(hostId)?.hostName || t('sessionContext.remote.otherPc');
   }
   function openRemoteSettings() { return dependencies.settingsConnection.openSettings('remote'); }
@@ -551,7 +556,7 @@ export function createConversationPanels(dependencies) {
 export function splitConversationWorktree({ state, panels, reserveSettings, applyCwd, refreshWorktree, $ }) {
   // 下書き（会話がまだ無い）の作業場所がほかのホストのフォルダーなら、そのホストで分ける（chat-attachments の applyCwd が cwdHost を添える）。
   // 手元のフォルダーなら今までどおり手元（会話があれば、会話のホストへ送る）
-  const draftHost = !state.current && state.draft?.cwd && state.draft.cwd === state.cwd ? state.draft.cwdHost ?? 'local' : 'local';
+  const draftHost = !state.current && state.draft?.cwd && state.draft.cwd === state.cwd ? state.draft.cwdHost ?? ownHostIdOrNull() : ownHostIdOrNull();
   return panels.startWorktree({
     sessionId: state.current, cwd: state.cwd, hostId: draftHost, draft: state.draft, currentDraft: () => state.draft,
     reserve: reserveSettings, applyDirectory: applyCwd, refresh: refreshWorktree,

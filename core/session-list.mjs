@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isAutomatedOrigin } from './external-origin.mjs';
+import { storedWorkspace } from '../web/workspace-key.mjs';
 
 const NORMAL_LIMIT = 100;
 const NATIVE_LIST_LIMIT = 500;
@@ -71,7 +72,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
 
   /** 会話のワークスペース（info.workspaceId。個人・Pleiad が持たない会話は null）。conversationWorkspaceAccess と同じ決まり */
   function workspaceOf(id) {
-    return (managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId ?? null;
+    return storedWorkspace((managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId);
   }
 
   /** 読み込んだ記録の行に刻まれた作成元（外で作った・自動で走った会話だけが持つ。Pleiad の会話は持たない） */

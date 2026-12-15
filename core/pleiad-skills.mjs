@@ -1,4 +1,4 @@
-// Pleiad 自身の Skills（docs/specs/host.md「Pleiad の Skills」）。外部（Claude の ~/.claude/skills など）を読むのではなく、Pleiad が自分で持つ。
+// Pleiad 自身の Skills（docs/specs/host.md）。外部（Claude の ~/.claude/skills など）を読むのではなく、Pleiad が自分で持つ。
 //
 // 置き場（2 つの層。後の層が前を上書きする: アカウント → この PC）:
 //   アカウント  <data>/skills/<名前>/SKILL.md         Plus の同期（skills/pleiad）でほかの PC へ運ぶ。状態は <data>/skills/.account/skills.json

@@ -1,4 +1,4 @@
-// 会話の Chrome の窓の使い回しと開き方の設定（設定 › ブラウザー）。docs/specs/desktop.md「ブラウザーの会話専用窓」
+// 会話の Chrome の窓の使い回しと開き方の設定（設定 › ブラウザー）。docs/specs/desktop.md
 //   chromeWindowReuse: 窓を引き継ぐ範囲。conversation は会話ごと（引き継がない）、routine は同じルーティンの実行どうし、
 //                      bot は同じボットの会話（スレッド・DM・ルーティンの実行）どうし。引き継ぐのは、前の会話が窓を使い終えているときだけ（core/chrome/relay.mjs の takeOver）
 //   chromeWindowBackground: 新しく開いた窓が前面を取ったら、開く前に使っていたアプリへ前面を返す（core/chrome/windows.mjs）

@@ -21,6 +21,7 @@ const LIMIT = 40;
 export default async function (t) {
   const store = new Map();
   const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  const hostId = 'a'.repeat(26);
   const saved = [];
   const makeDrafts = ({ storage: where = storage, request } = {}) => createConversationDrafts({
     storage: where, randomId: () => 'r', generation: () => 0, changed: () => {}, notConnected: () => 'not connected',
@@ -85,8 +86,8 @@ export default async function (t) {
   context.settingsWrites.clear();
 
   // ---- 汚れた下書きだけを保存し直す。成功すれば保存済みになる
-  drafts.replace('d1', { text: 'かきかけ', attached: [], dirty: true });
-  drafts.replace('d2', { text: '保存済み', attached: [], dirty: false });
+  drafts.replace('d1', { hostId, text: 'かきかけ', attached: [], dirty: true });
+  drafts.replace('d2', { hostId, text: '保存済み', attached: [], dirty: false });
   const savingDraft = flush();
   await settle();
   t.ok('会話の汚れた下書きだけを保存し直す', saved.length === 1 && saved[0].id === 'd1', JSON.stringify(saved.map(d => d.id)));
@@ -96,7 +97,7 @@ export default async function (t) {
   saved.length = 0;
 
   // ---- サーバーへの保存が失敗しても、更新は進み、下書きは端末に残り、再起動の後に送り直される
-  drafts.replace('d1', { text: '失敗する書きかけ', attached: [], dirty: true });
+  drafts.replace('d1', { hostId, text: '失敗する書きかけ', attached: [], dirty: true });
   const failing = flush();
   await settle();
   saved[0].reject(new Error('disk'));
@@ -114,7 +115,7 @@ export default async function (t) {
   saved.length = 0;
 
   // ---- サーバーが返事をしなくても、上限で更新は進む（端末に残したまま）
-  drafts.replace('d1', { text: '返事が来ない書きかけ', attached: [], dirty: true });
+  drafts.replace('d1', { hostId, text: '返事が来ない書きかけ', attached: [], dirty: true });
   const startedAt = Date.now();
   t.ok('サーバーの返事が来なくても更新は進む', (await throws(flush())) === null);
   t.ok('待つのは上限まで', Date.now() - startedAt < 1000);
@@ -122,7 +123,7 @@ export default async function (t) {
   saved.length = 0;
 
   // ---- 保存先が無い会話の下書きも止めない。そのホストが「無い」と答えたときだけ捨てる（draft-host-routing）
-  drafts.replace('gone', { text: '消えた会話の下書き', attached: [], dirty: true });
+  drafts.replace('gone', { hostId, text: '消えた会話の下書き', attached: [], dirty: true });
   const missingDraft = flush();
   await settle();
   const gone = saved.find(entry => entry.id === 'gone');
@@ -132,10 +133,15 @@ export default async function (t) {
   drafts.discard('gone'); drafts.discard('d1');
   saved.length = 0;
 
+  drafts.replace('unknown', { text: '送り先の分からない下書き', attached: [], dirty: true });
+  t.ok('ホストの印がない下書きは送らず、更新を止めない', (await throws(flush())) === null && saved.length === 0);
+  t.ok('送れない下書きは端末に残す', stored().get('unknown')?.dirty === true);
+  drafts.discard('unknown');
+
   // ---- 画面の下書き（saveDraft）の失敗でも止めない
   const failingScreen = createMainUpdateFlush({
     ...context,
-    saveDraft: async () => { drafts.replace('d3', { text: '画面の下書き', attached: [], dirty: true }); throw new Error('セッションが見つかりません'); },
+    saveDraft: async () => { drafts.replace('d3', { hostId, text: '画面の下書き', attached: [], dirty: true }); throw new Error('セッションが見つかりません'); },
   });
   t.ok('画面の下書きの保存が失敗しても更新は進む', (await throws(failingScreen())) === null);
   t.ok('その下書きは端末に書かれる', stored().get('d3')?.text === '画面の下書き');
@@ -145,7 +151,7 @@ export default async function (t) {
   const full = makeDrafts({ storage: { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } } });
   const fullFlush = createMainUpdateFlush({ ...context, drafts: full, saveDraft: () => Promise.resolve() });
   t.ok('残す下書きが無ければ、端末に書けなくても進む', (await throws(fullFlush())) === null);
-  full.replace('d1', { text: '書けない書きかけ', attached: [], dirty: true });
+  full.replace('d1', { hostId, text: '書けない書きかけ', attached: [], dirty: true });
   const refused = fullFlush();
   await settle();
   saved.length = 0;

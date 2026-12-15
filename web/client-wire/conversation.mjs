@@ -22,7 +22,7 @@ export function wireConversation() {
     historyActions: app.historyActions, handoffActions: app.handoffActions, historyBrowser: app.historyBrowser,
   } = createHistoryRequests({
     approvals: app.approvals, requestHost: app.requestHost,
-    hostForRequest: (command, args) => app.hostRouter?.hostForRequest(command, args) ?? 'local',
+    hostForRequest: (command, args) => app.hostRouter.hostForRequest(command, args),
   }));
   ({
     historyBodies: app.historyBodies, updateHeaderEntry: app.updateHeaderEntry, setRemoteOrigin: app.setRemoteOrigin, startForkPending: app.startForkPending,
@@ -56,11 +56,10 @@ export function wireConversation() {
   // ほかのホストのエージェントの一覧（入力欄はメインのホストのエージェント・モデルを出す。web/host-agents.mjs）
   app.hostAgents = createHostAgents({
     request: (command, args) => app.requestHost(command, args),
-    normalizeHost: (hostId) => app.hostRouter?.normalizeHost(hostId) ?? (!hostId || hostId === 'local' ? 'local' : hostId),
     onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); },
   });
   app.state = {
-    // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
+    // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md）。{ sessionId, model, from, turnLive }。
     // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
     switched: null,
     threadIndex: { threads: [], totals: {} },   // bot のスレッドの索引（channels.threads。脇の置き場所の木）
@@ -245,7 +244,7 @@ export function wireConversation() {
     $: app.$, isRunningHere: app.isRunningHere, log: app.log, mainView: app.mainView, thread: app.thread,
   }));
 
-  // 会話の移動（最新へ。docs/design-system.md「会話の移動」）。末尾へ送るのは上の scrollToEnd（実寸の確定を待つ）
+  // 会話の移動（最新へ。docs/design-system.md）。末尾へ送るのは上の scrollToEnd（実寸の確定を待つ）
   app.navSession = null;   // 最新へのボタンの新着を数えている会話。替わったら数え直す（paintSession）
 }
 function canCompactHere(...args) { return app.conversationCompaction.canCompactHere(...args); }

@@ -14,6 +14,7 @@ import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
 import { hostOfSessionOrNull } from '../ui/side-tools/panel-host.mjs';
 import { app } from '../client-app.mjs';
+import { hostOrOwn, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { applyLocale, watchTitleBar, saveDraftSoon, saveDraft, persistDraft, dropBlankDraft, loadDraft, updatePanelEnvironment, syncDialogPanels, closeModalPane, openLightbox, paintHeaderEntries, paintMoreEntry, refreshContextInfo, startWorktree, backFromWorktree, paintWorktreeLines, chromeAgentName, openConversationMenu });
@@ -74,8 +75,8 @@ export function wirePanels() {
     // （開いていない口は張らない・止まったクラウドは起こさない。更新の前の保存がそれを待たないため）
     hostOfSession: id => app.hostRouter?.knownHostOfSession(id) ?? null,
     hostReady: hostId => {
-      const id = app.hostRouter.normalizeHost(hostId);
-      return id === 'local' || (app.hostConnections.openHosts().includes(id) && app.hostConnections.hostConnection(id).state === 'ready');
+      const id = hostOrOwn(hostId);
+      return isOwnHost(id) || (app.hostConnections.openHosts().includes(id) && app.hostConnections.hostConnection(id).state === 'ready');
     },
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get openingDraft() { return app.openingDraft; },
     get shellComposer() { return app.shellComposer; }, get fitPrompt() { return app.fitPrompt; },
@@ -100,8 +101,8 @@ export function wirePanels() {
     get sessionTodo() { return app.sessionTodo; }, reserveSettings: app.reserveSettings, applyCwd: app.applyCwd, worktreeLineMode: app.worktreeLineMode, thread: app.thread,
     transport: app.transport, hostStartup: app.hostStartup,
     fetchForSession: app.fetchHost,
-    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
-    hostOfSession: id => hostOfSessionOrNull(session => app.hostRouter?.hostOfSession(session) ?? app.hostRouter?.currentHostId ?? 'local', id),
+    currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
+    hostOfSession: id => hostOfSessionOrNull(session => app.hostRouter.hostOfSession(session), id),
     get remoteSettings() { return app.remoteSettings; },
     get deviceSettings() { return app.deviceSettings; },
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,
@@ -157,12 +158,12 @@ export function wirePanels() {
     workspace: () => app.mainControls?.workspace?.(),
     desktopHosts: () => app.mainControls?.plusHosts?.(),
     workspaceHostsSettled: () => app.mainControls?.workspaceHostsSettled?.(),
-    defaultHost: () => (app.defaultHost ? app.defaultHost() : 'local'),
+    defaultHost: () => (app.defaultHost ? app.defaultHost() : ownHostIdOrNull()),
     blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
     defaultBackend: () => app.state.backendId ?? null,
     // 右の欄（browserUnify）を返すホストか。会話の側の getCapabilities（web/ui/side-tools/conversation-panels.mjs）と同じ読み方
-    browserAvailable: (hostId) => Boolean((app.hostStartup?.capabilitiesFor?.(hostId ?? 'local')
-      ?? (!hostId || hostId === 'local' ? app.runtime.hostCaps : null))?.browserUnify),
+    browserAvailable: (hostId) => Boolean(hostId && (app.hostStartup?.capabilitiesFor?.(hostId)
+      ?? (isOwnHost(hostId) ? app.runtime.hostCaps : null))?.browserUnify),
     get lastChannelAddress() { return app.lastChannelAddress; }, get listLoaded() { return app.listLoaded; }, get openLightbox() { return app.openLightbox; },
     get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
@@ -189,7 +190,7 @@ export function wirePanels() {
     drop: (id, outcome) => app.openWaits.drop(id, outcome),
     titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
     // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）。ほかの PC なら質問した発言のリンクにそのホストを載せる
-    hostId: () => (app.uiStore.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? 'local',
+    hostId: () => (app.uiStore.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? ownHostIdOrNull(),
   });
   void app.openWaits.load();
   // 会話・スレッドの中の質問した発言の ◆／◇ 回答済み（web/ui/composer/ask-marks.mjs）

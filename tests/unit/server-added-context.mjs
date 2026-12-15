@@ -1,4 +1,4 @@
-// Pleiad の指示（core/pleiad-instructions.mjs、docs/specs/host.md「Pleiad の指示」）をサーバー全体で確かめる。
+// Pleiad の指示（core/pleiad-instructions.mjs、docs/specs/host.md）をサーバー全体で確かめる。
 // fake の台本「instructions」は実際に渡った pleiad_agents の instructions をそのまま返すので、依頼元と子で中身が違うことを
 // 渡った文面で見る。Codex は身代わり（tests/lib/fake-codex.mjs）の記録で developerInstructions を見る。LLM は呼ばない
 //   - 既定は todos だけ。前の版の既定（child・codexPolicy・ask）は読まない
@@ -17,14 +17,13 @@ const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args }
 
 export default async function (t) {
   // ---- 保存の形（純粋な計算）
-  t.ok('既定は todos だけ。前の版の addedContext は既定の組を変えない', normalizePlyInstructions(undefined, { delegation: false }).map(i => `${i.id}:${i.on}`).join() === 'todos:true'
-    && normalizePlyInstructions(undefined, null).map(i => i.id).join() === 'todos');
+  t.ok('既定は todos だけ', normalizePlyInstructions(undefined).map(i => `${i.id}:${i.on}`).join() === 'todos:true');
   t.ok('壊れた項目と廃止した既定（child・codexPolicy・ask）は落とし、todos が欠けていれば足す',
     normalizePlyInstructions({ items: [{ id: 'u-abcd12', name: 'x' }, { id: 'child', on: false }, { id: 'codexPolicy', on: true }, { id: 'ask', on: false }, { id: '../x' }] }).map(i => `${i.id}:${i.on}`).join() === 'todos:true');
   // 前の版の既定の項目 delegate（委譲の進め方）
   t.ok('前の版の delegate は、本文を編集していなければ捨てる', normalizePlyInstructions({ items: [{ id: 'delegate', on: true }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }).map(i => i.id).join() === 'todos'
     && normalizePlyInstructions({ items: [{ id: 'delegate', on: false, name: '任せ方' }] }).map(i => i.id).join() === 'todos');
-  const former = normalizePlyInstructions({ items: [{ id: 'delegate', on: false, body: '- 3 ファイルまでは自分でやる。' }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }, null, 'en');
+  const former = normalizePlyInstructions({ items: [{ id: 'delegate', on: false, body: '- 3 ファイルまでは自分でやる。' }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }, 'en');
   t.ok('前の版の delegate の本文を編集していたら、自分で足した指示としてスイッチのまま残す（名前は前の版の名前）', former.map(i => i.id).join() === 'todos,u-delegate'
     && former[1].on === false && former[1].body === '- 3 ファイルまでは自分でやる。' && former[1].name === agentT('en', 'guide.formerDelegateName')
     && former[1].target === 'parent' && former[1].agents.join() === 'claude,codex' && resolvePlyInstructions(former, 'ja')[1].tag === 'custom');
@@ -40,7 +39,7 @@ export default async function (t) {
 
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-added-context-'));
   const log = path.join(scratch, 'fake-codex.log');
-  await fs.writeFile(path.join(scratch, 'prefs.json'), JSON.stringify({ addedContext: { delegation: false } }));
+  await fs.writeFile(path.join(scratch, 'prefs.json'), JSON.stringify({}));
   const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake,codex',
     PLEIAD_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: log } });
   const c = await open({ port: server.port, token: server.token, autoAllow: true });
@@ -83,9 +82,9 @@ export default async function (t) {
     let rec = await added(sid);
     t.ok('項目ごとに入れたか・入れなかった理由を記録する', rec?.map(r => `${r.id}:${r.inserted}:${r.reason ?? ''}`).join() === 'todos:true:,route:true:', JSON.stringify(rec));
 
-    // ---- スイッチを切る（始まっている会話にも次のターンから）。保存すると前の版の値は消える
+    // ---- スイッチを切る（始まっている会話にも次のターンから）。保存する
     state = await c.cmd('setPlyInstructions', { action: 'toggle', id: 'todos', on: false });
-    t.ok('スイッチを保存し、前の版の addedContext は消す', !state.items.find(i => i.id === 'todos').on && !Object.hasOwn(await prefs(), 'addedContext') && (await prefs()).plyInstructions.items.length === 1);
+    t.ok('スイッチを保存する', !state.items.find(i => i.id === 'todos').on && (await prefs()).plyInstructions.items.length === 1);
     answer = await ask(sid);
     t.ok('切った既定は入らず、連動の項目だけが入る', answer === `${bridge}\n\n${routeText}`, answer.slice(-200));
     rec = await added(sid);
