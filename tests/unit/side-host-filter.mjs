@@ -1,8 +1,9 @@
 // 脇の木の「ホストで絞る」（U-4-3）。既定（すべて）・端末ごとの保存・
-// 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
+// 行に添えるホスト名と、絞り込みの候補だけに出す接続状態を確かめる。
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
-import { workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
+import { hostStatusText, workspaceHostsFromPlus } from '../../web/workspace-hosts.mjs';
+import { HOST_STATES } from '../../web/host-connection.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
@@ -181,22 +182,38 @@ export default async function (t) {
     browser.restore();
   }
 
-  const partial = installDom({}, { desktop: true });
-  try {
-    const side = createSide({});
-    side.setDirectory({
-      hosts: [HOSTS[0], { id: CLOUD, name: 'Cloud box', state: 'cloud-stopped' }],
-      channels: [], bots: [BOTS[0]], unreached: [{ hostId: CLOUD, state: 'error' }],
-    });
-    side.setFace('channels');
-    side.render([], { statuses: [], threads: [] });
-    const root = partial.els.get('groups');
-    const bot = find(root, n => n.classList.contains('chsec-name') && n.textContent === 'Owl');
-    const notice = find(root, n => n.classList.contains('empty') && n.textContent === 'Cloud box — ' + translate('composer.place.status.error'));
-    t.ok('手元の bot の行と停止中のクラウドの取得失敗を同時に描く', Boolean(bot && notice),
-      JSON.stringify({ bot: Boolean(bot), notice: Boolean(notice) }));
-  } finally {
-    partial.restore();
+  // 全件では手元の bot、絞ったときは届かないホストに残っている bot を描く。
+  for (const state of HOST_STATES) {
+    const partial = installDom({}, { desktop: true });
+    try {
+      const seen = {};
+      const side = createSide({ mountSidebarFilter: mountFilter(seen) });
+      const cloud = { id: CLOUD, name: 'Cloud box', state: state === 'error' ? 'cloud-stopped' : state, askable: false };
+      for (const filtered of [false, true]) {
+        const bot = filtered ? { ...BOTS[0], hostId: CLOUD } : BOTS[0];
+        for (const bots of [[bot], []]) {
+          side.setDirectory({ hosts: [HOSTS[0], cloud], channels: [], bots, unreached: [{ hostId: CLOUD, state }] });
+          seen.value.onChange(filtered ? [{ kind: 'host', values: [CLOUD] }] : []);
+          for (const face of ['chats', 'channels']) {
+            side.setFace(face);
+            side.render([], { statuses: [], threads: [] });
+            const label = `${face} / bot ${bots.length} 件 / 絞り込み ${filtered} / ${state}`;
+            const text = partial.els.get('groups').textContent;
+            const option = seen.value.kinds.find(k => k.id === 'host')?.options.find(o => o.value === CLOUD);
+            t.ok(label + ' の候補に取得時の状態を出す', option?.hint === hostStatusText(state)
+              && side.hostPass(CLOUD) && side.hostPass(OWN) === !filtered);
+            t.ok(label + ' の一覧にホストの状態を出さない',
+              !text.includes(cloud.name + ' — ') && HOST_STATES.every(s => !text.includes(hostStatusText(s))), text);
+            if (face === 'channels') {
+              t.ok(label + ' の bot と空の案内を出し分ける', text.includes('Owl') === !!bots.length
+                && text.includes(translate('channels:side.botsEmpty')) === !bots.length, text);
+            }
+          }
+        }
+      }
+    } finally {
+      partial.restore();
+    }
   }
 
   // ---- デスクトップ版（plyDesktop）でも同じ既定。この PC の行にはホスト名を添えない
