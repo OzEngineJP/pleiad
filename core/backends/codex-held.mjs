@@ -1,4 +1,4 @@
-// Codex の共有の app-server を保持役（core/holder/）の子に載せる（無停止の更新 段階 3。docs/specs/host.md・plan.md「段階 3」）。
+// Codex の共有の app-server を保持役（core/holder/）の子に載せる（無停止の更新 段階 3。docs/specs/host.md）。
 // Claude の CLI（claude-held.mjs）は 1 ターン 1 プロセスだが、`codex app-server` は全会話で共有する 1 本で、走っているターンも読み込み済みのスレッドも裏の端末も持つ。
 // サーバーを入れ替えても app-server は走り続け、新しいサーバーが子を引き継ぐ（stdio の JSON-RPC。付け直しに initialize は要らない。docs/specs/host.md）。
 //   載せるか（codexHeldEnabled・acquireHeldAppServer）: PLEIAD_CODEX_HOLDER が off でない・実行場所の置き場（PLEIAD_RUNTIME_ROOT）がある

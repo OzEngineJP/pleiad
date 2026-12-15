@@ -1,5 +1,5 @@
 // node tests/browser/channels-board.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
-// チャンネルのボード（docs/design-system.md「チャンネルのボード」・モック channel-timeline-ux）を実ブラウザーで確かめる:
+// チャンネルのボード（docs/design-system.md・モック channel-timeline-ux）を実ブラウザーで確かめる:
 // ［投稿｜ボード］で入れ替わる／列のカードを掴んで別の列へ置くと状態が変わる（channels.organizeThreads に届く）／
 // 縦の一覧では元の場所を置くまで残し、置いた後に閉じる／Esc で取りやめる／状態の削除を元に戻せる／
 // 表示（ボード・縦・節の開閉）を再読み込みの後も覚える／360 幅は並べ方を選んでいなければ縦／脇にスレッドを出さない／

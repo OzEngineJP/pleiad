@@ -137,7 +137,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
         </li>)}</ul>
       </div>}
     </div><div className="t-acts">
-      {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md「更新の前の知らせ」） */}
+      {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md） */}
       {phase === 'downloaded' && !applying && <UpdateStops id="updateStops" label={updateStopsLabel(stops)} />}
       <Button className={phase === 'downloaded' ? 'btn' : 'btn btn-quiet'} disabled={working} ref={checkButton}
         onClick={() => void source.action('check')}>{phase === 'error' ? t('updates.retry') : t('settings.updates.check')}</Button>

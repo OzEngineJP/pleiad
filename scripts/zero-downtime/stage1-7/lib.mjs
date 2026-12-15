@@ -11,14 +11,16 @@ import { dataDir, runtimeCandidates } from '../../../core/paths.cjs';
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 
+const productName = 'ZdTestPleiad';
+
 /** 試験用の構成。利用者のものと重ならない名前・場所・ポート */
 export const ZD = {
-  appId: 'jp.ply.zdtest',
-  productName: 'PleiadZdTest',
-  exe: 'PleiadZdTest.exe',
+  appId: 'test.pleiad.zdtest',
+  productName,
+  exe: `${productName}.exe`,
   packageName: 'pleiad-zdtest',
   updaterCache: 'pleiad-zdtest-updater',
-  installDir: path.join(LOCAL, 'Programs', 'PleiadZdTest'),
+  installDir: path.join(LOCAL, 'Programs', productName),
   /** データ置き場・実行場所・userData・設定。$INSTDIR の前方一致にならない場所 */
   home: path.join(LOCAL, 'pleiad-zdtest'),
   port: 17420,

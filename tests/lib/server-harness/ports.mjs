@@ -39,6 +39,14 @@ export async function start() {
     });
     main.emit('message', { data: { type: 'update-lock', id: 'fixture', leaseId: 'fixture' } });
   });
+  // 更新の門を、更新と同じ preserveTurns で叩く。答えの全部（ok・reason・止めている会話）を返す
+  ports.lockInfo = () => new Promise(resolve => {
+    main.once('update-lock', message => {
+      if (message.ok) main.emit('message', { data: { type: 'update-unlock', leaseId: 'fixture' } });
+      resolve(message);
+    });
+    main.emit('message', { data: { type: 'update-lock', id: 'fixture', leaseId: 'fixture', preserveTurns: true } });
+  });
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL?.endsWith('/core/server.mjs') && ['./bots-host.mjs', './remote-delegation.mjs', './chrome/handoff.mjs'].includes(specifier))

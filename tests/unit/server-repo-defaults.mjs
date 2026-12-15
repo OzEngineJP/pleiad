@@ -1,5 +1,5 @@
 // フォルダーの範囲の設定（人が選んだもの）を、新しい会話の作成・送る前の場所替え・worktree の予約を通して確かめる。
-// 送っただけでは記録しない（docs/specs/host.md「設定の範囲」）。前の版の送ったリポジトリの記憶は、移行でフォルダーの範囲へ移る。
+// 送っただけでは記録しない（docs/specs/host.md）。前の版の送ったリポジトリの記憶は、移行でフォルダーの範囲へ移る。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';

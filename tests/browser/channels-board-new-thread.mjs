@@ -1,5 +1,5 @@
 // node tests/browser/channels-board-new-thread.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
-// チャンネルのボードから新しいスレッドを始める（docs/design-system.md「チャンネルのボード」の「新しいスレッド」・モック channel-board-new-thread）を実ブラウザーで確かめる:
+// チャンネルのボードから新しいスレッドを始める（docs/design-system.md・モック channel-board-new-thread）を実ブラウザーで確かめる:
 // 状態の頭の ＋ で、ボードの下にいつもの入力欄が行き先つきで開き、その列の先頭に置き場が開く／書くと置き場に 1 行目が出る／
 // 送ると置き場が回る印のカードになり、その状態のスレッドができる（入力欄は空で開いたまま）／Esc・× で閉じても下書きは残る／
 // 別の ＋ や行き先の札で、書きかけのまま行き先だけ移る／360 幅では ＋ と × が 44px、札は 32px、入力欄は画面の中。

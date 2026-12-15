@@ -1,4 +1,4 @@
-// prefs.json の computerUse（docs/specs/desktop.md「設定と会話のデータ」）。画面とサーバーで同じ検査と既定を使う。
+// prefs.json の computerUse（docs/specs/desktop.md）。画面とサーバーで同じ検査と既定を使う。
 // 形を検査して作り直す（知らない項目は捨てる）ので、画面から来た値をそのまま保存しない。
 // introduced（初回の案内を出したか）は設定ではなく内部の記録。保存してある値は残すが、設定の書き込み（validComputerUse）では受けない
 

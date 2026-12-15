@@ -14,16 +14,16 @@ try { config = JSON.parse(fs.readFileSync(target('config.json'), 'utf8')); } cat
 // Pleiad のシェルから引き継がれた変数（別のサーバーのポート・制御の口）を外す
 for (const key of Object.keys(process.env)) if (/^(AGENT_HOST_|PLEIAD_|AGENT_BROWSER_)/.test(key)) delete process.env[key];
 const env = {
-  AGENT_HOST_DATA: target('data'), AGENT_HOST_RUNTIME_DIR: target('runtime'), PLEIAD_BACKENDS: 'fake', PLEIAD_WORKTREES: 'off',
+  PLEIAD_DATA: target('data'), PLEIAD_RUNTIME_DIR: target('runtime'), PLEIAD_BACKENDS: 'fake', PLEIAD_WORKTREES: 'off',
   ...config.env,
 };
 for (const [key, value] of Object.entries(env)) { if (value === null) delete process.env[key]; else process.env[key] = String(value); }
 
 // 守り: 利用者のデータ置き場・実行場所を指していたら動かさない
 const inside = dir => { const rel = path.relative(home, path.resolve(dir)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
-if (!inside(process.env.AGENT_HOST_DATA) || !inside(process.env.AGENT_HOST_RUNTIME_DIR) || /[\\/]Programs[\\/]Ply[\\/]/i.test(process.execPath)) {
+if (!inside(process.env.PLEIAD_DATA) || !inside(process.env.PLEIAD_RUNTIME_DIR) || path.basename(process.execPath).toLowerCase() !== 'zdtestpleiad.exe') {
   console.error('[zdtest] refusing to run: the data or runtime dir is outside', home);
-  app.exit(2);
+  return app.exit(2);
 }
 
 app.setPath('userData', target('userdata'));
@@ -34,7 +34,7 @@ try {
 } catch { /* 取れなくても空きポートへ */ }
 
 // 利用者の Pleiad と同じ AUMID にならない（タスクバー・通知がまとまらない）ようにする
-const aumid = id => (id === 'jp.ply.desktop' ? 'jp.ply.zdtest' : id);
+const aumid = id => (id === 'dev.pleiad.desktop' ? 'test.pleiad.zdtest' : id);
 const setId = app.setAppUserModelId.bind(app);
 app.setAppUserModelId = id => setId(aumid(id));
 const setDetails = BrowserWindow.prototype.setAppDetails;
@@ -51,7 +51,7 @@ if (config.debugPort) {
 const note = (...parts) => { try { fs.appendFileSync(target('entry.log'), `${new Date().toISOString()} pid ${process.pid} ${parts.join(' ')}
 `); } catch { /* 記録できなくても動く */ } };
 note('start', process.execPath, process.argv.slice(1).join(' '), 'handover', process.env.PLEIAD_HANDOVER ?? '(default)', 'backends', process.env.PLEIAD_BACKENDS);
-console.warn('[zdtest] home', home, 'data', process.env.AGENT_HOST_DATA, 'runtime', process.env.AGENT_HOST_RUNTIME_DIR, 'handover', process.env.PLEIAD_HANDOVER ?? '(default)');
+console.warn('[zdtest] home', home, 'data', process.env.PLEIAD_DATA, 'runtime', process.env.PLEIAD_RUNTIME_DIR, 'handover', process.env.PLEIAD_HANDOVER ?? '(default)');
 if (config.debugPort) {
   const net = require('node:net');
   app.whenReady().then(() => setTimeout(() => {

@@ -51,7 +51,7 @@ const { attachComputerService, withPerMonitorDpi } = require('./computer/service
 const { loadWin32 } = require('./computer/win32.cjs');
 // macOS の層（Swift のヘルパーに頼む）
 const { loadMac } = require('./computer/mac.cjs');
-// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/specs/web.md「OS ごとの層」）
+// Chrome への接続（エージェントのブラウザー）の OS の層: 確認の窓を見つけて前に出す・閉じる（docs/specs/web.md）
 const { createChromeOs, attachChromeOs } = require('./chrome-os/index.cjs');
 const { attachChromePill } = require('./chrome-pill.cjs');
 const { createWorkerMessages } = require('./worker-messages.cjs');
@@ -184,7 +184,10 @@ function workerRequest(type, extra = {}, { timeoutMs = 10000 } = {}) {
     const id = ++requestId;
     const done = message => {
       if (message.type !== type || message.id !== id) return;
-      clearTimeout(timer); messages.off('message', done); resolve(message);
+      clearTimeout(timer); messages.off('message', done);
+      // 更新のために承認の依頼を取り下げたとき、数と種類を updater.log に残す（取り下げは元に戻さない。後で更新が別の理由で失敗しても追えるように）
+      if (type === 'update-lock' && message.ok && message.withdrawn?.count > 0) log(`update-lock: withdrew ${message.withdrawn.count} approval request(s) (${message.withdrawn.kinds.join(', ')}); the AI is told to ask again after the update`);
+      resolve(message);
     };
     const timer = setTimeout(() => { messages.off('message', done); reject(new Error(t('errors.runningCheckFailed'))); }, timeoutMs);
     messages.on('message', done); worker.postMessage({ ...extra, type, id });
@@ -220,8 +223,11 @@ async function abortAll(reason, onProgress) {
   }
 }
 
+/** 画面は端末に下書きを残し、サーバーへは 2〜3 秒だけ試す（web/ui/data/conversation-writes.mjs）。返事が来ないのは、端末に書けたか確かめられないときだけ */
+const DRAFT_REPLY_MS = 8_000;
 async function flushLifecycleDrafts() {
-  if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) throw new Error(t('lifecycle.drafts'));
+  // 窓が無い・読み込み中なら、画面の中に保存していない入力は無い
+  if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) return () => {};
   const contents = window.webContents;
   const id = randomUUID();
   const release = () => {
@@ -230,7 +236,7 @@ async function flushLifecycleDrafts() {
   };
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(t('lifecycle.drafts'))), 25_000);
+      const timer = setTimeout(() => reject(new Error(t('lifecycle.drafts'))), DRAFT_REPLY_MS);
       draftReply = { id, finish: (ok, error) => {
         clearTimeout(timer);
         if (ok) resolve();
@@ -456,7 +462,7 @@ async function chooseLinkedServer(portFile, queuedResumeVersion) {
   }
 }
 
-/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる（design.md §8） */
+/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる（design.md） */
 async function reloadWindow(next, portFile) {
   serverReady = next;
   origin = `http://127.0.0.1:${next.port}`;
@@ -897,7 +903,7 @@ async function boot() {
   // 記録は userData/logs/updater.log に残す。トークンと配信の署名付きの URL は伏せて書く（desktop/update-log.cjs）
   autoUpdater.logger = bootLogger = createUpdateLog(path.join(app.getPath('userData'), 'logs', 'updater.log'));
   for (const line of pendingServerLog.splice(0)) bootLogger.info?.(`[server] ${line}`);
-  // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md「自動更新」）
+  // Microsoft Store の版は Store が更新する。確認もダウンロードもしない（docs/microsoft-store.md）
   const pkg = require('../package.json');
   // 内部名を変える前の版の更新の置き場（%LOCALAPPDATA%\agent-host-updater）はもう使わないので消す（データには触れない）
   try { if (removeLegacyUpdaterCache({ packageName: pkg.name })) log('removed the legacy updater cache'); } catch { /* 片付けの失敗で起動を止めない */ }
@@ -943,7 +949,7 @@ async function boot() {
           throw new Error(retrying ? t('lifecycle.serverVersionRetry', versions) : t('lifecycle.serverVersionPending', versions));
         }
         if (quitting || exitInProgress || crashRestarting || serverSwitch?.replacing) throw new Error(t('update.busy'));
-        const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked) });
+        const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked), resumeQueued: Boolean(linked) }, { timeoutMs: 18000 });
         if (!result.ok) {
           blockers = Array.isArray(result.sessions) ? result.sessions : [];
           throw new Error(linked ? t('lifecycle.blocked', { reason: result.reason }) : t('update.blocked', { reason: result.reason }));

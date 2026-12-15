@@ -1,6 +1,6 @@
 // 互換の接続先のモデル ID の表示と検索（画面の各所と tests が読む。DOM に触らない）。
 //
-// 送る ID は一覧どおりのまま変えない。変えるのは表示だけ（docs/design.md「互換の接続先」）:
+// 送る ID は一覧どおりのまま変えない。変えるのは表示だけ（docs/design.md）:
 //   - 先頭の `anthropic/` は、その残りにさらに `/` を含むときだけ隠す。OpenRouter が Claude Code 向けの一覧で
 //     他社のモデルに付ける名前空間（`anthropic/deepseek/deepseek-v4.1-flash`）で、サーバー側で外される。
 //     OpenRouter の Claude 自体は `anthropic/claude-opus-5.5`（二重にならない）なので、そのまま出す

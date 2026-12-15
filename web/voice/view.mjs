@@ -1,4 +1,4 @@
-// 通話モードの部品（DOM）。承認済みの形（docs/design-system.md「通話モード」）: 背景と聞き取れなかった行。
+// 通話モードの部品（DOM）。承認済みの形（docs/design-system.md）: 背景と聞き取れなかった行。
 // 状態は持たない。index.mjs が engine の状態から paint を呼ぶ。字は辞書（ui:voice.*）から引く。
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';

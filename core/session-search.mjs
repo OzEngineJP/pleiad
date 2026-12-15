@@ -1,4 +1,4 @@
-// セッション検索（会話の本文まで）。画面・MCP・CLI が同じ search(input) を呼ぶ（docs/design.md「セッション検索」）。
+// セッション検索（会話の本文まで）。画面・MCP・CLI が同じ search(input) を呼ぶ（docs/design.md）。
 //
 // 方式: 本文はデータ置き場の別ファイル search-index.db（SQLite FTS5・2 字ずつの語。core/session-search-index.mjs）に持ち、
 // 語ごとに候補の発言を引いて、今までと同じ照合で確かめる（全部の語が字の連なりなら、候補がそのまま本物の一致なので確かめない）。

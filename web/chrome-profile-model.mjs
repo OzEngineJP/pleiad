@@ -1,4 +1,4 @@
-// Chrome・Edge のプロフィールの、画面とサーバーで共通の形（docs/specs/web.md「プロフィール」）。
+// Chrome・Edge のプロフィールの、画面とサーバーで共通の形（docs/specs/web.md）。
 // プロフィールは { browser: 'chrome' | 'edge', dir: フォルダー名 }。許可の記録などに 1 つの文字列で持つときは 'chrome:Profile 1'（profileKey）。
 // 画面の文字は持たない（サーバーも読む）。メニューの中身は web/chrome-profile-menu.mjs
 

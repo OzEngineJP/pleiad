@@ -57,7 +57,7 @@ const UNAVAILABLE = {
   ],
   // 画面が裏で回す読み取り・更新: 起動すると反映される（起こさない）
   'stopped.background': [
-    'app.reportSlow', 'channels.markRead', 'channels.pending', 'channels.threads', 'channels.wakePreview', 'drafts.load', 'drafts.save',
+    'app.reportSlow', 'app.userActive', 'channels.markRead', 'channels.pending', 'channels.threads', 'channels.wakePreview', 'drafts.load', 'drafts.save',
     'notifications.count', 'notifications.list', 'notifications.markRead', 'notifications.waits',
     'call.bot.list', 'call.candidates', 'call.pending', 'call.rooms', 'call.snapshot', 'call.signal', 'call.state',
     'sessions.markRead',

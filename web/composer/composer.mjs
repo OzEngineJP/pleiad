@@ -1,4 +1,4 @@
-// 入力欄の部品（docs/design-system.md「入力欄と上端」「入力欄の設定」「入力欄の待ち」）。Chats の会話の入力欄とスレッドの入力欄が同じものを使う。
+// 入力欄の部品（docs/design-system.md）。Chats の会話の入力欄とスレッドの入力欄が同じものを使う。
 // 持つもの: 字の欄（web/md-editor.mjs）・添付（web/composer/attachments.mjs）・書けない待ち（web/composer-wait.mjs）・高さ・キー
 // （Ctrl/⌘+Enter で送信、Ctrl/⌘+Shift+Enter で送信の日時の面）・送信の口・外から部品を差し込む口（送信の左のスロット）。
 // 設定のチップ・送信の日時・`/`・`!` は use〜 で後から差し込む（Chats は今までどおりの順で作るため。スレッドはまとめて差し込む）。

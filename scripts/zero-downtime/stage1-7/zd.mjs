@@ -1,4 +1,4 @@
-// 試験用のインストール版（build-installers.mjs で作った PleiadZdTest）を、本物のインストーラー・electron-updater・NSIS で動かす部品。
+// 試験用のインストール版（build-installers.mjs で作った ZdTestPleiad）を、本物のインストーラー・electron-updater・NSIS で動かす部品。
 // 利用者のインストール版には触れない（lib.mjs の assertIsolated が、使う前に名前・場所・ポートが重ならないことを確かめる）。
 import fs from 'node:fs';
 import http from 'node:http';

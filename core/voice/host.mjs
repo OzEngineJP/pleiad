@@ -1,4 +1,4 @@
-// 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/specs/web.md「構成」。
+// 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/specs/web.md。
 //
 //   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。?mode=notes はノートテイカー（notes-session.mjs。払う先は個人）。
 //                               ?mode=call はチャンネルの通話の声（call-voice.mjs。書き起こしと bot の声）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、

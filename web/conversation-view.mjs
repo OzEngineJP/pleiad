@@ -355,7 +355,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   // ---------------------------------------------------------------- 送った発言の行（途中送信の配達。server の userMessage.pending / delivered）
   //
   // 受理（吹き出しを出す）と「エージェントに渡った」は別の瞬間。渡るまでの間だけ、吹き出しの下に
-  // 回る弧と一言を出す（docs/design-system.md §6。印は待っている間しか DOM に置かない）。
+  // 回る弧と一言を出す（docs/design-system.md。印は待っている間しか DOM に置かない）。
   // 渡ったら「AIへ送信済み」に戻し、渡らないままターンが終わったら、次のターンで答えることを言う。
   const NO_VOICE = { isVoice: () => false, owns: () => false, adopt() {}, mark: () => false, queued() {} };
   const voiceDelivery = hooks.voiceDelivery ?? NO_VOICE;   // 声で送った発言の配送の一行（web/voice/delivery.mjs）。入力欄から送った発言の言い方は変えない
@@ -419,7 +419,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   const clearDeliveryTimer = (row) => clearTimeout(deliveryTimers.get(row));
 
   /**
-   * 渡っていない発言の吹き出しの下を、送信待ち・保留・結果不明・送れなかったの姿にする（docs/design-system.md「送信の表示」）。
+   * 渡っていない発言の吹き出しの下を、送信待ち・保留・結果不明・送れなかったの姿にする（docs/design-system.md）。
    * 送信待ちと保留は薄い面にして会話の一番下へ並べる。押したら opts.act の動きをして、取り消し・編集なら吹き出しを会話から下げる
    * @param {HTMLElement} row 発言の行（.mw）
    * @param {'queued'|'paused'|'unknown'|'failed'} kind
@@ -709,7 +709,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         if (ev.outcome === "ok") { hooks.onTurnOk?.(); return; }
         closeTurnEl();
         // 作業中の設定の変更のために止めた（すぐ新しい設定で続く）。止めたことは出さず、「変えました」の跡の行だけを残す
-        // （docs/design-system.md「作業中の設定の変更」）
+        // （docs/design-system.md）
         if (ev.outcome === 'aborted' && ev.reason === 'settings') return;
         // 中断の一行は保存された状態と同じ形で描く（paintInterruptLine が二重に出さない）
         if (ev.outcome === "aborted" || ev.outcome === 'limited') hooks.paintInterruptLine({ at: ev.at ?? Date.now(),

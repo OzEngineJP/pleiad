@@ -43,7 +43,7 @@ export const elapsed = (when) => fmt.elapsed(when);
 /** 相対時刻。「たった今」「3分前」。一覧の行と候補の補足に */
 export const relTime = (when) => fmt.relative(when);
 
-/** 「…」の絵（行・見出しの操作。右クリックのメニューと同じ中身を開くボタンに置く）。縦の 3 点（⋮。docs/design-system.md「「…」の形」） */
+/** 「…」の絵（行・見出しの操作。右クリックのメニューと同じ中身を開くボタンに置く）。縦の 3 点（⋮。docs/design-system.mdの形」） */
 export function dotsIcon() {
   return glyph([5, 12, 19].map(cy => ({ cx: 12, cy, r: 1.2 })));
 }
