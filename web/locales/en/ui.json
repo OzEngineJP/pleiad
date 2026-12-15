@@ -599,6 +599,8 @@
         "signingIn": "Sign in in your browser",
         "cancel": "Cancel",
         "signInFailed": "Couldn't sign in",
+        "saveFailed": "Authentication succeeded, but Pleiad couldn't save your sign-in information on this PC.",
+        "undecryptable": "Pleiad couldn't decrypt your saved sign-in information. Sign in again.",
         "tryAgain": "Try again",
         "providerGoogle": "Signed in with Google",
         "providerApple": "Signed in with Apple",

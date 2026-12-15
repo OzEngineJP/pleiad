@@ -111,7 +111,12 @@ export function parentPortCipher(port, { timeoutMs = 10000, connectWaitMs = 5 * 
     if (!waiting.has(data.id)) return;
     const entry = waiting.get(data.id);
     waiting.delete(data.id); clearTimeout(entry.timer); clearTimeout(entry.waitTimer);
-    if (data.ok) entry.resolve(data.value); else entry.reject(new Error(data.error || t('secrets.cryptoFailed')));
+    if (data.ok) entry.resolve(data.value);
+    else {
+      const error = new Error(data.error || t('secrets.cryptoFailed'));
+      if (entry.message.op === 'decrypt') error.code = 'SECRET_UNDECRYPTABLE';
+      entry.reject(error);
+    }
     recovered();
   });
   // 口が false を返すのは、つながっていないとき（parentPort は何も返さず、いつも送れる）
@@ -223,16 +228,31 @@ export function createSecretStore({ file, cipher = plainCipher }) {
     }
     throw new Error(t('secrets.unknownFormat'));
   }
-  async function seal(value) {
+  async function seal(value, previous) {
     const text = JSON.stringify(value);
     const state = await cipher.status();
     if (state.encrypted) return { enc: 'safeStorage', data: await cipher.encrypt(text), at: new Date().toISOString() };
+    if (previous?.enc === 'safeStorage') throw Object.assign(new Error(t('secrets.locked')), { code: 'SECRET_LOCKED' });
     return { enc: 'plain', data: text, at: new Date().toISOString() };
   }
   function serial(fn) {
     const run = queue.catch(() => {}).then(fn);
     queue = run;
     return run;
+  }
+  // 置き換えと削除には古い値の復号が要らない。
+  function write(key, fn, readPrevious = false) {
+    return serial(() => withFileLock(lock, async () => {
+      const data = await readFile();
+      const before = readPrevious ? structuredClone(await open(data.entries[key])) : undefined;
+      const after = await fn(before);
+      if (after === undefined) {
+        if (!Object.hasOwn(data.entries, key)) return;
+        delete data.entries[key];
+      } else data.entries[key] = await seal(after, data.entries[key]);
+      await writeFile(data);
+      return after;
+    }));
   }
   return {
     file,
@@ -255,28 +275,9 @@ export function createSecretStore({ file, cipher = plainCipher }) {
       return Object.keys((await readFile()).entries).filter(k => k.startsWith(prefix));
     },
     /** 読んで・変えて・書くを 1 回の排他の中でやる。fn が undefined を返したら消す */
-    update(key, fn) {
-      return serial(() => withFileLock(lock, async () => {
-        const data = await readFile();
-        const before = await open(data.entries[key]);
-        const after = await fn(before === undefined ? undefined : structuredClone(before));
-        if (after === undefined) delete data.entries[key];
-        else data.entries[key] = await seal(after);
-        await writeFile(data);
-        return after;
-      }));
-    },
-    set(key, value) { return this.update(key, () => value); },
-    /** 消すだけなら復号は要らない（復号できない起動でも消せる） */
-    delete(key) {
-      return serial(() => withFileLock(lock, async () => {
-        const data = await readFile();
-        if (!Object.hasOwn(data.entries, key)) return undefined;
-        delete data.entries[key];
-        await writeFile(data);
-        return undefined;
-      }));
-    },
+    update(key, fn) { return write(key, fn, true); },
+    set(key, value) { return write(key, () => value); },
+    delete(key) { return write(key, () => undefined); },
     /**
      * 平文で残っている項目を暗号化し直す。暗号化できる起動になったとき（npm start で作った後に Pleiad デスクトップで開いた、
      * Linux で鍵束が使えるようになった、など）に起動時に 1 回呼ぶ。暗号化できない起動では何もしない。

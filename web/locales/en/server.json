@@ -1641,6 +1641,7 @@
   "plus": {
     "signedIn": "Signed in. You can close this tab.",
     "signInFailed": "Couldn't sign in.",
+    "saveFailed": "Authentication succeeded, but Pleiad couldn't save your sign-in information on this PC.",
     "maintenance": "Pleiad Plus is under maintenance",
     "needsUpdate": "Update Pleiad to continue",
     "unreachable": "Couldn't reach the server",

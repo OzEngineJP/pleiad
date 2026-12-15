@@ -596,6 +596,8 @@
         "signingIn": "ブラウザーでログインしてください",
         "cancel": "やめる",
         "signInFailed": "ログインできませんでした",
+        "saveFailed": "認証には成功しましたが、この PC にログイン情報を保存できませんでした。",
+        "undecryptable": "保存したログイン情報を復号できません。もう一度ログインしてください。",
         "tryAgain": "もう一度",
         "providerGoogle": "Google でログイン",
         "providerApple": "Apple でログイン",

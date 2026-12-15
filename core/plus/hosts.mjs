@@ -230,7 +230,10 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
 
   function fail(e, hostId) {
     // ネットの誤り・5xx・残った 422 は error。1 分おきにやり直す
-    log(`plus host: ${e?.code ?? 'error'} (${e?.status ?? '-'})`);
+    const reason = e?.code === 'SECRET_UNDECRYPTABLE' ? 'could not decrypt host credentials'
+      : e?.code === 'SECRET_LOCKED' ? 'secret storage unavailable'
+      : e?.code === 'SECRET_FILE_BROKEN' ? 'invalid secret file' : 'registration failed';
+    log(`plus host: ${e?.code ?? 'error'} (${e?.status ?? '-'}) ${reason}`);
     setHost({ state: 'error', hostId, error: { code: e?.code ?? 'error' } });
     retryTimer = timers.setTimeout(() => { retryTimer = null; void maybeRegister(); }, retryMs);
     retryTimer?.unref?.();

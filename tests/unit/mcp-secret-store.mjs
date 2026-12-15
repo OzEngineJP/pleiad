@@ -50,6 +50,19 @@ export default async function (t) {
     try { await locked.get('mcp:a:oauth'); } catch (e) { lockedError = e; }
     t.ok('暗号化済みの値は npm start では復号できないと分かる', lockedError?.code === 'SECRET_LOCKED', lockedError?.message);
 
+    const file = path.join(tmp, 'replace.json');
+    const original = createSecretStore({ file, cipher });
+    await original.set('item', { revision: 1 });
+    const storage = fakeSafeStorage();
+    storage.decryptString = () => { throw new Error('different key'); };
+    const changed = createSecretStore({ file, cipher: parentPortCipher(portPair(createSecretHandler({ safeStorage: storage, platform: 'win32' }))) });
+    const failed = await changed.update('item', () => null).catch(e => e.code);
+    t.ok('復号できない値の更新は専用の理由で失敗し、元の値が残る', failed === 'SECRET_UNDECRYPTABLE' && (await original.get('item')).revision === 1);
+    await changed.set('item', { revision: 2 });
+    t.ok('古い値を復号できなくても上書きできる', (await original.get('item')).revision === 2);
+    const unavailableStore = createSecretStore({ file, cipher: plainCipher });
+    t.ok('暗号化できないときは平文で上書きしない', await unavailableStore.set('item', {}).catch(e => e.code) === 'SECRET_LOCKED');
+
     // ---- Linux の basic_text は暗号化とみなさない
     const linux = createSecretHandler({ safeStorage: fakeSafeStorage({ backend: 'basic_text' }), platform: 'linux' });
     const basic = linux({ type: 'secret', id: 1, op: 'status' });
