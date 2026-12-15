@@ -1,3 +1,5 @@
+import fsSync from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -133,6 +135,63 @@ export default async function (t) {
     t.ok('デーモンが一度も起きていない古い置き場は消し、新しいものは残す', !(await exists(unusedOld)) && await exists(unusedNew));
     t.ok('当たらないソケットの置き場は、空で古いものだけ消す（新旧両方の名前）', !(await exists(legacyEmptyOld)) && !(await exists(currentEmptyOld)) && await exists(emptyNew) && await exists(path.join(busyForeign, 'ply-x.pid')));
     t.ok('掃除の数を返し、プロセスの一覧は 1 回だけ引く', result.stopped === 2 && result.removed === 2 && result.unused === 1 && result.empty === 2 && listed === 1, JSON.stringify({ result, listed }));
+
+    // 新旧の置き場の片方を読めなくても、別の会話の掃除は進む。
+    const isolated = path.join(dataDir, 'read-error');
+    const config = id => path.dirname(browserConfigFile(isolated, id));
+    const current = browserSocketDirectory(config('resume'));
+    const blocked = browserSocketDirectory(config('blocked'));
+    const unused = browserSocketDirectory(config('unused'));
+    const legacy = dir => process.platform === 'win32'
+      ? path.join(path.dirname(dir), path.basename(dir).replace(/^pleiad-ab-/, 'ply-ab-'))
+      : path.join(path.dirname(path.dirname(dir)), path.basename(path.dirname(dir)).replace(/^pleiad-ab-/, 'ply-ab-'), path.basename(dir));
+    const roots = [...new Set([path.dirname(current), path.dirname(legacy(current))])];
+    for (const id of ['resume', 'blocked', 'unused', 'gone']) await fs.mkdir(config(id), { recursive: true });
+    const fixtures = [current, blocked, unused, legacy(current), legacy(blocked), legacy(unused)];
+    for (const dir of fixtures) {
+      socketDirs.add(dir);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.utimes(dir, old, old);
+    }
+    const target = path.join(current, sessionName(config('resume')) + '.target');
+    await fs.writeFile(target, 'tab');
+    const unreadable = new Set([legacy(current), legacy(blocked)]);
+    const read = fsSync.readdirSync;
+    const list = fs.readdir;
+    let attempts = 0;
+    try {
+      // 一時領域の一覧にはこの試験が作った名前だけを返す。
+      fs.readdir = async (dir, ...args) => roots.includes(dir)
+        ? fixtures.filter(file => path.dirname(file) === dir).map(file => path.basename(file))
+        : list(dir, ...args);
+      fsSync.readdirSync = (dir, ...args) => {
+        if (!unreadable.has(dir)) return read(dir, ...args);
+        attempts++;
+        throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      };
+      syncBuiltinESMExports();
+      const resumed = browserSocketDirectory(config('resume'));
+      t.ok('新名にタブがあれば旧名を読まずに再開する', resumed === current && attempts === 0);
+      t.ok('旧名を確認できない間は明示的な片付けでも新名のタブを消さない',
+        await discardBrowserEnvironment({ dataDir: isolated, sessionId: 'resume', ...fakes }) === false && await exists(target));
+      t.ok('旧名が読めないときターン終了時に空の新名と設定を消さない',
+        await settleBrowserEnvironment({ dataDir: isolated, sessionId: 'blocked', ...fakes }) === false && await exists(blocked));
+      const sweepOptions = { dataDir: isolated, sessions: ['resume', 'unused'], socketRoot: roots, ...fakes };
+      const sweep = await sweepBrowserEnvironments(sweepOptions);
+      t.ok('旧名が読めない会話は設定と新旧の置き場を残し、ほかの掃除を続ける',
+        attempts > 0 && sweep.removed === 1 && sweep.kept === 3 && !(await exists(config('gone')))
+        && await exists(config('blocked')) && await exists(blocked) && await exists(legacy(blocked))
+        && await exists(target) && await exists(legacy(current)), JSON.stringify(sweep));
+      unreadable.clear();
+      const retry = await sweepBrowserEnvironments(sweepOptions);
+      t.ok('読み取りが戻れば次の掃除で保留した会話を片付ける', retry.removed === 1 && !(await exists(config('blocked'))));
+      t.ok('新名を保護しても同じハッシュの空の旧名は掃除する',
+        await exists(unused) && !(await exists(legacy(unused))) && await exists(target) && !(await exists(legacy(current))));
+    } finally {
+      fs.readdir = list;
+      fsSync.readdirSync = read;
+      syncBuiltinESMExports();
+    }
 
     // ---- 委譲の子が止まったら ended を呼ぶ（依頼元の会話には呼ばない）
     const tasksDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-ab-tasks-'));
