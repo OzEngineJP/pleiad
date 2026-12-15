@@ -97,6 +97,10 @@ jobs:
           - { os: windows-latest, node: "22.16", shard: 3, shards: 3 }
     name: test (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ${{ matrix.os }}
+    # 未署名の事前生成と Windows の 3 台目は同じ枠を使う。順番は問わない。
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && matrix.os == 'windows-latest' && matrix.shard == 3 && format('windows-beta-{0}', github.sha) || format('suite-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -116,8 +120,17 @@ jobs:
         if: matrix.os == 'windows-latest' && matrix.shard == 1
         timeout-minutes: 5
         run: node scripts/release-ui-smoke.mjs --source
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && (github.event_name != 'merge_group' || vars.PLY_WINDOWS_SIGNING != 'none')
         run: node tests/run.mjs --jobs 4 --retry-failed 1 --shard ${{ matrix.shard }}/${{ matrix.shards }} --timings temporary/test-timings.json
+      # 生成と枠を共用する 3 台目の分を軽くする。5 分割を (1,4) (2,5) (3) に割り当てる。
+      - if: runner.os == 'Windows' && github.event_name == 'merge_group' && vars.PLY_WINDOWS_SIGNING == 'none'
+        shell: bash
+        run: |
+          status=0
+          for ((i=${{ matrix.shard }}; i<=5; i+=3)); do
+            node tests/run.mjs --jobs 4 --retry-failed 1 --shard "$i/5" --timings "temporary/test-timings-$i.json" || status=$?
+          done
+          exit "$status"
       # Node.js 24 の後半だけ日本時間にして、UTC と日本時間のずれも検出する。
       - if: runner.os == 'Linux'
         shell: bash
@@ -137,8 +150,7 @@ jobs:
           name: test-timings-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard }}
           path: |
             temporary/test-timings.json
-            temporary/test-timings-1.json
-            temporary/test-timings-2.json
+            temporary/test-timings-*.json
           if-no-files-found: warn
           retention-days: 30
 

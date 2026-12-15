@@ -13,8 +13,17 @@ if (!$unsigned) {
 }
 # Update feed baked into the app. Upload destination (GH_REPO) is chosen separately by publish-evaluation.ps1.
 if (!$env:PLY_RELEASE_REPOSITORY) { $env:PLY_RELEASE_REPOSITORY = 'OzEngineJP/pleiad' }
-& npm.cmd run desktop:dist -- --config electron-builder.release.cjs --win --x64 --publish never "--config.directories.output=$OutputDirectory"
-if ($LASTEXITCODE -ne 0) { throw 'Evaluation build failed.' }
+$prepared = $false
+if ($unsigned -and $env:CHECK_WINDOWS_BETA -eq 'true' -and $OutputDirectory -eq 'dist-desktop') {
+  $result = & node.exe scripts/windows-beta.mjs accept
+  $prepared = $LASTEXITCODE -eq 0 -and $result -ceq 'Verified unsigned Windows beta'
+}
+if ($prepared) {
+  Write-Output 'Using verified unsigned Windows beta installers.'
+} else {
+  & npm.cmd run desktop:dist -- --config electron-builder.release.cjs --win --x64 --publish never "--config.directories.output=$OutputDirectory"
+  if ($LASTEXITCODE -ne 0) { throw 'Evaluation build failed.' }
+}
 $artifacts = @((Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.exe')) + @((Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter 'Pleiad.exe'))
 if ($artifacts.Count -lt 2) { throw 'Missing installer or packaged executable.' }
 $artifacts += & "$PSScriptRoot/verify-speech.ps1" $OutputDirectory

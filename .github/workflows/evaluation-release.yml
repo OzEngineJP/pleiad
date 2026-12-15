@@ -550,10 +550,12 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     defaults:
       run:
         shell: powershell
     env:
+      BASE_SHA: ${{ github.event.before }}
       RELEASE_TAG: ${{ needs.source.outputs.tag }}
       RELEASE_MODE: ${{ needs.source.outputs.mode }}
       RELEASE_SINCE: ${{ needs.source.outputs.since }}
@@ -598,6 +600,17 @@ jobs:
           if ("v$version" -cne $env:RELEASE_TAG -and "alpha-v$version" -cne $env:RELEASE_TAG) { throw 'Tag must match package version' }
           git diff --exit-code -- web/release-info.json
           if ($LASTEXITCODE -ne 0) { throw 'Commit the output of npm run release:prepare before tagging' }
+      # 既存の準備中だけ先行取得する。ビルドに間に合わなければ待たない。
+      - name: Fetch unsigned Windows beta
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.RELEASE_MODE == 'auto' && vars.PLY_WINDOWS_SIGNING == 'none'
+        continue-on-error: true
+        env:
+          ARCHIVE_TOKEN: ${{ github.token }}
+        run: |
+          $env:BETA_STAGE = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $env:BETA_STAGE -ErrorAction Stop | Out-Null
+          "BETA_STAGE=$env:BETA_STAGE" >> $env:GITHUB_ENV
+          Start-Process -FilePath node.exe -ArgumentList 'scripts/windows-beta.mjs','fetch' -WindowStyle Hidden
       - name: Configure isolated test paths
         run: |
           $testTemp = Join-Path $env:RUNNER_TEMP 'ply-tests'
@@ -662,6 +675,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PLY_WINDOWS_SIGNING: none
+          CHECK_WINDOWS_BETA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.RELEASE_MODE == 'auto' }}
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG -BuildOnly
       - name: Verify Windows executable architectures
         run: node release-prep/scripts/verify-windows-architectures.mjs dist-desktop

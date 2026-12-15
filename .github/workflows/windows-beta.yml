@@ -1,0 +1,75 @@
+name: Unsigned Windows beta
+on:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+permissions:
+  contents: read
+
+# Only this job can produce an artifact in this run. Never put tests or signing here.
+jobs:
+  package:
+    if: github.run_attempt == 1 && vars.PLY_WINDOWS_SIGNING == 'none'
+    runs-on: windows-latest
+    timeout-minutes: 7
+    concurrency:
+      group: windows-beta-${{ github.sha }}
+      queue: max
+    env:
+      PLY_WINDOWS_SIGNING: none
+      BASE_SHA: ${{ github.event.merge_group.base_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: eligible
+        shell: bash
+        run: |
+          if git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/windows-beta.yml scripts/windows-beta.mjs; then
+            node scripts/windows-beta.mjs eligible
+          fi
+      - if: steps.eligible.outputs.ok == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16'
+          package-manager-cache: false
+      - id: plan
+        if: steps.eligible.outputs.ok == 'true'
+        run: node scripts/release-version.mjs plan --sha $env:GITHUB_SHA --before $env:BASE_SHA
+      - name: Prepare unsigned build
+        if: steps.plan.outputs.release == 'true'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.plan.outputs.tag }}
+          RELEASE_SINCE: ${{ steps.plan.outputs.since }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node scripts/release-version.mjs stamp --tag $env:RELEASE_TAG --sha $env:GITHUB_SHA
+          npm ci
+          node scripts/prepare-electron.mjs --release
+          $koffi = (Get-Content node_modules/koffi/package.json -Raw | ConvertFrom-Json).version
+          $sherpa = (Get-Content node_modules/sherpa-onnx-node/package.json -Raw | ConvertFrom-Json).version
+          npm install --no-save --force "@koromix/koffi-win32-arm64@$koffi" "sherpa-onnx-win-arm64@$sherpa"
+      - id: build
+        if: steps.plan.outputs.release == 'true'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.plan.outputs.tag }}
+          RELEASE_SINCE: ${{ steps.plan.outputs.since }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./scripts/build-evaluation.ps1
+          node scripts/windows-beta.mjs name
+      - if: steps.build.outputs.name != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.build.outputs.name }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            dist-desktop/*.exe
+            dist-desktop/*.blockmap
+            dist-desktop/latest.yml
+            dist-desktop/builder-effective-config.yaml

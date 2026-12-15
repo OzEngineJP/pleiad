@@ -17,4 +17,6 @@ enforced_by:
 
 ## 守り方
 
-`release` を使うワークフローを足す・変える PR では、GitHub の Settings の Environments で、許可された参照が main と `v*` タグだけのままかを配布管理者が実際に確かめる。ワークフローの記述は試験で読めるが、GitHub 側の設定はリポジトリから確認できない。`alpha-v*` のタグと `integ/*` のブランチの ruleset は、`scripts/release-alpha-guard.mjs` が α を出す前に読んで確かめる。
+`release` を使う処理を追加・変更する PR では、配布管理者が GitHub の Settings → Environments で main と `v*` タグだけを許していることを確認する。α の前に `scripts/release-alpha-guard.mjs` が `alpha-v*` と `integ/*` の ruleset を調べる。
+
+Windows の自動 β は、署名なしの場合だけ、秘密を持たない読み取り専用の `merge_group` で事前生成できる。main が取り込み前と同じ生成定義・依存関係、同じコミットの専用ジョブの初回成功、GitHub の生成物 ID・ハッシュ、版・前回タグ・原稿・同梱情報を照合する。間に合わない場合や不一致は従来どおり作る。署名には使わず、配布前の検査は省かない。
