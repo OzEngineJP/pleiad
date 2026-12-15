@@ -24,7 +24,7 @@
 		B17400000000000000000005 /* HostViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000005 /* HostViewController.swift */; };
 		B1740000000000000000000C /* PlusBilling.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1740000000000000000000C /* PlusBilling.swift */; };
 		B17400000000000000000007 /* ShellTexts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000007 /* ShellTexts.swift */; };
-		B17400000000000000000008 /* plyremote.js in Resources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000008 /* plyremote.js */; };
+		B17400000000000000000008 /* pleiad-remote.js in Resources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000008 /* pleiad-remote.js */; };
 		B17400000000000000000009 /* PlusStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000009 /* PlusStore.swift */; };
 		B1740000000000000000000A /* PlusManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1740000000000000000000A /* PlusManager.swift */; };
 		B1740000000000000000000B /* PleiadPlusPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1740000000000000000000B /* PleiadPlusPlugin.swift */; };
@@ -84,7 +84,7 @@ E17400000000000000000306 = {isa = PBXTargetDependency; target = 504EC3031FED7965
 		A17400000000000000000005 /* HostViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostViewController.swift; sourceTree = "<group>"; };
 		A1740000000000000000000C /* PlusBilling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlusBilling.swift; sourceTree = "<group>"; };
 		A17400000000000000000007 /* ShellTexts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellTexts.swift; sourceTree = "<group>"; };
-		A17400000000000000000008 /* plyremote.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = plyremote.js; sourceTree = "<group>"; };
+		A17400000000000000000008 /* pleiad-remote.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = pleiad-remote.js; sourceTree = "<group>"; };
 		A17400000000000000000009 /* PlusStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlusStore.swift; sourceTree = "<group>"; };
 		A1740000000000000000000A /* PlusManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlusManager.swift; sourceTree = "<group>"; };
 		A1740000000000000000000B /* PleiadPlusPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PleiadPlusPlugin.swift; sourceTree = "<group>"; };
@@ -150,7 +150,7 @@ A17400000000000000000305,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
-				A17400000000000000000008 /* plyremote.js */,
+				A17400000000000000000008 /* pleiad-remote.js */,
 				A17400000000000000000007 /* ShellTexts.swift */,
 				A17400000000000000000005 /* HostViewController.swift */,
 				A17400000000000000000004 /* QRScannerPlugin.swift */,
@@ -291,7 +291,7 @@ E17400000000000000000300 /* AppTests */,
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 B17400000000000000000304 /* PrivacyInfo.xcprivacy in Resources */,
 				B17400000000000000000200 /* InfoPlist.strings in Resources */,
-				B17400000000000000000008 /* plyremote.js in Resources */,
+				B17400000000000000000008 /* pleiad-remote.js in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,

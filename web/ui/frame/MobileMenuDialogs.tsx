@@ -35,12 +35,12 @@ export interface MobilePlusState {
   displayNameEditable?: boolean;
 }
 
-/** 殻の表示名の口（Android の HostActivity・iOS の plyremote.js）。null は初期値（アカウントの名前）に戻す。古い殻には無い */
+/** 殻の表示名の口（Android の HostActivity・iOS の pleiad-remote.js）。null は初期値（アカウントの名前）に戻す。古い殻には無い */
 export interface MobileProfileBridge {
   set: (displayName: string | null) => Promise<{ displayName?: string | null; status?: number } | null>;
 }
 
-/** 殻のプロフィール画像の口（Android の HostActivity・iOS の plyremote.js）。古い殻には無い */
+/** 殻のプロフィール画像の口（Android の HostActivity・iOS の pleiad-remote.js）。古い殻には無い */
 export interface MobileAvatarBridge {
   image: (version: number) => Promise<{ src?: string | null } | null>;
   set: (image: string) => Promise<{ avatarVersion?: number | null; status?: number } | null>;

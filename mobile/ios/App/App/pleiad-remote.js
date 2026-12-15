@@ -1,11 +1,11 @@
 // ホストの main frame 用の口。アプリがオリジン・受信関数名・端末情報を埋める。
 (() => {
-  const ORIGIN = __PLY_ORIGIN__;
+  const ORIGIN = __PLEIAD_ORIGIN__;
   if (window.top !== window || window.opener || window.origin !== ORIGIN || window.pleiadRemote || window.plyRemote) return;
   const handlers = window.webkit && window.webkit.messageHandlers;
   const bridge = handlers && handlers.plyRemoteBridge;
   if (!bridge) return;
-  const info = __PLY_INFO__;
+  const info = __PLEIAD_INFO__;
   const listeners = new Set();
   const accountListeners = new Set();
   let last = null;
@@ -18,7 +18,7 @@
     else if (m && m.type === 'account') { lastAccount = m.state; for (const fn of accountListeners) { try { fn(lastAccount); } catch (_) {} } }
     else if (m && m.kind === 'reply' && waiting.has(m.id)) { const done = waiting.get(m.id); waiting.delete(m.id); done(m.result); }
   };
-  Object.defineProperty(window, __PLY_RECEIVER__, { value: receive, writable: false, configurable: false, enumerable: false });
+  Object.defineProperty(window, __PLEIAD_RECEIVER__, { value: receive, writable: false, configurable: false, enumerable: false });
   const post = (type, extra) => bridge.postMessage(JSON.stringify(Object.assign({ type }, extra || {})));
   const ask = (type, extra) => new Promise((resolve) => {
     const id = ++nextId;

@@ -5,6 +5,8 @@ import { xml, androidStrings, plist } from '../lib/platform-xml.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { mock } from 'node:test';
+import { runIOSHostScript } from '../lib/ios-host-script.mjs';
 import { fileURLToPath } from 'node:url';
 import { remoteInfo, badgeView, inMobileShell, shellPassesVoice, shellAllowsCallCamera, SHELL_CALL_CAMERA } from '../../web/remote-shell.mjs';
 
@@ -145,8 +147,7 @@ export default async function (t) {
   // iOS の WebView が与える値をグローバルに置き、配布するスクリプト全体を実行する。
   const messages = [];
   function run(window) {
-    vm.runInNewContext(read('mobile/ios/App/App/plyremote.js'), { window, __PLY_RECEIVER__: 'receive',
-      __PLY_ORIGIN__: 'https://host.example', __PLY_INFO__: { hostId: 'h' }, setTimeout() {} });
+    runIOSHostScript(window, 'https://host.example', 'receive', { hostId: 'h' });
   }
   function inject(overrides) {
     const window = { origin: 'https://host.example', webkit: { messageHandlers: {
@@ -171,12 +172,20 @@ export default async function (t) {
   t.ok('iOS の通話とカメラ', Object.isFrozen(api) && shellPassesVoice(api) && api.voice === true && api.call === SHELL_CALL_CAMERA && api.call === 2);
   api.setTheme(true, { top: 'red', bottom: 'blue' });
   t.ok('画面の上下の色を通知', messages.at(-1).top === 'red' && messages.at(-1).bottom === 'blue');
-  for (const displayName of ['sample', null]) {
-    const pending = api.account.profile.set(displayName);
-    const request = messages.at(-1);
-    t.ok('表示名の設定とリセット', request.type === 'account.profile.set' && request.displayName === displayName);
-    window.receive(JSON.stringify({ kind: 'reply', id: request.id, result: { status: 200 } }));
-    t.ok('対応する要求の応答を返す', (await pending).status === 200);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    for (const displayName of ['sample', null]) {
+      const pending = api.account.profile.set(displayName);
+      const request = messages.at(-1);
+      t.ok('表示名の設定とリセット', request.type === 'account.profile.set' && request.displayName === displayName);
+      window.receive(JSON.stringify({ kind: 'reply', id: request.id, result: { status: 200 } }));
+      t.ok('対応する要求の応答を返す', (await pending).status === 200);
+    }
+    const unanswered = api.account.profile.set('timeout');
+    mock.timers.tick(120_000);
+    t.ok('応答がない要求はタイムアウトで null を返す', await unanswered === null);
+  } finally {
+    mock.timers.reset();
   }
   const androidPlus = read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`);
   const iosPlus = read('mobile/ios/App/App/PlusManager.swift');

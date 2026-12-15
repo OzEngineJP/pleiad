@@ -86,18 +86,18 @@ final class ShellBridgeTests: XCTestCase {
     }
 
     func testHostScriptFillsInLiterals() {
-        let template = "const ORIGIN = __PLY_ORIGIN__; const info = __PLY_INFO__; window[__PLY_RECEIVER__] = 1;"
-        let s = ShellBridge.hostScript(template: template, info: ["hostName": "a\"b</script>\u{2028}"],
+        let template = "const ORIGIN = __PLEIAD_ORIGIN__; const info = __PLEIAD_INFO__; window[__PLEIAD_RECEIVER__] = 1;"
+        let s = ShellBridge.hostScript(template: template, info: ["hostName": "a\"b\n</script>\u{2028}"],
                                        origin: "http://127.0.0.1:51234", receiver: "__ply_r_abc")
-        XCTAssertEqual(s, "const ORIGIN = \"http://127.0.0.1:51234\"; const info = {\"hostName\":\"a\\\"b</script>\\u2028\"}; window[\"__ply_r_abc\"] = 1;")
-        XCTAssertFalse(s.contains("__PLY_"))
+        XCTAssertEqual(s, "const ORIGIN = \"http://127.0.0.1:51234\"; const info = {\"hostName\":\"a\\\"b\\n</script>\\u2028\"}; window[\"__ply_r_abc\"] = 1;")
+        XCTAssertFalse(s.contains("__PLEIAD_"))
         let d = ShellBridge.deliver(receiver: "__ply_r_abc", message: ["type": "status"])
         XCTAssertEqual(d, "(() => { const f = window[\"__ply_r_abc\"]; if (typeof f === 'function') f(\"{\\\"type\\\":\\\"status\\\"}\"); })()")
     }
 
     // info は手を加えずにそのまま埋める（Plus の購入の導線を隠すのは shell: 'mobile' で、OS では分けない）
     func testHostScriptPassesThePlatformMarker() {
-        let s = ShellBridge.hostScript(template: "const info = __PLY_INFO__;", info: ["hostId": "h1", "platform": "ios"],
+        let s = ShellBridge.hostScript(template: "const info = __PLEIAD_INFO__;", info: ["hostId": "h1", "platform": "ios"],
                                        origin: "http://127.0.0.1:51234", receiver: "__ply_r_abc")
         XCTAssertTrue(s.contains("\"platform\":\"ios\""), s)
     }

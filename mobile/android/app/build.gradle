@@ -12,8 +12,8 @@ def plyVersionName = project.findProperty('plyVersionName') ?: new groovy.json.J
 def pleiadPlusApi = project.findProperty('pleiadPlusApi') ?: 'https://api.pleiad.dev'
 
 // Pleiad: release signing comes from the environment; without PLY_ANDROID_KEYSTORE the release build stays unsigned
-def plyKeystore = System.getenv('PLY_ANDROID_KEYSTORE')
-if (plyKeystore) {
+def releaseKeystorePath = System.getenv('PLY_ANDROID_KEYSTORE')
+if (releaseKeystorePath) {
     ['PLY_ANDROID_KEYSTORE_PASSWORD', 'PLY_ANDROID_KEY_ALIAS', 'PLY_ANDROID_KEY_PASSWORD'].each {
         if (!System.getenv(it)) throw new GradleException("PLY_ANDROID_KEYSTORE is set but ${it} is empty")
     }
@@ -38,9 +38,9 @@ android {
         buildConfig = true
     }
     signingConfigs {
-        if (plyKeystore) {
+        if (releaseKeystorePath) {
             release {
-                storeFile file(plyKeystore)
+                storeFile file(releaseKeystorePath)
                 storeType 'PKCS12'
                 storePassword System.getenv('PLY_ANDROID_KEYSTORE_PASSWORD')
                 keyAlias System.getenv('PLY_ANDROID_KEY_ALIAS')
@@ -53,7 +53,7 @@ android {
             buildConfigField 'String', 'PLUS_API', "\"${pleiadPlusApi}\""
         }
         release {
-            if (plyKeystore) signingConfig signingConfigs.release
+            if (releaseKeystorePath) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             buildConfigField 'String', 'PLUS_API', '"https://api.pleiad.dev"'

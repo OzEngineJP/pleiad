@@ -71,7 +71,7 @@ private final class PageIPv6Listener {
 //   - Host header must be 127.0.0.1:<p> (DNS rebinding) -> 403; no/wrong token -> 401
 //   - HTTP GET, HEAD and same-origin JSON POST to the workspace API; WebSocket only on /ws (the screen) and /voice-ws
 //     (a call's audio; the host decides whether to take it, core/remote/forward.mjs). Apps with this advertise
-//     plyRemote.voice = true (plyremote.js), so the web can tell an older app that 404s /voice-ws.
+//     plyRemote.voice = true (pleiad-remote.js), so the web can tell an older app that 404s /voice-ws.
 // The token is random per start and never sent to the host (?token= and the cookie are dropped here).
 //
 // Threads: one per local connection. It blocks on socket I/O and on a queue of events coming from the loop, so the
