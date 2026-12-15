@@ -23,6 +23,7 @@ let doc = typeof document === 'undefined' ? null : document;
 let snapshot = Object.freeze({ phase: /** @type {SwitchPhase} */ ('idle'), to: /** @type {string|null} */ (null), seq: 0 });
 let seq = 0;
 let holds = new Set();
+let connection;
 let settleTimer = 0;
 let limitTimer = 0;
 const listeners = new Set();
@@ -44,6 +45,7 @@ export const switchHostWaitMs = () => (snapshot.phase === 'asking' || snapshot.p
 
 /** 試験用: 描く先の document を差し替え、状態を最初に戻す */
 export function resetWorkspaceSwitch(nextDoc = typeof document === 'undefined' ? null : document) {
+  connection = undefined;
   clearTimeout(settleTimer);
   clearTimeout(limitTimer);
   unmount();
@@ -91,6 +93,11 @@ export function beginWorkspaceSwitch(to) {
   const mine = seq;
   limitTimer = setTimeout(() => {
     if (mine !== seq || (snapshot.phase !== 'asking' && snapshot.phase !== 'loading')) return;
+    // 接続前は下の会話も投稿もまだ前のもの。上限では失敗を伝え、復帰まで覆いを残す。
+    if (connection) {
+      connection.expired = true;
+      return connection.fail();
+    }
     holds = new Set();
     settle();
   }, SWITCH_SETTLE_LIMIT_MS);
@@ -107,13 +114,24 @@ export function workspaceSwitchAnswered() {
  * 切り替えの知らせを受けた側が、読み直しの終わりまで覆いを残す。戻り値を呼ぶと外れる（何度呼んでもよい）。
  * 自分の窓で押していない切り替え（ほかの窓・サーバーからの知らせ）でも、ここから覆いを始める
  */
-export function holdWorkspaceSwitch(name, to) {
+export function holdWorkspaceSwitch(name, to, fail = undefined) {
   if (!doc?.body) return () => {};
-  if (snapshot.phase === 'idle' || snapshot.phase === 'closing' || snapshot.phase === 'failed') {
+  if (snapshot.phase === 'idle' || snapshot.phase === 'closing' || snapshot.phase === 'failed'
+    || connection?.expired || (fail && snapshot.phase === 'loading' && snapshot.to !== to)) {
+    if (connection) connection.expired = false;
     beginWorkspaceSwitch(to);
     publish({ phase: 'loading' });
   } else if (snapshot.phase === 'asking') {
     publish({ phase: 'loading', ...(to ? { to } : {}) });
+  }
+  if (fail) {
+    const token = { fail, to, expired: false };
+    connection = token;
+    return () => {
+      if (connection !== token) return;
+      connection = undefined;
+      checkSoon();
+    };
   }
   const token = { name, seq };
   holds.add(token);
@@ -127,7 +145,7 @@ export function holdWorkspaceSwitch(name, to) {
 function checkSoon() {
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {
-    if (snapshot.phase === 'loading' && holds.size === 0) settle();
+    if (snapshot.phase === 'loading' && !connection && holds.size === 0) settle();
   }, 0);
 }
 
@@ -143,6 +161,10 @@ function settle() {
 /** 切り替えられなかった。印を外して元の画面に戻す（下の画面は壊していない）。知らせは今の「ワークスペースを切り替えられませんでした」が出す */
 export function failWorkspaceSwitch() {
   if (!doc || snapshot.phase === 'idle') return;
+  if (connection) {
+    publish({ phase: 'loading', to: connection.to });
+    return;
+  }
   clearTimeout(settleTimer);
   clearTimeout(limitTimer);
   seq += 1;

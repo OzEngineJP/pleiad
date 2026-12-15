@@ -72,6 +72,9 @@ export function createWorkspaceHostGate({ request, enabled, onChange, onError, i
   }
 
   onCurrentWorkspace(() => { void load(); });
+  // 選択の HTTP 応答が先に届くと、上の読み取りは旧接続の切断に巻き込まれる。
+  // 通知の移動先や最初のチャンネルが settled() を待つ前に、新接続で読み直す。
+  target?.addEventListener?.('pleiad:workspace-switched', () => { void load(); }, { capture: true });
   target?.addEventListener?.('pleiad:workspace-hosts-changed', () => { void load(); });
 
   return {

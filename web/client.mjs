@@ -19,7 +19,7 @@ import { wireHosts } from './client-wire/hosts.mjs';
 import { enterPlus, wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
 import { wireHistory } from './client-wire/history.mjs';
-import { wireSession } from './client-wire/session.mjs';
+import { wireSession, wireWorkspaceConnection } from './client-wire/session.mjs';
 import { wireWork } from './client-wire/work.mjs';
 import { wirePanels } from './client-wire/panels.mjs';
 import { wireLists } from './client-wire/lists.mjs';
@@ -61,6 +61,7 @@ const plusLink = app.plusHost ? createPlusHostLink({ plusHost: app.plusHost, con
   online() { app.thread.classList.remove("activity-offline"); },
   versionMismatch: status => app.sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
 
+const workspace = wireWorkspaceConnection(!plusLink && !browserEmbedded);
 const unsubscribeHost = subscribeRuntimeHost(onHostMessage);
 wireSettings();
 wireStartup();
@@ -207,9 +208,14 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
 
 function connect() {
   if (plusLink) return plusLink.enter();
-  app.transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(app.token)}`), {
+  app.transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(app.token)}${workspace.query}`), {
     open() { app.thread.classList.remove("activity-offline"); app.connStatus.opened(); },
-    close() { app.approvals.disconnect(); app.thread.classList.add("activity-offline"); app.connStatus.closed(); },
+    close() {
+      workspace.disconnected();
+      app.approvals.disconnect();
+      app.thread.classList.add("activity-offline");
+      app.connStatus.closed();
+    },
   });
 }
 
@@ -244,17 +250,9 @@ function onHostMessage(m) {
       // 切れて止まっていたフォルダーの送信・添付の送信を、受け取り済みの位置から続ける
       app.folderUpload?.online();
       app.runtime.resumeOnline();
-      app.conversationPanels.reconnectPanels();
       app.clientSettings.reconnectSettings();
       app.notificationEvents.reconnected();
-      // 同じ会話を開いたままでも、切れたときに受け取れなかった ToDo の一覧を取り直す
-      app.sessionTodo.reconnected();
-      app.channelsUi.reconnected();   // スレッド・DM の ToDo も同じ
-      app.presenceReporter.reset();
-      app.presenceReporter.report(true);
-      app.channelPresence.reset();
-      app.channelPresence.report(true);
-      app.detail.reconnect();
+      if (!workspace.resume(m.workspaceSwitch)) return;
       return restoreConversationAtStartup({
         wanted: app.reconnectListWindow(),   // 一覧を小さく頼み直し、通知で開く会話を keep に入れる（web/client-wire/lists.mjs）
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
@@ -275,6 +273,7 @@ function onHostMessage(m) {
 
     // 保存される文言（変更の理由・添付の見出し）を今の言語に（web/saved-text.mjs）
     if (m.kind === "event") {
+      if (workspace.receive(m.event?.workspaceSwitch)) return;
       const own = app.ownHostId?.() || null; if (own) app.hostRouter.recordEvent(own, m.event); // hello 前は宛先を推測せず覚えさせない
       if (m.event?.type === 'waitingCards') return app.applyWaitingCards(m.event);
       return onEvent(savedEvent(m.event), false, own);

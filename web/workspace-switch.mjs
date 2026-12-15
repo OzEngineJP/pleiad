@@ -22,3 +22,63 @@ export function workspaceSwitchDetail(change) {
     ...(typeof change.switchId === 'number' ? { switchId: change.switchId } : {}) };
 }
 
+// 選択の HTTP 応答と全画面への通知は同じ入口に通す。通信を持たない画面ではそのまま知らせる。
+export function announceWorkspaceSwitch(change, doc = globalThis.document) {
+  if (!doc) return;
+  const detail = { change, ready: undefined };
+  doc.dispatchEvent(new CustomEvent('pleiad:workspace-reconnect', { detail }));
+  if (detail.ready) return detail.ready;
+  doc.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: change }));
+}
+
+// 再接続の途中で次の選択が届いたら、最後の選択だけが一覧を読み直す。
+// 通知から会話を開く側も、新しい接続が使えるまで select の完了を待てるようにする。
+export function wireWorkspaceReconnect({ doc, reconnect, reconnectPeers, hold, signal = undefined }) {
+  let lastId = 0;
+  let pending;
+  doc.addEventListener('pleiad:workspace-reconnect', ({ detail }) => {
+    const { change } = detail;
+    const id = change.switchId;
+    if (typeof id === 'number' && id <= lastId) {
+      detail.ready = id === lastId && pending ? pending.ready : Promise.resolve(id === lastId);
+      return;
+    }
+    if (typeof id === 'number') lastId = id;
+    pending?.finish(false);
+    const { promise: ready, resolve } = Promise.withResolvers();
+    // 接続の再試行は続く。待っている側だけを解放し、同じ切替の失敗は一度だけ知らせる。
+    let failed = false;
+    function fail() {
+      if (failed || pending?.ready !== ready) return;
+      failed = true;
+      resolve(false);
+      doc.dispatchEvent(new CustomEvent('pleiad:workspace-reconnect-failed'));
+    }
+    const release = hold('connection', change.workspaceId, fail);
+    pending = { change, ready, fail, finish(current) { release(); resolve(current); } };
+    detail.ready = ready;
+    try {
+      reconnectPeers();
+      reconnect();
+    } catch { queueMicrotask(fail); }
+  }, { signal });
+  function connected(latest) {
+    // 切断中に別の窓がもう一度選んでいたら、この接続はすでにその選択に属する。
+    const newer = latest?.switchId > lastId && workspaceSwitchDetail(latest);
+    if (!pending && !newer) return false;
+    if (newer) lastId = newer.switchId;
+    if (!pending) reconnectPeers();
+    const change = newer || pending.change;
+    const finish = pending?.finish;
+    pending = undefined;
+    try {
+      doc.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: change }));
+    } finally {
+      finish?.(!newer);
+    }
+    return true;
+  }
+  connected.disconnected = () => pending?.fail();
+  return connected;
+}
+

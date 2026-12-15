@@ -7,7 +7,7 @@ import {
   parseCron, nextCron, describeCron, nextRun, dayKind, sortForSide, lastFailed, listOf, applyChange, minutesText, triggerText, daysText, timeText,
 } from '../../web/channels/routine-model.mjs';
 import { nextFireAt } from '../../web/channels/routine-schedule.mjs';
-import { createRoutineStore, getRoutineStore, routineStoreEvent } from '../../web/channels/routine-store.mjs';
+import { createRoutineStore, getRoutineStore, reloadWorkspaceRoutines, routineStoreEvent } from '../../web/channels/routine-store.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'routine-sheet-model';
@@ -164,6 +164,23 @@ export default async function (t) {
   await new Promise((r) => setTimeout(r, 5));
   offSecond();
   t.ok('購読が無い間の出来事のあとは、次の購読で読み直す', refreshCalls.length === 2, `${refreshCalls.length} 回`);
+
+  // 再接続中はホスト一覧が空になり、切り替えの瞬間には購読が外れている。
+  {
+    let reads = 0;
+    const source = { invoke: async () => ({ routines: [{ id: ++reads === 1 ? 'personal' : 'org' }] }) };
+    const cached = getRoutineStore(source);
+    const off = cached.subscribe(() => {});
+    await cached.waitForCurrentList();
+    off();
+    await reloadWorkspaceRoutines(source);
+    t.ok('購読が外れたホストは切替時に古い一覧を捨て、まだ読みに行かない', reads === 1 && !cached.list().length);
+    const stop = cached.subscribe(() => {});
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('同じホストを再購読すると切替先だけを表示する', reads === 2 && cached.list().map(r => r.id).join() === 'org');
+    } finally { stop(); }
+  }
 
   // ---- ホストごとの写し: 手元は実 ID の鍵、ほかのホストは別の一覧。出来事は届いたホストだけへ当てる
   const scopedCalls = [];

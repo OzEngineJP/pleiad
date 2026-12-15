@@ -11,7 +11,8 @@ import { t } from '../i18n.mjs';
 import { createClientOverlays } from '../client-overlays.mjs';
 import { createAgentAuthentication, createConnectionChoices } from '../agent-connections.mjs';
 import { createComposerUsage } from '../ui/data/client-settings.mjs';
-import { reopenAfterWorkspaceSwitch } from '../workspace-switch.mjs';
+import { desktopHost } from '../link-open.mjs';
+import { announceWorkspaceSwitch, workspaceSwitchDetail, wireWorkspaceReconnect, reopenAfterWorkspaceSwitch } from '../workspace-switch.mjs';
 import { currentWorkspaceId, currentWorkspaceReady } from '../current-workspace.mjs';
 import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 import { app } from '../client-app.mjs';
@@ -22,6 +23,49 @@ const HOST_WAIT_MS = 10_000;
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, submitAuthCode, authLogin, checkAuthNow, authFailureRow, resendFailedTurn, noteEndpointFailure, receiveNextSettings, chooseSettings, paintSettingsNotice, accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf, renderSessions, startNew, select, openConversation, syncHistory, forkFrom });
+
+export function wireWorkspaceConnection(desktop) {
+  let switched = false;
+  const connected = desktop && wireWorkspaceReconnect({
+    doc: document, hold: holdWorkspaceSwitch,
+    reconnectPeers() {
+      app.resetDesktopHosts?.();
+      app.sessionList.invalidate();
+    },
+    reconnect() {
+      switched = true;
+      app.transport.retire();
+      app.approvals.disconnect();
+      app.connect();
+    },
+  });
+  return {
+    get query() { return switched ? '&workspaceEvents=1' : ''; },
+    disconnected() { if (connected) connected.disconnected(); },
+    receive(change) {
+      // 手元の切り替えは旧接続の一覧処理より先に受け取る。
+      if (!connected || !change || !(switched || desktopHost() || window.plyRemote)) return false;
+      const detail = workspaceSwitchDetail(change);
+      if (!detail) return false;
+      announceWorkspaceSwitch(detail);
+      return true;
+    },
+    resume(change) {
+      // 切替先を開く処理と、通常の復帰で前の会話・投稿を開き直す処理を競合させない。
+      if (connected && connected(change)) return false;
+      app.conversationPanels.reconnectPanels();
+      // 同じ会話やスレッドを開いたままでも、切断中に受け取れなかった ToDo を取り直す。
+      app.sessionTodo.reconnected();
+      app.channelsUi.reconnected();
+      for (const presence of [app.presenceReporter, app.channelPresence]) {
+        presence.reset();
+        presence.report(true);
+      }
+      app.detail.reconnect();
+      return true;
+    },
+  };
+}
 
 export function wireSession() {
   ({ efforts: app.effortsLoader, loadHistory: app.loadHistory } = app.sessionStore);
@@ -278,7 +322,6 @@ export function wireSession() {
       lastWorkspaceSwitchId = switchId;
     }
     const mine = ++workspaceSwitchRun;
-    app.resetDesktopHosts?.();
     // 読み直しと開き直しが終わるまで、前のワークスペースの画面を帯で覆っておく（web/workspace-switch-gate.mjs）。次の切り替えに替わったら外す
     const release = holdWorkspaceSwitch('chat', event.detail?.workspaceId);
     void (async () => {

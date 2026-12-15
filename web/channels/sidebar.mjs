@@ -15,7 +15,7 @@ import { t } from '../i18n.mjs';
 import { runMark } from '../arc.mjs';
 import { botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from './side-model.mjs';
 import { botFromDm, shownBot } from './plain-bot.mjs';
-import { getRoutineStore, routineHostUnavailable } from './routine-store.mjs';
+import { getRoutineStore, reloadWorkspaceRoutines, routineHostUnavailable } from './routine-store.mjs';
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
@@ -879,7 +879,7 @@ export function createSidebar(host, getTabs) {
       S.view = null;
       useRoutineStores();
       paint();
-      await Promise.all([...routineStores.values()].map(({ store }) => store.reload()));
+      await reloadWorkspaceRoutines(host);
     },
     /**
      * 再読み込みで開いたこの PC の場所（覚えていた場所・URL）が、今のワークスペースの一覧にあるか。新しい一覧を読んでから答える。

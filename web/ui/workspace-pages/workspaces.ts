@@ -1,3 +1,4 @@
+import { announceWorkspaceSwitch } from '../../workspace-switch.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { beginWorkspaceSwitch, failWorkspaceSwitch, workspaceSwitchAnswered } from '../../workspace-switch-gate.mjs';
 import type { WorkspaceTransport } from '../data/workspace-http';
@@ -76,15 +77,6 @@ type Switched = { key?: unknown; current?: unknown; reload?: unknown; lastSessio
 type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
 
-/**
- * The screen's lists and the open conversation hear that the workspace really changed (not the browser's reload: the page is
- * loaded again there). `lastSessionId` is the conversation the person had open in the new workspace, when the host knows one.
- */
-function announceSwitch(workspaceId: string, lastSessionId: string | null, switchId?: number) {
-  if (typeof document === 'undefined') return;
-  document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { workspaceId, lastSessionId, ...(switchId !== undefined && { switchId }) } }));
-}
-
 function parse(value: unknown): Answer | undefined {
   const answer = value as { key?: unknown; current?: unknown; email?: unknown; displayName?: unknown; items?: unknown } | null;
   if (!answer || typeof answer.key !== 'string' || !Array.isArray(answer.items)) return undefined;
@@ -105,7 +97,10 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   let epoch = 0;
   let key: string | undefined;
   let pending: Promise<void> | undefined;
+  let pendingTarget: string | undefined;
+  let listVersion = 0;
   let chosen = 0;
+  let latestSwitch = 0;
   /** The workspace the latest switch asks for, while the host has not answered it */
   let asked: string | undefined;
   const listeners = new Set<() => void>();
@@ -119,15 +114,24 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     for (const listener of [...scopeListeners]) listener();
   };
 
-  function refresh() {
+  function restartList(): Promise<void> {
+    listVersion += 1;
+    pending = undefined;
+    pendingTarget = undefined;
+    return refresh();
+  }
+
+  function refresh(): Promise<void> {
     pending ??= (async () => {
       const before = chosen;
+      const version = listVersion;
       let local = false;
       let fallback: WorkspaceSwitcherState['fallback'];
       try {
         let answer: Answer | undefined;
         let failure: unknown;
         try { answer = parse(await transport.requestWorkspace('workspaces', {})); } catch (error) { failure = error; }
+        if (version !== listVersion) return;
         // Without Plus (not signed in, no contract) the host still keeps this PC's pages: its own answer names the personal workspace
         if (!answer && transport.places && (failure === undefined || state.status !== 'ready' || offline(failure))) {
           try {
@@ -137,7 +141,8 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
             if (local) fallback = failure !== undefined && !offline(failure) ? 'unreachable' : 'offline';
           } catch { /* the host keeps nothing on this PC either */ }
         }
-        if (before !== chosen) return; // a switch finished while asking: its answer is newer
+        if (version !== listVersion || before !== chosen) return;
+        if (pendingTarget !== undefined && answer?.current !== pendingTarget) return restartList();
         if (!answer) {
           if (failure !== undefined && state.status === 'ready') return;
           set({ status: 'unavailable', items: [], current: undefined, local: undefined, fallback: undefined });
@@ -148,17 +153,46 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
         set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items, local, fallback: local ? fallback : undefined });
         if (changed) advance();
       } catch {
-        if (before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined, fallback: undefined });
+        if (version === listVersion && before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined, fallback: undefined });
       } finally {
-        pending = undefined;
+        if (version === listVersion) {
+          pending = undefined;
+          pendingTarget = undefined;
+        }
       }
     })();
     return pending;
   }
 
+  // 別の窓からの切替も、同じ失敗通知と復帰の扱いにする。
+  function reconnecting(event: Event) {
+    const { switchId } = (event as CustomEvent).detail.change;
+    if (typeof switchId === 'number') {
+      if (switchId <= latestSwitch) return;
+      latestSwitch = switchId;
+    }
+    if (state.failed) set({ failed: false });
+  }
+  function disconnected() { set({ failed: true }); }
+  function connected(event: Event) {
+    const { switchId, workspaceId } = (event as CustomEvent).detail;
+    if (typeof switchId === 'number') latestSwitch = Math.max(latestSwitch, switchId);
+    if (state.failed) {
+      // 復旧前の一覧は同じ組織でも古い名前を含み得る。
+      set({ failed: false });
+      void restartList();
+    } else if (pending) {
+      // 別窓の切替中に届く一覧は、最後の切替先と合えばそのまま使う。
+      pendingTarget = workspaceId;
+    } else if (workspaceId !== state.current) {
+      void refresh();
+    }
+  }
+
   /** The host switched (to a chosen workspace or one it just made): show it now, then read the list again. */
   async function switched(answer: Switched, fallback: string, made?: WorkspaceItem) {
     if (answer?.reload === true) return; // the browser loads the page again in the other workspace
+    if (typeof answer?.switchId === 'number' && answer.switchId < latestSwitch) return;
     if (typeof answer?.key === 'string') key = answer.key;
     const current = typeof answer?.current === 'string' ? answer.current : fallback;
     const lastSessionId = typeof answer?.lastSessionId === 'string' && answer.lastSessionId ? answer.lastSessionId : null;
@@ -168,9 +202,17 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     set({ current, items });
     advance();
     workspaceSwitchAnswered();
-    announceSwitch(current, lastSessionId, switchId);
+    const ready = await announceWorkspaceSwitch({ workspaceId: current, lastSessionId, ...(switchId !== undefined && { switchId }) });
+    if (ready === false) return;
     await pending; // a read started before the switch answers the old list
     void refresh();
+  }
+
+  function switchFailed(mine: number) {
+    if (mine !== chosen) return;
+    asked = undefined;
+    failWorkspaceSwitch();
+    set({ failed: true });
   }
 
   async function select(id: string) {
@@ -188,15 +230,12 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
       asked = undefined;
       await switched(answer, id);
     } catch {
-      if (mine !== chosen) return;
-      asked = undefined;
-      failWorkspaceSwitch();
-      set({ failed: true });
+      switchFailed(mine);
     }
   }
 
   async function create(name: string) {
-    chosen += 1;
+    const mine = chosen += 1;
     asked = undefined;
     set({ failed: false });
     const known = new Set(state.items.map(item => item.id));
@@ -213,13 +252,29 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
       throw Object.assign(error as Error, { payment: true, ...(made && { made: made.id }) }) as CreateFailure;
     }
     if (typeof answer?.current !== 'string' && answer?.reload !== true) throw new Error('No workspace was made');
+    if (mine !== chosen) return;
     // Until the list is read again, the new one shows under the name typed (the person made it, so it is theirs to write in)
-    await switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
+    // 作成は完了済み。接続の復帰を待たずにダイアログを閉じ、切替の失敗は通常の通知で知らせる。
+    void switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true })
+      .catch(() => switchFailed(mine));
   }
 
   return {
     getState: () => state,
-    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe(listener) {
+      listeners.add(listener);
+      const doc = globalThis.document;
+      doc?.addEventListener('pleiad:workspace-reconnect', reconnecting);
+      doc?.addEventListener('pleiad:workspace-reconnect-failed', disconnected);
+      doc?.addEventListener('pleiad:workspace-switched', connected);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size) return;
+        doc?.removeEventListener('pleiad:workspace-reconnect', reconnecting);
+        doc?.removeEventListener('pleiad:workspace-reconnect-failed', disconnected);
+        doc?.removeEventListener('pleiad:workspace-switched', connected);
+      };
+    },
     scope: {
       getSnapshot: () => epoch,
       subscribe(listener) { scopeListeners.add(listener); return () => { scopeListeners.delete(listener); }; },

@@ -6,11 +6,15 @@ import { WorkspaceRail } from '../../web/ui/frame/WorkspaceRail';
 import { createWorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 import { createWorkspaceSwitcher, type WorkspaceItem, type WorkspaceSwitcher } from '../../web/ui/workspace-pages/workspaces';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { createTransport } from '../../web/transport.mjs';
+import { announceWorkspaceSwitch, wireWorkspaceReconnect } from '../../web/workspace-switch.mjs';
+import { holdWorkspaceSwitch, resetWorkspaceSwitch, SWITCH_SETTLE_LIMIT_MS } from '../../web/workspace-switch-gate.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
+vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
 afterEach(() => { cleanup(); setOwnHostSource(() => ''); });
 
@@ -459,6 +463,182 @@ async function ask() {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
   return dialog;
 }
+test('a list returned after a local switch does not block the next switch from another window', async () => {
+  const controller = new AbortController();
+  const connected = wireWorkspaceReconnect({
+    doc: document, signal: controller.signal, hold: () => () => {}, reconnectPeers() {}, reconnect() {},
+  });
+  const beta = { ...acme, id: 'beta', name: 'Beta' };
+  const list = (current: string) => ({ current, items: [personal, acme, beta], key: 'user-1:' + current });
+  const reading = Promise.withResolvers<unknown>();
+  const requestWorkspace = vi.fn()
+    .mockResolvedValueOnce(list(personal.id))
+    .mockResolvedValueOnce({ ...list(acme.id), switchId: 1 })
+    .mockReturnValueOnce(reading.promise)
+    .mockResolvedValueOnce(list(beta.id));
+  const store = createWorkspaceSwitcher({ requestWorkspace });
+  const unsubscribe = store.subscribe(() => {});
+  try {
+    await store.refresh();
+    const selecting = store.select(acme.id);
+    await vi.waitFor(() => expect(store.getState().current).toBe(acme.id));
+    connected({ switchId: 1, workspaceId: acme.id });
+    await selecting;
+    expect(requestWorkspace).toHaveBeenCalledTimes(3);
+    reading.resolve(list(acme.id));
+    await store.refresh();
+    expect(store.getState().current).toBe(acme.id);
+    connected({ switchId: 2, workspaceId: beta.id });
+    expect(requestWorkspace).toHaveBeenCalledTimes(4);
+    await store.refresh();
+    expect(store.getState().current).toBe(beta.id);
+    expect(requestWorkspace).toHaveBeenCalledTimes(4);
+  } finally {
+    unsubscribe();
+    controller.abort();
+    resetWorkspaceSwitch();
+  }
+});
+
+test.each(['matching', 'stale', 'next'])('another window switches during a list read: %s', async scenario => {
+  const controller = new AbortController();
+  const connected = wireWorkspaceReconnect({
+    doc: document, signal: controller.signal, hold: () => () => {}, reconnectPeers() {}, reconnect() {},
+  });
+  const list = (current: string, name: string) => ({
+    key: 'user-1:' + current, current, items: [personal, { ...acme, name }],
+  });
+  const reading = Promise.withResolvers<unknown>();
+  const requestWorkspace = vi.fn()
+    .mockResolvedValueOnce(list(personal.id, 'Initial'))
+    .mockReturnValueOnce(reading.promise);
+  if (scenario === 'matching') requestWorkspace.mockRejectedValueOnce(new Error('temporary'));
+  else requestWorkspace.mockResolvedValueOnce(list(scenario === 'next' ? personal.id : acme.id, 'Fresh'));
+  const store = createWorkspaceSwitcher({ requestWorkspace });
+  await store.refresh();
+  const seen: string[] = [];
+  const unsubscribe = store.subscribe(() => seen.push(store.getState().items[1].name));
+  try {
+    const pending = store.refresh();
+    connected({ switchId: 1, workspaceId: acme.id });
+    if (scenario === 'next') connected({ switchId: 2, workspaceId: personal.id });
+    expect(requestWorkspace).toHaveBeenCalledTimes(2);
+    reading.resolve(scenario === 'stale' ? list(personal.id, 'Stale') : list(acme.id, 'Matching'));
+    await pending;
+    expect(store.getState().current).toBe(scenario === 'next' ? personal.id : acme.id);
+    expect(seen).toEqual([scenario === 'matching' ? 'Matching' : 'Fresh']);
+    expect(requestWorkspace).toHaveBeenCalledTimes(scenario === 'matching' ? 2 : 3);
+  } finally {
+    unsubscribe();
+    controller.abort();
+  }
+});
+
+test.each(['success', 'close', 'timeout', 'superseded'])('creation closes before reconnect and handles %s', async failure => {
+  resetWorkspaceSwitch();
+  const controller = new AbortController();
+  const transport = createTransport({ message: String, canSend: () => true });
+  let socket: WebSocket;
+  function attach() {
+    socket = { close() {} } as WebSocket;
+    transport.attach(socket, { open() {}, close: () => connected.disconnected() });
+  }
+  const connected = wireWorkspaceReconnect({
+    doc: document, signal: controller.signal,
+    hold(...args: Parameters<typeof holdWorkspaceSwitch>) {
+      if (!vi.isFakeTimers()) vi.useFakeTimers();
+      return holdWorkspaceSwitch(...args);
+    },
+    reconnectPeers() {}, reconnect() { transport.retire(); attach(); },
+  });
+  transport.subscribe(frame => { if (frame.kind === 'ready') connected(frame.workspaceSwitch); });
+  const shown: string[] = [];
+  document.addEventListener('pleiad:workspace-switched', event => {
+    shown.push((event as CustomEvent).detail.workspaceId);
+  }, { signal: controller.signal });
+  try {
+    notify.mockClear();
+    const items = [personal];
+    const fake = host(items);
+    const reads = () => fake.request.mock.calls.filter(([op]) => op === 'workspaces').length;
+    const store = createWorkspaceSwitcher(fake.transport);
+    rail(store);
+    await ask();
+    expect(store.getState().current).toBe('made-1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+    const ready = () => socket.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready' }) }));
+    if (failure === 'success') {
+      const before = reads();
+      await act(async () => { ready(); });
+      expect(reads()).toBe(before + 1);
+      return;
+    }
+    if (failure === 'superseded') {
+      const previous = socket!;
+      const change = { workspaceId: personal.id, switchId: 3 };
+      fake.state.current = personal.id;
+      await act(async () => {
+        void announceWorkspaceSwitch(change);
+        void announceWorkspaceSwitch(change);
+        void announceWorkspaceSwitch({ workspaceId: 'made-1', switchId: 2 });
+        previous.onclose!(new CloseEvent('close'));
+        previous.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready' }) }));
+        socket.onmessage!(new MessageEvent('message', { data: JSON.stringify({ kind: 'ready', workspaceSwitch: change }) }));
+        await vi.advanceTimersByTimeAsync(SWITCH_SETTLE_LIMIT_MS);
+      });
+      expect(transport.generation).toBe(2);
+      expect(shown).toEqual([personal.id]);
+      expect(store.getState().current).toBe(personal.id);
+      expect(notify).not.toHaveBeenCalled();
+      return;
+    }
+    if (failure === 'close') {
+      await act(async () => { socket.onclose!(new CloseEvent('close')); });
+      expect.soft(notify).toHaveBeenCalledTimes(1);
+      attach();
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(SWITCH_SETTLE_LIMIT_MS + 1); });
+    expect.soft(document.documentElement.dataset.wsVeil).toBe('chat');
+    expect.soft(notify).toHaveBeenCalledWith('app.frame.switchWorkspaceFailed');
+    expect.soft(notify).toHaveBeenCalledTimes(1);
+    expect(shown).toEqual([]);
+    // 復帰前に始めた一覧は旧名のまま。復帰時の読み直しより遅れて返す。
+    const old = Promise.withResolvers<void>();
+    const snapshot = { key: 'user-1:made-1', current: 'made-1', items: [...items] };
+    if (failure === 'timeout') {
+      fake.request.mockImplementationOnce(async () => { await old.promise; return snapshot; });
+      void store.refresh();
+    }
+    items[1] = { ...items[1], name: 'Renamed elsewhere' };
+    const before = reads();
+    await act(async () => {
+      ready();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect.soft(reads()).toBe(before + 1);
+    expect.soft(store.getState().items[1].name).toBe('Renamed elsewhere');
+    await act(async () => { old.resolve(); });
+    expect(store.getState().items[1].name).toBe('Renamed elsewhere');
+    expect(shown).toEqual(['made-1']);
+    expect(document.documentElement.dataset.wsVeil).toBeUndefined();
+    expect(notify).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      const next = store.select(personal.id);
+      await Promise.resolve();
+      ready();
+      await next;
+    });
+    expect(store.getState().current).toBe(personal.id);
+    expect(reads()).toBe(before + 2);
+  } finally {
+    controller.abort();
+    transport.retire();
+    resetWorkspaceSwitch();
+    vi.useRealTimers();
+  }
+});
+
 const buttons = (dialog: HTMLElement) => within(dialog).getAllByRole('button').map(node => node.textContent || node.getAttribute('aria-label'));
 
 test('Plus wanting a payment first says so, and the one button then opens the personal payment page (where an organization is paid for first)', async () => {
