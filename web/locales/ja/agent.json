@@ -1771,7 +1771,7 @@
       "cancelDownload": { "summary": "会話の Chrome のウィンドウで進行中のダウンロードを 1 つ止める（人が画面の一覧から押す）", "id": "止めるダウンロードの id（browser.listDownloads の id）" }
     },
     "control": {
-      "instructions": "Pleiad の機能と設定は pleiad_control から使えます。\nlist_ops で操作と入力形式を調べ、call_op で呼びます。\nPleiad の状態を変える操作は承認モードに従い、関所を緩める変更は確認なし・制限なしのモードを除き承認カードを出し status: pending で返ります。NEEDS_UI は画面での操作が必要、NEEDS_APPROVAL は承認が必要、READ_ONLY_MODE は現在のモードで書き込めないことを表します。\n通常の変数の値は一覧から読み取れます。secrets.request では人が専用の入力欄に値を保存し、値はエージェントに返りません。\n会話の ToDo は todos.* で読み書きします。",
+      "instructions": "pleiad_control の操作と入力形式は list_ops、実行は call_op。\n変更は承認モードに従います。関所を緩める変更は承認カードが出て status: pending が返ります（確認なし・制限なしのモードを除く）。\nNEEDS_UI は画面操作が必要、NEEDS_APPROVAL は要承認、READ_ONLY_MODE は書き込み不可です。\n通常の変数は一覧で値を読めます。secrets.request で人が専用欄に保存した秘密の値はエージェントに返りません。\n会話の ToDo の読み書きは todos.*。",
       "listOps": "Pleiad の操作一覧。id 指定で説明・入力 JSON Schema・危険度。",
       "listOpsId": "操作 id。省略=全 id と短い説明。例 sessions.list。",
       "listOpsPrefix": "id の先頭で絞る（例: sessions.）。",

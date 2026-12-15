@@ -477,7 +477,8 @@ export default async function (t) {
       t.ok('dryRun: チャンネルへ投稿せず（根の投稿・スレッドが立たない）・last も変えない', (await w.roots()).length === 0 && out.postId === null && out.dryRun === true && !(await w.service.get({ routineId: r.id })).last);
       t.ok('dryRun: 使い捨ての会話を計画（読み取り）のモードで走らせる（承認モードは plan・routineId つき・スレッドなし）', out.mode === 'plan' && w.host.modeSet.some(([id, mode]) => id === out.sessionId && mode === 'plan')
         && w.bots.sessions.at(-1).kind === 'routine' && w.bots.sessions.at(-1).threadId === null && w.bots.sessions.at(-1).routineId === r.id);
-      t.ok('dryRun: 試しの指示は「投稿しない」の一文＋ルーティンの指示で、内部のターンとして走る', w.host.runs[0].sessionId === out.sessionId && w.host.runs[0].prompt.includes('まとめて') && w.host.runs[0].prompt.includes('投稿せず'));
+      t.ok('dryRun: 試しの指示は読み取り専用・投稿なし・結果の返信依頼とルーティンの指示で、内部のターンとして走る', w.host.runs[0].sessionId === out.sessionId && w.host.runs[0].prompt.includes('まとめて') && w.host.runs[0].prompt.includes('読み取り専用で動作し、チャンネルには投稿されません')
+        && w.host.runs[0].prompt.includes('実際に実行したら何をするかと、試しの実行の結果を、この会話の返事として返してください'));
       t.ok('dryRun: 走り終えるまで待ち、state（done）と summary（返事の最初の空でない 1 行）を返す', out.state === 'done' && out.summary === '集計しました。', JSON.stringify(out));
       w.host.outcome = 'error';
       t.ok('dryRun: ターンが失敗で終われば state は failed', (await w.service.run({ routineId: r.id, dryRun: true }, { kind: 'human' })).state === 'failed');

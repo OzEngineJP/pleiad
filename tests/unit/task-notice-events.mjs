@@ -97,7 +97,7 @@ export default async function(t) {
     t.ok('英語: 結果を書かずに止まった回は「結果」を出さない', parts.result === '' && !lines.includes('old') && lines.includes(agentT('en', 'delegation.eventEndHuman')), lines);
   }
 
-  // ---- 使用量の上限で止まった子: 1 行だけにせず、ほかの完了・失敗と同じ全文（見出し・題名・状態・結果・エラー）に上限の行と次の指示を載せる。
+  // ---- 使用量の上限で止まった子: 1 行だけにせず、ほかの完了・失敗と同じ全文（見出し・題名・状態・結果・エラー）に上限の行と回復後に使える操作の説明を載せる。
   //      見出し（taskId 付き）は、上限だけの回・混ざった回・普通だけの回のどれでも必ず出る
   {
     const deps = { rejectionNotice: () => '', workspaceNotice: () => '', candidateNoticeName: target => target?.backend ?? '' };
@@ -109,15 +109,15 @@ export default async function(t) {
     for (const lng of ['ja', 'en']) {
       const next = agentT(lng, 'delegation.noticeLimitNext');
       const only = buildCompletionNotice(lng, [limited('ply-task-aaaa')], deps);
-      t.ok(`${lng}: 上限だけの回: 見出し・題名・状態・エラー・上限の行・次の指示が全部ある`, only.startsWith(heading(lng, 'ply-task-aaaa'))
+      t.ok(`${lng}: 上限だけの回: 見出し・題名・状態・エラー・上限の行・回復後に使える操作の説明が全部ある`, only.startsWith(heading(lng, 'ply-task-aaaa'))
         && only.includes('題名-ply-task-aaaa') && only.includes('failed') && only.includes('rate limited by provider')
-        && only.includes(agentT(lng, 'delegation.noticeLimit', { time: '@@' }).split('@@')[0]) && only.includes('pleiad_task_send') && only.includes('pleiad_delegate') && only.includes(next), only);
+        && only.includes(agentT(lng, 'delegation.noticeLimit', { time: '@@' }).split('@@')[0]) && only.includes('pleiad_task_send') && !only.includes('pleiad_delegate') && only.includes(next), only);
       t.ok(`${lng}: 上限の行だけの 1 行にならない（複数行・見出しより後に上限の行）`, only.split('\n').length > 4 && only.indexOf(next) > only.indexOf(heading(lng, 'ply-task-aaaa')), only);
       const unknown = buildCompletionNotice(lng, [limited('ply-task-bbbb', { limit: { resetsAt: null } })], deps);
-      t.ok(`${lng}: 枠が戻る時刻が分からなくても全文（見出し・分からない旨・次の指示）`, unknown.startsWith(heading(lng, 'ply-task-bbbb'))
+      t.ok(`${lng}: 枠が戻る時刻が分からなくても全文（見出し・分からない旨・回復後に使える操作の説明）`, unknown.startsWith(heading(lng, 'ply-task-bbbb'))
         && unknown.includes(agentT(lng, 'delegation.noticeLimitUnknown')) && unknown.includes(next), unknown);
       const mixed = buildCompletionNotice(lng, [limited('ply-task-cccc'), normal('ply-task-dddd')], deps);
-      t.ok(`${lng}: 上限と普通が混ざった回: どちらも全文（taskId の節・題名・結果）で、上限の次の指示は上限の子の節にだけある`,
+      t.ok(`${lng}: 上限と普通が混ざった回: どちらも全文（taskId の節・題名・結果）で、上限の回復後に使える操作の説明は上限の子の節にだけある`,
         mixed.includes('--- ply-task-cccc ---') && mixed.includes('--- ply-task-dddd ---') && mixed.includes('題名-ply-task-cccc') && mixed.includes('題名-ply-task-dddd')
         && mixed.includes('結果-ply-task-dddd') && mixed.includes('rate limited by provider') && count(mixed, next) === 1
         && mixed.indexOf(next) > mixed.indexOf('--- ply-task-cccc ---')

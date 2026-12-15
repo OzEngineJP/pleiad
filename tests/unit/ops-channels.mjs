@@ -240,7 +240,7 @@ export default async function (t) {
       && (await run(HUMAN, 'channels.create', { name: 'OPS' })).code === 'CHANNEL_NAME_TAKEN');
     await run(HUMAN, 'channels.archive', { channelId: cid, on: true });
     const arch = await run(HUMAN, 'channels.post', { channelId: cid, text: 'x' });
-    t.ok('アーカイブしたチャンネルへの投稿は CHANNEL_ARCHIVED（戻し方を文で）', !arch.ok && arch.code === 'CHANNEL_ARCHIVED' && /channels\.archive/.test(arch.error), arch.error);
+    t.ok('アーカイブしたチャンネルへの投稿は CHANNEL_ARCHIVED（書き込めない理由を示す）', !arch.ok && arch.code === 'CHANNEL_ARCHIVED' && arch.error.includes('アーカイブされているため、新規の書き込みができません'), arch.error);
     t.ok('未知の引数・空の本文は INVALID', (await run(HUMAN, 'channels.post', { channelId: cid, text: '' })).code === 'INVALID' && (await run(HUMAN, 'channels.post', { channelId: cid, text: 'x', bogus: 1 })).code === 'INVALID');
     t.ok('英語の文でも出る', (await registry.invoke(HUMAN, 'channels.get', { channelId: 'c_nope0000' }, { ...deps, locale: 'en' })).error.includes('was not found'));
     const activeDelete = await run(HUMAN, 'channels.deleteChannel', { channelId: gid });

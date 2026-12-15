@@ -835,7 +835,7 @@ async function handle(method, params) {
           throw new Error("Title generation must use the default model with low effort");
         }
         // titlePrompt は async（exported backend の wrapper）。await し忘れると [object Promise] が指示文に混ざる
-        if (!text.includes("次の作業ログを表す") || text.includes("[object Promise]")) {
+        if (!text.includes("次の作業ログの内容を表す短い日本語のタイトル（20文字以内）") || text.includes("[object Promise]")) {
           throw new Error("Title generation must receive the resolved codex title instruction");
         }
       }

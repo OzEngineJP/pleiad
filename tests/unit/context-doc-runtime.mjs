@@ -503,7 +503,9 @@ export default async function (t) {
 
     // WS setPlyInstructions toggleAgent で Grok をオンにできる
     const ply0 = await client.cmd('plyInstructions', {});
-    const targetItem = ply0.items.find((i) => i.tag !== 'linked');
+    t.ok('既定の指示はない', ply0.items.length === 0);
+    const saved = await client.cmd('setPlyInstructions', { action: 'save', name: 'Grok の切り替え', body: 'テスト用の指示', target: 'all', agents: ['claude'] });
+    const targetItem = saved.items.find((i) => i.id.startsWith('u-'));
     const grokWasOn = targetItem.agents.includes('grok');
     const ply1 = await client.cmd('setPlyInstructions', { action: 'toggleAgent', id: targetItem.id, agent: 'grok', on: !grokWasOn });
     t.ok('WS setPlyInstructions(toggleAgent) で Grok を切り替えられる',

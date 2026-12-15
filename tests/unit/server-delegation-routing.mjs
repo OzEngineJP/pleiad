@@ -203,7 +203,7 @@ export default async function (t) {
     t.ok('設定は prefs に重ねて保存し、既定で補う', state.settings.tiers.t1.join() === 'claude:haiku' && state.settings.tiers.t4.join() === 'claude:opus' && state.settings.avoidPercent === 80 && !Object.hasOwn(state.settings.tiers, 'tv'));
     const none = await call(sid, { kind: 'trivial', task: 'agy-none' });
     t.ok('全部の候補がだめならエラー（線と飛ばした候補の理由つき）', none.isError && none.text.includes('線 80%')
-      && none.text.includes('claude:haiku (t1): unavailable') && none.text.includes('claude:opus (t4): unavailable') && none.text.includes('backend'), none.text);
+      && none.text.includes('claude:haiku (t1): unavailable') && none.text.includes('claude:opus (t4): unavailable') && none.text.includes('自動選択で利用できる委譲先がありません'), none.text);
     state = await c.cmd('setDelegationRouting', { settings: { tiers: null, enabled: false } });
     t.ok('null の項目は既定に戻す', state.settings.tiers.t1.join() === 'antigravity:,claude:' && state.settings.enabled === false);
     const off = await call(sid, { kind: 'trivial', task: 'agy-off' });
