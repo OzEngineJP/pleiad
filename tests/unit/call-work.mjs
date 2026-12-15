@@ -30,7 +30,7 @@ export default async function (t) {
     };
     const translate = i18n.getFixedT(kind === 'thread' ? 'ja' : 'en');
     const turns = createCallBots({
-      log(event, fields) { failures.push(JSON.parse(fields)); },
+      log(event, fields) { failures.push({ event, ...fields }); },
       replyRoute: () => ({
         endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
         fetchImpl: async (_url, options) => {
@@ -108,9 +108,10 @@ export default async function (t) {
     if (kind !== 'dm') await turns.run('call.bot.add', actor, { ...ref, requestId: 'add', botId: bot.id });
     if (kind === 'failure') {
       await new Promise(resolve => setImmediate(resolve));
-      t.ok('挨拶が二度失敗したら記録だけ残して発言を待つ', !events.length && !botRows.length
-        && failures.map(f => f.kind + f.attempt).join() === 'greeting1,greeting2'
-        && turns.live(ref.callId).bots[0].status === 'listening');
+      const view = turns.live(ref.callId).bots[0];
+      t.ok('挨拶の読み上げ失敗は一度だけ記録してエラーを表示する', !events.length && !botRows.length
+        && failures.length === 1 && failures[0].event === 'call.reply_failed' && failures[0].kind === 'greeting'
+        && failures[0].attempt === 1 && view.status === 'error' && view.reason === 'tts');
     }
     const input = { callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Check dates',
       speaker: { kind: 'person', id: 'user', name: 'A' } } };

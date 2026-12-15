@@ -277,7 +277,7 @@ async function testCallBots(t, dir) {
   const translate = i18n.getFixedT('en');
   const failures = [];
   const createTurns = voice => createCallBots({
-    log(event, fields) { failures.push({ event, ...JSON.parse(fields) }); },
+    log(event, fields) { failures.push({ event, ...fields }); },
     t: translate,
     replyRoute: () => route,
     rooms, transcript, voice, now: clock.now,
@@ -472,6 +472,20 @@ async function testCallBots(t, dir) {
     t.ok('割り込み後は再試行も定型文もなし ' + cancelAt, attempts === cancelAt && replies().length === beforeFailure + 1);
     turns.onHumanDrop(callId);
   }
+  let closed = false;
+  route.fetchImpl = async () => {
+    sockets[1].msg({ t: 'speech' });
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Late."}}]}\n\n'));
+      },
+      cancel() { closed = true; },
+    }));
+  };
+  await human('late-success');
+  await clock.flush();
+  t.ok('割り込み後に届いた成功の返事は話さず受信を閉じる', closed && replies().length === beforeFailure + 1);
+  turns.onHumanDrop(callId);
   let output;
   const body = new ReadableStream({ start(controller) { output = controller; } });
   route.fetchImpl = async () => new Response(body);
@@ -567,7 +581,7 @@ async function testCallBots(t, dir) {
     mock.timers.reset();
     sockets[1].hold = false;
   }
-  for (const status of [401, 402, 403, 500, 429, 0, 'timeout', 200]) {
+  for (const status of [400, 401, 402, 403, 500, 429, 0, 'timeout', 200]) {
     const offset = failures.length;
     const spoken = audio.length;
     let attempts = 0;
@@ -584,10 +598,11 @@ async function testCallBots(t, dir) {
     const retry = [500, 429, 0, 'timeout'].includes(status);
     t.ok('一時的な失敗だけ一度やり直し、毎回記録 ' + status, attempts === (retry ? 2 : 1)
       && failures.slice(offset).map(f => f.attempt).join() === (retry ? '1,2' : '1'));
-    t.ok('再試行に失敗したときだけ定型文を読み上げて残す ' + status, !agents && replies().length === count + Number(retry)
-      && (!retry || (audio.length > spoken && replies().at(-1).phase === 'final'
+    const keyError = [401, 402, 403].includes(status);
+    t.ok('鍵のエラー以外は再試行の有無によらず定型文を読み上げて残す ' + status, !agents && replies().length === count + Number(!keyError)
+      && (keyError || (audio.length > spoken && replies().at(-1).phase === 'final'
         && replies().at(-1).text === translate('channels:call.v2.bot.replyFailed'))) &&
-      ([401, 402, 403].includes(status) ? fallback?.reason === 'key' : fallback === undefined));
+      (keyError ? fallback?.reason === 'key' : fallback === undefined));
   }
   route = normal;
   const previous = replies().length;

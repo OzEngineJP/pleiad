@@ -31,7 +31,7 @@ import { parentPortComputer, fakeComputerDriver } from './computer-use/driver.mj
 import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
-import { isDeepStrictEqual, promisify } from 'node:util';
+import { inspect, isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { channelThreadScopes } from './bots/todo-scope.mjs';
@@ -10944,7 +10944,10 @@ calls = createCallHost({
     if (ws?.readyState === ws.OPEN) ws.send(JSON.stringify(P.eventFrame(event)));
   },
   push: delivery => pushNotifier.deliver(delivery), callMissed: inboxSources.callMissed,
-  log: error => console.warn('call.host', error?.code ?? 'INVALID'),
+  log: (error, fields) => {
+    if (error === 'call.reply_failed') console.warn(error, inspect(fields, { breakLength: Infinity }));
+    else console.warn('call.host', error?.code ?? 'INVALID');
+  },
 });
 await calls.recover();
 const adopting = await restoreAdoptedTurns();
