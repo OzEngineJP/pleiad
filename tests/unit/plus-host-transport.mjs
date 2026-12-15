@@ -399,12 +399,15 @@ scenario('Plus のホスト一覧と組織の行で所有者名の優先順・�
     { ...pc, mine: false, updateRequired: true, ownerName: ' A ', ownerDisplayName: ' B ', owner },
     { ...otherPc, ownerName: ' ', ownerDisplayName: ' B ', owner },
     { ...cloud, ownerName: '  ' },
+    { ...pc, id: 'display-only', owner: { displayName: ' C ' } },
+    { ...pc, id: 'name-only', owner: { name: ' D ' } },
+    { ...pc, id: 'both-names', owner },
   ].map(host => ({ ...host, workspaces: [{ tenantId: team.id, shared: true }] }));
   const { transport } = fixture(t, { hosts });
   await transport.connect();
   const workspace = rows => workspaceHostsFromPlus({ workspaceId: team.id, hosts: rows, localId: pc.id });
   for (const rows of [transport.hosts, workspace(hosts).hosts]) {
-    assert.deepEqual(rows.map(row => row.ownerName), ['A', 'B', undefined]);
+    assert.deepEqual(rows.map(row => row.ownerName), ['A', 'B', undefined, 'C', 'D', 'C']);
     assert.equal('ownerName' in rows[2], false);
     assert.deepEqual(rows[0], {
       id: pc.id, name: pc.name, kind: pc.kind, status: pc.status, mine: false,
