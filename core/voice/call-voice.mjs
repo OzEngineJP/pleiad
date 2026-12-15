@@ -555,8 +555,8 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       const v = voices.get(callId);
       if (!v?.paused) return;
       // 発言開始後に参加した bot の挨拶など、abort されなかった再生の待ちも終える。
-      if (v.playback) v.playback.cancel();
-      else playbackControl(v, 'cancel');
+      v.playback?.cancel();
+      if (v.paused) playbackControl(v, 'cancel');
     },
     onSpeech(listener) { speech = listener; },
     botReason,

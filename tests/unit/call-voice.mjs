@@ -485,6 +485,21 @@ async function testCallBots(t, dir) {
   await Promise.all([reading, human('replacement')]);
   t.ok('文字になったら残りを捨て、新しい発言に答える', lastControl() === 'cancel'
     && replies().at(-2).interrupted && replies().at(-2).text === 'One.' && replies().at(-1).text === result.text);
+  const stopped = new AbortController();
+  sockets[1].hold = true;
+  const pendingPlayback = voice.speakBot({ callId, text: 'Stopped.', signal: stopped.signal, played() {} });
+  await clock.flush();
+  stopped.abort();
+  // 取り消した読み上げの finally が走る前に、次の発言が確定する。
+  const afterStop = sockets[1].json.length;
+  const audioAtStop = sockets[1].audio.length;
+  sockets[1].hold = false;
+  sockets[1].msg({ t: 'speech' });
+  result = { text: 'After cancellation.' };
+  await Promise.all([pendingPlayback, human('after-stop')]);
+  t.ok('取り消し済みの読み上げが残っていても発言確定で一時停止を解除し、次の返事を鳴らす',
+    sockets[1].json.slice(afterStop, afterStop + 3).map(m => m.t).join() === 'pause,cancel,seg'
+    && sockets[1].audio.length > audioAtStop && replies().at(-1).text === result.text);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     sockets[1].msg({ t: 'speech' });
