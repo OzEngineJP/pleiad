@@ -88,7 +88,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         seg: (id, text, meta) => {
           v.playback?.track(id, text);
           deliver(v, m => {
-            if (!sendJson(m.ws, { t: 'seg', id, text, ...meta })) return;
+            if (!sendJson(m.ws, { t: 'seg', id, text, ...meta, caption: v.playback?.caption })) return;
             m.segments.add(id);
             v.playback?.receive(id, m);
           });
@@ -382,7 +382,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
 
   // 1 回の合成を全席で共有。文の番号と時間の上限は通話を通じて保つ。
   // ownerUid: bot を入れた人。クラウドは、その人が通話にいる間だけ、その人の残高で読む。
-  async function speakBot({ callId, ownerUid = null, text, stream, signal, started, played, onStopped }) {
+  async function speakBot({ callId, caption, ownerUid = null, text, stream, signal, started, played, onStopped }) {
     const v = voices.get(callId);
     if (signal.aborted) return;
     if (!v?.members.size) return 'textOnly';
@@ -429,6 +429,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       if (ended && !segments.size) done.resolve();
     }
     const playback = {
+      caption,
       track(id, sentence) {
         segments.set(id, { sentence, seats: new Set() });
       },

@@ -14,6 +14,11 @@ const LOCATE_RETRY_MS = 150;
 const LOCATE_GIVE_UP_MS = 4000;
 const CHARS_PER_SEC = 6.5;      // 音が出そろうまでの見積もり（日本語の読み上げの速さ）
 
+export function readingProgress(pos, length) {
+  const total = pos.total ?? Math.max(pos.elapsed + 0.4, length / CHARS_PER_SEC);
+  return Math.min(pos.total ? 1 : 0.96, pos.elapsed / total);
+}
+
 /** scope の中の文字を、突き合わせ用に正規化して並べる。chars[i] が元のどの文字（node, offset）か */
 function indexText(scope) {
   const nodes = [], offs = [];
@@ -163,8 +168,7 @@ export function createReadingMark({ host, scope, reduced = () => false, onOffscr
       if (!cur.range && !cur.seg.skip && t - lastLocate >= LOCATE_RETRY_MS && t - cur.startedAt < LOCATE_GIVE_UP_MS) tryLocate(t);
       if (cur.range && dirty && t - lastLocate >= 200) { dirty = false; lastLocate = t; layout(cur); }
       if (!cur.range || !pos) return;
-      const total = pos.total ?? Math.max(pos.elapsed + 0.4, cur.seg.text.length / CHARS_PER_SEC);
-      const p = Math.min(pos.total ? 1 : 0.96, pos.elapsed / total);
+      const p = readingProgress(pos, cur.seg.text.length);
       cur.bestP = Math.max(cur.bestP, p);
       paint(cur, cur.bestP);
       if (frames % 6 === 0) {

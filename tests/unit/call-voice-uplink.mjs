@@ -12,7 +12,7 @@ const FRAME_MS = 20;
 const loud = () => ({ pcm: new ArrayBuffer(640), rms: VAD_THRESHOLD * 4, ms: FRAME_MS });
 const quiet = () => ({ pcm: new ArrayBuffer(640), rms: 0, ms: FRAME_MS });
 
-function rig({ muted = false, connectFails = false, target } = {}) {
+function rig({ muted = false, connectFails = false, target, onCaption } = {}) {
   const sent = [], audio = [], notices = [], playerCalls = [];
   const state = { link: null, capture: null, player: null, captures: 0, closed: false, contexts: 0 };
   let resolveConnected;
@@ -40,13 +40,54 @@ function rig({ muted = false, connectFails = false, target } = {}) {
   class FakeContext { constructor() { state.contexts++; } async close() {} }
   const track = { id: 'mic-1' };
   let changes = 0;
-  const up = startCallUplink({ token: 'tok', channelId: 'c_call', peer: 'p_a', target, track, muted, notify: (s) => notices.push(s), onChange: () => { changes++; }, AudioContextImpl: FakeContext, deps });
+  const up = startCallUplink({ token: 'tok', channelId: 'c_call', peer: 'p_a', target, track, muted, onCaption, notify: (s) => notices.push(s), onChange: () => { changes++; }, AudioContextImpl: FakeContext, deps });
   return { up, sent, audio, notices, playerCalls, state, connected, track, changes: () => changes };
 }
 
 const settle = () => new Promise((r) => setImmediate(r));   // wait: 約束の続き（connect・start）を 1 巡り流す
 
 export default async function (t) {
+  {
+    let last, tick, pos = null;
+    const { requestAnimationFrame, cancelAnimationFrame } = globalThis;
+    globalThis.requestAnimationFrame = fn => { tick = fn; return 1; };
+    globalThis.cancelAnimationFrame = () => { tick = null; };
+    try {
+      const r = rig({ onCaption: (row, state) => { last = { ...row, ...state }; } });
+      await r.connected;
+      r.state.player.position = () => pos;
+      const { onEvent } = r.state.player.o;
+      const caption = { id: 'reply' };
+      const seg = (id, text) => r.state.link.o.onJson({ t: 'seg', id, text, caption });
+      seg(1, 'あいうえおかきくけこ');
+      seg(2, 'まだです');
+      onEvent({ type: 'segstart', id: 1 });
+      t.ok('予約だけで耳に届く前は出さない', last.text === '');
+      pos = { id: 1, elapsed: 0, total: null };
+      tick();
+      t.ok('鳴り始めに最初の文字', last.text === 'あ');
+      pos.elapsed = 0.5;
+      tick();
+      t.ok('音が出そろうまでは読み上げ速度で補間', last.text === 'あいう');
+      pos.total = 4;
+      tick();
+      t.ok('総時間が判明しても戻らない', last.text === 'あいう');
+      pos.elapsed = 2;
+      tick();
+      t.ok('半分鳴ったら半分', last.text === 'あいうえお');
+      onEvent({ type: 'segend', id: 1 });
+      t.ok('読み切った文だけ全文', last.text === 'あいうえおかきくけこ');
+      pos = { id: 2, elapsed: 1, total: 2 };
+      onEvent({ type: 'segstart', id: 2 });
+      tick();
+      onEvent({ type: 'cancel' });
+      onEvent({ type: 'segend', id: 2 });
+      t.ok('割り込みで更新を止め、続きは出さない', !tick && last.cancelled && last.text === 'あいうえおかきくけこまだ');
+      r.up.stop();
+    } finally {
+      Object.assign(globalThis, { requestAnimationFrame, cancelAnimationFrame });
+    }
+  }
   {
     const r = rig();
     await r.connected;

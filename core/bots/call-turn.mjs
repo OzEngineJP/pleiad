@@ -534,7 +534,8 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       }
     }
     try {
-      const mode = await voice.speakBot({ callId, ownerUid: member.owner, text, stream, signal, played, onStopped: finish, started: () => {
+      const caption = { id, speaker, at: Math.max(0, now() - c.startedAt) };
+      const mode = await voice.speakBot({ callId, caption, ownerUid: member.owner, text, stream, signal, played, onStopped: finish, started: () => {
         if (signal.aborted) return;
         member.view.status = 'speaking';
         announce(callId);

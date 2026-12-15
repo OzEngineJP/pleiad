@@ -419,6 +419,9 @@ async function testCallBots(t, dir) {
   sockets[1].msg({ t: 'segstart', id: firstPart.id });
   sockets[1].msg({ t: 'segend', id: firstPart.id });
   sockets[1].msg({ t: 'segstart', id: secondPart.id });
+  const captions = sockets[1].json.filter(m => m.t === 'seg').slice(-2);
+  t.ok('音声の各文を同じ発言行と話者に結び付ける', captions.every(m =>
+    m.caption?.id === replies().at(-1).id && m.caption.speaker.id === replies().at(-1).speaker.id));
   t.ok('再生中の名札を保ち、読み終えた文だけを表示', turns.live(callId).bots[0].status === 'speaking'
     && replies().at(-1).text === 'One.');
   sockets[1].msg({ t: 'speech' });
