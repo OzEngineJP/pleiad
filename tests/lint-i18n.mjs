@@ -28,6 +28,7 @@
    npm test からは tests/unit/i18n-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
 
 import './lib/source-read-guard.cjs';
+import { throws } from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -530,19 +531,26 @@ function groupPlurals(flat) {
   return out;
 }
 
-// 同じ日本語に別の文脈が増えたら、全辞書に一つの訳を強制しない。
+// check のない文脈も含め、日本語ごとに異なる英訳を数える。
 function glossaryIndex(entries) {
-  const seen = new Set(), terms = new Map();
-  for (const { ja, en, check } of entries) {
+  const variants = new Map(), terms = new Map();
+  for (const { ja, en, context, check, ...unknown } of entries) {
+    const keys = Object.keys(unknown);
+    if (keys.length)
+      throw new Error(`docs/i18n-glossary.json: 「${ja}」の未知の項目: ${keys.join(', ')}`);
     const translations = Array.isArray(en) ? en : [en];
     if (typeof ja !== 'string' || !ja.trim() || !translations.length ||
         translations.some(v => typeof v !== 'string' || !v.trim()) ||
+        (context !== undefined && typeof context !== 'string') ||
         (check !== undefined && typeof check !== 'boolean'))
       throw new Error(`docs/i18n-glossary.json: 用語の形式が不正「${ja}」`);
-    if ((check && (seen.has(ja) || Array.isArray(en))) || terms.has(ja))
+    if (!variants.has(ja)) variants.set(ja, new Set());
+    for (const value of translations) variants.get(ja).add(value.toLowerCase());
+    if (check) terms.set(ja, translations[0]);
+  }
+  for (const ja of terms.keys()) {
+    if (variants.get(ja).size > 1)
       throw new Error(`docs/i18n-glossary.json: 「${ja}」の訳が複数あるため check を外す`);
-    seen.add(ja);
-    if (check) terms.set(ja, en);
   }
   return terms;
 }
@@ -759,10 +767,21 @@ export function selftest(log = console.log) {
       const hits = problems.filter(p => p.rule === 'dict-glossary');
       return hits.length === 1 && hits[0].file === 'web/locales/en/ui.json' && hits[0].message.includes('ui:bad');
     }],
-    ['検査する用語に別の訳が加わったら見直しを促す', () => {
-      try { glossaryIndex([{ ja: '段', en: 'tier', check: true }, { ja: '段', en: 'effort' }]); }
-      catch (e) { return e.message.includes('段'); }
-      return false;
+    ['用語の未知の項目を拒否し、誤記した名前を示す', () => {
+      throws(() => glossaryIndex([{ ja: '段', en: 'tier', chek: true }]), /chek/);
+      return true;
+    }],
+    ['別の文脈でも大文字と小文字を除いて同じ訳なら照合を続ける', () => {
+      const rows = [{ ja: '作業場所', en: 'working directory', context: '本文', check: true },
+        { ja: '作業場所', en: ['Working directory', 'working directory'], context: '見出し' }];
+      return glossaryIndex(rows).has('作業場所') && glossaryIndex(rows.reverse()).has('作業場所');
+    }],
+    ['行の順序や配列にかかわらず異なる訳があれば照合を拒否する', () => {
+      const rows = [{ ja: '段', en: 'tier', check: true }, { ja: '段', en: 'effort' }];
+      throws(() => glossaryIndex(rows), /段.*複数/);
+      throws(() => glossaryIndex(rows.reverse()), /段.*複数/);
+      throws(() => glossaryIndex([{ ja: '段', en: ['tier', 'effort'], check: true }]), /段.*複数/);
+      return true;
     }],
     ['文字列の日本語を数え、コメントは数えない', () => count('web/a.mjs', "// 日本語のコメント\n/* 複数行の\n  コメント */\nconst a = '日本語';\nconst b = \"English\";") === 1],
     ['テンプレートは日本語を含む行ごと、式の中の文字列も数える', () => count('web/a.mjs', 'const a = `一行目\n二行目 ${x ? "内側" : `入れ子${y}の中`}\nthird`;') === 4],
