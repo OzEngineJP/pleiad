@@ -15,6 +15,16 @@ export default async function (t) {
   }
   // ---- 一覧
   {
+    const plusHosts = ['ready', 'online', 'approval-required', 'sign-in-required', 'no-access']
+      .map(status => ({ id: status, kind: 'pc', status }));
+    const local = { id: 'local' };
+    const rows = pickerHosts({ local, plusHosts }).slice(1);
+    t.ok('接続前の PC は一覧の承認・権限表示にかかわらず接続中で選べる',
+      rows.length === plusHosts.length && rows.every(row => row.state === 'connecting' && row.available && row.permitted));
+    const [, denied] = pickerHosts({ local, plusHosts, stateOf: id => id === 'ready' ? 'no-access' : undefined });
+    t.ok('接続先から利用権なしと分かったら一覧より優先する', denied.state === 'no-access' && !denied.available && !denied.permitted);
+  }
+  {
     const hosts = pickerHosts({ local: { id: 'local', name: 'Studio' } });
     t.ok('手元だけでも 1 行・選べて利用権あり', hosts.length === 1 && hosts[0].id === 'local' && hosts[0].name === 'Studio' && hosts[0].available && hosts[0].permitted);
     t.ok('手元の名前が無ければ「この PC」', pickerHosts({ local: { id: 'local' } })[0].name === 'この PC');

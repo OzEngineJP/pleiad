@@ -393,6 +393,25 @@ async function until(check) {
   assert.ok(check(), 'the condition was not reached');
 }
 
+scenario('Plus のホスト一覧と組織の行で所有者名の優先順・空欄・他人の印を保つ', async t => {
+  const owner = { displayName: ' C ', name: ' D ' };
+  const hosts = [
+    { ...pc, mine: false, ownerName: ' A ', ownerDisplayName: ' B ', owner },
+    { ...otherPc, ownerName: ' ', ownerDisplayName: ' B ', owner },
+    { ...cloud, ownerName: '  ' },
+  ].map(host => ({ ...host, workspaces: [{ tenantId: team.id, shared: true }] }));
+  const { transport } = fixture(t, { hosts });
+  await transport.connect();
+  const workspace = rows => workspaceHostsFromPlus({ workspaceId: team.id, hosts: rows, localId: pc.id });
+  for (const rows of [transport.hosts, workspace(hosts).hosts]) {
+    assert.deepEqual(rows.map(row => row.ownerName), ['A', 'B', undefined]);
+    assert.equal('ownerName' in rows[2], false);
+    assert.equal(rows[0].mine, false);
+    assert.equal('mine' in rows[1], false);
+  }
+  assert.equal(workspace(transport.hosts).localShared, true);
+});
+
 scenario('the base is the cloud host even when PCs are listed first or already approved', async t => {
   const hostMemory = createHostMemory({ storage: null });
   hostMemory.used(basicAccount.accountId, team.id, pc);
