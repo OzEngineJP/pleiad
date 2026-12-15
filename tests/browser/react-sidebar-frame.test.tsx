@@ -6,16 +6,27 @@ import { createSidebarViewport } from '../../web/ui/SidebarViewport';
 
 afterEach(cleanup);
 
-test.each([5, 10, 40])('rechecks the scroll position when the same list receives %i replacement rows', count => {
+test.each([5, 10, 40])('rechecks the scroll position after painting a list shortened to %i rows', count => {
   const list = document.createElement('div');
-  Object.defineProperties(list, { offsetHeight: { value: 400 }, clientHeight: { value: 400 } });
+  const height = 400;
+  let top = 0;
+  Object.defineProperties(list, {
+    offsetHeight: { value: height },
+    clientHeight: { value: height },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => { top = value; },
+    },
+  });
   let viewport!: ReturnType<typeof createSidebarViewport>;
   act(() => { viewport = createSidebarViewport(createRoot(document.createDocumentFragment()), list); });
   let visible: number[] = [];
   const replace = (length: number) => act(() => viewport.update({
     entries: Array.from({ length }, (_, index) => ({ key: length + '-' + index, size: 32 })),
-    paint(items) {
+    paint(items, total) {
       visible = items.map(item => item.index);
+      // jsdom has no layout. Clamp only after placing the rows, without a scroll event.
+      top = Math.min(top, Math.max(0, total - height));
       return [];
     },
   }));
@@ -24,11 +35,15 @@ test.each([5, 10, 40])('rechecks the scroll position when the same list receives
     list.scrollTop = 306;
     act(() => viewport.syncScroll(list.scrollTop));
     expect(visible[0]).toBe(3);
-    // The browser resets the offset without a scroll event. The face stays mounted.
-    list.scrollTop = 0;
+    expect(list.scrollTop).toBe(306);
     replace(count);
-    expect(visible[0]).toBe(0);
-    if (count <= 10) expect(visible).toHaveLength(count);
+    if (count === 40) {
+      expect(list.scrollTop).toBe(306);
+      expect(visible[0]).toBe(3);
+    } else {
+      expect(list.scrollTop).toBe(0);
+      expect(visible).toEqual(Array.from({ length: count }, (_, index) => index));
+    }
   } finally {
     act(() => viewport.destroy());
   }
