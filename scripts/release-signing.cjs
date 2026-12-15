@@ -75,7 +75,7 @@ function releaseSigning(env = process.env, platform = process.platform, { signer
   } else throw new Error('PLY_WINDOWS_SIGNING must be none, store, pfx, or azure');
   return { win };
 }
-// Evaluation release は macOS を CPU ごとのジョブで並べて作り、公証の待ちを重ねる（PLY_MAC_ARCH。docs/desktop-releases.md「macOS の配布」）。
+// Evaluation release は macOS を CPU ごとのジョブで並べて作り、公証の待ちを重ねる（PLY_MAC_ARCH。docs/desktop-releases.md）。
 // electron-builder は target の arch を CLI の --x64 / --arm64 より優先するので、target の arch を書き換えて 1 つに絞る
 const MAC_ARCHS = ['x64', 'arm64'];
 function macArchTargets(targets, arch) {

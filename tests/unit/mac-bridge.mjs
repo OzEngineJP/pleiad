@@ -1,7 +1,7 @@
 // mac の橋（desktop/mac-bridge.cjs・desktop/mac-bridge-swap.sh・desktop/legacy-secrets.cjs。#134 計画 §1.3・§1.4）。
 // Electron も macOS も要らない。codesign・ditto・spctl・fetch は身代わり。入れ替えのスクリプトだけは、POSIX の sh があれば本物を走らせる
 // （codesign・spctl・open は PATH の身代わり。root では身代わりを効かせないので、sh の試験は root 以外のときだけ走る）。
-// 署名つきの実機での確かめ（計画 §6.1・§6.2）は PR の本文と docs/desktop-releases.md「mac の橋」。
+// 署名つきの実機での確かめ（計画 §6.1・§6.2）は PR の本文と docs/desktop-releases.md。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -501,7 +501,7 @@ export default async function (t) {
       t.ok('Release が取れなければ null', await fetchBridgeFeed({ config: cfg, token: null, cache: new Map(), fetchFn: fakeFetch({}) }) === null);
       const pre = { 'https://api.github.com/repos/example/releases/releases?per_page=100': JSON.stringify([{ tag_name: 'v2.1.0-beta.1', draft: false, assets: [{ name: 'pleiad-mac.yml', browser_download_url: assetUrl }] }, { tag_name: 'v2.0.0', assets: [] }]), [assetUrl]: 'version: 2.1.0-beta.1\n' };
       t.ok('beta の確認では最も新しい Release を見る', (await fetchBridgeFeed({ config: cfg, token: null, allowPrerelease: true, cache: new Map(), fetchFn: fakeFetch(pre) }))?.text.includes('2.1.0-beta.1'));
-      // α の Release（alpha-v…）は、より新しく pleiad-mac.yml を持っていても橋の入口にしない（橋は β・安定版の Release だけを見る。docs/desktop-releases.md「α 版」）
+      // α の Release（alpha-v…）は、より新しく pleiad-mac.yml を持っていても橋の入口にしない（橋は β・安定版の Release だけを見る。docs/desktop-releases.md）
       const alphaUrl = 'https://github.com/example/releases/download/alpha-v2.1.1-alpha.1/pleiad-mac.yml';
       const withAlpha = { ...pre, 'https://api.github.com/repos/example/releases/releases?per_page=100': JSON.stringify([{ tag_name: 'alpha-v2.1.1-alpha.1', draft: false, prerelease: true, assets: [{ name: 'pleiad-mac.yml', browser_download_url: alphaUrl }] }, ...JSON.parse(pre['https://api.github.com/repos/example/releases/releases?per_page=100'])]), [alphaUrl]: 'version: 2.1.1-alpha.1\n' };
       t.ok('橋の入口は α の Release を選ばない', (await fetchBridgeFeed({ config: cfg, token: null, allowPrerelease: true, cache: new Map(), fetchFn: fakeFetch(withAlpha) }))?.text === 'version: 2.1.0-beta.1\n');

@@ -285,7 +285,7 @@ export default async function (t) {
     } finally { removeDir(dir); }
   }
 
-  // ---- 記録が 32 MiB を超える長いターン（更新で会話が止まった件の再発防止。docs/specs/host.md「記録の欠け」）。本番の既定の上限のまま、
+  // ---- 記録が 32 MiB を超える長いターン（更新で会話が止まった件の再発防止。docs/specs/host.md）。本番の既定の上限のまま、
   //      親が居ない間に 40 MiB 出した子を、新しい親が付け直す側の道（core/adopt.mjs の holderSource・replayRecord）で欠けなく読む。
   //      逃がし場所の無い保持役（古い保持役と同じ答え）では、recordIntact が欠けを見つけ、付け直しは投げる
   {

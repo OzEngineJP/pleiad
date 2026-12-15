@@ -1,4 +1,4 @@
-// チャンネルの表示の記憶（docs/design-system.md「チャンネルのボード」）。DOM を持たない。
+// チャンネルの表示の記憶（docs/design-system.md）。DOM を持たない。
 // localStorage 'pleiad-channel-view' = { view: 'posts'|'board', layout: 'cols'|'list', fold: string[] }。
 //   その機械（窓のある PC・スマホ）に 1 つ。すべてのチャンネルで共有し、再起動しても残る。ほかの窓は次にチャンネルを開いたときに読む。
 //   リモートの窓も見ている機械の localStorage だけを使う（リモートのホストへは書かない）。

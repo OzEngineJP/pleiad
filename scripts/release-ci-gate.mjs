@@ -282,7 +282,7 @@ async function main() {
   const sha = resolveTagCommit(opt.tag ?? '');
   if (opt.sha !== undefined && (!/^[0-9a-f]{40}$/.test(opt.sha) || opt.sha !== sha)) throw new Error('Release tag no longer points at the commit resolved by the source job');
   const request = githubRequest({ token, apiUrl: process.env.GITHUB_API_URL || undefined, timeoutMs });
-  // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。同じタグの push の run（test.yml の on.push.tags）を β と同じ規則で読む（docs/desktop-releases.md「α 版」）
+  // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。同じタグの push の run（test.yml の on.push.tags）を β と同じ規則で読む（docs/desktop-releases.md）
   const target = gateTarget(opt.tag);
   // 変えたのが版上げのファイルだけなら、製品コードは親の commit と同じなので、親の merge_group の結果で判定する。
   const releaseOnly = target.branch === BRANCH ? releaseCommitParent(sha) : null;

@@ -47,7 +47,7 @@ function writeScenario(s) {
 }
 
 function prep() {
-  // $INSTDIR の外の実行場所（design.md §3.2 の形の縮小版）: pleiad-node.exe（公式 Node の改名）と、heartbeat・koffi
+  // $INSTDIR の外の実行場所（design.md の形の縮小版）: pleiad-node.exe（公式 Node の改名）と、heartbeat・koffi
   fs.mkdirSync(path.join(runtimeDir, 'node'), { recursive: true });
   fs.copyFileSync(process.execPath, path.join(runtimeDir, 'node', 'pleiad-node.exe'));
   for (const f of ['heartbeat.mjs', 'job-info.cjs']) fs.copyFileSync(path.join(here, f), path.join(runtimeDir, f));

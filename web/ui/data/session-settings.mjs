@@ -182,7 +182,7 @@ export function mountMainSessionSettings(ports) {
   }
   /**
    * 設定を保存できなかった会話では、入力欄の上に理由と「再試行」「選び直す」（作業ディレクトリのとき）「取り消す」を出し、
-   * 送信を止める（web/composer-wait.mjs の hold。docs/design-system.md「入力欄の待ち」）。開いている会話に合わせて出し入れする
+   * 送信を止める（web/composer-wait.mjs の hold。docs/design-system.md）。開いている会話に合わせて出し入れする
    */
   function syncSettingsHold() {
     const id = state.current;
@@ -250,7 +250,7 @@ export function mountMainSessionSettings(ports) {
     showNote($("nextSettingsBehind"), behind);
     if (behind) $("nextSettingsBehind").textContent = t("chat.next.behindNote");
     if (next) {
-      // 項目は「名前: 値」（値だけ太字）。変わったものだけを、エージェント → モデル → エフォート → 承認モードの順に（docs/design-system.md「作業中の設定の変更」）
+      // 項目は「名前: 値」（値だけ太字）。変わったものだけを、エージェント → モデル → エフォート → 承認モードの順に（docs/design-system.md）
       const items = [];
       const item = (field, value) => {
         const node = el("span", "next-item");

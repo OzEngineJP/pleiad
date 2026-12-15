@@ -5,7 +5,7 @@ import { fmt, t } from '../../i18n.mjs';
  * lastChecked?: string, target?: string, progress?: number,
  * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string,
  * blockers?: UpdateBlocker[], serverSwitch?: ServerSwitch | null }} State */
-/** 更新を断ったときに止めていた会話（サーバーの update-lock の sessions を desktop/main.cjs が載せる。docs/specs/host.md「更新の前の知らせ」） @typedef {{ sessionId: string, title?: string }} UpdateBlocker */
+/** 更新を断ったときに止めていた会話（サーバーの update-lock の sessions を desktop/main.cjs が載せる。docs/specs/host.md） @typedef {{ sessionId: string, title?: string }} UpdateBlocker */
 /**
  * サーバーが本体と違う版のまま、切り替えが待っている・止まっているときの知らせ（desktop/switch.cjs の pendingNotice を desktop/main.cjs が載せる）。
  * 切り替えが要らない・終わっているときは載らない（null）。state: waiting（update-lock を断られて自動でやり直し待ち）・held・incompatible・failed・done（前の版で動いている）
@@ -177,7 +177,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
 }
 
 /**
- * running のターンのうち、今更新すると新しいサーバーへ引き継げないもの（サーバーが updateStops に理由を置く。docs/specs/host.md「更新の前の知らせ」）。
+ * running のターンのうち、今更新すると新しいサーバーへ引き継げないもの（サーバーが updateStops に理由を置く。docs/specs/host.md）。
  * truncated は、長いターンの記録が保持役の上限を超えて引き継げない数
  * @param {object[] | undefined} turns
  */

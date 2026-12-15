@@ -1,5 +1,5 @@
 // main への push ごとに出す先行版（β）の、版の決め方・ビルドの印付け・公開の可否。npm の部品に依存しない（plan・stamp の job は npm ci をしない）。
-// 使うのは .github/workflows/evaluation-release.yml。版の commit は作らない（docs/desktop-releases.md「先行版」）。
+// 使うのは .github/workflows/evaluation-release.yml。版の commit は作らない（docs/desktop-releases.md）。
 //
 //   node scripts/release-version.mjs plan --sha <40hex> [--before <40hex>]
 //       この push で先行版を出すか、版は何かを決める。GITHUB_OUTPUT に release / tag / version / since を書く

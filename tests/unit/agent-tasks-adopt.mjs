@@ -197,7 +197,7 @@ export default async function(t) {
     b = null;
 
     // ---- 更新の門が数える子（restartBlockers）。返答を終えて保持役のジョブだけを待つ子（handover が true）は止めない。
-    //      付け直さない更新（preserve: false）は handover を見ない（docs/specs/host.md「更新の前の知らせ」）
+    //      付け直さない更新（preserve: false）は handover を見ない（docs/specs/host.md）
     a = await open({});
     const id7 = await start(a, 'work7');
     const blockers7 = a.restartBlockers();

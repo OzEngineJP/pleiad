@@ -1,5 +1,5 @@
 # TestFlight に上げるための App ID・Push 通知の capability・App Store プロファイルを App Store Connect API で
-# 整える（docs/ios.md「TestFlight への自動の配布」、mobile/scripts/asc-provision.mjs）。
+# 整える（docs/ios.md、mobile/scripts/asc-provision.mjs）。
 #
 # iOS の APNs 対応で通知拡張（NotifyService）が加わり、プロファイルは本体と拡張の 2 つ要る。
 # 手動の起動（workflow_dispatch）でだけ動く。出来上がった .mobileprovision は成果物に上げるが、通常は

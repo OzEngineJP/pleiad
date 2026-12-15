@@ -636,7 +636,7 @@ const SERVER_STARTED_AT = Date.now();
 let lastUserActiveAt = null;
 const WEB = process.env.PLEIAD_WEB_DIR
   ? path.resolve(process.env.PLEIAD_WEB_DIR) : path.join(HERE, "..", "web");
-// 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md「多言語対応」）。
+// 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md）。
 // main が渡した OS の言語（PLEIAD_SYSTEM_LOCALE）は process.env から外したので、写しを重ねて見る
 const localeEnv = () => ({ ...process.env, ...BOOT_ENV });
 let locale = localeInfo(await store.getPrefs(), localeEnv());
@@ -1041,7 +1041,7 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 apiKeys.init().catch(() => {});
 // 通話の聞き取りと読み上げはホスト PC で行う。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
-// チャンネルの通話（C1。core/call/、docs/specs/host.md「チャンネルの通話」）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
+// チャンネルの通話（C1。core/call/、docs/specs/host.md）の部屋。合図は /ws の invoke（call.*）で受け、宛先の接続だけへ書く。
 // 接続ごとの ID（/ws の接続 1 本に 1 つ）→ その接続。今のスレッドの通話・チャットの通話（/voice-ws）とは別のもの
 const callSockets = new Map();
 const callScreens = new Map();
@@ -1869,7 +1869,7 @@ const agentConnections = new Map();
 const taskExecutions = new Map();
 // ターンから ctx を引く（札を作るとき。無停止の更新 2b-4）
 const turnContexts = new WeakMap();
-// 実行前に拒否されたコマンド（Codex の core/backends/codex-rejections.mjs・Antigravity の組織の管理ポリシー）を依頼元へ返す形（docs/specs/host.md「実行前に拒否されたコマンド」）。
+// 実行前に拒否されたコマンド（Codex の core/backends/codex-rejections.mjs・Antigravity の組織の管理ポリシー）を依頼元へ返す形（docs/specs/host.md）。
 // 依頼元は別のエージェント・別の提供元のモデルのこともあるので、command・reason・raw は形で秘密を伏せて切る
 const REJECTION_TEXT_MAX = 300;
 const pick = (v, max = 100) => (typeof v === 'string' && v ? v.slice(0, max) : null);
@@ -1934,7 +1934,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (name === 'pleiad_usage') return readAgentUsage(args.backend, lng);
   const mutation = DELEGATING_TOOLS.includes(name);
   if (mutation && !canDelegate(turn.backend.modes()[turn.info.mode])) throw new Error(agentT(lng, 'delegation.readOnly'));
-  // リモートのホストへ任せる（pleiad_delegate の host と、写しの行があるタスクへの pleiad_task_*。docs/specs/host.md「リモートのホストへ任せる」）
+  // リモートのホストへ任せる（pleiad_delegate の host と、写しの行があるタスクへの pleiad_task_*。docs/specs/host.md）
   // account はホストの Claude のアカウント（pleiad_usage の host の名前）で、ホストが手元の account と同じ規則で確かめる（この PC では確かめない）
   if (name === 'pleiad_delegate' && args.host !== undefined) {
     // 互換の接続先はこの PC に登録したもの（ホストの接続先は別）
@@ -1946,7 +1946,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   }
   // 一覧のホストのタスクの行は、pleiad_task_status と同じ形（host は名前）にする
   if (name === 'pleiad_task_list') return agentTaskReply(name, remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng)));
-  // 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
+  // 委譲先の自動選択（docs/specs/host.md）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
   if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'), owner);
   // pleiad_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
@@ -2036,7 +2036,7 @@ async function callRemoteDelegate(owner, turn, args, lng) {
   });
 }
 
-// ---- 委譲した子の設定を親が替える（pleiad_task_send の backend・model・effort・account。docs/specs/host.md「ツール」）
+// ---- 委譲した子の設定を親が替える（pleiad_task_send の backend・model・effort・account。docs/specs/host.md）
 const TASK_SETTINGS = ['backend', 'model', 'effort', 'account'];
 
 /**
@@ -2285,7 +2285,7 @@ async function accountLabelMap() {
   return { '': maskEmail(t('claude.usage.loginAccount')), ...Object.fromEntries(accounts.map(a => [a.id, maskEmail(a.name)])) };
 }
 
-// ---- 端末の AI からの委譲（ホストの側。docs/specs/remote-relay.md、docs/specs/host.md「リモートのホストへ任せる」）------------
+// ---- 端末の AI からの委譲（ホストの側。docs/specs/remote-relay.md、docs/specs/host.md）------------
 // 端末（リモートでつないだデスクトップ版）の会話の AI が、pleiad_delegate の host と pleiad_task_* でこのホストの Pleiad に仕事を任せる。
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
@@ -2487,7 +2487,7 @@ function remoteDescendantEvent(row, parentTaskId) {
     backend: ev.backend, model: ev.model, effort: ev.effort, createdAt: ev.createdAt, updatedAt: ev.updatedAt, error: ev.error };
 }
 /**
- * 端末の画面の経過の読み出し（口の view。docs/specs/remote-relay.md「経過の読み出し」）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
+ * 端末の画面の経過の読み出し（口の view。docs/specs/remote-relay.md）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
  * 読むだけ。末尾 40 発言・ツールの出力 1 つ 2 KB・考えた内容 4 KB・画像と添付は枠だけ・発言 1 件 48 KB・答え全体を口の上限の内側に絞って返す
  * （core/remote/agent-view.mjs）。task は子孫の要約と同じ形（結果・作業場所は運ばない。端末は一覧の行の状態を替えるだけに使う）。
  * 走っているターンは、手元の委譲の詳細と同じく履歴＋出来事の畳み込み（streamMessages）を 1 つの発言の並びにして返す。cursor は続きの位置（発言の位置と先頭の署名）
@@ -3109,7 +3109,7 @@ async function routingAccounts(usage) {
 const routingSettingsError = e => e instanceof RoutingSettingsError ? new Error(t(`routing.settings.${e.code}`, e.detail)) : e;
 
 /**
- * 委譲カードの「別の候補でやり直す」（docs/specs/host.md「別の候補でやり直す」）。人が選んだ候補で、同じ依頼を
+ * 委譲カードの「別の候補でやり直す」（docs/specs/host.md）。人が選んだ候補で、同じ依頼を
  * 新しいタスクとして作る。元のタスクと「人が委譲先を変えた」ことは新しいタスクの routing.retry に残す（mode: manual）。
  * - 候補は今使えるものだけ（使用量の取り置きで確かめる）。元と同じ委譲先は断る
  * - 元のタスクが動いていれば、止めるかどうか（stop）を画面で確かめてから来る。stop が無ければ断る
@@ -3250,7 +3250,7 @@ function localOrigin() {
 }
 
 /**
- * 会話の言語（エージェントに渡す文の言語。docs/design.md「多言語対応」）。記録（agentLocale）にあればそれを使い、
+ * 会話の言語（エージェントに渡す文の言語。docs/design.md）。記録（agentLocale）にあればそれを使い、
  * 無ければ今の画面の言語で決めて保存する。途中で画面の言語を変えても、決めた会話の言語は変えない
  * （応答の一貫性とプロンプトのキャッシュのため）。この値を持たない既存の会話は、次にエージェントを動かすときに決まる
  */
@@ -3286,7 +3286,7 @@ function releaseAgentConnection(key) {
 }
 
 /**
- * 会話ごとの pleiad_computer の口（docs/specs/desktop.md「MCP サーバー」）。会話の橋（conversationConnection）と同じ入れ物に持つので、
+ * 会話ごとの pleiad_computer の口（docs/specs/desktop.md）。会話の橋（conversationConnection）と同じ入れ物に持つので、
  * 会話の id が決まったときの付け替えも片付けも同じ。会話の途中でエージェントを替えたら、渡し方（delivery）が変わるので開き直す
  */
 function computerConnection(turn) {
@@ -3607,7 +3607,7 @@ function refreshRunningSecrets() {
 /** ターンを始めるときに秘密情報と変数を読む上限（ms） */
 const SECRETS_TURN_WAIT_MS = 10_000;
 
-/** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md「エージェントへの渡し方」） */
+/** このターンに渡す pleiad_computer（url・headers・instructions）。使えない・オフ・対応しないエージェントなら null（docs/specs/desktop.md） */
 async function computerRuntimeFor(turn) {
   if (!computerBridge || computerDriver.state()?.supported !== true) return null;
   if (!turn.backend.capabilities?.computerUse) return null;
@@ -3879,7 +3879,7 @@ const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspace
 // ページを Plus へ移す・Plus のページへブロックを書く（画面・AI）のどれも、この 3 つの中継を通る
 const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
 const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages, onPlusWrite: pinVoicesForPlus }) : undefined;
-// 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md「終わった通話をページに残す」）。この PC のページなのでクラウドには無い
+// 終わった通話を「この PC › 通話の記録」のページに残す（docs/specs/host.md）。この PC のページなのでクラウドには無い
 const callPagesEnabled = async () => normalizeVoiceSettings((await store.getPrefs())?.voice).callPages !== false;
 const callPages = localPages ? createCallPages({
   file: path.join(store.dataDir, 'call-pages.json'), openLocal: localPages,
@@ -4344,7 +4344,7 @@ server.on("upgrade", (req, socket, head) => {
 
 const toMs = (v) => (Number.isFinite(v) ? v : (v ? Date.parse(v) || null : null));
 
-// ---- 中断と再開（docs/design.md「中断と再開」） ----------------------------
+// ---- 中断と再開（docs/design.md） ----------------------------
 // 中断の理由。user = 中断ボタン、update = 更新のため、quit = 終了のため、hostAway = ホスト不在の猶予切れ、
 // restart = Pleiad が落ちた・強制終了で終わりが記録されていないターン（起動時に store.recoverInterruptedTurns が付ける）、
 // timeout = ルーティンの承認待ちが期限（approvalTimeoutMin）を過ぎて止めた、
@@ -4404,9 +4404,9 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     compactionAt,
     compacted: Boolean(extra.compacted),
     autoCompactionOff: Boolean(extra.autoCompactionOff),
-    // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null（docs/design.md「中断と再開」）
+    // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null（docs/design.md）
     interrupted: interruptedOf(extra.interrupted),
-    // 確認済みの完了時刻。ホストに 1 つで、どの端末から見ても同じ（store.markRead・docs/design.md「完了・未確認」）
+    // 確認済みの完了時刻。ホストに 1 つで、どの端末から見ても同じ（store.markRead・docs/design.md）
     readAt: Number.isFinite(extra.readAt) ? extra.readAt : null,
     parent: extra.parent ?? s?.parent ?? null,
     // 人が外した／解除したグループ。まとまり自体は親子と状態から決まる（web/family.mjs）
@@ -4566,7 +4566,7 @@ async function sessionList({ limit = 100, track = true, includeInternal = false,
 }
 
 /**
- * セッション検索（会話の本文まで。docs/design.md「セッション検索」）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
+ * セッション検索（会話の本文まで。docs/design.md）。本文はデータ置き場の search-index.db に持ち、search(input) に答える。
  * ここから呼ぶ（画面・MCP・CLI への口は core/ops/ が持つ）。起動後に裏で索引を作り、ターンの終わり・loadSession で更新する。
  * 一覧は workspaceRoots に足さない（検索が読むだけで、ファイルの許可を広げない）。
  */
@@ -5558,7 +5558,7 @@ chromeRelay?.view.onChange((sessionId, kind, from) => sendChromeWindow(kind === 
 chromeScreencast?.onPin(sessionId => sendChromeWindow([sessionId]));
 
 /**
- * グループ（fork でつながった会話のまとまり、docs/design-system.md §4.1）を一覧の行から数える。
+ * グループ（fork でつながった会話のまとまり、docs/design-system.md）を一覧の行から数える。
  * まとまりは持ち物ではなく、**親子でつながり・状態が同じ・人が外していない**ことで決まる。
  * 脇の描画は web/family.mjs が同じ規則で組む。ここはサーバ側で「根を動かすと中も動く」を守るためだけに使う。
  */
@@ -5620,7 +5620,7 @@ async function applyStatus(backend, sessionId, status, why, actor) {
   emitGlobal({ type: "status", sessionId, status, by: who.by, ...reason });
 }
 
-// ---- 保存される変更理由（docs/design.md「多言語対応」） ------------------------
+// ---- 保存される変更理由（docs/design.md） ------------------------
 // 変更履歴（会話の記録の history）とイベントの reason は、従来どおり日本語の文を持つ（過去の記録・古い画面と互換）。
 // 新しい記録には reasonKey（ui:saved.reason.<key>）と reasonParams を足し、画面が今の言語で出す（web/saved-text.mjs）。
 // 過去の記録は reason の文のまま出る。reasonParams の配列（names）は、ja は「・」、画面は言語の区切りでつなぐ。
@@ -6531,7 +6531,7 @@ async function awaitTurnStopped(sessionId, turn, failure) {
   } finally { clearTimeout(timer); }
 }
 
-// ---- 作業中の設定の変更（docs/design-system.md「作業中の設定の変更」） ------------------
+// ---- 作業中の設定の変更（docs/design-system.md） ------------------
 // 作業中に面で選んだ値は予約（nextSettings）に入り、入力欄の上の帯「以下の設定に変更予定」に並ぶ。
 // ［今すぐ変える］か、作業中に送ったとき（message-queue の applyReserved）に、今のターンへ効かせる。
 // 全部がその場で効くなら止めずに切り替える。1 つでも効かないものがあれば、今のターンを止め、次のターンの prepareTurn が予約を適用する。
@@ -7794,7 +7794,7 @@ async function changeModel(sessionId, model, { actor, reason, backend: given } =
   ));
   // 走っている最中でも切り替える（できるエージェントだけ。能力の印 liveModel。次ターンの先が替わっていれば予約を保つ）。
   // 人の面からの変更は、その場で効くものも予約に入れ、帯の［今すぐ変える］か次の送信で効かせる（applyReservedNow。
-  // docs/design-system.md「作業中の設定の変更」）。AI の sessions.setModel は今までどおりその場で切り替える
+  // docs/design-system.md）。AI の sessions.setModel は今までどおりその場で切り替える
   let live = false;
   if (who.by !== 'human' && !nextSwitched && model && liveTurn?.control.handle && backend.setModelLive) {
     live = await backend.setModelLive(liveTurn.control.handle, model)
@@ -7967,7 +7967,7 @@ const opsChrome = chromeConnection ? {
   },
 } : null;
 
-// コンピューターの操作を止める（computer.stop。docs/specs/desktop.md「computerStop」）。止める側なので、リモートの端末からも AI からも受ける
+// コンピューターの操作を止める（computer.stop。docs/specs/desktop.md）。止める側なので、リモートの端末からも AI からも受ける
 const opsComputer = {
   stop: (sessionId) => {
     const result = computerLock.stopSession(sessionId, 'stop');
@@ -9942,7 +9942,7 @@ async function browserCanSeeCard(scope, card) {
     && (await Promise.all([...new Set(ids.filter(Boolean))].map(id => browserCanUseSession(scope, id)))).every(Boolean);
 }
 
-// ---- 承認のカードに答えられる人（第 2 段 A6。core/approval-answerers.mjs・docs/specs/host.md「承認のカードに答えられる人」）
+// ---- 承認のカードに答えられる人（第 2 段 A6。core/approval-answerers.mjs・docs/specs/host.md）
 /** 接続の答える人。共有ホストのメンバーの接続だけ uid と組織を持つ。ほか（オーナーの画面・端末・ブラウザー）はオーナー */
 function cardAnswerer(scope) {
   if (!isNonOwnerScope(scope)) return { owner: true };
@@ -10231,7 +10231,7 @@ async function broadcastRunning({ poll = false } = {}) {
  */
 const RUNNING_POLL_MS = 4000;
 /**
- * 走っているターンの記録の欠けを探り直す間隔（runningWork が裏で probeRecord を呼ぶ。docs/specs/host.md「記録の欠け」）。探りは保持役への空の読み直し 1 回で軽いが、
+ * 走っているターンの記録の欠けを探り直す間隔（runningWork が裏で probeRecord を呼ぶ。docs/specs/host.md）。探りは保持役への空の読み直し 1 回で軽いが、
  * 記録が上限に届くのは長いターンが何十 MB も出した後なので、running の見直し（RUNNING_POLL_MS）ごとには要らない。更新の門は間隔によらず読み直す
  */
 const RECORD_PROBE_INTERVAL_MS = 15_000;
@@ -11024,14 +11024,14 @@ try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.
 try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifications: ${e.message}`); }
 // ToDo の人の返事待ちは ToDo の表が正本（起動時の決着から外してある）。今の返事待ちに通知の行と画面の印をそろえる
 refreshTodoWaits();
-// 親が走っている・裏の作業が残っている・送信待ちの先頭が自動で進むときは完了通知を送らない（docs/specs/host.md「完了通知」）
+// 親が走っている・裏の作業が残っている・送信待ちの先頭が自動で進むときは完了通知を送らない（docs/specs/host.md）
 const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || blocksNotice(await outbox.list(owner));
 // bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
 // 休みが明けたら botHost の restingChanged が配り直す（agentTasks.wake・outbox の kick）。通知を落とさず、明けるまで待たせる
 const noticeBlocked = async owner => (await noticeOccupied(owner)) || Boolean(await botHost?.restingSession(owner));
 
 /**
- * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/specs/host.md「完了通知」。
+ * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/specs/host.md。
  * 人間の送信待ちを優先する決まりは変えない（outbox に未送があれば渡さない）。
  * 渡してよい条件は completion-notices.mjs の canSteerNotice
  */
@@ -11218,7 +11218,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   // 履歴の読み出しが一時的な SQLite のエラーで失敗したら、間を空けて読み直す（core/history-retry.mjs）。
   // 読み直しても読めなければ、子の作業は終わっているので失敗にせず、流れてきた最後の返答を注意書き付きで結果にする。
   // Codex の履歴が大きすぎる・応答が無い（historyGaveUp）ときも読み直さずに同じく扱う。
-  // それ以外のエラーは今までどおり投げて失敗にする（docs/specs/host.md「子の結果」）
+  // それ以外のエラーは今までどおり投げて失敗にする（docs/specs/host.md）
   let last, historyNote = null;
   try {
     last = await readWithRetry(() => lastReply(task.sessionId), {
@@ -11312,7 +11312,7 @@ async function settleWorktreesOf(sessionId) {
     if (e.purpose === 'conversation' && e.sessionId === sessionId && e.state === 'ready') await worktreeHost.worktrees.settle(e.id).catch(() => {});
   }
 }
-// この PC の AI からリモートのホストへ任せる（docs/specs/host.md「リモートのホストへ任せる」）。main との口は parentPort（デスクトップ版だけ）。
+// この PC の AI からリモートのホストへ任せる（docs/specs/host.md）。main との口は parentPort（デスクトップ版だけ）。
 // ホストの子の承認は、依頼元の会話の中継のカードとして出す（手元の委譲の中継と同じ runtime.waiting。ただし答えはホストへ運ぶ）
 /** 端末へ中継する Chrome の操作待ちの印。端末のカードが「ホストの Chrome で何をするか」を書き分けるのに要る分だけ（core/chrome/handoff.mjs の状態） */
 const chromeWaitOf = bh => ({ reason: bh?.reason ?? null, state: bh?.state ?? null, dialog: bh?.dialog === true,
@@ -11473,7 +11473,7 @@ agentTasks = await createAgentTasks({
     if (!(await fs.stat(cwd)).isDirectory()) throw new Error(agentT(lng, 'delegation.cwdNotDirectory'));
     // 自動の振り分けで選んだ委譲先（agentBridge の call の routeDelegation）と、人が使用量を見て選び直した委譲先。
     // 公式の候補は使用枠で選んでいるので、接続先は継がず公式で走らせ、アカウントも選んだものを使う。
-    // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/specs/host.md「委譲先の自動選択」）
+    // 互換の接続先の候補を選んだときは、その接続先で走らせる（docs/specs/host.md）
     const auto = args.routing?.mode === 'auto' || manual;
     // 振り分け・依頼元の名指し（pleiad_delegate の endpoint）で決めた互換の接続先
     const routedEndpoint = endpointCapable(backend) ? String(args.routing?.target?.endpoint ?? args.endpoint ?? '') : '';
@@ -11933,7 +11933,7 @@ sessionCommands = createSessionCommands({
   settle: (sessionId, command) => { void inboxSources.commandSettled({ sessionId, id: `${command.source}:${command.id}` }); },
 });
 // 前の起動で走っていて、再起動で止まった委譲タスクを、依頼元の会話の「止めたもの」に残す（次のターンで伝える）。
-// 裏の作業と承認待ちは保存していないので分からない（docs/design.md「中断と再開」）
+// 裏の作業と承認待ちは保存していないので分からない（docs/design.md）
 syncTodoTasks();
 await recordTaskStops(agentTasks.restored, 'restart', { restart: true });
 bootStage('tasks');
@@ -12620,7 +12620,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     backendInvoked: false,
     runtimeContext: null,
     initialDelivered: false,
-    // 中断で止めたもの（stops）を伝える文。このターンの発言の前に 1 回だけ添え、渡ったら会話から消す（docs/design.md「中断と再開」）
+    // 中断で止めたもの（stops）を伝える文。このターンの発言の前に 1 回だけ添え、渡ったら会話から消す（docs/design.md）
     interruption: null,
     interruptionTaken: false,
     shellHandoff,
@@ -12788,12 +12788,12 @@ async function beginTurn(ctx) {
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
-  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md「自動圧縮」）
+  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md）
   const autoCompactWindow = await delegatedCompaction(ctx);
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
   const delegatedChild = Boolean(sessionMeta?.delegation);
-  // 送った設定はフォルダーの既定に覚えない（フォルダーの値は人が設定で選んだものだけ。docs/specs/host.md「設定の範囲」）
+  // 送った設定はフォルダーの既定に覚えない（フォルダーの値は人が設定で選んだものだけ。docs/specs/host.md）
   if (!args.settings && sessionId && sessionMeta?.worktreePending) await store.setSessionData(sessionId, 'worktreePending', false);
   // 次の発言の候補（Claude はターンの中で予測を受ける。core/prompt-suggestions.mjs）。設定がオフ・委譲の子・bot・圧縮のターンでは頼まない
   const wantsSuggestion = !delegatedChild && !sessionMeta?.bot && !hooks.compact && (await store.getPrefs()).composerSuggestions !== false;
@@ -13247,7 +13247,7 @@ function restorableCard(turn, ctx = turnContexts.get(turn)) {
 }
 
 /**
- * 付け直しに要る記録（ターンの印から後）が保持役の上限で欠けていないかを探る（docs/specs/host.md「記録の欠け」）。札の口が intact を持つバックエンド
+ * 付け直しに要る記録（ターンの印から後）が保持役の上限で欠けていないかを探る（docs/specs/host.md）。札の口が intact を持つバックエンド
  * （Claude・fake の held。印の通番を正確に知っているもの）だけ。控えは turn.recordProbe = { at, lost, pending }。欠けは戻らないので、lost になったら探り直さない。
  * 欠けたのを初めて見たら running を配り直す（画面の更新の印をすぐ出す）。fresh: true は前の結果の古さによらず読み直す（更新の門）。
  * 戻りは欠けていれば false、欠けていなければ true、探れない・答えが無いときは null
@@ -13802,7 +13802,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   const stopped = !requeued && (limited || turn.outcome === "aborted" || (turn.ac.signal.aborted && turn.outcome !== "ok"));
   // 上限で止まった会話は自動では再開しない。解除時刻がもう過ぎている（取得元が古い）なら、分からないものとして残す
   // 作業中の設定の変更のために止めた（settings）ターンは中断として残さない。すぐ新しい設定で続きのターンが始まり、
-  // 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md「作業中の設定の変更」）
+  // 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md）
   const settingsStop = stopped && !limited && turn.abortReason === 'settings';
   // ログインが切れて（401・トークンの失効）止まったターン（Issue #232）。会話を開き直しても「ログイン切れ（どのアカウント）」と
   // ログインし直す入口が出るように、中断（reason: auth）として残す。止めたもの（承認待ち・裏の作業）も記録する
@@ -14168,7 +14168,7 @@ function unheldBackground(sessionId) {
 
 /**
  * 返答を終えた委譲の子が、委譲の孫を除けば新しいサーバーへ引き継げない待ちを残していないか（更新・再起動を止めない判定の一部。
- * docs/specs/host.md「保持役と再起動」）。孫が引き継げるかは agentTasks.restartBlockers が再帰で見る。
+ * docs/specs/host.md）。孫が引き継げるかは agentTasks.restartBlockers が再帰で見る。
  * finishChild が待つもののうち、ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせが無く、
  * pleiad_shell のジョブは全部保持役に載っているときだけ true（待つものは、保持役のジョブか委譲の孫が要る）
  */
@@ -14191,7 +14191,7 @@ async function lastReply(sessionId) {
 /**
  * 委譲の子のターンで、main が返答を終えて裏の作業だけを待ち始めた時刻を控える（phase: waiting）。
  * 裏の作業は止めない。agentTasks が控えを見て依頼元へ知らせ（backgroundWaiting・deliverBackground）、終われば main が再開して完了になる。
- * 以前は 10 分で止めていたが、裏へ回った長い試験を止め、途中の報告が完了として届いた（2026-10-08。docs/specs/host.md「子に残った裏の作業」）
+ * 以前は 10 分で止めていたが、裏へ回った長い試験を止め、途中の報告が完了として届いた（2026-10-08。docs/specs/host.md）
  */
 function watchChildBackground(turn) {
   const execution = taskExecutions.get(turn.info.sessionId);
@@ -14201,7 +14201,7 @@ function watchChildBackground(turn) {
 
 /**
  * 会話に紐づく、ターンの外で裏に残っている作業。バックエンドが全量で渡し、空で消える。
- * running の background に載り、web は一覧の行と稼働表示を衛星にする（design-system.md §6.1）。
+ * running の background に載り、web は一覧の行と稼働表示を衛星にする（design-system.md）。
  */
 function setBackground(backend, sessionId, tasks, { account = null } = {}) {
   if (!sessionId) return;
@@ -15393,7 +15393,7 @@ wss.on("connection", (ws, req) => {
           const { sessionId, text = "", attached = [], version, revision } = msg.args ?? {};
           if (!sessionId || !(await resolveBackendForSession(sessionId))) throw new Error(t('session.notFound'));
           if (typeof text !== "string" || text.length > 2_000_000 || !Array.isArray(attached)) throw new Error(t('session.draftTooLarge'));
-          // 件数の上限は無い（添付の上限は 1 件 100MB だけ。docs/design-system.md「入力欄」）。from は札の出どころの印（ホスト / この端末）
+          // 件数の上限は無い（添付の上限は 1 件 100MB だけ。docs/design-system.md）。from は札の出どころの印（ホスト / この端末）
           const files = attached.map(a => ({ name: String(a.name ?? ""), path: String(a.path ?? ""), kind: String(a.kind ?? "file"), mime: String(a.mime ?? ""),
             ...(a?.from === "host" || a?.from === "device" ? { from: a.from } : {}),
             // size: 一覧の面に出す大きさ（分かるときだけ）
@@ -15468,7 +15468,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.abort', { sessionId: args?.sessionId, kind: ['user', 'update', 'quit'].includes(args?.reason) ? args.reason : undefined,
             ...(typeof args?.turn === 'string' && args.turn.trim() ? { turn: args.turn } : {}) });
 
-        // 中断した会話を続ける（docs/design.md「中断と再開」）。{ sessionId } -> { sent: "outbox"|"text", count }
+        // 中断した会話を続ける（docs/design.md）。{ sessionId } -> { sent: "outbox"|"text", count }
         case "resume":
           return await viaOp('sessions.resume', args);
 
@@ -15702,7 +15702,7 @@ wss.on("connection", (ws, req) => {
             // このホストの持ち物（チャンネル・bot・ToDo・記憶・brain）の関所がワークスペースで狭まっているか。無いホストは新しい画面で update-required に数える
             hostScoped: true });
         }
-        // コンピューターの操作を止める（docs/specs/desktop.md「computerStop」）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
+        // コンピューターの操作を止める（docs/specs/desktop.md）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
         case "computerStop":
           return await viaOp('computer.stop');
         // エージェントのブラウザー（PC の Chrome）への接続。つなぐ・切る・前に出すはホストの PC の画面だけ（browser.chrome*。ops が断る）
@@ -16004,7 +16004,7 @@ wss.on("connection", (ws, req) => {
           const liveTurn = runtime.turns.get(sessionId);
           const live = false;
           // 作業中の変更は、その場で効くものも含めて予約（nextSettings）に入れる。入力欄の上の帯「以下の設定に変更予定」の
-          // ［今すぐ変える］か、次の送信で適用する（applyReservedNow。docs/design-system.md「作業中の設定の変更」）。
+          // ［今すぐ変える］か、次の送信で適用する（applyReservedNow。docs/design-system.md）。
           // 返答の間でも予約があれば予約を書き直す: 次のターンは予約を使うので（prepareTurn の reserved.mode）、
           // store.setMode だけでは選び直しが予約に負ける
           if (liveTurn || meta.nextSettings) {

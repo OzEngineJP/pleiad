@@ -43,7 +43,7 @@ export default async function (t) {
   t.ok('PR: browser を流して failure なら落とす', browserFailed.includes('browser: expected skipped in pull_request, got failure'), JSON.stringify(browserFailed));
   const testRan = evaluateNeeds({ eventName: 'pull_request', needs: { ...quick(), test: { result: 'success' } } });
   t.ok('PR: browser 以外の重いジョブ（test）が success なら落とす', testRan.includes('test: expected skipped in pull_request, got success'), JSON.stringify(testRan));
-  t.ok('Chromium の入れ方の変更: 入れる script・action の変更は true', chromiumInstallChanged('docs/a.md\nscripts/ci-install-chromium.mjs\n', '') && chromiumInstallChanged('.github/actions/install-chromium/action.yml\n', '') && chromiumInstallChanged('.github/actions/drop-microsoft-apt/action.yml\n', ''));
+  t.ok('Chromium の入れ方の変更: 入れる script・action の変更は true', chromiumInstallChanged('docs/desktop-releases.md\nscripts/ci-install-chromium.mjs\n', '') && chromiumInstallChanged('.github/actions/install-chromium/action.yml\n', '') && chromiumInstallChanged('.github/actions/drop-microsoft-apt/action.yml\n', ''));
   t.ok('Chromium の入れ方の変更: test.yml の Playwright の入れ方の行を変えたときだけ true', chromiumInstallChanged('.github/workflows/test.yml\n', '+      - uses: ./.github/actions/install-chromium\n') && !chromiumInstallChanged('.github/workflows/test.yml\n', '+    timeout-minutes: 20\n'));
   t.ok('Chromium の入れ方の変更: 関係ない変更は false', !chromiumInstallChanged('src/a.ts\ndocs/ci-install-chromium.md\n', ''));
   for (const eventName of ['push', 'merge_group', 'workflow_dispatch']) {

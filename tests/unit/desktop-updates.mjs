@@ -515,7 +515,7 @@ export default async function(t) {
     await rejects('Merge refuses stray packages that are not in the feed', async () => mergeMacReleases(path.join(dir, 'm6'), '0.1.0-beta.1', [x64Build, await macBuild('arm64', { extra: ['Pleiad-0.1.0-beta.1-mac-x64.zip'] })]));
     await rejects('Merge refuses a feed without a ZIP', async () => mergeMacReleases(path.join(dir, 'm7'), '0.1.0-beta.1', [x64Build, await macBuild('arm64', { files: ['Pleiad-0.1.0-beta.1-mac-arm64.dmg'] })]));
     await rejects('Merge refuses a non-empty output', () => mergeMacReleases(merged, '0.1.0-beta.1', [x64Build, armBuild]));
-    // α（docs/desktop-releases.md「α 版」）: フィードは alpha.yml・alpha-mac.yml。β・安定版の利用者が読む latest*.yml を α の Release に作らない・載せない
+    // α（docs/desktop-releases.md）: フィードは alpha.yml・alpha-mac.yml。β・安定版の利用者が読む latest*.yml を α の Release に作らない・載せない
     const ALPHA = '0.1.1-alpha.1';
     const [alphaX64, alphaArm] = [await macBuild('x64', { version: ALPHA, feed: 'alpha-mac.yml' }), await macBuild('arm64', { version: ALPHA, feed: 'alpha-mac.yml' })];
     const alphaMerged = path.join(dir, 'alpha-merged');

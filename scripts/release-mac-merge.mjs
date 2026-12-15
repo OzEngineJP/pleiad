@@ -1,6 +1,6 @@
 // Evaluation release の macOS は CPU ごとのジョブ（mac (x64)・mac (arm64)）で作るので、mac のフィード（β・安定版は latest-mac.yml、
 // α は alpha-mac.yml）が 2 つできる。公開のジョブが、両方の配布物を 1 つの場所に写し、フィードを 1 つにまとめる
-// （docs/desktop-releases.md「macOS の配布」）。フィードの名前は版の種類から desktop/release-channel.cjs の feedFile が決める。
+// （docs/desktop-releases.md）。フィードの名前は版の種類から desktop/release-channel.cjs の feedFile が決める。
 // electron-updater（MacUpdater）は files から CPU に合う zip を選ぶので、両方の files を並べればよい。
 //   node scripts/release-mac-merge.mjs <写し先> <版> <CPU ごとの artifact の場所>...
 import fs from 'node:fs/promises';

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 設定 › 委譲の候補の見せ方（web/ui/channels/RoutingLevels.tsx・docs/design-system.md §2.8 待ちの文言を出さない）。
+// 設定 › 委譲の候補の見せ方（web/ui/channels/RoutingLevels.tsx・docs/design-system.md 待ちの文言を出さない）。
 // 読み込み・インストール確認・アカウント確認の揺れで、候補が消えたり「使えない」と出たりしないこと。
 //   - まだ読んでいない間（usageRead: false）: 候補の行は全部出し、使えない・アカウントなしの判定は出さず、文字なしの骨組みにする
 //   - 読めたあと: 使えない候補は消さずに薄く（off）理由を添える

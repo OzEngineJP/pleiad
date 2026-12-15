@@ -50,7 +50,7 @@ const peopleCatalog = [
 ];
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
-// 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus の docs/ops/workspace-page-sync.md の取り決め）が本文に持てるブロック。
+// 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus 側の workspace-page-sync の文書の取り決め）が本文に持てるブロック。
 // 画像・ファイル・Mermaid・Markdown の表・リンクしたビュー（databaseView）・子ページ・ノートテイカーを含む。それ以外は 400（unsupported_block）、
 // 持たない属性は unsupported_attr、形の誤りは invalid_attr、新しく書いた参照が読めない所を指すと invalid_reference
 // （本物はどれも 400 bad_request で、理由は線に出ない。この偽は理由を WorkspaceError の message に残す）

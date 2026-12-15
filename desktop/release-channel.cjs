@@ -1,6 +1,6 @@
 // 配布の版の種類（安定版・β・α）と、その版のタグ・更新フィード（electron-updater が読む yml）の名前を決める 1 か所。
 // アプリの更新の確認（desktop/update-auth.cjs・desktop/updates.cjs）と、配布のスクリプト（scripts/release-*.mjs・
-// electron-builder.release.cjs・.github/workflows/evaluation-release.yml）が同じ答えを使う（docs/desktop-releases.md「α 版」）。
+// electron-builder.release.cjs・.github/workflows/evaluation-release.yml）が同じ答えを使う（docs/desktop-releases.md）。
 //
 // α は同じ配布先（GitHub の Releases）に、semver として読めないタグ（alpha-v<版>）と α だけのフィード（alpha.yml・alpha-mac.yml）で置く。
 // こうすると、α を知らない版（今までに配った版すべて）は α を選ばない:

@@ -67,8 +67,8 @@ CIのElectron本体の取得は `scripts/prepare-electron.mjs` が行う。通�
 
 ## 利用者の操作
 
-設定の左メニュー「アプリ情報・更新」にバージョン、更新の状態と操作、更新の設定、リリースノートをまとめる（見え方は [design-system.md](design-system.md)「アプリの更新」）。
-ブラウザー版と、release 設定を使わずに作ったパッケージ（`npm run desktop:pack`・`Desktop packages`）では履歴を読めるが自動更新はしない。Microsoft Store 版は Store が更新するので、electron-updater を使わず、Store で更新する案内を出す（[microsoft-store.md](microsoft-store.md)「自動更新」）。
+設定の左メニュー「アプリ情報・更新」にバージョン、更新の状態と操作、更新の設定、リリースノートをまとめる（見え方は [design-system.md](design-system.md)）。
+ブラウザー版と、release 設定を使わずに作ったパッケージ（`npm run desktop:pack`・`Desktop packages`）では履歴を読めるが自動更新はしない。Microsoft Store 版は Store が更新するので、electron-updater を使わず、Store で更新する案内を出す（[microsoft-store.md](microsoft-store.md)）。
 release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` と配布先を埋め込む。Windows の無署名の配布（`PLY_WINDOWS_SIGNING=none`）もこの設定で作るので、自動更新を持つ。
 
 自動確認（起動15秒後、以降30分ごと。ウィンドウへ戻ったときも、前回の確認から10分以上あいていれば確認する）と自動ダウンロードは常にオンで、設定では切れない。適用は明示的な再起動のみ。
@@ -113,7 +113,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 
 更新を適用すると Electron main はサーバーのロックを取り、旧サーバーを通常停止し、新しい版を通常起動する。保持役の子プロセスは止めず、通常起動の復元で続ける。
 更新ロックは保存などの書き込みが終わるまで取得できない。操作の定義で読み取り専用と確定している WebSocket の依頼（会話一覧など）は、その応答待ちで更新を止めない。危険度が引数で変わる操作と未知のコマンドは書き込み側として扱い、ロック取得後は読み取りを含め新しい依頼を断る。
-切り替えのロック（`desktop/switch.cjs`）は `update-lock` に `preserveTurns: true` を付けるので、新サーバーが引き取れる（再開できる）実行中の会話は切り替えを止めない。再開できない会話・承認待ち・委譲・背景ジョブ・保存中は、今までどおりサーバーの判定で断られる（人の答えを待つサーバー側の承認 — pleiad_delegate・pleiad_shell・外部 MCP の確認、Chrome の操作待ち、PC の操作の許可 — だけが残るときは、サーバーが依頼を取り下げて通す。AI には「断られたのではない。更新の後にもう一度求めてほしい」と返し、取り下げた数と種類は updater.log に `update-lock: withdrew N approval request(s)` で残る。ほかの理由があれば取り下げずに断る。詳細は `docs/specs/host.md`「更新の前の知らせ」）。断られたときは `failed` にせず `waiting` に入り、30 秒・60 秒・120 秒・300 秒（以後 300 秒）の間隔で自動でやり直す。やり直しは、前のやり直し・main の終了・ほかの切り替え・利用者の更新や再起動と重ならない（`canRetry`。ロックを頼む前に加え、やり直しのロックが通った後にも見て、false ならロックを返して待ちに戻る。終了確認のダイアログの答えを待たずに旧サーバーを止めないため）。やり直しのロックを頼んでいる最中の「今すぐ切り替える」は、断らず受け付ける。更新の確認が失敗しても、切り替えの待ちの案内（理由・会話・ボタン）は消さない。画面の「今すぐ切り替える」と版が違う間の再起動・更新は、待ちを切り上げてすぐやり直す。
+切り替えのロック（`desktop/switch.cjs`）は `update-lock` に `preserveTurns: true` を付けるので、新サーバーが引き取れる（再開できる）実行中の会話は切り替えを止めない。再開できない会話・承認待ち・委譲・背景ジョブ・保存中は、今までどおりサーバーの判定で断られる（人の答えを待つサーバー側の承認 — pleiad_delegate・pleiad_shell・外部 MCP の確認、Chrome の操作待ち、PC の操作の許可 — だけが残るときは、サーバーが依頼を取り下げて通す。AI には「断られたのではない。更新の後にもう一度求めてほしい」と返し、取り下げた数と種類は updater.log に `update-lock: withdrew N approval request(s)` で残る。ほかの理由があれば取り下げずに断る。詳細は `docs/specs/host.md`）。断られたときは `failed` にせず `waiting` に入り、30 秒・60 秒・120 秒・300 秒（以後 300 秒）の間隔で自動でやり直す。やり直しは、前のやり直し・main の終了・ほかの切り替え・利用者の更新や再起動と重ならない（`canRetry`。ロックを頼む前に加え、やり直しのロックが通った後にも見て、false ならロックを返して待ちに戻る。終了確認のダイアログの答えを待たずに旧サーバーを止めないため）。やり直しのロックを頼んでいる最中の「今すぐ切り替える」は、断らず受け付ける。更新の確認が失敗しても、切り替えの待ちの案内（理由・会話・ボタン）は消さない。画面の「今すぐ切り替える」と版が違う間の再起動・更新は、待ちを切り上げてすぐやり直す。
 更新の適用・再起動・切り替えを断った（preflight・保存・ロック・`update.busy`・ダウンロード前・版の変化・切り替えの待ち）ときは、画面からでも会話からでも、理由を `updater.log` に 1 行残す（`install refused (screen)` / `switch refused (…)` など。以前は画面にだけ出て記録が無く、適用を押したのに何も起きなかった原因を後から追えなかった）。
 更新では作業の中断確認を出さない。長く生きる子は保持役に残り、新サーバーが通常起動で DB と保持役の記録から復元する。旧サーバーが停止しない場合は再接続し、新版が起動しない場合は旧版を起こし直す。
 
@@ -138,7 +138,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 今後のデータ形式変更では、全書き込みを停止してから対象ファイルをバックアップし、コピー上で移行と検証を行い、
 成功後に形式番号を更新する移行処理とテストを同じPRに追加する。失敗時に元データを維持することを公開条件とする。
 形を変えずに値だけを直す移行は、形式番号を上げない。写しを残し、済んだことを対象のファイルに記録する（例: `usage.json` の Claude の記録）。
-0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/specs/host.md](specs/host.md#チャンネルボットルーティン記憶)「データ」）。
+0.6.0 は Channels・bot・記憶・ルーティンのデータ（`channels/`・`bots.json`・`memory/`・`routines.json`・`webhook-secrets.json` と会話の記録の `bot` の欄）を足した（形式番号は 1 のまま）。0.7.0 でデータ置き場の形式番号を 2 に上げる（SQLite への移行。上の手順）。形式 2 を見た古い版は起動を止めるので、足したデータを古い版が読み違えて bot の会話が Chats の一覧に普通の会話として並ぶ、ということは起きない（0.6.0 の `channels/threads.json`・`memory/learn-state.json` も、移行で DB の行に取り込む。壊れている・知らない版なら、0.6.0 と同じく読み込まずに止める。古い版へ手で戻すなら、移行前の写し `backup-schema1-*` の JSON が元のデータで、移行後の記録は戻らない。[docs/specs/host.md](specs/host.md)）。
 形式 3 は記憶のログ（`memory/log.jsonl`）を DB の行へ移した形（移行前の写しは `backup-schema2-<日時>/`）。形式 4 は会話の ToDo の表（`todos`・`todo_scopes`）を足した形。形式 3 の起動では、書き込みを始める前に DB 全体を `backup-schema3-<日時>/` へ写し（`VACUUM INTO`）、表を作って確かめてから番号を 4 にする。失敗したら番号は 3 のままで、次の起動でやり直す（表は `IF NOT EXISTS` なので同じ結果になる）。形式 4 を見た 0.42.6-beta.5 以前の版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema3-*` の DB が移行前のデータで、移行後の ToDo は戻らない。
 形式 5 はワークスペースのページとデータベースの表を足した形（移行前の写しは `backup-schema4-<日時>/`）。形式 6 は全 bot で共通の記憶の層（`user` 層）を無くした形。形式 5 の起動では、書き込みを始める前に DB 全体と `memory/user.md`・旧ログ `memory/log.jsonl` を `backup-schema5-<日時>/` へ写し、`memory/user.md` と記憶の履歴の `user` 層の行を消してから番号を 6 にする（消す行が無ければ履歴には触れない。bot の層の記憶は変えない）。失敗したら番号は 5 のままで、次の起動でやり直す。形式 6 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema5-*` が移行前のデータで、共通の層の記憶はそこにだけ残る。形式 7 は bot のスレッドの会話の ToDo を、会話ではなく「bot とスレッド」（`scopeKind` が `thread`、`scopeId` が `<botId>:<threadId>`）の持ち主へまとめた形（移行前の写しは `backup-schema6-<日時>/`）。形式 6 の起動では、書き込みを始める前に DB 全体と `data-schema.json` を写し、同じ bot・スレッドの会話の行を会話の作成順 → 項目の順に並べて 1 つの持ち主へ移し、order を 1 から振り直してから番号を 7 にする（行の id と件数は変えない。移す行が無ければ何も変えないので、やり直しても同じ結果になる）。失敗したら番号は 6 のままで、次の起動でやり直す。形式 7 を見た古い版は未知の形式として起動を止める。古い版へ手で戻すなら `backup-schema6-*` が移行前のデータで、まとめた ToDo は会話ごとの一覧には戻らない。
 アプリの自動ダウングレードは無効。問題があれば修正版の番号を上げて配る。
@@ -251,7 +251,7 @@ Actionsは `PLY_RELEASE_REPOSITORY` Variableや `PLY_RELEASE_TOKEN` Secretを参
   - Windows: appId は `dev.pleiad.desktop`（新しい GUID `9981391c-98cf-550f-9988-a89c2581609e`）、実行ファイル `Pleiad.exe`、入れ先 `Programs\Pleiad`
 - 改名前の版からの更新とデータを保つため、まだ変えていない（目標だが未導入）: `package.json` の `name: agent-host`、署名証明書の発行元名（`CN=Ply Evaluation …`）、データの置き場（今は `~/.agent-host`、目標 `~/.pleiad`）、runtime（目標 `%LOCALAPPDATA%\pleiad-runtime`）、環境変数（今は `PLY_*`・`AGENT_HOST_*`、目標 `PLEIAD_*`）、MCP のサーバー名とツール名（目標 `pleiad_*`）、Codex の provider id（目標 `pleiad_<id>_<hash8>`）。入った版からこの文書を「入った」に書き換える
 
-旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/identity-move.cjs` だけ（N〜。外す条件は `docs/decisions/<日付>-rename.md`）。
+旧名（`agent-host`・`ply`・`AGENT_HOST_*`・`PLY_*`・`~/.agent-host`・`Ply.exe`・`jp.ply.desktop`）を読むのは `core/legacy-names.mjs` と `desktop/identity-move.cjs` だけ（N〜）。
 
 外した後も消さないもの:
 
@@ -372,7 +372,7 @@ N+1 は `mac.appId` が `dev.pleiad.desktop`（`electron-builder.yml` の `mac:`
 配布物（インストーラー・Store 版・macOS・Linux）には、Anthropic のライセンス（OSI のライセンスではない）のコードを 1 バイトも入れない（SignPath Foundation の無償の署名の条件）。
 
 - **SDK**（`@anthropic-ai/claude-agent-sdk`）は devDependencies に版を固定して置き、`electron-builder.yml` の `files` でも除く。peer の `@anthropic-ai/sdk`（MIT）も devDependencies 扱いになり、同梱されない。配布物は、Claude のバックエンドを初めて使うとき（または設定の「エージェント」のボタン）に、`core/claude-sdk-pin.json` の版を `registry.npmjs.org` から取り、`package-lock.json` と同じ sha512 で確かめて `<データ置き場>/claude-sdk/<版>/` に置く（`core/claude-sdk-install.mjs`）。取る前に、Anthropic の利用条件が適用される旨を画面に出して同意を取る。ただし、前の版（SDK を同梱していた版）から Claude を使っていた人（使用量の記録・送った Claude の会話・Claude のアカウントの登録のどれかが、データ置き場にある）は同意済みとみなし、案内なしに取る（更新の前後で Claude の会話が途切れない。`core/claude-sdk-legacy.mjs`、 8）。新しく入れた人には案内を出す
-- **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](specs/desktop.md#起動と更新) §5.1）
+- **SDK を上げるとき**は、`package.json`・`package-lock.json`・`core/claude-sdk-pin.json` を一緒に直す（`tests/unit/claude-sdk-pin.mjs` が食い違いを落とす）。更新で版が変わると、新しい main が切り替えの前に新しい版を取っておく（[設計](specs/desktop.md)）
 - **Claude Code の実行ファイル**（SDK の optionalDependencies の `@anthropic-ai/claude-agent-sdk-<os>-<arch>`、win32-x64 で約 238MB）も `files` で除く。Pleiad は Claude の起動で必ず `pathToClaudeCodeExecutable` に利用者が入れた claude（`claudeExecutable()`）を渡すので、SDK 同梱の実行ファイルは読まれない（見つからなければ「未インストール」のエラー）。取得する SDK も tarball だけで、optionalDependencies は取らない
 - 確かめ方: `npm run desktop:pack` の `dist-desktop/win-unpacked/resources/app/node_modules/@anthropic-ai/` が無い（中身が空）。`dist-desktop/win-unpacked/` の全体を `claude-agent-sdk`・`@anthropic-ai/sdk`・`All rights reserved` で探して、アプリのコード（`core/claude-sdk*.mjs` の名前の参照）のほかに当たらない。取得の経路は、`AGENT_HOST_CLAUDE_SDK=download` と一時の `AGENT_HOST_DATA` で開発版を立てても試せる
 
@@ -403,7 +403,7 @@ release 設定を使わない未署名のパッケージ（`Desktop packages`）
 
 ## リリース手順
 
-リリースごとに [接続先の検証](specs/host.md#接続先の検証) を見直し、検証した版と非公開形式の依存を更新する。検証した版は `core/backend-shape-diagnostics.mjs` の `VERIFIED` に記録する。
+リリースごとに [接続先の検証](specs/host.md) を見直し、検証した版と非公開形式の依存を更新する。検証した版は `core/backend-shape-diagnostics.mjs` の `VERIFIED` に記録する。
 Claude の CLI は既定で保持役に載るので（無停止の更新）、新しい CLI の版が出ていたら、`scripts/zero-downtime/claude/held-server.mjs` の実機の確かめ（承認待ちを A → B で付け直す）をその版でやり直す。
 載せる版の条件は `core/backends/claude-held.mjs` の `HELD_CLI_MIN_VERSION`（確かめた最も古い版。以上で同じ major を載せる）。付け直しに要る口（`pending_permission_requests` など）が無い版・合わなくなった版が出たときだけ、下限を上げるか上限を足す。
 
@@ -548,14 +548,14 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 
 1. 統合ブランチに origin/main を取り込み、検証して origin に置く（`release-bump.mjs` は、ブランチが origin/main を含み、origin/<ブランチ> より遅れていないことを確かめる）。
 2. 統合ブランチの上で `node scripts/release-bump.mjs 0.49.1-alpha.1 --push` を打つ。上の確かめを通してから、原稿・版の commit・タグ `alpha-v0.49.1-alpha.1` を作り、`git push --atomic origin <ブランチ> alpha-v0.49.1-alpha.1` で送ってから、`gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.49.1-alpha.1` で公開を起こす。main の CI は待たない。文書の確かめは飛ばす（α は site に出さない。統合後の β で確かめる）。`--from`・`--stable` は付けられず、`--push` は `--offline` と一緒に使えない。起こせなかったときは、打つ命令を出して止まる。
-3. `Evaluation release` は main のワークフローで動く。最初の `source` ジョブがタグを 1 回だけ commit に直し（push のときは `GITHUB_SHA` と同じことも確かめる）、α なら上の確かめを通す。後のジョブはその commit を checkout し、タグがまだその commit を指していることを確かめてから組む（β・安定版も同じ）。どのジョブも、手動実行であること・タグの commit が origin の `integ/*` に含まれること・`node desktop/release-channel.cjs <タグ>` が版と合うことを確かめる（v のタグは今までどおり main に含まれることを確かめる）。`ci-gate` は α でも、同じ commit・同じタグの push で回った CI（`test.yml` の `on.push.tags`）を使い回し、通っていれば `release-tests` を飛ばす（[release-ci-reuse.md](release-ci-reuse.md)「α のタグ」）。使えないとき（その commit の `test.yml` がタグで回らない・run が無い・取り消された）だけ、`release-tests` が全部のテストを回す。これは試験の 2 つの shard・画面の検査・速さの比べ（`compare:web`）の 3 つの shard の 6 つの束に並べてあり（1 本だと約 70 分、束 3 つだと約 34 分）、上限は束ごとに 75 分。速さの比べは `release-ui-perf` が 3 つの測りを集めて判定する。α では速さの比べの判定は警告だけで、越えても公開は止めないが、測りが欠けたときは止める（β・正式版はどちらも止める）。
+3. `Evaluation release` は main のワークフローで動く。最初の `source` ジョブがタグを 1 回だけ commit に直し（push のときは `GITHUB_SHA` と同じことも確かめる）、α なら上の確かめを通す。後のジョブはその commit を checkout し、タグがまだその commit を指していることを確かめてから組む（β・安定版も同じ）。どのジョブも、手動実行であること・タグの commit が origin の `integ/*` に含まれること・`node desktop/release-channel.cjs <タグ>` が版と合うことを確かめる（v のタグは今までどおり main に含まれることを確かめる）。`ci-gate` は α でも、同じ commit・同じタグの push で回った CI（`test.yml` の `on.push.tags`）を使い回し、通っていれば `release-tests` を飛ばす（[release-ci-reuse.md](release-ci-reuse.md)）。使えないとき（その commit の `test.yml` がタグで回らない・run が無い・取り消された）だけ、`release-tests` が全部のテストを回す。これは試験の 2 つの shard・画面の検査・速さの比べ（`compare:web`）の 3 つの shard の 6 つの束に並べてあり（1 本だと約 70 分、束 3 つだと約 34 分）、上限は束ごとに 75 分。速さの比べは `release-ui-perf` が 3 つの測りを集めて判定する。α では速さの比べの判定は警告だけで、越えても公開は止めないが、測りが欠けたときは止める（β・正式版はどちらも止める）。
 4. `publish` は、Windows・macOS の配布物に添えた組んだ commit（`source-commit.txt`）が `source` の commit と同じことを確かめてから、Pre-release として公開し、`release-feed.mjs` が `alpha*.yml` だけが載っていることを確かめる。`plus-app-release` は起こさない。サイト（`site/tools/build-site.mjs`）は安定版だけを拾うので、α は載らない。
 
 同じ `desktop-release` の並びに入るので、α と β の公開は重ならない。古い `Desktop signed release`・`Desktop publish or rollout` は α を扱わない（β・安定版だけ）。
 
 ### 利用者の操作
 
-設定の「アプリ情報・更新」の「試験的な機能」に「α 版を受け取る」のスイッチを置く（release 設定の配布版だけ。見え方は [design-system.md](design-system.md)「アプリの更新」）。
+設定の「アプリ情報・更新」の「試験的な機能」に「α 版を受け取る」のスイッチを置く（release 設定の配布版だけ。見え方は [design-system.md](design-system.md)）。
 - オンにするときは確かめの窓を出す。α は不安定なことがある・オフにすると今の α より新しい β か安定版が出たときにそちらへ移り、前の版には戻らない・新しい β か安定版へ移ってもデータはそのまま読める（上の「形式を上げる変更は先に main へ入れる」で守る）・不具合を知らせてほしい、を書き、「受け取る」で `channel` を `alpha` にする。窓を閉じたら何も変えない。
 - オフは確かめずに `channel` を `beta` にする（先行版は受け取り続ける）。「先行版も受け取る」をオフにすると、α も外れて安定版になる。
 - α を外しても `allowDowngrade` は常に `false` なので、今の α より新しい β・安定版が出るまで今の α のまま。
@@ -582,7 +582,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 | 更新通知 | 初回導入は通知なし、更新後1回、リロードで再表示なし |
 
 通常テストでは状態機械・保存・配布物照合・ロックを検証する。ブラウザーではIPCを模した画面状態を検証する。
-未署名Windowsパッケージ生成は署名済みのOS更新テストの代わりにはならない。無停止の更新の本物のインストーラー（NSIS・electron-updater）での確認は、署名なしで appId・製品名・インストール先・データ置き場・実行場所・ポートを別にした試験用のインストーラーで行える（`scripts/zero-downtime/stage1-7/`。手順と結果は [docs/specs/desktop.md](specs/desktop.md#起動と更新)）。署名・スマホ・利用者の操作が要るものは同じ文書の「利用者に頼む確認」。
+未署名Windowsパッケージ生成は署名済みのOS更新テストの代わりにはならない。無停止の更新の本物のインストーラー（NSIS・electron-updater）での確認は、署名なしで appId・製品名・インストール先・データ置き場・実行場所・ポートを別にした試験用のインストーラーで行える（`scripts/zero-downtime/stage1-7/`。手順と結果は [docs/specs/desktop.md](specs/desktop.md)）。署名・スマホ・利用者の操作が要るものは同じ文書の「利用者に頼む確認」。
 選んだOSで署名済み旧版から新版へのインストール試験が終わるまで一般公開しない。macOSを追加するときは実機・公証も確認する。
 自己署名版の更新（2026-09-18、beta.2）で未確認: GitHub Releases からの実際の配信での更新、Windows ARM64。
 無署名への移り方で未確認: 実際の配信での、自己署名の旧版 → 橋渡しの版 → 無署名の版の更新。無署名の NSIS のインストーラーが作れること（`NotSigned`・`app-update.yml` に `publisherName` が無い・`latest.yml` の sha512 と一致・方針で受け入れる）は 2026-10-14 に手元で確かめた。

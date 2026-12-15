@@ -1,5 +1,5 @@
 import { fixtures as callsV2 } from '../../core/call/contract.mjs';
-// 実際の操作の一覧（core/ops/index.mjs）の検査。docs/design.md「操作の一覧」の T3〜T8。
+// 実際の操作の一覧（core/ops/index.mjs）の検査。docs/design.mdの T3〜T8。
 //   T3 口ごとの一覧の snapshot（tests/ops-surface.snap.json。更新は OPS_UPDATE_SNAPSHOT=1 npm test -- ops-surface）
 //   T4 MCP に出す文の量の上限
 //   T5 主体ごとの見え方（human-only はどの口にも出ない）
@@ -24,7 +24,7 @@ export const title = '操作の一覧の中身: snapshot・文の量・主体ご
 
 const SNAPSHOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ops-surface.snap.json');
 
-// T4: pleiad_control が毎ターン文脈に載せる文（指示 + tools/list。直に出すツール・list_ops・call_op の定義）の上限。ja・en それぞれ。上限を変えるときは docs/design.md「操作の一覧」に合わせる
+// T4: pleiad_control が毎ターン文脈に載せる文（指示 + tools/list。直に出すツール・list_ops・call_op の定義）の上限。ja・en それぞれ。上限を変えるときは docs/design.mdに合わせる
 const CONTROL_TOKEN_LIMIT = 1800;
 const ERROR_CODES = ['NOT_FOUND', 'HOST_SCREEN_ONLY', 'INVALID', 'READ_ONLY_MODE', 'NEEDS_UI', 'NEEDS_APPROVAL', 'INVALID_RISK', 'INVALID_PRINCIPAL', 'SESSION_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'CHANNEL_NOT_FOUND', 'POST_NOT_FOUND', 'NOT_YOUR_POST', 'CHANNEL_NAME_TAKEN', 'CHANNEL_ARCHIVED', 'SETTING_NOT_FOUND', 'TASK_NOT_FOUND', 'SETTING_READ_ONLY', 'MASKED', 'DENIED', 'STALE', 'sessionRequired', 'badCursor', 'BOT_NOT_FOUND', 'BOT_NAME_TAKEN', 'BOT_SEND_DISABLED', 'BOT_TURN_NOT_ALLOWED', 'MEMORY_SOURCE', 'MEMORY_REJECTED', 'MEMORY_NOT_FOUND'];
 const CONTROL_KEYS = ['instructions', 'listOps', 'listOpsId', 'listOpsPrefix', 'callOp', 'callOpOp', 'callOpArgs'];

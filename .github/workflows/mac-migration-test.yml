@@ -1,5 +1,5 @@
 name: Mac migration test
-# mac の橋（desktop/mac-bridge.cjs。Issue #134 の PR-4m）を、署名・公証した試験用の版で通しで確かめる（docs/desktop-releases.md「mac の橋の署名つき通し試験」）。
+# mac の橋（desktop/mac-bridge.cjs。Issue #134 の PR-4m）を、署名・公証した試験用の版で通しで確かめる（docs/desktop-releases.md）。
 # 手で動かす専用: PR・push では走らない（test.yml の test-summary にも入れない）。
 #   gh workflow run mac-migration-test.yml --ref main
 # 試験用の id（dev.pleiad.migtest.old → dev.pleiad.migtest.new）・製品名（PleiadMigTest）・データの置き場は、本物の Pleiad と重ならない

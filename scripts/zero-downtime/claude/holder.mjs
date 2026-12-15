@@ -1,4 +1,4 @@
-// 無停止の更新・段階 0（Claude）用の「ターンの保持役」の最小の模型。設計（design.md §4）の一部だけを持つ。
+// 無停止の更新・段階 0（Claude）用の「ターンの保持役」の最小の模型。設計（design.md）の一部だけを持つ。
 //   - CLI の起動・stdin への書き込み・stdout の行への通番・終了の記録
 //   - 親（SDK を持つプロセス）が居ないあいだも CLI の stdin を閉じず、stdout を読み続けて溜める
 //   - CLI からの control_request のうち、親がまだ答えていないものの控え（再配送は attach の redeliver で選べる）
