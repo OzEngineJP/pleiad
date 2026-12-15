@@ -173,7 +173,7 @@ const stoppedOps = new Map([
       ...(args.limit ? { limit: args.limit } : {}),
       ...(args.before !== undefined && args.before !== null ? { before: args.before } : {}),
     }, options);
-    return { posts: page.posts ?? [], total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
+    return { posts: page.posts ?? [], summaries: page.summaries ?? {}, total: page.total ?? 0, nextBefore: page.nextBefore ?? null };
   }],
   // 止まっている間の人（channels.people と同じ形）。外す操作は起こしてからなので、ここでは canRemove を立てない。
   // Plus が people を持たない（404 など）ときは read が失敗する。読み手（loadChannelPeople）が握りつぶして人なしにする

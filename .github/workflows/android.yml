@@ -1,5 +1,5 @@
 # Android の端末側（mobile/android）の JVM 試験と debug ビルドを PR で回す。
-# 署名済みの公開用 APK・Google Play への配布は main への push の android-release.yml / android-play.yml が受け持つ。
+# 署名済みの公開用 APK・Google Play への配布は main で手動実行する android-release.yml / android-play.yml が受け持つ。
 name: Android
 on:
   pull_request:

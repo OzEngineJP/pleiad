@@ -67,7 +67,9 @@ export default async function (t) {
     {
       const local = path.join(scratch, 'Local');
       const install = path.join(local, 'Programs', 'Ply');
-      const normal = runtime.resolveRuntimeRoot({ installDir: install, env: {}, localAppData: local });
+      // 実行する人のホームに旧版の保存先が残っていても、新規の置き場で検査する。
+      const env = { PLEIAD_DATA: path.join(scratch, 'data') };
+      const normal = runtime.resolveRuntimeRoot({ installDir: install, env, localAppData: local });
       t.ok('置き場: %LOCALAPPDATA%\\pleiad-runtime（$INSTDIR と前方一致しない）', normal.root === path.join(local, 'pleiad-runtime') && !normal.moved, normal.root);
       t.ok('置き場: $INSTDIR の下は前方一致する', runtime.collidesWithInstall(path.join(install, 'runtime'), install));
       t.ok('置き場: $INSTDIR と同じ文字列で始まる兄弟（Ply-runtime）も前方一致する（NSIS は文字列の前方一致で止める）', runtime.collidesWithInstall(path.join(local, 'Programs', 'Ply-runtime'), install));
@@ -78,12 +80,12 @@ export default async function (t) {
       t.ok('置き場: Windows は大文字小文字を区別しない', win === true && unix === false);
       // 利用者が選んだ入れ先が %LOCALAPPDATA%\pleiad-（既定の置き場の名前の前方）のとき
       const clash = path.join(local, 'pleiad-');
-      const moved = runtime.resolveRuntimeRoot({ installDir: clash, env: {}, localAppData: local });
+      const moved = runtime.resolveRuntimeRoot({ installDir: clash, env, localAppData: local });
       t.ok('置き場: 既定が $INSTDIR と前方一致するなら %LOCALAPPDATA%\\Pleiad\\runtime へ移す', moved.moved === true && moved.root === path.join(local, 'Pleiad', 'runtime')
         && !runtime.collidesWithInstall(moved.root, clash), moved.root);
       // どこにも置けない（%LOCALAPPDATA% そのものに入れた）
       let thrown;
-      try { runtime.resolveRuntimeRoot({ installDir: local, env: {}, localAppData: local }); } catch (e) { thrown = e; }
+      try { runtime.resolveRuntimeRoot({ installDir: local, env, localAppData: local }); } catch (e) { thrown = e; }
       t.ok('置き場: どの候補も前方一致するなら RuntimeError（runtime-root）', thrown?.code === 'runtime-root', String(thrown?.message));
       // 環境変数の差し替え（テスト・ハーネス用）
       const override = path.join(scratch, 'override-root');
@@ -93,7 +95,7 @@ export default async function (t) {
       try { runtime.resolveRuntimeRoot({ installDir: install, env: { AGENT_HOST_RUNTIME_DIR: path.join(install, 'rt') }, localAppData: local }); } catch (e) { overrideError = e; }
       t.ok('置き場: 差し替えた先が $INSTDIR と前方一致するなら失敗する（黙って別の場所へ移さない）', overrideError?.code === 'runtime-root');
       let noLocal;
-      try { runtime.resolveRuntimeRoot({ installDir: install, env: {}, localAppData: undefined }); } catch (e) { noLocal = e; }
+      try { runtime.resolveRuntimeRoot({ installDir: install, env, localAppData: undefined }); } catch (e) { noLocal = e; }
       t.ok('置き場: LOCALAPPDATA が無ければ RuntimeError', noLocal?.code === 'runtime-root');
     }
 

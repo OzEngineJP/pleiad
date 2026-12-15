@@ -1,4 +1,4 @@
-// main への push ごとの先行版: 版の番号・原稿・ビルドの印付け・公開の可否と、リリースノート断片の形と集約
+// main から手動で出す先行版: 版の番号・原稿・ビルドの印付け・公開の可否と、リリースノート断片の形と集約
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -104,6 +104,7 @@ export default async function (t) {
     const retry = planBeta({ ...next, published });
     t.ok('plan: タグ作成後に公開が失敗しても、次の試験だけの push で前の公開から拾う', retry.release && retry.since === plan.since);
     published.add(plan.tag);
+    t.ok('plan: 公開済みと同じ commit を選び直しても出さない', !planBeta({ root: dir, sha: ship, published }).release);
     const done = planBeta({ ...next, published });
     t.ok('plan: 公開が完了していれば試験だけの後続は出さない', !done.release && done.since === plan.tag);
     git(dir, 'tag', '-d', plan.tag);

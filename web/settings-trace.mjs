@@ -3,13 +3,10 @@
 //   「作業の途中でエフォートを medium から max に変えました」（止めずに切り替えたとき）
 // 止めたことは行にも開いた中身にも出さない。エージェントの切り替えだけ、開くと引き継ぐもの・引き継がないもの・変わるものが読める（chat.next.handoff.*）。
 // 値は id のまま届くので、表示名は setSettingsTraceLabels で渡された引き方で今の言語に引く（web/client.mjs）。
-import { el, chevron } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { localTime, toolTimeShort } from './server-clock.mjs';
 
 const FIELDS = ['backend', 'model', 'effort', 'mode'];
-// logo: エージェントのロゴの要素（web/side.mjs の backendLogo）。render の側から side.mjs を読まないよう、client が渡す
-let labels = { backend: (id) => id, model: (id) => id, effort: (id) => id, mode: (id) => id, logo: null };
+let labels = { backend: (id) => id, model: (id) => id, effort: (id) => id, mode: (id) => id };
 
 /** 値の表示名の引き方（client が state の一覧から引く）。'' は「既定」 */
 export function setSettingsTraceLabels(next) { labels = { ...labels, ...next }; }
@@ -37,17 +34,6 @@ export function markedParts(template) {
   return out;
 }
 
-function richNodes(change) {
-  return settingsTraceParts(change).map(part => {
-    if (typeof part === 'string') return document.createTextNode(part);
-    const { logo, value } = part;
-    const b = el('b', 'st-v');
-    if (logo && labels.logo) b.append(labels.logo(logo));
-    b.append(document.createTextNode(value));
-    return b;
-  });
-}
-
 /** 行の文（印つき）。エージェントの切り替えがあればそれだけを言う（モデル・承認モードは切り替え先の設定になる。開いた中身の「変わる」） */
 function traceTemplate(change) {
   const changes = (change?.changes ?? []).filter((c) => FIELDS.includes(c?.field));
@@ -65,33 +51,6 @@ function traceTemplate(change) {
   if (!items.length) return '';
   // i18n-dynamic: chat.settingsTrace.changed
   return t(change.live ? 'chat.settingsTrace.changedLive' : 'chat.settingsTrace.changed', { items: items.join(t('chat.settingsTrace.sep')) });
-}
-
-/** 行の文（素の文字列。読み上げ・試験用） */
-export function settingsTraceText(change) {
-  return traceTemplate(change).replace(new RegExp(`${OPEN}[^\u0003]*\u0003([^${CLOSE}]*)${CLOSE}`, 'g'), '$1');
-}
-
-export function renderSettingsChangeLine(ev) {
-  const change = ev?.settingsChange ?? {};
-  const agent = (change.changes ?? []).find((c) => c?.field === 'backend');
-  const text = el('span', 'st-line-t');
-  text.append(...richNodes(change));
-  const time = el('span', 'st-line-time', toolTimeShort(localTime(ev?.at)));
-  if (!agent) {
-    const row = el('div', 'st-line');
-    row.append(text, time);
-    return row;
-  }
-  // エージェントの切り替え: 開くと引き継ぐもの・引き継がないもの・変わるものが読める
-  const box = el('details', 'st-line st-line-more');
-  const summary = el('summary', 'st-line-sum');
-  const chev = el('span', 'st-line-chev'); chev.setAttribute('aria-hidden', 'true'); chev.append(chevron());
-  summary.append(chev, text, time);
-  const list = el('dl', 'st-line-dl');
-  for (const [k, v] of settingsTraceHandoff(agent)) list.append(el('dt', '', k), el('dd', '', v));
-  box.append(summary, list);
-  return box;
 }
 
 export function settingsTraceHandoff(agent) {

@@ -8,7 +8,7 @@ import { registry } from '../ops/index.mjs';
 import { createFixedScopeNarrow } from '../ops/workspace-scope.mjs';
 import { storedWorkspace } from '../../web/workspace-key.mjs';
 import { channelFilter } from '../ops/channels.mjs';
-import { createChannelService } from '../channels/service.mjs';
+import { createChannelService, summariesOf } from '../channels/service.mjs';
 import { createBotService } from '../bots/service.mjs';
 import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
@@ -317,7 +317,7 @@ export function createStoppedReader({
       return sanitizeChannelRow(result);
     }
     if (opId === 'channels.read' && result && Array.isArray(result.posts)) {
-      return { posts: result.posts.map(sanitizePost), nextBefore: result.nextBefore };
+      return { posts: result.posts.map(sanitizePost), summaries: result.summaries, nextBefore: result.nextBefore };
     }
     if (opId === 'channels.people') {
       return sanitizePeopleAnswer(result, { includeRoster: true });
@@ -416,12 +416,21 @@ export function createStoppedReader({
     // 同じ畳み込み済みの投稿を、channels.get で閲覧を確かめた後に切り出す。
     const all = await st.channels.callHistory(channel.id);
     const shown = [];
+    const replies = new Map();
+    let root;
     for (const post of all) {
-      if ((post.threadId ?? null) !== threadId) continue;
-      shown.push(sanitizePost(post));
+      const parent = post.threadId ?? null;
+      if (parent === threadId) shown.push(post);
+      else if (threadId === null) {
+        if (!replies.has(parent)) replies.set(parent, []);
+        replies.get(parent).push(post);
+      } else if (post.id === threadId && before === null) root = post;
     }
     const page = paged(shown, limit, before);
-    return { state: 'ready', posts: page.rows, total: page.total, nextBefore: page.nextBefore };
+    const ids = page.rows.map(post => post.id);
+    const summaries = threadId === null ? summariesOf(ids.flatMap(id => replies.get(id) ?? []), ids) : {};
+    if (root) page.rows.unshift(root);
+    return { state: 'ready', posts: page.rows.map(sanitizePost), summaries, total: page.total, nextBefore: page.nextBefore };
   }
 
   async function handlePeople(st, who, request) {

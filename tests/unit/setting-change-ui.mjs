@@ -1,9 +1,8 @@
-// 設定の変更の承認カードの中身（web/setting-change.mjs。、docs/design-system.md）と通知の見出し。
-// 型は computer use の承認カードと同じ（承認を待っている・太字の一文・設定画面と同じ名前と値・理由・⚠・ボタンは「拒否」と「変更を許可」）。
+// 設定の変更の承認カードの中身（web/setting-change.mjs、docs/design-system.md）と通知の見出し。
+// 型は computer use の承認カードと同じ（承認を待っている・太字の一文・設定画面と同じ名前と値・理由・⚠・ボタンは「拒否」と「変更を許可」）。画面に出す形は settingApprovalPresentation。
 // 置き場と押したときの動き（受領証つきの resolvePermission・畳み方）は実ブラウザーで見る（tests/browser/setting-approval.cjs）。
 //
-// DOM シムは tests/run.mjs が入口で入れている。
-import { approvalChange, changeBody, changeHeading, changeNotice, changeWord, labelOf } from "../../web/setting-change.mjs";
+import { approvalChange, changeHeading, changeNotice, changeWord, labelOf, settingApprovalPresentation } from "../../web/setting-change.mjs";
 import { createCompletionNotifications } from "../../web/notifications.mjs";
 import { parseSettingNotices } from "../../web/task-notice.mjs";
 import { readFileSync } from "node:fs";
@@ -11,7 +10,6 @@ import { readFileSync } from "node:fs";
 export const name = "setting-change-ui";
 export const title = "設定の変更の承認カード: payload の読み方・中身（前後は等幅・理由・⚠）・操作ごとの言葉・通知の見出し・辞書";
 
-const text = (node) => String(node?.textContent ?? "").replace(/\s+/g, " ").trim();
 const payload = {
   op: "settings.set", key: "confirmAgentSites", words: "setting", agent: { id: "claude", label: "Claude" }, loosens: true, receipt: "a".repeat(32), reason: "確認が多すぎるため",
   rows: [{ path: "confirmAgentSites", before: "true", after: "false" }],
@@ -39,59 +37,58 @@ export default async function (t) {
     [sec("context.default"), sec("context.skill.x"), sec("context.mcp.off"), sec("mcp.servers"), sec("hooks.rows")].join(" / "));
   t.ok("プラグインの設定でも辞書に無ければキーを等幅で出す", labelOf("context.skill.x").mono === true && labelOf("plyInstructions").mono === false);
 
-  const body = changeBody(c);
-  const keyEl = body.querySelector(".ap-key");
-  t.ok("中身: ラベル・一文・節（1 度）・名前・前後（前は取り消し線・後ろが現在）・理由・⚠", text(body.querySelector(".lbl")) === "設定" && text(body.querySelector(".q")) === "Claude が設定を変えようとしています"
-    && text(body).includes("設定 › ブラウザー") && text(keyEl) === "エージェントがサイトを使う前に確認" && !keyEl.className.includes("mono")
-    && text(body.querySelector(".ap-was")) === "オン" && text(body.querySelector(".ap-now")) === "オフ"
-    && text(body).includes("理由: 確認が多すぎるため") && text(body.querySelector(".warn")) === "⚠ 確認なしでできることが増える変更です。");
-  t.ok("キー名と内部の語（関所）は出さない", !text(body).includes("confirmAgentSites") && !text(body).includes("関所") && !text(body).includes("true"));
-  t.ok("確認を減らさない変更には ⚠ を出さない。理由が無ければ出さない", changeBody({ ...c, loosens: false, reason: "" }).querySelector(".warn") === null
-    && !text(changeBody({ ...c, loosens: false, reason: "" })).includes("理由"));
-  const unset = changeBody({ ...c, rows: [{ ...c.rows[0], before: null }] });
-  t.ok("無かった値は「未設定」", text(unset.querySelector(".ap-was")) === "未設定" && unset.querySelector(".ap-was").className.includes("ap-unset"));
-  t.ok("中継元の会話を見出しの下に弱い字で出せる", text(changeBody(c, "委譲先「経費の入力」").querySelector(".sub")) === "委譲先「経費の入力」");
+  const view = settingApprovalPresentation(c);
+  const row0 = view.rows[0];
+  t.ok("中身: ラベル・節（1 度）・名前・前後・理由・⚠", view.label === "設定" && view.section === "設定 › ブラウザー" && row0.section === ""
+    && row0.name === "エージェントがサイトを使う前に確認" && !row0.mono && row0.before === "オン" && row0.after === "オフ"
+    && view.reason === "理由: 確認が多すぎるため" && view.warning === "⚠ 確認なしでできることが増える変更です。");
+  t.ok("キー名と内部の語（関所）は出さない", !JSON.stringify(view).includes("confirmAgentSites") && !JSON.stringify(view).includes("関所") && row0.label === "エージェントがサイトを使う前に確認: オン → オフ");
+  const quiet = settingApprovalPresentation({ ...c, loosens: false, reason: "" });
+  t.ok("確認を減らさない変更には ⚠ を出さない。理由が無ければ出さない", quiet.warning === "" && quiet.reason === "");
+  const unset = settingApprovalPresentation({ ...c, rows: [{ ...c.rows[0], before: null }] }).rows[0];
+  t.ok("無かった値は「未設定」", unset.before === "未設定" && unset.beforeUnset === true && unset.afterUnset === false);
   const many = approvalChange({ ...payload, key: "computerUse", rows: [
     { path: "computerUse.enabled", before: "false", after: "true" },
     { path: "computerUse.allowAllApps", before: "false", after: "true" },
     { path: "computerUse.alwaysAllowed", before: "[]", after: '[{"id":"exe:a","name":"メモ帳"},{"id":"exe:b","name":"電卓"}]' },
   ] });
-  const manyBody = changeBody(many);
-  t.ok("項目が複数でも節は 1 度。項目ごとに名前と前後・一覧は追加を言う", text(manyBody).split("設定 › コンピューターの操作").length === 2 && manyBody.querySelectorAll(".ap-key").length === 3
-    && text(manyBody).includes("エージェントに PC のアプリを操作させる") && text(manyBody).includes("追加メモ帳、電卓"), text(manyBody));
+  const manyView = settingApprovalPresentation(many);
+  t.ok("項目が複数でも節は 1 度。項目ごとに名前と前後・一覧は追加を言う", manyView.section === "設定 › コンピューターの操作" && manyView.rows.length === 3 && manyView.rows.every(r => r.section === "")
+    && manyView.rows[0].name === "エージェントに PC のアプリを操作させる" && manyView.rows[2].changes.map(x => x.tag + x.value).join() === "追加メモ帳、電卓", JSON.stringify(manyView));
   const sites = approvalChange({ ...payload, key: "agentSitePermissions", rows: [{ path: "agentSitePermissions", before: '[{"origin":"https://a.example","mode":"always"}]',
     after: '[{"origin":"https://a.example","mode":"always"},{"origin":"https://b.example","mode":"ask"}]' }] });
-  t.ok("サイトの一覧は増えた分を「サイト（毎回聞く）」で言う。JSON は出さない", text(changeBody(sites)).includes("追加https://b.example（毎回聞く）") && !text(changeBody(sites)).includes("{") && !text(changeBody(sites)).includes("削除"));
+  t.ok("サイトの一覧は増えた分を「サイト（毎回聞く）」で言う。JSON は出さない", settingApprovalPresentation(sites).rows[0].changes.map(x => x.tag + x.value).join() === "追加https://b.example（毎回聞く）"
+    && !settingApprovalPresentation(sites).rows[0].label.includes("{"));
   const profiles = (before, after) => approvalChange({ ...payload, key: "chromeProfiles", rows: [{ path: "chromeProfiles", before, after }] }).rows[0];
   const chromeOnly = profiles('[{"browser":"chrome","dir":"Default"}]', '[{"browser":"chrome","dir":"Default"},{"browser":"chrome","dir":"Profile 1"}]');
   t.ok("プロフィール: Chrome だけの一覧はフォルダー名で言う", chromeOnly.list.added.join() === "Profile 1" && chromeOnly.after === "Default、Profile 1", JSON.stringify(chromeOnly));
   const mixed = profiles('[{"browser":"chrome","dir":"Default"}]', '[{"browser":"chrome","dir":"Default"},{"browser":"edge","dir":"Default"}]');
   t.ok("プロフィール: 別のブラウザーの同じフォルダー名を足すと、増えた件にブラウザーを添えて出す", mixed.list.added.join() === "Edge · Default" && mixed.list.removed.length === 0
-    && mixed.before === "Chrome · Default" && text(changeBody({ ...approvalChange({ ...payload, key: "chromeProfiles", rows: [{ path: "chromeProfiles", before: '[{"browser":"chrome","dir":"Default"}]', after: '[{"browser":"chrome","dir":"Default"},{"browser":"edge","dir":"Default"}]' }] }) })).includes("追加Edge · Default"), JSON.stringify(mixed));
+    && mixed.before === "Chrome · Default", JSON.stringify(mixed));
   const edgeOnly = profiles("null", '[{"browser":"edge","dir":"Default"}]');
   t.ok("プロフィール: Edge だけに絞る変更もブラウザーを添える（「すべてのプロフィール」→「Edge · Default」）", edgeOnly.before === "すべてのプロフィール" && edgeOnly.after === "Edge · Default", JSON.stringify(edgeOnly));
-  const unreadable = changeBody({ ...many, rows: [{ ...many.rows[2], list: null, before: "[1", after: "[2" }] });
-  t.ok("読めない一覧は生の値で出す", text(unreadable.querySelector(".ap-was")) === "[1");
-  t.ok("note(設定以外の操作)は弱い字で出す", text(changeBody({ ...c, rows: [], note: "probe" }).querySelectorAll(".sub")[0]) === "probe");
+  const unreadable = settingApprovalPresentation({ ...many, rows: [{ ...many.rows[2], list: null, before: "[1", after: "[2" }] }).rows[0];
+  t.ok("読めない一覧は生の値で出す", unreadable.before === "[1" && unreadable.after === "[2" && unreadable.changes.length === 0);
+  t.ok("note(設定以外の操作)を持つ", settingApprovalPresentation({ ...c, rows: [], note: "probe" }).note === "probe");
 
   // 操作ごとの言葉（defineOp の approvalWords → payload の words）。組に無い欄・組の無い操作は共通の言葉
   const send = approvalChange({ op: "sessions.send", key: "sessions.send", words: "send", agent: { label: "Claude" }, rows: [], note: "会話「経費」にメッセージを送ります", loosens: true });
-  const sendBody = changeBody(send);
-  t.ok("送信: 見出し・項目名・許可・畳んだ 1 行・⚠・通知が送信の言葉", text(sendBody.querySelector(".lbl")) === "送信" && text(sendBody.querySelector(".q")) === "Claude が別の会話にメッセージを送ろうとしています"
+  const sendView = settingApprovalPresentation(send);
+  t.ok("送信: 見出し・項目名・許可・畳んだ 1 行・⚠・通知が送信の言葉", sendView.label === "送信" && changeHeading(send) === "Claude が別の会話にメッセージを送ろうとしています"
     && changeWord(send, "allow") === "送信を許可" && changeWord(send, "allowed") === "送信を許可した" && changeWord(send, "failed") === "送れなかった"
-    && text(sendBody.querySelector(".warn")) === "⚠ 送り先の会話は、この会話より確認の少ない承認モードで動きます。" && changeNotice(send) === "Claude が別の会話への送信の許可を待っています", text(sendBody));
+    && sendView.warning === "⚠ 送り先の会話は、この会話より確認の少ない承認モードで動きます。" && changeNotice(send) === "Claude が別の会話への送信の許可を待っています", JSON.stringify(sendView));
   const shell = approvalChange({ op: "shell.run", key: "shell.run", words: "shell", agent: { label: "Codex" }, rows: [{ path: "shell.command", after: '"npm test"' }], loosens: true });
-  const shellBody = changeBody(shell);
-  t.ok("シェル: 「コマンド」「コマンドを実行しようとしています」「実行を許可」と、権限の ⚠", text(shellBody.querySelector(".lbl")) === "コマンド" && changeHeading(shell) === "Codex がコマンドを実行しようとしています"
-    && changeWord(shell, "allow") === "実行を許可" && changeWord(shell, "allowed") === "実行を許可した" && text(shellBody.querySelector(".warn")) === "⚠ コマンドは確認なしで、あなたと同じ権限で動きます。", text(shellBody));
-  t.ok("シェル: コマンドは単独のコード行。キー・前の値・矢印は出さない", text(shellBody.querySelector("code")) === "npm test"
-    && !shellBody.querySelector(".ap-key, .ap-was, .ap-arrow") && !text(shellBody).includes("shell.command"));
+  const shellView = settingApprovalPresentation(shell);
+  t.ok("シェル: 「コマンド」「コマンドを実行しようとしています」「実行を許可」と、権限の ⚠", shellView.label === "コマンド" && changeHeading(shell) === "Codex がコマンドを実行しようとしています"
+    && changeWord(shell, "allow") === "実行を許可" && changeWord(shell, "allowed") === "実行を許可した" && shellView.warning === "⚠ コマンドは確認なしで、あなたと同じ権限で動きます。", JSON.stringify(shellView));
+  t.ok("シェル: コマンドは単独のコード行。キー・前の値は出さない", shellView.rows[0].code === "npm test" && shellView.rows[0].name === "" && !shellView.rows[0].label.includes("shell.command"));
   const del = approvalChange({ op: "mcp.delete", key: "mcp.delete", words: "mcpDelete", agent: { label: "Claude" }, rows: [], note: "x", loosens: false });
   t.ok("削除: 「削除しようとしています」「削除を許可」。⚠ は出さない（できることは増えない）", changeHeading(del) === "Claude が MCP サーバーを削除しようとしています" && changeWord(del, "allow") === "削除を許可"
-    && changeBody(del).querySelector(".warn") === null);
+    && settingApprovalPresentation(del).warning === "");
   const plain = approvalChange({ op: "probe.guarded", key: "probe.guarded", agent: { label: "Claude" }, rows: [], note: "probe", loosens: true });
-  t.ok("言葉の組の無い操作は共通の言葉（設定に限らない）", plain.words === "" && changeHeading(plain) === "Claude が操作をしようとしています" && text(changeBody(plain).querySelector(".lbl")) === "操作"
-    && changeWord(plain, "allow") === "許可" && changeWord(plain, "allowed") === "許可した" && text(changeBody(plain).querySelector(".warn")) === "⚠ 確認なしでできることが増える操作です。");
+  const plainView = settingApprovalPresentation(plain);
+  t.ok("言葉の組の無い操作は共通の言葉（設定に限らない）", plain.words === "" && changeHeading(plain) === "Claude が操作をしようとしています" && plainView.label === "操作"
+    && changeWord(plain, "allow") === "許可" && changeWord(plain, "allowed") === "許可した" && plainView.warning === "⚠ 確認なしでできることが増える操作です。");
   t.ok("知らない組・形の悪い組は共通の言葉。組に無い欄も共通の言葉（送信予定の ⚠）", changeHeading(approvalChange({ ...payload, words: "nope" })) === "Claude が操作をしようとしています"
     && approvalChange({ ...payload, words: "a.b" }).words === "" && changeWord({ words: "schedule" }, "warn") === "⚠ 確認なしでできることが増える操作です。");
 

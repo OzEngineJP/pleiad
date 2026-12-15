@@ -48,11 +48,10 @@ node tests/run.mjs mobile-web
 
 `PLEIAD_INTEROP=on` を付けると、Node が無い場合も往復試験を黙って省略しない。起動するとチャットを開く（ホストの追加は Web の設定 › ワークスペース）。シミュレーターでは Plus にログインして接続する。Xcode では `npm run open:ios` から App スキームを開ける。
 
-## TestFlight への自動の配布
+## TestFlight への配布
 
-`main` に iOS に効く変更が入ると、`.github/workflows/ios-testflight.yml`（Actions の **iOS TestFlight**）が署名した archive を TestFlight へ上げる。Actions の画面から手動でも起こせる（`main` の上だけ）。Android の Play の内部テストへの自動の配布と同じ考え方。
+`main` に取り込んだだけでは配布しない。Actions の **iOS TestFlight**（`.github/workflows/ios-testflight.yml`）を `main` で手動実行する。実行時のコミットを固定し、`test.yml` の全統合試験と集計が成功して `verified_sha` がそのコミットと一致し、次の iOS 試験も通った場合だけ配布する。
 
-- **いつ動くか**: `main` への push のうち、`mobile/ios/**`（`App/AppTests/**`・`remote-core/Tests/**` の試験だけの変更は除く）・`mobile/www/**`・`mobile/capacitor.config.json`・`mobile/package.json`・`mobile/package-lock.json`・上げる道具（`mobile/scripts/ios-testflight.sh`・`mobile/scripts/asc-build.mjs`・ワークフロー自身）に変更があるとき。PR からは上げない。
 - **流れ**: `ios-app.yml` の試験（シミュレーターのビルドと Keychain の試験。`workflow_call` で呼ぶ）→ Secrets の確かめ（足りなければ名前を出して止まる）→ 版の決定 → App Store Connect の確かめ（`asc-build.mjs`。アプリがあり、同じビルド番号がまだ無いこと）→ `npm ci`・`cap sync ios` → 署名した archive を `xcodebuild -exportArchive` で上げる（`ios-testflight.sh`）→ 「テスト内容」を書き（`asc-build.mjs --whats-new`）、上げたコミットに `ios-v<版>-<ビルド>` のタグを付けて push する。実行は 1 つずつ順に走る。
 - **版**: ビルド番号（`CFBundleVersion`）は Android の `versionCode` と同じ `git rev-list --count HEAD`、版（`CFBundleShortVersionString`）は `mobile/package.json` の `version`（Android の `versionName` の頭と同じ）。同じビルド番号が App Store Connect にもうあれば、ビルドせずに正常終了する（同じコミットのやり直しで二重に上げない。その場合「テスト内容」とタグも書かない）。
 - **`ios-v*` のタグ**: 上げたコミットには `ios-v<版>-<ビルド>`（例 `ios-v0.2.0-2663`）の軽いタグを付けて push する（upload ジョブにだけ `contents: write`）。次のビルドの「テスト内容」に載せる変更の基点（前に出した版の印）に使う。Android の `android-v*` やデスクトップの `v*` のタグとは別の接頭辞なので、どちらの検索にも当たらない。push に失敗してもビルド自体は上がっているので、止めずに警告だけ出す。

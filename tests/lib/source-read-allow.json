@@ -18,7 +18,6 @@
   ["tests/lint-wait-text.mjs","{bin,core,desktop,mobile,web}/**/*.{cjs,css,html,js,mjs,ts,tsx}","待ち文言の記述規約"],
   ["tests/unit/agents-lint.mjs","core/backends/*.mjs","識別子と文書の整合"],
   ["tests/unit/backend-contract.mjs","core/backends/*.mjs","宣言の記述規約"],
-  ["tests/unit/conversation-operations.test.mjs","web/index.html","ページ全体を読み込む"],
   ["tests/unit/decision-ledger.mjs","site/en/privacy/index.html","公開ページの表記・構成の規約"],
   ["tests/unit/decision-ledger.mjs","site/privacy/index.html","公開ページの表記・構成の規約"],
   ["tests/unit/desktop-boot.mjs","desktop/main.cjs","仮想環境で全体を実行"],

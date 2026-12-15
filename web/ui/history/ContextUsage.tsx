@@ -113,10 +113,6 @@ export function ContextStripStatus({ id, phase, narrow, workDialog, reason, time
   </>;
 }
 
-export function CompactionBoundary(props: Parameters<typeof CompactionBoundaryContents>[0]) {
-  return <div className="m compaction-boundary"><CompactionBoundaryContents {...props} /></div>;
-}
-
 type CompactionEntry = { id?: string; phase: 'complete' | 'failed'; trigger?: string; beforeTokens?: number; afterTokens?: number; reason?: string; summary?: string; hasSummary?: boolean };
 
 /**

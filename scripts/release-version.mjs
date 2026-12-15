@@ -1,8 +1,8 @@
-// main への push ごとに出す先行版（β）の、版の決め方・ビルドの印付け・公開の可否。npm の部品に依存しない（plan・stamp の job は npm ci をしない）。
+// main から手動で出す先行版（β）の、版の決め方・ビルドの印付け・公開の可否。npm の部品に依存しない（plan・stamp の job は npm ci をしない）。
 // 使うのは .github/workflows/evaluation-release.yml。版の commit は作らない（docs/desktop-releases.md）。
 //
 //   node scripts/release-version.mjs plan --sha <40hex> [--before <40hex>] [--repo owner/repo]
-//       この push で先行版を出すか、版は何かを決める。GITHUB_OUTPUT に release / tag / version / since を書く
+//       この手動実行で先行版を出すか、版は何かを決める。GITHUB_OUTPUT に release / tag / version / since を書く
 //   node scripts/release-version.mjs stamp --tag v<版> --sha <40hex> --since <タグ>
 //       ビルドする job の作業ツリーだけに版を書く（commit しない）。ローカルのタグ・原稿・package*.json・release-info*.json
 //   node scripts/release-version.mjs publish-guard --tag v<版> --sha <40hex> --repo owner/repo
@@ -79,10 +79,13 @@ export function planBeta({ root = defaultRoot, sha, before = null, published = n
   const version = betaVersion(base, count);
   const tag = releaseChannel.releaseTag(version);
   const latest = latestMergedTag(root, sha);
+  if (latest === tag && published?.has(tag) && git(root, ['rev-parse', 'refs/tags/' + tag + '^{commit}']).out === sha) {
+    return { release: false, reason: '公開済み', version, tag, since: tag };
+  }
   if (latest && compareVersions(version, versionOfTag(latest)) <= 0) {
     throw new Error(`版 ${version} が最新のタグ ${latest} 以下になる。scripts/release-beta-base.json の起点が古い（番号は増える方向にしか進めない）`);
   }
-  // タグ作成後に公開が失敗しても、次の push で未公開の変更と原稿を拾う。
+  // タグ作成後に公開が失敗しても、次の手動実行で未公開の変更と原稿を拾う。
   const since = published ? latestMergedTag(root, sha, published) : latest;
   if (!since) throw new Error('履歴に公開済みの先行版・正式版が無い');
   const shipping = shippingChanges(changedFiles(root, since, sha)).length;
