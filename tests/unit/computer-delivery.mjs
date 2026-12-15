@@ -1,5 +1,5 @@
-// コンピューターの操作（pleiad_computer）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md「エージェントへの渡し方」
-// 「tool.start / tool.result」「エージェントごとの値」）。LLM も本物の CLI も呼ばない:
+// コンピューターの操作（pleiad_computer）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md）。
+// LLM も本物の CLI も呼ばない:
 //   - Claude: SDK の query を身代わりにして、--mcp-config のファイル・timeout・指示文・ツールごとの承認を見る。正規化は純粋な関数で
 //   - Codex: app-server の rpc を身代わりにして、thread/start の config（pleiad_computer・同梱を切るキー・tool_timeout_sec）と mcpToolCall の正規化を見る
 //   - Antigravity: 置き場を分けた別プロセス（tests/lib/agy-computer-worker.mjs）で、偽の agy と 2 本目の中継を通す

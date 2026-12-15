@@ -730,7 +730,7 @@ export const backend = {
         out.toolCalls = [{ id: callId, name: `mcp__pleiad_agents__${params.name}`, input: params.arguments, result: { text: out.text, isError: Boolean(result.isError) } }];
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('computer:') || text.startsWith('computer-hold:')) {
-        // pleiad_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/specs/desktop.md「正規化イベントと履歴」）
+        // pleiad_computer の呼び出し。表示は他のエージェントの正規化と同じく、印の行から images と computer を作る（docs/specs/desktop.md）
         if (!computerRuntime) out.text = 'computer: unavailable';
         else {
           out.toolCalls = []; const texts = [];
@@ -833,7 +833,7 @@ export const backend = {
       } else if (text.startsWith("held:")) {
         // 偽の CLI が出す出来事をそのまま流し、履歴に積む
         const held = await runHeld({ id, cwd, mode, model, notes, prompt: text.slice(5), userText: [...notes, String(prompt ?? "")].join(""),
-          record: (m) => push(s, m), emit, askPermission, signal, control });
+          record: (m) => push(s, m), emit, askPermission, signal, control, shellRuntime });
         return { sessionId: id };
       } else if (text.startsWith("steps:")) {
         // ツールの続き方（まとまり・入れ替わり・失敗・承認待ち）を画面で確かめるための台本
@@ -1033,14 +1033,16 @@ export const backend = {
         out.text = rest || "retried";
         await say(emit, out.text, out.uuid);
       } else if (/^term(\s|$)/.test(text)) {
-        out.text = text.replace(/^term\s*/, "") || "端末を残した";
+        // "term account:<id> ..." は、登録した接続先（Codex の接続先）の端末として server へ渡す
+        const account = /^term\s+account:(\S+)/.exec(text)?.[1] ?? null;
+        out.text = text.replace(/^term\s*(account:\S+\s*)?/, "") || "端末を残した";
         await say(emit, out.text, out.uuid);
         // Codex と同じく、端末はターンが終わっても残る。server へはターンの外の background で渡す
         const key = hostSessionId ?? id;
         const list = [...(terminals.get(key) ?? []), { id: `fake-term-${crypto.randomUUID().slice(0, 8)}`, kind: "terminal", label: "npm run dev" }];
         emit({ type: "tool.start", id: list.at(-1).id, name: "commandExecution", input: { command: list.at(-1).label, cwd }, startedAt: Date.now() });
         terminals.set(key, list);
-        host?.background(key, list);
+        host?.background(key, list, account ? { account: { id: account, dir: `fake-${account}` } } : undefined);
       } else {
         out.text = text.startsWith("echo:") ? text.slice(5).trim() : text;
         await say(emit, out.text, out.uuid);
@@ -1070,6 +1072,9 @@ export const backend = {
   },
 
   attachHost(h) { host = h; },
+
+  // 保持役が裏の端末を引き継げるか（Codex は接続先ごと）。FAKE_HOLDS_ACCOUNT に書いた接続先の端末だけ保持役に載る
+  holdsBackground({ account = null } = {}) { return Boolean(process.env.FAKE_HOLDS_ACCOUNT) && account?.id === process.env.FAKE_HOLDS_ACCOUNT; },
 
   // 台本 "bg-shell" の裏のコマンドと、台本 "term" の端末だけを止められる。ほかは止められない（サブエージェントなど）
   async stopBackground(sessionId, taskId) {

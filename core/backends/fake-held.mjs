@@ -140,7 +140,8 @@ export async function driveHeld({ source, record, emit, askPermission, signal, c
 }
 
 /** 台本 "held:" のターン 1 つ。偽の CLI を起こして、記録の続きを受ける（fake の runTurn が呼ぶ） */
-export async function runHeld({ id, cwd, mode, model, notes, prompt, userText, record, emit, askPermission, signal, control }) {
-  const source = await spawnHeld({ sessionId: id, cwd, start: { prompt, userText, mode, model, notes } });
+export async function runHeld({ id, cwd, mode, model, notes, prompt, userText, record, emit, askPermission, signal, control, shellRuntime = null }) {
+  // shellRuntime: 偽の CLI が pleiad_shell を呼べるように、口（url・headers）だけ渡す（指示文は渡さない）
+  const source = await spawnHeld({ sessionId: id, cwd, start: { prompt, userText, mode, model, notes, ...(shellRuntime ? { shellRuntime: { url: shellRuntime.url, headers: shellRuntime.headers } } : {}) } });
   return await driveHeld({ source, record, emit, askPermission, signal, control, sessionId: id, recordUser: false });
 }

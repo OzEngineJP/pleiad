@@ -1,4 +1,4 @@
-// スレッド（W3。docs/design-system.md「スレッドの空間モデル」）。
+// スレッド（W3。docs/design-system.md）。
 // 実体は bot の作業の会話なので、Chats の会話と同じ画面の形にする: 見出し（入口は目次・git・内蔵ブラウザー）・投稿の列・入力欄。
 //   根の投稿 → 返信。bot の返事は進捗のチェックリストを同じ投稿の編集で更新（S4 が畳んだターンの投稿）、道具は「道具 n 件」の折りたたみ
 //   （Chats と同じ Bundle）、可視化は投稿の中にインライン、ファイルのリンク・HTML・ブラウザーは右パネル（host.filePreview）。
@@ -122,7 +122,7 @@ export function createThread(host) {
   const frame = el('div', 'log-frame th-frame');
   frame.append(log);
   // サブエージェントの入口（入力欄のすぐ上の右端。Chats の「バックグラウンド」と同じチップ。bot が委譲した子がいなければ出さない）。
-  // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md「バックグラウンド」）
+  // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md）
   // 入力欄は Chats の会話と同じ部品（web/ui/channels/ChannelComposer.tsx）。宛先は本文の @ だけ
   // 「/」のスキル候補: 本文で @ した bot（居なければ受ける bot）の動く場所のスキル。場所は会話を持つ bot なら会話の作業場所（web/channels/feed-skills.mjs）
   const threadSkills = createFeedSkills({
@@ -398,7 +398,7 @@ export function createThread(host) {
     },
   });
 
-  // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md「会話の移動」）
+  // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md）
   // 発言の並びは、投稿の列のあなたの投稿（根と返信）。吹き出しは .post-body（あなたの投稿は dataset.raw に原文）
   const narrow = matchMedia('(max-width: 700px)');
   const coarse = matchMedia('(pointer:coarse)');
@@ -881,13 +881,16 @@ export function createThread(host) {
     setEntry('header', { unsent: !activeSession() });
     paintBrowser();
   }
-  // ブラウザーの入口: チャットと同じ決まり（会話を開いていれば出す）。部品（web/browser-unify.mjs）がホストの caps を受けて
-  // 使えるようになってから出す（pleiad-browser-availability・body の browser-unify）。押されている印は右の欄の開け閉めに合わせる
+  // ブラウザーの入口: チャットと同じ決まり（会話を開いていれば出す）。ホストが右の欄（browserUnify）を返していれば出す。
+  // body の browser-unify は部品（web/browser-unify.mjs）が遅れて読み込まれてから付くので、それだけを待つと、
+  // 起動してチャットで欄を開かずにスレッドへ来たとき一度も出ない（host.browserAvailable がホストの caps を直接見る）。
+  // 押されている印は右の欄の開け閉めに合わせる
   function paintBrowser() {
     const detached = pageBody.classList.contains('side-panel-detached');
     const open = detached || Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
     const label = t(detached ? 'tabs:address.focusWindow' : open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
-    setEntry('browser', { hidden: !S.threadId || !pageBody.classList.contains('browser-unify'), expanded: open, label, title: label });
+    const available = pageBody.classList.contains('browser-unify') || Boolean(host.browserAvailable?.(host.viewHostId?.() ?? 'local'));
+    setEntry('browser', { hidden: !S.threadId || !available, expanded: open, label, title: label });
   }
   document.addEventListener('pleiad-browser-availability', paintBrowser);
   new MutationObserver(paintBrowser).observe(pageBody, { attributes: true, attributeFilter: ['class'] });

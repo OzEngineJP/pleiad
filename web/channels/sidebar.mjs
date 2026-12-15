@@ -1,4 +1,4 @@
-// 脇の bot の面（docs/specs/host.md「画面」・docs/design-system.md「脇」）。脇の 2 か所を描き、Bots の行に要るものを渡す:
+// 脇の bot の面（docs/specs/host.md・docs/design-system.md）。脇の 2 か所を描き、Bots の行に要るものを渡す:
 //   Bots（bot の面の木。行は web/side.mjs の botSection）… 状態（作業中・あなた待ち）・右クリックのメニュー・選ばれた行を setDirectory で渡す
 //   ルーティン（木の一番上の畳める見出し）… 次に動く時刻の近い順に全部を 1 行ずつ（件数では絞らない）。一時停止中は薄く、直近の失敗は「✕ 失敗」。
 //                                       畳んだ間は見出しに走っている弧と失敗の件数。押すと編集のシート（routine-sheet.mjs）、＋で新規
@@ -164,6 +164,9 @@ export function createSidebar(host, getTabs) {
   /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする（一覧から消え、1 行で出る） */
   async function fetchHost(h) {
     const state = h.state === 'ready' ? 'error' : h.state;
+    if (h.id === 'local' && host.plusHost?.status?.freshCloud) {
+      return { hostId: h.id, channels: [], candidates: [], bots: [], statuses: [], renames: [] };
+    }
     if (h.id.startsWith('cloud:')) return { hostId: h.id, unreached: { state } };
     if (h.state !== 'ready' && h.state !== 'cloud-stopped') return { hostId: h.id, unreached: { state } };
     try {

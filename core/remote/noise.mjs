@@ -18,7 +18,7 @@ export const MAX_MESSAGE = 65535;
 /** 平文の上限（1 通 - 認証タグ）。 */
 export const MAX_PLAINTEXT = MAX_MESSAGE - TAGLEN;
 /**
- * 1 本の接続で送れる通数の上限（docs/specs/remote-relay.md「2^32 通を超えたら切って張り直す」）。
+ * 1 本の接続で送れる通数の上限（docs/specs/remote-relay.md）。
  * Noise 自体の上限（2^64-1）より小さく取り、超えたら例外にする。呼び側はチャネルを閉じて張り直す。
  */
 export const MAX_NONCE = 2 ** 32;

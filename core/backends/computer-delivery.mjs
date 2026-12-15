@@ -1,5 +1,5 @@
-// pleiad_computer（コンピューターの操作）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md「エージェントへの渡し方」
-// 「tool.start / tool.result」）。値は 2026-10-01 の実測で決めた（同「エージェントごとの値」）。
+// pleiad_computer（コンピューターの操作）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md）。
+// 値は 2026-10-01 の実測で決めた。
 import { computerDisplay, computerToolInput, COMPUTER_TOOL_PREFIX } from '../computer-use/display.mjs';
 import { agentT } from '../i18n.mjs';
 

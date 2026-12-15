@@ -1,4 +1,4 @@
-// 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md「確かめ方」）:
+// 通話モードの打鍵（実ブラウザー。承認済み 2026-10-06、docs/specs/web.md）:
 //   頭の通話ボタン → 準備中 → 聞いています → 声（偽のマイク）→ 途中の文字が吹き出しに出る → まとめ待ち（残りの線・［いま送る］［取り消す］）→ 1 通で送る → 返事 → 読んでいる場所の下線が伸びる →
 //   止める（ここで止めました · 続きを読む）→ ミュート → 終える。さらに、取り消す・送信待ち（時計と［取り消す］）・差し込み待ち → AI に渡しました（承認済み 2026-10-07）。
 //   待っている間の声（受け取りの一言・待ちの実況）と、通話を終えたときのまとめ待ち（［切る］・会話を移る）。
@@ -559,7 +559,7 @@ try {
   fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
   resetTranscript();
 
-  // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md「通話モード」）=====
+  // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md）=====
   browserFar = await launch(wavFar);
   const ghostText = (page) => page.locator('#thread .vc-ghost .vc-gl').innerText().then((x) => x.replace(/\s+/g, ' ').trim()).catch(() => '');
   const failAll = () => setStt({ fail: true });

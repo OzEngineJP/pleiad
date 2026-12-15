@@ -1,4 +1,4 @@
-// TestFlight へ上げるワークフロー（.github/workflows/ios-testflight.yml、docs/ios.md「TestFlight への自動の配布」）。
+// TestFlight へ上げるワークフロー（.github/workflows/ios-testflight.yml、docs/ios.md）。
 // 起動の条件・試験の後に上げること・版の決め方が Android の流れと同じことを突き合わせ、Secrets の確かめを bash で流し、
 // App Store Connect の確かめ（mobile/scripts/asc-build.mjs）を偽の API へ向けて動かす。Apple も GitHub も呼ばない。
 import fs from 'node:fs';

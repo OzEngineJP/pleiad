@@ -28,7 +28,7 @@
 // 形式 2（version: 2）は追加ルートを種類によらない 1 つの並び（roots: [..]）で持ち、足した場所をすべての種類で探していた。
 // 形式 1（version: 1）は読み込み担当（owners / directoryOwners）と探索設定（user / directories）を別々に継承していた。
 // どれも読み込んだときにバックアップを取り、コピーの上で形式 3 を経て形式 4 へ移し、同じ結果になることを確かめてから置き換える
-// （docs/desktop-releases.md の「データ形式変更」）。形式 2 の追加ルートは 3 種すべてへ写す（今までどおりすべての種類で探す）。
+// （docs/desktop-releases.md）。形式 2 の追加ルートは 3 種すべてへ写す（今までどおりすべての種類で探す）。
 // 確かめられなければ元のファイルはそのまま残して止まる。
 import fs from 'node:fs/promises';
 import path from 'node:path';

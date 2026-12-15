@@ -1,4 +1,4 @@
-// 安全装置によるモデルの切り替え（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）:
+// 安全装置によるモデルの切り替え（承認済み 2026-11-13。docs/design-system.md）:
 // 行の描画（web/model-switch.mjs: 初回・2 回目以降・止まった・ボタンの出し分け）、中立の出来事の契約（modelSwitch）、
 // 走っているターンを開くときの扱い（live-snapshot: 出来事のまま再生に回す）、fake の台本（出来事と履歴）
 import { modelSwitchNode } from '../../web/model-switch.mjs';

@@ -13,6 +13,7 @@ export {
   noop as savedEvent, noop as escText, noop as html,
 };
 export const createClientTransport = () => ({ transport: { attach: noop } });
+export const createUserActivityReporter = () => ({ start: noop });
 export const mountConversationPresence = () => ({});
 
 export async function clientEvents({ state = {}, sessionLoads, sessionRouting, completion, cards, remote, connStatus,

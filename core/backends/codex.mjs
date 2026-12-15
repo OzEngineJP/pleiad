@@ -323,7 +323,7 @@ const toIso = (v) => {
 
 /**
  * ThreadItem -> tool.start の名前。pleiad_computer の mcpToolCall は 3 つのエージェントでそろえた mcp__pleiad_computer__<ツール>、
- * それ以外はアイテムの type（docs/specs/desktop.md「tool.start / tool.result」）
+ * それ以外はアイテムの type（docs/specs/desktop.md）
  */
 const toolName = (item) => codexComputerName(item) ?? item?.type;
 
@@ -1203,7 +1203,7 @@ const noSuchMethod = (err) =>
 
 const report = (w) => {
   for (const x of w.tracker.list()) host?.event?.(w.sessionId, { type: "task.command", id: x.id, state: "background" });
-  host?.background?.(w.sessionId, w.tracker.list());
+  host?.background?.(w.sessionId, w.tracker.list(), { account });   // 保持役は接続先ごと（holdsBackground）
   syncReconcile();
   heldAppServer()?.touchLabel();   // 保持役の札の watch（裏の端末を数えているスレッド）
 };
@@ -1403,7 +1403,7 @@ const backend = {
   async usage() { return codexQuota(await rpc.request('account/rateLimits/read', {}, 15_000)); },
   /**
    * Codex が今読む hooks と、その信頼状態（trustStatus: trusted / untrusted / modified / managed）と hash（hooks/list）。
-   * 読むだけ。信頼・停止の RPC は無い（docs/specs/host.md「Hooks」）
+   * 読むだけ。信頼・停止の RPC は無い（docs/specs/host.md）
    */
   async hooksList(cwds) { return (await rpc.request('hooks/list', { cwds }, 15_000))?.data ?? []; },
   id: "codex",
@@ -1679,7 +1679,7 @@ const backend = {
 
     // 実行前の拒否（アイテムにならず、通知にも thread/read にも出ない。core/backends/codex-rejections.mjs）。
     // 会話の画面にはツールのエラーとして出し、tool.result の rejection に構造を載せる（server が委譲の結果に集める）。
-    // 会話を開き直すと thread/read から作る履歴には残らない（docs/specs/host.md「Codex の実行前の拒否」）
+    // 会話を開き直すと thread/read から作る履歴には残らない（docs/specs/host.md）
     const reportRejections = async () => {
       const found = await readTurnRejections({ file: rolloutPath, from: rolloutFrom, turnId, dataDir: store.dataDir });
       const ids = new Set();
@@ -2138,7 +2138,7 @@ const backend = {
       // Loaded threads retain overrides. Resolve the native default explicitly on reset.
       let effectiveEffort = effort;
       // モデルも毎ターン turn/start で渡す。ロード済みのスレッドは thread/resume の model を無視するので、
-      // 作業の途中で選び直したモデルが次のターンに効かなかった（v3 の不具合。docs/design-system.md「作業中の設定の変更」）。
+      // 作業の途中で選び直したモデルが次のターンに効かなかった（v3 の不具合。docs/design-system.md）。
       // 既定（''）に戻したときは、ロード済みのスレッドに前の指定が残るので、公式の既定（config の model）を明示する
       let turnModel = model || null;
       // 互換の接続先の既定の段は分からない（公式の model/list・config の段を持ち込まない）。'' なら段を送らない

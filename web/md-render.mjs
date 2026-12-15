@@ -239,7 +239,7 @@ function inline(src, options, depth = 0, noLink = false) {
         re.lastIndex = m.index + u.length;
       }
     } else if (g.win !== undefined) {
-      // 地の文の Windows の絶対パス（docs/design-system.md「ファイルの操作」）。末尾の句読点は外して、続きから読み直す
+      // 地の文の Windows の絶対パス（docs/design-system.md）。末尾の句読点は外して、続きから読み直す
       const found = noLink ? null : findWindowsPaths(g.win)[0];
       if (!found || found.start !== 0) handled = false;
       else {
@@ -274,8 +274,8 @@ function inline(src, options, depth = 0, noLink = false) {
 /**
  * 自分の発言の本文（平文）を HTML にする。Markdown としては解釈せず、字は書いたとおりに残す（改行は CSS の pre-wrap）。
  * パスだけは AI の本文と同じ厳しい判定でファイルリンクにする: 地の文の Windows の絶対パスと、` で囲んだ中身全体が 1 つのパス
- * （` は書いたまま残し、中身だけをリンクにする）。docs/design-system.md「ファイルの操作」。
- * URL も同じ判定でリンクにする（地の文の裸の URL と、` で囲んだ中身全体が 1 つの URL。docs/design-system.md「文中の URL」）。
+ * （` は書いたまま残し、中身だけをリンクにする）。docs/design-system.md。
+ * URL も同じ判定でリンクにする（地の文の裸の URL と、` で囲んだ中身全体が 1 つの URL。docs/design-system.md）。
  * paths:false は URL だけをリンクにする（完了通知・委譲の依頼。パスは字のまま）。返すのはエスケープ済みの HTML
  */
 export function plainTextHtml(src, { paths = true } = {}) {

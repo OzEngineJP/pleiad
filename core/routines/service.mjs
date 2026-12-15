@@ -452,9 +452,9 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       return { secret };
     },
 
-    onPermission(card, phase) {
+    onPermission(card, phase, options = null) {
       runner.onPermission(card, phase);
-      if (phase === 'open' && card?.sessionId) fireEvent('waiting', card.sessionId).catch((e) => log('event trigger failed:', errText(e)));
+      if (phase === 'open' && !options?.silent && card?.sessionId) fireEvent('waiting', card.sessionId).catch((e) => log('event trigger failed:', errText(e)));
     },
     onSessionDone(sessionId, outcome) {
       const on = eventOfOutcome(outcome);

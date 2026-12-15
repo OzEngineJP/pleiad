@@ -68,7 +68,7 @@ export function createClaudeCompactDiagnostic() {
  * costBase はターン開始時点の累計（transcript の最後の cost-state。claude-cost-state.mjs）。
  * result の累計からこれを引いて、そのターンの分を usage にする。null は「開始時点が分からない」で、数値を null にする
  * computerIds はターンの間持ち回す Set。pleiad_computer の tool_use の id を覚え、その tool_result だけ印の行を読む
- * （docs/specs/desktop.md「印の行」。画像は image ブロックからではなく印から作る）
+ * （docs/specs/desktop.md。画像は image ブロックからではなく印から作る）
  */
 /**
  * 失敗の文面がログインの期限切れ（401）か。SDK の印（authFailed）が届かずに例外だけが来たときの控え
@@ -259,7 +259,7 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
   }
 
   // ---- hooks の発火（includeHookEvents）。出力（stdout / stderr / output）は秘密を含みうるので持ち出さない。
-  // 識別は hook_id と、CLI が付ける名前（「PreToolUse:Bash」= イベントと matcher）・イベントだけ（docs/specs/host.md「Hooks」）。
+  // 識別は hook_id と、CLI が付ける名前（「PreToolUse:Bash」= イベントと matcher）・イベントだけ（docs/specs/host.md）。
   // 通知は設定ファイルの hooks の分だけ届き、Pleiad 自身の SDK のコールバック（PreCompact / PostCompact）は届かない（実機で確認。2026-09-27）
   if (m.type === "system" && (m.subtype === "hook_started" || m.subtype === "hook_response")) {
     out.push({ type: "hookRun", phase: m.subtype === "hook_started" ? "started" : "response", hookId: String(m.hook_id ?? ""),
@@ -591,7 +591,7 @@ const LOOKUP_TOOLS = new Set([
  * 続きは、次の人の発言・途中送信（queued_command）・裏の作業の完了通知（task-notification）の行までとする。
  * その続きで呼んだツールが全部 LOOKUP_TOOLS なら、続きの assistant 行を全部返す（委譲の結果に使わない）。
  * 2026-09-27、委譲の子が報告を書いた後に、ナレッジの棚卸しを促す Stop フックで ToolSearch と load_skill を呼び
- * 「ナレッジ化対象なし」と書いて終わり、その一言が依頼元への結果になった（docs/specs/host.md「子の結果」）。
+ * 「ナレッジ化対象なし」と書いて終わり、その一言が依頼元への結果になった（docs/specs/host.md）。
  *
  * 大きい transcript を毎回全部 parse しないよう、止めた stop_hook_summary が最初に出る行から後だけを読む。
  */

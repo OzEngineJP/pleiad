@@ -1,4 +1,4 @@
-// 接続の状態（web/connection-status.mjs、docs/design-system.md「接続の状態」）と、サイドバーを開くボタンの印（web/open-sidebar-mark.mjs）。
+// 接続の状態（web/connection-status.mjs、docs/design-system.md）と、サイドバーを開くボタンの印（web/open-sidebar-mark.mjs）。
 //   - 切れて 1.5 秒続いたら、脇の下と入力欄の上に同じ一行。読み上げは role=status 1 か所で、切れたとき・戻ったときに 1 回ずつ
 //   - 続けて 2 回開けなかったら HTTP で 1 回確かめ、401 なら再接続をやめて案内に替える（送信は押せない）
 //   - 案内の「再確認」: 「確認しています…」→ 確かめた時刻と結果。通れば開き直し、戻ったら時刻を出す

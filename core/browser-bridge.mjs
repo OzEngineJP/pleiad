@@ -78,7 +78,7 @@ export const profileTools = locale => [{
   },
 }];
 
-/** 会話の Chrome のウィンドウで始まったダウンロードの一覧（docs/specs/web.md「ダウンロード」）。中継のあるホストだけに載せる（createBrowserBridge の useDownloads） */
+/** 会話の Chrome のウィンドウで始まったダウンロードの一覧（docs/specs/web.md）。中継のあるホストだけに載せる（createBrowserBridge の useDownloads） */
 export const DOWNLOAD_TOOLS = ['list_downloads'];
 export const downloadTools = locale => [{
   name: 'list_downloads',
@@ -105,6 +105,7 @@ export function handToUserResult(locale, answer) {
     case 'waiting': return { isError: false, text: agentT(locale, 'browserBridge.handToUser.waiting', { minutes: Number.isFinite(answer.minutes) ? answer.minutes : 10 }) };
     case 'declined': return answer.skipped ? { isError: false, text: text('skipped') } : { isError: true, text: text('declined') };
     case 'aborted': return { isError: true, text: text('aborted') };
+    case 'withdrawn': return { isError: true, text: text('withdrawn') };
     default: return { isError: true, text: text('none') };
   }
 }

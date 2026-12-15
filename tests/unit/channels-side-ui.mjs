@@ -250,6 +250,31 @@ export default async function (t) {
   });
 
   await withPage(async () => {
+    const cloud = creationCloud('organization');
+    const fresh = { id: 'cloud:new', kind: 'cloud', status: 'offline', workspaces: [{ tenantId: 'org', shared: false }] };
+    cloud.host.plusHost.status = { ...cloud.host.plusHost.status, freshCloud: true, host: fresh };
+    cloud.host.plusHost.hosts = [fresh];
+    cloud.host.ownHostId = () => fresh.id;
+    let directory;
+    let listCalls = 0;
+    const sidebar = createSidebar({
+      ...cloud.host,
+      side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      invokeOn: async (_id, op) => {
+        if (op === 'channels.list' || op === 'bots.list') { listCalls += 1; throw new Error('404'); }
+        return cloud.host.invoke(op);
+      },
+      navigate() {},
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await sidebar.loadFresh();
+      t.ok('組織の未作成クラウドでは停止中の一覧取得を呼ばず、届かなかった扱いにもしない',
+        listCalls === 0 && directory.channels.length === 0 && directory.bots.length === 0 && directory.unreached.length === 0,
+        JSON.stringify({ listCalls, directory }));
+    } finally { sidebar.dispose(); cloud.dispose(); }
+  });
+
+  await withPage(async () => {
     const settled = Promise.withResolvers();
     const reply = Promise.withResolvers();
     const studio = Promise.withResolvers();

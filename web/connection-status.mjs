@@ -1,7 +1,7 @@
 import { remoteInfo } from './remote-shell.mjs';
 import { versionReload } from './interrupt.mjs';
 
-// 接続の状態の見せ方（docs/design-system.md「接続の状態」）。困っているときだけ、困り方で 2 段に分けて出す。
+// 接続の状態の見せ方（docs/design-system.md）。困っているときだけ、困り方で 2 段に分けて出す。
 //
 //   切れた（自動で戻る見込みがある）: 1.5 秒続いたら、脇の下と入力欄の上に同じ一行「接続が切れました。再接続しています…」。
 //     入力欄の上の一行は脇が見えていないときだけ見せる（style.css の .conn-note）。1.5 秒ごとに開き直す（client.mjs の connect）

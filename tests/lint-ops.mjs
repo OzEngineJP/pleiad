@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ==================== 操作の一覧の載せ忘れの lint ====================
-   操作の一覧（core/ops/）に載せ忘れた機能を落とす（docs/design.md「操作の一覧」）。i18n の lint と同じ「下がる一方の基準（ラチェット）」の形。
+   操作の一覧（core/ops/）に載せ忘れた機能を落とす（docs/design.md）。i18n の lint と同じ「下がる一方の基準（ラチェット）」の形。
 
      node tests/lint-ops.mjs [--update-baseline]
 

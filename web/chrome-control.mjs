@@ -1,4 +1,4 @@
-// エージェントの Chrome の窓を誰が操作しているかの表示（docs/design-system.md「Chrome の窓」）。
+// エージェントの Chrome の窓を誰が操作しているかの表示（docs/design-system.md）。
 //   - createControlBadge: アドレスバーのすぐ下に出す、人のタブがある間の「AI に戻す」（web/browser-unify.mjs が置く）
 //   - createChromeControlView: 一時停止中の帯（会話の中）と、映像の上に重ねる、エージェントが押した位置の輪。単体で描けて試せる。
 //     輪は web/chrome-panel.mjs の mountOverlay で映像の箱へ差し込む。撮影を断っている間の薄い幕は映像の側（web/chrome-panel.mjs の .cp-veil）が出す（二重にしない）

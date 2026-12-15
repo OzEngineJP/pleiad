@@ -1,6 +1,6 @@
 // 設定 › エージェントの「接続先」の一覧の面（灰色の面 1 枚: CLI のログイン → ChatGPT → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］）。
 // 状態と操作は web/ui/data/connections/ の controller と 3 つの store が持ち、ここは描くだけ。
-// docs/design-system.md「接続先の一覧」
+// docs/design-system.md
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../components/Button';
 import { AuthLinkContents } from '../components/AuthLinkContents';

@@ -1,4 +1,4 @@
-// 2d のデスクトップのハーネスの指揮役（node。docs/dev-verification.md「デスクトップ版（Electron）」）。使い方: npm run desktop:pack の後、
+// 2d のデスクトップのハーネスの指揮役（node。docs/dev-verification.md）。使い方: npm run desktop:pack の後、
 //   node scripts/zero-downtime/stage2d/prepare-resources.mjs && node scripts/zero-downtime/stage2d/conductor.mjs
 // （H_SEED=<会話の数> で大きい置き場・H_ONLY_B=1 で C を省く）。electron を 3 回起こす（A → B → C）:
 //   1. A の main: S1（A の版）を起こし、fake の held: のターン（ツールの実行中 T・承認待ち Q）を走らせ、更新の代わりに main-leaving → leave → app.exit(0)
