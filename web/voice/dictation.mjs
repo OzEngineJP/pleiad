@@ -2,7 +2,7 @@
 import { createLink } from './link.mjs';
 import { createCapture } from './capture.mjs';
 import { mountDictation } from '../generated/react.mjs';
-import { inMobileShell } from '../remote-shell.mjs';
+import { shellPassesVoice } from '../remote-shell.mjs';
 import { t } from '../i18n.mjs';
 import { shortcutLabel } from '../keyboard.mjs';
 
@@ -19,7 +19,7 @@ export function createDictation({ token, openChatVoiceSocket, usable, calling })
   const refresh = () => { for (const entry of entries) entry.refresh(); };
 
   function mount(composer, target, allowed = () => true) {
-    if (inMobileShell()) return;
+    if (!shellPassesVoice()) return;
     const { editor, els: { composer: form, prompt, send } } = composer;
     const slot = composer.voiceSlot();
     const events = new AbortController();

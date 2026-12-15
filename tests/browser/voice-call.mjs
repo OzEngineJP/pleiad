@@ -113,8 +113,13 @@ async function until(fn, label, ms = 30000) {
   throw new Error(`timeout: ${label} ${JSON.stringify(last ?? null)}`);
 }
 
-async function newPage({ width = 1280, height = 820, scheme = 'light', reduced = false, on = browser, beeps = false } = {}) {
-  const context = await on.newContext({ viewport: { width, height }, colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['microphone'] });
+async function newPage({ width = 1280, height = 820, scheme = 'light', reduced = false, on = browser, beeps = false, mobileVoice } = {}) {
+  const context = await on.newContext({ viewport: { width, height }, hasTouch: mobileVoice !== undefined, colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['microphone'] });
+  if (mobileVoice !== undefined) await context.addInitScript(voice => {
+    const remote = { hostId: 'host', hostName: 'PC', shell: 'mobile' };
+    if (voice) remote.voice = true;
+    Object.defineProperty(window, 'plyRemote', { value: Object.freeze(remote) });
+  }, mobileVoice);
   const page = await context.newPage();
   // 効果音の確認: 鳴らした音の高さ（効果音は OscillatorNode。周波数の列）を window.__beeps に控える
   if (beeps) await page.addInitScript(() => {
@@ -300,6 +305,44 @@ try {
   }
 
   // ===== 音声入力 =====
+  for (const mobileVoice of [false, true]) {
+    const { page, context } = await newPage({ width: 390, mobileVoice });
+    const field = page.locator('#prompt');
+    const mic = page.locator('#composer .dic');
+    await field.blur();
+    await page.locator('#cbox[data-pill=closed]:not(.pill-moving)').waitFor({ timeout: 5000 });
+    check(!await mic.isVisible(), 'スマホの閉じた入力欄ではマイクを隠す');
+    if (mobileVoice) await shot(page, 'mobile-closed');
+    await field.tap();
+    // ソフトキーボードが出たときの表示領域を再現する。
+    await page.setViewportSize({ width: 390, height: 480 });
+    await field.fill('前後');
+    await page.locator('#cbox[data-pill=open]:not(.pill-moving)').waitFor({ timeout: 5000 });
+    await field.evaluate(n => n.setSelectionRange(1, 1));
+    if (!mobileVoice) {
+      check(await mic.count() === 0, '古いスマホアプリでは入力欄を広げてもマイクがない');
+    } else {
+      await mic.waitFor({ timeout: 5000 });
+      await shot(page, 'mobile-open');
+      await field.evaluate(n => n.addEventListener('blur', () => { n.dataset.blurred = '1'; }));
+      await mic.tap();
+      await page.locator('#composer .dic-rec[aria-pressed=true]').waitFor({ timeout: 10000 });
+      check(await page.locator('#composer .dic-x').isVisible() && !await mic.isVisible(), '録音中はマイクが取り消しと録音の札に替わる');
+      await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+      check(await field.evaluate(n => !n.dataset.blurred && document.activeElement === n && n.value.startsWith('前署名') && n.value.endsWith('後')), 'スマホでマイクをタップしてもフォーカスを保ち、カーソル位置に読みを挿入');
+      const recording = page.locator('#composer .dic-rec');
+      await recording.locator('.nt-tm').filter({ hasNotText: '0:00' }).waitFor({ timeout: 5000 });
+      await shot(page, 'mobile-recording');
+      await recording.tap();
+      await mic.waitFor({ timeout: 10000 });
+      check(await field.evaluate(n => n.value) === '前' + QUESTION + '後', 'スマホで停止後もカーソル位置に確定した文が残る');
+      await startCallFromMenu(page);
+      await page.locator('#composer .vc-micwrap').first().waitFor({ timeout: 10000 });
+      check(await mic.count() === 0, 'スマホの通話中は音声入力を隠す');
+    }
+    await context.close();
+  }
+
   for (const [width, modifier] of [[1280, 'Control'], [360, 'Meta']]) {
     const { page, context } = await newPage({ width, scheme: width === 360 ? 'dark' : 'light' });
     const field = page.locator('#prompt');
