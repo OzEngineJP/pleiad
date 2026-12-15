@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { electronDownloader, officialReleaseDownloader, windowsInstallerTools } from '../../scripts/prepare-electron.mjs';
 import { verifyWindowsArchitectures } from '../../scripts/verify-windows-architectures.mjs';
-import { allowedChanges, artifactName, autoBeta, checkFiles, download, fallbackReason, locate } from '../../scripts/windows-beta.mjs';
+import { allowedChanges, artifactName, autoBeta, checkFiles, download, eligible, fallbackReason, locate } from '../../scripts/windows-beta.mjs';
 
 export const name = 'prepare-electron';
 export const title = 'Electronの代替取得でも固定したチェックサムを検証する';
@@ -159,6 +159,23 @@ async function testWindowsBeta(t) {
     GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', RELEASE_MODE: 'auto', RELEASE_TAG: 'v' + version,
     RELEASE_SINCE: 'v1.2.2', RUNNER_TEMP: os.tmpdir(), BETA_STAGE: path.join(os.tmpdir(), 'stage') };
   assert.ok(autoBeta(env));
+  const prebuild = (last, earlier = 'core/server.mjs') => eligible(env, (...args) => {
+    if (args[0] === 'rev-parse') return head;
+    if (args[0] === 'merge-base') return '';
+    if (args.includes('--raw')) {
+      assert.deepEqual(args.slice(-2), [env.BASE_SHA, head]);
+      return [earlier, ...last].map(change).join('');
+    }
+    assert.deepEqual(args, ['diff', '--name-only', '--no-renames', '-z', head + '^1', head, '--']);
+    return last.join('\0') + '\0';
+  });
+  const doc = 'docs/desktop-releases.md';
+  for (const last of [[], ['tests/unit/app.mjs'], [doc], ['tests/unit/app.mjs', doc, 'releases/unreleased/app.json']]) {
+    assert.equal(await prebuild(last), false);
+  }
+  assert.equal(await prebuild([doc, 'web/ui/app.tsx']), true);
+  assert.equal(await prebuild(['web/ui/app.tsx'], 'scripts/release-notes-fragments.mjs'), false);
+  t.ok('先の PR に配布対象があっても最後が試験・文書だけなら生成しない。生成手順の変更は全体で拒む', true);
   for (const override of [{ GITHUB_REF: 'refs/tags/v1' }, { SOURCE_SHA: env.BASE_SHA }, { RELEASE_MODE: 'manual' },
     { GITHUB_EVENT_NAME: 'merge_group' }, { GITHUB_REPOSITORY: 'other/repo' }]) assert.ok(!autoBeta({ ...env, ...override }));
   const read = () => JSON.stringify({ version });

@@ -1,5 +1,5 @@
 // A single-job, read-only merge_group run prepares unsigned installers. Only
-// main can accept them. Do not import project code here (also runs before npm ci).
+// main can accept them. Load project code only after checking the whole group.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -33,10 +33,14 @@ export function allowedChanges(raw) {
   return true;
 }
 
-function eligible({ BASE_SHA: base, GITHUB_SHA: head }) {
-  if (!sha.test(base) || !sha.test(head) || git('rev-parse', 'HEAD') !== head) return false;
-  git('merge-base', '--is-ancestor', base, head);
-  return allowedChanges(git('diff', '--raw', '--no-renames', '-z', base, head));
+export async function eligible({ BASE_SHA: base, GITHUB_SHA: head }, runGit = git) {
+  if (!sha.test(base) || !sha.test(head) || runGit('rev-parse', 'HEAD') !== head) return false;
+  runGit('merge-base', '--is-ancestor', base, head);
+  if (!allowedChanges(runGit('diff', '--raw', '--no-renames', '-z', base, head))) return false;
+  // base_sha からは先行する PR も見える。事前生成だけは最後の取り込み分で決める。
+  const { isShippingPath } = await import('./release-notes-fragments.mjs');
+  const files = runGit('diff', '--name-only', '--no-renames', '-z', head + '^1', head, '--');
+  return files.split('\0').some(isShippingPath);
 }
 
 export function artifactName(env, read = fs.readFileSync) {
@@ -110,7 +114,7 @@ export function autoBeta(env) {
 }
 
 async function fetchBuild(env) {
-  if (!eligible(env)) return 'not eligible';
+  if (!await eligible(env)) return 'not eligible';
   check(env.ARCHIVE_TOKEN);
   const name = artifactName(env);
   const repo = env.GITHUB_REPOSITORY;
@@ -175,7 +179,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const env = process.env;
   switch (process.argv[2]) {
     case 'eligible':
-      if (eligible(env)) fs.appendFileSync(env.GITHUB_OUTPUT, 'ok=true\n');
+      if (await eligible(env)) fs.appendFileSync(env.GITHUB_OUTPUT, 'ok=true\n');
       break;
     case 'name':
       fs.appendFileSync(env.GITHUB_OUTPUT, `name=${artifactName(env)}\n`);
@@ -197,7 +201,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           break;
         }
         const dir = path.join(env.BETA_STAGE, artifactName(env));
-        check(eligible(env));
+        check(await eligible(env));
         const { parse } = await import('yaml');
         const feed = parse(fs.readFileSync(path.join(dir, 'latest.yml'), 'utf8'));
         check(feed.version === env.RELEASE_TAG.slice(1) && feed.files.length === 3);
