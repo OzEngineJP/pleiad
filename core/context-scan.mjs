@@ -10,7 +10,7 @@ import { parse as yaml } from 'yaml';
 import { KINDS, SOURCES, containsPath, globRegExp, pathKey, scanPlan } from './context-settings.mjs';
 import { t } from './i18n.mjs';
 import { estimateTokens } from '../web/token-estimate.mjs';
-import { findLegacyPlyRefs } from './legacy-names.mjs';
+import { findLegacyPleiadRefs } from './legacy-names.mjs';
 
 const digest = s => crypto.createHash('sha256').update(s).digest('hex');
 const record = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -563,7 +563,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   for (const item of entries) {
     if (item.kind !== 'instruction' && item.kind !== 'skill') continue;
     if (typeof item.content !== 'string' || !item.content) continue;
-    const refs = findLegacyPlyRefs(item.content);
+    const refs = findLegacyPleiadRefs(item.content);
     if (!refs.length) continue;
     const key = pathKey(item.realPath ?? item.path);
     const prev = legacyByReal.get(key);

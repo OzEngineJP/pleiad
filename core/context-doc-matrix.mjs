@@ -397,7 +397,7 @@ export function resolveDocForAgent({ kind, agent, entries = [], legacyConfig, do
 
   const traits = DOC_AGENT_TRAITS[agent] ?? {};
   const lockCtx = { legacyOwner: matrix.legacyOwner, devinImportsStopped: matrix.devinImportsStopped };
-  if (matrix.legacyOwner === 'ply') return resolveLegacyPlyDoc(matrix, kind, agent, lockCtx);
+  if (matrix.legacyOwner === 'ply') return resolveLegacyPleiadDoc(matrix, kind, agent, lockCtx);
   const active = [];
   const desiredSuppress = [];
   const desiredDeliver = [];
@@ -501,7 +501,7 @@ export function resolveDocForAgent({ kind, agent, entries = [], legacyConfig, do
  * 表に無い物（入れ子の CLAUDE.md・CLAUDE.local.md・ほかの .claude/rules）は止めたまま instructions_for_path で渡す。
  * 鍵のマス（止められない自分の物）は自分でも読み、旧い保存で外していなければ Pleiad も渡す（main と同じ）
  */
-function resolveLegacyPlyDoc(matrix, kind, agent, lockCtx) {
+function resolveLegacyPleiadDoc(matrix, kind, agent, lockCtx) {
   const active = [];
   const nativeKeep = [];
   const deliver = [];

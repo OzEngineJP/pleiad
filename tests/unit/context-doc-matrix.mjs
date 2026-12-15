@@ -21,8 +21,8 @@ import {
 } from '../../core/context-settings.mjs';
 import {
   AGENTS as PLY_AGENTS,
-  changePlyInstructions,
-  normalizePlyInstructions,
+  changePleiadInstructions,
+  normalizePleiadInstructions,
   screenState,
 } from '../../core/pleiad-instructions.mjs';
 
@@ -522,11 +522,11 @@ export default async function (t) {
     JSON.stringify({ before: sumBeforeOn, after: { summary: sumOnOf(sumOn.summaryRow) } }));
 
   // ---- Pleiad の指示（Grok 解放・委譲と連動だけ別扱い・toggleAgent）
-  const initList = normalizePlyInstructions(null, 'ja');
+  const initList = normalizePleiadInstructions(null, 'ja');
   const st = screenState(initList, 'ja', { routing: true });
   t.ok('Pleiad の指示 screenState は全 6 エージェントを含む',
     st.agents.map((a) => a.id).join(',') === PLY_AGENTS.join(','));
-  const addedList = changePlyInstructions(initList, {
+  const addedList = changePleiadInstructions(initList, {
     action: 'save',
     name: 'テスト指針',
     body: '常に簡潔に答える',
@@ -534,7 +534,7 @@ export default async function (t) {
     agents: ['claude'],
   }, 'ja');
   const custom = addedList.find((i) => i.name === 'テスト指針');
-  const grokOn = changePlyInstructions(addedList, {
+  const grokOn = changePleiadInstructions(addedList, {
     action: 'toggleAgent',
     id: custom.id,
     agent: 'grok',
@@ -543,7 +543,7 @@ export default async function (t) {
   t.ok('Pleiad の指示は Grok を直接オンにできる',
     grokOn.find((i) => i.id === custom.id).agents.includes('grok'));
 
-  const onlyClaudeOff = changePlyInstructions(addedList, {
+  const onlyClaudeOff = changePleiadInstructions(addedList, {
     action: 'toggleAgent',
     id: custom.id,
     agent: 'claude',
@@ -552,7 +552,7 @@ export default async function (t) {
   t.ok('最後の 1 つをオフにすると行全体が on: false になる',
     onlyClaudeOff.find((i) => i.id === custom.id).on === false);
 
-  const reactivateGrok = changePlyInstructions(onlyClaudeOff, {
+  const reactivateGrok = changePleiadInstructions(onlyClaudeOff, {
     action: 'toggleAgent',
     id: custom.id,
     agent: 'grok',

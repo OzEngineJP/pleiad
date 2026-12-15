@@ -8,7 +8,7 @@ export const sideOf = row => (row.scope ?? row.origins?.[0]?.scope) === 'user' ?
 
 /**
  * rows: 自分で書いた指示の行（{ scope, tokens }）。parts: Pleiad が足した分（[{ id, tokens }]。core/instruction-amount.mjs）。
- * 戻り: { user, dir, own, ply, total, budget, scale, ratio }
+ * 戻り: { user, dir, own, pleiad, total, budget, scale, ratio }
  *   scale は棒の全長に当てる数（合計か目安の大きい方。目安の線が棒の中に収まる）
  *   ratio は自分で書いた分が目安の何倍か（超えていなければ 0。小数 1 桁、超えていれば 1.1 以上）
  */
@@ -18,8 +18,8 @@ export function instructionAmount({ rows = [], parts = [], budget = DEFAULT_BUDG
     const n = Number(row?.tokens) || 0;
     if (sideOf(row) === 'user') user += n; else dir += n;
   }
-  const ply = (parts ?? []).reduce((n, p) => n + (Number(p?.tokens) || 0), 0);
-  const own = user + dir, total = own + ply;
+  const pleiad = (parts ?? []).reduce((n, p) => n + (Number(p?.tokens) || 0), 0);
+  const own = user + dir, total = own + pleiad;
   const ratio = own > budget ? Math.max(1.1, Math.round(own / budget * 10) / 10) : 0;
-  return { user, dir, own, ply, total, budget, scale: Math.max(total, budget), ratio };
+  return { user, dir, own, pleiad, total, budget, scale: Math.max(total, budget), ratio };
 }

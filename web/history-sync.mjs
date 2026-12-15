@@ -11,7 +11,7 @@ import { buildItems, inlineAttachments } from "./timeline.mjs";
 import { visualizeReferences } from "./visualize-reference.mjs";
 import { hash53 } from "./hash53.mjs";
 import { changeKind, changeOf } from "./tool-change.mjs";
-import { isPlyDelegateToolName } from "./delegate-result.mjs";
+import { isPleiadDelegateToolName } from "./delegate-result.mjs";
 
 const messageSigs = new WeakMap();
 /** 発言 1 件の署名。同じオブジェクトなら 1 度しか数えない */
@@ -302,7 +302,7 @@ function stubCall(call, names, hints) {
   if (call === null || typeof call !== "object" || typeof call.id !== "string" || !call.id) return call;
   const input = call.input;
   if (input === null || typeof input !== "object") return call;
-  if (names.has(call.name) || isPlyDelegateToolName(call.name)) return call;
+  if (names.has(call.name) || isPleiadDelegateToolName(call.name)) return call;
   let info = inputInfos.get(input);
   if (info === undefined) {
     const head = headOf(input, 0);

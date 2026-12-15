@@ -5,7 +5,8 @@
 // DOM シムは tests/run.mjs が入口で入れている。
 import { bundleStats, splitToolCalls, clock, secs } from "../../web/tool-bundle.mjs";
 import { historyBodies, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
-import { applyToolResult, applyToolHints, applySubagentTools, toolChange, exitCodeOf, failureLine, isDelegateToolName, isPlyDelegateToolName } from "../../web/render.mjs";
+import { applyToolResult, applyToolHints, applySubagentTools, toolChange, exitCodeOf, failureLine, isDelegateToolName } from "../../web/render.mjs";
+import { isPleiadDelegateToolName } from "../../web/delegate-result.mjs";
 import { terminalView, batchTerminalUpdates } from '../../web/terminal.mjs';
 import { toolNodes } from "../../web/channels/thread-tools.mjs";
 import { parseTaskNotice } from "../../web/task-notice.mjs";
@@ -73,7 +74,7 @@ export default withReactHistory(async function (t) {
     // バックエンドの申告（subagentTools）で委譲の名前が増える（OpenCode の小文字の task・subagent）
     applySubagentTools(["task", "subagent"]);
     t.ok("申告で委譲のツール名が増える", isDelegateToolName("task") && isDelegateToolName("subagent") && !isDelegateToolName("taskRunner"));
-    t.ok("pleiad_delegate だけの判定（バックエンドに依らない）", isPlyDelegateToolName("mcp__pleiad_agents__pleiad_delegate") && !isPlyDelegateToolName("task"));
+    t.ok("pleiad_delegate だけの判定（バックエンドに依らない）", isPleiadDelegateToolName("mcp__pleiad_agents__pleiad_delegate") && !isPleiadDelegateToolName("task"));
     // スレッドの作業ログの要素分け（web/channels/thread-tools.mjs）: 申告の集合で delegate をまとまりの外に出す
     const calls = [
       { id: "a", name: "Bash", input: {}, result: { text: "x" } },

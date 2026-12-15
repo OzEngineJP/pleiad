@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
+import { createPleiadMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { connectServer } from '../../core/context-bridge.mjs';
 import { addressKind, createUrlGuard, isLoopbackHost } from '../../core/mcp-url-guard.mjs';
@@ -31,7 +31,7 @@ export default async function (t) {
   async function setup(value, extra = {}) {
     const dir = path.join(tmp, `d${++n}`);
     const secrets = createSecretStore({ file: path.join(dir, 'mcp-secrets.json') });
-    const ply = createPlyMcp({ dataDir: dir, secrets });
+    const ply = createPleiadMcp({ dataDir: dir, secrets });
     let clock = Date.now();
     const oauth = createMcpOAuth({ secrets, lockDir: path.join(dir, 'mcp-locks'), now: () => clock, ...extra });
     await ply.save({ name: 'srv', mode: 'add', value });
@@ -139,7 +139,7 @@ export default async function (t) {
     {
       // 設定値（既定は未設定）と、その検査
       const dir = path.join(tmp, 'settings');
-      const ply = createPlyMcp({ dataDir: dir, secrets: createSecretStore({ file: path.join(dir, 's.json') }) });
+      const ply = createPleiadMcp({ dataDir: dir, secrets: createSecretStore({ file: path.join(dir, 's.json') }) });
       t.ok('clientMetadataUrl の既定は未設定', (await ply.settings()).clientMetadataUrl === null);
       let bad;
       try { await ply.setSettings({ clientMetadataUrl: 'http://ply.example/client.json' }); } catch (e) { bad = e; }

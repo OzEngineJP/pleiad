@@ -9,10 +9,10 @@ import {
   adoptLegacyEnv, legacyBootEnv, stripSecretsEnv,
   resolveLegacyToolName, normalizeLegacyToolName,
   isPleiadValue, acceptOwnerValueS1,
-  isTaskId, findLegacyPlyRefs,
+  isTaskId, findLegacyPleiadRefs,
 } from '../../core/legacy-names.mjs';
 import { createAgentBridge, agentTools } from '../../core/agent-bridge.mjs';
-import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
+import { createPleiadMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpConfig } from '../../core/mcp-config.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { scanContext } from '../../core/context-scan.mjs';
@@ -243,12 +243,12 @@ export default async function (t) {
   // 6. 予約名（ply_*・pleiad_* 両方。ply_shell / pleiad_shell を含む）と context-scan の旧名検出
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-legacy-names-'));
   try {
-    const ply = createPlyMcp({ dataDir: path.join(tmp, 'mcp'), secrets: createSecretStore({ file: path.join(tmp, 'mcp', 'mcp-secrets.json'), cipher: plainCipher }) });
+    const ply = createPleiadMcp({ dataDir: path.join(tmp, 'mcp'), secrets: createSecretStore({ file: path.join(tmp, 'mcp', 'mcp-secrets.json'), cipher: plainCipher }) });
     for (const reserved of ['ply_shell', 'pleiad_shell', 'ply_context', 'pleiad_context', 'ply_agents', 'pleiad_agents', 'ply', 'pleiad']) {
       t.ok(`RESERVED_MCP_NAMES に ${reserved} が含まれる`, RESERVED_MCP_NAMES.includes(reserved));
       let err = null;
       try { await ply.save({ name: reserved, mode: 'add', value: { transport: 'http', url: 'https://mcp.example/mcp', auth: 'none' } }); } catch (e) { err = e; }
-      t.ok(`createPlyMcp は予約名 ${reserved} を断る`, err?.code === 'INVALID');
+      t.ok(`createPleiadMcp は予約名 ${reserved} を断る`, err?.code === 'INVALID');
     }
     const cfg = createMcpConfig({ home: path.join(tmp, 'home') });
     let cfgErr = null;
@@ -270,7 +270,7 @@ export default async function (t) {
       && report.legacyPlyRefs[0].names.includes('ply_delegate')
       && report.legacyPlyRefs[0].names.includes('mcp__ply_computer__screenshot'));
     t.ok('scanContext は利用者のファイルを書き換えない', (await fs.readFile(claudeMd, 'utf8')) === original);
-    t.ok('findLegacyPlyRefs は新名 pleiad_* には反応しない', findLegacyPlyRefs('Use pleiad_delegate and pleiad_context').length === 0);
+    t.ok('findLegacyPleiadRefs は新名 pleiad_* には反応しない', findLegacyPleiadRefs('Use pleiad_delegate and pleiad_context').length === 0);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

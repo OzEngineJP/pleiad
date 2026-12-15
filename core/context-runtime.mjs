@@ -21,7 +21,7 @@ export const managed = policy => Object.values(policy?.owners ?? {}).includes('p
  * capabilities.plyContext が false なら常に受け取れない。backend.plyContextRefusal(owners) は組み合わせごとの制約
  * （antigravity は指示の担当がエージェントのままだと受けない。core/backends/antigravity-context.mjs）
  */
-export function plyContextRefusal(backend, policy) {
+function pleiadContextRefusal(backend, policy) {
   if (backend?.capabilities?.plyContext === false) return t('context.runtime.refused', { backend: backend.label ?? backend.id });
   const owners = { ...(policy?.owners ?? {}) };
   // 表に触れた種類は表が決める。旧い「Pleiad がそろえる」の場所を触った後も、Pleiad の担当として扱う
@@ -31,13 +31,13 @@ export function plyContextRefusal(backend, policy) {
   }
   return backend?.plyContextRefusal?.(owners) ?? null;
 }
-export const acceptsPlyContext = (backend, policy) => !plyContextRefusal(backend, policy);
+export const acceptsPleiadContext = (backend, policy) => !pleiadContextRefusal(backend, policy);
 /**
  * Pleiad がコンテキストを開かないターンの記録。担当が Pleiad でも受け取れないバックエンド（組み合わせ）だったときは、
  * エージェント任せ（native）として扱ったことと理由を残す
  */
 export function nativeContextReport(policy, cwd, backend, at = new Date(), unstopped = []) {
-  const reason = managed(policy) ? plyContextRefusal(backend, policy) : null;
+  const reason = managed(policy) ? pleiadContextRefusal(backend, policy) : null;
   return { version: 1, cwd, owners: policy.owners, status: 'native', entries: [], at: at.toISOString(),
     ...(reason ? { guardedBackend: backend.id, reason } : {}), ...(unstopped.length ? { unstopped } : {}) };
 }

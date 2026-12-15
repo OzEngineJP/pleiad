@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fork } from 'node:child_process';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
+import { createPleiadMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { ROOT } from '../lib/server.mjs';
 import { mockOAuth, browse, until } from '../lib/mcp-oauth-mock.mjs';
@@ -22,7 +22,7 @@ export default async function (t) {
   try {
     const dataDir = path.join(tmp, 'data');
     const secrets = createSecretStore({ file: path.join(dataDir, 'mcp-secrets.json') });
-    const ply = createPlyMcp({ dataDir, secrets });
+    const ply = createPleiadMcp({ dataDir, secrets });
     const oauth = createMcpOAuth({ secrets, lockDir: path.join(dataDir, 'mcp-locks') });
     await ply.save({ name: 'remote', mode: 'add', value: { transport: 'http', url: mock.mcpUrl, auth: 'oauth' } });
     const def = await ply.registration('remote');

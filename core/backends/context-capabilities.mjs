@@ -197,7 +197,7 @@ const LOCK_CHECKS = definePerAgentMap('LOCK_CHECKS', {
   // ctx.devinImportsStopped: その場所の Devin のターンで、Pleiad が Hook を渡すため取り込み（read_config_from）が全部止まる
   // （Hooks の旧「そろえる」から移った compat.devin: 'off'。core/hooks-agents.mjs の devinImportsStopped）。取り込む物は読まれないので鍵つきでオフ
   devin(kind, entryOrSummary, ctx) {
-    // 旧「そろえる」の場所（legacyOwner: 'ply'）は、鍵のマスも Pleiad が渡す（resolveLegacyPlyDoc）ので、取り込みが止まっても届く
+    // 旧「そろえる」の場所（legacyOwner: 'ply'）は、鍵のマスも Pleiad が渡す（resolveLegacyPleiadDoc）ので、取り込みが止まっても届く
     const stopped = ctx?.devinImportsStopped && ctx?.legacyOwner !== 'ply';
     const imported = stopped ? { lockedOn: false, reason: 'devinHooks' } : { lockedOn: true, reason: 'bundled' };
     if (entryOrSummary === '__workspace__') return imported;

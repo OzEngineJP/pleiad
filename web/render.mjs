@@ -10,7 +10,7 @@ import { terminalView } from "./terminal.mjs";
 import { localTime, toolTimeShort, toolTimeLong, toolDuration } from "./server-clock.mjs";
 import { clock } from "./tool-bundle.mjs";
 import { show } from "./motion.mjs";
-import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegate-result.mjs';
+import { delegateResult, delegateTaskId, isPleiadDelegateToolName } from './delegate-result.mjs';
 import { isAutoRouting, parseRoutingFailure, pinnedFacts, routingFacts, routingLine } from './delegation-routing-view.mjs';
 import { COMPUTER_PREFIX, isComputerTool, computerToolName, computerVerb, computerInfo, reasonShort, reasonLong, shotsOf, openShotFrom, unverifiedText } from './computer-use.mjs';
 import { resetDateText } from './plus-key-row.mjs';
@@ -434,9 +434,6 @@ export function applyToolHints(hints) {
   }
 }
 
-/** Pleiad タスクへの委譲ツール（バックエンドに依らない共通の名前。web/delegate-result.mjs） */
-export { isPlyDelegateToolName };
-
 // サブエージェントを呼ぶツールの名前。既定の Task・Agent に、バックエンドの申告（describeBackends の subagentTools）を足す
 const DELEGATE_TOOL_NAMES = new Set(["Task", "Agent"]);
 
@@ -449,7 +446,7 @@ export function applySubagentTools(names) {
 }
 
 /** 委譲のツール（Task / Agent / 申告されたサブエージェントのツール / pleiad_delegate）。右端の状態は client.mjs が子の状態で描くので、結果の要約は出さない */
-export const isDelegateToolName = (name) => DELEGATE_TOOL_NAMES.has(String(name ?? "")) || isPlyDelegateToolName(name);
+export const isDelegateToolName = (name) => DELEGATE_TOOL_NAMES.has(String(name ?? "")) || isPleiadDelegateToolName(name);
 
 // ------------------------------------------------------------ 行頭のアイコンとタブ
 //
@@ -620,7 +617,7 @@ function buildToolCall(name, input, opts) {
   const label = TOOL_LABEL[raw] ?? (computer ? computerVerb(raw) : raw.startsWith("mcp__") ? "MCP" : clip(raw, 24));
   const heading = [];
   draw({ append: (...parts) => heading.push(...parts) }, drawInputOf(inp), raw);
-  const title = isPlyDelegateToolName(raw) && typeof inp?.title === "string" ? inp.title.trim() : "";
+  const title = isPleiadDelegateToolName(raw) && typeof inp?.title === "string" ? inp.title.trim() : "";
   if (title) {
     heading.splice(0, heading.length, { tag: "span", className: "tc-main tc-text", text: title, attrs: { title } });
     card.dataset.retitled = "1";
@@ -1010,7 +1007,7 @@ export function applyToolResult(node, result, deferred = false) {
   // 処理済みの見せ方があるツール（端末面・ファイル一覧）と pleiad_delegate（内訳の描きは client.mjs）は、
   // 生の出力を「入力」の面の折りたたみの奥へ。それ以外は主タブの面にそのまま（読む = 内容、委譲 = 結果のレポート）
   const raw = node.toolRawOutput;
-  const intoFold = Boolean(view) || (isPlyDelegateToolName(tool) && (!isError || Boolean(parseRoutingFailure(body))));
+  const intoFold = Boolean(view) || (isPleiadDelegateToolName(tool) && (!isError || Boolean(parseRoutingFailure(body))));
   if (raw && intoFold) raw.append(output);
   else if (mainPane) mainPane.append(output);
   else (detailsBody ?? node).append(output);
@@ -1027,7 +1024,7 @@ export function applyToolResult(node, result, deferred = false) {
 export function showDelegateCard(card, result, { taskId, ...data } = {}) {
   // 委譲の内訳を出すカードは少数なので、従来どおり中身まで作る（開く矢印・振り分けの表示を遅らせない）
   card.paintDeferredBody?.();
-  const id = isPlyDelegateToolName(card.dataset.tool) ? delegateTaskId(result) : taskId;
+  const id = isPleiadDelegateToolName(card.dataset.tool) ? delegateTaskId(result) : taskId;
   if (!card.paintDelegate) {
     if (!id) return null;
     const details = toolSlot(), action = toolSlot();

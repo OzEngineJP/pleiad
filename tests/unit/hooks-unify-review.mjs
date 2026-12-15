@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks, parseConfig } from '../../core/pleiad-hooks.mjs';
+import { createPleiadHooks, parseConfig } from '../../core/pleiad-hooks.mjs';
 import { agyHooksFile, codexListProblem, classifyNativeRun, planHooks } from '../../core/hooks-plan.mjs';
 import { prepareHooksTurn, importCandidate, unifyPreview, claudeHookCallbacks, readAgyRuns, rotateAgyRuns, definitionDigest } from '../../core/hooks-unify.mjs';
 import { codexHooksConfig, probeHookHashes } from '../../core/backends/codex.mjs';
@@ -28,7 +28,7 @@ export default async function (t) {
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     const hooksConfig = createHooksConfig({ home, codexHome: path.join(home, '.codex'), claudeHome: path.join(home, '.claude'), geminiHome: path.join(home, '.gemini') });
     const setup = async (dir, owner = 'ply') => {
-      const store = createPlyHooks(path.join(tmp, dir));
+      const store = createPleiadHooks(path.join(tmp, dir));
       await store.save(HOOK);
       await store.setOwner({ place: null, value: { owner, disabled: [] } });
       return store;
@@ -77,7 +77,7 @@ export default async function (t) {
     // ---- 必須 6: 壊れた登録・担当を黙って落とさない
     const dataBad = path.join(tmp, 'd6');
     await w(path.join(dataBad, 'hooks.json'), { version: 1, defaults: { owner: 'ply' }, hooks: [{ id: 'h-000000000001', name: 'guard', agent: 'claude', event: 'PreToolUse', matcher: 'Bash', command: '', targets: ['claude'] }] });
-    const bad = createPlyHooks(dataBad);
+    const bad = createPleiadHooks(dataBad);
     const brokenGuard = await thrown(() => prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(bad) }));
     t.ok('6: 担当が Pleiad で登録が壊れている（command が空）→ 始めない（ガードを黙って落とさない）', brokenGuard?.code === 'BROKEN', brokenGuard?.message);
     const view6 = await bad.view(cwd);
@@ -85,33 +85,33 @@ export default async function (t) {
     const saveBroken = await thrown(() => bad.save({ ...HOOK, name: 'x' }));
     t.ok('6: 壊れた部分があるファイルには上書き保存しない', saveBroken?.code === 'BROKEN');
     await w(path.join(dataBad, 'hooks.json'), { version: 1, defaults: { owner: 'maybe' }, hooks: [] });
-    const unknownOwner = await thrown(() => prepareHooksTurn({ agent: 'codex', cwd, ctx: ctx(createPlyHooks(dataBad)) }));
+    const unknownOwner = await thrown(() => prepareHooksTurn({ agent: 'codex', cwd, ctx: ctx(createPleiadHooks(dataBad)) }));
     t.ok('6: 既定の担当が壊れている → 担当が分からないので始めない（エージェント任せと決め打ちしない）', unknownOwner?.code === 'OWNER_UNKNOWN', unknownOwner?.message);
     await w(path.join(dataBad, 'hooks.json'), { version: 1, defaults: { owner: 'native' }, places: { [cwd]: { owner: 'x' } }, hooks: [] });
-    t.ok('6: 効くはずの場所の担当が壊れている → 始めない', (await thrown(() => prepareHooksTurn({ agent: 'codex', cwd, ctx: ctx(createPlyHooks(dataBad)) })))?.code === 'OWNER_UNKNOWN');
+    t.ok('6: 効くはずの場所の担当が壊れている → 始めない', (await thrown(() => prepareHooksTurn({ agent: 'codex', cwd, ctx: ctx(createPleiadHooks(dataBad)) })))?.code === 'OWNER_UNKNOWN');
     await w(path.join(dataBad, 'hooks.json'), { version: 1, defaults: { owner: 'native' }, places: { [path.join(tmp, 'elsewhere')]: { owner: 'x' } }, hooks: [] });
-    t.ok('6: 関係の無い場所の担当が壊れていても、エージェント任せと確かに分かれば始める', await prepareHooksTurn({ agent: 'codex', cwd, ctx: ctx(createPlyHooks(dataBad)) }) === null);
+    t.ok('6: 関係の無い場所の担当が壊れていても、エージェント任せと確かに分かれば始める', await prepareHooksTurn({ agent: 'codex', cwd, ctx: ctx(createPleiadHooks(dataBad)) }) === null);
     const dup = parseConfig({ version: 1, hooks: [{ ...HOOK, id: 'h-000000000002' }, { ...HOOK, id: 'h-000000000002' }] });
     t.ok('6: 重複した id は壊れた部分として数える', dup.problems.some(p => p.kind === 'duplicate') && dup.hooks.length === 1);
     await w(path.join(dataBad, 'hooks.json'), { version: 1, defaults: { owner: 'ply' }, hooks: [{ ...HOOK, id: 'h-000000000003', targets: ['claude'] }, { id: 'h-000000000004', name: '', agent: 'claude' }] });
-    const repaired = await createPlyHooks(dataBad).repair();
+    const repaired = await createPleiadHooks(dataBad).repair();
     const backups = (await fs.readdir(dataBad)).filter(n => n.startsWith('hooks.broken-'));
     t.ok('6: 直す操作: 元のファイルを退避し、読めた登録は残して書き直す', backups.length === 1 && repaired.hooks.length === 1 && repaired.problems.length === 0 && repaired.defaults.value.owner === 'ply');
 
     // ---- 推奨 11: Hooks を使っていない会話・hooks を受け取れないエージェントに読み取り障害を波及させない
-    const fresh = createPlyHooks(path.join(tmp, 'd11'));
+    const fresh = createPleiadHooks(path.join(tmp, 'd11'));
     t.ok('11: hooks.json が無い（初期状態）ならエージェント任せで進む', await prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(fresh) }) === null);
     await w(path.join(tmp, 'd11b', 'hooks.json'), { version: 1, defaults: { owner: 'native' }, hooks: [{ id: 'h-000000000005', name: '', agent: 'claude' }] });
-    t.ok('11: 担当がエージェント任せなら、壊れた登録があっても始める', await prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(createPlyHooks(path.join(tmp, 'd11b'))) }) === null);
-    const staleStore = createPlyHooks(path.join(tmp, 'd11c'));
+    t.ok('11: 担当がエージェント任せなら、壊れた登録があっても始める', await prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(createPleiadHooks(path.join(tmp, 'd11b'))) }) === null);
+    const staleStore = createPleiadHooks(path.join(tmp, 'd11c'));
     await staleStore.setOwner({ place: null, value: { owner: 'native', disabled: [] } });
     await staleStore.view();
     await fs.writeFile(staleStore.file, '{ broken');
     t.ok('11: 丸ごと読めなくなっても、最後に読めた内容で確かにエージェント任せなら始める', await prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(staleStore) }) === null);
-    const staleNoMemory = await thrown(() => prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(createPlyHooks(path.join(tmp, 'd11c'))) }));
+    const staleNoMemory = await thrown(() => prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(createPleiadHooks(path.join(tmp, 'd11c'))) }));
     t.ok('11: 読めず、最後に読めた内容も無い → 担当が分からないので始めない', staleNoMemory?.code === 'UNREADABLE');
-    t.ok('11: hooks を受け取れないエージェント（fake）は読めなくても止めない', await prepareHooksTurn({ agent: 'fake', cwd, ctx: ctx(createPlyHooks(path.join(tmp, 'd11c'))) }) === null);
-    const stalePly = createPlyHooks(path.join(tmp, 'd11d'));
+    t.ok('11: hooks を受け取れないエージェント（fake）は読めなくても止めない', await prepareHooksTurn({ agent: 'fake', cwd, ctx: ctx(createPleiadHooks(path.join(tmp, 'd11c'))) }) === null);
+    const stalePly = createPleiadHooks(path.join(tmp, 'd11d'));
     await stalePly.setOwner({ place: null, value: { owner: 'ply', disabled: [] } });
     await fs.writeFile(stalePly.file, '{ broken');
     t.ok('11: 最後に読めた内容が Pleiad 担当なら、読めない間は始めない', (await thrown(() => prepareHooksTurn({ agent: 'claude', cwd, ctx: ctx(stalePly) })))?.code === 'UNREADABLE');
@@ -131,7 +131,7 @@ export default async function (t) {
       && JSON.stringify(sheetMatchers({ overrides: initialOverrides(saved), agent: 'codex', targets: ['codex'] })) === '{}');
 
     // ---- 必須 9: 「Hooks を全体の設定に戻す」で担当が変わるなら確認を通す
-    const inherited = await createPlyHooks(path.join(tmp, 'd9'));
+    const inherited = await createPleiadHooks(path.join(tmp, 'd9'));
     await inherited.setOwner({ place: null, value: { owner: 'native', disabled: [] } });
     await inherited.setOwner({ place: cwd, value: { owner: 'ply', disabled: [] } });
     const v9 = await inherited.view(cwd);
@@ -151,7 +151,7 @@ export default async function (t) {
     const off10 = unifyPreview({ report: { entries: [{ ...row, matcher: 'Bash' }], files: [] }, raws: [{ row: { ...row, matcher: 'Bash' }, handler: { type: 'command', command: 'node guard.mjs' }, matcher: 'Bash' }],
       hooks: [{ ...bash.value, id: 'h-000000000007', enabled: false }] });
     t.ok('10: 取り込み済みの登録がオフなら、そう知らせる（再利用と区別）', off10.stops[0].reasons.includes('alreadyOff'));
-    const dedupe = createPlyHooks(path.join(tmp, 'd10'));
+    const dedupe = createPleiadHooks(path.join(tmp, 'd10'));
     const once = await dedupe.setOwner({ place: null, value: { owner: 'ply', disabled: [] }, add: [bash.value, bash.value] });
     const again = await dedupe.setOwner({ place: null, value: { owner: 'ply', disabled: [] }, add: [bash.value] });
     t.ok('10: 同じ出どころ・同じ定義は、重ねて送っても再送しても 1 件だけ', once.added.length === 1 && again.added.length === 0 && again.hooks.length === 1);

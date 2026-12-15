@@ -6,7 +6,7 @@ import { MAX_RESULT_CHARS, cutText } from './shared.mjs';
 import { LEGACY_SERVER_NAMES, resolveLegacyToolName } from '../legacy-names.mjs';
 
 /** Pleiad の MCP のサーバー（OpenCode の MCP の設定のキー）。ツールの名前は `<サーバー>_<ツール>` で届く */
-export const PLY_SERVERS = ['pleiad_agents', 'pleiad_control', 'pleiad_computer', 'pleiad_browser', 'pleiad_context', 'pleiad_shell'];
+const PLEIAD_SERVERS = ['pleiad_agents', 'pleiad_control', 'pleiad_computer', 'pleiad_browser', 'pleiad_context', 'pleiad_shell'];
 
 /**
  * OpenCode のツールの名前 -> 表示の名前。Pleiad の MCP のツールは、Claude と同じ `mcp__<サーバー>__<ツール>` にそろえる
@@ -14,7 +14,7 @@ export const PLY_SERVERS = ['pleiad_agents', 'pleiad_control', 'pleiad_computer'
  */
 export function toolName(name) {
   const raw = String(name ?? '');
-  for (const server of PLY_SERVERS) if (raw.startsWith(`${server}_`) && raw.length > server.length + 1) return `mcp__${server}__${resolveLegacyToolName(raw.slice(server.length + 1))}`;
+  for (const server of PLEIAD_SERVERS) if (raw.startsWith(`${server}_`) && raw.length > server.length + 1) return `mcp__${server}__${resolveLegacyToolName(raw.slice(server.length + 1))}`;
   for (const [legacy, server] of Object.entries(LEGACY_SERVER_NAMES)) if (raw.startsWith(`${legacy}_`) && raw.length > legacy.length + 1) return `mcp__${server}__${resolveLegacyToolName(raw.slice(legacy.length + 1))}`;
   return raw;
 }

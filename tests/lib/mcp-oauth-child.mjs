@@ -3,12 +3,12 @@
 // 引数: <データ置き場> <時計のずらし（ミリ秒）> <子の番号>
 import path from 'node:path';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
+import { createPleiadMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 
 const [dataDir, offset, id] = process.argv.slice(2);
 const secrets = createSecretStore({ file: path.join(dataDir, 'mcp-secrets.json') });
-const ply = createPlyMcp({ dataDir, secrets });
+const ply = createPleiadMcp({ dataDir, secrets });
 const oauth = createMcpOAuth({ secrets, lockDir: path.join(dataDir, 'mcp-locks'), now: () => Date.now() + Number(offset) });
 const definition = await ply.registration('remote');
 

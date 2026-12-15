@@ -10,7 +10,7 @@ import { acquireDataLock } from '../../core/data-lock.mjs';
 import * as dataSchema from '../../core/data-schema.mjs';
 import { holderPipeName } from '../../core/holder/protocol.mjs';
 import { mainLinkPipeName } from '../../core/main-link.mjs';
-import { findLegacyPlyRefs } from '../../core/legacy-names.mjs';
+import { findLegacyPleiadRefs } from '../../core/legacy-names.mjs';
 import { inspectFile, listTreeFolder } from '../../core/file-preview.mjs';
 import { applyWindowsIdentity, OLD_NAME } from '../../desktop/identity-move.cjs';
 import { dataDir, defaultDataDirs, settleDataDir, runtimeCandidates, relocatedPath, OLD_DATA_DIR_NAME,
@@ -91,7 +91,7 @@ export default async function (t) {
       && !relocatedPath('/home/' + OLD_DATA_DIR_NAME + '-dev/a', '/home/.pleiad', mac));
     t.ok('別の名前・親・明示した別の場所には読み替えない', !relocatedPath(old + '-other/a', current, { home })
       && !relocatedPath(old + '/../a', current, { home }) && !relocatedPath(old, home, { home }));
-    t.ok('指示中の旧パスの名前だけを重複なく知らせる', findLegacyPlyRefs(`~/${OLD_DATA_DIR_NAME}/a ${old} ${oldDev}`).join()
+    t.ok('指示中の旧パスの名前だけを重複なく知らせる', findLegacyPleiadRefs(`~/${OLD_DATA_DIR_NAME}/a ${old} ${oldDev}`).join()
       === [OLD_DATA_DIR_NAME, OLD_DATA_DIR_NAME + '-dev'].join());
     const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), home], {
       env: { ...process.env, HOME: home, USERPROFILE: home, PLEIAD_DATA: current, AGENT_HOST_DATA: current }, encoding: 'utf8',

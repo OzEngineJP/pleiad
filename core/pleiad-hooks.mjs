@@ -150,7 +150,7 @@ export function parseConfig(raw) {
 }
 const plain = config => ({ version: VERSION, hooks: config.hooks, defaults: config.defaults, places: config.places });
 
-export function createPlyHooks(dataDir) {
+export function createPleiadHooks(dataDir) {
   const file = path.join(dataDir, 'hooks.json');
   let queue = Promise.resolve();
   // 最後に読めた内容（このプロセスで）。ファイルが丸ごと読めなくなったとき、そのとき確かにエージェント任せだった場所だけは続けられるように

@@ -7,7 +7,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createSecretStore } from '../../core/secret-store.mjs';
-import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
+import { createPleiadMcp } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { connectServer, createContextBridge } from '../../core/context-bridge.mjs';
 import { ROOT } from '../lib/server.mjs';
@@ -114,7 +114,7 @@ export default async function (t) {
     const mock = await mockServers({ tokenDelay: 50 }); servers.push(mock);
     let clock = Date.now();
     const secrets = createSecretStore({ file: path.join(tmp, 'data', 'mcp-secrets.json') });
-    const ply = createPlyMcp({ dataDir: path.join(tmp, 'data'), secrets });
+    const ply = createPleiadMcp({ dataDir: path.join(tmp, 'data'), secrets });
     const opened = [], events = [];
     const deps = { secrets, lockDir: path.join(tmp, 'data', 'mcp-locks'), now: () => clock, openExternal: url => opened.push(url), emit: e => events.push(e) };
     const oauth = createMcpOAuth(deps);

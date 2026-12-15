@@ -6,7 +6,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { createSecretStore, parentPortCipher, plainCipher, withFileLock } from '../../core/secret-store.mjs';
-import { createPlyMcp, splitRegistration, MASK } from '../../core/pleiad-mcp.mjs';
+import { createPleiadMcp, splitRegistration, MASK } from '../../core/pleiad-mcp.mjs';
 
 const require = createRequire(import.meta.url);
 const { createSecretHandler, openableAuthUrl } = require('../../desktop/secret-bridge.cjs');
@@ -106,7 +106,7 @@ export default async function (t) {
 
     // ---- Pleiad の登録。秘密は登録ファイルに書かず、画面にも返さない
     const plyStore = createSecretStore({ file: path.join(tmp, 'ply', 'mcp-secrets.json') });
-    const ply = createPlyMcp({ dataDir: path.join(tmp, 'ply'), secrets: plyStore });
+    const ply = createPleiadMcp({ dataDir: path.join(tmp, 'ply'), secrets: plyStore });
     await ply.save({ name: 'remote', mode: 'add', value: { transport: 'http', url: 'https://mcp.example/mcp?key=QUERY_SENTINEL', auth: 'headers', headers: { 'X-Api-Key': 'HEADER_SENTINEL' } } });
     await ply.save({ name: 'local', mode: 'add', value: { transport: 'stdio', command: 'node', args: ['x.mjs'], env: { API_KEY: 'ENV_SENTINEL' } } });
     const regFile = await fs.readFile(ply.file, 'utf8');

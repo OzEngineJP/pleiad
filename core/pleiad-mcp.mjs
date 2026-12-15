@@ -195,7 +195,7 @@ export function editableRegistration(name, definition) {
   } };
 }
 
-export function createPlyMcp({ dataDir, secrets }) {
+export function createPleiadMcp({ dataDir, secrets }) {
   const file = path.join(dataDir, 'mcp-servers.json');
   let writes = Promise.resolve();
   async function read() {
