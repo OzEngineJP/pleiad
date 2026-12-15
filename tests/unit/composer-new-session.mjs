@@ -113,6 +113,7 @@ export default withReactHistory(async function (t) {
       return nextSettings;
     },
   };
+  const fetchedSchedules = [];
   const context = {
     closedQuestions: createClosedQuestions({}),
     voiceUi: { sync() {} },
@@ -187,7 +188,7 @@ export default withReactHistory(async function (t) {
     // 中断と再開（web/interrupt.mjs・client.mjs の syncResume / paintInterruptLine）。ここでは中断していない会話だけ
     syncResume: noop, syncWorkResume: noop, syncSendMore: noop, syncWorkStop: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
     // 送信予定（日時を指定した送信。web/client.mjs の submit が引く）。このテストは日時を指定しない
-    schedules: createConversationSchedules({ invoke: async () => [], generation: () => 1 }),
+    schedules: createConversationSchedules({ invoke: async () => fetchedSchedules, generation: () => 1 }),
     scheduleAttempt: null, limitOp: async () => ({}), paintArmed: noop,
     // 使えるエージェントが無いときの案内（web/no-agent.mjs）。このテストは使える状態だけ
     noAgent: { blocks: () => false, sync: noop, visible: () => false },
@@ -199,6 +200,9 @@ export default withReactHistory(async function (t) {
   context.schedules.receive([entry]);
   await fetching;
   t.ok('取得中に届いた送信予定は遅れて空の一覧が返っても残る', context.schedules.forSession('chat')[0]?.id === entry.id);
+  fetchedSchedules.push({ ...entry, id: 'fetched' });
+  await context.schedules.refresh();
+  t.ok('通知が割り込まなければ取得した送信予定が一覧に載る', context.schedules.forSession('chat')[0]?.id === 'fetched');
 
   const interrupt = createClientInterrupt(context);
   interrupt.bindResume();
