@@ -1,4 +1,4 @@
-# Android の署名済み APK を、main への push で Android に効く変更があったときに GitHub Release へ出す
+# main で手動実行し、全統合試験に合格したコミットの署名済み APK を GitHub Release へ出す。
 # （docs/android-releases.md）。新しい版を出したら、同じコミットの AAB を Google Play の
 # 内部テストへ上げてすぐ公開する（android-play.yml を呼ぶ。docs/android-releases.md）。
 #
@@ -8,18 +8,6 @@
 # - stable は releases/latest を見るので、ここのリリースは `--latest=false` が必須。
 name: Android release
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'mobile/android/**'
-      - 'mobile/www/**'
-      - 'mobile/capacitor.config.json'
-      - 'mobile/package.json'
-      - 'mobile/package-lock.json'
-      - '.github/workflows/android-release.yml'
-      - '.github/workflows/android-play.yml'
-      - '!mobile/android/**/src/test/**'
-      - '!mobile/android/**/src/androidTest/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,8 +15,16 @@ concurrency:
   group: android-release
   cancel-in-progress: false
 jobs:
+  integration:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+    with:
+      source_sha: ${{ github.sha }}
   release:
-    if: github.ref == 'refs/heads/main'
+    needs: integration
+    if: needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
     environment: release
     runs-on: ubuntu-latest
@@ -42,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -180,12 +177,13 @@ jobs:
   # 新しい版を出したときだけ、同じコミットの AAB を Play の内部テストへ上げてすぐ公開する。
   # 版がもうある（skip）ときは上げない（同じ versionCode は Play が二度と受け取らない）
   play:
-    needs: release
-    if: needs.release.outputs.released == 'true'
+    needs: [integration, release]
+    if: needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha && needs.release.outputs.released == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/android-play.yml
     with:
+      verified_sha: ${{ needs.integration.outputs.verified_sha }}
       track: internal
       status: completed
     secrets: inherit

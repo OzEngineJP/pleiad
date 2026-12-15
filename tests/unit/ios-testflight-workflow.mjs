@@ -192,15 +192,13 @@ function fakeAscProvision({ publicKey, keyId, issuerId }) {
 
 export default async function (t) {
   // ===== 形: 起動の条件・試験の後に上げる・版の決め方 =====
-  t.ok('起動は push と workflow_dispatch だけ', Object.keys(FLIGHT.on).sort().join(',') === 'push,workflow_dispatch', JSON.stringify(FLIGHT.on));
-  t.ok('push は main だけ', JSON.stringify(FLIGHT.on.push.branches) === '["main"]');
-  const paths = FLIGHT.on.push.paths;
-  const apkPaths = APK.on.push.paths;
-  t.ok('iOS の殻と、Android と同じ共有の場所（www・設定・package）の変更で動く',
-    ['mobile/ios/**', 'mobile/www/**', 'mobile/capacitor.config.json', 'mobile/package.json', 'mobile/package-lock.json'].every((p) => paths.includes(p))
-      && ['mobile/www/**', 'mobile/capacitor.config.json', 'mobile/package.json', 'mobile/package-lock.json'].every((p) => apkPaths.includes(p)), JSON.stringify(paths));
-  t.ok('試験だけの変更では上げない', paths.includes('!mobile/ios/App/AppTests/**') && paths.includes('!mobile/ios/remote-core/Tests/**'), JSON.stringify(paths));
-  t.ok('上げる道具（スクリプト）の変更でも動く', ['mobile/scripts/ios-testflight.sh', 'mobile/scripts/asc-build.mjs', 'mobile/scripts/asc-provision.mjs', '.github/workflows/ios-testflight.yml'].every((p) => paths.includes(p)));
+  t.ok('TestFlight は手動だけ', Object.keys(FLIGHT.on).join() === 'workflow_dispatch');
+  const check = FLIGHT.jobs.integration;
+  t.ok('main の起動時点のコミットを読み取り専用で全試験に渡す',
+    check?.uses === './.github/workflows/test.yml' && !check.secrets &&
+    check.if === "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" &&
+    JSON.stringify(check.permissions) === '{"contents":"read"}' && check.with.source_sha === '${{ github.sha }}');
+  t.ok('試験と同じコミットを取得する', steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.ref === '${{ github.sha }}');
   t.ok('上げるジョブは ios-v* のタグを push する分の権限だけ持つ（contents: write。ほかは read）',
     FLIGHT.permissions?.contents === 'read' && Object.keys(FLIGHT.jobs.upload.permissions ?? {}).join(',') === 'contents' && FLIGHT.jobs.upload.permissions.contents === 'write',
     JSON.stringify(FLIGHT.jobs.upload.permissions));
@@ -212,7 +210,8 @@ export default async function (t) {
   t.ok('ios-app.yml には配布のジョブも Secrets も残っていない', Object.keys(APP.jobs).join(',') === 'simulator' && !read('.github/workflows/ios-app.yml').includes('secrets.'),
     JSON.stringify(Object.keys(APP.jobs)));
   t.ok('ios-app.yml の並びの組は呼び出し元で分かれる（単独の実行と待ち合って取り消されない）', APP.concurrency?.group?.includes('${{ github.workflow }}'), APP.concurrency?.group);
-  t.ok('上げるのは試験の後', FLIGHT.jobs.upload.needs === 'test');
+  t.ok('シミュレーターと全統合試験の合格とコミットの一致が必要', FLIGHT.jobs.upload.needs.join() === 'integration,test' &&
+    FLIGHT.jobs.upload.if === "needs.test.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha");
   t.ok('Secrets は Environment「release」から読む', FLIGHT.jobs.upload.environment === 'release');
   t.ok('Xcode は ios-app.yml と同じ', FLIGHT.env?.DEVELOPER_DIR === APP.env?.DEVELOPER_DIR && FLIGHT.jobs.upload['runs-on'] === APP.jobs.simulator['runs-on'],
     `${FLIGHT.env?.DEVELOPER_DIR} / ${APP.env?.DEVELOPER_DIR}`);

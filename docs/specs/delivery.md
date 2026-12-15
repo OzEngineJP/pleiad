@@ -20,5 +20,5 @@ paths:
 
 配布ワークフローは検証を行い、署名とストアの認証を配布環境から取得する。現在の Android パッケージの公開・内部配布は [Android の配布手順](../android-releases.md) を使う。旧識別子は現在の配布対象外とする。iOS の TestFlight の流れは [iOS の配布手順](../ios.md) を参照。
 
-- Android の APK は Android に関係する変更で main から独立したタグへ配布する。
+- Android の APK・Google Play・iOS の TestFlight は main で手動実行し、配布するコミットの全統合試験と集計の合格を確認する。APK は独立したタグへ配布する。
 - 配布番号はコミット数とパッケージの版から作り、既存タグは再発行しない。

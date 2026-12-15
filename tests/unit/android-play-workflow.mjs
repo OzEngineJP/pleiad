@@ -38,16 +38,34 @@ const BASE = { REF: 'refs/heads/main', TRACK: 'internal', STATUS: 'draft', FRACT
 export default async function (t) {
   // ===== 形: 手動と APK の流れからの呼び出し・版の固定・APK の流れとの突き合わせ =====
   t.ok('起動は workflow_dispatch と workflow_call だけ（push では直に動かない）', Object.keys(PLAY.on).sort().join(',') === 'workflow_call,workflow_dispatch', JSON.stringify(PLAY.on));
+  t.ok('APK の配布は手動だけ', Object.keys(APK.on).join() === 'workflow_dispatch');
+  const main = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'";
+  const verified = "needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha";
+  for (const [wf, job] of [[APK, APK.jobs.release], [PLAY, PLAY.jobs.upload]]) {
+    const check = wf.jobs.integration;
+    t.ok(wf.name + ' は main の起動時点のコミットを読み取り専用で全試験に渡す',
+      check?.uses === './.github/workflows/test.yml' && !check.secrets &&
+      check.if === main + (wf === PLAY ? ' && !inputs.verified_sha' : '') &&
+      JSON.stringify(check.permissions) === '{"contents":"read"}' && check.with.source_sha === '${{ github.sha }}');
+    t.ok(wf.name + ' は試験と同じコミットを取得する', job.needs === 'integration' &&
+      job.steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.ref === '${{ github.sha }}');
+  }
+  t.ok('APK は全試験合格とコミットの一致が必要', APK.jobs.release.if === verified);
+  t.ok('Play は自身の合格か、同じ main の APK 公開から渡された合格結果だけを使う',
+    PLAY.jobs.upload.if.replace(/\s+/g, ' ') === "!cancelled() && " + main + " && ((" + verified + ") || (needs.integration.result == 'skipped' && " +
+    "github.workflow_ref == format('{0}/.github/workflows/android-release.yml@refs/heads/main', github.repository) && inputs.verified_sha == github.sha))");
   const inputs = PLAY.on.workflow_dispatch.inputs;
   const called = PLAY.on.workflow_call.inputs;
-  t.ok('呼び出しの入力は手動と同じ名前', JSON.stringify(Object.keys(called).sort()) === JSON.stringify(Object.keys(inputs).sort()), JSON.stringify(Object.keys(called)));
+  t.ok('合格コミットは呼び出し専用の必須入力', !inputs.verified_sha && called.verified_sha?.required === true &&
+    called.verified_sha.type === 'string' && Object.keys(called).sort().join() === [...Object.keys(inputs), 'verified_sha'].sort().join());
   t.ok('1 つずつ順に走る（呼び出しでも効くようにジョブの単位）', PLAY.jobs.upload.concurrency?.group === 'android-play' && PLAY.jobs.upload.concurrency?.['cancel-in-progress'] === false && !PLAY.concurrency,
     JSON.stringify(PLAY.jobs.upload.concurrency));
 
   // APK の流れは、新しい版を出したときだけ同じコミットの AAB を内部テストへ上げてすぐ公開する
   const play = APK.jobs.play;
-  t.ok('android-release.yml は新しい版を出したときだけ android-play.yml を呼ぶ', play?.uses === './.github/workflows/android-play.yml' && play?.needs === 'release'
-    && play?.if === "needs.release.outputs.released == 'true'" && play?.secrets === 'inherit', JSON.stringify(play));
+  t.ok('android-release.yml は新しい版を出したときだけ android-play.yml を呼ぶ', play?.uses === './.github/workflows/android-play.yml' && play?.needs?.join() === 'integration,release'
+    && play?.with?.verified_sha === '${{ needs.integration.outputs.verified_sha }}'
+    && play?.if === verified + " && needs.release.outputs.released == 'true'" && play?.secrets === 'inherit', JSON.stringify(play));
   t.ok('自動の行き先は内部テストにすぐ公開（internal・completed）', play?.with?.track === 'internal' && play?.with?.status === 'completed', JSON.stringify(play?.with));
   t.ok('呼び出しには読む権限だけを渡す', play?.permissions?.contents === 'read' && Object.keys(play?.permissions ?? {}).length === 1, JSON.stringify(play?.permissions));
   const publish = step(apkSteps, 'Create release');

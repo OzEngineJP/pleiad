@@ -1,27 +1,11 @@
 # iOS の殻を署名して TestFlight へ上げる（docs/ios.md）。
 #
-# main への push で iOS に効く変更があったとき（android-release.yml と同じ考え方）と、手動の起動（workflow_dispatch）で動く。
-# どちらも main の上でしか上げない。先に ios-app.yml の試験（シミュレーターのビルドと Keychain の試験）を通す。
+# main で手動実行し、全統合試験と ios-app.yml の試験を通してから上げる。
 # ビルド番号（CFBundleVersion）は Android の versionCode と同じ git rev-list --count HEAD、
 # 版（CFBundleShortVersionString）は mobile/package.json の version。同じビルド番号が App Store Connect に
 # もうあれば、何もせずに正常終了する（同じコミットのやり直しで二重に上げない）。
 name: iOS TestFlight
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'mobile/ios/**'
-      - 'mobile/www/**'
-      - 'mobile/capacitor.config.json'
-      - 'mobile/package.json'
-      - 'mobile/package-lock.json'
-      - 'mobile/scripts/ios-testflight.sh'
-      - 'mobile/scripts/asc-build.mjs'
-      - 'mobile/scripts/asc-api.mjs'
-      - 'mobile/scripts/asc-provision.mjs'
-      - '.github/workflows/ios-testflight.yml'
-      - '!mobile/ios/App/AppTests/**'
-      - '!mobile/ios/remote-core/Tests/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,11 +15,19 @@ concurrency:
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
+  integration:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+    with:
+      source_sha: ${{ github.sha }}
   test:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ios-app.yml
   upload:
-    needs: test
+    needs: [integration, test]
+    if: needs.test.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
     environment: release
     runs-on: macos-15
@@ -66,6 +58,7 @@ jobs:
           [ -z "$missing" ] || fail "TestFlight upload is not configured. Empty:$missing"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
