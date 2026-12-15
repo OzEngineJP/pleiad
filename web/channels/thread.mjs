@@ -2029,6 +2029,14 @@ export function createThread(host) {
         ? { channelId: S.channelId, threadId: S.threadId, shownAt: shownReadPosition(S.posts) } : null;
     },
     openThread: open,
+    forgetWorkspace() {
+      if (!S.channelId) return;
+      close();
+      S.channelId = null;
+      reset();
+      head.setCrumb({ channel: '', home: false });
+      head.store.setState(s => ({ current: null, header: { ...s.header, busy: false } }));
+    },
     revealPost(id, current) { pendingReveal = { id, current }; void flushReveal(); },
     show(view) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }

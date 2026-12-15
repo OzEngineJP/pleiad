@@ -479,6 +479,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     routines.dismiss();
     viewHostId = null;
     each('hide');
+    thread.forgetWorkspace?.();
+    feed.forgetChannel?.();
   }
   // bot の面にいれば、新しいワークスペースの一番上（脇の既定の行: 最初の bot の DM・最初のチャンネル）を開く。
   // 新しい一覧を読み終えてから決める（読み込み中の一覧は前のワークスペースのもの）。読めなければ何も開かない（前のものを開かない）

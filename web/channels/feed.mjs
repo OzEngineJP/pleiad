@@ -1273,8 +1273,24 @@ export function createFeed(host) {
     }
   }
 
+  function hideFeed() {
+    // 切り替え先に前の投稿を残さないよう、フェードの完了を待たずに隠す。
+    root.hidden = true;
+    clearHead();
+    if (emptyNote) emptyNote.hidden = false;
+  }
+
+  function forgetChannel() {
+    S.seq++;
+    S.id = S.hostId = S.channel = S.viewThread = null;
+    S.ready = false;
+    S.queue = [];
+    hideFeed();
+    composer.setDraftKey(null);
+  }
+
   function onChannelsChanged(ev) {
-    if (ev.removed === S.id) { S.seq += 1; S.id = null; S.hostId = null; S.channel = null; root.hidden = true; composer.setDraftKey(null); clearHead(); if (emptyNote) emptyNote.hidden = false; return; }
+    if (ev.removed === S.id) return forgetChannel();
     if (ev.channel?.id !== S.id) return;
     if (!S.ready) { S.queue.push(ev); return; }
     const statusesBefore = JSON.stringify(S.channel?.threadStatuses ?? null);
@@ -1399,12 +1415,11 @@ export function createFeed(host) {
         if (S.id === view.id && !root.hidden && !view.threadId && !boardOn()) composer.focus();
       });
     },
+    forgetChannel,
     hide() {
-      root.hidden = true;
+      hideFeed();
       calls?.placeStrip();
       composer.nextActions.refresh();
-      clearHead();
-      if (emptyNote) emptyNote.hidden = false;
     },
     onEvent(ev) { events[ev?.type]?.(ev); },
     sideTabChanged(tab) { syncUsage(); if (tab === 'channels' && S.ready) markRead(); },
