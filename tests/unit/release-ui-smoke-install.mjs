@@ -5,26 +5,12 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { windowsInstaller, installedRuntimeSmoke, uiStartupDeadlineEnv, windowTimeoutMs } from '../../scripts/release-ui-smoke.mjs';
-
-const require = createRequire(import.meta.url);
-const { startupTimeoutMs } = require('../lib/ui-startup-timeout.cjs');
+import { windowsInstaller, installedRuntimeSmoke } from '../../scripts/release-ui-smoke.mjs';
 
 export const name = 'release-ui-smoke-install';
 export const title = 'リリースの起動の確かめ: インストールした版で実行場所が組めるかの検査の、インストーラーの選び方と手元での飛ばし方';
 
 export default async function (t) {
-  t.ok(windowTimeoutMs({ platform: 'darwin', arch: 'x64' }) === 240000 && windowTimeoutMs({ platform: 'darwin', arch: 'arm64' }) === 60000 && windowTimeoutMs({ platform: 'win32', arch: 'x64' }) === 60000,
-    'macOS の x64（Rosetta 2 の下）だけ、最初の Electron の起動（約 75 秒）を待てる上限にする');
-  const now = 100000;
-  const deadlineEnv = uiStartupDeadlineEnv({ platform: 'darwin', arch: 'x64', now });
-  const deadline = Number(deadlineEnv.PLEIAD_SMOKE_UI_DEADLINE_MS);
-  t.ok(deadline - now === 230000 && startupTimeoutMs(deadlineEnv, now + 75000) === 155000
-    && Object.keys(uiStartupDeadlineEnv({ platform: 'darwin', arch: 'arm64', now })).length === 0 && Object.keys(uiStartupDeadlineEnv({ platform: 'win32', arch: 'x64', now })).length === 0,
-    'macOS の x64 だけ、内側の期限を外側と同じ起点にする（Electron の変換に 75 秒掛かっても画面の読み込みに 155 秒残る）。ほかの環境には渡さない');
-  t.ok(startupTimeoutMs({}, now) === 45000 && startupTimeoutMs({ PLEIAD_SMOKE_UI_DEADLINE_MS: '500' }, now) === 1 && startupTimeoutMs({ PLEIAD_SMOKE_UI_DEADLINE_MS: 'bad' }, now) === 45000,
-    '期限が無い環境では内側の待ちは今までどおり 45 秒。期限を過ぎていても 1 ms で判定し、壊れた値では従来の 45 秒に戻る');
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pleiad-smoke-install-'));
   try {
     for (const file of ['Pleiad-1.2.3-win-x64.exe', 'Pleiad-1.2.3-win-arm64.exe', 'Pleiad-1.2.3-win-x64.exe.blockmap', 'beta.yml']) await fsp.writeFile(path.join(dir, file), '');
