@@ -1,4 +1,4 @@
-// コンピューターの操作の会話の表示（docs/specs/desktop.md、docs/design-system.md）。
+// コンピューターの操作の会話の表示（docs/specs/desktop.md）。
 // 行（題・動詞・アプリ・サムネイル・止めた理由）・終わった塊の見せ方（3 行と「ほか N 件」）・承認の中身・通知の見出し・種類で切れる塊。
 // 承認カードを塊の最新の行に置く動き・止める・別の会話を待つ行・拡大は実ブラウザーで見る（tests/browser/computer-use.cjs）。
 //

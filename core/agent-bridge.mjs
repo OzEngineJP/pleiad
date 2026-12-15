@@ -5,7 +5,7 @@ import { DEFAULT_AGENT_IDS } from './backends/agents.mjs';
 import { resolveLegacyToolName } from './legacy-names.mjs';
 
 export const AGENTS_MCP_PATH = '/mcp/agents';
-// 文はエージェントに渡すので会話の言語で引く（agent 名前空間。docs/design.md）。en は以前の英語の固定文と同じ
+// 文はエージェントに渡すので会話の言語で引く（agent 名前空間）。en は以前の英語の固定文と同じ
 /**
  * pleiad_agents の instructions。locale は会話の言語、backends は backend に書けるエージェント（有効なもの）。
  * routing は委譲先の自動選択（設定 › 委譲）が有効か。無効なら「backend を省くと Pleiad が選ぶ」とは言わず、backend を必ず書かせる文にする

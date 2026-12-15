@@ -30,7 +30,7 @@ const cases = [
   ["引用", "> quote"],
   ["水平線", "---"],
   ["リンク正常", "[ok](https://example.com)"],
-  ["相対リンク", "[rel](./docs/design.md)"],
+  ["相対リンク", "[rel](./docs/specs/web.md)"],
 ];
 
 export default async function (t) {

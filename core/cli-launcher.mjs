@@ -1,4 +1,4 @@
-// pleiad CLI（bin/pleiad.mjs）の起動口と、外の AI に渡す MCP の設定（docs/design.mdの CLI）。
+// pleiad CLI（bin/pleiad.mjs）の起動口と、外の AI に渡す MCP の設定。
 //
 // - 起動口は bin/ の pleiad.cmd（Windows）と pleiad（シェルスクリプト）。デスクトップ版では resources/app/bin に入り、
 //   Pleiad.exe（mac は Pleiad.app の MacOS/Pleiad）の内蔵 Node で bin/pleiad.mjs を走らせる。リポジトリでは node で走らせる

@@ -393,7 +393,7 @@ window.ready=true;
       ui.conversationsChanged(); ui.openEntry('one');
     });
     await page.locator('.bu-tab[data-target="file"] .bu-tab-pick').click();
-    // ツリーは既定で閉じる（覚えていない会話。docs/design-system.md）
+    // ツリーは既定で閉じる（覚えていない会話）
     await page.locator('.bu-tree').waitFor({ state:'visible', timeout:8000 });
     await page.evaluate(() => new Promise(r => setTimeout(r, 120)));
     check('the tree starts closed in a conversation that has not opened it', await page.evaluate(() => { const e = document.querySelector('.bu-explorer'); return !e || e.hidden; }));
@@ -430,7 +430,7 @@ window.ready=true;
     g = await geom();
     check('without the conversation row the tree starts below the address bar', !g.convOpen && !g.hidden && g.top >= g.barBottom, JSON.stringify(g));
     check('no tab count badge in the address bar on PC', g.count === 'none', JSON.stringify(g));
-    // 新しいタブには印を付けず、字の頭はほかのタブ・一覧の行とそろえる（docs/design-system.md）
+    // 新しいタブには印を付けず、字の頭はほかのタブ・一覧の行とそろえる
     await page.evaluate(() => { ui.onEvent({ type:'tab:info', sessionId:'one', reset:true, tabs:[...rows, { sessionId:'one', targetId:'nt', windowId:1, title:'新しいタブ', url:'http://localhost/_pleiad/s/one/new', page:{ kind:'new' } }] }); });
     await page.locator('.bu-tab[data-target="nt"]').waitFor({ timeout:3000 });
     await page.evaluate(() => new Promise(r => setTimeout(r, 400)));

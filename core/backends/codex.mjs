@@ -2137,7 +2137,7 @@ const backend = {
       // Loaded threads retain overrides. Resolve the native default explicitly on reset.
       let effectiveEffort = effort;
       // モデルも毎ターン turn/start で渡す。ロード済みのスレッドは thread/resume の model を無視するので、
-      // 作業の途中で選び直したモデルが次のターンに効かなかった（v3 の不具合。docs/design-system.md）。
+      // 作業の途中で選び直したモデルが次のターンに効かなかった（v3 の不具合）。
       // 既定（''）に戻したときは、ロード済みのスレッドに前の指定が残るので、公式の既定（config の model）を明示する
       let turnModel = model || null;
       // 互換の接続先の既定の段は分からない（公式の model/list・config の段を持ち込まない）。'' なら段を送らない

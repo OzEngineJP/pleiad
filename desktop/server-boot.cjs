@@ -1,4 +1,4 @@
-// main がサーバーを見つける・起こす・付け直す（段階 1 の 1-4。docs/specs/desktop.md、design.md）。
+// main がサーバーを見つける・起こす・付け直す（段階 1 の 1-4。docs/specs/desktop.md）。
 // PLEIAD_HANDOVER=on のとき main.cjs が使う配布用サーバー接続。off の utilityProcess も同じ保持役・復元規則を使う。
 //
 // 流れ（chooseServer が決め、connect() が実行する）:

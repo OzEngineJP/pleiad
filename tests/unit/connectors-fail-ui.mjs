@@ -1,5 +1,5 @@
 // コネクターで止まった発言の、失敗の行（web/connectors-fail.mjs）をブラウザー無しで確かめる。
-// 期待値は承認済みのモック（temporary/mockups/claude-connectors-account-stage3.html）と docs/design-system.md
+// 期待値は承認済みのモック（temporary/mockups/claude-connectors-account-stage3.html）
 // から書いた（今の実装から写さない）:
 //   - 止めた理由ごとに一文を出し、直せる理由（未ログイン・ログイン切れ・反映・Mac のキーチェーン）だけ直す入口を出す
 //   - 直す入口が無い理由（版・OS・環境変数・settings.json・履歴の置き場）は一文で直し方を書き、［取り消す］だけ

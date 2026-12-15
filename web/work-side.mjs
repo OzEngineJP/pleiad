@@ -16,7 +16,7 @@ import { createSessionTodo, originTitle } from "./session-todo.mjs";
 import { openExternalLink } from "./link-open.mjs";
 import { todoWaitShown } from "./work-status.mjs";
 // 作業のダイアログ（#workDialog）の一覧の開け閉め。メインの脇の決まり（web/client.mjs の「脇の開閉」・web/file-preview.css の
-// 761〜1150px で脇を畳む決まり）に合わせ、違いはモーダルが 0 ではなく 52px のレールを残すこと（docs/design-system.md）。
+// 761〜1150px で脇を畳む決まり）に合わせ、違いはモーダルが 0 ではなく 52px のレールを残すこと。
 //   ・広さの決まり（RAIL・LIST・CONV_MIN・自動で畳む幅）と、右の欄の幅の式はこのファイルが持つ（web/file-preview.mjs も使う）。
 //   ・状態は { folded, auto }。auto は「右の欄を開いたとき、自動で畳んだ」印で、欄を閉じるときに戻すのは auto のときだけ。
 //     利用者が決めた状態（folded を押した・保存した状態）は、自動では変えない

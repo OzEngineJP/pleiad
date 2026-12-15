@@ -1,4 +1,4 @@
-// 作業の詳細（Pleiad タスクの子）に、走っているターンの途中を出す（docs/design.md）。
+// 作業の詳細（Pleiad タスクの子）に、走っているターンの途中を出す。
 // 出来事（loadSession の live が返す stream.events）を仮の発言に畳む web/stream-messages.mjs と、
 // 詳細・メインパネルの配線、fake のサーバーで走っている子を live で読んだ結果を見る
 import fs from 'node:fs/promises';

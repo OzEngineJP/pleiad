@@ -330,7 +330,7 @@ function waitForReady(link, timeoutMs) {
 /**
  * main の部品から effects を組む。
  *   link      S1 につながっている ServerLink（S2 にも同じ包みでつなぐ。'message' の登録が残る）
- *   ready     S1 の ready（port・token・runtimeKey。S2 は同じトークン・ポートで起こす。design.md）
+ *   ready     S1 の ready（port・token・runtimeKey。S2 は同じトークン・ポートで起こす）
  *   prepared  この版の実行場所（chooseServer の prepared）
  *   ask / reload / restart / fallback / failed  main の窓と互換性ダイアログ（main.cjs が渡す）
  *   rearm     同じ包みにつなぎ直した後に呼ぶ（main.cjs が once('exit') の見張りを付け直す）

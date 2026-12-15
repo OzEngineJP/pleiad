@@ -15,7 +15,6 @@
 // 末尾にいるなら、補正ではなく末尾に合わせ直す。
 // 投稿へ送る間（hold）は、送り先の上下を先に確定してから、送り終わるまで確定を止める。scrollTop を書くと、
 // 送る途中の滑らかなスクロールが止まり、末尾にいたときは末尾へ引き戻してしまうため（チャンネルのスレッドの ?msg= のリンク）。
-// 今の形は docs/design-system.md（スクロール）と docs/design.md（長い履歴の実寸の確定）
 export const READY = "height-ready";
 export const TAIL_SCREENS = 2;      // 開いた直後に確定する末尾の量（#log の高さの倍数）
 export const TAIL_MAX_ROWS = 24;    // その上限（1 行が画面より高くても、その場で確定する行数は頭打ちにする）

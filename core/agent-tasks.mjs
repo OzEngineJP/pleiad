@@ -428,7 +428,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     code: fault.code, since: fault.since, failures: fault.failures } } : {};
   // 再起動: 実行中だったものは再実行しない。まだ親に渡っていない pending はそのまま送り直す。
   // 途中で止まった通知は依頼元の受領記録と照合する。
-  // restored: 再起動で止まった（interrupted にした）タスク。server が依頼元の会話の「止めたもの」に残す（docs/design.md）
+  // restored: 再起動で止まった（interrupted にした）タスク。server が依頼元の会話の「止めたもの」に残す
   function interrupt(row) {
     row.status = 'interrupted'; row.error = t('tasks.interruptedByRestart');
     delete row.heldQuit;
@@ -1936,7 +1936,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // 中断した会話を勝手に再開しないので、終わっていて完了通知が届いていない（none / pending）タスクの通知も止める。
     // その結果は捨てずに返す（unread: true。pleiad_task_status で読める）。走っていた・待っていたタスクは止めた時点の状態で返す。
     // 返すのは [{ taskId, parentSessionId, title, status, unread }]。server が依頼元の会話ごとに「止めたもの」に残し、
-    // 次のターンでエージェントへ伝える（docs/design.md）
+    // 次のターンでエージェントへ伝える
     // since（ミリ秒）を渡すと、その時刻以後に作ったタスクだけを対象にする（巻き戻しで消える範囲で生まれた子。core/server.mjs の rewindConversation）
     // by（'human'）を渡すと、止まった子の終了通知を止めない。終わったら終了通知を 1 つ作り、依頼元の会話の次のターンの始めに渡す
     // （ownerStop・takeHeld）。そのとき返すのは、決まりの外のホストに任せた子だけ（server が今までどおり「止めたもの」に残す）

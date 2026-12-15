@@ -79,13 +79,12 @@ node bin/pleiad.mjs sessions list --json     # JSON output
 It finds Pleiad through `control.json` in the data folder (`PLEIAD_DATA`, default `~/.pleiad`). Exit codes: 0 success, 2 invalid input, 3 Pleiad is not running, 4 refused or needs the Pleiad screen, 5 other.
 Inside a Pleiad conversation the shell already has `PLEIAD_CONTROL_URL` and `PLEIAD_CONTROL_TOKEN`, so the CLI acts on that conversation under its approval mode.
 `pleiad mcp` serves the same operations as a stdio MCP server for AI tools outside Pleiad: `claude mcp add pleiad -- node <repo>/bin/pleiad.mjs mcp`.
-Details: [Design](docs/design.md) ("操作の一覧").
+See the [command-line specification](docs/specs/command-line.md).
 
 ## Documentation
 
 Detailed documentation is currently in Japanese.
 
-- [Design](docs/design.md)
 - [Agent setup](docs/specs/host.md)
 - [Releases](docs/desktop-releases.md)
 - [Pleiad Plus](https://pleiad.dev/plus/)

@@ -531,7 +531,7 @@ export function createBrowserUnify(deps = {}) {
     return { sessionId, tab, held, agentTab, store, anyHuman, aiView, viewOnly:aiView && holderOf(sessionId, agentTab).holder !== 'human', agentUsed:store !== 'idle' || agentTab != null };
   }
   const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
-  // タブの列の右端の ✖ はパネルを閉じる（開いている間は頭のアイコンを隠し、ここへ受け渡す。docs/design-system.md）
+  // タブの列の右端の ✖ はパネルを閉じる（開いている間は頭のアイコンを隠し、ここへ受け渡す）
   const strip = createTabStrip({ presentation:deps.createBrowserTabPresentation(), label:tabLabel, onPick:pick, onClose:tab => navigate('close', { targetId:tab.targetId }).catch(failed), onNew:() => navigate('new').catch(failed),
     onPanelClose:() => { chrome()?.close(); deps.focusEntry?.(); }, shortcut:{ label:browserShortcutLabel(mac), aria:mac ? 'Meta+Shift+B' : 'Control+Shift+B' },
     // タブの右クリック: 今のタブの操作、その下に再読み込み・タブを閉じる（モック v6 の「タブを右クリック」。題は付けない）
@@ -1055,7 +1055,7 @@ export function createBrowserUnify(deps = {}) {
         // AI のタブの映像は引き継ぐまで見るだけ。触れたら [引き継ぐ] を強調する
         chrome()?.useInput?.({ phone:() => phone(), showMenu, viewOnly:() => control().viewOnly, onBlocked:() => badge?.nudge(), onRefused:tabId => refusedViewOnly(tabId ?? undefined) });
         listen(chrome()?.onOpenChange(attach));
-        // 開いたら中へフォーカスを移す: 新しいタブならアドレスバー、ほかは今のタブ（docs/design-system.md）。
+        // 開いたら中へフォーカスを移す: 新しいタブならアドレスバー、ほかは今のタブ。
         // 開いたまま映す会話を替えたとき（show の呼び直し）は動かさない。スマホはキーボードを出さないよう、パネルのまま
         let wasOpen = false;
         listen(chrome()?.onOpenChange(open => {

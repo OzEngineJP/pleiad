@@ -1,5 +1,5 @@
 // 切り替えに動きが本当に付いていることを、本物の画面（身代わりのバックエンドのサーバー・Chromium）で確かめる
-// （Issue #184 段 2、docs/design-system.md。web/motion.mjs の show / hide / openDialog / closeDialog / swap / exchange）。
+// （Issue #184 段 2。web/motion.mjs の show / hide / openDialog / closeDialog / swap / exchange）。
 // コマの画像は撮らない。切り替えごとに次を数で確かめる:
 //   1. 切り替えた直後に、その部品へ動き（getAnimations）が付いている
 //   2. 動きの中ほど（currentTime を長さの半分に置く）の opacity が、前と後の間にある

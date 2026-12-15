@@ -1,4 +1,4 @@
-/* ワークスペースの切り替え中の画面（承認済みの ToBe-A。docs/design-system.md、仕組みは web/workspace-switch-gate.mjs）。
+/* ワークスペースの切り替え中の画面（承認済みの ToBe-A、仕組みは web/workspace-switch-gate.mjs）。
    押した次のコマから、前のワークスペースの画面を隠して、index.html に置いた読み込み中の帯（.ws-sw-veil の .side-skeleton・.history-line）に替える。
    揃ったら一度に出し、少しずつずらす（sk-arrive）。時間・曲線・色は tokens.css の値だけ。弧と粒と弾みは減らす設定で止める。 */
 

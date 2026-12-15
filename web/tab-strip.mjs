@@ -26,14 +26,14 @@ export function tabIcon(tab) {
 }
 
 // タブの列と ∨ の一覧では新しいタブに印を付けない（すぐ右の ＋ と同じ形が並ぶため）。
-// 字の頭をほかのタブ・行とそろえるため、印の場所は空けておく（docs/design-system.md）
+// 字の頭をほかのタブ・行とそろえるため、印の場所は空けておく
 function stripIcon(tab) {
   if (tab.page?.kind !== 'new') return tabIcon(tab);
   const slot = document.createElement('span'); slot.className = 'bu-favicon'; slot.setAttribute('aria-hidden', 'true');
   return slot;
 }
 
-// ---- タブの列の寸法（docs/design-system.md） ----
+// ---- タブの列の寸法 ----
 const TAB_MIN = 96;          // これより細くしない。入らなければ横に流す
 const TAB_MIN_ON = 120;      // 選んだタブは ✕ の分を足した幅より細くしない
 const NARROW_AT = 120;       // 1 枚あたりこれを切ったら、選んでいないタブの ✕ はホバーだけ（選んだタブは 120px を保つ）
@@ -248,7 +248,7 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
     const name = label(tab), running = Boolean(tab.agent && tab.agentRunning);
     const on = entry.id === selected;
     entry.el.classList.toggle('on', on);
-    // 今のタブの題と ✕ だけが Tab の順に入る（ほかのタブへは矢印で移る。docs/design-system.md）
+    // 今のタブの題と ✕ だけが Tab の順に入る（ほかのタブへは矢印で移る）
     const tabIndex = on || (selected == null && index === 0) ? 0 : -1;
     const closeName = t('tabs:strip.close', { title: name });
     const runningLabel = running ? `${name}, ${t('browser.chromeWindow.chipAgentRunning', { name: tab.agentName || t('browser.agentFallback') })}` : null;
@@ -371,7 +371,6 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
     list.setAttribute('aria-expanded', 'true');
     input.addEventListener('input', () => fillList(true));
     pop.addEventListener('keydown', onListKey);
-    // 一覧の閉じ方は docs/design-system.md。
     // 行・余白・スクロールバーを押しても検索欄のフォーカスを保つ（押した瞬間にフォーカスが欄の外へ移ると閉じて click が届かない）。
     // 検索欄の中は既定のまま（カーソルを置く・字を選ぶ）。スクロールバーは既定を止めてもなぞれる
     pop.addEventListener('mousedown', event => { if (event.target !== input) event.preventDefault(); });
@@ -439,7 +438,7 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
   }
 
   root.addEventListener('wheel', onWheel, { passive: false });
-  // 手で流し始めたら、ばねの流れを止める（docs/design-system.md）
+  // 手で流し始めたら、ばねの流れを止める
   const handScroll = () => { scrollSpring.stop(); follow = false; };
   root.addEventListener('pointerdown', handScroll, { passive: true });
   root.addEventListener('touchstart', handScroll, { passive: true });

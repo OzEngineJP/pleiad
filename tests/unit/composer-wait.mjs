@@ -1,5 +1,5 @@
 import { createChatAttachments } from '../../web/composer/chat-attachments.mjs';
-// 入力欄の待ち（web/composer-wait.mjs、docs/design-system.md）。
+// 入力欄の待ち（web/composer-wait.mjs）。
 //   - 書けない待ち（会話を開く・初めて接続するまで）は readonly + aria-busy。disabled にしない。150ms を越えてから見せる
 //   - 読み込みの失敗で欄を書けるように戻し、欄の上に理由と「もう一度読む」。送信は押せない（理由を title に）
 //   - 送った発言の「送信中」・送信待ち・送れなかったは、入力欄ではなく会話の中の吹き出しへ出す（待たせる部品は持たない）

@@ -2,7 +2,7 @@
 /* プレビューの列の幅の初期値。開くと file-preview.mjs が実測して body に直接書く。窓の上端の帯（style.css）も同じ値で塗り分ける */
 body{--file-preview-width:40vw;--file-preview-shown:var(--file-preview-width)}
 body.file-preview-open{grid-template-columns:var(--side-col) minmax(360px,1fr) var(--file-preview-width,40vw)}
-/* 開け閉めの動きの間（内蔵ブラウザーの中身。file-preview.mjs が --file-preview-shown を毎フレーム書き、止まったら外して列の幅へ戻す。docs/design-system.md）。
+/* 開け閉めの動きの間（内蔵ブラウザーの中身。file-preview.mjs が --file-preview-shown を毎フレーム書き、止まったら外して列の幅へ戻す）。
    列の幅だけを動かし、中身は全幅のまま左に寄せて右を切る。閉じる間は論理の上では閉じていて（hidden）、中身を残して見せるだけ */
 body:is(.file-preview-open,.file-preview-leaving){grid-template-columns:var(--side-col) minmax(360px,1fr) var(--file-preview-shown,var(--file-preview-width,40vw))}
 body.file-preview-moving{overflow:clip}

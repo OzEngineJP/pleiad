@@ -4,7 +4,7 @@
 // 子の会話は短いので、ここは「いまの筋」を関数で引き、位置は必要なときに測るだけの軽い版にする。
 // 目次が使う口（turns・turnInfo・currentIndex・goTo・scrollToRow・onUpdate）は本体と同じ形・同じ意味。
 // 足した口は hasContent だけ（本体の会話は発言が無ければ空だが、読むだけの子には依頼文の無い筋があり、返答だけでも探せるようにする）。
-// frame を渡すと、本体と同じ「最新へ」のボタン（.nav-latest）と、Alt+↑↓・End のキーも持つ（会話の移動。docs/design-system.md）。
+// frame を渡すと、本体と同じ「最新へ」のボタン（.nav-latest）と、Alt+↑↓・End のキーも持つ（会話の移動）。
 // 本体との違い: 新着の青い丸は出さない（筋は読み直しのたびに作り直すので、届いた返答を数えられない）。位置は測るだけで記憶しない。
 import { t } from './i18n.mjs';
 import { mountLatestButton } from './generated/react.mjs';
