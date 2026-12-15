@@ -458,8 +458,10 @@ export default async function (t) {
     const [fakeChild, nativeChild] = await Promise.all([
       delegatedTask(releaseSession, 'fake', 'completed'), delegatedTask(fakeParent.sessionId, 'pleiad-agent', 'completed'),
     ]);
-    t.ok('Pleiad Agent は既存の委譲を通じて、別のエージェントの親にも子にもなれる',
-      delegatedByNative.outcome === 'ok' && fakeChild.sessionId && nativeChild.sessionId);
+    t.ok('親の Pleiad Agent が委譲したターンを正常に終える', delegatedByNative.outcome === 'ok',
+      delegatedByNative.outcome === null ? '親の結果を未受信' : '親の結果を受信済み');
+    t.ok('Pleiad Agent から委譲された子に会話 ID がある', Boolean(fakeChild.sessionId));
+    t.ok('子として委譲された Pleiad Agent に会話 ID がある', Boolean(nativeChild.sessionId));
     holdChildApproval = true;
     const childApprovalMark = client.mark();
     const { sessionId: approvalParentId } = await client.cmd('newSession', { backend: 'fake', cwd: repo });

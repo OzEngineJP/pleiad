@@ -48,10 +48,9 @@ const read = async (file) => { try { return JSON.parse(await fs.readFile(file, '
 /** 本物の保存・op で世界を作り、読む人ごとの答えを取る。id は読みやすい別名に置き換える */
 export async function buildSamples(check) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-samples-'));
-  const realNow = Date.now;
-  let clock = Date.UTC(2026, 0, 1);
+  // 初期設定を 1 秒目とし、進捗表示などの Date.now() では見本の時計を進めない。
+  let clock = Date.UTC(2026, 0, 1, 0, 0, 1);
   const now = () => (clock += 1000);
-  Date.now = now;   // 人を招く時刻（addedAt）などが Date.now を直に読む。見本が毎回同じになるよう、時計を差し替える
   let channels = null;
   try {
     const dataDir = path.join(tmp, 'data');
@@ -88,16 +87,24 @@ export async function buildSamples(check) {
     const channel = async (label, ctx, input) => { const c = await call('channels.create', ctx, input); alias(c.id, `c_${label}`); return c; };
     await channel('general', as(OWNER, ORG_A), { name: 'general', purpose: 'everyone', members: [owl.id] });   // オーナーが作った（people の欄なし）
     await channel('alpha', as(ALICE, ORG_A), { name: 'alpha', members: [fox.id] });                           // Alice が作った（people = Alice）
+    // 招待時刻（addedAt）は op が Date.now() を直接読む。招待ごとに一度だけ進め、処理中は固定する。
+    const invite = async (ctx, channelId, people) => {
+      const realNow = Date.now;
+      const at = now();
+      Date.now = () => at;
+      try { await call('channels.update', ctx, { channelId, people }); }
+      finally { Date.now = realNow; }
+    };
     const beta = await channel('beta', as(OWNER, ORG_A), { name: 'beta' });
-    await call('channels.update', as(OWNER, ORG_A), { channelId: beta.id, people: [BOB] });                    // オーナーのチャンネルへ Bob を招く
+    await invite(as(OWNER, ORG_A), beta.id, [BOB]);                                                          // オーナーのチャンネルへ Bob を招く
     const shared = await channel('shared', as(ALICE, ORG_A), { name: 'shared' });
-    await call('channels.update', as(ALICE, ORG_A), { channelId: shared.id, people: [ALICE, BOB] });                  // Alice のチャンネルへ Bob を招く
+    await invite(as(ALICE, ORG_A), shared.id, [ALICE, BOB]);                                                 // Alice のチャンネルへ Bob を招く
     const old = await channel('old', as(OWNER, ORG_A), { name: 'old' });
     await call('channels.archive', as(OWNER, ORG_A), { channelId: old.id, on: true });                         // しまったチャンネル
     const direct = await call('channels.direct', as(ALICE, ORG_A), { uid: BOB });                              // Alice と Bob の 1 対 1
     alias(direct.id, 'c_direct_alice_bob');
     const hub = await channel('hub', as(OWNER, ORG_B), { name: 'hub' });
-    await call('channels.update', as(OWNER, ORG_B), { channelId: hub.id, people: [DAN] });
+    await invite(as(OWNER, ORG_B), hub.id, [DAN]);
     await channel('notes', as(OWNER, null), { name: 'notes' });                                                 // 個人のチャンネル
     alias((await channels.ensureHome()).id, 'c_home');                                                          // 一時チャット
 
@@ -147,7 +154,6 @@ export async function buildSamples(check) {
     const digest = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
     return `${JSON.stringify({ digest, ...body }, null, 2)}\n`;
   } finally {
-    Date.now = realNow;
     await channels?.close().catch(() => {});
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
@@ -177,5 +183,5 @@ export default async function (t) {
     committed = text;
   }
   t.ok('見本: コミットした見本（tests/fixtures/stopped-read-samples.json）が、今の op・関所の答えと同じ。違えば UPDATE_STOPPED_READ_SAMPLES=1 で作り直し、Plus の deploy/kagoya/test/fixtures/stopped-read-samples.json へ写す',
-    committed === text, committed === null ? 'no fixture' : `first difference at ${[...text].findIndex((c, i) => c !== committed[i])}`);
+    committed === text, committed === text ? undefined : committed === null ? 'no fixture' : `first difference at ${[...text].findIndex((c, i) => c !== committed[i])}`);
 }
