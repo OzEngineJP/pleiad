@@ -132,7 +132,7 @@
     S.pressT = setTimeout(() => cur.classList.remove('press'), 90);
   }
 
-  window.plyOverlay.onMessage(message => {
+  window.pleiadOverlay.onMessage(message => {
     if (message.op === 'show') show(message);
     else if (message.op === 'rest') rest(message);
     else if (message.op === 'pill') setPill(message.pill);
