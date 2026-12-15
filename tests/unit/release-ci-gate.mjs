@@ -534,6 +534,7 @@ export default async function (t) {
     const PR_ONLY_IF = "github.event_name == 'pull_request'";
     // browser は merge_group・統合ブランチと α タグの push・手動で走り、PR でも Chromium の入れ方を変えたときだけ走る（decision-ledger が決める）
     const BROWSER_IF = `(${FULL_IF}) || needs.decision-ledger.outputs.chromium-install-changed == 'true'`;
+    const ORDERED_FULL_IF = "${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.decision-ledger.result == 'success' }}";
     const ui = testYml.jobs.ui;
     t.ok('ui は定期実行以外で Web の検査とブラウザー操作を同じ実行機で行う',
       ui?.if === "github.event_name != 'schedule'" && ui.needs === 'decision-ledger'
@@ -545,8 +546,10 @@ export default async function (t) {
       installer?.['runs-on'] === 'windows-latest' && ['forward', 'revert'].every(dir =>
         installer.steps.some(step => step.run === `node scripts/zero-downtime/${dir}/run.mjs --work temporary/${dir}`
           && !step.if && !step['continue-on-error'])));
+    t.ok('Windows の更新と旧版への復元は画面検査の後に始め、画面検査が失敗しても結果を集計に残す',
+      JSON.stringify(installer?.needs) === JSON.stringify(['decision-ledger', 'ui']) && installer.if === ORDERED_FULL_IF, JSON.stringify([installer?.needs, installer?.if]));
     const SUMMARY_IF = "${{ !cancelled() && github.event_name != 'schedule' }}";
-    const onFullRun = job => job.if == null || job.if === "github.event_name != 'schedule'" || job.if === FULL_IF || job.if === BROWSER_IF || job.if === SUMMARY_IF;
+    const onFullRun = job => job.if == null || job.if === "github.event_name != 'schedule'" || job.if === FULL_IF || job.if === BROWSER_IF || job.if === SUMMARY_IF || job.if === ORDERED_FULL_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
     // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る。スレッドの画面試験（ui-thread-deck）も同じ cron
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
@@ -623,7 +626,9 @@ export default async function (t) {
     // --also desktop-main: main.cjs を偽の部品で動かす suite を shard にかかわらず足す（外すと、偽の部品のずれが main に入るまで落ちない。PR #1065 → #1067）
     t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する。main.cjs の偽の部品の suite は shard にかかわらず足す', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy
       && prSteps.some(r => /^node tests\/run\.mjs --jobs 2 --retry-failed 1 --shard 1\/6 --also desktop-main --timings /.test(r)), JSON.stringify([prTest?.if, prTest?.name, prTest?.['runs-on'], prTest?.strategy, prSteps]));
-    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（merge_group・push と手動だけ）', ['test', 'safe-storage', 'windows-installers'].every(id => testYml.jobs[id]?.if === FULL_IF), JSON.stringify(['test', 'safe-storage', 'windows-installers'].map(id => [id, testYml.jobs[id]?.if])));
+    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（merge_group・push と手動だけ）',
+      testYml.jobs.test?.if === FULL_IF && ['safe-storage', 'windows-installers'].every(id => testYml.jobs[id]?.if === ORDERED_FULL_IF),
+      JSON.stringify(['test', 'safe-storage', 'windows-installers'].map(id => [id, testYml.jobs[id]?.if])));
     t.ok('test.yml は α のタグ（alpha-v…）の push でも走る。v のタグ（β・正式版）では走らない', JSON.stringify(testYml.on.push.tags) === JSON.stringify(['alpha-v[0-9]*']), JSON.stringify(testYml.on.push));
     const mainGuard = ledger?.steps.find(step => /release-main-guard\.mjs/.test(step.run ?? ''));
     t.ok('main に α の版を入れない検査は、main 向けの PR・main 向け merge_group（α のタグの push では回さない）', mainGuard?.if === "github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'", String(mainGuard?.if));
@@ -638,6 +643,18 @@ export default async function (t) {
       && linux.includes('--retry-failed 1 --shard "$1/$2"')
       && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
     const storage = testYml.jobs['safe-storage'];
+    const browser = testYml.jobs.browser;
+    const testRunners = testYml.jobs.test.strategy.matrix.include.length;
+    const browserRunners = browser.strategy.matrix.shard.length;
+    const storageRunners = storage.strategy.matrix.include.length;
+    t.ok('統合試験の各組はほかの組が失敗しても最後まで走る',
+      [testYml.jobs.test, browser, storage].every(job => job.strategy['fail-fast'] === false));
+    const peakRunners = testRunners + Math.max(browserRunners, storageRunners) + 1;
+    t.ok('統合試験の同時実行機は最大 9 台（test 5 台に、browser と ui の枠を後続へ順に渡す）',
+      peakRunners === 9 && testRunners === 5 && browserRunners === 3 && storageRunners === 2 && !ui.strategy && !installer.strategy,
+      JSON.stringify({ testRunners, browserRunners, storageRunners, peakRunners }));
+    t.ok('暗号化の検査は browser の 3 台が全部終わってから 2 台で始め、browser が失敗しても結果を集計に残す',
+      JSON.stringify(storage.needs) === JSON.stringify(['decision-ledger', 'browser']) && storage.if === ORDERED_FULL_IF, JSON.stringify([storage.needs, storage.if]));
     const withoutKeyring = storage.steps.findIndex(s => s.name === 'Smoke (no keyring)');
     const withKeyring = storage.steps.findIndex(s => s.name === 'Smoke (gnome-keyring)');
     t.ok('Linux は鍵束なしを先に確認し、同じ実行機で鍵束ありも確認する',
