@@ -4,6 +4,8 @@ import { isOwnPersonal } from './workspace-key.mjs';
 
 const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
+/** 止まったクラウドのホストを、起こさずに見に行く間隔（別の人の投稿・ルーティンが起こしたら、つなぎ直す） */
+const STOPPED_WATCH_MS = 15_000;
 /** HTTP の返事の本文の上限（デスクトップの口 desktop/remote-windows.cjs の maxHttpBytes と同じ） */
 const HTTP_MAX_BYTES = 36 * 1024 * 1024;
 const bulkPath = /^\/bulk\/[0-9a-f]{32}$/;
@@ -305,6 +307,10 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     }
   }
 
+  function freshCloudHost(tenant) {
+    return { ...NEW_CLOUD, ...(tenant?.id && { workspaces: [{ tenantId: tenant.id, shared: false }] }) };
+  }
+
   /**
    * ホストの一覧を読み、持つ側（土台の接続）の hosts・updatesRequired に写す。PC には、このブラウザーを許可済みかの印を付ける。
    * 窓の接続が呼んだときは、窓が見ている PC のものだけでなく、一覧全体を更新する（脇の PC の一覧が、同じ一覧を見る）
@@ -314,8 +320,12 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const approved = new Set(hostMemory.read(...remembered(connection)).approved);
     const target = sharedOf(connection);
     if (target) {
-      target.hosts = listed.hosts.map(host => ({ ...hostSummary(host),
+      const hosts = listed.hosts.map(host => ({ ...hostSummary(host),
         ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
+      if (target.cloudEnabled && !listed.hosts.some(host => host.kind === 'cloud' && host.mine !== false)) {
+        hosts.push(hostSummary(freshCloudHost(target.tenant)));
+      }
+      target.hosts = hosts;
       target.updatesRequired = listed.updatesRequired ?? [];
       notifyHosts(target);
     }
@@ -333,9 +343,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const cloud = listed.hosts.filter(host => host.mine !== false).find(host => host.kind === 'cloud');
     if (cloud) return cloud;
     if (!connection.cloudEnabled) return undefined;
-    const fresh = { ...NEW_CLOUD };
-    connection.hosts = [...(connection.hosts ?? []), hostSummary(fresh)];
-    return fresh;
+    return freshCloudHost(connection.tenant);
   }
 
   // ほかの人のクラウド（窓の接続が開く共有の行）は、そのホストの relay id を付けた共有の道を通る
@@ -357,6 +365,29 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       }
     }
     return cloud;
+  }
+
+  /**
+   * 開いたままの画面で、ホストが止まった後の見守り。止まったホストはチケットの要求を 404 で断るので、
+   * 画面は「使えない」へ落ちずに止まった状態へ移る。ここでは GET で見るだけで、起こさない（起こすのは送信だけ）。
+   * 別の人の投稿・ルーティンがホストを起こしたら、running を見てつなぎ直す（通知が前と同じく届く）
+   */
+  async function watchStoppedCloud(connection) {
+    const run = connection.remoteRun;
+    const current = () => !connection.signal.aborted && connection.remoteRun === run;
+    try {
+      while (current()) {
+        const cloud = await inspectCloud(connection);
+        if (!current()) return;
+        if (cloud.state === 'starting' || cloud.state === 'stopping') {
+          const settled = await awaitCloud(connection, cloud);
+          if (!current()) return;
+          if (settled.state !== 'stopped') { mountCloud(connection, settled); return; }
+        } else if (cloud.state !== 'stopped') { mountCloud(connection, cloud); return; }
+        emit(connection, 'cloud-stopped', { cloudState: 'stopped', reason: cloud.reason, retryAt: cloud.retryAt });
+        await wait(STOPPED_WATCH_MS, connection.signal);
+      }
+    } catch (error) { if (current()) failure(connection, error); }
   }
 
   // The ready frame belongs to the live screen socket only. PC fallback never supplies cloud audio.
@@ -533,6 +564,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
             emit(connection, 'sign-in-required', { reason: connection.ticketError.code, httpStatus: connection.ticketError.status });
           } else if (!cloud && connection.ticketError?.status === 404) {
             void confirmTicket404(connection, target, connection.remoteRun);
+          } else if (cloud && connection.ticketError?.status === 404) {
+            // 止まったクラウドのホストはチケットを 404 で断る。使えないのではなく、止まっているだけ
+            void watchStoppedCloud(connection);
           } else if (connection.ticketError) failure(connection, connection.ticketError);
           else emit(connection, 'stopped', { reason });
         }

@@ -1,4 +1,4 @@
-// API キーの置き場（設定 › API キー、docs/design.md「API キー」）。
+// API キーの置き場（設定 › API キー、docs/design.md）。
 //
 // 外部サービスのキーはここ 1 か所に登録し、使う側（互換の接続先・委譲先の自動選択）は「どのキーを使うか」を選ぶだけにする。
 //   <data>/api-keys.json         秘密でない台帳: { keys: [{ id, provider, label, createdAt, lastCheck }], uses, guide, migration }

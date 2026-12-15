@@ -27,7 +27,7 @@ export function continuationMessageId(cardId) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** 依頼の文からカードの題に使う分: 最初の空でない 1 行の 80 字まで。切ったら「…」（改行ごと全文は入れない。docs/design-system.md §4.5） */
+/** 依頼の文からカードの題に使う分: 最初の空でない 1 行の 80 字まで。切ったら「…」（改行ごと全文は入れない。docs/design-system.md） */
 export const handoffTitleLine = message => {
   const first = String(message ?? '').split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? '';
   const chars = Array.from(first);
@@ -80,6 +80,7 @@ export function createChromeHandoffs({ askPermission, connection, control: initi
       kind: 'tool', toolName: 'pleiad_browser', input: { reason, message }, title: titleFor({ reason, message, sessionId }), sessionId,
       browserHandoff: { ...browserHandoff, windowTitle: null, by: null },
       outlivesTurn: true,
+      withdrawable: true,
       signal: turnSignal(sessionId),
       onOpen: card => {
         h.card = card;
@@ -113,6 +114,9 @@ export function createChromeHandoffs({ askPermission, connection, control: initi
             .catch(error => log(`chrome: handoff continue failed: ${error?.message ?? error}`));
         }
       }
+    } else if (raw?.withdrawn) {
+      // 更新で依頼を取り下げた。断られたのでも中断でもない。待っている hand_to_user へ、もう一度呼ぶよう返す
+      result = { kind: 'withdrawn' };
     } else {
       // 人の「断る」だけが declined。中断（止める・子の取り消し・host が離れた）は aborted（何も送らない）
       const declined = Boolean(raw) && !forged && !['aborted', 'hostAway', 'turnEnded', 'hiddenConversation'].includes(raw.messageKey);
@@ -251,6 +255,8 @@ export function createChromeHandoffs({ askPermission, connection, control: initi
       if (result) { unclaimed.delete(sessionId); return Promise.resolve(result); }
       const h = open.get(sessionId);
       if (!h || h.done) return Promise.resolve({ kind: 'none' });
+      // 更新が取り下げたとき、結果を出すのは今この待ちを呼んでいる呼び出し（依頼を出した呼び出しはもう返っている）
+      h.card?.attach?.();
       return new Promise(resolve => {
         let timer = null;
         const done = value => {

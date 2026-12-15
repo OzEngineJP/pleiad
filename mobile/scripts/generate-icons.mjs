@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // モバイル版のアイコンとスプラッシュを、正本の SVG（web/favicon.svg・web/brand/pleiad-icon.svg）から全サイズ書き出す。
-// 依存なし（Node の組み込みだけ。SVG のパスを自前で塗り、zlib で PNG にする）。形の決まりは docs/android-releases.md「アイコンとスプラッシュ」。
+// 依存なし（Node の組み込みだけ。SVG のパスを自前で塗り、zlib で PNG にする）。形の決まりは docs/android-releases.md。
 //
 //   node mobile/scripts/generate-icons.mjs            書き出す
 //   node mobile/scripts/generate-icons.mjs --check    コミット済みの PNG が今の SVG から出る画素と一致するかだけ見る（書かない）

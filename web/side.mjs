@@ -4,7 +4,7 @@ import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
 import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
 import { hide as hideEl, show as showEl } from "./motion.mjs";
 import { setShownOnChange } from "./ui/shown-state.mjs";
-// 脇のパネル（セッション一覧）。docs/design-system.md §4.1〜4.3。
+// 脇のパネル（セッション一覧）。docs/design-system.md〜4.3。
 //
 // 別画面にすると「今どれが自分の番か」を見るのに会話から離れることになる（設計メモ §2.1）。
 // 常に横にあって、そこから開ける形にする。
@@ -23,7 +23,7 @@ import { setShownOnChange } from "./ui/shown-state.mjs";
 //
 // 一覧は置き場所の木（role=tree、フォーカスは #groups 1 つ）。置き場所・状態・グループの器・行が treeitem で、
 // 指している項目は aria-activedescendant で伝える。Tab 1 回で入って 1 回で抜ける（行が何百あっても）。
-// 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く（docs/design-system.md §4.1「キーボード」）。
+// 矢印は指す項目を動かすだけで会話は開かない。Enter / Space で開く（docs/design-system.md）。
 import { runMark, satMark } from "./arc.mjs";
 import { rowMarkState, groupMarkState } from "./sidebar-marks.mjs";
 import { timeText } from "./schedule-times.mjs";
@@ -176,7 +176,7 @@ export function groupMarkNodes(state) {
   return nodes;
 }
 
-/** 保存待ちの語（移動中・削除中・作成中）。回る弧は「動いている会話」の印なので置かず、語の上を光が通る（design-system.md §4.6） */
+/** 保存待ちの語（移動中・削除中・作成中）。回る弧は「動いている会話」の印なので置かず、語の上を光が通る（design-system.md） */
 function pendingLabel(text, queued = false) {
   const label = el("span", queued ? "pending-label queued" : "pending-label");
   label.append(queued ? text : el("span", "pending-glint", text));
@@ -752,7 +752,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         head.classList.add('pending-status');
         if (pendingStatus.visible) head.append(pendingLabel(pendingStatus.text));
       }
-      // 畳んだ見出しには、中の行の最も強い状態の印を 1 つだけ出す（docs/design-system.md §6）
+      // 畳んだ見出しには、中の行の最も強い状態の印を 1 つだけ出す（docs/design-system.md）
       const groupMark = markNode(groupState, { runningLabel: t("sidebar.somethingRunning"), stoppedLabel: t("interrupt.groupMark") });
       if (isCollapsed && groupMark) head.append(groupMark);
       if (st != null) {
@@ -1344,7 +1344,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /**
    * 畳んだグループの親の行に出す枝の要約。中の様子を開かずに読めるようにする。
    * 印（走っている・裏で待っている・中断・未確認・承認待ち）だけ。状態ごとの件数と枝の本数は出さない
-   * （器は根の状態の見出しの下に並び、状態は見出しが言う。docs/design-system.md §4.1「グループの要約」）
+   * （器は根の状態の見出しの下に並び、状態は見出しが言う。docs/design-system.md）
    */
   function famSummary(list) {
     const sum = el("span", "fam-sum");
@@ -1709,7 +1709,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // ---- 検索 --------------------------------------------------------------
   // 語があるときは、状態の木をやめて会話の平らな結果の一覧（role=listbox）にする。題・状態・場所の一致は手元で即座に出し、
   // 120ms 待って sessions.search（本文まで。core/session-search.mjs）の結果が届いたら置き換える。語を消せばいつもの木へ戻る
-  // （開閉の状態はそのまま）。docs/design-system.md §4.1「検索」。
+  // （開閉の状態はそのまま）。docs/design-system.md。
 
   const searchBox = $("q");
   const scope = { speaker: "any", delegated: false, tools: false };   // 語があるときだけ効く絞り込み。覚えない
@@ -2393,6 +2393,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if ($("q")?.value.trim()) { dirty = true; return; }   // 検索中は結果の一覧を描き直さない（終わったときに描く）
       render();
     },
+    /** 脇の一覧が持つ、ほかのホストの会話の行（無ければ null）。開いている会話の見出しの題など、読むだけの用 */
+    remoteRow: (hostId, id) => (remoteStore.get(hostId) ?? []).find((r) => r.id === id) ?? null,
     /** ほかのホストの会話を取ってよいかの材料（web/remote-session-lists.mjs の門）。一覧が見えていて検索中でないか・ホストの一覧・絞り込み */
     listView() {
       return {

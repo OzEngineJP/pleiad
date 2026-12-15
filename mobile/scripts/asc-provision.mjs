@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // TestFlight に上げるための App ID・Push 通知の有効化・App Store プロファイルを App Store Connect API で整える
-// （.github/workflows/ios-provision.yml、docs/ios.md「TestFlight への自動の配布」）。依存なし（Node の組み込みだけ）。
+// （.github/workflows/ios-provision.yml、docs/ios.md）。依存なし（Node の組み込みだけ）。
 //
 //   node mobile/scripts/asc-provision.mjs --bundle-id dev.pleiad.app [--out-dir profiles]
 //

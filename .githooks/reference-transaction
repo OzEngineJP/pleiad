@@ -1,5 +1,5 @@
 #!/bin/sh
-# 手元の main を、origin に在るコミットへの追いつき以外では動かさない（AGENTS.md「作業の流れ」）。
+# 手元の main を、origin に在るコミットへの追いつき以外では動かさない（AGENTS.md）。
 # state が prepared のとき、refs/heads/main の更新（削除は除く）だけを見る。ほかの ref は何もせず通す。
 #   通す: (a) 新しいコミットが refs/remotes/origin/main に含まれる（pull --ff-only・origin/main への reset）
 #         (b) PLEIAD_MAIN_UPDATE=1（scripts/release-bump.mjs が版上げの間だけ付ける。人が意図して使ってもよい）

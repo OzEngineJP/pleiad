@@ -4,7 +4,7 @@ import { issueTicket } from './tickets.mjs';
 import { ownPersonalTenant } from '../../web/workspace-key.mjs';
 import { ACTOR_PROOF_STOP_CODES } from './actor-proofs.mjs';
 
-// AI の料金を払うワークスペースと、使った人を Plus へ送る（料金 v2。billing-workspace-design.md §4）。
+// AI の料金を払うワークスペースと、使った人を Plus へ送る（料金 v2。billing-workspace-design.md）。
 //   billing = { tenantId, actorUid, actorProofRef, purpose, source }
 //     tenantId  払うワークスペース（Plus の tenant の id）。無い・null は個人（今までと同じ）
 //     actorUid  使った人。持ち主が自分の PC で使ったときは省く（呼んだ人と同じ）。Plus が見せる・人ごとの上限に使うだけで、払う先は決めない。

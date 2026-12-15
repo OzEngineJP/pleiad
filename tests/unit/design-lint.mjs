@@ -1,6 +1,6 @@
 // デザインの lint。「薄い地 + 同系の濃い文字」の札・枠線・片側の線を機械的に落とす。
 //
-// 規則と閾値の理由は docs/design-system.md §5。ここは web/ の CSS と index.html を
+// 規則と閾値の理由は docs/design-system.md。ここは web/ の CSS と index.html を
 // --strict 相当で検査し、1 件でも違反があれば落とす。web/ の .mjs（locales・vendor を除く）は、
 // quiet-blue がクラスの組み合わせ（el('button', 'btn-quiet on') など）を拾うために一緒に渡す。
 // lint 自身の自己診断も一緒に回す（lint が壊れて何も検出しなくなった、を見逃さないため）。

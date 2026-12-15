@@ -1,5 +1,5 @@
 // node tests/browser/channels-thread-title.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
-// 流れの根の投稿の下の要約に出すスレッドの題（docs/design-system.md「スレッドの要約の行」）を実ブラウザーで確かめる:
+// 流れの根の投稿の下の要約に出すスレッドの題（docs/design-system.md）を実ブラウザーで確かめる:
 // 題が 1 行目から作る題（channels.threads の autoTitle）と違うときだけ、要約を 2 行にして上の行に題を出す（太字・1 行で切る・ホバーで全文）。
 // 題なし・1 行目と同じは 1 行のまま。右の状態の札は折り返さない。作業中・あなた待ち・失敗の印は返信の行に出る。
 // SHOT_DIR を渡すと、1280px・360px を明暗で撮り、ホバーも撮る。

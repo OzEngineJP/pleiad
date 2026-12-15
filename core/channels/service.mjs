@@ -983,7 +983,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId, status, actorProofRef }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, waitId, failure, notice, answerTo, actorWorkspaceId, status, actorProofRef }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       author = stampAuthor(author);
@@ -1058,7 +1058,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const saved = await store.append(channelId, { op: 'post', post });
       const updated = await store.updateChannel(channelId, (c) => ({ ...c, lastPostAt: Math.max(c.lastPostAt ?? 0, at) })) ?? channel;
       // 返信（answerTo）の引用の材料を出来事に乗せる: 受け取った画面は、元の投稿を読み込んでいなくても引用を描ける
-      emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
+      emit({ type: 'channelPost', channelId, op: 'add', post: saved, ...(waitId ? { waitId } : {}), ...(targetPost ? { quote: quoteInfoOf(answerTo, targetPost) } : {}) });
       // 新しいスレッドの状態（脇の状態の絞り込みを引き継ぐ）。根の投稿ができた直後に付ける
       // チャンネル（一時チャットを除く）は、そのチャンネルの状態の組に同じ名前があるときだけ付ける（チャットの状態の名前から状態を作らない）
       if (status && !usesStatusSet(channel)) emitThread(await threadStore.update(channelId, saved.id, { status: String(status) }));

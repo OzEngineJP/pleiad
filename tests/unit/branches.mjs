@@ -187,7 +187,7 @@ export default async function (t) {
   await retry.load('P', parent);
   t.ok("失敗した履歴取得を空の成功としてキャッシュしない", retry.family.rows.get('C').messages.length === child.length);
 
-  // ---- 分岐点の札: 兄弟と名前がぶつかるときだけ、分岐後の最初の自分の発言と「枝 N」（docs/design-system.md §7）
+  // ---- 分岐点の札: 兄弟と名前がぶつかるときだけ、分岐後の最初の自分の発言と「枝 N」（docs/design-system.md）
   const same = { rootId: "P", sessions: [
     { id: "P", title: "同じ題", parent: null, createdAt: "2026-01-01T00:00:00Z", lastModified: 1 },
     { id: "C", title: "同じ題", parent: { sessionId: "P", atMessage: "p3" }, createdAt: "2026-01-02T00:00:00Z", lastModified: 2 },

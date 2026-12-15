@@ -6,7 +6,7 @@ export function createTurnPresentation(dependencies) {
   const {
     authFailureRow, connectorsFailure, isRunningHere, mainView, nav, refreshAuth, state, syncRunState, sys,
   } = dependencies;
-  // 回る弧と一言を出す（docs/design-system.md §6。印は待っている間しか DOM に置かない）。
+  // 回る弧と一言を出す（docs/design-system.md。印は待っている間しか DOM に置かない）。
   // 渡ったら「AIへ送信済み」に戻し、渡らないままターンが終わったら、次のターンで答えることを言う。
   // mainView.apply の主だけの仕事（hooks が呼ぶ）
   function turnFailedRow(ev, { mount = true } = {}) {

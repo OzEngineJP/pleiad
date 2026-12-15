@@ -531,7 +531,7 @@ export function createBrowserUnify(deps = {}) {
     return { sessionId, tab, held, agentTab, store, anyHuman, aiView, viewOnly:aiView && holderOf(sessionId, agentTab).holder !== 'human', agentUsed:store !== 'idle' || agentTab != null };
   }
   const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
-  // タブの列の右端の ✖ はパネルを閉じる（開いている間は頭のアイコンを隠し、ここへ受け渡す。docs/design-system.md「会話の頭の行のアイコン」）
+  // タブの列の右端の ✖ はパネルを閉じる（開いている間は頭のアイコンを隠し、ここへ受け渡す。docs/design-system.md）
   const strip = createTabStrip({ presentation:deps.createBrowserTabPresentation(), label:tabLabel, onPick:pick, onClose:tab => navigate('close', { targetId:tab.targetId }).catch(failed), onNew:() => navigate('new').catch(failed),
     onPanelClose:() => { chrome()?.close(); deps.focusEntry?.(); }, shortcut:{ label:browserShortcutLabel(mac), aria:mac ? 'Meta+Shift+B' : 'Control+Shift+B' },
     // タブの右クリック: 今のタブの操作、その下に再読み込み・タブを閉じる（モック v6 の「タブを右クリック」。題は付けない）
@@ -543,7 +543,7 @@ export function createBrowserUnify(deps = {}) {
         { label:t('tabs:strip.closeTab'), icon:menuIcon('close'), onClick:() => navigate('close', { targetId:tab.targetId }).catch(failed) }]);
     },
     });
-  // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/specs/web.md「ダウンロード」
+  // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/specs/web.md
   const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phone(), notify });
   const address = createAddressBar({ mobile: phone, mountToolbar: deps.mountAddressToolbar, mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:() => workingDirectory(session()), extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
@@ -968,7 +968,7 @@ export function createBrowserUnify(deps = {}) {
       if (tab?.local && tab.page && tab.page.kind !== 'viz') { pages.refresh(tab); refreshNewTabs(sessionId); }
     },
     /**
-     * 欄の入口（地球ボタン・スマホの [N]。docs/specs/web.md「入口を押したとき」）。
+     * 欄の入口（地球ボタン・スマホの [N]。docs/specs/web.md）。
      * 操作中・依頼待ち・あなたが操作中なら Chrome のタブ（映像・既定はエージェントを追う。人の持つタブがあればそちら）。
      * それ以外は会話で最後に見た方を開く。タブが無ければ空の新しいタブ。開いている間の状態変化では切り替えない（ここは閉じているときだけ呼ばれる）
      */
@@ -1010,7 +1010,7 @@ export function createBrowserUnify(deps = {}) {
       else await operations.navigate({ sessionId, action:'new' }).catch(failed);
       open();
     },
-    /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（docs/specs/web.md 32 行） */
+    /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（docs/specs/web.md） */
     receivePageMessage(event) { localRequest(event).catch(failed); },
     sessionChanged(id) {
       if (!enabled || typeof id !== 'string' || !id) return;
@@ -1055,7 +1055,7 @@ export function createBrowserUnify(deps = {}) {
         // AI のタブの映像は引き継ぐまで見るだけ。触れたら [引き継ぐ] を強調する
         chrome()?.useInput?.({ phone:() => phone(), showMenu, viewOnly:() => control().viewOnly, onBlocked:() => badge?.nudge(), onRefused:tabId => refusedViewOnly(tabId ?? undefined) });
         listen(chrome()?.onOpenChange(attach));
-        // 開いたら中へフォーカスを移す: 新しいタブならアドレスバー、ほかは今のタブ（docs/design-system.md「会話の頭の行のアイコン」）。
+        // 開いたら中へフォーカスを移す: 新しいタブならアドレスバー、ほかは今のタブ（docs/design-system.md）。
         // 開いたまま映す会話を替えたとき（show の呼び直し）は動かさない。スマホはキーボードを出さないよう、パネルのまま
         let wasOpen = false;
         listen(chrome()?.onOpenChange(open => {
