@@ -45,7 +45,7 @@ function fileDeps(extra = {}) {
 }
 
 /** 中継の口に渡すタブの偽物（attach は送ったコマンドを残し、onEvent を外から呼べる） */
-function stubTab({ sessionId = 'one', targetId = 'T1', url = pageUrl(sessionId) } = {}) {
+function stubTab({ sessionId = 'one', targetId = 'T1', url = pageUrl(sessionId), failBinding = false } = {}) {
   const sent = [];
   let onEvent = null, detached = 0;
   const tab = {
@@ -56,6 +56,7 @@ function stubTab({ sessionId = 'one', targetId = 'T1', url = pageUrl(sessionId) 
         sessionId: `own-${targetId}`,
         send: async (method, params = {}) => {
           sent.push({ method, params });
+          if (failBinding && method === 'Runtime.addBinding' && params.name === 'plyPage') throw fail('add failed');
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: `F-${targetId}` } } };
           if (method === 'Page.createIsolatedWorld') return { executionContextId: 900 };
           return {};
@@ -69,12 +70,35 @@ function stubTab({ sessionId = 'one', targetId = 'T1', url = pageUrl(sessionId) 
     fire: (method, params) => onEvent?.(method, params),
     context: (id, { frameId = `F-${targetId}`, isDefault = true, origin = `http://localhost:${PAGES}`, name = '' } = {}) =>
       onEvent?.('Runtime.executionContextCreated', { context: { id, origin, name, auxData: { frameId, isDefault } } }),
-    call: (payload, executionContextId = 1) => onEvent?.('Runtime.bindingCalled', { name: BINDING, payload: typeof payload === 'string' ? payload : JSON.stringify(payload), executionContextId }),
+    call: (payload, executionContextId = 1, name = BINDING) => onEvent?.('Runtime.bindingCalled', { name, payload: typeof payload === 'string' ? payload : JSON.stringify(payload), executionContextId }),
     get detached() { return detached; },
   };
 }
 
 export default async function (t) {
+  // 開いたままのページでも、操作ごとに送信先を一つ選ぶ。
+  const keys = ['window', 'parent', 'location', 'matchMedia', 'plyPage', 'pleiadPage'];
+  const saved = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  try {
+    const win = { addEventListener() {} };
+    Object.assign(globalThis, { window: win, parent: win, location: new URL(pageUrl()), matchMedia: () => win });
+    const { hosted, request } = await import('../../web/pages/bridge.mjs?test');
+    for (const framed of [false, true]) {
+      for (const names of [[], ['plyPage'], ['pleiadPage'], ['plyPage', 'pleiadPage']]) {
+        const calls = [];
+        globalThis.parent = framed ? { postMessage() { calls.push('parent'); } } : win;
+        for (const name of ['plyPage', 'pleiadPage']) globalThis[name] = names.includes(name) ? () => { calls.push(name); } : undefined;
+        const expected = names.at(-1) ?? (framed ? 'parent' : '');
+        request('use-text', { text: 'test' });
+        t.ok(`ページの検出と送信が一致し、送信は最大一度（${names.join()}、枠 ${framed}）`, hosted() === Boolean(expected) && calls.join() === expected);
+      }
+    }
+  } finally {
+    keys.forEach((key, i) => {
+      if (saved[i]) Object.defineProperty(globalThis, key, saved[i]);
+      else delete globalThis[key];
+    });
+  }
   // ===== 1. 形の検査 =====
   {
     const ok = raw => checkShape(raw, { sessionId: 'one' });
@@ -180,9 +204,13 @@ export default async function (t) {
     await sleep(5);
     t.ok('ファイルのページでないタブ・ほかの会話のファイルのページのタブには binding を足さない', other.sent.length === 0 && otherSession.sent.length === 0);
 
+    const both = (stub, method) => stub.sent.filter(c => c.method === method).map(c => c.params.name).sort().join() === 'pleiadPage,plyPage';
+    const broken = stubTab({ failBinding: true });
+    bridge.added(broken.tab);
+    t.ok('旧名の登録で失敗しても両名を解除して切断する', await until(() => broken.detached === 1) && both(broken, 'Runtime.removeBinding') && !bridge.tabs().length);
     const s = stubTab();
     bridge.added(s.tab);
-    t.ok('ファイルのページのタブには中継のセッションで binding（plyPage）を足し、Runtime を有効にする', await until(() => s.sent.some(c => c.method === 'Runtime.addBinding' && c.params.name === 'plyPage') && s.sent.some(c => c.method === 'Runtime.enable')), JSON.stringify(s.sent));
+    t.ok('ファイルのページに新旧両名を一度ずつ登録する', await until(() => s.sent.some(c => c.method === 'Runtime.enable')) && both(s, 'Runtime.addBinding'), JSON.stringify(s.sent));
     t.ok('binding は executionContextName・executionContextId を付けずに足す（ページの読み直し後も残る）', s.sent.find(c => c.method === 'Runtime.addBinding').params.executionContextId === undefined);
     t.ok('tabs() に載る', bridge.tabs().some(x => x.targetId === 'T1' && x.sessionId === 'one'));
 
@@ -231,6 +259,15 @@ export default async function (t) {
     release();
     await pending; await sleep(5);
     t.ok('検査の間に AI の操作へ戻ったら出さない', count() === 1);
+    for (const change of ['画面', '文書']) {
+      held = { holder: 'human', by: 'device' };
+      s2.call(request, 1, 'plyPage');
+      if (change === '画面') held = { holder: 'human', by: 'pc' };
+      else { s2.fire('Runtime.executionContextsCleared'); s2.context(1); }
+      release();
+      await sleep(5);
+      t.ok(`検査の間に${change}が変わったら出さない`, count() === 1);
+    }
     held = { holder: 'human', by: 'device' };
 
     // 数の上限
@@ -241,14 +278,17 @@ export default async function (t) {
     await until(() => s3.sent.some(c => c.method === 'Runtime.enable'));
     s3.context(1);
     const before = count();
-    for (let i = 0; i < RATE_LIMIT + 5; i += 1) await s3.call(request, 1);
+    for (let i = 0; i < RATE_LIMIT + 5; i += 1) await s3.call(request, 1, i % 2 ? 'plyPage' : 'pleiadPage');
     await sleep(5);
     t.ok(`1 つのタブの頼みは 10 秒に ${RATE_LIMIT} 件まで`, count() - before === RATE_LIMIT, String(count() - before));
 
     // 結果と env（隔離した world）
     const rid = '0f8fad5b-d9cb-469f-a165-70867728950e';
-    await s.call({ type: 'worktree', sessionId: 'one', action: 'keep', requestId: rid, id: 'w1', kept: true }, 1);
+    const write = { type: 'worktree', sessionId: 'one', action: 'keep', requestId: rid, id: 'w1', kept: true };
+    s.call(write, 1, 'pleiadPage');
+    s.call(write, 1, 'plyPage');
     await until(() => events.at(-1)?.[1]?.request?.requestId === rid);
+    t.ok('両名で同じ書き込みが届いても確認は一度', await until(() => logs.some(l => l.includes('(duplicate)'))) && events.filter(([, p]) => p.request?.requestId === rid).length === 1);
     t.ok('頼んでいない requestId・ほかの会話には結果を返さない', await requests.result({ sessionId: 'one', targetId: 'T1', requestId: 'aaaaaaaa-0000', ok: true }) === false
       && await requests.result({ sessionId: 'two', targetId: 'T1', requestId: rid, ok: true }) === false);
     t.ok('結果の形の外（ok が真偽でない・大きすぎる）は返さない', await requests.result({ sessionId: 'one', requestId: rid, ok: 'yes' }) === false
@@ -260,6 +300,9 @@ export default async function (t) {
     t.ok('結果は主フレームに作った隔離した world から pleiad:page-result の CustomEvent で出す', world?.params.frameId === 'F-T1' && world.params.worldName === WORLD && evaluated?.params.contextId === 900
       && evaluated.params.expression.includes('"pleiad:page-result"') && evaluated.params.expression.includes(rid), JSON.stringify(s.sent.slice(sentBefore)));
     t.ok('同じ requestId には 2 度返さない', await requests.result({ sessionId: 'one', requestId: rid, ok: true }) === false);
+    s.call(write, 1, 'plyPage');
+    t.ok('結果を返した直後の再送でも実行しない', await until(() => logs.filter(l => l.includes('(duplicate)')).length === 2)
+      && events.filter(([, p]) => p.request?.requestId === rid).length === 1);
 
     const envBefore = s.sent.length;
     t.ok('env は変わった分だけ知らせる（知らない値は無視）', await requests.env({ theme: 'dark', lang: 'xx' }) === 1
@@ -273,7 +316,7 @@ export default async function (t) {
 
     // 別のサイトへ移ったら外す
     bridge.changed({ ...s.tab, info: { ...s.tab.info, url: 'https://example.com/' } });
-    t.ok('ファイルのページから外へ移ったら binding を外してセッションを外す', await until(() => s.sent.some(c => c.method === 'Runtime.removeBinding' && c.params.name === 'plyPage') && s.detached === 1) && !bridge.tabs().some(x => x.targetId === 'T1'));
+    t.ok('ファイルのページから外へ移ったら両名を解除して切断する', await until(() => s.detached === 1) && both(s, 'Runtime.removeBinding') && !bridge.tabs().some(x => x.targetId === 'T1'));
     const afterMove = count();
     await s.call(request, 11);
     await sleep(5);
@@ -298,6 +341,12 @@ export default async function (t) {
       const own = r.chrome.calls.find(c => c.method === 'Runtime.addBinding')?.sessionId;
       const sid = (await a.cmd('Target.attachToTarget', { targetId: tabId, flatten: true })).result?.sessionId;
       t.ok('binding はエージェントのセッションではなく中継のセッションに付く', own && own !== sid);
+      for (const name of ['pleiadPage', 'plyPage']) {
+        for (const method of ['Runtime.addBinding', 'Runtime.removeBinding']) {
+          const reply = await a.cmd(method, { name }, sid);
+          t.ok(`エージェントの ${method} を断る（${name}）`, /binding denied/.test(reply.error?.message ?? ''));
+        }
+      }
       r.fake.emitToTab(tabId, 'Runtime.executionContextCreated', { context: { id: 4242, origin: `http://localhost:${PAGES}`, name: '', auxData: { frameId: tabId, isDefault: true } } });
       const call = text => r.fake.emitToTab(tabId, 'Runtime.bindingCalled', { name: 'plyPage', payload: JSON.stringify({ type: 'use-text', sessionId: 'one', text }), executionContextId: 4242 });
 

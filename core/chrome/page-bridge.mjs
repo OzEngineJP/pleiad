@@ -1,5 +1,5 @@
-// 中継（core/chrome/relay.mjs）の、Pleiad のページから Pleiad への頼み（plyPage の binding）を受ける口。
-//   - ファイルのページ（http://localhost:<pages port>/_pleiad/s/<その会話の id>/…）のタブにだけ、中継自身のセッションで Runtime.addBinding（plyPage）を足す
+// 中継（core/chrome/relay.mjs）の、Pleiad のページから Pleiad への頼みを受ける口。
+//   - ファイルのページ（http://localhost:<pages port>/_pleiad/s/<その会話の id>/…）のタブにだけ、中継自身のセッションで Runtime.addBinding を足す
 //   - 頼みを受けるのは、呼んだのが主フレームの既定の world（ページ自身。iframe・隔離した world でない）で、そのフレームの origin がファイルのページで、
 //     そのタブを人が操作中（core/chrome/tab-holder.mjs）のときだけ。人が操作中のタブでは、AI の Runtime.evaluate を中継の門が断るので、
 //     AI はページを通して頼みを偽れない。AI の操作のタブから届いた頼みは捨てる
@@ -11,7 +11,9 @@
 // ログに URL・パス・頼みの中身を書かない。
 
 /** ページに足す binding の名前（web/pages/bridge.mjs が呼ぶ） */
-export const BINDING = 'plyPage';
+export const BINDING = 'pleiadPage';
+/** 更新前から開いているページは旧名を呼ぶ */
+export const PAGE_BINDINGS = Object.freeze([BINDING, 'plyPage']);
 /** 知らせを出す隔離した world の名前 */
 export const WORLD = 'pleiad-page-bridge';
 /** 1 つの頼みの大きさの上限（JSON の文字数） */
@@ -65,7 +67,7 @@ export function createPageBridge({ emit = () => {}, ports = () => null, log = ()
   /** 中継のセッションを付け、binding を足す。付ける途中でタブが外れたら外す */
   function open(tab) {
     const record = { sessionId: tab.sessionId, targetId: tab.targetId, url: tab.info?.url ?? '', own: null, closed: false,
-      mainFrame: tab.targetId, contexts: new Map(), world: null, calls: [], pending: new Map() };
+      mainFrame: tab.targetId, contexts: new Map(), world: null, calls: [], pending: new Map(), seen: new Map() };
     tabs.set(tab.targetId, record);
     record.ready = (async () => {
       const own = await tab.attach((method, params) => onEvent(record, method, params));
@@ -73,12 +75,15 @@ export function createPageBridge({ emit = () => {}, ports = () => null, log = ()
       record.own = own;
       const tree = await own.send('Page.getFrameTree').catch(() => null);
       if (tree?.frameTree?.frame?.id) record.mainFrame = tree.frameTree.frame.id;
-      await own.send('Runtime.addBinding', { name: BINDING });
+      for (const name of PAGE_BINDINGS) {
+        if (record.closed) return;
+        await own.send('Runtime.addBinding', { name });
+      }
+      if (record.closed) return;
       await own.send('Runtime.enable');   // 今ある world を executionContextCreated で受ける（呼び元の world を見分ける）
     })().catch(error => {
       quiet('attach failed', error);
-      if (tabs.get(tab.targetId) === record) tabs.delete(tab.targetId);
-      record.closed = true;
+      if (tabs.get(tab.targetId) === record) close(tab.targetId);
     });
     return record;
   }
@@ -90,7 +95,8 @@ export function createPageBridge({ emit = () => {}, ports = () => null, log = ()
     record.pending.clear();
     const own = record.own;
     record.own = null;
-    if (own) own.send('Runtime.removeBinding', { name: BINDING }).catch(() => {}).finally(() => own.detach().catch(() => {}));
+    if (own) Promise.allSettled(PAGE_BINDINGS.map(name => own.send('Runtime.removeBinding', { name })))
+      .then(() => own.detach().catch(() => {}));
   }
 
   function onEvent(record, method, params = {}) {
@@ -108,7 +114,7 @@ export function createPageBridge({ emit = () => {}, ports = () => null, log = ()
         record.contexts.clear(); record.world = null;
         break;
       case 'Runtime.bindingCalled':
-        if (params.name === BINDING) receive(record, params).catch(error => quiet('request failed', error));
+        if (PAGE_BINDINGS.includes(params.name)) receive(record, params).catch(error => quiet('request failed', error));
         break;
       case 'Target.detachedFromTarget':
         // Chrome の側で外れた。次の changed で付け直す
@@ -127,6 +133,7 @@ export function createPageBridge({ emit = () => {}, ports = () => null, log = ()
     const drop = reason => { log(`chrome-page-bridge: dropped a page request (${reason})`); return null; };
     if (record.closed) return drop('tab closed');
     if (!pageContext(record, executionContextId)) return drop('not the page');
+    const context = record.contexts.get(executionContextId);
     const time = now();
     record.calls = record.calls.filter(at => time - at < RATE_WINDOW_MS);
     if (record.calls.length >= RATE_LIMIT) return drop('too many');
@@ -145,8 +152,9 @@ export function createPageBridge({ emit = () => {}, ports = () => null, log = ()
     if (!checked) return drop('rejected');
     // 検査の間に人の操作が終わった・タブが外れたら出さない
     const still = heldBy(record);
-    if (record.closed || tabs.get(record.targetId) !== record || !still) return drop('released while checking');
-    if (checked.type === 'worktree') remember(record, checked.requestId);
+    if (record.closed || tabs.get(record.targetId) !== record || still?.by !== held.by
+      || record.contexts.get(executionContextId) !== context || !pageContext(record, executionContextId)) return drop('released while checking');
+    if (checked.type === 'worktree' && !remember(record, checked.requestId)) return drop('duplicate');
     emit('tab:page-request', { sessionId: record.sessionId, targetId: record.targetId, by: still.by, request: checked });
     return checked;
   }
@@ -159,8 +167,13 @@ export function createPageBridge({ emit = () => {}, ports = () => null, log = ()
   function remember(record, requestId) {
     const time = now();
     for (const [id, at] of record.pending) if (time - at >= PENDING_MS) record.pending.delete(id);
+    // 結果を返した後でも、同じ依頼番号は待ち時間内に再実行しない。件数はタブの頻度制限で抑える。
+    for (const [id, at] of record.seen) if (time - at >= PENDING_MS) record.seen.delete(id);
+    if (record.seen.has(requestId)) return false;
+    record.seen.set(requestId, time);
     while (record.pending.size >= PENDING_LIMIT) record.pending.delete(record.pending.keys().next().value);
     record.pending.set(requestId, time);
+    return true;
   }
 
   /** 隔離した world で CustomEvent を出す。ページがファイルのページでないとき（別のサイトへ移った後）は出さない */

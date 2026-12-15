@@ -154,8 +154,9 @@ export default async function (t) {
       const b = await newServer(chrome, os, { relayOptions: { turnLive: () => false } });
       await until(() => b.relay.view.tabs('conv-1a').length === 1, 3000, 'carried tab back in scope before any agent connects');
       const bridge = b.relay.unify.pageBridge;
-      const bindings = method => chrome.calls.filter(c => c.method === method && c.params.name === 'plyPage').length;
-      t.ok('再参加時にポート未確定ならページ操作を登録しない', !bridge.tabs().length && !bindings('Runtime.addBinding'));
+      const bothCount = (method, count) => ['pleiadPage', 'plyPage'].every(name =>
+        chrome.calls.filter(c => c.method === method && c.params.name === name).length === count);
+      t.ok('再参加時にポート未確定ならページ操作を登録しない', !bridge.tabs().length && bothCount('Runtime.addBinding', 0));
       const requests = [];
       bridge.attach({ holder: () => ({ holder: 'human', by: 'pc' }), accept: request => request });
       b.relay.onTabEvent((type, event) => { if (type === 'tab:page-request') requests.push(event); });
@@ -167,12 +168,12 @@ export default async function (t) {
       b.relay.setPagePorts({ pages: 7421 });
       b.relay.setPagePorts({ pages: 7421, main: 7420 });
       await bridge.env({});
-      t.ok('同じ URL のままポートが決まるとページ操作を一度登録する', bindings('Runtime.addBinding') === 1, String(bindings('Runtime.addBinding')));
+      t.ok('同じ URL のままポートが決まると新旧のページ操作を一度ずつ登録する', bothCount('Runtime.addBinding', 1));
       press();
       await until(() => requests.length);
       b.relay.setPagePorts({ pages: 7422 });
       press();
-      await until(() => bindings('Runtime.removeBinding') === 1);
+      await until(() => bothCount('Runtime.removeBinding', 1));
       t.ok('ページ用ポートを変更すると旧ポートの登録が外れる', bridge.tabs().length === 0);
       b.relay.setPagePorts({ pages: 7421 });
       await bridge.env({});
@@ -181,8 +182,8 @@ export default async function (t) {
       b.relay.setPagePorts(null);
       b.relay.setPagePorts(null);
       press();
-      await until(() => bindings('Runtime.removeBinding') === 2);
-      t.ok('再設定と解除で登録も操作も重複しない', !bridge.tabs().length && bindings('Runtime.addBinding') === 2
+      await until(() => bothCount('Runtime.removeBinding', 2));
+      t.ok('再設定で新旧の登録・解除も操作も重複しない', !bridge.tabs().length && bothCount('Runtime.addBinding', 2) && bothCount('Runtime.removeBinding', 2)
         && requests.length === 2 && requests.every(r => r.sessionId === 'conv-1a' && r.targetId === tabId));
       t.ok('新しいサーバー: エージェントがつながる前に、持ち越した窓のタブが会話の範囲（映像の一覧）に戻っている', b.relay.view.sessions().includes('conv-1a') && b.relay.view.tabs('conv-1a')[0].targetId === tabId && b.relay.view.tabs('conv-1a')[0].windowId === windowId, JSON.stringify(b.relay.view.tabs('conv-1a')));
       const ag2 = await agent(url);
@@ -195,7 +196,7 @@ export default async function (t) {
       b.relay.setPagePorts({ pages: 7421 });
       await bridge.env({});
       t.ok('ポート確定時に同じ窓の別会話や外部ページには登録しない', bridge.tabs().length === 1
-        && bridge.tabs()[0].targetId === tabId && bindings('Runtime.addBinding') === 3 && requests.length === 2);
+        && bridge.tabs()[0].targetId === tabId && bothCount('Runtime.addBinding', 3) && requests.length === 2);
       ag.close(); ag2.close();
       await b.relay.close(); await b.conn.close(); await b.link.quit();
     }

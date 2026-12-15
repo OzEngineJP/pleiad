@@ -11,7 +11,12 @@ export const pageUrl = (kind, path = null, extra = {}) => {
   const q = new URLSearchParams(extra); if (path != null) q.set('path', path);
   return `${prefix}${kind}${q.size ? `?${q}` : ''}`;
 };
-export const hosted = () => parent !== window || typeof globalThis.plyPage === 'function';
+// 更新前の中継には旧名だけがある。送信の戻り値では届いたか判断できない。
+function pageBinding() {
+  if (typeof globalThis.pleiadPage === 'function') return globalThis.pleiadPage;
+  if (typeof globalThis.plyPage === 'function') return globalThis.plyPage;
+}
+export const hosted = () => parent !== window || Boolean(pageBinding());
 export function followPageLink(event, href) {
   if (event.defaultPrevented || (event.button !== 0 && event.button !== 1) || parent === window) return;
   const url = new URL(href, location.href);
@@ -50,8 +55,9 @@ export async function loadContent(file, signal) {
 export function request(type, detail = /** @type {Record<string, unknown>} */ ({})) {
   if (!['file-menu', 'use-file', 'commit', 'use-text', 'worktree', 'jump', 'open-viz'].includes(type)) return;
   const message = { ...detail, type, sessionId };
-  if (typeof globalThis.plyPage === 'function') return globalThis.plyPage(JSON.stringify(message));
-  else if (parent !== window) parent.postMessage({ type:'pleiad:page-request', request:message }, location.origin);
+  const send = pageBinding();
+  if (send) return send(JSON.stringify(message));
+  if (parent !== window) parent.postMessage({ type:'pleiad:page-request', request:message }, location.origin);
 }
 const pending = new Map();
 // Browser bindings and postMessage have no return value. Writes wait for the
