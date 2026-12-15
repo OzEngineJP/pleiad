@@ -145,16 +145,57 @@ export default async function (t) {
       const ag = await agent(url);
       await ag.cmd('Target.setDiscoverTargets', { discover: true });
       const tabId = (await ag.cmd('Target.createTarget', { url: 'about:blank' })).result?.targetId;
+      const origin = 'http://localhost:7421';
+      await chrome.browser.navigateUser(tabId, origin + '/_pleiad/s/conv-1a/page.html');
       const windowId = chrome.browser.targets().find(x => x.targetId === tabId)?.windowId;
       await until(() => a.link.alive && a.link.welcome, 2000);
       await leave(a);
       // ターンの外（turnLive が false）: 上りがつながっていなければ、エージェントは「ターンの外では確認を出せない」と断られる
       const b = await newServer(chrome, os, { relayOptions: { turnLive: () => false } });
       await until(() => b.relay.view.tabs('conv-1a').length === 1, 3000, 'carried tab back in scope before any agent connects');
+      const bridge = b.relay.unify.pageBridge;
+      const bindings = method => chrome.calls.filter(c => c.method === method && c.params.name === 'plyPage').length;
+      t.ok('再参加時にポート未確定ならページ操作を登録しない', !bridge.tabs().length && !bindings('Runtime.addBinding'));
+      const requests = [];
+      bridge.attach({ holder: () => ({ holder: 'human', by: 'pc' }), accept: request => request });
+      b.relay.onTabEvent((type, event) => { if (type === 'tab:page-request') requests.push(event); });
+      const press = () => {
+        chrome.browser.emitToTab(tabId, 'Runtime.executionContextCreated', { context: { id: 101, origin, auxData: { isDefault: true, frameId: tabId } } });
+        chrome.browser.emitToTab(tabId, 'Runtime.bindingCalled', { name: 'plyPage', executionContextId: 101, payload: JSON.stringify({ type: 'use-text', text: 'test' }) });
+      };
+      b.relay.setPagePorts({ pages: 7421 });
+      b.relay.setPagePorts({ pages: 7421 });
+      b.relay.setPagePorts({ pages: 7421, main: 7420 });
+      await bridge.env({});
+      t.ok('同じ URL のままポートが決まるとページ操作を一度登録する', bindings('Runtime.addBinding') === 1, String(bindings('Runtime.addBinding')));
+      press();
+      await until(() => requests.length);
+      b.relay.setPagePorts({ pages: 7422 });
+      press();
+      await until(() => bindings('Runtime.removeBinding') === 1);
+      t.ok('ページ用ポートを変更すると旧ポートの登録が外れる', bridge.tabs().length === 0);
+      b.relay.setPagePorts({ pages: 7421 });
+      await bridge.env({});
+      press();
+      await until(() => requests.length >= 2);
+      b.relay.setPagePorts(null);
+      b.relay.setPagePorts(null);
+      press();
+      await until(() => bindings('Runtime.removeBinding') === 2);
+      t.ok('再設定と解除で登録も操作も重複しない', !bridge.tabs().length && bindings('Runtime.addBinding') === 2
+        && requests.length === 2 && requests.every(r => r.sessionId === 'conv-1a' && r.targetId === tabId));
       t.ok('新しいサーバー: エージェントがつながる前に、持ち越した窓のタブが会話の範囲（映像の一覧）に戻っている', b.relay.view.sessions().includes('conv-1a') && b.relay.view.tabs('conv-1a')[0].targetId === tabId && b.relay.view.tabs('conv-1a')[0].windowId === windowId, JSON.stringify(b.relay.view.tabs('conv-1a')));
       const ag2 = await agent(url);
       const listed = await ag2.cmd('Target.getTargets');
       t.ok('ターンの外でつないだエージェントも、断られずに持ち越したタブが見える（Chrome とはつながっている）', listed.error === undefined && listed.result?.targetInfos.length === 1 && listed.result.targetInfos[0].targetId === tabId, JSON.stringify(listed));
+      for (const url of [origin + '/_pleiad/s/other/page.html', 'https://outside.example/_pleiad/s/conv-1a/page.html']) {
+        const created = await ag2.cmd('Target.createTarget', { url });
+        t.ok('判定対象のタブも会話の窓に入っている', b.relay.view.tabs('conv-1a').some(tab => tab.targetId === created.result?.targetId), JSON.stringify(created));
+      }
+      b.relay.setPagePorts({ pages: 7421 });
+      await bridge.env({});
+      t.ok('ポート確定時に同じ窓の別会話や外部ページには登録しない', bridge.tabs().length === 1
+        && bridge.tabs()[0].targetId === tabId && bindings('Runtime.addBinding') === 3 && requests.length === 2);
       ag.close(); ag2.close();
       await b.relay.close(); await b.conn.close(); await b.link.quit();
     }
