@@ -7,20 +7,19 @@
 //   C 0.10.4  core/server.mjs の頭で throw する（新しいサーバーが立たない版。前の版へ戻すことの確認）
 //   D 0.10.5  データの形式番号（core/data-schema.mjs の DATA_SCHEMA）を 1 つ上げた版（自動で切り替えない確認）
 //   E 0.10.6・F 0.10.7  A と同じコードで版だけ違う（B → E → F と更新を重ねて、実行場所の古い版の掃除を見る）
-// 出力: <work>/<変種>/（installer・latest.yml・win-unpacked）。electron は env -u ELECTRON_RUN_AS_NODE で動かす必要は無い（electron-builder は node で動く）
+// 出力: <work>/<appId>/<変種>/（installer・latest.yml・win-unpacked）。electron は env -u ELECTRON_RUN_AS_NODE で動かす必要は無い（electron-builder は node で動く）
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { assertIsolated, cleanEnv, repoRoot, ZD } from './lib.mjs';
+import { arg, assertIsolated, buildsDir, cleanEnv, repoRoot, ZD } from './lib.mjs';
 import { guidOf, NO_MATCH_GUID } from '../revert/config.mjs';
 
 const require = createRequire(import.meta.url);
 const { buildManifest, MANIFEST_FILE } = require('../../../desktop/runtime-manifest.cjs');
 const yaml = require('yaml');
 
-const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : fallback; };
-const work = path.resolve(repoRoot, arg('--work', 'temporary/zd17'));
+const work = buildsDir();
 const wanted = arg('--variants', 'A,B,C,D,E,F').split(',');
 const VERSIONS = { A: '0.10.2', B: '0.10.3', C: '0.10.4', D: '0.10.5', E: '0.10.6', F: '0.10.7' };
 assertIsolated();

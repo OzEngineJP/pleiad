@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
 import WebSocket from 'ws';
-import { assertIsolated, cleanEnv, isAlive, processesUnder, ps, repoRoot, sleep, ZD, zdPaths } from './lib.mjs';
+import { assertIsolated, buildsDir, cleanEnv, isAlive, processesUnder, ps, sleep, ZD, zdPaths } from './lib.mjs';
 import { open as openWs } from '../../../tests/lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
@@ -14,7 +14,7 @@ const runtimeLib = require('../../../desktop/runtime.cjs');
 const { readManifest } = require('../../../desktop/runtime-manifest.cjs');
 
 export { sleep, ZD, processesUnder, isAlive, assertIsolated, ps };
-export const BUILDS = path.join(repoRoot, 'temporary', 'zd17');
+export const BUILDS = buildsDir();
 export const FEED = path.join(BUILDS, 'feed');
 export const TOKEN = 'zdtest-fixed-token-5f3a9c71d2e84b60';
 // CDP の待ち受けは毎回 OS が選ぶ（"0"）。固定すると、main の Chromium が持つ待ち受けのソケットを detached のサーバーが継承し、古い main が終わっても掴んだままで、新しい main が同じポートを取れない（2026-10-06 に実測）。ポートは userData の DevToolsActivePort

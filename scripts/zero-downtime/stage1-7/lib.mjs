@@ -26,6 +26,18 @@ export const ZD = {
   port: 17420,
   feedPort: 17499,
 };
+
+export function arg(name, fallback, argv = process.argv) {
+  const index = argv.indexOf(name);
+  return index < 0 ? fallback : argv[index + 1];
+}
+
+/** 一部の版だけを作り直しても、別の appId の版を配信・実行しない。 */
+export function buildsDir(argv = process.argv, zd = ZD) {
+  const work = arg('--work', 'temporary/zd17', argv);
+  return path.resolve(repoRoot, work, zd.appId);
+}
+
 export const zdPaths = home => ({
   data: path.join(home, 'data'), runtime: path.join(home, 'runtime'), userData: path.join(home, 'userdata'), config: path.join(home, 'config.json'),
 });
