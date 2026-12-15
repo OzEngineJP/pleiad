@@ -251,7 +251,9 @@ export function onRemoteHostMessage(hostId, m) {
       return;
     }
     // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない。今開いている会話の実行中だけ追う
+    if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
     if (ev.type === 'running') {
+      app.taskIndex.update(ev.tasks, hostId);
       recordRemoteTurnMarks(hostId, ev.turns);
       if (app.hostRouter.currentHostId === hostId && app.state.current) {
         const active = Array.isArray(ev.turns) && ev.turns.some(turn => turn.sessionId === app.state.current);

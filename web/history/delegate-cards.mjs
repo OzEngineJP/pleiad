@@ -8,11 +8,12 @@ import { showRoutingCandidates, mountRetryEntry, mountRoutingFailure, showRetrie
 
 export function createDelegateCards(dependencies) {
   const {
-    $, activeBackendId, allTasks, askedTasks, backgroundItems, cachedVocabFor, capsOf, cardCtx, clockOf,
+    $, activeBackendId, backgroundItems, cachedVocabFor, capsOf, cardCtx, clockOf,
     clockText, closeChildChromeWindow, closingChildWindows, conversationSupport, delegateRoots, elapsedText,
     hostMark, labelOf, loadVocab, markOf, modelText, openChildChromeWindow, openFromCard, openWork, state,
-    subagentToolsOf, TASK_LIVE, TASK_STATUS, taskById, taskChromeRows, taskIndex, thread, timeOf,
+    subagentToolsOf, TASK_LIVE, TASK_STATUS, taskChromeRows, taskIndex, thread, timeOf,
   } = dependencies;
+  const cardIndex = card => taskIndex.forScope(cardCtx.get(card)?.scope);
   const isDelegateTool = isPlyDelegateToolName;
 
   const routingViews = new WeakMap();
@@ -139,7 +140,7 @@ export function createDelegateCards(dependencies) {
   /** 固定の委譲の内訳（承認モード・作業場所）。pleiad_delegate の返り値から、無ければタスクの一覧から */
   function pinnedFacts(card, routing) {
     const result = delegateResultJson(card) ?? {};
-    const task = taskById(card.dataset.taskId) ?? {};
+    const task = cardIndex(card).get(card.dataset.taskId) ?? {};
     // 依頼元が子の設定を替えたら、pleiad_delegate の返り値は前の委譲先のもの。タスクの記録の今の mode を使う
     const mode = (routing.changed ? task.mode ?? result.mode : result.mode ?? task.mode) ?? '';
     // worktree の子は、パスの代わりに「作業場所」の行（ブランチ付き。paintDelegateWorkspace）が出る
@@ -151,18 +152,18 @@ export function createDelegateCards(dependencies) {
     // 子の自動圧縮の閾値と内訳（タスクの記録の compaction。最後に走った子のターンの分）
     return isAutoRouting(routing)
       ? routingDetail(routing, { showCandidates: showRoutingCandidates, names: routingNames, logo: routingLogo, onRetry: host => mountRetryEntry(host, t('routing.retry.open'), button => toggleRetry(card, button)),
-        compaction: taskById(card.dataset.taskId)?.compaction ?? null })
+        compaction: cardIndex(card).get(card.dataset.taskId)?.compaction ?? null })
       : pinnedDetail(routing, { ...pinnedFacts(card, routing), onRetry: host => mountRetryEntry(host, t('routing.retry.open'), button => toggleRetry(card, button)) });
   }
 
   function decorateDelegateCard(card) {
     const taskId = card.dataset.taskId;
-    const routing = taskById(taskId)?.routing ?? cardRouting.get(card) ?? inputRouting(card);
+    const routing = cardIndex(card).get(taskId)?.routing ?? cardRouting.get(card) ?? inputRouting(card);
     if (!routing?.target || card.dataset.routed) return;
     card.dataset.routed = '1';
     // モデル・承認モードの表示名は語彙から。まだ無ければ取りに行き、届いたら理由の行を書き直す
     const missing = missingVocabTargets([routing.target, ...(Array.isArray(routing.skipped) ? routing.skipped : []).map(s => splitCandidate(s.candidate))]);
-    for (const [b, acct] of missing) loadVocab(b, acct, taskById(taskId)?.cwd ?? '').then(() => { if (card.dataset.taskId === taskId) paintRouteLine(card, routing); }).catch(() => {});
+    for (const [b, acct] of missing) loadVocab(b, acct, cardIndex(card).get(taskId)?.cwd ?? '').then(() => { if (card.dataset.taskId === taskId) paintRouteLine(card, routing); }).catch(() => {});
     const head = card.querySelector('.tc-head');
     const label = head.querySelector('.tc-label');
     label.textContent = t('timeline.tool.label.delegate');
@@ -172,7 +173,7 @@ export function createDelegateCards(dependencies) {
     logo.classList.add('rt-target-logo');
     label.after(logo);
     // ホストに任せたタスク: 題の前に ⇄ ホスト名（ホストがオフラインなら中抜き）。ホストの内訳の専用の行は作らない（固定の内訳のまま）
-    const hostRow = taskById(taskId)?.host;
+    const hostRow = cardIndex(card).get(taskId)?.host;
     if (hostRow) { logo.after(hostMark(hostRow)); card.dataset.hostId = hostRow.hostId; }
     card.dataset.routeSig = routeSig(routing);
     // 委譲先の行（自動の印・種類・難しさ → 行き先・飛ばした候補）は開いた中へ
@@ -200,7 +201,7 @@ export function createDelegateCards(dependencies) {
   function paintDelegateWorkspace(card) {
     const view = routingViews.get(card);
     if (!view?.target) return;
-    const next = taskById(card.dataset.taskId)?.worktree ?? null;
+    const next = cardIndex(card).get(card.dataset.taskId)?.worktree ?? null;
     if (view.worktree?.path === next?.path && view.worktree?.branch === next?.branch) return;
     view.worktree = next;
     view.paint(view);
@@ -247,7 +248,7 @@ export function createDelegateCards(dependencies) {
 
   /** 依頼元が委譲先を替えた。題の前と行き先の行のロゴ、行き先の行を新しい委譲先で書き直す */
   function repaintRouteTarget(card) {
-    const routing = taskById(card.dataset.taskId)?.routing;
+    const routing = cardIndex(card).get(card.dataset.taskId)?.routing;
     if (!routing?.target || card.dataset.routeSig === routeSig(routing)) return;
     card.dataset.routeSig = routeSig(routing);
     for (const old of card.querySelectorAll('.tc-head .rt-target-logo')) {
@@ -284,7 +285,7 @@ export function createDelegateCards(dependencies) {
   function paintRetried(card) {
     const box = card.querySelector('.rt-retried');
     if (!box) return false;
-    const retries = allTasks().filter(x => (x.routing?.retry?.of ?? x.retryOf) === card.dataset.taskId);
+    const retries = cardIndex(card).all().filter(x => (x.routing?.retry?.of ?? x.retryOf) === card.dataset.taskId);
     // 4 秒ごとの放送で変わっていなければ触らない（「開く」のフォーカスを奪わない）
     const sig = retries.map(x => `${x.taskId}:${x.status}:${x.model}:${x.account ?? ''}`).join();
     if (box.dataset.sig === sig) return true;
@@ -303,6 +304,8 @@ export function createDelegateCards(dependencies) {
   }
 
   function paintDelegateCardsIn(root, scope) {
+    const index = taskIndex.forScope(scope);
+    const { askedTasks } = index;
     const missing = [];
     const retriedCards = new Set();
     for (const card of root.querySelectorAll('.tc[data-task-id]')) {
@@ -310,20 +313,20 @@ export function createDelegateCards(dependencies) {
       else decorateDelegateCard(card);
       // 始まって終わるまでが running の配信の間に収まった委譲は、会話の分を読んだ後に増えている。カードの分だけ 1 度読む
       const id = card.dataset.taskId;
-      if ((scope || (dependencies.taskRoot && dependencies.taskRoot === state.current)) && !askedTasks.has(id) && !taskById(id)) {
+      if ((scope || (dependencies.taskRoot && dependencies.taskRoot === state.current)) && !askedTasks.has(id) && !index.get(id)) {
         askedTasks.add(id);
         missing.push(id);
       }
     }
     // やり直した子（このカードのタスクの別の候補での再実行）は、骨組みにだけあるうちは行の中身を読む（内訳の「やり直し」の行に要る）
     if (scope || (dependencies.taskRoot && dependencies.taskRoot === state.current)) {
-      if (retriedCards.size) for (const x of allTasks({ outline: true })) {
+      if (retriedCards.size) for (const x of index.all({ outline: true })) {
         const of = x.routing?.retry?.of ?? x.retryOf;
         if (x.stub && retriedCards.has(of) && !askedTasks.has(x.taskId)) { askedTasks.add(x.taskId); missing.push(x.taskId); }
       }
     }
     paintDelegateStates(root, scope);
-    if (missing.length) void taskIndex.fetch(missing, { roots: scope ? [...scope.sessions()] : [dependencies.taskRoot] });
+    if (missing.length) void index.fetch(missing, { roots: scope ? [...scope.sessions()] : [dependencies.taskRoot] });
   }
 
   /**
@@ -417,7 +420,7 @@ export function createDelegateCards(dependencies) {
     try {
       const data = await conversationSupport.delegationRouting();
       const taskId = card.dataset.taskId;
-      const task = taskById(taskId);
+      const task = cardIndex(card).get(taskId);
       const routing = task?.routing ?? cardRouting.get(card);
       for (const [b, acct] of missingVocabTargets(data.candidates ?? [])) await loadVocab(b, acct, task?.cwd ?? '').catch(() => {});
       if (!button.isConnected || !button.getClientRects().length) return;
@@ -430,7 +433,7 @@ export function createDelegateCards(dependencies) {
           button.setAttribute('aria-expanded', 'false');
           if (result?.task) {
             const scope = cardCtx.get(card)?.scope;
-            for (const id of scope ? scope.sessions() : [dependencies.taskRoot]) taskIndex.add(id, [result.task]);
+            for (const id of scope ? scope.sessions() : [dependencies.taskRoot]) index.add(id, [result.task]);
           }
           paintRetried(card);
         } }));

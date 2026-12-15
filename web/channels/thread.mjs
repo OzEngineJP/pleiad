@@ -824,6 +824,7 @@ export function createThread(host) {
   }
   /** client.mjs の一覧・カードに渡す範囲: このスレッドの bot の会話から委譲した子 */
   const scope = {
+    get hostId() { return hostOrOwnOrNull(host.viewHostId?.()); },
     sessions: () => sessionIds(),
     group: (sessionId) => {
       const bot = botOfSession(sessionId);
@@ -856,7 +857,7 @@ export function createThread(host) {
   }
   host.background?.subscribe(paintSubs);
   /** このスレッドの bot の会話が変わった（委譲の子の行を読む範囲）。変わっていなければ何もしない */
-  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...stopScope.sessions()] : []); paintSubs(); };
+  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...stopScope.sessions()] : [], scope.hostId); paintSubs(); };
   /** 作業ログの委譲カードを、Chats と同じ形（状態の印・経過・子の会話への矢印）に仕上げさせる。カードが DOM に入ってから 1 回にまとめる */
   let delegatesQueued = false;
   function paintDelegates() {

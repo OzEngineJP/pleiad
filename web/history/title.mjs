@@ -8,7 +8,7 @@ export function createHistoryTitle(dependencies) {
   const {
     activeBackendId, canCompactHere, capsOf, composerError, contextMenu, labelOf, narrowView,
     openConversationMenu, paintHeaderEntries, rowMenu, selectedBackend, sideNote, state, transport, uiStore,
-    remoteTitle = () => null,
+    remoteRow = () => undefined, currentHostId = () => null,
   } = dependencies;
   // AI がタイトルを考えている会話。その間は欄に書き込ませず、途中で一覧が更新されても開け直さない
   const titleGenerating = new Set();
@@ -18,12 +18,19 @@ export function createHistoryTitle(dependencies) {
     changed: id => { if (id === state.current) syncTitle(); },
   });
 
-  function syncTitle(s = state.sessions.find((x) => x.id === state.current)) {
+  function currentRow() {
+    const id = state.current;
+    const remote = id ? remoteRow(id) : undefined;
+    if (remote !== undefined) return remote;
+    return state.sessions.find((x) => x.id === id);
+  }
+
+  function syncTitle(s = currentRow()) {
     const id = state.current;
     const held = !s && dependencies.bootHold && (!id || dependencies.bootHold.id === id) ? dependencies.bootHold.title : null;
     if (s && dependencies.bootHold?.id === s.id) dependencies.bootHold = null;
     // ほかのホストの会話は手元の一覧に無い。脇の一覧が持つ行の題を使う（止まったクラウドでは sessions.get が読めず、起こして読むこともしない）
-    const base = s?.title ?? held ?? (s || !id ? null : remoteTitle(id)) ?? "";
+    const base = s?.title ?? held ?? "";
     const { title, titleStatus } = titleSaves.view(id, base);
     uiStore.setState({ header: {
       id, title: title === "(no title)" ? "" : title, titleStatus,
@@ -31,11 +38,12 @@ export function createHistoryTitle(dependencies) {
     } });
   }
 
-  function syncTitleControls(s = state.sessions.find(x => x.id === state.current)) {
+  function syncTitleControls(s = currentRow()) {
     syncTitle(s);
     // この会話の操作（脇の行の「…」と同じメニュー）の出し入れは paintMoreEntry（狭い画面に切り替わったときも描き直す）
     // 会話の ToDo。一覧に載っている（送った）会話だけ。入口の出し入れは session-todo.mjs
-    dependencies.sessionTodo.load(s && !s.unsent ? s.id : null);
+    const sent = s && !s.unsent;
+    dependencies.sessionTodo.load(sent ? s.id : null, sent ? currentHostId() : null);
     paintHeaderEntries();
   }
 

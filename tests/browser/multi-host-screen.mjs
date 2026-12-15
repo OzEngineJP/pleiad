@@ -13,7 +13,6 @@ import { startMultiHostScreenFixture, multiHostInitScript } from '../lib/multi-h
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const WAIT = { timeout: 20_000 }; // wait: 2 台のサーバーと画面の起動をまたぐ上限
-const WAIT_XFAIL = { timeout: 8_000 }; // wait: 既知の失敗の場面は、届かないのを長く待たない
 // 手元へ書く命令。ほかのホストの面の操作で、手元へ届いてはいけない
 const LOCAL_WRITES = ['send', 'runTurn', 'sendMessage', 'setTurnSettings', 'setTitle', 'deleteUnsentSession',
   'worktreeSplit', 'worktreeKeep', 'worktreeArchive', 'worktreeDiscard', 'worktreeRestore'];
@@ -75,31 +74,16 @@ try {
   const needles = [remoteSeed.sessionId, remoteSeed.wtSession, remoteSeed.threadSession, remoteSeed.worktree.id,
     remoteSeed.channel.id, remoteSeed.root.id, fixture.sharedId];
 
-  const leakGroups = [];
-  /** 手元へ届くと分かっている命令の組。where は「〜しても」の場面、xfail は報告書の番号 */
-  function leakGroup(where, commands, xfail) {
-    const group = { where, commands, xfail, seen: new Set() };
-    leakGroups.push(group);
-    return group;
-  }
-
   /**
    * 1 つの場面。終わった後に、場面の間に手元へ漏れた呼び出しが無いかも確かめる。
    * xfail: 報告書の番号。失敗すれば XFAIL として数え、通れば「印を外す」で失敗にする。
-   * leaks: 手元へ届くと分かっている命令（直っていない所）の組（leakGroup。複数なら配列）。
-   *   その命令だけは画面の動きと分けて、組ごとに「手元へ届かない」の XFAIL に数える（最後にまとめて出す）。
-   *   ほかの命令が届いたら、場面は失敗のまま
    */
-  async function scenario(label, fn, { xfail = null, leaks = null } = {}) {
+  async function scenario(label, fn, { xfail = null } = {}) {
     const mark = fixture.proxy.mark();
     try {
       await fn();
       const touches = fixture.proxy.localTouches(mark, { needles, writes: LOCAL_WRITES });
-      const groups = [leaks].flat().filter(Boolean);
-      const known = touches.filter(call => groups.some(group => group.commands.includes(call.command)));
-      const unknown = touches.filter(call => !known.includes(call));
-      for (const call of known) for (const group of groups) if (group.commands.includes(call.command)) group.seen.add(call.command);
-      assert.deepEqual(unknown, [], `手元のサーバーへ届いた: ${JSON.stringify(unknown).slice(0, 600)}`);
+      assert.deepEqual(touches, [], `手元のサーバーへ届いた: ${JSON.stringify(touches).slice(0, 600)}`);
       if (xfail) failures.push(`${label}: 既知の失敗（${xfail}）の印が残ったまま通った。直ったので印を外す`);
       else results.push(`PASS  ${label}`);
     } catch (error) {
@@ -122,6 +106,9 @@ try {
   await page.locator('html[data-agent-gate="off"]').waitFor(WAIT);
   const later = page.getByRole('button', { name: 'あとで', exact: true });
   if (await later.isVisible()) await later.click();
+  const expectTasks = id => until(() => fixture.proxy.calls.remote.some(call =>
+    call.command === 'agentTasks' && call.args.outline && call.args.sessionIds?.includes(id)),
+  '委譲一覧の概要が相手のホストに届く');
   const thread = page.locator('#thread');
   const remoteRow = (sessionId) => page.locator(`[data-remote-session="${sessionId}"][data-host="${hostId}"]`);
   // ほかのホストの行は、手元のサーバーの running が運ぶホストの一覧（fixture が足す hostId）から出る
@@ -133,11 +120,7 @@ try {
   await page.locator('#faceChannels').click();
   await page.locator('#channelsBody:not([inert])').waitFor(WAIT);
 
-  // スレッドを開くと手元へ届く、直っていない口（報告書の F の束）
-  // （H5 の watchSession・H7 の loadSession は #798 で直った）
-  const threadLeaks = leakGroup('ほかのホストのスレッドを開いても', ['agentTasks'],
-    'H20（任せた子の agentTasks）');
-
+  const taskMark = fixture.proxy.mark();
   await scenario('ほかのホストのチャンネルのスレッドを開く', async () => {
     await channelRow.click();
     const rootPost = page.locator(`#chFeed .post[data-post-id="${remoteSeed.root.id}"]`);
@@ -145,10 +128,11 @@ try {
     assert.equal(await page.locator('#chFeed').getByText('local channel root', { exact: false }).count(), 0);
     await rootPost.locator('.thread-summary').click();
     await page.locator('#chThread').getByText('remote channel reply', { exact: false }).first().waitFor(WAIT);
+    await expectTasks(remoteSeed.threadSession);
     await until(() => fixture.proxy.calls.remote.some(call => call.command === 'presence'
       && call.args.slot === 'channel' && call.args.visible
       && call.args.sessionId === `channel:${remoteSeed.channel.id}:${remoteSeed.root.id}:`), 'スレッドの在席が相手のホストに届く');
-  }, { leaks: threadLeaks });
+  });
 
   await scenario('ほかのホストのスレッドの ToDo を開く（#783）', async () => {
     await page.locator('#chThread #thTodoEntry').click();
@@ -156,42 +140,41 @@ try {
     await pop.waitFor(WAIT);
     await until(async () => (await pop.locator('.td-canvas > .td-item .td-title').allTextContents())
       .some(text => text.trim() === 'remote thread todo'), 'remote thread todo in the thread ToDo');
-  }, { leaks: threadLeaks });
+  });
   await page.keyboard.press('Escape');
 
   // ---------------------------------------------------------------- Chats
   // 会話の面の間に、手元へ頼んだ一覧（listSessions）を後で見る印
   const chatMark = fixture.proxy.mark();
   await page.locator('#faceChats').click();
-  // 会話を開くと手元へ届く、直っていない口
-  // （手元の listSessions の keep にほかのホストの会話の id が入る漏れは #801 で直った。最後の場面で確かめる）
-  const chatLeaks = leakGroup('ほかのホストの会話を開いても', ['agentTasks'], 'C20（子の木の agentTasks）');
 
   await scenario('同じ id の会話は、ほかのホストの行からはそのホストの中身が出る', async () => {
     await remoteRow(fixture.sharedId).click();
+    await expectTasks(fixture.sharedId);
     await thread.getByText('remote-1 shared conversation', { exact: false }).first().waitFor(WAIT);
     assert.equal(await thread.getByText('local shared conversation', { exact: false }).count(), 0);
-  }, { leaks: chatLeaks });
+  });
 
   await scenario('ほかのホストの会話を開くと履歴が出る', async () => {
     await remoteRow(remoteSeed.sessionId).click();
+    await expectTasks(remoteSeed.sessionId);
     await thread.getByText('REMOTE UNIQUE HISTORY', { exact: false }).first().waitFor(WAIT);
     assert.equal(await thread.getByText('LOCAL ONLY HISTORY', { exact: false }).count(), 0);
-  }, { leaks: chatLeaks });
+  });
 
   await scenario('ほかのホストの画像を出す', async () => {
     const image = thread.locator('img').first();
     await image.waitFor(WAIT);
     await image.evaluate(img => img.decode());
     assert.ok((await image.evaluate(img => img.naturalWidth)) > 0);
-  }, { leaks: chatLeaks });
+  });
 
   await scenario('ほかのホストの会話へ送る', async () => {
     await page.locator('#prompt').fill('echo:REMOTE SCREEN SEND');
     await page.locator('#send').click();
     await thread.getByText('REMOTE SCREEN SEND', { exact: false }).first().waitFor(WAIT);
     await page.waitForFunction(() => !document.querySelector('#send')?.disabled, null, WAIT);
-  }, { leaks: chatLeaks });
+  });
 
   await scenario('ほかのホストのエージェントの選択肢を出す（開いている会話の行をそのホストから読む）', async () => {
     // 入力欄のエージェント・モデルは、開いている会話の 1 件をそのホストの sessions.get で読んだ行から出す
@@ -206,7 +189,7 @@ try {
       return row && !row.textContent.includes('…');
     }, null, WAIT);
     await page.keyboard.press('Escape');
-  }, { leaks: chatLeaks });
+  });
 
   await scenario('ほかのホストの会話で、モードを替えてから送る（C22・#798）', async () => {
     await page.locator('#modelChip').click();
@@ -217,14 +200,31 @@ try {
     await page.locator('#prompt').fill('echo:REMOTE SEND AFTER MODE');
     await page.locator('#send').click();
     await thread.getByText('REMOTE SEND AFTER MODE', { exact: false }).first().waitFor(WAIT);
-  }, { leaks: chatLeaks });
+  });
 
   await scenario('ほかのホストの会話の ToDo を開く', async () => {
     await remoteRow(remoteSeed.sessionId).click();
     await thread.getByText('REMOTE UNIQUE HISTORY', { exact: false }).first().waitFor(WAIT);
-    await page.locator('#todoEntry:not([hidden])').click(WAIT_XFAIL);
-    await page.getByText('remote chat todo', { exact: true }).first().waitFor(WAIT_XFAIL);
-  }, { xfail: 'C44: 会話の頭の ToDo のボードが手元のものを読む' });
+    const checkTodo = async (sessionId, text) => {
+      const entry = page.locator('#todoEntry:not([hidden])');
+      await entry.waitFor(WAIT);
+      await entry.click(WAIT);
+      const reads = call => call.args?.op === 'todos.list' && call.args.args?.sessionId === sessionId;
+      await until(() => fixture.proxy.calls.remote.some(reads), 'remote todos.list');
+      assert.equal(fixture.proxy.since(chatMark).local.some(reads), false);
+      const panel = page.locator('body > main > .todo-pop');
+      await panel.locator('.td-item:not(.td-meas)').getByText(text, { exact: true }).waitFor(WAIT);
+      if (sessionId === fixture.sharedId) assert.equal(await panel.getByText('remote chat todo', { exact: true }).count(), 0);
+      await page.keyboard.press('Escape');
+    };
+    await checkTodo(remoteSeed.sessionId, 'remote chat todo');
+    await fixture.remote.client.cmd('invoke', { op: 'todos.add', args: {
+      sessionId: fixture.sharedId, items: [{ text: 'remote shared todo' }],
+    } });
+    await remoteRow(fixture.sharedId).click();
+    await thread.getByText('remote-1 shared conversation', { exact: false }).first().waitFor(WAIT);
+    await checkTodo(fixture.sharedId, 'remote shared todo');
+  });
   await page.keyboard.press('Escape');
 
   await scenario('ほかのホストの会話の worktree を退避しても、手元の worktree は触らない（P1・#790）', async () => {
@@ -247,7 +247,7 @@ try {
     const where = await until(() => fixture.proxy.calls.remote.some(archived) ? 'remote' : fixture.proxy.calls.local.some(archived) ? 'local' : null,
       'worktreeArchive sent somewhere', WAIT);
     assert.equal(where, 'remote', 'worktreeArchive は、その worktree のホストへ送る');
-  }, { leaks: chatLeaks });
+  });
 
   await scenario('ほかのホストの会話を開いている間も、手元の一覧（listSessions）の keep にはほかのホストの会話の id を入れない（#801）', async () => {
     // 各場面の localTouches も id の漏れを見るが、手元への一覧の頼みが 1 回も無ければ確かめたことにならないので、頼みがあることも見る
@@ -257,13 +257,8 @@ try {
     assert.deepEqual(leaked.map(call => call.args.keep), [], '手元の listSessions の keep に、ほかのホストの会話の id が無い');
   });
 
-  for (const group of leakGroups) {
-    const label = `${group.where}、手元のサーバーへ ${group.commands.join('・')} が届かない`;
-    // 組の命令は 1 つずつ見る。届かなくなった命令は、組から外す（全部届かなくなったら組ごと外す）
-    const gone = group.commands.filter(command => !group.seen.has(command));
-    if (group.seen.size) results.push(`XFAIL ${label}（${group.xfail}）: 届いた ${[...group.seen].join('・')}`);
-    if (gone.length) failures.push(`${label}: ${gone.join('・')} は手元へ届かなくなった（${group.xfail}）。直ったので組から外す`);
-  }
+  assert.deepEqual(fixture.proxy.since(taskMark).local.filter(call => call.command === 'agentTasks'), [],
+    'ほかのホストのスレッド・会話の委譲一覧を手元に要求しない');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   failures.push(`fixture: ${error?.stack ?? error}`);

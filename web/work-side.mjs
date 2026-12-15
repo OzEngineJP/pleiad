@@ -198,7 +198,7 @@ export function createClientWorkSupport(dependencies) {
     const roots = [...scope.sessions()];
     for (const root of roots) owners.set(root, root);
     for (const root of roots) {
-      for (const { task } of taskTree(dependencies.allTasks({ outline: true }), root)) if (task.sessionId && !owners.has(task.sessionId)) owners.set(task.sessionId, root);
+      for (const { task } of taskTree(dependencies.allTasks({ outline: true }, scope?.hostId), root)) if (task.sessionId && !owners.has(task.sessionId)) owners.set(task.sessionId, root);
     }
     return owners;
   }
@@ -290,7 +290,7 @@ export function createClientWorkSupport(dependencies) {
     return workItems({
       roots,
       // 全部の行をまだ読んでいない子（stub）は、骨組みの行で数える（閉じている間の入口の数・パネルの行の数）
-      tasks: dependencies.allTasks({ outline: true }),
+      tasks: dependencies.allTasks({ outline: true }, scope?.hostId),
       subagents: (dependencies.state.work.subagents ?? []).filter(agent => agent.sessionId || (!scope && dependencies.belongsHere(agent))),
       past: [...bg.history.values()],
       commands: backgroundHere(scope).map(({ task, entry, owner }) => ({ task, entry, owner, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other })),
@@ -332,7 +332,7 @@ export function createClientWorkSupport(dependencies) {
 
   /** 作業の項目の会話のアカウント（項目が持つか、無ければタスクの記録から。ログイン中・持たないものは ''）。モデルの表示名はこのアカウントの一覧で引く */
   function itemAccount(item) {
-    return item?.account ?? (item?.taskId && dependencies.taskById(item.taskId)?.account) ?? '';
+    return item?.account ?? (item?.taskId && dependencies.taskById(item.taskId, undefined, bg.scope?.hostId)?.account) ?? '';
   }
 
   let vocabAsked;
@@ -344,7 +344,7 @@ export function createClientWorkSupport(dependencies) {
     const askedKey = JSON.stringify([item.backend, account]);
     if (!vocab && item.backend && !vocabAsked.has(askedKey)) {
       vocabAsked.add(askedKey);
-      dependencies.loadVocab(item.backend, account, (item.taskId && dependencies.taskById(item.taskId)?.cwd) || '').then(() => { if (dependencies.$('workDialog').open) renderBackground(); }).catch(() => {});
+      dependencies.loadVocab(item.backend, account, (item.taskId && dependencies.taskById(item.taskId, undefined, bg.scope?.hostId)?.cwd) || '').then(() => { if (dependencies.$('workDialog').open) renderBackground(); }).catch(() => {});
     }
     const models = (vocab ?? dependencies.cachedVocabFor(item.backend, account))?.models ?? {};
     const name = item.model ? modelDisplayName(models, item.model) : item.source === 'task' ? resolvedModel(models, '').label : '';
@@ -469,7 +469,7 @@ export function createClientWorkSupport(dependencies) {
     for (const id of ids) bg.asked.add(id);
     const roots = bg.scope ? [...bg.scope.sessions()] : [dependencies.state.current].filter(Boolean);
     for (let offset = 0; offset < ids.length; offset += CHILD_LIST_PAGE) {
-      void dependencies.taskIndex.fetch(ids.slice(offset, offset + CHILD_LIST_PAGE), { roots }).catch(() => {});
+      void dependencies.taskIndex.forScope(bg.scope).fetch(ids.slice(offset, offset + CHILD_LIST_PAGE), { roots }).catch(() => {});
     }
   }
 
@@ -558,7 +558,7 @@ export function createClientWorkSupport(dependencies) {
     bg.press = null;
     // 閉じている間に始まって終わった子孫の委譲も一覧に出すため、見えている会話（今の会話か、範囲の会話）の委譲の木だけを読み直す。
     // 中身（発言）は読まない。木は会話ごとに覚えていて、配信・つなぎ直しで古くなった会話の分だけが実際に取りに行く
-    if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
+    if (scope) dependencies.watchSessions([...scope.sessions()], { force: true, hostId: scope.hostId });
     else void dependencies.loadTaskCards(dependencies.state.current);
     if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
     else workRow(key)?.scrollIntoView({ block: 'nearest' });
@@ -608,7 +608,7 @@ export function createClientWorkSupport(dependencies) {
       item,
       running: Boolean(id) && dependencies.state.runningIds.has(id),
       approval: Boolean(id) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === id),
-      grandchild: Boolean(id) && dependencies.allTasks().some((task) => task.parentSessionId === id && live(task)),
+      grandchild: Boolean(id) && dependencies.allTasks(undefined, bg.scope?.hostId).some((task) => task.parentSessionId === id && live(task)),
       stopping: Boolean(id) && dependencies.state.stopping.has(id),
     }));
     dependencies.syncWorkContext();

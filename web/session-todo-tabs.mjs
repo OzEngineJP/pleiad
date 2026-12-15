@@ -111,8 +111,8 @@ export function createTodoTabs({ invoke, showNative, frame, openLink, login, mou
     if (active.key === ref.key) activate(tabRefs[index - 1] ?? conversation, { focus: true });
     else { requestFocus = true; drawTabs(); }
   }
-  function load(id, visible) {
-    if (sessionId === id && !directBotMode) return;
+  function load(id, visible, fresh = false) {
+    if (sessionId === id && !directBotMode && !fresh) return;
     directBotMode = false;
     sessionId = id;
     const owner = id ? botRef?.() : null;

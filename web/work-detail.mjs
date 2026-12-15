@@ -402,7 +402,7 @@ export function createClientWorkDetail(dependencies) {
       item,
       running: Boolean(item.childId) && dependencies.state.runningIds.has(item.childId),
       approval: Boolean(item.childId) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === item.childId),
-      grandchild: Boolean(item.childId) && dependencies.allTasks().some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
+      grandchild: Boolean(item.childId) && dependencies.allTasks(undefined, dependencies.bg.scope?.hostId).some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
     });
     if (!plan.show) return;
     if (plan.via === 'cancelAgentTask') {

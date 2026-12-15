@@ -81,18 +81,18 @@ export function createMainControls(ports) {
    * （web/open-remote-session.mjs。読めるまでは undefined で、入力欄はそのホストの既定を出す）
    */
   function currentSession() {
-    const listed = ports.sessions.find(s => s.id === ports.current);
+    const host = ports.current ? composerHost() : '';
+    if (host) return ports.openRemote?.rowOf(ports.current, host) ?? undefined;
     // 手元の会話・新しい会話の欄に移ったら、持っていた行を捨てる（ホストを空で渡す）。開き直したら読み直す
-    const host = !listed && ports.current ? composerHost() : '';
-    const remote = ports.openRemote?.rowOf(ports.current, host) ?? undefined;
-    return listed ?? remote;
+    ports.openRemote?.rowOf(ports.current, '');
+    return ports.sessions.find(s => s.id === ports.current);
   }
 
   function composerSelection() {
     const session = currentSession();
-    const remote = Boolean(session) && !ports.sessions.some(s => s.id === session.id);
-    const pending = ports.current ? pendingChoice(session ?? { id: ports.current }) : null;
     const host = composerHost();
+    const remote = Boolean(session) && Boolean(host);
+    const pending = ports.current ? pendingChoice(session ?? { id: ports.current }) : null;
     const hostList = host ? ports.hostAgents.listOn(host) : null;
     // ほかのホスト: 選んだエージェントがそのホストに無ければ、そのホストの既定に戻す（モデル・エフォートも外す）
     let draft = !session || ports.justCreated() ? ports.draftView(fitChangesToHost(ports.draft.changes, hostList), ports.draft.base) : pending;
@@ -242,7 +242,7 @@ export function createMainControls(ports) {
     const { session: s, draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel, hostId } = composerSelection();
     ports.syncResume();
     ports.paintContextStrip();
-    ports.syncTitleControls(listed);
+    ports.syncTitleControls();
 
     // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
     if (id && !listed && !ports.listLoaded.sessions) return;
