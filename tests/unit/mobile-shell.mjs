@@ -61,6 +61,10 @@ export default async function (t) {
       && /cloudPhoneTicketsEnabled/.test(plugin) && /cloudInspect\(/.test(plugin) && /cloudWake\(/.test(plugin)
       && ['"cloud-starting"', '"signed-out"', '"no-host"', '"reauth-required"'].every(s => plugin.includes(s)));
   const iosPlugin = read('mobile/ios/App/App/PleiadRemotePlugin.swift');
+  for (const [platform, source] of [['Android', plugin], ['iOS', iosPlugin]]) {
+    const list = source.match(/\bfunc?\s+clouds\s*\([\s\S]*?\bfunc?\s+openCloud\s*\(/)?.[0];
+    t.ok(`${platform} のクラウド一覧の取得だけではホストを起こさない`, !!list && !/\bcloudWake\s*\(/.test(list));
+  }
   t.ok('iOS の boot も同じ形（InitialHost.choose → クラウドの確認・起こす・待つ）で opened を返し、再認証と状態名が Android と一致',
     /CAPPluginMethod\(name: "boot"/.test(iosPlugin) && /InitialHost\.choose\(/.test(iosPlugin) && /InitialHost\.cloudAction\(/.test(iosPlugin)
       && /cloudPhoneTicketsEnabled/.test(iosPlugin)
