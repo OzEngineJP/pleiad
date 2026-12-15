@@ -1,3 +1,4 @@
+import { remoteBridge } from './shell-bridge.mjs';
 // スマホのアプリ（モバイル版の殻）の中だけで効く、離れていても届く通知の画面側。
 //
 // - 通知の許可はインストール時に尋ねない。アプリを開いている間に最初の作業が終わったとき、会話の上に帯
@@ -12,7 +13,7 @@
  * @param openSession (sessionId) => 会話を開く
  */
 export function setupMobileNotify({ host = window, present, openSession, managedLifecycle = false }) {
-  const api = host.plyRemote?.notify;
+  const api = remoteBridge(host)?.notify;
   let pending = false, shown = false, disposed = false;
 
   function hide() {

@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 接続の表示・通知・承認・枠（frame）を作り、ページと設定を登録する。
 // 元の client.mjs（分ける前）の L499–548 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { remoteBridge } from '../shell-bridge.mjs';
 import { setPersonalAccess, personalAccess } from '../plus-personal-access.mjs';
 import { createMountedApprovals } from '../conversation-presentation.mjs';
 import { getSelfPerson, mountConnectionNotice } from '../generated/react.mjs';
@@ -36,7 +37,7 @@ export function wireFrame() {
   app.conversationRequests = createConversationRequests(app.requestHost);
   ({ chatComposer: app.chatComposer, chatAttach: app.chatAttach, composerEditor: app.composerEditor, composerWait: app.composerWait, chatEdit: app.chatEdit, chatRecall: app.chatRecall, chatSuggestion: app.chatSuggestion } = app.mainComposer.mountInput());
   // 接続の状態（web/connection-status.mjs）。切れた一行は 1.5 秒続いてから、トークンが古いと分かったら案内に替えて再接続をやめる
-  app.connStatus = createClientConnectionStatus({ token: app.token, remote: window.plyRemote, t,
+  app.connStatus = createClientConnectionStatus({ token: app.token, remote: remoteBridge(window), t,
     present: connectionNotice => app.uiStore.setState({ connectionNotice }),
     announce: connectionAnnouncement => app.uiStore.setState({ connectionAnnouncement }),
     time: fmt.time, reconnect: () => app.connect(), onChange: () => app.syncRunState() });

@@ -1,3 +1,4 @@
+import { desktopBridge } from './shell-bridge.mjs';
 import { hostAccessLost } from "./host-connection.mjs";
 import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
 import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
@@ -1661,7 +1662,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const hosts = hostsNow();
     if (cache && cache.face === face && cache.sessions === last.sessions && cache.threads === last.threads && cache.statuses === last.statuses
       && cache.labels === last.backendLabels && cache.hosts === hosts && cache.host === filter.host && cache.origin === filter.origin
-      && cache.desktop === Boolean(globalThis.plyDesktop) && cache.lang === lang) return cache.value;
+      && cache.desktop === Boolean(desktopBridge(globalThis)) && cache.lang === lang) return cache.value;
     const dirs = new Map();
     for (const s of last.sessions) { const dir = s.worktree?.origin ?? s.cwd; if (dir) dirs.set(dir, (dirs.get(dir) ?? 0) + 1); }
     const counts = new Map();
@@ -1696,7 +1697,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       ] }] : []),
     ];
     filterKindsCache = { face, sessions: last.sessions, threads: last.threads, statuses: last.statuses, labels: last.backendLabels,
-      hosts, host: filter.host, origin: filter.origin, desktop: Boolean(globalThis.plyDesktop), lang, value };
+      hosts, host: filter.host, origin: filter.origin, desktop: Boolean(desktopBridge(globalThis)), lang, value };
     return value;
   }
 
@@ -2311,7 +2312,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     setDirectory({ choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], statusHeadings = directory.statusHeadings ?? [], hosts = directory.hosts ?? [],
       unreached = directory.unreached ?? [], stateOf = directory.stateOf, botMenu = directory.botMenu, selected = directory.selected } = {}) {
       // 個人の PC 版では、チャンネルの読み込み中も検索と同じ最新のホストで絞り込む。
-      if (globalThis.plyDesktop && !statusWorkspace && searchHosts) hosts = searchHosts.hosts();
+      if (desktopBridge(globalThis) && !statusWorkspace && searchHosts) hosts = searchHosts.hosts();
       // 一時チャット（home: true）の保存の名前は home。脇・行の出どころでは画面の名前で書く。
       // ほかのホストの持ち物は id が重なりうるので鍵にホストを付ける（この PC は素の id。U-4-3）
       directory = { choosePeer, personFace, channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),

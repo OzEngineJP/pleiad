@@ -4,6 +4,7 @@
 // 端末を追加している間の入場券（QR とコード）を持ち、画面は subscribe / getSnapshot で読む。
 // 登録した端末の一覧の出どころは、この PC のローカルの remote/devices.json（Plus へは問い合わせない）。承認・取り消しの権限はサーバーが決める
 // （host_only・HUMAN_ONLY。端末の画面ではホストの画面だけの操作を出さない）。
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { t } from './i18n.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
 import { isPersonalKind } from './workspace-key.mjs';
@@ -57,7 +58,7 @@ export function createRemoteSettings(options) {
   const set = store.setState;
   let remoteVersion = 0, plusVersion = 0, disposed = false;
   // ほかの PC へ（手元のアプリのペアリング済みホストの一覧。web/remote-hosts.mjs）
-  const hostsBridge = typeof window !== 'undefined' && !window.plyRemote ? window.plyDesktop?.hosts : null;
+  const hostsBridge = typeof window !== 'undefined' && !remoteBridge(window) ? desktopBridge(window)?.hosts : null;
   let otherLoading;
 
   /** 操作を 1 つずつ。失敗の理由は画面の一行に出す */

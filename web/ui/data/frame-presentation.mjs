@@ -1,3 +1,4 @@
+import { desktopBridge } from '../../shell-bridge.mjs';
 import { createFrameTheme } from '../../frame-bridge.mjs';
 import { forgetLang, lang as uiLang, rememberLang, resolveClientLocale } from '../../i18n.mjs';
 import { watchModalTitleBar } from '../../modal-title-bar.mjs';
@@ -59,7 +60,7 @@ export function createClientFramePresentation(dependencies) {
   // 地は脇の開閉・設定・プレビュー・窓の幅でも変わる（style.css の --surface-bar-end）。どの条件で何色かは CSS だけが決め、
   // ここは解決した結果を読むだけ。tokens.css の値も二重に持たない。同じ色は送り直さない
   function watchTitleBar() {
-    const desktop = window.plyDesktop;
+    const desktop = desktopBridge(window);
     const colors = document.querySelector('.titlebar > .modal-title-colors');
     if (colors && desktop?.setTitleBar && desktop.platform !== 'darwin') {
       watchModalTitleBar({ document, window, colors, send: value => desktop.setTitleBar(value) });

@@ -1,3 +1,4 @@
+import { remoteBridge } from '../shell-bridge.mjs';
 import { fixable, sendFailureRecovery } from '../send-fail.mjs';
 import { el, randomId } from '../dom.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
@@ -17,7 +18,7 @@ export function createChatDelivery(ports) {
     const sid = ports.current;
     const bid = item.args?.backend ?? ports.sessions.find(s => s.id === sid)?.backend ?? ports.backendId;
     const backend = ports.backends.find(x => x.id === bid);
-    if (!backend || window.plyRemote || !fixable(ports.usableNow().levels.get(bid))) return false;
+    if (!backend || remoteBridge(window) || !fixable(ports.usableNow().levels.get(bid))) return false;
     const paint = () => {
       const recovery = sendFailureRecovery({
         agent: ports.rowAgent(backend), st: ports.auth.get(bid), kit: ports.agentRows, level: ports.usableNow().levels.get(bid),

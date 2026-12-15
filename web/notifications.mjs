@@ -1,4 +1,5 @@
 // Live completions only: replayed history must never produce desktop alerts.
+import { desktopBridge } from './shell-bridge.mjs';
 import { isOtherHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { savedTitle } from './saved-text.mjs';
@@ -87,13 +88,13 @@ export function createCompletionNotifications({ host = window, openSession, open
   const openTarget = (id, targetHost = hostId) => disposed ? undefined
     : String(id).startsWith(SETTINGS_TARGET) ? openSettings(String(id).slice(SETTINGS_TARGET.length))
       : targetHost ? openSession(id, { hostId: targetHost }) : openSession(id);
-  const release = managedLifecycle ? null : host.plyDesktop?.onNotificationClick?.((id, clickedHost) => { void openTarget(id, clickedHost || hostId); });
+  const release = managedLifecycle ? null : desktopBridge(host)?.onNotificationClick?.((id, clickedHost) => { void openTarget(id, clickedHost || hostId); });
   const show = shown => {
     if (disposed) return;
     const notice = hostId ? { ...shown, hostId } : shown;
     try {
-      if (host.plyDesktop?.notifyCompletion) {
-        Promise.resolve(host.plyDesktop.notifyCompletion(notice)).catch(() => {});
+      if (desktopBridge(host)?.notifyCompletion) {
+        Promise.resolve(desktopBridge(host).notifyCompletion(notice)).catch(() => {});
       } else if (host.Notification?.permission === 'granted') {
         const notification = new host.Notification(notice.title, { body: notice.body,
           tag: notice.kind === 'reply' || notice.kind === 'device' ? `ply:${notice.kind}:${notice.noticeId}` : `ply:${notice.sessionId}` });
@@ -106,7 +107,7 @@ export function createCompletionNotifications({ host = window, openSession, open
     openTarget,
     dispose() { disposed = true; if (typeof release === 'function') release(); seen.clear(); seenReplies.clear(); },
     requestPermission() {
-      if (host.plyDesktop || requested || host.Notification?.permission !== 'default') return;
+      if (desktopBridge(host) || requested || host.Notification?.permission !== 'default') return;
       requested = true;
       try { Promise.resolve(host.Notification.requestPermission()).catch(() => {}); } catch {}
     },
@@ -150,7 +151,7 @@ export function createCompletionNotifications({ host = window, openSession, open
     deviceWaiting(request) {
       if (!request?.id || seenReplies.has(`device:${request.id}`)) return;
       seenReplies.add(`device:${request.id}`);
-      if (!settings().reply || (!host.plyDesktop?.notifyCompletion && isFocused())) return;
+      if (!settings().reply || (!desktopBridge(host)?.notifyCompletion && isFocused())) return;
       const name = String(request.name || t('settings.remote.devices.unnamed')).slice(0, 100);
       show({ kind: 'device', noticeId: request.id, sessionId: `${SETTINGS_TARGET}remote`, title: t('notify.deviceWaiting'), body: t('notify.deviceBody', { name }) });
     },
@@ -219,7 +220,7 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
  * ブラウザー版・スマホのアプリは windowFront が無いので null（画面の可視だけで決める今までの判定のまま）
  */
 export function desktopFront(host = window) {
-  const front = host.plyDesktop?.windowFront;
+  const front = desktopBridge(host)?.windowFront;
   if (typeof front?.get !== 'function') return null;
   try { return front.get() === true; } catch { return true; }
 }

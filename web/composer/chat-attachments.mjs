@@ -1,3 +1,4 @@
+import { remoteBridge } from '../shell-bridge.mjs';
 import { canSendFolders, createFolderUpload, entriesFromDirectory, summarize, askDroppedFolder } from '../folder-upload.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
 import { attachSources } from '../composer-layout.mjs';
@@ -101,7 +102,7 @@ export function createChatAttachments(ports) {
     // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
     ports.attachMenu = setupAttachMenu({
       button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: ports.cwdOptions, listFiles: ports.conversationRequests.attachments.listFiles,
-      hostName: () => remoteHostDisplay(window.plyRemote, ports.runtime.hostCaps?.hostName),
+      hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),
       startDir: () => ports.cwd.trim(),
       attachHost: (files) => { if (attachHostFiles(files)) ports.$("prompt").focus(); },
     });
@@ -203,7 +204,7 @@ export function createChatAttachments(ports) {
 
   function initAttachmentLookups() {
     /** 添付の札に出どころを付けるか（null ならホストの画面で、付けない）。composer-layout.mjs の attachSources */
-    currentAttachSources = () => attachSources({ remote: window.plyRemote, osActions: ports.runtime.hostCaps?.osActions });
+    currentAttachSources = () => attachSources({ remote: remoteBridge(window), osActions: ports.runtime.hostCaps?.osActions });
     const attachedKey = (path) => `p:${normalizeAttachmentPath(path)}`;
     const attachedByPath = (path) => ports.chatAttach.byPath(path);
     /** 添付の印の言語（会話の言語。まだ決まっていない会話は画面の言語） */

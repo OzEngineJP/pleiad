@@ -1,3 +1,4 @@
+import { remoteBridge } from './shell-bridge.mjs';
 import { compactNumber } from "./context-strip.mjs";
 import { meterLine } from "./context-limit.mjs";
 import { batchTerminalUpdates } from "./terminal.mjs";
@@ -730,7 +731,7 @@ export function createClientWorkDetail(dependencies) {
    */
   /** ホストの子の会話を、1 つの画面でそのホストの会話として開く */
   function openOnHost(item) {
-    if (window.plyRemote || !item.remoteSessionId || !item.host?.hostId) return;
+    if (remoteBridge(window) || !item.remoteSessionId || !item.host?.hostId) return;
     if (dependencies.$('workDialog')?.open) dependencies.$('workDialog').close();
     void dependencies.openConversation?.(item.remoteSessionId, { hostId: item.host.hostId });
   }

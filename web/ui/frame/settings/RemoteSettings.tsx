@@ -1,3 +1,4 @@
+import { remoteBridge } from '../../../shell-bridge.mjs';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { createRemoteSettings } from '../../../remote-settings-source.mjs';
 import {
@@ -276,11 +277,11 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
       </>}
     </div>}
     {source.hasOtherPcs && <OtherPcs source={source} t={t} />}
-    {inMobileShell() && typeof (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair === 'function' && (
+    {inMobileShell() && typeof remoteBridge(window)?.openPair === 'function' && (
       <div className="hs-sub" id="hs-other-pcs">
         <div className="hs-sub-head">
           <h4>{t('settings.workspace.addOwnRelay')}</h4>
-          <Button className="btn" data-fk="add" onClick={() => void (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair?.()}>
+          <Button className="btn" data-fk="add" onClick={() => void remoteBridge(window)?.openPair?.()}>
             {t('settings.remote.relays.addAction')}
           </Button>
         </div>

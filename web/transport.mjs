@@ -1,3 +1,4 @@
+import { remoteBridge } from './shell-bridge.mjs';
 import { isHostId } from './host-ref.mjs';
 import { createSlowClient } from './slow-client.mjs';
 import { createPlusHostTransport } from './plus-host-transport.mjs';
@@ -407,7 +408,7 @@ export function createClientTransport({ document = globalThis.document, location
   const onHostChanged = () => location.reload();
   const plusHost = plusBrowser ? createPlusHostTransport({ createTransport: watched, onHostChanged, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
   const transport = plusHost ?? watched({ ...options, fetchBulk, onHostChanged });
-  replyWatch.relay = Boolean(plusHost) || Boolean(globalThis.window?.plyRemote);
+  replyWatch.relay = Boolean(plusHost) || Boolean(remoteBridge(globalThis.window));
   const slowClient = createSlowClient({
     isConnected: () => transport.connected,
     sendBatch: (entries) => {

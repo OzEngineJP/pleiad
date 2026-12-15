@@ -1,6 +1,7 @@
 // srcdoc で描く写しは不透明な sandbox の出どころ（allow-same-origin は付けない。周りの画面は資格を持つ）。
 // 隔離の origin の束は、アプリごとの専用の出どころ（v<束の印>.localhost）で開く（allow-same-origin が付き、
 // localStorage・fetch・相対パスが効く。core/isolated-origins.mjs・core/preview-policy.mjs の APP_SANDBOX）
+import { remoteBridge } from './shell-bridge.mjs';
 import { t } from './i18n.mjs';
 import { visualizationDocument } from './visualize-document.mjs';
 import { confirmedPreview, currentPreviewPolicy } from './preview-confirm.mjs';
@@ -99,7 +100,7 @@ export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', 
   if (['light', 'dark'].includes(theme)) params.set('theme', theme);
   if (once) params.set('once', once);
   if (embed === 'tab' && title) params.set('title', String(title).slice(0, 200));
-  const hostname = host ?? (globalThis.window?.plyRemote ? 'localhost' : visualizationHost(bundle.hash));
+  const hostname = host ?? (remoteBridge(globalThis.window) ? 'localhost' : visualizationHost(bundle.hash));
   return `http://${hostname}:${isolated.port}/viz/${bundle.hash}/${entry}?${params}`;
 }
 

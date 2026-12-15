@@ -8,6 +8,10 @@
 //       古いホスト（explicit を送らない版）につないだときは、今までどおりホストの言語に合わせる。
 //   - デスクトップ版・ホストが直接配るローカル画面は、写しが無ければ今までどおり <html lang="ja"> のまま、ホストの言語に従う。
 import { JSDOM } from 'jsdom';
+import { desktopBridge, remoteBridge } from '../../web/shell-bridge.mjs';
+import { watchRemoteReason } from '../../web/connection-status.mjs';
+import { createCompletionNotifications } from '../../web/notifications.mjs';
+import { inMobileShell } from '../../web/remote-shell.mjs';
 import { fileURLToPath } from 'node:url';
 import { STORE_KEY, STORE_SOURCE_KEY, resolveClientLocale } from '../../web/i18n.mjs';
 import { createClientFramePresentation } from '../../web/ui/data/frame-presentation.mjs';
@@ -65,6 +69,41 @@ function runApply({ info, uiLang = 'ja', remote = true, preferred = 'ja', initia
 }
 
 export default async function (t) {
+  for (const [label, old, current] of [['旧のみ', true, false], ['新のみ', false, true], ['両方', true, true], ['無し', false, false]]) {
+    const clicks = [], subscriptions = [], states = [];
+    const dom = await JSDOM.fromFile(fileURLToPath(new URL('../../web/index.html', import.meta.url)), {
+      url: 'https://localhost/', runScripts: 'dangerously',
+      beforeParse(win) {
+        function expose(prefix, platform, shell) {
+          Object.defineProperty(win, prefix + 'Desktop', { value: Object.freeze({
+            platform, onNotificationClick: () => { clicks.push(prefix); },
+          }) });
+          Object.defineProperty(win, prefix + 'Remote', { value: Object.freeze({
+            hostId: 'test-host', shell, status: () => ({ state: 'connected' }),
+            onStatus: () => { subscriptions.push(prefix); },
+          }) });
+        }
+        if (old) expose('ply', 'win32', 'mobile');
+        if (current) expose('pleiad', 'darwin', 'desktop');
+      },
+    });
+    try {
+      const host = dom.window, classes = host.document.documentElement.classList;
+      const expected = current ? 'pleiad' : old ? 'ply' : undefined;
+      const remote = remoteBridge(host);
+      t.ok(label + ' 初回描画と共通読取が同じ窓を選ぶ',
+        classes.contains('desktop') === Boolean(expected) && classes.contains('mac') === current
+        && classes.contains('remote') === Boolean(expected) && classes.contains('remote-mobile') === (old && !current)
+        && desktopBridge(host) === (expected && host[expected + 'Desktop'])
+        && remote === (expected && host[expected + 'Remote']) && inMobileShell(remote) === (old && !current));
+      createCompletionNotifications({ host, openSession() {} });
+      watchRemoteReason(remote, state => states.push(state));
+      await Promise.resolve();
+      t.ok(label + ' 通知と接続状態を選んだ名前で一度だけ購読し、旧スマホでも接続済みを受け取る',
+        [clicks, subscriptions].every(a => a.length === Number(Boolean(expected)) && a[0] === expected)
+        && states.join() === (expected ? 'connected' : ''));
+    } finally { dom.window.close(); }
+  }
   // ---- index.html のインライン script
   t.ok('Plus のブラウザー版: 明示的に選ばれた写し（source=explicit）があれば、ブラウザーの言語に関わらずそれ',
     await startLang({ saved: 'ja', source: 'explicit', plus: true, language: 'en-US' }) === 'ja'

@@ -1,3 +1,4 @@
+import { remoteBridge } from '../shell-bridge.mjs';
 import { creationGate } from '../workspace-hosts.mjs';
 import { createBotEnablement, createHostBotEnablements } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
@@ -568,7 +569,7 @@ export function mountClientChannels(ports) {
     conversationOnly: () => runtime.conversationOnly,
     // スレッドの頭のブラウザーの入口を出してよいか（そのホストが右の欄 browserUnify を返しているか。web/channels/thread.mjs の paintBrowser）
     browserAvailable: (hostId) => ports.browserAvailable?.(hostId) ?? false,
-    localHost: () => ({ id: ownHostIdOrNull(), name: remoteHostDisplay(window.plyRemote, runtime.hostName) }),
+    localHost: () => ({ id: ownHostIdOrNull(), name: remoteHostDisplay(remoteBridge(window), runtime.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
     plusHosts: () => plusHost?.status?.hosts ?? desktopHosts?.() ?? null,

@@ -1,3 +1,4 @@
+import { remoteBridge } from '../../../shell-bridge.mjs';
 import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { plusSectionVisible } from '../../../frame-settings.mjs';
 import { inMobileShell } from '../../../remote-shell.mjs';
@@ -142,8 +143,8 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
   const { plus, plusSections, workspace, onExternal } = page;
   const [addOpen, setAddOpen] = useState(false);
   const addTitleId = useId();
-  const mobilePair = typeof window !== 'undefined' && inMobileShell((window as Window & { plyRemote?: any }).plyRemote)
-    ? (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair : undefined;
+  const mobilePair = typeof window !== 'undefined' && inMobileShell(remoteBridge(window))
+    ? remoteBridge(window)?.openPair : undefined;
   const { personal, manages, groups } = workspaceGroupsFor(workspace, plus);
   const tenantId = workspace?.id;
   const workspaceName = workspace?.name || (personal ? personName({ displayName: plus.displayName, email: plus.email }) : plus.settings?.organizationName) || '';

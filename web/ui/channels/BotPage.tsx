@@ -1,3 +1,4 @@
+import { desktopBridge } from '../../shell-bridge.mjs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
@@ -892,9 +893,10 @@ function BotPageInner({ host, mountPoints, bind }: {
     slot.append(botIcon({ color }, className, size));
   }, []);
 
-  const chooseFolder = typeof window !== 'undefined' && (window as Loose).plyDesktop?.chooseFolder
+  const pickFolder = typeof window !== 'undefined' ? desktopBridge(window)?.chooseFolder : undefined;
+  const chooseFolder = pickFolder
     ? async () => {
-      const folder = await (window as Loose).plyDesktop.chooseFolder().catch(() => null);
+      const folder = await pickFolder().catch(() => null);
       return typeof folder === 'string' ? folder : folder?.path ?? folder?.[0] ?? null;
     }
     : undefined;

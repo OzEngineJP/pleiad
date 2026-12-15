@@ -9,6 +9,7 @@
 // ［試しに動かす］は保存してある内容で走る（routines.run { dryRun: true } は routineId を取る）。新しい下書きは、一時停止のまま作ってから走らせ、
 // 取り消すと消す（作るを押したら再開）。保存済みのルーティンは、直した内容を先に保存してから走らせる。
 // i18n-dynamic: channels:routines.notify.
+import { remoteBridge } from '../shell-bridge.mjs';
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { remoteInfo } from '../remote-shell.mjs';
@@ -398,7 +399,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
       trigger: D.trigger, next: nextText(D.trigger), selected: triggerChoice,
       t, update: updateTrigger, choose: chooseTrigger,
       webhook: savedHook ? {
-        url: remoteInfo(window.plyRemote) ? null : `${location.origin}/hooks/${encodeURIComponent(savedHook)}`,
+        url: remoteInfo(remoteBridge(window)) ? null : `${location.origin}/hooks/${encodeURIComponent(savedHook)}`,
         rotate: rotateWebhookSecret, reportError: error => showFail(message(error)),
       } : null,
     });

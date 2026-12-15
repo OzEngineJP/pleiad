@@ -3,6 +3,7 @@
 // 既定の作業フォルダー: パスの表示と［フォルダーを選ぶ…］。押すと、入力欄の作業ディレクトリと同じ「最近」の一覧（host.recentCwds）・
 // ［ほかのフォルダーを開く…］（デスクトップ版は OS のフォルダー選択、ブラウザー版はパスを打つ欄と中を辿る一覧 folderBrowser）・［指定しない］を出す。
 // 欄の下に、メンバーの bot それぞれが実際に動く場所を出す（判定は core の pickCwd と同じ web/work-place.mjs の workPlace）。
+import { desktopBridge } from '../../shell-bridge.mjs';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
@@ -201,7 +202,7 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
   }
   async function openBrowser() {
     setMsg('');
-    const desktop = (window as Loose).plyDesktop;
+    const desktop = desktopBridge(window);
     if (desktop?.chooseFolder) {
       const picked = await desktop.chooseFolder().catch(() => null);
       const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];

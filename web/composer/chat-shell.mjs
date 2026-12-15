@@ -1,3 +1,4 @@
+import { remoteBridge } from '../shell-bridge.mjs';
 import { createShellHistory } from '../shell-history.mjs';
 import { t } from '../i18n.mjs';
 import { randomId } from '../dom.mjs';
@@ -90,7 +91,7 @@ export function createChatShell(ports) {
   function mountShell() {
     shellComposer = ports.chatComposer.useShell({
       availability: shellAvailability,
-      where: () => ({ cwd: ports.cwd.trim() || ports.sessions.find(s => s.id === ports.current)?.cwd || '', host: remoteInfo(window.plyRemote)?.host ?? '' }),
+      where: () => ({ cwd: ports.cwd.trim() || ports.sessions.find(s => s.id === ports.current)?.cwd || '', host: remoteInfo(remoteBridge(window))?.host ?? '' }),
       touch: () => matchMedia('(pointer:coarse)').matches,
       onAsText: () => ports.submit(),
       onChange: () => { ports.setShellMode(shellComposer.active, shellComposer.mode); ports.composerEditor.modeChanged(); ports.fitPrompt(); ports.controls.fit(); ports.syncRunState(); } });

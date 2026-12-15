@@ -1,4 +1,5 @@
 // Connect the React shell to the existing drawer, view address and settings controllers.
+import { remoteBridge } from './shell-bridge.mjs';
 import { isOtherHost } from './host-ref.mjs';
 import { mountAppFrame } from './generated/react.mjs';
 import { applyDom, onLanguageChange, t } from './i18n.mjs';
@@ -342,7 +343,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   if (plusBrowser) update({ accountActions: { signOut, avatar: browserAvatarActions(plusBrowser, { changed: avatarChanged }) } });
   // 本当に外へ出る行（運営者の画面・請求の戻り先・退会など）。デスクトップ版・埋め込みは既定のブラウザーへ、ブラウザー版はこの窓で移る
   const openLink = url => {
-    if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
+    if (desktopHost() || remoteBridge(window)?.shell === 'desktop' || window.top !== window) openExternalLink(url);
     else location.assign(url);
   };
   mountAppFrame(byId('appFrameMount'), store, {
@@ -602,7 +603,7 @@ export function createFrameTheme({ onChange }) {
    */
   let shellThemeSent = "";
   function paintShellTheme() {
-    const setTheme = window.plyRemote?.setTheme;
+    const setTheme = remoteBridge(window)?.setTheme;
     if (typeof setTheme !== "function") return;
     const m = document.documentElement.dataset.theme;
     const dark = m === "dark" || (m !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -624,7 +625,7 @@ export function createFrameTheme({ onChange }) {
 
   /** 地の色が変わりうるとき（脇・設定の開閉、幅の変化、動きの終わり）に、次の描画で送り直す。送るのは変わったときだけ */
   function watchShellTheme() {
-    if (typeof window.plyRemote?.setTheme !== "function") return;
+    if (typeof remoteBridge(window)?.setTheme !== "function") return;
     let frame = 0;
     const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paintShellTheme(); }); };
     const watch = new MutationObserver(soon);

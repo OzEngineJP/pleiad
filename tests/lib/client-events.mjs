@@ -40,7 +40,7 @@ export async function clientEvents({ state = {}, sessionLoads, sessionRouting, c
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL !== client && context.parentURL !== startup) return next(specifier, context);
-      if (specifier.endsWith('/connection-status.mjs')) return next(specifier, context);
+      if (specifier.endsWith('/connection-status.mjs') || specifier.endsWith('/shell-bridge.mjs')) return next(specifier, context);
       return { url: specifier === './client-wire/startup.mjs' ? startup : import.meta.url, shortCircuit: true };
     },
   });

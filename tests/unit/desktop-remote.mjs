@@ -48,7 +48,7 @@ function runPreload(file, argv = []) {
     require: m => { if (m === 'electron') return electron; throw new Error(`preload は ${m} を読めない（sandbox）`); },
     process: { argv, platform: 'win32' }, decodeURIComponent, JSON,
   }, { filename: file });
-  return { exposed, sent, invoked, emit };
+  return { exposed, sent, invoked, emit, listeners };
 }
 
 function fakeWindow(url) {
@@ -132,6 +132,8 @@ export default async function (t) {
     const info = { hostId: HOST_ID, hostName: 'desk', relay: 'relay.example.net', device: 'thinkpad' };
     const remote = runPreload('remote-preload.cjs', ['electron', rw.encodeRemoteArg(info)]);
     const pd = remote.exposed.plyDesktop, pr = remote.exposed.plyRemote;
+    t.ok('リモートの新旧名には同じ制限付きの機能だけを渡す',
+      remote.exposed.pleiadDesktop === pd && remote.exposed.pleiadRemote === pr && Object.keys(remote.exposed).length === 4);
     t.ok('リモートの窓: plyRemote にホストの名前（引数の読み方は decodeRemoteArg と同じ）', pr?.hostId === HOST_ID && pr.hostName === 'desk' && pr.relay === 'relay.example.net' && pr.shell === 'desktop');
     t.ok('リモートの窓: 同じ PC のブリッジ（chooseFolder・update・onUpdate・openRemoteHosts・hosts・hostConnections）を出さない',
       pd && !('chooseFolder' in pd) && !('update' in pd) && !('onUpdate' in pd) && !('openRemoteHosts' in pd) && !('hosts' in pd) && !('hostConnections' in pd));
@@ -149,6 +151,10 @@ export default async function (t) {
       && Object.keys(runPreload('remote-preload.cjs', ['--pleiad-remote={bad']).exposed).length === 0
       && Object.keys(runPreload('remote-preload.cjs', [rw.encodeRemoteArg({ hostId: 'NOPE' })]).exposed).length === 0);
     const local = runPreload('preload.cjs');
+    t.ok('ローカルの新旧名に同じ機能を渡し、リモート用は公開しない',
+      local.exposed.pleiadDesktop === local.exposed.plyDesktop && Object.keys(local.exposed).length === 2);
+    t.ok('窓の前面状態は窓ごとに一度だけ購読する',
+      [local, remote].every(w => w.listeners['pleiad:window-front-changed']?.length === 1));
     const hosts = local.exposed.plyDesktop?.hosts;
     const hostConns = local.exposed.plyDesktop?.hostConnections;
     t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口を出し、plyRemote・旧窓入口は出さない',

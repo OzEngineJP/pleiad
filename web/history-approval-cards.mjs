@@ -1,3 +1,4 @@
+import { remoteBridge } from './shell-bridge.mjs';
 import { isOwnHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { el } from './dom.mjs';
@@ -456,7 +457,7 @@ export function createHistoryApprovalCards({
       if (!host) throw Object.assign(new Error(t('chat.browserHandoff.unknownHost')), { code: 'unknown-id' });
       return host;
     };
-    const paint = () => project({ handoff, settled, busy, copied, status, remote: Boolean(window.plyRemote),
+    const paint = () => project({ handoff, settled, busy, copied, status, remote: Boolean(remoteBridge(window)),
       canOpenScreen: true, onHostScreen: isOwnHost(cardHost()), agent: handoff.agent || chromeAgentName(target()), choose, copy });
     async function choose(action) {
       if (busy || settled) return;
@@ -651,7 +652,7 @@ export function createHistoryApprovalCards({
 
   /** ホストの画面でしか答えられない承認の知らせ（答えるボタンは無い。「詳細を見る」は作業の窓のそのタスクの詳細を開く） */
   function hostOnlyCard(ev, into = null, { suppressDetails = false } = {}) {
-    return noticeCard(ev, into, historyBodies.hostApproval, { title: ev.title ?? "", host: ev.remote.hostName, desktop: !window.plyRemote,
+    return noticeCard(ev, into, historyBodies.hostApproval, { title: ev.title ?? "", host: ev.remote.hostName, desktop: !remoteBridge(window),
       openDetail: suppressDetails ? undefined : () => openTask(ev.remote.taskId) });
   }
 

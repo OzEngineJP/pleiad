@@ -1,5 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { desktopBridge } from '../shell-bridge.mjs';
 import { configureWaitsHub, createWaitsBar, mountAskMarks, createNotificationInbox, createOpenWaits,createTocRowsPresentation, createTodoMenu, registerNotificationArea, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
@@ -153,7 +154,7 @@ export function wirePanels() {
     // ほかのホストの Channels・bot の一覧と操作（U-4-3）
     get hostConnections() { return app.hostConnections; }, get ownHostId() { return app.ownHostId; },
     hostStateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id) ?? undefined,
-    desktop: () => Boolean(globalThis.plyDesktop),
+    desktop: () => Boolean(desktopBridge(globalThis)),
     // 作る入口の初期値（web/new-item-defaults.mjs）と、組織につないでいないホスト（web/workspace-place.mjs）
     workspace: () => app.mainControls?.workspace?.(),
     desktopHosts: () => app.mainControls?.plusHosts?.(),

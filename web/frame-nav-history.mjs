@@ -1,6 +1,7 @@
 // 戻る・進む・履歴の記録。場所の列はブラウザーのハッシュの履歴（pushState/popstate）を使い、
 // 一覧に出す最近の場所だけこの端末の localStorage に覚える。
 // 画面の部品（‹ › と履歴の一覧）は web/ui/frame/NavHistory.tsx が、この記録の状態から描く
+import { remoteBridge } from './shell-bridge.mjs';
 import { t } from './i18n.mjs';
 import { frameHash, readFrameRoute } from './frame-routes.mjs';
 import { isComposingKey, isMac } from './keyboard.mjs';
@@ -72,7 +73,7 @@ function applyScrollPositions(parts, saved) {
  * 画面の部品は subscribe / getSnapshot で状態を読み、back・forward・openPop などで動かす。
  */
 export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, desktop: desktopShell = false, lang = () => undefined, scrollers = () => ({}) }) {
-  const mobileShell = globalThis.window?.plyRemote?.shell === 'mobile';
+  const mobileShell = remoteBridge(globalThis.window)?.shell === 'mobile';
   const desktop = !plusBrowser && Boolean(desktopShell);
   // Plus のブラウザーではブラウザー自身の戻る操作に任せ、キー・マウスは奪わない。モバイル版の殻はホストの画面なので、Plus の契約が乗っても扱う
   const navigationInput = !plusBrowser || mobileShell;
