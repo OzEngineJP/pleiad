@@ -207,11 +207,12 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     queue = []; rowSeq = 0; unwritten = 0; clearFlush();
     vids = new Map(); oldRows = new Set(transcript.rows.map(row => row.id)); inPage = new Set();
     publish({ phase: 'starting', partials: [], live: [], error: null, summaryError: null, splitError: null, limit: null, level: 0, speaking: { mic: false, system: false }, system: 'off' });
-    let connected = false;
+    let connected = false, latestSystem;
     recorder = makeRecorder({
       onFrame: (channel, pcm) => { if (connected) link?.sendAudio(CHANNELS[channel], pcm); else if (queue.length < QUEUE_FRAMES) queue.push([channel, pcm]); },
       onLevel: (level) => { if (state.phase === 'recording') publish({ level: Math.min(1, level * 4) }); },
-      onSystemLost: () => publish({ system: 'lost' }),
+      onSystem: system => { latestSystem = system; publish({ system }); },
+      onFailure: () => onError({ code: 'capture-stopped', fatal: true }),
     });
     try {
       // 録音（許可の窓）と接続を同時に始める。接続できるまでの音は溜めて、出そろったら送る
@@ -222,7 +223,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       queue = [];
       startedClock = now();
       write({ transcript, startedAt: current.startedAt ?? new Date(startedClock).toISOString(), endedAt: null }, 'notetaker:start');
-      publish({ phase: 'recording', system: started.system, startedAt: startedClock });
+      publish({ phase: 'recording', system: latestSystem ?? started.system, startedAt: startedClock });
     } catch (error) {
       await recorder?.stop();
       recorder = null;
