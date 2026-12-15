@@ -886,12 +886,13 @@ export default async function (t) {
       await ui.show({ kind: 'channel', id: 'c-local' });
       localCalls.length = 0;
       remoteCalls.length = 0;
-      router.noteSessionHost('s-local', 'hostownzzzzzzzzzzzzl56od73');
-      router.noteSessionHost('c-local', 'hostownzzzzzzzzzzzzl56od73');
+      router.noteSessionHost('c-local', HOST_B);
       await channelsHost.runShell({ sessionId: 's-local', runId: 'r-local', command: 'pwd' });
       await channelsHost.requestAttachment('attachStart', { sessionId: 'c-local', name: 'x.png', size: 1 });
-      t.ok('手元の面では channelActions は今までどおり手元へ送る（hostId を付けない）',
-        remoteCalls.length === 0 && localCalls.length === 2 && localCalls.every((c) => !('hostId' in c.args)),
+      await channelsHost.invokeOn(null, 'brain.wakeCancel', { botId: 'b', id: 'w' });
+      t.ok('手元のチャンネルのシェル・添付・予約の取り消しは、別ホストに同じ ID の会話があっても手元だけに届く',
+        remoteCalls.length === 0 && localCalls.map(c => c.command).join() === 'runShell,attachStart,invoke'
+        && localCalls[2].args.op === 'brain.wakeCancel' && localCalls.every(c => !('hostId' in c.args)),
         JSON.stringify({ localCalls, remoteCalls }));
 
       // ほかのホストのチャンネルの流れからスレッドを開く（要約の行・「スレッドで返信」は host.openThread を呼ぶ）。

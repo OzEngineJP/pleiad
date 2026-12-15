@@ -848,10 +848,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /**
    * チャンネルの行の右端に出す通話の印（電話と人数。部屋は web/call/index.mjs が setCalls で渡す）。出すものが無ければ null
    * @param {object} channel
-   * @param {string} ck 脇の鍵（dirKey）
    * @returns {HTMLElement|null}
    */
-  function channelCallMark(channel, ck) {
+  function channelCallMark(channel) {
+    const ck = placeKeyOrId(channel.hostId, channel.id);
     const room = channel.archivedAt ? null : calls.rooms.get(ck);
     const node = room && calls.mark ? calls.mark(room, calls.nodes.get(ck)) : null;
     if (node) calls.nodes.set(ck, node);
@@ -890,7 +890,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (!channel.archivedAt) mark.append(...groupMarkNodes(groupMarkState(rows, last, { directUnread: channel.unread })));
     node.append(direct ? directory.personFace({ uid: channel.peerUid, name, className: 'ch-av you' }) : el('span', 'chsec-ic', '#'), title, mark);
     // 通話の印（電話と人数。右端・⋮ の手前。web/call/index.mjs が setCalls で渡す）
-    const call = channelCallMark(channel, ck);
+    const call = channelCallMark(channel);
     if (call) node.append(call);
     node.setAttribute('aria-label', spoken([title, ...mark.children, ...(call ? [...call.children] : [])]));
     if (menu) {

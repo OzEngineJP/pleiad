@@ -1,28 +1,19 @@
-import { isOwnHost } from '../../host-ref.mjs';
+import { ownHostId } from '../../host-ref.mjs';
 /** Create the operations shared by the Channels body and sidebar. */
 export function createChannelActions(request, { hostId } = {}) {
-  // hostId を渡して作った口は、その面を見ている間だけ有効な束縛。自分のホストの ID・null は手元（hostId を付けない）
+  // 手元の面（null）も宛先を明示する。添付の sessionId はチャンネルの ID で、別のホストの会話と重なりうる。
   const bound = hostId !== undefined;
   const hostNow = typeof hostId === 'function' ? hostId : () => hostId;
-  const hostFor = (explicit) => {
-    const at = explicit !== undefined ? explicit : (bound ? hostNow() : null);
-    return at && !isOwnHost(at) ? at : null;
-  };
   // 宛先は外側の hostId。ルーターが送る前に外すので、サーバーの操作の入力には残らない
   const withHost = (args = {}, explicit) => {
     if (!bound && explicit === undefined) return args;
-    const clean = { ...(args ?? {}) };
-    delete clean.hostId;
-    const at = hostFor(explicit);
-    return at ? { ...clean, hostId: at } : clean;
+    const at = explicit === undefined ? hostNow() : explicit;
+    return { ...args, hostId: at ?? ownHostId() };
   };
   const requestOnHost = (command, args, options) => request(command, withHost(args), options);
   // extra: 操作の入力ではなく、送り先の接続に渡す外側の欄（状態の操作の workspaceId。core/remote/browser-workspace.mjs の resolveStatusWorkspace）
-  const invoke = (op, args = {}, extra = {}, options) => request('invoke', { ...extra, op, args }, options);
-  // ほかのホストの操作（U-4-3）。ルーターが外側の hostId で振り分け、送る前に外す（web/host-router.mjs）。自分のホストの ID・空は今の口
-  const invokeOn = (hostId, op, args = {}, extra = {}, options) => (hostId && !isOwnHost(hostId)
-    ? request('invoke', { ...extra, op, args, hostId }, options)
-    : request('invoke', { ...extra, op, args }, options));
+  const invokeOn = (at, op, args = {}, extra = {}, options) => request('invoke', withHost({ ...extra, op, args }, at), options);
+  const invoke = (op, args, extra, options) => invokeOn(undefined, op, args, extra, options);
   const routing = {
     recheckEndpoint: id => request('compatEndpointRecheck', { id }),
     loadEfforts: args => request('efforts', withHost(args)),

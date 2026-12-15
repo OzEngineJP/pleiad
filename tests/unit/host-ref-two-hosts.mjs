@@ -132,8 +132,12 @@ export default async function (t) {
     t.ok('H: 面のホスト（OTHER）に束縛した口の操作は OTHER へ届き、手元へは行かない',
       other.map(c => c.command).join() === 'suggestTitle,runShell' && own.length === 0, JSON.stringify({ own, other }));
     const onOwn = createChannelActions(router.requestHost, { hostId: OWN });
-    await onOwn.suggestTitle('zz99').catch(() => {});
-    t.ok('H: 自分のホストに束縛した口の操作は、OTHER へ漏れない', other.length === 2, JSON.stringify({ own, other }));
+    await onOwn.suggestTitle('zz99');
+    await onOwn.requestAttachment('attachStart', { sessionId: SAME });
+    await onOwn.invokeOn(OWN, 'brain.wakeCancel', { botId: 'b', id: 'w' });
+    t.ok('H: 自分のホストの題・添付・予約の取り消しは、ほかのホストを開いていても手元だけに届く',
+      own.map(c => c.command).join() === 'suggestTitle,attachStart,invoke' && own[2].args.op === 'brain.wakeCancel'
+      && own.every(c => !('hostId' in c.args)) && other.length === 2, JSON.stringify({ own, other }));
     // 宛先を決められない口（SAME は両方が持つ）から出した操作は、どちらへも送らない
     router.setCurrent(OWN, null);
     const loose = createChannelActions(router.requestHost);

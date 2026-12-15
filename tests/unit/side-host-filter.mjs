@@ -439,7 +439,7 @@ export default async function (t) {
         ? actionsForHost.invokeOn(viewHostId, op, args)
         : actionsForHost.invoke(op, args)),
     };
-    // チャンネルの設定（DM）の保存: studio 表示中に手元 DM を保存 → hostId なし（手元）へ送る。逆も
+    // チャンネルの設定（DM）の保存は今の表示にかかわらず、その DM のホストへ送る
     {
       const dmForm = (channel) => ({ name: channel.name, purpose: '', cwd: '', members: [], memo: channel.memo, notify: true });
       const localDm = { id: 'dm1', kind: 'dm', name: 'Owl', hostId: OWN, memo: '' };
@@ -450,7 +450,7 @@ export default async function (t) {
       const updates = sent.filter((s) => s.op === 'channels.update');
       t.ok('ほかのホストを開いたまま手元の DM 設定を保存すると手元へ送り、逆も外側の hostId でそのホストへ送る',
         updates.length === 2
-        && !('hostId' in updates[0]) && !('hostId' in updates[0].args) && updates[0].args.channelId === 'dm1'
+        && updates[0].hostId === OWN && !('hostId' in updates[0].args) && updates[0].args.channelId === 'dm1'
         && updates[1].hostId === STUDIO && !('hostId' in updates[1].args) && updates[1].args.channelId === 'dm2', JSON.stringify(updates));
     }
 
@@ -532,7 +532,7 @@ export default async function (t) {
     t.ok('投稿検索は手元のまま、ルーティンの一時停止は行のホストへ送る',
       Boolean(searchCall) && !('hostId' in searchCall) && !('hostId' in searchCall.args)
       && pauseCalls.some((s) => s.hostId === STUDIO && s.args.routineId === 'r_remote')
-      && pauseCalls.some((s) => !('hostId' in s) && s.args.routineId === 'r_local'),
+      && pauseCalls.some((s) => s.hostId === OWN && !('hostId' in s.args) && s.args.routineId === 'r_local'),
       JSON.stringify({ searchCall, pauseCalls }));
   } finally {
     menuEnv.restore();

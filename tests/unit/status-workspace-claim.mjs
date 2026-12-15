@@ -108,7 +108,7 @@ async function body(t) {
     await channelActions.invokeOn('peer', 'channels.list', {});
     t.ok('invokeOn は外側の欄を envelope に載せ、op の入力には混ぜない',
       same(sent[0], { command: 'invoke', args: { workspaceId: null, op: 'statuses.rename', args: { from: 'a', to: 'b', repair: true }, hostId: 'peer' } })
-      && same(sent[1], { command: 'invoke', args: { workspaceId: 'tenant-a', op: 'statuses.list', args: {} } })
+      && same(sent[1], { command: 'invoke', args: { workspaceId: 'tenant-a', op: 'statuses.list', args: {}, hostId: OWN } })
       && same(sent[2], { command: 'invoke', args: { op: 'channels.list', args: {}, hostId: 'peer' } }), JSON.stringify(sent));
   } finally {
     // このモジュールは画面全体で 1 つの状態を持つ。ほかの suite を個人のワークスペースに戻しておく

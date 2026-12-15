@@ -58,7 +58,7 @@ export const CHANNEL_EVENTS = new Set([
 
 import { createRoutineSheet } from './routine-sheet.mjs';
 import { normalizeRoutineHost } from './routine-store.mjs';
-import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { hostOrOwnOrNull, isOwnHost, ownHostId as localHostId, ownHostIdOrNull } from '../host-ref.mjs';
 
 /** チャンネルの出来事のうち、開いているチャンネル・スレッドの面（feed・thread）が、そのホストのものだけを受けるもの */
 const VIEW_SCOPED_EVENTS = new Set(['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged', 'botNextActionsChanged']);
@@ -72,7 +72,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const host = { ...services };
   let viewHostId = null;
   // invoke ではない口（watch・シェル・モデル・添付など）も、見ている面のホストへ向ける。
-  // 束縛しないと、ルーターが知らないスレッドの会話・チャンネル id を手元とみなす
+  // スレッドの会話やチャンネルの ID だけではルーターが宛先を決められない
   if (typeof host.forHost === 'function') {
     const bound = host.forHost(() => viewHostId);
     const { invoke: _invoke, invokeOn: _invokeOn, forHost: _forHost, scheduleEnvironment: _scheduleEnvironment, ...routedActions } = bound;
@@ -87,14 +87,12 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.invokeBase = invokeBase;
   // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
   host.invokeOn = (hostId, op, args = {}, extra = {}, options) => {
-    if (!hostId || isOwnHost(hostId)) return invokeBase(op, args, extra, options);
+    if (hostId == null || isOwnHost(hostId)) return invokeBase(op, args, { ...extra, hostId: hostId ?? localHostId() }, options);
     if (invokeOnBase) return invokeOnBase(hostId, op, args, extra, options);
     if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args, options);
     throw new Error(`No remote transport for host "${hostId}"`);
   };
-  host.invoke = (op, args = {}, options) => (viewHostId && !isOwnHost(viewHostId)
-    ? host.invokeOn(viewHostId, op, args, {}, options)
-    : invokeBase(op, args, {}, options));
+  host.invoke = (op, args = {}, options) => host.invokeOn(viewHostId, op, args, {}, options);
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
   // 「bot を使う」の確認は、その操作が書くホストの設定で行う（ほかのホストに作る bot・ルーティン、ほかのホストのチャンネルへの投稿）
@@ -682,10 +680,7 @@ export function mountClientChannels(ports) {
         sessionTitle: (sessionId) => (remoteHost() ? '' : originTitle(state, sessionId)),
         ensureRows: (ids) => (remoteHost() ? Promise.resolve(false) : ensureListRows(ids)),
         ...o,
-        invoke: (op, args, options) => {
-          const at = remoteHost();
-          return at && o.invokeOn ? o.invokeOn(at, op, args, {}, options) : conversationSupport.invoke(op, args, options);
-        },
+        invoke: (op, args, options) => o.invokeOn(remoteHost(), op, args, {}, options),
         login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す
         openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null, { sessionId: inst.sessionId() ?? undefined })),
