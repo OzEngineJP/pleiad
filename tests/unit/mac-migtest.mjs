@@ -199,6 +199,58 @@ export default async function (t) {
   const scriptsOk = ['build.mjs', 'runner.mjs', 'serve-feed.mjs', 'lib.mjs'].every(file => syntaxOk(path.join(root, 'scripts', 'mac-migtest', file)));
   t.ok('作りのスクリプトが構文として通る', scriptsOk && syntaxOk(path.join(root, 'scripts', 'mac-migtest', 'legacy-parent.cjs')) && syntaxOk(path.join(root, 'scripts', 'mac-migtest', 'migtest-mode.cjs')) && syntaxOk(path.join(root, 'scripts', 'mac-migtest', 'summary.mjs')));
 
+  // migtest-mode の段の判定: 本物の橋の check は、管理者が要るとき offer の代わりに blocked を返す。
+  // その実際の戻り値で、download を呼ばないこと（誤って落とさない）・案内済みを成功にしないこと・通常の更新は落とすことを見る
+  const modeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-migtest-mode-'));
+  const adminDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-migtest-admin-'));
+  try {
+    // migtest-mode は electron などを読み込むので、その場限りの模擬の包みを置いて読む（本物の読み込みは変えない）
+    copyInto(modeDir, ['scripts/mac-migtest/migtest-mode.cjs']);
+    fs.writeFileSync(path.join(modeDir, 'package.json'), '{"name":"mac-migtest-mode-fixture","version":"1.0.1"}');
+    fs.writeFileSync(path.join(modeDir, 'scripts', 'mac-migtest', 'mac-bridge.cjs'), 'module.exports = {};');
+    const stub = (name, body) => {
+      const dir = path.join(modeDir, 'node_modules', name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'index.js'), body);
+    };
+    stub('electron', 'module.exports = { app: {}, safeStorage: {} };');
+    stub('electron-updater', 'module.exports = { autoUpdater: {} };');
+    const { bridgeStage } = require(path.join(modeDir, 'scripts', 'mac-migtest', 'migtest-mode.cjs'));
+
+    const home = path.join(adminDir, 'home');
+    const appPath = bridge.homeInstallPath(home);
+    fs.mkdirSync(path.join(appPath, 'Contents'), { recursive: true });
+    fs.writeFileSync(path.join(appPath, 'Contents', 'Info.plist'), `<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>${MIGTEST.oldId}</string><key>CFBundleShortVersionString</key><string>1.0.1</string><key>CFBundleExecutable</key><string>PleiadMigTest</string></dict></plist>`);
+    const owner = fs.lstatSync(appPath).uid;
+    const zip = path.join(adminDir, 'new200.zip');
+    fs.writeFileSync(zip, 'zip body');
+    const prepared = { bridgeFeed: async () => ({ text: lib.feedYaml({ version: '2.0.0', zipName: lib.feedZipName('new200'), zipFile: zip, bundleId: MIGTEST.newId }), baseUrl: lib.fakeFeedBaseUrl }) };
+    const make = (over = {}) => bridge.createMacBridge({
+      pkg: { macBridge: { bundleId: MIGTEST.newId, teamId: MIGTEST.teamId } }, version: '1.0.1', appPath,
+      supportDir: path.join(adminDir, 'support'), feedFile: path.join(adminDir, 'app-update.yml'),
+      platform: 'darwin', arch: 'arm64', home, uid: owner, log: () => {}, ...over,
+    });
+    const blocked = await make({ uid: owner + 1 }).check(prepared);
+    t.ok('本物の橋は、管理者が要る入れ先の check で offer ではなく { blocked: true, reason: admin } を返す', blocked?.blocked === true && blocked.reason === 'admin' && blocked.version === '2.0.0' && blocked.guided === true);
+    const downloadCalls = [];
+    const adminStage = await bridgeStage({ check: async () => blocked, download: async offer => { downloadCalls.push(offer); return { version: offer.version }; } }, prepared);
+    t.ok('管理者が要る戻り値では download を呼ばず、案内の段で成功する（誤って落とさない）', downloadCalls.length === 0 && adminStage.phase === 'admin-guidance' && adminStage.ok === true && adminStage.guided === true && adminStage.version === '2.0.0');
+    const alreadyBlocked = await make({ uid: owner + 1 }).check(prepared);
+    const alreadyCalls = [];
+    const alreadyStage = await bridgeStage({ check: async () => alreadyBlocked, download: async offer => { alreadyCalls.push(offer); } }, prepared);
+    t.ok('同じ版の案内済み（guided でない）は download を呼ばず、成功にもしない', alreadyBlocked?.blocked === true && alreadyBlocked.guided === false && alreadyCalls.length === 0 && alreadyStage.phase === 'admin-guidance' && alreadyStage.ok === false && alreadyStage.guided === false);
+    const offer = await make().check(prepared);
+    const normalCalls = [];
+    const normalStage = await bridgeStage({ check: async () => offer, download: async o => { normalCalls.push(o); return { version: o.version, appPath: '/staged' }; } }, prepared);
+    t.ok('通常の更新（管理者が要らない）は offer をそのまま download へ渡し、取った版を返す', offer?.version === '2.0.0' && offer.blocked === undefined && normalCalls.length === 1 && normalCalls[0] === offer && normalStage.phase === 'download' && normalStage.staged.version === '2.0.0');
+    const noOfferCalls = [];
+    const noOfferStage = await bridgeStage({ check: async () => null, download: async o => { noOfferCalls.push(o); } }, prepared);
+    t.ok('申し出も止まりも無ければ download を呼ばず、no-offer で失敗する', noOfferCalls.length === 0 && noOfferStage.phase === 'no-offer' && noOfferStage.ok === false);
+  } finally {
+    fs.rmSync(modeDir, { recursive: true, force: true });
+    fs.rmSync(adminDir, { recursive: true, force: true });
+  }
+
   // 結果の要約: 項目・確かめ 1 つずつ・片付けの警告が出る。片付けの失敗があっても確かめの結果が残る
   const { renderSummary, renderMissing } = await import(pathToFileURL(path.join(root, 'scripts', 'mac-migtest', 'summary.mjs')).href);
   const rendered = renderSummary({ results: [

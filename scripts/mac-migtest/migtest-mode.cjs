@@ -125,6 +125,20 @@ function localisingFetch(url, options) {
   return fetch(local, options);
 }
 
+/**
+ * check の戻り値から次の段を決めて行う。戻り値は普通の申し出か、管理者が要るときの { blocked: true, ... }。
+ * blocked のときは download を呼ばない。案内を出した（guided）ときだけ成功で、案内済みは成功にしない。
+ */
+async function bridgeStage(instance, prepared) {
+  const offer = await instance.check(prepared, { allowPrerelease: false });
+  if (offer?.blocked) {
+    const guided = offer.guided === true;
+    return { phase: 'admin-guidance', ok: offer.reason === 'admin' && guided, version: offer.version, guided };
+  }
+  if (!offer) return { phase: 'no-offer', ok: false };
+  return { phase: 'download', ok: true, offer, staged: await instance.download(offer) };
+}
+
 async function bridge(file) {
   await app.whenReady();
   const pkg = require('../package.json');
@@ -138,13 +152,10 @@ async function bridge(file) {
   const response = await fetch(`${LOCAL_FEED_ORIGIN}pleiad-mac.yml`);
   if (!response.ok) return finish(file, { ok: false, phase: 'feed', error: `HTTP ${response.status}` }, 1);
   const prepared = { bridgeFeed: async () => ({ text: await response.text(), baseUrl: BRIDGE_FEED_URL }) };
-  const offer = await instance.check(prepared, { allowPrerelease: false });
-  if (!offer) {
-    if (instance.blocked?.reason === 'admin') return finish(file, { ok: true, phase: 'admin-guidance', version: instance.blocked.version, guided: instance.blocked.guided === true }, 0);
-    return finish(file, { ok: false, phase: 'no-offer' }, 1);
-  }
   try {
-    const staged = await instance.download(offer);
+    const stage = await bridgeStage(instance, prepared);
+    if (stage.phase !== 'download') return finish(file, stage, stage.ok ? 0 : 1);
+    const staged = stage.staged;
     writeJson(file, { phase: 'downloaded', version: staged.version });
     const child = await instance.launchSwap();
     writeJson(file, { phase: 'launched', version: staged.version, pid: child?.pid ?? null });
@@ -187,4 +198,4 @@ function runMigtestMode(argv) {
   });
 }
 
-module.exports = { isMigtestMode, runMigtestMode };
+module.exports = { isMigtestMode, runMigtestMode, bridgeStage };
