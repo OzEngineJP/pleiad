@@ -14,7 +14,7 @@
 - 最新の `main` から作業ごとにブランチと worktree を作る: `git worktree add -b fix/<作業名> <メインの作業ディレクトリ>/temporary/worktrees/<作業名> main`。実装・試験・コミットは worktree の中で行い、依頼に要る変更だけを、対象を明示してステージする。
 - `node_modules` は worktree の中で `npm ci` する。ジャンクション・シンボリックリンクで本体や別の worktree の `node_modules` に張らない（リンクが 1 本でも残ったまま worktree を消すと、Windows の Git はリンク先の本体の中身まで消す）。electron-builder でパッケージを作るときも同じ。
 - 検証が通ったらコミットする。手元の `main` は **origin/main に追いつかせるだけ**で、`main` へ直接 commit・merge・reset しない（`.githooks/reference-transaction` が断る）。取り込みは worktree のブランチを push して PR を出し、PR の速い検査が通ったら merge queue に入れる。入った後の完了確認は `node scripts/pr-wait.mjs <番号>`（main に入るか、queue から外れた理由が分かるまで待つ）で行い、そのあと `main` で `git pull --ff-only`。直接 `HEAD:main` へは push せず、PR を使う。直前に `origin/main` が進んでいれば worktree に取り込んで検証し直す。意図の分からない競合はユーザーに聞く。push はユーザーに頼まれたときだけ。リリースは `node scripts/release-bump.mjs <版> [--from <ブランチ>]`（`docs/desktop-releases.md`）。断られたら、決まりを回避する `PLEIAD_MAIN_UPDATE=1` を付けず、この手順に直す。
-- 終わったら worktree とブランチを消す（ブランチは `git branch -d`。強制しない）。worktree を消すときは、Pleiad が作ったもの（`ply-…`）は Pleiad の worktree の片付け（`worktrees.discard`）を、それ以外は `node scripts/worktree-remove.mjs <worktree> [--force]`（中のリンクを全部外し、残れば消さずに止まる）を使う。素の `git worktree remove`・`Remove-Item -Recurse`・`rm -rf` で worktree を消さない。報告は、変更・検証結果・コミット・main への反映・サーバーの状態と、残った手順とその理由。
+- 終わったら worktree とブランチを消す（ブランチは `git branch -d`。強制しない）。worktree を消すときは、Pleiad の管理下かどうかを作業場所の台帳で確認し、登録されているものは `worktrees.discard` を、それ以外は `node scripts/worktree-remove.mjs <worktree> [--force]`（中のリンクを全部外し、残れば消さずに止まる）を使う。素の `git worktree remove`・`Remove-Item -Recurse`・`rm -rf` で worktree を消さない。報告は、変更・検証結果・コミット・main への反映・サーバーの状態と、残った手順とその理由。
 
 ## 構成
 

@@ -112,7 +112,9 @@ export default async function (t) {
 
     // ---- 子の作業場所: 準備中・完了・片付け
     const prepared = await host.createForTask({ cwd: repo, owner: 'owner', taskId: 'task-1' });
-    t.ok('子の作業場所: 専用ブランチ・cwd', prepared.ok && /^pleiad\/ply-/.test(prepared.entry.branch) && prepared.cwd === prepared.entry.path);
+    t.ok('子の作業場所: 専用ブランチ・cwd', prepared.ok && prepared.cwd === prepared.entry.path
+      && /^pleiad-[0-9a-f]{4}$/.test(prepared.entry.id) && prepared.entry.branch === `pleiad/${prepared.entry.id}`
+      && sh(prepared.cwd, 'branch', '--show-current') === prepared.entry.branch);
     t.ok('子を台帳に載せる前（準備中）は、片付けの掃除でも消えない（task:starting）', (await host.sweep()).every((x) => x.action !== 'removed' || x.id !== prepared.entry.id) && (await exists(prepared.entry.path)));
     taskRows = [{ taskId: 'task-1', status: 'running', cwd: prepared.cwd, sessionId: 'child-1', pendingMessages: 0 }];
     sessions.set('child-1', { cwd: prepared.cwd });

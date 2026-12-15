@@ -1,4 +1,4 @@
-// worktree を安全に消す。Pleiad が作ったもの（ply-…）は Pleiad の片付け（worktrees.discard）を使い、それ以外はこれを使う。
+// worktree を安全に消す。Pleiad の管理下かどうかを作業場所の台帳で確認し、登録されているものは worktrees.discard を使い、それ以外はこれを使う。
 //
 //   node scripts/worktree-remove.mjs <worktree のパス> [--force]
 //
