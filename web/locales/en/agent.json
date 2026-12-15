@@ -2185,7 +2185,6 @@
         "folderPath": "Absolute path of the folder.",
         "folderAccess": "rw (can write; default) or ro (read only).",
         "sendToOthers": "Whether the bot may send messages to other conversations.",
-        "sendTargets": "Deprecated. Accepted for compatibility and ignored.",
         "pulse": "Heartbeat settings (only the fields you pass change). on defaults to true. When an AI asks to turn it on or make it more frequent, it needs approval (the bot then acts by itself).",
         "pulseOn": "Turn the heartbeat on (true) or off (false).",
         "pulseEveryMin": "The default heartbeat interval in minutes (5-60, default 10).",

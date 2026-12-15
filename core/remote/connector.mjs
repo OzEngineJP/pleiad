@@ -1222,19 +1222,6 @@ export function createRemoteHost({
     /** この端末の AI からの依頼を受けてよいか（agent-port が使う） */
     agentAllowed: deviceId => agentAllowed(deviceCache.get(String(deviceId ?? ''))),
 
-    /**
-     * この端末から任された作業をすべて止める（人だけ。server の setRemoteDeviceAgent）。
-     * 端末ごとの「AI からの依頼を受ける」は無くした。止めたくなければ、端末を取り消すか受付を切る
-     */
-    async setDeviceAgent(id, { stopAll } = {}) {
-      id = String(id ?? '');
-      const d = deviceCache.get(id);
-      if (!d) throw new Error(t('remote.pairing.requestGone'));
-      if (stopAll === true) await agent?.stopTasks?.(id);
-      queueStatus();
-      return publicDevice(d, channels.get(id)?.size ?? 0, notifyKeys.has(id), agent?.stats?.(id));
-    },
-
     // ── スマホへの通知 ───────────────────────────────
 
     /** 端末の画面から来た接続（forward.mjs が付ける x-pleiad-device）の端末。一覧にあるものだけ。 */

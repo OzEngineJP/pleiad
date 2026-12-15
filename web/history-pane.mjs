@@ -388,7 +388,6 @@ export function createHistoryPane(hooks) {
         if (c.id && (!readonly || linkCards)) toolCardMap().set(c.id, card);
         return card;
       });
-      if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null, { projectTool: historyBodies, deferred: true, deferInput: true }));
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
       if (m.text) historyBodies.assistant(node, m.text, refs);
     }

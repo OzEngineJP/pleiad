@@ -54,7 +54,7 @@ export default function (t) {
     t.ok("Stop フックの続きの assistant 行に印が付く（調べものだけの続き）", followUps.size === 5 && last.text === "ナレッジ化対象なし" && last.stopHookFollowUp === true,
       JSON.stringify({ size: followUps.size, last }));
     t.ok("報告には印が付かない", messages.find((m) => m.text === REPORT)?.stopHookFollowUp === undefined);
-    t.ok("続きのツール呼び出しにも印が付く", messages.find((m) => m.tools?.includes("ToolSearch"))?.stopHookFollowUp === true);
+    t.ok("続きのツール呼び出しにも印が付く", messages.find((m) => m.toolCalls?.some((call) => call.name === "ToolSearch"))?.stopHookFollowUp === true);
     t.ok("委譲の結果は報告（「ナレッジ化対象なし」ではない）", finalReply(messages) === REPORT, JSON.stringify(finalReply(messages)));
 
     // 同じ会話の次の回（pleiad_task_send）: 新しい依頼の後の返答には印が付かず、そのまま結果になる

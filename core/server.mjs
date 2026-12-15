@@ -35,7 +35,7 @@ import { inspect, isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { channelThreadScopes } from './bots/todo-scope.mjs';
-import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
+import { judgeDifficulty, JUDGE_USE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
@@ -2643,22 +2643,6 @@ async function secretsChanged(change = {}) {
   if ((change.layers ?? []).includes('account') && !change.synced && !change.use) {
     for (const fn of accountSecretsListeners) { try { fn(); } catch {} }
   }
-}
-/**
- * 古い口（setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
- * 移行を保留している間は古い置き場へ直に書く。key が null なら使わない
- */
-async function legacyUseKey(use, service, key) {
-  if (!(await apiKeys.migrated())) {
-    const store = compatSecrets;
-    const name = `delegation-routing:${service}`;
-    if (key) await store.set(name, { key }); else await store.delete(name);
-    return;
-  }
-  if (!key) { await apiKeys.setUse(use, null); return; }
-  const provider = 'openrouter';
-  const id = await apiKeys.findByValue(provider, key) ?? (await apiKeys.add({ provider, label: '', key })).id;
-  await apiKeys.setUse(use, id);
 }
 const routingUsage = createUsageMonitor({
   backends: listAutomaticDelegationBackends,
@@ -15002,10 +14986,7 @@ wss.on("connection", (ws, req) => {
         case 'plusProfileSet':
           return reply(true, await plusProfile.setName({ displayName: msg.args?.displayName }));
         case 'remotePcWorkspaces': {
-          const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
-          // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る（ルーターは args.hostId を宛先として外すので、hostId では PC の ID が届かない）。
-          // hostId は、ルーターを通らない古い画面の互換のためだけに受ける
-          const hostId = pcHostId !== undefined ? pcHostId : legacyHostId;
+          const { pcHostId: hostId, tenantId, enabled } = args ?? {};
           if (!plusSession.snapshot().signedIn || typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) {
             return reply(false, t('remote.pcWorkspacesInvalid'));
           }
@@ -15258,9 +15239,6 @@ wss.on("connection", (ws, req) => {
           return reply(true, await remote.approve(msg.args?.id));
         case 'remotePairingDeny':
           return reply(true, withResident(await remote.deny(msg.args?.id)));
-        case 'remoteDevices':
-          return reply(true, await remote.devices());
-
         // 通知。この PC の設定とスマホの一覧は設定 › 通知。スマホの通知鍵と設定の登録は、端末の画面（中継越し）からだけ
         case 'notifyStatus':
           return await viaOp('notify.status');
@@ -15286,12 +15264,6 @@ wss.on("connection", (ws, req) => {
           return reply(true, withResident(await remote.resumePlusRequests()));
         case 'plusHostRebind':
           return reply(true, withResident(await remote.plusHostRebind()));
-        // この端末から任された作業をすべて止める（人だけ。docs/specs/remote-relay.md）。端末ごとの許可は無くした
-        case 'setRemoteDeviceAgent': {
-          const a = msg.args ?? {};
-          return reply(true, await remote.setDeviceAgent(a.id, { ...(a.stopAll === true ? { stopAll: true } : {}) }));
-        }
-
         // Claude のアカウント（会話ごとに選ぶ）。返すのは名前と専用フォルダのログインの有無だけ
         // 互換の接続先（core/compat-endpoints.mjs）。キーは返さない。確認の失敗は例外ではなく { ok: false, error, lines } で返す（理由の行を画面に出すため）
         case 'compatEndpoints':
@@ -15515,16 +15487,6 @@ wss.on("connection", (ws, req) => {
         // 移行の案内。{ keep: キーの id }（ほかの同じプロバイダーのキーをまとめる）か { keep: null }（このままにする）。どちらでも案内は二度と出ない
         case 'resolveApiKeyGuide':
           return reply(true, await apiKeys.resolveGuide(msg.args?.keep ?? null));
-        // 古い版の口（自動選択のキー）。設定 › API キーへ移した後の互換で、同じ値のキーがあればそれを、無ければ登録して、使うキーに選ぶ。後片付けで外す
-        case 'setDelegationRoutingKey':
-        case 'deleteDelegationRoutingKey': {
-          const service = String(msg.args?.service ?? '');
-          if (service !== JUDGE_SERVICE) throw new Error(t('routing.key.unknownService', { service }));
-          const key = msg.command === 'setDelegationRoutingKey' ? normalizeKey(msg.args?.key) : null;
-          if (msg.command === 'setDelegationRoutingKey' && !key) throw new Error(t('routing.key.invalid'));
-          await legacyUseKey(JUDGE_USE, service, key);
-          return reply(true, await delegationRoutingState());
-        }
         case "resolvePermission": {
           const { id, allow, always, scope, message, messageKey, answers, annotations, response, receipt, editedInput } = msg.args ?? {};
           const w = runtime.waiting.get(id);

@@ -19,9 +19,6 @@ object PlusAuth {
     /** The redirect_uri sent to the login page — also used as the token exchange's redirectUri on either way back. */
     const val CALLBACK_URL = "https://account.pleiad.dev/app/callback"
 
-    /** The fallback way back when the App Link cannot be verified (page shows "back to the app" as pleiad://auth?…). */
-    const val FALLBACK_URL = "pleiad://auth"
-
     fun b64url(b: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(b)
 
     fun randomToken(random: SecureRandom = SecureRandom()): String {
