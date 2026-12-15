@@ -5,7 +5,9 @@ import { chromium } from 'playwright-core';
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 try {
   const page = await browser.newPage();
-  await page.addStyleTag({ path: fileURLToPath(new URL('../../web/tokens.css', import.meta.url)) });
+  for (const file of ['tokens.css', 'style.css', 'context.css']) {
+    await page.addStyleTag({ path: fileURLToPath(new URL(`../../web/${file}`, import.meta.url)) });
+  }
   for (const width of [1280, 700]) {
     await page.setViewportSize({ width, height: 800 });
     for (const theme of ['light', 'dark']) {
@@ -13,15 +15,34 @@ try {
         const root = document.documentElement;
         root.dataset.theme = theme;
         const style = getComputedStyle(root);
+        // 状態ごとに別のボタンを作り、切り替えアニメーションの途中の色を拾わない。
+        function switchColors(checked) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'cx-sw';
+          button.setAttribute('role', 'switch');
+          button.setAttribute('aria-checked', String(checked));
+          document.body.append(button);
+          const track = getComputedStyle(button).backgroundColor;
+          const thumb = getComputedStyle(button, '::after').backgroundColor;
+          button.remove();
+          return { track, thumb };
+        }
+        const on = switchColors(true);
+        const off = switchColors(false);
+        const colors = {
+          'オンのトラック': on.track, 'オンの丸': on.thumb,
+          'オフのトラック': off.track, 'オフの丸': off.thumb,
+        };
         // 色の表記に依存せず、ブラウザーで不透明な sRGB の各成分を得る。
         const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
         ctx.globalCompositeOperation = 'copy';
-        function luminance(token) {
+        function luminance(name) {
           ctx.fillStyle = 'transparent';
-          ctx.fillStyle = style.getPropertyValue(token);
+          ctx.fillStyle = colors[name] ?? style.getPropertyValue(name);
           ctx.fillRect(0, 0, 1, 1);
           const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-          if (a !== 255) throw new Error('不透明な色が必要です: ' + token);
+          if (a !== 255) throw new Error('不透明な色が必要です: ' + name);
           function linear(value) {
             const c = value / 255;
             return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -40,13 +61,13 @@ try {
           checkContrast('--ink-weak', surface, 4.5);
           checkContrast('--fill-checkbox-off', surface);
           checkContrast('--fill-checkbox-on', surface);
-          if (theme === 'light') checkContrast('--fill-primary', surface);
+          if (theme === 'light') checkContrast('オンのトラック', surface);
         }
         checkContrast('--on-fill', '--fill-checkbox-on');
         // スイッチの状態はライトでは塗りの差、ダークでは丸の位置で示す。
-        checkContrast('--on-fill', '--fill-primary');
-        if (theme === 'light') checkContrast('--fill-primary', '--fill-off');
-        else checkContrast('--on-fill', '--fill-off');
+        checkContrast('オンの丸', 'オンのトラック');
+        if (theme === 'light') checkContrast('オンのトラック', 'オフのトラック');
+        else checkContrast('オフの丸', 'オフのトラック');
       }, theme);
       console.log(`PASS: ${width}px ${theme}`);
     }
