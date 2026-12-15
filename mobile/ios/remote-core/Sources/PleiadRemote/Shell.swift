@@ -56,9 +56,9 @@ public enum ShellBridge {
     }
     public static func hostScript(template: String, info: JSON, origin: String, receiver: String) -> String {
         template
-            .replacingOccurrences(of: "__PLY_ORIGIN__", with: JSON.string(origin).serialized)
-            .replacingOccurrences(of: "__PLY_RECEIVER__", with: JSON.string(receiver).serialized)
-            .replacingOccurrences(of: "__PLY_INFO__", with: info.serialized)
+            .replacingOccurrences(of: "__PLEIAD_ORIGIN__", with: JSON.string(origin).serialized)
+            .replacingOccurrences(of: "__PLEIAD_RECEIVER__", with: JSON.string(receiver).serialized)
+            .replacingOccurrences(of: "__PLEIAD_INFO__", with: info.serialized)
     }
     public static func deliver(receiver: String, message: JSON) -> String {
         let name = JSON.string(receiver).serialized

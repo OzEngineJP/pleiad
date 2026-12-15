@@ -254,7 +254,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func remoteScript() -> String? {
-        guard let file = Bundle.main.url(forResource: "plyremote", withExtension: "js"),
+        guard let file = Bundle.main.url(forResource: "pleiad-remote", withExtension: "js"),
               let template = try? String(contentsOf: file, encoding: .utf8) else { return nil }
         let rec = try? device.store.host(hostId, via: via)
         let name = rec.map { $0.label.isEmpty ? $0.hostName : $0.label } ?? ""

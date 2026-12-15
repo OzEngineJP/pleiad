@@ -37,7 +37,7 @@ export const inMobileShell = (remote = remoteBridge(globalThis.window)) => remot
  */
 export const shellPassesVoice = (remote = remoteBridge(globalThis.window)) => !inMobileShell(remote) || remote.voice === true;
 
-/** チャンネルの通話でカメラを許す殻の印（plyRemote.call）。HostActivity.kt・plyremote.js が付ける */
+/** チャンネルの通話でカメラを許す殻の印（plyRemote.call）。HostActivity.kt・pleiad-remote.js が付ける */
 export const SHELL_CALL_CAMERA = 2;
 
 /**

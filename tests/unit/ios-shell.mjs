@@ -1,6 +1,6 @@
 // iOS の殻が共通画面へ渡す API と、ホストの JS の実際の振る舞い（Xcode 不要）。
 import fs from 'node:fs';
-import vm from 'node:vm';
+import { runIOSHostScript } from '../lib/ios-host-script.mjs';
 import { fileURLToPath } from 'node:url';
 
 export const name = 'ios-shell';
@@ -9,11 +9,8 @@ const read = p => fs.readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8'
 const APP = 'mobile/ios/App/App';
 
 export default async function (t) {
-  const template = read(`${APP}/plyremote.js`);
   const info = { hostId: 'host', hostName: '机"\n</script>', relay: 'https://relay.example', device: 'iPad' };
-  const source = template.replaceAll('__PLY_ORIGIN__', JSON.stringify('http://127.0.0.1:51234'))
-    .replaceAll('__PLY_RECEIVER__', JSON.stringify('__receive')).replaceAll('__PLY_INFO__', JSON.stringify(info));
-  function run(w) { vm.runInNewContext(source, { window: w }); }
+  function run(w) { runIOSHostScript(w, 'http://127.0.0.1:51234', '__receive', info); }
   function load({ origin = 'http://127.0.0.1:51234', frame = false, opener = false } = {}) {
     const sent = [];
     const w = { origin, opener, webkit: { messageHandlers: { plyRemoteBridge: { postMessage: s => sent.push(JSON.parse(s)) } } } };
