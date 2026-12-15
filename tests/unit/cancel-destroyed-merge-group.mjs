@@ -115,6 +115,30 @@ export default async function (t) {
       && mergeState(null) === 'unknown');
   }
 
+  // 一覧の件数がずれたときは、再取得した明細だけを使う。
+  for (const [label, pages, expected, reads] of [
+    ['一時的な不足から回復', [{ total_count: 1, workflow_runs: [] }], 'cancelled', 2],
+    ['読み直しで候補が消えた', [{ total_count: 2, workflow_runs: [oldRun()] }, { total_count: 0, workflow_runs: [] }], 'noop', 2],
+    ['不足が続く', Array(2).fill({ total_count: 2, workflow_runs: [oldRun()] }), 'skipped', 2],
+    ['総数を超える明細が続く', Array(2).fill({ total_count: 0, workflow_runs: [oldRun()] }), 'skipped', 2],
+    ['ページ上限超過', [{ total_count: 101, workflow_runs: [oldRun()] }], 'skipped', 1],
+    ['再取得の応答が不正', [{ total_count: 2, workflow_runs: [oldRun()] }, null], 'error', 2],
+  ]) {
+    const api = fakeApi({ runs: [newRun(), oldRun()], refs: { [NEW_BRANCH]: { object: { sha: NEW_SHA } } } });
+    const get = api.get;
+    let count = 0;
+    api.get = async (p) => {
+      if (p.includes('status=in_progress') && count++ < pages.length) return pages[count - 1];
+      return get(p);
+    };
+    let outcome;
+    try { outcome = (await invoke(api)).outcome; } catch (err) {
+      if (err.message !== 'Unreadable in_progress runs') throw err;
+      outcome = 'error';
+    }
+    t.ok(label, outcome === expected && count === reads && api.posts.length === (expected === 'cancelled' ? 1 : 0));
+  }
+
   // ---- 全体: 必要な条件がそろうときだけ止める
   {
     const trigger = newRun();

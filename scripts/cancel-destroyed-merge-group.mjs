@@ -121,14 +121,25 @@ export async function cancelDestroyedMergeGroup({ get, post, repo, triggerRun, l
     return { outcome: 'skipped', cancelled, skipped };
   }
 
-  // active な merge_group run だけを読む。100 件を超える状態は稀なので、曖昧に一部だけ見て止めるより全体を残す。
+  // 状態の遷移で総数と明細がずれたら一度だけ読み直す。不完全な一覧では一件も止めない。
   const runs = [];
   for (const status of ACTIVE_RUN_STATUSES) {
-    const query = new URLSearchParams({ event: 'merge_group', status, per_page: '100' });
-    const list = await get(`/repos/${repo}/actions/workflows/${workflow.id}/runs?${query}`);
-    const page = list?.workflow_runs;
-    if (!Array.isArray(page) || !Number.isInteger(list?.total_count) || list.total_count > page.length) throw new Error(`Too many or unreadable ${status} runs`);
-    runs.push(...page);
+    const pageSize = 100;
+    const query = new URLSearchParams({ event: 'merge_group', status, per_page: String(pageSize) });
+    const readList = async () => {
+      const list = await get(`/repos/${repo}/actions/workflows/${workflow.id}/runs?${query}`);
+      if (!Array.isArray(list?.workflow_runs) || !Number.isSafeInteger(list.total_count) || list.total_count < 0) {
+        throw new Error(`Unreadable ${status} runs`);
+      }
+      return list;
+    };
+    let list = await readList();
+    if (list.total_count <= pageSize && list.total_count !== list.workflow_runs.length) list = await readList();
+    if (list.total_count > pageSize || list.total_count !== list.workflow_runs.length) {
+      skip(`incomplete ${status} runs: total=${list.total_count} received=${list.workflow_runs.length}`);
+      return { outcome: 'skipped', cancelled, skipped };
+    }
+    runs.push(...list.workflow_runs);
   }
   const unique = [...new Map(runs.map((run) => [run?.id, run])).values()];
   const expected = { workflowId: workflow.id, repo };

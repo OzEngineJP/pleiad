@@ -57,7 +57,7 @@ import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightly
 import { estimateTokens } from '../../web/token-estimate.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
 import { PlusError } from '../plus/client.mjs';
-import { turnBilling } from '../plus/turn-billing.mjs';
+import { botInternalBilling } from '../plus/turn-billing.mjs';
 import { PLUS_BACKEND_ID } from '../backends/agents.mjs';
 import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 
@@ -504,8 +504,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const row = configured && (Object.hasOwn(configured, 'workspaceId') || Object.hasOwn(configured, 'workspaceUnavailable'))
         ? configured
         : await bots.get({ botId }).catch(() => null);
-      const workspaceId = typeof row?.workspaceId === 'string' && row.workspaceId ? row.workspaceId : null;
-      cache.set(botId, turnBilling({ workspaceId, unavailable: row?.workspaceUnavailable === true || !row, bot: true, internal: true }));
+      cache.set(botId, botInternalBilling(row));
     }
     return cache.get(botId);
   }
