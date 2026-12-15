@@ -1294,6 +1294,11 @@ test.each<TimelineEventData>([
   if (screenshot) screenshot.setAttribute('loading', screenshot.loading);
   const view = render(<TimelineEvent event={event} screenshotUrl={screenshot?.getAttribute('src') ?? undefined} />);
   expect(view.container.firstChild).toEqual(old);
+  if (event.kind === 'settingsChange' && event.settingsChange?.changes?.some(change => change.field === 'backend')) {
+    fireEvent.click(view.container.querySelector('summary')!);
+    const details = view.container.querySelector('details[open] dl')!;
+    expect(details.textContent).not.toMatch(/中断|止め/);
+  }
 });
 
 test('browser handover displays a history line with the duration and a decorative icon', () => {
