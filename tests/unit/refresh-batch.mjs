@@ -65,6 +65,21 @@ export default async function (t) {
   assert.deepEqual(published.at(-1), [{ id: 'new' }]);
   t.ok('停止中は会話だけを読み、切り替え前の遅い応答では上書きしない', true);
 
+  const disconnected = Object.assign(new Error('disconnected'), { disconnected: true });
+  const retired = sync.refresh({ sessionsOnly: true });
+  sync.invalidate();
+  take('listSessions').reject(disconnected);
+  await retired;
+  assert.deepEqual(published.at(-1), [{ id: 'new' }]);
+  const current = sync.refresh({ sessionsOnly: true });
+  take('listSessions').reject(disconnected);
+  await assert.rejects(current, disconnected);
+  const failed = sync.refresh({ sessionsOnly: true });
+  sync.invalidate();
+  take('listSessions').reject(new Error('invalid reply'));
+  await assert.rejects(failed, /invalid reply/);
+  t.ok('切替で無効になった一覧の切断だけを取り消し扱いにし、現接続の失敗は返す', true);
+
   const queued = sync.scheduleRefresh();
   assert.equal(sync.scheduleRefresh(), queued);
   sync.dispose();

@@ -463,6 +463,43 @@ async function ask() {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
   return dialog;
 }
+test('a list returned after a local switch does not block the next switch from another window', async () => {
+  const controller = new AbortController();
+  const connected = wireWorkspaceReconnect({
+    doc: document, signal: controller.signal, hold: () => () => {}, reconnectPeers() {}, reconnect() {},
+  });
+  const beta = { ...acme, id: 'beta', name: 'Beta' };
+  const list = (current: string) => ({ current, items: [personal, acme, beta], key: 'user-1:' + current });
+  const reading = Promise.withResolvers<unknown>();
+  const requestWorkspace = vi.fn()
+    .mockResolvedValueOnce(list(personal.id))
+    .mockResolvedValueOnce({ ...list(acme.id), switchId: 1 })
+    .mockReturnValueOnce(reading.promise)
+    .mockResolvedValueOnce(list(beta.id));
+  const store = createWorkspaceSwitcher({ requestWorkspace });
+  const unsubscribe = store.subscribe(() => {});
+  try {
+    await store.refresh();
+    const selecting = store.select(acme.id);
+    await vi.waitFor(() => expect(store.getState().current).toBe(acme.id));
+    connected({ switchId: 1, workspaceId: acme.id });
+    await selecting;
+    expect(requestWorkspace).toHaveBeenCalledTimes(3);
+    reading.resolve(list(acme.id));
+    await store.refresh();
+    expect(store.getState().current).toBe(acme.id);
+    connected({ switchId: 2, workspaceId: beta.id });
+    expect(requestWorkspace).toHaveBeenCalledTimes(4);
+    await store.refresh();
+    expect(store.getState().current).toBe(beta.id);
+    expect(requestWorkspace).toHaveBeenCalledTimes(4);
+  } finally {
+    unsubscribe();
+    controller.abort();
+    resetWorkspaceSwitch();
+  }
+});
+
 test.each(['matching', 'stale', 'next'])('another window switches during a list read: %s', async scenario => {
   const controller = new AbortController();
   const connected = wireWorkspaceReconnect({

@@ -326,6 +326,17 @@ export default async function (t) {
         await evented.settled();
         t.ok('ホストの一覧が変わった出来事で組織の一覧を読み直す', evented.value?.hosts[0]?.id === 'cloudzzzzzzzzzzzzzzsuqzjlw');
       }
+      {
+        const target = new EventTarget();
+        let online = false;
+        const gate = createWorkspaceHostGate({ target, enabled: () => true, retryMs: [], onChange() {},
+          request: async () => online ? { workspaceId: 'org-1', localShared: true, hosts: [] } : null });
+        await gate.load();
+        online = true;
+        target.dispatchEvent(new Event('pleiad:workspace-switched'));
+        await gate.settled();
+        t.ok('通知の移動先を判定する前に、新しい接続で組織の共有先を取り直す', gate.value?.localShared === true);
+      }
       desktop = false;
       t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);
 

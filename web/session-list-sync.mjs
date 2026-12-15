@@ -73,7 +73,11 @@ export function createSessionListRefresh({
       const value = await read(wait).catch(() => fallback);
       if (current()) await publish(value, current);
     };
-    const rows = listSessions(current).then(result => {
+    const rows = listSessions(current).catch(error => {
+      // 切替で無効化した一覧は旧接続の終了で取り消される。現接続の取得失敗は呼び出し元へ返す。
+      if (!current() && error.disconnected) return [];
+      throw error;
+    }).then(result => {
       if (!current()) return;
       const sessions = snapshot.finish(result);
       publishRows(sessions, context);
