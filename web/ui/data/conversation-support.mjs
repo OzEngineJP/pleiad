@@ -45,7 +45,7 @@ export function createConversationSupportOperations(request, { knownHostOf, curr
     loadSubagent: (sessionId, agentId, window) => request('loadSubagent', window ? { sessionId, agentId, window } : { sessionId, agentId }, { bulk: true }),
     hostTaskView: (args, cursor) => invoke('delegation.hostView', cursor ? { ...args, cursor } : args),
     taskStatus: taskId => invoke('delegation.status', { taskId }),
-    instructions: taskId => request('agentTaskInstructions', { taskId }),
+    instructions: (taskId, hostId = currentHostId?.()) => request('agentTaskInstructions', { taskId, ...(hostId ? { hostId } : {}) }),
     childTimeline: (sessionId, options) => {
       if (!options?.window && !options?.older) return request('loadSession', { sessionId, live: true });
       const args = options.older

@@ -4,13 +4,37 @@ import { createModalWatch } from '../../web/detail-follow.mjs';
 import { createResumeController } from '../../web/interrupt.mjs';
 import { createNotificationNavigation } from '../../web/notifications.mjs';
 import { createConversationTargets } from '../../web/session-find.mjs';
-import { createWorkDetail } from '../../web/work-detail.mjs';
+import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
+import { createClientWorkDetail, createWorkDetail } from '../../web/work-detail.mjs';
 import { createUsageSource } from '../../web/usage-source.mjs';
 
 export const name = 'work-support-lifecycle';
 export const title = '作業ダイアログ・再開・通知の所有と解除';
 
 export default async function(t) {
+  {
+    const chat = 'a'.repeat(26), channel = 'b'.repeat(26);
+    const requests = [];
+    const conversationSupport = createConversationSupportOperations(async (command, args) => {
+      requests.push([command, args.taskId, args.hostId]);
+      return { instructions: [args.hostId] };
+    }, { currentHostId: () => chat, knownHostOf: () => null });
+    const item = { taskId: 'same' };
+    const received = [];
+    const modalChild = { id: 'child', owner: { item }, ready: true,
+      view: { isInstructionEvent: () => true, syncInstructions: rows => received.push(...rows) } };
+    const bg = { scope: null };
+    const detail = createClientWorkDetail({ conversationSupport, bg, modalChild, state: { current: 'parent' } });
+    for (const scope of [null, { hostId: channel }]) {
+      bg.scope = scope;
+      await conversationSupport.instructions(item.taskId, scope?.hostId);
+      detail.routeModalChild({ sessionId: 'child' });
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    t.ok('追加指示の初回取得と再取得は同じ委譲番号でも一覧のホストへ届く',
+      JSON.stringify(requests) === JSON.stringify([chat, chat, channel, channel].map(id => ['agentTaskInstructions', 'same', id]))
+        && received.join() === [chat, channel].join(), JSON.stringify(requests));
+  }
   let finish;
   const index = createTaskIndex({
     taskTree: () => new Promise(resolve => { finish = resolve; }),

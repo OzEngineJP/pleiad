@@ -1457,7 +1457,7 @@ export function createSessionTodo(o) {
     if (o.presentEntry) paintDot();
     else entry.hidden = !id;
     if (!id) close();
-    return tabs.load(id, isOpen, hostChanged);
+    return tabs.load(id, isOpen, hostChanged, nextHostId);
   }
   /** bot の設定画面から、その bot の ToDo を開く */
   function openBot(owner) {
@@ -1519,6 +1519,7 @@ export function createSessionTodo(o) {
     }
     if (ev?.type !== 'todosChanged') return;
     const eventScope = ev.scopeKind === 'bot' ? `bot:${ev.botId}` : ev.sessionId;
+    if (ev.scopeKind !== 'bot' && sourceHost !== conversationHostId) return keepHidden(ev, sourceHost);
     if (eventScope !== S.session) {
       if (ev.scopeKind === 'bot') return;
       keepHidden(ev, sourceHost);

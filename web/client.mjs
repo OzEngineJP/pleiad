@@ -85,7 +85,10 @@ if (app.plusBrowser) {
   connect();
 }
 function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
-  if (ev.sessionId && ev.sessionId === app.state.current && app.hostRouter && !app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return;
+  if (ev.sessionId && ev.sessionId === app.state.current && app.hostRouter && !app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) {
+    if (ev.type === 'todosChanged' && ev.scopeKind !== 'bot') app.sessionTodo.onEvent(ev, sourceHost);
+    return;
+  }
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay, sourceHost)) return;
