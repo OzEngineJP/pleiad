@@ -209,6 +209,7 @@ export default async function (t) {
     const src = scripted([{ state: 'ready', posts: [{ id: 'p1' }], total: 1, nextBefore: null }]);
     const access = createStoppedCloudAccess({ read: src.read });
     const page = await access.request('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'channels.read', { channelId: 'c1', threadId: 'th1' });
+    t.ok('集計がない応答は空として扱う', Object.keys(page.summaries).length === 0);
     t.ok('channels.read は channel を読む', page.posts[0].id === 'p1' && src.calls[0].kind === 'channel' && src.calls[0].params.threadId === 'th1');
     const viaInvoke = await access.command('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'invoke', { op: 'channels.read', args: { channelId: 'c1' } });
     t.ok('invoke に包まれた op も同じ読み取り', viaInvoke.posts[0].id === 'p1');
