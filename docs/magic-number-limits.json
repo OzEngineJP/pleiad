@@ -27,7 +27,7 @@
     "core/backends/pleiad-agent.mjs": 4,
     "core/chrome/link.mjs": 5,
     "core/chrome/relay.mjs": 2,
-    "core/claude-accounts.mjs": 2,
+    "core/claude-accounts.mjs": 1,
     "core/claude-connectors-auth.mjs": 4,
     "core/claude-login.mjs": 2,
     "core/claude-sdk-install.mjs": 1,

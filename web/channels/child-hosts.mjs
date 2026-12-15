@@ -2,6 +2,7 @@
 // 取りに行くのは描画の外だけ: ポップを開いたとき・スレッドを読み終えたとき・知らせ（channelThread）を受けたとき。
 // 組み立て（childHostsView）は入れ物を読むだけで、描画のたびに取得を始めない（描画 → 取得 → 描き直し → 取得 の連鎖を作らない）。
 import { t } from '../i18n.mjs';
+import { ownHostIdOrNull } from '../host-ref.mjs';
 
 /**
  * 入れ物。entry は { status: 'loading' | 'loaded' | 'error', hosts, seq }。
@@ -47,7 +48,7 @@ export function createChildHostsCache({ invoke, onChange = () => {} }) {
  * 読めなかった（error）ときは、前の一覧があっても出さず、読めなかった旨を出して触れなくする
  */
 export function childHostsView({ cache, session, savedHosts, hosts, hasThread }) {
-  const mainHostId = hosts[0]?.id ?? 'local';
+  const mainHostId = hosts[0]?.id ?? ownHostIdOrNull();
   const noOtherHosts = hosts.length < 2 || !hasThread;
   if (!session?.sessionId) {
     return {

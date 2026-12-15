@@ -120,7 +120,7 @@ export default async function test(t) {
           subscribeHosts(fn) { listed = fn; }, subscribeStatus(fn) { changed = fn; } };
         const browser = createMainControls({ ...ports, plusHost, runtime: { conversationOnly: true },
           hostConnections: { hostConnection: () => ({ state: 'ready' }) } });
-        const cloud = { id: 'cloud-1', kind: 'cloud', status: 'ready', workspaces: [{ tenantId: 'org-1', shared: false }] };
+        const cloud = { id: 'cloudzzzzzzzzzzzzzzsuqzjlw', kind: 'cloud', status: 'ready', workspaces: [{ tenantId: 'org-1', shared: false }] };
         plusHost.hosts = [cloud, { ...cloud, id: 'private', kind: 'pc' }];
         listed(plusHost.hosts);
         await browser.workspaceHostsSettled();
@@ -128,10 +128,10 @@ export default async function test(t) {
         plusHost.status = { state: 'ready', host: cloud, hosts: plusHost.hosts };
         changed?.(plusHost.status);
         await browser.workspaceHostsSettled();
-        assert.equal(browser.defaultHost(), 'local');
-        assert.equal(browser.blockedHost('local'), false);
+        assert.equal(browser.defaultHost(), cloud.id);
+        assert.equal(browser.blockedHost(cloud.id), false);
         const destinations = channelHosts({ workspace: browser.workspace, ownHostId: () => cloud.id }, 'create');
-        assert.deepEqual(destinations.map(h => [h.id, h.askable]), [['local', true]]);
+        assert.deepEqual(destinations.map(h => [h.id, h.askable]), [[cloud.id, true]]);
         plusHost.hosts = [];
         listed(plusHost.hosts);
         await browser.workspaceHostsSettled();

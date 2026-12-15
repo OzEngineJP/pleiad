@@ -434,8 +434,6 @@ export const settings = [
       catch (e) { throw invalid(ctx, String(e?.message ?? e)); }
     },
     write: (ctx, next) => ctx.writes.plyInstructions(next) }),
-  // 前の版の委譲の指示のスイッチ。plyInstructions に置き換わっていて、読むだけ（plyInstructions を変えると片付く）
-  defineSetting({ key: 'addedContext', sync: false, summary: S('addedContext'), risk: 'guarded', schema: loose, default: null, read: fromPrefs('addedContext') }),
   // context の既定値（設定 › コンテキストの「既定」）。prefs.json ではなく context-settings.json に持つ。読むのは全体の形、書くのは 1 か所の差分:
   //   { kind, value }  その種類の担当と探索元（null で既定に戻す）  /  { kind?, roots }  追加で探すフォルダー（null で空）
   defineSetting({ key: 'context.default', sync: false, summary: S('context.default'), risk: 'guarded', prefKeys: [], schema: loose,

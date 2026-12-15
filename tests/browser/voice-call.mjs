@@ -142,7 +142,8 @@ try {
   await setupCallReply(admin);
 
   // 配信された画面から Plus の通信ポートまで通す。組織のホストはクラウド 1 台だけ。
-  function cloudWorker(enabled) {
+  const cloudId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+  function cloudWorker(enabled, hostId) {
     self.calls = [];
     self.sent = [];
     self.commands = [];
@@ -158,7 +159,7 @@ try {
         port.postMessage({ type: 'open' });
         if (path === '/ws') {
           self.disconnect = () => port.postMessage({ type: 'close' });
-          frame({ kind: 'ready', protocolVersion: 4, locale: 'ja', browserAccess: 'conversation',
+          frame({ kind: 'ready', hostId, protocolVersion: 4, locale: 'ja', browserAccess: 'conversation',
             voice: 1, ...(enabled && { cloudChatVoice: 1 }) });
         }
         port.onmessage = ({ data }) => {
@@ -196,7 +197,7 @@ try {
     const release = 'a'.repeat(64);
     const startup = `/_app/releases/${release}/startup.json`;
     const team = { id: '10000000-0000-0000-0000-000000000001', kind: 'organization', name: 'Team', role: 'member' };
-    const cloud = { id: 'cloud', kind: 'cloud', name: 'Cloud', status: 'ready' };
+    const cloud = { id: cloudId, kind: 'cloud', name: 'Cloud', status: 'ready' };
     page.on('pageerror', e => { throw e; });
     await page.route('**/?token=*', async route => {
       const response = await route.fetch();
@@ -213,7 +214,7 @@ try {
       origin: 'https://cloud.example.test', relayUrl: 'wss://relay.example.test/v1/device',
     } }));
     await page.route('**/browser-worker.mjs', route => route.fulfill({
-      contentType: 'text/javascript', body: `(${cloudWorker})(${enabled})`,
+      contentType: 'text/javascript', body: `(${cloudWorker})(${enabled}, ${JSON.stringify(cloud.id)})`,
     }));
     const connected = page.waitForEvent('worker', worker => worker.url().endsWith('/browser-worker.mjs'));
     await page.goto(URL_);
@@ -257,16 +258,17 @@ try {
       if (!/^\/[a-z0-9/-]+\.mjs$/.test(file) || /^\/(generated|vendor)\//.test(file)) return route.continue();
       return route.fulfill({ path: path.join(ROOT, 'web', file), contentType: 'text/javascript' });
     });
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async cloudId => {
       const { createChatVoice } = await import('/composer/chat-voice.mjs');
       const root = document.createElement('form');
       const row = document.createElement('div');
       root.append(row);
       document.body.append(root);
-      let main = 'local', current = null, owner = 'pc';
+      const pcId = 'otherhostotherhostotherhoz';
+      let main = cloudId, current = null, owner = pcId;
       let starts = 0, settings = 0, opens = 0;
       const chat = createChatVoice({
-        plusHost: { status: { host: { id: 'cloud' } }, chatVoiceSignal: new AbortController().signal },
+        plusHost: { status: { host: { id: cloudId } }, chatVoiceSignal: new AbortController().signal },
         runtime: { voice: true }, retiredHere: () => false,
         sessions: [{ id: 'existing' }], get current() { return current; },
         mainHostId: () => main, sessionHost: () => owner,
@@ -279,18 +281,18 @@ try {
       voiceUi.onStart(() => { starts++; });
       chat.mountVoice();
       const entry = chat.callEntry();
-      main = 'pc';
+      main = pcId;
       entry.onClick(); // 送信先を変える前に開いたメニューからも開始できない
       voiceUi.sync();
       const blocked = !chat.callEntry() && !starts && !settings && !opens;
-      main = 'local';
+      main = cloudId;
       current = 'existing';
       voiceUi.sync();
       const hidden = !chat.callEntry();
-      owner = 'local';
+      owner = cloudId;
       voiceUi.sync();
       return { blocked, hidden, visible: Boolean(chat.callEntry()) };
-    });
+    }, cloudId);
     check(result.blocked, '新規の送信先が PC ならクラウド通話を開始せず、設定も /voice-ws も求めない');
     check(result.hidden && result.visible, '既存の会話では PC 所属なら通話を隠し、クラウド所属なら表示する');
     await context.close();

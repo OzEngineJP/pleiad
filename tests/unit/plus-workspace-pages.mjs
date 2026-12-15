@@ -8,7 +8,8 @@ import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
 import { registry } from '../../core/ops/index.mjs';
-import { conversationWorkspaceOfTenant, createLastConversations, createWorkspaceSelection, tenantKind } from '../../core/plus/workspace-selection.mjs';
+import { conversationWorkspaceOfTenant, createLastConversations, createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
+import { tenantKind } from '../../web/workspace-key.mjs';
 import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
@@ -430,7 +431,7 @@ async function workspaceSwitchTests(t) {
 
     // 種類: 自分の個人の所だけ personal。ゲストとして入っている所（ほかの人の個人の所を含む）は organization
     t.ok('種類の決まり: 自分の個人の所は personal（会話は null）、組織・ゲストの所は organization（会話は tenant の id）',
-      tenantKind({ id: 'p', kind: 'personal', role: 'owner' }) === 'personal' && conversationWorkspaceOfTenant({ id: 'p', kind: 'personal', role: 'owner' }) === null
+      tenantKind({ id: 'p', kind: 'personal', role: 'owner', own: true }) === 'personal' && conversationWorkspaceOfTenant({ id: 'p', kind: 'personal', role: 'owner', own: true }) === null
       && tenantKind({ id: 'g', kind: 'personal', role: 'guest' }) === 'organization' && conversationWorkspaceOfTenant({ id: 'g', kind: 'personal', role: 'guest' }) === 'g'
       && conversationWorkspaceOfTenant({ id: 'o', kind: 'organization', role: 'member' }) === 'o');
     const kinds = createWorkspaceSelection({ file: stored });

@@ -2,6 +2,7 @@ import { channelPeople } from '../channels/types.mjs';
 import { randomUUID } from 'node:crypto';
 import { BUNDLE_PATH, staticAssetPath } from '../../web/remote/browser-wire.mjs';
 import { callSignalAllowed } from '../voice/access.mjs';
+import { isPersonalKind } from '../../web/workspace-key.mjs';
 
 export const BROWSER_SCOPE_HEADER = 'x-pleiad-browser-scope';
 const pending = new Map();
@@ -65,7 +66,7 @@ export async function browserChatVisible(scope, meta, channels, ownerUid) {
 }
 
 export function browserWorkspaceKey(scope) {
-  return scope.workspaceKind === 'personal' ? null : scope.tenantId;
+  return isPersonalKind(scope.workspaceKind) ? null : scope.tenantId;
 }
 
 // 状態のグループ（statuses.*）は、画面の操作のうち「どのワークスペースの表か」を呼び出しごとに決める。
@@ -146,7 +147,7 @@ export function browserAccess(scope, { cloudTenantId = null } = {}) {
   if (!scope) return null;
   // A member of a shared host (owner:false, core/remote/shared-host.mjs) is never the host's owner: only that workspace's conversations.
   if (scope.owner === false) return 'conversation';
-  if (scope.workspaceKind === 'personal') return 'remote';
+  if (isPersonalKind(scope.workspaceKind)) return 'remote';
   const ownCloud = typeof cloudTenantId === 'string' && cloudTenantId &&
     scope.hostKind === 'cloud' && scope.tenantId === cloudTenantId.toLowerCase();
   if (ownCloud && (scope.workspaceRole === 'owner' || scope.workspaceRole === 'admin')) return 'remote';

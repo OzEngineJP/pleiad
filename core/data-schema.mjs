@@ -5,17 +5,28 @@ import { DB_FILE, acquire, checkDb, createDb, dbPath, openRaw, transaction } fro
 import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.mjs';
 import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
-import { LEGACY_FILES, migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, migrateSchema5To6, migrateSchema6To7, migrateSchema7To8, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
+import { migrateSchema6To7, migrateSchema7To8, writeSchemaFile } from './schema-migration.mjs';
 
-// 2: 件数とともに増える記録は SQLite（pleiad.db）の行。1 は記録ごとの JSON ファイル。
 // 形式番号を上げる変更は、バックアップ → 移行 → 突き合わせ → 番号の更新を、ここと同じ形（core/schema-migration.mjs）で足す。
-// 3: bot 削除後の閲覧用状態と、行単位で消せる記憶履歴。旧版の起動を拒否する。
-// 4: 会話の ToDo（todos・todo_scopes の表）。旧版は ToDo を知らずに会話を消し、ToDo だけが残るので起動を拒否する。
-// 5: 手元のページとデータベース、本文、索引、添付の目録。
-// 6: 全 bot 共通の記憶の層（user）を無くす。旧版は user の層を前提に動くので起動を拒否する。
+// 6 以前（記録ごとの JSON・SQLite への移し替え・記憶の履歴・ToDo・ワークスペース・共通の記憶の層の廃止）は、最低の対応版（MIN_SUPPORTED）の
+// 時点で済んだ形で、移行は持たない。
 // 7: bot のスレッドの ToDo を「bot とスレッド」の持ち主（scopeKind 'thread'）へまとめる。旧版は会話ごとに読み書きするので起動を拒否する。
 // 8: ルーティンが立てたスレッドの会話の ToDo も「bot とスレッド」の持ち主（scopeKind 'thread'）へまとめる（人が立てたスレッドと同じ）。旧版は会話ごとに読み書きするので起動を拒否する。
 export const DATA_SCHEMA = 8;
+
+/**
+ * 最低の対応版（宣言はここ 1 か所）。version の版が書いたデータ置き場（形式番号が dataSchema）から上がれる。
+ * それより前の版が書いた置き場は移行せず、ensureDataSchemaSync が data.schemaTooOld で止める（データには触れない）。
+ * 上げるときは、その版の DATA_SCHEMA を dataSchema に書き、それより前の移行（core/schema-migration.mjs など）を消す。
+ */
+export const MIN_SUPPORTED = Object.freeze({ version: '0.48.0', dataSchema: 6 });
+
+/**
+ * 形式番号を導入する前の版（形式 1）が記録を書いていた JSON。今は読まない。置き場からの相対パス。
+ * 残っていれば、対応していない古い置き場の印（priorUseOf と ensureDataSchemaSync が見る）
+ */
+export const LEGACY_FILES = Object.freeze(['sessions.json', 'agent-tasks.json', 'usage.json', 'conversations.json', 'channels/threads.json', 'memory/learn-state.json']);
+const legacyFiles = dir => LEGACY_FILES.filter(name => fs.existsSync(path.join(dir, name)));
 
 const reasonOf = e => String(e?.message ?? e);
 
@@ -61,20 +72,16 @@ export function usedBeforeOf(directory) {
 
 /**
  * 現行形式の置き場の確認。DB が無い・形式番号（user_version）が違う・必要な表が無いなら、空の DB を作らずに止める
- * （作って起動すると、記録が消えたことに気付かずに新しい記録を書き始める）。
- * 前の移行で元の JSON を外し切れなかった（Windows の削除拒否など）なら、写しにあることを確かめてから外し直す。外せなくても止めない
+ * （作って起動すると、記録が消えたことに気付かずに新しい記録を書き始める）
  */
-function verifyCurrent(directory, options) {
+function verifyCurrent(directory) {
   const reason = checkDb(dbPath(directory));
   if (reason) throw new Error(t('data.dbInvalid', { reason }));
   try {
     const db = openRaw(dbPath(directory), { readOnly: true });
     try { checkWorkspaceSchema(db); } finally { db.close(); }
-    finishMemoryLogMigration(directory, options);
   }
   catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-  const left = legacyFiles(directory);
-  if (left.length) removeLegacy(directory, left, options);
   return null;
 }
 
@@ -112,47 +119,22 @@ export function ensureDataSchemaSync(directory, options = {}) {
     if (!Number.isInteger(schema)) throw new Error('Invalid schema');
   } catch (e) { if (e.code !== 'ENOENT') throw new Error(t('data.schemaUnreadable')); }
   if (schema !== undefined && schema > DATA_SCHEMA) throw new Error(t('data.schemaMismatch'));
-  if (schema !== undefined && schema < 1) throw new Error(t('data.schemaMismatch'));
-  if (schema === DATA_SCHEMA) return verifyCurrent(directory, options);
+  // 最低の対応版より前の形式（1 以下を含む）は移行せず止める。形式番号が無くても、形式 1 の JSON が残っていれば同じ
+  if (schema !== undefined ? schema < MIN_SUPPORTED.dataSchema : legacyFiles(directory).length) throw new Error(t('data.schemaTooOld', { version: MIN_SUPPORTED.version }));
+  if (schema === DATA_SCHEMA) return verifyCurrent(directory);
 
-  // 形式番号が無い置き場（形式番号を導入する前の版・新しい置き場）と形式 1 は、同じ扱いで移行する
+  // 形式番号が無い置き場（新しい置き場）は作る。MIN_SUPPORTED.dataSchema 以上で現行より古い置き場は、現行まで移す
   const unlock = acquireDataLock(directory);
   try {
-    if (schema === 2 || schema === 3 || schema === 4 || schema === 5 || schema === 6 || schema === 7) {
-      let result;
-      try {
-        if (schema === 2) result = migrateSchema2To3(directory, options);
-        if (schema <= 3) {
-          const todos = migrateSchema3To4(directory, options);
-          result ??= todos;
-        }
-        if (schema <= 4) {
-          const workspace = migrateSchema4To5(directory, options);
-          result ??= workspace;
-        }
-        if (schema <= 5) {
-          const memory = migrateSchema5To6(directory, options);
-          result ??= memory;
-        }
-        if (schema <= 6) {
-          const threads = migrateSchema6To7(directory, options);
-          result ??= threads;
-        }
-        const routineThreads = migrateSchema7To8(directory, options);
-        result ??= routineThreads;
-      } catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-      verifyCurrent(directory, options);
-      return result;
-    }
-    if (!legacyFiles(directory).length) { createFresh(directory); return null; }
+    if (schema === undefined) { createFresh(directory); return null; }
     let result;
-    try { result = migrateSchema1To2(directory, options); }
-    catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-    try { finishSchema1To2(directory, result.present, options); }
-    catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-    try { migrateSchema2To3(directory, options); migrateSchema3To4(directory, options); migrateSchema4To5(directory, options); migrateSchema5To6(directory, options); migrateSchema6To7(directory, options); migrateSchema7To8(directory, options); }
-    catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-    return { backup: result.backup, counts: result.counts };
+    try {
+      if (schema <= 6) result = migrateSchema6To7(directory, options);
+      const routineThreads = migrateSchema7To8(directory, options);
+      result ??= routineThreads;
+    } catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
+    verifyCurrent(directory);
+    return result;
   } finally { unlock(); }
 }
 

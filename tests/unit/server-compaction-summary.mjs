@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { startServer } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 export const name = "server-compaction-summary";
 export const title = "loadSession の要約の遅延: 開く返答は要約の本文を運ばず、本文は /compaction-summary から";
@@ -33,12 +34,12 @@ async function seed(dir, cwd) {
   }
   const info = { sessionId: ID, title: "Compaction summary", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
   await fs.writeFile(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-  await fs.writeFile(path.join(dir, "conversations.json"), JSON.stringify({
+  writeConversationIndex(dir, {
     [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: null, base: messages.length },
-  }));
-  await fs.writeFile(path.join(dir, "sessions.json"), JSON.stringify({
+  });
+  writeSessions(dir, {
     [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
-  }));
+  });
 }
 
 export default async function (t) {

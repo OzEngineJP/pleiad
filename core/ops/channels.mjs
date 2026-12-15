@@ -28,6 +28,7 @@ import { OpError, defineOp, receiptOf } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
 import { modePosition, scopeRank } from '../modes.mjs';
+import { storedWorkspace } from '../../web/workspace-key.mjs';
 
 const D = (id, key) => `agent:ops.channels.${id}.${key}`;
 const channelId = (id) => z.string().min(1).describe(D(id, 'channelId'));
@@ -563,7 +564,7 @@ export const channelOps = [
     confirm: (_ctx, args) => ({ before: null, loosens: true, rows: [{ path: 'name', before: null, after: args.name }, { path: 'cwd', before: null, after: args.cwd ?? null }] }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'create'], positional: ['name'] } },
     // 作ったチャンネルは、主体のワークスペースのもの（個人は欄なし）。メンバーもそのワークスペースの bot だけ
-    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create({ ...args, workspaceId: ctx.actorWorkspaceId ?? null }, await authorOf(ctx))),
+    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create({ ...args, workspaceId: storedWorkspace(ctx.actorWorkspaceId) }, await authorOf(ctx))),
   }),
   defineOp({
     id: 'channels.update', summary: D('update', 'summary'), risk: 'write',

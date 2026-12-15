@@ -103,7 +103,7 @@ async function body(t, spoken) {
       editor: () => editor,
       entry: (base) => ({ sent: 0, sessionId: base.name === 'draft' ? null : 's', cancelled: false, failed: null, placed: true, ...base }),
       bucketOf: (u) => u.sessionId,
-      hostOf: () => 'host-b',
+      hostOf: () => 'hostbzzzzzzzzzzzzzzq4kuqxt',
       uploadFile: async () => true,
       finished: async () => {},
       dropped: () => {},
@@ -112,7 +112,7 @@ async function body(t, spoken) {
     await tick(20);
     const imports = sent.filter((c) => c.command === 'attachImport').map((c) => c.args);
     t.ok('会話の無い取り込みだけ作るホスト（hostId）を付ける',
-      imports.length === 2 && imports.some((a) => a.sessionId === null && a.hostId === 'host-b') && imports.some((a) => a.sessionId === 's' && !('hostId' in a)),
+      imports.length === 2 && imports.some((a) => a.sessionId === null && a.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt') && imports.some((a) => a.sessionId === 's' && !('hostId' in a)),
       JSON.stringify(imports));
   }
 }

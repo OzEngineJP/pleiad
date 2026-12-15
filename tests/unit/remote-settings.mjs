@@ -397,12 +397,13 @@ export default async function (t) {
     { id: teamId, name: 'Team A', kind: 'team', enabled: false, reason: null },
   ];
   const plusReqs = [];
-  plus.route('GET', '/v1/hosts/host-b/workspaces', (req, res) => {
+  const pcHostId = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+  plus.route('GET', `/v1/hosts/${pcHostId}/workspaces`, (req, res) => {
     plusReqs.push({ method: 'GET', path: req.url });
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ workspaces: rows }));
   });
-  plus.route('PATCH', `/v1/hosts/host-b/workspaces/${teamId}`, async (req, res) => {
+  plus.route('PATCH', `/v1/hosts/${pcHostId}/workspaces/${teamId}`, async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
@@ -433,7 +434,7 @@ export default async function (t) {
       await sleep(50);
     }
     const router = createHostRouter({
-      localHostId: () => 'host-local',
+      localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
       localRequestHost: (command, args) => pcClient.cmd(command, args),
       hostConnections: {
         hostConnection: id => ({
@@ -444,15 +445,15 @@ export default async function (t) {
     });
     const settings = createRemoteSettings({ request: router.requestHost });
     settings.event({ type: 'plusStatus', status: await pcClient.cmd('plusStatus') });
-    await settings.loadPcWorkspaces('host-b');
-    await settings.setPcWorkspace('host-b', teamId, true);
-    const snap = settings.getSnapshot().pcWorkspaces['host-b'];
+    await settings.loadPcWorkspaces(pcHostId);
+    await settings.setPcWorkspace(pcHostId, teamId, true);
+    const snap = settings.getSnapshot().pcWorkspaces[pcHostId];
     settings.dispose();
     t.ok('remotePcWorkspaces はルーター越しに pcHostId でサーバーと Plus へ届く',
       snap?.error === false && snap.rows.find(r => r.id === teamId)?.enabled === true
       && plusReqs.length === 2 && plusReqs[1].body?.enabled === true,
       JSON.stringify({ snap, plusReqs }));
-    const error = await pcClient.cmd('remotePcWorkspaces', { hostId: 'host-b' }).then(() => null, e => e);
+    const error = await pcClient.cmd('remotePcWorkspaces', { hostId: pcHostId }).then(() => null, e => e);
     t.ok('通信の宛先 hostId を設定対象の PC として扱わず、Plus にも送らない',
       error?.message === translate('remote.pcWorkspacesInvalid') && plusReqs.length === 2, error?.message);
   } finally {

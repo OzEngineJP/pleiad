@@ -10,6 +10,7 @@ import { createSideToolOperations, createPageRequestHandler, startConversationWo
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
+import { ownHostIdOrNull } from '../../host-ref.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -18,7 +19,7 @@ import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
  */
 export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, connectPanelDocument, panelTitle = () => document.title, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
-  jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => 'local',
+  jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
   const lifetime = new AbortController();
@@ -38,7 +39,6 @@ export function mountConversationSideTools({
   let mountedChild = null;
   let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
   let parentBrowser = null;
-  const browserDestinationMemory = createBrowserDestinationMemory(currentSession() ?? null);
   let browserRouteNoise = 0;
   let connected = true;
   let environment;
@@ -46,6 +46,7 @@ export function mountConversationSideTools({
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
   const panelMemory = new Map();     // `${hostId}\n${sessionId}` -> 開いていたパネルの印
   const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
+  const browserDestinationMemory = createBrowserDestinationMemory(panelKey(currentSession()));
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
   const rememberPanelState = state => {
     if (memoryQuiet) return;

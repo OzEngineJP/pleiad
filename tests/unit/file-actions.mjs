@@ -16,6 +16,7 @@ import { fileMenuItems, relativeTo, samePath } from '../../web/file-actions.mjs'
 import { launchPlan, launch, isLocalRequest, createRateLimit, bridgeError } from '../../core/os-open.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
 
 const require = createRequire(import.meta.url);
 const { checkRequest, createFileHandler } = require('../../desktop/file-bridge.cjs');
@@ -179,14 +180,18 @@ export default withReactHistory(async function (t) {
   await fs.writeFile(path.join(data, 'secret.html'), 'private');
   await fs.symlink(outside, path.join(work, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
   await fs.symlink(data, path.join(work, 'private'), process.platform === 'win32' ? 'junction' : 'dir');
-  await fs.writeFile(path.join(data, 'sessions.json'), JSON.stringify({ fixture: { cwd: work, backend: 'fake' } }));
+  writeSessions(data, { fixture: { cwd: work, backend: 'fake' } });
   const server = await startServer({ dataDir: data, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_OS_OPEN: 'dry' } });
   let client, remote;
   try {
     client = await openWs({ port: server.port, token: server.token });
     const real = p => fs.realpath(p);
     // ページの port（browserUnify）は起動ごとに変わるので、形だけ見る
-    const withoutPorts = ({ browserUnify, ...rest }) => (Number.isInteger(browserUnify?.pages) ? rest : { browserUnify });
+    // hostId は自分のホストの ID（起動ごとの手元の値）なので、形だけ見て外す
+    const withoutPorts = ({ browserUnify, hostId, ...rest }) => {
+      assert.match(hostId, /^[a-z2-7]{26}$/);
+      return Number.isInteger(browserUnify?.pages) ? rest : { browserUnify };
+    };
     assert.deepEqual(withoutPorts(await client.cmd('hostCapabilities')), { osActions: true, hostName: os.hostname(), chromeWindow: false, features: { childHosts: true }, chromeBrowser: false, computerUse: { supported: false, reason: 'desktop' }, hostScoped: true });
     assert.equal((await client.cmd('revealPath', { path: path.join(outside, 'secret.html') })).path, await real(path.join(outside, 'secret.html')));
     assert.equal((await client.cmd('revealPath', { path: 'sub', sessionId: 'fixture' })).path, await real(path.join(work, 'sub')));

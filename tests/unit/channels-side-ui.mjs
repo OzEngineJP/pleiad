@@ -6,7 +6,7 @@ import { mountConversationPresence } from '../../web/presence.mjs';
 import { createSidebar } from '../../web/channels/sidebar.mjs';
 import { forwardChannelEvent } from '../../web/session-list-sync.mjs';
 import { withPage } from '../lib/channels-page.mjs';
-import { creationCloud } from '../lib/creation-cloud.mjs';
+import { creationCloud, CLOUD_ID } from '../lib/creation-cloud.mjs';
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
 import { mountClientChannels, setupChannels } from '../../web/channels/index.mjs';
@@ -30,6 +30,21 @@ import { N, installDomStub } from '../lib/dom-stub.mjs';
 export const name = 'channels-side-ui';
 export const title = '脇の Channels: 並べ方・bot の状態・タブの点・検索の行・開く先・配線';
 
+// 偽のホスト ID（HostId の形 [a-z2-7]{26}。名前を z で埋める）
+const fakeHost = (label) => label.padEnd(26, 'z');
+const OWN = 'hostownzzzzzzzzzzzzl56od73';
+const PC = fakeHost('pc');
+const STUDIO = fakeHost('studio');
+const OTHER = fakeHost('other');
+const UNKNOWN = fakeHost('unknown');
+const ORG_CLOUD = fakeHost('orgcloud');
+const HOST_A = 'hostazzzzzzzzzzzzzzw6qh4kg';
+const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+const HOST_C = 'hostczzzzzzzzzzzzzzbt5w52p';
+// 全ホストを並べ替えた読み順（A・B・C・自分。文字の順）
+const ALL_HOSTS = [HOST_A, HOST_B, HOST_C, OWN].join();
+const AB_OWN = [HOST_A, HOST_B, OWN].join();
+
 
 export default async function (t) {
   for (const kind of ['personal', 'organization']) await withPage(async () => {
@@ -42,9 +57,9 @@ export default async function (t) {
     const sidebar = createSidebar({
       ...cloud.host, hostConnections: undefined,
       side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
-      plusHosts: () => kind === 'personal' ? [{ id: 'pc', status: 'online' }] : [],
-      hostStateOf: id => id === 'pc' ? 'ready' : 'cloud-stopped',
-      invokeOn: async (id, op, args) => id === 'pc'
+      plusHosts: () => kind === 'personal' ? [{ id: PC, status: 'online' }] : [],
+      hostStateOf: id => id === PC ? 'ready' : 'cloud-stopped',
+      invokeOn: async (id, op, args) => id === PC
         ? { channels: [{ id: 'desk', name: 'Desk', kind: 'channel' }], bots: [] }
         : access.request(id, op, args),
     }, () => ({ tab: 'channels', setDot() {} }));
@@ -250,17 +265,15 @@ export default async function (t) {
   });
 
   await withPage(async () => {
-    const cloud = creationCloud('organization');
-    const fresh = { id: 'cloud:new', kind: 'cloud', status: 'offline', workspaces: [{ tenantId: 'org', shared: false }] };
-    cloud.host.plusHost.status = { ...cloud.host.plusHost.status, freshCloud: true, host: fresh };
-    cloud.host.plusHost.hosts = [fresh];
-    cloud.host.ownHostId = () => fresh.id;
+    const cloud = creationCloud('organization', { fresh: true });
+    let createdAt;
     let directory;
     let listCalls = 0;
     const sidebar = createSidebar({
       ...cloud.host,
       side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
-      invokeOn: async (_id, op) => {
+      invokeOn: async (id, op) => {
+        if (op === 'channels.create') createdAt = id;
         if (op === 'channels.list' || op === 'bots.list') { listCalls += 1; throw new Error('404'); }
         return cloud.host.invoke(op);
       },
@@ -271,6 +284,17 @@ export default async function (t) {
       t.ok('組織の未作成クラウドでは停止中の一覧取得を呼ばず、届かなかった扱いにもしない',
         listCalls === 0 && directory.channels.length === 0 && directory.bots.length === 0 && directory.unreached.length === 0,
         JSON.stringify({ listCalls, directory }));
+      const form = document.querySelector('.cs-sec[data-sec="channels"]');
+      await form.startCreate(form, () => {});
+      const input = form.querySelector('input');
+      input.value = 'created';
+      input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      cloud.ready();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('初回に作ったチャンネルは起動後の実 ID に一度だけ送る',
+        createdAt === CLOUD_ID && cloud.events.join() === 'wake,ready,bots.enabled,channels.create',
+        JSON.stringify({ createdAt, events: cloud.events }));
     } finally { sidebar.dispose(); cloud.dispose(); }
   });
 
@@ -284,19 +308,20 @@ export default async function (t) {
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
       workspaceHostsSettled: () => settled.promise,
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
       plusHosts: () => hosts,
-      hostStateOf: id => id === 'studio' ? studioState : 'ready',
+      hostStateOf: id => id === STUDIO ? studioState : 'ready',
       navigate: view => opened.push(view),
       async invokeOn(id, op) {
-        if (id === 'local' && op === 'bots.list') return reply.promise;
-        if (id === 'studio' && op === 'bots.list') return studio.promise;
+        if (id === 'hostownzzzzzzzzzzzzl56od73' && op === 'bots.list') return reply.promise;
+        if (id === STUDIO && op === 'bots.list') return studio.promise;
         return {};
       },
     }, () => ({ tab: 'channels', setDot() {} }));
     try {
       await new Promise(resolve => setImmediate(resolve));
       const fresh = sidebar.loadFresh();
-      hosts = [{ id: 'studio', status: 'online' }];
+      hosts = [{ id: STUDIO, status: 'online' }];
       sidebar.hostsChanged();
       settled.resolve();
       await new Promise(resolve => setImmediate(resolve));
@@ -316,6 +341,7 @@ export default async function (t) {
     const routine = { kind: 'routine', id: 'saved' };
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
       async invoke(op) {
         if (op === 'routines.list') {
           listReads += 1;
@@ -341,7 +367,7 @@ export default async function (t) {
     } finally { sidebar.dispose(); }
   });
 
-  for (const hostId of ['local', 'studio']) await withPage(async () => {
+  for (const hostId of ['hostownzzzzzzzzzzzzl56od73', STUDIO]) await withPage(async () => {
     const routine = { kind: 'routine', id: 'created-offline', hostId };
     const nextList = Promise.withResolvers();
     let reads = 0, onState;
@@ -354,23 +380,24 @@ export default async function (t) {
     };
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
-      hostConnections: { hostConnection: id => id === 'studio' ? connection : null },
-      invoke: op => invokeOn('local', op), invokeOn,
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      hostConnections: { hostConnection: id => id === STUDIO ? connection : null },
+      invoke: op => invokeOn('hostownzzzzzzzzzzzzl56od73', op), invokeOn,
     }, () => ({ tab: 'chats', setDot() {} }));
     try {
       t.ok(`${hostId}: 切断前の一覧にはまだルーティンが無い`, !await sidebar.validView(routine));
-      if (hostId === 'local') sidebar.reconnected();
+      if (hostId === 'hostownzzzzzzzzzzzzl56od73') sidebar.reconnected();
       else { notify('offline'); notify('ready'); }
       t.ok(`${hostId}: 再接続で脇の一覧を読み直す`, reads === 2);
       const restored = sidebar.validView(routine);
       await new Promise(resolve => setImmediate(resolve));
-      if (hostId === 'studio') {
+      if (hostId === STUDIO) {
         notify('ready');
         t.ok('能力の取得で ready が続けて届いても、再接続後の一覧は一度だけ読む', reads === 2);
       }
       nextList.resolve({ routines: [{ id: routine.id, name: 'New' }] });
       t.ok(`${hostId}: 再接続後の一覧を待ち、切断中に作られたルーティンを復元する`, await restored && reads === 2);
-      if (hostId === 'studio') {
+      if (hostId === STUDIO) {
         sidebar.show(routine);
         const before = reads;
         sidebar.reconnected();
@@ -384,6 +411,7 @@ export default async function (t) {
     const lists = [];
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
       async invoke(op) {
         if (op === 'routines.list') {
           const request = Promise.withResolvers();
@@ -424,7 +452,7 @@ export default async function (t) {
   await withPage(async () => {
     const slow = Promise.withResolvers();
     let directory, fail = false, botsUnavailable = false, localReads = 0;
-    const states = { local: 'cloud-stopped', studio: 'connecting' };
+    const states = { 'hostownzzzzzzzzzzzzl56od73': 'cloud-stopped', [STUDIO]: 'connecting' };
     const listeners = new Map();
     const connections = Object.fromEntries(Object.keys(states).map(id => [id, {
       onState(fn) { listeners.set(id, fn); return () => listeners.delete(id); },
@@ -433,22 +461,23 @@ export default async function (t) {
       side: { setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
       hostConnections: { hostConnection: id => connections[id] },
       hostStateOf: id => states[id],
-      plusHosts: () => [{ id: 'studio', status: 'online' }],
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      plusHosts: () => [{ id: STUDIO, status: 'online' }],
       async invokeOn(id, op) {
-        if (op === 'channels.list' && id === 'local') { localReads++; return slow.promise; }
+        if (op === 'channels.list' && id === 'hostownzzzzzzzzzzzzl56od73') { localReads++; return slow.promise; }
         if (op === 'channels.list' && fail) throw new Error('timeout');
         if (botsUnavailable && op === 'channels.list') return { channels: [{ id: 'latest', name: 'latest', kind: 'channel' }] };
-        if (botsUnavailable && op === 'bots.list' && id === 'studio') throw Object.assign(new Error(), { code: 'bots-unavailable' });
+        if (botsUnavailable && op === 'bots.list' && id === STUDIO) throw Object.assign(new Error(), { code: 'bots-unavailable' });
         if (op === 'channels.list') return { channels: [{ id: 'news', name: 'news', kind: 'channel' }] };
-        if (op === 'bots.list' && id === 'studio') return { bots: [{ id: 'owl', name: 'owl' }] };
+        if (op === 'bots.list' && id === STUDIO) return { bots: [{ id: 'owl', name: 'owl' }] };
         return {};
       },
     }, () => ({ tab: 'chats', setDot() {} }));
     try {
       await new Promise(resolve => setImmediate(resolve));
       t.ok('接続前は一覧を確定しない', !directory.channels.length && !directory.bots.length);
-      states.studio = 'ready';
-      listeners.get('studio')('ready');
+      states[STUDIO] = 'ready';
+      listeners.get(STUDIO)('ready');
       await new Promise(resolve => setImmediate(resolve));
       const visible = () => directory.channels[0]?.id === 'news' && directory.bots[0]?.id === 'owl';
       t.ok('同じホストが接続したら、停止中の自分の返事を待たずにチャンネルと bot を出す', visible());
@@ -458,28 +487,28 @@ export default async function (t) {
         await sidebar.belongsToWorkspace({ kind: 'channel', id: 'saved' }) === null);
       fail = true;
       await sidebar.load();
-      t.ok('一時的な失敗では表示を保ち、読めなかったことも伝える', visible() && directory.unreached.some(h => h.hostId === 'studio'));
+      t.ok('一時的な失敗では表示を保ち、読めなかったことも伝える', visible() && directory.unreached.some(h => h.hostId === STUDIO));
       fail = false;
       botsUnavailable = true;
       await sidebar.load();
       t.ok('bot だけ読めないときは最新のチャンネルと取得失敗を一緒に出す',
-        directory.channels[0]?.id === 'latest' && directory.unreached.some(h => h.hostId === 'studio'));
-      states.studio = 'no-access';
-      listeners.get('studio')('no-access');
+        directory.channels[0]?.id === 'latest' && directory.unreached.some(h => h.hostId === STUDIO));
+      states[STUDIO] = 'no-access';
+      listeners.get(STUDIO)('no-access');
       t.ok('権限を失えばすぐに両方消す', !directory.channels.length && !directory.bots.length);
     } finally { slow.resolve({ channels: [] }); sidebar.dispose(); }
   });
 
   // 出来事の発生元のホストだけ読み直す（止まったクラウドの一覧を、ほかのホストの出来事のたびに読まない）
   await withPage(async () => {
-    const states = { local: 'ready', A: 'ready', C: 'ready', B: 'cloud-stopped' };
+    const states = { 'hostownzzzzzzzzzzzzl56od73': 'ready', [HOST_A]: 'ready', [HOST_C]: 'ready', [HOST_B]: 'cloud-stopped' };
     const reads = [];
     const sidebar = createSidebar({
       side: { setDirectory() {}, refreshChannelExtras() {} },
       hostConnections: { hostConnection: () => ({}) },
       hostStateOf: id => states[id],
-      ownHostId: () => 'me',
-      plusHosts: () => ['A', 'B', 'C'].map(id => ({ id, status: 'online' })),
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      plusHosts: () => [HOST_A, HOST_B, HOST_C].map(id => ({ id, status: 'online' })),
       async invokeOn(id, op) {
         if (op === 'channels.list') reads.push(id);
         return {};
@@ -494,23 +523,22 @@ export default async function (t) {
     };
     try {
       await sidebar.load();
-      t.ok('最初の読み込みは止まったクラウドも含む全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,local', reads.join());
+      t.ok('最初の読み込みは止まったクラウドも含む全ホスト', [...new Set(reads)].sort().join() === ALL_HOSTS, reads.join());
       // 読み込み中に重ねた load() は「全ホストをもう一度」の控えを残す。控えを使い切ってから部分読みを確かめる
       await settle();
       reads.length = 0;
       await sidebar.load();
-      t.ok('引数なしの load() は全ホストを読む', [...new Set(reads)].sort().join() === 'A,B,C,local', reads.join());
+      t.ok('引数なしの load() は全ホストを読む', [...new Set(reads)].sort().join() === ALL_HOSTS, reads.join());
       t.ok('ホスト A の出来事は A だけ読み直し、止まったクラウド B は読まない',
-        await readBy({ type: 'channelPost', op: 'edit', hostId: 'A' }) === 'A', reads.join());
+        await readBy({ type: 'channelPost', op: 'edit', hostId: HOST_A }) === HOST_A, reads.join());
       t.ok('150 ms 以内に A と C から来たら A と C を読む（出来事の数だけ重ねない）',
-        await readBy({ type: 'channelPost', hostId: 'A' }, { type: 'channelPost', hostId: 'C' }, { type: 'channelRead', hostId: 'A' }) === 'A,C' && reads.length === 2, reads.join());
-      t.ok('hostId の無い出来事は全ホストを読む', await readBy({ type: 'channelPost' }) === 'A,B,C,local');
-      t.ok('知らない hostId の出来事は全ホストを読む', await readBy({ type: 'channelPost', hostId: 'unknown' }) === 'A,B,C,local');
-      t.ok('全ホストの出来事が混ざれば全ホストを読む', await readBy({ type: 'channelPost', hostId: 'A' }, { type: 'channelsChanged' }) === 'A,B,C,local');
-      t.ok('local の出来事は手元だけ読む', await readBy({ type: 'channelPost', hostId: 'local' }) === 'local');
-      t.ok('この PC 自身のホスト id の出来事も手元だけ読む', await readBy({ type: 'botsChanged', hostId: 'me' }) === 'local');
-      t.ok('local とこの PC のホスト id は同じホストとして 1 回だけ読む',
-        await readBy({ type: 'channelPost', hostId: 'local' }, { type: 'channelPost', hostId: 'me' }) === 'local' && reads.length === 1, reads.join());
+        await readBy({ type: 'channelPost', hostId: HOST_A }, { type: 'channelPost', hostId: HOST_C }, { type: 'channelRead', hostId: HOST_A }) === [HOST_A, HOST_C].join() && reads.length === 2, reads.join());
+      t.ok('hostId の無い出来事は全ホストを読む', await readBy({ type: 'channelPost' }) === ALL_HOSTS);
+      t.ok('知らない hostId の出来事は全ホストを読む', await readBy({ type: 'channelPost', hostId: UNKNOWN }) === ALL_HOSTS);
+      t.ok('全ホストの出来事が混ざれば全ホストを読む', await readBy({ type: 'channelPost', hostId: HOST_A }, { type: 'channelsChanged' }) === ALL_HOSTS);
+      t.ok('この PC 自身のホスト id の出来事は手元だけ読む', await readBy({ type: 'botsChanged', hostId: 'hostownzzzzzzzzzzzzl56od73' }) === 'hostownzzzzzzzzzzzzl56od73');
+      t.ok('手元の出来事が重なっても 1 回だけ読む',
+        await readBy({ type: 'channelPost', hostId: 'hostownzzzzzzzzzzzzl56od73' }, { type: 'channelPost', hostId: 'hostownzzzzzzzzzzzzl56od73' }) === 'hostownzzzzzzzzzzzzl56od73' && reads.length === 1, reads.join());
       // 手元の出来事は hostId を持たない。受けた接続（sourceHost）が渡ったときだけ、それを発生元にする
       const readFrom = async (ev, sourceHost) => {
         reads.length = 0;
@@ -518,29 +546,29 @@ export default async function (t) {
         await settle();
         return [...new Set(reads)].sort().join();
       };
-      t.ok('hostId の無い手元の出来事は、受けた接続 local だけ読む（止まったクラウドを読まない）',
-        await readFrom({ type: 'channelPost', op: 'edit' }, 'local') === 'local');
+      t.ok('hostId の無い手元の出来事は、受けた接続（手元）だけ読む（止まったクラウドを読まない）',
+        await readFrom({ type: 'channelPost', op: 'edit' }, 'hostownzzzzzzzzzzzzl56od73') === 'hostownzzzzzzzzzzzzl56od73');
       t.ok('出来事の hostId があれば、受けた接続より hostId を取る',
-        await readFrom({ type: 'channelPost', hostId: 'A' }, 'local') === 'A');
+        await readFrom({ type: 'channelPost', hostId: HOST_A }, 'hostownzzzzzzzzzzzzl56od73') === HOST_A);
       t.ok('受けた接続が渡らなければ、hostId の無い出来事は今までどおり全ホスト',
-        await readFrom({ type: 'channelPost' }, undefined) === 'A,B,C,local');
-      t.ok('知らない接続が渡ったときも全ホスト', await readFrom({ type: 'channelPost' }, 'unknown') === 'A,B,C,local');
+        await readFrom({ type: 'channelPost' }, undefined) === ALL_HOSTS);
+      t.ok('知らない接続が渡ったときも全ホスト', await readFrom({ type: 'channelPost' }, UNKNOWN) === ALL_HOSTS);
       reads.length = 0;
       await sidebar.load();
-      t.ok('引数なしの load() は今までどおり全ホスト', [...new Set(reads)].sort().join() === 'A,B,C,local');
+      t.ok('引数なしの load() は今までどおり全ホスト', [...new Set(reads)].sort().join() === ALL_HOSTS);
     } finally { sidebar.dispose(); }
   });
 
   // 受けた接続は、onChannelEvent → channelsUi.onEvent → setupChannels → 脇まで通る。出来事の中身に hostId は書き足さない
   await withPage(async ui => {
     const reads = [];
-    const states = { local: 'ready', A: 'ready', B: 'cloud-stopped' };
+    const states = { 'hostownzzzzzzzzzzzzl56od73': 'ready', [HOST_A]: 'ready', [HOST_B]: 'cloud-stopped' };
     const channels = setupChannels({
       ...ui, botEnablement: { check: async () => 'on', request: async () => 'on' },
       hostConnections: { hostConnection: () => ({ state: 'ready', onState: () => () => {} }) },
-      hostStateOf: id => states[id], ownHostId: () => 'me',
-      plusHosts: () => ['A', 'B'].map(id => ({ id, status: 'online' })),
-      invoke: async op => { if (op === 'channels.list') reads.push('local'); return {}; },
+      hostStateOf: id => states[id], ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      plusHosts: () => [HOST_A, HOST_B].map(id => ({ id, status: 'online' })),
+      invoke: async op => { if (op === 'channels.list') reads.push('hostownzzzzzzzzzzzzl56od73'); return {}; },
       invokeOn: async (id, op) => { if (op === 'channels.list') reads.push(id); return {}; },
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
       navigate() {}, openSession() {}, side: { setDirectory() {}, refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
@@ -552,10 +580,10 @@ export default async function (t) {
     const seen = [];
     const probe = { onEvent: (e, replay, sourceHost) => { seen.push({ e, replay, sourceHost }); return true; } };
     try {
-      forwardChannelEvent(threadIndex, probe, ev, false, 'local');
+      forwardChannelEvent(threadIndex, probe, ev, false, 'hostownzzzzzzzzzzzzl56od73');
       forwardChannelEvent(threadIndex, probe, ev, false);
       t.ok('onChannelEvent は受けた接続を channelsUi へ渡し、渡らなければ渡さない',
-        seen.length === 2 && seen[0].sourceHost === 'local' && seen[1].sourceHost === undefined && indexed.length === 2
+        seen.length === 2 && seen[0].sourceHost === 'hostownzzzzzzzzzzzzl56od73' && seen[1].sourceHost === undefined && indexed.length === 2
         && seen[0].e === ev && !('hostId' in ev), JSON.stringify(seen));
       // 起動の読み込みが終わり、全ホストの答えが揃うまで待つ（受けた接続を渡さない出来事は全ホストを読む）
       await settle();
@@ -563,12 +591,12 @@ export default async function (t) {
       channels.onEvent(ev, false);
       await settle();
       t.ok('受けた接続を渡さない呼び出し（承認の履歴など）は今までどおり全ホストを読む',
-        [...new Set(reads)].sort().join() === 'A,B,local', reads.join());
+        [...new Set(reads)].sort().join() === AB_OWN, reads.join());
       reads.length = 0;
-      channels.onEvent(ev, false, 'local');
+      channels.onEvent(ev, false, 'hostownzzzzzzzzzzzzl56od73');
       await settle();
       t.ok('setupChannels の onEvent は受けた接続を脇へ渡し、手元の出来事は手元だけ読む',
-        [...new Set(reads)].sort().join() === 'local' && reads.length === 1 && !('hostId' in ev), reads.join());
+        [...new Set(reads)].sort().join() === 'hostownzzzzzzzzzzzzl56od73' && reads.length === 1 && !('hostId' in ev), reads.join());
     } finally { channels.dispose?.(); }
   });
 
@@ -583,6 +611,7 @@ export default async function (t) {
       side: { connectChannels(api) { search = api; }, setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
       showSidebarMenu(_x, _y, entries) { menu = entries; },
       navigate: view => opened.push(view),
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
       async invoke(op, args) {
         if (op === 'channels.search') {
           searchQuery = args.query;
@@ -615,14 +644,14 @@ export default async function (t) {
       }
       offline = true;
       t.ok('一覧を読めないときは古い一覧を使えない', !await sidebar.loadFresh());
-      directory.botMenu({ id: 'owl', dmChannelId: 'direct', hostId: 'other' }, 0, 0);
+      directory.botMenu({ id: 'owl', dmChannelId: 'direct', hostId: OTHER }, 0, 0);
       for (const item of menu) item.onClick?.();
       t.ok('脇の DM と bot ページは行のホストで開く', opened[1]?.id === 'direct' && opened[2]?.id === 'owl'
-        && opened.slice(1).every(view => view.hostId === 'other'));
+        && opened.slice(1).every(view => view.hostId === OTHER));
       const [hit] = await search.searchPosts('N+1');
       t.ok('検索語を送って投稿元のチャンネルを表示する', searchQuery === 'N+1' && hit.channelName === 'checkout-perf');
-      search.open({ ...hit, hostId: 'other' });
-      t.ok('検索の結果から元のホストと投稿へ移る', opened.at(-1).hostId === 'other' && opened.at(-1).postId === 'p_1'
+      search.open({ ...hit, hostId: OTHER });
+      t.ok('検索の結果から元のホストと投稿へ移る', opened.at(-1).hostId === OTHER && opened.at(-1).postId === 'p_1'
         && opened.at(-1).threadId === 'p_0' && opened.at(-1).id === 'c_2');
       const form = document.querySelector('.cs-sec[data-sec="channels"]');
       await form.startCreate(form, () => {});
@@ -640,7 +669,7 @@ export default async function (t) {
     const local = [];
     try {
       app.state = { runningIds: new Set(['here']), stopping: new Set() };
-      app.transport = { request: (...args) => local.push(args) };
+      app.transport = { helloHostId: 'hostownzzzzzzzzzzzzl56od73', request: (...args) => local.push(args) };
       app.requestHost = app.transport.request;
       wireHosts({ protocolVersion: 1 });
       app.hostConnections.hostConnection = hostId => ({
@@ -650,7 +679,7 @@ export default async function (t) {
           return { turns: [{ sessionId: 'away', stopping: true }] };
         },
       });
-      app.noteSessionHost('away', 'host-b');
+      app.noteSessionHost('away', 'hostbzzzzzzzzzzzzzzq4kuqxt');
       Object.assign(app, {
         $: id => document.getElementById(id),
         narrowView: { matches: false },
@@ -685,7 +714,7 @@ export default async function (t) {
       const stopped = { state: 'cloud-stopped', cloud: true, wake: async () => {}, onState: () => () => {}, request: async op => { reads.push(op); return {}; } };
       const connectionOf = app.hostConnections.hostConnection;
       app.hostConnections.hostConnection = () => stopped;
-      app.defaultHost = () => 'org-cloud';
+      app.defaultHost = () => ORG_CLOUD;
       app.botEnablement = { request: async () => { reads.push('bots.enabled'); return false; } };
       app.nativeNavigation = { open: address => navigated.push(address) };
       app.side.setFace('channels');
@@ -699,7 +728,7 @@ export default async function (t) {
       await app.writeMode('away', 'plan');
       await app.readRunning('away');
       t.ok('本体の会話のモード変更と中断後の再確認は会話のホストへ送り、手元の稼働を残す',
-        !local.length && JSON.stringify(sent) === JSON.stringify([['host-b', 'setTurnSettings', 'away'], ['host-b', 'running', undefined]])
+        !local.length && JSON.stringify(sent) === JSON.stringify([['hostbzzzzzzzzzzzzzzq4kuqxt', 'setTurnSettings', 'away'], ['hostbzzzzzzzzzzzzzzq4kuqxt', 'running', undefined]])
         && app.state.runningIds.has('here') && app.state.runningIds.has('away') && app.state.stopping.has('away'), JSON.stringify(sent));
     } finally {
       app.remoteSessionLists?.dispose();
@@ -731,11 +760,11 @@ export default async function (t) {
       createBotPage: () => ({}), noteNativeAddress() {}, renderSessions() {}, channelPresence: { report() {} },
       openLightbox(src, caption, path, origin, options) { opened = { path, origin, ...options }; },
     });
-    await channelsUi.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+    await channelsUi.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     const image = document.querySelector('.post-body .msg-att-zoom img');
     image?.click();
     t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
-      opened?.hostId === 'host-b' && opened.path === '/work/x.png' && opened.origin === image);
+      opened?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && opened.path === '/work/x.png' && opened.origin === image);
     channelsUi.hide();
   });
 
@@ -752,8 +781,8 @@ export default async function (t) {
     document.body.append(faces);
     const channels = setupChannels({
       ...ui, botEnablement, hostConnections: { hostConnection: () => connection },
-      workspace: () => ({ name: 'org', localShared: false, hosts: [{ id: 'org-cloud', name: 'Agent', kind: 'cloud', status: 'offline' }] }),
-      defaultHost: () => 'org-cloud', blockedHost: () => false, ownHostId: () => 'pc-own',
+      workspace: () => ({ name: 'org', localShared: false, hosts: [{ id: ORG_CLOUD, name: 'Agent', kind: 'cloud', status: 'offline' }] }),
+      defaultHost: () => ORG_CLOUD, blockedHost: () => false, ownHostId: () => 'pcownzzzzzzzzzzzzzzbtakwzl',
       invoke: async () => ({}), invokeOn: async (_id, op) => { enabledOn.push(op); return { value: true }; },
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
       navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
@@ -772,7 +801,7 @@ export default async function (t) {
       const localCalls = [];
       const remoteCalls = [];
       const router = createHostRouter({
-        localHostId: () => 'host-local',
+        localHostId: () => 'hostownzzzzzzzzzzzzl56od73',
         localRequestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true }; },
         hostConnections: {
           hostConnection: (id) => ({
@@ -802,39 +831,50 @@ export default async function (t) {
       localCalls.length = 0;
       remoteCalls.length = 0;
 
-      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
       const presence = mountConversationPresence({
         state: {}, watchingNow: () => true, displayed: {}, conversationSupport: { presence() {} },
         modalPresence: { start() {}, report() {} }, channelActions: actions,
-        channelsUi: { viewHostId: channelsHost.viewHostId, completionScope: () => ({ channelId: 'c-b', threadId: 'p', shownAt: 42 }) },
+        channelsUi: { ...ui, completionScope: () => ({ channelId: 'c-b', threadId: 'p', shownAt: 42 }) },
       });
       try {
         presence.channelPresence.report();
         await new Promise(resolve => setImmediate(resolve));
         const sent = remoteCalls.pop();
-        t.ok('在席は表示中のスレッドを持つホストへ送る', sent?.hostId === 'host-b'
+        t.ok('在席は表示中のスレッドを持つホストへ送る', sent?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
           && sent.command === 'presence' && sent.args.sessionId === 'channel:c-b:p:' && !localCalls.length, JSON.stringify(sent));
+        await ui.show({ kind: 'channel', id: 'c-b' });
+        localCalls.length = remoteCalls.length = 0;
+        presence.channelPresence.report();
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('同じスレッド ID・表示位置でもホストが替われば、前の在席を消して今のホストへ知らせる',
+          remoteCalls.length === 1 && remoteCalls[0].hostId === HOST_B && remoteCalls[0].command === 'presence'
+          && remoteCalls[0].args.visible === false && remoteCalls[0].args.sessionId === null
+          && localCalls.length === 1 && localCalls[0].command === 'presence' && localCalls[0].args.visible === true
+          && localCalls[0].args.sessionId === 'channel:c-b:p:', JSON.stringify({ localCalls, remoteCalls }));
+        await ui.show({ kind: 'channel', id: 'c-b', hostId: HOST_B });
+        localCalls.length = remoteCalls.length = 0;
       } finally {
         presence.channelPresence.stop();
         presence.presenceReporter.stop();
       }
       await channelsHost.invoke('channels.read', { channelId: 'c-b' });
-      await channelsHost.invoke('delegation.hostView', { taskId: 'ply-1', hostId: 'host-local' });
-      await ui.toggleArchiveChannel({ id: 'c-b', hostId: 'host-b', archivedAt: null });
+      await channelsHost.invoke('delegation.hostView', { taskId: 'ply-1', hostId: 'hostlocalzzzzzzzzzzuqtvcue' });
+      await ui.toggleArchiveChannel({ id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', archivedAt: null });
       await ui.show({ kind: 'channel', id: 'c-local' });
       await channelsHost.invoke('channels.read', { channelId: 'c-local' });
 
       t.ok('setupChannels は viewHostId がほかのホストのとき host.invoke をルーター経由でそのホストへ送り、内側の args に外側の hostId を混ぜない',
         remoteCalls.length === 3
-        && remoteCalls[0].hostId === 'host-b' && remoteCalls[0].args.op === 'channels.read' && !('hostId' in remoteCalls[0].args.args)
-        && remoteCalls[1].hostId === 'host-b' && remoteCalls[1].args.op === 'delegation.hostView' && remoteCalls[1].args.args.hostId === 'host-local'
-        && remoteCalls[2].hostId === 'host-b' && remoteCalls[2].args.op === 'channels.archive' && remoteCalls[2].args.args.on === true
+        && remoteCalls[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteCalls[0].args.op === 'channels.read' && !('hostId' in remoteCalls[0].args.args)
+        && remoteCalls[1].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteCalls[1].args.op === 'delegation.hostView' && remoteCalls[1].args.args.hostId === 'hostlocalzzzzzzzzzzuqtvcue'
+        && remoteCalls[2].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteCalls[2].args.op === 'channels.archive' && remoteCalls[2].args.args.on === true
         && localCalls.length === 1 && localCalls[0].args.op === 'channels.read' && localCalls[0].args.args.channelId === 'c-local',
         JSON.stringify({ localCalls, remoteCalls }));
 
       // channelActions の口（invoke ではない WS コマンド）も、見ている面のホストへ送る。
       // hostId を付けないと、ルーターが知らないスレッドの会話・チャンネル id を手元とみなし、手元で失敗するか手元の中身が出る
-      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
       localCalls.length = 0;
       remoteCalls.length = 0;
       await channelsHost.watchSession({ channelId: 'c-b', threadId: 't-b' });
@@ -852,27 +892,30 @@ export default async function (t) {
       t.ok('ほかのホストの面では channelActions の読み書き（watch・作業ログ・題・シェル・種類・スキル・在席・環境・添付の開始）をそのホストへ送り、hostId は送る内容に残さない',
         localCalls.length === 0
         && remoteCalls.length === routedCommands.length
-        && remoteCalls.every((c, i) => c.hostId === 'host-b' && c.command === routedCommands[i] && !('hostId' in c.args)),
+        && remoteCalls.every((c, i) => c.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && c.command === routedCommands[i] && !('hostId' in c.args)),
         JSON.stringify({ localCalls, remoteCalls }));
       await ui.show({ kind: 'channel', id: 'c-local' });
       localCalls.length = 0;
       remoteCalls.length = 0;
+      router.noteSessionHost('c-local', HOST_B);
       await channelsHost.runShell({ sessionId: 's-local', runId: 'r-local', command: 'pwd' });
       await channelsHost.requestAttachment('attachStart', { sessionId: 'c-local', name: 'x.png', size: 1 });
-      t.ok('手元の面では channelActions は今までどおり手元へ送る（hostId を付けない）',
-        remoteCalls.length === 0 && localCalls.length === 2 && localCalls.every((c) => !('hostId' in c.args)),
+      await channelsHost.invokeOn(null, 'brain.wakeCancel', { botId: 'b', id: 'w' });
+      t.ok('手元のチャンネルのシェル・添付・予約の取り消しは、別ホストに同じ ID の会話があっても手元だけに届く',
+        remoteCalls.length === 0 && localCalls.map(c => c.command).join() === 'runShell,attachStart,invoke'
+        && localCalls[2].args.op === 'brain.wakeCancel' && localCalls.every(c => !('hostId' in c.args)),
         JSON.stringify({ localCalls, remoteCalls }));
 
       // ほかのホストのチャンネルの流れからスレッドを開く（要約の行・「スレッドで返信」は host.openThread を呼ぶ）。
       // 開く先に hostId が無いと、移動は URL の経路を通り、show が hostId 無しで呼ばれてスレッドの読み込みが手元の PC へ行く（手元に無いチャンネルで失敗する）
       navigated.length = 0;
-      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
       channelsHost.openThread('c-b', 't-b');
       await ui.show({ kind: 'channel', id: 'c-local' });
       channelsHost.openThread('c-local', 't-local');
       t.ok('ほかのホストのチャンネルから開くスレッドは、そのホストの hostId を添えて移る。手元のチャンネルからは今までどおり hostId を添えない',
         navigated.length === 2
-        && navigated[0].channelId === 'c-b' && navigated[0].threadId === 't-b' && navigated[0].hostId === 'host-b'
+        && navigated[0].channelId === 'c-b' && navigated[0].threadId === 't-b' && navigated[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
         && navigated[1].channelId === 'c-local' && navigated[1].threadId === 't-local' && !('hostId' in navigated[1]),
         JSON.stringify(navigated));
 
@@ -887,7 +930,7 @@ export default async function (t) {
       nav.open(navigated[0]);
       t.ok('ほかのホストのスレッドへの移動は URL の経路を通らず、そのホストの面（hostId・threadId 付き）として開く',
         routes.length === 0 && hostViews.length === 1
-        && hostViews[0].hostId === 'host-b' && hostViews[0].channelId === 'c-b' && hostViews[0].threadId === 't-b',
+        && hostViews[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && hostViews[0].channelId === 'c-b' && hostViews[0].threadId === 't-b',
         JSON.stringify({ routes, hostViews }));
       // そのホストの面として開いた後のスレッドの読み込み（channels.read）は、手元ではなくそのホストへ行く
       await ui.show({ kind: 'channel', id: 'c-b', ...(hostViews[0]?.hostId ? { hostId: hostViews[0].hostId } : {}) });
@@ -895,27 +938,27 @@ export default async function (t) {
       localCalls.length = 0;
       await channelsHost.invoke('channels.read', { channelId: 'c-b', threadId: 't-b' });
       t.ok('ほかのホストの面では、スレッドの読み込み（channels.read）は手元ではなくそのホストへ行く',
-        remoteCalls.length === 1 && remoteCalls[0].hostId === 'host-b' && remoteCalls[0].args.op === 'channels.read' && localCalls.length === 0,
+        remoteCalls.length === 1 && remoteCalls[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteCalls[0].args.op === 'channels.read' && localCalls.length === 0,
         JSON.stringify({ localCalls, remoteCalls }));
       // ほかのホストの bot のページの記憶から、記憶の元の会話を開く（BotPage の host.openSession(id)）。ホストを添えないと手元の同じ id の会話を開く
       sessionsOpened.length = 0;
-      await ui.show({ kind: 'bot', id: 'b-b', hostId: 'host-b' });
+      await ui.show({ kind: 'bot', id: 'b-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
       channelsHost.openSession('s-b');
       await ui.show({ kind: 'bot', id: 'b-local' });
       channelsHost.openSession('s-local');
       t.ok('ほかのホストの面から開く会話は、そのホストの hostId を添える。手元の面からは今までどおり添えない',
         sessionsOpened.length === 2
-        && sessionsOpened[0].id === 's-b' && sessionsOpened[0].opts?.hostId === 'host-b'
+        && sessionsOpened[0].id === 's-b' && sessionsOpened[0].opts?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
         && sessionsOpened[1].id === 's-local' && !sessionsOpened[1].opts?.hostId,
         JSON.stringify(sessionsOpened));
 
 
       let fallbackHost = null;
       const fallbackBase = [];
-      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
-      const settings = await ui.openChannelSettings({ id: 'c-other', kind: 'channel', name: 'other', hostId: 'host-c' });
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
+      const settings = await ui.openChannelSettings({ id: 'c-other', kind: 'channel', name: 'other', hostId: 'hostczzzzzzzzzzzzzzbt5w52p' });
       t.ok('設定の候補は見ている面ではなく設定する行のホストから読む',
-        remoteCalls.some(call => call.hostId === 'host-c' && call.args.op === 'bots.list'));
+        remoteCalls.some(call => call.hostId === 'hostczzzzzzzzzzzzzzbt5w52p' && call.args.op === 'bots.list'));
       settings.close();
       // 止まっている組織のクラウドの設定: 押した瞬間（人の操作）に起こし、ダイアログはすぐ開く。起きる前は読まず、起きたら最新を読む。
       // 起こさなくてよいホスト（ready）は今までどおり読んでから開く
@@ -923,29 +966,29 @@ export default async function (t) {
         const seen = [];
         let woke = 0;
         const stoppedConnection = {
-          hostId: 'cloud-a', kind: 'cloud', cloud: true, state: 'cloud-stopped', onState() {},
+          hostId: 'cloudazzzzzzzzzzzzzbdepnjm', kind: 'cloud', cloud: true, state: 'cloud-stopped', onState() {},
           async wake() { woke++; if (wakes) stoppedConnection.state = 'ready'; return wakes; },
         };
-        const readyConnection = { hostId: 'cloud-b', kind: 'cloud', cloud: true, state: 'ready', onState() {}, async wake() { woke++; return true; } };
+        const readyConnection = { hostId: 'cloudbzzzzzzzzzzzzzjuja3bg', kind: 'cloud', cloud: true, state: 'ready', onState() {}, async wake() { woke++; return true; } };
         const ui2 = setupChannels({
           invoke: async () => ({}),
           invokeOn: async (hostId, op) => { seen.push({ hostId, op, state: stoppedConnection.state }); return op === 'bots.list' ? { bots: [] } : { id: 'c-s', kind: 'channel', name: 'fresh', members: [] }; },
-          hostConnections: { hostConnection: id => (id === 'cloud-a' ? stoppedConnection : id === 'cloud-b' ? readyConnection : null) },
+          hostConnections: { hostConnection: id => (id === 'cloudazzzzzzzzzzzzzbdepnjm' ? stoppedConnection : id === 'cloudbzzzzzzzzzzzzzjuja3bg' ? readyConnection : null) },
           createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {}, navigate() {},
           side: {}, state: { sessions: [], backends: [] },
         }, { legacyEvents: false });
-        const opened = await ui2.openChannelSettings({ id: 'c-s', kind: 'channel', name: 'stale', hostId: 'cloud-a' });
+        const opened = await ui2.openChannelSettings({ id: 'c-s', kind: 'channel', name: 'stale', hostId: 'cloudazzzzzzzzzzzzzbdepnjm' });
         t.ok(`止まったクラウド（起こせる=${wakes}）: 設定はホストの応答を待たずに開き、起こすのは 1 回`, woke === 1 && Boolean(document.querySelector('dialog.ch-settings')));
         await new Promise(resolve => setTimeout(resolve, 20));
         const readAfterWake = seen.filter(call => call.op === 'channels.get' || call.op === 'bots.list');
         t.ok(`止まったクラウド（起こせる=${wakes}）: ${wakes ? '起きてから最新のチャンネルと bot を読む（その前は読まない）' : '起きなければ読まない'}`,
-          wakes ? readAfterWake.length === 2 && readAfterWake.every(call => call.hostId === 'cloud-a' && call.state === 'ready') : readAfterWake.length === 0,
+          wakes ? readAfterWake.length === 2 && readAfterWake.every(call => call.hostId === 'cloudazzzzzzzzzzzzzbdepnjm' && call.state === 'ready') : readAfterWake.length === 0,
           JSON.stringify(seen));
         opened.close();
         woke = 0;
         seen.length = 0;
-        const direct = await ui2.openChannelSettings({ id: 'c-t', kind: 'channel', name: 'running', hostId: 'cloud-b' });
-        t.ok('起きているクラウドは起こさず、今までどおり bot を読んでから開く', woke === 0 && seen.some(call => call.hostId === 'cloud-b' && call.op === 'bots.list'));
+        const direct = await ui2.openChannelSettings({ id: 'c-t', kind: 'channel', name: 'running', hostId: 'cloudbzzzzzzzzzzzzzjuja3bg' });
+        t.ok('起きているクラウドは起こさず、今までどおり bot を読んでから開く', woke === 0 && seen.some(call => call.hostId === 'cloudbzzzzzzzzzzzzzjuja3bg' && call.op === 'bots.list'));
         direct.close();
         ui2.dispose();
       }
@@ -964,7 +1007,7 @@ export default async function (t) {
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
       fallbackBase.length = 0;
-      const noRemoteErr = await Promise.resolve().then(() => fallbackHost.invokeOn('host-b', 'channels.archive', { channelId: 'c-b' })).then(() => null, (e) => e);
+      const noRemoteErr = await Promise.resolve().then(() => fallbackHost.invokeOn('hostbzzzzzzzzzzzzzzq4kuqxt', 'channels.archive', { channelId: 'c-b' })).then(() => null, (e) => e);
       uiNoRemote.dispose();
       t.ok('setupChannels に invokeOn も hostConnections も無いとき、ほかのホスト宛てを手元へ流さず throw する',
         noRemoteErr instanceof Error && fallbackBase.length === 0,
@@ -986,22 +1029,22 @@ export default async function (t) {
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
       const { openBotRun } = await import('../../web/channels/agent-run.mjs');
-      await uiHere.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      await uiHere.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
       hereHost.navigateHere?.({ kind: 'bot', id: 'b-dm' });          // DM の頭の bot 名
       openBotRun(hereHost, 'b-run');                                  // スレッドの入力欄の札 → bot の「動かし方」
-      await uiHere.show({ kind: 'bot', id: 'b-dm', hostId: 'host-b' });
+      await uiHere.show({ kind: 'bot', id: 'b-dm', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
       hereHost.navigateHere?.({ kind: 'channel', id: 'dm-b' });      // bot のページの DM ボタン・記憶の出どころ
-      hereHost.navigateHere?.({ kind: 'channel', id: 'c-x', hostId: 'host-c' });   // 行き先が自分のホストを持てばそれを使う
+      hereHost.navigateHere?.({ kind: 'channel', id: 'c-x', hostId: 'hostczzzzzzzzzzzzzzbt5w52p' });   // 行き先が自分のホストを持てばそれを使う
       await uiHere.show({ kind: 'channel', id: 'c-local' });
       hereHost.navigateHere?.({ kind: 'bot', id: 'b-local' });
       openBotRun(hereHost, 'b-local-run');
       uiHere.dispose();
       t.ok('ほかのホストの面から移る先（bot のページ・「動かし方」・DM）は、そのホストを添える。手元の面からは今までどおり添えない',
         hereNav.length === 6
-        && hereNav[0].kind === 'bot' && hereNav[0].id === 'b-dm' && hereNav[0].hostId === 'host-b'
-        && hereNav[1].kind === 'bot' && hereNav[1].id === 'b-run' && hereNav[1].hostId === 'host-b'
-        && hereNav[2].kind === 'channel' && hereNav[2].id === 'dm-b' && hereNav[2].hostId === 'host-b'
-        && hereNav[3].id === 'c-x' && hereNav[3].hostId === 'host-c'
+        && hereNav[0].kind === 'bot' && hereNav[0].id === 'b-dm' && hereNav[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
+        && hereNav[1].kind === 'bot' && hereNav[1].id === 'b-run' && hereNav[1].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
+        && hereNav[2].kind === 'channel' && hereNav[2].id === 'dm-b' && hereNav[2].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
+        && hereNav[3].id === 'c-x' && hereNav[3].hostId === 'hostczzzzzzzzzzzzzzbt5w52p'
         && hereNav[4].id === 'b-local' && !('hostId' in hereNav[4])
         && hereNav[5].id === 'b-local-run' && !('hostId' in hereNav[5]),
         JSON.stringify(hereNav));
@@ -1028,7 +1071,7 @@ export default async function (t) {
       todoLocal.length = 0;
       todoHost.todo({ sessionId: () => 's-1' });
       const todoO = todoOpts[0];
-      await uiTodo.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      await uiTodo.show({ kind: 'channel', id: 'c-b', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
       const remoteAt = todoO?.hostId?.();
       if (remoteAt) await todoO.invokeOn(remoteAt, 'todos.list', { sessionId: 's-b' });
       const remoteEnsure = await todoHost.ensureListRows(['s-b']);
@@ -1037,8 +1080,8 @@ export default async function (t) {
       const localEnsure = await todoHost.ensureListRows(['s-local']);
       uiTodo.dispose();
       t.ok('ほかのホストの面の ToDo は、そのホストを知って読み書きをそのホストへ送り、手元の一覧を読み直さない。手元の面は今までどおり',
-        remoteAt === 'host-b' && localAt === null
-        && todoRemote.length === 1 && todoRemote[0].hostId === 'host-b' && todoRemote[0].op === 'todos.list'
+        remoteAt === 'hostbzzzzzzzzzzzzzzq4kuqxt' && localAt === null
+        && todoRemote.length === 1 && todoRemote[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && todoRemote[0].op === 'todos.list'
         && !todoLocal.some((c) => c.op === 'todos.list')
         && remoteEnsure === false && localEnsure === true
         && todoEnsured.length === 1 && todoEnsured[0][0] === 's-local',

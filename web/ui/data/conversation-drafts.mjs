@@ -3,12 +3,13 @@ import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '.
 import { t as translate } from '../../i18n.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
+import { isHostId } from '../../host-ref.mjs';
 
 const storageKey = 'pleiad-drafts-v1';
 const delay = 400;
 const unchanged = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** 会話があるかを、その会話のホスト（hostId）自身に聞く。hostId が無ければ、ルーターが選んだホストに聞く */
+/** 会話があるかを、その会話のホスト（hostId）自身に聞く */
 export function createDraftSessionExists(invoke) {
   return async (id, hostId) => {
     try {
@@ -30,6 +31,13 @@ export function draftHostAway(error) {
   return typeof error?.state === 'string' || error?.code === 'ambiguous-id';
 }
 
+/** 前の版が手元の印として保存した hostId（'local' など、HostId の形でないもの）は外す。本文は残し、会話を開いて書いたときにホストが付く */
+function withoutStaleHost(draft) {
+  if (!draft || typeof draft !== 'object' || !('hostId' in draft) || isHostId(draft.hostId)) return draft;
+  const { hostId, ...rest } = draft;
+  return rest;
+}
+
 /**
  * Owns both the local recovery copy and the ordered writes for each conversation.
  *
@@ -39,7 +47,7 @@ export function draftHostAway(error) {
 export function createConversationDrafts({ request, storage, randomId, changed, generation, notConnected, sessionExists, hostOf = () => null, hostReady = () => true }) {
   const drafts = new Map();
   try {
-    for (const [id, draft] of JSON.parse(storage?.getItem(storageKey) ?? '[]')) drafts.set(id, draft);
+    for (const [id, draft] of JSON.parse(storage?.getItem(storageKey) ?? '[]')) drafts.set(id, withoutStaleHost(draft));
   } catch { /* The host copy remains available. */ }
   const pending = new Map();
   const lastSaved = new Map();
@@ -69,7 +77,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     if (!value?.dirty) return Promise.resolve();
     store();
     lastSaved.set(id, Date.now());
-    if (!id) return Promise.resolve();
+    if (!id || !value.hostId) return Promise.resolve();
     const operation = saves.get(id) ?? createSaveOperation(null, (_old, patch) => patch);
     saves.set(id, operation);
     operation.settle(value.revision);
@@ -142,18 +150,18 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
    * 保存に失敗した下書きを、更新を止めずに済ませてよいか（済ませたら true。そうでなければ呼び手が失敗を伝える）。
    *   - そのホストの口が使えない（止まったクラウド・切れている）: 会話があるか分からない。捨てずに端末に残す
    *   - そのホスト自身が「会話が無い」と答えた: 本当に消した会話。下書きを捨てる
-   *   - ホストが分からない下書き（hostId の無い、前の版が残したもの）に「無い」と返った: 別のホストの会話かもしれない。捨てずに残す
+   *   - ホストが分からない下書き（hostId の無い、前の版が残したもの）は別のホストの会話かもしれない。捨てずに残す
    * 下書きを送るのも、あるかを聞くのも、下書きの hostId のホストだけ
    */
   async function settleFailure(id, error, value = drafts.get(id)) {
     if (draftHostAway(error)) return true;
     if (!sessionExists) return false;
     const hostId = value?.hostId;
+    if (!hostId) return true;
     let exists;
     try { exists = await sessionExists(id, hostId); }
     catch (asked) { return draftHostAway(asked); }
     if (exists) return false;
-    if (!hostId) return true;
     if (drafts.get(id) === value) discard(id);
     return true;
   }

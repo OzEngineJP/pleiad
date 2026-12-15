@@ -7,9 +7,16 @@ import { withReactHistory, historyBodies } from '../lib/history-react.mjs';
 import { paintUserBody } from '../../web/user-message.mjs';
 import { fetchPresentBody } from '../../web/present-lazy.mjs';
 import { openAttachmentList } from '../../web/attachment-list.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'host-media';
 export const title = 'ほかのホストの会話の画像・本文を、その会話のホストの口から読む（手元は変えない）';
+
+// 自分のホストの実 ID（手元を表す別名は持たない）
+const OWN = 'ownhostownhostownhoqgp5zic';
+// ほかのホスト（中継の ID と同じ形 /^[a-z2-7]{26}$/）
+const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+const HOST_C = 'hostczzzzzzzzzzzzzzbt5w52p';
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 // 直す前のコードには web/host-media.mjs が無い。そのときも振る舞いの確かめは流し、どこが手元へ読みに行くかを出す
@@ -20,10 +27,9 @@ function fakeRouter() {
   const calls = [];
   const router = {
     calls,
-    currentHostId: 'local',
+    currentHostId: OWN,
     currentSessionId: null,
-    normalizeHost: id => id || 'local',
-    knownHostOfSession: id => ({ 's-remote': 'host-b', 's-local': 'local' })[id] ?? null,
+    knownHostOfSession: id => ({ 's-remote': HOST_B, 's-local': OWN })[id] ?? null,
     async fetchForHost(hostId, path) {
       calls.push({ hostId, path });
       return { ok: true, status: 200, blob: async () => new Blob(['png']), text: async () => `body from ${hostId}` };
@@ -36,6 +42,8 @@ const img = (path) => `/local-file?path=${encodeURIComponent(path)}`;
 const image = (path, extra = {}) => ({ by: 'human', kind: 'image', path, dataUri: img(path), captionParams: { name: path.split('/').at(-1) }, ...extra });
 
 export default withReactHistory(async function (t) {
+  // 同じプロセスで先に走る suite が自分のホストを空にすることがあるので、走らせるたびに入れる
+  setOwnHostSource(() => OWN);
   const localFetches = [];
   const savedFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -49,14 +57,14 @@ export default withReactHistory(async function (t) {
     // ---- 読むホストの決め方
     const target = media.hostMediaTarget ?? (() => undefined);
     t.ok('URL の sessionId の会話がほかのホストなら、そのホストから読む',
-      target('/present-body?sessionId=s-remote&i=0&field=dataUri') === 'host-b');
+      target('/present-body?sessionId=s-remote&i=0&field=dataUri') === HOST_B);
     t.ok('描く面が明示したホストが先（チャンネルの投稿など）',
-      target(img('D:/up/a.png'), { hostId: 'host-c', sessionId: 's-remote' }) === 'host-c');
+      target(img('D:/up/a.png'), { hostId: HOST_C, sessionId: 's-remote' }) === HOST_C);
     t.ok('会話が分からなければ、今開いている会話のホスト（手元なら null）',
       target(img('D:/up/a.png')) === null && target(img('D:/up/a.png'), { sessionId: 's-local' }) === null);
     t.ok('/local-file・/present-body でない URL は、ほかのホストの会話でも手元のまま',
-      target('data:image/png;base64,AAAA', { hostId: 'host-b' }) === null && target('https://example.com/a.png', { hostId: 'host-b' }) === null);
-    t.ok('手元を明示したら手元', target(img('D:/up/a.png'), { hostId: 'local' }) === null);
+      target('data:image/png;base64,AAAA', { hostId: HOST_B }) === null && target('https://example.com/a.png', { hostId: HOST_B }) === null);
+    t.ok('手元を明示したら手元', target(img('D:/up/a.png'), { hostId: OWN }) === null);
 
     // ---- 描く前の HTML（添付の仮の枠は、会話の sessionId を付けてそのホストを書く。手元の HTML は 1 字も変えない）
     const shape = media.hostMediaHtml ?? ((html) => html);
@@ -64,13 +72,13 @@ export default withReactHistory(async function (t) {
     const frameHtml = `<div class="att-frame" data-src="${frameUrl}"></div><img src="data:image/png;base64,AAAA" alt="">`;
     const shaped = shape(frameHtml, { sessionId: 's-remote' });
     t.ok('ほかのホストの会話の添付の仮の枠は、そのホストと sessionId 付きの URL を持つ',
-      shaped.includes('data-media-host="host-b"') && shaped.includes(`data-src="${frameUrl}&amp;sessionId=s-remote"`) && shaped.includes('src="data:image/png;base64,AAAA"'), shaped);
+      shaped.includes('data-media-host="hostbzzzzzzzzzzzzzzq4kuqxt"') && shaped.includes(`data-src="${frameUrl}&amp;sessionId=s-remote"`) && shaped.includes('src="data:image/png;base64,AAAA"'), shaped);
     t.ok('手元の会話の HTML は変えない', shape(frameHtml, { sessionId: 's-local' }) === frameHtml);
 
     // ---- 提示の本文
     const remoteBody = await fetchPresentBody('/present-body?sessionId=s-remote&i=1&field=content');
     t.ok('ほかのホストの会話の提示の本文は、その口から取る（手元へ fetch しない）',
-      remoteBody === 'body from host-b' && localFetches.length === 0
+      remoteBody === `body from ${HOST_B}` && localFetches.length === 0
       && router.calls.at(-1)?.path === '/present-body?sessionId=s-remote&i=1&field=content', JSON.stringify({ remoteBody, localFetches }));
     const localBody = await fetchPresentBody('/present-body?sessionId=s-local&i=1&field=content');
     t.ok('手元の会話の提示の本文は、これまでどおり手元へ fetch する',
@@ -93,7 +101,7 @@ export default withReactHistory(async function (t) {
     await settle();
     t.ok('吹き出しの画像は、会話のホストの口から sessionId を付けて取った blob の URL になる',
       srcs().every(src => src.startsWith('blob:'))
-      && router.calls.some(call => call.hostId === 'host-b' && call.path.startsWith('/local-file?') && call.path.includes('sessionId=s-remote')),
+      && router.calls.some(call => call.hostId === HOST_B && call.path.startsWith('/local-file?') && call.path.includes('sessionId=s-remote')),
       JSON.stringify({ srcs: srcs(), calls: router.calls }));
 
     // ---- 添付の一覧の縮小（吹き出しで覚えた blob を捨ててから）
@@ -103,7 +111,7 @@ export default withReactHistory(async function (t) {
     const thumb = () => list.dialog.querySelector('.att-list-thumb');
     t.ok('ほかのホストの会話の添付の一覧は、縮小を手元へ読みに行かない', thumb() && !(thumb().getAttribute('src') ?? '').includes('/local-file'));
     await settle();
-    t.ok('縮小はそのホストの口から取る', thumb()?.getAttribute('src')?.startsWith('blob:') && router.calls.some(call => call.hostId === 'host-b'));
+    t.ok('縮小はそのホストの口から取る', thumb()?.getAttribute('src')?.startsWith('blob:') && router.calls.some(call => call.hostId === HOST_B));
     list.close();
     const localList = openAttachmentList({ title: '添付', items: [{ id: '0', name: 'a.png', path: 'D:/up/a.png', thumb: img('D:/up/a.png') }] });
     t.ok('手元の会話の添付の一覧の縮小は、これまでどおり /local-file', localList.dialog.querySelector('.att-list-thumb')?.getAttribute('src') === img('D:/up/a.png'));
@@ -114,7 +122,7 @@ export default withReactHistory(async function (t) {
     const remotePresent = historyBodies().present({ kind: 'image', caption: 'a', lazy: { i: 2, dataUri: 10, sessionId: 's-remote' } }, false);
     const localPresent = historyBodies().present({ kind: 'image', caption: 'a', lazy: { i: 2, dataUri: 10, sessionId: 's-local' } }, false);
     const toolTarget = document.createElement('div');
-    historyBodies().toolImage(toolTarget, { src: img('D:/out/shot.png'), mediaHost: 'host-b' }, false);
+    historyBodies().toolImage(toolTarget, { src: img('D:/out/shot.png'), mediaHost: HOST_B }, false);
     const localTool = document.createElement('div');
     historyBodies().toolImage(localTool, { src: img('D:/out/shot.png') }, false);
     const srcOf = (node) => node.querySelector('img')?.getAttribute('src') ?? '';
@@ -125,7 +133,7 @@ export default withReactHistory(async function (t) {
     t.ok('提示の画像・道具の結果の画像は、そのホストの口から取った blob の URL',
       srcOf(remotePresent).startsWith('blob:') && srcOf(toolTarget).startsWith('blob:')
       && router.calls.some(call => call.path === '/present-body?sessionId=s-remote&i=2&field=dataUri')
-      && router.calls.some(call => call.hostId === 'host-b' && call.path.startsWith('/local-file?')),
+      && router.calls.some(call => call.hostId === HOST_B && call.path.startsWith('/local-file?')),
       JSON.stringify({ present: srcOf(remotePresent), tool: srcOf(toolTarget), calls: router.calls }));
     t.ok('手元の会話の提示の画像・道具の結果の画像は、これまでどおり手元の URL',
       srcOf(localPresent) === '/present-body?sessionId=s-local&i=2&field=dataUri' && srcOf(localTool) === img('D:/out/shot.png'),

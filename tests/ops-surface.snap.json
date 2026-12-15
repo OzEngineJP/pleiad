@@ -6579,15 +6579,6 @@
       ]
     },
     {
-      "key": "addedContext",
-      "risk": "guarded",
-      "riskOf": false,
-      "writable": false,
-      "prefKeys": [
-        "addedContext"
-      ]
-    },
-    {
       "key": "agentSitePermissions",
       "risk": "write",
       "riskOf": true,

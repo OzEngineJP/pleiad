@@ -19,7 +19,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 export default withReactHistory(async function (t_) {
   const thread = document.querySelector('main');
-  const approvals = createHistoryApprovals();
+  const approvals = createHistoryApprovals({ ownHostId: () => 'hostownzzzzzzzzzzzzl56od73' });
   const decides = [];
   let resumeBack;
   const cards = createHistoryApprovalCards({

@@ -91,11 +91,11 @@ function fromFormerDelegate(value, locale) {
 
 /**
  * 保存された値（prefs.json の plyInstructions）を読む。壊れた項目は落とし、既定の項目が欠けていれば足す。
- * legacy は前の版の addedContext。plyInstructions が無いときだけ使う。locale は前の版の delegate を変えるときの名前の言語
+ * locale は前の版の delegate を変えるときの名前の言語
  * keepStubs は、アカウントの層の自分で足した項目に「入れる・切る」だけを重ねる札（isStub）を残す（層を重ねる側だけが true。
  * 既定は落とす = 今までの読み方）
  */
-export function normalizePlyInstructions(raw, legacy = null, locale = 'ja', { keepStubs = false } = {}) {
+export function normalizePlyInstructions(raw, locale = 'ja', { keepStubs = false } = {}) {
   if (!raw || !Array.isArray(raw.items)) return defaults();
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {

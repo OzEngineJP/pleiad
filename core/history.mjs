@@ -15,6 +15,7 @@ import { writeAtomic } from "./atomic-file.mjs";
 import { splitLeadingNotes } from "./system-messages.mjs";
 import { cleanBundle, entryName, htmlOnlyBundle } from "./viz-bundle.mjs";
 import { inputSig } from "../web/history-sync.mjs";
+import { storedWorkspace } from '../web/workspace-key.mjs';
 
 const PRESENT_DIR = path.join(store.dataDir, "presents");
 
@@ -380,8 +381,8 @@ export async function forgetPresents(sessionId) {
  */
 export async function listStatuses(backends = [], { list = (b, limit) => b.listSessions({ limit }), extra = [], workspaceId, workspaceOf = () => null } = {}) {
   const scoped = workspaceId !== undefined;
-  const wanted = workspaceId ?? null;
-  const inScope = (id) => !scoped || (workspaceOf(id) ?? null) === wanted;
+  const wanted = storedWorkspace(workspaceId);
+  const inScope = (id) => !scoped || storedWorkspace(workspaceOf(id)) === wanted;
   const [sideAll, entries, ...lists] = await Promise.all([
     store.getAll().catch(() => ({})),
     store.getStatusEntries(scoped ? wanted : null).catch(() => ({})),

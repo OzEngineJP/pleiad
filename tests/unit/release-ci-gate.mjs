@@ -626,6 +626,21 @@ export default async function (t) {
     const testSteps = testYml.jobs.test.steps.map(s => s.run).filter(Boolean);
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
+    const linux = testYml.jobs.test.steps.find(step => step.if === "runner.os == 'Linux'")?.run ?? '';
+    t.ok('Linux は各版で全試験を2組に分け、Node.js 24 の後半だけ日本時間で流す',
+      groups.has('ubuntu-latest / node 22.16') && groups.has('ubuntu-latest / node 24')
+      && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
+      && linux.includes('--retry-failed 1 --shard "$1/$2"')
+      && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
+    const storage = testYml.jobs['safe-storage'];
+    const withoutKeyring = storage.steps.findIndex(s => s.name === 'Smoke (no keyring)');
+    const withKeyring = storage.steps.findIndex(s => s.name === 'Smoke (gnome-keyring)');
+    t.ok('Linux は鍵束なしを先に確認し、同じ実行機で鍵束ありも確認する',
+      withoutKeyring >= 0 && withoutKeyring < withKeyring
+      && [withoutKeyring, withKeyring].every(i => storage.steps[i].if === "runner.os == 'Linux'")
+      && storage.steps[withoutKeyring].env?.SMOKE_EXPECT_ENCRYPTED === '0'
+      && storage.env?.SMOKE_EXPECT_ENCRYPTED === '${{ matrix.expect }}'
+      && storage.strategy.matrix.include.some(m => m.os === 'ubuntu-latest' && m.expect === '1'));
     const conc = testYml.concurrency;
     const SUPERSEDABLE = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
     t.ok('test.yml: 作り直しで取り消すのは PR・統合ブランチ（integ/*）の push・同じ merge queue の仮ブランチ（α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));
@@ -807,9 +822,11 @@ export default async function (t) {
     t.ok('タグの push の起動は正式版の v のタグだけ（先行版のタグは App のトークンで作るので、除かないと 2 本目が走る。alpha-v でも起きない）', JSON.stringify(rel.on.push.tags) === JSON.stringify(['v[0-9]*', '!v[0-9]*-beta.*']), JSON.stringify(rel.on.push));
     t.ok('main の push でも起動する（出すかどうかは plan が決める）', JSON.stringify(rel.on.push.branches) === JSON.stringify(['main']), JSON.stringify(rel.on.push));
     // main の push の run は commit ごとの群にして、待っているタグ・手動の run を置き換えない。タグ・手動は今までどおり 1 本ずつ
-    t.ok('workflow の concurrency は、main の push は commit ごと・ほかは desktop-release の 1 群で、取り消さない', /format\('desktop-release-main-\{0\}', github\.sha\) \|\| 'desktop-release'/.test(String(rel.concurrency?.group)) && rel.concurrency['cancel-in-progress'] === false, JSON.stringify(rel.concurrency));
-    t.ok('plan は何も書かない権限（contents: read・古い run を取り消すための actions: write だけ）で、履歴とタグを全部取り、main の push のときだけ版を決める', JSON.stringify(planJob.permissions) === JSON.stringify({ actions: 'write', contents: 'read' }) && planJob.steps.some(st => String(st.uses ?? '').startsWith('actions/checkout') && st.with?.['fetch-depth'] === 0 && st.with?.['persist-credentials'] === false) && planJob.steps.some(st => /release-version\.mjs plan --sha "\$GITHUB_SHA"/.test(st.run ?? '')), JSON.stringify(planJob.permissions));
-    t.ok('plan は、古い main の run の取り消しに失敗しても公開を止めない', planJob.steps.some(st => /cancel-older/.test(st.run ?? '') && /\|\| true\s*$/.test(st.run) && /mode == 'auto'/.test(st.if ?? '')));
+    t.ok('連続 push でも進行中の先行版を取り消さず、main だけ同じ群で最新の 1 本を待たせる',
+      rel.concurrency?.group === "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'desktop-release-main' || 'desktop-release' }}" &&
+      rel.concurrency['cancel-in-progress'] === false, JSON.stringify(rel.concurrency));
+    t.ok('plan は読み取り権限だけで、履歴とタグを全部取り、main の push のときだけ版を決める', JSON.stringify(planJob.permissions) === JSON.stringify({ contents: 'read' }) && planJob.steps.some(st => String(st.uses ?? '').startsWith('actions/checkout') && st.with?.['fetch-depth'] === 0 && st.with?.['persist-credentials'] === false) && planJob.steps.some(st => /release-version\.mjs plan --sha "\$GITHUB_SHA".*--repo "\$GITHUB_REPOSITORY"/.test(st.run ?? '')), JSON.stringify(planJob.permissions));
+    t.ok('plan から進行中の実行を取り消さない', !planJob.steps.some(st => /cancel-older|gh run cancel/.test(st.run ?? '')));
     const stampSteps = Object.entries(rel.jobs).filter(([, job]) => (job.steps ?? []).some(st => /release-version\.mjs stamp/.test(st.run ?? ''))).map(([id]) => id).sort();
     t.ok('版を書く（stamp）のは、タグを使う全部のジョブ（試験・速さの判定・mac-smoke・mac・windows・publish）の、「Validate release source」より前。ci-gate は版を書かずタグだけ置く', JSON.stringify(stampSteps) === JSON.stringify(['mac', 'mac-smoke', 'publish', 'release-tests', 'release-ui-perf', 'windows'])
       && stampSteps.every(id => { const names = rel.jobs[id].steps.map(st => st.name); return names.indexOf('Stamp beta version') >= 0 && names.indexOf('Stamp beta version') < names.indexOf('Validate release source') && rel.jobs[id].steps[names.indexOf('Stamp beta version')].if === "env.RELEASE_MODE == 'auto'"; })

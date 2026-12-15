@@ -1,6 +1,6 @@
 // Claude のアカウント切り替え（core/claude-accounts.mjs）。LLM も Claude Code も呼ばない。
 // アカウントは専用フォルダ（<data>/claude-usage/<id>）のログイン 1 つだけ。一覧の中身・名前の検査・
-// ログインの印・削除・0.43.0-beta.24 より前の会話用トークンの片付け（dropLegacyTokens）を確かめる。
+// ログインの印・削除を確かめる。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +10,6 @@ export const name = 'claude-accounts';
 export const title = 'Claude のアカウント: 一覧・名前・ログインの印・削除・会話用トークンの片付け';
 
 const ORG_WORK = '11111111-0000-4000-8000-000000000001';
-const LEGACY_TOKEN = 'sk-ant-oat01-' + 'A'.repeat(40);
 
 export default async function (t) {
   // ---- 名前と id
@@ -108,31 +107,6 @@ export default async function (t) {
     try { await accounts.remove(work); } catch (e) { twice = e; }
     t.ok('無いものは消せない', Boolean(twice));
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
-
-  // ---- 0.43.0-beta.24 より前の会話用トークンの片付け
-  {
-    const data = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-legacy-'));
-    try {
-      const id = newAccountId();
-      await fs.writeFile(path.join(data, 'claude-account-secrets.json'), JSON.stringify({ version: 1, entries: { [`claude-account:${id}`]: { enc: 'plain', data: LEGACY_TOKEN } } }));
-      await fs.writeFile(path.join(data, 'claude-account-secrets.json.lock'), '');
-      await fs.mkdir(path.join(data, 'claude-login-tmp', 'x'), { recursive: true });
-      await fs.writeFile(path.join(data, 'claude-accounts.json'), JSON.stringify({ version: 1, accounts: [{ id, name: '前から', tokenOrg: ORG_WORK, tokenCheckedAt: '2026-01-01T00:00:00Z' }] }));
-      const accounts = createClaudeAccounts({ dataDir: data, cliConfig: path.join(data, 'no-cli.json') });
-      const first = await accounts.dropLegacyTokens();
-      const exists = p => fs.access(path.join(data, p)).then(() => true, () => false);
-      t.ok('会話用トークンの置き場（と錠）を消す', first.removed === true && !(await exists('claude-account-secrets.json')) && !(await exists('claude-account-secrets.json.lock')));
-      t.ok('前のログインの作業フォルダも消す', !(await exists('claude-login-tmp')));
-      const registry = await fs.readFile(path.join(data, 'claude-accounts.json'), 'utf8');
-      t.ok('一覧から持ち主の照合の記録（tokenOrg・tokenCheckedAt）を消し、アカウントは残す', !registry.includes('tokenOrg') && !registry.includes('tokenCheckedAt')
-        && JSON.parse(registry).accounts[0].id === id && JSON.parse(registry).accounts[0].name === '前から');
-      t.ok('ログインの無い前からのアカウントは、ログインし直すまで usageLogin: false', (await accounts.list()).accounts[0].usageLogin === false);
-      t.ok('2 度目は何も消さない', (await accounts.dropLegacyTokens()).removed === false);
-      const none = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-legacy-none-'));
-      t.ok('何も無いデータ置き場でも失敗しない', (await createClaudeAccounts({ dataDir: none }).dropLegacyTokens()).removed === false);
-      await fs.rm(none, { recursive: true, force: true });
-    } finally { await fs.rm(data, { recursive: true, force: true }); }
-  }
 
   // ---- 設定の .claude.json
   const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-claude-oauth-'));

@@ -1,10 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
-import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from '../../web/frame-routes.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { frameHash,nativeViewForRoute, readFrameRoute, routeForNativeView } from '../../web/frame-routes.mjs';
 
 export const name = 'frame-routes';
 export const title = '共通画面枠で URL と既存の行き先を復元する';
 
+const OWN = 'ownhostownhostownhoqgp5zic';
+const CLOUD = 'cloudzzzzzzzzzzzzzzsuqzjlw'; // 組織のクラウドのホストの実 ID（/^[a-z2-7]{26}$/）
+
 export default function (t) {
+  setOwnHostSource(() => OWN);
   const route = { area: 'pages', path: ['設計 / 計画', 'summary#2', '100%'] };
   const hash = frameHash(route);
   t.ok('区切りの中の斜線と日本語を保持', isDeepStrictEqual(readFrameRoute(hash), route));
@@ -43,17 +48,17 @@ export default function (t) {
   t.ok('読み替えた先の住所はそのまま読める', isDeepStrictEqual(readFrameRoute('#pleiad/settings/setup/usage'), { area: 'settings', path: ['setup', 'usage'] }));
   // 組織のリンクは持ち主のホストを住所に持つ（会話もチャンネルも同じ形）
   for (const [address, tab, hash] of [
-    [{ hostId: 'cloud-1', sessionId: 's-1' }, 'chats', '#pleiad/chats/cloud-1/s-1'],
-    [{ hostId: 'cloud-1', channelId: 'ch-1' }, 'channels', '#pleiad/channels/host/cloud-1/channel/ch-1'],
-    [{ hostId: 'cloud-1', channelId: 'ch-1', threadId: 'th-1' }, 'channels', '#pleiad/channels/host/cloud-1/channel/ch-1/th-1'],
-    [{ hostId: 'local', sessionId: 's-1' }, 'chats', '#pleiad/chats/s-1'],
-    [{ hostId: 'local', channelId: 'ch-1' }, 'channels', '#pleiad/channels/channel/ch-1'],
+    [{ hostId: CLOUD, sessionId: 's-1' }, 'chats', `#pleiad/chats/${CLOUD}/s-1`],
+    [{ hostId: CLOUD, channelId: 'ch-1' }, 'channels', `#pleiad/channels/host/${CLOUD}/channel/ch-1`],
+    [{ hostId: CLOUD, channelId: 'ch-1', threadId: 'th-1' }, 'channels', `#pleiad/channels/host/${CLOUD}/channel/ch-1/th-1`],
+    [{ hostId: OWN, sessionId: 's-1' }, 'chats', '#pleiad/chats/s-1'],
+    [{ hostId: OWN, channelId: 'ch-1' }, 'channels', '#pleiad/channels/channel/ch-1'],
   ]) {
     const { hostId, ...rest } = address;
-    const expected = hostId === 'local' ? rest : address;
+    const expected = hostId === OWN ? rest : address;
     t.ok(`ホスト付きの住所を作り、読み戻せる: ${hash}`, frameHash(routeForNativeView(address, tab)) === hash
       && isDeepStrictEqual(nativeViewForRoute(readFrameRoute(hash)), expected), frameHash(routeForNativeView(address, tab)));
   }
   t.ok('ホスト付きのチャンネルの住所で、チャンネルが欠けていれば読まない',
-    nativeViewForRoute(readFrameRoute('#pleiad/channels/host/cloud-1')) === null && nativeViewForRoute(readFrameRoute('#pleiad/channels/host/cloud-1/bot/b-1')) === null);
+    nativeViewForRoute(readFrameRoute(`#pleiad/channels/host/${CLOUD}`)) === null && nativeViewForRoute(readFrameRoute(`#pleiad/channels/host/${CLOUD}/bot/b-1`)) === null);
 }

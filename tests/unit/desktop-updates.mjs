@@ -9,7 +9,6 @@ import { parse, stringify } from 'yaml';
 import { createUpdateGate } from '../../core/update-gate.mjs';
 import { createMessageQueue } from '../../core/message-queue.mjs';
 import { ensureDataSchema, DATA_SCHEMA } from '../../core/data-schema.mjs';
-import { readSessions } from '../lib/data-store.mjs';
 import { prepareArtifacts } from '../../scripts/release-artifacts.mjs';
 import { mergeMacReleases } from '../../scripts/release-mac-merge.mjs';
 import { generateReleaseInfo, compareVersions } from '../../scripts/release-info.mjs';
@@ -441,10 +440,10 @@ export default async function(t) {
     t.ok('A new data directory is registered as the current format', JSON.parse(await fs.readFile(path.join(data, 'data-schema.json'), 'utf8')).schema === DATA_SCHEMA);
     await fs.writeFile(path.join(data, 'data-schema.json'), '{"schema":1}');
     await fs.writeFile(path.join(data, 'sessions.json'), '{"keep":{"title":"kept"}}');
-    await ensureDataSchema(data);
-    t.ok('Schema upgrade preserves existing sessions (migrated into the database, original kept in the backup)',
-      readSessions(data).keep?.title === 'kept' && JSON.parse(await fs.readFile(path.join(data, 'data-schema.json'), 'utf8')).schema === DATA_SCHEMA
-      && (await fs.readdir(data)).some(name => name.startsWith('backup-schema1-')));
+    await rejects('Data older than the minimum supported version cannot be upgraded', () => ensureDataSchema(data));
+    t.ok('Old data is left untouched (schema file and sessions kept, no backup made)',
+      await fs.readFile(path.join(data, 'data-schema.json'), 'utf8') === '{"schema":1}' && await fs.readFile(path.join(data, 'sessions.json'), 'utf8') === '{"keep":{"title":"kept"}}'
+      && !(await fs.readdir(data)).some(name => name.startsWith('backup-schema')));
     await fs.writeFile(path.join(data, 'data-schema.json'), JSON.stringify({ schema: DATA_SCHEMA + 1 }));
     await rejects('Future schema cannot be opened by older app', () => ensureDataSchema(data));
     await fs.writeFile(path.join(data, 'data-schema.json'), '{}');

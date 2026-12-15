@@ -2,6 +2,7 @@ import { createPageMover } from '../workspace-data/move.mjs';
 import { createPlusWorkspacePages, listWorkspaceTenants, relayErrorOf } from './workspace-pages.mjs';
 import { scheduledForDeletion, WorkspaceRelayError } from './workspace-operations.mjs';
 import { WorkspaceError } from '../workspace-data-core/validation.mjs';
+import { ownPersonalTenant } from '../../web/workspace-key.mjs';
 
 /**
  * Moving pages between this PC and the personal workspace on Plus, for the screen (POST /workspace-data/move*) and the
@@ -25,7 +26,7 @@ export function createPageMoves({ session, openLocal, clock = () => new Date(), 
     if (!signedIn || !uid) throw new WorkspaceRelayError('UNAUTHORIZED', 'Sign in to Pleiad Plus');
     let tenants;
     try { tenants = await listWorkspaceTenants(session.client, uid); } catch (error) { throw relayErrorOf(error); }
-    const tenant = tenants.find(item => item.kind === 'personal');
+    const tenant = ownPersonalTenant(tenants);
     const ended = scheduledForDeletion(tenant);
     if (!tenant || (account && account.status !== 'plus' && !ended)) throw new WorkspaceRelayError('FORBIDDEN', 'not_plus');
     if (writing && ended) throw new WorkspaceRelayError('READ_ONLY', 'workspace_read_only');
