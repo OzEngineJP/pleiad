@@ -165,6 +165,13 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     void refresh();
   }
 
+  function switchFailed(mine: number) {
+    if (mine !== chosen) return;
+    asked = undefined;
+    failWorkspaceSwitch();
+    set({ failed: true });
+  }
+
   async function select(id: string) {
     // The one shown, or the one a switch still under way asks for. Choosing the shown one while another switch is under way
     // goes back to it
@@ -180,15 +187,12 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
       asked = undefined;
       await switched(answer, id);
     } catch {
-      if (mine !== chosen) return;
-      asked = undefined;
-      failWorkspaceSwitch();
-      set({ failed: true });
+      switchFailed(mine);
     }
   }
 
   async function create(name: string) {
-    chosen += 1;
+    const mine = chosen += 1;
     asked = undefined;
     set({ failed: false });
     const known = new Set(state.items.map(item => item.id));
@@ -206,7 +210,9 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     }
     if (typeof answer?.current !== 'string' && answer?.reload !== true) throw new Error('No workspace was made');
     // Until the list is read again, the new one shows under the name typed (the person made it, so it is theirs to write in)
-    await switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
+    // 作成は完了済み。接続の復帰を待たずにダイアログを閉じ、切替の失敗は通常の通知で知らせる。
+    void switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true })
+      .catch(() => switchFailed(mine));
   }
 
   return {

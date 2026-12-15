@@ -17,10 +17,11 @@ export default async function (t) {
   const doc = new EventTarget();
   const shown = [];
   const initial = Promise.withResolvers();
+  const closed = Promise.withResolvers();
   const host = '127.0.0.1:' + server.port;
   const connect = () => {
     const socket = new WebSocket(`ws://${host}/ws?token=${encodeURIComponent(server.token)}${transport.generation ? '&workspaceEvents=1' : ''}`);
-    transport.attach(socket, { open() {}, close() {} });
+    transport.attach(socket, { open() {}, close() { closed.resolve(); } });
   };
   const connected = wireWorkspaceReconnect({
     doc, hold: () => () => {}, reconnectPeers() {},
@@ -52,6 +53,12 @@ export default async function (t) {
         && transport.ready.workspaceSwitch.workspaceId === id);
     }
     t.ok('二度の選択で二度だけ接続し直す', transport.generation === 3 && shown.join() === [org.tenantId, fake.state.tenantId].join());
+    const logout = transport.request('plusLogout').catch(() => null);
+    const late = transport.request('listSessions').catch(error => error.disconnected);
+    const result = await Promise.race([logout, expired]);
+    await Promise.race([closed.promise, expired]);
+    t.ok('ログアウト中の一覧は受け取らない', await Promise.race([late, expired]) === true);
+    t.ok('切替後のログアウトは切断より先に成功を返す', result?.signedIn === false && result.uid === null);
   } finally {
     transport.retire();
     fake.close();

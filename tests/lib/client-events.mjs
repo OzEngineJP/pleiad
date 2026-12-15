@@ -12,6 +12,7 @@ export {
   noop as createHostSocket, noop as createPlusHostLink, noop as plusSettingsNavigation, noop as t,
   noop as savedEvent, noop as escText, noop as html,
 };
+export const wireWorkspaceConnection = () => ({ query: '', receive: () => false, resume: () => true });
 export const createClientTransport = () => ({ transport: { attach: noop } });
 export const createUserActivityReporter = () => ({ start: noop });
 export const mountConversationPresence = () => ({});

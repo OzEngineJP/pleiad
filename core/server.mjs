@@ -106,7 +106,7 @@ import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
 import { windowRows } from './session-list-window.mjs';
-import { workspaceEvents } from './workspace-events.mjs';
+import { channelOwnerForEvent, workspaceEvents } from './workspace-events.mjs';
 import { createSessionList, eventForDesktop, searchWithExternal, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
@@ -4977,7 +4977,9 @@ function sendTo(frame, waiting, { replay = false } = {}) {
   const event = frame.kind === P.EVENT ? frame.event : null;
   let sent = false;
   const channelId = event?.channelId ?? event?.channel?.id;
-  const direct = channelId && botHost?.opsDeps().channels.directPeople(channelId);
+  const channels = channelId && botHost?.opsDeps().channels;
+  const direct = channelId && channels?.directPeople(channelId);
+  let channelOwner;
   const scoped = [];
   const members = [];
   // デスクトップの画面は、今いるワークスペースの会話だけを一覧に足す。ほかの所の会話を作った知らせは、行（session）を外して
@@ -5025,7 +5027,8 @@ function sendTo(frame, waiting, { replay = false } = {}) {
       if (!replay) ws.send(text);
     } else if (!replay || bufferedSelection.get(frame) === latestWorkspaceSwitch) {
       const payload = textForDesktop();
-      feed(event, () => ws.send(payload));
+      if (channelId) channelOwner ??= channelOwnerForEvent(channels, channelId);
+      feed(event, () => ws.send(payload), channelOwner);
     }
   }
   if (scoped.length) {
@@ -14697,7 +14700,6 @@ wss.on("connection", (ws, req) => {
     workspaceId: connectedWorkspace,
     current: () => ws.readyState === ws.OPEN && currentSelection(),
     sessionWorkspace: id => sessionView.workspaceOf(id),
-    channelOwner: opsBelongings.channel,
   }));
   const voiceScreen = cloudCallAvailable(browserScope) ? voiceScreens.open(browserScope, ws) : null;
   if (isNonOwnerScope(browserScope)) {
@@ -14799,11 +14801,15 @@ wss.on("connection", (ws, req) => {
     callSockets.delete(callConnId);
   });
 
+  let pendingLogout;
   ws.on("message", async (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg?.kind !== P.COMMAND || !P.COMMANDS.has(msg.command)) return;
-    if (switched && !currentSelection()) return ws.close(1000);
+    if (switched && !currentSelection()) {
+      if (!pendingLogout) ws.close(1000);
+      return;
+    }
 
     const cmdStart = performance.now();
     // 接続ごとに重複する msg.id の代わりに、画面が読み出しごとに振った UUID だけを記録する。
@@ -14844,10 +14850,17 @@ wss.on("connection", (ws, req) => {
       }
       finishCmd();
       if (ws.readyState !== ws.OPEN) return;
-      if (switched && !currentSelection()) return ws.close(1000);
-      const bulk = ok && msg.bulk === true && !local
+      const changed = switched && !currentSelection();
+      if (changed) {
+        // ログアウト自身が UID を消す。その要求の成功だけを返してから閉じる。
+        if (pendingLogout && pendingLogout !== msg) return;
+        if (pendingLogout !== msg || !ok || selection !== latestWorkspaceSwitch || !connectedUid
+          || plusSession.snapshot().signedIn || payload?.signedIn !== false || payload.uid !== null) return ws.close(1000);
+      }
+      const bulk = !changed && ok && msg.bulk === true && !local
         ? bulkReplies.offer(secretMasker.json(JSON.stringify(payload ?? null)), browserPartition(browserScope)) : null;
       ws.send(secretMasker.json(JSON.stringify(P.commandResponse(msg.id, ok, payload, { bulk, code, extra }))));
+      if (changed) ws.close(1000);
       if (traceHistory) console.log('[history-request]', historyId, ok ? 'replied' : 'replied-error');
     };
 
@@ -14997,7 +15010,9 @@ wss.on("connection", (ws, req) => {
         case 'plusLoginCancel':
           return reply(true, await plusSession.cancelLogin());
         case 'plusLogout':
-          return reply(true, await plusSession.logout());
+          if (switched) pendingLogout = msg;
+          try { return reply(true, await plusSession.logout()); }
+          finally { pendingLogout = undefined; }
         // プロフィール画像。画像は画面が切り抜いた base64（100 KB まで）。人だけ
         case 'plusAvatarSet':
           return reply(true, await plusAvatar.set({ image: msg.args?.image }));

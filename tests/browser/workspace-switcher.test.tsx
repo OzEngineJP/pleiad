@@ -459,6 +459,21 @@ async function ask() {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'app.frame.createWorkspace' })); });
   return dialog;
 }
+test('creation closes the dialog before reconnect and reports a later switch failure', async () => {
+  const ready = Promise.withResolvers<void>();
+  const hold = (event: Event) => { (event as CustomEvent).detail.ready = ready.promise; };
+  document.addEventListener('pleiad:workspace-reconnect', hold, { once: true });
+  notify.mockClear();
+  const store = createWorkspaceSwitcher(host([personal]).transport);
+  rail(store);
+  await ask();
+  expect(store.getState().current).toBe('made-1');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(async () => { ready.reject(new Error('connection failed')); });
+  expect(notify).toHaveBeenCalledWith('app.frame.switchWorkspaceFailed');
+  expect(notify).toHaveBeenCalledTimes(1);
+});
+
 const buttons = (dialog: HTMLElement) => within(dialog).getAllByRole('button').map(node => node.textContent || node.getAttribute('aria-label'));
 
 test('Plus wanting a payment first says so, and the one button then opens the personal payment page (where an organization is paid for first)', async () => {

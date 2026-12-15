@@ -1,5 +1,5 @@
 import { createTransport } from '../../web/transport.mjs';
-import { workspaceEvents } from '../../core/workspace-events.mjs';
+import { channelOwnerForEvent, workspaceEvents } from '../../core/workspace-events.mjs';
 import { announceWorkspaceSwitch, wireWorkspaceReconnect, reopenAfterWorkspaceSwitch, workspaceSwitchDetail } from '../../web/workspace-switch.mjs';
 
 export const name = 'workspace-switch';
@@ -55,18 +55,36 @@ export default async function (t) {
   await third;
   t.ok('つなぎ直す間の別の窓の選択を反映する', switches.join() === 'personal,other' && holds === 0);
 
+  let lookups = 0;
+  const channels = { async workspaceOf() { lookups++; return 'acme'; } };
+  const windows = ['acme', 'acme'].map(workspaceId => workspaceEvents({
+    workspaceId, current: () => true, sessionWorkspace: () => null,
+  }));
+  let deliveries = 0;
+  const postToBoth = () => {
+    const event = { type: 'channelPost', channelId: 'dm' };
+    const owner = channelOwnerForEvent(channels, event.channelId);
+    return Promise.all(windows.map(deliver => deliver(event, () => deliveries++, owner)));
+  };
+  await postToBoth();
+  t.ok('同じ DM 投稿を2窓へ配る所属照会は1回', lookups === 1 && deliveries === 2, String(lookups));
+  await postToBoth();
+  t.ok('次の投稿は所属を再確認する', lookups === 2 && deliveries === 4, String(lookups));
+
   const received = [];
   let active = true;
   const lookup = Promise.withResolvers();
   const feed = workspaceEvents({
     workspaceId: 'acme', current: () => active, sessionWorkspace: id => id === 'mine' ? 'acme' : null,
-    channelOwner: async id => id === 'slow' ? lookup.promise : { workspaceId: id, home: id === 'home' },
   });
   for (const sessionId of ['mine', 'outside']) feed({ type: 'completionReady', sessionId }, () => received.push(sessionId));
   for (const channelId of ['acme', 'other', 'home']) {
-    await feed({ type: 'channelPost', channelId }, () => received.push(channelId));
+    const owner = channelOwnerForEvent({
+      workspaceOf: async id => id === 'home' ? null : id, home: async () => ({ id: 'home' }),
+    }, channelId);
+    await feed({ type: 'channelPost', channelId }, () => received.push(channelId), owner);
   }
-  const late = feed({ type: 'channelPost', channelId: 'slow' }, () => received.push('late'));
+  const late = feed({ type: 'channelPost', channelId: 'slow' }, () => received.push('late'), () => lookup.promise);
   await Promise.resolve();
   active = false;
   lookup.resolve({ workspaceId: 'acme' });

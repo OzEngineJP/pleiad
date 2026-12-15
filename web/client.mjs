@@ -6,9 +6,6 @@ import './legacy-storage.mjs';
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { notify } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket } from './remote/browser-view.mjs';
-import { desktopHost } from './link-open.mjs';
-import { announceWorkspaceSwitch, workspaceSwitchDetail, wireWorkspaceReconnect } from './workspace-switch.mjs';
-import { holdWorkspaceSwitch } from './workspace-switch-gate.mjs';
 import { createClientTransport } from './transport.mjs';
 import { createPlusHostLink } from './plus-host-link.mjs';
 import { plusSettingsNavigation } from './plus-settings-destination.mjs';
@@ -22,7 +19,7 @@ import { wireHosts } from './client-wire/hosts.mjs';
 import { enterPlus, wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
 import { wireHistory } from './client-wire/history.mjs';
-import { wireSession } from './client-wire/session.mjs';
+import { wireSession, wireWorkspaceConnection } from './client-wire/session.mjs';
 import { wireWork } from './client-wire/work.mjs';
 import { wirePanels } from './client-wire/panels.mjs';
 import { wireLists } from './client-wire/lists.mjs';
@@ -64,20 +61,7 @@ const plusLink = app.plusHost ? createPlusHostLink({ plusHost: app.plusHost, con
   online() { app.thread.classList.remove("activity-offline"); },
   versionMismatch: status => app.sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
 
-let workspaceEvents = false;
-const workspaceConnected = plusLink || browserEmbedded ? null : wireWorkspaceReconnect({
-  doc: document, hold: holdWorkspaceSwitch,
-  reconnectPeers() {
-    app.resetDesktopHosts?.();
-    app.sessionList.invalidate();
-  },
-  reconnect() {
-    workspaceEvents = true;
-    app.transport.retire();
-    app.approvals.disconnect();
-    connect();
-  },
-});
+const workspace = wireWorkspaceConnection(!plusLink && !browserEmbedded);
 const unsubscribeHost = subscribeRuntimeHost(onHostMessage);
 wireSettings();
 wireStartup();
@@ -224,7 +208,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
 
 function connect() {
   if (plusLink) return plusLink.enter();
-  app.transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(app.token)}${workspaceEvents ? '&workspaceEvents=1' : ''}`), {
+  app.transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(app.token)}${workspace.query}`), {
     open() { app.thread.classList.remove("activity-offline"); app.connStatus.opened(); },
     close() { app.approvals.disconnect(); app.thread.classList.add("activity-offline"); app.connStatus.closed(); },
   });
@@ -263,17 +247,7 @@ function onHostMessage(m) {
       app.runtime.resumeOnline();
       app.clientSettings.reconnectSettings();
       app.notificationEvents.reconnected();
-      // 切替先を開く処理と、通常の復帰で前の会話・投稿を開き直す処理を競合させない。
-      if (workspaceConnected?.(m.workspaceSwitch)) return;
-      app.conversationPanels.reconnectPanels();
-      // 同じ会話を開いたままでも、切れたときに受け取れなかった ToDo の一覧を取り直す
-      app.sessionTodo.reconnected();
-      app.channelsUi.reconnected();   // スレッド・DM の ToDo も同じ
-      app.presenceReporter.reset();
-      app.presenceReporter.report(true);
-      app.channelPresence.reset();
-      app.channelPresence.report(true);
-      app.detail.reconnect();
+      if (!workspace.resume(m.workspaceSwitch)) return;
       return restoreConversationAtStartup({
         wanted: app.reconnectListWindow(),   // 一覧を小さく頼み直し、通知で開く会話を keep に入れる（web/client-wire/lists.mjs）
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
@@ -294,11 +268,7 @@ function onHostMessage(m) {
 
     // 保存される文言（変更の理由・添付の見出し）を今の言語に（web/saved-text.mjs）
     if (m.kind === "event") {
-      // 別ホストの知らせはここを通らない。手元の切り替えは旧接続の一覧処理より先に受け取る。
-      if (workspaceConnected && m.event?.workspaceSwitch && (workspaceEvents || desktopHost() || window.plyRemote)) {
-        const change = workspaceSwitchDetail(m.event.workspaceSwitch);
-        if (change) return announceWorkspaceSwitch(change);
-      }
+      if (workspace.receive(m.event?.workspaceSwitch)) return;
       const own = app.ownHostId?.() || null; if (own) app.hostRouter.recordEvent(own, m.event); // hello 前は宛先を推測せず覚えさせない
       if (m.event?.type === 'waitingCards') return app.applyWaitingCards(m.event);
       return onEvent(savedEvent(m.event), false, own);
