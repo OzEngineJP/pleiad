@@ -1,4 +1,4 @@
-// git の動きの小さな部品（docs/design-system.md「git の動き」）。右パネルの git のタブ（web/git-panel.mjs）が共有する文の組み立てだけ。DOM には触れない。
+// git の動きの小さな部品（docs/design-system.md）。右パネルの git のタブ（web/git-panel.mjs）が共有する文の組み立てだけ。DOM には触れない。
 import { t } from './i18n.mjs';
 
 /** 「+6 −2」。削除が 0 なら +6 だけ（新規ファイルだけのときに −0 を出さない） */

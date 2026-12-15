@@ -248,6 +248,18 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       changed();
       return true;
     },
+    /**
+     * 既にあるあなた待ちの行を、決着済みなら同じ行のまま開き直す（再起動で作り直したリモート中継の承認など）。
+     * 同じ dedupeKey のあなた待ちが既にあれば true（通知を重ねない）。無ければ false
+     */
+    reopen(dedupeKey) {
+      const was = open().byDedupeKey(dedupeKey);
+      if (!was || was.kind !== 'wait') return false;
+      if (was.resolvedAt == null) return true;
+      if (!open().reopen(dedupeKey)) return false;
+      changed();
+      return true;
+    },
     /** except: 残す承認の id（付け直すターンの承認。無停止の更新 2b-6）。その id のあなた待ちの行は決着させない */
     settleAllWaiting(outcome = 'cancelled', { except = [] } = {}) {
       const n = open().resolveAllWaiting(now(), outcome, new Set([...except].map(id => `wait:${id}`)));

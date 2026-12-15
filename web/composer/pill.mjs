@@ -1,4 +1,4 @@
-// スマホ（700px 以下）の入力欄の丸（承認済み 2026-12-09。temporary/mockups/composer-header-unify.html の案 A、docs/design-system.md「入力欄と上端」）。
+// スマホ（700px 以下）の入力欄の丸（承認済み 2026-12-09。temporary/mockups/composer-header-unify.html の案 A、docs/design-system.md）。
 // 空で触っていない間は高さ 52px の丸（左に ＋、字の欄の案内、右端に通話）。欄の中に焦点が入ると snappy のばねで広い箱（98px〜）へ広がる。
 // 書きかけがある間・通話中・欄の面（添付・送信の日時）を開いている間は広いまま。送って外を押すと丸に戻る。
 // 動きの途中の値は cbox の --pill-t（0 = 丸、1 = 広い。ばねなので 1 を少し越える）。高さは動いている間だけここで毎フレーム書く

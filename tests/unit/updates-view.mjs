@@ -81,7 +81,7 @@ export default async function (t) {
     push(dlState);
     t.ok('Downloaded: the conversation shows the ready prompt and can defer it', notices.prompt.visible && !notices.prompt.progressing);
 
-    // ---- 更新の前の知らせ（docs/specs/host.md「更新の前の知らせ」）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
+    // ---- 更新の前の知らせ（docs/specs/host.md）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
     t.ok('Update stops: nothing is flagged without running turns that would stop', notices.prompt.stops === '');
     source.setRunningTurns([{ sessionId: 'a', updateStops: 'unheld' }, { sessionId: 'b' }, { sessionId: 'c', updateStops: 'card' }]);
     const turnsLabel = translate('updates.stopsTurns', { count: 2 });
@@ -89,6 +89,15 @@ export default async function (t) {
     source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]);
     const truncatedLabel = translate('updates.stopsTruncated', { count: 1 });
     t.ok('Update stops: a truncated record wins the label (it cannot be fixed by waiting for a reconnect)', notices.prompt.stops === truncatedLabel && truncatedLabel !== turnsLabel);
+    const serverStops = { count: 2, truncated: 0, reasons: [
+      { id: 'approvals', count: 1, sessionIds: ['a'] },
+      { id: 'background', count: 1, sessionIds: ['b'] },
+    ] };
+    flushSync(() => source.setRunningTurns([], serverStops));
+    const serverLabel = `${translate('updates.stopsApprovals', { count: 1 })} / ${translate('updates.stopsBackground', { count: 1 })}`;
+    t.ok('Update stops: server-side prenotice reasons are shown before install (approvals and background work)', notices.prompt.stops === serverLabel,
+      `${notices.prompt.stops} != ${serverLabel}`);
+    flushSync(() => source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]));
     const present = notices;
     source.setRunningTurns([{ sessionId: 'c', updateStops: 'card' }, { sessionId: 'a', updateStops: 'truncated' }]);
     t.ok('Update stops: the same counts do not repaint', notices === present);
@@ -186,7 +195,7 @@ export default async function (t) {
     push({ ...base, phase: 'current', releases: [] });
     t.ok('An explicit empty list drops it', found(nodes.releaseHistory, '.rn-title').every(n => n.textContent !== '新しい版'));
 
-    // ---- 更新を断ったときに止めていた会話（docs/specs/host.md「更新の前の知らせ」）: 断りの文の下に題名を並べ、押すとその会話を開く
+    // ---- 更新を断ったときに止めていた会話（docs/specs/host.md）: 断りの文の下に題名を並べ、押すとその会話を開く
     const blockers = [{ sessionId: 'child-1', title: 'エミュレータを待つ子' }, { sessionId: 'child-2' }];
     const reason = '委譲した作業か、その完了の知らせを親の会話へ届ける処理が終わっていません';
     push({ ...base, phase: 'downloaded', target: '1.1.0', blockers });

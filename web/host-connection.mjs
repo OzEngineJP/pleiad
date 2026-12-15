@@ -15,7 +15,7 @@ export function hostAccessLost(state) {
   return state === 'no-access' || state === 'sign-in-required' || state === 'approval-required';
 }
 
-// 元の状態の名前 → 8 分類（contract-multi-host.md §4 の表）。知らない名前は error
+// 元の状態の名前 → 8 分類（contract-multi-host.md の表）。知らない名前は error
 const TABLES = Object.freeze({
   plus: {
     idle: 'connecting', connecting: 'connecting', reconnecting: 'connecting', 'loading-hosts': 'connecting',
@@ -60,7 +60,7 @@ export function failureOf(hostId, state, { code, message } = {}) {
 }
 
 /**
- * 会話の鍵 (hostId, sessionId) を解決する純粋な関数（contract-multi-host.md §2）。
+ * 会話の鍵 (hostId, sessionId) を解決する純粋な関数（contract-multi-host.md）。
  * 知らないホストや古い鍵ではほかのホストを探して回らず not-found を返す。
  * @param {{ hostId?: string | null, sessionId?: string | null }} key
  * @param {{
@@ -266,11 +266,14 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (capabilities !== null) return Promise.resolve(capabilities);
         return loadCapabilities(rawRequest);
       },
-      /** 止まったクラウドでも、stopped-read が返せる読み取りなら答えられる */
-      get canReadStopped() { return state === 'cloud-stopped' && stoppedRead !== null && this.cloud === true; },
+      /** 止まったクラウドでも、stopped-read が返せる読み取りなら答えられる（まだ一度も作っていないクラウドはディスクが無いので読まない） */
+      get canReadStopped() {
+        return state === 'cloud-stopped' && stoppedRead !== null && this.cloud === true
+          && !(isBaseLink() && plus?.status?.freshCloud === true);
+      },
       /** op を呼ぶ。つながっていなければ、状態に応じた失敗の形（contract §5）で reject する */
       request(op, args = {}, options) {
-        if (state === 'cloud-stopped' && stoppedRead && this.cloud === true) return stoppedRead.request(hostId, op, args);
+        if (this.canReadStopped) return stoppedRead.request(hostId, op, args);
         if (state !== HOST_READY) {
           return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
         }
@@ -278,7 +281,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       },
       /** op ではない command（hostCapabilities・newSession・loadSession 等）をそのまま送る */
       command(name, args = {}, options) {
-        if (state === 'cloud-stopped' && stoppedRead && this.cloud === true) return stoppedRead.command(hostId, name, args, options);
+        if (this.canReadStopped) return stoppedRead.command(hostId, name, args, options);
         if (state !== HOST_READY) {
           return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
         }

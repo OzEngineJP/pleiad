@@ -1,4 +1,4 @@
-// 入力欄の設定: Antigravity と互換の接続先のチップ（docs/design-system.md「入力欄の設定」）。
+// 入力欄の設定: Antigravity と互換の接続先のチップ（docs/design-system.md）。
 //
 //   - `agy models`（id<TAB>表示名）の読み取り、段違いの系統へのまとめ、既定のモデル（ログの label）
 //   - 段 → agy に渡す引数（--model と --effort を同時に渡さない）

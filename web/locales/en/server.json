@@ -307,6 +307,8 @@
     "delegation": "A delegated task, or delivery of its result to the parent conversation, has not finished.",
     "steer": "Processing a message sent during the turn.",
     "switching": "Switching or branching a conversation.",
+    "turnPreparing": "Preparing to start a turn.",
+    "operation": "Processing an operation ({{operation}}).",
     "other": "Another operation is in progress."
   },
   "apiKeys": {

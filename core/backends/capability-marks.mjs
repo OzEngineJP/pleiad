@@ -93,7 +93,7 @@ export const CAPABILITIES = {
   mcpApproval: { valid: oneOf('agent', 'host'), hint: "'agent' or 'host'" },
   login: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['auth'] : []) },
   // Pleiad の画面（設定 › エージェント設定の「CLI のログイン」のカード）の［ログアウト］で、本当に接続先を外せる（auth.logout()）。
-  // 外せないエージェントはカードに［ログアウト］を出さず、端末で打つコマンド（auth.logoutCommand）を案内する（docs/design-system.md「接続先」）
+  // 外せないエージェントはカードに［ログアウト］を出さず、端末で打つコマンド（auth.logoutCommand）を案内する（docs/design-system.md）
   logout: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['auth'] : []) },
   // 会話ごとにアカウントを選べる。token: Pleiad が台帳を持ち、server は account を渡す（Claude。値の名前は歴史的。専用フォルダのログイン）。
   // agent: アカウントごとの置き場でエージェント自身がログインし、server は account（core/agent-accounts.mjs の resolve）を渡す
@@ -131,7 +131,7 @@ export const CAPABILITIES = {
   // 走っているターンへ途中で入力を渡せる（runArgs.control.steer。委譲の追加指示・完了通知）。
   // 無いなら追加指示は待機のまま、次のターンの入力として渡す（server.mjs の childTarget。画面は「次のターンで届く」と出す）
   steer: { valid: yes, absent: false, hint: 'true' },
-  // 更新で走っているターンを止めない（無停止の更新。CLI・共有のサーバーを保持役に載せ、新しいサーバーが adoptTurn で付け直す。docs/specs/host.md「保持役と再起動」）
+  // 更新で走っているターンを止めない（無停止の更新。CLI・共有のサーバーを保持役に載せ、新しいサーバーが adoptTurn で付け直す。docs/specs/host.md）
   handover: { valid: yes, absent: false, hint: 'true', requires: (v) => (v === true ? ['adoptTurn'] : []) },
   // エージェントのブラウザー（会話の Chrome の窓。AGENT_BROWSER_* の環境変数と pleiad_browser と指示）を受け取る（docs/specs/web.md）
   browser: { valid: yes, absent: false, probe: true, required: true, hint: 'true' },

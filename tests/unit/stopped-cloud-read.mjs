@@ -254,6 +254,37 @@ export default async function (t) {
       && hosts.hostConnection('local').state === 'ready');
     hosts.closeAll();
   }
+  {
+    // まだ一度も作っていないクラウド（freshCloud）はディスクが無いので stopped-read を呼ばず、送信時には起こして作る
+    const subs = new Set();
+    let readCalls = 0;
+    let woke = 0;
+    const plus = {
+      connected: false,
+      status: { state: 'cloud-stopped', freshCloud: true, cloudEnabled: true, host: { id: 'cloud:new', kind: 'cloud' } },
+      subscribeStatus(fn) { subs.add(fn); return () => subs.delete(fn); },
+      wakeCloud: async () => {
+        woke += 1;
+        plus.connected = true;
+        plus.status = { state: 'ready', freshCloud: false, cloudEnabled: true, host: { id: 'created-cloud', kind: 'cloud' } };
+        for (const fn of [...subs]) fn(plus.status);
+        return true;
+      },
+    };
+    const hosts = createHostConnections({
+      local: plus, plus, localHostId: () => plus.status.host.id,
+      stoppedRead: createStoppedCloudAccess({ read: async () => { readCalls += 1; throw new Error('404'); } }),
+    });
+    const router = createHostRouter({ localHostId: () => plus.status.host.id, hostConnections: hosts,
+      localRequestHost: async (command, payload) => ({ command, payload }) });
+    const conn = hosts.hostConnection('local');
+    t.ok('未作成のクラウドは canReadStopped が false で、stopped-read を呼ばない',
+      conn.state === 'cloud-stopped' && conn.cloud === true && conn.canReadStopped === false && readCalls === 0);
+    const created = await router.requestHost('newSession', { cwd: '' });
+    t.ok('未作成のクラウドでも送信（newSession）時は wakeCloud を呼んで起動し、作成後に届ける',
+      woke === 1 && conn.state === 'ready' && created.command === 'newSession' && readCalls === 0);
+    hosts.closeAll();
+  }
   const rawSent = [];
   const peer = {
     state: 'cloud-stopped', ready: null, generation: 1,

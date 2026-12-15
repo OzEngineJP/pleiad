@@ -25,7 +25,7 @@ async function run(start) {
   let code = 0;
   try {
     await backend.runTurn({
-      prompt: start.prompt, sessionId: start.sessionId, cwd: start.cwd, mode: start.mode, model: start.model, notes: start.notes ?? [],
+      prompt: start.prompt, sessionId: start.sessionId, cwd: start.cwd, mode: start.mode, model: start.model, notes: start.notes ?? [], shellRuntime: start.shellRuntime ?? null,
       // session は呼び出し側が出す（起こす前に会話の id が決まっている）。渡った合図も呼び出し側が出す
       emit: event => { if (event?.type !== 'session') out(event); }, onPromptDelivered: () => {}, askPermission, signal: abort, control,
     });

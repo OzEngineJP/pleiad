@@ -227,6 +227,29 @@ export default async function(t) {
     await timed.command('preferences', { channel: 'stable', autoDownload: false, autoCheck: false });
     quiet.latest = null;
     t.ok('Automatic check cannot be turned off', timed.snapshot().autoCheck === true && await timed.auto() && quiet.checks === 4);
+
+    // 裏の自動確認と重なっただけなら、操作は断らずに確認の終わりを待つ（downloading / installing へ進んだ長い占有は待たない）
+    let finishAutoCheck, autoCheckStarted;
+    class DrainUpdater extends EventEmitter {
+      async checkForUpdates() {
+        autoCheckStarted?.();
+        await new Promise(resolve => { finishAutoCheck = resolve; });
+        this.emit('update-not-available', {});
+      }
+      async downloadUpdate() { this.emit('update-downloaded'); }
+    }
+    const drainCtrl = new Updates({ updater: new DrainUpdater(), version: '0.1.0', file: path.join(dir, 'auto-drain.json'), enabled: true, install: async () => {} });
+    await drainCtrl.init();
+    const autoStarted = new Promise(resolve => { autoCheckStarted = resolve; });
+    const autoRun = drainCtrl.auto();
+    await autoStarted;
+    const drainStarted = Date.now();
+    const waitingCommand = drainCtrl.command('dismiss');
+    setTimeout(() => finishAutoCheck(), 100);   // wait: 重なった操作がドレインに入る時間
+    await waitingCommand;
+    await autoRun;
+    t.ok('Automatic check overlap drains instead of rejecting the concurrent action', Date.now() - drainStarted >= 80);
+
     // downloading / installing 中は preferences を拒否し、downloaded 中は channel 切替だけ待機をクリアする
     let finishDownload, finishInstall;
     class ControllableUpdater extends EventEmitter {
@@ -491,7 +514,7 @@ export default async function(t) {
     await rejects('Merge refuses stray packages that are not in the feed', async () => mergeMacReleases(path.join(dir, 'm6'), '0.1.0-beta.1', [x64Build, await macBuild('arm64', { extra: ['Pleiad-0.1.0-beta.1-mac-x64.zip'] })]));
     await rejects('Merge refuses a feed without a ZIP', async () => mergeMacReleases(path.join(dir, 'm7'), '0.1.0-beta.1', [x64Build, await macBuild('arm64', { files: ['Pleiad-0.1.0-beta.1-mac-arm64.dmg'] })]));
     await rejects('Merge refuses a non-empty output', () => mergeMacReleases(merged, '0.1.0-beta.1', [x64Build, armBuild]));
-    // α（docs/desktop-releases.md「α 版」）: フィードは alpha.yml・alpha-mac.yml。β・安定版の利用者が読む latest*.yml を α の Release に作らない・載せない
+    // α（docs/desktop-releases.md）: フィードは alpha.yml・alpha-mac.yml。β・安定版の利用者が読む latest*.yml を α の Release に作らない・載せない
     const ALPHA = '0.1.1-alpha.1';
     const [alphaX64, alphaArm] = [await macBuild('x64', { version: ALPHA, feed: 'alpha-mac.yml' }), await macBuild('arm64', { version: ALPHA, feed: 'alpha-mac.yml' })];
     const alphaMerged = path.join(dir, 'alpha-merged');

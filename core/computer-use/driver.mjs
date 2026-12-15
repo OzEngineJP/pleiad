@@ -1,4 +1,4 @@
-// main（Electron）への往復の口（docs/specs/desktop.md「core と main（parentPort）」）と、テスト用の偽の driver。
+// main（Electron）への往復の口（docs/specs/desktop.md）と、テスト用の偽の driver。
 //
 // どちらも同じ形の driver を返す:
 //   state()                    { supported, reason?, displays, displaysVersion } | null（main の computer-ready をまだ受けていない）

@@ -2,7 +2,7 @@ import { isComposingKey } from "./keyboard.mjs";
 import { searchTerms, matchesTerms, moreText } from "./search-terms.mjs";
 import { hide } from "./motion.mjs";
 import { setShownOnChange } from "./ui/shown-state.mjs";
-// 独自のプルダウン（combo）。人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
+// 独自のプルダウン（combo）。人間が入力する箇所は同時に候補も出す（docs/design-system.md）。
 //
 // 標準の <select> / <datalist> は使わない。入力欄をフォーカスすると候補が浮き、
 // 選んでも、そのまま打ち込んでもよい。↑↓ Enter Esc で操作できる。

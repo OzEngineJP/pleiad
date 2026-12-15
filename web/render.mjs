@@ -602,7 +602,7 @@ function buildToolCall(name, input, opts) {
   if (computer) card.classList.add("tc-computer");
 
   // 描き分け。対象がファイルのツールは、バックエンドごとに違うパスのキーを file_path に揃えて渡す
-  // （押すと右パネル、右クリックで操作。docs/design-system.md「ファイルの操作」）
+  // （押すと右パネル、右クリックで操作。docs/design-system.md）
   const draw = TOOL_DRAW[raw] ?? (computer ? drawComputer : raw.startsWith("mcp__") ? drawMcp : drawUnknown);
   const drawInputOf = (source) => {
     const given = source && typeof source === "object" && !Array.isArray(source) ? source : {};

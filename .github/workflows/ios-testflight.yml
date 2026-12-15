@@ -1,4 +1,4 @@
-# iOS の殻を署名して TestFlight へ上げる（docs/ios.md「TestFlight への自動の配布」）。
+# iOS の殻を署名して TestFlight へ上げる（docs/ios.md）。
 #
 # main への push で iOS に効く変更があったとき（android-release.yml と同じ考え方）と、手動の起動（workflow_dispatch）で動く。
 # どちらも main の上でしか上げない。先に ios-app.yml の試験（シミュレーターのビルドと Keychain の試験）を通す。

@@ -1,7 +1,7 @@
-// 右パネルの枠（docs/design-system.md「右パネルの枠」）。ファイル・会話のコンテキスト・git・会話の Chrome の窓が同じ 1 つの枠を使う。
+// 右パネルの枠（docs/design-system.md）。ファイル・会話のコンテキスト・git・会話の Chrome の窓が同じ 1 つの枠を使う。
 // どのモードで何を出すかは、ここの *Slots だけが決める。枠（applySlots）は渡された部品だけを並べ、
 // **渡されなかった部品は必ず隠す**。モードごとに出したり消したりを書き足すと、前のモードの部品が残る
-// （docs/design-system.md「右パネル」）。
+// （docs/design-system.md）。
 // 部品は名前（id）で指す。右パネルが 1 度だけ作ったボタンをここへ渡す。
 import { t } from './i18n.mjs';
 

@@ -1,4 +1,4 @@
-// 目次と会話の中の検索（docs/design-system.md「会話の移動」D）。
+// 目次と会話の中の検索（docs/design-system.md）。
 // 広い画面では右パネル（web/file-preview.mjs の openPanel。ファイルプレビューと同じ枠）、狭い画面（700px 以下）では下からのシート。
 // 中身は同じ部品: 検索欄（pill）・対象の区分（発言 / ＋返答 / ＋ツール）・並び順・一覧。
 //
@@ -545,7 +545,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     /** ターンの終わりなど、内容が変わった。開いていれば取り直す */
     refresh() { entriesDirty = true; if (opened) search({ select: false }); },
     /**
-     * 脇の検索の結果から会話へ飛んだとき、探した語を引き継ぐ（パネルは開かない。の D・docs/design-system.md「会話の移動」）。
+     * 脇の検索の結果から会話へ飛んだとき、探した語を引き継ぐ（パネルは開かない。の D・docs/design-system.md）。
      * 語は検索欄に入り、本文の一致に印を付け、飛んだ先の発言の一致を指す。Ctrl+F・目次のボタンで開けば、同じ語で残りの一致へ進める。
      * scope は対象の段（自分の発言だけを探したなら user、返答も当たるなら answer）。uuid は飛んだ先の発言
      */

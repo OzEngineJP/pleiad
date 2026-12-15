@@ -5,7 +5,7 @@
 // そのまま書き戻す（core/store.mjs の jsonFile は読んだ全体を書く）ので、版を戻して上げ直しても印は残り、もう走らない。
 //
 // settings-scopes: 頂（prefs の直下）だけにあった設定を、範囲の層（scopes.account・scopes.host・scopes.folders）へ写す
-// （core/settings-scope.mjs。docs/specs/host.md「設定の範囲」）。頂は書き換えない（前の版と、範囲を知らない読み手のため）ので、
+// （core/settings-scope.mjs。docs/specs/host.md）。頂は書き換えない（前の版と、範囲を知らない読み手のため）ので、
 // 効く値はどのキーも変わらない。前の版の repoDefaults（送ったリポジトリの記憶）はフォルダーの層へ写し、頂の repoDefaults は前の版のために残す。
 // 前の版の PC の通知（notify.json の pc）は、頂に notifyEvents が無ければアカウントの層と頂へ写す（notify.json は前の版のために残す）。
 // 印を立てた後に前の版が頂だけを書き換えた分は、起動のたびの importTop（core/settings-scope.mjs）がこの PC の層へ取り込む。

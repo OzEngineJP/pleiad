@@ -1,18 +1,19 @@
-// 入力欄の上の「あなた待ち」（承認済みのモック temporary/mockups/waiting-for-you。docs/design-system.md「あなた待ち」）。
+// 入力欄の上の「あなた待ち」（承認済みのモック temporary/mockups/waiting-for-you。docs/design-system.md）。
 // - 帯: 入力欄の上の段（.context-strip）の左の札「◆ あなた待ちが N 件あります ⌄」。N は今開いている会話・スレッドの待ちだけ。
 //   この場所に待ちが無ければ札ごと出さない（段は足さない）。ほかの場所の待ちは左のメニューの「通知」の ◆ と通知の画面の「あなた待ち」で見る
 // - 一覧: 札を押すと、@ の候補と同じ浮く層（body）・同じ面に開く。この場所の待ちだけで、見出しは付けない。行は通知の画面の行と同じ題・場所・時刻
-//   行を押す … 文字の質問はこの入力欄へリンクを入れる。承認・フォームはカードへ移る
+//   行を押す … 文字の質問は PC ではこの入力欄へリンクを入れ、スマホでは詳細を開く。承認・フォームはカードへ移る
 //   右の「詳細を見る」（文字の質問）／「回答する」（承認・フォーム）
 //   開いている間に決着した行は ◇ と決着の言葉を出してから畳む。@ の候補・/ の候補とは同時に開かない（モックの s06）
 // - 詳細: PC は入力欄の右上に浮く小窓、スマホは上から下りるシート。✕（か Esc）を押すまで消えない。
-//   「答えずに外す」・「会話で答える」（リンクがもう入っていれば出さない）。決着したら ◇ 決着の言葉を出してから閉じる
+//   「答えずに外す」・「返信を書く」（リンクがもう入っていれば出さない）・「OK と返す」。決着したら ◇ 決着の言葉を出してから閉じる
 // 操作と元のデータは web/ui/composer/waits-hub.mjs（元はサーバーの開いた待ちの一覧 uiStore.openWaits）。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 import type { MountRoot } from '../entry';
 import { flushSync } from 'react-dom';
 import { t } from '../../i18n.mjs';
+import { notify } from '../../file-actions.mjs';
 import { relTime } from '../../dom.mjs';
 import { whenText } from '../../message-refs.mjs';
 import { describeNotification } from '../../notification-inbox.mjs';
@@ -24,13 +25,13 @@ import { plainHost } from '../channels/ChannelComposer';
 import { useShownMotion, useShownMotionOf } from '../components/useShownMotion';
 import { RefAvatar, RefFullText, useMessageRef } from '../history/MessageRefs';
 import {
-  answer, closeDetail, dismiss, goCard, linkedIn, openDetail, registerWaitsHost, subscribeWaits, titleOf, waitsAt, waitsSnapshot,
+  answer, closeDetail, deferDismiss, dismiss, UNDO_MS, quickReply, goCard, linkedIn, openDetail, registerWaitsHost, subscribeWaits, titleOf, waitsAt, waitsSnapshot,
 } from './waits-hub.mjs';
 import './waits.css';
 
 type Row = Record<string, any> & { id: string; at: number; wait: { ask: 'approval' | 'form' | 'text'; place: { kind: string; id: string }; askedIn?: string } };
 type Host = { place: () => string | null; input: HTMLTextAreaElement; form: HTMLElement; visible: () => boolean };
-type Snapshot = { items: Row[]; outcomes: Record<string, string>; loaded: boolean; detail: null | { id: string | null; host: Host; row: Row | null; href: string | null } };
+type Snapshot = { pending: Set<string>; sending: Set<string>; items: Row[]; outcomes: Record<string, string>; loaded: boolean; detail: null | { id: string | null; host: Host; row: Row | null; href: string | null } };
 
 const CHEV_UP = '<path d="M6 15l6-6 6 6"/>';
 const GO = '<path d="M7 17L17 7M8 7h9v9"/>';
@@ -40,8 +41,8 @@ const X_PATH = '<path d="M6 6l12 12M18 6L6 18"/>';
 const LIST_MAX_W = 440;
 /** 一覧・候補と帯の間 */
 const LIST_GAP = 6;
-/** 詳細の小窓の幅の上限（モックの min(360px, …)） */
-const DETAIL_MAX_W = 360;
+/** 詳細の小窓の幅の上限（モックの min(520px, …)） */
+const DETAIL_MAX_W = 520;
 /** 詳細の小窓と入力欄の間 */
 const DETAIL_GAP = 4;
 /** 詳細の小窓の上に空けておく高さ（会話の頭が隠れきらないように） */
@@ -135,8 +136,11 @@ function Chip({ count, open, listId, onToggle, onOpenFirst, chipRef }: {
 
 type Leaving = { row: Row; outcome: string; gone: boolean };
 
-function WaitRow({ row, leaving, onAnswer, onAct, mainRef }: {
-  row: Row; leaving?: Leaving; onAnswer: (row: Row) => void; onAct: (row: Row) => void; mainRef: (el: HTMLButtonElement | null) => void;
+const TRASH = '<path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>';
+const failed = () => notify(String(t('inbox.waits.failed')));
+
+function WaitRow({ row, phone, remove, leaving, onAnswer, onAct, mainRef }: {
+  row: Row; phone: boolean; remove: () => void; leaving?: Leaving; onAnswer: (row: Row) => void; onAct: (row: Row) => void; mainRef: (el: HTMLButtonElement | null) => void;
 }) {
   const { line, place } = describe(row);
   const text = row.wait.ask === 'text';
@@ -148,9 +152,14 @@ function WaitRow({ row, leaving, onAnswer, onAct, mainRef }: {
       </Button>
       {leaving
         ? <span className="ns">{outcomeText(leaving.outcome)}</span>
-        : <Button className="btn wact" tabIndex={-1} onClick={() => onAct(row)}>
+        : <>
+        {phone && text ? null : <Button className="btn wact" onClick={() => onAct(row)}>
           {text ? String(t('inbox.waits.details')) : <>{String(t('inbox.waits.answer'))}<Glyph markup={GO} /></>}
         </Button>}
+        {text ? <Button className="btn btn-icon wdel" title={String(t('inbox.waits.dismiss'))} aria-label={String(t('inbox.waits.dismiss'))} onClick={remove}>
+          <Glyph markup={TRASH} />
+        </Button> : phone ? null : <span className="wsp" />}
+        </>}
     </div>
   </div>;
 }
@@ -158,10 +167,11 @@ function WaitRow({ row, leaving, onAnswer, onAct, mainRef }: {
 /** 開いている間に一覧から消えた行を、◇ 決着の言葉を出してから畳む */
 function useLeaving(items: Row[], outcomes: Record<string, string>, open: boolean) {
   const [leaving, setLeaving] = useState<Map<string, Leaving>>(new Map());
+  const { pending } = useWaits();
   const prev = useRef<Row[]>(items);
   useEffect(() => {
     const before = prev.current;
-    prev.current = items;
+    prev.current = items.filter(row => !pending.has(row.id));
     if (!open) { setLeaving((m) => (m.size ? new Map() : m)); return; }
     const now = new Set(items.map((r) => r.id));
     const gone = before.filter((r) => !now.has(r.id));
@@ -179,7 +189,7 @@ function useLeaving(items: Row[], outcomes: Record<string, string>, open: boolea
       }, LEAVE_SHOW_MS));
     }
     // 次の変化で消さない（閉じたときだけ外す）。タイマーは閉じたら止まらなくても、外した行を探して何もしない
-  }, [items, open]);
+  }, [items, open, pending]);
   return leaving;
 }
 
@@ -191,18 +201,33 @@ function WaitsList({ id, open, place, strip, items, outcomes, listRef, mains, on
   const frame = useFrame(strip, open, (r) => ({ left: r.left, bottom: window.innerHeight - r.top + LIST_GAP, width: Math.min(LIST_MAX_W, r.width) }));
   // 決着して消えた行は、全部の待ち（items）から消えたものだけ（場所を移って見えなくなった行は決着ではない）
   const leaving = useLeaving(items, outcomes, open);
-  const all = [...items];
+  const phone = usePhone();
+  const { pending, sending } = useWaits();
+  const all = items.filter(r => !pending.has(r.id));
   for (const [rid, l] of leaving) if (!items.some((r) => r.id === rid)) all.push(l.row);
   all.sort((a, b) => b.at - a.at);
   const here = waitsAt(all, place) as Row[];
-  const rows = (list: Row[]) => list.map((row) => <WaitRow key={row.id} row={row} leaving={leaving.get(row.id)}
+  const remove = (row: Row) => {
+    if (row.wait.ask !== 'text' || sending.has(row.id)) return;
+    const removal = deferDismiss(row.id, failed);
+    if (!removal) return;
+    const i = here.indexOf(row);
+    const next = here[i + 1] ?? here[i - 1];
+    if (next) mains.get(next.id)?.focus({ preventScroll: true });
+    notify(String(t('inbox.waits.removed')), { label: String(t('channels:feed.undo')), onClick: removal.undo }, { ms: UNDO_MS, onClose: removal.onClose });
+  };
+  const rows = (list: Row[]) => list.map((row) => <WaitRow key={row.id} phone={phone} remove={() => remove(row)} row={row} leaving={leaving.get(row.id)}
     mainRef={(el) => { if (el) mains.set(row.id, el); else mains.delete(row.id); }}
-    onAnswer={onPick} onAct={(r) => (r.wait.ask === 'text' ? onDetail(r) : (onClose(false), goCard(r.id)))} />);
+    onAnswer={phone && row.wait.ask === 'text' ? onDetail : onPick} onAct={(r) => (r.wait.ask === 'text' ? onDetail(r) : (onClose(false), goCard(r.id)))} />);
   const keydown = (e: ReactKeyboardEvent) => {
     // 見えている順の、決着していない行
     const buttons = here.filter((r) => !leaving.has(r.id)).map((r) => mains.get(r.id)).filter((b): b is HTMLButtonElement => Boolean(b));
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === 'ArrowDown') { e.preventDefault(); (buttons[i + 1] ?? buttons[0])?.focus(); }
+    if (i >= 0 && (e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault();
+      const row = here.find(r => mains.get(r.id) === buttons[i]);
+      if (row && !e.repeat) remove(row);
+    } else if (e.key === 'ArrowDown') { e.preventDefault(); (buttons[i + 1] ?? buttons[0])?.focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); (buttons[i - 1] ?? buttons[buttons.length - 1])?.focus(); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(true); }
   };
@@ -215,10 +240,15 @@ function WaitsList({ id, open, place, strip, items, outcomes, listRef, mains, on
 
 function DetailBody({ href, row, outcome, host, onClose }: { href: string | null; row: Row | null; outcome: string | null; host: Host; onClose: () => void }) {
   const { ref, value } = useMessageRef(href);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (document.activeElement?.closest('.waits-list')) closeButton.current?.focus({ preventScroll: true });
+  }, []);
+  const busy = useWaits().sending.has(row?.id ?? '');
   const said = row ? describe(row) : null;
   const who = value?.name ?? row?.actor?.name ?? '';
   const src = row ? [said?.place, relTime(row.at)].filter(Boolean).join(' · ') : [value?.place, value?.at ? whenText(value.at) : ''].filter(Boolean).join(' · ');
-  // 「会話で答える」は、この場所の入力欄にリンクがもう入っていれば出さない。打つたびに見直す
+  // 「返信を書く」は、この場所の入力欄にリンクがもう入っていれば出さない。打つたびに見直す
   const [linked, setLinked] = useState(() => Boolean(row && linkedIn(host.input, row)));
   useEffect(() => {
     if (!row) return;
@@ -232,7 +262,7 @@ function DetailBody({ href, row, outcome, host, onClose }: { href: string | null
       {value ? <RefAvatar value={value} /> : null}
       {who ? <span className="wd-who">{who}</span> : null}
       <span className="wd-src">{src}</span>
-      <Button className="btn btn-icon wd-x" aria-label={String(t('inbox.waits.close'))} title={String(t('inbox.waits.closeEsc'))} onClick={onClose}>
+      <Button ref={closeButton} className="btn btn-icon wd-x" aria-label={String(t('inbox.waits.close'))} title={String(t('inbox.waits.closeEsc'))} onClick={onClose}>
         <Glyph markup={X_PATH} />
       </Button>
     </div>
@@ -242,9 +272,12 @@ function DetailBody({ href, row, outcome, host, onClose }: { href: string | null
       {outcome
         ? <span className="ns">◇ {outcomeText(outcome)}</span>
         : <>
-          <Button className="btn wd-dismiss" onClick={() => { void dismiss(row.id); }}>{String(t('inbox.waits.dismiss'))}</Button>
+          <Button className="btn wd-dismiss" disabled={busy} onClick={() => { void dismiss(row.id).catch(failed); }}>{String(t('inbox.waits.dismiss'))}</Button>
           <span className="grow" />
           {linked ? null : <Button className="btn btn-quiet wd-answer" onClick={() => { void answer(row.id); }}>{String(t('inbox.waits.reply'))}</Button>}
+          {row.wait.ask === 'text' ? <Button className="btn btn-primary wd-ok" disabled={busy} onClick={() => {
+            void quickReply(row.id, String(t('inbox.waits.okText'))).catch(failed);
+          }}>{String(t('inbox.waits.ok'))}</Button> : null}
         </>}
     </div> : null}
   </>;
@@ -290,7 +323,7 @@ function WaitsBar({ slot, strip, host, idPrefix, closeSuggest, onShownChange }: 
   const snap = useWaits();
   // 札と一覧は、今開いている会話・スレッドの待ちだけ（場所が替わると hub が描き直させる）
   const place = host.place();
-  const items = useMemo(() => waitsAt(snap.items, place) as Row[], [snap.items, place]);
+  const items = useMemo(() => (waitsAt(snap.items, place) as Row[]).filter(r => !snap.pending.has(r.id)), [snap.items, snap.pending, place]);
   const count = items.length;
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
@@ -324,7 +357,7 @@ function WaitsBar({ slot, strip, host, idPrefix, closeSuggest, onShownChange }: 
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) setOpen(false); };
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (target && (list.current?.contains(target) || chip.current?.contains(target))) return;
+      if (target && (list.current?.contains(target) || chip.current?.contains(target) || (target instanceof Element && target.closest('.file-toast')))) return;
       setOpen(false);
     };
     host.input.addEventListener('input', onInput);

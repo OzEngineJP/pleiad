@@ -66,7 +66,7 @@
     "desktop/computer/input.cjs": 9,
     "desktop/computer/mac-helper.cjs": 1,
     "desktop/computer/mac-input.cjs": 8,
-    "desktop/main.cjs": 13,
+    "desktop/main.cjs": 12,
     "desktop/runtime.cjs": 1,
     "desktop/switch.cjs": 1,
     "relay/server.mjs": 3,

@@ -8,6 +8,7 @@ export function createHistoryTitle(dependencies) {
   const {
     activeBackendId, canCompactHere, capsOf, composerError, contextMenu, labelOf, narrowView,
     openConversationMenu, paintHeaderEntries, rowMenu, selectedBackend, sideNote, state, transport, uiStore,
+    remoteTitle = () => null,
   } = dependencies;
   // AI がタイトルを考えている会話。その間は欄に書き込ませず、途中で一覧が更新されても開け直さない
   const titleGenerating = new Set();
@@ -21,7 +22,9 @@ export function createHistoryTitle(dependencies) {
     const id = state.current;
     const held = !s && dependencies.bootHold && (!id || dependencies.bootHold.id === id) ? dependencies.bootHold.title : null;
     if (s && dependencies.bootHold?.id === s.id) dependencies.bootHold = null;
-    const { title, titleStatus } = titleSaves.view(id, s?.title ?? held ?? "");
+    // ほかのホストの会話は手元の一覧に無い。脇の一覧が持つ行の題を使う（止まったクラウドでは sessions.get が読めず、起こして読むこともしない）
+    const base = s?.title ?? held ?? (s || !id ? null : remoteTitle(id)) ?? "";
+    const { title, titleStatus } = titleSaves.view(id, base);
     uiStore.setState({ header: {
       id, title: title === "(no title)" ? "" : title, titleStatus,
       busy: titleGenerating.has(id), suggest: capsOf(activeBackendId()).suggestTitle !== false, unsent: Boolean(s?.unsent),
@@ -87,7 +90,7 @@ export function createHistoryTitle(dependencies) {
   }
 
   return {
-    titleSaves, syncTitleControls, selectedMode, commitTitle, openMainConversationMenu, conversationContext,
+    titleSaves, syncTitle, syncTitleControls, selectedMode, commitTitle, openMainConversationMenu, conversationContext,
     suggestTitle,
   };
 }
