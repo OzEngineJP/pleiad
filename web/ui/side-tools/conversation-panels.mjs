@@ -45,7 +45,7 @@ export function createConversationPanels(dependencies) {
   // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
   const hostOfSession = id => {
     const channels = dependencies.channelsUi;
-    if (channels?.tab === 'channels' && (!id || id === channels.panelSession?.())) return channels.mediaHost();
+    if (channels?.tab === 'channels' && (!id || id === channels.panelSession?.())) return channels.currentHostId();
     return (id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.()) ?? null;
   };
   const panels = mountConversationSideTools({

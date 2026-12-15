@@ -438,8 +438,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       for (const part of parts) { const ctx = part.contextForPanel?.(anchor); if (ctx) return { ...ctx, hostId }; }
       return { sessionId: null, at: undefined, hostId };
     },
-    /** 見ている面のホスト（手元は自分のホストの ID）。履歴の部品が画像を読むホスト（web/host-media.mjs） */
-    mediaHost: () => hostOrOwnOrNull(viewHostId),
+    /** 表示中のチャンネルのホスト。画像の取得と在席の通知で同じ宛先を使う。 */
+    currentHostId: () => viewHostId ?? ownHostIdOrNull(),
     get tab() { return tabs.tab; },
     setTab(tab, { quiet = false, button } = {}) {
       quietTabChange = quiet;
@@ -587,7 +587,7 @@ export function mountClientChannels(ports) {
     state, filePreview, side, t, callOptions: ports.callOptions,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
-    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: channelsUi.mediaHost() }),
+    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: channelsUi.currentHostId() }),
     traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
     // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
     recordHistoryOpen: () => ports.recordHistoryOpen,
@@ -697,7 +697,7 @@ export function mountClientChannels(ports) {
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
     renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelProjection), projectTool: channelProjection,
   }, { legacyEvents: false });
-  mediaHost = channelsUi.mediaHost ?? mediaHost;
+  mediaHost = channelsUi.currentHostId;
 
   return {
     botEnablement, channelsUi,

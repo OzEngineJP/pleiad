@@ -145,6 +145,9 @@ try {
     assert.equal(await page.locator('#chFeed').getByText('local channel root', { exact: false }).count(), 0);
     await rootPost.locator('.thread-summary').click();
     await page.locator('#chThread').getByText('remote channel reply', { exact: false }).first().waitFor(WAIT);
+    await until(() => fixture.proxy.calls.remote.some(call => call.command === 'presence'
+      && call.args.slot === 'channel' && call.args.visible
+      && call.args.sessionId === `channel:${remoteSeed.channel.id}:${remoteSeed.root.id}:`), 'スレッドの在席が相手のホストに届く');
   }, { leaks: threadLeaks });
 
   await scenario('ほかのホストのスレッドの ToDo を開く（#783）', async () => {

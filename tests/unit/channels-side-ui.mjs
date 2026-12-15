@@ -835,7 +835,7 @@ export default async function (t) {
       const presence = mountConversationPresence({
         state: {}, watchingNow: () => true, displayed: {}, conversationSupport: { presence() {} },
         modalPresence: { start() {}, report() {} }, channelActions: actions,
-        channelsUi: { viewHostId: channelsHost.viewHostId, completionScope: () => ({ channelId: 'c-b', threadId: 'p', shownAt: 42 }) },
+        channelsUi: { ...ui, completionScope: () => ({ channelId: 'c-b', threadId: 'p', shownAt: 42 }) },
       });
       try {
         presence.channelPresence.report();
@@ -843,6 +843,17 @@ export default async function (t) {
         const sent = remoteCalls.pop();
         t.ok('在席は表示中のスレッドを持つホストへ送る', sent?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'
           && sent.command === 'presence' && sent.args.sessionId === 'channel:c-b:p:' && !localCalls.length, JSON.stringify(sent));
+        await ui.show({ kind: 'channel', id: 'c-b' });
+        localCalls.length = remoteCalls.length = 0;
+        presence.channelPresence.report();
+        await new Promise(resolve => setImmediate(resolve));
+        t.ok('同じスレッド ID・表示位置でもホストが替われば、前の在席を消して今のホストへ知らせる',
+          remoteCalls.length === 1 && remoteCalls[0].hostId === HOST_B && remoteCalls[0].command === 'presence'
+          && remoteCalls[0].args.visible === false && remoteCalls[0].args.sessionId === null
+          && localCalls.length === 1 && localCalls[0].command === 'presence' && localCalls[0].args.visible === true
+          && localCalls[0].args.sessionId === 'channel:c-b:p:', JSON.stringify({ localCalls, remoteCalls }));
+        await ui.show({ kind: 'channel', id: 'c-b', hostId: HOST_B });
+        localCalls.length = remoteCalls.length = 0;
       } finally {
         presence.channelPresence.stop();
         presence.presenceReporter.stop();
