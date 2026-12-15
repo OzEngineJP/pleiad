@@ -141,18 +141,33 @@ export default async function (t) {
             assert.equal(summaries[root.id].count, 3);
             assert.equal(summaries[root.id].lastAt, last.at);
             assert.deepEqual(summaries[root.id].authors, [last.author]);
-            const access = createStoppedCloudAccess({ read: async () => channel });
-            const stopped = await access.request('host', 'channels.read', args);
+            const access = createStoppedCloudAccess({ read: (_, kind, params) => ask({ kind, ...params }) });
+            const stoppedRead = params => access.request('host', 'channels.read', params);
+            const stopped = await stoppedRead(args);
             assert.deepEqual(stopped.summaries, summaries);
-            for (const page of [{ posts, summaries }, stopped]) {
-              const opened = [];
-              await withChannel(() => {
+            const liveRead = async params => (await registry.invoke(live.principal, 'channels.read', params, live)).result;
+            for (const [page, readPage] of [[{ posts, summaries }, liveRead], [stopped, stoppedRead]]) {
+              await withChannel(async ({ host, pane }) => {
+                const fallback = host.invoke;
+                host.invoke = (op, params) => op === 'channels.read' ? readPage(params) : fallback(op, params);
+                let opening;
+                host.openThread = (...params) => { opening = pane.openThread(...params); };
                 const button = document.querySelector(`#chFeed [data-post-id="${root.id}"] .thread-summary`);
                 assert.match(button.textContent, /3/);
                 button.click();
-                assert.deepEqual(opened, [channelId, root.id]);
-              }, { ...page, services: { openThread: (...ids) => opened.push(...ids) } });
+                await opening;
+                assert.equal(document.querySelector('#chThread .th-root [data-post-id]')?.dataset.postId, root.id);
+                assert.equal(document.querySelectorAll('#chThread .th-replies [data-post-id]').length, 3);
+                assert.match(document.querySelector('#chThread .th-rdiv').textContent, /3/);
+              }, page);
             }
+            const thread = { channelId, threadId: root.id, limit: 2 };
+            const first = await stoppedRead(thread);
+            assert.deepEqual([first.posts[0].id, first.posts.length, first.total, first.nextBefore], [root.id, 3, 3, 1]);
+            const older = await stoppedRead({ ...thread, before: first.nextBefore });
+            assert.equal(older.posts.length, 1);
+            assert.equal(older.posts[0].threadId, root.id);
+            assert.equal(older.nextBefore, null);
             assert.equal(channel.posts[0].presentsOmitted, true);
             assert.ok(!('presents' in channel.posts[0]));
           }

@@ -416,13 +416,21 @@ export function createStoppedReader({
     // 同じ畳み込み済みの投稿を、channels.get で閲覧を確かめた後に切り出す。
     const all = await st.channels.callHistory(channel.id);
     const shown = [];
+    const replies = new Map();
+    let root;
     for (const post of all) {
-      if ((post.threadId ?? null) !== threadId) continue;
-      shown.push(sanitizePost(post));
+      const parent = post.threadId ?? null;
+      if (parent === threadId) shown.push(post);
+      else if (threadId === null) {
+        if (!replies.has(parent)) replies.set(parent, []);
+        replies.get(parent).push(post);
+      } else if (post.id === threadId && before === null) root = post;
     }
     const page = paged(shown, limit, before);
-    const summaries = threadId === null ? summariesOf(all, page.rows.map(post => post.id)) : {};
-    return { state: 'ready', posts: page.rows, summaries, total: page.total, nextBefore: page.nextBefore };
+    const ids = page.rows.map(post => post.id);
+    const summaries = threadId === null ? summariesOf(ids.flatMap(id => replies.get(id) ?? []), ids) : {};
+    if (root) page.rows.unshift(root);
+    return { state: 'ready', posts: page.rows.map(sanitizePost), summaries, total: page.total, nextBefore: page.nextBefore };
   }
 
   async function handlePeople(st, who, request) {
