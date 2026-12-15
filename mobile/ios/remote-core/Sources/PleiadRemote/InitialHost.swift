@@ -103,6 +103,21 @@ public enum InitialHost {
         return "fail"
     }
 
+    /// One row of the phone's cloud list. canConnect is the same decision boot makes, so a row is
+    /// only marked online when tapping it can open the host. Relay credentials stay out of the list.
+    public static func cloudRow(_ tenant: PlusTenant, _ cloud: MobileCloudHost) -> [String: Any] {
+        [
+            "tenantId": tenant.tenantId,
+            "tenantName": tenant.name,
+            "kind": tenant.kind,
+            "role": tenant.role,
+            "state": cloud.state,
+            "canConnect": cloudAction(cloud) == "open",
+            "reason": cloud.reason.map { $0 as Any } ?? NSNull(),
+            "retryAt": cloud.retryAt.map { $0 as Any } ?? NSNull(),
+        ]
+    }
+
     /// The next inspect delay in milliseconds, bounded like the desktop's cloud opening loop.
     public static func cloudDelayMs(_ retryAt: String?, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Int64 {
         guard let retryAt else { return 1500 }

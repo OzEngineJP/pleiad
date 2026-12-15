@@ -422,15 +422,7 @@ class PleiadRemotePlugin : Plugin() {
                         MobileCloudHost("unknown", reason = e.code.ifEmpty { "unavailable" })
                     } else mapped
                 }
-                arr.put(JSObject()
-                    .put("tenantId", tenant.tenantId)
-                    .put("tenantName", tenant.name)
-                    .put("kind", tenant.kind)
-                    .put("role", tenant.role)
-                    .put("state", cloud.state)
-                    .put("canConnect", InitialHost.cloudAction(cloud) == "open")
-                    .put("reason", cloud.reason ?: org.json.JSONObject.NULL)
-                    .put("retryAt", cloud.retryAt ?: org.json.JSONObject.NULL))
+                arr.put(InitialHost.cloudRow(tenant, cloud))
             }
         }
         call.resolve(JSObject().put("clouds", arr))

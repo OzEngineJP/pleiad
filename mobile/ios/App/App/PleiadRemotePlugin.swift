@@ -153,16 +153,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                         cloud = MobileCloudHost(state: "unknown", reason: e.code.isEmpty ? "unavailable" : e.code)
                     }
                 }
-                arr.append([
-                    "tenantId": tenant.tenantId,
-                    "tenantName": tenant.name,
-                    "kind": tenant.kind,
-                    "role": tenant.role,
-                    "state": cloud.state,
-                    "canConnect": InitialHost.cloudAction(cloud) == "open",
-                    "reason": cloud.reason.map { $0 as Any } ?? NSNull(),
-                    "retryAt": cloud.retryAt.map { $0 as Any } ?? NSNull(),
-                ])
+                arr.append(InitialHost.cloudRow(tenant, cloud))
             }
             call.resolve(["clouds": arr])
         }

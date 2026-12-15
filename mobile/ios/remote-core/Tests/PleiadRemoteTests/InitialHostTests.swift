@@ -27,6 +27,31 @@ final class InitialHostTests: XCTestCase {
         XCTAssertEqual(InitialHost.cloudAction(MobileCloudHost(state: "starting")), "wait")
     }
 
+    func testCloudRowsAreConnectableOnlyWhenOpenableAndCarryNoRelay() {
+        let tenant = PlusTenant(tenantId: "t", name: "T", kind: "personal", role: "owner", own: true)
+        let running = InitialHost.cloudFromApi(status: 200, body: ["state": "running", "relayHostId": "h", "relayHostKey": "k", "relayUrl": "https://relay.example"])
+        let row = InitialHost.cloudRow(tenant, running)
+        XCTAssertEqual(row["canConnect"] as? Bool, true)
+        XCTAssertNil(row["relayHostId"])
+        XCTAssertNil(row["relayHostKey"])
+        XCTAssertNil(row["relayUrl"])
+        var denied = running
+        denied.reason = "denied"
+        XCTAssertEqual(InitialHost.cloudRow(tenant, denied)["canConnect"] as? Bool, false)
+        var noId = running
+        noId.relayHostId = nil
+        XCTAssertEqual(InitialHost.cloudRow(tenant, noId)["canConnect"] as? Bool, false)
+        var noKey = running
+        noKey.relayHostKey = nil
+        XCTAssertEqual(InitialHost.cloudRow(tenant, noKey)["canConnect"] as? Bool, false)
+        var noUrl = running
+        noUrl.relayUrl = nil
+        XCTAssertEqual(InitialHost.cloudRow(tenant, noUrl)["canConnect"] as? Bool, false)
+        XCTAssertEqual(InitialHost.cloudRow(tenant, MobileCloudHost(state: "stopped"))["canConnect"] as? Bool, false)
+        XCTAssertTrue(row["reason"] is NSNull)
+        XCTAssertEqual(InitialHost.cloudRow(tenant, MobileCloudHost(state: "unknown", reason: "capacity"))["reason"] as? String, "capacity")
+    }
+
     func testOrganizationCloudRowsAreOnlyTicketedRolesAndPersonalComesFirst() {
         let rows = [
             PlusTenant(tenantId: "org-owner", name: "Oz Engine", kind: "organization", role: "owner"),
