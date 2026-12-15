@@ -104,6 +104,7 @@ jobs:
     needs: source
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/test.yml
     with:
       source_sha: ${{ needs.source.outputs.sha }}

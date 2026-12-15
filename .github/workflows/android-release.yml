@@ -19,6 +19,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/test.yml
     with:
       source_sha: ${{ github.sha }}
@@ -181,6 +182,7 @@ jobs:
     if: needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha && needs.release.outputs.released == 'true'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/android-play.yml
     with:
       verified_sha: ${{ needs.integration.outputs.verified_sha }}

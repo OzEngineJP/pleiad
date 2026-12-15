@@ -31,7 +31,7 @@ export default async function(t) {
 
   assert.equal(source.if, "inputs.operation == 'publish'");
   assert.deepEqual(integration, {
-    needs: 'source', permissions: { contents: 'read' },
+    needs: 'source', permissions: { contents: 'read', actions: 'read' },
     uses: './.github/workflows/test.yml', with: { source_sha: sha },
   });
   assert.deepEqual(publish.needs, ['source', 'integration']);

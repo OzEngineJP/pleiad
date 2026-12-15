@@ -197,7 +197,7 @@ export default async function (t) {
   t.ok('main の起動時点のコミットを読み取り専用で全試験に渡す',
     check?.uses === './.github/workflows/test.yml' && !check.secrets &&
     check.if === "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" &&
-    JSON.stringify(check.permissions) === '{"contents":"read"}' && check.with.source_sha === '${{ github.sha }}');
+    JSON.stringify(check.permissions) === '{"contents":"read","actions":"read"}' && check.with.source_sha === '${{ github.sha }}');
   t.ok('試験と同じコミットを取得する', steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.ref === '${{ github.sha }}');
   t.ok('上げるジョブは ios-v* のタグを push する分の権限だけ持つ（contents: write。ほかは read）',
     FLIGHT.permissions?.contents === 'read' && Object.keys(FLIGHT.jobs.upload.permissions ?? {}).join(',') === 'contents' && FLIGHT.jobs.upload.permissions.contents === 'write',

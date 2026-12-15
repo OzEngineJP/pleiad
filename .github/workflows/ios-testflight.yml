@@ -19,6 +19,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/test.yml
     with:
       source_sha: ${{ github.sha }}
