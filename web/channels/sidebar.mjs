@@ -61,7 +61,7 @@ export function createSidebar(host, getTabs) {
     channels: [],            // channels.list（unread・mentions 付き）。全ホストの行を 1 つにまとめ、hostId を付ける
     bots: [],                // bots.list（同じく hostId 付き。色はアカウント全体で 1〜8 を割り当て直す）
     statusHeadings: [],      // 状態の見出し（同じ名前は 1 つ。web/side.mjs が使う）
-    unreached: [],           // 届かなかったホスト（一覧の上に 1 行ずつ）
+    unreached: [],           // 届かなかったホスト（絞り込みの候補に状態を添える）
     hosts: [],               // 一覧に混ぜているホスト（web/sidebar-search.mjs の行）
     loaded: false,           // 一度でも読めた
     stale: true,             // 読み直しが要る（接続の前に読もうとして失敗した・出来事が来た）
@@ -170,7 +170,7 @@ export function createSidebar(host, getTabs) {
       }),
     ]);
   };
-  /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする（一覧から消え、1 行で出る） */
+  /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする */
   async function fetchHost(h) {
     const state = h.state === 'ready' ? 'error' : h.state;
     if (host.plusHost?.status?.freshCloud && h.id === host.plusHost.status.host?.id) {

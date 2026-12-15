@@ -43,6 +43,7 @@ import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SI
 import { externalPlace, placeLabel, placeTip } from './row-origin.mjs';
 import { storedWorkspace } from './workspace-key.mjs';
 import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull, placeKey } from './host-ref.mjs';
+import { hostStatusText } from './workspace-hosts.mjs';
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -599,8 +600,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (id == null || isOwnHost(id)) return null;
     return hostName(id);
   }
-  /** 届かないホストの状態の言葉（"MacBook · オフライン"） */
-  const hostStateWord = (state) => t(`composer.place.status.${String(state ?? "error").replace(/-([a-z])/g, (_, c) => c.toUpperCase())}`);
   /** 一覧の持ち物（チャンネル・bot）を引く鍵。この PC の行は今までどおり素の id（既存の参照をそのまま通す） */
   const dirKey = (hostId, id) => (isRemoteHost(hostId) ? placeKey(hostId, id) : id);
   const channelOf = (hostId, id) => directory.channels.get(dirKey(hostId, id));
@@ -1106,11 +1105,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       },
     });
     if (!botGroup.closed) {
-      const missed = directory.unreached.filter(h => hostPass(h.hostId));
-      if (missed.length || !bots.length) {
-        const message = missed.map(h => hostName(h.hostId) + " — " + hostStateWord(h.state)).join(" / ");
-        addTo(botGroup.children, el("div", "empty", message || t("channels:side.botsEmpty")));
-      }
+      if (!bots.length) addTo(botGroup.children, el("div", "empty", t("channels:side.botsEmpty")));
       for (const [b, rows] of matches) addTo(botGroup.children, deferred(`bot:${dirKey(b.hostId, b.id)}`, 32,
         () => botSection(b, rows), { key: `b:${dirKey(b.hostId, b.id)}`, title: b.name, level: 2,
           selected: directory.selected?.id === b.id && hostOrOwnOrNull(directory.selected?.hostId) === hostOrOwnOrNull(b.hostId) }));
@@ -1653,8 +1648,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // 絞り込みの候補は、一覧のデータが変わらない間（面の切り替えなど）は同じ。行ごとに数え直さない。
   let filterKindsCache = null;
   function hostHint(h) {
+    // 届かないホストの状態は、ホストを絞り込む選択肢の説明にだけ出す（常に見える一覧には出さない）
     const missed = directory.unreached.find(u => u.hostId === h.id);
-    return missed ? hostStateWord(missed.state) : h.askable ? undefined : hostStateWord(h.state);
+    if (!missed && h.askable) return undefined;
+    return hostStatusText(missed ? missed.state : h.state);
   }
   function filterKinds() {
     const cache = filterKindsCache;

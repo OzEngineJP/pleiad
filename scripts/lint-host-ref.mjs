@@ -9,6 +9,7 @@
    web/ の JS・TS から、次を見つけたら落ちる（コメントは数えない）:
      - 文字列 'local' / "local"（`?? 'local'`・`=== 'local'`・`return 'local'` を含む）。設定の値の出どころの印（kind: 'local'）は ID ではないので通す
      - 消した仕組みの名前: normalizeHost（宛先の推測）・onUnrouted（宛先の無い返事を記録だけして捨てる経路）
+     - 脇の一覧で、ホストの絞り込みの候補以外に接続状態を出す呼び出し
    許す所は EXCEPTIONS に、ファイルと形と理由で固定する（増やさない）。
    npm test からは tests/unit/host-ref-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
 import '../tests/lib/source-read-guard.cjs';
@@ -16,6 +17,7 @@ import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from '../tests/lint-data-paths.mjs';
+import ts from 'typescript';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -69,12 +71,37 @@ export function listFiles(root = ROOT) {
     .map((file) => path.relative(root, file).replace(/\\/g, '/')).sort();
 }
 
+// 属性のない文や複数行の呼び出しも対象にする。hostHint 自体も候補の hint に限る。
+function sidebarStateLines(source) {
+  const tree = ts.createSourceFile('side.mjs', source, ts.ScriptTarget.Latest, true);
+  const lines = [];
+  function visit(node, inHint = false) {
+    if (ts.isFunctionDeclaration(node)) inHint = node.name?.text === 'hostHint';
+    if (ts.isCallExpression(node)) {
+      const name = node.expression.getText(tree);
+      const option = ts.isPropertyAssignment(node.parent) && node.parent.name.getText(tree) === 'hint';
+      if (name === 'hostStateWord' || (name === 'hostStatusText' && !inHint) || (name === 'hostHint' && !option)) {
+        lines.push(tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1);
+      }
+    }
+    ts.forEachChild(node, child => visit(child, inHint));
+  }
+  visit(tree);
+  return lines;
+}
+
 /** リポジトリ全体。problems が空なら合格 */
 export function lintRepo(root = ROOT) {
   const files = listFiles(root);
   const problems = [];
   for (const file of files) {
-    for (const hit of findAliases(readFileSync(path.join(root, file), 'utf8'), file)) {
+    const source = readFileSync(path.join(root, file), 'utf8');
+    if (file === 'web/side.mjs') {
+      for (const line of sidebarStateLines(source)) {
+        problems.push({ file, line, message: `${file}:${line}: ホストの接続状態は絞り込みの候補の hint にだけ出す（hostHint）` });
+      }
+    }
+    for (const hit of findAliases(source, file)) {
       problems.push({ file, line: hit.line, message: `${file}:${hit.line}: ${hit.rule}。ホストは実際の ID（HostId）で持ち、分からないときは NO_HOST で失敗する（web/host-ref.mjs）` });
     }
   }
@@ -87,6 +114,8 @@ export function selftest() {
   const check = (label, actual, want) => { if (JSON.stringify(actual) !== JSON.stringify(want)) fails.push(`${label}: ${JSON.stringify(actual)} / ${JSON.stringify(want)}`); };
   const names = (text, file = 'web/x.mjs') => findAliases(text, file).map((hit) => hit.rule);
   const alias = RULES[0].name;
+  check('絞り込みの候補', sidebarStateLines('function hostHint(h) { return hostStatusText(h.state); } const o = { hint: hostHint(h) };'), []);
+  check('一覧の状態表示', sidebarStateLines('empty(hostStateWord(s));\nrow(hostStatusText(s));\nrow(hostHint(h));'), [1, 2, 3]);
   check("?? 'local'", names("const h = router.hostOfSession(id) ?? 'local';"), [alias]);
   check("return 'local'", names("if (!id) return 'local';"), [alias]);
   check("=== 'local'", names("if (hostId === 'local') return;"), [alias]);
@@ -110,6 +139,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   const fails = selftest();
   if (result.problems.length) console.log(result.problems.map((problem) => problem.message).join('\n'));
   if (fails.length) console.log(`自己診断: ${fails.join(' / ')}`);
-  console.log(`宛先の別名 ${result.problems.length} 件（${result.files.length} ファイル）${result.problems.length || fails.length ? ' — 不合格' : ''}`);
+  console.log(`ホストの検査で違反 ${result.problems.length} 件（${result.files.length} ファイル）${result.problems.length || fails.length ? ' — 不合格' : ''}`);
   process.exitCode = result.problems.length || fails.length ? 1 : 0;
 }
