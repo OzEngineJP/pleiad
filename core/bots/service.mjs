@@ -73,8 +73,9 @@ const invalid = (detail) => new BotError('INVALID', detail, { detail });
 /** モードの強さの順（範囲 → 自律）。backend を変えたとき、承認モードが強くなるかの判定に使う */
 const strength = (entry) => { const p = modePosition(entry); return scopeRank(p.scope) * 10 + autonomyRank(p.autonomy); };
 
-export function createBotService({ dataDir, channels, host = null, emit = () => {}, now = Date.now } = {}) {
-  const store = createBotStore({ file: path.join(dataDir ?? '', 'bots.json') });
+export function createBotService({ dataDir, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null } = {}) {
+  const store = createBotStore({ file: path.join(dataDir ?? '', 'bots.json'), readOnly, readFile });
+  const refuseWrite = () => { if (readOnly) throw new Error('bot service is read-only'); };
   const sessions = host ? createBotSessions({ host, now }) : null;
   const locks = new Map();          // 同じ bot への DM の作成を重ねない
   const deleting = new Set();
@@ -266,6 +267,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
 
     async start() {
       if (!await service.load()) return;
+      if (readOnly) return;
       // 前の版の bot へ、全体にあった記憶の自動整理の設定（memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend・ON にした時刻）を 1 回だけ写す。
       // 全体の設定は、ここからは読まない（消さない）。失敗しても起動は止めない（次の起動でやり直す）
       await store.seedMemory(await legacyMemory()).catch((e) => log(`could not copy the memory settings to the bots: ${String(e?.message ?? e)}`));
@@ -719,6 +721,13 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     if (!service[name]) continue;
     const fn = service[name];
     service[name] = (args, ...rest) => withActivity(args.botId, () => fn(args, ...rest));
+  }
+  if (readOnly) {
+    const writeMethods = ['ensurePlain', 'create', 'update', 'setRouting', 'setMode', 'setAccount', 'remove',
+      'ensureDm', 'ensureDmSession', 'createSession', 'retargetSession', 'wake'];
+    for (const name of writeMethods) {
+      service[name] = async () => { refuseWrite(); };
+    }
   }
   return service;
 }

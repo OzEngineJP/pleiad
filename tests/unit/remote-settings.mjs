@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { t as translate } from '../../core/i18n.mjs';
 import { formatCode, remaining, qrPath, connectionFailed, deviceRow, platformName } from '../../web/remote-state.mjs';
 import { hostLine, agentLine, setupRemoteHosts } from '../../web/remote-hosts.mjs';
 import { N } from '../lib/dom-stub.mjs';
@@ -386,7 +387,7 @@ export default async function (t) {
     await fs.rm(dataDir, { recursive: true, force: true }).catch(() => {});
   }
 
-  // ---- remotePcWorkspaces（createRemoteSettings -> createHostRouter -> server -> Plus、古いクライアントの hostId 互換も）
+  // ---- remotePcWorkspaces（createRemoteSettings -> createHostRouter -> server -> Plus）
   const pcDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-pc-workspaces-')));
   const capture = path.join(pcDir, 'external.log');
   const plus = await startFakePlus();
@@ -396,12 +397,13 @@ export default async function (t) {
     { id: teamId, name: 'Team A', kind: 'team', enabled: false, reason: null },
   ];
   const plusReqs = [];
-  plus.route('GET', '/v1/hosts/hostbzzzzzzzzzzzzzzq4kuqxt/workspaces', (req, res) => {
+  const pcHostId = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+  plus.route('GET', `/v1/hosts/${pcHostId}/workspaces`, (req, res) => {
     plusReqs.push({ method: 'GET', path: req.url });
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ workspaces: rows }));
   });
-  plus.route('PATCH', `/v1/hosts/hostbzzzzzzzzzzzzzzq4kuqxt/workspaces/${teamId}`, async (req, res) => {
+  plus.route('PATCH', `/v1/hosts/${pcHostId}/workspaces/${teamId}`, async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
@@ -443,16 +445,17 @@ export default async function (t) {
     });
     const settings = createRemoteSettings({ request: router.requestHost });
     settings.event({ type: 'plusStatus', status: await pcClient.cmd('plusStatus') });
-    await settings.loadPcWorkspaces('hostbzzzzzzzzzzzzzzq4kuqxt');
-    await settings.setPcWorkspace('hostbzzzzzzzzzzzzzzq4kuqxt', teamId, true);
-    const snap = settings.getSnapshot().pcWorkspaces['hostbzzzzzzzzzzzzzzq4kuqxt'];
-    const legacy = await pcClient.cmd('remotePcWorkspaces', { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
+    await settings.loadPcWorkspaces(pcHostId);
+    await settings.setPcWorkspace(pcHostId, teamId, true);
+    const snap = settings.getSnapshot().pcWorkspaces[pcHostId];
     settings.dispose();
-    t.ok('remotePcWorkspaces はルーター越しに pcHostId でサーバーと Plus へ届き、古い hostId の要求も互換で読める',
+    t.ok('remotePcWorkspaces はルーター越しに pcHostId でサーバーと Plus へ届く',
       snap?.error === false && snap.rows.find(r => r.id === teamId)?.enabled === true
-      && plusReqs.length === 3 && plusReqs[1].body?.enabled === true
-      && Array.isArray(legacy.workspaces) && legacy.workspaces.length === 2,
-      JSON.stringify({ snap, plusReqs, legacy }));
+      && plusReqs.length === 2 && plusReqs[1].body?.enabled === true,
+      JSON.stringify({ snap, plusReqs }));
+    const error = await pcClient.cmd('remotePcWorkspaces', { hostId: pcHostId }).then(() => null, e => e);
+    t.ok('通信の宛先 hostId を設定対象の PC として扱わず、Plus にも送らない',
+      error?.message === translate('remote.pcWorkspacesInvalid') && plusReqs.length === 2, error?.message);
   } finally {
     pcClient.close?.();
     await pcServer.stop?.();

@@ -19,7 +19,7 @@ const parent = [
   msg("assistant", "", "p2", { thinking: "考え中" }),
   msg("assistant", "こんにちは！", "p3"),
   msg("user", "続けて", "p4"),
-  msg("assistant", "続けます", "p5", { tools: ["Bash"] }),
+  msg("assistant", "続けます", "p5", { toolCalls: [{ name: "Bash" }] }),
 ];
 const copy = (m, i, who = "c") => ({ ...m, uuid: `${who}${i}` });
 const child = [...parent.slice(0, 4).map((m, i) => copy(m, i)), msg("user", "別の話", "c4"), msg("assistant", "はい", "c5")];
@@ -32,7 +32,7 @@ function serverCmd(lineage, histories, { mode = "new", seen = [] } = {}) {
     seen.push({ args, opts });
     const list = histories[args.sessionId] ?? [];
     const full = wire(list.map((m) => ({
-      uuid: m.uuid, role: m.role, text: m.text, tools: m.tools,
+      uuid: m.uuid, role: m.role, text: m.text,
       ...(m.toolCalls ? { toolCalls: m.toolCalls.map((c) => ({ name: c.name })) } : {}),
     })));
     if (mode === "new" && args.outline?.digest === true) return { messages: digestList(list) };
@@ -165,7 +165,7 @@ export default async function (t) {
 
   // ---- 古い画面 × 新しいサーバー: outline: true は今までの形（本文・ツール名つき）
   // サーバー側の実測は tests/unit/server-fork.mjs（実際の loadSession）。ここは画面側の読み方だけ確かめる
-  const oldShape = wire(parent.map((m) => ({ uuid: m.uuid, role: m.role, text: m.text, tools: m.tools, ...(m.toolCalls ? { toolCalls: m.toolCalls.map((c) => ({ name: c.name })) } : {}) })));
+  const oldShape = wire(parent.map((m) => ({ uuid: m.uuid, role: m.role, text: m.text, ...(m.toolCalls ? { toolCalls: m.toolCalls.map((c) => ({ name: c.name })) } : {}) })));
   t.ok("全文の形（古いサーバーの返事）と概要が混ざった履歴でも照合できる（窓の手前が概要・窓が全文の形）",
     commonPrefix([...digestList(parent.slice(0, 3)), ...oldShape.slice(3)], parent.map((m, i) => copy(m, i))) === parent.length);
 }

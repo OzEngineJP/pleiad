@@ -35,7 +35,7 @@ import { inspect, isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { channelThreadScopes } from './bots/todo-scope.mjs';
-import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
+import { judgeDifficulty, JUDGE_USE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
@@ -100,7 +100,7 @@ import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
-  validContextLimit, contextLimitWindow, botRebuildTokens } from './compaction-settings.mjs';
+  validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens } from './compaction-settings.mjs';
 import { PLUS_BACKEND_ID, agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
@@ -2643,22 +2643,6 @@ async function secretsChanged(change = {}) {
   if ((change.layers ?? []).includes('account') && !change.synced && !change.use) {
     for (const fn of accountSecretsListeners) { try { fn(); } catch {} }
   }
-}
-/**
- * 古い口（setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
- * 移行を保留している間は古い置き場へ直に書く。key が null なら使わない
- */
-async function legacyUseKey(use, service, key) {
-  if (!(await apiKeys.migrated())) {
-    const store = compatSecrets;
-    const name = `delegation-routing:${service}`;
-    if (key) await store.set(name, { key }); else await store.delete(name);
-    return;
-  }
-  if (!key) { await apiKeys.setUse(use, null); return; }
-  const provider = 'openrouter';
-  const id = await apiKeys.findByValue(provider, key) ?? (await apiKeys.add({ provider, label: '', key })).id;
-  await apiKeys.setUse(use, id);
 }
 const routingUsage = createUsageMonitor({
   backends: listAutomaticDelegationBackends,
@@ -12794,7 +12778,7 @@ async function beginTurn(ctx) {
     }
   }
   // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま。docs/design.md）
-  const autoCompactWindow = await delegatedCompaction(ctx);
+  const compactLimit = await delegatedCompaction(ctx);
   // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
   const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
   const delegatedChild = Boolean(sessionMeta?.delegation);
@@ -12866,7 +12850,7 @@ async function beginTurn(ctx) {
     ...(account ? { account } : {}),
     // 互換の接続先（キーを含む。backend の中でだけ使い、ログ・イベントには出さない。core/compat-endpoints.mjs）
     ...(endpoint ? { endpoint } : {}),
-    ...(autoCompactWindow ? { autoCompactWindow } : {}),
+    ...(compactLimit ? (usesTokenThreshold(backend) ? { autoCompactThreshold: compactLimit } : { autoCompactWindow: compactLimit }) : {}),
     ...(wantsSuggestion ? { promptSuggestions: true } : {}),
   };
   if (runArgs.browserEnv) {
@@ -12902,7 +12886,7 @@ async function beginTurn(ctx) {
 }
 
 /**
- * 委譲の子と bot の Claude のターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。対象でない・オフ・利用者の環境変数があれば null。
+ * ターンの自動圧縮の設定。Claude は窓、Codex と Grok は閾値（トークン数）を受け取る。
  * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
  * 使った閾値と内訳をタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）。
  * bot: 閾値 = minTokens + 5 万（botCompactPlan。ターンの途中で育ちすぎたときの安全網）
@@ -12910,15 +12894,14 @@ async function beginTurn(ctx) {
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
-  // 人が選んだ線（コンテキスト）。選んでいなければ今までの値。モデルの長さ以上（CLI の既定で足りる）なら渡さない
+  const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : null;
-  const tokens = line ? await modelContextTokens(backend, model, cwd, meta) : null;
-  const chosen = line ? contextLimitWindow(line, tokens) : null;
+  const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
   // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。
   // 線を選んだ bot の CLI の線は「選んだ線」そのもの（chosen）。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。
   // 安全網の式（minTokens + 5 万）に通すと、7 万の床のせいで 70k・100k を選んでも 153k になる。自動圧縮が全体でオフなら付けないのは今までどおり
   if (!meta.delegation) {
-    if (meta.bot) return line ? (compactionSettings.enabled ? chosen : null) : botCompactPlan(compactionSettings)?.window ?? null;
+    if (meta.bot) return line ? (compactionSettings.enabled ? chosen : null) : limitOf(botCompactPlan(compactionSettings, process.env, backend));
     return chosen;
   }
   turn.contextBaseKey = { cwd, model: model || '' };
@@ -12930,27 +12913,18 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   }
   const own = meta.contextBase?.tokens;
   const base = validContextBase(own) ? { tokens: own, source: 'own' } : contextBases.estimate(turn.contextBaseKey);
-  const plan = delegatedCompactPlan(compactionSettings, base);
+  const plan = delegatedCompactPlan(compactionSettings, base, process.env, backend);
   const recorded = plan ? { threshold: plan.threshold, base: plan.base, source: plan.source, headroom: plan.headroom } : null;
   const changed = await agentTasks?.compaction(sessionId, recorded).catch(() => null);
   if (changed) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: changed });
-  return plan?.window ?? null;
+  return limitOf(plan);
 }
 
-/**
- * いま使うモデルの長さ（トークン）。互換の接続先に書いてある長さ（options.contextTokens）→ モデルの一覧の長さ
- * （Claude は contextTokens〈「… with 1M context」・[1m]〉、Grok は contextWindowTokens）→ 前のターンで測った窓
- * （contextWindow.windowTokens）の順。分からなければ null（呼ぶ側は 40 万に丸める）
- */
-async function modelContextTokens(backend, model, cwd, meta) {
-  const declared = meta?.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
-  if (Number.isInteger(declared) && declared > 0) return declared;
+async function listedContextTokens(backend, model, cwd) {
   const models = await backend.models(cwd, { passive: true }).catch(() => null);
   const entry = models?.[model ?? ''];
   const listed = entry?.contextTokens ?? entry?.contextWindowTokens ?? (entry?.resolvesTo ? models?.[entry.resolvesTo]?.contextTokens ?? models?.[entry.resolvesTo]?.contextWindowTokens : undefined);
-  if (Number.isInteger(listed) && listed > 0) return listed;
-  const measured = meta?.contextWindow?.windowTokens;
-  return Number.isInteger(measured) && measured > 0 ? measured : null;
+  return listed;
 }
 
 /** 委譲の子の新しい会話の最初の返答が出した固定の部分（contextBase）を、子自身の値と直近の値に残す */
@@ -15002,10 +14976,7 @@ wss.on("connection", (ws, req) => {
         case 'plusProfileSet':
           return reply(true, await plusProfile.setName({ displayName: msg.args?.displayName }));
         case 'remotePcWorkspaces': {
-          const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
-          // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る（ルーターは args.hostId を宛先として外すので、hostId では PC の ID が届かない）。
-          // hostId は、ルーターを通らない古い画面の互換のためだけに受ける
-          const hostId = pcHostId !== undefined ? pcHostId : legacyHostId;
+          const { pcHostId: hostId, tenantId, enabled } = args ?? {};
           if (!plusSession.snapshot().signedIn || typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) {
             return reply(false, t('remote.pcWorkspacesInvalid'));
           }
@@ -15258,9 +15229,6 @@ wss.on("connection", (ws, req) => {
           return reply(true, await remote.approve(msg.args?.id));
         case 'remotePairingDeny':
           return reply(true, withResident(await remote.deny(msg.args?.id)));
-        case 'remoteDevices':
-          return reply(true, await remote.devices());
-
         // 通知。この PC の設定とスマホの一覧は設定 › 通知。スマホの通知鍵と設定の登録は、端末の画面（中継越し）からだけ
         case 'notifyStatus':
           return await viaOp('notify.status');
@@ -15286,12 +15254,6 @@ wss.on("connection", (ws, req) => {
           return reply(true, withResident(await remote.resumePlusRequests()));
         case 'plusHostRebind':
           return reply(true, withResident(await remote.plusHostRebind()));
-        // この端末から任された作業をすべて止める（人だけ。docs/specs/remote-relay.md）。端末ごとの許可は無くした
-        case 'setRemoteDeviceAgent': {
-          const a = msg.args ?? {};
-          return reply(true, await remote.setDeviceAgent(a.id, { ...(a.stopAll === true ? { stopAll: true } : {}) }));
-        }
-
         // Claude のアカウント（会話ごとに選ぶ）。返すのは名前と専用フォルダのログインの有無だけ
         // 互換の接続先（core/compat-endpoints.mjs）。キーは返さない。確認の失敗は例外ではなく { ok: false, error, lines } で返す（理由の行を画面に出すため）
         case 'compatEndpoints':
@@ -15515,16 +15477,6 @@ wss.on("connection", (ws, req) => {
         // 移行の案内。{ keep: キーの id }（ほかの同じプロバイダーのキーをまとめる）か { keep: null }（このままにする）。どちらでも案内は二度と出ない
         case 'resolveApiKeyGuide':
           return reply(true, await apiKeys.resolveGuide(msg.args?.keep ?? null));
-        // 古い版の口（自動選択のキー）。設定 › API キーへ移した後の互換で、同じ値のキーがあればそれを、無ければ登録して、使うキーに選ぶ。後片付けで外す
-        case 'setDelegationRoutingKey':
-        case 'deleteDelegationRoutingKey': {
-          const service = String(msg.args?.service ?? '');
-          if (service !== JUDGE_SERVICE) throw new Error(t('routing.key.unknownService', { service }));
-          const key = msg.command === 'setDelegationRoutingKey' ? normalizeKey(msg.args?.key) : null;
-          if (msg.command === 'setDelegationRoutingKey' && !key) throw new Error(t('routing.key.invalid'));
-          await legacyUseKey(JUDGE_USE, service, key);
-          return reply(true, await delegationRoutingState());
-        }
         case "resolvePermission": {
           const { id, allow, always, scope, message, messageKey, answers, annotations, response, receipt, editedInput } = msg.args ?? {};
           const w = runtime.waiting.get(id);

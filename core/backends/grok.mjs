@@ -13,7 +13,6 @@ import * as store from '../store.mjs';
 import { conversation } from '../conversations.mjs';
 import { undelivered } from './undelivered.mjs';
 import { createGrokMapper } from './grok-normalize.mjs';
-import { delegatedCompactThreshold } from '../compaction-settings.mjs';
 import { createAcpSteer, PROTOCOL_REJECT_CODES } from './acp-steer.mjs';
 import { WIRE_DETAIL } from './acp-error.mjs';
 import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
@@ -152,10 +151,8 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
     if (accountScope) { delete env.XAI_API_KEY; delete env.PLEIAD_GROK_HOME; }
     return env;
   };
-  function compactEnv(window, contextWindowTokens) {
-    if (!Number.isFinite(window) || window <= 0 || !Number.isFinite(contextWindowTokens) || contextWindowTokens <= 0) return {};
-    // 窓は Claude の窓（線 + 33,000）。Grok の閾値は選んだ線そのものに合わせる（Codex と同じ戻し方。窓の範囲外の小さな値はそのまま割合にする）
-    const threshold = delegatedCompactThreshold(window) ?? window;
+  function compactEnv(threshold, contextWindowTokens) {
+    if (!Number.isFinite(threshold) || threshold <= 0 || !Number.isFinite(contextWindowTokens) || contextWindowTokens <= 0 || threshold >= contextWindowTokens) return {};
     const percent = Math.max(0, Math.min(100, Math.round(threshold * 100 / contextWindowTokens)));
     let config = {};
     if (process.env.GROK_CONFIG) {
@@ -489,11 +486,11 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
           } else if (endpointHome) {
             extraEnv = { ...extraEnv, GROK_HOME: endpointHome };
           }
-          if (Number.isFinite(args.autoCompactWindow) && args.autoCompactWindow > 0) {
+          if (Number.isFinite(args.autoCompactThreshold) && args.autoCompactThreshold > 0) {
             const available = await this.models(cwd);
             const selected = available[model] ?? available[''];
             const contextWindowTokens = selected?.contextWindowTokens;
-            extraEnv = { ...extraEnv, ...compactEnv(args.autoCompactWindow, contextWindowTokens) };
+            extraEnv = { ...extraEnv, ...compactEnv(args.autoCompactThreshold, contextWindowTokens) };
           }
           const handlers = {
             onGone: e => { if (!closing) { fatal = e; local.abort(); forceReject(e); } },

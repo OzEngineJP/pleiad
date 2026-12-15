@@ -43,7 +43,6 @@ import { t, agentT } from "../i18n.mjs";
 import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs";
 import { stripInjectedContext } from "../system-messages.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
-import { delegatedCompactThreshold } from '../compaction-settings.mjs';
 import { compareCodexVersions, inspectCodexCli, probeCodexExecutable } from '../cli-installation.mjs';
 import { limitError } from './limit-error.mjs';
 
@@ -1021,7 +1020,6 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
       messages.push({
         role: "assistant", text: "", uuid: toolCalls[0].id, at,
         ...(thinking ? { thinking } : {}),
-        tools: toolCalls.map((c) => c.name),
         toolCalls,
       });
       thinking = "";
@@ -1059,7 +1057,6 @@ function threadToMessages(thread, { fullResults = false, onCompaction = null } =
         const msg = { role: "assistant", text: String(item.text ?? ""), uuid: item.id, at };
         if (thinking) { msg.thinking = thinking; thinking = ""; }
         if (toolCalls.length) {
-          msg.tools = toolCalls.map((c) => c.name);
           msg.toolCalls = toolCalls;
           // 畳んだツールは本文より前に走った（追加指示の置き場がツールの錨で発言を分けるときに使う。web/task-instructions.mjs）
           msg.textAfterTools = true;
@@ -1605,7 +1602,7 @@ const backend = {
 
   async runTurn(turnArgs, adopt = null) {
     // 以前は引数だったので、本体は再代入してよい（const にすると "Assignment to constant variable" で最初のターンが落ちる）
-    let { prompt, sessionId, hostSessionId, cwd, mode, model, effort, emit: emitInput, onPromptDelivered, askPermission, signal, control, ephemeral = false, autoCompactWindow = null, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, endpoint = null, internal = false, locale, notes = [], botInstructions = null, botFolders = null } = turnArgs;
+    let { prompt, sessionId, hostSessionId, cwd, mode, model, effort, emit: emitInput, onPromptDelivered, askPermission, signal, control, ephemeral = false, autoCompactThreshold = null, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, endpoint = null, internal = false, locale, notes = [], botInstructions = null, botFolders = null } = turnArgs;
     let emit = emitInput;
     // 会話のシェルへ渡す秘密情報と変数。空なら渡さない
     const secretsEnv = secretsRuntime?.env && Object.keys(secretsRuntime.env).length ? secretsRuntime.env : null;
@@ -1973,7 +1970,7 @@ const backend = {
         browserInstructions = agentT(locale, 'browser.readonlyInstructions');
       }
       const computerInstructions = computerPrompt(computerRuntime, { locale, agent: 'codex' });
-      const compactLimit = delegatedCompactThreshold(autoCompactWindow);
+      const compactLimit = Number.isInteger(autoCompactThreshold) && autoCompactThreshold > 0 ? autoCompactThreshold : null;
       // 既にある互換の会話の再開は、記録された id の名前で行う（API キーを変えると計算した id が変わる。別の接頭辞の版が作った会話もある）
       if (compat && threadId && !adopt) {
         const recorded = await recordedCompatProvider(rpc, threadId);

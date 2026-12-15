@@ -858,7 +858,7 @@ export const backend = {
           if (step.text != null) {
             const uuid = crypto.randomUUID();
             await say(emit, step.text, uuid);
-            push(s, { uuid, role: "assistant", text: String(step.text), ...(calls.length ? { tools: calls.map((c) => c.name), toolCalls: calls } : {}) });
+            push(s, { uuid, role: "assistant", text: String(step.text), ...(calls.length ? { toolCalls: calls } : {}) });
             calls = [];
             continue;
           }
@@ -991,7 +991,6 @@ export const backend = {
           emit({ type: "tool.start", id: call.id, name: call.name, input: call.input });
           emit({ type: "tool.result", id: call.id, text: "ok", isError: false, truncated: false });
           out.toolCalls = [{ ...call, result: { text: "ok", isError: false, truncated: false } }];
-          out.tools = [call.name];
         }
         authFailure = { pristine: !tool };
         throw new Error("Claude Code returned an error result: Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.");
@@ -1016,7 +1015,7 @@ export const backend = {
           emit({ type: "tool.start", id: call.id, name: call.name, input: call.input });
           emit({ type: "tool.result", id: call.id, text: "ok", isError: false, truncated: false });
         }
-        push(s, { role: "assistant", text: "", tools: calls.map((c) => c.name), toolCalls: calls, stopHookFollowUp: true });
+        push(s, { role: "assistant", text: "", toolCalls: calls, stopHookFollowUp: true });
         const follow = { uuid: crypto.randomUUID(), role: "assistant", text: "ナレッジ化対象なし", stopHookFollowUp: true };
         await say(emit, follow.text, follow.uuid);
         push(s, follow);

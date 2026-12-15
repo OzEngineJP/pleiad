@@ -98,9 +98,9 @@ export default async function (t) {
       && noKey.data.routing.target.model === '' && !noKey.data.routing.target.account && noKey.data.routing.tier === 't1');
 
     // ---- キーを登録して Jev に聞く
-    await c.cmd('setDelegationRoutingKey', { service: 'nope', key: 'x' }).then(() => t.ok('知らないサービスは断る', false), () => t.ok('知らないサービスは断る', true));
-    await c.cmd('setDelegationRoutingKey', { service: 'openrouter', key: 'has space' }).then(() => t.ok('形の悪いキーは断る', false), () => t.ok('形の悪いキーは断る', true));
-    state = await c.cmd('setDelegationRoutingKey', { service: 'openrouter', key: KEY });
+    const added = await c.cmd('setApiKey', { provider: 'openrouter', key: KEY });
+    await c.cmd('setApiKeyUse', { use: 'judge:routing', id: added.id });
+    state = await c.cmd('delegationRouting');
     t.ok('キーの登録後も画面へは hasKey だけ', state.key.hasKey === true && !JSON.stringify(state).includes(KEY));
     const auto = await call(sid, { kind: 'trivial', task: 'agy-auto-task' });
     const r = auto.data?.routing;
@@ -218,7 +218,8 @@ export default async function (t) {
     await c.cmd('setDelegationRouting', { settings: { enabled: null } });
 
     // ---- キーを消す・どこにも残さない
-    state = await c.cmd('deleteDelegationRoutingKey', { service: 'openrouter' });
+    await c.cmd('deleteApiKey', { id: added.id });
+    state = await c.cmd('delegationRouting');
     const before = jevCalls.length;
     const gone = await call(sid, { kind: 'trivial', task: 'agy-after-delete' });
     t.ok('キーを消せば送らない', state.key.hasKey === false && gone.data?.routing?.fallback === 'no_key' && jevCalls.length === before);

@@ -64,7 +64,7 @@ export function prepareReviewHost({ dataDir, backendIds }) {
 
 // 通す。invoke は中の操作を OP_ALLOW で、setPref は設定のキーを SETTING_SET_ALLOW で絞る。listDirs・resolvePath は作業フォルダーに閉じる
 export const COMMAND_PASS = [
-  'invoke', 'presence', 'notifyStatus', 'setNotifyDevice', 'notifyRegister', 'remoteStatus', 'remoteDevices',
+  'invoke', 'presence', 'notifyStatus', 'setNotifyDevice', 'notifyRegister', 'remoteStatus',
   'onboardingStatus', 'onboardingSeen', 'completeSetup',
   'runTurn', 'sendMessage', 'messageAction', 'listMessages', 'compactConversation', 'cancelCompaction',
   'abort', 'resume', 'listSessions', 'loadSession', 'watchSession', 'newSession', 'saveDraft', 'deleteUnsentSession', 'deleteSession',
@@ -79,12 +79,12 @@ export const COMMAND_PASS = [
 // 断る（審査員に要らない・外へ出る・ホストを変える）。載せ忘れも断る側に倒れるが、試験が全命令の振り分けを求めるので、ここに書く
 export const COMMAND_REFUSE = [
   'agentTasks', 'agentTaskInstructions', 'cancelAgentTask', 'retryAgentTask', 'delegationRouting', 'setDelegationRouting',
-  'setApiKey', 'deleteApiKey', 'setApiKeyUse', 'resolveApiKeyGuide', 'setDelegationRoutingKey', 'deleteDelegationRoutingKey',
+  'setApiKey', 'deleteApiKey', 'setApiKeyUse', 'resolveApiKeyGuide',
   'providerUsage',
   'claudeAccounts', 'saveClaudeAccount', 'deleteClaudeAccount', 'claudeLoginStart', 'claudeLoginCode', 'claudeLoginCancel', 'claudeSdkInstall',
   'compatEndpoints', 'compatEndpointCheck', 'compatEndpointSave', 'compatEndpointRecheck', 'compatEndpointDelete', 'compatEndpointDefault',
   'setNotifyPc', 'setRemoteSettings', 'remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny',
-  'remoteRevoke', 'remoteRevokedHide', 'remotePlusRequestsResume', 'remotePcWorkspaces', 'workspaceHosts', 'sharedHostPolicy', 'sharedHostPolicySet', 'setRemoteDeviceAgent', 'setRemoteResident', 'plusHostRebind', 'plusCloudStoppedRead',
+  'remoteRevoke', 'remoteRevokedHide', 'remotePlusRequestsResume', 'remotePcWorkspaces', 'workspaceHosts', 'sharedHostPolicy', 'sharedHostPolicySet', 'setRemoteResident', 'plusHostRebind', 'plusCloudStoppedRead',
   'contextSettings', 'slashSkills', 'sessionContext', 'plyInstructions', 'setPlyInstructions', 'refreshContext', 'contextDiff',
   'gitStatus', 'gitPanel', 'gitDiff', 'gitHistory', 'gitCommit', 'gitWorktrees', 'gitWorktree', 'gitPrs',
   'worktreeCheck', 'worktreeSplit', 'worktreeDiscard', 'worktreeKeep', 'worktreeArchive', 'worktreeRestore',

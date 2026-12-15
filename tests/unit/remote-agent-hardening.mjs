@@ -1,9 +1,9 @@
 // 端末の AI の口（core/remote/agent-port.mjs）へのレビュー後の守り（docs/specs/remote-relay.md）。
 //   口だけの部品（偽のストリーム）: 同時数の予約（確かめと行の作成の競合）・send の起こし直しも枠に数える・許可を切る／すべて止めるで作りかけの依頼を今打ち切る・
 //     口の数の上限・sync が知らない ID を返す
-//   サーバー越し（fake・中継・試験用の端末）: 取り消し・すべて止めるが任された子の子孫（孫）まで止める（終わった子の下の孫も）・止めた子の会話は新しいターンを始めない・
+//   サーバー越し（fake・中継・試験用の端末）: 端末の取り消しが任された子の子孫（孫）まで止める（終わった子の下の孫も）・止めた子の会話は新しいターンを始めない・
 //     数にも孫を含める・質問の中継と答え・設定の変更の承認は「ホストの画面で答える」知らせ（口からは答えられない）・
-//     端末の画面（中継越し）から許可を入れられない・send と cancel が子の会話の記録に残る
+//     send と cancel が子の会話の記録に残る
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -162,50 +162,26 @@ export default async function (t) {
     await cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${relayPort}`, enrollSecret: SECRET, enabled: true, hostName: 'desk-test' });
     await c.waitFor(e => e.type === 'remoteStatus' && e.status.connection.state === 'connected', { from: 0, ms: 10_000 });
 
-    // ---- 端末の画面（中継越しの /ws）からの setRemoteDeviceAgent。端末ごとの許可は無いので、enabled は何も変えない
     const lap = await pair('laptop');
-    const w = await lap.d.ws('/ws');
-    await w.next();   // ready
-    let n = 0;
-    const wsCmd = async (command, args) => {
-      const id = `w${++n}`;
-      await w.send(JSON.stringify({ kind: 'command', command, id, args }));
-      for (let i = 0; i < 50; i++) { const m = JSON.parse(await w.next()); if (m.kind === 'response' && m.id === id) return m; }
-      throw new Error('応答が来ない');
-    };
-    const tryOff = await wsCmd('setRemoteDeviceAgent', { id: lap.id, enabled: false });
-    t.ok('端末の画面から前の版の「切る」を送っても、デスクトップ版の端末は受けるまま', tryOff.ok === true && (await cmd('remoteDevices')).find(d => d.id === lap.id).agent.enabled === true, JSON.stringify(tryOff));
     const a = await agent(lap);
     t.ok('つないだだけで /agent の口は allowed', a.ready.allowed === true);
 
-    // ---- 取り消し・すべて止めるが、子の子孫まで止める
+    // 端末の取り消しは子の子孫まで止める
     const req = requesterOf('conv-G', { title: '孫を作らせる' });
     const grandPrompt = ply('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'slow', title: '孫' });
     const d1 = await a.call('delegate', { kind: 'mechanical', backend: 'fake', task: grandPrompt, title: '子' }, req);
     const childTask = d1.result.task.taskId;
     const child = await until(async () => (await hostRows()).find(r => r.taskId === childTask && r.sessionId), 30_000, '子の行');
     const grand = await until(async () => (await hostRows()).find(r => r.parentSessionId === child.sessionId && r.status === 'running'), 30_000, '孫が動いている');
-    t.ok('任された作業の数に、ホストの中で子が作った孫も数える（子 1 + 孫 1）', (await cmd('remoteDevices')).find(d => d.id === lap.id).agent.active === 2, JSON.stringify((await cmd('remoteDevices')).find(d => d.id === lap.id).agent));
+    t.ok('任された作業の数に、ホストの中で子が作った孫も数える（子 1 + 孫 1）', (await cmd('remoteStatus')).devices.find(d => d.id === lap.id).agent.active === 2, JSON.stringify((await cmd('remoteStatus')).devices.find(d => d.id === lap.id).agent));
     const mark = c.mark();
-    await cmd('setRemoteDeviceAgent', { id: lap.id, stopAll: true });
+    await cmd('remoteRevoke', { id: lap.id });
     await until(async () => (await hostRows()).find(r => r.taskId === grand.taskId)?.status === 'cancelled', 20_000, '孫が止まる');
-    t.ok('「すべて止める」は、任された子の下の孫まで止める（子も止まる）', Boolean(await until(async () => (await hostRows()).find(r => r.taskId === childTask).status === 'cancelled', 20_000, '子が止まる').catch(() => null)));
+    t.ok('端末の取り消しは、任された子の下の孫まで止める（子も止まる）', Boolean(await until(async () => (await hostRows()).find(r => r.taskId === childTask).status === 'cancelled', 20_000, '子が止まる').catch(() => null)));
     const marked = (await sessions()).find(s => s.id === child.sessionId);
     t.ok('止めた子の会話には「止めた」印が付く（その会話へ後から届く通知で、新しいターンを始めない）', Boolean(marked?.delegation?.remote?.stoppedAt));
     await sleep(800);
     t.ok('止めた後、子の会話で新しいターンは始まらない', !c.since(mark).some(e => e.type === 'turnStart' && e.sessionId === child.sessionId));
-    t.ok('止めた後は、動いている作業は 0', (await cmd('remoteDevices')).find(d => d.id === lap.id).agent.active === 0);
-
-    // 取り消し（子の孫）
-    const lap2 = await pair('laptop2');
-    const a2 = await agent(lap2);
-    const d2 = await a2.call('delegate', { kind: 'mechanical', backend: 'fake', task: grandPrompt, title: '子 2' }, requesterOf('conv-H'));
-    const child2 = await until(async () => (await hostRows()).find(r => r.taskId === d2.result.task.taskId && r.sessionId), 30_000, '子 2');
-    const grand2 = await until(async () => (await hostRows()).find(r => r.parentSessionId === child2.sessionId && r.status === 'running'), 30_000, '孫 2');
-    await cmd('remoteRevoke', { id: lap2.id });
-    await until(async () => (await hostRows()).find(r => r.taskId === grand2.taskId)?.status === 'cancelled', 20_000, '取り消しで孫が止まる');
-    t.ok('端末の取り消しも、任された子の下の孫まで止める', Boolean(await until(async () => (await hostRows()).find(r => r.taskId === d2.result.task.taskId).status === 'cancelled', 20_000, '子 2 が止まる').catch(() => null)));
-
     // ---- 質問・設定の変更の承認の中継
     const lap3 = await pair('laptop3');
     const a3 = await agent(lap3);

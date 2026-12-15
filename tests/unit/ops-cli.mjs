@@ -87,7 +87,7 @@ export default async function (t) {
       ['sessions.setModel', 'worktrees.archive', 'notify.setPc', 'hooks.readPly', 'compatEndpoints.recheck', 'compatEndpoints.delete', 'computer.stop'].every((id) => cliOps.some((o) => o.id === id)));
     t.ok('CLI の一覧に、human-only の 5 つに当たる操作は無い', !cliOps.some((o) => o.risk === 'human-only' || HUMAN_ONLY_COMMANDS.has(registry.get(o.id)?.legacyCommand)));
     t.ok('worktrees settings / get-settings は一覧から消えた', !cliOps.some((o) => ['worktrees.setSettings', 'worktrees.settings'].includes(o.id)));
-    t.ok('CLI に 5 つのコマンドは無い（mode・accounts の類は知らないコマンドで 2）', run('call', 'setMode').code === 2 && run('call', 'remoteDevices').code === 2);
+    t.ok('CLI に 5 つのコマンドは無い（mode・accounts の類は知らないコマンドで 2）', run('call', 'setMode').code === 2 && run('call', 'remoteRevoke').code === 2);
     t.ok('--help（コマンドの後ろ）はそのコマンドの引数', (() => { const o = run('sessions', 'read', '--help').out; return /pleiad sessions read <sessionId>/.test(o) && /--message-id/.test(o) && /--before integer/.test(o); })());
     t.ok('途中までのコマンド（sessions）は配下を一覧にして 2', (() => { const r = run('sessions'); return r.code === 2 && /sessions list/.test(r.out) && /sessions rename/.test(r.out); })());
     t.ok('知らないコマンドは 2', run('nothing').code === 2 && /nothing/.test(run('nothing').err));

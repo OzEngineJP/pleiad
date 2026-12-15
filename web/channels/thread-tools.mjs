@@ -41,7 +41,6 @@ export function callsInWindow(messages, { from, to }) {
     if (!Number.isFinite(at)) { if (to !== Infinity) continue; }
     else if (at < from - 1500 || at >= to) continue;
     if (m.toolCalls?.length) calls.push(...m.toolCalls);
-    else for (const name of m.tools ?? []) calls.push({ id: null, name, input: null, result: undefined });
   }
   return calls;
 }
@@ -67,7 +66,7 @@ export function logInWindow(messages, w, reply = '') {
     let text = String(m.text ?? '').trim();
     if (answer && text.endsWith(answer)) text = text.slice(0, text.length - answer.length).trim();
     if (text) push({ kind: 'text', text });
-    const calls = m.toolCalls?.length ? m.toolCalls : (m.tools ?? []).map((name) => ({ id: null, name, input: null, result: undefined }));
+    const calls = m.toolCalls ?? [];
     if (calls.length) push({ kind: 'calls', calls: [...calls] });
   }
   return items;

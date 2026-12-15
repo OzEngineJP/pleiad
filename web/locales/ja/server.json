@@ -1203,7 +1203,7 @@
     "historyUnreadable": "実行後の履歴を読み出せませんでした。ネイティブの履歴を確認してください"
   },
   "tasks": {
-    "interruptedByRestart": "Pleiad が再起動したため中断しました。実際の変更を確認してから追加指示してください"
+    "interruptedByRestart": "Pleiad が再起動したため中断しました。中断前の変更が残っている可能性があります。"
   },
   "dirs": {
     "notFound": "フォルダーが見つかりません: {{dir}}",
@@ -1417,10 +1417,6 @@
       "badEffortKey": "「{{level}}」の思考の強さの対象が不正です（行の既定は *、あとは backend:model）: {{key}}",
       "badEffort": "「{{level}}」の思考の強さが不正です（low・medium・high・xhigh・max、会話の既定に従うなら空）: {{value}}",
       "stale": "別の画面で変更済みのため、保存しませんでした"
-    },
-    "key": {
-      "unknownService": "委譲先の自動選択で知らないサービスです: {{service}}",
-      "invalid": "キーの形が不正です（空白を含まない 500 文字まで）"
     },
     "retry": {
       "badCandidate": "候補の形が不正です（backend:model）",

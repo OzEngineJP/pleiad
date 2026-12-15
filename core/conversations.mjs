@@ -69,9 +69,9 @@ async function cleanupHandoffFiles(entries) {
   }));
 }
 
-function sessionFilePath(id) {
+export function sessionFilePath(id, dir = convDir) {
   const safe = String(id).replace(/[^A-Za-z0-9._-]/g, "_");
-  return path.join(convDir, `${safe}.json`);
+  return path.join(dir, `${safe}.json`);
 }
 
 function sanitizeToolResult(result) {
@@ -239,24 +239,32 @@ export async function conversationBackend(id) {
  * ネイティブの会話 id → Pleiad の会話 id の対応（今の nativeId と、切り替え・巻き戻しの前の segments の両方）。
  * ネイティブの id を直接指定されたときに、その会話の印（bot など）を host 側で引くために使う（Issue #180）
  */
-export async function nativeOwnerIndex() {
+function indexOwners(entries) {
   const index = new Map();
-  for (const [id, r] of Object.entries(await all())) {
+  for (const [id, r] of Object.entries(entries)) {
     if (r.nativeId) index.set(r.nativeId, id);
     for (const segment of r.segments ?? []) if (segment?.nativeId) index.set(segment.nativeId, id);
   }
   return index;
 }
 
+export async function nativeOwnerIndex() {
+  return indexOwners(await all());
+}
+
 export async function conversationWorkspaceAccess(workspaceId) {
-  const entries = await all();
-  const owners = await nativeOwnerIndex();
-  return id => {
-    if (typeof id !== 'string' || !id) return false;
+  return conversationScope(await all()).access(workspaceId);
+}
+
+export function conversationScope(entries) {
+  const owners = indexOwners(entries);
+  const infoOf = id => {
     const owner = Object.hasOwn(entries, id) ? id : owners.get(id) ?? id;
-    const record = Object.hasOwn(entries, owner) ? entries[owner] : null;
-    return inWorkspace(record?.info, workspaceId);
+    return Object.hasOwn(entries, owner) ? entries[owner]?.info : null;
   };
+  const workspaceOf = id => storedWorkspace(infoOf(id)?.workspaceId);
+  const access = workspaceId => id => typeof id === 'string' && !!id && inWorkspace(infoOf(id), workspaceId);
+  return { workspaceOf, access };
 }
 
 /** 会話の記録があるか（found）と、その会話のワークスペース（記録が無い・個人は null）。AI の料金を払う先を決めるときは、「記録があって workspaceId が無い」（個人）と「記録が読めない・無い」を区別する */

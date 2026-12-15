@@ -1,0 +1,581 @@
+// 止まったクラウドホストの読み取り専用リーダー本体。
+// Pleiad 本体の op（defineOp の whenStopped === 'read' から自動導出）と createFixedScopeNarrow・
+// createChannelService({ readOnly: true })・createBotService({ readOnly: true }) を使って答える。
+// 元のデータ置き場には一切書かない。pleiad.db（と -wal）は scratchDir へ写してから読み取り専用で開く。
+import os from 'node:os';
+import path from 'node:path';
+import { registry } from '../ops/index.mjs';
+import { createFixedScopeNarrow } from '../ops/workspace-scope.mjs';
+import { storedWorkspace } from '../../web/workspace-key.mjs';
+import { channelFilter } from '../ops/channels.mjs';
+import { createChannelService } from '../channels/service.mjs';
+import { createBotService } from '../bots/service.mjs';
+import { openDataReadOnly } from '../data-schema.mjs';
+import { conversationScope } from '../conversations.mjs';
+import { conversationTable, ON_DEMAND_FIELD, sessionTable } from '../db.mjs';
+import { listStatuses } from '../history.mjs';
+import { filterStatusRenames, readStatusesFromObjects } from '../store.mjs';
+import {
+  READ_DB_CAP, READ_FILE_CAP, READ_INDEX_CAP,
+  ReadTooLargeError, UnsafePathError,
+  copyFileSafeSync, readBufferOptionalSync, readTextSafe, readTextSafeSync,
+} from './safe-fs.mjs';
+import {
+  sanitizeBotRow, sanitizeChannelRow, sanitizePeopleAnswer, sanitizePost,
+} from './sanitize.mjs';
+import {
+  READ_ID, READ_LIMIT, paged, readSessionHistory, readSessionsList, mayReadWorkspace,
+} from './sessions.mjs';
+
+export const ALLOWED_COMMANDS = Object.freeze(['listSessions', 'loadSession']);
+const ALLOWED_KINDS = new Set(['lists', 'chat', 'channel', 'people']);
+const HUMAN_PRINCIPAL = Object.freeze({ by: 'human', via: 'ui' });
+
+/**
+ * 停止中に実行してよい op の id 一覧。op 定義（defineOp）の whenStopped === 'read' から自動で導く。
+ * 一覧を手で持たず、registry を唯一の正本にする。
+ */
+export function allowedStoppedOps(reg = registry) {
+  return new Set(
+    reg.ops
+      .filter((op) => op.surfaces?.ui === true && op.whenStopped === 'read' && op.risk === 'read')
+      .map((op) => op.id),
+  );
+}
+
+class InvalidRequestError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'InvalidRequestError';
+    this.code = 'INVALID_REQUEST';
+  }
+}
+
+function validUid(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('\0');
+}
+
+function parseWho(request) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw new InvalidRequestError('request must be a JSON object');
+  }
+  const { uid, owner } = request;
+  const workspaceId = request.workspaceId === undefined ? null : request.workspaceId;
+  if (!validUid(uid)) throw new InvalidRequestError('invalid reader');
+  if (typeof owner !== 'boolean') throw new InvalidRequestError('invalid reader');
+  if (workspaceId !== null && (typeof workspaceId !== 'string' || !READ_ID.test(workspaceId))) {
+    throw new InvalidRequestError('invalid reader');
+  }
+  let hostOwnerUid = null;
+  if (request.hostOwnerUid !== undefined && request.hostOwnerUid !== null) {
+    if (!validUid(request.hostOwnerUid)) throw new InvalidRequestError('invalid host owner');
+    hostOwnerUid = request.hostOwnerUid;
+  } else if (owner) {
+    hostOwnerUid = uid;
+  }
+  let roster = null;
+  if (request.roster !== undefined && request.roster !== null) {
+    if (!Array.isArray(request.roster)) throw new InvalidRequestError('invalid roster');
+    roster = request.roster.map((entry) => {
+      if (!entry || typeof entry !== 'object' || !validUid(entry.uid)) {
+        throw new InvalidRequestError('invalid roster');
+      }
+      return {
+        uid: entry.uid,
+        role: typeof entry.role === 'string' ? entry.role : null,
+        name: typeof entry.name === 'string' ? entry.name : null,
+      };
+    });
+  }
+  const locale = typeof request.locale === 'string' && request.locale ? request.locale : 'ja';
+  return { uid, owner, workspaceId: storedWorkspace(workspaceId), hostOwnerUid, roster, locale };
+}
+
+function parsePage(request) {
+  const limit = request.limit === undefined ? 50 : request.limit;
+  const before = request.before === undefined ? null : request.before;
+  if (!Number.isInteger(limit) || limit < 1 || limit > READ_LIMIT) {
+    throw new InvalidRequestError('invalid page');
+  }
+  if (before !== null && (!Number.isInteger(before) || before < 0)) {
+    throw new InvalidRequestError('invalid page');
+  }
+  return { limit, before };
+}
+
+function parseOffset(request) {
+  const offset = request.offset === undefined ? 0 : request.offset;
+  if (!Number.isInteger(offset) || offset < 0) {
+    throw new InvalidRequestError('invalid page');
+  }
+  return offset;
+}
+
+function readJsonOptional(rootDir, file, cap = READ_INDEX_CAP) {
+  const buf = readBufferOptionalSync(rootDir, file, cap);
+  if (buf === null) return null;
+  try {
+    const parsed = JSON.parse(buf.toString('utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 止まったホストのデータ置き場に対する読み取り専用リーダーを作る。
+ * close() でコピーした DB の接続を閉じ、scratchDir の一時フォルダーを片付ける。
+ */
+export function createStoppedReader({
+  dataDir,
+  agentDir = null,
+  scratchDir = os.tmpdir(),
+  now = Date.now,
+  opRegistry = registry,
+} = {}) {
+  if (typeof dataDir !== 'string' || !dataDir) {
+    throw new Error('createStoppedReader: dataDir is required');
+  }
+
+  const allowedOps = allowedStoppedOps(opRegistry);
+  const enablement = { requireEnabled: async () => {}, load: async () => ({ enabled: true }) };
+  let activeOwnerUid = null;
+  let state = null;
+  let closed = false;
+  let queue = Promise.resolve();
+
+  const safeDataReadFile = (file, kind) => readTextSafe(dataDir, file, kind === 'log' ? READ_FILE_CAP : READ_INDEX_CAP);
+
+  async function ensureState() {
+    if (closed) throw new Error('stopped reader is closed');
+    if (state) return state;
+
+    let opened;
+    try {
+      opened = openDataReadOnly(dataDir, {
+        scratchDir,
+        readFile: (file) => readTextSafeSync(dataDir, file, READ_INDEX_CAP),
+        copyFile: (from, to) => copyFileSafeSync(dataDir, from, to, READ_DB_CAP),
+      });
+    } catch (e) {
+      if (e instanceof ReadTooLargeError) {
+        return { ok: false, tooLarge: true };
+      }
+      throw e;
+    }
+
+    if (!opened.ok) {
+      return {
+        ok: false,
+        unavailable: {
+          state: 'unavailable',
+          reason: opened.reason,
+          ...(opened.schema !== undefined ? { schema: opened.schema } : {}),
+          ...(opened.supportedRange ? { supportedRange: opened.supportedRange } : {}),
+        },
+      };
+    }
+
+    const db = opened.db;
+    const botsRef = { service: null };
+    const channels = createChannelService({
+      dir: path.join(dataDir, 'channels'),
+      now,
+      ownerUid: () => activeOwnerUid,
+      listBots: async () => botsRef.service.list(),
+      readOnly: true,
+      db,
+      readFile: safeDataReadFile,
+    });
+    const bots = botsRef.service = createBotService({
+      dataDir,
+      channels,
+      now,
+      readOnly: true,
+      readFile: safeDataReadFile,
+    });
+
+    let entries, scope;
+    try {
+      entries = db ? conversationTable(db).loadAll() : {};
+      scope = conversationScope(entries);
+      await channels.start();
+      await bots.start();
+    } catch (e) {
+      await channels.close().catch(() => {});
+      opened.release();
+      if (e instanceof ReadTooLargeError) {
+        return { ok: false, tooLarge: true };
+      }
+      throw e;
+    }
+
+    const { workspaceOf: workspaceOfSession, access: sessionAccess } = scope;
+
+    const belongings = {
+      bot: async (id) => (await bots.get({ botId: id })) ?? null,
+      bots: async () => bots.list(),
+      channel: async (id) => {
+        const ws = await channels.workspaceOf(id).catch(() => undefined);
+        if (ws === undefined) return null;
+        const home = ws === null && (await channels.home?.().catch(() => null))?.id === id;
+        if (home) return { workspaceId: null, home: true };
+        const c = await channels.get({ channelId: id }).catch(() => null);
+        return { workspaceId: ws, kind: c?.kind, people: c?.people, createdBy: c?.createdBy };
+      },
+    };
+
+    let sidecarCache = null;
+    const loadSidecar = () => {
+      if (sidecarCache !== null) return sidecarCache;
+      sidecarCache = db ? sessionTable(db).loadAll({ without: ON_DEMAND_FIELD }) : {};
+      return sidecarCache;
+    };
+
+    const loadStatusEntries = (workspaceId) => {
+      const statusesRaw = readJsonOptional(dataDir, path.join(dataDir, 'statuses.json'), READ_INDEX_CAP);
+      const workspacesRaw = readJsonOptional(dataDir, path.join(dataDir, 'statuses.workspaces.json'), READ_INDEX_CAP);
+      return readStatusesFromObjects(statusesRaw, workspacesRaw, workspaceId);
+    };
+
+    const statusesFor = (workspaceId = null) => ({
+      list: async () => {
+        const rows = await channels.threads.withChatStatus().catch(() => []);
+        const cache = new Map();
+        const extra = [];
+        for (const th of rows) {
+          if (!th.status) continue;
+          if (!cache.has(th.channelId)) {
+            cache.set(th.channelId, await channels.workspaceOf(th.channelId).catch(() => undefined));
+          }
+          if (cache.get(th.channelId) === workspaceId) {
+            extra.push({ status: th.status, at: th.updatedAt });
+          }
+        }
+        return listStatuses([], {
+          extra,
+          workspaceId,
+          workspaceOf: workspaceOfSession,
+          loadSidecar,
+          loadStatusEntries,
+        });
+      },
+      renames: async () => {
+        const raw = readJsonOptional(dataDir, path.join(dataDir, 'status-renames.json'), READ_INDEX_CAP);
+        return filterStatusRenames(raw, { now: now(), workspaceId });
+      },
+      setIcon: async () => { throw new Error('statuses store is read-only'); },
+      create: async () => { throw new Error('statuses store is read-only'); },
+      rename: async () => { throw new Error('statuses store is read-only'); },
+    });
+
+    state = { ok: true, opened, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
+    return state;
+  }
+
+  function makeDeps(st, who) {
+    const narrow = createFixedScopeNarrow({
+      workspaceId: who.workspaceId,
+      delegation: { list: () => [] },
+      access: st.sessionAccess,
+      belongings: st.belongings,
+      statusesFor: st.statusesFor,
+      nonOwner: !who.owner,
+      actorUid: who.owner ? who.hostOwnerUid : who.uid,
+      canManageBots: async () => false,
+      locale: who.locale,
+    });
+    return {
+      locale: who.locale,
+      channels: st.channels,
+      bots: st.bots,
+      botEnablement: enablement,
+      // 動いているホスト（core/server.mjs opsDeps）と同じ: オーナーの actorUid は null（ownerUid が持つ）
+      actorUid: who.owner ? null : who.uid,
+      actorWorkspaceId: who.workspaceId,
+      ownerUid: () => who.hostOwnerUid,
+      sharedHost: true,
+      directory: async (ws) => {
+        if (!ws) return null;
+        if (who.roster) return ws === who.workspaceId ? who.roster : null;
+        // Plus API の現行 4 種（people）では名簿を API 側で補完するため、ディスク側では空名簿を返して uid の並びだけを得る
+        return [];
+      },
+      statuses: st.statusesFor(who.workspaceId),
+      narrow,
+    };
+  }
+
+  function sanitizeOpResult(opId, result) {
+    if (opId === 'bots.list' && result && Array.isArray(result.bots)) {
+      return { bots: result.bots.map(sanitizeBotRow).filter(Boolean) };
+    }
+    if (opId === 'channels.list' && result && Array.isArray(result.channels)) {
+      return { channels: result.channels.map(sanitizeChannelRow).filter(Boolean) };
+    }
+    if (opId === 'channels.get') {
+      return sanitizeChannelRow(result);
+    }
+    if (opId === 'channels.read' && result && Array.isArray(result.posts)) {
+      return { posts: result.posts.map(sanitizePost), nextBefore: result.nextBefore };
+    }
+    if (opId === 'channels.people') {
+      return sanitizePeopleAnswer(result, { includeRoster: true });
+    }
+    if (opId.startsWith('statuses.')) return result;
+    throw new InvalidRequestError('missing stopped output projection');
+  }
+
+  async function runOpRaw(st, who, opId, args = {}) {
+    const deps = makeDeps(st, who);
+    if (!allowedOps.has(opId)) throw new InvalidRequestError('operation unavailable');
+    try { return await opRegistry.invoke(HUMAN_PRINCIPAL, opId, args, deps); }
+    catch (e) {
+      if (e.code === 'CHANNEL_NOT_FOUND') return { ok: false, code: e.code };
+      throw e;
+    }
+  }
+
+  /**
+   * 現行の 4 種（kind: 'channel' / 'people'）でチャンネルが閲覧者のワークスペースかつ可視範囲にあるか確かめる。
+   * 規則は書き写さず、本物の createFixedScopeNarrow + channels.get + channelFilter だけを使う。
+   */
+  async function resolveVisibleChannel(st, who, channelId) {
+    if (!mayReadWorkspace(who)) return null;
+    const deps = makeDeps(st, who);
+    const op = opRegistry.get('channels.get');
+    const narrowed = await deps.narrow(HUMAN_PRINCIPAL, { channelId }, op).catch((e) => {
+      if (e?.code === 'CHANNEL_NOT_FOUND') return null;
+      throw e;
+    });
+    if (!narrowed) return null;
+    const res = await runOpRaw(st, who, 'channels.get', { channelId });
+    if (!res.ok || !res.result) return null;
+    const visible = channelFilter({ ...deps, ...narrowed });
+    return visible(res.result) ? res.result : null;
+  }
+
+  async function handleLists(st, who, request) {
+    const { limit } = parsePage(request);
+    const offset = parseOffset(request);
+    if (!mayReadWorkspace(who)) {
+      return { state: 'ready', bots: [], sessions: [], moreSessions: 0, channels: [], moreChannels: 0 };
+    }
+    const [botsRes, chansRes] = await Promise.all([
+      runOpRaw(st, who, 'bots.list', {}),
+      runOpRaw(st, who, 'channels.list', {}),
+    ]);
+    if (!botsRes.ok) throw new Error(botsRes.error || 'bots.list failed');
+    if (!chansRes.ok) throw new Error(chansRes.error || 'channels.list failed');
+
+    const bots = (botsRes.result?.bots ?? []).map(sanitizeBotRow).filter(Boolean);
+    const channels = (chansRes.result?.channels ?? []).map(sanitizeChannelRow).filter(Boolean);
+    channels.sort((a, b) => ((b.lastPostAt || 0) - (a.lastPostAt || 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const sessions = readSessionsList(st, who);
+
+    return {
+      state: 'ready',
+      bots: bots.slice(0, READ_LIMIT),
+      sessions: sessions.slice(offset, offset + limit),
+      moreSessions: Math.max(0, sessions.length - offset - limit),
+      channels: channels.slice(offset, offset + READ_LIMIT),
+      moreChannels: Math.max(0, channels.length - offset - READ_LIMIT),
+    };
+  }
+
+  async function handleChat(st, who, request) {
+    const { limit, before } = parsePage(request);
+    const sessionId = request.sessionId;
+    if (typeof sessionId !== 'string' || !READ_ID.test(sessionId)) {
+      throw new InvalidRequestError('invalid session');
+    }
+    return readSessionHistory({
+      st,
+      dataDir,
+      agentDir,
+      who,
+      sessionId,
+      limit,
+      before,
+    });
+  }
+
+  async function handleChannel(st, who, request) {
+    const { limit, before } = parsePage(request);
+    const channelId = request.channelId;
+    const threadId = request.threadId === undefined ? null : request.threadId;
+    if (typeof channelId !== 'string' || !READ_ID.test(channelId)) {
+      throw new InvalidRequestError('invalid channel');
+    }
+    if (threadId !== null && (typeof threadId !== 'string' || !READ_ID.test(threadId))) {
+      throw new InvalidRequestError('invalid thread');
+    }
+    const channel = await resolveVisibleChannel(st, who, channelId);
+    if (!channel) return { state: 'ready', reason: 'not_found' };
+    // Plus の before は投稿番号で、スレッドの親は含めない。通常の op の before は投稿 ID。
+    // 同じ畳み込み済みの投稿を、channels.get で閲覧を確かめた後に切り出す。
+    const all = await st.channels.callHistory(channel.id);
+    const shown = [];
+    for (const post of all) {
+      if ((post.threadId ?? null) !== threadId) continue;
+      shown.push(sanitizePost(post));
+    }
+    const page = paged(shown, limit, before);
+    return { state: 'ready', posts: page.rows, total: page.total, nextBefore: page.nextBefore };
+  }
+
+  async function handlePeople(st, who, request) {
+    const channelId = request.channelId;
+    if (typeof channelId !== 'string' || !READ_ID.test(channelId)) {
+      throw new InvalidRequestError('invalid channel');
+    }
+    if (!validUid(request.hostOwnerUid)) {
+      throw new InvalidRequestError('invalid host owner');
+    }
+    const channel = await resolveVisibleChannel(st, who, channelId);
+    if (!channel) return { state: 'ready', reason: 'not_found' };
+    const res = await runOpRaw(st, who, 'channels.people', { channelId: channel.id });
+    if (!res.ok) {
+      if (res.code === 'CHANNEL_NOT_FOUND') return { state: 'ready', reason: 'not_found' };
+      throw new Error(res.error || 'channels.people failed');
+    }
+    return sanitizePeopleAnswer(res.result);
+  }
+
+  async function handleOp(st, who, request) {
+    const opId = request.op;
+    if (typeof opId !== 'string' || !allowedOps.has(opId)) {
+      return { state: 'error', ok: false, code: 'OP_NOT_ALLOWED', error: `op is not allowed in stopped-read: ${String(opId)}` };
+    }
+    const args = request.args === undefined ? {} : request.args;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      throw new InvalidRequestError('invalid args');
+    }
+    if (!mayReadWorkspace(who)) {
+      if (opId === 'bots.list') return { state: 'ready', ok: true, result: { bots: [] } };
+      if (opId === 'channels.list') return { state: 'ready', ok: true, result: { channels: [] } };
+      if (opId === 'statuses.list') return { state: 'ready', ok: true, result: [] };
+      if (opId === 'statuses.renames') return { state: 'ready', ok: true, result: { renames: [] } };
+      return { state: 'ready', ok: false, code: 'CHANNEL_NOT_FOUND', error: 'channel not found' };
+    }
+    if (args.channelId && !await resolveVisibleChannel(st, who, args.channelId)) {
+      return { state: 'ready', ok: false, code: 'CHANNEL_NOT_FOUND' };
+    }
+    const res = await runOpRaw(st, who, opId, args);
+    if (!res.ok) {
+      return { state: 'ready', ok: false, code: res.code, error: res.error };
+    }
+    return { state: 'ready', ok: true, result: sanitizeOpResult(opId, res.result) };
+  }
+
+  async function handleCommand(st, who, request) {
+    const cmd = request.command;
+    if (!ALLOWED_COMMANDS.includes(cmd)) {
+      return { state: 'error', ok: false, code: 'COMMAND_NOT_ALLOWED', error: `command is not allowed in stopped-read: ${String(cmd)}` };
+    }
+    const args = request.args === undefined ? {} : request.args;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      throw new InvalidRequestError('invalid args');
+    }
+    if (cmd === 'listSessions') {
+      const { limit } = parsePage(args);
+      const offset = parseOffset(args);
+      const sessions = readSessionsList(st, who);
+      return {
+        state: 'ready',
+        ok: true,
+        result: {
+          sessions: sessions.slice(offset, offset + limit),
+          moreSessions: Math.max(0, sessions.length - offset - limit),
+        },
+      };
+    }
+    const chat = await handleChat(st, who, args);
+    if (chat.reason !== undefined) {
+      return { state: 'ready', ok: true, reason: chat.reason };
+    }
+    return {
+      state: 'ready',
+      ok: true,
+      result: { messages: chat.messages, total: chat.total, nextBefore: chat.nextBefore },
+    };
+  }
+
+  async function dispatch(request) {
+    // 許可外の op / command は DB を開く前に即拒否する
+    if (request && typeof request === 'object' && !Array.isArray(request)) {
+      if ('op' in request && (typeof request.op !== 'string' || !allowedOps.has(request.op))) {
+        return { state: 'error', ok: false, code: 'OP_NOT_ALLOWED', error: `op is not allowed in stopped-read: ${String(request.op)}` };
+      }
+      if ('command' in request && !ALLOWED_COMMANDS.includes(request.command)) {
+        return { state: 'error', ok: false, code: 'COMMAND_NOT_ALLOWED', error: `command is not allowed in stopped-read: ${String(request.command)}` };
+      }
+      if ('kind' in request && !ALLOWED_KINDS.has(request.kind)) {
+        return { state: 'error', ok: false, code: 'INVALID_REQUEST', error: `unknown stopped read kind: ${String(request.kind)}` };
+      }
+    }
+
+    let who;
+    try {
+      who = parseWho(request);
+    } catch (e) {
+      return { state: 'error', ok: false, code: e.code ?? 'INVALID_REQUEST', error: e.message };
+    }
+
+    if (['op', 'command', 'kind'].filter(key => Object.hasOwn(request, key)).length !== 1) {
+      return { state: 'error', ok: false, code: 'INVALID_REQUEST' };
+    }
+    let st;
+    try { st = await ensureState(); }
+    catch (e) {
+      if (e instanceof UnsafePathError) return { state: 'error', ok: false, code: e.code };
+      throw e;
+    }
+    if (!st.ok) {
+      if (st.tooLarge) return { state: 'ready', reason: 'too_large' };
+      return st.unavailable;
+    }
+
+    const prevOwner = activeOwnerUid;
+    activeOwnerUid = who.hostOwnerUid;
+    try {
+      if (typeof request.kind === 'string') {
+        if (request.kind === 'lists') return await handleLists(st, who, request);
+        if (request.kind === 'chat') return await handleChat(st, who, request);
+        if (request.kind === 'channel') return await handleChannel(st, who, request);
+        if (request.kind === 'people') return await handlePeople(st, who, request);
+      }
+      if (typeof request.op === 'string') return await handleOp(st, who, request);
+      if (typeof request.command === 'string') return await handleCommand(st, who, request);
+      return { state: 'error', ok: false, code: 'INVALID_REQUEST', error: 'request must specify kind, op, or command' };
+    } catch (e) {
+      if (e instanceof ReadTooLargeError) return { state: 'ready', reason: 'too_large' };
+      if (e instanceof InvalidRequestError) return { state: 'error', ok: false, code: e.code, error: e.message };
+      if (e instanceof UnsafePathError) return { state: 'error', ok: false, code: e.code, error: e.message };
+      throw e;
+    } finally {
+      activeOwnerUid = prevOwner;
+    }
+  }
+
+  return {
+    allowedOps: () => new Set(allowedOps),
+    /** 1 件の要求（4 種・op・command）を処理する（直列実行で activeOwnerUid が混ざらない） */
+    handle(request) {
+      const run = queue.then(() => dispatch(request), () => dispatch(request));
+      queue = run.then(() => {}, () => {});
+      return run;
+    },
+    async close() {
+      if (closed) return;
+      await queue.catch(() => {});
+      closed = true;
+      const cur = state;
+      state = null;
+      if (cur?.ok) {
+        await cur.channels.close().catch(() => {});
+        cur.opened.release();
+      }
+    },
+  };
+}

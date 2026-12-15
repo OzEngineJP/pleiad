@@ -95,12 +95,12 @@ export default async function (t) {
     t.ok('承認待ちに端末名と種類が出る', req.request.name === 'Pixel 9' && req.request.platform === 'android');
     t.ok('承認待ちは remoteStatus にも出る', (await cmd('remoteStatus')).pairing.requests.some(r => r.id === req.request.id));
     t.ok('ペアリングの入場券は使った時点で消える', (await cmd('remoteStatus')).pairing.offer === null);
-    t.ok('端末とホストに確認コードが表示されても、承認前は端末を登録しない', (await cmd('remoteDevices')).length === 0);
+    t.ok('端末とホストに確認コードが表示されても、承認前は端末を登録しない', (await cmd('remoteStatus')).devices.length === 0);
     const added = await cmd('remotePairingApprove', { id: req.request.id });
     const credsA = await within(pa.result, 15_000, 'ペアリングの結果');
     t.ok('承認すると deviceId と中継用トークンが端末に渡る', credsA.deviceId === added.id && /^[A-Za-z0-9_-]{43}$/.test(credsA.token ?? ''), added.id);
     await c.waitFor(e => e.type === 'remotePairing' && e.phase === 'approved', { from, ms: 5000 });
-    const list1 = await cmd('remoteDevices');
+    const list1 = (await cmd('remoteStatus')).devices;
     t.ok('端末一覧に載り、鍵やハッシュは返さない', list1.length === 1 && list1[0].name === 'Pixel 9' && !('publicKey' in list1[0]) && !('tokenHash' in list1[0]));
     const devFile = await fs.readFile(path.join(dataDir, 'remote', 'devices.json'), 'utf8');
     t.ok('devices.json はトークンのハッシュだけを持つ', devFile.includes(added.id) && !devFile.includes(credsA.token) && /"tokenHash": "[0-9a-f]{64}"/.test(devFile));
@@ -157,7 +157,7 @@ export default async function (t) {
     const req2 = await c.waitFor(e => e.type === 'remotePairing' && e.phase === 'request', { from, ms: 10_000 });
     await cmd('remotePairingDeny', { id: req2.request.id });
     const denied = await within(pd.result, 15_000, 'ペアリングの結果');
-    t.ok('拒否すると端末に denied が届き、一覧に載らない', denied.denied === true && denied.type === 'denied' && (await cmd('remoteDevices')).length === 1);
+    t.ok('拒否すると端末に denied が届き、一覧に載らない', denied.denied === true && denied.type === 'denied' && (await cmd('remoteStatus')).devices.length === 1);
     const reuse = await rejects(within(pairDevice({ payload: offer2.payload }).result, 15_000, '使い回しのペアリング'));
     t.ok('使った QR ではもうペアリングできない（中継が 4401）', reuse?.closeCode === 4401, String(reuse?.closeCode ?? reuse?.message));
 
@@ -178,7 +178,7 @@ export default async function (t) {
     t.ok('取り消すと、つながり中のチャネルがすぐ切れる（4401）', cut?.code === 4401, JSON.stringify(cut));
     const again = await rejects(connectDevice(credsA));
     t.ok('取り消した端末はつながらない', again?.closeCode === 4401, String(again?.closeCode ?? again?.message));
-    t.ok('一覧からも消える', !(await cmd('remoteDevices')).some(d => d.id === credsA.deviceId));
+    t.ok('一覧からも消える', !(await cmd('remoteStatus')).devices.some(d => d.id === credsA.deviceId));
 
     // ---- 中継の張り直し
     const dB = await connectDevice(credsB);

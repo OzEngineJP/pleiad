@@ -43,16 +43,15 @@ const LAUNCH_NO_WINDOW = new Set(['unknown-browser', 'invalid-browser', 'profile
   'url', 'invalid-url', 'user-data-dir', 'invalid-user-data-dir', 'spawn', 'spawn-failed', 'unsupported']);
 
 /** 選んだプロフィールの窓を chrome.exe で開けなかった（探し直してやり直した後）。ほかのプロフィールの窓には開かないので、エージェントが次に取れる手を書く */
-export const PROFILE_LAUNCH_FAILED = 'could not open a window in the selected Chrome profile, and no window was opened in another profile instead. '
-  + 'Try the same command again in a minute. If it fails again, ask the user to check that Chrome starts with that profile, '
-  + 'or switch the conversation to another profile with list_browser_profiles and use_browser_profile.';
+export const PROFILE_LAUNCH_FAILED = 'could not open a window in the selected Chrome profile, and no window was opened in another profile. '
+  + 'The available profiles can be listed with list_browser_profiles. use_browser_profile changes the profile for the next window.';
 
 /**
  * 使ってよいプロフィール（設定）を絞っていて、開ける Chrome のプロフィールがその範囲に無い（Edge だけ・最後に使ったものが外）。
  * 範囲の外の窓は開かないので、エージェントが次に取れる手を書く
  */
-export const NO_ALLOWED_PROFILE = 'no window was opened: the browser profiles the user allowed in Settings do not include a Chrome profile Pleiad can open for this conversation. '
-  + 'Switch to an allowed Chrome profile with list_browser_profiles and use_browser_profile, or ask the user to allow one in Settings.';
+export const NO_ALLOWED_PROFILE = 'no window was opened: the allowed browser profiles do not include a Chrome profile Pleiad can open for this conversation. '
+  + 'list_browser_profiles lists profiles and use_browser_profile selects a profile for the next window.';
 
 /** 題に nonce を持つ小さなページ。窓の題が nonce になるので、層が HWND を見つけられる */
 export const nonceUrl = nonce => `data:text/html,<title>PLY-${nonce}</title>`;
