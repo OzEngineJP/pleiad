@@ -53,7 +53,7 @@ export default async function (t) {
   const invoke = (op, args) => client.cmd('invoke', { op, args });
   const value = () => invoke('settings.get', { key: 'botEnabled' }).then(result => result.value);
   const set = (enabled) => invoke('settings.set', { key: 'botEnabled', value: enabled });
-  const rejects = async (promise) => promise.then(() => false, e => /bot.*オン/.test(e.message));
+  const rejects = async (promise) => promise.then(() => false, e => e.message.includes('bot が無効になっているため、この操作は利用できません'));
   const shutdown = async () => { client?.close(); await server?.stop(); };
   const boot = async () => {
     server = await startServer({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });

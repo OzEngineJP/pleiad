@@ -1754,7 +1754,6 @@
         "forParent": "Not added: for requesting conversations",
         "agent": "Not added for this agent",
         "agentOnly": "Not added for this agent (only {{agents}})",
-        "routingOff": "Not added: automatic delegate selection is off",
         "noBridge": "Not added: this agent has no delegation bridge (pleiad_agents)"
       }
     },
@@ -1998,11 +1997,6 @@
       "unavailable": "Couldn't read Pleiad's instructions",
       "add": "Add instruction",
       "heavy": "These are added every turn, so long ones use more of your quota.",
-      "badge": {
-        "default": "Default",
-        "modified": "Changed from default",
-        "linked": "Linked to delegation"
-      },
       "target": {
         "all": "All conversations",
         "parent": "Requesting conversations",
@@ -2013,11 +2007,9 @@
         "parent": "Requesting conversations only",
         "child": "Delegated conversations only"
       },
-      "routingOff": "Not added because automatic delegate selection is off",
       "edit": "Edit",
       "delete": "Delete",
       "deleteConfirm": "Press again to delete",
-      "gotoDelegation": "Change in Settings › Delegation →",
       "sheet": {
         "addTitle": "Add instruction",
         "editTitle": "Edit instruction",
@@ -6528,6 +6520,7 @@
         "stt": { "title": "Some speech could not be heard", "detail": "Recording continues." },
         "stt-downloading": { "title": "Downloading the listening model · {{percent}}% (first time only)", "detail": "Speech won't be turned into text until the download finishes." },
         "stt-unavailable": { "title": "The listening model is unavailable", "detail": "Check the network and free disk space, then try again." },
+        "capture-stopped": { "title": "Recording stopped", "detail": "Audio capture failed. Check your microphone and start recording again." },
         "lost": { "title": "The connection was lost", "detail": "The transcript so far was kept. You can keep recording." }
       }
     },

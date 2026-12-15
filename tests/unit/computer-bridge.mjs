@@ -22,7 +22,7 @@ export default async function(t) {
     const list = (await a.rpc('tools/list', {})).body.result.tools;
     t.ok('tools/list: ツールは契約の 23 個（request_access・list_granted_applications・screenshot・zoom・switch_display・cursor_position・mouse_move・5 種のクリック・drag・down/up・scroll・type・key・hold_key・wait・wait_until・open_application・computer_batch）',
       list.length === 23 && COMPUTER_TOOL_NAMES.every(n => list.some(x => x.name === n)) && ['left_click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'left_click_drag', 'left_mouse_down', 'left_mouse_up'].every(n => list.some(x => x.name === n)));
-    t.ok('全部のツールに title があり、スキーマでは必須。説明は会話の言語（ja）', list.every(x => x.inputSchema.properties.title?.type === 'string' && x.inputSchema.required.includes('title') && x.description.length > 5 && x.inputSchema.properties.title.description.includes('40 字')));
+    t.ok('全部のツールに title があり、スキーマでは必須。説明は会話の言語（ja）', list.every(x => x.inputSchema.properties.title?.type === 'string' && x.inputSchema.required.includes('title') && x.description.length > 5 && x.inputSchema.properties.title.description.includes('操作の内容')));
     t.ok('スキーマ: scroll は coordinate・方向・回数が必須、key の text と hold_key の duration（上限 10）', (() => {
       const s = Object.fromEntries(list.map(x => [x.name, x.inputSchema]));
       return ['coordinate', 'scroll_direction', 'scroll_amount'].every(k => s.scroll.required.includes(k)) && s.hold_key.properties.duration.maximum === 10 && s.wait.properties.duration.maximum === 10
@@ -270,7 +270,7 @@ export default async function(t) {
       t.ok('hold_key は止められたら待ちを打ち切り、必ず keyUp を送る（stopped）', mark(heldStop).state === 'stopped' && hk.inputs().map(a => a.type).join() === 'keyDown,keyUp');
       const callsBefore = hk.driver.calls.length;
       const afterStop = await x.call('type', { text: 'a', title: 'x' });
-      t.ok('止めた印のあるターンでは、以後の呼び出しをすぐ stopped で返す（main には何も送らない）。文は止められたことを最終返答で伝えるよう頼む', mark(afterStop).reason === 'stop' && body(afterStop).includes('最終の返答')
+      t.ok('止めた印のあるターンでは、以後の呼び出しをすぐ stopped で返す（main には何も送らない）。停止したことと追加操作を受け付けないことを伝える', mark(afterStop).reason === 'stop' && body(afterStop).includes('ユーザーがコンピューターの操作を止めました') && body(afterStop).includes('追加の操作を受け付けません')
         && hk.driver.calls.length === callsBefore);
     } finally { await hk.close(); }
     const hw = await createHarness({ waitMs: 400 });
@@ -463,7 +463,7 @@ export default async function(t) {
       // 狙いに届かなかった入力
       hv.driver.driftCursor({ x: 700, y: 400 });
       const missed = await x.call('left_click', { title: 'x', coordinate: [10, 10] });
-      t.ok('送った後のカーソルが狙いから離れていたら、ok にせず missed（failed）。狙いと実際の位置を書き、確かめるよう促す', missed.isError && mark(missed).reason === 'missed' && mark(missed).state === 'failed' && body(missed).includes('(10, 10)') && body(missed).includes('screenshot'), body(missed));
+      t.ok('送った後のカーソルが狙いから離れていたら、ok にせず missed（failed）。狙いと実際の位置と未確認の結果を伝える', missed.isError && mark(missed).reason === 'missed' && mark(missed).state === 'failed' && body(missed).includes('(10, 10)') && body(missed).includes('(533, 304)') && body(missed).includes('入力結果は確認できていません'), body(missed));
       hv.driver.driftCursor({ x: 700, y: 400 });
       const missedDown = await x.call('left_mouse_down', { title: 'x', coordinate: [10, 10] });
       t.ok('left_mouse_down も届かなければ missed', mark(missedDown).reason === 'missed');
@@ -479,7 +479,7 @@ export default async function(t) {
       hv.driver.calls.length = 0;
       const covered = await x.call('left_click', { title: 'x', coordinate: [50, 50] });
       t.ok('判定した後、押す直前に点の下が別のアプリに替わったら、main が止めて point_changed（failed）。ok にしない',
-        covered.isError && mark(covered).reason === 'point_changed' && mark(covered).state === 'failed' && body(covered).includes('メモ帳') && body(covered).includes('screenshot'), body(covered));
+        covered.isError && mark(covered).reason === 'point_changed' && mark(covered).state === 'failed' && body(covered).includes('対象の窓が変わった') && body(covered).includes('入力を送りませんでした'), body(covered));
       t.ok('押す動作には、判定したアプリを expect で渡す（pid とパス）', (c => c?.args.expect?.pid === FAKE_APPS.notepad.pid && c.args.expect.path === FAKE_APPS.notepad.path)(hv.driver.calls.find(c => c.op === 'input')), JSON.stringify(hv.driver.calls.find(c => c.op === 'input')?.args));
       hv.driver.coverBeforeInput(null);
       const moved = await x.call('mouse_move', { title: 'x', coordinate: [60, 60] });

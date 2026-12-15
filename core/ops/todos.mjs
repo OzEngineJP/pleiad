@@ -1,6 +1,6 @@
 // todos.*: 会話の ToDo（本体は core/todos.mjs、handler は ctx.todos（core/server.mjs の opsDeps）を呼ぶ）。
 // 画面（会話の ToDo のパネル）と AI（pleiad_control の list_ops / call_op）が同じ操作を使う。
-// 使い方（いつ読む・after をいつ書く・終わった項目は消さない）は既定の「会話の ToDo」（guide.todos）に書く。
+// ToDo の項目と rev の読み書き。利用のしかたはこのツール自体の説明と、利用者が足した指示に委ねる。
 // ここの summary（web/locales/*/agent.json の ops.todos.*）は、各欄の意味と画面での出方だけにする。
 //
 // 危険度: 書く操作は write。会話の中の自分用のメモで、送る・消える・権限が広がることは無い（会話を消せば一緒に消える）。

@@ -52,7 +52,7 @@ export default async function (t) {
     t.ok('デスクトップ以外では渡さない', await browserEnvironment({ bridge: null, dataDir: dir, sessionId: 'one' }) === null);
     t.ok('指示は中継があるターンだけ', browserInstruction(env, 'ja', (_locale, key) => key) === 'browser.instructions' && browserInstruction(null, 'ja', () => 'wrong') === null);
     {
-      // プロフィールの一覧: 使ってよいものが 2 つ以上のときだけ、選び方の文と一覧（表示名・フォルダー名・メモ）を足す
+      // プロフィールの一覧: 使ってよいものが 2 つ以上のときだけ、切り替えの説明と一覧（表示名・フォルダー名・メモ）を足す
       const say = (_locale, key, params = {}) => `${key}${Object.keys(params).length ? JSON.stringify(params) : ''}`;
       const one = [{ name: '個人', dir: 'Default', note: '' }];
       const two = [...one, { name: '仕事', dir: 'Profile 1', note: '社内サイト用' }];
@@ -64,9 +64,9 @@ export default async function (t) {
       const { agentT } = await import('../../core/i18n.mjs');
       const ja = browserInstruction(env, 'ja', agentT, two).split('\n');
       const en = browserInstruction(env, 'en', agentT, two).split('\n');
-      t.ok('実際の訳: ja・en とも選び方の文と一覧の行（表示名 [フォルダー名] · メモ）が出る',
-        ja.length === 3 && ja[1].includes('use_browser_profile') && ja[1].includes('close_browser_window') && ja[2].endsWith('個人 [Default]、仕事 [Profile 1] · 社内サイト用')
-        && en.length === 3 && en[1].includes('use_browser_profile') && en[2].endsWith('個人 [Default], 仕事 [Profile 1] · 社内サイト用'));
+      t.ok('実際の訳: ja・en とも切り替えの説明と一覧の行（表示名 [フォルダー名] · メモ）が出る',
+        ja.length === 3 && ja[1].includes('use_browser_profile') && ja[1].includes('list_browser_profiles') && ja[2].endsWith('個人 [Default]、仕事 [Profile 1] · 社内サイト用')
+        && en.length === 3 && en[1].includes('use_browser_profile') && en[1].includes('list_browser_profiles') && en[2].endsWith('個人 [Default], 仕事 [Profile 1] · 社内サイト用'));
     }
   } finally {
     for (const socketDir of socketDirs) await rm(socketDir, { recursive: true, force: true });
@@ -115,7 +115,7 @@ export default async function (t) {
       t.ok('thread config にブラウザー用の writable_roots を追加しない', requests.every(r => !('sandbox_workspace_write.writable_roots' in r.params.config)));
       t.ok('ターンも既存の sandboxPolicy を保ちソケットのルートを追加しない', turns.every(r => r.sandboxPolicy === returnedSandbox && JSON.stringify(r.sandboxPolicy.writableRoots) === JSON.stringify([scratch])));
       await codex.runTurn({ ...args, mode: 'readonly', sessionId: first.sessionId });
-      t.ok('読み取り専用ではルートを追加せず操作不可の指示に替える', !('sandbox_workspace_write.writable_roots' in requests.at(-1).params.config) && turns.at(-1).sandboxPolicy.type === 'readOnly' && !turns.at(-1).sandboxPolicy.writableRoots && requests.at(-1).params.developerInstructions.includes('Do not operate the Chrome window'));
+      t.ok('読み取り専用ではルートを追加せず操作不可の指示に替える', !('sandbox_workspace_write.writable_roots' in requests.at(-1).params.config) && turns.at(-1).sandboxPolicy.type === 'readOnly' && !turns.at(-1).sandboxPolicy.writableRoots && requests.at(-1).params.developerInstructions.includes('agent-browser needs to write daemon files even to read a page, so it is unavailable in read-only mode'));
       await codex.runTurn({ ...args, mode: 'full', sessionId: first.sessionId });
       t.ok('通常モードへ戻しても追加ルートを増やさない', turns.at(-1).sandboxPolicy.type === 'workspaceWrite' && !turns.at(-1).sandboxPolicy.writableRoots.includes(env.AGENT_BROWSER_SOCKET_DIR));
       await codex.runTurn({ ...args, mode: 'yolo', sessionId: first.sessionId });

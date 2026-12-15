@@ -5,7 +5,7 @@ import { hostStateOf } from './host-state.mjs';
 import { noticeOf } from './plus-host-link.mjs';
 import { searchHostList, plusHostState } from './sidebar-search.mjs';
 import { currentWorkspaceId, currentWorkspaceName, hostInWorkspace } from './current-workspace.mjs';
-import { isOwnHost } from './host-ref.mjs';
+import { hostOwnerName, hostSummary, isOwnHost } from './host-ref.mjs';
 // i18n-dynamic: ui:composer.place.status.
 
 const STATUS_KEY = Object.freeze({
@@ -69,8 +69,11 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
       ...extra,
     });
   };
-  const derivedOf = host => host.updateRequired ? 'update-required' : host.status === 'offline' ? 'offline'
-    : host.kind === 'cloud' && host.status !== 'ready' && host.status !== 'online' ? 'cloud-stopped' : 'connecting';
+  // 接続前の作業場所では、承認や利用権は実際の接続状態が届くまで確定しない。
+  const derivedOf = host => {
+    const state = plusHostState(host);
+    return ['update-required', 'offline', 'cloud-stopped'].includes(state) ? state : 'connecting';
+  };
   if (workspace) {
     // 組織では、組織のクラウドとワークスペースに追加した PC だけを出す。追加していない自分の PC も出さない
     if (workspace.localShared && !workspace.hosts?.some(h => h.id === local.id)) {
@@ -153,25 +156,12 @@ export function channelHosts(host, purpose = 'directory') {
   return [...rows].sort((a, b) => Number(b.id === main) - Number(a.id === main));
 }
 
-/** Plus のホストの行に載る持ち主の表示名（Plus の版で名前が違っても読む）。無ければ '' */
-export function hostOwnerName(host) {
-  const owner = host?.owner;
-  return [host?.ownerName, host?.ownerDisplayName, owner?.displayName, owner?.name]
-    .find((value) => typeof value === 'string' && value.trim())?.trim() ?? '';
-}
-
 /**
  * ブラウザー版の組織のホスト（Plus の /session/hosts の行から組む。デスクトップは core/server.mjs の workspaceHosts が同じ形を返す）。
  * Plus の行は既に今の組織で絞られている。workspaces の無い行は組織のものと見なさない（古い Plus 向けの分岐は持たない）
  */
 export function workspaceHostsFromPlus({ workspaceId, name = '', hosts = [], localId = '' }) {
-  const rows = (hosts ?? []).filter((host) => host?.id && hostInWorkspace(host, workspaceId)).map((host) => ({
-    id: host.id, name: host.name, kind: host.kind, status: host.status,
-    ...(host.mine === false ? { mine: false } : {}),
-    ...(host.updateRequired === true ? { updateRequired: true } : {}),
-    ...(hostOwnerName(host) ? { ownerName: hostOwnerName(host) } : {}),
-    ...(Array.isArray(host.workspaces) ? { workspaces: host.workspaces } : {}),
-  }));
+  const rows = (hosts ?? []).filter(host => host?.id && hostInWorkspace(host, workspaceId)).map(hostSummary);
   return {
     id: workspaceId,
     name: name || workspaceId,
