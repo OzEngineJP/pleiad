@@ -105,21 +105,21 @@ export function lintTree(root = process.cwd(), files = trackedFiles()) {
 // 検査そのものが違反を拾うことの確かめ（見本は連結で作り、このファイル自身が違反にならないようにする）。
 export function selftest() {
   const fails = [];
-  const check = makeChecker(['docs/specs/host.md', 'docs/design.md', 'AGENTS.md', 'docs/ios.md', 'docs/android-releases.md']);
+  const check = makeChecker(['docs/specs/host.md', 'docs/specs/web.md', 'AGENTS.md', 'docs/ios.md', 'docs/android-releases.md']);
   const bad = [
     ['section', '// （docs/specs/host' + '.md「中断と再開」）'],
     ['section', '// docs/specs/host' + '.md の「中断と再開」'],
-    ['section', '// 見る: docs/design' + '.md §3.2'],
-    ['section', '// [設計](docs/design' + '.md#中断と再開)'],
-    ['section', '// `docs/design' + '.md`「通知」'],
-    ['section', '// design' + '.md「通知」「検索」'],
-    ['section', '// 見る（docs/design' + '.md\n// 「通知」）'],
+    ['section', '// 見る: docs/specs/web' + '.md §3.2'],
+    ['section', '// [設計](docs/specs/web' + '.md#中断と再開)'],
+    ['section', '// `docs/specs/web' + '.md`「通知」'],
+    ['section', '// web' + '.md「通知」「検索」'],
+    ['section', '// 見る（docs/specs/web' + '.md\n// 「通知」）'],
     ['missing', '// docs/specs/' + 'nothing.md'],
     ['placeholder', '// docs/decisions/<日付>' + '-rename.md'],
   ];
   const good = [
     '// docs/specs/host.md',
-    '// （docs/design.md）の記述',
+    '// （docs/specs/web.md）の記述',
     '// 「中断と再開」は host.md が持つ',
     '// https://example.com/docs/specs/host.md#anchor',
     '// ~/other/docs/specs/nothing.md',

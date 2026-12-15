@@ -1,6 +1,5 @@
 // 接続先の 1 枚のカードと、外す前の確かめ。設定 › エージェント設定の「接続先」の一覧で、全部の持ち主が同じ形で使う。
 // 形: 名前（· 新しい会話の既定）と状態の 1 行 | 操作の組。組が横に収まらなければ、組ごと状態の行の下へ回る（web/manage-panel.css の .cc）。
-// docs/design-system.md
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import { Button } from '../components/Button';
 import { t } from '../../i18n.mjs';

@@ -1,5 +1,5 @@
 // node tests/browser/channels-thread-status.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
-// チャンネルの流れの根の投稿（docs/design-system.md・モック channel-timeline-ux）を実ブラウザーで確かめる:
+// チャンネルの流れの根の投稿を実ブラウザーで確かめる:
 // 長い本文は 3 行ほどで切って下をぼかし、押すとスレッドを開く／返信の数と状態の札を投稿の下に並べる／
 // 投稿の ⋯ の「状態を変更」と札から状態を替える（channels.organizeThreads に届く）／アーカイブは確かめずに動かし「元に戻す」で戻る。
 import assert from 'node:assert/strict';

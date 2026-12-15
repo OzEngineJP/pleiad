@@ -4,7 +4,7 @@
 
 ## 足す前に
 
-- 機能・コード・試験・文書・決定台帳・この文書のどれでも、足す前に「減らす・既存へ寄せる・共通化する」案を先に考える。機能の採否は `docs/design.md`（3 つに寄与しないものは入れない）。
+- 機能・コード・試験・文書・決定台帳・この文書のどれでも、足す前に「減らす・既存へ寄せる・共通化する」案を先に考える。機能の採否は `docs/decisions/stay-in-conversation.md` に従う。
 - 遅さ・不安定さは、先に測ってボトルネックを特定してから直す（`docs/dev-verification.md`）。
 - lint・試験で止められる決まりはここに書かず、機械で止める。止まったら失敗の文言に従う。
 
@@ -18,7 +18,7 @@
 
 ## 構成
 
-core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`decisions/`・`specs/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md)。
+core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`decisions/`・`specs/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md)。
 
 環境変数: `PLEIAD_PORT`（既定 7420。使用中なら空きへ移る）・`PLEIAD_DATA`（既定 `~/.pleiad`）・`PLEIAD_BACKENDS`・各 CLI の実行ファイル（`PLEIAD_CLAUDE_BIN`・`PLEIAD_CODEX_BIN`・`PLEIAD_AGY_BIN`・`PLEIAD_OPENCODE_BIN`・`PLEIAD_DEVIN_BIN`・`PLEIAD_GROK_BIN`・`PLEIAD_AGENT_BIN`）。ほかの `PLEIAD_*` は使う所のコードにある（`git grep <名前>`）。
 
@@ -29,9 +29,6 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 - `npm run test:e2e` は本物の LLM を呼ぶので、実サービスとの接続を確かめる変更でだけ流す。文書だけの変更は内容と `git diff --check` の確認でよい。
 - 試験・画面の確かめでつまずいたら、先に `docs/dev-verification.md`。
 
-- 画面の切り替え（出る・消える・開く・閉じる）は `web/motion.mjs` の口を通し、動きの値はトークンから読む。口の外の書き方と直書きを増やさない（`tests/lint-motion.mjs`。直し方は失敗の文言と `docs/design-system.md`）。
-- 待ちは出来事（終わり・応答・状態の変化）で待つ。裸の `setTimeout` の数・`Date.now() + 数`・`sleep(数)`・再試行の数を増やさない（`tests/lint-magic-numbers.mjs`。残す期限・上限は名前を付けるか行末に `// wait: <何を守るか>`。止まったら失敗の文言に従う）。
-
 ## 画面の確かめ
 
 - `agent-browser`（会話に専用の Chrome があればそれ）、無ければ `playwright-cli`。LLM を呼ばずに見るなら fake を別ポート・一時のデータ置き場で立てる（`docs/dev-verification.md`）。
@@ -40,22 +37,18 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 
 ## 設計の決まり
 
-- 設計は `docs/design.md`、画面は `docs/design-system.md`、訳語は `docs/i18n-glossary.json`、英語の書き方は `docs/i18n-glossary.md`。
+- 画面で強調する主操作は一つに絞る。入力には選べる候補を添え、料金など判断に必要な条件は操作の前に、失敗の理由はその場で伝える。
+- 画面の言語を変えても、エージェントへの指示には会話を始めたときの言語を使う。
+- 画面の配色は `packages/design-tokens/tokens.css` と `tests/lint-design.mjs`、訳語は `docs/i18n-glossary.json`、英語の書き方は `docs/i18n-glossary.md`。
 - サーバーはいつ落ちてもよい作りにする: 続きに要る状態は DB か保持役の記録に置き、通常の起動で復元する。
 - データ置き場の保存は決定台帳に従う。DB の形を変えるときは形式番号を上げ、`core/schema-migration.mjs` の形で移行を足す（`docs/desktop-releases.md`）。
-- リリースは `docs/desktop-releases.md`。
-- 出荷物（アプリに入るコード。`docs/desktop-releases.md`の範囲）を変える PR には、`releases/unreleased/<その PR だけの名前>.json` を足す。利用者に見える変更は `{ "section": "<短い見出し>", "items": ["<利用者向けの 1 行>"] }`（items は 1〜2 行）、見えない変更は `{ "visible": false }` だけ。1 PR 1 ファイルにして、並行する PR と競合させない。公開のときに機械が `releases/<version>.json` へまとめて断片を消す。
+- アプリに入るコードを変えるときは、利用者に見える変更かを判断し、プルリクエストごとに `releases/unreleased/` にリリースノートを1件置く。
 
-## 使い捨てのもの
+## リポジトリに残すもの
 
 - モック・メモ・スクリーンショット・一回きりのスクリプトは、メインの作業ディレクトリの `temporary/` に絶対パスで書く（worktree の中のものは worktree と一緒に消える）。コミットしない。
 - コミットするのはコード・試験・今の動きを書いた仕様と決定台帳だけ。承認された形は、モックへのリンクでなく形と日付を文書の本文に書く。
-
-## 決定台帳と分野の仕様
-
-- 人の判断が要る決定だけを `docs/decisions/` に 1 ファイル 1 件で書き、前置きの `enforced_by.reason` に機械で守れない理由を示す。機械で守れる決まりは試験や lint に置く。覆った決定は削除する。
-- 現在の仕様は分野ごとに `docs/specs/` の 1 本に書く。分野は `docs/decision-areas.json` を参照する。仕様には今の動作だけを書き、足す前に古い記述・重複・今の動作でなくなった記述を消す。
-- `npm run lint:decisions` で文書を検査する。コミットの末尾には検査が示す `Decision` を変更ごとに書き、`Why: <理由>` を添える。仕様・決定を変えるコミットでは、フックが意図と分野ごとの大きさの増減を表示する。Git フックはステージ済みの文書を先に、コミットメッセージをその後に検査する（`npm ci` / `npm install` が `core.hooksPath` を `.githooks` に設定する）。廃止した旧記録（番号付きの参照・旧置き場への追加・その呼び名）は、どのファイルに入っても同じ検査が落とす。取り込みは個々のコミットを残し、squash は使わない。
+- 仕様と決定の書き方は [リポジトリの仕様](docs/specs/repository.md) に従う。覆った決定は削除する。取り込み時は個々のコミットを残す。
 
 ## サーバーの起動と確認
 

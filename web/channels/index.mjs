@@ -650,7 +650,7 @@ export function mountClientChannels(ports) {
       if (chatsRepainted) chatsRepainted = false;   // setFace が描いた直後（同じ切り替え）は描き直さない
       else renderSessions();
     },
-    // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md）
+    // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う
     background: {
       watch: (ids) => watchSessions(ids),
       items: (scope) => backgroundItems(scope),

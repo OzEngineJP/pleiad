@@ -313,7 +313,7 @@ export function createClientTaskCards(dependencies) {
 
   function mountTaskIndex() {
     /**
-     * 行の左端に置く状態の印（docs/design-system.md）。running は回る弧（走っている間だけ DOM に置く）、
+     * 行の左端に置く状態の印。running は回る弧（走っている間だけ DOM に置く）、
      * 終わった子は静止した印。status が null（分からない）なら印を置かない
      */
     STATE_MARK = {

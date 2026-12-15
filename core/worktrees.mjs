@@ -1,4 +1,4 @@
-// worktree（git worktree）の台帳・作成・片付け（docs/design.md）。
+// worktree（git worktree）の台帳・作成・片付け。
 //
 //   - 作るのは、人が明示したときか委譲で isolate: true が指定されたときだけ（判定は core/server.mjs）。画面から任意のパスを受けない:
 //     置き場は <リポジトリの親>/<リポジトリ名>.pleiad/<短い id>、ブランチは pleiad/<短い id>、ベースは今の HEAD。依存（node_modules など）は張らない

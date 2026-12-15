@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ==================== 翻訳漏れの lint ====================
-   多言語対応（docs/design.md）の漏れを機械的に落とす。依存なし・Node 20+。
+   多言語対応の漏れを機械的に落とす。依存なし・Node 20+。
 
      node tests/lint-i18n.mjs [--update-baseline [--moved]] [--json] [--selftest]
 
@@ -772,9 +772,14 @@ export function selftest(log = console.log) {
       return true;
     }],
     ['別の文脈でも大文字と小文字を除いて同じ訳なら照合を続ける', () => {
-      const rows = [{ ja: '作業場所', en: 'working directory', context: '本文', check: true },
-        { ja: '作業場所', en: ['Working directory', 'working directory'], context: '見出し' }];
-      return glossaryIndex(rows).has('作業場所') && glossaryIndex(rows.reverse()).has('作業場所');
+      const rows = [{ ja: '作業場所', en: 'working directory', context: '本文' },
+        { ja: '作業場所', en: ['Working directory', 'working directory'], context: '見出し', check: true }];
+      const dicts = { ja: { ui: { good: '作業場所', bad: '作業場所' } },
+        en: { ui: { good: 'working directory', bad: 'Workspace' } } };
+      return [rows, rows.toReversed()].every(entries => {
+        const hits = checkDicts(dicts, {}, entries).filter(p => p.rule === 'dict-glossary');
+        return hits.length === 1 && hits[0].message.includes('ui:bad');
+      });
     }],
     ['行の順序や配列にかかわらず異なる訳があれば照合を拒否する', () => {
       const rows = [{ ja: '段', en: 'tier', check: true }, { ja: '段', en: 'effort' }];

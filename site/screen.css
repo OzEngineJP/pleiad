@@ -290,7 +290,7 @@
 .vz-note { margin-top: auto; font-size: 12.5px; line-height: 1.65; color: var(--vz-muted); word-break: auto-phrase; }
 .vz-note code { padding: 0; background: none; font: 500 12px var(--font-mono); color: var(--vz-fg); }
 
-/* 会話の筋と節、分岐（web/style.css の .spine・.mw.node・.branch-row と同じ寸法と色。docs/design-system.md）。
+/* 会話の筋と節、分岐（web/style.css の .spine・.mw.node・.branch-row と同じ寸法と色）。
    筋は x=20。branch.js が分岐のグループの上下で区切って描き、分岐のある会話（.is-branched）では青く太い */
 .log-inner > .spine { position: absolute; left: 0; top: 0; width: 72px; height: 100%; overflow: visible; pointer-events: none; }
 .spine path { fill: none; stroke: var(--line); stroke-width: 1px; transition: stroke .24s var(--ease), stroke-width .24s var(--ease); }

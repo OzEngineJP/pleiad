@@ -463,7 +463,7 @@ async function chooseLinkedServer(portFile, queuedResumeVersion) {
   }
 }
 
-/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる（design.md） */
+/** 別のサーバー（切り替えの S2・起こし直したサーバー）の ready のポート・トークンで窓を読み直す。同じポートが取れなかったときは origin が変わる */
 async function reloadWindow(next, portFile) {
   serverReady = next;
   origin = `http://127.0.0.1:${next.port}`;

@@ -1,4 +1,4 @@
-// バックグラウンドのダイアログ（docs/design-system.md）のモデル名。
+// バックグラウンドのダイアログのモデル名。
 //   - 記録にある生の id を、一覧の名前か Claude の id の形から読む
 //   - Claude の記録の assistant 行からモデルを拾う（合成の行は拾わない）
 import { modelDisplayName } from "../../web/composer-labels.mjs";

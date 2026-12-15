@@ -1,4 +1,4 @@
-// 保存される文言を今の画面の言語で出す（docs/design.md）。
+// 保存される文言を今の画面の言語で出す。
 //
 // 変更履歴の理由（reason）・添付の見出し（caption）は会話の記録（pleiad.db）・presents/*.jsonl に残る。
 // 新しい記録は日本語の文（reason / caption。過去の記録・古い画面と互換）に加えて、

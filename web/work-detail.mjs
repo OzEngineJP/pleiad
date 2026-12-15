@@ -327,7 +327,7 @@ export function createClientWorkDetail(dependencies) {
   const clockOf = (ms) => (ms ? hhmm(new Date(ms)) : "");
 
   function mountHostTree() {
-    // ---- ホストに任せた子の経過（docs/specs/remote-relay.md、docs/design-system.md） ----
+    // ---- ホストに任せた子の経過（docs/specs/remote-relay.md） ----
     // 詳細を開いている間だけ、ホストの子の会話を delegation.hostView で読む（今の読み直し refreshDetail と同じ作り。購読は持たない）。
     /** 根のタスク id → 読み出しで知ったホストの子孫の要約。一覧へ字下げの行で出す（端末の台帳には保存しない。詳細を一度でも開いた後に出る） */
     hostTree = createWorkHostTree({ changed: () => setTimeout(dependencies.repaintTasks, 0) });

@@ -12,22 +12,21 @@
 //   history         … いつ・誰が・何を・なぜ変えたか
 //   parent          … fork 元。Claude の forkSession は transcript 内の親子は保つが listSessions に出ない
 //   ungrouped       … 人が「グループから外した／解除した」と決めた印。グループは親子と状態から自動で決まるので、
-//                     外したことだけを覚える（docs/design-system.md）
+//                     外したことだけを覚える
 //   mode / model    … 承認モードとモデルの記憶（人間だけが変えられる）
 //   readAt          … 確認済みの完了時刻（completedAt のうち人が見たもの）。ホストに 1 つで、どの端末・窓から見ても同じ
-//                     （markRead。大きい方だけを採り、completedAt を超えない。docs/design.md）
+//                     （markRead。大きい方だけを採り、completedAt を超えない）
 //   routing         … 委譲の子の会話が、どう選ばれたか（pleiad_delegate の返り値の routing と同じ形。core/delegation-routing.mjs）
 //   interrupted     … 中断したまま次のターンが始まっていない印 { at, reason }（reason: user|update|quit|hostAway|restart|hostRemoved）。
-//                     ターンが中断で終わったら書き、次のターンの開始で null にする（core/server.mjs。docs/design.md）
+//                     ターンが中断で終わったら書き、次のターンの開始で null にする（core/server.mjs）
 //   stops           … 中断（と再起動）で Pleiad が止めたもののうち、まだエージェントに伝えていないもの
 //                     { tasks: [{ key, taskId, title, status, unread, restart? }], background: [{ key, id, kind, label }],
-//                       approvals: [{ key, tool, target }], waits: [{ key, tool, target }], dropped, reason }。次のターンで 1 回だけ伝え、渡った分を消す（addStops / takeStops。
-//                     docs/design.md）。waits はターンの外の待ち（Chrome の接続・ログイン）を再起動で取り下げたもの
+//                       approvals: [{ key, tool, target }], waits: [{ key, tool, target }], dropped, reason }。次のターンで 1 回だけ伝え、渡った分を消す（addStops / takeStops）。waits はターンの外の待ち（Chrome の接続・ログイン）を再起動で取り下げたもの
 //   turnStartedAt   … 走っているターンの開始時刻。終わりで片付ける。起動時に残っていれば、落ちて終わりが記録されなかったターン（restart）
 //   compacting      … 走っている圧縮のターン { trigger, at }。終わりで片付ける。起動時に残っていれば、落ちて終わらなかった圧縮
 //                     （新しいサーバーが中断として残し、もう一度頼む）
 //   agentLocale     … 会話の言語（ja|en）。エージェントに渡す文（指示・ツールの説明・通知）の言語。会話を始めたときに
-//                     画面の言語で決め、以後は変えない（core/server.mjs。docs/design.md）
+//                     画面の言語で決め、以後は変えない（core/server.mjs）
 import fs from "node:fs/promises";
 import path from "node:path";
 import { dataDir as defaultDataDir } from "./paths.cjs";

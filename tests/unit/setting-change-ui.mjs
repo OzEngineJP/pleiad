@@ -1,4 +1,4 @@
-// 設定の変更の承認カードの中身（web/setting-change.mjs、docs/design-system.md）と通知の見出し。
+// 設定の変更の承認カードの中身（web/setting-change.mjs）と通知の見出し。
 // 型は computer use の承認カードと同じ（承認を待っている・太字の一文・設定画面と同じ名前と値・理由・⚠・ボタンは「拒否」と「変更を許可」）。画面に出す形は settingApprovalPresentation。
 // 置き場と押したときの動き（受領証つきの resolvePermission・畳み方）は実ブラウザーで見る（tests/browser/setting-approval.cjs）。
 //

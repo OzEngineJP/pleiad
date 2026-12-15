@@ -2,7 +2,7 @@ import { useSyncExternalStore, type CSSProperties } from 'react';
 import { AccountFace } from '../frame/AccountFace';
 
 /**
- * 人の顔（docs/design-system.md）。プロフィール画像があれば画像、無いとき・読み込み中・読めないときは名前の 1 字
+ * 人の顔。プロフィール画像があれば画像、無いとき・読み込み中・読めないときは名前の 1 字
  * （くるくる・壊れた画像の印は出さない）。描き方は AccountFace（#747）そのもので、大きさ・地の色・字は className の今の部品
  * （side-av・rm-av・post-av・ch-av）が決める。bot の顔は botIcon のまま。
  */

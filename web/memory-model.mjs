@@ -1,4 +1,4 @@
-// 毎晩の整理の状態の決まり（DOM に触れない。設定 › bot の画面 web/ui/channels/MemoryOrganizer.tsx が使う。docs/design-system.md）。
+// 毎晩の整理の状態の決まり（DOM に触れない。設定 › bot の画面 web/ui/channels/MemoryOrganizer.tsx が使う）。
 // 材料は memory.learnStatus の返り（core/ops/memory.mjs）と、整理に使うエージェントの受動のログイン状態（probe なし）。
 // 検査は tests/unit/memory-model.mjs。
 

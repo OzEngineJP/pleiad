@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openPage, startRig } from '../lib/child-modal-rig.mjs';
 
-// 脇の会話検索（docs/design-system.md）: 題・状態・場所は即座に、本文は 120ms 後の結果で。抜粋から発言へ飛ぶ・キーボード・絞り込み・最近の検索。
+// 脇の会話検索: 題・状態・場所は即座に、本文は 120ms 後の結果で。抜粋から発言へ飛ぶ・キーボード・絞り込み・最近の検索。
 const run = async (page) => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };

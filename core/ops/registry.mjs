@@ -35,7 +35,7 @@ const isZodObject = (schema) => schema?._zod?.def?.type === 'object' && typeof s
 const fail = (what, why) => { throw new Error(`ops: ${what}: ${why}`); };
 
 /**
- * 操作を定義する。欄の意味は docs/design.md。
+ * 操作を定義する。
  * 必須: id・summary・risk・input・surfaces・handler。read は output も。write は riskReason（なぜ guarded でないか）も。
  * surfaces.ui の op は whenStopped（組織のクラウドが止まっている間の扱い。web/stopped-when.mjs）も。
  */

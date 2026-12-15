@@ -1,4 +1,4 @@
-// 動きの共通の口（docs/design-system.md。Issue #184 の段 0 の最初の形）。
+// 動きの共通の口。
 // - ばね: 弾み b と応答の長さ d（秒）で決める（ω₀ = 2π/d、ζ = 1 − b）。式で解くので、途中で目標を替えても
 //   今の位置と速さから続く（逆向きにしても跳ばない）
 // - 値は web/tokens.css の --spring-<name>-response / --spring-<name>-bounce から読む（smooth・snappy）

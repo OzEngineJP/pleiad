@@ -1,4 +1,4 @@
-// 中断で Pleiad が止めたもの（stops）の形と、再開後の最初のターンでエージェントへ添える文（docs/design.md）。
+// 中断で Pleiad が止めたもの（stops）の形と、再開後の最初のターンでエージェントへ添える文。
 //
 // 止めたものは会話の行（sidecar の stops。core/store.mjs の addStops / takeStops）に残す:
 //   - 委譲タスク: 取り消したもの（止めた時点の状態）・終わっていたが完了通知が届いていなかったもの（unread）・再起動で止まったもの（restart）
@@ -77,7 +77,7 @@ export function authRestartNote(lng) {
  * 返り: { text, body, keys, dropped, hidden }。text はエージェントへ渡す文（印で囲む）、body は画面に出す中身。
  * keys は伝えた項目（渡ったら takeStops で消す）。
  * 作業中の設定の変更で止めた（reason: settings）ときは、印に reason="settings" を付け、画面には出さない（hidden）。
- * 利用者には「変えました」の跡の行だけを見せる（docs/design-system.md）
+ * 利用者には「変えました」の跡の行だけを見せる
  */
 export function interruptionNote(lng, stops, reason = null) {
   if (!stops) return null;

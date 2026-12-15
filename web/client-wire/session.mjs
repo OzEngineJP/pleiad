@@ -59,7 +59,7 @@ export function wireSession() {
     agentRows: app.agentRows, focusTargets: app.focusTargets,
     authListeners: app.authListeners } = app.agentAuthentication);
   // ---------------------------------------------------------------- 入力欄の combo
-  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md）。
+  // 人間が入力する箇所は同時に候補も出す。
 
   app.mainSessionSettings = mountMainSessionSettings({
     transport: app.hostTransport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
@@ -194,7 +194,7 @@ export function wireSession() {
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
   ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
 
-  // ---------------------------------------------------------------- 中断と再開（docs/design-system.md）
+  // ---------------------------------------------------------------- 中断と再開
 
   ({ resume: app.resume, resumeSettled: app.resumeSettled } = app.interrupt.bindResume());
   ({ limitOp: app.limitOp, schedules: app.schedules } = app.chatOutbox.initSchedules());

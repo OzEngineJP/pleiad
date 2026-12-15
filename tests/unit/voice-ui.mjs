@@ -416,7 +416,7 @@ export default async function (t) {
     t.ok('吹き出し: 語に割る（日本語は語ごと・英語は空白も 1 語）。割れば連結で元に戻る', tokensOf('鍵はどこで更新する？').join('') === '鍵はどこで更新する？' && tokensOf('hello world').length >= 3 && tokensOf('').length === 0);
   }
 
-  // ---- 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md）: 出し分けと消える条件。DOM は持たず、画面への口の呼ばれ方を見る
+  // ---- 失敗の知らせ（承認済み 2026-10-07）: 出し分けと消える条件。DOM は持たず、画面への口の呼ばれ方を見る
   {
     const rig = () => {
       const log = { listen: [], status: [], tts: [] };
@@ -540,7 +540,7 @@ export default async function (t) {
     }
     // Electron のリモートの窓は desktop-remote のセッションで照合する。
     const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
-    // スマホのアプリには手元の画面が無いので、チャンネルの通話のカメラもリモートの画面で許す（画面共有は出ない。docs/design-system.md）
+    // スマホのアプリには手元の画面が無いので、チャンネルの通話のカメラもリモートの画面で許す（画面共有は出ない）
     t.ok('Android（スマホのアプリ）: WebView の要求は、自分のプロキシの origin の音声・映像の入力（RESOURCE_AUDIO_CAPTURE・RESOURCE_VIDEO_CAPTURE）だけに応え、先に RECORD_AUDIO・CAMERA のうち無いものを尋ねる',
       /override fun onPermissionRequest\(request: PermissionRequest\)/.test(kt)
       && /CAPTURE_RESOURCES = setOf\(PermissionRequest\.RESOURCE_AUDIO_CAPTURE, PermissionRequest\.RESOURCE_VIDEO_CAPTURE\)/.test(kt)

@@ -1,4 +1,4 @@
-// ワークスペースを切り替えている間の画面（承認済みの ToBe-A。docs/design-system.md）。
+// ワークスペースを切り替えている間の画面（承認済みの ToBe-A）。
 // 押した次のコマで、ワークスペースに属する所（左の一覧・ルーティン・右の会話とチャンネル）を、index.html に置いた読み込み中の帯
 // （.ws-sw-veil の中の .side-skeleton・.history-line）に替え、前のワークスペースのものを 1 コマも見せない。
 // 替えるのは CSS（web/workspace-switch.css）で、ここは <html data-ws-veil="chat|channels"> の印を付け外しするだけ。

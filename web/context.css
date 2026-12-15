@@ -1,4 +1,4 @@
-/* ==================== コンテキスト（docs/design-system.md） ====================
+/* ==================== コンテキスト ====================
    ① 会話の右パネル「この会話のコンテキスト」（web/session-context.mjs）
    ② 設定 › プラグイン（web/ui/frame/settings/plugins/）
    枠線・片側の線は使わない。区切りは余白と面の階調（--surface-*）だけ。角は全部丸い。
@@ -22,7 +22,7 @@
 .cx-fail{font-weight:700;color:var(--ink-strong)}
 .cx-strong{color:var(--ink-strong);font-weight:600}
 
-/* スイッチ。Pleiad のスイッチはすべてこの 1 つ（docs/design-system.md、承認済み 2026-12-04）。
+/* スイッチ。Pleiad のスイッチはすべてこの 1 つ（承認済み 2026-12-04）。
    オフは淡い --fill-off、オンは濃い --fill-primary。丸はどちらも --on-fill で、淡いトラックの上でも縁が見えるよう --shadow を重ねる。丸はいつも円。
    button・input[role=switch]（appearance を外す）・role=switch の行のボタンの中の印（span）のどれにも付けられる */
 .cx-sw{flex:none;position:relative;width:34px;height:20px;margin:0;padding:0;border:0;appearance:none;border-radius:var(--r-pill);background:var(--fill-off);color:var(--on-fill);cursor:pointer;

@@ -54,7 +54,7 @@ function Glyph({ paths, className = 'i' }: { paths: string[]; className?: string
 }
 
 function MoreGlyph() {
-  // 「…」は縦の 3 点（docs/design-system.mdの形」。web/icons.mjs の moreIcon と同じ形）
+  // 「…」は縦の 3 点（web/icons.mjs の moreIcon と同じ形）
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={MORE_PATH} strokeWidth="2.6" /></svg>;
 }
 
