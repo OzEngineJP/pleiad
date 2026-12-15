@@ -22,12 +22,12 @@ const TARGETS = ['all', 'parent', 'child'] as const;
 type Target = typeof TARGETS[number];
 
 type Item = {
-  id: string; name: string; body: string; target: Target; on: boolean; tag: 'default' | 'linked' | 'custom';
+  id: string; name: string; body: string; target: Target; on: boolean; tag: 'custom';
   modified?: boolean; agents: string[];
   // changed: その層で上の値から変えているか（account は既定から、host はアカウントの層から）
   layer?: { account?: boolean; host?: boolean; accountOn?: boolean | null; from?: Record<string, string>; changed?: { account?: boolean; host?: boolean } };
 };
-type State = { items: Item[]; agents: { id: string; label: string }[]; routing?: boolean; total: number; heading?: string };
+type State = { items: Item[]; agents: { id: string; label: string }[]; total: number; heading?: string };
 type Draft = { id: string | null; name: string; body: string; target: Target; agents: string[] };
 
 // i18n-dynamic: context.ply.target.
@@ -71,13 +71,10 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const hostOverride = (i: Item) => accountView && Boolean(i.layer?.account) && i.layer?.from?.on === 'host';
   const accountOn = (i: Item) => (accountView && typeof i.layer?.accountOn === 'boolean' ? i.layer.accountOn : i.on);
   const hostOnlyCustom = (i: Item) => accountView && i.tag === 'custom' && !i.layer?.account;
-  // アカウントの範囲では、アカウントの層が内容を書き換えた既定の行だけ「編集済み」を出す（戻すのは行の ↺）
-  const modifiedHere = (i: Item) => Boolean(i.modified) && (!accountView
-    || ['name', 'body', 'target', 'agents'].some(f => i.layer?.from?.[f] === 'account'));
   // アカウントの範囲では、この PC にしか無い指示は畳みの中へ分ける（アカウントの層には無く、ここでは変えられない）
   const hostOnlyItems = allItems.filter(hostOnlyCustom);
   const visibleItems = accountView ? allItems.filter(i => !hostOnlyCustom(i)) : allItems;
-  const movable = visibleItems.filter(i => i.tag !== 'linked');
+  const movable = visibleItems;
   /** 自分で足した指示を、アカウントの層とこの PC の層のあいだで移す。移しているあいだは同じ操作を受けない */
   const moveLayer = async (item: Item, to: 'account' | 'host') => {
     if (movingRef.current) return false;
@@ -105,7 +102,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   };
   // 行の ↺。その範囲で変えた行だけに出す。この PC はアカウントの層を、アカウントは既定を受け継ぐ（revert）
   const rowReset = (item: Item) => {
-    if (readOnly || item.tag === 'linked') return undefined;
+    if (readOnly) return undefined;
     const from = accountView ? t('pattern.settingRow.default') : t('pattern.scope.account');
     return scopedReset({
       changed: Boolean(accountView ? item.layer?.changed?.account : item.layer?.changed?.host),
@@ -141,14 +138,10 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     {!data && (error ? <LoadState error={error} loading={false} /> : <p className="cx-empty">{t('context.ply.unavailable')}</p>)}
     {data && <div className={`cx-list${readOnly ? ' ro' : ''}`} role="group" aria-label={t('context.scope.sec.plyInstruction')}>
       {visibleItems.map(item => {
-        const linked = item.tag === 'linked';
         const on = accountOn(item);
-        const off = !on || (linked && !data.routing);
+        const off = !on;
         const override = hostOverride(item);
-        const badge = item.tag === 'default'
-          ? (modifiedHere(item) ? t('context.ply.badge.modified') : t('context.ply.badge.default'))
-          : linked ? t('context.ply.badge.linked') : '';
-        const sub = [t(`context.ply.target.${item.target}`), linked && !data.routing ? t('context.ply.routingOff') : '',
+        const sub = [t(`context.ply.target.${item.target}`),
           override ? (item.on ? t('settings.plugins.hostOverrideOn') : t('settings.plugins.hostOverrideOff')) : ''].filter(Boolean).join(' · ');
         const open = opened.has(item.id);
         const index = movable.findIndex(i => i.id === item.id);
@@ -157,25 +150,23 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
           <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
             <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
               <span className="t">
-                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}{item.layer?.account && !accountView && <span className="cbadge">{t('pattern.scope.account')}</span>}</span>
+                <span className="nm">{item.name}{item.layer?.account && !accountView && <span className="cbadge">{t('pattern.scope.account')}</span>}</span>
                 <span className="p">{sub}</span>
               </span>
             </Button>
             {reset && <SettingResetButton reset={reset} />}
-            {!readOnly && !linked && <span className="tmove">
+            {!readOnly && <span className="tmove">
               <Button className="tbtn" disabled={index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
                 title={t('settings.plugins.moveUpShort')} onClick={() => move(item.id, -1)}>↑</Button>
               <Button className="tbtn" disabled={index < 0 || index >= movable.length - 1}
                 aria-label={t('settings.plugins.moveDown', { name: item.name })} title={t('settings.plugins.moveDownShort')}
                 onClick={() => move(item.id, 1)}>↓</Button>
             </span>}
-            {linked ? <span className="cx-sw0" aria-hidden="true" /> : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
+            <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
               name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
-              onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />}
+              onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />
             <AgentStrip name={item.name}>
               {data.agents.map(a => {
-                if (linked) return <AgentChip key={a.id} agent={a.id} name={item.name}
-                  cell={{ locked: true, on: Boolean(data.routing), reason: 'linked' }} />;
                 if (!on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
                 const has = item.agents.includes(a.id);
                 if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
@@ -188,8 +179,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
           {open && <div className="cx-peek">
             <MarkdownContent className="body" source={item.body} translate={t} />
             <div className="acts">
-              {linked && <Button className="cx-link" onClick={() => source.openDelegation?.()}>{t('context.ply.gotoDelegation')}</Button>}
-              {!linked && !readOnly && <>
+              {!readOnly && <>
                 <Button className="btn btn-quiet" onClick={() => setDraft({ id: item.id, name: item.name, body: item.body, target: item.target, agents: [...item.agents] })}>{t('context.ply.edit')}</Button>
                 {item.tag === 'custom' && !accountView && !item.layer?.account && <Button className="btn" disabled={moving !== null} aria-busy={moving === item.id}
                   aria-label={t('settings.plugins.moveToAccountAria', { name: item.name })} onClick={() => void moveLayer(item, 'account')}>

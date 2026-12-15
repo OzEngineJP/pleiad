@@ -1757,7 +1757,6 @@
         "forParent": "Not added: for requesting conversations",
         "agent": "Not added for this agent",
         "agentOnly": "Not added for this agent (only {{agents}})",
-        "routingOff": "Not added: automatic delegate selection is off",
         "noBridge": "Not added: this agent has no delegation bridge (pleiad_agents)"
       }
     },
@@ -2013,11 +2012,6 @@
       "unavailable": "Couldn't read Pleiad's instructions",
       "add": "Add instruction",
       "heavy": "These are added every turn, so long ones use more of your quota.",
-      "badge": {
-        "default": "Default",
-        "modified": "Changed from default",
-        "linked": "Linked to delegation"
-      },
       "target": {
         "all": "All conversations",
         "parent": "Requesting conversations",
@@ -2028,11 +2022,9 @@
         "parent": "Requesting conversations only",
         "child": "Delegated conversations only"
       },
-      "routingOff": "Not added because automatic delegate selection is off",
       "edit": "Edit",
       "delete": "Delete",
       "deleteConfirm": "Press again to delete",
-      "gotoDelegation": "Change in Settings › Delegation →",
       "sheet": {
         "addTitle": "Add instruction",
         "editTitle": "Edit instruction",
