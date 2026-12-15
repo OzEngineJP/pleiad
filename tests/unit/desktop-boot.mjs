@@ -266,8 +266,9 @@ export default async function (t) {
     t.ok('開発版: 既定のデータ置き場は ~/.pleiad-dev（AGENT_HOST_DATA と PLEIAD_DATA の両方をサーバーへ渡す）',
       calls.forkOptions?.env?.AGENT_HOST_DATA === expectedDev && calls.forkOptions?.env?.PLEIAD_DATA === expectedDev,
       JSON.stringify({ old: calls.forkOptions?.env?.AGENT_HOST_DATA, next: calls.forkOptions?.env?.PLEIAD_DATA, expectedDev }));
-    // 前の版の内蔵ブラウザーの保存領域の掃除（desktop/browser-partition-cleanup.cjs）は userData と session を渡して、待たずに走らせる
-    t.ok('起動で前の版の内蔵ブラウザーの保存領域を消しに行く（userData・session を渡す）', calls.partitionCleanup?.userData === 'test-user' && typeof calls.partitionCleanup?.session === 'object' && typeof calls.partitionCleanup?.log === 'function');
+    t.ok('旧ブラウザー領域の掃除に、設定とデータの保存先と session を渡す',
+      calls.partitionCleanup?.userData === 'test-user' && calls.partitionCleanup.dataDir === expectedDev
+      && typeof calls.partitionCleanup.session === 'object' && typeof calls.partitionCleanup.log === 'function');
   }
   {
     const custom = path.join(os.tmpdir(), 'pleiad-dev-data');
@@ -281,6 +282,7 @@ export default async function (t) {
     const custom = path.join(os.tmpdir(), 'pleiad-dev-new-data');
     const expected = path.resolve(custom);
     const { calls } = await start({ env: { PLEIAD_DATA: custom } });
+    t.ok('旧ブラウザー領域の掃除にも明示した保存先を渡す', calls.partitionCleanup?.dataDir === expected);
     t.ok('開発版: PLEIAD_DATA を渡せばその場所を AGENT_HOST_DATA・PLEIAD_DATA の両方で渡す',
       calls.appName === 'Pleiad Dev' && calls.forkOptions?.env?.AGENT_HOST_DATA === expected && calls.forkOptions?.env?.PLEIAD_DATA === expected,
       JSON.stringify({ old: calls.forkOptions?.env?.AGENT_HOST_DATA, next: calls.forkOptions?.env?.PLEIAD_DATA }));

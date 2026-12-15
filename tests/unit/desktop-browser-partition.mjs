@@ -38,6 +38,23 @@ function fakeSession(clear = async () => {}) {
 const marker = userData => JSON.parse(fs.readFileSync(path.join(userData, MARKER), 'utf8'));
 
 export default async function (t) {
+  for (const where of ['same', 'child', 'parent']) {
+    const { userData, dir } = oldUserData();
+    const session = fakeSession();
+    const dataDir = { same: dir, child: path.join(dir, 'data'), parent: path.dirname(dir) }[where];
+    const file = path.join(dataDir, 'keep');
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(file, 'keep');
+      const result = await clearOldBrowserPartition({ userData, dataDir, session });
+      t.ok(`指定先と重なる旧保存領域はファイルを残し、開かず、完了扱いにしない（${where}）`,
+        fs.existsSync(file) && fs.readFileSync(file, 'utf8') === 'keep' && fs.existsSync(path.join(dir, 'Cookies'))
+        && !session.calls.partitions.length && !fs.existsSync(path.join(userData, MARKER))
+        && result.state === 'skipped' && result.attempts === 0);
+      const next = await clearOldBrowserPartition({ userData, dataDir: path.join(dir + '-other', 'data'), session });
+      t.ok(`指定先が別になれば旧保存領域を掃除する（${where}）`, next.state === 'done' && !fs.existsSync(dir));
+    } finally { fs.rmSync(userData, { recursive: true, force: true }); }
+  }
   {
     const { userData, dir } = oldUserData();
     const session = fakeSession();

@@ -80,6 +80,14 @@ export default async function (t) {
     });
     return { result, logs, keychain: keychain.length };
   };
+  // 実際のリンクを作らず、存在する親の実体だけを差し替える。
+  const aliasFs = (base, alias, target) => ({
+    ...base, realpathSync(file) {
+      if (file !== alias) return fs.realpathSync(file);
+      if (!target) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return fs.realpathSync(target);
+    },
+  });
   /** 標準の入れ物: 2 つのファイルに旧い鍵の暗号文 3 つ（1 つは同じ暗号文が両方のファイルに） */
   const standard = c => {
     const a = oldCipher(SECRET_A); const b = oldCipher(SECRET_B); const cc = oldCipher(SECRET_C);
@@ -138,6 +146,12 @@ export default async function (t) {
       const done = stageCase({ done: true, outcome: 'rewritten' });
       const r2 = await run(done.c);
       t.ok('済んだ印の起動でも、残っている stage/ を消す（印は残す）', r2.result.status === 'already' && !exists(done.stage) && exists(path.join(done.bridgeDir, 'bridge-failed.json')));
+      const linked = stageCase({ done: true });
+      const alias = linked.c.dataDir;
+      linked.c.dataDir = path.join(alias, 'pending', 'data');
+      await run(linked.c, { fs: aliasFs(fs, alias, linked.stage) });
+      t.ok('移行済みでも未作成の保存先の親が指す stage は残し、無関係な旧版だけ消す',
+        exists(path.join(linked.stage, 'update.zip')) && !exists(linked.c.legacyDir));
       const unavailable = stageCase(null); standard(unavailable.c);
       const r3 = await run(unavailable.c, { safeStorage: fakeSafeStorage(false) });
       t.ok('暗号化が使えない起動でも stage/ は消える（zip を残さない）', r3.result.status === 'unavailable' && !exists(unavailable.stage));
@@ -358,6 +372,32 @@ export default async function (t) {
       t.ok('v10 でない暗号文・違う合言葉では平文が出ない', bad === 0);
     }
 
+    for (const location of ['stage', 'legacy', 'parent', 'same']) {
+      const c = setup();
+      const stage = path.join(c.supportDir, 'bridge', 'stage');
+      const staged = c.write('keep', 'stage', stage);
+      const legacy = c.write('keep', 'legacy', c.legacyDir);
+      c.dataDir = { parent: c.supportDir, same: stage, stage: path.join(stage, 'data'), legacy: path.join(c.legacyDir, 'data') }[location];
+      const file = c.write('mcp-secrets.json', secretFile({ a: encEntry(oldCipher(SECRET_A)) }), c.dataDir);
+      const first = await run(c);
+      const second = await run(c);
+      t.ok(`保存先と重なる物だけ残し、暗号文を移して次回も保つ（${location}）`,
+        first.result.status === 'rewritten' && second.result.status === 'already' && exists(file)
+        && readJson(file).sealedBy === mig.SEALED_BY && exists(staged) === (location !== 'legacy')
+        && exists(legacy) === (location === 'parent' || location === 'legacy'));
+    }
+    for (const kind of ['child', 'parent', 'alias', 'unknown']) {
+      const c = setup();
+      const caches = path.join(c.root, 'Library', 'Caches');
+      const old = path.join(caches, mig.OLD_BUNDLE_ID);
+      const keep = c.write('keep', 'cache', old);
+      const sibling = c.write('remove', 'cache', old + '.ShipIt');
+      const dataDir = kind === 'parent' ? caches : path.join(kind === 'child' ? old : c.dataDir, 'pending', 'data');
+      const io = kind === 'alias' || kind === 'unknown' ? aliasFs(fs, c.dataDir, kind === 'alias' ? old : null) : fs;
+      await mig.cleanupOldIdentity({ userData: c.userData, dataDir, home: c.root, platform: 'darwin', fs: io });
+      t.ok(`旧キャッシュの削除は指定先と重ならない物だけ（${kind}）`,
+        exists(keep) && exists(sibling) === (kind === 'parent' || kind === 'unknown'));
+    }
     // ---- 名前と userData（applyMacIdentity）----
     {
       const exec = '/Applications/Pleiad.app/Contents/MacOS/Pleiad';
@@ -392,6 +432,16 @@ export default async function (t) {
           && (parent !== 'custom' || result.action === 'moved'));
       }
       app = fakeApp(); appData = caseDir();
+      {
+        const root = caseDir();
+        const alias = path.join(root, 'alias');
+        fs.mkdirSync(alias);
+        const old = path.join(root, OLD_NAME);
+        const result = mig.applyMacIdentity({ ...base, app: fakeApp(), appData: root,
+          explicitData: path.join(alias, 'pending', 'data'), fs: aliasFs(idFs(NEW_ID), alias, old) });
+        t.ok('未作成の保存先の親が旧設定を指すときは旧設定を改名しない',
+          result.userData === old && exists(path.join(old, 'Local State')));
+      }
       const noop = overrides => mig.applyMacIdentity({ ...base, app, appData: () => appData, fs: idFs(NEW_ID), ...overrides });
       t.ok('mac 以外は何もしない', noop({ platform: 'win32' }) === null && app.state.names.length === 0);
       app = fakeApp([], false);

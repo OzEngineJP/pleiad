@@ -122,6 +122,33 @@ function settleDataDir({ env = process.env, home = os.homedir(), dev = false, pl
   return dir;
 }
 
+function relativeUnder(paths, parent, file) {
+  const rel = paths.relative(parent, file);
+  return rel === '..' || rel.startsWith('..' + paths.sep) || paths.isAbsolute(rel) ? null : rel;
+}
+
+// 未作成の末尾だけを外し、存在する親のリンクを解決してから末尾を戻す。
+// 壊れたリンクや権限エラーを「未作成」と見なさない。
+function resolvedLocation(fs, file) {
+  let dir = path.resolve(file);
+  const tail = [];
+  while (!fs.lstatSync(dir, { throwIfNoEntry: false })) {
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error('unresolved root');
+    tail.unshift(path.basename(dir));
+    dir = parent;
+  }
+  return path.join(fs.realpathSync(dir), ...tail);
+}
+
+function overlapsData(fs, target, dataDir) {
+  if (!dataDir) return false;
+  const overlaps = (a, b) => relativeUnder(path, a, b) !== null || relativeUnder(path, b, a) !== null;
+  try {
+    return overlaps(target, dataDir) || overlaps(resolvedLocation(fs, target), resolvedLocation(fs, dataDir));
+  } catch { return true; } // 判定できないときは移動も削除もしない
+}
+
 // realpath が ENOENT のときだけ呼ぶ。既定の新旧の同じ組の中だけで読み替える。
 function relocatedPath(file, dir, { home = os.homedir(), platform = process.platform } = {}) {
   if (!dir) return null;
@@ -129,8 +156,8 @@ function relocatedPath(file, dir, { home = os.homedir(), platform = process.plat
   for (const dev of [false, true]) {
     const { old, current } = locations(home, dev, paths);
     if (paths.relative(current, dir) !== '') continue;
-    const rel = paths.relative(old, file);
-    if (rel === '..' || rel.startsWith('..' + paths.sep) || paths.isAbsolute(rel)) return null;
+    const rel = relativeUnder(paths, old, file);
+    if (rel === null) return null;
     return paths.join(current, rel);
   }
   return null;
@@ -179,6 +206,7 @@ function runtimeCandidates({ env = process.env, localAppData = env.LOCALAPPDATA,
 }
 
 module.exports = {
+  overlapsData,
   MIN_MOVE_SCHEMA, OLD_DATA_DIR_NAME, OLD_RUNTIME_DIR_NAME, OLD_USER_DATA_NAME, defaultDataDirs, usesOldDataDir, settleDataDir, relocatedPath, legacyDataRefs,
   DATA_DIR_NAME, DEV_DATA_DIR_NAME, RUNTIME_DIR_NAME, RUNTIME_FALLBACK_DIR, WORKSPACE_ATTACHMENTS_DIR_NAME, DATA_ENV_NAMES, RUNTIME_ENV_NAMES,
   dataDirFromEnv, dataDir, devDataDir, withDataDir, publishDataDir, isDefaultDataDir, workspaceAttachmentsDir, runtimeDirFromEnv, runtimeCandidates,

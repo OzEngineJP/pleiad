@@ -608,7 +608,7 @@ async function guideRelogin() {
 }
 async function settleMacCleanup() {
   try {
-    const cleanup = await macMigration.cleanupOldIdentity({ userData: app.getPath('userData'), log: line => console.warn('[mac-cleanup]', line),
+    const cleanup = await macMigration.cleanupOldIdentity({ userData: app.getPath('userData'), dataDir: settled, log: line => console.warn('[mac-cleanup]', line),
       currentUpdaterCache: macMigration.updaterCacheDirName({ feedFile: path.join(process.resourcesPath, 'app-update.yml'), appName: app.getName() }) });
     if (!macMigration.shouldGuideRegrant(cleanup)) return;
     const { response } = await dialog.showMessageBox({ type: 'info', title: 'Pleiad', message: t('macMigration.regrantTitle'), detail: t('macMigration.regrantDetail'),
@@ -627,7 +627,7 @@ async function boot() {
     updateRequest = notice === '1' ? undefined : notice;
   } catch { updateRestartNotice = false; }
   // 待たない（大きい保存領域を消すのに時間が掛かっても、起動を遅らせない）。失敗しても投げない
-  void clearOldBrowserPartition({ userData: app.getPath('userData'), session, log: line => log(`browser partition: ${line}`) });
+  void clearOldBrowserPartition({ userData: app.getPath('userData'), dataDir: settled, session, log: line => log(`browser partition: ${line}`) });
   // 新しい製品 id の mac の版は、サーバーが秘密のファイルを読む前に旧い鍵の暗号文を書き直す（上の settleMacSecrets）
   await settleMacSecrets();
   // キーチェーンの確認は、サーバーの起動の待ちを始める前に済ませる（desktop/secret-bridge.cjs の warmSecretStorage）

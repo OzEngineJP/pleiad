@@ -26,6 +26,7 @@ const { run: runProcess } = require('./process.cjs');
 const { moveUserData, OLD_NAME, NEW_NAME, isComplete } = require('./identity-move.cjs');
 const { FLAG: LEGACY_SECRETS_FLAG } = require('./legacy-secrets.cjs');
 const { LEGACY_DIR, LEGACY_APP_NAME, isNewIdApp, legacyExecutable, bridgeConfig, removeBridgeStage } = require('./mac-bridge.cjs');
+const { overlapsData } = require('../core/paths.cjs');
 
 const NEW_APP_NAME = 'Pleiad';
 const SEALED_BY = 'Pleiad';
@@ -56,17 +57,6 @@ const PERMISSION_PANES = [
 
 // ---- 1. 名前と userData ------------------------------------------------------------------------------------------
 
-function containsData(fs, dir, data) {
-  const inside = (parent, child) => {
-    const relative = nodePath.relative(parent, child);
-    return !nodePath.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + nodePath.sep);
-  };
-  if (inside(dir, data)) return true;
-  if (!fs.existsSync(dir) || !fs.existsSync(data)) return false;
-  try { return inside(fs.realpathSync(dir), fs.realpathSync(data)); }
-  catch { return true; } // 実体を確認できないときも改名しない
-}
-
 /**
  * 新しい id のアプリ（配布版の mac）だけ、名前を Pleiad にして userData を移す。ほかは null（今までどおり）。
  * app.getPath('userData')・safeStorage・requestSingleInstanceLock より前に呼ぶ。
@@ -87,7 +77,7 @@ function applyMacIdentity({ app, pkg, explicitData, argv = process.argv, execPat
     const current = nodePath.join(root, NEW_NAME);
     // 旧設定の移動も、新しい場所の一時退避も、指定先を巻き込むときは行わない。
     // 設定をその場で使い、単一起動の確認は main でこの場所に対して行う。
-    if (containsData(fs, old, explicitData) || containsData(fs, current, explicitData)) {
+    if (overlapsData(fs, old, explicitData) || overlapsData(fs, current, explicitData)) {
       const userData = isComplete(fs, current) || !fs.existsSync(old) ? current : old;
       app.setPath('userData', userData);
       return { quit: false, action: 'keep', userData };
@@ -218,10 +208,10 @@ function decryptViaKeychain({ password, ciphers }) {
   return values;
 }
 
-function removeLegacyApp({ fs, supportDir, log }) {
+function removeLegacyApp({ fs, supportDir, dataDir, log }) {
   const dir = nodePath.join(supportDir, LEGACY_DIR);
   try {
-    if (!fs.existsSync(dir)) return false;
+    if (!fs.existsSync(dir) || overlapsData(fs, dir, dataDir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
     log('legacy-app removed');
     return true;
@@ -277,8 +267,8 @@ async function migrateSecretKeys({
   const marker = readMarker(fs, markerFile);
   const wrapped = createMigratingSafeStorage(safeStorage);
   // 橋の作業場所（途中の zip・空の extracted/）は、新しい id の版には要らない。印と legacy-app はここでは消さない
-  removeBridgeStage({ fs, supportDir, log });
-  if (marker?.done) { removeLegacyApp({ fs, supportDir, log }); return { status: 'already', safeStorage: wrapped }; }
+  removeBridgeStage({ fs, supportDir, dataDir, log });
+  if (marker?.done) { removeLegacyApp({ fs, supportDir, dataDir, log }); return { status: 'already', safeStorage: wrapped }; }
 
   let available = false;
   try { available = Boolean(safeStorage.isEncryptionAvailable()); } catch { available = false; }
@@ -300,7 +290,7 @@ async function migrateSecretKeys({
   };
   function finish(outcome, extra = {}) {
     writeMarker({ done: true, outcome, files: [], ...extra });
-    removeLegacyApp({ fs, supportDir, log });
+    removeLegacyApp({ fs, supportDir, dataDir, log });
   }
 
   // b. 集める
@@ -404,7 +394,7 @@ function updaterCacheDirName({ fs = nodeFs, feedFile, appName = NEW_APP_NAME }) 
  * 移し終えた後（秘密の移行の印が done）にだけ呼ぶ。失敗しても投げない。
  * @returns {Promise<{ ran: boolean, removed: string[] }>}
  */
-async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = nodeFs, platform = process.platform, currentUpdaterCache, now = Date.now, log = () => {} }) {
+async function cleanupOldIdentity({ userData, dataDir, home = nodeOs.homedir(), fs = nodeFs, platform = process.platform, currentUpdaterCache, now = Date.now, log = () => {} }) {
   const markerFile = nodePath.join(userData, CLEANUP_MARKER_FILE);
   if (platform !== 'darwin' || readMarker(fs, markerFile)?.done) return { ran: false, removed: [] };
   const targets = [
@@ -417,7 +407,7 @@ async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = node
   const removed = [];
   for (const target of targets) {
     try {
-      if (!fs.existsSync(target)) continue;
+      if (!fs.existsSync(target) || overlapsData(fs, target, dataDir)) continue;
       fs.rmSync(target, { recursive: true, force: true });
       removed.push(nodePath.basename(target));
     } catch (error) { log(`cleanup failed: ${nodePath.basename(target)} (${error?.code ?? 'error'})`); }
