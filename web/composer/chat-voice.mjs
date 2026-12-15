@@ -3,6 +3,7 @@ import { setupVoice } from '../voice/index.mjs';
 import { el, randomId } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { createChatVoiceSender } from '../voice/chat-send.mjs';
+import { isOwnHost } from '../host-ref.mjs';
 
 export function createChatVoice(ports) {
   let voiceDelivery, voiceUi, submitVoiceText, chatCall = null;
@@ -18,11 +19,11 @@ export function createChatVoice(ports) {
     return { voiceDelivery };
   }
 
-  // Both the workspace picker and router use 'local' for the base host.
+  // The workspace picker and router use the real host id for the base host.
   const chatSignal = () => ports.plusHost?.chatVoiceSignal;
   function sameHost(id) {
     if (!ports.plusHost) return true;
-    const here = host => host === 'local' || (host && host === ports.plusHost.status.host?.id);
+    const here = host => isOwnHost(host) || (host && host === ports.plusHost.status.host?.id);
     if (!ports.runtime.voice || !here(ports.mainHostId?.())) return false;
     if (!id) return true;
     const owner = ports.sessionHost(id);

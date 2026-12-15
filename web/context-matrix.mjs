@@ -412,4 +412,3 @@ export function docReasonKey(doc, rows) {
   b.append(matrixLockGlyph());
   return [b];
 }
-

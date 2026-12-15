@@ -107,4 +107,3 @@ export function sectionHead(name, { tip = '', right = [], level = 'h5' } = {}) {
   }
   return head;
 }
-

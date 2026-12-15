@@ -10,6 +10,7 @@ import { startServer } from "../lib/server.mjs";
 import { open, sleep } from "../lib/ws-client.mjs";
 import { createClientAgents } from "../../web/client-agents.mjs";
 import { relTime } from "../../web/dom.mjs";
+import { writeSessions } from "../lib/data-store.mjs";
 
 export const name = "cwd-recent-places";
 export const title = "最近の場所の候補: Pleiadで使った実在フォルダーのみ・委譲やネイティブ一覧や消えた場所を除外";
@@ -100,7 +101,7 @@ export default async function (t) {
       lastModified: 3000,
     },
   };
-  await fs.writeFile(path.join(dataDir, "sessions.json"), JSON.stringify(seedSessions, null, 2), "utf8");
+  writeSessions(dataDir, seedSessions);
 
   const native = path.join(dataDir, "native.json");
   await fs.writeFile(native, JSON.stringify([{ sessionId: "sess-seeded-native-only", cwd: existingDirB }]));

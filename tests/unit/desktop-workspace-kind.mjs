@@ -34,7 +34,7 @@ export default async function (t) {
     if (tenants.delay) await sleep(tenants.delay);
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ tenants: [
-      { id: PERSONAL, kind: 'personal', name: 'Personal', role: 'owner', plan: 'plus' },
+      { id: PERSONAL, kind: 'personal', own: true, name: 'Personal', role: 'owner', plan: 'plus' },
       { id: TEAM, kind: 'organization', name: 'Team', role: 'owner', plan: 'plus' },
     ] }));
     tenants.answered.push(client?.mark() ?? 0);

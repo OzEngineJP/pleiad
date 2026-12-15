@@ -155,6 +155,7 @@ async function rememberMcpRow(ctx, place, name, list) {
 
 export const contextOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.settings', summary: 'agent:ops.context.settings.summary', risk: 'read',
     input: z.object({ cwd: z.string().max(4096).optional().describe(A('cwd')) }),
     output: z.object({ defaults: loose, places: z.array(loose) }).passthrough(),
@@ -163,6 +164,7 @@ export const contextOps = [
     handler: async (ctx, { cwd }) => run(ctx, async () => ctx.context.view((await cwdFor(ctx, cwd)) ?? null)),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.mcpMatrix', summary: 'agent:ops.context.mcpMatrix.summary', risk: 'read',
     input: z.object({
       cwd: z.string().max(4096).optional().describe(A('cwd')),
@@ -178,6 +180,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setSettings', summary: 'agent:ops.context.setSettings.summary', risk: 'guarded',
     input: z.object({
       place: z.string().max(4096).nullable().optional().describe(D('setSettings', 'place')),
@@ -202,6 +205,7 @@ export const contextOps = [
     handler: (ctx, { reason: _r, ...args }) => run(ctx, () => ctx.context.set(args, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setMcpAgent', summary: 'agent:ops.context.setMcpAgent.summary', risk: 'guarded',
     riskReason: 'Turning a server off for an agent only narrows what it can call; turning it on (or spreading it to another agent) connects it, so it is raised to guarded by riskOf',
     riskOf: (_ctx, { on }) => (on === false ? 'write' : 'guarded'),
@@ -252,6 +256,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setMcpRow', summary: 'agent:ops.context.setMcpRow.summary', risk: 'guarded',
     riskReason: 'Turning a row off only narrows what the agents can call (the changeable ones, together); turning it back on connects it again, so it is raised to guarded by riskOf',
     riskOf: (_ctx, { on }) => (on === false ? 'write' : 'guarded'),
@@ -297,6 +302,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.docMatrix', summary: 'agent:ops.context.docMatrix.summary', risk: 'read',
     input: z.object({
       kind: z.enum(['instruction', 'skill']).describe(D('docMatrix', 'kind')),
@@ -321,6 +327,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setDocAgent', summary: 'agent:ops.context.setDocAgent.summary', risk: 'guarded',
     input: z.object({
       kind: z.enum(['instruction', 'skill']).describe(D('setDocAgent', 'kind')),
@@ -346,6 +353,7 @@ export const contextOps = [
     handler: (ctx, { kind, key, keys, agent, on, place, cwd }) => run(ctx, () => ctx.context.setDocAgent({ kind, key, keys, agent, on, place, cwd }, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setDocRow', summary: 'agent:ops.context.setDocRow.summary', risk: 'guarded',
     input: z.object({
       kind: z.enum(['instruction', 'skill']).describe(D('setDocRow', 'kind')),
@@ -371,6 +379,7 @@ export const contextOps = [
     handler: (ctx, { kind, key, keys, on, place, cwd }) => run(ctx, () => ctx.context.setDocRow({ kind, key, keys, on, place, cwd }, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.revertDocRows', summary: 'agent:ops.context.revertDocRows.summary', risk: 'guarded',
     input: z.object({
       kind: z.enum(['instruction', 'skill']).describe(D('setDocRow', 'kind')),
@@ -391,6 +400,7 @@ export const contextOps = [
     handler: (ctx, { kind, keys, place }) => run(ctx, () => ctx.context.revertDocRows({ kind, keys, place }, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.scopes', summary: 'agent:ops.context.scopes.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ places: z.array(loose) }).passthrough(),
@@ -400,6 +410,7 @@ export const contextOps = [
     handler: (ctx) => run(ctx, () => exclusive(ctx, () => ctx.context.scopes())),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.removePlace', summary: 'agent:ops.context.removePlace.summary', risk: 'guarded',
     input: z.object({ place: z.string().min(1).max(4096).describe(D('removePlace', 'place')), reason }),
     approvalWords: 'context',
@@ -414,6 +425,7 @@ export const contextOps = [
     handler: (ctx, { place }) => run(ctx, () => ctx.context.removePlace({ place }, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.repairDocAgents', summary: 'agent:ops.context.repairDocAgents.summary', risk: 'guarded',
     input: z.object({ reason }),
     approvalWords: 'context',
@@ -428,6 +440,7 @@ export const contextOps = [
     handler: (ctx) => run(ctx, () => ctx.context.repairDocAgents(ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.plyInstructions', summary: 'agent:ops.context.plyInstructions.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ items: z.array(loose) }).passthrough(),
@@ -436,6 +449,7 @@ export const contextOps = [
     handler: (ctx) => run(ctx, () => ctx.context.plyInstructions()),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setPlyInstructions', summary: 'agent:ops.context.setPlyInstructions.summary', risk: 'guarded',
     input: z.object({
       action: z.enum(['save', 'toggle', 'toggleAgent', 'delete', 'reset', 'revert', 'order', 'places', 'move']).describe(D('setPlyInstructions', 'action')),
@@ -470,6 +484,7 @@ export const contextOps = [
     },
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.pleiadSkills', summary: 'agent:ops.context.pleiadSkills.summary', risk: 'read',
     input: z.object({ name: skillName.optional(), maxChars }),
     output: z.object({}).passthrough(),
@@ -483,6 +498,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.savePleiadSkill', summary: 'agent:ops.context.savePleiadSkill.summary', risk: 'guarded',
     input: z.object({
       name: skillName,
@@ -506,6 +522,7 @@ export const contextOps = [
     handler: (ctx, { reason: _r, ...args }) => run(ctx, () => ctx.context.savePleiadSkill(args, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setPleiadSkill', summary: 'agent:ops.context.setPleiadSkill.summary', risk: 'write',
     riskReason: 'Turning a Pleiad Skill off only stops it being handed over; turning it on, widening where it applies, or returning to the layer above is raised to guarded by riskOf',
     // 切るだけ（場所は変えない）は write。入れる・場所を変える・層の指定を外す（上の層が入れていれば入る）は guarded
@@ -529,6 +546,7 @@ export const contextOps = [
     handler: (ctx, { reason: _r, ...args }) => run(ctx, () => ctx.context.setPleiadSkill(args, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.deletePleiadSkill', summary: 'agent:ops.context.deletePleiadSkill.summary', risk: 'guarded',
     input: z.object({ name: skillName, reason }),
     approvalWords: 'context',
@@ -540,6 +558,7 @@ export const contextOps = [
     handler: (ctx, { name }) => run(ctx, () => ctx.context.deletePleiadSkill({ name }, ctx.actor)),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.refresh', summary: 'agent:ops.context.refresh.summary', risk: 'write', scope: 'session',
     riskReason: 'Re-reads the pinned instructions and Skills of one conversation from the same places; it does not change where they are read from or who owns them',
     input: z.object({ sessionId: z.string().max(200).optional().describe(A('sessionId')) }),
@@ -548,6 +567,7 @@ export const contextOps = [
     handler: (ctx, { sessionId }) => run(ctx, async () => { await ctx.context.refresh(needSession(ctx, sessionId)); return { ok: true }; }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'context.setSessionMcp', summary: 'agent:ops.context.setSessionMcp.summary', risk: 'write', scope: 'session',
     riskReason: 'Removing an MCP server from one conversation only narrows what it can call; putting it back (removed: false) is raised to guarded by riskOf (it is connected again on the next turn)',
     riskOf: (_ctx, { removed }) => (removed === false ? 'guarded' : 'write'),
@@ -571,6 +591,7 @@ export const contextOps = [
 
   // ---- 中身を読む
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.session', summary: 'agent:ops.context.session.summary', risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionArg, compare: z.boolean().optional().describe(D('session', 'compare')), kind: z.enum(['instruction', 'skill', 'mcp']).optional().describe(D('scan', 'kind')), limit, cursor, maxChars }),
     output: z.object({ report: loose.nullable() }).passthrough().nullable(),
@@ -584,6 +605,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.diff', summary: 'agent:ops.context.diff.summary', risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionArg, limit, cursor, maxChars }),
     output: z.object({ files: z.array(loose) }).passthrough(),
@@ -599,6 +621,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.scan', summary: 'agent:ops.context.scan.summary', risk: 'read',
     input: z.object({
       cwd: cwdArg,
@@ -617,6 +640,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.skills', summary: 'agent:ops.context.skills.summary', risk: 'read',
     // progressive・scan・after・gen は画面（入力欄の「/」）だけの入力。AI・CLI の handler は読まない
     input: z.object({ cwd: cwdArg, backend: backendArg, limit, cursor,
@@ -638,6 +662,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.agentMcp', summary: 'agent:ops.context.agentMcp.summary', risk: 'read',
     input: z.object({ cwd: cwdArg }),
     output: z.object({ agents: loose }).passthrough(),
@@ -647,6 +672,7 @@ export const contextOps = [
     handler: (ctx, { cwd }) => run(ctx, async () => maskTree(await ctx.context.agentMcp(await cwdFor(ctx, cwd)))),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.nativeInstructions', summary: 'agent:ops.context.nativeInstructions.summary', risk: 'read',
     input: z.object({ cwd: cwdArg, backend: backendArg, limit, cursor }),
     output: z.object({ entries: z.array(loose).nullable() }).passthrough(),
@@ -661,6 +687,7 @@ export const contextOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'context.findings', summary: 'agent:ops.context.findings.summary', risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionArg, cwd: cwdArg, backend: backendArg }),
     output: z.object({ duplicates: z.array(loose), missing: z.array(loose) }).passthrough().nullable(),

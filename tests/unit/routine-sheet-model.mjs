@@ -8,6 +8,7 @@ import {
 } from '../../web/channels/routine-model.mjs';
 import { nextFireAt } from '../../web/channels/routine-schedule.mjs';
 import { createRoutineStore, getRoutineStore, routineStoreEvent } from '../../web/channels/routine-store.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'routine-sheet-model';
 export const title = 'ルーティンの編集: 検査・保存する欄・cron の見積もり・脇の並べ方・一覧の写し・入口の配線';
@@ -121,6 +122,7 @@ export default async function (t) {
   const calls = [];
   let fail = true;
   const host = { invoke: async (op, args) => { calls.push(op); if (fail) throw new Error('unknown op'); return { routines: [{ id: 'r_1', name: 'a', botId: 'b_owl', channelId: 'c_1', nextAt: 5 }, { id: 'r_2', name: 'b', botId: 'b_lynx', channelId: 'c_1' }] }; } };
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   let clock = 1000;
   const store = createRoutineStore(host, { now: () => clock, backoff: [5, 5] });
   let notified = 0;
@@ -163,20 +165,19 @@ export default async function (t) {
   offSecond();
   t.ok('購読が無い間の出来事のあとは、次の購読で読み直す', refreshCalls.length === 2, `${refreshCalls.length} 回`);
 
-  // ---- ホストごとの写し: 実 ID の手元は 'local' と同じ鍵、ほかのホストは別の一覧。出来事は届いたホストだけへ当てる
+  // ---- ホストごとの写し: 手元は実 ID の鍵、ほかのホストは別の一覧。出来事は届いたホストだけへ当てる
   const scopedCalls = [];
   const scopedHost = {
-    ownHostId: () => 'host-local',
-    invokeBase: async (op) => { scopedCalls.push(['local', op]); return { routines: [{ id: 'r_local', name: 'local' }] }; },
+    invokeBase: async (op) => { scopedCalls.push(['hostownzzzzzzzzzzzzl56od73', op]); return { routines: [{ id: 'r_local', name: 'local' }] }; },
     invokeOn: async (hostId, op) => { scopedCalls.push([hostId, op]); return { routines: [{ id: `r_${hostId}`, name: hostId }] }; },
   };
-  const localStore = getRoutineStore(scopedHost, 'local');
-  const studioStore = getRoutineStore(scopedHost, 'studio');
-  t.ok('手元の実 ID は local と同じ store、ほかのホストは別の store', getRoutineStore(scopedHost, 'host-local') === localStore && studioStore !== localStore);
+  const localStore = getRoutineStore(scopedHost, 'hostownzzzzzzzzzzzzl56od73');
+  const studioStore = getRoutineStore(scopedHost, 'studiozzzzzzzzzzzzzzzzzzzz');
+  t.ok('手元の ID を省いても同じ store、ほかのホストは別の store', getRoutineStore(scopedHost) === localStore && studioStore !== localStore);
   await Promise.all([localStore.refresh(), studioStore.refresh()]);
-  t.ok('一覧は混ざらない（local・studio に分かれて読む）', localStore.list().map((r) => r.id).join() === 'r_local' && studioStore.list().map((r) => r.id).join() === 'r_studio'
-    && scopedCalls.some(([h, op]) => h === 'local' && op === 'routines.list') && scopedCalls.some(([h, op]) => h === 'studio' && op === 'routines.list'), JSON.stringify(scopedCalls));
-  routineStoreEvent(scopedHost, { type: 'routinesChanged', hostId: 'studio', routine: { id: 'r_s2', name: 'remote only' } });
+  t.ok('一覧は混ざらない（local・studio に分かれて読む）', localStore.list().map((r) => r.id).join() === 'r_local' && studioStore.list().map((r) => r.id).join() === 'r_studiozzzzzzzzzzzzzzzzzzzz'
+    && scopedCalls.some(([h, op]) => h === 'hostownzzzzzzzzzzzzl56od73' && op === 'routines.list') && scopedCalls.some(([h, op]) => h === 'studiozzzzzzzzzzzzzzzzzzzz' && op === 'routines.list'), JSON.stringify(scopedCalls));
+  routineStoreEvent(scopedHost, { type: 'routinesChanged', hostId: 'studiozzzzzzzzzzzzzzzzzzzz', routine: { id: 'r_s2', name: 'remote only' } });
   t.ok('hostId 付きの routinesChanged はそのホストだけへ当てる', studioStore.list().length === 2 && localStore.list().length === 1);
   routineStoreEvent(scopedHost, { type: 'routinesChanged', routine: { id: 'r_l2', name: 'local only' } });
   t.ok('hostId の無い routinesChanged は手元だけへ当てる', localStore.list().length === 2 && studioStore.list().length === 2);

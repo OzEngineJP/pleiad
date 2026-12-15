@@ -121,7 +121,7 @@ test('opening the storage setting goes to Plus\'s plus-storage item inside the f
 test('opening billing for a named organization goes to that organization\'s destination, not to the frame\'s billing item of another one', async () => {
   const owner = (id: string) => ({ id, kind: 'organization', role: 'owner' });
   const loadSession = vi.fn(async () => ({ manifest: { api: { settings: 1 } }, tenant: owner('tenant-a'),
-    account: { appApi: { settings: 1 }, billingEnabled: true, tenants: [{ id: 'tenant-p', kind: 'personal', role: 'owner' }, owner('tenant-a'), owner('tenant-new')] } }));
+    account: { appApi: { settings: 1 }, billingEnabled: true, tenants: [{ id: 'tenant-p', kind: 'personal', own: true, role: 'owner' }, owner('tenant-a'), owner('tenant-new')] } }));
   const asked: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(url); return { ok: false, status: 503 }; }));
   const { frame, store } = startFrame({ loadSession });
@@ -161,6 +161,7 @@ test('profileChanged drops an invalid name and does nothing while signed out', (
 });
 
 test('viewing another host does not alter the URL hash, browser history, or back navigation', async () => {
+  const hostId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
   const pushSpy = vi.spyOn(history, 'pushState');
   const replaceSpy = vi.spyOn(history, 'replaceState');
   const applied: Array<{ area: string; path: string[] }> = [];
@@ -168,7 +169,7 @@ test('viewing another host does not alter the URL hash, browser history, or back
   const frame = setupFrame(store, {
     setSidebar: vi.fn(),
     getSettings: () => ({ isOpen: () => false, open: () => true, close() {} }),
-    getNativeView: () => ({ current: () => ({ channelId: 'c_remote', hostId: 'studio' }), setTab: vi.fn(), go: vi.fn() }),
+    getNativeView: () => ({ current: () => ({ channelId: 'c_remote', hostId }), setTab: vi.fn(), go: vi.fn() }),
     getNativeNavigation: () => ({
       applyRoute: async (route: { area: string; path: string[] }) => {
         applied.push(route);
@@ -183,7 +184,7 @@ test('viewing another host does not alter the URL hash, browser history, or back
   const pushCount = pushSpy.mock.calls.length;
   const replaceCount = replaceSpy.mock.calls.length;
 
-  frame.noteNative({ channelId: 'c_remote', hostId: 'studio' } as never);
+  frame.noteNative({ channelId: 'c_remote', hostId } as never);
   expect(location.hash).toBe(hashBefore);
   expect(pushSpy.mock.calls.length).toBe(pushCount);
   expect(replaceSpy.mock.calls.length).toBe(replaceCount);

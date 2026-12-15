@@ -5,7 +5,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES, decodeBundle } from '../../core/remote/static-bundle.mjs';
+import { BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES } from '../../core/remote/static-bundle.mjs';
+import { decodeBundle } from '../lib/static-bundle.mjs';
 import { summarize } from '../lib/react-perf-results.mjs';
 import { startPerfTrace } from '../lib/react-perf-trace.mjs';
 

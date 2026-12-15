@@ -8,6 +8,7 @@
 import '../lib/source-read-guard.cjs';
 import fs from "node:fs";
 import path from "node:path";
+import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
 const [dir, cwd] = process.argv.slice(2);
 if (!dir || !cwd) throw new Error("usage: node history-window-seed.mjs <data dir> <cwd>");
@@ -64,16 +65,16 @@ fs.writeFileSync(path.join(dir, "conversations", `${other}.json`), JSON.stringif
   { ...messages[1], text: otherMarkdown, toolCalls: undefined },
 ] }));
 fs.writeFileSync(path.join(dir, "conversations", `${child}.json`), JSON.stringify({ messages: [{ ...messages[0], text: 'Delegated conversation message' }] }));
-fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify({
+writeConversationIndex(dir, {
   [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: `n-${ID}`, base: messages.length },
   [other]: { segments: [{ backend: "fake", nativeId: `n-${other}` }], info: otherInfo, backend: "fake", nativeId: `n-${other}`, base: 2 },
   [child]: { segments: [{ backend: 'fake', nativeId: `n-${child}` }], info: childInfo, backend: 'fake', nativeId: `n-${child}`, base: 1 },
-}));
-fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({
+});
+writeSessions(dir, {
   [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
   [other]: { backend: "fake", title: otherInfo.title, cwd, createdAt: start, lastModified: info.lastModified - 1 },
   [child]: { backend: 'fake', title: childInfo.title, cwd, createdAt: start, lastModified: info.lastModified - 2, delegation: { parentSessionId: ID } },
-}));
+});
 fs.writeFileSync(path.join(dir, "presents", `${ID}.jsonl`), presents.map(p => JSON.stringify(p)).join("\n") + "\n");
 fs.writeFileSync(path.join(dir, "fake-subagents.json"), JSON.stringify({
   [`n-${ID}`]: [{ id: "fake-agent-old", toolUseId: "toolu_old_sub", status: "completed", startedAt: messages[1].at, endedAt: messages[1].at }],

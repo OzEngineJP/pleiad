@@ -22,7 +22,7 @@ export function wireConversation() {
     historyActions: app.historyActions, handoffActions: app.handoffActions, historyBrowser: app.historyBrowser,
   } = createHistoryRequests({
     approvals: app.approvals, requestHost: app.requestHost,
-    hostForRequest: (command, args) => app.hostRouter?.hostForRequest(command, args) ?? 'local',
+    hostForRequest: (command, args) => app.hostRouter.hostForRequest(command, args),
   }));
   ({
     historyBodies: app.historyBodies, updateHeaderEntry: app.updateHeaderEntry, setRemoteOrigin: app.setRemoteOrigin, startForkPending: app.startForkPending,
@@ -56,7 +56,6 @@ export function wireConversation() {
   // ほかのホストのエージェントの一覧（入力欄はメインのホストのエージェント・モデルを出す。web/host-agents.mjs）
   app.hostAgents = createHostAgents({
     request: (command, args) => app.requestHost(command, args),
-    normalizeHost: (hostId) => app.hostRouter?.normalizeHost(hostId) ?? (!hostId || hostId === 'local' ? 'local' : hostId),
     onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); },
   });
   app.state = {

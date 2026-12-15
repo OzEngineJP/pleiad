@@ -1181,9 +1181,7 @@
     "codexUnavailable": "使用枠を取得できません。API 接続や未対応の接続先では表示されません。",
     "claudeUnavailable": "使用枠を取得できません。API 接続・権限不足・未対応の CLI では表示されません。",
     "authChanged": "認証状態が変わりました。更新してください。",
-    "fetchFailed": "取得に失敗しました。ログイン状態を確認し、しばらくして更新してください。",
-    "migrated": "Claude の使用量の記録を、会話の累計からターンの分へ直しました（直した {{fixed}} 件・結び付かない {{unlinked}} 件・候補が複数 {{ambiguous}} 件。元の値は usage.v1-backup.json）",
-    "migrateFailed": "Claude の使用量の記録を直せませんでした。記録は元のままです:"
+    "fetchFailed": "取得に失敗しました。ログイン状態を確認し、しばらくして更新してください。"
   },
   "conversations": {
     "deleteSent": "送信済みのセッションは削除できません",
@@ -1238,10 +1236,9 @@
   "data": {
     "schemaUnreadable": "保存データの形式を確認できません。data-schema.json を確認してください。",
     "schemaMismatch": "この保存データは別の形式です。対応する新しい Pleiad を使用してください。データは変更していません。",
+    "schemaTooOld": "この保存データは Pleiad {{version}} より前の版で作られたもので、この版では移行できません。Pleiad {{version}} を一度インストールして起動し、データを移行してから、この版へ更新してください。データは変更していません。",
     "migrationFailed": "保存データを新しい形式へ移行できませんでした（{{reason}}）。起動を停止しました。データ置き場と移行前の写しを保管し、原因を解消してから再起動するか、サポートへ連絡してください。",
     "migrated": "保存データを新しい形式（SQLite）へ移行しました。移行前の写しは {{backup}} にあります。",
-    "devinCandidatesRemoved": "委譲の自動選択の段から Devin の候補を {{count}} 件外しました（Devin のモデル名が CLI の選択肢どおりに変わったため。新しい一覧から選び直してください）。",
-    "devinCandidatesFailed": "委譲の自動選択の段から Devin の候補を外せませんでした。次の起動でやり直します:",
     "settingScopesMigrated": "設定を範囲ごと（アカウント {{account}} 件・この PC {{host}} 件・フォルダー {{folders}} 件）に分けて保存しました。効いている値は変わりません。",
     "settingScopesImported": "前の版で変えた設定を、この PC の設定として取り込みました。",
     "settingScopesFailed": "設定を範囲ごとに分けて保存できませんでした。今の設定のまま起動し、次の起動でやり直します:",
@@ -1420,10 +1417,6 @@
       "badEffortKey": "「{{level}}」の思考の強さの対象が不正です（行の既定は *、あとは backend:model）: {{key}}",
       "badEffort": "「{{level}}」の思考の強さが不正です（low・medium・high・xhigh・max、会話の既定に従うなら空）: {{value}}",
       "stale": "別の画面で変更済みのため、保存しませんでした"
-    },
-    "key": {
-      "unknownService": "委譲先の自動選択で知らないサービスです: {{service}}",
-      "invalid": "キーの形が不正です（空白を含まない 500 文字まで）"
     },
     "retry": {
       "badCandidate": "候補の形が不正です（backend:model）",

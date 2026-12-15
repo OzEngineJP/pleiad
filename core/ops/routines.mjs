@@ -62,6 +62,7 @@ const agentGuarded = (ctx, plan) => ctx.principal?.by === 'agent' && plan.rows.s
 
 export const routineOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.rotateSecret', summary: D('rotateSecret', 'summary'), risk: 'human-only',
     input: z.object({ routineId: routineId('rotateSecret') }),
     output: z.object({ secret: z.string() }), humanSecretOutput: true,
@@ -70,6 +71,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'routines.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ routines: z.array(routineRow) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'list'] } },
@@ -81,6 +83,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'routines.get', summary: D('get', 'summary'), risk: 'read',
     input: z.object({ routineId: routineId('get') }),
     output: routineRow,
@@ -93,6 +96,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.create', summary: D('create', 'summary'), risk: 'write',
     riskReason: 'A new routine only stores a definition: a trigger, an instruction and a bot to run it. It runs in the approval mode it is given (by default the bot\'s own; only a person can raise a bot\'s mode, bots.setMode). A human can create one from the screen, so an agent is treated the same unless it is an AI creating work that will run unattended: riskOf raises that to guarded, and the card shows the mode it will run in',
     input: z.object({
@@ -123,6 +127,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.update', summary: D('update', 'summary'), risk: 'write',
     riskReason: 'Changing the name, the bot, the channel, the wait for approval or the notifications, or narrowing the trigger (fewer runs), the mode or the scope, only changes a definition. Raising the frequency, strengthening the mode or widening the conversations an event trigger watches is raised to guarded by riskOf, and so is an AI rewriting the instruction (it runs unattended, and text from outside could rewrite it) or making the notifications quieter (it could then run without a person hearing of it)',
     input: z.object({
@@ -151,6 +156,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.pause', summary: D('pause', 'summary'), risk: 'write',
     riskReason: 'Pausing only narrows what runs: the routine stops firing until it is resumed. A run already going is not stopped (use channels.stopThread)',
     input: z.object({ routineId: routineId('pause') }),
@@ -160,6 +166,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.resume', summary: D('resume', 'summary'), risk: 'guarded',
     input: z.object({ routineId: routineId('resume'), reason: z.string().max(500).optional().describe(D('resume', 'reason')) }),
     output: routineRow,
@@ -173,6 +180,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.run', summary: D('run', 'summary'), risk: 'guarded',
     input: z.object({
       routineId: routineId('run'),
@@ -190,6 +198,7 @@ export const routineOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'routines.delete', summary: D('delete', 'summary'), risk: 'guarded',
     input: z.object({ routineId: routineId('delete'), reason: z.string().max(500).optional().describe(D('delete', 'reason')) }),
     output: z.object({ routineId: z.string(), deleted: z.boolean() }),

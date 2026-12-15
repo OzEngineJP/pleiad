@@ -1,7 +1,8 @@
 // web/session-search-merge.mjs: ホストをまたぐ検索のまとめ（並び・続きの位置・届かなかったホスト・打ち切り）。DOM も通信も使わない。
 import assert from 'node:assert/strict';
+import { placeKey } from '../../web/host-ref.mjs';
 import {
-  newHostPage, unreachedPage, appendHostResult, hostsToFetch, mergeSearchPage, fetchHostPage, fillHostPages, rowKey,
+  newHostPage, unreachedPage, appendHostResult, hostsToFetch, mergeSearchPage, fetchHostPage, fillHostPages,
   HOST_STATES, HOST_SEARCH_TIMEOUT_MS,
 } from '../../web/session-search-merge.mjs';
 
@@ -52,7 +53,6 @@ export default async function (t) {
   t.ok('同じ名前が 2 つあるホストの組は受けない', (() => { try { mergeSearchPage([newHostPage('a'), newHostPage('a')], { limit: 1 }); return false; } catch (e) { return e instanceof TypeError; } })());
   t.ok('limit・sort が壊れていれば TypeError', ['x', 0, 1.5].every((limit) => { try { mergeSearchPage([], { limit }); return false; } catch (e) { return e instanceof TypeError; } })
     && (() => { try { mergeSearchPage([], { limit: 1, sort: 'old' }); return false; } catch (e) { return e instanceof TypeError; } })());
-  t.ok('rowKey は 2 つの欄の組（つないだだけの文字列にしない）', rowKey('a', 'b\u0000c') !== rowKey('a\u0000b', 'c') || rowKey('a', 'x') !== rowKey('b', 'x'));
 
   // ---- 新しい順（recent）
   {
@@ -130,14 +130,14 @@ export default async function (t) {
     for (const limit of [1, 2, 3, 7, 50]) {
       const make = (prefix, n, seed) => Array.from({ length: n }, (_, i) => row(`${prefix}${i}`, 1000 + ((i * seed) % 17) * 10, (i * seed) % 5));
       const hosts = {
-        a: fakeHost(make('a', 11, 7), { sort }),
-        b: fakeHost(make('b', 5, 3), { sort }),
-        c: fakeHost(make('a', 4, 5), { sort }),   // a と同じ sessionId を持つ別のホスト（引っ越しで写した記録）
-        d: fakeHost([], { sort }),
+        ['a'.repeat(26)]: fakeHost(make('a', 11, 7), { sort }),
+        ['b'.repeat(26)]: fakeHost(make('b', 5, 3), { sort }),
+        ['c'.repeat(26)]: fakeHost(make('a', 4, 5), { sort }),   // a と同じ sessionId を持つ別のホスト（引っ越しで写した記録）
+        ['d'.repeat(26)]: fakeHost([], { sort }),
       };
       const { all, last } = await drain(hosts, { sort, limit });
-      const keys = all.map((r) => rowKey(r.hostId, r.sessionId));
-      const want = Object.entries(hosts).flatMap(([hostId, h]) => h.sorted.map((r) => rowKey(hostId, r.sessionId)));
+      const keys = all.map((r) => placeKey(r.hostId, r.sessionId));
+      const want = Object.entries(hosts).flatMap(([hostId, h]) => h.sorted.map((r) => placeKey(hostId, r.sessionId)));
       t.ok(`頁送り(${sort}, limit ${limit}): 2 回出さない・飛ばさない`, new Set(keys).size === keys.length && keys.length === want.length && want.every((k) => keys.includes(k)), `${keys.length}/${want.length}`);
       for (const [hostId, h] of Object.entries(hosts)) {
         const mine = all.filter((r) => r.hostId === hostId).map((r) => r.sessionId).join();
@@ -148,7 +148,7 @@ export default async function (t) {
         const better = sort === 'recent'
           ? (x, y) => y.lastModified - x.lastModified || (x.hostId < y.hostId ? -1 : x.hostId > y.hostId ? 1 : 0) || (x.sessionId < y.sessionId ? -1 : 1)
           : (x, y) => y.score - x.score || y.lastModified - x.lastModified || (x.hostId < y.hostId ? -1 : x.hostId > y.hostId ? 1 : 0) || (x.sessionId < y.sessionId ? -1 : 1);
-        const global = Object.entries(hosts).flatMap(([hostId, h]) => h.sorted.map((r) => ({ ...r, hostId }))).sort(better).map((r) => rowKey(r.hostId, r.sessionId));
+        const global = Object.entries(hosts).flatMap(([hostId, h]) => h.sorted.map((r) => ({ ...r, hostId }))).sort(better).map((r) => placeKey(r.hostId, r.sessionId));
         t.ok(`頁送り(${sort}, limit ${limit}): 全部を混ぜて並べ直した順と同じ`, JSON.stringify(keys) === JSON.stringify(global));
       }
       t.ok(`頁送り(${sort}, limit ${limit}): 最後は続きが無く、total は各ホストの和`, last.hasMore === false && last.total === want.length && last.pages.every((p) => p.done));

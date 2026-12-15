@@ -6,6 +6,7 @@ import { defineOp } from './registry.mjs';
 export const probeOps = [
   // 関所を緩める側の操作の代役。承認なしのモードの会話では通り、承認が要る会話では NEEDS_APPROVAL、束縛されない呼び出しでは NEEDS_UI
   defineOp({
+    whenStopped: 'wake',
     id: 'probe.guarded',
     summary: 'agent:ops.probe.guarded.summary',
     risk: 'guarded',
@@ -16,6 +17,7 @@ export const probeOps = [
   }),
   // human-only の代役。画面（人間）だけが呼べ、agent の一覧・list_ops には出ない
   defineOp({
+    whenStopped: 'wake',
     id: 'probe.humanOnly',
     summary: 'agent:ops.probe.humanOnly.summary',
     risk: 'human-only',

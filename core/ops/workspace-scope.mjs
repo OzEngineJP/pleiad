@@ -23,6 +23,7 @@
 import { agentT } from '../i18n.mjs';
 import { OpError } from './registry.mjs';
 import { matchesSearch, searchTerms } from '../notifications.mjs';
+import { inWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 
 /**
  * 共有ホストのメンバー（持ち主ではない人・その人のターンで動く AI）に許す書く操作の領域。
@@ -204,8 +205,8 @@ const MEMBER_UNCHECKED_OPS = new Set(['call.leave']);
  * @param {string} [o.locale]
  */
 export function createBelongingsScope({ workspaceId, enforce, belongings, sessionInWorkspace, memberUid = null, viewer = memberUid, locale }) {
-  const ws = workspaceId ?? null;
-  const same = (value) => (value ?? null) === ws;
+  const ws = storedWorkspace(workspaceId);
+  const same = (value) => inWorkspace({ workspaceId: value }, ws);
   const botVisible = (bot) => Boolean(bot) && (bot.plain === true || same(bot.workspaceId));
   const member = typeof memberUid === 'string';
   const channelVisible = (channel) => Boolean(channel) && same(channel.workspaceId) && (channel.kind === 'direct' ? channelHasPerson(channel, viewer) : !member || channelHasPerson(channel, memberUid));

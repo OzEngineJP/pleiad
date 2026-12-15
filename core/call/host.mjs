@@ -135,7 +135,7 @@ export function createCallHost({ db, botHost, replyRoute, enabled, voice, hostIn
   const transcript = createCallTranscript({ voiceSeat: rooms.voiceSeat, publishRow: rooms.publishRow,
     publishTranscription: rooms.publishTranscription, appendFinal: journal.appendFinal, markGap: journal.markGap,
     onHumanFinal: row => bots.onHumanFinal(row), onHumanDrop: callId => bots.onHumanDrop(callId) });
-  const bots = botHost.createCallBots({ rooms, transcript, voice, replyRoute, t });
+  const bots = botHost.createCallBots({ rooms, transcript, voice, replyRoute, t, log });
 
   async function list(ws) {
     const people = ws ? await Promise.resolve(directory(ws)).catch(() => null) : [];

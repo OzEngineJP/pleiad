@@ -66,7 +66,7 @@ function fakeWs() {
   ws.hello = (target) => ws.emit('message', Buffer.from(JSON.stringify({ t: 'hello', target })), false);
   ws.msg = (o) => ws.emit('message', Buffer.from(JSON.stringify(o)), false);
   ws.frames = (voiced, n) => { for (let i = 0; i < n; i++) ws.emit('message', toneFrame(voiced), true); };
-  /** 1 つの発話（声 8 枚 → 無音）。ノートテイカーと同じ切り方（NOTES_CUT）で 1 つの確定になる長さ */
+  /** 1 つの発話（声 8 枚 → 無音 16 枚）。余裕を持って確定させる */
   ws.speak = () => { ws.frames(false, 3); ws.frames(true, 8); ws.frames(false, 16); };
   return ws;
 }
@@ -123,11 +123,11 @@ async function testTranscript(t) {
   t.ok('途中は配信のみ', await waitFor(() => live().rows.length === 1) && !calls('appendFinal').length);
   const partial = live().rows[0];
   results.push({ text: 'second' });
-  b.speak();
+  b.frames(false, 3); b.frames(true, 8); b.frames(false, 7);
   a.msg({ t: 'mute', on: true });
   await clock.flush();
   const [first, second] = live().rows;
-  t.ok('同時発話。名簿・開始時刻・行番号は保ち、確定だけを各1回渡す',
+  t.ok('同時発話。無音 500ms の区切りで確定し、名簿・開始時刻・行番号は保ち、確定だけを各1回渡す',
     first.phase === 'final' && first.id === partial.id && first.rev > partial.rev && first.at === 300
     && first.speaker.id === 'owner' && first.speaker.name === 'A' && first.speaker.avatarVersion === 3
     && second?.phase === 'final' && second.speaker.id === other.uid && first.id !== second.id
@@ -275,7 +275,9 @@ async function testCallBots(t, dir) {
   });
   let route = normal;
   const translate = i18n.getFixedT('en');
+  const failures = [];
   const createTurns = voice => createCallBots({
+    log(event, fields) { failures.push({ event, ...fields }); },
     t: translate,
     replyRoute: () => route,
     rooms, transcript, voice, now: clock.now,
@@ -446,6 +448,44 @@ async function testCallBots(t, dir) {
   await human('unavailable');
   t.ok('モデル停止中もエージェントを起こさない', available === false && !agents
     && turns.live(callId).bots[0].fallback?.reason === 'key' && replies().length === beforeFailure);
+  t.ok('上限とモデル停止は再試行しない', failures.map(f => f.code).join() === 'credit_exhausted,model_unavailable');
+  const bodies = [];
+  route.fetchImpl = async (_, { body }) => {
+    bodies.push(body);
+    if (bodies.length === 1) return new Response('private body', { status: 502 });
+    return new Response('data: {"choices":[{"delta":{"content":"Recovered."}}]}\n\ndata: [DONE]\n\n');
+  };
+  await human('retry-success');
+  const failure = failures.at(-1);
+  t.ok('502 は同じ依頼を一度やり直し、成功した返事だけを話す', bodies.length === 2 && bodies[0] === bodies[1]
+    && replies().length === beforeFailure + 1 && replies().at(-1).text === 'Recovered.');
+  t.ok('失敗の記録は本文を含まない', failure.event === 'call.reply_failed' && failure.callId === callId
+    && failure.botId === bot.id && failure.turnId > 0 && failure.kind === 'reply' && failure.status === 502
+    && failure.attempt === 1 && failure.elapsedMs >= 0 && !/private body|retry-success/.test(JSON.stringify(failure)));
+  for (const cancelAt of [1, 2]) {
+    let attempts = 0;
+    route.fetchImpl = async () => {
+      if (++attempts === cancelAt) sockets[1].msg({ t: 'speech' });
+      return new Response(null, { status: 504 });
+    };
+    await human('cancel-' + cancelAt);
+    t.ok('割り込み後は再試行も定型文もなし ' + cancelAt, attempts === cancelAt && replies().length === beforeFailure + 1);
+    turns.onHumanDrop(callId);
+  }
+  let closed = false;
+  route.fetchImpl = async () => {
+    sockets[1].msg({ t: 'speech' });
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Late."}}]}\n\n'));
+      },
+      cancel() { closed = true; },
+    }));
+  };
+  await human('late-success');
+  await clock.flush();
+  t.ok('割り込み後に届いた成功の返事は話さず受信を閉じる', closed && replies().length === beforeFailure + 1);
+  turns.onHumanDrop(callId);
   let output;
   const body = new ReadableStream({ start(controller) { output = controller; } });
   route.fetchImpl = async () => new Response(body);
@@ -541,17 +581,28 @@ async function testCallBots(t, dir) {
     mock.timers.reset();
     sockets[1].hold = false;
   }
-  for (const status of [401, 402, 403, 500, 0, 200]) {
+  for (const status of [400, 401, 402, 403, 500, 429, 0, 'timeout', 200]) {
+    const offset = failures.length;
+    const spoken = audio.length;
+    let attempts = 0;
     route = { endpoint: { kind: 'openrouter', authorization: async () => '', baseUrl: 'https://example.invalid' },
       fetchImpl: async () => {
+        attempts++;
+        if (status === 'timeout') throw new DOMException('', 'TimeoutError');
         if (!status) throw new Error();
         return new Response('data: {"error":{}}\n\ndata: [DONE]\n\n', { status });
       } };
     const count = replies().length;
     await human('retry-' + status);
     const fallback = turns.live(callId).bots[0].fallback;
-    t.ok('生成失敗時にエージェントを起こさない ' + status, !agents && replies().length === count &&
-      ([401, 402, 403].includes(status) ? fallback?.reason === 'key' : fallback === undefined));
+    const retry = [500, 429, 0, 'timeout'].includes(status);
+    t.ok('一時的な失敗だけ一度やり直し、毎回記録 ' + status, attempts === (retry ? 2 : 1)
+      && failures.slice(offset).map(f => f.attempt).join() === (retry ? '1,2' : '1'));
+    const keyError = [401, 402, 403].includes(status);
+    t.ok('鍵のエラー以外は再試行の有無によらず定型文を読み上げて残す ' + status, !agents && replies().length === count + Number(!keyError)
+      && (keyError || (audio.length > spoken && replies().at(-1).phase === 'final'
+        && replies().at(-1).text === translate('channels:call.v2.bot.replyFailed'))) &&
+      (keyError ? fallback?.reason === 'key' : fallback === undefined));
   }
   route = normal;
   const previous = replies().length;

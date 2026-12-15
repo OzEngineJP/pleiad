@@ -15,7 +15,6 @@ const nativeImplementations = {
   'web/ui/components/Dialog.tsx': ['dialog'],
   'web/ui/components/Checkbox.tsx': ['input', 'checkbox'],
   'web/ui/components/Switch.tsx': ['switch'],
-  'web/controls/checkbox.mjs': ['input', 'checkbox'],
 };
 
 const text = node => node && (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) ? node.text : undefined;
@@ -142,7 +141,7 @@ export function webUiFindings(file, content, retained = false) {
 
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const name = member(node);
-        if (domMembers.has(name) && !(file === 'web/controls/checkbox.mjs' && name === 'createElement')) dom(name);
+        if (domMembers.has(name)) dom(name);
         // Count access, including taking a reference before calling it.
         if (name === 'cmd' && !isCommandLayer) add('command injected');
         if (text(node.expression) === 'document' && ['body', 'head', 'documentElement'].includes(name)) dom('document.' + name);

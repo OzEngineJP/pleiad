@@ -12,7 +12,7 @@ export default async function (t) {
   const guestOrganization = 'aabbccdd-0000-4000-8000-0123456789ae';
   const guestTenant = { id: guestOrganization, kind: 'organization', role: 'guest' };
   const tenants = [
-    { id: personal, kind: 'personal', role: 'owner' },
+    { id: personal, kind: 'personal', role: 'owner', own: true },
     { id: memberOrganization, kind: 'organization', role: 'member' },
     { id: team, kind: 'organization', role: 'admin', name: 'Production team' },
   ];
@@ -65,8 +65,8 @@ export default async function (t) {
     ['false', { storageEnabled: false }], ['古い Plus（欄が無い）', {}], ['null', null], ['文字列', { storageEnabled: 'true' }],
     ['数', { storageEnabled: 1 }], ['読み取りの失敗', new Error('offline')],
   ]) assert.equal(await storageRow(account), false, `デスクトップ: ${label}`);
-  assert.equal((await plusSettingsNavigation(client([{ id: personal, kind: 'personal', role: 'member' }]))).storageEnabled, true);
-  assert.equal((await plusSettingsNavigation(client([{ id: personal, kind: 'personal' }]))).storageEnabled, true);
+  assert.equal((await plusSettingsNavigation(client([{ id: personal, kind: 'personal', role: 'member', own: true }]))).storageEnabled, true);
+  assert.equal((await plusSettingsNavigation(client([{ id: personal, kind: 'personal', own: true }]))).storageEnabled, true);
   assert.equal((await plusSettingsNavigation(client([guestTenant]))).storageEnabled, false);
   assert.equal((await plusSettingsNavigation(client([]))).storageEnabled, false);
   const browserRow = (account, tenant = session.tenant) => browserNavigation({ ...session, tenant, account: { ...session.account, ...account } }).storageEnabled;
@@ -74,7 +74,7 @@ export default async function (t) {
   for (const [label, account] of [
     ['false', { storageEnabled: false }], ['古い Plus（欄が無い）', { storageEnabled: undefined }], ['文字列', { storageEnabled: 'true' }],
   ]) assert.equal(browserRow(account), false, `ブラウザー: ${label}`);
-  const onlyMember = { id: personal, kind: 'personal', role: 'member' };
+  const onlyMember = { id: personal, kind: 'personal', role: 'member', own: true };
   assert.equal(browserRow({ tenants: [onlyMember] }, onlyMember), true);
   assert.equal(browserRow({ tenants: [guestTenant] }, guestTenant), false);
   assert.equal(browserRow({ tenants: [] }, null), false);

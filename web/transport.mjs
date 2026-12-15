@@ -1,5 +1,7 @@
+import { isHostId } from './host-ref.mjs';
 import { createSlowClient } from './slow-client.mjs';
 import { createPlusHostTransport } from './plus-host-transport.mjs';
+import { ownPersonalTenant } from './workspace-key.mjs';
 
 /**
  * Workspace data uses the host's authenticated HTTP channel.
@@ -134,7 +136,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
       const tenant = (requested ? account.tenants.find(item => item.id === requested.toLowerCase()) : null)
         ?? (savedWorkspace ? account.tenants.find(item => item.id === savedWorkspace) : null)
         ?? account.tenants.find(item => item.id === account.preferredTenant)
-        ?? account.tenants.find(item => item.kind === 'personal') ?? account.tenants[0];
+        ?? ownPersonalTenant(account.tenants) ?? account.tenants[0];
       if (uid && tenant?.id) {
         try { workspaceStorage()?.setItem(PLUS_WORKSPACE_KEY, JSON.stringify({ uid, tenantId: tenant.id })); } catch {}
       }
@@ -191,15 +193,18 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
  * The local host uses the main transport generation; remote hosts use their own hostConnection
  * so capabilities from one host never overwrite another host's capabilities.
  */
-export function createHostStartupOperations({ request, transport, hostConnections = null }) {
+export function createHostStartupOperations({ request, transport, hostConnections = null, ownHostId = () => transport.helloHostId ?? '' }) {
   const byHost = new Map();
+  const isOwn = (hostId) => !hostId || hostId === ownHostId();
   return {
-    async hostCapabilities(apply, hostId = 'local') {
-      if (!hostId || hostId === 'local') {
+    async hostCapabilities(apply, hostId = null) {
+      if (isOwn(hostId)) {
         const generation = transport.generation;
         const capabilities = await request('hostCapabilities');
         if (transport.connected && transport.generation === generation) {
-          byHost.set('local', capabilities ?? null);
+          // 自分のホストの ID は、能力の hostId（hello と同じ値）か hello から。どちらも無ければ覚えない
+          const own = capabilities?.hostId || ownHostId();
+          if (own) byHost.set(own, capabilities ?? null);
           apply?.(capabilities);
         }
         return capabilities;
@@ -214,9 +219,10 @@ export function createHostStartupOperations({ request, transport, hostConnection
       }
       return capabilities;
     },
-    capabilitiesFor(hostId = 'local') {
-      const key = !hostId || hostId === 'local' ? 'local' : hostId;
-      if (key !== 'local') {
+    capabilitiesFor(hostId = null) {
+      const key = isOwn(hostId) ? ownHostId() : hostId;
+      if (!key) return null;
+      if (!isOwn(key)) {
         const live = hostConnections?.capabilitiesOf?.(key);
         if (live) return live;
       }
@@ -235,12 +241,14 @@ export function createHostStartupOperations({ request, transport, hostConnection
  *   message: (key: string) => string,
  *   canSend: (command: string, args: Record<string, unknown>) => boolean,
  *   fetchBulk: (url: string, noteBytes?: (bytes: number) => void) => Promise<unknown>,
+ *   onHostChanged?: () => void,
  *   onReply?: (reply: { command: string, args: Record<string, any>, ms: number, bytes: number, bulk: boolean }) => void
  * }} options
  */
-export function createTransport({ message, canSend, fetchBulk, onReply = null }) {
+export function createTransport({ message, canSend, fetchBulk, onHostChanged, onReply = null }) {
   let connection = null;
   let readyFrame = null;
+  let helloHostId = null; // 接続の hello が名乗った、つないだホスト自身の ID。つなぎ直しの間も覚えておく
   let sequence = 0;
   let generation = 0;
   const pending = new Map();
@@ -276,7 +284,16 @@ export function createTransport({ message, canSend, fetchBulk, onReply = null })
     if (connection !== opened) return;
     const frame = JSON.parse(data);
     if (frame.kind !== 'response') {
-      if (frame.kind === 'ready') readyFrame = frame;
+      if (frame.kind === 'ready') {
+        // 自分の ID が変わったら、古い持ち主・未読・パネルの表へ新しい接続の出来事を流さない。
+        if (onHostChanged && helloHostId && isHostId(frame.hostId) && helloHostId !== frame.hostId) {
+          disconnect();
+          onHostChanged();
+          return;
+        }
+        readyFrame = frame;
+        if (isHostId(frame.hostId)) helloHostId = frame.hostId;
+      }
       for (const listener of listeners) listener(frame, opened.generation);
       if (frame.kind === 'ready') notifyStatus();
       return;
@@ -316,6 +333,7 @@ export function createTransport({ message, canSend, fetchBulk, onReply = null })
     get generation() { return generation; },
     get connected() { return connection?.socket.readyState === WebSocket.OPEN; },
     get ready() { return readyFrame; },
+    get helloHostId() { return helloHostId; },
     close() { connection?.socket.close(); },
     /** @param {(frame: any, generation: number) => void} listener */
     subscribe(listener) {
@@ -377,8 +395,9 @@ export function createClientTransport({ document = globalThis.document, location
   // 起動は必ず入口（web/client-wire/frame.mjs の enterPlus）を通るので、入口の判定まで quiet でない読み込みを待たせる
   const plusBrowser = startup ? createPlusBrowserTransport(startup.content, location, send, { entrance: true }) : null;
   const watched = (opts) => createTransport({ ...opts, onReply: notifyReply });
-  const plusHost = plusBrowser ? createPlusHostTransport({ createTransport: watched, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
-  const transport = plusHost ?? watched({ ...options, fetchBulk });
+  const onHostChanged = () => location.reload();
+  const plusHost = plusBrowser ? createPlusHostTransport({ createTransport: watched, onHostChanged, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
+  const transport = plusHost ?? watched({ ...options, fetchBulk, onHostChanged });
   replyWatch.relay = Boolean(plusHost) || Boolean(globalThis.window?.plyRemote);
   const slowClient = createSlowClient({
     isConnected: () => transport.connected,

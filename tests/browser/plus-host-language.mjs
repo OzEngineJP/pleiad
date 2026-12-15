@@ -10,7 +10,7 @@ const startingJa = 'クラウドを起動しています · 1 分ほどかかり
 const startingEn = en.composer.place.startingCloud;
 const release = 'a'.repeat(64);
 const startup = `/_app/releases/${release}/startup.json`;
-const tenant = { id: '10000000-0000-0000-0000-000000000001', kind: 'personal', name: 'Personal', role: 'owner' };
+const tenant = { id: '10000000-0000-0000-0000-000000000001', kind: 'personal', own: true, name: 'Personal', role: 'owner' };
 const dataDir = await mkdtemp(path.join(tmpdir(), 'pleiad-plus-host-language-'));
 let host;
 try {

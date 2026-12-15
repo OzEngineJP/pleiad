@@ -7,14 +7,18 @@ import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 export const name = 'notification-inbox-hosts';
 export const title = '受信箱・あなた待ち: 手元のほかにつながっているクラウドのホストの通知を読む（行へ hostId・件数は合計・既読と行き先はそのホストへ）';
 
-const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+// 偽のホストの実 ID（/^[a-z2-7]{26}$/）。ORG は組織のクラウドのホスト、DOWN は読めないホスト
+const ORG = 'cloudorgzzzzzzzzzzzhrk7qn5';
+const DOWN = 'clouddownzzzzzzzzzzzzzzzzz';
+
+const settle =(ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default async function (t) {
   // ---- 受信箱
   const own = [{ id: 'own2', seq: 2, at: 20, kind: 'done', unread: true, target: { sessionId: 's-own' } }, { id: 'own1', seq: 1, at: 10, kind: 'done', unread: false, target: { sessionId: 's-old' } }];
   const org = [{ id: 'org9', seq: 9, at: 30, kind: 'mention', unread: true, target: { channelId: 'c-org', threadId: 't1', postId: 'p1' } }, { id: 'org8', seq: 8, at: 15, kind: 'wait', ask: 'approval', unread: true, target: { sessionId: 's-org' } }];
   const calls = [];
-  let hosts = ['cloud-org'];
+  let hosts = [ORG];
   const rowsOf = rows => args => {
     const found = rows.filter(row => !args.before || row.seq < args.before).slice(0, args.limit);
     return { items: found, unread: rows.filter(row => row.unread).length, waiting: rows.filter(row => row.kind === 'wait').length,
@@ -31,30 +35,30 @@ export default async function (t) {
   inbox.setActive(true);
   await settle();
   t.ok('組織のクラウドのホストの行も、手元の行と合わせて新しい順に出る（その行にはホストの id が付く）',
-    current().items.map(row => row.id).join() === 'org9,own2,org8,own1' && current().items.find(row => row.id === 'org9').hostId === 'cloud-org' && current().items.find(row => row.id === 'own2').hostId === undefined,
+    current().items.map(row => row.id).join() === 'org9,own2,org8,own1' && current().items.find(row => row.id === 'org9').hostId === ORG && current().items.find(row => row.id === 'own2').hostId === undefined,
     current().items.map(row => row.id).join());
   t.ok('件数（左の印）は全部のホストの合計', current().unread === 3 && current().waiting === 1, JSON.stringify([current().unread, current().waiting]));
 
   // 出来事（クラウドのホストの notificationsChanged）で、全部のホストの数を取り直す
   calls.length = 0;
-  inbox.onEvent({ type: 'notificationsChanged', unread: 5, waiting: 5, hostId: 'cloud-org' });
+  inbox.onEvent({ type: 'notificationsChanged', unread: 5, waiting: 5, hostId: ORG });
   await settle(200);
-  t.ok('クラウドのホストの notificationsChanged でも、手元とクラウドの両方を読み直す', calls.some(c => c.at === 'cloud-org') && calls.some(c => c.at === 'local'), JSON.stringify(calls));
+  t.ok('クラウドのホストの notificationsChanged でも、手元とクラウドの両方を読み直す', calls.some(c => c.at === ORG) && calls.some(c => c.at === 'local'), JSON.stringify(calls));
 
   calls.length = 0;
   inbox.markOne('org9');
   await settle();
   t.ok('クラウドのホストの行の既読は、そのホストへ送る（手元へ送らない）',
-    calls.some(c => c.at === 'cloud-org' && c.op === 'notifications.markRead' && c.args.ids?.[0] === 'org9') && !calls.some(c => c.at === 'local' && c.op === 'notifications.markRead'), JSON.stringify(calls));
+    calls.some(c => c.at === ORG && c.op === 'notifications.markRead' && c.args.ids?.[0] === 'org9') && !calls.some(c => c.at === 'local' && c.op === 'notifications.markRead'), JSON.stringify(calls));
   inbox.visit(current().items.find(row => row.id === 'org8'));
-  t.ok('クラウドのホストの行を押すと、そのホストの会話として開く（行き先に hostId が付く）', visited?.sessionId === 's-org' && visited.hostId === 'cloud-org', JSON.stringify(visited));
+  t.ok('クラウドのホストの行を押すと、そのホストの会話として開く（行き先に hostId が付く）', visited?.sessionId === 's-org' && visited.hostId === ORG, JSON.stringify(visited));
   inbox.visit(current().items.find(row => row.id === 'own2'));
   t.ok('手元の行の行き先には hostId を付けない', visited?.sessionId === 's-own' && visited.hostId === undefined, JSON.stringify(visited));
 
   calls.length = 0;
   await inbox.markAllRead();
   await settle();
-  t.ok('すべて既読は、手元とクラウドのホストの両方へ送る', calls.filter(c => c.op === 'notifications.markRead' && c.args.all === true).map(c => c.at).sort().join() === 'cloud-org,local', JSON.stringify(calls));
+  t.ok('すべて既読は、手元とクラウドのホストの両方へ送る', calls.filter(c => c.op === 'notifications.markRead' && c.args.all === true).map(c => c.at).sort().join() === [ORG, 'local'].sort().join(), JSON.stringify(calls));
 
   // 続きの読み込みはホストごとに、そのホストの行の手前から
   const big = Array.from({ length: 30 }, (_, i) => ({ id: `b${30 - i}`, seq: 30 - i, at: 1000 + (30 - i), kind: 'done', unread: true, target: { sessionId: `sb${i}` } }));
@@ -64,13 +68,13 @@ export default async function (t) {
   await settle();
   await inbox.loadMore();
   const more = calls.filter(c => c.op === 'notifications.list' && c.args.before);
-  t.ok('続きは、先があるホストだけ、そのホストの一番古い行の手前から読む（手元の番号と混ぜない）', more.length === 1 && more[0].at === 'cloud-org' && more[0].args.before === 11, JSON.stringify(more));
+  t.ok('続きは、先があるホストだけ、そのホストの一番古い行の手前から読む（手元の番号と混ぜない）', more.length === 1 && more[0].at === ORG && more[0].args.before === 11, JSON.stringify(more));
 
   // クラウドのホストが読めなくても、手元の分は出す
-  hosts = ['cloud-org', 'cloud-down'];
+  hosts = [ORG, DOWN];
   const downStore = createUiStore();
   const partial = createNotificationInbox({
-    store: downStore, hosts: () => ['cloud-down'], openTarget: () => {},
+    store: downStore, hosts: () => [DOWN], openTarget: () => {},
     invoke: async (op, args) => (op === 'notifications.count' ? { unread: 1, waiting: 0 } : rowsOf(own)(args)),
     invokeOn: async () => { throw new Error('host down'); },
   });
@@ -97,13 +101,13 @@ export default async function (t) {
   let state = { openWaits: { items: [], waiting: 0, loaded: false } };
   const wStore = { getState: () => state, setState: fn => { state = { ...state, ...fn(state) }; } };
   const waits = createOpenWaits({
-    store: wStore, hosts: () => ['cloud-org'],
+    store: wStore, hosts: () => [ORG],
     invoke: async (op, args) => { wCalls.push({ at: 'local', op, args }); return { items: [waitRow('wl', 'own')], waiting: 1 }; },
     invokeOn: async (hostId, op, args) => { wCalls.push({ at: hostId, op, args }); return { items: [waitRow('wo', 'org')], waiting: 1 }; },
   });
   await waits.load();
   t.ok('あなた待ちにも、クラウドのホストの待ちが出る（行に hostId・数は合計）',
-    state.openWaits.items.map(row => row.id).join() === 'wl,wo' && state.openWaits.items[1].hostId === 'cloud-org' && state.openWaits.items[0].hostId === undefined && state.openWaits.waiting === 2,
+    state.openWaits.items.map(row => row.id).join() === 'wl,wo' && state.openWaits.items[1].hostId === ORG && state.openWaits.items[0].hostId === undefined && state.openWaits.waiting === 2,
     JSON.stringify(state.openWaits));
   await waits.load();
   t.ok('前に見えていた行（known）は、そのホストの分だけをそのホストへ渡す',
@@ -115,7 +119,7 @@ export default async function (t) {
   const keepStore = { getState: () => state, setState: fn => { state = { ...state, ...fn(state) }; } };
   state = { openWaits: { items: [], waiting: 0, loaded: false } };
   const keeper = createOpenWaits({
-    store: keepStore, hosts: () => ['cloud-org'],
+    store: keepStore, hosts: () => [ORG],
     invoke: async () => ({ items: [], waiting: 0 }),
     invokeOn: async () => { if (down) throw new Error('down'); return { items: [waitRow('wo', 'org')], waiting: 1 }; },
   });

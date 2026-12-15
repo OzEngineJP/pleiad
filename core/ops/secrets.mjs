@@ -67,6 +67,7 @@ const scopeText = (s) => (!s ? null : s === 'all' ? 'all' : s.folders.join(', ')
 
 export const secretOps = [
   defineOp({
+    whenStopped: 'unavailable',
     id: 'secrets.list',
     summary: 'agent:ops.secrets.list.summary',
     risk: 'read',
@@ -81,6 +82,7 @@ export const secretOps = [
 
   // 人が入れる・変える（秘密の値を含む）。画面だけ
   defineOp({
+    whenStopped: 'wake',
     id: 'secrets.save',
     summary: 'agent:ops.secrets.save.summary',
     risk: 'human-only',
@@ -116,6 +118,7 @@ export const secretOps = [
     }),
   }),
   defineOp({
+    whenStopped: 'wake',
     id: 'secrets.import',
     summary: 'agent:ops.secrets.import.summary',
     risk: 'human-only',
@@ -131,6 +134,7 @@ export const secretOps = [
 
   // 変数（秘密でない値。画面にも出す）。AI も足せる
   defineOp({
+    whenStopped: 'wake',
     id: 'secrets.setVariable',
     summary: 'agent:ops.secrets.setVariable.summary',
     risk: 'write',
@@ -161,6 +165,7 @@ export const secretOps = [
 
   // 使い道（環境変数・サイト）。API キー（key-…）は環境変数とメモだけ
   defineOp({
+    whenStopped: 'wake',
     id: 'secrets.setUses',
     summary: 'agent:ops.secrets.setUses.summary',
     risk: 'write',
@@ -203,6 +208,7 @@ export const secretOps = [
   }),
 
   defineOp({
+    whenStopped: 'wake',
     id: 'secrets.delete',
     summary: 'agent:ops.secrets.delete.summary',
     risk: 'write',
@@ -223,6 +229,7 @@ export const secretOps = [
 
   // AI が自分で作った値（サービスに作ったアカウントのパスワードなど）。人の項目の値は替えられない
   defineOp({
+    whenStopped: 'wake',
     id: 'secrets.create',
     summary: 'agent:ops.secrets.create.summary',
     risk: 'guarded',
@@ -294,6 +301,7 @@ export const secretOps = [
     handler: (ctx, args) => mapped(() => ctx.secrets.request(ctx, args)),
   }),
   defineOp({
+    whenStopped: 'unavailable',
     id: 'secrets.answerRequest',
     summary: 'agent:ops.secrets.answerRequest.summary',
     risk: 'human-only',

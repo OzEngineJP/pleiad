@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isModelId, normalizeModels } from '../compat-endpoints.mjs';
 import { issueTicket } from './tickets.mjs';
+import { ownPersonalTenant } from '../../web/workspace-key.mjs';
 import { ACTOR_PROOF_STOP_CODES } from './actor-proofs.mjs';
 
 // AI の料金を払うワークスペースと、使った人を Plus へ送る（料金 v2。billing-workspace-design.md）。
@@ -95,7 +96,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
     if (!fresh && tenants && now() - tenants.at < TENANTS_TTL_MS) return tenants.rows;
     const gen = epoch;
     const reply = await client.request('GET', '/v1/tenants', options);
-    const rows = (reply?.tenants ?? []).map(row => ({ id: row?.id, kind: row?.kind }));
+    const rows = (reply?.tenants ?? []).map(row => ({ id: row?.id, own: row?.own === true }));
     if (gen === epoch) tenants = { at: now(), rows };
     return rows;
   }
@@ -220,7 +221,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
       const wanted = billing.tenantId ?? null;
       if (wanted !== null && !UUID.test(wanted)) throw stop('workspace_unavailable', 'Invalid workspace');
       let rows = await tenantRows(options);
-      let personal = rows.find(row => row?.kind === 'personal')?.id;
+      const personal = ownPersonalTenant(rows)?.id;
       if (!UUID.test(personal ?? '')) throw new Error('Missing Plus model workspace');
       const tenantId = wanted ?? personal;
       const isPersonal = tenantId === personal;

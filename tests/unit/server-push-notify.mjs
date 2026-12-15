@@ -15,7 +15,8 @@ import { createDb } from '../../core/db.mjs';
 import { createCallHost } from '../../core/call/host.mjs';
 import { createPushNotifier } from '../../core/notify/notifier.mjs';
 import { bindAndroidCalls } from '../../web/ui/call/android.mjs';
-import { generateNotifyKey, openNotice, BLOB_BYTES } from '../../core/notify/crypto.mjs';
+import { BLOB_BYTES } from '../../core/notify/crypto.mjs';
+import { generateNotifyKey, openNotice } from '../lib/notify-crypto.mjs';
 import { channelNoticeId } from '../../web/view-address.mjs';
 
 export const name = 'server-push-notify';

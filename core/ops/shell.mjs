@@ -35,6 +35,7 @@ const tail = (text) => {
 
 export const shellOps = [
   defineOp({
+    whenStopped: 'wake',
     id: 'shell.run',
     summary: 'agent:ops.shell.run.summary',
     risk: 'guarded',
@@ -72,6 +73,7 @@ export const shellOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'shell.stop',
     summary: 'agent:ops.shell.stop.summary',
     risk: 'write',
@@ -85,6 +87,7 @@ export const shellOps = [
   }),
 
   defineOp({
+    whenStopped: 'unavailable',
     id: 'shell.skip',
     summary: 'agent:ops.shell.skip.summary',
     risk: 'write',

@@ -1,4 +1,5 @@
 // bot の会話では部屋の一覧が届くまで旧来の音声入力を起動しない。
+import { hostOrOwn, isOwnHost, ownHostIdOrNull, placeKey } from '../host-ref.mjs';
 export function botCallEntry(sidebar, calls, at, sessionId, bot) {
   const peer = sidebar.dmBot(at, null, sessionId) ?? sidebar.dmBot(at, bot?.channelId);
   if (!peer && !bot?.botId) return null;
@@ -20,17 +21,15 @@ export function conversationRoom(channel, threadId, first) {
 }
 
 const same = (a, b) => a.kind === b.kind && a.channelId === b.channelId && a.threadId === b.threadId;
-const key = (at, id) => at === 'local' ? id : at + '\u0000' + id;
+const key = (at, id) => placeKey(at, id);
 
 export function createConversationCalls(host, options, ui) {
   const rooms = new Map();
   const missed = new Map();
   const reads = new Map();
   const listeners = new Set();
-  const canonical = id => {
-    const own = typeof host.ownHostId === 'function' ? host.ownHostId() : host.ownHostId;
-    return !id || id === own ? 'local' : id;
-  };
+  // 通話の部屋の鍵のホスト。ホストを持たない行（自分のホスト自身の通知）は自分のホストの ID
+  const canonical = id => hostOrOwn(id);
   let hidden = false;
   let view;
   let disposed = false;
@@ -49,7 +48,7 @@ export function createConversationCalls(host, options, ui) {
   const controller = (options.createController ?? ui.createController)(host, {
     // 入室の返りにある投稿先を使う。画面で今開いている会話は別のホストかもしれない。
     openChat(at, { channelId, threadId }) {
-      return host.navigate({ channelId, ...(threadId && { threadId }), ...(at !== 'local' && { hostId: at }) });
+      return host.navigate({ channelId, ...(threadId && { threadId }), ...(!isOwnHost(at) && { hostId: at }) });
     },
     chatSend(at, { channelId, threadId }, text, clientId) {
       return host.invokeOn(at, 'channels.post', { channelId, threadId, text, clientId });
@@ -130,7 +129,7 @@ export function createConversationCalls(host, options, ui) {
     void reload(at);
   }
   const reconnect = () => {
-    for (const id of new Set(['local', ...(host.hostConnections?.openHosts?.() ?? []).map(canonical)])) refresh(id);
+    for (const id of new Set([ownHostIdOrNull(), ...(host.hostConnections?.openHosts?.() ?? []).map(canonical)])) if (id) refresh(id);
   };
   reconnect();
   return {

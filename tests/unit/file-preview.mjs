@@ -6,6 +6,7 @@ import { fileReference } from '../../web/file-reference.mjs';
 import { parseTable } from '../../web/file-preview-content.mjs';
 import { renderMarkdown } from '../../web/render.mjs';
 import { startServer } from '../lib/server.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
 export const name = 'file-preview';
 export const title = 'ファイル参照・作業場所・認証・表示上限・ダウンロード';
 
@@ -39,7 +40,7 @@ export default async function(t) {
   await fs.writeFile(path.join(one,"日本語 file's (1).txt"),'name');
   await fs.writeFile(path.join(one,'large.css'),' '.repeat(600*1024));
   await fs.writeFile(path.join(scratch,'secret.txt'),'private');
-  await fs.writeFile(path.join(data,'sessions.json'),JSON.stringify({fixture:{cwd:two,backend:'fake',history:[{field:'cwd',at:'2026-09-15T12:00:00Z',from:one,to:two}]}}));
+  writeSessions(data, {fixture:{cwd:two,backend:'fake',history:[{field:'cwd',at:'2026-09-15T12:00:00Z',from:one,to:two}]}});
   const server=await startServer({dataDir:data,env:{PLEIAD_BACKENDS:'fake'}});
   const origin=`http://127.0.0.1:${server.port}`,auth={headers:{cookie:`pleiad_token=${server.token}`}};
   const url=(file,extra={})=>`${origin}/file-preview?${new URLSearchParams({path:file,sessionId:'fixture',...extra})}`;

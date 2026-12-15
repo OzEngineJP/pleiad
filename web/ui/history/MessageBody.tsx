@@ -49,4 +49,3 @@ export function AttachmentListControl({ attachments, openList }: {
     <span className="msg-tool-n" aria-hidden="true">{count}</span><span className="msg-tool-caret" aria-hidden="true">▾</span>
   </Button>;
 }
-

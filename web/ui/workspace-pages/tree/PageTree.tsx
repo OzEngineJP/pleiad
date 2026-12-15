@@ -12,6 +12,7 @@ import { PageMenu, below, type PageMenuState } from './PageMenu';
 import { MoveDialog, moveTargetOf } from '../MoveDialog';
 import { PlusGuideDialog, placeIcon, placeName, usePlaceChoice, type PlusEntrance } from './PlaceDialogs';
 import type { WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspaces';
+import { isPersonalKind } from '../../../workspace-key.mjs';
 
 type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
 
@@ -77,7 +78,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   const switched = useSyncExternalStore(store.client.workspaces?.subscribe ?? noSubscribe, store.client.workspaces?.getState ?? noState);
   const currentWorkspace = switched.items.find(item => item.id === switched.current);
   const scheduled = Boolean(currentWorkspace?.deleteAt);
-  const expiredPersonal = Boolean(currentWorkspace?.kind === 'personal' && currentWorkspace.deleteAt);
+  const expiredPersonal = Boolean(isPersonalKind(currentWorkspace?.kind) && currentWorkspace?.deleteAt);
   const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
   const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
   const structureOf = (place?: Place) => place === 'pc' || (plusStructure && !scheduled);

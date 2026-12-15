@@ -12,12 +12,13 @@ import { execFileSync } from 'node:child_process';
 import WebSocket, { WebSocketServer } from 'ws';
 import { startServer } from './server.mjs';
 import { open } from './ws-client.mjs';
+import { writeConversationIndex, writeSessions } from './data-store.mjs';
 
 const CLOUD_HOST_ENTRY = fileURLToPath(new URL('./cloud-host-main.mjs', import.meta.url));
 const HOST_HTTP_PREFIX = '/_multi-host-http/';
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
 
-/** レガシー形式の会話を、起動前のデータ置き場へ入れる（サーバーの移行で DB へ載る） */
+/** 会話を、起動前のデータ置き場へ入れる（DB の行と会話ごとの本文のファイル） */
 export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
   const sessions = {};
   const conversations = {};
@@ -30,10 +31,10 @@ export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
     writes.push([path.join(dataDir, 'conversations', `${row.id}.json`), JSON.stringify({ messages: row.messages })]);
   }
   await fs.mkdir(path.join(dataDir, 'conversations'), { recursive: true });
+  writeSessions(dataDir, sessions);
+  writeConversationIndex(dataDir, conversations);
   await Promise.all([
     ...writes.map(([file, text]) => fs.writeFile(file, text)),
-    fs.writeFile(path.join(dataDir, 'sessions.json'), JSON.stringify(sessions)),
-    fs.writeFile(path.join(dataDir, 'conversations.json'), JSON.stringify(conversations)),
     fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ memoryAutoLearn: false, composerSuggestions: false, externalHistoryAutoDiscover: false })),
   ]);
 }
@@ -84,7 +85,7 @@ function remoteHostEntries(remoteHosts) {
   }]));
 }
 
-/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける */
+/** 画面のオリジン。通常の HTTP は手元へ、/ws は token で手元・ほかのホストへ分ける。 */
 export async function startMultiHostProxy({ local, remoteHosts }) {
   const hosts = Object.fromEntries(remoteHosts.map(host => [host.hostId, host]));
   const byToken = new Map([[local.token, ['local', local]], ...remoteHosts.map(host => [host.token, [host.hostId, host]])]);
@@ -225,9 +226,8 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
     await client.cmd('authLogin', { backend });
     await client.cmd('completeSetup', { backend });
     await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
-    // 画面が行へ付ける hostId は、サーバーが名乗る値ではなく、デスクトップの main が返すホスト一覧の id。
-    // この fixture はその一覧の役も持つので、ほかのホストの id を明示して bridge と running 注入の両方に同じ値を使う。
-    const hostId = name === 'local' ? 'local' : `fixture-host-${name}`;
+    // ホスト一覧と各サーバーが接続時に名乗る ID を一致させる。
+    const hostId = client.ready.hostId;
     return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' } };
   };
   const local = localHost = await make('local', 0, localOptions);

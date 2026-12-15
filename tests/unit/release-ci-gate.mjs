@@ -535,13 +535,18 @@ export default async function (t) {
     // browser は merge_group・統合ブランチと α タグの push・手動で走り、PR でも Chromium の入れ方を変えたときだけ走る（decision-ledger が決める）
     const BROWSER_IF = `(${FULL_IF}) || needs.decision-ledger.outputs.chromium-install-changed == 'true'`;
     const ui = testYml.jobs.ui;
-    const uiIf = "always() && github.event_name != 'schedule'";
-    t.ok('ui は定期実行を除き Web とブラウザー試験の結果を待つ', ui?.if === uiIf &&
-      JSON.stringify(ui.needs) === JSON.stringify(['decision-ledger', 'ui-web', 'ui-browser']));
+    t.ok('ui は定期実行以外で Web の検査とブラウザー操作を同じ実行機で行う',
+      ui?.if === "github.event_name != 'schedule'" && ui.needs === 'decision-ledger'
+      && ui.steps.some(step => step.run === 'npm run test:web')
+      && ui.steps.some(step => step.run?.includes('node tests/run-browser.mjs --list pr'))
+      && ui.steps.some(step => step.run?.includes('node tests/browser/session-open.mjs')));
+    const installer = testYml.jobs['windows-installers'];
+    t.ok('Windows では更新と旧版への復元の両方が成功する必要がある',
+      installer?.['runs-on'] === 'windows-latest' && ['forward', 'revert'].every(dir =>
+        installer.steps.some(step => step.run === `node scripts/zero-downtime/${dir}/run.mjs --work temporary/${dir}`
+          && !step.if && !step['continue-on-error'])));
     const SUMMARY_IF = "${{ !cancelled() && github.event_name != 'schedule' }}";
-    t.ok('ui-web と ui-browser は PR と merge_group を含む定期実行以外のイベントで走る',
-      ['ui-web', 'ui-browser'].every(id => testYml.jobs[id]?.if === "github.event_name != 'schedule'"));
-    const onFullRun = job => (job === ui && job.if === uiIf) || job.if == null || job.if === "github.event_name != 'schedule'" || job.if === FULL_IF || job.if === BROWSER_IF || job.if === SUMMARY_IF;
+    const onFullRun = job => job.if == null || job.if === "github.event_name != 'schedule'" || job.if === FULL_IF || job.if === BROWSER_IF || job.if === SUMMARY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
     // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る。スレッドの画面試験（ui-thread-deck）も同じ cron
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
@@ -598,7 +603,7 @@ export default async function (t) {
     const fullJobs = Object.keys(testYml.jobs).filter(id => id !== 'test-summary' && onFullRun(testYml.jobs[id]));
     const SUMMARY_NEEDS = [...fullJobs, 'test-pr'];
     t.ok('merge_group の画面の検査は取り込み前の main との差を調べる',
-      testYml.jobs['ui-web'].steps.some(step => step.env?.PLEIAD_TEST_UI_LINT_BASE?.includes('github.event.merge_group.base_sha')));
+      ui.steps.some(step => step.env?.PLEIAD_TEST_UI_LINT_BASE?.includes('github.event.merge_group.base_sha')));
     const checkoutIndex = summary.steps.findIndex(step => step.uses?.startsWith('actions/checkout@'));
     const runIndex = summary.steps.findIndex(step => step.run === 'node scripts/ci-summary.mjs');
     t.ok('test-summary は集計スクリプトの実行前に checkout する', checkoutIndex >= 0 && checkoutIndex < runIndex);
@@ -618,7 +623,7 @@ export default async function (t) {
     // --also desktop-main: main.cjs を偽の部品で動かす suite を shard にかかわらず足す（外すと、偽の部品のずれが main に入るまで落ちない。PR #1065 → #1067）
     t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する。main.cjs の偽の部品の suite は shard にかかわらず足す', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy
       && prSteps.some(r => /^node tests\/run\.mjs --jobs 2 --retry-failed 1 --shard 1\/6 --also desktop-main --timings /.test(r)), JSON.stringify([prTest?.if, prTest?.name, prTest?.['runs-on'], prTest?.strategy, prSteps]));
-    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（merge_group・push と手動だけ）', ['test', 'safe-storage', 'windows-revert', 'windows-forward'].every(id => testYml.jobs[id]?.if === FULL_IF), JSON.stringify(['test', 'safe-storage', 'windows-revert', 'windows-forward'].map(id => [id, testYml.jobs[id]?.if])));
+    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（merge_group・push と手動だけ）', ['test', 'safe-storage', 'windows-installers'].every(id => testYml.jobs[id]?.if === FULL_IF), JSON.stringify(['test', 'safe-storage', 'windows-installers'].map(id => [id, testYml.jobs[id]?.if])));
     t.ok('test.yml は α のタグ（alpha-v…）の push でも走る。v のタグ（β・正式版）では走らない', JSON.stringify(testYml.on.push.tags) === JSON.stringify(['alpha-v[0-9]*']), JSON.stringify(testYml.on.push));
     const mainGuard = ledger?.steps.find(step => /release-main-guard\.mjs/.test(step.run ?? ''));
     t.ok('main に α の版を入れない検査は、main 向けの PR・main 向け merge_group（α のタグの push では回さない）', mainGuard?.if === "github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'", String(mainGuard?.if));
@@ -626,6 +631,21 @@ export default async function (t) {
     const testSteps = testYml.jobs.test.steps.map(s => s.run).filter(Boolean);
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
+    const linux = testYml.jobs.test.steps.find(step => step.if === "runner.os == 'Linux'")?.run ?? '';
+    t.ok('Linux は各版で全試験を2組に分け、Node.js 24 の後半だけ日本時間で流す',
+      groups.has('ubuntu-latest / node 22.16') && groups.has('ubuntu-latest / node 24')
+      && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
+      && linux.includes('--retry-failed 1 --shard "$1/$2"')
+      && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
+    const storage = testYml.jobs['safe-storage'];
+    const withoutKeyring = storage.steps.findIndex(s => s.name === 'Smoke (no keyring)');
+    const withKeyring = storage.steps.findIndex(s => s.name === 'Smoke (gnome-keyring)');
+    t.ok('Linux は鍵束なしを先に確認し、同じ実行機で鍵束ありも確認する',
+      withoutKeyring >= 0 && withoutKeyring < withKeyring
+      && [withoutKeyring, withKeyring].every(i => storage.steps[i].if === "runner.os == 'Linux'")
+      && storage.steps[withoutKeyring].env?.SMOKE_EXPECT_ENCRYPTED === '0'
+      && storage.env?.SMOKE_EXPECT_ENCRYPTED === '${{ matrix.expect }}'
+      && storage.strategy.matrix.include.some(m => m.os === 'ubuntu-latest' && m.expect === '1'));
     const conc = testYml.concurrency;
     const SUPERSEDABLE = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
     t.ok('test.yml: 作り直しで取り消すのは PR・統合ブランチ（integ/*）の push・同じ merge queue の仮ブランチ（α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));
@@ -807,9 +827,11 @@ export default async function (t) {
     t.ok('タグの push の起動は正式版の v のタグだけ（先行版のタグは App のトークンで作るので、除かないと 2 本目が走る。alpha-v でも起きない）', JSON.stringify(rel.on.push.tags) === JSON.stringify(['v[0-9]*', '!v[0-9]*-beta.*']), JSON.stringify(rel.on.push));
     t.ok('main の push でも起動する（出すかどうかは plan が決める）', JSON.stringify(rel.on.push.branches) === JSON.stringify(['main']), JSON.stringify(rel.on.push));
     // main の push の run は commit ごとの群にして、待っているタグ・手動の run を置き換えない。タグ・手動は今までどおり 1 本ずつ
-    t.ok('workflow の concurrency は、main の push は commit ごと・ほかは desktop-release の 1 群で、取り消さない', /format\('desktop-release-main-\{0\}', github\.sha\) \|\| 'desktop-release'/.test(String(rel.concurrency?.group)) && rel.concurrency['cancel-in-progress'] === false, JSON.stringify(rel.concurrency));
-    t.ok('plan は何も書かない権限（contents: read・古い run を取り消すための actions: write だけ）で、履歴とタグを全部取り、main の push のときだけ版を決める', JSON.stringify(planJob.permissions) === JSON.stringify({ actions: 'write', contents: 'read' }) && planJob.steps.some(st => String(st.uses ?? '').startsWith('actions/checkout') && st.with?.['fetch-depth'] === 0 && st.with?.['persist-credentials'] === false) && planJob.steps.some(st => /release-version\.mjs plan --sha "\$GITHUB_SHA"/.test(st.run ?? '')), JSON.stringify(planJob.permissions));
-    t.ok('plan は、古い main の run の取り消しに失敗しても公開を止めない', planJob.steps.some(st => /cancel-older/.test(st.run ?? '') && /\|\| true\s*$/.test(st.run) && /mode == 'auto'/.test(st.if ?? '')));
+    t.ok('連続 push でも進行中の先行版を取り消さず、main だけ同じ群で最新の 1 本を待たせる',
+      rel.concurrency?.group === "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'desktop-release-main' || 'desktop-release' }}" &&
+      rel.concurrency['cancel-in-progress'] === false, JSON.stringify(rel.concurrency));
+    t.ok('plan は読み取り権限だけで、履歴とタグを全部取り、main の push のときだけ版を決める', JSON.stringify(planJob.permissions) === JSON.stringify({ contents: 'read' }) && planJob.steps.some(st => String(st.uses ?? '').startsWith('actions/checkout') && st.with?.['fetch-depth'] === 0 && st.with?.['persist-credentials'] === false) && planJob.steps.some(st => /release-version\.mjs plan --sha "\$GITHUB_SHA".*--repo "\$GITHUB_REPOSITORY"/.test(st.run ?? '')), JSON.stringify(planJob.permissions));
+    t.ok('plan から進行中の実行を取り消さない', !planJob.steps.some(st => /cancel-older|gh run cancel/.test(st.run ?? '')));
     const stampSteps = Object.entries(rel.jobs).filter(([, job]) => (job.steps ?? []).some(st => /release-version\.mjs stamp/.test(st.run ?? ''))).map(([id]) => id).sort();
     t.ok('版を書く（stamp）のは、タグを使う全部のジョブ（試験・速さの判定・mac-smoke・mac・windows・publish）の、「Validate release source」より前。ci-gate は版を書かずタグだけ置く', JSON.stringify(stampSteps) === JSON.stringify(['mac', 'mac-smoke', 'publish', 'release-tests', 'release-ui-perf', 'windows'])
       && stampSteps.every(id => { const names = rel.jobs[id].steps.map(st => st.name); return names.indexOf('Stamp beta version') >= 0 && names.indexOf('Stamp beta version') < names.indexOf('Validate release source') && rel.jobs[id].steps[names.indexOf('Stamp beta version')].if === "env.RELEASE_MODE == 'auto'"; })

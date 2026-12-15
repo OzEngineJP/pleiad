@@ -8,11 +8,14 @@ import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { t } from '../../web/i18n.mjs';
 import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 
 export const name = 'chrome-card-host';
 export const title = 'Chrome の接続のカード: ほかのホストのカードは持ち主へ送り、ホスト専用のボタンは出さない';
+
+const OWN = 'ownhostownhostownhoqgp5zic';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -20,7 +23,7 @@ function rig() {
   const localSent = [];
   const remoteSent = [];
   const router = createHostRouter({
-    localHostId: () => 'host-local',
+    localHostId: () => OWN,
     localRequestHost: async (command, args) => { localSent.push({ command, args }); return {}; },
     hostConnections: {
       hostConnection: id => ({
@@ -60,7 +63,7 @@ function cardsFor(approvals, router) {
   });
 }
 
-async function show(ev, { hostId = 'local', register = true, hostOf } = {}) {
+async function show(ev, { hostId = OWN, register = true, hostOf } = {}) {
   const { router, localSent, remoteSent } = rig();
   const approvals = approvalsWith(ev, hostId);
   if (hostOf) approvals.hostOf = hostOf;
@@ -82,56 +85,57 @@ const has = (container, label) => [...container.querySelectorAll('button')].some
 const handoff = (id, extra) => ({ id, sessionId: 's-b', browserHandoff: { reason: 'connect', agent: 'Agent', ...extra } });
 
 export default withReactHistory(async function (t_) {
+  setOwnHostSource(() => OWN);
   // ほかのホストのカード: enable は持ち主のホストへ送る
   {
-    const { card, localSent, remoteSent } = await show(handoff('perm-enable-b', { state: 'setup', enable: true }), { hostId: 'host-b' });
+    const { card, localSent, remoteSent } = await show(handoff('perm-enable-b', { state: 'setup', enable: true }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストのカード: ［オンにしてつなぐ］を押せる', press(card, t('chat.browserHandoff.connect.enableAllow')));
     await tick();
     t_.ok('ほかのホストのカード: enable は手元へ送らず、カードの持ち主のホストへ送る',
-      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'host-b' && remoteSent[0].command === 'chromeEnable',
+      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteSent[0].command === 'chromeEnable',
       JSON.stringify({ localSent, remoteSent }));
   }
 
   // ほかのホストのカード: consent も持ち主のホストへ送る
   {
-    const { card, localSent, remoteSent } = await show(handoff('perm-consent-b', { state: 'consent' }), { hostId: 'host-b' });
+    const { card, localSent, remoteSent } = await show(handoff('perm-consent-b', { state: 'consent' }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストのカード: ［許可］を押せる', press(card, t('chat.approval.allow')));
     await tick();
     t_.ok('ほかのホストのカード: consent は手元へ送らず、カードの持ち主のホストへ送る',
-      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'host-b' && remoteSent[0].command === 'chromeConsent',
+      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteSent[0].command === 'chromeConsent',
       JSON.stringify({ localSent, remoteSent }));
   }
 
   // ほかのホストのカード: connect（ホストの PC の画面でしかできない）は出さない
   {
-    const { card } = await show(handoff('perm-connect-b', { state: 'denied' }), { hostId: 'host-b' });
+    const { card } = await show(handoff('perm-connect-b', { state: 'denied' }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストのカード: ［もう一度］（connect）を出さない', !has(card, t('settings.browser.agentBrowser.denied.retry')));
     t_.ok('ほかのホストのカード: そのホストの画面で操作するよう伝える', card.textContent.includes(t('chat.browserHandoff.connect.hostScreenOnly')));
   }
 
   // ほかのホストのカード: raiseDialog（ホストの PC の画面でしかできない）も出さない
   {
-    const { card } = await show(handoff('perm-raise-b', { state: 'permission', dialog: true }), { hostId: 'host-b' });
+    const { card } = await show(handoff('perm-raise-b', { state: 'permission', dialog: true }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストのカード: ［ダイアログを前に出す］を出さない', !has(card, t('settings.browser.agentBrowser.permission.raise')));
     t_.ok('ほかのホストのカード: そのホストの画面で操作するよう伝える', card.textContent.includes(t('chat.browserHandoff.connect.hostScreenOnly')));
   }
 
   // ほかのホストのカード: resume / takeOver も持ち主のホストへ送り、手元へは送らない。宛先の hostId は引数に残さず、ルーターが外す
   {
-    const { card, localSent, remoteSent } = await show(handoff('perm-resume-b', { reason: 'operate', state: 'operating' }), { hostId: 'host-b' });
+    const { card, localSent, remoteSent } = await show(handoff('perm-resume-b', { reason: 'operate', state: 'operating' }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストのカード: ［戻す］（resume）を押せる', press(card, t('tabs:display.resume')));
     await tick();
     t_.ok('ほかのホストのカード: resume は手元へ送らず、持ち主のホストへ hostId を付けずに送る',
-      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'host-b' && remoteSent[0].command === 'chromeResume'
+      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteSent[0].command === 'chromeResume'
       && !('hostId' in (remoteSent[0].args ?? {})),
       JSON.stringify({ localSent, remoteSent }));
   }
   {
-    const { card, localSent, remoteSent } = await show(handoff('perm-takeover-b', { reason: 'operate', state: 'waiting' }), { hostId: 'host-b' });
+    const { card, localSent, remoteSent } = await show(handoff('perm-takeover-b', { reason: 'operate', state: 'waiting' }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストのカード: takeOver を押せる', press(card, t('chat.browserHandoff.operate')) || press(card, t('chat.browserHandoff.operateOnPc')));
     await tick();
     t_.ok('ほかのホストのカード: takeOver は手元へ送らず、持ち主のホストへ hostId を付けずに送る',
-      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'host-b' && remoteSent[0].command === 'chromeTakeOver'
+      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remoteSent[0].command === 'chromeTakeOver'
       && !('hostId' in (remoteSent[0].args ?? {})),
       JSON.stringify({ localSent, remoteSent }));
   }
@@ -139,9 +143,9 @@ export default withReactHistory(async function (t_) {
   // ほかのホストのカード: 手順（chrome://inspect）はそのホストの PC の画面でするものと伝える。手元のカードは伝えない
   {
     const hostScreenOnly = t('chat.browserHandoff.connect.hostScreenOnly');
-    const { card } = await show(handoff('perm-setup-b', { state: 'setup' }), { hostId: 'host-b' });
+    const { card } = await show(handoff('perm-setup-b', { state: 'setup' }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストの設定の手順のカード: そのホストの画面で操作するよう伝える', card.textContent.includes(hostScreenOnly));
-    const { card: manual } = await show(handoff('perm-setup-b2', { state: 'setup', enable: true }), { hostId: 'host-b' });
+    const { card: manual } = await show(handoff('perm-setup-b2', { state: 'setup', enable: true }), { hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt' });
     t_.ok('ほかのホストの手動の手順（オンにする案内の中）にも、そのホストの画面で操作するよう伝える', manual.textContent.includes(hostScreenOnly));
     const { card: mine } = await show(handoff('perm-setup-local', { state: 'setup' }));
     t_.ok('手元の設定の手順のカードには、ホストの画面だけと伝えない', !mine.textContent.includes(hostScreenOnly));

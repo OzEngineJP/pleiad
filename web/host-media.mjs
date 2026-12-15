@@ -1,3 +1,4 @@
+import { isOwnHost } from './host-ref.mjs';
 // ほかのホストの会話の画像・本文（/local-file・/present-body）を、その会話のホストの口から読む。
 // 画面を配ったホストのサーバーは、ほかのホストの会話のファイルを持たない（docs/decisions/single-screen-multi-host.md）。
 // <img src="/local-file?…"> のまま描くと手元のサーバーへ行き、出ない（同じパスの手元のファイルが出ることもある）。
@@ -9,7 +10,7 @@ const HOST_MEDIA = /^\/(?:local-file|present-body)\?/;
 // 覚えておく blob の数。追い出した blob の URL は放す（描いた <img> は読み終えているので消えない）
 const KEEP = 120;
 
-/** @type {null | { normalizeHost(id?: string|null): string, knownHostOfSession(id: string): string|null, fetchForHost(hostId: string, path: string, init?: object): Promise<any>, readonly currentHostId: string, readonly currentSessionId: string|null }} */
+/** @type {null | { knownHostOfSession(id: string): string|null, fetchForHost(hostId: string, path: string, init?: object): Promise<any>, readonly currentHostId: string|null, readonly currentSessionId: string|null }} */
 let router = null;
 const blobs = new Map();
 
@@ -31,13 +32,13 @@ const queryOf = (url) => new URLSearchParams(url.slice(url.indexOf('?') + 1));
  */
 export function hostMediaTarget(url, scope = {}) {
   if (!router || !isHostMediaUrl(url)) return null;
-  let host = scope?.hostId ? router.normalizeHost(scope.hostId) : null;
+  let host = scope?.hostId || null;
   if (!host) {
     const sessionId = scope?.sessionId || queryOf(url).get('sessionId');
     host = sessionId ? router.knownHostOfSession(sessionId) : null;
   }
-  host = router.normalizeHost(host ?? router.currentHostId);
-  return host === 'local' ? null : host;
+  host ??= router.currentHostId;
+  return host && !isOwnHost(host) ? host : null;
 }
 
 /** ほかのホストへ送る URL。会話だけの接続（Plus のブラウザー）は会話の添付しか読ませないので、会話が分かれば sessionId を付ける */
@@ -133,8 +134,8 @@ export function hostMediaHtml(html, scope = {}) {
  */
 export function loadHostImage(img, scope = {}) {
   const url = img.dataset.hostSrc;
-  const host = url && router ? router.normalizeHost(img.dataset.mediaHost || hostMediaTarget(url, scope) || 'local') : 'local';
-  if (host === 'local') return;
+  const host = url && router ? img.dataset.mediaHost || hostMediaTarget(url, scope) : null;
+  if (!host || isOwnHost(host)) return;
   readBlobUrl(host, hostPath(url, host, scope)).then(
     (blobUrl) => { if (img.dataset.hostSrc === url) img.setAttribute('src', blobUrl); },
     () => { if (img.dataset.hostSrc === url) img.dispatchEvent(new Event('error')); },

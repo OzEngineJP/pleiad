@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { clientEvents } from '../lib/client-events.mjs';
 import { createMainSessionRouting, createSessionLoads } from "../../web/session-stream.mjs";
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 import { createSessionStore } from "../../web/session-store.mjs";
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
@@ -145,6 +146,7 @@ async function selectionTest(t) {
     context.applyWaitingCards({ type: 'waitingCards', hostInstance, revision, cards });
   const css = globalThis.CSS;
   globalThis.CSS ??= window.CSS ?? { escape: String };
+  setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   try {
     deliver(event("先頭", 1)); // Not viewing this session yet.
     const selection = context.select('target');
@@ -275,6 +277,7 @@ async function selectionTest(t) {
 
   } finally {
     if (!css) delete globalThis.CSS;
+    setOwnHostSource(null);
     mainView.dispose();
   }
 }

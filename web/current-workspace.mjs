@@ -13,10 +13,12 @@ let entering = null;
 function read(workspaces) {
   const state = workspaces?.getState?.();
   const item = state?.items?.find((x) => x?.id === state.current);
-  return item?.kind === 'personal' ? null : (typeof state?.current === 'string' && state.current ? state.current : null);
+  return isPersonalKind(item?.kind) ? null : storedWorkspace(state?.current);
 }
 
 /** workspace-pages の切り替えを登録する。client ごとに 1 回呼ばれる。戻り値で登録を外せる */
+import { isPersonalKind, storedWorkspace } from './workspace-key.mjs';
+
 export function watchCurrentWorkspace(workspaces) {
   noSwitcher = false;
   switcher = workspaces ?? null;
@@ -57,7 +59,7 @@ export function enteringWorkspace(workspaceId) {
  * 選べる一覧に無い所（もう入っていない組織）と、切り替えに失敗したときは false
  */
 export async function enterWorkspace(workspaceId) {
-  const wanted = typeof workspaceId === 'string' && workspaceId ? workspaceId : null;
+  const wanted = storedWorkspace(workspaceId);
   if (noSwitcher || !switcher) return true;
   const workspaces = switcher;
   if (!ready) {
@@ -66,8 +68,8 @@ export async function enterWorkspace(workspaceId) {
   if (switcher !== workspaces || !ready) return true;
   if (sameWorkspace(current, wanted)) return true;
   const item = workspaces.getState?.()?.items?.find((x) => (wanted
-    ? x?.kind !== 'personal' && sameWorkspace(x?.id, wanted)
-    : x?.kind === 'personal'));
+    ? !isPersonalKind(x?.kind) && sameWorkspace(x?.id, wanted)
+    : isPersonalKind(x?.kind)));
   if (!item) return false;
   entering = item.id;
   try {

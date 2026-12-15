@@ -12,7 +12,7 @@ export const title = '操作の一覧: 定義の検査・関所の順序・権�
 
 const base = (id, extra = {}) => ({
   id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}),
-  surfaces: { ui: true, mcp: 'catalog', cli: true }, handler: () => ({}), ...extra,
+  surfaces: { ui: true, mcp: 'catalog', cli: true }, whenStopped: 'wake', handler: () => ({}), ...extra,
 });
 const throws = (fn) => { try { fn(); return null; } catch (e) { return String(e.message); } };
 
@@ -24,6 +24,7 @@ export default async function (t) {
   t.ok('3 段の操作名を受け付け、CLI のパスに全段を残す', entry.cli.path.join('/') === 't/group2/readAll');
   const bad = [
     ['id が 1 段', base('nodot')],
+    ['whenStopped が無い画面の op', (() => { const d = base('t.a'); delete d.whenStopped; return d; })()],
     ['id が 4 段', base('t.group.sub.read')],
     ['領域が大文字始まり', base('T.group.read')],
     ['中間の名前が大文字始まり', base('t.Group.read')],
@@ -73,7 +74,7 @@ export default async function (t) {
     defineOp(base('t.secret', { risk: 'human-only', surfaces: { ui: true, mcp: false, cli: false }, handler: () => ({ done: true }) })),
     defineOp(base('t.screen', { hostScreenOnly: true, handler: () => ({ opened: true }) })),
     defineOp(base('t.ui', { surfaces: { ui: true, mcp: false, cli: false }, handler: () => ({}) })),
-    defineOp(base('t.cliOnly', { surfaces: { ui: false, mcp: false, cli: true }, handler: () => ({}) })),
+    defineOp(base('t.cliOnly', { surfaces: { ui: false, mcp: false, cli: true }, whenStopped: undefined, handler: () => ({}) })),
     defineOp(base('t.raise', { risk: 'write', riskReason: '狭める向きは write', input: z.object({ widen: z.boolean() }), confirm: () => 'x', riskOf: (ctx, { widen }) => (widen ? 'guarded' : 'write'), handler: () => ({ done: true }) })),
     defineOp(base('t.lower', { risk: 'guarded', confirm: () => 'x', riskOf: () => 'read', handler: () => ({ done: true }) })),
     defineOp(base('t.fail', { handler: () => { throw new OpError('GONE', 'もう無い'); } })),

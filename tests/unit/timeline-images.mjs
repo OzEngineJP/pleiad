@@ -6,6 +6,7 @@ import { renderMarkdown, applyToolResult, applyToolHints } from "../../web/rende
 import { backend, threadToMessages } from "../../core/backends/codex.mjs";
 import { rpc } from "../../core/backends/codex-rpc.mjs";
 import { startServer } from "../lib/server.mjs";
+import { writeSessions } from "../lib/data-store.mjs";
 
 export const name = "timeline-images";
 export const title = "ツール折りたたみ・生成画像・ローカルファイルの回帰";
@@ -62,7 +63,7 @@ export default withReactHistory(async function (t) {
   await fs.writeFile(local,Buffer.from(png,"base64"));
   await fs.writeFile(path.join(workspace,"unsafe.html"),"<script>alert(1)</script>");
   await fs.writeFile(path.join(scratch,"secret.txt"),"outside");
-  await fs.writeFile(path.join(data,"sessions.json"),JSON.stringify({fixture:{cwd:workspace,backend:"fake"}}));
+  writeSessions(data, {fixture:{cwd:workspace,backend:"fake"}});
   const server=await startServer({dataDir:data,env:{PLEIAD_BACKENDS:"fake"}});
   const url=p=>`http://127.0.0.1:${server.port}/local-file?path=${encodeURIComponent(p)}`;
   const auth={headers:{cookie:`pleiad_token=${server.token}`}};

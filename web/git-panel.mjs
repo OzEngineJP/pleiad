@@ -12,6 +12,7 @@ import { reducedMotion as reduced } from './motion.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
 import { createPrsRow } from './git-prs.mjs';
 import { layoutGraph, rangeNodes, WT_KEY } from './git-graph.mjs';
+import { isHostId, ownHostIdOrNull, placeKey } from './host-ref.mjs';
 
 const KEY = 'git';
 const WIDE_PX = 740;      // 左右の差分を選べる幅
@@ -52,7 +53,7 @@ export function fileRowModel(f, key) {
     label:`${f.path} ${stateTitle} ${add ? `+${add}` : ''} ${del ? `−${del}` : ''}`, added:f.binary ? 0 : add, removed:f.binary ? 0 : del };
 }
 
-export function setupGitPanel({ read, cmd: readPage, presentation, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true, sessionHost = () => 'local' }) {
+export function setupGitPanel({ read, cmd: readPage, presentation, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true, sessionHost = () => ownHostIdOrNull() }) {
   // 返事が来ない問い合わせで「読み込み中…」のまま止まらないよう、30 秒で諦めて「取れませんでした」にする
   const ask = read ?? ((command, args) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('timeout')), 30_000);
@@ -73,7 +74,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   let opener = null, ticket = 0, noteTimer = 0, target = null, wide = false;
   const remembered = new Map();   // 会話ごとの Git の面の状態（直近 8 会話。選んだ節・開いた箱・読んだ履歴を残す）
   const REMEMBERED_GIT_SESSIONS = 8;
-  const keyFor = id => `${sessionHost(id) ?? '?'}\n${id}`;
+  const keyFor = id => { const host = sessionHost(id); return isHostId(host) ? placeKey(host, id) : null; };
   const sid = () => target ?? session().id;
   const signal = presentation?.signal;
   const isOpen = () => !signal?.aborted && preview.panelOpen(KEY);
@@ -755,7 +756,8 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   // ---------------------------------------------------------------- 開閉
   function resetFor(id) {
     const key = id ? keyFor(id) : null;
-    if (st.key === key) return;
+    // ホストが分からない会話は鍵を作らず覚えない（開くたびに新しい状態。別の会話の状態と混ぜない）
+    if (st.key === key && (key || !id)) return;
     if (st.key) {
       remembered.delete(st.key); remembered.set(st.key, st);
       while (remembered.size > REMEMBERED_GIT_SESSIONS) remembered.delete(remembered.keys().next().value);

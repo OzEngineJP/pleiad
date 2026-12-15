@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { sealNotice, openNotice, normalizeNotice, parseNotifyKey, generateNotifyKey, BLOB_BYTES, PLAIN_BYTES } from '../../core/notify/crypto.mjs';
+import { sealNotice, normalizeNotice, parseNotifyKey, BLOB_BYTES, PLAIN_BYTES } from '../../core/notify/crypto.mjs';
+import { openNotice, generateNotifyKey } from '../lib/notify-crypto.mjs';
 import { decideSend, relayReachable, normalizeDeviceSettings, normalizePcSettings, isViewed, ttlFor, SHORT_TURN_MS, STALE_DONE_MS, PRESENCE_TTL_MS, DEFAULT_DEVICE_SETTINGS } from '../../core/notify/policy.mjs';
 import { createPresence } from '../../core/notify/presence.mjs';
 import { notifyPairedUid } from '../../core/remote/connector.mjs';
