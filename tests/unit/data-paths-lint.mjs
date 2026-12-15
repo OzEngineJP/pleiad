@@ -1,7 +1,8 @@
 // 置き場の直書きの lint（tests/lint-data-paths.mjs のラチェット）と、その自己診断。
 // データ置き場・実行場所の既定の場所は core/paths.cjs だけが決める（#134）。
-import { lintRepo, selftest, OWNER, EXCEPTIONS } from '../lint-data-paths.mjs';
+import { lintRepo, selftest, OWNER, EXCEPTIONS, ROOT } from '../lint-data-paths.mjs';
 import { dataDir, runtimeCandidates, devDataDir, withDataDir, isDefaultDataDir } from '../../core/paths.cjs';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -14,6 +15,9 @@ export default async function (t) {
   t.ok('直書きの例外は無い', Object.keys(EXCEPTIONS).length === 0, Object.keys(EXCEPTIONS).join(' / '));
   const fails = selftest();
   t.ok('lint の自己診断', fails.length === 0, fails.join(' / '));
+
+  const agentLocales = ['ja', 'en'].map(locale => JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'locales', locale, 'agent.json'), 'utf8')));
+  t.ok('CLI の起動案内は新しい PLEIAD_DATA を示し、旧名を出さない', agentLocales.every(({ cli }) => cli.howToStart.includes('PLEIAD_DATA') && !cli.howToStart.includes('AGENT_HOST_DATA')));
 
   // 決め方そのもの。新名を先に読み、旧名は新名が無いときだけ。空は未設定
   const home = path.join(os.tmpdir(), 'pleiad-paths-home');
