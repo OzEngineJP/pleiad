@@ -287,8 +287,11 @@ export default async function (t) {
   const vars = read('mobile/android/variables.gradle');
   t.ok('最低の版は Android 13（API 33。標準の XDH が使える最初の版）', /minSdkVersion = 33\b/.test(vars));
   const gradle = read(`${APP.replace('/src/main', '')}/build.gradle`);
-  t.ok('CI が版を渡さないビルドの versionName は mobile/package.json の version（api の最低の版と比べる名前）',
-    /plyVersionName = project\.findProperty\('plyVersionName'\) \?: new groovy\.json\.JsonSlurper\(\)\.parse\(rootProject\.file\('\.\.\/package\.json'\)\)\.version/.test(gradle)
+  t.ok('Android の版は項目ごとに新名を優先し、省略時は番号 1 と mobile/package.json の version を使う',
+    gradle.includes('def versionInput = { current, legacy -> project.findProperty(project.hasProperty(current) ? current : legacy) }')
+      && gradle.includes("def pleiadVersionName = versionInput('pleiadVersionName', 'plyVersionName') ?: new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version")
+      && gradle.includes("def pleiadVersionCode = (versionInput('pleiadVersionCode', 'plyVersionCode') ?: '1') as int")
+      && gradle.includes('versionCode pleiadVersionCode') && gradle.includes('versionName pleiadVersionName')
       && /^\d+\.\d+\.\d+$/.test(pkg.version));
   // ---- 殻の辞書（mobile/www/i18n.js）の ja と en がそろう
   const sandbox = { navigator: { language: 'ja' }, document: { documentElement: {} }, window: {}, Intl };

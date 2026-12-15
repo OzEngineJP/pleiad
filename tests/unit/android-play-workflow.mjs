@@ -102,6 +102,10 @@ export default async function (t) {
   const upload = playSteps.find((s) => s.uses?.startsWith('r0adkll/upload-google-play@'));
   const apkBuild = step(apkSteps, 'Build signed release APK');
   const playBuild = step(playSteps, 'Build signed release bundle');
+  t.ok('APK と AAB は決めた版を新しい Gradle プロパティで渡す',
+    apkBuild.run.includes('-PpleiadVersionCode=${{ steps.version.outputs.code }} -PpleiadVersionName=${{ steps.version.outputs.name }}')
+      && playBuild.run.includes('-PpleiadVersionCode="$VERSION_CODE" -PpleiadVersionName="$VERSION_NAME"')
+      && ![apkBuild, playBuild].some(s => s.run.includes('-PplyVersion')));
   t.ok('Google Play の Android App Bundle と直接配布の APK は同じアプリ識別子を使う',
     upload?.with?.packageName === appId && apkBuild?.['working-directory'] === 'mobile/android'
     && playBuild?.['working-directory'] === apkBuild['working-directory'] && /\.\/gradlew assembleRelease /.test(apkBuild.run));
