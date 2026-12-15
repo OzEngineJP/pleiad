@@ -15,8 +15,8 @@ const known = (prefix, value) => {
   const text = t(key);
   return text === key ? String(value ?? '') : text;
 };
-/** 誰が。human → あなた、ai・agent → AI（agent は操作の一覧からの変更）、ply → Pleiad（知らない値は届いたまま） */
-export const byText = (by) => known('changeLog.by', by);
+/** 誰が。human → あなた、ai・agent → AI（agent は操作の一覧からの変更）、ply・pleiad → Pleiad（知らない値は届いたまま） */
+export const byText = (by) => known('changeLog.by', by === 'pleiad' ? 'ply' : by);
 const valueText = (v) => (v == null || v === '' ? t('changeLog.none') : String(v));
 /** エージェントの行は id でなく名前（Claude Code・Codex・Antigravity。知らない id はそのまま） */
 const fieldValue = (field, v) => field === 'backend' && v ? String(fallbackName('backend', String(v), String(v))) : valueText(v);
