@@ -14,7 +14,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks } from '../../core/pleiad-hooks.mjs';
+import { createPleiadHooks } from '../../core/pleiad-hooks.mjs';
 import { createHooksConfig } from '../../core/hooks-config.mjs';
 import { createHooksAgents } from '../../core/hooks-agents.mjs';
 import { prepareHooksTurn } from '../../core/hooks-unify.mjs';
@@ -61,7 +61,7 @@ export default async function (t) {
     const findNode = async () => process.execPath;
     const hooksConfig = createHooksConfig({ home, codexHome: path.join(home, '.codex'), claudeHome: path.join(home, '.claude'), geminiHome: path.join(home, '.gemini'),
       claudeManaged: [path.join(tmp, 'managed', 'managed-settings.json')] });
-    const plyHooks = createPlyHooks(data);
+    const plyHooks = createPleiadHooks(data);
     const regs = {};
     for (const [name, agent, event, matcher, targets] of [
       ['all', 'claude', 'Stop', '', AGENTS],

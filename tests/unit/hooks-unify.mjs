@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks, normalizeHook } from '../../core/pleiad-hooks.mjs';
+import { createPleiadHooks, normalizeHook } from '../../core/pleiad-hooks.mjs';
 import { deliverable, planHooks, codexHooksTable, codexHooksState, agyHooksFile, agyHooksFileAt, claudeIdentityOutput } from '../../core/hooks-plan.mjs';
 import { claudeHookCallbacks, importCandidate, unifyPreview, readAgyRuns, mergeCallbacks, prepareHooksTurn, GROK_COMPAT_HOOK_ENV } from '../../core/hooks-unify.mjs';
 import { claudeContextOptions } from '../../core/backends/context-options.mjs';
@@ -30,7 +30,7 @@ export default async function (t) {
     const data = path.join(tmp, 'data');
     const place = path.join(tmp, 'repo'), child = path.join(place, 'sub');
     await fs.mkdir(child, { recursive: true });
-    const store = createPlyHooks(data);
+    const store = createPleiadHooks(data);
     const empty = await store.view(null);
     t.ok('何も保存していなければ担当はエージェント任せ・登録なし', empty.defaults.value.owner === 'native' && empty.hooks.length === 0);
     let threw = null;
@@ -63,7 +63,7 @@ export default async function (t) {
     const cleaned = JSON.parse(await fs.readFile(store.file, 'utf8'));
     t.ok('登録を消すと場所の「渡さない」からも外れる', !JSON.stringify(cleaned).includes(both.added[0]));
     await fs.writeFile(path.join(tmp, 'broken.json'), '{');
-    const broken = createPlyHooks(tmp);
+    const broken = createPleiadHooks(tmp);
     await fs.rename(path.join(tmp, 'broken.json'), broken.file);
     const unreadable = await broken.view();
     t.ok('壊れたファイルは読めないと知らせ（画面が直す操作を出す）、ファイルは変えない', unreadable.unreadable === true && (await fs.readFile(broken.file, 'utf8')) === '{');
@@ -211,7 +211,7 @@ export default async function (t) {
     await fs.writeFile(path.join(grokHome, 'config.toml'), '[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "node stop.mjs --token SECRET-GROK-TOML"\n');
     await fs.writeFile(path.join(grokRepo, '.grok', 'hooks', 'root.json'), JSON.stringify({ hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: 'node root.mjs' }] }] } }));
     await fs.writeFile(path.join(grokCwd, '.grok', 'hooks', 'app.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node app.mjs' }] }] } }));
-    const grokStore = createPlyHooks(grokData);
+    const grokStore = createPleiadHooks(grokData);
     const same = await grokStore.save({ name: 'same', agent: 'claude', event: 'PreToolUse', matcher: 'Bash', command: 'node same.mjs', timeout: 20, targets: ['grok'] });
     const agyShaped = await grokStore.save({ name: 'agy', agent: 'antigravity', event: 'PreToolUse', matcher: 'run_command', command: `${node} ${agyDeny}`, targets: ['grok'] });
     const late = await grokStore.save({ name: 'late', agent: 'claude', event: 'PostToolUse', matcher: '', command: 'node late.mjs', async: true, targets: ['grok'] });

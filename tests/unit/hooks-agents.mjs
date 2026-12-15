@@ -10,7 +10,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks, hooksWriteFailed } from '../../core/pleiad-hooks.mjs';
+import { createPleiadHooks, hooksWriteFailed } from '../../core/pleiad-hooks.mjs';
 import { createHooksConfig } from '../../core/hooks-config.mjs';
 import { createHooksAgents, nativeRowKey, parseState, effectiveAt, WS_KEY, LOCK_REASONS, FILE_NAME } from '../../core/hooks-agents.mjs';
 import { prepareHooksTurn } from '../../core/hooks-unify.mjs';
@@ -49,7 +49,7 @@ export default async function (t) {
     await w(managed, { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node admin.mjs' }] }] } });
 
     const hooksConfig = createHooksConfig({ home, codexHome: path.join(home, '.codex'), claudeHome: path.join(home, '.claude'), geminiHome: path.join(home, '.gemini'), claudeManaged: [managed] });
-    const plyHooks = createPlyHooks(data);
+    const plyHooks = createPleiadHooks(data);
     const reg = await plyHooks.save({ name: 'reg', agent: CLAUDE, event: 'Stop', matcher: '', command: 'node reg.mjs', targets: [CLAUDE, CODEX] });
     const findNode = async () => process.execPath;
     const ha = createHooksAgents({ dataDir: data, hooksConfig, plyHooks, findNode, grokHome });
@@ -441,7 +441,7 @@ export default async function (t) {
       const put = (stop, pre = [{ matcher: 'Bash', ...cmd('node g.mjs') }]) => w(rkSettings, { hooks: { Stop: stop.map(cmd), PreToolUse: pre } });
       await put(['node a.mjs', 'node b.mjs']);
       const rkConfig = createHooksConfig({ home: rkHome, codexHome: path.join(rkHome, '.codex'), claudeHome: path.join(rkHome, '.claude'), geminiHome: path.join(rkHome, '.gemini'), claudeManaged: [] });
-      const rkPly = createPlyHooks(rkData);
+      const rkPly = createPleiadHooks(rkData);
       const hb = createHooksAgents({ dataDir: rkData, hooksConfig: rkConfig, plyHooks: rkPly, findNode, grokHome: path.join(rk, 'grok-home') });
       const rowOf = (m, text) => m.rows.filter(r => r.kind === 'native' && r.agent === CLAUDE && r.command.includes(text));
       const one = (m, text) => { const r = rowOf(m, text); if (r.length !== 1) throw new Error(`rows for ${text}: ${r.length}`); return r[0]; };

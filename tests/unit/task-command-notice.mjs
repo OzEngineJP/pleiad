@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { normalizeSdkMessage } from '../../core/backends/claude-normalize.mjs';
 import { commandActivity } from '../../core/backends/codex-background.mjs';
-import { normalizePlyInstructions, turnInstructions, withAdded } from '../../core/pleiad-instructions.mjs';
+import { normalizePleiadInstructions, turnInstructions, withAdded } from '../../core/pleiad-instructions.mjs';
 import { agentT } from '../../core/i18n.mjs';
 import { readAgentTasks } from '../lib/data-store.mjs';
 
@@ -260,7 +260,7 @@ export default async function(t) {
   } finally { await retry.close(); }
 
   for (const locale of ['en', 'ja']) for (const supported of [true, false]) {
-    const args = { list: normalizePlyInstructions(), locale, supported, routing: true, canDelegate: true, bridge: true };
+    const args = { list: normalizePleiadInstructions(), locale, supported, routing: true, canDelegate: true, bridge: true };
     const child = withAdded('', turnInstructions({ ...args, child: true }));
     const parent = withAdded('', turnInstructions({ ...args, child: false }));
     t.ok(`${locale}/${supported}: 廃止した時間上限の既定の指示は入れない`, !child.includes('Start-Process -Wait') && !parent.includes('Start-Process -Wait'));

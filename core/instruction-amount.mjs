@@ -4,7 +4,7 @@
 import { estimateTokens } from '../web/token-estimate.mjs';
 
 /** 内訳の並び（画面の並び）。Visualize の説明・Skills の一覧・委譲ツールの説明・Pleiad の指示・コンテキストの案内・ブラウザーの説明・コンピューターの操作の説明・Pleiad の操作（pleiad_control）の説明・秘密情報と変数の一覧・シェルのツール（pleiad_shell）の説明 */
-export const PLY_PARTS = ['visualize', 'skills', 'agents', 'added', 'guide', 'browser', 'computer', 'control', 'secrets', 'shell'];
+export const PLEIAD_INSTRUCTION_PARTS = ['visualize', 'skills', 'agents', 'added', 'guide', 'browser', 'computer', 'control', 'secrets', 'shell'];
 
 /**
  * 渡し方はバックエンドで違う（core/backends/*.mjs の runTurn）:
@@ -22,7 +22,7 @@ export const PLY_PARTS = ['visualize', 'skills', 'agents', 'added', 'guide', 'br
  * shell は pleiad_shell の使い方の文。エージェントのシェルのツールを切った会話にだけ渡す。
  * 戻り: [{ id, tokens }]。渡さなかった（0 の）ものは載せない
  */
-export function plyParts({ plyAgents = false, context = null, visualize = null, browser = null, agents = null, added = null, computer = null, control = null, secrets = null, shell = null } = {}) {
+export function pleiadInstructionParts({ plyAgents = false, context = null, visualize = null, browser = null, agents = null, added = null, computer = null, control = null, secrets = null, shell = null } = {}) {
   const text = {
     visualize: plyAgents ? visualize : null,
     skills: context?.skills,
@@ -35,5 +35,5 @@ export function plyParts({ plyAgents = false, context = null, visualize = null, 
     secrets,
     shell,
   };
-  return PLY_PARTS.map(id => ({ id, tokens: estimateTokens(text[id]) })).filter(p => p.tokens > 0);
+  return PLEIAD_INSTRUCTION_PARTS.map(id => ({ id, tokens: estimateTokens(text[id]) })).filter(p => p.tokens > 0);
 }

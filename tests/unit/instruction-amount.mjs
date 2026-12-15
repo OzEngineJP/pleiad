@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { instructionAmount, DEFAULT_BUDGET } from '../../web/instruction-amount.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
-import { plyParts } from '../../core/instruction-amount.mjs';
+import { pleiadInstructionParts } from '../../core/instruction-amount.mjs';
 import { scanContext } from '../../core/context-scan.mjs';
 import { resolveRuntime, contextTools } from '../../core/context-runtime.mjs';
 import { createContextSession } from '../../core/context-session.mjs';
@@ -25,7 +25,7 @@ export default async function (t) {
   // ---- 画面の数
   const rows = [{ scope: 'user', tokens: 4900 }, { scope: 'directory', tokens: 5000 }, { scope: 'directory', root: 'D:/extra', tokens: 2200 }];
   const a = instructionAmount({ rows, parts: [{ id: 'visualize', tokens: 1600 }, { id: 'skills', tokens: 2500 }], budget: 5000 });
-  t.ok('自分で書いた分をユーザーとこの場所に分け、足した場所は足した段の側に数える', a.user === 4900 && a.dir === 7200 && a.own === 12100 && a.ply === 4100 && a.total === 16200, JSON.stringify(a));
+  t.ok('自分で書いた分をユーザーとこの場所に分け、足した場所は足した段の側に数える', a.user === 4900 && a.dir === 7200 && a.own === 12100 && a.pleiad === 4100 && a.total === 16200, JSON.stringify(a));
   t.ok('目安は自分で書いた分にだけ当て、何倍かを小数 1 桁で出す', a.ratio === 2.4 && a.scale === 16200, String(a.ratio));
   const under = instructionAmount({ rows: [{ scope: 'user', tokens: 1000 }], parts: [{ id: 'agents', tokens: 9000 }], budget: 5000 });
   t.ok('Pleiad が足す分が多くても、自分で書いた分が目安の内なら知らせない', under.ratio === 0 && under.total === 10000);
@@ -37,13 +37,13 @@ export default async function (t) {
   // ---- Pleiad が足した分の内訳
   const context = { skills: 'Skills: - a', guide: 'guide text' };
   const added = [{ id: 'delegate', inserted: true, text: '委譲の進め方' }, { id: 'child', inserted: false, reason: 'target' }];
-  const claudeLike = plyParts({ plyAgents: true, context, visualize: 'visualize '.repeat(40), browser: null, agents: 'agents text', added });
+  const claudeLike = pleiadInstructionParts({ plyAgents: true, context, visualize: 'visualize '.repeat(40), browser: null, agents: 'agents text', added });
   t.ok('pleiad_agents を受け取るバックエンドは Visualize・委譲ツール・Pleiad の指示・案内・Skills を数え、渡さなかったブラウザーは載せない',
     claudeLike.map(p => p.id).join() === 'visualize,skills,agents,added,guide' && claudeLike.find(p => p.id === 'added').tokens === estimateTokens('委譲の進め方'), JSON.stringify(claudeLike));
-  const withoutAgents = plyParts({ plyAgents: false, context, visualize: 'visualize', browser: 'browser', agents: 'agents text', added });
+  const withoutAgents = pleiadInstructionParts({ plyAgents: false, context, visualize: 'visualize', browser: 'browser', agents: 'agents text', added });
   t.ok('pleiad_agents を受け取らないバックエンドには Visualize と委譲ツールの説明を数えない', withoutAgents.map(p => p.id).join() === 'skills,added,guide,browser', JSON.stringify(withoutAgents));
-  t.ok('何も渡していなければ空', plyParts({ plyAgents: true }).length === 0);
-  const withComputer = plyParts({ plyAgents: false, computer: 'computer use guide' });
+  t.ok('何も渡していなければ空', pleiadInstructionParts({ plyAgents: true }).length === 0);
+  const withComputer = pleiadInstructionParts({ plyAgents: false, computer: 'computer use guide' });
   t.ok('pleiad_computer の指示文はどのバックエンドでも最後に数える', withComputer.map(p => p.id).join() === 'computer' && withComputer[0].tokens === estimateTokens('computer use guide'), JSON.stringify(withComputer));
 
   const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-instruction-amount-')));

@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { createSecretStore, parentPortCipher, plainCipher, withFileLock } from '../../core/secret-store.mjs';
-import { createPlyMcp, MASK } from '../../core/pleiad-mcp.mjs';
+import { createPleiadMcp, MASK } from '../../core/pleiad-mcp.mjs';
 import { createMcpOAuth } from '../../core/mcp-oauth.mjs';
 import { createMcpConfig } from '../../core/mcp-config.mjs';
 import { convertNative, importNativeMcp } from '../../core/mcp-import.mjs';
@@ -42,7 +42,7 @@ export default async function (t) {
   try {
     // ================= 予約名: Pleiad 自身の MCP と同じ名前では登録できない（会話に渡す橋と取り違えるため）
     {
-      const ply = createPlyMcp({ dataDir: path.join(tmp, 'reserved'), secrets: createSecretStore({ file: path.join(tmp, 'reserved', 'mcp-secrets.json'), cipher: plainCipher }) });
+      const ply = createPleiadMcp({ dataDir: path.join(tmp, 'reserved'), secrets: createSecretStore({ file: path.join(tmp, 'reserved', 'mcp-secrets.json'), cipher: plainCipher }) });
       for (const reserved of ['pleiad_context', 'pleiad_agents', 'pleiad_computer', 'pleiad_browser', 'pleiad_control', 'pleiad_shell']) {
         let err = null;
         try { await ply.save({ name: reserved, mode: 'add', value: { transport: 'http', url: 'https://mcp.example/mcp', auth: 'none' } }); } catch (e) { err = e; }
@@ -81,7 +81,7 @@ export default async function (t) {
       try { await locked.update('mcp:b:oauth', v => ({ ...v, tokens: {} })); } catch (e) { err = e; }
       t.ok('読めない項目の書き換えは SECRET_LOCKED で止まり、元の値を消さない', err?.code === 'SECRET_LOCKED' && /Pleiad デスクトップ/.test(err.message)
         && JSON.stringify(JSON.parse(await fs.readFile(file, 'utf8')).entries['mcp:b:oauth']) === JSON.stringify(before['mcp:b:oauth']));
-      const ply = createPlyMcp({ dataDir: path.dirname(file), secrets: locked });
+      const ply = createPleiadMcp({ dataDir: path.dirname(file), secrets: locked });
       await fs.writeFile(ply.file, JSON.stringify({ version: 1, servers: { a: { transport: 'http', url: 'https://mcp.example/mcp', auth: 'bearer', enabled: true } } }));
       let editErr;
       try { await ply.save({ name: 'a', mode: 'edit', value: { transport: 'http', url: 'https://mcp.example/mcp', auth: 'bearer', bearerToken: MASK } }); } catch (e) { editErr = e; }
@@ -100,7 +100,7 @@ export default async function (t) {
       const m = await mockOAuth(); mocks.push(m);
       const dir = path.join(tmp, 'rename');
       const secrets = createSecretStore({ file: path.join(dir, 'mcp-secrets.json') });
-      const ply = createPlyMcp({ dataDir: dir, secrets });
+      const ply = createPleiadMcp({ dataDir: dir, secrets });
       let clock = Date.now();
       const lockDir = path.join(dir, 'mcp-locks');
       const oauth = createMcpOAuth({ secrets, lockDir, now: () => clock });
@@ -168,7 +168,7 @@ export default async function (t) {
         const env = { TEST_TOKEN: 'CLAUDE_TOKEN_SENTINEL', TEST_CODEX_TOKEN: 'CODEX_TOKEN_SENTINEL' };
         const dir = path.join(tmp, 'import');
         const secrets = createSecretStore({ file: path.join(dir, 'mcp-secrets.json') });
-        const ply = createPlyMcp({ dataDir: dir, secrets });
+        const ply = createPleiadMcp({ dataDir: dir, secrets });
         const oauth = createMcpOAuth({ secrets, lockDir: path.join(dir, 'locks') });
         const mcpConfig = createMcpConfig({ home, codexHome });
         const items = ['claude-hdr', 'claude-oauth', 'claude-stdio', 'claude-plain', 'claude-open'].map(n => ({ format: 'claude', scope: 'user', cwd, name: n }))

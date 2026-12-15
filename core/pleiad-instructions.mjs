@@ -73,7 +73,7 @@ function fromFormerDelegate(value, locale) {
  * keepStubs は、アカウントの層の自分で足した項目に「入れる・切る」だけを重ねる札（isStub）を残す（層を重ねる側だけが true。
  * 既定は落とす = 今までの読み方）
  */
-export function normalizePlyInstructions(raw, locale = 'ja', { keepStubs = false } = {}) {
+export function normalizePleiadInstructions(raw, locale = 'ja', { keepStubs = false } = {}) {
   if (!raw || !Array.isArray(raw.items)) return [];
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
@@ -91,7 +91,7 @@ export function normalizePlyInstructions(raw, locale = 'ja', { keepStubs = false
 }
 
 /** 画面と実行時に使う形 */
-export function resolvePlyInstructions(list, locale) {
+export function resolvePleiadInstructions(list, locale) {
   // 札（層を重ねる前の、本文を持たない項目）は、重ねてから渡す。重ねずに来たものは項目にしない
   const items = list.filter(item => !isStub(item)).map(item => {
     // places は渡す場所（無ければ全部）、layer は層を重ねたときの出どころ（画面の表示用。無ければ付けない）
@@ -126,7 +126,7 @@ export const itemText = (locale, item) => `${agentT(locale, 'guide.heading', { n
 // bridge … 委譲の橋（pleiad_agents）を受け取るか。汎用の指示は届いても、橋が無いエージェントに委譲の振り分けの項目は入れない（plyInstructions=true / plyAgents=false の組合せを許す契約のため）
 export function turnInstructions({ list, locale, child, routing, supported, canDelegate, bridge, agent = null, cwd }) {
   if (!supported) return null;
-  return resolvePlyInstructions(list, locale).map(item => {
+  return resolvePleiadInstructions(list, locale).map(item => {
     // agents は画面が「このエージェントには入れない設定（… だけ）」と出すのに使う（2026-10-24）
     const base = { id: item.id, name: item.name, target: item.target, agents: [...item.agents] };
     const skip = reason => ({ ...base, inserted: false, reason });
@@ -151,7 +151,7 @@ export const NAME_SLOT = '\u0001';
  * （スイッチが入っているもの。連動は振り分けが有効なとき）の合計。heading は見出しの型
  */
 export function screenState(list, locale, { routing = true } = {}) {
-  const items = resolvePlyInstructions(list, locale).map(item => ({ ...item, tokens: estimateTokens(itemText(locale, item)) }));
+  const items = resolvePleiadInstructions(list, locale).map(item => ({ ...item, tokens: estimateTokens(itemText(locale, item)) }));
   const total = items.filter(i => i.on).reduce((n, i) => n + i.tokens, 0);
   // agents は画面の選ぶ一覧（エージェントの記述の短い名前。製品名なので訳さない）
   return { items, total, routing, heading: agentT(locale, 'guide.heading', { name: NAME_SLOT }),
@@ -195,7 +195,7 @@ function toggledAgents(curOn, curAgents, agent, on) {
  *   save        { id?, name, body, target, agents }  id が無ければ足す（連動の項目の前 = 最後）。既定の項目は既定と同じ値なら編集扱いにしない
  *   toggle      { id, on } / toggleAgent { id, agent, on } / delete { id }（自分で足したものだけ）/ reset { id }（既定の項目だけ）/ order { ids }（保存した項目の並べ替え）
  */
-export function changePlyInstructions(list, args, locale) {
+export function changePleiadInstructions(list, args, locale) {
   const parsed = actionSchema.safeParse(args ?? {});
   if (!parsed.success) throw new Error(t('plyInstructions.invalid'));
   const a = parsed.data, next = list.map(item => ({ ...item }));
@@ -350,7 +350,7 @@ function overrideFields(list, account, args, locale, accItem) {
 }
 
 /**
- * この PC の層の 1 つの変更（changePlyInstructions と同じ action に places を足したもの）。account はアカウントの層（変えた項目）。
+ * この PC の層の 1 つの変更（changePleiadInstructions と同じ action に places を足したもの）。account はアカウントの層（変えた項目）。
  *   - アカウントの層の自分で足した項目には札を置いて重ねる（削除はアカウントの層で）。toggleAgent は今の（重ねた）値から絞る
  *   - 既定の項目で「入れる・切る」を変えたとき、アカウントの層に同じ項目があれば pin（選んだ印）を付ける
  * @returns この PC の層の新しい並び（札を含む。保存する形）
@@ -385,7 +385,7 @@ export function changeHostInstructions(host, account, args, locale) {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));
     a = { ...args, ids: [...new Set([...ids, ...list.map(i => i.id)])] };
   }
-  const next = changePlyInstructions(list, a, locale);
+  const next = changePleiadInstructions(list, a, locale);
   const item = id ? next.find(i => i.id === id) : null;
   if (item) {
     if (a.action === 'toggle' && accItem) item.pin = true;
@@ -406,7 +406,7 @@ export function changeAccountInstructions(account, args, locale) {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));
     a = { ...args, ids: [...new Set([...ids, ...list.map(i => i.id)])] };
   }
-  const next = changePlyInstructions(list, a, locale);
+  const next = changePleiadInstructions(list, a, locale);
   const item = id ? next.find(i => i.id === id) : null;
   if (item && a.action === 'places') tidyPlaces(item, undefined);
   return next;

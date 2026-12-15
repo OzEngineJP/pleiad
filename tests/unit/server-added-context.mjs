@@ -7,7 +7,7 @@ import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { agentT } from '../../core/i18n.mjs';
-import { AGENTS, normalizePlyInstructions, resolvePlyInstructions, itemText, turnInstructions, widenLegacyAgents } from '../../core/pleiad-instructions.mjs';
+import { AGENTS, normalizePleiadInstructions, resolvePleiadInstructions, itemText, turnInstructions, widenLegacyAgents } from '../../core/pleiad-instructions.mjs';
 
 export const name = 'server-added-context';
 export const title = 'Pleiad の指示: 担当によらず届く・依頼元と子で違う・足した指示・廃止した既定は読まない・記録';
@@ -15,17 +15,17 @@ const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args }
 
 export default async function (t) {
   // ---- 保存の形（純粋な計算）
-  t.ok('既定の項目はない', normalizePlyInstructions(undefined).length === 0);
+  t.ok('既定の項目はない', normalizePleiadInstructions(undefined).length === 0);
   t.ok('壊れた項目と廃止した既定は落とす',
-    normalizePlyInstructions({ items: [{ id: 'u-abcd12', name: 'x' }, { id: 'child', on: false }, { id: 'codexPolicy', on: true }, { id: 'ask', on: false }, { id: '../x' }] }).length === 0);
+    normalizePleiadInstructions({ items: [{ id: 'u-abcd12', name: 'x' }, { id: 'child', on: false }, { id: 'codexPolicy', on: true }, { id: 'ask', on: false }, { id: '../x' }] }).length === 0);
   // 前の版の既定の項目 delegate（委譲の進め方）
-  t.ok('前の版の delegate は、本文を編集していなければ捨てる', normalizePlyInstructions({ items: [{ id: 'delegate', on: true }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }).length === 0
-    && normalizePlyInstructions({ items: [{ id: 'delegate', on: false, name: '任せ方' }] }).length === 0);
-  const former = normalizePlyInstructions({ items: [{ id: 'delegate', on: false, body: '- 3 ファイルまでは自分でやる。' }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }, 'en');
+  t.ok('前の版の delegate は、本文を編集していなければ捨てる', normalizePleiadInstructions({ items: [{ id: 'delegate', on: true }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }).length === 0
+    && normalizePleiadInstructions({ items: [{ id: 'delegate', on: false, name: '任せ方' }] }).length === 0);
+  const former = normalizePleiadInstructions({ items: [{ id: 'delegate', on: false, body: '- 3 ファイルまでは自分でやる。' }, { id: 'child', on: true }, { id: 'codexPolicy', on: true }] }, 'en');
   t.ok('前の版の delegate の本文を編集していたら、自分で足した指示としてスイッチのまま残す（名前は前の版の名前）', former.map(i => i.id).join() === 'u-delegate'
     && former[0].on === false && former[0].body === '- 3 ファイルまでは自分でやる。' && former[0].name === agentT('en', 'guide.formerDelegateName')
-    && former[0].target === 'parent' && former[0].agents.join() === 'claude,codex' && resolvePlyInstructions(former, 'ja')[0].tag === 'custom');
-  const formerSaved = normalizePlyInstructions({ items: former });
+    && former[0].target === 'parent' && former[0].agents.join() === 'claude,codex' && resolvePleiadInstructions(former, 'ja')[0].tag === 'custom');
+  const formerSaved = normalizePleiadInstructions({ items: former });
   t.ok('変えた後に保存した値を読んでも同じ', JSON.stringify(formerSaved) === JSON.stringify(former));
 
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-added-context-'));
@@ -137,16 +137,16 @@ export default async function (t) {
     t.ok('Codex には Claude 専用の指示が入らず、理由を記録する', !firstTurn.developerInstructions.includes('CLAUDE-ONLY')
       && (await added(cx)).find(r => r.id === claudeOnly.id)?.reason === 'agent');
     await c.cmd('setPlyInstructions', { action: 'delete', id: claudeOnly.id });
-    const stored = normalizePlyInstructions((await prefs()).plyInstructions);
+    const stored = normalizePleiadInstructions((await prefs()).plyInstructions);
     const forClaude = turnInstructions({ list: stored, locale: 'ja', child: false, routing: true, supported: true, canDelegate: true, bridge: true, agent: 'claude' });
     t.ok('Claude Code の会話には Codex だけの項目を入れず、理由 agent と対象のエージェントを記録する',
       forClaude.find(r => r.name === 'Codex だけ')?.reason === 'agent' && forClaude.find(r => r.name === 'Codex だけ')?.agents?.join() === 'codex'
       && turnInstructions({ list: stored, locale: 'ja', child: false, routing: true, supported: false, canDelegate: true, bridge: true, agent: null }) === null);
     // 前の版の「Claude・Codex だけ」（当時の全部）は今の全部へ広げる。1 つだけの絞り込みは広げない
-    const legacy = normalizePlyInstructions({ items: [{ id: 'u-legacy0001', on: true, name: '旧', body: 'x', target: 'parent', agents: ['claude', 'codex'] }] });
+    const legacy = normalizePleiadInstructions({ items: [{ id: 'u-legacy0001', on: true, name: '旧', body: 'x', target: 'parent', agents: ['claude', 'codex'] }] });
     const widened = widenLegacyAgents(legacy).find(i => i.id === 'u-legacy0001');
     t.ok('前の版の 2 つだけ（当時の全部）は今の全部へ広げる', widened.agents.length === AGENTS.length && widened.agents.includes('devin'), widened.agents.join());
-    const narrow = normalizePlyInstructions({ items: [{ id: 'u-narrow0001', on: true, name: 'Claude だけ', body: 'x', target: 'parent', agents: ['claude'] }] });
+    const narrow = normalizePleiadInstructions({ items: [{ id: 'u-narrow0001', on: true, name: 'Claude だけ', body: 'x', target: 'parent', agents: ['claude'] }] });
     t.ok('1 つだけの絞り込みは広げない', widenLegacyAgents(narrow).find(i => i.id === 'u-narrow0001').agents.join() === 'claude');
     const noBridge = turnInstructions({ list: stored, locale: 'ja', child: false, routing: true, supported: true, canDelegate: true, bridge: false, agent: 'codex' });
     t.ok('委譲ツールがなくても利用者の指示は入る', noBridge.find(r => r.name === 'Codex だけ')?.inserted === true);

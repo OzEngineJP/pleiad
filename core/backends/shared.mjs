@@ -1,6 +1,6 @@
 // バックエンドが共通で使う小さな定数と道具。SDK にもネットワークにも依存しない。
 import { PR_URL } from "../git-timeline.mjs";
-import { isPlyDelegateToolName } from "../../web/delegate-result.mjs";
+import { isPleiadDelegateToolName } from "../../web/delegate-result.mjs";
 
 // ツールの結果は数百 KB になることがある。表示に要るのは行数・件数・成否と先頭だけなので
 // （web/render.mjs の applyToolResult は全文を出さない）、**履歴に残す時点で**切っておく。
@@ -9,7 +9,7 @@ export const MAX_RESULT_CHARS = 2000;
 
 // pleiad_delegate の結果は切らない。画面は結果の JSON の taskId でカードを子のタスクに結び付ける（web/delegate-result.mjs）ので、
 // 切ると履歴から描いたカードの内訳がまるごと消える。結果は数 KB（振り分けの記録とタスクの状態）
-export const keepsFullResult = (name) => isPlyDelegateToolName(name);
+export const keepsFullResult = isPleiadDelegateToolName;
 
 /** 履歴に載せるツールの結果を MAX_RESULT_CHARS で切る（keepsFullResult のツールと短い結果はそのまま返す） */
 export function cutToolResult(name, result, notice) {

@@ -6,7 +6,7 @@ import { scopedReset } from '../../../patterns/SettingRow';
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { freshAgents } from '../../../../context-matrix.mjs';
 import { eventLabel, openHookSheet, peekHook } from '../../../../hooks-card.mjs';
-import { openPlyHookSheet, plyPeek, reasonText, warnText } from '../../../../hooks-unify-ui.mjs';
+import { openPleiadHookSheet, createPleiadHookDetails, reasonText, warnText } from '../../../../hooks-unify-ui.mjs';
 import { joinLockReasons } from '../../../../lock-tip.mjs';
 import {
   AgentChip, AgentOwn, AgentStrip, ChangedMark, LoadState, NoFolder, WholeSwitch, baseName, inheritedFrom, useBrands, useLoad, usePluginPlace, useStatus,
@@ -30,7 +30,7 @@ type HookGrid = {
   agents: string[]; rows: HookRow[]; labels?: Record<string, string>; revision?: string; adopted?: boolean;
   orphans?: unknown[]; unreadable?: boolean; error?: string;
 };
-type PlyHook = { id: string; name: string } & Record<string, unknown>;
+type PleiadHook = { id: string; name: string } & Record<string, unknown>;
 type Ask = { key: string; agent: string | null; revert?: boolean };
 
 const samePath = (a?: string | null, b?: string | null) => {
@@ -77,15 +77,15 @@ function rowSub(row: HookRow) {
 }
 
 /** 旧画面の登録の詳細（定義の事実・渡し方・編集・削除）を、そのまま 1 つの場所に置く */
-function PlyPeek({ hook, source, run, onChanged }: {
-  hook: PlyHook; source: PluginsSource; run: (action: () => Promise<string | void>) => Promise<boolean>; onChanged: (saved: boolean) => void;
+function PleiadHookDetails({ hook, source, run, onChanged }: {
+  hook: PleiadHook; source: PluginsSource; run: (action: () => Promise<string | void>) => Promise<boolean>; onChanged: (saved: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   // 描き直しのたびに詳細を作り直さないよう、最新の呼び出し先は ref 越しに渡す
   const latest = useRef({ run, onChanged });
   latest.current = { run, onChanged };
   useLayoutEffect(() => {
-    const peek = plyPeek(hook, {
+    const peek = createPleiadHookDetails(hook, {
       request: source.request,
       // 成功したら知らせを残す（何も返さないと run が直前の知らせを消す）
       work: (action: () => Promise<unknown>) => latest.current.run(async () => { await action(); return t('hooks.saved'); }),
@@ -136,7 +136,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
   const confirmed = useRef(new Set<string>());
   const [ask, setAsk] = useState<Ask | null>(null);
   const [opened, setOpened] = useState<Set<string>>(new Set());
-  const { data, error, reload } = useLoad<{ grid: HookGrid; hookList: { hooks?: PlyHook[] } | null; scan: HookScan }>(source, async () => {
+  const { data, error, reload } = useLoad<{ grid: HookGrid; hookList: { hooks?: PleiadHook[] } | null; scan: HookScan }>(source, async () => {
     const [grid, hookList, scan] = await Promise.all([
       source.request('hooksMatrix', { ...(place.cwd ? { cwd: place.cwd } : {}), trust: false }),
       source.request('plyHooks', {}).catch(() => null),
@@ -219,7 +219,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
     return joinLockReasons(out);
   };
   const toggleOpen = (key: string) => setOpened(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
-  const addHook = () => void openPlyHookSheet({
+  const addHook = () => void openPleiadHookSheet({
     request: source.request,
     onSaved: async () => { status.say(t('hooks.saved')); await reload(); },
   });
@@ -317,7 +317,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
               onToggle={toggleAgy} />)}
             {!entries.length && row.command && <p className="cx-sub hk-cmd">{row.command}</p>}
           </>
-          : hook ? <PlyPeek hook={hook} source={source} run={status.run} onChanged={saved => { if (saved) status.say(t('hooks.saved')); void reload(); }} />
+          : hook ? <PleiadHookDetails hook={hook} source={source} run={status.run} onChanged={saved => { if (saved) status.say(t('hooks.saved')); void reload(); }} />
             : row.command && <p className="cx-sub hk-cmd">{row.command}</p>}
       </div>}
     </div>;

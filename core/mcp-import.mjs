@@ -179,7 +179,7 @@ async function claudeLocal(home, cwd, name) {
  * @param {Array<{ format: 'claude'|'codex', scope: 'user'|'directory'|'local', cwd?: string, name: string, as?: string, auth?: string }>} o.items
  * @param {boolean} [o.includeSecrets] ヘッダーの値・env の値・bearer を写すか（既定は写さない）
  * @param {ReturnType<import('./mcp-config.mjs').createMcpConfig>} o.mcpConfig
- * @param {ReturnType<import('./pleiad-mcp.mjs').createPlyMcp>} o.plyMcp
+ * @param {ReturnType<import('./pleiad-mcp.mjs').createPleiadMcp>} o.plyMcp
  * @param {(definition: object) => Promise<{ oauth: boolean }>} [o.detect] 認証の手がかりが無い HTTP の MCP に 1 回つないで OAuth か見る
  */
 export async function importNativeMcp({ items, includeSecrets = false, mcpConfig, plyMcp, detect, env = process.env, home = os.homedir() }) {

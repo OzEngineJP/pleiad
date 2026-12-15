@@ -1,5 +1,5 @@
 /** Pleiad タスクへの委譲ツール（バックエンドに依らない共通の名前。新旧両方）。履歴で結果を切らない判定（core/backends/shared.mjs）にも使う */
-export const isPlyDelegateToolName = (name) => /(^|[_./])(?:pleiad|ply)_delegate$/.test(String(name ?? '')); // legacy-name-ok
+export const isPleiadDelegateToolName = (name) => /(^|[_./])(?:pleiad|ply)_delegate$/.test(String(name ?? '')); // legacy-name-ok
 
 /** Parsed pleiad_delegate output. Input text is never a source of task identity. */
 export function delegateResult(result) {

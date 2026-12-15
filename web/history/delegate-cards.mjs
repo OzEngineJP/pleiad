@@ -1,4 +1,4 @@
-import { isPlyDelegateToolName, delegateTaskId, delegateResult } from '../delegate-result.mjs';
+import { isPleiadDelegateToolName, delegateTaskId, delegateResult } from '../delegate-result.mjs';
 import { svgEl, el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { fallbackName, isAutoRouting, routingDetail, pinnedDetail, splitCandidate, parseRoutingFailure, kindText, difficultyText, routingFailureView, routingLine, retryOptions, retryCandidates } from '../delegation-routing-view.mjs';
@@ -14,7 +14,7 @@ export function createDelegateCards(dependencies) {
     subagentToolsOf, TASK_LIVE, TASK_STATUS, taskChromeRows, taskIndex, thread, timeOf,
   } = dependencies;
   const cardIndex = card => taskIndex.forScope(cardCtx.get(card)?.scope);
-  const isDelegateTool = isPlyDelegateToolName;
+  const isDelegateTool = isPleiadDelegateToolName;
 
   const routingViews = new WeakMap();
 

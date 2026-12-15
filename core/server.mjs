@@ -119,8 +119,8 @@ import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
 import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
-import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePlyInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { acceptsPleiadContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
+import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePleiadInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { createLayerFiles } from './pleiad-account.mjs';
 import { createPleiadSkills, skillsItem } from './pleiad-skills.mjs';
 import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, pruneInherited, resolveConfig, scanDirectory, setKindValue } from './context-settings.mjs';
@@ -149,7 +149,7 @@ import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
 import { createAgentAccountManager } from './agent-account-manager.mjs';
-import { createPlyMcp } from './pleiad-mcp.mjs';
+import { createPleiadMcp } from './pleiad-mcp.mjs';
 import { contractEmit, gateRunArgs } from './backends/contract.mjs';
 import { opencodeRelay, OPENCODE_RELAY_PATH } from './opencode-relay.mjs';
 import { redactForPeer } from './redact.mjs';
@@ -196,7 +196,7 @@ import { createCallHost } from './call/host.mjs';
 import { createCallRecords } from './call/records.mjs';
 import { createCallPages } from './call/pages.mjs';
 import { normalizeVoiceSettings } from './voice/settings.mjs';
-import { createPlyHooks } from './pleiad-hooks.mjs';
+import { createPleiadHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
@@ -225,7 +225,7 @@ import { createImageImporter, testImportOrigin } from './image-import.mjs';
 import { createUrlGuard } from './mcp-url-guard.mjs';
 import { pinnedFetch } from './pinned-fetch.mjs';
 import { createVisualizationCollector, visualizeInstructions } from './visualize.mjs';
-import { plyParts } from './instruction-amount.mjs';
+import { pleiadInstructionParts } from './instruction-amount.mjs';
 import { computerPrompt } from './backends/computer-delivery.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
@@ -792,7 +792,7 @@ const mcpWas = createMcpWas(store.dataDir);
 // 暗号器は 1 つを使い回す（main の口の応答は id で引くので、2 つ作ると同じ id を取り合う）
 const secretCipher = defaultCipher();
 const mcpSecrets = createSecretStore({ file: path.join(store.dataDir, 'mcp-secrets.json'), cipher: secretCipher });
-const plyMcp = createPlyMcp({ dataDir: store.dataDir, secrets: mcpSecrets });
+const plyMcp = createPleiadMcp({ dataDir: store.dataDir, secrets: mcpSecrets });
 // 暗号化できる起動（Pleiad デスクトップ）になったら、平文で残っている秘密を暗号化し直す（ロックの中で。npm start では何もしない）
 mcpSecrets.migrate().catch(() => {});
 // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダの claude.ai のログイン。core/claude-accounts.mjs）
@@ -1804,7 +1804,7 @@ const mcpConfig = createMcpConfig();
 // Hooks（各エージェントの元の設定ファイル。core/hooks-config.mjs）。読むのと、利用者が明示した編集だけ
 const hooksConfig = createHooksConfig();
 // Pleiad 自身の Hooks の登録と、Hooks の担当（<data>/hooks.json。core/pleiad-hooks.mjs）
-const plyHooks = createPlyHooks(store.dataDir);
+const plyHooks = createPleiadHooks(store.dataDir);
 // Hooks × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。在れば担当の 2 択の代わりにこれでターンの Hooks を決める
 // Codex の信頼は一覧のときだけ app-server で重ねる（ターンの直前には確かめない）
 const hooksAgents = createHooksAgents({ dataDir: store.dataDir, hooksConfig, plyHooks, findNode: findNodeOnPath,
@@ -2591,7 +2591,7 @@ let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store
 // Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ既定の組
 // これは「この PC の層」（札・場所・pin を含む）。アカウントの層は <data>/skills/.account/instructions.json（Plus の同期が運ぶ。変えた項目だけ）。
 // 今の指示は 2 つの層を項目ごと・欄ごとに重ねたもの（layerInstructions）。アカウントの層が空なら、この PC の層そのまま
-let hostInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, currentLocale(), { keepStubs: true }); })();
+let hostInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePleiadInstructions(prefs.plyInstructions, currentLocale(), { keepStubs: true }); })();
 const pleiadLayerFiles = createLayerFiles(store.dataDir);
 const pleiadSkills = createPleiadSkills(store.dataDir, { files: pleiadLayerFiles });
 // アカウントの層も同じ移行で外す。済んだ印は instructions.json の migrations に残し、Plus の同期でほかの PC へも届く
@@ -12417,7 +12417,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   let policy = { ...followed, agent: backend.id };
   // Pleiad 担当のコンテキストを受け取れないバックエンド（antigravity）では、担当が Pleiad でもエージェント任せとして扱う。
   // 開いても届かない上に、外部 MCP へ無駄に接続（stdio なら起動）してしまう
-  let useManagedContext = managed(policy) && acceptsPlyContext(backend, policy);
+  let useManagedContext = managed(policy) && acceptsPleiadContext(backend, policy);
   let resolvedContext = useManagedContext ? await resolveRuntime(policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: backend.id,
     devinImportsStopped: await hooksAgents.importsStoppedFor(backend.id, cwd) }) : null;
   // 読めなかった・扱えなかったファイルはターンを止めずに渡さない。どのファイルが・なぜ（OS のコード）を server.log に残す（エージェントにはプロンプトで伝える）
@@ -12900,7 +12900,7 @@ async function beginTurn(ctx) {
   // pleiad_shell のコマンドへ渡す、会話のシェルの環境変数（エージェントのシェルと同じ: ブラウザー・CLI の接続・秘密情報）
   conversationConnection(turn).shellEnv = { ...(runArgs.browserEnv ?? {}), ...(runArgs.controlRuntime?.env ?? {}) };
   // Pleiad が足した文の量（右パネルの「指示の量」）。このターンで渡す文が出そろったここで数え、変わったときだけ記録し直す
-  const parts = plyParts({ plyAgents: Boolean(backend.capabilities?.plyAgents), context: ctx.runtimeContext?.sections ?? null,
+  const parts = pleiadInstructionParts({ plyAgents: Boolean(backend.capabilities?.plyAgents), context: ctx.runtimeContext?.sections ?? null,
     visualize: runArgs.visualizeInstructions, browser: runArgs.browserInstructions, agents: agentPort.instructions, added: contextRecord.added,
     computer: computerPrompt(runArgs.computerRuntime, { locale: agentLocale, agent: backend.id }), control: runArgs.controlRuntime?.instructions ?? null,
     secrets: runArgs.secretsRuntime?.instructions ?? null, shell: runArgs.shellRuntime?.instructions ?? null });
@@ -13576,7 +13576,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
         // pleiad_context の口（Pleiad がコンテキストを担当する会話。2c）。札のトークンで開き直す。外部の stdio MCP は、保持役の子が居ればその子のまま
         // （状態が残る）、居なければこのターンのために起こし直す（R15。ツールの名前は項目の id とツールの名前から決まるので同じ）。
         // 開けなければ口の無いまま続ける（CLI の pleiad_context の呼び出しが失敗する）。CLI は口の URL・ヘッダーを持っているので、バックエンドには渡さない
-        if (managed(ctx.policy) && acceptsPlyContext(backend, ctx.policy)) {
+        if (managed(ctx.policy) && acceptsPleiadContext(backend, ctx.policy)) {
           try {
             const agentId = ctx.policy?.agent ?? backend.id;
             const resolved = await resolveRuntime(ctx.policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: agentId,

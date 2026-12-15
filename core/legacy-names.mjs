@@ -337,7 +337,7 @@ export const LEGACY_STORAGE_KEYS = Object.freeze({
 export const LEGACY_USER_FILE_PLY_RE = /\b(?:mcp__ply_(?:computer|browser|control|shell|agents|context)__[a-zA-Z0-9_]+|mcp_ply_(?:computer|browser|control|shell|agents|context)_[a-zA-Z0-9_]+|ply_(?:computer|browser|control|shell|agents|context|delegate|task_(?:status|wait|send|cancel|list)|usage)\b)/g;
 
 /** 利用者の指示にある旧 MCP 名とデータ置き場を報告する。パスの利用者名は出さない。 */
-export function findLegacyPlyRefs(text) {
+export function findLegacyPleiadRefs(text) {
   if (typeof text !== 'string') return [];
   const found = new Set(legacyDataRefs(text));
   for (const m of text.matchAll(LEGACY_USER_FILE_PLY_RE)) found.add(m[0]);

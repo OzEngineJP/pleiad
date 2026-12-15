@@ -6,7 +6,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlyHooks } from '../../core/pleiad-hooks.mjs';
+import { createPleiadHooks } from '../../core/pleiad-hooks.mjs';
 import { createHooksConfig } from '../../core/hooks-config.mjs';
 import { createHooksAgents, parseState, parseStateV1, effectiveAt, migrateV1, migrationDiffers, FILE_NAME } from '../../core/hooks-agents.mjs';
 import { prepareHooksTurn } from '../../core/hooks-unify.mjs';
@@ -41,7 +41,7 @@ export default async function (t) {
     await w(path.join(dirRoot, '.claude', 'settings.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node root-dir.mjs' }] }] } });
 
     const hooksConfig = createHooksConfig({ home, codexHome: path.join(home, '.codex'), claudeHome: path.join(home, '.claude'), geminiHome: path.join(home, '.gemini'), claudeManaged: [] });
-    const plyHooks = createPlyHooks(data);
+    const plyHooks = createPleiadHooks(data);
     const reg = await plyHooks.save({ name: 'reg', agent: CLAUDE, event: 'Stop', matcher: '', command: 'node reg.mjs', targets: [CLAUDE, CODEX] });
     const findNode = async () => process.execPath;
     let roots = { user: [], directory: [] };

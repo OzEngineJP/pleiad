@@ -426,7 +426,7 @@ export const settings = [
     },
     // version: 画面が読んだ版（readAt が返す）。今の層の版と違えば保存せず STALE_SETTINGS で断る（core/server.mjs の applyRoutingSettings）
     write: (ctx, arg, { version } = {}) => ctx.writes.routing(arg.patch, undefined, { actor: ctx.actor, version }) }),
-  // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
+  // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePleiadInstructions）。読むのは項目の一覧
   defineSetting({ key: 'plyInstructions', sync: false, reset: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
     default: [], read: (ctx) => ctx.plyInstructions?.(),
     normalize: (ctx, action) => {

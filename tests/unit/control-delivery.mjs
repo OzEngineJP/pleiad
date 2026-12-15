@@ -11,8 +11,8 @@ import { backend as claude, setClaudeSdkForTest } from '../../core/backends/clau
 import { backend as codex } from '../../core/backends/codex.mjs';
 import { rpc } from '../../core/backends/codex-rpc.mjs';
 import { relayMcpServers, prepareAgent } from '../../core/backends/antigravity-context.mjs';
-import { plyParts, PLY_PARTS } from '../../core/instruction-amount.mjs';
-import { createPlyMcp } from '../../core/pleiad-mcp.mjs';
+import { pleiadInstructionParts, PLEIAD_INSTRUCTION_PARTS } from '../../core/instruction-amount.mjs';
+import { createPleiadMcp } from '../../core/pleiad-mcp.mjs';
 
 export const name = 'control-delivery';
 export const title = 'pleiad_control: 3 つのエージェントへの注入（MCP・環境変数・指示文・承認）と、agy の中継への束ね方';
@@ -61,11 +61,11 @@ async function relay(args, env, messages) {
 
 export default async function (t) {
   // ---- 共通
-  const registry = createPlyMcp({ dataDir: path.join(ROOT, 'temporary', 'no-such-dir'), secrets: {} });
+  const registry = createPleiadMcp({ dataDir: path.join(ROOT, 'temporary', 'no-such-dir'), secrets: {} });
   const rejects = async (name) => { try { await registry.save({ name, value: { transport: 'http', url: 'https://x.example/' }, mode: 'add' }); return false; } catch (e) { return e.code === 'INVALID'; } };
   t.ok('予約名: pleiad_control を外部 MCP の登録名にできない（pleiad_agents・pleiad_browser と同じ）', await rejects('pleiad_control') && await rejects('pleiad_agents') && await rejects('pleiad_browser'));
-  t.ok('指示の量の内訳に control があり、渡した文だけ数える', PLY_PARTS.includes('control') && plyParts({ plyAgents: false, control: 'x'.repeat(100) }).map((p) => p.id).join() === 'control' && plyParts({ plyAgents: true }).length === 0);
-  t.ok('指示の量の内訳は、pleiad_agents を受け取らないエージェントにも control を数える', plyParts({ plyAgents: false, control: 'abc' }).some((p) => p.id === 'control'));
+  t.ok('指示の量の内訳に control があり、渡した文だけ数える', PLEIAD_INSTRUCTION_PARTS.includes('control') && pleiadInstructionParts({ plyAgents: false, control: 'x'.repeat(100) }).map((p) => p.id).join() === 'control' && pleiadInstructionParts({ plyAgents: true }).length === 0);
+  t.ok('指示の量の内訳は、pleiad_agents を受け取らないエージェントにも control を数える', pleiadInstructionParts({ plyAgents: false, control: 'abc' }).some((p) => p.id === 'control'));
 
   // ---- Claude
   {

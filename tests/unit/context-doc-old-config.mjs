@@ -6,7 +6,7 @@ import { claudeContextOptions, codexContextRpc } from '../../core/backends/conte
 import { devinTurnConfig } from '../../core/backends/devin-config.mjs';
 import { effectiveOpencodeOwners } from '../../core/backends/opencode-context.mjs';
 import { createContextAgents } from '../../core/context-agents.mjs';
-import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeEquivalentTurn, resolveRuntime } from '../../core/context-runtime.mjs';
+import { acceptsPleiadContext, attachDocPolicy, followSettings, managed, nativeEquivalentTurn, resolveRuntime } from '../../core/context-runtime.mjs';
 import { createContextSettings } from '../../core/context-settings.mjs';
 
 export const name = 'context-doc-old-config';
@@ -54,7 +54,7 @@ export default async function (t) {
       const effective = attachDocPolicy(await store.get(repo), await store.read(), await createContextAgents(dataDir).read());
       const policy = { ...followSettings(null, effective).policy, agent };
       const backend = { id: agent, label: agent, capabilities: { plyContext: 'turn' } };
-      let plyContext = managed(policy) && acceptsPlyContext(backend, policy);
+      let plyContext = managed(policy) && acceptsPleiadContext(backend, policy);
       let rc = plyContext ? await resolveRuntime(policy, { ...scanOptions, plyServers: null, snapshots: path.join(root, 'snap'), locale: 'en', agent }) : null;
       if (nativeEquivalentTurn(policy, rc)) { plyContext = false; rc = null; }
       const out = {};
