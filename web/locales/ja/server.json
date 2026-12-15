@@ -1203,7 +1203,7 @@
     "historyUnreadable": "実行後の履歴を読み出せませんでした。ネイティブの履歴を確認してください"
   },
   "tasks": {
-    "interruptedByRestart": "Pleiad が再起動したため中断しました。実際の変更を確認してから追加指示してください"
+    "interruptedByRestart": "Pleiad が再起動したため中断しました。中断前の変更が残っている可能性があります。"
   },
   "dirs": {
     "notFound": "フォルダーが見つかりません: {{dir}}",

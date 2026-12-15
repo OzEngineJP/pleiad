@@ -10,11 +10,11 @@
 // 手元の拡大・移動（映像を見るためのもの）では人の操作に移さない（呼び手が送らない）。
 
 // i18n-ignore: エージェントへの断りの文。会話の言語に依らず、日本語と英語を並べる（中継は言語を持たない）
-export const PAUSED_MESSAGE = 'The user is operating the Chrome window now (paused). Call hand_to_user and wait until they hand it back. / 人が Chrome のウィンドウを操作中です（一時停止）。hand_to_user を呼んで、戻るのを待ってください';
+export const PAUSED_MESSAGE = 'The Chrome window is paused while the user operates it. hand_to_user can wait for control to return. / 人が Chrome のウィンドウを操作中です。hand_to_user で操作権が戻るのを待てます';
 // i18n-ignore: 同上。人の操作のタブへの操作を断る文
-export const HUMAN_MESSAGE = 'A person is operating this tab. Do not touch it until they finish. Continue in another tab, or wait and take a fresh snapshot. / 人がこのタブを操作しています。終わるまで、このタブには触らないでください。ほかのタブで続けるか、待ってから snapshot を撮り直してください';
+export const HUMAN_MESSAGE = 'A person is operating this tab. Only permitted read operations are available. / 人がこのタブを操作しています。許可された読み取り操作だけを利用できます';
 // i18n-ignore: 同上。人の操作から戻した直後の最初の操作を 1 回だけ断る文
-export const RESNAPSHOT_MESSAGE = 'A person has touched this tab. Take a fresh snapshot before operating it. / 人が触った後です。snapshot を撮り直してから操作してください';
+export const RESNAPSHOT_MESSAGE = 'A person has operated this tab. Earlier snapshots may be stale. / 人がこのタブを操作しました。以前の snapshot は現在の状態と異なる可能性があります';
 
 /**
  * 人の操作のタブでもエージェントに通すコマンド（通してよいものの一覧）。ここに無いものは全部 HUMAN_MESSAGE で断る。

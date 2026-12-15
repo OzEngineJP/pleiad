@@ -223,7 +223,7 @@ export default async function (t) {
     assert.equal(scope.windows('s').length, 5);
     assert.equal(chrome.browser.targets().length, targets, 'ほかのプロフィールのタブを残さない');
   } finally { relay.close(); await conn.close(); await chrome.stop(); }
-  t.ok('次の窓だけ指定プロフィールで開き、CDP が別プロフィールに開いたら閉じて起動し直す。chrome.exe を起こせなければ探し直して 1 回だけやり直し、それでも駄目なら次の手を書いた失敗にする（別プロフィールで続けない）', true);
+  t.ok('次の窓だけ指定プロフィールで開き、CDP が別プロフィールに開いたら閉じて起動し直す。chrome.exe を起こせなければ探し直して 1 回だけやり直し、それでも駄目なら別プロフィールで開かなかった事実を書いた失敗にする（別プロフィールで続けない）', true);
 
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-profile-server-'));
   const userData = path.join(scratch, 'chrome');
