@@ -68,9 +68,10 @@ private val SAVED_OPEN_SCRIPT = """
 
 /**
  * One host's window: a plain WebView (no Capacitor bridge) on the in-app loopback proxy, http://127.0.0.1:<p>/?token=…
- * (docs/specs/remote-relay.md, §8.3 option A). Into the host page we inject only `window.plyRemote`
- * ({ hostId, hostName, shell: 'mobile', status, onStatus, retry, backToHosts, closeWindow, setTheme }), and only for the proxy's
- * origin and main frame (plus `window.backToHosts`, the same function under a global name):
+ * (docs/specs/remote-relay.md, §8.3 option A). Into the host page we inject only `window.pleiadRemote`
+ * ({ hostId, hostName, shell: 'mobile', status, onStatus, retry, backToHosts, closeWindow, setTheme }; `window.plyRemote`
+ * is the same frozen object for the screens written before the rename), and only for the proxy's origin and main frame
+ * (plus `window.backToHosts`, the same function under a global name):
  * a document-start script plus a WebMessageListener whose messages are accepted only from the
  * main frame of that origin.
  *
@@ -216,7 +217,7 @@ class HostActivity : ComponentActivity() {
         // The system bars are colored, but nothing of the page is drawn under them (2026-09-24): the page sits in `frame`,
         // padded by the bars, the cutout and the keyboard. The bars show the page's colors instead (topBand for the status
         // bar, root for the navigation bar and the sides), and their icons follow the page's theme: the system's until the
-        // page reports its own via plyRemote.setTheme (applyBars). The insets are consumed here, so the page's
+        // page reports its own via pleiadRemote.setTheme (applyBars). The insets are consumed here, so the page's
         // env(safe-area-inset-*) is 0 and a resized viewport matches the page's interactive-widget=resizes-content.
         root = FrameLayout(this)
         topBand = View(this)
@@ -509,7 +510,7 @@ class HostActivity : ComponentActivity() {
 
     /**
      * A window the page opened, only to learn where it goes: it never loads a page. Nothing of the host UI goes in:
-     * no plyRemote, no scripts, no downloads, no further windows.
+     * no pleiadRemote, no scripts, no downloads, no further windows.
      */
     private fun newPopup(): WebView {
         val p = WebView(this)
@@ -567,7 +568,7 @@ class HostActivity : ComponentActivity() {
             .put("viewportWidth", width).toString()) } catch (_: Exception) {}
     }
 
-    /** window.plyRemote for the proxy origin only. Never the Capacitor bridge. */
+    /** window.pleiadRemote (and the old plyRemote, the same object) for the proxy origin only. Never the Capacitor bridge. */
     private fun injectRemote(w: WebView, origin: String, px: DeviceProxy) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -723,7 +724,7 @@ class HostActivity : ComponentActivity() {
 
     private fun remoteScript(info: JSONObject) = """
 (() => {
-  if (window.top !== window || window.plyRemote) return;
+  if (window.top !== window || window.pleiadRemote || window.plyRemote) return;
   const bridge = window.$BRIDGE;
   if (!bridge) return;
   try { delete window.$BRIDGE; } catch (e) {}
@@ -801,13 +802,15 @@ class HostActivity : ComponentActivity() {
     account,
     openPair: () => { post('pair.open'); return Promise.resolve(); },
   });
+  Object.defineProperty(window, 'pleiadRemote', { value: api, writable: false, configurable: false, enumerable: false });
+  // Screens from before the rename read the old name: both names are the same frozen object.
   Object.defineProperty(window, 'plyRemote', { value: api, writable: false, configurable: false, enumerable: false });
   Object.defineProperty(window, 'backToHosts', { value: api.backToHosts, writable: false, configurable: false, enumerable: false });
   post('hello');
 })();
 """
 
-    /** { dark, top, bottom } from plyRemote.setTheme. Colors are #rrggbb; anything else keeps the current color. */
+    /** { dark, top, bottom } from pleiadRemote.setTheme. Colors are #rrggbb; anything else keeps the current color. */
     private fun applyTheme(data: String?) {
         val m = try { JSONObject(data ?: "") } catch (_: Exception) { return }
         val dark = m.optBoolean("dark", isNight())
