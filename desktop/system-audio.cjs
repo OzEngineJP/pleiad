@@ -1,6 +1,6 @@
 // PC の音（会議の相手の声）の取り込み。ページのノートテイカーだけが使う。
-// 画面は getDisplayMedia({ video: true, audio: { restrictOwnAudio: true } }) を呼ぶ直前に plyDesktop.systemAudio.arm() で、その窓に数秒だけ許しを開ける。
-// 開いている間の 1 回だけ、画面の選択を出さずに「主画面＋loopback（PC 全体の出力の音）」で答える。映像のトラックは画面がすぐ止めて使わない。
+// 画面は getDisplayMedia({ video: true, audio: true }) を呼ぶ直前に plyDesktop.systemAudio.arm() で、その窓に数秒だけ許しを開ける。
+// 開いている間の 1 回だけ、画面の選択を出さずに「主画面＋loopback（Pleiad の通知音を含む PC 全体の音）」で答える。映像のトラックは画面がすぐ止めて使わない。
 // 開いていない要求（ほかの画面・埋め込みの枠・リモートの窓）は今までどおり断る。
 // loopback が使えるのは Windows と macOS（13 以降。下の機能の切り替えを main が起動の前に入れる）。Linux は arm が false を返し、画面はマイクだけにする。
 const { createDisplayMedia } = require('./display-media.cjs');
