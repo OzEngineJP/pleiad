@@ -626,6 +626,12 @@ export default async function (t) {
     const testSteps = testYml.jobs.test.steps.map(s => s.run).filter(Boolean);
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
+    const linux = testYml.jobs.test.steps.find(step => step.if === "runner.os == 'Linux'")?.run ?? '';
+    t.ok('Linux は各版で全試験を2組に分け、Node.js 24 の後半だけ日本時間で流す',
+      groups.has('ubuntu-latest / node 22.16') && groups.has('ubuntu-latest / node 24')
+      && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
+      && linux.includes('--retry-failed 1 --shard "$1/$2"')
+      && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
     const conc = testYml.concurrency;
     const SUPERSEDABLE = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
     t.ok('test.yml: 作り直しで取り消すのは PR・統合ブランチ（integ/*）の push・同じ merge queue の仮ブランチ（α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));

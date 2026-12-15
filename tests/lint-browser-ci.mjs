@@ -58,15 +58,27 @@ const scriptIndex = installSteps.findIndex(step => /ci-install-chromium\.mjs/.te
 if (scriptIndex < 0) errors.push(INSTALL_CHROMIUM + ' は scripts/ci-install-chromium.mjs を呼ぶ step が要ります');
 else if (!installSteps.slice(0, scriptIndex).some(step => step.uses === DROP_APT)) errors.push(INSTALL_CHROMIUM + ' は script の前に ' + DROP_APT + ' が要ります');
 if (!installSteps.some(step => /^actions\/cache@/.test(step.uses ?? ''))) errors.push(INSTALL_CHROMIUM + ' は apt の .deb を actions/cache に置く step が要ります');
-for (const [jobId, job] of Object.entries(parse(read('.github/workflows/test.yml')).jobs)) {
+const jobs = parse(read('.github/workflows/test.yml')).jobs;
+for (const [jobId, job] of Object.entries(jobs)) {
   for (const step of job.steps ?? []) {
     if (/ci-install-chromium\b|playwright-core\/cli\.js\s+install|--with-deps\b/.test(step.run ?? '')) errors.push('test.yml の ' + jobId + ' は Chromium を ' + INSTALL_CHROMIUM + ' で入れてください（直に入れると apt の遅い日に落ち、フォントも揃わない）');
   }
 }
 // 揺れで 1 本だけ落ちても赤にしないよう、どちらも --retry-failed 1（落ちたファイルだけを 1 回流し直す）で呼ぶ。
-for (const option of ['--retry-failed 1 ', '--list pr --retry-failed 1 ']) {
-  const command = 'node tests/run-browser.mjs ' + option + '${{ matrix.shard }}/${{ strategy.job-total }}';
-  if (!commands.split('\n').some(line => line.trim() === command)) errors.push('試験一覧を呼ぶジョブがありません ' + command);
+for (const [id, option, args] of [
+  ['browser', '', '${{ matrix.shard }} ${{ strategy.job-total }} 2'],
+  ['ui-browser', '--list pr ', '1 1 3'],
+]) {
+  const job = jobs[id];
+  const shards = job.strategy?.matrix?.shard;
+  if (id === 'browser' ? !shards?.length || !shards.every((n, i) => n === i + 1) : job.strategy) {
+    errors.push(id + ' の分割番号に重複または欠落があります');
+  }
+  const command = 'node tests/run-browser.mjs ' + option + '--retry-failed 1 "$1/$2"';
+  if (!job.steps.some(step => {
+    const lines = step.run?.split('\n').map(line => line.trim()) ?? [];
+    return lines.includes('source tests/ci-parallel.sh') && lines.includes(command) && lines.includes('parallel_shards ' + args);
+  })) errors.push('試験一覧を呼ぶジョブがありません ' + command);
 }
 for (const [file, entry] of [...Object.entries(weights), ...Object.entries(pr)]) {
   const seconds = entry?.seconds ?? entry;
