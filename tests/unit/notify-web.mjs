@@ -1,22 +1,21 @@
 // 通知の画面側: この PC の通知（切った種類・見ている会話・失敗）、見ている会話の知らせ（presence）、
-// 設定 › 通知、スマホのアプリの帯と通知から開く会話、デスクトップ版の OS 通知の失敗の種類。ブラウザーは使わない（DOM の身代わり）。
+// 設定 › 通知の文言の部品、スマホのアプリの帯と通知から開く会話、デスクトップ版の OS 通知の失敗の種類。ブラウザーは使わない（DOM の身代わり）。
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { N } from '../lib/dom-stub.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { createCompletionNotifications, createClientCompletionNotifications, desktopFront } from '../../web/notifications.mjs';
 import { createPresenceReporter, REFRESH_MS } from '../../web/presence.mjs';
-import { setupNotifySettings, phoneState, lastSentText } from '../../web/notify-settings.mjs';
+import { phoneState, lastSentText } from '../../web/notify-settings.mjs';
 import { setupMobileNotify } from '../../web/mobile-notify.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 
 const { createDesktopNotifications } = createRequire(import.meta.url)('../../desktop/notifications.cjs');
 
 export const name = 'notify-web';
-export const title = '通知の画面側: この PC の設定・見ている間は出さない・失敗・presence・設定 › 通知・スマホの帯と通知から開く会話';
+export const title = '通知の画面側: この PC の設定・見ている間は出さない・失敗・presence・設定 › 通知の部品・スマホの帯と通知から開く会話';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -412,50 +411,6 @@ export default async function (t) {
   t.ok('スマホの状態: ホストで止めた → オフ（戻せる）', phoneState({ notify: { registered: true, enabled: true, muted: true } }).on === false && phoneState({ notify: { registered: true, enabled: true, muted: true } }).switchable === true);
   t.ok('スマホの状態: スマホ側でオフ → ここでは切り替えられず、理由を添える', (() => { const s = phoneState({ notify: { registered: true, enabled: false, muted: false } }); return !s.on && !s.switchable && s.hint === 'スマホ側でオフ'; })());
   t.ok('スマホの状態: 一度も登録していない → オフで理由なし', (() => { const s = phoneState({ notify: { registered: false } }); return !s.on && !s.switchable && s.hint === ''; })());
-
-  // 画面そのもの（身代わりの DOM）
-  const panel = new N('section');
-  const tab = new N('button');
-  const prevDoc = globalThis.document.getElementById;
-  globalThis.document.getElementById = id => ({ notifyPanel: panel, notifyTab: tab })[id] ?? null;
-  const calls = [];
-  const server = {
-    pc: { done: true, reply: false, failed: true },
-    devices: [
-      { id: 'd1', name: 'Pixel 8', platform: 'android', notify: { registered: true, enabled: true, muted: false, lastSentAt: sameDayIso } },
-      { id: 'd2', name: 'Pixel Tablet', platform: 'android', notify: { registered: true, enabled: false, muted: false, lastSentAt: null } },
-    ],
-    relayConnected: true,
-  };
-  const received = [];
-  const settings = setupNotifySettings({
-    cmd: async (command, args) => {
-      calls.push([command, args]);
-      if (command === 'setNotifyPc') server.pc = { ...server.pc, ...args };
-      if (command === 'setNotifyDevice') server.devices = server.devices.map(d => d.id === args.id ? { ...d, notify: { ...d.notify, muted: args.muted } } : d);
-      return structuredClone(server);
-    },
-    page: () => {}, onPc: pc => received.push(pc),
-  });
-  await settings.refresh();
-  const text = panel.shown;
-  t.ok('設定 › 通知: この PC の 3 つとスマホの名前・最後に送った時刻が出る', ['この PC', '終わったとき', '返事が要るとき（承認・質問）', '失敗したとき', 'スマホ', 'Pixel 8', 'Pixel Tablet', 'まだ送っていません', 'スマホ側でオフ'].every(s => text.includes(s)), text);
-  const switches = panel.querySelectorAll('.cx-sw');
-  t.ok('設定 › 通知: スイッチは役割と名前を持ち、状態を aria-checked で持つ', switches.length === 5
-    && switches.every(s => s.getAttribute('role') === 'switch' && s.getAttribute('aria-label'))
-    && switches.map(s => s.getAttribute('aria-checked')).join() === 'true,false,true,true,false');
-  t.ok('設定 › 通知: スマホ側でオフの端末のスイッチは押せない', switches[4].disabled === true && switches[3].disabled !== true);
-  t.ok('設定 › 通知: この PC の設定が届いたら通知の判定側へ渡す', received.at(-1)?.reply === false);
-  switches[1].onclick();
-  await sleep(5);
-  t.ok('設定 › 通知: 返事が要るときを入れると setNotifyPc { reply: true }', calls.at(-1)[0] === 'setNotifyPc' && calls.at(-1)[1].reply === true && received.at(-1).reply === true);
-  panel.querySelectorAll('.cx-sw')[3].onclick();
-  await sleep(5);
-  t.ok('設定 › 通知: スマホのスイッチを切ると setNotifyDevice { muted: true }', calls.at(-1)[0] === 'setNotifyDevice' && calls.at(-1)[1].id === 'd1' && calls.at(-1)[1].muted === true);
-  t.ok('設定 › 通知: 切ったスマホは「オフ」と出る', panel.shown.includes('オフ') && panel.querySelectorAll('.cx-sw')[3].getAttribute('aria-checked') === 'false');
-  settings.event({ type: 'notifyStatus', status: { ...server, devices: [] } });
-  t.ok('設定 › 通知: スマホが無ければ案内の一文（イベントで更新）', panel.shown.includes('ペアリングしたスマホはありません'));
-  globalThis.document.getElementById = prevDoc;
 
   // ── スマホのアプリの帯と通知から開く会話 ──
   const opened = [];

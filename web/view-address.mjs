@@ -6,7 +6,7 @@
 //   スレッドは channelId と threadId。投稿へ送るなら postId。bot のページは botId、ルーティンは routineId。
 // web/view-state.mjs（バックグラウンドの詳細の開閉の引き継ぎ）とは別物。
 import { isHostId, isOtherHost } from './host-ref.mjs';
-import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 
 export const HOME = 'home';
 export const VIEW_KEY = 'pleiad-view';
@@ -274,96 +274,4 @@ export function createClientNativeRoutes(ports) {
   });
 
   return { initialNativeRoute, initialNativeAddress, noteNativeAddress, reloadView, forgetChannelViews, nativeNavigation };
-}
-
-const FRAME_PREFIX = '#pleiad/';
-const CHANNELS_ROOT = { area: 'channels' };
-
-/** 共通画面枠から渡される、復号済みの Channels の経路。 */
-export function channelAddressForPath([kind, id, threadId, ...extra]) {
-  if (extra.length || [kind, id, threadId].includes('')) return null;
-  if (!kind) return CHANNELS_ROOT;
-  if (!id) return null;
-  if (kind === 'channel') return toAddress({ channelId: id, threadId });
-  if (!threadId && (kind === 'bot' || kind === 'routine')) return toAddress({ kind, id });
-  return null;
-}
-
-function addressFromHash(hash) {
-  if (!hash.startsWith(FRAME_PREFIX)) return null;
-  const route = readFrameRoute(hash);
-  if (!route) return null;
-  if (route.area === 'channels' && !route.path.length) return CHANNELS_ROOT;
-  if (route.area === 'chats' && !route.path.length) return { channelId: HOME };
-  return toAddress(nativeViewForRoute(route));
-}
-
-function addressHash(address) {
-  const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
-  return frameHash(routeForNativeView(address, tab));
-}
-
-export function createViewAddress({ storage, openSession, openChannels, location, history, onChange = () => {} }) {
-  let current = null;
-  let initialPending = true;
-  const route = addressFromHash(location.hash);
-  const savedAddress = readAddress(storage);
-  const hasFrameUrl = location.hash.startsWith(FRAME_PREFIX);
-  const initialAddress = route ?? (hasFrameUrl ? null : savedAddress);
-  let initialTab = 'chats';
-  if (route) initialTab = addressHash(route).startsWith(FRAME_PREFIX + 'chats') ? 'chats' : 'channels';
-  else if (!hasFrameUrl) {
-    try { if (storage.getItem('pleiad-side-tab') === 'channels') initialTab = 'channels'; }
-    catch { /* 開いていた面を確認できなければチャットから始める。 */ }
-  }
-  const isBotView = (a) => Boolean(a?.botId && a.botId !== 'new' || a?.routineId || a?.channelId && a.channelId !== HOME);
-  let lastBot = savedAddress;
-  if (!isBotView(lastBot)) lastBot = null;
-  try {
-    const saved = toAddress(JSON.parse(storage.getItem(BOT_VIEW_KEY) ?? 'null'));
-    if (isBotView(saved)) lastBot = saved;
-  } catch { /* 保存先を読めなくても開ける */ }
-  return {
-    initialAddress,
-    initialTab,
-    get current() { return current; },
-    get lastBot() { return toShowDetail(lastBot); },
-    start(wanted) {
-      if (!initialPending) return null;
-      initialPending = false;
-      const detail = toShowDetail(initialAddress);
-      if (!wanted && (initialAddress === CHANNELS_ROOT || detail && detail.id !== HOME && initialTab !== 'chats')) void this.go(initialAddress);
-      return initialAddress;
-    },
-    /** 行き先へ開く。開けないもの（形がわからない）は何もしない */
-    go(input) {
-      if (input === CHANNELS_ROOT) return openChannels(null, null);
-      const a = toAddress(input);
-      if (!a) return undefined;
-      if (isSession(a)) return openSession(a);
-      const detail = toShowDetail(storedAddress(a));
-      return detail ? openChannels(detail, a.postId ?? null) : undefined;
-    },
-    restore() {
-      const address = addressFromHash(location.hash);
-      if (!address) return undefined;
-      current = address;
-      if (isBotView(address)) lastBot = address;
-      return this.go(address);
-    },
-    /** 見ている場所が替わった（開いた側が知らせる）。残す */
-    note(input) {
-      const a = toAddress(input);
-      if (!a || isOtherHost(a.hostId) || sameAddress(a, current)) return;
-      current = storedAddress(a);
-      const hash = addressHash(current);
-      const previous = addressFromHash(location.hash);
-      if (history && hash !== location.hash) {
-        if (previous) history.pushState(history.state, '', hash);
-        else if (!location.hash.startsWith(FRAME_PREFIX)) history.replaceState(history.state, '', hash);
-      }
-      if (isBotView(current)) lastBot = current;
-      onChange(current);
-    },
-  };
 }

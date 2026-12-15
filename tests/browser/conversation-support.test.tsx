@@ -2,11 +2,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
-import { createSearchResultsPresentation } from '../../web/ui/conversation-support/SearchResults';
 import { mountTodoControls } from '../../web/ui/conversation-support/TodoControls';
 import { TaskChrome } from '../../web/ui/conversation-support/TaskChrome';
 import { mountRoutingFailure, openRoutingRetry, showRoutingCandidates } from '../../web/ui/conversation-support/RoutingRetry';
-import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 
 test('failed delegation keeps the candidate list expanded when model names arrive', () => {
   const host = document.createElement('div');
@@ -31,26 +29,6 @@ test('failed delegation keeps the candidate list expanded when model names arriv
   expect(details.textContent).toContain('Model name');
   expect(details.textContent).toContain('Work account');
   act(() => root.unmount());
-});
-
-test('search results update through the shared store and call the current history target', () => {
-  const host = document.createElement('div');
-  const store = createUiStore();
-  const open = vi.fn();
-  const presentation = createSearchResultsPresentation(createRoot(host), store, () => [...host.querySelectorAll<HTMLElement>('.res')]);
-  const result = { key: 'session-match', session: 'session-1', label: 'Match', heading: { text: 'Match' }, meta: [], open };
-  act(() => { expect(presentation.draw([result], '')).toHaveLength(1); });
-  expect(store.getState().sidebarSearch.rows[0]).toBe(result);
-  const nextOpen = vi.fn();
-  act(() => {
-    const [row] = presentation.draw([{ ...result, open: nextOpen }], 'More');
-    row.click();
-  });
-  expect(nextOpen).toHaveBeenCalledOnce();
-  expect(open).not.toHaveBeenCalled();
-  expect(host.textContent).toBe('MatchMore');
-  act(() => presentation.clear());
-  expect(store.getState().sidebarSearch.rows).toEqual([]);
 });
 
 test('the ToDo panel keeps its parts in their places and switches the maximise button', () => {

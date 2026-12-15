@@ -110,15 +110,7 @@
 .settings-content .cx-tabs{top:-14px}
 .file-preview-content:has(.scx .cx-tabs){scroll-padding-top:64px}
 .scx .cx-tabs{background:var(--surface-0);margin:0;padding:4px 0 6px}
-.scx .cx-tab[aria-selected=true]{background:var(--surface-paper)}
 .scx-kind .cx-find{background:var(--surface-1)}
-.cx-tab{display:inline-flex;align-items:baseline;gap:6px;min-height:32px;padding:6px 14px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);cursor:pointer;white-space:nowrap;
-  transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
-.cx-tab:hover{background:var(--surface-hover);color:var(--ink)}
-.cx-tab[aria-selected=true]{background:var(--surface-1);color:var(--ink-blue);font-weight:600}
-.cx-tab .c{font-size:var(--fs-xs);font-weight:400;color:var(--ink-weak);font-variant-numeric:tabular-nums}
-.cx-tab .d{font-size:var(--fs-xs);font-weight:600;color:var(--ink-blue)}
-.cx-tab .d:empty{display:none}
 
 /* 範囲の帯（承認済み 2026-11-24）: 範囲のボタンと状態の行、その下にタブ。帯ごと上に貼りつく */
 .band{position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:8px;margin:-6px 0;padding:8px 0 6px;background:var(--surface-paper)}
@@ -165,23 +157,8 @@
 .scope .pick .err{margin:0;padding:0 6px;font-size:var(--fs-xs);color:var(--ink-strong)}
 .scope .pick .err:empty{display:none}
 .scope .pick .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
-/* 節の頭の「?」と説明 */
 .cx-sec{position:relative}
 .cx-sec h5.n{margin:0}
-.qtip{position:relative;flex:none;align-self:center;display:grid;place-items:center;width:18px;height:18px;padding:0;border-radius:50%;background:var(--surface-2);
-  color:var(--ink-weak);font-size:var(--fs-xs);font-weight:700;line-height:1;cursor:help}
-.qtip::after{content:"";position:absolute;inset:-5px}
-.qtip:hover,.qtip[aria-expanded=true]{background:var(--surface-3);color:var(--ink)}
-.cx-sec .tip{display:none;position:absolute;left:0;top:calc(100% + 6px);z-index:6;width:max-content;max-width:min(360px,100%);padding:8px 12px;border-radius:var(--r-m);
-  background:var(--surface-paper);color:var(--ink);font-size:var(--fs-xs);font-weight:400;line-height:1.6;box-shadow:0 4px 16px var(--shadow)}  /* .cx-tip と同じ吹き出し */
-.cx-sec .tip.on,.cx-sec .qtip:hover~.tip,.cx-sec .qtip:focus-visible~.tip{display:block}
-.cx-sec .tip.x{display:none!important}
-/* 行の印: 「● 変更」「● 追加」、受け継いだ場所（押すとその場所へ）、行の「戻す」 */
-.ovb{flex:none;display:inline-flex;align-items:center;gap:3px;padding:0 7px;border-radius:var(--r-pill);background:var(--surface-2);font-size:var(--fs-xs);font-weight:600;color:var(--ink-blue);white-space:nowrap} /* allow-blue: このフォルダーで変えた行の印（ボタンではない） */
-.ovb svg{width:9px;height:9px;fill:currentColor}
-.ovp{flex:none;padding:0 2px;background:transparent;font-size:var(--fs-xs);color:var(--ink-weak);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px;border-radius:4px;cursor:pointer}
-.ovp:hover{color:var(--ink-blue)}
-.cx-row .tbtn.rv{flex:none;min-height:22px;padding:0 6px;font-size:var(--fs-xs)}
 .cx-row .nl{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
 .cx-card>.pending-label{margin:0;font-size:var(--fs-s);color:var(--ink-weak)}
 /* 見つからないフォルダー: 読むだけ */
@@ -197,7 +174,6 @@ dialog.dlg .acts{display:flex;justify-content:flex-end;gap:6px}
   .scope-btn{width:100%}
   .scope .clist li{min-height:var(--hit)}
   .tbtn{min-height:var(--hit)}
-  .cx-row .tbtn.rv{min-height:32px}
 }
 .cx-row .t.tap{cursor:pointer}
 .cx-row .cnt{flex:none;padding:0 6px;border-radius:var(--r-pill);background:var(--surface-1);font-size:var(--fs-xs);color:var(--ink-weak);font-variant-numeric:tabular-nums}
@@ -207,15 +183,10 @@ dialog.dlg .acts{display:flex;justify-content:flex-end;gap:6px}
 /* 全体のスイッチ（ToBe-A′。承認済み 2026-11-17）。押しても残る鍵つきのオンがあるときだけ、小さな鍵をトラックの右下に添える。理由は鍵へのホバー・フォーカス・タップで出す（常設しない） */
 .cx-sw>.lk{position:absolute;right:-5px;bottom:-11px;width:12px;height:12px;background:var(--surface-paper);color:var(--ink)}
 .cx-sw>.lk svg{width:9px;height:9px}
-/* 会話の右パネル: エージェントのアイコンを並べない代わりに、鍵つきのオンの理由を開くボタンを置く */
-.reason-key{flex:none;display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);cursor:help}
-.reason-key:hover{background:var(--surface-2);color:var(--ink)}
-.reason-key .lk{position:static;width:14px;height:14px;color:inherit}
 .cx-find{display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--surface-paper);border-radius:var(--r-pill);color:var(--ink-weak)}
 .cx-find svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .cx-find input{flex:1;min-width:0;padding:0;background:transparent;color:var(--ink);outline:none}
 .cx-find:focus-within{outline:2px solid var(--line-blue);outline-offset:1px}
-@media (prefers-reduced-motion:reduce){.cx-tab{transition:none}}
 
 /* ==================== ② 設定 › コンテキスト ==================== */
 .cx{display:flex;flex-direction:column;gap:16px;padding-bottom:4px}
@@ -515,8 +486,8 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
 .cx-ag{position:relative;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:var(--r-s);background:transparent;cursor:pointer;
   transition:background-color var(--dur-fast) var(--ease-out)}
 .cx-ag .mk{display:block;width:16px;height:16px;fill:currentColor;color:var(--ink)}
-:is(.cx-ag,.cx-tab) :is(.be-codex,.be-devin,.be-grok) .mk,.cx-ag:is(.be-codex,.be-devin,.be-grok) .mk{color:var(--ink-brand)}
-.cx-tab .be-antigravity .mk,.cx-ag.be-antigravity .mk{color:var(--ink-antigravity)}
+.cx-ag :is(.be-codex,.be-devin,.be-grok) .mk,.cx-ag:is(.be-codex,.be-devin,.be-grok) .mk{color:var(--ink-brand)}
+.cx-ag.be-antigravity .mk{color:var(--ink-antigravity)}
 /* 使う: 選んだ面（--surface-sel。ダークでも地から浮く）に載せる。使わない: 面を外して輪だけにし、ロゴを薄い無彩色にする */
 .cx-ag[aria-pressed=true]{background:var(--surface-sel)}
 .cx-ag[aria-pressed=true]:not([aria-disabled]):hover{background:var(--surface-3)}
@@ -569,7 +540,6 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
 .cx-ask .btn{padding:3px 12px;font-size:var(--fs-s)}
 @media (max-width:700px){
   .cx-tabs{gap:2px}
-  .cx-tab{min-height:40px;padding:6px 10px}
   /* 狭い幅: 1 段目に名前とスイッチ、2 段目にアイコン（押す面は 40px） */
   .cx-row.ag{flex-wrap:wrap}
   .cx-ags{flex:1 0 100%;justify-content:end;grid-template-columns:repeat(6,40px)}
@@ -578,7 +548,6 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   .cx-ag .mk{width:20px;height:20px}
   .cx-ag .lk{right:0;bottom:0}
   .cx-legend.names{display:flex}
-  .reason-key{width:44px;height:44px}
   /* 全体のスイッチ: 見た目は 34×20 のまま、押せる面だけ 44×44 にする（承認済みモックの .whole と同じ） */
   .cx-sw:is([role=checkbox],[aria-pressed])::before{content:"";position:absolute;inset:-12px -5px}
   /* 理由の鍵（data-tip-pass）を持つスイッチ: 鍵の当たり（鍵の 12×12 の左へ 4px・下へ 1px 足した 16×13）を、押せる面（44×44）から切り抜く。

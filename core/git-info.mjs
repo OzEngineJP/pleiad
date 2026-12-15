@@ -231,11 +231,6 @@ export function parseNameStatusList(text) {
   return list;
 }
 
-/** `git diff --name-status -z` の出力 → Map(path → 'A'|'M'|'D'|'R') */
-export function parseNameStatus(text) {
-  return new Map(parseNameStatusList(text).map((e) => [e.path, e.state]));
-}
-
 /**
  * 2 つの tree-ish の差。ファイルごとの状態（A 新規・M 変更・D 削除・R 名前の変更）と行数、合計。
  * 名前の変更は renames: true のときだけ見つける（既定は --no-renames で、移した 2 つを削除と新規で数える）
