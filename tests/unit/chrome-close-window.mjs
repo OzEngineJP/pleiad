@@ -41,12 +41,11 @@ async function rig({ now = () => Date.now() } = {}) {
   };
   const r = { chrome, desktop, connection, ...build(), dataDir, records, cards, openCards, now, setRecordHook: hook => { recordHook = hook; },
     /**
-     * 前の版（会話の一時停止の形の引き継ぎ）から、id の会話を一時停止のまま更新した形にする。
-     * 本番と同じく、carry に一時停止の印を載せてサーバーを入れ替え（窓は残す）、新しい中継で restore・rejoin する
+     * 窓を残してサーバーを入れ替える。id を指定したときは前の版の一時停止の印も引き継ぐ。
      */
-    async restartPaused(id) {
+    async restart(pausedId) {
       const carry = r.relay.snapshot();
-      carry.entries.find(item => item.id === id).paused = { at: now(), by: 'pc' };
+      if (pausedId) carry.entries.find(item => item.id === pausedId).paused = { at: now(), by: 'pc' };
       r.closer.stop(); r.screencast.close(); r.relay.releaseForRestart();
       released.push(r.relay);
       Object.assign(r, build());
@@ -74,14 +73,14 @@ export default async function (t) {
     t.ok('Page.captureScreenshot が Target.closeTarget より先で、他人のタブを閉じない', calls.indexOf('Page.captureScreenshot') < calls.indexOf('Target.closeTarget') && !r.chrome.browser.targets().some(x => x.targetId === first.targetId) && r.chrome.browser.targets().length >= 2);
     t.ok('閉じた後、会話の端点とターンは残り、次に使うと新しい窓が黙って開く', r.relay.state('one')?.turn === true && (await r.relay.openForConversation('one', 'https://next.test/')).targetId !== one.targetId);
 
-    await r.restartPaused('one');
+    await r.restart('one');
     const paused = await r.closer.close('one', { by: 'human' });
     t.ok('一時停止中でも閉じられ、カードと一時停止を片付ける', paused.closed && !r.relay.state('one')?.paused && r.cards.includes('one') && r.records.at(-1)?.chromeClosed?.by === 'human');
     t.ok('引き継ぎ中に人が閉じても、窓の静止画は撮らず保存もしない', !r.records.at(-1)?.path && !r.chrome.calls.slice(-6).some(c => c.method === 'Page.captureScreenshot'));
 
     // 人が引き継いでいる最中・人への依頼の待ちの最中は、エージェント（子の窓なら親）が閉じられない
     const busy = await r.relay.openForConversation('busy', 'https://busy.test/');
-    await r.restartPaused('busy');
+    await r.restart('busy');
     const busyCalls = r.chrome.calls.length;
     const heldHuman = await r.closer.close('busy').then(() => null, error => error);
     t.ok('人が引き継いでいる窓は、エージェントが閉じようとすると BUSY（human）で断られ、窓・撮影・行は変わらない',
@@ -106,7 +105,7 @@ export default async function (t) {
       && (await fs.readFile(r.records.find(x => x.id === 'two').path)).toString() === 'last-frame');
 
     const held = await r.relay.openForConversation('held', 'https://held.test/');
-    await r.restartPaused('held');
+    await r.restart('held');
     await r.screencast.request('start', 'held');
     r.chrome.browser.screencastFrame(held.targetId, { data: Buffer.from('while-paused').toString('base64') });
     await until(() => Boolean(r.screencast.lastFrame('held')));
@@ -253,7 +252,7 @@ export default async function (t) {
       // 引き継ぎ中の一部の窓はエージェントが閉じられない。人が閉じても引き継ぎは続く
       const c = await r.relay.openForConversation('multi', 'https://multi-c.test/');
       const wc = winOf(c.targetId);
-      await r.restartPaused('multi');
+      await r.restart('multi');
       const refused = await r.closer.close('multi', { windowId: wb }).then(() => null, error => error);
       t.ok('引き継ぎ中の窓は、エージェントが 1 つだけ閉じようとしても BUSY で断られる', refused?.code === 'BUSY' && r.relay.view.tabs('multi').length === 2);
       const human = await r.closer.close('multi', { by: 'human', windowId: wc });
@@ -272,7 +271,10 @@ export default async function (t) {
         const old = await idle.relay.openForConversation('idle-old', 'https://old.test/');
         idle.relay.endTurn('idle-old');
         t.ok('窓を使った時刻を会話ごとに覚える（最後に使った時刻）', idle.relay.lastUsed('idle-old') === clock.value);
-        clock.value += 24 * HOUR + 1;
+        const lastUsed = clock.value;
+        clock.value += 25 * HOUR;
+        await idle.restart();
+        t.ok('25 時間後に既存タブを復元しても最終利用時刻は変わらない', idle.relay.lastUsed('idle-old') === lastUsed);
         await idle.relay.openForConversation('idle-new', 'https://new.test/');
         idle.relay.endTurn('idle-new');
         const closed = await idle.closer.sweepIdle();
@@ -280,6 +282,11 @@ export default async function (t) {
         t.ok('24 時間使われていない会話の隠した窓を閉じ、close_browser_window と同じ静止画と行を残す', JSON.stringify(closed) === '["idle-old"]'
           && record?.chromeClosed?.by === 'idle' && record.path?.endsWith('.png') && (await fs.readFile(record.path)).length > 0);
         t.ok('最近使った会話の窓は閉じない', idle.relay.view.tabs('idle-new').length > 0 && !idle.records.some(x => x.id === 'idle-new'));
+        await idle.restart();
+        clock.value += HOUR;
+        await idle.relay.openForConversation('idle-new', 'https://new.test/next');
+        idle.relay.endTurn('idle-new');
+        t.ok('復元した窓で新しくページを開くと最終利用時刻が更新される', idle.relay.lastUsed('idle-new') === clock.value);
 
         await idle.relay.endpoint('idle-turn');   // ターンが走っている
         await idle.relay.openForConversation('idle-turn', 'https://turn.test/');
@@ -291,8 +298,8 @@ export default async function (t) {
 
         await idle.relay.openForConversation('idle-paused', 'https://paused.test/');
         idle.relay.endTurn('idle-paused');
-        await idle.restartPaused('idle-paused');
         clock.value += 24 * HOUR + 1;
+        await idle.restart('idle-paused');
         t.ok('人が引き継いでいる会話の窓は閉じない', JSON.stringify(await idle.closer.sweepIdle()) === '[]' && idle.relay.state('idle-paused')?.paused);
         idle.relay.unpause('idle-paused');
         clock.value += 24 * HOUR + 1;
@@ -302,6 +309,7 @@ export default async function (t) {
         idle.relay.endTurn('idle-wait');
         idle.openCards.add('idle-wait');
         clock.value += 24 * HOUR + 1;
+        await idle.restart();
         t.ok('人への依頼（hand_to_user）の答えを待っている会話の窓は閉じない', JSON.stringify(await idle.closer.sweepIdle()) === '[]' && idle.relay.view.tabs('idle-wait').length > 0);
         idle.openCards.delete('idle-wait');
         t.ok('依頼が済めば、閉じる', JSON.stringify(await idle.closer.sweepIdle()) === '["idle-wait"]');
@@ -309,6 +317,7 @@ export default async function (t) {
         await idle.relay.openForConversation('idle-live', 'https://live.test/');
         idle.relay.endTurn('idle-live');
         clock.value += 24 * HOUR + 1;
+        await idle.restart();
         t.ok('中継の外で動いていると分かる会話（isLive）は閉じない', JSON.stringify(await idle.closer.sweepIdle({ isLive: id => id === 'idle-live' })) === '[]');
         t.ok('動きが無くなれば、その会話も閉じる', JSON.stringify(await idle.closer.sweepIdle()) === '["idle-live"]');
 
@@ -318,8 +327,9 @@ export default async function (t) {
 
         await idle.relay.openForConversation('idle-custom', 'https://custom.test/');
         idle.relay.endTurn('idle-custom');
-        idle.closer.setIdleMs(() => resolveChromeIdleMs(0));
         clock.value += 48 * HOUR;
+        await idle.restart();
+        idle.closer.setIdleMs(() => resolveChromeIdleMs(0));
         t.ok('放置クローズを無効（0 分 → null）にすると、どれだけ時間が経っても閉じない', JSON.stringify(await idle.closer.sweepIdle()) === '[]' && idle.relay.view.tabs('idle-custom').length > 0);
         idle.closer.setIdleMs(() => resolveChromeIdleMs(30));
         t.ok('放置クローズを 30 分に変更すると、経過済みの窓が次の sweepIdle で閉じる', JSON.stringify(await idle.closer.sweepIdle()) === '["idle-custom"]');

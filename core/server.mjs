@@ -16632,6 +16632,8 @@ for (const { card, source, ctx } of adopting) {
 const testGateDelayMs = Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) > 0 ? Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) : 0;
 void Promise.all(connectionsSettled).then(() => (testGateDelayMs ? new Promise(resolve => setTimeout(resolve, testGateDelayMs)) : null)).then(() => {
   mcpGate.open();
+  // 実行中の会話の接続も復元し終えたので、次の定期点検を待たずに未使用の窓を整理する
+  void sweepChromeIdleWindows();
   const { held, timedOut, gone, full } = mcpGate.stats();
   console.log(`  [start] MCP gate opened after ${mcpGate.openedAfterMs} ms: held ${held} calls while starting (timed out ${timedOut}, dropped ${gone}, refused over the limit ${full}), connections of ${adopting.length} adopted turns restored at=${Date.now()}`);
 });
