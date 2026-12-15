@@ -125,5 +125,16 @@ export default async function (t) {
   await Promise.all(hosts.map(hostId => scoped.taskTrees(roots, { hostId })));
   t.ok('実行中の配信と保存結果の無効化はそのホストだけ', left.get('same-1').title === 'left'
     && right.get('same-1').title === 'live' && sent.length === 6 && sent[5].hostId === 'right' && sent[5].sessionIds.join() === 'same');
+  const release = left.watch(['reopen'], undefined, { load: false });
+  await left.refreshOutline(['reopen'], { force: false });
+  release();
+  left.watch(['reopen'], undefined, { load: false });
+  await left.refreshOutline(['reopen'], { force: false });
+  const reads = () => sent.filter(a => a.outline && a.sessionIds.includes('reopen'));
+  t.ok('同じホストで会話に戻ると保存済みの概要を使う', reads().length === 1
+    && left.get('reopen-1', { outline: true })?.title === 'left');
+  await left.refreshOutline(['reopen']);
+  t.ok('明示的な更新は対象ホストの概要だけをもう一度読む',
+    reads().length === 2 && reads().every(a => a.hostId === 'left'));
   indexes.dispose();
 }

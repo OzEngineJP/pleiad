@@ -741,7 +741,7 @@ export function createMainConversationSelection(ports) {
     }
     if (ports.panels.isContextOpen()) ports.refreshContextInfo().catch(() => {});
     if (ports.rightPane.isOpen() || $('workDialog').open) ports.refreshTaskChromeWindows();
-    void ports.loadTaskCards(id);
+    void ports.loadTaskCards(id, { force: false });
     thread.classList.toggle("branched", ports.branches.has(id));   // 枝があるとき、筋は「今いる枝」として青く太い
     if (ports.isRunningHere()) activity.show(activity.text || ACTIVITY_LABEL.running);   // 走っている会話を開いたら末尾に弧
     else if (behindHere() || ports.backgroundCounts().live) activity.show(t("activity.waitingBackground"));     // ターンは終わったが裏の子が残っている会話は衛星（待てないものだけなら印なし）

@@ -253,9 +253,9 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, tasks, inva
     refresh(ids = [...roots.keys()]) {
       return loadMany(ids.map(id => roots.get(id)).filter(Boolean), true);
     },
-    /** 木の骨組みを読み直す（全部の行は読まない） */
-    refreshOutline(ids = [...roots.keys()]) {
-      return loadOutline(ids.map(id => roots.get(id)).filter(Boolean), true);
+    /** 会話を開くときはそのホストの保存済みの骨組みを使い、明示的な更新では読み直す。 */
+    refreshOutline(ids = [...roots.keys()], { force = true } = {}) {
+      return loadOutline(ids.map(id => roots.get(id)).filter(Boolean), force);
     },
     update(rows = []) {
       if (disposed) return;
@@ -382,13 +382,13 @@ export function createClientTaskCards(dependencies) {
 
   let taskById;
 
-  function loadTaskCards(id) {
+  function loadTaskCards(id, options) {
     if (dependencies.state.current !== id || !id) return;
     watchTaskRoot(id);
     taskIndex.forHost(taskRootHostId).askedTasks.clear();
     // 木の全部の行は、パネルを開いていても読まない。入口の数・一覧の構造に要る骨組みだけ読み、
     // 全部の行は、パネルに出している行・会話の中のカードの行を id で読む
-    return taskIndex.forHost(taskRootHostId).refreshOutline([id]);
+    return taskIndex.forHost(taskRootHostId).refreshOutline([id], options);
   }
 
   let channelHostId;

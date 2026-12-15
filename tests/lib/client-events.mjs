@@ -5,6 +5,7 @@ const noop = () => {};
 export const app = {};
 export {
   noop as wireComposer, noop as wireRuntime, noop as subscribeRuntimeHost, noop as wireHosts,
+  noop as handleOtherHostSessionEvent,
   noop as wireFrame, noop as enterPlus, noop as wirePlusSettingsContract, noop as wireConversation,
   noop as wireHistory, noop as wireSession, noop as wireWork, noop as wirePanels, noop as wireLists,
   noop as wireSettings, noop as setupHostBar, noop as setupLongPress, noop as createMobileNotifyBand,
