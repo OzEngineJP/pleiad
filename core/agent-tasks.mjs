@@ -517,9 +517,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     return r;
   };
   // 期限（分）から本当の期限（ms）を作る。省けば undefined。1 以上の整数で、日時として表せる範囲だけ
-  const deadlineOf = (locale, minutes) => {
+  const deadlineOf = (locale, minutes, createdAt) => {
     if (minutes === undefined) return undefined;
-    const at = Number.isInteger(minutes) && minutes >= 1 ? now() + minutes * 60000 : NaN;
+    const at = Number.isInteger(minutes) && minutes >= 1 ? createdAt + minutes * 60000 : NaN;
     if (!Number.isFinite(new Date(at).getTime())) throw new Error(agentT(locale, 'tasks.deadlineInvalid'));
     return at;
   };
@@ -532,8 +532,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     if (Number.isFinite(r.deadlineAtMs)) {
       out.deadlineMinutes = Math.round((r.deadlineAtMs - r.createdAt) / 60000);
       out.deadlineAt = new Date(r.deadlineAtMs).toISOString();
-      if (active) out.deadlineLeftMinutes = Math.max(0, Math.ceil((r.deadlineAtMs - now()) / 60000));
-      out.overdue = at > r.deadlineAtMs;
+      if (active) out.deadlineLeftMinutes = Math.max(0, Math.ceil((r.deadlineAtMs - at) / 60000));
+      out.overdue = at >= r.deadlineAtMs;
     }
     return out;
   };
@@ -1808,7 +1808,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         if (args.isolate !== undefined && typeof args.isolate !== 'boolean') throw new Error(agentT(locale, 'tasks.isolateInvalid'));
         if (args.title !== undefined && typeof args.title !== 'string') throw new Error(agentT(locale, 'tasks.textLength', { name: 'title', max: 40 }));
         // 期限（分）と速さ。子の実行の予算の行（core/execution-budget.mjs）に載せる。期限は知らせるだけで、過ぎても止めない
-        const deadlineAtMs = deadlineOf(locale, args.deadlineMinutes);
+        const createdAt = now();
+        const deadlineAtMs = deadlineOf(locale, args.deadline, createdAt);
         if (args.pace !== undefined && !PACES.includes(args.pace)) throw new Error(agentT(locale, 'tasks.paceInvalid'));
         args = { ...args, title: taskTitle(args.title, args.task) };
         const row = await serial(async () => {
@@ -1831,7 +1832,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           if (signal?.aborted) throw new Error(agentT(locale, 'tasks.aborted'));
           const row = { ...prepared, taskId, parentSessionId: owner, manager: 'pleiad', depth, task: args.task, title: args.title, ...(args.context !== undefined ? { context: args.context } : {}),
             ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}), ...(args.pace !== undefined ? { pace: args.pace } : {}),
-            createdAt: Date.now(), updatedAt: Date.now(), status: 'queued', notification: 'none',
+            createdAt, updatedAt: Date.now(), status: 'queued', notification: 'none',
             result: '', error: null, instructions: [], instructionRevision: 0,
             queue: [(args.context ? agentT(locale, 'tasks.withContext', { task: args.task, context: args.context }) : args.task)
               + (prepared.worktree ? agentT(locale, 'tasks.worktreeInstruction', { path: prepared.worktree.path, branch: prepared.worktree.branch, origin: prepared.worktree.origin, tmp: prepared.worktree.tmp ?? `${prepared.worktree.path}.tmp` }) : '')] };

@@ -1,4 +1,4 @@
-// 委譲の期限と速さ（Issue #583）。pleiad_delegate の deadlineMinutes・pace を、
+// 委譲の期限と速さ（Issue #583）。pleiad_delegate の deadline・pace を、
 //   - 確かめる（1 以上の整数・fast か free だけ。違えば何も作らずに断る）
 //   - 子を用意する prepare に本当の期限（deadlineAtMs）を渡し、行にも残す（渡さなければ何も足さない）
 //   - pleiad_task_status・pleiad_task_list に、経過と期限を並べて返す（残りは動いている間だけ。止まった子の経過は止まった時刻まで）
@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
+import { agentTools } from '../../core/agent-bridge.mjs';
 
 export const name = 'agent-tasks-pace';
 export const title = '委譲の期限と速さ: 引数を確かめ、prepare に渡し、状態・一覧に経過と期限を並べる';
@@ -15,6 +16,11 @@ async function until(fn, ms = 20000) { const end = Date.now() + ms; while (Date.
 const MIN = 60000;
 
 export default async function(t) {
+  for (const locale of ['ja', 'en']) {
+    const props = agentTools(locale).find(tool => tool.name === 'pleiad_delegate').inputSchema.properties;
+    t.ok(locale + ' 期限と速さの定義に説明が付く', props.deadline.minimum === 1 && props.deadline.description
+      && props.pace.enum.join() === 'fast,free' && !!props.pace.description);
+  }
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-task-pace-'));
   // 行の createdAt は実際の時刻。進める時間は skew で足す（now = 実際の時刻 + skew）
   let skew = 0;
@@ -36,7 +42,7 @@ export default async function(t) {
     // ---- 確かめる
     const before = prepared.length;
     for (const bad of [0, -5, 1.5, '30', null, NaN, 1e300]) {
-      t.ok(`deadlineMinutes ${JSON.stringify(bad)} は断る`, (await refusal({ deadlineMinutes: bad }, 'ja'))?.includes('deadlineMinutes'));
+      t.ok(`deadline ${JSON.stringify(bad)} は断る`, (await refusal({ deadline: bad }, 'ja'))?.includes('deadline'));
     }
     t.ok('pace は fast・free だけ（日本語）', (await refusal({ pace: 'slow' }, 'ja'))?.includes('fast か free'));
     t.ok('pace は fast・free だけ（英語）', (await refusal({ pace: 'slow' }, 'en'))?.includes('fast or free'));
@@ -50,7 +56,7 @@ export default async function(t) {
     t.ok('期限が無いときは経過だけ並べる', plainStatus.elapsedMinutes === 0 && !('deadlineAt' in plainStatus) && !('deadlineLeftMinutes' in plainStatus) && !('overdue' in plainStatus), JSON.stringify(plainStatus).slice(0, 300));
 
     // ---- 期限と速さを渡す
-    const row = await delegate({ task: 'paced', deadlineMinutes: 30, pace: 'fast' });
+    const row = await delegate({ task: 'paced', deadline: 30, pace: 'fast' });
     const deadlineAtMs = prepared.at(-1).deadlineAtMs;
     t.ok('prepare に本当の期限（今 + 分）と速さを渡す', Math.abs(deadlineAtMs - (manager.get(row.taskId).createdAt + 30 * MIN)) < 5000 && prepared.at(-1).pace === 'fast', JSON.stringify(prepared.at(-1)));
     t.ok('行に速さを残す（期限は状態の deadlineAt に出る）', manager.get(row.taskId).pace === 'fast');
@@ -74,7 +80,8 @@ export default async function(t) {
     t.ok('過ぎたら残り 0・overdue（子は止めない）', late.deadlineLeftMinutes === 0 && late.overdue === true && late.status !== 'cancelled' && late.status !== 'failed', JSON.stringify(late).slice(0, 300));
 
     // ---- 止まった子の経過は止まった時刻まで（残りは出さない）
-    const quick = await delegate({ task: 'quick-1', deadlineMinutes: 10 });
+    skew = 0;
+    const quick = await delegate({ task: 'quick-1', deadline: 10 });
     skew += 3 * MIN;
     await until(() => manager.get(quick.taskId).status === 'completed');
     const endedAt = manager.get(quick.taskId).endedAt ?? manager.get(quick.taskId).updatedAt;

@@ -324,7 +324,7 @@
       "effort": "思考の強さ。backend を書いたときだけ指定できる。",
       "difficulty": "仕事の難しさ（low・mid・high）。書くと判定の外部モデルを使わず、この値で委譲先のレベルを選ぶ。省くと判定役が決める。backend や endpoint とは一緒に書けない。",
       "isolate": "true で、この子だけの worktree（リポジトリの隣・専用のブランチ）で走らせる。false か省くと今の作業場所のままで、子は同じ作業場所のファイルを共有する。worktree の変更は元の作業場所に自動で取り込まれず、未取り込みの場合は状態とブランチ名が表示される。",
-      "deadlineMinutes": "子に守ってほしい期限（この依頼から何分か。1 以上の整数）。省くと期限なし。子の実行の予算の行に「期限 …」として載り、pleiad_task_status・pleiad_task_list に経過と並べて出る。強制はしない（過ぎても止めず、子に過ぎていることを知らせるだけ）。host とは一緒に書けない。",
+      "deadline": "子に守ってほしい期限（この依頼から何分か。1 以上の整数）。省くと期限なし。子の実行の予算の行に「期限 …」として載り、pleiad_task_status・pleiad_task_list に経過と並べて出る。強制はしない（過ぎても止めず、子に過ぎていることを知らせるだけ）。host とは一緒に書けない。",
       "pace": "子の速さ。fast は早く終える（調べる範囲を絞り、確認の往復を減らして結論を急ぐ）、free は資源を使ってよい（既定。省いたときと同じ）。子の実行の予算の行に載る。host とは一緒に書けない。",
       "account": "子の接続先を固定する。接続先を登録できる backend と一緒に書く。pleiad_usage のそのエージェントの行の account の値: login（CLI のログイン）か acct-…。登録に無い・トークンが無い接続先はエラーにし、選べる名前を返す（ほかの接続先に黙って替えない）。使用枠が満杯と分かっていても先回りして断らず、実際に断られたらその枠が止まったと記録する。委譲の設定の段の候補に入っていない接続先も、書けば使う。接続先を登録したエージェントで省くと、段の候補に入っている接続先だけを使う（継ぐ接続先が入っていなければ入っている中から選び、1 つも入っていなければエラー）。host と一緒に書いた account は、この PC ではなくそのホスト（別の PC）の接続先として、ホストが手元の account と同じ規則で確かめる（backend も一緒に書く。選べる名前は pleiad_usage に host を書いて読む。ホストで登録に無い・トークンが無い接続先は、ホストの選べる名前を添えたエラーになり、ほかの接続先に黙って替えない）。account を確かめられない古い Pleiad のホストへは、account を無視して走らせず「ホストの更新が要る」エラーにして送らない。endpoint とは一緒に書けない。",
       "endpoint": "子を互換の接続先（OpenRouter・Z.ai など）で走らせる（pleiad_usage のそのエージェントの行の endpoints の id か name）。account とは一緒に書けず、host とも使えない。登録に無い・別のエージェントの接続先・確認に失敗している・キーを読めない接続先はエラーにする（公式に黙って替えない）。endpoint も account も省いた同じエージェントへの委譲は、依頼元の会話の互換の接続先を継ぐ。",
@@ -389,7 +389,7 @@
       "hostAccountsUpdateRequired": "ホスト「{{host}}」の Pleiad が古く、ホストの接続先（account）の確かめと使用枠（pleiad_usage の host）に対応していないので、account を無視して走らせることはせず、任せません。利用者がホストの Pleiad を更新すると使えます",
       "usageUiNoHost": "画面の使用量はこの PC の分だけです。別の PC（host）の使用枠は、AI の pleiad_usage に host を書いて読みます",
       "endpointUnsupported": "指定した endpoint は、この委譲条件では使用できません。endpoint はこの PC の互換の接続先を選ぶもので、ホストに任せるとき（host）には使えません",
-      "paceUnsupported": "deadlineMinutes・pace は、ホストに任せるとき（host）には使えません。期限と速さはこの PC の子にだけ付けられます"
+      "paceUnsupported": "deadline・pace は、ホストに任せるとき（host）には使えません。期限と速さはこの PC の子にだけ付けられます"
     },
     "readOnly": "読み取り・計画モードでは Pleiad の子タスクを開始できません",
     "denied": "委譲は許可されませんでした",
@@ -498,7 +498,7 @@
     "depthLimit": "委譲の深さが上限（{{max}} 段）に達しているため、これ以上は子を作れません。何も作っていません。自分で進めるか、依頼元に戻してください",
     "childrenLimit": "動いている子が上限（{{max}} 件）に達しているため、これ以上は子を作れません。何も作っていません。終わった子の結果を受け取ってから作ってください",
     "isolateInvalid": "isolate は true か false で指定してください",
-    "deadlineInvalid": "deadlineMinutes は 1 以上の整数（分）で指定してください",
+    "deadlineInvalid": "deadline は 1 以上の整数（分）で指定してください",
     "paceInvalid": "pace は fast か free で指定してください",
     "stopping": "停止処理中です。少し待ってください",
     "stopUnconfirmed": "前のターンの停止を確認できていないため、追加指示は受け付けられません。子が終了してから再度送るか、Pleiad を終了して子のプロセスが終了したことを確認してから開き直してください",
@@ -1730,7 +1730,7 @@
         "taskId": "タスクの id。",
         "offset": "結果の読み始めの位置（前の返り値の nextOffset）。"
       },
-      "delegate": { "summary": "子の会話へ仕事を委譲する。", "kind": "仕事の種類。", "task": "子への依頼。", "title": "タスク一覧と子の会話に表示する名前。", "backend": "委譲先のエージェント。", "context": "子へ渡す背景情報。", "cwd": "作業場所。", "model": "委譲先のモデル。", "effort": "推論の強さ。", "difficulty": "仕事の難しさ（low・mid・high）。書くと判定の外部モデルを使わず、この値で委譲先のレベルを選ぶ。省くと判定役が決める。backend を指定するときは書けない。", "isolate": "true にすると、利用可能な Git リポジトリでは子専用の worktree とブランチを作る。false または省略時は現在の作業場所を使う。", "deadlineMinutes": "子の期限（この依頼から何分か）。省くと期限なし。", "pace": "子の速さ（fast は早く終える、free は資源を使ってよい。既定は free）。", "host": "任せ先のホスト（リモートでつないだ別の PC の Pleiad）の名前。省けばこの PC。", "account": "子を走らせる接続先（pleiad_usage の account の値。接続先を登録できるエージェントだけ。host と一緒なら、そのホストの接続先として確かめる）。", "endpoint": "子を走らせる互換の接続先（pleiad_usage の endpoints の id か name。account とは一緒に書けない）。" },
+      "delegate": { "summary": "子の会話へ仕事を委譲する。", "kind": "仕事の種類。", "task": "子への依頼。", "title": "タスク一覧と子の会話に表示する名前。", "backend": "委譲先のエージェント。", "context": "子へ渡す背景情報。", "cwd": "作業場所。", "model": "委譲先のモデル。", "effort": "推論の強さ。", "difficulty": "仕事の難しさ（low・mid・high）。書くと判定の外部モデルを使わず、この値で委譲先のレベルを選ぶ。省くと判定役が決める。backend を指定するときは書けない。", "isolate": "true にすると、利用可能な Git リポジトリでは子専用の worktree とブランチを作る。false または省略時は現在の作業場所を使う。", "deadline": "子の期限（この依頼から何分か）。省くと期限なし。", "pace": "子の速さ（fast は早く終える、free は資源を使ってよい。既定は free）。", "host": "任せ先のホスト（リモートでつないだ別の PC の Pleiad）の名前。省けばこの PC。", "account": "子を走らせる接続先（pleiad_usage の account の値。接続先を登録できるエージェントだけ。host と一緒なら、そのホストの接続先として確かめる）。", "endpoint": "子を走らせる互換の接続先（pleiad_usage の endpoints の id か name。account とは一緒に書けない）。" },
       "stats": { "summary": "委譲の選び方と結果の集計を読む。レベル・実行先・仕事の種類ごとに、完了・失敗・止めた数、所要時間、追加の指示の数、出し直しの数、トークンと費用を、期間を絞って返す。表や思考の強さを変える前後の比べに使う。",
         "since": "期間の始め（委譲を作った時刻。ミリ秒か ISO の日時）。省けば最初から。", "until": "期間の終わり（含まない。ミリ秒か ISO の日時）。省けば今まで。",
         "groupBy": "集計の軸（level・backend・kind・model・effort・difficulty・mode・judge。最大 3 つ。既定は level）。", "records": "true にすると、委譲ごとの記録（選んだもの・結果・使用量）も新しい順に添える。", "limit": "records で返す最大の件数（既定 200）。" },

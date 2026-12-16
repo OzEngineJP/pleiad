@@ -1,5 +1,5 @@
 // 委譲の期限と速さ（Issue #583）を、サーバー全体を通して確かめる。LLM もネットワークも要らない（PLEIAD_BACKENDS=fake）。
-//   - pleiad_delegate に deadlineMinutes・pace を渡すと、子の会話の記録（delegation）に期限と速さが残る
+//   - pleiad_delegate に deadline・pace を渡すと、子の会話の記録（delegation）に期限と速さが残る
 //   - 子のターンの先頭の予算の行に、期限（開始から何分）と「早く終える」が載る（渡さない子は期限なし・資源を使ってよい）
 //   - pleiad_task_status・pleiad_task_list に、経過と期限が並ぶ
 //   - 引数が不正なら、子を作らずに断る
@@ -25,7 +25,16 @@ export default async function(t) {
   } });
   const callTool = async (sessionId, toolName, args) => {
     const from = c.mark();
-    const turn = await c.runTurn({ sessionId, backend: 'fake', cwd: ROOT, prompt: prompt(toolName, args) });
+    // 子の完了通知で親のターンを準備中なら、開始を断られた依頼だけ再送する。
+    const end = Date.now() + 20_000;
+    let turn;
+    while (!turn) {
+      try { turn = await c.runTurn({ sessionId, backend: 'fake', cwd: ROOT, prompt: prompt(toolName, args) }); }
+      catch (e) {
+        if (!sessionId || !e.message.includes('切り替え中') || Date.now() >= end) throw e;
+        await sleep(50);
+      }
+    }
     const ev = await c.waitFor(e => e.type === 'tool.result' && e.sessionId === turn.sessionId, { from, ms: 60000 });
     return { sessionId: turn.sessionId, text: ev.text };
   };
@@ -41,7 +50,7 @@ export default async function(t) {
   };
   try {
     // ---- 期限と速さを付けた子と、付けない子
-    const first = await callTool(null, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:PACED', title: '期限つき', deadlineMinutes: 45, pace: 'fast' });
+    const first = await callTool(null, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:PACED', title: '期限つき', deadline: 45, pace: 'fast' });
     const parent = first.sessionId;
     const reply = JSON.parse(first.text);
     const plain = JSON.parse((await callTool(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:PLAIN', title: '期限なし' })).text);
@@ -70,9 +79,9 @@ export default async function(t) {
 
     // ---- 不正な引数は、子を作らずに断る
     const before = (await c.cmd('agentTasks')).length;
-    const bad = await callTool(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:BAD', deadlineMinutes: 0 });
+    const bad = await callTool(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:BAD', deadline: 0 });
     const bad2 = await callTool(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:BAD', pace: 'slow' });
-    t.ok('不正な期限・速さは断る', bad.text.includes('deadlineMinutes') && bad2.text.includes('pace'), `${bad.text} / ${bad2.text}`);
+    t.ok('不正な期限・速さは断る', bad.text.includes('deadline') && bad2.text.includes('pace'), `${bad.text} / ${bad2.text}`);
     t.ok('断ったときは子を作らない', (await c.cmd('agentTasks')).length === before);
   } finally {
     c.close?.();

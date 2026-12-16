@@ -1947,7 +1947,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     // 互換の接続先はこの PC に登録したもの（ホストの接続先は別）
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
     // 期限と速さはホストへ渡さない（ホストの子の予算の行に載らないので、黙って落とさず断る）
-    if (args.deadlineMinutes !== undefined || args.pace !== undefined) throw new Error(agentT(lng, 'delegation.remote.paceUnsupported'));
+    if (args.deadline !== undefined || args.pace !== undefined) throw new Error(agentT(lng, 'delegation.remote.paceUnsupported'));
     return agentTaskReply(name, await callRemoteDelegate(owner, turn, args, lng));
   }
   if (name.startsWith('pleiad_task_') && name !== 'pleiad_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
