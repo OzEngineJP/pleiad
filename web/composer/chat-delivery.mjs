@@ -4,6 +4,7 @@ import { el, randomId } from '../dom.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
+import { commentMessage } from '../comment-text.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
 import { hostOrOwn, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { settleForSend } from '../host-router.mjs';
@@ -222,12 +223,14 @@ export function createChatDelivery(ports) {
     if (target && receipts.get('')?.sessionId === target && ports.submittingMessages.has(null)) return;
     const text = retry ? '' : ports.$('prompt').value;
     const ordered = retry ? [] : ports.orderedAttachments();
-    if (!pending && !text.trim() && !ordered.length) return;
+    // プレビューで付けたコメント（web/ui/preview/CommentTray.tsx の束）。送る文の末尾に [コメント N 件] として足す。コメントだけでも送れる
+    const notes = retry || !target ? [] : ports.previewComments?.get(target) ?? [];
+    if (!pending && !text.trim() && !ordered.length && !notes.length) return;
     if (retry && !pending) return;
     if (!retry) ports.saveDraft().catch(() => {});
     // 送りかけの発言（応答が無かった・送れなかった）が残っている間は、次の発言を送らない。その吹き出しの［再送する］か［取り消す］で片付ける
     if (!retry && pending) {
-      if (text.trim() || ordered.length) { ports.paintOutbox(); ports.notify(t('chat.send.unknownPrevious')); }
+      if (text.trim() || ordered.length || notes.length) { ports.paintOutbox(); ports.notify(t('chat.send.unknownPrevious')); }
       return;
     }
     ports.completionNotifications.requestPermission();
@@ -239,9 +242,10 @@ export function createChatDelivery(ports) {
     const fresh = status?.freshCloud && destination === status.host?.id;
     const creationHost = !target && ports.hostConnections?.hostConnection(fresh ? destination : hostOrOwn(destination));
     const cold = creationHost?.cloud && creationHost.state !== 'ready';
-    const input = pending ? null : { text, ordered, at, agentLang: ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
+    const agentLang = ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang;
+    const input = pending ? null : { text: commentMessage(text, notes, agentLang), ordered, at, agentLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
-    const compact = !pending && text.trim() === '/compact' && !ordered.length;
+    const compact = !pending && text.trim() === '/compact' && !ordered.length && !notes.length;
     if (compact && !ports.canCompactHere()) {
       ports.sys(t('compaction.agentManaged', { agent: ports.labelOf(ports.selectedBackend()) }));
       return;
@@ -254,6 +258,8 @@ export function createChatDelivery(ports) {
     if (captured && !pending && ordered.length) ports.provisionalByMessage.set(captured.messageId, ordered.map(ports.provisionalPresent));
     // 押した瞬間に入力欄を空にする。送れなかった発言は入力欄へ戻さず、会話の中の吹き出しに残る（［再送する］は同じ発言を送り直す）
     if (captured && !retry) clearSentDraft(target, undefined, [], revision);
+    // コメントは文に入った。束とプレビューの札・えんぴつの書き込みを消す（送れなかったときは吹き出しの［再送する］が同じ文を送る）
+    if (captured && notes.length) ports.previewComments.clear(target);
     const acceptStart = performance.now();
     let sessionId = target;
     let createdSession;
@@ -323,6 +329,7 @@ export function createChatDelivery(ports) {
           clearSentDraft(sessionId, text, [], revision);
         } else {
           await chatSender.send({ ...input, sessionId });
+          if (notes.length) ports.previewComments.clear(target);
         }
       }
       if (ports.current === sessionId) ports.$('settingsError').textContent = '';

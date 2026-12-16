@@ -226,6 +226,8 @@
         <!-- 入力欄の先頭が / の間だけ出るスキル候補（web/slash-skills.mjs）。面は .clist と同じ。
              入力欄の箱（.cbox）の中に置き、すぐ上に浮かせる（「次のターンから適用」の帯には重ねる） -->
         <ul class="clist" id="skillList" role="listbox" data-i18n-aria-label="chat.composer.skills" hidden></ul>
+        <!-- プレビューで付けたコメントの束（送るまでの下書き。web/ui/preview/CommentTray.tsx）。会話の入力欄だけに置き、スレッドの欄の写しからは外す -->
+        <div class="c-tray" id="commentTray"></div>
         <!-- 字の欄。Markdown をその場で整える編集欄（web/md-editor.mjs）。textarea と同じ窓口（value・selectionStart・placeholder など）を持つ -->
         <div id="prompt" data-i18n-aria-label="chat.composer.editorLabel" data-i18n-placeholder="chat.composer.placeholder" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="skillList"></div>
         <!-- 書けない待ち（会話を開いている・初めて接続するまで）。150ms を越えたら字の欄の上に重ねる（web/composer-wait.mjs） -->

@@ -214,7 +214,7 @@ const RATES = [0.5, 1, 1.5, 2];
 const SEEK_STEP = 5;
 const stopEvent = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
-export function VideoBody({ file, over, media, picture, onReady }: BodyProps) {
+export function VideoBody({ file, over, media, picture, onReady, onTime, track }: BodyProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [size, setSize] = useState<[number, number]>();
   const [failed, setFailed] = useState(false);
@@ -233,15 +233,16 @@ export function VideoBody({ file, over, media, picture, onReady }: BodyProps) {
     if (!node) return;
     node.currentTime = Math.min(Math.max(0, value), node.duration || 0);
     setTime(node.currentTime);
-  }, []);
+    onTime?.(node.currentTime);
+  }, [onTime]);
   const speed = useCallback((value: number) => {
     setRate(value);
     if (video.current) video.current.playbackRate = value;
   }, []);
   useEffect(() => {
-    media.current = { toggle, pause };
+    media.current = { toggle, pause, seek };
     return () => { media.current = undefined; };
-  }, [media, toggle, pause]);
+  }, [media, toggle, pause, seek]);
   useEffect(() => {
     if (!size) return;
     picture.current = async () => video.current ? { source: video.current, crop: { x: 0, y: 0, w: size[0], h: size[1] } } : undefined;
@@ -258,17 +259,17 @@ export function VideoBody({ file, over, media, picture, onReady }: BodyProps) {
         onReady();
       }}
       onDurationChange={event => setDuration(event.currentTarget.duration || 0)}
-      onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
+      onTimeUpdate={event => { setTime(event.currentTarget.currentTime); onTime?.(event.currentTarget.currentTime); }}
       onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
       onError={() => { setFailed(true); onReady(); }} />
     {over && createPortal(<VideoBar playing={playing} time={time} total={duration} rate={rate}
-      onToggle={toggle} onSeek={seek} onRate={speed} />, over)}
+      onToggle={toggle} onSeek={seek} onRate={speed}>{track?.(duration)}</VideoBar>, over)}
   </>;
 }
 
-function VideoBar({ playing, time, total, rate, onToggle, onSeek, onRate }: {
+function VideoBar({ playing, time, total, rate, onToggle, onSeek, onRate, children }: {
   playing: boolean; time: number; total: number; rate: number;
-  onToggle: () => void; onSeek: (seconds: number) => void; onRate: (rate: number) => void;
+  onToggle: () => void; onSeek: (seconds: number) => void; onRate: (rate: number) => void; children?: ReactNode;
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ anchor: OverlayAnchor; opener: HTMLElement }>();
@@ -306,6 +307,7 @@ function VideoBar({ playing, time, total, rate, onToggle, onSeek, onRate }: {
       onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)}>
       <span className="fill" style={{ width: `${percent}%` }} />
       <span className="head" style={{ left: `${percent}%` }} />
+      {children}
     </div>
     <Button className="btn pv-rate" title={t('preview.video.rate')} aria-label={`${t('preview.video.rate')}: ${rate}×`}
       onClick={event => {

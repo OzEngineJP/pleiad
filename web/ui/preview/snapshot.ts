@@ -42,8 +42,8 @@ function drawInk(ctx: OffscreenCanvasRenderingContext2D, items: readonly InkItem
  * source は crop の範囲をちょうど覆う絵（画像・動画・PDF のページのキャンバス）。
  * items が空なら絵だけ。upscale は小さい絵を大きく書き出す上限（PDF のページ）。
  */
-export async function snapshot({ source, crop, items, element, upscale = 1 }: {
-  source: CanvasImageSource; crop: Box; items: readonly InkItem[]; element: Element; upscale?: number;
+export async function snapshot({ source, crop, items, element, upscale = 1, marks = [] }: {
+  source: CanvasImageSource; crop: Box; items: readonly InkItem[]; element: Element; upscale?: number; marks?: readonly SnapMark[];
 }) {
   const k = Math.min(upscale, LONG_SIDE / Math.max(crop.w, crop.h, 1));
   const width = Math.max(1, Math.round(crop.w * k)), height = Math.max(1, Math.round(crop.h * k));
@@ -51,8 +51,66 @@ export async function snapshot({ source, crop, items, element, upscale = 1 }: {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('unavailable');
   ctx.drawImage(source, 0, 0, width, height);
-  if (items.length) drawInk(ctx, items, crop, k, getComputedStyle(element), width);
+  const css = getComputedStyle(element);
+  if (items.length) drawInk(ctx, items, crop, k, css, width);
+  if (marks.length) drawMarks(ctx, marks, crop, k, css, width);
   return canvas.convertToBlob({ type:'image/png' });
+}
+
+/** コメントの札（番号）と範囲。doc の座標。書き出しにも見えているとおりに載せる */
+export type SnapMark = { n: number; kind: 'point' | 'area'; x: number; y: number; w: number; h: number };
+
+/** 書き出す範囲にかかる札だけ */
+export const marksIn = (marks: readonly SnapMark[], crop: Box) => marks.filter(mark =>
+  mark.x + mark.w >= crop.x && mark.x <= crop.x + crop.w && mark.y + mark.h >= crop.y && mark.y <= crop.y + crop.h);
+
+function drawMarks(ctx: OffscreenCanvasRenderingContext2D, marks: readonly SnapMark[], crop: Box, k: number, css: CSSStyleDeclaration, width: number) {
+  const unit = Math.max(1, width / 800);
+  const halo = resolve(css, 'var(--surface-qr)');
+  ctx.lineJoin = 'round';
+  for (const mark of marks.filter(value => value.kind === 'area')) {
+    ctx.beginPath();
+    ctx.roundRect((mark.x - crop.x) * k, (mark.y - crop.y) * k, mark.w * k, mark.h * k, 6 * unit);
+    ctx.strokeStyle = halo;
+    ctx.lineWidth = 4 * unit;
+    ctx.stroke();
+    ctx.strokeStyle = resolve(css, 'var(--line-blue)');
+    ctx.lineWidth = 2 * unit;
+    ctx.stroke();
+  }
+  const r = 11 * unit;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 ${12 * unit}px ${css.getPropertyValue('--font').trim() || 'sans-serif'}`;
+  for (const mark of marks) {
+    const x = (mark.x - crop.x) * k, y = (mark.y - crop.y) * k;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = resolve(css, 'var(--surface-console)');
+    ctx.fill();
+    ctx.strokeStyle = halo;
+    ctx.lineWidth = 2 * unit;
+    ctx.stroke();
+    ctx.fillStyle = resolve(css, 'var(--ink-console)');
+    ctx.fillText(String(mark.n), x, y);
+  }
+}
+
+/** 入力欄の束に載せる小さな絵（data: の URL）。札は束の側で重ねるので絵だけ */
+const THUMB_W = 176, THUMB_H = 112;
+export async function thumbnail(source: CanvasImageSource, crop: Box) {
+  const k = Math.min(THUMB_W / Math.max(crop.w, 1), THUMB_H / Math.max(crop.h, 1), 1);
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(crop.w * k)), Math.max(1, Math.round(crop.h * k)));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const blob = await canvas.convertToBlob({ type:'image/webp', quality:.8 });
+  return new Promise<string | undefined>(done => {
+    const reader = new FileReader();
+    reader.onload = () => done(typeof reader.result === 'string' ? reader.result : undefined);
+    reader.onerror = () => done(undefined);
+    reader.readAsDataURL(blob);
+  });
 }
 
 /** 書き出す名前: 名前（拡張子なし）[-p ページ][-書き込み].png */

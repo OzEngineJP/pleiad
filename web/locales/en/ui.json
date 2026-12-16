@@ -6781,6 +6781,22 @@
       "count_other": "Comment list ({{count}} comments)",
       "none": "Comment list (none yet)"
     },
+    "comment": {
+      "label": "Comment {{n}}",
+      "text": "Note for comment {{n}}",
+      "placeholder": "Add a note",
+      "delete": "Delete comment",
+      "list": "Comment list",
+      "empty": "No comments yet. Use the comment tool (C) and click the content to add one",
+      "at": "Comment {{n}} ({{time}})",
+      "drag": "Click to jump to this time, drag to change it",
+      "limit": "You can send up to {{max}} comments at a time",
+      "noText": "No note",
+      "tray": "Comments to send",
+      "removeFile": "Remove comments on {{name}}",
+      "open": "Open {{name}} and show comment {{n}}",
+      "sent": "Comments"
+    },
     "ink": {
       "show": "Show markup",
       "hide": "Hide markup",

@@ -57,7 +57,7 @@ export type PdfInfo = { count: number; pageW: number; pageH: number; gap: number
 export type Visible = { y0: number; y1: number; z: number };
 
 /** 動画の操作（Preview のキー・タップ・書き込みの道具から呼ぶ） */
-export type Media = { toggle: () => void; pause: () => void };
+export type Media = { toggle: () => void; pause: () => void; seek: (seconds: number) => void };
 
 export type BodyProps = {
   file: PreviewFile;
@@ -72,6 +72,10 @@ export type BodyProps = {
   /** 拡大しない層（動画の操作の帯の置き場）。面の中・doc の外 */
   over: HTMLElement | null;
   media: { current?: Media };
+  /** 動画の今の時刻（コメントの札を時刻で絞るため） */
+  onTime?: (seconds: number) => void;
+  /** 動画の帯の上に重ねるもの（コメントの時刻の印）。長さを受けて描く */
+  track?: (total: number) => ReactNode;
 };
 
 /** doc に付ける種類の名前（見た目は preview.css） */

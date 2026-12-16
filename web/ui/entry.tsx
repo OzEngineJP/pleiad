@@ -18,6 +18,9 @@ import { ContextInstructions } from './side-tools/ContextInstructions';
 import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
+import { mountCommentTray as presentCommentTray } from './preview/CommentTray';
+import { commentsClear, commentsGet } from './preview/comments';
+import { inkClear } from './preview/ink';
 import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
@@ -1122,6 +1125,12 @@ export const mountHeaderUsage = (chip: HTMLElement, title: HTMLElement, body: HT
 export { connectSummaryPicker } from './workspace-pages/notetaker/choice.mjs';
 export const mountAgentCard = (chip: HTMLElement, pop: HTMLElement, initial: Record<string, any>) => presentAgentCard(createRoot, chip, pop, initial);
 export const mountWorkspacePlace = (pop: HTMLElement, initial: Record<string, any>) => presentWorkspacePlace(createRoot, pop, initial);
+export const mountCommentTray = (host: HTMLElement, ports: Parameters<typeof presentCommentTray>[2]) => presentCommentTray(createRoot, host, ports);
+/** 送る側（web/composer/chat-delivery.mjs）が読む、プレビューのコメントの下書き。送ったらコメントとえんぴつの書き込みを消す */
+export const previewComments = {
+  get: commentsGet,
+  clear: (scope: string) => { commentsClear(scope); inkClear(scope); },
+};
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。
 registerReactEntry({ mountPendingAttachment, mountAuthLinks, mountLineDifference, mountComputerCaptureDialog });

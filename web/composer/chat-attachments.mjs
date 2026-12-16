@@ -68,6 +68,7 @@ export function createChatAttachments(ports) {
   function renderAttached() {
     ports.chatAttach.placeTail();
     ports.chatAttach.render();
+    ports.commentTray?.sync();   // 会話を替えた・送った: コメントの束もその会話のものにする
   }
 
   /** 送れない理由を知らせたとき、理由の札（送信中・失敗）を短く強調する */

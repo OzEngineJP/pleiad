@@ -1,16 +1,19 @@
 // 共通のプレビュー部品（モック 02）。右パネルのページとモーダルが同じものを使う。
 // 見出し（Head）・表示面（拡大・移動）・書き込み（えんぴつ・四角）・書き出し（コピー・保存）を持ち、種類ごとの中身は bodies.tsx。
 // 表示面: world を translate(px, py) scale(z) で動かす。幾何は stage.ts、書き込みは doc の座標で ink.ts に持つ。
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore,
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import { t } from '../../i18n.mjs';
 import type { MenuItem } from '../components/Menu';
 import { Body, docClass, waitsForBody, type Media, type PdfInfo, type Picture, type PreviewFile, type PreviewHost, type Visible } from './bodies';
-import { Head, viewLabel, type HeadComments, type PreviewWindow, type Tool, type ZoomAction } from './Head';
-import { inkBox, inkClear, inkGet, inkMove, inkResize, inkSet, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
+import { CODE_PAD, commentBox, CommentList, CommentMarks, lineAt, LINE_H, lineStart, placeOf, VIDEO_NEAR, VideoMarks,
+  type CommentBox, type CommentFrame, type CommentRow } from './CommentLayer';
+import { COMMENT_MAX, commentAdd, commentFocusTake, commentRemove, commentsGet, commentsWatch, commentUpdate, type PvComment } from './comments';
+import { Head, viewLabel, type PreviewWindow, type Tool, type ZoomAction } from './Head';
+import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkSet, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
   type Corner, type InkColor, type InkItem, type InkRect } from './ink';
-import { isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
-import { copyPng, snapshot, snapshotName } from './snapshot';
+import { isLines, isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
+import { copyPng, marksIn, snapshot, snapshotName, thumbnail, type SnapMark } from './snapshot';
 import { clampPan, fitted, PAD, stepZ, zoomAt, type Geometry } from './stage';
 import './preview.css';
 
@@ -35,7 +38,6 @@ type Props = {
   /** 最初の倍率と位置（無ければ全体を表示）。読むのは開いたときだけ */
   initial?: PreviewViewState;
   onViewState?: (state: PreviewViewState) => void;
-  comments?: HeadComments;
   footer?: ReactNode;
   handle?: Ref<PreviewHandle>;
 };
@@ -46,9 +48,11 @@ type Drag =
   | { mode: 'rect'; id: number; from: number[]; to: number[] }
   | { mode: 'move'; id: number; index: number; from: number[]; item: InkItem; moved: boolean }
   | { mode: 'resize'; id: number; index: number; corner: Corner; item: InkRect }
-  | { mode: 'pinch'; a: number; b: number; distance: number; z: number };
+  | { mode: 'pinch'; a: number; b: number; distance: number; z: number }
+  | { mode: 'comment'; id: number; from: number[]; to: number[] }
+  | { mode: 'cmove'; id: number; cid: string; from: number[]; item: PvComment; moved: boolean; pin: boolean }
+  | { mode: 'cresize'; id: number; cid: string; corner: Corner; item: PvComment };
 
-const NO_COMMENTS: HeadComments = { count:0, open:false, enabled:false };
 const DRAG_START = 4;
 const TOAST_TIME = 1800;
 const BLOB_RELEASE_TIME = 60_000;
@@ -57,6 +61,15 @@ const SETTLE_TIME = 120;
 const WHEEL_ZOOM = .0025;
 const WHEEL_LINE = 16;
 const ANIM_TIME = 400;
+/** 札の横の欄の幅（preview.css の .note）と札からの間。右に収まらなければ左に置く */
+const NOTE_ROOM = 300;
+const NOTE_GAP = 20;
+const NOTE_W = 268;
+const NOTE_EDGE = 8;
+const NOTE_BACK = NOTE_W + 28;
+/** 一覧から選んだ札が端からこれより外なら真ん中へ動かす（横・縦） */
+const REVEAL_X = 40;
+const REVEAL_Y = 60;
 
 const pointIn = (element: Element, x: number, y: number) => {
   const box = element.getBoundingClientRect();
@@ -65,7 +78,7 @@ const pointIn = (element: Element, x: number, y: number) => {
 const typing = (target: EventTarget | null) => target instanceof HTMLElement
   && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-export function Preview({ file, where, scope, view: viewProp, onView, host, win, initial, onViewState, comments = NO_COMMENTS, footer, handle }: Props) {
+export function Preview({ file, where, scope, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
   /** 原文の無いもの（大きすぎる・バイナリ）はソースの表示を持たない（?view=source で開いても通常の表示に戻す） */
   const views = typeof file.text === 'string' ? viewsOf(file.kind) : [];
   const [localView, setLocalView] = useState(views[0] ?? 'render');
@@ -112,10 +125,30 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
 
   const items = useSyncExternalStore(inkWatch, () => inkGet(scope, file.id, view));
   const shownItems = draft ? items.map((item, index) => index === draft.index ? draft.item : item) : items;
-  const marks = items.length;
   const selected = sel !== undefined && sel < items.length ? sel : undefined;
+
+  // ---- コメント（モック 03）。番号は会話の下書き全体の並び順 ----
+  const allComments = useSyncExternalStore(commentsWatch, () => commentsGet(scope));
+  const commentable = !!scope && !none && !!file.path;
+  const lines = isLines(file.kind, view);
+  const textLines = useMemo(() => lines ? (file.text ?? '').split(/\r?\n/) : [], [lines, file.text]);
+  const [now, setNow] = useState(0);
+  const [act, setAct] = useState<string>();
+  const [drop, setDrop] = useState<string>();
+  const [listOpen, setListOpen] = useState(false);
+  const [reveal, setReveal] = useState<string>();
+  const [cdraft, setCdraft] = useState<{ id: string; patch: Partial<PvComment> }>();
+  const [liveC, setLiveC] = useState<{ lines: boolean; box: CommentBox }>();
+  const mineRows: CommentRow[] = allComments.map((c, index) => ({ c, n:index + 1 })).filter(row => row.c.file === file.id);
+  const viewRows = mineRows.filter(row => row.c.view === view)
+    .map(row => cdraft?.id === row.c.id ? { ...row, c:{ ...row.c, ...cdraft.patch } } : row);
+  const shownRows = video ? viewRows.filter(row => Math.abs((row.c.t ?? 0) - now) <= VIDEO_NEAR) : viewRows;
+  const actRow = act ? shownRows.find(row => row.c.id === act) : undefined;
+  const frameOf = (): CommentFrame => ({ dw:geometry.current.dw, dh:geometry.current.dh, pdf,
+    start:lineStart(textLines.length, file.line), total:textLines.length });
+  const marks = items.length + viewRows.length;
   useEffect(() => { if (!marks) setInkOff(false); }, [marks]);
-  useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); }, [file.id, view]);
+  useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); setAct(undefined); setDrop(undefined); setLiveC(undefined); setCdraft(undefined); }, [file.id, view]);
 
   const say = useCallback((text: string) => setToast(previous => ({ text, n:(previous?.n ?? 0) + 1 })), []);
   useEffect(() => {
@@ -208,8 +241,8 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       if (!g.ready) return;
       const total = (file.text ?? '').split(/\r?\n/).length;
       const line = Math.max(1, Math.min(file.line ?? 1, total));
-      const start = Math.max(0, Math.min(total - 5000, line - 2500));
-      set({ ...g, py:g.H / 3 - (14 + (line - 1 - start) * 22) * g.z, fit:false });
+      const start = lineStart(total, file.line);
+      set({ ...g, py:g.H / 3 - (CODE_PAD + (line - 1 - start) * LINE_H) * g.z, fit:false });
     }, SETTLE_TIME);
     return () => clearTimeout(timer);
   }, [file, view, set]);
@@ -234,6 +267,12 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
 
   // ---- 書き出し ----
   const visibleInk = inkOff ? [] : items;
+  /** 書き出しに載せる札（見えている点・範囲。行は絵にならない） */
+  const visibleMarks: SnapMark[] = inkOff ? [] : shownRows.flatMap(({ c, n }) => {
+    if (c.kind === 'lines') return [];
+    const box = commentBox(c, frameOf());
+    return [{ n, kind:c.kind, x:box.x, y:box.y, w:box.w, h:box.h }];
+  });
   const what = file.kind === 'pdf' ? t('preview.what.page') : video ? t('preview.what.frame') : t('preview.what.image');
   const pictureBlob = async () => {
     const shot = await pictureOf.current?.(page);
@@ -243,7 +282,8 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       const box = inkBox(item);
       return box.x + box.w >= shot.crop.x && box.x <= shot.crop.x + shot.crop.w && box.y + box.h >= shot.crop.y && box.y <= shot.crop.y + shot.crop.h;
     });
-    return { blob:await snapshot({ ...shot, items:inCrop, element }), ink:inCrop.length > 0 };
+    const marksInCrop = marksIn(visibleMarks, shot.crop);
+    return { blob:await snapshot({ ...shot, items:inCrop, element, marks:marksInCrop }), ink:inCrop.length + marksInCrop.length > 0 };
   };
   const flash = () => { setCopied(true); setTimeout(() => setCopied(false), COPIED_TIME); };
   const copyImage = async () => {
@@ -281,7 +321,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     } catch { say(t('preview.toast.failed')); }
   };
   // 書き込みが無いときは元のファイルをそのまま保存する（PNG に描き直さない）。書き込みがあるときだけ描き直す
-  const keepsOriginal = !!host.download && visibleInk.length === 0;
+  const keepsOriginal = !!host.download && visibleInk.length === 0 && visibleMarks.length === 0;
   const saveFile = () => {
     if (snapKind && !keepsOriginal) { void saveImage(); return; }
     if (!host.download) return;
@@ -319,7 +359,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (rows.length && !(rows.at(-1) as { sep?: boolean }).sep) rows.push({ sep:true });
     if ((file.kind === 'svg' || file.kind === 'mermaid') && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });
     if (snapKind) rows.push(
-      { label:t('preview.menu.saveImage'), hint:visibleInk.length ? t('preview.menu.withInk') : undefined, onClick:saveFile },
+      { label:t('preview.menu.saveImage'), hint:visibleInk.length || visibleMarks.length ? t('preview.menu.withInk') : undefined, onClick:saveFile },
       ...(file.kind === 'image' ? [{ label:t('preview.menu.copyFile'), onClick:() => void copyOriginal() }] : []));
     if (file.path) rows.push({ label:t('files.menu.copyPath'), onClick:() => void copyText(file.path ?? '', t('preview.toast.pathCopied')) });
     if (!snapKind && host.download) rows.push({ label:t('files.menu.save'), hint:'Ctrl+S', onClick:saveFile });
@@ -359,7 +399,19 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     const insideDoc = Boolean(docRef.current?.contains(target));
     const handle = target.closest<SVGElement>('[data-corner]');
     const mark = target.closest<SVGElement>('[data-mark]');
-    if (tool === 'select' && !space && event.button === 0 && handle && selected !== undefined && items[selected]?.t === 'rect') {
+    // 札・選んだ範囲は、選択とコメントの道具で引いて動かせる（範囲は角で大きさも）
+    const movable = (tool === 'select' || tool === 'comment') && !space && event.button === 0;
+    const cHandle = target.closest<HTMLElement>('[data-chdl]');
+    const cMark = target.closest<HTMLElement>('[data-cid]');
+    const cItem = cMark ? shownRows.find(row => row.c.id === cMark.dataset.cid)?.c : undefined;
+    if (movable && cHandle && actRow?.c.kind === 'area') {
+      drag.current = { mode:'cresize', id:event.pointerId, cid:actRow.c.id, corner:cHandle.dataset.chdl as Corner, item:actRow.c };
+      event.preventDefault();
+    } else if (movable && cMark && cItem) {
+      drag.current = { mode:'cmove', id:event.pointerId, cid:cItem.id, from:docPoint(event.clientX, event.clientY), item:cItem,
+        moved:false, pin:cMark.classList.contains('pin-b') };
+      event.preventDefault();
+    } else if (tool === 'select' && !space && event.button === 0 && handle && selected !== undefined && items[selected]?.t === 'rect') {
       drag.current = { mode:'resize', id:event.pointerId, index:selected, corner:handle.dataset.corner as Corner, item:items[selected] as InkRect };
     } else if (tool === 'select' && !space && event.button === 0 && mark) {
       const index = Number(mark.dataset.mark);
@@ -373,6 +425,14 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       drag.current = { mode:'pan', id:event.pointerId, x:event.clientX, y:event.clientY, px:g.px, py:g.py, moved:false, tap };
       setGrabbing(true);
       event.preventDefault();
+    } else if (tool === 'comment' && event.button === 0) {
+      // 中身の外を押したら欄を閉じるだけ
+      setAct(undefined);
+      if (!insideDoc || !commentable) return;
+      media.current?.pause();
+      const point = docPoint(event.clientX, event.clientY);
+      drag.current = { mode:'comment', id:event.pointerId, from:point, to:point };
+      event.preventDefault();
     } else if (drawing && event.button === 0) {
       const point = docPoint(event.clientX, event.clientY);
       if (inkOff) setInkOff(false);
@@ -382,6 +442,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       event.preventDefault();
     } else {
       if (tool === 'select') setSel(undefined);
+      setAct(undefined);
       return;
     }
     node.setPointerCapture?.(event.pointerId);
@@ -419,7 +480,73 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     } else if (current.mode === 'resize') {
       const [x, y] = docPoint(event.clientX, event.clientY);
       setDraft({ index:current.index, item:inkResize(current.item, current.corner, x, y) });
+    } else if (current.mode === 'comment') {
+      current.to = docPoint(event.clientX, event.clientY);
+      if (lines) {
+        const [l1, l2] = linesOf(current.from[1], current.to[1]);
+        setLiveC({ lines:true, box:commentBox({ kind:'lines', l1, l2 } as PvComment, frameOf()) });
+      } else {
+        const box = rectOf(current.from, current.to);
+        setLiveC(box.w >= AREA_MIN && box.h >= AREA_MIN ? { lines:false, box:{ ...box, ax:box.x, ay:box.y } } : undefined);
+      }
+    } else if (current.mode === 'cmove') {
+      const [x, y] = docPoint(event.clientX, event.clientY);
+      const dx = x - current.from[0], dy = y - current.from[1];
+      if (!current.moved && Math.hypot(dx, dy) * geometry.current.z < DRAG_START) return;
+      current.moved = true;
+      setCdraft({ id:current.cid, patch:movedPatch(current.item, dx, dy) });
+    } else if (current.mode === 'cresize') {
+      const box = commentBox(current.item, frameOf());
+      const fixed = [current.corner.includes('w') ? box.x + box.w : box.x, current.corner.includes('n') ? box.y + box.h : box.y];
+      const next = rectOf(fixed, docPoint(event.clientX, event.clientY));
+      if (next.w >= AREA_MIN && next.h >= AREA_MIN) setCdraft({ id:current.cid, patch:placeOf(next.x, next.y, next.w, next.h, frameOf()) });
     }
+  };
+  /** 引いた縦の範囲の行（上から下へ） */
+  const linesOf = (y0: number, y1: number) => {
+    const frame = frameOf();
+    const [a, b] = [lineAt(y0, frame), lineAt(y1, frame)];
+    return [Math.min(a, b), Math.max(a, b)];
+  };
+  /** 札・範囲・行を動かした後の位置（行は行の高さごと、ほかは中身の中に収める） */
+  const movedPatch = (c: PvComment, dx: number, dy: number): Partial<PvComment> => {
+    const frame = frameOf();
+    if (c.kind === 'lines') {
+      const l1 = c.l1 ?? 1, l2 = c.l2 ?? l1, total = Math.max(1, textLines.length);
+      const from = Math.min(Math.max(1, l1 + Math.round(dy / LINE_H)), Math.max(1, total - (l2 - l1)));
+      const to = from + (l2 - l1);
+      return { l1:from, l2:to, y:(from - 1) / total, h:(to - from + 1) / total, clip:textLines[from - 1] ?? '' };
+    }
+    const box = commentBox(c, frame);
+    const W = frame.pdf ? frame.pdf.pageW : frame.dw;
+    const H = frame.pdf ? frame.pdf.count * (frame.pdf.pageH + frame.pdf.gap) - frame.pdf.gap : frame.dh;
+    const x = Math.min(Math.max(0, box.x + dx), Math.max(0, W - box.w)), y = Math.min(Math.max(0, box.y + dy), Math.max(0, H - box.h));
+    return placeOf(x, y, box.w, box.h, frame);
+  };
+  /** コメントを作る（点・範囲・行）。上限なら知らせるだけ */
+  const addComment = (from: number[], to: number[]) => {
+    const frame = frameOf();
+    const box = rectOf(from, to);
+    const base = { id:crypto.randomUUID(), file:file.id, path:file.path ?? '', name:file.name, fileKind:file.kind, view, text:'',
+      ...(video ? { t:now } : {}) };
+    let comment: PvComment;
+    if (lines) {
+      const [l1, l2] = linesOf(from[1], to[1]);
+      const total = Math.max(1, textLines.length);
+      comment = { ...base, kind:'lines', x:0, w:1, y:(l1 - 1) / total, h:(l2 - l1 + 1) / total, l1, l2, clip:textLines[l1 - 1] ?? '', lines:total };
+    } else if (box.w >= AREA_MIN && box.h >= AREA_MIN) {
+      comment = { ...base, kind:'area', ...placeOf(box.x, box.y, box.w, box.h, frame) };
+    } else {
+      comment = { ...base, kind:'point', ...placeOf(from[0], from[1], 0, 0, frame) };
+    }
+    if (!commentAdd(scope, comment)) { say(t('preview.comment.limit', { max:COMMENT_MAX })); return; }
+    setAct(comment.id);
+    setDrop(comment.id);
+    // 入力欄の上の束に出す小さな絵（絵になる種類だけ）。PDF はそのページ
+    void pictureOf.current?.(comment.page ?? page)
+      .then(shot => shot ? thumbnail(shot.source, shot.crop) : undefined)
+      .then(thumb => { if (thumb) commentUpdate(scope, comment.id, { thumb }); })
+      .catch(() => {});
   };
   const finishDrag = (event: ReactPointerEvent<HTMLDivElement>, cancel = false) => {
     pointers.current.delete(event.pointerId);
@@ -432,8 +559,21 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (current.id !== event.pointerId) return;
     drag.current = undefined;
     setGrabbing(false);
-    if (cancel) { setLive(undefined); setDraft(undefined); return; }
+    if (cancel) { setLive(undefined); setDraft(undefined); setLiveC(undefined); setCdraft(undefined); return; }
+    if (current.mode === 'pan' && !current.moved) setAct(undefined);
     if (current.mode === 'pan' && current.tap && !current.moved) media.current?.toggle();
+    if (current.mode === 'comment') {
+      setLiveC(undefined);
+      addComment(current.from, current.to);
+      return;
+    }
+    if (current.mode === 'cmove' || current.mode === 'cresize') {
+      const patch = cdraft?.id === current.cid ? cdraft.patch : undefined;
+      setCdraft(undefined);
+      if (patch && (current.mode === 'cresize' || current.moved)) commentUpdate(scope, current.cid, patch);
+      else if (current.mode === 'cmove' && current.pin) setAct(current.cid);
+      return;
+    }
     if (current.mode === 'line') {
       setLive(undefined);
       if (current.pts.length > 1) write([...items, { t:'line', c:color, pts:current.pts }]);
@@ -454,7 +594,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (!node) return;
     function wheel(event: WheelEvent) {
       const g = geometry.current;
-      if (!g.ready || (event.target as Element).closest?.('.pv-over')) return;
+      if (!g.ready || (event.target as Element).closest?.('.pv-over, .note')) return;
       const unit = event.deltaMode === 1 ? WHEEL_LINE : 1;
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
@@ -478,12 +618,15 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       drag.current = undefined;
       setLive(undefined);
       setDraft(undefined);
+      setLiveC(undefined);
+      setCdraft(undefined);
       return true;
     }
+    if (act) { setAct(undefined); return true; }
     if (selected !== undefined) { setSel(undefined); return true; }
     if (tool !== 'select') { setToolState('select'); return true; }
     return false;
-  }, [selected, tool]);
+  }, [act, selected, tool]);
   useImperativeHandle(handle, () => ({ escape }), [escape]);
   const keys = useRef<(event: KeyboardEvent) => void>(() => {});
   keys.current = (event: KeyboardEvent) => {
@@ -513,7 +656,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (event.key === 'Escape' && where === 'panel') { if (escape()) event.preventDefault(); return; }
     if (pdf && (event.key === 'PageDown' || event.key === 'PageUp')) { event.preventDefault(); goPage(page + (event.key === 'PageDown' ? 1 : -1)); return; }
     if (key === 'k' && video && !event.shiftKey) { event.preventDefault(); media.current?.toggle(); return; }
-    const letter = { v:'select', h:'hand', p:'pencil', r:'rect' }[key] as Tool | undefined;
+    const letter = { v:'select', h:'hand', p:'pencil', r:'rect', ...(commentable ? { c:'comment' } : {}) }[key] as Tool | undefined;
     if (letter && !event.shiftKey && !none) { event.preventDefault(); setTool(letter); }
   };
   useEffect(() => {
@@ -531,6 +674,47 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   const onPdf = useCallback((info: PdfInfo) => setPdf(info), []);
   const onNote = useCallback((value: string) => setNote(value), []);
   const onBar = useCallback((value: ReactNode) => setBar(value), []);
+  const onTime = useCallback((value: number) => setNow(value), []);
+
+  /** そのコメントへ（一覧・帯の印・入力欄の上の行から）。見え方と時刻を合わせ、置けたら札を真ん中へ寄せて欄を開く */
+  const go = (c: PvComment) => {
+    if (c.view !== view) setView(c.view);
+    if (video && typeof c.t === 'number') { media.current?.pause(); media.current?.seek(c.t); setNow(c.t); }
+    setReveal(c.id);
+  };
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => {
+    const take = () => { const c = commentFocusTake(scope, file.id); if (c) goRef.current(c); };
+    take();
+    return commentsWatch(take);
+  }, [scope, file.id]);
+  // 開き終えて（visible が止まった後）から位置を見る。見えていなければ真ん中へ。位置が決まったら一度だけ
+  useEffect(() => {
+    if (!reveal) return;
+    const g = geometry.current;
+    const c = commentsGet(scope).find(value => value.id === reveal);
+    if (!c) { setReveal(undefined); return; }
+    if (!g.ready || c.view !== view) return;
+    if (video && typeof c.t === 'number') media.current?.seek(c.t);
+    const box = commentBox(c, frameOf());
+    const sx = g.px + box.ax * g.z, sy = g.py + box.ay * g.z;
+    if (sx < REVEAL_X || sx > g.W - REVEAL_X || sy < REVEAL_Y || sy > g.H - REVEAL_Y)
+      set({ ...g, px:g.W / 2 - box.ax * g.z, py:g.H / 2 - box.ay * g.z, fit:false }, true);
+    setAct(c.id);
+    setReveal(undefined);
+  }, [reveal, visible, view]);
+  const closeNote = () => { setAct(undefined); stage.current?.focus(); };
+  // 欄は札の右、入らなければ左、どちらにも入らない狭い画面では札の下に画面の中へ収めて出す（画面の px）
+  const noteAt = (() => {
+    if (!actRow) return { dx:NOTE_GAP, below:false };
+    const g = geometry.current;
+    const sx = g.px + commentBox(actRow.c, frameOf()).ax * g.z;
+    if (sx + NOTE_ROOM < g.W) return { dx:NOTE_GAP, below:false };
+    if (sx - NOTE_BACK >= NOTE_EDGE) return { dx:-NOTE_BACK, below:false };
+    const left = Math.max(NOTE_EDGE, Math.min(g.W - NOTE_W - NOTE_EDGE, sx - NOTE_W / 2));
+    return { dx:left - sx, below:true };
+  })();
 
   const selItem = selected !== undefined ? shownItems[selected] : undefined;
   const headColor = tool === 'select' && selItem ? selItem.c : color;
@@ -539,11 +723,13 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   return <div ref={root} className={`pv${grabbing ? ' grabbing' : ''}`} data-where={where} data-kind={file.kind}>
     <Head kind={file.kind} name={file.name} path={file.path} meta={file.meta ?? ''} where={where} view={view} views={views}
       onView={setView} tool={shownTool} temporary={temporary} onTool={setTool} color={headColor} onColor={pickColor}
-      marks={marks} inkOff={inkOff} onInk={() => setInkOff(value => !value)} comments={comments}
+      marks={marks} inkOff={inkOff} onInk={() => setInkOff(value => !value)}
+      comments={{ count:mineRows.length, open:listOpen && commentable, enabled:commentable, toggle:() => setListOpen(value => !value) }}
       zoom={zoomShown} onZoom={zoom} page={pdf ? { current:page, count:pdf.count, go:delta => goPage(page + delta) } : undefined}
       copyTitle={copyTitle} copied={copied} onCopy={copy} more={more} win={win} />
     {bar}
     {note && <p className="limit-note pv-note">{note}</p>}
+    <div className="pv-row">
     <div ref={stage} className={`pv-stage${space ? ' space' : ''}${grabbing ? ' grabbing' : ''}${inkOff ? ' ink-off' : ''}`}
       data-tool={shownTool} tabIndex={-1} role="region" aria-label={t('preview.stage', { name:file.name })}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={event => finishDrag(event)}
@@ -556,12 +742,20 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
         : <div ref={world} className="pv-world">
           <div ref={docRef} className={`pv-doc ${docClass(file.kind, view)}`}>
             <Body key={`${file.id}:${view}`} file={file} view={view} host={host} visible={visible} onReady={ready}
-              onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} over={over} media={media} />
+              onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} over={over} media={media} onTime={onTime}
+              track={video && commentable ? length => <VideoMarks rows={mineRows} act={act} total={length} onGo={go}
+                onTime={(id, at) => commentUpdate(scope, id, { t:at })} /> : undefined} />
             <Ink items={shownItems} live={live} selected={selected} tool={tool} />
+            {commentable && <CommentMarks rows={shownRows} act={act} drop={drop} frame={frameOf()} live={liveC} onOpen={setAct}
+              note={actRow && { row:actRow, at:noteAt, onText:text => commentUpdate(scope, actRow.c.id, { text }), onDone:closeNote,
+                onRemove:() => { commentRemove(scope, actRow.c.id); closeNote(); } }} />}
           </div>
         </div>}
       <div ref={setOver} className="pv-over" />
       <p className={`toast${toast ? ' show' : ''}`} role="status" aria-live="polite">{toast?.text}</p>
+    </div>
+    {listOpen && commentable && <CommentList rows={mineRows} act={act} onGo={go} onText={(id, text) => commentUpdate(scope, id, { text })}
+      onRemove={id => { commentRemove(scope, id); if (act === id) setAct(undefined); }} onClose={() => setListOpen(false)} />}
     </div>
     {footer}
     <a ref={save} className="pv-dl" aria-hidden="true" tabIndex={-1} />
