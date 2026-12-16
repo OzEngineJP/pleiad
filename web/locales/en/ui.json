@@ -3837,6 +3837,7 @@
         "updateRequired": "Update required",
         "error": "Cannot connect",
         "noTransport": "Not available from here yet",
+        "reapproveTip": "Needs to be allowed again · Ask for approval in Settings › To other PCs",
         "notInWorkspace": "Not connected to this workspace",
         "pcNotAllowed": "This organization doesn't allow personal PCs"
       }
