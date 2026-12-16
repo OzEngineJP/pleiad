@@ -15,6 +15,7 @@ import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { seedClaudeAccount } from '../lib/claude-account-seed.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 
 fs.mkdirSync(path.join(ROOT, 'temporary'), { recursive: true });
 const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'work-dialog-composer-'));
@@ -83,7 +84,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(scrollToHistory, { count: 2 }), 'delegate cards');
 
   const clickOn = (sel, label) => {
     const ok = evaluate(s => { const n = document.querySelector(s); if (!n) return false; n.scrollIntoView({ block: 'center', behavior: 'instant' }); return true; }, sel);
