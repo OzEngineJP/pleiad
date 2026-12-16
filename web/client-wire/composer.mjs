@@ -252,7 +252,8 @@ export function wireComposer() {
     get base() { return app.state.base; },
     get busy() { return app.state.busy; },
     get contextWindow() { return app.state.contextWindow; },
-    get current() { return app.sessionAccess.currentId(); },
+    // 入力欄は会話の配線より先に取り付ける（web/client.mjs の順序）。その間はまだ会話が無い（null）
+    get current() { return app.sessionAccess?.currentId() ?? null; },
     get cwd() { return app.state.cwd; }, set cwd(value) { app.state.cwd = value; },
     get draft() { return app.state.draft; },
     get effort() { return app.state.effort; }, set effort(value) { app.state.effort = value; },
