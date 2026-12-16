@@ -30,8 +30,8 @@ function fakeRouter() {
     currentHostId: OWN,
     currentSessionId: null,
     knownHostOfSession: id => ({ 's-remote': HOST_B, 's-local': OWN })[id] ?? null,
-    async fetchForHost(hostId, path) {
-      calls.push({ hostId, path });
+    async fetchForHost(hostId, path, _init, options) {
+      calls.push({ hostId, path, wake: options?.wake === true });
       return { ok: true, status: 200, blob: async () => new Blob(['png']), text: async () => `body from ${hostId}` };
     },
   };
@@ -146,10 +146,31 @@ export default withReactHistory(async function (t) {
     install(direct);
     const bigUrl = '/present-body?sessionId=s-remote&id=big';
     const shown = await media.resolveHostMediaSrc?.(bigUrl);
+    t.ok('直接読める口があれば、表示（<img src>）はその URL をそのまま渡し、blob にして全量を持たない',
+      shown === `http://127.0.0.1:52001${bigUrl}&token=t` && direct.calls.length === 0,
+      JSON.stringify({ shown, calls: direct.calls }));
+    // 保存は <a download> に渡る。別 origin の直読みの URL を渡すと download 属性が無視され、保存にならず主の窓が移る・名前が失われる
     const saved = await media.hostDownloadUrl?.(bigUrl);
-    t.ok('直接読める口があれば、表示も保存もその URL をそのまま渡し、blob にして全量を持たない',
-      shown === `http://127.0.0.1:52001${bigUrl}&token=t` && saved?.url === shown && direct.calls.length === 0,
-      JSON.stringify({ shown, saved, calls: direct.calls }));
+    t.ok('保存は直読みの URL（別 origin）を返さず、その口から取った同じ origin の blob の URL にする（人が押した操作なので wake）',
+      typeof saved?.url === 'string' && saved.url.startsWith('blob:') && !saved.url.includes('127.0.0.1')
+      && direct.calls.length === 1 && direct.calls[0].hostId === HOST_B && direct.calls[0].wake === true,
+      JSON.stringify({ saved, calls: direct.calls }));
+    saved?.release?.();
+    // 保存の入口（提示の保存）が <a download> へ渡す href と名前。href は blob で、主の窓を別 origin へ移さない
+    const clicked = [];
+    const anchorProto = Object.getPrototypeOf(document.createElement('a'));
+    const savedClick = anchorProto.click;
+    anchorProto.click = function () { clicked.push({ href: this.href, download: this.download }); };
+    try {
+      direct.calls.length = 0;
+      const { savePresentFile } = await import('../../web/present-lazy.mjs');
+      const ok = await savePresentFile({ kind: 'file', id: 'big', sessionId: 's-remote', file: { store: 'present', size: 500_000_000, name: 'big.bin', type: 'application' } });
+      t.ok('ほかのホストの原本の保存は、<a download> に blob の URL と元のファイル名を渡す（直読みの URL を渡さない）',
+        ok === true && clicked.length === 1 && clicked[0].href.startsWith('blob:') && clicked[0].download === 'big.bin' && direct.calls.length === 1,
+        JSON.stringify({ ok, clicked, calls: direct.calls }));
+    } finally {
+      anchorProto.click = savedClick;
+    }
     install(router);
   } finally {
     install(null);

@@ -5,6 +5,8 @@ import { isOwnPersonal } from './workspace-key.mjs';
 
 const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
+/** HTTP の返事の本文を、読み手が読まないまま放っておける時間。過ぎたら口を閉じる（ok/status だけ見て捨てた呼び手で、相手を止めたままチャネルを残さない） */
+const HTTP_UNREAD_TIMEOUT = 30_000;
 /** 止まったクラウドのホストを、起こさずに見に行く間隔（別の人の投稿・ルーティンが起こしたら、つなぎ直す） */
 const STOPPED_WATCH_MS = 15_000;
 /** HTTP の返事の本文の上限（原本の上限と同じ 10 進の 500 MB。超えたものは理由を付けて断る） */
@@ -53,7 +55,7 @@ function tooLarge() {
   return Object.assign(new Error('Host HTTP reply too large'), { code: 'too-large' });
 }
 
-function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal, maxBytes = HTTP_MAX_BYTES } = {}) {
+function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal, maxBytes = HTTP_MAX_BYTES, unreadMs = HTTP_UNREAD_TIMEOUT } = {}) {
   if (!bus) return Promise.reject(new Error('Host HTTP channel unavailable'));
   if (!/^\/(?!\/)[^\r\n\0]*$/.test(String(path ?? ''))) return Promise.reject(new Error('Invalid host HTTP path'));
   return new Promise((resolve, reject) => {
@@ -65,11 +67,13 @@ function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal
     let failed = null;
     let total = 0;
     let closed = false;
+    let done = false;
+    let idleTimer = null;
     const bodyBytes = typeof body === 'string' ? new TextEncoder().encode(body)
       : body instanceof Uint8Array ? body : undefined;
     const streamBody = new ReadableStream({
       start(next) { controller = next; },
-      pull() { pump(); },
+      pull() { settleIdle(false); pump(); },
       cancel(reason) { stop(reason instanceof Error ? reason : new Error('Host HTTP reply cancelled')); },
     });
     const readAll = async () => new Uint8Array(await new Response(streamBody).arrayBuffer());
@@ -119,13 +123,21 @@ function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal
         controller.enqueue(next.chunk);
         next.credit();
       }
-      if (failed) controller.error(failed);
-      else if (ended && !pending.length) controller.close();
+      if (failed) { done = true; controller.error(failed); }
+      else if (ended && !pending.length) { done = true; controller.close(); }
+      // 読み手が受け取っていない分が溜まったままなら、一定時間で諦める（読むたびに pull が数え直す）
+      settleIdle(!done && (pending.length > 0 || controller.desiredSize <= 0));
+    }
+    function settleIdle(unread) {
+      if (!unread || closed || done) { clearTimeout(idleTimer); idleTimer = null; return; }
+      idleTimer ??= setTimeout(() => stop(new Error('Host HTTP reply was not read')), unreadMs);
     }
     function stop(error) {
       if (closed) return;
       closed = true;
       clearTimeout(timer);
+      clearTimeout(idleTimer);
+      idleTimer = null;
       signal?.removeEventListener('abort', abort);
       failed = error instanceof Error ? error : new Error(String(error ?? 'Host HTTP reply cancelled'));
       for (const next of pending.splice(0)) next.credit();

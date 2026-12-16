@@ -99,14 +99,13 @@ export function resolveHostMediaSrc(url, scope = {}) {
   return direct ? Promise.resolve(direct) : readBlobUrl(host, path);
 }
 
-/** 保存（ダウンロード）用の URL。ほかのホストのものは直接読める口ならその URL、無ければ取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す）。人が押した操作なので、止まったクラウドは起こす */
+/**
+ * 保存（ダウンロード）用の URL。ほかのホストのものは、その口から取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す）。
+ * 端末内プロキシの直読みの URL（別の origin）は返さない: 呼び手は <a download> に渡すが、別 origin の download 属性は無視され、
+ * 保存にならず主の窓がその URL へ移る（画像ならその場で表示される）・ファイル名も失われる。取りは fetchForHost の直読み（stream）で行い、同じ origin の blob にする。
+ * 人が押した操作なので、止まったクラウドは起こす
+ */
 export async function hostDownloadUrl(url, scope = {}) {
-  const host = hostMediaTarget(url, scope);
-  if (host) {
-    const path = hostPath(url, host, scope);
-    const direct = streamUrl(host, path);
-    if (direct) return { url: direct, release: () => {} };
-  }
   const res = await fetchHostMedia(url, scope, {}, { wake: true });
   if (!res) return { url, release: () => {} };
   if (!res.ok) throw new Error(String(res.status));

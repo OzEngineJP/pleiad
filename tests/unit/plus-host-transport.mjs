@@ -731,6 +731,52 @@ scenario('a PC connection stops reading an HTTP reply that is larger than the ca
   assert.equal((await rangedReply.arrayBuffer()).byteLength, 5);
 });
 
+scenario('an HTTP reply whose body nobody reads is closed after a while, while a reader that keeps reading is not cut', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
+  await transport.connect();
+  const base = await open(mounts[0]);
+  base.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+  const peer = transport.openConnection(otherPc.id, { onState() {} });
+  await until(() => mounts.length === 2);
+  const socket = await open(mounts[1]);
+  socket.frame(hostReady);
+  await until(() => peer.connected);
+  const bytes = n => new Uint8Array(n).fill(97);
+
+  // ok/status だけ見て本文を読まずに捨てる呼び手: 相手が送り続けても、読まれない本文は一定の時間で閉じる（相手を止めたままチャネルを残さない）
+  let announced = mounts[1].stream();
+  const dropped = peer.http('/present-body?sessionId=s&id=drop', { unreadMs: 30 });
+  const droppedStream = await announced;
+  const cancelled = droppedStream.receive('cancel');
+  droppedStream.raw({ type: 'response', head: { status: 404, headers: {} } });
+  const droppedReply = await dropped;
+  assert.equal(droppedReply.status, 404);
+  droppedStream.raw({ type: 'data', index: 1, data: bytes(8) });
+  droppedStream.raw({ type: 'data', index: 2, data: bytes(8) });
+  droppedStream.raw({ type: 'data', index: 3, data: bytes(8) });
+  assert.equal((await cancelled).type, 'cancel', '読まれない本文は閉じられる');
+  await assert.rejects(droppedReply.arrayBuffer(), /was not read/);
+
+  // 読み続ける呼び手は、読む間隔が unreadMs より短ければ切られない
+  announced = mounts[1].stream();
+  const slow = peer.http('/present-body?sessionId=s&id=slow', { unreadMs: 60 });
+  const slowStream = await announced;
+  slowStream.raw({ type: 'response', head: { status: 200, headers: {} } });
+  const slowReply = await slow;
+  for (let i = 1; i <= 4; i++) slowStream.raw({ type: 'data', index: i, data: bytes(4) });
+  slowStream.raw({ type: 'end' });
+  const reader = slowReply.body.getReader();
+  let read = 0;
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const { done, value } = await reader.read();
+    if (done) break;
+    read += value.length;
+  }
+  assert.equal(read, 16);
+});
+
 scenario('closing a PC connection leaves the base and the other connections alone', async t => {
   const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc, pc] });
   await transport.connect();
