@@ -355,13 +355,13 @@ try {
       assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading content starts at ${headingLeft}, row text at ${cellLeft}`);
 
       // 右クリック（広い画面）か「…」（狭い画面）→ 削除 → 知らせ → 元に戻す
-      // 行の操作は左の ⠿ のメニューにまとまっている（開く・複製・上へ・下へ・削除）
+      // 行の操作は左の ⠿ のメニューにまとまっている（開く・リンクをコピー・複製・上へ・下へ・削除）
       const handle = name => db.getByRole('button', { name: `${name} を並べ替え`, exact: true });
       const handleMenu = name => page.getByRole('menu', { name: `${name}の操作` });
       if (pointer) await dbRow('ヘルプの更新').click({ button: 'right' });
       else await handle('ヘルプの更新').click();
       await handleMenu('ヘルプの更新').waitFor();
-      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', '複製', '上へ移動', '下へ移動', '削除']);
+      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', 'リンクをコピー', '複製', '上へ移動', '下へ移動', '削除']);
       await shot('delete-row-menu', pointer);
       await handleMenu('ヘルプの更新').getByRole('menuitem', { name: '削除' }).click();
       await dbRow('ヘルプの更新').waitFor({ state: 'detached' });
@@ -382,7 +382,7 @@ try {
       await handle('ヘルプの更新').focus();
       await page.keyboard.press('Enter');
       await handleMenu('ヘルプの更新').waitFor();
-      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', '複製', '上へ移動', '下へ移動', '削除']);
+      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', 'リンクをコピー', '複製', '上へ移動', '下へ移動', '削除']);
       await page.keyboard.press('Escape');
       await handleMenu('ヘルプの更新').waitFor({ state: 'detached' });
       const tableRow = name => db.locator('tr.workspace-db-table-row').filter({ has: page.getByRole('button', { name: `${name} を並べ替え`, exact: true }) });
@@ -395,7 +395,7 @@ try {
       assert.equal(await handleMenu('ヘルプの更新').count(), 0);       // 離したら開かない
       await touch('pointerdown', 120, 200);
       await handleMenu('ヘルプの更新').waitFor();
-      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', '複製', '上へ移動', '下へ移動', '削除']);
+      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', 'リンクをコピー', '複製', '上へ移動', '下へ移動', '削除']);
       await touch('pointerup', 120, 200);
       await page.keyboard.press('Escape');
       await handleMenu('ヘルプの更新').waitFor({ state: 'detached' });
