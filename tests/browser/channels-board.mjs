@@ -31,7 +31,7 @@ try {
   }
   const [a, b, c] = roots;
   await organize({ action: 'moveThread', threadId: a, statusId: doing.id });
-  const statusOf = async (id) => (await invoke('channels.threads', { channelId: channel.id, all: true, everyRoot: true })).threads.find((r) => r.threadId === id)?.statusId ?? '';
+  const statusOf = async (id) => (await invoke('channels.threads', { channelId: channel.id, perChannel: 50, everyRoot: true })).threads.find((r) => r.threadId === id)?.statusId ?? '';
   const waitStatus = async (id, want, why) => {
     for (let i = 0; i < 40 && await statusOf(id) !== want; i++) await rig.page.waitForTimeout(100);
     assert.equal(await statusOf(id), want, why);

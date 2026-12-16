@@ -5,10 +5,11 @@
 //   ダイアログを閉じると主の欄は親のタブで戻る。別の子（cwd も別）・サブエージェント・ホストの子・360px の幅も確かめる。
 // 実行: node tests/browser/work-dialog-links.mjs   （会話の agent-browser の窓を使う）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -17,7 +18,7 @@ const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'work-dialog-links-'));
 const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_LINKS_SHOTS;
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 const evaluate = (fn, arg) => {
   const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
   return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;
@@ -144,7 +145,7 @@ try {
     // 右の欄の開閉の動きで会話の幅が動く間に押すと外れる。落ち着いてから押し、開かなければ押し直す
     for (let tries = 0; ; tries++) {
       await new Promise(r => setTimeout(r, 700));
-      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
+      ab('click', `.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await new Promise(r => setTimeout(r, 150));
       if (isOpen()) return;
@@ -158,7 +159,8 @@ try {
   // 前の確認で開いたままのダイアログを閉じてから、別の親の会話へ
   await closeDialog();
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent2);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(scrollToHistory, { count: 2 }), 'delegate cards');
+  await wait(() => evaluate(scrollToHistory, { selector: 'a.file-link[data-file-path="parent-note.md"]' }), 'parent link');
 
   // 1. モーダルを一度も開かない主のパネル: 親のリンクで開き、モーダルを開いて閉じても変わらない
   // 画面が読み込み直しで描き直される間に押すと外れる。開くまで数回押し直す
@@ -280,7 +282,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]') || !!document.querySelector('.tc-go')), 'session list again');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => { if (!document.querySelector('.tc-go')) document.querySelector(`#groups .row[data-session="${id}"]`).click(); }, parent2);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards again');
+  await wait(() => evaluate(scrollToHistory, { count: 2 }), 'delegate cards again');
   await openCard(files.taskId, 'files, narrow');
   clickOn('#workBody a.file-link[data-file-path="docs/child-doc.md"]', 'narrow link');
   await wait(() => evaluate(() => document.getElementById('filePreview').parentElement.id === 'workSplit' && !document.getElementById('filePreview').hidden), 'narrow pane');

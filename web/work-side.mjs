@@ -288,7 +288,7 @@ export function createClientWorkSupport(dependencies) {
 
   function backgroundItems(scope = null) {
     const roots = scope ? [...scope.sessions()] : [dependencies.state.current];
-    return workItems({
+    const items = workItems({
       roots,
       // 全部の行をまだ読んでいない子（stub）は、骨組みの行で数える（閉じている間の入口の数・パネルの行の数）
       tasks: dependencies.allTasks({ outline: true }, scope?.hostId),
@@ -306,6 +306,18 @@ export function createClientWorkSupport(dependencies) {
         return { hostOffline, hostUntil: hostOffline ? dependencies.hostUntil(task.host.hostId, task.taskId, task.updatedAt) : null };
       },
     });
+    // 表示済みの行と配信された行は重ねて数えない。
+    const index = dependencies.taskIndex.forScope(scope);
+    for (const owner of roots) {
+      const totals = index.counts?.(owner);
+      if (!totals) continue;
+      for (const live of [true, false]) {
+        const shown = items.filter(item => item.owner === owner && item.source === 'task' && item.live === live).length;
+        const count = (live ? totals.live : totals.ended) - shown;
+        if (count > 0) items.push({ summary: true, group: 'agent', owner, live, count });
+      }
+    }
+    return items;
   }
 
   function backgroundCounts() {
@@ -432,24 +444,35 @@ export function createClientWorkSupport(dependencies) {
 
   const moreWork = remaining => remaining > 0 ? t('dialog.work.showMore', { count: remaining }) : undefined;
 
+  function requestTaskPage(more = false) {
+    const roots = bg.scope ? [...bg.scope.sessions()] : [dependencies.state.current].filter(Boolean);
+    const height = dependencies.$('workList').clientHeight || innerHeight * 0.75;
+    const size = Math.min(CHILD_LIST_PAGE, Math.max(1, Math.floor(height / 60) + 1));
+    if (more) bg.shownEnded += size;
+    void dependencies.taskIndex.forScope(bg.scope).page(roots, size, more);
+  }
+
   function workListGroups(items) {
+    const summaries = items.filter(item => item.summary);
+    const missing = owner => summaries.reduce((sum, item) => sum + (!owner || item.owner === owner ? item.count : 0), 0);
     if (bg.scope) return [...groupByOwner(items)].map(([owner, rows]) => {
       const who = bg.scope.group(owner);
-      const { rows: visible, remaining } = visibleRows(rows, bg.shownEnded);
-      return { id: owner, name: who.name, logo: who.icon?.(), rows: visible.map(workListRow), more: moreWork(remaining) };
+      const { rows: visible, remaining } = visibleRows(rows.filter(item => !item.summary), bg.shownEnded);
+      return { id: owner, name: who.name, logo: who.icon?.(), rows: visible.map(workListRow), more: moreWork(remaining + missing(owner)) };
     });
+    items = items.filter(item => !item.summary);
     const groups = [];
     const agents = items.filter(x => x.group === 'agent');
     const active = agents.filter(x => x.rootLive ?? x.live);
     const finished = agents.filter(x => !(x.rootLive ?? x.live));
     if (active.length) groups.push({ id: 'running', name: t('dialog.work.groupRunning'), rows: active.map(workListRow) });
-    if (finished.length) {
+    if (finished.length || missing()) {
       let roots = 0;
       const rows = finished.filter(item => {
         if (!item.depth) roots++;
         return roots <= bg.shownEnded;
       });
-      groups.push({ id: 'ended', name: t('dialog.work.groupEnded'), rows: rows.map(workListRow), more: moreWork(roots - bg.shownEnded) });
+      groups.push({ id: 'ended', name: t('dialog.work.groupEnded'), rows: rows.map(workListRow), more: moreWork(Math.max(0, roots - bg.shownEnded) + missing()) });
     }
     const commands = items.filter(x => x.group === 'command');
     if (commands.length) groups.push({ id: 'commands', name: t('dialog.work.groupCommands'), rows: commands.map(workListRow) });
@@ -476,15 +499,16 @@ export function createClientWorkSupport(dependencies) {
 
   /** 一覧を更新し、選択が変わったときに詳細を読み直す。 */
   function renderBackground({ skipDetailRead = false } = {}) {
-    const items = dialogItems();
+    const all = dialogItems();
+    const items = all.filter(item => !item.summary);
     if (!items.some(x => x.key === bg.selected) && !(bg.view?.item.group === 'command' && bg.view.key === bg.selected)) bg.selected = items[0]?.key ?? null;
-    const { live, ended, waiting } = workDialogState(items);
+    const { live, ended, waiting } = workDialogState(all);
     workDialog.setWaiting(waiting);
     dependencies.$('workCount').textContent = t('dialog.work.count', { live, ended });
-    const groups = workListGroups(items);
+    const groups = workListGroups(all);
     fetchShownRows(items, groups);
     paintWorkList({ groups, selected: bg.selected, empty: t('dialog.work.none'),
-      select: selectBackground, showMore: () => { bg.shownEnded += 10; renderBackground(); } });
+      select: selectBackground, showMore: () => { requestTaskPage(true); renderBackground(); } });
     dependencies.$('workSplit').classList.toggle('showing', bg.narrowDetail && Boolean(bg.selected));
     restoreChildSubagents(items, groups);
     watchChildTails(items);
@@ -559,8 +583,7 @@ export function createClientWorkSupport(dependencies) {
     bg.press = null;
     // 閉じている間に始まって終わった子孫の委譲も一覧に出すため、見えている会話（今の会話か、範囲の会話）の委譲の木だけを読み直す。
     // 中身（発言）は読まない。木は会話ごとに覚えていて、配信・つなぎ直しで古くなった会話の分だけが実際に取りに行く
-    if (scope) dependencies.watchSessions([...scope.sessions()], { force: true, hostId: scope.hostId });
-    else void dependencies.loadTaskCards(dependencies.state.current);
+    requestTaskPage();
     if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
     else workRow(key)?.scrollIntoView({ block: 'nearest' });
   }
@@ -646,7 +669,25 @@ export function createClientWorkSupport(dependencies) {
   async function openFromCard(card, button) {
     const ctx = dependencies.cardCtx.get(card) ?? null, scope = ctx?.scope ?? null;
     const at = performance.now();   // 押した時刻（道具のカードは子を探す往復の分も、開く待ちに入れる）
-    if (card.dataset.taskId) return openWork(`t:${card.dataset.taskId}`, scope, { from: 'card', at });
+    if (card.dataset.taskId) {
+      const id = card.dataset.taskId, key = `t:${id}`;
+      // 読み足した本文の札は、委譲一覧の初回の範囲にないことがある。
+      // 一覧の先頭に選択が移る前に、押された子だけを取得する。
+      const hasTask = () => backgroundItems(scope).some(item => item.key === key);
+      if (!hasTask()) {
+        const owner = ctx?.sessionId ?? dependencies.state.current;
+        button.disabled = true;
+        try {
+          await dependencies.taskIndex.forScope(scope).fetch([id], { roots: [owner] });
+          if (!hasTask()) throw new Error(t('dialog.work.notFound'));
+        } catch (e) {
+          dependencies.cardNote(card, t('dialog.work.openFailed', { error: e.message }));
+          return;
+        } finally { button.disabled = false; }
+        if (!card.isConnected || card.dataset.taskId !== id) return;
+      }
+      return openWork(key, scope, { from: 'card', at });
+    }
     const toolId = card.dataset.id;
     const live = backgroundItems(scope).find(x => x.origin === toolId);
     if (live) return openWork(live.key, scope, { from: 'tool', at });

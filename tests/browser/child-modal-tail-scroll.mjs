@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import {
   startRig, openPage, makeRoot, delegateChild, waitChildDone, writeScript, historyScript, tailScript, startScript, runScript, openChildModal, closeChildModal, waitUntil,
 } from '../lib/child-modal-rig.mjs';
-import { WINDOW_MESSAGES, WINDOW_BYTES } from '../../web/history-sync.mjs';
+import { WINDOW_BYTES } from '../../web/history-sync.mjs';
+import { screenCount } from '../../web/history-page.mjs';
 
 const rig = await startRig({ tag: 'child-modal-tail' });
 const { page } = rig;
@@ -28,7 +29,7 @@ try {
       const m = JSON.parse(text);
       if (m.kind === 'response' && m.id != null && m.result && 'messages' in m.result) {
         loadReplies.set(String(m.id), {
-          base: m.result.base, total: m.result.total, len: m.result.messages?.length ?? 0,
+          base: m.result.base, total: m.result.total, len: m.result.messages?.length ?? 0, bytes: Buffer.byteLength(text),
         });
       }
     } catch { /* non-JSON */ }
@@ -49,7 +50,7 @@ try {
   // backfill 完了後に末尾にいることも待つ
   await waitUntil(() => page.evaluate(() => {
     const b = document.getElementById('workBody');
-    return b.querySelectorAll('.thread > .mw[data-key]').length >= 50 && (b.scrollHeight - b.scrollTop - b.clientHeight) <= 4;
+    return b.scrollHeight > b.clientHeight && (b.scrollHeight - b.scrollTop - b.clientHeight) <= 4;
   }), 'tail window settled at bottom', 15_000, 50);
 
   const initialState = await page.evaluate(() => {
@@ -60,7 +61,7 @@ try {
     const lr = last?.getBoundingClientRect();
     return {
       gap: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight),
-      rowCount: rows.length,
+      rowCount: rows.length, height: b.clientHeight,
       hasOld0: b.textContent.includes('長子A 0:'),
       hasLatest: b.textContent.includes('長子A 299:'),
       lastInView: lr ? (lr.top < br.bottom + 2 && lr.bottom > br.top) : false,
@@ -69,13 +70,14 @@ try {
   assert.ok(initialState.hasLatest && initialState.lastInView && initialState.gap <= 4, `modal opened at tail: ${JSON.stringify(initialState)}`);
   assert.ok(!initialState.hasOld0, `earliest history is NOT loaded on initial open: ${JSON.stringify(initialState)}`);
 
-  const childAInitial = loadCalls.filter(c => c.args.sessionId === childA.childId);
+  const childAInitial = loadCalls.filter(c => c.args.sessionId === childA.childId && !c.args.older);
   assert.equal(childAInitial.length, 1, `only 1 initial loadSession call (${childAInitial.length})`);
-  assert.equal(childAInitial[0].args.tail, WINDOW_MESSAGES, 'initial tail matches WINDOW_MESSAGES');
-  assert.equal(childAInitial[0].args.tailBytes, WINDOW_BYTES, 'initial tailBytes matches WINDOW_BYTES');
+  assert.equal(childAInitial[0].args.tail, screenCount(initialState.height), 'initial tail matches the modal height');
+  assert.equal(childAInitial[0].args.exact, true);
   assert.equal(childAInitial[0].args.lazy, true, 'initial lazy=true');
   const firstReply = loadReplies.get(childAInitial[0].id);
-  assert.ok(firstReply && firstReply.base > 200 && firstReply.len <= 80 && firstReply.total >= 300,
+  assert.ok(firstReply?.bytes <= WINDOW_BYTES, 'the initial response fits the byte budget');
+  assert.ok(firstReply && firstReply.base > 200 && firstReply.len === childAInitial[0].args.tail && firstReply.total >= 300,
     `only 1 tail page fetched on open: ${JSON.stringify(firstReply)}`);
   console.log(`PASS 1: 300-msg child opened at tail in ${latestMs}ms (base=${firstReply.base}, len=${firstReply.len}, total=${firstReply.total})`);
 
@@ -84,7 +86,7 @@ try {
   const bodyBox = await page.locator('#workBody').boundingBox();
   await page.mouse.move(bodyBox.x + bodyBox.width / 2, bodyBox.y + bodyBox.height / 2);
   let olderLoads = 0;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < firstReply.base; i++) {
     const prevCount = loadCalls.filter(c => c.args.sessionId === childA.childId && c.args.older).length;
     const rowsBefore = await page.evaluate(() => document.querySelectorAll('#workBody .thread > .mw[data-key]').length);
     await page.mouse.wheel(0, -100_000);
@@ -150,7 +152,7 @@ try {
   // 上へ離れてから次のターンを流す（読んでいる行が飛ばない）
   const beforeMid = await page.evaluate(() => {
     const b = document.getElementById('workBody');
-    b.scrollTop = Math.max(400, b.scrollHeight - b.clientHeight - 700);
+    b.scrollTop = Math.max(40, b.scrollHeight - b.clientHeight - 700);
     const br = b.getBoundingClientRect();
     const vis = [...b.querySelectorAll('.thread > .mw[data-key]')].find(r => r.getBoundingClientRect().top >= br.top);
     return { key: vis?.dataset.key, top: vis?.getBoundingClientRect().top, gap: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight) };

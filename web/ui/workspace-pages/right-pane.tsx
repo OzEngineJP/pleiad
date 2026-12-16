@@ -12,12 +12,14 @@ import './right-pane.css';
 /** 開閉の長さ（ms）。承認されたモックの 200ms ease。動きを減らす設定では 0 */
 const PANE_MS = 200;
 const narrowQuery = '(max-width: 700px)';
+const hasMedia = () => typeof matchMedia === 'function';
 const subscribeNarrow = (listener: () => void) => {
+  if (!hasMedia()) return () => {};
   const media = matchMedia(narrowQuery);
   media.addEventListener('change', listener);
   return () => media.removeEventListener('change', listener);
 };
-const narrowSnapshot = () => matchMedia(narrowQuery).matches;
+const narrowSnapshot = () => hasMedia() && matchMedia(narrowQuery).matches;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const storageKey = (kind: string) => `pleiad-pane-width:${kind === 'row' ? 'db-row' : kind}`;
@@ -214,8 +216,8 @@ export function RightPaneProvider({ children }: { children: ReactNode }) {
       <div className="wp-right-pane-main" inert={mainInert} onPointerDown={pointerDown}>{children}</div>
       <div className="wp-right-pane-wrap" data-adjusting={adjusting || undefined}
         style={{ width: open ? width : 0 }}>
-        {shown && spec && <aside ref={pane} className={`wp-right-pane ${spec.className ?? ''}`} role={narrowWindow ? 'dialog' : 'complementary'}
-          aria-modal={narrowWindow || undefined} aria-label={spec.label} style={{ width: full ? '100%' : width }}>
+        {shown && spec && <aside ref={pane} className={`wp-right-pane ${spec.className ?? ''}`} role={full ? 'dialog' : 'complementary'}
+          aria-modal={full || undefined} aria-label={spec.label} style={{ width: full ? '100%' : width }}>
           {!full && <div ref={grip} className="wp-right-pane-grip" role="separator" aria-orientation="vertical" tabIndex={0}
             aria-label={t('workspacePages.panes.width')} aria-valuemin={limits.min} aria-valuemax={limits.max} aria-valuenow={Math.round(width)}
             onKeyDown={resizeByKey} />}

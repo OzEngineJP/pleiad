@@ -24,6 +24,7 @@ import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX, checkChannel
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
 import { isBotMention, isPersonMention } from '../channels/mentions.mjs';
+import { parseQuery } from '../session-search.mjs';
 import { OpError, defineOp, receiptOf } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
@@ -286,15 +287,51 @@ export const channelOps = [
   }),
   defineOp({
     whenStopped: 'read',
-    id: 'channels.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
-    output: z.object({ channels: z.array(z.unknown()) }),
+    id: 'channels.list', summary: D('list', 'summary'), risk: 'read',
+    input: z.object({
+      limit: z.number().int().min(1).max(LIMITS.readMax).optional().describe(D('list', 'limit')),
+      summaryOnly: z.boolean().optional().describe(D('list', 'summaryOnly')),
+      after: z.string().min(1).optional().describe(D('list', 'after')),
+      channelId: z.string().min(1).optional().describe(D('list', 'channelId')),
+      query: z.string().max(200).optional().describe(D('list', 'query')),
+      choices: z.boolean().optional().describe(D('list', 'choices')),
+      metadataOnly: z.boolean().optional().describe(D('list', 'metadataOnly')),
+      sidebar: z.boolean().optional().describe(D('list', 'sidebar')),
+    }),
+    output: z.object({ channels: z.array(z.unknown()), next: z.string().nullable().optional(), attention: z.unknown().optional(), included: z.boolean().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
     // メンバーの画面（ctx.actorUid）は、その人の既読と @ で未読を数える（第 2 段 A4。オーナーは今までどおり）
-    handler: async (ctx) => {
+    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar, summaryOnly, query, choices, metadataOnly } = {}) => {
       const visible = channelFilter(ctx);
       const uid = viewerUid(ctx);
-      const channels = await ctx.channels.list(uid ? { uid } : {});
-      return { channels: channels.filter(visible).map(c => forViewer(ctx, c)) };
+      const channels = await ctx.channels.list({ uid, channelId, metadataOnly: metadataOnly || choices || Boolean(channelId && summaryOnly) });
+      const allowed = channels.filter(visible);
+      if (channelId) {
+        const rows = allowed.filter(c => c.id === channelId).map(c => forViewer(ctx, c));
+        return summaryOnly ? { channels: [], included: rows.length > 0 } : { channels: rows };
+      }
+      const attention = metadataOnly || choices ? undefined : { byChannel: {}, unread: 0, mentions: 0, channel: 0, direct: 0, dm: 0, home: 0, dmUnread: {}, unreadThreads: 0, homeUnread: [] };
+      for (const c of allowed) if (attention && !c.archivedAt) {
+        if (sidebar && (c.unread || c.mentions)) attention.byChannel[c.id] = [c.unread, c.mentions, c.unreadThreads];
+        attention[c.home ? 'home' : c.kind] += c.unread ?? 0;
+        if (c.kind === 'dm' && c.unread) attention.dmUnread[c.id] = c.unread;
+        if (c.home) attention.homeUnread = c.homeUnread ?? [];
+        else attention.unreadThreads += c.unreadThreads ?? 0;
+        if (!c.home) attention.unread += c.unread ?? 0;
+        attention.mentions += c.mentions ?? 0;
+      }
+      const terms = query && parseQuery(query);
+      const rows = allowed.filter(c => !terms || (c.kind === 'channel' && !c.home && terms.every(t =>
+        (t.exact ? c.name : c.name.normalize('NFKC').toLowerCase()).includes(t.needle)))).map(c => forViewer(ctx, c));
+      const rank = c => c.home ? 0 : c.archivedAt ? 4 : c.kind === 'channel' ? 1 : c.kind === 'direct' ? 2 : 3;
+      if (sidebar) rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
+      const start = after ? rows.findIndex(c => c.id === after) + 1 : 0;
+      if (after && !start) return { channels: [], next: null, attention };
+      if (sidebar && summaryOnly) return { channels: rows.filter(c => c.home), next: rows.some(c => !c.home) ? '' : null, attention };
+      const page = rows.slice(start, start + limit);
+      const channelsPage = choices ? page.map(({ id, kind, name, members, botId, home, archivedAt, lastPostAt, purpose }) =>
+        ({ id, kind, name, members, botId, home, archivedAt, lastPostAt, purpose })) : page;
+      return { channels: channelsPage, next: start + page.length < rows.length ? page.at(-1)?.id ?? '' : null, attention };
     },
   }),
   defineOp({
@@ -314,18 +351,20 @@ export const channelOps = [
     input: z.object({
       channelId: channelId('read'),
       threadId: z.string().min(1).optional().describe(D('read', 'threadId')),
+      around: z.string().min(1).optional().describe(D('read', 'around')),
+      after: z.string().min(1).optional().describe(D('read', 'after')),
       before: z.string().min(1).optional().describe(D('read', 'before')),
       limit: z.number().int().min(1).max(LIMITS.readMax).optional().describe(D('read', 'limit')),
       channelFeed: z.boolean().optional().describe(D('read', 'channelFeed')),
       feedThrough: z.string().min(1).nullable().optional().describe(D('read', 'feedThrough')),
     }),
-    output: z.object({ posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable(), quotes: z.unknown().optional(), branches: z.unknown().optional() }),
+    output: z.object({ posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable(), nextAfter: z.string().nullable().optional(), rows: z.array(z.unknown()).optional(), derived: z.array(z.unknown()).optional(), quotes: z.unknown().optional(), branches: z.unknown().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'read'], positional: ['channelId'] } },
     handler: async (ctx, args) => {
       const where = await homeArgs(ctx, args);
       // 一時チャットにまだ投稿が無い（実体を作っていない）: 空の流れ
       if (!where) return { posts: [], threads: [], summaries: {}, nextBefore: null };
-      return run(ctx, () => ctx.channels.read(where));
+      return run(ctx, () => ctx.channels.read({ ...where, uid: viewerUid(ctx) }));
     },
   }),
   defineOp({
@@ -335,11 +374,13 @@ export const channelOps = [
     input: z.object({
       channelId: z.string().min(1).optional().describe(D('threads', 'channelId')),
       perChannel: z.number().int().min(1).max(THREADS_PER_CHANNEL_MAX).optional().describe(D('threads', 'perChannel')),
-      all: z.boolean().optional().describe(D('threads', 'all')),
+      offset: z.number().int().nonnegative().optional().describe(D('threads', 'offset')),
+      rootIds: z.array(z.string().min(1)).max(LIMITS.readMax).optional().describe(D('threads', 'rootIds')),
+      homeOnly: z.boolean().optional().describe(D('threads', 'homeOnly')),
       everyRoot: z.boolean().optional().describe(D('threads', 'everyRoot')),
       includeArchived: z.boolean().optional().describe(D('threads', 'includeArchived')),
     }),
-    output: z.object({ threads: z.array(z.unknown()), totals: z.record(z.string(), z.number().int()) }),
+    output: z.object({ threads: z.array(z.unknown()), nextOffset: z.number().int().nullable(), totals: z.record(z.string(), z.number().int()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'threads'] } },
     handler: (ctx, args) => run(ctx, () => {
       const uid = viewerUid(ctx);

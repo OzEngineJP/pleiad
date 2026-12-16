@@ -6,8 +6,9 @@ import { PageTree } from '../../web/ui/workspace-pages/tree/PageTree';
 import { MoveDialog, moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
-import { dayOf } from '../../web/ui/workspace-pages/database/model';
-import { moveTarget, textSplice, type Page } from '../../web/ui/workspace-pages/model';
+import { dayOf, displayValue } from '../../web/ui/workspace-pages/database/model';
+import { emptyListItemExit } from '../../web/ui/workspace-pages/editor/list-exit';
+import { moveTarget, textSplice, type Block, type Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 
@@ -28,6 +29,51 @@ test('computes a move after removing the source and rejects a move into its desc
   expect(moveTarget(pages, 'b', 'a', 'inside')).toEqual({ parentId: 'a', position: 1 });
   expect(moveTarget(pages, 'a', 'c', 'inside')).toBeUndefined();
   expect(textSplice('a😀b', 'a🍀b')).toEqual({ at: 1, remove: 2, insert: '🍀' });
+});
+
+const listEntry = (text = ''): Block => ({
+  type: 'listItem', content: [{ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }],
+});
+const insertedBlocks = (result: ReturnType<typeof emptyListItemExit>) =>
+  result?.edits.flatMap(edit => edit.type === 'insert' ? [edit.block] : []) ?? [];
+
+test('turns an empty checklist item into a paragraph in place', () => {
+  const result = emptyListItemExit({ type: 'checklistItem', attrs: { blockId: 'check', checked: false }, content: [] }, [], 2);
+  expect(result?.edits.map(edit => edit.type)).toEqual(['delete', 'insert']);
+  const blocks = insertedBlocks(result);
+  expect(blocks.map(block => block.type)).toEqual(['paragraph']);
+  expect(blocks[0].attrs?.blockId).toBe(result?.focusBlock);
+  expect(result?.edits[1]).toMatchObject({ at: 2 });
+});
+
+test('splits a numbered list around its empty item and keeps the following number', () => {
+  const before = listEntry('前');
+  const after = listEntry('後');
+  const result = emptyListItemExit({ type: 'orderedList', attrs: { blockId: 'list', start: 3 }, content: [before, listEntry(), after] }, [1, 0], 4);
+  expect(result?.edits.map(edit => edit.type)).toEqual(['delete', 'insert', 'insert', 'insert']);
+  const blocks = insertedBlocks(result);
+  expect(blocks.map(block => block.type)).toEqual(['orderedList', 'paragraph', 'orderedList']);
+  expect(blocks[0].content?.[0]).toBe(before);
+  expect(blocks[1].attrs?.blockId).toBe(result?.focusBlock);
+  expect(blocks[2].content?.[0]).toBe(after);
+  expect(blocks[2].attrs?.start).toBe(5);
+  expect(blocks.map(block => block.attrs?.blockId)).not.toContain('list');
+});
+
+test('does not turn a list item with text or nested content into a paragraph', () => {
+  expect(emptyListItemExit({ type: 'bulletList', attrs: { blockId: 'list' }, content: [listEntry('字')] }, [0, 0], 0)).toBeUndefined();
+  const nested = listEntry();
+  nested.content?.push({ type: 'bulletList', content: [listEntry()] });
+  expect(emptyListItemExit({ type: 'bulletList', attrs: { blockId: 'list' }, content: [nested] }, [0, 0], 0)).toBeUndefined();
+});
+
+test('numbers a top-level edge drop within the target place only (each place counts from 0)', () => {
+  const kept = (place: 'pc' | 'plus', page: Page): Page => ({ ...page, place });
+  const pages = [kept('pc', item('p0', null, 0)), kept('plus', item('q0', null, 0)), kept('pc', item('p1', null, 1)),
+    kept('plus', item('q1', null, 1)), kept('pc', item('p2', null, 2)), kept('plus', item('q2', null, 2))];
+  expect(moveTarget(pages, 'p2', 'p1', 'before')).toEqual({ parentId: null, position: 1 });
+  expect(moveTarget(pages, 'p0', 'p2', 'after')).toEqual({ parentId: null, position: 2 });
+  expect(moveTarget(pages, 'q2', 'q0', 'before')).toEqual({ parentId: null, position: 0 });
 });
 
 test('opens a blank page immediately and queues typing until the id is saved', async () => {
@@ -213,6 +259,17 @@ test('keeps the other people who have a live page open, drops them when the page
   const idle = createPagesStore({ request: vi.fn(async () => []) } as unknown as WorkspaceClient);
   idle.setCursor('a', { anchor: place(0), head: place(0) });
   expect(idle.getState().presence).toEqual({});
+});
+
+test('displays row timestamps in the viewer’s time zone and dates in their chosen zone', () => {
+  const instant = '2026-12-01T15:30:00Z';
+  const format = (timeZone?: string) => new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(instant));
+  const timeZone = format() === format('UTC') ? 'Asia/Tokyo' : 'UTC';
+  const value = { instant, timeZone };
+  for (const kind of ['created_time', 'updated_time'] as const) {
+    expect(displayValue({ id: kind, name: kind, kind }, value, {})).toBe(format());
+  }
+  expect(displayValue({ id: 'date', name: 'date', kind: 'date' }, value, {})).toBe(format(timeZone));
 });
 
 test('places instants on calendar days in the display timezone, not UTC', () => {

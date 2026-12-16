@@ -322,6 +322,13 @@ export default async function(t) {
       const inp = await x.call('left_click', { coordinate: [10, 10], title: 'x' });
       t.ok('入力もロック中は locked', mark(inp).reason === 'locked');
       hl.driver.setLocked(false);
+      hl.driver.setScreenSaver(true);
+      const saver = await x.call('screenshot', { title: 'x' });
+      t.ok('スクリーンセーバーは main 側で閉じて、撮影を続ける', mark(saver).state === 'ok' && hl.driver.screenSaverCloses === 1);
+      hl.driver.setScreenSaver(true, { stuck: true });
+      const stuckSaver = await x.call('screenshot', { title: 'x' });
+      t.ok('スクリーンセーバーを閉じられなければ stopped / screen_saver。文言はロックと別', mark(stuckSaver).reason === 'screen_saver' && mark(stuckSaver).state === 'stopped' && body(stuckSaver).includes('スクリーンセーバーを閉じられませんでした'));
+      hl.driver.setScreenSaver(false);
       hl.driver.fail('input', 'uipi');
       const uipi = await x.call('left_click', { coordinate: [10, 10], title: 'x' });
       t.ok('管理者権限のアプリへの入力は uipi（failed）', mark(uipi).reason === 'uipi' && mark(uipi).state === 'failed' && uipi.isError);

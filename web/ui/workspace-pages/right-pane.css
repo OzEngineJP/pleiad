@@ -94,3 +94,6 @@
 
 .wp-right-pane-comments .wp-comment-page-form textarea{width:100%;min-height:64px;resize:none;border:0;border-radius:var(--r-s);padding:var(--sp-2);background:var(--surface-paper);color:var(--ink);font-size:var(--fs-ui);outline:none}
 .wp-right-pane-comments .wp-comment-page-form .wp-primary{justify-self:end;min-height:28px;padding:0 var(--sp-3);border-radius:var(--r-pill)}
+
+/* An opened row or comment panel that fills the window stays inside the page area (a database nested in a scrolling page) */
+#appAreaBodies:has(.wp-right-pane-shell[data-window-full] .wp-right-pane) { contain: layout; }

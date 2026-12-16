@@ -7,6 +7,7 @@ import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
 import { deleteWithUndo, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
+import { RowRoute } from './database/row-route';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { PageLoading } from './PageLoading';
 import { BackToChat } from './BackToChat';
@@ -41,8 +42,9 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void; active?: boolean; sharing?: boolean;
 }) {
   const doc = useStore(store, state => state.docs[id]);
-  const error = useStore(store, state => state.errors[id]);
-  const canRetry = useStore(store, state => retryable(state, id));
+  const creating = useStore(store, state => state.creatingUnder[id]);
+  const error = useStore(store, state => state.errors[id] ?? state.errors[creating ?? '']);
+  const canRetry = useStore(store, state => retryable(state, id, creating));
   const naming = useStore(store, state => state.focusTitle === id);
   useEffect(() => {
     if (!active) return;
@@ -55,6 +57,9 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   }, [active, id, options, store]);
   const [share, setShare] = useState(false);
   const listed = useStore(store, state => state.pages.find(page => page.id === id));
+  const Database = options.DatabasePage;
+  const page = doc ?? (!row && Database && listed?.kind === 'database' ? listed : undefined);
+  const parent = useStore(store, state => state.pages.find(item => item.id === page?.parentId));
   // A page kept on this PC is read and written through the client bound to it, and has no sharing or comments
   const client = store.clientOf(id);
   const onPc = store.placeOf(id) === 'pc';
@@ -66,22 +71,31 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
   const readOnlyUntil = expiredPersonal && !withoutContract
     ? fmt.dateTime(currentWorkspace?.deleteAt ?? '', { month: 'long', day: 'numeric' }) : undefined;
-  if (!doc) return error
+  // The tree already knows which pages are databases. Their views need no body, only the completed creation.
+  if (row && !doc && !error) return null;
+  if (!page || (creating && page.kind === 'database' && Database)) return error
     ? <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
-  const onShare = sharing && !onPc && !expiredPersonal && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
-  const dialog = share && onShare && <ShareDialog page={doc} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
-  const Database = options.DatabasePage;
-  if (!row && !naming && doc.kind === 'database' && Database) {
+  const onShare = sharing && !onPc && !expiredPersonal && (page.access ?? 0) >= 1 ? () => setShare(true) : undefined;
+  const dialog = share && onShare && <ShareDialog page={page} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
+  if (!row && page.kind === 'database' && Database) {
     return <><Database onShare={onShare} client={client} databaseId={id} viewId={routeBlock}
-      onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
+      heading={{ title: page.title, parentId: page.parentId, parent: parent ? pageName(parent) : t('workspacePages.pages.title'), autoFocus: naming,
+        onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
+      onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
       banner={<><PersonalBanner />{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
-      onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />{dialog}</>;
+      onDelete={onDelete && (() => onDelete(id))} onDeleteRow={onDelete} />{dialog}</>;
   }
-  return <><PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
-    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete}
-    expiredMove={expiredPersonal} withoutContract={withoutContract} openPlan={options.plusEntrance?.billing} readOnlyUntil={readOnlyUntil} />{dialog}</>;
+  if (!doc) return null;
+  const rowDatabase = !row && Database && doc.kind === 'row' ? doc.parentId : null;
+  const editor = <PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
+    routeBlock={routeBlock} row={row || Boolean(rowDatabase)} listOpener={listOpener} onDelete={onDelete}
+    expiredMove={expiredPersonal} withoutContract={withoutContract} openPlan={options.plusEntrance?.billing} readOnlyUntil={readOnlyUntil} />;
+  if (rowDatabase && Database) return <><Database client={client} databaseId={rowDatabase} initialRowId={id}
+    onBack={() => navigate([rowDatabase])} onDeleteRow={onDelete} listOpener={listOpener}
+    renderRowPage={input => input.pageId === id ? editor : renderRowPage(input)} />{dialog}</>;
+  return <>{editor}{dialog}</>;
 }
 
 export function createPagesArea(options: PagesAreaOptions): {
@@ -155,7 +169,14 @@ export function createPagesArea(options: PagesAreaOptions): {
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();
     useFollow(path);
-    const [id, block] = useOpenPath(version, path, navigate);
+    const shown = useOpenPath(version, path, navigate);
+    // Only an expansion from the current screen keeps that screen mounted. A later history visit opens the row directly.
+    const [panel, setPanel] = useState<{ version: number; from: readonly string[]; row: string; side?: boolean }>();
+    const currentPanel = panel?.version === version && shown.length === 1 &&
+      shown[0] === (panel.side ? panel.from[0] : panel.row) ? panel : undefined;
+    useEffect(() => { if (!currentPanel) setPanel(undefined); }, [shown[0], shown[1], version]);
+    const origin = currentPanel?.from ?? shown;
+    const [id, block] = origin;
     const plusStatus = useStore(store, state => state.placeStates?.plus);
     const pc = useStore(store, state => state.placeStates?.pc);
     // What the page on screen can do is what the place it is kept in can do. With no page open, the person can add one where any place allows it
@@ -166,9 +187,21 @@ export function createPagesArea(options: PagesAreaOptions): {
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} sharing={capabilities.sharing} row />;
-    if (id) return <Document key={version + ':' + id} id={id} store={store} options={options}
+    if (id) return <RowRoute.Provider value={{
+      expanded: currentPanel?.side ? undefined : currentPanel?.row,
+      side: currentPanel?.side ? currentPanel.row : undefined,
+      open(row, direct) {
+        setPanel(direct ? undefined : { version, from: origin, row });
+        navigate([row]);
+      },
+      toSide(database, row) {
+        setPanel({ version, from: [database], row, side: true });
+        navigate([database]);
+      },
+      back() { setPanel(undefined); navigate([...origin]); },
+    }}><Document key={version + ':' + id} id={id} store={store} options={options}
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
-      sharing={capabilities.sharing} onDelete={onDelete} />;
+      sharing={capabilities.sharing} onDelete={onDelete} /></RowRoute.Provider>;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <PersonalBanner />
       {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
