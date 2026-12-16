@@ -210,7 +210,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
       email: 'person@example.test', pagesEnabled: true, preferredTenant: null, release: crypto.randomBytes(32).toString('hex') },
   };
-  const open = (workspace = primary) => openWorkspaceData(workspace.dataDir);
+  // Plus's own server does not touch the bodies of the parents when a page moves or is deleted (its operations do), so neither does this
+  const open = (workspace = primary) => openWorkspaceData(workspace.dataDir, { linkChildPages: false });
   const withStore = (fn, workspace = primary) => { const store = open(workspace); try { return fn(store); } finally { store.close(); } };
   /**
    * 組織・ゲストのワークスペースを足す。role: owner|admin|member|guest（guest はページ・データベースを作る・消す・動かすと 403）。

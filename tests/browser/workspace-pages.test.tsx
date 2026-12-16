@@ -30,6 +30,15 @@ test('computes a move after removing the source and rejects a move into its desc
   expect(textSplice('a😀b', 'a🍀b')).toEqual({ at: 1, remove: 2, insert: '🍀' });
 });
 
+test('numbers a top-level edge drop within the target place only (each place counts from 0)', () => {
+  const kept = (place: 'pc' | 'plus', page: Page): Page => ({ ...page, place });
+  const pages = [kept('pc', item('p0', null, 0)), kept('plus', item('q0', null, 0)), kept('pc', item('p1', null, 1)),
+    kept('plus', item('q1', null, 1)), kept('pc', item('p2', null, 2)), kept('plus', item('q2', null, 2))];
+  expect(moveTarget(pages, 'p2', 'p1', 'before')).toEqual({ parentId: null, position: 1 });
+  expect(moveTarget(pages, 'p0', 'p2', 'after')).toEqual({ parentId: null, position: 2 });
+  expect(moveTarget(pages, 'q2', 'q0', 'before')).toEqual({ parentId: null, position: 0 });
+});
+
 test('opens a blank page immediately and queues typing until the id is saved', async () => {
   let finish!: (page: Page) => void;
   const created = new Promise<Page>(resolve => { finish = resolve; });

@@ -1,12 +1,12 @@
 import { t } from '../../../i18n.mjs';
 import { openExternalLink, openMailLink, textLinkAction } from '../../../link-open.mjs';
 import { Button, Input } from '../../components/Controls';
-import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { isComposingKey, isMac } from '../../../keyboard.mjs';
 import { type Block, type Comment, type Edit, type PageDocument, type Segment, type Selection,
-  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments } from '../model';
+  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages } from '../model';
 import type { PagePeer } from '../../data/workspace-http';
 import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
@@ -131,6 +131,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const capabilities = usePagesCapabilities(client);
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
+  const treeError = useStore(store, state => state.treeError);
+  // 移動・削除で親の本文と食い違った子ページのブロックは描かず、次の保存で本文から外す（ページ自体は消さない）
+  const stale = staleChildPages(doc, pages, { ready: treeReady && !treeError, pc: place === 'pc' });
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
   const [moving, setMoving] = useState(false);
   const sections = Boolean(states?.pc && states.plus !== 'none');
@@ -637,10 +640,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={client} pageId={id} />;
       case 'childPage': {
         const child = pages.find(page => page.id === attrs.pageId);
-        const removed = Boolean(attrs.pageId) && treeReady && !child; // 削除したあとも親の本文にはリンクの行が残る。行き先が無いと分かる表示にする
-        return <Button type="button" className="wp-page-link" disabled={!attrs.pageId || removed}
+        // 行き先がツリーに無い（Plus では、消した・権限が無い・ごみ箱を区別できない）。読めないページと同じ 1 つの表示にする
+        if (attrs.pageId && treeReady && !treeError && !child) return <p className="wp-hidden" data-hidden-reference="page"><Icon name="lock" />{t('workspacePages.editor.hiddenPage')}</p>;
+        return <Button type="button" className="wp-page-link" disabled={!attrs.pageId}
           onClick={() => attrs.pageId && open([attrs.pageId])}>
-          <Icon name="page" />{child ? pageName(child) : removed ? t('workspacePages.editor.removedPage') : t('workspacePages.editor.childPage')}{!removed && <Icon name="right" />}
+          <Icon name="page" />{child ? pageName(child) : t('workspacePages.editor.childPage')}<Icon name="right" />
         </Button>;
       }
       case 'databaseView': {
@@ -660,26 +664,40 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
   }
 
+  /** Where a dragged block goes when it is dropped on the block `blockId`: above it for the upper half, below it (above the next block, or the end) for the lower half. */
+  function dropBefore(blockId: string, event: DragEvent<HTMLElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (event.clientY < box.top + box.height / 2) return blockId;
+    const index = doc.blocks.findIndex(block => block.attrs?.blockId === blockId);
+    return doc.blocks.slice(index + 1).find(block => block.attrs?.blockId && !stale.has(block.attrs.blockId))?.attrs?.blockId;
+  }
+
+  function dragOver(event: DragEvent<HTMLElement>, before?: string) {
+    if (!drag.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+    setTarget(before ?? 'end');
+  }
+
+  function dropAt(event: DragEvent<HTMLElement>, before?: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    const blockId = drag.current;
+    drag.current = '';
+    setTarget(undefined);
+    setSource('');
+    if (blockId && before !== blockId) void run(current => {
+      const siblings = current.blocks.filter(block => block.attrs?.blockId !== blockId);
+      const index = siblings.findIndex(block => block.attrs?.blockId === before);
+      return [{ type: 'move', blockId, at: index < 0 ? siblings.length : index }];
+    });
+  }
+
   function insertGap(before?: string) {
     return <div className="wp-block-gap" data-target={target === (before ?? 'end') || undefined}
-      onDragOver={event => {
-        if (!drag.current) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-        setTarget(before ?? 'end');
-      }} onDragLeave={() => setTarget(undefined)}
-      onDrop={event => {
-        event.preventDefault();
-        const blockId = drag.current;
-        drag.current = '';
-        setTarget(undefined);
-        setSource('');
-        if (blockId && before !== blockId) void run(current => {
-          const siblings = current.blocks.filter(block => block.attrs?.blockId !== blockId);
-          const index = siblings.findIndex(block => block.attrs?.blockId === before);
-          return [{ type: 'move', blockId, at: index < 0 ? siblings.length : index }];
-        });
-      }}>
+      onDragOver={event => dragOver(event, before)} onDragLeave={() => setTarget(undefined)}
+      onDrop={event => dropAt(event, before)}>
       <Button type="button" className="wp-insert" aria-label={before ? t('workspacePages.editor.insertBlockHere') : t('workspacePages.editor.appendBlock')}
         onClick={event => openMenu(event.currentTarget, before)}><Icon name="plus" /></Button>
     </div>;
@@ -746,11 +764,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')} onKeyDown={bodyKey}>
           {doc.blocks.map(block => {
             const blockId = block.attrs?.blockId;
-            if (!blockId) return null;
+            if (!blockId || stale.has(blockId)) return null;
             const threads = comments.filter(thread => !thread.threadId && !thread.resolvedAt && thread.blockId === blockId);
             return <Fragment key={blockId}>{!readOnly && insertGap(blockId)}
               <div ref={node => { if (node) blockNodes.current.set(blockId, node); else blockNodes.current.delete(blockId); }}
-                className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}>
+                className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}
+                onDragOver={readOnly ? undefined : event => dragOver(event, dropBefore(blockId, event))}
+                onDrop={readOnly ? undefined : event => dropAt(event, dropBefore(blockId, event))}>
                 {!readOnly && isKnownBlock(block.type) && <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
                   onDragStart={event => {
                     drag.current = blockId;

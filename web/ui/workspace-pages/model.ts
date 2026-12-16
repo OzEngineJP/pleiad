@@ -45,6 +45,23 @@ export function hiddenReference(references: References | undefined, block: Block
   if (type === 'databaseView') return unreadable(references.databases, attrs?.databaseId) ? 'database' : undefined;
   if (type === 'image' || type === 'file') return unreadable(references.attachments, attrs?.attachmentId) ? 'file' : undefined;
 }
+/**
+ * The child-page blocks of `doc` that no longer belong to it, found by comparing the body with the tree (the tree is the truth):
+ * the target page is now somebody else's child (it was moved), or is gone (deleted). Such a block is not drawn, and is dropped the next time the body is saved.
+ * Only the block goes; the page it pointed to is never touched. A page that Plus cannot show is not told apart from a deleted one, so
+ * for Plus only the "moved" case counts (a person who may not read the page keeps the block's lock row).
+ */
+export function staleChildPages(doc: Pick<PageDocument, 'id' | 'blocks'>, pages: readonly Page[], { ready, pc }: { ready: boolean; pc: boolean }): Set<string> {
+  const stale = new Set<string>();
+  if (!ready) return stale;
+  for (const block of doc.blocks) {
+    const { blockId, pageId } = block.attrs ?? {};
+    if (block.type !== 'childPage' || !blockId || !pageId) continue;
+    const child = pages.find(page => page.id === pageId);
+    if (child ? child.parentId !== doc.id : pc) stale.add(blockId);
+  }
+  return stale;
+}
 /** The block types this version draws: the one list core/workspace-data/document.mjs keeps for the relay and the host, read here (not copied). Anything else comes from a newer version. */
 export const knownBlockTypes: ReadonlySet<string> = sharedKnownBlockTypes;
 export const isKnownBlock = (type: string): boolean => sharedIsKnownBlock(type);
@@ -131,7 +148,8 @@ export function moveTarget(pages: Page[], sourceId: string, targetId: string, re
     if (parent === sourceId) return;
     parent = pages.find(page => page.id === parent)?.parentId ?? null;
   }
-  const siblings = pages.filter(page => page.id !== sourceId && page.parentId === parentId)
+  // Each place (this PC / Plus) numbers its own top-level pages from 0: count only the target's place, or an edge drop lands at the wrong index
+  const siblings = pages.filter(page => page.id !== sourceId && page.parentId === parentId && (relation === 'inside' || page.place === target.place))
     .sort((left, right) => left.position - right.position);
   const position = relation === 'inside' ? siblings.length
     : siblings.findIndex(page => page.id === targetId) + Number(relation === 'after');
