@@ -160,11 +160,13 @@ try {
       assert.equal((await mark.allTextContents()).join(''), selected);
       await page.getByRole('button', { name: 'コメント 1 件' }).waitFor();
       await page.getByRole('button', { name: 'コメント', exact: true }).click();
-      const panel = page.getByRole('complementary', { name: 'すべてのコメント' });
+      // 右のパネルは、窓が狭いと全画面になり、そのときは「補足」ではなく「ダイアログ」として出る
+      const panel = page.getByRole(width === 360 ? 'dialog' : 'complementary', { name: 'すべてのコメント' });
       await panel.getByText(selected, { exact: true }).waitFor();             // 一覧の見出しは Plus の範囲から今の本文で引いた文字
       await panel.getByText('了解です。').waitFor();
       await shot('plus-comments-panel');
-      await panel.getByRole('button', { name: selected }).click();
+      // 一覧は、引用・本文・返信を並べたスレッドごとの塊。スレッドを開くのは、その塊の「返信」
+      await panel.locator('.wp-thread').filter({ hasText: selected }).getByRole('button', { name: '返信', exact: true }).click();
       const reopened = page.getByRole('dialog', { name: 'コメントのスレッド' });
       await reopened.getByText('公開日の確認をお願いします。').waitFor();
       await reopened.getByText('了解です。').waitFor();

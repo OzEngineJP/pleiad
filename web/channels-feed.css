@@ -28,7 +28,7 @@
 .ch-nm{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;margin:-2px 0 -2px -6px;padding:2px 6px;vertical-align:top;border:0;border-radius:var(--r-s);background:transparent;font:inherit;color:inherit;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
 .ch-nm:hover{background:var(--surface-hover)}
-.ch-nm:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.ch-nm:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .ch-purpose{flex:1;min-width:0;color:var(--ink-weak);font-size:var(--fs-s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* margin-left:auto … 目的の文（伸びる要素）が畳まれる（スレッドを開いた・狭い）ときも、メンバー・ルーティン・⋯ を頭の右端に置く */
 .top.ch-top .ch-members{margin-left:auto}
@@ -168,7 +168,7 @@
 /* 送り直すと消える投稿（Chats の .mw.doomed と同じ薄さ）。編集中の投稿には名前の横に「編集中」の札（.editing-tag。web/style.css） */
 .post.doomed{opacity:.42;transition-duration:var(--dur-fast)}
 .post.flash{border-radius:var(--r-s);animation:note-flash var(--dur-flash) var(--ease-out)}
-@media (prefers-reduced-motion:reduce){.post.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
+@media (prefers-reduced-motion:reduce){.post.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}}
 /* コピーの ✓（Chats の発言のコピーと同じ） */
 .post-tool.copy .copied-glyph{display:none}
 .post-tool.copy.done .copy-glyph{display:none}
@@ -189,7 +189,7 @@
 .ch-next-line{display:flex;align-items:center;gap:12px;min-width:0}
 .ch-next-actions button{display:flex;align-items:center;gap:6px;min-width:0;min-height:28px;padding:2px 4px;border:0;background:none;color:var(--ink-strong);font:inherit;text-align:start;cursor:pointer}
 .ch-next-actions [hidden]{display:none}
-.ch-next-actions button:focus-visible{outline:2px solid var(--line-blue);outline-offset:-1px;border-radius:var(--r-s)}
+.ch-next-actions button:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset);border-radius:var(--r-s)}
 .ch-next-actions button:hover .ch-next-text{text-decoration:underline}
 .ch-next-actions button svg.i,.ch-next-bot{width:16px;height:16px;flex:none}
 .ch-next-primary > svg.i{color:var(--ink-blue)}
@@ -455,7 +455,7 @@ button.bd-col-head{cursor:pointer}
   transition:box-shadow var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
 .bd-card:hover{box-shadow:0 4px 14px var(--shadow)}
 .bd-card.sel{background:var(--surface-sel)}
-.bd-card:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.bd-card:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bd-card.lifted{visibility:hidden}
 .bd-t{font-size:var(--fs);line-height:1.45;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-right:22px;overflow-wrap:anywhere}
 .bd-card.unread .bd-t{color:var(--ink-strong);font-weight:600}

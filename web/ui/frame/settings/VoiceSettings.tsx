@@ -157,7 +157,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
         </p>}
         <div id="call-reply-key" tabIndex={-1} ref={reply} aria-label={t('apiKeys.call.title')} role="group"
           onFocus={() => setReplyFocused(true)} onBlur={() => setReplyFocused(false)}
-          style={focusReply || replyFocused ? { outline: '2px solid var(--line-blue)', outlineOffset: '4px', borderRadius: 'var(--r-m)' } : undefined}>
+          style={focusReply || replyFocused ? { outline: 'var(--ring-width) solid var(--line-focus)', outlineOffset: 'var(--ring-inset)', borderRadius: 'var(--r-m)' } : undefined}>
           <OpenRouterSettings call source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
         </div>
       </>}

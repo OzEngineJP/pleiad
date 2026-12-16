@@ -12,7 +12,7 @@
 .st-line-more{display:block}
 .st-line-sum{display:flex;align-items:baseline;gap:6px;list-style:none;cursor:pointer;border-radius:var(--r-s)}
 .st-line-sum::-webkit-details-marker{display:none}
-.st-line-sum:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+.st-line-sum:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .st-line-chev{display:inline-flex;flex:none;align-self:center}
 .st-line-chev .tc-chev{width:10px;height:10px;transition:transform var(--dur) var(--ease-out)}
 .st-line-more[open] .st-line-chev .tc-chev{transform:rotate(90deg)}

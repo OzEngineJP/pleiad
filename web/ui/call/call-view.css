@@ -50,7 +50,7 @@
 
 /* 呼び出し中の顔の波紋 */
 .cv-ring{position:relative;display:inline-grid;place-items:center;border-radius:50%}
-.cv-ring::before,.cv-ring::after{content:'';position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 2px var(--line-blue);opacity:0;animation:cv-ringp var(--dur-spin-slow) ease-out infinite;pointer-events:none}
+.cv-ring::before,.cv-ring::after{content:'';position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 2px var(--line-blue);opacity:0;animation:cv-ringp var(--dur-spin-slow) ease-out infinite;pointer-events:none} /* allow-outer-ring: expanding call wave, not a selection or focus ring */
 .cv-ring::after{animation-delay:var(--dur-spin)}
 @keyframes cv-ringp{from{opacity:.75;transform:scale(1)}to{opacity:0;transform:scale(1.45)}}
 
@@ -65,7 +65,7 @@
 .cv-cmp-in{flex:1;min-width:0;height:30px;padding:0 4px;background:transparent;color:var(--ink);font-size:var(--fs-body)}
 .cv-cmp-in::placeholder{color:var(--ink-weak)}
 .cv-cmp-in:focus-visible{outline:0}
-.cv-cmp:focus-within{box-shadow:0 0 0 2px var(--line-blue)}
+.cv-cmp:focus-within{box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
 .cv-send{width:34px;height:34px;border-radius:50%;background:var(--fill-primary);color:var(--on-fill)}
 .cv-send svg.i{width:16px;height:16px}
 .cv-send:hover:not(:disabled){background:var(--fill-primary-hover)}
@@ -141,7 +141,7 @@
 /* 人の枠 */
 .cv-tile{position:relative;display:grid;place-items:center;border-radius:var(--r-m);background:var(--surface-3);overflow:hidden;container-type:size;animation:cv-tile-in var(--dur) var(--ease-out) both}
 @keyframes cv-tile-in{from{opacity:0;transform:scale(.96)}}
-.cv-tile::after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 3px var(--line-blue);opacity:0;transition:opacity var(--dur-fast) ease;pointer-events:none}
+.cv-tile::after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 3px var(--line-focus);opacity:0;transition:opacity var(--dur-fast) ease;pointer-events:none}
 .cv-tile[data-talk]::after{opacity:1}
 .cv-tc{display:flex;flex-direction:column;align-items:center;gap:10px}
 .cv-tile .cv-tc .cv-av{--s:min(38cqh,27cqw,128px);background:var(--surface-paper)}
@@ -281,7 +281,7 @@
 /* 参加者 */
 .cv-psrch{display:flex;align-items:center;gap:8px;height:34px;margin:2px 6px 6px;padding:0 12px;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink-weak);font-size:var(--fs-ui)}
 .cv-psrch svg.i{width:14px;height:14px;flex:none}
-.cv-psrch:focus-within{box-shadow:0 0 0 2px var(--line-blue)}
+.cv-psrch:focus-within{box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
 .cv-psrch-in{flex:1;min-width:0;height:100%;padding:0;background:transparent;color:var(--ink)}
 .cv-psrch-in::placeholder{color:var(--ink-weak)}
 .cv-psrch-in:focus-visible{outline:0}

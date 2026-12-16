@@ -242,8 +242,8 @@
 }
 
 .host-picker-option:has(:focus-visible) {
-  outline: 2px solid var(--line-blue);
-  outline-offset: -2px;
+  outline:var(--ring-width) solid var(--line-focus);
+  outline-offset:var(--ring-inset);
 }
 
 .host-picker-note {
@@ -353,8 +353,8 @@
 }
 
 .confirm-dialog-field :is(input, textarea, select):focus-visible {
-  outline: 2px solid var(--line-blue);
-  outline-offset: 0;
+  outline:var(--ring-width) solid var(--line-focus);
+  outline-offset:var(--ring-inset);
 }
 
 .confirm-dialog-error {

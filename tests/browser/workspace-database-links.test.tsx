@@ -69,7 +69,9 @@ function mount(start: string, pending?: string) {
 
 test('a database inserted in a page stays in the page: its table and name field show in place', async () => {
   const main = mount('parent');
-  fireEvent.click(await screen.findByLabelText('workspacePages.editor.appendBlock'));
+  await screen.findAllByLabelText('workspacePages.editor.addBlock');
+  // the "+" at the end of the page (the ones before it belong to each block)
+  fireEvent.click(screen.getAllByLabelText('workspacePages.editor.addBlock').at(-1)!);
   fireEvent.click(await screen.findByText('workspacePages.database.title'));
   // 子のページへは移らず、親のページの中に埋め込まれる
   const table = await within(main).findByRole('table');

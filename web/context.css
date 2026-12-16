@@ -135,7 +135,7 @@
 /* 範囲の一覧（style.css の .clist と同じ部品。帯の下に開く） */
 .scope .clist{top:calc(100% + 6px);width:min(460px,100%);min-width:0;max-width:100%;max-height:420px;white-space:normal}
 .scope .clist:focus{outline:none}
-.scope .clist:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
+.scope .clist:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .scope .clist li{align-items:center}
 .scope .clist li .ic{flex:none;width:var(--icon);height:var(--icon);color:var(--ink-weak)}
 .scope .clist li .body{flex:1}
@@ -186,7 +186,7 @@ dialog.dlg .acts{display:flex;justify-content:flex-end;gap:6px}
 .cx-find{display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--surface-paper);border-radius:var(--r-pill);color:var(--ink-weak)}
 .cx-find svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .cx-find input{flex:1;min-width:0;padding:0;background:transparent;color:var(--ink);outline:none}
-.cx-find:focus-within{outline:2px solid var(--line-blue);outline-offset:1px}
+.cx-find:focus-within{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 
 /* ==================== ② 設定 › コンテキスト ==================== */
 .cx{display:flex;flex-direction:column;gap:16px;padding-bottom:4px}

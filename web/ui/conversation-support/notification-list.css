@@ -29,7 +29,7 @@
 .nlist .row{position:relative;display:block;width:100%;height:46px;padding:4px 38px 4px 34px;border-radius:var(--r-m);cursor:pointer}
 .nlist .row:hover{background:var(--surface-hover)}
 .nlist .row.sel{background:var(--surface-paper);cursor:pointer}
-.nlist .row.kbd,.nlist:focus-visible .row.kbd{outline:2px solid var(--line-blue);outline-offset:-2px}
+.nlist .row.kbd,.nlist:focus-visible .row.kbd{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .nlist .udot{position:absolute;left:14px;top:13px;width:8px;height:8px;border-radius:50%;color:var(--ink-unread);background:currentColor}
 .nlist .rt{display:flex;align-items:center;gap:5px;height:19.6px;min-width:0;font-size:var(--fs-target)}
 .nlist .tt{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
