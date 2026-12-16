@@ -25,13 +25,14 @@ import { plainHost } from '../channels/ChannelComposer';
 import { useShownMotion, useShownMotionOf } from '../components/useShownMotion';
 import { RefAvatar, RefFullText, useMessageRef } from '../history/MessageRefs';
 import {
+  readWaitTodo,
   answer, closeDetail, deferDismiss, dismiss, UNDO_MS, quickReply, goCard, linkedIn, openDetail, registerWaitsHost, subscribeWaits, titleOf, waitsAt, waitsSnapshot,
 } from './waits-hub.mjs';
 import './waits.css';
 
 type Row = Record<string, any> & { id: string; at: number; wait: { ask: 'approval' | 'form' | 'text'; place: { kind: string; id: string }; askedIn?: string } };
 type Host = { place: () => string | null; input: HTMLTextAreaElement; form: HTMLElement; visible: () => boolean };
-type Snapshot = { pending: Set<string>; sending: Set<string>; items: Row[]; outcomes: Record<string, string>; loaded: boolean; detail: null | { id: string | null; host: Host; row: Row | null; href: string | null } };
+type Snapshot = { pending: Set<string>; sending: Set<string>; items: Row[]; outcomes: Record<string, string>; loaded: boolean; detail: null | { id: string | null; host: Host; row: Row | null; href: string | null; todoRev?: number } };
 
 const CHEV_UP = '<path d="M6 15l6-6 6 6"/>';
 const GO = '<path d="M7 17L17 7M8 7h9v9"/>';
@@ -239,12 +240,15 @@ function WaitsList({ id, open, place, strip, items, outcomes, listRef, mains, on
 // ---------------------------------------------------------------- 詳細
 
 function DetailBody({ href, row, outcome, host, onClose }: { href: string | null; row: Row | null; outcome: string | null; host: Host; onClose: () => void }) {
-  const { ref, value } = useMessageRef(href);
+  const { ref, value, failed: refFailed } = useMessageRef(href);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (document.activeElement?.closest('.waits-list')) closeButton.current?.focus({ preventScroll: true });
   }, []);
-  const busy = useWaits().sending.has(row?.id ?? '');
+  const { sending, detail, items } = useWaits();
+  const busy = sending.has(row?.id ?? '');
+  const fallback = row && detail?.row === row && host.place() === row.wait.place.id && (!ref || refFailed)
+    && items.some(it => it.id === row.id && it.hostId === row.hostId) ? row : null;
   const said = row ? describe(row) : null;
   const who = value?.name ?? row?.actor?.name ?? '';
   const src = row ? [said?.place, relTime(row.at)].filter(Boolean).join(' · ') : [value?.place, value?.at ? whenText(value.at) : ''].filter(Boolean).join(' · ');
@@ -267,7 +271,8 @@ function DetailBody({ href, row, outcome, host, onClose }: { href: string | null
       </Button>
     </div>
     {said ? <div className="wd-t"><span className="mk" aria-hidden="true">{outcome ? '◇' : '◆'}</span><span>{said.line}</span></div> : null}
-    <div className="wd-b">{value ? <RefFullText value={value} sessionId={ref?.sessionId} /> : null}</div>
+    <div className="wd-b">{value ? <RefFullText value={value} sessionId={ref?.sessionId} />
+      : fallback ? <WaitTodoBody key={detail?.todoRev} row={fallback} /> : null}</div>
     {row ? <div className="wd-f">
       {outcome
         ? <span className="ns">◇ {outcomeText(outcome)}</span>
@@ -281,6 +286,16 @@ function DetailBody({ href, row, outcome, host, onClose }: { href: string | null
         </>}
     </div> : null}
   </>;
+}
+
+function WaitTodoBody({ row }: { row: Row }) {
+  const [body, setBody] = useState('');
+  useEffect(() => {
+    let live = true;
+    void readWaitTodo(row).then(text => { if (live) setBody(text); }).catch(() => {});
+    return () => { live = false; };
+  }, [row]);
+  return body ? <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{body}</div> : null;
 }
 
 function Detail({ snap, host, strip }: { snap: Snapshot; host: Host; strip: HTMLElement }) {

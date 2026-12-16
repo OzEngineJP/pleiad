@@ -7,6 +7,7 @@
 // 部品（web/ui/composer/WaitsBar.tsx・入力欄の札 web/ui/history/MessageRefs.tsx）は subscribeWaits / waitsSnapshot で読む。
 import { messageLink, parseMessageLink } from '../../message-refs.mjs';
 import { isOwnHost, ownHostId, ownHostIdOrNull } from '../../host-ref.mjs';
+import { todoBody } from '../../todo-title.mjs';
 
 /** 移った先の入力欄が名乗り出るのを待つコマ数（画面の切り替えは数コマで終わる。それより長ければ入れずにあきらめる） */
 const HOST_WAIT_FRAMES = 90;
@@ -329,6 +330,39 @@ export function openDetail(id, host) {
   detail = { id, host, row, href: target ? messageLink(target) : null };
   changed();
 }
+
+// 題が同じでも説明は変わる。イベントの本文は使わず、開いている詳細だけ読み直す。
+export function waitTodoChanged(ev, sourceHost) {
+  const row = detail?.row;
+  const scope = row?.wait.source?.todo?.scope;
+  if (!scope || scope.kind !== ev.scopeKind || scope.id !== ev.scopeId) return;
+  if ((row.hostId ?? ownHostIdOrNull()) !== sourceHost) return;
+  detail = { ...detail, todoRev: ev.rev };
+  changed();
+}
+
+/** 通知を読んだホストの会話から、スレッドを含む ToDo の所属を解決する。 */
+export async function readWaitTodo(row) {
+  const todo = row.wait.source?.todo;
+  const scope = todo?.scope;
+  const sessionId = row.target?.sessionId;
+  if (!scope?.id || !todo.id || !sessionId || row.wait.ask !== 'text') return '';
+  const place = row.wait.place.id;
+  if (place.startsWith('s/') && place !== `s/${sessionId}`) return '';
+  const host = ports.hostId();
+  if (host && host !== (row.hostId ?? ownHostIdOrNull())) return '';
+  if (scope.kind === 'session' && scope.id !== sessionId) return '';
+  const args = { ...(scope.kind === 'bot' ? { botId: scope.id } : { sessionId }), includeDone: false };
+  const out = row.hostId
+    ? await ports.invokeOn(row.hostId, 'todos.list', args)
+    : await ports.invoke('todos.list', args);
+  if (out?.scopeKind !== scope.kind || out.scopeId !== scope.id) return '';
+  const item = out.items?.find(it => it.id === todo.id);
+  if (!item || (scope.kind === 'bot' && item.origin?.sessionId !== sessionId)) return '';
+  const body = todoBody(item);
+  return body.trim() === row.todoTitle ? '' : body;
+}
+
 /** 入力欄の札の「詳細を見る」: 札のリンクの発言を詳細に出す。開いた文字の質問のリンクなら、その待ちの詳細（「答えずに外す」付き） */
 export function openRefDetail(href, host) {
   const ref = parseMessageLink(href);

@@ -20,6 +20,7 @@ import { askMarks } from '../../web/ui/composer/ask-marks.mjs';
 import { paintAskMarks as paintMarks } from '../../web/md-decorations.mjs';
 import { JSDOM } from 'jsdom';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { app, clientEvents } from '../lib/client-events.mjs';
 
 const OWN = 'ownhostownhostownhoqgp5zic';
 const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt'; // 別のホストの実 ID（/^[a-z2-7]{26}$/）
@@ -300,6 +301,22 @@ export default async function (t) {
 
   openDetail('n1', there);
   t.ok('詳細を開く（✕ を押すまで消えない）', waitsSnapshot().detail?.id === 'n1');
+  {
+    const deliver = await clientEvents();
+    app.openWaits = createOpenWaits({ store, invoke });
+    app.sessionTodo = { onEvent() {} };
+    try {
+      const event = { type: 'todosChanged', scopeKind: 'session', scopeId: 'chat', sessionId: 'chat', rev: 2 };
+      deliver(event, false, HOST_B);
+      t.ok('別ホストの同名の会話の変更は詳細に届かない', waitsSnapshot().detail?.todoRev === undefined);
+      deliver(event, false, OWN);
+      t.ok('client の ToDo 変更通知が開いた詳細まで届く', waitsSnapshot().detail?.todoRev === 2);
+    } finally {
+      app.openWaits.dispose();
+      delete app.openWaits;
+      delete app.sessionTodo;
+    }
+  }
   state = { openWaits: { ...state.openWaits } };
   for (const s of [...subs]) s();
   t.ok('一覧が読み直されても詳細は開いたまま', waitsSnapshot().detail?.id === 'n1');
