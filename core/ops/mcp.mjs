@@ -38,6 +38,7 @@ export const mcpOps = [
   // ---- 各エージェントの設定ファイルの登録
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Server definitions in one native configuration file' },
     id: 'mcp.nativeList', summary: 'agent:ops.mcp.nativeList.summary', risk: 'read',
     input: z.object(where),
     output: z.object({ path: z.string(), format: z.string(), scope: z.string(), revision: z.string(), servers: z.array(z.string()) }).passthrough(),
@@ -91,6 +92,7 @@ export const mcpOps = [
   // ---- Pleiad の登録
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Server definitions in one application configuration file' },
     id: 'mcp.list', summary: 'agent:ops.mcp.list.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ file: z.string(), revision: z.string(), servers: z.array(z.record(z.string(), z.unknown())) }).passthrough(),
@@ -197,6 +199,7 @@ export const mcpOps = [
   }),
   defineOp({
     whenStopped: 'background',
+    paging: { fixed: 'Authentication status snapshot for configured servers' },
     id: 'mcp.authStatus', summary: 'agent:ops.mcp.authStatus.summary', risk: 'read',
     input: z.object({ name: NAME.optional().describe(D('authStatus', 'name')) }),
     output: z.object({ servers: z.array(z.record(z.string(), z.unknown())) }).passthrough(),

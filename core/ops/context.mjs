@@ -156,6 +156,7 @@ async function rememberMcpRow(ctx, place, name, list) {
 export const contextOps = [
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One effective configuration and its source locations' },
     id: 'context.settings', summary: 'agent:ops.context.settings.summary', risk: 'read',
     input: z.object({ cwd: z.string().max(4096).optional().describe(A('cwd')) }),
     output: z.object({ defaults: loose, places: z.array(loose) }).passthrough(),
@@ -165,6 +166,7 @@ export const contextOps = [
   }),
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One effective server configuration matrix' },
     id: 'context.mcpMatrix', summary: 'agent:ops.context.mcpMatrix.summary', risk: 'read',
     input: z.object({
       cwd: z.string().max(4096).optional().describe(A('cwd')),
@@ -401,6 +403,7 @@ export const contextOps = [
   }),
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Supported configuration scopes' },
     id: 'context.scopes', summary: 'agent:ops.context.scopes.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ places: z.array(loose) }).passthrough(),
@@ -688,6 +691,7 @@ export const contextOps = [
   }),
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Diagnostic report for one session' },
     id: 'context.findings', summary: 'agent:ops.context.findings.summary', risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionArg, cwd: cwdArg, backend: backendArg }),
     output: z.object({ duplicates: z.array(loose), missing: z.array(loose) }).passthrough().nullable(),

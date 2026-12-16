@@ -22,6 +22,7 @@ function remoteShown(ctx, status) {
 export const remoteOps = [
   defineOp({
     whenStopped: 'background',
+    paging: { fixed: 'One connection status and its paired device state' },
     id: 'remote.status', summary: 'agent:ops.remote.status.summary', risk: 'read',
     input: z.object({}),
     output: z.object({ enabled: z.boolean(), connection: loose, devices: z.array(loose) }).passthrough(),

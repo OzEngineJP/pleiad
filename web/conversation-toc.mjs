@@ -274,7 +274,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     paintControls();
     paintList();
     if (select && total) selectHit(0);
-    requestAnimationFrame(() => { if (ticket === serial && list.clientHeight && list.scrollHeight <= list.clientHeight) void pageMore(false); });
+    requestAnimationFrame(() => { if (ticket === serial && list.clientHeight && list.scrollHeight - list.clientHeight < (list.querySelector('.toc-row')?.offsetHeight ?? 1)) void pageMore(false); });
   }
   list.addEventListener('scroll', () => {
     if (list.scrollHeight - list.scrollTop - list.clientHeight < 72) void pageMore(false);

@@ -6,8 +6,8 @@ on:
   pull_request:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  pull-requests: read
 
 concurrency:
   group: dependabot-auto-merge-${{ github.event.pull_request.number }}
@@ -18,15 +18,25 @@ jobs:
     name: Reserve auto-merge
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'OzEngineJP/pleiad' && github.event.pull_request.base.ref == 'main'
+    # Dependabot secrets は Dependabot が起動した実行だけに渡る。後続の push でも予約は残るので、
+    # Devin などの push では鍵不足による失敗と Fix CI Failures の起動を避ける。
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'OzEngineJP/pleiad' && github.event.pull_request.base.ref == 'main'
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-      - name: Enable auto-merge for patch and minor updates
+      # GITHUB_TOKEN ではマージキューに入れられない。対象を指定しない場合はこのリポジトリだけに発行される。
+      - name: Create merge token
+        id: merge-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        with:
+          client-id: ${{ secrets.DEPENDABOT_MERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPENDABOT_MERGE_APP_PRIVATE_KEY }}
+      - name: Enable auto-merge for patch and minor updates
+        if: steps.merge-token.outcome == 'success'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.merge-token.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           # 照会の失敗は step の失敗にする（代入は bash -e で止まる。if の条件の中に置くと失敗が「未予約」に化ける）

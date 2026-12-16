@@ -75,6 +75,9 @@ export default async function (t) {
   const all = msgs(30);
   const mid = readWindow(all, { messageId: 'm10', before: 2, after: 3 });
   t.ok('messageId の前後だけを返し、位置と全体の数・続きの有無を添える', mid.messages.map((m) => m.uuid).join() === 'm8,m9,m10,m11,m12,m13' && mid.total === 30 && mid.from === 8 && mid.to === 13 && mid.hasMoreBefore && mid.hasMoreAfter);
+  const first = readWindow(all, { limit: 2, offset: 27 });
+  const last = readWindow(all, { limit: 2, offset: first.nextOffset });
+  t.ok('本文を指定件数ずつ重複なく末尾まで読む', first.messages.length === 2 && first.nextOffset === 29 && last.messages.length === 1 && last.from === 29 && last.nextOffset === null);
   const tail = readWindow(all, {});
   t.ok('messageId を省くと末尾を中心にする（既定は前 4 件）', tail.messages.map((m) => m.uuid).join() === 'm25,m26,m27,m28,m29' && !tail.hasMoreAfter && tail.hasMoreBefore);
   t.ok('先頭・末尾を超えない', readWindow(all, { messageId: 'm0', before: 5, after: 1 }).messages.length === 2 && !readWindow(all, { messageId: 'm0' }).hasMoreBefore);

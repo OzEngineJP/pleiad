@@ -1,7 +1,11 @@
 import { assignHits, listRows, countMatches, scopeTallies, toolTarget } from './conversation-nav.mjs';
 
 export const panes = new WeakMap();
-export const screenCount = height => Math.max(1, Math.min(64, Math.ceil((height || 1) / 150)));
+// 狭い画面では折り返しが増えるため、最初の見積もりを小さくする。
+export function screenCount(height) {
+  const estimate = globalThis.innerWidth < 600 ? 220 : 150;
+  return Math.max(1, Math.min(64, Math.ceil((height || 1) / estimate)));
+}
 
 function output(value) {
   if (Array.isArray(value)) return value.map(output).join(' ');

@@ -89,6 +89,7 @@ export const botOps = [
 
   defineOp({
     whenStopped: 'cloudWake',
+    paging: { fixed: 'One bot definition' },
     id: 'bots.get',
     summary: 'agent:ops.bots.get.summary',
     risk: 'read',

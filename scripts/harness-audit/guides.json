@@ -1,0 +1,33 @@
+{
+  "_note": "会社 → 監査に使うエージェントと公式の指針。会社の一覧そのものは持たない（既定の振り分けの表 core/delegation-routing.mjs の DEFAULTS.tiers に載る backend から導く）。表に載る backend がここのどの会社にも無ければ、監査は「指針が未登録」として飛ばし、結果に書く。",
+  "guidesCheckedOn": "2026-12-16",
+  "companies": {
+    "anthropic": {
+      "label": "Anthropic（Claude）",
+      "backends": ["claude"],
+      "runWith": "claude",
+      "guides": [
+        { "kind": "skill", "ref": "/claude-api harness-audit" },
+        { "kind": "skill", "ref": "/claude-api prompt-audit" }
+      ]
+    },
+    "openai": {
+      "label": "OpenAI（Codex・Pleiad Agent）",
+      "backends": ["codex", "pleiad-agent"],
+      "runWith": "codex",
+      "guides": [
+        { "kind": "url", "ref": "https://developers.openai.com/api/docs/guides/prompt-guidance" },
+        { "kind": "url", "ref": "https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide" }
+      ]
+    },
+    "google": {
+      "label": "Google（Antigravity・Gemini）",
+      "backends": ["antigravity"],
+      "runWith": "antigravity",
+      "guides": [
+        { "kind": "url", "ref": "https://ai.google.dev/gemini-api/docs/prompting-strategies" },
+        { "kind": "url", "ref": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/prompting-guide" }
+      ]
+    }
+  }
+}

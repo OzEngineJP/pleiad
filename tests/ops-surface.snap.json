@@ -1973,7 +1973,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "62e958fe060b"
+      "input": "6b147723146d"
     },
     {
       "id": "channels.update",
@@ -2711,7 +2711,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "3cc0d64f7e24"
+      "input": "8c2bee3a1aa5"
     },
     {
       "id": "delegation.hostView",
@@ -5317,7 +5317,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "62fa526050a3"
+      "input": "efd8a3bbaf60"
     },
     {
       "id": "sessions.readSubagent",
@@ -7257,7 +7257,7 @@
     },
     {
       "name": "read_session",
-      "input": "64f25035b503"
+      "input": "42d6dae03d1f"
     },
     {
       "name": "get_setting",

@@ -689,8 +689,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
      */
     // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
     // everyRoot: 返信も状態も無い根の投稿も載せる（ボードは流れの投稿をすべてカードにする。channelId と使う）
+    // includeArchived: false でアーカイブ（statusId 'archive'）のスレッドを件数で切る前に除く。totals も除いた後の数。省けば従来どおり含める
     // uid: オーナー以外の人（第 2 段 A4）。行の unread をその人の既読で決める（無ければオーナーの既読）
-    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false, everyRoot = false, uid } = {}, { visible } = {}) {
+    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false, everyRoot = false, includeArchived = true, uid } = {}, { visible } = {}) {
       if (channelId) await need(channelId);
       const person = otherPerson(uid);
       const personal = person ? personReads.allOf(person) : null;
@@ -723,6 +724,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         for (const root of all_) {
           if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
           const th = byKey.get(`${channel.id}\n${root.id}`) ?? null;
+          if (!includeArchived && statusful && th?.statusId === ARCHIVE_STATUS) continue;
           const r = replies.get(root.id);
           // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
           const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
