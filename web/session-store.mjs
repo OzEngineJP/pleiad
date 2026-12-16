@@ -141,9 +141,9 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     return {
       cache, read,
       invalidate(task) {
-        if (!task) { generation++; loads.clear(); return cache.invalidate(); }
+        if (!task || extra.page) { generation++; loads.clear(); return cache.invalidate(); }
         for (const id of cache.keys()) {
-          if (id === task.parentSessionId || cache.cache.get(id)?.some?.(row =>
+          if (id === task.parentSessionId || cache.cache.get(id)?.some(row =>
             row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) {
             version.set(id, (version.get(id) ?? 0) + 1);
             cache.invalidate(id);
@@ -245,10 +245,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     // いくつかの会話の木の骨組み（taskId・親・子の会話・状態・題・時刻だけの短い行）を 1 回に読む。補助パネルを閉じている間の入口の数に使う
     async taskPage(ids, page, { hostId } = {}) {
       if (restricted() || !ids.length) return null;
-      const result = await request('agentTasks', { sessionIds: ids, tree: true, outline: true, page, ...(hostId ? { hostId } : {}) });
-      if (!Array.isArray(result)) return result;
-      const grouped = groupTaskTreeRows(ids, result);
-      return { groups: ids.map(id => ({ id, rows: grouped.get(id) ?? [] })), next: null };
+      return request('agentTasks', { sessionIds: ids, tree: true, outline: true, page, ...(hostId ? { hostId } : {}) });
     },
     taskOutlines: (ids, options) => taskReaders(options?.hostId).outlines.read(ids, options),
     invalidateTaskTrees(task, { hostId } = {}) {

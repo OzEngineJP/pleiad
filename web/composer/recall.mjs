@@ -245,7 +245,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
           const page = await load({ shell: shell(), offset, limit: 1 });
           if (token !== revision || String(prompt.value ?? '') !== before || keyNow() !== key || prompt.readOnly || !enabled()) return;
           const seen = new Set(previous.map(item => item.text.trim()));
-          const added = (Array.isArray(page) ? page : page.items).filter(item => !seen.has(item.text.trim()));
+          const added = page.items.filter(item => !seen.has(item.text.trim()));
           items = [...previous, ...added];
           loadedFor = key;
           nextOffset = page.nextOffset ?? null;

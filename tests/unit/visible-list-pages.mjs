@@ -1,3 +1,5 @@
+import { createListDeltas } from '../../core/session-list-delta.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { sidebarPage } from '../../core/ops/sessions.mjs';
 import { taskPage } from '../../core/ops/delegation.mjs';
 
@@ -9,10 +11,28 @@ export default async function (t) {
   rows.push({ id: 'd', lastModified: 1, completedAt: 3 });
   rows.push({ id: 'child', delegation: { parentSessionId: 'd' } });
   const head = sidebarPage(rows, { size: 2, keep: ['child'] });
-  t.ok('選択中と親は別枠、未読は一覧全体', head.rows.map(r => r.id).join() === 'a,b,child,d' && head.unread === 1);
+  t.ok('選択中と親は別枠、未読の集計は返した行を除く', head.rows.map(r => r.id).join() === 'a,b,child,d' && head.unread === 0);
   rows.unshift({ id: 'new', lastModified: 6 });
   const tail = sidebarPage(rows, { size: 2, cursor: head.next });
-  t.ok('先頭が変わっても同時刻の続きを返す', tail.rows.map(r => r.id).join() === 'c,d' && !tail.next);
+  t.ok('先頭が変わっても同時刻の続きを返す', tail.rows.map(r => r.id).join() === 'new,a,b,c,d' && !tail.next);
+  const sync = createSessionListSync({ window: { active: () => false, pageSize: () => 2, keep: () => [] } });
+  const server = createListDeltas(), connection = {};
+  const read = () => {
+    const args = sync.args();
+    const { rows: batch, ...meta } = sidebarPage(rows, { ...args, size: args.window });
+    return sync.apply({ ...server.reply(connection, batch, args), ...meta }, args);
+  };
+  read();
+  t.ok('範囲外の未読完了だけを数える', sync.unread() === 1);
+  sync.widenExternal();
+  t.ok('一画面分を追加する', read().length === 4);
+  rows.unshift({ id: 'latest', lastModified: 7 });
+  Object.assign(rows.find(r => r.id === 'b'), { title: 'updated', status: 'done' });
+  const refreshed = read();
+  t.ok('先頭に追加しても境界の行が残り、続きの題と状態も更新する',
+    refreshed.map(r => r.id).join() === 'latest,new,a,b' && refreshed[3].title === 'updated' && refreshed[3].status === 'done');
+  sync.widenExternal();
+  t.ok('最後まで重複も抜けもない', read().map(r => r.id).join() === 'latest,new,a,b,c,d');
   const tasks = ['p', 'q', 'r'].map((sessionId, i) => ({
     taskId: sessionId, sessionId, parentSessionId: i === 1 ? 'p' : 'root',
     status: i ? 'completed' : 'running', createdAt: i,

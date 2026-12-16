@@ -2,6 +2,7 @@
 // 画面は WS の invoke から、MCP・CLI も同じ入口から呼ぶ。handler は人間の操作と同じ store・同じイベントを使う。
 // 本体はサーバーが ctx.sessions で渡す（list・get・read・setTitle・setStatus。core/server.mjs の opsDeps）。
 // sessions.search は会話の題・状態・場所・本文を探す（core/session-search.mjs）。ctx.app.searchSessions を呼ぶ。入力と出力の形が SearchInput / SearchResult。
+import { isUnreadCompletion } from '../../web/unread.mjs';
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { isInternalConversationMeta } from '../channels/types.mjs';
@@ -108,7 +109,10 @@ export function sidebarPage(rows, { size, cursor, keep }) {
   const listed = rows.filter(r => !r.bot && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
   const after = cursor ? decodeCursor(cursor) : null;
   if (cursor && !after) throw new OpError('INVALID', 'cursor');
-  const { page, next } = slicePage(listed.sort(order), size, after);
+  listed.sort(order);
+  // 続きの位置までを差分の対象に残す。間に先頭へ増えた分も含める。
+  const start = after ? listed.findIndex(r => order({ id: after.id, lastModified: after.at }, r) < 0) : 0;
+  const { page, next } = slicePage(listed, start < 0 ? listed.length : start + size, null);
   const selected = new Set(page);
   for (const id of Array.isArray(keep) ? keep.slice(0, 20) : []) {
     let row = byId.get(id);
@@ -119,8 +123,9 @@ export function sidebarPage(rows, { size, cursor, keep }) {
       row = byId.get(row.delegation?.parentSessionId ?? parentIdOf(row));
     }
   }
-  const unread = listed.filter(r => r.interrupted || (r.completedAt ?? 0) > (r.readAt ?? 0)).length;
-  return { rows: [...selected], next, unread };
+  // 返した行は手元の既読も踏まえて画面で判定する。
+  const unread = listed.filter(r => !selected.has(r) && isUnreadCompletion(r.completedAt, r.readAt)).length;
+  return { rows: [...selected], next, loaded: page.length, unread };
 }
 
 /**

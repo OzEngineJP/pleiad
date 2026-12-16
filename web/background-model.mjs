@@ -54,7 +54,7 @@ export function backgroundTotals(items) {
  * ネイティブのサブエージェントと裏のコマンドは委譲の子ではないので数えない
  */
 export function liveDelegatedCount(items) {
-  return items.filter(item => item.source === 'task' && item.live).length;
+  return sumCounts(items.filter(item => (item.source === 'task' || item.summary) && item.live));
 }
 
 /**

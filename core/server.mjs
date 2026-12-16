@@ -15349,10 +15349,10 @@ wss.on("connection", (ws, req) => {
               const listArgs = { ...shown, externalWait: since !== undefined };
               const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
               if (delta === true && paged === true && Number.isInteger(windowSize) && windowSize > 0) {
-                const page = sidebarPage(rows, { size: Math.min(windowSize, 500), cursor, keep });
+                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep });
                 const shownRows = page.rows.map(sessionListPresentation);
-                const data = cursor ? { full: true, rows: shownRows } : listDeltas.reply(ws, shownRows, { since });
-                return { ...data, next: page.next, unread: page.unread };
+                const data = listDeltas.reply(ws, shownRows, { since });
+                return { ...data, next: page.next, loaded: page.loaded, unread: page.unread };
               }
               const slim = rows.map(sessionListPresentation);
               return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep, listed: listed === true }), { since }) : slim;
@@ -15592,9 +15592,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.resume', args);
 
         case 'agentTasks':
-          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline }, {
-            withDeps: deps => ({ ...deps, taskPage: args?.page }),
-          });
+          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline, page: args?.page });
         case 'agentTaskInstructions':
           return await viaOp('delegation.instructions', args);
         case 'cancelAgentTask':

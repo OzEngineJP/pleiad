@@ -117,7 +117,11 @@ export const delegationOps = [
       parentSessionIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'parentSessionIds')),
       tree: z.boolean().optional().describe(D('tasks', 'tree')),
       taskIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'taskIds')),
-      // 画面だけが使う（tree と一緒）。木の骨組みの行（親子・状態・題・時刻・エージェントだけ）を返す。補助パネルを閉じている間の入口の数に使う
+      // 画面では閉じた入口に集計だけを返す（size が 0）。
+      page: z.object({
+        offset: z.number().int().nonnegative().optional(),
+        size: z.number().int().min(0).max(TASKS_MAX),
+      }).optional().describe(D('tasks', 'page')),
       outline: z.boolean().optional().describe(D('tasks', 'outline')),
       status: z.string().max(40).optional().describe(D('tasks', 'status')),
       limit: z.number().int().min(1).max(TASKS_MAX).optional().describe(D('tasks', 'limit')),
@@ -135,9 +139,9 @@ export const delegationOps = [
     uiHandler: (ctx, { status, ...pick }) => {
       const rows = selectTasks(ctx, pick).filter((r) => !status || r.status === status);
       if (!pick.tree && !pick.taskIds) return rows;
-      // 骨組み: 親子・状態・題・時刻・エージェント・やり直し元だけ（古いホストは outline を知らず全部の行を返すが、骨組みとしても使える）
-      if (pick.tree && pick.outline && pick.parentSessionIds && ctx.taskPage) {
-        return taskPage(rows, pick.parentSessionIds, ctx.taskPage);
+      // 骨組み: 親子・状態・題・時刻・エージェント・やり直し元だけ
+      if (pick.tree && pick.outline && pick.parentSessionIds && pick.page) {
+        return taskPage(rows, pick.parentSessionIds, pick.page);
       }
       if (pick.outline) {
         return rows.map((r) => ({

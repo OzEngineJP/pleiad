@@ -323,6 +323,7 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, taskPage, t
     update(rows = []) {
       if (disposed) return;
       const previous = live;
+      const membershipChanged = previous.size !== rows.length || rows.some(row => !previous.has(row.taskId));
       live = new Map(rows.map(row => [row.taskId, row]));
       for (const row of rows) {
         const old = previous.get(row.taskId);
@@ -334,6 +335,7 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, taskPage, t
         const ids = tasksToFetch({ cards: root.rows, live: rows, prevLive: previous, sessionId: root.id, outline: root.outline ?? undefined });
         if (ids.length) plan.set(root, new Set(ids));
       }
+      if (membershipChanged) void loadOutline([...roots.values()].filter(root => root.counts || root.outlining), true);
       if (plan.size) void refreshRows(plan);
       publish();
     },
@@ -480,6 +482,7 @@ export function createClientTaskCards(dependencies) {
     if (ev.type !== 'agentTaskChanged') return false;
     // 終わったタスクは running に載らないため、既知の行を取り直す。
     dependencies.sessionStore.invalidateTaskTrees(ev, { hostId });
+    void taskIndex.forHost(hostId).refreshOutline();
     void taskIndex.forHost(hostId).fetch([ev.taskId], { known: true });
     return true;
   }

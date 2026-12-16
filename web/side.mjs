@@ -318,7 +318,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    */
   function moreExternalAtEnd() {
     if (!onMoreExternal || !last.externalMore || last.externalLoading || searchOn || face !== "chats" || !isVisible() || (statusWorkspace !== null && !last.moreRows)) return;
-    if (root.scrollTop + root.clientHeight >= root.scrollHeight - (last.moreRows ? 12 : EXTERNAL_END_PX)) onMoreExternal();
+    if (root.scrollTop + root.clientHeight >= root.scrollHeight - (last.moreRows && !root.scrollTop ? 0 : EXTERNAL_END_PX)) onMoreExternal();
   }
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   let statusWorkspace = currentWorkspaceId();
@@ -2328,7 +2328,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const channelState = groupMarkState(channelThreads, last);
       return {
         waiting: mine.some((s) => last.waitingIds.has(s.id)),
-        unread: mine.some(unread) || last.unreadCount > 0,
+        unread: mine.some(unread) || (hostPass(null) && last.unreadCount > 0),
         channelThreadsUnread: channelState.unread,
         channelThreadsWaiting: channelState.waitingCount > 0,
       };

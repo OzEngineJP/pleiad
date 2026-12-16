@@ -298,7 +298,9 @@ export default async function(t) {
     const famMessages = [];
     const famClient = { readyState:1, OPEN:1, send:message => famMessages.push(JSON.parse(message).event) };
     const famWatching = new Map([[famClient, 'one']]);
-    const fam = createBrowserUnifyWs({ relay:{ onTabEvent(fn) { famEmit = fn; return () => { famEmit = null; }; },
+    const fam = createBrowserUnifyWs({ relay:{
+        downloads: { screen: id => id === 'one/child' ? [{ id: 'file' }] : [] },
+        onTabEvent(fn) { famEmit = fn; return () => { famEmit = null; }; },
         unify:{ tabInfo:{ list:id => id === 'one' ? tabs : id === 'one/child' ? childTabs : [] },
           tabHolder:{ held:id => id === 'one/child' ? [{ targetId:'c1', holder:'human', by:'device', since:1, last:2, pinned:false, viewport:null }] : [] } } },
       clients:() => new Set([famClient]), watching:client => famWatching.get(client), descendants:id => id === 'one' ? ['one/child'] : [] });
@@ -306,6 +308,9 @@ export default async function(t) {
     t.ok('snapshot はタブのある子を親の reset にまとめ、人の持ち手を送る',
       famMessages.filter(e => e.type === 'tab:info' && e.reset).map(e => e.sessionId).join(',') === 'one' && famMessages[0].children[0].sessionId === 'one/child'
       && famMessages.some(e => e.type === 'tab:holder' && e.sessionId === 'one/child' && e.targetId === 'c1'));
+    t.ok('子の持ち手とダウンロードはタブ初期化の後に子の会話へ届く',
+      famMessages.findIndex(e => e.type === 'tab:holder') > 0 &&
+      famMessages.findIndex(e => e.type === 'tab:downloads' && e.sessionId === 'one/child' && e.downloads[0].id === 'file') > 0);
     famMessages.length = 0;
     famEmit('tab:info', { ...childTabs[0], title:'Renamed' });
     famEmit('tab:holder', { sessionId:'one/child', targetId:'c1', holder:'human' });

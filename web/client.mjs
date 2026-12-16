@@ -107,7 +107,13 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (app.clientSettings.settingsChangeEvent(ev)) return;
   if (app.receiveHistorySettings(ev)) return;
   // 別の窓・別の端末（この窓も含む）で完了を確認した。一覧の青い丸だけが変わる
-  if (app.displayed.onEvent(ev)) return;
+  if (app.displayed.onEvent(ev)) {
+    // 他の端末で一覧の範囲外まで既読になったら、範囲外の集計も更新する。
+    if (app.sessionList?.externalState().unread && ev.reads?.some(([id]) => !app.state.sessions.some(row => row.id === id))) {
+      void app.scheduleRefresh().catch(() => {});
+    }
+    return;
+  }
   if (app.clientSettings.accountSettingsEvent(ev)) return;
   if (app.conversationPanels.worktreeEvent(ev)) return;
   if (app.clientSettings.usageEvent(ev)) return;
