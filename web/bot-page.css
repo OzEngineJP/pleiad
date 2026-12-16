@@ -22,7 +22,7 @@
 .bp-av:hover{background:var(--surface-1)}
 .bp-av-face{width:100%;height:100%;display:grid;place-items:center}
 .bp-av-face .bot-face-svg,.bp-ob-av .bot-face-svg{width:100%;height:100%}
-.bp-av-edit{position:absolute;right:-2px;bottom:-2px;width:22px;height:22px;display:grid;place-items:center;border-radius:50%;background:var(--surface-2);color:var(--ink-weak);box-shadow:inset 0 0 0 2px var(--surface-paper);pointer-events:none}
+.bp-av-edit{position:absolute;right:-2px;bottom:-2px;width:22px;height:22px;display:grid;place-items:center;border-radius:50%;background:var(--surface-2);color:var(--ink-weak);box-shadow:0 0 0 2px var(--surface-paper);pointer-events:none}
 .bp-av-edit svg.i{width:13px;height:13px}
 /* 8 色の面（顔の面と、作る 3 段の 2 段目で同じ部品） */
 .bp-color-pop{padding:12px}

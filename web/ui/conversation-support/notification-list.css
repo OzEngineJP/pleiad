@@ -65,7 +65,7 @@
 #faceNotifications[aria-selected="true"] svg.i{fill:currentColor}
 
 /* ---- ≡ の上の印（狭い画面） ---- */
-.side-opener .menu-dot{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:inset 0 0 0 2px var(--surface-paper);pointer-events:none}
+.side-opener .menu-dot{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:0 0 0 2px var(--surface-paper);pointer-events:none}
 .side-opener .menu-dot.wait{color:var(--ink-mark)}
 
 /* ---- 狭い幅: 指で押せる高さ ---- */

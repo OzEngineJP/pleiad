@@ -149,7 +149,7 @@
 .wp-peer-avatar{
   display:grid;place-items:center;width:var(--sp-5);height:var(--sp-5);margin-inline-start:calc(-1 * var(--sp-1));
   --fill-peer:var(--fill-primary);border-radius:var(--r-pill);background:var(--fill-peer);color:var(--on-fill);font-size:var(--fs-meta);font-weight:600;line-height:1;
-  box-shadow:inset 0 0 0 2px var(--surface-paper);cursor:default;user-select:none
+  box-shadow:0 0 0 2px var(--surface-paper);cursor:default;user-select:none
 }
 .wp-peer-more{background:var(--surface-3);color:var(--ink-strong)}
 .wp-blocks{position:relative;padding-inline:var(--sp-6) var(--sp-5)}

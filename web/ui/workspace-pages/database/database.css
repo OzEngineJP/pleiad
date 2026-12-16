@@ -385,7 +385,7 @@
   padding: var(--sp-3);
   border-radius: var(--r-m);
   background: var(--surface-paper);
-  box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow);
+  box-shadow: 0 var(--sp-2) var(--sp-5) var(--shadow);
   font-size: var(--fs-ui);
   animation: workspace-db-appear var(--dur) var(--ease-out);
 }
@@ -509,7 +509,7 @@ body.workspace-db-dragging { user-select: none; }
   overflow: hidden;
   color: var(--ink);
   background: var(--surface-paper);
-  box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow);
+  box-shadow: 0 var(--sp-2) var(--sp-5) var(--shadow);
   font-size: var(--fs-ui);
   font-weight: 600;
   white-space: nowrap;
@@ -563,7 +563,7 @@ body.workspace-db-dragging { user-select: none; }
 .workspace-db .workspace-db-calendar-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .workspace-db .workspace-db-calendar-actions { display: flex; align-items: center; gap: var(--sp-1); }
 .workspace-db .workspace-db-calendar-actions .workspace-db-action { min-inline-size: var(--hit); min-block-size: var(--hit); padding: 0 var(--sp-2); }
-.workspace-db .workspace-db-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; outline: 1px solid var(--line);outline-offset:-1px; background: var(--surface-3); border-radius: var(--r-m); overflow: clip; inline-size: 100%; }
+.workspace-db .workspace-db-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; outline: 1px solid var(--line); background: var(--surface-3); border-radius: var(--r-m); overflow: clip; inline-size: 100%; }
 .workspace-db .workspace-db-weekday { padding: var(--sp-1); color: var(--ink-weak); background: var(--surface-2); font-size: .75rem; font-weight: 600; text-align: center; }
 .workspace-db .workspace-db-day { position: relative; display: flex; flex-direction: column; gap: 1px; min-block-size: 5.5rem; padding: var(--sp-1); background: var(--surface-paper); }
 .workspace-db .workspace-db-day[data-outside] { background: var(--surface-2); color: var(--ink-weak); }

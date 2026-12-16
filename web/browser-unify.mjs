@@ -72,7 +72,7 @@ const css = `
 .bu-new{width:36px;height:34px;align-self:center}.bu-tabrow-gap{flex:1 0 8px}.bu-panel-close{margin-right:4px}
 .bu-list svg{width:16px;height:16px}.bu-list[aria-expanded=true]{background:var(--surface-3)}
 /* All tabs (opened from the chevron). */
-.bu-alltabs{position:absolute;z-index:31;width:300px;max-width:calc(100% - 16px);display:flex;flex-direction:column;padding:6px;border-radius:12px;background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line),0 8px 24px var(--shadow);transform-origin:top right}
+.bu-alltabs{position:absolute;z-index:31;width:300px;max-width:calc(100% - 16px);display:flex;flex-direction:column;padding:6px;border-radius:12px;background:var(--surface-paper);box-shadow:0 0 0 1px var(--line),0 8px 24px var(--shadow);transform-origin:top right}
 .bu-alltabs-q{flex:none;height:32px;border:0;border-radius:8px;background:var(--surface-1);color:var(--ink);font:inherit;font-size:13px;padding:0 10px;margin-bottom:4px;outline:none}
 .bu-alltabs-q:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bu-alltabs ul{list-style:none;margin:0;padding:0;overflow:auto;min-height:0}
@@ -156,7 +156,7 @@ const css = `
 .dl-ring circle{fill:none;stroke-width:2}.dl-ring .tr{stroke:var(--line)}
 .dl-ring .pg{stroke:var(--ink-blue);stroke-linecap:round;transition:stroke-dashoffset var(--dur) linear}
 .dl-dot{position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:var(--ink-blue);pointer-events:none}
-.dl-pop{position:absolute;z-index:31;right:8px;width:320px;max-width:calc(100% - 16px);max-height:280px;overflow:auto;padding:6px;border-radius:12px;background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line),0 8px 24px var(--shadow)}
+.dl-pop{position:absolute;z-index:31;right:8px;width:320px;max-width:calc(100% - 16px);max-height:280px;overflow:auto;padding:6px;border-radius:12px;background:var(--surface-paper);box-shadow:0 0 0 1px var(--line),0 8px 24px var(--shadow)}
 .dl-row{position:relative;display:flex;align-items:center;gap:2px;border-radius:8px;min-height:48px;padding-right:4px}
 .dl-row.is-run{padding-bottom:6px}.dl-row:hover{background:var(--surface-hover)}
 .dl-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 4px 6px 8px;border-radius:8px;color:var(--ink)!important;text-align:left}

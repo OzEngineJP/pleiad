@@ -292,7 +292,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .side-av{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;
   background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-strong);font-weight:600;font-size:var(--fs-s);overflow:hidden}
 .side-av svg.i{width:16px;height:16px}
-.auth-dot{position:absolute;top:1px;right:1px;width:8px;height:8px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:inset 0 0 0 2px var(--surface-0)}
+.auth-dot{position:absolute;top:1px;right:1px;width:8px;height:8px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:0 0 0 2px var(--surface-0)}
 /* 一覧の中身（検索欄・新しいチャット・行）は、レールの右の端から承認済みのモックと同じだけ離す（検索欄 --sp-1、行 --sp-2。以前は 12px・10px で、レールとの間が空いて見えた） */
 .search{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:var(--sp-1) var(--sp-1) var(--sp-2);position:relative}
 /* 検索欄。消すボタンは欄の中の右端（語があるときだけ）。焦点の輪は欄全体に付く。右端の 32px は絞り込みの漏斗（.filter-mount）が重なる */
@@ -563,7 +563,7 @@ body.frame-list-replaced > #sidebar > .groups{display:none}
    承認待ちは ◆（差し色。2 件以上なら数）。件数はボタンの名前に入れ、印は読み上げない。
    閉じている間は #sideMark（P の印）に同じ印を付ける */
 .side-mark{position:absolute;pointer-events:none}
-.side-mark[data-kind=unread]{top:3px;right:2px;width:9px;height:9px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:inset 0 0 0 2px var(--surface-paper)}
+.side-mark[data-kind=unread]{top:3px;right:2px;width:9px;height:9px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:0 0 0 2px var(--surface-paper)}
 .side-mark[data-kind=wait]{top:-1px;right:-5px;display:inline-flex;align-items:center;gap:1px;padding:0 3px;border-radius:var(--r-pill);
   background:var(--surface-paper);color:var(--ink-mark);font:600 10px/14px var(--font)}
 .side-mark[data-kind=wait]::before{content:"◆";font-size:9px}
@@ -676,7 +676,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
    「…」の「変更あり」は右上の強い字の点（紙の色の 2px の切り欠き）。
    エージェントの Chrome の操作中は右上の走っている弧（§6。14px の紙の色の丸の中に半径 4.4・線 1.5） */
 #browserEntry,#workBrowserEntry{position:relative}
-.entry-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;color:var(--ink-strong);background:currentColor;box-shadow:inset 0 0 0 2px var(--surface-paper);pointer-events:none}
+.entry-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;color:var(--ink-strong);background:currentColor;box-shadow:0 0 0 2px var(--surface-paper);pointer-events:none}
 .entry-run.run{position:absolute;top:-2px;right:-3px;width:14px;height:14px;border-radius:50%;background:var(--surface-paper);color:var(--ink);pointer-events:none}
 .entry-run.run svg{width:12.32px;height:12.32px;stroke-width:1.7}
 /* スマホの頭の行の [N]（承認済み 2026-11-08。temporary/mockups/phone-browser-header.html）: 窓のアイコンの代わりにタブの数の四角 */
@@ -689,7 +689,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* II の 2 本の棒は離して読める形にする（承認済み 2026-11-08。密着すると点に見える） */
 .entry-paused::before,.entry-paused::after{content:"";position:absolute;top:3px;width:2px;height:8px;border-radius:1px;background:currentColor}
 .entry-paused::before{left:4px}.entry-paused::after{right:4px}
-.btn:hover > .entry-dot{box-shadow:inset 0 0 0 2px var(--surface-2)}
+.btn:hover > .entry-dot{box-shadow:0 0 0 2px var(--surface-2)}
 /* ToDo の入口の ◆（承認済みのモック todo-human-wait-artifacts）: 人の返事を待っている項目があり、会話が走っていない。
    差し色は「あなた待ち」だけのもの。出たときに一度だけ小さく弾む */
 .entry-mark{position:absolute;top:2px;right:2px;font-size:8px;line-height:1;color:var(--ink-mark);pointer-events:none;animation:entry-mark-pop var(--dur-slow) var(--ease-out)}
@@ -1232,13 +1232,13 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .present-tools .h-icon svg.i{width:14px;height:14px}
 /* 承認済みの会話内の可視化。折り畳み中の .mw-body からも左右の 4px を見せる。 */
 .mw-body:has(.present-visualization.visualize-seamless){overflow:clip;overflow-clip-margin:5px}
-.present-visualization.visualize-seamless{position:relative;margin:20px -4px;max-width:none;min-width:0;background:transparent;overflow:visible;border-radius:var(--r-m);box-shadow:inset 0 0 0 1px transparent;transition:box-shadow var(--dur-fast) var(--ease-out)}
+.present-visualization.visualize-seamless{position:relative;margin:20px -4px;max-width:none;min-width:0;background:transparent;overflow:visible;border-radius:var(--r-m);box-shadow:0 0 0 1px transparent;transition:box-shadow var(--dur-fast) var(--ease-out)}
 .visualize-seamless .present-body{padding:0;max-width:none}
 .visualize-seamless .present-body>.visualize-frame{display:block;width:100%;border-radius:var(--r-m);background:transparent}
 /* 操作列は枠の内側の端に置く。外に出すと、カードと操作列の間で hover が切れてマウスでは押せない（P2） */
-.visualize-seamless .present-tools{position:absolute;top:6px;right:8px;z-index:3;display:flex;align-items:center;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:inset 0 0 0 1px var(--line),0 2px 8px var(--shadow);opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out)}
+.visualize-seamless .present-tools{position:absolute;top:6px;right:8px;z-index:3;display:flex;align-items:center;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:0 0 0 1px var(--line),0 2px 8px var(--shadow);opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out)}
 /* .point: 隔離の origin の iframe の上では親の :hover が付かないので、枠の中の橋が教える「触れている」の印（P2。web/visualize-frame.mjs） */
-.visualize-seamless:is(:hover,:focus-within,.point){box-shadow:inset 0 0 0 1px var(--line)}
+.visualize-seamless:is(:hover,:focus-within,.point){box-shadow:0 0 0 1px var(--line)}
 .visualize-seamless:is(:hover,:focus-within,.point) .present-tools,.visualize-seamless .present-tools:is(:hover,:focus-within){opacity:1;pointer-events:auto}
 .visualize-seamless .present-tools .h-icon:hover{background:var(--surface-1);color:var(--ink)}
 .visualize-seamless .visualize-title{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

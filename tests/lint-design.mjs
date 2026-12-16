@@ -523,9 +523,26 @@ function outerShadowRing(value, tokens) {
       const n = lengthPx(token, tokens);
       if (n != null) lengths.push(n);
     }
-    if (lengths.length >= 4 && lengths[0] === 0 && lengths[1] === 0 && lengths[2] === 0 && lengths[3] >= 1) return part.trim();
+    if (lengths.length >= 4 && lengths[0] === 0 && lengths[1] === 0 && lengths[2] === 0 && lengths[3] >= 2) return part.trim();
   }
   return null;
+}
+/* outer-ring が見るのは選択・フォーカスを示す太い輪。浮いた窓の 1px の縁、surface 色の
+   アバターの切り抜き・未読点の切り抜き、話している人の color-mix の光は対象外。
+   状態はセレクターから、色は宣言の色の位置に直接置いた var(--line-blue / --line-focus /
+   --fill-primary) から見る（color-mix の光を輪と混ぜない）。 */
+const RING_STATE = /:(?:focus|focus-visible|focus-within)\b|\.(?:kbd|active|is-active|sel|on|focus)\b|\[(?:aria-selected|aria-pressed|data-selected|data-active)(?:[\]=]|=)/;
+const RING_COLOR_TOKEN = /^var\(\s*--(?:line-blue|line-focus|fill-primary)\s*\)$/;
+const SURFACE_TOKEN = /^var\(\s*--surface-/;
+function shadowTokens(value) {
+  return splitTop(value, 'comma').flatMap(part => splitTop(part)).map(part => part.replace(/!important$/, ''));
+}
+function hasRingColor(value) {
+  return shadowTokens(value).some(part => RING_COLOR_TOKEN.test(part));
+}
+function ringTarget(selector, value) {
+  if (!hasRingColor(value) && shadowTokens(value).some(part => SURFACE_TOKEN.test(part))) return false;
+  return RING_STATE.test(selector) || hasRingColor(value);
 }
 function ringViolations(rules, tokens, outerRingLines) {
   const out = [];
@@ -533,9 +550,9 @@ function ringViolations(rules, tokens, outerRingLines) {
   for (const r of rules) {
     const outline = last(r.decls, d => d.prop === 'outline');
     const widthD = last(r.decls, d => d.prop === 'outline-width');
-    if (outline) {
+    if (outline && ringTarget(r.selector, outline.value)) {
       const width = widthD ? lengthPx(widthD.value, tokens) : outlineWidthPx(outline.value, tokens);
-      if (width != null && width > 0) {
+      if (width != null && width >= 2) {
         const offsetD = last(r.decls, d => d.prop === 'outline-offset');
         const offset = offsetD ? lengthPx(offsetD.value, tokens) : 0;
         if (offset != null && offset > -width && !allowed(r, outline.line))
@@ -543,7 +560,7 @@ function ringViolations(rules, tokens, outerRingLines) {
             message: `${r.selector}: outline is drawn outside (width ${width}px, offset ${offset}px). Use outline-offset at most -width, or /* allow-outer-ring: reason */ on the same line` });
       }
     }
-    for (const d of r.decls.filter(d => d.prop === 'box-shadow')) {
+    for (const d of r.decls.filter(d => d.prop === 'box-shadow' && ringTarget(r.selector, d.value))) {
       const part = outerShadowRing(d.value, tokens);
       if (part && !allowed(r, d.line))
         out.push({ file: r.file, line: d.line, rule: 'outer-ring',
@@ -559,8 +576,9 @@ function ringSourceViolations(files, outerRingLines) {
     if (!/\.(mjs|cjs|js|ts|tsx)$/.test(f.name)) continue;
     const allow = outerRingLines.get(f.name) || new Set();
     for (const m of f.text.matchAll(/\boutline\s*:\s*(['"])(.*?)\1/g)) {
+      if (!hasRingColor(m[2])) continue;
       const width = outlineWidthPx(m[2], noTokens);
-      if (width == null || width <= 0) continue;
+      if (width == null || width < 2) continue;
       const after = f.text.slice(m.index, m.index + 260);
       const om = after.match(/\boutlineOffset\s*:\s*(['"])(.*?)\1/) || after.match(/\boutlineOffset\s*:\s*(-?\d*\.?\d+)/);
       const offset = om ? outlineWidthPx(om[2] ?? om[1], noTokens) : 0;
@@ -569,6 +587,7 @@ function ringSourceViolations(files, outerRingLines) {
         out.push({ file: f.name, line, rule: 'outer-ring', message: 'inline style outline is drawn outside. Use outlineOffset at most -width' });
     }
     for (const m of f.text.matchAll(/\b(?:boxShadow|['"]box-shadow['"])\s*:\s*(['"])(.*?)\1/g)) {
+      if (!hasRingColor(m[2])) continue;
       const part = outerShadowRing(m[2], noTokens);
       const line = f.text.slice(0, m.index).split('\n').length;
       if (part && !allow.has(line))
@@ -910,19 +929,25 @@ export function selftest(log = console.log) {
       V => V.filter(v => v.rule === 'border-use').length === 1 && V.find(v => v.rule === 'border-use').line === 2],
     ['outer ring: inset offsets pass, positive offsets fail, allow-outer-ring passes',
       [{ name: 'ring.css', text: `:root{--ring-width:2px;--ring-inset:calc(-1 * var(--ring-width))}
-.ok{outline:var(--ring-width) solid blue;outline-offset:var(--ring-inset)}
-.bad{outline:2px solid blue;outline-offset:1px}
-.small{outline:2px solid blue;outline-offset:2px} /* allow-outer-ring: 16px box inside a 36px hit area with 10px padding */` }], {},
+.ok:focus-visible{outline:var(--ring-width) solid blue;outline-offset:var(--ring-inset)}
+.bad:focus-visible{outline:2px solid blue;outline-offset:1px}
+.small:focus-visible{outline:2px solid blue;outline-offset:2px} /* allow-outer-ring: 16px box inside a 36px hit area with 10px padding */
+.hair:focus-visible{outline:1px solid var(--line);outline-offset:0}` }], {},
       V => V.filter(v => v.rule === 'outer-ring').map(v => v.line).join(',') === '3'],
-    ['outer ring: spread-only shadows fail unless inset or blurred',
-      [{ name: 'ring-shadow.css', text: `.ok{box-shadow:inset 0 0 0 2px blue}
-.bad{box-shadow:0 0 0 2px blue}
-.soft{box-shadow:0 0 4px 2px blue}` }], {},
-      V => V.filter(v => v.rule === 'outer-ring').map(v => v.line).join(',') === '2'],
+    ['outer ring: spread-only blue rings fail; inset, blurred, surface cutouts, halos, and 1px edges pass',
+      [{ name: 'ring-shadow.css', text: `:root{--line-blue:#00f;--surface-paper:#fff}
+.ok{box-shadow:inset 0 0 0 2px var(--line-blue)}
+.bad{box-shadow:0 0 0 2px var(--line-blue)}
+.soft{box-shadow:0 0 4px 2px var(--line-blue)}
+.cut{box-shadow:0 0 0 2px var(--surface-paper)}
+.halo{box-shadow:0 0 0 10px color-mix(in srgb,var(--line-blue) 22%,transparent)}
+.pop:focus-within{box-shadow:0 0 0 1px var(--line)}` }], {},
+      V => V.filter(v => v.rule === 'outer-ring').map(v => v.line).join(',') === '3'],
     ['outer ring: TSX inline styles are checked',
-      [{ name: 'ring.tsx', text: `const bad={outline:'2px solid red',outlineOffset:'0'};
-const ok={outline:'2px solid red',outlineOffset:'-2px'};
-const shadow={boxShadow:'0 0 0 2px red'};` }], {},
+      [{ name: 'ring.tsx', text: `const bad={outline:'2px solid var(--line-blue)',outlineOffset:'0'};
+const ok={outline:'2px solid var(--line-blue)',outlineOffset:'-2px'};
+const shadow={boxShadow:'0 0 0 2px var(--line-blue)'};
+const dot={boxShadow:'0 0 0 2px var(--surface-paper)'};` }], {},
       V => V.filter(v => v.rule === 'outer-ring').map(v => v.line).join(',') === '1,3'],
     ['html の <style> と style 属性の直書きの色が、その行番号で落ちる',
       [{ name: 'g.html', text: '<html>\n<style>\n.a{color:#9c3312}\n</style>\n<div style="background:#fbe3da;width:10px">x</div>\n</html>' }], {},
