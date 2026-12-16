@@ -557,11 +557,18 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     try { sent = await Promise.race([cancelHost(structuredClone(r)), new Promise(res => { timer = setTimeout(res, CANCEL_HOST_MS, false); })]) === true; } catch { sent = false; } finally { clearTimeout(timer); }
     if (!sent && records[r.taskId]) await record(r.taskId, row => { row.cancelPending = true; }, 'cancel.pending');
   }
+  // 動いている状態から止まった状態へ移った時刻を endedAt に残す（委譲の所要時間の測定用。読み取りの印では updatedAt が動くので別に持つ）。
+  // 追加の指示などで動き出したら外し、次に止まったときの時刻で付け直す
+  function stampEnd(r, was) {
+    const active = ACTIVE.has(r.status);
+    if (active) delete r.endedAt;
+    else if (ACTIVE.has(was)) r.endedAt = r.updatedAt;
+  }
   // 保存できてから先へ進む書き換え。保存に失敗したらメモリを戻し、理由付きのエラーを投げる
   async function commit(id, fn, operation, locale) {
     return serial(async () => {
       const r = records[id], before = structuredClone(r);
-      try { fn(r); r.updatedAt = Date.now(); } catch (e) { restore(r, before); throw e; }
+      try { fn(r); r.updatedAt = Date.now(); stampEnd(r, before.status); } catch (e) { restore(r, before); throw e; }
       try { await write([id]); } catch (e) { restore(r, before); failed(e, operation, id); throw refused(locale); }
       touched();
     });
@@ -569,8 +576,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 起きたことの記録。保存に失敗しても投げない（メモリが正しく、ファイルは後で追いつく）
   async function record(id, fn, operation) {
     return serial(async () => {
-      const r = records[id];
-      fn(r); r.updatedAt = Date.now();
+      const r = records[id], was = r.status;
+      fn(r); r.updatedAt = Date.now(); stampEnd(r, was);
       await persist(operation, id);
       touched();
     });
@@ -1318,6 +1325,19 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     get busy() { return live.size > 0 || notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || index.some(r => (ACTIVE.has(r.status) && !r.host) || r.notification === 'pending'); },
     list(owner) { return (owner ? index.childrenOf(owner) : Object.values(records)).map(r => view(r)); },
+    /**
+     * 委譲ごとの「選んだもの」と「結果」の素材（core/delegation-stats.mjs が使用量と結んで集計する）。依頼の本文・文脈・結果は返さない。
+     * 期間は作った時刻（createdAt）で絞る。taskKey は同じ依頼の出し直しを見分けるための本文の短い指紋
+     */
+    attempts({ since, until } = {}) {
+      return Object.values(records)
+        .filter(r => (since == null || r.createdAt >= since) && (until == null || r.createdAt < until))
+        .map(r => ({ taskId: r.taskId, parentSessionId: r.parentSessionId ?? null, sessionId: r.sessionId ?? null, status: r.status, host: Boolean(r.host),
+          backend: r.backend ?? null, model: r.model ?? null, effort: r.effort ?? null, routing: r.routing ?? null,
+          createdAt: r.createdAt, endedAt: r.endedAt ?? (ACTIVE.has(r.status) ? null : r.updatedAt ?? null),
+          followUps: Array.isArray(r.instructions) ? r.instructions.length : 0,
+          taskKey: typeof r.task === 'string' ? crypto.createHash('sha1').update(r.task.trim()).digest('hex').slice(0, 12) : null }));
+    },
     /** 索引を全件と照らして載せ漏れを直し、漏れた行の taskId を返す（定期の監査と同じもの。テストと診断用） */
     checkIndex() { return auditIndex(); },
     worktreeUsers() { return [...worktreeUsers].map(taskId => ({ taskId, cwd: records[taskId].cwd })); },

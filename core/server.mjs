@@ -9576,6 +9576,9 @@ function opsDelegation() {
   return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []), get: (taskId, offset) => agentTasks?.get(taskId, offset) ?? null,
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
+    // 委譲ごとの選択と結果（delegation.stats。core/delegation-stats.mjs）。使用量は子の会話 id で引く（ホストの子は手元に無い）
+    attempts: (range) => agentTasks?.attempts(range) ?? [],
+    usageOf: (sessionIds, since) => sessionIds.length ? usageStore.records({ sessionIds, since }) : [],
     // ホストに任せた子の会話の経過（delegation.hostView。画面の人だけ。core/remote-delegation.mjs の view）
     hostView: (args) => remoteDelegation.view(args),
     // 画面の「止める」。どの会話の委譲でも止められる（AI は pleiad_task_cancel で自分の子だけ）
