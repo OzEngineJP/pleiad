@@ -9,7 +9,7 @@ import { hhmm } from './client-format.mjs';
  * 提示のカードは PresentCard が data-chat-what を付ける
  */
 const FINDERS = {
-  image: { sel: 'img.md-img, .present-body > img, .tc-preview > img, .msg-att-zoom img', keep: img => !img.dataset.filePath, own: 'img' },
+  image: { sel: 'img.md-img, .present-media > img, .tc-preview > img, .msg-att-zoom img', keep: img => !img.dataset.filePath, own: 'img' },
   mermaid: { sel: 'md-mermaid', own: 'md-mermaid' },
   // 本文のコードの塊（.code-block）と、コードの提示カード（data-chat-what="code"。💬 はこのカードの道具の中にある）を同じ列で数える。
   // 提示カードの中の .code-block はカードと二重に数えない
@@ -23,7 +23,10 @@ const FINDERS = {
   visual: { sel: '[data-chat-what="visual"]', own: '[data-chat-what]' },
 };
 
-/** 会話の DOM を読む口はここだけ（root の子孫のうち selector に合う要素を文書の順に） */
+/**
+ * 会話の DOM を読む口はここだけ（root の子孫のうち selector に合う要素を文書の順に）。
+ * #log の本文は文字列の HTML で描かれ React が持っていないので、「どの発言の何番目か」を数えるには DOM を読むしかない
+ */
 const select = (root, selector) => [...root.querySelectorAll(selector)];
 const itemsOf = (root, what) => {
   const { sel, keep } = FINDERS[what];

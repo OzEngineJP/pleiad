@@ -126,6 +126,7 @@
     "web/channels/thread.mjs dom querySelector": 19,
     "web/channels/thread.mjs dom querySelectorAll": 11,
     "web/channels/thread.mjs dom replaceChildren": 3,
+    "web/chat-ref.mjs dom querySelectorAll": 1,
     "web/chrome-control.mjs dom document.head": 1,
     "web/chrome-control.mjs dom el": 4,
     "web/chrome-control.mjs dom getElementById": 1,
