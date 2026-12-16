@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { LEDGER } from '../../core/execution-limits.mjs';
 import { turnContext, formatNow } from '../../core/memory/tail.mjs';
 import {
-  BUDGET_KINDS, SHOWN_LIMITS, executionBudget, internalBudget, budgetLine, elapsedLine, withElapsed, shownLedgerNames, formatSpan,
+  BUDGET_KINDS, SHOWN_LIMITS, executionBudget, budgetLine, elapsedLine, withElapsed, shownLedgerNames, formatSpan,
 } from '../../core/execution-budget.mjs';
 
 export const name = 'execution-budget';
@@ -22,7 +22,7 @@ export default function (t) {
     for (const key of shownLedgerNames()) {
       const { kinds, format } = SHOWN_LIMITS[key];
       for (const kind of kinds) {
-        const budget = kind === 'internal' ? internalBudget({ startedAtMs: START }) : executionBudget({ kind, startedAtMs: START, compactAt: kind === 'child' ? 250_000 : null });
+        const budget = executionBudget({ kind, startedAtMs: START, compactAt: kind === 'child' ? 250_000 : null });
         const line = budgetLine(budget, locale);
         const shown = format(LEDGER[key].value, locale);
         t.ok(`[${locale}] ${kind} の予算の文に ${key} の値（${shown}）が出る`, line.includes(shown), line);
@@ -42,10 +42,9 @@ export default function (t) {
     && /承認.*45/.test(budgetLine(executionBudget({ kind: 'routine', startedAtMs: START, approvalMin: 45 }), 'ja')));
   let threw = false;
   try { executionBudget({ kind: 'nope', startedAtMs: START }); } catch { threw = true; }
-  t.ok('知らない種類は投げる', threw && BUDGET_KINDS.length === 5);
+  t.ok('知らない種類は投げる', threw && BUDGET_KINDS.length === 4);
   t.ok('壊れた期限（NaN・文字列）は期限なしに倒す', executionBudget({ kind: 'child', startedAtMs: START, deadlineAtMs: 'soon' }).deadlineAtMs === null);
-  t.ok('内部呼び出しの期限は上限（既定は台帳の INTERNAL_TIMEOUT_MS）', internalBudget({ startedAtMs: START }).deadlineAtMs === START + LEDGER.INTERNAL_TIMEOUT_MS.value
-    && internalBudget({ startedAtMs: START, timeoutMs: 5000 }).deadlineAtMs === START + 5000);
+  t.ok('内部呼び出しには予算の種類が無い（題・要約・記憶・心拍の依頼に足さない）', !BUDGET_KINDS.includes('internal') && LEDGER.INTERNAL_TIMEOUT_MS.shown === false);
 
   // ── 経過の 1 行
   t.ok('期限なしの経過は、経過だけで残りを書かない', !/残り|left/.test(elapsedLine(plain, 'ja', START + 5 * MIN)) && elapsedLine(plain, 'ja', START + 5 * MIN).includes('5 分'), elapsedLine(plain, 'ja', START + 5 * MIN));
