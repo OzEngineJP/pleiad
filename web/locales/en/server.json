@@ -1,12 +1,6 @@
 {
   "chatgpt": {
-    "limitTurn": "ChatGPT usage limit reached. Check your usage in ChatGPT before resuming.",
-    "refreshRequired": "Refresh the ChatGPT model list in connection settings.",
-    "localOnly": "ChatGPT sign-in is available on your PC only.",
-    "foregroundOnly": "ChatGPT plan usage is available in interactive conversations on your PC.",
-    "signInRequired": "Sign in with ChatGPT and enable plan usage in connection settings.",
-    "pending": "Complete sign-in in your browser.",
-    "actionInvalid": "Invalid ChatGPT connection action."
+    "unavailable": "This ChatGPT connection is unavailable. Choose another connection."
   },
   "acp": {
     "errors": {
@@ -124,6 +118,7 @@
     "switchViaCommand": "Use the switch action to change the agent.",
     "unknownForSession": "Unknown agent for session {{sessionId}}.",
     "unknownId": "Unknown agent: {{id}}",
+    "cloudOnly": "Pleiad Agent is available only on cloud hosts. Choose another agent to continue this conversation.",
     "managedBackendDenied": "This managed host only runs Pleiad Agent. It cannot run {{id}}. Use a PC that supports that agent.",
     "required": "Specify an agent.",
     "notFound": "Agent not found.",

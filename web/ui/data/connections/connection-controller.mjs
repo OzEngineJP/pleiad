@@ -1,11 +1,11 @@
 // 設定 › エージェントの「接続先」の一覧の状態と操作（DOM に触らない）。表示は web/ui/agents/ConnectionPanels.tsx。
-// 開いている一覧・種類の選択・新しい会話の既定・ChatGPT・CLI のログアウトの確かめを持つ。
+// 開いている一覧・種類の選択・新しい会話の既定・CLI のログアウトの確かめを持つ。
 // 管理の面（Claude のアカウント・ほかのエージェントのアカウント・互換の接続先）は store が持ち、ここは開け閉めだけを束ねる。
 import { composerAccount } from '../../../account-utils.mjs';
 
 export function createConnectionController({
   state, readPanels, capsOf, accountList, loadAccounts, settingsOperations, renderAuth,
-  refreshAuth, forgetVocab, syncTopbar, login, isRemote, notify, t, focusTargets, setupErrorLine,
+  refreshAuth, forgetVocab, login, notify, t, focusTargets, setupErrorLine,
 }) {
   /** 「接続先」の一覧を開いているエージェント（'' は全部閉じ）。一度に開くのは 1 枚 */
   let openConnAgent = '';
@@ -59,37 +59,11 @@ export function createConnectionController({
 
   /** 頭の行の数を出すために一覧（アカウント・互換）を取りに行ったエージェント（変わったという便りで空にする） */
   const connAsked = new Set();
-  const chatGptAvailable = b => b.chatGptConnection === true && !isRemote();
-  const chatGpt = { status: {}, action: '', error: '', logout: '' };
-
-  async function updateChatGpt(action, args) {
-    const { compatEndpoints } = readPanels();
-    if (action !== 'status' && action !== 'cancel' && chatGpt.action) return;
-    if (action !== 'status' && action !== 'cancel') {
-      chatGpt.action = action;
-      chatGpt.error = '';
-      renderAuth();
-    }
-    try {
-      const status = await settingsOperations.chatGptConnection(action, args);
-      if (action === 'status') chatGpt.status = { ...chatGpt.status, ...status };
-      else chatGpt.status = status;
-      if (action !== 'status') compatEndpoints.invalidate();
-    } catch (error) {
-      if (action !== 'status') chatGpt.error = error.message;
-    } finally {
-      if (action === chatGpt.action) chatGpt.action = '';
-      repaintConn();
-      if (action !== 'status') syncTopbar().catch(() => {});
-    }
-  }
-  function askChatGptLogout(id) { chatGpt.logout = id; renderAuth(); }
 
   function askConnLists(b) {
     const { compatEndpoints } = readPanels();
     if (connAsked.has(b.id)) return;
     connAsked.add(b.id);
-    if (chatGptAvailable(b)) void updateChatGpt('status');
     Promise.all([b.capabilities?.accounts ? loadAccounts(b.id) : null, b.capabilities?.compatEndpoints ? compatEndpoints.load().catch(() => []) : null])
       .then(() => repaintConn()).catch(() => {});
   }
@@ -173,7 +147,6 @@ export function createConnectionController({
     connAddOpen = '';
     compatEndpoints.startAdd(b.id, presetId).then(() => renderAuth());
   }
-  function addChatGpt() { connAddOpen = ''; void updateChatGpt('login'); }
   /** 追加の欄が開いている間は［＋ 接続先を追加］を出さない */
   function adding(b) {
     const { claudeAccounts, agentAccounts, compatEndpoints } = readPanels();
@@ -242,7 +215,7 @@ export function createConnectionController({
     get openAgent() { return openConnAgent; },
     get addOpen() { return connAddOpen; },
     get logoutAsking() { return logoutAsking; },
-    loggingOut, chatGpt, chatGptAvailable,
+    loggingOut,
     refreshDefaults() {
       const signature = connPrefsSig();
       if (signature === connPrefsSeen) return;
@@ -250,12 +223,9 @@ export function createConnectionController({
       repaintConn();
     },
     invalidate() { connAsked.clear(); },
-    invalidateChatGpt() {
-      for (const backend of state.backends.filter(chatGptAvailable)) connAsked.delete(backend.id);
-    },
-    connDefaultOf, connIsDefault, setConnDefault, updateChatGpt, askChatGptLogout, askConnLists, connCounts, repaintConn,
+    connDefaultOf, connIsDefault, setConnDefault, askConnLists, connCounts, repaintConn,
     askLogout, cancelLogoutAsk, confirmLogout, authLogout, login,
-    addEnding, addOfficial, openAddKinds, closeAddKinds, addCompat, addChatGpt, adding,
+    addEnding, addOfficial, openAddKinds, closeAddKinds, addCompat, adding,
     panelOpened, closeAgentConns, toggleAgentConn, revealAgentConns,
   };
 }

@@ -20,7 +20,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { ROOT } from './server.mjs';
-import { startPleiadAgentFixture } from './pleiad-agent-fixture.mjs';
+import { cloudModel, startPleiadAgentFixture } from './pleiad-agent-fixture.mjs';
 import { installFakeClaude } from './fake-claude.mjs';
 import { AGENTS } from '../../core/backends/agents.mjs';
 import { CAPABILITIES, RUN_ARG_FEATURES, gateRunArgs, isCapabilityState } from '../../core/backends/contract.mjs';
@@ -38,8 +38,12 @@ const node = (file) => `node "${path.join(ROOT, 'tests/lib', file)}"`;
 const dir = async (...parts) => { const p = path.join(...parts); await fs.mkdir(p, { recursive: true }); return p; };
 
 export const RIGS = {
-  'pleiad-agent': async () => ({ ...await startPleiadAgentFixture(), prompt: text => text,
-    slow: '[fixture:hold]', fail: '[fixture:fail]', running: 'text.delta' }),
+  'pleiad-agent': async () => {
+    const fixture = await startPleiadAgentFixture({ token: 'fixture-key' });
+    const cloud = await cloudModel(fixture.model.baseUrl, 'fixture-key');
+    return { env: { ...fixture.env, ...cloud.env }, close: async () => { await cloud.close(); await fixture.close(); },
+      prompt: text => text, slow: '[fixture:hold]', fail: '[fixture:fail]', running: 'activity' };
+  },
   fake: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_STATE_DIR: await dir(scratch, 'fake-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail' }),
   claude: async (scratch) => {
     const cli = await installFakeClaude(path.join(scratch, 'cli'));
@@ -78,7 +82,9 @@ export async function loadNatives(ids = Object.keys(AGENTS)) {
  */
 export async function checkConformance(t, c, { id, cwd, prompt }) {
   const label = (s) => `${id}: ${s}`;
-  const first = await c.runTurn({ backend: id, cwd, prompt: prompt('contract alpha') }, { ms: 120_000 });
+  // クラウドは次のターンの料金の払い先を、ホストに作った会話から引く。
+  const start = id === 'pleiad-agent' ? { sessionId: (await c.cmd('newSession', { backend: id, cwd })).sessionId } : { backend: id, cwd };
+  const first = await c.runTurn({ ...start, prompt: prompt('contract alpha') }, { ms: 120_000 });
   const sid = first.sessionId;
   const results = first.events.filter((e) => e.type === 'turnResult' && e.sessionId === sid);
   t.ok(label('新しい会話の 1 ターンが ok で終わり、会話の id が決まる'), first.outcome === 'ok' && typeof sid === 'string' && sid.length > 0, JSON.stringify({ outcome: first.outcome, sid }));

@@ -15,7 +15,7 @@ export function SummaryPicker({ opener, close }: { opener: HTMLElement; close: (
   const [choice, setChoice] = useState<Choice | null>(() => summaryChoice());
   const { backends } = composer;
   const preferred = backends.find((b: { id: string }) => b.id === composer.prefs?.backend);
-  const current = choice ?? defaults(preferred?.id || backends[0]?.id || '');
+  const current = choice && backends.some((b: { id: string }) => b.id === choice.backend) ? choice : defaults(preferred?.id || backends[0]?.id || '');
   const { backend, model, effort, account, endpoint } = current;
   const [catalog, setCatalog] = useState<{ key: string; models: Record<string, unknown>; efforts: Record<string, unknown> }>();
   const key = JSON.stringify([backend, account, endpoint, model]);
@@ -50,7 +50,7 @@ export function SummaryPicker({ opener, close }: { opener: HTMLElement; close: (
     backend, backends, backendSwitchable: backends.length > 1, autoPick: !choice,
     agentView: (id: string) => {
       const b = backends.find((row: { id: string }) => row.id === id);
-      return b.requiresPlusSignIn ? { usable: false, status: t('settings.agents.loggedOut') } : composer.agentRows.condensed(composer.rowAgent(b));
+      return composer.agentRows.condensed(composer.rowAgent(b));
     },
     model, models, modelsPending: !ready, effort, efforts: ready ? catalog.efforts : {}, effortsPending: !ready,
     account, accounts: composer.accountList(backend).length ? composer.accountOptionsOf(backend, account, composer.usageSource.get(backend)?.quota, model) : null,

@@ -229,9 +229,8 @@ function fakeConnections() {
     isRemote: () => false, plusSignedIn: () => false, openPlusPage: vi.fn(),
     conn: {
       openAgent: '', addOpen: '', logoutAsking: '', loggingOut: new Set<string>(),
-      chatGpt: { status: {}, action: '', error: '', logout: '' },
       connCounts: vi.fn(), askConnLists: vi.fn(), askLogout: vi.fn(), toggleAgentConn: vi.fn(),
-      revealAgentConns: openAgent, closeAgentConns: vi.fn(), connIsDefault: vi.fn(() => false), chatGptAvailable: vi.fn(() => false),
+      revealAgentConns: openAgent, closeAgentConns: vi.fn(), connIsDefault: vi.fn(() => false),
       adding: vi.fn(() => false), login: vi.fn(), setConnDefault: vi.fn(), addEnding: vi.fn(),
     },
     stores: { claudeAccounts: fakeStore(), agentAccounts: fakeStore(), compatEndpoints: fakeStore() },
