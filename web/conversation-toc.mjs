@@ -2,9 +2,10 @@
 // 広い画面では右パネル（web/file-preview.mjs の openPanel。ファイルプレビューと同じ枠）、狭い画面（700px 以下）では下からのシート。
 // 中身は同じ部品: 検索欄（pill）・対象の区分（発言 / ＋返答 / ＋ツール）・並び順・一覧。
 //
-// 探す先は描かれた会話（DOM）。この画面は履歴を全部描くので、描かれていない範囲は無い（画面の外の発言も content-visibility で
-// 中身のレイアウトを省くだけで、DOM には居る）。一致の数え方と印の付け方は同じ走査（テキストノード）を使うので、数と印が食い違わない。
+// 通常の会話と委譲の子はサーバーの抜粋を使う。全体が描かれている画面では表示済みの行を調べる。
 // 印（<mark>）は、一致のある発言のうち画面の近くに来たものと、いま指している一致の発言にだけ付ける（大きな会話で全部に付けない）。
+import { hhmm } from './client-format.mjs';
+import { panes } from './history-page.mjs';
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { hide } from './motion.mjs';
@@ -12,7 +13,7 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 import { turnKinds } from './conversation-rail.mjs';
 import { bundleOf } from './tool-bundle.mjs';
 import { revealFold } from './fold.mjs';
-import { SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, excerptPieces, toolTarget, badge } from './conversation-nav.mjs';
+import { userPieces, SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, excerptPieces, toolTarget, badge } from './conversation-nav.mjs';
 
 const KEY = 'conversation-toc';
 /** 右パネルの幅（px）。モックの 340px */
@@ -240,7 +241,69 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   let entryByRow = new Map();
 
   /** 検索語・対象が変わった。一致を数え直し、印・件数・一覧を合わせる。select なら最初の一致を指す */
+  let remote = null, serial = 0;
+  const source = () => opened && !entriesOf && panes.get(log);
+  async function pageMore(reset, select = false) {
+    const pane = source();
+    if (!pane || !reset && (remote?.busy || remote?.cursor == null)) return;
+    const ticket = ++serial;
+    if (reset) {
+      clearMarks();
+      list.scrollTop = 0;
+      remote = { cursor: 0, rows: [] };
+    }
+    remote.busy = true;
+    const height = list.clientHeight || log.clientHeight;
+    const room = reset ? height : height + list.scrollTop - list.scrollHeight;
+    const count = Math.max(1, Math.ceil(room / 82));
+    const result = await pane.toc({ query, scope, newestFirst, cursor: remote.cursor, count }).catch(() => null);
+    if (ticket !== serial || source() !== pane) return;
+    remote.busy = false;
+    if (!result?.rows) { remote = null; build(); paintControls(); paintList(); return; }
+    remote.cursor = result.cursor;
+    remote.tallies = result.tallies;
+    total = result.total;
+    if (reset) hitIndex = total ? 0 : -1;
+    for (const e of result.rows) {
+      const pieces = query ? windowParts(e.text, e.kind === 'user' ? 14 : 8)
+        : e.kind === 'user' ? excerptPieces(userPieces(e.text)) : [collapse(e.text)];
+      if (e.label) pieces.unshift({ className: 'toc-verb', text: e.label }, ' ');
+      remote.rows.push({ ...e, id: remote.rows.length, pieces, title: e.text,
+        at: e.at ? hhmm(e.at) : '' });
+    }
+    paintControls();
+    paintList();
+    if (select && total) selectHit(0);
+    requestAnimationFrame(() => {
+      if (ticket !== serial || !list.clientHeight) return;
+      if (list.scrollHeight - list.clientHeight < (list.firstElementChild?.offsetHeight ?? 1)) void pageMore(false);
+    });
+  }
+  list.addEventListener('scroll', () => {
+    if (list.scrollHeight - list.scrollTop - list.clientHeight < 72) void pageMore(false);
+  });
+
+  function jumpRemote(entry, index) {
+    const pane = panes.get(log);
+    if (!pane || !entry) return;
+    if (narrow.matches) close();
+    void pane.jump({ ...entry, scroll(row, target) {
+      build();
+      clearMarks();
+      const match = entries.find(e => e.el === target || e.row === row && e.kind === entry.kind);
+      if (match && query) {
+        match.hits = entry.hits;
+        match.hitStart = entry.hitStart;
+        markEntry(match);
+      }
+      const mark = match?.marks[index - entry.hitStart];
+      mark?.classList.add('active');
+      sendTo(mark ?? row, mark ?? target, 12);
+    } });
+  }
+
   function search({ select = true } = {}) {
+    if (source()) return void pageMore(true, select);
     if (entriesDirty) build();
     clearMarks();
     const q = query;
@@ -268,7 +331,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     prevHit.disabled = nextHit.disabled = !total;
   }
   function paintControls() {
-    const tallies = scopeTallies(entries, Boolean(query));
+    const tallies = remote?.tallies ?? scopeTallies(entries, Boolean(query));
     for (const b of scopeButtons) {
       const key = b.dataset.scope, on = key === scope;
       b.setAttribute('aria-checked', String(on));
@@ -291,6 +354,16 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     if (!total) return;
     const previous = entryOfHit(entries, hitIndex);
     hitIndex = ((index % total) + total) % total;
+    if (remote) {
+      paintCount();
+      const hit = hitIndex, ticket = serial;
+      const found = remote.rows.find(e => e.hitStart <= hit && hit < e.hitStart + e.hits);
+      if (found) jumpRemote(found, hit);
+      else void source().toc({ query, scope, hit }).then(r => {
+        if (serial === ticket && hitIndex === hit) jumpRemote(r.match, hit);
+      }).catch(() => {});
+      return;
+    }
     if (previous) for (const m of previous.marks) m.classList.remove('active');
     const entry = entryOfHit(entries, hitIndex);
     if (!entry) return;
@@ -352,7 +425,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   }
 
   function paintList() {
-    const rows = listRows(entries, { scope, searching: Boolean(query), newestFirst }).map(entry => {
+    const rows = remote?.rows ?? listRows(entries, { scope, searching: Boolean(query), newestFirst }).map(entry => {
       const pieces = rowExcerpt(entry);
       return { id: entry.id, kind: entry.kind, turn: entry.turn, at: entry.at, pieces, title: fullLabel(entry, pieces) };
     });
@@ -432,6 +505,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   function cleanup() {
     if (!opened) return;
     opened = false;
+    serial++; remote = null;
     focusObserver?.disconnect();
     carried = false;
     clearMarks();
@@ -474,9 +548,14 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     setScope(scopeButtons[k].dataset.scope);
     scopeButtons[k].focus();
   });
-  sortButton.onclick = () => { newestFirst = !newestFirst; paintControls(); paintList(); list.scrollTop = 0; };
+  sortButton.onclick = () => { newestFirst = !newestFirst; if (source()) return void pageMore(true); paintControls(); paintList(); list.scrollTop = 0; };
   list.addEventListener('click', (event) => {
     const row = event.target.closest('.toc-row');
+    if (remote && row) {
+      const e = remote.rows[Number(row.dataset.id)];
+      if (e) { hitIndex = e.hitStart; paintCount(); jumpRemote(e, hitIndex); }
+      return;
+    }
     if (row) go(entries[Number(row.dataset.id)]);
   });
   list.addEventListener('keydown', (event) => {
@@ -510,7 +589,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   const changed = (records, { now = false } = {}) => {
     if (!records.some((r) => r.addedNodes.length || r.removedNodes.length)) return;
     entriesDirty = true;
-    if (!opened) return;
+    if (!opened || remote) return;
     clearTimeout(refreshTimer);
     // 筋ごと作り直された（子の会話の読み直し）ときは待たずに取り直す。待つと、その間だけ印が消える
     if (now) reapply(); else refreshTimer = setTimeout(reapply, 300);

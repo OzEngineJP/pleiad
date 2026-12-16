@@ -192,7 +192,14 @@ try {
     await remoteRow(remoteSeed.sessionId).click();
     await expectTasks(remoteSeed.sessionId);
     await checkList('#workEntryButton', remoteSeed.chatTask, remoteSeed.threadTask);
-    await thread.getByText('REMOTE UNIQUE HISTORY', { exact: false }).first().waitFor(WAIT);
+    // 最新の委譲が表示されたら、最初の発言と添付画像まで上へ巻く。
+    await thread.getByText(remoteSeed.chatTask.title, { exact: false }).first().waitFor(WAIT);
+    const first = thread.getByText('REMOTE UNIQUE HISTORY', { exact: false }).first();
+    await page.locator('#log').hover();
+    await until(async () => {
+      if (await first.isVisible()) return true;
+      await page.mouse.wheel(0, -1000);
+    }, 'remote history at the start of the conversation');
     assert.equal(await thread.getByText('LOCAL ONLY HISTORY', { exact: false }).count(), 0);
   });
 
@@ -238,7 +245,7 @@ try {
 
   await scenario('ほかのホストの会話の ToDo を開く', async () => {
     await remoteRow(remoteSeed.sessionId).click();
-    await thread.getByText('REMOTE UNIQUE HISTORY', { exact: false }).first().waitFor(WAIT);
+    await thread.getByText('REMOTE SEND AFTER MODE', { exact: false }).first().waitFor(WAIT);
     const checkTodo = async (sessionId, text) => {
       const entry = page.locator('#todoEntry:not([hidden])');
       await entry.waitFor(WAIT);

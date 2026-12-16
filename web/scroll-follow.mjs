@@ -13,7 +13,7 @@ const AT_BOTTOM = 40;   // 末尾と見なす距離（px）
  *   stop()           … どちらもやめる（会話を切り替える・閉じるとき）
  * 追従の繰り返しは 1 本ずつ。利用者が触れたらやめる
  */
-export function createScrollFollow(log, { atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < AT_BOTTOM, bottomPx = AT_BOTTOM, calmFrames = 3, maxFrames = 60 } = {}) {
+export function createScrollFollow(log, { canFollow = () => true, atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < AT_BOTTOM, bottomPx = AT_BOTTOM, calmFrames = 3, maxFrames = 60 } = {}) {
   let following = null, settling = null;
 
   // 末尾に居る間は、中身の高さの変化に付いていく。scrollTop は高さが変わっても動かないので、
@@ -32,7 +32,7 @@ export function createScrollFollow(log, { atBottom = () => log.scrollHeight - lo
       scan();
       const wasAway = lastHeight - log.scrollTop - log.clientHeight;
       lastHeight = log.scrollHeight;
-      if (wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
+      if (canFollow() && wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
     });
     scan();
   }
@@ -90,5 +90,5 @@ export function createScrollFollow(log, { atBottom = () => log.scrollHeight - lo
 
   function stop() { following?.run.abort(); settling?.abort(); }
 
-  return { followBottom, scrollToEnd, stop };
+  return { followBottom, scrollToEnd, stop, rememberHeight() { lastHeight = log.scrollHeight; } };
 }

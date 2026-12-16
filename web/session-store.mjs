@@ -190,7 +190,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   // delivery position, so completed history replies are not reused for another open.
   async function loadHistory(args, prev = null, { window = false, bulk = false, open = false, onRequest, current = () => true } = {}) {
     // lazySummary: 圧縮の区切りの要約の本文は運ばせない（「要約を表示」を開いたときに /compaction-summary から取る。web/compaction-summary.mjs）
-    const extra = window ? { lazy: true, lazyInput: true, lazySummary: true, tail: open ? OPEN_MESSAGES : WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
+    const extra = window && args.exact ? { lazy: true, lazyInput: true, lazySummary: true } : window ? { lazy: true, lazyInput: true, lazySummary: true, tail: open ? OPEN_MESSAGES : WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
     const delta = prev ? syncRequest(prev.messages, prev.presents, { base: prev.base ?? 0, presentBase: prev.presentBase ?? 0 }) : null;
     const opened = data => ({ ...data, base: Number.isInteger(data?.base) ? data.base : 0, presentBase: Number.isInteger(data?.presentBase) ? data.presentBase : 0 });
     async function read(payload) {
@@ -219,7 +219,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
     // 手前の読み足しは、開いた直後の印（web/history-open.mjs）にも数える（読まずに足したかを見る）
-    loadOlderHistory: (sessionId, older) => { noteOlderLoad(sessionId); return request('loadSession', { sessionId, lazy: true, lazyInput: true, lazySummary: true, older }, { bulk: true }); },
+    loadOlderHistory: (sessionId, older) => { noteOlderLoad(sessionId); return request('loadSession', { sessionId, lazy: true, lazyInput: true, lazySummary: true, older, ...(older.after !== undefined || older.around ? { live: true } : {}) }, { bulk: true }); },
     invalidateHeader() { header = null; },
     reconnect() {
       header = null;
