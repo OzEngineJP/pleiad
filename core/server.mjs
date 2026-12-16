@@ -91,7 +91,7 @@ import { addCliToPath, mcpSetup } from './cli-launcher.mjs';
 import { parentIdOf, ROOTS_DEFAULT, ROOTS_MAX, ROOT_TEXT_MAX, SENT_DEFAULT, SENT_MAX, SENT_TEXT_MAX } from './ops/sessions.mjs';
 import * as store from "./store.mjs";
 import * as history from "./history.mjs";
-import { createSuggestionJobs, suggestionGist, suggestionPrompt } from './prompt-suggestions.mjs';
+import { createSuggestionJobs, suggestionGist, suggestionPrompt, suggestionSchema } from './prompt-suggestions.mjs';
 import { blocksNotice, createMessageQueue } from "./message-queue.mjs";
 import { createSchedule } from './schedule.mjs';
 import { limitResetsAt, limitScope, clockText } from './limit-resume.mjs';
@@ -226,6 +226,7 @@ import { createUrlGuard } from './mcp-url-guard.mjs';
 import { pinnedFetch } from './pinned-fetch.mjs';
 import { createVisualizationCollector, visualizeInstructions } from './visualize.mjs';
 import { pleiadInstructionParts } from './instruction-amount.mjs';
+import { freezeParts, freezeNotice } from './prompt-freeze.mjs';
 import { computerPrompt } from './backends/computer-delivery.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
@@ -660,7 +661,8 @@ import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs'
 import { stoppedDescendants as stoppedDescendantsOf, hasLiveChildren as hasLiveChildrenOf, taskRowsUnder, LIVE_TASK } from './task-stop-scope.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
-import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta, isChannelThreadConversation } from './channels/types.mjs';
+import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, turnContextEnvelope, isInternalConversationMeta, isChannelThreadConversation } from './channels/types.mjs';
+import { executionBudget, budgetLine, elapsedLine } from './execution-budget.mjs';
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
@@ -1944,6 +1946,8 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (name === 'pleiad_delegate' && args.host !== undefined) {
     // 互換の接続先はこの PC に登録したもの（ホストの接続先は別）
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
+    // 期限と速さはホストへ渡さない（ホストの子の予算の行に載らないので、黙って落とさず断る）
+    if (args.deadline !== undefined || args.pace !== undefined) throw new Error(agentT(lng, 'delegation.remote.paceUnsupported'));
     return agentTaskReply(name, await callRemoteDelegate(owner, turn, args, lng));
   }
   if (name.startsWith('pleiad_task_') && name !== 'pleiad_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
@@ -2295,7 +2299,7 @@ async function accountLabelMap() {
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
 // 依頼元の会話はホストに無いので、タスクの親は仮の ID（remote:<deviceId>:<端末の会話>。agent-protocol.mjs）。
-const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'isolate'];
+const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'difficulty', 'isolate'];
 const REMOTE_TASK_TOOLS = { status: 'pleiad_task_status', wait: 'pleiad_task_wait', send: 'pleiad_task_send', cancel: 'pleiad_task_cancel', list: 'pleiad_task_list' };
 const REMOTE_ACTIVE = new Set(['queued', 'running', 'cancelling']);
 const remoteRowsOf = deviceId => agentTasks?.rowsWhere(r => parseRemoteOwner(r.parentSessionId)?.deviceId === deviceId) ?? [];
@@ -2693,6 +2697,11 @@ async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBillin
   assertBackendAllowed(args.backend);
   const settings = await routingSettingsFor(cwd);
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
+  // 依頼元が渡す難しさは、自動で選ばせるときだけ（委譲先を固定したなら選ぶ段が無い）
+  if (args.difficulty !== undefined) {
+    if (!['low', 'mid', 'high'].includes(args.difficulty)) throw new Error(agentT(lng, 'routing.difficultyInvalid'));
+    if (args.backend !== undefined || args.endpoint !== undefined) throw new Error(agentT(lng, 'routing.difficultyAutoOnly'));
+  }
   // 依頼元が名指しした互換の接続先。account とは一緒に書けない。backend を省けば接続先のエージェント。
   // 段に無い接続先も通す（明示したものは通す。と同じ）。自動の選択が無効でも頼める
   if (args.endpoint !== undefined) {
@@ -2723,13 +2732,15 @@ async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBillin
   const kindEntry = kindAt(settings, args.kind);
   const row = settings.table[args.kind];
   const sameLevel = row.length === 3 && row.every(level => level === row[0]);
+  // 依頼元が難しさを渡したときは判定役を呼ばない（使用量の取り直しだけ待つ）
+  const parentDifficulty = args.difficulty;
   // ほかの端末から任された分（ownerSession はこのホストの会話ではなく記録が無い）は、端末が送った依頼元の会話の払い先に付ける
   // （この後ホストに作る子の会話と同じ所）。古い端末は送らないので個人。端末が読めなかった（unavailable）ときは判定を止める
-  const judgeBilling = !ownerSession ? null
+  const judgeBilling = !ownerSession || parentDifficulty !== undefined ? null
     : isRemoteOwner(ownerSession) ? requesterTurnBilling(remoteBilling, { purpose: 'judge' })
     : await proxyBilling(ownerSession, 'judge');
   const [judged] = await Promise.all([
-    sameLevel ? { judge: 'none', signals: null, probabilities: null, fallback: 'same_level' }
+    sameLevel || parentDifficulty !== undefined ? { judge: 'none', signals: null, probabilities: null, fallback: 'same_level' }
       : judgeDifficulty({ kind: kindEntry?.name || args.kind, task: args.task, judge: settings.judge, endpointOf: () => routingEndpoint(judgeBilling) }),
     // 起動直後でまだ一度も取れていない、または古ければ取り直し、判定と同じだけ待つ
     routingUsage.ensureFresh(JUDGE_TIMEOUT_MS),
@@ -2739,7 +2750,7 @@ async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBillin
   const endpoints = await routingEndpoints([], settings);
   let ok, routing;
   for (;;) {
-    ({ ok, routing } = route({ kind: args.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(), rejected, blocked: slotBlocked, endpoints }));
+    ({ ok, routing } = route({ kind: args.kind, judged, difficulty: parentDifficulty, settings, usage: routingUsage.snapshot(), now: Date.now(), rejected, blocked: slotBlocked, endpoints }));
     if (!ok) break;
     const picked = routingBackend(routing.target);
     // モデルが一覧にあるかは見ない（使えるかは CLI/API が決め、断られたら次の候補で作り直す）。
@@ -3154,8 +3165,8 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
  * 返した後は変わらない。ターンの中で 1 度だけ呼び、同じ文を使う
  */
 function agentConnection(turn) {
-  const { url, headers, instructions, delegateGuide } = conversationConnection(turn).runtime;
-  return { url, headers, instructions, delegateGuide };
+  const { url, headers, instructions, delegateGuide, liveTargets } = conversationConnection(turn).runtime;
+  return { url, headers, instructions, delegateGuide, liveTargets };
 }
 
 /**
@@ -3175,9 +3186,21 @@ function conversationConnection(turn) {
   return entry;
 }
 
+/**
+ * 会話の口が、道具の結果の末尾に添える経過の 1 行（実行の予算。core/execution-budget.mjs）。
+ * 口は会話のあいだ開いたままなので、呼ばれた時に今走っているターンから引く（ターンが無い・圧縮のターンなら null で何も添えない）
+ */
+function elapsedOf(entry) {
+  return () => {
+    if (process.env.PLEIAD_TEST_NO_BUDGET_NOTE === '1') return null; // 試験だけ（毎ターンの行と同じ。tests/lib/test-env.mjs）
+    const live = runtime.turns.get(entry.key);
+    return live?.executionBudget ? elapsedLine(live.executionBudget, entry.locale) : null;
+  };
+}
+
 /** 会話の橋（pleiad_agents）を開いて entry に付ける。token があれば、その値で開き直す（restoreConnection） */
 function attachAgentsPort(entry, token) {
-  const binding = agentBridge.open({ origin: localOrigin(), locale: entry.locale, token,
+  const binding = agentBridge.open({ origin: localOrigin(), locale: entry.locale, token, elapsed: elapsedOf(entry),
     owner: async () => {
       const live = runtime.turns.get(entry.key);
       if (!live) throw new Error(agentT(entry.locale, 'delegation.notRunning'));
@@ -3185,8 +3208,9 @@ function attachAgentsPort(entry, token) {
       if (!live.info.sessionId) throw new Error(agentT(entry.locale, 'delegation.idPending'));
       return live.info.sessionId;
     } });
-  // 橋は会話のあいだ開いたままなので、instructions は写さず読むたびに橋から引く（委譲先の自動選択を会話の途中で切り替えても、次のターンから文が合う）
-  entry.runtime = { url: binding.url, headers: binding.headers, get instructions() { return binding.instructions; }, get delegateGuide() { return binding.delegateGuide; } };
+  // 橋は会話のあいだ開いたままなので、instructions は写さず読むたびに橋から引く。ただし渡す側（beginTurn）が会話の最初の文を固定して使うので、
+  // 委譲先の自動選択やホストの接続が会話の途中で変わっても、渡す文・ツールの定義はそのまま（変わったことは次の発言の末尾の知らせ。core/prompt-freeze.mjs）
+  entry.runtime = { url: binding.url, headers: binding.headers, get instructions() { return binding.instructions; }, get delegateGuide() { return binding.delegateGuide; }, get liveTargets() { return binding.liveTargets; } };
   entry.close = binding.close;
 }
 
@@ -3213,7 +3237,7 @@ function restoreConnection(entry) {
   try {
     attachAgentsPort(restored, tokens.agents);
     restored.contextToken = tokens.context;
-    if (tokens.browser) restored.browser = browserBridge.open({ origin: localOrigin(), locale, owner: browserOwner(restored), token: tokens.browser });
+    if (tokens.browser) restored.browser = browserBridge.open({ origin: localOrigin(), locale, owner: browserOwner(restored), token: tokens.browser, elapsed: elapsedOf(restored) });
     if (tokens.control) restored.control = openControlPort(restored, tokens.control);
     if (tokens.shell) restored.shell = openShellPort(restored, tokens.shell);
     if (tokens.computer) {
@@ -3289,7 +3313,7 @@ function computerConnection(turn) {
 }
 /** pleiad_computer の口を開く。token があれば、その値で開き直す（restoreConnection） */
 function openComputerPort(entry, backend, token) {
-  return computerBridge.open({ origin: localOrigin(), locale: entry.locale, delivery: backend.capabilities?.computerUse || undefined, token,
+  return computerBridge.open({ origin: localOrigin(), locale: entry.locale, delivery: backend.capabilities?.computerUse || undefined, token, elapsed: elapsedOf(entry),
     agent: () => { const live = runtime.turns.get(entry.key); const b = live?.backend ?? backend; return { id: b.id, label: b.label }; },
     owner: async () => {
       const live = runtime.turns.get(entry.key);
@@ -3343,7 +3367,7 @@ function browserOwner(entry) {
 /** このターンに渡す pleiad_browser（url・headers）。会話のあいだ同じ口を使う（agy は起動時にしか渡せない） */
 function browserRuntimeFor(turn) {
   const entry = conversationConnection(turn);
-  entry.browser ??= browserBridge.open({ origin: localOrigin(), locale: entry.locale, owner: browserOwner(entry) });
+  entry.browser ??= browserBridge.open({ origin: localOrigin(), locale: entry.locale, owner: browserOwner(entry), elapsed: elapsedOf(entry) });
   return { url: entry.browser.url, headers: entry.browser.headers };
 }
 
@@ -3359,7 +3383,7 @@ const opsHttp = createOpsHttp({
 });
 /** pleiad_control の口を開く。token があれば、その値で開き直す（restoreConnection） */
 function openControlPort(entry, token) {
-  return controlBridge.open({ origin: localOrigin(), locale: entry.locale, token,
+  return controlBridge.open({ origin: localOrigin(), locale: entry.locale, token, elapsed: elapsedOf(entry),
     // 会話の id が決まるまでは束縛を決められない。束縛なしの主体として通すと、読み取りの会話からの書き込みを断れなくなるので投げる
     owner: async () => {
       const live = runtime.turns.get(entry.key);
@@ -3419,7 +3443,7 @@ const shellBridge = createShellBridge({
 });
 /** pleiad_shell の口を開く。token があれば、その値で開き直す（restoreConnection） */
 function openShellPort(entry, token) {
-  return shellBridge.open({ origin: localOrigin(), locale: entry.locale, token,
+  return shellBridge.open({ origin: localOrigin(), locale: entry.locale, token, elapsed: elapsedOf(entry),
     owner: async () => {
       const live = runtime.turns.get(entry.key);
       if (!live) throw new Error(agentT(entry.locale, 'delegation.notRunning'));
@@ -9576,6 +9600,9 @@ function opsDelegation() {
   return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []), get: (taskId, offset) => agentTasks?.get(taskId, offset) ?? null,
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
+    // 委譲ごとの選択と結果（delegation.stats。core/delegation-stats.mjs）。使用量は子の会話 id で引く（ホストの子は手元に無い）
+    attempts: (range) => agentTasks?.attempts(range) ?? [],
+    usageOf: (sessionIds, since) => sessionIds.length ? usageStore.records({ sessionIds, since }) : [],
     // ホストに任せた子の会話の経過（delegation.hostView。画面の人だけ。core/remote-delegation.mjs の view）
     hostView: (args) => remoteDelegation.view(args),
     // 画面の「止める」。どの会話の委譲でも止められる（AI は pleiad_task_cancel で自分の子だけ）
@@ -11570,7 +11597,9 @@ agentTasks = await createAgentTasks({
       const childLimit = auto ? contextLimitFor({ settings: routedSettings, tier: routedTier ?? effortTierFor({ settings: routedSettings, candidate: routedCandidate }), candidate: routedCandidate }) : null;
       if (childLimit) await store.setSessionData(sessionId, 'contextLimit', childLimit, { durable: true });
       // 端末の AI から任された子は、出どころ（どの端末の・どの会話の AI か。画面の「⇄ <端末> の AI から」）と、依頼元の承認モードを残す
+      // 期限（ms）と速さは、子の実行の予算の行（ターンごと）に載せる。渡したときだけ残す
       await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'pleiad',
+        ...(Number.isFinite(args.deadlineAtMs) ? { deadlineAtMs: args.deadlineAtMs } : {}), ...(args.pace ? { pace: args.pace } : {}),
         ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
           ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
@@ -11704,6 +11733,7 @@ agentTasks = await createAgentTasks({
       await store.setSessionData(sessionId, 'contextLimit', nextLimit, { durable: true });
       const previous = await store.get(oldSessionId).catch(() => null);
       await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'pleiad',
+        ...(previous?.delegation?.deadlineAtMs !== undefined ? { deadlineAtMs: previous.delegation.deadlineAtMs } : {}), ...(previous?.delegation?.pace ? { pace: previous.delegation.pace } : {}),
         ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
       if (account) await store.setSessionData(sessionId, 'claudeAccount', account);
@@ -12448,7 +12478,9 @@ async function prepareTurn(args, hooks, compactionRevision) {
     pin: resolvedContext?.pin ?? (useManagedContext ? null : previousContext?.pin ?? null), report: resolvedContext?.report ?? nativeContextReport(policy, cwd, backend, undefined, unstopped),
     delivered: { backend: backend.id, entries: delivered },
     // Pleiad が足した文の量。渡す文が出そろった所（下の runArgs の後）で数え直す。それまでは前のターンの値を見せる
-    ...(previousContext?.plyParts ? { plyParts: previousContext.plyParts } : {}) };
+    ...(previousContext?.plyParts ? { plyParts: previousContext.plyParts } : {}),
+    // 会話の最初に渡した共通の指示の固定（core/prompt-freeze.mjs）。ターンの間は変えず、渡った後（onPromptDelivered）に更新する
+    ...(previousContext?.frozen ? { frozen: previousContext.frozen } : {}) };
   // Pleiad の指示（core/pleiad-instructions.mjs）。担当によらず、ターンごとに今の設定・モード・子かどうか・エージェントで決める。
   // 渡すのは pleiad_agents の instructions の後ろ（下の agentRuntime）。項目ごとに入れたか（入れなかった理由）を会話の記録に残し、右パネルに出す
   // 指示は アカウントの層 → この PC の層 を重ねた今の姿（同期で届いた変更も、ターンごとに読み直して入る）。cwd が渡す場所の外の項目は入れない
@@ -12675,6 +12707,12 @@ function bindTurnContext(ctx) {
       ctx.shellHanded = true;
       shellRuns.delivered(ctx.sessionId, ctx.shellHandoff.ids, ctx.shellHandoff.skipped).catch(e => console.error('  shell: 渡した記録に失敗:', String(e?.message ?? e)));
     }
+    // 共通の指示の固定と、変わったことを知らせた印は、渡った後に記録する（core/prompt-freeze.mjs）
+    if (ctx.frozenNext && !ctx.frozenCommitted && ctx.contextRecord) {
+      ctx.frozenCommitted = true;
+      ctx.contextRecord.frozen = ctx.frozenNext;
+      ctx.saveContext().catch(e => console.error('  Could not record the frozen instructions:', String(e?.message ?? e)));
+    }
     if (ctx.initialDelivered || !args.messageId) return;
     ctx.initialDelivered = true;
     if (args.settings) {
@@ -12711,6 +12749,42 @@ async function recordContextRebuild(turn, info) {
   const previous = (await store.get(sessionId)).rebuilds ?? [];
   await store.setSessionData(sessionId, 'rebuilds', [...previous, entry].slice(-REBUILD_LIMITS.entries));
   emitGlobal({ type: 'contextRebuild', sessionId, ...entry });
+}
+
+/**
+ * 共通の指示（ツールの説明は橋が開いた時に固定する。core/agent-bridge.mjs）を会話の最初に渡した文に固定し、変わったことは次の発言の末尾の知らせにする。
+ * 途中で文が変わると、プロンプトのキャッシュと前のターンの思考が捨てられる（Claude の Opus 5.5）ので、変えるのは圧縮のとき（キャッシュを捨てるとき）だけ。
+ * 固定した文は contextRecord.frozen に持つ。知らせた印は、渡った後（onPromptDelivered）に記録する（渡らなかったターンの知らせを落とさない）
+ */
+async function applyPromptFreeze(ctx, runArgs, agentPort) {
+  const { contextRecord, backend, hooks, agentLocale } = ctx;
+  if (hooks.compact) {
+    // 圧縮の後は新しい会話の記録で始まり、前の知らせも畳まれる。次のターンから今の文で固定し直す
+    if (contextRecord.frozen) { delete contextRecord.frozen; await ctx.saveContext(); }
+    return;
+  }
+  const agentsOwn = Boolean(runArgs.agentRuntime);
+  const addedOwn = !agentsOwn && Boolean(backend.capabilities?.plyInstructions);
+  const { used, changes, next } = freezeParts(contextRecord.frozen, backend.id, {
+    context: runArgs.contextRuntime?.prompt ?? null,
+    visualize: runArgs.visualizeInstructions ?? null,
+    browser: runArgs.browserInstructions ?? null,
+    agent: agentsOwn ? runArgs.agentRuntime.instructions : addedOwn ? runArgs.addedInstructions : null,
+    control: runArgs.controlRuntime?.instructions ?? null,
+    shell: runArgs.shellRuntime?.instructions ?? null,
+    secrets: runArgs.secretsRuntime?.instructions ?? null,
+  }, { targets: agentsOwn ? agentPort.liveTargets : null });
+  if (runArgs.contextRuntime) runArgs.contextRuntime = { ...runArgs.contextRuntime, prompt: used.context };
+  if ('visualizeInstructions' in runArgs) runArgs.visualizeInstructions = used.visualize;
+  if ('browserInstructions' in runArgs) runArgs.browserInstructions = used.browser;
+  if (agentsOwn) runArgs.agentRuntime = { ...runArgs.agentRuntime, instructions: used.agent };
+  else if (addedOwn) runArgs.addedInstructions = used.agent;
+  if (runArgs.controlRuntime) runArgs.controlRuntime = { ...runArgs.controlRuntime, instructions: used.control };
+  if (runArgs.shellRuntime) runArgs.shellRuntime = { ...runArgs.shellRuntime, instructions: used.shell };
+  if (runArgs.secretsRuntime) runArgs.secretsRuntime = { ...runArgs.secretsRuntime, instructions: used.secrets };
+  ctx.frozenNext = next;
+  const notice = freezeNotice(agentLocale, changes);
+  if (notice) runArgs.notes = [...(runArgs.notes ?? []), innerEnvelope({ kind: 'tail', at: new Date().toISOString() }, notice)];
 }
 
 async function beginTurn(ctx) {
@@ -12785,9 +12859,30 @@ async function beginTurn(ctx) {
     await shellRuns.settled(sessionId, turn.ac.signal);
     if (turn.ac.signal.aborted) throw new Error(t('turn.aborted'));
   }
+  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま）
+  const compactLimit = await delegatedCompaction(ctx);
+  // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
+  const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
+  const delegatedChild = Boolean(sessionMeta?.delegation);
+  // 実行の予算（Issue #583。core/execution-budget.mjs）。このターンの始めの 1 行と、道具の結果の末尾の経過の 1 行の元。
+  // 圧縮のターンには付けない。ターンごとに変わる値なので system prompt には入れず、ターンの始めの notes に入れる
+  if (!hooks.compact) {
+    turn.executionBudget = executionBudget({
+      kind: sessionMeta?.bot?.routineId ? 'routine' : sessionMeta?.bot ? 'bot' : delegatedChild ? 'child' : 'conversation',
+      startedAtMs: turn.startedAtMs, compactAt: compactLimit,
+      // 委譲の子の期限と速さは、依頼元が pleiad_delegate で渡したときだけ記録にある（無ければ期限なし・資源を使ってよい）
+      deadlineAtMs: delegatedChild ? sessionMeta.delegation.deadlineAtMs : null,
+      pace: delegatedChild ? sessionMeta.delegation.pace : 'free',
+      approvalMin: sessionMeta?.bot?.routineId ? (await botHost?.opsDeps().routines?.get({ routineId: sessionMeta.bot.routineId }).catch(() => null))?.approvalTimeoutMin : null,
+    });
+    turn.executionBudgetLine = budgetLine(turn.executionBudget, agentLocale);
+  }
   // bot の会話なら、人格（botInstructions）と、ターンの末尾（記憶の核の写し・差分。notes）を足す。bot でなければ空
   const botExtras = await botHost?.turnExtras(turn) ?? { botInstructions: null, notes: [] };
   const notes = [...(ctx.interruption ? [ctx.interruption.text] : []), ...(ctx.heldNote ? [ctx.heldNote.text] : []), ...botExtras.notes];
+  // bot の会話は、予算の行を末尾の時刻の行と 1 つにして notes に入れてある（budgetIncluded）。それ以外は、ここで別の note として足す
+  // 試験だけ PLEIAD_TEST_NO_BUDGET_NOTE=1（tests/lib/test-env.mjs）で足さない。予算の行に関係ない試験の「送った本文・履歴の並び」の確かめが、毎ターンの先頭の行で崩れないように。予算の試験（tests/unit/execution-budget.mjs・server-execution-budget）は外して確かめる
+  if (turn.executionBudgetLine && !botExtras.budgetIncluded && process.env.PLEIAD_TEST_NO_BUDGET_NOTE !== '1') notes.push(turnContextEnvelope(turn.executionBudgetLine));
   if (turn.info.sessionId && !ctx.hooks?.internal && !ctx.hooks?.onAccepted) {
     const meta = await store.get(turn.info.sessionId);
     if (!meta?.bot && !isInternalConversationMeta(meta)) {
@@ -12800,11 +12895,6 @@ async function beginTurn(ctx) {
       if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
-  // 委譲の子と bot の Claude は、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親は CLI の既定のまま）
-  const compactLimit = await delegatedCompaction(ctx);
-  // 委譲の子は、可視化（出力は依頼元が受け取る）と pleiad_control の指示を渡さず、Claude は使わない組み込みの道具も外す
-  const sessionMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
-  const delegatedChild = Boolean(sessionMeta?.delegation);
   // 送った設定はフォルダーの既定に覚えない（フォルダーの値は人が設定で選んだものだけ。docs/specs/host.md）
   if (!args.settings && sessionId && sessionMeta?.worktreePending) await store.setSessionData(sessionId, 'worktreePending', false);
   // 次の発言の候補（Claude はターンの中で予測を受ける。core/prompt-suggestions.mjs）。設定がオフ・委譲の子・bot・圧縮のターンでは頼まない
@@ -12899,6 +12989,7 @@ async function beginTurn(ctx) {
   }
   // pleiad_shell のコマンドへ渡す、会話のシェルの環境変数（エージェントのシェルと同じ: ブラウザー・CLI の接続・秘密情報）
   conversationConnection(turn).shellEnv = { ...(runArgs.browserEnv ?? {}), ...(runArgs.controlRuntime?.env ?? {}) };
+  await applyPromptFreeze(ctx, runArgs, agentPort);
   // Pleiad が足した文の量（右パネルの「指示の量」）。このターンで渡す文が出そろったここで数え、変わったときだけ記録し直す
   const parts = pleiadInstructionParts({ plyAgents: Boolean(backend.capabilities?.plyAgents), context: ctx.runtimeContext?.sections ?? null,
     visualize: runArgs.visualizeInstructions, browser: runArgs.browserInstructions, agents: agentPort.instructions, added: contextRecord.added,
@@ -14005,7 +14096,7 @@ async function runPromptSuggestion(turn, gist, signal, options) {
   if (chatGptEndpoint(saved.compatEndpoint)) return null;
   const endpoint = endpointCapable(backend) && saved.compatEndpoint ? await compatEndpoints.resolve(saved.compatEndpoint, backend.id) : null;
   if ((saved.compatEndpoint && !endpoint) || signal.aborted) return null;
-  const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist, options), signal,
+  const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist, options), schema: suggestionSchema(options), signal,
     ...backend.internalCallSettings?.(saved),
     endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id),
     billing: await conversationBilling(conversationWorkspaceLookup, id, { internal: true, purpose: 'suggestions' }) });

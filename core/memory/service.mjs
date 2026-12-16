@@ -517,7 +517,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
     },
     rev: () => store.rev(),
 
-    async turnContext({ bot, session = {}, sessionId = null, channelId = null, cwd = null, text = '', now: at = now(), locale = localeOf() } = {}) {
+    async turnContext({ bot, session = {}, sessionId = null, channelId = null, cwd = null, text = '', now: at = now(), locale = localeOf(), budget = null } = {}) {
       await catchUp();
       const layers = bot?.id ? [bot.id] : [];
       const rev = store.rev();
@@ -558,7 +558,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
         delivered = [...delivered, ...related.map((e) => e.id)];
       }
       delivered = [...new Set(delivered)].slice(-DELIVERED_MAX);
-      notes.push(turnContextText({ now: at, delta, related, locale }));
+      notes.push(turnContextText({ now: at, delta, related, locale, budget }));
       return { notes, memRev: rev, delivered, snapshotDue: false, ...(omitted ? { omitted } : {}) };
     },
   };

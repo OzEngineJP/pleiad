@@ -10,6 +10,8 @@ import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
 import { TASK_ID_RE, legacyTaskId } from './legacy-names.mjs';
 import { redactForPeer } from './redact.mjs';
 import { createTaskIndex } from './agent-tasks-index.mjs';
+import { MAX_ACTIVE_CHILDREN, MAX_DELEGATION_DEPTH } from './execution-limits.mjs';
+import { PACES } from './execution-budget.mjs';
 
 const ACTIVE = new Set(['queued', 'running', 'cancelling']);
 // 完了通知がまだ依頼元に届いていない（終わった直後・送る前・送っている最中）。running にはこの間だけ終わったタスクも載せる
@@ -514,9 +516,30 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     if (!r || r.parentSessionId !== owner) throw new Error(agentT(locale, 'tasks.notOwned'));
     return r;
   };
+  // 期限（分）から本当の期限（ms）を作る。省けば undefined。1 以上の整数で、日時として表せる範囲だけ
+  const deadlineOf = (locale, minutes, createdAt) => {
+    if (minutes === undefined) return undefined;
+    const at = Number.isInteger(minutes) && minutes >= 1 ? createdAt + minutes * 60000 : NaN;
+    if (!Number.isFinite(new Date(at).getTime())) throw new Error(agentT(locale, 'tasks.deadlineInvalid'));
+    return at;
+  };
+  // 子の経過と期限（pleiad_task_status・pleiad_task_list）。経過は依頼から（止まった子は止まった時刻まで）。
+  // 期限は渡したときだけ。残りは動いている間だけ（0 で下げ止まり、過ぎていれば overdue）
+  const pacing = r => {
+    const active = ACTIVE.has(r.status);
+    const at = active ? now() : (r.endedAt ?? r.updatedAt ?? now());
+    const out = { elapsedMinutes: Math.max(0, Math.floor((at - r.createdAt) / 60000)) };
+    if (Number.isFinite(r.deadlineAtMs)) {
+      out.deadlineMinutes = Math.round((r.deadlineAtMs - r.createdAt) / 60000);
+      out.deadlineAt = new Date(r.deadlineAtMs).toISOString();
+      if (active) out.deadlineLeftMinutes = Math.max(0, Math.ceil((r.deadlineAtMs - at) / 60000));
+      out.overdue = at >= r.deadlineAtMs;
+    }
+    return out;
+  };
   // context は「別の候補でやり直す」で同じ依頼を渡し直すために持つだけ（長いので一覧・状態には載せない）
   const view = (r, offset = 0) => {
-    const { result = '', queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, actor: _actor, ...rest } = r;
+    const { result = '', queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, actor: _actor, deadlineAtMs: _deadlineAtMs, ...rest } = r;
     if (!r.host) pauseCommands(r, now(), waitingOf(r));
     // 子が返答を終えて裏の作業だけを待っている間は、待っているものと経過分数を見せる
     const bg = r.status === 'running' ? backgroundOf(r) : null;
@@ -535,7 +558,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 保存する status（queued / running …）は変えない。ACTIVE の集合と再起動時の interrupted の扱いを壊さないため
   const shown = (r, offset = 0) => {
     const v = view(r, offset);
-    return ACTIVE.has(r.status) && waitingOf(r) ? { ...v, status: 'waiting' } : v;
+    return { ...(ACTIVE.has(r.status) && waitingOf(r) ? { ...v, status: 'waiting' } : v), ...pacing(r) };
   };
   // worktree の今の状態の 1 行（pleiad_task_status・pleiad_task_wait）。作業場所を持たない子・状態が引けないときは何も足さない。
   // 片付け済み（もう無い）は、完了時の状態（row.workspace）から言う
@@ -557,11 +580,18 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     try { sent = await Promise.race([cancelHost(structuredClone(r)), new Promise(res => { timer = setTimeout(res, CANCEL_HOST_MS, false); })]) === true; } catch { sent = false; } finally { clearTimeout(timer); }
     if (!sent && records[r.taskId]) await record(r.taskId, row => { row.cancelPending = true; }, 'cancel.pending');
   }
+  // 動いている状態から止まった状態へ移った時刻を endedAt に残す（委譲の所要時間の測定用。読み取りの印では updatedAt が動くので別に持つ）。
+  // 追加の指示などで動き出したら外し、次に止まったときの時刻で付け直す
+  function stampEnd(r, was) {
+    const active = ACTIVE.has(r.status);
+    if (active) delete r.endedAt;
+    else if (ACTIVE.has(was)) r.endedAt = r.updatedAt;
+  }
   // 保存できてから先へ進む書き換え。保存に失敗したらメモリを戻し、理由付きのエラーを投げる
   async function commit(id, fn, operation, locale) {
     return serial(async () => {
       const r = records[id], before = structuredClone(r);
-      try { fn(r); r.updatedAt = Date.now(); } catch (e) { restore(r, before); throw e; }
+      try { fn(r); r.updatedAt = Date.now(); stampEnd(r, before.status); } catch (e) { restore(r, before); throw e; }
       try { await write([id]); } catch (e) { restore(r, before); failed(e, operation, id); throw refused(locale); }
       touched();
     });
@@ -569,8 +599,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 起きたことの記録。保存に失敗しても投げない（メモリが正しく、ファイルは後で追いつく）
   async function record(id, fn, operation) {
     return serial(async () => {
-      const r = records[id];
-      fn(r); r.updatedAt = Date.now();
+      const r = records[id], was = r.status;
+      fn(r); r.updatedAt = Date.now(); stampEnd(r, was);
       await persist(operation, id);
       touched();
     });
@@ -1318,6 +1348,19 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     get busy() { return live.size > 0 || notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || index.some(r => (ACTIVE.has(r.status) && !r.host) || r.notification === 'pending'); },
     list(owner) { return (owner ? index.childrenOf(owner) : Object.values(records)).map(r => view(r)); },
+    /**
+     * 委譲ごとの「選んだもの」と「結果」の素材（core/delegation-stats.mjs が使用量と結んで集計する）。依頼の本文・文脈・結果は返さない。
+     * 期間は作った時刻（createdAt）で絞る。taskKey は同じ依頼の出し直しを見分けるための本文の短い指紋
+     */
+    attempts({ since, until } = {}) {
+      return Object.values(records)
+        .filter(r => (since == null || r.createdAt >= since) && (until == null || r.createdAt < until))
+        .map(r => ({ taskId: r.taskId, parentSessionId: r.parentSessionId ?? null, sessionId: r.sessionId ?? null, status: r.status, host: Boolean(r.host),
+          backend: r.backend ?? null, model: r.model ?? null, effort: r.effort ?? null, routing: r.routing ?? null,
+          createdAt: r.createdAt, endedAt: r.endedAt ?? (ACTIVE.has(r.status) ? null : r.updatedAt ?? null),
+          followUps: Array.isArray(r.instructions) ? r.instructions.length : 0,
+          taskKey: typeof r.task === 'string' ? crypto.createHash('sha1').update(r.task.trim()).digest('hex').slice(0, 12) : null }));
+    },
     /** 索引を全件と照らして載せ漏れを直し、漏れた行の taskId を返す（定期の監査と同じもの。テストと診断用） */
     checkIndex() { return auditIndex(); },
     worktreeUsers() { return [...worktreeUsers].map(taskId => ({ taskId, cwd: records[taskId].cwd })); },
@@ -1764,23 +1807,32 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         if (args.context !== undefined) text(locale, args.context, 'context');
         if (args.isolate !== undefined && typeof args.isolate !== 'boolean') throw new Error(agentT(locale, 'tasks.isolateInvalid'));
         if (args.title !== undefined && typeof args.title !== 'string') throw new Error(agentT(locale, 'tasks.textLength', { name: 'title', max: 40 }));
+        // 期限（分）と速さ。子の実行の予算の行（core/execution-budget.mjs）に載せる。期限は知らせるだけで、過ぎても止めない
+        const createdAt = now();
+        const deadlineAtMs = deadlineOf(locale, args.deadline, createdAt);
+        if (args.pace !== undefined && !PACES.includes(args.pace)) throw new Error(agentT(locale, 'tasks.paceInvalid'));
         args = { ...args, title: taskTitle(args.title, args.task) };
         const row = await serial(async () => {
           // 保存できない間は新しい仕事を受けない。子の会話を作る前に、書けるかを確かめる
           if (fault) { try { await write([]); touched(); } catch (e) { failed(e, 'delegate'); throw refused(locale); } }
-          // 同時の件数・1 会話の件数・深さに上限は置かない（2026-09-27 に廃止。端末の AI から任された作業の鎖の深さの上限も、2026-10-09 に外した。depth は記録だけ残す）
+          // 同時の件数・深さの通常の上限は置かない（2026-09-27 に廃止。端末の AI から任された作業の鎖の深さの上限も、2026-10-09 に外した）。
+          // 置くのは暴走を止める最後の歯止めだけ（core/execution-limits.mjs の MAX_ACTIVE_CHILDREN・MAX_DELEGATION_DEPTH）。何も作る前に断る
           const parent = Object.values(records).find(r => r.sessionId === owner);
           const depth = (parent?.depth ?? 0) + 1;
+          if (depth > MAX_DELEGATION_DEPTH) throw new Error(agentT(locale, 'tasks.depthLimit', { max: MAX_DELEGATION_DEPTH }));
+          const activeChildren = Object.values(records).filter(r => r.parentSessionId === owner && ACTIVE.has(r.status)).length;
+          if (activeChildren >= MAX_ACTIVE_CHILDREN) throw new Error(agentT(locale, 'tasks.childrenLimit', { max: MAX_ACTIVE_CHILDREN }));
           const uuid = crypto.randomUUID();
           const taskId = args.remote && args.remote.supportsPleiadTaskIds !== true ? legacyTaskId(uuid) : `pleiad-task-${uuid}`;
           pendingPrepares.set(taskId, { taskId, parentSessionId: owner, title: args.title ?? null });
           let prepared;
-          try { prepared = await prepare(owner, args, taskId, signal); }
+          try { prepared = await prepare(owner, deadlineAtMs === undefined ? args : { ...args, deadlineAtMs }, taskId, signal); }
           finally { pendingPrepares.delete(taskId); }
           try {
           if (signal?.aborted) throw new Error(agentT(locale, 'tasks.aborted'));
           const row = { ...prepared, taskId, parentSessionId: owner, manager: 'pleiad', depth, task: args.task, title: args.title, ...(args.context !== undefined ? { context: args.context } : {}),
-            createdAt: Date.now(), updatedAt: Date.now(), status: 'queued', notification: 'none',
+            ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}), ...(args.pace !== undefined ? { pace: args.pace } : {}),
+            createdAt, updatedAt: Date.now(), status: 'queued', notification: 'none',
             result: '', error: null, instructions: [], instructionRevision: 0,
             queue: [(args.context ? agentT(locale, 'tasks.withContext', { task: args.task, context: args.context }) : args.task)
               + (prepared.worktree ? agentT(locale, 'tasks.worktreeInstruction', { path: prepared.worktree.path, branch: prepared.worktree.branch, origin: prepared.worktree.origin, tmp: prepared.worktree.tmp ?? `${prepared.worktree.path}.tmp` }) : '')] };

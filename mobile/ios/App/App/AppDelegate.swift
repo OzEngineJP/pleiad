@@ -2,8 +2,7 @@ import UIKit
 import Capacitor
 import UserNotifications
 
-@main
-class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // 通知のタップはここで受ける（前面表示は willPresent）。許可の要求はしない —— 入れる操作のときだけ。
         UNUserNotificationCenter.current().delegate = self
@@ -16,7 +15,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     func application(_ application: UIApplication,
                      configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        let config = UISceneConfiguration(name: "Default Configuration", sessionRole: session.role)
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
         config.delegateClass = SceneDelegate.self
         return config
     }
@@ -43,16 +42,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         let info = response.notification.request.content.userInfo
         if let p = info["pleiad"] as? [String: Any], let h = p["h"] as? String {
             let s = p["s"] as? String ?? ""
-            for scene in UIApplication.shared.connectedScenes {
-                guard let ws = scene as? UIWindowScene else { continue }
-                for w in ws.windows {
-                    if let bridge = w.rootViewController as? PleiadBridgeViewController {
-                        bridge.openNotification(hostId: h, session: s)
-                        break
-                    }
-                }
-            }
+            PleiadBridgeViewController.openNotification(hostId: h, session: s)
         }
         completionHandler()
+    }
+
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        ApplicationDelegateProxy.shared.application(application, supportedInterfaceOrientationsFor: window)
     }
 }

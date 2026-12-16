@@ -6,8 +6,17 @@ import { defineOp, OpError } from './registry.mjs';
 import { clip, fromHost, humanOnlyFields, pageOf, PAGE_MAX } from './host.mjs';
 import { instructionView } from '../../web/task-instructions.mjs';
 import { plusIdentityShown } from './plus.mjs';
+import { GROUPS, joinRecords, summarizeRecords } from '../delegation-stats.mjs';
 
 const D = (id, key) => `agent:ops.delegation.${id}.${key}`;
+const STATS_GROUPS = /** @type {[string, ...string[]]} */ (GROUPS);
+/** 期間の端。ミリ秒か日時の文字列（ISO など）。省けば無期限 */
+function statsTime(ctx, name, value) {
+  if (value === undefined) return undefined;
+  const ms = typeof value === 'number' ? value : Date.parse(value);
+  if (!Number.isFinite(ms)) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: name }));
+  return ms;
+}
 export const TASKS_MAX = 100;
 /** delegation.instructions: 1 件の本文の字数 */
 export const INSTRUCTION_CHARS = 1_000;
@@ -132,7 +141,10 @@ export const delegationOps = [
       cwd: z.string().optional().describe(D('delegate', 'cwd')),
       model: z.string().optional().describe(D('delegate', 'model')),
       effort: z.string().optional().describe(D('delegate', 'effort')),
+      difficulty: z.enum(['low', 'mid', 'high']).optional().describe(D('delegate', 'difficulty')),
       isolate: z.boolean().optional().describe(D('delegate', 'isolate')),
+      deadline: z.number().int().min(1).optional().describe(D('delegate', 'deadline')),
+      pace: z.enum(['fast', 'free']).optional().describe(D('delegate', 'pace')),
       host: z.string().max(200).optional().describe(D('delegate', 'host')),
       account: z.string().max(200).optional().describe(D('delegate', 'account')),
       // 互換の接続先（id か名前。account とは一緒に書けない。確かめるのは server の requestedEndpoint）
@@ -175,6 +187,32 @@ export const delegationOps = [
       return ctx.delegation.call(ctx.actor.sessionId, tool, args, ctx.locale);
     },
   })),
+
+  // 委譲の選び方と結果の集計（Issue #583）。レベル・実行先・仕事の種類ごとに、結果・所要時間・追加の指示・出し直し・使用量を読む。
+  // 表や思考の強さを変える前後の比べ、最上位のレベルが費用を増やしているだけかの確かめに使う。新しい保存は持たない
+  defineOp({
+    whenStopped: 'background',
+    id: 'delegation.stats',
+    summary: 'agent:ops.delegation.stats.summary',
+    risk: 'read',
+    input: z.object({
+      since: z.union([z.number(), z.string().max(40)]).optional().describe(D('stats', 'since')),
+      until: z.union([z.number(), z.string().max(40)]).optional().describe(D('stats', 'until')),
+      groupBy: z.array(z.enum(STATS_GROUPS)).max(3).optional().describe(D('stats', 'groupBy')),
+      records: z.boolean().optional().describe(D('stats', 'records')),
+      limit: z.number().int().min(1).max(TASKS_MAX * 5).optional().describe(D('stats', 'limit')),
+    }),
+    output: z.unknown(),
+    surfaces: { ui: true, mcp: 'catalog', cli: { path: ['delegation', 'stats'] } },
+    handler: async (ctx, { since, until, groupBy = ['level'], records = false, limit = 200 }) => {
+      const range = { since: statsTime(ctx, 'since', since), until: statsTime(ctx, 'until', until) };
+      const attempts = ctx.delegation?.attempts?.(range) ?? [];
+      const sessionIds = [...new Set(attempts.filter((a) => !a.host && a.sessionId).map((a) => a.sessionId))];
+      const usage = sessionIds.length ? await ctx.delegation.usageOf(sessionIds, attempts.reduce((m, a) => Math.min(m, a.createdAt ?? m), Infinity)) : [];
+      const all = joinRecords(attempts, usage);
+      return { since: range.since ?? null, until: range.until ?? null, groupBy, ...summarizeRecords(all, { groupBy, includeRecords: records, limit }) };
+    },
+  }),
 
   // 子への追加の指示の履歴（本文は 1,000 字まで）。新しい順
   defineOp({

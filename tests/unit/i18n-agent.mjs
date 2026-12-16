@@ -32,10 +32,15 @@ export default async function (t) {
   // ---- pleiad_agents の instructions とツールの説明
   const en = agentInstructions("en"), ja = agentInstructions("ja");
   t.ok("en の instructions は英語の文", en.startsWith("Pleiad delegation tools (pleiad_agents MCP): use pleiad_delegate to create a Pleiad-managed child conversation.")
-    && en.endsWith("The delegate's permissions follow the caller's approval mode and the delegate's restrictions.") && !JP.test(en), en.slice(0, 80));
-  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "pleiad-task-", "ply-task-", "status: waiting", "pleiad_usage"].every(s => ja.includes(s)), ja.slice(0, 80));
+    && en.endsWith("A short check can be done by the parent itself.") && !en.includes("native subagent") && en.includes("neither required nor forbidden") && !JP.test(en), en.slice(0, 80));
+  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "pleiad-task-", "ply-task-"].every(s => ja.includes(s)), ja.slice(0, 80));
   const toolsEn = agentTools("en"), toolsJa = agentTools("ja");
-  t.ok("ツールの名前と引数は言語に依らない", JSON.stringify(toolsEn.map(x => [x.name, x.inputSchema])) === JSON.stringify(toolsJa.map(x => [x.name, x.inputSchema])));
+  // 引数の description は会話の言語で書く。名前・型・必須・enum は言語に依らない
+  const shape = schema => JSON.parse(JSON.stringify(schema, (k, v) => (k === "description" && typeof v === "string" ? undefined : v)));
+  t.ok("ツールの名前と引数は言語に依らない", JSON.stringify(toolsEn.map(x => [x.name, shape(x.inputSchema)])) === JSON.stringify(toolsJa.map(x => [x.name, shape(x.inputSchema)])));
+  const props = tools => tools.find(x => x.name === "pleiad_delegate").inputSchema.properties;
+  t.ok("pleiad_delegate の引数は、それぞれの意味を引数の description に持つ（会話の言語）",
+    Object.keys(props(toolsEn)).every(k => props(toolsEn)[k].description && props(toolsJa)[k].description && !JP.test(props(toolsEn)[k].description) && JP.test(props(toolsJa)[k].description)), Object.keys(props(toolsEn)).join());
   t.ok("en のツールの説明は英語", toolsEn.find(x => x.name === "pleiad_delegate").description.startsWith("Start a Pleiad-managed task.") && toolsEn.every(x => !JP.test(x.description)));
   // kind の 9 種類の定義と境目は、ツールの説明に会話の言語で載る（kind の値そのものは訳さない）
   t.ok("pleiad_delegate の説明に 9 種類の kind が載る", ["trivial", "mechanical", "investigate", "implement", "review", "design", "ux_change", "ux_new", "visual"]
@@ -43,10 +48,12 @@ export default async function (t) {
   t.ok("ja のツールの説明は日本語", toolsJa.every(x => JP.test(x.description)), toolsJa.map(x => x.description.slice(0, 20)).join(" / "));
   const delegateEn = toolsEn.find(x => x.name === "pleiad_delegate").description, delegateJa = toolsJa.find(x => x.name === "pleiad_delegate").description;
   const sendEn = toolsEn.find(x => x.name === "pleiad_task_send").description, sendJa = toolsJa.find(x => x.name === "pleiad_task_send").description;
-  t.ok("固定の委譲の説明: 一覧に無い名前はエラーではなくそのまま渡し、注意とバックエンドごとの差を書く",
-    delegateJa.includes("一覧に無い名前も既定には戻さずそのまま実行先へ渡し") && delegateJa.includes("modelWarning") && delegateJa.includes("Devin") && delegateJa.includes("Antigravity")
-    && delegateEn.includes("passed through unchanged") && delegateEn.includes("modelWarning") && delegateEn.includes("Devin") && delegateEn.includes("Antigravity")
-    && !delegateJa.includes("当たらない名前は既定に戻さずエラーにし") && !delegateEn.includes("matches nothing is an error"));
+  const modelJa = props(toolsJa).model.description, modelEn = props(toolsEn).model.description;
+  t.ok("固定の委譲の model の説明: 一覧に無い名前はエラーではなくそのまま渡し、注意とバックエンドごとの差を書く",
+    modelJa.includes("一覧に無い名前も既定には戻さずそのまま実行先へ渡し") && modelJa.includes("modelWarning") && modelJa.includes("Devin") && modelJa.includes("Antigravity")
+    && modelEn.includes("passed through unchanged") && modelEn.includes("modelWarning") && modelEn.includes("Devin") && modelEn.includes("Antigravity")
+    && !modelJa.includes("当たらない名前は既定に戻さずエラーにし") && !modelEn.includes("matches nothing is an error")
+    && !delegateJa.includes("modelWarning") && !delegateEn.includes("modelWarning"));
   t.ok("pleiad_task_send の説明にも、モデル変更は一覧で断らず実行先が判断することが載る",
     sendJa.includes("一覧に無い名前は断らずそのまま実行先へ渡す") && sendEn.includes("not in the list is passed through unchanged"));
   for (const locale of ['ja', 'en']) {
@@ -62,10 +69,10 @@ export default async function (t) {
   const PICKS = { ja: /省(くと|けば)、?\s*Pleiad が|自動の選択|backend を省いた pleiad_delegate|特定の委譲先が要るときだけ/,
     en: /omit backend, Pleiad|backend is omitted, Pleiad|[Aa]utomatic selection|without backend (skips|will)|only when a specific target/ };
   // 無効のときに言うこと（backend は必須・設定で無効・省くと失敗）
-  const MUST = { ja: { instructions: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。kind（仕事の種類）と backend（fake, codex）は必ず書く。",
-    pleiad_delegate: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。kind と backend は必ず書く。" },
-  en: { instructions: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails). Always give kind (the kind of work) and backend (fake, codex).",
-    pleiad_delegate: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails). Always give kind and backend." } };
+  const MUST = { ja: { instructions: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。backend（fake, codex）を書いて委譲先を決める。",
+    pleiad_delegate: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。" },
+  en: { instructions: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails). Give backend (fake, codex) to choose the target.",
+    pleiad_delegate: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails)." } };
   const sentences = (lng, s) => s.split(lng === "ja" ? "。" : /(?<=[.;]) /).map(x => x.trim()).filter(Boolean);
   for (const lng of ["ja", "en"]) {
     const two = ["fake", "codex"], vars = { backends: "fake, codex" };
@@ -126,19 +133,28 @@ export default async function (t) {
   try {
     const origin = `http://127.0.0.1:${switchServer.address().port}`;
     const list = async c => (await (await fetch(c.url, { method: "POST", headers: { ...c.headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).json()).result.tools;
-    const texts = async c => { const tools = await list(c); return JSON.stringify([c.instructions, ...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
+    const texts = async c => { const tools = await list(c); return JSON.stringify([...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
     const expected = (lng, on) => { const tools = agentTools(lng, [], ["fake", "codex"], undefined, on);
-      return JSON.stringify([agentInstructions(lng, ["fake", "codex"], on), ...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
+      return JSON.stringify([...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
     for (const lng of ["ja", "en"]) {
       routingOn = true;
       const c = switching.open({ origin, owner: () => "owner", locale: lng });
       const first = await texts(c);
       routingOn = false;
+      // ツールの定義は橋を開いた時に固定する（途中で変わるとプロンプトのキャッシュと前のターンの思考が捨てられる）。instructions は読むたびに橋から引く
+      // （サーバーが会話の最初の文に固定して渡し、変わったことは次の発言の末尾の知らせにする。core/prompt-freeze.mjs）
       const off = await texts(c);
+      const liveOff = c.instructions;
       routingOn = true;
       const back = await texts(c);
-      t.ok(`${lng} の会話の橋: 自動選択を途中で無効にすると、次に読んだ時から無効の文になり、戻すと元の文と同じ`, first === expected(lng, true) && off === expected(lng, false) && back === first && off !== first,
+      t.ok(`${lng} の会話の橋: 自動選択を途中で無効にしても、ツールの定義は開いた時のまま（1 バイトも変わらない）`, first === expected(lng, true) && off === first && back === first,
         JSON.parse(off)[0].slice(0, 160));
+      t.ok(`${lng} の会話の橋: instructions は読んだ時の設定の文で、戻すと元の文と同じ`, liveOff === agentInstructions(lng, ["fake", "codex"], false) && c.instructions === agentInstructions(lng, ["fake", "codex"], true));
+      routingOn = false;
+      const reopened = switching.open({ origin, owner: () => "owner", locale: lng });
+      t.ok(`${lng} の会話の橋: 開き直した橋は今の設定の文で固定する`, await texts(reopened) === expected(lng, false));
+      routingOn = true;
+      reopened.close();
       c.close();
     }
     // Antigravity の中継の口（briefUrl）: pleiad_delegate の説明だけ短い文になり、全文は delegateGuide で発言の前に足す。
@@ -150,10 +166,13 @@ export default async function (t) {
       const c = switching.open({ origin, owner: () => "owner", locale: lng });
       const full = await list(c), brief = await list({ ...c, url: briefUrl(c.url) });
       const delegate = tools => tools.find(x => x.name === "pleiad_delegate");
-      t.ok(`${lng}: 短い口の pleiad_delegate は短い説明で、引数とほかのツールは同じ`, delegate(brief).description === agentT(lng, "bridge.briefDelegate")
-        && JSON.stringify(brief.map(x => [x.name, x.inputSchema])) === JSON.stringify(full.map(x => [x.name, x.inputSchema]))
+      const plain = schema => JSON.parse(JSON.stringify(schema, (k, v) => (k === "description" && typeof v === "string" ? undefined : v)));
+      t.ok(`${lng}: 短い口の pleiad_delegate は短い説明で、引数は説明を除いて同じ、ほかのツールは同じ`, delegate(brief).description === agentT(lng, "bridge.briefDelegate")
+        && JSON.stringify(brief.map(x => [x.name, plain(x.inputSchema)])) === JSON.stringify(full.map(x => [x.name, plain(x.inputSchema)]))
+        && Object.values(delegate(brief).inputSchema.properties).every(p => p.description === undefined)
         && JSON.stringify(brief.filter(x => x.name !== "pleiad_delegate")) === JSON.stringify(full.filter(x => x.name !== "pleiad_delegate")), delegate(brief).description.slice(0, 80));
-      t.ok(`${lng}: delegateGuide は pleiad_delegate の説明の全文（kind の一覧を含む）`, c.delegateGuide === delegate(full).description && c.delegateGuide.includes("- investigate: "));
+      t.ok(`${lng}: delegateGuide は pleiad_delegate の説明の全文（kind の一覧を含む）に、引数ごとの説明を続けたもの`, c.delegateGuide.startsWith(delegate(full).description + "\n") && c.delegateGuide.includes("- investigate: ")
+        && Object.entries(delegate(full).inputSchema.properties).every(([k, p]) => c.delegateGuide.includes(`- ${k}: ${p.description}`)));
       const sizes = [true, false].map(on => bytes(agentTools(lng, [{ name: "studio", online: true }], ["claude", "codex", "antigravity", "opencode", "devin", "grok", "pleiad-agent"], undefined, on, false, true).find(x => x.name === "pleiad_delegate")));
       t.ok(`${lng}: 短い pleiad_delegate は説明と引数の定義を合わせて 1,200 バイト以内`, sizes.every(n => n <= 1200), sizes.join(", "));
       c.close();

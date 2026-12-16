@@ -9,6 +9,8 @@
 //     要約なら会話の長さによらず、1 回の費用がほぼ一定になる
 // 返りを読む・切る・作りかけを止めるのはここ（バックエンドに依らない）。前後を作るのは core/server.mjs（suggestAfterTurn）。
 
+import { agentT } from './i18n.mjs';
+
 /** 候補の上限（字）。Codex の TUI の予測と同じ */
 export const SUGGESTION_MAX = 240;
 /** 作り始めてから諦めるまで */
@@ -20,22 +22,15 @@ const GIST_LAST_REPLY_CHARS = 4_000;
 const GIST_TOTAL_CHARS = 12_000;
 
 const SCHEMA = { type: 'object', properties: { suggestion: { type: ['string', 'null'] } }, required: ['suggestion'], additionalProperties: false };
+const ACTION_SCHEMA = { type: 'object', properties: { suggestion: { type: ['string', 'null'] }, action: { type: ['string', 'null'] } }, required: ['suggestion', 'action'], additionalProperties: false };
 
-// モデルへの指示。会話の言語に依らず英語で渡し、候補は利用者の書く言語で作らせる（画面の文言ではないので辞書に置かない）。
+/** 返りの形（Claude の構造化出力に渡す。suggestionPrompt と同じ options） */
+export function suggestionSchema({ action = false } = {}) {
+  return action ? ACTION_SCHEMA : SCHEMA;
+}
+
+// モデルへの指示は辞書（agent:prompts.suggest.*）に置く。会話の言語に依らず英語（agentT('en')）で渡し、候補は利用者の書く言語で作らせる。
 // 本文は Codex の TUI の予測の指示（codex-rs/tui/assets/prompt_suggestion.txt。openai/codex #47911）に、要約で渡すことを足したもの
-const INSTRUCTION = [
-  'This is an app-generated request for a suggested next user message. The user did not write this message.',
-  '',
-  "Your suggestion will appear in the user's empty message composer. They can accept it, edit it, or ignore it; it will not be sent automatically.",
-  '',
-  'Below is the recent part of a conversation between the user and an AI agent, oldest first. The last entry is the agent\'s latest reply.',
-  '',
-  "Predict this user's next message from the conversation. Before choosing a new content question, consider whether they want an operation on material already produced. The object may be the assistant's own answer, a draft, a list, a comparison, or an external artifact. They may want to reuse it in a different form, make it easier to read or copy, obtain more items of the same kind, retry an earlier response after discussing its flaw, or make one precise change. Choose such a move only when the user's purpose, prior reactions, or intended use supports it. Preserve the actual object and requested deliverable; an adjacent explanation or extra content is a different action. If no transformation is supported, choose the strongest grounded question, reply, or continuation. Keep the necessary linked requirements, without inventing observations or a new agenda.",
-  '',
-  `Write it in the language the user writes in. Set suggestion to exactly one natural message in the user's voice, one line, at most ${SUGGESTION_MAX} characters. No alternatives or explanation. Prefer a grounded prediction; use null only if every concrete next move is arbitrary. Do not use any tools.`,
-  '',
-  `Return only JSON matching this schema: ${JSON.stringify(SCHEMA)}.`,
-].join('\n');
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
@@ -61,11 +56,9 @@ export function suggestionGist(messages) {
 
 /** モデルへ渡す 1 通（指示 + 要約） */
 export function suggestionPrompt(gist, { action = false } = {}) {
-  const instruction = action ? INSTRUCTION.replace(
-    `Return only JSON matching this schema: ${JSON.stringify(SCHEMA)}.`,
-    'Address the same bot without an @mention. Add an action phrase in the same language (at most 60 characters), without repeating the bot name. In English it follows "Ask [bot] to", so start with a bare verb. In Japanese it follows the bot name marked as the recipient, so use the morau form. Return only JSON with "suggestion" and "action".',
-  ) : INSTRUCTION;
-  return `${instruction}\n\n<conversation>\n${gist}\n</conversation>`;
+  const head = agentT('en', 'prompts.suggest.head', { max: SUGGESTION_MAX });
+  const tail = action ? agentT('en', 'prompts.suggest.action') : agentT('en', 'prompts.suggest.schema', { schema: JSON.stringify(SCHEMA) });
+  return `${head}\n\n${tail}\n\n<conversation>\n${gist}\n</conversation>`;
 }
 
 /**

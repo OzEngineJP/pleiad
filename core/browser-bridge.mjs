@@ -3,6 +3,7 @@
 // hand_to_user・close_browser_window と、useProfiles で登録するプロフィールの一覧・切り替え、useDownloads で登録するダウンロードの一覧を載せる。
 import { claimToken } from './mcp-token.mjs';
 import { agentT } from './i18n.mjs';
+import { withElapsed } from './execution-budget.mjs';
 import { HANDOFF_REASONS } from './chrome/handoff.mjs';
 import { DOWNLOAD_WAIT_MAX_SECONDS } from './chrome/downloads.mjs';
 
@@ -200,9 +201,9 @@ export function createBrowserBridge({ handoffs = null, closeWindow = null, fillS
     useDownloads(adapter) { downloads = adapter ?? null; },
     // token は開き直す口の値（省略なら新しく作る。形が違う・使用中なら投げる）。
     // owner は呼び出しの時点の会話を返す: { sessionId, signal, waitSliceMs? }（ターンが無ければ投げる。pleiad_computer の owner と同じ）
-    open({ origin, owner, locale, token: fixed }) {
+    open({ origin, owner, locale, token: fixed, elapsed = null }) {
       const token = claimToken(bindings, fixed);
-      bindings.set(token, { owner, locale });
+      bindings.set(token, { owner, locale, elapsed });
       return { url: origin + BROWSER_MCP_PATH, headers: { Authorization: `Bearer ${token}` }, close: () => bindings.delete(token) };
     },
     async handle(req, res) {
@@ -227,7 +228,7 @@ export function createBrowserBridge({ handoffs = null, closeWindow = null, fillS
       if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: BROWSER_SERVER, version: '1.0.0' } };
       else if (m.method === 'ping') result = {};
       else if (m.method === 'tools/list') result = { tools: handoffs ? [...browserTools(locale), ...(fillSecret ? [fillSecretTool(locale)] : [])] : [] };   // Chrome の層が無いホストは載せない
-      else if (m.method === 'tools/call') result = await callTool(binding, m.params);
+      else if (m.method === 'tools/call') result = withElapsed(await callTool(binding, m.params), binding.elapsed?.() ?? null);   // 実行の予算: 結果の末尾に経過の 1 行
       else return reply(200, { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
       if (m.method === 'tools/list' && handoffs && profiles) result = { tools: [...result.tools, ...profileTools(locale)] };
       if (m.method === 'tools/list' && handoffs && downloads) result = { tools: [...result.tools, ...downloadTools(locale)] };

@@ -59,6 +59,11 @@ export function taskListEntry(row) {
     ...(accountLabel ? { accountLabel } : {}),
     ...(endpoint ? { endpoint, ...(endpointLabel ? { endpointLabel } : {}) } : {}),
     updatedAt: row?.updatedAt ?? null,
+    // 経過と期限（期限と速さは pleiad_delegate で渡したときだけ。残りは動いている間だけ）
+    ...(Number.isFinite(row?.elapsedMinutes) ? { elapsedMinutes: row.elapsedMinutes } : {}),
+    ...(row?.pace ? { pace: row.pace } : {}),
+    ...(Number.isFinite(row?.deadlineMinutes) ? { deadlineMinutes: row.deadlineMinutes, deadlineAt: row.deadlineAt ?? null, overdue: row.overdue === true,
+      ...(Number.isFinite(row.deadlineLeftMinutes) ? { deadlineLeftMinutes: row.deadlineLeftMinutes } : {}) } : {}),
     ...(row?.host ? { host: row.host?.name ?? row.host } : {}),
     ...(row?.cancelPending ? { cancelPending: true } : {}),
     ...(row?.rejectionCount ? { rejectionCount: row.rejectionCount } : {}),

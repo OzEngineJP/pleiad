@@ -26,6 +26,16 @@ async function until(check, label) {
   }
 }
 
+// 再起動後も Chrome 非対応と答える。応答がないと確認待ちになり、ブラウザーの指示が新たに付く。
+function desktopLink({ pipe, secret }) {
+  const link = createServerLink({ pipe, secret, appVersion: '0.0.1' });
+  link.on('message', m => {
+    if (m.type === 'chrome-os-ready-request') link.postMessage({ type: 'chrome-os-ready', supported: false, reason: 'platform' });
+    if (m.type === 'secret') link.postMessage({ type: 'secret', id: m.id, ok: true, value: { available: false, backend: 'none' } });
+  });
+  return link;
+}
+
 function holderCommandLine(pid) {
   if (process.platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) return '';
   const script = `$p=Get-CimInstance Win32_Process -Filter \"ProcessId = ${pid}\"; if($p){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p.CommandLine))}`;
@@ -64,8 +74,7 @@ export default async function (t) {
       holderPid = found.pid; found.client.close();
       a = await startServer({ env, dataDir, timeoutMs: 60_000 });
       const info = await until(() => { const x = readLinkInfo(dataDir); return x?.pid === a.child.pid && x; }, 'main link');
-      link = createServerLink({ pipe: info.pipe, secret: info.secret, appVersion: '0.0.1' });
-      link.on('message', m => { if (m.type === 'chrome-os-ready-request') link.postMessage({ type: 'chrome-os-ready', supported: false, reason: 'platform' }); if (m.type === 'secret') link.postMessage({ type:'secret', id:m.id, ok:true, value:{ available:false, backend:'none' } }); });
+      link = desktopLink(info);
       await link.connect();
       ca = await open({ port: a.port, token: a.token, autoAllow: true });
       for (const account of accounts) {
@@ -85,8 +94,7 @@ export default async function (t) {
       ca.close(); ca = null;
       b = await startServer({ env: { ...env, PLEIAD_TOKEN: a.token, PLEIAD_PORT: String(a.port) }, dataDir, timeoutMs: 60_000 });
       const nextInfo = await until(() => { const x = readLinkInfo(dataDir); return x?.pid === b.child.pid && x; }, 'new main link');
-      nextLink = createServerLink({ pipe: nextInfo.pipe, secret: nextInfo.secret, appVersion: '0.0.1' });
-      nextLink.on('message', m => { if (m.type === 'secret') nextLink.postMessage({ type:'secret', id:m.id, ok:true, value:{ available:false, backend:'none' } }); });
+      nextLink = desktopLink(nextInfo);
       await nextLink.connect();
       cb = await open({ port: b.port, token: a.token, autoAllow: true });
       for (let i = 0; i < ids.length; i++) await gates.open(`account-${i}`);
@@ -102,7 +110,11 @@ export default async function (t) {
       for (let i = 0; i < ids.length; i++) {
         const result = await cb.runTurn({ sessionId: ids[i], prompt: backend === 'opencode' ? 'account-env' : 'hello after restart' });
         assert.equal(result.outcome, 'ok', b.tail(20));
-        if (backend === 'opencode') assert.equal(JSON.parse(result.events.filter(e => e.type === 'text.delta').map(e => e.text).join('')).accountId, accounts[i].id);
+        if (backend === 'opencode') {
+          const reply = result.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
+          assert.doesNotMatch(reply, /<pleiad-inner kind="tail"/, '再起動だけでは変更の知らせを付けない');
+          assert.equal(JSON.parse(reply).accountId, accounts[i].id);
+        }
       }
       if (backend === 'codex') {
         const calls = (await fs.readFile(path.join(scratch, 'codex.log'), 'utf8')).trim().split('\n').map(JSON.parse);
@@ -110,6 +122,7 @@ export default async function (t) {
         for (const account of accounts) {
           const starts = calls.filter(c => c.method === 'turn/start' && c.threadId && !c.ephemeral && path.resolve(c.home) === path.resolve(account.dir));
           assert.equal(starts.length, 3, 'initial, adopted and subsequent turn use the same account home');
+          assert.equal(starts.at(-1).input, 'hello after restart', '再起動だけでは変更の知らせを付けない');
           assert.equal(new Set(starts.map(c => c.pid)).size, 1, 'the original app-server survives restart');
           homes.add(starts[0].home);
         }

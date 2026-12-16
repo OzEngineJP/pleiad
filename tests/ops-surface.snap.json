@@ -2711,7 +2711,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "65eb130b7805"
+      "input": "3cc0d64f7e24"
     },
     {
       "id": "delegation.hostView",
@@ -2794,6 +2794,26 @@
       },
       "legacyCommand": "delegationRouting",
       "input": "e7f5ed427e6d"
+    },
+    {
+      "id": "delegation.stats",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "delegation",
+            "stats"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "3a7d4d1affe1"
     },
     {
       "id": "delegation.status",
@@ -7757,6 +7777,11 @@
     {
       "id": "delegation.routing",
       "path": "delegation routing",
+      "positional": []
+    },
+    {
+      "id": "delegation.stats",
+      "path": "delegation stats",
       "positional": []
     },
     {

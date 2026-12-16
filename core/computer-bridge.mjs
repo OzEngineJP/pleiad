@@ -3,6 +3,7 @@
 // 撮影と入力は Electron の main（driver 越し）が行い、ここは MCP の面・アプリの承認・ロック・止めた印・スクショの保存だけを持つ。
 import { claimToken } from './mcp-token.mjs';
 import { agentT } from './i18n.mjs';
+import { withElapsed } from './execution-budget.mjs';
 import { computerTools, COMPUTER_TOOL_NAMES, LOCKING, untilSeconds, UNTIL_GRACE_MS } from './computer-use/tools.mjs';
 import { createActions, ToolFail } from './computer-use/actions.mjs';
 import { computerMarker } from './computer-use/display.mjs';
@@ -122,11 +123,11 @@ export function createComputerBridge({ driver, lock, shots, access, askPermissio
      * agent は { id, label }（オーバーレイのピルと承認カードの名前。関数でもよい）。delivery はバックエンドの capabilities.computerUse。
      * token は開き直す口の値（省略なら新しく作る。形が違う・使用中なら投げる）
      */
-    open({ origin, owner, locale, agent, delivery, token: fixed }) {
+    open({ origin, owner, locale, agent, delivery, token: fixed, elapsed = null }) {
       const token = claimToken(bindings, fixed);
       const d = { ...DEFAULT_DELIVERY, ...(delivery && typeof delivery === 'object' ? delivery : {}) };
       // shot: その会話で最後に撮った全画面の撮影（座標の基準）。display: 切り替えた対象（番号）。known: 見たアプリの id -> 情報
-      const binding = { owner, locale, agent, delivery: d, shot: null, display: null, pressed: false, known: new Map(), turns: new Set() };
+      const binding = { owner, locale, agent, delivery: d, elapsed, shot: null, display: null, pressed: false, known: new Map(), turns: new Set() };
       bindings.set(token, binding);
       return {
         url: origin + COMPUTER_MCP_PATH,
@@ -161,6 +162,7 @@ export function createComputerBridge({ driver, lock, shots, access, askPermissio
         const args = m.params?.arguments ?? {};
         // 引数の形が object でなければここで断る。知らない引数・型の違いは callTool が invalid にする（黙って捨てない）
         result = !args || typeof args !== 'object' || Array.isArray(args) ? plain(locale, agentT(locale, 'computer.errors.invalid', {})) : await callTool(binding, m.params?.name, args);
+        result = withElapsed(result, binding.elapsed?.() ?? null);   // 実行の予算: 結果の末尾に経過の 1 行
       } else return reply(200, { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
       reply(200, { jsonrpc: '2.0', id: m.id, result });
     },

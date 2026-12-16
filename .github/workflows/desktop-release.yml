@@ -55,9 +55,13 @@ jobs:
       PLY_WINDOWS_SIGNING: ${{ vars.PLY_WINDOWS_SIGNING || 'pfx' }}
       PLY_WIN_PUBLISHER: ${{ vars.PLY_WIN_PUBLISHER }}
       PLY_WIN_CERTIFICATE_SHA1: ${{ vars.PLY_WIN_CERTIFICATE_SHA1 }}
-      PLY_AZURE_ENDPOINT: ${{ vars.PLY_AZURE_ENDPOINT }}
-      PLY_AZURE_ACCOUNT: ${{ vars.PLY_AZURE_ACCOUNT }}
-      PLY_AZURE_PROFILE: ${{ vars.PLY_AZURE_PROFILE }}
+      PLEIAD_AZURE_ENDPOINT: ${{ vars.PLEIAD_AZURE_ENDPOINT }}
+      PLEIAD_AZURE_ACCOUNT: ${{ vars.PLEIAD_AZURE_ACCOUNT }}
+      PLEIAD_AZURE_PROFILE: ${{ vars.PLEIAD_AZURE_PROFILE }}
+      # 過去のタグを再ビルドするとき、その版の release-signing.cjs は旧名を読む。
+      PLY_AZURE_ENDPOINT: ${{ vars.PLEIAD_AZURE_ENDPOINT }}
+      PLY_AZURE_ACCOUNT: ${{ vars.PLEIAD_AZURE_ACCOUNT }}
+      PLY_AZURE_PROFILE: ${{ vars.PLEIAD_AZURE_PROFILE }}
       # PLY_WINDOWS_SIGNING=none（無署名）では、Windows に署名の秘密を渡さない（scripts/release-signing.cjs は渡されると止まる）
       AZURE_TENANT_ID: ${{ matrix.os == 'windows-latest' && vars.PLY_WINDOWS_SIGNING != 'none' && secrets.AZURE_TENANT_ID || '' }}
       AZURE_CLIENT_ID: ${{ matrix.os == 'windows-latest' && vars.PLY_WINDOWS_SIGNING != 'none' && secrets.AZURE_CLIENT_ID || '' }}
