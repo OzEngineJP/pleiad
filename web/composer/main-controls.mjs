@@ -523,12 +523,11 @@ export function createMainControls(ports) {
           backendUsage: (id) => (host ? null : weekUsage(ports.usageSource.get(id)?.quota, "")),
           // 一覧のほかのエージェントがアカウントを登録しているか（登録していれば棒はアカウントの行だけ。今のエージェントは accounts で決まる）
           backendHasAccounts: (id) => !host && ports.accountList(id).length > 0,
-          // エージェントが 1 つしか無ければ選ぶ口を出さない
-          backendSwitchable: backends.length > 1,
+          // 過去の会話で使ったエージェントが無ければ、候補が 1 つでも切り替えられる
+          backendSwitchable: backends.some(b => b.id !== bid),
           autoPick: choice.autoPick,
           agentView: (id) => {
             const b = backends.find((x) => x.id === id);
-            if (b?.requiresPlusSignIn) return { usable: false, status: t('settings.agents.loggedOut') };
             if (!b) return null;
             // ほかのホストのログインの状態は、そのホストが確かめたもの（ログインはそのホストの PC でする）
             return hostRows ? hostRows.condensed({ id: b.id, label: b.label, capabilities: b.capabilities }) : ports.agentRows.condensed(ports.rowAgent(b));

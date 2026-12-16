@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { installFakePlusModels, startFakePlus } from './fake-plus.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -24,4 +25,16 @@ export async function startPleiadAgentFixture(options, { packagedRoot } = {}) {
       PLEIAD_AGENT_API_KEY: options?.token ?? '',
     },
   };
+}
+
+export async function cloudModel(baseUrl, key) {
+  const plus = await startFakePlus();
+  const runtime = { tenantId: '11111111-1111-4111-8111-111111111111',
+    cloudHostId: '22222222-2222-4222-8222-222222222222', generation: 2, token: 'r'.repeat(43) };
+  installFakePlusModels(plus, { upstream: baseUrl + '/chat/completions', upstreamKey: key, runtime });
+  return { close: plus.close, env: {
+    PLEIAD_KIND: 'cloud', PLEIAD_PLUS_API: plus.url,
+    PLEIAD_CLOUD_RUNTIME_TOKEN: runtime.token, PLEIAD_CLOUD_TENANT_ID: runtime.tenantId,
+    PLEIAD_CLOUD_HOST_ID: runtime.cloudHostId, PLEIAD_CLOUD_GENERATION: String(runtime.generation),
+  } };
 }

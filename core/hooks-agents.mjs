@@ -32,7 +32,6 @@ const GROUPS = ['ply', 'own', 'place', 'root', 'admin'];
 const ORDER = [CLAUDE, CODEX, AGY, 'opencode', DEVIN, GROK]; // backend-allow: 一覧の列の並び（外部 MCP の一覧と同じ）
 // 列の短い名前（エージェントの記述の shortLabel）。画面の短い名前は有効なエージェントの分しか届かないので、使っていないエージェントの列も短い名前で出せるよう一覧に載せる
 const COLUMNS = () => [...ORDER.filter(a => UNIFY_TARGETS.includes(a)), ...UNIFY_TARGETS.filter(a => !ORDER.includes(a))];
-const COLUMN_LABELS = () => Object.fromEntries(COLUMNS().map(a => [a, agentPresentation(a).shortLabel ?? a]));
 const KEY_RE = /^(?:h-[0-9a-f]{12}|hk-[0-9a-f]{16}|ws:hooks)$/;
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const refuse = (key, params = {}) => Object.assign(new Error(t(key, params)), { code: 'HOOKS_REFUSED' });
@@ -777,8 +776,10 @@ export function agentsFromLegacy({ config, rows, platform = process.platform, no
  * deps: { dataDir, hooksConfig, plyHooks, platform, findNode, grokHome, codexTrust(report, cwd)（一覧のときだけ。ターンでは呼ばない）, now,
  *         scanRoots(cwd) → { user: [絶対パス], directory: [絶対パス] }（追加の探索フォルダー。設定 › プラグインの hooks のルート。無ければ読まない） }
  */
-export function createHooksAgents({ dataDir, hooksConfig, plyHooks, platform = process.platform, findNode = async () => null,
+export function createHooksAgents({ dataDir, hooksConfig, plyHooks, registered = () => true, platform = process.platform, findNode = async () => null,
   grokHome = process.env.GROK_HOME || path.join(os.homedir(), '.grok'), codexTrust = null, now = () => new Date(), scanRoots = null }) {
+  const agents = COLUMNS().filter(registered);
+  const labels = Object.fromEntries(agents.map(a => [a, agentPresentation(a).shortLabel ?? a]));
   const file = path.join(dataDir, FILE_NAME);
   let queue = Promise.resolve();
   const run = fn => { const next = queue.catch(() => {}).then(fn); queue = next; return next; };
@@ -1305,7 +1306,7 @@ export function createHooksAgents({ dataDir, hooksConfig, plyHooks, platform = p
     catch (e) {
       // 読めない: 投げずに、画面が直す操作（hooks.repair・hooks.resetAgents）を出せる形で返す。止めたはずの Hook が動かないよう、会話は断ったまま
       if (e.code !== 'UNREADABLE') throw e;
-      return { unreadable: true, error: e.message, repair: ['hooks.repair', 'hooks.resetAgents'], agents: COLUMNS(), labels: COLUMN_LABELS(),
+      return { unreadable: true, error: e.message, repair: ['hooks.repair', 'hooks.resetAgents'], agents, labels,
         adopted: true, revision: '', cwd, place: null, skipFrom: null, compat: null, compatFrom: null, grok: null, claudeAllOff: false, trustPending: false, groups: [], groupRows: [],
         changes: 0, places: [], rows: [], orphans: [] };
     }
@@ -1366,7 +1367,7 @@ export function createHooksAgents({ dataDir, hooksConfig, plyHooks, platform = p
       }
       return out;
     });
-    return { agents: COLUMNS(), labels: COLUMN_LABELS(), adopted: v.adopted, revision: v.revision, cwd,
+    return { agents, labels, adopted: v.adopted, revision: v.revision, cwd,
       place: eff.agentsFrom ? v.state.places[eff.agentsFrom].path : null, skipFrom: eff.skipFrom ? v.state.places[eff.skipFrom].path : null,
       compat: s.compat, grok: inv.grokEnv, claudeAllOff: inv.claudeAllOff, trustPending: inv.report.trustPending === true,
       compatFrom: { grok: pathOf(eff.compatFrom.grok), devin: pathOf(eff.compatFrom.devin) },

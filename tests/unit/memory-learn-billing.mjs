@@ -75,7 +75,7 @@ export default async function (t) {
   try {
     const rows = [
       { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
-      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'pleiad-agent' }) },
     ];
     const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
     const channels = createChannelService({ dir: path.join(dir, 'channels') });
@@ -117,6 +117,7 @@ export default async function (t) {
     const orgCall = learnerCalls.find((call) => call.billing?.tenantId === W_ORG);
     const personalCall = learnerCalls.find((call) => call.billing && Object.hasOwn(call.billing, 'tenantId') && call.billing.tenantId === null);
     assert.ok(orgCall, '組織の bot の整理に組織の tenantId を付ける');
+    assert.equal(personalCall.backend.id, 'fake', 'PC で登録されていない学習先は飛ばす');
     assert.ok(personalCall, '個人の bot の整理にも billing を付け、tenantId は null のまま');
     assert.deepEqual(orgCall.billing, { tenantId: W_ORG, purpose: 'conversation', source: 'internal' });
     assert.deepEqual(personalCall.billing, { tenantId: null, purpose: 'conversation', source: 'internal' });

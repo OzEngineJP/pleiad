@@ -519,8 +519,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   // 記憶の整理の AI の料金は、整理する bot のワークスペースが払う（pulse・threadCwd と同じ形）。
   // 払い先・接続先の違う bot を 1 回の呼び出しに混ぜられないので、夜の整理も振り分けも払い先と接続先ごとに分ける。
   const billingKey = (billing) => billing.unavailable === true ? 'unavailable' : recordWorkspace({ workspaceId: billing.tenantId });
-  const defaultBackendId = (prefs) => prefs.backend || host.listBackends()[0]?.id || '';
-  const backendOfBot = (prefs, botId = null) => (prefs.learnBots ? (botId ? prefs.learnBots.get(botId)?.backend : '') || '' : prefs.memoryLearnBackend || '');
+  const defaultBackendId = (prefs) => host.getBackend(prefs.backend)?.id || host.listBackends()[0]?.id || '';
+  const backendOfBot = (prefs, botId = null) => host.getBackend(prefs.learnBots ? prefs.learnBots.get(botId)?.backend : prefs.memoryLearnBackend)?.id || '';
   const backendIdOf = (prefs, botId = null) => backendOfBot(prefs, botId) || defaultBackendId(prefs);
   // 自動切り替えは bot ごとに候補が違う。払い先の断り・旧カーソルの鍵は変えず、整理する組だけ分ける。
   const switches = (prefs, botId) => host.botSlots && prefs.learnBots && !backendOfBot(prefs, botId);
@@ -801,7 +801,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    */
   async function askBackend(prompt, prefs, guard = null, kind = 'learner', billing = null, bot = null) {
     const slots = host.botSlots;
-    if (!slots || !bot || bot.memory?.backend || prefs.memoryLearnBackend) return askFixed(prompt, prefs, guard, kind, billing);
+    if (!slots || !bot || host.getBackend(bot.memory?.backend) || host.getBackend(prefs.memoryLearnBackend)) return askFixed(prompt, prefs, guard, kind, billing);
     const rejected = Object.create(null);
     const holds = [];
     const unusable = [];
@@ -885,11 +885,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
 
   /** 枠を 1 つに決めた呼び出し（設定の接続先・owner が無いとき・host.botSlots が無いとき）。切り替えない。上限は `learner turn: limited` にそろえる */
   async function askFixed(prompt, prefs, guard = null, kind = 'learner', billing = null) {
-    const backendId = prefs.memoryLearnBackend || prefs.backend || host.listBackends()[0]?.id;
+    const backendId = host.getBackend(prefs.memoryLearnBackend)?.id || defaultBackendId(prefs);
     const backend = host.getBackend(backendId);
     if (!backend) throw new Error(`learner backend unavailable: ${backendId}`);
     const cwd = os.homedir();
-    const sameBackend = !prefs.memoryLearnBackend || prefs.memoryLearnBackend === prefs.backend;
+    const sameBackend = backendId === prefs.backend;
     const model = await host.resolveModel(null, prefs.backends?.[backendId]?.model || (sameBackend ? prefs.model : undefined), backend, cwd, '');
     const effort = await host.resolveEffort(null, prefs.backends?.[backendId]?.effort || (sameBackend ? prefs.effort : undefined), backend, model, cwd, null);
     const modes = backend.modes();

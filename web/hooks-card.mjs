@@ -4,6 +4,7 @@
 //   行の詳細（peekHook）: 出どころ・定義の単位・状態と、伏せ字の定義。Antigravity は名前単位の enabled のスイッチも詳細に置く
 // 追加・編集のシート（openHookSheet）は command 型だけ。書く前に、書き先ごとの差分を確かめる（書き直しが要る TOML はそこで許可を取る）。
 import { el, dialogCloseButton } from './dom.mjs';
+import { agentLabel as hostLabel } from './agent-brands.mjs';
 import { t } from './i18n.mjs';
 import { codeBlock } from './render.mjs';
 import { copyIcon } from './icons.mjs';
@@ -13,10 +14,7 @@ import { openDialog, closeDialog } from './motion.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
 
 export const HOOK_AGENTS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['antigravity', 'Antigravity']];
-/** Pleiad がそろえるときの渡し先（ネイティブの Hooks の表を持たず、Pleiad が Claude Code の形を真似て渡す Devin CLI・OpenCode・Grok Build を足す。core/hooks-config.mjs の UNIFY_TARGETS） */
-// backend-allow: 渡し先の名前の表（core/hooks-config.mjs の UNIFY_TARGETS と同じ並び。ネイティブの Hooks の表 HOOK_AGENTS と同じく画面が持つ）
-export const UNIFY_TARGETS = [...HOOK_AGENTS, ['opencode', 'OpenCode'], ['devin', 'Devin CLI'], ['grok', 'Grok Build'], ['pleiad-agent', 'Pleiad Agent']];
-export const agentLabel = id => UNIFY_TARGETS.find(([k]) => k === id)?.[1] ?? id;
+export const agentLabel = id => hostLabel(id) ?? HOOK_AGENTS.find(([k]) => k === id)?.[1] ?? id;
 // ツールの名前で絞るイベント（シートの matcher の例）
 const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied']);
 
