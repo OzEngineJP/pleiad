@@ -83,6 +83,7 @@ const defs = [
   // ---- 各エージェントの設定ファイル
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One configuration scan with file diagnostics' },
     id: 'hooks.scan', summary: 'agent:ops.hooks.scan.summary', risk: 'read',
     input: z.object({
       cwd,
@@ -96,6 +97,7 @@ const defs = [
   }),
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One hook definition and its keys' },
     id: 'hooks.read',
     summary: 'agent:ops.hooks.read.summary',
     risk: 'read',
@@ -171,6 +173,7 @@ const defs = [
   }),
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Effective hook configuration for one session' },
     id: 'hooks.session', summary: 'agent:ops.hooks.session.summary', risk: 'read', scope: 'session',
     input: z.object({
       sessionId: z.string().max(200).optional().describe(A('sessionId')),
@@ -199,6 +202,7 @@ const defs = [
   }),
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One hook and its targets' },
     id: 'hooks.readPly',
     summary: 'agent:ops.hooks.readPly.summary',
     risk: 'read',
@@ -314,6 +318,7 @@ const defs = [
   // 移行していなければ、今の担当の動きを写した形を返す（押した時点で写して保存する）。押せないセル（mode が toggle でない）は断る
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One configuration matrix across supported agents' },
     id: 'hooks.matrix', summary: 'agent:ops.hooks.matrix.summary', risk: 'read',
     input: z.object({ cwd, trust: z.boolean().optional().describe(D('scan', 'trust')) }),
     output: z.object({ agents: z.array(z.string()), rows: z.array(loose), adopted: z.boolean(), revision: z.string() }).passthrough(),

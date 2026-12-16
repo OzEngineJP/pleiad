@@ -10,8 +10,10 @@ function unwrap(schema) {
   return schema;
 }
 
-export function missing({ id, risk, input, output }) {
+export function missing({ id, risk, input, output, paging }) {
   if (risk !== 'read') return [];
+  // Single records, finite choices and state snapshots explain their scope at the operation.
+  if (typeof paging?.fixed === 'string' && paging.fixed.trim()) return [];
   const result = unwrap(output);
   const fields = result?.shape ?? {};
   if (result?.type !== 'array' && !Object.values(fields).some(field => unwrap(field)?.type === 'array')

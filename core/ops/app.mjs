@@ -91,6 +91,7 @@ export const appOps = [
 
   defineOp({
     whenStopped: 'background',
+    paging: { fixed: 'Current host activity snapshot for shutdown checks' },
     id: 'app.running',
     summary: 'agent:ops.app.running.summary',
     risk: 'read',
@@ -111,6 +112,7 @@ export const appOps = [
 
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One CLI setup command and its arguments' },
     id: 'app.cliSetup',
     summary: 'agent:ops.app.cliSetup.summary',
     risk: 'read',

@@ -501,6 +501,7 @@ export const channelOps = [
     // エージェントに渡した原文（Chats の「エージェントに渡した原文を見る」と同じ）: スレッドの各 bot の会話の履歴から、
     // その投稿を運んだ発言を、包み（<pleiad-channel post="P">・<pleiad-channel-thread>）を分ける前の生の本文で返す。人だけ（画面の道具）
     whenStopped: 'wake',
+    paging: { fixed: 'Delivery status of a single post' },
     id: 'channels.deliveries', summary: D('deliveries', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('deliveries'), postId: postId('deliveries') }),
     output: z.object({ deliveries: z.array(z.object({ botId: z.string(), sessionId: z.string(), at: z.string().nullable(), heard: z.boolean(), text: z.string() })) }),
@@ -698,6 +699,7 @@ export const channelOps = [
 
   defineOp({
     whenStopped: 'background',
+    paging: { fixed: 'Recipients of a single proposed post' },
     id: 'channels.wakePreview', summary: D('wakePreview', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('wakePreview'), threadId: z.string().min(1).nullable().optional().describe(D('wakePreview', 'threadId')), text: z.string().max(LIMITS.text).describe(D('wakePreview', 'text')) }),
     output: z.object({ required: z.boolean(), botIds: z.array(z.string()) }),

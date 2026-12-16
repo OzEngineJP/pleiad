@@ -144,10 +144,21 @@ export function checkVolume(key, name, seen, before, scene, allowed = exceptions
   const { counts, bytes } = deliveries(scene);
   const errors = [];
   let maxBytes = 8192;
-  for (const [kind, n] of Object.entries(counts)) {
+  // 取得がゼロになった種類も、残っている例外から拾う。
+  const kinds = Object.keys(allowed).filter(label => label.startsWith(key + ' ')).map(label => label.slice(key.length + 1));
+  for (const kind of new Set([...Object.keys(counts), ...kinds])) {
+    const n = counts[kind] ?? 0;
     const limit = budget(kind, seen, before, name);
     const label = key + ' ' + kind;
-    const ceiling = Math.max(limit, allowed[label] ?? 0);
+    const previous = allowed[label] ?? 0;
+    const ceiling = Math.max(limit, previous);
+    // 広い画面の初回だけ、起動時の channels.list が 1 回か 2 回（3 回の実測は 164, 164, 82）。
+    // 一覧 1 回分の差だけを認め、間の件数や 82 件未満は見逃さない。
+    const singlePage = label === '1280 open channels' && previous === 164 && n === 82;
+    if (previous && (n <= limit || (n < previous && !singlePage))) {
+      const fix = n <= limit ? '例外を消してください' : '例外を ' + n + ' 件に下げてください';
+      errors.push(label + ': 実測 ' + n + ' 件、許容 ' + limit + ' 件、例外 ' + previous + ' 件。' + fix);
+    }
     maxBytes += ceiling * ({ sessions: 1024, order: 48, channels: 384, threads: 320, tasks: 480, body: 320 }[kind] ?? 640);
     if (n > limit) console.log(label + ': ' + n + ' rows, allowed ' + limit);
     if (n > ceiling) errors.push(`${label}: received ${n} rows, allowed ${limit} (exception ${ceiling}). Fetch only the visible page.`);

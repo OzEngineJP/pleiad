@@ -75,6 +75,7 @@ export const worktreeOps = [
   // ---- 読む。チップと作業場所の面の元（worktreeCheck）
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Conflict check for one proposed worktree' },
     id: 'worktrees.check',
     summary: 'agent:ops.worktrees.check.summary',
     risk: 'read',

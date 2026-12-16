@@ -11,6 +11,9 @@ export default async function (t) {
     input: z.object({ limit: z.number().int().min(1).max(100).optional(), cursor: z.string().optional() }),
     output: z.object({ rows: z.array(z.string()), next: z.string().nullable() }) };
   assert.deepEqual(missing(op), []);
+  const detail = { ...op, input: z.object({}) };
+  assert.deepEqual(missing({ ...detail, paging: { fixed: 'One record' } }), []);
+  assert.deepEqual(missing({ ...detail, paging: { fixed: ' ' } }), ['limit', 'cursor']);
   assert.deepEqual(missing({ ...op, input: z.object({ limit: z.number().int().positive(), all: z.boolean() }),
     output: z.array(z.string()) }), ['limit', 'cursor', 'next', 'all']);
   assert.equal(screen('view.mjs', "request('listMessages', {}); invoke('example.list', { 'all': true });").length, 2);
@@ -30,5 +33,10 @@ export default async function (t) {
   const seen = { chat: [row], child: [], sessions: [], tasks: [] };
   assert.throws(() => checkVolume('sample', 'open', seen, null, scene, {}), /sample body: received 5 rows, allowed 3/);
   assert.throws(() => checkVolume('sample', 'open', seen, null, scene, { 'sample body': 5 }), /tasks: received 1 rows, allowed 0/);
+  const check = requests => checkVolume('sample', 'open', seen, null, { requests, events: [] }, { 'sample body': 403 });
+  assert.throws(() => check([]), /例外を消してください/);
+  assert.throws(() => check([request]), /例外を消してください/);
+  assert.throws(() => check([request, request]), /例外を 4 件に下げてください/);
+  t.ok('取得ゼロ・許容内・超過のまま減少のいずれも例外の更新を求める', true);
   t.ok('同じ行の再送と通知を合計し、閉じた一覧は 0 件にする', true);
 }
