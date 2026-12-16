@@ -2433,6 +2433,9 @@ async function childHostsRecord(sessionId) {
 async function remoteDelegate({ device, requester, args, signal, lng, owner, valid = () => true }) {
   if (!canDelegate(requester.mode)) throw new AgentError('READ_ONLY_MODE', agentT(lng, 'delegation.readOnly'));
   if (!valid()) throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.cutOff'));
+  // 払い先（requester.billing）を載せない古い端末の新しい委譲は、個人への誤請求を避けるため子を作る前に断る。端末の更新が要ると分かる文を返す。
+  // クラウドのホストは端末の値を使わずホストの組織に付けるので断らない（個人・組織・unavailable は載っているので通る。status・send などの既存の子の操作は対象外）
+  if (BOOT_ENV.PLEIAD_KIND !== 'cloud' && !requester.billing) throw new AgentError('UPDATE_REQUIRED', agentT(lng, 'delegation.remote.requesterUpdateRequired'));
   // 依頼元の会話に「子にも許可」の一覧があれば、このホストがそこに入っているか確かめる（送る側の確認とは別に、受ける側でも守る。
   // 一覧の無い依頼は古い端末のもの = 一覧の制限なし）。孫の委譲（A→B→C）は、根の会話の一覧が requester に載って届く
   if (Array.isArray(requester.childHosts)) {
@@ -2447,7 +2450,7 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
   if (clean.isolate !== undefined && typeof clean.isolate !== 'boolean') throw new Error(agentT(lng, 'tasks.isolateInvalid'));
   // 作業場所はホストのパスとホストの規則で解釈する（省けばホストのホーム）。端末の cwd は使わない
   const cwd = path.resolve(os.homedir(), typeof clean.cwd === 'string' && clean.cwd.trim() ? clean.cwd : '.');
-  // 料金の払い先は依頼元の会話のもの（端末が送る。古い端末は送らない = 個人）。難しさの判定と、この後ホストに作る子の会話の作業場所に使う
+  // 料金の払い先は依頼元の会話のもの（端末が送る。載っていない依頼は上で断る。クラウドのホストはホストの組織で null）。難しさの判定と、この後ホストに作る子の会話の作業場所に使う
   const billing = remoteRequesterBilling(requester);
   const routed = await routeDelegation(clean, lng, cwd, owner, billing).catch(err => {
     if (err.code === 'MANAGED_BACKEND_DENIED') throw new AgentError(err.code, err.message);
@@ -10802,7 +10805,7 @@ async function requesterBilling(sessionId) {
 }
 
 /**
- * ほかの端末から任された委譲の、ホストでの払い先（requester.billing）。古い端末は送らないので null（従来どおり個人。ホストに作る子の会話も個人）。
+ * ほかの端末から任された委譲の、ホストでの払い先（requester.billing）。載せない古い端末の委譲は remoteDelegate が先に断る。
  * クラウドのホストは、どの端末からの依頼もそのホストの組織に付ける（ターンの料金と同じ。端末の値で別の組織へ移さない）ので null。
  * 端末の値は払い先の候補でしかない。Plus は券を出すとき、PC の持ち主がその組織のメンバーかを確かめる（メンバーでなければ判定は止まり、難しさは mid）
  */
