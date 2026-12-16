@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 
-// 返信が多いスレッド（50 件ずつ読む）で、上へさかのぼっても返信が消えず、全部読み込めて止まること。
+// 返信が多いスレッドで、上へさかのぼっても返信が消えず、全部読み込めて止まること。
 // bot の返信は道具の呼び出しを 2 つ以上含む（作業ログに「束」ができる）。束は paint の中で別の React の根へ描くので、
 // 古いページの行が新しく並ぶとき（会話の履歴は読み込み済み）に React のコミットの中で作ると、返信の一覧ごと消えて
 // 「前の投稿を読み込んでいます…」だけが残っていた。
-const TURNS = Number(process.env.TURNS ?? 55);   // 返信は TURNS × 2 件（人 + bot）。50 件ずつで 3 ページ以上
+const TURNS = Number(process.env.TURNS ?? 55);   // 返信は TURNS × 2 件（人 + bot）
 const rig = await startRig({ tag: 'channels-thread-older' });
 try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
@@ -52,11 +52,14 @@ try {
     };
   });
   const seen = [await state()];
-  assert.ok(seen[0].olderShown, 'まだ前の投稿がある（最初は 50 件）');
-  for (let step = 0; step < 12; step++) {
+  assert.ok(seen[0].olderShown, 'まだ前の投稿がある');
+  // 追加は最大 4 件。毎回、前より返信が増えたことを確かめてから次のスクロールへ。
+  for (let step = 0; seen.at(-1).rows < total; step++) {
+    const before = seen.at(-1).rows;
     await page.evaluate(() => { document.querySelector('#chThread .th-log').scrollTop = 0; });
-    await page.waitForTimeout(700);
+    await page.waitForFunction(n => document.querySelectorAll('#chThread .th-replies [data-post-id]').length > n, before);
     const s = await state();
+    assert.ok(s.rows > before && s.rows <= before + 4, '上端で 1〜4 件ずつ足す');
     seen.push(s);
     console.log('step', step, s);
     if (!s.olderShown) break;

@@ -17,9 +17,12 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
     if (r.url().includes('/present-body')) bodies.push(r.url());
     if (new URL(r.url()).pathname === '/tool-input') toolInputs.push(r.url());
   });
-  // 手前を読み足す頼み（loadSession の older）。検索から飛ぶときは届かせたい発言（reach）を添えて 1 回で済ませる
-  const olderAsks = [];
-  page.on('websocket', ws => ws.on('framesent', f => { const s = String(f.payload); if (s.includes('"loadSession"') && s.includes('"older"')) olderAsks.push(s); }));
+  // 検索で目的の発言の前後を直接頼むことを確かめる。
+  const loads = [];
+  page.on('websocket', ws => ws.on('framesent', f => {
+    const s = String(f.payload);
+    if (s.includes('"loadSession"')) loads.push(JSON.parse(s).args);
+  }));
   await page.setViewportSize({ width: 2560, height: 1300 });
   const rowCount = () => page.evaluate(() => document.querySelectorAll('#thread > .mw').length);
   const gap = () => page.evaluate(() => { const l = document.getElementById('log'); return l.scrollHeight - l.scrollTop - l.clientHeight; });
@@ -28,7 +31,10 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
     await page.locator(`.row[data-session="${ID}"]`).waitFor();
     await page.locator('html[data-agent-gate="off"]').waitFor();
     await page.locator(`.row[data-session="${ID}"]`).click();
-    await page.waitForFunction(() => document.querySelectorAll('#thread > .mw').length > 20);
+    await page.waitForFunction(() => {
+      const log = document.getElementById('log');
+      return document.querySelector('#thread > .mw[data-key="m:319"]') && log.scrollHeight > log.clientHeight;
+    });
     // 手前を足す仕事（C1）と実寸の確定が落ち着くまで待つ
     await page.waitForFunction(() => {
       const n = document.querySelectorAll('#thread > .mw').length;
@@ -44,7 +50,7 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
   const width = await page.evaluate(() => document.getElementById('log').clientWidth);
   check(width >= 2000, `#log is wider than 2000px (${width})`);
   const opened = await rowCount();
-  check(opened > 20 && opened < 160, `only the tail window is painted (${opened} rows of 320 messages)`);
+  check(opened > 0 && opened < 160, `only the tail window is painted (${opened} rows of 320 messages)`);
   for (const role of ['user', 'assistant']) {
     const body = page.locator(`#thread .m[data-role="${role}"] > .md-content`).first();
     check((await body.textContent())?.trim(), `the ${role} Markdown body is present in the window`);
@@ -117,6 +123,14 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
   check(!asked().includes('0'), 'the present that belongs to the old part is not fetched on open');
   const holds = await page.evaluate(() => document.querySelectorAll('#thread .present-lazy').length + document.querySelectorAll('#thread iframe').length);
   check(holds >= 1, `the presents in the window are drawn as frames (${holds})`);
+  const scrollUpTo = key => page.waitForFunction(key => {
+    if (document.querySelector(`#thread > .mw[data-key="${key}"]`)) return true;
+    const log = document.getElementById('log');
+    log.scrollTop = 0;
+    log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    return false;
+  }, key);
+  await scrollUpTo('m:301');
   await page.locator('#thread > .mw[data-key="p:1"]').scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelector('#thread > .mw[data-key="p:1"] iframe'), null, { timeout: 8000 });
   check(asked().includes('1'), `scrolling a present near fetches its body over /present-body (i=${asked().join(',')})`);
@@ -142,6 +156,7 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
     if (after !== null) drifts.push(Math.abs(after - mark.top));
   }
   check(drifts.length >= 1 && Math.max(...drifts) < 3, `reading position does not drift while older rows load (max ${Math.max(...drifts)}px over ${drifts.length} loads)`);
+  await scrollUpTo('m:0');
   await page.waitForTimeout(800);
   await page.evaluate(() => { document.getElementById('log').scrollTop = 0; });
   await page.waitForTimeout(600);
@@ -158,10 +173,9 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
   await page.waitForFunction(() => document.querySelector('#thread > .mw[data-key="p:0"] iframe'), null, { timeout: 8000 });
   check(asked().includes('0'), 'the old present body is fetched when it is brought near the view');
 
-  // 4. 脇の検索で古い発言へ飛ぶ: 窓の手前を読み足して着く
+  // 4. 脇の検索から古い発言へ直接飛ぶ。
   await open();
-  const windowRows = await rowCount();
-  const asksBefore = olderAsks.length;
+  const asksBefore = loads.length;
   await page.locator('#q').fill('ひつじ印');
   await page.waitForTimeout(700);
   await page.locator('#groups .row.res').first().click();
@@ -171,12 +185,11 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
     const top = m.getBoundingClientRect().top, log = document.getElementById('log').getBoundingClientRect();
     return { top, visible: top >= log.top && top < log.bottom };
   });
-  check((await rowCount()) > windowRows, `the search jump loaded the older rows (${windowRows} -> ${await rowCount()})`);
+  check((await rowCount()) < 160 && !await page.locator('#thread > .mw[data-key="m:319"]').count(), 'the search jump only paints the target window');
   check(reached.visible, 'the message the search found is in view');
-  const jumpAsks = olderAsks.slice(asksBefore);
-  // 着いた発言が先頭に近いと、読み足した後に画面が続きの手前を自分で読み足す（reach の無い頼み）。届かせる頼みは 1 回で済む
-  const reaching = jumpAsks.filter(s => s.includes('"reach"'));
-  check(reaching.length === 1 && jumpAsks[0] === reaching[0] && reaching[0].includes('"reach":"claude:hw:u2"'), `the search jump reached the old message with one older request that names it (${reaching.length} of ${jumpAsks.length})`);
+  const jumpAsks = loads.slice(asksBefore).map(args => args.older ?? args);
+  const reaching = jumpAsks.filter(args => args.around);
+  check(reaching.length === 1 && jumpAsks[0] === reaching[0] && reaching[0].around.uuid === 'claude:hw:u2', `the search jump names the target once (${reaching.length} of ${jumpAsks.length})`);
 
   // 5. 枝を切り替えても窓で開く（枝は分岐元までの発言を持つので、先頭は 0 でなくてよい）
   await open();
@@ -188,10 +201,13 @@ async (page, { url: HOME = 'http://127.0.0.1:7434/?token=history-window-test' } 
   const targetId = await target.getAttribute('data-session');
   await target.click();
   await page.waitForFunction(id => document.querySelector('.branch-tip[aria-pressed=true]')?.dataset.session === id && !document.querySelector('.branch-tip:disabled'), targetId, { timeout: 15000 });
-  await page.waitForFunction(() => document.querySelectorAll('#thread > .mw').length > 20);
+  await page.waitForFunction(() => {
+    const log = document.getElementById('log');
+    return document.querySelector('#thread > .mw[data-key^="m:3"]') && log.scrollHeight > log.clientHeight;
+  });
   await page.waitForTimeout(1200);
   const branchRows = await rowCount();
-  check(branchRows > 20 && branchRows < 200, `the switched branch also opens as a window (${branchRows} rows)`);
+  check(branchRows > 0 && branchRows < 200, `the switched branch also opens as a window (${branchRows} rows)`);
   const lastKey = await page.evaluate(() => [...document.querySelectorAll('#thread > .mw[data-key^="m:"]')].at(-1)?.dataset.key);
   check(/^m:3\d\d$/.test(lastKey ?? ''), `the branch shows the end of the conversation (${lastKey})`);
   return { passed: true, checks: results };

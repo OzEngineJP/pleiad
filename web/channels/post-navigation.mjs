@@ -1,13 +1,20 @@
-export async function findPostByPaging({ current, find, cursor, loadOlder }) {
-  while (current()) {
-    const post = find();
-    if (post) return post;
-    const before = cursor();
-    if (!before) return null;
-    await loadOlder();
-    if (before === cursor()) return null;
-  }
-  return null;
+export function pageSize(log, reply = false, centered = false) {
+  const height = log.clientHeight || Math.max(1, window.innerHeight - 180);
+  const narrow = window.innerWidth < 600;
+  const row = reply ? 84 : (narrow ? 124 : 100);
+  return Math.min(100, Math.ceil(Math.max(1, height - 96) / row) + (centered ? 4 : 2));
+}
+
+// 端に近づいたときは、すでに表示中の分を除き、次のスクロールに備える。
+export function scrollPageSize(log, reply = false) {
+  return Math.min(4, Math.ceil(pageSize(log, reply) / 2));
+}
+
+// An old link needs one centered read regardless of its distance from the tail.
+export async function findPost({ current, find, loadAround }) {
+  if (!current()) return null;
+  if (!find()) await loadAround();
+  return current() ? find() ?? null : null;
 }
 
 const flashTimers = new WeakMap();

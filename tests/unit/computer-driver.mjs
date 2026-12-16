@@ -93,5 +93,13 @@ export default async function(t) {
     && (await fake.call('o', 'input', { actions: [{ type: 'key', combo: 'super+r' }] }).catch(e => e)).code === 'windows_key');
   fake.fail('cursor', 'timeout');
   t.ok('偽の driver: 失敗の注入は次の 1 回だけ', (await fake.call('o', 'cursor', {}).catch(e => e)).code === 'timeout' && (await fake.call('o', 'cursor', {})).x === 100);
+  fake.setScreenSaver(true);
+  t.ok('偽の driver: スクリーンセーバーは閉じて撮影できる', (await fake.call('o', 'screenshot', { display: 'fake-1' })).width > 0 && fake.screenSaverCloses === 1);
+  fake.setScreenSaver(true);
+  t.ok('偽の driver: 入力の前にもスクリーンセーバーを閉じる', (await fake.call('o', 'input', { actions: [{ type: 'move', x: 10, y: 10 }] })).done === 1 && fake.screenSaverCloses === 2);
+  fake.setScreenSaver(true, { stuck: true });
+  const stuckShot = await fake.call('o', 'screenshot', { display: 'fake-1' }).catch(e => e);
+  const stuckInput = await fake.call('o', 'input', { actions: [{ type: 'move', x: 10, y: 10 }] }).catch(e => e);
+  t.ok('偽の driver: スクリーンセーバーを閉じられなければ screen_saver（撮影と入力）', stuckShot.code === 'screen_saver' && stuckInput.code === 'screen_saver' && fake.screenSaverCloses === 2);
   t.ok('偽の driver: displaysVersion は構成の変更で進む', (() => { fake.changeDisplays(); return fake.state().displaysVersion === 2; })());
 }

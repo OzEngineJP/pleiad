@@ -172,7 +172,7 @@ try {
   }
   {
     const { page, context, row } = await showBotTodo(threadB.post.id);
-    const origin = row.locator('.td-origin');
+    const origin = row.locator('.td-origin').filter({ hasText: '公開の方針を調べて' });
     await origin.waitFor();
     const label = await origin.textContent();
     assert.match(label, /.+ ↗$/, 'ほかのスレッドが足した項目に「スレッド名 ↗」');

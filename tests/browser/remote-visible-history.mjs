@@ -10,6 +10,7 @@ import '../lib/source-read-guard.cjs';
 //      画面に出す行の見出し・状態・origin は読んでよい（一覧の子の行は畳まずに親の下に出る。ページの親の子は先頭
 //      CHILD_ROWS_PER_PARENT 件、読み込んだ最後の子の行が巻いて見えたら次の分）。発言（本文）とページの外の親の子は読まない。
 //   直す前のコードで落ちることを 1 回確かめてから入れる（待ちを外した写しで流すと、どの検査が効くかが分かる）。
+import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { checkPages, checkVolume, selectors, visible } from '../lib/visible-pages.mjs';
@@ -26,8 +27,9 @@ import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { writeAgentTasks, writeConversationIndex, writeSessions } from '../lib/data-store.mjs';
 
+const measureLists = process.argv.includes('--lists');
 const large = process.argv[1]?.endsWith('visible-pages.mjs');
-const ARCHIVE_COUNT = large ? 400 : 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
+const ARCHIVE_COUNT = large || measureLists ? 400 : 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
 
 // Native children (subagents) of the delegated fixtures. The first line of the first message is the row
 // heading the list may read; the second line is body text that must never reach the screen.
@@ -39,6 +41,7 @@ const nativeBody = (index, k) => `Native body ${index}-${String(k).padStart(3, '
 // The fixture child that delegates a grandchild while the dialog is closed.
 const GRAND_PARENT = 4;
 
+const pages = process.argv.includes('--pages');
 const hostMode = process.argv.includes('--host');
 if (hostMode) {
   // Observe fixture transcripts at the host's filesystem boundary, including
@@ -55,6 +58,18 @@ if (hostMode) {
     return data;
   };
   await import('../../core/server.mjs');
+  if (pages) {
+    const { watchFile } = await import('node:fs');
+    const { conversation } = await import('../../core/conversations.mjs');
+    const signal = path.join(process.env.AGENT_HOST_DATA, 'grow');
+    watchFile(signal, { interval: 50 }, async stat => {
+      if (!stat.size) return;
+      const record = await conversation(await read(signal, 'utf8'));
+      const start = record.messages.length;
+      for (let i = start; i < start + 2000; i++) record.messages.push({ ...record.messages[i % 2], uuid: randomUUID(), text: longChatText(i) });
+      await fs.writeFile(signal + '.done', String(record.messages.length));
+    });
+  }
 }
 
 function bodyText(index) {
@@ -62,7 +77,7 @@ function bodyText(index) {
 }
 
 // 長い会話（チャットの切り替えの場面）と、返信の多いスレッド（スレッドの場面）の本文。番号で見分ける
-const LONG_CHAT_MESSAGES = large ? 2400 : 60;
+const LONG_CHAT_MESSAGES = pages || large ? 2400 : 60;
 const longChatText = index => `Long chat message ${index}.`;
 const THREAD_REPLIES = 60;
 const replyText = index => `Thread reply ${index}. ${'The quick brown fox jumps over the lazy dog. '.repeat(4)}`;
@@ -80,7 +95,7 @@ async function seedLongChat(data, cwd, id = randomUUID()) {
 }
 
 async function seed(data, cwd) {
-  const ids = Array.from({ length: large ? 302 : CHILD_LIST_PAGE + 3 }, () => randomUUID());
+  const ids = Array.from({ length: large || measureLists ? 302 : CHILD_LIST_PAGE + 3 }, () => randomUUID());
   const now = Date.now(), at = new Date(now).toISOString();
   const sessions = {}, conversations = {}, tasks = {}, natives = {};
   await fs.mkdir(path.join(data, 'conversations'), { recursive: true });
@@ -89,7 +104,7 @@ async function seed(data, cwd) {
     const info = { sessionId: id, title, cwd, createdAt: at, lastModified: now - index };
     const taskId = index > 1 ? `ply-task-${randomUUID()}` : null;
     // The grandchild's parent continues a native session, so its turn reaches the fake agent as written.
-    const nativeId = !large && (nativeCount(index) || index === GRAND_PARENT) ? `n-${id}` : null;
+    const nativeId = !large && (nativeCount(index) || index === GRAND_PARENT || pages && index === 1) ? `n-${id}` : null;
     if (nativeId) natives[nativeId] = Array.from({ length: nativeCount(index) }, (_, k) => ({
       id: `agent-${index}-${k}`, toolUseId: `tool-${index}-${k}`, status: 'completed', startedAt: now - 60_000, endedAt: now - 30_000,
       messages: [{ uuid: randomUUID(), role: 'user', text: `${nativeHeading(index, k)}\n${nativeBody(index, k)}`, at }],
@@ -99,6 +114,12 @@ async function seed(data, cwd) {
     if (taskId) tasks[taskId] = { taskId, sessionId: id, parentSessionId: ids[0], backend: 'fake', title,
       task: title, manager: 'ply', status: 'completed', notification: 'sent', cwd, createdAt: now - index, updatedAt: now - index };
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
+    if (pages && index === 1) {
+      for (let i = 1; i < 20; i++) messages.push({ ...messages[0], role: i % 2 ? 'assistant' : 'user', uuid: randomUUID(), text: 'active ' + i });
+    }
+    if (pages && index === 2) {
+      for (let i = 1; i < 2400; i++) messages.push({ ...messages[0], role: i % 2 ? 'user' : 'assistant', uuid: randomUUID(), text: longChatText(i) });
+    }
     await fs.writeFile(path.join(data, 'conversations', `${id}.json`), JSON.stringify({ messages }));
   }
   if (large) await seedLongChat(data, cwd, ids[2]);
@@ -112,6 +133,28 @@ async function seed(data, cwd) {
     conversations[id] = { backend: 'fake', nativeId: null, base: 1, segments: [], info };
     return id;
   });
+  if (pages) {
+    const at = new Date(now).toISOString();
+    const chunk = (name, bytes) => {
+      const result = Buffer.alloc(12 + bytes.length);
+      result.writeUInt32BE(bytes.length);
+      result.write(name, 4);
+      bytes.copy(result, 8);
+      result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4);
+      return result;
+    };
+    const image = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      chunk('IHDR', Buffer.from('000004b00000012c0800000000', 'hex')), // 1200 × 300
+      chunk('IDAT', deflateSync(Buffer.alloc(1201 * 300))), chunk('IEND', Buffer.alloc(0)),
+    ]);
+    const presents = [
+      { kind: 'html', at, content: '<p>' + 'a'.repeat(5000) + '</p>' },
+      { kind: 'visualization', at, content: '<p>' + 'b'.repeat(5000) + '</p>' },
+      { kind: 'image', at, dataUri: 'data:image/png;base64,' + image.toString('base64') },
+    ];
+    await fs.writeFile(path.join(data, 'conversations', ids.archive[0] + '.json'), JSON.stringify({ messages: [], presents }));
+  }
   writeSessions(data, sessions);
   writeConversationIndex(data, conversations);
   writeAgentTasks(data, tasks);
@@ -208,7 +251,12 @@ const gateScript = () => {
   };
   const wrap = fn => function (event) {
     let held = false;
-    try { const frame = JSON.parse(event.data); held = frame.kind === 'response' && gate.ids.has(frame.id); } catch { /* 本文でない */ }
+    try {
+      const frame = JSON.parse(event.data);
+      held = frame.kind === 'response' && (gate.ids.has(frame.id) ||
+        (gate.holdTail && (frame.data ?? frame.result)?.stream?.events));
+      if (held) gate.holdTail = false;
+    } catch { /* 本文でない */ }
     if (held) gate.queue.push(() => fn.call(this, event)); else fn.call(this, event);
   };
   const onmessage = Object.getOwnPropertyDescriptor(Native.prototype, 'onmessage');
@@ -287,6 +335,63 @@ function expectNoFullTree(scene) {
   assert.deepEqual(full.map(row => row.args), [], 'the whole child tree was read');
 }
 
+const waitReply = async (scene, name, matches = () => true) => {
+  // Wait for the command to complete before checking the full scene.
+  await assertEventually(() => scene.requests.some(row => row.name === name && matches(row) && row.reply?.ok),
+    () => `expected an acknowledged ${name} (sent: ${scene.requests.map(row => row.name).join(', ') || 'none'})`);
+};
+
+async function checkLists(browser, viewport, url, ids, log) {
+  const page = await browser.newPage({ viewport, locale: 'en' });
+  const capture = await record(page, log);
+  const narrow = viewport.width < 500;
+  const calls = (scene, name) => scene.requests.filter(row => row.name === name);
+  const start = await capture.scope(async scene => {
+    await page.goto(url + '#pleiad/chats/' + ids[0]);
+    await page.locator('#workEntryButton').waitFor({ timeout: 12000 });
+    await waitReply(scene, 'listSessions');
+    await page.locator('#prompt').focus();
+    await pause(600); // wait: catch accidental focus prefetch
+  });
+  assert.equal(calls(start, 'sessions.sentMessages').length, 0);
+  const counts = scene => calls(scene, 'agentTasks').flatMap(row => row.reply?.data?.groups ?? []).reduce((n, g) => n + g.rows.length, 0);
+  assert.equal(counts(start), 0);
+  assert.ok(calls(start, 'agentTasks').some(row => row.reply?.data?.groups?.[0]?.ended === 300));
+  const tabs = start.events.filter(row => JSON.parse(row.raw).event?.type === 'tab:info');
+  assert.ok(tabs.length <= 1);
+  const history = await capture.scope(async scene => {
+    await page.locator('#prompt').press('ArrowUp');
+    await waitReply(scene, 'sessions.sentMessages');
+  });
+  const sent = calls(history, 'sessions.sentMessages');
+  assert.deepEqual(sent.map(row => row.args.limit), [1]);
+  await page.locator('#prompt').press('Escape');
+  const work = await capture.scope(async scene => {
+    await page.locator('#workEntryButton').click();
+    await page.locator('#workList [data-key]').first().waitFor();
+    await waitReply(scene, 'sessions.subagentPage');
+    if (!narrow) await page.locator('#workBody').getByText(bodyText(2), { exact: true }).waitFor();
+  });
+  const details = calls(work, 'agentTasks').reduce((n, row) => n + (row.args.taskIds?.length ?? 0), 0);
+  assert.ok(counts(work) > 0 && counts(work) <= CHILD_LIST_PAGE && details === 0);
+  await page.keyboard.press('Escape');
+  await page.locator('#workDialog').waitFor({ state: 'hidden' });
+  const opened = narrow ? await capture.scope(async scene => {
+    await page.locator('#openSidebar').evaluate(element => element.click());
+    await waitReply(scene, 'listSessions');
+  }) : start;
+  const lists = scene => calls(scene, 'listSessions').map(row => row.reply?.data?.rows?.length);
+  console.log(JSON.stringify({ viewport, tabs: tabs.length, focus: 0, up: sent[0].reply.data.items.length,
+    closed: counts(start), opened: counts(work), details, initial: lists(start), list: lists(opened) }));
+  assert.ok(lists(opened).reduce((sum, n) => sum + n, 0) <= (narrow ? 15 : 16));
+  const scroll = await capture.scope(async scene => {
+    await page.locator('#groups').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await waitReply(scene, 'listSessions', row => Boolean(row.args.cursor));
+  });
+  assert.ok(lists(scroll).every(n => n <= 18));
+  await page.close();
+}
+
 async function run() {
   const scratch = await fs.mkdtemp(path.join(tmpdir(), 'pleiad-visible-history-'));
   const data = path.join(scratch, 'host'), cwd = path.join(scratch, 'work'), home = path.join(scratch, 'home');
@@ -295,7 +400,7 @@ async function run() {
   try {
     await Promise.all([fs.mkdir(cwd), fs.mkdir(home)]);
     const ids = await seed(data, cwd);
-    server = await startServer({ dataDir: data, entry: fileURLToPath(import.meta.url), args: ['--host'],
+    server = await startServer({ dataDir: data, entry: fileURLToPath(import.meta.url), args: pages ? ['--host', '--pages'] : ['--host'],
       env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_SUBAGENTS: path.join(data, 'fake-subagents.json'), PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), VISIBLE_HISTORY_LOG: log,
         HOME: home, USERPROFILE: home, CODEX_HOME: home, CLAUDE_CONFIG_DIR: home, PLEIAD_SCAN_HOME: home, PLEIAD_LOCALE: 'en' } });
     client = await open(server);
@@ -320,7 +425,13 @@ async function run() {
     await client.cmd('remotePairingApprove', { id: request.request.id });
     const proxy = await device.open((await pairing).hostId);
     browser = await chromium.launch();
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en' });
+    if (measureLists) {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        await checkLists(browser, viewport, proxy.url, ids, log);
+      }
+      return;
+    }
+    const page = await browser.newPage({ viewport: { width: process.argv.includes('--wide') ? 1280 : 390, height: process.argv.includes('--wide') ? 800 : 844 }, locale: 'en' });
     const capture = await record(page, log);
     const dialog = page.locator('#workDialog');
     const detail = dialog.locator('#workBody');
@@ -329,11 +440,6 @@ async function run() {
     const pressChild = index => rows.getByText(`Fixture child ${index}`, { exact: true }).click();
     const waitList = () => rows.first().waitFor({ state: 'visible' });
     const waitBody = index => detail.getByText(bodyText(index), { exact: true }).waitFor();
-    const waitReply = async (scene, name, matches = () => true) => {
-      // Wait for the command to complete before checking the full scene.
-      await assertEventually(() => scene.requests.some(row => row.name === name && matches(row) && row.reply?.ok),
-        () => `expected an acknowledged ${name} (sent: ${scene.requests.map(row => row.name).join(', ') || 'none'})`);
-    };
     await page.addInitScript(gateScript);
     await page.addInitScript(() => {
       // 再接続を起こして終わりを待つための印（接続を握る・ready を数える）。画面の動きは変えない
@@ -357,6 +463,206 @@ async function run() {
       ['loadSession', 'listMessages', 'watchSession'].includes(row.name) && ids.archive.includes(row.args?.sessionId)), [], 'archive conversation read');
 
     // 起動: 引き出しを閉じた画面は、会話の一覧も小さく（先頭・今の会話とその親子だけ）頼む
+    if (pages) {
+      page.setDefaultTimeout(7000);
+      page.on('pageerror', e => console.error(e.message));
+      const go = id => page.evaluate(id => { location.hash = '#pleiad/chats/' + id; }, id);
+      const chat = ids.longChat;
+      const measure = async (label, action) => {
+        const scene = await capture.scope(async scene => {
+          await action();
+          if (label === 'latest') await waitReply(scene, 'loadSession', row => row.args.sessionId === chat);
+          await pause(1100); // wait: include all follow-up reads after layout
+        });
+        const requests = scene.requests.filter(r => r.name === 'loadSession');
+        if (label === 'child') {
+          assert.equal(requests[0].args.tail, 1);
+          assert.ok(requests.some(r => r.args.older?.before));
+        }
+        if (['latest', 'back', 'reselect'].includes(label)) assert.equal(requests[0]?.reply?.data?.total, label === 'latest' ? 2400 : 4400);
+        const sizes = requests.map(r => r.reply?.data?.messages?.length ?? r.reply?.data?.rows?.length ?? 0);
+        const info = await page.evaluate(() => {
+          const log = document.querySelector('#workDialog[open] #workBody') ?? document.querySelector('#log'), box = log.getBoundingClientRect();
+          const visible = [...log.querySelectorAll('.mw[data-key^="m:"]')].filter(row => {
+            const rect = row.getBoundingClientRect();
+            return rect.bottom > box.top && rect.top < box.bottom;
+          });
+          const target = visible.find(row => row.dataset.key === 'm:111') ?? visible[0];
+          return [visible.length, target?.dataset.key, visible.at(-1)?.dataset.key, Math.round(target?.getBoundingClientRect().top - box.top)];
+        });
+        console.log(label, info, sizes, requests.reduce((n,r) => n + (r.reply?.bytes ?? 0),0), scene.reads.filter(r => r.sessionId === chat).map(r => r.bytes));
+        const count = sizes.reduce((n, x) => n + x, 0);
+        if (label.startsWith('toc')) {
+          assert.ok(requests.every(r => !r.reply?.data?.messages && r.reply?.data?.rows));
+          assert.ok(count > 0 && count <= 16);
+        } else {
+          assert.ok(count > 0 && count <= info[0] + (['jump', 'back'].includes(label) ? 4 : 2));
+        }
+        return info;
+      };
+      await measure('latest', () => page.goto(proxy.url + '#pleiad/chats/' + chat));
+      await measure('up', async () => {
+        await page.locator('#log').hover();
+        await page.mouse.wheel(0, -420);
+      });
+      await measure('toc', async () => {
+        await page.keyboard.press('Control+f');
+        await page.locator('.toc-row').first().waitFor();
+      });
+      await measure('toc scroll', () => page.locator('.toc-list').evaluate(node => { node.scrollTop = node.scrollHeight; }));
+      const first = await measure('contents', () => page.locator('.toc-row').first().click());
+      assert.equal(first[1], 'm:0');
+      await page.keyboard.press('Escape');
+      const end = await measure('end', () => page.locator('.nav-latest:visible').first().click());
+      assert.equal(end[2], 'm:2399');
+      if (await page.locator('#openSidebar').isVisible()) await page.locator('#openSidebar').click();
+      await page.locator('#q').fill(longChatText(111));
+      const target = page.locator('#groups .row.res').first();
+      await target.waitFor();
+      const before = await measure('jump', () => target.click());
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      const signal = path.join(data, 'grow');
+      await fs.writeFile(signal, chat);
+      await assertEventually(async () => await fs.readFile(signal + '.done', 'utf8').catch(() => '') === '4400', () => 'growth');
+      const back = await measure('back', () => page.goBack());
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      if (await page.locator('#openSidebar').isVisible()) await page.locator('#openSidebar').click();
+      await page.locator('#q').fill('');
+      const latest = await measure('reselect', () => page.locator('#groups .row:not(.res)', { hasText: 'Fixture long chat' }).first().click());
+      assert.equal(latest[2], 'm:4399');
+      assert.equal(before[1], 'm:111');
+      assert.equal(back[1], before[1]);
+      assert.ok(Math.abs(back[3] - before[3]) <= 2);
+      await page.goto(proxy.url + '#pleiad/chats/' + ids[1]);
+      await page.getByText('active 19', { exact: true }).first().waitFor();
+      const script = path.join(data, 'page-steps.json');
+      await fs.writeFile(script, JSON.stringify({ steps: [
+        { tool: 'Read', ms: 2500 }, { text: 'during-window' },
+        { tool: 'Read', ms: 3500 }, { text: 'after-latest' },
+      ] }));
+      await client.cmd('sendMessage', { sessionId: ids[1], messageId: randomUUID(), prompt: 'steps:@' + script });
+      await page.locator('#thread .tc').last().waitFor();
+      await page.keyboard.press('Control+f');
+      await page.locator('.toc-query:visible').fill('');
+      await page.locator('.toc-row', { hasText: 'active 2' }).first().click();
+      await page.keyboard.press('Escape');
+      await page.locator('#thread [data-key="m:2"]').waitFor();
+      const dot = page.locator('.nav-latest:visible .nav-unread').first();
+      await page.locator('.nav-latest.running:visible').first().waitFor();
+      await dot.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#thread .tc, #thread [data-key^="live:"]').count(), 0);
+      assert.ok(!(await page.locator('#thread').innerText()).includes('during-window'));
+      await page.locator('.nav-latest:visible').first().click();
+      await page.getByText('during-window', { exact: true }).first().waitFor();
+      await page.getByText('after-latest', { exact: true }).first().waitFor();
+      await assertEventually(async () => page.locator('#log').evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop < 3), () => 'follow');
+      console.log('live window and follow passed');
+      const scrollToStream = async delay => {
+        const answer = delay ? 'ended-during-read' : 'after-scroll';
+        await fs.writeFile(script, JSON.stringify({ steps: [
+          { tool: 'Read', ms: 2500 }, { tool: 'Edit', ask: true, input: { file_path: 'gate.txt' }, ms: 6000 },
+          { text: answer },
+        ] }));
+        await client.cmd('sendMessage', { sessionId: ids[1], messageId: randomUUID(), prompt: 'steps:@' + script });
+        await page.keyboard.press('Control+f');
+        await page.locator('.toc-query:visible').fill('');
+        await page.locator('.toc-row', { hasText: 'active 2' }).first().click();
+        await page.keyboard.press('Escape');
+        await page.locator('#thread [data-key="m:2"]').waitFor();
+        const approve = page.locator(':is(.mw[data-key^="perm:"], .tc-appr) .btn-primary:visible').first();
+        await approve.waitFor();
+        assert.equal(await page.locator('#thread [data-key="m:19"]').count(), 0);
+        await approve.click();
+        if (delay) await page.evaluate(() => { window.__gate.holdTail = true; });
+        let position;
+        const down = await capture.scope(async scene => {
+          await assertEventually(async () => {
+            if (scene.requests.some(r => r.reply?.data?.stream)) return true;
+            position = await page.locator('#log').evaluate(log => {
+              log.scrollTop = log.scrollHeight;
+              log.dispatchEvent(new WheelEvent('wheel', { deltaY: 60 }));
+              return log.scrollTop;
+            });
+            return false;
+          }, () => 'scroll to stream');
+        });
+        const pagesRead = down.requests.filter(r => r.name === 'loadSession');
+        console.log('down', pagesRead.map(r => [r.reply?.data?.base, r.reply?.data?.next]));
+        assert.ok(pagesRead.length && pagesRead.every(r => r.args.older?.after));
+        assert.ok(pagesRead.at(-1).reply.data.stream);
+        if (delay) {
+          await page.waitForFunction(() => window.__gate.queue.length > 0);
+          await dot.waitFor();
+          assert.ok(!(await page.locator('#thread').innerText()).includes(answer));
+          const sync = await capture.scope(async scene => {
+            assert.equal(await page.evaluate(() => window.__gate.release()), 1);
+            await page.locator('#thread [data-key^="m:"]').getByText(answer, { exact: true }).waitFor();
+            await waitReply(scene, 'loadSession');
+          });
+          assert.ok(sync.requests.some(r => r.name === 'loadSession' && !r.args.older));
+          assert.equal(await page.locator('#thread').getByText(answer, { exact: true }).count(), 1);
+          assert.equal(await page.locator('#thread .tc-running').count(), 0);
+          return;
+        }
+        await page.locator('#thread .tc').last().waitFor();
+        assert.ok(Math.abs(await page.locator('#log').evaluate(log => log.scrollTop) - position) < 3);
+        await page.locator('#thread [data-key="m:2"]').waitFor();
+        await page.getByText(answer, { exact: true }).first().waitFor();
+      };
+      await scrollToStream(false);
+      await page.reload();
+      await page.getByText('after-scroll', { exact: true }).first().waitFor();
+      await scrollToStream(true);
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      await page.route('**/present-body?*', async route => { await gate; await route.continue(); });
+      await go(ids.archive[0]);
+      const cards = page.locator('#thread .present-body');
+      await cards.nth(2).waitFor();
+      const sizes = () => cards.evaluateAll(nodes => nodes.map(n => Math.round(n.getBoundingClientRect().height)));
+      const pending = await sizes();
+      assert.equal(await page.locator('#thread .present-lazy').count(), 2);
+      assert.equal(await page.locator('#thread img.present-pending').count(), 1);
+      console.log('pending', pending);
+      release();
+      await cards.first().scrollIntoViewIfNeeded();
+      await page.locator('#thread .present-html iframe').waitFor();
+      await cards.last().scrollIntoViewIfNeeded();
+      await page.locator('#thread .present-image img:not(.present-pending)').waitFor();
+      await page.locator('#thread .visualize-frame').waitFor();
+      await pause(400); // wait: include the embedded frame's height notification
+      console.log('loaded', await sizes());
+      const loaded = await sizes();
+      assert.equal(loaded[0], pending[0]);
+      assert.ok(loaded[1] > 600);
+      assert.equal(loaded[2], pending[2]);
+      assert.ok(await page.locator('#thread .present-image img').evaluate(img =>
+        img.naturalWidth === 1200 && img.width <= img.parentElement.clientWidth && img.width <= window.innerWidth));
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      await go(ids.archive[0]);
+      await cards.nth(1).waitFor();
+      await assertEventually(async () => cards.nth(1).evaluate(node =>
+        parseFloat(node.style.getPropertyValue('--measured-height')) > 600), () => 'reserved visualization height');
+      assert.equal((await sizes())[1], loaded[1]);
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      await measure('child', async () => {
+        const hidden = await page.addStyleTag({ content: '#workBody { display: none !important; }' });
+        await openList();
+        await waitList();
+        if (page.viewportSize().width < 600) await pressChild(2);
+        await detail.locator('[data-key="m:2399"]').waitFor({ state: 'attached' });
+        await detail.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await hidden.evaluate(node => node.remove());
+        await detail.getByText(longChatText(2399), { exact: true }).waitFor();
+        await assertEventually(() => detail.evaluate(body => body.clientHeight > 0 && body.scrollHeight > body.clientHeight
+          && body.scrollHeight - body.scrollTop - body.clientHeight < 3), () => 'fill the child history after layout');
+      });
+      return;
+    }
     const initial = await capture.scope(async scene => {
       await page.goto(`${proxy.url}#pleiad/chats/${ids[0]}`);
       await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
@@ -384,6 +690,7 @@ async function run() {
     });
     expectVisibleHistory(listOpen, ids, [0]);
     expectNoArchiveContent(listOpen);
+    assert.ok(listCalls(listOpen).some(row => row.args?.paged && row.args.window <= 18), 'opening the list must ask for one page');
     assert.ok(!initial.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'the small list must not need a large reply');
 
     // つなぎ直し: 引き出しを閉じていれば、最後に見ていた会話だけを読み直し、一覧は小さく頼み直す
@@ -513,6 +820,9 @@ async function run() {
       assert.deepEqual([row.args.sessionId ?? row.args.sessionIds].flat(), [ids[0]], 'reopening re-read the tree of a conversation not in view');
     }
 
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+
     // ---- スレッド・チャット（最初の画面に要る分だけ読む。見えなくなった相手の返事は画面を変えない）
     const invoke = (op, args) => client.cmd('invoke', { op, args });
     await invoke('settings.set', { key: 'botEnabled', value: true });
@@ -520,8 +830,10 @@ async function run() {
     const channel = await invoke('channels.create', { name: 'Fixture channel', members: [bot.id] });
     const threadA = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread A root' });
     const threadB = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread B root' });
+    let target;
     for (let index = 1; index <= THREAD_REPLIES; index++) {
-      await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: replyText(index) });
+      const reply = await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: replyText(index) });
+      if (index === 15) target = reply.id;
     }
     for (let index = 1; index <= 3; index++) {
       await invoke('channels.post', { channelId: channel.id, threadId: threadB.id, text: `Other thread reply ${index}.` });
@@ -538,13 +850,20 @@ async function run() {
       await page.locator('#chThread .th-replies').getByText(`Thread reply ${THREAD_REPLIES}. `).waitFor();
     });
     expectThreadFirstScreen(threadOpen, threadA.id, THREAD_REPLIES);
+    for (const { name, args } of threadOpen.requests) {
+      if (name === 'channels.threads') assert.ok(args.homeOnly || args.rootIds?.length, 'no full channel index');
+      if (name === 'channels.list') assert.ok(args.channelId || args.summaryOnly || args.limit <= 30, 'bounded channel directory');
+      if (name === 'channels.read') assert.ok(args.limit <= 15, 'bounded feed and thread');
+    }
     assert.ok(await replyRows().count() <= FIRST_SCREEN, 'first screen renders only the first page');
 
     const older = await capture.scope(async scene => {
       await page.evaluate(() => { document.querySelector('#chThread .th-log').scrollTop = 0; });
       await waitReply(scene, 'channels.read', row => row.args?.threadId === threadA.id && Boolean(row.args.before));
-      await page.locator('#chThread .th-replies').getByText('Thread reply 1. ').waitFor();
+      const first = threadOpen.requests.find(row => row.name === 'channels.read' && row.args.threadId === threadA.id);
+      await page.locator('#chThread .th-replies').getByText(`Thread reply ${THREAD_REPLIES - first.args.limit}. `).waitFor();
     });
+    assert.ok(older.requests.filter(row => row.name === 'channels.read').every(row => row.args.limit <= 15), 'bounded scroll');
     assert.ok(older.requests.every(row => row.name !== 'channels.read' || row.args.threadId === threadA.id), 'older read stays on the open thread');
 
     // B の最初の読みの返事を遅らせたまま A へ戻り、あとから着いた B の返事が A の画面・購読・要求を動かさないこと
@@ -565,6 +884,23 @@ async function run() {
     });
     assert.ok(lateReply.requests.length > 0);
 
+    const jump = await capture.scope(async scene => {
+      await go(threadHash(threadA) + '?msg=' + target);
+      await waitReply(scene, 'channels.read', row => row.args?.around === target);
+      await page.locator('#chThread .th-replies').getByText('Thread reply 15. ').waitFor();
+    });
+    const reads = jump.requests.filter(row => row.name === 'channels.read' && row.args.threadId === threadA.id);
+    assert.deepEqual(reads.map(row => row.args.around), [target], 'jump directly to an old reply');
+    assert.ok(reads[0].args.limit <= 15);
+
+    const incoming = 'Reply while reading history';
+    await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: incoming });
+    const latest = page.locator('#chThread .nav-latest');
+    await latest.locator('.nav-unread:visible').waitFor();
+    assert.ok(!(await threadText()).includes(incoming), 'new reply must not bridge a gap in history');
+    await latest.click();
+    await page.locator('#chThread .th-replies').getByText(incoming).waitFor();
+
     // チャットへ移る: スレッドの購読を外し、会話は最近の最初の画面の分だけ読む
     const chat = await capture.scope(async scene => {
       await go(`#pleiad/chats/${ids.longChat}`);
@@ -573,7 +909,7 @@ async function run() {
       await page.waitForTimeout(500); // wait: settle the transition from the thread and include follow-up reads
     });
     const loads = chat.requests.filter(row => row.name === 'loadSession' && row.args?.sessionId === ids.longChat);
-    assert.equal(loads.length, 1, 'one chat load');
+    assert.equal(loads.filter(r => !r.args.older).length, 1, 'one initial chat load');
     assert.ok(loads[0].args.tail <= FIRST_SCREEN, `chat first load asked for ${loads[0].args.tail} messages`);
     const chatView = await page.evaluate(visible, selectors);
     assert.ok(chatView.chat.some(row => row.text.includes(longChatText(LONG_CHAT_MESSAGES - 1))), 'remote chat: latest row not visible');
@@ -613,9 +949,11 @@ async function run() {
       .flatMap(data => (Array.isArray(data) ? data : data?.rows) ?? []);
     // 大きさは比べず、記録だけ出す（直す前との比べは PR に書く）
     console.log(`remote visible history: wide start sent ${sentRows.length} list rows (${wideLists.reduce((sum, row) => sum + (row.reply?.bytes ?? 0), 0)} bytes over WS, ${bulkBodies.reduce((sum, text) => sum + Buffer.byteLength(text), 0)} bytes over /bulk/)`);
+    assert.ok(wideLists.length >= 1 && wideLists.every(row => row.args?.paged && row.args.window <= 24), `the wide screen must ask for a page: ${JSON.stringify(wideLists.map(row => row.args))}`);
+    const sentIds = new Set(sentRows.map(row => row.id));
+    assert.ok([ids[0], ids[1], ids.longChat, ids.archive[0]].every(id => sentIds.has(id)) && sentRows.length <= 24, `only visible rows should be sent (${sentIds.size} sent)`);
     const listScene = { requests: [{ name: 'listSessions', reply: { data: sentRows, bytes: Buffer.byteLength(JSON.stringify(sentRows)) } }], events: [] };
     checkVolume('remote wide', 'open', await widePage.evaluate(visible, selectors), null, listScene);
-    const sentIds = new Set(sentRows.map(row => row.id));
     const hiddenSent = [...ids.slice(2), grand.sessionId].filter(id => sentIds.has(id));
     assert.deepEqual(hiddenSent, [], `delegated children that the list does not show were sent (${hiddenSent.length} of ${ids.length - 1})`);
     assert.ok(await widePage.locator('#groups .row', { hasText: 'Fixture parent' }).first().isVisible(), 'the parent row is listed');

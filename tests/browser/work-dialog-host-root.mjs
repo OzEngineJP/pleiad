@@ -61,13 +61,11 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
 
-  // ホストに任せたタスクの行を、agentTasks の返事に足す。
-  //   画面は会話の子の木を控えに持ち、タスクの知らせが来るまで読み直さない（web/session-store.mjs の createTreeReader）。
-  //   この行には知らせが来ないので、親の会話を開いて木を初めて読む前に仕掛ける
+  // 親を開いたときの集計、一覧を開いたときの先頭ページ、表示する行の個別取得に同じタスクを足す。
   evaluate((parentId) => {
     window.__hostStatus = 'running';  // 返事に足す行の状態
     // 一覧の骨組みと、表示する行を番号で読む要求の両方に答える。個別取得ではサーバーの返事が空になる。
-    const pending = new Set();
+    const pending = new Map();
     const log = window.__cmds = [];
     const parse = JSON.parse;
     const send = WebSocket.prototype.send;
@@ -75,16 +73,24 @@ try {
       if (typeof data === 'string') {
         const { command, args, id } = parse(data);
         if (command) log.push({ command, args: args ?? null });
-        if (command === 'agentTasks' && (args?.sessionIds?.includes(parentId) || args?.taskIds?.includes('fake-host-task'))) pending.add(id);
+        if (command === 'agentTasks' && (args?.sessionIds?.includes(parentId) || args?.taskIds?.includes('fake-host-task'))) pending.set(id, args);
       }
       return send.call(this, data);
     };
     JSON.parse = function (text, reviver) {
       const m = parse.call(this, text, reviver);
-      if (m?.kind === 'response' && pending.delete(m.id) && Array.isArray(m.result)) {
+      if (m?.kind === 'response' && pending.has(m.id)) {
+        const { page, taskIds } = pending.get(m.id);
+        pending.delete(m.id);
         const now = Date.now();
-        m.result.push({ taskId: 'fake-host-task', sessionId: null, status: window.__hostStatus, task: 'ホストに任せた子', title: 'ホストの子',
-          parentSessionId: parentId, host: { hostId: 'h-fake', name: 'ホストA' }, remoteSessionId: 'rs-fake', createdAt: now - 60_000, updatedAt: now });
+        const row = { taskId: 'fake-host-task', sessionId: null, status: window.__hostStatus, title: 'ホストの子',
+          parentSessionId: parentId, host: { hostId: 'h-fake', name: 'ホストA' }, remoteSessionId: 'rs-fake', createdAt: now - 60_000, updatedAt: now };
+        if (taskIds) m.result.push({ ...row, task: 'ホストに任せた子' });
+        else {
+          const group = m.result.groups.find(g => g.id === parentId);
+          group.live++;
+          if (page.size && !page.offset) group.rows.unshift({ ...row, childCount: 0 });
+        }
       }
       return m;
     };
@@ -100,7 +106,7 @@ try {
   const dialogOpen = () => evaluate(() => document.getElementById('workDialog').open);
   const hostRow = '#workList [data-key="t:fake-host-task"]';
 
-  // ダイアログを開く（本物の子のカード）。会話を開いたときに読んだ木に足した行があるので、一覧に出る
+  // 本物の子のカードからダイアログを開くと、一覧にホストの行も出る
   for (let tries = 0; !dialogOpen(); tries++) {
     assert.ok(tries < 4, 'the dialog opens from the card');
     await sleep(700);

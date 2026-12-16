@@ -16,7 +16,7 @@ Android のアプリ ID は `dev.pleiad.android`。`com.procway.pleiad` と `dev
 | Secret | `PLY_ANDROID_KEYSTORE_PASSWORD` | keystore のパスワード |
 | Secret | `PLY_ANDROID_KEY_ALIAS` | 鍵の別名 |
 | Secret | `PLY_ANDROID_KEY_PASSWORD` | 鍵のパスワード |
-| 変数 | `PLY_ANDROID_CERT_SHA256` | 署名証明書の SHA-256（大文字 16 進・コロン無し。比較は大小文字と区切りを正規化する） |
+| 変数 | `PLEIAD_ANDROID_CERT_SHA256` | 署名証明書の SHA-256（大文字 16 進・コロン無し。比較は大小文字と区切りを正規化する） |
 
 Secret は Repository Secrets ではなく Environment `release`（`main` と `v*` のタグからしか使えない）に置く。この節と下の Play の表の Secret も同じ。どれかが空なら、ワークフローは署名の手順で明確なエラーを出して落ちる。keystore は実行の間だけ `$RUNNER_TEMP` に復元し、成否にかかわらず最後に消す。
 
@@ -25,8 +25,8 @@ Play のアプリ署名鍵は GitHub 配布の APK と共通にし、アップ�
 | 種類 | 名前 | 内容 |
 |---|---|---|
 | Secret | `PLY_ANDROID_PLAY_SERVICE_ACCOUNT_JSON` | サービスアカウントの鍵の JSON の全文（下の「サービスアカウント」） |
-| Secret・変数 | `PLY_ANDROID_KEYSTORE_*`・`PLY_ANDROID_KEY_*`・`PLY_ANDROID_CERT_SHA256` | APK と同じ署名鍵（上の「署名鍵」）。既定ではこれをアップロード鍵にも使う |
-| Secret・変数（任意） | `PLY_ANDROID_UPLOAD_KEYSTORE_BASE64`・`PLY_ANDROID_UPLOAD_KEYSTORE_PASSWORD`・`PLY_ANDROID_UPLOAD_KEY_ALIAS`・`PLY_ANDROID_UPLOAD_KEY_PASSWORD`・`PLY_ANDROID_UPLOAD_CERT_SHA256` | 別のアップロード鍵を Play に登録したときだけ。5 つ全部あればこちらで署名し、APK の鍵の Secrets は使わない。一部だけなら止まる |
+| Secret・変数 | `PLY_ANDROID_KEYSTORE_*`・`PLY_ANDROID_KEY_*`・`PLEIAD_ANDROID_CERT_SHA256` | APK と同じ署名鍵（上の「署名鍵」）。既定ではこれをアップロード鍵にも使う |
+| Secret・変数（任意） | `PLY_ANDROID_UPLOAD_KEYSTORE_BASE64`・`PLY_ANDROID_UPLOAD_KEYSTORE_PASSWORD`・`PLY_ANDROID_UPLOAD_KEY_ALIAS`・`PLY_ANDROID_UPLOAD_KEY_PASSWORD`・`PLEIAD_ANDROID_UPLOAD_CERT_SHA256` | 別のアップロード鍵を Play に登録したときだけ。5 つ全部あればこちらで署名し、APK の鍵の Secrets は使わない。一部だけなら止まる |
 
 ## 手元で署名付きビルドを作る
 
@@ -71,11 +71,11 @@ Google Play だけに送るときは「Android Play upload」を `main` で手�
    - 前面サービス（AAB を上げた後に出る）: [前面サービスと通知の動作](play-store/foreground-service.md)を確認し、申告用の動画を用意する。
 6. **ストアの掲載情報を入れる。** 文は [play-store/listing.md](play-store/listing.md)。アイコン（512×512 の PNG。`docs/play-store/icon-512.png`）・フィーチャー グラフィック（1024×500）・スクリーンショット（2 枚以上）が要る。[^listing]
 7. **Play App Signing に今の鍵を登録する（最初のリリースを出す前に）。** 新しいアプリは、既定で Google が作る鍵になる。自分の鍵に変えられるのは、オープンテストか製品版にリリースを出す前まで。[^signing]
-   1. 鍵が条件を満たすか確かめる: `keytool -list -v -storetype PKCS12 -keystore <keystore>`。自分の鍵は RSA 2048 ビット以上が要る（「2048 ビット RSA 鍵」以上と出ること）。証明書の SHA-256 が変数 `PLY_ANDROID_CERT_SHA256` と同じことも見る。
+   1. 鍵が条件を満たすか確かめる: `keytool -list -v -storetype PKCS12 -keystore <keystore>`。自分の鍵は RSA 2048 ビット以上が要る（「2048 ビット RSA 鍵」以上と出ること）。証明書の SHA-256 が変数 `PLEIAD_ANDROID_CERT_SHA256` と同じことも見る。
    2. Play Console の［Google Play による保護］→［Google Play ストアでの配信］→［Play アプリ署名に移動］で［アプリ署名鍵を変更］を押す。
    3. Java キーストアから鍵を書き出して上げる選択肢（英語の画面では「Export and upload a key from Java keystore」）を選び、画面の PEPK と暗号化の公開鍵を落とす。画面に出るコマンド（`java -jar pepk.jar --keystore=<keystore> --alias=<別名> --output=<出力.zip> --include-cert --rsa-aes-encryption --encryption-key-path=<公開鍵>` の形）を、そのまま手元で実行して鍵を暗号化し、出力の ZIP を上げる。
    4. アップロード鍵の公開証明書を登録し、`PLY_ANDROID_UPLOAD_*` の設定をそろえる。紛失時に Play にリセットを依頼できるのはアップロード鍵。アプリ署名鍵は別途保管する。
-   5. 登録後、Play アプリ署名のページの「アプリ署名鍵の証明書」の SHA-256 が `PLY_ANDROID_CERT_SHA256` と同じことを確かめる。PEPK の出力の ZIP は消す。
+   5. 登録後、Play アプリ署名のページの「アプリ署名鍵の証明書」の SHA-256 が `PLEIAD_ANDROID_CERT_SHA256` と同じことを確かめる。PEPK の出力の ZIP は消す。
 8. **サービスアカウントを作り、Play に招待する。** Play Console の「API アクセス」でプロジェクトをつなぐ手順は要らなくなった。[^api]
    1. Google Cloud Console でプロジェクトを作り、「Google Play Android Developer API」を有効にする。
    2. サービスアカウントを作る（Cloud の役割は付けなくてよい）。鍵（JSON）を作って落とす。

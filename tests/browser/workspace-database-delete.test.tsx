@@ -8,7 +8,7 @@ import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
-vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
+vi.mock('../../web/i18n.mjs', () => ({ t: (key: string, args?: { page?: string }) => args?.page ?? key }));
 // The store pulls in the Markdown renderer, which watches the colour scheme as soon as it is loaded
 vi.hoisted(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
@@ -23,7 +23,7 @@ const item = (id: string, parentId: string | null, position: number): Page =>
 function databaseServer() {
   const database: Page = { ...item('db', null, 0), kind: 'database' };
   const row = (id: string, position: number): Page => ({ ...item(id, 'db', position), kind: 'row' });
-  const all = [database, row('r1', 0), row('r2', 1)];
+  const all = [database, row('r1', 0), { ...row('r2', 1), title: '  ' }];
   let pages = all;
   const request = vi.fn(async (operation: string, input: { id?: string }) => {
     if (operation === 'listPages') return pages;
@@ -73,5 +73,6 @@ test('leaves the screen alone when a row is deleted from the database that stays
   await deleteWithUndo({ store, id: 'r2', getPath: () => ['db'], open, notify });
   expect(open).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify.mock.calls[0][0]).toBe('workspacePages.actions.untitled');
   expect(notify.mock.calls[0][1]).toEqual({ label: expect.any(String), onClick: expect.any(Function) });
 });

@@ -1,6 +1,6 @@
 import { taskTitle } from '../../core/task-title.mjs';
 import { setAgentBrands } from '../../web/agent-brands.mjs';
-import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems, createChildSubagentIndex, CHILD_LIST_PAGE, CHILD_ROWS_PER_PARENT } from '../../web/background-model.mjs';
+import { liveDelegatedCount, backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems, createChildSubagentIndex, CHILD_LIST_PAGE, CHILD_ROWS_PER_PARENT } from '../../web/background-model.mjs';
 
 export const name = 'background-model';
 export const title = 'バックグラウンドのタイトル・集計・子孫の順序・入口の種類のまとめ';
@@ -27,6 +27,10 @@ export default async function(t) {
     nativeChildren('kid', subs, past).map(a => a.id).join() === 'g2,g1,g0');
   t.ok('別の会話の子・会話の無いタスク・配信の無い状態は孫に入れない', nativeChildren('kid', [{ id: 'x', sessionId: 'other' }]).length === 0
     && nativeChildren(null, subs, past).length === 0 && nativeChildren('kid', undefined, undefined).length === 0);
+  const partial = [{ summary: true, live: true, count: 3 }, { source: 'task', live: true },
+    { summary: true, live: false, count: 7 }, { source: 'native', live: true }];
+  t.ok('停止確認は未取得の委譲も数え、終了済みとネイティブの子を含めない',
+    liveDelegatedCount(partial) === 4 && liveDelegatedCount(partial.slice(0, 1)) === 3);
   const totals = backgroundTotals([{ group: 'agent', live: true }, { group: 'agent', live: false }, { group: 'agent', live: false }, { group: 'command', live: true }]);
   t.ok('稼働中は全種、完了はサブエージェントと Pleiad タスクを数える', totals.live === 2 && totals.ended === 2);
   const stale = backgroundTotals([{ group: 'agent', live: true }, { group: 'agent', live: false, hostStale: true }, { group: 'agent', live: false }]);

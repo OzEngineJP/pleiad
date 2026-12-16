@@ -58,6 +58,7 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
   /** hostId -> { backends, preferred, prefs, auth: Map, failedAt } */
   const entries = new Map();
   const loads = new Map();
+  const epochs = new Map();   // hostId -> forget した回数（読んでいる間につなぎ直したかを見分ける）
   const rowKits = new Map();
   const remoteOf = (hostId) => (!hostId || isOwnHost(hostId) ? null : hostId);
 
@@ -75,12 +76,17 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
     const host = remoteOf(hostId);
     if (!host) return Promise.resolve(null);
     if (loads.has(host)) return loads.get(host);
+    const started = epochs.get(host) ?? 0;
+    const forgotten = () => (epochs.get(host) ?? 0) !== started;
+    const reload = () => { loads.delete(host); return load(host); };
     const promise = (async () => {
       const [list, prefs] = await Promise.all([
         request('backends', { hostId: host }),
         request('prefs', { hostId: host }).catch(() => null),
       ]);
       if (!Array.isArray(list)) throw new Error('backends');
+      // 読んでいる間につなぎ直した（止まっていたクラウドが起きた）なら、古い答えは捨てて読み直す（失敗の印も残さない）
+      if (forgotten()) return reload();
       const before = entries.get(host);
       const entry = { backends: list, prefs: prefs ?? {}, preferred: typeof prefs?.backend === 'string' ? prefs.backend : null,
         auth: before?.auth ?? new Map(), failedAt: null };
@@ -91,11 +97,12 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
       if (entries.get(host) === entry) onChange(host);
       return entry;
     })().catch(() => {
+      if (forgotten()) return reload();
       const before = entries.get(host);
       entries.set(host, before ? { ...before, failedAt: now() } : { backends: null, prefs: {}, preferred: null, auth: new Map(), failedAt: now() });
       onChange(host);
       return entries.get(host);
-    }).finally(() => loads.delete(host));
+    }).finally(() => { if (loads.get(host) === promise) loads.delete(host); });
     loads.set(host, promise);
     return promise;
   }
@@ -135,7 +142,10 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
     /** つなぎ直した・ホストの設定が変わった。次に使うときに読み直す */
     forget(hostId) {
       const host = remoteOf(hostId);
-      if (host) entries.delete(host); else entries.clear();
+      if (host) { entries.delete(host); epochs.set(host, (epochs.get(host) ?? 0) + 1); } else {
+        for (const key of new Set([...entries.keys(), ...loads.keys()])) epochs.set(key, (epochs.get(key) ?? 0) + 1);
+        entries.clear();
+      }
     },
   };
 }

@@ -7,6 +7,7 @@
 //     全文は行を開いたときに /tool-input から取る（頼みに lazyInput: true がある時だけ）
 // 中身の同じ発言を見分けるのは、発言全体の署名（messageSig）。uuid・本文だけでなく、後から付いたツールの結果・
 // 圧縮の印など、行の見た目に効く値が変わっても「違う」になる（web/branches.mjs の commonPrefix は本文とツール名しか見ない）。
+import { locate, tocPage } from './history-page.mjs';
 import { buildItems, inlineAttachments } from "./timeline.mjs";
 import { visualizeReferences } from "./visualize-reference.mjs";
 import { hash53 } from "./hash53.mjs";
@@ -359,9 +360,9 @@ export function presentBaseFor(messages, presents, start) {
  * 大きい本文（content・dataUri）を印（lazy）に置き換えた提示。元は変えない。index = 提示の通し番号（本文を取りに行く URL が使う）。
  * lazy = { i, content?: 元の長さ, dataUri?: 元の長さ }。小さい本文はそのまま運ぶ
  */
-export function stubPresent(present, index) {
+export function stubPresent(present, index, minimum = LAZY_MIN) {
   if (present === null || typeof present !== "object") return present;
-  const big = (v) => typeof v === "string" && v.length >= LAZY_MIN;
+  const big = (v) => typeof v === "string" && v.length >= minimum;
   if (!big(present.content) && !big(present.dataUri)) return present;
   const { content, dataUri, ...rest } = present;
   const lazy = { i: index };
@@ -370,7 +371,7 @@ export function stubPresent(present, index) {
   return { ...rest, lazy };
 }
 
-const stubAll = (presents, from, lazy) => lazy ? presents.map((p, k) => stubPresent(p, from + k)) : presents;
+const stubAll = (presents, from, lazy, exact) => lazy ? presents.map((p, k) => stubPresent(p, from + k, exact && (p.kind === 'visualization' || p.dataUri) ? 1 : LAZY_MIN)) : presents;
 
 /**
  * サーバー側。loadSession の応答を、頼みに合わせた形にする。
@@ -388,25 +389,58 @@ const stubAll = (presents, from, lazy) => lazy ? presents.map((p, k) => stubPres
  */
 export function serveHistory(body, args, tools = null, hintsOf = null) {
   const inputLazy = args?.lazyInput === true;
-  const view = inputLazy ? (m) => stubMessage(m, tools, hintsOf) : (m) => m;
+  const page = args?.older ?? args;
+  const rows = body.messages ?? [];
+  if (page?.toc) return tocPage(rows, page.toc);
+  if (page?.result) {
+    const { index, id, sig } = page.result;
+    const result = rows[index]?.toolCalls?.find(c => c.id === id)?.result;
+    return result && hash53(JSON.stringify(result)) === sig ? { result } : { stale: true };
+  }
+  const view = inputLazy ? (m) => {
+    const stub = stubMessage(m, tools, hintsOf);
+    if (!page?.exact || !stub.toolCalls?.length) return stub;
+    return { ...stub, toolCalls: stub.toolCalls.map(c => {
+      if (!c.id || !c.result) return c;
+      const raw = JSON.stringify(c.result);
+      if (raw.length < LAZY_MIN) return c;
+      return { ...c, result: { isError: Boolean(c.result.isError ?? c.result.is_error) }, resultSig: hash53(raw) };
+    }) };
+  } : (m) => m;
+  if (page?.around || page?.after !== undefined) {
+    const presents = body.presents ?? [];
+    const count = Math.min(64, intArg(page.count ?? page.tail) || 1);
+    const target = page.around ? locate(rows, page.around) : -1;
+    const start = target >= 0 ? Math.max(0, target - Math.min(2, Math.floor(count / 3)))
+      : Math.min(rows.length, intArg(page.after) ?? Math.max(0, rows.length - count));
+    if (page.after !== undefined && (!start || page.check !== anchorSig(view(rows[start - 1])))) return { stale: true };
+    const end = Math.min(rows.length, start + count);
+    const pb = presentBaseFor(rows, presents, start);
+    const pe = end === rows.length ? presents.length : presentBaseFor(rows, presents, end);
+    const tail = end === rows.length
+      ? { stream: body.stream, streamCursor: body.streamCursor, initialMessageId: body.initialMessageId } : {};
+    return { ...(args.older ? tail : body), messages: rows.slice(start, end).map(view), base: start, total: rows.length,
+      presents: stubAll(presents.slice(pb, pe), pb, true, true), presentBase: pb, target,
+      ...(end < rows.length ? { stream: null, next: end } : {}) };
+  }
   if (args?.older && typeof args.older === "object") return serveOlder(body, args.older, args.lazy === true, view);
   const lazy = args?.lazy === true;
   const tail = intArg(args?.tail), windowed = tail !== null && tail > 0;
   const base = intArg(args?.base) ?? 0, presentBase = intArg(args?.presentBase) ?? 0;
   if (!lazy && !windowed && !base && !presentBase && !inputLazy) return serveFrom(body, args);
   const messages = body.messages ?? [], presents = body.presents ?? [];
-  const start = windowed ? windowStart(messages, tail, intArg(args?.tailBytes) ?? 0, messages.length, inputLazy ? (m) => sizeOf(view(m)) : sizeOf) : 0;
+  const start = windowed && args.exact ? Math.max(0, messages.length - Math.min(64, tail)) : windowed ? windowStart(messages, tail, intArg(args?.tailBytes) ?? 0, messages.length, inputLazy ? (m) => sizeOf(view(m)) : sizeOf) : 0;
   const from = intArg(args?.from), presentFrom = intArg(args?.presentFrom);
   // 差分が合うときは続きだけ。ただし窓を頼んでいるのに続きが窓（tail・tailBytes と頭寄せで決まる末尾の窓）に収まらない
   // （from が窓の手前にある）ときは、差分をやめて下の窓の応答を返す。つなぎ直した画面に窓より大きい続きを一度に送らない
   if (from !== null && presentFrom !== null && base <= from && presentBase <= presentFrom && from <= messages.length && presentFrom <= presents.length
     && (!windowed || from >= start)
     && digestOf(messages, from, (m) => messageSig(view(m)), base) === args.check && digestOf(presents, presentFrom, presentSig, presentBase) === args.presentCheck) {
-    return { ...body, messages: messages.slice(from).map(view), presents: stubAll(presents.slice(presentFrom), presentFrom, lazy), from, total: messages.length, base, presentFrom, presentTotal: presents.length, presentBase, ...earlierOf(messages, base, tools) };
+    return { ...body, messages: messages.slice(from).map(view), presents: stubAll(presents.slice(presentFrom), presentFrom, lazy, args.exact), from, total: messages.length, base, presentFrom, presentTotal: presents.length, presentBase, ...earlierOf(messages, base, tools) };
   }
   if (!windowed) return { ...body, ...(inputLazy ? { messages: messages.map(view) } : {}), presents: stubAll(presents, 0, lazy), base: 0, total: messages.length, presentBase: 0, presentTotal: presents.length };
   const pb = presentBaseFor(messages, presents, start);
-  return { ...body, messages: messages.slice(start).map(view), presents: stubAll(presents.slice(pb), pb, lazy), base: start, total: messages.length, presentBase: pb, presentTotal: presents.length, ...earlierOf(messages, start, tools) };
+  return { ...body, messages: messages.slice(start).map(view), presents: stubAll(presents.slice(pb), pb, lazy, args.exact), base: start, total: messages.length, presentBase: pb, presentTotal: presents.length, ...earlierOf(messages, start, tools) };
 }
 
 /**
@@ -425,9 +459,9 @@ export function serveOlder(body, older, lazy, view = (m) => m) {
     const at = messages.findIndex((m, i) => i < before && m?.uuid === older.reach);
     if (at >= 0 && before - at > count) { count = before - at; bytes = Math.max(bytes, REACH_BYTES); }
   }
-  const start = windowStart(messages, count, bytes, before, (m) => sizeOf(view(m)));
+  const start = older.exact ? Math.max(0, before - Math.min(64, count)) : windowStart(messages, count, bytes, before, (m) => sizeOf(view(m)));
   const pb = Math.min(presentBefore, presentBaseFor(messages, presents, start));
-  return { older: true, messages: messages.slice(start, before).map(view), presents: stubAll(presents.slice(pb, presentBefore), pb, lazy), base: start, presentBase: pb, until: before, presentUntil: presentBefore, total: messages.length };
+  return { older: true, messages: messages.slice(start, before).map(view), presents: stubAll(presents.slice(pb, presentBefore), pb, lazy, older.exact), base: start, presentBase: pb, until: before, presentUntil: presentBefore, total: messages.length };
 }
 
 /**

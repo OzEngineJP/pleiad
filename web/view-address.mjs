@@ -141,7 +141,7 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       const restorePosition = input?.restorePosition === true;
       return navigate(routeForNativeView(address, tab), { uuid: address.uuid, postId: address.postId, ...(restorePosition ? { restorePosition: true } : {}) });
     },
-    async applyRoute(route, { uuid, postId, tabButton, hostId } = {}) {
+    async applyRoute(route, { anchor, uuid, postId, tabButton, hostId } = {}) {
       if (disposed || (route.area !== 'chats' && route.area !== 'channels')) return false;
       const address = toAddress(nativeViewForRoute(route));
       if (route.path.length && !address) return false;
@@ -150,7 +150,7 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       setTab(route.area, { quiet: true, button: tabButton });
       const outcome = route.area === 'channels'
         ? await openChannels(toShowDetail(address), postId ?? null)
-        : address && await openSession({ ...address, ...(uuid ? { uuid } : {}), ...(hostId ? { hostId } : {}) });
+        : address && await openSession({ ...address, ...(anchor ? { anchor } : {}), ...(uuid ? { uuid } : {}), ...(hostId ? { hostId } : {}) });
       if (!current() || outcome === false) return false;
       const displayed = toAddress(outcome) ?? address ?? (route.area === 'chats' ? { channelId: HOME } : null);
       const displayedRoute = routeForNativeView(displayed, route.area);
@@ -254,8 +254,8 @@ export function createClientNativeRoutes(ports) {
   const nativeNavigation = createNativeNavigation({
     navigate: frame.navigate,
     setTab: (tab, options) => ports.channelsUi.setTab(tab, options),
-    openSession: async ({ sessionId, uuid, hostId }) => {
-      await ports.openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null, hostId ?? null);
+    openSession: async ({ sessionId, uuid, hostId, anchor }) => {
+      await ports.openFromSearch(sessionId, anchor ?? (uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null), hostId ?? null);
       return state.current ? { sessionId: state.current, ...(hostId ? { hostId } : {}) } : false;
     },
     openChannels: (detail, postId) => ports.channelsUi.show(detail, postId),

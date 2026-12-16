@@ -717,7 +717,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
    * 送信済みのメッセージ（sessions.sentMessages。入力欄の ↑）。rows は対象の会話（呼び出し側が bot・委譲の子を除く）。
    * まだ索引に無い会話は裏で読み込みを頼み、読めた分だけで答える（first の会話は先に読む）。同じ文は新しい 1 つだけ
    */
-  async function sentMessages({ rows: given, first = null, shell = false, limit = 100, textMax = 20_000 }) {
+  async function sentMessages({ rows: given, first = null, shell = false, limit = 100, offset = 0, textMax = 20_000 }) {
     await start();
     const { sigs, sentRows } = open();
     const ids = given.map((r) => r.id).filter((id) => !deleted.has(id));
@@ -730,15 +730,19 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     }
     const titles = new Map(given.map((r) => [r.id, r.title && r.title !== '(no title)' ? r.title : '']));
     const seen = new Set();
-    const out = [];
+    const unique = [];
     for (const row of sentRows({ role: shell ? 'shell' : 'user', first, ids })) {
       const key = row.text.trim();
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      out.push({ sessionId: row.conv, title: titles.get(row.conv) ?? '', uuid: row.uuid, at: row.at ?? null, text: row.text.length > textMax ? row.text.slice(0, textMax) : row.text });
-      if (out.length >= limit) break;
+      unique.push(row);
+      if (unique.length >= offset + limit + 1) break;
     }
-    return out;
+    const page = unique.slice(offset, offset + limit);
+    return {
+      items: page.map((row) => ({ sessionId: row.conv, title: titles.get(row.conv) ?? '', uuid: row.uuid, at: row.at ?? null, text: row.text.length > textMax ? row.text.slice(0, textMax) : row.text })),
+      nextOffset: unique.length > offset + limit ? offset + limit : null,
+    };
   }
 
   return { search, status, start, ingest, refresh, idle, stop, outline, sentMessages, remove };

@@ -24,7 +24,7 @@ $source = (& git rev-parse HEAD).Trim()
 $tagSource = (& git rev-parse "$Tag^{commit}").Trim()
 if ($LASTEXITCODE -ne 0 -or $source -ne $tagSource) { throw 'Checkout must match the source tag.' }
 if (Test-Path -LiteralPath release-assets) { throw 'Use a fresh release checkout.' }
-$unsigned = $env:PLY_WINDOWS_SIGNING -eq 'none'
+$unsigned = $env:PLEIAD_WINDOWS_SIGNING -eq 'none'
 # Users can install an unsigned update only from a version whose desktop/update-trust.json accepts unsigned updates
 if ($unsigned) {
   & node.exe scripts/release-unsigned-guard.mjs
@@ -39,8 +39,8 @@ New-Item -ItemType Directory -Path release-assets | Out-Null
 $names = Get-ChildItem -LiteralPath $WindowsAssets -File | Where-Object { $_.Name -match '\.(exe|blockmap)$' -or $_.Name -in @($windowsFeed,'Pleiad-Evaluation.cer','evaluation-certificate.ps1','SIGNING-INFO.json') }
 foreach ($file in $names) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path release-assets $file.Name) }
 if (!(Test-Path -LiteralPath (Join-Path release-assets $windowsFeed)) -or !(Get-ChildItem -LiteralPath release-assets -Filter '*.exe')) { throw "Windows assets are missing the installer or $windowsFeed." }
-# The windows job and the publish job read PLY_WINDOWS_SIGNING separately; the assets must match what this job writes into BUILD-INFO.json
-if ($unsigned -eq (Test-Path -LiteralPath release-assets/SIGNING-INFO.json)) { throw 'Windows assets do not match PLY_WINDOWS_SIGNING.' }
+# The windows job and the publish job read PLEIAD_WINDOWS_SIGNING separately; the assets must match what this job writes into BUILD-INFO.json
+if ($unsigned -eq (Test-Path -LiteralPath release-assets/SIGNING-INFO.json)) { throw 'Windows assets do not match PLEIAD_WINDOWS_SIGNING.' }
 if ($BuildOnly) {
   Write-Output 'Windows assets are ready in release-assets.'
   return

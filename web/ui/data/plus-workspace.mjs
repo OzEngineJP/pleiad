@@ -220,6 +220,13 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       await post('/session/tenants/' + encodeURIComponent(made.id) + '/workspace');
       return requestWorkspace('selectWorkspace', { id: made.id }, options);
     }
+    if (operation === 'attachmentUrl') {
+      // The address Plus serves the attachment at (GET .../pages/{pageId}/attachments/{id}, the session cookie): PNG, JPEG and WebP inline.
+      // An image shown from here is of the page's own origin; a blob: URL made from getAttachment is not allowed by the page's CSP (img-src 'self').
+      const { scope } = await app.loadScope();
+      return { url: '/session/tenants/' + encodeURIComponent(scope.tenantId) + '/workspaces/' + encodeURIComponent(scope.workspaceId)
+        + '/pages/' + encodeURIComponent(String(input.pageId)) + '/attachments/' + encodeURIComponent(String(input.id)) };
+    }
     if (operation === 'capabilities') {
       // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure.
       try { return capabilitiesFor((await loadAccount()).tenant); } catch { return pagesCapabilities; }
@@ -289,5 +296,6 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     subscribe: databaseSubscriber({ ticket: databaseId => app.databaseTicket(databaseId), connect }),
   }) : undefined;
 
-  return { readOnly: !writable, requestWorkspace, ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
+  // attachmentUrls: the screen of this reader is served by Plus under CSP img-src 'self', so an image is shown from a URL of that origin
+  return { readOnly: !writable, attachmentUrls: true, requestWorkspace, ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
 }

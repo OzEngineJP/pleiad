@@ -285,32 +285,32 @@ export default async function (t) {
 
   // ---- リリースのビルド（scripts/release-signing.cjs）
   {
-    const publisher = { PLY_WIN_PUBLISHER: 'Example Publisher' };
+    const publisher = { PLEIAD_WIN_PUBLISHER: 'Example Publisher' };
     const listed = 'bcee9be88bee6bb94909fc74c0622420cae50910';
-    const unsigned = releaseSigning({ PLY_WINDOWS_SIGNING: 'none' }, 'win32', { trust: policy() });
+    const unsigned = releaseSigning({ PLEIAD_WINDOWS_SIGNING: 'none' }, 'win32', { trust: policy() });
     t.ok('ビルド: none は署名しない（Windows だけ forceCodeSigning を外し、app-update.yml に publisherName を書かない）', JSON.stringify(unsigned) === JSON.stringify({ win: { forceCodeSigning: false, signExecutable: false, verifyUpdateCodeSignature: false } }));
     t.ok('ビルド: none は発行元の名前を要らない', unsigned.win.signtoolOptions === undefined);
     for (const name of SIGNING_ENV) {
-      const message = throws(() => releaseSigning({ PLY_WINDOWS_SIGNING: 'none', [name]: 'secret-value' }, 'win32', { trust: policy() }));
+      const message = throws(() => releaseSigning({ PLEIAD_WINDOWS_SIGNING: 'none', [name]: 'secret-value' }, 'win32', { trust: policy() }));
       t.ok(`ビルド: none に署名の設定（${name}）を渡すと止める（中身は出さない）`, typeof message === 'string' && message.includes(name) && !message.includes('secret-value'), String(message));
     }
-    const refuses = throws(() => releaseSigning({ PLY_WINDOWS_SIGNING: 'none' }, 'win32', { trust: policy({ unsigned: false }) }));
+    const refuses = throws(() => releaseSigning({ PLEIAD_WINDOWS_SIGNING: 'none' }, 'win32', { trust: policy({ unsigned: false }) }));
     t.ok('ビルド: 方針が無署名を受け入れないなら none は止める（次の無署名の更新を受けられない版を出さない）', typeof refuses === 'string' && refuses.includes('does not accept unsigned'), String(refuses));
-    t.ok('ビルド: none は同梱の方針で確かめる', releaseSigning({ PLY_WINDOWS_SIGNING: 'none' }, 'win32').win.signExecutable === false);
+    t.ok('ビルド: none は同梱の方針で確かめる', releaseSigning({ PLEIAD_WINDOWS_SIGNING: 'none' }, 'win32').win.signExecutable === false);
 
-    t.ok('ビルド: store の証明書の指紋が方針にあれば通る', releaseSigning({ ...publisher, PLY_WINDOWS_SIGNING: 'store', PLY_WIN_CERTIFICATE_SHA1: listed }, 'win32').win.signtoolOptions.certificateSha1 === listed);
-    const store = throws(() => releaseSigning({ ...publisher, PLY_WINDOWS_SIGNING: 'store', PLY_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32'));
+    t.ok('ビルド: store の証明書の指紋が方針にあれば通る', releaseSigning({ ...publisher, PLEIAD_WINDOWS_SIGNING: 'store', PLEIAD_WIN_CERTIFICATE_SHA1: listed }, 'win32').win.signtoolOptions.certificateSha1 === listed);
+    const store = throws(() => releaseSigning({ ...publisher, PLEIAD_WINDOWS_SIGNING: 'store', PLEIAD_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32'));
     t.ok('ビルド: store の証明書の指紋が方針に無ければ止める', typeof store === 'string' && store.includes('update-trust.json') && store.includes(OTHER_SHA1));
-    t.ok('ビルド: テストの一覧を渡せる', releaseSigning({ ...publisher, PLY_WINDOWS_SIGNING: 'store', PLY_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32', { signers: [OTHER_SHA1] }).win.signtoolOptions.certificateSha1 === OTHER_SHA1);
+    t.ok('ビルド: テストの一覧を渡せる', releaseSigning({ ...publisher, PLEIAD_WINDOWS_SIGNING: 'store', PLEIAD_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32', { signers: [OTHER_SHA1] }).win.signtoolOptions.certificateSha1 === OTHER_SHA1);
     const pfx = { ...publisher, CSC_LINK: 'key', CSC_KEY_PASSWORD: 'password' };
-    t.ok('ビルド: pfx は指紋を渡したときだけ検査する', typeof throws(() => releaseSigning({ ...pfx, PLY_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32')) === 'string' && releaseSigning(pfx, 'win32').win.verifyUpdateCodeSignature === true && releaseSigning({ ...pfx, PLY_WIN_CERTIFICATE_SHA1: listed }, 'win32').win.verifyUpdateCodeSignature === true);
-    const azure = { ...publisher, PLY_WINDOWS_SIGNING: 'azure', PLEIAD_AZURE_ENDPOINT: 'https://eus.codesigning.azure.net/', PLEIAD_AZURE_ACCOUNT: 'a', PLEIAD_AZURE_PROFILE: 'p', AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
+    t.ok('ビルド: pfx は指紋を渡したときだけ検査する', typeof throws(() => releaseSigning({ ...pfx, PLEIAD_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32')) === 'string' && releaseSigning(pfx, 'win32').win.verifyUpdateCodeSignature === true && releaseSigning({ ...pfx, PLEIAD_WIN_CERTIFICATE_SHA1: listed }, 'win32').win.verifyUpdateCodeSignature === true);
+    const azure = { ...publisher, PLEIAD_WINDOWS_SIGNING: 'azure', PLEIAD_AZURE_ENDPOINT: 'https://eus.codesigning.azure.net/', PLEIAD_AZURE_ACCOUNT: 'a', PLEIAD_AZURE_PROFILE: 'p', AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
     t.ok('ビルド: Azure（認証局）の署名は、発行元が方針の publishers にあれば通る', releaseSigning(azure, 'win32', { publishers: ['Example Publisher'] }).win.azureSignOptions.publisherName === 'Example Publisher');
     const azureUnlisted = throws(() => releaseSigning(azure, 'win32', { publishers: [] }));
     t.ok('ビルド: Azure の発行元が方針に無ければ止める（認証局の署名へ戻る前に、発行元を載せた版を配る）', typeof azureUnlisted === 'string' && azureUnlisted.includes('Example Publisher') && azureUnlisted.includes('update-trust.json'), String(azureUnlisted));
-    t.ok('ビルド: none 以外は発行元の名前が要る', typeof throws(() => releaseSigning({ PLY_WINDOWS_SIGNING: 'store', PLY_WIN_CERTIFICATE_SHA1: listed }, 'win32')) === 'string');
-    t.ok('ビルド: 知らない方式は止める', String(throws(() => releaseSigning({ ...publisher, PLY_WINDOWS_SIGNING: 'skip' }, 'win32'))).includes('none, store, pfx, or azure'));
-    t.ok('ビルド: macOS は方針を読まず、署名と公証のまま（公証は afterSign の scripts/notarize-mac.cjs が行うので notarize: false）', releaseSigning({ PLY_WINDOWS_SIGNING: 'none', CSC_LINK: 'k', CSC_KEY_PASSWORD: 'p', APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'c' }, 'darwin', { signers: [] }).mac.notarize === false);
+    t.ok('ビルド: none 以外は発行元の名前が要る', typeof throws(() => releaseSigning({ PLEIAD_WINDOWS_SIGNING: 'store', PLEIAD_WIN_CERTIFICATE_SHA1: listed }, 'win32')) === 'string');
+    t.ok('ビルド: 知らない方式は止める', String(throws(() => releaseSigning({ ...publisher, PLEIAD_WINDOWS_SIGNING: 'skip' }, 'win32'))).includes('none, store, pfx, or azure'));
+    t.ok('ビルド: macOS は方針を読まず、署名と公証のまま（公証は afterSign の scripts/notarize-mac.cjs が行うので notarize: false）', releaseSigning({ PLEIAD_WINDOWS_SIGNING: 'none', CSC_LINK: 'k', CSC_KEY_PASSWORD: 'p', APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'c' }, 'darwin', { signers: [] }).mac.notarize === false);
     // afterSign の公証に渡す資格情報の名前は @electron/notarize の検査をそのまま通る（0.22.4 で appleApiKeyIssuer と書いて mac の公証が全部落ちた）
     const notaryOk = env => { try { validateNotaryToolAuthorizationArgs(notarizeCredentials(env)); return true; } catch (err) { return String(err?.message ?? err); } };
     t.ok('ビルド: 公証の資格情報（API キー）は @electron/notarize の検査を通る', notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' }) === true, String(notaryOk({ APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'id', APPLE_API_ISSUER: 'iss' })));
@@ -346,7 +346,7 @@ export default async function (t) {
     } finally { fs.rmSync(appOutDir, { recursive: true, force: true }); }
 
     const config = env => spawnSync(process.execPath, [require.resolve('../lib/release-fixtures/windows-config.cjs')], {
-      env: { PLY_WINDOWS_SIGNING: 'none', ...env }, encoding: 'utf8', timeout: 15000,
+      env: { PLEIAD_WINDOWS_SIGNING: 'none', ...env }, encoding: 'utf8', timeout: 15000,
     });
     const oldFeed = { PLY_RELEASE_REPOSITORY: 'old/feed' };
     const feed = result => {

@@ -3,6 +3,7 @@ import { t } from './i18n.mjs';
 import { decorateScheduled } from './send-schedule.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries } from './compaction-history.mjs';
 import { liveSnapshot } from './live-snapshot.mjs';
+import { sniffImage, imageSize } from './image-import.mjs';
 import { serveHistory, subagentToolSet } from '../web/history-sync.mjs';
 import { digestOf } from '../web/outline.mjs';
 
@@ -46,6 +47,16 @@ export async function loadSession(msg, reply, {
     const start = performance.now();
     try {
       const served = serveHistory(...args);
+      for (const present of served.presents ?? []) {
+        if (!present.lazy?.dataUri) continue;
+        const uri = args[0].presents[present.lazy.i]?.dataUri;
+        if (!uri) continue;
+        const from = uri.indexOf(',') + 1;
+        const header = Buffer.from(uri.slice(from, from + 65536), 'base64');
+        const kind = sniffImage(header);
+        const size = kind && imageSize(header, kind);
+        if (size?.width && size.height) present.lazy.size = size;
+      }
       timing.note({ served: served?.messages?.length, total: served?.total ?? args[0]?.messages?.length });
       return served;
     } finally { timing.add('window', performance.now() - start); }
