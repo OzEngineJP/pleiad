@@ -564,9 +564,22 @@ export function createHistoryPane(hooks) {
     olderEl = null;
   }
 
-  // 手前は、人が上へ巻いたときだけ読む（web/pull-up.mjs）。会話を描き直したとき（clearThread）にも下ろす
+  // モーダルが開く前に最初の応答が届いたら、高さが付いてから不足分を測る。
+  let waitingForHeight;
   function maybeLoadOlder() {
-    if (disposed || olderBusy || reading || backfill || !currentSession() || isLoadingSession() || isBusy() || !log.clientHeight || !messages.length) return;
+    if (disposed || olderBusy || reading || backfill || !currentSession() || isLoadingSession() || isBusy() || !messages.length) return;
+    if (!log.clientHeight) {
+      if (!waitingForHeight && typeof ResizeObserver === 'function') {
+        waitingForHeight = new ResizeObserver(() => {
+          if (!log.clientHeight) return;
+          waitingForHeight.disconnect();
+          waitingForHeight = null;
+          requestAnimationFrame(maybeLoadOlder);
+        });
+        waitingForHeight.observe(log);
+      }
+      return;
+    }
     const rows = thread.querySelectorAll(':scope > .mw[data-key^="m:"]');
     const first = rows[0]?.getBoundingClientRect(), last = rows[rows.length - 1]?.getBoundingClientRect();
     if (first && !first.height && !log.scrollHeight) return;
@@ -594,6 +607,7 @@ export function createHistoryPane(hooks) {
     }, { passive: true, signal: scrollGuard.signal });
   }
   function dispose() {
+    waitingForHeight?.disconnect();
     for (const watch of observers) watch.disconnect();
     panes.delete(log);
     disposed = true;

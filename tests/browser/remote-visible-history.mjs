@@ -416,6 +416,10 @@ async function run() {
           await pause(1100); // wait: include all follow-up reads after layout
         });
         const requests = scene.requests.filter(r => r.name === 'loadSession');
+        if (label === 'child') {
+          assert.equal(requests[0].args.tail, 1);
+          assert.ok(requests.some(r => r.args.older?.before));
+        }
         if (['latest', 'back', 'reselect'].includes(label)) assert.equal(requests[0]?.reply?.data?.total, label === 'latest' ? 2400 : 4400);
         const sizes = requests.map(r => r.reply?.data?.messages?.length ?? r.reply?.data?.rows?.length ?? 0);
         const info = await page.evaluate(() => {
@@ -587,10 +591,16 @@ async function run() {
       await go(ids[0]);
       await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
       await measure('child', async () => {
+        const hidden = await page.addStyleTag({ content: '#workBody { display: none !important; }' });
         await openList();
         await waitList();
-        if (!await detail.isVisible()) await pressChild(2);
+        if (page.viewportSize().width < 600) await pressChild(2);
+        await detail.locator('[data-key="m:2399"]').waitFor({ state: 'attached' });
+        await detail.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await hidden.evaluate(node => node.remove());
         await detail.getByText(longChatText(2399), { exact: true }).waitFor();
+        await assertEventually(() => detail.evaluate(body => body.clientHeight > 0 && body.scrollHeight > body.clientHeight
+          && body.scrollHeight - body.scrollTop - body.clientHeight < 3), () => 'fill the child history after layout');
       });
       return;
     }
