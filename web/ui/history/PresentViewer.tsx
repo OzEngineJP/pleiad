@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { fmt } from '../../i18n.mjs';
 import { fetchPresentBlob, fetchPresentBody, fetchPresentText, needsPress, presentFileInfo, presentFileUrl, presentSession, savePresentFile } from '../../present-lazy.mjs';
 import { copyPathText, notify } from '../../file-actions.mjs';
-import { closeIcon, copyIcon, downloadIcon, expandIcon, fileIcon, imageIcon, visualizeIcon, tableIcon, moreIcon } from '../../icons.mjs';
+import { closeIcon, copyIcon, downloadIcon, shareIcon, fileIcon, imageIcon, visualizeIcon, tableIcon } from '../../icons.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, renderMarkdown, withCsp } from '../../render.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
@@ -394,7 +394,11 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
     node.addEventListener('pointermove', move);
     node.addEventListener('pointerup', up);
     node.addEventListener('pointercancel', up);
+    // touch-action: none に加えて、iOS の古い版や合成のタッチでも、ここでの指の動きを画面のスクロール・ズームに渡さない
+    const hold = (ev: TouchEvent) => { if (ev.cancelable) ev.preventDefault(); };
+    node.addEventListener('touchmove', hold, { passive: false });
     return () => {
+      node.removeEventListener('touchmove', hold);
       window.clearTimeout(tapTimer);
       node.removeEventListener('pointerdown', down);
       node.removeEventListener('pointermove', move);
@@ -418,7 +422,7 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
     <div className="present-mobile-top">
       <Button className="btn btn-icon" aria-label={t('dialog.close')} onClick={close}><Icon html={closeIcon} /></Button>
       <div className="present-mobile-title"><b>{fileName(event, file)}</b><span>{index + 1} / {events.length}</span></div>
-      <Button className="btn btn-icon" aria-label={t('files.currentActions')} onClick={() => void savePresentFile(event).catch(() => {})}><Icon html={moreIcon} /></Button>
+      <Button className="btn btn-icon" aria-label={t('timeline.present.save')} onClick={() => void savePresentFile(event).catch(() => {})}><Icon html={downloadIcon} /></Button>
     </div>
     <div className="present-mobile-stage" ref={stage}>
       <div className="present-mobile-moving" ref={moving}>
@@ -434,7 +438,7 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
         <Button className={source ? 'on' : ''} onClick={() => setSource(true)}>{t('filePreview.original')}</Button>
       </span>}
       <Button className="btn present-mobile-action" onClick={copy}><Icon html={copyIcon} /><span>{t('timeline.present.copy')}</span></Button>
-      <Button className="btn present-mobile-action" onClick={share}><Icon html={expandIcon} /><span>{t('timeline.present.share')}</span></Button>
+      <Button className="btn present-mobile-action" onClick={share}><Icon html={shareIcon} /><span>{t('timeline.present.share')}</span></Button>
     </div>
   </Dialog>;
 }

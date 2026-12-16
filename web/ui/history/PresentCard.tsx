@@ -57,6 +57,8 @@ function WhenNear({ children }: { children: () => ReactNode }) {
  */
 function decimalSize(bytes: number, over = false) {
   if (!Number.isFinite(bytes)) return t('timeline.present.unknownSize');
+  if (bytes < 1e3) return `${fmt.number(bytes)} B`;
+  if (bytes < 1e6) return `${fmt.number(bytes / 1e3, { maximumFractionDigits: bytes < 1e5 ? 1 : 0 })} KB`;
   const [unit, scale] = bytes >= 1e9 ? ['GB', 1e9] : ['MB', 1e6];
   const digits = unit === 'GB' ? 2 : over || bytes < 1e8 ? 1 : 0;
   const step = scale / 10 ** digits;
@@ -348,11 +350,12 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
         {press ? <PressRow event={event} openPreview={() => openPresent(true)} /> : contents()}
       </div>
     </div>
-    {!visualization && <figcaption className="present-cap">
+    {/* ボタンだけの行は、名前と大きさを行の中に持つ。下に同じものをもう一度出さない */}
+    {!visualization && !press && <figcaption className="present-cap">
       <span className="present-cap-icon"><Icon html={presentIcon(event)} /></span>
       <span className="present-title" title={title}>{title}</span>
       {file && <span className="present-size">{decimalSize(file.size, Boolean(file.tooLarge))}</span>}
-      {kind === 'html' && !event.truncated && !press && <span className="present-tools">
+      {kind === 'html' && !event.truncated && <span className="present-tools">
         {heights.map(([sizeName, px]) => <Button key={sizeName} className={height === px ? 'h-btn on' : 'h-btn'} onClick={click => {
           click.stopPropagation();
           setHeight(px);
