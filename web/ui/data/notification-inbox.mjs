@@ -17,6 +17,8 @@ const item = z.object({
   room: z.optional(z.object({ kind: z.string() })),
   event: z.optional(z.string()), from: z.optional(z.object({ name: z.string() })),
   todoTitle: z.optional(z.string()),
+  // 無人の実行の問題報告（kind が 'report'）の種類
+  problem: z.optional(z.string()),
 });
 const counts = z.object({ unread: z.number(), waiting: z.number() });
 const page = z.extend(counts, { items: z.array(item), hasMore: z.boolean() });

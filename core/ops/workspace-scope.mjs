@@ -114,6 +114,8 @@ export function narrowDelegation(delegation, allowed, { workspaceId, agent }) {
     ...delegation,
     list: (owner) => (delegation.list(owner) ?? []).filter(inside),
     ...(delegation.descendants ? { descendants: (roots) => (delegation.descendants(roots) ?? []).filter(inside) } : {}),
+    // 委譲ごとの選択と結果の素材（delegation.stats）。依頼元がそのワークスペースの外のものは混ぜない
+    ...(delegation.attempts ? { attempts: (range) => (delegation.attempts(range) ?? []).filter(inside) } : {}),
     ...(agent ? {
       get: (taskId, offset) => { const r = delegation.get(taskId, offset); return inside(r) ? r : null; },
       instructions: (taskId) => (inside(delegation.get(taskId)) ? delegation.instructions(taskId) : null),

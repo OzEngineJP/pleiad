@@ -97,5 +97,11 @@ export default async function (t) {
     const unsetTask = await taskOf(unset.taskId);
     await settle(unset.taskId);
     t.ok('model を書かなければ今までどおり既定（空）', !unset.error && (unsetTask?.model ?? '') === '', JSON.stringify(unsetTask?.model));
+
+    // 難しさ（difficulty）は委譲先を自動で選ばせるときだけ。backend を固定したなら断る（子は作らない）
+    const countBefore = (await tasks()).length;
+    const pinnedDifficulty = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', difficulty: 'high', task: 'echo:J' });
+    t.ok('backend を固定したときの difficulty は断り、子を作らない', typeof pinnedDifficulty.error === 'string' && pinnedDifficulty.error.includes('difficulty')
+      && (await tasks()).length === countBefore, JSON.stringify(pinnedDifficulty).slice(0, 300));
   } finally { c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 }

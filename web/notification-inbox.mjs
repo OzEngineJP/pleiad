@@ -5,7 +5,7 @@ import { requestTodoReveal } from './todo-reveal.mjs';
 // 左の列のアイコン「通知」→ 左に一覧（検索・絞り込み・未読のみ・すべて既読）、右に通知先（会話・スレッド・承認）の 2 面。
 // サーバーの notifications.*（core/ops/notifications.mjs）を読む。未読の元は core/read-marks.mjs の 1 つで、この画面は未読を数えない。
 //
-//   行 … 左に未読の青い丸・1 行目の頭に種類の記号（◆ あなた待ち・✕ 失敗・✓ 完了・@ メンション・電話 通話の始まり）・1 行目に何が起きたか・
+//   行 … 左に未読の青い丸・1 行目の頭に種類の記号（◆ あなた待ち・✕ 失敗・✓ 完了・@ メンション・電話 通話の始まり・! 無人の実行の問題報告）・1 行目に何が起きたか・
 //        2 行目に場所と「決着 · 時刻」。決着したあなた待ちは ◇ と「承認済み」などを弱く出す
 //   行を押す／Enter … 既読にして、通知先を右の面に開く（open(target)）。左の一覧は残る。狭い幅は一覧を閉じて通知先を見せる
 //   印 … 左のアイコンの列と、狭い幅の ≡ に、あなた待ち（◆）か未読（青い丸）。件数は出さない
@@ -15,6 +15,7 @@ import { requestTodoReveal } from './todo-reveal.mjs';
 
 // i18n-dynamic: inbox.line.
 // i18n-dynamic: inbox.outcome.
+// i18n-dynamic: inbox.report.
 // i18n-dynamic: inbox.filter.
 /** 通知 1 件の見せ方。titleOf(sessionId) は今の会話の題（無ければ控えの題）
  * @param {import('./ui/data/notification-inbox.mjs').InboxItem} n
@@ -57,6 +58,12 @@ export function describeNotification(n, t, titleOf = () => '') {
     line = t(`inbox.line.${what}.${who ? 'named' : 'plain'}.${open ? 'open' : 'closed'}`, { name: who });
   } else if (n.kind === 'failed') {
     line = name ? t('inbox.line.failed.named', { name }) : title ? t('inbox.line.failed.titled', { title }) : t('inbox.line.failed.plain');
+  } else if (n.kind === 'report') {
+    // 無人の実行が種類付きで残した問題（notifications.report）。題は報告の一言、同じ問題の繰り返しは回数を添える
+    const category = t(`inbox.report.${n.problem || 'other'}`);
+    line = Number.isFinite(n.count) && n.count > 1
+      ? t('inbox.line.report.many', { category, title: n.title || '', count: n.count })
+      : t('inbox.line.report.once', { category, title: n.title || '' });
   } else if (n.kind === 'call') {
     // チャンネルの通話が始まった（C6）。押すとそのチャンネルを開く（頭の電話から入れる）
     line = n.event === 'missed' ? t('channels:call.history.missed', { name: n.from?.name ?? '' }) : t('inbox.line.call');
@@ -90,7 +97,7 @@ export function notificationTarget(n) {
   if (n?.kind === 'call' && n.event === 'missed' && n.room?.kind === 'channel' && target.postId) {
     return { ...target, threadId: target.postId };
   }
-  if ((n?.kind === 'done' || n?.kind === 'failed') && target.channelId && target.channelId !== 'home') {
+  if ((n?.kind === 'done' || n?.kind === 'failed' || n?.kind === 'report') && target.channelId && target.channelId !== 'home') {
     const { sessionId, uuid, ...place } = target;
     return place;
   }

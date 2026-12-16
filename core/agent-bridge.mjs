@@ -30,10 +30,16 @@ export const kindDescription = (locale, k) => {
   return desc === `bridge.kinds.${k.id}` ? (k.name || k.id) : desc;
 };
 export const kindList = (locale, kinds = DEFAULT_KINDS) => kinds.map(k => `- ${k.id}: ${kindDescription(locale, k)}`).join('\n');
-const hostList = (locale, hosts) => hosts.map(h => (h.online ? h.name : `${h.name} (${agentT(locale, 'bridge.hostOffline')})`)).join(', ');
+// 説明に載せるのはホストの名前だけ（接続・切断のたびに説明が変わらないように）。オフラインのホストへは呼んだ時に失敗する（bridge.hosts にそう書く）。
+// 今のオンライン・オフラインは liveTargets で知らせる
+const hostList = (hosts) => hosts.map(h => h.name).join(', ');
 const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing = true) => [routing ? agentT(locale, 'bridge.tools.pleiad_delegate') : agentT(locale, 'bridge.routingOff.pleiad_delegate'),
   agentT(locale, 'bridge.title'), agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
-  ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(locale, hosts) })] : [])].join('\n');
+  ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(hosts) })] : [])].join('\n');
+/** 今の委譲先（ホストのオンライン・オフラインと kind の一覧）の文。ツールの定義は会話のあいだ固定なので、変わったことはこの文の差で知らせる（core/prompt-freeze.mjs の watch） */
+const targetsText = (locale, hosts, kinds) => [
+  ...(hosts.length ? [agentT(locale, 'bridge.targets.hosts', { hosts: hosts.map(h => (h.online ? h.name : `${h.name} (${agentT(locale, 'bridge.hostOffline')})`)).join(', ') })] : []),
+  agentT(locale, 'bridge.targets.kinds', { kinds: kindList(locale, kinds) })].join('\n');
 /**
  * 説明を短くした pleiad_delegate を返す口（url の問い合わせに付ける）。Antigravity の中継（core/agy-context-relay.mjs）だけが使う。
  * agy 1.5.23 は MCP のツールを、説明と引数の定義が小さい順に、全部のサーバーを合わせて約 57〜59 KB まで宣言し、
@@ -56,7 +62,7 @@ export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kin
   // account は backend と一緒に書き、子の登録アカウントを固定する（pleiad_usage の account の値）
   // endpoint は子を互換の接続先（pleiad_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
   // pleiad_usage の host は、別の PC（ホスト）の接続先・使用枠を読む（host の出し分けは pleiad_delegate と同じ）
-  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,
+  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, account: str, endpoint: str,
     ...(hosts.length || managed ? { host: str } : {}) }, ['kind', 'task']),
   tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
   tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
@@ -78,13 +84,18 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
     // locale は接続した会話の言語。橋は会話ごとに開くので、instructions・ツールの説明・エラーはその会話の言語で返す。
     // token は開き直す口の値（省略なら新しく作る。形が違う・使用中なら投げる）
     open({ origin, owner, locale, token: fixed, elapsed = null }) {
-      const token = claimToken(bindings, fixed); bindings.set(token, { owner, locale, elapsed });
-      // backend の一覧は開いたときのもの（会話のあいだ同じ）。自動選択の ON / OFF だけは読むたびに今の設定で決める:
-      // 会話の途中で設定を変えても、次に読んだ時（server は毎ターン読む）から文が合う。変えなければ同じバイト列
-      const list = [...backends()];
-      return { url: origin + AGENTS_MCP_PATH, headers: { Authorization: `Bearer ${token}` }, get instructions() { return agentInstructions(locale, list, routing()); },
-        // pleiad_delegate の説明の全文（briefUrl の口で説明を短くしたときに、発言の前に足す分）
-        get delegateGuide() { return delegateDescription(locale, hosts(), kinds(), routing()); },
+      // ツールの定義（説明と引数）は、開いたときの backend・ホスト・kind・自動選択の ON / OFF のまま会話のあいだ変えない。
+      // 途中で変わると、プロンプトのキャッシュと Opus 5.5 の前のターンの思考が無効になる。変わったことは liveTargets（ホストと kind）と
+      // instructions（自動選択）の差から、server が次の発言の末尾の知らせとして渡す（core/prompt-freeze.mjs）
+      const frozen = { backends: [...backends()], hosts: hosts().map(h => ({ ...h })), kinds: kinds().map(k => ({ ...k })), routing: routing() };
+      const token = claimToken(bindings, fixed); bindings.set(token, { owner, locale, frozen, elapsed });
+      return { url: origin + AGENTS_MCP_PATH, headers: { Authorization: `Bearer ${token}` },
+        // instructions は今の設定の文。会話の間の固定は server が文の単位で行う（変わったときだけ知らせる）
+        get instructions() { return agentInstructions(locale, frozen.backends, routing()); },
+        // pleiad_delegate の説明の全文（briefUrl の口で説明を短くしたときに、発言の前に足す分）。ツールの説明と同じく固定
+        get delegateGuide() { return delegateDescription(locale, frozen.hosts, frozen.kinds, frozen.routing); },
+        // 今のホスト（オンライン・オフライン）と kind の文。渡す文ではなく、変わったかを見るための値
+        get liveTargets() { return targetsText(locale, hosts(), kinds()); },
         close: () => bindings.delete(token) };
     },
     async handle(req, res) {
@@ -92,7 +103,7 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
       const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '')?.[1];
       const binding = bindings.get(token);
       if (!binding) return reply(401, { error: 'Unauthorized' });
-      const { owner, locale } = binding;
+      const { owner, locale, frozen } = binding;
       if (req.method !== 'POST') return reply(405);
       if (req.headers.origin) {
         try { if (new URL(req.headers.origin).host !== req.headers.host) return reply(403); } catch { return reply(403); }
@@ -108,7 +119,7 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
       let result;
       if (m.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'pleiad_agents', version: '1.0.0' } };  // instructions は systemPrompt の append だけで渡す（二重にしない）
       else if (m.method === 'ping') result = {};
-      else if (m.method === 'tools/list') result = { tools: agentTools(locale, hosts(), backends(), kinds(), routing(), managed, new URL(req.url ?? '/', 'http://localhost').searchParams.get('brief') === '1') };
+      else if (m.method === 'tools/list') result = { tools: agentTools(locale, frozen.hosts, frozen.backends, frozen.kinds, frozen.routing, managed, new URL(req.url ?? '/', 'http://localhost').searchParams.get('brief') === '1') };
       else if (m.method === 'tools/call') {
         try {
           // host の引数は、今使えるホストが無くても受ける（会話の途中で設定が変わっても、説明つきの失敗にする。callAgentOp の host の分岐が理由を言う）

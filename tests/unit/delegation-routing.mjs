@@ -361,6 +361,15 @@ export default async function (t) {
   t.ok('アカウントの登録が無いエージェントは、書かない候補をログイン中で使い、アカウントを書いた候補は no_account', checkCandidate('claude:opus', { usage: loginOnly, settings: softSettings, now: NOW }).account === ''
     && checkCandidate('claude@acct-oz:opus', { usage: loginOnly, settings: softSettings, now: NOW }).detail === 'no_account');
   t.ok('判定が無い（signals が null）なら難しさは mid', route({ kind: 'implement', judged: { judge: 'none', signals: null, fallback: 'no_key' }, settings, usage: S1, now: NOW }).routing.difficulty === 'mid');
+  // 依頼元が難しさを渡したとき（判定役は呼ばれない）
+  const parentLow = route({ kind: 'implement', difficulty: 'low', settings, usage: S1, now: NOW }).routing;
+  const parentHigh = route({ kind: 'implement', difficulty: 'high', settings, usage: S1, now: NOW }).routing;
+  t.ok('依頼元が渡した難しさで表の行を引く（low と high でレベルが変わる）', parentLow.difficulty === 'low' && parentHigh.difficulty === 'high'
+    && parentLow.baseTier === routeAt('implement', 'low', S1).routing.baseTier && parentHigh.baseTier === routeAt('implement', 'high', S1).routing.baseTier
+    && parentLow.baseTier !== parentHigh.baseTier, `${parentLow.baseTier}/${parentHigh.baseTier}`);
+  t.ok('依頼元が難しさを渡した記録は judge が parent で、手がかりと確率は無い', parentHigh.judge === 'parent' && parentHigh.signals === null && parentHigh.probabilities === null && parentHigh.fallback === null);
+  t.ok('依頼元の難しさは、判定の結果（signals）より優先する', route({ kind: 'implement', difficulty: 'low', judged: { judge: DEFAULT_JUDGE, signals: byDifficulty.high }, settings, usage: S1, now: NOW }).routing.difficulty === 'low');
+  t.ok('難しさが low・mid・high 以外なら断る', (() => { try { route({ kind: 'implement', difficulty: 'extreme', settings, usage: S1, now: NOW }); return false; } catch { return true; } })());
   t.ok('ux_change は判定に関係なく t4', routeAt('ux_change', 'low', S1).routing.tier === 't4');
 
   const botSettings = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['codex:', 'claude:sonnet'] } };

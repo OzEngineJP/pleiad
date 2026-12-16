@@ -45,6 +45,8 @@ export default async function (t) {
     }
   };
   const ask = async sessionId => { await turnOn(sessionId, 'instructions'); return lastAnswer(sessionId); };
+  // 共通の指示は会話の最初に渡した文に固定される（core/prompt-freeze.mjs）。設定を変えた後の文は、新しい会話で読む
+  const askNew = async () => { const { sessionId } = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'instructions' }); return lastAnswer(sessionId); };
   const added = async sessionId => (await c.cmd('sessionContext', { sessionId }))?.added ?? null;
   const entries = async () => (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(l => JSON.parse(l));
   const prefs = async () => JSON.parse(await fs.readFile(path.join(scratch, 'prefs.json'), 'utf8'));
@@ -72,8 +74,9 @@ export default async function (t) {
     state = await c.cmd('setPlyInstructions', { action: 'save', name: '委譲を基本にする', body: '- 大きい作業は pleiad_delegate で任せる。', target: 'parent', agents: [...AGENTS] });
     const mine2 = state.items.filter(i => i.tag === 'custom').at(-1);
     const mine2Text = itemText('ja', mine2);
-    let answer = await ask(sid);
+    let answer = await askNew();
     t.ok('並びの順に入る', answer === `${bridge}\n\n${mineText}\n\n${mine2Text}`, answer.slice(-300));
+    t.ok('始まっている会話の指示は変わらない（足した指示は末尾の知らせで届く）', await ask(sid) === bridge);
     await turnOn(sid, prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'instructions' }));
     let rows;
     for (let i = 0; i < 1200; i++) { rows = await c.cmd('agentTasks'); if (rows[0]?.status === 'completed' && rows[0].notification === 'sent') break; await sleep(50); }
@@ -83,11 +86,12 @@ export default async function (t) {
     const childRec = await added(task.sessionId);
     t.ok('子の会話の記録: 依頼元向けの項目は理由 target', childRec?.find(r => r.id === mine.id)?.inserted === true && childRec.find(r => r.id === mine2.id)?.reason === 'target');
     await c.cmd('setPlyInstructions', { action: 'order', ids: [mine2.id, mine.id] });
-    answer = await ask(sid);
+    answer = await askNew();
     t.ok('並べ替えると入る順も変わる', answer === `${bridge}\n\n${mine2Text}\n\n${mineText}`, answer.slice(-300));
     await c.cmd('setPlyInstructions', { action: 'delete', id: mine2.id });
     await c.cmd('setPlyInstructions', { action: 'save', id: mine.id, name: '返答は短く', body: '- 結論から書く。', target: 'child', agents: [...AGENTS] });
-    answer = await ask(sid);
+    answer = await askNew();
+    await ask(sid);   // 記録（added）はターンごとに今の設定で書き直す
     t.ok('入れる会話を「委譲された会話だけ」にすると依頼元には入らない', !answer.includes(mineText) && (await added(sid)).find(r => r.id === mine.id)?.reason === 'target');
     await c.cmd('setPlyInstructions', { action: 'save', id: mine.id, name: '返答は短く', body: '- 結論から書く。', target: 'all', agents: ['codex'] });
     const badSave = await c.cmd('setPlyInstructions', { action: 'save', name: '', body: 'x', target: 'all', agents: ['claude'] }).then(() => null, e => e);
@@ -117,14 +121,15 @@ export default async function (t) {
     t.ok('既定の項目は移せない', Boolean(moveBuiltin));
     await c.cmd('setPlyInstructions', { action: 'delete', id: movable.id, scope: 'host' });
 
-    const before = await ask(sid);
+    const before = await askNew();
     await c.cmd('setDelegationRouting', { settings: { enabled: false } });
-    answer = await ask(sid);
-    t.ok('自動選択を切ると次のターンから案内が変わる', before === bridge && answer === bridgeOff && answer !== before);
+    answer = await askNew();
+    t.ok('自動選択を切ると、新しい会話から案内が変わる', before === bridge && answer === bridgeOff && answer !== before);
+    t.ok('自動選択を切っても、始まっている会話の案内は変わらない', await ask(sid) === bridge);
     t.ok('画面も自動選択が無効になる', (await c.cmd('plyInstructions')).routing === false);
     await c.cmd('setDelegationRouting', { settings: { enabled: null } });
-    answer = await ask(sid);
-    t.ok('有効に戻すと、次のターンから元の文と同じバイト列に戻る', answer === before && await ask(sid) === before, answer.slice(0, 160));
+    answer = await askNew();
+    t.ok('有効に戻すと、新しい会話は元の文と同じバイト列に戻る', answer === before && await ask(sid) === before, answer.slice(0, 160));
 
     // ---- Codex: developerInstructions に入り、ロード済みのスレッドでも次のターンから変わる。エージェントで絞れる
     const codexOnly = (await c.cmd('setPlyInstructions', { action: 'save', name: 'Codex だけ', body: 'CODEX-ONLY', target: 'all', agents: ['codex'] })).items.find(i => i.name === 'Codex だけ');
@@ -157,17 +162,25 @@ export default async function (t) {
     await c.runTurn({ sessionId: cx, prompt: 'after off' });
     const after = await entries();
     const offTurn = after.filter(e => e.method === 'turn/start').at(-1);
-    t.ok('ロード済みのスレッドは外してから読み直し、新しい指示で走る', after.some(e => e.method === 'thread/unsubscribe' && e.threadId === offTurn?.threadId)
-      && !offTurn?.developerInstructions?.includes('CODEX-ONLY') && offTurn?.developerInstructions?.includes(bridge), JSON.stringify(after.map(e => e.method)));
+    const partLabel = agentT('ja', 'promptFreeze.parts.agent');
+    t.ok('ロード済みのスレッドは読み直さず developerInstructions はそのまま。変わったことは発言の末尾の知らせで届く',
+      !after.some(e => e.method === 'thread/unsubscribe') && offTurn?.developerInstructions === firstTurn.developerInstructions
+      && offTurn.developerInstructions.includes('CODEX-ONLY') && offTurn.input.includes(partLabel) && offTurn.input.endsWith('after off'), JSON.stringify(after.map(e => e.method)));
     await c.cmd('setDelegationRouting', { settings: { enabled: false } });
     await c.runTurn({ sessionId: cx, prompt: 'routing off' });
     const routingOffTurn = (await turnsOf()).at(-1);
-    t.ok('Codex: 自動選択を無効にした次のターンから、developerInstructions は無効の文', routingOffTurn?.developerInstructions?.includes(bridgeOff)
-      && !routingOffTurn.developerInstructions.includes(bridge), String(routingOffTurn?.developerInstructions).slice(0, 200));
+    t.ok('Codex: 自動選択を無効にしても、始まっている会話の developerInstructions は変わらず、知らせが届く', routingOffTurn?.developerInstructions === firstTurn.developerInstructions
+      && routingOffTurn.input.includes(bridgeOff), String(routingOffTurn?.input).slice(0, 200));
+    await c.runTurn({ sessionId: cx, prompt: 'routing off again' });
+    t.ok('知らせは変わったターンだけで、同じ状態が続くあいだは届かない', !(await turnsOf()).at(-1).input.includes(partLabel));
+    const { sessionId: cx2 } = await c.cmd('newSession', { backend: 'codex', cwd: ROOT });
+    await c.runTurn({ sessionId: cx2, prompt: 'new conversation' });
+    t.ok('新しい会話は今の設定の文で始まる', (await turnsOf()).at(-1).developerInstructions?.includes(bridgeOff));
     await c.cmd('setDelegationRouting', { settings: { enabled: null } });
     await c.runTurn({ sessionId: cx, prompt: 'routing on' });
     const routingOnTurn = (await turnsOf()).at(-1);
-    t.ok('Codex: 有効に戻すと元の文に戻る', routingOnTurn?.developerInstructions === offTurn?.developerInstructions, String(routingOnTurn?.developerInstructions).slice(0, 200));
+    t.ok('Codex: 有効に戻すと、元の文の developerInstructions のまま、戻ったことの知らせが届く', routingOnTurn?.developerInstructions === firstTurn.developerInstructions
+      && routingOnTurn.input.includes(bridge), String(routingOnTurn?.input).slice(0, 200));
 
     // ---- 読み取りのモードでは委譲できないので委譲の項目は入れない（ほかの項目は入る）
     await c.cmd('setPlyInstructions', { action: 'toggle', id: codexOnly.id, on: true });

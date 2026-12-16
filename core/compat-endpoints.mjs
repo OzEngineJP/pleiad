@@ -22,6 +22,7 @@ import { kindOf, ROLE_KEYS, COMPAT_AGENTS } from '../web/compat-presets.mjs';
 import { providerOfEndpoint } from './api-keys.mjs';
 import { hostOf } from '../web/api-keys-model.mjs';
 import { t } from './i18n.mjs';
+import { thinkingAlwaysOn } from './backends/claude-models.mjs';
 
 const SECRET_PREFIX = 'compat-endpoint:';
 const ID = /^ep-[a-f0-9]{12}$/;
@@ -807,7 +808,12 @@ export function claudeCompatVars(endpoint) {
   if (endpoint.options?.contextTokens) vars.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(endpoint.options.contextTokens);
   // 決定 4: 思考とエフォートは「思考を送る」をオンにした接続先にだけ送る。
   // オプションを渡さなくても CLI は既定で thinking と output_config.effort を送るので、変数で止める（スパイク b）
-  if (!endpoint.options?.sendThinking) { vars.CLAUDE_CODE_DISABLE_THINKING = '1'; vars.CLAUDE_CODE_EFFORT_LEVEL = 'unset'; }
+  // 思考を止められないモデル（Opus 5.5 など。thinking: disabled を送ると毎回 400）が役割のどれかにあれば、DISABLE_THINKING は置かない
+  // （この変数は全役割に効く。effort だけ止める）。そのモデルは思考を送る側で動く
+  if (!endpoint.options?.sendThinking) {
+    vars.CLAUDE_CODE_DISABLE_THINKING = [main, r.opus, r.sonnet, r.haiku].some(thinkingAlwaysOn) ? '' : '1';
+    vars.CLAUDE_CODE_EFFORT_LEVEL = 'unset';
+  }
   else { vars.CLAUDE_CODE_DISABLE_THINKING = ''; vars.CLAUDE_CODE_EFFORT_LEVEL = ''; }
   return vars;
 }

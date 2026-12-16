@@ -4196,6 +4196,13 @@
       "mention": "@あなた",
       "done": "完了・失敗"
     },
+    "report": {
+      "auth": "認証の問題",
+      "env": "環境の問題",
+      "tool": "道具の問題",
+      "permission": "権限の問題",
+      "other": "問題"
+    },
     "line": {
       "approval": {
         "named": {
@@ -4251,6 +4258,10 @@
         "plain": "@あなた 宛ての投稿があります"
       },
       "call": "通話が始まりました",
+      "report": {
+        "once": "{{category}}: {{title}}",
+        "many": "{{category}}: {{title}}（{{count}} 回）"
+      },
       "device": {
         "named": {
           "open": "端末「{{name}}」が追加の許可を待っています",
@@ -4863,6 +4874,7 @@
       "judgeEscalated": "{{judge}}（Jev が迷ったので聞き直した）",
       "judgeNone": "判定しない（難しさは中）",
       "judgeSameLevel": "難しさによらず同じレベルのため、判定を省略",
+      "judgeParent": "依頼元が難しさを指定（判定のモデルは使っていない）",
       "judgeUnavailable": "自動選択できなかった: {{reason}}（難しさは中）",
       "signals": "はいだった手がかり",
       "noSignals": "なし",
