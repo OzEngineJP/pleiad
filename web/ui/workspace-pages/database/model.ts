@@ -187,6 +187,22 @@ export const isViewField = (kind: ViewKind, property: Property) =>
   kind === 'board' ? property.kind === 'select' : kind === 'calendar' && valueType(property) === 'date';
 export const columnWidth = (id: string, view: View) => view.settings.columnWidths?.[id] ?? (id === 'title' ? 180 : 120);
 export const clampWidth = (width: number) => Math.min(1200, Math.max(48, Math.round(width)));
+/** The view without every place that names a column (the local store applies the same shape when it is removed). */
+export function withoutColumn(view: View, propertyId: string): View {
+  const { columns, columnWidths, filters = [], sorts = [], groupBy, subItems } = view.settings ?? {};
+  const settings: ViewSettings = {
+    ...view.settings,
+    filters: filters.filter(filter => filter.propertyId !== propertyId),
+    sorts: sorts.filter(sort => sort.propertyId !== propertyId),
+  };
+  if (columns) settings.columns = columns.filter(id => id !== propertyId);
+  if (columnWidths) settings.columnWidths = Object.fromEntries(Object.entries(columnWidths).filter(([id]) => id !== propertyId));
+  if (groupBy === propertyId) delete settings.groupBy;
+  if (subItems === propertyId) delete settings.subItems;
+  return { ...view, settings };
+}
+/** The columns a table shows when its view has no explicit list: the title, then every property. */
+export const defaultColumns = (database: Database) => ['title', ...database.properties.map(property => property.id)];
 
 const binary = new Set(['+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>=', '&&', '||']);
 export function formulaSource(formula: Formula, properties: Property[]) {

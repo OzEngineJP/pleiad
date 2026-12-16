@@ -103,6 +103,11 @@ function seedPlus(store) {
 const button = (container, name) => container.getByRole('button', { name, exact: true });
 const tab = (page, name) => page.getByRole('tab', { name, exact: true });
 const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
+// 列の見出し → メニュー →「プロパティの設定」で、設定のダイアログを開く
+const openPropertySettings = async (page, name) => {
+  await button(page, name + 'のプロパティを編集').click();
+  await page.getByRole('menu', { name, exact: true }).getByRole('menuitem', { name: 'プロパティの設定', exact: true }).click();
+};
 const row = (page, name) => button(page, name + 'を開く');
 const focus = locator => locator.evaluate(element => element === document.activeElement);
 async function tableTitles(page) {
@@ -153,6 +158,9 @@ try {
     optimizeDeps: { entries: ['tests/browser/fixtures/workspace-database.html'] },
     plugins: [react(), {
       name: 'workspace-database-browser-api',
+      // Plus provides this module in production; the fixture uses the local workspace API.
+      resolveId(id) { if (id === '/lib/host-cache.mjs') return '\0workspace-database-host-cache'; },
+      load(id) { if (id === '\0workspace-database-host-cache') return 'export {};'; },
       configureServer(vite) {
         vite.middlewares.use('/fixture-plus', (req, res) => void handlePlus(req, res, '/workspace-data' + req.url));
         vite.middlewares.use((req, res, next) => req.url?.startsWith('/workspace-data/')
@@ -359,11 +367,13 @@ try {
 
   await button(page, first + '、見積もり、設計、実装').click();
   panel = dialog(page, 'セルの内容');
+  // 選ぶたびにその場で保存される（「適用」は無い）。複数の関連は、選んだあとも一覧は開いたまま
   await panel.getByRole('checkbox', { name: '運用' }).check();
-  await button(panel, '適用').click();
+  assert.equal(await button(panel, '適用').count(), 0);
   await button(page, first + '、見積合計、740,000').waitFor();
+  await page.keyboard.press('Escape');
   await button(page, first + '、税込見積、814,000').waitFor();
-  await button(page, '税込見積のプロパティを編集').click();
+  await openPropertySettings(page, '税込見積');
   panel = dialog(page, 'プロパティの設定');
   await panel.getByRole('textbox', { name: '数式' }).fill('prop(');
   await button(panel, '保存').click();
@@ -377,7 +387,7 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await focus(button(page, first + '、税込見積、エラー')), true);
   // 元の数式に戻す（戻さないと、後の Plus の画面の写しまで全行「数式エラー」になる）
-  await button(page, '税込見積のプロパティを編集').click();
+  await openPropertySettings(page, '税込見積');
   panel = dialog(page, 'プロパティの設定');
   await panel.getByRole('textbox', { name: '数式' }).fill('round(prop("見積合計") * 1.10, 0)');
   await button(panel, '保存').click();
@@ -555,10 +565,12 @@ try {
       assert.equal(await plusPage.evaluate(() => document.documentElement.scrollWidth), viewport.width);
       await saveShot(plusPage, `database-plus-${viewport.width}-${theme}`);
       await button(plusPage, 'プロパティを追加').click();
-      let editor = dialog(plusPage, 'プロパティの設定');
-      assert.deepEqual(await editor.getByLabel('種類').locator('option').allTextContents(),
+      // 「＋」は種類のメニューを開く。このホストが許す種類だけが並ぶ
+      const kindMenu = plusPage.getByRole('menu', { name: 'プロパティを追加', exact: true });
+      await kindMenu.waitFor();
+      assert.deepEqual(await kindMenu.getByRole('menuitem').allTextContents(),
         ['テキスト', '数値', '選択', '複数選択', '日付', 'チェック']);
-      assert.equal(await editor.getByLabel('列幅（ピクセル）').count(), 0);
+      let editor;
       await saveShot(plusPage, `database-plus-kinds-${viewport.width}-${theme}`);
       await plusPage.keyboard.press('Escape');
       await button(plusPage, '表示プロパティとグループ').click();
@@ -614,7 +626,7 @@ try {
       assert.ok(!fake.state.operations.slice(calls).some(({ operation }) => operation === 'updateRow'));
       const name = '確認者';
       if (viewport === sizes[0] && theme === 'light') {
-        await button(personPage, '担当のプロパティを編集').click();
+        await openPropertySettings(personPage, '担当');
         const property = dialog(personPage, 'プロパティの設定');
         await property.getByLabel('プロパティ名').fill('担当者');
         const writes = fake.state.operations.length;
@@ -625,14 +637,13 @@ try {
         assert.equal(saves.length, 1);
         assert.ok(saves[0].body.properties.some(({ name }) => name === '担当者'));
 
+        // 「＋」で種類を選ぶと、その場で列ができ、名前を付けるメニューが開く
         await button(personPage, 'プロパティを追加').click();
-        const editor = dialog(personPage, 'プロパティの設定');
-        await editor.getByLabel('プロパティ名').fill(name);
-        await editor.getByLabel('種類').selectOption('person');
-        await button(editor, '追加').click();
-        await editor.waitFor({ state: 'hidden', timeout: 5000 }).catch(async error => {
-          throw new Error(await editor.innerText(), { cause: error });
-        });
+        await personPage.getByRole('menu', { name: 'プロパティを追加', exact: true }).getByRole('menuitem', { name: 'ユーザー', exact: true }).click();
+        const rename = personPage.getByRole('textbox', { name: 'プロパティ名' });
+        await rename.fill(name);
+        await rename.press('Enter');
+        await personPage.getByRole('columnheader', { name, exact: true }).waitFor({ timeout: 5000 });
       }
       const empty = button(personPage, first + '、' + name + '、空欄').first();
       await empty.click();
@@ -744,7 +755,7 @@ try {
       await editor.getByRole('radio', { name: '進行中', exact: true }).waitFor();
       await shot.keyboard.press('Escape');
       await editor.waitFor({ state: 'detached' });
-      await button(shot, '状態のプロパティを編集').click();
+      await openPropertySettings(shot, '状態');
       editor = dialog(shot, 'プロパティの設定');
       await editor.getByRole('group', { name: '選択肢', exact: true }).waitFor();
       assert.equal(await shot.evaluate(() => document.documentElement.scrollWidth), viewport.width);
@@ -763,6 +774,11 @@ try {
     const search = panel.getByRole('searchbox', { name: '状態の選択肢を検索・作成', exact: true });
     await search.fill('保留');
     await search.press('Enter');
+    // 選択は 1 回で決まる: 作った値がそのセルに入り、一覧は閉じる
+    await panel.waitFor({ state: 'detached' });
+    await button(editPage, first + '、状態、保留').first().waitFor();
+    await cellOf(editPage, first, '状態').click();
+    panel = dialog(editPage, 'セルの内容');
     await panel.getByRole('radio', { name: '保留', exact: true }).waitFor();
     assert.equal(await panel.getByRole('radio', { name: '保留', exact: true }).isChecked(), true);
     // 「…」の共通のメニューで、色・名前・並びを変える（その場で列に保存する）
@@ -814,9 +830,13 @@ try {
     await iconPicker.locator('.egrid button').first().click();
     await iconPicker.waitFor({ state: 'hidden' });
     await panel.locator('label', { hasText: '進行中' }).locator('.workspace-db-option-icon', { hasText: pickedEmoji }).waitFor();
+    await editPage.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+    // 進行中を使う行を作り、表のセルにもアイコンが出ることを確かめる
+    await cellOf(editPage, third, '状態').click();
+    await dialog(editPage, 'セルの内容').getByRole('radio', { name: '進行中', exact: true }).click();
     await editPage.locator('tbody .workspace-db-option-icon', { hasText: pickedEmoji }).first().waitFor();
     await saveShot(editPage, 'database-status-icon-picked-1280-light');
-    await button(panel, '適用').click();
     await button(editPage, first + '、状態、保留中').first().waitFor();
     // 選んだ値を空に戻す
     await cellOf(editPage, first, '状態').click();
@@ -825,8 +845,7 @@ try {
     // 使っている選択肢を消すと、件数を見せて確かめてから、その値を使っていた行から外す
     await cellOf(editPage, first, '状態').click();
     panel = dialog(editPage, 'セルの内容');
-    await panel.getByRole('radio', { name: '保留中', exact: true }).check();
-    await button(panel, '適用').click();
+    await panel.getByRole('radio', { name: '保留中', exact: true }).click();
     await button(editPage, first + '、状態、保留中').first().waitFor();
     await cellOf(editPage, third, '状態').click();
     panel = dialog(editPage, 'セルの内容');
@@ -845,7 +864,7 @@ try {
     await button(dialog(editPage, 'セルの内容'), '空にする').click();
     await button(editPage, first + '、期限、空欄').first().waitFor();
     // 列の設定から足す・消す（使っている選択肢を消すときは確かめる）
-    await button(editPage, '状態のプロパティを編集').click();
+    await openPropertySettings(editPage, '状態');
     panel = dialog(editPage, 'プロパティの設定');
     let optionList = panel.getByRole('group', { name: '選択肢', exact: true });
     await optionList.getByRole('textbox', { name: '新しい選択肢', exact: true }).fill('レビュー中');
@@ -861,15 +880,20 @@ try {
     await button(editPage, second + '、状態、空欄').first().waitFor();
     // 複数選択は全部外せる（外しきったら空欄）
     await button(editPage, 'プロパティを追加').click();
+    await editPage.getByRole('menu', { name: 'プロパティを追加', exact: true }).getByRole('menuitem', { name: '複数選択', exact: true }).click();
+    // 列はすぐできて、名前を付けるメニューが開く。選択肢は「プロパティの設定」で足す
+    const tagName = editPage.getByRole('textbox', { name: 'プロパティ名', exact: true });
+    await tagName.fill('タグ');
+    await tagName.press('Enter');
+    await editPage.getByRole('columnheader', { name: 'タグ', exact: true }).waitFor();
+    await openPropertySettings(editPage, 'タグ');
     panel = dialog(editPage, 'プロパティの設定');
-    await panel.getByLabel('プロパティ名').fill('タグ');
-    await panel.getByLabel('種類').selectOption('multi_select');
     optionList = panel.getByRole('group', { name: '選択肢', exact: true });
     for (const label of ['急ぎ', '確認待ち']) {
       await optionList.getByRole('textbox', { name: '新しい選択肢', exact: true }).fill(label);
       await optionList.getByRole('textbox', { name: '新しい選択肢', exact: true }).press('Enter');
     }
-    await button(panel, '追加').click();
+    await button(panel, '保存').click();
     await panel.waitFor({ state: 'detached' });
     await cellOf(editPage, first, 'タグ').click();
     panel = dialog(editPage, 'セルの内容');
@@ -884,15 +908,15 @@ try {
     await panel.locator('label', { hasText: '急ぎ' }).locator('.workspace-db-option-icon', { hasText: tagEmoji }).waitFor();
     await panel.getByRole('checkbox', { name: '急ぎ', exact: true }).check();
     await panel.getByRole('checkbox', { name: '確認待ち', exact: true }).check();
-    await button(panel, '適用').click();
     await button(editPage, first + '、タグ、急ぎ、確認待ち').first().waitFor();
+    await editPage.keyboard.press('Escape');
     await editPage.locator('tbody .workspace-db-option-icon', { hasText: tagEmoji }).first().waitFor();
     await cellOf(editPage, first, 'タグ').click();
     panel = dialog(editPage, 'セルの内容');
     await button(panel, 'すべて外す').click();
     assert.equal(await panel.getByRole('checkbox', { checked: true }).count(), 0);
-    await button(panel, '適用').click();
     await button(editPage, first + '、タグ、空欄').first().waitFor();
+    await editPage.keyboard.press('Escape');
     // 日本語の名前は、数字を数として並べる（第1回・第2回・第10回）
     for (const name of ['第10回 確認', '第2回 確認', '第1回 確認']) {
       await button(editPage, '新規行を末尾に追加').click();
@@ -923,6 +947,100 @@ try {
     await panel.waitFor({ state: 'detached' });
   } finally { await editPage.close(); }
   assert.deepEqual(editErrors, []);
+
+  // 表の編集（セル・列・行）。チェックは 1 回、文字はセルの中、列はメニューから、消した列は Ctrl+Z で戻る
+  const gridPage = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
+  const gridErrors = [];
+  gridPage.on('pageerror', error => gridErrors.push(error.message));
+  try {
+    await gridPage.goto(url('light'));
+    await row(gridPage, first).first().waitFor();
+    // 列を足すのは 1 手: 種類を選ぶとその場で列ができ、名前を付けるメニューが開く
+    const addColumn = async (kind, name) => {
+      await button(gridPage, 'プロパティを追加').click();
+      await gridPage.getByRole('menu', { name: 'プロパティを追加', exact: true }).getByRole('menuitem', { name: kind, exact: true }).click();
+      const field = gridPage.getByRole('textbox', { name: 'プロパティ名', exact: true });
+      await field.fill(name);
+      await field.press('Enter');
+      await gridPage.getByRole('columnheader', { name, exact: true }).waitFor();
+    };
+    await addColumn('チェック', '確認済み');
+    await addColumn('テキスト', 'メモ');
+    // チェックは 1 回で切り替わる（パネルは開かない）
+    const check = button(gridPage, first + '、確認済み、空欄').or(gridPage.getByRole('checkbox', { name: new RegExp('^' + first + '、確認済み') }));
+    await check.first().click();
+    await gridPage.getByRole('checkbox', { name: new RegExp('^' + first + '、確認済み'), checked: true }).waitFor();
+    assert.equal(await gridPage.getByRole('dialog').count(), 0);
+    // 文字はセルの中で打つ（Enter で確定、Esc で取り消し）
+    await cellOf(gridPage, first, 'メモ').click();
+    const memo = gridPage.locator('input.workspace-db-cell-input');
+    await memo.fill('確認します');
+    await memo.press('Enter');
+    await button(gridPage, first + '、メモ、確認します').waitFor();
+    assert.equal(await gridPage.getByRole('dialog').count(), 0);
+    await cellOf(gridPage, first, 'メモ').click();
+    await gridPage.locator('input.workspace-db-cell-input').fill('消える');
+    await gridPage.keyboard.press('Escape');
+    await button(gridPage, first + '、メモ、確認します').waitFor();
+    // 名前のセルは押すとその場で直せる（行は「開く」だけで開く）
+    const names = await tableTitles(gridPage);
+    const target = gridPage.locator('tbody .workspace-db-title-cell input').first();
+    await target.click();
+    assert.equal(await gridPage.locator('.workspace-db-detail').count(), 0);
+    await target.fill('ヘルプを更新');
+    await target.press('Enter');
+    await gridPage.waitForFunction(() => document.querySelector('tbody .workspace-db-title-cell input')?.value === 'ヘルプを更新');
+    const firstTitle = gridPage.locator('tbody .workspace-db-title-cell input').first();
+    await firstTitle.fill(first);
+    await firstTitle.press('Enter');
+    await gridPage.locator('.workspace-db-title-cell input[value="' + first + '"]').waitFor();
+    assert.deepEqual(await tableTitles(gridPage), names);
+    // 最後の行のメモで Enter を押すと行が増える
+    const lastName = names.at(-1);
+    await cellOf(gridPage, lastName, 'メモ').click();
+    await gridPage.locator('input.workspace-db-cell-input').press('Enter');
+    await gridPage.waitForFunction(count => document.querySelectorAll('tbody .workspace-db-title-cell').length === count, names.length + 1);
+    await gridPage.keyboard.press('Escape');
+    // 上の「新規」は先頭に、下の「＋ 新規ページ」は末尾に行を足す
+    const before = (await tableTitles(gridPage)).length;
+    await button(gridPage, '新規').click();
+    await gridPage.waitForFunction(count => document.querySelectorAll('tbody .workspace-db-title-cell').length === count, before + 1);
+    assert.equal(await gridPage.locator('tbody tr.workspace-db-table-row').first().locator('.workspace-db-title-cell input:focus').count(), 1);
+    await gridPage.keyboard.press('Escape');
+    // タイトルの列は横にスクロールしても左に残る
+    await gridPage.setViewportSize({ width: 700, height: 900 });
+    const scroller = gridPage.locator('.workspace-db-scroll').first();
+    const titleLeft = () => gridPage.getByRole('columnheader', { name: '案件名', exact: true }).evaluate(element => Math.round(element.getBoundingClientRect().left));
+    const left = await titleLeft();
+    await scroller.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+    assert.ok(await scroller.evaluate(element => element.scrollLeft) > 0);
+    assert.equal(await titleLeft(), left);
+    await gridPage.setViewportSize(sizes[0]);
+    await scroller.evaluate(element => { element.scrollLeft = 0; });
+    if (output) await gridPage.screenshot({ path: path.join(output, 'grid-edited.png'), animations: 'disabled' });
+    // 列の見出しのメニューから、右に列を足す・並べ替える・隠す・消す。消した列は Ctrl+Z で戻る
+    await button(gridPage, 'メモのプロパティを編集').click();
+    const menu = gridPage.getByRole('menu', { name: 'メモ', exact: true });
+    if (output) await gridPage.screenshot({ path: path.join(output, 'grid-column-menu.png'), animations: 'disabled' });
+    assert.deepEqual((await menu.getByRole('menuitem').allTextContents()).slice(0, 2), ['種類▸', 'プロパティの設定']);
+    await menu.getByRole('menuitem', { name: '右に列を挿入', exact: true }).click();
+    const inserted = gridPage.getByRole('textbox', { name: 'プロパティ名', exact: true });
+    await inserted.fill('右の列');
+    await inserted.press('Enter');
+    await gridPage.getByRole('columnheader', { name: '右の列', exact: true }).waitFor();
+    assert.deepEqual((await gridPage.getByRole('columnheader').allTextContents()).slice(-3).map(text => text.trim()).filter(Boolean).slice(0, 2), ['メモ', '右の列']);
+    await button(gridPage, '右の列のプロパティを編集').click();
+    await gridPage.getByRole('menu', { name: '右の列', exact: true }).getByRole('menuitem', { name: '削除', exact: true }).click();
+    await gridPage.getByRole('columnheader', { name: '右の列', exact: true }).waitFor({ state: 'detached' });
+    await gridPage.keyboard.press('Control+z');
+    await gridPage.getByRole('columnheader', { name: '右の列', exact: true }).waitFor();
+    await button(gridPage, 'メモのプロパティを編集').click();
+    await gridPage.getByRole('menu', { name: 'メモ', exact: true }).getByRole('menuitem', { name: '列を隠す', exact: true }).click();
+    await gridPage.getByRole('columnheader', { name: 'メモ', exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await gridPage.getByRole('dialog').count(), 0);
+  } finally { await gridPage.close(); }
+  assert.deepEqual(gridErrors, []);
+  console.log('Table editing: one-click checkbox, typing in the cell, Enter on the last row, name edited in place, column menu, sticky title, column delete restored by Ctrl+Z');
   console.log('Options created in a cell and in the column settings, renamed, recoloured, moved and deleted with confirmation; select, date and multi-select cleared; natural Japanese order');
 } finally {
   await browser?.close();

@@ -5,7 +5,7 @@ import { Button } from '../components/Controls';
 import { Icon } from './Icon';
 import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
-import { deleteWithUndo, type Notice } from './delete-page';
+import { deleteWithUndo, hasRowDeletion, undoRowDeletion, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { PageLoading } from './PageLoading';
@@ -154,6 +154,17 @@ export function createPagesArea(options: PagesAreaOptions): {
   }
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();
+    useEffect(() => {
+      function undoKey(event: KeyboardEvent) {
+        if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
+        if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return;
+        if (!hasRowDeletion(store)) return;
+        event.preventDefault();
+        void undoRowDeletion(store, options.notify);
+      }
+      document.addEventListener('keydown', undoKey);
+      return () => document.removeEventListener('keydown', undoKey);
+    }, [store]);
     useFollow(path);
     const [id, block] = useOpenPath(version, path, navigate);
     const plusStatus = useStore(store, state => state.placeStates?.plus);

@@ -214,12 +214,15 @@ try {
       assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading content starts at ${headingLeft}, row text at ${cellLeft}`);
 
       // 右クリック（広い画面）か「…」（狭い画面）→ 削除 → 知らせ → 元に戻す
+      // 行の操作は左の ⠿ のメニューにまとまっている（開く・複製・上へ・下へ・削除）
+      const handle = name => db.getByRole('button', { name: `${name} を並べ替え`, exact: true });
+      const handleMenu = name => page.getByRole('menu', { name: `${name}の操作` });
       if (width === 1280) await dbRow('ヘルプの更新').click({ button: 'right' });
-      else await rowMore('ヘルプの更新').click();
-      await rowMenu().waitFor();
-      assert.deepEqual(await rowMenu().getByRole('menuitem').allTextContents(), ['削除']);
+      else await handle('ヘルプの更新').click();
+      await handleMenu('ヘルプの更新').waitFor();
+      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', '複製', '上へ', '下へ', '削除']);
       await shot('delete-row-menu', width === 1280);
-      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await handleMenu('ヘルプの更新').getByRole('menuitem', { name: '削除' }).click();
       await dbRow('ヘルプの更新').waitFor({ state: 'detached' });
       await toast.waitFor();
       assert.equal(await toastText.textContent(), '「ヘルプの更新」を削除しました');
@@ -233,17 +236,14 @@ try {
       assert.equal(await undo.count(), 0);
       await shot('delete-row-undone');
 
-      // 行の「…」（広い画面では行に乗せると出る）
-      if (width === 1280) await dbRow('オンボーディング改善').hover();
-      assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-haspopup'), 'menu');
-      await rowMore('オンボーディング改善').click();
-      await rowMenu().waitFor();
-      assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-expanded'), 'true');
+      // 行の左の ⠿（いつも薄く見えている）
+      await handle('オンボーディング改善').click();
+      await handleMenu('オンボーディング改善').waitFor();
       await shot('delete-row-more-menu', width === 1280);
-      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await handleMenu('オンボーディング改善').getByRole('menuitem', { name: '削除' }).click();
       await dbRow('オンボーディング改善').waitFor({ state: 'detached' });
       await noticeIs('「オンボーディング改善」を削除しました');
-      await undo.click();
+      await page.keyboard.press('Control+z');          // 消した行は Ctrl+Z でも戻る
       await dbRow('オンボーディング改善').waitFor();
 
       // 開いた行（横の画面。狭い画面では全面）の「…」から消す: 行の画面が閉じ、データベースに戻る
@@ -310,7 +310,11 @@ try {
       assert.equal(await db.getByRole('button', { name: /^(ヘルプの更新|オンボーディング改善|公開チェック)の操作$/ }).count(), 0);
       if (width === 1280) {
         await dbRow('ヘルプの更新').click({ button: 'right' });
-        assert.equal(await page.getByRole('menu').count(), 0);
+        // 行のメニューは出るが、消す権限がないので「削除」は無い
+        await handleMenu('ヘルプの更新').waitFor();
+        assert.equal(await handleMenu('ヘルプの更新').getByRole('menuitem', { name: '削除' }).count(), 0);
+        await page.keyboard.press('Escape');
+        await handleMenu('ヘルプの更新').waitFor({ state: 'detached' });
       }
       await dbRow('ヘルプの更新').click();
       await detail.waitFor();

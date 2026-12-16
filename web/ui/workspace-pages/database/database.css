@@ -837,3 +837,42 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
   .workspace-db :is(.workspace-db-row-actions, .workspace-db-column-box .workspace-db-reorder-handle) { transition: none; }
   .workspace-db :is(.workspace-db-table-row[data-level], .workspace-db-list li[data-level]) { animation: none; }
 }
+
+/* 表の編集（セル・列・行）。タイトル列は横にスクロールしても左に残り、下の「＋ 新規ページ」も左に残る */
+.workspace-db .workspace-db-table[data-handle] { --db-lead: 32px; }
+.workspace-db .workspace-db-table { --db-lead: 0px; }
+.workspace-db .workspace-db-table :is(th[data-column-id="title"], td[data-column-id="title"]) {
+  position: sticky; inset-inline-start: var(--db-lead); z-index: 2;
+}
+.workspace-db .workspace-db-table :is(thead th:first-child:not([data-column-id]), td.workspace-db-row-order) {
+  position: sticky; inset-inline-start: 0; z-index: 3;
+}
+.workspace-db .workspace-db-table thead :is(th[data-column-id="title"], th:first-child:not([data-column-id])) { background: var(--surface-3); }
+.workspace-db .workspace-db-table tbody :is(td[data-column-id="title"], td.workspace-db-row-order) { background: var(--surface-row, var(--surface-1)); }
+.workspace-db .workspace-db-table tbody tr:nth-child(even) :is(td[data-column-id="title"], td.workspace-db-row-order) { background: var(--surface-row, var(--surface-1)); }
+.workspace-db .workspace-db-table tfoot td > .workspace-db-action { position: sticky; inset-inline-start: var(--sp-2); }
+/* 行の ⠿ はいつも見える（薄く）。行に触れている間・フォーカスがある間は濃くなる */
+.workspace-db .workspace-db-row-order .workspace-db-reorder-handle { opacity: .35; }
+/* セルの枠: フォーカスのあるセルは 2px の青い枠 */
+.workspace-db .workspace-db-table .workspace-db-cell:focus-visible { outline: 2px solid var(--line-blue); outline-offset: -2px; border-radius: 0; }
+.workspace-db .workspace-db-table .workspace-db-cell:hover { background: var(--surface-hover); }
+.workspace-db .workspace-db-table input.workspace-db-cell-input {
+  inline-size: 100%; min-block-size: var(--hit); padding-inline: var(--table-pad-x, var(--sp-2));
+  border: 0; border-radius: 0; outline: 2px solid var(--line-blue); outline-offset: -2px; background: var(--surface-1); color: var(--ink); font: inherit;
+}
+.workspace-db .workspace-db-table td:has(> .workspace-db-cell[role="checkbox"]) { text-align: start; }
+/* 列の境界のつまみ: 触れたときだけ 2px の青い線 */
+.workspace-db .workspace-db-resize span { inline-size: 2px; block-size: 100%; outline: 0; }
+.workspace-db .workspace-db-resize:is(:hover, :focus-visible, :active) span { background: var(--line-blue); outline: 0; }
+/* URL のセル: 文字の上だけがリンク（押すと開く）。まわりの余白は編集 */
+.workspace-db .workspace-db-cell [data-value-text] { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.workspace-db .workspace-db-cell [data-value-text]:hover { color: var(--ink-blue); text-decoration: underline; }
+/* 行の間の挿入ボタンは、左に残る列（タイトル・⠿）より前に出す */
+.workspace-db .workspace-db-table .workspace-db-insert > td { z-index: 4; }
+/* 幅のせまい画面では、タイトル列は左に残さない（残すと、ほかの列を見る幅が足りなくなる） */
+@media (max-width: 640px) {
+  .workspace-db .workspace-db-table :is(th[data-column-id="title"], td[data-column-id="title"], thead th:first-child:not([data-column-id]), td.workspace-db-row-order) { position: static; }
+  .workspace-db .workspace-db-table tfoot td > .workspace-db-action { position: static; }
+}
+
+.workspace-db .workspace-db-cell-check{display:block;margin:0 var(--table-pad-x, var(--sp-2));inline-size:1.1rem;block-size:1.1rem;min-block-size:0;cursor:pointer}

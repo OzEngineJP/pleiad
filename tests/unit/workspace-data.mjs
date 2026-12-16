@@ -466,6 +466,33 @@ async function retryTests(t, s, { id, generation }) {
   }
 }
 
+// A removed column keeps its values for 7 days (undo); after that they are purged
+function propertyTrashTests(t, dir) {
+  let now = '2026-12-01T00:00:00.000Z';
+  const s = openWorkspaceData(dir, { clock: () => new Date(now) });
+  try {
+    const memo = uuid(), count = uuid();
+    const properties = [{ id: memo, name: 'Memo', kind: 'text' }, { id: count, name: 'Count', kind: 'number' }];
+    let db = s.createDatabase({ title: '列の削除', properties }).database;
+    const row = s.createRow({ databaseId: db.id, title: 'R', cells: { [memo]: 'hello', [count]: 3 } });
+    const read = () => s.getView({ databaseId: db.id, viewId: db.views[0].id }).rows.find(item => item.id === row.id).values;
+    const save = next => { db = s.saveDatabase({ id: db.id, properties: next, views: db.views, ifRevision: db.revision }); };
+    save([properties[1]]);
+    assert.equal(read()[memo], undefined);
+    now = '2026-12-07T00:00:00.000Z';        // 6 days later: the undo still works
+    save(properties);
+    assert.equal(read()[memo].value, 'hello');
+    assert.equal(read()[count].value, 3);
+    save([properties[1]]);
+    now = '2026-12-14T00:00:01.000Z';        // just over 7 days after the second removal: the values are purged
+    save([properties[1], { id: uuid(), name: 'Other', kind: 'text' }]);
+    save([...db.properties, properties[0]]);
+    assert.equal(read()[memo].value, null);
+    assert.equal(read()[count].value, 3);
+    t.ok('消した列の値は 7 日のあいだ残り、列を戻すと戻り、7 日を過ぎると消える', true);
+  } finally { s.close(); }
+}
+
 function trashTests(t, dir) {
   const at = iso => ({ clock: () => new Date(iso) });
   let s = openWorkspaceData(dir, at('2026-11-30T00:00:00Z'));
@@ -904,6 +931,8 @@ export default async function (t) {
     subItemTests(t, s);
     fs.mkdirSync(path.join(root, 'trash'));
     trashTests(t, path.join(root, 'trash'));
+    fs.mkdirSync(path.join(root, 'property-trash'));
+    propertyTrashTests(t, path.join(root, 'property-trash'));
     fs.mkdirSync(path.join(root, 'kinds'));
     newKindTests(t, path.join(root, 'kinds'));
     await syncTests(t, s);

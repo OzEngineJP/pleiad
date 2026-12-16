@@ -11,7 +11,7 @@ import {
 import { convertCell, field, mergeViewSettings, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
 import { FORMULA_LIMITS, parseFormula } from '../workspace-data-core/formula.mjs';
 import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from '../workspace-data-core/validation.mjs';
-import { WORKSPACE_MOVES_SCHEMA, WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
+import { WORKSPACE_MOVES_SCHEMA, WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_PROPERTY_TRASH_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
 const pageFields = 'id, parent_id AS parentId, position, title, kind, inline, generation, revision, created_at AS createdAt, updated_at AS updatedAt';
@@ -56,7 +56,13 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       + ' ON CONFLICT(page_id) DO UPDATE SET updated_by = excluded.updated_by').run(id, created ? person : null, person);
   }
   const attachmentOwner = id => query('SELECT page_id AS pageId FROM workspace_attachments WHERE id = ?').get(id);
-  const checkCells = (definition, cells, rowId) => validateCells(definition, cells, getRow, { rowId, getAttachment: attachmentOwner });
+  // Cells of a removed column stay under its id while the column is in the property trash. They are not part of the
+  // definition, so validate them out and carry them through untouched; the purge below removes them after 7 days.
+  const checkCells = (definition, cells, rowId) => {
+    const hidden = Object.fromEntries(Object.entries(cells).filter(([id]) => id !== 'title' && !field(definition, id) && isId(id)));
+    const visible = Object.fromEntries(Object.entries(cells).filter(([id]) => !Object.hasOwn(hidden, id)));
+    return { ...validateCells(definition, visible, getRow, { rowId, getAttachment: attachmentOwner }), ...hidden };
+  };
   function page(id) {
     requireValue(isId(id), 'Invalid page ID');
     const row = query('SELECT ' + pageFields + ', snapshot FROM workspace_pages WHERE id = ?').get(id);
@@ -288,12 +294,32 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     return { deleted: queue.length, deletionId, pageIds: [...removed] };
   }
   let trashReady = false;
+  let propertyTrashReady = false;
   let movesReady = false;
   function ensureTrash() {
     // Data directories made by beta.1 have no trash table, so make it the first time it is needed.
     if (trashReady) return;
     db.exec(WORKSPACE_TRASH_SCHEMA);
     trashReady = true;
+  }
+  function ensurePropertyTrash() {
+    if (propertyTrashReady) return;
+    db.exec(WORKSPACE_PROPERTY_TRASH_SCHEMA);
+    propertyTrashReady = true;
+  }
+  // Columns whose undo time has passed lose the values their rows kept under their ids.
+  function purgePropertyTrash() {
+    ensurePropertyTrash();
+    const cutoff = new Date(clock().getTime() - TRASH_RETENTION_MS).toISOString();
+    const expired = query('SELECT database_id AS databaseId, property_id AS propertyId FROM workspace_property_trash WHERE deleted_at < ?').all(cutoff);
+    for (const { databaseId, propertyId } of expired) {
+      for (const row of rows(databaseId)) {
+        if (!(propertyId in row.cells)) continue;
+        const { [propertyId]: _dropped, ...cells } = row.cells;
+        writeRow(row, cells, { bump: false, reindex: false });
+      }
+    }
+    query('DELETE FROM workspace_property_trash WHERE deleted_at < ?').run(cutoff);
   }
   /** Everything that deleting a page subtree removes, so that restorePage can put it back. */
   function trashPayload(origin, queue, links) {
@@ -503,7 +529,14 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
   function saveDefinition(id, properties, views, ifRevision) {
     const current = needDatabase(id);
     conflict(current.revision === ifRevision, 'Database definition changed');
+    purgePropertyTrash();
     const { draft, dependents, pairing } = withDatabaseDraft(id, properties, views);
+    const removedProperties = current.properties.filter(property => !draft.properties.some(item => item.id === property.id));
+    if (removedProperties.length) {
+      const insert = query('INSERT OR REPLACE INTO workspace_property_trash (database_id, property_id, deleted_at, property) VALUES (?, ?, ?, ?)');
+      for (const property of removedProperties) insert.run(id, property.id, timestamp(), encode(property));
+    }
+    for (const property of draft.properties) query('DELETE FROM workspace_property_trash WHERE database_id = ? AND property_id = ?').run(id, property.id);
     const kept = new Set(draft.views.map(view => view.id));
     for (const removed of current.views.filter(view => !kept.has(view.id))) {
       requireValue(!viewLinked(id, removed.id), 'view_in_use', 'CONFLICT');
@@ -515,7 +548,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       const cells = Object.fromEntries(Object.entries(row.cells).flatMap(([propertyId, value]) => {
         const to = inputs.get(propertyId);
         const from = before.get(propertyId);
-        if (!to) return [];
+        if (!to) return [[propertyId, value]];
         const next = from ? convertCell(from, to, value) : value;
         return next === null ? [] : [[propertyId, next]];
       }));

@@ -71,6 +71,18 @@ CREATE TABLE IF NOT EXISTS workspace_trash (
 ) WITHOUT ROWID;
 `;
 
+// The definition and deletion time of a column removed from a database. The rows keep the values under the column's id
+// while a record is here, so undoing the removal puts both back. Created the first time a column is removed, like the trash.
+export const WORKSPACE_PROPERTY_TRASH_SCHEMA = `
+CREATE TABLE IF NOT EXISTS workspace_property_trash (
+  database_id TEXT NOT NULL REFERENCES workspace_databases(id) ON DELETE CASCADE,
+  property_id TEXT NOT NULL,
+  deleted_at TEXT NOT NULL,
+  property TEXT NOT NULL,
+  PRIMARY KEY (database_id, property_id)
+) WITHOUT ROWID;
+`;
+
 // Who made and who last changed a page (the created_by and updated_by columns), created the first time a write names
 // its person, for the same reason as the trash: older data directories open without a data-format change.
 export const WORKSPACE_PEOPLE_SCHEMA = `

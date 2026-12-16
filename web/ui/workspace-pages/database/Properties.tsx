@@ -576,9 +576,11 @@ function FileInput({ client, pageId, property, value, titles, onChange }: {
  * The editor of one cell. A filled value can be emptied in one step ("空にする" saves the empty value). With `onOptions`
  * (a host that edits options) a select cell creates options by typing and edits them through each option's "…".
  */
-export function CellEditor({ client, pageId, database, property, cell, titles, onSave, onOptions, people = [] }: {
+export function CellEditor({ client, pageId, database, property, cell, titles, onSave, onOptions, people = [], instant = false, onInstantClose }: {
   client: DatabaseClient; pageId?: string; database?: Database; property: Property; cell?: Cell; titles: Record<string, string>;
   onSave: (value: Value) => Promise<unknown>; onOptions?: (options: Option[]) => Promise<unknown>; people?: string[];
+  /** Choice cells save every pick at once; a single-value pick also closes its list. */
+  instant?: boolean; onInstantClose?: () => void;
 }) {
   const [value, setValue] = useState<Value>(cell?.value ?? null);
   const capabilities = useCapabilities();
@@ -602,6 +604,17 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
         });
         setRemoving(null);
       }} />
+  </>;
+  if (instant) return <>
+    <strong>{property.name}</strong>
+    <ValueInput client={client} property={property} value={value} onChange={next => {
+      setValue(next);
+      void onSave(next).then(() => {
+        if (property.kind === 'select' || property.kind === 'relation' && !property.multiple) onInstantClose?.();
+      }).catch(() => {});
+    }} autoFocus cell edit={edit} people={people} plusPeople={plusPerson ? memberQuery.data?.people ?? [] : undefined} />
+    {property.kind === 'select' && filled(value) && <DatabaseButton type="button" className="workspace-db-clear"
+      onClick={() => { setValue(null); void onSave(null).then(() => onInstantClose?.()).catch(() => {}); }}>{t('workspacePages.properties.clearValue')}</DatabaseButton>}
   </>;
   return <>
     <strong>{property.name}</strong>
