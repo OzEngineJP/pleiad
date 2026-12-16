@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createPreviewWindows } from '../../desktop/preview-windows.cjs';
+import { MERMAID_SOURCE_MAX } from '../../web/page-request.mjs';
 
 export const name = 'preview-windows';
 export const title = 'プレビューの窓: ピンの決まり・先に作る窓・タブの移動・窓の重ね合わせ';
@@ -33,6 +34,9 @@ function setup({ platform = 'win32' } = {}) {
     setParentWindow(parent) { this.parent = parent; } setOpacity(v) { this.opacity = v; }
     close() { if (this.destroyed) return; this.destroyed = true; this.webContents.destroyed = true; this.emit('closed'); }
     destroy() { this.close(); }
+    isMaximized() { return this.maximized === true; }
+    maximize() { this.maximized = true; this.emit('maximize'); }
+    unmaximize() { this.maximized = false; this.emit('unmaximize'); }
   }
   class FakeView { constructor() { this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, loadURL: () => Promise.resolve(), close() {} }); this.visible = false; } setVisible(v) { this.visible = v; } setBounds(b) { this.bounds = b; } }
   const metas = new WeakMap();
@@ -123,6 +127,23 @@ export default async function(t) {
   }
   function sentOf(s, win) { return s.sentOf(win, 'pleiad:preview-pinned'); }
 
+  // ---- 共通のプレビューの最大化（中の画面から）: OS の最大化と同じ状態を反転し、窓の画面へ知らせる ----
+  {
+    const s = setup();
+    s.manager.start();
+    s.manager.open({ tabs: [tab(1)], pinned: false });
+    const win = s.wins[0];
+    s.fire(win, 'pleiad:preview-ready');
+    assert.deepEqual(s.sentOf(win, 'pleiad:preview-maximized').slice(-1), [false], '立ち上がりで今の最大化の状態を届ける');
+    s.fire(win, 'pleiad:preview-maximize');
+    assert.equal(win.maximized, true); assert.deepEqual(s.sentOf(win, 'pleiad:preview-maximized').slice(-1), [true]);
+    s.fire(win, 'pleiad:preview-maximize');
+    assert.equal(win.maximized, false); assert.deepEqual(s.sentOf(win, 'pleiad:preview-maximized').slice(-1), [false]);
+    s.fire(s.mainWin, 'pleiad:preview-maximize');
+    assert.ok(!s.mainWin.maximized, '窓でない画面からの最大化は受けない');
+    t.ok('共通のプレビューの最大化は OS の最大化を反転し、窓の画面へ状態を返す', true);
+  }
+
   // ---- 開く: 検査 ----
   {
     const s = setup();
@@ -177,6 +198,13 @@ export default async function(t) {
     assert.equal(relayed().length, 1);
     s.fire(winA, 'pleiad:preview-page', { kind: 'menu-pick', menuId: 'm1', index: 0 });
     assert.equal(relayed().length, 2); assert.equal(relayed()[1].kind, 'menu-pick');
+    // Mermaid の頼み（B2）も右パネルと同じ pageRequestOf を通って主の画面へ届く。原文が無い・長すぎるものは捨てる
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'mermaid', sessionId: 's1', source: 'graph TD; A-->B', requestId: 'm1' } });
+    assert.equal(relayed().length, 3, 'Mermaid の頼みも窓から主の画面へ届く');
+    assert.equal(relayed()[2].request.type, 'mermaid'); assert.equal(relayed()[2].request.source, 'graph TD; A-->B');
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'mermaid', sessionId: 's1', requestId: 'm2' } });
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'mermaid', sessionId: 's1', source: 'x'.repeat(MERMAID_SOURCE_MAX + 1), requestId: 'm3' } });
+    assert.equal(relayed().length, 3, '原文の無い・上限を超える Mermaid の頼みは捨てる');
     // 返事・メニューは主の画面からだけ、その窓へ
     const back = () => s.sentOf(winA, 'pleiad:preview-page-reply');
     s.fire(s.mainWin, 'pleiad:preview-page-reply', { windowId: id, message: { kind: 'reply', tabId, requestId: 'r1', ok: true, result: 1 } });

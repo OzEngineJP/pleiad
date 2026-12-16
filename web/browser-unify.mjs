@@ -1047,6 +1047,21 @@ export function createBrowserUnify(deps = {}) {
       }
       if (usable() && sessionId === session()) chrome()?.open?.(anchor, view); return tab;
     },
+    /**
+     * 利用者のページを、右パネルを開かずにプレビューの窓（OS の窓。PC 版）で開く（タイムラインの縮み絵・パスのリンク）。
+     * 窓の中身は右パネルと同じ読み取り専用ページ（共通の Preview）。開けない（ブラウザー版・リモート・電話の幅・窓が断った）ときは false を返し、
+     * 呼び手が今までの開き方へ戻す。pinned: false はピンの無い窓（1 枚だけ使い回す）、true はピン付き
+     */
+    async openWindow(input, { pinned = true } = {}) {
+      if (lifetime.signal.aborted || !panelWindows.desktop()) return false;
+      const { sessionId, ...request } = input;
+      // ページはサーバーが決める（右パネルのタブと同じ pages.open）。窓へ渡すとパネルの列から外れる（release）。開けなかったら列にも残さない
+      const tab = await pages.open({ sessionId, ...request, kind:request.kind === 'directory' ? 'dir' : request.kind ?? 'file' });
+      if (!tab) return false;
+      const opened = await panelWindows.openTabs([tab], null, { pinned }).catch(() => false);
+      if (!opened) await navigate('close', { targetId:tab.targetId }).catch(() => {});
+      return opened;
+    },
     display,
     /** 開いているタブを選んで右の欄に映す（別の会話のタブなら、欄をその会話に向けて開く） */
     async focusTab(tab, sessionId) {
