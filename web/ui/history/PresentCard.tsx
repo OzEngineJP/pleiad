@@ -309,7 +309,19 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     if (visualization) return;
     const mobile = mobilePreview();
     const target = mobile ? presentEventsInView(card, event) : { events: [event], index: 0 };
-    setPreview({ ...target, mobile, load });
+    const modal = () => setPreview({ ...target, mobile, load });
+    const source = body.current;
+    if (!mobile && event.path && source) {
+      // PC 版でパスのある提示は、右パネルを開かずピンの無いプレビューの窓で開く（受け手は web/file-preview.mjs）。
+      // 窓を開けない環境（ブラウザー版・リモート・窓が断った）は、今までのモーダルへ戻す
+      const detail: { path: string; handled?: Promise<boolean> } = { path: event.path };
+      source.dispatchEvent(new CustomEvent('pleiad-present-window', { bubbles: true, detail }));
+      if (detail.handled) {
+        void detail.handled.then(opened => { if (!opened) modal(); });
+        return;
+      }
+    }
+    modal();
   }, [card, event, visualization]);
 
   useLayoutEffect(() => {

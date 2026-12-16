@@ -86,6 +86,9 @@ function createPreviewWindows(deps) {
     win.on('will-move', () => onMove(entry, 'will'));
     win.on('moved', () => onMove(entry, 'moved'));
     win.on('resize', () => layoutViews(entry));
+    // 最大化は OS の枠（キャプション）でも、中の画面の「最大化」でも変わる。どちらでも中へ知らせる
+    win.on('maximize', () => send(entry, 'pleiad:preview-maximized', true));
+    win.on('unmaximize', () => send(entry, 'pleiad:preview-maximized', false));
     win.on('closed', () => {
       stopMerge(entry);
       cancel(entry.showTimer);
@@ -426,6 +429,7 @@ function createPreviewWindows(deps) {
       if (!entry) return;
       entry.ready = true;
       send(entry, 'pleiad:preview-pinned', entry.pinned);
+      send(entry, 'pleiad:preview-maximized', entry.win.isMaximized?.() === true);
       for (const tab of entry.tabs) send(entry, 'pleiad:preview-add-tab', { tab, state: null, index: null, activate: tab.id === entry.active });
     });
     // 先に作った窓は、中身が描けても出さない（開くときに使う）
@@ -464,6 +468,12 @@ function createPreviewWindows(deps) {
     ipcMain.on('pleiad:preview-pin', (event, pinned) => { const entry = entryOf(event); if (entry) setPinned(entry, pinned === true); });
     ipcMain.on('pleiad:preview-to-panel', (event, id) => { const entry = entryOf(event); if (entry) void toPanel(entry, id); });
     ipcMain.on('pleiad:preview-close', event => { entryOf(event)?.win.close(); });
+    // 中の画面（共通のプレビューの最大化・ヘッダーの二度押し）から。OS の最大化と同じ状態を反転する
+    ipcMain.on('pleiad:preview-maximize', event => {
+      const entry = entryOf(event);
+      if (!entry || !alive(entry)) return;
+      if (entry.win.isMaximized?.()) entry.win.unmaximize?.(); else entry.win.maximize?.();
+    });
     ipcMain.on('pleiad:preview-captured', (event, reply) => {
       if (!win(event)) return;
       requests.get(reply?.reqId)?.(reply?.states);

@@ -1,6 +1,6 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 添付・一覧の書き込み・履歴の位置・行の接続メニュー・題・会話の一覧・分岐・通知の移動。
 // 元の client.mjs（分ける前）の L1499–1615 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { hostAccessLost } from '../host-connection.mjs';
+import { mountOwnHostSync } from '../own-host-sync.mjs';
 import { createHistoryLocation } from '../conversation-view.mjs';
 import { createHistoryTitle } from '../history/title.mjs';
 import { createHistoryBranches } from '../history/branches.mjs';
@@ -193,65 +193,24 @@ export function wireLists() {
 
   app.chatDelivery.initSender();
 
-  // 自分のホストの口。自分の ID は接続の hello で分かるので、分かった時点で口を張って状態を追う
-  let local = null;
-  let lastState;
-  // 止まっている間の一覧は、起こさずに読める仮の答え（agents.list は Pleiad エージェント 1 つ）。
-  // 起きたら、手元に残した仮の一覧をホストの本物の答えに替える（一覧は 1 度読んだら読み直さないので、ここで読み直す）
-  let stoppedBackends = false;
-  const syncLocal = state => {
-    if (state === lastState) return;
-    if (local.canReadStopped) stoppedBackends = true;
-    else if (stoppedBackends && state === 'ready') {
-      stoppedBackends = false;
-      void app.reloadBackends({ replace: true });
-    }
-    if (hostAccessLost(state) || local.canReadStopped || lastState === 'cloud-stopped') {
-      app.sessionList.invalidate();
-    }
-    lastState = state;
-    app.listLoaded.stoppedRetry = null;
-    if (hostAccessLost(state)) {
-      app.state.sessions = [];
-      app.listLoaded.sessions = false;
-      app.renderSessions();
-    }
-    if (local.canReadStopped) {
-      const refresh = async () => {
-        if (!local.canReadStopped) return;
-        if (app.listLoaded.stoppedRetry) {
-          app.listLoaded.stoppedRetry = null;
-          app.renderSessions();
-        }
-        try { await app.sessionList.refresh({ sessionsOnly: true }); }
-        catch {
-          if (!local.canReadStopped) return;
-          app.listLoaded.stoppedRetry = refresh;
-          app.renderSessions();
-        }
-      };
-      void refresh();
-    }
-  };
-  let offLocal = () => {};
-  const attachLocal = () => {
-    if (local) return true;
-    const id = ownHostIdOrNull();
-    if (!id) return false;
-    local = app.hostConnections.hostConnection(id);
-    offLocal = local.onState(syncLocal);
-    syncLocal(local.state);
-    return true;
-  };
-  const offHello = attachLocal() ? () => {} : app.transport.subscribe?.(frame => { if (frame.kind === 'ready' && attachLocal()) offHello?.(); }) ?? (() => {});
-  const offStatus = app.plusHost?.subscribeStatus(({ state }) => {
-    if (state === 'cloud-stopped' || state === 'cloud-starting' || state === 'ready') {
+  // 自分のホストの口。自分の ID は接続の hello か Plus の土台のホストで分かるので、分かった時点で口を張って状態を追う
+  return mountOwnHostSync({
+    ownHostId: ownHostIdOrNull,
+    connectionOf: id => app.hostConnections.hostConnection(id),
+    subscribeFrames: listener => app.transport.subscribe?.(listener),
+    subscribeStatus: listener => app.plusHost?.subscribeStatus(listener),
+    get sessionList() { return app.sessionList; },
+    get listLoaded() { return app.listLoaded; },
+    get state() { return app.state; },
+    renderSessions: () => app.renderSessions(),
+    reloadBackends: options => app.reloadBackends(options),
+    hasBackends: () => app.backends.length > 0,
+    onPlusState: () => {
       app.controls.paint();
       app.renderSessions();
       if (app.submittingMessages.has(null)) app.paintOutbox();
-    }
+    },
   });
-  return () => { offHello(); offLocal(); offStatus?.(); };
 }
 function jumpToConversation(location) { return app.jumpToHistory(location); }
 function rowConnItems(...args) { return app.rowConnectionMenu.rowConnItems(...args); }

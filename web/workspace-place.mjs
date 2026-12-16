@@ -233,7 +233,7 @@ export function createWorkspacePlace({
 
   function hosts(main = mainId(), canOpen = openable) {
     return workspaceHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen,
-      workspace: workspace() });
+      reasonOf: (id) => connections.hostReasonIfOpen?.(id), workspace: workspace() });
   }
 
   const nameOf = (hostId, list = hosts()) => list.find((host) => host.id === hostId)?.name ?? hostId;

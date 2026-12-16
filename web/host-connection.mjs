@@ -263,6 +263,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         return false;
       },
       get capabilities() { return capabilities; },
+      /** state が no-access のときの元の理由（デスクトップの端末の線だけ。'reapprove' など）。無ければ null */
+      get reason() { return kind === 'desktop' && state === 'no-access' ? peer?.reason ?? null : null; },
       get protocolVersion() { return protocolVersion; },
       get ready() { return source()?.ready ?? null; },
       get generation() { return source()?.generation ?? 0; },
@@ -367,6 +369,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     /** すでに張ってある口の状態。一覧に並べただけのホストへ接続を張らない */
     hostStateIfOpen(hostId) {
       return entries.get(hostId)?.state;
+    },
+    /** すでに張ってある口の no-access の元の理由（'reapprove' など。無ければ undefined） */
+    hostReasonIfOpen(hostId) {
+      return entries.get(hostId)?.reason ?? undefined;
     },
     /** すでに張ってある口の能力（未取得なら null） */
     capabilitiesOf(hostId) {
