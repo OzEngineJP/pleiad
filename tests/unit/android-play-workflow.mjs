@@ -102,6 +102,27 @@ export default async function (t) {
   const upload = playSteps.find((s) => s.uses?.startsWith('r0adkll/upload-google-play@'));
   const apkBuild = step(apkSteps, 'Build signed release APK');
   const playBuild = step(playSteps, 'Build signed release bundle');
+  const restoreKeySteps = [step(apkSteps, 'Restore signing key'), step(playSteps, 'Restore signing key')];
+  t.ok('keystore のパスは PLEIAD_ANDROID_KEYSTORE で Gradle へ渡す',
+    restoreKeySteps.every((s) => s?.run.includes('echo "PLEIAD_ANDROID_KEYSTORE=$RUNNER_TEMP/pleiad-android.p12" >> "$GITHUB_ENV"') && !s.run.includes('echo "PLY_ANDROID_KEYSTORE=')),
+    JSON.stringify(restoreKeySteps.map((s) => s?.run?.split('\n').at(-1))));
+  t.ok('APK のビルドは GitHub の PLY secrets を Gradle の PLEIAD_ANDROID_* に写す',
+    apkBuild.env?.PLEIAD_ANDROID_KEYSTORE_PASSWORD === '${{ secrets.PLY_ANDROID_KEYSTORE_PASSWORD }}'
+      && apkBuild.env?.PLEIAD_ANDROID_KEY_ALIAS === '${{ secrets.PLY_ANDROID_KEY_ALIAS }}'
+      && apkBuild.env?.PLEIAD_ANDROID_KEY_PASSWORD === '${{ secrets.PLY_ANDROID_KEY_PASSWORD }}'
+      && !Object.keys(apkBuild.env ?? {}).some((k) => k.startsWith('PLY_ANDROID_')), JSON.stringify(apkBuild.env));
+  t.ok('AAB のビルドは選んだ鍵を PLEIAD_ANDROID_* で渡す',
+    playBuild.run.includes('export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$UPLOAD_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$UPLOAD_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$UPLOAD_KEY_PASSWORD"')
+      && playBuild.run.includes('export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$APP_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$APP_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$APP_KEY_PASSWORD"')
+      && !playBuild.run.includes('export PLY_ANDROID_'), playBuild.run);
+  const gradle = read('mobile/android/app/build.gradle');
+  t.ok('Gradle の署名環境変数は名前を String にして System.getenv(String) で読み、新名を正本に旧名は一式だけ受ける',
+    gradle.includes("(prefix + '_ANDROID_' + key) as String") && gradle.includes('System.getenv(signingEnvName(prefix, key))')
+      && gradle.includes("signingKeysSet('PLEIAD') && signingKeysSet('PLY')") && gradle.includes('use only one complete set')
+      && gradle.includes('signingKeys.findAll { !signingEnv(signingPrefix, it) }')
+      && ['KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].every((k) => gradle.includes(`signingEnv(signingPrefix, '${k}')`))
+      && !/System\.getenv\(\)|"\$\{[^}]*\}_ANDROID_/.test(gradle) && !gradle.includes("System.getenv('PLY_ANDROID_"),
+    gradle.split('\n').slice(14, 33).join('\n'));
   t.ok('APK と AAB は決めた版を新しい Gradle プロパティで渡す',
     apkBuild.run.includes('-PpleiadVersionCode=${{ steps.version.outputs.code }} -PpleiadVersionName=${{ steps.version.outputs.name }}')
       && playBuild.run.includes('-PpleiadVersionCode="$VERSION_CODE" -PpleiadVersionName="$VERSION_NAME"')
@@ -188,6 +209,45 @@ export default async function (t) {
     const rightCert = verifyCert('AB:CD');
     t.ok('APK の署名証明書が設定値と一致すると照合が通る',
       rightCert.status === 0, rightCert.stdout + rightCert.stderr);
+
+    // 偽の鍵の値は鍵ごとに組み立て、gradlew は受け取った値が期待と一致したかだけを書く（値はファイルにも失敗の表示にも出さない）
+    const signingFields = ['KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'];
+    const sampleKey = (who) => Object.fromEntries(signingFields.map((f) => [f, `${who}-${f.toLowerCase()}-${who.length}`]));
+    const samples = { app: sampleKey('app'), upload: sampleKey('upload') };
+    const expectedArgs = 'bundleRelease -PpleiadVersionCode=42 -PpleiadVersionName=1.2.3-42';
+    const gradleCwd = path.join(dir, 'gradle-cwd');
+    fs.mkdirSync(gradleCwd, { recursive: true });
+    fs.writeFileSync(path.join(gradleCwd, 'gradlew'), [
+      '#!/bin/sh',
+      'same() { if [ "$1" = "$2" ]; then echo "$3=ok"; else echo "$3=mismatch"; fi; }',
+      '{',
+      '  same "$PLEIAD_ANDROID_KEYSTORE_PASSWORD" "$EXPECT_KEYSTORE_PASSWORD" storePassword',
+      '  same "$PLEIAD_ANDROID_KEY_ALIAS" "$EXPECT_KEY_ALIAS" alias',
+      '  same "$PLEIAD_ANDROID_KEY_PASSWORD" "$EXPECT_KEY_PASSWORD" keyPassword',
+      '  same "${PLY_ANDROID_KEYSTORE_PASSWORD+set}${PLY_ANDROID_KEY_ALIAS+set}${PLY_ANDROID_KEY_PASSWORD+set}" "" legacyUnset',
+      '  same "$*" "$EXPECT_ARGS" args',
+      '} > gradle-check.txt',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'build-bundle.sh'), playBuild.run);
+    const buildBundle = (key) => spawnSync(bash, [path.join(dir, 'build-bundle.sh')], {
+      cwd: gradleCwd, encoding: 'utf8', windowsHide: true,
+      env: {
+        PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '', KEY: key,
+        ...Object.fromEntries(signingFields.flatMap((f) => [[`APP_${f}`, samples.app[f]], [`UPLOAD_${f}`, samples.upload[f]]])),
+        ...Object.fromEntries(signingFields.map((f) => [`EXPECT_${f}`, samples[key][f]])),
+        VERSION_CODE: '42', VERSION_NAME: '1.2.3-42', EXPECT_ARGS: expectedArgs,
+      },
+    });
+    for (const key of ['app', 'upload']) {
+      const outFile = path.join(gradleCwd, 'gradle-check.txt');
+      fs.rmSync(outFile, { force: true });
+      const built = buildBundle(key);
+      const actual = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : '';
+      t.ok(`AAB のビルドは ${key} 鍵の値だけを新名で Gradle に渡す`,
+        built.status === 0 && actual === 'storePassword=ok\nalias=ok\nkeyPassword=ok\nlegacyUnset=ok\nargs=ok\n',
+        `status=${built.status}\n${actual}`);
+    }
 
     const file = path.join(dir, 'check.sh');
     fs.writeFileSync(file, script);

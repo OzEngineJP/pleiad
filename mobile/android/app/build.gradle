@@ -12,13 +12,24 @@ def pleiadVersionName = versionInput('pleiadVersionName', 'plyVersionName') ?: n
 // local fake); the release build always uses the default.
 def pleiadPlusApi = project.findProperty('pleiadPlusApi') ?: 'https://api.pleiad.dev'
 
-// Pleiad: release signing comes from the environment; without PLY_ANDROID_KEYSTORE the release build stays unsigned
-def releaseKeystorePath = System.getenv('PLY_ANDROID_KEYSTORE')
-if (releaseKeystorePath) {
-    ['PLY_ANDROID_KEYSTORE_PASSWORD', 'PLY_ANDROID_KEY_ALIAS', 'PLY_ANDROID_KEY_PASSWORD'].each {
-        if (!System.getenv(it)) throw new GradleException("PLY_ANDROID_KEYSTORE is set but ${it} is empty")
+// Pleiad: release signing comes from the environment. CI passes PLEIAD_ANDROID_*; PLY_ANDROID_* is accepted only
+// as one complete legacy set. Without either set the release build stays unsigned for local builds.
+// Names are built as plain Strings: a GString does not match a String key.
+def signingKeys = ['KEYSTORE', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
+def signingEnvName = { String prefix, String key -> (prefix + '_ANDROID_' + key) as String }
+def signingEnv = { String prefix, String key -> System.getenv(signingEnvName(prefix, key)) }
+def signingKeysSet = { String prefix -> signingKeys.findAll { signingEnv(prefix, it) != null } }
+if (signingKeysSet('PLEIAD') && signingKeysSet('PLY')) {
+    throw new GradleException('Android signing uses both PLEIAD_ANDROID_* and PLY_ANDROID_*; use only one complete set')
+}
+def signingPrefix = signingKeysSet('PLEIAD') ? 'PLEIAD' : (signingKeysSet('PLY') ? 'PLY' : null)
+if (signingPrefix) {
+    def missingSigningEnv = signingKeys.findAll { !signingEnv(signingPrefix, it) }.collect { signingEnvName(signingPrefix, it) }
+    if (missingSigningEnv) {
+        throw new GradleException("Android signing is only partly configured. Empty or missing: ${missingSigningEnv.join(' ')}")
     }
 }
+def releaseKeystorePath = signingPrefix ? signingEnv(signingPrefix, 'KEYSTORE') : null
 
 android {
     namespace = "dev.pleiad.app"
@@ -43,9 +54,9 @@ android {
             release {
                 storeFile file(releaseKeystorePath)
                 storeType 'PKCS12'
-                storePassword System.getenv('PLY_ANDROID_KEYSTORE_PASSWORD')
-                keyAlias System.getenv('PLY_ANDROID_KEY_ALIAS')
-                keyPassword System.getenv('PLY_ANDROID_KEY_PASSWORD')
+                storePassword signingEnv(signingPrefix, 'KEYSTORE_PASSWORD')
+                keyAlias signingEnv(signingPrefix, 'KEY_ALIAS')
+                keyPassword signingEnv(signingPrefix, 'KEY_PASSWORD')
             }
         }
     }

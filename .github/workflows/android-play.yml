@@ -201,7 +201,7 @@ jobs:
         run: |
           if [ "$KEY" = "upload" ]; then src="$UPLOAD_KEYSTORE_BASE64"; else src="$KEYSTORE_BASE64"; fi
           printf '%s' "$src" | base64 -d > "$RUNNER_TEMP/pleiad-android.p12"
-          echo "PLY_ANDROID_KEYSTORE=$RUNNER_TEMP/pleiad-android.p12" >> "$GITHUB_ENV"
+          echo "PLEIAD_ANDROID_KEYSTORE=$RUNNER_TEMP/pleiad-android.p12" >> "$GITHUB_ENV"
       - name: Build signed release bundle
         working-directory: mobile/android
         env:
@@ -216,9 +216,9 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           if [ "$KEY" = "upload" ]; then
-            export PLY_ANDROID_KEYSTORE_PASSWORD="$UPLOAD_KEYSTORE_PASSWORD" PLY_ANDROID_KEY_ALIAS="$UPLOAD_KEY_ALIAS" PLY_ANDROID_KEY_PASSWORD="$UPLOAD_KEY_PASSWORD"
+            export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$UPLOAD_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$UPLOAD_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$UPLOAD_KEY_PASSWORD"
           else
-            export PLY_ANDROID_KEYSTORE_PASSWORD="$APP_KEYSTORE_PASSWORD" PLY_ANDROID_KEY_ALIAS="$APP_KEY_ALIAS" PLY_ANDROID_KEY_PASSWORD="$APP_KEY_PASSWORD"
+            export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$APP_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$APP_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$APP_KEY_PASSWORD"
           fi
           ./gradlew bundleRelease -PpleiadVersionCode="$VERSION_CODE" -PpleiadVersionName="$VERSION_NAME"
       # AAB は jar の署名（v1）なので apksigner ではなく jarsigner と keytool で確かめる
