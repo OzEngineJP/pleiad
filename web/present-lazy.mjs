@@ -71,6 +71,8 @@ export const PRESENT_PRESS_BYTES = Object.freeze({
   html: 256 * 1024,
   markdown: 64 * 1024,
   code: 16 * 1024,
+  text: 16 * 1024,
+  table: 16 * 1024,
 });
 export const PRESENT_PRESS_PIXELS = 4_000_000;
 const PRESS_ALWAYS = new Set(["video", "pdf"]);
@@ -138,13 +140,19 @@ export function fetchPresentBody(url, scope = {}) {
  * @param {null | ((loaded: number, total: number) => void)} [onProgress]
  */
 export async function fetchPresentBlob(url, scope = {}, onProgress = null) {
+  const { chunks, type } = await readChunks(url, scope, onProgress);
+  return new Blob(chunks, { type: type || undefined });
+}
+
+async function readChunks(url, scope, onProgress) {
   const res = await (fetchHostMedia(url, scope, {}, { wake: true }) ?? fetch(url, { credentials: "same-origin" }));
   if (!res.ok) throw new Error(String(res.status));
   const total = Number(res.headers.get("content-length")) || 0;
+  const type = res.headers.get("content-type") || "";
   if (!res.body?.getReader) {
-    const blob = await res.blob();
-    onProgress?.(blob.size, total || blob.size);
-    return blob;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    onProgress?.(bytes.byteLength, total || bytes.byteLength);
+    return { chunks: [bytes], type };
   }
   const reader = res.body.getReader();
   const chunks = [];
@@ -156,17 +164,19 @@ export async function fetchPresentBlob(url, scope = {}, onProgress = null) {
     loaded += value.byteLength;
     onProgress?.(loaded, total);
   }
-  return new Blob(chunks, { type: res.headers.get("content-type") || undefined });
+  return { chunks, type };
 }
 
 /**
- * 文字の原本を進捗つきで取る（fetchPresentBlob の薄い口）
+ * 文字の原本を進捗つきで取る（fetchPresentBlob と同じ読み方。Blob を経ずに UTF-8 として読む）
  * @param {string} url
  * @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
  * @param {null | ((loaded: number, total: number) => void)} [onProgress]
  */
 export async function fetchPresentText(url, scope = {}, onProgress = null) {
-  return (await fetchPresentBlob(url, scope, onProgress)).text();
+  const { chunks } = await readChunks(url, scope, onProgress);
+  const decoder = new TextDecoder();
+  return chunks.map((chunk, index) => decoder.decode(chunk, { stream: index < chunks.length - 1 })).join("");
 }
 
 // 面ごとに 1 つ: #log の中は #log をスクロールの面に、その外（チャンネルの引用カードなど）は画面全体を面にする

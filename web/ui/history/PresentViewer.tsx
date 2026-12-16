@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { fmt } from '../../i18n.mjs';
 import { fetchPresentBlob, fetchPresentBody, fetchPresentText, needsPress, presentFileInfo, presentFileUrl, presentSession, savePresentFile } from '../../present-lazy.mjs';
 import { copyPathText, notify } from '../../file-actions.mjs';
@@ -245,7 +244,6 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
   const [source, setSource] = useState(false);
   const [loaded, setLoaded] = useState(() => new Set<number>());
   const [ready, setReady] = useState(false);
-  const [closing, setClosing] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const moving = useRef<HTMLDivElement>(null);
   const zoom = useRef({ z: 1, x: 0, y: 0 });
@@ -263,11 +261,7 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
     applyZoom();
   }, [index]);
 
-  const close = useCallback(() => {
-    if (closing) return;
-    setClosing(true);
-    window.setTimeout(onClose, 180);
-  }, [closing, onClose]);
+  const close = onClose;
 
   const applyZoom = () => {
     const node = moving.current;
@@ -420,7 +414,7 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
     else void copyPresent(event);
   };
 
-  return createPortal(<div className={`present-mobile-viewer${bare ? ' bare' : ''}${closing ? ' closing' : ''}`} role="dialog" aria-modal="true" aria-label={fileName(event, file)}>
+  return <Dialog label={fileName(event, file)} className={`present-mobile-viewer${bare ? ' bare' : ''}`} onClose={onClose} dismissOutside={false}>
     <div className="present-mobile-top">
       <Button className="btn btn-icon" aria-label={t('dialog.close')} onClick={close}><Icon html={closeIcon} /></Button>
       <div className="present-mobile-title"><b>{fileName(event, file)}</b><span>{index + 1} / {events.length}</span></div>
@@ -436,13 +430,13 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
     </div>
     <div className="present-mobile-strip">
       {hasSource && <span className="seg present-mobile-views">
-        <button type="button" className={!source ? 'on' : ''} onClick={() => setSource(false)}>{t('filePreview.preview')}</button>
-        <button type="button" className={source ? 'on' : ''} onClick={() => setSource(true)}>{t('filePreview.source')}</button>
+        <Button className={!source ? 'on' : ''} onClick={() => setSource(false)}>{t('filePreview.preview')}</Button>
+        <Button className={source ? 'on' : ''} onClick={() => setSource(true)}>{t('filePreview.original')}</Button>
       </span>}
       <Button className="btn present-mobile-action" onClick={copy}><Icon html={copyIcon} /><span>{t('timeline.present.copy')}</span></Button>
       <Button className="btn present-mobile-action" onClick={share}><Icon html={expandIcon} /><span>{t('timeline.present.share')}</span></Button>
     </div>
-  </div>, document.body);
+  </Dialog>;
 }
 
 export function PresentPreview({ state, onClose }: { state: PresentPreviewState | null; onClose: () => void }) {

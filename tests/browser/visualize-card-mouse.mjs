@@ -93,8 +93,8 @@ window.ready = true;
 
   const geo = () => page.evaluate(() => {
     const card = document.querySelector('.visualize-seamless');
-    const tools = card.querySelector('.present-tools');
-    const btn = card.querySelector('.visualize-widen');
+    const tools = card.querySelector('.present-hover-tools');
+    const btn = card.querySelector('.visualize-open');
     const box = btn.getBoundingClientRect();
     return { point: card.classList.contains('point'), opacity: getComputedStyle(tools).opacity,
       pe: getComputedStyle(tools).pointerEvents, x: box.x + box.width / 2, y: box.y + box.height / 2,
@@ -123,16 +123,8 @@ window.ready = true;
   await page.waitForTimeout(400);
   g = await geo();
 
-  // 「広げる」を実クリック（当たり先は iframe でなくボタン）
-  const narrow = g.width;
-  await page.mouse.click(g.x, g.y);
-  await page.waitForFunction(() => document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'), null, { timeout: 5000 });
-  await page.waitForTimeout(400); // margin の動き
-  g = await geo();
-  ok('実クリックで「広げる」が効く（その場で広がる）', g.widened && g.width > narrow, JSON.stringify(g));
-  await page.mouse.click(g.x, g.y);
-  await page.waitForFunction(() => !document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'), null, { timeout: 5000 });
-  ok('もう一度押すと元の幅に戻る', !(await geo()).widened);
+  // 「広げる」は無くなった: 道具列に出ないことを確かめる
+  ok('「広げる」のボタンは出ない', (await page.locator('.visualize-widen').count()) === 0);
 
   // 「ページで開く」を実クリック → 右の欄へ（openTab が呼ばれる）
   const openBtn = await page.locator('.visualize-open').boundingBox();
@@ -142,21 +134,8 @@ window.ready = true;
   ok('「ページで開く」は右の欄へ（kind:viz・束・入口・元パスを渡す）',
     opened.kind === 'viz' && opened.vizHash === bundle.hash && opened.entry === 'chart.html' && opened.path === entry, JSON.stringify(opened));
 
-  // キーボード: フォーカス + Enter でも広げる（変わらない）
-  await page.locator('.visualize-widen').focus();
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'), null, { timeout: 5000 });
-  ok('キーボード（フォーカス + Enter）でも広げられる', (await geo()).widened);
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => !document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'), null, { timeout: 5000 });
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'));
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('.visualize-seamless')?.classList.contains('visualize-widened'));
-  ok('Escape で元の幅に戻る', !(await geo()).widened);
-
   // マウスをカードの外へ → .point が外れ、操作列が引っ込む
-  await page.evaluate(() => document.querySelector('.visualize-widen').blur());
+  await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(40, 40);
   await page.waitForFunction(() => !document.querySelector('.visualize-seamless')?.classList.contains('point'), null, { timeout: 5000 });
   await page.waitForTimeout(300);

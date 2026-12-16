@@ -155,7 +155,6 @@
   "usage-popover.cjs": {"seconds": 23, "evaluate": true},
   "visualize-card-mouse.mjs": 4.567,
   "visualize-isolated.mjs": 3,
-  "visualize-widen.cjs": {"seconds": 32, "seed": "tests/browser/visualize-widen-seed.mjs"},
   "voice-call.mjs": 225,
   "wait-strip.cjs": 26,
   "waiting-cards.mjs": 3,
