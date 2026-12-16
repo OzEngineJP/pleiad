@@ -148,7 +148,7 @@ NEEDS_UI は画面操作が必要、NEEDS_APPROVAL は要承認、READ_ONLY_MODE
 ### pleiad_agents / pleiad_task_status
 
 ```text
-Pleiad タスクと依頼の全文・結果を読む。長い結果の残りは nextOffset を使って読む。status: waiting は、子が人間の承認で止まっていることを表す。同じカードはこの会話にも表示される。
+Pleiad タスクと依頼の全文・結果を読む。長い結果の残りは nextOffset を使って読む。status: waiting は、子が人間の承認で止まっていることを表す。同じカードはこの会話にも表示される。contextLimit は子の自動圧縮の今の線（トークン数）、compactions は圧縮の回数・最後の時刻・かかった時間の合計（秒）。
 ```
 
 入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"offset":{"type":"integer","minimum":0}},"required":["taskId"],"additionalProperties":false}`
@@ -164,10 +164,10 @@ Pleiad タスクを最長 30 秒待つ（戻りに依頼の全文は無い）。
 ### pleiad_agents / pleiad_task_send
 
 ```text
-同じ Pleiad の子の会話に追加の指示を積む。完了した後でもよい。戻りは受付と今の状態だけで、送った文や前の結果は返さない。backend・model・effort・account で子の設定を替えられる（次のターンから。設定だけなら message を省ける）。account は接続先を登録できるエージェントの子で、pleiad_usage の account の値を書く。model を替えるときも、一覧に無い名前は断らずそのまま実行先へ渡す（使えなければ子が実行先の理由つきで失敗する。Antigravity では実行先へ渡した後で断られることがあり、Devin は選択肢に無い名前を送らず、始める前に失敗する）。
+同じ Pleiad の子の会話に追加の指示を積む。完了した後でもよい。戻りは受付と今の状態だけで、送った文や前の結果は返さない。backend・model・effort・account で子の設定を替えられる（次のターンから。設定だけなら message を省ける）。account は接続先を登録できるエージェントの子で、pleiad_usage の account の値を書く。model を替えるときも、一覧に無い名前は断らずそのまま実行先へ渡す（使えなければ子が実行先の理由つきで失敗する。Antigravity では実行先へ渡した後で断られることがあり、Devin は選択肢に無い名前を送らず、始める前に失敗する）。contextLimit で子の自動圧縮の線（トークン数）を決め直せる（走っている子は止めて同じ会話で続ける）。
 ```
 
-入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"message":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"model":{"type":"string"},"effort":{"type":"string"},"account":{"type":"string"}},"required":["taskId"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"message":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"model":{"type":"string"},"effort":{"type":"string"},"account":{"type":"string"},"contextLimit":{"type":"integer","minimum":70000}},"required":["taskId"],"additionalProperties":false}`
 
 ### pleiad_agents / pleiad_task_cancel
 
@@ -180,7 +180,7 @@ Pleiad タスクに止める合図を送り、すぐ戻る（配下の Pleiad �
 ### pleiad_agents / pleiad_task_list
 
 ```text
-この会話が作った Pleiad タスクだけを短い行で一覧にする。ネイティブのサブエージェントのジョブは含まない。詳しくは pleiad_task_status を使う。
+この会話が作った Pleiad タスクだけを短い行で一覧にする。ネイティブのサブエージェントのジョブは含まない。詳しくは pleiad_task_status を使う。contextLimit は子の自動圧縮の今の線（トークン数）、compactions は圧縮の回数・最後の時刻・かかった時間の合計（秒）。
 ```
 
 入力の定義: `{"type":"object","properties":{},"required":[],"additionalProperties":false}`

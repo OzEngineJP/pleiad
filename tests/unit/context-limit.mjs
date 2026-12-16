@@ -5,7 +5,7 @@
 //   - web/context-limit.mjs: 行に渡す形（既定・自動で管理・長さ不明）とメーターの分母
 import { AUTO_COMPACT_WINDOW_ENV, BOT_CONTEXT_LIMIT_DEFAULT, CONTEXT_LIMIT_MIN, CONTEXT_LIMIT_UNKNOWN_CAP,
   botContextLimit, botRebuildTokens, contextLimitWindow, delegatedCompactPlan, turnCompactLimit, delegatedCompactWindow,
-  effectiveContextLimit, validContextLimit } from '../../core/compaction-settings.mjs';
+  effectiveContextLimit, validContextLimit, widenedContextLimit } from '../../core/compaction-settings.mjs';
 import { contextTokensOf, tokensFromSize } from '../../core/backends/claude-models.mjs';
 import { botCandidateContext, validateBotRouting } from '../../core/bots/routing.mjs';
 import { contextLimitFor, pruneContexts } from '../../core/delegation-routing.mjs';
@@ -21,6 +21,19 @@ export default async function (t) {
   t.ok('選んでいなければ null（今までの値のまま）', effectiveContextLimit(null, 1_000_000) === null && effectiveContextLimit(50_000, 1_000_000) === null);
   t.ok('モデルの長さを超える線は、その長さに丸める', effectiveContextLimit(900_000, 200_000) === 200_000 && effectiveContextLimit(150_000, 200_000) === 150_000);
   t.ok('モデルの長さが分からなければ 40 万に丸める', effectiveContextLimit(900_000, null) === CONTEXT_LIMIT_UNKNOWN_CAP && effectiveContextLimit(300_000, null) === 300_000);
+
+  // ---- 空回りで広げた線（widenedContextLimit） ----
+  // モデルの長さ 600 万・今の線 550 万・固定の部分 7 万: 空きを 2 倍にすると 1093 万で保存の上限（1000 万）を超える。
+  // 倍にした値をそのまま effectiveContextLimit に渡すと null になり、setChildLine が線を消していた。先に cap で丸める
+  const longModel = 6_000_000, longCap = effectiveContextLimit(10_000_000, longModel);
+  const doubled = 70_000 + (5_500_000 - 70_000) * 2;
+  t.ok('（再現）倍にした値は保存の上限を超え、そのまま effectiveContextLimit に渡すと null になる', doubled === 10_930_000 && effectiveContextLimit(doubled, longModel) === null);
+  const widened = widenedContextLimit({ line: 5_500_000, base: 70_000, headroom: 100_000, cap: longCap });
+  t.ok('倍にした値が上限を超えても、cap（モデルの長さ 600 万）に丸めた有効な線になる（null にならない）', widened === longModel && validContextLimit(widened));
+  t.ok('普通は 固定の部分 + 空き × 2 に広げる（17 万 → 7 万 + 10 万 × 2 = 27 万）', widenedContextLimit({ line: 170_000, base: 70_000, headroom: 100_000, cap: 1_000_000 }) === 270_000);
+  t.ok('今の線が空きより狭いときは設定の空きを下限にする（8 万 → 7 万 + 10 万 × 2 = 27 万）', widenedContextLimit({ line: 80_000, base: 70_000, headroom: 100_000, cap: 1_000_000 }) === 270_000);
+  t.ok('続けて広げるたびに空きを 2 倍にし、cap で止まる（27 万 → 7 万 + 20 万 × 2 = 47 万 → 40 万）', widenedContextLimit({ line: 270_000, base: 70_000, headroom: 100_000, cap: 1_000_000 }) === 470_000
+    && widenedContextLimit({ line: 270_000, base: 70_000, headroom: 100_000, cap: 400_000 }) === 400_000);
 
   // ---- Claude の窓 ----
   t.ok('Claude の窓 = 線 + 33,000（CLI の閾値は窓 − 33,000）', contextLimitWindow(200_000, 1_000_000, {}) === 233_000 && contextLimitWindow(500_001, 1_000_000, {}) === 533_001,

@@ -189,7 +189,7 @@ try {
       await row(page, first).click();
       await page.getByRole('heading', { name: first, exact: true }).waitFor();
       await page.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
-      await checkRelation(page.locator('.workspace-db-detail'));
+      await checkRelation(page.locator('.wp-right-pane-row'));
       if (viewport.width === 360) {
         const detail = dialog(page, first);
         assert.equal((await detail.boundingBox()).width, 360);
@@ -205,7 +205,7 @@ try {
         const main = page.getByRole('main');
         await main.evaluate(element => { element.id = 'appAreaBodies'; element.style.height = '100dvh'; });
         await button(page, '行を全面で開く').click();
-        assert.deepEqual(await dialog(page, first).boundingBox(), await main.boundingBox());
+        assert.deepEqual(await dialog(page, first).boundingBox(), await page.locator('.wp-right-pane-shell').boundingBox());
         await button(page, '右側に戻す').click();
         await main.evaluate(element => { element.removeAttribute('id'); element.style.height = ''; });
       }
