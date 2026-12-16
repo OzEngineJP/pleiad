@@ -280,6 +280,16 @@ try {
       assert.equal(await toastText.evaluate(node => node.scrollWidth <= node.clientWidth), true);
       assert.equal(await toast.evaluate(box => parseFloat(getComputedStyle(box).borderRadius) >= box.getBoundingClientRect().height / 2 - 1), true);
 
+      // 3e'. ページの画面を離れたら（チャットへ移ったら）ページの画面は外れ、Ctrl+L は何もコピーしない
+      await page.evaluate(() => navigator.clipboard.writeText('sentinel'));
+      await page.locator('[data-face="chats"]').first().click();
+      await page.locator('.wp-editor').waitFor({ state: 'detached' });
+      await page.keyboard.press('Control+L');
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'sentinel');
+      await goto(`#pleiad/pages/${fixture.top}`);
+      await titleIs('公開準備');
+
       // 3a. ページを探す窓: Ctrl+K で開き、打って Enter で開き、Esc で閉じたら元の場所に戻る
       await hideList();
       await page.keyboard.press('Control+K');

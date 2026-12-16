@@ -213,12 +213,17 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   useEffect(() => {
     if (row) return;
     // Ctrl+L copies this page's link (the same as the "…" menu's item), F2 renames it (focuses the title).
+    // Ctrl+L acts only while the focus is in the page body or nowhere (document.body). Another field — the channel composer,
+    // the right pane's comments, a database table cell (also one embedded in the body) — keeps its own keys. F2 needs the page body.
     function keys(event: globalThis.KeyboardEvent) {
       if (event.altKey || event.shiftKey || event.metaKey || isComposingKey(event)) return;
+      const inBody = event.target instanceof Element && Boolean(event.target.closest('.wp-editor'));
       if (event.ctrlKey && (event.key.toLowerCase() === 'l' || event.code === 'KeyL')) {
+        const inTable = event.target instanceof Element && Boolean(event.target.closest('.workspace-db'));
+        if ((!inBody || inTable) && !(event.target instanceof HTMLBodyElement)) return;
         event.preventDefault();
         copyLink();
-      } else if (!event.ctrlKey && event.key === 'F2' && !readOnly && event.target instanceof Element && event.target.closest('.wp-editor')) {
+      } else if (!event.ctrlKey && event.key === 'F2' && !readOnly && inBody) {
         event.preventDefault();
         store.setState({ focusTitle: id });
       }
