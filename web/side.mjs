@@ -557,8 +557,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // チャンネルの印だけに作業中の会話を足す。検索や一時チャットの一覧には混ぜない。
   function channelMarkRows() {
     if (!last.channelWork?.length) return last.threads;
-    const known = new Set(last.threads.map(row => row.id));
-    return last.threads.concat(last.channelWork.filter(row => !known.has(row.id)));
+    // 索引の行はスレッド内の会話を集計済み。作業の行の id は会話の ID なので、所属で照合する。
+    const key = ({ thread }) => `${thread.channelId}:${thread.threadId}`;
+    const known = new Set(last.threads.map(key));
+    return last.threads.concat(last.channelWork.filter(row => !known.has(key(row))));
   }
   const matchesFilter = (s) =>
     (filter.dir == null || (s.worktree?.origin ?? s.cwd ?? "") === filter.dir) &&

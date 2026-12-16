@@ -10150,7 +10150,7 @@ function screenWork({ permissions, ...work }) {
   // 脇の印に必要な所属だけを、画面に届ける作業に添える。会話やスレッドの一覧は読まない。
   const withChannel = (row, id) => {
     const bot = id && store.peek(id)?.bot;
-    return isChannelThreadConversation(bot) ? { ...row, workChannelId: bot.channelId } : row;
+    return isChannelThreadConversation(bot) ? { ...row, workChannelId: bot.channelId, workThreadId: bot.threadId } : row;
   };
   return { ...work,
     turns: work.turns.map(row => withChannel(row, row.sessionId)),

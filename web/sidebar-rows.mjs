@@ -117,7 +117,7 @@ export function paintSidebar({
   // ターンと裏の作業が重なっても、同じ会話の印は一度だけ数える。
   const channelWork = new Map();
   function addWork(row, id) {
-    if (row.workChannelId) channelWork.set(id, { id, thread: { channelId: row.workChannelId } });
+    if (row.workChannelId) channelWork.set(id, { id, thread: { channelId: row.workChannelId, threadId: row.workThreadId } });
   }
   for (const row of work?.turns ?? []) addWork(row, row.sessionId);
   for (const row of work?.background ?? []) addWork(row, row.sessionId);
