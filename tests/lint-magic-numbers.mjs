@@ -9,6 +9,9 @@
      deadline  Date.now() + 数字だけの式
      sleep     sleep / wait / delay / pause の最初の引数が数字から始まる
      retry     retries / attempts / tries を名前に含む設定・定数・既定引数への 1 以上の数の代入
+     token     tokens を 1 語として名前に含む設定・定数・既定引数への 1 以上の数だけの式の代入（トークンの上限。NIGHTLY_INPUT_TOKENS・maxTokens など）
+   台帳: エージェントの実行を縛る上限（時間・トークン）は core/execution-limits.mjs だけで定義する。台帳の名前を別のファイルで
+   const・let・var・function として定義すると、基準に関係なく失敗する（import して使う。再エクスポートは可）。
    走査: core・desktop・relay・web の .mjs・.cjs・.js・.ts・.tsx。web/vendor・web/visualize-document.mjs（iframe に差し込む別ページの文字列）・web/generated（Vite の出力。ソースは web/ で数え、minify で名前付き定数が数に戻る・ファイル名にハッシュが付いて基準を張れないので外す）・型定義 .d.ts は外す。
    web は setTimeout（画面の演出・入力のまとめ待ち・トーストの消えるまで。待ちの代用ではない）を数えない。
    web の setInterval・Date.now() + 数・sleep・再試行の数は、待ちの代用なので数える。
@@ -30,7 +33,9 @@ const SCAN_DIRS = ['core', 'desktop', 'relay', 'web'];
 const EXT = new Set(['.mjs', '.cjs', '.js', '.ts', '.tsx']);
 // web/visualize-document.mjs は iframe に差し込む別ページの文字列で、中の数は Pleiad の待ちではない
 const SKIP_PREFIX = ['web/vendor/', 'web/visualize-document.mjs', 'web/generated/'];
-const KINDS = ['timer', 'deadline', 'sleep', 'retry'];
+const LEDGER_FILE = 'core/execution-limits.mjs';
+// fake の会話の演出に使う数（使用量・圧縮の表示）は上限ではないので、token の種類では数えない
+const TOKEN_SKIP = new Set(['core/backends/fake.mjs']);
 const WAIT_MARK = /\/\/\s*wait\b(?:\s*:\s*(.*?))?\s*$/;
 const NUM = String.raw`\d[\d_]*(?:\.\d+)?`;
 const NUM_EXPR = new RegExp(String.raw`^${NUM}(?:\s*(?:\*\*|[-+*/])\s*${NUM})*$`);
@@ -39,6 +44,9 @@ const SLEEP = new RegExp(String.raw`(?<![\w$.])(?:sleep|wait|delay|pause)\(\s*${
 const RETRY = /([\w$]*(?:retries|attempts|tries))\s*[:=]\s*([1-9][\d_]*)\b/gi;
 /** 名前を camel・snake で区切った 1 語が retries・attempts・tries のもの（MAX_ENTRIES の entries は含まない） */
 const retryName = (name) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().split('_').some((word) => word === 'retries' || word === 'attempts' || word === 'tries');
+const TOKEN = new RegExp(String.raw`([\w$]*tokens[\w$]*)\s*[:=]\s*([1-9][\d_]*(?:\s*(?:\*\*|[-+*/])\s*${NUM})*)(?=\s*(?:[,;)}\]]|//|$))`, 'gim');
+/** 名前を camel・snake で区切った 1 語が tokens のもの（tokenizer・tokenCount は含まない） */
+const tokenName = (name) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().split('_').some((word) => word === 'tokens');
 const TIMER = /\b(setTimeout|setInterval)\s*\(/g;
 
 /** コメントを空白に置き換える（行番号は保つ）。// は行頭のものだけ（行末の `// wait:` の印は別に読む） */
@@ -103,6 +111,7 @@ export function scanText(file, source, { web = false } = {}) {
   for (const m of code.matchAll(DEADLINE)) add(m.index, 'deadline');
   for (const m of code.matchAll(SLEEP)) add(m.index, 'sleep');
   for (const m of code.matchAll(RETRY)) if (retryName(m[1])) add(m.index, 'retry');
+  if (!TOKEN_SKIP.has(file)) for (const m of code.matchAll(TOKEN)) if (tokenName(m[1])) add(m.index, 'token');
 
   // 印: その行の行末、または直前の行がコメントだけ。理由が無い印は問題
   const problems = [];
@@ -126,6 +135,28 @@ export function scanText(file, source, { web = false } = {}) {
   return { hits: counted, problems };
 }
 
+/** 台帳（LEDGER_FILE）が定義する名前。台帳が無ければ空 */
+export function ledgerNames(root = ROOT) {
+  const file = path.join(root, LEDGER_FILE);
+  if (!existsSync(file)) return [];
+  return [...stripComments(readFileSync(file, 'utf8')).matchAll(/\blimit\(\s*'([A-Z][A-Z0-9_]*)'/g)].map((m) => m[1]);
+}
+
+/** 台帳の外で台帳の名前を定義している所（import・再エクスポートは定義でない） */
+export function ledgerProblems(file, source, names) {
+  if (file === LEDGER_FILE || !names.length) return [];
+  const code = stripComments(String(source));
+  const problems = [];
+  for (const name of names) {
+    const re = new RegExp(String.raw`(?<![\w$.])(?:const|let|var|function)\s+${name}(?![\w$])`, 'g');
+    for (const m of code.matchAll(re)) {
+      const line = code.slice(0, m.index).split('\n').length;
+      problems.push({ file, line, message: `${file}:${line}: ${name} は ${LEDGER_FILE} の台帳で定義する（ここでは import して使う）` });
+    }
+  }
+  return problems;
+}
+
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     if (name === 'node_modules') continue;
@@ -145,9 +176,11 @@ export function listFiles(root = ROOT) {
 /** { counts: { file: 件数 }, items: { file: hits }, problems } */
 export function scanRepo(root = ROOT) {
   const counts = {}, items = {}, problems = [];
+  const names = ledgerNames(root);
   for (const file of listFiles(root)) {
-    const scan = scanText(file, readFileSync(path.join(root, file), 'utf8'), { web: file.startsWith('web/') });
-    problems.push(...scan.problems);
+    const source = readFileSync(path.join(root, file), 'utf8');
+    const scan = scanText(file, source, { web: file.startsWith('web/') });
+    problems.push(...scan.problems, ...ledgerProblems(file, source, names));
     if (scan.hits.length) { counts[file] = scan.hits.length; items[file] = scan.hits; }
   }
   return { counts, items, problems };
@@ -162,7 +195,7 @@ export function checkBaseline(counts, base, items = {}) {
     const where = (items[file] ?? []).map((hit) => `${hit.line}: ${hit.text}`);
     problems.push({
       file, where,
-      message: `${file}: 直書きの待ち時間が増えた（${limit} → ${now} 件）。出来事（終わり・応答・状態の変化）を待つ形にする。` +
+      message: `${file}: 直書きの待ち時間・トークンの上限が増えた（${limit} → ${now} 件）。出来事（終わり・応答・状態の変化）を待つ形にする。` +
         '来ないかもしれない相手への期限・上限なら、名前を付けて理由を書くか、その行に `// wait: <何を守るか>` を付ける',
     });
   }
@@ -189,7 +222,7 @@ export function baselineText(counts) {
   const files = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
   const total = Object.values(files).reduce((sum, n) => sum + n, 0);
   return JSON.stringify({
-    about: 'tests/lint-magic-numbers.mjs の基準。ファイルごとの直書きの待ち時間の件数。増やせない（上げる変更は Decision: policy/magic-number-limits raise が要る）。減ったら node tests/lint-magic-numbers.mjs --update-baseline で下げる',
+    about: 'tests/lint-magic-numbers.mjs の基準。ファイルごとの直書きの待ち時間・トークンの上限の件数。増やせない（上げる変更は Decision: policy/magic-number-limits raise が要る）。減ったら node tests/lint-magic-numbers.mjs --update-baseline で下げる',
     total, files,
   }, null, 2) + '\n';
 }
@@ -226,6 +259,15 @@ export function selftest() {
   check('定数 RETRIES', count('const RETRIES = 5;'), 1);
   check('entries は再試行でない', count('const MAX_ENTRIES = 32; const tries = 4;'), 1);
   check('entries は再試行でない', count('const MAX_ENTRIES = 32; const tries = 4;'), 1);
+  check('NIGHTLY_INPUT_TOKENS の定数', count('export const NIGHTLY_INPUT_TOKENS = 40_000;'), 1);
+  check('maxTokens の設定', count('call({ maxTokens: 1024 });'), 1);
+  check('tokens の式', count('const CAP_TOKENS = 2 * 100_000;'), 1);
+  check('トークンの別名・0・名前は数えない', count('const tokenizer = 5; let tokens = 0; const T_TOKENS = limit; const TOKENS_X = base + 1;'), 0);
+  check('比較は数えない', count('if (tokens === 5) {} const ok = maxTokens >= 5;'), 0);
+  check('台帳の外の定義は問題', ledgerProblems('core/a.mjs', 'export const INTERNAL_TIMEOUT_MS = 5;', ['INTERNAL_TIMEOUT_MS']).length, 1);
+  check('台帳の外の import は問題でない', ledgerProblems('core/a.mjs', "import { INTERNAL_TIMEOUT_MS } from './execution-limits.mjs';\nexport { INTERNAL_TIMEOUT_MS };", ['INTERNAL_TIMEOUT_MS']).length, 0);
+  check('台帳の中は問題でない', ledgerProblems('core/execution-limits.mjs', 'export const INTERNAL_TIMEOUT_MS = 5;', ['INTERNAL_TIMEOUT_MS']).length, 0);
+  check('名前の一部は問題でない', ledgerProblems('core/a.mjs', 'const MY_INTERNAL_TIMEOUT_MS = 5; const INTERNAL_TIMEOUT_MS_X = 5;', ['INTERNAL_TIMEOUT_MS']).length, 0);
   check('コメントは数えない', count('// setTimeout(f, 500)\n/* await sleep(5); */\n'), 0);
   check('web の setTimeout は数えない', count('setTimeout(f, 500);', { web: true }), 0);
   check('web の setInterval は数える', count('setInterval(f, 4000);', { web: true }), 1);

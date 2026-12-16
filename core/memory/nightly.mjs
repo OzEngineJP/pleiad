@@ -11,15 +11,11 @@ import { estimateTokens } from '../../web/token-estimate.mjs';
 import { MEMORY_TIERS, oneLine } from './store.mjs';
 import { sameWorkspace, tieredOrder } from './tail.mjs';
 import { SORT_REASON_MAX, workspaceNameOf } from './sort.mjs';
+import { NIGHTLY_MEMORY_TOKENS, NIGHTLY_ALWAYS_TOKENS, NIGHTLY_INPUT_TOKENS, NIGHTLY_TIER_CHANGES } from '../execution-limits.mjs';
 
-/** 1 回の呼び出しに渡す既存の記憶の合計の上限（トークン） */
-export const NIGHTLY_MEMORY_TOKENS = 12_000;
-/** 作業場所に合う記憶にも枠を残すための「いつも」の上限（トークン） */
-const NIGHTLY_ALWAYS_TOKENS = 400;
-/** 1 回の呼び出しの入力全体の目安（トークン。指示・人の発言・既存の記憶の合計）。記憶の分はこの残りに収める */
-export const NIGHTLY_INPUT_TOKENS = 40_000;
-/** 1 回の実行（呼び出しは 5 回まで）で付け直せる記憶の数の上限 */
-export const NIGHTLY_TIER_CHANGES = 20;
+// 記憶の枠（NIGHTLY_MEMORY_TOKENS・NIGHTLY_ALWAYS_TOKENS）・入力全体の目安（NIGHTLY_INPUT_TOKENS）・
+// 1 回の実行で付け直せる数（NIGHTLY_TIER_CHANGES）は core/execution-limits.mjs の台帳
+export { NIGHTLY_MEMORY_TOKENS, NIGHTLY_INPUT_TOKENS, NIGHTLY_TIER_CHANGES };
 /** 見積もりのずれを見込む余白（トークン） */
 const MARGIN_TOKENS = 500;
 

@@ -14,12 +14,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
+import { APPROVAL_TIMEOUT_DEFAULT_MIN, APPROVAL_TIMEOUT_MAX_MIN } from '../execution-limits.mjs';
 import { isAuthor, POST_STATES } from '../channels/types.mjs';
 import { validateTrigger, TriggerError } from '../../web/channels/routine-schedule.mjs';
 
 export const ROUTINES_VERSION = 1;
-export const APPROVAL_TIMEOUT_DEFAULT_MIN = 30;
-export const APPROVAL_TIMEOUT_MAX_MIN = 24 * 60;
+// 承認待ちの既定・最大（分）は core/execution-limits.mjs の台帳
+export { APPROVAL_TIMEOUT_DEFAULT_MIN, APPROVAL_TIMEOUT_MAX_MIN };
 export const NAME_MAX = 80;
 /** ルーティンの実行の知らせ（受信箱・この PC・スマホ）の出し方。all = 毎回、attention = 要確認・失敗・あなた待ち・@あなただけ、off = あなた待ちだけ。既定は all */
 export const ROUTINE_NOTIFY = Object.freeze(['all', 'attention', 'off']);

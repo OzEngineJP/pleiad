@@ -12,7 +12,7 @@ paths:
 
 ## 待ち時間の基準
 
-`tests/lint-magic-numbers.mjs` が、core・desktop・relay・web の直書きの待ち時間（`setTimeout`・`setInterval` の数字の遅延、`Date.now() + 数`、`sleep(数)` などの待ち、再試行の回数）をファイルごとに数え、`docs/magic-number-limits.json` を超えると落とす。減るのは許し、`--update-baseline` で基準を下げる。行末か直前の `// wait: <理由>` は数えない。web の `setTimeout` は画面の演出を含むので数えない。
+`tests/lint-magic-numbers.mjs` が、core・desktop・relay・web の直書きの待ち時間（`setTimeout`・`setInterval` の数字の遅延、`Date.now() + 数`、`sleep(数)` などの待ち、再試行の回数）をファイルごとに数え、`docs/magic-number-limits.json` を超えると落とす。減るのは許し、`--update-baseline` で基準を下げる。行末か直前の `// wait: <理由>` は数えない。web の `setTimeout` は画面の演出を含むので数えない。名前に `tokens` を含む定数・設定への数の代入（トークンの上限）も同じ基準で数える。エージェントの実行を縛る時間・トークンの上限は `core/execution-limits.mjs` の台帳だけで定義し（各項目に何を守るか・本人に見せるか・最後の歯止めかを書く）、台帳の名前を別のファイルで定義すると基準に関係なく落ちる。
 
 ## main の更新
 
