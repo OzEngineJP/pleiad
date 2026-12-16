@@ -7,7 +7,7 @@
 //     [--whats-new-override]
 //   --whats-new-override: ja の「新機能」を --whats-new-file の文で上書きする（今までは空のときだけ入れた）。
 //
-// status は直近のビルドのアップロード（GET /v1/apps/{id}/buildUploads）も、番号・状態・エラー番号（code と ITMS-NNNNN）だけ出す。
+// status は直近の送信済み（COMPLETE・PROCESSING・FAILED）のビルドのアップロード（GET /v1/apps/{id}/buildUploads）も、番号・状態・エラー番号（code と ITMS-NNNNN）だけ出す。
 // 読めなくても status は止めず、理由は HTTP の番号か分類だけ出す。
 // 環境変数: ASC_KEY_ID・ASC_ISSUER_ID・ASC_PRIVATE_KEY_BASE64（.p8 の Base64）。ASC_API_BASE は試験の偽物用。
 // 終了コード: 0 = 読めた・出せた、1 = 状態が進められない・認証できない・入力の誤り。submit は審査に出すだけで公開はしない。
@@ -138,6 +138,10 @@ async function readBuilds(ctx, appId, { version, processingState, limit = 10 } =
 
 const BUILD_UPLOAD_LIMIT = 5;
 const BUILD_UPLOAD_STATES = new Set(['AWAITING_UPLOAD', 'PROCESSING', 'FAILED', 'COMPLETE']);
+// 送信済み（Apple が受け取って処理した）ものだけを API で絞って読む。AWAITING_UPLOAD は uploadedDate が無く、
+// sort=-uploadedDate で先頭に並ぶので、絞らないと上位を未送信が占めて肝心の送信済みが見えない（filter は limit の前に効く）。
+// filter[state] は配列（style=form, explode=false）なのでカンマ区切り（OpenAPI v4.6.1）。
+const BUILD_UPLOAD_SENT_STATES = ['COMPLETE', 'PROCESSING', 'FAILED'];
 const BUILD_UPLOAD_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 const BUILD_UPLOAD_MAX_CODES = 5;
 // 表示に使う属性だけを要求する（state は errors・warnings を含む 1 つのオブジェクト）
@@ -198,6 +202,7 @@ function summarizeBuildUpload(upload) {
 async function readBuildUploads(ctx, appId, { limit = BUILD_UPLOAD_LIMIT } = {}) {
   const pathAndQuery = `/v1/apps/${encodeURIComponent(appId)}/buildUploads${query({
     'filter[platform]': 'IOS',
+    'filter[state]': BUILD_UPLOAD_SENT_STATES.join(','),
     'fields[buildUploads]': BUILD_UPLOAD_FIELDS.join(','),
     sort: '-uploadedDate',
     limit,
@@ -211,7 +216,7 @@ async function readBuildUploads(ctx, appId, { limit = BUILD_UPLOAD_LIMIT } = {})
 }
 
 function printBuildUploads(result) {
-  console.log('Recent build uploads:');
+  console.log('Recent sent build uploads (excluding AWAITING_UPLOAD):');
   if (result.unavailable) {
     console.log(`  (unavailable: ${result.unavailable})`);
     return;
