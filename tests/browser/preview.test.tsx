@@ -389,6 +389,54 @@ test('the phone share sends the content itself, not the URL or the local path', 
   }
 });
 
+test('a share the reader turns down falls back to copy, but the user closing it does nothing', async () => {
+  const restore = await modalShell();
+  phoneMedia();
+  const writeText = vi.fn(async () => {});
+  const write = vi.fn(async () => {});
+  const denied = () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+  const closed = () => Promise.reject(Object.assign(new Error('closed'), { name: 'AbortError' }));
+  vi.stubGlobal('ClipboardItem', class { data: Record<string, Promise<Blob>>; constructor(data: Record<string, Promise<Blob>>) { this.data = data; } });
+  try {
+    // 文字の種類: 断られたら（押した操作の有効期限が切れるなど）コピーに戻る
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share: vi.fn(denied) });
+    render(<ImageLightbox caption="資料" scope="s1" comments id="chat:T:md:1" chatRef={{ time:'14:05', what:'doc', n:1 }}
+      item={{ kind:'md', text:'# 見出し' }} onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith('# 見出し');
+    cleanup();
+
+    // 絵の種類も同じ。断られたらコピーに戻り、利用者が自分で閉じた（AbortError）ときは何もしない
+    const share = vi.fn(denied);
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share, canShare: () => true });
+    render(<ImageLightbox src="data:image/png;base64," caption="図" path="/work/図.png" scope="s1" comments id="chat:T:image:1" chatRef={chatRef}
+      onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    const img = document.querySelector('img.pv-img') as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(img);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    share.mockImplementation(closed);
+    write.mockClear();
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).toHaveBeenCalledTimes(2);
+    expect(write).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
 test('the same file with / or \\ separators shares its comments between the modal and the right panel', async () => {
   const slash: PreviewFile = { ...image, id:'D:/work/figure.png', path:'D:/work/figure.png' };
   const back: PreviewFile = { ...image, id:'D:\\work\\figure.png', path:'D:\\work\\figure.png' };

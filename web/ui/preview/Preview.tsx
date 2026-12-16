@@ -341,20 +341,27 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   /** 共有（スマホの帯）。中身だけを渡す（手元の URL やパスは外に出ない）。共有の口が無い・ファイルを渡せない読み手ではコピーと同じ */
   const share = () => {
     if (none) return;
+    // 利用者が自分で閉じた（AbortError）ときだけ何も出さない。押した操作の有効期限が切れるなどで断られたらコピーに戻す
+    const open = (asked: Promise<void>) => {
+      void asked.catch((error: unknown) => {
+        if ((error as { name?: string } | null)?.name === 'AbortError') return;
+        copy();
+      });
+    };
     // 絵の種類（画像・PDF のページ・動画のこま）は、コピーと同じ書き出しの PNG をファイルとして渡す
     if (snapKind || video) {
       void pictureBlob()
         .then(({ blob, ink }) => {
           const files = [new File([blob], snapshotName(file.name, file.kind === 'pdf' ? page : undefined, ink, t('preview.inkWord')), { type:'image/png' })];
           if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files })) {
-            void navigator.share({ files, title:file.name }).catch(() => {});
+            open(navigator.share({ files, title:file.name }));
           } else copy();
         })
         .catch(() => copy());
       return;
     }
     // 文字の種類は原文をそのまま渡す
-    if (typeof navigator.share === 'function') void navigator.share({ title:file.name, text:file.text ?? '' }).catch(() => {});
+    if (typeof navigator.share === 'function') open(navigator.share({ title:file.name, text:file.text ?? '' }));
     else copy();
   };
   const download = (href: string, name: string) => {
