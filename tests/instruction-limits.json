@@ -1,0 +1,52 @@
+{
+  "instruction": {
+    "normal": {
+      "ja": 6900,
+      "en": 4800
+    },
+    "child": {
+      "ja": 5100,
+      "en": 3600
+    },
+    "bot": {
+      "ja": 8100,
+      "en": 5700
+    },
+    "routine": {
+      "ja": 8000,
+      "en": 5600
+    },
+    "heartbeat": {
+      "ja": 800,
+      "en": 700
+    },
+    "nightly": {
+      "ja": 600,
+      "en": 600
+    },
+    "title": {
+      "ja": 300,
+      "en": 200
+    },
+    "memoryReview": {
+      "ja": 1300,
+      "en": 1300
+    }
+  },
+  "tools": {
+    "ja": 12000,
+    "en": 9700
+  },
+  "toolBytes": {
+    "ja": 6900,
+    "en": 6500
+  },
+  "toolCount": {
+    "pleiad_context": 2,
+    "pleiad_agents": 7,
+    "pleiad_browser": 6,
+    "pleiad_computer": 23,
+    "pleiad_control": 7,
+    "pleiad_shell": 5
+  }
+}

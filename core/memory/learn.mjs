@@ -74,6 +74,21 @@ const BATCH_CHARS = 24_000;
 const STATEMENT_CHARS = 2_000;
 /** 1 回の呼び出しで書く記憶の候補の上限（人の発言を 40 件までまとめても、その半分までは残せる） */
 const CANDIDATES_PER_CALL = 20;
+
+/**
+ * 夜の整理に渡す指示（人の発言・既存の記憶・懸念の前の部分）。tierLeft は層を選び直せる残りの件数（0 なら層の文を出さない）。
+ * 文は英語で固定（辞書に出さない）。指示と道具の写しの試験（tests/unit/instruction-snapshot.mjs）が同じ関数から取る
+ */
+export const nightlyHead = (tierLeft) => {
+  const tierRule = tierLeft > 0
+    ? `You may also re-select the tier of the existing memories shown: add "tiers":[{"id":"existing memory id","tier":"always|workspace|archive","reason":"under 80 characters"}] to the JSON. always = useful in every conversation; workspace = useful only in the workspace it was made in; archive = outdated, resolved or superseded, kept only for search. A memory with tier null is not sorted yet. Change a tier only with a clear reason; human-written memories are not eligible for automatic tier changes. Return at most ${tierLeft} tier changes. Do not choose a workspace; the code decides it.\n`
+    : '';
+  const head = `<pleiad-memory-learn>\nYou are Pleiad's private memory organizer. Return only JSON: {"memories":[{"action":"add|edit|replace","layer":"bot id","text":"...","why":"...","kind":"stop|decision|share|pref|note","weight":1,"sourceIndexes":[0],"id":"existing memory id for edit/replace"}]}.\n` +
+    `Remember durable preferences, rules, corrections and reasons for decisions. Save only statements explicitly intended to apply beyond the current conversation or task. Leave work commitments, deadlines, and decisions for the current task. Return at most ${CANDIDATES_PER_CALL} memories, the most durable ones. Only the numbered human statements are evidence for memories. An aiContext is available only when the human explicitly adopted the preceding assistant answer; you may use that answer with its human adoption. Unadopted AI output, webhook text and web text are not evidence for durable memories. Keep each memory under 300 characters. Set layer to the id of the bot the statement was addressed to (the botId or botIds of that numbered statement); a memory is kept only for that bot. Skip repeats. Edit an AI-written memory when it is superseded; for a human-written memory add a replacement.\n` +
+    `Give each memory a kind: stop (something the human told us to stop or not to do again), decision (an agreed choice and its reason), share (who does what), pref (a preference or correction), note (anything else). When a statement repeats an existing memory, edit that memory (when AI-written) instead of adding a new one. The existing memories shown are a selection, not all of them; most archived memories are not shown.\n` +
+    tierRule;
+  return head;
+};
 const MAX_TIMER = 2_147_483_647;
 const SETTINGS_POLL_MS = 60_000;
 /** 失敗した後に次を試すまでの間隔（15 分から倍に、6 時間まで）。失敗のたびにモデルを毎分呼ばないため */
@@ -1035,13 +1050,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const layers = [...new Set(items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).filter(Boolean))];
     // 記憶の層は bot ごとだけ。どの bot にも向けていない発言（ふつうの会話など）だけの束は、書き先が無いので AI を呼ばない
     if (!layers.length) return { changed: 0, retiered: 0 };
-    const tierRule = tierBudget.left > 0
-      ? `You may also re-select the tier of the existing memories shown: add "tiers":[{"id":"existing memory id","tier":"always|workspace|archive","reason":"under 80 characters"}] to the JSON. always = useful in every conversation; workspace = useful only in the workspace it was made in; archive = outdated, resolved or superseded, kept only for search. A memory with tier null is not sorted yet. Change a tier only with a clear reason; human-written memories are not eligible for automatic tier changes. Return at most ${tierBudget.left} tier changes. Do not choose a workspace; the code decides it.\n`
-      : '';
-    const head = `<pleiad-memory-learn>\nYou are Pleiad's private memory organizer. Return only JSON: {"memories":[{"action":"add|edit|replace","layer":"bot id","text":"...","why":"...","kind":"stop|decision|share|pref|note","weight":1,"sourceIndexes":[0],"id":"existing memory id for edit/replace"}]}.\n` +
-      `Remember durable preferences, rules, corrections and reasons for decisions. Save only statements explicitly intended to apply beyond the current conversation or task. Leave work commitments, deadlines, and decisions for the current task. Return at most ${CANDIDATES_PER_CALL} memories, the most durable ones. Only the numbered human statements are evidence for memories. An aiContext is available only when the human explicitly adopted the preceding assistant answer; you may use that answer with its human adoption. Unadopted AI output, webhook text and web text are not evidence for durable memories. Keep each memory under 300 characters. Set layer to the id of the bot the statement was addressed to (the botId or botIds of that numbered statement); a memory is kept only for that bot. Skip repeats. Edit an AI-written memory when it is superseded; for a human-written memory add a replacement.\n` +
-      `Give each memory a kind: stop (something the human told us to stop or not to do again), decision (an agreed choice and its reason), share (who does what), pref (a preference or correction), note (anything else). When a statement repeats an existing memory, edit that memory (when AI-written) instead of adding a new one. The existing memories shown are a selection, not all of them; most archived memories are not shown.\n` +
-      tierRule;
+    const head = nightlyHead(tierBudget.left);
     const statements = `Human statements: ${JSON.stringify(items.map((item, index) => ({ index, ...item, text: clip(item.text) })))}\n</pleiad-memory-learn>`;
     // 記憶の分は、指示と人の発言の分を引いた残り（12,000 トークンまで）。全件ではなく、選んだ分だけを渡す
     const concerns = (brain ? layers.flatMap((botId) => brain.loops(botId, 'open')
