@@ -436,6 +436,15 @@ try {
     const chip = page.getByRole('button', { name: '条件を編集 案件名 含む 更新', exact: true });
     assert.equal(await chip.locator('b').textContent(), '更新');
     assert.equal(await chip.locator('b').evaluate(element => getComputedStyle(element).fontWeight), '600');
+    // 値の色は --ink-blue（共通のボタンの字の色に負けない）
+    assert.equal(await chip.locator('b').evaluate(element => {
+      const probe = document.createElement('i');
+      probe.style.color = 'var(--ink-blue)';
+      element.parentElement.append(probe);
+      const blue = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(element).color === blue;
+    }), true);
     await saveShot(page, 'condition-chip-filter');
     await chip.focus();
     await page.keyboard.press('Enter');
