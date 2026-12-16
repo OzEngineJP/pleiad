@@ -1,6 +1,6 @@
 // プレビューの種類ごとの中身。どれも doc（拡大する面）の中に、拡大しない大きさ（doc の px）で描く。
 // 大きさは Preview が doc を測って決めるので、中身は自分の自然な大きさで置くだけ。
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { markdownContent, parseTable } from '../../file-preview-content.mjs';
 import { t } from '../../i18n.mjs';
@@ -167,6 +167,7 @@ function PdfBody({ file, host, visible, onReady, onPdf, picture }: BodyProps) {
     const shown = top + page.h > visible.y0 - page.h / 2 && top < visible.y1 + page.h / 2;
     return <div key={index} className="pg" style={{ width:page.w, height:page.h }}>
       {shown && <PdfCanvas key={scale} doc={doc} number={index + 1} scale={scale} />}
+      {shown && <PdfText doc={doc} number={index + 1} />}
     </div>;
   })}</>;
 }
@@ -188,4 +189,55 @@ function PdfCanvas({ doc, number, scale }: { doc: PDFDocumentProxy; number: numb
     return () => { active = false; task?.cancel(); };
   }, [doc, number, scale]);
   return <canvas ref={canvas} aria-hidden="true" />;
+}
+
+type Matrix = number[];
+const multiply = (a: Matrix, b: Matrix) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3],
+  a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+/** 字の幅を測る面（文字の層の字を、PDF の字の幅に横へ伸び縮みさせるため） */
+let measure: OffscreenCanvasRenderingContext2D | null | undefined;
+/** 字の高さのうち、基準の線より上の割合（書体が言わないとき） */
+const ASCENT = 0.8;
+type TextSpan = { str: string; style: CSSProperties };
+
+/**
+ * 描いているページの文字の層（pdf.js の text layer と同じ考え方）。透明な字を絵の上の同じ位置に重ね、選択・コピー・ページ内の検索を効かせる。
+ * 選べるのは選択の道具のときだけ（preview.css の .pv-stage[data-tool=select]）。見えていないページの文字は取らない
+ */
+function PdfText({ doc, number }: { doc: PDFDocumentProxy; number: number }) {
+  const [spans, setSpans] = useState<TextSpan[]>([]);
+  useEffect(() => {
+    let active = true;
+    void doc.getPage(number).then(async page => {
+      const viewport = page.getViewport({ scale:PT });
+      const content = await page.getTextContent();
+      if (!active) return;
+      measure ??= typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1).getContext('2d') : null;
+      const next: TextSpan[] = [];
+      for (const item of content.items) {
+        if (!('str' in item) || !item.str.trim()) continue;
+        const tx = multiply(viewport.transform, item.transform);
+        const style = content.styles[item.fontName];
+        const angle = Math.atan2(tx[1], tx[0]) + (style?.vertical ? Math.PI / 2 : 0);
+        const height = Math.hypot(tx[2], tx[3]);
+        if (!height) continue;
+        const ascent = height * (style?.ascent || (style?.descent ? 1 + style.descent : ASCENT));
+        const left = angle ? tx[4] + ascent * Math.sin(angle) : tx[4];
+        const top = angle ? tx[5] - ascent * Math.cos(angle) : tx[5] - ascent;
+        const family = style?.fontFamily ?? 'sans-serif';
+        const width = (style?.vertical ? item.height : item.width) * viewport.scale;
+        let stretch = 1;
+        if (measure && width > 0) {
+          measure.font = `${height}px ${family}`;
+          const natural = measure.measureText(item.str).width;
+          if (natural > 0) stretch = width / natural;
+        }
+        next.push({ str:item.str, style:{ left, top, fontSize:height, fontFamily:family,
+          transform:`rotate(${angle}rad) scaleX(${stretch})` } });
+      }
+      setSpans(next);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [doc, number]);
+  return <div className="pv-text">{spans.map((span, index) => <span key={index} style={span.style}>{span.str}</span>)}</div>;
 }

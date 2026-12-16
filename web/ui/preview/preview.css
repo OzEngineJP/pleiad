@@ -103,6 +103,10 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .doc-pdf{display:flex;flex-direction:column;gap:18px;background:transparent;box-shadow:none}
 .doc-pdf .pg{position:relative;flex:none;background:var(--surface-paper);box-shadow:0 1px 3px var(--shadow)}
 .doc-pdf canvas{display:block;width:100%;height:100%}
+/* PDF の文字の層（bodies.tsx の PdfText）。字は透明で、選んだ所だけ色が付く */
+.doc-pdf .pv-text{position:absolute;inset:0;overflow:hidden;line-height:1}
+.doc-pdf .pv-text span{position:absolute;color:transparent;white-space:pre;transform-origin:0 0}
+.doc-pdf .pv-text ::selection{background:var(--surface-sel)}
 
 /* ---- 書き込み（色は g の color。選択の道具のときだけ線を押せる） ---- */
 .pv-ink{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none}

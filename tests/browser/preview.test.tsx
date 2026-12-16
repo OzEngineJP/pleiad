@@ -69,3 +69,47 @@ test('panel keys act on the page, but never while an input in the page has focus
   fireEvent.keyDown(document.body, { key:'p' });
   expect(tool()).toBe('pencil');
 });
+
+/** 2 ページの PDF の代わり。絵は描かず、文字と大きさだけを返す。文字を取ったページを数える */
+function fakePdf() {
+  const asked: number[] = [];
+  const page = (number: number) => ({
+    getViewport: ({ scale }: { scale: number }) => ({ width:612 * scale, height:792 * scale, scale, transform:[scale, 0, 0, -scale, 0, 792 * scale] }),
+    render: () => ({ promise:Promise.resolve(), cancel() {} }),
+    getTextContent: async () => {
+      asked.push(number);
+      return { items:[{ str:`Quarterly report page ${number}`, fontName:'f1', transform:[12, 0, 0, 12, 72, 700], width:180, height:12 }],
+        styles:{ f1:{ fontFamily:'sans-serif', ascent:0.8, descent:-0.2, vertical:false } } };
+    },
+  });
+  const doc = { numPages:2, getPage: async (number: number) => page(number) };
+  return { asked, readPdf: vi.fn(async () => doc as never) };
+}
+const pdf: PreviewFile = { id:'report.pdf', name:'report.pdf', kind:'pdf', bytes:new Uint8Array(8) };
+
+test('a PDF page puts its text in the page so it can be selected, copied and found', async () => {
+  const { asked, readPdf } = fakePdf();
+  render(<Preview file={pdf} where="panel" scope="s1" host={{ readPdf }} />);
+  await act(async () => {});
+  await act(async () => {});
+  const stage = screen.getByRole('region');
+  expect(stage.getAttribute('data-tool')).toBe('select');
+  const line = await screen.findByText('Quarterly report page 1');
+  expect(line.closest('.pv-text')).not.toBeNull();
+  expect(line.closest('[aria-hidden="true"]')).toBeNull();
+  const selection = window.getSelection();
+  selection?.selectAllChildren(line);
+  expect(selection?.toString()).toBe('Quarterly report page 1');
+  // 見えていないページの文字は取らない
+  expect(asked).toEqual([1]);
+  expect(screen.queryByText('Quarterly report page 2')).toBeNull();
+});
+
+test('?view=source on a file without its text falls back to the normal view', async () => {
+  const { readPdf } = fakePdf();
+  render(<Preview file={pdf} where="panel" scope="s1" view="source" host={{ readPdf }} />);
+  await act(async () => {});
+  await act(async () => {});
+  expect(readPdf).toHaveBeenCalled();
+  expect(await screen.findByText('Quarterly report page 1')).toBeTruthy();
+});

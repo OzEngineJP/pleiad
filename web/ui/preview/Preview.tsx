@@ -66,10 +66,10 @@ const typing = (target: EventTarget | null) => target instanceof HTMLElement
   && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 export function Preview({ file, where, scope, view: viewProp, onView, host, win, initial, onViewState, comments = NO_COMMENTS, footer, handle }: Props) {
-  /** 原文の無いもの（大きすぎる・バイナリ）はソースの表示を持たない */
+  /** 原文の無いもの（大きすぎる・バイナリ）はソースの表示を持たない（?view=source で開いても通常の表示に戻す） */
   const views = typeof file.text === 'string' ? viewsOf(file.kind) : [];
   const [localView, setLocalView] = useState(views[0] ?? 'render');
-  const view = viewProp && (views.includes(viewProp) || !views.length) ? viewProp : views.length ? localView : 'render';
+  const view = viewProp && views.includes(viewProp) ? viewProp : views.length ? localView : 'render';
   const setView = (next: string) => { if (onView) onView(next); else setLocalView(next); };
   const picture = isPicture(file.kind, view);
   const image = picture && file.kind === 'image';
