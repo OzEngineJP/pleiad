@@ -1,10 +1,10 @@
-// PR の速い検査: 出荷物を変える PR に、リリースノート断片（releases/unreleased/*.json）か「見える変更なし」の印があることを確かめる。
+// PR の速い検査: 出荷物を変える PR に、リリースノート断片（releases/unreleased/*.json）か「見える変更なし」の印があることを確かめる（依存の欄だけの変更、つまり package.json の依存の欄と package-lock.json だけの変更を除く）。
 //   node tests/lint-release-notes.mjs <base-sha> [head-sha]
 import './lib/source-read-guard.cjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isShippingPath, readFragments, UNRELEASED_DIR } from '../scripts/release-notes-fragments.mjs';
+import { isDependencyOnlyChange, isShippingPath, readFragments, UNRELEASED_DIR } from '../scripts/release-notes-fragments.mjs';
 
 const [base, head = 'HEAD'] = process.argv.slice(2);
 if (!/^[0-9a-f]{40}$/.test(base ?? '') || !(head === 'HEAD' || /^[0-9a-f]{40}$/.test(head))) {
@@ -17,9 +17,13 @@ const changed = [];
 for (let i = 0; i + 1 < rows.length; i += 2) changed.push({ status: rows[i], file: rows[i + 1] });
 const shipping = changed.filter((c) => isShippingPath(c.file));
 const fragmentTouched = changed.some((c) => c.status === 'A' && c.file.startsWith(`${UNRELEASED_DIR}/`) && c.file.endsWith('.json'));
+const readAt = (file, side) => {
+  try { return git('show', `${side === 'base' ? base : head}:${file}`); } catch { return null; }
+};
+const dependencyOnly = isDependencyOnlyChange(changed.map((c) => c.file), readAt);
 
 const errors = [];
-if (shipping.length && !fragmentTouched) {
+if (shipping.length && !fragmentTouched && !dependencyOnly) {
   errors.push([
     '出荷物（アプリに入るコード）を変える PR には、リリースノート断片が要る。',
     `${UNRELEASED_DIR}/<この PR だけの名前>.json を足す。`,
@@ -41,4 +45,6 @@ if (errors.length) {
   console.error(errors.map((e) => `- ${e}`).join('\n'));
   process.exit(1);
 }
-console.log(shipping.length ? `release-notes: 出荷物の変更 ${shipping.length} 件に断片がある` : 'release-notes: 出荷物の変更は無い');
+if (!shipping.length) console.log('release-notes: 出荷物の変更は無い');
+else if (fragmentTouched) console.log(`release-notes: 出荷物の変更 ${shipping.length} 件に断片がある`);
+else console.log('release-notes: 依存の欄だけの変更（package.json の依存の欄・package-lock.json）なので断片は要らない');

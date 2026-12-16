@@ -1850,6 +1850,7 @@ ${text}`;
     // 止めたスレッドの、自分が始めたターンは始めない（canStart と turnExtras の間に止められたとき）
     if (pre && key && stoppedKeys.has(key)) { rec.stopped = true; host.abortSessions?.({ sessionId, reason: 'user' }).catch(() => {}); }
     let notes = [];
+    let budgetIncluded = false;   // 実行の予算の行を、末尾の文脈に入れたか（入れていなければサーバーが別に足す）
     // 組み込みの bot（bot なし）は記憶もスレッドの申し送りも持たない
     if (!bot.plain) {
       try {
@@ -1861,9 +1862,12 @@ ${text}`;
         // Pleiad が人の代わりに送る定型文（Chrome を戻した続き・再開。notTyped）は空）。長い本文は先頭と末尾を渡す（末尾の質問に出る語を落とさない）
         const typed = turn.userInitiated !== false && !turn.notTyped ? turn.stream?.user : null;
         const typedText = !pre && typed && !typed.sentBy && !typed.sentByHandoff && !typed.sentByResume && typeof typed.text === 'string' ? headAndTail(typed.text, TYPED_TEXT_EDGE) : '';
-        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre ? pre.humanText ?? '' : typedText });
+        // 実行の予算の 1 行（サーバーがターンに載せる。core/execution-budget.mjs）は、末尾の時刻の行の代わりにここへ入れる（1 つにまとめる）
+        const budget = turn.executionBudgetLine || null;
+        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre ? pre.humanText ?? '' : typedText, ...(budget ? { budget } : {}) });
         rec.tail = tail;
         notes = tail.notes ?? [];
+        budgetIncluded = Boolean(budget);
       } catch (e) { log('could not build the turn tail:', errText(e)); }
     }
     // 指示が会話の始めにしか効かないエージェント（traits.instructionsAtStart。Antigravity は、会話を続けるときに人格（エージェント定義）を
@@ -1973,7 +1977,7 @@ ${text}`;
       await channels.threads.update(channelId, rec.threadId, { sessions: { [bot.id]: sessionId } }).catch(() => {});
     }
     await refreshThread(channelId, rec.threadId);
-    return { botInstructions: null, notes: [...notes, ...(pre?.payloadNotes ?? [])] };
+    return { botInstructions: null, notes: [...notes, ...(pre?.payloadNotes ?? [])], budgetIncluded };
   }
 
   /**

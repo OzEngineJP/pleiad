@@ -288,8 +288,8 @@ export function createBotHost(deps) {
     turnExtras: guard('turnExtras', async (turn) => {
       const setup = await bots.turnSetup(turn);
       const extra = await dispatch.turnExtras(turn);
-      return { botInstructions: extra?.botInstructions ?? setup?.botInstructions ?? null, notes: extra?.notes ?? [], folders: setup?.folders ?? null };
-    }, { botInstructions: null, notes: [], folders: null }),
+      return { botInstructions: extra?.botInstructions ?? setup?.botInstructions ?? null, notes: extra?.notes ?? [], folders: setup?.folders ?? null, budgetIncluded: Boolean(extra?.budgetIncluded) };
+    }, { botInstructions: null, notes: [], folders: null, budgetIncluded: false }),
     restoreTurn: guard('restoreTurn', (turn, card) => dispatch.restoreTurn(turn, card), false),
     loadBots: guard('loadBots', () => bots.load()),
     recoverRoutines: guard('recoverRoutines', () => routines.recover()),

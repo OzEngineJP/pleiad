@@ -143,6 +143,8 @@ export const delegationOps = [
       effort: z.string().optional().describe(D('delegate', 'effort')),
       difficulty: z.enum(['low', 'mid', 'high']).optional().describe(D('delegate', 'difficulty')),
       isolate: z.boolean().optional().describe(D('delegate', 'isolate')),
+      deadline: z.number().int().min(1).optional().describe(D('delegate', 'deadline')),
+      pace: z.enum(['fast', 'free']).optional().describe(D('delegate', 'pace')),
       host: z.string().max(200).optional().describe(D('delegate', 'host')),
       account: z.string().max(200).optional().describe(D('delegate', 'account')),
       // 互換の接続先（id か名前。account とは一緒に書けない。確かめるのは server の requestedEndpoint）

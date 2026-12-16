@@ -7,10 +7,12 @@
 //                                          signal は呼び出した側が切断したら中断される（承認を待つ呼び出しが取り下げるのに使う）
 //     instructions(locale)                 initialize の instructions。無ければ返さない（指示を別の経路で渡す会話の二重を避ける）
 //   bridge.open({ origin, locale, token?, ...bound }) → { url, headers, token, close }   bound は call と tools に渡る束縛（owner など）。
+//                                          bound.elapsed（() => 経過の 1 行 | null）があれば、tools/call の結果の末尾に別の text として足す
 //                                          token を渡すと、その値で開き直す（形が違う・使用中なら投げる。省略なら新しく作る）
 //   bridge.lookup(token)                 そのトークンの束縛（無ければ undefined）。同じトークンで CLI（/api/ops）を束縛するのに使う
 //   bridge.handle(req, res)              POST だけ受ける。トークンが無い・知らないものは 401
 import { claimToken } from './mcp-token.mjs';
+import { withElapsed } from './execution-budget.mjs';
 
 const TOKEN = /^Bearer ([a-f0-9]{64})$/;
 
@@ -53,6 +55,8 @@ export function createMcpBridge({ path, serverName, version = '1.0.0', instructi
         const { text, isError = false } = typeof out === 'string' ? { text: out } : out;
         result = { content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) };
       } catch (e) { result = { isError: true, content: [{ type: 'text', text: String(e?.message ?? e) }] }; }
+      // 実行の予算（core/execution-budget.mjs）: 結果の末尾に経過の 1 行。束縛が elapsed を持つ会話だけ
+      result = withElapsed(result, binding.elapsed?.() ?? null);
     } else return reply(200, { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
     reply(200, { jsonrpc: '2.0', id: m.id, result });
   }

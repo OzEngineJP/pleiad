@@ -1,0 +1,38 @@
+# dependabot の patch・minor の PR に自動マージを予約する（GitHub 公式の Dependabot 自動マージの例と同じ pull_request）。
+# public な repo では pull_request_target は Actions の方針で既定では動かず startup_failure になるので使わない。
+name: dependabot-auto-merge
+
+on:
+  pull_request:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Reserve auto-merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'OzEngineJP/pleiad' && github.event.pull_request.base.ref == 'main'
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Enable auto-merge for patch and minor updates
+        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          # 照会の失敗は step の失敗にする（代入は bash -e で止まる。if の条件の中に置くと失敗が「未予約」に化ける）
+          enabled=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          case "$enabled" in
+            true) echo "auto-merge is already enabled" ;;
+            false) gh pr merge --auto --merge "$PR_URL" ;;
+            *) echo "unexpected auto-merge state: '$enabled'" >&2; exit 1 ;;
+          esac

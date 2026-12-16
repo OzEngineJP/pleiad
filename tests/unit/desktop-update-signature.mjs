@@ -304,7 +304,7 @@ export default async function (t) {
     t.ok('ビルド: テストの一覧を渡せる', releaseSigning({ ...publisher, PLY_WINDOWS_SIGNING: 'store', PLY_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32', { signers: [OTHER_SHA1] }).win.signtoolOptions.certificateSha1 === OTHER_SHA1);
     const pfx = { ...publisher, CSC_LINK: 'key', CSC_KEY_PASSWORD: 'password' };
     t.ok('ビルド: pfx は指紋を渡したときだけ検査する', typeof throws(() => releaseSigning({ ...pfx, PLY_WIN_CERTIFICATE_SHA1: OTHER_SHA1 }, 'win32')) === 'string' && releaseSigning(pfx, 'win32').win.verifyUpdateCodeSignature === true && releaseSigning({ ...pfx, PLY_WIN_CERTIFICATE_SHA1: listed }, 'win32').win.verifyUpdateCodeSignature === true);
-    const azure = { ...publisher, PLY_WINDOWS_SIGNING: 'azure', PLY_AZURE_ENDPOINT: 'https://eus.codesigning.azure.net/', PLY_AZURE_ACCOUNT: 'a', PLY_AZURE_PROFILE: 'p', AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
+    const azure = { ...publisher, PLY_WINDOWS_SIGNING: 'azure', PLEIAD_AZURE_ENDPOINT: 'https://eus.codesigning.azure.net/', PLEIAD_AZURE_ACCOUNT: 'a', PLEIAD_AZURE_PROFILE: 'p', AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
     t.ok('ビルド: Azure（認証局）の署名は、発行元が方針の publishers にあれば通る', releaseSigning(azure, 'win32', { publishers: ['Example Publisher'] }).win.azureSignOptions.publisherName === 'Example Publisher');
     const azureUnlisted = throws(() => releaseSigning(azure, 'win32', { publishers: [] }));
     t.ok('ビルド: Azure の発行元が方針に無ければ止める（認証局の署名へ戻る前に、発行元を載せた版を配る）', typeof azureUnlisted === 'string' && azureUnlisted.includes('Example Publisher') && azureUnlisted.includes('update-trust.json'), String(azureUnlisted));

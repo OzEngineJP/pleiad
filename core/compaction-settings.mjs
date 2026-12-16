@@ -1,12 +1,18 @@
 import { idleCompactionDefaults } from './backends/agents.mjs';
+import {
+  COMPACTION_MIN_TOKENS, DELEGATED_HEADROOM, AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN, AUTO_COMPACT_WINDOW_MAX,
+  DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX,
+} from './execution-limits.mjs';
+
+// 圧縮の位置を決める数（15 万・10 万・窓の余白と範囲・70k の下限・既定の固定の部分・bot の余白・未知のモデルの上限・保存の上限）は
+// core/execution-limits.mjs の台帳。ここからも読めるように出し直す
+export {
+  COMPACTION_MIN_TOKENS, DELEGATED_HEADROOM, AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN, AUTO_COMPACT_WINDOW_MAX,
+  DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX,
+};
 
 /** 会話を離れた後の自動の圧縮の行を持つエージェント（エージェントの記述の idleCompaction） */
 export const IDLE_COMPACTION_AGENTS = Object.freeze(Object.keys(idleCompactionDefaults()));
-
-/** 自動の圧縮を始める文脈の大きさ（トークン）。設定では変えない固定の値 */
-export const COMPACTION_MIN_TOKENS = 150_000;
-/** 委譲の子の自動圧縮の空き（トークン）。設定では変えない固定の値 */
-export const DELEGATED_HEADROOM = 100_000;
 
 // 変えられるのは「自動の圧縮を使うか」（全体とエージェントごと）だけ。数（15 万・10 万・待ち分）は定数で、
 // エージェントごとの待ち分はエージェントの記述（core/backends/agents.mjs の idleCompaction。Claude Code 50 分・ほか 25 分）
@@ -20,13 +26,6 @@ export const DEFAULT_COMPACTION_SETTINGS = Object.freeze({
 // Claude Code の自動圧縮の閾値は min(floor(有効窓 × pct/100), 有効窓 − 13000)、有効窓 = 窓 − min(最大出力, 20000)。
 // 環境変数 CLAUDE_CODE_AUTO_COMPACT_WINDOW（10 万〜100 万）を窓に使うと、閾値は W − 33000 になる（実測）
 export const AUTO_COMPACT_WINDOW_ENV = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
-export const AUTO_COMPACT_WINDOW_MARGIN = 33_000;
-export const AUTO_COMPACT_WINDOW_MIN = 100_000;
-export const AUTO_COMPACT_WINDOW_MAX = 1_000_000;
-/** 委譲の子の閾値の下限。窓の下限 10 万 − 余白 3.3 万 = 6.7 万を切り上げた値（これ未満だと窓が 10 万に丸まり、閾値が 6.7 万より下がらない） */
-export const DELEGATED_TOKENS_MIN = 70_000;
-/** 固定の部分（最初のリクエストの文脈）をまだ 1 度も測っていないときの見積もり（実測 2026-10-08: 7.1 万〜7.2 万） */
-export const DEFAULT_CONTEXT_BASE = 70_000;
 
 // 読むのは enabled（全体とエージェントごと）だけ。minTokens・delegatedHeadroom・delayMinutes・前の版の delegatedTokens が
 // prefs に残っていても（壊れた値でも）読まずに捨て、固定の値で動く。捨てるだけで消さない（保存は compactionForSave が残して書く）
@@ -80,9 +79,6 @@ function compactPlan(threshold, env, backend) {
   return window ? { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
 }
 
-/** bot の安全網の余白。ターン頭の組み立て直し（minTokens）を超えたまま 1 ターンの途中で伸びたときだけ、minTokens + これで CLI が圧縮する（既定で 15 万 + 5 万 = 20 万） */
-export const BOT_COMPACT_MARGIN = 50_000;
-
 // ---- 会話・候補ごとに選べる自動圧縮の線（コンテキスト） -------------------------------------
 // 選ぶのは 1 トークン刻みの整数 1 つ（選んでいなければ持たない = 今までの値）。範囲は 70k 〜 モデルの長さ。
 
@@ -90,10 +86,6 @@ export const BOT_COMPACT_MARGIN = 50_000;
 export const CONTEXT_LIMIT_MIN = DELEGATED_TOKENS_MIN;
 /** bot の線の既定（トークン）。組み立て直しの線（15 万）+ BOT_COMPACT_MARGIN と同じ */
 export const BOT_CONTEXT_LIMIT_DEFAULT = COMPACTION_MIN_TOKENS + BOT_COMPACT_MARGIN;
-/** モデルの長さが分からないとき（Codex の最初のターンの前など）の、選べる線の上限と、走らせるときに丸める上限 */
-export const CONTEXT_LIMIT_UNKNOWN_CAP = 400_000;
-/** 保存してよい線の上限（互換の接続先のコンテキスト長の上限と同じ） */
-export const CONTEXT_LIMIT_MAX = 10_000_000;
 
 /** 保存・受け取りしてよい線か（1 トークン刻みの整数） */
 export const validContextLimit = (tokens) => Number.isInteger(tokens) && tokens >= CONTEXT_LIMIT_MIN && tokens <= CONTEXT_LIMIT_MAX;

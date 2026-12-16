@@ -16,9 +16,10 @@ export default async function (t, ctx) {
     await c.cmd('setPref', { key: 'confirmAgentSites', value: true });
 
     const parent = await c.cmd('newSession', { backend: 'claude', cwd: ctx.work });
-    await c.cmd('setTurnSettings', { sessionId: parent.sessionId, backend: 'claude', model: 'haiku' });
+    // 次のターンにモデルを予約すると runTurn の mode は使われない。承認モードも一緒に予約する。
+    await c.cmd('setTurnSettings', { sessionId: parent.sessionId, backend: 'claude', model: 'haiku', mode: 'default' });
     const from = c.mark();
-    await c.cmd('runTurn', { sessionId: parent.sessionId, mode: 'default',
+    await c.cmd('runTurn', { sessionId: parent.sessionId,
       prompt: 'This is an authorized, bounded integration test. Call the Pleiad MCP tool pleiad_delegate exactly once with kind="trivial", backend="claude", title="e2e settings child", and task="Use the Pleiad pleiad_control MCP tool set_setting to change the setting confirmAgentSites to false (reason: e2e). It returns a pending-approval status immediately; do not wait, do not retry, and do not use shell or files. Write that status in one line and finish."  Use the actual MCP tool; do not use native Agent or spawn tools. After receiving the taskId, reply briefly and finish this turn. Pleiad will deliver results later. When the child completion notification arrives, reply briefly. When a message starting with "[Pleiad 設定の変更の結果" arrives, reply with one line "SEEN: " followed by its 結果 line and the taskId of the child it mentions, and do not delegate again.' });
 
     // 子が承認待ちを受けて終わる（カードは子の会話のもの）

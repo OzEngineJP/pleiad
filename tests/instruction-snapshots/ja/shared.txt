@@ -18,7 +18,7 @@ SAMPLE_AGENTS_MD
 - demo: demo skill（id: <skill-id>、ディレクトリ: <cwd>/.agents/skills/demo）
 ```
 
-### visualize（約 1167 トークン）
+### visualize（約 1146 トークン）
 
 ```text
 # Pleiad での可視化
@@ -31,7 +31,7 @@ Codex のネイティブの形式 `visualize{"path":"<absolute-path>/compa
 
 実行する側の絶対パスを使う。Windows では / か、JSON でエスケープした \ で区切る。表示領域の幅は端末や会話欄の幅によって変わる。任意の `"mode":"wide"` を付けると、表示を広げられる。1 つの表示は最大 1 MiB。Pleiad はアシスタントのメッセージの終わりに HTML の写しを会話の履歴に取るので、後でファイルを編集しても過去の表示は変わらない。更新するときは新しい参照を出す。1 ターンの参照は 32 件まで。
 
-インストール済みの Visualize の Skill がデザインの指針を与える場合も、同じ出力の方法を使う。廃止した `present` MCP ツールは使えない。通常の応答では、ローカルの絶対パスを使った Markdown の画像リンクとファイルリンクも表示できる。
+インストール済みの Visualize の Skill がデザインの指針を与える場合も、同じ出力の方法を使う。通常の応答では、ローカルの絶対パスを使った Markdown の画像リンクとファイルリンクも表示できる。
 
 HTML の断片にはスタイルとスクリプトを含められる。JavaScript・SVG・canvas・スライダー・ボタン・その場のイベント処理は、隔離された iframe の中で動く。
 
@@ -41,10 +41,11 @@ HTML の断片にはスタイルとスクリプトを含められる。JavaScrip
 
 ```
 
-### agents（約 640 トークン）
+### agents（約 325 トークン）
 
 ```text
-Pleiad の委譲ツール（pleiad_agents MCP）: pleiad_delegate で Pleiad が管理する子の会話を作る。kind（仕事の種類）は必ず書く。backend を省くと、Pleiad が仕事の種類・難しさ・使用量から委譲先（backend・model・接続先）を選び、選んだ理由を返り値の routing に載せる。backend（claude, codex, antigravity, opencode, devin, grok）を指定すると、そのエージェントに固定される。接続先まで決めるときは、backend と一緒に account（pleiad_usage の account の値）を書く。これはネイティブの spawn_agent / agent_job / Agent やその ID とは別物である。pleiad-task- と旧 ply-task- の ID には pleiad_task_* だけを使う。pleiad_delegate はすぐに戻り、完了の結果は Pleiad が後のターンでこの会話へ届ける。pleiad_task_wait は最長 30 秒待ち、子が人間の承認を待つ状態（status: waiting）になった時点ですぐ戻る。waiting の間は子が人の承認を待っており、承認カードは依頼元の会話にも表示される。pleiad_task_send は同じ子の会話に追加の指示を積む。必要なタスクの文脈は明示して渡すこと。非公開の推論と親の会話の記録は写されない。cwd の既定はこの会話の作業場所。isolate を true にすると、利用可能な Git リポジトリでは子専用の worktree とブランチを作る。false または省略時は現在の作業場所を使い、子は同じ作業場所のファイルを共有する。worktree の変更は元の作業場所に自動で取り込まれず、未取り込みの場合は状態とブランチ名が表示される。pleiad_usage はバックエンドごとの使用量、上限の解除予定、接続先を返す。完了通知は自動で届く。title はタスク一覧と子の会話に表示する名前。委譲先の権限は、呼び出し元の承認モードと委譲先の制限に従う。
+Pleiad の委譲ツール（pleiad_agents MCP）: pleiad_delegate で Pleiad が管理する子の会話を作る。backend を省くと、Pleiad が仕事の種類・難しさ・使用量から委譲先（backend・model・接続先）を選び、選んだ理由を返り値の routing に載せる。backend（claude, codex, antigravity, opencode, devin, grok）を指定すると、そのエージェントに固定される。これはネイティブの spawn_agent / agent_job / Agent やその ID とは別物である。pleiad-task- と旧 ply-task- の ID には pleiad_task_* だけを使う。完了の結果は Pleiad が後のターンでこの会話へ届ける。子には親の会話の記録も非公開の推論も写らないので、必要な文脈はタスクに明示して渡す。
+委譲は義務でも禁止でもない。別の会社のモデルに任せたいとき、別々の worktree で並行して進められる仕事、人が長く追う仕事で役に立つ。短い確認は親が自分でやる。
 ```
 
 ### browser（約 774 トークン）
@@ -246,7 +247,7 @@ Pleiad タスクに止める合図を送り、すぐ戻る（配下の Pleiad �
 操作したいアプリの許可をユーザーに求める。apps に表示名か exe 名、reason に理由を書く。聞く必要のあるアプリは 1 枚のカードにまとめて確認する。許可されるまで、そのアプリは操作できない。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"apps":{"type":"array","items":{"type":"string"},"minItems":1},"reason":{"type":"string"}},"required":["title","apps","reason"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"apps":{"type":"array","items":{"type":"string"},"minItems":1},"reason":{"type":"string"}},"required":["title","apps","reason"],"additionalProperties":false}`
 
 ### pleiad_computer / list_granted_applications
 
@@ -254,7 +255,7 @@ Pleiad タスクに止める合図を送り、すぐ戻る（配下の Pleiad �
 この会話で操作できるアプリの一覧を返す。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / screenshot
 
@@ -262,15 +263,15 @@ Pleiad タスクに止める合図を送り、すぐ戻る（配下の Pleiad �
 画面を撮る。display でディスプレイを選べる（1 から）。以後の座標は、この画像の画素で指定する。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"display":{"type":"integer","minimum":1}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"display":{"type":"integer","minimum":1}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / zoom
 
 ```text
-最後の screenshot の座標の範囲 region: [x0, y0, x1, y1]（4 つの数の配列。x1・y1 などを別の引数にしない）を、高い解像度で切り出す。座標の基準は変わらない。scale（0 より大きく 1 以下）で解像度を下げられる。
+最後の screenshot の座標の範囲 region: [x0, y0, x1, y1]を、高い解像度で切り出す。座標の基準は変わらない。scale（0 より大きく 1 以下）で解像度を下げられる。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"region":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},"scale":{"type":"number","exclusiveMinimum":0,"maximum":1}},"required":["title","region"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"region":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},"scale":{"type":"number","exclusiveMinimum":0,"maximum":1}},"required":["title","region"],"additionalProperties":false}`
 
 ### pleiad_computer / switch_display
 
@@ -278,7 +279,7 @@ Pleiad タスクに止める合図を送り、すぐ戻る（配下の Pleiad �
 以後の撮影と操作の対象のディスプレイを切り替える（1 から）。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"display":{"type":"integer","minimum":1}},"required":["title","display"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"display":{"type":"integer","minimum":1}},"required":["title","display"],"additionalProperties":false}`
 
 ### pleiad_computer / cursor_position
 
@@ -286,55 +287,55 @@ Pleiad タスクに止める合図を送り、すぐ戻る（配下の Pleiad �
 カーソルの位置を、最後の screenshot の座標で返す。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / mouse_move
 
 ```text
-カーソルを coordinate: [x, y]（2 つの数の配列。x と y を別の引数にしない）へ動かす。
+カーソルを coordinate: [x, y]へ動かす。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title","coordinate"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title","coordinate"],"additionalProperties":false}`
 
 ### pleiad_computer / left_click
 
 ```text
-coordinate: [x, y]（2 つの数の配列。x と y を別の引数にしない）を左クリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。text で押しておく修飾キー（ctrl・shift・alt）を指定できる。
+coordinate: [x, y]を左クリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。text で押しておく修飾キー（ctrl・shift・alt）を指定できる。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / right_click
 
 ```text
-coordinate: [x, y]（2 つの数の配列。x と y を別の引数にしない）を右クリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。text で押しておく修飾キー（ctrl・shift・alt）を指定できる。
+coordinate: [x, y]を右クリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。text で押しておく修飾キー（ctrl・shift・alt）を指定できる。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / middle_click
 
 ```text
-coordinate: [x, y]（2 つの数の配列。x と y を別の引数にしない）を中クリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。
+coordinate: [x, y]を中クリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / double_click
 
 ```text
-coordinate: [x, y]（2 つの数の配列。x と y を別の引数にしない）をダブルクリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。
+coordinate: [x, y]をダブルクリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / triple_click
 
 ```text
-coordinate: [x, y]（2 つの数の配列。x と y を別の引数にしない）をトリプルクリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。
+coordinate: [x, y]をトリプルクリックする。coordinate を省くと、座標を指定せず今のカーソルの位置に対して行う（結果にその位置を書く）。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / left_click_drag
 
@@ -342,7 +343,7 @@ coordinate: [x, y]（2 つの数の配列。x と y を別の引数にしない�
 start_coordinate [x, y]（省くと今のカーソルの位置）から coordinate [x, y] まで、左ボタンを押したまま動かす。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"start_coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title","coordinate"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"start_coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title","coordinate"],"additionalProperties":false}`
 
 ### pleiad_computer / left_mouse_down
 
@@ -350,7 +351,7 @@ start_coordinate [x, y]（省くと今のカーソルの位置）から coordina
 左ボタンを押す。coordinate [x, y] を省くと、今のカーソルの位置に対して行う（結果にその位置を書く）。離すには left_mouse_up を呼ぶ。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / left_mouse_up
 
@@ -358,15 +359,15 @@ start_coordinate [x, y]（省くと今のカーソルの位置）から coordina
 左ボタンを離す。coordinate [x, y] を省くと、今のカーソルの位置に対して行う（結果にその位置を書く）。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / scroll
 
 ```text
-coordinate: [x, y]（2 つの数の配列）の位置でスクロールする。scroll_direction は up・down・left・right、scroll_amount は回数。
+coordinate: [x, y]の位置でスクロールする。scroll_direction は up・down・left・right、scroll_amount は回数。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"scroll_direction":{"type":"string","enum":["up","down","left","right"]},"scroll_amount":{"type":"integer","minimum":1}},"required":["title","coordinate","scroll_direction","scroll_amount"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"scroll_direction":{"type":"string","enum":["up","down","left","right"]},"scroll_amount":{"type":"integer","minimum":1}},"required":["title","coordinate","scroll_direction","scroll_amount"],"additionalProperties":false}`
 
 ### pleiad_computer / type
 
@@ -374,7 +375,7 @@ coordinate: [x, y]（2 つの数の配列）の位置でスクロールする。
 前面のアプリに文字列を入力する。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"text":{"type":"string"}},"required":["title","text"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"}},"required":["title","text"],"additionalProperties":false}`
 
 ### pleiad_computer / key
 
@@ -382,7 +383,7 @@ coordinate: [x, y]（2 つの数の配列）の位置でスクロールする。
 キーを押す。text は xdotool の形（ctrl+s・Return・F5）。repeat で繰り返す。Windows キーは使えない。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"text":{"type":"string"},"repeat":{"type":"integer","minimum":1}},"required":["title","text"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"repeat":{"type":"integer","minimum":1}},"required":["title","text"],"additionalProperties":false}`
 
 ### pleiad_computer / hold_key
 
@@ -390,7 +391,7 @@ coordinate: [x, y]（2 つの数の配列）の位置でスクロールする。
 キー（text）を duration 秒（上限 10）押し続ける。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"text":{"type":"string"},"duration":{"type":"number","exclusiveMinimum":0,"maximum":10}},"required":["title","text","duration"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"duration":{"type":"number","exclusiveMinimum":0,"maximum":10}},"required":["title","text","duration"],"additionalProperties":false}`
 
 ### pleiad_computer / wait
 
@@ -398,7 +399,7 @@ coordinate: [x, y]（2 つの数の配列）の位置でスクロールする。
 duration 秒（上限 10）待つ。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"duration":{"type":"number","exclusiveMinimum":0,"maximum":10}},"required":["title","duration"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"duration":{"type":"number","exclusiveMinimum":0,"maximum":10}},"required":["title","duration"],"additionalProperties":false}`
 
 ### pleiad_computer / wait_until
 
@@ -406,7 +407,7 @@ duration 秒（上限 10）待つ。
 画面が動いてから止まるまで待つ（最初の 1 秒に変化が無ければ、もう止まっているとして返す）。until に「はい」が「終わった」になる問い（例: "Has the download finished?"）を書くと、画面が止まるたびに決定モデルが画面を見て答え、はいなら返す。画面が動き続けるときも 2 秒ごとに聞く。いいえなら次の変化と停止を待って聞き直す。timeout は秒（既定 15・上限 30）。画像は返さないので、見る必要があれば後で screenshot を撮る。問いはユーザーが設定で Pleiad Plus か OpenRouter のキーを選んだときだけ使われる。結果は [pleiad_computer] の行の wait に英語の固定語で入る: status が success（問いがあれば決定モデルが はい、無ければ画面が止まった）・timeout（締め切りまで はい が無いか、画面が止まらない）・unverified（画面は止まったが、問いを確かめていない。reason: protected_app・no_key・plus_credit・plus_logged_out・plus_not_plus・plus_maintenance。plus_ は Pleiad Plus を選んでいるが使えない）・error（決定モデルに聞けなかった。via が plus なら Pleiad Plus 経由）。success 以外は終わったことを確かめていない。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"until":{"type":"string","maxLength":500},"timeout":{"type":"number","exclusiveMinimum":0,"maximum":30}},"required":["title"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"until":{"type":"string","maxLength":500},"timeout":{"type":"number","exclusiveMinimum":0,"maximum":30}},"required":["title"],"additionalProperties":false}`
 
 ### pleiad_computer / open_application
 
@@ -414,7 +415,7 @@ duration 秒（上限 10）待つ。
 アプリ（表示名か exe 名）を起動する。既に動いていればそう返す。起動の前に、そのアプリの許可を確かめる。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"app":{"type":"string"}},"required":["title","app"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"app":{"type":"string"}},"required":["title","app"],"additionalProperties":false}`
 
 ### pleiad_computer / computer_batch
 
@@ -422,7 +423,7 @@ duration 秒（上限 10）待つ。
 最大 20 個の動作を順に実行する。actions の各要素は { action, …そのツールの引数 }。引数は先に全部検査し、誤りがあれば何も実行しない。失敗するか止められたら、そこで打ち切る。撮影を含むときは最後の 1 枚だけを返す。request_access・list_granted_applications・wait_until・computer_batch は入れられない。
 ```
 
-入力の定義: `{"type":"object","properties":{"title":{"type":"string","description":"操作の内容として表示される文字列（例: 保存ボタンを押す）。"},"actions":{"type":"array","items":{"type":"object","properties":{"action":{"type":"string","enum":["screenshot","zoom","switch_display","cursor_position","mouse_move","left_click","right_click","middle_click","double_click","triple_click","left_click_drag","left_mouse_down","left_mouse_up","scroll","type","key","hold_key","wait","open_application"]},"display":{"type":"integer","minimum":1},"region":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},"scale":{"type":"number","exclusiveMinimum":0,"maximum":1},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"},"start_coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"scroll_direction":{"type":"string","enum":["up","down","left","right"]},"scroll_amount":{"type":"integer","minimum":1},"repeat":{"type":"integer","minimum":1},"duration":{"type":"number","exclusiveMinimum":0,"maximum":10},"app":{"type":"string"},"title":{"type":"string"}},"required":["action"],"additionalProperties":false},"minItems":1,"maxItems":20}},"required":["title","actions"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"title":{"type":"string"},"actions":{"type":"array","items":{"type":"object","properties":{"action":{"type":"string","enum":["screenshot","zoom","switch_display","cursor_position","mouse_move","left_click","right_click","middle_click","double_click","triple_click","left_click_drag","left_mouse_down","left_mouse_up","scroll","type","key","hold_key","wait","open_application"]},"display":{"type":"integer","minimum":1},"region":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},"scale":{"type":"number","exclusiveMinimum":0,"maximum":1},"coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"text":{"type":"string"},"start_coordinate":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"scroll_direction":{"type":"string","enum":["up","down","left","right"]},"scroll_amount":{"type":"integer","minimum":1},"repeat":{"type":"integer","minimum":1},"duration":{"type":"number","exclusiveMinimum":0,"maximum":10},"app":{"type":"string"},"title":{"type":"string"}},"required":["action"],"additionalProperties":false},"minItems":1,"maxItems":20}},"required":["title","actions"],"additionalProperties":false}`
 
 ### pleiad_control / search_sessions
 

@@ -32,6 +32,7 @@ import path from 'node:path';
 import { createMcpBridge } from './mcp-bridge.mjs';
 import { runHostShell, hostShell } from './host-shell.mjs';
 import { agentT } from './i18n.mjs';
+import { JOB_TIMEOUT_MS } from './execution-limits.mjs';
 
 export const SHELL_MCP_PATH = '/mcp/shell';
 export const SHELL_SERVER = 'pleiad_shell';
@@ -44,8 +45,8 @@ export const RUN_WAIT_MAX_MS = 240_000;
 export const RUN_LISTED_AFTER_MS = 3_000;
 /** エージェントの MCP の呼び出しの待ちの上限（承認を待つ時間と run の待ちを足したもの） */
 export const CALL_TIMEOUT_MS = 11 * 60_000;
-/** ジョブの上限（止め忘れの保険。run から裏に移ったものも含め、これを過ぎたら止める） */
-export const JOB_TIMEOUT_MS = 24 * 60 * 60_000;
+// ジョブの上限（止め忘れの保険。run から裏に移ったものも含め、これを過ぎたら止める）は core/execution-limits.mjs の台帳
+export { JOB_TIMEOUT_MS };
 export const OUTPUT_KEEP = 256 * 1024;
 /** 1 回の output・run で返す出力の上限（文字） */
 export const OUTPUT_RETURN = 30_000;

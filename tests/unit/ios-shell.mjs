@@ -115,6 +115,10 @@ export default async function (t) {
   const authAt = offer.indexOf('isAuthLink');
   const pairAt = offer.indexOf('isPairLink');
   const plusAt = offer.indexOf('"plus"');
+  t.ok('冷えた起動のリンクは active の橋ができるまで覚え、capacitorDidLoad の後で渡す',
+    bridge.includes('private static var pendingLink: URL?') && bridge.includes('static func offerLink(_ url: URL)')
+      && bridge.includes('pendingLink = url') && bridge.includes('if let pending = Self.pendingLink')
+      && bridge.indexOf('registerPluginInstance(QRScannerPlugin())') < bridge.indexOf('if let pending = Self.pendingLink'));
   t.ok('auth・pair・plus の順にリンクを見る。pair は確認画面へ渡す', authAt >= 0 && pairAt > authAt && plusAt > pairAt);
   t.ok('auth のリンクは PlusManager へ渡して戻る（state の検証は PlusManager 側）',
     offer.slice(authAt, pairAt).includes('PleiadShell.plus?.onAuthLink') && offer.slice(authAt, pairAt).includes('return'));
@@ -122,5 +126,9 @@ export default async function (t) {
     offer.includes('case "/enable": PleiadShell.plus?.setEntrance(true)') && offer.includes('case "/disable": PleiadShell.plus?.setEntrance(false)'));
   const pkg = JSON.parse(read('mobile/package.json'));
   const spm = read('mobile/ios/App/CapApp-SPM/Package.swift');
-  t.ok('Capacitor の版が npm と SPM で一致する', pkg.dependencies['@capacitor/ios'] === pkg.dependencies['@capacitor/core'] && spm.includes(`exact: "${pkg.dependencies['@capacitor/ios']}"`));
+  t.ok('Capacitor 9 の SPM は npm の @capacitor/ios を symlink 経由で使い、Cordova を同梱しない',
+    pkg.dependencies['@capacitor/ios'] === pkg.dependencies['@capacitor/core']
+      && spm.includes('.package(name: "capacitor-ios", path: "symlinks/capacitor-ios")')
+      && spm.includes('.product(name: "Capacitor", package: "capacitor-ios")')
+      && !spm.includes('capacitor-swift-pm') && !spm.includes('Cordova'));
 }

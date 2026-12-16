@@ -55,11 +55,11 @@ function releaseSigning(env = process.env, platform = process.platform, { signer
   const win = { verifyUpdateCodeSignature: true };
   if (method === 'azure') {
     for (const name of ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET']) required(name);
-    const endpoint = required('PLY_AZURE_ENDPOINT');
+    const endpoint = required('PLEIAD_AZURE_ENDPOINT');
     const url = new URL(endpoint);
     if (url.protocol !== 'https:' || !url.hostname.endsWith('.codesigning.azure.net') || url.username || url.password || url.port || url.search || url.hash || url.pathname !== '/') throw new Error('Invalid Azure signing endpoint');
     assertUpdatePublisher(publisherName, publishers ?? trust?.publishers);
-    win.azureSignOptions = { publisherName, endpoint, codeSigningAccountName: required('PLY_AZURE_ACCOUNT'), certificateProfileName: required('PLY_AZURE_PROFILE') };
+    win.azureSignOptions = { publisherName, endpoint, codeSigningAccountName: required('PLEIAD_AZURE_ACCOUNT'), certificateProfileName: required('PLEIAD_AZURE_PROFILE') };
   } else if (method === 'pfx' || method === 'store') {
     win.signtoolOptions = { publisherName, signingHashAlgorithms: ['sha256'] };
     if (method === 'pfx') {

@@ -41,6 +41,40 @@ export default async function (t) {
     assert.equal(seen.settings.disableAllHooks, true);
     assert.equal(seen.managedSettings.disableAllHooks, true);
     t.ok('成功: persistSession:false・tools:[]・strictMcpConfig・MCP 空・hooks 停止・1 ターンで、usage を返す', true);
+    assert.equal(seen.outputFormat, undefined);
+
+    // ---- 構造化出力（Issue #583）: 形を渡すと outputFormat を付け、取り直しの 1 回分だけ 2 ターンにする。
+    // 返事は result の structured_output（取り直しの前に文で書いた JSON は捨てる）
+    const schema = { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] };
+    useSdk({
+      resolveSettings: async () => ({ sources: [], effective: { disableAllHooks: true } }),
+      query: async function* (args) {
+        seen = args.options;
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: '{"a":"文で書いた"}' }] } };
+        yield { type: 'result', subtype: 'success', structured_output: { a: '道具で返した' }, usage: { input_tokens: 1, output_tokens: 1 } };
+      },
+    });
+    const structuredOut = await backend.internalTurn({ prompt: 'p', schema });
+    assert.deepEqual(seen.outputFormat, { type: 'json_schema', schema });
+    assert.equal(seen.maxTurns, 2);
+    assert.deepEqual(seen.tools, []);
+    assert.equal(JSON.parse(structuredOut.text).a, '道具で返した');
+    t.ok('構造化出力: outputFormat と 2 ターンで呼び、structured_output を JSON の文で返す', true);
+
+    // 互換の接続先は道具の扱いがモデル次第なので、形を渡しても今までどおり文で受ける
+    useSdk({
+      resolveSettings: async () => ({ sources: [], effective: { disableAllHooks: true } }),
+      query: async function* (args) {
+        seen = args.options;
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: '{"a":"文"}' }] } };
+        yield { type: 'result', subtype: 'success', usage: { input_tokens: 1, output_tokens: 1 } };
+      },
+    });
+    const compatOut = await backend.internalTurn({ prompt: 'p', schema, endpoint: { id: 'e', baseUrl: 'http://127.0.0.1:9', key: 'k', model: 'm' } });
+    assert.equal(seen.outputFormat, undefined);
+    assert.equal(seen.maxTurns, 1);
+    assert.equal(compatOut.text, '{"a":"文"}');
+    t.ok('構造化出力: 互換の接続先では outputFormat を付けず 1 ターンのまま', true);
 
     await backend.internalTurn({ kind: 'title', prompt: 'p', locale: 'ja' });
     assert.equal(seen.effort, 'low');
