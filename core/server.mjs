@@ -88,7 +88,7 @@ import { createControlBridge, CONTROL_MCP_PATH, controlInstructions } from './op
 import { createOpsHttp, OPS_PATH } from './ops/surfaces/http.mjs';
 import { writeControlFile, removeControlFile } from './control-file.mjs';
 import { addCliToPath, mcpSetup } from './cli-launcher.mjs';
-import { parentIdOf, ROOTS_DEFAULT, ROOTS_MAX, ROOT_TEXT_MAX, SENT_DEFAULT, SENT_MAX, SENT_TEXT_MAX } from './ops/sessions.mjs';
+import { sidebarPage, parentIdOf, ROOTS_DEFAULT, ROOTS_MAX, ROOT_TEXT_MAX, SENT_DEFAULT, SENT_MAX, SENT_TEXT_MAX } from './ops/sessions.mjs';
 import * as store from "./store.mjs";
 import * as history from "./history.mjs";
 import { createSuggestionJobs, suggestionGist, suggestionPrompt, suggestionSchema } from './prompt-suggestions.mjs';
@@ -15338,7 +15338,7 @@ wss.on("connection", (ws, req) => {
           // window・keep は、画面が一覧を開いていない間に頼む小さい一覧の指定（core/session-list-window.mjs。delta のときだけ効く）。
           // 古い画面は付けないので全部を返す
           // listed は一覧を開いている画面の頼み。脇の一覧に出ない委譲された子を、keep の家族のほかは外す（同じ所）
-          const { delta, since, externalLimit, automated, window: windowSize, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          const { delta, since, externalLimit, automated, window: windowSize, paged, cursor, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           const shown = {
             externalLimit: Number.isInteger(externalLimit) && externalLimit > 0 ? Math.min(externalLimit, EXTERNAL_LIMIT_MAX) : 0,
             automated: automated === true,
@@ -15348,6 +15348,12 @@ wss.on("connection", (ws, req) => {
               // 差分の印（since）の無い頼み = 画面の最初の一覧。外の会話の読み足しは待たない（sessionList の externalWait）
               const listArgs = { ...shown, externalWait: since !== undefined };
               const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
+              if (delta === true && paged === true && Number.isInteger(windowSize) && windowSize > 0) {
+                const page = sidebarPage(rows, { size: Math.min(windowSize, 500), cursor, keep });
+                const shownRows = page.rows.map(sessionListPresentation);
+                const data = cursor ? { full: true, rows: shownRows } : listDeltas.reply(ws, shownRows, { since });
+                return { ...data, next: page.next, unread: page.unread };
+              }
               const slim = rows.map(sessionListPresentation);
               return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep, listed: listed === true }), { since }) : slim;
             } } }),
@@ -15586,7 +15592,9 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.resume', args);
 
         case 'agentTasks':
-          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline });
+          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline }, {
+            withDeps: deps => ({ ...deps, taskPage: args?.page }),
+          });
         case 'agentTaskInstructions':
           return await viaOp('delegation.instructions', args);
         case 'cancelAgentTask':

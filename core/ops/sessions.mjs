@@ -92,10 +92,35 @@ export function pageSessions(rows, { backend, cwd, status, parent, query, includ
     .filter((r) => !root || (normPath(r.cwd) === root || normPath(r.cwd).startsWith(`${root}/`)))
     .filter((r) => !needle || fold(r.title).includes(needle))
     .sort(order);
-  const start = after ? picked.findIndex((r) => order({ id: after.id, lastModified: after.at }, r) < 0) : 0;
-  const rest = start < 0 ? [] : picked.slice(start);
-  const page = rest.slice(0, limit);
-  return { total: picked.length, sessions: page.map(listRowOf), next: rest.length > limit ? encodeCursor(page[page.length - 1]) : null };
+  const { page, next } = slicePage(picked, limit, after);
+  return { total: picked.length, sessions: page.map(listRowOf), next };
+}
+
+function slicePage(picked, limit, after) {
+  const start = after ? picked.findIndex(r => order({ id: after.id, lastModified: after.at }, r) < 0) : 0;
+  const page = start < 0 ? [] : picked.slice(start, start + limit);
+  return { page, next: page.length && start + limit < picked.length ? encodeCursor(page.at(-1)) : null };
+}
+
+/** 脇の一覧。選択中の行とその親はページの位置に含めない。 */
+export function sidebarPage(rows, { size, cursor, keep }) {
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const listed = rows.filter(r => !r.bot && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
+  const after = cursor ? decodeCursor(cursor) : null;
+  if (cursor && !after) throw new OpError('INVALID', 'cursor');
+  const { page, next } = slicePage(listed.sort(order), size, after);
+  const selected = new Set(page);
+  for (const id of Array.isArray(keep) ? keep.slice(0, 20) : []) {
+    let row = byId.get(id);
+    const seen = new Set();
+    while (row && !seen.has(row)) {
+      seen.add(row);
+      selected.add(row);
+      row = byId.get(row.delegation?.parentSessionId ?? parentIdOf(row));
+    }
+  }
+  const unread = listed.filter(r => r.interrupted || (r.completedAt ?? 0) > (r.readAt ?? 0)).length;
+  return { rows: [...selected], next, unread };
 }
 
 /**

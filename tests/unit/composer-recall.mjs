@@ -10,7 +10,7 @@ export const title = '入力欄の ↑ の呼び出し（送ったときは読�
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup({ list = [], shell = false } = {}) {
+function setup({ list = [], shell = false, read } = {}) {
   const box = new N('div'), prompt = new N('textarea');
   prompt.value = ''; prompt.selectionStart = 0; prompt.selectionEnd = 0; prompt.readOnly = false;
   prompt.setSelectionRange = (a, b) => { prompt.selectionStart = a; prompt.selectionEnd = b; };
@@ -20,7 +20,7 @@ function setup({ list = [], shell = false } = {}) {
   const state = { shell, current: 's1' };
   const r = createRecall({
     prompt, box, t: (k) => `[${k}]`, enabled: () => true, shell: () => state.shell, current: () => state.current,
-    load: async (o) => { loads.push(o); return list.map((x) => ({ sessionId: 's1', title: '', at: '', ...x })); },
+    load: async (o) => { loads.push(o); if (read) return read(o); return list.map((x) => ({ sessionId: 's1', title: '', at: '', ...x })); },
     take: () => ({ text: prompt.value }), restore: (draft) => { prompt.value = draft?.text ?? ''; }, put: (item) => { prompt.value = item.text; },
   });
   const up = async () => { prompt.setSelectionRange(0, 0); const taken = r.keydown({ key: 'ArrowUp', preventDefault() {} }); await tick(); return taken; };
@@ -129,5 +129,19 @@ export default async function (t) {
       await s.up();
       t.ok('↑ で読み直す', s.loads.length === 2);
     } finally { timers.restore(); delete doc.activeElement; }
+  }
+  {
+    let finish;
+    const s = setup({ read: ({ offset }) => offset === 0
+      ? { items: [{ text: 'latest' }], nextOffset: 1 }
+      : new Promise(resolve => { finish = resolve; }) });
+    await s.up();
+    await s.up();
+    t.ok('上矢印ごとに 1 件だけ頼む', s.loads.map(o => o.offset).join() === '0,1' && s.loads.every(o => o.limit === 1));
+    s.prompt.value = 'draft';
+    s.r.input();
+    finish({ items: [{ text: 'older' }], nextOffset: null });
+    await tick();
+    t.ok('続きを待つ間に編集した文を守る', s.prompt.value === 'draft' && !s.r.active);
   }
 }

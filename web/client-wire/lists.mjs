@@ -115,6 +115,7 @@ export function wireLists() {
   app.clientSessionList = createClientSessionList({
     listWindow: {
       active: () => !app.listVisible?.(),
+      pageSize: () => Math.max(1, Math.ceil((app.$('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2),
       keep: () => localListKeep([
         app.state.current,
         { id: app.initialNativeAddress?.sessionId, hostId: app.initialNativeAddress?.hostId ?? null },

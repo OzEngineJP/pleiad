@@ -20,7 +20,7 @@ export function taskTree(tasks, sessionId) {
     if (seen.has(task.taskId)) return [];
     seen.add(task.taskId);
     const children = byParent.get(task.sessionId) ?? [];
-    return [{ task, depth, rootLive, childCount: children.length }, ...children.flatMap(child => visit(child, depth + 1, rootLive))];
+    return [{ task, depth, rootLive, childCount: Math.max(task.childCount ?? 0, children.length) }, ...children.flatMap(child => visit(child, depth + 1, rootLive))];
   };
   return (byParent.get(sessionId) ?? []).flatMap(root => visit(root, 0, ['queued', 'running', 'cancelling', 'waiting'].includes(root.status)));
 }
@@ -43,8 +43,9 @@ export function nativeChildren(sessionId, subagents, past = []) {
  */
 const countsLive = item => item.live && item.inEntry !== false;
 const countsEnded = item => item.group === 'agent' && !item.live && !item.hostStale && item.inEntry !== false;
+const sumCounts = items => items.reduce((sum, item) => sum + (item.count ?? 1), 0);
 export function backgroundTotals(items) {
-  return { live: items.filter(countsLive).length, ended: items.filter(countsEnded).length };
+  return { live: sumCounts(items.filter(countsLive)), ended: sumCounts(items.filter(countsEnded)) };
 }
 
 /**
@@ -88,7 +89,7 @@ export function backgroundSummary(items, maxVisible = 3) {
   for (const item of live) {
     const kind = backgroundKind(item);
     const group = byKind.get(kind) ?? { kind, n: 0, waiting: 0 };
-    group.n++;
+    group.n += item.count ?? 1;
     if (item.waiting) group.waiting++;
     byKind.set(kind, group);
   }
@@ -96,7 +97,7 @@ export function backgroundSummary(items, maxVisible = 3) {
     Number(b.waiting > 0) - Number(a.waiting > 0) || order.indexOf(a.kind) - order.indexOf(b.kind));
   const shown = Math.max(maxVisible, groups.filter(group => group.waiting > 0).length);
   const visible = groups.length > shown ? groups.slice(0, shown) : groups;
-  return { live: live.length, ended: items.filter(countsEnded).length,
+  return { live: sumCounts(live), ended: sumCounts(items.filter(countsEnded)),
     groups, visible, hidden: groups.length - visible.length };
 }
 
