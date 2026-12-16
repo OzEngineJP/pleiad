@@ -234,7 +234,8 @@ try {
       if (width === 360) {
         const addView = database.getByRole('button', { name: 'ビューを追加', exact: true });
         const filter = database.getByRole('button', { name: '絞り込み', exact: true });
-        const firstTab = database.getByRole('tab').first();
+        // A narrow screen folds the view tabs into one "name ▾" button, the first thing in the row
+        const firstTab = database.locator('.workspace-db-view-picker');
         const addBox = await addView.boundingBox();
         assert.equal(addBox.y, (await firstTab.boundingBox()).y);
         assert.ok((await filter.boundingBox()).y >= addBox.y + addBox.height);
@@ -248,17 +249,28 @@ try {
         preview = mock.locator('.capture-view > .app');
         await preview.locator('[data-act=db-full]').first().click();
       }
+      // A narrow screen has no tabs: the "name ▾" button opens the list of views
+      const showView = async name => {
+        if (width !== 360) {
+          const tab = database.getByRole('tab', { name, exact: true });
+          if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+          return;
+        }
+        const picker = database.locator('.workspace-db-view-picker');
+        if ((await picker.textContent()).trim() === name) return;
+        await picker.click();
+        await page.getByRole('menuitem', { name, exact: true }).click();
+      };
       try {
         for (const view of fixture.views) {
-          const tab = database.getByRole('tab', { name: view.name, exact: true });
-          if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+          await showView(view.name);
           await database.locator(`.workspace-db-${view.kind}`).first().waitFor();
           if (preview) {
             await preview.locator(`[data-act=db-view][data-value$=":${view.kind}"]`).first().click();
             await comparison(context, preview, page, 'database-' + view.kind, viewport, theme);
           }
         }
-        await database.getByRole('tab', { name: '表', exact: true }).click();
+        await showView('表');
         const status = database.locator('.workspace-db-pill', { hasText: '進行中' }).first();
         await status.waitFor();
         assert.equal(await status.textContent(), '進行中');
@@ -280,7 +292,9 @@ try {
       await title.waitFor();
       await page.evaluate(hash => { location.hash = hash; }, `#pleiad/pages/${fixture.review}`);
       const linked = page.locator('.wp-editor .workspace-db[data-display=linked]');
-      await linked.getByRole('tab', { name: 'ボード', exact: true, selected: true }).waitFor();
+      // On a narrow screen the selected view shows on the "name ▾" button instead of a tab
+      if (width === 360) await linked.locator('.workspace-db-view-picker', { hasText: 'ボード' }).waitFor();
+      else await linked.getByRole('tab', { name: 'ボード', exact: true, selected: true }).waitFor();
       await linked.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).waitFor();
       if (width === 360) await page.locator('#appAreaOpener').click();
       await page.locator('#settings').click();

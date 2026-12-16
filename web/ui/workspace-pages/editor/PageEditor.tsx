@@ -43,6 +43,7 @@ export type DatabaseTarget = { databaseId: string; viewId?: string };
 export type DatabaseBlockProps = {
   client: WorkspaceClient; pageId: string; blockId: string;
   display?: 'inline' | 'linked' | 'full';
+  focusTitle?: boolean; onTitleFocused?: () => void;
   onOpenDatabase: (target: DatabaseTarget) => void; renderRowPage: RowPage;
   /** Deletes a row (the page list's delete with the "元に戻す" notice). Absent where the person cannot delete. */
   onDeleteRow?: (rowId: string) => void;
@@ -175,6 +176,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
   const canRetry = useStore(store, state => retryable(state, id, state.creatingUnder[id]));
   const titleFocus = useStore(store, state => state.focusTitle === id);
+  const focusedTitleId = useStore(store, state => state.focusTitle);
   const comments = useStore(store, state => state.comments[id] ?? noComments);
   // The other people who have this page open (live pages only), and where each is editing
   const peers = useStore(store, state => state.presence[id]) ?? noPeers;
@@ -446,7 +448,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       const next = value.slice(0, from) + value.slice(to);
       const active = doc.blocks.find(block => block.attrs?.blockId === field.blockId);
       if (!next && active?.type === 'paragraph' && segments(active).length === 1
-        && !['childPage', 'databaseView', 'pageLink'].includes(choice)) replace = field.blockId;
+        // a child page only opens and a page link goes where the caret was, so neither replaces the empty paragraph; a database turns it into the table in place
+        && !['childPage', 'pageLink'].includes(choice)) replace = field.blockId;
       else {
         field.element.textContent = next;
         void store.writeText(id, field, next);
@@ -465,10 +468,22 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       return;
     }
     const direct = !['childPage', 'databaseView', 'linked', 'image', 'file'].includes(choice);
-    if (removed.length && !direct) history.current.edits(removed, Date.now());
-    if (choice === 'childPage' || choice === 'databaseView') {
-      const child = store.create(id, choice === 'databaseView', choice === 'databaseView', before);
+    if (removed.length && !direct && choice !== 'databaseView') history.current.edits(removed, Date.now());
+    if (choice === 'childPage') {
+      const child = store.create(id, false, false, before);
       open([child.id]);
+    } else if (choice === 'databaseView') {
+      const replaced = replace ? doc.blocks.find(block => block.attrs?.blockId === replace) : undefined;
+      const found = doc.blocks.findIndex(block => block.attrs?.blockId === (replaced ? replace : before));
+      const at = found < 0 ? doc.blocks.length : found;
+      const created = store.create(id, true, true, before);
+      if (replace) void store.edit(id, () => [{ type: 'delete', blockId: replace }]);
+      // Ctrl+Z takes the table out and puts the line back as it was. The database itself stays (hidden, as when its block is deleted),
+      // so Ctrl+Shift+Z brings the same table back
+      const shown: Block = { type: 'databaseView', attrs: { blockId: created.blockId, databaseId: created.id, viewId: created.blockId, display: 'inline' } };
+      history.current.edits([...removed, { kind: 'edits',
+        undo: [{ type: 'delete', blockId: created.blockId }, ...(replaced ? [{ type: 'insert' as const, block: replaced, at }] : [])],
+        redo: [{ type: 'insert', block: shown, at }, ...(replace ? [{ type: 'delete' as const, blockId: replace }] : [])] }], Date.now());
     } else if (choice === 'linked') {
       setLinks({ anchor, before, replace });
     } else if (choice === 'image' || choice === 'file') {
@@ -906,6 +921,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         const database = pages.find(page => page.id === attrs.databaseId);
         return Database
           ? <Database client={client} pageId={id} blockId={blockId} display={attrs.display}
+            focusTitle={focusedTitleId === attrs.databaseId} onTitleFocused={() => store.setState({ focusTitle: undefined })}
             onOpenDatabase={({ databaseId, viewId }) => open(viewId ? [databaseId, viewId] : [databaseId])}
             renderRowPage={renderRowPage} onDeleteRow={onDelete} />
           : <Button type="button" className="wp-page-link" disabled={!attrs.databaseId}
