@@ -62,6 +62,17 @@ test('the login button is disabled while starting, and a failed start shows the 
   expect(button.disabled).toBe(false);
 });
 
+test('a workspace missing from the account shows its message and one button that reopens without ?workspace=, and no login button', () => {
+  const open = vi.fn();
+  render(<PlusEntrance screen={{ kind: 'workspaceMissing', open }} translate={translate} />);
+  expect(screen.getByRole('status').textContent).toBe('指定したワークスペースを使えません');
+  expect(document.body.textContent).toContain('URL のワークスペースが、このアカウントにありません。');
+  expect(screen.queryByRole('button', { name: ja.plusEntrance.loginButton })).toBeNull();
+  expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['自分のワークスペースを開く']);
+  fireEvent.click(screen.getByRole('button'));
+  expect(open).toHaveBeenCalledOnce();
+});
+
 test('mountPlusEntrance overlays the body, hides the rest while open, and a new screen replaces the old one', () => {
   const show = mountPlusEntrance({ translate, createRoot });
   const host = document.body.querySelector('.plus-entrance') as HTMLElement;

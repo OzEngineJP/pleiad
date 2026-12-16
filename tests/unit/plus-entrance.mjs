@@ -148,6 +148,24 @@ export default async function (t) {
   assert.equal((await run({ outcome: fail(500, undefined, 'seat_limit') })).last.kind, 'seatLimit');
   t.ok('席が無い（メッセージ seat_limit）・そのほかの失敗（契約が合わない含む）は、それぞれの画面。通常の画面は始めない', true);
 
+  // URL のワークスペースがアカウントに無い: ログインのボタンは出さず、?workspace= を外して開き直すボタンを出す
+  const missing = await run({ url: '/?workspace=00000000-0000-4000-8000-000000000000&tenant=old&theme=dark#pleiad/pages/p1', outcome: fail(403, 'workspace_not_found') });
+  assert.equal(missing.result, 'pending');
+  assert.equal(missing.last.kind, 'workspaceMissing');
+  assert.equal(missing.last.login, undefined);
+  assert.equal(missing.last.plans, undefined);
+  assert.equal(typeof missing.last.open, 'function');
+  assert.deepEqual(logins(missing), []);
+  assert.deepEqual(missing.location.calls.assign, []);
+  missing.last.open();
+  assert.deepEqual(missing.location.calls.assign, [origin + '/?theme=dark#pleiad/pages/p1']);
+  t.ok('403 workspace_not_found は「指定したワークスペースを使えません」の画面（ログインのボタンなし）。ボタンは ?workspace=・?tenant= だけを外し、ほかの query と # は残して開き直す', true);
+  const forbidden403 = await run({ outcome: fail(403, 'forbidden') });
+  assert.equal(forbidden403.last.kind, 'failed');
+  assert.equal(typeof forbidden403.last.login, 'function');
+  assert.equal(forbidden403.last.open, undefined);
+  t.ok('ほかの 403 は今までどおり（ログインのボタンがあり、開き直すボタンはない）', true);
+
   // 設定のリンク: 権限を確かめ、通らなければ理由ごとの画面（どれも「アプリに戻る」付き）
   const path = `/settings/organization?tenant=${tenant}&theme=dark`;
   const setting = (status, error) => run({ url: path, routes: { '/session/navigation': () => json(status, { error }) } });

@@ -7,12 +7,14 @@ import './plus-entrance.css';
 
 /** web/plus-entrance.mjs が決める、いま出す画面。契約が必要な画面には plans と logout を渡す。 */
 export interface EntranceScreen {
-  kind: 'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'mismatch' | 'sso' | 'denied';
+  kind: 'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'workspaceMissing' | 'mismatch' | 'sso' | 'denied';
   /** 設定のリンクが開けなかったとき、「アプリに戻る」を出す */
   back?: boolean;
   plans?: string;
   logout?: () => Promise<void>;
   login?: () => Promise<void>;
+  /** workspaceMissing の「自分のワークスペースを開く」。URL の ?workspace= を外して開き直す */
+  open?: () => void;
 }
 
 // i18n-dynamic: plusEntrance.
@@ -33,8 +35,9 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
   };
   return <section className="plus-entrance-panel" aria-label={t('plusEntrance.label')}>
     <h1>Pleiad</h1>
-    <p role="status" aria-label={screen.kind === 'loading' ? t('plusEntrance.loading') : undefined}>{state === 'failed' ? (screen.logout ? t('plusEntrance.logoutFailed') : t('plusEntrance.loginFailed')) : screen.kind === 'loading' ? <span className="rm-skel" aria-hidden="true" /> : t(`plusEntrance.${screen.kind}`)}</p>
+    <p role="status" aria-label={screen.kind === 'loading' ? t('plusEntrance.loading') : undefined}>{state === 'failed' ? (screen.logout ? t('plusEntrance.logoutFailed') : t('plusEntrance.loginFailed')) : screen.kind === 'loading' ? <span className="rm-skel" aria-hidden="true" /> : screen.kind === 'workspaceMissing' ? t('app.hostNotice.workspaceMissing.title') : t(`plusEntrance.${screen.kind}`)}</p>
     {screen.kind === 'ended' && <p className="plus-entrance-sub">{t('plusEntrance.retention')}<br />{t('plusEntrance.continue')}</p>}
+    {screen.kind === 'workspaceMissing' && <p className="plus-entrance-sub">{t('app.hostNotice.workspaceMissing.body')}</p>}
     {screen.plans && <div className="plus-entrance-actions">
       <Button className="btn btn-primary" onClick={() => location.assign(screen.plans!)}>
         {screen.kind === 'ended' ? t('plusEntrance.resume') : t('plusEntrance.subscribe')}
@@ -44,6 +47,7 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
     {screen.login && <Button className="btn btn-primary" disabled={state === 'busy'} onClick={() => void start()}>
       {t('plusEntrance.loginButton')}
     </Button>}
+    {screen.open && <Button className="btn btn-primary" onClick={screen.open}>{t('plusEntrance.openOwn')}</Button>}
     {screen.back && <a href="/">{t('plusEntrance.back')}</a>}
   </section>;
 }
