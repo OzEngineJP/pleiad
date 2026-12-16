@@ -439,6 +439,7 @@ export function createMainControls(ports) {
 
   const place = createWorkspacePlace({
     connections,
+    browser: Boolean(ports.plusHost),
     workspace: () => workspaceScope(gate.value),
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
