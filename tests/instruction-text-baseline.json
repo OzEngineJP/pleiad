@@ -1,0 +1,5 @@
+{
+  "about": "tests/lint-instruction-text.mjs の基準。「言語/範囲/種類:語」ごとの件数。増やせない（増やすなら同じ PR でこの表を直して差分に出す）。減ったら node tests/lint-instruction-text.mjs --update-baseline で下げる",
+  "total": 0,
+  "counts": {}
+}
