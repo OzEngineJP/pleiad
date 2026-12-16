@@ -6,7 +6,7 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 
 ## 版を選ぶ
 
-先行版（β）は `PLY_RELEASE_ACTORS` に登録した担当者が `main` の未公開の変更を確認し、`Evaluation release` を `main` で `tag` を空にして手動実行する（`gh workflow run evaluation-release.yml --ref main`）。
+先行版（β）は `PLEIAD_RELEASE_ACTORS` に登録した担当者が `main` の未公開の変更を確認し、`Evaluation release` を `main` で `tag` を空にして手動実行する（`gh workflow run evaluation-release.yml --ref main`）。
 変更ごとに `releases/unreleased/` に原稿の断片を置く。依存の欄だけの変更（`package.json` の `dependencies` などと `package-lock.json`）では要らない。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
 公開前に原稿の日付と検証結果を確定する。コミットの羅列はリリースノートの本文にしない。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
@@ -51,7 +51,7 @@ GitHub の hosted runner を取得できず job が始まらなかった失敗�
 ## 公開前の設定
 
 配布手順を変えたら管理者が GitHub の Settings → Environments で `release` の許可対象が main と `v*` タグだけか確認する（[許可する参照](decisions/release-environment-refs.md)）。
-通常の `Evaluation release` は Environment `release` を使う。Windows の署名方式はリポジトリ変数 `PLY_WINDOWS_SIGNING` を確認し、`none` のときだけ無署名、それ以外は自己署名として扱う。
+通常の `Evaluation release` は Environment `release` を使う。Windows の署名方式はリポジトリ変数 `PLEIAD_WINDOWS_SIGNING` を確認し、`none` のときだけ無署名、それ以外は自己署名として扱う。
 アプリに焼き込む更新フィード（`app-update.yml` の owner/repo）は `PLEIAD_RELEASE_REPOSITORY` で指定する。新名が未指定のときだけ旧名 `PLY_RELEASE_REPOSITORY` を読む。未指定または空なら `OzEngineJP/pleiad`。`GITHUB_REPOSITORY` からは導かない。
 
 ### 更新の確かめ（Windows）
@@ -77,8 +77,8 @@ GitHub の hosted runner を取得できず job が始まらなかった失敗�
 
 初回設定は `powershell -File scripts/setup-evaluation-secrets.ps1`。GitHub CLIで認証済みの管理者が実行する。
 GitHub用の自己署名証明書を作成し、暗号化PFXのBase64を `WIN_CSC_LINK`、ランダムなパスワードを `WIN_CSC_KEY_PASSWORD` として、Environment `release` の Secrets へ標準入力で登録する。署名・ストアの Secrets は Repository Secrets に置かず、`main` と `v*` のタグからしか使えない Environment `release` にだけ置く。
-発行元と公開指紋は `PLY_WIN_PUBLISHER` / `PLY_WIN_CERTIFICATE_SHA1` Repository Variablesに登録する。
-`PLY_WIN_CERTIFICATE_SHA1` を登録してあれば、ビルドは署名の準備で `desktop/update-trust.json` の `signers` にその指紋があるかを確かめ、無ければ止まる（`scripts/release-signing.cjs`。ストアの証明書は常に確かめる）。Azure（認証局）の署名は、発行元が `publishers` にあるかを確かめる。macOS は対象外。新しい鍵へ替えるときは、先に一覧へ足す。
+発行元と公開指紋は `PLEIAD_WIN_PUBLISHER` / `PLEIAD_WIN_CERTIFICATE_SHA1` Repository Variablesに登録する。
+`PLEIAD_WIN_CERTIFICATE_SHA1` を登録してあれば、ビルドは署名の準備で `desktop/update-trust.json` の `signers` にその指紋があるかを確かめ、無ければ止まる（`scripts/release-signing.cjs`。ストアの証明書は常に確かめる）。Azure（認証局）の署名は、発行元が `publishers` にあるかを確かめる。macOS は対象外。新しい鍵へ替えるときは、先に一覧へ足す。
 秘密鍵・パスワードはソース、ログ、Releaseアセットに含めない。署名ステップだけがSecretsを参照し、runnerの一時PFXと証明書ストアは処理後に掃除する。
 この証明書は自己署名であり、公的な認証局による署名ではない。
 
@@ -103,12 +103,12 @@ powershell -NoProfile -File scripts/build-evaluation.ps1
 
 公証の試行回数は `PLEIAD_NOTARIZE_ATTEMPTS`（既定 5 回）、間隔は `PLEIAD_NOTARIZE_DELAY_MS`（既定 90,000 ミリ秒）で指定する。それぞれ新名が未指定のときだけ旧名 `PLY_NOTARIZE_ATTEMPTS`、`PLY_NOTARIZE_DELAY_MS` を読む。空文字、0、数値に変換できない値では既定値を使う。
 
-Repository Variable `PLY_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
+Repository Variable `PLEIAD_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
 
 初回設定（Apple Developer Program の管理者）:
 1. 「Developer ID Application」の証明書を作り、秘密鍵ごと `.p12` に書き出す。Base64 を `MAC_CSC_LINK`、書き出しのパスワードを `MAC_CSC_KEY_PASSWORD` として Environment `release` の Secrets に登録する（`gh secret set <名前> --env release`）。
 2. App Store Connect の「ユーザーとアクセス → 統合 → App Store Connect API」でチームのキー（役割は Developer）を作る。`.p8` の中身を `APPLE_API_KEY`、キー ID を `APPLE_API_KEY_ID`、Issuer ID を `APPLE_API_ISSUER` として同じく Environment `release` の Secrets に登録する（`.p8` は 1 度しか取れない）。
-3. Repository Variable `PLY_MAC_RELEASE` を `on` にする。
+3. Repository Variable `PLEIAD_MAC_RELEASE` を `on` にする。
 実機で Gatekeeper の警告が出ずに新規導入でき、旧版から自動更新できることを確認する。
 
 ### 認証局の署名で下書きを作る場合
@@ -119,21 +119,23 @@ Environment に必要なレビュアーとタグ制限を設定し、秘密情�
 | 種別 | 名前 | 内容 |
 |---|---|---|
 | Actions自動提供 | `GITHUB_TOKEN` | 下書き登録・公開・段階配信のジョブだけ `contents: write`。配布専用PATは不要 |
-| Variable | `PLY_WINDOWS_SIGNING` | Windowsの署名方式。`none`（無署名）・`pfx`・`azure`。ローカルでは `store` も対応。`Evaluation release` は `none` でなければ自己署名で出す |
-| Variable | `PLY_WIN_PUBLISHER` | Windows証明書のCommon Nameと完全一致する発行元。更新時にも検証 |
+| Variable | `PLEIAD_WINDOWS_SIGNING` | Windowsの署名方式。`none`（無署名）・`pfx`・`azure`。ローカルでは `store` も対応。`Evaluation release` は `none` でなければ自己署名で出す |
+| Variable | `PLEIAD_WIN_PUBLISHER` | Windows証明書のCommon Nameと完全一致する発行元。更新時にも検証 |
 | Secret | `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` | `pfx` 用の証明書とパスワード。ローカルでは `CSC_LINK` / `CSC_KEY_PASSWORD` |
 | Variable | `PLEIAD_AZURE_ENDPOINT` / `PLEIAD_AZURE_ACCOUNT` / `PLEIAD_AZURE_PROFILE` | `azure` 用のHTTPSエンドポイント・署名アカウント・証明書プロファイル。古いタグを再ビルドするときもこの3件を使う。 |
 | Secret | `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` | `azure` 用の署名権限を持つサービスプリンシパル |
 | Secret | `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` | Developer ID Application証明書とパスワード |
 | Secret | `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` | Apple公証の資格情報（`Evaluation release` は App Store Connect の API キー。「macOS の署名と公証」を参照） |
 
-Windowsのハードウェア証明書は、署名用端末で `PLY_WINDOWS_SIGNING=store` と証明書のthumbprint `PLY_WIN_CERTIFICATE_SHA1` を指定する。
+配布用の Repository Variables は新名（`PLEIAD_*`）だけを読む。旧名（`PLY_*`）の変数は読まない。`PLEIAD_ANDROID_CERT_SHA256`・`PLEIAD_ANDROID_UPLOAD_CERT_SHA256`・`PLEIAD_AUTO_RELEASE_APP_CLIENT_ID`・`PLEIAD_MAC_RELEASE`・`PLEIAD_RELEASE_ACTORS`・`PLEIAD_WINDOWS_SIGNING`・`PLEIAD_WIN_PUBLISHER`・`PLEIAD_WIN_CERTIFICATE_SHA1` の 8 件を登録しておく。古いタグを再配布するとき、その版の `scripts/` は環境変数 `PLY_WINDOWS_SIGNING`・`PLY_WIN_PUBLISHER`・`PLY_WIN_CERTIFICATE_SHA1` を読むので、`desktop-release.yml` と `evaluation-release.yml` が同じ値を旧名の環境変数でも渡す（Azure と同じ形）。旧名の環境変数の別名は、再配布の対象に旧名を読む版が無くなってから外す。Secrets（`PLY_ANDROID_*`・`PLY_AUTO_RELEASE_APP_PRIVATE_KEY`）はこの切り替えの対象外で、旧名のまま読む。
+
+Windowsのハードウェア証明書は、署名用端末で `PLEIAD_WINDOWS_SIGNING=store` と証明書のthumbprint `PLEIAD_WIN_CERTIFICATE_SHA1` を指定する。
 Windows証明書ストアに秘密鍵へのアクセスを持つ証明書・プロバイダーが必要。GitHubの標準runnerへUSBトークンを持ち込むフローは含まない。
 契約前に Microsoft Artifact Signing の対象地域と申請者の区分を確認する。
 対象外の場合は、その所在地・区分に対応する認証局のハードウェア署名を選ぶ。PFXは利用できる既存契約向けで、秘密鍵の書き出しを前提に新規契約しない。
 AzureにはCertificate Profile Signerの権限とPublic Trustプロファイルを用意し、発行元名を証明書に合わせる。
 現実の資格情報をコード・CLI引数・成果物・アプリに埋め込まない。CI用の書き込みトークンを利用者へ配らない。
-証明書が未設定の場合に、未署名で公開へ進むフォールバックはない。無署名は `PLY_WINDOWS_SIGNING=none` を明示したときだけ。
+証明書が未設定の場合に、未署名で公開へ進むフォールバックはない。無署名は `PLEIAD_WINDOWS_SIGNING=none` を明示したときだけ。
 
 1. 「正式版を切る手順」で版とタグを準備する。同じタグを別の公開処理で二重に配布しない。
 2. `Desktop signed release` をそのタグ・対象OS・初期配信率で実行する。

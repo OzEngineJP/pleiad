@@ -99,14 +99,14 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.PLY_ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.PLY_ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.PLY_ANDROID_KEY_PASSWORD }}
-          CERT_SHA256: ${{ vars.PLY_ANDROID_CERT_SHA256 }}
+          CERT_SHA256: ${{ vars.PLEIAD_ANDROID_CERT_SHA256 }}
         run: |
           missing=""
           [ -n "$KEYSTORE_BASE64" ] || missing="$missing secrets.PLY_ANDROID_KEYSTORE_BASE64"
           [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing secrets.PLY_ANDROID_KEYSTORE_PASSWORD"
           [ -n "$KEY_ALIAS" ] || missing="$missing secrets.PLY_ANDROID_KEY_ALIAS"
           [ -n "$KEY_PASSWORD" ] || missing="$missing secrets.PLY_ANDROID_KEY_PASSWORD"
-          [ -n "$CERT_SHA256" ] || missing="$missing vars.PLY_ANDROID_CERT_SHA256"
+          [ -n "$CERT_SHA256" ] || missing="$missing vars.PLEIAD_ANDROID_CERT_SHA256"
           if [ -n "$missing" ]; then
             echo "::error::Android signing is not configured. Empty:$missing (docs/android-releases.md)"
             exit 1
@@ -127,7 +127,7 @@ jobs:
       - name: Verify signature
         if: steps.version.outputs.skip != 'true'
         env:
-          EXPECTED_SHA256: ${{ vars.PLY_ANDROID_CERT_SHA256 }}
+          EXPECTED_SHA256: ${{ vars.PLEIAD_ANDROID_CERT_SHA256 }}
         run: |
           apk=mobile/android/app/build/outputs/apk/release/app-release.apk
           [ -f "$apk" ] || { echo "::error::$apk was not built (unsigned?)"; exit 1; }
@@ -137,7 +137,7 @@ jobs:
           actual=$(norm "$(grep -m1 'certificate SHA-256 digest' "$RUNNER_TEMP/certs.txt" | sed 's/.*: //')")
           expected=$(norm "$EXPECTED_SHA256")
           if [ -z "$expected" ]; then
-            echo "::error::vars.PLY_ANDROID_CERT_SHA256 is empty"
+            echo "::error::vars.PLEIAD_ANDROID_CERT_SHA256 is empty"
             exit 1
           fi
           if [ "$actual" != "$expected" ]; then
