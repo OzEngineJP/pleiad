@@ -44,7 +44,17 @@ export type LayoutProps = {
   saveOptions: (property: Property & { options: Option[] }, options: Option[]) => Promise<unknown>;
   reportError: (message: string) => void;
   reorderColumn: (propertyId: string, to: number) => Promise<unknown>;
+  /** The rows in the order they are on screen (groups, then the tree; closed parents' children skipped). Reported as the layout changes. */
+  onOrder?: (ids: string[] | undefined) => void;
 };
+
+function useReportOrder(onOrder: LayoutProps['onOrder'], ids: string[]) {
+  const key = JSON.stringify(ids);
+  useEffect(() => {
+    onOrder?.(JSON.parse(key) as string[]);
+    return () => onOrder?.(undefined);
+  }, [key, onOrder]);
+}
 
 function visibleFields(data: ViewData) {
   const byId = new Map(fields(data.database, data.view).map(property => [property.id, property]));
@@ -228,11 +238,12 @@ function WidthHandle({ property, width, onPreview, onSave }: {
     }}><span aria-hidden="true" /></DatabaseButton>;
 }
 
-function Table({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn }: LayoutProps) {
+function Table({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn }: LayoutProps) {
   const capabilities = useCapabilities();
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
   const closed = useClosed();
+  useReportOrder(onOrder, sections(data).flatMap(section => treeRows(data, section.rows, closed.closed).map(node => node.row.id)));
   // Inserting between rows and moving rows by hand keep to a flat list: with sub-items the order is the parents'
   const insert = !readOnly && !subItemsField(data) && !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
   const rowsReorderable = insert;
@@ -448,7 +459,7 @@ function boardLanes(data: ViewData, property: Property, cards: ViewRow[], parent
   return [...lanes.values()].filter(lane => lane.parent || lane.rows.length).concat(unset.rows.length ? [unset] : []);
 }
 
-function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow, client, saveOptions, reportError }: LayoutProps) {
+function Board({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow, client, saveOptions, reportError }: LayoutProps) {
   const property = groupingField(data);
   const canMove = !readOnly && property?.kind === 'select';
   const [dragging, setDragging] = useState<ViewRow>();
@@ -468,6 +479,10 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   const closed = useClosed();
   const laneField = fields(data.database, data.view).find(item => item.id === data.view.settings.groupBy && item.id !== property?.id);
   const lanes = laneField && boardLanes(data, laneField, groups.flatMap(section => section.rows), parents);
+  useReportOrder(onOrder, lanes
+    ? lanes.flatMap(lane => [...(lane.parent ? [lane.parent.id] : []),
+      ...(closed.closed.has(lane.key) ? [] : groups.flatMap(section => section.rows.filter(row => lane.rows.includes(row)).map(row => row.id)))])
+    : groups.flatMap(section => section.rows.map(row => row.id)));
   const laneMovable = laneField && !readOnly && (laneField.kind === 'select' || laneField.id === sub?.id);
   const status = statusField(data.database, data.view);
   const rowsById = new Map(data.rows.map(row => [row.id, row]));
@@ -629,9 +644,10 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   </div>;
 }
 
-function List({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
+function List({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
   const closed = useClosed();
   const sub = subItemsField(data);
+  useReportOrder(onOrder, sections(data).flatMap(section => treeRows(data, section.rows, closed.closed).map(node => node.row.id)));
   return <div className="workspace-db-list">
     {sections(data).map(section => <section key={JSON.stringify(section.group?.value ?? null)}>
       {section.label && <h3>{section.label}</h3>}
