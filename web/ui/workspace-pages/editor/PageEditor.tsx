@@ -34,6 +34,7 @@ export type DatabaseTarget = { databaseId: string; viewId?: string };
 export type DatabaseBlockProps = {
   client: WorkspaceClient; pageId: string; blockId: string;
   display?: 'inline' | 'linked' | 'full';
+  focusTitle?: boolean; onTitleFocused?: () => void;
   onOpenDatabase: (target: DatabaseTarget) => void; renderRowPage: RowPage;
   /** Deletes a row (the page list's delete with the "元に戻す" notice). Absent where the person cannot delete. */
   onDeleteRow?: (rowId: string) => void;
@@ -137,6 +138,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
   const canRetry = useStore(store, state => retryable(state, id, state.creatingUnder[id]));
   const titleFocus = useStore(store, state => state.focusTitle === id);
+  const focusedTitleId = useStore(store, state => state.focusTitle);
   const comments = useStore(store, state => state.comments[id] ?? noComments);
   // The other people who have this page open (live pages only), and where each is editing
   const peers = useStore(store, state => state.presence[id]) ?? noPeers;
@@ -272,7 +274,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       const next = value.slice(0, from) + value.slice(to);
       const active = doc.blocks.find(block => block.attrs?.blockId === field.blockId);
       if (!next && active?.type === 'paragraph' && segments(active).length === 1
-        && !['childPage', 'databaseView'].includes(choice)) replace = field.blockId;
+        && choice !== 'childPage') replace = field.blockId;
       else {
         field.element.textContent = next;
         void store.writeText(id, field, next);
@@ -280,9 +282,12 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       before = after(field.blockId);
     }
     setMenu(undefined);
-    if (choice === 'childPage' || choice === 'databaseView') {
-      const child = store.create(id, choice === 'databaseView', choice === 'databaseView', before);
+    if (choice === 'childPage') {
+      const child = store.create(id, false, false, before);
       open([child.id]);
+    } else if (choice === 'databaseView') {
+      store.create(id, true, true, before);
+      if (replace) void store.edit(id, () => [{ type: 'delete', blockId: replace }]);
     } else if (choice === 'linked') {
       setLinks({ anchor, before, replace });
     } else if (choice === 'image' || choice === 'file') {
@@ -478,6 +483,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         const database = pages.find(page => page.id === attrs.databaseId);
         return Database
           ? <Database client={client} pageId={id} blockId={blockId} display={attrs.display}
+            focusTitle={focusedTitleId === attrs.databaseId} onTitleFocused={() => store.setState({ focusTitle: undefined })}
             onOpenDatabase={({ databaseId, viewId }) => open(viewId ? [databaseId, viewId] : [databaseId])}
             renderRowPage={renderRowPage} onDeleteRow={onDelete} />
           : <Button type="button" className="wp-page-link" disabled={!attrs.databaseId}
