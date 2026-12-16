@@ -15,6 +15,7 @@ import { approvalApps, approvalHeading, lockWaitBox } from '../../web/computer-u
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { PresentContents } from '../../web/ui/history/PresentCard';
+import { PRESENT_PRESS_BYTES, PRESENT_PRESS_PIXELS, pressReason } from '../../web/present-lazy.mjs';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
 import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
 import { createHistoryActions } from '../../web/history-actions.mjs';
@@ -1106,10 +1107,10 @@ test('many large originals stay as a name, a size and buttons, fetching no body 
     expect(views[0].container.textContent).toContain('400 MB');
     // Over the limit is rounded up, so 500,000,001 bytes never reads as the 500 MB limit itself
     expect(views[16].container.textContent).toContain('500.1 MB');
-    expect(within(views[16].container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
+    expect(within(views[16].container).queryByRole('button', { name: t('timeline.present.preview') })).toBeNull();
     expect(within(views[16].container).getByRole('button', { name: t('timeline.present.save') })).toBeTruthy();
-    // A PDF is not drawn as text in the timeline: no show button, only the save button
-    expect(within(views[17].container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
+    // A PDF is never drawn in the timeline: a row with a preview button, nothing fetched
+    expect(within(views[17].container).getByRole('button', { name: t('timeline.present.preview') })).toBeTruthy();
     // Save starts the browser download of the original (shared download() in web/file-actions.mjs), fetching nothing itself
     const saved: { href: string | null, name: string, inPage: boolean }[] = [];
     clickLink.mockImplementation(function (this: HTMLAnchorElement) {
@@ -1122,15 +1123,11 @@ test('many large originals stay as a name, a size and buttons, fetching no body 
     expect(document.querySelectorAll('a[download]').length).toBe(0);
     expect(fetchBody).not.toHaveBeenCalled();
 
-    fireEvent.click(within(views[8].container).getByRole('button', { name: t('timeline.present.show') }));
-    await within(views[8].container).findByText('Shown source');
+    // The preview button opens the preview first, and only then is the original read
+    fireEvent.click(within(views[8].container).getAllByRole('button', { name: t('timeline.present.preview') })[0]);
+    await waitFor(() => expect(document.body.textContent).toContain('Shown source'));
     expect(fetchBody).toHaveBeenCalledTimes(1);
     expect(String((fetchBody.mock.calls[0] as unknown[])[0])).toBe(`/present-body?sessionId=present-test&id=${large[8].id}`);
-    fireEvent.click(within(views[0].container).getByRole('button', { name: t('timeline.present.show') }));
-    await waitFor(() => expect(views[0].container.querySelector('img')?.getAttribute('src'))
-      .toBe(`/present-body?sessionId=present-test&id=${large[0].id}`));
-    expect(document.querySelectorAll('img[src]').length).toBe(1);
-    expect(fetchBody).toHaveBeenCalledTimes(1);
 
     // Small originals keep the previous look: a text original is read as text, a binary host file is the omitted note
     const small = render(<PresentContents event={original(40, 'text', { type: 'text', mime: 'text/plain', size: 64 })}
@@ -1143,7 +1140,7 @@ test('many large originals stay as a name, a size and buttons, fetching no body 
     const excerpt = render(<PresentContents event={{ ...original(42, 'file', { type: 'text', mime: 'text/plain', size: 400_000_000 }), content: 'Kept excerpt' }}
       card={document.createElement('figure')} />);
     await excerpt.findByText('Kept excerpt');
-    expect(within(excerpt.container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
+    expect(within(excerpt.container).queryByRole('button', { name: t('timeline.present.preview') })).toBeNull();
     expect(fetchBody).toHaveBeenCalledTimes(2);
   } finally {
     clickLink.mockRestore();
@@ -1410,4 +1407,168 @@ test('history actions keep the existing transport payloads and request options',
     ['skipShell', { sessionId: 'session', runId: 'run', skip: false }],
     ['authCancel', { backend: 'codex' }],
   ]);
+});
+
+test('the timeline shows small originals in place and keeps only larger ones as a button row (one table of limits)', () => {
+  const file = (type: string, size: number, extra: Record<string, unknown> = {}) => ({ file: { type, size, store: 'upload', ...extra } });
+  const KB = 1024;
+  expect(PRESENT_PRESS_BYTES).toEqual({ image: 512 * KB, html: 256 * KB, markdown: 64 * KB, code: 16 * KB, text: 16 * KB, table: 16 * KB });
+  expect(PRESENT_PRESS_PIXELS).toBe(4_000_000);
+  expect(pressReason(file('image', 512 * KB))).toBeNull();
+  expect(pressReason(file('image', 512 * KB + 1))).toBe('size');
+  expect(pressReason(file('image', 1000, { pixels: { width: 2000, height: 2000 } }))).toBeNull();
+  expect(pressReason(file('image', 1000, { pixels: { width: 2001, height: 2000 } }))).toBe('size');
+  expect(pressReason(file('html', 256 * KB))).toBeNull();
+  expect(pressReason(file('html', 256 * KB + 1))).toBe('size');
+  expect(pressReason(file('markdown', 64 * KB + 1))).toBe('size');
+  expect(pressReason(file('code', 16 * KB))).toBeNull();
+  expect(pressReason(file('code', 16 * KB + 1))).toBe('size');
+  // Video and PDF are always a button; unknown size is a button; over 500 MB is save-only
+  expect(pressReason(file('video', 10))).toBe('type');
+  expect(pressReason(file('pdf', 10))).toBe('type');
+  expect(pressReason({ file: { type: 'image', store: 'upload' } })).toBe('unknown');
+  expect(pressReason(file('image', 500_000_001, { tooLarge: true }))).toBe('tooLarge');
+  // A record without original information keeps today's look
+  expect(pressReason({ kind: 'image', dataUri: 'data:image/png;base64,AA' })).toBeNull();
+});
+
+test('a small original is drawn in place with hover tools and opens the preview from the card', async () => {
+  const fetchBody = vi.fn(async () => new Response('<p>Small page</p>'));
+  vi.stubGlobal('fetch', fetchBody);
+  try {
+    const card = document.createElement('figure');
+    const event = { id: '00000000-0000-4000-8000-000000000050', kind: 'html', caption: 'Small', path: 'D:/work/small.html', lazy: { sessionId: 'present-test' },
+      file: { name: 'small.html', type: 'html', mime: 'text/html', size: 2000, store: 'upload', sha256: 'a'.repeat(64) } };
+    const view = render(<PresentContents event={event} card={card} />);
+    expect(card.classList.contains('present-inline')).toBe(true);
+    expect(card.classList.contains('present-press')).toBe(false);
+    const tools = view.container.querySelector('.present-hover-tools') as HTMLElement;
+    expect(tools).toBeTruthy();
+    expect(within(tools).getByRole('button', { name: t('timeline.present.openPreview') })).toBeTruthy();
+    expect(within(tools).getByRole('button', { name: t('timeline.present.copy') })).toBeTruthy();
+    fireEvent.click(view.container.querySelector('.present-body') as HTMLElement);
+    await waitFor(() => expect(document.querySelector('dialog.present-preview-dialog')).toBeTruthy());
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+// 実データの記録はほぼ全部が file を持たない旧い形で、大きい本文・画像は lazy の印のまま届く（web/history-sync.mjs の stubPresent）
+test('a record without file opens its lazy image, lazy text and plain small content in the preview', async () => {
+  const bodies: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    bodies.push(String(url));
+    return new Response(String(url).includes('field=content') ? '# Legacy heading\n\nLegacy body text' : 'image-bytes');
+  }));
+  const open = (event: Record<string, unknown>) => {
+    const view = render(<PresentContents event={event} card={document.createElement('figure')} />);
+    fireEvent.click(view.container.querySelector('.present-body') as HTMLElement);
+    return view;
+  };
+  try {
+    // A large image kept as lazy.dataUri: the preview reads /present-body?…&i=…&field=dataUri
+    open({ kind: 'image', caption: 'Old image', lazy: { sessionId: 'present-test', i: 3, dataUri: 90_000 } });
+    const image = await waitFor(() => {
+      const found = document.querySelector('dialog.present-preview-dialog img.present-viewer-image') as HTMLImageElement | null;
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(image.getAttribute('src')).toContain('/present-body?sessionId=present-test&i=3&field=dataUri');
+    expect(document.body.textContent).not.toContain(t('timeline.present.badImage'));
+    cleanup();
+
+    // A large text kept as lazy.content (a markdown note): the preview shows the body, not a blank
+    open({ kind: 'text', caption: 'Old note', path: 'D:/work/old-note.md', lazy: { sessionId: 'present-test', i: 4, content: 90_000 } });
+    await waitFor(() => expect(document.querySelector('dialog.present-preview-dialog')?.textContent).toContain('Legacy body text'));
+    expect(bodies.some(url => url.startsWith('/present-body?sessionId=present-test&i=4&field=content'))).toBe(true);
+    cleanup();
+
+    // A large html kept as lazy.content
+    open({ kind: 'html', caption: 'Old page', lazy: { sessionId: 'present-test', i: 5, content: 90_000 } });
+    await waitFor(() => expect(document.querySelector('dialog.present-preview-dialog iframe.present-viewer-html')?.getAttribute('srcdoc')).toContain('Legacy body text'));
+    cleanup();
+
+    // Small content the record carries itself is used as it is, with nothing fetched for it
+    bodies.length = 0;
+    open({ kind: 'text', caption: 'Small note', content: 'Direct small text' });
+    await waitFor(() => expect(document.querySelector('dialog.present-preview-dialog')?.textContent).toContain('Direct small text'));
+    cleanup();
+    open({ kind: 'image', caption: 'Small image', dataUri: 'data:image/png;base64,AAAA' });
+    await waitFor(() => expect(document.querySelector('dialog.present-preview-dialog img.present-viewer-image')?.getAttribute('src')).toBe('data:image/png;base64,AAAA'));
+    expect(bodies).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('a visualization over the press limit keeps its frame and tools instead of a button-only row', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>Large chart</p>')));
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  try {
+    const card = document.createElement('figure');
+    const event = { id: '00000000-0000-4000-8000-000000000060', kind: 'visualization', caption: 'Large chart', path: 'D:/work/large-chart.html', lazy: { sessionId: 'present-test' },
+      file: { name: 'large-chart.html', type: 'html', mime: 'text/html', size: 300_000, store: 'blob', sha256: 'b'.repeat(64) } };
+    expect(pressReason(event)).toBe('size');
+    const view = render(<PresentContents event={event} card={card} />);
+    expect(card.classList.contains('present-press')).toBe(false);
+    expect(card.classList.contains('present-managed')).toBe(true);
+    expect(view.container.querySelector('.present-large-row')).toBeNull();
+    expect(within(view.container).queryByRole('button', { name: t('timeline.present.preview') })).toBeNull();
+    expect(view.container.querySelector('.present-hover-tools.visualize-tools')).toBeTruthy();
+    expect(within(view.container).getByRole('button', { name: t('timeline.present.open') })).toBeTruthy();
+    await waitFor(() => expect(view.container.querySelector('iframe')).toBeTruthy());
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('the button-only row is not a button itself: the preview button inside is the one control', () => {
+  const card = document.createElement('figure');
+  const event = { id: '00000000-0000-4000-8000-000000000061', kind: 'text', caption: 'Big log', lazy: { sessionId: 'present-test' },
+    file: { name: 'big.log', type: 'text', mime: 'text/plain', size: 400_000, store: 'upload', sha256: 'c'.repeat(64) } };
+  const view = render(<PresentContents event={event} card={card} />);
+  const row = view.container.querySelector('.present-large-row') as HTMLElement;
+  expect(row).toBeTruthy();
+  expect(row.getAttribute('role')).toBeNull();
+  expect(row.getAttribute('tabindex')).toBeNull();
+  const buttons = within(row).getAllByRole('button', { name: t('timeline.present.preview') });
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0].tagName).toBe('BUTTON');
+  fireEvent.click(buttons[0]);
+  expect(document.querySelector('dialog.present-preview-dialog')).toBeTruthy();
+});
+
+test('the phone full screen scrolls long text vertically and keeps pinch and pull-to-close for images only', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('Long body line')));
+  const open = (event: Record<string, unknown>) => {
+    const view = render(<PresentContents event={event} card={document.createElement('figure')} />);
+    fireEvent.click(view.container.querySelector('.present-body') as HTMLElement);
+  };
+  const stage = () => document.querySelector('.present-mobile-viewer .present-mobile-stage') as HTMLElement;
+  try {
+    open({ kind: 'text', caption: 'Long text', content: 'Long body line' });
+    await waitFor(() => expect(stage()).toBeTruthy());
+    expect(stage().classList.contains('scroll')).toBe(true);
+    // The finger is left to the page's vertical scrolling: touchmove is not cancelled
+    expect(fireEvent.touchMove(stage(), { touches: [{ clientX: 10, clientY: 40 }] })).toBe(true);
+    cleanup();
+
+    open({ kind: 'image', caption: 'Photo', dataUri: 'data:image/png;base64,AAAA' });
+    await waitFor(() => expect(stage()).toBeTruthy());
+    expect(stage().classList.contains('scroll')).toBe(false);
+    expect(fireEvent.touchMove(stage(), { touches: [{ clientX: 10, clientY: 40 }] })).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('a visualization gets the same hover tools but no widen button and does not open on press', () => {
+  const card = document.createElement('figure');
+  const event = { kind: 'visualization', caption: 'Chart', content: '<p>chart</p>', path: 'D:/work/chart.html' };
+  const view = render(<PresentContents event={event} card={card} />);
+  expect(view.container.querySelector('.visualize-widen')).toBeNull();
+  expect(view.container.querySelector('.present-hover-tools.visualize-tools')).toBeTruthy();
+  fireEvent.click(view.container.querySelector('.present-body') as HTMLElement);
+  expect(document.querySelector('dialog.present-preview-dialog')).toBeNull();
 });

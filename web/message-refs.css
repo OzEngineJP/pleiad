@@ -52,7 +52,6 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 /* 畳みの枠（overflow:hidden）の中なので、図は枠の幅に合わせ、はみ出す飾り（負の余白・外側の輪・広げる）は付けない */
 .msg-ref .ref-presents .present-visualization.visualize-seamless{margin:0}
 .msg-ref .ref-presents .present-visualization.visualize-seamless:is(:hover,:focus-within,.point){box-shadow:none}
-:is(.col-lane,#thread .mw-body) .msg-ref .present-tools .visualize-widen{display:none}
 /* 畳みのシェブロンの面はカードの面の 1 段上 */
 .msg-ref .fold-btn:hover,.msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-2)}
 .m.user .msg-ref .fold-btn:hover,.m.user .msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn,

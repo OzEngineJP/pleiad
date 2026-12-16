@@ -396,9 +396,9 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   await deliver({ type: 'channelPost', channelId: ch.id, op: 'edit', post: { ...turnA, presents: [{ kind: 'visualization', caption: 'p95 の推移', content: viz }], editedAt: Date.now() } });
   await page.locator('#chThread .post-presents .present-visualization').waitFor();
   check(await page.locator('#chThread .post-presents .present-visualization iframe').count() === 1 && await page.locator('dialog[open]').count() === 0, 'a visualization is drawn inline in the thread (no modal)');
-  // カードの道具は「広げる」「ページで開く」「このファイルの操作（⋮）」の 3 つ（旧: 「ブラウザーで開く」1 つ）
+  // カードの道具は「ページで開く」「コピー」「このファイルの操作（⋮）」（「広げる」は無くした）
   const vizTools = await page.locator('#chThread .post-presents .present-visualization button').evaluateAll((nodes) => nodes.map((n) => n.className.split(' ').find((c) => c.startsWith('visualize-'))));
-  check(vizTools.join() === 'visualize-widen,visualize-open,visualize-menu', 'the visualization card has the expand, open-as-page and file-menu tools', vizTools);
+  check(vizTools.join() === 'visualize-open,visualize-copy,visualize-menu', 'the visualization card has the open-as-page, copy and file-menu tools', vizTools);
 
   // ================================================================ ✕ → 流れが全幅に戻る
   await page.locator('#chThread .th-close').click();

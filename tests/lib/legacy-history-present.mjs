@@ -137,11 +137,7 @@ export function renderPresent(ev) {
         controls.append(b);
         return b;
       };
-      // 「広げる / 元の幅に戻す」はその場で広げるだけ（列の幅を越えて本文の領域の右端まで。web/visualize-widen.mjs）。
       // 「ページで開く」は別のボタン: 会話の Chrome のタブへ、無ければ右の欄へ映す（狭い画面は右の欄）
-      card.classList.add('visualize-widen-able');
-      tool('<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4"/></svg>',
-        t('timeline.present.widen'), 'visualize-widen');
       const open = tool(panelIcon, t('timeline.present.open'), 'visualize-open');
       open.addEventListener('click', event => {
         if (openVisualizationTab(e.bundle, open, e.caption ?? '', e.path)) { event.stopImmediatePropagation(); return; }

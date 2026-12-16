@@ -68,10 +68,7 @@ async page => {
       configureIsolatedOrigin({ port:8125 });
       const bundle = { hash:'a'.repeat(64), entry:'index.html', htmlOnly:true, reason:'legacy' };
       const card = projectTool.present({ kind:'visualization', caption:'グラフ', content:'<p>グラフ</p>', bundle, path:'D:/work/chart.html' }, false); log.append(card);
-      card.querySelector('.visualize-widen').click(); await tick();
-      check(card.classList.contains('visualize-widened'), 'widen expands in conversation');
-      card.querySelector('.visualize-widen').click(); await tick();
-      check(!card.classList.contains('visualize-widened'), 'widen restores the width');
+      check(!card.querySelector('.visualize-widen'), 'no widen action on the visualization card');
       card.querySelector('.visualize-open').click(); await tick();
       const openViz = state.calls.filter(([name]) => name === 'openTab').at(-1)?.[1];
       check(openViz?.kind === 'file' && openViz.viz?.hash === bundle.hash && openViz.viz.entry === 'index.html'
