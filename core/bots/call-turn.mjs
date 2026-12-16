@@ -34,11 +34,15 @@ const SHORT_REPLY = 200;
 const RECORD_NAME = 'Task record';
 const clean = text => String(text ?? '').replace(/https?:\/\/\S+/g, '').replace(/[`*_#>[\]]/g, '').replace(/\s+/g, ' ').trim();
 
+// 引用を始める記号の直後の印は、印そのものの説明として依頼にしない。
+const QUOTE_OPEN = '`「『"“';
+
 function taskMarkerAt(source, before = '') {
   for (let search = 0;;) {
     const at = source.indexOf(MARK_START, search);
     if (at < 0) return -1;
-    if ((at ? source[at - 1] : before) !== '`') return at;
+    const prev = at ? source[at - 1] : before;
+    if (!prev || !QUOTE_OPEN.includes(prev)) return at;
     search = at + MARK_START.length;
   }
 }

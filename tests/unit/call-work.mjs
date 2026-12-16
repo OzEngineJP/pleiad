@@ -20,6 +20,9 @@ export default async function (t) {
   t.ok('印が無い・題が空なら依頼にしない', !splitTaskMarker('Hi there') && !splitTaskMarker('Hi [[task]]\n'));
   const incident = '形式検証は、モデルが決まった書き方や印を守れているかを自動で確かめるチェックのことです。今回で言えば、`[[task]]` の印が正しく書かれているかを見るものです。';
   t.ok('バッククォートに続く印は説明として依頼にしない', !splitTaskMarker(incident));
+  for (const quoted of ['「[[task]]」って印を付けて、一行で依頼を書いてるよ。', 'たとえば「[[task]] 会議の日程を確認」みたいな形だね。', '『[[task]] 題』と書く。', 'He wrote "[[task]] Title" once.', 'He wrote “[[task]] Title” once.']) {
+    t.ok(quoted + ' は説明として依頼にしない', !splitTaskMarker(quoted));
+  }
   const mixed = splitTaskMarker('`[[task]]` の印のことです。確認します。[[task]] 会議の日程を確認する\nOK');
   t.ok('説明の後にある本物の印だけを依頼にする', mixed?.before === '`[[task]]` の印のことです。確認します。'
     && mixed.title === '会議の日程を確認する' && mixed.text === 'OK');
@@ -63,6 +66,7 @@ export default async function (t) {
           if (prompt.endsWith('Default')) chunks = ['[[task]] Default job'];
           if (prompt.endsWith('Empty')) chunks = ['Hello [[task]]\n'];
           if (prompt.endsWith('ExplainMark')) chunks = ['形式検証は、モデルが決まった書き方や印を守れているかを自動で確かめるチェックのことです。今回で言えば、`', '[[ta', 'sk]]` の印が正しく書かれているかを見るものです。'];
+          if (prompt.endsWith('ExplainQuoted')) chunks = ['たとえば「', '[[ta', 'sk]] 会議の日程を確認」みたいな形だね。'];
           if (prompt.endsWith('ExplainThenDelegate')) chunks = ['`[[task]]` の印のことです。確認します。[[task]] 会議の日程を確認する\nOK.'];
           if (prompt.endsWith('Status')) chunks = ['Working on it.'];
           return new Response(chunks.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n').join('') + 'data: [DONE]\n');
@@ -250,6 +254,11 @@ export default async function (t) {
       await say('ExplainMark');
       t.ok('印の説明は欠片が分かれても依頼にせず最後まで読む', posts.length === explainPosts
         && events.slice(explainEvents).join('|') === incident);
+
+      const quotedPosts = posts.length, quotedEvents = events.length;
+      await say('ExplainQuoted');
+      t.ok('かぎ括弧に続く印も欠片が分かれて届いて依頼にせず最後まで読む', posts.length === quotedPosts
+        && events.slice(quotedEvents).join('|') === 'たとえば「[[task]] 会議の日程を確認」みたいな形だね。');
 
       const mixedPosts = posts.length, mixedEvents = events.length;
       await say('ExplainThenDelegate');
