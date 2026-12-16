@@ -33,8 +33,8 @@ function Thumb({ rows, onOpen }: { rows: Group['rows']; onOpen: () => void }) {
   const pictured = rows.find(({ c }) => c.thumb);
   const first = rows[0].c;
   const marks = rows.filter(({ c }) => c.kind === 'lines' || (pictured && (first.fileKind !== 'pdf' || c.page === pictured.c.page)));
-  return <Button className="th" tabIndex={-1} aria-hidden="true" onClick={onOpen}>
-    <span className={`pic${pictured ? '' : ' none'}`}>
+  return <Button className="pv-th" tabIndex={-1} aria-hidden="true" onClick={onOpen}>
+    <span className="pv-pic">
       {pictured ? <img src={pictured.c.thumb} alt="" draggable={false} /> : <PvIcon name={kindIcon(first.fileKind)} />}
       {marks.map(({ c, n }) => {
         if (c.kind === 'lines') {
@@ -42,14 +42,14 @@ function Thumb({ rows, onOpen }: { rows: Group['rows']; onOpen: () => void }) {
           const top = ((c.l1 ?? 1) - 1) / total * 100;
           const height = Math.max(LINE_MIN, ((c.l2 ?? c.l1 ?? 1) - (c.l1 ?? 1) + 1) / total * 100);
           return <span key={c.id}>
-            <span className="mini-area" style={{ left:LINE_SIDE, right:LINE_SIDE, top:`${top}%`, height:`${height}%` }} />
-            <span className="mini-pin tag" style={{ left:`calc(100% - ${LINE_SIDE})`, top:`${top + height / 2}%` }}>{n}</span>
+            <span className="pv-mini-area" style={{ left:LINE_SIDE, right:LINE_SIDE, top:`${top}%`, height:`${height}%` }} />
+            <span className="pv-mini-pin pv-tag" style={{ left:`calc(100% - ${LINE_SIDE})`, top:`${top + height / 2}%` }}>{n}</span>
           </span>;
         }
         const area: CSSProperties = { left:pct(c.x), top:pct(c.y), width:pct(c.w), height:pct(c.h) };
         return <span key={c.id}>
-          {c.kind === 'area' && <span className="mini-area" style={area} />}
-          <span className="mini-pin tag" style={{ left:pct(c.x), top:pct(c.y) }}>{n}</span>
+          {c.kind === 'area' && <span className="pv-mini-area" style={area} />}
+          <span className="pv-mini-pin pv-tag" style={{ left:pct(c.x), top:pct(c.y) }}>{n}</span>
         </span>;
       })}
     </span>
@@ -65,23 +65,23 @@ export function CommentTray({ scope, onOpen }: { scope: string | null; onOpen: (
     event.preventDefault();
     open(c);
   };
-  return <div className="c-atoms" role="group" aria-label={t('preview.comment.tray')}>
-    {groupsOf(list).map(({ file, name, rows }) => <div key={file} className="c-atom">
+  return <div className="pv-c-atoms" role="group" aria-label={t('preview.comment.tray')}>
+    {groupsOf(list).map(({ file, name, rows }) => <div key={file} className="pv-c-atom">
       <Thumb rows={rows} onOpen={() => open(rows[0].c)} />
-      <div className="bd">
-        <div className="hd">
+      <div className="pv-bd">
+        <div className="pv-hd">
           <PvIcon name={kindIcon(rows[0].c.fileKind)} />
           <span>{name}</span>
-          <Button className="btn btn-icon x" title={t('preview.comment.removeFile', { name })} aria-label={t('preview.comment.removeFile', { name })}
+          <Button className="btn btn-icon pv-x" title={t('preview.comment.removeFile', { name })} aria-label={t('preview.comment.removeFile', { name })}
             onClick={() => commentsRemoveFile(scope, file)}>
             <PvIcon name="close" />
           </Button>
         </div>
-        {rows.map(({ c, n }) => <div key={c.id} className="c-row" role="button" tabIndex={0}
+        {rows.map(({ c, n }) => <div key={c.id} className="pv-c-row" role="button" tabIndex={0}
           aria-label={t('preview.comment.open', { name, n })} onClick={() => open(c)} onKeyDown={onKey(c)}>
-          <span className="tag">{n}</span>
-          <span className={`tx${c.text ? '' : ' none'}`}>{c.text || t('preview.comment.noText')}</span>
-          <span className="wh">{whereShort(c, lang)}</span>
+          <span className="pv-tag">{n}</span>
+          <span className={`pv-tx${c.text ? '' : ' pv-tx-none'}`}>{c.text || t('preview.comment.noText')}</span>
+          <span className="pv-wh">{whereShort(c, lang)}</span>
         </div>)}
       </div>
     </div>)}

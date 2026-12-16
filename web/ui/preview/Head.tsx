@@ -50,6 +50,8 @@ type Props = {
   onCopy: () => void;
   more: (fold: number) => MenuItem[];
   win?: PreviewWindow;
+  /** 今の畳みの段（0〜3）。プレビューが一覧を右の欄にするか下のシートにするかに使う */
+  onFold?: (fold: number) => void;
 };
 
 type Open = { which: 'pct' | 'more' | 'tool1' | 'color'; anchor: OverlayAnchor; opener: HTMLElement };
@@ -77,7 +79,7 @@ const withKey = (label: string, key: string) => t('preview.withKey', { label, ke
 
 export function Head(props: Props) {
   const { kind, name, path, meta, where, view, views, onView, tool, temporary, onTool, color, onColor, marks, inkOff, onInk,
-    comments, zoom, onZoom, page, copyTitle, copied, onCopy, more, win } = props;
+    comments, zoom, onZoom, page, copyTitle, copied, onCopy, more, win, onFold } = props;
   const head = useRef<HTMLDivElement>(null);
   const [fold, setFold] = useState(0);
   const [open, setOpen] = useState<Open>();
@@ -103,7 +105,8 @@ export function Head(props: Props) {
     }
     node.dataset.fold = String(next);
     setFold(next);
-  }, [width, pct, views.length, page?.current, page?.count, comments.count, name, meta, where]);
+    onFold?.(next);
+  }, [width, pct, views.length, page?.current, page?.count, comments.count, name, meta, where, onFold]);
 
   const opener = (which: Open['which'], alignRight = false) => (event: MouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;

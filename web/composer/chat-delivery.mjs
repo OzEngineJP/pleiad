@@ -14,6 +14,8 @@ export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
 
   const sendFailures = new Map();
+  // 送りかけの発言（messageId）ごとに、送る直前に写したプレビューのコメントと書き込み。送信が成功した後に、送った分だけ消す
+  const sentPreviews = new Map();
 
   function paintFixableFailure(status, item) {
     const sid = ports.current;
@@ -250,16 +252,19 @@ export function createChatDelivery(ports) {
       ports.sys(t('compaction.agentManaged', { agent: ports.labelOf(ports.selectedBackend()) }));
       return;
     }
+    // 送る前の下書きを写しておく。送信が成功した後で、写した分だけを消す（送れなかったとき・送っている間に足した分は残す）
+    const sentPreview = compact ? null
+      : retry ? sentPreviews.get(pending?.messageId)
+      : target && ports.previewComments?.snapshot ? { scope: target, sent: ports.previewComments.snapshot(target) } : null;
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
     if (captured && !pending && !target && ports.draft.creationRequest
         && hostOrOwn(ports.draft.creationRequest.hostId) === hostOrOwn(ports.mainHostId?.())) {
       captured.creationRequest = ports.draft.creationRequest;
     }
     if (captured && !pending && ordered.length) ports.provisionalByMessage.set(captured.messageId, ordered.map(ports.provisionalPresent));
+    if (captured && !pending && sentPreview) sentPreviews.set(captured.messageId, sentPreview);
     // 押した瞬間に入力欄を空にする。送れなかった発言は入力欄へ戻さず、会話の中の吹き出しに残る（［再送する］は同じ発言を送り直す）
     if (captured && !retry) clearSentDraft(target, undefined, [], revision);
-    // コメントは文に入った。束とプレビューの札・えんぴつの書き込みを消す（送れなかったときは吹き出しの［再送する］が同じ文を送る）
-    if (captured && notes.length) ports.previewComments.clear(target);
     const acceptStart = performance.now();
     let sessionId = target;
     let createdSession;
@@ -316,6 +321,11 @@ export function createChatDelivery(ports) {
         if (cold && ports.plusHost) ports.renderSessions();
         const receipt = await sending;
         sessionId = receipt.sessionId;
+        // 送れた。送る前に写したコメントとえんぴつの書き込みだけを消す（送れなかったときは残し、［再送する］で送れたら消す）
+        if (sentPreview && ports.previewComments) {
+          ports.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
+          sentPreviews.delete(captured.messageId);
+        }
         // 新しい会話の最初の発言も、↑ の並びと入力欄の呼び出しに足す（会話があるときは押した瞬間に足した）
         if (!target && !retry && text.trim()) {
           const sent = ports.noteSent(sessionId, text);
@@ -329,7 +339,7 @@ export function createChatDelivery(ports) {
           clearSentDraft(sessionId, text, [], revision);
         } else {
           await chatSender.send({ ...input, sessionId });
-          if (notes.length) ports.previewComments.clear(target);
+          if (sentPreview && ports.previewComments) ports.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
         }
       }
       if (ports.current === sessionId) ports.$('settingsError').textContent = '';

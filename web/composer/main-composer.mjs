@@ -214,7 +214,7 @@ export function createMainComposer(ports) {
     ports.$('prompt').addEventListener('input', () => { chatRecall.input(); chatSuggestion.refresh(); });
     ports.$('prompt').addEventListener('focus', () => chatSuggestion.refresh());
     // プレビューで付けたコメントの束（web/ui/preview/CommentTray.tsx）。今の会話のものだけを出し、会話が替わると renderAttached（下書きを読み直す）から描き直す
-    const trayHost = document.getElementById('commentTray');
+    const trayHost = ports.$('commentTray');
     const commentTray = trayHost ? ports.mountCommentTray(trayHost, {
       scope: () => ports.current ?? null,
       open: (c) => ports.filePreview.open({ path: c.path, line: null }, null),

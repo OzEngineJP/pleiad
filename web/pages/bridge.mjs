@@ -17,6 +17,25 @@ function pageBinding() {
   if (typeof globalThis.plyPage === 'function') return globalThis.plyPage;
 }
 export const hosted = () => parent !== window || Boolean(pageBinding());
+// コメントの道具を出すか。束（CommentTray）はメインの入力欄の会話にしか無いので、ホストが知らせるまでは出さない（単体で開いたタブでも出さない）
+let commentsAllowed = false;
+/** @type {Set<() => void>} */
+const commentWatchers = new Set();
+/** @param {() => void} listener */
+export function watchComments(listener) { commentWatchers.add(listener); return () => { commentWatchers.delete(listener); }; }
+export const previewComments = () => commentsAllowed;
+// ホストの pleiad:env は読み込みの直後に届くことがあるので、initializeEnv を待たずに受け取る
+if (parent !== window) {
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.origin !== location.origin) return;
+    const allowed = event.data?.type === 'pleiad:env' ? event.data.env?.comments : undefined;
+    if (typeof allowed !== 'boolean' || allowed === commentsAllowed) return;
+    commentsAllowed = allowed;
+    for (const listener of commentWatchers) listener();
+  });
+  // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む
+  parent.postMessage({ type:'pleiad:env-wanted' }, location.origin);
+}
 export function followPageLink(event, href) {
   if (event.defaultPrevented || (event.button !== 0 && event.button !== 1) || parent === window) return;
   const url = new URL(href, location.href);

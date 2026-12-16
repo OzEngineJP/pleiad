@@ -31,6 +31,8 @@ type Props = {
   where: 'panel' | 'modal';
   /** 書き込みの下書きを分ける鍵（会話） */
   scope: string;
+  /** コメントの道具を出すか（既定は出す。コメントの束がある会話のプレビューだけで出す） */
+  comments?: boolean;
   view?: string;
   onView?: (view: string) => void;
   host: PreviewHost;
@@ -61,7 +63,7 @@ const SETTLE_TIME = 120;
 const WHEEL_ZOOM = .0025;
 const WHEEL_LINE = 16;
 const ANIM_TIME = 400;
-/** 札の横の欄の幅（preview.css の .note）と札からの間。右に収まらなければ左に置く */
+/** 札の横の欄の幅（preview.css の .pv-cnote）と札からの間。右に収まらなければ左に置く */
 const NOTE_ROOM = 300;
 const NOTE_GAP = 20;
 const NOTE_W = 268;
@@ -70,6 +72,8 @@ const NOTE_BACK = NOTE_W + 28;
 /** 一覧から選んだ札が端からこれより外なら真ん中へ動かす（横・縦） */
 const REVEAL_X = 40;
 const REVEAL_Y = 60;
+/** 狭い幅の一覧のシートが面の下を覆う割合（preview.css の .pv-clist.pv-sheet の高さと同じ） */
+const SHEET_COVER = .5;
 
 const pointIn = (element: Element, x: number, y: number) => {
   const box = element.getBoundingClientRect();
@@ -78,7 +82,7 @@ const pointIn = (element: Element, x: number, y: number) => {
 const typing = (target: EventTarget | null) => target instanceof HTMLElement
   && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-export function Preview({ file, where, scope, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
+export function Preview({ file, where, scope, comments = true, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
   /** 原文の無いもの（大きすぎる・バイナリ）はソースの表示を持たない（?view=source で開いても通常の表示に戻す） */
   const views = typeof file.text === 'string' ? viewsOf(file.kind) : [];
   const [localView, setLocalView] = useState(views[0] ?? 'render');
@@ -129,16 +133,23 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
 
   // ---- コメント（モック 03）。番号は会話の下書き全体の並び順 ----
   const allComments = useSyncExternalStore(commentsWatch, () => commentsGet(scope));
-  const commentable = !!scope && !none && !!file.path;
+  const commentable = comments && !!scope && !none && !!file.path;
   const lines = isLines(file.kind, view);
   const textLines = useMemo(() => lines ? (file.text ?? '').split(/\r?\n/) : [], [lines, file.text]);
   const [now, setNow] = useState(0);
   const [act, setAct] = useState<string>();
   const [drop, setDrop] = useState<string>();
   const [listOpen, setListOpen] = useState(false);
+  /** 見出しの畳みの段（0〜3）。段 3 と同じ境目で一覧を下のシートにする */
+  const [fold, setFold] = useState(0);
   const [reveal, setReveal] = useState<string>();
   const [cdraft, setCdraft] = useState<{ id: string; patch: Partial<PvComment> }>();
   const [liveC, setLiveC] = useState<{ lines: boolean; box: CommentBox }>();
+  const sheet = fold >= 3;
+  const sheetOpen = sheet && listOpen && commentable;
+  /** シートが面の下を覆う割合。送りと札の見え方の計算に使う */
+  const cover = useRef(0);
+  cover.current = sheetOpen ? SHEET_COVER : 0;
   const mineRows: CommentRow[] = allComments.map((c, index) => ({ c, n:index + 1 })).filter(row => row.c.file === file.id);
   const viewRows = mineRows.filter(row => row.c.view === view)
     .map(row => cdraft?.id === row.c.id ? { ...row, c:{ ...row.c, ...cdraft.patch } } : row);
@@ -180,11 +191,11 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   useEffect(() => () => clearTimeout(settleTimer.current), []);
 
   const set = useCallback((next: Geometry, animate = false) => {
-    geometry.current = { ...geometry.current, ...clampPan(next, picture, video) };
+    geometry.current = { ...geometry.current, ...clampPan(next, picture, video, next.H * cover.current) };
     apply(animate);
   }, [apply, picture, video]);
   const fit = useCallback((animate = false) => {
-    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, image, video) };
+    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, image, video, geometry.current.H * cover.current) };
     apply(animate);
   }, [apply, picture, image, video]);
 
@@ -409,7 +420,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       event.preventDefault();
     } else if (movable && cMark && cItem) {
       drag.current = { mode:'cmove', id:event.pointerId, cid:cItem.id, from:docPoint(event.clientX, event.clientY), item:cItem,
-        moved:false, pin:cMark.classList.contains('pin-b') };
+        moved:false, pin:cMark.classList.contains('pv-pin-b') };
       event.preventDefault();
     } else if (tool === 'select' && !space && event.button === 0 && handle && selected !== undefined && items[selected]?.t === 'rect') {
       drag.current = { mode:'resize', id:event.pointerId, index:selected, corner:handle.dataset.corner as Corner, item:items[selected] as InkRect };
@@ -594,7 +605,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (!node) return;
     function wheel(event: WheelEvent) {
       const g = geometry.current;
-      if (!g.ready || (event.target as Element).closest?.('.pv-over, .note')) return;
+      if (!g.ready || (event.target as Element).closest?.('.pv-over, .pv-cnote')) return;
       const unit = event.deltaMode === 1 ? WHEEL_LINE : 1;
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
@@ -603,7 +614,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
         return;
       }
       const dx = (event.shiftKey ? event.deltaY : event.deltaX) * unit, dy = (event.shiftKey ? 0 : event.deltaY) * unit;
-      const next = clampPan({ ...g, px:g.px - dx, py:g.py - dy }, picture, video);
+      const next = clampPan({ ...g, px:g.px - dx, py:g.py - dy }, picture, video, g.H * cover.current);
       if (Math.abs(next.px - g.px) < .5 && Math.abs(next.py - g.py) < .5) return;
       event.preventDefault();
       set({ ...next, fit:g.fit && next.px === g.px && next.py === g.py });
@@ -622,17 +633,20 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       setCdraft(undefined);
       return true;
     }
+    if (sheetOpen) { setListOpen(false); return true; }
     if (act) { setAct(undefined); return true; }
     if (selected !== undefined) { setSel(undefined); return true; }
     if (tool !== 'select') { setToolState('select'); return true; }
     return false;
-  }, [act, selected, tool]);
+  }, [act, selected, tool, sheetOpen]);
   useImperativeHandle(handle, () => ({ escape }), [escape]);
   const keys = useRef<(event: KeyboardEvent) => void>(() => {});
   keys.current = (event: KeyboardEvent) => {
     const node = root.current;
     const active = document.activeElement;
     if (!node || !(node.contains(active) || (where === 'panel' && (active instanceof HTMLBodyElement || !active)))) return;
+    // シートは一覧のひとことを書いている間も Esc で閉じられる（× と同じ）
+    if (event.key === 'Escape' && where === 'panel' && sheetOpen) { event.preventDefault(); escape(); return; }
     if (typing(event.target) || event.altKey) return;
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
@@ -699,11 +713,17 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (video && typeof c.t === 'number') media.current?.seek(c.t);
     const box = commentBox(c, frameOf());
     const sx = g.px + box.ax * g.z, sy = g.py + box.ay * g.z;
-    if (sx < REVEAL_X || sx > g.W - REVEAL_X || sy < REVEAL_Y || sy > g.H - REVEAL_Y)
-      set({ ...g, px:g.W / 2 - box.ax * g.z, py:g.H / 2 - box.ay * g.z, fit:false }, true);
+    // シートが開いているときは、シートの上に出ている所（面の上側）を真ん中にする
+    const shown = g.H * (1 - cover.current);
+    if (sx < REVEAL_X || sx > g.W - REVEAL_X || sy < REVEAL_Y || sy > shown - REVEAL_Y)
+      set({ ...g, px:g.W / 2 - box.ax * g.z, py:shown / 2 - box.ay * g.z, fit:false }, true);
     setAct(c.id);
     setReveal(undefined);
   }, [reveal, visible, view]);
+  // シートを閉じたら、覆いを外した端で止め直す
+  useEffect(() => {
+    if (!sheetOpen && geometry.current.ready) set(geometry.current);
+  }, [sheetOpen, set]);
   const closeNote = () => { setAct(undefined); stage.current?.focus(); };
   // 欄は札の右、入らなければ左、どちらにも入らない狭い画面では札の下に画面の中へ収めて出す（画面の px）
   const noteAt = (() => {
@@ -726,7 +746,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       marks={marks} inkOff={inkOff} onInk={() => setInkOff(value => !value)}
       comments={{ count:mineRows.length, open:listOpen && commentable, enabled:commentable, toggle:() => setListOpen(value => !value) }}
       zoom={zoomShown} onZoom={zoom} page={pdf ? { current:page, count:pdf.count, go:delta => goPage(page + delta) } : undefined}
-      copyTitle={copyTitle} copied={copied} onCopy={copy} more={more} win={win} />
+      copyTitle={copyTitle} copied={copied} onCopy={copy} more={more} win={win} onFold={setFold} />
     {bar}
     {note && <p className="limit-note pv-note">{note}</p>}
     <div className="pv-row">
@@ -754,7 +774,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
       <div ref={setOver} className="pv-over" />
       <p className={`toast${toast ? ' show' : ''}`} role="status" aria-live="polite">{toast?.text}</p>
     </div>
-    {listOpen && commentable && <CommentList rows={mineRows} act={act} onGo={go} onText={(id, text) => commentUpdate(scope, id, { text })}
+    {listOpen && commentable && <CommentList sheet={sheet} rows={mineRows} act={act} onGo={go} onText={(id, text) => commentUpdate(scope, id, { text })}
       onRemove={id => { commentRemove(scope, id); if (act === id) setAct(undefined); }} onClose={() => setListOpen(false)} />}
     </div>
     {footer}

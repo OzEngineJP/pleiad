@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { parseTable } from '../../file-preview-content.mjs';
 import { t } from '../../i18n.mjs';
 import { MERMAID_SOURCE_MAX } from '../../page-frame.mjs';
-import { date, pageUrl, request, requestResult, sessionId, size, text } from '../../pages/bridge.mjs';
+import { date, pageUrl, previewComments, request, requestResult, sessionId, size, text, watchComments } from '../../pages/bridge.mjs';
 import { markdownForFile, readMarkdownAsset } from '../../pages/markdown.mjs';
 import { readPdf } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
@@ -60,6 +60,8 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
   file: PageFile; attachment: boolean; source: boolean; onSource: (source: boolean) => void; finish: FinishRead;
 }) {
   const image = useImageSource(file);
+  // コメントの道具は、束（CommentTray）のあるメインの会話のページだけで出す（ホストが知らせる）
+  const comments = useSyncExternalStore(watchComments, previewComments);
   // 左右に並べる差分はタブの URL に残さない（?view= は原文かどうかだけ）
   const [split, setSplit] = useState(false);
   const preview = useMemo((): PreviewFile => {
@@ -85,7 +87,7 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
     fileMenu:(x, y) => request('file-menu', { path:file.path, kind:'file', x, y }),
     ready:finish,
   }), [file, finish]);
-  return <Preview file={preview} where="panel" scope={sessionId} host={host}
+  return <Preview file={preview} where="panel" scope={sessionId} comments={comments} host={host}
     view={source ? 'source' : split ? 'split' : 'render'}
     onView={view => { setSplit(view === 'split'); onSource(view === 'source'); }}
     footer={attachment && <div className="pv-foot">

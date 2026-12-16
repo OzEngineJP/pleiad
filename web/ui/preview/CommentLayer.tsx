@@ -97,27 +97,27 @@ export function CommentMarks({ rows, act, drop, frame, live, note, onOpen }: {
       const on = act === c.id;
       // 行の帯は字の下に敷き（字を隠さない）、選んでいる帯だけ引く口（.lines-grab）を字の上に重ねる
       if (c.kind === 'lines') return <Fragment key={`b-${c.id}`}>
-        <div className="lines-sel" style={style.box} />
-        {on && <div className="lines-grab" style={style.box} data-cid={c.id} />}
+        <div className="pv-lines-sel" style={style.box} />
+        {on && <div className="pv-lines-grab" style={style.box} data-cid={c.id} />}
       </Fragment>;
-      return c.kind === 'point' ? null : <div key={`b-${c.id}`} className={`area${on ? ' act' : ''}`}
+      return c.kind === 'point' ? null : <div key={`b-${c.id}`} className={`pv-area${on ? ' act' : ''}`}
         style={style.box} data-cid={on ? c.id : undefined}>
-        {on && (['nw', 'ne', 'sw', 'se'] as const).map(corner => <span key={corner} className="hdl" data-h={corner} data-chdl={corner} />)}
+        {on && (['nw', 'ne', 'sw', 'se'] as const).map(corner => <span key={corner} className="pv-hdl" data-h={corner} data-chdl={corner} />)}
       </div>;
     })}
     {live && (live.lines
-      ? <div className="lines-sel" style={{ top:live.box.y, height:live.box.h }} />
-      : <div className="area live" style={{ left:live.box.x, top:live.box.y, width:live.box.w, height:live.box.h }} />)}
+      ? <div className="pv-lines-sel" style={{ top:live.box.y, height:live.box.h }} />
+      : <div className="pv-area live" style={{ left:live.box.x, top:live.box.y, width:live.box.w, height:live.box.h }} />)}
     {rows.map(({ c, n }) => {
       const style = styleOf(c, frame);
-      return <div key={`p-${c.id}`} className={`pin${act === c.id ? ' act' : ''}${drop === c.id ? ' drop' : ''}`} style={{ left:style.left, top:style.top }}>
+      return <div key={`p-${c.id}`} className={`pv-pin${act === c.id ? ' act' : ''}${drop === c.id ? ' drop' : ''}`} style={{ left:style.left, top:style.top }}>
         {/* 押す・引くは面の pointer で受ける（引いた後に開かないように）。Enter・Space だけここで開く */}
-        <Button className="pin-b" data-cid={c.id} aria-label={t('preview.comment.label', { n })}
+        <Button className="pv-pin-b" data-cid={c.id} aria-label={t('preview.comment.label', { n })}
           onClick={event => { if (!event.detail) onOpen(c.id); }}
           onPointerEnter={() => setHover(c.id)} onPointerLeave={() => setHover(value => value === c.id ? undefined : value)}>
           <b>{n}</b>
         </Button>
-        {hover === c.id && note?.row.c.id !== c.id && <span className="pin-tip">{c.text || whereShort(c, lang)}</span>}
+        {hover === c.id && note?.row.c.id !== c.id && <span className="pv-pin-tip">{c.text || whereShort(c, lang)}</span>}
       </div>;
     })}
     {note && <CommentNote {...note} anchor={styleOf(note.row.c, frame)} />}
@@ -134,45 +134,46 @@ function CommentNote({ row: { c, n }, anchor, at, onText, onDone, onRemove }: {
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
     event.preventDefault();
-    event.stopPropagation();
+    // Esc はシートを閉じるのにも使うので止めない（広い幅では Preview 側が入力欄の中で何もしない）
+    if (event.key !== 'Escape') event.stopPropagation();
     onDone();
   };
   const style = { left:`calc(${anchor.left} + ${at.dx}px / var(--z))`, top:`calc(${anchor.top} + ${at.below ? NOTE_DROP : -NOTE_RISE}px / var(--z))` };
-  return <div className="note" role="group" aria-label={t('preview.comment.label', { n })} style={style}
+  return <div className="pv-cnote" role="group" aria-label={t('preview.comment.label', { n })} style={style}
     onPointerDown={stop} onDoubleClick={stop}>
-    <span className="tag">{n}</span>
+    <span className="pv-tag">{n}</span>
     <Input type="text" autoFocus value={c.text} maxLength={COMMENT_TEXT_MAX} placeholder={t('preview.comment.placeholder')}
       aria-label={t('preview.comment.text', { n })} onChange={event => onText(event.target.value)} onKeyDown={onKey} />
-    <span className="where">{whereShort(c, lang)}</span>
+    <span className="pv-where">{whereShort(c, lang)}</span>
     <Button className="btn btn-icon" title={t('preview.comment.delete')} aria-label={t('preview.comment.delete')} onClick={onRemove}>
       <PvIcon name="close" />
     </Button>
   </div>;
 }
 
-/** 右の一覧（💬 n）。押すとそこへ移って欄を開く・その場で書き直す・× で消す */
-export function CommentList({ rows, act, onGo, onText, onRemove, onClose }: {
+/** 右の一覧（💬 n）。押すとそこへ移って欄を開く・その場で書き直す・× で消す。sheet は狭い幅で面の下から出す形 */
+export function CommentList({ rows, act, onGo, onText, onRemove, onClose, sheet }: {
   rows: readonly CommentRow[]; act?: string; onGo: (c: PvComment) => void;
-  onText: (id: string, text: string) => void; onRemove: (id: string) => void; onClose: () => void;
+  onText: (id: string, text: string) => void; onRemove: (id: string) => void; onClose: () => void; sheet?: boolean;
 }) {
-  return <aside className="pv-clist" aria-label={t('preview.comment.list')}>
-    <div className="cl-hd">
+  return <aside className={`pv-clist${sheet ? ' pv-sheet' : ''}`} aria-label={t('preview.comment.list')}>
+    <div className="pv-cl-hd">
       <span>{t('preview.tool.comment')}</span>
-      <span className="gap" />
+      <span className="pv-cl-gap" />
       <Button className="btn btn-icon" title={t('preview.comments.close')} aria-label={t('preview.comments.close')} onClick={onClose}>
         <PvIcon name="close" />
       </Button>
     </div>
-    <div className="cl-bd">
-      {rows.length ? rows.map(({ c, n }) => <div key={c.id} className={`cl-row${act === c.id ? ' act' : ''}`}>
-        <Button className="cl-go" onClick={() => onGo(c)}><span className="tag">{n}</span><span className="wh">{whereShort(c, lang)}</span></Button>
+    <div className="pv-cl-bd">
+      {rows.length ? rows.map(({ c, n }) => <div key={c.id} className={`pv-cl-row${act === c.id ? ' act' : ''}`}>
+        <Button className="pv-cl-go" onClick={() => onGo(c)}><span className="pv-tag">{n}</span><span className="pv-wh">{whereShort(c, lang)}</span></Button>
         <Input type="text" value={c.text} maxLength={COMMENT_TEXT_MAX} placeholder={t('preview.comment.placeholder')}
           aria-label={t('preview.comment.text', { n })} onChange={event => onText(c.id, event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } }} />
-        <Button className="btn btn-icon cl-del" title={t('preview.comment.delete')} aria-label={t('preview.comment.delete')} onClick={() => onRemove(c.id)}>
+        <Button className="btn btn-icon pv-cl-del" title={t('preview.comment.delete')} aria-label={t('preview.comment.delete')} onClick={() => onRemove(c.id)}>
           <PvIcon name="close" />
         </Button>
-      </div>) : <p className="cl-empty">{t('preview.comment.empty')}</p>}
+      </div>) : <p className="pv-cl-empty">{t('preview.comment.empty')}</p>}
     </div>
   </aside>;
 }
@@ -190,7 +191,7 @@ export function VideoMarks({ rows, act, total, onGo, onTime }: {
   return <>{rows.map(({ c, n }) => {
     if (typeof c.t !== 'number') return null;
     const at = moving?.id === c.id ? moving.t : c.t;
-    return <Button key={c.id} className={`vm${act === c.id ? ' act' : ''}`} style={{ left:pct(at / total) }}
+    return <Button key={c.id} className={`pv-vm${act === c.id ? ' act' : ''}`} style={{ left:pct(at / total) }}
       aria-label={t('preview.comment.at', { n, time:clock(c.t) })} title={t('preview.comment.drag')}
       onPointerDown={event => {
         event.stopPropagation();

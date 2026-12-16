@@ -135,7 +135,7 @@ export function foldIndex(units, limit = FOLD_LINES) {
 const unitHtml = u => (u.kind === 'md' ? u.html : `<div class="msg-atts">${u.items.map(attachmentHtml).join('')}</div>`);
 
 /**
- * 送った発言の末尾のコメントの塊（web/comment-text.mjs）を、ファイルごとのカードにする（モック 03 の .sent-c）。
+ * 送った発言の末尾のコメントの塊（web/comment-text.mjs）を、ファイルごとのカードにする（モック 03 の .pv-sent-c）。
  * 見出しはファイルリンク（押すと右パネルで開く。今までのファイルリンクの委譲）。行は番号・ひとこと・短い位置
  */
 export function sentCommentsHtml(comments) {
@@ -148,10 +148,10 @@ export function sentCommentsHtml(comments) {
     const head = ref
       ? `<a class="md-link file-link" href="/local-file?path=${encodeURIComponent(ref.path)}" data-file-path="${esc(ref.path)}" title="${esc(path)}"><span>${name}</span></a>`
       : `<span>${name}</span>`;
-    const items = rows.map(c => `<div class="c-row"><span class="tag">${esc(c.n)}</span>` +
-      (c.text ? `<span class="tx">${esc(c.text)}</span>` : `<span class="tx none">${esc(t('preview.comment.noText'))}</span>`) +
-      `<span class="wh">${esc(c.where)}</span></div>`).join('');
-    return `<div class="sent-c" role="group" aria-label="${label}"><div class="hd">${head}</div>${items}</div>`;
+    const items = rows.map(c => `<div class="pv-c-row"><span class="pv-tag">${esc(c.n)}</span>` +
+      (c.text ? `<span class="pv-tx">${esc(c.text)}</span>` : `<span class="pv-tx pv-tx-none">${esc(t('preview.comment.noText'))}</span>`) +
+      `<span class="pv-wh">${esc(c.where)}</span></div>`).join('');
+    return `<div class="pv-sent-c" role="group" aria-label="${label}"><div class="pv-hd">${head}</div>${items}</div>`;
   }).join('');
 }
 

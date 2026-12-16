@@ -289,12 +289,12 @@ function VideoBar({ playing, time, total, rate, onToggle, onSeek, onRate, childr
   const label = playing ? t('preview.video.pause') : t('preview.video.play');
   const items: MenuItem[] = RATES.map(value => ({ label: `${value}×`, checked: value === rate, radio: true, onClick: () => onRate(value) }));
   // 帯の上の操作は面の移動・書き込みにしない（面の pointerdown に届かせない）
-  return <div className="vbar" onPointerDown={stopEvent} onDoubleClick={stopEvent}>
+  return <div className="pv-vbar" onPointerDown={stopEvent} onDoubleClick={stopEvent}>
     <Button className="btn btn-icon" aria-label={label} title={t('preview.withKey', { label, key: 'K' })} onClick={onToggle}>
       <PvIcon name={playing ? 'pause' : 'play'} />
     </Button>
-    <span className="t">{clock(time)} / {clock(total)}</span>
-    <div ref={track} className="vtrack" role="slider" tabIndex={0} aria-label={t('preview.video.position')}
+    <span className="pv-vt">{clock(time)} / {clock(total)}</span>
+    <div ref={track} className="pv-vtrack" role="slider" tabIndex={0} aria-label={t('preview.video.position')}
       aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(time)}
       aria-valuetext={`${clock(time)} / ${clock(total)}`} onKeyDown={onKey}
       onPointerDown={event => {
@@ -305,8 +305,8 @@ function VideoBar({ playing, time, total, rate, onToggle, onSeek, onRate, childr
       }}
       onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) onSeek(at(event)); }}
       onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)}>
-      <span className="fill" style={{ width: `${percent}%` }} />
-      <span className="head" style={{ left: `${percent}%` }} />
+      <span className="pv-vfill" style={{ width: `${percent}%` }} />
+      <span className="pv-vhead" style={{ left: `${percent}%` }} />
       {children}
     </div>
     <Button className="btn pv-rate" title={t('preview.video.rate')} aria-label={`${t('preview.video.rate')}: ${rate}×`}

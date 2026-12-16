@@ -101,14 +101,16 @@ export function commentMessage(body, comments, locale) {
   const w = words(locale);
   const text = String(body ?? '').trim() ? String(body).replace(/\s+$/, '') : w.onlyComments;
   return [text, '', w.head(comments.length), ...comments.map((c, i) => {
-    const note = String(c.text ?? '').trim();
+    // 送る文は 1 コメント 1 行。改行は空白にして、読み戻しの行の区切りと混ざらないようにする
+    const note = String(c.text ?? '').trim().replace(/\r\n?|\n/g, ' ');
     return w.item(i + 1, whereLong(c, locale), note ? w.quote(note) : w.noText);
   })].join('\n');
 }
 
 // ---- 読み戻し（履歴の自分の発言） ----
 const HEAD = /^\[(?:コメント (\d+) 件|Comments: (\d+))\]$/; // i18n-ignore: 送る文の読み戻し（WORDS.head と対）
-const ITEM = /^- (?:コメント (\d+)（(.*)）|Comment (\d+) \((.*)\)): (.*)$/; // i18n-ignore: 送る文の読み戻し（WORDS.item と対）
+// 位置は欲張らずに読む（ひとことに「）: 」や「): 」が入っていても、そこで位置を切り上げない）
+const ITEM = /^- (?:コメント (\d+)（(.*?)）|Comment (\d+) \((.*?)\)): (.*)$/; // i18n-ignore: 送る文の読み戻し（WORDS.item と対）
 const ONLY = new Set([WORDS.ja.onlyComments, WORDS.en.onlyComments]);
 const NO_TEXT = new Set([WORDS.ja.noText, WORDS.en.noText]);
 const KIND_WORDS = [...new Set([...Object.values(WORDS.ja.kind), WORDS.ja.other])].join('|');

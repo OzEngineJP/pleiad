@@ -86,6 +86,16 @@ export function commentsRemoveFile(scope: string, file: string) {
 }
 /** 送ったら呼ぶ */
 export function commentsClear(scope: string) { commentsSet(scope, []); focus.delete(scope); }
+/** 送ったコメントだけを外す（送っている間に足したコメントは残す） */
+export function commentsRemoveIds(scope: string, ids: ReadonlySet<string>) {
+  if (!ids.size) return;
+  const list = commentsGet(scope);
+  const next = list.filter(comment => !ids.has(comment.id));
+  if (next.length === list.length) return;
+  const focused = focus.get(scope);
+  if (focused && ids.has(focused) && !next.some(comment => comment.id === focused)) focus.delete(scope);
+  commentsSet(scope, next);
+}
 export function commentFocus(scope: string, id: string) {
   focus.set(scope, id);
   channel?.postMessage({ type:'focus', scope, id });

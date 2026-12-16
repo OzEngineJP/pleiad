@@ -41,7 +41,7 @@ export function createChildComposer(ports) {
     slashSkills: ports.conversationRequests.slashSkills,
     editQueued: (id, messageId) => ports.conversationRequests.messageAction(id, messageId, 'cancel'),
     drafts: { get: (id) => ports.drafts.get(id), set: ports.persistDraft },
-    attachHost: { operations: ports.conversationRequests.attachments, whenOnline: (err) => ports.whenOnline(err), openImage: (src, name, path) => ports.openLightbox(src, name, path),
+    attachHost: { operations: ports.conversationRequests.attachments, whenOnline: (err) => ports.whenOnline(err), openImage: (src, name, path) => ports.openLightbox(src, name, path, undefined, { comments: false }),
       filePreview: { open: (...a) => ports.filePreview.open(...a) } },
     adopt: (owner, item) => ports.adoptAttachment(owner, item),
     notify: (text) => notify(text),

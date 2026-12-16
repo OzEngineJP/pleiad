@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Preview, type PreviewFile } from '../../web/ui/preview/Preview';
+import { commentsSet } from '../../web/ui/preview/comments';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 
 const clicks: { href: string; download: string }[] = [];
@@ -112,4 +113,68 @@ test('?view=source on a file without its text falls back to the normal view', as
   await act(async () => {});
   expect(readPdf).toHaveBeenCalled();
   expect(await screen.findByText('Quarterly report page 1')).toBeTruthy();
+});
+
+test('previews without the comment tray (child conversation or channel thread) do not offer the comment tool', async () => {
+  const file: PreviewFile = { ...image, path:'/work/figure.png' };
+  render(<Preview file={file} where="panel" scope="s1" comments={false} host={{}} />);
+  await act(async () => {});
+  const button = screen.getByRole('button', { name:'preview.comments.none' }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(screen.queryByRole('complementary', { name:'preview.comment.list' })).toBeNull();
+  fireEvent.keyDown(document.body, { key:'c' });
+  expect(screen.getByRole('region').getAttribute('data-tool')).toBe('select');
+  cleanup();
+  // 束のあるメインの会話のプレビューでは、これまでどおり使える
+  render(<Preview file={file} where="panel" scope="s1" host={{}} />);
+  await act(async () => {});
+  expect((screen.getByRole('button', { name:'preview.comments.none' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('narrow width opens the comment list as a sheet over the preview, and Esc closes it', async () => {
+  const file: PreviewFile = { ...image, path:'/work/figure.png' };
+  const list = () => screen.queryByRole('complementary', { name:'preview.comment.list' });
+  const openList = () => fireEvent.click(screen.getByRole('button', { name:/preview\.comments\.(none|count)/ }));
+  render(<Preview file={file} where="panel" scope="s1" host={{}} />);
+  await act(async () => {});
+  openList();
+  expect(list()?.className).not.toContain('pv-sheet');
+  cleanup();
+  // 見出しがあふれる幅（畳み 3）にする
+  const saved = {
+    scroll: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth'),
+    client: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'),
+  };
+  const restore = (name: 'scrollWidth' | 'clientWidth', key: 'scroll' | 'client') => {
+    if (saved[key]) Object.defineProperty(HTMLElement.prototype, name, saved[key]);
+    else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+  };
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable:true,
+    get() { return this.classList?.contains('pv-head') ? 600 : 0; } });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable:true,
+    get() { return this.classList?.contains('pv-head') ? 390 : 0; } });
+  try {
+    commentsSet('s1', [{ id:'c1', file:file.id, path:file.path, name:file.name, fileKind:'image', view:'render',
+      kind:'point', x:.5, y:.5, w:0, h:0, text:'直す' }]);
+    render(<Preview file={file} where="panel" scope="s1" host={{}} />);
+    await act(async () => {});
+    openList();
+    const sheet = list();
+    expect(sheet?.className).toContain('pv-sheet');
+    expect(sheet?.closest('.pv-row')).not.toBeNull();
+    // 一覧のひとことを書いている最中でも Esc で閉じる
+    const input = sheet?.querySelector('input');
+    expect(input).not.toBeNull();
+    input?.focus();
+    fireEvent.keyDown(input!, { key:'Escape' });
+    expect(list()).toBeNull();
+    openList();
+    fireEvent.keyDown(document.body, { key:'Escape' });
+    expect(list()).toBeNull();
+  } finally {
+    commentsSet('s1', []);
+    restore('scrollWidth', 'scroll');
+    restore('clientWidth', 'client');
+  }
 });

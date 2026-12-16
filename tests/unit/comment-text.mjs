@@ -47,13 +47,34 @@ export default async function (t) {
 
   // ---- 送った発言のカード
   const html = userBodyHtml(ja).html;
-  t.ok("送った発言では、塊の字を出さずカードにする", !html.includes("[コメント 4 件]") && (html.match(/class="sent-c"/g) ?? []).length === 4, html);
+  t.ok("送った発言では、塊の字を出さずカードにする", !html.includes("[コメント 4 件]") && (html.match(/class="pv-sent-c"/g) ?? []).length === 4, html);
   t.ok("カードの見出しはファイルを開くリンク", html.includes('data-file-path="D:/work/app.mjs"') && html.includes("<span>app.mjs</span>"), html);
   t.ok("カードの行は番号・ひとこと・位置（ひとことなしは淡い字）",
-    html.includes('<span class="tag">2</span><span class="tx none">') && html.includes('<span class="wh">3–5 行</span>') && html.includes('<span class="tx">ここの色を薄く</span>'), html);
+    html.includes('<span class="pv-tag">2</span><span class="pv-tx pv-tx-none">') && html.includes('<span class="pv-wh">3–5 行</span>') && html.includes('<span class="pv-tx">ここの色を薄く</span>'), html);
   const evil = userBodyHtml("x\n\n[コメント 1 件]\n- コメント 1（D:/w/<b>.png・画像の点・中央（x 50%・y 50%））: 「<img src=x onerror=alert(1)>」").html;
   t.ok("ひとこととパスはエスケープする", !evil.includes("<img") && !evil.includes("<b>") && evil.includes("&lt;img"), evil);
   t.ok("同じファイルのコメントは 1 枚のカードにまとめる",
-    (userBodyHtml(commentMessage("x", [area, { ...area, id: "e", text: "もう一つ" }], "ja")).html.match(/class="sent-c"/g) ?? []).length === 1);
+    (userBodyHtml(commentMessage("x", [area, { ...area, id: "e", text: "もう一つ" }], "ja")).html.match(/class="pv-sent-c"/g) ?? []).length === 1);
   t.ok("平文の表示（markdown: false）は今までどおり原文", userBodyHtml(ja, [], { markdown: false }).html.includes("[コメント 4 件]"));
+
+  // ---- ひとことに区切りの字や改行が入っても、送る文と読み戻しが崩れない
+  const trickyJa = commentMessage("見て", [{ ...area, id: "j", text: "左（上）: ここを直す" }], "ja");
+  const trickyJaLines = trickyJa.split("\n");
+  t.ok("日本語: ひとことの「）: 」で位置が切れない", trickyJaLines.length === 4 && trickyJaLines[3] === "- コメント 1（D:/work/figure.png・画像の範囲・左上（x 5%・y 5%・幅 20%・高さ 10%））: 「左（上）: ここを直す」", trickyJa);
+  const trickyJaBack = parseCommentBlock(trickyJa);
+  t.ok("日本語: 「）: 」入りのひとことが読み戻せる",
+    trickyJaBack.text === "見て" && JSON.stringify(trickyJaBack.comments) === JSON.stringify([{ n: 1, path: "D:/work/figure.png", where: "左上", text: "左（上）: ここを直す" }]),
+    JSON.stringify(trickyJaBack));
+  const trickyEn = commentMessage("check", [{ ...area, id: "k", text: "fix (this): here" }], "en");
+  const trickyEnBack = parseCommentBlock(trickyEn);
+  t.ok("英語: ひとことの「): 」で位置が切れない", trickyEn.split("\n").length === 4 && trickyEnBack.text === "check" &&
+    JSON.stringify(trickyEnBack.comments) === JSON.stringify([{ n: 1, path: "D:/work/figure.png", where: "top-left", text: "fix (this): here" }]),
+    trickyEn + " / " + JSON.stringify(trickyEnBack));
+  const multiline = commentMessage("x", [{ ...area, id: "m", text: "一行目\n二行目\r\n三行目" }], "ja");
+  t.ok("ひとことの改行は空白にして 1 行で送る", multiline.split("\n").length === 4 && multiline.includes("「一行目 二行目 三行目」"), multiline);
+  const multilineBack = parseCommentBlock(multiline);
+  t.ok("改行入りのひとことも読み戻せる", multilineBack.comments.length === 1 && multilineBack.comments[0].text === "一行目 二行目 三行目" && multilineBack.text === "x",
+    JSON.stringify(multilineBack));
+  const trickyHtml = userBodyHtml(trickyJa).html;
+  t.ok("「）: 」入りのひとことはカードの行にそのまま出る", trickyHtml.includes('<span class="pv-tx">左（上）: ここを直す</span>') && trickyHtml.includes('<span class="pv-wh">左上</span>'), trickyHtml);
 }

@@ -19,8 +19,8 @@ import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { mountCommentTray as presentCommentTray } from './preview/CommentTray';
-import { commentsClear, commentsGet } from './preview/comments';
-import { inkClear } from './preview/ink';
+import { commentsGet, commentsRemoveIds } from './preview/comments';
+import { inkClearSent, inkSnapshot, type InkSnapshot } from './preview/ink';
 import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
@@ -1126,10 +1126,13 @@ export { connectSummaryPicker } from './workspace-pages/notetaker/choice.mjs';
 export const mountAgentCard = (chip: HTMLElement, pop: HTMLElement, initial: Record<string, any>) => presentAgentCard(createRoot, chip, pop, initial);
 export const mountWorkspacePlace = (pop: HTMLElement, initial: Record<string, any>) => presentWorkspacePlace(createRoot, pop, initial);
 export const mountCommentTray = (host: HTMLElement, ports: Parameters<typeof presentCommentTray>[2]) => presentCommentTray(createRoot, host, ports);
-/** 送る側（web/composer/chat-delivery.mjs）が読む、プレビューのコメントの下書き。送ったらコメントとえんぴつの書き込みを消す */
+/** 送る側（web/composer/chat-delivery.mjs）が読む、プレビューのコメントの下書き。送信が成功したら、送った分だけコメントとえんぴつの書き込みを消す */
+export type PreviewSent = { ids: Set<string>; ink: InkSnapshot };
 export const previewComments = {
   get: commentsGet,
-  clear: (scope: string) => { commentsClear(scope); inkClear(scope); },
+  /** 送る直前の写し（送れなかったときは残す。送っている間に足した分も残す） */
+  snapshot: (scope: string): PreviewSent => ({ ids: new Set(commentsGet(scope).map(comment => comment.id)), ink: inkSnapshot(scope) }),
+  clearSent: (scope: string, sent: PreviewSent) => { commentsRemoveIds(scope, sent.ids); inkClearSent(scope, sent.ink); },
 };
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。

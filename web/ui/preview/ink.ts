@@ -80,6 +80,28 @@ export function inkClear(scope: string) {
   channel?.postMessage({ type:'clear', scope });
   notify();
 }
+/** 送る直前の書き込みの写し（送信が成功した後で、送った分だけを消すために使う） */
+export type InkSnapshot = Map<string, InkItem[]>;
+export function inkSnapshot(scope: string): InkSnapshot {
+  const out: InkSnapshot = new Map();
+  for (const [key, items] of store) if (key.startsWith(`${scope}|`)) out.set(key, [...items]);
+  return out;
+}
+/** 送った分の書き込みだけを消す。写しのときと同じ物（同じ参照）を消し、送っている間に描いた・動かした物は残す */
+export function inkClearSent(scope: string, snapshot: InkSnapshot) {
+  let changed = false;
+  for (const [key, sent] of snapshot) {
+    if (!sent.length || !key.startsWith(`${scope}|`)) continue;
+    const current = store.get(key);
+    if (!current) continue;
+    const keep = current.filter(item => !sent.includes(item));
+    if (keep.length === current.length) continue;
+    put(key, keep);
+    channel?.postMessage({ type:'set', key, items:keep });
+    changed = true;
+  }
+  if (changed) notify();
+}
 export function inkWatch(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 /** 会話に書き込みがあるか（送る側が書き込みを添えるかの判断に使う） */
 export function inkCount(scope: string) {
