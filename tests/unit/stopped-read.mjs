@@ -111,7 +111,7 @@ export default async function (t) {
         assert.deepEqual(ids(lists.channels), ids(listed));
         assert.deepEqual((await ask({ kind: 'lists', offset: 1 })).channels, lists.channels.slice(1));
         assert.deepEqual((await ask({ op: 'bots.list' })).result.bots, lists.bots);
-        // lists の part・after・channelId・channelSummary（Plus #363 と同じ答え）。part なしの全部入りと突き合わせる
+        // lists の part・after・channelId・channelSummary（Plus の停止中読み取りと同じ答え）。part なしの全部入りと突き合わせる
         const part = (kind, query = {}) => ask({ kind: 'lists', part: kind, ...query });
         const shown = new Set(ids(lists.channels));
         const dm = new Map(lists.channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));
