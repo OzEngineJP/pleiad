@@ -1345,7 +1345,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** bot の会話の印: bot のアイコンと #チャンネル（DM なら「DM」）。行の時刻の前に置く */
   function botChannelMark(s) {
     const bot = directory.bots.get(s.bot.botId);
-    const channel = s.bot.channelId ? directory.channels.get(s.bot.channelId) : null;
+    const channel = s.bot.channelId ? channelOf(s.hostId, s.bot.channelId)
+      ?? directory.cachedChannel?.(hostOrOwnOrNull(s.hostId), s.bot.channelId) : null;
     const mark = el("span", "row-ch");
     // スレッドの行は、話している bot がいればそのアイコン（人だけのスレッドはアイコンを出さない）。名前は一覧から（題から推さない）
     if (!s.thread || s.bot.botId) {
@@ -2357,13 +2358,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       };
     },
     /** チャンネルと bot の一覧（bot の会話の行の印・検索のチャンネル名）。Channels の脇が読むたびに渡す */
-    setDirectory({ attention = directory.attention, lookupChannel = directory.lookupChannel, choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], statusHeadings = directory.statusHeadings ?? [], hosts = directory.hosts ?? [],
+    setDirectory({ attention = directory.attention, lookupChannel = directory.lookupChannel, cachedChannel = directory.cachedChannel, choosePeer = directory.choosePeer, personFace = directory.personFace, channels = [], bots = [], statusHeadings = directory.statusHeadings ?? [], hosts = directory.hosts ?? [],
       unreached = directory.unreached ?? [], stateOf = directory.stateOf, botMenu = directory.botMenu, selected = directory.selected } = {}) {
       // 個人の PC 版では、チャンネルの読み込み中も検索と同じ最新のホストで絞り込む。
       if (desktopBridge(globalThis) && !statusWorkspace && searchHosts) hosts = searchHosts.hosts();
       // 一時チャット（home: true）の保存の名前は home。脇・行の出どころでは画面の名前で書く。
       // ほかのホストの持ち物は id が重なりうるので鍵にホストを付ける（この PC は素の id。U-4-3）
-      directory = { attention, lookupChannel, choosePeer, personFace, channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
+      directory = { attention, lookupChannel, cachedChannel, choosePeer, personFace, channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
         bots: new Map(bots.map((b) => [dirKey(b.hostId, b.id), b])),
         hosts, statusHeadings, unreached, stateOf, botMenu, selected: selected ?? null };
       directoryGen += 1;

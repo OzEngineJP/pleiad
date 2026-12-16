@@ -585,7 +585,7 @@ async function run() {
     const incoming = 'Reply while reading history';
     await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: incoming });
     const latest = page.locator('#chThread .nav-latest');
-    await latest.locator('.nav-new-count').getByText('1', { exact: true }).waitFor();
+    await latest.locator('.nav-unread:visible').waitFor();
     assert.ok(!(await threadText()).includes(incoming), 'new reply must not bridge a gap in history');
     await latest.click();
     await page.locator('#chThread .th-replies').getByText(incoming).waitFor();

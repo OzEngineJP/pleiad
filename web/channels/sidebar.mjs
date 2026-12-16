@@ -115,12 +115,26 @@ export function createSidebar(host, getTabs) {
     }
     return reads.get(key);
   }
+  // ワークスペースを替えたら全体を捨てる。取得中の行も共有し、解決済みなら描画中に名前を渡す。
+  const lookups = new Map();
+  function cached(at, id) {
+    return S.channels.find(c => c.id === id && rowAt(c) === at) ?? lookups.get(at)?.get(id)?.row;
+  }
   async function lookup(at, id) {
-    const known = S.channels.find(c => c.id === id && rowAt(c) === at);
+    const known = cached(at, id);
     if (known || !id) return known;
+    if (!lookups.has(at)) lookups.set(at, new Map());
+    const rows = lookups.get(at);
+    if (rows.has(id)) return rows.get(id).pending;
+    const entry = { row: null };
+    rows.set(id, entry);
     const workspace = currentWorkspaceId();
-    const page = await readChannels(at, { channelId: id }).catch(() => null);
-    if (!disposed && workspace === currentWorkspaceId()) return page?.channels?.find(c => c.id === id);
+    entry.pending = invokeAt(at, 'channels.list', { channelId: id, metadataOnly: true }).then(page => {
+      if (disposed || workspace !== currentWorkspaceId() || lookups.get(at)?.get(id) !== entry) return;
+      entry.row = page?.channels?.find(c => c.id === id) ?? null;
+      return entry.row;
+    }).catch(() => { if (rows.get(id) === entry) rows.delete(id); });
+    return entry.pending;
   }
   async function extend(answer, first = false, force = false) {
     const after = answer?.next;
@@ -149,8 +163,21 @@ export function createSidebar(host, getTabs) {
     if (!answer?.channels || !channelId) return;
     const page = await readChannels(at, { channelId }).catch(() => null);
     if (disposed || answersByHost.get(at) !== answer || !page?.channels) return;
-    answer.attention = page.attention;
     const row = page.channels.find(c => c.id === channelId);
+    // 既読で変わった 1 件の差だけを、一覧の外を含む合計に反映する。
+    const totals = answer.attention;
+    if (row && !row.archivedAt && totals?.byChannel) {
+      const [unread, mentions, threads] = totals.byChannel[channelId] ?? [0, 0, 0];
+      totals.byChannel[channelId] = [row.unread, row.mentions, row.unreadThreads];
+      totals[row.home ? 'home' : row.kind] += row.unread - unread;
+      totals.mentions += row.mentions - mentions;
+      if (row.kind === 'dm') totals.dmUnread[channelId] = row.unread;
+      if (row.home) totals.homeUnread = row.homeUnread;
+      else {
+        totals.unread += row.unread - unread;
+        totals.unreadThreads += row.unreadThreads - threads;
+      }
+    }
     if (row) answer.channels = answer.channels.map(c => c.id === channelId ? row : c);
     publishDirectory();
     return Boolean(row);
@@ -161,6 +188,7 @@ export function createSidebar(host, getTabs) {
   const signature = rows => JSON.stringify(rows.map(h => [h.id, h.state, h.askable]));
 
   function forget(id) {
+    lookups.delete(id);
     answersByHost.delete(id);
     pending.delete(id);
     unreachedHosts.delete(id);
@@ -185,7 +213,7 @@ export function createSidebar(host, getTabs) {
       const next = hosts.find(row => row.id === h.id);
       if (!next) forget(h.id);
       else {
-        if (next.state !== h.state) pending.delete(h.id);
+        if (next.state !== h.state) { pending.delete(h.id); lookups.delete(h.id); }
         if (hostAccessLost(next.state)) answersByHost.delete(h.id);
       }
     }
@@ -435,6 +463,7 @@ export function createSidebar(host, getTabs) {
   // ワークスペースの一覧を読み終えた（ready になった）ら、送らなかったほかのホストの状態の読みと修復をやり直す。
   // 切り替えたときも同じ（ホストの一覧はワークスペースで絞る）
   const offWorkspaceReady = onCurrentWorkspace(() => {
+    lookups.clear();
     if (!currentWorkspaceReady()) return;
     generation++;
     loading = null;
@@ -488,7 +517,7 @@ export function createSidebar(host, getTabs) {
   function paintBots() {
     side?.setDirectory?.({
       choosePeer: S.direct ? choosePeer : null, personFace,
-      lookupChannel: lookup,
+      lookupChannel: lookup, cachedChannel: cached,
       attention: [...answersByHost.values()].filter(a => a.attention).map(a => ({ ...a.attention, hostId: a.hostId })),
       channels: S.channels, bots: S.bots, statusHeadings: S.statusHeadings, hosts: S.hosts, unreached: S.unreached,
       // ほかのホストの bot は、この PC の会話（state.sessions）と照らさない（同じ id が別の会話に当たらないように）
@@ -581,7 +610,7 @@ export function createSidebar(host, getTabs) {
       const detail = isOwnHost(at) ? {} : { hostId: at };
       const unavailableReason = routineHostUnavailable(host, at);
       const unavailable = Boolean(unavailableReason);
-      const where = S.channels.find(c => c.id === r.channelId && rowAt(c) === at)?.name;
+      const where = cached(at, r.channelId)?.name;
       const working = r.last?.state === 'working';
       const failed = lastFailed(r);
       const when = r.paused ? t('channels:routines.paused') : whenText(r.nextAt);
@@ -944,6 +973,12 @@ export function createSidebar(host, getTabs) {
   return {
     /** sourceHost = 出来事を受けた接続。出来事に hostId が無いとき（手元の出来事）の発生元。渡らなければ全ホスト */
     onEvent(ev, replay, sourceHost) {
+      if (ev?.type === 'channelsChanged') {
+        const at = rowIdOf(ev.hostId ?? sourceHost) ?? ownHostIdOrNull();
+        const id = ev.channel?.id ?? ev.removed ?? ev.channelId;
+        if (id) lookups.get(at)?.delete(id);
+        else lookups.delete(at);
+      }
       if (ev?.type === 'channelRead' && ev.channelId) {
         const at = rowIdOf(ev.hostId ?? sourceHost) ?? ownHostIdOrNull();
         void updateChannel(at, ev.channelId);

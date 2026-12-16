@@ -502,8 +502,18 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return saveChannel({ id: newId('channel', t), kind: 'channel', home: true, name: HOME_NAME, purpose: '', cwd: null, members: [], memo: '', createdAt: t, lastPostAt: t });
   }
 
-  async function channelReads(viewer) {
-    const [channels, ownerReads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
+  async function listedChannels(channelId) {
+    if (!channelId) return store.channels();
+    const channel = await store.channel(channelId);
+    return channel ? [channel] : [];
+  }
+
+  async function channelReads(viewer, channelId) {
+    const [channels, ownerReads, threads] = await Promise.all([
+      listedChannels(channelId),
+      channelId ? store.readState(channelId).then(state => ({ [channelId]: state })) : store.allReadStates(),
+      threadStore.list(channelId),
+    ]);
     // 既読: オーナーは index.json の reads と channel_threads.read_at、ほかの人はその人の表（行が無ければ招かれた時から）
     const personal = viewer.person ? personReads.allOf(viewer.person) : null;
     const threadReads = personal
@@ -564,13 +574,14 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     /** stop に加えて、スレッドの状態の DB の接続を離す（データ置き場を消す前。テストの後片付け用） */
     async close() { this.stop(); await threadStore.close(); personReads.close(); },
 
-    async list({ uid } = {}) {
+    async list({ uid, channelId, metadataOnly } = {}) {
       const viewer = viewerOf(uid);
-      const { channels, threads, unreadOf } = await channelReads(viewer);
+      const { channels, threads, unreadOf } = metadataOnly ? { channels: await listedChannels(channelId) } : await channelReads(viewer, channelId);
       const botList = await bots();
       await ensureStatuses();
       const { sets } = await store.statusSets();
       return Promise.all(channels.map(async (channel) => {
+        if (metadataOnly) return owned(await present(channel, sets), botList);
         const check = unreadOf(channel);
         const unreadThreads = new Set();
         let unread = 0, directUnread = 0, mentions = 0;

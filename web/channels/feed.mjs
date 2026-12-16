@@ -77,8 +77,7 @@ export function createFeed(host) {
   const jump = el('button', 'ch-jump', t('channels:feed.newer'));
   const pendingIds = new Set();
   function paintNew() {
-    jump.textContent = t('channels:feed.newer') + (pendingIds.size ? ' (' + pendingIds.size + ')' : '');
-    jump.hidden = !S.nextAfter;
+    if (S.nextAfter) jump.hidden = false;
   }
   jump.type = 'button';
   jump.hidden = true;

@@ -65,6 +65,8 @@ export default async function (t) {
 
     const bounded = await service.threadIndex({ channelId: a, perChannel: 2 });
     t.ok('指定した上限を守り、総数も返す', bounded.threads.length === 2 && bounded.totals[a] === 6);
+    const single = await service.list({ channelId: a });
+    t.ok('指定したチャンネルだけ未読を数える', single.length === 1 && single[0].id === a && single[0].unreadThreads === 6);
     const summary = (await service.list()).find(row => row.id === a);
     t.ok('先頭 2 件より後も含めて未読スレッドを数え、同じスレッドの返信はまとめる', summary.unreadThreads === 6);
     const center = await service.read({ channelId: a, channelFeed: true, around: roots[2], limit: 3 });

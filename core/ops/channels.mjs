@@ -294,18 +294,21 @@ export const channelOps = [
       channelId: z.string().min(1).optional(),
       query: z.string().max(200).optional(),
       choices: z.boolean().optional(),
+      metadataOnly: z.boolean().optional(),
       sidebar: z.boolean().optional(),
     }),
     output: z.object({ channels: z.array(z.unknown()), next: z.string().nullable().optional(), attention: z.unknown().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
     // メンバーの画面（ctx.actorUid）は、その人の既読と @ で未読を数える（第 2 段 A4。オーナーは今までどおり）
-    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar, query, choices } = {}) => {
+    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar, query, choices, metadataOnly } = {}) => {
       const visible = channelFilter(ctx);
       const uid = viewerUid(ctx);
-      const channels = await ctx.channels.list(uid ? { uid } : {});
+      const channels = await ctx.channels.list({ uid, channelId, metadataOnly: metadataOnly || choices });
       const allowed = channels.filter(visible);
-      const attention = { unread: 0, mentions: 0, channel: 0, direct: 0, dm: 0, home: 0, dmUnread: {}, unreadThreads: 0, homeUnread: [] };
-      for (const c of allowed) if (!c.archivedAt) {
+      if (channelId) return { channels: allowed.filter(c => c.id === channelId).map(c => forViewer(ctx, c)) };
+      const attention = metadataOnly || choices ? undefined : { byChannel: {}, unread: 0, mentions: 0, channel: 0, direct: 0, dm: 0, home: 0, dmUnread: {}, unreadThreads: 0, homeUnread: [] };
+      for (const c of allowed) if (attention && !c.archivedAt) {
+        if (sidebar && (c.unread || c.mentions)) attention.byChannel[c.id] = [c.unread, c.mentions, c.unreadThreads];
         attention[c.home ? 'home' : c.kind] += c.unread ?? 0;
         if (c.kind === 'dm' && c.unread) attention.dmUnread[c.id] = c.unread;
         if (c.home) attention.homeUnread = c.homeUnread ?? [];
@@ -313,7 +316,6 @@ export const channelOps = [
         if (!c.home) attention.unread += c.unread ?? 0;
         attention.mentions += c.mentions ?? 0;
       }
-      if (channelId) return { channels: allowed.filter(c => c.id === channelId).map(c => forViewer(ctx, c)), attention };
       const terms = query && parseQuery(query);
       const rows = allowed.filter(c => !terms || (c.kind === 'channel' && !c.home && terms.every(t =>
         (t.exact ? c.name : c.name.normalize('NFKC').toLowerCase()).includes(t.needle)))).map(c => forViewer(ctx, c));

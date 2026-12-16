@@ -5,7 +5,7 @@ export function channelLookup(read, repaint) {
     get(id) {
       if (id && !rows.has(id)) {
         rows.set(id, null);
-        void read({ channelId: id }).then(page => {
+        void read({ channelId: id, metadataOnly: true }).then(page => {
           const row = page?.channels?.find(c => c.id === id);
           if (row) { rows.set(id, row); repaint(); }
         }).catch(() => rows.delete(id));

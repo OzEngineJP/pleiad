@@ -602,6 +602,41 @@ export default async function (t) {
   });
 
   await withPage(async () => {
+    const at = 'hostownzzzzzzzzzzzzl56od73';
+    const reads = [];
+    let labels;
+    const sidebar = createSidebar({
+      ownHostId: () => at,
+      side: {
+        setDirectory(data) {
+          labels = ['one', 'two', 'one'].map(id => {
+            const row = data.cachedChannel(at, id);
+            if (!row) void data.lookupChannel(at, id);
+            return row?.name;
+          });
+        },
+        refreshChannelExtras() {},
+      },
+      async invoke(op, args) {
+        if (op !== 'channels.list') return {};
+        if (!args.channelId) return { channels: [] };
+        reads.push(args.channelId);
+        return { channels: [{ id: args.channelId, name: args.channelId }] };
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      for (let i = 0; i < 4; i++) sidebar.show(null);
+      await sidebar.callChannel(at, 'two');
+      t.ok('一覧外の名前は通話と再描画で共有し、描くときにすぐ使える', reads.join() === 'one,two' && labels.join() === 'one,two,one', reads.join());
+      sidebar.onEvent({ type: 'channelsChanged', channel: { id: 'one' } }, false, at);
+      sidebar.show(null);
+      await sidebar.callChannel(at, 'one');
+      t.ok('変更した行だけを読み直す', reads.join() === 'one,two,one', reads.join());
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
     let reads = 0;
     const pending = Promise.withResolvers();
     const opened = [];
