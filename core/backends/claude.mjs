@@ -1902,10 +1902,13 @@ export const backend = {
    * 返りは { text, usage }。usage は測れなければ null（0 扱いにしない。core/usage.mjs の internalTask 行へ渡る）。
    * 使用量の上限で断られたときは、ふだんのターンと同じ判定（normalizeSdkMessage の limit / limitInfo）で見分け、
    * 上限の印（error.backendLimit = { resetsAt, window }。core/backends/limit-error.mjs）つきで投げる（断りの文は text に混ぜない）
+   * schema（JSON Schema）を渡すと、SDK の構造化出力（outputFormat）で形を保証し、text にはその JSON を入れて返す
+   * （呼び出し側の読み取りはほかのエージェントと同じまま）。互換の接続先は道具の扱いがモデル次第なので、今までどおり文で受ける
    */
-  async internalTurn({ kind, prompt, model, effort, signal, locale, cwd, endpoint, connectorsEnv = null, connectors = null }) {
-    let text = "", usage = null, limit = null, limitInfo = null, limitText = "";
+  async internalTurn({ kind, prompt, model, effort, signal, locale, cwd, endpoint, connectorsEnv = null, connectors = null, schema = null }) {
+    let text = "", usage = null, limit = null, limitInfo = null, limitText = "", structured;
     const effortForCall = kind === 'title' ? 'low' : effort;
+    const outputSchema = schema && !endpoint ? schema : null;
     const ac = new AbortController();
     const stop = () => ac.abort();
     if (signal?.aborted) return null;
@@ -1936,8 +1939,12 @@ export const backend = {
           // 設定・プラグインの hooks を止める。flag 層（settings）と管理層（managedSettings）の両方を指定し、
           // 管理層がある環境では上の managedHooksBlockReason が実効値を確かめてから呼ぶ
           settings: { disableAllHooks: true }, managedSettings: { disableAllHooks: true },
-          // 1 回きりの問い合わせ。会話として残すと「次は作業ログの冒頭です…」で始まる会話が Claude の一覧に出る
-          maxTurns: 1, persistSession: false,
+          // 1 回きりの問い合わせ。会話として残すと「次は作業ログの冒頭です…」で始まる会話が Claude の一覧に出る。
+          // 構造化出力は SDK が足す StructuredOutput の道具（tools: [] でもこれだけは載り、canUseTool を通らない）で返る。
+          // モデルが先に文で JSON を書くと SDK が道具で返し直させるので、その 1 回の取り直しの分だけ 2 にする
+          // （1 のままだと error_max_turns で落ちる。道具はほかに無いので、2 回目はこの取り直しにしか使われない）
+          ...(outputSchema ? { outputFormat: { type: "json_schema", schema: outputSchema } } : {}),
+          maxTurns: outputSchema ? 2 : 1, persistSession: false,
           ...(cwd ? { cwd } : {}),
           // その会話で選んだアカウントで回す。選んでいなければ env を渡さない（今までどおり SDK が process.env を使う）。
           // 互換の接続先の呼出しは、その接続先のモデル（"haiku" が ANTHROPIC_DEFAULT_HAIKU_MODEL に置き換わる）。
@@ -1959,6 +1966,7 @@ export const backend = {
           else text += said;
         }
         if (m.type === "result" && limit && !limitText && typeof m.result === "string") limitText = m.result;
+        if (m.type === "result" && outputSchema && m.subtype === "success" && m.structured_output !== undefined) structured = m.structured_output;
         // 最後の result メッセージにこの呼出しの使用量が載る（入力はキャッシュの作成・読みを含む）
         if (m.type === "result" && m.usage) {
           const cached = (m.usage.cache_creation_input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0);
@@ -1980,7 +1988,8 @@ export const backend = {
     } finally { signal?.removeEventListener?.("abort", stop); }
     // 止められても、取れた分の使用量は捨てない（internal-call が aborted の行に載せる）
     if (ac.signal.aborted) return { text, usage, aborted: true };
-    return { text, usage };
+    // 構造化出力が届いたら、それを返事にする（取り直しの前に文で書いた JSON は捨てる）
+    return { text: structured !== undefined ? JSON.stringify(structured) : text, usage };
   },
 
   summaryDefaults: () => ({ model: "haiku", modelLabel: "Haiku" }),

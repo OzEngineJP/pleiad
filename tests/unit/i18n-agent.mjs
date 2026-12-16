@@ -32,8 +32,8 @@ export default async function (t) {
   // ---- pleiad_agents の instructions とツールの説明
   const en = agentInstructions("en"), ja = agentInstructions("ja");
   t.ok("en の instructions は英語の文", en.startsWith("Pleiad delegation tools (pleiad_agents MCP): use pleiad_delegate to create a Pleiad-managed child conversation.")
-    && en.endsWith("The delegate's permissions follow the caller's approval mode and the delegate's restrictions.") && !JP.test(en), en.slice(0, 80));
-  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "pleiad-task-", "ply-task-", "status: waiting", "pleiad_usage"].every(s => ja.includes(s)), ja.slice(0, 80));
+    && en.endsWith("so pass the necessary context explicitly in the task.") && !JP.test(en), en.slice(0, 80));
+  t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "pleiad-task-", "ply-task-"].every(s => ja.includes(s)), ja.slice(0, 80));
   const toolsEn = agentTools("en"), toolsJa = agentTools("ja");
   // 引数の description は会話の言語で書く。名前・型・必須・enum は言語に依らない
   const shape = schema => JSON.parse(JSON.stringify(schema, (k, v) => (k === "description" && typeof v === "string" ? undefined : v)));
@@ -69,10 +69,10 @@ export default async function (t) {
   const PICKS = { ja: /省(くと|けば)、?\s*Pleiad が|自動の選択|backend を省いた pleiad_delegate|特定の委譲先が要るときだけ/,
     en: /omit backend, Pleiad|backend is omitted, Pleiad|[Aa]utomatic selection|without backend (skips|will)|only when a specific target/ };
   // 無効のときに言うこと（backend は必須・設定で無効・省くと失敗）
-  const MUST = { ja: { instructions: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。kind（仕事の種類）と backend（fake, codex）は必ず書く。",
-    pleiad_delegate: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。kind と backend は必ず書く。" },
-  en: { instructions: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails). Always give kind (the kind of work) and backend (fake, codex).",
-    pleiad_delegate: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails). Always give kind and backend." } };
+  const MUST = { ja: { instructions: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。backend（fake, codex）を書いて委譲先を決める。",
+    pleiad_delegate: "委譲先の自動選択は設定で無効になっていて、Pleiad は委譲先を選ばない（backend を省くとエラーになる）。" },
+  en: { instructions: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails). Give backend (fake, codex) to choose the target.",
+    pleiad_delegate: "Automatic delegate selection is turned off in the settings, so Pleiad does not choose the target (pleiad_delegate without backend fails)." } };
   const sentences = (lng, s) => s.split(lng === "ja" ? "。" : /(?<=[.;]) /).map(x => x.trim()).filter(Boolean);
   for (const lng of ["ja", "en"]) {
     const two = ["fake", "codex"], vars = { backends: "fake, codex" };

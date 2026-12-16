@@ -91,7 +91,7 @@ import { addCliToPath, mcpSetup } from './cli-launcher.mjs';
 import { parentIdOf, ROOTS_DEFAULT, ROOTS_MAX, ROOT_TEXT_MAX, SENT_DEFAULT, SENT_MAX, SENT_TEXT_MAX } from './ops/sessions.mjs';
 import * as store from "./store.mjs";
 import * as history from "./history.mjs";
-import { createSuggestionJobs, suggestionGist, suggestionPrompt } from './prompt-suggestions.mjs';
+import { createSuggestionJobs, suggestionGist, suggestionPrompt, suggestionSchema } from './prompt-suggestions.mjs';
 import { blocksNotice, createMessageQueue } from "./message-queue.mjs";
 import { createSchedule } from './schedule.mjs';
 import { limitResetsAt, limitScope, clockText } from './limit-resume.mjs';
@@ -14096,7 +14096,7 @@ async function runPromptSuggestion(turn, gist, signal, options) {
   if (chatGptEndpoint(saved.compatEndpoint)) return null;
   const endpoint = endpointCapable(backend) && saved.compatEndpoint ? await compatEndpoints.resolve(saved.compatEndpoint, backend.id) : null;
   if ((saved.compatEndpoint && !endpoint) || signal.aborted) return null;
-  const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist, options), signal,
+  const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist, options), schema: suggestionSchema(options), signal,
     ...backend.internalCallSettings?.(saved),
     endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id),
     billing: await conversationBilling(conversationWorkspaceLookup, id, { internal: true, purpose: 'suggestions' }) });
