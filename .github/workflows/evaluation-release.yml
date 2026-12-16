@@ -18,9 +18,9 @@ concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && !inputs.tag && 'desktop-release-main' || 'desktop-release' }}
   cancel-in-progress: false
 jobs:
-  # 新しい先行版は PLY_RELEASE_ACTORS に明記した人だけ。既存タグは持ち主も扱える。
+  # 新しい先行版は PLEIAD_RELEASE_ACTORS に明記した人だけ。既存タグは持ち主も扱える。
   plan:
-    if: (github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')))
+    if: (github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -108,7 +108,7 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       source_sha: ${{ needs.source.outputs.sha }}
-  # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md）。リポジトリの変数 PLY_MAC_RELEASE が on のときだけ走る。
+  # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md）。リポジトリの変数 PLEIAD_MAC_RELEASE が on のときだけ走る。
   # 環境試験と配布ビルドは CPU ごとの 1 台にまとめる。時間の大半は Apple の公証の待ちなので、CPU ごとのジョブに分けて並べる（PLY_MAC_ARCH。scripts/release-signing.cjs の macArchTargets）。
   # integration・windows のジョブとも並んで走り、publish のジョブが両方の配布物を同じ下書きに入れてから公開する（immutable releases なので、公開した後には足せない）。
   # どれかが落ちたら publish は走らず、Windows だけで公開しない
@@ -116,7 +116,7 @@ jobs:
     # 署名・公証の Secrets は Environment「release」にだけ置く
     environment: release
     needs: source
-    if: vars.PLY_MAC_RELEASE == 'on'
+    if: vars.PLEIAD_MAC_RELEASE == 'on'
     strategy:
       # 片方が落ちたら公開しないので、もう片方の公証を待たない
       fail-fast: true
@@ -385,16 +385,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native modules failed to load' }
           node tests/run.mjs computer-native desktop-updates
           if ($LASTEXITCODE -ne 0) { throw 'Release smoke tests failed' }
-      # Windows の配布は、リポジトリの変数 PLY_WINDOWS_SIGNING で選ぶ（docs/desktop-releases.md）。
+      # Windows の配布は、リポジトリの変数 PLEIAD_WINDOWS_SIGNING で選ぶ（docs/desktop-releases.md）。
       # none でなければ、今までどおり自己署名で署名する。none なら署名の秘密を 1 つも渡さずに無署名で作る
       - name: Sign, verify and build
-        if: vars.PLY_WINDOWS_SIGNING != 'none'
+        if: vars.PLEIAD_WINDOWS_SIGNING != 'none'
         env:
           GH_TOKEN: ${{ github.token }}
           PLY_EVALUATION_PFX: ${{ secrets.WIN_CSC_LINK }}
           PLY_EVALUATION_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          PLY_WIN_PUBLISHER: ${{ vars.PLY_WIN_PUBLISHER }}
-          PLY_WIN_CERTIFICATE_SHA1: ${{ vars.PLY_WIN_CERTIFICATE_SHA1 }}
+          PLEIAD_WIN_PUBLISHER: ${{ vars.PLEIAD_WIN_PUBLISHER }}
+          PLEIAD_WIN_CERTIFICATE_SHA1: ${{ vars.PLEIAD_WIN_CERTIFICATE_SHA1 }}
+          # 過去のタグを配布し直すとき、その版の scripts/ は旧名（PLY_*）を読む。同じ値を旧名でも渡す
+          PLY_WIN_PUBLISHER: ${{ vars.PLEIAD_WIN_PUBLISHER }}
+          PLY_WIN_CERTIFICATE_SHA1: ${{ vars.PLEIAD_WIN_CERTIFICATE_SHA1 }}
         run: |
           try {
             ./scripts/import-evaluation-signing.ps1
@@ -404,9 +407,11 @@ jobs:
           }
       # 手元の版が無署名を受け入れる版（橋渡しの版）が届いていないと、scripts/release-unsigned-guard.mjs が止める
       - name: Verify and build unsigned
-        if: vars.PLY_WINDOWS_SIGNING == 'none'
+        if: vars.PLEIAD_WINDOWS_SIGNING == 'none'
         env:
           GH_TOKEN: ${{ github.token }}
+          PLEIAD_WINDOWS_SIGNING: none
+          # 過去のタグの scripts/ は旧名（PLY_*）を読む
           PLY_WINDOWS_SIGNING: none
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG -BuildOnly
       - name: Verify Windows executable architectures
@@ -544,7 +549,7 @@ jobs:
         if: env.RELEASE_MODE == 'auto'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.PLY_AUTO_RELEASE_APP_CLIENT_ID }}
+          client-id: ${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
       - id: guard
@@ -563,7 +568,9 @@ jobs:
           # scripts/publish-evaluation.ps1 が、ここにある macOS の配布物を同じ下書きに入れる（空なら Windows だけ）
           PLY_MAC_ASSETS: ${{ needs.mac.result == 'success' && format('{0}/mac-release', runner.temp) || '' }}
           # BUILD-INFO.json の signing と、無署名のときの確かめ（windows のジョブの配布物と食い違えば止まる）
-          PLY_WINDOWS_SIGNING: ${{ vars.PLY_WINDOWS_SIGNING == 'none' && 'none' || '' }}
+          PLEIAD_WINDOWS_SIGNING: ${{ vars.PLEIAD_WINDOWS_SIGNING == 'none' && 'none' || '' }}
+          # 過去のタグの scripts/ は旧名（PLY_*）を読む
+          PLY_WINDOWS_SIGNING: ${{ vars.PLEIAD_WINDOWS_SIGNING == 'none' && 'none' || '' }}
         run: ./scripts/publish-evaluation.ps1 -Tag $env:RELEASE_TAG
   # Pleiad の正式版・先行版が公開されたら、Plus の固定版の配信を定時を待たずに起こす。α（alpha-v のタグ）では起こさない（docs/desktop-releases.md）。
   # 版は名指ししない: 古いタグのやり直しで本番が後戻りしないよう、Plus 側が公開済みの最新を選ぶ。

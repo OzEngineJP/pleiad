@@ -4887,7 +4887,6 @@
         "value": "{{threshold}}（固定 {{base}} + 空き {{headroom}}）",
         "own": "固定はこの子の最初のリクエストの大きさ",
         "same": "固定は同じ作業場所・同じモデルの直近の子の値",
-        "recent": "固定は直近の子の値",
         "default": "固定はまだ測った値が無いので見積もり"
       }
     },
@@ -5847,6 +5846,9 @@
       "publicationScope": "あなたが共有できないページがリンクに含まれているため、作り直せません。",
       "loading": "読み込み中…"
     },
+    "panes": {
+      "width": "パネルの幅"
+    },
     "comments": {
       "thread": "コメントのスレッド",
       "add": "コメントを追加",
@@ -5860,7 +5862,6 @@
       "all": "すべてのコメント",
       "close": "コメントを閉じる",
       "resolvedSuffix": " · 解決済み",
-      "empty": "コメントはありません",
       "addToPage": "ページにコメント",
       "count": "コメント {{commentCount}} 件"
     },
@@ -5956,8 +5957,12 @@
       "openFull": "データベースを全面で開く",
       "rowMoved": "行を移動しました。",
       "closeRow": "行を閉じる",
+      "backToParent": "親の {{row}} へ戻る",
       "moveRowToSide": "右側に戻す",
       "openRowFull": "行を全面で開く",
+      "previousRow": "前の行",
+      "nextRow": "次の行",
+      "emptyProperties": "空のプロパティ {{emptyCount}} 件",
       "scrollTable": "表を横にスクロール",
       "appendRow": "新規行を末尾に追加",
       "insertBefore": "{{row}}の前に行を挿入",
@@ -5994,8 +5999,7 @@
       "childCount": "サブアイテム {{count}} 件",
       "subItems": "サブアイテム",
       "subItemName": "サブアイテムの名前",
-      "noParent": "親なし",
-      "backToParent": "親の {{row}} へ戻る"
+      "noParent": "親なし"
     },
     "transfer": {
       "importTitle": "取り込み",

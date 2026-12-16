@@ -301,12 +301,6 @@
 .wp-comment-actions{justify-content:flex-end}
 .wp-primary{background:var(--fill-primary);color:var(--on-fill)}
 .wp-primary:hover{background:var(--fill-primary-hover)}
-.wp-comments-panel{
-  position:absolute;z-index:2;inset:48px 0 0 auto;width:min(320px,100%);overflow:auto;
-  background:var(--surface-1);padding:var(--sp-3);
-  animation:wp-pop-in var(--dur) var(--ease-out)
-}
-
 @media (hover:none),(pointer:coarse),(max-width:700px){
   .wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-block-handle,
   .wp-block:focus-within+.wp-block-gap .wp-insert,.wp-block-gap:has(+.wp-block:focus-within) .wp-insert,
@@ -321,12 +315,10 @@
   .wp-block-gap{height:var(--sp-3)}
   .wp-comment-marker{inset-inline-start:100%;padding-inline:0}
   .wp-format{font-size:var(--fs-ui);gap:0}
-  .wp-comments-panel{inset:0;width:100%;background:var(--surface-paper)}
-  .wp-editor:has(>.wp-comments-panel)>:is(.wp-top,.wp-scroll){visibility:hidden}
 }
 @media (prefers-reduced-motion:reduce){
   .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph,.wp-block-handle,.wp-insert,.wp-peer-caret{transition:none}
-  .wp-popover,.wp-comments-panel{animation:none}
+  .wp-popover{animation:none}
 }
 
 /* ページ移動のダイアログ（モックの静かな一覧。灰色の面は足さない） */

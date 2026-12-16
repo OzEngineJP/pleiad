@@ -160,12 +160,20 @@ try {
   await closeDialog();
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent2);
   await wait(() => evaluate(scrollToHistory, { count: 2 }), 'delegate cards');
-  await wait(() => evaluate(scrollToHistory, { selector: 'a.file-link[data-file-path="parent-note.md"]' }), 'parent link');
+  const parentLink = '#log a.file-link[data-file-path="parent-note.md"]';
+  // 読み足し直後の位置の復元でリンクが隠れることがある。続けて押せる位置にあるのを確かめる。
+  let visible = 0;
+  await wait(() => {
+    visible = evaluate(scrollToHistory, { selector: parentLink, center: true }) ? visible + 1 : 0;
+    return visible >= 2;
+  }, 'parent link');
 
   // 1. モーダルを一度も開かない主のパネル: 親のリンクで開き、モーダルを開いて閉じても変わらない
   // 画面が読み込み直しで描き直される間に押すと外れる。開くまで数回押し直す
   for (let tries = 0; ; tries++) {
-    clickOn('#log a.file-link[data-file-path="parent-note.md"]', 'parent link');
+    // 読み足し後の再描画で一時的な印が外れるため、押すときもパスで探す。
+    assert.ok(evaluate(s => !!document.querySelector(s), parentLink), 'target exists: parent link');
+    ab('click', parentLink);
     const until = Date.now() + 4000;
     while (Date.now() < until && !evaluate(() => document.body.classList.contains('file-preview-open'))) await new Promise(r => setTimeout(r, 150));
     if (evaluate(() => document.body.classList.contains('file-preview-open'))) break;

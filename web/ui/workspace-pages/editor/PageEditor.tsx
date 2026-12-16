@@ -1,7 +1,7 @@
 import { t } from '../../../i18n.mjs';
 import { openExternalLink, openMailLink, textLinkAction } from '../../../link-open.mjs';
 import { Button, Input } from '../../components/Controls';
-import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { isComposingKey, isMac } from '../../../keyboard.mjs';
@@ -12,6 +12,8 @@ import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageTitleField } from '../PageTitleField';
+import { RightPanePortal, RightPaneProvider } from '../right-pane';
+import { RowShareRegisterContext } from '../row-share';
 import { BackToChat } from '../BackToChat';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { MoveDialog, moveTargetOf } from '../MoveDialog';
@@ -61,6 +63,10 @@ export type EditorOptions = {
   DatabaseLinkPicker?: ComponentType<DatabaseLinkPickerProps>;
   translate?: (key: string) => string;
 };
+
+function PageRightPaneFrame({ row, children }: { row: boolean; children: ReactNode }) {
+  return row ? <>{children}</> : <RightPaneProvider>{children}</RightPaneProvider>;
+}
 
 type Menu = {
   anchor: DOMRect | HTMLElement; before?: string; field?: TextField;
@@ -156,6 +162,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const blockNodes = useRef(new Map<string, HTMLDivElement>());
   const pageTitle = useRef<HTMLInputElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null);
+  const commentsPaneOwner = useRef<object>({}).current;
   const upload = useRef<HTMLInputElement>(null);
   const uploadTarget = useRef<{ choice: 'image' | 'file'; before?: string; replace?: string }>(null);
   const drag = useRef('');
@@ -166,6 +173,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const [selected, setSelected] = useState<TextSelection>();
   const [comment, setComment] = useState<CommentTarget>();
   const [panel, showPanel] = useState(false);
+  const [panelThread, setPanelThread] = useState<string>();
   const [commentExcerpts, setCommentExcerpts] = useState<ReadonlyMap<string, string>>(new Map());
   const [operations, setOperations] = useState<{ anchor: HTMLElement; blockId: string }>();
   const [links, setLinks] = useState<{ anchor: HTMLElement | DOMRect; before?: string; replace?: string }>();
@@ -218,6 +226,16 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     document.addEventListener('keydown', keys);
     return () => document.removeEventListener('keydown', keys);
   });
+  const registerRowShare = useContext(RowShareRegisterContext);
+  const rowShare = useRef(onShare);
+  rowShare.current = onShare;
+  const canShareRow = Boolean(onShare);
+  useEffect(() => {
+    if (!row || !registerRowShare || !canShareRow) return;
+    const share = () => rowShare.current?.();
+    registerRowShare(share);
+    return () => registerRowShare(undefined);
+  }, [row, registerRowShare, canShareRow]);
 
   useEffect(() => {
     if (!titleFocus || !pageTitle.current) return;
@@ -780,8 +798,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     : sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
-  return <div className={trash ? 'wp-editor in-trash' : 'wp-editor'}>
-    {row && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+  return <PageRightPaneFrame row={row}><div className={trash ? 'wp-editor in-trash' : 'wp-editor'}>
     {!row && <header className="wp-top">
       {listOpener}
       <nav className="wp-crumbs" aria-label={t('workspacePages.pages.breadcrumb')}>
@@ -802,7 +819,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       {(onDelete || onShare || moveTo) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
-      {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
+      {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel} aria-pressed={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>}
     </header>}
     {pageMenu && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
@@ -869,8 +886,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
                 {renderBlock(block, blockId, [], { leaf: 0, focused: false })}
                 {threads.length > 0 && <Button type="button" className="wp-comment-marker" aria-label={t('workspacePages.comments.count', { commentCount: threads.length })}
                   onClick={event => {
-                    if (threads.length === 1) openThread(threads[0].id, event.currentTarget);
-                    else showPanel(true);
+                    setPanelThread(threads[0]?.id);
+                    showPanel(true);
                   }}><Icon name="comment" /><span aria-hidden="true">{threads.length}</span></Button>}
               </div>
             </Fragment>;
@@ -910,11 +927,21 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           openStorage={() => storage.open(storage.client.workspaces?.getState().current ?? '')} />}
       </article>
     </div>
-    {panel && <CommentsPanel comments={comments} excerpts={commentExcerpts} close={() => {
-      showPanel(false);
-      requestAnimationFrame(() => commentsButton.current?.focus({ preventScroll: true }));
-    }}
-      open={openThread} add={readOnly ? undefined : anchor => setComment({ anchor })} />}
+    {panel && <RightPanePortal owner={commentsPaneOwner} spec={{
+      kind: 'comments',
+      label: t('workspacePages.comments.all'),
+      heading: <h2>{t('workspacePages.comments.title')}</h2>,
+      onClose: () => showPanel(false),
+      returnFocus: () => commentsButton.current?.focus({ preventScroll: true }),
+      closeLabel: t('workspacePages.comments.close'),
+      className: 'wp-right-pane-comments-pane',
+      bodyClassName: 'wp-right-pane-comments',
+    }}>
+      <CommentsPanel comments={comments} excerpts={commentExcerpts} selected={panelThread}
+        open={(threadId, anchor) => { setPanelThread(threadId); openThread(threadId, anchor); }}
+        post={readOnly ? undefined : body => store.postComment(id, author, body, {}).then(() => undefined)}
+        resolve={readOnly ? undefined : (threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />
+    </RightPanePortal>}
     {menu && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
       anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu} allowed={capabilities.blocks}
       hidden={structureAllowed(capabilities) ? undefined : ['childPage', 'databaseView']}
@@ -983,5 +1010,5 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {!pages.some(page => page.kind === 'database') && <p>{t('workspacePages.editor.noDatabases')}</p>}
       </>}
     </Popover>}
-  </div>;
+  </div></PageRightPaneFrame>;
 }

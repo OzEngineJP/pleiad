@@ -58,9 +58,9 @@ try {
   if ($pfx) { [Array]::Clear($pfx, 0, $pfx.Length) }
   $password = $null
 }
-& gh.exe variable set PLY_WIN_PUBLISHER --repo $Repository --body $publisher
+& gh.exe variable set PLEIAD_WIN_PUBLISHER --repo $Repository --body $publisher
 if ($LASTEXITCODE -ne 0) { throw 'Publisher registration failed.' }
-& gh.exe variable set PLY_WIN_CERTIFICATE_SHA1 --repo $Repository --body $certificate.Thumbprint
+& gh.exe variable set PLEIAD_WIN_CERTIFICATE_SHA1 --repo $Repository --body $certificate.Thumbprint
 if ($LASTEXITCODE -ne 0) { throw 'Fingerprint registration failed.' }
 & "$PSScriptRoot/evaluation-certificate.ps1" -Action Trust -CertificateFile $publicFile -ExpectedThumbprint $certificate.Thumbprint
 Write-Output "GitHub evaluation signing configured for $Repository. Public fingerprint: $($certificate.Thumbprint)"

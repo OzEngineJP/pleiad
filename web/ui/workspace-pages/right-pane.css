@@ -1,0 +1,109 @@
+/* The shared right panel of workspace pages: database rows and comments. The opening width animates the layout itself,
+   so the pressed row does not move vertically and the page does not jump after the animation. */
+/* Reset only what the panel draws itself (its bar and the comment list). The row's body is a .wp-editor and the cells are
+   .workspace-db controls: both keep the rules they have in an ordinary page. */
+.wp-right-pane,.wp-right-pane-bar :where(*,::before,::after),.wp-right-pane-comments :where(*,::before,::after){box-sizing:border-box}
+:is(.wp-right-pane-bar,.wp-right-pane-comments) :where(button,input,textarea){font:inherit;color:inherit}
+:is(.wp-right-pane-bar,.wp-right-pane-comments) :where(button){display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);border:0;border-radius:var(--r-s);background:transparent;cursor:pointer;padding:var(--sp-1) var(--sp-2);min-height:var(--hit)}
+:is(.wp-right-pane-bar,.wp-right-pane-comments) :where(button:hover){background:var(--surface-hover)}
+:is(.wp-right-pane-bar,.wp-right-pane-comments) :where(button:disabled){cursor:default;color:var(--ink-weak)}
+.wp-right-pane-shell{display:flex;width:100%;height:100%;min-width:0;min-height:0;position:relative;overflow:hidden;background:var(--surface-paper)}
+.wp-right-pane-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.wp-right-pane-main>.wp-editor{flex:1;min-height:0}
+.wp-right-pane-shell{--wp-pane-dur:200ms}
+.wp-right-pane-wrap{flex:none;min-height:0;width:0;overflow:hidden;transition:width var(--wp-pane-dur) ease}
+/* 幅を変えている間は動きを付けない */
+.wp-right-pane-wrap[data-adjusting]{transition:none}
+@media (prefers-reduced-motion:reduce){.wp-right-pane-wrap{transition:none}}
+.wp-right-pane{position:relative;display:flex;height:100%;min-height:0;box-sizing:border-box;padding-left:var(--sp-3);background:var(--surface-0);color:var(--ink);font-size:var(--fs-ui)}
+.wp-right-pane-card{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--surface-1);border-radius:var(--r-m) 0 0 var(--r-m);overflow:hidden}
+.wp-right-pane-shell[data-full][data-open] .wp-right-pane-main{display:none}
+.wp-right-pane-shell[data-full] .wp-right-pane{padding-left:0;background:transparent}
+.wp-right-pane-shell[data-window-full] .wp-right-pane{position:fixed;inset:0;z-index:110;width:100vw;height:100dvh}
+.wp-right-pane-shell[data-full] .wp-right-pane-card{border-radius:0}
+.wp-right-pane-shell[data-auto-full] .wp-right-pane-expand{display:none}
+.wp-right-pane-bar{flex:none;display:flex;align-items:center;gap:2px;min-height:44px;padding:0 10px 0 14px;color:var(--ink)}
+.wp-right-pane-bar .grow{flex:1;min-width:0}
+.wp-right-pane-bar h2{flex:1;min-width:0;margin:0;font-size:var(--fs);font-weight:600;line-height:1.6;color:inherit}
+.wp-right-pane-bar .wp-icon-button{width:30px;height:30px;min-height:0;padding:0}
+.wp-right-pane-bar .workspace-db-share{min-height:30px;color:var(--ink)}
+.wp-right-pane-bar .wp-icon-button,.wp-right-pane-bar .workspace-db-action{color:var(--ink-weak)}
+.wp-right-pane-bar .wp-icon-button:hover,.wp-right-pane-bar .workspace-db-action:hover{color:var(--ink)}
+.wp-right-pane-bar .wp-pane-back{display:inline-flex;align-items:center;gap:var(--sp-1);min-width:0;max-width:50%;height:30px;margin-inline-end:var(--sp-2);padding:0 var(--sp-2) 0 var(--sp-1);border:0;border-radius:var(--r-s);background:none;color:var(--ink-weak);font:inherit}
+.wp-right-pane-bar .wp-pane-back:hover{color:var(--ink)}
+.wp-right-pane-bar .wp-pane-back span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-right-pane-bar [disabled]{opacity:.4;pointer-events:none}
+.wp-right-pane-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--surface-3) transparent}
+
+/* Same grip as the file preview: an 8px hit area, normally invisible, with the surface-colored bar only on hover/focus. */
+.wp-right-pane-grip{position:absolute;inset:0 auto 0 0;width:8px;cursor:col-resize;touch-action:none;z-index:8}
+.wp-right-pane-grip::before{content:'';position:absolute;inset:0 2px;border-radius:var(--r-pill)}
+.wp-right-pane-grip:hover::before,.wp-right-pane-grip:focus-visible::before{background:var(--surface-3)}
+.wp-right-pane-grip:focus-visible{outline:none}
+.wp-right-pane-grip:focus-visible::before{outline:2px solid var(--line-blue);outline-offset:1px}
+
+/* Row document in the panel. */
+.wp-right-pane-row-doc{max-width:720px;margin:0 auto;padding:var(--sp-2) 40px 48px}
+.wp-right-pane-row-doc .wp-title-field{font-size:calc(var(--fs-xl) + var(--sp-3));line-height:1.3;font-weight:700;margin:4px 0 14px;color:var(--ink-strong)}
+.wp-right-pane-fields{display:grid;gap:2px;margin-bottom:8px}
+.wp-right-pane-field{display:grid;grid-template-columns:9.5rem minmax(0,1fr);align-items:center;min-height:32px;gap:8px}
+.wp-right-pane-field dt{display:flex;align-items:center;gap:8px;min-width:0;height:30px;padding:0 6px;color:var(--ink-weak);border-radius:var(--r-s);overflow:hidden;white-space:nowrap}
+.wp-right-pane-field dd{display:flex;align-items:center;min-width:0;min-height:30px;margin:0;padding:0;border-radius:var(--r-s);color:var(--ink)}
+.wp-right-pane-field dd>.workspace-db-cell{width:100%;min-height:30px;justify-content:flex-start;padding:0 8px;text-align:left}
+.wp-right-pane-field dd>.workspace-db-cell:hover{background:var(--surface-2)}
+.wp-right-pane-row-doc .wp-right-pane-empty-toggle{display:flex;align-items:center;gap:6px;width:max-content;min-height:30px;padding:0 6px;border:0;background:transparent;font:inherit;cursor:pointer;color:var(--ink-weak);border-radius:var(--r-s);transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.wp-right-pane-row-doc .wp-right-pane-empty-toggle:hover{background:var(--surface-hover);color:var(--ink)}
+.wp-right-pane-empty-toggle .workspace-db-icon{transition:rotate var(--dur) var(--ease-out)}
+.wp-right-pane-empty-toggle[aria-expanded=true] .workspace-db-icon{rotate:90deg}
+.wp-right-pane-empty-fields{display:grid;gap:2px;overflow:hidden}
+.wp-right-pane-crumb{display:flex;margin:0 0 2px -6px;min-width:0}
+.wp-right-pane-row-doc .wp-right-pane-crumb-button{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:26px;padding:0 6px;border:0;background:transparent;font:inherit;cursor:pointer;color:var(--ink-weak);border-radius:var(--r-s);transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.wp-right-pane-row-doc .wp-right-pane-crumb-button:hover{background:var(--surface-hover);color:var(--ink)}
+.wp-right-pane-crumb span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-right-pane-row-body{margin-top:18px;font-size:var(--fs-body)}
+/* The body sits on the panel's own surface and its text starts at the title's left edge; the block handles and the
+   insert marks go into the margin to the left of the text, as on an ordinary page. */
+.wp-right-pane-row-body .wp-editor{height:auto;min-height:120px;background:transparent}
+.wp-right-pane-row-body .wp-scroll{overflow:visible}
+.wp-right-pane-row-body .wp-document{padding:0}
+.wp-right-pane-row-body .wp-blocks{padding-inline:0}
+
+/* Narrow panels trade margins for keeping names and values on one row. */
+.wp-right-pane-card{container:wp-right-pane/inline-size}
+@container wp-right-pane (max-width:420px){
+  .wp-right-pane-row-doc{padding:var(--sp-2) var(--sp-5) 40px}
+  .wp-right-pane-row-doc .wp-title-field{font-size:calc(var(--fs-xl) + var(--sp-1))}
+  .wp-right-pane-field{grid-template-columns:7.5rem minmax(0,1fr)}
+}
+@container wp-right-pane (max-width:300px){
+  .wp-right-pane-bar{padding:0 6px 0 8px}
+  .wp-right-pane-row-doc{padding:var(--sp-2) var(--sp-5) 36px}
+  .wp-right-pane-row-doc .wp-title-field{font-size:var(--fs-xl)}
+  .wp-right-pane-field{grid-template-columns:5.5rem minmax(0,1fr);gap:4px}
+  .wp-right-pane-field dt{gap:6px;padding:0 4px}
+  .wp-right-pane-field dd>.workspace-db-cell{padding:0 4px}
+}
+
+/* Comments. The list itself is unchanged; this only adapts it to the shared panel's scrolling body. */
+.wp-right-pane-comments{padding:0 var(--sp-2) var(--sp-3)}
+.wp-right-pane-comments .wp-thread-list{display:grid;gap:2px}
+.wp-right-pane-comments .wp-thread{display:grid;gap:var(--sp-2);padding:var(--sp-3);border-radius:var(--r-m)}
+.wp-right-pane-comments .wp-thread+.wp-thread{margin-top:var(--sp-1)}
+.wp-right-pane-comments .wp-thread[data-selected]{background:var(--surface-sel)}
+.wp-right-pane-comments blockquote{margin:0;padding-inline-start:var(--sp-2);color:var(--ink-weak);font-size:var(--fs-meta);background:linear-gradient(var(--line-strong),var(--line-strong)) 0 0/var(--hair) 100% no-repeat;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-right-pane-comments .wp-comment-message{display:grid;grid-template-columns:var(--sp-5) minmax(0,1fr);gap:2px var(--sp-2);padding:0;font-size:var(--fs-ui)}
+.wp-right-pane-comments .wp-comment-message .wp-avatar{width:var(--sp-5);height:var(--sp-5);line-height:1}
+.wp-right-pane-comments .wp-comment-message p{grid-column:2;margin:0;white-space:pre-wrap}
+.wp-right-pane-comments .wp-comment-who{display:flex;gap:var(--sp-2);align-items:baseline;min-width:0}
+.wp-right-pane-comments .wp-comment-who strong{color:var(--ink-strong)}
+.wp-right-pane-comments .wp-comment-who small,.wp-right-pane-comments .wp-comment-thread-actions small{color:var(--ink-weak);font-size:var(--fs-meta)}
+.wp-right-pane-comments .wp-comment-thread-actions{display:flex;gap:var(--sp-1);padding-inline-start:24px}
+.wp-right-pane-comments .wp-comment-thread-actions button{min-height:26px;padding:0 var(--sp-2);color:var(--ink-weak);font-size:var(--fs-ui)}
+.wp-right-pane-comments .wp-thread-list>p{margin:8px;color:var(--ink-weak)}
+.wp-right-pane-comments .wp-comment-page-form{display:grid;gap:8px;padding:8px}
+
+.wp-right-pane-comments .wp-comment-page-form textarea{width:100%;min-height:64px;resize:none;border:0;border-radius:var(--r-s);padding:var(--sp-2);background:var(--surface-paper);color:var(--ink);font-size:var(--fs-ui);outline:none}
+.wp-right-pane-comments .wp-comment-page-form .wp-primary{justify-self:end;min-height:28px;padding:0 var(--sp-3);border-radius:var(--r-pill)}
+
+/* An opened row or comment panel that fills the window stays inside the page area (a database nested in a scrolling page) */
+#appAreaBodies:has(.wp-right-pane-shell[data-window-full] .wp-right-pane) { contain: layout; }

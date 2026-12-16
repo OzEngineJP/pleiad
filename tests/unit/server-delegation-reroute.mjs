@@ -414,6 +414,40 @@ export default async function (t) {
       && newFromLineRow.sessionId !== newFromLine.data.sessionId && await lineOf(newFromLineRow.sessionId) === null,
       JSON.stringify({ s: newFromLineRow?.status, line: newFromLineRow ? await lineOf(newFromLineRow.sessionId) : undefined }));
 
+    // 依頼元が決めた線（pleiad_delegate・pleiad_task_send の contextLimit）は、再振り分けで消さない。候補の既定の線（12 万）より親の線が先
+    // 新しい子へ作り直す: 親が 25 万と決めた子は、次の候補 B（12 万）へ移っても 25 万のまま
+    await setLines(['fake:rejected-a', 'fake:fast'], { 'fake:fast': 120_000 });
+    const parentNew = await delegate(sid, { kind: 'trivial', task: 'echo:parent-line-new', contextLimit: 250_000 });
+    const parentNewRow = await settle(parentNew.data.taskId);
+    t.ok('新しい子: 親が決めた線（25 万）は、作り直した子にも残る（B の 12 万に替えない）', parentNewRow?.status === 'completed' && parentNewRow.model === 'fast'
+      && parentNewRow.sessionId !== parentNew.data.sessionId && await lineOf(parentNewRow.sessionId) === 250_000,
+      JSON.stringify({ s: parentNewRow?.status, line: parentNewRow ? await lineOf(parentNewRow.sessionId) : undefined }));
+    // 親が pleiad_task_send で決め直した線も、同じに残る（切り替えの前に 23 万へ変える）
+    // （上限になった候補は止まったままになるので、先に fast → smart で見て、次の節は tiny → smart にする）
+    await setLines(['fake:fast', 'fake:smart'], { 'fake:smart': 120_000 });
+    const resetsAt = Date.now() + 3_600_000;
+    const sendFirst = await delegate(sid, { kind: 'trivial', task: 'echo:before-send' });
+    await settle(sendFirst.data.taskId);
+    t.ok('（準備）線を決めずに作った子は、候補 A の既定（線なし）で始まる', await lineOf(sendFirst.data.sessionId) === null);
+    const sendLine = await call(sid, 'pleiad_task_send', { taskId: sendFirst.data.taskId, message: `limit ${resetsAt + 1}`, contextLimit: 230_000 });
+    t.ok('（準備）pleiad_task_send で線を 23 万に決め直せる', !sendLine.isError && sendLine.data?.contextLimit === 230_000, sendLine.text.slice(0, 300));
+    const sendLineRow = await settle(sendFirst.data.taskId);
+    t.ok('継続: pleiad_task_send で決めた線（23 万）も、上限で次の候補 B（12 万）へ切り替わっても残る', sendLineRow?.status === 'completed' && sendLineRow.model === 'smart'
+      && (sendLineRow.routing?.attempts ?? []).some(a => a.continued) && await lineOf(sendFirst.data.sessionId) === 230_000,
+      JSON.stringify({ s: sendLineRow?.status, m: sendLineRow?.model, line: await lineOf(sendFirst.data.sessionId), at: sendLineRow?.routing?.attempts }));
+    // 不正な指示（空白だけ）と contextLimit を一緒に送ったら、線を書かずに断る（子の線は変わらず、子も止めない）
+    const lineBefore = await lineOf(sendFirst.data.sessionId);
+    const badSend = await call(sid, 'pleiad_task_send', { taskId: sendFirst.data.taskId, message: '   ', contextLimit: 180_000 });
+    t.ok('空白だけの指示と contextLimit を一緒に送ると断られ、線は書かれない', badSend.isError && /message/.test(badSend.text)
+      && await lineOf(sendFirst.data.sessionId) === lineBefore, JSON.stringify({ text: badSend.text.slice(0, 200), line: await lineOf(sendFirst.data.sessionId), lineBefore }));
+    // 上限で同じ子の会話を続ける: 親が pleiad_delegate で 25 万と決めた子が、上限で B（12 万）へ切り替わっても 25 万のまま
+    await setLines(['fake:tiny', 'fake:smart'], { 'fake:smart': 120_000 });
+    const parentCont = await delegate(sid, { kind: 'trivial', task: `limit ${resetsAt + 2}`, contextLimit: 250_000 });
+    const parentContRow = await settle(parentCont.data.taskId);
+    t.ok('継続: 親が決めた線（25 万）は、上限で次の候補 B（12 万）へ切り替わっても残る', parentContRow?.status === 'completed' && parentContRow.model === 'smart'
+      && parentContRow.sessionId === parentCont.data.sessionId && (parentContRow.routing?.attempts ?? []).some(a => a.continued) && await lineOf(parentCont.data.sessionId) === 250_000,
+      JSON.stringify({ s: parentContRow?.status, m: parentContRow?.model, line: await lineOf(parentCont.data.sessionId), at: parentContRow?.routing?.attempts }));
+
     // 後片付け: 走っている子を止める
     for (const task of await c.cmd('agentTasks')) if (['queued', 'running'].includes(task.status)) await c.cmd('cancelAgentTask', { taskId: task.taskId }).catch(() => {});
   } finally {

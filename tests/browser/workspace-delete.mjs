@@ -331,7 +331,7 @@ try {
       const rowMore = name => db.getByRole('button', { name: `${name}の操作`, exact: true });
       const rowMenu = () => page.getByRole('menu', { name: 'ページの操作' });
       const noticeIs = expected => page.waitForFunction(value => document.querySelector('.file-toast-text')?.textContent === value, expected);
-      const detail = page.locator('.workspace-db-detail');
+      const detail = page.locator('.wp-right-pane-row');
       const database = `#pleiad/pages/${fixture.database}`;
       for (const name of ['ヘルプの更新', 'オンボーディング改善', '公開チェック']) await dbRow(name).waitFor();
       // 見出しの印と行名は、同じ左端・同じ余白に並ぶ。
