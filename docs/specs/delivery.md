@@ -12,6 +12,7 @@ paths:
 
 - デスクトップの通常版は Latest、先行版は Pre-release とし Android 版と公開先を分ける。
 - Evaluation release は正式版のタグで起動する。新しい先行版は main を選び、タグを空にして手動で開始する。どちらも配布対象のコミットで全統合試験に合格したときだけ公開する。Android タグは対象外とする。
+- Evaluation release の完了を受ける evaluation-release-retry は、GitHub の hosted runner を取得できなかった job だけの失敗を attempt 3 まで自動でやり直す。試験・署名・公証などの失敗が混ざるときはやり直さない。
 - α は統合ブランチの `alpha-v` のタグを Pre-release で出し、選んだ利用者にだけ届ける。
 - インストーラーとは別の版別実行場所にサーバーと保持役を置き、同梱した Node.js で動かす。
 - 更新はロック・通常停止・通常起動を通り、データ形式の変更を扱う。

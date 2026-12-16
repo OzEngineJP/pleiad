@@ -12,6 +12,7 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
 
 公開には[配布対象の全統合試験の合格](release-ci-reuse.md)が必要。公開前に下の「リリース判定」で実機に残る確認を行う。
+GitHub の hosted runner を取得できず job が始まらなかった失敗は、evaluation-release-retry が attempt 3 まで自動でやり直す。試験・署名・公証などの失敗では自動でやり直さない。判断は evaluation-release-retry の run のまとめに残る。
 
 ### 正式版を切る手順
 

@@ -1,0 +1,46 @@
+# Evaluation release の終了を受け、GitHub の hosted runner を取得できなかった job だけの失敗を自動でやり直す。
+# 試験・署名・公証などの本物の失敗ではやり直さない（scripts/retry-runner-capacity.mjs）。
+# workflow_run は既定ブランチ側のワークフローとして動く。配布対象の commit のコードは実行しない。
+# GITHUB_TOKEN でやり直すと triggering_actor は github-actions[bot] になるが、GitHub Actions の再実行は
+# 最初に起こした github.actor の権限で走る。Evaluation release は triggering_actor を使わず、Environment
+# 「release」も main と v* タグの参照だけで制限しているので、手動の再実行と同じ条件で署名 secrets へ進む。
+name: evaluation-release-retry
+
+on:
+  workflow_run:
+    workflows: ['Evaluation release']
+    types: [completed]
+
+permissions:
+  contents: read
+
+# 同じ Evaluation release run の判定は順番にする。先にやり直しが始まれば、後は run_attempt の再確認で止まる。
+concurrency:
+  group: evaluation-release-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry-runner-capacity:
+    name: Retry runner capacity failures
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # 失敗した job のやり直しだけに使う
+      checks: read # job に付いた annotations を読む
+      contents: read # 既定ブランチの信頼したスクリプトを読む
+    steps:
+      # 起こした run の ref ではなく、既定ブランチの信頼したコードを取る。配布対象のコードは実行しない。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+      - name: Rerun only hosted-runner acquisition failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_JSON: ${{ toJSON(github.event.workflow_run) }}
+        run: node scripts/retry-runner-capacity.mjs

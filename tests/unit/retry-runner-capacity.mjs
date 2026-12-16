@@ -1,0 +1,279 @@
+// Evaluation release で GitHub の hosted runner を取得できなかった job だけを自動でやり直す確かめ
+// （.github/workflows/evaluation-release-retry.yml、scripts/retry-runner-capacity.mjs）。
+// GitHub は呼ばず、偽の API で annotations・混在した本物の失敗・上限・再確認を確かめる。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
+import {
+  MAX_RUN_ATTEMPTS,
+  RUNNER_ACQUISITION_MESSAGE,
+  WORKFLOW_PATH,
+  githubActionsApi,
+  isRunnerCapacityJob,
+  retryRunnerCapacityFailures,
+  summaryMarkdown,
+} from '../../scripts/retry-runner-capacity.mjs';
+
+export const name = 'retry-runner-capacity';
+export const title = 'Evaluation release の実行機不足だけを annotation で見分けて失敗した job をやり直す';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const REPO = 'OzEngineJP/pleiad';
+const RUN_ID = 49561871980;
+const SHA = 'a'.repeat(40);
+
+const run = (over = {}) => ({
+  id: RUN_ID,
+  path: WORKFLOW_PATH,
+  event: 'workflow_dispatch',
+  head_branch: 'main',
+  head_sha: SHA,
+  workflow_id: 123456,
+  run_attempt: 1,
+  status: 'completed',
+  conclusion: 'failure',
+  created_at: '2026-12-15T14:21:52Z',
+  repository: { full_name: REPO },
+  head_repository: { full_name: REPO },
+  ...over,
+});
+
+const job = (over = {}) => ({
+  id: 152604102471,
+  name: 'mac (arm64)',
+  status: 'completed',
+  conclusion: 'cancelled',
+  runner_name: '',
+  steps: [],
+  ...over,
+});
+
+const annotation = (message, level = 'failure') => ({ annotation_level: level, message });
+const capacityAnnotation = () => annotation(RUNNER_ACQUISITION_MESSAGE);
+
+function fakeApi({ currentRun = run(), beforePostRun = null, jobs = [], annotations = new Map(), postResult = { accepted: true, status: 201 } } = {}) {
+  const calls = [];
+  const posts = [];
+  let runReads = 0;
+  const get = async (apiPath) => {
+    calls.push(['GET', apiPath]);
+    if (apiPath.includes(`/actions/runs/${RUN_ID}/attempts/`)) {
+      const page = Number(new URLSearchParams(apiPath.split('?')[1]).get('page') ?? '1');
+      return page === 1 ? { total_count: jobs.length, jobs } : { total_count: jobs.length, jobs: [] };
+    }
+    const checkRun = apiPath.match(/\/check-runs\/(\d+)\/annotations/);
+    if (checkRun) return annotations.get(Number(checkRun[1])) ?? [];
+    if (apiPath.endsWith(`/actions/runs/${RUN_ID}`)) {
+      runReads++;
+      return runReads === 1 ? currentRun : (beforePostRun ?? currentRun);
+    }
+    throw new Error(`unexpected GET ${apiPath}`);
+  };
+  const post = async (apiPath) => {
+    posts.push(apiPath);
+    return postResult;
+  };
+  return { get, post, calls, posts };
+}
+
+const invoke = (api, triggerRun = run()) => retryRunnerCapacityFailures({
+  get: api.get,
+  post: api.post,
+  repo: REPO,
+  triggerRun,
+  log: () => {},
+});
+
+export default async function (t) {
+  // ---- job の判定
+  {
+    t.ok('hosted runner を取得できなかった failure annotation・runner なし・step 0 件の cancelled job だけを実行機不足と見なす',
+      isRunnerCapacityJob(job(), [capacityAnnotation()]) === true
+      && isRunnerCapacityJob(job(), [annotation('Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.', 'notice')]) === false
+      && isRunnerCapacityJob(job({ runner_name: 'GitHub Actions 1' }), [capacityAnnotation()]) === false
+      && isRunnerCapacityJob(job({ steps: [{ name: 'x' }] }), [capacityAnnotation()]) === false
+      && isRunnerCapacityJob(job({ conclusion: 'failure' }), [capacityAnnotation()]) === false);
+  }
+
+  // ---- 実行機不足だけ: やり直す
+  {
+    const arm = job();
+    const api = fakeApi({
+      jobs: [
+        job({ id: 1, name: 'plan', conclusion: 'success', runner_name: 'GitHub Actions 1', steps: [{ name: 'x' }] }),
+        arm,
+        job({ id: 3, name: 'publish', conclusion: 'skipped', runner_name: null }),
+      ],
+      annotations: new Map([[arm.id, [capacityAnnotation()]]]),
+    });
+    const result = await invoke(api);
+    t.ok('実行機不足だけの run は rerun-failed-jobs を呼ぶ',
+      result.outcome === 'rerun'
+      && result.capacityJobs.length === 1
+      && api.posts.length === 1
+      && api.posts[0] === `/repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs`,
+      JSON.stringify({ result, posts: api.posts }));
+    const summary = summaryMarkdown(result);
+    t.ok('まとめに、なぜどの job をやり直したかを残す',
+      summary.includes('mac (arm64)') && summary.includes('hosted runner') && summary.includes('やり直し'),
+      summary);
+  }
+
+  // ---- run conclusion が cancelled でも、job annotations が実行機不足だけなら対象にする
+  {
+    const arm = job();
+    const cancelledRun = run({ conclusion: 'cancelled' });
+    const api = fakeApi({ currentRun: cancelledRun, jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
+    const result = await invoke(api, cancelledRun);
+    t.ok('run 全体の conclusion ではなく job の annotation で見分ける', result.outcome === 'rerun', JSON.stringify(result));
+  }
+
+  // ---- 本物の失敗が混ざる: やり直さない
+  {
+    const arm = job();
+    const testFailure = job({
+      id: 2,
+      name: 'integration / test (ubuntu-latest, 22.16, 1/1)',
+      conclusion: 'failure',
+      runner_name: 'GitHub Actions 2',
+      steps: [{ name: 'npm test' }],
+    });
+    const api = fakeApi({
+      jobs: [arm, testFailure],
+      annotations: new Map([[arm.id, [capacityAnnotation()]], [testFailure.id, [annotation('Process completed with exit code 1.')]]]),
+    });
+    const result = await invoke(api);
+    t.ok('試験などの本物の失敗が 1 件でも混ざれば自動ではやり直さない',
+      result.outcome === 'skipped'
+      && result.reason === 'genuine-failure'
+      && result.genuineJobs.some((j) => j.id === testFailure.id)
+      && api.posts.length === 0,
+      JSON.stringify({ result, posts: api.posts }));
+  }
+
+  // ---- mac matrix の兄弟が fail-fast で止められただけなら、一緒にやり直してよい
+  {
+    const arm = job();
+    const x64 = job({
+      id: 4,
+      name: 'mac (x64)',
+      runner_name: 'GitHub Actions 4',
+      steps: [{ name: 'Build' }],
+    });
+    const api = fakeApi({
+      jobs: [arm, x64],
+      annotations: new Map([
+        [arm.id, [capacityAnnotation()]],
+        [x64.id, [annotation('The operation was canceled.')]],
+      ]),
+    });
+    const result = await invoke(api);
+    t.ok('mac matrix の兄弟が fail-fast で cancel されただけなら collateral cancellation として扱う',
+      result.outcome === 'rerun' && result.collateralJobs.length === 1 && result.collateralJobs[0].id === x64.id,
+      JSON.stringify(result));
+  }
+
+  // ---- mac 以外の cancel・人の cancel は本物の失敗と同じく残す
+  {
+    const arm = job();
+    const windows = job({ id: 5, name: 'windows', runner_name: 'GitHub Actions 5', steps: [{ name: 'Build' }] });
+    const api = fakeApi({
+      jobs: [arm, windows],
+      annotations: new Map([[arm.id, [capacityAnnotation()]], [windows.id, [annotation('The operation was canceled.')]]]),
+    });
+    const result = await invoke(api);
+    t.ok('mac matrix 以外の説明できない cancel が混ざればやり直さない', result.outcome === 'skipped' && result.reason === 'genuine-failure' && api.posts.length === 0, JSON.stringify(result));
+  }
+  {
+    const arm = job();
+    const x64 = job({ id: 6, name: 'mac (x64)', runner_name: 'GitHub Actions 6', steps: [{ name: 'Build' }] });
+    const api = fakeApi({
+      jobs: [arm, x64],
+      annotations: new Map([
+        [arm.id, [capacityAnnotation()]],
+        [x64.id, [annotation('The run was canceled by @tekalu1.'), annotation('The operation was canceled.')]],
+      ]),
+    });
+    const result = await invoke(api);
+    t.ok('人が止めた形跡のある cancel は collateral にしない', result.outcome === 'skipped' && result.reason === 'genuine-failure' && api.posts.length === 0, JSON.stringify(result));
+  }
+
+  // ---- 上限・成功・途中変更
+  {
+    const atLimit = run({ run_attempt: MAX_RUN_ATTEMPTS });
+    const api = fakeApi({ currentRun: atLimit });
+    const result = await invoke(api, atLimit);
+    t.ok('run_attempt が上限に達したら止める', result.outcome === 'skipped' && result.reason === 'attempt-limit' && api.posts.length === 0, JSON.stringify(result));
+  }
+  {
+    const success = run({ conclusion: 'success' });
+    const api = fakeApi({ currentRun: success });
+    const result = await invoke(api, success);
+    t.ok('成功した run では API を読みに行かず何もしない',
+      result.outcome === 'skipped'
+      && result.reason === 'conclusion:success'
+      && api.posts.length === 0
+      && !api.calls.some(([, p]) => p.includes('/actions/runs/')),
+      JSON.stringify({ result, calls: api.calls }));
+  }
+  {
+    const arm = job();
+    const rerunStarted = run({ run_attempt: 2, status: 'in_progress', conclusion: null });
+    const api = fakeApi({ beforePostRun: rerunStarted, jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
+    const result = await invoke(api);
+    t.ok('POST の直前に別のやり直しが始まっていれば二重に走らせない', result.outcome === 'skipped' && result.reason === 'run-changed-before-rerun' && api.posts.length === 0, JSON.stringify(result));
+  }
+
+  // ---- workflow の形: completed・既定ブランチ・最小権限
+  {
+    const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release-retry.yml'), 'utf8');
+    const wf = parse(text);
+    t.ok('Evaluation release の completed を受ける（branch で絞らずタグの run も対象）',
+      Object.keys(wf.on).join(',') === 'workflow_run'
+      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release'])
+      && JSON.stringify(wf.on.workflow_run.types) === JSON.stringify(['completed'])
+      && wf.on.workflow_run.branches === undefined,
+      JSON.stringify(wf.on));
+    const jobId = 'retry-runner-capacity';
+    t.ok('workflow 全体は read だけ、job だけ actions: write と checks: read を持つ',
+      wf.permissions?.contents === 'read' && wf.permissions?.actions === undefined
+      && wf.jobs[jobId].permissions?.actions === 'write'
+      && wf.jobs[jobId].permissions?.checks === 'read'
+      && wf.jobs[jobId].permissions?.contents === 'read'
+      && Object.keys(wf.jobs[jobId].permissions ?? {}).sort().join(',') === 'actions,checks,contents',
+      JSON.stringify({ top: wf.permissions, job: wf.jobs[jobId].permissions }));
+    t.ok('同じ Evaluation release run の判定は重ねず、古い方も止めない',
+      wf.concurrency?.group === 'evaluation-release-retry-${{ github.event.workflow_run.id }}' && wf.concurrency?.['cancel-in-progress'] === false,
+      JSON.stringify(wf.concurrency));
+    const uses = wf.jobs[jobId].steps.filter((s) => s.uses).map((s) => s.uses);
+    t.ok('使う action は commit の SHA で固定', uses.length > 0 && uses.every((u) => /@[0-9a-f]{40}$/.test(u)), JSON.stringify(uses));
+    const checkout = wf.jobs[jobId].steps.find((s) => s.uses?.startsWith('actions/checkout@'));
+    t.ok('既定ブランチの信頼したコードだけを読み、資格情報を残さない',
+      checkout?.with?.ref === '${{ github.event.repository.default_branch }}' && checkout?.with?.['persist-credentials'] === false,
+      JSON.stringify(checkout));
+    const step = wf.jobs[jobId].steps.find((s) => s.run === 'node scripts/retry-runner-capacity.mjs');
+    t.ok('起こした run の payload と github.token だけを渡す',
+      step?.env?.WORKFLOW_RUN_JSON === '${{ toJSON(github.event.workflow_run) }}' && step?.env?.GH_TOKEN === '${{ github.token }}' && !('secrets' in (wf.jobs[jobId] ?? {})),
+      JSON.stringify(step?.env));
+    t.ok('配布 workflow は triggering_actor に依存しない（やり直しでも権限は最初の actor）',
+      !fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release.yml'), 'utf8').includes('triggering_actor'));
+  }
+
+  // ---- API の小さな部品
+  {
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+      seen.push([url, init.method, init.headers.Authorization]);
+      if (init.method === 'POST') return { ok: true, status: 201, text: async () => '' };
+      if (url.includes('/missing')) return { ok: false, status: 404, text: async () => '{"message":"missing"}' };
+      return { ok: true, status: 200, text: async () => '{"ok":true}' };
+    };
+    const api = githubActionsApi({ token: 'secret-token', apiUrl: 'https://api.invalid', fetchImpl, timeoutMs: 1000 });
+    t.ok('GET の 404 は null、POST の 201 は accepted',
+      (await api.get('/missing')) === null && (await api.post(`/repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs`)).accepted === true);
+    t.ok('Authorization にはトークンを付けるが、URL には入れない',
+      seen.every(([, , authorization]) => authorization === 'Bearer secret-token') && seen.every(([url]) => !url.includes('secret-token')),
+      JSON.stringify(seen.map(([url, method]) => [url, method])));
+  }
+}
