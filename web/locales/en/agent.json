@@ -493,6 +493,8 @@
     "offsetInvalid": "offset must be an integer of 0 or more.",
     "secondsInvalid": "seconds must be from 1 to 30.",
     "remoteBadTaskId": "The taskId in the host's message is malformed (an ID that matches a local task is not accepted either).",
+    "depthLimit": "The delegation depth has reached the limit ({{max}} levels), so no more children can be created. Nothing was created. Continue the work yourself or return it to the requester.",
+    "childrenLimit": "The number of running children has reached the limit ({{max}}), so no more children can be created. Nothing was created. Collect the results of finished children before creating more.",
     "isolateInvalid": "isolate must be true or false.",
     "stopping": "The task is stopping. Wait a moment.",
     "stopUnconfirmed": "Pleiad must confirm that the previous turn stopped before it can accept another instruction. Send it again after the child exits, or quit Pleiad, verify that the child process has exited, and reopen the app.",
