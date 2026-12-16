@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collect, textUnits } from './lib/instruction-snapshot.mjs';
-import { lintInstruction, selftest as ruleSelftest } from '../web/instruction-lint.mjs';
+import { lintInstruction, noticeWords } from '../web/instruction-lint.mjs';
 import { LEGACY_SERVER_NAMES, LEGACY_TOOL_NAMES, LEGACY_STORAGE_KEYS } from '../core/legacy-names.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -89,6 +89,28 @@ export async function updateBaseline({ baselineFile = BASELINE_FILE } = {}) {
   const { counts } = await scanRepo();
   writeFileSync(baselineFile, baselineText(counts));
   return { counts };
+}
+
+/** 規則の自己診断（web/instruction-lint.mjs）。失敗の理由の配列（空なら合格） */
+export function ruleSelftest() {
+  const fails = [];
+  const count = (text, opts) => lintInstruction(text, opts).hits.length;
+  const check = (label, actual, want) => { if (JSON.stringify(actual) !== JSON.stringify(want)) fails.push(`${label}: ${JSON.stringify(actual)} / ${JSON.stringify(want)}`); };
+  check('強調語', count('IMPORTANT: you MUST do it. NEVER skip. ALWAYS ask. This is CRITICAL.'), 5);
+  check('大文字の ONE・ALL', count('Run ONE command for ALL files.'), 2);
+  check('小文字の普通の文は数えない', count('you must do it. never skip. all of one.'), 0);
+  check('名前の一部は数えない', count('ALL_CAPS MUST_NOT ONEOF'), 0);
+  check('必ず・決して', count('必ず確認する。決して消さない。'), 2);
+  check('絶対パスは数えない', count('絶対パスで書く。絶対に消さない。'), 1);
+  check('考え方の指定', count('Think step by step. <thinking>x</thinking> 理由を先に書いて。'), 4);
+  check('見直しは共通の文だけ', [count('double-check it. 見直してから出す。'), count('double-check it. 見直してから出す。', { shared: true })], [0, 2]);
+  check('旧 MCP 名', count('mcp__ply_shell__run と ply_delegate と ply_agents'), 3);
+  check('新しい名前は数えない', count('mcp__pleiad_shell__run と pleiad_delegate'), 0);
+  check('足した旧名', count('use legacyThing and legacyThing', { retired: ['legacyThing'] }), 2);
+  check('件数の鍵', lintInstruction('MUST MUST 必ず').counts, { 'emphasis:MUST': 2, 'emphasis:必ず': 1 });
+  check('知らせの語は重複しない', noticeWords('MUST MUST 必ず'), ['MUST', '必ず']);
+  check('空', lintInstruction('').hits.length, 0);
+  return fails;
 }
 
 /** 自己診断。失敗の理由の配列（空なら合格） */

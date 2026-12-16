@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
 import { estimateTokens } from '../../../../token-estimate.mjs';
+import { noticeWords } from '../../../../instruction-lint.mjs';
 import { MarkdownContent } from '../../../components/MarkdownContent';
 import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
@@ -252,6 +253,7 @@ function InstructionForm({ draft, state, heading, onChange, onSave }: {
   const [busy, setBusy] = useState(false);
   const name = draft.name.trim();
   const body = draft.body.trim();
+  const lintWords = noticeWords(body);
   const patch = (next: Partial<Draft>) => onChange({ ...draft, ...next });
   const toggleAgent = (id: string) => patch({
     agents: draft.agents.includes(id) ? (draft.agents.length > 1 ? draft.agents.filter(a => a !== id) : draft.agents) : [...draft.agents, id],
@@ -276,6 +278,8 @@ function InstructionForm({ draft, state, heading, onChange, onSave }: {
       <Textarea rows={7} spellCheck={false} value={draft.body} onChange={e => patch({ body: e.target.value })} />
       <span className="cnt">{t('context.ply.sheet.tokens', { tokens: fmt.number(estimateTokens(`${heading(name)}\n${body}`)) })}</span>
     </label>
+    {/* 強調語・考え方の指定・旧名の知らせ（保存は止めない）。規則は本体の指示文の lint と同じ（web/instruction-lint.mjs） */}
+    {lintWords.length > 0 && <p className="cx-sub">{t('context.ply.sheet.lint', { words: lintWords.join('・') })}</p>}
     <div className="mcp-field">
       <span id={`${titleId}-target`}>{t('context.ply.sheet.target')}</span>
       <div className="cx-chips" role="group" aria-labelledby={`${titleId}-target`}>
