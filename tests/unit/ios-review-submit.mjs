@@ -41,12 +41,17 @@ function detailResource(detail) {
   } };
 }
 
-// buildUploads は state がオブジェクト（OpenAPI の BuildUpload.attributes.state）。fields で絞った項目だけ返す
-function buildUploadResource(upload) {
-  return { type: 'buildUploads', id: upload.id, attributes: {
+// buildUploads は state がオブジェクト（OpenAPI の BuildUpload.attributes.state）。fields[buildUploads] で要求された属性だけ返す
+// （要求しなかった属性は本物の API でも返らない）。uploadedDate は AWAITING_UPLOAD では無い
+const BUILD_UPLOAD_ATTRIBUTES = ['cfBundleShortVersionString', 'cfBundleVersion', 'createdDate', 'state', 'platform', 'uploadedDate']; // OpenAPI v4.6.1 の fields[buildUploads] の属性
+function buildUploadResource(upload, fields) {
+  const all = {
     cfBundleShortVersionString: upload.short, cfBundleVersion: upload.build, createdDate: upload.createdDate, uploadedDate: upload.uploadedDate,
     platform: 'IOS', state: { state: upload.state, errors: upload.errors ?? [], warnings: upload.warnings ?? [], infos: upload.infos ?? [] },
-  } };
+  };
+  const attributes = {};
+  for (const name of fields ?? BUILD_UPLOAD_ATTRIBUTES) if (all[name] !== undefined) attributes[name] = all[name];
+  return { type: 'buildUploads', id: upload.id, attributes };
 }
 
 function localizationResource(loc) {
@@ -102,10 +107,14 @@ function fakeAsc(initial) {
     if (req.method === 'GET' && match) reads.push({ path: url.pathname, params: Object.fromEntries(url.searchParams) });
     if (req.method === 'GET' && match && state.buildUploads) {
       const platform = url.searchParams.get('filter[platform]');
+      const fields = url.searchParams.get('fields[buildUploads]')?.split(',');
+      const unknownField = fields?.find((name) => !BUILD_UPLOAD_ATTRIBUTES.includes(name));
+      if (unknownField) return send(400, { errors: [{ status: '400', code: 'PARAMETER_ERROR.INVALID', detail: 'unknown field' }] });
+      // sort=-uploadedDate: 新しい順。uploadedDate が無いもの（AWAITING_UPLOAD）は最後に置く
       const uploads = state.buildUploads.filter((u) => u.appId === match[1] && (!platform || platform === 'IOS'))
-        .sort((a, b) => Date.parse(b.uploadedDate ?? b.createdDate) - Date.parse(a.uploadedDate ?? a.createdDate))
+        .sort((a, b) => (Date.parse(b.uploadedDate) || 0) - (Date.parse(a.uploadedDate) || 0))
         .slice(0, Number(url.searchParams.get('limit') ?? 50));
-      return send(200, { data: uploads.map(buildUploadResource), links: { self: 'x' } });
+      return send(200, { data: uploads.map((u) => buildUploadResource(u, fields)), links: { self: 'x' } });
     }
     match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/appStoreVersions$/);
     if (req.method === 'GET' && match) {
@@ -353,7 +362,7 @@ export default async function (t) {
       const query = fake.reads.find((r) => r.path === '/v1/apps/app-1/buildUploads')?.params ?? {};
       t.ok('status は buildUploads を IOS・新しい順・件数つきで読む（読むだけ）',
         result.code === 0 && query['filter[platform]'] === 'IOS' && query.sort === '-uploadedDate' && query.limit === '5'
-          && query['fields[buildUploads]']?.includes('state') && fake.writes.length === 0, JSON.stringify({ query, result }));
+          && query['fields[buildUploads]']?.split(',').includes('state') && fake.writes.length === 0, JSON.stringify({ query, result }));
       t.ok('処理中のビルド 8889 と失敗のビルド 8888 を状態つきで出す',
         /- 8889 \(version 0\.2\.1\): PROCESSING; uploaded 2026-12-17T03:03:00Z; errors: none; warnings: none/.test(result.log)
           && /- 8888 \(version 0\.2\.1\): FAILED;.*errors: STATE_ERROR\.VALIDATION_ERROR\.90062, ITMS-90062, ITMS-90063; warnings: STATE_WARNING\.W1/.test(result.log)
@@ -374,8 +383,44 @@ export default async function (t) {
       ];
       const { result } = await runCase(state, statusArgs, key);
       t.ok('形に合わない値は ? / UNKNOWN / unknown にし、合わない code と文は出さない',
-        result.code === 0 && result.log.includes('- ? (version ?): UNKNOWN; uploaded unknown; errors: ok.CODE_1; warnings: none')
+        result.code === 0 && result.log.includes('- ? (version ?): UNKNOWN; uploaded unknown; errors: ok.CODE_1 (+4 without a code); warnings: unreadable')
           && !result.log.includes('secret') && !result.log.includes('spaces'), result.log);
+    }
+
+    // AWAITING_UPLOAD（まだ送られていない: uploadedDate が無い）は日時を作らず unknown。説明しかないエラーは none と言わず、本文は出さない
+    {
+      const state = baseState();
+      state.buildUploads = [
+        { id: 'bu-await', appId: 'app-1', build: '8890', short: '0.2.1', state: 'AWAITING_UPLOAD', createdDate: '2026-12-17T03:10:00Z' },
+        { id: 'bu-desc', appId: 'app-1', build: '8887', short: '0.2.1', state: 'FAILED', uploadedDate: '2026-12-15T01:01:00Z',
+          errors: [{ description: 'RAW-DESC-ONLY something went wrong' }], warnings: [{ description: 'RAW-WARN-ONLY' }, { description: 'RAW-WARN-ITMS ITMS-90725 more' }] },
+        { id: 'bu-mixed', appId: 'app-1', build: '8886', short: '0.2.1', state: 'FAILED', uploadedDate: '2026-12-14T01:01:00Z',
+          errors: [{ code: 'STATE_ERROR.X', description: 'a' }, { description: 'RAW-MIXED-ONLY' }] },
+        { id: 'bu-empty', appId: 'app-1', build: '8885', short: '0.2.1', state: 'PROCESSING', uploadedDate: '2026-12-13T01:01:00Z', errors: [], warnings: [] },
+      ];
+      const { result, fake } = await runCase(state, statusArgs, key);
+      const fields = (fake.reads.find((r) => r.path === '/v1/apps/app-1/buildUploads')?.params['fields[buildUploads]'] ?? '').split(',');
+      const needed = ['cfBundleVersion', 'cfBundleShortVersionString', 'state', 'uploadedDate'];
+      t.ok('表示に要る属性は fields で全部要求し、使わない createdDate は要求しない（偽の API は要求した属性しか返さない）',
+        needed.every((name) => fields.includes(name)) && !fields.includes('createdDate'), fields.join(','));
+      t.ok('AWAITING_UPLOAD は日時を作らず uploaded unknown（createdDate で代用しない）',
+        /- 8890 \(version 0\.2\.1\): AWAITING_UPLOAD; uploaded unknown; errors: none; warnings: none/.test(result.log) && !result.log.includes('2026-12-17T03:10'), result.log);
+      t.ok('説明しかないエラー・警告は none と言わず codes unavailable、説明に ITMS 番号があればそれは出す',
+        /- 8887 \(version 0\.2\.1\): FAILED; uploaded 2026-12-15T01:01:00Z; errors: codes unavailable \(1 item without a code\); warnings: ITMS-90725 \(\+1 without a code\)/.test(result.log), result.log);
+      t.ok('番号の取れた項目と取れない項目が混ざれば、取れた番号と取れなかった件数を出す',
+        /- 8886 .*errors: STATE_ERROR\.X \(\+1 without a code\); warnings: none/.test(result.log), result.log);
+      t.ok('項目が本当に無いときだけ none', /- 8885 .*PROCESSING; .*errors: none; warnings: none/.test(result.log));
+      t.ok('説明の本文は出さない', !/RAW-/.test(result.log) && !result.log.includes('something went wrong'), result.log);
+    }
+
+    // 偽の API は OpenAPI にない属性の要求を 400 にする: 400 でも status は成功し分類だけ出す
+    {
+      const state = baseState();
+      state.buildUploads = [{ id: 'bu-1', appId: 'app-1', build: '1', short: '1', state: 'COMPLETE' }];
+      const fake = await fakeAsc(state);
+      const res = await fetch(`${fake.base}/v1/apps/app-1/buildUploads?fields[buildUploads]=notAField`);
+      fake.server.close();
+      t.ok('偽の API は OpenAPI の属性にない fields を 400 で返す', res.status === 400);
     }
 
     // buildUploads が空・読めない・拒否されても、status は従来どおり成功し、理由は分類だけ出す

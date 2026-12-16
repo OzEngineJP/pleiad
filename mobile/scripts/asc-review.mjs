@@ -140,6 +140,8 @@ const BUILD_UPLOAD_LIMIT = 5;
 const BUILD_UPLOAD_STATES = new Set(['AWAITING_UPLOAD', 'PROCESSING', 'FAILED', 'COMPLETE']);
 const BUILD_UPLOAD_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 const BUILD_UPLOAD_MAX_CODES = 5;
+// 表示に使う属性だけを要求する（state は errors・warnings を含む 1 つのオブジェクト）
+const BUILD_UPLOAD_FIELDS = ['cfBundleShortVersionString', 'cfBundleVersion', 'state', 'uploadedDate'];
 
 /** 外へ出す値は形を確かめたものだけ。形が合わなければ fallback にする（Apple の文はそのまま出さない） */
 function shapedText(value, re, fallback) {
@@ -148,14 +150,29 @@ function shapedText(value, re, fallback) {
 
 /** errors / warnings の StateDetail から、原因の判定に要る番号だけを取る（code と、説明の中の ITMS-NNNNN。説明の文は出さない） */
 function buildUploadCodes(details) {
+  if (details === undefined || details === null) return { codes: [], withoutCode: 0, unreadable: false };
+  if (!Array.isArray(details)) return { codes: [], withoutCode: 0, unreadable: true };
   const codes = [];
-  for (const detail of Array.isArray(details) ? details : []) {
+  let withoutCode = 0;
+  for (const detail of details) {
+    const found = [];
     const code = shapedText(detail?.code, BUILD_UPLOAD_CODE_RE, '');
-    if (code) codes.push(code);
+    if (code) found.push(code);
     const itms = typeof detail?.description === 'string' ? detail.description.match(/ITMS-\d{3,6}/g) : null;
-    if (itms) codes.push(...itms);
+    if (itms) found.push(...itms);
+    if (found.length) codes.push(...found);
+    else withoutCode += 1;
   }
-  return [...new Set(codes)].slice(0, BUILD_UPLOAD_MAX_CODES);
+  return { codes: [...new Set(codes)].slice(0, BUILD_UPLOAD_MAX_CODES), withoutCode, unreadable: false };
+}
+
+/** 項目があるのに番号が 1 つも取れないときは none と言わない（本文は出さず、件数だけ） */
+function codesText(label, summary) {
+  const { codes, withoutCode, unreadable } = summary;
+  if (unreadable) return `${label}: unreadable`;
+  if (!codes.length && !withoutCode) return `${label}: none`;
+  if (!codes.length) return `${label}: codes unavailable (${withoutCode} item${withoutCode === 1 ? '' : 's'} without a code)`;
+  return `${label}: ${codes.join(', ')}${withoutCode ? ` (+${withoutCode} without a code)` : ''}`;
 }
 
 /** buildUploads の 1 件を、出してよい項目だけに写す */
@@ -168,7 +185,7 @@ function summarizeBuildUpload(upload) {
     build: shapedText(attrs.cfBundleVersion, /^[A-Za-z0-9.]{1,40}$/, '?'),
     version: shapedText(attrs.cfBundleShortVersionString, /^[A-Za-z0-9.-]{1,40}$/, '?'),
     state: stateName,
-    uploaded: date(attrs.uploadedDate) || date(attrs.createdDate),
+    uploaded: date(attrs.uploadedDate),
     errors: buildUploadCodes(state.errors),
     warnings: buildUploadCodes(state.warnings),
   };
@@ -181,7 +198,7 @@ function summarizeBuildUpload(upload) {
 async function readBuildUploads(ctx, appId, { limit = BUILD_UPLOAD_LIMIT } = {}) {
   const pathAndQuery = `/v1/apps/${encodeURIComponent(appId)}/buildUploads${query({
     'filter[platform]': 'IOS',
-    'fields[buildUploads]': 'cfBundleShortVersionString,cfBundleVersion,createdDate,state,platform,uploadedDate',
+    'fields[buildUploads]': BUILD_UPLOAD_FIELDS.join(','),
     sort: '-uploadedDate',
     limit,
   })}`;
@@ -189,8 +206,8 @@ async function readBuildUploads(ctx, appId, { limit = BUILD_UPLOAD_LIMIT } = {})
   if (r.unreachable) return { unavailable: 'unreachable' };
   if (!r.ok) return { unavailable: `HTTP ${r.status}` };
   if (!Array.isArray(r.json?.data)) return { unavailable: 'unreadable response' };
-  const uploads = r.json.data.map(summarizeBuildUpload).sort((a, b) => (Date.parse(b.uploaded) || 0) - (Date.parse(a.uploaded) || 0));
-  return { uploads };
+  // 順序は API の sort=-uploadedDate に任せる（uploadedDate が無い AWAITING_UPLOAD の並びを手元で決めない）
+  return { uploads: r.json.data.map(summarizeBuildUpload) };
 }
 
 function printBuildUploads(result) {
@@ -201,8 +218,7 @@ function printBuildUploads(result) {
   }
   if (!result.uploads.length) console.log('  (none)');
   for (const upload of result.uploads) {
-    const codes = (label, list) => `${label}: ${list.length ? list.join(', ') : 'none'}`;
-    console.log(`  - ${upload.build} (version ${upload.version}): ${upload.state}; uploaded ${upload.uploaded || 'unknown'}; ${codes('errors', upload.errors)}; ${codes('warnings', upload.warnings)}`);
+    console.log(`  - ${upload.build} (version ${upload.version}): ${upload.state}; uploaded ${upload.uploaded || 'unknown'}; ${codesText('errors', upload.errors)}; ${codesText('warnings', upload.warnings)}`);
   }
 }
 
