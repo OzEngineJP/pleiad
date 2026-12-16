@@ -12,6 +12,8 @@ import { redactForPeer } from './redact.mjs';
 import { createTaskIndex } from './agent-tasks-index.mjs';
 import { MAX_ACTIVE_CHILDREN, MAX_DELEGATION_DEPTH } from './execution-limits.mjs';
 import { PACES } from './execution-budget.mjs';
+import { validContextLimit, CONTEXT_LIMIT_MIN } from './compaction-settings.mjs';
+import { CONTEXT_LIMIT_MAX } from './execution-limits.mjs';
 
 const ACTIVE = new Set(['queued', 'running', 'cancelling']);
 // 完了通知がまだ依頼元に届いていない（終わった直後・送る前・送っている最中）。running にはこの間だけ終わったタスクも載せる
@@ -539,7 +541,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   // context は「別の候補でやり直す」で同じ依頼を渡し直すために持つだけ（長いので一覧・状態には載せない）
   const view = (r, offset = 0) => {
-    const { result = '', queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, actor: _actor, deadlineAtMs: _deadlineAtMs, ...rest } = r;
+    const { result = '', queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, ...rest } = r;
     if (!r.host) pauseCommands(r, now(), waitingOf(r));
     // 子が返答を終えて裏の作業だけを待っている間は、待っているものと経過分数を見せる
     const bg = r.status === 'running' ? backgroundOf(r) : null;
@@ -547,7 +549,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // 再試行の待ち。依頼元が待つか、止めて別の委譲先に任せ直すかを決める材料
     const rt = retryOf(r);
     const iso = v => Number.isFinite(v) ? new Date(v).toISOString() : null;
-    return { ...rest, activeCommands: (activeCommands ?? []).map(c => commandView(c, now())),
+    // 圧縮の回数・最後の時刻・圧縮にかかった時間の合計（秒）。1 度も圧縮していなければ載せない
+    return { ...rest, ...(compactStats?.count > 0 ? { compactions: { count: compactStats.count, lastAt: iso(compactStats.lastAt), totalSeconds: Math.round(compactStats.totalMs / 1000) } } : {}),
+      activeCommands: (activeCommands ?? []).map(c => commandView(c, now())),
       ...(rt ? { retryWaiting: { attempt: rt.attempt ?? null, nextAt: iso(rt.next), reason: rt.reason ?? null, message: rt.message ?? '', limit: Boolean(rt.limit) } } : {}),
       ...(bg ? { backgroundWaiting: { minutes: Math.max(0, Math.floor((now() - bg.since) / 60000)), tasks: bg.tasks } } : {}), silenceMinutes: r.status === 'running' && !bg && !waitingOf(r) && !lockWaitingOf(r) && r.lastActivityAt != null
       ? Math.max(0, Math.floor((now() - r.lastActivityAt) / 60000)) : null,
@@ -1614,6 +1618,50 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       return r.taskId;
     },
     /**
+     * 子の圧縮が 1 回終わった。回数・最後の時刻・圧縮にかかった時間の合計を行に残す（compactStats。pleiad_task_status・pleiad_task_list が
+     * compactions として見せる）。自動圧縮なら終わりの時刻も控える（lastAutoCompactAt。空回りの判定が次の自動圧縮の始まりと比べる）。
+     * 戻りは { taskId, previousAutoEndAt }（直前の自動圧縮の終わり。無ければ null）。委譲の子でなければ null。依頼元へは知らせない
+     */
+    async compacted(sessionId, { endedAt, ms, auto }) {
+      const r = bySession.get(sessionId);
+      if (!r) return null;
+      const previousAutoEndAt = r.lastAutoCompactAt ?? null;
+      await record(r.taskId, row => {
+        const stats = row.compactStats ??= { count: 0, lastAt: null, totalMs: 0 };
+        stats.count += 1; stats.lastAt = endedAt; stats.totalMs += Math.max(0, ms);
+        if (auto) row.lastAutoCompactAt = endedAt;
+      }, 'compacted');
+      return { taskId: r.taskId, previousAutoEndAt };
+    },
+    /**
+     * 子の圧縮の線を広げた（空回りの自動の広げ）。次に依頼元へ届く知らせの出来事に載せる。起こさない
+     * （回の終わりの出来事・人の指示と同じ並びに入るだけで、通知の状態は変えない）。線を替えたので、起こした知らせの控えは外す
+     */
+    async lineWidened(sessionId, change) {
+      const r = bySession.get(sessionId);
+      if (!r) return null;
+      await record(r.taskId, row => { pushEvent(row, { kind: 'line', ...change }); delete row.lineStuckAt; }, 'lineWidened');
+      return r.taskId;
+    },
+    /**
+     * 線をモデルの長さまで広げても空回りしている。依頼元を起こして知らせる（上限の切り替えの知らせと同じ口。同じ線では 1 回だけ）。
+     * 知らせたら true
+     */
+    async lineStuck(sessionId, info) {
+      const r = bySession.get(sessionId);
+      if (!r || r.lineStuckAt === info.line) return false;
+      await record(r.taskId, row => { row.lineStuckAt = info.line; }, 'lineStuck');
+      queueLimitSwitch(r.taskId, { reason: 'idle', ...info });
+      kick();
+      return true;
+    },
+    /** 依頼元が線を決め直した（pleiad_task_send の contextLimit）。空回りの知らせの控えを外す */
+    async lineSet(sessionId) {
+      const r = bySession.get(sessionId);
+      if (!r?.lineStuckAt) return;
+      await record(r.taskId, row => { delete row.lineStuckAt; }, 'lineSet');
+    },
+    /**
      * 委譲の子で始まった pleiad_shell のジョブの置き場を記録する。保持役に載らないジョブは出力と終わりの知らせを
      * サーバーのメモリだけに持つので、1 度でも載らないまま走った子はクラッシュ後の「孫待ち」復元に入れない。
      * ジョブは始まった時点で未保持として記録し、保持役に載ったものだけ外す（終わっても消さない。出力を取り込んだかをここでは判じない）。
@@ -1811,6 +1859,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         const createdAt = now();
         const deadlineAtMs = deadlineOf(locale, args.deadline, createdAt);
         if (args.pace !== undefined && !PACES.includes(args.pace)) throw new Error(agentT(locale, 'tasks.paceInvalid'));
+        // 自動圧縮の線（トークン）。人が委譲の画面で選ぶ線と同じ範囲・同じ値
+        if (args.contextLimit !== undefined && !validContextLimit(args.contextLimit)) throw new Error(agentT(locale, 'tasks.contextLimitInvalid', { min: CONTEXT_LIMIT_MIN, max: CONTEXT_LIMIT_MAX }));
         args = { ...args, title: taskTitle(args.title, args.task) };
         const row = await serial(async () => {
           // 保存できない間は新しい仕事を受けない。子の会話を作る前に、書けるかを確かめる

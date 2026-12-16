@@ -5002,7 +5002,6 @@
         "value": "{{threshold}} (fixed {{base}} + room {{headroom}})",
         "own": "fixed part is the size of this child's first request",
         "same": "fixed part from the latest child in the same folder with the same model",
-        "recent": "fixed part from the latest child",
         "default": "fixed part estimated (nothing measured yet)"
       }
     },

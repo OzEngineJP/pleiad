@@ -65,6 +65,11 @@ export const DELEGATED_HEADROOM = limit('DELEGATED_HEADROOM', 100_000, {
   protects: '委譲の子が、固定の部分を除いた作業の分だけ文脈を使えること',
   shown: true, lastResort: false,
 });
+/** 委譲の子の圧縮の空回り（直前の自動圧縮からこの間隔の内にまた自動圧縮が起きる）の判定の間隔。起きたら線を空きの 2 倍に広げる */
+export const COMPACT_IDLE_INTERVAL_MS = limit('COMPACT_IDLE_INTERVAL_MS', 10 * 60_000, {
+  protects: '圧縮しては戻る空回りが続いて、子が作業を進められないまま使用量を食い続けないこと',
+  shown: false, lastResort: false,
+});
 /** 委譲の子の圧縮の位置の下限。窓の下限 10 万 − 余白 3.3 万 = 6.7 万を切り上げた値 */
 export const DELEGATED_TOKENS_MIN = limit('DELEGATED_TOKENS_MIN', 70_000, {
   protects: '圧縮の位置が下がりすぎて、固定の部分だけで毎回圧縮にならないこと',

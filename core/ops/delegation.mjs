@@ -7,6 +7,7 @@ import { clip, fromHost, humanOnlyFields, pageOf, PAGE_MAX } from './host.mjs';
 import { instructionView } from '../../web/task-instructions.mjs';
 import { plusIdentityShown } from './plus.mjs';
 import { GROUPS, joinRecords, summarizeRecords } from '../delegation-stats.mjs';
+import { CONTEXT_LIMIT_MIN } from '../compaction-settings.mjs';
 
 const D = (id, key) => `agent:ops.delegation.${id}.${key}`;
 const STATS_GROUPS = /** @type {[string, ...string[]]} */ (GROUPS);
@@ -145,6 +146,7 @@ export const delegationOps = [
       isolate: z.boolean().optional().describe(D('delegate', 'isolate')),
       deadline: z.number().int().min(1).optional().describe(D('delegate', 'deadline')),
       pace: z.enum(['fast', 'free']).optional().describe(D('delegate', 'pace')),
+      contextLimit: z.number().int().min(CONTEXT_LIMIT_MIN).optional().describe(D('delegate', 'contextLimit')),
       host: z.string().max(200).optional().describe(D('delegate', 'host')),
       account: z.string().max(200).optional().describe(D('delegate', 'account')),
       // 互換の接続先（id か名前。account とは一緒に書けない。確かめるのは server の requestedEndpoint）
@@ -154,13 +156,14 @@ export const delegationOps = [
       offset: z.number().int().min(0).optional().describe(D('taskStatus', 'offset')) }) },
     { id: 'taskWait', tool: 'pleiad_task_wait', risk: 'read', input: z.object({ taskId: z.string().min(1).describe(D('taskWait', 'taskId')),
       seconds: z.number().int().min(1).max(30).optional().describe(D('taskWait', 'seconds')) }) },
-    // message を省けば設定だけ替える（backend・model・effort・account のどれかが要る。確かめるのは server の taskSettingsPlan）
+    // message を省けば設定だけ替える（backend・model・effort・account・contextLimit のどれかが要る。確かめるのは server の taskSettingsPlan・taskLinePlan）
     { id: 'taskSend', tool: 'pleiad_task_send', risk: 'write', input: z.object({ taskId: z.string().min(1).describe(D('taskSend', 'taskId')),
       message: z.string().min(1).optional().describe(D('taskSend', 'message')),
       backend: z.string().min(1).max(40).optional().describe(D('taskSend', 'backend')),
       model: z.string().max(200).optional().describe(D('taskSend', 'model')),
       effort: z.string().max(40).optional().describe(D('taskSend', 'effort')),
-      account: z.string().min(1).max(200).optional().describe(D('taskSend', 'account')) }) },
+      account: z.string().min(1).max(200).optional().describe(D('taskSend', 'account')),
+      contextLimit: z.number().int().min(CONTEXT_LIMIT_MIN).optional().describe(D('taskSend', 'contextLimit')) }) },
     // 画面は、どの会話の委譲でも止められる（人の操作）。AI は自分が委譲した子だけ（pleiad_task_cancel）
     { id: 'taskCancel', tool: 'pleiad_task_cancel', risk: 'write', modeGate: false, whenStopped: 'unavailable', input: z.object({ taskId: z.string().min(1).describe(D('taskCancel', 'taskId')) }),
       legacyCommand: 'cancelAgentTask', ui: (ctx, { taskId }) => fromHost(() => ctx.delegation.cancel(taskId)) },

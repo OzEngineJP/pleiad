@@ -1,6 +1,6 @@
 // 委譲の子の「固定の部分」（Claude の会話の最初のリクエストの文脈。システムプロンプト・道具・指示など）の直近の値。
 // 子の最初のターンはまだ自分の値が無いので、自動圧縮の閾値（固定の部分 + 空き）をここから見積もる:
-// 同じ作業場所・同じモデルの直近 → 何でもよいので直近 → 無ければ呼び出し側の定数。
+// 同じ作業場所・同じモデルの直近 → 無ければ呼び出し側の定数（別の作業場所・モデルの値は使わない）。
 // 再起動をまたいで残すため、データ置き場の context-bases.json に写す（作業場所 × モデルで LIMIT 件まで。古いものから捨てる）
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -39,13 +39,11 @@ export function createContextBases({ file, limit = CONTEXT_BASES_LIMIT, now = Da
           : [];
       } catch { entries = []; }
     },
-    /** 見積もり。{ tokens, source: 'same' | 'recent' } か、測った値が無ければ null */
+    /** 見積もり。{ tokens, source: 'same' } か、同じ作業場所・同じモデルの測った値が無ければ null（別の作業場所・モデルの値は当てにしない） */
     estimate({ cwd, model }) {
       const place = placeKey(cwd);
       const same = entries.findLast(e => placeKey(e.cwd) === place && e.model === (model ?? ''));
-      if (same) return { tokens: same.tokens, source: 'same' };
-      const last = entries.at(-1);
-      return last ? { tokens: last.tokens, source: 'recent' } : null;
+      return same ? { tokens: same.tokens, source: 'same' } : null;
     },
     /** 測った値を覚える（同じ作業場所・同じモデルの前の値は置き換える）。保存の失敗は投げない */
     remember({ cwd, model, tokens }) {

@@ -97,6 +97,17 @@ export default async function(t) {
     t.ok('英語: 結果を書かずに止まった回は「結果」を出さない', parts.result === '' && !lines.includes('old') && lines.includes(agentT('en', 'delegation.eventEndHuman')), lines);
   }
 
+  // ---- 圧縮の線を自動で広げた（Issue #1339）: 出来事の行に 1 行載る。モデルの長さまで広げたときは文が替わる
+  for (const lng of ['ja', 'en']) {
+    const widened = { id: 'l1', at: 2, kind: 'line', from: 170000, to: 270000, intervalMinutes: 10 };
+    const task = { status: 'completed', result: 'done', error: null, events: [widened, run('completed', { result: 'done' })] };
+    const lines = eventsNotice(lng, task);
+    t.ok(`${lng}: 線を広げた事実が行に載る（前の線・新しい線・間隔）`, lines.includes('170000') && lines.includes('270000') && lines.includes('10') && !lines.includes('{{'), lines);
+    const max = eventsNotice(lng, { ...task, events: [{ ...widened, to: 1000000, atModelLength: true }, run('completed', { result: 'done' })] });
+    t.ok(`${lng}: モデルの長さまで広げたときは別の文`, max.includes('1000000') && max !== lines.replace('270000', '1000000'), max);
+    t.ok(`${lng}: 広げた行は結果の段落に混ざらない`, !noticeResultParts(lng, task, 16000).result.includes('270000'));
+  }
+
   // ---- 使用量の上限で止まった子: 1 行だけにせず、ほかの完了・失敗と同じ全文（見出し・題名・状態・結果・エラー）に上限の行と回復後に使える操作の説明を載せる。
   //      見出し（taskId 付き）は、上限だけの回・混ざった回・普通だけの回のどれでも必ず出る
   {

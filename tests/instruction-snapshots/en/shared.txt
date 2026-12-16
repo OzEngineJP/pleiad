@@ -148,7 +148,7 @@ Before working in a descendant directory or on a file matched by a path-scoped r
 ### pleiad_agents / pleiad_task_status
 
 ```text
-Read a Pleiad task, its full original request, and its result. Use nextOffset to read the remainder of a long result. status: waiting means the child is stopped on a human approval. The same card is also shown in this conversation.
+Read a Pleiad task, its full original request, and its result. Use nextOffset to read the remainder of a long result. status: waiting means the child is stopped on a human approval. The same card is also shown in this conversation. contextLimit is the child's current auto-compaction line in tokens; compactions gives the count, the time of the last one and the total time spent compacting, in seconds.
 ```
 
 入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"offset":{"type":"integer","minimum":0}},"required":["taskId"],"additionalProperties":false}`
@@ -164,10 +164,10 @@ Wait up to 30 seconds for a Pleiad task (the result omits the full original requ
 ### pleiad_agents / pleiad_task_send
 
 ```text
-Queue an additional instruction for the same Pleiad child conversation, including after completion. The reply is only the acceptance and current state, not the message text or previous result. backend, model, effort and account change the child's settings from its next turn; message may be omitted when only changing settings. account is for children whose agent supports registered connections and takes the account value from pleiad_usage. When changing model, a name not in the list is passed through unchanged rather than rejected; if the target rejects it, the child fails with the target's reason (Antigravity may pass it to the backend and fail only later; Devin does not send a name missing from its choices and fails before starting).
+Queue an additional instruction for the same Pleiad child conversation, including after completion. The reply is only the acceptance and current state, not the message text or previous result. backend, model, effort and account change the child's settings from its next turn; message may be omitted when only changing settings. account is for children whose agent supports registered connections and takes the account value from pleiad_usage. When changing model, a name not in the list is passed through unchanged rather than rejected; if the target rejects it, the child fails with the target's reason (Antigravity may pass it to the backend and fail only later; Devin does not send a name missing from its choices and fails before starting). contextLimit changes the child's auto-compaction line in tokens (a running child is stopped and continues in the same conversation).
 ```
 
-入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"message":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"model":{"type":"string"},"effort":{"type":"string"},"account":{"type":"string"}},"required":["taskId"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"message":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"model":{"type":"string"},"effort":{"type":"string"},"account":{"type":"string"},"contextLimit":{"type":"integer","minimum":70000}},"required":["taskId"],"additionalProperties":false}`
 
 ### pleiad_agents / pleiad_task_cancel
 
@@ -180,7 +180,7 @@ Send a stop signal to a Pleiad task and return at once (its descendant Pleiad ta
 ### pleiad_agents / pleiad_task_list
 
 ```text
-List only compact rows for the Pleiad tasks created by this conversation. Does not list native subagent jobs. Use pleiad_task_status for details.
+List only compact rows for the Pleiad tasks created by this conversation. Does not list native subagent jobs. Use pleiad_task_status for details. contextLimit is the child's current auto-compaction line in tokens; compactions gives the count, the time of the last one and the total time spent compacting, in seconds.
 ```
 
 入力の定義: `{"type":"object","properties":{},"required":[],"additionalProperties":false}`

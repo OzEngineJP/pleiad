@@ -2711,7 +2711,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "8c2bee3a1aa5"
+      "input": "725427e8b29f"
     },
     {
       "id": "delegation.hostView",
@@ -2901,7 +2901,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "5fa80175104a"
+      "input": "5149698c9d48"
     },
     {
       "id": "delegation.taskStatus",
