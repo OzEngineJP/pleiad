@@ -112,14 +112,14 @@ jobs:
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pleiad-android.p12"
-          echo "PLY_ANDROID_KEYSTORE=$RUNNER_TEMP/pleiad-android.p12" >> "$GITHUB_ENV"
+          echo "PLEIAD_ANDROID_KEYSTORE=$RUNNER_TEMP/pleiad-android.p12" >> "$GITHUB_ENV"
       - name: Build signed release APK
         if: steps.version.outputs.skip != 'true'
         working-directory: mobile/android
         env:
-          PLY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PLY_ANDROID_KEYSTORE_PASSWORD }}
-          PLY_ANDROID_KEY_ALIAS: ${{ secrets.PLY_ANDROID_KEY_ALIAS }}
-          PLY_ANDROID_KEY_PASSWORD: ${{ secrets.PLY_ANDROID_KEY_PASSWORD }}
+          PLEIAD_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PLY_ANDROID_KEYSTORE_PASSWORD }}
+          PLEIAD_ANDROID_KEY_ALIAS: ${{ secrets.PLY_ANDROID_KEY_ALIAS }}
+          PLEIAD_ANDROID_KEY_PASSWORD: ${{ secrets.PLY_ANDROID_KEY_PASSWORD }}
         run: >
           ./gradlew assembleRelease
           -PpleiadVersionCode=${{ steps.version.outputs.code }}
