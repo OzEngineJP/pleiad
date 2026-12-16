@@ -669,7 +669,20 @@ export function createClientWorkSupport(dependencies) {
   async function openFromCard(card, button) {
     const ctx = dependencies.cardCtx.get(card) ?? null, scope = ctx?.scope ?? null;
     const at = performance.now();   // 押した時刻（道具のカードは子を探す往復の分も、開く待ちに入れる）
-    if (card.dataset.taskId) return openWork(`t:${card.dataset.taskId}`, scope, { from: 'card', at });
+    if (card.dataset.taskId) {
+      const id = card.dataset.taskId, key = `t:${id}`;
+      // 読み足した本文の札は、委譲一覧の初回の範囲にないことがある。
+      // 一覧の先頭に選択が移る前に、押された子だけを取得する。
+      if (!backgroundItems(scope).some(item => item.key === key)) {
+        const owner = ctx?.sessionId ?? dependencies.state.current;
+        button.disabled = true;
+        try {
+          await dependencies.taskIndex.forScope(scope).fetch([id], { roots: [owner] });
+        } finally { button.disabled = false; }
+        if (!card.isConnected || card.dataset.taskId !== id) return;
+      }
+      return openWork(key, scope, { from: 'card', at });
+    }
     const toolId = card.dataset.id;
     const live = backgroundItems(scope).find(x => x.origin === toolId);
     if (live) return openWork(live.key, scope, { from: 'tool', at });

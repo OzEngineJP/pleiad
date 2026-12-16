@@ -1,4 +1,5 @@
 // Run: node tests/browser/delegate-card.mjs
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import '../lib/source-read-guard.cjs';
 // DELEGATE_CARD_SHOTS sets the optional screenshot directory.
 import assert from 'node:assert/strict';
@@ -91,6 +92,7 @@ try {
   if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, 'delegate-card-fix-live.png') }); }
 
   await page.reload();
+  await page.waitForFunction(scrollToHistory, { count: 3 });
   await checkCards('history:');
   // The arrow must select B's child, even though B's request contains A's id.
   await evaluate(sel => {

@@ -273,7 +273,8 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     }
     paintControls();
     paintList();
-    if (select && total) selectHit(0);
+    // 狭い画面では移動すると検索シートが閉じる。入力中は先頭の一致を選ぶだけにする。
+    if (select && total && !narrow.matches) selectHit(0);
     requestAnimationFrame(() => {
       if (ticket !== serial || !list.clientHeight) return;
       if (list.scrollHeight - list.clientHeight < (list.firstElementChild?.offsetHeight ?? 1)) void pageMore(false);
@@ -472,7 +473,6 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
       preview.openPanel({ key: KEY, title: t('nav.toc.title'), body: root, label: t('nav.toc.title'), element: button, width: PANEL_WIDTH, onClose: cleanup });
     }
     fill();
-    // 窓の手前を読んでいない会話は、開いたあとで手前を全部読む（行が増えれば下の MutationObserver が一覧を取り直す）
     onOpen?.();
     focusFrame = requestAnimationFrame(() => {
       if (!opened) return;

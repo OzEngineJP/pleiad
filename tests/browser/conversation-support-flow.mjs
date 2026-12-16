@@ -72,6 +72,7 @@ try {
   await page.keyboard.press(shortcut);
   await threadSearch.waitFor();
   await threadSearch.locator('input').first().fill(notificationText);
+  await threadSearch.locator('.toc-row').filter({ hasText: notificationText }).first().waitFor();
   await page.keyboard.press('Escape');
   await threadSearch.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => document.activeElement?.id === 'openSidebar');

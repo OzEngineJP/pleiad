@@ -138,7 +138,7 @@ async page => {
   await prompt.fill('元の会話に残す下書き');
 
   // ---- 編集して再送信（後ろに自分の発言がある）: いつもの入力欄が「編集中」になる。別の編集欄は出ない
-  const user = page.locator('.m.user').nth(1);
+  const user = page.locator(`.m.user[data-uuid="${original.messages[2].uuid}"]`);
   await menu(user, '編集して再送信');
   await note.waitFor();
   const editValue = await value();
@@ -203,7 +203,9 @@ async page => {
   await probe();
   check((await value()).startsWith('echo:編集前の本文') && /の発言を編集中/.test(await note.innerText()), '読み込み直しても編集中が続き、元の本文も入っている');
   await page.waitForFunction(() => document.querySelector('.m.user .editing-tag'));
-  check(await page.locator('.m.user').nth(1).locator('.editing-tag').count() === 1 && await page.locator('#thread .mw.doomed').count() >= 3, '読み込み直したあとも元の発言の札と薄さが付く');
+  const dimmed = await page.locator('#thread .mw.doomed .m[data-uuid]').evaluateAll(rows => rows.map(m => m.dataset.uuid));
+  check(await user.locator('.editing-tag').count() === 1 && original.messages.slice(3).every(m => dimmed.includes(m.uuid))
+    && await page.locator('#thread .mw.doomed').count() >= 3, '読み込み直したあとも元の発言の札と薄さが付く');
   await prompt.click();
   await page.keyboard.press('Escape');
   await ready();
