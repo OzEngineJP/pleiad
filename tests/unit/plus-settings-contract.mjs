@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   contractCategories, externalUrl, isSettingsEntryId, loadPlusSettingsContract, plusEntryCategory,
   plusSectionEntryId, settingsBodyUrl, startupSettingsEntry, validSettingsEntries,
+  workspaceHostsEntryPath,
 } from '../../web/plus-settings-contract.mjs';
 
 export const name = 'plus-settings-contract';
@@ -328,6 +329,15 @@ export default async function (t) {
     { id: 'plus-workspace/overview', replace: '/' });
   assert.equal(startupSettingsEntry(guestEntries, { pathname: '/settings/storage', search: '?tenant=tenant-org', hash: '' }, tenants), null);
   t.ok('新しいバンドル（plus-workspace + sections）でも組織・請求・ストレージの入口と起動 URL が該当する節へ開き、無い節は null', true);
+
+  // ワークスペースのホストの「開く」の行き先
+  assert.deepEqual(workspaceHostsEntryPath([]), ['workspace']);
+  assert.deepEqual(workspaceHostsEntryPath(['plus-account', 'plus-organization']), ['plus-organization']);
+  assert.deepEqual(workspaceHostsEntryPath(modernEntries), ['plus-workspace']);
+  assert.deepEqual(workspaceHostsEntryPath(guestEntries), ['plus-workspace']);
+  assert.deepEqual(workspaceHostsEntryPath([{ id: 'plus-workspace', group: 'plus', sections: [{ id: 'overview' }, { id: 'hosts' }] }]), ['plus-workspace', 'hosts']);
+  assert.deepEqual(workspaceHostsEntryPath([entry('plus-workspace')]), ['plus-workspace', 'hosts']);
+  t.ok('ワークスペースのホストは、新しい Plus は hosts の節、古い Plus は plus-organization、契約が無ければ workspace のページ', true);
 
   // 古いバンドルとの互換: categories を無視して分類なしの項目を返すモジュールでも contract: 1 のまま開く
   const legacyBundle = {
