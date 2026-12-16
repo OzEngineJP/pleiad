@@ -13,7 +13,7 @@ import { createHostConnections, resolveConversation, HOST_READY } from '../../we
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
-import { keepsSourceSession } from '../../web/workspace-hosts.mjs';
+import { hostStatusText, keepsSourceSession } from '../../web/workspace-hosts.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSettingsOperations } from '../../web/settings-operations.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
@@ -445,6 +445,49 @@ export default async function (t) {
       place.selectMain(HOST_B);
       t.ok('メインに選ぶとフォルダー面が利用可能になり、リモートホストの homeDir に切り替わる',
         place.mainHostId === HOST_B && place.place().folderUnavailable === false && cwd === '/home/remote-b');
+    }
+
+    // ブラウザーで初めて選ぶ PC は、選択してから接続と承認を始める。
+    {
+      const pc = { id: HOST_PC1, kind: 'pc', status: 'ready' };
+      let report;
+      let approvals = 0;
+      const plus = {
+        connected: true, request: async () => ({}),
+        openConnection(id, { onState }) {
+          report = state => onState({ state });
+          return { approve() { approvals++; }, request: async () => ({}), ready: { homeDir: '/pc' } };
+        },
+      };
+      const connections = createHostConnections({ localHostId: OWN, local: plus, plus });
+      let cwd = '/cloud';
+      const place = createWorkspacePlace({
+        connections, browser: true, localHost: () => ({ id: OWN, cloud: true }), plusHosts: () => [pc],
+        getCwd: () => cwd, setCwd: path => { cwd = path; }, repaint() {},
+      });
+      const row = () => place.place().hosts.find(h => h.id === pc.id);
+      await place.refresh();
+      t.ok('接続履歴のないオンラインの PC を選べる', row()?.available === true);
+      t.ok('一覧を開いただけでは接続も承認依頼もしない', !report && approvals === 0);
+      place.selectMain(pc.id);
+      t.ok('選んで接続を始めてもメインはまだ変えない', report && place.mainHostId === OWN);
+      report('approval-required');
+      report('approval-waiting');
+      await place.refresh();
+      place.selectMain(pc.id);
+      t.ok('承認待ちの案内を表示する', row().status === hostStatusText('approval-required'));
+      t.ok('承認依頼は一度だけで、承認待ちの間は元のメインのまま',
+        approvals === 1 && row().state === 'approval-required' && place.mainHostId === OWN && cwd === '/cloud');
+      report('ready');
+      t.ok('接続後に PC とそのホームへ切り替える', place.mainHostId === pc.id && cwd === '/pc');
+      place.selectMain(OWN);
+      report('connecting');
+      place.selectMain(pc.id);
+      report('access-denied');
+      t.ok('拒否された PC は選べず元のメインを保つ',
+        !row().available && row().state === 'no-access' && place.mainHostId === OWN);
+      report('ready');
+      t.ok('失敗した選択を後から反映しない', place.mainHostId === OWN);
     }
 
     // ---------------------------------------------------------------- 7. Plus の土台は実 ID の 1 行（手元の別名を持たない）・mainFixed
