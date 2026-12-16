@@ -37,7 +37,7 @@ const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing 
   agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
   ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(locale, hosts) })] : [])].join('\n');
 // pleiad_delegate の引数の定義。意味は引数ごとの description（辞書の bridge.params）に置く（ツールの説明の本文には書かない）
-const delegateProps = (backends, kinds, managed, withHost) => ({ kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, account: str, endpoint: str,
+const delegateProps = (backends, kinds, managed, withHost) => ({ kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, deadline: { type: 'integer', minimum: 1 }, pace: { type: 'string', enum: ['fast', 'free'] }, account: str, endpoint: str,
   ...(withHost ? { host: str } : {}) });
 // i18n-dynamic: agent:bridge.params.
 const withParamDoc = (locale, props) => Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { ...v, description: agentT(locale, `bridge.params.${k}`) }]));

@@ -1946,6 +1946,8 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (name === 'pleiad_delegate' && args.host !== undefined) {
     // 互換の接続先はこの PC に登録したもの（ホストの接続先は別）
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
+    // 期限と速さはホストへ渡さない（ホストの子の予算の行に載らないので、黙って落とさず断る）
+    if (args.deadline !== undefined || args.pace !== undefined) throw new Error(agentT(lng, 'delegation.remote.paceUnsupported'));
     return agentTaskReply(name, await callRemoteDelegate(owner, turn, args, lng));
   }
   if (name.startsWith('pleiad_task_') && name !== 'pleiad_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
@@ -11595,7 +11597,9 @@ agentTasks = await createAgentTasks({
       const childLimit = auto ? contextLimitFor({ settings: routedSettings, tier: routedTier ?? effortTierFor({ settings: routedSettings, candidate: routedCandidate }), candidate: routedCandidate }) : null;
       if (childLimit) await store.setSessionData(sessionId, 'contextLimit', childLimit, { durable: true });
       // 端末の AI から任された子は、出どころ（どの端末の・どの会話の AI か。画面の「⇄ <端末> の AI から」）と、依頼元の承認モードを残す
+      // 期限（ms）と速さは、子の実行の予算の行（ターンごと）に載せる。渡したときだけ残す
       await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'pleiad',
+        ...(Number.isFinite(args.deadlineAtMs) ? { deadlineAtMs: args.deadlineAtMs } : {}), ...(args.pace ? { pace: args.pace } : {}),
         ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
           ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
@@ -11729,6 +11733,7 @@ agentTasks = await createAgentTasks({
       await store.setSessionData(sessionId, 'contextLimit', nextLimit, { durable: true });
       const previous = await store.get(oldSessionId).catch(() => null);
       await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'pleiad',
+        ...(previous?.delegation?.deadlineAtMs !== undefined ? { deadlineAtMs: previous.delegation.deadlineAtMs } : {}), ...(previous?.delegation?.pace ? { pace: previous.delegation.pace } : {}),
         ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
       if (account) await store.setSessionData(sessionId, 'claudeAccount', account);
