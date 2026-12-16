@@ -125,10 +125,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 止まったクラウドのチャンネルの設定は、押したのが人の操作なので起こしてよい（送信・作成と同じ settleForSend）。
   // ダイアログはすぐ開き、起きて最新のチャンネルと bot を読み終えるまで骨組み（pending）。起きなければ「ホストが使えない」を出す
   host.openChannelSettings = async (channel, returnTo) => {
+    if (channel?.kind === 'dm') return;   // DM には設定（メモ・通知）が無い。サーバーも DM のメモ・通知は使わない（core/channels/types.mjs の channelMemoOf・channelMuted）
     const at = channel?.hostId && !isOwnHost(channel.hostId) ? channel.hostId : null;
     const connection = at ? host.hostConnections?.hostConnection(at) : null;
     const waking = connection ? settleForSend(connection) : null;
-    const botsOf = () => (channel.kind === 'dm' ? null : host.invokeOn(at ?? channel?.hostId, 'bots.list', {}));
+    const botsOf = () => host.invokeOn(at ?? channel?.hostId, 'bots.list', {});
     if (waking) {
       const pending = Promise.resolve(waking).then(async () => {
         if (connection.state !== HOST_READY) throw new Error(t('channels:bot.hostUnavailable'));

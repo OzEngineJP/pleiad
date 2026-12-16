@@ -8,6 +8,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mountWaitsBar } from '../../web/ui/composer/WaitsBar';
 import { configureWaitsHub, placesChanged, UNDO_MS } from '../../web/ui/composer/waits-hub.mjs';
+import { createOpenWaits } from '../../web/ui/data/open-waits.mjs';
+import { configureMessageRefs } from '../../web/message-refs.mjs';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 
@@ -23,13 +25,14 @@ function fakeStore(initial: Loose) {
   const subs = new Set<() => void>();
   return {
     getState: () => state,
+    setState(fn: (s: Loose) => object) { this.set(fn(state)); },
     subscribe: (fn: () => void) => { subs.add(fn); return () => { subs.delete(fn); }; },
     set(next: Loose) { state = { ...state, ...next }; for (const fn of [...subs]) fn(); },
   };
 }
 
-function mount(store: ReturnType<typeof fakeStore>, place: () => string | null) {
-  configureWaitsHub({ store, invoke: async () => ({}), open: () => true, drop: () => {}, titleOf: () => '' });
+function mount(store: ReturnType<typeof fakeStore>, place: () => string | null, invoke = async () => ({})) {
+  configureWaitsHub({ store, invoke, open: () => true, drop: () => {}, titleOf: () => '' });
   const strip = document.createElement('div');
   strip.className = 'context-strip';
   const form = document.createElement('form');
@@ -37,10 +40,125 @@ function mount(store: ReturnType<typeof fakeStore>, place: () => string | null) 
   form.append(input);
   document.body.append(strip, form);
   const bar = mountWaitsBar(createRoot, { strip, form, input, place, idPrefix: 't', visible: () => true });
-  return { strip, bar };
+  return { strip, bar, waits: createOpenWaits({ store, invoke }) };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const question = (id: string) => {
+  const q = row(id, 's/here', 1, '質問');
+  q.wait.ask = 'text';
+  q.ask = 'todo';
+  q.wait.source = { todo: { id, scope: { kind: 'session', id: 'here' } } };
+  q.todoTitle = '質問';
+  return q;
+};
+function details(strip: HTMLElement, id: string) {
+  flushSync(() => { fireEvent.click(chip(strip)!); });
+  flushSync(() => { fireEvent.click(document.querySelector(`[data-id="${id}"] .wact`)!); });
+}
+const list = (text: string, scopeId = 'here') => ({
+  scopeKind: 'session', scopeId, items: [{ id: 'a', title: '質問', text }],
+});
+
+test('発言のない待ちは詳細を開いた時だけ会話の ToDo の説明を読む', async () => {
+  const invoke = vi.fn(async () => list('本文'));
+  const store = fakeStore({ current: 'here', openWaits: { items: [question('a')], loaded: true } });
+  const { strip, bar, waits } = mount(store, () => 's/here', invoke);
+  try {
+    await settle();
+    expect(invoke).not.toHaveBeenCalled();
+    details(strip, 'a');
+    await vi.waitFor(() => expect(document.querySelector('.wd-b')?.textContent).toBe('本文'));
+    expect(invoke).toHaveBeenCalledWith('todos.list', { sessionId: 'here', includeDone: false });
+    invoke.mockResolvedValueOnce(list('編集後'));
+    waits.onTodoChanged({ type: 'todosChanged', scopeKind: 'session', scopeId: 'here', rev: 2 }, null);
+    await vi.waitFor(() => expect(document.querySelector('.wd-b')?.textContent).toBe('編集後'));
+  } finally { bar.destroy(); }
+});
+
+test('質問リンクのないスレッドでは、同じスレッドの別の会話を起点に未完了の ToDo の説明を表示する', async () => {
+  const q = question('a');
+  q.wait.place = { kind: 'thread', id: 'c/channel/thread' };
+  q.wait.source.todo.scope = { kind: 'thread', id: 'bot:thread' };
+  q.target = { sessionId: 'other-session', channelId: 'channel', threadId: 'thread' };
+  const invoke = vi.fn(async () => ({
+    scopeKind: 'thread', scopeId: 'bot:thread', sessionId: 'other-session',
+    items: [{ id: 'a', title: '質問', text: 'スレッドの説明', status: 'doing', humanWaiting: true }],
+  }));
+  const store = fakeStore({ current: 'current-session', openWaits: { items: [q], loaded: true } });
+  const { strip, bar } = mount(store, () => 'c/channel/thread', invoke);
+  try {
+    await settle();
+    details(strip, 'a');
+    await vi.waitFor(() => expect(document.querySelector('.wd-b')?.textContent).toBe('スレッドの説明'));
+    expect(invoke).toHaveBeenCalledWith('todos.list', { sessionId: 'other-session', includeDone: false });
+  } finally { bar.destroy(); }
+});
+
+test('別の会話の結果、題だけの項目、切り替える前の遅い応答を表示しない', async () => {
+  let finish!: (out: ReturnType<typeof list>) => void;
+  const slow = new Promise<ReturnType<typeof list>>(resolve => { finish = resolve; });
+  const invoke = vi.fn().mockReturnValueOnce(slow).mockResolvedValueOnce(list('他の会話', 'other'))
+    .mockResolvedValueOnce({ ...list(''), items: [{ id: 'a', title: null, text: '質問' }] });
+  const store = fakeStore({ current: 'here', openWaits: { items: [question('a'), question('b')], loaded: true } });
+  const { strip, bar, waits } = mount(store, () => 's/here', invoke);
+  try {
+    await settle();
+    details(strip, 'b');
+    await settle();
+    details(strip, 'a');
+    finish({ ...list(''), items: [{ id: 'b', title: '質問', text: '前の説明' }] });
+    await settle();
+    expect(document.querySelector('.wd-b')?.textContent).toBe('');
+    waits.onTodoChanged({ type: 'todosChanged', scopeKind: 'session', scopeId: 'here', rev: 3 }, null);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
+    await settle();
+    expect(document.querySelector('.wd-b')?.textContent).toBe('');
+  } finally { bar.destroy(); }
+});
+
+test('別のホストの bot の待ちはそのホストだけで読み、追加元の会話が違う本文は出さない', async () => {
+  const q = question('a');
+  q.hostId = 'remote';
+  q.wait.source.todo.scope = { kind: 'bot', id: 'bot1' };
+  const invoke = vi.fn();
+  const invokeOn = vi.fn(async () => ({
+    scopeKind: 'bot', scopeId: 'bot1', items: [{ id: 'a', title: '質問', text: '別の説明', origin: { sessionId: 'other' } }],
+  }));
+  const store = fakeStore({ current: 'here', openWaits: { items: [q], loaded: true } });
+  const { strip, bar } = mount(store, () => 's/here', invoke);
+  configureWaitsHub({ invokeOn, hostId: () => 'remote' });
+  try {
+    await settle();
+    details(strip, 'a');
+    await settle();
+    expect(invokeOn).toHaveBeenCalledWith('remote', 'todos.list', { botId: 'bot1', includeDone: false });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(document.querySelector('.wd-b')?.textContent).toBe('');
+  } finally { bar.destroy(); configureWaitsHub({ invokeOn: null, hostId: () => '' }); }
+});
+
+test.each([true, false])('元の発言を読める場合だけ発言を優先する（取得成功 %s）', async found => {
+  const q = question('a');
+  q.wait.askedIn = 's/here/msg';
+  let finish!: (out: Loose) => void;
+  const message = new Promise<Loose>(resolve => { finish = resolve; });
+  const read = vi.fn(async (op: string) => op === 'sessions.messageBody' ? message : { title: '会話' });
+  configureMessageRefs({ invoke: read });
+  const invoke = vi.fn(async () => list('説明'));
+  const store = fakeStore({ current: 'here', openWaits: { items: [q], loaded: true } });
+  const { strip, bar } = mount(store, () => 's/here', invoke);
+  try {
+    await settle();
+    details(strip, 'a');
+    await settle();
+    expect(read).toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    finish(found ? { uuid: 'msg', text: '元の発言', role: 'assistant' } : {});
+    await vi.waitFor(() => expect(document.querySelector('.wd-b')?.textContent).toContain(found ? '元の発言' : '説明'));
+    expect(invoke).toHaveBeenCalledTimes(found ? 0 : 1);
+  } finally { bar.destroy(); configureMessageRefs({ invoke: null }); }
+});
 const chip = (strip: HTMLElement) => strip.querySelector<HTMLButtonElement>('.wbar');
 /** 札を押して開いた一覧の行（札の数と同じもの）。読んだら閉じる */
 function shownRows(strip: HTMLElement) {

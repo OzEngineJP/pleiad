@@ -52,10 +52,13 @@ export default async function (t) {
     // 送信済みのメッセージ（検索の写しはターンの終わりに裏で読み直す。追いつくまで待つ）
     let items = [];
     for (let i = 0; i < 60; i++) {
-      items = (await c.cmd('invoke', { op: 'sessions.sentMessages', args: { sessionId } })).items;
+      items = (await c.cmd('invoke', { op: 'sessions.sentMessages', args: { sessionId, limit: 3 } })).items;
       if (items.length >= 3) break;
       await sleep(100);
     }
+    const initial = await c.cmd('invoke', { op: 'sessions.sentMessages', args: { sessionId } });
+    const second = await c.cmd('invoke', { op: 'sessions.sentMessages', args: { sessionId, offset: initial.nextOffset } });
+    t.ok('既定は 1 件ずつ、続きは次の送信', initial.items.length === 1 && initial.nextOffset === 1 && second.items.length === 1 && second.items[0].text === items[1].text);
     const texts = items.map((r) => r.text);
     t.ok('sessions.sentMessages は送信済みのメッセージを新しい順に返す', JSON.stringify(texts.slice(0, 3)) === JSON.stringify(['echo:オフ suggest:出ないはず', 'echo:候補なし', 'echo:直しました suggest:テストを流して']), JSON.stringify(texts));
     t.ok('会話の id と時刻を添える', items.every((r) => r.sessionId === sessionId && typeof r.at === 'string'));

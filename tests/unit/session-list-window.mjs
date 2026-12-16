@@ -138,6 +138,13 @@ export default async function (t) {
   // ---- 手元の一覧に添える keep（localListKeep。web/client-wire/lists.mjs）: ほかのホストの会話の id は手元へ送らない
   const router = createHostRouter({ localHostId: () => 'pcownzzzzzzzzzzzzzzbtakwzl', localRequestHost: async () => ({}), hostConnections: {} });
   router.setCurrent('pcotherzzzzzzzzzzzz4kwj5hs', 'remote-current');
+  const notified = [];
+  const ensureNotice = createListRowsEnsure({
+    remember: (id, hostId) => notified.push({ id, hostId }), partial: () => true, has: () => false,
+    refresh: async () => {},
+  });
+  await ensureNotice(['unknown-child'], 'pcownzzzzzzzzzzzzzzbtakwzl');
+  t.ok('通知から補う手元の子はルーターの登録前でも指定できる', localListKeep(notified, router).join() === 'unknown-child');
   router.noteSessionHost('remote-row', 'pcotherzzzzzzzzzzzz4kwj5hs');
   router.noteSessionHost('own-row', 'pcownzzzzzzzzzzzzzzbtakwzl');
   router.noteSessionHost('twice', 'pcownzzzzzzzzzzzzzzbtakwzl');
