@@ -41,6 +41,19 @@ function detailResource(detail) {
   } };
 }
 
+// buildUploads は state がオブジェクト（OpenAPI の BuildUpload.attributes.state）。fields[buildUploads] で要求された属性だけ返す
+// （要求しなかった属性は本物の API でも返らない）。uploadedDate は AWAITING_UPLOAD では無い
+const BUILD_UPLOAD_ATTRIBUTES = ['cfBundleShortVersionString', 'cfBundleVersion', 'createdDate', 'state', 'platform', 'uploadedDate']; // OpenAPI v4.6.1 の fields[buildUploads] の属性
+function buildUploadResource(upload, fields) {
+  const all = {
+    cfBundleShortVersionString: upload.short, cfBundleVersion: upload.build, createdDate: upload.createdDate, uploadedDate: upload.uploadedDate,
+    platform: 'IOS', state: { state: upload.state, errors: upload.errors ?? [], warnings: upload.warnings ?? [], infos: upload.infos ?? [] },
+  };
+  const attributes = {};
+  for (const name of fields ?? BUILD_UPLOAD_ATTRIBUTES) if (all[name] !== undefined) attributes[name] = all[name];
+  return { type: 'buildUploads', id: upload.id, attributes };
+}
+
 function localizationResource(loc) {
   return { type: 'appStoreVersionLocalizations', id: loc.id, attributes: { locale: loc.locale, whatsNew: loc.whatsNew } };
 }
@@ -67,6 +80,7 @@ function submissionResource(submission, include) {
 function fakeAsc(initial) {
   const state = JSON.parse(JSON.stringify(initial));
   const writes = [];
+  const reads = [];
   const counters = { version: 0, detail: 0, submission: 0, item: 0, localization: 0 };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -89,7 +103,20 @@ function fakeAsc(initial) {
       const prefix = url.searchParams.get('filter[bundleId]');
       return send(200, { data: state.apps.filter((a) => a.bundleId.startsWith(prefix)).map((a) => ({ type: 'apps', id: a.id, attributes: { bundleId: a.bundleId } })) });
     }
-    let match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/appStoreVersions$/);
+    let match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/buildUploads$/);
+    if (req.method === 'GET' && match) reads.push({ path: url.pathname, params: Object.fromEntries(url.searchParams) });
+    if (req.method === 'GET' && match && state.buildUploads) {
+      const platform = url.searchParams.get('filter[platform]');
+      const fields = url.searchParams.get('fields[buildUploads]')?.split(',');
+      const unknownField = fields?.find((name) => !BUILD_UPLOAD_ATTRIBUTES.includes(name));
+      if (unknownField) return send(400, { errors: [{ status: '400', code: 'PARAMETER_ERROR.INVALID', detail: 'unknown field' }] });
+      // sort=-uploadedDate: 新しい順。uploadedDate が無いもの（AWAITING_UPLOAD）は最後に置く
+      const uploads = state.buildUploads.filter((u) => u.appId === match[1] && (!platform || platform === 'IOS'))
+        .sort((a, b) => (Date.parse(b.uploadedDate) || 0) - (Date.parse(a.uploadedDate) || 0))
+        .slice(0, Number(url.searchParams.get('limit') ?? 50));
+      return send(200, { data: uploads.map((u) => buildUploadResource(u, fields)), links: { self: 'x' } });
+    }
+    match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/appStoreVersions$/);
     if (req.method === 'GET' && match) {
       return send(200, { data: state.versions.filter((v) => url.searchParams.get('filter[platform]') !== 'IOS' || v.platform !== 'MAC_OS').map(versionResource) });
     }
@@ -203,7 +230,7 @@ function fakeAsc(initial) {
     }
     return send(404, { errors: [{ status: '404', code: 'NOT_FOUND', detail: `No fake route for ${req.method} ${url.pathname}` }] });
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, writes, base: `http://127.0.0.1:${server.address().port}` })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, writes, reads, base: `http://127.0.0.1:${server.address().port}` })));
 }
 
 function runReview(args, env) {
@@ -318,6 +345,112 @@ export default async function (t) {
           && result.log.includes('reviewDetail: complete') && result.log.includes('demo account: required yes; configured yes')
           && fake.writes.length === 0, JSON.stringify(result));
       t.ok('status はデモアカウントの値を出さない', !result.log.includes(DEMO_PASSWORD) && !result.log.includes('review@example.com'));
+    }
+
+    // status + buildUploads: Xcode でアップロードしたのに builds に出ない（処理中・失敗）を、状態と番号だけで出す
+    {
+      const state = baseState();
+      state.buildUploads = [
+        { id: 'bu-secret-id-1', appId: 'app-1', build: '8889', short: '0.2.1', state: 'PROCESSING', createdDate: '2026-12-17T03:02:00Z', uploadedDate: '2026-12-17T03:03:00Z' },
+        { id: 'bu-secret-id-2', appId: 'app-1', build: '8888', short: '0.2.1', state: 'FAILED', createdDate: '2026-12-16T01:00:00Z', uploadedDate: '2026-12-16T01:01:00Z',
+          errors: [{ code: 'STATE_ERROR.VALIDATION_ERROR.90062', description: 'RAW-ERROR-TEXT ITMS-90062: This bundle is invalid and ITMS-90063 too.' }],
+          warnings: [{ code: 'STATE_WARNING.W1', description: 'RAW-WARNING-TEXT' }] },
+        { id: 'bu-secret-id-3', appId: 'app-1', build: '6995', short: '0.2.0', state: 'COMPLETE', createdDate: '2026-12-11T00:00:00Z', uploadedDate: '2026-12-11T00:01:00Z' },
+        { id: 'bu-other-app', appId: 'app-2', build: '1', short: '9.9.9', state: 'FAILED', createdDate: '2026-12-17T04:00:00Z', uploadedDate: '2026-12-17T04:00:00Z' },
+      ];
+      const { result, fake } = await runCase(state, statusArgs, key);
+      const query = fake.reads.find((r) => r.path === '/v1/apps/app-1/buildUploads')?.params ?? {};
+      t.ok('status は buildUploads を IOS・新しい順・件数つきで読む（読むだけ）',
+        result.code === 0 && query['filter[platform]'] === 'IOS' && query.sort === '-uploadedDate' && query.limit === '5'
+          && query['fields[buildUploads]']?.split(',').includes('state') && fake.writes.length === 0, JSON.stringify({ query, result }));
+      t.ok('処理中のビルド 8889 と失敗のビルド 8888 を状態つきで出す',
+        /- 8889 \(version 0\.2\.1\): PROCESSING; uploaded 2026-12-17T03:03:00Z; errors: none; warnings: none/.test(result.log)
+          && /- 8888 \(version 0\.2\.1\): FAILED;.*errors: STATE_ERROR\.VALIDATION_ERROR\.90062, ITMS-90062, ITMS-90063; warnings: STATE_WARNING\.W1/.test(result.log)
+          && /- 6995 \(version 0\.2\.0\): COMPLETE/.test(result.log) && result.log.indexOf('8889 (version') < result.log.indexOf('8888 (version'), result.log);
+      t.ok('従来の表示（Recent builds・Target version）は残る', result.log.includes('Recent builds:') && result.log.includes('Target version') && result.log.includes('package.json version:'));
+      t.ok('Apple の説明文・アップロードの識別子・ほかの app の分は出さない',
+        !result.log.includes('RAW-ERROR-TEXT') && !result.log.includes('RAW-WARNING-TEXT') && !result.log.includes('bu-secret-id') && !result.log.includes('bu-other-app')
+          && !result.log.includes('9.9.9') && !result.log.includes('This bundle is invalid'), result.log);
+    }
+
+    // buildUploads の値が想定外の形でも、決められた形に合う値だけ出す
+    {
+      const state = baseState();
+      state.buildUploads = [
+        { id: 'bu-1', appId: 'app-1', build: '8890 secret', short: '1 2', state: 'WEIRD_STATE', createdDate: 'not a date', uploadedDate: 'x',
+          errors: [{ code: 'bad code with spaces and secret words', description: 'no number here' }, { code: 'ok.CODE_1' }, { description: 'ITMS-9' }, null, 'text'],
+          warnings: 'not-an-array' },
+      ];
+      const { result } = await runCase(state, statusArgs, key);
+      t.ok('形に合わない値は ? / UNKNOWN / unknown にし、合わない code と文は出さない',
+        result.code === 0 && result.log.includes('- ? (version ?): UNKNOWN; uploaded unknown; errors: ok.CODE_1 (+4 without a code); warnings: unreadable')
+          && !result.log.includes('secret') && !result.log.includes('spaces'), result.log);
+    }
+
+    // AWAITING_UPLOAD（まだ送られていない: uploadedDate が無い）は日時を作らず unknown。説明しかないエラーは none と言わず、本文は出さない
+    {
+      const state = baseState();
+      state.buildUploads = [
+        { id: 'bu-await', appId: 'app-1', build: '8890', short: '0.2.1', state: 'AWAITING_UPLOAD', createdDate: '2026-12-17T03:10:00Z' },
+        { id: 'bu-desc', appId: 'app-1', build: '8887', short: '0.2.1', state: 'FAILED', uploadedDate: '2026-12-15T01:01:00Z',
+          errors: [{ description: 'RAW-DESC-ONLY something went wrong' }], warnings: [{ description: 'RAW-WARN-ONLY' }, { description: 'RAW-WARN-ITMS ITMS-90725 more' }] },
+        { id: 'bu-mixed', appId: 'app-1', build: '8886', short: '0.2.1', state: 'FAILED', uploadedDate: '2026-12-14T01:01:00Z',
+          errors: [{ code: 'STATE_ERROR.X', description: 'a' }, { description: 'RAW-MIXED-ONLY' }] },
+        { id: 'bu-empty', appId: 'app-1', build: '8885', short: '0.2.1', state: 'PROCESSING', uploadedDate: '2026-12-13T01:01:00Z', errors: [], warnings: [] },
+      ];
+      const { result, fake } = await runCase(state, statusArgs, key);
+      const fields = (fake.reads.find((r) => r.path === '/v1/apps/app-1/buildUploads')?.params['fields[buildUploads]'] ?? '').split(',');
+      const needed = ['cfBundleVersion', 'cfBundleShortVersionString', 'state', 'uploadedDate'];
+      t.ok('表示に要る属性は fields で全部要求し、使わない createdDate は要求しない（偽の API は要求した属性しか返さない）',
+        needed.every((name) => fields.includes(name)) && !fields.includes('createdDate'), fields.join(','));
+      t.ok('AWAITING_UPLOAD は日時を作らず uploaded unknown（createdDate で代用しない）',
+        /- 8890 \(version 0\.2\.1\): AWAITING_UPLOAD; uploaded unknown; errors: none; warnings: none/.test(result.log) && !result.log.includes('2026-12-17T03:10'), result.log);
+      t.ok('説明しかないエラー・警告は none と言わず codes unavailable、説明に ITMS 番号があればそれは出す',
+        /- 8887 \(version 0\.2\.1\): FAILED; uploaded 2026-12-15T01:01:00Z; errors: codes unavailable \(1 item without a code\); warnings: ITMS-90725 \(\+1 without a code\)/.test(result.log), result.log);
+      t.ok('番号の取れた項目と取れない項目が混ざれば、取れた番号と取れなかった件数を出す',
+        /- 8886 .*errors: STATE_ERROR\.X \(\+1 without a code\); warnings: none/.test(result.log), result.log);
+      t.ok('項目が本当に無いときだけ none', /- 8885 .*PROCESSING; .*errors: none; warnings: none/.test(result.log));
+      t.ok('説明の本文は出さない', !/RAW-/.test(result.log) && !result.log.includes('something went wrong'), result.log);
+    }
+
+    // 偽の API は OpenAPI にない属性の要求を 400 にする: 400 でも status は成功し分類だけ出す
+    {
+      const state = baseState();
+      state.buildUploads = [{ id: 'bu-1', appId: 'app-1', build: '1', short: '1', state: 'COMPLETE' }];
+      const fake = await fakeAsc(state);
+      const res = await fetch(`${fake.base}/v1/apps/app-1/buildUploads?fields[buildUploads]=notAField`);
+      fake.server.close();
+      t.ok('偽の API は OpenAPI の属性にない fields を 400 で返す', res.status === 400);
+    }
+
+    // buildUploads が空・読めない・拒否されても、status は従来どおり成功し、理由は分類だけ出す
+    for (const [name, buildUploads, failures, expected] of [
+      ['空', [], {}, '  (none)'],
+      ['500', [], { 'GET /v1/apps/app-1/buildUploads': { status: 500, body: { errors: [{ status: '500', code: 'UNEXPECTED_ERROR', detail: 'RAW-SERVER-DETAIL' }] } } }, '(unavailable: HTTP 500)'],
+      ['403', [], { 'GET /v1/apps/app-1/buildUploads': { status: 403, body: { errors: [{ status: '403', code: 'FORBIDDEN_ERROR', detail: 'RAW-FORBIDDEN-DETAIL' }] } } }, '(unavailable: HTTP 403)'],
+      ['形が違う', [], { 'GET /v1/apps/app-1/buildUploads': { status: 200, body: { data: 'RAW-NOT-AN-ARRAY' } } }, '(unavailable: unreadable response)'],
+      ['route が無い（404）', undefined, {}, '(unavailable: HTTP 404)'],
+    ]) {
+      const state = baseState();
+      if (buildUploads) state.buildUploads = buildUploads;
+      state.failures = failures;
+      state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', 'build-new'));
+      state.reviewDetails['v-target'] = completeDetail('rd-target');
+      state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '' }];
+      const { result, fake } = await runCase(state, statusArgs, key);
+      const section = result.log.split('Recent build uploads:')[1]?.split('Target version')[0] ?? '';
+      t.ok(`buildUploads が ${name} でも status は成功し、後ろの表示を続ける`,
+        result.code === 0 && section.includes(expected) && result.log.includes('Recent builds:') && result.log.includes('reviewDetail: complete')
+          && result.log.includes('  - 6995 (VALID)') && fake.writes.length === 0 && !/RAW-/.test(result.log), result.log);
+    }
+
+    // submit は buildUploads を読まない（権限・経路は変えない）
+    {
+      // 偽物が buildUploads を返せる状態にし、読まれた記録は応答の有無に関わらず残るので、誤って GET すれば検出できる
+      const { result, fake } = await runCase({ ...baseState(), buildUploads: [] }, args(['--whats-new-file', notesFile]), key);
+      t.ok('submit は buildUploads を読まない', result.code === 0 && !fake.reads.some((r) => r.path.endsWith('/buildUploads')), JSON.stringify(result));
+      const control = await runCase({ ...baseState(), buildUploads: [] }, statusArgs, key);
+      t.ok('（対照）同じ偽物で status は buildUploads を読んだと記録される', control.fake.reads.some((r) => r.path === '/v1/apps/app-1/buildUploads'));
     }
 
     // 版が無い: 作り、reviewDetail を写し、whatsNew を入れ、ビルドを付けて出す
