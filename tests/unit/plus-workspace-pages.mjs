@@ -970,9 +970,30 @@ export default async function (t) {
     await ok('deletePage', { id: grandchild.id, ifRevision: (await ok('getPage', { id: grandchild.id })).revision });
     const afterDelete = await insertBlock(paragraph('消したあとも書ける'));
     t.ok('子ページのブロックが指す先を消しても、そのページの本文は書き続けられる', afterDelete.status === 200);
-    t.ok('消したページは references で null になる（ごみ箱の先も読めない先と区別しない）。ブロックは本文に残る',
-      (await ok('getPage', { id })).references.pages[grandchild.id] === null
-      && (await ok('getPage', { id })).blocks.some(item => item.type === 'childPage' && item.attrs.pageId === grandchild.id));
+    t.ok('子ページを消すと、親の本文からそのページのブロックも外れる（指す先を失ったブロックを残さない）',
+      !(await ok('getPage', { id })).blocks.some(item => item.type === 'childPage' && item.attrs.pageId === grandchild.id));
+    // 消す・戻す・移す: 親の本文のブロックが木と揃う。戻すと元の位置に戻る。ページ自体は消えない
+    const link = async pageId => (await ok('getPage', { id })).blocks.findIndex(item => item.type === 'childPage' && item.attrs.pageId === pageId);
+    const mover = await ok('createPage', { id: randomUUID(), parentId: id, requestId: randomUUID(), title: '' });
+    await inserted6('動かす子', { type: 'childPage', attrs: { blockId: randomUUID(), pageId: mover.id }, content: [] });
+    await insertBlock(paragraph('別の段落'));
+    const linkedAt = await link(mover.id);
+    t.ok('子ページのブロックを置いた', linkedAt >= 0);
+    const removed = await ok('deletePage', { id: mover.id, ifRevision: (await ok('getPage', { id: mover.id })).revision });
+    t.ok('消した子のブロックは親の本文から外れ、ほかのブロックは残る',
+      await link(mover.id) < 0 && (await ok('getPage', { id })).blocks.some(item => item.type === 'paragraph' && JSON.stringify(item).includes('別の段落')));
+    await ok('restorePage', { deletionId: removed.deletionId });
+    t.ok('元に戻すと、親の本文の元の位置にブロックが戻る（重ならない）', await link(mover.id) === linkedAt
+      && (await ok('getPage', { id })).blocks.filter(item => item.type === 'childPage' && item.attrs.pageId === mover.id).length === 1);
+    const elsewhere = await ok('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' });
+    await ok('updatePage', { id: mover.id, parentId: elsewhere.id, ifRevision: (await ok('getPage', { id: mover.id })).revision });
+    const elsewhereBlocks = (await ok('getPage', { id: elsewhere.id })).blocks;
+    t.ok('別の親へ移すと、元の親の本文からブロックが外れ、移した先の本文の末尾にブロックができる',
+      await link(mover.id) < 0 && elsewhereBlocks.at(-1)?.type === 'childPage' && elsewhereBlocks.at(-1).attrs.pageId === mover.id);
+    await ok('updatePage', { id: mover.id, parentId: null, ifRevision: (await ok('getPage', { id: mover.id })).revision });
+    t.ok('最上位へ移すと、元の親からブロックが外れるだけ（移した先の本文は増えない）。ページは残る',
+      !(await ok('getPage', { id: elsewhere.id })).blocks.some(item => item.type === 'childPage' && item.attrs.pageId === mover.id)
+      && (await ok('getPage', { id: mover.id })).id === mover.id);
 
     // 誤り: 上限・読み取り専用・つながらない・ログアウト・まだ無い機能
     fake.state.failNext = { status: 413, body: { version: 1, code: 'QUOTA_EXCEEDED', quota: { kind: 'pages', limit: 50, used: 50, requested: 1 } } };
