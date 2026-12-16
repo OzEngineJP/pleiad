@@ -217,6 +217,63 @@ const toolBlock = (t, headingLevel = '####') => `${headingLevel} ${t.server} / $
 const HEADER = (rest) => `<!-- 自動生成。直接直さない。作り直す: node tests/instruction-snapshot.mjs --update（${rest}） -->\n`;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+/** 部品・道具ごとに、渡る 2 つ以上のエージェントで同じ文か（同じなら共通。写しの shared と、文の検査の「共通の文」で同じ分け方を使う） */
+export function sharedOf(agents) {
+  // 部品ごとに、渡る全エージェントで同じ文か
+  const partIds = [...new Set(SNAPSHOT_AGENTS.flatMap((a) => AGENT_KINDS.flatMap((k) => agents[a].kinds[k].map((p) => p.id))))];
+  const sharedPart = {};
+  for (const id of partIds) {
+    // エージェントごとに 1 つ（同じエージェントの種類違いで数えない）。2 つ以上のエージェントに同じ文で渡るものが共通
+    const variants = SNAPSHOT_AGENTS.map((a) => AGENT_KINDS.map((k) => agents[a].kinds[k].find((p) => p.id === id)?.text).find((x) => x !== undefined)).filter((x) => x !== undefined);
+    if (variants.length >= 2 && variants.every((x) => x === variants[0])) sharedPart[id] = variants[0];
+  }
+  const toolKey = (t) => `${t.server}/${t.name}`;
+  const toolKeys = [...new Set(SNAPSHOT_AGENTS.flatMap((a) => agents[a].tools.map(toolKey)))];
+  const sharedTool = {};
+  for (const key of toolKeys) {
+    const variants = SNAPSHOT_AGENTS.map((a) => agents[a].tools.find((t) => toolKey(t) === key)).filter(Boolean);
+    if (variants.length >= 2 && variants.every((t) => same(t, variants[0]))) sharedTool[key] = variants[0];
+  }
+  return { partIds, sharedPart, toolKey, toolKeys, sharedTool };
+}
+
+const schemaTexts = (schema) => {
+  const out = [];
+  const walk = (node) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'description' && typeof value === 'string') out.push(value); else walk(value);
+    }
+  };
+  walk(schema);
+  return out;
+};
+
+/**
+ * 文の検査に渡す単位（重複なし）。{ locale, scope, id, text, shared }[]
+ * scope: shared（2 つ以上のエージェントに同じ文で渡る部品・道具）・<エージェント>（そのエージェントだけの文）・common（エージェントに依らない種類）
+ * shared: 全エージェントに同じ文で届く文か（見直しの儀式の規則はここにだけ当てる）。common は全エージェントに同じ文で使われるので shared とする
+ */
+export function textUnits(data) {
+  const units = [];
+  for (const locale of SNAPSHOT_LOCALES) {
+    const { agents, common } = data[locale];
+    const { partIds, sharedPart, toolKey, toolKeys, sharedTool } = sharedOf(agents);
+    for (const id of partIds) if (sharedPart[id] !== undefined) units.push({ locale, scope: 'shared', id, text: sharedPart[id], shared: true });
+    for (const key of toolKeys) if (sharedTool[key]) units.push({ locale, scope: 'shared', id: `tool:${key}`, text: [sharedTool[key].description, ...schemaTexts(sharedTool[key].inputSchema)].join('\n'), shared: true });
+    for (const agent of SNAPSHOT_AGENTS) {
+      const own = new Map();
+      for (const kind of AGENT_KINDS) for (const p of agents[agent].kinds[kind]) if (sharedPart[p.id] === undefined && !own.has(p.id)) own.set(p.id, p.text);
+      for (const [id, text] of own) units.push({ locale, scope: agent, id, text, shared: false });
+      for (const t of agents[agent].tools) if (!sharedTool[toolKey(t)]) units.push({ locale, scope: agent, id: `tool:${toolKey(t)}`, text: [t.description, ...schemaTexts(t.inputSchema)].join('\n'), shared: false });
+    }
+    for (const kind of COMMON_KINDS) for (const p of common[kind]) units.push({ locale, scope: 'common', id: p.id, text: p.text, shared: true });
+    units.push({ locale, scope: 'common', id: 'computer.mac', text: common.computerMac[0].text, shared: true });
+  }
+  return units;
+}
+
 /**
  * 写しのファイルの一覧（相対パス → 本文）。
  * <locale>/shared.txt   全エージェントに同じ文で渡る部品と道具（1 回だけ書く）
@@ -227,21 +284,7 @@ export function render(data) {
   const files = new Map();
   for (const locale of SNAPSHOT_LOCALES) {
     const { agents, common } = data[locale];
-    // 部品ごとに、渡る全エージェントで同じ文か
-    const partIds = [...new Set(SNAPSHOT_AGENTS.flatMap((a) => AGENT_KINDS.flatMap((k) => agents[a].kinds[k].map((p) => p.id))))];
-    const sharedPart = {};
-    for (const id of partIds) {
-      // エージェントごとに 1 つ（同じエージェントの種類違いで数えない）。2 つ以上のエージェントに同じ文で渡るものが共通
-      const variants = SNAPSHOT_AGENTS.map((a) => AGENT_KINDS.map((k) => agents[a].kinds[k].find((p) => p.id === id)?.text).find((x) => x !== undefined)).filter((x) => x !== undefined);
-      if (variants.length >= 2 && variants.every((x) => x === variants[0])) sharedPart[id] = variants[0];
-    }
-    const toolKey = (t) => `${t.server}/${t.name}`;
-    const toolKeys = [...new Set(SNAPSHOT_AGENTS.flatMap((a) => agents[a].tools.map(toolKey)))];
-    const sharedTool = {};
-    for (const key of toolKeys) {
-      const variants = SNAPSHOT_AGENTS.map((a) => agents[a].tools.find((t) => toolKey(t) === key)).filter(Boolean);
-      if (variants.length >= 2 && variants.every((t) => same(t, variants[0]))) sharedTool[key] = variants[0];
-    }
+    const { partIds, sharedPart, toolKey, toolKeys, sharedTool } = sharedOf(agents);
     const sharedLines = [HEADER('全エージェントに同じ文で渡る部品と道具'), `# 共通の部品と道具（${locale}）\n`,
       `このファイルには、渡る全エージェントで文が同じ部品と道具の定義を 1 回だけ書く。エージェントごとの並びと、そのエージェントだけの文は <エージェント>.txt にある。\n`, '## 指示の部品\n'];
     for (const id of partIds.filter((i) => sharedPart[i] !== undefined)) sharedLines.push(`### ${id}（約 ${estimateTokens(sharedPart[id])} トークン）\n\n${fence(sharedPart[id])}\n`);
