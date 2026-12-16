@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { MORE_PATH } from '../../icons.mjs';
 import { inkVar, type InkColor } from './ink';
 
 // プレビューの印（モック pages/02/icons.html と同じ形。24 の枠、線 1.6）
@@ -14,7 +15,8 @@ const ICONS: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
   fit: <path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3" />,
   copy: <><path d="M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
-  more: <path d="M5 12h.01M12 12h.01M19 12h.01" />,
+  // メニューの「…」はどこでも縦の 3 点（web/icons.mjs の MORE_PATH。tests/unit/more-icon.mjs が見る）
+  more: <path d={MORE_PATH} />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   check: <path d="m5 12 4 4L19 6" />,
   pin: <path d="M9 4h6l-1 5 3.5 3.5V14h-11v-1.5L10 9zM12 14v6" />,
