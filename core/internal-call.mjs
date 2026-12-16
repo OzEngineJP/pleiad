@@ -75,9 +75,9 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
    * { text: '', usage, callId, aborted: true }（使用量は取れた分。無ければ null=不明）、失敗は投げる。
    * usage は { inputTokens, outputTokens, cachedTokens, costUsd } の一部・全部が null でもよい（測れない = 不明）。
    * @param {{ kind: string, backend: object, prompt: string, model?: string, effort?: string, mode?: string,
-   *   signal?: AbortSignal, locale?: string, cwd?: string, accountId?: string, endpoint?: object, timeoutMs?: number, botId?: string }} o
+   *   signal?: AbortSignal, locale?: string, cwd?: string, accountId?: string, endpoint?: object, timeoutMs?: number, botId?: string, schema?: object }} o
    */
-  async function runCall({ kind, backend, prompt, model, effort, mode, signal, locale, cwd, accountId, endpoint, timeoutMs, botId, billing }) {
+  async function runCall({ kind, backend, prompt, model, effort, mode, signal, locale, cwd, accountId, endpoint, timeoutMs, botId, billing, schema }) {
     const cap = capabilityValue(backend?.capabilities?.internalCall);
     if (!cap || typeof backend?.internalTurn !== 'function') throw internalUnavailableError(backend, locale);
     if (signal?.aborted) return abortedResult(null, null, null, 'signal');
@@ -124,9 +124,10 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
       if (ac.signal.aborted) return resolve(ABORTED);
       ac.signal.addEventListener('abort', () => resolve(ABORTED), { once: true });
     });
-    // billing: 払うワークスペースと使った人（core/plus/turn-billing.mjs。Plus に繋ぐバックエンドだけが読む）。無ければ個人
+    // billing: 払うワークスペースと使った人（core/plus/turn-billing.mjs。Plus に繋ぐバックエンドだけが読む）。無ければ個人。
+    // schema: 返りの JSON の形。構造化出力を持つバックエンド（Claude）だけが読み、ほかは文の指示のまま返す
     const turned = Promise.resolve().then(() => scoped.internalTurn({ kind, prompt, model, effort, mode, signal: ac.signal, locale, cwd, endpoint,
-      account: account ?? null, ...(billing ? { billing } : {}) })).then((value) => ({ value }), (error) => ({ error }));
+      account: account ?? null, ...(billing ? { billing } : {}), ...(schema ? { schema } : {}) })).then((value) => ({ value }), (error) => ({ error }));
     const first = await Promise.race([turned, aborted]);
     let latePending = false;
     if (first === ABORTED) {

@@ -22,6 +22,12 @@ const GIST_LAST_REPLY_CHARS = 4_000;
 const GIST_TOTAL_CHARS = 12_000;
 
 const SCHEMA = { type: 'object', properties: { suggestion: { type: ['string', 'null'] } }, required: ['suggestion'], additionalProperties: false };
+const ACTION_SCHEMA = { type: 'object', properties: { suggestion: { type: ['string', 'null'] }, action: { type: ['string', 'null'] } }, required: ['suggestion', 'action'], additionalProperties: false };
+
+/** 返りの形（Claude の構造化出力に渡す。suggestionPrompt と同じ options） */
+export function suggestionSchema({ action = false } = {}) {
+  return action ? ACTION_SCHEMA : SCHEMA;
+}
 
 // モデルへの指示は辞書（agent:prompts.suggest.*）に置く。会話の言語に依らず英語（agentT('en')）で渡し、候補は利用者の書く言語で作らせる。
 // 本文は Codex の TUI の予測の指示（codex-rs/tui/assets/prompt_suggestion.txt。openai/codex #47911）に、要約で渡すことを足したもの

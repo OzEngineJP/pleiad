@@ -41,7 +41,7 @@ import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
 import { limitOf } from '../backends/limit-error.mjs';
 import { botInternalBilling } from '../plus/turn-billing.mjs';
 import { beatPrompt, handoffText, WORK_NOTES_VERSION, workNotesContext } from './inner.mjs';
-import { parseBeat } from './answer.mjs';
+import { BEAT_SCHEMA, parseBeat } from './answer.mjs';
 
 /** 心拍の間隔の下限・上限（ms）。気がかりの条件・時刻で早めるときは下限を守り、sleep や失敗の繰り越しは上限に収める */
 export const PULSE_FLOOR_MS = 5 * 60_000;
@@ -255,7 +255,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     let out;
     try {
       out = await host.internalCall({ kind: 'pulse', backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}),
-        billing: botInternalBilling(bot) });
+        billing: botInternalBilling(bot), schema: BEAT_SCHEMA });
     } catch (e) {
       // 上限の印（backendLimit）は枠に記録して、次の候補へ進ませる（記録できない（解除時刻がもう過ぎている）ときは、ふつうの失敗）
       const limit = limitOf(e);
