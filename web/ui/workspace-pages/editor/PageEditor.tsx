@@ -16,6 +16,7 @@ import { BackToChat } from '../BackToChat';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { MoveDialog, moveTargetOf } from '../MoveDialog';
 import { placeIcon, placeName } from '../tree/PlaceDialogs';
+import type { DatabasePageOptions } from '../database/row-route';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
 import { EditableText, fieldFor, locate, offsets, restore, type TextField, type Highlight, type InputChange } from './EditableText';
@@ -41,7 +42,7 @@ export type DatabaseBlockProps = {
   /** Deletes a row (the page list's delete with the "元に戻す" notice). Absent where the person cannot delete. */
   onDeleteRow?: (rowId: string) => void;
 };
-export type DatabasePageProps = {
+export type DatabasePageProps = DatabasePageOptions & {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
   listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void; banner?: ReactNode;
 };
@@ -178,8 +179,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   useEffect(() => {
     if (!titleFocus || !pageTitle.current) return;
     pageTitle.current.focus();
-    if (doc.kind !== 'database') store.setState({ focusTitle: undefined });
-  }, [doc.kind, store, titleFocus]);
+    store.setState({ focusTitle: undefined });
+  }, [store, titleFocus]);
   // another page: what was done on the one before cannot be taken back here
   useEffect(() => { history.current.clear(); }, [id]);
   useEffect(() => {
@@ -747,9 +748,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
             placeholder={pageName({ ...doc, title: '' })} value={doc.title}
             onCommit={next => store.rename(id, next)}
-            onBlur={() => { if (doc.kind === 'database' && titleFocus) store.setState({ focusTitle: undefined }); }}
             onEnter={() => {
-              if (doc.kind === 'database' && options.DatabasePage) { store.setState({ focusTitle: undefined }); return; }
               if (editor.current && doc.blocks.length) {
                 const field = elements(editor.current, element => element.isContentEditable || element.classList.contains('wp-page-link')).next().value;
                 field?.focus();
