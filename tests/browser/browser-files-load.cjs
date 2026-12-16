@@ -10,17 +10,15 @@ async (page, { url, work: REPO }) => {
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}browser-files-${name}.png` }); };
   const delay = { git: 0, recent: 0, preview: 0, previewAbort: false };
-  const gate = { git: null, recent: null, preview: null };
+  let gitGate = Promise.resolve();   // 節 1 だけ git の応答を保留する（解放後は常に解決済み）
   const asked = { preview: 0 };
   await page.route(/\/api\/(git|recent|preview)/, async (route) => {
     const kind = /\/api\/(\w+)/.exec(route.request().url())[1];
     if (kind === 'preview') { asked.preview++; if (delay.previewAbort) return route.abort(); }
-    if (gate[kind]) await gate[kind];
+    if (kind === 'git') await gitGate;
     if (delay[kind]) await new Promise(resolve => setTimeout(resolve, delay[kind]));
     await route.continue().catch(() => {});
   });
-  // 応答を「時間」ではなく「解放の合図」まで保留する。表示が先に出ることを、経過時間の閾値ではなく順序で確かめる。
-  const hold = (kind) => { let release; gate[kind] = new Promise((resolve) => { release = () => { gate[kind] = null; resolve(); }; }); return release; };
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto(url);
   await page.waitForTimeout(800);
@@ -42,17 +40,17 @@ async (page, { url, work: REPO }) => {
   };
 
   // ---- 1. 新しいタブ: 見出しとボタンが先・件数は後・ボタンは動かない・最近は件数を待たない
-  // git の応答は、表示を確かめ終えるまで解放しない（経過時間の閾値ではなく順序で「待たずに出る」を確かめる。
-  // git を待つ実装なら、保留の間は描画が出ず、下の待ちが時間切れで落ちる）。
-  const releaseGit = hold('git');
+  // git の応答は、下の表示を確かめ終えるまで解放しない。経過時間の閾値ではなく順序で「git を待たずに出る」を確かめる
+  // （git を待つ実装なら描画が出ず、次の待ちが時間切れで落ちる）。
+  const git = Promise.withResolvers();
+  gitGate = git.promise;
   await page.locator('#browserEntry').click();
   const nf = await waitFrame(/\/new(\?|$)/);
-  // selector の再試行間隔ではなく、描画フレームごとに可視性を観測する。
+  // 描画フレームごとに可視性を観測する。
   await nf.waitForFunction(() => document.querySelectorAll('h2').length === 4 && ['git', 'plugins'].every(kind => {
     const link = document.querySelector(`a.shortcut[data-kind="${kind}"]`);
     return link && getComputedStyle(link).visibility === 'visible' && link.getBoundingClientRect().width > 0 && link.getBoundingClientRect().height > 0;
-  }), null, { timeout: 10000 });
-  check(!!gate.git, '[変更]・[プラグイン] は git の応答を保留している間に出る（git を待たない）');
+  }));
   check(await nf.locator('h2').count() === 4, '4 つの見出し（この会話・可視化・最近のファイル・作業フォルダー。種の会話に可視化がある）が最初の描画で出る');
   check(await nf.locator('a.shortcut[data-kind="git"] .cnt').count() === 1, '件数が来るまで「変更」の右に短い骨組みの行');
   const boxes = () => nf.evaluate(() => [...document.querySelectorAll('a.shortcut')].map((a) => { const r = a.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(','); }));
@@ -61,7 +59,7 @@ async (page, { url, work: REPO }) => {
   const recentBefore = await nf.locator('.recent-row').count();
   check(await nf.locator('a.shortcut[data-kind="git"] .cnt').count() === 1, '最近のファイルの区画は件数を待たずに先に埋まる（件数はまだ）');
   await shot('new-pending');
-  releaseGit();
+  git.resolve();
   await nf.waitForFunction(() => /\d+ ファイル/.test(document.querySelector('a.shortcut[data-kind="git"] span')?.textContent ?? ''), null, { timeout: 8000 });
   const after = await boxes();
   check(JSON.stringify(before) === JSON.stringify(after), `件数が届いても [変更] [プラグイン] の大きさと位置は変わらない（${before.join(' | ')}）`);
