@@ -6732,7 +6732,7 @@
   },
   "preview": {
     "json": {
-      "invalid": "This is not valid JSON, so the source is shown",
+      "invalid": "This is not valid JSON. The source is shown instead.",
       "toggle": "Expand or collapse {{name}}",
       "more_one": "Show {{count}} more",
       "more_other": "Show {{count}} more",

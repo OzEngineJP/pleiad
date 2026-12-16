@@ -6607,7 +6607,7 @@
   },
   "preview": {
     "json": {
-      "invalid": "JSON として読めないため、ソースを表示しています",
+      "invalid": "JSON として読めません。ソースを表示しています。",
       "toggle": "{{name}} を開く・閉じる",
       "more_other": "あと {{count}} 件を表示",
       "items_other": "{{count}} 件",
