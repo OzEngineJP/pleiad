@@ -405,3 +405,33 @@ test('the arrow keys move through a menu and its items are named radios with the
   fireEvent.keyDown(items[0], { key: 'ArrowUp' });
   expect(document.activeElement).toBe(items.at(-1));
 });
+
+test('the copied link of a Plus page is its Plus web address, never the desktop window address or its sign-in token', async () => {
+  const written: string[] = [];
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (text: string) => { written.push(text); } } });
+  vi.stubGlobal('location', { origin: 'http://127.0.0.1:56454', pathname: '/', protocol: 'http:', search: '?token=secret-token', hash: '#pleiad/pages/database-1' });
+  try {
+    // the address bar still shows a database; the page shared is the row's own page
+    await open({}, { ...page, id: 'row-page' });
+    fireEvent.click(screen.getByRole('button', { name: label('copyLink'), hidden: true }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).toBe('https://app.pleiad.dev/?workspace=w1#pleiad/pages/row-page');
+    expect(written[0]).not.toContain('token');
+    expect(written[0]).not.toContain('127.0.0.1');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('a person who can only read gets the same Plus address for the link', async () => {
+  const written: string[] = [];
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (text: string) => { written.push(text); } } });
+  vi.stubGlobal('location', { origin: 'http://127.0.0.1:56454', pathname: '/', protocol: 'http:', search: '?token=secret-token', hash: '' });
+  try {
+    await open({}, { ...page, access: 1 });
+    fireEvent.click(screen.getByRole('button', { name: label('copyLink'), hidden: true }));
+    await waitFor(() => expect(written).toEqual(['https://app.pleiad.dev/?workspace=w1#pleiad/pages/p1']));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
