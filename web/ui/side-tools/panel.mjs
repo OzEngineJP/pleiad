@@ -87,11 +87,16 @@ export function mountConversationSideTools({
     knownSession, useFile, useText, jump, worktrees: worktreeActions,
     fileMenu: preview.menu, openVisualization,
   });
-  const handlePageRequest = async (message, scope) => {
+  // 右パネルの iframe からの頼みは、これまでどおり同期の値（閉じた後の false など）を返す。窓からの頼み（scope.menu あり）だけ、メニューの向き先を戻すために待つ
+  const handlePageRequest = (message, scope) => {
     if (signal.aborted) return false;
     if (typeof scope?.menu !== 'function') return dispatchPageRequest(message, scope);
     menuSink = scope.menu;
-    try { return await dispatchPageRequest(message, scope); } finally { menuSink = null; }
+    const restore = () => { menuSink = null; };
+    let result;
+    try { result = dispatchPageRequest(message, scope); } catch (error) { restore(); throw error; }
+    if (typeof result?.then !== 'function') { restore(); return result; }
+    return Promise.resolve(result).finally(restore);
   };
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
