@@ -114,6 +114,7 @@ export function fetchPresentBody(url, scope = {}) {
 // 面ごとに 1 つ: #log の中は #log をスクロールの面に、その外（チャンネルの引用カードなど）は画面全体を面にする
 let logObserver = null;
 let pageObserver = null;
+// 見張る要素 → 近づいたら呼ぶものの集まり（同じ畳み・先見せの中の図・画像は、入れ物 1 つを一緒に待つ）
 const waiting = new WeakMap();
 const MARGIN = 0;
 
@@ -123,29 +124,52 @@ const watching = (root) => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       observer.unobserve(entry.target);
-      const fn = waiting.get(entry.target);
+      const runs = waiting.get(entry.target);
       waiting.delete(entry.target);
-      fn?.();
+      for (const fn of runs ?? []) fn();
     }
   }, { root, rootMargin: `${MARGIN}px 0px` });
   return observer;
 };
 
+// 中を切り抜いて頭だけ見せる入れ物: 共通の畳み（web/fold.mjs）と、チャンネルの流れの根の投稿の先見せ（web/channels/preview-clamp.mjs）
+const PEEK = ".fold-rest, .post-body.preview";
+
+/**
+ * 見張る要素。頭だけ見せる入れ物は中を切り抜くので、隠れた所の node は、入れ物が画面にあっても交わらない
+ * （根の投稿に貼った引用カードの、本文の下の図は、枠のまま取られなかった）。入れ物の中の node は、いちばん外の入れ物を見張る
+ */
+function nearTarget(node) {
+  let target = node;
+  for (let peek = node.parentElement?.closest?.(PEEK); peek; peek = peek.parentElement?.closest(PEEK)) target = peek;
+  return target;
+}
+
 /**
  * node がスクロールの面（#log。その外にある node は画面全体）の margin 分まで近づいたら、1 度だけ run を呼ぶ。見える前に取り始めて、見えたときには出来上がっているようにする。
+ * 畳み・先見せの中の node は、その入れ物が近づいたら呼ぶ（開いたときに出来上がっているように）。
  * IntersectionObserver が無い環境（試験の簡易 DOM）は、すぐ呼ぶ。表示が外れたら戻り値で監視を外す
  */
 export function whenNear(node, run) {
   if (typeof IntersectionObserver === "undefined" || typeof document === "undefined") { run(); return; }
+  const target = nearTarget(node);
   const log = document.getElementById("log");
   let observer;
-  if (log && node.closest?.("#log")) observer = logObserver ??= watching(log);
+  if (log && target.closest?.("#log")) observer = logObserver ??= watching(log);
   else observer = pageObserver ??= watching(null);
-  waiting.set(node, run);
-  observer.observe(node);
+  // 呼び出しごとに別のもの（同じ run を 2 回渡しても、片方を外したときにもう片方が残る）
+  const once = () => run();
+  let runs = waiting.get(target);
+  if (!runs) {
+    runs = new Set();
+    waiting.set(target, runs);
+    observer.observe(target);
+  }
+  runs.add(once);
   return () => {
-    if (waiting.get(node) !== run) return;
-    waiting.delete(node);
-    observer.unobserve(node);
+    const now = waiting.get(target);
+    if (!now?.delete(once) || now.size) return;
+    waiting.delete(target);
+    observer.unobserve(target);
   };
 }
