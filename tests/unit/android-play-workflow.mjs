@@ -115,14 +115,16 @@ export default async function (t) {
     playBuild.run.includes('export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$UPLOAD_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$UPLOAD_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$UPLOAD_KEY_PASSWORD"')
       && playBuild.run.includes('export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$APP_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$APP_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$APP_KEY_PASSWORD"')
       && !playBuild.run.includes('export PLY_ANDROID_'), playBuild.run);
-  const gradle = read('mobile/android/app/build.gradle');
-  t.ok('Gradle の署名環境変数は名前を String にして System.getenv(String) で読み、新名を正本に旧名は一式だけ受ける',
-    gradle.includes("(prefix + '_ANDROID_' + key) as String") && gradle.includes('System.getenv(signingEnvName(prefix, key))')
-      && gradle.includes("signingKeysSet('PLEIAD') && signingKeysSet('PLY')") && gradle.includes('use only one complete set')
-      && gradle.includes('signingKeys.findAll { !signingEnv(signingPrefix, it) }')
-      && ['KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].every((k) => gradle.includes(`signingEnv(signingPrefix, '${k}')`))
-      && !/System\.getenv\(\)|"\$\{[^}]*\}_ANDROID_/.test(gradle) && !gradle.includes("System.getenv('PLY_ANDROID_"),
-    gradle.split('\n').slice(14, 33).join('\n'));
+  // Gradle の署名の取り込みは、ソースの文字列ではなく結果で確かめる: 使い捨ての鍵で release を作り、その鍵で署名されたかを PR の Android 試験が見る
+  const androidCi = parse(read('.github/workflows/android.yml'));
+  const throwaway = step(androidCi.jobs.test.steps, 'Release signing with a throwaway key');
+  t.ok('PR の Android 試験が、使い捨ての鍵を新名で渡した release APK の署名を検証する',
+    !!throwaway && throwaway.run.includes('keytool -genkeypair') && throwaway.run.includes('PLEIAD_ANDROID_KEYSTORE="$store"')
+      && throwaway.run.includes('./gradlew assembleRelease') && throwaway.run.includes('apksigner') && throwaway.run.includes('"$actual" = "$expected"')
+      && !/secrets\.|vars\./.test(JSON.stringify(throwaway)), throwaway?.run);
+  t.ok('PR の Android 試験は、一部だけの署名指定で debug が通り release が失敗することも確かめる',
+    !!throwaway && throwaway.run.includes('PLEIAD_ANDROID_KEY_ALIAS=partial ./gradlew assembleDebug')
+      && throwaway.run.includes('if PLEIAD_ANDROID_KEY_ALIAS=partial ./gradlew assembleRelease'), throwaway?.run);
   t.ok('APK と AAB は決めた版を新しい Gradle プロパティで渡す',
     apkBuild.run.includes('-PpleiadVersionCode=${{ steps.version.outputs.code }} -PpleiadVersionName=${{ steps.version.outputs.name }}')
       && playBuild.run.includes('-PpleiadVersionCode="$VERSION_CODE" -PpleiadVersionName="$VERSION_NAME"')

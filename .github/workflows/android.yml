@@ -59,3 +59,26 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :remote-core:test assembleDebug
+      # 署名の取り込みを、この実行の中だけで作る使い捨ての鍵（実鍵は使わない）で確かめる。
+      # debug は一部だけの指定でも止まらず、release は一部だけなら失敗し、そろっていればその鍵で署名される。
+      - name: Release signing with a throwaway key
+        working-directory: mobile/android
+        run: |
+          pass=$(openssl rand -hex 16)
+          echo "::add-mask::$pass"
+          store="$RUNNER_TEMP/throwaway.p12"
+          keytool -genkeypair -storetype PKCS12 -keystore "$store" -alias throwaway -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=throwaway" -storepass "$pass" -keypass "$pass"
+          PLEIAD_ANDROID_KEY_ALIAS=partial ./gradlew assembleDebug
+          if PLEIAD_ANDROID_KEY_ALIAS=partial ./gradlew assembleRelease; then
+            echo "::error::a partly set signing key built a release"; exit 1
+          fi
+          PLEIAD_ANDROID_KEYSTORE="$store" PLEIAD_ANDROID_KEYSTORE_PASSWORD="$pass" PLEIAD_ANDROID_KEY_ALIAS=throwaway PLEIAD_ANDROID_KEY_PASSWORD="$pass" \
+            ./gradlew assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/certs.txt"
+          norm() { tr -d ': \r\n' | tr 'a-f' 'A-F'; }
+          actual=$(grep -m1 'certificate SHA-256 digest' "$RUNNER_TEMP/certs.txt" | sed 's/.*: //' | norm)
+          expected=$(keytool -list -v -keystore "$store" -storepass "$pass" | grep -m1 'SHA256:' | sed 's/.*SHA256://' | norm)
+          [ -n "$expected" ] && [ "$actual" = "$expected" ] || { echo "::error::the release APK is not signed with the given key"; exit 1; }

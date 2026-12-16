@@ -19,17 +19,26 @@ def signingKeys = ['KEYSTORE', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
 def signingEnvName = { String prefix, String key -> (prefix + '_ANDROID_' + key) as String }
 def signingEnv = { String prefix, String key -> System.getenv(signingEnvName(prefix, key)) }
 def signingKeysSet = { String prefix -> signingKeys.findAll { signingEnv(prefix, it) != null } }
+// A partial or mixed set is a problem only for a release build (debug needs no key), so it is reported by a task the
+// release outputs depend on, not while the script is configured. No set at all stays an unsigned release for local builds.
+def signingPrefix = null
+def signingProblem = null
 if (signingKeysSet('PLEIAD') && signingKeysSet('PLY')) {
-    throw new GradleException('Android signing uses both PLEIAD_ANDROID_* and PLY_ANDROID_*; use only one complete set')
-}
-def signingPrefix = signingKeysSet('PLEIAD') ? 'PLEIAD' : (signingKeysSet('PLY') ? 'PLY' : null)
-if (signingPrefix) {
-    def missingSigningEnv = signingKeys.findAll { !signingEnv(signingPrefix, it) }.collect { signingEnvName(signingPrefix, it) }
+    signingProblem = 'Android signing uses both PLEIAD_ANDROID_* and PLY_ANDROID_*; use only one complete set'
+} else {
+    signingPrefix = signingKeysSet('PLEIAD') ? 'PLEIAD' : (signingKeysSet('PLY') ? 'PLY' : null)
+    def missingSigningEnv = signingPrefix ? signingKeys.findAll { !signingEnv(signingPrefix, it) }.collect { signingEnvName(signingPrefix, it) } : []
     if (missingSigningEnv) {
-        throw new GradleException("Android signing is only partly configured. Empty or missing: ${missingSigningEnv.join(' ')}")
+        signingProblem = "Android signing is only partly configured. Empty or missing: ${missingSigningEnv.join(' ')}".toString()
     }
 }
-def releaseKeystorePath = signingPrefix ? signingEnv(signingPrefix, 'KEYSTORE') : null
+def releaseSigned = signingPrefix != null && signingProblem == null
+tasks.register('checkReleaseSigning') {
+    doLast { if (signingProblem) throw new GradleException(signingProblem) }
+}
+tasks.configureEach { task ->
+    if (task.name in ['assembleRelease', 'packageRelease', 'bundleRelease']) task.dependsOn('checkReleaseSigning')
+}
 
 android {
     namespace = "dev.pleiad.app"
@@ -50,9 +59,9 @@ android {
         buildConfig = true
     }
     signingConfigs {
-        if (releaseKeystorePath) {
+        if (releaseSigned) {
             release {
-                storeFile file(releaseKeystorePath)
+                storeFile file(signingEnv(signingPrefix, 'KEYSTORE'))
                 storeType 'PKCS12'
                 storePassword signingEnv(signingPrefix, 'KEYSTORE_PASSWORD')
                 keyAlias signingEnv(signingPrefix, 'KEY_ALIAS')
@@ -65,7 +74,7 @@ android {
             buildConfigField 'String', 'PLUS_API', "\"${pleiadPlusApi}\""
         }
         release {
-            if (releaseKeystorePath) signingConfig signingConfigs.release
+            if (releaseSigned) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             buildConfigField 'String', 'PLUS_API', '"https://api.pleiad.dev"'

@@ -39,7 +39,7 @@ PLEIAD_ANDROID_KEY_ALIAS=…
 PLEIAD_ANDROID_KEY_PASSWORD=…
 ```
 
-4 項目の一部だけの指定や空文字があるときはビルドが止まる。従来の `PLY_ANDROID_*` 4 項目は、新名が 1 つも無く旧名だけが 4 つそろっているときだけ使える。新旧を混ぜてはいけない（両方の名前があるとビルドが止まる）。
+4 項目の一部だけの指定や空文字があるときは、release（`assembleRelease`・`bundleRelease`）のビルドが止まる。debug（`assembleDebug`）には鍵が要らず、環境変数が残っていても止まらない。PR の Android 試験（`android.yml`）は、その実行の中だけで作る使い捨ての鍵で release を署名し、その鍵で署名されたことを確かめる。従来の `PLY_ANDROID_*` 4 項目は、新名が 1 つも無く旧名だけが 4 つそろっているときだけ使える。新旧を混ぜてはいけない（両方の名前があるとビルドが止まる）。
 
 環境変数を付けて `mobile/` で `npm run build:release`（`cap sync android` → `gradlew assembleRelease`）。版を決めるときは `-PpleiadVersionCode=<整数> -PpleiadVersionName=<文字列>` を `gradlew assembleRelease` に付ける（省くと `1` / `mobile/package.json` の `version`）。出力は `mobile/android/app/build/outputs/apk/release/app-release.apk`。JDK 21 と Android SDK（`local.properties` の `sdk.dir`）が要る。
 
