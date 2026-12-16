@@ -66,8 +66,8 @@ export default async function (t) {
 
     // ---- ツールの定義
     const tool = agentTools('ja').find((x) => x.name === 'pleiad_delegate');
-    t.ok('pleiad_delegate の引数に isolate（真偽・任意）。説明にも書いてある', tool.inputSchema.properties.isolate?.type === 'boolean' && !tool.inputSchema.required.includes('isolate') && /isolate/.test(tool.description));
-    t.ok('英語の説明にも isolate', /isolate/.test(agentTools('en').find((x) => x.name === 'pleiad_delegate').description));
+    t.ok('pleiad_delegate の引数に isolate（真偽・任意）。意味は引数の description に書いてある', tool.inputSchema.properties.isolate?.type === 'boolean' && !tool.inputSchema.required.includes('isolate') && /worktree/.test(tool.inputSchema.properties.isolate.description));
+    t.ok('英語の引数の説明にも isolate（worktree）', /worktree/.test(agentTools('en').find((x) => x.name === 'pleiad_delegate').inputSchema.properties.isolate.description));
   } finally {
     manager.close();
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
