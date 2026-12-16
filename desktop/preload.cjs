@@ -25,6 +25,23 @@ const desktopBridge = {
       return () => ipcRenderer.removeListener('callWindow.event', handler);
     },
   },
+  // プレビューの OS の窓（desktop/preview-windows.cjs）。右パネルから窓を開く・タブを窓へ drag する
+  previewWindows: {
+    open: request => ipcRenderer.invoke('pleiad:preview-open', request),
+    panelStrip: rect => ipcRenderer.send('pleiad:preview-panel-strip', rect),
+    panelDrag: request => ipcRenderer.send('pleiad:preview-panel-drag', request),
+    panelDrop: request => ipcRenderer.invoke('pleiad:preview-panel-drop', request),
+    onReceive: listener => {
+      const handler = (_event, tab) => listener(tab);
+      ipcRenderer.on('pleiad:preview-receive', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-receive', handler);
+    },
+    onPanelHot: listener => {
+      const handler = (_event, state) => listener(state);
+      ipcRenderer.on('pleiad:preview-panel-hot', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-panel-hot', handler);
+    },
+  },
   windowFront: {
     get: () => windowFront,
     onChange: listener => { frontListeners.add(listener); return () => frontListeners.delete(listener); },

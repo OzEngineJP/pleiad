@@ -1,0 +1,321 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { createPreviewWindows } from '../../desktop/preview-windows.cjs';
+
+export const name = 'preview-windows';
+export const title = 'プレビューの窓: ピンの決まり・先に作る窓・タブの移動・窓の重ね合わせ';
+
+const ORIGIN = 'http://127.0.0.1:7499';
+const AREA = { x: 0, y: 0, width: 1920, height: 1040 };
+
+function setup({ platform = 'win32' } = {}) {
+  let clock = 0;
+  const wins = [];
+  const timers = [];
+  const ipc = { on: new Map(), handle: new Map() };
+  const ipcMain = { on: (ch, fn) => ipc.on.set(ch, fn), handle: (ch, fn) => ipc.handle.set(ch, fn) };
+  class FakeContents extends EventEmitter {
+    constructor() { super(); this.sent = []; this.destroyed = false; }
+    send(channel, payload) { this.sent.push({ channel, payload }); }
+    isDestroyed() { return this.destroyed; }
+    setWindowOpenHandler() {} loadURL() { return Promise.resolve(); } getZoomFactor() { return 1; }
+  }
+  class FakeWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options; this.webContents = new FakeContents(); this.bounds = { x: options.x, y: options.y, width: options.width, height: options.height };
+      this.parent = undefined; this.opacity = 1; this.visible = false; this.destroyed = false; this.focused = 0; this.contentView = { children: [], addChildView: v => this.contentView.children.push(v), removeChildView: v => { this.contentView.children = this.contentView.children.filter(x => x !== v); } };
+      wins.push(this);
+    }
+    isDestroyed() { return this.destroyed; } isMinimized() { return false; } isVisible() { return this.visible; }
+    show() { this.visible = true; } focus() { this.focused++; } removeMenu() {}
+    getBounds() { return { ...this.bounds }; } getContentBounds() { return { ...this.bounds }; } setBounds(b) { this.bounds = { ...b }; }
+    setParentWindow(parent) { this.parent = parent; } setOpacity(v) { this.opacity = v; }
+    close() { if (this.destroyed) return; this.destroyed = true; this.webContents.destroyed = true; this.emit('closed'); }
+    destroy() { this.close(); }
+  }
+  class FakeView { constructor() { this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, loadURL: () => Promise.resolve(), close() {} }); this.visible = false; } setVisible(v) { this.visible = v; } setBounds(b) { this.bounds = b; } }
+  const metas = new WeakMap();
+  const trust = { register: (win, meta) => metas.set(win, meta), update() {}, find: (event, kinds) => { const meta = event.sender && metas.get(event.sender); return meta && kinds.includes(meta.kind) ? meta : null; } };
+  const mainWin = new FakeWindow({ x: 100, y: 50, width: 1000, height: 800 });
+  mainWin.visible = true; wins.length = 0;
+  metas.set(mainWin, { kind: 'local' });
+  const cursor = { x: 0, y: 0 };
+  const manager = createPreviewWindows({
+    BrowserWindow: FakeWindow, WebContentsView: FakeView, ipcMain, nativeTheme: { shouldUseDarkColors: false }, trust,
+    session: { fromPartition: p => ({ partition: p }) },
+    screen: { getDisplayMatching: () => ({ workArea: AREA }), getDisplayNearestPoint: () => ({ workArea: AREA }), getCursorScreenPoint: () => ({ ...cursor }) },
+    getMain: () => mainWin, origin: () => ORIGIN, external() {}, icon: 'i', platform, log() {},
+    remoteOrigin: id => id === 'h1' ? 'https://relay.example' : null, partitionFor: id => `persist:remote-${id}`,
+    setTimeout: (fn, ms) => { const t = { fn, ms, at: clock + ms }; timers.push(t); return t; }, clearTimeout: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
+    setInterval: (fn, ms) => { const t = { fn, ms, every: true, at: clock + ms }; timers.push(t); return t; }, clearInterval: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
+    now: () => clock,
+  });
+  manager.attach();
+  const advance = ms => {
+    const end = clock + ms;
+    for (;;) {
+      const next = timers.filter(t => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      clock = next.at;
+      if (next.every) next.at += next.ms; else timers.splice(timers.indexOf(next), 1);
+      next.fn();
+    }
+    clock = end;
+  };
+  const from = win => ({ sender: win });
+  const fire = (win, channel, ...args) => ipc.on.get(channel)(from(win), ...args);
+  /** 窓の画面が立ち上がって帯の位置を知らせた状態にする */
+  const boot = (win, { stripRect = { x: 0, y: 0, width: 600, height: 42 }, tabRects = [] } = {}) => {
+    fire(win, 'pleiad:preview-ready');
+    fire(win, 'pleiad:preview-strip', { rect: stripRect, tabs: tabRects });
+  };
+  const sentOf = (win, channel) => win.webContents.sent.filter(x => x.channel === channel).map(x => x.payload);
+  return { manager, wins, mainWin, advance, fire, boot, sentOf, ipc, cursor, from, now: () => clock, setClock: v => { clock = v; } };
+}
+
+const tab = (n, extra = {}) => ({ url: `${ORIGIN}/p${n}.html`, title: `T${n}`, ...extra });
+
+export default async function(t) {
+  // ---- 先に作る窓（prewarm） ----
+  {
+    const s = setup();
+    s.manager.start();
+    assert.equal(s.wins.length, 1, '始めると隠した窓が 1 枚できる');
+    assert.equal(s.wins[0].visible, false); assert.ok(s.wins[0].options.show === false);
+    const id = s.manager.open({ tabs: [tab(1)], pinned: true });
+    assert.ok(id); assert.equal(s.wins.length, 1, '開くときは先に作った窓を使う');
+    assert.equal(s.wins[0].parent, s.mainWin, 'ピンは主の窓を親にする');
+    s.advance(200);
+    assert.equal(s.wins.length, 2, '使ったら次の 1 枚を裏で作る');
+    assert.equal(s.wins[1].visible, false);
+    const second = s.manager.open({ tabs: [tab(2)], pinned: true });
+    assert.notEqual(second, id); assert.equal(s.wins.length, 2);
+    t.ok('隠した窓を 1 枚先に作り、使うと次を裏で作る', true);
+  }
+
+  // ---- ピンの決まり ----
+  {
+    const s = setup();
+    s.manager.start();
+    const a = s.manager.open({ tabs: [tab(1)], pinned: false });
+    const winA = s.wins[0];
+    assert.equal(winA.parent ?? null, null, 'ピン無しは親なし（主の窓を押せば後ろへ回る）');
+    s.fire(winA, 'pleiad:preview-ready'); s.fire(winA, 'pleiad:preview-rendered'); s.advance(10);
+    assert.equal(winA.visible, true);
+    const again = s.manager.open({ tabs: [tab(2)], pinned: false });
+    assert.equal(again, a, 'ピン無しの窓は 1 枚だけ。次のサムネイルは同じ窓のタブになる');
+    assert.equal(s.manager.entries.get(a).tabs.length, 2);
+    // 窓で開く（ピン付き）は別の窓
+    const b = s.manager.open({ tabs: [tab(3)], pinned: true });
+    assert.notEqual(b, a); assert.equal(s.manager.entries.get(b).pinned, true); assert.equal(s.manager.entries.get(a).pinned, false);
+    // ピン無しにする窓がほかのピン無しを押し出す
+    const entryB = s.manager.entries.get(b); entryB.shown = true;
+    s.fire(s.wins.find(w => w === entryB.win), 'pleiad:preview-pin', false);
+    assert.equal(entryB.pinned, false); assert.equal(s.manager.entries.get(a).pinned, true, '前のピン無しはピンになる');
+    assert.equal(entryB.win.parent, null);
+    assert.deepEqual(sentOf(s, entryB.win).slice(-1), [false]);
+    // 同じ URL は前に出すだけ
+    const n = entryB.tabs.length;
+    s.manager.open({ tabs: [tab(3)], pinned: false });
+    assert.equal(entryB.tabs.length, n, '同じ URL のタブは増やさない');
+    t.ok('ピン無しは 1 枚だけ・ピンは主の窓の前だけ（親）・ピンを外すと前のピン無しがピンに', true);
+  }
+  function sentOf(s, win) { return s.sentOf(win, 'pleiad:preview-pinned'); }
+
+  // ---- 開く: 検査 ----
+  {
+    const s = setup();
+    assert.equal(s.manager.open({ tabs: [{ url: 'https://example.com/' }] }), null, '外のサイトは開かない');
+    assert.equal(s.manager.open({ tabs: [] }), null);
+    assert.equal(s.manager.open({ tabs: 'x' }), null);
+    const view = { kind: 'view', url: 'https://relay.example/a', partition: 'persist:remote-h1', hostId: 'h1' };
+    assert.ok(s.manager.open({ tabs: [view], pinned: true }), 'リモートの接続が開いていれば view を入れられる');
+    assert.equal(s.manager.open({ tabs: [{ ...view, url: 'https://evil.example/a' }], pinned: true }), null, '行き先がそのリレーの origin でなければ断る');
+    assert.equal(s.manager.open({ tabs: [{ ...view, hostId: 'h2', partition: 'persist:remote-h2' }], pinned: true }), null, '接続の窓が無いホストは断る');
+    assert.equal(s.manager.open({ tabs: [{ ...view, partition: 'persist:remote-h9' }], pinned: true }), null, 'partition がホストと合わなければ断る');
+    t.ok('開く入口の検査（外のサイト・リモートの partition と origin）', true);
+  }
+
+  // ---- IPC は信用した窓からだけ ----
+  {
+    const s = setup();
+    const stranger = new EventEmitter();
+    await assert.rejects(async () => s.ipc.handle.get('pleiad:preview-open')({ sender: stranger }, { tabs: [tab(1)] }), /Invalid sender/);
+    await assert.rejects(async () => s.ipc.handle.get('pleiad:preview-open')({ sender: s.wins[0] ?? new EventEmitter() }, { tabs: [tab(1)] }));
+    const id = await s.ipc.handle.get('pleiad:preview-open')({ sender: s.mainWin }, { tabs: [tab(1)], pinned: true });
+    assert.ok(id, '主の画面からは開ける');
+    // 窓の画面は、ほかの窓のタブを触れない
+    const winA = s.wins[0];
+    s.fire(winA, 'pleiad:preview-close');
+    assert.equal(winA.destroyed, true);
+    t.ok('信用した主の画面からだけ開ける', true);
+  }
+
+  // ---- タブを窓から窓へ ----
+  {
+    const s = setup();
+    const a = s.manager.open({ tabs: [tab(1), tab(2)], pinned: true });
+    const b = s.manager.open({ tabs: [tab(3)], pinned: true });
+    const ea = s.manager.entries.get(a), eb = s.manager.entries.get(b);
+    for (const e of [ea, eb]) { e.shown = true; e.win.visible = true; }
+    ea.win.bounds = { x: 0, y: 0, width: 600, height: 500 }; eb.win.bounds = { x: 700, y: 0, width: 600, height: 500 };
+    s.boot(ea.win, { tabRects: [{ id: ea.tabs[0].id, rect: { x: 0, width: 100, y: 0, height: 42 } }, { id: ea.tabs[1].id, rect: { x: 100, width: 100, y: 0, height: 42 } }] });
+    s.boot(eb.win, { tabRects: [{ id: eb.tabs[0].id, rect: { x: 0, width: 100, y: 0, height: 42 } }] });
+    const moving = ea.tabs[0].id;
+    s.fire(ea.win, 'pleiad:preview-drag', { phase: 'start', tabId: moving, screen: { x: 50, y: 20 } });
+    s.fire(ea.win, 'pleiad:preview-drag', { phase: 'move', tabId: moving, screen: { x: 720, y: 20 } });
+    assert.deepEqual(s.sentOf(eb.win, 'pleiad:preview-hot').slice(-1), [{ on: true, index: 0 }], '落とす先の窓に挿入位置を知らせる');
+    s.fire(ea.win, 'pleiad:preview-drag', { phase: 'end', tabId: moving, screen: { x: 720, y: 20 } });
+    await new Promise(r => setTimeout(r, 5));
+    // capture の返事を待つので、返す
+    const req = s.sentOf(ea.win, 'pleiad:preview-capture').at(-1);
+    if (req) s.fire(ea.win, 'pleiad:preview-captured', { reqId: req.reqId, states: { [moving]: { scroll: 40 } } });
+    await new Promise(r => setTimeout(r, 5));
+    assert.equal(eb.tabs.length, 2, '移した先にタブが増える'); assert.equal(ea.tabs.length, 1);
+    const add = s.sentOf(eb.win, 'pleiad:preview-add-tab').at(-1);
+    assert.deepEqual(add.state, { scroll: 40 }, 'スクロールなどの状態を引き継ぐ');
+    assert.equal(add.index, 0, '落とした位置に入る');
+    // 最後のタブを移すと元の窓が消える
+    const last = ea.tabs[0].id;
+    s.fire(ea.win, 'pleiad:preview-drag', { phase: 'start', tabId: last, screen: { x: 50, y: 20 } });
+    s.fire(ea.win, 'pleiad:preview-drag', { phase: 'end', tabId: last, screen: { x: 760, y: 20 } });
+    await new Promise(r => setTimeout(r, 5));
+    const req2 = s.sentOf(ea.win, 'pleiad:preview-capture').at(-1);
+    if (req2 && req2.ids.includes(last)) s.fire(ea.win, 'pleiad:preview-captured', { reqId: req2.reqId, states: {} });
+    await new Promise(r => setTimeout(r, 5));
+    assert.equal(ea.win.destroyed, true, '空になった窓は閉じる'); assert.equal(eb.tabs.length, 3);
+    t.ok('タブを別の窓へ: 挿入位置・状態の引き継ぎ・空になった窓を閉じる', true);
+  }
+
+  // ---- 状態の応えが無くても移せる（700ms で諦める） ----
+  {
+    const s = setup();
+    const a = s.manager.open({ tabs: [tab(1), tab(2)], pinned: true });
+    const b = s.manager.open({ tabs: [tab(3)], pinned: true });
+    const ea = s.manager.entries.get(a), eb = s.manager.entries.get(b);
+    for (const e of [ea, eb]) { e.shown = true; e.win.visible = true; }
+    ea.win.bounds = { x: 0, y: 0, width: 600, height: 500 }; eb.win.bounds = { x: 700, y: 0, width: 600, height: 500 };
+    s.boot(ea.win); s.boot(eb.win);
+    const moved = s.manager._internals ? ea.tabs[0].id : null;
+    const done = s.manager._internals.moveTabs(ea, [moved], eb, null);
+    s.advance(800);
+    assert.equal(await done, true); assert.equal(eb.tabs.length, 2);
+    t.ok('画面が答えなくてもタブは移る', true);
+  }
+
+  // ---- 空き地に落とす: ピン付きの新しい窓 ----
+  {
+    const s = setup();
+    s.manager.start();
+    const a = s.manager.open({ tabs: [tab(1), tab(2)], pinned: true });
+    const ea = s.manager.entries.get(a); ea.shown = true; ea.win.visible = true; ea.win.bounds = { x: 0, y: 0, width: 600, height: 500 };
+    s.boot(ea.win);
+    const first = ea.tabs[0].id;
+    s.fire(ea.win, 'pleiad:preview-drag', { phase: 'start', tabId: first, screen: { x: 50, y: 20 } });
+    s.fire(ea.win, 'pleiad:preview-drag', { phase: 'end', tabId: first, screen: { x: 1700, y: 900 } });
+    await new Promise(r => setTimeout(r, 5));
+    const req = s.sentOf(ea.win, 'pleiad:preview-capture').at(-1);
+    if (req) s.fire(ea.win, 'pleiad:preview-captured', { reqId: req.reqId, states: {} });
+    await new Promise(r => setTimeout(r, 5));
+    const fresh = [...s.manager.entries.values()].find(e => e !== ea && e.tabs.length);
+    assert.ok(fresh, '新しい窓ができる'); assert.equal(fresh.pinned, true); assert.equal(fresh.win.parent, s.mainWin);
+    assert.ok(fresh.win.bounds.x + fresh.win.bounds.width <= AREA.width && fresh.win.bounds.y + fresh.win.bounds.height <= AREA.height, '作業領域に収まる');
+    // タブが 1 枚だけなら、窓ごと動かしてピンを付ける
+    const solo = fresh;
+    solo.shown = true; solo.win.visible = true; s.boot(solo.win);
+    s.manager._internals.setPinned(solo, false);
+    s.fire(solo.win, 'pleiad:preview-drag', { phase: 'start', tabId: solo.tabs[0].id, screen: { x: 1700, y: 900 } });
+    s.fire(solo.win, 'pleiad:preview-drag', { phase: 'end', tabId: solo.tabs[0].id, screen: { x: 300, y: 700 } });
+    await new Promise(r => setTimeout(r, 5));
+    assert.equal(solo.pinned, true, '窓ごと動かしたらピンが付く');
+    assert.equal(solo.win.destroyed, false);
+    t.ok('空き地へ: ピン付きの窓を作る・作業領域に収める・1 枚なら窓ごと動かす', true);
+  }
+
+  // ---- 右パネルから窓へ・窓から右パネルへ ----
+  {
+    const s = setup();
+    s.fire(s.mainWin, 'pleiad:preview-panel-strip', { x: 700, y: 0, width: 300, height: 42 });
+    const dropped = await s.ipc.handle.get('pleiad:preview-panel-drop')(s.from(s.mainWin), { screen: { x: 1500, y: 700 }, tab: tab(1) });
+    assert.deepEqual(dropped, { accepted: true }, '右パネルの外へ落とすと窓になる');
+    const fresh = [...s.manager.entries.values()].at(-1);
+    assert.equal(fresh.pinned, true); assert.equal(fresh.tabs.length, 1);
+    const same = await s.ipc.handle.get('pleiad:preview-panel-drop')(s.from(s.mainWin), { screen: { x: 900, y: 60 }, tab: tab(2) });
+    assert.deepEqual(same, { accepted: false }, '右パネルの帯の上なら動かさない');
+    const bad = await s.ipc.handle.get('pleiad:preview-panel-drop')(s.from(s.mainWin), { screen: { x: 1500, y: 700 }, tab: { url: 'https://example.com/' } });
+    assert.deepEqual(bad, { accepted: false }, '外のサイトのタブは窓にしない');
+    // 窓 → 右パネル
+    fresh.shown = true; fresh.win.visible = true; s.boot(fresh.win);
+    s.fire(fresh.win, 'pleiad:preview-to-panel', fresh.tabs[0].id);
+    await new Promise(r => setTimeout(r, 5));
+    const got = s.sentOf(s.mainWin, 'pleiad:preview-receive').at(-1);
+    assert.equal(got.url, `${ORIGIN}/p1.html`); assert.equal(fresh.win.destroyed, true, '最後のタブなら窓を閉じる');
+    t.ok('右パネル⇄窓: 外へ落とすと窓・戻すと右パネルへ届く', true);
+  }
+
+  // ---- 窓ごと動かして別の窓の帯へ重ねる（Windows） ----
+  {
+    const s = setup();
+    const a = s.manager.open({ tabs: [tab(1)], pinned: true });
+    const b = s.manager.open({ tabs: [tab(2)], pinned: true });
+    const ea = s.manager.entries.get(a), eb = s.manager.entries.get(b);
+    for (const e of [ea, eb]) { e.shown = true; e.win.visible = true; }
+    ea.win.bounds = { x: 0, y: 300, width: 600, height: 500 }; eb.win.bounds = { x: 700, y: 0, width: 600, height: 500 };
+    s.boot(ea.win); s.boot(eb.win);
+    ea.win.emit('will-move');
+    assert.equal(ea.win.opacity, 0.55, '動かしている間は半透明');
+    s.cursor.x = 900; s.cursor.y = 20;
+    s.advance(40);
+    assert.deepEqual(s.sentOf(eb.win, 'pleiad:preview-hot').slice(-1), [{ on: true, index: null }], '重なった窓の帯が光る');
+    ea.win.emit('moved');
+    await new Promise(r => setTimeout(r, 5));
+    const req = s.sentOf(ea.win, 'pleiad:preview-capture').at(-1);
+    if (req) s.fire(ea.win, 'pleiad:preview-captured', { reqId: req.reqId, states: {} });
+    await new Promise(r => setTimeout(r, 5));
+    assert.equal(eb.tabs.length, 2, '離すとタブが入る'); assert.equal(ea.win.destroyed, true, '動かした窓は消える');
+    t.ok('窓ごと動かして別の窓の帯へ重ねるとタブがまとまる（Windows）', true);
+
+    // 空き地で離せば何も起きない
+    const c = s.manager.open({ tabs: [tab(5)], pinned: true });
+    const ec = s.manager.entries.get(c); ec.shown = true; ec.win.visible = true; ec.win.bounds = { x: 0, y: 300, width: 600, height: 500 }; s.boot(ec.win);
+    ec.win.emit('will-move'); s.cursor.x = 1800; s.cursor.y = 900; s.advance(40); ec.win.emit('moved');
+    assert.equal(ec.win.destroyed, false); assert.equal(ec.win.opacity, 1, '離したら元の濃さに戻る');
+  }
+
+  // ---- 同じ操作が Mac でも通る（moved が続けて来て、止まったら離したとみなす） ----
+  {
+    const s = setup({ platform: 'darwin' });
+    const a = s.manager.open({ tabs: [tab(1)], pinned: true });
+    const b = s.manager.open({ tabs: [tab(2)], pinned: true });
+    const ea = s.manager.entries.get(a), eb = s.manager.entries.get(b);
+    for (const e of [ea, eb]) { e.shown = true; e.win.visible = true; }
+    ea.win.bounds = { x: 0, y: 300, width: 600, height: 500 }; eb.win.bounds = { x: 700, y: 0, width: 600, height: 500 };
+    s.boot(ea.win); s.boot(eb.win);
+    s.cursor.x = 900; s.cursor.y = 20;
+    for (let i = 0; i < 10; i++) { ea.win.emit('moved'); s.advance(16); }
+    assert.equal(eb.tabs.length, 1, '動いている間はまだ重ねない');
+    assert.equal(ea.win.destroyed, false);
+    s.advance(300);
+    await new Promise(r => setTimeout(r, 5));
+    const req = s.sentOf(ea.win, 'pleiad:preview-capture').at(-1);
+    if (req) s.fire(ea.win, 'pleiad:preview-captured', { reqId: req.reqId, states: {} });
+    await new Promise(r => setTimeout(r, 5));
+    assert.equal(eb.tabs.length, 2, '止まって一定時間たつとタブが入る'); assert.equal(ea.win.destroyed, true);
+    t.ok('Mac: moved が続く間は動かしている・止まれば離した', true);
+  }
+
+  // ---- 先に作った窓は動かしても重ねの対象にならない・閉じる処理 ----
+  {
+    const s = setup();
+    s.manager.start();
+    const spare = s.wins[0];
+    spare.emit('will-move'); spare.emit('moved');
+    assert.equal(spare.opacity, 1, '隠した窓の移動は無視');
+    s.manager.closeAll();
+    assert.ok(s.wins.every(w => w.destroyed), 'アプリを閉じるとすべて閉じる');
+    s.advance(500);
+    assert.equal(s.wins.length, 1, '閉じた後に新しい窓は作らない');
+    t.ok('隠した窓の移動は無視し、閉じるときは全部閉じる', true);
+  }
+}

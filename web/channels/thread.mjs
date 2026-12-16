@@ -889,9 +889,8 @@ export function createThread(host) {
   // 起動してチャットで欄を開かずにスレッドへ来たとき一度も出ない（host.browserAvailable がホストの caps を直接見る）。
   // 押されている印は右の欄の開け閉めに合わせる
   function paintBrowser() {
-    const detached = pageBody.classList.contains('side-panel-detached');
-    const open = detached || Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
-    const label = t(detached ? 'tabs:address.focusWindow' : open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
+    const open = Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
+    const label = t(open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
     const available = pageBody.classList.contains('browser-unify') || Boolean(host.browserAvailable?.(hostOrOwnOrNull(host.viewHostId?.())));
     setEntry('browser', { hidden: !S.threadId || !available, expanded: open, label, title: label });
   }

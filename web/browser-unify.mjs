@@ -1,5 +1,6 @@
 import { t, has } from './i18n.mjs';
 import { createTabStrip, browserIcon } from './tab-strip.mjs';
+import { createPanelWindows } from './panel-windows.mjs';
 import { createCombo } from './combo.mjs';
 import { runMark } from './arc.mjs';
 import { createAddressBar, hasFileViews } from './address-bar.mjs';
@@ -262,7 +263,7 @@ export function createBrowserUnify(deps = {}) {
   const current = () => { const chosen = activeOf(session()); return tabs().find(tab => tab.targetId === chosen?.targetId) ?? tabs().find(tab => tab.targetId === chrome()?.tabId) ?? tabs()[0] ?? null; };
   const holderOf = (sessionId, targetId) => holderStore.holderOf(sessionId, targetId);
   const phoneQuery = matchMedia('(max-width: 600px)');
-  const phone = () => !deps.sideWindow?.detached() && phoneQuery.matches;
+  const phone = () => phoneQuery.matches;
   // サーバーが 'view-only' で断った（引き継ぐ前の AI のタブ）は、文を出さずに行を AI の形に描き直して [引き継ぐ] を促す
   const failed = error => (error?.code ?? error?.message) === 'view-only' ? refusedViewOnly() : notify(t(`tabs:address.reasons.${error?.code ?? error?.message}`, { defaultValue:t('tabs:address.failed') }));
   /** サーバーが 'view-only' で断った: 画面の持ち手が古かった（AI へ戻った後に押した など）。そのタブの持ち手を AI に戻して描き直し、[引き継ぐ] を促す */
@@ -572,9 +573,7 @@ export function createBrowserUnify(deps = {}) {
     if (extra.length) items.push({ sep:true }, ...extra);
     if (!phone()) {
       items.push({ sep:true });
-      const side = deps.sideWindow;
-      if (side?.available()) items.push({ label:side.detached() ? t('tabs:address.returnWindow') : t('tabs:address.moveWindow'), icon:icon(side.detached() ? 'returnWindow' : 'moveWindow'), onClick:side.move });
-      items.push({ label:t('tabs:address.closePanel'), icon:icon('panel'), onClick:side?.detached() ? side.close : close });
+      items.push({ label:t('tabs:address.closePanel'), icon:icon('panel'), onClick:close });
     }
     const box = anchor.getBoundingClientRect(); showMenu(box.left, box.bottom + 4, items);
   }
@@ -610,8 +609,24 @@ export function createBrowserUnify(deps = {}) {
     const running = shown ? windowsTbl?.operating?.(shown) === true : false;
     setShownOnChange(convRun, running, { kind: 'fast' });
   }
+  // [窓で開く]（頭の右端）・タブを外へ drag して窓にする・窓から「右パネルに入れる」で戻ってくる（web/panel-windows.mjs）
+  const panelWindows = createPanelWindows({
+    strip:strip.root, tabs, current, label:tabLabel, notify, phone,
+    release:async tab => {
+      const only = tabs().length === 1;
+      await navigate('close', { targetId:tab.targetId });
+      if (only) chrome()?.close();   // 最後の 1 枚が窓へ出たら、空のパネルは残さない
+    },
+    receive:async (url, title, sessionId) => {
+      if (sessionId && sessionId !== session()) chrome()?.open?.(null, { target:sessionId });
+      // 空の「新しいタブ」だけが残っていれば、そこへ開く（最後の 1 枚が窓へ出たあとに残る空のタブを、戻ってきたとき増やさない）
+      const blank = tabs().length === 1 && current()?.page?.kind === 'new';
+      if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
+      await navigate(blank ? 'navigate' : 'new', { input:url }).catch(failed);
+    },
+  });
   const tabRow = document.createElement('div'); tabRow.className = 'bu-tabrow';
-  tabRow.append(conv.root, ...strip.items);
+  tabRow.append(conv.root, ...strip.items.slice(0, -1), panelWindows.button, strip.panelClose);
   const root = document.createElement('div'); root.className = 'bu-chrome'; root.append(tabRow, address.root);
   address.root.append(loadLine);
   // ---- スマホの一覧（[N]）: 上段は閉じる・会話の切替・＋。カードは選んだ会話のタブだけ ----
@@ -677,6 +692,7 @@ export function createBrowserUnify(deps = {}) {
       return busy != null && row.targetId === busy ? { ...item, loading:true } : item;
     });
     strip.update(items, tab?.targetId); address.show(tab, items.length); paintControl(); paintLocal(); paintSwitch(); paintOverview(); downloads.paint(); deps.onTabsChange?.();
+    globalThis.requestAnimationFrame?.(() => panelWindows.report());   // 帯の位置は、パネルを開く・並べ替えると動く（窓から drag してきたタブの落とし先）
   }
   const pageHost = document.createElement('div'); pageHost.className = 'bu-page-host';
   const frames = new Map(); let local = null, explorer = null;
@@ -929,6 +945,7 @@ export function createBrowserUnify(deps = {}) {
       badge?.destroy();
       address.destroy();
       pageStatus.dispose();
+      panelWindows.dispose();
       strip.destroy();
       root.remove();
       style?.remove();

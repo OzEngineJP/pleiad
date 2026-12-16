@@ -173,15 +173,7 @@ body.file-preview-wide .file-preview-resize:not(.side-resize){display:none}
 .file-preview-content:has(>.preview-blocked){display:flex;flex-direction:column}
 .file-preview-content:has(>.preview-blocked)>iframe{flex:1;min-height:0;height:0}
 
-/* 別窓ではタブの列がタイトルバーを兼ねる。 */
-body.side-panel-detached :is(#browserEntry,#thBrowserEntry){color:var(--ink-blue)}
-:root.side-window body{display:block;margin:0;min-width:0}
-:root.side-window body > #filePreview{position:fixed;inset:0;width:100%;height:100%;border-radius:0;transform:none}
-.side-window .bu-panel-close{display:none}
-.side-window .bu-tabrow{display:flex}
-.side-window .bu-toolbar{height:46px}
-.side-window .bu-chrome{position:relative}
-.desktop.side-window .bu-tabrow{app-region:drag;padding-right:calc(100vw - env(titlebar-area-width,100vw))}
-.desktop.mac.side-window .bu-tabrow{padding-left:90px;padding-right:0}
-.desktop.side-window .bu-tabrow-gap{min-width:40px}
-.desktop.side-window .bu-tabrow :is(button,.bu-tabs,.bu-alltabs){app-region:no-drag}
+/* 窓で開く（web/panel-windows.mjs）。電話の幅では窓を出さない。タブを窓へ drag している間・ほかの窓から drag してきたタブを受けるとき */
+@media (max-width:600px){.bu-open-window{display:none}}
+.bu-tab.bu-dragging{opacity:.5}
+.bu-tabs.bu-drop-hot{box-shadow:inset 0 0 0 2px var(--line-blue)} /* allow-border: タブを受ける帯の印 */
