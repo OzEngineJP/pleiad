@@ -30,7 +30,7 @@ export const APPROVAL_TIMEOUT_MAX_MIN = limit('APPROVAL_TIMEOUT_MAX_MIN', 24 * 6
 /** 内部呼び出し 1 回の上限（SDK・RPC の待ちを含む全体）。呼び出し側の timeoutMs が優先 */
 export const INTERNAL_TIMEOUT_MS = limit('INTERNAL_TIMEOUT_MS', 10 * 60_000, {
   protects: '心拍・記憶の整理・要約などの内部呼び出しが、どこかで止まったままにならないこと',
-  shown: true, lastResort: true,
+  shown: false, lastResort: true,
 });
 /** 中断した後、部分的な使用量を拾うためにだけ待つ猶予 */
 export const ABORT_GRACE_MS = limit('ABORT_GRACE_MS', 2_000, {

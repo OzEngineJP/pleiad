@@ -5,12 +5,12 @@
 //   偽のカウントダウンは出さない: 期限は本当にあるときだけ。無いなら「期限なし」と書く。
 //   ターンごとに変わる値なので、system prompt には入れない。ターンの始めのユーザー側の文（notes）に入れる（bot の会話は、末尾の時刻の行と 1 つにする）。
 //   道具の結果の末尾には、経過の 1 行（elapsedLine）を添える。
-import { LEDGER, APPROVAL_TIMEOUT_DEFAULT_MIN, INTERNAL_TIMEOUT_MS, COMPACTION_MIN_TOKENS, BOT_COMPACT_MARGIN, DELEGATED_HEADROOM } from './execution-limits.mjs';
+import { LEDGER, APPROVAL_TIMEOUT_DEFAULT_MIN, COMPACTION_MIN_TOKENS, BOT_COMPACT_MARGIN, DELEGATED_HEADROOM } from './execution-limits.mjs';
 import { agentT } from './i18n.mjs';
 import { formatNow } from './memory/tail.mjs';
 
-/** 走らせ方の種類。普通の会話・委譲の子・ルーティン・bot・内部呼び出し */
-export const BUDGET_KINDS = Object.freeze(['conversation', 'child', 'routine', 'bot', 'internal']);
+/** 走らせ方の種類。普通の会話・委譲の子・ルーティン・bot。内部呼び出し（題・要約・記憶の整理・心拍）は 1 往復で使い道が無く、依頼の末尾に足すとデータに混ざるので、予算を伝えない */
+export const BUDGET_KINDS = Object.freeze(['conversation', 'child', 'routine', 'bot']);
 /** 速さ。fast = 早く終える、free = 資源を使ってよい（既定。誰かが指定したときだけ fast） */
 export const PACES = Object.freeze(['fast', 'free']);
 
@@ -33,7 +33,6 @@ export function formatSpan(ms, locale) {
  */
 export const SHOWN_LIMITS = Object.freeze({
   APPROVAL_TIMEOUT_DEFAULT_MIN: { kinds: ['routine'], format: (v) => String(v) },
-  INTERNAL_TIMEOUT_MS: { kinds: ['internal'], format: (v, locale) => formatSpan(v, locale) },
   COMPACTION_MIN_TOKENS: { kinds: ['bot', 'routine'], format: formatTokens },
   BOT_COMPACT_MARGIN: { kinds: ['bot', 'routine'], format: formatTokens },
   DELEGATED_HEADROOM: { kinds: ['child'], format: formatTokens },
@@ -57,11 +56,6 @@ export function executionBudget({ kind, startedAtMs, deadlineAtMs = null, pace =
     compactAt: Number.isFinite(compactAt) && compactAt > 0 ? compactAt : null,
     approvalMin: Number.isInteger(approvalMin) && approvalMin > 0 ? approvalMin : null,
   };
-}
-
-/** 内部呼び出しの予算。期限は呼び出しの上限（timeoutMs。無ければ台帳の INTERNAL_TIMEOUT_MS）で、本当に止まる時刻 */
-export function internalBudget({ startedAtMs, timeoutMs = null } = {}) {
-  return executionBudget({ kind: 'internal', startedAtMs, deadlineAtMs: startedAtMs + (timeoutMs ?? INTERNAL_TIMEOUT_MS) });
 }
 
 /** 予算の本文（見出しなしの「 / 」区切り）。本人を縛る上限は、台帳の値を SHOWN_LIMITS の項目ごとに書く */
