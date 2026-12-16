@@ -17,6 +17,7 @@ import { createTree } from './tree.mjs';
 import { createSpring, reducedMotion } from './motion.mjs';
 import { announceSettled } from './panel-moving.mjs';
 import { modalPaneWidth } from './work-side.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { browserEmbedded, unavailablePreview } from './remote/browser-view.mjs';
 
 const KIND = { markdown:'Markdown', html:'HTML', image:t('filePreview.kind.image'), table:t('filePreview.kind.table'), text:t('filePreview.kind.text'), pdf:'PDF',
@@ -955,6 +956,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const d = event.detail;
     const target = event.target;
     if (!d?.path || !target?.isConnected) return;
+    // 窓を開けない環境（ブラウザー版・リモート・電話の幅）は、何も載せずに同期に抜ける。呼び手はすぐ従来のモーダルを出す（ページの口の読み込みも待たない）
+    if (!desktopBridge(globalThis)?.previewWindows || remoteBridge(globalThis) || matchMedia('(max-width: 600px)').matches) return;
     const ref = fileReference(d.path);
     if (!ref) return;
     const sessionId = getContext(target)?.sessionId;

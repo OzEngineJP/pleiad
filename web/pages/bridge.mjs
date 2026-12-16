@@ -50,7 +50,7 @@ export function sendWindowAction(/** @type {'toPanel' | 'max' | 'close'} */ acti
   if (parent !== window || !windowContext) return;
   parent.postMessage({ type:'pleiad:preview-window-action', action }, location.origin);
 }
-if (parent !== window) {
+if (typeof parent !== 'undefined' && parent !== window) {
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'pleiad:preview-window') return;
     const max = event.data.window?.max;

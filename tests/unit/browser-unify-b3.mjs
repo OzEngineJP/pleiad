@@ -51,8 +51,10 @@ export default async function(t) {
   assert.equal(windows[1][1].pinned, true, 'ピンの指定が無ければピン付き（窓で開く）');
   windowOpens = false;
   assert.equal(await viaWindow({ path:'./doc.md' }, { sessionId:'s1' }, undefined, { window:{ pinned:false } }), false);
-  const noWindow = createFilePageRouter({ pageOpen:async () => ({ path:'D:/work/doc.md', kind:'file' }), caps:() => ({ pages:8124 }), openTab:async () => true });
+  let asked = 0;
+  const noWindow = createFilePageRouter({ pageOpen:async () => { asked++; return { path:'D:/work/doc.md', kind:'file' }; }, caps:() => ({ pages:8124 }), openTab:async () => true });
   assert.equal(await noWindow({ path:'doc.md' }, { sessionId:'s1' }, undefined, { window:{} }), false, '窓の経路が無い（ブラウザー・スマホ）ときはタブを作らず false');
+  assert.equal(asked, 0, '窓の経路が無いときはサーバーへ問い合わせる前に抜ける（モーダルが遅れない）');
   t.ok('窓で開く: 窓の経路へ渡し、開けないときは false（タブへ流さず呼んだ側が戻す）', true);
 
   let finishResolve, generation = 0;

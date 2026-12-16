@@ -11,6 +11,8 @@ export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, ope
   return async function open(ref, context = {}, element, options = {}) {
     const sessionId = context.sessionId;
     if (!caps()?.pages || !sessionId) return false;
+    // 窓で開く頼みは、窓を開ける手段が無ければサーバーへ問い合わせる前に false（呼び手がすぐ今までの開き方へ戻れる）
+    if (options.window && !openWindow) return false;
     const generation = getGeneration();
     // 開く先はサーバーが決める（pageOpen。パスの確かめもその中で済む）。頼めない環境は従来どおり resolvePath で確かめる
     const opened = await pageOpen({ sessionId, kind:'file', path:ref.path, ...(ref.line ? { line:ref.line } : {}) }).catch(() => null);
@@ -20,7 +22,6 @@ export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, ope
     resolved(where);
     const page = where.kind === 'directory' ? 'dir' : 'file';
     if (options.window) {
-      if (!openWindow) return false;
       return Boolean(await openWindow({ sessionId, path:where.path, kind:page, line:ref.line }, { pinned:options.window.pinned !== false }));
     }
     if (openTab) {
