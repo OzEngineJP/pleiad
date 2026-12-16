@@ -131,6 +131,19 @@ test('sharing and expanding use the row address, and returning keeps the panel',
   expect(panel.getByDisplayValue('原稿')).toBeTruthy();
 });
 
+test('the ⠿ menu of a table row copies the row page link', async () => {
+  history.replaceState(null, '', '/?workspace=demo&token=omit#pleiad/pages/db');
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const main = mount('db');
+  await within(main).findByRole('table');
+  fireEvent.click(main.querySelector('[data-reorder-dimension="row"][data-reorder-id="row1"]')!);
+  fireEvent.click(await screen.findByText('workspacePages.sharing.copyLink'));
+  // not the address bar (the database, a sign-in token): the second row page's own link at the Plus address
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('https://app.pleiad.dev/?workspace=demo#pleiad/pages/row1'));
+  expect(writeText).toHaveBeenCalledTimes(1);
+});
+
 test('a direct row link shows its properties and its body together', async () => {
   const main = mount('row1');
   const row = within(await within(main).findByRole('dialog'));

@@ -49,10 +49,12 @@ export type DatabaseBlockProps = {
   onOpenDatabase: (target: DatabaseTarget) => void; renderRowPage: RowPage;
   /** Deletes a row (the page list's delete with the "元に戻す" notice). Absent where the person cannot delete. */
   onDeleteRow?: (rowId: string) => void;
+  /** Copies the link of a row's page */
+  onCopyRowLink?: (rowId: string) => void;
 };
 export type DatabasePageProps = DatabasePageOptions & {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
-  listOpener?: ReactNode; onShare?: () => void; onCopyLink?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void; banner?: ReactNode;
+  listOpener?: ReactNode; onShare?: () => void; onCopyLink?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void; onCopyRowLink?: (rowId: string) => void; banner?: ReactNode;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
 /** 保存容量の帯と、添付が容量で断られたときの「ストレージを管理」。client は帯が使用量を読む client（画面で 1 つ） */
@@ -231,11 +233,16 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const compactCrumbs = !expandCrumbs && crumbs.length > 5
     ? [crumbs[0], { id: 'more', label: '…', icon: null }, ...crumbs.slice(-2)] : crumbs;
 
-  function copyLink() {
-    void copyPageLink({ id, place }, workspace?.current).then(copied => {
+  function copyLinkOf(pageId: string) {
+    void copyPageLink({ id: pageId, place }, workspace?.current).then(copied => {
       if (copied) options.notify?.(t('chat.message.linkCopied'));
     }).catch(() => {});
   }
+  function copyLink() {
+    copyLinkOf(id);
+  }
+  // A row of an embedded database is a page kept in this page's place
+  const copyRowLink = copyLinkOf;
 
   useEffect(() => {
     if (row) return;
@@ -969,7 +976,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           ? <Database client={client} pageId={id} blockId={blockId} display={attrs.display}
             focusTitle={focusedTitleId === attrs.databaseId} onTitleFocused={() => store.setState({ focusTitle: undefined })}
             onOpenDatabase={({ databaseId, viewId }) => open(viewId ? [databaseId, viewId] : [databaseId])}
-            renderRowPage={renderRowPage} onDeleteRow={onDelete} />
+            renderRowPage={renderRowPage} onDeleteRow={onDelete} onCopyRowLink={copyRowLink} />
           : <Button type="button" className="wp-page-link" disabled={!attrs.databaseId}
             onClick={() => attrs.databaseId && open(attrs.viewId ? [attrs.databaseId, attrs.viewId] : [attrs.databaseId])}>
             <Icon name="table" />{database ? pageName(database) : t('workspacePages.database.title')}<Icon name="right" />
