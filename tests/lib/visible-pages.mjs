@@ -65,7 +65,7 @@ export function deliveries(scene) {
     add('channels', data.channels);
     add('threads', data.threads);
     add('tasks', data.tasks);
-    add('toc', data.toc);
+    add('toc', name === 'loadSession' && args.older?.toc ? data.rows : data.toc);
     add('search', data.hits);
     if (name === 'listSessions') add('sessions', data.rows ?? data);
     if (name === 'sessions.search' && data.sessions?.length) {

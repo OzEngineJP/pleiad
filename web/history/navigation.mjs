@@ -49,12 +49,12 @@ export function createHistoryNavigation(dependencies) {
 
 export function createHistoryToc(dependencies) {
   const {
-    $, filePreview, loadAllOlder, log, nav, navNarrow, thread, updateHeaderEntry,
+    $, filePreview, log, nav, navNarrow, thread, updateHeaderEntry,
   } = dependencies;
   // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
   // 会話の目次と検索（右パネル。狭い画面は下からのシート）。見出しの虫眼鏡と、会話の画面にいるときの Ctrl+F（macOS は ⌘F）で開く
   const toc = createConversationToc({ thread, log, nav, preview: filePreview, narrow: navNarrow, button: $('tocEntry'),
-    onOpen: loadAllOlder, presentEntry: patch => updateHeaderEntry('toc', patch), openSheet: openTocSheet, createRows: createTocRowsPresentation });
+    presentEntry: patch => updateHeaderEntry('toc', patch), openSheet: openTocSheet, createRows: createTocRowsPresentation });
 
   return {
     toc,

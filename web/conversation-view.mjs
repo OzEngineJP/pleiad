@@ -87,12 +87,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   // ---------------------------------------------------------------- 筋への置き方
 
-  const atBottom = () => atBottomOf(log, replaying);
+  const atBottom = () => !historyPane.next && atBottomOf(log, replaying);
 
   // 末尾への追従は Chats と同じ部品（web/scroll-follow.mjs）。読み込み中に取り置いた出来事を流し直している間は追わない
-  const scrollFollow = createScrollFollow(log, { atBottom });
+  const scrollFollow = createScrollFollow(log, { atBottom, canFollow: () => !historyPane.next });
   const followBottom = (ms) => { if (!replaying) scrollFollow.followBottom(ms); };
-  const scrollToEnd = () => scrollFollow.scrollToEnd();
+  const scrollToEnd = () => { if (!historyPane.next) scrollFollow.scrollToEnd(); };
 
   /** 筋（左の縦の線）の置き直し。分岐を持たない役（子）も、枝の行が無い 1 本の線を引く（主と同じ線） */
   function relayoutBranches() { if (!replaying) layoutBranchSpine(thread, hooks.historyBodies?.spine); }
@@ -197,10 +197,17 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   };
 
   const historyPane = createHistoryPane({
-    thread, log,
+    thread, log, jumpTo, toEnd: scrollToEnd, rememberHeight: scrollFollow.rememberHeight,
     atBottom: () => atBottom(),
     placeRow: (node, key) => append(node, key),
     resetLiveTurn: () => liveTurn.resetLiveTurn(),
+    resumeStream(data, events) {
+      initialMessageId = data.initialMessageId;
+      for (const event of data.stream?.events ?? []) apply(event, true);
+      // 読み出し中も状態の通知は済んでいる。復元した本文だけを追いつかせる。
+      for (const event of events) apply(event, true, true);
+      liveTurn.flushStream();
+    },
     spine: hooks.spine,
     relayoutBranches: () => relayoutBranches(),
     placeJunctions: hooks.placeJunctions,
@@ -247,6 +254,8 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   /** 読んだ履歴をこの実例の持ち物にする（発言・窓の先頭・提示・開いた直後の発言の id） */
   function adopt(data) {
+    scrollFollow.stop();
+    historyPane.next = data?.next;
     historyPane.messages = data?.messages ?? [];
     historyPane.base = data?.base ?? 0;
     historyPane.earlierCalls = data?.earlierCalls ?? [];
@@ -343,7 +352,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   /** 描き終えた後の位置決め。末尾へ送るか、読み返していた位置へ戻す。窓の高さの確定と手前の読み足しを始める */
   function finish(res, { keepUpTo, quiet }) {
-    if (keepUpTo === undefined && (!quiet || res.atEnd)) scrollToEnd(); else if (res.restoreReading) res.restoreReading(); else log.scrollTop = res.scrollAt;
+    if (historyPane.next) log.scrollTop = 0; else if (keepUpTo === undefined && (!quiet || res.atEnd)) scrollToEnd(); else if (res.restoreReading) res.restoreReading(); else log.scrollTop = res.scrollAt;
     if (res.restoreReading && !historyPane.backfill) {
       historyPane.prepareHistoryHeights({ sync: true });
       res.restoreReading();
@@ -529,6 +538,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     appendThinking, closeThink, endStream, appendText,
   } = liveTurn;
 
+  // 過去の範囲に新しい行を作る処理だけを止める。既存の行と稼働表示の更新は続ける。
+  const rowEvents = new Set([
+    'taskInstruction', 'userMessage', 'text.delta', 'text.end', 'tool.start',
+    'taskNotice', 'channelEvent', 'modelSwitch', 'interruptionNote', 'present',
+  ]);
+
   /**
    * 1 つの出来事を、この実例の本文に描く。描く出来事の種類:
    *   userMessage / taskInstruction / userMessage.delivered / userMessage.dropped（送った発言の行と配達）
@@ -537,8 +552,13 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
    * この実例の会話の出来事かどうかの振り分けと、画面全体・主だけの仕事（上部のバー・既読・git・入力欄）は呼ぶ側と hooks の仕事。
    * 戻り値は、描いた行（あれば）
    */
-  function apply(ev, replay = false) {
+  function apply(ev, replay = false, catchingUp = false) {
     if (disposed || !ev) return;
+    if (!replay) historyPane.capturePageEvent(ev);
+    if (historyPane.next && rowEvents.has(ev.type)) {
+      historyPane.noteIncoming(ev);
+      return;
+    }
     switch (ev.type) {
       case 'taskInstruction':
       case 'userMessage': {
@@ -623,7 +643,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         // 平文が来ないエージェント（Claude の thinking は署名だけ）もある。
         // 中身が来たときだけ箱を作る。稼働表示は文言だけにする。
         activity.show(ACTIVITY_LABEL.thinking);
-        if (ev.text) appendThinking(ev.text);
+        if (ev.text && !historyPane.next) appendThinking(ev.text);
         return;
       }
 
@@ -661,6 +681,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
       // ツールの戻り。対応するカードに結果を差し込む（別の吹き出しにはしない）
       case "tool.result": {
+        if (historyPane.next) historyPane.noteIncoming(ev);
         const card = toolCards.get(ev.id);
         if (card) { applyToolResult(card, ev); hooks.noteEndpointFailure(card, ev); linkDelegateCard?.(card, null, ev); bundleOf(card)?.paint(); }
         activity.afterTool();
@@ -670,7 +691,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
       case "activity":
         if (ev.state === "idle") { settleStrays(); closeBundle(); return activity.hide(); }
         // 別のタブで押した中断・開き直した会話でも、止まり終えるまで中断ボタンを押せなくする（主だけの仕事）
-        if (ev.state === "stopping") hooks.onStopping?.(ev);
+        if (!catchingUp && ev.state === "stopping") hooks.onStopping?.(ev);
         // running / waiting は「動いている」「待っている」だけを言う汎用の事象。ツールの行が語っている間（suspend 中）は出さない
         return activity.show(ev.label || (ev.state === 'preparing'
           ? ev.current && ev.total ? t('activity.connectingMcp', { current: ev.current, total: ev.total }) : t('activity.preparing')
@@ -706,6 +727,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         settleStrays();
         closeBundle();                                // ターンが終わったら、最新の行を残さず見出しだけにする
         // 終わったことは稼働表示が消えれば分かる。通ったターンでは、主だけの仕事（設定の行の期限切れの読み直し）をして終わる
+        if (catchingUp) return;
         if (ev.outcome === "ok") { hooks.onTurnOk?.(); return; }
         closeTurnEl();
         // 作業中の設定の変更のために止めた（すぐ新しい設定で続く）。止めたことは出さず、「変えました」の跡の行だけを残す
@@ -758,7 +780,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
       case "turnEnd":
         // 読み返している間に返答が終わったら、最新へのボタンに新着の印（主だけの仕事）
-        hooks.onReplyArrived?.(ev, replay);
+        if (!catchingUp) hooks.onReplyArrived?.(ev, replay);
         closeTurnEl();
         // 渡った合図が来ないままターンが終わった分。Codex などは次のターンとして答える。
         // Claude は区切りで取り出された分にも同じターンの中で答え、渡った合図も出す（取りこぼしても、
@@ -766,7 +788,8 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         // 待っているものは何も走っていないので、回る弧はここで外す
         for (const row of thread.querySelectorAll('.mw[data-delivery-pending]')) markDelivery(row, 'late');
         // 走っている印・送信中の印を下ろす（主だけの仕事）
-        hooks.onTurnSettled?.(ev);
+        if (!catchingUp) hooks.onTurnSettled?.(ev);
+        if (historyPane.next) { historyPane.noteIncoming(ev); return; }
         hooks.paintInterruptLine();
         if (replaying && displayLoad) displayLoad.syncHistory = true;
         else hooks.syncHistory?.();
@@ -899,6 +922,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
    * 描いたときに無かった指示は、稼働表示の手前（末尾）に足す。描いたときにあった指示を足し直さない（履歴の発言に任せたものがある）
    */
   function syncInstructions(list) {
+    if (historyPane.next) { childState.instructions = list ?? []; return; }
     childState.instructions = list ?? [];
     const opts = { live: childState.live, steer: childState.steer };
     for (const x of childState.instructions) {
@@ -946,7 +970,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     };
     let target = find();
     if (!target && historyPane.backfill) { historyPane.flushBackfill(); target = find(); }
-    while (!target && uuid && historyPane.base > 0 && await historyPane.loadOlder({ reach: uuid })) {
+    if (!target && uuid && await historyPane.seek({ uuid })) {
       if (disposed || here() !== session) return false;
       target = find();
     }
@@ -959,6 +983,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     beforeScroll?.();
     if (animated) await new Promise(resolve => setTimeout(resolve, 320));
     if (disposed || here() !== session || !thread.contains(target)) return false;
+    scrollFollow.stop();
     scroll(target.closest(".mw") ?? target, target);
     return true;
   }
@@ -976,7 +1001,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   async function syncSavedHistory(loadHistory) {
     const { sessionId, oldestIndex: base, oldestPresentIndex: presentBase, messages, presents } = summary();
-    if (!sessionId || disposed) return { kind: "unavailable" };
+    if (!sessionId || disposed || historyPane.next) return { kind: "unavailable" };
     if (isBusy()) return { kind: "busy" };
     const update = await readHistoryUpdate(loadHistory, sessionId, { base, presentBase, messages, presents });
     if (disposed || here() !== sessionId || historyPane.messages !== messages) return { kind: "unavailable" };
@@ -1075,12 +1100,16 @@ export function createHistoryLocation(dependencies) {
    * 検索で探した語を会話の中の検索へ引き継ぎ（開かない。Ctrl+F の 1 手で残りの一致へ進める）、その発言へ送って輪（note-flash）を付ける。
    * 発言は uuid で引く（会話の行の data-uuid と、検索の結果の uuid は同じ値）。見つからなければ語だけ引き継ぐ
    */
-  async function revealMessage({ uuid, role, query, speaker }, inModal = false) {
+  async function revealMessage({ uuid, offset, role, query, speaker }, inModal = false) {
     const carry = () => (inModal ? dependencies.modalToc : dependencies.toc).carry(query, {
       scope: role === 'tool' ? 'tool' : speaker === 'user' ? 'user' : 'answer',
       uuid,
     });
     const scroll = (row, message) => {
+      if (offset != null) {
+        view.historyPane.align(row, offset);
+        return;
+      }
       const mark = message.querySelector('mark.searchhit.active');
       revealFold(mark ?? message);
       const height = (inModal ? $('workBody') : log).clientHeight;

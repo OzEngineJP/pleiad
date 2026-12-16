@@ -50,7 +50,7 @@ export function createConversationSupportOperations(request, { knownHostOf, curr
       if (!options?.window && !options?.older) return request('loadSession', { sessionId, live: true });
       const args = options.older
         ? { sessionId, lazy: true, lazyInput: true, older: options.older }
-        : { sessionId, live: true, lazy: true, lazyInput: true, tail: options.tail ?? WINDOW_MESSAGES, tailBytes: options.tailBytes ?? WINDOW_BYTES };
+        : { sessionId, live: true, lazy: true, lazyInput: true, ...(options.exact ? { exact: true } : {}), tail: options.tail ?? WINDOW_MESSAGES, tailBytes: options.tailBytes ?? WINDOW_BYTES };
       return options.bulk ? request('loadSession', args, { bulk: true }) : request('loadSession', args);
     },
     messageAction: (sessionId, messageId, action) => request('messageAction', { sessionId, messageId, action }),
