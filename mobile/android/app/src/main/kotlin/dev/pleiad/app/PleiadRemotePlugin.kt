@@ -11,6 +11,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import dev.pleiad.app.remote.LinkStatus
+import dev.pleiad.app.remote.LocalNetwork
 import dev.pleiad.app.remote.PairError
 import dev.pleiad.app.remote.Pairing
 import dev.pleiad.app.remote.PairingCodec
@@ -62,8 +63,9 @@ class PleiadRemotePlugin : Plugin() {
 
     private val device get() = (context.applicationContext as PleiadApp).device
 
+    /** Worker thread only: LocalNetwork may resolve the relay name (DNS). Every caller runs inside bg { }. */
     private fun ensureLocalNetworkIfNeeded(relayUrl: String?) {
-        if (MainActivity.isLocalNetworkUrl(relayUrl)) {
+        if (LocalNetwork.isLocalNetworkUrl(relayUrl)) {
             (activity as? MainActivity)?.ensureLocalNetworkAccessBeforeConnect()
         }
     }

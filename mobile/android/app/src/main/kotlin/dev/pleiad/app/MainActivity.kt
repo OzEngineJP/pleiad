@@ -25,28 +25,6 @@ import com.getcapacitor.BridgeWebViewClient
 class MainActivity : BridgeActivity() {
     companion object {
         const val EXTRA_OPEN_PAIR = "openPair"
-
-        /** Local network addresses the shell can recognize before connecting (private DNS names cannot be resolved here). */
-        fun isLocalNetworkUrl(raw: String?): Boolean {
-            val host = try {
-                java.net.URI(raw ?: return false).host?.lowercase() ?: return false
-            } catch (e: Exception) {
-                return false
-            }
-            // Loopback never leaves the device, so it needs no local-network access.
-            if (host == "localhost" || host == "[::1]" || host.startsWith("127.")) return false
-            if (host.endsWith(".local")) return true
-            if (!host.contains('.') && !host.contains(':')) return true
-            if (host.contains(':')) {
-                val compact = host.removePrefix("[").substringBefore('%')
-                return compact.startsWith("fe80") || compact.startsWith("fc") || compact.startsWith("fd")
-            }
-            val parts = host.split('.')
-            if (parts.size != 4 || parts.any { it.toIntOrNull() == null }) return false
-            val a = parts[0].toInt()
-            val b = parts[1].toInt()
-            return a == 10 || (a == 169 && b == 254) || (a == 172 && b in 16..31) || (a == 192 && b == 168)
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
