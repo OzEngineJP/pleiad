@@ -31,12 +31,19 @@ export const kindDescription = (locale, k) => {
 export const kindList = (locale, kinds = DEFAULT_KINDS) => kinds.map(k => `- ${k.id}: ${kindDescription(locale, k)}`).join('\n');
 const hostList = (locale, hosts) => hosts.map(h => (h.online ? h.name : `${h.name} (${agentT(locale, 'bridge.hostOffline')})`)).join(', ');
 const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing = true) => [routing ? agentT(locale, 'bridge.tools.pleiad_delegate') : agentT(locale, 'bridge.routingOff.pleiad_delegate'),
-  agentT(locale, 'bridge.title'), agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
+  agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
   ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(locale, hosts) })] : [])].join('\n');
+// pleiad_delegate の引数の定義。意味は引数ごとの description（辞書の bridge.params）に置く（ツールの説明の本文には書かない）
+const delegateProps = (backends, kinds, managed, withHost) => ({ kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,
+  ...(withHost ? { host: str } : {}) });
+// i18n-dynamic: agent:bridge.params.
+const withParamDoc = (locale, props) => Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { ...v, description: agentT(locale, `bridge.params.${k}`) }]));
+// 説明を短くした口（brief）では引数の description を付けない（短い説明と引数の定義で 1,200 バイトに収める）。意味は delegateGuide に載せる
+const delegateParamGuide = (locale, props) => Object.keys(props).map(k => `- ${k}: ${agentT(locale, `bridge.params.${k}`)}`).join('\n');
 /**
  * 説明を短くした pleiad_delegate を返す口（url の問い合わせに付ける）。Antigravity の中継（core/agy-context-relay.mjs）だけが使う。
  * agy 1.5.23 は MCP のツールを、説明と引数の定義が小さい順に、全部のサーバーを合わせて約 57〜59 KB まで宣言し、
- * 残りは遅延の一覧にも出さずに落とす。説明が長い（約 6 KB）pleiad_delegate は外部 MCP が多いと最初に落ちるので、
+ * 残りは遅延の一覧にも出さずに落とす。説明が長い（引数の説明を合わせて約 6 KB）pleiad_delegate は外部 MCP が多いと最初に落ちるので、
  * agy には短い説明だけを渡し、詳しい使い方（binding の delegateGuide）は発言の前に足す
  */
 export const briefUrl = url => `${url}${url.includes('?') ? '&' : '?'}brief=1`;
@@ -55,8 +62,8 @@ export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kin
   // account は backend と一緒に書き、子の登録アカウントを固定する（pleiad_usage の account の値）
   // endpoint は子を互換の接続先（pleiad_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
   // pleiad_usage の host は、別の PC（ホスト）の接続先・使用枠を読む（host の出し分けは pleiad_delegate と同じ）
-  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,
-    ...(hosts.length || managed ? { host: str } : {}) }, ['kind', 'task']),
+  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing),
+    brief ? delegateProps(backends, kinds, managed, hosts.length || managed) : withParamDoc(locale, delegateProps(backends, kinds, managed, hosts.length || managed)), ['kind', 'task']),
   tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
   tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
   // backend・model・effort・account は子の設定を替える（次のターンから）。設定だけなら message を省ける
@@ -83,7 +90,7 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
       const list = [...backends()];
       return { url: origin + AGENTS_MCP_PATH, headers: { Authorization: `Bearer ${token}` }, get instructions() { return agentInstructions(locale, list, routing()); },
         // pleiad_delegate の説明の全文（briefUrl の口で説明を短くしたときに、発言の前に足す分）
-        get delegateGuide() { return delegateDescription(locale, hosts(), kinds(), routing()); },
+        get delegateGuide() { return `${delegateDescription(locale, hosts(), kinds(), routing())}\n${delegateParamGuide(locale, delegateProps(list, kinds(), managed, hosts().length || managed))}`; },
         close: () => bindings.delete(token) };
     },
     async handle(req, res) {
