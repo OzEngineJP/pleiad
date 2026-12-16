@@ -1,7 +1,9 @@
+# dependabot の patch・minor の PR に自動マージを予約する（GitHub 公式の Dependabot 自動マージの例と同じ pull_request）。
+# public な repo では pull_request_target は Actions の方針で既定では動かず startup_failure になるので使わない。
 name: dependabot-auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
 
 permissions:
   contents: write
