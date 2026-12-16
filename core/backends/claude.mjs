@@ -510,7 +510,7 @@ const TOOL_HINTS = {
  * 説明・引数の説明・返り値はエージェントが読むので、会話の言語（ctx.locale）で引く（agent 名前空間）
  * api は読み込んだ SDK（createSdkMcpServer・tool）
  */
-function buildToolServer(ctx, { createSdkMcpServer, tool }) {
+export function buildToolServer(ctx,{ createSdkMcpServer, tool }) {
   // 応答は CLI の stdin を通る。走っている間は入力を閉じさせない（claude-background.mjs）。
   const hosted = (name, handler) => (args) => {
     const work = ctx.hostCalls ? ctx.hostCalls.run(name, () => handler(args)) : handler(args);
@@ -530,7 +530,7 @@ function buildToolServer(ctx, { createSdkMcpServer, tool }) {
         },
         hosted("mcp__host__set_status", async (args) => {
           const sessionId = ctx.hostSessionId ?? ctx.sessionId;
-          if (!sessionId) return { content: [{ type: "text", text: agentT(ctx.locale, 'host.sessionPending') }] };
+          if (!sessionId) return { isError: true, content: [{ type: "text", text: agentT(ctx.locale, 'host.sessionPending') }] };
           await ctx.hostInvoke('sessions.setStatus', { sessionId, ...args });
           return { content: [{ type: "text", text: agentT(ctx.locale, 'host.setStatus.done', { status: args.status }) }] };
         }),
@@ -545,7 +545,7 @@ function buildToolServer(ctx, { createSdkMcpServer, tool }) {
         },
         hosted("mcp__host__set_title", async (args) => {
           const sessionId = ctx.hostSessionId ?? ctx.sessionId;
-          if (!sessionId) return { content: [{ type: "text", text: agentT(ctx.locale, 'host.sessionPending') }] };
+          if (!sessionId) return { isError: true, content: [{ type: "text", text: agentT(ctx.locale, 'host.sessionPending') }] };
           await ctx.hostInvoke('sessions.setTitle', { sessionId, ...args });
           return { content: [{ type: "text", text: agentT(ctx.locale, 'host.setTitle.done', { title: args.title }) }] };
         }),
@@ -560,7 +560,7 @@ function buildToolServer(ctx, { createSdkMcpServer, tool }) {
         },
         hosted("mcp__host__fork", async (args) => {
           const sessionId = ctx.hostSessionId ?? ctx.sessionId;
-          if (!sessionId) return { content: [{ type: "text", text: agentT(ctx.locale, 'host.sessionPending') }] };
+          if (!sessionId) return { isError: true, content: [{ type: "text", text: agentT(ctx.locale, 'host.sessionPending') }] };
           const { sessionId: child } = await ctx.hostInvoke('sessions.fork', { sessionId, ...args });
           return { content: [{ type: "text", text: agentT(ctx.locale, 'host.fork.done', { sessionId: child }) }] };
         }),
@@ -1539,11 +1539,11 @@ export const backend = {
         ...(botFolders?.additionalDirectories?.length ? { additionalDirectories: botFolders.additionalDirectories } : {}),
         ...(disallowedTools.length ? { disallowedTools } : {}),
         // adaptive = モデルが必要な分だけ考える。
-        // 注意: このモデルの thinking ブロックは署名だけで平文が入らない（2026-08 時点、
-        // display の有無を問わず `thinking` は空文字）。したがって思考の中身は表示できない。
-        // 使えるのは「考えている」ことと thinking.delta の estimatedTokens だけ。
+        // display: 'summarized' で要約を受け取る。既定（omitted）だと thinking の中身が空で届き、Opus 5.5 が道具の呼び出しの間に書く文も
+        // thinking ブロックで返るので、長いターンの間、画面が黙る。要約は claude-normalize.mjs の今の思考の表示の経路にそのまま流れる。
+        // 互換の接続先は要約を返さない（空のまま）こともあるが、空なら今までどおり「考えている」と estimatedTokens だけになる。
         // 互換の接続先は「思考を送る」をオンにした先にだけ送る（決定 4。オフの先は env で thinking・effort を止めてある）
-        ...(!endpoint || endpoint.options?.sendThinking ? { thinking: { type: "adaptive" } } : {}),
+        ...(!endpoint || endpoint.options?.sendThinking ? { thinking: { type: "adaptive", display: "summarized" } } : {}),
         // 承認モード。既定は都度確認。切り替えは人間だけができる（server 側で担保）。
         // SDK 側が先に判断し、なお迷うものだけが canUseTool に来る（bypass では、ふつうの呼び出しは来ない。
         // 危ない rm のような安全の検査に当たったものは来る）。
@@ -1902,8 +1902,9 @@ export const backend = {
    * 使用量の上限で断られたときは、ふだんのターンと同じ判定（normalizeSdkMessage の limit / limitInfo）で見分け、
    * 上限の印（error.backendLimit = { resetsAt, window }。core/backends/limit-error.mjs）つきで投げる（断りの文は text に混ぜない）
    */
-  async internalTurn({ prompt, model, effort, signal, locale, cwd, endpoint, connectorsEnv = null, connectors = null }) {
+  async internalTurn({ kind, prompt, model, effort, signal, locale, cwd, endpoint, connectorsEnv = null, connectors = null }) {
     let text = "", usage = null, limit = null, limitInfo = null, limitText = "";
+    const effortForCall = kind === 'title' ? 'low' : effort;
     const ac = new AbortController();
     const stop = () => ac.abort();
     if (signal?.aborted) return null;
@@ -1922,7 +1923,7 @@ export const backend = {
         options: {
           // 実行ファイルも sdk.executable（試験の差し替え口）を通す。実 CLI の有無で内部呼出しの試験が落ちない
           pathToClaudeCodeExecutable: sdk.executable(), model: model || "haiku",
-          ...(effort && (!endpoint || endpoint.options?.sendThinking) ? { effort } : {}),
+          ...(effortForCall && (!endpoint || endpoint.options?.sendThinking) ? { effort: effortForCall } : {}),
           // 道具は渡さない。tools: [] が内蔵ツールを全て無効にする（--tools "" と同じ。allowedTools は許可側の抑止でしかない）、
           // 残った何かが承認を求めても dontAsk + canUseTool で必ず拒否する
           tools: [], allowedTools: [], permissionMode: "dontAsk",
@@ -1991,7 +1992,7 @@ export const backend = {
    */
   // locale は会話の言語。タイトルもその言語で作らせる
   async suggestTitle({ transcript, connectorsEnv = null, connectors = null, endpoint = null, locale }) {
-    const out = await backend.internalTurn({ prompt: agentT(locale, 'title.claude') + NL + NL + transcript, model: "haiku", endpoint, ...(connectorsEnv ? { connectorsEnv, connectors } : {}), locale });
+    const out = await backend.internalTurn({ kind: 'title', prompt: agentT(locale, 'title.claude') + NL + NL + transcript, model: "haiku", endpoint, ...(connectorsEnv ? { connectorsEnv, connectors } : {}), locale });
     return out?.text ?? "";
   },
 };

@@ -16,6 +16,7 @@ import { rpc } from '../../core/backends/codex-rpc.mjs';
 import { botInstructions, folderPlan, pickCwd, defaultMode, cautiousMode, modeFor, unrestrictedMode, botTurnSetup, sessionTitle } from '../../core/bots/sessions.mjs';
 import { createBotHost } from '../../core/bots-host.mjs';
 import { SILENT_MARK } from '../../core/bots/silence.mjs';
+import { agentT } from '../../core/i18n.mjs';
 
 export const name = 'bot-instructions';
 export const title = 'bot の人格とフォルダーを 3 つのバックエンドへ: 人格は毎ターン同じバイト列・最後に置く・全部自動のモードだけ「すべてのフォルダー」・agy は人格のハッシュで起こし直す';
@@ -137,8 +138,10 @@ export default async function (t) {
     sessions[`s-${name}`] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', ...bot } };
     ok(`${name} の会話の指示には brain.wakeAdd の案内が入る`, (await botTurnSetup({ host, bots, turn: { info: { sessionId: `s-${name}` } }, agentLocale: 'ja' })).botInstructions.includes('brain.wakeAdd'));
   }
-  ok('ルーティンのスレッドの会話の指示は、人が立てたスレッドと同じバイト列', (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-routine（スレッドあり）' } }, agentLocale: 'ja' })).botInstructions
-    === (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-thread' } }, agentLocale: 'ja' })).botInstructions);
+  // 予約の案内は人が立てたスレッドと同じ。違うのは、人が見ていない実行への問題報告（notifications.report）の 1 段落が末尾に増えることだけ
+  const routineText = (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-routine（スレッドあり）' } }, agentLocale: 'ja' })).botInstructions;
+  const threadText = (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-thread' } }, agentLocale: 'ja' })).botInstructions;
+  ok('ルーティンのスレッドの会話の指示は、人が立てたスレッドの指示に、問題報告の 1 段落を末尾に足したもの', routineText === `${threadText}\n\n${agentT('ja', 'guide.bot.report')}` && !threadText.includes('notifications.report'));
   for (const [name, bot] of [['routine（スレッドなし。試しの実行）', { kind: 'routine', routineId: 'r_1', channelId: 'c_1', threadId: null }], ['learner', { kind: 'learner' }]]) {
     sessions[`s-${name}`] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', ...bot } };
     const text = (await botTurnSetup({ host, bots, turn: { info: { sessionId: `s-${name}` }, agentLocale: 'ja' } })).botInstructions;
@@ -166,7 +169,8 @@ export default async function (t) {
     const dm = (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'ja' } })).botInstructions;
     const en2 = (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'en' } })).botInstructions;
     const rows = await Promise.all(['s-thread', 's-dm', 's-routine（スレッドあり）'].map(async (id) => (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: id }, agentLocale: 'ja' } })).botInstructions));
-    return dm === jaLink && en2 === enLink && rows.every((s) => s === jaLink);
+    const withoutReport = (s) => s.replace(`\n\n${agentT('ja', 'guide.bot.report')}`, '');
+    return dm === jaLink && en2 === enLink && rows.every((s) => withoutReport(s) === jaLink);
   })());
   ok('投稿の無い会話（スレッドなしのルーティンの試し実行・学習）と心拍には、住所があってもリンクの案内を入れない', await (async () => {
     const withOrigin = { ...host, origin: () => ORIGIN };

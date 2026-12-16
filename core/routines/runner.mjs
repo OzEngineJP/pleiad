@@ -16,6 +16,7 @@
 //                   上限（DRY_RUN_WAIT_MS）までに終わらなければ working。summary は返事の最初の 1 行（失敗なら理由）。承認待ちには期限（approvalTimeoutMin。ただし DRY_RUN_APPROVAL_MAX_MIN 分まで）が付く。
 //                   計画のモードを持たないバックエンドは RunnerError('NO_READONLY_MODE')
 //     isRunning(routineId) → boolean
+//     runOf(sessionId) → { routineId, runId, channelId, postId } | null   … 走っている実行の会話なら、その実行の記録（根の投稿 = 実行のスレッド）
 //     onTurnEnd(turn, { outcome, interrupted }): Promise<void>   … 実行の会話のターンが終わった → 根の投稿の状態を決める（done・checking・failed・stopped）
 //     onPermission(card, phase): void                            … 実行の会話の承認待ちに期限を付ける（approvalTimeoutMin。過ぎたらターンを止めて報告）
 //     settleLost(routine): Promise<void>                         … 起動時: Pleiad が止まって終わりを記録できなかった実行の根の投稿を stopped にする
@@ -302,6 +303,11 @@ export function createRunner({ channels, bots, dispatch, host, clock, record, ag
     dryRun: (routine, options) => bots.withActivity ? bots.withActivity(routine.botId, () => dryRun(routine, options)) : dryRun(routine, options),
     onTurnEnd, onPermission, restoreRun, settleLost,
     isRunning: (routineId) => running.has(routineId),
+    /** 走っている実行の会話なら、その実行の記録（受信箱への問題の報告 notifications.report が、報告を実行のスレッドに結ぶ）。無ければ null */
+    runOf(sessionId) {
+      const entry = typeof sessionId === 'string' ? bySession.get(sessionId) : null;
+      return entry && !entry.ended && !entry.dry && entry.postId ? { routineId: entry.routineId, runId: entry.runId, channelId: entry.channelId, postId: entry.postId } : null;
+    },
     open() { closed = false; },
     stop() {
       closed = true;

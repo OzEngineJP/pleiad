@@ -2711,7 +2711,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "65eb130b7805"
+      "input": "3cc0d64f7e24"
     },
     {
       "id": "delegation.hostView",
@@ -2794,6 +2794,26 @@
       },
       "legacyCommand": "delegationRouting",
       "input": "e7f5ed427e6d"
+    },
+    {
+      "id": "delegation.stats",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "delegation",
+            "stats"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "3a7d4d1affe1"
     },
     {
       "id": "delegation.status",
@@ -4219,6 +4239,26 @@
       },
       "legacyCommand": null,
       "input": "c7f9055022f3"
+    },
+    {
+      "id": "notifications.report",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": false,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "notifications",
+            "report"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "7019cfa76078"
     },
     {
       "id": "notifications.waits",
@@ -7740,6 +7780,11 @@
       "positional": []
     },
     {
+      "id": "delegation.stats",
+      "path": "delegation stats",
+      "positional": []
+    },
+    {
       "id": "delegation.status",
       "path": "delegation status",
       "positional": [
@@ -8129,6 +8174,11 @@
     {
       "id": "notifications.markRead",
       "path": "notifications mark-read",
+      "positional": []
+    },
+    {
+      "id": "notifications.report",
+      "path": "notifications report",
       "positional": []
     },
     {
