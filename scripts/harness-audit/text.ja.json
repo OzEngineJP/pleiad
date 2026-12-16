@@ -1,0 +1,18 @@
+{
+  "issueTitle": "ハーネス監査",
+  "trialMark": "試行",
+  "intro": "各社の公式の指針で、Pleiad の指示文と道具の定義（写し）を監査した結果です。この監査は CI の合否には入りません。指摘は「仮説」で、直す前に評価で確かめます。",
+  "resultsHead": "会社ごとの結果",
+  "audited": "監査した",
+  "skipped": "飛ばした",
+  "newHead": "新しく出た指摘",
+  "goneHead": "前回から消えた指摘",
+  "keptHead": "続いている指摘",
+  "none": "なし",
+  "firstRun": "前回の監査の Issue が無いので、すべてを新しい指摘として出しています。",
+  "previous": "前回の監査: #{{number}}",
+  "keptCount": "{{count}} 件（詳細は前回の Issue）",
+  "unregistered": "指針が未登録なので飛ばした（振り分けの表に載る backend: {{backends}}）",
+  "noGuide": "公式の指針が見つからないので飛ばした",
+  "notDue": "版の変更も期限もないので今回は監査していない"
+}
