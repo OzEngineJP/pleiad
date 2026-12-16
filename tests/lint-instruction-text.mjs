@@ -13,6 +13,7 @@
    基準 tests/instruction-text-baseline.json は「言語/範囲/種類:語」ごとの件数（範囲は shared・common・エージェント名）。
      増えた・基準に無い鍵が出た → 失敗。減った → 許す（--update-baseline で基準を下げる）。
    npm test からは tests/unit/instruction-text-lint.mjs が lintRepo() と selftest() を直接呼ぶ。 */
+import './lib/source-read-guard.cjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
