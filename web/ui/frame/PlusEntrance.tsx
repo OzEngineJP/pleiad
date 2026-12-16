@@ -35,9 +35,9 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
   };
   return <section className="plus-entrance-panel" aria-label={t('plusEntrance.label')}>
     <h1>Pleiad</h1>
-    <p role="status" aria-label={screen.kind === 'loading' ? t('plusEntrance.loading') : undefined}>{state === 'failed' ? (screen.logout ? t('plusEntrance.logoutFailed') : t('plusEntrance.loginFailed')) : screen.kind === 'loading' ? <span className="rm-skel" aria-hidden="true" /> : screen.kind === 'workspaceMissing' ? t('app.hostNotice.workspaceMissing.title') : t(`plusEntrance.${screen.kind}`)}</p>
+    <p role="status" aria-label={screen.kind === 'loading' ? t('plusEntrance.loading') : undefined}>{state === 'failed' ? (screen.logout ? t('plusEntrance.logoutFailed') : t('plusEntrance.loginFailed')) : screen.kind === 'loading' ? <span className="rm-skel" aria-hidden="true" /> : t(`plusEntrance.${screen.kind}`)}</p>
     {screen.kind === 'ended' && <p className="plus-entrance-sub">{t('plusEntrance.retention')}<br />{t('plusEntrance.continue')}</p>}
-    {screen.kind === 'workspaceMissing' && <p className="plus-entrance-sub">{t('app.hostNotice.workspaceMissing.body')}</p>}
+    {screen.kind === 'workspaceMissing' && <p className="plus-entrance-sub">{t('plusEntrance.workspaceMissingHint')}</p>}
     {screen.plans && <div className="plus-entrance-actions">
       <Button className="btn btn-primary" onClick={() => location.assign(screen.plans!)}>
         {screen.kind === 'ended' ? t('plusEntrance.resume') : t('plusEntrance.subscribe')}

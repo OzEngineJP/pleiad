@@ -65,8 +65,8 @@ test('the login button is disabled while starting, and a failed start shows the 
 test('a workspace missing from the account shows its message and one button that reopens without ?workspace=, and no login button', () => {
   const open = vi.fn();
   render(<PlusEntrance screen={{ kind: 'workspaceMissing', open }} translate={translate} />);
-  expect(screen.getByRole('status').textContent).toBe('指定したワークスペースを使えません');
-  expect(document.body.textContent).toContain('URL のワークスペースが、このアカウントにありません。');
+  expect(screen.getByRole('status').textContent).toBe('このワークスペースに入っていません');
+  expect(document.body.textContent).toContain('開くには、ワークスペースの管理者に招待を頼んでください。');
   expect(screen.queryByRole('button', { name: ja.plusEntrance.loginButton })).toBeNull();
   expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['自分のワークスペースを開く']);
   fireEvent.click(screen.getByRole('button'));
