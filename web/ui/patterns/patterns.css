@@ -246,6 +246,12 @@
   outline-offset:var(--ring-inset);
 }
 
+/* 選んだあとの経過（確認コードなど）は途中で切らず折り返す */
+.host-picker-option .sub.host-picker-pending {
+  white-space: normal;
+  color: var(--ink);
+}
+
 .host-picker-note {
   margin: var(--sp-2) var(--sp-2) 0;
   font-size: var(--fs-meta);
