@@ -97,7 +97,6 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   async function request(path, { body, csrf, signal, quiet } = {}) {
     const response = await send(path, {
       credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
-      ...(path === '/session' && { headers: { 'X-Pleiad-Personal-Access': '1' } }),
       ...(csrf && { method: 'POST', headers: { 'X-CSRF-Token': csrf,
         ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body) }),
     });
