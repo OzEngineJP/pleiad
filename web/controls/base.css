@@ -1,0 +1,56 @@
+/* 共通の部品の見た目（ボタン・浮く面・切り替え）。メインの画面（web/index.html）と、ページの枠（web/pages/index.html）の両方が読む。
+   メインでは style.css より前に読むので、style.css の同じ強さの決まりがこれを上書きできる。 */
+/* ---- ボタン。既定は文字だけ。面が付くのはホバーと主要操作だけ ---- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:transparent;
+  border-radius:var(--r-pill);padding:5px 12px;cursor:pointer;line-height:1.5;color:var(--ink-weak);white-space:nowrap;
+  transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.btn:hover{background:var(--surface-2);color:var(--ink)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn-quiet{color:var(--ink);background:var(--surface-2)}        /* 拒否・停止のような、字の、押せるが主張しないもの（入力欄の中断は面なしで .abort） */
+.btn-quiet:hover{background:var(--surface-3)}
+.btn-primary{background:var(--fill-primary);color:var(--on-fill);font-weight:600}
+.btn-primary:hover{background:var(--fill-primary-hover);color:var(--on-fill)}
+.btn-primary:disabled{opacity:.35}
+/* 塗った主操作は、地と同色の細い間を挟んで輪を分ける（2 色の輪の共通定義は tokens.css の --ring-fill） */
+:is(.btn-primary,.wp-primary,.workspace-db-primary,.cv-pill.cv-pri,.cv-send,.sb-btn[data-primary],.tbtn.fill,.todo-pop[data-mode=edit] .td-edit,.ch-jump,.vc-mini-p):focus-visible{outline:none;box-shadow:var(--ring-fill)}
+.btn-icon{width:30px;height:30px;padding:0}
+/* 押されている・効いている状態は青い字。囲みは使わない */
+.btn.on{color:var(--ink-blue)}
+
+/* ==================== 浮く面（候補一覧・設定・フィルター・アイコン選択・メニュー） ==================== */
+.pop{position:absolute;z-index:30;padding:8px;background:var(--surface-paper);border-radius:var(--r-m);
+  box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-ui);min-width:0}
+.pop .head{padding:2px 8px 4px;font-size:var(--fs-meta);color:var(--ink-weak);letter-spacing:.06em;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop .head.wrap{white-space:normal;overflow:visible;letter-spacing:0;line-height:1.5}
+.pop .head+.head,.pop .sec+.head,.pop .li+.head{margin-top:6px}
+.pop .li{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:5px 10px;border-radius:var(--r-s);cursor:pointer;color:var(--ink);background:transparent;min-width:0}
+.pop .li:hover{background:var(--surface-hover)}
+.pop .li.danger{color:var(--ink-danger);font-weight:600}
+.pop .li.danger .hint{color:var(--ink-danger);font-weight:400}
+.pop .li:disabled{color:var(--ink-weak);cursor:default;background:transparent}
+.pop .li.on{background:var(--surface-sel)}
+.pop .li.on::before{content:"✓";font-size:10px;color:var(--ink-blue)}
+.pop .li:not(.on)::before{content:"";width:9px;flex:none}
+.pop .li .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop .li .hint{color:var(--ink-weak);margin-left:auto;font-size:var(--fs-meta);font-family:var(--font-mono);flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop .li .more{color:var(--ink-weak);font-size:10px;flex:none}
+.pop .menu-row{display:flex;align-items:center;gap:2px}
+.pop .menu-row>.li{flex:1}
+.pop .menu-action{flex:none;align-self:stretch;min-width:32px;padding:0 8px;border-radius:var(--r-s);background:transparent;color:var(--ink);cursor:pointer}
+.pop .menu-action:hover,.pop .menu-action[aria-expanded=true]{background:var(--surface-hover)}
+/* 項目の下の補足（押せない理由など）。字の位置は項目名に揃え（✓ の幅 9px + 間 8px）、弱い小さな本文の字で全文を折り返す */
+.pop .li.has-note{flex-wrap:wrap;row-gap:1px}
+.pop .li .note{flex-basis:100%;margin-left:17px;font-size:var(--fs-meta);color:var(--ink-weak);line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.pop .sep{height:6px}
+/* アイコンだけの操作の 1 段（ブラウザーの ⋮ の 戻る・進む・再読み込み）。面や線は足さず、下の項目との間は .sep と同じ 6px */
+.pop .tools{display:flex;justify-content:space-around;margin-bottom:6px}
+.pop .tools .tool{display:flex;align-items:center;justify-content:center;width:44px;height:36px;border-radius:var(--r-s);color:var(--ink);background:transparent;cursor:pointer}
+.pop .tools .tool:hover{background:var(--surface-hover)}
+.pop .tools .tool:disabled{color:var(--ink-weak);opacity:.5;cursor:default;background:transparent}
+.pop input.field{width:100%;background:var(--surface-1);border-radius:var(--r-pill);padding:5px 10px;margin:2px 0 4px}
+.pop input.field:focus{outline:none;background:var(--surface-2)}
+.pop input.field::placeholder{color:var(--ink-weak)}
+.seg{display:flex;gap:2px;background:var(--surface-1);border-radius:var(--r-pill);padding:2px}
+.seg button{flex:1;background:transparent;border-radius:var(--r-pill);padding:4px 0;cursor:pointer;color:var(--ink-weak)}
+.seg button.on{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}

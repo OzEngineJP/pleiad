@@ -10,7 +10,7 @@ module.exports = async function chromeDownloads({ browser, check, screenshots })
   const repo = path.resolve(__dirname, '../..');
   const fixture = String.raw`<!doctype html><html lang="ja" data-theme="light"><meta charset="utf-8">
 <script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs"}}</script>
-<link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/style.css"><link rel="stylesheet" href="/web/chrome-panel.css"><link rel="stylesheet" href="/web/chrome-control.css">
+<link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/controls/base.css"><link rel="stylesheet" href="/web/style.css"><link rel="stylesheet" href="/web/chrome-panel.css"><link rel="stylesheet" href="/web/chrome-control.css">
 <style>body{display:flex;min-height:100vh;margin:0;background:var(--surface-0)}#conversation{flex:1;min-width:0;padding:36px;font-size:14px}#panel{position:relative;width:560px;flex:none;min-width:0;background:var(--surface-paper);height:100vh;display:flex;flex-direction:column;overflow:hidden}.cp-screen{flex:1;min-height:0;background:var(--surface-1)}.i{width:18px;height:18px}@media(max-width:600px){#conversation{display:none}#panel{width:100%}}</style>
 <section id="conversation"><p>レポートを落としてください。</p><div id="log"></div><button type="button" id="outside">外</button></section>
 <aside id="panel"></aside>
