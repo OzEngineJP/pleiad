@@ -51,30 +51,33 @@
 .wp-right-pane-field dd{display:flex;align-items:center;min-width:0;min-height:30px;margin:0;padding:0;border-radius:var(--r-s);color:var(--ink)}
 .wp-right-pane-field dd>.workspace-db-cell{width:100%;min-height:30px;justify-content:flex-start;padding:0 8px;text-align:left}
 .wp-right-pane-field dd>.workspace-db-cell:hover{background:var(--surface-2)}
-.wp-right-pane-empty-toggle{display:flex;align-items:center;gap:6px;width:max-content;min-height:30px;padding:0 6px;color:var(--ink-weak);border-radius:var(--r-s)}
-.wp-right-pane-empty-toggle:hover{background:var(--surface-2);color:var(--ink)}
+.wp-right-pane-row-doc .wp-right-pane-empty-toggle{display:flex;align-items:center;gap:6px;width:max-content;min-height:30px;padding:0 6px;border:0;background:transparent;font:inherit;cursor:pointer;color:var(--ink-weak);border-radius:var(--r-s);transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.wp-right-pane-row-doc .wp-right-pane-empty-toggle:hover{background:var(--surface-hover);color:var(--ink)}
 .wp-right-pane-empty-toggle .workspace-db-icon{transition:rotate var(--dur) var(--ease-out)}
 .wp-right-pane-empty-toggle[aria-expanded=true] .workspace-db-icon{rotate:90deg}
 .wp-right-pane-empty-fields{display:grid;gap:2px;overflow:hidden}
 .wp-right-pane-crumb{display:flex;margin:0 0 2px -6px;min-width:0}
-.wp-right-pane-crumb-button{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:26px;padding:0 6px;color:var(--ink-weak);border-radius:var(--r-s)}
-.wp-right-pane-crumb-button:hover{background:var(--surface-2);color:var(--ink)}
+.wp-right-pane-row-doc .wp-right-pane-crumb-button{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:26px;padding:0 6px;border:0;background:transparent;font:inherit;cursor:pointer;color:var(--ink-weak);border-radius:var(--r-s);transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.wp-right-pane-row-doc .wp-right-pane-crumb-button:hover{background:var(--surface-hover);color:var(--ink)}
 .wp-right-pane-crumb span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wp-right-pane-row-body{margin-top:18px;font-size:var(--fs-body)}
-.wp-right-pane-row-body .wp-editor{height:auto;min-height:120px}
+/* The body sits on the panel's own surface and its text starts at the title's left edge; the block handles and the
+   insert marks go into the margin to the left of the text, as on an ordinary page. */
+.wp-right-pane-row-body .wp-editor{height:auto;min-height:120px;background:transparent}
+.wp-right-pane-row-body .wp-scroll{overflow:visible}
 .wp-right-pane-row-body .wp-document{padding:0}
-.wp-right-pane-row-body .wp-blocks{padding-inline-end:0}
+.wp-right-pane-row-body .wp-blocks{padding-inline:0}
 
 /* Narrow panels trade margins for keeping names and values on one row. */
 .wp-right-pane-card{container:wp-right-pane/inline-size}
 @container wp-right-pane (max-width:420px){
-  .wp-right-pane-row-doc{padding:var(--sp-2) 20px 40px}
+  .wp-right-pane-row-doc{padding:var(--sp-2) var(--sp-5) 40px}
   .wp-right-pane-row-doc .wp-title-field{font-size:calc(var(--fs-xl) + var(--sp-1))}
   .wp-right-pane-field{grid-template-columns:7.5rem minmax(0,1fr)}
 }
 @container wp-right-pane (max-width:300px){
   .wp-right-pane-bar{padding:0 6px 0 8px}
-  .wp-right-pane-row-doc{padding:var(--sp-2) 14px 36px}
+  .wp-right-pane-row-doc{padding:var(--sp-2) var(--sp-5) 36px}
   .wp-right-pane-row-doc .wp-title-field{font-size:var(--fs-xl)}
   .wp-right-pane-field{grid-template-columns:5.5rem minmax(0,1fr);gap:4px}
   .wp-right-pane-field dt{gap:6px;padding:0 4px}

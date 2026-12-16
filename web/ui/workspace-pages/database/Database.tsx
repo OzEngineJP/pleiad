@@ -623,7 +623,7 @@ function RowDetail({ client, pageId, database, view, onGoto, row, error, retry, 
       {fullFields.length > 0 && <dl className="wp-right-pane-fields">{fullFields.map(property => field(property, row))}</dl>}
       {emptyFields.length > 0 && <>
         <DatabaseButton className="wp-right-pane-empty-toggle" aria-expanded={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>
-          <Icon name="chevron" />{t('workspacePages.database.emptyProperties', { emptyCount: emptyFields.length })}
+          <Icon name="forward" />{t('workspacePages.database.emptyProperties', { emptyCount: emptyFields.length })}
         </DatabaseButton>
         {showEmpty && <dl className="wp-right-pane-fields wp-right-pane-empty-fields">{emptyFields.map(property => field(property, row))}</dl>}
       </>}
