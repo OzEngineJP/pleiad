@@ -159,6 +159,7 @@
       "stop": "The user stopped the computer operation. Computer operations are stopped for this turn and no further operation is accepted.",
       "update": "Computer operations were stopped because Pleiad is updating. No further operation is accepted in this turn.",
       "locked": "The screen is locked, or an administrator confirmation screen is showing. Unlock it and continue.",
+      "screen_saver": "The screen saver could not be closed. Move the mouse on the PC to dismiss the screen saver, then continue.",
       "forbidden": "\"{{app}}\" cannot be operated (terminals, password managers, security software, agents themselves are never operated). Use another way.",
       "denied": "The user did not allow operating \"{{app}}\". The same app will not be asked again in this turn.",
       "withdrawn": "The request to allow operating \"{{app}}\" was withdrawn because Pleiad is updating (restarting). It was not denied.",
