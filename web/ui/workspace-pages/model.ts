@@ -133,6 +133,17 @@ export function rebaseText(base: string, mine: string, theirs: string) {
   return theirs.slice(0, from) + own.insert + theirs.slice(to);
 }
 
+/**
+ * `block` (a paragraph with a single line of text) showing `text`. The page the editor holds can be a save behind what is on screen
+ * (the characters just typed are still on their way), so a block read from it is brought up to what the field shows before it is kept.
+ */
+export function withText(block: Block, text: string): Block {
+  const parts = (block.content ?? []).filter(part => part.type === 'text');
+  if (parts.map(part => part.text ?? '').join('') === text) return block;
+  const marks = parts[0]?.marks;
+  return { ...block, content: text ? [{ type: 'text', text, ...(marks && { marks }) }] : [] };
+}
+
 export function segments(block: Block) {
   const result: Block[][] = [[]];
   for (const part of block.content ?? []) {
