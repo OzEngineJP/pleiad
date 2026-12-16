@@ -133,19 +133,28 @@ export default async function (t) {
   try {
     const origin = `http://127.0.0.1:${switchServer.address().port}`;
     const list = async c => (await (await fetch(c.url, { method: "POST", headers: { ...c.headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).json()).result.tools;
-    const texts = async c => { const tools = await list(c); return JSON.stringify([c.instructions, ...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
+    const texts = async c => { const tools = await list(c); return JSON.stringify([...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
     const expected = (lng, on) => { const tools = agentTools(lng, [], ["fake", "codex"], undefined, on);
-      return JSON.stringify([agentInstructions(lng, ["fake", "codex"], on), ...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
+      return JSON.stringify([...["pleiad_delegate", "pleiad_usage"].map(n => tools.find(x => x.name === n).description), tools.map(x => x.inputSchema)]); };
     for (const lng of ["ja", "en"]) {
       routingOn = true;
       const c = switching.open({ origin, owner: () => "owner", locale: lng });
       const first = await texts(c);
       routingOn = false;
+      // ツールの定義は橋を開いた時に固定する（途中で変わるとプロンプトのキャッシュと前のターンの思考が捨てられる）。instructions は読むたびに橋から引く
+      // （サーバーが会話の最初の文に固定して渡し、変わったことは次の発言の末尾の知らせにする。core/prompt-freeze.mjs）
       const off = await texts(c);
+      const liveOff = c.instructions;
       routingOn = true;
       const back = await texts(c);
-      t.ok(`${lng} の会話の橋: 自動選択を途中で無効にすると、次に読んだ時から無効の文になり、戻すと元の文と同じ`, first === expected(lng, true) && off === expected(lng, false) && back === first && off !== first,
+      t.ok(`${lng} の会話の橋: 自動選択を途中で無効にしても、ツールの定義は開いた時のまま（1 バイトも変わらない）`, first === expected(lng, true) && off === first && back === first,
         JSON.parse(off)[0].slice(0, 160));
+      t.ok(`${lng} の会話の橋: instructions は読んだ時の設定の文で、戻すと元の文と同じ`, liveOff === agentInstructions(lng, ["fake", "codex"], false) && c.instructions === agentInstructions(lng, ["fake", "codex"], true));
+      routingOn = false;
+      const reopened = switching.open({ origin, owner: () => "owner", locale: lng });
+      t.ok(`${lng} の会話の橋: 開き直した橋は今の設定の文で固定する`, await texts(reopened) === expected(lng, false));
+      routingOn = true;
+      reopened.close();
       c.close();
     }
     // Antigravity の中継の口（briefUrl）: pleiad_delegate の説明だけ短い文になり、全文は delegateGuide で発言の前に足す。

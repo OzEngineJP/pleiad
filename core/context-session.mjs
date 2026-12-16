@@ -71,7 +71,9 @@ export function createContextSession({ store, snapshots, plyServers = async () =
     }
     // 渡し済みの控え（delivered）は引き継がない。読み込み直した後は instructions_for_path / load_skill が本文をもう一度渡す
     // Pleiad が入れた指示（added）は指示ファイルの読み込み直しと関係が無いので、直前のターンの記録のまま残す
-    const next = { policy: { ...record.policy, refreshedAt: new Date().toISOString() }, pin: runtime.pin, report: runtime.report, ...(record.added ? { added: record.added } : {}) };
+    const next = { policy: { ...record.policy, refreshedAt: new Date().toISOString() }, pin: runtime.pin, report: runtime.report, ...(record.added ? { added: record.added } : {}),
+      // 会話の最初に渡した共通の指示の固定（core/prompt-freeze.mjs）。読み込み直した分は、次のターンの末尾の知らせで渡る
+      ...(record.frozen ? { frozen: record.frozen } : {}) };
     await store.setSessionData(sessionId, 'contextSession', next);
     return next;
   }
