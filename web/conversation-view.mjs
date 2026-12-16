@@ -204,7 +204,8 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     resumeStream(data, events) {
       initialMessageId = data.initialMessageId;
       for (const event of data.stream?.events ?? []) apply(event, true);
-      for (const event of events) apply(event, true);
+      // 読み出し中も状態の通知は済んでいる。復元した本文だけを追いつかせる。
+      for (const event of events) apply(event, true, true);
       liveTurn.flushStream();
     },
     spine: hooks.spine,
@@ -551,11 +552,9 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
    * この実例の会話の出来事かどうかの振り分けと、画面全体・主だけの仕事（上部のバー・既読・git・入力欄）は呼ぶ側と hooks の仕事。
    * 戻り値は、描いた行（あれば）
    */
-  function apply(ev, replay = false) {
+  function apply(ev, replay = false, catchingUp = false) {
     if (disposed || !ev) return;
-    if (rowEvents.has(ev.type) || ['thinking.start', 'thinking.delta', 'tool.result', 'activity'].includes(ev.type)) {
-      historyPane.capturePageEvent(ev);
-    }
+    if (!replay) historyPane.capturePageEvent(ev);
     if (historyPane.next && rowEvents.has(ev.type)) {
       historyPane.noteIncoming(ev);
       return;
@@ -692,7 +691,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
       case "activity":
         if (ev.state === "idle") { settleStrays(); closeBundle(); return activity.hide(); }
         // 別のタブで押した中断・開き直した会話でも、止まり終えるまで中断ボタンを押せなくする（主だけの仕事）
-        if (ev.state === "stopping") hooks.onStopping?.(ev);
+        if (!catchingUp && ev.state === "stopping") hooks.onStopping?.(ev);
         // running / waiting は「動いている」「待っている」だけを言う汎用の事象。ツールの行が語っている間（suspend 中）は出さない
         return activity.show(ev.label || (ev.state === 'preparing'
           ? ev.current && ev.total ? t('activity.connectingMcp', { current: ev.current, total: ev.total }) : t('activity.preparing')
@@ -728,6 +727,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         settleStrays();
         closeBundle();                                // ターンが終わったら、最新の行を残さず見出しだけにする
         // 終わったことは稼働表示が消えれば分かる。通ったターンでは、主だけの仕事（設定の行の期限切れの読み直し）をして終わる
+        if (catchingUp) return;
         if (ev.outcome === "ok") { hooks.onTurnOk?.(); return; }
         closeTurnEl();
         // 作業中の設定の変更のために止めた（すぐ新しい設定で続く）。止めたことは出さず、「変えました」の跡の行だけを残す
@@ -780,7 +780,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
       case "turnEnd":
         // 読み返している間に返答が終わったら、最新へのボタンに新着の印（主だけの仕事）
-        hooks.onReplyArrived?.(ev, replay);
+        if (!catchingUp) hooks.onReplyArrived?.(ev, replay);
         closeTurnEl();
         // 渡った合図が来ないままターンが終わった分。Codex などは次のターンとして答える。
         // Claude は区切りで取り出された分にも同じターンの中で答え、渡った合図も出す（取りこぼしても、
@@ -788,7 +788,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         // 待っているものは何も走っていないので、回る弧はここで外す
         for (const row of thread.querySelectorAll('.mw[data-delivery-pending]')) markDelivery(row, 'late');
         // 走っている印・送信中の印を下ろす（主だけの仕事）
-        hooks.onTurnSettled?.(ev);
+        if (!catchingUp) hooks.onTurnSettled?.(ev);
         if (historyPane.next) { historyPane.noteIncoming(ev); return; }
         hooks.paintInterruptLine();
         if (replaying && displayLoad) displayLoad.syncHistory = true;

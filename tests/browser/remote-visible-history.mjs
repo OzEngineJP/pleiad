@@ -247,7 +247,12 @@ const gateScript = () => {
   };
   const wrap = fn => function (event) {
     let held = false;
-    try { const frame = JSON.parse(event.data); held = frame.kind === 'response' && gate.ids.has(frame.id); } catch { /* 本文でない */ }
+    try {
+      const frame = JSON.parse(event.data);
+      held = frame.kind === 'response' && (gate.ids.has(frame.id) ||
+        (gate.holdTail && (frame.data ?? frame.result)?.stream?.events));
+      if (held) gate.holdTail = false;
+    } catch { /* 本文でない */ }
     if (held) gate.queue.push(() => fn.call(this, event)); else fn.call(this, event);
   };
   const onmessage = Object.getOwnPropertyDescriptor(Native.prototype, 'onmessage');
@@ -398,8 +403,9 @@ async function run() {
       const go = id => page.evaluate(id => { location.hash = '#pleiad/chats/' + id; }, id);
       const chat = ids.longChat;
       const measure = async (label, action) => {
-        const scene = await capture.scope(async () => {
+        const scene = await capture.scope(async scene => {
           await action();
+          if (label === 'latest') await waitReply(scene, 'loadSession', row => row.args.sessionId === chat);
           await pause(1100); // wait: include all follow-up reads after layout
         });
         const requests = scene.requests.filter(r => r.name === 'loadSession');
@@ -454,7 +460,7 @@ async function run() {
       await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
       if (await page.locator('#openSidebar').isVisible()) await page.locator('#openSidebar').click();
       await page.locator('#q').fill('');
-      const latest = await measure('reselect', () => page.locator('#groups .row', { hasText: 'Fixture long chat' }).first().click());
+      const latest = await measure('reselect', () => page.locator('#groups .row:not(.res)', { hasText: 'Fixture long chat' }).first().click());
       assert.equal(latest[2], 'm:4399');
       assert.equal(before[1], 'm:111');
       assert.equal(back[1], before[1]);
@@ -473,7 +479,9 @@ async function run() {
       await page.locator('.toc-row', { hasText: 'active 2' }).first().click();
       await page.keyboard.press('Escape');
       await page.locator('#thread [data-key="m:2"]').waitFor();
-      await page.locator('.nav-unread-count').first().waitFor();
+      const dot = page.locator('.nav-latest:visible .nav-unread').first();
+      await page.locator('.nav-latest.running:visible').first().waitFor();
+      await dot.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('#thread .tc, #thread [data-key^="live:"]').count(), 0);
       assert.ok(!(await page.locator('#thread').innerText()).includes('during-window'));
       await page.locator('.nav-latest:visible').first().click();
@@ -481,40 +489,62 @@ async function run() {
       await page.getByText('after-latest', { exact: true }).first().waitFor();
       await assertEventually(async () => page.locator('#log').evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop < 3), () => 'follow');
       console.log('live window and follow passed');
-      await fs.writeFile(script, JSON.stringify({ steps: [
-        { tool: 'Read', ms: 2500 }, { tool: 'Edit', ask: true, input: { file_path: 'gate.txt' }, ms: 6000 },
-        { text: 'after-scroll' },
-      ] }));
-      await client.cmd('sendMessage', { sessionId: ids[1], messageId: randomUUID(), prompt: 'steps:@' + script });
-      await page.keyboard.press('Control+f');
-      await page.locator('.toc-query:visible').fill('');
-      await page.locator('.toc-row', { hasText: 'active 2' }).first().click();
-      await page.keyboard.press('Escape');
-      await page.locator('#thread [data-key="m:2"]').waitFor();
-      const approve = page.locator(':is(.mw[data-key^="perm:"], .tc-appr) .btn-primary:visible').first();
-      await approve.waitFor();
-      assert.equal(await page.locator('#thread [data-key="m:19"]').count(), 0);
-      await approve.click();
-      let position;
-      const down = await capture.scope(async scene => {
-        await assertEventually(async () => {
-          if (scene.requests.some(r => r.reply?.data?.stream)) return true;
-          position = await page.locator('#log').evaluate(log => {
-            log.scrollTop = log.scrollHeight;
-            log.dispatchEvent(new WheelEvent('wheel', { deltaY: 60 }));
-            return log.scrollTop;
+      const scrollToStream = async delay => {
+        const answer = delay ? 'ended-during-read' : 'after-scroll';
+        await fs.writeFile(script, JSON.stringify({ steps: [
+          { tool: 'Read', ms: 2500 }, { tool: 'Edit', ask: true, input: { file_path: 'gate.txt' }, ms: 6000 },
+          { text: answer },
+        ] }));
+        await client.cmd('sendMessage', { sessionId: ids[1], messageId: randomUUID(), prompt: 'steps:@' + script });
+        await page.keyboard.press('Control+f');
+        await page.locator('.toc-query:visible').fill('');
+        await page.locator('.toc-row', { hasText: 'active 2' }).first().click();
+        await page.keyboard.press('Escape');
+        await page.locator('#thread [data-key="m:2"]').waitFor();
+        const approve = page.locator(':is(.mw[data-key^="perm:"], .tc-appr) .btn-primary:visible').first();
+        await approve.waitFor();
+        assert.equal(await page.locator('#thread [data-key="m:19"]').count(), 0);
+        await approve.click();
+        if (delay) await page.evaluate(() => { window.__gate.holdTail = true; });
+        let position;
+        const down = await capture.scope(async scene => {
+          await assertEventually(async () => {
+            if (scene.requests.some(r => r.reply?.data?.stream)) return true;
+            position = await page.locator('#log').evaluate(log => {
+              log.scrollTop = log.scrollHeight;
+              log.dispatchEvent(new WheelEvent('wheel', { deltaY: 60 }));
+              return log.scrollTop;
+            });
+            return false;
+          }, () => 'scroll to stream');
+        });
+        const pagesRead = down.requests.filter(r => r.name === 'loadSession');
+        console.log('down', pagesRead.map(r => [r.reply?.data?.base, r.reply?.data?.next]));
+        assert.ok(pagesRead.length && pagesRead.every(r => r.args.older?.after));
+        assert.ok(pagesRead.at(-1).reply.data.stream);
+        if (delay) {
+          await page.waitForFunction(() => window.__gate.queue.length > 0);
+          await dot.waitFor();
+          assert.ok(!(await page.locator('#thread').innerText()).includes(answer));
+          const sync = await capture.scope(async scene => {
+            assert.equal(await page.evaluate(() => window.__gate.release()), 1);
+            await page.locator('#thread [data-key^="m:"]').getByText(answer, { exact: true }).waitFor();
+            await waitReply(scene, 'loadSession');
           });
-          return false;
-        }, () => 'scroll to stream');
-      });
-      const pagesRead = down.requests.filter(r => r.name === 'loadSession');
-      console.log('down', pagesRead.map(r => [r.reply?.data?.base, r.reply?.data?.next]));
-      assert.ok(pagesRead.length && pagesRead.every(r => r.args.older?.after));
-      assert.ok(pagesRead.at(-1).reply.data.stream);
-      await page.locator('#thread .tc').last().waitFor();
-      assert.ok(Math.abs(await page.locator('#log').evaluate(log => log.scrollTop) - position) < 3);
-      await page.locator('#thread [data-key="m:2"]').waitFor();
+          assert.ok(sync.requests.some(r => r.name === 'loadSession' && !r.args.older));
+          assert.equal(await page.locator('#thread').getByText(answer, { exact: true }).count(), 1);
+          assert.equal(await page.locator('#thread .tc-running').count(), 0);
+          return;
+        }
+        await page.locator('#thread .tc').last().waitFor();
+        assert.ok(Math.abs(await page.locator('#log').evaluate(log => log.scrollTop) - position) < 3);
+        await page.locator('#thread [data-key="m:2"]').waitFor();
+        await page.getByText(answer, { exact: true }).first().waitFor();
+      };
+      await scrollToStream(false);
+      await page.reload();
       await page.getByText('after-scroll', { exact: true }).first().waitFor();
+      await scrollToStream(true);
       let release;
       const gate = new Promise(resolve => { release = resolve; });
       await page.route('**/present-body?*', async route => { await gate; await route.continue(); });

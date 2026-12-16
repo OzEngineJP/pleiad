@@ -135,7 +135,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   function paintLatest() {
     const away = !endVisible || Boolean(panes.get(log)?.next);
     if (!away) newReplies = 0;
-    latest(away, running, panes.get(log)?.next ? panes.get(log).unread : running ? 0 : newReplies);
+    latest(away, running, panes.get(log)?.next ? panes.get(log).unread : newReplies);
   }
 
   function update() {
