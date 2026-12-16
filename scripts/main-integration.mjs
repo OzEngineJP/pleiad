@@ -1,8 +1,10 @@
 // main に入った後の全統合試験（.github/workflows/main-integration.yml）の、始め方・緑の版の選び方・赤の報告。
 // 使うのは main-integration-gate.yml（始めるかの判定）・main-integration.yml（重複の確認と赤の報告）・evaluation-release.yml（β に使う緑の版の選択と確認）。
 // 読むのは GitHub の API と git の履歴だけ。トークンは GH_TOKEN（actions: read。dispatch は workflow の step が行う）。値はログに出さない。
+// api(path) は同期（ghApi）でも非同期（試験の偽物）でもよい（await で受ける。.then / .catch を直接つながない）。
 //
 //   node scripts/main-integration.mjs decide --repo owner/repo            始めるかを決める（main の先端・走っている run・直前の始めた時刻・間隔）。GITHUB_OUTPUT に start / sha
+//                                                                          環境変数 AFTER_RUN_ID があれば、その run は終わるところなので「走っている」に数えない
 //   node scripts/main-integration.mjs prepare --repo owner/repo --sha <40hex> --run-id <id>
 //                                                                          同じ版の run を直前に別の run が起こしていたら proceed=false（二重の dispatch を止める）
 //   node scripts/main-integration.mjs report --repo owner/repo --sha <40hex> --run-id <id>
@@ -62,13 +64,16 @@ const startedAt = (run) => Date.parse(run.run_started_at ?? run.created_at ?? ''
  * main の先端の全統合試験を今始めるか。runs はこの workflow の main の run（新しい順でなくてよい）。
  * 始めない: 走っている・待っている run がある（走っている間に入った変更は次の 1 本にまとまる）/ 先端はもう試験した（緑でも赤でも。取り消しは別）/
  * 直前の始めた時刻から間隔が経っていない。何も sleep せず、次の push か cron が、また判定する
+ * afterRunId: 終わる直前の Main integration が、最後の job（rearm）から gate を起こしたときの、その run の id。
+ * その run はまだ in_progress に見えるが、もう終わったものとして「走っている」に数えない（試した版と開始の時刻は、試験済み・間隔の判定にそのまま使う）
  */
-export function decideStart({ repo, head, runs, now = Date.now(), intervalMinutes = DEFAULT_INTERVAL_MINUTES }) {
+export function decideStart({ repo, head, runs, now = Date.now(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, afterRunId = null }) {
   if (!SHA_RE.test(head ?? '')) throw new UsageError('main の先端が 40 桁の commit でない');
   const own = (runs ?? []).filter((run) => isOwnRun(run, repo));
-  const active = own.find((run) => ACTIVE.has(run.status));
+  const finishing = (run) => afterRunId != null && run.id === afterRunId;
+  const active = own.find((run) => ACTIVE.has(run.status) && !finishing(run));
   if (active) return { start: false, reason: `run ${active.id} が走っている（${active.status}）。入った変更は次の 1 本にまとまる` };
-  const counted = own.filter((run) => run.status === 'completed' && run.conclusion !== 'cancelled');
+  const counted = own.filter((run) => (run.status === 'completed' || finishing(run)) && run.conclusion !== 'cancelled');
   const tested = counted.find((run) => runSha(run) === head);
   if (tested) return { start: false, reason: `先端 ${head.slice(0, 8)} は run ${tested.id} で試験済み（${tested.conclusion}）` };
   const last = Math.max(0, ...counted.map(startedAt));
@@ -190,7 +195,9 @@ export async function suspectsFor({ api, repo, root, sha, runId }) {
   const log = git(root, ['log', '--first-parent', '--format=%H%x1f%s%x1f%b%x1e', ...range.split(' ')]).raw;
   let failedJobs = [];
   if (runId) {
-    const page = await api(`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`).catch(() => null);
+    // api は同期（ghApi）でも非同期でもよい。落ちた job の一覧が取れなくても、原因の候補は出す
+    let page = null;
+    try { page = await api(`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`); } catch { page = null; }
     failedJobs = (page?.jobs ?? []).filter((job) => job.conclusion === 'failure').map((job) => job.name);
   }
   return { lastGreen, commits: parseCommits(log), failedJobs };
@@ -227,9 +234,11 @@ export async function main(argv, { api = ghApi, root = path.resolve(path.dirname
     if (o.command === 'decide') {
       const interval = parseInterval(process.env.INTERVAL_MINUTES);
       if (interval.warning) console.log(`::warning::${interval.warning}`);
+      const afterRaw = String(process.env.AFTER_RUN_ID ?? '').trim();
+      if (afterRaw && !/^\d{1,15}$/.test(afterRaw)) throw new UsageError('AFTER_RUN_ID が run の id（数字）でない');
       const head = (await api(`repos/${o.repo}/branches/${BRANCH}`))?.commit?.sha;
       const runs = await listRuns(api, o.repo, `event=workflow_dispatch&branch=${BRANCH}&per_page=50`);
-      const decision = decideStart({ repo: o.repo, head, runs, now, intervalMinutes: interval.minutes });
+      const decision = decideStart({ repo: o.repo, head, runs, now, intervalMinutes: interval.minutes, afterRunId: afterRaw ? Number(afterRaw) : null });
       console.log(`main-integration: ${decision.start ? '始める' : '始めない'}: ${decision.reason}`);
       writeSummary(`- ${decision.start ? '全統合試験を始める' : '始めない'}: ${decision.reason}`);
       writeOutputs({ start: decision.start ? 'true' : 'false', sha: head });

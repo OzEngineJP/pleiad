@@ -81,6 +81,18 @@ export default async function (t) {
     && decide([titled('a', { run_started_at: iso(T0 + minutes(30)) })]).start === true
     && decide([titled('a', { run_started_at: iso(T0 + minutes(30) + 1000) })]).start === false);
   t.ok('間隔 0 は、前の開始の直後でも始める', decide([titled('a', { run_started_at: iso(T0 + minutes(59)) })], { intervalMinutes: 0 }).start === true);
+  // Main integration の最後の job（rearm）から gate を起こした場合。起こした run はまだ in_progress に見える
+  const finishing = titled('a', { id: 777, status: 'in_progress', conclusion: null, run_started_at: iso(T0 + minutes(45)) });
+  t.ok('終わるところの run（afterRunId）は、まだ in_progress でも「走っている」に数えない。別の走っている run は数える',
+    decide([finishing]).start === false && decide([finishing], { afterRunId: 777, intervalMinutes: 0 }).start === true
+    && decide([finishing, titled('c', { status: 'queued', conclusion: null })], { afterRunId: 777, intervalMinutes: 0 }).start === false
+    && decide([finishing], { afterRunId: 778, intervalMinutes: 0 }).start === false);
+  t.ok('終わるところの run が試した版は「試験済み」に、開始の時刻は間隔に、そのまま使う',
+    decide([titled('b', { id: 777, status: 'in_progress', conclusion: null })], { afterRunId: 777, intervalMinutes: 0 }).start === false
+    && decide([finishing], { afterRunId: 777 }).start === false
+    && decide([finishing], { afterRunId: 777, now: T0 + minutes(45) + minutes(30) }).start === true);
+  t.ok('終わるところの run が取り消されていれば、数えない（試験済みにも間隔にも）',
+    decide([titled('b', { id: 777, status: 'in_progress', conclusion: 'cancelled', run_started_at: iso(T0 + minutes(55)) })], { afterRunId: 777 }).start === true);
   t.ok('取り消された run は間隔に数えない', decide([titled('a', { conclusion: 'cancelled', run_started_at: iso(T0 + minutes(55)) })]).start === true);
   t.ok('別の workflow・別の branch・別のリポジトリ・別の event の run は数えない',
     decide([
@@ -163,7 +175,8 @@ export default async function (t) {
     ];
     const verifiedByRun = new Map([[5001, true], [5002, true]]);
     const calls = [];
-    const api = async (p) => {
+    // 本物の ghApi は同期（Promise を返さない）。偽物も、同期の版と非同期の版の両方で確かめる
+    const apiSync = (p) => {
       calls.push(p);
       if (p.includes('/runs?')) {
         const q = new URLSearchParams(p.split('?')[1]);
@@ -176,6 +189,7 @@ export default async function (t) {
       if (j) return { jobs: [{ name: 'test (linux)', conclusion: 'failure' }, { name: 'ui', conclusion: 'success' }] };
       throw new Error(`unexpected ${p}`);
     };
+    const api = async (p) => apiSync(p);
     t.ok('緑の最新の版は、緑の印がある版のうち main で最も新しいもの（赤の run は選ばない）', (await latestVerified({ api, repo: REPO, root: dir })) === m2);
     t.ok('緑の印が無ければ空', (await (async () => { verifiedByRun.clear(); return latestVerified({ api, repo: REPO, root: dir }); })()) === null);
     verifiedByRun.set(5001, true); verifiedByRun.set(5002, true);
@@ -185,8 +199,30 @@ export default async function (t) {
     t.ok('赤の原因の候補は、前に緑だった版（m2）の後に入った PR（#3・#4）だけ。落ちた job も付ける',
       found.lastGreen === m2 && found.commits.map((c) => c.pr).join() === '4,3' && found.commits[0].title === '4 番目の変更' && found.failedJobs.join() === 'test (linux)',
     JSON.stringify(found));
+    const foundSync = await suspectsFor({ api: apiSync, repo: REPO, root: dir, sha: m4, runId: 5004 });
+    t.ok('api が同期（本物の ghApi と同じ。Promise を返さない）でも、原因の候補と落ちた job が同じに取れる',
+      foundSync.lastGreen === m2 && foundSync.commits.map((c) => c.pr).join() === '4,3' && foundSync.failedJobs.join() === 'test (linux)', JSON.stringify(foundSync));
+    t.ok('api が同期でも、緑の最新の版・指定した版の確認が取れる',
+      (await latestVerified({ api: apiSync, repo: REPO, root: dir })) === m2 && (await verifySha({ api: apiSync, repo: REPO, sha: m2 })).ok === true);
+    const failingJobsApi = (p) => { if (/runs\/\d+\/jobs/.test(p) && !/attempts/.test(p)) throw new Error('boom'); return apiSync(p); };
+    const failingJobsAsync = async (p) => failingJobsApi(p);
+    const survived = await suspectsFor({ api: failingJobsApi, repo: REPO, root: dir, sha: m4, runId: 5004 });
+    const survivedAsync = await suspectsFor({ api: failingJobsAsync, repo: REPO, root: dir, sha: m4, runId: 5004 });
+    t.ok('落ちた job の一覧が取れなくても（同期の例外でも非同期の失敗でも）、原因の候補は出す',
+      survived.failedJobs.length === 0 && survived.commits.length === 2 && survivedAsync.failedJobs.length === 0 && survivedAsync.commits.length === 2);
+    const reportOut = path.join(dir, 'report.md');
+    const savedSummary = process.env.GITHUB_STEP_SUMMARY;
+    process.env.GITHUB_STEP_SUMMARY = reportOut;
+    const logSave = console.log; console.log = () => {};
+    let reportCode;
+    try { reportCode = await main(['report', '--repo', REPO, '--sha', m4, '--run-id', '5004'], { api: apiSync, root: dir }); } finally {
+      console.log = logSave;
+      if (savedSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY; else process.env.GITHUB_STEP_SUMMARY = savedSummary;
+    }
+    t.ok('report（赤の要約）は同期の api でも 0 で終わり、PR の番号と題を要約に書く',
+      reportCode === 0 && fs.readFileSync(reportOut, 'utf8').includes('#4 4 番目の変更'));
     verifiedByRun.clear();
-    const none = await suspectsFor({ api, repo: REPO, root: dir, sha: m4, runId: 0 });
+    const none =await suspectsFor({ api, repo: REPO, root: dir, sha: m4, runId: 0 });
     t.ok('緑の版が無いときは、直近の変更を並べる', none.lastGreen === null && none.commits.length >= 4, JSON.stringify(none.commits.map((c) => c.pr)));
 
     // CLI（GITHUB_OUTPUT・GITHUB_STEP_SUMMARY への書き出し）
@@ -194,21 +230,39 @@ export default async function (t) {
     const summary = path.join(dir, 'summary.md');
     const saved = { out: process.env.GITHUB_OUTPUT, sum: process.env.GITHUB_STEP_SUMMARY, interval: process.env.INTERVAL_MINUTES };
     process.env.GITHUB_OUTPUT = out; process.env.GITHUB_STEP_SUMMARY = summary; process.env.INTERVAL_MINUTES = '0';
+    const cliRuns = [];
     const cliApi = async (p) => {
       if (p === `repos/${REPO}/branches/main`) return { commit: { sha: sha('c') } };
-      return { workflow_runs: [] };
+      return { workflow_runs: cliRuns };
     };
     const log = console.log; const err = console.error; console.log = () => {}; console.error = () => {};
-    let code; let badCode;
+    let code; let badCode; let outAfter; let outWithout; let badAfter;
+    const savedAfter = process.env.AFTER_RUN_ID;
     try {
       code = await main(['decide', '--repo', REPO], { api: cliApi, root: dir, now: T0 });
       badCode = await main(['verify', '--repo', REPO, '--sha', 'nope'], { api: cliApi, root: dir });
+      const outFirst = fs.readFileSync(out, 'utf8');
+      // gate を rearm から起こした場合: 終わるところの run 777 は in_progress だが、AFTER_RUN_ID で除く
+      cliRuns.push(titled('a', { id: 777, status: 'in_progress', conclusion: null, run_started_at: iso(T0 - minutes(5)) }));
+      fs.writeFileSync(out, '');
+      delete process.env.AFTER_RUN_ID;
+      await main(['decide', '--repo', REPO], { api: cliApi, root: dir, now: T0 });
+      outWithout = fs.readFileSync(out, 'utf8');
+      fs.writeFileSync(out, '');
+      process.env.AFTER_RUN_ID = '777';
+      await main(['decide', '--repo', REPO], { api: cliApi, root: dir, now: T0 });
+      outAfter = fs.readFileSync(out, 'utf8');
+      process.env.AFTER_RUN_ID = 'abc';
+      badAfter = await main(['decide', '--repo', REPO], { api: cliApi, root: dir, now: T0 });
+      saved.first = outFirst;
     } finally {
       console.log = log; console.error = err;
-      for (const [k, v] of [['GITHUB_OUTPUT', saved.out], ['GITHUB_STEP_SUMMARY', saved.sum], ['INTERVAL_MINUTES', saved.interval]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      for (const [k, v] of [['GITHUB_OUTPUT', saved.out], ['GITHUB_STEP_SUMMARY', saved.sum], ['INTERVAL_MINUTES', saved.interval], ['AFTER_RUN_ID', savedAfter]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     }
     t.ok('decide は start と sha を GITHUB_OUTPUT に書く。sha が正しくなければ usage で止まる',
-      code === 0 && fs.readFileSync(out, 'utf8') === `start=true\nsha=${sha('c')}\n` && badCode === 2, fs.readFileSync(out, 'utf8'));
+      code === 0 && saved.first === `start=true\nsha=${sha('c')}\n` && badCode === 2, saved.first);
+    t.ok('decide は、環境変数 AFTER_RUN_ID の run を走っているに数えない（無ければ数える）。数字でなければ usage で止まる',
+      outWithout === `start=false\nsha=${sha('c')}\n` && outAfter === `start=true\nsha=${sha('c')}\n` && badAfter === 2, JSON.stringify([outWithout, outAfter, badAfter]));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

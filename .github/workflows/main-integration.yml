@@ -5,6 +5,7 @@ name: Main integration
 #   緑 … job verified が成功する。これが「その版の全統合試験が緑」の証拠で、β の公開（evaluation-release.yml の source）はこの結果を確かめて使う（流し直さない）。
 #        新しい β が要るなら start-beta が Evaluation release を起こす。
 #   赤 … job suspects が、前に緑だった版の後に入った PR（番号・題）を、この run の要約に書く。
+#   終わり … 結果によらず（取り消しを除く）job rearm が gate を起こし、次の 1 本を判定させる。
 # 仕組みの全体は docs/release-ci-reuse.md。
 run-name: Main integration ${{ inputs.sha }}
 on:
@@ -114,3 +115,19 @@ jobs:
         run: |
           [[ "$GREEN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'sha must be a 40-digit commit'; exit 1; }
           gh workflow run evaluation-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f "sha=$GREEN_SHA"
+  # 結果によらず（取り消しを除く）、最後に gate を起こして、走っている間に入った変更の次の 1 本を判定させる。
+  # GITHUB_TOKEN の dispatch で始まったこの run は workflow_run を起こさないため、gate の workflow_run には頼らない。
+  # この run はまだ in_progress に見えるので、run の id を渡し、gate がこの run を「走っている」に数えないようにする（試した版と開始の時刻は数える）
+  rearm:
+    needs: [prepare, integration, verified, suspects, start-beta]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Ask the gate to decide the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run main-integration-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f "after_run=$GITHUB_RUN_ID"

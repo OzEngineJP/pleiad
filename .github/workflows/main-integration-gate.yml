@@ -1,14 +1,21 @@
 name: Main integration gate
 # main に入った後の全統合試験（main-integration.yml）を「いつ始めるか」だけを決める軽い job。試験そのものは流さない。
 # 合図は main への push・全統合試験の終了・15 分ごとの cron。cron は、間隔のせいで見送った先端を後から拾うためにある（job の中で sleep して runner を握らない。次の cron がまた判定する）。
+# 全統合試験の終了の合図は 2 つ。Main integration の最後の job（rearm）が、結果によらずこの workflow を dispatch する（確実な経路）。
+# workflow_run は残す（GITHUB_TOKEN の dispatch で始まった run では起きないが、人が起こした run では起きる。重なっても判定が 1 本ずつ流れるだけ）。
 # 始める条件・間隔の変数は scripts/main-integration.mjs の decideStart と docs/release-ci-reuse.md。
 on:
   push:
     branches: [main]
-  # 全統合試験が終わった直後にも判定する（走っている間に入った変更を、待たずに次の 1 本へ）
   workflow_run:
     workflows: [Main integration]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      after_run:
+        description: The Main integration run that is finishing (run id). It is not counted as running. Set by Main integration, normally empty
+        required: false
+        type: string
   schedule:
     - cron: '*/15 * * * *'
 permissions:
@@ -40,6 +47,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # 始める間隔（分）。既定 30。0 で間隔なし
           INTERVAL_MINUTES: ${{ vars.PLEIAD_MAIN_INTEGRATION_INTERVAL_MINUTES }}
+          # 終わるところの Main integration の run id（rearm の dispatch のときだけ）。その run はまだ in_progress だが、走っているに数えない
+          AFTER_RUN_ID: ${{ inputs.after_run }}
         run: node scripts/main-integration.mjs decide --repo "$GITHUB_REPOSITORY"
       - name: Start Main integration
         if: steps.decide.outputs.start == 'true'
