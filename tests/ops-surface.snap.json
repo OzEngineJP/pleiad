@@ -2711,7 +2711,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "3cc0d64f7e24"
+      "input": "8c2bee3a1aa5"
     },
     {
       "id": "delegation.hostView",
@@ -2886,7 +2886,7 @@
         }
       },
       "legacyCommand": "agentTasks",
-      "input": "7297779f34f1"
+      "input": "e0ef436f6d54"
     },
     {
       "id": "delegation.taskSend",
@@ -5509,7 +5509,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "a07a99ae8785"
+      "input": "fe51eb3f695e"
     },
     {
       "id": "sessions.setAutoCompaction",

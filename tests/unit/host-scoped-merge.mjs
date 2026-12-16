@@ -1,8 +1,8 @@
 // 複数のホストの Channels・bot・状態の見出しを 1 つの並びにまとめる純粋な関数（web/host-scoped-merge.mjs）
-import { mergeHostScoped, HOST_STATES, COLOR_COUNT } from '../../web/host-scoped-merge.mjs';
+import { mergeHostScoped, HOST_STATES } from '../../web/host-scoped-merge.mjs';
 
 export const name = 'host-scoped-merge';
-export const title = 'ホストをまたぐまとめ: 同名の別の行・色の割り当て直し・同じ名前の見出しの統合・届かないホストの分け方';
+export const title = 'ホストをまたぐまとめ: 同名の別の行・保存した色のまま・同じ名前の見出しの統合・届かないホストの分け方';
 
 // ホストの ID は中継の ID と同じ形（/^[a-z2-7]{26}$/）。HOST_A < HOST_B（hostId 順の確かめに使う）
 const HOST_A = 'hostazzzzzzzzzzzzzzw6qh4kg';
@@ -15,11 +15,11 @@ const HOST_H = 'hosthzzzzzzzzzzzzzzzzzzzzz';
 export default async function (t) {
   const A = { hostId: HOST_A,
     channels: [{ id: 'c1', name: 'general' }, { id: 'c2', name: 'Ops 10' }],
-    bots: [{ id: 'b1', name: 'あ', createdAt: '2026-01-02T00:00:00Z', color: 1 }, { id: 'plain', plain: true, createdAt: '2026-01-01T00:00:00Z' }],
+    bots: [{ id: 'b1', name: 'あ', createdAt: '2026-01-02T00:00:00Z', color: 3 }, { id: 'plain', plain: true, createdAt: '2026-01-01T00:00:00Z' }],
     statuses: [{ status: 'レビュー待ち', count: 2, icon: 'eye', firstUsedAt: '2026-01-05T00:00:00Z' }, { status: '作業中', count: 1, firstUsedAt: '2026-01-03T00:00:00Z' }] };
   const B = { hostId: HOST_B,
     channels: [{ id: 'c1', name: 'general' }, { id: 'c9', name: 'Ops 2' }],
-    bots: [{ id: 'b1', name: 'い', createdAt: '2026-01-01T12:00:00Z', color: 1 }],
+    bots: [{ id: 'b1', name: 'い', createdAt: '2026-01-01T12:00:00Z', color: 3 }],
     statuses: [{ status: 'レビュー待ち', count: 3, icon: 'flag', firstUsedAt: '2026-01-04T00:00:00Z' }] };
   const off = { hostId: HOST_OFF, unreached: { state: 'offline' } };
 
@@ -33,16 +33,15 @@ export default async function (t) {
     merged.channels.findIndex((c) => c.name === 'Ops 2') < merged.channels.findIndex((c) => c.name === 'Ops 10'));
   t.ok('同名は hostId 順', merged.channels.filter((c) => c.name === 'general').map((c) => c.hostId).join() === `${HOST_A},${HOST_B}`);
 
-  const colored = merged.bots.filter((b) => !b.plain);
-  t.ok('別ホストの bot（同じ元の色 1）が、別の色に割り当て直される', colored.length === 2 && colored[0].color !== colored[1].color,
-    colored.map((b) => `${b.hostId}:${b.color}`).join());
-  t.ok('元の色は hostColor に残る', colored.every((b) => b.hostColor === 1));
-  t.ok('色は 1〜8', colored.every((b) => b.color >= 1 && b.color <= COLOR_COUNT));
-  t.ok('組み込みの bot（plain）は色を割り当て直さない', merged.bots.find((b) => b.plain).color === undefined && !('hostColor' in merged.bots.find((b) => b.plain)));
+  const colorOfBot = (hostId, id) => merged.bots.find((b) => b.hostId === hostId && b.id === id)?.color;
+  t.ok('保存した色が左の一覧の行にそのまま残る（ホストが違っても同じ色は同じ色）', colorOfBot(HOST_A, 'b1') === 3 && colorOfBot(HOST_B, 'b1') === 3,
+    merged.bots.map((b) => `${b.hostId}/${b.id}:${b.color}`).join());
+  t.ok('色を割り当て直さない（hostColor を持たない）', merged.bots.every((b) => !('hostColor' in b)));
+  t.ok('組み込みの bot（plain）は色を持たないまま', merged.bots.find((b) => b.plain).color === undefined);
   t.ok('bot は作った順', merged.bots.map((b) => `${b.hostId}/${b.id}`).join() === `${HOST_A}/plain,${HOST_B}/b1,${HOST_A}/b1`, merged.bots.map((b) => `${b.hostId}/${b.id}`).join());
 
-  const many = mergeHostScoped([{ hostId: HOST_H, bots: Array.from({ length: 10 }, (_, i) => ({ id: `b${String(i).padStart(2, '0')}`, createdAt: i })) }]);
-  t.ok('9 人目からは色が 1 に戻る', many.bots.map((b) => b.color).join() === '1,2,3,4,5,6,7,8,1,2');
+  const many = mergeHostScoped([{ hostId: HOST_H, bots: Array.from({ length: 10 }, (_, i) => ({ id: `b${String(i).padStart(2, '0')}`, createdAt: i, color: 8 - (i % 8) })) }]);
+  t.ok('作った順や人数に関係なく、保存した色のまま', many.bots.map((b) => b.color).join() === '8,7,6,5,4,3,2,1,8,7');
 
   const review = merged.statusHeadings.find((h) => h.name === 'レビュー待ち');
   t.ok('同じ名前の見出しは 1 つ（持っているホストの一覧・件数の合計）', review && review.hosts.join() === `${HOST_A},${HOST_B}` && review.count === 5, JSON.stringify(review));

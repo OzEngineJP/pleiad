@@ -36,9 +36,8 @@ function fakeConnections(backends: Backend[], auth: Record<string, Auth>, extra:
   const fakeStore = (more: Record<string, unknown> = {}) => ({ subscribe: () => () => {}, state: { version: 0 }, openAgent: '', ...more });
   const conn: Record<string, any> = {
     openAgent: '', addOpen: '', logoutAsking: '', loggingOut: new Set<string>(),
-    chatGpt: { status: {}, action: '', error: '', logout: '' },
     connCounts: vi.fn(() => ({ n: 2, fix: 0 })), askConnLists: vi.fn(), askLogout: vi.fn(), toggleAgentConn: vi.fn(),
-    revealAgentConns: vi.fn(), closeAgentConns: vi.fn(), connIsDefault: vi.fn(() => false), chatGptAvailable: vi.fn(() => false),
+    revealAgentConns: vi.fn(), closeAgentConns: vi.fn(), connIsDefault: vi.fn(() => false),
     adding: vi.fn(() => false), login: vi.fn(), setConnDefault: vi.fn(), addEnding: vi.fn(),
     ...extra.conn,
   };

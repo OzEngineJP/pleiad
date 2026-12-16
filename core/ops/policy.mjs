@@ -42,7 +42,7 @@ export const HUMAN_ONLY = Object.freeze({
     // Claude Agent SDK の取得。Anthropic の規約への同意を含むので、人が案内を読んで押す
     'claudeSdkInstall',
     // Pleiad Plus のログイン（外のブラウザー + ループバック + PKCE）とログアウト。アカウントの契約主体なので人だけ
-    'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'chatGptConnection',
+    'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout',
     // Plus のアカウントのプロフィール画像と表示名（同じ組織の人に見える顔と名前）。本人の見た目なので人だけ。リモートの窓（ペアリング済みの端末）からも変えられる
     'plusAvatarSet', 'plusAvatarGoogle', 'plusAvatarDelete', 'plusProfileSet'], settings: ['claudeAccount', 'account'], ops: ['accounts.list', 'accounts.create', 'accounts.rename', 'accounts.remove', 'accounts.login', 'accounts.cancel', 'bots.setAccount', 'bots.routing', 'bots.setRouting', 'accounts.setConnectors', 'accounts.refreshConnectors'] },
   // 新しい会話の接続先の既定（会話の送り先を、人が確かめていない先へ黙って替えない）
@@ -59,7 +59,7 @@ export const HUMAN_ONLY = Object.freeze({
  */
 export const HOST_ONLY_COMMANDS = new Set([
   'setRemoteSettings', 'remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'plusHostRebind',
-  'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'chatGptConnection', 'remotePlusRequestsResume', 'remotePcWorkspaces',
+  'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'remotePlusRequestsResume', 'remotePcWorkspaces',
   'workspaceHosts', 'sharedHostPolicy', 'sharedHostPolicySet',
 ]);
 export const HUMAN_ONLY_COMMANDS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.commands));

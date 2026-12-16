@@ -48,6 +48,7 @@ const ownRow = (key: string, extra: Record<string, unknown> = {}) => ({
 });
 const gridOf = (rows: unknown[], extra: Record<string, unknown> = {}) => ({ agents: ['claude', 'codex'], rows, revision: 'rev1', adopted: true, ...extra });
 const scanOf = (extra: Record<string, unknown> = {}) => ({
+  unifyTargets: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }],
   entries: [], files: [], order: ['PreToolUse', 'PostToolUse'], events: { claude: ['PreToolUse', 'PostToolUse'], codex: ['PreToolUse'] }, ...extra,
 });
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({

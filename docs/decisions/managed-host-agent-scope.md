@@ -9,7 +9,7 @@ enforced_by:
 
 ## 決定
 
-管理下のクラウドのホスト（AGENT_HOST_KIND=cloud）は Pleiad Agent だけを提供する。他社のエージェントは、利用者が選んだ対応 PC のホストで実行する。
+管理下のクラウドホスト（`PLEIAD_KIND=cloud`）では Pleiad Agent だけを提供する。Pleiad Agent はクラウドホスト専用とし、PC では `PLEIAD_BACKENDS` で明示しても登録しない。他社のエージェントは、利用者が選んだ対応 PC のホストで実行する。
 
 ## 理由
 

@@ -14,7 +14,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
-import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
+import { cloudModel, startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
@@ -109,6 +109,8 @@ export default async function (t) {
   await fs.mkdir(work, { recursive: true });
   const fixture = await startPleiadAgentFixture({ token: 'adopt-key' });
   const partial = await startPartialModel();
+  const first = await cloudModel(partial.baseUrl, 'adopt-key');
+  const second = await cloudModel(fixture.model.baseUrl, 'adopt-key');
   const baseEnv = { ...fixture.env, PLEIAD_RUNTIME_ROOT: root, PLEIAD_HANDOVER: 'on' };
   let a = null, b = null, ca = null, cb = null, m1 = null, m2 = null, holderPid = null;
   /** A で始めたターンの途中で update-lock を頼み、A を普通に止め、同じポート・トークンの B を起こして付け直させる */
@@ -140,7 +142,7 @@ export default async function (t) {
 
     // a. モデルの応答の途中
     {
-      const env = { ...baseEnv, PLEIAD_AGENT_BASE_URL: partial.baseUrl };
+      const env = { ...baseEnv, ...first.env };
       a = await startServer({ env, dataDir, timeoutMs: 40_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
@@ -174,7 +176,7 @@ export default async function (t) {
 
     // b. 承認待ちの途中
     {
-      const env = { ...baseEnv, PLEIAD_AGENT_BASE_URL: fixture.env.PLEIAD_AGENT_BASE_URL };
+      const env = { ...baseEnv, ...second.env };
       a = await startServer({ env, dataDir, timeoutMs: 40_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
@@ -221,6 +223,8 @@ export default async function (t) {
       await until(() => !alive(holderPid), 10_000, '保持役が終わる').catch(() => { try { process.kill(holderPid); } catch { /* 既に終わっている */ } });
     }
     await cleanupTestHolder(dataDir, root);
+    await first.close();
+    await second.close();
     await partial.close();
     await fixture.close();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});

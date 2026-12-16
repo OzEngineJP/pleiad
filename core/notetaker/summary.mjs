@@ -127,8 +127,7 @@ export async function createSummary(host, input, { signal, now = Date.now, choic
   const { refs, prompt } = summaryRequest(input);
   const deadline = AbortSignal.timeout(INTERNAL_TIMEOUT_MS);
   const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  const { first, routing, last } = await host.candidates(choice);
-  let remaining = last;
+  const { first, routing } = await host.candidates(choice);
   const slots = host.botSlots;
   const rejected = Object.create(null);
   const attempted = new Set();
@@ -149,7 +148,6 @@ export async function createSummary(host, input, { signal, now = Date.now, choic
     const target = next.target;
     if (!target) {
       if (next.until) hold(next.until);
-      if (remaining) { first.push(remaining); remaining = null; continue; }
       if (failed) throw new SummaryError('upstream');
       throw new SummaryError(limited ? 'limited' : 'unavailable', until);
     }

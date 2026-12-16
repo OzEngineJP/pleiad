@@ -232,7 +232,9 @@ export default async function (t) {
   for (const backend of ["claude", "codex", "internal"]) {
     const ja = agentT("ja", "title." + backend), en = agentT("en", "title." + backend);
     t.ok(backend + ": 一覧の題は会話の言語で短く、日本語は20文字以内、英語は50文字以内の1行",
-      ja.includes("短い日本語のタイトル（20文字以内）を1つ、1行") && en.includes("one short English title of at most 50 characters on one line"));
+      ja.includes("短い日本語のタイトル（20文字以内）だけを返") && en.includes("one short English title of at most 50 characters on one line"));
+    t.ok(backend + ": 題だけを返し、前置き・見出しは付けないと言い切る（モデルが前置きを書かないように）",
+      ja.includes("タイトルそのものの1行") && ja.includes("前置き・見出し") && en.includes("must be the title itself") && en.includes("no preamble"));
     if (backend !== "claude") t.ok(backend + ": タイトル生成はツールを使わない", ja.includes("ツールは使わず") && en.includes("Do not use tools"));
   }
   const dryJa = agentT("ja", "routine.dryRunNote"), dryEn = agentT("en", "routine.dryRunNote");
