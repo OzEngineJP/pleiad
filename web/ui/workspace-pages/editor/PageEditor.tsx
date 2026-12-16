@@ -1172,10 +1172,10 @@ function PagePicker({ anchor, query, pages, mentionNames, close, choosePage, cho
   return <Popover anchor={anchor} role="listbox" label={t('workspacePages.editor.page')} className="wp-actions wp-page-picker" close={close}>
     {pageItems.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.pages')}</div>}
     {pageItems.map(item => { row++; const i = row; return <Button type="button" key={item.id} role="option" aria-selected={i === selected}
-      onPointerMove={() => setIndex(i)} onClick={() => choosePage(item.id)}>{<Icon name="page" />}<span>{item.label}</span></Button>; })}
+      onPointerMove={() => setIndex(i)} onPointerDown={event => event.preventDefault()} onClick={() => choosePage(item.id)}>{<Icon name="page" />}<span>{item.label}</span></Button>; })}
     {people.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.members')}</div>}
     {people.map(item => { row++; const i = row; return <Button type="button" key={item.id} role="option" aria-selected={i === selected}
-      onPointerMove={() => setIndex(i)} onClick={() => chooseMention(item.label)}><Icon name="people" /><span>{item.label}</span></Button>; })}
+      onPointerMove={() => setIndex(i)} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(item.label)}><Icon name="people" /><span>{item.label}</span></Button>; })}
     {!items.length && <p role="status">{t('workspacePages.editor.noPages')}</p>}
   </Popover>;
 }

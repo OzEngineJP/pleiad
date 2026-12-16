@@ -399,12 +399,22 @@ async function runDocs(page, body) {
   await page.keyboard.press('Control+Z');
   await page.waitForFunction(count => document.querySelectorAll('.wp-blocks h2').length === count, before);
   assert.equal(await mine.locator('.wp-editable').first().textContent(), '## ');
+  // Ctrl+Shift+Z converts it again, and Ctrl+Z gives the typed characters back once more
+  await page.keyboard.press('Control+Shift+Z');
+  await page.waitForFunction(count => document.querySelectorAll('.wp-blocks h2').length === count + 1, before);
+  await page.keyboard.press('Control+Z');
+  await page.waitForFunction(count => document.querySelectorAll('.wp-blocks h2').length === count, before);
   await clear();
   await page.keyboard.type('**太字**');
   await mine.locator('strong').waitFor();
   await page.keyboard.press('Control+Z');
   await mine.locator('strong').waitFor({ state: 'detached' });
   await page.waitForFunction(id => document.querySelector(`[data-wp-block="${id}"] .wp-editable`)?.textContent === '**太字**', blockOf);
+  await page.keyboard.press('Control+Shift+Z');
+  await mine.locator('strong').waitFor();
+  assert.equal(await mine.locator('strong').textContent(), '太字');
+  await page.keyboard.press('Control+Z');
+  await mine.locator('strong').waitFor({ state: 'detached' });
 
   // リンク: 選んだ文字に Ctrl+K で小さな窓、URL でリンクが付く。付いたリンクは「URL を開く」「リンクを外す」。選んでいない Ctrl+K はここでは何もしない
   await clear();
