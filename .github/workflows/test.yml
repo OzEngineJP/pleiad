@@ -92,6 +92,13 @@ jobs:
           fi
           npm run lint:doc-refs
           node scripts/lint-index-eol.mjs
+      # 生成物（元から作り直した結果を、置いてあるファイルと比べる検査）の食い違いは、PR と merge_group で毎回確かめる。
+      # 元を変えて生成物を作り直し忘れた変更が main に入ると、main の全統合試験が赤になる（デザイントークンの tokens.css など）。
+      # test-pr は pull_request だけで走るので、merge_group でも走るこの job に置く。どれも 1〜3 秒（合計 10 秒ほど）。
+      # 新しい生成物の検査を足したら、ここの suite 名と、その suite の `export const traits = ['snapshot']` を揃える（test-pr の --also snapshot の側にも入る）
+      - name: Check generated files are in sync
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: node tests/run.mjs --jobs 2 design-tokens mobile-icons ops-surface stopped-ops instruction-snapshot builtin-tool-limits
 
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。

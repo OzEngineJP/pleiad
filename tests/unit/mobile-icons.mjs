@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 export const name = 'mobile-icons';
 export const title = 'モバイルのアイコン: 生成物が SVG と一致・テーマアイコン・暗いスプラッシュの宣言';
+// 生成物（PNG）が SVG からの再生成と食い違えば落ちる。PR の速い検査（test-pr の --also snapshot）に必ず入れる
+export const traits = ['snapshot'];
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = p => fs.readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const RES = 'mobile/android/app/src/main/res';
