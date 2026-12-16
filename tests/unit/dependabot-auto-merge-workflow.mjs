@@ -39,13 +39,16 @@ export default function (t) {
   t.ok('merge commit で自動マージを予約し、予約済みならもう一度かけない',
     enable?.run?.includes('gh pr merge --auto --merge "$PR_URL"') && enable?.run?.includes('autoMergeRequest'),
     enable?.run);
+  t.ok('予約済みかの照会は代入で行い、失敗したら step を落とす（未予約と見なして進まない）',
+    /^enabled=\$\(gh pr view /m.test(enable?.run ?? '') && !/if \[.*\$\(gh pr view/.test(enable?.run ?? '') && /\*\) .*exit 1/.test(enable?.run ?? ''),
+    enable?.run);
   t.ok('PR の URL とトークンは環境変数で渡す', enable?.env?.PR_URL === '${{ github.event.pull_request.html_url }}' && enable?.env?.GH_TOKEN === '${{ github.token }}', JSON.stringify(enable?.env));
 
   const mobile = dependabot.updates.find((u) => u['package-ecosystem'] === 'npm' && u.directory === '/mobile');
   const capacitor = mobile?.groups?.['capacitor-major'];
-  t.ok('/mobile の @capacitor/* の major は capacitor-major グループに入る',
+  t.ok('/mobile の @capacitor/*・@capacitor-mlkit/* の major は capacitor-major グループに入る',
     capacitor?.['applies-to'] === 'version-updates'
-      && capacitor?.patterns?.join(',') === '@capacitor/*'
+      && capacitor?.patterns?.join(',') === '@capacitor/*,@capacitor-mlkit/*'
       && capacitor?.['update-types']?.join(',') === 'major',
     JSON.stringify(capacitor));
   const minor = mobile?.groups?.['npm-minor-patch'];

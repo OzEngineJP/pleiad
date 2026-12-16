@@ -27,8 +27,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
-          if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
-            echo "auto-merge is already enabled"
-          else
-            gh pr merge --auto --merge "$PR_URL"
-          fi
+          # 照会の失敗は step の失敗にする（代入は bash -e で止まる。if の条件の中に置くと失敗が「未予約」に化ける）
+          enabled=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          case "$enabled" in
+            true) echo "auto-merge is already enabled" ;;
+            false) gh pr merge --auto --merge "$PR_URL" ;;
+            *) echo "unexpected auto-merge state: '$enabled'" >&2; exit 1 ;;
+          esac

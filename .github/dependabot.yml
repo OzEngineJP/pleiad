@@ -81,6 +81,7 @@ updates:
         applies-to: version-updates
         patterns:
           - "@capacitor/*"
+          - "@capacitor-mlkit/*"
         update-types:
           - "major"
       npm-minor-patch:

@@ -21,9 +21,42 @@ export function isShippingPath(file) {
   return SHIPPING_FILES.has(rel) || SHIPPING_ROOTS.some((root) => rel.startsWith(root));
 }
 
-export function isPackageManifestOnlyChange(files) {
+/** package.json で「依存の欄」とみなす欄。これ以外（bin・main・build・version・scripts など）が変わると出荷物の変更になる */
+export const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides'];
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+  return JSON.stringify(value);
+}
+
+function withoutDependencyFields(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('not an object');
+  const rest = { ...data };
+  for (const field of DEPENDENCY_FIELDS) delete rest[field];
+  return canonicalJson(rest);
+}
+
+/**
+ * 変更が「依存の欄だけ」か。package-lock.json は免除、package.json は DEPENDENCY_FIELDS を除いた残りが base と head で同じときだけ免除する。
+ * read(file, 'base' | 'head') は中身の文字列を返す（無い・読めないときは null か例外）。読めない・壊れた JSON・追加や削除は免除しない。
+ */
+export function isDependencyOnlyChange(files, read) {
   const relFiles = (files ?? []).map((file) => String(file).replace(/\\/g, '/').replace(/^\.\//, ''));
-  return relFiles.length > 0 && relFiles.every((file) => /(?:^|\/)package(?:-lock)?\.json$/.test(file));
+  if (relFiles.length === 0) return false;
+  return relFiles.every((file) => {
+    if (/(?:^|\/)package-lock\.json$/.test(file)) return true;
+    if (!/(?:^|\/)package\.json$/.test(file)) return false;
+    try {
+      const before = read(file, 'base');
+      const after = read(file, 'head');
+      if (typeof before !== 'string' || typeof after !== 'string') return false;
+      return withoutDependencyFields(before) === withoutDependencyFields(after);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** 断片 1 件の検査。file はエラーの文言に使う名前。 */
