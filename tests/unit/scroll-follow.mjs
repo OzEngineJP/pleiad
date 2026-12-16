@@ -80,6 +80,11 @@ export default async function (t) {
     log2.scrollHeight = 1450;
     fire();
     t.ok("末尾へ戻ればまた付いていく", top === 1050, `top ${top}`);
+    // 読み返している行を保つために scrollTop が前の高さの末尾を越えているときは、末尾へ引き戻さない
+    top = 1300;
+    log2.scrollHeight = 2000;
+    fire();
+    t.ok("位置合わせで進んだ scrollTop を末尾へ引き戻さない", top === 1300, `top ${top}`);
     // 末尾に居ても高さが変わっていなければ（横幅だけの変化）書かない
     writes = 0;
     fire();

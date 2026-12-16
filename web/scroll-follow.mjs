@@ -32,7 +32,7 @@ export function createScrollFollow(log, { canFollow = () => true, atBottom = () 
       scan();
       const wasAway = lastHeight - log.scrollTop - log.clientHeight;
       lastHeight = log.scrollHeight;
-      if (canFollow() && wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
+      if (canFollow() && wasAway >= 0 && wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
     });
     scan();
   }
