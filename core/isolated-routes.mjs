@@ -10,6 +10,7 @@ import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { sendStatus } from './page-listener.mjs';
 import { inspectFile, readBounded } from './file-preview.mjs';
+import { serveRanged } from './ranged-file.mjs';
 import { blobPath, readManifest, sweepVizBlobs, isHash, SWEEP_INTERVAL_MS } from './viz-bundle.mjs';
 import { HTML_SANDBOX, VIZ_SANDBOX, createOnceTokens, isolatedHeaders, previewPolicy } from './preview-policy.mjs';
 import { fileMark, vizMark } from './isolated-origins.mjs';
@@ -47,37 +48,6 @@ export function relativeSegments(rest) {
   return parts;
 }
 
-/**
- * Range ヘッダーを size バイトのファイルに当てる。単一の範囲（bytes=a-b・a-・-n）だけ解く。
- * 返すのは { start, end }（両端を含む）・'unsatisfiable'（416）・null（範囲なし・解けない・複数なので全体を 200 で返す。RFC 9110 は無視してよいとしている）
- */
-export function parseRange(header, size) {
-  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header ?? '').trim());
-  if (!match || (match[1] === '' && match[2] === '') || size === 0) return null;
-  let start, end;
-  if (match[1] === '') {
-    const suffix = Number(match[2]);
-    if (!Number.isSafeInteger(suffix)) return null;
-    if (suffix === 0) return 'unsatisfiable';
-    start = Math.max(0, size - suffix); end = size - 1;
-  } else {
-    start = Number(match[1]); end = match[2] === '' ? Infinity : Number(match[2]);
-    if (!Number.isSafeInteger(start) || (end !== Infinity && !Number.isSafeInteger(end)) || end < start) return null;
-    if (start >= size) return 'unsatisfiable';
-    end = Math.min(end, size - 1);
-  }
-  return { start, end };
-}
-
-/** ファイルの start〜end（両端を含む）だけを流して返す。全体をメモリに読まない。読めなくなったら接続を切る */
-function pipeFile(req, res, file, start, end) {
-  if (req.method === 'HEAD') return res.end();
-  const stream = createReadStream(file, { start, end });
-  stream.on('error', () => res.destroy());
-  res.on('close', () => stream.destroy());
-  stream.pipe(res);
-}
-
 /** HTML の文字コードを決める。UTF-8 として読めれば utf-8、そうでなければ文書の meta charset（あれば）。差し込む橋で 1024 バイトの先読みから外れても化けないように */
 function htmlCharset(body) {
   try { new TextDecoder('utf-8', { fatal: true }).decode(body); return 'utf-8'; } catch {}
@@ -92,10 +62,29 @@ function htmlCharset(body) {
  */
 function withHead(body, inFrame) {
   if (!inFrame) return body;
+  const { before, from } = headSplit(body);
+  return Buffer.concat([before, body.subarray(from)]);
+}
+
+/** 文書の頭（先頭の 4096 バイトまで）から、差し込んだ後の前半（doctype ＋橋）と、元の文書の続きの位置を出す */
+function headSplit(head) {
   // latin1 で読むと 1 バイトが 1 文字になり、文字の位置がそのままバイトの位置になる（UTF-8 の BOM は 3 文字）
-  const doctype = /^(?:\xEF\xBB\xBF)?\s*<!doctype[^>]*>/i.exec(body.subarray(0, 4096).toString('latin1'));
+  const doctype = /^(?:\xEF\xBB\xBF)?\s*<!doctype[^>]*>/i.exec(head.subarray(0, 4096).toString('latin1'));
   const at = doctype ? doctype[0].length : 0;
-  return Buffer.concat([body.subarray(0, at), Buffer.from(VIOLATION_BRIDGE + LINK_BRIDGE + ACTIVITY_BRIDGE, 'utf8'), body.subarray(at)]);
+  return { before: Buffer.concat([head.subarray(0, at), Buffer.from(VIOLATION_BRIDGE + LINK_BRIDGE + ACTIVITY_BRIDGE, 'utf8')]), from: at };
+}
+
+/** 文字の前半（before）・ファイルの from から後ろ・後半（after）の順に流す。大きい入口の HTML を全体を読まずに返す */
+function streamBetween(req, res, { file, size, from = 0, before, after, headers }) {
+  res.writeHead(200, { ...headers, 'content-length': before.length + (size - from) + after.length });
+  if (req.method === 'HEAD') return res.end();
+  res.write(before);
+  if (from >= size) return res.end(after);
+  const stream = createReadStream(file, { start: from, end: size - 1 });
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  stream.on('end', () => res.end(after));
+  stream.pipe(res, { end: false });
 }
 
 /** 枠の中で開いたか（Chrome は Sec-Fetch-Dest を付ける。付けないものは枠として扱い、橋を入れる） */
@@ -153,27 +142,6 @@ export function createIsolatedRoutes(deps = {}) {
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
-  /**
-   * HTML 以外のファイルを、Range に応えて返す（動画・音声の頭出し。Chromium は Range に応えない配り方の動画を頭出しできないものとして扱う）。
-   * 中身はそのまま流す（書き換えない）。size は検査したときの長さで、それより後ろは送らない（途中で伸びても Content-Length を超えない）
-   * validator は If-Range と突き合わせる etag（無ければ If-Range 付きの範囲は全体で返す）
-   */
-  function serveRanged(req, res, { file, size, headers, validator = null }) {
-    const base = { ...headers, 'accept-ranges': 'bytes', 'access-control-expose-headers': 'Content-Range, Accept-Ranges, Content-Length' };
-    const ifRange = req.headers['if-range'];
-    const range = ifRange !== undefined && ifRange !== validator ? null : parseRange(req.headers.range, size);
-    if (range === 'unsatisfiable') {
-      res.writeHead(416, { ...base, 'content-range': `bytes */${size}`, 'content-length': 0 });
-      return res.end();
-    }
-    if (!range) {
-      res.writeHead(200, { ...base, 'content-length': size });
-      return size === 0 ? res.end() : pipeFile(req, res, file, 0, size - 1);
-    }
-    res.writeHead(206, { ...base, 'content-range': `bytes ${range.start}-${range.end}/${size}`, 'content-length': range.end - range.start + 1 });
-    return pipeFile(req, res, file, range.start, range.end);
-  }
-
   async function serveViz(req, res, url, hash, rest) {
     const segments = relativeSegments(rest);
     if (!isHash(hash) || !segments?.length) return sendStatus(req, res, 404, 'not found');
@@ -194,22 +162,40 @@ export function createIsolatedRoutes(deps = {}) {
       return serveRanged(req, res, { file, size: stat.size, validator: etag,
         headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, etag, 'cache-control': 'no-cache' } });
     }
+    const embed = url.searchParams.get('embed');
+    const wrap = content => {
+      const inFrame = embed !== 'tab' && framed(req);
+      const theme = url.searchParams.get('theme');
+      // 別のタブは包みの <title> を付ける（タブの列の題。web/visualize-frame.mjs の isolatedVisualizationUrl）
+      const title = embed === 'tab' ? (url.searchParams.get('title') ?? '').slice(0, 200) : '';
+      return visualizationDocument(content, { theme: ['light', 'dark'].includes(theme) ? theme : '', policy, meta: false, title,
+        resize: inFrame, conversation: embed === 'conversation', activity: embed === 'tab' && framed(req) });
+    };
+    const embedded = ['conversation', 'panel', 'tab'].includes(embed);
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat?.isFile()) return sendStatus(req, res, 404, 'not found');
+    // 大きい入口（文字の上限 8 MiB を超えるもの。可視化の入口は 500 MB まで置ける）は全体を読まない。
+    // 包みの前半と後半の間に原本を流す（可視化の入口は保存のときに UTF-8 を確かめてある）
+    if (stat.size > TEXT_LIMIT) {
+      const handle = await fs.open(file, 'r').catch(() => null);
+      if (!handle) return sendStatus(req, res, 404, 'not found');
+      const head = Buffer.alloc(Math.min(4096, stat.size));
+      try { await handle.read(head, 0, head.length, 0); } finally { await handle.close(); }
+      const mark = '\u0000pleiad-entry\u0000';
+      const [before, after] = embedded ? wrap(mark).split(mark) : [null, ''];
+      const split = embedded ? { before: Buffer.from(before, 'utf8'), from: 0 } : framed(req) ? headSplit(head) : { before: Buffer.alloc(0), from: 0 };
+      const charset = embedded ? 'utf-8' : /<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]{1,40})/i.exec(head.toString('latin1'))?.[1] ?? 'utf-8';
+      return streamBetween(req, res, { file, size: stat.size, ...split, after: Buffer.from(after, 'utf8'),
+        headers: { ...security, 'content-type': `text/html; charset=${charset}`, 'cache-control': 'no-store' } });
+    }
     const raw = await fs.readFile(file).catch(() => null);
     if (!raw) return sendStatus(req, res, 404, 'not found');
-    const embed = url.searchParams.get('embed');
     let body = null;
-    if (['conversation', 'panel', 'tab'].includes(embed)) {
+    if (embedded) {
       // 入口の HTML。会話の枠の srcdoc と同じ包み。CSP はヘッダーが持つので meta は書かない
       let content = null;
       try { content = new TextDecoder('utf-8', { fatal: true }).decode(raw); } catch {}
-      if (content !== null) {
-        const inFrame = embed !== 'tab' && framed(req);
-        const theme = url.searchParams.get('theme');
-        // 別のタブは包みの <title> を付ける（タブの列の題。web/visualize-frame.mjs の isolatedVisualizationUrl）
-        const title = embed === 'tab' ? (url.searchParams.get('title') ?? '').slice(0, 200) : '';
-        body = Buffer.from(visualizationDocument(content, { theme: ['light', 'dark'].includes(theme) ? theme : '', policy, meta: false, title,
-          resize: inFrame, conversation: embed === 'conversation', activity: embed === 'tab' && framed(req) }), 'utf8');
-      }
+      if (content !== null) body = Buffer.from(wrap(content), 'utf8');
     }
     const charset = body ? 'utf-8' : htmlCharset(raw);
     body ??= withHead(raw, framed(req));

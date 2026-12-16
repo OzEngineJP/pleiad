@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { inspectFile, readBounded } from './file-preview.mjs';
+import { PRESENT_MAX_BYTES } from './present-file.mjs';
 
 export const BLOB_DIR = 'viz-blobs';
 /** 起動の片付けを続けてしない間隔。片付けは記録のファイルを全部読むので、起動のたびにはしない（記録が増えるほど重くなる） */
@@ -48,14 +49,14 @@ async function writeBlob(dir, hash, body) {
   }
 }
 
-/** 目録の中身（{ 相対パス: { sha256, size, body } }）から束を書き、記録の行に持つ形を返す */
+/** 目録の中身（{ 相対パス: { sha256, size, body } }）から束を書き、記録の行に持つ形を返す。body の無いもの（写し終えた入口）は書かない */
 async function writeBundle(dataDir, entries, { entry, htmlOnly, reason }) {
   const dir = blobDir(dataDir);
   await fs.mkdir(dir, { recursive: true });
   const files = Object.fromEntries(Object.entries(entries).map(([rel, file]) => [rel, file.sha256]));
   const manifest = manifestText(files);
   const hash = sha256(manifest);
-  for (const file of Object.values(entries)) await writeBlob(dir, file.sha256, file.body);
+  for (const file of Object.values(entries)) if (file.body) await writeBlob(dir, file.sha256, file.body);
   await writeBlob(dir, hash, manifest);
   return {
     hash, entry, htmlOnly,
@@ -72,15 +73,17 @@ export function entryName(file) {
 }
 
 /**
- * HTML だけの束（上限を超えたとき・前の版の記録）。reason: too-many-files | too-large | file-too-large | legacy
+ * HTML だけの束（上限を超えたとき・前の版の記録）。reason: too-many-files | too-large | file-too-large | legacy | unreadable
+ * 入口は body（文字・Buffer）か、写し終えた stored（core/present-file.mjs の storeOriginal の返り { sha256, size }）
  */
-export async function htmlOnlyBundle(dataDir, { entry, body, reason }) {
+export async function htmlOnlyBundle(dataDir, { entry, body, stored = null, reason }) {
+  if (stored) return writeBundle(dataDir, { [entry]: { sha256: stored.sha256, size: stored.size, body: null } }, { entry, htmlOnly: true, reason });
   const buffer = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
   return writeBundle(dataDir, { [entry]: { sha256: sha256(buffer), size: buffer.length, body: buffer } }, { entry, htmlOnly: true, reason });
 }
 
-/** フォルダーの下を歩いて、束に入れるファイル（相対パス・実体）を集める。上限を超えたら理由を返す */
-async function walk(root, limits) {
+/** フォルダーの下を歩いて、束に入れるファイル（相対パス・実体）を集める。上限を超えたら理由を返す。skip（入口）は数えない */
+async function walk(root, limits, skip = null) {
   const found = [];
   let bytes = 0, dirs = 0;
   const queue = [''];
@@ -97,7 +100,7 @@ async function walk(root, limits) {
       if (dirent.isSymbolicLink()) continue;
       const rel = relDir ? `${relDir}/${dirent.name}` : dirent.name;
       if (dirent.isDirectory()) { queue.push(rel); continue; }
-      if (!dirent.isFile()) continue;
+      if (!dirent.isFile() || rel === skip) continue;
       const stat = await fs.stat(path.join(root, rel)).catch(() => null);
       if (!stat) continue;
       if (stat.size > limits.file) return { reason: 'file-too-large' };
@@ -117,20 +120,22 @@ const insideRoot = (root, file) => {
 };
 
 /**
- * 可視化の束を集めて書く。file は visualize の参照が指す HTML（prepareVisualization が読んだもの）、
- * entryBody はその中身（会話の行の content と同じもの。入口はこれを使い、読み直さない）。
+ * 可視化の束を集めて書く。file は visualize の参照が指す HTML、stored はその入口を写した原本
+ * （prepareVisualization が core/present-file.mjs の storeOriginal で写したもの { sha256, size }。入口は読み直さない）。
+ * 入口は 500 MB まで置ける。同じフォルダーの下の関連ファイルの自動の収集は、今までの上限（limits。入口は数えない）のまま。
+ * 入口と関連ファイルの合計が total を超えたら HTML だけの束（too-large）。
  * 1 つずつ の検査（inspectFile）をかけ、通らないファイルは束に入れない。
  */
-export async function collectBundle(file, access, { dataDir, entryBody, limits = BUNDLE_LIMITS }) {
+export async function collectBundle(file, access, { dataDir, stored, limits = BUNDLE_LIMITS, total = PRESENT_MAX_BYTES }) {
   const { file: real } = await inspectFile(file, access);
   const root = path.dirname(real);
   const entry = entryName(real);
-  const body = Buffer.isBuffer(entryBody) ? entryBody : Buffer.from(String(entryBody), 'utf8');
-  const walked = await walk(root, limits);
-  if (walked.reason) return htmlOnlyBundle(dataDir, { entry, body, reason: walked.reason });
-  const entries = { [entry]: { sha256: sha256(body), size: body.length, body } };
+  const walked = await walk(root, limits, entry);
+  const related = walked.found?.reduce((sum, item) => sum + item.size, 0) ?? 0;
+  const reason = walked.reason ?? (stored.size + related > total ? 'too-large' : null);
+  if (reason) return htmlOnlyBundle(dataDir, { entry, stored, reason });
+  const entries = { [entry]: { sha256: stored.sha256, size: stored.size, body: null } };
   for (const { rel } of walked.found) {
-    if (rel === entry) continue;
     try {
       const checked = await inspectFile(path.join(root, ...rel.split('/')), access);
       if (!checked.stat.isFile() || !insideRoot(root, checked.file)) continue;
@@ -141,11 +146,25 @@ export async function collectBundle(file, access, { dataDir, entryBody, limits =
   return writeBundle(dataDir, entries, { entry, htmlOnly: false });
 }
 
-/** 束の目録（{ 相対パス: sha256 }）。名前と中身のハッシュが合わなければ null */
-export async function readManifest(dataDir, hash) {
+/**
+ * 目録の大きさの上限。目録は 201 件 × パス 1,024 字ほどで収まる。同じ置き場の大きい原本（500 MB まで）を目録と取り違えて丸ごと読まない
+ */
+const MANIFEST_MAX_BYTES = 1024 * 1024;
+
+/**
+ * 束の目録（{ 相対パス: sha256 }）。名前と中身のハッシュが合わない・目録の形でない・目録より大きいものは null。
+ * strict: 読めなかった（無い以外の失敗）ときは null でなく 'unreadable'（片付けが消すのを見送る）
+ */
+export async function readManifest(dataDir, hash, { strict = false } = {}) {
   if (!isHash(hash)) return null;
-  const raw = await fs.readFile(path.join(blobDir(dataDir), hash)).catch(() => null);
-  if (!raw || sha256(raw) !== hash) return null;
+  const file = path.join(blobDir(dataDir), hash);
+  let raw;
+  try {
+    const stat = await fs.stat(file);
+    if (!stat.isFile() || stat.size > MANIFEST_MAX_BYTES) return null;
+    raw = await fs.readFile(file);
+  } catch (error) { return strict && error.code !== 'ENOENT' ? 'unreadable' : null; }
+  if (sha256(raw) !== hash) return null;
   try {
     const parsed = JSON.parse(raw.toString('utf8'));
     return parsed?.v === 1 && parsed.files && typeof parsed.files === 'object' ? parsed.files : null;
@@ -216,15 +235,18 @@ export async function sweepVizBlobs({ dataDir, graceMs = 60 * 60 * 1000, now = D
   const present = new Map(names.filter(isHash).map(name => [name, name]));
   const referenced = await referencedHashes(dataDir, present);
   if (!referenced) { log('viz-blobs: sweep skipped (records unreadable)'); return { removed: 0, kept: names.length }; }
+  // 記録が指す名前には、目録と、提示の原本（core/present-file.mjs。記録の file.sha256）がある。目録より大きいものは目録として読まない
   for (const hash of [...referenced]) {
-    const files = await readManifest(dataDir, hash);
+    const files = await readManifest(dataDir, hash, { strict: true });
+    if (files === 'unreadable') { log('viz-blobs: sweep skipped (manifest unreadable)'); return { removed: 0, kept: names.length }; }
     for (const sha of Object.values(files ?? {})) if (isHash(sha)) referenced.add(sha);
   }
   let removed = 0, kept = 0;
   for (const name of names) {
     const stat = await fs.stat(path.join(dir, name)).catch(() => null);
     if (!stat) continue;
-    const blob = isHash(name), temp = /^[0-9a-f]{64}\.[0-9a-f]{12}\.tmp$/.test(name);
+    // 一時ファイル: 束の中身の書きかけ（<sha256>.<12 桁>.tmp）と、原本の写しかけ（copy.<12 桁>.tmp）
+    const blob = isHash(name), temp = /^(?:[0-9a-f]{64}|copy)\.[0-9a-f]{12}\.tmp$/.test(name);
     if ((!blob && !temp) || (blob && referenced.has(name)) || now() - stat.mtimeMs < graceMs) { kept++; continue; }
     await fs.rm(path.join(dir, name), { force: true }).then(() => { removed++; }, () => { kept++; });
   }

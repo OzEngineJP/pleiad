@@ -2,9 +2,12 @@
 // loadSession は大きい本文（lazy の印）を運ばない。画面は印のままカードの枠だけを描き、枠がスクロールの面に近づいたら
 // GET /present-body から本文を取る（記録は追記だけで本文は変わらないので、サーバーは長く覚えさせる。2 回目からは HTTP の覚えから出る）。
 // 印を持つ提示は { …, lazy: { i: 提示の通し番号, content?: 長さ, dataUri?: 長さ, sessionId } }（sessionId は描く側が足す）。
+// 新しい提示は本文を記録に載せず、原本の情報（file）と提示の id を持つ。原本は GET /present-body?sessionId&id（範囲で読める）か、
+// ホストのファイルなら /local-file?path から取る（presentFileUrl）。
 // 持っている提示（state.presents）は書き換えない。取った本文は、描いたカードの中だけで使う
 
-import { fetchHostMedia, hostMediaTarget } from "./host-media.mjs";
+import { download } from "./file-actions.mjs";
+import { fetchHostMedia, hostDownloadUrl, hostMediaTarget } from "./host-media.mjs";
 
 /** 本文を取る URL。field は "content"（HTML・文字）か "dataUri"（画像。<img src> が直に読める） */
 export function presentBodyUrl(ev, field) {
@@ -15,6 +18,75 @@ export function presentBodyUrl(ev, field) {
 
 /** 本文が印のまま（取りに行く必要がある）か */
 export const isLazy = (ev, field) => Boolean(ev?.lazy && ev.lazy[field] !== undefined && ev.lazy.sessionId);
+
+/**
+ * 描く側が、本文・原本を取りに行く会話の id を足す（記録の提示は会話の id を持たない）。印（lazy）か原本の情報（file）を持つ提示だけ。
+ * 足した先は lazy.sessionId（原本だけの提示は { sessionId } だけの lazy になる。isLazy は本文の長さを見るので本文の印にはならない）
+ */
+export function withPresentSession(p, sessionId) {
+  if (!p || !sessionId || (!p.lazy && !presentFileInfo(p))) return p;
+  return { ...p, lazy: { ...p.lazy, sessionId } };
+}
+
+/** 本文・原本を取りに行く会話の id（描く側が足した lazy.sessionId か、ライブのイベントの sessionId） */
+export const presentSession = (ev) => ev?.lazy?.sessionId ?? ev?.sessionId ?? null;
+
+/**
+ * 提示の原本の情報（記録の file。core/present-file.mjs）。持たない提示（古い記録・原本の無い提示）は null。
+ * タイムラインの表示の判定はこれを読む: { name, mime, type, size, sha256?, store, mtimeMs?, pixels?: { width, height }, tooLarge? }
+ *   type  image | html | markdown | code | text | table | pdf | video | audio | other
+ *   store blob（Pleiad が写した原本）| upload（添付の置き場）| path（ホストのファイル。今の中身）
+ *   tooLarge 500,000,000 バイトを超えた（保存していない。画面は［保存］だけ）
+ */
+export function presentFileInfo(ev) {
+  const file = ev?.file;
+  return file && typeof file === "object" && typeof file.store === "string" && Number.isFinite(file.size) ? file : null;
+}
+
+/**
+ * 原本の URL（GET・HEAD・範囲を受ける）。写した原本・添付は /present-body?sessionId&id、ホストのファイル（path）は /local-file?path。
+ * 会話の id か提示の id が無ければ null。download は保存用（content-disposition: attachment）
+ */
+export function presentFileUrl(ev, { download = false } = {}) {
+  const file = presentFileInfo(ev);
+  const sessionId = presentSession(ev);
+  if (!file) return null;
+  if (file.store === "path") {
+    if (!ev.path) return null;
+    const query = new URLSearchParams({ path: ev.path });
+    if (download) query.set("download", "1");
+    if (sessionId) query.set("sessionId", sessionId);
+    return `/local-file?${query}`;
+  }
+  if (!ev.id || !sessionId) return null;
+  const query = new URLSearchParams({ sessionId, id: ev.id });
+  if (download) query.set("download", "1");
+  return `/present-body?${query}`;
+}
+
+// 押すまで原本を取らない大きさ（タイムラインの判定が入るまでの仮）。今までの記録が本文を載せられた上限（8 MiB。core/history.mjs）と、
+// 画像をパスから読めた上限（32 MiB。以前の /local-file）に合わせ、今までどおりに見えるものは今までどおりに見せる
+const PRESS_BYTES = { image: 32 * 1024 * 1024 };
+const PRESS_BYTES_DEFAULT = 8 * 1024 * 1024;
+
+/** 原本を押すまで取らないか（大きい・上限を超えて保存していない）。原本の情報の無い提示は false */
+export function needsPress(ev) {
+  const file = presentFileInfo(ev);
+  if (!file) return false;
+  return Boolean(file.tooLarge) || file.size > (PRESS_BYTES[file.type] ?? PRESS_BYTES_DEFAULT);
+}
+
+/** 原本を保存する（人が押した操作）。ほかのホストの会話のものは、その会話のホストの口から取ってから保存する（web/host-media.mjs） */
+export async function savePresentFile(ev) {
+  const url = presentFileUrl(ev, { download: true });
+  if (!url) return false;
+  const scope = { hostId: ev.mediaHost ?? null, sessionId: presentSession(ev) };
+  let href = url, release = null;
+  if (hostMediaTarget(url, scope)) ({ url: href, release } = await hostDownloadUrl(url, scope));
+  download(href, presentFileInfo(ev).name || "file");
+  if (release) setTimeout(release, 60_000);
+  return true;
+}
 
 const KEEP = 6;
 const bodies = new Map();

@@ -1,5 +1,6 @@
 import { el } from '../dom.mjs';
 import { savedEvent } from '../saved-text.mjs';
+import { withPresentSession } from '../present-lazy.mjs';
 import { paintHistoryBoundaries } from '../history-boundaries.mjs';
 import { createClosedQuestions } from '../history-closed-questions.mjs';
 import { t } from '../i18n.mjs';
@@ -38,10 +39,9 @@ export function createHistoryBoundaries(dependencies) {
     return m;
   }
 
-  /** 画面に描く提示。本文が印のままの提示には、本文を取る URL が使う会話の id を足す */
+  /** 画面に描く提示。本文が印のままの提示・原本の情報を持つ提示には、本文・原本を取る URL が使う会話の id を足す */
   function paintable(p) {
-    const e = savedEvent(p);
-    return p?.lazy ? { ...e, lazy: { ...p.lazy, sessionId: state.current } } : e;
+    return withPresentSession(savedEvent(p), state.current);
   }
 
   function paintCompactions() {

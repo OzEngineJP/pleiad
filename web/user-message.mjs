@@ -14,7 +14,7 @@ import { ATTACHMENT_LINE, normalizeAttachmentPath } from './timeline.mjs';
 import { openAttachmentList } from './attachment-list.mjs';
 import { mountFold } from './fold.mjs';
 import { pendingImageHtml, hydrateFrames } from './attachment-frame.mjs';
-import { isLazy, presentBodyUrl } from './present-lazy.mjs';
+import { isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl } from './present-lazy.mjs';
 import { setHostHtml } from './md-decorations.mjs';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -31,6 +31,8 @@ export const attachmentName = p =>
 /** 画像の src。画像でない・載せられない（大きすぎて中身を外した）ものは、ホストが配る /local-file か null */
 export function attachmentImageSrc(p) {
   if (p?.kind !== 'image') return null;
+  // 原本の情報を持つ添付（新しい記録）は原本の URL を直に読む。大きいものは札にする（押すと右パネルで開く）
+  if (presentFileInfo(p)) return needsPress(p) ? null : presentImg(presentFileUrl(p) ?? p.path);
   // 本文が印のままの添付は、<img> が本文の URL を直に読む
   return presentImg(isLazy(p, 'dataUri') ? presentBodyUrl(p, 'dataUri') : p.dataUri ?? p.path);
 }

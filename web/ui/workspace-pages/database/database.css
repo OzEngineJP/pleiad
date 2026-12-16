@@ -387,6 +387,8 @@
 .workspace-db-popover :is(.workspace-db-action, .workspace-db-primary) { justify-self: start; }
 .workspace-db-popover .workspace-db-menu .workspace-db-action { justify-self: stretch; }
 .workspace-db-options { max-block-size: min(14rem, 35dvh); overflow: auto; }
+/* A cell's list keeps the height of the whole list while it is searched, so "すべて外す" below it stays where it is */
+.workspace-db-options[data-reserve] { min-block-size: min(calc(var(--db-options, 1) * 2rem), 14rem, 35dvh); align-content: start; }
 .workspace-db-inline { display: flex; align-items: center; gap: var(--sp-1); min-inline-size: 0; }
 .workspace-db-inline button { white-space: normal; }
 /* One option with its "…" (name, colour, place, delete): the pill or choice first, the button at the end */
@@ -395,6 +397,19 @@
 .workspace-db-option > :first-child { flex: 0 1 auto; min-inline-size: 0; margin-inline-end: auto; }
 .workspace-db-option > label:first-child { flex: 1 1 auto; }
 .workspace-db-choice-list > button, .workspace-db-options > .workspace-db-create { justify-self: start; }
+/* A select or multi-select cell: rows of pills, ✓ on the chosen, the highlighted row follows the arrow keys. A row's "…" shows when it is touched or focused (always on touch screens) */
+.workspace-db-cell-options { gap: 0; }
+.workspace-db-cell-options .workspace-db-option, .workspace-db-cell-options > .workspace-db-cell-option { border-radius: var(--r-s); padding-inline: var(--sp-1); }
+.workspace-db-cell-options .workspace-db-option:has([data-active]), .workspace-db-cell-options > .workspace-db-cell-option[data-active] { background: var(--surface-hover); }
+/* The row carries the highlight, not the option inside it (the shared selected style would colour and embolden it) */
+.workspace-db .workspace-db-cell-option { background: none; color: inherit; font-weight: inherit; }
+.workspace-db-cell-options .workspace-db-option:has([data-active]) .workspace-db-pill, .workspace-db-cell-options > .workspace-db-cell-option[data-active] .workspace-db-pill { background: none; }
+.workspace-db-cell-option { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 2rem; cursor: pointer; }
+.workspace-db-cell-options .workspace-db-option > .workspace-db-cell-option { flex: 1 1 auto; }
+.workspace-db-cell-mark { flex: none; inline-size: 1em; text-align: center; color: var(--ink-weak); }
+.workspace-db-cell-options .workspace-db-option > :not(:first-child) { opacity: 0; }
+.workspace-db-cell-options .workspace-db-option:is(:hover, :focus-within) > :not(:first-child), .workspace-db-cell-options .workspace-db-option > [aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .workspace-db-cell-options .workspace-db-option > :not(:first-child) { opacity: 1; } }
 /* Emptying a value: a text button, as the shared .btn (a surface only on hover) */
 .workspace-db .workspace-db-clear {
   justify-self: start;
@@ -855,3 +870,65 @@ body:has(.wp-right-pane-shell[data-window-full] .wp-right-pane-row) .shared-popo
   .workspace-db :is(.workspace-db-row-actions, .workspace-db-column-box .workspace-db-reorder-handle) { transition: none; }
   .workspace-db :is(.workspace-db-table-row[data-level], .workspace-db-list li[data-level]) { animation: none; }
 }
+
+/* 表の編集（セル・列・行）。タイトル列は横にスクロールしても左に残り、下の「＋ 新規ページ」も左に残る */
+.workspace-db .workspace-db-table[data-handle] { --db-lead: 32px; }
+.workspace-db .workspace-db-table { --db-lead: 0px; }
+.workspace-db .workspace-db-table :is(th[data-column-id="title"], td[data-column-id="title"]) {
+  position: sticky; inset-inline-start: var(--db-lead); z-index: 2;
+}
+.workspace-db .workspace-db-table :is(thead th:first-child:not([data-column-id]), td.workspace-db-row-order) {
+  position: sticky; inset-inline-start: 0; z-index: 3;
+}
+.workspace-db .workspace-db-table thead :is(th[data-column-id="title"], th:first-child:not([data-column-id])) { background: var(--surface-3); }
+.workspace-db .workspace-db-table tbody :is(td[data-column-id="title"], td.workspace-db-row-order) { background: var(--surface-row, var(--surface-1)); }
+.workspace-db .workspace-db-table tbody tr:nth-child(even) :is(td[data-column-id="title"], td.workspace-db-row-order) { background: var(--surface-row, var(--surface-1)); }
+.workspace-db .workspace-db-table tfoot td > .workspace-db-action { position: sticky; inset-inline-start: calc(var(--db-lead) + var(--sp-2)); z-index: 2; }
+.workspace-db .workspace-db-scroll { --db-lead: 0px; scroll-padding-inline-start: calc(var(--db-lead) + var(--db-title-w, 0px)); }
+.workspace-db .workspace-db-scroll:has(> .workspace-db-table[data-handle]) { --db-lead: 32px; }
+/* 消した行・列は 200ms ease で高さ・幅が 0 まで縮み、戻すときは逆に広がる（動きを減らす設定では 0ms） */
+@keyframes workspace-db-row-collapse { from { max-block-size: var(--db-row-h, 3rem); } to { max-block-size: 0; min-block-size: 0; } }
+@keyframes workspace-db-row-expand { from { max-block-size: 0; min-block-size: 0; } to { max-block-size: var(--db-row-h, 3rem); } }
+@keyframes workspace-db-col-collapse { from { width: var(--db-col-w); } to { width: 0; } }
+@keyframes workspace-db-col-expand { from { width: 0; } to { width: var(--db-col-w); } }
+@keyframes workspace-db-head-collapse { from { max-inline-size: var(--db-col-w); } to { max-inline-size: 0; } }
+@keyframes workspace-db-head-expand { from { max-inline-size: 0; } to { max-inline-size: var(--db-col-w); } }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-motion] > td > * { overflow: hidden; display: block; }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-motion="leaving"] > td > * { animation: workspace-db-row-collapse var(--dur-collapse) ease forwards; }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-motion="entering"] > td > * { animation: workspace-db-row-expand var(--dur-collapse) ease; }
+.workspace-db .workspace-db-table col[data-motion="leaving"] { animation: workspace-db-col-collapse var(--dur-collapse) ease forwards; }
+.workspace-db .workspace-db-table col[data-motion="entering"] { animation: workspace-db-col-expand var(--dur-collapse) ease; }
+.workspace-db .workspace-db-table :is(th, td)[data-motion] { overflow: hidden; }
+/* The heading's content has its own width: without this the column stops shrinking where its name stops fitting */
+.workspace-db .workspace-db-table th[data-motion] > * { overflow: hidden; }
+.workspace-db .workspace-db-table th[data-motion="leaving"] > * { animation: workspace-db-head-collapse var(--dur-collapse) ease forwards; }
+.workspace-db .workspace-db-table th[data-motion="entering"] > * { animation: workspace-db-head-expand var(--dur-collapse) ease; }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-motion="leaving"] { pointer-events: none; }
+/* 行の ⠿ はいつも見える（薄く）。行に触れている間・フォーカスがある間は濃くなる */
+.workspace-db .workspace-db-row-order .workspace-db-reorder-handle { opacity: .35; }
+/* セルの枠: フォーカスのあるセルは 2px の青い枠 */
+.workspace-db .workspace-db-table .workspace-db-cell:focus-visible { outline: 2px solid var(--line-blue); outline-offset: -2px; border-radius: 0; }
+.workspace-db .workspace-db-table .workspace-db-cell:hover { background: var(--surface-hover); }
+.workspace-db .workspace-db-table input.workspace-db-cell-input {
+  inline-size: 100%; min-block-size: var(--hit); padding-inline: var(--table-pad-x, var(--sp-2));
+  border: 0; border-radius: 0; outline: 2px solid var(--line-blue); outline-offset: -2px; background: var(--surface-1); color: var(--ink); font: inherit;
+}
+.workspace-db .workspace-db-table td:has(> .workspace-db-cell[role="checkbox"]) { text-align: start; }
+/* 列の境界のつまみ: 触れたときだけ 2px の青い線 */
+.workspace-db .workspace-db-resize span { inline-size: 0; block-size: 100%; outline: 1px solid transparent; transition: outline-color var(--dur-fast) var(--ease-out); }
+.workspace-db .workspace-db-resize[data-active] { z-index: 6; }
+.workspace-db .workspace-db-resize[data-active] span { align-self: start; block-size: var(--db-table-h, 100%); outline-color: var(--line-blue); }
+.workspace-db .workspace-db-resize:is(:hover, :focus-visible, :active) span { outline-color: var(--line-blue); }
+/* 行の間の挿入ボタンは、左に残る列（タイトル・⠿）より前に出す */
+.workspace-db .workspace-db-table .workspace-db-insert > td { z-index: 4; }
+/* 幅のせまい画面では、タイトル列は左に残さない（残すと、ほかの列を見る幅が足りなくなる） */
+@media (max-width: 640px) {
+  .workspace-db .workspace-db-table :is(th[data-column-id="title"], td[data-column-id="title"], thead th:first-child:not([data-column-id]), td.workspace-db-row-order) { position: static; }
+  .workspace-db .workspace-db-table tfoot td > .workspace-db-action { position: static; }
+}
+
+.workspace-db .workspace-db-cell-check{display:block;margin:0 var(--table-pad-x, var(--sp-2));inline-size:1.1rem;block-size:1.1rem;min-block-size:0;cursor:pointer}
+/* The column menu: the column's kind icon sits at the left of the name field (the menu's title, laid over the field), and the kind in weak text beside 「種類」 */
+.pop.menu.workspace-db-colmenu > .head { position: absolute; inset-block-start: .625rem; inset-inline-start: 1.125rem; display: flex; align-items: center; block-size: 1.875rem; padding: 0; color: var(--ink-weak); pointer-events: none; }
+.pop.menu.workspace-db-colmenu input.field { padding-inline-start: 2rem; }
+.pop.menu.workspace-db-colmenu .li .hint { font-family: inherit; letter-spacing: 0; }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { relocatedPath } from './paths.cjs';
 import { fileReference } from '../web/file-reference.mjs';
 import { t } from './i18n.mjs';
+import { PRESENT_MAX_BYTES, imagePixels } from './present-file.mjs';
 
 const TEXT_LIMIT = 8 * 1024 * 1024;
 export const FILE_LIMIT = 32 * 1024 * 1024;
@@ -171,7 +172,12 @@ export async function listTreeFolder(requested, { access, offset = 0 } = {}) {
   return { path: dir, ...await listEntries(dir, access, { offset: start }) };
 }
 
-export async function readPreview(requested, roots, { access, resource = false } = {}) {
+/**
+ * originals: 本体の画面（/file-preview）。画像（SVG 以外）と PDF は中身を Base64 で JSON に入れず、情報だけ返す。
+ * 画面は /local-file から範囲で読む（core/local-files.mjs の serveLocalFile）。表示の上限は 500MB、保存は大きさによらずできる。
+ * ページ（core/pages-routes.mjs）は今までどおり中身を入れて返す（originals を渡さない）
+ */
+export async function readPreview(requested, roots, { access, resource = false, originals = false } = {}) {
   const { file, stat } = await inspectFile(requested, access);
   // Roots select the tree shown beside the preview; they never grant access.
   const resolvedRoots = resource ? [] : await Promise.all(roots.filter(Boolean).map(async root => {
@@ -225,8 +231,13 @@ export async function readPreview(requested, roots, { access, resource = false }
   }
 
   const ext = path.extname(file).toLowerCase();
-  const result = { path:file, name:path.basename(file), size:stat.size, modifiedAt:stat.mtime.toISOString(), fetchedAt:new Date().toISOString(), downloadable:stat.size <= FILE_LIMIT, tree };
+  const result = { path:file, name:path.basename(file), size:stat.size, modifiedAt:stat.mtime.toISOString(), fetchedAt:new Date().toISOString(), downloadable:originals || stat.size <= FILE_LIMIT, tree };
   const mime = IMAGES[ext] || (ext === '.pdf' ? 'application/pdf' : null);
+  if (originals && !resource && mime && ext !== '.svg') {
+    if (stat.size > PRESENT_MAX_BYTES) return { ...result, kind:'unsupported', reason:t('filePreview.overLimitDownload', { mb: PRESENT_MAX_BYTES / 1e6 }) };
+    const pixels = ext === '.pdf' ? null : await imagePixels(file);
+    return { ...result, kind:ext === '.pdf' ? 'pdf' : 'image', mime, ...(pixels ? { pixels } : {}) };
+  }
   const textLike = TEXT.has(ext.slice(1)) || (!ext && TEXT.has(path.basename(file).toLowerCase()));
   const limit = resource ? (mime ? 4 * 1024 * 1024 : 512 * 1024) : mime ? FILE_LIMIT : TEXT_LIMIT;
   // i18n-dynamic: filePreview.overLimit

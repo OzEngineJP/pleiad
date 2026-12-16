@@ -14,6 +14,7 @@ import { createIsolatedRoutes } from '../../core/isolated-routes.mjs';
 import { startIsolatedServer } from '../../core/isolated-server.mjs';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { collectBundle } from '../../core/viz-bundle.mjs';
+import { storeOriginal } from '../../core/present-file.mjs';
 
 const require = createRequire(import.meta.url);
 const playwright = process.env.VISUALIZE_CARD_MOUSE_PLAYWRIGHT_PACKAGE
@@ -35,7 +36,7 @@ try {
   const entryHtml = `<!doctype html><html><body style="margin:0"><h1 id="title">chart</h1><a href="#part">Part</a><div id="part" style="height:300px;background:#3c4a9e"></div></body></html>`;
   const entry = path.join(work, 'chart.html');
   await fs.writeFile(entry, entryHtml);
-  const bundle = await collectBundle(entry, { dataDir }, { dataDir, entryBody: entryHtml });
+  const bundle = await collectBundle(entry, { dataDir }, { dataDir, stored: await storeOriginal(dataDir, entry, { utf8: true }) });
   const routes = createIsolatedRoutes({
     dataDir, store: { getPrefs: async () => ({}) }, htmlKeys: createHtmlKeys(), fileAccessFor: () => ({ dataDir }), sweepDelayMs: null,
   });
