@@ -517,6 +517,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     // requestId があれば、同じ要求の再送を Plus が 1 回の削除として扱う（ページの移動が、途中で止まった削除をやり直すのに使う）
     deletePage: bound(({ id, ifRevision, requestId }, { send }) => send('deletePage', { id, ifRevision, ...(requestId && { requestId }) })),
     restorePage: bound(({ deletionId }, { send }) => send('restorePage', { deletionId })),
+    purgeTrash: bound(({ deletionId }, { send }) => send('purgeTrash', { deletionId })),
     resolveComment: bound((input, { send }) => send('resolveComment', input)),
     // 読む（書く操作と同じ組み立ての中で、コメントの本文の位置・自分の名前を直す／データベースの候補を絞る）
     listComments: bound(listComments), listDatabases: bound(listDatabases),
@@ -533,4 +534,4 @@ export const unsupportedOperations = Object.freeze(['exchange', 'backlinks',
 
 /** 書く操作の名前（読み取り専用のブラウザー版は、これを受けない） */
 export const writeOperations = Object.freeze(['createPage', 'updatePage', 'editBlocks', 'createDatabase', 'saveDatabase', 'createRow',
-  'updateRow', 'addComment', 'addAttachment', 'deleteAttachment', 'restoreAttachment', 'deletePage', 'restorePage', 'resolveComment', 'pageSharing']);
+  'updateRow', 'addComment', 'addAttachment', 'deleteAttachment', 'restoreAttachment', 'deletePage', 'restorePage', 'purgeTrash', 'resolveComment', 'pageSharing']);

@@ -1,11 +1,14 @@
 import { fmt, t } from '../../../i18n.mjs';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
+import { DelayedWait } from '../../components/DelayedWait';
 import { Button, Input } from '../../components/Controls';
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
-import { moveTarget, pageName, type Page, type Place, type SearchResult } from '../model';
+import { moveTarget, pageName, type Page, type Place, type TrashEntry } from '../model';
+import { copyPageLink } from '../page-link';
+import type { Notice } from '../delete-page';
 import { retryable, type PagesStore } from '../pages-store';
 import { withPlace } from '../workspace-client';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
@@ -62,10 +65,10 @@ function SharedPages({ switcher, unavailable = false }: { switcher: WorkspaceSwi
   </section>;
 }
 
-export function PageTree({ store, path, open, onDelete, personalCleanup = false, onShare, entrance }: {
+export function PageTree({ store, path, open, onDelete, personalCleanup = false, onShare, entrance, onOpenSearch, notify }: {
   personalCleanup?: boolean;
   store: PagesStore; path: readonly string[]; open: (path: string[]) => void; onDelete?: (id: string) => void; onShare?: (page: Page) => void;
-  entrance?: PlusEntrance;
+  entrance?: PlusEntrance; onOpenSearch?: () => void; notify?: Notice;
 }) {
   const states = useStore(store, state => state.placeStates);
   // 保存先が 2 つ（この PC と Plus）あるときは節に分ける。チームのワークスペースと、Plus のない画面は 1 つの一覧のまま
@@ -90,9 +93,11 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   const canRetry = useStore(store, state => state.treeError !== undefined || retryable(state, 'tree'));
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [focus, setFocus] = useState('');
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[] | null>(null);
-  const [searchError, setSearchError] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trash, setTrash] = useState<TrashEntry[] | null>(null);
+  const [trashError, setTrashError] = useState(false);
+  const [purging, setPurging] = useState<TrashEntry | null>(null);
   const [drop, setDrop] = useState<Drop>();
   const [guide, setGuide] = useState(false);
   const drag = useRef('');
@@ -104,6 +109,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   const canDelete = (page: Page) => onDelete && structureOf(page.place) &&
     (!readOnly || (personalCleanup && page.place !== 'pc'));
   const canShare = (page: Page) => Boolean(onShare && !readOnly && !scheduled && page.place !== 'pc' && (page.access ?? 0) >= 1);
+  const lockedMenuPage = (page: Page) => readOnly || !structureOf(page.place);
   const [menu, setMenu] = useState<(PageMenuState & { id: string; page: Page }) | null>(null);
   const [moving, setMoving] = useState<{ pages: Page[]; to: Place } | null>(null);
   const menuPage = menu?.page;
@@ -116,25 +122,11 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
     return to;
   };
   const canCreate = !readOnly && (sections ? Boolean(states?.pc) || (plusReady && structureOf('plus')) : structureOf('plus'));
-  // 検索は、読める保存先のそれぞれに聞いて 1 つの結果にまとめる
-  const searched = sections ? [states?.pc && 'pc', states?.plus === 'ready' && 'plus'].filter(Boolean) as Place[] : [undefined];
-  const searchKey = searched.join();
+  // 検索は検索の窓（Ctrl+K / Ctrl+P）にまとめる。ゴミ箱の一覧だけ、読める保存先のそれぞれに聞く
+  const trashPlaces = sections ? [states?.pc && 'pc', states?.plus === 'ready' && 'plus'].filter(Boolean) as Place[] : [undefined];
+  const trashKey = trashPlaces.join();
 
   useEffect(() => { void store.loadTree(); }, [store]);
-  useEffect(() => {
-    if (!query.trim()) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void Promise.allSettled(searched.map(place => store.client.request<SearchResult[]>('search', { text: query, ...(place && { place }) },
-        { signal: controller.signal }))).then(answers => {
-        if (controller.signal.aborted) return;
-        const hits = answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : []);
-        if (hits.length || answers.some(answer => answer.status === 'fulfilled')) setResults(hits);
-        else setSearchError(true);
-      });
-    }, 150);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, store, searchKey]);
 
   const byParent = new Map<string | null, Page[]>();
   for (const page of pages) {
@@ -195,6 +187,12 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       if (event.key === 'ArrowLeft' && page.parentId) move(page.id, page.parentId, 'after');
       return;
     }
+    if (event.key === 'F2' && !lockedMenuPage(page)) {
+      event.preventDefault();
+      event.stopPropagation();
+      startRename(page);
+      return;
+    }
     switch (event.key) {
       case 'ArrowDown': focusRow(visible[index + 1]); break;
       case 'ArrowUp': focusRow(visible[index - 1]); break;
@@ -227,6 +225,40 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   }
 
   const title = (page: Page) => pageName({ ...page, title: drafts[page.id] ?? page.title });
+  function startRename(page: Page) {
+    setMenu(null);
+    setRenaming({ id: page.id, draft: title(page) });
+  }
+  function commitRename() {
+    if (!renaming) return;
+    void store.rename(renaming.id, renaming.draft.trim());
+    setRenaming(null);
+  }
+  function copyLink(page: Page) {
+    void copyPageLink(page, switched.current).then(copied => {
+      if (copied) notify?.(t('chat.message.linkCopied'));
+    }).catch(() => {});
+  }
+  function loadTrash() {
+    setTrashError(false);
+    void Promise.allSettled(trashPlaces.map(place => store.listTrash(place).then(entries =>
+      entries.map(entry => ({ ...entry, ...(place && { place }) }))))).then(answers => {
+      const entries = answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : []);
+      if (entries.length || answers.some(answer => answer.status === 'fulfilled')) setTrash(entries);
+      else setTrashError(true);
+    });
+  }
+  function restoreTrash(entry: TrashEntry) {
+    void store.restorePage({ id: entry.pageId, title: entry.title, kind: entry.kind, parentId: entry.parentId, next: null,
+      deletionId: entry.deletionId, pageIds: entry.pageIds, ...(entry.place && { place: entry.place }) })
+      .then(() => setTrash(current => current?.filter(item => item.deletionId !== entry.deletionId) ?? null))
+      .catch(() => notify?.(t('workspacePages.pages.restoreFailed')));
+  }
+  function trashPath(entry: TrashEntry) {
+    const parent = entry.parentId ? pages.find(page => page.id === entry.parentId) : undefined;
+    if (parent) return pageName(parent);
+    return entry.place ? placeName(entry.place) : t('workspacePages.pages.workspace');
+  }
   function renderNodes(items: Page[], depth = 0) {
     return items.map(page => {
       const children = byParent.get(page.id) ?? [];
@@ -263,23 +295,38 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
             onClick={() => reveal(page.id, !isOpen(page.id))}>
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
-          <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          {(canDelete(page) || canShare(page) || moveToOf(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
+          {renaming?.id === page.id ? <Input className="wp-tree-rename" aria-label={t('workspacePages.actions.rename')} value={renaming.draft} autoFocus
+            onChange={event => setRenaming({ id: page.id, draft: event.target.value })} onBlur={commitRename}
+            onKeyDown={event => {
+              if (event.key === 'Enter') { event.preventDefault(); commitRename(); }
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenaming(null); }
+            }} />
+            : <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>}
+          {renaming?.id !== page.id && (canDelete(page) || canShare(page) || moveToOf(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
             aria-label={t('workspacePages.pages.pageMore', { page: label })}
             onClick={event => setMenu({ id: page.id, page, anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
-          {!locked && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
+          {renaming?.id !== page.id && !locked && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
         </div>
         {children.length > 0 && isOpen(page.id) && <ul role="group">{renderNodes(children, depth + 1)}</ul>}
       </li>;
     });
   }
-  const tree = (place: Place | undefined, label: string) =>
-    <ul role="tree" aria-label={label} aria-busy={!ready}>{renderNodes(rootsOf(place))}</ul>;
+  const tree = (place: Place | undefined, label: string) => {
+    const roots = rootsOf(place);
+    return <>
+      <ul role="tree" aria-label={label} aria-busy={!ready}>{renderNodes(roots)}</ul>
+      {!ready && !roots.length && <DelayedWait label={t('workspacePages.actions.loading')}><div className="wp-tree-skeleton" aria-hidden="true">
+        {[70, 52, 62, 44, 58].map(width => <div className="wp-tree-skel" key={width}>
+          <span className="history-line wp-tree-skel-icon" /><span className="history-line" style={{ maxWidth: `${width}%` }} />
+        </div>)}
+      </div></DelayedWait>}
+    </>;
+  };
 
   return <section className="wp-list" aria-label={t('workspacePages.pages.list')}>
     {store.client.workspaces && <ScheduledNote switcher={store.client.workspaces} />}
-    <label className="wp-search"><Icon name="search" /><Input type="search" placeholder={t('workspacePages.pages.search')} aria-label={t('workspacePages.pages.search')}
-      value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
+    <Button type="button" className="wp-search wp-search-entry" onClick={() => onOpenSearch?.()}><Icon name="search" />
+      <span>{t('workspacePages.pages.search')}</span><kbd>Ctrl K</kbd></Button>
     {canCreate && <div className="wp-new-row">
       <Button type="button" onClick={() => add(null)}><Icon name="plus" />{t('workspacePages.pages.create')}</Button>
       <Button ref={newPageButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.pages.chooseNewType')}
@@ -291,14 +338,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       </div>}
     </div>}
     {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry('tree')}>{t('workspacePages.actions.retry')}</Button>}</p>}
-    {query.trim() ? <div className="wp-search-results" aria-live="polite">
-      {searchError ? <p>{t('workspacePages.pages.searchFailed')}</p> : results === null ? <p>{t('workspacePages.actions.searching')}</p> : results.length ? results.map((result, index) =>
-        <Button type="button" key={`${result.pageId}-${result.blockId}-${index}`}
-          onClick={() => open(result.blockId ? [result.pageId, result.blockId] : [result.pageId])}>
-          <Icon name="page" /><span>{pageName({ title: result.title, kind: 'page' })}
-            {result.source !== 'title' && <small>{result.text}</small>}</span>
-        </Button>) : <p>{t('workspacePages.pages.noMatches')}</p>}
-    </div> : sections ? <>
+    {sections ? <>
       {(plusReady || states?.plus === 'unavailable') && store.client.workspaces &&
         <SharedPages switcher={store.client.workspaces} unavailable={states?.plus === 'unavailable'} />}
       <section className="wp-place" aria-label={placeName('pc')}>
@@ -331,7 +371,27 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       <h3>{t('workspacePages.pages.workspace')}</h3>
       {tree(undefined, t('workspacePages.pages.workspacePages'))}
     </>}
+    <div className="wp-trash">
+      <Button type="button" className="wp-tree-row wp-trash-open" aria-expanded={trashOpen} onClick={() => {
+        const next = !trashOpen;
+        setTrashOpen(next);
+        if (next) loadTrash();
+      }}><span className="wp-tree-leaf"><Icon name="trash" /></span><span className="wp-tree-open-label">{t('workspacePages.trash.title')}</span></Button>
+      {trashOpen && <div className="wp-trash-list" role="group" aria-label={t('workspacePages.trash.title')}>
+        {trashError ? <p>{t('workspacePages.trash.loadFailed')}</p> : trash === null ? <p>{t('workspacePages.actions.loading')}</p>
+          : trash.length ? trash.map(entry => <div className="wp-trash-item" key={entry.deletionId}>
+            <div className="wp-trash-name"><Icon name={entry.kind === 'database' ? 'table' : 'page'} />
+              <span>{pageName(entry)}</span><small>{trashPath(entry)}{entry.pageIds.length > 1 ? ` · ${t('workspacePages.trash.withChildren', { count: entry.pageIds.length - 1 })}` : ''}</small></div>
+            <div className="wp-trash-actions">
+              <Button type="button" onClick={() => restoreTrash(entry)}>{t('workspacePages.pages.restore')}</Button>
+              <Button type="button" className="wp-danger-link" onClick={() => setPurging(entry)}>{t('workspacePages.actions.deletePermanently')}</Button>
+            </div>
+          </div>) : <p>{t('workspacePages.trash.empty')}</p>}
+      </div>}
+    </div>
     {menu && <PageMenu state={menu} onClose={() => setMenu(null)}
+      onRename={menuPage && !lockedMenuPage(menuPage) ? () => startRename(menuPage) : undefined}
+      onCopyLink={menuPage ? () => copyLink(menuPage) : undefined}
       onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
       onMove={menuPage && moveToOf(menuPage) ? () => { setMoving({ pages: [menuPage], to: moveToOf(menuPage)! }); setMenu(null); } : undefined}
       moveLabel={menuPage && moveToOf(menuPage) ? t(moveToOf(menuPage) === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
@@ -345,6 +405,14 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       onConfirm={() => {
         setPendingDelete(undefined);
         onDelete?.(pendingDelete.id);
+      }} />}
+    {purging && <ConfirmDialog title={t('workspacePages.pages.confirmPermanentDelete')} danger
+      confirmLabel={t('workspacePages.actions.deletePermanently')} onClose={() => setPurging(null)}
+      onConfirm={() => {
+        const entry = purging;
+        setPurging(null);
+        void store.purgeTrash(entry).then(() => setTrash(current => current?.filter(item => item.deletionId !== entry.deletionId) ?? null))
+          .catch(() => notify?.(t('workspacePages.actions.failed')));
       }} />}
     {moving && <MoveDialog store={store} pages={moving.pages} to={moving.to} openPlan={entrance?.billing}
       onClose={() => setMoving(null)} onOpen={id => open([id])} />}

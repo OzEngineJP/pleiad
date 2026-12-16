@@ -137,10 +137,10 @@ try {
       const menu = page.getByRole('menu', { name: 'ページの操作' });
       await menu.waitFor();
       await shot('delete-menu', width === 1280);
-      await menu.getByRole('menuitem', { name: '削除' }).click();
+      await menu.getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       await gone('週次の振り返り');
       await toast.waitFor();
-      assert.equal(await toastText.textContent(), '「週次の振り返り」を削除しました');
+      assert.equal(await toastText.textContent(), '「週次の振り返り」をゴミ箱に移しました');
       assert.equal(await undo.textContent(), '元に戻す');
       assert.deepEqual(dialogs, []);
       assert.equal(await page.evaluate(() => location.hash), `#pleiad/pages/${fixture.top}`);
@@ -150,42 +150,65 @@ try {
       await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === '「週次の振り返り」を元に戻しました');
       assert.equal(await undo.count(), 0);
 
-      // 2. 開いているページ（親の本文からリンクされた子ページ）を、右クリックのメニューから消す。親へ移り、親の本文には行き先の無いリンクが残る
+      // 2. 開いているページ（親の本文からリンクされた子ページ）を、右クリックのメニューから消す。画面は動かず、上に帯が出る（知らせは出ない）
       await goto(`#pleiad/pages/${fixture.child}`);
       await titleIs('議事録');
       await showList();
       if (width === 1280) {
         await row('議事録').click({ button: 'right' });
-        await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: '削除' }).click();
+        await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       } else {
         await row('議事録').getByRole('button', { name: '議事録の操作' }).click();
-        await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: '削除' }).click();
+        await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       }
-      await where(`#pleiad/pages/${fixture.top}`);
-      await titleIs('公開準備');
-      // ごみ箱に入った子ページは、親の本文では名前も中身も出さない 1 行のカード（押しても開かない）として残る
-      const removed = page.locator('.wp-hidden[data-hidden-reference=page]', { hasText: 'アクセスできないページ' });
-      await removed.waitFor();
-      assert.equal(await page.locator('.wp-page-link').count(), 0);
-      await toast.waitFor();
-      await undo.click();
-      await where(`#pleiad/pages/${fixture.child}`);           // まだ親にいるので、元に戻したページを開き直す
+      await gone('議事録');
+      const banner = page.locator('.wp-trash-banner');
+      await banner.waitFor();
+      assert.equal(await page.evaluate(() => location.hash), `#pleiad/pages/${fixture.child}`);
+      assert.equal(await page.locator('.file-toast-text', { hasText: '議事録' }).count(), 0);   // 開いているページには知らせを出さない
+      assert.equal(await banner.getByRole('button', { name: '元に戻す' }).count(), 1);
+      await hideList();
+      await banner.getByRole('button', { name: '元に戻す' }).click();
+      await banner.waitFor({ state: 'detached' });
       await titleIs('議事録');
 
-      // 3. 見出しの「…」から消す（子ページ → 親へ）。元に戻す前にほかへ移っていたら、画面は動かさない
+      // 3. 見出しの「…」から消す。同じページに留まり帯が出る。ゴミ箱の一覧からも戻せる
       await hideList();
-      await page.locator('.file-toast-close').click();           // 前の知らせを閉じてから撮る
-      await toast.waitFor({ state: 'hidden' });
       await heading().click();
       await shot('delete-heading-menu');
-      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: '削除' }).click();
-      await where(`#pleiad/pages/${fixture.top}`);
-      await toast.waitFor();
+      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+      await banner.waitFor();
+      assert.equal(await page.evaluate(() => location.hash), `#pleiad/pages/${fixture.child}`);
+      await shot('delete-banner');
       await goto(`#pleiad/pages/${fixture.weekly}`);
-      await undo.click();
-      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === '「議事録」を元に戻しました');
-      assert.equal(await page.evaluate(() => location.hash), `#pleiad/pages/${fixture.weekly}`);
-      await goto(`#pleiad/pages/${fixture.child}`);            // 戻したページは親の下（畳まれた枝）に居る。開けて題が読めればよい
+      await showList();
+      await list().getByRole('button', { name: 'ゴミ箱' }).click();
+      const trashItem = list().locator('.wp-trash-item', { hasText: '議事録' });
+      await trashItem.waitFor();
+      await shot('delete-trash-list');
+      await trashItem.getByRole('button', { name: '元に戻す' }).click();
+      await trashItem.waitFor({ state: 'detached' });
+      await goto(`#pleiad/pages/${fixture.child}`);            // 戻したページは親の下に居る。開けて題が読めればよい
+      await titleIs('議事録');
+      await goto(`#pleiad/pages/${fixture.weekly}`);
+      await titleIs('週次の振り返り');
+
+      // 3a. ページを探す窓: Ctrl+K で開き、打って Enter で開き、Esc で閉じたら元の場所に戻る
+      await hideList();
+      await page.keyboard.press('Control+K');
+      const palette = page.getByRole('dialog', { name: 'ページを検索' });
+      await palette.waitFor();
+      await palette.getByRole('searchbox').fill('議事');
+      await palette.getByRole('option', { name: /議事録/ }).waitFor();
+      await shot('search-palette');
+      await page.keyboard.press('Escape');
+      await palette.waitFor({ state: 'detached' });
+      await page.keyboard.press('Control+P');
+      await palette.waitFor();
+      await palette.getByRole('searchbox').fill('議事');
+      await palette.getByRole('option', { name: /議事録/ }).waitFor();
+      await page.keyboard.press('Enter');
+      await where(`#pleiad/pages/${fixture.child}`);
       await titleIs('議事録');
       await goto(`#pleiad/pages/${fixture.weekly}`);
       await titleIs('週次の振り返り');
@@ -217,12 +240,12 @@ try {
       if (width === 1280) await dbRow('ヘルプの更新').click({ button: 'right' });
       else await rowMore('ヘルプの更新').click();
       await rowMenu().waitFor();
-      assert.deepEqual(await rowMenu().getByRole('menuitem').allTextContents(), ['削除']);
+      assert.deepEqual(await rowMenu().getByRole('menuitem').allTextContents(), ['ゴミ箱に移動']);
       await shot('delete-row-menu', width === 1280);
-      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await rowMenu().getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       await dbRow('ヘルプの更新').waitFor({ state: 'detached' });
       await toast.waitFor();
-      assert.equal(await toastText.textContent(), '「ヘルプの更新」を削除しました');
+      assert.equal(await toastText.textContent(), '「ヘルプの更新」をゴミ箱に移しました');
       assert.equal(await undo.textContent(), '元に戻す');
       assert.equal(await page.evaluate(() => location.hash), database);
       assert.deepEqual(dialogs, []);
@@ -240,9 +263,9 @@ try {
       await rowMenu().waitFor();
       assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-expanded'), 'true');
       await shot('delete-row-more-menu', width === 1280);
-      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await rowMenu().getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       await dbRow('オンボーディング改善').waitFor({ state: 'detached' });
-      await noticeIs('「オンボーディング改善」を削除しました');
+      await noticeIs('「オンボーディング改善」をゴミ箱に移しました');
       await undo.click();
       await dbRow('オンボーディング改善').waitFor();
 
@@ -252,10 +275,10 @@ try {
       await detail.getByRole('button', { name: 'ページの操作', exact: true }).click();
       await rowMenu().waitFor();
       await shot('delete-row-detail-menu');
-      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await rowMenu().getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       await detail.waitFor({ state: 'detached' });
       await dbRow('公開チェック').waitFor({ state: 'detached' });
-      await noticeIs('「公開チェック」を削除しました');
+      await noticeIs('「公開チェック」をゴミ箱に移しました');
       assert.equal(await page.evaluate(() => location.hash), database);
       await undo.click();
       await dbRow('公開チェック').waitFor();
@@ -267,25 +290,35 @@ try {
         ['オンボーディング改善', '公開チェック', 'ヘルプの更新'].sort());
       assert.deepEqual(errors, []);
 
-      // 4. 一番上の階層のページを消すと、次のページへ（最後なら一つ前へ）。データベースのページも同じ
+      // 4. 開いているページを消すと帯が出る。「完全に削除」は確認の後で消し、次のページへ（最後なら一つ前へ）
+      const purge = async () => {
+        await banner.getByRole('button', { name: '完全に削除' }).click();
+        await page.getByRole('dialog', { name: 'このページを削除しますか。元に戻せません' }).getByRole('button', { name: '完全に削除' }).click();
+      };
       await hideList();
       await goto(`#pleiad/pages/${fixture.weekly}`);
       await titleIs('週次の振り返り');
       await heading().click();
-      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: '削除' }).click();
+      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+      await banner.waitFor();
+      await purge();
       await where(`#pleiad/pages/${fixture.database}`);
       await page.locator('.workspace-db[data-display=full]').waitFor();
       await hideList();
       await heading().click();
       await shot('delete-database-menu');
-      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: '削除' }).click();
+      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+      await banner.waitFor();
+      await purge();
       await where(`#pleiad/pages/${fixture.top}`);          // 最後の一つ（データベース）を消すと、一つ前へ
       await titleIs('公開準備');
 
       // 5. 残りの 1 ページ（子の「議事録」ごと）を消すと、空の画面（「新規ページを追加」）になる
       await hideList();
       await heading().click();
-      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: '削除' }).click();
+      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+      await banner.waitFor();
+      await purge();
       await where('#pleiad/pages');
       await page.getByRole('button', { name: '新規ページを追加' }).last().waitFor();
       assert.equal(await page.evaluate(() => location.hash), '#pleiad/pages');

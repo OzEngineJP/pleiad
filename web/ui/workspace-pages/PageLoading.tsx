@@ -14,7 +14,6 @@ export function PageLoading({ listOpener, title, storage }: { listOpener?: React
     <DelayedWait label={t('workspacePages.pages.loading')}>
       <div className="wp-scroll" aria-hidden="true">
         <article className="wp-document">
-          <p className="wp-kicker">{line('wp-load-kicker')}</p>
           <h1>{line('wp-load-title')}</h1>
           <div className="wp-meta"><span className="wp-avatar wp-load-avatar"><span className="history-line" /></span>{line('wp-load-meta')}</div>
           <div className="wp-blocks">

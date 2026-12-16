@@ -12,13 +12,16 @@ export function below(button: HTMLElement): OverlayAnchor {
 }
 
 /** The menu of one page: shared by the page list ("…" and right-click) and the page heading. */
-export function PageMenu({ state, onDelete, onShare, onMove, moveLabel, onClose }: {
-  state: PageMenuState; onDelete?: () => void; onShare?: () => void; onMove?: () => void; moveLabel?: string; onClose: () => void;
+export function PageMenu({ state, onRename, onCopyLink, onDelete, onShare, onMove, moveLabel, onClose }: {
+  state: PageMenuState; onRename?: () => void; onCopyLink?: () => void; onDelete?: () => void; onShare?: () => void;
+  onMove?: () => void; moveLabel?: string; onClose: () => void;
 }) {
   return <Menu label={t('workspacePages.pages.pageActions')} anchor={state.anchor} opener={state.opener} onClose={onClose}
     items={[
+      ...(onRename ? [{ label: t('workspacePages.actions.rename'), icon: <Icon name="pen" />, onClick: onRename }] : []),
+      ...(onCopyLink ? [{ label: t('workspacePages.sharing.copyLink'), icon: <Icon name="link" />, confirm: true, onClick: onCopyLink }] : []),
       ...(onShare ? [{ label: t('workspacePages.sharing.title'), onClick: onShare }] : []),
       ...(onMove && moveLabel ? [{ label: moveLabel, onClick: onMove }] : []),
-      ...(onDelete ? [{ label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, onClick: onDelete }] : []),
+      ...(onDelete ? [{ label: t('workspacePages.actions.moveToTrash'), icon: <Icon name="trash" />, danger: true, onClick: onDelete }] : []),
     ]} />;
 }

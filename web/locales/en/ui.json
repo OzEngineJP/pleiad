@@ -6016,6 +6016,8 @@
       "retry": "Retry",
       "duplicate": "Duplicate",
       "delete": "Delete",
+      "moveToTrash": "Move to trash",
+      "deletePermanently": "Delete permanently",
       "searching": "Searching…"
     },
     "views": {
@@ -6326,7 +6328,11 @@
       "workspacePages": "Workspace pages",
       "pageActions": "Page actions",
       "pageMore": "Actions for {{page}}",
-      "deleted": "Deleted \"{{page}}\"",
+      "deleted": "Moved \"{{page}}\" to the trash",
+      "deletedWithChildren": "Moved \"{{page}}\" and {{count}} pages under it to the trash",
+      "inTrash": "This page is in the trash",
+      "breadcrumb": "Page location",
+      "showFullPath": "Show the full path",
       "restore": "Undo",
       "restored": "Restored \"{{page}}\"",
       "deleteFailed": "Could not delete the page",
@@ -6334,6 +6340,16 @@
       "restoreFailed": "Could not restore the page",
       "readOnly": "This organization is scheduled for deletion and is read-only. Changes can't be saved.",
       "scheduledNote": "This organization will be deleted on {{date}}, so it is read-only."
+    },
+    "trash": {
+      "title": "Trash",
+      "empty": "Trash is empty",
+      "loadFailed": "Could not load the trash",
+      "withChildren": "{{count}} pages underneath"
+    },
+    "searchPalette": {
+      "title": "Search pages",
+      "results": "Search results"
     },
     "places": {
       "pc": "This PC",

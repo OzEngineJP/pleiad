@@ -3,7 +3,7 @@ import { createWorkspaceUiStore } from '../data/ui-store.mjs';
 import { refreshDatabaseQueries } from './database/queries';
 import type { CursorSelection, LivePage, PagePeer } from '../data/workspace-http';
 import { withPlace, type WorkspaceClient } from './workspace-client';
-import { type Block, type Comment, type Edit, type Page, type PageDocument, type Place, type Segment, type Selection,
+import { type Block, type Comment, type Edit, type Page, type PageDocument, type Place, type Segment, type Selection, type TrashEntry,
   moveTarget, newId, rebaseText, segments, textSplice } from './model';
 
 /**
@@ -25,6 +25,8 @@ type State = {
   /** Where the host keeps new top-level pages by default (the same value the AI uses). Null: not chosen yet. Undefined: not read. */
   defaultPlace?: Place | null;
   docs: Record<string, PageDocument>; comments: Record<string, Comment[]>;
+  /** Pages in the trash whose deletion this screen knows. Kept while the deleted page stays open, until undo or purge. */
+  trashed: Record<string, Deletion | undefined>;
   errors: Record<string, string | undefined>; pending: Record<string, number>;
   creatingUnder: Record<string, string | undefined>;
   titles: Record<string, string | undefined>; sync: Record<string, SyncState>;
@@ -61,7 +63,7 @@ const askedList = { all: true, showInternal: true };
 
 export function createPagesStore(base: WorkspaceClient) {
   const store = createWorkspaceUiStore<State>({
-    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
+    pages: [], treeReady: false, docs: {}, comments: {}, trashed: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
   });
   /** Where each page the screen knows is kept (only when the host keeps pages in both places). */
   const placeById = new Map<string, Place>();
@@ -616,11 +618,12 @@ export function createPagesStore(base: WorkspaceClient) {
     return (siblings[at + 1] ?? siblings[at - 1])?.id ?? null;
   }
 
-  function forget(ids: string[]) {
+  function forget(ids: string[], { keepOpen }: { keepOpen?: string } = {}) {
     const gone = new Set(ids);
-    const keep = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => !gone.has(key)));
+    const keep = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => key === keepOpen || !gone.has(key)));
     for (const id of ids) if (!running.has(id)) queues.delete(id);
     for (const id of ids) {
+      if (id === keepOpen) continue;
       const entry = lives.get(id);
       if (!entry) continue;
       lives.delete(id);
@@ -634,12 +637,12 @@ export function createPagesStore(base: WorkspaceClient) {
       docs: keep(state.docs), comments: keep(state.comments), errors: keep(state.errors), pending: keep(state.pending),
       creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync), live: keep(state.live),
       presence: keep(state.presence),
-      focusTitle: state.focusTitle && gone.has(state.focusTitle) ? undefined : state.focusTitle,
+      focusTitle: state.focusTitle && state.focusTitle !== keepOpen && gone.has(state.focusTitle) ? undefined : state.focusTitle,
     }));
   }
 
   /** Deletes the page and everything under it. The server keeps a copy, so restorePage can bring it back. */
-  async function deletePage(id: string): Promise<Deletion> {
+  async function deletePage(id: string, { keepOpen }: { keepOpen?: string } = {}): Promise<Deletion> {
     await exists(id);
     if (!store.getState().pages.some(page => page.id === id)) await loadTree();
     const origin = store.getState().pages.find(page => page.id === id);
@@ -655,21 +658,36 @@ export function createPagesStore(base: WorkspaceClient) {
     }
     const next = neighbour(origin);
     const title = store.getState().titles[id] ?? origin.title;
-    forget(result.pageIds);
+    const deletion: Deletion = { id, title, kind: origin.kind, parentId: origin.parentId, next, deletionId: result.deletionId,
+      pageIds: result.pageIds, ...(origin.place && { place: origin.place }) };
+    forget(result.pageIds, { keepOpen });
+    set(state => ({ trashed: { ...state.trashed, ...Object.fromEntries(result.pageIds.map(pageId => [pageId, deletion])) } }));
     void loadTree();
     // A row is shown by the database screen, which reads on its own: tell it the row is gone.
     // The screens read through the store's own client (viewClient), so that is the one to tell.
     if (origin.kind === 'row') refreshViews();
-    return { id, title, kind: origin.kind, parentId: origin.parentId, next, deletionId: result.deletionId, pageIds: result.pageIds,
-      ...(origin.place && { place: origin.place }) };
+    return deletion;
   }
 
   async function restorePage(deletion: Deletion) {
     const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage',
       { deletionId: deletion.deletionId, ...(deletion.place && { place: deletion.place }) });
+    set(state => ({ trashed: Object.fromEntries(Object.entries(state.trashed).filter(([pageId, entry]) =>
+      entry?.deletionId !== deletion.deletionId && !deletion.pageIds.includes(pageId))) }));
     await loadTree();
     if (deletion.kind === 'row') refreshViews();
     return restored.page;
+  }
+
+  function listTrash(place?: Place) {
+    return client.request<TrashEntry[]>('listTrash', place ? { place } : {});
+  }
+
+  async function purgeTrash(entry: Pick<TrashEntry, 'deletionId' | 'place'>) {
+    const result = await client.request<{ purged: boolean }>('purgeTrash',
+      { deletionId: entry.deletionId, ...(entry.place && { place: entry.place }) });
+    set(state => ({ trashed: Object.fromEntries(Object.entries(state.trashed).filter(([, deletion]) => deletion?.deletionId !== entry.deletionId)) }));
+    return result;
   }
 
   function movePage(source: string, target: string, relation: 'before' | 'inside' | 'after') {
@@ -726,7 +744,7 @@ export function createPagesStore(base: WorkspaceClient) {
   };
 
   return Object.assign(store, {
-    client: viewClient, placeOf, clientOf, loadTree, chooseDefaultPlace, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, postComment,
+    client: viewClient, placeOf, clientOf, loadTree, chooseDefaultPlace, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, listTrash, purgeTrash, postComment,
     resolveComment: (pageId: string, id: string, resolved: boolean) => enqueue(pageId, async () => {
       await client.request('resolveComment', { pageId, id, resolved });
       await loadComments(pageId);

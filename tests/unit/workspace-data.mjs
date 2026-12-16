@@ -496,6 +496,16 @@ function trashTests(t, dir) {
     assert.throws(() => s.restorePage({ deletionId: 'not-an-id' }), code('INVALID'));
     t.ok('ページを消すと下のページごと消え、戻すと位置・本文・コメント・検索が元に戻り、同じ取り消しは 1 度だけ使える', true);
 
+    const spare = s.createPage({ title: '一覧の例', parentId: top.id });
+    const listedGone = s.deletePage({ id: spare.id, ifRevision: spare.revision });
+    const listed = s.listTrash().find(entry => entry.deletionId === listedGone.deletionId);
+    assert.deepEqual([listed.pageId, listed.title, listed.parentId, listed.pageIds], [spare.id, '一覧の例', top.id, [spare.id]]);
+    assert.deepEqual(s.purgeTrash({ deletionId: listedGone.deletionId }), { purged: true, deletionId: listedGone.deletionId });
+    assert.ok(!s.listTrash().some(entry => entry.deletionId === listedGone.deletionId));
+    assert.throws(() => s.restorePage({ deletionId: listedGone.deletionId }), code('NOT_FOUND'));
+    assert.throws(() => s.purgeTrash({ deletionId: listedGone.deletionId }), code('NOT_FOUND'));
+    t.ok('ゴミ箱の一覧は元の場所つきで読め、完全に削除すると戻せなくなる', true);
+
     const second = s.deletePage({ id: doomed.id, ifRevision: s.getPage({ id: doomed.id }).revision });
     s.deletePage({ id: top.id, ifRevision: s.getPage({ id: top.id }).revision });
     s.restorePage({ deletionId: second.deletionId });

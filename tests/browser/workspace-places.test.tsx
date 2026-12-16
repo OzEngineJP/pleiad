@@ -309,7 +309,7 @@ test('personal billing grace allows only confirmed Plus page deletion and cancel
   const ask = () => {
     fireEvent.contextMenu(screen.getByRole('treeitem', { name: 'Plus のページ' }));
     expect(screen.queryByRole('menuitem', { name: 'workspacePages.sharing.title' })).toBeNull();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.actions.delete' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.actions.moveToTrash' }));
     return screen.getByRole('dialog', { name: 'workspacePages.pages.confirmPermanentDelete' });
   };
   fireEvent(ask(), new Event('cancel', { cancelable: true }));
@@ -329,7 +329,7 @@ test('with write access the ⋯ menu offers delete (and share on a Plus page), s
   render(<PageTree store={fake.store} path={[]} open={() => {}} onDelete={onDelete} onShare={vi.fn()} />);
   await act(async () => { await fake.store.loadTree(); });
   fireEvent.contextMenu(screen.getByRole('treeitem', { name: 'メモ（この PC）' }));
-  expect(screen.getByRole('menuitem', { name: 'workspacePages.actions.delete' })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: 'workspacePages.actions.moveToTrash' })).toBeTruthy();
   expect(screen.queryByRole('menuitem', { name: 'workspacePages.sharing.title' })).toBeNull();
 });
 

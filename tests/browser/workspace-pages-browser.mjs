@@ -122,10 +122,16 @@ async function runBrowser(url, blockId) {
   const review = tree.getByRole('treeitem', { name: '週次レビュー', exact: true });
   await review.locator(':scope > .wp-tree-row').dragTo(parent.locator(':scope > .wp-tree-row'));
   await parent.getByRole('treeitem', { name: '週次レビュー' }).waitFor();
-  const search = page.getByRole('searchbox', { name: 'ページを検索' });
+  // ツリーの上の検索欄は、探す窓（Ctrl+K と同じ）を開く。閉じたら押した欄にフォーカスが戻る
+  const entry = page.locator('.wp-search-entry');
+  await entry.click();
+  const palette = page.getByRole('dialog', { name: 'ページを検索' });
+  const search = palette.getByRole('searchbox');
   await search.fill('週次レビュー');
-  await page.getByRole('button', { name: '週次レビュー' }).waitFor();
-  await search.fill('');
+  await palette.getByRole('option', { name: /週次レビュー/ }).waitFor();
+  await page.keyboard.press('Escape');
+  await palette.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('wp-search-entry')), true);
 
   await page.getByRole('button', { name: '新規ページを追加' }).click();
   const title = page.getByRole('textbox', { name: 'ページの題' });

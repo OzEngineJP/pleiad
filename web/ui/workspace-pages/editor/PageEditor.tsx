@@ -27,6 +27,8 @@ import { Popover } from './Popover';
 import { SharedMarkdown } from './SharedMarkdown';
 import { isStorageLimit } from '../../../../core/plus/storage.mjs';
 import { PersonalBanner, StorageBanner, StorageFullAttachment } from '../../storage/StorageBanner';
+import { TrashBanner } from '../TrashBanner';
+import { copyPageLink } from '../page-link';
 import { refreshStorageUsage } from '../../storage/usage-store';
 
 export type RowPage = (props: { pageId: string }) => ReactNode;
@@ -40,7 +42,7 @@ export type DatabaseBlockProps = {
 };
 export type DatabasePageProps = {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
-  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void; banner?: ReactNode;
+  listOpener?: ReactNode; onShare?: () => void; onCopyLink?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void; banner?: ReactNode;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
 /** 保存容量の帯と、添付が容量で断られたときの「ストレージを管理」。client は帯が使用量を読む client（画面で 1 つ） */
@@ -124,7 +126,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     : notetakerPlace === 'plus' ? { place: notetakerPlace, page: id, block, ...(workspace?.current ? { tenant: workspace.current } : {}) } : null;
   // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
   const access = useStore(store, state => state.live[id]);
-  const readOnly = client.readOnly || access === 'read';
+  const trash = useStore(store, state => state.trashed[id]);
+  const readOnly = client.readOnly || access === 'read' || Boolean(trash);
   const capabilities = usePagesCapabilities(client);
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
@@ -159,12 +162,44 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const [source, setSource] = useState('');
   const [diagramEdit, setDiagramEdit] = useState<Record<string, boolean>>({});
   const [sendingAttachment, setSendingAttachment] = useState(false);
+  const [expandCrumbs, setExpandCrumbs] = useState(false);
   // 添付が保存容量で断られたときの、ファイル名（その添付の場所に「追加できませんでした」を出す）
   const [fullAttachment, setFullAttachment] = useState<string>();
   const storage = options.storage;
   const menuId = useId();
   const author = options.author ?? t('workspacePages.editor.you');
-  const parent = pages.find(page => page.id === doc.parentId);
+  const lineage: typeof pages = [];
+  for (let at = doc.parentId; at;) {
+    const item = pages.find(page => page.id === at);
+    if (!item || lineage.some(page => page.id === item.id)) break;
+    lineage.unshift(item);
+    at = item.parentId;
+  }
+  const home = place ? placeName(place) : options.workspaceName ?? team ?? t('workspacePages.pages.workspace');
+  const crumbs = [
+    { id: '', label: home },
+    ...lineage.map(page => ({ id: page.id, label: pageName(page) })),
+    { id, label: pageName(doc) },
+  ];
+  const compactCrumbs = !expandCrumbs && crumbs.length > 5
+    ? [crumbs[0], { id: 'more', label: '…' }, ...crumbs.slice(-2)] : crumbs;
+
+  function copyLink() {
+    void copyPageLink({ id, place }, workspace?.current).then(copied => {
+      if (copied) options.notify?.(t('chat.message.linkCopied'));
+    }).catch(() => {});
+  }
+
+  useEffect(() => {
+    if (row) return;
+    function keys(event: globalThis.KeyboardEvent) {
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== 'l') return;
+      event.preventDefault();
+      copyLink();
+    }
+    document.addEventListener('keydown', keys);
+    return () => document.removeEventListener('keydown', keys);
+  });
 
   useEffect(() => {
     if (!titleFocus || !pageTitle.current) return;
@@ -524,7 +559,18 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     {row && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
     {!row && <header className="wp-top">
       {listOpener}
-      <strong>{pageName(doc)}</strong>
+      <nav className="wp-crumbs" aria-label={t('workspacePages.pages.breadcrumb')}>
+        {compactCrumbs.map((crumb, index) => <Fragment key={crumb.id || 'home'}>
+          {index > 0 && <span className="wp-crumb-sep" aria-hidden="true">/</span>}
+          {crumb.id === 'more'
+            ? <Button type="button" className="wp-crumb wp-crumb-more" aria-label={t('workspacePages.pages.showFullPath')} onClick={() => setExpandCrumbs(true)}>…</Button>
+            : index === compactCrumbs.length - 1
+              ? <span className="wp-crumb" aria-current="page">{crumb.label}</span>
+              : crumb.id
+                ? <Button type="button" className="wp-crumb" onClick={() => open([crumb.id])}>{crumb.label}</Button>
+                : <span className="wp-crumb wp-crumb-home">{crumb.label}</span>}
+        </Fragment>)}
+      </nav>
       <BackToChat />
       {expiredMove && moveTo === 'pc' && <Button type="button" className="btn" onClick={() => setMoving(true)}>{t('workspacePages.move.toPc')}</Button>}
       {!expiredMove && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
@@ -534,13 +580,16 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>}
     </header>}
-    {pageMenu && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
+    {pageMenu && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
+      onRename={readOnly ? undefined : () => store.setState({ focusTitle: id })}
+      onCopyLink={copyLink}
       onMove={moveTo ? () => { setMoving(true); setPageMenu(null); } : undefined}
       moveLabel={moveTo ? t(moveTo === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
       onDelete={onDelete && (() => onDelete(id))} />}
     {moving && moveTo && <MoveDialog store={store} pages={[{ ...doc, place }]} to={moveTo} openPlan={openPlan} onClose={() => setMoving(false)} onOpen={next => open([next])} />}
     {!row && <PersonalBanner />}
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
+    {trash && <TrashBanner store={store} deletion={trash} open={open} notify={options.notify} />}
     {withoutContract && <div className="wp-contract-blocked">
       <h2>{t('workspacePages.move.noContractTitle')}</h2>
       <div className="wp-contract-actions">
@@ -551,10 +600,6 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     <div className="wp-scroll" hidden={withoutContract}>
       <article className="wp-document">
         {!row && <>
-          {parent ? <Button type="button" className="wp-page-link" onClick={() => open([parent.id])}><Icon name="back" />{pageName(parent)}</Button>
-            : place && states?.pc && states.plus !== 'none'
-              ? <p className="wp-kicker wp-place-mark">{placeIcon(place)}{placeName(place)}</p>
-              : <p className="wp-kicker">{options.workspaceName ?? team ?? t('workspacePages.pages.workspace')}</p>}
           <PageTitleField readOnly={readOnly} inputRef={pageTitle}
             label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
             placeholder={pageName({ ...doc, title: '' })} value={doc.title}

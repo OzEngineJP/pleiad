@@ -237,7 +237,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   const authorized = req => viaSession(req) ? hasCookie(req) && req.headers['x-csrf-token'] === state.session.csrf : bearer(req);
   const via = req => viaSession(req) ? { session: true } : {};
   const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
-  const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
+  const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'purgeTrash', 'createDatabase', 'createRow',
     'updateRow', 'addComment', 'resolveComment', 'saveDefinition']);
   const operations = {
     // 書く人が読めないページ（hiddenReferences）は、本物の Plus と同じく一覧にも出ない
@@ -256,6 +256,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     },
     deletePage: (store, body) => store.deletePage({ id: body.id, ifRevision: body.ifRevision }),
     restorePage: (store, body) => store.restorePage({ deletionId: body.deletionId }),
+    listTrash: store => store.listTrash(),
+    purgeTrash: (store, body) => store.purgeTrash({ deletionId: body.deletionId }),
     createDatabase: (store, body) => {
       const result = store.createDatabase({ ...(state.honorIds && body.id && { id: body.id }), parentId: body.parentId, title: body.title,
         inline: body.inline, requestId: body.requestId, blockId: crypto.randomUUID(),

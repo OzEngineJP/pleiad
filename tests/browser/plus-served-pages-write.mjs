@@ -217,10 +217,10 @@ try {
         await more.click();
         const menu = page.getByRole('menu', { name: 'ページの操作' });
         await menu.waitFor();
-        await menu.getByRole('menuitem', { name: '削除' }).click();
+        await menu.getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
         await list().getByRole('treeitem', { name: '週次の振り返り', exact: true }).waitFor({ state: 'detached' });
         await toast.waitFor();
-        assert.equal(await toastText.textContent(), '「週次の振り返り」を削除しました');
+        assert.equal(await toastText.textContent(), '「週次の振り返り」をゴミ箱に移しました');
         assert.equal(await undo.textContent(), '元に戻す');
         assert.equal(pages().some(item => item.id === fixture.weekly), false, 'the delete reached Plus');
         await shot('plus-served-delete');
