@@ -1477,6 +1477,33 @@ test('the hover tools put the comment entry between open and panel, and it asks 
   log.remove();
 });
 
+test('on a phone a present in a main reply opens the chat preview modal (with the bottom bar), not the present viewer', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  const log = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'log' }));
+  try {
+    const event = { id: '00000000-0000-4000-8000-000000000053', kind: 'text', caption: 'Note', path: 'D:/work/note.md', content: '# Note\n\nbody',
+      file: { name: 'note.md', type: 'markdown', mime: 'text/markdown', size: 20, store: 'path' } };
+    const card = log.appendChild(document.createElement('figure'));
+    const view = render(<PresentContents event={event} card={card} />);
+    const seen: Record<string, unknown>[] = [];
+    document.addEventListener('pleiad-chat-preview', (e) => seen.push((e as CustomEvent).detail), { once: true });
+    fireEvent.click(view.container.querySelector('.present-body') as HTMLElement);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ what: 'doc', text: '# Note\n\nbody', caption: 'note.md' });
+    expect(seen[0].tool).toBeUndefined();
+    expect(document.querySelector('dialog.present-preview-dialog')).toBeNull();
+    cleanup();
+    // 会話の外（子の会話・スレッド）のカードは今までどおり提示の全画面で開く
+    const outside = render(<PresentContents event={{ ...event, id: '00000000-0000-4000-8000-000000000054' }} card={document.createElement('figure')} />);
+    fireEvent.click(outside.container.querySelector('.present-body') as HTMLElement);
+    await waitFor(() => expect(document.querySelector('.present-mobile-viewer')).toBeTruthy());
+  } finally {
+    cleanup();
+    log.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 // 実データの記録はほぼ全部が file を持たない旧い形で、大きい本文・画像は lazy の印のまま届く（web/history-sync.mjs の stubPresent）
 test('a record without file opens its lazy image, lazy text and plain small content in the preview', async () => {
   const bodies: string[] = [];

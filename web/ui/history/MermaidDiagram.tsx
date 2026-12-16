@@ -1,12 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { MountRoot } from '../entry';
+import { inReplyOf } from '../../chat-ref.mjs';
 import { mermaidImage } from '../../md-mermaid.mjs';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { CommentGlyph } from './CommentGlyph';
 import { useExchangedWith } from '../components/useShownMotion';
 
+// スマホ（狭い幅・タッチ）の境目。プレビューのモーダルの境目と同じ
+const isPhone = () => typeof matchMedia === 'function'
+  && (matchMedia('(max-width:700px)').matches || matchMedia('(hover:none) and (pointer:coarse)').matches);
 type Image = { svg: string; width: number; height: number };
 type Result = Image | { reason: string };
 type Labels = { diagram: string; code: string; showDiagram: string; expand: string; close: string; comment?: string };
@@ -69,7 +73,14 @@ function MermaidDiagram({ targets, result, labels, error }: {
       </Button>
     </>, actions)}
     {createPortal(<MermaidPreview source={[pre, copy]} showSource={showSource}>
-      <img className="md-mermaid-image" alt={labels.diagram} {...mermaidImage(image)} />
+      <img className="md-mermaid-image" alt={labels.diagram} {...mermaidImage(image)}
+        onClick={click => {
+          // スマホでは図をタップすると、モーダルのプレビュー（下の帯）で開く。返事の中の図だけ
+          if (!isPhone() || !inReplyOf(click.currentTarget)) return;
+          click.currentTarget.dispatchEvent(new CustomEvent('pleiad-chat-preview', {
+            bubbles: true, detail: { what: 'mermaid', text: pre.textContent ?? '', caption: labels.diagram },
+          }));
+        }} />
     </MermaidPreview>, block)}
     {expanded && <DiagramDialog image={image} labels={labels} opener={expand.current} onClose={() => setExpanded(false)} />}
   </>;

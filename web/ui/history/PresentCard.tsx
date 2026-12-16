@@ -295,22 +295,29 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   /** コメントを付けながら開く。画像は画像のモーダル、文字・HTML・可視化は同じプレビューのモーダル（web/ui/side-tools/conversation-panels.mjs の openChatItem） */
   const chatWhat = kind === 'visualization' ? 'visual' : kind === 'html' ? 'html' : kind === 'image' ? 'image'
     : kind === 'text' ? (file?.type === 'markdown' ? 'doc' : file?.type === 'table' ? '' : 'code') : '';
-  const openComment = useCallback((button: HTMLButtonElement) => {
-    const emit = (detail: object) => button.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { tool: 'comment', caption: file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1), what: chatWhat, ...detail } }));
+  const askChatPreview = useCallback((target: EventTarget, tool?: 'comment') => {
+    const emit = (detail: object) => target.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { ...(tool ? { tool } : {}), caption: file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1), what: chatWhat, ...detail } }));
     if (chatWhat === 'image') return emit({});
     if (chatWhat === 'visual') return emit({ content: contentUrl ? loadContent : event.content ?? '', bundle: event.bundle });
     const show = (text: string) => emit({ text });
     if (contentUrl) void loadContent().then(show, () => {});
     else show(event.content ?? '');
   }, [chatWhat, file, event, contentUrl, loadContent]);
+  const openComment = useCallback((button: HTMLButtonElement) => askChatPreview(button, 'comment'), [askChatPreview]);
 
   /** カードの開く入口はここだけ。スマホは同じ会話の提示を送れる全画面、PC は今のモーダルに開く */
   const openPresent = useCallback((load = false) => {
     if (visualization) return;
     const mobile = mobilePreview();
+    // スマホのメインの会話の返事では、提示もプレビューのモーダル（全画面・下の帯）で開く。
+    // 押して読み込む大きい原本（press）は、そのまま同じ会話の提示を送れる全画面にする
+    if (mobile && inReply && chatWhat && !press) {
+      askChatPreview(card);
+      return;
+    }
     const target = mobile ? presentEventsInView(card, event) : { events: [event], index: 0 };
     setPreview({ ...target, mobile, load });
-  }, [card, event, visualization]);
+  }, [card, event, visualization, inReply, chatWhat, press, askChatPreview]);
 
   useLayoutEffect(() => {
     mounted.set(card, event);

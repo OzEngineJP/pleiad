@@ -262,6 +262,18 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 /* ---- 下の帯（添付で使う） ---- */
 .pv-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:8px 12px;background:var(--surface-paper)}
 
+/* ---- スマホのモーダルの下の帯（モック 03 の .ph-strip）。表示/ソース・えんぴつ・コメント・コピー・共有 ---- */
+.pv-strip{flex:none;box-sizing:border-box;display:flex;align-items:center;justify-content:space-around;gap:4px;height:calc(64px + env(safe-area-inset-bottom,0px));padding:0 8px calc(10px + env(safe-area-inset-bottom,0px));background:var(--surface-paper)}
+.pv-strip .btn:active{background:var(--surface-3);color:var(--ink)}
+.pv-strip .btn.on{background:var(--surface-sel);color:var(--ink-blue)}
+.pv-strip .btn-icon{width:44px;height:44px;padding:0}
+.pv-strip .btn-icon svg.pv-i{width:20px;height:20px}
+.pv-strip .seg{flex:none;display:inline-flex;gap:0;padding:2px;background:var(--surface-3)}
+.pv-strip .seg button{display:inline-flex;align-items:center;justify-content:center;flex:none;height:32px;min-width:28px;padding:0 10px;font-size:12px}
+.pv-strip .seg button:hover{color:var(--ink)}
+.pv-strip .seg button.on{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 2px var(--shadow)}
+.pv-strip .sep{flex:none;width:1px;height:24px;background:var(--surface-3)}
+
 /* ---- モーダル ---- */
 .shared-dialog.pv-modal{width:min(1100px,92vw);height:min(760px,88vh);max-width:none;max-height:none;padding:0;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 16px 48px var(--shadow);overflow:hidden}
 .shared-dialog.pv-modal.is-max{width:100vw;height:100dvh;border-radius:0}
