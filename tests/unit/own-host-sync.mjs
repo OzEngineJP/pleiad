@@ -27,10 +27,9 @@ function harness({ backends = [] } = {}) {
     subscribeStatus: (fn) => { status.add(fn); return () => status.delete(fn); },
     sessionList: { invalidate: () => log.push('invalidate'), refresh: async (options) => { log.push(`refresh:${JSON.stringify(options)}`); } },
     listLoaded: loaded,
-    state: { sessions: [] },
+    state: { sessions: [], backends },
     renderSessions: () => log.push('render'),
     reloadBackends: async (options) => { log.push(`backends:${JSON.stringify(options)}`); },
-    hasBackends: () => backends.length > 0,
     onPlusState: (state) => log.push(`plus:${state}`),
   });
   return {

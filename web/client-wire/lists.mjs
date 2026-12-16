@@ -204,7 +204,6 @@ export function wireLists() {
     get state() { return app.state; },
     renderSessions: () => app.renderSessions(),
     reloadBackends: options => app.reloadBackends(options),
-    hasBackends: () => app.backends.length > 0,
     onPlusState: () => {
       app.controls.paint();
       app.renderSessions();
