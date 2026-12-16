@@ -5,6 +5,13 @@ import { Preview, type PreviewFile } from '../../web/ui/preview/Preview';
 import { commentsSet } from '../../web/ui/preview/comments';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 
+// 絵の書き出し（共有の PNG）は jsdom に描画の口が無いので、blob だけ返す
+const { snapBlob } = vi.hoisted(() => ({ snapBlob: vi.fn(async () => new Blob(['png'], { type: 'image/png' })) }));
+vi.mock('../../web/ui/preview/snapshot', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../web/ui/preview/snapshot')>();
+  return { ...actual, snapshot: snapBlob };
+});
+
 const clicks: { href: string; download: string }[] = [];
 const create = vi.fn(() => 'blob:snapshot');
 
@@ -321,6 +328,61 @@ test('on a PC width the modal has no bottom bar and is not forced full screen', 
     await act(async () => {});
     expect(screen.queryByRole('toolbar', { name:'preview.tools' })).toBeNull();
     expect(document.querySelector('.pv-modal')?.classList.contains('is-max')).toBe(false);
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+test('the phone share sends the content itself, not the URL or the local path', async () => {
+  const restore = await modalShell();
+  phoneMedia();
+  const writeText = vi.fn(async () => {});
+  const write = vi.fn(async () => {});
+  const share = vi.fn(async () => {});
+  const canShare = vi.fn(() => true);
+  vi.stubGlobal('ClipboardItem', class { data: Record<string, Promise<Blob>>; constructor(data: Record<string, Promise<Blob>>) { this.data = data; } });
+  try {
+    // 文字の種類は原文だけを渡す（URL・手元のパスは渡さない）
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share, canShare: undefined });
+    render(<ImageLightbox caption="資料" path="/work/資料.md" scope="s1" comments id="chat:T:md:1" chatRef={{ time:'14:05', what:'doc', n:1 }}
+      item={{ kind:'md', text:'# 見出し\n\n本文' }} onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).toHaveBeenCalledWith({ title:'資料.md', text:'# 見出し\n\n本文' });
+    expect(Object.keys(share.mock.calls[0][0] as object).sort()).toEqual(['text', 'title']);
+    cleanup();
+
+    // 絵の種類は、コピーと同じ PNG をファイルとして渡す
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share, canShare });
+    render(<ImageLightbox src="data:image/png;base64," caption="図" path="/work/図.png" scope="s1" comments id="chat:T:image:1" chatRef={chatRef}
+      onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    const img = document.querySelector('img.pv-img') as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(img);
+    await act(async () => {});
+    share.mockClear();
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(canShare).toHaveBeenCalledWith({ files: [expect.any(File)] });
+    expect(share).toHaveBeenCalledTimes(1);
+    const sent = share.mock.calls[0][0] as { files: File[]; title: string };
+    expect(Object.keys(sent).sort()).toEqual(['files', 'title']);
+    expect(sent.title).toBe('図.png');
+    expect(sent.files).toHaveLength(1);
+    expect(sent.files[0].name).toBe('図.png');
+    expect(sent.files[0].type).toBe('image/png');
+
+    // ファイルを渡せない読み手（canShare が false）では、コピーに戻る
+    canShare.mockReturnValue(false);
+    share.mockClear();
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledTimes(1);
   } finally {
     cleanup();
     restore();
