@@ -532,6 +532,8 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         greeted = true;
         if (internal) {
           if (!frame.capabilities?.includes('completion')) throw new Error('Independent model calls are unavailable');
+          // 起動の待ち（hello が来るまで）のタイマーはここで外す。内部の呼び出しに opened は来ないので、残すと応答の途中で 15 秒の強制終了が効く
+          clearTimeout(timer);
           if (signal?.aborted) break;
           turnSent = true;
           await write({ type: 'complete', id, prompt, protocol: config.protocol, model: config.model, reasoningEffort: effort });

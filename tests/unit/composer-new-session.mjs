@@ -9,6 +9,7 @@
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { restoreConversationAtStartup } from '../../web/conversation-startup.mjs';
 import { createHostAgents } from '../../web/host-agents.mjs';
 import { createClientInterrupt } from '../../web/interrupt.mjs';
 import { splitConversationWorktree } from '../../web/ui/side-tools/conversation-panels.mjs';
@@ -1107,7 +1108,21 @@ export default withReactHistory(async function (t) {
       state.draft = { cwd: state.homeDir, changes: [] };
       prompt.value = '最初の発言';
       const sending = context.submit();
+      await settle();
+      // 作成の返事より先に ready と、作成前の一覧が届く。
+      const previous = { id: 'previous' };
+      let listed = false;
+      await restoreConversationAtStartup({
+        initialAddress: { sessionId: previous.id }, firstSend: context.submittingMessages.has(null),
+        currentId: () => state.current, sessions: () => state.sessions, listReady: () => listed,
+        openGate: context.openGate, loadThreadIndex: noop, onFirstList: noop,
+        refreshList: async () => { state.sessions = [previous]; listed = true; },
+        mobile: () => true, chatsVisible: () => true, newest: () => previous,
+        select: switchTo, historyFailed: () => false, startFrame: noop,
+      });
+      t.ok('初回送信中の接続で前の会話を復元せず一覧は受け取る', listed && state.current === null);
       await reply('newSession', { sessionId: 's_cold', session: { backend: 'cloud-agent' } });
+      t.ok('作った会話が選ばれ、一覧にも残る', state.current === 's_cold' && state.sessions.some(row => row.id === 's_cold'));
       await reply('watchSession', { empty: true });
       t.ok('起動後にエージェント一覧を待つ間は sendMessage を出さない',
         hostCalls.some(c => c.command === 'backends' && c.state === 'ready') && !hostCalls.some(c => c.command === 'sendMessage'));
