@@ -282,7 +282,7 @@ try {
 
       // 3e'. ページの画面を離れたら（チャットへ移ったら）ページの画面は外れ、Ctrl+L は何もコピーしない
       await page.evaluate(() => navigator.clipboard.writeText('sentinel'));
-      await page.locator('[data-face="chats"]').first().click();
+      await goto('#pleiad/chats');
       await page.locator('.wp-editor').waitFor({ state: 'detached' });
       await page.keyboard.press('Control+L');
       await page.waitForTimeout(300);
