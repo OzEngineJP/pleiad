@@ -94,6 +94,17 @@ export default async function (t) {
     log2.scrollHeight = 2000;
     fire();
     t.ok("位置合わせで進んだ scrollTop を末尾へ引き戻さない", top === 1300, `top ${top}`);
+    // 会話欄の表示の高さ（clientHeight）が高さの変化と同時に広がっても、末尾に居たものとして付いていく。
+    // 前の末尾は「前の高さ - 前の clientHeight」。今の clientHeight（456）で引くと -56px となり、位置合わせで進んだ読み返しと見分けがつかない
+    top = 1600;
+    fire();
+    log2.clientHeight = 456;
+    log2.scrollHeight = 2400;
+    fire();
+    t.ok("表示の高さが広がると同時に高さが伸びても、末尾に居たものとして付いていく", top === 1944, `top ${top}`);
+    log2.clientHeight = 400;
+    log2.scrollHeight = 2400;
+    fire();
     // 末尾と見なす距離は呼び出し側が決める（bottomPx。スレッドは NEAR_BOTTOM を渡す）
     let top3 = 0;
     const log3 = {
