@@ -129,25 +129,18 @@ export async function turnCompactLimit(backend, line, { meta, endpointRow, readL
   return contextLimitWindow(line, knownModelTokens(tokens) ? tokens : measured, env);
 }
 
-/** bot の線（選んでいなければ既定の 25 万） */
-export const botContextLimit = (line) => (validContextLimit(line) ? line : BOT_CONTEXT_LIMIT_DEFAULT);
-
-/** bot の組み立て直しの線。選んだ線 − 5 万（下限 7 万）。選んでいなければ BOT_REBUILD_TOKENS（既定の線 25 万なら 20 万で同じ）。自動圧縮の設定（minTokens）は読まない */
-export function botRebuildTokens(line) {
-  if (!validContextLimit(line)) return BOT_REBUILD_TOKENS;
-  return Math.max(line - BOT_COMPACT_MARGIN, CONTEXT_LIMIT_MIN);
-}
+/**
+ * bot の線。選んでいなければ既定の 25 万（BOT_CONTEXT_LIMIT_DEFAULT）。選んだ線と同じく、モデルの長さ（modelTokens）で丸める
+ * （effectiveContextLimit。長さが分からなければ 40 万まで）。CLI へ渡す窓も同じ線から決まる（turnCompactLimit / contextLimitWindow）
+ */
+export const botContextLimit = (line, modelTokens = null) => effectiveContextLimit(validContextLimit(line) ? line : BOT_CONTEXT_LIMIT_DEFAULT, modelTokens);
 
 /**
- * bot のターンの自動圧縮の設定。付けないときは null。
- * 閾値は固定の部分に依らず BOT_REBUILD_TOKENS + BOT_COMPACT_MARGIN（= BOT_CONTEXT_LIMIT_DEFAULT）。自動圧縮が全体でオフ（enabled: false）なら付けない。
- * 組み立て直しの設定に依らず効く（OFF の人の bot も、ターンの途中で育ちすぎたら圧縮する）。
- * 線を選んでいる bot はこの式を使わない。CLI の線は選んだ線そのもの（contextLimitWindow）で、「選んだ線 − 5 万」にするのは組み立て直しの線（botRebuildTokens）だけ
- * （7 万の床で組み立て直しの線を持ち上げると、70k・100k を選んだときの CLI の線が 103k・133k でなく 153k になる）
+ * bot の組み立て直しの線。モデルの長さで丸めた線 − 5 万（下限 7 万）。選んだ線にも既定の線にも同じ式
+ * （既定の線 25 万・1M のモデルなら 20 万。200k のモデルなら 15 万）。自動圧縮の設定（minTokens）は読まない
  */
-export function botCompactPlan(settings, env = process.env, backend) {
-  if (!settings?.enabled) return null;
-  return compactPlan(BOT_CONTEXT_LIMIT_DEFAULT, env, backend);
+export function botRebuildTokens(line, modelTokens = null) {
+  return Math.max(botContextLimit(line, modelTokens) - BOT_COMPACT_MARGIN, CONTEXT_LIMIT_MIN);
 }
 
 /** 固定の部分として使ってよい値（最初のリクエストの文脈のトークン数） */

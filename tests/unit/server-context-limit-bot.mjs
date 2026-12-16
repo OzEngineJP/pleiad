@@ -66,6 +66,16 @@ export default async function (t) {
     t.ok('長いモデルへ戻せば、保存した線がまた効く', await windowOf() === '333000');
     await saveLine(null);
     t.ok('線を外せば、また既定の値に戻る', await windowOf() === '283000');
+    // 短いモデル（窓 20 万）: 選んでいない bot も、40 万を選んだ bot も、既定の線（25 万）・選んだ線がモデルの長さに丸まり、窓は渡さない（CLI の既定のままで足りる）
+    await setModelTokens(200_000);
+    t.ok('モデルが 20 万なら、線を選んでいない bot にも窓は渡さない', await windowOf() === 'none');
+    await saveLine(400_000);
+    t.ok('モデルが 20 万なら、40 万を選んだ bot にも窓は渡さない', await windowOf() === 'none');
+    await saveLine(150_000);
+    t.ok('モデルが 20 万でも、それより短い線 15 万は選んだとおり（窓 183000）', await windowOf() === '183000');
+    await saveLine(null);
+    await setModelTokens(1_000_000);
+    t.ok('長いモデルへ戻せば、選んでいない bot の窓は 283000 に戻る', await windowOf() === '283000');
   } finally {
     c.close(); await server.stop(); await cleanupTestHolder(dataDir); await fs.rm(scratch, { recursive: true, force: true });
   }
