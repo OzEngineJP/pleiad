@@ -14,8 +14,6 @@ import { innerEnvelope } from '../channels/types.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
 import { todoTitle } from '../../web/todo-title.mjs';
 
-/** 呼ばれたターンの末尾に入れる思考の流れのトークンの目安（設計 §4.3: 末尾 ≈1.2k トークン） */
-export const TAIL_TOKENS = 1200;
 /** 安いモデルへ渡す束の上限（設計 §1.2: 3〜4k トークン）。出来事・流れ・気がかりを新しい方から入れ、超えたら捨てる */
 export const BUNDLE_TOKENS = 3500;
 export const LEAK_MIN = 40;
@@ -52,40 +50,12 @@ export function loopLine(loop, { locale, now }) {
   return parts.join(' / ');
 }
 
-/** 思考の流れの 1 行。静かな行は text が空なので、理由の語だけ（連続は streamLines が畳む） */
+/** 思考の流れの 1 行。静かな行は text が空なので、理由の語だけ */
 export function streamLine(row, { locale, now }) {
   const label = agentT(locale, `brain.kind.${row.kind}`);
   const body = row.kind === 'quiet' ? '' : oneLine(row.text);
   const flag = row.taint ? ` ${agentT(locale, 'brain.inner.taint')}` : '';
   return `- [${whenOf(row.at, now)}] ${label}${body ? `: ${body}` : ''}${flag}`;
-}
-
-/** 連続する静かな行と、数字以外が同じ思考の要約を畳む。新しい行から maxTokens まで入れ、古い順に返す */
-export function streamLines(stream, { locale, now, maxTokens = TAIL_TOKENS }) {
-  const folded = [];
-  for (const row of stream ?? []) {
-    const last = folded.at(-1);
-    if (row.kind === 'quiet' && last?.kind === 'quiet') { last.n++; last.at = row.at; continue; }
-    if (row.kind === 'think' && last?.kind === 'think' && Boolean(row.taint) === Boolean(last.taint)
-      && oneLine(row.text).replace(/\p{N}+/gu, '#') === oneLine(last.text).replace(/\p{N}+/gu, '#')) {
-      last.n++; last.at = row.at; last.text = row.text; continue;
-    }
-    folded.push({ ...row, n: 1 });
-  }
-  const lines = [];
-  let used = 0;
-  for (const row of [...folded].reverse()) {
-    const line = row.kind === 'quiet' && row.n > 1
-      ? `- [${whenOf(row.at, now)}] ${agentT(locale, 'brain.inner.quietMany', { n: row.n })}`
-      : row.kind === 'think' && row.n > 1
-        ? agentT(locale, 'brain.inner.thinkMany', { line: streamLine(row, { locale, now }), n: row.n })
-        : streamLine(row, { locale, now });
-    const cost = estimateTokens(line) + 2;
-    if (used + cost > maxTokens && lines.length) break;
-    lines.push(line);
-    used += cost;
-  }
-  return lines.reverse();
 }
 
 // 心拍・引き継ぎ・ターンの差分で、前回表示の古い順に入れ替える。
@@ -201,7 +171,7 @@ export function beatPrompt({ bot, locale, now, manual = false, tasks = [], shown
   const persona = clip(bot.persona, PULSE_PERSONA_CHARS);
   const lines = [
     '<pleiad-pulse>',
-    `You are checking the activity and pending tasks of the bot "${bot.name}" (a character in a chat app). This is a heartbeat: you are called every few minutes, whether or not anything happened. Do not use tools. Reply with ONE JSON object and nothing else.`,
+    `You are checking the activity and pending tasks of the bot "${bot.name}" (a character in a chat app). This is a heartbeat: you are called every few minutes, whether or not anything happened. Do not use tools. Reply with one JSON object and nothing else, because code parses your reply.`,
     ...(persona ? [`Who "${bot.name}" is (persona, first part): ${persona}`] : []),
     `{"do":"none|note|act|sleep","summary":"1-2 lines in ${locale === 'en' ? 'English' : 'Japanese'} summarizing observed events, completed actions or pending tasks (may be empty)","refs":["earlier line (seq) or loop id this continues"],"loops":[{"op":"add|update|resolve|drop","id":"...","text":"...","wakeOn":"thread:<id> | word:<word> | a time","due":"time","taskId":"listed delegation id (optional)","sourcePostId":"post id of the evidence for this task (optional)"}],"handoff":{"why":"why the smart model should wake up and look/talk","where":"thread id (optional; without it the smart model starts in your DM with the owner)"}}`,
     'do=none: nothing to do now. note: add a brief activity summary. act: ask the smart model to check or talk (handoff.why is required; it can still stay silent). sleep: rest longer than usual (the code decides when to check again).',

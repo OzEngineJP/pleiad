@@ -77,7 +77,11 @@ export default async function (t) {
     t.ok('fake: 既定ではエージェントのシェルを切らない（記述の shellDefault）', info.nativeOff === false && info.instructions === null && /\/mcp\/shell$/.test(info.url), JSON.stringify(info));
     await c.cmd('setPref', { key: 'shellTool', value: { fake: 'ply' } });
     info = JSON.parse(await reply(sessionId, 'shell-info', 'sd-info-0002'));
-    t.ok('設定 shellTool を ply にすると、次のターンから切り、使い方の指示を足す', info.nativeOff === true && /pleiad_shell/.test(info.instructions ?? ''), JSON.stringify(info));
+    // 渡す指示は会話の最初の文のまま（変わったことは発言の末尾の知らせで届く。core/prompt-freeze.mjs）。新しい会話は今の設定の指示で始まる
+    t.ok('設定 shellTool を ply にすると、次のターンから切る。始まっている会話の指示は変わらない', info.nativeOff === true && info.instructions === null, JSON.stringify(info));
+    const fresh = (await c.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId;
+    const freshInfo = JSON.parse(await reply(fresh, 'shell-info', 'sd-info-0003'));
+    t.ok('設定 shellTool を ply にした後の新しい会話は、使い方の指示を持つ', freshInfo.nativeOff === true && /pleiad_shell/.test(freshInfo.instructions ?? ''), JSON.stringify(freshInfo));
 
     const ran = await reply(sessionId, shell({ name: 'run', arguments: { command: 'echo from-ply-shell' } }), 'sd-run-0001');
     t.ok('run: 会話の作業場所で走り、出力と終了コードを返す', ran.includes('from-ply-shell') && /終了コード 0/.test(ran), ran);
