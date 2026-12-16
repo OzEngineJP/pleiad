@@ -596,7 +596,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span><PeerAvatars peers={peers} /></div>}
         </>}
         {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
-        <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')}>
+        <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')}
+          onBlur={event => { if (event.target === menu?.field?.element) setMenu(undefined); }}>
           {doc.blocks.map(block => {
             const blockId = block.attrs?.blockId;
             if (!blockId) return null;

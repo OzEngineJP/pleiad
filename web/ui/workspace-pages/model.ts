@@ -66,7 +66,9 @@ export type Edit =
   | (Segment & { type: 'text'; at: number; remove: number; insert: string })
   | (Segment & { type: 'format'; at: number; length: number; mark: string; attrs: Record<string, string> | null });
 
+export const rowTitle = (name: string) => name.trim() || t('workspacePages.actions.untitled');
 export const pageName = (page: Pick<Page, 'kind' | 'title'>) =>
+  page.kind === 'row' ? rowTitle(page.title) :
   page.title.trim() || (page.kind === 'database' ? t('workspacePages.database.newDatabase') : t('workspacePages.pages.newPage'));
 export const newId = () => crypto.randomUUID();
 export const paragraph = (text = ''): Block => ({

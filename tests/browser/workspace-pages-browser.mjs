@@ -195,6 +195,10 @@ async function runBrowser(url, blockId) {
   await page.keyboard.insertText(' /引用');
   await options.getByRole('option', { name: /引用/, selected: true }).waitFor();
   await page.keyboard.press('Escape');
+  await page.keyboard.insertText(' /zzz');
+  await options.getByRole('status').waitFor();
+  await page.keyboard.press('Tab');
+  await options.waitFor({ state: 'detached' });
   await headingField.fill('確認メモ');
 
   const insert = body.getByRole('button', { name: 'ここにブロックを挿入' });
