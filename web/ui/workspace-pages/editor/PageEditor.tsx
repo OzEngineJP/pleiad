@@ -849,7 +849,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
           <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)}
+            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)} saving={pending}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
             onValue={onText} onKey={textKey} onThread={openThread} onPage={pageId => open([pageId])} onLink={openLink} onUrl={linkText} />
