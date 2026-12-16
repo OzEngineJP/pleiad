@@ -3,7 +3,7 @@
 // 読み込み・インストール確認・アカウント確認の揺れで、候補が消えたり「使えない」と出たりしないこと。
 //   - まだ読んでいない間（usageRead: false）: 候補の行は全部出し、使えない・アカウントなしの判定は出さず、文字なしの骨組みにする
 //   - 読めたあと: 使えない候補は消さずに薄く（off）理由を添える
-//   - 候補の選択パネル: 開くたびにエージェントの一覧を読み直す。読み直しで消えても、前に見たエージェントは選べない行として残す。
+//   - 候補の選択パネル: 開くたびにエージェントの一覧を読み直す。ホストの一覧にないエージェントは選択肢に出さない。
 //     モデルの一覧の読み直しが失敗しても、取れていた一覧を残す。読み込み中に待ちの文言を出さない
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -180,7 +180,7 @@ test('each open of the picker re-reads the agent list once and shows no waiting 
   expect(h.state.listCalls).toBe(2);
 });
 
-test('an agent that vanishes from the list stays as a disabled row with the reason', async () => {
+test('a saved agent missing from the latest host list is absent from the picker', async () => {
   const h = mount();
   h.show({ usageRead: true }, ALL);
   await h.open(h.chipOf(h.rows()[1]));
@@ -190,14 +190,11 @@ test('an agent that vanishes from the list stays as a disabled row with the reas
   const other = h.chipOf(h.rows()[2]);
   await h.open(other);
   fireEvent.click(h.item('nav:agent')!);
-  const codex = h.item('backend:codex');
-  expect(codex).not.toBeNull();
-  expect(codex!.disabled).toBe(true);
-  expect(codex!.textContent).toContain(notInstalled());
+  expect(h.item('backend:codex')).toBeNull();
   expect(h.item('backend:claude')!.disabled).toBe(false);
 });
 
-test.each(['throw', 'empty', 'none'] as const)('when re-reading the agent list ends as "%s", the picker opens and no agent disappears', async mode => {
+test.each(['throw', 'empty', 'none'] as const)('when re-reading the agent list ends as "%s", the picker follows the current host list', async mode => {
   const h = mount();
   h.show({ usageRead: true }, ALL);
   const chip = h.chipOf(h.rows()[1]);
@@ -208,7 +205,7 @@ test.each(['throw', 'empty', 'none'] as const)('when re-reading the agent list e
   await h.open(chip);
   fireEvent.click(h.item('nav:agent')!);
   expect(h.picker()).not.toBeNull();
-  for (const id of ['claude', 'codex', 'fake']) expect(h.item(`backend:${id}`)).not.toBeNull();
+  for (const id of ['claude', 'codex', 'fake']) expect(Boolean(h.item(`backend:${id}`))).toBe(mode !== 'empty');
 });
 
 test('a failed re-read of the model list keeps the models already read', async () => {

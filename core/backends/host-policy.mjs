@@ -14,6 +14,6 @@ export function backendAllowed(id) {
 
 export function assertBackendAllowed(id) {
   if (typeof id === 'string' && id && !backendAllowed(id)) {
-    throw Object.assign(new Error(t(managedBackendIds ? 'agents.managedBackendDenied' : 'agents.cloudOnly', { id })), { code: 'MANAGED_BACKEND_DENIED' });
+    throw Object.assign(new Error(managedBackendIds ? t('agents.managedBackendDenied', { id }) : t('agents.cloudOnly', { id })), { code: 'MANAGED_BACKEND_DENIED' });
   }
 }
