@@ -1,3 +1,4 @@
+import { screenCount } from './history-page.mjs';
 import { remoteBridge } from './shell-bridge.mjs';
 import { compactNumber } from "./context-strip.mjs";
 import { meterLine } from "./context-limit.mjs";
@@ -67,9 +68,10 @@ export function createWorkDetail({
   async function read(owner, full, generation) {
     const { item, kind, remote } = owner;
     if (kind === 'child') {
+      const tail = screenCount(owner.slots.history?.clientHeight);
       const readTail = loadHistory
-        ? loadHistory({ sessionId: item.childId, live: true }, null, { window: true, bulk: true })
-        : readChild(item.childId, { window: true, bulk: true });
+        ? loadHistory({ sessionId: item.childId, live: true, exact: true, tail }, null, { window: true, bulk: true })
+        : readChild(item.childId, { window: true, bulk: true, tail, exact: true });
       const [data, details] = await Promise.all([readTail, operations.instructions(item.taskId)]);
       return { ...data, instructions: details.instructions ?? [] };
     }
@@ -1155,7 +1157,7 @@ export function createClientWorkDetail(dependencies) {
     const alive = () => dependencies.modalChild === mc && dependencies.bg.view === owner && dependencies.$('workDialog').open;
     try {
       const [data, instr] = await Promise.all([
-        dependencies.loadHistory({ sessionId: id, live: true }, null, { window: true, bulk: true }),   // 主の openConversation と同じく大きい返事は WS の外（bulk）で受ける
+        dependencies.loadHistory({ sessionId: id, live: true, exact: true, tail: screenCount(body.clientHeight) }, null, { window: true, bulk: true }),   // 主の openConversation と同じく大きい返事は WS の外（bulk）で受ける
         readVisibleInstructions(item),
       ]);
       if (!alive()) return;
@@ -1206,7 +1208,7 @@ export function createClientWorkDetail(dependencies) {
     const prev = held ? { messages: held.saved, presents: held.savedPresents, base: held.base, presentBase: held.presentBase } : null;
     const [data, instructionData] = await Promise.all([
       full ? dependencies.conversationSupport.childTimeline(item.childId)
-        : dependencies.loadHistory({ sessionId: item.childId, live: true }, prev, { window: true, bulk: true }),
+        : dependencies.loadHistory({ sessionId: item.childId, live: true, tail: screenCount(body.clientHeight), exact: true }, prev, { window: true, bulk: true }),
       readVisibleInstructions(item),
     ]);
     probe?.load(data);
@@ -1400,7 +1402,6 @@ export function createClientWorkDetail(dependencies) {
         panelOpen: key => Boolean(dependencies.dialogPanelId) && dependencies.panels.panelOpen(dependencies.dialogPanelId, key),
       },
       narrow: dependencies.navNarrow, button: dependencies.$('workTocEntry'), openSheet: dependencies.openTocSheet, createRows: dependencies.createTocRowsPresentation,
-      onOpen: () => dependencies.modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする）。読むだけの筋（modalChild なし）は全部描いてある
     });
     return { modalNav, modalToc };
   }

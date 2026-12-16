@@ -8,6 +8,7 @@
 //     追加のレイアウトを起こさない）で全発言を 1 度に測って持つ。200ms より速くは測り直さない
 //   - スクロールでは持っている位置と scrollTop だけを使う（二分探索。DOM を読まない）
 //   - 測るときは読みだけを続け、間に書き込みを挟まない。書くのは変わったときだけ
+import { panes } from './history-page.mjs';
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { whileStill } from './panel-moving.mjs';
@@ -132,7 +133,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   };
 
   function paintLatest() {
-    const away = !endVisible;
+    const away = !endVisible || Boolean(panes.get(log)?.next);
     if (!away) newReplies = 0;
     latest(away, running, newReplies);
   }
@@ -222,7 +223,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   }
   function toLatest() {
     settle?.abort();
-    scrollToEnd();
+    if (panes.get(log)?.next) void panes.get(log).latest(); else scrollToEnd();
   }
 
   // ---- 操作

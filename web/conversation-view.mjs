@@ -87,12 +87,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   // ---------------------------------------------------------------- 筋への置き方
 
-  const atBottom = () => atBottomOf(log, replaying);
+  const atBottom = () => !historyPane.next && atBottomOf(log, replaying);
 
   // 末尾への追従は Chats と同じ部品（web/scroll-follow.mjs）。読み込み中に取り置いた出来事を流し直している間は追わない
-  const scrollFollow = createScrollFollow(log, { atBottom });
+  const scrollFollow = createScrollFollow(log, { atBottom, canFollow: () => !historyPane.next });
   const followBottom = (ms) => { if (!replaying) scrollFollow.followBottom(ms); };
-  const scrollToEnd = () => scrollFollow.scrollToEnd();
+  const scrollToEnd = () => { if (!historyPane.next) scrollFollow.scrollToEnd(); };
 
   /** 筋（左の縦の線）の置き直し。分岐を持たない役（子）も、枝の行が無い 1 本の線を引く（主と同じ線） */
   function relayoutBranches() { if (!replaying) layoutBranchSpine(thread, hooks.historyBodies?.spine); }
@@ -197,7 +197,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   };
 
   const historyPane = createHistoryPane({
-    thread, log,
+    thread, log, jumpTo, rememberHeight: scrollFollow.rememberHeight,
     atBottom: () => atBottom(),
     placeRow: (node, key) => append(node, key),
     resetLiveTurn: () => liveTurn.resetLiveTurn(),
@@ -247,6 +247,8 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   /** 読んだ履歴をこの実例の持ち物にする（発言・窓の先頭・提示・開いた直後の発言の id） */
   function adopt(data) {
+    scrollFollow.stop();
+    historyPane.next = data?.next;
     historyPane.messages = data?.messages ?? [];
     historyPane.base = data?.base ?? 0;
     historyPane.earlierCalls = data?.earlierCalls ?? [];
@@ -343,7 +345,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   /** 描き終えた後の位置決め。末尾へ送るか、読み返していた位置へ戻す。窓の高さの確定と手前の読み足しを始める */
   function finish(res, { keepUpTo, quiet }) {
-    if (keepUpTo === undefined && (!quiet || res.atEnd)) scrollToEnd(); else if (res.restoreReading) res.restoreReading(); else log.scrollTop = res.scrollAt;
+    if (historyPane.next) log.scrollTop = 0; else if (keepUpTo === undefined && (!quiet || res.atEnd)) scrollToEnd(); else if (res.restoreReading) res.restoreReading(); else log.scrollTop = res.scrollAt;
     if (res.restoreReading && !historyPane.backfill) {
       historyPane.prepareHistoryHeights({ sync: true });
       res.restoreReading();
@@ -946,7 +948,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     };
     let target = find();
     if (!target && historyPane.backfill) { historyPane.flushBackfill(); target = find(); }
-    while (!target && uuid && historyPane.base > 0 && await historyPane.loadOlder({ reach: uuid })) {
+    if (!target && uuid && await historyPane.seek({ uuid })) {
       if (disposed || here() !== session) return false;
       target = find();
     }
@@ -959,6 +961,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     beforeScroll?.();
     if (animated) await new Promise(resolve => setTimeout(resolve, 320));
     if (disposed || here() !== session || !thread.contains(target)) return false;
+    scrollFollow.stop();
     scroll(target.closest(".mw") ?? target, target);
     return true;
   }
@@ -1075,12 +1078,16 @@ export function createHistoryLocation(dependencies) {
    * 検索で探した語を会話の中の検索へ引き継ぎ（開かない。Ctrl+F の 1 手で残りの一致へ進める）、その発言へ送って輪（note-flash）を付ける。
    * 発言は uuid で引く（会話の行の data-uuid と、検索の結果の uuid は同じ値）。見つからなければ語だけ引き継ぐ
    */
-  async function revealMessage({ uuid, role, query, speaker }, inModal = false) {
+  async function revealMessage({ uuid, offset, role, query, speaker }, inModal = false) {
     const carry = () => (inModal ? dependencies.modalToc : dependencies.toc).carry(query, {
       scope: role === 'tool' ? 'tool' : speaker === 'user' ? 'user' : 'answer',
       uuid,
     });
     const scroll = (row, message) => {
+      if (offset != null) {
+        view.historyPane.align(row, offset);
+        return;
+      }
       const mark = message.querySelector('mark.searchhit.active');
       revealFold(mark ?? message);
       const height = (inModal ? $('workBody') : log).clientHeight;

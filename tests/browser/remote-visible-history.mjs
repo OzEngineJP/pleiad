@@ -37,6 +37,7 @@ const nativeBody = (index, k) => `Native body ${index}-${String(k).padStart(3, '
 // The fixture child that delegates a grandchild while the dialog is closed.
 const GRAND_PARENT = 4;
 
+const pages = process.argv.includes('--pages');
 const hostMode = process.argv.includes('--host');
 if (hostMode) {
   // Observe fixture transcripts at the host's filesystem boundary, including
@@ -53,6 +54,18 @@ if (hostMode) {
     return data;
   };
   await import('../../core/server.mjs');
+  if (pages) {
+    const { watchFile } = await import('node:fs');
+    const { conversation } = await import('../../core/conversations.mjs');
+    const signal = path.join(process.env.AGENT_HOST_DATA, 'grow');
+    watchFile(signal, { interval: 50 }, async stat => {
+      if (!stat.size) return;
+      const record = await conversation(await read(signal, 'utf8'));
+      const start = record.messages.length;
+      for (let i = start; i < start + 2000; i++) record.messages.push({ ...record.messages[i % 2], uuid: randomUUID(), text: longChatText(i) });
+      await fs.writeFile(signal + '.done', String(record.messages.length));
+    });
+  }
 }
 
 function bodyText(index) {
@@ -60,7 +73,7 @@ function bodyText(index) {
 }
 
 // 長い会話（チャットの切り替えの場面）と、返信の多いスレッド（スレッドの場面）の本文。番号で見分ける
-const LONG_CHAT_MESSAGES = 60;
+const LONG_CHAT_MESSAGES = pages ? 2400 : 60;
 const longChatText = index => `Long chat message ${index}.`;
 const THREAD_REPLIES = 60;
 const replyText = index => `Thread reply ${index}. ${'The quick brown fox jumps over the lazy dog. '.repeat(4)}`;
@@ -97,6 +110,9 @@ async function seed(data, cwd) {
     if (taskId) tasks[taskId] = { taskId, sessionId: id, parentSessionId: ids[0], backend: 'fake', title,
       task: title, manager: 'ply', status: 'completed', notification: 'sent', cwd, createdAt: now - index, updatedAt: now - index };
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
+    if (pages && index === 2) {
+      for (let i = 1; i < 2400; i++) messages.push({ ...messages[0], role: i % 2 ? 'user' : 'assistant', uuid: randomUUID(), text: longChatText(i) });
+    }
     await fs.writeFile(path.join(data, 'conversations', `${id}.json`), JSON.stringify({ messages }));
   }
   const long = await seedLongChat(data, cwd);
@@ -292,7 +308,7 @@ async function run() {
   try {
     await Promise.all([fs.mkdir(cwd), fs.mkdir(home)]);
     const ids = await seed(data, cwd);
-    server = await startServer({ dataDir: data, entry: fileURLToPath(import.meta.url), args: ['--host'],
+    server = await startServer({ dataDir: data, entry: fileURLToPath(import.meta.url), args: pages ? ['--host', '--pages'] : ['--host'],
       env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_SUBAGENTS: path.join(data, 'fake-subagents.json'), PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), VISIBLE_HISTORY_LOG: log,
         HOME: home, USERPROFILE: home, CODEX_HOME: home, CLAUDE_CONFIG_DIR: home, PLEIAD_SCAN_HOME: home, PLEIAD_LOCALE: 'en' } });
     client = await open(server);
@@ -313,7 +329,7 @@ async function run() {
     await client.cmd('remotePairingApprove', { id: request.request.id });
     const proxy = await device.open((await pairing).hostId);
     browser = await chromium.launch();
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en' });
+    const page = await browser.newPage({ viewport: { width: process.argv.includes('--wide') ? 1280 : 390, height: process.argv.includes('--wide') ? 800 : 844 }, locale: 'en' });
     const capture = await record(page, log);
     const dialog = page.locator('#workDialog');
     const detail = dialog.locator('#workBody');
@@ -350,6 +366,83 @@ async function run() {
       ['loadSession', 'listMessages', 'watchSession'].includes(row.name) && ids.archive.includes(row.args?.sessionId)), [], 'archive conversation read');
 
     // 起動: 引き出しを閉じた画面は、会話の一覧も小さく（先頭・今の会話とその親子だけ）頼む
+    if (pages) {
+      page.setDefaultTimeout(7000);
+      page.on('pageerror', e => console.error(e.message));
+      const go = id => page.evaluate(id => { location.hash = '#pleiad/chats/' + id; }, id);
+      const chat = ids.longChat;
+      const measure = async (label, action) => {
+        const scene = await capture.scope(async () => {
+          await action();
+          await pause(1100); // wait: include all follow-up reads after layout
+        });
+        const requests = scene.requests.filter(r => r.name === 'loadSession');
+        if (['latest', 'back', 'reselect'].includes(label)) assert.equal(requests[0]?.reply?.data?.total, label === 'latest' ? 2400 : 4400);
+        const sizes = requests.map(r => r.reply?.data?.messages?.length ?? r.reply?.data?.rows?.length ?? 0);
+        const info = await page.evaluate(() => {
+          const log = document.querySelector('#workDialog[open] #workBody') ?? document.querySelector('#log'), box = log.getBoundingClientRect();
+          const visible = [...log.querySelectorAll('.mw[data-key^="m:"]')].filter(row => {
+            const rect = row.getBoundingClientRect();
+            return rect.bottom > box.top && rect.top < box.bottom;
+          });
+          const target = visible.find(row => row.dataset.key === 'm:111') ?? visible[0];
+          return [visible.length, target?.dataset.key, visible.at(-1)?.dataset.key, Math.round(target?.getBoundingClientRect().top - box.top)];
+        });
+        console.log(label, info, sizes, requests.reduce((n,r) => n + (r.reply?.bytes ?? 0),0), scene.reads.filter(r => r.sessionId === chat).map(r => r.bytes));
+        const count = sizes.reduce((n, x) => n + x, 0);
+        if (label.startsWith('toc')) {
+          assert.ok(requests.every(r => !r.reply?.data?.messages && r.reply?.data?.rows));
+          assert.ok(count > 0 && count <= 16);
+        } else {
+          assert.ok(count > 0 && count <= info[0] + (['jump', 'back'].includes(label) ? 4 : 2));
+        }
+        return info;
+      };
+      await measure('latest', () => page.goto(proxy.url + '#pleiad/chats/' + chat));
+      await measure('up', async () => {
+        await page.locator('#log').hover();
+        await page.mouse.wheel(0, -420);
+      });
+      await measure('toc', async () => {
+        await page.keyboard.press('Control+f');
+        await page.locator('.toc-row').first().waitFor();
+      });
+      await measure('toc scroll', () => page.locator('.toc-list').evaluate(node => { node.scrollTop = node.scrollHeight; }));
+      const first = await measure('contents', () => page.locator('.toc-row').first().click());
+      assert.equal(first[1], 'm:0');
+      await page.keyboard.press('Escape');
+      const end = await measure('end', () => page.locator('.nav-latest:visible').first().click());
+      assert.equal(end[2], 'm:2399');
+      if (await page.locator('#openSidebar').isVisible()) await page.locator('#openSidebar').click();
+      await page.locator('#q').fill(longChatText(111));
+      const target = page.locator('#groups .row.res').first();
+      await target.waitFor();
+      const before = await measure('jump', () => target.click());
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      const signal = path.join(data, 'grow');
+      await fs.writeFile(signal, chat);
+      await assertEventually(async () => await fs.readFile(signal + '.done', 'utf8').catch(() => '') === '4400', () => 'growth');
+      const back = await measure('back', () => page.goBack());
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      if (await page.locator('#openSidebar').isVisible()) await page.locator('#openSidebar').click();
+      await page.locator('#q').fill('');
+      const latest = await measure('reselect', () => page.locator('#groups .row', { hasText: 'Fixture long chat' }).first().click());
+      assert.equal(latest[2], 'm:4399');
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      await measure('child', async () => {
+        await openList();
+        await waitList();
+        if (!await detail.isVisible()) await pressChild(2);
+        await detail.getByText(longChatText(2399), { exact: true }).waitFor();
+      });
+      assert.equal(before[1], 'm:111');
+      assert.equal(back[1], before[1]);
+      assert.ok(Math.abs(back[3] - before[3]) <= 2);
+      return;
+    }
     const initial = await capture.scope(async scene => {
       await page.goto(`${proxy.url}#pleiad/chats/${ids[0]}`);
       await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
@@ -568,7 +661,7 @@ async function run() {
       await waitReply(scene, 'loadSession', row => row.args?.sessionId === ids.longChat);
     });
     const loads = chat.requests.filter(row => row.name === 'loadSession' && row.args?.sessionId === ids.longChat);
-    assert.equal(loads.length, 1, 'one chat load');
+    assert.equal(loads.filter(r => !r.args.older).length, 1, 'one initial chat load');
     assert.ok(loads[0].args.tail <= FIRST_SCREEN, `chat first load asked for ${loads[0].args.tail} messages`);
     const chatRaw = [...chat.events.map(row => row.raw), ...chat.requests.map(row => row.reply?.raw ?? '')];
     for (let index = 0; index < LONG_CHAT_MESSAGES - FIRST_SCREEN; index++) {

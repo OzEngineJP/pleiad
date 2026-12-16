@@ -7,7 +7,7 @@ import { conversationView } from "../lib/conversation-page.mjs";
 import { withReactHistory } from "../lib/history-react.mjs";
 import { createThreadNav } from "../../web/thread-nav.mjs";
 import { createConversationToc } from "../../web/conversation-toc.mjs";
-import { serveOlder } from "../../web/history-sync.mjs";
+import { serveHistory, serveOlder } from "../../web/history-sync.mjs";
 import { serveFrom, WINDOW_MESSAGES } from "../../web/history-sync.mjs";
 import { createClientWorkDetail } from "../../web/work-detail.mjs";
 import { createSessionLoads } from "../../web/session-stream.mjs";
@@ -245,11 +245,11 @@ export default async function (t) {
       t.ok('子を開いてから返事が来るまでの差分は履歴の直後に一度だけ描く',
         captured && same(r.applied, [4, 5, 6]) && same(r.order.filter(event => ['begin', 'cmd'].includes(event)), ['begin', 'cmd']), r.order.join());
       t.ok('ライブの子自身の末尾をまとめて頼む', call?.bulk && call.args.sessionId === 'child-1'
-        && call.args.live && call.args.tail === WINDOW_MESSAGES && !('from' in call.args) && detail.workThread().classList.contains('live-child'));
+        && call.args.live && call.args.tail > 0 && call.args.tail < WINDOW_MESSAGES && call.args.exact && !('from' in call.args) && detail.workThread().classList.contains('live-child'));
       const readonly = createReadonlyHistory({ historyBodies: { commit() {} } }).readonlyThread([], { item: {} });
       t.ok('閲覧用にはライブの子の表示設定を付けない', !readonly.classList.contains('live-child'));
       modalToc.open();
-      t.ok('子の目次から表示中の履歴を遡る', r.order.includes('older'));
+      t.ok('子の目次を開くだけでは履歴を遡らない', !r.order.includes('older'));
       hooks.syncHistory();
       await settle();
       r.knobs.live = false;
@@ -267,17 +267,16 @@ export default async function (t) {
     let stale = false, reload = 0, hold;
     const { view, pane, thread, log } = conversationView(role, {
       loadOlderHistory: async (_, request) => {
-        reads.push(request.before);
+        reads.push(request);
         if (hold) await hold.promise;
-        return stale ? { stale: true } : serveOlder({ messages }, { ...request, count: 50 }, true);
+        return stale ? { stale: true } : serveHistory({ messages }, { older: request, lazy: true });
       },
       select: (_, options) => { if (options.reload) reload++; },
     });
-    let generation = 1, loading, listNode;
+    let generation = 1, listNode;
     const nav = createThreadNav({ log, thread: () => thread, generation: () => generation });
     const toc = createConversationToc({
       thread, log, nav, narrow: new window.EventTarget(), preview: { openPanel() {}, panelOpen: () => false },
-      onOpen: () => { loading = pane.loadAllOlder(); },
       createRows: list => rows => (listNode = list).replaceChildren(...rows.map(row => {
         const button = document.createElement('button');
         button.className = 'toc-row';
@@ -293,16 +292,16 @@ export default async function (t) {
       const result = await view.paint(tail, { id: 'target' });
       pane.flushBackfill();
       Object.defineProperty(log, 'clientHeight', { value: 500 });
+      Object.defineProperty(log, 'scrollHeight', { value: 2400 });
       view.finish(result, {});
       t.ok('画面外は仮の高さに残し末尾を先に確定する',
         thread.querySelector('.mw[data-key="m:239"].height-ready') && thread.querySelector('.mw[data-key="m:200"]:not(.height-ready)'));
       toc.open();
-      t.ok(role + ' の目次を開くと先頭まで順に足す', await loading && same(reads, [200, 150, 100, 50]) && pane.base === 0);
-      toc.refresh();
-      const first = nav.turns()[0];
-      first.row.getBoundingClientRect = () => ({ top: 212 });
+      await settle();
+      t.ok(role + ' の目次を開いても本文の窓を動かさない', reads[0]?.toc && pane.base === 200);
       listNode.querySelector('.toc-row').click();
-      t.ok('最初の発言へ移動できる', first.user.textContent.endsWith('質問 0') && log.scrollTop === 200);
+      await settle();
+      t.ok('最初の発言の前後だけへ移動できる', reads.some(r => r.around) && pane.base === 0 && pane.messages.length < 10);
       generation++;
       log.scrollTop = 0;
       await new Promise(requestAnimationFrame);
@@ -310,13 +309,14 @@ export default async function (t) {
       view.prepare({});
       view.adopt(tail);
       stale = true;
-      t.ok('境界が変わったら窓を読み直す', !(await pane.loadAllOlder()) && reload === 1);
+      t.ok('境界が変わったら窓を読み直す', !(await pane.loadOlder()) && reload === 1);
       stale = false;
       hold = Promise.withResolvers();
-      const pending = pane.loadAllOlder();
+      const count = reads.length;
+      const pending = pane.loadOlder();
       view.dispose();
       hold.resolve();
-      t.ok('閉じた後の応答を捨て、次を読まない', !(await pending) && pane.base === 200 && !(await pane.loadOlder()) && reads.length === 6);
+      t.ok('閉じた後の応答を捨て、次を読まない', !(await pending) && pane.base === 200 && !(await pane.loadOlder()) && reads.length === count + 1);
     } finally {
       toc.dispose();
       view.dispose();
@@ -571,7 +571,7 @@ export default async function (t) {
       },
     });
     try {
-      await cv.historyPane.loadOlder();
+      await cv.historyPane.loadOlder({ count: 8 });
       const keys = [...thread.children].map(c => c.dataset?.key).filter(Boolean);
       const expected = ["m:0", "m:1", "instruction:early-1", "m:3", "m:4", "m:5", "m:6", "m:7", "m:8", "m:9", "m:10", "m:11"];
       t.ok("遡り後の追加の指示行は古い範囲（m:1 と m:3 の間）に並び、oldBase（m:8）に留まらない",
