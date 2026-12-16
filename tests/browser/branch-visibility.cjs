@@ -4,13 +4,15 @@
 async page => {
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.locator('.row').last().click();
-  // 履歴は直近の20件から表示する。先頭にスクロールして前のページを読む。
-  await page.locator('.mw[data-key="m:11"]').waitFor({state:'attached'});
-  await page.locator('#log').evaluate(log => {
-    log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+  // 先頭から数えた6番目の返答を使うので、全12往復をスクロールでそろえる。
+  await page.locator('.mw[data-key="m:23"]').waitFor({state:'attached'});
+  await page.waitForFunction(() => {
+    if (document.querySelector('.mw[data-key="m:0"]') && document.querySelectorAll('.mw[data-key]').length >= 24) return true;
+    const log = document.getElementById('log');
     log.scrollTop = 0;
+    log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    return false;
   });
-  await page.waitForFunction(()=>document.querySelectorAll('.mw[data-key]').length>=24);
   const m=page.locator('.m[data-role=assistant]').nth(5);
   await page.evaluate(()=>{
     const log=document.querySelector('#log'), row=[...document.querySelectorAll('.mw')].find(r=>r.dataset.key==='m:11');

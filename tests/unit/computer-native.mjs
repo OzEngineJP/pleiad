@@ -352,11 +352,66 @@ export default async function (t) {
   // ===== desktop-state =====
   {
     const w = fakeWin32();
-    const check = d => { w.desktop = d; return createDesktopState({ win32: w }).check().locked; };
-    t.ok('Default なら通常', check({ name: 'Default', error: 0 }) === false);
-    t.ok('Winlogon（ロック画面・UAC）は locked', check({ name: 'Winlogon', error: 0 }) === true);
-    t.ok('開けない（アクセス拒否）は locked', check({ name: null, error: 5 }) === true);
-    t.ok('それ以外の失敗は止めない', check({ name: null, error: 87 }) === false);
+    const check = d => { w.desktop = d; return createDesktopState({ win32: w }).check(); };
+    t.ok('Default なら通常', check({ name: 'Default', error: 0 }).locked === false);
+    t.ok('Winlogon（ロック画面・UAC）は locked', check({ name: 'Winlogon', error: 0 }).locked === true);
+    t.ok('Screen-saver も locked で、閉じる対象と分かる', (() => { const s = check({ name: 'Screen-saver', error: 0 }); return s.locked === true && s.screenSaver === true; })());
+    t.ok('開けない（アクセス拒否）は locked', check({ name: null, error: 5 }).locked === true);
+    t.ok('それ以外の失敗は止めない', check({ name: null, error: 87 }).locked === false);
+
+    const closing = fakeWin32();
+    let closes = 0;
+    closing.desktop = { name: 'Screen-saver', error: 0 };
+    closing.closeScreenSaver = () => { closes += 1; closing.desktop = { name: 'Default', error: 0 }; return { posted: 1 }; };
+    const dismissing = createDesktopState({ win32: closing, sleep: noSleep, screenSaverWaitMs: 20, screenSaverPollMs: 1 });
+    const dismissed = await dismissing.dismissScreenSaver();
+    t.ok('Screen-saver: 見えている窓を閉じ、Default に戻れば続けられる', closes === 1 && dismissed.locked === false && dismissed.closeFailed === false);
+
+    const stuckWin = fakeWin32();
+    stuckWin.desktop = { name: 'Screen-saver', error: 0 };
+    stuckWin.closeScreenSaver = () => ({ posted: 1 });
+    const stuckState = await createDesktopState({ win32: stuckWin, sleep: noSleep, screenSaverWaitMs: 20, screenSaverPollMs: 1 }).dismissScreenSaver();
+    t.ok('Screen-saver のままなら closeFailed（locked と分ける）', stuckState.locked === true && stuckState.screenSaver === true && stuckState.closeFailed === true);
+
+    const transientWin = fakeWin32();
+    let transientReads = 0;
+    transientWin.inputDesktop = () => {
+      transientReads += 1;
+      if (transientReads === 1) return { name: 'Screen-saver', error: 0 };
+      if (transientReads === 2) return { name: null, error: 87 };
+      return { name: 'Default', error: 0 };
+    };
+    transientWin.closeScreenSaver = () => ({ posted: 1 });
+    const transientState = await createDesktopState({ win32: transientWin, sleep: noSleep, screenSaverWaitMs: 20, screenSaverPollMs: 1 }).dismissScreenSaver();
+    t.ok('切り替わる途中に inputDesktop を開けなくても、Default へ戻るまで待つ', transientReads >= 3 && transientState.locked === false);
+
+    const secureWin = fakeWin32();
+    secureWin.desktop = { name: 'Screen-saver', error: 0 };
+    secureWin.closeScreenSaver = () => { secureWin.desktop = { name: 'Winlogon', error: 0 }; return { posted: 1 }; };
+    const secureState = await createDesktopState({ win32: secureWin, sleep: noSleep, screenSaverWaitMs: 20, screenSaverPollMs: 1 }).dismissScreenSaver();
+    t.ok('閉じた後に Winlogon へ移れば closeFailed ではなく locked', secureState.locked === true && secureState.screenSaver === false && secureState.closeFailed === false);
+  }
+
+  // ===== win32.closeScreenSaver: Microsoft の手順（Screen-saver を開き、見えている窓へ WM_CLOSE）=====
+  {
+    const calls = [];
+    const impl = {
+      OpenDesktopW: (name, flags, inherit, access) => { calls.push(['OpenDesktopW', name, flags, inherit, access]); return 44; },
+      EnumDesktopWindows: (desktop, cb, lParam) => { calls.push(['EnumDesktopWindows', desktop, lParam]); cb(101, 0); cb(102, 0); return true; },
+      IsWindowVisible: hwnd => hwnd === 101,
+      PostMessageW: (hwnd, msg, wParam, lParam) => { calls.push(['PostMessageW', hwnd, msg, wParam, lParam]); return true; },
+      CloseDesktop: desktop => { calls.push(['CloseDesktop', desktop]); return true; },
+      GetLastError: () => 0,
+    };
+    const koffi = {
+      struct: () => ({}), union: () => ({}), array: () => ({}), proto: () => ({}), sizeof: () => 1,
+      load: () => ({ func: signature => impl[/(\w+)\s*\(/.exec(signature)?.[1]] ?? (() => 0) }),
+    };
+    const w32 = win32mod.createWin32(koffi);
+    const result = w32.closeScreenSaver();
+    t.ok('Screen-saver を READOBJECTS|WRITEOBJECTS（0x81）で開く', calls[0].join() === 'OpenDesktopW,Screen-saver,0,false,129' && result.opened === true, JSON.stringify(calls[0]));
+    t.ok('デスクトップの窓を列挙し、見えている窓だけへ WM_CLOSE（0x10）を出す', result.posted === 1 && calls.some(c => c.join() === 'PostMessageW,101,16,0,0') && !calls.some(c => c[0] === 'PostMessageW' && c[1] === 102), JSON.stringify(calls));
+    t.ok('開いたデスクトップは閉じる', calls.at(-1).join() === 'CloseDesktop,44');
   }
 
   // ===== capture =====
@@ -675,6 +730,35 @@ async function serviceTests(t) {
     t.ok('ロック中でも cursor・displays は返す', (await call('cursor')).ok);
     w.desktop = { name: 'Default', error: 0 };
     t.ok('解除されれば同じ呼び出しが通る（止めた印は付かない）', (await call('input', { actions: [{ type: 'move', x: 5, y: 5 }] })).ok);
+  }
+
+  // Screen-saver: 閉じて続ける・閉じられなければ locked と分ける
+  {
+    const { call, w } = make();
+    let closes = 0;
+    w.closeScreenSaver = () => { closes += 1; w.desktop = { name: 'Default', error: 0 }; return { posted: 1 }; };
+    w.desktop = { name: 'Screen-saver', error: 0 };
+    const s = await call('screenshot', shotArgs);
+    t.ok('スクリーンセーバー: 閉じて Default に戻れば screenshot を続ける', s.ok === true && closes === 1);
+    w.desktop = { name: 'Screen-saver', error: 0 };
+    const i = await call('input', { actions: [{ type: 'move', x: 5, y: 5 }] });
+    t.ok('スクリーンセーバー: input の前にも閉じて続ける', i.ok === true && closes === 2 && w.sent.length > 0);
+  }
+  {
+    const { call, w } = make();
+    let closes = 0;
+    w.closeScreenSaver = () => { closes += 1; return { posted: 1 }; };
+    w.desktop = { name: 'Screen-saver', error: 0 };
+    const s = await call('screenshot', shotArgs);
+    const i = await call('input', { actions: [{ type: 'move', x: 5, y: 5 }] });
+    t.ok('スクリーンセーバーを閉じられなければ screen_saver（locked とは別。何も送らない）', s.error?.code === 'screen_saver' && i.error?.code === 'screen_saver' && closes === 2 && w.sent.length === 0);
+  }
+  {
+    const { call, w } = make();
+    w.closeScreenSaver = () => { w.desktop = { name: 'Winlogon', error: 0 }; return { posted: 1 }; };
+    w.desktop = { name: 'Screen-saver', error: 0 };
+    const s = await call('screenshot', shotArgs);
+    t.ok('スクリーンセーバーを閉じた後にロック画面なら locked のまま', s.error?.code === 'locked');
   }
 
   // uipi・Pleiad への入力・windows_key

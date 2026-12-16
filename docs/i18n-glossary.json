@@ -370,6 +370,9 @@
   {"ja": "リセットできます", "en": "Ready to reset"},
   {"ja": "取り下げる", "en": "Cancel reset", "context": "自分が頼んだリセットをやめる"},
   {"ja": "リセットを止める", "en": "Stop reset", "context": "鍵を持つ PC がほかの PC の頼みを止める", "check": true},
+  {"ja": "数式", "en": "Formula", "context": "ページのデータベース", "check": true},
+  {"ja": "関数", "en": "Function", "context": "データベースの数式"},
+  {"ja": "引数", "en": "Argument", "context": "データベースの数式で関数に渡す値"},
   {"ja": "通話の記録", "en": "Call records", "context": "この PC のページ。終わったチャンネルの通話を写したページの親", "check": true},
   {"ja": "終わった通話をページに残す", "en": "Keep ended calls as pages", "context": "設定 › 通話", "check": true}
 ]

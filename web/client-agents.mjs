@@ -81,12 +81,14 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
    * エージェントの一覧を取り直す（設定 › 委譲の候補の面を開くたび）。最初の 1 回だけ取る loadBackends だと、
    * 後から入れた・直ったエージェントが次に画面を開き直すまで出てこない。
    * 失敗・空は今の一覧のまま（読めなかったことで候補を消さない）。顔ぶれ（id）が変わらなければ何も起こさない
+   * replace: ホストの本物の答えで必ず置き換える（顔ぶれが同じでも）。止まっているクラウドが返した仮の一覧
+   * （web/stopped-cloud-read.mjs の agents.list）を、起きたホストの答えに替えるときに使う
    */
-  async function reloadBackends() {
+  async function reloadBackends({ replace = false } = {}) {
     const list = await fetchBackends().catch(() => null);
     if (!Array.isArray(list) || !list.length) return backends;
     const signature = rows => JSON.stringify(rows.map(b => b.id));
-    if (signature(list) !== signature(backends)) receiveBackends(list);
+    if (replace || signature(list) !== signature(backends)) receiveBackends(list);
     return backends;
   }
 

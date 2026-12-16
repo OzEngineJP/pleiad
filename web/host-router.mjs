@@ -1,6 +1,6 @@
 // 会話の鍵 (hostId, sessionId) に応じてコマンド・承認・HTTP を各ホストの口へ振り分けるルーター（U-1-0）。
 // 画面を配ったホストのサーバーへ、ほかのホストの会話や操作を中継しない（docs/decisions/single-screen-multi-host.md）。
-import { canReadStoppedOp } from './stopped-cloud-read.mjs';
+import { canReadStoppedCommand } from './stopped-cloud-read.mjs';
 import { stoppedMessageKey, stoppedTreatment } from './stopped-treatment.mjs';
 import { failureOf, HOST_READY } from './host-connection.mjs';
 import { t } from './i18n.mjs';
@@ -338,7 +338,7 @@ export function createHostRouter({
         }
         return sendPrepared(local, localRequestHost, Boolean(waiting));
       }
-      if (command === 'listSessions' || command === 'loadSession' || (command === 'invoke' && canReadStoppedOp(payload?.op))) {
+      if (canReadStoppedCommand(command, payload)) {
         const local = hostConnections.hostConnection(targetHost);
         if (local.canReadStopped) return local.command(command, payload, options);
       }

@@ -42,7 +42,7 @@ export async function withPage(run) {
   }
 }
 
-export async function withChannel(run, { thread = {}, channel = {}, bots = [{ id: 'owl', name: 'Owl', backend: 'claude' }], services = {}, posts = [], summaries = {} } = {}) {
+export async function withChannel(run, { thread = {}, derived = [], channel = {}, bots = [{ id: 'owl', name: 'Owl', backend: 'claude' }], services = {}, posts = [], summaries = {} } = {}) {
   await withPage(async () => {
     const calls = [], composers = [];
     const host = {
@@ -65,7 +65,7 @@ export async function withChannel(run, { thread = {}, channel = {}, bots = [{ id
         if (op === 'bots.list') return { bots };
         if (op === 'channels.read') return {
           posts: args.threadId ? posts.filter(p => p.id === args.threadId || p.threadId === args.threadId) : posts,
-          summaries, threads: [{ threadId: 'P', sessions: { owl: 's1' }, ...thread }],
+          summaries, derived, threads: [{ threadId: 'P', sessions: { owl: 's1' }, ...thread }],
         };
         return {};
       },

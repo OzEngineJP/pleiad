@@ -309,9 +309,16 @@ export function createBrowserUnifyWs(deps = {}) {
     },
     snapshot(client, sessionId) {
       if (!allowed(client, sessionId)) return;
-      // 見ている会話に続けて子孫それぞれの一覧を送る（親の画面の列が子のタブを出せるように）。枠が 2 つあるので、渡された会話の分だけ
-      for (const id of scopeOf(sessionId)) {
-        send(client, { type: 'tab:info', sessionId: id, reset: true, tabs: relay?.unify.tabInfo.list(id) ?? [] });
+      // 空のときも親のリセットを一度送り、タブのある子だけを添える。
+      const ids = scopeOf(sessionId);
+      const children = [];
+      for (const id of ids.slice(1)) {
+        const tabs = relay?.unify.tabInfo.list(id) ?? [];
+        if (tabs.length) children.push({ sessionId: id, tabs });
+      }
+      // 親の reset は再接続前の状態も消す。空の子は送らない。
+      send(client, { type: 'tab:info', sessionId, reset: true, tabs: relay?.unify.tabInfo.list(sessionId) ?? [], children });
+      for (const id of ids) {
         // 開き直した画面にも、人の操作中のタブの札を出す（AI のタブは送らない。画面は tab:info の reset で持ち手を忘れる）
         for (const held of relay?.unify.tabHolder?.held?.(id) ?? []) send(client, { ...held, type: 'tab:holder', sessionId: id });
         // 見始めた画面にも、ダウンロードの一覧（進行中・終わったもの）を出す。画面は tab:info の reset で一覧を忘れるので、あるときだけ送る

@@ -6,10 +6,11 @@
 //   4. モーダルを閉じて本体へ戻った後の本体の右の欄の ⋮ には「会話で使う」が出て、本体の入力欄に入る（従来どおり）
 // 実行: node tests/browser/work-dialog-use-file.mjs   （WORK_DIALOG_USE_SHOTS=<dir> で画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -19,7 +20,7 @@ const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_USE_SHOTS;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 const evaluate = (fn, arg) => {
   const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
   return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;
@@ -76,7 +77,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(scrollToHistory, { count: 2 }), 'delegate cards');
 
   const clickOn = (sel, label) => {
     const ok = evaluate(s => { const n = document.querySelector(s); if (!n) return false; n.dataset.probe = 'pick'; n.scrollIntoView({ block: 'center', behavior: 'instant' }); return true; }, sel);
@@ -85,10 +86,12 @@ try {
   };
   const dialogOpen = () => evaluate(() => document.getElementById('workDialog').open);
   const openCard = async (taskId, label) => {
+    const selector = `.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`;
+    await wait(() => evaluate(scrollToHistory, { selector, newer: taskId === sub.taskId, center: true }), `card ${label}`);
     const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), taskId);
     for (let tries = 0; ; tries++) {
       await sleep(700);
-      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
+      ab('click', selector);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await sleep(150);
       if (isOpen()) return;
@@ -195,7 +198,17 @@ try {
   await closeDialog();
 
   // ---- 4. 本体の右の欄: 従来どおり本体の入力欄へ ----
-  if (!paneState().tabs.some(x => x.includes('main-note')) || evaluate(() => document.getElementById('filePreview').hidden)) clickOn('.m a.file-link[data-file-path="main-note.md"]', 'main file link');
+  if (!paneState().tabs.some(x => x.includes('main-note')) || evaluate(() => document.getElementById('filePreview').hidden)) {
+    const selector = '.m a.file-link[data-file-path="main-note.md"]';
+    // 閉じた直後は親の読み位置の復元で行が入れ替わる。次の確認でも押せる位置にあってから押す。
+    await wait(() => evaluate(scrollToHistory, { selector, center: true }) && evaluate(s => {
+      const link = document.querySelector(s);
+      if (!link) return false;
+      const r = link.getBoundingClientRect();
+      return link.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }, '#log ' + selector), 'main file link');
+    clickOn('#log ' + selector, 'main file link');
+  }
   await wait(() => !evaluate(() => document.getElementById('filePreview').hidden) && paneState().tabs.some(x => x.includes('main-note')), 'main pane opened');
   const mainMenu = await openMore();
   console.log('main pane ⋮', JSON.stringify(mainMenu));

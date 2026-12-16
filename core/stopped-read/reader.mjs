@@ -111,6 +111,21 @@ function parseOffset(request) {
   return offset;
 }
 
+const LIST_PARTS = new Set(['sessions', 'bots', 'channels', 'channelSummary']);
+
+// lists の part（sessions・bots・channels・channelSummary）と、channels 系だけが読む channelId・after
+function parseListPart(request) {
+  const part = request.part === undefined ? null : request.part;
+  if (part !== null && !LIST_PARTS.has(part)) throw new InvalidRequestError('invalid part');
+  const id = (key) => {
+    const value = part === 'channels' || part === 'channelSummary' ? request[key] : undefined;
+    if (value === undefined) return null;
+    if (typeof value !== 'string' || !READ_ID.test(value)) throw new InvalidRequestError(`invalid ${key}`);
+    return value;
+  };
+  return { part, channelId: id('channelId'), after: id('after') };
+}
+
 function readJsonOptional(rootDir, file, cap = READ_INDEX_CAP) {
   const buf = readBufferOptionalSync(rootDir, file, cap);
   if (buf === null) return null;
@@ -311,7 +326,8 @@ export function createStoppedReader({
       return { bots: result.bots.map(sanitizeBotRow).filter(Boolean) };
     }
     if (opId === 'channels.list' && result && Array.isArray(result.channels)) {
-      return { channels: result.channels.map(sanitizeChannelRow).filter(Boolean) };
+      return { channels: result.channels.map(sanitizeChannelRow).filter(Boolean),
+        ...('next' in result && { next: result.next }), ...('included' in result && { included: result.included }) };
     }
     if (opId === 'channels.get') {
       return sanitizeChannelRow(result);
@@ -355,24 +371,57 @@ export function createStoppedReader({
     return visible(res.result) ? res.result : null;
   }
 
+  // part: 一覧を用途ごとに分けて返す（Plus の cloud-storage.py read_lists と同じ。part なしは今までの全部入りの 1 通り）。
+  // 行はすべて、閲覧者の関所を通った channels.list の行だけ。channelId・after はその中から選ぶので、見えない行は出ない。
   async function handleLists(st, who, request) {
     const { limit } = parsePage(request);
-    const offset = parseOffset(request);
-    if (!mayReadWorkspace(who)) {
-      return { state: 'ready', bots: [], sessions: [], moreSessions: 0, channels: [], moreChannels: 0 };
+    let offset = parseOffset(request);
+    const { part, channelId, after } = parseListPart(request);
+    const own = part === 'channels' || part === 'channelSummary';
+    const empty = { state: 'ready', bots: [], sessions: [], moreSessions: 0, channels: [], moreChannels: 0 };
+    const answer = (extra = {}) => own ? { ...empty, part, ...extra } : { ...empty, ...extra };
+    if (!mayReadWorkspace(who)) return part === 'channelSummary' && channelId ? answer({ included: false }) : answer();
+
+    let bots = [];
+    if (part === null || part === 'bots') {
+      const botsRes = await runOpRaw(st, who, 'bots.list', {});
+      if (!botsRes.ok) throw new Error(botsRes.error || 'bots.list failed');
+      bots = (botsRes.result?.bots ?? []).map(sanitizeBotRow).filter(Boolean);
     }
-    const [botsRes, chansRes] = await Promise.all([
-      runOpRaw(st, who, 'bots.list', {}),
-      runOpRaw(st, who, 'channels.list', {}),
-    ]);
-    if (!botsRes.ok) throw new Error(botsRes.error || 'bots.list failed');
-    if (!chansRes.ok) throw new Error(chansRes.error || 'channels.list failed');
+    // 旧 lists の offset は最終投稿順。操作の並びで先頭のページだけに切ってから並べ替えると後続が欠ける。
+    const channels = [];
+    if (part !== 'sessions') {
+      let next;
+      do {
+        const page = await runOpRaw(st, who, 'channels.list', { after: next, metadataOnly: true });
+        if (!page.ok) throw new Error(page.error || 'channels.list failed');
+        channels.push(...page.result.channels.map(sanitizeChannelRow).filter(Boolean));
+        next = page.result.next;
+      } while (next);
+      channels.sort((a, b) => ((b.lastPostAt || 0) - (a.lastPostAt || 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    }
+    const sessions = part === null || part === 'sessions' ? readSessionsList(st, who) : [];
 
-    const bots = (botsRes.result?.bots ?? []).map(sanitizeBotRow).filter(Boolean);
-    const channels = (chansRes.result?.channels ?? []).map(sanitizeChannelRow).filter(Boolean);
-    channels.sort((a, b) => ((b.lastPostAt || 0) - (a.lastPostAt || 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const sessions = readSessionsList(st, who);
-
+    if (part === 'bots') {
+      // 停止中の名簿には DM の ID がない。同じ答えで閲覧を許された DM だけを結び付ける。
+      const dm = new Map(channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));
+      return answer({ bots: bots.slice(0, READ_LIMIT).map(bot => dm.has(bot.id) ? { ...bot, dmChannelId: dm.get(bot.id) } : bot) });
+    }
+    if (own) {
+      if (channelId) {
+        const match = channels.filter(c => c.id === channelId);
+        return part === 'channelSummary' ? answer({ included: match.length > 0 }) : answer({ channels: match.slice(0, 1) });
+      }
+      if (part === 'channelSummary') {
+        const home = channels.filter(c => c.home);
+        return answer({ channels: home, moreChannels: channels.length - home.length });
+      }
+      if (after) {
+        const index = channels.findIndex(c => c.id === after);
+        offset = index < 0 ? channels.length : index + 1;
+      }
+      return answer({ channels: channels.slice(offset, offset + limit), moreChannels: Math.max(0, channels.length - offset - limit) });
+    }
     return {
       state: 'ready',
       bots: bots.slice(0, READ_LIMIT),

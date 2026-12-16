@@ -1,4 +1,8 @@
 import { t } from '../../../i18n.mjs';
+import { rowTitle } from '../model';
+import { formulaErrorMessage } from './formula-errors';
+
+export { rowTitle };
 export const viewNames = { table: t('workspacePages.views.table'), board: t('workspacePages.views.board'), list: t('workspacePages.views.list'), calendar: t('workspacePages.views.calendar') } as const;
 export type ViewKind = keyof typeof viewNames;
 export const propertyNames = {
@@ -120,9 +124,7 @@ export type BlockLocation = { pageId: string; blockId: string };
 export type Page = DatabaseName & { parentId: string | null; revision: number; kind: string; blocks: PageBlock[] };
 type PageBlock = { type: string; text?: string; attrs: Record<string, unknown>; content: PageBlock[] };
 
-export const untitled = t('workspacePages.actions.untitled');
 export const databaseTitle = (name: string) => name.trim() || t('workspacePages.database.untitled');
-export const rowTitle = (name: string) => name.trim() || untitled;
 export const fields = (database: Database, view?: View) => [
   view?.settings.titleName ? { ...titleProperty, name: view.settings.titleName } : titleProperty,
   ...database.properties,
@@ -264,7 +266,8 @@ export function displayValue(property: Property, value: Value, titles: Record<st
   if (typeof value !== 'object') return value;
   if ('date' in value) return compact ? value.date.slice(5).replace('-', '/') : value.date;
   return new Intl.DateTimeFormat('ja-JP', {
-    timeZone: value.timeZone, dateStyle: compact ? 'short' : 'medium', timeStyle: 'short',
+    timeZone: property.kind === 'created_time' || property.kind === 'updated_time' ? undefined : value.timeZone,
+    dateStyle: compact ? 'short' : 'medium', timeStyle: 'short',
   }).format(new Date(value.instant));
 }
 
@@ -279,6 +282,7 @@ export function viewGroups(data: ViewData, property?: Property): Group[] {
 
 export function errorMessage(error: unknown) {
   if (error instanceof Error && 'code' in error) {
+    if (typeof error.code === 'string' && error.code.startsWith('FORMULA_')) return formulaErrorMessage(error.code, error.message);
     // A workspace scheduled for deletion refuses every write; it is not an overlap with someone else's change
     if (error.code === 'UPDATE_REQUIRED' || error.code === 'update_required') return t('settings.plus.needsUpdate');
     if (error.code === 'READ_ONLY') return t('workspacePages.pages.readOnly');

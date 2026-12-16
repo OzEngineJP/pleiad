@@ -133,6 +133,7 @@ const FAKE_DISPLAYS = [
  * 点の下のアプリ（appAt）は物理座標で決める: y ≥ 1000 は Windows Terminal（禁止）、y ≥ 900 はエクスプローラー（高リスク）、
  * x ≥ 3000 は管理者権限のアプリ（uipi）、x ≥ 1920 は電卓、それ以外はメモ帳。前面（foreground）は既定でメモ帳（setForeground で替える）。
  * 失敗の注入: fail(op, code) で次の 1 回を失敗にする。setLocked(true) で撮影と入力が locked になる。pressEscape(owner) で main の Esc を真似る。
+ * setScreenSaver(true) は撮影と入力の前にスクリーンセーバーを閉じる（回数は screenSaverCloses）。setScreenSaver(true, { stuck: true }) なら閉じられず screen_saver。
  * 入力の結果の注入: driftCursor({ x, y }) は次の 1 回の入力の後のカーソルを、狙いでなくその位置にする（別の窓が入力を受けた・カーソルが飛んだ）。
  * coverBeforeInput(app) は、押す動作を送る直前の点の下をそのアプリにする（core が appAt で判定した後に別の窓が上に出た）。expect と違えば target_changed。null で戻す。
  * wait_until の灰色のコマ（screenshot の gray）は setFrames(fn) で決める。fn(n) は n 回目（0 から）のコマの明るさ（0〜255 の数か、画素の Uint8Array）。既定はずっと同じ明るさ（静止）。
@@ -144,17 +145,23 @@ export function fakeComputerDriver({ supported = true, reason, displays = FAKE_D
   const listen = (set, cb) => { set.add(cb); return () => set.delete(cb); };
   const fire = (set, ...args) => { for (const cb of [...set]) cb(...args); };
   const failures = [];
-  let locked = false, away = false;
+  let locked = false, away = false, screenSaver = false, screenSaverStuck = false;
   let foreground = FAKE_APPS.notepad;
   let cursor = { x: 100, y: 100 };
   let frames = () => 128, frameCount = 0;
   let drift = null, cover = null;
   const running = new Set([FAKE_APPS.notepad.id]);
   const note = entry => { try { log?.(entry); } catch { /* 記録は確認用 */ } };
+  const dismissScreenSaver = () => {
+    if (!screenSaver) return;
+    if (screenSaverStuck) throw new ComputerError('screen_saver', 'fake: the screen saver could not be closed');
+    screenSaver = false;
+    self.screenSaverCloses += 1;
+  };
   const self = {
     kind: 'fake',
     /** 呼ばれた操作（{ owner, op, args }）。入力は actions を含む */
-    calls: [], arms: [], overlays: [], stops: [], turnsEnded: [], heartbeats: 0,
+    calls: [], arms: [], overlays: [], stops: [], turnsEnded: [], heartbeats: 0, screenSaverCloses: 0,
     state: () => ready,
     onReady: cb => listen(listeners.ready, cb),
     onDisplays: cb => listen(listeners.displays, cb),
@@ -162,6 +169,7 @@ export function fakeComputerDriver({ supported = true, reason, displays = FAKE_D
     onAway: cb => listen(listeners.away, cb),
     fail(op, code = 'failed', message) { failures.push({ op, code, message }); },
     setLocked(v) { locked = Boolean(v); },
+    setScreenSaver(v, { stuck = false } = {}) { screenSaver = Boolean(v); screenSaverStuck = screenSaver && stuck; },
     setForeground(a) { foreground = a; },
     setFrames(fn) { frames = fn; frameCount = 0; },
     driftCursor(p) { drift = p ? { x: p.x, y: p.y } : null; },
@@ -189,6 +197,7 @@ export function fakeComputerDriver({ supported = true, reason, displays = FAKE_D
         case 'displays': return { displays: ready.displays, displaysVersion: ready.displaysVersion };
         case 'screenshot': {
           if (locked) throw new ComputerError('locked', 'fake: locked');
+          dismissScreenSaver();
           const d = ready.displays.find(x => x.id === args.display) ?? ready.displays.find(x => x.index === args.display) ?? ready.displays[0];
           const r = args.region ?? d.bounds;
           const limits = { maxPixels: args.maxPixels ?? SHOT_LIMITS.maxPixels, maxEdge: args.maxEdge ?? SHOT_LIMITS.maxEdge };
@@ -219,6 +228,7 @@ export function fakeComputerDriver({ supported = true, reason, displays = FAKE_D
         }
         case 'input': {
           if (locked) throw new ComputerError('locked', 'fake: locked');
+          dismissScreenSaver();
           const actions = args.actions ?? [];
           for (const a of actions) {
             const at = a.type === 'drag' ? a.to : a;

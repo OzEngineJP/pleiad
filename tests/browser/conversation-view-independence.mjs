@@ -91,7 +91,8 @@ try {
 
   // ---------------------------------------------------------------- 1. B の実例を動かしても、主は変わらない
   const before = await settled('main settles before B is touched');
-  assert.ok(before.rows > 20, `main shows A's history (${before.rows} rows)`);
+  assert.ok(before.thread.includes('Aの履歴 29') && await page.locator('#log').evaluate(log => log.scrollHeight > log.clientHeight),
+    `main shows A's latest history and can scroll (${before.rows} rows)`);
   assert.ok(before.thread.includes('Aの履歴') && !before.thread.includes('Bの履歴'), 'main shows only A');
   const dataB = await rig.client.cmd('loadSession', { sessionId: B });
   assert.ok(dataB.messages.length >= 40, `B's history was read (${dataB.messages.length} messages)`);

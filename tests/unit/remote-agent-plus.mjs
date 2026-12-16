@@ -4,7 +4,7 @@
 // 端末は createRemoteDevice で Plus の受け入れ（admit）だけをする（hosts.json は via: 'plus' の記録だけ）。
 //   - AI の線（agentOpen）が plus の資格と鍵で張られ、ready になる（前は own の資格だけを探して張らなかった）
 //   - Plus を使えない間（plusAuth が null）は plus の記録に線を張らない
-//   - 同じホストに own と plus があるときは own を選ぶ（pickHostRecord。窓と同じ規則）
+//   - 同じホストに own と plus があるときは、最後につないだのが新しい方を選ぶ（同じ・無いときは own。pickHostRecord。窓と同じ規則）
 //   - 端末のローカルのサーバー（main の身代わり tests/lib/remote-agent-parent-port.mjs）から pleiad_delegate { host } で任せられる
 // LLM も外のネットワークも使わない。
 import fs from 'node:fs/promises';
@@ -19,6 +19,7 @@ import { createPlusConfig } from '../../core/plus/config.mjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { createIdTokenVerifier } from '../../core/plus/verify.mjs';
 import { createAgentPort } from '../../core/remote/agent-port.mjs';
+import { normalizeRequester } from '../../core/remote/agent-protocol.mjs';
 import { createPlusRelayAuthz } from '../lib/plus-relay-authz.mjs';
 import { plainCipher } from '../../core/secret-store.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
@@ -41,7 +42,7 @@ const until = async (fn, ms, label) => {
 };
 
 export default async function (t) {
-  // ---- 選び方（純粋な部品）: own を先に、使えない記録は飛ばす
+  // ---- 選び方（純粋な部品）: 最後につないだのが新しい方（同じ・無いときは own）、使えない記録は飛ばす
   const recs = [
     { hostId: 'h1', via: 'plus' }, { hostId: 'h1', via: 'own' }, { hostId: 'h2', via: 'plus' },
     { hostId: 'h3', via: 'own', revokedAt: 'x' }, { hostId: 'h3', via: 'plus' },
@@ -49,6 +50,16 @@ export default async function (t) {
   t.ok('pickHostRecord: own と plus の両方があれば own（並びに依らない）', pickHostRecord(recs, 'h1')?.via === 'own');
   t.ok('pickHostRecord: plus だけなら plus', pickHostRecord(recs, 'h2')?.via === 'plus');
   t.ok('pickHostRecord: 使えない own（取り消し）は飛ばして plus', pickHostRecord(recs, 'h3', { usable: h => !h.revokedAt })?.via === 'plus');
+  const aged = [
+    { hostId: 'h4', via: 'own', lastConnectedAt: '2026-11-12T00:00:00.000Z' }, { hostId: 'h4', via: 'plus', lastConnectedAt: '2026-11-29T00:00:00.000Z' },
+    { hostId: 'h5', via: 'plus', lastConnectedAt: '2026-11-12T00:00:00.000Z' }, { hostId: 'h5', via: 'own', lastConnectedAt: '2026-11-29T00:00:00.000Z' },
+    { hostId: 'h6', via: 'plus', lastConnectedAt: '2026-11-29T00:00:00.000Z' }, { hostId: 'h6', via: 'own', lastConnectedAt: null },
+  ];
+  t.ok('pickHostRecord: own が古く plus が新しければ plus（今は使っていない自前の中継に断られてオフラインのままにならない）', pickHostRecord(aged, 'h4')?.via === 'plus');
+  t.ok('pickHostRecord: own の方が新しければ own', pickHostRecord(aged, 'h5')?.via === 'own');
+  t.ok('pickHostRecord: own が一度もつないでいなければ、つないだ plus', pickHostRecord(aged, 'h6')?.via === 'plus');
+  t.ok('pickHostRecord: Plus を使えない間（plus が usable で外れる）は、古くても own', pickHostRecord(aged, 'h4', { usable: h => h.via === 'own' })?.via === 'own');
+  t.ok('pickHostRecord: 片方しか無ければそれ', pickHostRecord(aged.filter(h => h.via === 'plus'), 'h4')?.via === 'plus' && pickHostRecord(aged.filter(h => h.via === 'own'), 'h4')?.via === 'own');
   t.ok('pickHostRecord: 使える記録が無ければ null', pickHostRecord(recs, 'h2', { usable: h => h.via === 'own' }) === null && pickHostRecord(recs, 'nope') === null);
 
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-remote-agent-plus-')));
@@ -254,6 +265,8 @@ export default async function (t) {
       call?.deviceId === deviceId && call.args.task === 'echo:VIA_PLUS' && call.requester?.sessionId === sid, JSON.stringify(call ?? null).slice(0, 200));
     t.ok('依頼元の会話の払う先（個人の会話は workspaceId: null）が依頼に載る',
       JSON.stringify(call?.requester?.billing) === '{"workspaceId":null}', JSON.stringify(call?.requester ?? null).slice(0, 300));
+    t.ok('正式版の端末の依頼は、ホストが払う先の省略として断らない形（正規化しても billing が残る）で Plus 経由でも届く',
+      JSON.stringify(normalizeRequester(call?.requester)?.billing) === '{"workspaceId":null}', JSON.stringify(normalizeRequester(call?.requester) ?? null).slice(0, 300));
 
     // ---- 読む操作 remote.status（画面の remoteStatus と同じ）に、端末の側の AI の線の状態がホストごとに載る
     const rs = await ct.cmd('remoteStatus');

@@ -39,6 +39,35 @@ export function makeBlock(type: BlockChoice): Block {
   }
 }
 
+export const normalizeBlockQuery = (query: string) => query.replace(/^\/+/, '').toLocaleLowerCase();
+
+function choiceScore(choice: typeof choices[number], term: string) {
+  if (!term) return 0;
+  const [key, label, icon, group, description, keywords] = choice;
+  const lower = (value: string) => value.toLocaleLowerCase();
+  const labelText = lower(label);
+  const keywordList = [keywords, ...keywords.split(/\s+/).filter(Boolean)].map(lower);
+  if (labelText === term) return 0;
+  if (labelText.startsWith(term)) return 1;
+  if (keywordList.includes(term) || lower(key) === term) return 2;
+  if (labelText.includes(term)) return 3;
+  if (keywordList.some(keyword => keyword.startsWith(term))) return 4;
+  if (keywordList.some(keyword => keyword.includes(term)) || lower(key).includes(term)) return 5;
+  if (lower(description).includes(term)) return 6;
+  if (lower(group).includes(term)) return 7;
+  if (lower(icon).includes(term)) return 8;
+  return null;
+}
+
+export function filterBlockChoices(term: string, allowed?: readonly string[], hidden?: readonly string[]) {
+  const normalized = normalizeBlockQuery(term);
+  return choices.flatMap((choice, index) => {
+    if ((allowed && !allowed.includes(choice[0])) || hidden?.includes(choice[0])) return [];
+    const score = choiceScore(choice, normalized);
+    return score === null ? [] : [{ choice, index, score }];
+  }).sort((left, right) => left.score - right.score || left.index - right.index).map(item => item.choice);
+}
+
 export function BlockMenu({ anchor, query, choose, close, mentionNames, mention, manual, id, allowed, hidden }: {
   anchor: DOMRect | HTMLElement; query: string; choose: (choice: BlockChoice) => void; close: () => void;
   mentionNames?: string[]; mention: (name: string) => void; manual: boolean; id: string;
@@ -48,11 +77,11 @@ export function BlockMenu({ anchor, query, choose, close, mentionNames, mention,
   hidden?: readonly string[];
 }) {
   const [manualQuery, setManualQuery] = useState('');
-  const term = (manual ? manualQuery : query).toLocaleLowerCase();
+  const term = normalizeBlockQuery(manual ? manualQuery : query);
   const items = mentionNames
     ? mentionNames.filter(name => name.toLocaleLowerCase().includes(term))
       .map(name => ({ label: name, icon: 'text' as const, group: t('workspacePages.editor.mention'), description: '', run: () => mention(name) }))
-    : choices.filter(choice => (!allowed || allowed.includes(choice[0])) && !hidden?.includes(choice[0]) && choice.some(value => value.toLocaleLowerCase().includes(term)))
+    : filterBlockChoices(term, allowed, hidden)
       .map(([key, label, icon, group, description]) => ({ label, icon, group, description, run: () => choose(key) }));
   const [index, setIndex] = useState(0);
   const options = useRef<(HTMLButtonElement | null)[]>([]);

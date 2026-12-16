@@ -1,3 +1,4 @@
+import { channelChoices, channelLookup } from './channel-lookup.mjs';
 // ルーティンの編集のシート（W5。承認済みのモック 06、docs/specs/host.md）。
 // 白い <dialog>#routineSheet（広い画面は浮く面、狭い画面は全画面）。いつ（毎日・毎週・間隔・cron・イベント・webhook）・
 // 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・知らせ（core/routines/notice.mjs）・［試しに動かす］［取り消す］［作る］。
@@ -56,7 +57,7 @@ export function createRoutineSheet(host, { onClose }) {
     const store = getRoutineStore(host, at);
     const read = (op, args) => invokeAt(op, args).catch(() => null);
     const [bl, cl, fresh] = await Promise.all([
-      read('bots.list', {}), read('channels.list', {}),
+      read('bots.list', {}), channelChoices(args => read('channels.list', args)),
       detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
     ]);
     if (ticket !== opening) return;
@@ -87,13 +88,11 @@ export function createRoutineSheet(host, { onClose }) {
     const slot = document.getElementById('botRoutinesSlot');
     if (!slot) return;
     if (block.el.parentNode !== slot) slot.append(block.el);
-    block.setBot(botId === 'new' ? null : botId, channelsById, at);
-    try {
-      const r = await invokeRoutineHost(host, at, 'channels.list', {});
-      if (revision !== blockRevision) return;
-      channelsById = new Map((r?.channels ?? []).map((c) => [c.id, c]));
-      block.setBot(botId === 'new' ? null : botId, channelsById, at);
-    } catch { /* 名前の字が出ないだけ */ }
+    const repaint = () => {
+      if (revision === blockRevision) block.setBot(botId === 'new' ? null : botId, channelsById, at);
+    };
+    channelsById = channelLookup(args => invokeRoutineHost(host, at, 'channels.list', args), repaint);
+    repaint();
   }
 
   return {

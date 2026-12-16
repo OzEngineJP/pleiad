@@ -90,12 +90,12 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.PLY_ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.PLY_ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.PLY_ANDROID_KEY_PASSWORD }}
-          CERT_SHA256: ${{ vars.PLY_ANDROID_CERT_SHA256 }}
+          CERT_SHA256: ${{ vars.PLEIAD_ANDROID_CERT_SHA256 }}
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.PLY_ANDROID_UPLOAD_KEYSTORE_BASE64 }}
           UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLY_ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
           UPLOAD_KEY_ALIAS: ${{ secrets.PLY_ANDROID_UPLOAD_KEY_ALIAS }}
           UPLOAD_KEY_PASSWORD: ${{ secrets.PLY_ANDROID_UPLOAD_KEY_PASSWORD }}
-          UPLOAD_CERT_SHA256: ${{ vars.PLY_ANDROID_UPLOAD_CERT_SHA256 }}
+          UPLOAD_CERT_SHA256: ${{ vars.PLEIAD_ANDROID_UPLOAD_CERT_SHA256 }}
         run: |
           fail() { echo "::error::$1 (docs/android-releases.md)"; exit 1; }
           [ "$REF" = "refs/heads/main" ] || fail "Run this workflow on main (got $REF)"
@@ -129,7 +129,7 @@ jobs:
             [ -n "$UPLOAD_KEYSTORE_PASSWORD" ] || missing="$missing secrets.PLY_ANDROID_UPLOAD_KEYSTORE_PASSWORD"
             [ -n "$UPLOAD_KEY_ALIAS" ] || missing="$missing secrets.PLY_ANDROID_UPLOAD_KEY_ALIAS"
             [ -n "$UPLOAD_KEY_PASSWORD" ] || missing="$missing secrets.PLY_ANDROID_UPLOAD_KEY_PASSWORD"
-            [ -n "$UPLOAD_CERT_SHA256" ] || missing="$missing vars.PLY_ANDROID_UPLOAD_CERT_SHA256"
+            [ -n "$UPLOAD_CERT_SHA256" ] || missing="$missing vars.PLEIAD_ANDROID_UPLOAD_CERT_SHA256"
             [ -z "$missing" ] || fail "The upload key is only partly configured. Empty:$missing"
             echo "key=upload" >> "$GITHUB_OUTPUT"
             echo "Signing with the separate upload key (PLY_ANDROID_UPLOAD_*)"
@@ -138,7 +138,7 @@ jobs:
             [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing secrets.PLY_ANDROID_KEYSTORE_PASSWORD"
             [ -n "$KEY_ALIAS" ] || missing="$missing secrets.PLY_ANDROID_KEY_ALIAS"
             [ -n "$KEY_PASSWORD" ] || missing="$missing secrets.PLY_ANDROID_KEY_PASSWORD"
-            [ -n "$CERT_SHA256" ] || missing="$missing vars.PLY_ANDROID_CERT_SHA256"
+            [ -n "$CERT_SHA256" ] || missing="$missing vars.PLEIAD_ANDROID_CERT_SHA256"
             [ -z "$missing" ] || fail "Android signing is not configured. Empty:$missing"
             echo "key=app" >> "$GITHUB_OUTPUT"
             echo "Signing with the APK signing key (PLY_ANDROID_KEYSTORE_*), also registered as the Play upload key"
@@ -225,8 +225,8 @@ jobs:
       - name: Verify signature
         env:
           KEY: ${{ steps.check.outputs.key }}
-          APP_SHA256: ${{ vars.PLY_ANDROID_CERT_SHA256 }}
-          UPLOAD_SHA256: ${{ vars.PLY_ANDROID_UPLOAD_CERT_SHA256 }}
+          APP_SHA256: ${{ vars.PLEIAD_ANDROID_CERT_SHA256 }}
+          UPLOAD_SHA256: ${{ vars.PLEIAD_ANDROID_UPLOAD_CERT_SHA256 }}
         run: |
           aab=mobile/android/app/build/outputs/bundle/release/app-release.aab
           [ -f "$aab" ] || { echo "::error::$aab was not built"; exit 1; }

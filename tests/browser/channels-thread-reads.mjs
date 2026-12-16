@@ -7,8 +7,9 @@
 import assert from 'node:assert/strict';
 import { startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 
-const FIRST_PAGE = 20;   // web/channels/thread.mjs の FIRST_PAGE（開くときに読む返信の数）
-const OLDER_PAGE = 50;   // 同 PAGE（上へさかのぼるときに足す数）
+// この試験の画面（1280 × 800）での返信の上限。分岐点は初回の範囲より前に置く。
+const FIRST_PAGE = 10;
+const OLDER_PAGE = 4;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hashOf = (channelId, threadId) => `#pleiad/channels/channel/${encodeURIComponent(channelId)}${threadId ? `/${encodeURIComponent(threadId)}` : ''}`;
 
@@ -69,8 +70,9 @@ const rowsOf = (rig) => rig.page.evaluate(() => ({
 {
   const rig = await startRig({ tag: 'thread-reads-plain' });
   try {
-    const { channel, root } = await seed(rig, { replies: FIRST_PAGE });
+    const { channel, root, ids } = await seed(rig, { replies: 20 });
     const wire = await openThread(rig, channel, root, { expectReplies: FIRST_PAGE });
+    assert.deepEqual(await rig.page.locator('#chThread .th-replies [data-post-id]').evaluateAll(nodes => nodes.map(n => n.dataset.postId)), ids.slice(-FIRST_PAGE));
     const rows = await rowsOf(rig);
     assert.deepEqual(feedReads(wire), [], '分岐が無いのにチャンネルの流れを読んでいる');
     assert.deepEqual(siblingReads(wire), [], '兄弟のスレッドを読んでいる');
@@ -88,7 +90,10 @@ const rowsOf = (rig) => rig.page.evaluate(() => ({
   try {
     const { invoke, channel, root, ids } = await seed(rig, { replies: 20 });
     const made = await invoke('channels.branchThread', { channelId: channel.id, threadId: root.id, atPostId: ids[9] });
-    const wire = await openThread(rig, channel, root, { expectReplies: 20 });
+    await openThread(rig, channel, root, { expectReplies: FIRST_PAGE });
+    await rig.page.evaluate(() => { document.querySelector('#chThread .th-log').scrollTop = 0; });
+    await rig.page.locator('#chThread .th-branch').first().waitFor();
+    const wire = rig.wire.snapshot();
     const rows = await rowsOf(rig);
     assert.deepEqual(feedReads(wire), [], 'チャンネルの流れを読んでいる');
     assert.deepEqual(siblingReads(wire), [], '兄弟のスレッドを 100 件ずつ読んでいる');
@@ -138,6 +143,7 @@ const rowsOf = (rig) => rig.page.evaluate(() => ({
     assert.deepEqual(feedReads(wire), [], '遡りのときにチャンネルの流れを読んでいる');
     const older = readsOf(wire).filter((a) => a.before !== undefined);
     assert.equal(older.length, 1, `手前のページの読みが 1 回でない（${older.length} 回）`);
+    assert.equal(older[0].limit, OLDER_PAGE);
     assert.deepEqual(rig.pageErrors, [], `ページのエラー: ${rig.pageErrors.join(' / ')}`);
     console.log('ok: 遡り', { read: older });
   } finally { await rig.close(); }
