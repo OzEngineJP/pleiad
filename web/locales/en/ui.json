@@ -6081,6 +6081,7 @@
       "openFull": "Open database as a full page",
       "rowMoved": "Row moved.",
       "closeRow": "Close row",
+      "backToParent": "Back to the parent {{row}}",
       "moveRowToSide": "Open at the side",
       "openRowFull": "Open row as a full page",
       "previousRow": "Previous row",

@@ -114,6 +114,10 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const [editor, setEditor] = useState<Editor>();
   const route = useContext(RowRoute);
   const [rowId, setRowId] = useState(initialRowId ?? (!block ? route?.side : undefined));
+  const [shownOrder, setShownOrder] = useState<string[]>();
+  const reportOrder = useCallback((ids?: string[]) => {
+    setShownOrder(current => current === ids || (current && ids && current.length === ids.length && current.every((id, index) => id === ids[index])) ? current : ids);
+  }, []);
   const [shareRow, setShareRow] = useState<(() => void) | undefined>();
   const registerRowShare = useCallback((share?: () => void) => {
     setShareRow(current => current === share ? current : share);
@@ -404,11 +408,13 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     return null;
   }
 
-  const orderedRows = data?.rows ?? [];
-  const rowIndex = rowId ? orderedRows.findIndex(item => item.id === rowId) : -1;
+  // ∧ ∨ follow the order on screen (the layout reports it); a calendar, or a row the layout does not draw, falls back to the view's order
+  const listed = data?.rows.map(item => item.id) ?? [];
+  const orderedRows = shownOrder && rowId && shownOrder.includes(rowId) ? shownOrder : listed;
+  const rowIndex = rowId ? orderedRows.indexOf(rowId) : -1;
   const stepRow = (step: number) => {
     const next = orderedRows[rowIndex + step];
-    if (next) setRowId(next.id);
+    if (next) setRowId(next);
   };
   const rowPaneSpec: RightPaneSpec | null = rowId ? {
     kind: 'row',
@@ -532,7 +538,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
-            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId} readOnly={client.readOnly} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
+            {data ? <ViewLayout key={data.view.id} onOrder={reportOrder} data={data} selected={rowId} readOnly={client.readOnly} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={(...input) => void addRow(...input)}
               openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
               updateRow={async (target, patch) => {
@@ -602,7 +608,14 @@ function RowDetail({ client, pageId, database, view, onGoto, row, error, retry, 
   </div>;
   const fullFields = row ? database.properties.filter(property => !empty(property, row)) : [];
   const emptyFields = row ? database.properties.filter(property => empty(property, row)) : [];
+  const sub = view && subItemsField(view);
+  const parent = sub && row ? parentOf(row, sub.id) : undefined;
+  const parentTitle = parent && (view?.rows.find(item => item.id === parent)?.title ?? row?.relatedTitles[parent]);
   return <div className="wp-right-pane-row-doc">
+    {parent && parentTitle !== undefined && <div className="wp-right-pane-crumb">
+      <DatabaseButton className="wp-right-pane-crumb-button" aria-label={t('workspacePages.database.backToParent', { row: rowTitle(parentTitle) })}
+        onClick={() => onGoto(parent)}><Icon name="up" /><span>{rowTitle(parentTitle)}</span></DatabaseButton>
+    </div>}
     <PageTitleField id={titleId} heading="h2" value={row?.title ?? ''} label={t('workspacePages.database.rowName')}
       placeholder={t('workspacePages.actions.untitled')} readOnly={client.readOnly || !row}
       onCommit={title => row ? updateTitle(row, title) : undefined} />

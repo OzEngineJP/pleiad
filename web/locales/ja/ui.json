@@ -5956,6 +5956,7 @@
       "openFull": "データベースを全面で開く",
       "rowMoved": "行を移動しました。",
       "closeRow": "行を閉じる",
+      "backToParent": "親の {{row}} へ戻る",
       "moveRowToSide": "右側に戻す",
       "openRowFull": "行を全面で開く",
       "previousRow": "前の行",
