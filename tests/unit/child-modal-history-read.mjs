@@ -307,9 +307,14 @@ export default async function (t) {
       toc.open();
       await settle();
       t.ok(role + ' の目次を開いても本文の窓を動かさない', reads[0]?.toc && pane.base === 200);
+      // 行の実寸がない試験では次の描画で不足分の取得が始まる。移動の応答を直接待って判定する。
+      const seek = pane.seek;
+      let moved;
+      pane.seek = target => (moved = seek(target));
       listNode.querySelector('.toc-row').click();
-      await settle();
-      t.ok('最初の発言の前後だけへ移動できる', reads.some(r => r.around) && pane.base === 0 && pane.messages.length < 10);
+      pane.seek = seek;
+      t.ok(role + ' の最初の発言の前後だけへ移動できる',
+        await moved && reads.some(r => r.around) && pane.base === 0 && pane.messages.length < 10);
       generation++;
       log.scrollTop = 0;
       await new Promise(requestAnimationFrame);
