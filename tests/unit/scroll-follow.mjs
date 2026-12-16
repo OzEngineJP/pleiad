@@ -105,6 +105,18 @@ export default async function (t) {
     log2.clientHeight = 400;
     log2.scrollHeight = 2400;
     fire();
+    // 子の大きさは変わらず clientHeight だけが伸び（ブラウザーが scrollTop を詰める）、observer は鳴らない。その後で中身が伸びても、末尾に居たなら付いていく
+    // （前に見た clientHeight は古いまま。clientHeight の増えた分が bottomPx 以上でも、今の clientHeight で測れば末尾に居る）
+    log2.clientHeight = 400;
+    log2.scrollHeight = 2300;
+    top = 1900;
+    fire();
+    log2.clientHeight = 500;
+    top = 1800;
+    log2.scrollHeight = 2600;
+    fire();
+    t.ok("clientHeight だけが伸びて scrollTop が詰められた後に中身が伸びても、末尾に付いていく", top === 2100, `top ${top}`);
+    log2.clientHeight = 400;
     // 末尾と見なす距離は呼び出し側が決める（bottomPx。スレッドは NEAR_BOTTOM を渡す）
     let top3 = 0;
     const log3 = {
