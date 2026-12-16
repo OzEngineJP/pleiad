@@ -14,8 +14,11 @@ installMarkdownMermaid(t, (targets, labels) => presentMermaid(createRoot(documen
 const search = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = search.get('theme') ?? 'light';
 const client = createWorkspaceClient(createWorkspaceUiStore({}), createWorkspaceHttpTransport());
+// ?database=1: the app's database screens (entry.tsx passes the same three parts), for the tests that create a database in a page body
+const databaseParts = search.has('database') ? await import('../../../web/ui/workspace-pages/database') : {};
 const { List, Body } = createPagesArea({
   client, workspaceName: '制作チーム', author: '佐倉 美咲', mentionNames: ['佐倉 美咲', '田中 翔'], openPolicy: () => {},
+  ...databaseParts,
 });
 
 function Fixture() {

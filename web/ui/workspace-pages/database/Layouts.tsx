@@ -89,7 +89,6 @@ function useClosedGroups(data: ViewData) {
 
 function GroupHeading({ label, count, open, toggle }: { label: string; count: number; open: boolean; toggle: () => void }) {
   return <DatabaseButton className="workspace-db-group-toggle" aria-expanded={open}
-    aria-label={open ? t('workspacePages.database.collapseGroup', { group: label }) : t('workspacePages.database.expandGroup', { group: label })}
     title={open ? t('workspacePages.database.collapseGroup', { group: label }) : t('workspacePages.database.expandGroup', { group: label })}
     onClick={toggle}>
     <Icon name="chevron" /><span className="workspace-db-group-name">{label}</span><span className="workspace-db-group-count">{count}</span>
@@ -566,10 +565,11 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
         const box = event.currentTarget.getBoundingClientRect();
         const after = event.clientY >= box.top + box.height / 2;
         const next = after ? event.currentTarget.nextElementSibling?.getAttribute('data-row-id') : row.id;
-        setOver(`${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000${next ?? 'end'}`);
+        setOver(`${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000${next ?? `end:${row.id}`}`);
       }}
       onContextMenu={contextMenuOf(row, rowMenu)}
       data-drop-before={dragging && over === `${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000${row.id}` || undefined}
+      data-drop-after={dragging && over === `${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000end:${row.id}` || undefined}
       onClick={event => {
         if ((event.target as Element).closest('button, input, textarea, select, a, .workspace-db-board-destinations')) return;
         openRow(row, event);

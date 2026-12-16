@@ -815,7 +815,6 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 .workspace-db .workspace-db-subitems-add { margin-block-start: var(--sp-1); color: var(--ink-weak); }
 .workspace-db .workspace-db-subitems-add:hover:not(:disabled) { color: var(--ink); }
 
-/* ビューのタブ: 選ばずに長押ししても字が選ばれない。あふれた側の端を薄く消す */
 .workspace-db-content { container-type: inline-size; }
 .workspace-db-view-picker { display: none !important; border-radius: var(--r-pill) !important; }
 .workspace-db-condition-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: calc(-1 * var(--sp-1)) 0 var(--sp-2); }
@@ -830,6 +829,7 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
   font-size: var(--fs-ui);
   white-space: nowrap;
 }
+.workspace-db .workspace-db-condition-chip b { color: var(--ink-blue); font-weight: 600; }
 .workspace-db .workspace-db-condition-chip:hover { background: var(--surface-hover); }
 .workspace-db .workspace-db-condition-chip[aria-expanded="true"] { background: var(--surface-sel); color: var(--ink-blue); }
 .workspace-db .workspace-db-group-toggle {
@@ -849,7 +849,20 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 .workspace-db-card { cursor: default; }
 .workspace-db-card[data-selected] { background: var(--surface-sel); }
 .workspace-db-card[data-dragging] { opacity: .4; }
-.workspace-db-card[data-drop-before] { box-shadow: inset 0 2px 0 var(--line-blue); }
+.workspace-db-card { position: relative; }
+/* 落とす位置の線は、カードの間（上か下）に 2px。持ち上げたカードは OS の描く像なので、線はその下に隠れない */
+.workspace-db-card:is([data-drop-before], [data-drop-after])::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  block-size: 2px;
+  border-radius: var(--r-pill);
+  background: var(--line-blue);
+  pointer-events: none;
+  z-index: 1;
+}
+.workspace-db-card[data-drop-before]::after { inset-block-start: calc(-1 * var(--sp-1) - 1px); }
+.workspace-db-card[data-drop-after]::after { inset-block-end: calc(-1 * var(--sp-1) - 1px); }
 .workspace-db-card-title {
   grid-row: 1;
   grid-column: 1;
@@ -869,6 +882,7 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
   .workspace-db-toolbar { flex-wrap: wrap; row-gap: var(--sp-1); }
   .workspace-db-tools { margin-inline-start: auto; }
 }
+/* ビューのタブ: 選ばずに長押ししても字が選ばれない。あふれた側の端を薄く消す */
 .workspace-db-view-tabs { user-select: none; -webkit-user-select: none; }
 .workspace-db-view-tabs[data-fade-start] { mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%); }
 .workspace-db-view-tabs[data-fade-end] { mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%); }

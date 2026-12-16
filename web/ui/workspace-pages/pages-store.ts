@@ -610,7 +610,8 @@ export function createPagesStore(base: WorkspaceClient) {
       creating.delete(id);
       if (!database) finishCreation();
     });
-    return { id, saved };
+    // blockId: the block that shows an inline database (its first view has the same id)
+    return { id, saved, blockId: placeId };
   }
 
   /** A page added to the screen before Plus answered turned out not to be allowed: it is gone again, and `id` keeps only the reason. */

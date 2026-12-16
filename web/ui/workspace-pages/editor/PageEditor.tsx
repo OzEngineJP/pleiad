@@ -337,13 +337,22 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
     setMenu(undefined);
     const direct = !['childPage', 'databaseView', 'linked', 'image', 'file'].includes(choice);
-    if (removed.length && !direct) history.current.edits(removed, Date.now());
+    if (removed.length && !direct && choice !== 'databaseView') history.current.edits(removed, Date.now());
     if (choice === 'childPage') {
       const child = store.create(id, false, false, before);
       open([child.id]);
     } else if (choice === 'databaseView') {
-      store.create(id, true, true, before);
+      const replaced = replace ? doc.blocks.find(block => block.attrs?.blockId === replace) : undefined;
+      const found = doc.blocks.findIndex(block => block.attrs?.blockId === (replaced ? replace : before));
+      const at = found < 0 ? doc.blocks.length : found;
+      const created = store.create(id, true, true, before);
       if (replace) void store.edit(id, () => [{ type: 'delete', blockId: replace }]);
+      // Ctrl+Z takes the table out and puts the line back as it was. The database itself stays (hidden, as when its block is deleted),
+      // so Ctrl+Shift+Z brings the same table back
+      const shown: Block = { type: 'databaseView', attrs: { blockId: created.blockId, databaseId: created.id, viewId: created.blockId, display: 'inline' } };
+      history.current.edits([...removed, { kind: 'edits',
+        undo: [{ type: 'delete', blockId: created.blockId }, ...(replaced ? [{ type: 'insert' as const, block: replaced, at }] : [])],
+        redo: [{ type: 'insert', block: shown, at }, ...(replace ? [{ type: 'delete' as const, blockId: replace }] : [])] }], Date.now());
     } else if (choice === 'linked') {
       setLinks({ anchor, before, replace });
     } else if (choice === 'image' || choice === 'file') {

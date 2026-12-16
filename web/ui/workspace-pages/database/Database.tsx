@@ -21,8 +21,9 @@ import { readPeople, rememberPerson } from './people';
 import { reorderItems } from './Reorder';
 import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
+import { filterChipText } from './conditions';
 import {
-  columnWidth, databaseTitle, displayValue, errorMessage, filterNames, rowTitle, settingsForSave, titleProperty, type BlockLocation, type Database, type Location,
+  columnWidth, databaseTitle, displayValue, errorMessage, rowTitle, settingsForSave, titleProperty, type BlockLocation, type Database, type Location,
   type Option, type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow, withFileNames,
 } from './model';
 import { useDatabaseQuery, useLiveDatabase, writeDatabase, type DatabaseClient } from './queries';
@@ -341,11 +342,13 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     ...data.view.settings.filters.map((filter, index) => {
       const property = namedProperty(filter.propertyId);
       const value = filter.op === 'empty' || filter.op === 'not_empty' ? '' : displayValue(property, filter.value ?? null, data.relatedTitles) || t('workspacePages.properties.empty');
-      return { key: `filter-${index}`, kind: 'filters' as const, icon: 'filter', label: `${property.name}${value ? `: ${value}` : ` ${filterNames[filter.op]}`}` };
+      const text = filterChipText(property.name, filter.op, value);
+      return { key: `filter-${index}`, kind: 'filters' as const, icon: 'filter', label: text.text, text };
     }),
     ...data.view.settings.sorts.map((sort, index) => {
       const property = namedProperty(sort.propertyId);
-      return { key: `sort-${index}`, kind: 'sorts' as const, icon: 'sort', label: `${property.name} ${sort.direction === 'asc' ? '↑' : '↓'}` };
+      const label = `${property.name} ${sort.direction === 'asc' ? '↑' : '↓'}`;
+      return { key: `sort-${index}`, kind: 'sorts' as const, icon: 'sort', label, text: undefined };
     }),
   ] : [];
 
@@ -514,7 +517,9 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
             {conditionChips.map(chip => <DatabaseButton key={chip.key} className="workspace-db-condition-chip" aria-haspopup="dialog"
               aria-expanded={editor?.kind === chip.kind} aria-label={t('workspacePages.views.editCondition', { condition: chip.label })}
               onClick={event => setEditor({ kind: chip.kind, anchor: event.currentTarget })}>
-              <Icon name={chip.icon} /><span>{chip.label}</span>
+              <Icon name={chip.icon} /><span>{chip.text
+                ? <>{chip.text.name}{chip.text.separator}{chip.text.operator && <>{chip.text.operator} </>}{chip.text.value && <b>{chip.text.value}</b>}</>
+                : chip.label}</span>
             </DatabaseButton>)}
           </div>}
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
