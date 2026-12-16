@@ -349,7 +349,7 @@ button.wp-crumb{color:var(--ink)}
 
 /* ゴミ箱（ツリーの下）。開くと元に戻す・完全に削除が行ごとに並ぶ */
 .wp-trash{margin-top:var(--sp-3);padding-top:var(--sp-1)}
-.wp-trash-open{width:100%;display:grid;grid-template-columns:var(--hit) minmax(0,1fr);justify-content:stretch;text-align:start;padding:0}
+.wp-trash-open{width:100%;display:grid;grid-template-columns:var(--hit) minmax(0,1fr);justify-content:stretch;column-gap:0;text-align:start;padding:0}
 .wp-trash-open .wp-tree-open-label{display:block;padding:0;min-height:var(--hit);align-content:center;text-align:start}
 /* ゴミ箱の小窓（共通の Popover）: 行は「アイコン・題・元の場所」と右の ↺（戻す）・ゴミ箱（完全に削除）。確かめる文も同じ窓の中 */
 .wp-trash-pop{width:min(320px,calc(100vw - 2 * var(--sp-3)))}
@@ -388,6 +388,7 @@ button.wp-crumb{color:var(--ink)}
 .wp-search-hit strong{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .wp-search-hit small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-weak);font-size:var(--fs-meta)}
 .wp-search-hit-line{grid-column:2}
+.wp-search-hit-line mark{background:transparent;color:var(--ink);font-weight:600}
 
 /* 開いているページがゴミ箱にあるときの帯。本文は同じ場所に残し、操作はこの帯に絞る */
 .wp-trash-banner{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-3) var(--sp-3);border-bottom:var(--hair) solid var(--line);color:var(--ink-danger);font-size:var(--fs-ui);text-align:center}

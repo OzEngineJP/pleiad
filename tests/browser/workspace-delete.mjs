@@ -197,6 +197,10 @@ try {
       await goto(`#pleiad/pages/${fixture.weekly}`);
       await showList();
       const trashOpener = list().getByRole('button', { name: 'ゴミ箱' });
+      // 「ゴミ箱」の行は、ほかの行と同じ位置に字が並ぶ（アイコンと字の間を広げない）
+      const labelLeft = loc => loc.evaluate(el => Math.round(el.getBoundingClientRect().left));
+      assert.equal(await labelLeft(trashOpener.locator('.wp-tree-open-label')),
+        await labelLeft(list().getByRole('treeitem', { name: '案件', exact: true }).locator('> .wp-tree-row .wp-tree-open')));
       await trashOpener.click();
       // ゴミ箱の一覧は共通の小窓（Popover）。行は アイコン・題・元の場所、右に ↺ と ごみ箱のアイコン（名前つき）
       const trashPop = page.getByRole('dialog', { name: 'ゴミ箱' });
@@ -286,12 +290,17 @@ try {
       await shot('search-palette');
       // 本文に一致した候補: 題の右に場所（小さく薄く）、2 行目は一致した本文の 1 行だけ
       // 偽の Plus は本文の検索を持たないので、この 1 回だけ、本文に一致した答え（Plus の search と同じ形）を返す
-      const searchBody = route => route.fulfill({ json: [{ pageId: fixture.weekly, blockId: id(), title: '週次の振り返り', text: '今週の振り返りです。', source: 'body' }] });
+      // 探す窓は保存先ごとに search を投げるので、答えもその保存先のものだけにする（全部に同じ答えを返すと同じ候補が重なって見える）
+      const bodyHits = [{ pageId: fixture.weekly, blockId: id(), title: '週次の振り返り', text: '今週の振り返りです。', source: 'body' }];
+      const searchBody = route => route.fulfill({ json: route.request().postDataJSON().place === 'plus' ? bodyHits : [] });
       await page.route('**/workspace-data/search', searchBody);
       await palette.getByRole('searchbox').fill('今週');
-      const bodyHit = palette.getByRole('option', { name: /週次の振り返り/ }).first();   // 場所ごとに探すので、同じ答えが場所の数だけ並ぶ
+      const bodyHit = palette.getByRole('option', { name: /週次の振り返り/ });
       await bodyHit.waitFor();
+      assert.equal(await bodyHit.count(), 1);
       assert.equal(await bodyHit.locator('.wp-search-hit-line').textContent(), '今週の振り返りです。');
+      assert.equal(await bodyHit.locator('.wp-search-hit-line mark').textContent(), '今週');   // 打った語の所が太字
+      assert.ok(Number(await bodyHit.locator('.wp-search-hit-line mark').evaluate(el => getComputedStyle(el).fontWeight)) >= 600);
       await shot('search-palette-body');
       await page.unroute('**/workspace-data/search', searchBody);
       await palette.getByRole('searchbox').fill('議事');

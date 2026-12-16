@@ -1,5 +1,5 @@
 import { t } from '../../i18n.mjs';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button, Input } from '../components/Controls';
 import { Popover } from '../components/Popover';
@@ -7,6 +7,21 @@ import { Icon } from './Icon';
 import { placeName } from './tree/PlaceDialogs';
 import { pageName, type Place, type SearchResult } from './model';
 import type { PagesStore } from './pages-store';
+
+// 一致の前に残す文字数（それより前は「…」で省く。一致が行の右端で切れて見えなくならないように）
+const LEAD = 14;
+
+/**
+ * 一致した本文の行で、打った語と同じ所を <mark>（太字）にする。検索と同じに、大文字小文字だけを区別せず、全角半角はそのまま比べる。
+ * 一致が右の方にあるときは、その少し前から見せる。
+ */
+function marked(line: string, term: string): ReactNode {
+  if (!term) return line;
+  const at = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(line);
+  if (!at) return line;
+  const from = Math.max(0, at.index - LEAD);
+  return <>{from > 0 && '…'}{line.slice(from, at.index)}<mark>{at[0]}</mark>{line.slice(at.index + at[0].length)}</>;
+}
 
 /** The page search window shared by Ctrl+K/Ctrl+P and the tree's search entry. */
 export function SearchPalette({ store, open, onClose, opener }: {
@@ -96,7 +111,7 @@ export function SearchPalette({ store, open, onClose, opener }: {
           <Icon name="page" />
           <span className="wp-search-hit-title"><strong>{pageName({ title: result.title, kind: 'page' })}</strong>
             {pathOf(result.pageId) && <small>{pathOf(result.pageId)}</small>}</span>
-          {result.source !== 'title' && result.text && <small className="wp-search-hit-line">{result.text}</small>}
+          {result.source !== 'title' && result.text && <small className="wp-search-hit-line">{marked(result.text, query.trim())}</small>}
         </Button>) : <p>{t('workspacePages.pages.noMatches')}</p>}
     </div>}
   </Popover>;

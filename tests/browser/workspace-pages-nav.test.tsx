@@ -230,6 +230,41 @@ test('a search candidate shows the title with its location beside it in small te
   expect(title.querySelector('.wp-search-hit-line')).toBeNull();
 });
 
+test('the matched words in the body line are bold, found the way the search finds them (letter case ignored, width kept), and a far match stays in view', async () => {
+  const { store, request } = host();
+  await store.loadTree();
+  const line = (text: string) => [{ pageId: 'b', blockId: 'blk-1', title: '議事録', text, source: 'body' }];
+  const marks = async (query: string, text: string) => {
+    request.mockImplementation(async (operation: string) => operation === 'search' ? line(text) : []);
+    render(<SearchPalette store={store} open={() => {}} onClose={() => {}} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } });
+    const hit = (await screen.findByRole('option')).querySelector('.wp-search-hit-line')!;
+    const found = { text: hit.textContent, marked: [...hit.querySelectorAll('mark')].map(mark => mark.textContent) };
+    cleanup();
+    return found;
+  };
+  expect(await marks('公開', '公開に向けて、やることをまとめる。')).toEqual({ text: '公開に向けて、やることをまとめる。', marked: ['公開'] });
+  expect(await marks('abc', 'the ABC plan')).toEqual({ text: 'the ABC plan', marked: ['ABC'] });          // 大文字小文字は区別しない
+  expect(await marks('ａｂｃ', 'the abc plan')).toEqual({ text: 'the abc plan', marked: [] });            // 全角半角は今の検索と同じく区別する
+  expect(await marks('a.c', 'abc a.c')).toEqual({ text: 'abc a.c', marked: ['a.c'] });                   // 記号は文字のまま比べる
+  const far = await marks('決定', '0123456789012345678901234567890 の議題で決定した');
+  expect(far.marked).toEqual(['決定']);
+  expect(far.text?.startsWith('…')).toBe(true);
+});
+
+test('with both places ready the window asks each place and lists a page once when only its own place answers it', async () => {
+  const { store, request } = host();
+  await store.loadTree();
+  act(() => store.setState({ placeStates: { pc: true, plus: 'ready' } }));
+  request.mockImplementation(async (operation: string, input: Record<string, unknown> = {}) => operation === 'search'
+    ? (input.place === 'plus' ? [{ pageId: 'b', blockId: 'blk-1', title: '議事録', text: '段落の文', source: 'body' }] : []) : []);
+  render(<SearchPalette store={store} open={() => {}} onClose={() => {}} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '段落' } });
+  await screen.findByRole('option');
+  expect(screen.getAllByRole('option')).toHaveLength(1);
+  expect(request.mock.calls.filter(call => call[0] === 'search').map(call => (call[1] as { place?: string }).place).sort()).toEqual(['pc', 'plus']);
+});
+
 test('a page link is the Plus app address with the workspace for a Plus page, and this window address for a page on this PC', () => {
   const here = { origin: 'http://127.0.0.1:4000', pathname: '/' };
   expect(pageLink({ id: 'p1', place: 'pc' }, 'ws-1', here)).toBe('http://127.0.0.1:4000/#pleiad/pages/p1');
