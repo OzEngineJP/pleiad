@@ -138,8 +138,11 @@ export function moveTarget(pages: Page[], sourceId: string, targetId: string, re
   return { parentId, position };
 }
 
-export function safeMediaUrl(value?: string) {
+export function safeMediaUrl(value?: string, schemes: string[] = ['https:', 'http:']) {
   if (!value || /^[\s/]*\/\//.test(value) || /[\s\\\x00-\x1f]/.test(value)) return;
   const scheme = /^[a-z][a-z\d+.-]*:/i.exec(value)?.[0].toLowerCase();
-  return !scheme || scheme === 'https:' || scheme === 'http:' ? value : undefined;
+  return !scheme || schemes.includes(scheme) ? value : undefined;
 }
+
+/** A link in the text: what the saved document allows (core/workspace-data/document.mjs safeLink), so mailto: is kept too */
+export const safeTextLink = (value?: string) => safeMediaUrl(value, ['https:', 'http:', 'mailto:']);

@@ -138,6 +138,10 @@ export default async function (t) {
   const open = target => main.ipc['pleiad:open-external']({}, target);
   for (const target of ['file:///bad', 'https://user@example.org/']) await open(target);
   t.ok('不正な URL は OS に渡さない', main.actions.length === 0);
+  await open('mailto:a@example.com');
+  t.ok('画面のリンクの mailto は、Chrome を前面にせず OS のメールへ渡す', main.actions.length === 1 && main.actions.shift() === 'mailto:a@example.com');
+  await open('mailto:a@example.com b');
+  t.ok('空白を含む mailto は渡さない', main.actions.length === 0);
   main.raised = { reason: 'hidden' };
   for (const trigger of [
     open, main.remote.external, main.auth.openExternal,
