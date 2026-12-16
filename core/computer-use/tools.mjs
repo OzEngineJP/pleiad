@@ -75,7 +75,8 @@ const MAC_DESCRIPTIONS = new Set(['left_click', 'right_click', 'key', 'open_appl
 export function computerTools(locale, platform = process.platform) {
   // i18n-dynamic: agent:computer.tools.
   // i18n-dynamic: agent:computer.toolsMac.
-  const title = { type: 'string', description: agentT(locale, 'computer.title') };
+  // title の説明は付けない: 23 件に同じ文を繰り返すと tools/list の大半になる。同じ内容は、全エージェントに届く指示文（computer.instructions の末尾）にある
+  const title = { type: 'string' };
   const one = (name, spec) => ({ name, description: agentT(locale, platform === 'darwin' && MAC_DESCRIPTIONS.has(name) ? `computer.toolsMac.${name}` : `computer.tools.${name}`),
     inputSchema: { type: 'object', properties: { title, ...spec.props }, required: ['title', ...spec.required], additionalProperties: false } });
   return [

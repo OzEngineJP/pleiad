@@ -94,7 +94,6 @@
       "screen": "Screen Recording",
       "accessibility": "Accessibility"
     },
-    "title": "A string shown as the operation's content (e.g. Press the Save button).",
     "shotPath": "Screenshot saved at: {{path}}",
     "tools": {
       "request_access": "Ask the user for permission to operate apps. Put display names or exe names in apps and the reason in reason. Apps that need a question are asked in one card. An app cannot be operated until it is allowed.",
