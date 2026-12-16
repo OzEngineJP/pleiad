@@ -105,6 +105,15 @@ export default async function (t) {
       ({ ...treeOf(id)[0], title: args.hostId }));
   } });
   const indexes = createHostTaskIndexes(scoped);
+  const routes = [];
+  const liveIndexes = createHostTaskIndexes(scoped, undefined, undefined, (id, host) => routes.push([id, host]));
+  liveIndexes.update([
+    { taskId: 'local', sessionId: 'child', status: 'running' },
+    { taskId: 'remote', sessionId: 'away', status: 'running', host: 'other' },
+  ], 'left');
+  t.ok('詳細の取得前に実行中の子の接続先を覚え、別ホストへの委譲は除く',
+    routes.length === 1 && routes[0][0] === 'child' && routes[0][1] === 'left');
+  liveIndexes.dispose();
   const hosts = ['left', 'right'];
   const roots = ['same', 'other'];
   const [left, right] = hosts.map(hostId => indexes.forHost(hostId));
