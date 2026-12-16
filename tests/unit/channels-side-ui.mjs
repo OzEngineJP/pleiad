@@ -825,7 +825,7 @@ export default async function (t) {
       if (op !== 'channels.list') return {};
       if (args.channelId) {
         reads.push(args.channelId);
-        return { channels: [row] };
+        return { channels: [], included: args.summaryOnly && args.channelId === remembered.id };
       }
       return { channels: [{ ...row, id: 'first', name: 'first' }], next: 'first',
         attention: { byChannel: {}, unread: 0, mentions: 0, unreadThreads: 0, channel: 0 } };

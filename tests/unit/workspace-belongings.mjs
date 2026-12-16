@@ -526,6 +526,11 @@ export default async function (t) {
     const screen =createFixedScopeNarrow({ workspaceId: TEAM, belongings, locale: 'ja', delegation: undefined, access: async () => () => true });
     const screenDeps = { ...deps, narrow: screen, actorWorkspaceId: TEAM };
     const screenList = JSON.stringify(await run(HUMAN, 'channels.list', {}, screenDeps));
+    const membership = async channelId => (await run(HUMAN, 'channels.list', { channelId, summaryOnly: true }, screenDeps)).result;
+    const here = await membership(teamRoom.result.id);
+    const elsewhere = await membership(meRoom.result.id);
+    t.ok('channels.list: ID で所属を確認するとチャンネルの行は返さない',
+      here.included === true && elsewhere.included === false && !here.channels.length && !elsewhere.channels.length);
     t.ok('画面（チームを選んでいる）: channels.list はチームの部屋だけ・bots.list はチームの bot と組み込みの bot だけ',
       screenList.includes(teamRoom.result.id) && !screenList.includes(meRoom.result.id)
       && !JSON.stringify(await run(HUMAN, 'bots.list', {}, screenDeps)).includes('b_me'));

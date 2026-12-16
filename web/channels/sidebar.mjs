@@ -182,7 +182,6 @@ export function createSidebar(host, getTabs) {
     }
     if (row) answer.channels = answer.channels.map(c => c.id === channelId ? row : c);
     publishDirectory();
-    return Boolean(row);
   }
   const watched = new Map();
   const pending = new Map();
@@ -935,7 +934,12 @@ export function createSidebar(host, getTabs) {
     }
     if (view?.kind === 'channel' && !inWorkspace(view)) {
       const at = hostOrOwnOrNull(view.hostId);
-      if (answersByHost.get(at)?.next != null) return (await updateChannel(at, view.id)) ?? null;
+      const answer = answersByHost.get(at);
+      if (answer?.next != null) {
+        const page = await readChannels(at, { channelId: view.id, summaryOnly: true }).catch(() => null);
+        if (disposed || answersByHost.get(at) !== answer) return null;
+        return page?.included ?? null;
+      }
     }
     return inWorkspace(view);
   }

@@ -298,15 +298,18 @@ export const channelOps = [
       metadataOnly: z.boolean().optional().describe(D('list', 'metadataOnly')),
       sidebar: z.boolean().optional().describe(D('list', 'sidebar')),
     }),
-    output: z.object({ channels: z.array(z.unknown()), next: z.string().nullable().optional(), attention: z.unknown().optional() }),
+    output: z.object({ channels: z.array(z.unknown()), next: z.string().nullable().optional(), attention: z.unknown().optional(), included: z.boolean().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
     // メンバーの画面（ctx.actorUid）は、その人の既読と @ で未読を数える（第 2 段 A4。オーナーは今までどおり）
     handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar, summaryOnly, query, choices, metadataOnly } = {}) => {
       const visible = channelFilter(ctx);
       const uid = viewerUid(ctx);
-      const channels = await ctx.channels.list({ uid, channelId, metadataOnly: metadataOnly || choices });
+      const channels = await ctx.channels.list({ uid, channelId, metadataOnly: metadataOnly || choices || Boolean(channelId && summaryOnly) });
       const allowed = channels.filter(visible);
-      if (channelId) return { channels: allowed.filter(c => c.id === channelId).map(c => forViewer(ctx, c)) };
+      if (channelId) {
+        const rows = allowed.filter(c => c.id === channelId).map(c => forViewer(ctx, c));
+        return summaryOnly ? { channels: [], included: rows.length > 0 } : { channels: rows };
+      }
       const attention = metadataOnly || choices ? undefined : { byChannel: {}, unread: 0, mentions: 0, channel: 0, direct: 0, dm: 0, home: 0, dmUnread: {}, unreadThreads: 0, homeUnread: [] };
       for (const c of allowed) if (attention && !c.archivedAt) {
         if (sidebar && (c.unread || c.mentions)) attention.byChannel[c.id] = [c.unread, c.mentions, c.unreadThreads];
