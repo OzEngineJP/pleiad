@@ -165,7 +165,7 @@ export async function inheritChildHosts({ store, fromId, toId, who = { by: 'huma
 /**
  * 依頼元の会話の AI の料金の払い先（料金 v2。core/plus/turn-billing.mjs）。端末が自分の会話の記録から決めて送る。
  *   { workspaceId: '<tenant>' } 組織・共有された所 / { workspaceId: null } 個人 / { unavailable: true } 端末が記録を読めなかった。
- * 項目はあるが形が壊れているものは、個人へ寄せず unavailable にする。項目が無い（古い端末）ときは null を返す（呼び元が従来どおり個人に付ける）
+ * 項目はあるが形が壊れているものは、個人へ寄せず unavailable にする。項目が無い（古い端末）ときは null を返す（呼び元が判別する）
  */
 export function normalizeRequesterBilling(value) {
   if (value === undefined) return null;
@@ -180,7 +180,7 @@ export function normalizeRequesterBilling(value) {
 /**
  * 端末が送る依頼元。形を正規化する（承認モードの位置は core/modes.mjs の modePosition と同じ形。不明な値は弱い側へ）。
  * childHosts は依頼元の会話の「子にも許可」のホスト。送られたときだけ載せる（古い端末は送らないので、載らない = 一覧の制限なし）。
- * billing は依頼元の会話の料金の払い先（normalizeRequesterBilling）。送られたときだけ載せる（古い端末は載らない = 個人）
+ * billing は依頼元の会話の料金の払い先（normalizeRequesterBilling）。送られたときだけ載せる（古い端末は載らない。新しい委譲はホストが断る = core/server.mjs の remoteDelegate）
  */
 export function normalizeRequester(value) {
   const r = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
