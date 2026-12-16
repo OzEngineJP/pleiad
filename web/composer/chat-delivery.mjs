@@ -5,7 +5,7 @@ import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { commentMessage } from '../comment-text.mjs';
-import { annotatePictures } from '../chat-annotations.mjs';
+import { annotatePictures, picturePlan } from '../chat-annotations.mjs';
 import { sendAttachment } from '../attach-upload.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
 import { hostOrOwn, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -18,8 +18,6 @@ export function createChatDelivery(ports) {
   const sendFailures = new Map();
   // 送りかけの発言（messageId）ごとに、送る直前に写したプレビューのコメントと書き込み。送信が成功した後に、送った分だけ消す
   const sentPreviews = new Map();
-  // パスの無い絵の PNG を作っている会話（送信の準備中。同じ会話の二重送信を防ぐ）
-  const annotating = new Set();
 
   function paintFixableFailure(status, item) {
     const sid = ports.current;
@@ -207,7 +205,7 @@ export function createChatDelivery(ports) {
   }
 
   /**
-   * パスの無い絵（画像・Mermaid の図・可視化）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って
+   * パスの無い絵（画像・Mermaid の図）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って
    * 普段の画像の添付と同じ経路で送る（1 つの絵に 1 枚）。作れない・送れない絵は付けず、文だけを送る。
    * attached はコメントの id → 添付の画像の番号（発言の画像の添付の中での 1 からの番号）
    */
@@ -225,6 +223,9 @@ export function createChatDelivery(ports) {
         const file = typeof File === 'function'
           ? new File([pic.blob], pic.name, { type: 'image/png' })
           : { name: pic.name, type: 'image/png', size: pic.blob.size, slice: (a, b) => pic.blob.slice(a, b) };
+        // 宛先は普段の添付（web/composer/attachments.mjs の hostOf）と同じ。会話があるので hostId は付けず、
+        // sessionId だけで送る（ホストは host-router が会話のホストで決める。別のホストの会話も同じ）。
+        // 新しい会話の下書き（target が null）はここを通らない（普段の添付は draftHost を hostId に付ける）
         const r = await sendAttachment({ operations, file, sessionId: target, hostId: null });
         if (!r?.path) continue;
         extra.push({ name: pic.name, path: r.path, kind: r.kind ?? 'image', mime: 'image/png', from: 'device', size: file.size, width: pic.width, height: pic.height });
@@ -253,7 +254,7 @@ export function createChatDelivery(ports) {
       if (upBlock) { ports.notify(upBlock); ports.flashAttachEntry(); return; }
     }
     const target = ports.current;
-    if (ports.submittingMessages.has(target) || annotating.has(target) || ports.busy ||
+    if (ports.submittingMessages.has(target) || ports.busy ||
         (ports.loadingSession && ports.loadingSession !== ports.freshSessionId) || (!retry && (ports.composerWait.blocksSend() || ports.retiredHere()))) return;
     const key = receipts.has(target ?? '') || receipts.get('')?.sessionId !== target ? target ?? '' : '';
     const pending = receipts.get(key);
@@ -289,20 +290,23 @@ export function createChatDelivery(ports) {
     const sentPreview = compact ? null
       : retry ? sentPreviews.get(pending?.messageId)
       : target && ports.previewComments?.snapshot ? { scope: target, sent: ports.previewComments.snapshot(target) } : null;
-    // パスの無い絵（画像・Mermaid の図・可視化）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って添付に足す。
-    // 作れない・送れない絵は付けずに文だけを送る（送ることは止めない）
+    // パスの無い絵（画像・Mermaid の図）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って添付に足す。
+    // 対象が無いとき（ほとんどの送信）は同期の picturePlan だけで判定し、await を挟まず今までどおり送る。
+    // 作れない・送れない絵は付けず、文だけを送る（送ることは止めない）
     let sendOrdered = ordered;
     let attachedImages = null;
-    if (!pending && !retry && !compact && target && sentPreview) {
-      annotating.add(target);
+    if (!pending && !retry && !compact && target && sentPreview
+        && picturePlan(notes, sentPreview.sent?.ink ?? null, target).length > 0) {
+      // PNG を作って送る間は、送信中と同じ見せ方にする（送るボタンは押せなくなる。欄は書けるまま）。
+      // 待つ間に打った字は draftRevision が変わるので、clearSentDraft が入力欄を空にしない（残す）
+      ports.submittingMessages.add(target);
+      ports.syncRunState();
       try {
         const prepared = await pictureAttachments({ target, notes, ordered, ink: sentPreview.sent?.ink ?? null, agentLang });
         sendOrdered = prepared.ordered;
         attachedImages = prepared.attached;
       } catch {
         // PNG にできなくても今の文だけで送る
-      } finally {
-        annotating.delete(target);
       }
     }
     const input = pending ? null : { text: commentMessage(text, notes, agentLang, attachedImages), ordered: sendOrdered, at, agentLang,

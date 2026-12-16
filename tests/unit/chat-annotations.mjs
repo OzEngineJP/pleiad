@@ -13,6 +13,7 @@ export const name = "chat-annotations";
 export const title = "パスの無い絵のコメント: 印を描き込んだ PNG を送る発言に添付する";
 
 const IMG_FILE = "chat:2026-12-17T05:05:00.000Z:image:1";
+const IMG2_FILE = "chat:2026-12-17T05:07:00.000Z:image:2";
 const MERMAID_FILE = "chat:2026-12-17T05:05:00.000Z:mermaid:1";
 const VISUAL_FILE = "chat:2026-12-17T05:05:00.000Z:visual:1";
 const DOC_FILE = "chat:2026-12-17T05:05:00.000Z:doc:1";
@@ -20,6 +21,7 @@ const DOC_FILE = "chat:2026-12-17T05:05:00.000Z:doc:1";
 const chatImage = { id: "p", file: IMG_FILE, path: "", name: "画像", fileKind: "image", view: "render", kind: "area", x: 0.05, y: 0.05, w: 0.2, h: 0.1, text: "ここを直す", ref: { time: "14:05", what: "image", n: 1 } };
 const chatMermaidLines = { id: "q", file: MERMAID_FILE, path: "", name: "図", fileKind: "text", view: "render", kind: "lines", x: 0, y: 0, w: 1, h: 0.1, l1: 6, l2: 6, lines: 12, clip: "A --> B", text: "矢印が逆", ref: { time: "14:05", what: "mermaid", n: 1 } };
 const chatMermaidPoint = { id: "m", file: MERMAID_FILE, path: "", name: "図", fileKind: "text", view: "render", kind: "point", x: 0.5, y: 0.5, w: 0, h: 0, text: "ここが変", ref: { time: "14:05", what: "mermaid", n: 1 } };
+const chatVisual = { id: "v", file: VISUAL_FILE, path: "", name: "可視化", fileKind: "html", view: "render", kind: "point", x: 0.5, y: 0.5, w: 0, h: 0, text: "ここ", ref: { time: "14:05", what: "visual", n: 1 } };
 const chatImageSource = { id: "s", file: IMG_FILE, path: "", name: "画像", fileKind: "image", view: "source", kind: "point", x: 0.5, y: 0.5, w: 0, h: 0, text: "ソース", ref: { time: "14:05", what: "image", n: 1 } };
 const chatDoc = { id: "d", file: DOC_FILE, path: "", name: "文書", fileKind: "text", view: "render", kind: "point", x: 0.5, y: 0.5, w: 0, h: 0, text: "ここ", ref: { time: "14:05", what: "doc", n: 1 } };
 const area = { id: "a", file: "D:/work/figure.png", path: "D:/work/figure.png", name: "figure.png", fileKind: "image", view: "render", kind: "area", x: 0.05, y: 0.05, w: 0.2, h: 0.1, text: "ここの色を薄く" };
@@ -76,16 +78,28 @@ const strokes = (calls, style) => calls.filter(c => c.name === "stroke" && c.str
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ---- 送る流れ（createChatDelivery）の試験用の道具立て
-function makeDelivery({ comments = [], ink = new Map(), ordered = [], annotate = null, failAttach = false } = {}) {
+const picturesOf = args => picturePlan(args.notes, args.ink, args.scope).map(p => ({
+  id: p.id, name: pictureName(p, args.locale),
+  blob: new Blob([new Uint8Array(120)], { type: "image/png" }), width: 1200, height: 700,
+  commentIds: p.marks.map(m => m.id),
+}));
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+};
+function makeDelivery({ current = "chat", comments = [], ink = new Map(), ordered = [], annotate = null, failAttach = false } = {}) {
   const calls = [];
   const sent = [];
   const cleared = [];
   const annotateCalls = [];
+  const syncs = [];
   const uploads = new Map();
   let uploadSeq = 0;
   const prompt = { value: "直して" };
   const settingsError = { textContent: "" };
   const slashHint = { textContent: "" };
+  const send = { disabled: false };
   const request = async (command, args = {}, options) => {
     calls.push({ command, args });
     if (command === "sendMessage") {
@@ -117,7 +131,7 @@ function makeDelivery({ comments = [], ink = new Map(), ordered = [], annotate =
   };
   const transport = { generation: 1, request };
   const previewComments = {
-    get: scope => (scope === "chat" ? comments : []),
+    get: scope => (scope === current ? comments : []),
     snapshot: scope => ({ ids: new Set(comments.map(c => c.id)), ink }),
     clearSent: (scope, snapshot) => cleared.push({ scope, snapshot }),
   };
@@ -125,15 +139,11 @@ function makeDelivery({ comments = [], ink = new Map(), ordered = [], annotate =
   const annotatePicturesPort = async (args) => {
     annotateCalls.push(args);
     if (annotate) return annotate(args);
-    return picturePlan(args.notes, args.ink, args.scope).map(p => ({
-      id: p.id, name: pictureName(p, args.locale),
-      blob: new Blob([new Uint8Array(120)], { type: "image/png" }), width: 1200, height: 700,
-      commentIds: p.marks.map(m => m.id),
-    }));
+    return picturesOf(args);
   };
   const ports = {
-    $: id => ({ prompt, settingsError, slashHint }[id] ?? null),
-    current: "chat",
+    $: id => ({ prompt, settingsError, slashHint, send }[id] ?? null),
+    current,
     busy: false,
     loadingSession: null,
     freshSessionId: null,
@@ -165,18 +175,22 @@ function makeDelivery({ comments = [], ink = new Map(), ordered = [], annotate =
     fitPrompt: () => {},
     slashSkills: { close: () => {} },
     completionNotifications: { requestPermission: () => {} },
-    composerSelection: () => ({ session: { id: "chat", backend: "fake", cwd: "D:/work" }, draft: null, backend: "fake" }),
+    composerSelection: () => ({ session: { id: current, backend: "fake", cwd: "D:/work" }, draft: null, backend: "fake" }),
     prefs: {},
     peekVocab: () => null,
     vocabCwd: () => "",
     selectedMode: () => "",
     cwd: "D:/work",
-    sessions: [{ id: "chat", backend: "fake", cwd: "D:/work", agentLocale: "ja" }],
+    sessions: [{ id: current, backend: "fake", cwd: "D:/work", agentLocale: "ja" }],
     mainHostId: () => "",
     plusHost: null,
     mainView: { syncOutboxRows: () => {} },
     paintOutbox: () => {},
-    syncRunState: () => {},
+    // 本物（web/composer/main-composer.mjs の syncRunState）と同じく、送信中の会話は送るボタンを押せなくする
+    syncRunState: () => {
+      send.disabled = ports.submittingMessages.has(ports.current);
+      syncs.push({ disabled: send.disabled, submitting: [...ports.submittingMessages], prompt: prompt.value });
+    },
     provisionalByMessage: new Map(),
     provisionalPresent: a => a,
     composerEditor: { attachmentKeys: () => new Set() },
@@ -195,7 +209,7 @@ function makeDelivery({ comments = [], ink = new Map(), ordered = [], annotate =
   delivery.initSender();
   return {
     submit: (o = { at: null }) => delivery.submit(o),
-    calls, sent, cleared, annotateCalls, uploads, prompt, ports,
+    calls, sent, cleared, annotateCalls, syncs, uploads, prompt, ports, send,
     attachCommands: () => calls.filter(c => c.command.startsWith("attach")).map(c => c.command),
   };
 }
@@ -204,17 +218,18 @@ export default async function (t) {
   // ================ 1. どの絵を PNG にするか・名前
   t.ok("chat:<時刻>:<種類>:<番号> を分ける", same(parseChatId(IMG_FILE), { at: "2026-12-17T05:05:00.000Z", what: "image", n: 1 }) && parseChatId("D:/work/a.png") === null && parseChatId("") === null);
 
-  const notes = [chatImage, chatMermaidLines, chatMermaidPoint, area, chatDoc, chatImageSource];
+  const notes = [chatImage, chatMermaidLines, chatMermaidPoint, area, chatDoc, chatImageSource, chatVisual];
   const ink = new Map([
     [`chat|${IMG_FILE}|render`, [inkLine]],
     [`chat|${MERMAID_FILE}|source`, [inkLine]],
     [`other|${IMG_FILE}|render`, [inkLine]],
     [`chat|D:/work/figure.png|render`, [inkRect]],
     [`chat|${VISUAL_FILE}|render`, [inkLine]],
+    [`chat|${IMG2_FILE}|render`, [inkRect]],
   ]);
   const plans = picturePlan(notes, ink, "chat");
-  t.ok("PNG にするのは、パスの無い絵（画像・Mermaid・可視化）のコメントと書き込みだけ（パスのあるもの・行のコメント・ソース・文書・別の会話は入れない）",
-    plans.length === 3 && plans.every(p => p.id !== "D:/work/figure.png" && !p.id.includes(":doc:")), JSON.stringify(plans.map(p => p.id)));
+  t.ok("PNG にするのは、パスの無い画像・Mermaid の図のコメントと書き込みだけ（パスのあるもの・行のコメント・ソース・文書・可視化・別の会話は入れない）",
+    plans.length === 3 && plans.every(p => p.id !== "D:/work/figure.png" && p.id !== VISUAL_FILE && !p.id.includes(":doc:")), JSON.stringify(plans.map(p => p.id)));
   t.ok("画像のコメントは範囲の印が番号 1 で入り、書き込みも付く",
     plans[0].id === IMG_FILE && plans[0].what === "image" && plans[0].ref?.what === "image" &&
       same(plans[0].marks, [{ id: "p", n: 1, kind: "area", x: 0.05, y: 0.05, w: 0.2, h: 0.1 }]) && plans[0].ink.length === 1 && plans[0].ink[0].c === "red",
@@ -223,7 +238,8 @@ export default async function (t) {
     plans[1].id === MERMAID_FILE && plans[1].what === "mermaid" &&
       same(plans[1].marks, [{ id: "m", n: 3, kind: "point", x: 0.5, y: 0.5, w: 0, h: 0 }]) && plans[1].ink.length === 0,
     JSON.stringify(plans[1]));
-  t.ok("書き込みだけの絵も 1 件として入る（印は無い）", plans[2].what === "visual" && plans[2].marks.length === 0 && plans[2].ink.length === 1 && plans[2].ref === null, JSON.stringify(plans[2]));
+  t.ok("書き込みだけの絵も 1 件として入る（印は無い）", plans[2].id === IMG2_FILE && plans[2].what === "image" && plans[2].marks.length === 0 && plans[2].ink.length === 1 && plans[2].ref === null, JSON.stringify(plans[2]));
+  t.ok("可視化（iframe の中）のコメントと書き込みは PNG にしない", picturePlan([chatVisual], new Map([[`chat|${VISUAL_FILE}|render`, [inkLine]]]), "chat").length === 0);
   t.ok("コメントも書き込みも無ければ何も作らない", picturePlan([], new Map(), "chat").length === 0 && picturePlan([area, chatDoc], new Map(), "chat").length === 0);
 
   t.ok("添付の名前は絵の指し方から作る（日本語・英語）",
@@ -326,8 +342,13 @@ export default async function (t) {
   });
 
   await withCanvas({}, async (stub) => {
+    let asked = false;
+    const out = await annotatePictures({ scope: "chat", notes: [chatVisual], locale: "ja", root: {}, findItem: () => { asked = true; return { tagName: "IFRAME" }; } });
+    t.ok("可視化（iframe の中）は絵として扱わず、絵を探しにも行かない", out.length === 0 && !asked && stub.created.length === 0);
+  });
+  await withCanvas({}, async (stub) => {
     const out = await annotatePictures({ scope: "chat", notes: [chatImage], locale: "ja", root: {}, findItem: () => ({ tagName: "IFRAME" }) });
-    t.ok("可視化（iframe の中）は描けないので入れない", out.length === 0 && stub.created.length === 0);
+    t.ok("会話の要素に img が無い（iframe など）画像は描けないので入れない", out.length === 0 && stub.created.length === 0);
   });
   await withCanvas({}, async (stub) => {
     const broken = { tagName: "IMG", naturalWidth: 0, naturalHeight: 0 };
@@ -386,7 +407,8 @@ export default async function (t) {
         same(h.sent[0]?.attachments, [{ path: "C:/uploads/回答の画像1-コメント.png", name: "回答の画像1-コメント.png", mime: "image/png" }]),
         JSON.stringify(h.sent[0]?.attachments));
       const start = h.calls.find(c => c.command === "attachStart");
-      t.ok("添付は画像（image/png）として会話に上げる", start?.args.name === "回答の画像1-コメント.png" && start?.args.mime === "image/png" && start?.args.size === 120 && start?.args.sessionId === "chat",
+      t.ok("添付は画像（image/png）として会話に上げる（宛先は sessionId だけで、hostId は付けない）",
+        start?.args.name === "回答の画像1-コメント.png" && start?.args.mime === "image/png" && start?.args.size === 120 && start?.args.sessionId === "chat" && !("hostId" in start.args),
         JSON.stringify(start?.args));
       t.ok("添付は 1 回だけ（attachStart・attachChunk・attachFinish）", same(h.attachCommands(), ["attachStart", "attachChunk", "attachFinish"]) && h.uploads.size === 1, JSON.stringify(h.attachCommands()));
       t.ok("コメントと書き込みの写しを annotatePictures に渡す",
@@ -408,8 +430,73 @@ export default async function (t) {
         "- コメント 1（D:/work/figure.png・画像の範囲・左上（x 5%・y 5%・幅 20%・高さ 10%））: 「ここの色を薄く」",
       ].join("\n");
       t.ok("パスのあるものは文だけで送り、添付の番号も付かない", h.sent.length === 1 && h.sent[0].prompt === expected && !h.sent[0].prompt.includes("添付の画像"), JSON.stringify(h.sent[0]?.prompt));
-      t.ok("パスのあるものは PNG を作らず、添付も上げない", h.sent[0].attachments === undefined && h.attachCommands().length === 0 && h.annotateCalls.length === 1,
-        JSON.stringify({ attachments: h.sent[0].attachments, commands: h.attachCommands() }));
+      t.ok("パスのあるものは PNG を作らず（annotatePictures も呼ばず）、添付も上げない", h.sent[0].attachments === undefined && h.attachCommands().length === 0 && h.annotateCalls.length === 0,
+        JSON.stringify({ attachments: h.sent[0].attachments, commands: h.attachCommands(), annotate: h.annotateCalls.length }));
+    }
+
+    // ---- パスの無い絵のコメントも書き込みも無い送信（ほとんどの送信）は、annotatePictures を呼ばず await も挟まない
+    {
+      const h = makeDelivery();
+      const p = h.submit();
+      t.ok("対象が無い送信は annotatePictures を呼ばず、待たずに入力欄を空にする", h.annotateCalls.length === 0 && h.prompt.value === "",
+        JSON.stringify({ annotate: h.annotateCalls.length, prompt: h.prompt.value }));
+      await p;
+      t.ok("対象が無い送信はそのまま送られる（添付なし）", h.sent.length === 1 && h.sent[0].prompt === "直して" && h.sent[0].attachments === undefined && h.attachCommands().length === 0,
+        JSON.stringify({ prompt: h.sent[0]?.prompt, attachments: h.sent[0]?.attachments }));
+    }
+
+    // ---- 可視化（iframe の中）のコメントは文だけで送り、PNG は作らない
+    {
+      const h = makeDelivery({ comments: [chatVisual], ink: new Map([[`chat|${VISUAL_FILE}|render`, [inkLine]]]) });
+      await h.submit();
+      t.ok("可視化のコメント・書き込みは PNG にせず、annotatePictures も呼ばない",
+        h.annotateCalls.length === 0 && h.attachCommands().length === 0 && h.sent.length === 1 && !h.sent[0].prompt.includes("添付の画像") && h.sent[0].attachments === undefined,
+        JSON.stringify({ annotate: h.annotateCalls.length, prompt: h.sent[0]?.prompt, attachments: h.sent[0]?.attachments }));
+    }
+
+    // ---- PNG を作って送る間は送信中と同じ見せ方にし、終わったら入力欄を空にして送る
+    {
+      const gate = deferred();
+      const inkMap = new Map([[`chat|${IMG_FILE}|render`, [inkLine]]]);
+      const h = makeDelivery({ comments: [chatImage], ink: inkMap, annotate: async (args) => { await gate.promise; return picturesOf(args); } });
+      const p = h.submit();
+      t.ok("PNG を待つ間は送信中（送信中の会話に入り、送るボタンが押せなくなる）",
+        h.annotateCalls.length === 1 && h.ports.submittingMessages.has("chat") && h.send.disabled && h.prompt.value === "直して",
+        JSON.stringify({ annotate: h.annotateCalls.length, submitting: [...h.ports.submittingMessages], disabled: h.send.disabled, prompt: h.prompt.value }));
+      gate.resolve();
+      await p;
+      t.ok("待ちが終わると送信中が解け、入力欄を空にして送る",
+        !h.send.disabled && h.ports.submittingMessages.size === 0 && h.prompt.value === "" && h.sent.length === 1 &&
+          h.sent[0].prompt.includes("添付の画像 1") && h.sent[0].prompt.includes("[添付] C:/uploads/回答の画像1-コメント.png"),
+        JSON.stringify({ disabled: h.send.disabled, submitting: [...h.ports.submittingMessages], prompt: h.prompt.value, sent: h.sent[0]?.prompt }));
+    }
+
+    // ---- PNG を待つ間に入力欄へ打った字は消えない（revision が変わるので、送った時の文で入力欄を空にしない）
+    {
+      const gate = deferred();
+      const inkMap = new Map([[`chat|${IMG_FILE}|render`, [inkLine]]]);
+      const h = makeDelivery({ comments: [chatImage], ink: inkMap, annotate: async (args) => { await gate.promise; return picturesOf(args); } });
+      const p = h.submit();
+      // 待つ間に入力欄へ打った（input のたびに saveDraftSoon が draftRevision を新しい値にする）
+      h.prompt.value = "直して\n続きも打った";
+      h.ports.draftRevision = "rev-2";
+      gate.resolve();
+      await p;
+      t.ok("PNG を待つ間に入力欄へ打った字は消えない（送るのは押した時の文）",
+        h.prompt.value === "直して\n続きも打った" && h.ports.draftRevision === "rev-2" && h.sent.length === 1 &&
+          h.sent[0].prompt.startsWith("直して\n\n[コメント 1 件]") && h.sent[0].prompt.includes("添付の画像 1"),
+        JSON.stringify({ prompt: h.prompt.value, revision: h.ports.draftRevision, sent: h.sent[0]?.prompt }));
+    }
+
+    // ---- 別のホストの会話でも、添付の宛先は普段の添付と同じ（sessionId だけを渡し、hostId を付けない）
+    {
+      const h = makeDelivery({ current: "remote-chat", comments: [chatImage], ink: new Map([[`remote-chat|${IMG_FILE}|render`, [inkLine]]]) });
+      await h.submit();
+      const start = h.calls.find(c => c.command === "attachStart");
+      t.ok("別のホストの会話の添付も sessionId だけを渡す（hostId を付けない。ホストは host-router が会話のホストで決める）",
+        start?.args.sessionId === "remote-chat" && !("hostId" in (start?.args ?? {})) && same(h.attachCommands(), ["attachStart", "attachChunk", "attachFinish"]) &&
+          h.sent.length === 1 && h.sent[0].prompt.includes("添付の画像 1"),
+        JSON.stringify({ args: start?.args, commands: h.attachCommands(), sent: h.sent[0]?.prompt }));
     }
 
     // ---- PNG にできなくても送れる（annotatePictures が投げる）

@@ -1,18 +1,18 @@
-// 会話の中のパスの無い絵（画像・Mermaid の図・可視化）に付いたコメントと書き込みを、印を描き込んだ PNG にする。
+// 会話の中のパスの無い絵（画像・Mermaid の図）に付いたコメントと書き込みを、印を描き込んだ PNG にする。
 // 送る発言に添付して、AI が文（「14:05 の回答の画像 1・添付の画像 2」）と絵を結び付けられるようにする（web/composer/chat-delivery.mjs が送るときに使う）。
 //
 // 絵は会話の DOM（web/chat-ref.mjs の findChatItem）から探す。大きさはプレビューの doc と同じ決め方
 // （画像は naturalWidth・naturalHeight、Mermaid は img の width・height の属性）。描き方もプレビューの書き出し
 // （web/ui/preview/snapshot.ts）と同じで、書き込みは doc の px、コメントの印は中身の割合（x・y・w・h）を掛けて置く。
-// 作れないとき（絵が会話に無い・読み込めない・外の origin で canvas が汚れる・可視化のように iframe の中）は、
-// その絵を入れずに返す（送る側は文だけを送る）。
+// 作れないとき（絵が会話に無い・読み込めない・外の origin で canvas が汚れる）は、
+// その絵を入れずに返す（送る側は文だけを送る）。可視化は iframe の中なので絵として扱わない（PNG にしない）。
 //
 // 読み込み時にブラウザーのグローバル（document・OffscreenCanvas など）を触らない（Node の試験から import される）。
 import { findChatItem } from './chat-ref.mjs';
 import { ATTACH_MAX_BYTES } from './attach-upload.mjs';
 
-/** パスの無い絵として PNG にする種類（doc・code・html は絵として見えないので対象外） */
-const PICTURE_WHAT = new Set(['image', 'mermaid', 'visual']);
+/** パスの無い絵として PNG にする種類（doc・code・html は絵として見えない・可視化は iframe の中なので対象外） */
+const PICTURE_WHAT = new Set(['image', 'mermaid']);
 /** 書き出す画像の長い辺の上限（web/ui/preview/snapshot.ts の LONG_SIDE と同じ。大きすぎる絵は縮める） */
 const LONG_SIDE = 2400;
 /** 上限に収めるためにこれより小さくするなら諦める（画素） */
@@ -172,7 +172,7 @@ function imgInside(node) {
   return null;
 }
 
-/** 会話の DOM の要素から、描く絵と大きさ（doc の px）を取り出す。描けない種類（可視化は iframe の中）は null */
+/** 会話の DOM の要素から、描く絵と大きさ（doc の px）を取り出す。描けない種類は null */
 function pictureOf(item, what) {
   if (!item) return null;
   if (what === 'image') {
