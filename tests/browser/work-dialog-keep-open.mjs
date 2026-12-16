@@ -10,11 +10,12 @@
 //   「筋が作り直される」のを 15 秒待って timeout した（running の配信は、中身が変わらないと送らなくなった = 7d0ef930 より前に書いた試験だった）
 // 実行: node tests/browser/work-dialog-keep-open.mjs   （会話の agent-browser の窓を使う。WORK_DIALOG_KEEP_SHOTS=<dir> で画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -23,7 +24,7 @@ const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'work-dialog-keep-open-
 const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_KEEP_SHOTS;
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 
 // 利用者の実際のホイール（信頼された wheel。CDP の Input.dispatchMouseEvent）を、要素の中央に送る。
 // agent-browser の mouse wheel は座標を持てず (0,0) に届くので、会話の窓の CDP へ直に送る
@@ -121,7 +122,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(scrollToHistory, { count: 2 }), 'delegate cards');
 
   // 印を付けてから押すまでに一覧・カードが描き直されると、印ごと要素が消える。末尾へ付いていく追従（メインと同じ 320ms の合わせ直し）が押す点を動かすと、見出しが覆う。
   // どちらも付け直して押す（押した後で起きたのではない）

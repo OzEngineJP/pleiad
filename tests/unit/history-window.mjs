@@ -287,14 +287,27 @@ export default async function (t) {
       ];
       view.adopt(large);
       const lookups = [];
+      const notes = [];
+      let attempts = 0;
       const work = createClientWorkSupport({
-        state: { current, earlierCalls: pane.earlierCalls, messages: [] },
+        state: { current, earlierCalls: pane.earlierCalls, messages: [], work: {} },
+        cardCtx: new Map(), cardNote: (_, note) => notes.push(note),
+        allTasks: () => [], belongsHere: () => true,
+        taskIndex: { forScope: () => ({ async fetch() {
+          if (++attempts === 1) throw new Error('offline');
+        } }) },
         $: () => Object.assign(document.createElement('div'), { open: true }),
         isRunningHere: () => false, activeBackendId: () => 'fake', subagentsHere: () => [],
         createWorkListPresentation() {}, createWorkDetailHeadPresentation() {},
         conversationSupport: { findSubagent: async (...args) => { lookups.push(args); return {}; } },
       });
       work.mountWorkList();
+      const oldCard = { dataset: { taskId: 'older' }, isConnected: true };
+      const go = { disabled: false };
+      await work.openFromCard(oldCard, go);
+      t.ok('古い札の取得失敗を知らせ、もう一度押せる', notes[0]?.includes('offline') && !go.disabled);
+      await work.openFromCard(oldCard, go);
+      t.ok('再試行でも目的の子がなければ開かず知らせる', attempts === 2 && notes.length === 2 && !go.disabled);
       work.restorePastSubagents(current);
       t.ok('窓より前の子を作業一覧から同じ会話で探す', same(lookups, [['target', 'before']]));
       await view.paint(large, { id: 'target' });

@@ -256,7 +256,12 @@ export async function checkPages({ browser, server, client, ids, record, log }) 
       }, height);
     });
     if (narrow) await step('close', () => page.keyboard.press('Escape'));
-    await step('chat-scroll', () => scroll('#log', -420));
+    await step('chat-scroll', async () => {
+      // The opening page may fit exactly. In that case scroll across its upper edge.
+      const room = await page.locator('#log').evaluate(node => node.scrollTop);
+      if (room < 420) await older('#log', selectors.chat);
+      else await scroll('#log', -420);
+    });
     await step('parent', async () => {
       await go('#pleiad/chats/' + ids[0]);
       await page.locator('#workEntryButton').waitFor();

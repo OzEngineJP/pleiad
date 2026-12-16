@@ -286,7 +286,6 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   function jumpRemote(entry, index) {
     const pane = panes.get(log);
     if (!pane || !entry) return;
-    if (narrow.matches) close();
     void pane.jump({ ...entry, scroll(row, target) {
       build();
       clearMarks();
@@ -472,7 +471,6 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
       preview.openPanel({ key: KEY, title: t('nav.toc.title'), body: root, label: t('nav.toc.title'), element: button, width: PANEL_WIDTH, onClose: cleanup });
     }
     fill();
-    // 窓の手前を読んでいない会話は、開いたあとで手前を全部読む（行が増えれば下の MutationObserver が一覧を取り直す）
     onOpen?.();
     focusFrame = requestAnimationFrame(() => {
       if (!opened) return;
@@ -553,7 +551,12 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     const row = event.target.closest('.toc-row');
     if (remote && row) {
       const e = remote.rows[Number(row.dataset.id)];
-      if (e) { hitIndex = e.hitStart; paintCount(); jumpRemote(e, hitIndex); }
+      if (e) {
+        hitIndex = e.hitStart;
+        paintCount();
+        if (narrow.matches) close();
+        jumpRemote(e, hitIndex);
+      }
       return;
     }
     if (row) go(entries[Number(row.dataset.id)]);
