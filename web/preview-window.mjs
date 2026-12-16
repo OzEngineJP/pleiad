@@ -6,6 +6,10 @@ import { setShown, hide } from './motion.mjs';
 import { browserIconPaths } from './browser-icon-paths.mjs';
 import { attachTabDrag } from './tab-drag.mjs';
 import { captureFrameState, restoreFrameState } from './preview-tab-state.mjs';
+import { sanitizeTab } from './preview-tab-rule.mjs';
+import { pageRequestOf, framePoint } from './page-request.mjs';
+
+const MAX_POPUP_TABS = 20;
 
 const bridge = globalThis.previewWindow ?? null;
 const desktop = Boolean(bridge);
@@ -277,6 +281,52 @@ attachTabDrag({
   onCancel: tab => { tab.classList.remove('dragging'); showMark(null); if (desktop) bridge.drag({ phase: 'cancel', tabId: tab.dataset.id, screen: { x: 0, y: 0 } }); },
 });
 
+// ---- ページからの頼み（pleiad:page-request）。受け手は主の画面。窓は検査して渡し、返事とメニューを受けて描く ----
+// PC: 橋 → main プロセス → 主の画面。ブラウザー版: window.opener への postMessage（同じ origin だけ）
+const PAGE_MESSAGE = 'pleiad:preview-page';
+const MENU_ITEMS_MAX = 24, MENU_LABEL_MAX = 200;
+function relay(message) {
+  if (desktop) { bridge.page(message); return; }
+  try { window.opener?.postMessage({ type: PAGE_MESSAGE, message }, location.origin); } catch { /* 開いた画面が無ければ届かない */ }
+}
+function showPageMenu({ menuId, x, y, items }) {
+  document.querySelector('.pw-menu')?.remove();
+  const rows = (Array.isArray(items) ? items : []).slice(0, MENU_ITEMS_MAX);
+  if (!rows.length || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const menu = document.createElement('div'); menu.className = 'pw-menu'; menu.setAttribute('role', 'menu');
+  rows.forEach((row, index) => {
+    if (row?.sep) { const hr = document.createElement('hr'); hr.className = 'pw-sep'; menu.append(hr); return; }
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
+    b.textContent = String(row?.label ?? '').slice(0, MENU_LABEL_MAX);
+    b.addEventListener('click', () => { menu.remove(); relay({ kind: 'menu-pick', menuId, index }); });
+    menu.append(b);
+  });
+  menu.style.left = `${Math.max(8, Math.round(x))}px`; menu.style.top = `${Math.max(8, Math.round(y))}px`;
+  document.body.append(menu);
+  const room = menu.getBoundingClientRect();   // はみ出す分は内側へ寄せる
+  if (room.right > innerWidth - 8) menu.style.left = `${Math.max(8, Math.round(innerWidth - 8 - room.width))}px`;
+  if (room.bottom > innerHeight - 8) menu.style.top = `${Math.max(8, Math.round(innerHeight - 8 - room.height))}px`;
+  const off = e => { if (!menu.contains(e.target)) { menu.remove(); removeEventListener('pointerdown', off, true); } };
+  addEventListener('pointerdown', off, true);
+  menu.querySelector('button')?.focus();
+}
+function onPageMessage(message) {
+  if (message?.kind === 'menu') { showPageMenu(message); return; }
+  if (message?.kind !== 'reply' || typeof message.requestId !== 'string') return;
+  const frame = frames.get(message.tabId);
+  frame?.contentWindow?.postMessage({ type: 'pleiad:page-result', requestId: message.requestId, ok: message.ok === true,
+    ...(message.ok === true ? { result: message.result ?? null } : { error: String(message.error ?? 'unavailable').slice(0, 200) }) }, location.origin);
+}
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin) return;
+  if (!desktop && event.source === window.opener) { if (event.data?.type === PAGE_MESSAGE + '-reply') onPageMessage(event.data.message); return; }
+  const found = [...frames].find(([, frame]) => frame.contentWindow === event.source);
+  const tab = found && tabs.find(x => x.id === found[0]);
+  if (!tab?.sessionId) return;   // 会話の分からないタブの頼みは受けない
+  const request = pageRequestOf(event.data, tab.sessionId);
+  if (request) relay({ kind: 'request', tabId: tab.id, sessionId: tab.sessionId, request: framePoint(request, found[1].getBoundingClientRect()) });
+});
+
 // ---- 前に出ている窓の縁 ----
 const front = () => { document.body.classList.toggle('front', document.hasFocus()); paintBar(); };
 addEventListener('focus', front); addEventListener('blur', front); front();
@@ -287,6 +337,7 @@ if (desktop) {
   bridge.onRemoveTab(id => removeLocal(id));
   bridge.onActivate(id => activate(id, { notify: false }));
   bridge.onReorder(({ id, index }) => reorderLocal(id, index));
+  bridge.onPage(onPageMessage);
   bridge.onPinned(value => { pinned = value === true; paintPinned(); });
   bridge.onHot(({ on, index }) => {
     strip.classList.toggle('hot', Boolean(on));
@@ -301,9 +352,10 @@ if (desktop) {
   try {
     const raw = new URLSearchParams(location.search).get('tabs');
     const list = raw ? JSON.parse(raw) : [];
-    for (const tab of (Array.isArray(list) ? list : []).slice(0, 20)) {
-      if (!/^https?:\/\//i.test(tab?.url ?? '')) continue;
-      addTab({ id: crypto.randomUUID(), kind: 'frame', url: String(tab.url), title: String(tab.title ?? ''), sessionId: tab.sessionId ?? null });
+    // 行き先は PC 版と同じ決まり（開いた画面と同じ origin と、その隔離の origin だけ）。ほかの URL は黙って捨てる
+    for (const raw of (Array.isArray(list) ? list : []).slice(0, MAX_POPUP_TABS)) {
+      const tab = sanitizeTab({ ...raw, kind: 'frame', id: undefined }, { origin: location.origin, allowView: false });
+      if (tab) addTab({ ...tab, id: crypto.randomUUID() });
     }
   } catch { /* 読めなければ空の窓 */ }
 }

@@ -2,8 +2,9 @@
 // [窓で開く]・タブを外へ drag して窓にする・窓から「右パネルに入れる」で戻ってくる、の 3 つ。
 // 窓の本体は Electron では main（desktop/preview-windows.cjs）、ブラウザー版では popup（web/preview-window.html）。
 import { t } from './i18n.mjs';
-import { desktopBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { attachTabDrag } from './tab-drag.mjs';
+import { pageRequestOf } from './page-request.mjs';
 import { browserButton } from './tab-strip.mjs';
 
 export const PREVIEW_CHANNEL = 'pleiad.preview';
@@ -23,8 +24,45 @@ export function popupUrl(tabs, origin = location.origin) {
 }
 
 /**
+ * 窓の中のページの頼み（pleiad:page-request）を受ける。窓は検査して渡し、ここでも同じ pageRequestOf で検査して、右パネルの iframe と同じ処理へ入れる。
+ * 返事（requestId があるもの）とメニュー（file-menu）は respond で窓へ返す。メニューは窓の中に出す（主の窓に出すとピンの窓の裏に隠れる）。
+ * @param {(request: object, scope: object) => unknown} o.pageRequest  右パネルと同じ処理（browser-unify の onPageRequest）
+ * @returns {(message: object, owner: unknown, respond: (m: object) => void) => Promise<void>}
+ *   owner は窓の印（メニューの選択を、そのメニューを出した窓からだけ受けるため）
+ */
+export function createWindowPage({ pageRequest, notify = () => {} }) {
+  const MENUS_MAX = 8;
+  const menus = new Map();   // menuId -> { owner, items }
+  let seq = 0;
+  return async function windowPage(message, owner, respond) {
+    if (!message || typeof message !== 'object') return;
+    if (message.kind === 'menu-pick') {
+      const entry = menus.get(message.menuId);
+      menus.delete(message.menuId);
+      const item = entry && entry.owner === owner && Number.isInteger(message.index) ? entry.items[message.index] : null;
+      if (item && !item.sep) { try { await item.onClick?.(); } catch (error) { notify(error?.message || t('tabs:address.failed')); } }
+      return;
+    }
+    if (message.kind !== 'request' || !pageRequest || typeof message.sessionId !== 'string') return;
+    const request = pageRequestOf({ type: 'pleiad:page-request', request: message.request }, message.sessionId);
+    if (!request) return;
+    const menu = (x, y, items) => {
+      const rows = Array.isArray(items) ? items : [];
+      const menuId = `m${++seq}`;
+      menus.set(menuId, { owner, items: rows });
+      while (menus.size > MENUS_MAX) menus.delete(menus.keys().next().value);
+      respond({ kind: 'menu', menuId, x, y, items: rows.map(row => row?.sep ? { sep: true } : { label: String(row?.label ?? '') }) });
+    };
+    const reply = (ok, value) => { if (request.requestId) respond({ kind: 'reply', tabId: message.tabId, requestId: request.requestId, ok,
+      ...(ok ? { result: value ?? null } : { error: String(value?.message ?? value ?? 'unavailable').slice(0, 200) }) }); };
+    try { reply(true, await pageRequest(request, { sessionId: message.sessionId, targetId: message.tabId, menu })); }
+    catch (error) { reply(false, error); }
+  };
+}
+
+/**
  * @param {object} o
- * @param {HTMLElement} o.strip       タブを並べた帯（.bu-tabs）
+ * @param {HTMLElement} o.strip      タブを並べた帯（.bu-tabs）
  * @param {() => object[]} o.tabs     今の会話のタブ
  * @param {() => object | null} o.current
  * @param {(tab: object) => string} o.label
@@ -33,12 +71,18 @@ export function popupUrl(tabs, origin = location.origin) {
  * @param {(text: string) => void} o.notify
  * @param {() => boolean} [o.phone]
  */
-export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, phone = () => false, host = globalThis }) {
-  const bridge = desktopBridge(host)?.previewWindows ?? null;
+export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, pageRequest = null, phone = () => false, host = globalThis }) {
+  const shell = desktopBridge(host);
+  // つなぎ先の画面（リモート）では窓は開けない。右パネルだけで使う（理由は availability() で返す）
+  const remote = Boolean(remoteBridge(host));
+  const bridge = shell?.previewWindows ?? null;
   const channel = typeof BroadcastChannel === 'function' && !bridge ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
+  const popups = new Set();   // 開いたブラウザー版の popup（ページの頼みを受ける相手）
 
-  const button = browserButton('openWindow', t('tabs:address.openWindow'), () => openCurrent());
+  const remoteText = t('tabs:address.openWindowRemote');
+  const button = browserButton('openWindow', remote ? remoteText : t('tabs:address.openWindow'), () => openCurrent());
   button.classList.add('bu-open-window');
+  if (remote) button.setAttribute('aria-disabled', 'true');   // 押せない理由を title に出す。押したときも案内を出す（何も起きない押下は作らない）
 
   /** ブラウザー版: popup を 1 枚開く。許可されていなければ右パネルのまま、案内を出す */
   function popup(list, at = null) {
@@ -46,17 +90,32 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     if (at) features.push(`left=${Math.round(at.x - 60)}`, `top=${Math.round(at.y - 20)}`);
     const win = host.open(popupUrl(list), '_blank', features.join(','));
     if (!win) { notify(t('tabs:address.popupBlocked')); return false; }
+    popups.add(win);
     return true;
   }
   async function openTabs(source, at = null) {
+    if (remote) { notify(remoteText); return false; }
     const list = source.map(tab => windowTab(tab, label)).filter(Boolean);
-    if (!list.length) return false;
+    if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // 映像のタブは窓に出せない
     let opened;
     if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned: true }).catch(() => false));
     else opened = popup(list, at);
+    if (!opened && bridge) notify(t('tabs:address.openWindowFailed'));
     if (opened) for (const tab of source) await release(tab);
     return opened;
   }
+
+  const windowPage = createWindowPage({ pageRequest, notify });
+  // PC: main 経由。ブラウザー版: 開いた popup の postMessage（同じ origin で、こちらが開いた窓からだけ）
+  const offPage = bridge?.onPageRequest?.(({ windowId, ...message }) => {
+    void windowPage(message, windowId, reply => bridge.pageReply({ windowId, message: reply }));
+  });
+  const onPopupMessage = event => {
+    if (bridge || event.origin !== host.location?.origin || event.data?.type !== 'pleiad:preview-page' || !popups.has(event.source)) return;
+    const source = event.source;
+    void windowPage(event.data.message, source, reply => { try { source.postMessage({ type: 'pleiad:preview-page-reply', message: reply }, host.location.origin); } catch { /* 閉じた窓 */ } });
+  };
+  if (!bridge) host.addEventListener?.('message', onPopupMessage);
   const openCurrent = () => { const tab = current(); return tab ? openTabs([tab]) : Promise.resolve(false); };
 
   // ---- 窓から戻ってくる（右パネルに入れる） ----
@@ -103,7 +162,11 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     async onEnd(el, point) {
       el.classList.remove('bu-dragging');
       const tab = sourceOf(el), item = tab && windowTab(tab, label);
-      if (!tab || !item || busy) { if (bridge) bridge.panelDrop({ screen: point, tab: item, cancel: true }); return; }
+      if (!tab || !item || busy) {
+        if (bridge) bridge.panelDrop({ screen: point, tab: item, cancel: true });
+        if (tab && !item && !busy && !remote && !insideStrip(point)) notify(t('tabs:address.openWindowVideo'));   // 映像のタブを外へ出そうとした
+        return;
+      }
       busy = true;
       try {
         if (bridge) {
@@ -118,9 +181,9 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   });
 
   /** 窓を開けるか。電話の幅では出さない（OS の窓は無い・popup も使わない） */
-  const available = () => !phone() && (Boolean(bridge) || typeof host.open === 'function');
+  const available = () => !phone() && !remote && (Boolean(bridge) || typeof host.open === 'function');
   return {
     button, openCurrent, available, report,
-    dispose() { detach(); offReceive?.(); offHot?.(); observer?.disconnect(); channel?.close(); },
+    dispose() { detach(); offReceive?.(); offHot?.(); offPage?.(); host.removeEventListener?.('message', onPopupMessage); observer?.disconnect(); channel?.close(); },
   };
 }

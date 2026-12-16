@@ -36,6 +36,13 @@ const desktopBridge = {
       ipcRenderer.on('pleiad:preview-receive', handler);
       return () => ipcRenderer.removeListener('pleiad:preview-receive', handler);
     },
+    // 窓の中のページの頼み（pleiad:page-request）。窓 → main → ここ。返事とメニューは pageReply で窓へ
+    onPageRequest: listener => {
+      const handler = (_event, message) => listener(message);
+      ipcRenderer.on('pleiad:preview-page-request', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-page-request', handler);
+    },
+    pageReply: reply => ipcRenderer.send('pleiad:preview-page-reply', reply),
     onPanelHot: listener => {
       const handler = (_event, state) => listener(state);
       ipcRenderer.on('pleiad:preview-panel-hot', handler);

@@ -87,4 +87,48 @@ export default async function(t) {
   assert.equal(L.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:other' }, { origin }), null, 'リモート以外の partition は入れない');
   assert.equal(L.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:remote-../x' }, { origin }), null);
   t.ok('sanitizeTab: 自分の画面だけを iframe へ、リモートは専用の partition だけ', true);
+
+  // ---- 同じ決まりを画面側（ブラウザー版の ?tabs=）も使う: 1 か所（web/preview-tab-rule.mjs）。view は PC だけ ----
+  const rule = await import('../../web/preview-tab-rule.mjs');
+  const ok = u => rule.sanitizeTab({ url: u }, { origin, allowView: false });
+  assert.equal(ok('https://evil.example/x'), null, 'ブラウザー版も外のサイトは通さない');
+  assert.equal(ok('http://evil.example:7499/x'), null);
+  assert.equal(ok('https://127.0.0.1:7499/x'), null, 'origin（scheme）が違えば外');
+  assert.equal(ok('data:text/html,hi'), null); assert.equal(ok('javascript:alert(1)'), null); assert.equal(ok('blob:http://127.0.0.1:7499/x'), null);
+  assert.equal(ok('http://u:p@127.0.0.1:7499/x'), null);
+  assert.equal(ok(origin + '/files/a.html').url, origin + '/files/a.html', '自分の画面は通す');
+  assert.ok(ok('http://abc.localhost:7499/f'), '隔離の origin は通す');
+  assert.equal(rule.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:remote-h1', hostId: 'h1' }, { origin, allowView: false }), null, 'ブラウザー版は view を通さない');
+  for (const raw of [{ url: origin + '/a' }, { url: 'https://example.com/' }, { url: 'http://x.localhost:1/' }, { url: 'file:///x' }, { id: 'bad id', url: origin + '/' }]) {
+    assert.deepEqual(L.sanitizeTab(raw, { origin }), rule.sanitizeTab(raw, { origin, allowView: true }), 'PC と同じ判定: ' + JSON.stringify(raw));
+  }
+  t.ok('タブの決まりは 1 か所（PC とブラウザー版が同じ）', true);
+
+  // ---- 窓の中のページの頼み: main でも右パネルと同じ pageRequestOf で検査し、会話の印は窓の言い分でなく main の記録から取る ----
+  const entry = { tabs: [{ id: 'a', kind: 'frame', sessionId: 's1' }, { id: 'v', kind: 'view', sessionId: null }, { id: 'n', kind: 'frame', sessionId: null }] };
+  const req = (tabId, request) => L.pageMessage({ kind: 'request', tabId, request }, entry);
+  assert.deepEqual(req('a', { type: 'jump', sessionId: 's1', event: {} }), { kind: 'request', tabId: 'a', sessionId: 's1', request: { type: 'jump', sessionId: 's1', event: {}, missing: false } });
+  assert.equal(req('a', { type: 'jump', sessionId: 's2' }), null, '別の会話を名乗る頼みは捨てる');
+  assert.equal(req('a', { type: 'nope', sessionId: 's1' }), null, '知らない種類');
+  assert.equal(req('a', { type: 'use-file', sessionId: 's1' }), null, 'path が無い');
+  assert.equal(req('a', { type: 'file-menu', sessionId: 's1', path: '/a', kind: 'file', x: NaN, y: 1 }), null);
+  assert.equal(req('zz', { type: 'jump', sessionId: 's1' }), null, 'この窓に無いタブ');
+  assert.equal(req('v', { type: 'jump', sessionId: null }), null, '映像（view）のタブ');
+  assert.equal(req('n', { type: 'jump', sessionId: undefined }), null, '会話の分からないタブ');
+  assert.equal(req('a', { type: 'jump', sessionId: 's1', pad: 'x'.repeat(70000) }), null, '大きすぎる');
+  assert.equal(L.pageMessage(null, entry), null); assert.equal(L.pageMessage({ kind: 'other' }, entry), null); assert.equal(L.pageMessage('x', entry), null);
+  assert.deepEqual(L.pageMessage({ kind: 'menu-pick', menuId: 'm1', index: 2 }, entry), { kind: 'menu-pick', menuId: 'm1', index: 2 });
+  assert.equal(L.pageMessage({ kind: 'menu-pick', menuId: 'm1', index: -1 }, entry), null);
+  assert.equal(L.pageMessage({ kind: 'menu-pick', menuId: 'm1', index: 1.5 }, entry), null);
+  assert.equal(L.pageMessage({ kind: 'menu-pick', menuId: 5, index: 0 }, entry), null);
+  // 返事・メニュー（主の画面 → 窓）も形を絞る
+  assert.deepEqual(L.pageReply({ kind: 'reply', tabId: 'a', requestId: 'r', ok: true, result: { x: 1 }, extra: 1 }, entry), { kind: 'reply', tabId: 'a', requestId: 'r', ok: true, result: { x: 1 } });
+  assert.equal(L.pageReply({ kind: 'reply', tabId: 'a', requestId: 'r', ok: false, error: 'e'.repeat(500) }, entry).error.length, 200);
+  assert.equal(L.pageReply({ kind: 'reply', tabId: 'zz', requestId: 'r', ok: true }, entry), null, 'この窓に無いタブへは返さない');
+  assert.equal(L.pageReply({ kind: 'reply', tabId: 'a', ok: true }, entry), null);
+  assert.deepEqual(L.pageReply({ kind: 'menu', menuId: 'm1', x: 1, y: 2, items: [{ label: 'a', onClick: 1 }, { sep: true }] }, entry), { kind: 'menu', menuId: 'm1', x: 1, y: 2, items: [{ label: 'a' }, { sep: true }] });
+  assert.equal(L.pageReply({ kind: 'menu', menuId: 'm1', x: 'a', y: 2, items: [{ label: 'a' }] }, entry), null);
+  assert.equal(L.pageReply({ kind: 'menu', menuId: 'm1', x: 1, y: 2, items: [] }, entry), null);
+  assert.equal(L.pageReply({ kind: 'x' }, entry), null);
+  t.ok('pageMessage / pageReply: 窓からの頼みは main でも検査し、壊れたものは捨てる', true);
 }

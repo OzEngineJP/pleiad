@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('previewWindow', {
   close: () => send('pleiad:preview-close'),
   drag: request => send('pleiad:preview-drag', request),
   captured: reply => send('pleiad:preview-captured', reply),
+  page: message => send('pleiad:preview-page', message),
   titleBar: colors => send('pleiad:preview-title-bar', colors),
   // main → 画面
   onAddTab: listener => on('pleiad:preview-add-tab', listener),
@@ -28,4 +29,5 @@ contextBridge.exposeInMainWorld('previewWindow', {
   onHot: listener => on('pleiad:preview-hot', listener),
   onPinned: listener => on('pleiad:preview-pinned', listener),
   onCapture: listener => on('pleiad:preview-capture', listener),
+  onPage: listener => on('pleiad:preview-page-reply', listener),
 });

@@ -123,6 +123,26 @@ export default async function rightPanelTabs({ browser, check }) {
     await side.setViewportSize({ width: 490, height: 640 });
     await side.locator('.pw-tab').first().waitFor({ timeout: 6000 });
     check('the tab left the panel and lives in the popup', await side.locator('.pw-tab').count() === 1 && await page.locator('#browserEntry').isVisible());
+    // popup の ?tabs= は、主の画面の origin と隔離の origin だけ iframe に入れる（外のサイトは入れない）
+    const origin = new URL(base).origin;
+    const probe = await ctx.newPage();
+    const probeTabs = [{ url: 'https://example.com/' }, { url: 'javascript:alert(1)' }, { url: 'data:text/html,hi' }, { url: 'http://127.0.0.1:1/other-port' },
+      { url: `${origin}/preview-window.html` }, { url: 'http://abc.localhost:1/iso' }];
+    await probe.goto(`${origin}/preview-window.html?tabs=${encodeURIComponent(JSON.stringify(probeTabs))}&token=${server.token}`);
+    await probe.locator('.pw-tab').first().waitFor({ timeout: 6000 });
+    const probeSrcs = await probe.evaluate(() => [...document.querySelectorAll('#pane iframe')].map(f => f.src));
+    check('the popup only frames this screen and isolated origins', probeSrcs.length === 2 && probeSrcs.every(src => src.startsWith(origin) || /^http:\/\/abc\.localhost:/.test(src)), JSON.stringify(probeSrcs));
+    await probe.close();
+    // 窓の中のページの頼み（右パネルの iframe と同じ）が、開いた主の画面へ届く: file-menu はメニューが窓の中に出る
+    const sessionId = JSON.parse(new URL(side.url()).searchParams.get('tabs'))[0]?.sessionId ?? await page.evaluate(() => globalThis.__sessionId ?? null);
+    if (sessionId) {
+      const framed = side.frames().find(f => f !== side.mainFrame());
+      await framed.evaluate(({ sessionId, path }) => parent.postMessage({ type: 'pleiad:page-request', request: { type: 'file-menu', kind: 'file', path, x: 20, y: 20, sessionId } }, location.origin), { sessionId, path: path.join(ws, 'docs', 'notes.md') });
+      const shown = await side.locator('.pw-menu button').first().waitFor({ timeout: 6000 }).then(() => true, () => false);
+      check('a file menu requested by a page in the popup appears in the popup', shown);
+      await framed.evaluate(({ sessionId }) => parent.postMessage({ type: 'pleiad:page-request', request: { type: 'file-menu', kind: 'file', path: '/x', x: 'bad', y: 1, sessionId } }, location.origin), { sessionId });
+      await side.keyboard.press('Escape'); await side.mouse.click(5, 300);
+    }
     // 窓の ⋮ から右パネルへ戻す
     await side.locator('.pw-btn[aria-label]').last().click();
     await side.getByText('右パネルに入れる', { exact: true }).click({ timeout: 4000 });

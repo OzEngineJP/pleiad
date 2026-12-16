@@ -10,8 +10,48 @@ const MERGE_POLL_MS = 16;
 // Mac は `moved` が動いている間ずっと来るだけで「離した」が来ない。これだけ動きが止まったら離したとみなす
 const MAC_QUIET_MS = 180;
 
-const PARTITION = /^persist:remote-[A-Za-z0-9_-]{1,64}$/;
-const SAFE_URL = /^https?:\/\//i;
+// タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。PC 版は view（リモートの partition）も通す
+const rule = require('../web/preview-tab-rule.mjs');
+const sanitizeTab = (raw, { origin }) => rule.sanitizeTab(raw, { origin, allowView: true });
+
+// ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
+const { pageRequestOf } = require('../web/page-request.mjs');
+const MENU_ITEMS_MAX = 24, TEXT_MAX = 200, REPLY_MAX = 65536;
+const text = value => typeof value === 'string' && value.length <= TEXT_MAX;
+
+/** 窓 → 主の画面へ渡してよい形（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
+function pageMessage(message, entry) {
+  if (message?.kind === 'request') {
+    const tab = (entry?.tabs ?? []).find(t => t.id === message.tabId);
+    if (!tab || tab.kind !== 'frame' || typeof tab.sessionId !== 'string' || !tab.sessionId) return null;
+    const request = pageRequestOf({ type: 'pleiad:page-request', request: message.request }, tab.sessionId);
+    return request ? { kind: 'request', tabId: tab.id, sessionId: tab.sessionId, request } : null;
+  }
+  if (message?.kind === 'menu-pick' && text(message.menuId) && Number.isInteger(message.index) && message.index >= 0 && message.index < MENU_ITEMS_MAX) {
+    return { kind: 'menu-pick', menuId: message.menuId, index: message.index };
+  }
+  return null;
+}
+
+/** 主の画面 → 窓へ渡してよい形（無ければ null） */
+function pageReply(message, entry) {
+  if (message?.kind === 'reply') {
+    if (!(entry?.tabs ?? []).some(t => t.id === message.tabId) || !text(message.requestId)) return null;
+    const out = { kind: 'reply', tabId: message.tabId, requestId: message.requestId, ok: message.ok === true };
+    if (out.ok) {
+      try { if (JSON.stringify(message.result ?? null).length > REPLY_MAX) return null; } catch { return null; }
+      out.result = message.result ?? null;
+    } else out.error = String(message.error ?? 'unavailable').slice(0, TEXT_MAX);
+    return out;
+  }
+  if (message?.kind === 'menu') {
+    const items = Array.isArray(message.items) ? message.items.slice(0, MENU_ITEMS_MAX) : null;
+    if (!items?.length || !text(message.menuId) || ![message.x, message.y].every(Number.isFinite)) return null;
+    return { kind: 'menu', menuId: message.menuId, x: message.x, y: message.y,
+      items: items.map(item => item?.sep === true ? { sep: true } : { label: String(item?.label ?? '').slice(0, TEXT_MAX) }) };
+  }
+  return null;
+}
 
 /**
  * 窓の option。Windows の最大化・半分に寄せる（スナップ）・縁の拡大は THICKFRAME と MAXIMIZEBOX に頼る。
@@ -87,28 +127,7 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
   };
 }
 
-/** タブとして開けるもの。frame は同じ origin の画面へ iframe、view はリモートの partition の WebContentsView */
-function sanitizeTab(raw, { origin }) {
-  if (!raw || typeof raw !== 'object') return null;
-  const url = typeof raw.url === 'string' ? raw.url : '';
-  if (!SAFE_URL.test(url) || url.length > 4096) return null;
-  const title = typeof raw.title === 'string' ? raw.title.slice(0, 200) : '';
-  const id = typeof raw.id === 'string' && /^[\w-]{1,64}$/.test(raw.id) ? raw.id : null;
-  if (raw.kind === 'view') {
-    if (!PARTITION.test(String(raw.partition))) return null;
-    return { id, kind: 'view', url, title, partition: raw.partition, hostId: typeof raw.hostId === 'string' ? raw.hostId : null };
-  }
-  let ok = false;
-  try {
-    const u = new URL(url);
-    // 画面を配ったホストと、その隔離の origin（<印>.localhost / localhost）だけを iframe へ入れる
-    ok = u.origin === origin || u.hostname === 'localhost' || u.hostname.endsWith('.localhost');
-    if (u.username || u.password) ok = false;
-  } catch { /* 不正な URL */ }
-  return ok ? { id, kind: 'frame', url, title, sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null } : null;
-}
-
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
-  windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, createMoveTracker, sanitizeTab,
+  windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, createMoveTracker, sanitizeTab, pageMessage, pageReply,
 };

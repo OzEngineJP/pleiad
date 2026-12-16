@@ -427,6 +427,18 @@ function createPreviewWindows(deps) {
       if (!win(event)) return;
       requests.get(reply?.reqId)?.(reply?.states);
     });
+    // 窓の中のページの頼み。窓 → 主の画面（検査はそこで、右パネルと同じ pageRequestOf）。返事・メニューは主の画面 → 窓
+    ipcMain.on('pleiad:preview-page', (event, message) => {
+      const entry = entryOf(event);
+      const relayed = entry && L.pageMessage(message, entry);
+      if (relayed) main()?.webContents.send('pleiad:preview-page-request', { windowId: entry.id, ...relayed });
+    });
+    ipcMain.on('pleiad:preview-page-reply', (event, reply) => {
+      if (!local(event)) return;
+      const entry = entries.get(reply?.windowId);
+      const message = entry && L.pageReply(reply.message, entry);
+      if (message) send(entry, 'pleiad:preview-page-reply', message);
+    });
     ipcMain.on('pleiad:preview-title-bar', (event, colors) => {
       const entry = entryOf(event);
       const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);

@@ -174,6 +174,7 @@ body.file-preview-wide .file-preview-resize:not(.side-resize){display:none}
 .file-preview-content:has(>.preview-blocked)>iframe{flex:1;min-height:0;height:0}
 
 /* 窓で開く（web/panel-windows.mjs）。電話の幅では窓を出さない。タブを窓へ drag している間・ほかの窓から drag してきたタブを受けるとき */
+.bu-open-window[aria-disabled="true"]{opacity:.45}
 @media (max-width:600px){.bu-open-window{display:none}}
 .bu-tab.bu-dragging{opacity:.5}
 .bu-tabs.bu-drop-hot{box-shadow:inset 0 0 0 2px var(--line-blue)} /* allow-border: タブを受ける帯の印 */

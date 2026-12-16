@@ -612,6 +612,7 @@ export function createBrowserUnify(deps = {}) {
   // [窓で開く]（頭の右端）・タブを外へ drag して窓にする・窓から「右パネルに入れる」で戻ってくる（web/panel-windows.mjs）
   const panelWindows = createPanelWindows({
     strip:strip.root, tabs, current, label:tabLabel, notify, phone,
+    pageRequest:deps.onPageRequest ? (request, scope) => deps.onPageRequest(request, scope) : null,   // 窓の中のページの頼み（右パネルの iframe と同じ処理へ）
     release:async tab => {
       const only = tabs().length === 1;
       await navigate('close', { targetId:tab.targetId });

@@ -152,6 +152,44 @@ export default async function(t) {
     t.ok('信用した主の画面からだけ開ける', true);
   }
 
+  // ---- 窓の中のページの頼み: 窓 → 主の画面、返事・メニューは 主の画面 → その窓だけ ----
+  {
+    const s = setup();
+    s.manager.start();
+    const id = s.manager.open({ tabs: [tab(1, { sessionId: 's1' }), tab(2)], pinned: true });
+    const winA = s.manager.entries.get(id).win;
+    s.fire(winA, 'pleiad:preview-ready');
+    const tabId = s.manager.entries.get(id).tabs[0].id, bareId = s.manager.entries.get(id).tabs[1].id;
+    const relayed = () => s.sentOf(s.mainWin, 'pleiad:preview-page-request');
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'jump', sessionId: 's1', event: {} } });
+    assert.equal(relayed().length, 1, '窓のページの頼みは主の画面へ届く');
+    assert.equal(relayed()[0].windowId, id); assert.equal(relayed()[0].sessionId, 's1'); assert.equal(relayed()[0].tabId, tabId);
+    // 検査で落ちるものは届かない
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'jump', sessionId: 'other' } });
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'bogus', sessionId: 's1' } });
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId: bareId, request: { type: 'jump', sessionId: 's1' } });
+    s.fire(winA, 'pleiad:preview-page', { kind: 'request', tabId: 'nope', request: { type: 'jump', sessionId: 's1' } });
+    s.fire(winA, 'pleiad:preview-page', null);
+    assert.equal(relayed().length, 1, '壊れた頼み・会話の違う頼み・会話の分からないタブの頼みは捨てる');
+    // 窓でない送り手（主の画面・知らない相手）からは受けない
+    s.fire(s.mainWin, 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'jump', sessionId: 's1' } });
+    s.fire(new EventEmitter(), 'pleiad:preview-page', { kind: 'request', tabId, request: { type: 'jump', sessionId: 's1' } });
+    assert.equal(relayed().length, 1);
+    s.fire(winA, 'pleiad:preview-page', { kind: 'menu-pick', menuId: 'm1', index: 0 });
+    assert.equal(relayed().length, 2); assert.equal(relayed()[1].kind, 'menu-pick');
+    // 返事・メニューは主の画面からだけ、その窓へ
+    const back = () => s.sentOf(winA, 'pleiad:preview-page-reply');
+    s.fire(s.mainWin, 'pleiad:preview-page-reply', { windowId: id, message: { kind: 'reply', tabId, requestId: 'r1', ok: true, result: 1 } });
+    assert.equal(back().length, 1); assert.equal(back()[0].requestId, 'r1');
+    s.fire(s.mainWin, 'pleiad:preview-page-reply', { windowId: id, message: { kind: 'menu', menuId: 'm2', x: 5, y: 6, items: [{ label: 'a' }] } });
+    assert.equal(back().length, 2);
+    s.fire(winA, 'pleiad:preview-page-reply', { windowId: id, message: { kind: 'reply', tabId, requestId: 'r2', ok: true } });   // 窓から自分へは偽装できない
+    s.fire(s.mainWin, 'pleiad:preview-page-reply', { windowId: 'nope', message: { kind: 'reply', tabId, requestId: 'r3', ok: true } });
+    s.fire(s.mainWin, 'pleiad:preview-page-reply', { windowId: id, message: { kind: 'reply', tabId: 'nope', requestId: 'r4', ok: true } });
+    assert.equal(back().length, 2);
+    t.ok('窓の中のページの頼みを主の画面へ渡し、返事とメニューをその窓へ返す', true);
+  }
+
   // ---- タブを窓から窓へ ----
   {
     const s = setup();
