@@ -2,7 +2,6 @@ import { t } from '../../i18n.mjs';
 import { bindGitPanelShortcut, focusWorkPanelOpener, setupFilePreview } from '../../file-preview.mjs';
 import { configureIsolatedOrigin } from '../../visualize-frame.mjs';
 import { chromeControlStore as controlStore, createTabHolderStore } from '../../chrome-control.mjs';
-import { createSideWindow } from '../../side-window.mjs';
 import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
 import { createWindowTable } from '../../browser-windows.mjs';
@@ -11,6 +10,7 @@ import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewStat
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
+import { desktopBridge } from '../../shell-bridge.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -18,7 +18,7 @@ import { ownHostIdOrNull } from '../../host-ref.mjs';
  * The work dialog supplies its session and calls the returned dispose on close.
  */
 export function mountConversationSideTools({
-  createRoot, mountLinkStatus, request, connectPanelDocument, panelTitle = () => document.title, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
@@ -50,7 +50,6 @@ export function mountConversationSideTools({
   let memoryQuiet = 0;               // 会話の切り替えで閉じる間は、閉じたことを記憶へ書かない
   const rememberPanelState = state => {
     if (memoryQuiet) return;
-    if (!state && sideWindow.detached()) sideWindow.panelClosed();
     const id = state?.sessionId ?? sessionId;
     const key = panelKey(id);
     if (!key) return;
@@ -59,11 +58,9 @@ export function mountConversationSideTools({
     while (panelMemory.size > PANEL_MEMORY_SESSIONS) panelMemory.delete(panelMemory.keys().next().value);
   };
   const createTreeViews = () => createFileTreePresentation(createRoot);
-  function showMenu(x, y, items, title, options) {
-    const doc = preview.element.ownerDocument;
-    if (doc && doc !== document && doc.hasFocus()) options = { ...options, container: doc.body };
-    return openMenu(x, y, items, title, options);
-  }
+  // プレビューの窓の中のページの頼みは、メニューを窓の中に出す（主の窓に出すとピンの窓の裏に隠れる）。頼みの処理の間だけ向き先を変える
+  let menuSink = null;
+  const showMenu = (x, y, items, title) => (menuSink ?? openMenu)(x, y, items, title);
   const previewOptions = {
     getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
     canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions, fetchForSession,
@@ -77,17 +74,6 @@ export function mountConversationSideTools({
     onPanelState: rememberPanelState,
   };
   const preview = setupFilePreview(previewOptions);
-  let navigation;
-  const sideWindow = createSideWindow({
-    preview, signal, connectPanelDocument, title: panelTitle,
-    resume: () => { if (currentSession()) void openBrowser(currentSession()).catch(fail); },
-    bind(doc) {
-      const remove = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus, doc });
-      const message = event => browser?.unify.receivePageMessage(event);
-      doc.defaultView.addEventListener('message', message);
-      return () => { doc.defaultView?.removeEventListener('message', message); remove(); navigation?.dispose(); navigation = null; };
-    },
-  });
   const removeLinkMenu = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus });
   bindGitPanelShortcut(() => {
     if (git?.isOpen()) preview.close(true);
@@ -102,7 +88,17 @@ export function mountConversationSideTools({
     knownSession, useFile, useText, jump, worktrees: worktreeActions,
     fileMenu: preview.menu, openVisualization,
   });
-  const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
+  // 右パネルの iframe からの頼みは、これまでどおり同期の値（閉じた後の false など）を返す。窓からの頼み（scope.menu あり）だけ、メニューの向き先を戻すために待つ
+  const handlePageRequest = (message, scope) => {
+    if (signal.aborted) return false;
+    if (typeof scope?.menu !== 'function') return dispatchPageRequest(message, scope);
+    menuSink = scope.menu;
+    const restore = () => { menuSink = null; };
+    let result;
+    try { result = dispatchPageRequest(message, scope); } catch (error) { restore(); throw error; }
+    if (typeof result?.then !== 'function') { restore(); return result; }
+    return Promise.resolve(result).finally(restore);
+  };
   const fail = error => notify(error?.message || t('tabs:address.failed'));
   // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
   const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
@@ -120,7 +116,6 @@ export function mountConversationSideTools({
   }
 
   function mountFor(sessionId, anchor) {
-    if (sideWindow.detached()) return;
     if (child && sessionId === child.sessionId) {
       if (anchor && child.dialog.contains(anchor)) child.opener = anchor;
       if (mountedChild === child) return;
@@ -138,17 +133,24 @@ export function mountConversationSideTools({
     if (signal.aborted) return null;
     browserLoad ??= Promise.all([
       import('../../browser-unify.mjs'), import('../../chrome-panel.mjs'),
-      import('./browserPresentation'), import('../../chrome-profile-pill.mjs'), import('../../chrome-control.mjs'),
-    ]).then(([{ createBrowserUnify }, { setupChromePanel }, { createBrowserViews }, { setupChromeProfilePill }, { createChromeControlView }]) => {
+      import('./browserPresentation'), import('../../chrome-profile-pill.mjs'), import('../../chrome-control.mjs'), import('../../chrome-window-relay.mjs'),
+    ]).then(async ([{ createBrowserUnify }, { setupChromePanel }, { createBrowserViews }, { setupChromeProfilePill }, { createChromeControlView }, { guardChromeOperations }]) => {
+      if (signal.aborted) return null;
+      // 主の画面が読み直された後: 窓に残っている AI のブラウザーのタブの会話は、新しい中継が先に持っておく（中継の記録は主の画面にしか無い）。
+      // 持つ前に右パネルがその会話を開き直すと、右パネルの startScreencast と窓のタブの start が入れ替わり、映像の行き先が移ってしまう
+      const heldSessions = await Promise.resolve(desktopBridge(globalThis)?.previewWindows?.chromeHeld?.() ?? []).catch(() => []);
       if (signal.aborted) return null;
       const views = createBrowserViews(createRoot);
+      let unify = null;
       const chrome = setupChromePanel({
         ...browserOptions.chrome, session: currentSession, preview, windows, notify,
-        operations: operations.browser, mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
+        // 映像を窓のタブへ移した会話（web/chrome-window-relay.mjs）: 右パネルが映し直したら窓から戻し、止める頼みは送らない
+        operations: guardChromeOperations(operations.browser, () => unify?.chromeRelay ?? null),
+        mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
-      const unify = createBrowserUnify({
-        ...browserOptions.unify, sideWindow, operations: operations.browser, preview, currentSession,
+      unify = createBrowserUnify({
+        ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
@@ -255,7 +257,6 @@ export function mountConversationSideTools({
   }
 
   async function toggleBrowser(sessionId, anchor) {
-    if (sideWindow.focus()) return;
     if (browser?.chrome.isOpen() && browser.chrome.sessionId === sessionId) {
       browser.chrome.close();
       return;
@@ -289,11 +290,14 @@ export function mountConversationSideTools({
 
   function deliver(event) {
     if (event.type === 'chromeWindow') {
+      // 窓のタブへ移した会話の Chrome の窓が開き直されたら、中継がその大きさで映し直す（閉じた後のカーテンから戻す）
+      browser.unify.chromeRelay?.windowEvent(event);
       if (browser.chrome.windowEvent(event)) browser.unify.conversationsChanged();
       browser.paintControl();
     }
     else if (event.type === 'chromeProfile') browser.profile?.onProfileEvent(event);
-    else if (event.kind === 'screencast' && event.source === 'chrome') browser.chrome.onMessage(event);
+    // 窓のタブへ移した会話の映像は窓へ（右パネルへは渡さない）
+    else if (event.kind === 'screencast' && event.source === 'chrome') { if (!browser.unify.chromeRelay?.onMessage(event)) browser.chrome.onMessage(event); }
     else browser.unify.onEvent(event);
   }
 
@@ -399,10 +403,7 @@ export function mountConversationSideTools({
     const key = panelKey(id);
     const saved = key ? panelMemory.get(key) : null;
     if (!id || signal.aborted) return;
-    if (!saved) {
-      if (sideWindow.detached()) await openBrowser(id);
-      return;
-    }
+    if (!saved) return;
     panelMemory.delete(key); panelMemory.set(key, saved);
     const generation = revision;
     if (saved.kind === 'custom') {
@@ -420,13 +421,6 @@ export function mountConversationSideTools({
 
   /** メイン画面の行き先が決まった。ブラウザーのパネルは画面ごとの開閉を保ち、開いている画面では映す会話をその場で替える */
   function browserDestinationChanged(id) {
-    if (sideWindow.detached()) {
-      if (id && browser?.chrome.isOpen() && browser.chrome.sessionId !== id) {
-        browser.unify.sessionChanged(id);
-        browser.chrome.open(null, { target: id });
-      }
-      return;
-    }
     const plan = browserDestinationMemory.change(panelKey(id), browser?.chrome.isOpen() === true);
     if (!plan.changed) return;
     revision++;
@@ -444,8 +438,20 @@ export function mountConversationSideTools({
     }
   }
 
+  // 主の画面が読み直された: 窓に残っている AI のブラウザーのタブ（kind: 'chrome'）の会話を、新しい中継が持ち直す。
+  // 中継が作られないままだと、窓のタブは最後の 1 枚のまま止まり（終わりのカーテンも出ない）、右パネルを開き直すと映像の行き先が入れ替わる
+  {
+    const bridge = desktopBridge(globalThis)?.previewWindows;
+    if (typeof bridge?.chromeHeld === 'function') {
+      void Promise.resolve(bridge.chromeHeld()).then(ids => {
+        if (!signal.aborted && Array.isArray(ids) && ids.length) return loadBrowserUnify();
+        return null;
+      }).catch(fail);
+    }
+  }
+
   return {
-    sideWindow, operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
+    operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
     takeOverOnDevice, openBrowserScreen, browserDestinationChanged,
     closeBrowser: () => browser?.chrome.close(),
     isGitOpen: () => Boolean(git?.isOpen()),
@@ -466,13 +472,9 @@ export function mountConversationSideTools({
     openPanel: (sessionId, spec) => {
       if (!active(sessionId)) return;
       mountFor(sessionId, spec.element);
-      if (sideWindow.detached() && spec.width) {
-        navigation ??= setupFilePreview({ ...previewOptions, localOnly: true, onPanelState: null });
-        return navigation.openPanel(spec);
-      }
       return preview.openPanel(spec);
     },
-    panelOpen: (sessionId, key) => (mountedChild?.sessionId ?? currentSession()) === sessionId && (navigation?.panelOpen(key) || preview.panelOpen(key)),
+    panelOpen: (sessionId, key) => (mountedChild?.sessionId ?? currentSession()) === sessionId && preview.panelOpen(key),
     fileMenu: preview.menu, openVisualization, defaultAppAllowed: preview.defaultAppAllowed,
     reveal: preview.reveal, openDefault: preview.openDefault,
     tabsOf: id => browser?.unify.tabsOf(id) ?? tabsBeforeOpen(id),
@@ -480,10 +482,7 @@ export function mountConversationSideTools({
     isBrowserOpen: id => Boolean(browser?.chrome.isOpen() && (!id || browser.chrome.sessionId === id)),
     browserWindowIds: windows.ids,
     refreshBrowserProfile: () => browser?.profile?.refresh(),
-    close(...args) {
-      if (navigation?.panelState()) navigation.close(...args);
-      else if (!sideWindow.detached()) preview.close(...args);
-    },
+    close: (...args) => preview.close(...args),
     layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
     capabilitiesChanged() {
       const caps = getCapabilities(currentSession());
@@ -492,7 +491,7 @@ export function mountConversationSideTools({
       browser?.unify.capsChanged(caps);
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),
-    reconnected() { connected = true; browser?.chrome.reconnected(); },
+    reconnected() { connected = true; browser?.chrome.reconnected(); browser?.unify.chromeRelay?.reconnected(); },
     refreshPreviewConfirmation: () => refreshPreviewConfirmation(),
     environmentChanged(env) { environment = env; browser?.unify.envChanged(env); },
     disconnected() {
@@ -505,16 +504,12 @@ export function mountConversationSideTools({
       holderStore.clear();
     },
     sessionChanged(id) {
-      if (!id && sideWindow.detached()) return;
-      sideWindow.update();
-      if (id) queueMicrotask(() => sideWindow.restore());
       if (sessionId === id) return;
       sessionId = id;
       revision++;
       if (parentBrowser !== id) parentBrowser = null;
       memoryQuiet++;
       try {
-        navigation?.sessionChanged(id);
         preview.sessionChanged(id);
         git?.reset();
         browser?.chrome.reset();

@@ -1,0 +1,211 @@
+// 右パネルと、プレビューの窓（OS の窓）をつなぐ口。
+// [窓で開く]・タブを外へ drag して窓にする・窓から「右パネルに入れる」で戻ってくる、の 3 つ。
+// 窓の本体は Electron では main（desktop/preview-windows.cjs）、ブラウザー版では popup（web/preview-window.html）。
+import { t } from './i18n.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
+import { attachTabDrag } from './tab-drag.mjs';
+import { pageRequestOf } from './page-request.mjs';
+import { browserButton } from './tab-strip.mjs';
+
+export const PREVIEW_CHANNEL = 'pleiad.preview';
+const POPUP_SIZE = { width: 880, height: 760 };
+
+/** 映像（AI のブラウザー）のタブか。端末内のページを Chrome で映しているタブも映像 */
+const isVideo = tab => !tab?.local || tab.mode === 'chrome';
+
+/**
+ * 窓へ渡す形。端末内のページ（iframe で映せるもの）と、PC 版（chrome: true）では映像のタブ（kind: 'chrome'。会話の AI のブラウザーを窓で映す）。
+ * ブラウザー版の popup はサーバーにつながっていないので、映像のタブは持ち出せない
+ */
+export function windowTab(tab, label, { chrome = false, sessionId = null } = {}) {
+  if (!tab) return null;
+  if (isVideo(tab)) {
+    const target = tab.chromeId ?? tab.targetId, session = tab.sessionId ?? sessionId;
+    if (!chrome || target == null || typeof session !== 'string' || !session) return null;
+    return { kind: 'chrome', url: String(tab.url ?? ''), title: label(tab) || '', sessionId: session, target: String(target) };
+  }
+  // Chrome のタブとつないだ端末内のページ（ページで表示中）は、閉じると Chrome のタブも閉じるので持ち出さない（前と同じ）
+  if (tab.chromeId || typeof tab.url !== 'string' || !tab.url) return null;
+  return { url: tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null };
+}
+
+/**
+ * ブラウザー版の popup の URL（タブは query に JSON で入れる。窓は 1 操作 1 枚）。
+ * ports は隔離のリスナーのポート。窓は、開いたのが同じ origin の画面（opener）のときだけ使う（web/preview-window.mjs）
+ */
+export function popupUrl(tabs, origin = location.origin, ports = []) {
+  const url = new URL('/preview-window.html', origin);
+  url.searchParams.set('tabs', JSON.stringify(tabs));
+  if (ports.length) url.searchParams.set('ports', ports.join(','));
+  return url.href;
+}
+
+/**
+ * 窓の中のページの頼み（pleiad:page-request）を受ける。窓は検査して渡し、ここでも同じ pageRequestOf で検査して、右パネルの iframe と同じ処理へ入れる。
+ * 返事（requestId があるもの）とメニュー（file-menu）は respond で窓へ返す。メニューは窓の中に出す（主の窓に出すとピンの窓の裏に隠れる）。
+ * @param {(request: object, scope: object) => unknown} o.pageRequest  右パネルと同じ処理（browser-unify の onPageRequest）
+ * @returns {(message: object, owner: unknown, respond: (m: object) => void) => Promise<void>}
+ *   owner は窓の印（メニューの選択を、そのメニューを出した窓からだけ受けるため）
+ */
+export function createWindowPage({ pageRequest, notify = () => {} }) {
+  const MENUS_MAX = 8;
+  const menus = new Map();   // menuId -> { owner, items }
+  let seq = 0;
+  return async function windowPage(message, owner, respond) {
+    if (!message || typeof message !== 'object') return;
+    if (message.kind === 'menu-pick') {
+      const entry = menus.get(message.menuId);
+      menus.delete(message.menuId);
+      const item = entry && entry.owner === owner && Number.isInteger(message.index) ? entry.items[message.index] : null;
+      if (item && !item.sep) { try { await item.onClick?.(); } catch (error) { notify(error?.message || t('tabs:address.failed')); } }
+      return;
+    }
+    if (message.kind !== 'request' || !pageRequest || typeof message.sessionId !== 'string') return;
+    const request = pageRequestOf({ type: 'pleiad:page-request', request: message.request }, message.sessionId);
+    if (!request) return;
+    const menu = (x, y, items) => {
+      const rows = Array.isArray(items) ? items : [];
+      const menuId = `m${++seq}`;
+      menus.set(menuId, { owner, items: rows });
+      while (menus.size > MENUS_MAX) menus.delete(menus.keys().next().value);
+      respond({ kind: 'menu', menuId, x, y, items: rows.map(row => row?.sep ? { sep: true } : { label: String(row?.label ?? '') }) });
+    };
+    const reply = (ok, value) => { if (request.requestId) respond({ kind: 'reply', tabId: message.tabId, requestId: request.requestId, ok,
+      ...(ok ? { result: value ?? null } : { error: String(value?.message ?? value ?? 'unavailable').slice(0, 200) }) }); };
+    try { reply(true, await pageRequest(request, { sessionId: message.sessionId, targetId: message.tabId, menu })); }
+    catch (error) { reply(false, error); }
+  };
+}
+
+/**
+ * @param {object} o
+ * @param {HTMLElement} o.strip      タブを並べた帯（.bu-tabs）
+ * @param {() => object[]} o.tabs     今の会話のタブ
+ * @param {() => object | null} o.current
+ * @param {(tab: object) => string} o.label
+ * @param {(tab: object) => Promise<unknown>} o.release  窓へ移したタブをパネルから外す
+ * @param {(url: string, title: string, sessionId: string | null, kind: string | null) => Promise<unknown>} o.receive
+ *   窓から戻ってきた（kind: 'chrome' は AI のブラウザーのタブ）
+ * @param {() => string | null} [o.session]  帯が映している会話（映像のタブの行は会話を持たない）
+ * @param {(text: string) => void} o.notify
+ * @param {() => boolean} [o.phone]
+ * @param {() => number[]} [o.framePorts]  隔離のリスナーのポート（窓の iframe に入れてよい localhost のポート。主のポートのほかはこれだけ）
+ */
+export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], host = globalThis }) {
+  const shell = desktopBridge(host);
+  // つなぎ先の画面（リモート）では窓は開けない。右パネルだけで使う（理由は availability() で返す）
+  const remote = Boolean(remoteBridge(host));
+  const bridge = shell?.previewWindows ?? null;
+  // 映像のタブは、主の画面が映像を中継できる PC 版（main の橋に chromeSend がある）だけ窓へ出せる
+  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session() });
+  const channel = typeof BroadcastChannel === 'function' && !bridge ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
+  const popups = new Set();   // 開いたブラウザー版の popup（ページの頼みを受ける相手）
+
+  const remoteText = t('tabs:address.openWindowRemote');
+  const button = browserButton('openWindow', remote ? remoteText : t('tabs:address.openWindow'), () => openCurrent());
+  button.classList.add('bu-open-window');
+  if (remote) button.setAttribute('aria-disabled', 'true');   // 押せない理由を title に出す。押したときも案内を出す（何も起きない押下は作らない）
+
+  /** ブラウザー版: popup を 1 枚開く。許可されていなければ右パネルのまま、案内を出す */
+  function popup(list, at = null) {
+    const features = ['popup', `width=${POPUP_SIZE.width}`, `height=${POPUP_SIZE.height}`];
+    if (at) features.push(`left=${Math.round(at.x - 60)}`, `top=${Math.round(at.y - 20)}`);
+    const win = host.open(popupUrl(list, host.location?.origin, framePorts()), '_blank', features.join(','));
+    if (!win) { notify(t('tabs:address.popupBlocked')); return false; }
+    popups.add(win);
+    return true;
+  }
+  async function openTabs(source, at = null) {
+    if (remote) { notify(remoteText); return false; }
+    const list = source.map(shape).filter(Boolean);
+    if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // ブラウザー版では映像のタブは窓に出せない
+    let opened;
+    if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned: true, ports: framePorts() }).catch(() => false));
+    else opened = popup(list, at);
+    if (!opened && bridge) notify(t('tabs:address.openWindowFailed'));
+    if (opened) for (const tab of source) await release(tab);
+    return opened;
+  }
+
+  const windowPage = createWindowPage({ pageRequest, notify });
+  // PC: main 経由。ブラウザー版: 開いた popup の postMessage（同じ origin で、こちらが開いた窓からだけ）
+  const offPage = bridge?.onPageRequest?.(({ windowId, ...message }) => {
+    void windowPage(message, windowId, reply => bridge.pageReply({ windowId, message: reply }));
+  });
+  const onPopupMessage = event => {
+    if (bridge || event.origin !== host.location?.origin || event.data?.type !== 'pleiad:preview-page' || !popups.has(event.source)) return;
+    const source = event.source;
+    void windowPage(event.data.message, source, reply => { try { source.postMessage({ type: 'pleiad:preview-page-reply', message: reply }, host.location.origin); } catch { /* 閉じた窓 */ } });
+  };
+  if (!bridge) host.addEventListener?.('message', onPopupMessage);
+  const openCurrent = () => { const tab = current(); return tab ? openTabs([tab]) : Promise.resolve(false); };
+
+  // ---- 窓から戻ってくる（右パネルに入れる） ----
+  const offReceive = bridge?.onReceive?.(({ url, title, sessionId, kind }) => { void receive(url, title ?? '', sessionId ?? null, kind === 'chrome' ? 'chrome' : null); });
+  channel?.addEventListener('message', event => {
+    const data = event.data;
+    if (data?.type === 'to-panel' && typeof data.url === 'string') void receive(data.url, data.title ?? '', data.sessionId ?? null);
+  });
+  const offHot = bridge?.onPanelHot?.(({ on }) => strip.classList.toggle('bu-drop-hot', Boolean(on)));
+
+  // ---- タブの帯の位置を main に知らせる（ほかの窓から drag してきたタブの落とし先） ----
+  let lastRect = '';
+  const report = () => {
+    if (!bridge) return;
+    const box = strip.getBoundingClientRect();
+    const rect = box.width > 0 && box.height > 0 && strip.isConnected ? { x: box.x, y: box.y, width: box.width, height: box.height } : null;
+    const key = JSON.stringify(rect);
+    if (key === lastRect) return;
+    lastRect = key; bridge.panelStrip(rect);
+  };
+  const observer = bridge && typeof ResizeObserver === 'function' ? new ResizeObserver(report) : null;
+  observer?.observe(strip);
+  if (bridge) { host.addEventListener('resize', report); host.addEventListener('scroll', report, true); }
+
+  // ---- 帯から外へ drag ----
+  const tabAt = event => {
+    const el = event.target?.closest?.('.bu-tab');
+    return el && !el.classList.contains('bu-ghost') ? el : null;
+  };
+  const sourceOf = el => tabs().find(tab => String(tab.targetId) === el.dataset.target) ?? null;
+  const stripBox = () => strip.getBoundingClientRect();
+  const insideStrip = point => { // screen 座標を、この窓の中の座標へ直して帯の中か見る
+    const x = point.x - host.screenX, y = point.y - host.screenY, b = stripBox();
+    return x >= b.left && x <= b.right && y >= b.top - 8 && y <= b.bottom + 8;
+  };
+  let busy = false;
+  const detach = attachTabDrag({
+    strip, tabAt,
+    onStart(el) { el.classList.add('bu-dragging'); },
+    onMove(el, point) {
+      const tab = sourceOf(el), item = tab && shape(tab);
+      if (bridge && item) bridge.panelDrag({ screen: point, tab: item, ports: framePorts() });
+    },
+    async onEnd(el, point) {
+      el.classList.remove('bu-dragging');
+      const tab = sourceOf(el), item = tab && shape(tab);
+      if (!tab || !item || busy) {
+        if (bridge) bridge.panelDrop({ screen: point, tab: item, cancel: true });
+        if (tab && !item && !busy && !remote && !insideStrip(point)) notify(t('tabs:address.openWindowVideo'));   // 映像のタブを外へ出そうとした
+        return;
+      }
+      busy = true;
+      try {
+        if (bridge) {
+          const result = await bridge.panelDrop({ screen: point, tab: item, ports: framePorts() }).catch(() => ({ accepted: false }));
+          if (result?.accepted) await release(tab);
+        } else if (!insideStrip(point)) {
+          await openTabs([tab], point);
+        }
+      } finally { busy = false; }
+    },
+    onCancel(el) { el.classList.remove('bu-dragging'); if (bridge) bridge.panelDrop({ screen: { x: 0, y: 0 }, tab: null, cancel: true }); },
+  });
+
+  /** 窓を開けるか。電話の幅では出さない（OS の窓は無い・popup も使わない） */
+  const available = () => !phone() && !remote && (Boolean(bridge) || typeof host.open === 'function');
+  return {
+    button, openCurrent, available, report,
+    dispose() { detach(); offReceive?.(); offHot?.(); offPage?.(); host.removeEventListener?.('message', onPopupMessage); observer?.disconnect(); channel?.close(); },
+  };
+}
