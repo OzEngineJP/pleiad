@@ -199,9 +199,10 @@ export function coreSnapshot({ core, locale }) {
 /**
  * 毎ターンの末尾の notes 1 件。
  *   now … ms。delta … foldDelta の items
+ *   budget … 実行の予算の 1 行（core/execution-budget.mjs。開始時刻を含む）。あれば、時刻の行の代わりに 1 行にまとめて入れる
  */
-export function turnContext({ now, delta = [], related = [], locale }) {
-  const time = agentT(locale, 'memory.turn.time', { time: formatNow(now, locale) });
+export function turnContext({ now, delta = [], related = [], locale, budget = null }) {
+  const time = budget || agentT(locale, 'memory.turn.time', { time: formatNow(now, locale) });
   const build = (shown, withRelated = true) => {
     const lines = [time];
     if (delta.length) lines.push('', agentT(locale, 'memory.turn.changes'), ...shown);

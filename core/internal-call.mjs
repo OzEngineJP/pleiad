@@ -15,6 +15,7 @@ import { memoryStateTable } from './db.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { agentT } from './i18n.mjs';
 import { INTERNAL_TIMEOUT_MS, ABORT_GRACE_MS } from './execution-limits.mjs';
+import { budgetLine, internalBudget } from './execution-budget.mjs';
 
 export const INTERNAL_UNAVAILABLE = 'INTERNAL_UNAVAILABLE';
 export const JOURNAL_KIND = 'internal.calls';
@@ -124,7 +125,9 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
       ac.signal.addEventListener('abort', () => resolve(ABORTED), { once: true });
     });
     // billing: 払うワークスペースと使った人（core/plus/turn-billing.mjs。Plus に繋ぐバックエンドだけが読む）。無ければ個人
-    const turned = Promise.resolve().then(() => scoped.internalTurn({ kind, prompt, model, effort, mode, signal: ac.signal, locale, cwd, endpoint,
+    // 実行の予算（Issue #583）: 呼び出しの期限は本当に止まる時刻なので、依頼の末尾に 1 行で添える（先頭は呼び出しごとの印・指示が決めているので足さない）
+    const budgeted = `${prompt}\n\n${budgetLine(internalBudget({ startedAtMs: at, timeoutMs }), locale || 'ja')}`;
+    const turned = Promise.resolve().then(() => scoped.internalTurn({ kind, prompt: budgeted, model, effort, mode, signal: ac.signal, locale, cwd, endpoint,
       account: account ?? null, ...(billing ? { billing } : {}) })).then((value) => ({ value }), (error) => ({ error }));
     const first = await Promise.race([turned, aborted]);
     let latePending = false;

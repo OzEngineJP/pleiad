@@ -2406,6 +2406,22 @@
       "delete": {"summary": "Delete a routine. The threads of its past runs stay. Needs approval.", "routineId": "The routine id.", "reason": "Why it is deleted (shown on the approval card)."}
     }
   },
+  "budget": {
+    "line": "Execution budget: {{parts}}",
+    "start": "started {{time}}",
+    "noDeadline": "no deadline",
+    "deadline": "deadline {{time}} ({{span}} after the start)",
+    "paceFast": "finish quickly",
+    "paceFree": "free to use resources",
+    "compactBot": "compaction at about {{at}} tokens ({{min}} rebuild + {{margin}} safety margin)",
+    "compactChild": "compaction at about {{at}} tokens (fixed part + {{headroom}} headroom)",
+    "compactChildUnknown": "compaction at the fixed part + {{headroom}} tokens of headroom",
+    "approval": "each approval wait is at most {{minutes}} min (separate from the overall deadline)",
+    "elapsed": "elapsed {{elapsed}} (no deadline)",
+    "elapsedLeft": "elapsed {{elapsed}}, {{left}} until the deadline",
+    "elapsedOver": "elapsed {{elapsed}}, past the deadline",
+    "span": { "hm": "{{h}} h {{m}} min", "m": "{{m}} min", "s": "{{s}} s" }
+  },
   "memory": {
     "title": {
       "bot": "This bot only"

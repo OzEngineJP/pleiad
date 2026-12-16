@@ -2405,6 +2405,22 @@
       "delete": {"summary": "ルーティンを消す。実行の履歴のスレッドは残る。承認が要る。", "routineId": "ルーティンの id。", "reason": "消す理由（承認カードに出る）。"}
     }
   },
+  "budget": {
+    "line": "実行の予算: {{parts}}",
+    "start": "開始 {{time}}",
+    "noDeadline": "期限なし",
+    "deadline": "期限 {{time}}（開始から {{span}}）",
+    "paceFast": "早く終える",
+    "paceFree": "資源を使ってよい",
+    "compactBot": "圧縮は約 {{at}} トークン（組み立て直し {{min}} + 安全網 {{margin}}）",
+    "compactChild": "圧縮は約 {{at}} トークン（固定の部分 + 空き {{headroom}}）",
+    "compactChildUnknown": "圧縮は固定の部分 + 空き {{headroom}} トークン",
+    "approval": "承認待ちは 1 回 {{minutes}} 分まで（全体の期限とは別）",
+    "elapsed": "経過 {{elapsed}}（期限なし）",
+    "elapsedLeft": "経過 {{elapsed}}・期限まで {{left}}",
+    "elapsedOver": "経過 {{elapsed}}・期限を過ぎています",
+    "span": { "hm": "{{h}} 時間 {{m}} 分", "m": "{{m}} 分", "s": "{{s}} 秒" }
+  },
   "memory": {
     "title": {
       "bot": "この bot だけ"

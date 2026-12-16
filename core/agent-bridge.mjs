@@ -1,5 +1,6 @@
 import { claimToken } from './mcp-token.mjs';
 import { agentT } from './i18n.mjs';
+import { withElapsed } from './execution-budget.mjs';
 import { DEFAULT_KINDS } from './delegation-routing.mjs';
 import { DEFAULT_AGENT_IDS } from './backends/agents.mjs';
 import { resolveLegacyToolName } from './legacy-names.mjs';
@@ -76,8 +77,8 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
   return {
     // locale は接続した会話の言語。橋は会話ごとに開くので、instructions・ツールの説明・エラーはその会話の言語で返す。
     // token は開き直す口の値（省略なら新しく作る。形が違う・使用中なら投げる）
-    open({ origin, owner, locale, token: fixed }) {
-      const token = claimToken(bindings, fixed); bindings.set(token, { owner, locale });
+    open({ origin, owner, locale, token: fixed, elapsed = null }) {
+      const token = claimToken(bindings, fixed); bindings.set(token, { owner, locale, elapsed });
       // backend の一覧は開いたときのもの（会話のあいだ同じ）。自動選択の ON / OFF だけは読むたびに今の設定で決める:
       // 会話の途中で設定を変えても、次に読んだ時（server は毎ターン読む）から文が合う。変えなければ同じバイト列
       const list = [...backends()];
@@ -119,6 +120,8 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
           const data = await call(await owner(), definition.name, args, { locale });
           result = { content: [{ type: 'text', text: JSON.stringify(data) }] };
         } catch (e) { result = { isError: true, content: [{ type: 'text', text: String(e.message ?? e) }] }; }
+        // 実行の予算（core/execution-budget.mjs）: 結果の末尾に経過の 1 行（JSON の本文とは別の text）
+        result = withElapsed(result, binding.elapsed?.() ?? null);
       } else return reply(200, { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
       reply(200, { jsonrpc: '2.0', id: m.id, result });
     },
