@@ -5847,6 +5847,9 @@
       "publicationScope": "あなたが共有できないページがリンクに含まれているため、作り直せません。",
       "loading": "読み込み中…"
     },
+    "panes": {
+      "width": "パネルの幅"
+    },
     "comments": {
       "thread": "コメントのスレッド",
       "add": "コメントを追加",
@@ -5860,7 +5863,6 @@
       "all": "すべてのコメント",
       "close": "コメントを閉じる",
       "resolvedSuffix": " · 解決済み",
-      "empty": "コメントはありません",
       "addToPage": "ページにコメント",
       "count": "コメント {{commentCount}} 件"
     },
@@ -5956,6 +5958,9 @@
       "closeRow": "行を閉じる",
       "moveRowToSide": "右側に戻す",
       "openRowFull": "行を全面で開く",
+      "previousRow": "前の行",
+      "nextRow": "次の行",
+      "emptyProperties": "空のプロパティ {{emptyCount}} 件",
       "scrollTable": "表を横にスクロール",
       "appendRow": "新規行を末尾に追加",
       "insertBefore": "{{row}}の前に行を挿入",
@@ -5992,8 +5997,7 @@
       "childCount": "サブアイテム {{count}} 件",
       "subItems": "サブアイテム",
       "subItemName": "サブアイテムの名前",
-      "noParent": "親なし",
-      "backToParent": "親の {{row}} へ戻る"
+      "noParent": "親なし"
     },
     "transfer": {
       "importTitle": "取り込み",
