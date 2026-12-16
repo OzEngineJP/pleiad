@@ -164,7 +164,12 @@ export default async function (t) {
         && (await w.channels.threads.get(w.channel.id, root1.id)).sessions.b_owl === 'sess-1' && w.wakes.length === 1 && w.wakes[0].threadId === root1.id && w.wakes[0].botId === 'b_owl' && w.wakes[0].post.id === root1.id);
       const got1 = await w.service.get({ routineId: r.id });
       t.ok('発火: last は working・次の実行は次の分（走り終えるのを待たずに予約し直す）', got1.last.state === 'working' && got1.last.runId === root1.routine.runId && got1.last.postId === root1.id && got1.last.at === at(2026, 10, 5, 10, 1) && got1.nextAt === at(2026, 10, 5, 10, 2), JSON.stringify(got1));
+      // 無人の実行の問題報告（notifications.report）が、走っている実行の根の投稿（スレッド）へ結ぶのに使う。実行の会話でなければ null
+      const run1 = w.service.runOf('sess-1');
+      t.ok('runOf: 走っている実行の会話から、その実行（ルーティン・runId・チャンネル・根の投稿）が引ける。ほかの会話・空は null',
+        run1?.routineId === r.id && run1.runId === root1.routine.runId && run1.channelId === w.channel.id && run1.postId === root1.id && w.service.runOf('sess-x') === null && w.service.runOf(undefined) === null, JSON.stringify(run1));
       await w.endTurn(root1);
+      t.ok('runOf: 実行が終わったら引けない（終わった後の報告はその実行に結ばない）', w.service.runOf('sess-1') === null);
       t.ok('終わり: ok なら根の投稿は done（緑の「成功」ではなく「終了」）・last も done', await until(async () => (await w.stateOf(root1)) === 'done', { label: 'done' }) && (await w.service.get({ routineId: r.id })).last.state === 'done');
       await w.mc.advance(at(2026, 10, 5, 10, 2));
       const two = await until(async () => ((await w.roots()).length === 2 && w.wakes.length >= 2 ? await w.roots() : null), { label: '2 回目' });

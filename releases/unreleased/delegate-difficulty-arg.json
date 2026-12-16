@@ -1,0 +1,4 @@
+{
+  "section": "委譲",
+  "items": ["pleiad_delegate に難しさ（difficulty: low・mid・high）を渡せるようにしました。渡したときは判定の外部モデルを呼ばず、その難しさで委譲先のレベルを選びます。省くと今までどおり判定役が決めます。委譲先を固定したとき（backend・endpoint）は使えません。"]
+}

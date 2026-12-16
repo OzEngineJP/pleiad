@@ -2295,7 +2295,7 @@ async function accountLabelMap() {
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
 // 依頼元の会話はホストに無いので、タスクの親は仮の ID（remote:<deviceId>:<端末の会話>。agent-protocol.mjs）。
-const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'isolate'];
+const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'difficulty', 'isolate'];
 const REMOTE_TASK_TOOLS = { status: 'pleiad_task_status', wait: 'pleiad_task_wait', send: 'pleiad_task_send', cancel: 'pleiad_task_cancel', list: 'pleiad_task_list' };
 const REMOTE_ACTIVE = new Set(['queued', 'running', 'cancelling']);
 const remoteRowsOf = deviceId => agentTasks?.rowsWhere(r => parseRemoteOwner(r.parentSessionId)?.deviceId === deviceId) ?? [];
@@ -2693,6 +2693,11 @@ async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBillin
   assertBackendAllowed(args.backend);
   const settings = await routingSettingsFor(cwd);
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
+  // 依頼元が渡す難しさは、自動で選ばせるときだけ（委譲先を固定したなら選ぶ段が無い）
+  if (args.difficulty !== undefined) {
+    if (!['low', 'mid', 'high'].includes(args.difficulty)) throw new Error(agentT(lng, 'routing.difficultyInvalid'));
+    if (args.backend !== undefined || args.endpoint !== undefined) throw new Error(agentT(lng, 'routing.difficultyAutoOnly'));
+  }
   // 依頼元が名指しした互換の接続先。account とは一緒に書けない。backend を省けば接続先のエージェント。
   // 段に無い接続先も通す（明示したものは通す。と同じ）。自動の選択が無効でも頼める
   if (args.endpoint !== undefined) {
@@ -2723,13 +2728,15 @@ async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBillin
   const kindEntry = kindAt(settings, args.kind);
   const row = settings.table[args.kind];
   const sameLevel = row.length === 3 && row.every(level => level === row[0]);
+  // 依頼元が難しさを渡したときは判定役を呼ばない（使用量の取り直しだけ待つ）
+  const parentDifficulty = args.difficulty;
   // ほかの端末から任された分（ownerSession はこのホストの会話ではなく記録が無い）は、端末が送った依頼元の会話の払い先に付ける
   // （この後ホストに作る子の会話と同じ所）。古い端末は送らないので個人。端末が読めなかった（unavailable）ときは判定を止める
-  const judgeBilling = !ownerSession ? null
+  const judgeBilling = !ownerSession || parentDifficulty !== undefined ? null
     : isRemoteOwner(ownerSession) ? requesterTurnBilling(remoteBilling, { purpose: 'judge' })
     : await proxyBilling(ownerSession, 'judge');
   const [judged] = await Promise.all([
-    sameLevel ? { judge: 'none', signals: null, probabilities: null, fallback: 'same_level' }
+    sameLevel || parentDifficulty !== undefined ? { judge: 'none', signals: null, probabilities: null, fallback: 'same_level' }
       : judgeDifficulty({ kind: kindEntry?.name || args.kind, task: args.task, judge: settings.judge, endpointOf: () => routingEndpoint(judgeBilling) }),
     // 起動直後でまだ一度も取れていない、または古ければ取り直し、判定と同じだけ待つ
     routingUsage.ensureFresh(JUDGE_TIMEOUT_MS),
@@ -2739,7 +2746,7 @@ async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBillin
   const endpoints = await routingEndpoints([], settings);
   let ok, routing;
   for (;;) {
-    ({ ok, routing } = route({ kind: args.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(), rejected, blocked: slotBlocked, endpoints }));
+    ({ ok, routing } = route({ kind: args.kind, judged, difficulty: parentDifficulty, settings, usage: routingUsage.snapshot(), now: Date.now(), rejected, blocked: slotBlocked, endpoints }));
     if (!ok) break;
     const picked = routingBackend(routing.target);
     // モデルが一覧にあるかは見ない（使えるかは CLI/API が決め、断られたら次の候補で作り直す）。
@@ -9576,6 +9583,9 @@ function opsDelegation() {
   return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []), get: (taskId, offset) => agentTasks?.get(taskId, offset) ?? null,
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
+    // 委譲ごとの選択と結果（delegation.stats。core/delegation-stats.mjs）。使用量は子の会話 id で引く（ホストの子は手元に無い）
+    attempts: (range) => agentTasks?.attempts(range) ?? [],
+    usageOf: (sessionIds, since) => sessionIds.length ? usageStore.records({ sessionIds, since }) : [],
     // ホストに任せた子の会話の経過（delegation.hostView。画面の人だけ。core/remote-delegation.mjs の view）
     hostView: (args) => remoteDelegation.view(args),
     // 画面の「止める」。どの会話の委譲でも止められる（AI は pleiad_task_cancel で自分の子だけ）

@@ -121,7 +121,7 @@ const DELTA_EVENTS = new Set(['assistant.message.delta', 'assistant.reasoning.de
  * 画面へ流した本文は取り消せないので、取り直しの結果が分かる（reset・別の出来事・回の終わり）まで流さない。
  * replaying は、今の行が保持役の記録の再生か（再生の出来事は画面へ出さず、状態だけを作る）
  */
-function liveEvents(emit, trigger, replaying = () => false) {
+export function liveEvents(emit,trigger, replaying = () => false) {
   const textIds = new Set();
   const computerCalls = new Set();
   const usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
@@ -189,7 +189,8 @@ function liveEvents(emit, trigger, replaying = () => false) {
       case 'usage.recorded':
         usage.inputTokens += event.inputTokens ?? 0;
         usage.outputTokens += event.outputTokens ?? 0;
-        usage.cachedTokens += event.cacheReadTokens ?? 0;
+        // キャッシュの読みと書き込みを数える（書き込みも入力として課金される。Claude の経路・ACP の経路と同じく、cachedTokens は読み + 書き込み）
+        usage.cachedTokens += (event.cacheReadTokens ?? 0) + (event.cacheWriteTokens ?? 0);
         costKnown &&= Number.isFinite(event.costUsd);
         usage.costUsd = costKnown ? (usage.costUsd ?? 0) + event.costUsd : null;
         out({ type: 'usage', ...usage });
