@@ -176,6 +176,7 @@
   "work-dialog-use-file.mjs": {"seconds": 18, "agentBrowser": true},
   "workspace-app.mjs": 12,
   "workspace-database.mjs": 58,
+  "workspace-page-moves.mjs": 10,
   "workspace-pages-browser.mjs": 38,
   "workspace-plus-editor.mjs": 41,
   "workspace-plus-live.mjs": 11,

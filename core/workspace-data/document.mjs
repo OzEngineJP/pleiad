@@ -178,6 +178,39 @@ export function deleteBlock(doc, id) {
   fragment.delete(index, 1);
 }
 
+const isChildBlock = (node, pageId) => node instanceof Y.XmlElement && node.nodeName === 'childPage' && node.getAttribute('pageId') === pageId;
+
+/** この本文に、ページ pageId への子ページのブロックがあるか */
+export const hasChildPageBlock = (doc, pageId) => doc.getXmlFragment('default').toArray().some(node => isChildBlock(node, pageId));
+
+/**
+ * 本文から、ページ pageId への子ページのブロックを全部外す（そのページは消えない。本文とツリーを合わせるためだけに使う）。
+ * 返すのは、先頭にあったブロックの { index, blockId }（元に戻すときに同じ所へ置き直す）。無ければ undefined
+ */
+export function removeChildPageBlocks(doc, pageId) {
+  const fragment = doc.getXmlFragment('default');
+  const nodes = fragment.toArray();
+  let first;
+  doc.transact(() => {
+    for (let index = nodes.length - 1; index >= 0; index--) {
+      if (!isChildBlock(nodes[index], pageId)) continue;
+      first = { index, blockId: nodes[index].getAttribute('blockId') ?? null };
+      fragment.delete(index, 1);
+    }
+  });
+  return first;
+}
+
+/** 本文に、ページ pageId への子ページのブロックを足す（at が無ければ末尾）。もうあるときは何もしない（足したら true） */
+export function addChildPageBlock(doc, pageId, { at, blockId } = {}) {
+  if (hasChildPageBlock(doc, pageId)) return false;
+  const fragment = doc.getXmlFragment('default');
+  const used = blockId && fragment.toArray().some(node => node.getAttribute('blockId') === blockId);
+  insertBlock(doc, { type: 'childPage', attrs: { pageId, ...(blockId && !used && { blockId }) } },
+    Number.isSafeInteger(at) && at >= 0 ? Math.min(at, fragment.length) : fragment.length);
+  return true;
+}
+
 export function moveBlock(doc, id, at) {
   const { fragment, index, element } = findBlock(doc, id);
   requireValue(isIndex(at) && at < fragment.length, `Invalid position ${at}: the page has ${fragment.length} blocks (use 0-${fragment.length - 1})`);

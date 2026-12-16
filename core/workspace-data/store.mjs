@@ -5,7 +5,7 @@ import { transaction } from '../db.mjs';
 import { openData } from '../data-schema.mjs';
 import { workspaceAttachmentsDir } from '../paths.cjs';
 import {
-  applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
+  addChildPageBlock, applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock, removeChildPageBlocks,
   makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument, withPath,
 } from './document.mjs';
 import { convertCell, field, mergeViewSettings, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
@@ -29,8 +29,11 @@ export function openWorkspaceData(dataDir, options) {
 }
 
 // actor() names the person making the current write (the created_by and updated_by columns); null leaves them as they were.
+// linkChildPages: moving, deleting and restoring a page also updates the child-page blocks in the bodies of its old and new
+// parents, so the tree and the bodies agree. Pleiad Plus's own server does not; its operations (core/plus/workspace-operations.mjs)
+// do it for Plus, so the test double that stands in for Plus turns this off.
 export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapacity = () => {},
-  formulaLimits: formulaLimitOverrides, actor = () => null } = {}) {
+  formulaLimits: formulaLimitOverrides, actor = () => null, linkChildPages = true } = {}) {
   const formulaLimits = { ...FORMULA_LIMITS, ...formulaLimitOverrides };
   const timestamp = () => clock().toISOString();
   const statements = new Map();
@@ -204,6 +207,17 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     if (entry.kind === 'row') query('UPDATE workspace_rows SET version = version + 1 WHERE id = ?').run(entry.id);
     withDocument(entry.id, doc => indexPage(entry.id, doc));
   }
+  /** Changes the body of the page `parentId` (when it exists) in the same transaction; what `change` returns is passed back. */
+  function editBody(parentId, change) {
+    if (!linkChildPages || parentId === null || !query('SELECT 1 FROM workspace_pages WHERE id = ?').get(parentId)) return undefined;
+    return withDocument(parentId, (doc, entry) => {
+      const result = change(doc);
+      persistDocument(doc, entry);
+      return result;
+    });
+  }
+  // A child page is a block in its parent's body as well as a row in the tree. Rows and databases are not shown as blocks.
+  const shownAsBlock = entry => entry.kind === 'page' && !entry.inline;
   function movePage(entry, parentId, position) {
     if (parentId !== null) page(parentId);
     let ancestor = parentId;
@@ -216,7 +230,12 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     query('UPDATE workspace_pages SET parent_id = ?, revision = revision + 1, updated_at = ? WHERE id = ?')
       .run(parentId, timestamp(), entry.id);
     place(entry.id, parentId, position);
-    if (entry.parentId !== parentId) reorder(children(entry.parentId).map(node => node.id));
+    if (entry.parentId !== parentId) {
+      reorder(children(entry.parentId).map(node => node.id));
+      // The old parent loses the block, the new one gets it at the end (the page itself stays as it is)
+      editBody(entry.parentId, doc => removeChildPageBlocks(doc, entry.id));
+      if (shownAsBlock(entry)) editBody(parentId, doc => addChildPageBlock(doc, entry.id));
+    }
   }
   function updateRelations(row, definition) {
     query('DELETE FROM workspace_relations WHERE source_row_id = ?').run(row.id);
@@ -275,8 +294,10 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     }
     const deletionId = randomUUID();
     ensureTrash();
+    // The parent's body drops the block with the page; where it was is kept, so that restoring puts it back there
+    const parentBlock = origin.kind === 'row' ? undefined : editBody(origin.parentId, doc => removeChildPageBlocks(doc, origin.id));
     query('INSERT INTO workspace_trash (id, deleted_at, payload) VALUES (?, ?, ?)')
-      .run(deletionId, timestamp(), encode(trashPayload(origin, queue, links)));
+      .run(deletionId, timestamp(), encode({ ...trashPayload(origin, queue, links), ...(parentBlock && { parentBlock }) }));
     query('DELETE FROM workspace_trash WHERE deleted_at < ?')
       .run(new Date(clock().getTime() - TRASH_RETENTION_MS).toISOString());
     for (const row of updates.values()) writeRow(row, row.cells);
@@ -369,6 +390,11 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     for (const entry of trash.pages) withDocument(entry.id, doc => indexPage(entry.id, doc));
     const siblings = children(parentId).filter(node => node.id !== root.id).length;
     place(root.id, parentId, parentId === trash.parentId ? Math.min(trash.position, siblings) : undefined);
+    // The block comes back where it was (a deletion from before the blocks were kept in step has none: its block never left)
+    if (trash.parentBlock && shownAsBlock(root)) {
+      editBody(parentId, doc => addChildPageBlock(doc, root.id,
+        parentId === trash.parentId ? { at: trash.parentBlock.index, blockId: trash.parentBlock.blockId } : {}));
+    }
     query('DELETE FROM workspace_trash WHERE id = ?').run(deletionId);
     return { restored: trash.pages.length, pageIds: trash.pages.map(entry => entry.id), page: publicPage(page(root.id)) };
   }
