@@ -55,8 +55,8 @@ export async function deleteWithUndo({ store, id, getPath, open, notify }: {
   const open_ = deletion.pageIds.includes(openId);
   const stays = open_ && deletion.kind !== 'row';
   const landing = deletion.parentId ?? deletion.next;
-  // The screen after this delete: the one being looked at, or where the open row's page goes to
-  if (deletion.kind === 'row') rowDeletions.set(store, { deletion, screen: open_ ? landing ?? null : getPath()[0] ?? null });
+  // The screen after this delete: the one being looked at, or where the open row's page goes to
+  if (deletion.kind === 'row') rowDeletions.set(store, { deletion, screen: open_ ? landing ?? null : getPath()[0] ?? null });
   if (open_ && !stays) open(landing ? [landing] : []);
   if (stays) return;
   const children = deletion.pageIds.length - 1;
