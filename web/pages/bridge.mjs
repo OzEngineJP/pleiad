@@ -25,7 +25,8 @@ const commentWatchers = new Set();
 export function watchComments(listener) { commentWatchers.add(listener); return () => { commentWatchers.delete(listener); }; }
 export const previewComments = () => commentsAllowed;
 // ホストの pleiad:env は読み込みの直後に届くことがあるので、initializeEnv を待たずに受け取る
-if (parent !== window) {
+// 読み込みの時に走るので、parent の無い所（Node の試験が import する）でも落ちないようにする
+if (typeof parent !== 'undefined' && parent !== window) {
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== location.origin) return;
     const allowed = event.data?.type === 'pleiad:env' ? event.data.env?.comments : undefined;
