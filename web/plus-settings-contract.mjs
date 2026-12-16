@@ -192,6 +192,23 @@ export function plusSectionEntryId(entries, section, kind) {
 }
 
 /**
+ * ワークスペースのホストの設定を開く行き先（設定 › ホストと端末 › ワークスペースのホストの「開く」）。
+ *   分類で並べる Plus（plus-workspace）: hosts の節（その節が無ければ項目の先頭）
+ *   古い Plus（plus-organization）: その項目（今までどおり）
+ *   契約が無いとき（デスクトップ版など）: 固定のワークスペースのページ（ホストのグループがある）
+ * @param {readonly (string | { id: string, sections?: ReadonlyArray<{ id: string }> })[]} entries 契約の項目またはその ID
+ * @returns {string[]} 設定のページと節
+ */
+export function workspaceHostsEntryPath(entries) {
+  const workspace = findEntry(entries, 'plus-workspace');
+  if (workspace) {
+    const sections = typeof workspace === 'object' ? workspace.sections : undefined;
+    return Array.isArray(sections) && !sections.some(item => item.id === 'hosts') ? ['plus-workspace'] : ['plus-workspace', 'hosts'];
+  }
+  return findEntry(entries, 'plus-organization') ? ['plus-organization'] : ['workspace'];
+}
+
+/**
  * 起動の URL が /settings/organization・/settings/billing・/settings/storage（?tenant=<id>&return=…&theme=…）のとき、枠の中で開く契約の項目の ID と、
  * 開いたあとに置き換える URL（/ とそのときの hash）。該当しなければ null（URL もそのまま）。
  * 請求は、tenant の種類（個人・組織）で項目が分かれる。tenant が分からなければ見つけられないので null。
