@@ -253,7 +253,14 @@ function CellChoiceList({ options, value, multiple, onChange, label, edit }: {
         } else if (shown) choose(shown.id);
       }} />
     <div id={`${group}-list`} role="listbox" aria-label={label} aria-multiselectable={multiple || undefined}
-      className="workspace-db-options workspace-db-cell-options" data-reserve style={{ '--db-options': options.length } as CSSProperties}>
+      className="workspace-db-options workspace-db-cell-options" data-reserve style={{ '--db-options': options.length } as CSSProperties}
+      onMouseMove={event => {
+        // The mouse and the arrow keys move the same one highlight: the row under the pointer is the highlighted one
+        const row = event.target instanceof Element ? event.target.closest('.workspace-db-option') ?? event.target.closest('[role="option"]') : null;
+        const id = row?.matches('[role="option"]') ? row.id : row?.querySelector('[role="option"]')?.id;
+        const option = id?.startsWith(group + '-') ? options[Number(id.slice(group.length + 1))] : undefined;
+        if (option && option.id !== moved) setMoved(option.id);
+      }}>
       {visible.map(option => {
         const index = options.indexOf(option);
         const selected = value.includes(option.id);

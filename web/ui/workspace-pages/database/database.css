@@ -465,7 +465,7 @@
 /* A select or multi-select cell: rows of pills, ✓ on the chosen, the highlighted row follows the arrow keys. A row's "…" shows when it is touched or focused (always on touch screens) */
 .workspace-db-cell-options { gap: 0; }
 .workspace-db-cell-options .workspace-db-option, .workspace-db-cell-options > .workspace-db-cell-option { border-radius: var(--r-s); padding-inline: var(--sp-1); }
-.workspace-db-cell-options .workspace-db-option:hover, .workspace-db-cell-options .workspace-db-option:has([data-active]), .workspace-db-cell-options > .workspace-db-cell-option:is(:hover, [data-active]) { background: var(--surface-hover); }
+.workspace-db-cell-options .workspace-db-option:has([data-active]), .workspace-db-cell-options > .workspace-db-cell-option[data-active] { background: var(--surface-hover); }
 /* The row carries the highlight, not the option inside it (the shared selected style would colour and embolden it) */
 .workspace-db .workspace-db-cell-option { background: none; color: inherit; font-weight: inherit; }
 .workspace-db-cell-options .workspace-db-option:has([data-active]) .workspace-db-pill, .workspace-db-cell-options > .workspace-db-cell-option[data-active] .workspace-db-pill { background: none; }

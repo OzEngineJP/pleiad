@@ -825,6 +825,18 @@ try {
     assert.equal(await moreOf('保留').evaluate(element => getComputedStyle(element).opacity), '0');
     await panel.getByRole('option', { name: '保留', exact: true }).hover();
     assert.equal(await moreOf('保留').evaluate(element => getComputedStyle(element).opacity), '1');
+    // マウスとキーボードは同じ 1 つの強調を動かす: 乗せた行が強調され、そこから ↓ で次の行へ進む（強調はいつも 1 行）
+    const rows = panel.getByRole('option');
+    assert.ok(await rows.count() >= 3);
+    await rows.nth(0).hover();
+    assert.equal(await active(), (await rows.nth(0).textContent()).trim());
+    assert.equal(await panel.locator('[data-active]').count(), 1);
+    await cellSearch.press('ArrowDown');
+    assert.equal(await active(), (await rows.nth(1).textContent()).trim());
+    assert.equal(await panel.locator('[data-active]').count(), 1);
+    await rows.nth(2).hover();
+    assert.equal(await active(), (await rows.nth(2).textContent()).trim());
+    assert.equal(await panel.locator('[data-active]').count(), 1);
     await editPage.mouse.move(0, 0);
     // 「…」の共通のメニューで、色・名前・並びを変える（その場で列に保存する）
     // 初期色はランダム。選択中の色には「✓」が付くので、必ず別の色からグリーンに変える。
