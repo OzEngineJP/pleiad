@@ -64,7 +64,6 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
   // 起きて読み直すまでは全部の欄を骨組みにして保存を止める
   const [live, setLive] = useState(!pending);
   const [unavailable, setUnavailable] = useState('');
-  const isDm = channel.kind === 'dm';
   const [name, setName] = useState<string>(channel.name ?? '');
   const [purpose, setPurpose] = useState<string>(channel.purpose ?? '');
   const [memo, setMemo] = useState<string>(channel.memo ?? '');
@@ -78,7 +77,6 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
-  const memoInput = useRef<HTMLTextAreaElement>(null);
   const pick = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
@@ -148,12 +146,12 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
 
   // 各 bot の動く場所。モードの表が取れてから描く（範囲を限れないモードは cwd をそのまま使うので、取る前に描くと違う場所を見せる）
   useEffect(() => {
-    if (isDm || !live) return;
+    if (!live) return;
     let current = true;
     const picked = bots.filter(bot => members.has(bot.id) && !bot.plain);
     void places.ensure(picked).then(() => { if (current) setWhere(whereRows(places, picked, cwd)); });
     return () => { current = false; };
-  }, [bots, members, cwd, places, isDm, live]);
+  }, [bots, members, cwd, places, live]);
 
   const recent: { value: string }[] = popOpen ? (host.recentCwds?.() ?? []).slice(0, RECENT_MAX) : [];
   const setMsg = (text: string) => { if (msg.current) msg.current.textContent = text; };
@@ -256,123 +254,121 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
   const item = (node: HTMLButtonElement | null) => { if (node) items.current.push(node); };
   const title = t('channels:feed.settings.title', { name: channel.name });
   return <Dialog label={title} labelledBy="chSettingsTitle" className="ch-settings" opener={returnTo ?? undefined}
-    initialFocus={isDm ? memoInput : nameInput} onClose={onClose}
+    initialFocus={nameInput} onClose={onClose}
     // Esc は、作業フォルダーの面が開いていればその面だけ閉じる（ダイアログは閉じない）
     escape={() => { if (!popOpenRef.current) return true; closePop(true); return false; }}>
     <form className="cs-form" method="dialog" aria-busy={live ? undefined : true} data-failed={unavailable ? '' : undefined}
       onSubmit={event => { event.preventDefault(); if (live) void save(); }}>
       <h2 className="cs-title" id="chSettingsTitle">{title}</h2>
-      {!isDm && <>
-        <label className="cs-field">
-          <span className="cs-label">{t('channels:feed.settings.name')}</span>
+      <label className="cs-field">
+        <span className="cs-label">{t('channels:feed.settings.name')}</span>
+        {live
+          ? <Input ref={nameInput} className="cs-input" type="text" maxLength={60} value={name} onChange={event => setName(event.target.value)} />
+          : <Sk className="cs-sk-line" />}
+      </label>
+      <label className="cs-field">
+        <span className="cs-label">{t('channels:feed.settings.purpose')}</span>
+        {live
+          ? <Input className="cs-input" type="text" maxLength={300} value={purpose} onChange={event => setPurpose(event.target.value)} />
+          : <Sk className="cs-sk-line" />}
+      </label>
+      <div className="cs-field">
+        <span className="cs-label" id="csCwdLabel">{t('channels:feed.settings.cwd')}</span>
+        <div className="folder-row">
           {live
-            ? <Input ref={nameInput} className="cs-input" type="text" maxLength={60} value={name} onChange={event => setName(event.target.value)} />
-            : <Sk className="cs-sk-line" />}
-        </label>
-        <label className="cs-field">
-          <span className="cs-label">{t('channels:feed.settings.purpose')}</span>
-          {live
-            ? <Input className="cs-input" type="text" maxLength={300} value={purpose} onChange={event => setPurpose(event.target.value)} />
-            : <Sk className="cs-sk-line" />}
-        </label>
-        <div className="cs-field">
-          <span className="cs-label" id="csCwdLabel">{t('channels:feed.settings.cwd')}</span>
-          <div className="folder-row">
-            {live
-              ? <span className={`cs-input cpath${cwd ? '' : ' empty'}`} id="csCwdPath" role="textbox" aria-readonly="true"
-                aria-labelledby="csCwdLabel" title={cwd}>{cwd || t('channels:feed.settings.cwdNone')}</span>
-              : <Sk className="cs-sk-line cs-sk-path" />}
-            <Button ref={pick} className="btn btn-quiet cs-pick" disabled={!live} aria-expanded={popOpen} aria-controls="csCwdPop"
-              onClick={() => (popOpenRef.current ? closePop(true) : openPop())}>{t('composer.cwd.choose')}</Button>
-            <div ref={pop} className="cs-pop" id="csCwdPop" hidden={!popOpen} role="group"
-              aria-label={t('channels:feed.settings.cwdPicker')} onKeyDown={moveInPop}>
-              {recent.length > 0 && <div className="caption">{t('channels:feed.settings.cwdRecent')}</div>}
-              {recent.map(entry => <Button key={entry.value} ref={item} title={entry.value}
-                aria-current={entry.value === cwd ? 'true' : undefined} onClick={() => choose(entry.value)}><code>{entry.value}</code></Button>)}
-              <Button ref={item} className="caction" onClick={() => { void openBrowser(); }}>{t('channels:feed.settings.cwdBrowse')}</Button>
-              <div className="cs-browse" hidden={!browsing}>
-                <div className="cpath-wrap">
-                  <Input ref={typed} className="cpath" placeholder={t('composer.cwd.placeholder')} aria-label={t('composer.cwd.inputLabel')}
-                    autoComplete="off" spellCheck={false} aria-invalid={invalid ? 'true' : undefined}
-                    onKeyDown={event => {
-                      if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      void check(event.currentTarget.value);
-                    }}
-                    onInput={() => { setInvalid(false); setMsg(''); }} />
-                </div>
-                <div className="cbrowse" ref={box} hidden />
-                <p className="cerr" role="alert" ref={msg} />
+            ? <span className={`cs-input cpath${cwd ? '' : ' empty'}`} id="csCwdPath" role="textbox" aria-readonly="true"
+              aria-labelledby="csCwdLabel" title={cwd}>{cwd || t('channels:feed.settings.cwdNone')}</span>
+            : <Sk className="cs-sk-line cs-sk-path" />}
+          <Button ref={pick} className="btn btn-quiet cs-pick" disabled={!live} aria-expanded={popOpen} aria-controls="csCwdPop"
+            onClick={() => (popOpenRef.current ? closePop(true) : openPop())}>{t('composer.cwd.choose')}</Button>
+          <div ref={pop} className="cs-pop" id="csCwdPop" hidden={!popOpen} role="group"
+            aria-label={t('channels:feed.settings.cwdPicker')} onKeyDown={moveInPop}>
+            {recent.length > 0 && <div className="caption">{t('channels:feed.settings.cwdRecent')}</div>}
+            {recent.map(entry => <Button key={entry.value} ref={item} title={entry.value}
+              aria-current={entry.value === cwd ? 'true' : undefined} onClick={() => choose(entry.value)}><code>{entry.value}</code></Button>)}
+            <Button ref={item} className="caction" onClick={() => { void openBrowser(); }}>{t('channels:feed.settings.cwdBrowse')}</Button>
+            <div className="cs-browse" hidden={!browsing}>
+              <div className="cpath-wrap">
+                <Input ref={typed} className="cpath" placeholder={t('composer.cwd.placeholder')} aria-label={t('composer.cwd.inputLabel')}
+                  autoComplete="off" spellCheck={false} aria-invalid={invalid ? 'true' : undefined}
+                  onKeyDown={event => {
+                    if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void check(event.currentTarget.value);
+                  }}
+                  onInput={() => { setInvalid(false); setMsg(''); }} />
               </div>
-              <Button ref={item} onClick={() => choose('')}>{t('channels:feed.settings.cwdNone')}</Button>
+              <div className="cbrowse" ref={box} hidden />
+              <p className="cerr" role="alert" ref={msg} />
             </div>
+            <Button ref={item} onClick={() => choose('')}>{t('channels:feed.settings.cwdNone')}</Button>
           </div>
-          <div className="where" role="list" aria-label={t('channels:feed.settings.where')} hidden={!where.length}>
-            {where.map(row => <div key={row.bot.id} className="where-row" role="listitem">
-              <BotFace bot={row.bot} className="where-face" size={16} />
-              <b>{row.bot.name}</b>
-              <code title={row.cwd}>{row.cwd || t('channels:feed.settings.whereHome')}</code>
-              {row.outside && <span className="why">{t('channels:feed.settings.whereOutside', { name: row.bot.name })}</span>}
-            </div>)}
-          </div>
-          <span className="cs-hint">{t('channels:feed.settings.cwdHint')}</span>
         </div>
-        <div className="cs-field">
-          <span className="cs-label">{t('channels:feed.settings.members')}</span>
-          {/* 人（第 2 段 A5）。外す ✕ は作った人・組織の owner・admin だけ（自分には出さない。まだ保存していない人は取り消せる） */}
-          {peopleState && <div className="cs-people">
-            <div className="cs-members" role="list" aria-label={t('channels:feed.settings.people')}>
-              {people.map(uid => {
-                const label = directory.get(uid)?.name || t('channels:feed.unknownPerson');
-                const fresh = !peopleState.people.some(p => p.uid === uid);
-                return <span key={uid} role="listitem" className={`cs-person${uid === selfUid ? ' self' : ''}`}>
-                  <PersonFace uid={uid} name={label} className="cs-person-av" />
-                  <span className="cs-member-name">{label}</span>
-                  {uid !== selfUid && (fresh || peopleState.canRemove) && <Button className="btn btn-icon cs-person-x"
-                    aria-label={t('channels:feed.settings.peopleRemove', { name: label })} title={t('channels:feed.settings.peopleRemove', { name: label })}
-                    onClick={() => removePerson(uid)}>
-                    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-                  </Button>}
-                </span>;
-              })}
-            </div>
-            <Input className="cs-input" type="search" value={query} autoComplete="off" spellCheck={false}
-              placeholder={t('channels:feed.settings.peopleAdd')} aria-label={t('channels:feed.settings.peopleAdd')}
-              onChange={event => setQuery(event.target.value)}
-              onKeyDown={event => {
-                if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
-                event.preventDefault();
-                if (matches[0]) addPerson(matches[0].uid);
-              }} />
-            {matches.length > 0 && <div className="cs-people-pick" role="group" aria-label={t('channels:feed.settings.peopleAdd')}>
-              {matches.map(p => <Button key={p.uid} onClick={() => addPerson(p.uid)}>
-                <PersonFace uid={p.uid} name={p.name ?? undefined} className="cs-person-av" />
-                <span>{p.name}</span>
-              </Button>)}
-            </div>}
+        <div className="where" role="list" aria-label={t('channels:feed.settings.where')} hidden={!where.length}>
+          {where.map(row => <div key={row.bot.id} className="where-row" role="listitem">
+            <BotFace bot={row.bot} className="where-face" size={16} />
+            <b>{row.bot.name}</b>
+            <code title={row.cwd}>{row.cwd || t('channels:feed.settings.whereHome')}</code>
+            {row.outside && <span className="why">{t('channels:feed.settings.whereOutside', { name: row.bot.name })}</span>}
+          </div>)}
+        </div>
+        <span className="cs-hint">{t('channels:feed.settings.cwdHint')}</span>
+      </div>
+      <div className="cs-field">
+        <span className="cs-label">{t('channels:feed.settings.members')}</span>
+        {/* 人（第 2 段 A5）。外す ✕ は作った人・組織の owner・admin だけ（自分には出さない。まだ保存していない人は取り消せる） */}
+        {peopleState && <div className="cs-people">
+          <div className="cs-members" role="list" aria-label={t('channels:feed.settings.people')}>
+            {people.map(uid => {
+              const label = directory.get(uid)?.name || t('channels:feed.unknownPerson');
+              const fresh = !peopleState.people.some(p => p.uid === uid);
+              return <span key={uid} role="listitem" className={`cs-person${uid === selfUid ? ' self' : ''}`}>
+                <PersonFace uid={uid} name={label} className="cs-person-av" />
+                <span className="cs-member-name">{label}</span>
+                {uid !== selfUid && (fresh || peopleState.canRemove) && <Button className="btn btn-icon cs-person-x"
+                  aria-label={t('channels:feed.settings.peopleRemove', { name: label })} title={t('channels:feed.settings.peopleRemove', { name: label })}
+                  onClick={() => removePerson(uid)}>
+                  <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                </Button>}
+              </span>;
+            })}
+          </div>
+          <Input className="cs-input" type="search" value={query} autoComplete="off" spellCheck={false}
+            placeholder={t('channels:feed.settings.peopleAdd')} aria-label={t('channels:feed.settings.peopleAdd')}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
+              event.preventDefault();
+              if (matches[0]) addPerson(matches[0].uid);
+            }} />
+          {matches.length > 0 && <div className="cs-people-pick" role="group" aria-label={t('channels:feed.settings.peopleAdd')}>
+            {matches.map(p => <Button key={p.uid} onClick={() => addPerson(p.uid)}>
+              <PersonFace uid={p.uid} name={p.name ?? undefined} className="cs-person-av" />
+              <span>{p.name}</span>
+            </Button>)}
           </div>}
-          <div className="cs-members">
-            {!live && [0, 1, 2].map(n => <Sk key={n} className="cs-sk-member" />)}
-            {live && bots.map(bot => <label key={bot.id} className="cs-member">
-              <Checkbox checked={members.has(bot.id)} onChange={event => toggleMember(bot.id, event.target.checked)} />
-              <BotFace bot={bot} className="cs-member-icon" />
-              <span className="cs-member-name">{bot.name}</span>
-            </label>)}
-            {live && !bots.length && <span className="cs-hint">{t('channels:feed.settings.noBots')}</span>}
-          </div>
-          <span className="cs-hint">{t('channels:feed.settings.membersHint')}</span>
+        </div>}
+        <div className="cs-members">
+          {!live && [0, 1, 2].map(n => <Sk key={n} className="cs-sk-member" />)}
+          {live && bots.map(bot => <label key={bot.id} className="cs-member">
+            <Checkbox checked={members.has(bot.id)} onChange={event => toggleMember(bot.id, event.target.checked)} />
+            <BotFace bot={bot} className="cs-member-icon" />
+            <span className="cs-member-name">{bot.name}</span>
+          </label>)}
+          {live && !bots.length && <span className="cs-hint">{t('channels:feed.settings.noBots')}</span>}
         </div>
-      </>}
+        <span className="cs-hint">{t('channels:feed.settings.membersHint')}</span>
+      </div>
       <label className="cs-field">
         <span className="cs-label">{t('channels:feed.settings.memo')}</span>
         {live
-          ? <Textarea ref={memoInput} className="cs-input cs-memo" rows={5} maxLength={4000}
+          ? <Textarea className="cs-input cs-memo" rows={5} maxLength={4000}
             value={memo} onChange={event => setMemo(event.target.value)} />
           : <Sk className="cs-sk-memo" />}
         <span className="cs-hint">{t('channels:feed.settings.memoHint')}</span>
       </label>
-      {/* 通知: 切ると完了・失敗・@あなた の知らせ（通知の一覧・スマホ・この PC）が止まる。承認・質問の待ちと未読の印は残る。DM でも同じ */}
+      {/* 通知: 切ると完了・失敗・@あなた の知らせ（通知の一覧・スマホ・この PC）が止まる。承認・質問の待ちと未読の印は残る */}
       <label className="cs-field cs-check">
         <span className="cs-label">{t('channels:feed.settings.notifyOn')}</span>
         {live ? <Checkbox checked={notify} onChange={event => setNotify(event.target.checked)} /> : <Sk className="cs-sk-check" />}

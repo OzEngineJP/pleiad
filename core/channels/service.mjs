@@ -925,6 +925,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const channel = await need(channelId);
       if (channel.kind === 'direct') throw invalid('fixed participants');
       if (channel.home && name !== undefined) throw invalid('the Quick chats channel cannot be renamed');
+      // DM にはメモ・通知の設定が無い（読む側は types.mjs の channelMemoOf・channelMuted で常に無いものとして扱う）。書いても効かないので断る
+      if (channel.kind === 'dm' && (memo !== undefined || notify !== undefined)) throw invalid('a DM has no memo or notify setting');
       const patch = {};
       if (name !== undefined) {
         patch.name = channel.kind === 'dm' ? String(name).trim() : normalizeChannelName(name);
