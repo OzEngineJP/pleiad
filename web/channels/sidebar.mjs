@@ -22,7 +22,7 @@ import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { requestBotAccess } from '../bot-enablement.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
-import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceReadyWithin, workspaceClaim } from '../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -115,10 +115,17 @@ export function createSidebar(host, getTabs) {
     }
     return reads.get(key);
   }
+  async function lookup(at, id) {
+    const known = S.channels.find(c => c.id === id && rowAt(c) === at);
+    if (known || !id) return known;
+    const workspace = currentWorkspaceId();
+    const page = await readChannels(at, { channelId: id }).catch(() => null);
+    if (!disposed && workspace === currentWorkspaceId()) return page?.channels?.find(c => c.id === id);
+  }
   async function extend(answer, first = false, force = false) {
     const after = answer?.next;
     if (after == null || (first && after) || answer.paging) return;
-    const limit = pageLimit() || (force ? 1 : 0);
+    const limit = pageLimit() || (force ? 2 : 0);
     if (!limit) return;
     answer.paging = true;
     try {
@@ -382,8 +389,6 @@ export function createSidebar(host, getTabs) {
     loading = (async () => {
       try {
         await host.workspaceHostsSettled?.();
-        // 起動直後の仮の所属で一覧を読み、所属が確定した瞬間に読み直すのを避ける。
-        if (side?.channelHeight && !currentWorkspaceReady()) await workspaceReadyWithin(1500);
         if (!current()) return;
         const hosts = hostList();
         for (const id of watched.keys()) if (!hosts.some(h => h.id === id)) forget(id);
@@ -471,7 +476,7 @@ export function createSidebar(host, getTabs) {
       label: name || uid,
       onClick: async () => {
         try {
-          const existing = S.channels.find(c => c.kind === 'direct' && c.peerUid === uid);
+          const existing = S.channels.find(c => rowAt(c) === hostId && c.kind === 'direct' && c.peerUid === uid);
           const channel = existing ?? await invokeAt(hostId, 'channels.direct', { uid });
           navigate(viewAt(existing ?? { hostId }, { kind: 'channel', id: channel.id }));
           reloadSoon();
@@ -483,6 +488,8 @@ export function createSidebar(host, getTabs) {
   function paintBots() {
     side?.setDirectory?.({
       choosePeer: S.direct ? choosePeer : null, personFace,
+      lookupChannel: lookup,
+      attention: [...answersByHost.values()].filter(a => a.attention).map(a => ({ ...a.attention, hostId: a.hostId })),
       channels: S.channels, bots: S.bots, statusHeadings: S.statusHeadings, hosts: S.hosts, unreached: S.unreached,
       // ほかのホストの bot は、この PC の会話（state.sessions）と照らさない（同じ id が別の会話に当たらないように）
       stateOf: (b) => botState(b, isOwnRow(b) ? live() : {}), botMenu, selected: selectedRow(S.view, S.bots),
@@ -501,7 +508,10 @@ export function createSidebar(host, getTabs) {
       ...(resting ? [{ label: t('channels:side.wakeBot'), onClick: () => host.invoke('bots.wake', { botId: b.id }) }, { sep: true }] : []),
       ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate(viewAt(b, { kind: 'channel', id: b.dmChannelId })) }] : []),
       // 設定・削除はそのホストの部品が開く。いまは今のホストの分だけ（ほかのホストの bot は開くだけ）
-      ...(!b.dmOnly && !remote && dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),
+      ...(!b.dmOnly && !remote && b.dmChannelId ? [{ label: t('channels:side.dmSettings'), onClick: async () => {
+        const channel = dm ?? await lookup(rowAt(b), b.dmChannelId);
+        if (channel) host.openChannelSettings(channel, opener);
+      } }] : []),
       ...(!b.dmOnly ? [{ label: t('channels:side.openBot'), onClick: () => navigate(viewAt(b, { kind: 'bot', id: b.id })) }] : []),
       ...(!b.dmOnly && !remote && !b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
     ], b.name, options);
@@ -583,6 +593,11 @@ export function createSidebar(host, getTabs) {
       row.dataset.key = `rt:${at}:${r.id}`;
       row.setAttribute('role', 'treeitem');
       row.setAttribute('aria-level', '2');
+      if (!where && !unavailable && r.channelId) void lookup(at, r.channelId).then(c => {
+        if (!c) return;
+        row.title = '#' + c.name;
+        row.setAttribute('aria-label', said + ', ' + row.title);
+      });
       row.setAttribute('aria-label', said);
       row.title = unavailable ? unavailableReason : where ? `#${where}` : '';
       row.setAttribute('aria-disabled', unavailable ? 'true' : 'false');
@@ -802,6 +817,16 @@ export function createSidebar(host, getTabs) {
         return isOwnHost(at) ? rows : rows.map((row) => ({ ...row, id: `${at}:${row.id}`, hostId: at }));
       });
     },
+    async searchNames(query, terms) {
+      const pages = await Promise.all([...answersByHost.values()].map(async a => {
+        const at = a.hostId;
+        if (a.next == null || (side?.hostPass && !side.hostPass(at))) return [];
+        const page = await readChannels(at, { query: query.slice(0, 200), choices: true, limit: 50 }).catch(() => null);
+        const rows = channelNameRows(page?.channels ?? [], terms);
+        return isOwnHost(at) ? rows : rows.map(row => ({ ...row, id: at + ':' + row.id, hostId: at }));
+      }));
+      return pages.flat();
+    },
     // 本文は今のホストだけ（ほかのホストの投稿の本文まではまだ探さない）
     searchPosts: async (query) => postRows((await invokeBase('channels.search', { query: query.slice(0, 200) }))?.hits ?? [], whoOf),
     open: (row) => navigate({ ...showDetail(row), ...(row.hostId ? { hostId: row.hostId } : {}) }),
@@ -834,7 +859,9 @@ export function createSidebar(host, getTabs) {
   }
   async function defaultView({ refresh = false } = {}) {
     if (refresh || !S.loaded) await load();
-    if (!S.bots.length) await Promise.all([...answersByHost.values()].map(a => extend(a, true, true)));
+    const at = currentWorkspaceId() ? host.defaultHost?.() : ownHostIdOrNull();
+    // 一時チャットに続く最初のチャンネルまであれば行き先を選べる。
+    if (!S.bots.some(b => !b.plain && rowAt(b) === at)) await extend(answersByHost.get(at), true, true);
     if (!disposed && S.loaded) return defaultDestination();
   }
   async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels', onDestination } = {}) {
@@ -928,7 +955,7 @@ export function createSidebar(host, getTabs) {
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined); if (tab === 'channels') more(true); paintDots(); if (S.stale) load(takeWanted()); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     reloadSoon, defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
-    callChannel: (at, id) => S.channels.find(c => c.id === id && rowAt(c) === hostOrOwnOrNull(at)),
+    callChannel: (at, id) => lookup(hostOrOwnOrNull(at), id),
     dmBot: (at, id, session) => S.bots.find(b => rowAt(b) === hostOrOwnOrNull(at) &&
       b.dmChannelId && (session ? b.dmSessionId === session : b.dmChannelId === id)),
     /**

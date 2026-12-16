@@ -24,6 +24,7 @@ import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX, checkChannel
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
 import { isBotMention, isPersonMention } from '../channels/mentions.mjs';
+import { parseQuery } from '../session-search.mjs';
 import { OpError, defineOp, receiptOf } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
@@ -291,29 +292,40 @@ export const channelOps = [
       limit: z.number().int().min(0).max(LIMITS.readMax).optional(),
       after: z.string().min(1).optional(),
       channelId: z.string().min(1).optional(),
+      query: z.string().max(200).optional(),
+      choices: z.boolean().optional(),
       sidebar: z.boolean().optional(),
     }),
     output: z.object({ channels: z.array(z.unknown()), next: z.string().nullable().optional(), attention: z.unknown().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
     // メンバーの画面（ctx.actorUid）は、その人の既読と @ で未読を数える（第 2 段 A4。オーナーは今までどおり）
-    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar } = {}) => {
+    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar, query, choices } = {}) => {
       const visible = channelFilter(ctx);
       const uid = viewerUid(ctx);
       const channels = await ctx.channels.list(uid ? { uid } : {});
       const allowed = channels.filter(visible);
-      const attention = { unread: 0, mentions: 0 };
+      const attention = { unread: 0, mentions: 0, channel: 0, direct: 0, dm: 0, home: 0, dmUnread: {}, unreadThreads: 0, homeUnread: [] };
       for (const c of allowed) if (!c.archivedAt) {
+        attention[c.home ? 'home' : c.kind] += c.unread ?? 0;
+        if (c.kind === 'dm' && c.unread) attention.dmUnread[c.id] = c.unread;
+        if (c.home) attention.homeUnread = c.homeUnread ?? [];
+        else attention.unreadThreads += c.unreadThreads ?? 0;
         if (!c.home) attention.unread += c.unread ?? 0;
         attention.mentions += c.mentions ?? 0;
       }
       if (channelId) return { channels: allowed.filter(c => c.id === channelId).map(c => forViewer(ctx, c)), attention };
-      const rows = allowed.map(c => forViewer(ctx, c));
+      const terms = query && parseQuery(query);
+      const rows = allowed.filter(c => !terms || (c.kind === 'channel' && !c.home && terms.every(t =>
+        (t.exact ? c.name : c.name.normalize('NFKC').toLowerCase()).includes(t.needle)))).map(c => forViewer(ctx, c));
       const rank = c => c.home ? 0 : c.archivedAt ? 4 : c.kind === 'channel' ? 1 : c.kind === 'direct' ? 2 : 3;
       if (sidebar) rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
       const start = after ? rows.findIndex(c => c.id === after) + 1 : 0;
+      if (after && !start) return { channels: [], next: null, attention };
       if (sidebar && !limit) return { channels: rows.filter(c => c.home), next: rows.some(c => !c.home) ? '' : null, attention };
       const page = rows.slice(start, start + limit);
-      return { channels: page, next: start + page.length < rows.length ? page.at(-1)?.id ?? '' : null, attention };
+      const channelsPage = choices ? page.map(({ id, kind, name, members, botId, home, archivedAt, lastPostAt, purpose }) =>
+        ({ id, kind, name, members, botId, home, archivedAt, lastPostAt, purpose })) : page;
+      return { channels: channelsPage, next: start + page.length < rows.length ? page.at(-1)?.id ?? '' : null, attention };
     },
   }),
   defineOp({
@@ -356,8 +368,6 @@ export const channelOps = [
     input: z.object({
       channelId: z.string().min(1).optional().describe(D('threads', 'channelId')),
       perChannel: z.number().int().min(1).max(THREADS_PER_CHANNEL_MAX).optional().describe(D('threads', 'perChannel')),
-      // 旧画面の入力は受け付ける。サービスは常に件数を制限する。
-      all: z.boolean().optional(),
       offset: z.number().int().nonnegative().optional(),
       rootIds: z.array(z.string().min(1)).max(LIMITS.readMax).optional(),
       homeOnly: z.boolean().optional(),

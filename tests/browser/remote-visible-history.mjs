@@ -509,6 +509,9 @@ async function run() {
       assert.deepEqual([row.args.sessionId ?? row.args.sessionIds].flat(), [ids[0]], 'reopening re-read the tree of a conversation not in view');
     }
 
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+
     // ---- スレッド・チャット（最初の画面に要る分だけ読む。見えなくなった相手の返事は画面を変えない）
     const invoke = (op, args) => client.cmd('invoke', { op, args });
     await invoke('settings.set', { key: 'botEnabled', value: true });
@@ -578,6 +581,14 @@ async function run() {
     const reads = jump.requests.filter(row => row.name === 'channels.read' && row.args.threadId === threadA.id);
     assert.deepEqual(reads.map(row => row.args.around), [target], 'jump directly to an old reply');
     assert.ok(reads[0].args.limit <= 15);
+
+    const incoming = 'Reply while reading history';
+    await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: incoming });
+    const latest = page.locator('#chThread .nav-latest');
+    await latest.locator('.nav-new-count').getByText('1', { exact: true }).waitFor();
+    assert.ok(!(await threadText()).includes(incoming), 'new reply must not bridge a gap in history');
+    await latest.click();
+    await page.locator('#chThread .th-replies').getByText(incoming).waitFor();
 
     // チャットへ移る: スレッドの購読を外し、会話は最近の最初の画面の分だけ読む
     const chat = await capture.scope(async scene => {

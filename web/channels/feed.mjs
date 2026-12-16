@@ -75,6 +75,11 @@ export function createFeed(host) {
   log.setAttribute('aria-label', t('channels:feed.log'));
   log.tabIndex = 0;
   const jump = el('button', 'ch-jump', t('channels:feed.newer'));
+  const pendingIds = new Set();
+  function paintNew() {
+    jump.textContent = t('channels:feed.newer') + (pendingIds.size ? ' (' + pendingIds.size + ')' : '');
+    jump.hidden = !S.nextAfter;
+  }
   jump.type = 'button';
   jump.hidden = true;
   // 「/」のスキル候補: 宛先の bot（@ した bot。居なければ呼べるメンバー。DM は DM の bot）が動く場所のスキル（web/channels/feed-skills.mjs）
@@ -486,6 +491,8 @@ export function createFeed(host) {
     S.summaries = page.summaries ?? {};
     S.threads = Object.fromEntries((page.threads ?? []).map((th) => [th.threadId, th]));
     S.nextAfter = page.nextAfter ?? null;
+    pendingIds.clear();
+    paintNew();
     S.nextBefore = page.nextBefore ?? null;
     S.feedThrough = S.nextBefore;
     S.postsRead = true;
@@ -536,7 +543,12 @@ export function createFeed(host) {
       Object.assign(S.summaries, page.summaries ?? {});
       for (const th of page.threads ?? []) S.threads[th.threadId] = th;
       for (const row of page.rows ?? []) S.rows.set(row.threadId, row);
-      if (newer) S.nextAfter = page.nextAfter ?? null;
+      if (newer) {
+        S.nextAfter = page.nextAfter ?? null;
+        for (const p of older) pendingIds.delete(p.id);
+        if (!S.nextAfter && pendingIds.size) S.nextAfter = S.posts.at(-1)?.id;
+        paintNew();
+      }
       else S.nextBefore = page.nextBefore ?? null;
       if (!newer) S.feedThrough = S.nextBefore;
       paintAll();
@@ -1225,6 +1237,12 @@ export function createFeed(host) {
     const { op, post: p } = ev;
     if (!p) return;
     if (!p.threadId && isArchived(p.id)) return;
+    if (!p.threadId && S.nextAfter && !S.index.has(p.id)) {
+      if (op === 'add') pendingIds.add(p.id);
+      if (op === 'withdraw' || op === 'delete') pendingIds.delete(p.id);
+      paintNew();
+      return;
+    }
     if (!p.threadId && archivePostChanges) archivePostChanges.set(p.id, ev);
     // 取り下げた返信（スレッドの送り直し）は、要約の行の件数から外す（数え直しは次の読み込み）。
     // 流れに直接並ぶ投稿（DM の bot が黙って終えたターンの「…」・送り直した投稿）は列から外す

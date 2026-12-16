@@ -404,7 +404,9 @@ export function createThread(host) {
   // スレッドを開いたときは入力欄へ入る。スマホ（タッチ・幅 700 以下）では入らず、丸は畳んだ形で出す
   // （開くたびにキーボードが出て画面が半分隠れるため）。返信先を選んだときなど、人が入力へ向かう操作では入る
   const focusOnOpen = () => { if (!(narrow.matches && coarse.matches)) composer.focus(); };
+  const pendingIds = new Set();
   const nav = createConversationNav({
+    pendingCount: () => S.nextAfter ? pendingIds.size : null,
     frame, log, thread: log, narrow, scrollToEnd: () => S.nextAfter ? void load() : toBottom(), isRunning: () => liveBots().length > 0,
     rows: {
       users: (box) => [...box.querySelectorAll('.post[data-author="human"]:not(.deleted)')],
@@ -1183,6 +1185,7 @@ export function createThread(host) {
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
     stopBusy = false; remoteIndex = null; composer.setStop();
+    pendingIds.clear();
     nav.reset(); toc.reset();
     todo?.load(null);
     readSent = 0;
@@ -1223,6 +1226,7 @@ export function createThread(host) {
       S.posts = maskPending((page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p)));
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
+      pendingIds.clear();
       S.nextAfter = page.nextAfter ?? null;
       S.nextBefore = page.nextBefore ?? null;
       S.derived = page.derived ?? [];
@@ -1297,7 +1301,12 @@ export function createThread(host) {
       const before = log.scrollHeight - log.scrollTop;
       S.posts = newer ? [...S.posts, ...olderPosts] : [S.posts[0], ...olderPosts, ...S.posts.slice(1)];
       for (const p of olderPosts) S.index.set(p.id, p);
-      if (newer) S.nextAfter = page.nextAfter ?? null;
+      if (newer) {
+        S.nextAfter = page.nextAfter ?? null;
+        for (const p of olderPosts) pendingIds.delete(p.id);
+        if (!S.nextAfter && pendingIds.size) S.nextAfter = S.posts.at(-1)?.id;
+        nav.refresh();
+      }
       else S.nextBefore = page.nextBefore ?? null;
       if (page.branches) S.branches = page.branches;
       for (const q of Object.values(page.quotes ?? {})) if (!S.quotes.has(q.id)) S.quotes.set(q.id, q);
@@ -1877,6 +1886,12 @@ export function createThread(host) {
       if (!S.ready) { S.queue.push(ev); return; }
       const p = ev.post;
       if (!p) return;
+      if (S.nextAfter && p.threadId === S.threadId && !S.index.has(p.id)) {
+        if (ev.op === 'add') pendingIds.add(p.id);
+        if (ev.op === 'withdraw' || ev.op === 'delete') pendingIds.delete(p.id);
+        nav.refresh();
+        return;
+      }
       if (p.id === S.threadId || p.threadId === S.threadId) {
         if (ev.quote && !S.quotes.has(ev.quote.id)) S.quotes.set(ev.quote.id, ev.quote);
         const gone = ev.op === 'delete' || ev.op === 'withdraw' || p.deletedAt || p.withdrawnAt;

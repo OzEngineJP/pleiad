@@ -63,8 +63,10 @@ export default async function (t) {
     const bRoot = await post(b, 'ベータの根');
     await post(b, 'ベータの返信', bRoot, BOT);
 
-    const bounded = await service.threadIndex({ channelId: a, all: true, perChannel: 2 });
-    t.ok('旧画面の全件指定でも上限を守る', bounded.threads.length === 2 && bounded.totals[a] === 6);
+    const bounded = await service.threadIndex({ channelId: a, perChannel: 2 });
+    t.ok('指定した上限を守り、総数も返す', bounded.threads.length === 2 && bounded.totals[a] === 6);
+    const summary = (await service.list()).find(row => row.id === a);
+    t.ok('先頭 2 件より後も含めて未読スレッドを数え、同じスレッドの返信はまとめる', summary.unreadThreads === 6);
     const center = await service.read({ channelId: a, channelFeed: true, around: roots[2], limit: 3 });
     t.ok('指定した親の前後だけに状態を同梱する', center.posts.map(p => p.id).join() === roots.slice(1, 4).join()
       && center.rows.length === 3 && center.rows.every(row => roots.slice(1, 4).includes(row.threadId)));

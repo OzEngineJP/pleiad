@@ -26,6 +26,7 @@ function LatestButton({ away, running, unread, label, setButton, activate }: Lat
     aria-keyshortcuts="End" aria-label={label} title={label} onClick={activate}>
     {running && away && <RunningMark />}
     <svg className="i nav-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+    {Boolean(unread) && away && <span className="nav-new-count">{unread}</span>}
     {unread != null && <UnreadDot shown={!running && Boolean(unread)} />}
   </Button>;
 }

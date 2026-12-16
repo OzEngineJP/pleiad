@@ -46,7 +46,7 @@ export const CHAT_ROWS = {
  *   rows は発言の読み方（既定は Chats の会話）。チャンネルのスレッドは投稿の列を渡す（web/channels/thread.mjs）:
  *   { users(thread) → 利用者の発言の要素, rowOf(user) → 位置を測る行, bodyOf(user) → 吹き出し（dataset.raw が原文）, whenOf(user) → 時刻の字, subtree → 行が thread の孫にもある }
  */
-export function createConversationNav({ frame, log, thread, scrollToEnd, isRunning, narrow, rows = CHAT_ROWS }) {
+export function createConversationNav({ frame, log, thread, scrollToEnd, isRunning, narrow, pendingCount, rows = CHAT_ROWS }) {
   const latest = mountLatestButton(frame, log, toLatest);
   latest(false, false, 0);
 
@@ -132,9 +132,10 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   };
 
   function paintLatest() {
-    const away = !endVisible;
+    const pending = pendingCount?.();
+    const away = pending != null || !endVisible;
     if (!away) newReplies = 0;
-    latest(away, running, newReplies);
+    latest(away, running, pending ?? newReplies);
   }
 
   function update() {

@@ -572,6 +572,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const { sets } = await store.statusSets();
       return Promise.all(channels.map(async (channel) => {
         const check = unreadOf(channel);
+        const unreadThreads = new Set();
         let unread = 0, directUnread = 0, mentions = 0;
         for (const p of await store.snapshot(channel.id)) {
           if (p.deletedAt || viewer.self(p, channel)) continue;
@@ -579,10 +580,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           if (state.unread) {
             unread++;
             if (!p.threadId) directUnread++;
+            else unreadThreads.add(p.threadId);
           }
           if (state.mention) mentions++;
         }
-        return { ...owned(await present(channel, sets), botList), unread, directUnread, mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
+        const homeUnread = new Map();
+        if (channel.home) {
+          const statuses = new Map(threads.filter(t => t.channelId === channel.id).map(t => [t.threadId, t.status]));
+          for (const id of unreadThreads) {
+            const status = statuses.get(id) ?? '';
+            homeUnread.set(status, (homeUnread.get(status) ?? 0) + 1);
+          }
+        }
+        return { ...owned(await present(channel, sets), botList), unread, directUnread,
+          unreadThreads: unreadThreads.size, ...(channel.home && { homeUnread: [...homeUnread] }), mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
       }));
     },
     async hasBotHistory(builtInIds) {

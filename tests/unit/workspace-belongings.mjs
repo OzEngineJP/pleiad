@@ -132,8 +132,8 @@ export default async function (t) {
       await same(teamRoom.result.id, (c) => ({ channelId: c }), 'channels.read') && !JSON.stringify(readOutside).includes('TEAM-POST'));
     t.ok('channels.read: 同じ所の投稿は読める', JSON.stringify(await asTeam('channels.read', { channelId: teamRoom.result.id })).includes('TEAM-POST'));
     t.ok('channels.threads: channelId にほかの所のチャンネルを渡すと断る', await same(teamRoom.result.id, (c) => ({ channelId: c }), 'channels.threads'));
-    const threadsText = JSON.stringify(await asMe('channels.threads', { all: true }));
-    t.ok('channels.threads: 渡さない一覧（all）は、個人の所のチャンネルのスレッドだけ', !threadsText.includes(teamRoom.result.id) && threadsText.includes(meRoom.result.id), threadsText);
+    const threadsText = JSON.stringify(await asMe('channels.threads', { perChannel: 50 }));
+    t.ok('channels.threads: チャンネルを指定しない一覧は、個人の所のチャンネルのスレッドだけ', !threadsText.includes(teamRoom.result.id) && threadsText.includes(meRoom.result.id), threadsText);
     const searchText = JSON.stringify(await asMe('channels.search', { query: 'POST' }));
     t.ok('channels.search: 検索の結果にほかの所の投稿が混ざらない・channelId を渡すと断る',
       searchText.includes('ME-POST') && !searchText.includes('TEAM-POST') && await same(teamRoom.result.id, (c) => ({ channelId: c, query: 'POST' }), 'channels.search'));
@@ -589,14 +589,14 @@ export default async function (t) {
     await onMe('channels.post', { channelId: homeRoom.id, text: 'HOMEVISIBLETOKEN' });
     const homeListTeam = JSON.stringify(await onTeam('channels.list', {}));
     const homeListMe = JSON.stringify(await onMe('channels.list', {}));
-    const homeThreadsTeam = JSON.stringify(await onTeam('channels.threads', { all: true }));
-    const homeThreadsMe = JSON.stringify(await onMe('channels.threads', { all: true }));
+    const homeThreadsTeam = JSON.stringify(await onTeam('channels.threads', { perChannel: 50 }));
+    const homeThreadsMe = JSON.stringify(await onMe('channels.threads', { perChannel: 50 }));
     const homeSearchTeam = JSON.stringify(await onTeam('channels.search', { query: 'HOMEVISIBLETOKEN' }));
     const homeSearchMe = JSON.stringify(await onMe('channels.search', { query: 'HOMEVISIBLETOKEN' }));
     const aiHomeListTeam = JSON.stringify(await asTeam('channels.list', {}));
     const aiHomeListMe = JSON.stringify(await asMe('channels.list', {}));
-    const aiHomeThreadsTeam = JSON.stringify(await asTeam('channels.threads', { all: true }));
-    const aiHomeThreadsMe = JSON.stringify(await asMe('channels.threads', { all: true }));
+    const aiHomeThreadsTeam = JSON.stringify(await asTeam('channels.threads', { perChannel: 50 }));
+    const aiHomeThreadsMe = JSON.stringify(await asMe('channels.threads', { perChannel: 50 }));
     const aiHomeSearchTeam = JSON.stringify(await asTeam('channels.search', { query: 'HOMEVISIBLETOKEN' }));
     const aiHomeSearchMe = JSON.stringify(await asMe('channels.search', { query: 'HOMEVISIBLETOKEN' }));
     t.ok('人の画面も AI も: home は組織の一覧・索引・検索に出ず、個人では出る',
