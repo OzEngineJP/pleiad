@@ -30,6 +30,8 @@ try {
   const weekly = data.createPage({ title: '週次レビュー' });
   const listEnter = data.createPage({ title: '箇条書きEnter' });
   const listBackspace = data.createPage({ title: '箇条書きBackspace' });
+  // more pages than the page lists show at once (6): the last one is only found by typing a part of its name
+  for (const title of ['メモ甲', 'メモ乙', '最後の議事録']) data.createPage({ title });
   for (const page of [listEnter, listBackspace]) {
     data.editBlocks({ id: page.id, ifRevision: page.revision, edits: [{ type: 'insert', block: text('') }] });
   }
@@ -388,7 +390,13 @@ async function runDocs(page, body) {
   const blockOf = await empty.evaluate(element => element.closest('[data-wp-block]').dataset.wpBlock);
   const mine = page.locator(`[data-wp-block="${blockOf}"]`);
   const field = mine.locator('.wp-editable').first();
-  const clear = async () => { await field.focus(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); };
+  // Backspace in an empty paragraph removes the paragraph, so an empty one is left as it is
+  const clear = async () => {
+    await field.focus();
+    if (!await field.textContent()) return;
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Backspace');
+  };
   const headings = () => body.locator('h2').count();
 
   // Markdown の記号は打ったその場で効き、すぐ Ctrl+Z で打った文字に戻る
@@ -434,22 +442,81 @@ async function runDocs(page, body) {
   await dialog.getByRole('button', { name: 'リンクを外す' }).click();
   await mine.locator('a.wp-link').waitFor({ state: 'detached' });
 
+  // 入力欄が空のときもページの候補が出る。データベースも候補で、右に場所（親があれば親まで）を弱い色で出す
+  await clear();
+  await page.keyboard.type('参照先');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+K');
+  await dialog.getByPlaceholder('リンクを貼るか、ページを検索').waitFor();
+  assert.ok(await dialog.locator('.wp-pick-where').count() > 0);
+  await dialog.getByRole('textbox', { name: 'リンク' }).fill('案件');
+  await dialog.getByRole('button', { name: /案件管理/ }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: /案件管理/ }).locator('svg').count(), 1);
+  await dialog.getByRole('textbox', { name: 'リンク' }).fill('公開チェック');
+  assert.match(await dialog.getByRole('button', { name: /公開チェックリスト/ }).locator('.wp-pick-where').textContent(), / \/ 公開準備$/u);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
   // ページの参照: [[ で候補を出して差し込む
   await clear();
   await page.keyboard.type('[[公開');
   const picker = page.getByRole('listbox', { name: 'ページ', exact: true });
   await picker.waitFor();
-  await picker.getByRole('option', { name: '公開チェックリスト' }).click();
+  assert.match(await picker.getByRole('option', { name: /公開チェックリスト/ }).locator('.wp-pick-where').textContent(), / \/ 公開準備$/u);
+  await picker.getByRole('option', { name: /公開チェックリスト/ }).click();
   await mine.locator('.wp-page-ref[data-wp-page]').waitFor();
+  // ページの参照を選んで Ctrl+K: 「リンクを外す」で参照が文字に戻る
+  await field.focus();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+K');
+  await dialog.getByRole('button', { name: 'リンクを外す' }).click();
+  await mine.locator('.wp-page-ref').waitFor({ state: 'detached' });
 
   // スラッシュメニュー: 語の頭だけに合わせる。「/リンク」がある
   await clear();
   await page.keyboard.type('/リ');
   const menu = page.getByRole('listbox', { name: 'ブロックを追加' });
   await menu.getByRole('option', { name: /ページへのリンク/ }).waitFor();
+  // 行の高さは 1 行 30px
+  assert.equal(Math.round((await menu.getByRole('option').first().boundingBox()).height), 30);
   await page.keyboard.press('Backspace');
   await page.keyboard.type('ンク');
   await page.waitForFunction(() => !document.querySelector('[role=listbox] [role=option]'));
+  await clear();
+
+  // 「ページへのリンク」: 候補は先頭の 6 件だけだが、続けて打った文字で絞り込め、後ろのページも選べる
+  const pageLink = async () => {
+    await clear();
+    await page.keyboard.type('/リ');
+    await menu.getByRole('option', { name: /ページへのリンク/ }).click();
+    await picker.waitFor();
+  };
+  await pageLink();
+  assert.equal(await picker.getByRole('option', { name: '最後の議事録' }).count(), 0);
+  await page.keyboard.type('議事録');
+  await picker.getByRole('option', { name: '最後の議事録' }).waitFor();
+  assert.equal(await picker.getByRole('option').count(), 1);
+  await page.keyboard.press('Enter');
+  await mine.locator('.wp-page-ref[data-wp-page]').filter({ hasText: '最後の議事録' }).waitFor();
+  // Esc で閉じたときは、打った文字がそのまま残る
+  await pageLink();
+  await page.keyboard.type('メモ');
+  await picker.getByRole('option', { name: 'メモ甲' }).waitFor();
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'detached' });
+  assert.equal(await field.textContent(), 'メモ');
+  await clear();
+
+  // --- は区切り線になり、下に空の段落が足されてそこにカーソルが置かれる。取り消しは 1 歩
+  const rules = await body.locator('hr').count();
+  await page.keyboard.type('---');
+  await page.waitForFunction(count => document.querySelectorAll('.wp-blocks hr').length === count + 1, rules);
+  await page.keyboard.type('続き');
+  await page.waitForFunction(() => document.activeElement?.textContent === '続き' && !document.activeElement.closest('hr'));
+  await page.keyboard.press('Control+Z');
+  await page.keyboard.press('Control+Z');
+  await page.waitForFunction(count => document.querySelectorAll('.wp-blocks hr').length === count, rules);
+  assert.equal(await field.textContent(), '---');
   await clear();
 
   // 取っ手のメニューの並び。「種類を変える」の子のメニューは、置くか → で開く
@@ -458,11 +525,25 @@ async function runDocs(page, body) {
   await mine.hover();
   await mine.locator('.wp-block-handle').click();
   const actions = page.getByRole('dialog', { name: 'ブロックの操作' });
-  const labels = (await actions.getByRole('button').allInnerTexts()).map(label => label.replace(/Alt\+.$/, '').trim());
   // コメントは Plus のページにだけある（この試験のページは Plus）
-  assert.deepEqual(labels, ['種類を変える', '上へ移動', '下へ移動', '複製', 'コメントを追加', '削除']);
+  assert.deepEqual(await actions.locator('.wp-menu-label').allInnerTexts(), ['種類を変える', '複製', 'コメントを追加', '上へ移動', '下へ移動', '削除']);
+  assert.equal(await actions.getByRole('button').evaluateAll(buttons => buttons.every(button => button.querySelector('svg'))), true);
+  assert.equal(await actions.locator('.wp-menu-current').textContent(), 'テキスト');
+  assert.equal(await actions.getByRole('button', { name: '削除' }).evaluate(button => getComputedStyle(button).color !== getComputedStyle(button.parentElement).color), true);
+  // 置いただけでは小さな窓の最初の項目にキーボードは移らない。→ で開いたときだけ移る
+  const kinds = page.getByRole('dialog', { name: '種類を変える' });
+  await actions.getByRole('button', { name: '種類を変える' }).hover();
+  await kinds.waitFor();
+  assert.equal(await kinds.evaluate(element => element.contains(document.activeElement)), false);
   await actions.getByRole('button', { name: '種類を変える' }).press('ArrowRight');
-  await page.getByRole('dialog', { name: '種類を変える' }).getByRole('button', { name: '見出し 1' }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent === 'テキスト');
+  await kinds.getByRole('button', { name: '見出し 1' }).click();
   await mine.getByRole('heading', { level: 1 }).waitFor();
   assert.equal(await mine.getByRole('heading', { level: 1 }).textContent(), '見出しにする');
+  // 種類を変えるのも 1 歩の取り消し・やり直し
+  await page.keyboard.press('Control+Z');
+  await mine.getByRole('heading', { level: 1 }).waitFor({ state: 'detached' });
+  assert.equal(await mine.locator('.wp-editable').first().textContent(), '見出しにする');
+  await page.keyboard.press('Control+Shift+Z');
+  await mine.getByRole('heading', { level: 1 }).waitFor();
 }
