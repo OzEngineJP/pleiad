@@ -273,8 +273,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     }
     paintControls();
     paintList();
-    // 狭い画面では移動すると検索シートが閉じる。入力中は先頭の一致を選ぶだけにする。
-    if (select && total && !narrow.matches) selectHit(0);
+    if (select && total) selectHit(0);
     requestAnimationFrame(() => {
       if (ticket !== serial || !list.clientHeight) return;
       if (list.scrollHeight - list.clientHeight < (list.firstElementChild?.offsetHeight ?? 1)) void pageMore(false);
@@ -287,7 +286,6 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   function jumpRemote(entry, index) {
     const pane = panes.get(log);
     if (!pane || !entry) return;
-    if (narrow.matches) close();
     void pane.jump({ ...entry, scroll(row, target) {
       build();
       clearMarks();
@@ -553,7 +551,12 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     const row = event.target.closest('.toc-row');
     if (remote && row) {
       const e = remote.rows[Number(row.dataset.id)];
-      if (e) { hitIndex = e.hitStart; paintCount(); jumpRemote(e, hitIndex); }
+      if (e) {
+        hitIndex = e.hitStart;
+        paintCount();
+        if (narrow.matches) close();
+        jumpRemote(e, hitIndex);
+      }
       return;
     }
     if (row) go(entries[Number(row.dataset.id)]);

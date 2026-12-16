@@ -673,11 +673,16 @@ export function createClientWorkSupport(dependencies) {
       const id = card.dataset.taskId, key = `t:${id}`;
       // 読み足した本文の札は、委譲一覧の初回の範囲にないことがある。
       // 一覧の先頭に選択が移る前に、押された子だけを取得する。
-      if (!backgroundItems(scope).some(item => item.key === key)) {
+      const hasTask = () => backgroundItems(scope).some(item => item.key === key);
+      if (!hasTask()) {
         const owner = ctx?.sessionId ?? dependencies.state.current;
         button.disabled = true;
         try {
           await dependencies.taskIndex.forScope(scope).fetch([id], { roots: [owner] });
+          if (!hasTask()) throw new Error(t('dialog.work.notFound'));
+        } catch (e) {
+          dependencies.cardNote(card, t('dialog.work.openFailed', { error: e.message }));
+          return;
         } finally { button.disabled = false; }
         if (!card.isConnected || card.dataset.taskId !== id) return;
       }
