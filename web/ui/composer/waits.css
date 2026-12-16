@@ -31,7 +31,7 @@
 .wr{min-height:0;overflow:hidden;display:flex;align-items:center;gap:2px;border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
 .wr:hover{background:var(--surface-hover)}
 .wmain{flex:1;min-width:0;display:flex;align-items:flex-start;gap:8px;padding:7px 4px 7px 6px;border:0;border-radius:var(--r-m);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.wmain:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.wmain:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .waits-list .nk{width:16px;flex:none;text-align:center;color:var(--ink-mark);font-size:var(--fs-meta);line-height:calc(var(--fs-body) * 1.45)}
 .waits-list .nb{min-width:0;flex:1;display:flex;flex-direction:column}
 .waits-list .nt{font-size:var(--fs-body);font-weight:500;line-height:1.45;color:var(--ink-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -89,5 +89,5 @@
   .wbar .mk.pop,.wn .old,.wn .new,.waits-list .ns,.wd .ns{animation:none}
   .wn .old{opacity:0}
   .wrow,.wbar .cv{transition:none}
-  .md-ref-pv .md-att-up.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}
+  .md-ref-pv .md-att-up.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
 }
