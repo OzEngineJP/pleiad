@@ -14,6 +14,7 @@ import * as store from "./store.mjs";
 import { writeAtomic } from "./atomic-file.mjs";
 import { splitLeadingNotes } from "./system-messages.mjs";
 import { cleanBundle, entryName, htmlOnlyBundle } from "./viz-bundle.mjs";
+import { cleanFile } from './present-file.mjs';
 import { inputSig } from "../web/history-sync.mjs";
 import { storedWorkspace } from '../web/workspace-key.mjs';
 
@@ -23,6 +24,7 @@ const PRESENT_DIR = path.join(store.dataDir, "presents");
 const MAX_INLINE_BYTES = 8 * 1024 * 1024;
 
 /** プロフィールを切り替えた行の中身。決まった項目だけを、長さをそろえて残す */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const shortText = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
 const chromeProfileLine = (value) => ({
   browser: value?.browser === 'edge' ? 'edge' : 'chrome', dir: shortText(value?.dir, 64), name: shortText(value?.name, 100), agent: shortText(value?.agent, 100),
@@ -188,6 +190,7 @@ export async function recordPresent(sessionId, payload) {
   // 返答の下の変更の行（kind: 'git'）は、記録をやめた。誰かが渡しても残さない
   if (payload.kind === 'git') return null;
 
+  const original = cleanFile(payload.file);
   const record = {
     // worktree で始めた印の行は、渡された時刻の並びで会話に出る
     at: payload.kind === 'worktree' && typeof payload.at === 'string' ? payload.at : new Date().toISOString(),
@@ -196,8 +199,12 @@ export async function recordPresent(sessionId, payload) {
     // 添付の caption は日本語の文のまま残し、画面はキーで今の言語に訳す（core/server.mjs presentAttachments・web/saved-text.mjs）
     ...(payload.captionKey ? { captionKey: payload.captionKey, captionParams: payload.captionParams ?? null } : {}),
     path: payload.path ?? null,
-    // id は可視化を後から指すため（隔離の origin の束・ファイルのページの一覧）。以前の記録は at で指す
-    ...(payload.kind === 'visualization' ? { id: crypto.randomUUID(), mode: payload.mode, error: payload.error, reference: payload.reference } : {}),
+    // id は提示を後から指すため（隔離の origin の束・ファイルのページの一覧・原本の配信 /present-body?id）。可視化と原本の情報を持つ提示に付ける。以前の記録は at で指す。
+    // 記録の前にイベントを流す提示（人の添付）は、先に決めた id をそのまま使う（ライブのイベントと記録で同じ id）
+    ...(payload.kind === 'visualization' || original ? { id: original && UUID.test(payload.id ?? '') ? payload.id : crypto.randomUUID() } : {}),
+    ...(payload.kind === 'visualization' ? { mode: payload.mode, error: payload.error, reference: payload.reference } : {}),
+    // 原本の情報（core/present-file.mjs）。本文は載せず、画面は id で原本を範囲で取る
+    ...(original ? { file: original } : {}),
     // 可視化の束（core/visualize.mjs が載せる）。隔離の origin が /viz/<hash>/ で配る
     ...(payload.kind === 'visualization' && cleanBundle(payload.bundle) ? { bundle: cleanBundle(payload.bundle) } : {}),
     // 誰が置いたか。人間の添付と AI の提示は同じ流れに並ぶので、履歴でも区別できるようにする
@@ -290,6 +297,17 @@ export async function findPresentBody(sessionId, backend, { i, at, field }) {
   if (!at) return null;
   const found = presents.find(p => p?.at === at && body(p) !== null);
   return found ? body(found) : null;
+}
+
+/**
+ * 会話に保存された提示のうち、原本の情報（file）を持つものを id で 1 つ探す（画面が /present-body?id で原本を取りに行く）。
+ * 会話の記録に載っている id だけを採る（原本のハッシュだけでは読めない）
+ */
+export async function findPresentFile(sessionId, backend, id) {
+  if (!sessionId || typeof id !== 'string' || !id) return null;
+  const presents = shownPresents(backend?.getPresents ? await backend.getPresents(sessionId) : await readPresents(sessionId));
+  const found = presents.find(p => p?.id === id && cleanFile(p.file));
+  return found ? { ...found, file: cleanFile(found.file) } : null;
 }
 
 /**

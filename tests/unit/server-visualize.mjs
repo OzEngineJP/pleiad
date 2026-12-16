@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { VISUALIZE_START as S, VISUALIZE_END as E } from '../../web/visualize-reference.mjs';
@@ -18,23 +19,63 @@ export default async function(t) {
     await fs.writeFile(file,'<input type="range"><p>first</p>');
     const id = (await c.cmd('newSession',{backend:'codex',cwd})).sessionId;
     const prompt = `\n${S}${JSON.stringify({path:file,mode:'wide'})}${E}`;
+    const auth = { headers:{ cookie:`pleiad_token=${server.token}` } };
+    // 原本（本文）は記録とイベントに載せず、/present-body?sessionId&id で取る
+    const original = (session, presentId, headers = {}, method = 'GET') => fetch(`http://127.0.0.1:${server.port}/present-body?${new URLSearchParams({ sessionId:session, id:presentId })}`,
+      { method, headers:{ ...auth.headers, ...headers } });
     const first = await c.runTurn({sessionId:id,prompt});
     const events = first.events.filter(e=>e.type==='present');
     assert.equal(events.length,1); assert.equal(events[0].sessionId,id);
-    assert.equal(events[0].kind,'visualization'); assert(events[0].content.includes('first'));
+    assert.equal(events[0].kind,'visualization'); assert(!('content' in events[0]));
+    assert.equal(events[0].file?.store,'blob'); assert.equal(events[0].file.type,'html'); assert.equal(events[0].file.size,32);
+    assert((await (await original(id, events[0].id)).text()).includes('first'), 'ライブのイベントの id で原本が取れる');
     assert(first.events.indexOf(events[0]) < first.events.findIndex(e=>e.type==='turnEnd'));
     await fs.writeFile(file,'<p>second</p>');
     const second = await c.runTurn({sessionId:id,prompt});
-    assert(second.events.some(e=>e.kind==='visualization'&&e.content==='<p>second</p>'));
+    const secondEvent = second.events.find(e=>e.kind==='visualization');
+    assert.equal(await (await original(id, secondEvent.id)).text(), '<p>second</p>');
     await fs.unlink(file);
     const saved = await c.cmd('loadSession',{sessionId:id});
-    assert.equal(saved.presents.length,2); assert(saved.presents[0].content.includes('first'));
+    assert.equal(saved.presents.length,2); assert(!('content' in saved.presents[0]));
+    assert((await (await original(id, saved.presents[0].id)).text()).includes('first'));
     assert.equal(saved.presents[1].mode,'wide');
-    t.ok('作業場所外の HTML を会話に配信し、再開・削除後も各版を保存',true);
+    t.ok('作業場所外の HTML を会話に配信し、再開・削除後も各版を保存（記録とイベントは原本の情報だけ）',true);
+
+    // 原本の配信: 範囲（206）・範囲の外（416）・If-Range の不一致（200 で全体）・HEAD・別の会話と認証の無い要求は断る
+    {
+      const presentId = saved.presents[0].id, etag = `"${saved.presents[0].file.sha256}"`;
+      const whole = await original(id, presentId);
+      const ranged = await original(id, presentId, { range:'bytes=0-5' });
+      const tail = await original(id, presentId, { range:'bytes=-6' });
+      const outside = await original(id, presentId, { range:'bytes=9999-' });
+      const stale = await original(id, presentId, { range:'bytes=0-5', 'if-range':'"0000"' });
+      const fresh = await original(id, presentId, { range:'bytes=0-5', 'if-range':etag });
+      const head = await original(id, presentId, {}, 'HEAD');
+      const cached = await original(id, presentId, { 'if-none-match':etag });
+      assert(whole.status === 200 && whole.headers.get('etag') === etag && whole.headers.get('accept-ranges') === 'bytes'
+        && whole.headers.get('content-length') === '32' && whole.headers.get('x-content-type-options') === 'nosniff');
+      assert(ranged.status === 206 && ranged.headers.get('content-range') === 'bytes 0-5/32' && (await ranged.text()) === '<input');
+      assert(tail.status === 206 && tail.headers.get('content-range') === 'bytes 26-31/32');
+      assert(outside.status === 416 && outside.headers.get('content-range') === 'bytes */32');
+      assert(stale.status === 200 && (await stale.text()).length === 32, 'If-Range が合わなければ全体を 200 で返す（版を混ぜない）');
+      assert(fresh.status === 206);
+      assert(head.status === 200 && head.headers.get('content-length') === '32' && (await head.text()) === '');
+      assert.equal(cached.status, 304);
+      const other = (await c.cmd('newSession', { backend:'codex', cwd })).sessionId;
+      const otherSession = await original(other, presentId);
+      const noAuth = await fetch(`http://127.0.0.1:${server.port}/present-body?${new URLSearchParams({ sessionId:id, id:presentId })}`);
+      const unknown = await original(id, crypto.randomUUID());
+      const notId = await original(id, '../x');
+      assert.equal(otherSession.status, 404, '別の会話からは同じ id でも読めない');
+      assert.equal(noAuth.status, 401);
+      assert.equal(unknown.status, 404); assert.equal(notId.status, 400);
+      const download = await fetch(`http://127.0.0.1:${server.port}/present-body?${new URLSearchParams({ sessionId:id, id:presentId, download:'1' })}`, auth);
+      assert(/^attachment;/.test(download.headers.get('content-disposition') ?? ''), download.headers.get('content-disposition'));
+      t.ok('原本は範囲で配り（206・416・If-Range の不一致は 200・HEAD・304）、会話の記録にある id だけを認証つきで返す', true);
+    }
 
     // 「ブラウザーで開く」は隔離の origin の束（/viz/<hash>/）を開く。内蔵ブラウザー向けの写し（/visualization-snapshot・openVisualization）は無くした
     assert(saved.presents[0].id, '新しい可視化の記録は id を持つ');
-    const auth = { headers:{ cookie:`pleiad_token=${server.token}` } };
     const retired = await fetch(`http://127.0.0.1:${server.port}/visualization-snapshot?sessionId=${id}&id=${saved.presents[0].id}`, auth);
     assert.notEqual(retired.status, 200, '写しの口は無い');
     await assert.rejects(c.cmd('openVisualization', { sessionId:id, id:saved.presents[0].id }), '写しを開くコマンドは無い');

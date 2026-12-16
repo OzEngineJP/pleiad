@@ -1081,6 +1081,76 @@ test('presented content waits for visibility, retries a failed fetch, and stops 
   }
 });
 
+test('many large originals stay as a name, a size and buttons, fetching no body until one is pressed', async () => {
+  // jsdom has no IntersectionObserver: every card counts as visible at once (web/present-lazy.mjs whenNear)
+  const fetchBody = vi.fn(async () => new Response('Shown source'));
+  vi.stubGlobal('fetch', fetchBody);
+  const sha256 = 'a'.repeat(64);
+  const original = (n: number, kind: string, file: Record<string, unknown>) => ({
+    id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, kind, caption: `Large ${n}`, path: `D:/work/large-${n}`,
+    lazy: { sessionId: 'present-test' }, by: 'human',
+    file: { name: `large-${n}`, sha256, store: 'upload', mtimeMs: 1, ...file },
+  });
+  const clickLink = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+  const large = [
+    ...Array.from({ length: 8 }, (_, n) => original(n, 'image', { type: 'image', mime: 'image/png', size: 400_000_000, pixels: { width: 20000, height: 20000 } })),
+    ...Array.from({ length: 8 }, (_, n) => original(10 + n, 'text', { type: 'text', mime: 'text/plain', size: 9 * 1024 * 1024 })),
+    original(30, 'visualization', { type: 'html', mime: 'text/html', size: 500_000_001, store: 'path', tooLarge: true }),
+    original(31, 'file', { type: 'pdf', mime: 'application/pdf', size: 499_999_999, store: 'path' }),
+  ];
+  try {
+    const views = large.map(event => render(<PresentContents event={event} card={document.createElement('figure')} />));
+    expect(fetchBody).not.toHaveBeenCalled();
+    expect(document.querySelectorAll('img[src], iframe').length).toBe(0);
+    expect(views[0].container.textContent).toContain('large-0');
+    expect(views[0].container.textContent).toContain('400 MB');
+    // Over the limit is rounded up, so 500,000,001 bytes never reads as the 500 MB limit itself
+    expect(views[16].container.textContent).toContain('500.1 MB');
+    expect(within(views[16].container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
+    expect(within(views[16].container).getByRole('button', { name: t('timeline.present.save') })).toBeTruthy();
+    // A PDF is not drawn as text in the timeline: no show button, only the save button
+    expect(within(views[17].container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
+    // Save starts the browser download of the original (shared download() in web/file-actions.mjs), fetching nothing itself
+    const saved: { href: string | null, name: string, inPage: boolean }[] = [];
+    clickLink.mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push({ href: this.getAttribute('href'), name: this.download, inPage: document.body.contains(this) });
+    });
+    fireEvent.click(within(views[16].container).getByRole('button', { name: t('timeline.present.save') }));
+    await waitFor(() => expect(saved).toEqual([{
+      href: `/local-file?${new URLSearchParams({ path: 'D:/work/large-30', download: '1', sessionId: 'present-test' })}`, name: 'large-30', inPage: true,
+    }]));
+    expect(document.querySelectorAll('a[download]').length).toBe(0);
+    expect(fetchBody).not.toHaveBeenCalled();
+
+    fireEvent.click(within(views[8].container).getByRole('button', { name: t('timeline.present.show') }));
+    await within(views[8].container).findByText('Shown source');
+    expect(fetchBody).toHaveBeenCalledTimes(1);
+    expect(String((fetchBody.mock.calls[0] as unknown[])[0])).toBe(`/present-body?sessionId=present-test&id=${large[8].id}`);
+    fireEvent.click(within(views[0].container).getByRole('button', { name: t('timeline.present.show') }));
+    await waitFor(() => expect(views[0].container.querySelector('img')?.getAttribute('src'))
+      .toBe(`/present-body?sessionId=present-test&id=${large[0].id}`));
+    expect(document.querySelectorAll('img[src]').length).toBe(1);
+    expect(fetchBody).toHaveBeenCalledTimes(1);
+
+    // Small originals keep the previous look: a text original is read as text, a binary host file is the omitted note
+    const small = render(<PresentContents event={original(40, 'text', { type: 'text', mime: 'text/plain', size: 64 })}
+      card={document.createElement('figure')} />);
+    await small.findByText('Shown source');
+    const binary = render(<PresentContents event={original(41, 'file', { type: 'other', mime: 'application/zip', size: 64, store: 'path' })}
+      card={document.createElement('figure')} />);
+    expect(binary.getByText(t('timeline.present.truncated'))).toBeTruthy();
+    // A large attachment whose record keeps the text excerpt shows the excerpt as before, without a button or a fetch
+    const excerpt = render(<PresentContents event={{ ...original(42, 'file', { type: 'text', mime: 'text/plain', size: 400_000_000 }), content: 'Kept excerpt' }}
+      card={document.createElement('figure')} />);
+    await excerpt.findByText('Kept excerpt');
+    expect(within(excerpt.container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
+    expect(fetchBody).toHaveBeenCalledTimes(2);
+  } finally {
+    clickLink.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 test('tool log selects the input tab with the keyboard and shows the raw request', () => {
   const select = vi.fn(), requestInput = vi.fn();
   const view = render(<ToolLog tool="Read" open toggle={vi.fn()} headline="Read file"

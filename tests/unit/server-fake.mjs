@@ -5,6 +5,7 @@
 // 「server.mjs がバックエンド非依存になっているか」自体がこのテストで担保される。
 //
 // v1 では server.mjs のロジックに触れる手段が e2e（本物の LLM）しか無かった。
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,11 @@ import { restartMode } from '../lib/restart.mjs';
 
 export const name = "server-fake";
 export const title = "サーバ全体が LLM 無しで往復する";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+/** 原本の情報（present の file）の鍵を並べたもの。中身や知らない鍵が増えたら一致しない */
+const keysOf = (o) => Object.keys(o ?? {}).sort().join(",");
 
 /** そのターンで流れた本文（text.delta の積み上げ）。web が組み立てるものと同じ。 */
 const textOf = (turn) => turn.events.filter((e) => e.type === "text.delta").map((e) => e.text).join("");
@@ -126,7 +132,8 @@ export default async function (t) {
       tool.events.some((e) => e.type === "tool.result" && e.text === "hi"));
 
     // ---- 添付。置いただけでは会話に出ず、送信（runTurn の attachments）で present として載る
-    const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+    const pngBytes = Buffer.from("89504e470d0a1a0a", "hex");
+    const png = pngBytes.toString("base64");
     const m0 = c.mark();
     const up = await c.cmd("attachFile", { sessionId: sid, name: "shot.png", mime: "image/png", data: png });
     t.ok("attachFile は置き場のパスを返す", typeof up.path === "string" && up.kind === "image", JSON.stringify(up));
@@ -136,21 +143,38 @@ export default async function (t) {
       { ms: 20_000 },
     );
     const pres = sent.events.find((e) => e.type === "present");
-    t.ok("送信で present がそのセッションに出る", pres?.sessionId === sid && pres?.kind === "image" && pres?.by === "human"
-      && String(pres?.dataUri ?? "").startsWith("data:image/png;base64,"), JSON.stringify(pres && { kind: pres.kind, by: pres.by }));
-    t.ok("present は履歴に残る",
-      (await c.cmd("loadSession", { sessionId: sid })).presents.some((p) => p.path === up.path));
+    t.ok("送信で present がそのセッションに出る", pres?.sessionId === sid && pres?.kind === "image" && pres?.by === "human",
+      JSON.stringify(pres && { sameSession: pres.sessionId === sid, kind: pres.kind, by: pres.by }));
+    // 中身（data URL）は載せず、原本の情報（file。core/present-file.mjs）と提示の id だけ。原本は /present-body?sessionId&id で読む
+    t.ok("端末から送った画像の present は中身を載せず、原本の情報と id だけを持つ",
+      pres?.dataUri === undefined && pres?.content === undefined && pres?.truncated === undefined && UUID.test(pres?.id ?? "")
+        && keysOf(pres?.file) === "mime,mtimeMs,name,sha256,size,store,type" && pres.file.name === "shot.png" && pres.file.mime === "image/png"
+        && pres.file.type === "image" && pres.file.size === 8 && pres.file.store === "upload" && pres.file.sha256 === sha256(pngBytes)
+        && Number.isFinite(pres.file.mtimeMs), JSON.stringify(pres));
+    const body = UUID.test(pres?.id ?? "")
+      ? await fetch(`http://127.0.0.1:${server.port}/present-body?${new URLSearchParams({ sessionId: sid, id: pres.id })}`, { headers: { cookie: `pleiad_token=${server.token}` } })
+      : null;
+    t.ok("端末から送った画像の原本は present の id で同じバイトが読める",
+      body?.status === 200 && Buffer.from(await body.arrayBuffer()).equals(pngBytes), String(body?.status ?? "(id なし)"));
+    t.ok("present は履歴に残る（中身は載せず、原本の情報と同じ id で）",
+      (await c.cmd("loadSession", { sessionId: sid })).presents.some((p) => p.path === up.path && p.id === pres?.id
+        && p.file?.sha256 === sha256(pngBytes) && p.dataUri === undefined && p.content === undefined));
     t.ok("端末から送った添付の present は出どころ device と大きさを持つ", pres?.origin === "device" && pres?.size === 8, JSON.stringify({ origin: pres?.origin, size: pres?.size }));
     // ホストのファイルをパスのまま渡した添付: 読み取りの検査は /local-file と同じ。中身は載せず、パス・出どころ・大きさだけ
     const hostFile = path.join(ROOT, "package.json");
     const m1 = c.mark();
     const hosted = await c.runTurn({ prompt: "echo:x", sessionId: sid, cwd: ROOT, attachments: [{ path: hostFile, name: "package.json", mime: "" }] }, { ms: 20_000 });
     const hp = hosted.events.find((e) => e.type === "present");
+    // 原本の情報（file）は今のファイルの名前・種類・大きさ・更新時刻だけ（ハッシュも中身も持たない。画面は /local-file?path で読む）
     t.ok("ホストのファイルは中身を載せず、パス・出どころ host・大きさだけの present になる",
-      hp?.by === "human" && hp?.kind === "file" && hp?.path === hostFile && hp?.origin === "host" && hp?.size > 0 && hp?.truncated === true
-        && hp?.content === undefined && hp?.dataUri === undefined, JSON.stringify(hp));
+      hp?.by === "human" && hp?.kind === "file" && hp?.path === hostFile && hp?.origin === "host" && hp?.size > 0
+        && hp?.content === undefined && hp?.dataUri === undefined && hp?.truncated === undefined && UUID.test(hp?.id ?? "")
+        && keysOf(hp?.file) === "mime,mtimeMs,name,size,store,type" && hp.file.store === "path" && hp.file.name === "package.json"
+        && hp.file.mime === "application/json" && hp.file.type === "code" && hp.file.size === hp.size && Number.isFinite(hp.file.mtimeMs),
+      JSON.stringify(hp));
     t.ok("ホストのファイルの present は履歴に出どころと大きさを残す",
-      (await c.cmd("loadSession", { sessionId: sid })).presents.some((p) => p.path === hostFile && p.origin === "host" && p.size > 0));
+      (await c.cmd("loadSession", { sessionId: sid })).presents.some((p) => p.path === hostFile && p.origin === "host" && p.size > 0
+        && p.file?.store === "path" && p.content === undefined && p.dataUri === undefined));
     const m2 = c.mark();
     await c.runTurn({ prompt: "echo:x", sessionId: sid, cwd: ROOT, attachments: [{ path: path.join(ROOT, "no-such-file.zzz"), name: "x", mime: "" }, { path: "\\\\server\\share\\x.txt", name: "x", mime: "" }] }, { ms: 20_000 });
     t.ok("無いファイル・UNC パスは載せない", !c.since(m2).some((e) => e.type === "present") && !c.since(m1).some((e) => e.type === "present" && e.path !== hostFile));
@@ -165,7 +189,9 @@ export default async function (t) {
       const cased = lowered === up.path ? uppered : lowered;
       const viaCase = await c.runTurn({ prompt: "echo:x", sessionId: sid, cwd: ROOT, attachments: [{ path: cased, name: "shot.png", mime: "image/png" }] }, { ms: 20_000 });
       const pc = viaCase.events.find((e) => e.type === "present");
-      t.ok("Windows はドライブの大小が違っても置き場の中（端末から送ったもの）として扱う", pc?.origin === "device" && String(pc?.dataUri ?? "").startsWith("data:image/png"), JSON.stringify({ origin: pc?.origin, path: pc?.path }));
+      t.ok("Windows はドライブの大小が違っても置き場の中（端末から送ったもの）として扱う",
+        pc?.origin === "device" && pc?.file?.store === "upload" && pc?.file?.sha256 === sha256(pngBytes) && pc?.dataUri === undefined,
+        JSON.stringify({ origin: pc?.origin, path: pc?.path, file: pc?.file }));
     } else t.ok("置き場のパスの大小を区別しない判定は Windows だけ（skip）", true);
     // データ置き場の中（uploads の外。pleiad.db など）と、置き場へのジャンクション・シンボリックリンクは、載せない（/local-file と同じ検査）
     const dataDir = path.join(scratch, "data");
