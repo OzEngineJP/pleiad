@@ -215,7 +215,7 @@ export default async function (t) {
       const srcOf = (n) => fs.readFileSync(path.join(ROOT, "tests", "unit", all.doc.suites.find((x) => x.name === n).file.replace(/^.*\//, "")), "utf8");
       const snapNames = names.filter((n) => extractSuiteTraits(srcOf(n)).includes("snapshot"));
       t.ok("snapshot の性質: 操作の一覧の写し・止まったクラウドの写し・指示の写しと比べる suite が入る",
-        ["ops-surface", "stopped-ops", "instruction-snapshot", "stopped-read-samples"].every((n) => snapNames.includes(n)), snapNames.join(","));
+        ["ops-surface", "stopped-ops", "instruction-snapshot"].every((n) => snapNames.includes(n)), snapNames.join(","));
       t.ok("snapshot の性質: 写しを作っているだけの suite（harness-audit の偽の木）や無関係の suite は入らない", !snapNames.includes("harness-audit") && !snapNames.includes("runner-contract"), snapNames.join(","));
       const both = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => list(["--shard", `${k}/6`, "--also", "desktop-main,snapshot"])));
       const snapOnly = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => list(["--shard", `${k}/6`, "--also", "snapshot"])));

@@ -1,21 +1,146 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withChannel } from '../lib/channels-page.mjs';
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
-import { buildSamples } from './stopped-read-samples.mjs';
 import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
 import { parseCliArgs } from '../../core/stopped-read/cli.mjs';
 import { readAgentHistory, historyMessages } from '../../core/backends/pleiad-agent.mjs';
-import { acquire, conversationTable, sessionTable } from '../../core/db.mjs';
+import { acquire, conversationTable, createDb, dbPath, sessionTable } from '../../core/db.mjs';
 import { conversationScope } from '../../core/conversations.mjs';
 import { DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
+import { createChannelService } from '../../core/channels/service.mjs';
+import { createBotService } from '../../core/bots/service.mjs';
 import { sanitizeBotRow, sanitizeChannelRow } from '../../core/stopped-read/sanitize.mjs';
+
+const OWNER = 'u_owner', ALICE = 'u_alice', BOB = 'u_bob', CARL = 'u_carl', DAN = 'u_dan';
+const ORG_A = 'org_a', ORG_B = 'org_b';
+// 組織の名簿（Plus の cardRoster。channels.people の candidates・名前に使う）
+const ROSTERS = {
+  [ORG_A]: [{ uid: OWNER, role: 'owner', name: 'Owner' }, { uid: ALICE, role: 'member', name: 'Alice' }, { uid: BOB, role: 'member', name: 'Bob' }, { uid: CARL, role: 'member', name: 'Carl' }],
+  [ORG_B]: [{ uid: OWNER, role: 'owner', name: 'Owner' }, { uid: DAN, role: 'member', name: 'Dan' }],
+};
+// 読む人。owner はホストのオーナーか（Plus の stopped-read の owner）。workspaceId は見ているワークスペース（個人は null）
+const READERS = [
+  { id: 'owner@org_a', uid: OWNER, owner: true, workspaceId: ORG_A },
+  { id: 'owner@personal', uid: OWNER, owner: true, workspaceId: null },
+  { id: 'owner@org_b', uid: OWNER, owner: true, workspaceId: ORG_B },
+  { id: 'alice@org_a', uid: ALICE, owner: false, workspaceId: ORG_A },
+  { id: 'bob@org_a', uid: BOB, owner: false, workspaceId: ORG_A },
+  { id: 'carl@org_a', uid: CARL, owner: false, workspaceId: ORG_A },
+  { id: 'dan@org_b', uid: DAN, owner: false, workspaceId: ORG_B },
+];
+
+/** 本物の保存・op で世界を作り、読む人ごとの実行中の答えを取る。停止中リーダーは同じ保存データを読む */
+async function withStoppedReadWorld(check) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-world-'));
+  // 初期設定を 1 秒目とし、進捗表示などの Date.now() では世界の時計を進めない。
+  let clock = Date.UTC(2026, 0, 1, 0, 0, 1);
+  const now = () => (clock += 1000);
+  let channels = null;
+  try {
+    const dataDir = path.join(tmp, 'data');
+    await fs.mkdir(path.join(dataDir, 'channels'), { recursive: true });
+    const botsRef = { service: null };
+    channels = createChannelService({ dir: path.join(dataDir, 'channels'), now, ownerUid: () => OWNER, listBots: async () => botsRef.service.list() });
+    const enablement = { requireEnabled: async () => {}, load: async () => ({ enabled: true }) };
+    const host = {
+      getBackend: () => ({ modes: () => ({ default: { label: 'Default' } }), traits: {} }), listBackends: () => [{ id: 'fake' }],
+      store: { getPrefs: async () => ({}) }, botEnablement: enablement, currentLocale: () => 'ja',
+    };
+    const bots = botsRef.service = createBotService({ dataDir, channels, host, now });
+    await channels.start();
+    await bots.start();
+
+    const human = { by: 'human', via: 'ui' };
+    const ctxOf = ({ uid, workspaceId }) => ({
+      locale: 'ja', channels, bots, botEnablement: enablement, actor: human, principal: human, actorUid: uid, actorWorkspaceId: workspaceId,
+      ownerUid: () => OWNER, sharedHost: true, directory: async (ws) => ROSTERS[ws] ?? null,
+    });
+    const call = (opId, ctx, args = {}) => registry.get(opId).handler(ctx, args);
+    const as = (uid, workspaceId) => ctxOf({ uid, workspaceId });
+
+    // ---- 世界（本物の op で作る）
+    const aliases = new Map();
+    const alias = (id, label) => { aliases.set(id, label); return id; };
+    const bot = async (label, ctx, input) => { const b = await call('bots.create', ctx, { backend: 'fake', ...input }); alias(b.id, `b_${label}`); if (b.dmChannelId) alias(b.dmChannelId, `c_dm_${label}`); return b; };
+    const owl = await bot('owl', as(OWNER, ORG_A), { name: 'Owl' });            // 組織 A の bot（オーナーが作った）
+    const fox = await bot('fox', as(ALICE, ORG_A), { name: 'Fox' });            // 組織 A の bot（メンバーの Alice が作った。その DM は Alice のもの）
+    await bot('bee', as(OWNER, ORG_B), { name: 'Bee' });                        // 組織 B の bot
+    await bot('cat', as(OWNER, null), { name: 'Cat' });                         // 個人の bot
+    await bot('dove', as(DAN, ORG_B), { name: 'Dove' });                        // 組織 B の bot（メンバーの Dan が作った）
+    alias((await bots.ensurePlain()).id, 'b_plain');                            // 組み込みの bot（全員に）
+    const channel = async (label, ctx, input) => { const c = await call('channels.create', ctx, input); alias(c.id, `c_${label}`); return c; };
+    await channel('general', as(OWNER, ORG_A), { name: 'general', purpose: 'everyone', members: [owl.id] });   // オーナーが作った（people の欄なし）
+    await channel('alpha', as(ALICE, ORG_A), { name: 'alpha', members: [fox.id] });                           // Alice が作った（people = Alice）
+    // 招待時刻（addedAt）は op が Date.now() を直接読む。招待ごとに一度だけ進め、処理中は固定する。
+    const invite = async (ctx, channelId, people) => {
+      const realNow = Date.now;
+      const at = now();
+      Date.now = () => at;
+      try { await call('channels.update', ctx, { channelId, people }); }
+      finally { Date.now = realNow; }
+    };
+    const beta = await channel('beta', as(OWNER, ORG_A), { name: 'beta' });
+    await invite(as(OWNER, ORG_A), beta.id, [BOB]);                                                          // オーナーのチャンネルへ Bob を招く
+    const shared = await channel('shared', as(ALICE, ORG_A), { name: 'shared' });
+    await invite(as(ALICE, ORG_A), shared.id, [ALICE, BOB]);                                                 // Alice のチャンネルへ Bob を招く
+    const old = await channel('old', as(OWNER, ORG_A), { name: 'old' });
+    await call('channels.archive', as(OWNER, ORG_A), { channelId: old.id, on: true });                         // しまったチャンネル
+    const direct = await call('channels.direct', as(ALICE, ORG_A), { uid: BOB });                              // Alice と Bob の 1 対 1
+    alias(direct.id, 'c_direct_alice_bob');
+    const hub = await channel('hub', as(OWNER, ORG_B), { name: 'hub' });
+    await invite(as(OWNER, ORG_B), hub.id, [DAN]);
+    await channel('notes', as(OWNER, null), { name: 'notes' });                                                 // 個人のチャンネル
+    alias((await channels.ensureHome()).id, 'c_home');                                                          // 一時チャット
+
+    const channelIds = (await channels.list({})).map((c) => c.id);
+
+    // ---- 読む人ごとの答え（本物の関所 createFixedScopeNarrow を通す。Plus が動いているホストを呼ぶときと同じ作り）
+    const belongings = {
+      bot: async (id) => (await bots.get({ botId: id })) ?? null,
+      bots: async () => bots.list(),
+      channel: async (id) => {
+        const ws = await channels.workspaceOf(id).catch(() => undefined);
+        if (ws === undefined) return null;
+        const home = ws === null && (await channels.home?.().catch(() => null))?.id === id;
+        if (home) return { workspaceId: null, home: true };
+        const c = await channels.get({ channelId: id }).catch(() => null);
+        return { workspaceId: ws, kind: c?.kind, people: c?.people, createdBy: c?.createdBy };
+      },
+    };
+    const answers = [];
+    for (const reader of READERS) {
+      const narrow = createFixedScopeNarrow({
+        workspaceId: reader.workspaceId, delegation: { list: () => [] }, access: async () => () => true, belongings,
+        nonOwner: !reader.owner, actorUid: reader.owner ? OWNER : reader.uid, canManageBots: async () => true, locale: 'ja',
+      });
+      const ask = async (opId, args) => {
+        const op = registry.get(opId);
+        // 動いているホストの画面の呼び出し（core/server.mjs opsDeps）と同じ: オーナーの actorUid は null（ホストのオーナーの uid は ownerUid が持つ）
+        const ctx = ctxOf({ uid: reader.owner ? null : reader.uid, workspaceId: reader.workspaceId });
+        try { return await op.handler({ ...ctx, ...(await narrow(human, args, op)) }, args); }
+        catch (e) { return { error: e?.code ?? String(e) }; }
+      };
+      const listed = await ask('bots.list', {});
+      const chans = await ask('channels.list', {});
+      const people = {};
+      for (const id of channelIds) people[id] = await ask('channels.people', { channelId: id });
+      answers.push({ ...reader, bots: listed.bots ?? listed, channels: chans.channels ?? chans, people });
+    }
+
+    await check({ tmp, dataDir, answers, channelIds, aliases, owner: OWNER, rosters: ROSTERS, channels, ctxOf, belongings });
+  } finally {
+    await channels?.close().catch(() => {});
+    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 export const name = 'stopped-read';
 export const title = '停止中の読み取りと実行中のホストの可視範囲・保存内容が一致する';
@@ -32,6 +157,12 @@ async function snapshot(root) {
 
 const json = (file, value) => fs.writeFile(file, JSON.stringify(value));
 const ids = rows => rows.map(r => r.id).sort();
+// 停止中読み取りが外へ出してよい項目。実装の表を参照せず、ここで固定して漏れの追加を試験で止める。
+const BOT_STOPPED_KEYS = new Set(['id', 'name', 'icon', 'color', 'backend', 'plain', 'createdAt']);
+const CHANNEL_STOPPED_KEYS = new Set(['id', 'kind', 'name', 'purpose', 'home', 'botId', 'workspaceId', 'createdAt', 'archivedAt', 'lastPostAt', 'notify', 'members']);
+const DIRECT_CHANNEL_STOPPED_KEYS = new Set([...CHANNEL_STOPPED_KEYS, 'people', 'viewerUid', 'peerUid']);
+const PERSON_STOPPED_KEYS = new Set(['uid', 'name']);
+const extraKeys = (row, allowed) => Object.keys(row).filter(key => !allowed.has(key));
 
 export default async function (t) {
   assert.throws(() => parseCliArgs([], {}), /dataDir is required/);
@@ -39,7 +170,49 @@ export default async function (t) {
   assert.equal(parseCliArgs([], { PLEIAD_DATA: 'host', STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'reader');
   assert.equal(parseCliArgs(['--data-dir', 'explicit'], { STOPPED_READ_DATA_DIR: 'reader' }).dataDir, 'explicit');
   t.ok('データ置き場は引数・読み取り専用の環境変数・ホストの環境変数の順で、未指定なら起動しない', true);
-  await buildSamples(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, ctxOf, belongings }) => {
+  await withStoppedReadWorld(async ({ tmp, dataDir, answers, channelIds, aliases, owner, rosters, channels, ctxOf, belongings }) => {
+    const byReader = Object.fromEntries(answers.map(reader => [reader.id, reader]));
+    const realId = new Map([...aliases].map(([id, label]) => [label, id]));
+    const labels = rows => rows.map(row => aliases.get(row.id) ?? row.id).sort();
+    const expectedVisible = {
+      'owner@org_a': { bots: ['b_fox', 'b_owl', 'b_plain'], channels: ['c_alpha', 'c_beta', 'c_dm_fox', 'c_dm_owl', 'c_general', 'c_old', 'c_shared'] },
+      'owner@personal': { bots: ['b_cat', 'b_plain'], channels: ['c_dm_cat', 'c_home', 'c_notes'] },
+      'owner@org_b': { bots: ['b_bee', 'b_dove', 'b_plain'], channels: ['c_dm_bee', 'c_dm_dove', 'c_hub'] },
+      'alice@org_a': { bots: ['b_fox', 'b_owl', 'b_plain'], channels: ['c_alpha', 'c_direct_alice_bob', 'c_dm_fox', 'c_shared'] },
+      'bob@org_a': { bots: ['b_fox', 'b_owl', 'b_plain'], channels: ['c_beta', 'c_direct_alice_bob', 'c_shared'] },
+      'carl@org_a': { bots: ['b_fox', 'b_owl', 'b_plain'], channels: [] },
+      'dan@org_b': { bots: ['b_bee', 'b_dove', 'b_plain'], channels: ['c_dm_dove', 'c_hub'] },
+    };
+    for (const [readerId, expected] of Object.entries(expectedVisible)) {
+      assert.deepEqual(labels(byReader[readerId].bots), expected.bots, `${readerId} bots`);
+      assert.deepEqual(labels(byReader[readerId].channels), expected.channels, `${readerId} channels`);
+    }
+    t.ok('実行中の答え: 読者ごとの bot・チャンネルの可視範囲が固定の期待と一致する', true);
+
+    const peopleOf = (readerId, label) => byReader[readerId].people[realId.get(label)];
+    const sharedPeople = peopleOf('alice@org_a', 'c_shared');
+    assert.deepEqual(sharedPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [ALICE, ALICE], [BOB, ALICE]]);
+    assert.deepEqual(sharedPeople.candidates.map(({ uid }) => uid), [CARL]);
+    assert.equal(sharedPeople.canRemove, true);
+    assert.equal(sharedPeople.viewerUid, ALICE);
+    const betaPeople = peopleOf('bob@org_a', 'c_beta');
+    assert.deepEqual(betaPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [BOB, OWNER]]);
+    assert.deepEqual(betaPeople.candidates.map(({ uid }) => uid), [ALICE, CARL]);
+    assert.equal(betaPeople.canRemove, false);
+    const directPeople = peopleOf('alice@org_a', 'c_direct_alice_bob');
+    assert.deepEqual({
+      enabled: directPeople.enabled, people: directPeople.people, candidates: directPeople.candidates,
+      canRemove: directPeople.canRemove, ownerUid: directPeople.ownerUid, viewerUid: directPeople.viewerUid,
+    }, { enabled: false, people: [], candidates: [], canRemove: false, ownerUid: null, viewerUid: null });
+    const hubPeople = peopleOf('dan@org_b', 'c_hub');
+    assert.deepEqual(hubPeople.people.map(({ uid, addedBy }) => [uid, addedBy]), [[OWNER, null], [DAN, OWNER]]);
+    assert.deepEqual(hubPeople.candidates, []);
+    for (const [readerId, label] of [
+      ['carl@org_a', 'c_general'], ['bob@org_a', 'c_alpha'], ['bob@org_a', 'c_dm_fox'],
+      ['owner@org_a', 'c_direct_alice_bob'], ['alice@org_a', 'c_hub'],
+    ]) assert.equal(peopleOf(readerId, label).error, 'CHANNEL_NOT_FOUND', `${readerId} ${label}`);
+    t.ok('実行中の答え: people の並び・追加者・候補・拒否が固定の期待と一致する', true);
+
     const agentDir = path.join(tmp, 'agent');
     const scratchDir = path.join(tmp, 'scratch');
     const schema = path.join(dataDir, 'data-schema.json');
@@ -174,6 +347,11 @@ export default async function (t) {
           const check = await ask({ op: 'channels.list', args: { channelId: first.next, summaryOnly: true } });
           assert.deepEqual(check.result, { channels: [], included: true });
         }
+        for (const row of lists.bots) assert.deepEqual(extraKeys(row, BOT_STOPPED_KEYS), []);
+        for (const row of lists.channels) {
+          assert.deepEqual(extraKeys(row, row.kind === 'direct' ? DIRECT_CHANNEL_STOPPED_KEYS : CHANNEL_STOPPED_KEYS), []);
+          for (const person of row.people ?? []) assert.deepEqual(extraKeys(person, PERSON_STOPPED_KEYS), []);
+        }
         assert.ok(!JSON.stringify(lists).match(/"(persona|folders|iconImage|memo|createdBy)":/));
         for (const channelId of channelIds) {
           const args = { channelId };
@@ -288,5 +466,47 @@ export default async function (t) {
       assert.equal(JSON.parse(await fs.readFile(schema)).schema, version);
     }
     t.ok('形式 6・7・8 はそのまま読み、範囲外は拒否', true);
+
+    const makeDataDir = async name => {
+      const dir = path.join(tmp, name);
+      await fs.mkdir(dir, { recursive: true });
+      await json(path.join(dir, 'data-schema.json'), { schema: DATA_SCHEMA });
+      createDb(dbPath(dir)).close();
+      return dir;
+    };
+    const extendFile = async (file, size) => {
+      await fs.writeFile(file, '', { flag: 'a' });
+      const handle = await fs.open(file, 'r+');
+      try { await handle.truncate(size); } finally { await handle.close(); }
+    };
+    const readLists = async stoppedDir => {
+      const limited = createStoppedReader({ ...options, dataDir: stoppedDir });
+      try { return await limited.handle({ ...ownerA, kind: 'lists' }); }
+      finally { await limited.close(); }
+    };
+    const over256MiB = 256 * 1024 * 1024 + 1;
+    for (const [name, fileOf] of [
+      ['large-db', dir => dbPath(dir)],
+      ['large-wal', dir => `${dbPath(dir)}-wal`],
+    ]) {
+      const dir = await makeDataDir(name);
+      await extendFile(fileOf(dir), over256MiB);
+      assert.equal((await readLists(dir)).reason, 'too_large', name);
+    }
+    const linkTarget = await makeDataDir('linked-target');
+    const linked = path.join(tmp, 'linked-data');
+    await fs.symlink(linkTarget, linked, 'junction');
+    try {
+      const answer = await readLists(linked);
+      assert.equal(answer.state, 'error');
+      assert.equal(answer.code, 'UNSAFE_PATH');
+    } finally {
+      try { await fs.unlink(linked); }
+      catch (e) {
+        if (!['EPERM', 'EISDIR'].includes(e?.code)) throw e;
+        await fs.rmdir(linked);
+      }
+    }
+    t.ok('リンクと 256 MiB を超える DB 本体・先行書き込みログを拒否', true);
   });
 }
