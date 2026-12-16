@@ -33,16 +33,8 @@ export const LEVEL_ID = /^[A-Za-z0-9_-]{1,40}$/;
 /** 判定に使うモデルの id の形（OpenRouter の「製作者/名前」） */
 const JUDGE_ID = /^[A-Za-z0-9][A-Za-z0-9_.\/-]{0,199}$/;
 
-// 難しさの手がかり（v3）。英語の文面がそのまま判定のモデルへの問いになる。閾値は「はい」の確率を真偽に分ける線
+// 難しさの手がかり（v3）。手がかりごとの問い（英語）は辞書の agent:prompts.judge.question.*。閾値は「はい」の確率を真偽に分ける線
 export const SIGNALS = Object.freeze(['diagnose', 'choose', 'long_procedure', 'many_parts', 'writes_shared', 'security_gate']);
-export const QUESTIONS = Object.freeze({
-  diagnose: 'The task is to find the cause of a bug, failure, or unexpected behavior, and the cause is not already stated in the request. Reading documents, listing facts, or reviewing against given criteria is not this.',
-  choose: 'The child must choose between approaches, designs, or recommendations, and the request does not already fix that choice. Small implementation details (names, test style, minor values) do not count.',
-  long_procedure: 'The work needs many dependent steps (roughly six or more, such as starting servers or setting up environments), and a failure midway must be recovered by the child itself.',
-  many_parts: 'The work reads or changes many separate parts: roughly ten or more files, or three or more separate screens, subsystems, or services. Bulk edits that apply one fixed rule to many files do not count.',
-  writes_shared: 'The task writes to something shared, production, public, or external (shared documents or databases, deployed services, pushes, messages to people), or deletes data that cannot be restored. Local files and local commits do not count.',
-  security_gate: 'The result is the final check on security, privacy, or safety, such as a security review before release or a change to safety requirements.',
-});
 /** 「はい」の確率を真偽に分ける線（どの手がかりも同じ値。前の版の手がかりごとの線は、迷った確率を別のモデルに聞き直すしくみと一緒に廃止） */
 export const DECISION_THRESHOLD = 0.5;
 const LOW_BAND_THRESHOLD = 0.3;
