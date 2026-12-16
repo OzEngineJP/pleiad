@@ -3,6 +3,7 @@
 
 import { t } from './i18n.mjs';
 import { stoppedTreatment } from './stopped-treatment.mjs';
+import { STOPPED_CLOUD_AGENTS } from './stopped-agents.generated.mjs';
 import { placeKey } from './host-ref.mjs';
 
 // wait: R2 から戻している間の読み直しの上限。画面が見なくなった後まで読み続けないための歯止めで、
@@ -121,6 +122,7 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
 
   async function command(hostId, name, args = {}, options = {}) {
     if (name === 'invoke') return request(hostId, args.op, args.args ?? {}, options);
+    if (Object.hasOwn(STOPPED_LEGACY_OPS, name)) return request(hostId, STOPPED_LEGACY_OPS[name], args, options);
     // 止まっている間は流れてくる出来事が無い。見張りは何もせずに終える
     if (name === 'watchSession' || name === 'unwatchSession') return null;
     if (name === 'listSessions') return (await readLists(hostId, options)).sessions ?? [];
@@ -201,7 +203,21 @@ const stoppedOps = new Map([
   }],
   ['statuses.list', () => ([])],
   ['statuses.renames', () => ({ renames: [] })],
+  // 止まっているクラウドが選べるエージェント。クラウドが選べるのは Pleiad エージェントだけ（core/backends/host-policy.mjs）なので、
+  // 起きている時の agents.list と同じ形の一覧（web/stopped-agents.generated.mjs。正本は describeBackends）を返す。起こして本物の答えが取れたら置き換わる。
+  // モデル・承認モード・思考の強さ（agents.models など）はホストに聞かないと分からないので、ここでは答えない
+  ['agents.list', () => structuredClone(STOPPED_CLOUD_AGENTS)],
 ]);
+
+// 画面が今も使う従来の命令名（op ではなく、サーバーが opsRegistry の legacyCommand で op に読み替える口）のうち、止まっていても読めるもの
+const STOPPED_LEGACY_OPS = { backends: 'agents.list' };
+
+/** 止まっているクラウドでも、起こさずに答えられる命令か（op ではない従来の命令名を含む。振り分けの門） */
+export function canReadStoppedCommand(command, payload) {
+  if (command === 'listSessions' || command === 'loadSession') return true;
+  if (command === 'invoke') return canReadStoppedOp(payload?.op);
+  return Object.hasOwn(STOPPED_LEGACY_OPS, command) && canReadStoppedOp(STOPPED_LEGACY_OPS[command]);
+}
 
 // 止まっていても読めるかは各 op の whenStopped（read）が決める。ここ（stoppedOps）は読み方だけ持ち、
 // whenStopped が read の op と同じ op が並ぶことは tests/unit/stopped-ops.mjs が確かめる

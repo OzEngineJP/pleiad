@@ -16,7 +16,9 @@ const choiceOf = ([id, v]) => ({ id, label: String(v?.label ?? id), ...(v?.note 
 
 export const agentOps = [
   defineOp({
-    whenStopped: 'unavailable',
+    // 止まっているクラウドは、Pleiad エージェント 1 つだけの一覧を返す（web/stopped-cloud-read.mjs。クラウドが選べるのはこれだけ。起こしたら本物の答えで置き換わる）。
+    // モデル・承認モード・思考の強さは、ホストに聞かないと分からないので unavailable のまま
+    whenStopped: 'read',
     paging: { fixed: 'Supported backend implementations' },
     id: 'agents.list',
     summary: 'agent:ops.agents.list.summary',

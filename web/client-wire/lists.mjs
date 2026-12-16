@@ -196,8 +196,16 @@ export function wireLists() {
   // 自分のホストの口。自分の ID は接続の hello で分かるので、分かった時点で口を張って状態を追う
   let local = null;
   let lastState;
+  // 止まっている間の一覧は、起こさずに読める仮の答え（agents.list は Pleiad エージェント 1 つ）。
+  // 起きたら、手元に残した仮の一覧をホストの本物の答えに替える（一覧は 1 度読んだら読み直さないので、ここで読み直す）
+  let stoppedBackends = false;
   const syncLocal = state => {
     if (state === lastState) return;
+    if (local.canReadStopped) stoppedBackends = true;
+    else if (stoppedBackends && state === 'ready') {
+      stoppedBackends = false;
+      void app.reloadBackends({ replace: true });
+    }
     if (hostAccessLost(state) || local.canReadStopped || lastState === 'cloud-stopped') {
       app.sessionList.invalidate();
     }

@@ -1,0 +1,71 @@
+// 生成ファイル。直さない。node scripts/generate-stopped-ops.mjs で、クラウドのホストの describeBackends（core/backends）から作る。
+// 止まっているクラウドの agents.list の答え（起きている時と同じ形）。
+export const STOPPED_CLOUD_AGENTS = [
+  {
+    "id": "pleiad-agent",
+    "label": "Pleiad Agent",
+    "description": "",
+    "defaultConnectionLabel": "Pleiad Plus",
+    "managedConnection": true,
+    "shortLabel": null,
+    "brand": {
+      "logo": "pleiad-icon.svg",
+      "mark": true
+    },
+    "idleCompaction": "pleiad-agent",
+    "contextAt": "turn",
+    "logoutConfirm": null,
+    "shellDefault": "native",
+    "suggestionsStopped": false,
+    "capabilities": {
+      "title": false,
+      "tag": false,
+      "fork": true,
+      "forkMessage": true,
+      "rewind": "thread",
+      "subagents": false,
+      "liveModel": false,
+      "liveMode": true,
+      "liveEffort": false,
+      "hostTools": false,
+      "approvals": "interactive",
+      "alwaysAllow": true,
+      "mcpApproval": "agent",
+      "login": false,
+      "logout": false,
+      "accounts": false,
+      "compatEndpoints": false,
+      "compact": true,
+      "autoCompactWindow": false,
+      "promptSuggestions": true,
+      "internalCall": "ephemeral",
+      "plyInstructions": true,
+      "plyAgents": true,
+      "plyContext": "turn",
+      "computerUse": {
+        "images": "inline",
+        "waitSliceMs": null
+      },
+      "shell": false,
+      "plyShell": true,
+      "nativeShellOff": false,
+      "nativeMcpOff": false,
+      "steer": true,
+      "handover": true,
+      "browser": true,
+      "plyControl": true,
+      "secrets": false,
+      "visualize": true,
+      "hooks": true,
+      "suggestTitle": false,
+      "stopBackground": false,
+      "cliSelection": false,
+      "backgroundDetails": false,
+      "subagentState": false,
+      "submitCode": false
+    },
+    "logoutCommand": null,
+    "toolHints": {},
+    "subagentTools": []
+  }
+];

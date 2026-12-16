@@ -15,6 +15,11 @@ export interface WorkspaceClient {
   liveDatabases?: LiveDatabases;
   /** The host keeps pages on this PC and on Plus, and answers each when the request names it (`place`). Absent: one list, as the host gives it. */
   places?: boolean;
+  /**
+   * The host serves an attachment at an address of its own origin (`attachmentUrl`), and the screen may only show images from its own
+   * origin (the Plus-served browser version: CSP `img-src 'self'`, no blob:). Absent: the bytes come with `getAttachment`.
+   */
+  attachmentUrls?: boolean;
 }
 
 const placed = new WeakMap<WorkspaceClient, Partial<Record<Place, WorkspaceClient>>>();
@@ -51,6 +56,7 @@ export function createWorkspaceClient(store: object, transport: WorkspaceTranspo
       workspaces,
       readOnly: transport.readOnly,
       ...(transport.places ? { places: true } : {}),
+      ...(transport.attachmentUrls ? { attachmentUrls: true } : {}),
       ...(transport.live ? { live: transport.live } : {}),
       ...(transport.liveDatabases ? { liveDatabases: transport.liveDatabases } : {}),
       async request(operation, input = {}, options) {

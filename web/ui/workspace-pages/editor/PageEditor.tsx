@@ -1,4 +1,5 @@
 import { t } from '../../../i18n.mjs';
+import { openExternalLink, openMailLink, textLinkAction } from '../../../link-open.mjs';
 import { Button, Input } from '../../components/Controls';
 import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
@@ -262,11 +263,21 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
 
   function onText(field: TextField, value: string, base?: string, change?: InputChange) {
     if (change && !replaying.current) history.current.text(field, change.before, value, Date.now(), change.solo);
+    const pasted = change?.pasted;
     // co-editing: the typing is merged with edits that arrived meanwhile, and the field shows the result
     const merged = store.typeText(id, field, value, base);
     if (merged === undefined) void store.writeText(id, field, value);
-    followCommand(field, value);
+    // the menus follow what is typed; a pasted text (an address with a `/` in it) never opens one
+    if (pasted) setMenu(undefined);
+    else followCommand(field, value);
     return merged;
+  }
+
+  /** A pasted address is a link to itself */
+  function linkText(field: TextField, at: number, length: number, href: string) {
+    if (readOnly) return;
+    void store.edit(id, () => [{ blockId: field.blockId, path: field.path, segment: field.segment,
+      type: 'format', at, length, mark: 'link', attrs: { href } }]);
   }
 
   function followCommand(field: TextField, value: string) {
@@ -277,8 +288,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
     const range = caret.getRangeAt(0);
     const { from: to } = offsets(field.element, range);
-    const command = /([/@])([^/@\s]*)$/u.exec(value.slice(0, to));
-    if (!command || (command[1] === '@' && !options.mentionNames?.length)) {
+    const before = value.slice(0, to);
+    const command = /([/@])([^/@\s]*)$/u.exec(before);
+    // a `/` opens the block menu only at the start of a line or after a space (not inside `https://…/docs`)
+    const inWord = command?.[1] === '/' && command.index > 0 && !/\s/u.test(before[command.index - 1]);
+    if (!command || inWord || (command[1] === '@' && !options.mentionNames?.length)) {
       setMenu(undefined);
       return;
     }
@@ -486,6 +500,16 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
   }
 
+  /** A link in the text: pages of this app open the way the tree and child-page blocks open them, the rest goes out of the app */
+  function openLink(href: string) {
+    const action = textLinkAction(href, { href: window.location.href, origin: window.location.origin });
+    if (action?.kind === 'app') {
+      if (action.route.area === 'pages' && action.route.path.length) open(action.route.path);
+      else window.location.hash = action.hash;
+    } else if (action?.kind === 'external') openExternalLink(action.url);
+    else if (action?.kind === 'mail') openMailLink(action.url);
+  }
+
   function openThread(threadId: string, anchor: HTMLElement) {
     const marker = editor.current && elements(editor.current, element => element.dataset.wpComment === threadId).next().value;
     setSelected(undefined);
@@ -556,7 +580,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
-            onValue={onText} onKey={textKey} onThread={openThread} />
+            onValue={onText} onKey={textKey} onThread={openThread} onLink={openLink} onUrl={linkText} />
         </Fragment>;
       });
     }

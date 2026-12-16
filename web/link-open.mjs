@@ -1,4 +1,6 @@
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
+import { readFrameRoute } from './frame-routes.mjs';
+import { linkOrigin } from './message-link.mjs';
 // Shared destination for external links from the app (conversation, work dialog, side panel documents) and preview frames.
 // They always go to the default browser: on the desktop host screen through the shell (ply:open-external, which also
 // takes http for localhost), elsewhere as a new tab. Pleiad's own pages open in the conversation's Chrome tab.
@@ -22,6 +24,39 @@ export function openExternalLink(url) {
   document.body.append(link);
   try { link.click(); } finally { link.remove(); }
   return true;
+}
+
+/** 既定のメールアプリで開く。mailto: だけ（PC 版は殻が OS へ渡し、ブラウザー版はブラウザーに任せる） */
+export function openMailLink(url) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  if (parsed.protocol !== 'mailto:') return false;
+  if (desktopHost()) {
+    Promise.resolve(desktopBridge(window).openExternal(parsed.href)).catch(() => {});
+    return true;
+  }
+  const link = document.createElement('a');
+  link.href = parsed.href;
+  document.body.append(link);
+  try { link.click(); } finally { link.remove(); }
+  return true;
+}
+
+/**
+ * ページの本文のリンク（link マークの href）を押したときの行き先。
+ * app: 今の Pleiad の中の住所（#pleiad/…、同じ origin の住所）→ route。external: http/https。mail: mailto:。開けないものは null
+ * @param {string} href
+ * @param {{ href: string, origin: string }} here 今の住所
+ * @returns {{ kind: 'app', route: { area: string, path: string[] }, hash: string } | { kind: 'external' | 'mail', url: string } | null}
+ */
+export function textLinkAction(href, here) {
+  let url;
+  try { url = new URL(href, here.href); } catch { return null; }
+  if (url.protocol === 'mailto:') return { kind: 'mail', url: url.href };
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  const route = readFrameRoute(url.hash);
+  if (route && linkOrigin(url, here.origin)) return { kind: 'app', route, hash: url.hash };
+  return { kind: 'external', url: url.href };
 }
 
 /** アプリの中の外部リンク（http/https）。文中の URL・名前付きのリンク・取得の見出し。ファイルリンクは含まない（target が無い） */
