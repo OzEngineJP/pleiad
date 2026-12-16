@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createCompatEndpoints, checkEndpoint, claudeCompatEnv, claudeCompatVars, codexCompatThread, codexProviderId, isCodexCompatProviderId, writeClaudeFlagSettings,
   sweepClaudeFlagSettings, normalizeUrl, EndpointError, CheckError, NO_KEY, delegatedEndpoint } from '../../core/compat-endpoints.mjs';
+import { thinkingAlwaysOn } from '../../core/backends/claude-models.mjs';
 import { createChatGptConnections, chatGptEndpoint } from '../../core/backends/pleiad-agent-chatgpt.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
@@ -268,6 +269,10 @@ export default async function (t) {
     t.ok('思考を送らない既定では thinking と effort を止める', env.CLAUDE_CODE_DISABLE_THINKING === '1' && env.CLAUDE_CODE_EFFORT_LEVEL === 'unset');
     t.ok('extra と他の変数は残す', env.PATH === '/bin' && env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS === '0');
     t.ok('base は書き換えない', JSON.stringify(parent) === parentCopy);
+    const always = claudeCompatVars({ ...ep, roles: { ...ep.roles, main: 'anthropic/claude-opus-5.5' } });
+    t.ok('思考を止められないモデルには DISABLE_THINKING を置かない（effort は止める）', always.CLAUDE_CODE_DISABLE_THINKING === '' && always.CLAUDE_CODE_EFFORT_LEVEL === 'unset');
+    t.ok('止められるモデルの判定（版 5 以上と Fable だけ）', ['claude-opus-5-5', 'claude-sonnet-5[1m]', 'anthropic/claude-opus-5.5', 'claude-fable-5-2'].every(thinkingAlwaysOn)
+      && ['claude-opus-4-8', 'claude-haiku-4-5-20251001', 'claude-3-5-sonnet-20241022', 'm/main', ''].every(n => !thinkingAlwaysOn(n)));
     const thinking = claudeCompatVars({ ...ep, options: { sendThinking: true, contextTokens: 131072 } });
     t.ok('「思考を送る」がオンなら止めない', thinking.CLAUDE_CODE_DISABLE_THINKING === '' && thinking.CLAUDE_CODE_EFFORT_LEVEL === '');
     t.ok('コンテキスト長を申告する', thinking.CLAUDE_CODE_MAX_CONTEXT_TOKENS === '131072');

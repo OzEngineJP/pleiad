@@ -4303,6 +4303,13 @@
       "mention": "@you",
       "done": "Done / failed"
     },
+    "report": {
+      "auth": "Sign-in problem",
+      "env": "Environment problem",
+      "tool": "Tool problem",
+      "permission": "Permission problem",
+      "other": "Problem"
+    },
     "line": {
       "approval": {
         "named": {
@@ -4358,6 +4365,10 @@
         "plain": "A post mentions @you"
       },
       "call": "A call started",
+      "report": {
+        "once": "{{category}}: {{title}}",
+        "many": "{{category}}: {{title}} ({{count}} times)"
+      },
       "device": {
         "named": {
           "open": "Device \"{{name}}\" is waiting to be allowed",

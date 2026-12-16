@@ -115,16 +115,7 @@ export default async function (t) {
     playBuild.run.includes('export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$UPLOAD_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$UPLOAD_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$UPLOAD_KEY_PASSWORD"')
       && playBuild.run.includes('export PLEIAD_ANDROID_KEYSTORE_PASSWORD="$APP_KEYSTORE_PASSWORD" PLEIAD_ANDROID_KEY_ALIAS="$APP_KEY_ALIAS" PLEIAD_ANDROID_KEY_PASSWORD="$APP_KEY_PASSWORD"')
       && !playBuild.run.includes('export PLY_ANDROID_'), playBuild.run);
-  // Gradle の署名の取り込みは、ソースの文字列ではなく結果で確かめる: 使い捨ての鍵で release を作り、その鍵で署名されたかを PR の Android 試験が見る
-  const androidCi = parse(read('.github/workflows/android.yml'));
-  const throwaway = step(androidCi.jobs.test.steps, 'Release signing with a throwaway key');
-  t.ok('PR の Android 試験が、使い捨ての鍵を新名で渡した release APK の署名を検証する',
-    !!throwaway && throwaway.run.includes('keytool -genkeypair') && throwaway.run.includes('PLEIAD_ANDROID_KEYSTORE="$store"')
-      && throwaway.run.includes('./gradlew assembleRelease') && throwaway.run.includes('apksigner') && throwaway.run.includes('"$actual" = "$expected"')
-      && !/secrets\.|vars\./.test(JSON.stringify(throwaway)), throwaway?.run);
-  t.ok('PR の Android 試験は、一部だけの署名指定で debug が通り release が失敗することも確かめる',
-    !!throwaway && throwaway.run.includes('PLEIAD_ANDROID_KEY_ALIAS=partial ./gradlew assembleDebug')
-      && throwaway.run.includes('if PLEIAD_ANDROID_KEY_ALIAS=partial ./gradlew assembleRelease'), throwaway?.run);
+  // 使い捨ての鍵で release を作って署名を照合する検査は、PR の Android ワークフローの試験（android-pr-workflow）が持つ
   t.ok('APK と AAB は決めた版を新しい Gradle プロパティで渡す',
     apkBuild.run.includes('-PpleiadVersionCode=${{ steps.version.outputs.code }} -PpleiadVersionName=${{ steps.version.outputs.name }}')
       && playBuild.run.includes('-PpleiadVersionCode="$VERSION_CODE" -PpleiadVersionName="$VERSION_NAME"')

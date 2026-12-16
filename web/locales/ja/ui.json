@@ -4197,6 +4197,13 @@
       "mention": "@あなた",
       "done": "完了・失敗"
     },
+    "report": {
+      "auth": "認証の問題",
+      "env": "環境の問題",
+      "tool": "道具の問題",
+      "permission": "権限の問題",
+      "other": "問題"
+    },
     "line": {
       "approval": {
         "named": {
@@ -4252,6 +4259,10 @@
         "plain": "@あなた 宛ての投稿があります"
       },
       "call": "通話が始まりました",
+      "report": {
+        "once": "{{category}}: {{title}}",
+        "many": "{{category}}: {{title}}（{{count}} 回）"
+      },
       "device": {
         "named": {
           "open": "端末「{{name}}」が追加の許可を待っています",
