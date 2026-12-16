@@ -105,8 +105,11 @@ test('a URL opens through the desktop bridge and the rest of the cell still edit
   fireEvent.click(link);
   expect(openExternal).toHaveBeenCalledWith(url);
   expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(within(link.closest('td')!).getByRole('button'));
-  expect(within(await screen.findByRole('dialog')).getByDisplayValue(url)).toBeTruthy();
+  // A URL is text: the rest of the cell edits it in place (an input in the cell, no dialog)
+  const cell = link.closest('td')!;
+  fireEvent.click(within(cell).getByRole('button'));
+  expect(await within(cell).findByDisplayValue(url)).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 test('sharing and expanding use the row address, and returning keeps the panel', async () => {

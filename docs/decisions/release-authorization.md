@@ -1,5 +1,5 @@
 ---
-title: "先行版は許可した人が main から手動で出し、正式版は人が指示する"
+title: "先行版は許可した人の手動か、main の全統合試験が緑の版から自動で出し、正式版は人が指示する"
 area: delivery
 paths:
   - releases/
@@ -9,12 +9,12 @@ enforced_by:
 
 ## 決定
 
-先行版（`X.Y.Z-beta.N`）は、`PLEIAD_RELEASE_ACTORS` に明記した人が main で `Evaluation release` をタグなしで手動実行したときだけ作る。版の commit は作らず、番号は git だけで決める（`scripts/release-beta-base.json` の起点の番号 + 起点のタグからの first-parent の commit 数）。正式版（`X.Y.Z`）と α は、人の指示でだけ出す。
+先行版（`X.Y.Z-beta.N`）は、`PLEIAD_RELEASE_ACTORS` の人が main で `Evaluation release` をタグなしで手動実行するか、`Main integration` が緑になった版を `github-actions[bot]` が `sha` に指定して起こしたときだけ作る。番号は git だけで決める（`scripts/release-beta-base.json` の起点の番号 + 起点のタグからの first-parent の commit 数）。正式版と α は人の指示でだけ出す。
 
 ## 理由
 
-main への取り込みと公開の時期を分けると、未公開の変更をまとめて配布できる。配布担当者が対象を選び、全統合試験は選んだ版に対して実行する。
+全統合試験を main の先端で先に流し、緑の版だけを配ると、公開のたびの試験待ちが無くなり、壊れた main も公開前に気づく。
 
 ## 守り方
 
-`plan` が最後の公開からの出荷差分を確認する。差分がなければ試験とビルドを省く。公開には対象コミットでの全統合試験と集計の成功、検証済みコミットの一致が必要。先行版はタグの重複と公開済みの版を確認し、より新しい版だけ App でタグを作る。正式版は人が `scripts/release-bump.mjs` に版と `--stable` を指定する。
+公開には対象コミットでの全統合試験と集計の成功、検証済みコミットの一致が必要。自動の起動は、`plan` と `source` が `Main integration` の成功した実行（main・同じリポジトリ・`verified` job の成功）を確かめ、緑の印が無い版は止める。bot の枝は緑の main の版しか公開できず、許可の一覧を弱めない。止めるのは `PLEIAD_AUTO_BETA=off`。タグは重複と公開済みの版を確認し、より新しい版だけ App で作る。正式版は人が `scripts/release-bump.mjs --stable` で出す。

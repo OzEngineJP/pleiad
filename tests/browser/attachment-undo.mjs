@@ -170,7 +170,9 @@ try {
       await page.keyboard.press('Escape');
       await actions().waitFor({ state: 'hidden' });
       await openActions('image');
-      assert.deepEqual(await actions().getByRole('button').allInnerTexts(), ['コメントを追加', '上へ移動', '下へ移動', '複製', '削除', 'ファイルを削除']);
+      // モック 05 の並び: 複製 → コメントを追加 → 上へ・下へ（右に Alt+↑ / Alt+↓）→ 区切り → 削除 → ファイルを削除
+      assert.deepEqual((await actions().getByRole('button').allInnerTexts()).map(text => text.replace(/\s+/g, ' ').trim()),
+        ['複製', 'コメントを追加', '上へ移動 Alt+↑', '下へ移動 Alt+↓', '削除', 'ファイルを削除']);
       await noOverflow('ブロックの操作');
       await shot('attachment-menu');
       await page.keyboard.press('Escape');

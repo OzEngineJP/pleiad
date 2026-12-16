@@ -214,10 +214,11 @@ try {
       await shot('editor-comments');
       await page.getByRole('button', { name: 'コメントを閉じる' }).click();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'コメント');
-      const gap = page.locator('.wp-block-gap').nth(2);
-      await gap.hover();
+      // the entrance for adding a block in the body is the "+" at the left of each row (next to the handle)
+      const addBlock = page.getByRole('button', { name: 'ブロックを追加', exact: true }).nth(2);
+      await addBlock.hover();
       await shot('editor-block-insert');
-      await gap.locator('button').click();
+      await addBlock.click();
       await page.getByRole('listbox', { name: 'ブロックを追加' }).waitFor();
       await page.keyboard.press('Escape');
       const inline = page.locator('.wp-editor .workspace-db[data-display=inline]');
