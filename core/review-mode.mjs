@@ -95,7 +95,7 @@ export const COMMAND_REFUSE = [
   'removePlyHook', 'togglePlyHook', 'plyHookPreview', 'hooksUnifyPreview', 'setHooksOwner', 'repairPlyHooks',
   'hooksMatrix', 'setHookAgent', 'setHookRow', 'setHookGroup', 'setHookPlace', 'revertHookRow', 'removeHookPlace', 'resetHooksAgents',
   'setAutoCompaction', 'setConversationAutoCompaction', 'runShell', 'stopShell', 'skipShell', 'switchBackend', 'setMode',
-  'revealPath', 'openPath', 'openDefault', 'authLogin', 'authLogout', 'authSubmit', 'authCancel', 'chatGptConnection',
+  'revealPath', 'openPath', 'openDefault', 'authLogin', 'authLogout', 'authSubmit', 'authCancel',
   'plusStatus', 'plusBillingRefresh', 'plusSettingsLink', 'plusLogin','plusLoginCancel', 'plusLogout',
   'plusAvatarSet', 'plusAvatarGoogle', 'plusAvatarDelete', 'plusProfileSet',
   'attachFile', 'attachStart', 'attachChunk', 'attachFinish', 'attachCancel', 'attachImport', 'attachImportCancel',

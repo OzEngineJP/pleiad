@@ -144,7 +144,6 @@ export function createClientSettings(dependencies) {
     // この PC を組織へ共有した・外した（core/server.mjs の pcWorkspaces）。入力欄のホストの一覧を読み直す（web/workspace-host-gate.mjs）
     if (ev.type === 'workspaceHostsChanged') { window.dispatchEvent(new CustomEvent('pleiad:workspace-hosts-changed')); return true; }
     if (ev.type === 'plusStatus') {
-      if (ev.backendsChanged) void reloadBackends();
       sessionTodo.onEvent(ev);
       plusSettings.event(ev); remoteSettings.event(ev); paintSideFoot();
       if (state.backends.some(b => b.id === agentConnections.openAgent && b.defaultConnectionLabel)) renderAuth();
@@ -162,7 +161,6 @@ export function createClientSettings(dependencies) {
   }
 
   function reconnectSettings() {
-    if (state.backends.some(b => b.automaticDelegation === false)) void reloadBackends();
     // 開く前から承認待ちがあれば、ここでダイアログに出す
     if (!plusBrowser) remoteSettings.refresh();
     if (!plusBrowser) void sharingSettings?.refresh();
@@ -290,7 +288,7 @@ export function createClientSettings(dependencies) {
       openAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
         : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
       // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
-      agents: () => state.backends.filter(b => b.id !== 'fake' && b.automaticDelegation !== false).map(b => b.id),
+      agents: () => state.backends.filter(b => b.id !== 'fake').map(b => b.id),
       // 線（自動圧縮）を受け取れないエージェントを、候補の「コンテキスト」の行で選べない行にするため
       agentOf: (id) => state.backends.find((b) => b.id === id) ?? null,
       // 候補の面を開くたびにエージェントの一覧を取り直す（最初の 1 回だけだと、後から入れたエージェントが出てこない）

@@ -1354,7 +1354,7 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
     const body = JSON.parse(await readBody(req));
     if (!held || req.headers['x-pleiad-tenant'] !== held.tenantId ||
         req.headers['x-pleiad-model-purpose'] !== held.purpose || !/^[0-9a-f-]{36}$/.test(req.headers['x-request-id'] ?? '') ||
-        body.model !== model || body.stream !== true || !Array.isArray(body.tools)) {
+        body.model !== model || body.stream !== true || (body.tools !== undefined && !Array.isArray(body.tools))) {
       return err(res, 403, 'ticket_scope', 'model ticket scope');
     }
     completions.push({ ticket, id: req.headers['x-request-id'], body, tenantId: held.tenantId, purpose: held.purpose });

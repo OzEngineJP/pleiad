@@ -8,9 +8,9 @@ import { createRowKit } from './agent-row-core.mjs';
 /** 読めなかったホストを読み直すまでの間（描き直しのたびに問い合わせを重ねない） */
 const HOST_AGENTS_RETRY_MS = 30_000;
 
-/** 使えるエージェント（Plus のサインインが要るものは除く）から、既定を選ぶ。prefs の既定があればそれ、無ければ先頭。無ければ null */
+/** 使えるエージェントから、既定を選ぶ。prefs の既定があればそれ、無ければ先頭。無ければ null */
 export function pickHostBackend(list, preferred) {
-  const available = (Array.isArray(list) ? list : []).filter(b => b && !b.requiresPlusSignIn);
+  const available = (Array.isArray(list) ? list : []).filter(Boolean);
   return available.some(b => b.id === preferred) ? preferred : available[0]?.id ?? null;
 }
 
@@ -24,7 +24,7 @@ export function fitChoiceToHost(choice, list) {
   return withoutAgent(choice);
 }
 
-const onHost = (list, id) => list.some(b => b.id === id && !b.requiresPlusSignIn);
+const onHost = (list, id) => list.some(b => b.id === id);
 const withoutAgent = ({ backend: _b, model: _m, effort: _e, mode: _mo, endpoint: _ep, account: _a, ...rest }) => rest;
 
 /**
@@ -63,7 +63,7 @@ export function createHostAgents({ request, onChange = () => {}, now = () => Dat
 
   async function readAuth(host, backends) {
     const auth = new Map();
-    await Promise.all(backends.filter(b => !b.requiresPlusSignIn).map(async (b) => {
+    await Promise.all(backends.map(async (b) => {
       const st = await request('authStatus', { backend: b.id, hostId: host }).catch(e => ({ supported: false, error: e?.message ?? String(e) }));
       auth.set(b.id, st ?? { supported: false });
     }));

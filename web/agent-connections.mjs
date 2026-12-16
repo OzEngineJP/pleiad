@@ -43,7 +43,7 @@ export function createAgentAuthentication(dependencies) {
     // unsettled: 使えると分かっているエージェントは読み直さない（裏の確かめ直しが、CLI を起こすのは「まだ変わりうるもの」だけ）
     const levels = unsettled ? usableNow().levels : null;
     const targets = levels ? state.backends.filter((b) => !state.auth.has(b.id) || levels.get(b.id)?.level !== 'usable') : state.backends;
-    await Promise.all(targets.filter(b => !b.requiresPlusSignIn).map(async (b) => {
+    await Promise.all(targets.map(async (b) => {
       const st = await settingsOperations.authStatus(b.id).catch((e) => ({ supported: false, error: e.message }));
       // ログインの途中は、取り直した結果で「待っている」を消さない（行が「ログイン」に戻り、URL の欄が消え、二重に始められてしまう）
       state.auth.set(b.id, loginRunning(b.id) && !st.loggedIn && !st.pending ? { ...st, pending: true } : st);
@@ -56,10 +56,10 @@ export function createAgentAuthentication(dependencies) {
   /** 設定のカードの焦点の行き先。auth: ［ログイン］→［やめる］など押したボタンが消えるカード（{ agent, pending }）、logout: 接続先の一覧の中（{ agent, sel }） */
   const focusTargets = { auth: null, logout: null };
   const agentConnections = createConnectionController({
-    state, capsOf, accountList, loadAccounts, settingsOperations, renderAuth, refreshAuth, forgetVocab, syncTopbar,
+    state, capsOf, accountList, loadAccounts, settingsOperations, renderAuth, refreshAuth, forgetVocab,
     readPanels: () => ({ claudeAccounts: dependencies.claudeAccounts, agentAccounts: dependencies.agentAccounts, compatEndpoints: dependencies.compatEndpoints }),
     login: b => { focusTargets.auth = { agent: b.id, pending: true }; authLogin(b); },
-    isRemote: () => Boolean(remoteBridge(window)), notify, t, focusTargets,
+    notify, t, focusTargets,
     setupErrorLine: () => $('setupError'),
   });
   const { connIsDefault, setConnDefault, askConnLists, connCounts, askLogout,
@@ -92,7 +92,7 @@ export function createAgentAuthentication(dependencies) {
     return { id: b.id, label: b.label, capabilities: b.capabilities, installUrl: st?.installUrl, installCommand: st?.installCommand };
   };
   /** いま使えるエージェントの見立て（0 件かどうかの判定は 1 か所: web/agent-usable.mjs） */
-  const usableNow = () => usableReport({ agents: state.backends.filter(b => !b.requiresPlusSignIn), auth: state.auth, endpoints: confirmedEndpoints });
+  const usableNow = () => usableReport({ agents: state.backends, auth: state.auth, endpoints: confirmedEndpoints });
   /** 空の会話の中の「使えるエージェントがありません」（setupNoAgent で作る。作る前の描き直しでは触らない） */
 
   const agentRows = createRowKit({
@@ -545,7 +545,7 @@ export function createConnectionChoices(dependencies) {
   function endpointViewOf(bid, selected) {
     const list = compatEndpoints.list(bid);
     const row = list.find((e) => e.id === selected) ?? null;
-    const where = (e) => e.kind === 'chatgpt-plan' ? t('chatgpt.usingPlan') : `${KIND_LABEL[e.kind]} · ${e.baseUrl.replace(/^https?:\/\//, "")}`;
+    const where = (e) => `${KIND_LABEL[e.kind]} · ${e.baseUrl.replace(/^https?:\/\//, "")}`;
     return {
       selected, row, lost: lostText(bid),
       roleNames: bid === "claude" ? CLAUDE_ROLES.map((r) => [r.key, r.short]) : [],

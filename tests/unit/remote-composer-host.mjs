@@ -64,7 +64,7 @@ export default async function (t) {
 
   // ---- そのホストに合わせる（選んだエージェント・持ち越す変更・フォルダー） ----
   {
-    const list = [{ id: 'codex' }, { id: 'devin', requiresPlusSignIn: true }];
+    const list = [{ id: 'codex' }];
     t.ok('既定は prefs のエージェント（使えるなら）、無ければ使える先頭',
       pickHostBackend(list, 'codex') === 'codex' && pickHostBackend(list, 'claude') === 'codex' && pickHostBackend(list, 'devin') === 'codex'
       && pickHostBackend([], 'codex') === null);
