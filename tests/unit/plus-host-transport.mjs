@@ -655,7 +655,7 @@ scenario('a PC connection has its own ready, command, bulk and HTTP channel, sep
   previewStream.raw({ type: 'end' });
   const previewReply = await previewPromise;
   assert.equal(previewReply.status, 200);
-  assert.deepEqual(previewReply.json(), { name: 'README.md' });
+  assert.deepEqual(await previewReply.json(), { name: 'README.md' });
 });
 
 scenario('a PC connection stops reading an HTTP reply that is larger than the cap, from the header or from the bytes', async t => {
@@ -679,9 +679,10 @@ scenario('a PC connection stops reading an HTTP reply that is larger than the ca
   const headerError = await byHeader;
   assert.equal(headerError?.code, 'too-large');
 
-  // 申告が無い（または嘘）でも、貯まった分が上限を超えたら断り、それ以上は貯めない
+  // 申告が無い（または嘘）でも、読んだ分が上限を超えたら断り、それ以上は貯めない
   announced = mounts[1].stream();
-  const byBytes = peer.http('/file-preview?path=stream.bin', { maxBytes: 16 }).then(() => null, error => error);
+  const byBytes = peer.http('/file-preview?path=stream.bin', { maxBytes: 16 })
+    .then(async reply => await reply.arrayBuffer().then(() => null, error => error), error => error);
   const dataStream = await announced;
   dataStream.raw({ type: 'response', head: { status: 200, headers: {} } });
   dataStream.raw({ type: 'data', index: 1, data: bytes(10) });
@@ -697,7 +698,83 @@ scenario('a PC connection stops reading an HTTP reply that is larger than the ca
   okStream.raw({ type: 'response', head: { status: 200, headers: { 'content-length': '16' } } });
   okStream.raw({ type: 'data', index: 1, data: bytes(16) });
   okStream.raw({ type: 'end' });
-  assert.equal((await exact).bytes.length, 16);
+  assert.equal((await (await exact).arrayBuffer()).byteLength, 16);
+
+  // 既定の上限は原本と同じ 500,000,000 バイト。ちょうどは通し（本文は待たずに読み始められる）、1 超えたら理由を付けて断る
+  announced = mounts[1].stream();
+  const half = peer.http('/present-body?sessionId=s&id=a');
+  const halfStream = await announced;
+  halfStream.raw({ type: 'response', head: { status: 200, headers: { 'content-length': '500000000' } } });
+  const halfReply = await half;
+  assert.equal(halfReply.status, 200);
+  assert.ok(halfReply.body, '本文は stream で渡る');
+  halfStream.raw({ type: 'data', index: 1, data: bytes(4) });
+  const reader = halfReply.body.getReader();
+  assert.equal((await reader.read()).value.length, 4);
+  await reader.cancel();
+
+  announced = mounts[1].stream();
+  const over = peer.http('/present-body?sessionId=s&id=b').then(() => null, error => error);
+  const overStream = await announced;
+  overStream.raw({ type: 'response', head: { status: 200, headers: { 'content-length': '500000001' } } });
+  assert.equal((await over)?.code, 'too-large');
+
+  // 範囲の要求は 206 の長さ（部分）で判定し、全体が上限を超えていても部分は通す
+  announced = mounts[1].stream();
+  const ranged = peer.http('/present-body?sessionId=s&id=c', { headers: { range: 'bytes=499999000-499999999' } });
+  const rangedStream = await announced;
+  rangedStream.raw({ type: 'response', head: { status: 206, headers: { 'content-length': '5', 'content-range': 'bytes 499999000-499999004/500000000' } } });
+  rangedStream.raw({ type: 'data', index: 1, data: bytes(5) });
+  rangedStream.raw({ type: 'end' });
+  const rangedReply = await ranged;
+  assert.equal(rangedReply.status, 206);
+  assert.equal((await rangedReply.arrayBuffer()).byteLength, 5);
+});
+
+scenario('an HTTP reply whose body nobody reads is closed after a while, while a reader that keeps reading is not cut', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
+  await transport.connect();
+  const base = await open(mounts[0]);
+  base.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+  const peer = transport.openConnection(otherPc.id, { onState() {} });
+  await until(() => mounts.length === 2);
+  const socket = await open(mounts[1]);
+  socket.frame(hostReady);
+  await until(() => peer.connected);
+  const bytes = n => new Uint8Array(n).fill(97);
+
+  // ok/status だけ見て本文を読まずに捨てる呼び手: 相手が送り続けても、読まれない本文は一定の時間で閉じる（相手を止めたままチャネルを残さない）
+  let announced = mounts[1].stream();
+  const dropped = peer.http('/present-body?sessionId=s&id=drop', { unreadMs: 30 });
+  const droppedStream = await announced;
+  const cancelled = droppedStream.receive('cancel');
+  droppedStream.raw({ type: 'response', head: { status: 404, headers: {} } });
+  const droppedReply = await dropped;
+  assert.equal(droppedReply.status, 404);
+  droppedStream.raw({ type: 'data', index: 1, data: bytes(8) });
+  droppedStream.raw({ type: 'data', index: 2, data: bytes(8) });
+  droppedStream.raw({ type: 'data', index: 3, data: bytes(8) });
+  assert.equal((await cancelled).type, 'cancel', '読まれない本文は閉じられる');
+  await assert.rejects(droppedReply.arrayBuffer(), /was not read/);
+
+  // 読み続ける呼び手は、読む間隔が unreadMs より短ければ切られない
+  announced = mounts[1].stream();
+  const slow = peer.http('/present-body?sessionId=s&id=slow', { unreadMs: 60 });
+  const slowStream = await announced;
+  slowStream.raw({ type: 'response', head: { status: 200, headers: {} } });
+  const slowReply = await slow;
+  for (let i = 1; i <= 4; i++) slowStream.raw({ type: 'data', index: i, data: bytes(4) });
+  slowStream.raw({ type: 'end' });
+  const reader = slowReply.body.getReader();
+  let read = 0;
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const { done, value } = await reader.read();
+    if (done) break;
+    read += value.length;
+  }
+  assert.equal(read, 16);
 });
 
 scenario('closing a PC connection leaves the base and the other connections alone', async t => {

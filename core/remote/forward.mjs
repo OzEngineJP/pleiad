@@ -88,7 +88,8 @@ function workspaceRefusal({ method, scope, isolated, device, head }) {
 export function pageResponseLimit(path, isolated = false) {
   let p;
   try { p = decodeURIComponent(new URL(path, 'http://host.invalid').pathname); } catch { return 0; }
-  if (isolated) return 32 * 1024 * 1024;
+  // 隔離の origin は大きい可視化の入口を stream で返す。原本の上限（10 進の 500 MB）までは通し、それを超えるものだけ断る
+  if (isolated) return 500_000_000;
   if (!p.startsWith('/_pleiad/')) return 0;
   return /\/api\/raw$/.test(p) ? 32 * 1024 * 1024 : 8 * 1024 * 1024;
 }

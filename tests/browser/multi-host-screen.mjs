@@ -208,6 +208,10 @@ try {
     await image.waitFor(WAIT);
     await image.evaluate(img => img.decode());
     assert.ok((await image.evaluate(img => img.naturalWidth)) > 0);
+    // 画像は端末内プロキシの直読みの URL（?token= のホスト）から、そのホストのサーバーへ読みに行く（手元へは届かない。scenario が見る）
+    const src = await image.getAttribute('src');
+    assert.ok(fixture.proxy.calls.httpRemote.some(call => call.hostId === hostId && src?.endsWith(call.path)),
+      `画像をそのホストから直接読んでいない: ${src} / ${JSON.stringify(fixture.proxy.calls.httpRemote).slice(0, 400)}`);
   });
 
   await scenario('ほかのホストの会話へ送る', async () => {

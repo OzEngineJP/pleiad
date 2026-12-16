@@ -232,6 +232,20 @@ export class DeviceProxy extends EventEmitter {
       res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end(t('remote.device.tokenRequired'));
     }
+    // デスクトップの画面は別の origin から原本を直接 fetch する。token のある GET/HEAD だけに開け、Cookie の資格は広げない
+    const cors = queryOk ? {
+      'access-control-allow-origin': '*',
+      'access-control-expose-headers': 'content-range, accept-ranges, content-length, etag',
+    } : null;
+    if (method === 'OPTIONS' && cors) {
+      res.writeHead(204, {
+        ...cors,
+        'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+        'access-control-allow-headers': 'range, if-range, accept, content-type',
+        'access-control-max-age': '600',
+      });
+      return res.end();
+    }
     if (workspacePost) {
       if (!fetchSiteOk(req.headers['sec-fetch-site']) ||
           (req.headers.origin !== undefined && req.headers.origin !== `http://127.0.0.1:${this.port}`)) {
@@ -278,8 +292,9 @@ export class DeviceProxy extends EventEmitter {
       if (limit && method !== 'HEAD' && (Number(out['content-length']) > limit ||
         (out['content-encoding'] && out['content-encoding'] !== 'identity'))) return tooLarge();
       if (queryOk) out['set-cookie'] = `${PROXY_COOKIE}=${encodeURIComponent(this.token)}; HttpOnly; SameSite=Strict; Path=/`;
+      if (cors) Object.assign(out, cors);
       const status = Number.isInteger(head?.status) && head.status >= 100 && head.status <= 599 ? head.status : 502;
-      try { res.writeHead(status, out); } catch { res.writeHead(status, queryOk ? { 'set-cookie': out['set-cookie'] } : {}); }
+      try { res.writeHead(status, out); } catch { res.writeHead(status, { ...(queryOk ? { 'set-cookie': out['set-cookie'] } : {}), ...(cors ?? {}) }); }
     });
     // 書き込みが詰まった分の窓（release）は drain で返す。ただし end() の後は drain が来ないので、
     // 詰まったまま END が届いたり窓が閉じたりしたときは finish・close で返す（返さないとチャネルの窓が尽きる）。

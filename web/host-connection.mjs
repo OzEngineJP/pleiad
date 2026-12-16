@@ -303,6 +303,11 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (typeof link?.http !== 'function') return Promise.reject(failureOf(hostId, 'error', { code: 'no-http' }));
         return link.http(path, options).catch((error) => { throw commandFailure(hostId, error); });
       },
+      /** <img>/<a> が直接読める原本の URL（デスクトップの端末内プロキシ）。無ければ null */
+      mediaUrl(path) {
+        if (kind === 'own') return path;
+        return source()?.mediaUrl?.(path) ?? null;
+      },
       /** 通話の声の口（デスクトップのプロキシ越しの口だけ持つ。無ければ undefined で、声は開かない） */
       get createVoiceLink() { return kind === 'desktop' ? peer?.createVoiceLink : undefined; },
       subscribe(listener) {
