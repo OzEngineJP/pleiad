@@ -152,7 +152,7 @@
   box-shadow:0 0 0 2px var(--surface-paper);cursor:default;user-select:none
 }
 .wp-peer-more{background:var(--surface-3);color:var(--ink-strong)}
-.wp-blocks{position:relative;padding-inline:var(--sp-6) var(--sp-5)}
+.wp-blocks{position:relative;padding-inline:calc(var(--hit) * 2) var(--sp-5)}
 /* ほかの人のカーソル（線と名前の札）と選択（色の帯）。本文の上に重ねるだけ */
 .wp-peer-layer{--fill-peer:var(--fill-primary);position:absolute;inset:0;z-index:1;pointer-events:none}
 .wp-peer-selection{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--fill-peer) 26%,transparent);color:var(--on-fill)}
@@ -182,16 +182,19 @@
 .wp-check{display:flex;align-items:baseline;gap:var(--sp-2)}
 .wp-check input{accent-color:var(--fill-primary)}
 .wp-check input:checked+.wp-editable{color:var(--ink-weak);text-decoration:line-through}
-.wp-block-handle{
-  position:absolute;inset-inline-end:100%;top:0;width:var(--hit);padding:0;opacity:0;
-  touch-action:none;color:var(--ink-weak);cursor:grab;transition:opacity var(--dur-fast) var(--ease-out)
+/* 取っ手（運ぶ・メニュー）と「足す」は、ブロックの左に並べる。最初の行の高さの真ん中に置く。色は ink-weak のまま、ポインターが来たボタンだけ面を敷いて ink に上げる（ダークでも押せる所が分かる） */
+.wp-block-handle,.wp-block-add{
+  position:absolute;inset-inline-end:100%;top:calc(var(--sp-1) + (1.55em - var(--hit)) / 2);width:var(--hit);padding:0;opacity:0;
+  touch-action:none;color:var(--ink-weak);cursor:grab;transition:opacity var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out)
 }
-.wp-block:is(:hover,:focus-within,[data-grabbed])>.wp-block-handle{opacity:1}
-.wp-block[data-grabbed]{border-radius:var(--r-s);background:var(--surface-1)}
+.wp-block-add{inset-inline-end:calc(100% + var(--hit));cursor:pointer}
+.wp-block-handle:is(:hover,:focus-visible),.wp-block-add:is(:hover,:focus-visible){background:var(--surface-1);color:var(--ink)}
+.wp-block:is(:hover,:focus-within,[data-grabbed])>:is(.wp-block-handle,.wp-block-add){opacity:1}
+.wp-block[data-grabbed]{opacity:.4}
 .wp-block[data-grabbed] .wp-block-handle{cursor:grabbing}
 .wp-block-gap,.wp-table-gap td{position:relative;height:var(--sp-2)}
 .wp-block-gap::after,.wp-table-gap td::after{
-  content:"";position:absolute;top:50%;inset-inline:0;height:var(--hair);
+  content:"";position:absolute;top:50%;inset-inline:0;height:2px;
   background:linear-gradient(var(--line-blue),var(--line-blue));opacity:0;pointer-events:none
 }
 .wp-insert{
@@ -202,7 +205,7 @@
 .wp-insert .wp-icon{width:var(--icon-s);height:var(--icon-s)}
 .wp-block-gap .wp-insert{inset-inline-start:calc(-1 * var(--sp-5))}
 :is(.wp-block-gap,.wp-table-gap):is(:hover,:focus-within) .wp-insert,
-.wp-block-gap:is(:hover,:focus-within,[data-target])::after,
+.wp-block-gap[data-target]::after,
 .wp-table-gap:is(:hover,:focus-within) td::after{opacity:1}
 .wp-end-add{margin-inline-start:calc(-1 * var(--sp-6));color:var(--ink-weak)}
 /* 見た目は共通の .table-wrap（style.css。チャットの表と同じ）。ここは編集のための差分だけ */
@@ -301,7 +304,7 @@
 }
 
 @media (hover:none),(pointer:coarse),(max-width:700px){
-  .wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-block-handle,
+  .wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-block-handle,.wp-block-add,
   .wp-block:focus-within+.wp-block-gap .wp-insert,.wp-block-gap:has(+.wp-block:focus-within) .wp-insert,
   .wp-markdown-table:focus-within .wp-table-gap .wp-insert{opacity:1;pointer-events:auto}
   .wp-tree-glyph{opacity:0}
@@ -310,7 +313,7 @@
 @media (max-width:700px){
   .wp-top{min-height:60px}
   .wp-document{padding:var(--sp-3) var(--sp-4) var(--sp-5)}
-  .wp-blocks{padding-inline:var(--hit) var(--sp-5)}
+  .wp-blocks{padding-inline:calc(var(--hit) * 2) var(--sp-5)}
   .wp-block-gap{height:var(--sp-3)}
   .wp-comment-marker{inset-inline-start:100%;padding-inline:0}
   .wp-format{font-size:var(--fs-ui);gap:0}
@@ -318,7 +321,7 @@
   .wp-editor:has(>.wp-comments-panel)>:is(.wp-top,.wp-scroll){visibility:hidden}
 }
 @media (prefers-reduced-motion:reduce){
-  .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph,.wp-block-handle,.wp-insert,.wp-peer-caret{transition:none}
+  .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph,.wp-block-handle,.wp-block-add,.wp-insert,.wp-peer-caret{transition:none}
   .wp-popover,.wp-comments-panel{animation:none}
 }
 
@@ -344,3 +347,20 @@
 .wp-contract-blocked{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-4);padding:var(--sp-6);text-align:center}
 .wp-contract-blocked h2{margin:0;font-size:var(--fs-l);font-weight:600}
 .wp-contract-actions{display:flex;gap:var(--sp-3);flex-wrap:wrap;justify-content:center}
+
+/* 文書の中のリンク・ページの参照・リンクの窓・メニューの並び */
+.wp-link{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--line-blue);text-underline-offset:.2em;cursor:text}
+.wp-page-ref{color:var(--ink-strong);border-radius:var(--r-s);padding-inline:var(--sp-1);background:var(--surface-sel);cursor:pointer;white-space:nowrap}
+.wp-page-ref:hover{background:var(--surface-3)}
+.wp-link-editor{width:320px;display:flex;flex-direction:column;gap:var(--sp-1)}
+.wp-link-editor input{width:100%;border:0;border-radius:var(--r-s);background:var(--surface-1);padding:var(--sp-2)}
+.wp-link-editor>button{display:flex;align-items:center;gap:var(--sp-2);justify-content:flex-start;text-align:start;min-width:0}
+.wp-link-editor>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-link-editor>button[aria-selected="true"]{background:var(--surface-sel)}
+.wp-link-editor>p{margin:0;padding:var(--sp-2);color:var(--ink-weak);font-size:var(--fs-ui)}
+.wp-page-picker{width:280px}
+.wp-page-picker>button{display:flex;align-items:center;gap:var(--sp-2);width:100%;justify-content:flex-start;text-align:start}
+.wp-page-picker>button[aria-selected="true"]{background:var(--surface-sel)}
+.wp-menu-label{flex:1;min-width:0}
+.wp-turn-into{min-width:160px}
+.wp-actions kbd,.wp-block-menu kbd{margin-inline-start:auto;color:var(--ink-weak);font:inherit;font-size:var(--fs-meta)}

@@ -152,18 +152,22 @@ async function runBrowser(url, blockId) {
   await page.keyboard.press('Escape');
   await headingField.fill('確認メモ');
 
-  const insert = body.getByRole('button', { name: 'ここにブロックを挿入' });
-  await insert.focus();
-  await insert.press('Enter');
-  await page.getByRole('combobox', { name: 'ブロックを検索' }).fill('引用');
+  // 取っ手の左の「＋」: そのブロックの下に空の行を足して、スラッシュメニューを開く（ブロックの間の「＋」は無い）
+  assert.equal(await body.getByRole('button', { name: 'ここにブロックを挿入' }).count(), 0);
+  const add = body.locator('[data-wp-block]').first().locator('.wp-block-add');
+  await add.focus();
+  await add.press('Enter');
+  await options.waitFor();
+  await page.keyboard.insertText('引用');
   await page.keyboard.press('Enter');
   await body.locator('blockquote').waitFor();
-  assert.equal(await body.locator('[data-wp-block]').first().locator('blockquote').count(), 1);
+  assert.equal(await body.locator('[data-wp-block]').nth(1).locator('blockquote').count(), 1);
   await page.getByRole('button', { name: '公開準備', exact: true }).click();
 
   await page.getByRole('button', { name: '表の 2 行目の前に行を挿入' }).press('Enter');
   await page.getByRole('textbox', { name: '3 行 1 列', exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: '2 行 1 列' }).evaluate(input => input === document.activeElement), true);
+  await runDocs(page, body);
   const paragraph = page.locator(`[data-wp-block="${blockId}"] .wp-editable`);
   await paragraph.evaluate(element => {
     const selection = window.getSelection();
@@ -215,4 +219,79 @@ async function capture(page, name, width, height) {
     await comparison.close();
   }
   console.log('Captured', name);
+}
+
+// 文書の書き心地（リンク・ページの参照・Markdown の記号・スラッシュメニュー・取っ手のメニュー）
+async function runDocs(page, body) {
+  const empty = body.getByRole('textbox', { name: 'テキスト', exact: true }).filter({ hasText: /^$/ }).first();
+  const blockOf = await empty.evaluate(element => element.closest('[data-wp-block]').dataset.wpBlock);
+  const mine = page.locator(`[data-wp-block="${blockOf}"]`);
+  const field = mine.locator('.wp-editable').first();
+  const clear = async () => { await field.focus(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); };
+  const headings = () => body.locator('h2').count();
+
+  // Markdown の記号は打ったその場で効き、すぐ Ctrl+Z で打った文字に戻る
+  const before = await headings();
+  await field.focus();
+  await page.keyboard.type('## ');
+  await page.waitForFunction(count => document.querySelectorAll('.wp-blocks h2').length === count + 1, before);
+  await page.keyboard.press('Control+Z');
+  await page.waitForFunction(count => document.querySelectorAll('.wp-blocks h2').length === count, before);
+  assert.equal(await mine.locator('.wp-editable').first().textContent(), '## ');
+  await clear();
+  await page.keyboard.type('**太字**');
+  await mine.locator('strong').waitFor();
+  await page.keyboard.press('Control+Z');
+  await mine.locator('strong').waitFor({ state: 'detached' });
+  await page.waitForFunction(id => document.querySelector(`[data-wp-block="${id}"] .wp-editable`)?.textContent === '**太字**', blockOf);
+
+  // リンク: 選んだ文字に Ctrl+K で小さな窓、URL でリンクが付く。付いたリンクは「URL を開く」「リンクを外す」。選んでいない Ctrl+K はここでは何もしない
+  await clear();
+  await page.keyboard.type('参照先');
+  await page.keyboard.press('Control+K');
+  assert.equal(await page.getByRole('dialog', { name: 'リンク', exact: true }).count(), 0);
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+K');
+  const dialog = page.getByRole('dialog', { name: 'リンク', exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole('textbox', { name: 'リンク' }).fill('https://example.com/docs');
+  await page.keyboard.press('Enter');
+  await mine.locator('a.wp-link[href="https://example.com/docs"]').waitFor();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+K');
+  await dialog.getByRole('button', { name: 'URL を開く' }).waitFor();
+  await dialog.getByRole('button', { name: 'リンクを外す' }).click();
+  await mine.locator('a.wp-link').waitFor({ state: 'detached' });
+
+  // ページの参照: [[ で候補を出して差し込む
+  await clear();
+  await page.keyboard.type('[[公開');
+  const picker = page.getByRole('listbox', { name: 'ページ', exact: true });
+  await picker.waitFor();
+  await picker.getByRole('option', { name: '公開チェックリスト' }).click();
+  await mine.locator('.wp-page-ref[data-wp-page]').waitFor();
+
+  // スラッシュメニュー: 語の頭だけに合わせる。「/リンク」がある
+  await clear();
+  await page.keyboard.type('/リ');
+  const menu = page.getByRole('listbox', { name: 'ブロックを追加' });
+  await menu.getByRole('option', { name: /ページへのリンク/ }).waitFor();
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('ンク');
+  await page.waitForFunction(() => !document.querySelector('[role=listbox] [role=option]'));
+  await clear();
+
+  // 取っ手のメニューの並び。「種類を変える」の子のメニューは、置くか → で開く
+  await field.focus();
+  await page.keyboard.type('見出しにする');
+  await mine.hover();
+  await mine.locator('.wp-block-handle').click();
+  const actions = page.getByRole('dialog', { name: 'ブロックの操作' });
+  const labels = (await actions.getByRole('button').allInnerTexts()).map(label => label.replace(/Alt\+.$/, '').trim());
+  // コメントは Plus のページにだけある（この試験のページは Plus）
+  assert.deepEqual(labels, ['種類を変える', '上へ移動', '下へ移動', '複製', 'コメントを追加', '削除']);
+  await actions.getByRole('button', { name: '種類を変える' }).press('ArrowRight');
+  await page.getByRole('dialog', { name: '種類を変える' }).getByRole('button', { name: '見出し 1' }).click();
+  await mine.getByRole('heading', { level: 1 }).waitFor();
+  assert.equal(await mine.getByRole('heading', { level: 1 }).textContent(), '見出しにする');
 }

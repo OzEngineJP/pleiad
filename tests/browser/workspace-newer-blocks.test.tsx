@@ -225,7 +225,8 @@ test('a hidden card inside a container is drawn there, and a read-only page show
 // The notetaker entry of the "/" menu follows the host's capabilities.blocks like every other block
 const notetakerLabel = 'workspacePages.notetaker.title';
 async function openBlockMenu(view: ReturnType<typeof mount>) {
-  fireEvent.click(view.getByLabelText('workspacePages.editor.addBlock'));
+  // each block has a "+" of its own; the one at the end of the page opens the menu directly
+  fireEvent.click(view.getAllByLabelText('workspacePages.editor.addBlock').at(-1)!);
   return within(await view.findByRole('listbox'));
 }
 
@@ -250,6 +251,6 @@ test('a host whose blocks do not list the notetaker, and the restricted set show
   cleanup();
   expect(restricted.blocks).not.toContain('notetaker');
   const waiting = await openBlockMenu(mount([paragraph('a', 'first')], { capabilities: () => new Promise(() => {}) }));
-  await waiting.findByText('workspacePages.editor.heading');
+  await waiting.findByText('workspacePages.editor.heading1');
   expect(waiting.queryByText(notetakerLabel)).toBeNull();
 });
