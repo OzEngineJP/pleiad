@@ -6,10 +6,10 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 
 /* ---- 見出し ---- */
 .pv-head{display:flex;align-items:center;gap:8px;height:44px;padding:0 6px 0 12px;flex:none;min-width:0;overflow:hidden;background:var(--surface-paper)}
-.pv-id{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:140px;color:var(--ink)}
+.pv-id{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:140px;overflow:hidden;color:var(--ink)}
 .pv-id svg.pv-i{color:var(--ink-weak)}
-.pv-id .nm{min-width:0;font-size:var(--fs-s);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pv-id .mt{flex:none;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pv-id .nm{flex:0 1 auto;min-width:0;font-size:var(--fs-s);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-id .mt{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
 .pv-gap{display:none}
 .pv-head .btn{height:30px}
 .pv-head .btn-icon{width:30px;padding:0}

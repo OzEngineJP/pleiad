@@ -93,10 +93,13 @@ export function Head(props: Props) {
   useLayoutEffect(() => {
     const node = head.current;
     if (!node) return;
+    const cutOff = (el: Element | null) => el instanceof HTMLElement && el.scrollWidth > el.clientWidth + 1;
     let next = 0;
     for (; next < 3; next++) {
       node.dataset.fold = String(next);
-      if (node.scrollWidth <= node.clientWidth + 1) break;
+      // 名前や大きさの文字が切れるときも、段を上げる
+      const idCut = next === 0 && Array.from(node.firstElementChild?.children ?? []).some(cutOff);
+      if (node.scrollWidth <= node.clientWidth + 1 && !idCut) break;
     }
     node.dataset.fold = String(next);
     setFold(next);
