@@ -1,4 +1,7 @@
 // 実際の Codex 会話から pleiad_control の読み取り操作を呼び、廃止した設定操作が見えないことを確かめる。
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
 export const name = 'control-human-only';
 export const title = 'Codex が pleiad_control の worktrees.check を呼び、廃止した設定操作は一覧に出ない';
 export const serverEnv = { PLEIAD_BACKENDS: 'codex' };
@@ -21,9 +24,16 @@ export default async function (t, ctx) {
     const modeCall = starts.find((e) => e.input?.tool === 'call_op' && e.input?.arguments?.op === 'settings.get' && e.input?.arguments?.args?.key === 'mode');
     const checkCall = starts.find((e) => e.input?.tool === 'call_op' && e.input?.arguments?.op === 'worktrees.check');
     t.ok('Codex が list_ops・settings.get（mode）・worktrees.check を呼んだ', Boolean(listCall && modeCall && checkCall), JSON.stringify(starts.map((e) => e.input)).slice(0, 900));
-    const listed = resultOf(listCall);
+    // Codex の tool.result は表示用に 2,000 字で切られる。同じ呼び出しの保存済みの全文で一覧を検査する。
+    const file = path.join(ctx.server.dataDir, 'conversations', sessionId + '.json');
+    const { messages } = JSON.parse(await readFile(file, 'utf8'));
+    const call = messages.flatMap((m) => m.toolCalls ?? []).find((c) => c.id === listCall?.id);
+    const content = call?.result?.text && JSON.parse(call.result.text).result?.content;
+    const ids = content?.[0]?.text ? JSON.parse(content[0].text).ops.map((op) => op.id) : [];
+    const forbidden = ids.filter((id) => /worktrees\.(settings|setSettings)|sessions\.setMode\b|resolvePermission/.test(id));
     t.ok('廃止した worktree 設定操作と承認モードの操作は一覧に無い',
-      listed.includes('sessions.setModel') && !/worktrees\.(settings|setSettings)|sessions\.setMode\b|resolvePermission/.test(listed), listed.slice(0, 400));
+      ids.includes('sessions.setModel') && ids.includes('worktrees.check') && forbidden.length === 0,
+      JSON.stringify({ count: ids.length, forbidden }));
     t.ok('settings.get の mode は SETTING_NOT_FOUND', /SETTING_NOT_FOUND/.test(resultOf(modeCall)), resultOf(modeCall).slice(0, 400));
     t.ok('worktrees.check は canSplit を返す', /canSplit/.test(resultOf(checkCall)), resultOf(checkCall).slice(0, 400));
     const history = await c.cmd('loadSession', { sessionId });
