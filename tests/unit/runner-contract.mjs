@@ -82,7 +82,27 @@ export default async function (t) {
         && same(extractSuiteTraits("fs.readFileSync(new URL('../../desktop/" + "main.cjs', import.meta.url), 'utf8')"), ["desktop-main"])
         && same(extractSuiteTraits("export const traits = ['desktop-main'];\nconst x = 1;"), ["desktop-main"])
         && same(extractSuiteTraits("export const name = 'x'; const m = 'domain.cjsx';"), []));
-      t.ok("parseArgs: --also は 1 回だけ・知っている性質だけ", parseArgs(["--also", "desktop-main"]).also === "desktop-main" && throws(() => parseArgs(["--also", "zzz"])) instanceof ArgError && throws(() => parseArgs(["--also", "desktop-main", "--also", "desktop-main"])) instanceof ArgError && throws(() => parseArgs(["--also"])) instanceof ArgError);
+      t.ok("extractSuiteTraits: snapshot は、作り直しの環境変数・snap の JSON・generated の生成物・instruction-snapshot の読み込みに触れる suite と、名乗った suite。無関係・CALL_UPDATE_REQUIRED・web/generated/ は拾わない",
+        // 判定の見本の文字列は、この suite 自身が snapshot に拾われないよう、つないで書く（上の main.cjs と同じ）
+        same(extractSuiteTraits("const SNAPSHOT = join(d, 'ops-surface.snap" + ".json');"), ["snapshot"])
+        && same(extractSuiteTraits("if (process.env.OPS_UPDATE" + "_SNAPSHOT) write();"), ["snapshot"])
+        && same(extractSuiteTraits("if (process.env.UPDATE_STOPPED_READ" + "_SAMPLES === '1') write();"), ["snapshot"])
+        && same(extractSuiteTraits("import x from '../../web/stopped-ops.generated" + ".mjs';"), ["snapshot"])
+        && same(extractSuiteTraits("import { collect } from '../lib/instruction-snapshot" + ".mjs';"), ["snapshot"])
+        && same(extractSuiteTraits("export const traits = ['snapshot'];\nconst x = 1;"), ["snapshot"])
+        && same(extractSuiteTraits("import { bootDesktop } from '../lib/desktop-boot.mjs';\nconst s = 'x.snap" + ".json';"), ["desktop-main", "snapshot"])
+        && same(extractSuiteTraits("code: 'CALL_UPDATE_REQUIRED'; import('../../web/generated/store.mjs'); const m = 'snapshot of x';"), []));
+      t.ok("parseArgs: --also は 1 回だけ・知っている性質だけ（カンマ区切りで複数・重ねは 1 つ・空の要素は断る）",
+        same(parseArgs(["--also", "desktop-main"]).also, ["desktop-main"])
+        && same(parseArgs(["--also", "desktop-main,snapshot"]).also, ["desktop-main", "snapshot"])
+        && same(parseArgs(["--also=snapshot,desktop-main"]).also, ["snapshot", "desktop-main"])
+        && same(parseArgs(["--also", "snapshot,snapshot"]).also, ["snapshot"])
+        && throws(() => parseArgs(["--also", "zzz"])) instanceof ArgError
+        && throws(() => parseArgs(["--also", "desktop-main,zzz"])) instanceof ArgError
+        && throws(() => parseArgs(["--also", "desktop-main,"])) instanceof ArgError
+        && throws(() => parseArgs(["--also", ","])) instanceof ArgError
+        && throws(() => parseArgs(["--also", "desktop-main", "--also", "desktop-main"])) instanceof ArgError
+        && throws(() => parseArgs(["--also"])) instanceof ArgError);
       t.ok("extractSuiteName: 通常の形・コメントの中は静的には見分けない（実行時に export と突き合わせる）", extractSuiteName('export const name = "a-b";') === "a-b" && extractSuiteName("export const name = 'x'") === "x" && extractSuiteName("export const name = foo;") === null);
       const base = path.join(tmp, "reg");
       const unit = path.join(base, "unit");
@@ -181,6 +201,26 @@ export default async function (t) {
         also.every((s) => s.code === 0 && traitNames.every((n) => s.doc.suites.some((x) => x.name === n)) && new Set(s.doc.suites.map((x) => x.name)).size === s.doc.suites.length));
       t.ok("--also desktop-main: 足すのは性質の suite だけ（元の shard の suite は消えず、それ以外は増えない）",
         also.every((s, i) => plain[i].doc.suites.every((x) => s.doc.suites.some((y) => y.name === x.name)) && s.doc.suites.every((y) => plain[i].doc.suites.some((x) => x.name === y.name) || traitNames.includes(y.name))));
+      // snapshot: リポジトリに置いた写しと比べる suite（作り直し忘れを PR で見つけるため。判定は本文から。名前の表は持たない）
+      const srcOf = (n) => fs.readFileSync(path.join(ROOT, "tests", "unit", all.doc.suites.find((x) => x.name === n).file.replace(/^.*\//, "")), "utf8");
+      const snapNames = names.filter((n) => extractSuiteTraits(srcOf(n)).includes("snapshot"));
+      t.ok("snapshot の性質: 操作の一覧の写し・止まったクラウドの写し・指示の写しと比べる suite が入る",
+        ["ops-surface", "stopped-ops", "instruction-snapshot", "stopped-read-samples"].every((n) => snapNames.includes(n)), snapNames.join(","));
+      t.ok("snapshot の性質: 写しを作っているだけの suite（harness-audit の偽の木）や無関係の suite は入らない", !snapNames.includes("harness-audit") && !snapNames.includes("runner-contract"), snapNames.join(","));
+      const both = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => list(["--shard", `${k}/6`, "--also", "desktop-main,snapshot"])));
+      const snapOnly = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => list(["--shard", `${k}/6`, "--also", "snapshot"])));
+      t.ok("--also desktop-main,snapshot: どの shard でも、両方の性質の suite が全部入り、同じ suite が 2 回入らない",
+        both.every((s) => s.code === 0 && [...traitNames, ...snapNames].every((n) => s.doc.suites.some((x) => x.name === n)) && new Set(s.doc.suites.map((x) => x.name)).size === s.doc.suites.length));
+      t.ok("--also desktop-main,snapshot: 足すのは、どちらかの性質の suite だけ（元の shard は消えず、それ以外は増えない）。順は結果に影響しない",
+        both.every((s, i) => plain[i].doc.suites.every((x) => s.doc.suites.some((y) => y.name === x.name))
+          && s.doc.suites.every((y) => plain[i].doc.suites.some((x) => x.name === y.name) || traitNames.includes(y.name) || snapNames.includes(y.name))));
+      const reversed = await list(["--shard", "1/6", "--also", "snapshot,desktop-main"]);
+      t.ok("--also の順を替えても同じ suite が同じ並びで入る", reversed.code === 0 && same(reversed.doc.suites.map((s) => s.name), both[0].doc.suites.map((s) => s.name)));
+      t.ok("--also snapshot だけなら、desktop-main の suite は足さない（性質ごとの和であって、全部ではない）",
+        snapOnly.every((s, i) => s.code === 0 && snapNames.every((n) => s.doc.suites.some((x) => x.name === n))
+          && s.doc.suites.every((y) => plain[i].doc.suites.some((x) => x.name === y.name) || snapNames.includes(y.name))));
+      const badAlso = await spawnNode([RUN, "--list", "--shard", "1/6", "--also", "desktop-main,no-such-trait"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
+      t.ok("--also に知らない性質が 1 つでも混じると 2", badAlso.code === 2, String(badAlso.code));
       for (const group of ["ui", "pr"]) {
         const covered = ["react-ui-lint", "react-stage1-sync"];
         if (group === "pr") covered.push("wait-text-lint", "data-writes");

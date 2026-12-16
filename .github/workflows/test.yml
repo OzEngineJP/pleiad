@@ -183,8 +183,11 @@ jobs:
       # --also desktop-main: desktop/main.cjs を偽の部品（switch.cjs・updates.cjs など）で動かす suite は、shard の分け方にかかわらず必ず足す。
       # shard 1/6 に入っているものは二重に流さない。どの suite が対象かは suite の本文から機械が拾う（tests/lib/runner-plan.mjs の TRAITS。一覧は workflow に書かない）。
       # 偽の部品が本物の形から離れても、shard に入らないと main に入るまで落ちなかった（PR #1065 の onState・retry → main の試験が落ちてベータが 2 回止まった）
+      # --also snapshot: リポジトリに置いた写し（生成物・snapshot）と比べて「作り直して」と言う suite（ops-surface・stopped-ops・instruction-snapshot など）も、同じく必ず足す。どれも 1 秒前後で終わる。
+      # コードを変えて写しを作り直し忘れても、shard に入らないと main に入ってから先行版の全体試験で落ちて配布が止まった
+      # （β.23: #1266 が web/stopped-ops.generated.mjs を作り直さず stopped-ops が落ちた。β.55: #1297 が tests/ops-surface.snap.json を作り直さず ops-surface が落ちた）
       # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。全試験の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
-      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main --timings temporary/test-timings.json --covered-by pr
+      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main,snapshot --timings temporary/test-timings.json --covered-by pr
         env:
           TZ: Asia/Tokyo
       # 待ちの文言の lint は軽く、shard の分け方に依存させず PR の速い検査で必ず通す
