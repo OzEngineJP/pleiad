@@ -87,4 +87,30 @@ export default async function(t) {
     t.ok('設定 0 は通知を無効にする', offCount === 0);
     offRelease(); await until(() => off.list()[0].status === 'completed');
   } finally { await off.close(); await fs.rm(offDir, { recursive: true, force: true }); }
+
+  // 思考の出来事: 中身の無い thinking.delta（estimatedTokens だけ）も活動に数える。
+  // 思考が続く間は無音の知らせを出さず、思考が止まって 5 分黙ったら 1 回だけ出す。
+  const thinkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-silence-think-'));
+  let thinkRelease, thinkClock = 0, thinkNotices = 0;
+  const think = await createAgentTasks({ dataDir: thinkDir, now: () => thinkClock, silenceMinutes: 5, log: () => {},
+    prepare: async () => ({ sessionId: 'think-child', backend: 'fake' }),
+    execute: async (_task, _prompt, signal) => { await new Promise(resolve => { thinkRelease = resolve; signal.addEventListener('abort', resolve, { once: true }); }); return { outcome: 'ok' }; },
+    deliver: async () => 'ok', deliverSilence: async () => { thinkNotices++; return 'ok'; } });
+  try {
+    const thinking = await think.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'think' });
+    await until(() => thinkRelease);
+    think.observe('think-child', { type: 'thinking.start' });
+    think.observe('think-child', { type: 'activity', state: 'thinking' });
+    for (let i = 1; i <= 6; i++) {
+      thinkClock = i * 4 * 60000;
+      think.observe('think-child', { type: 'thinking.delta', estimatedTokens: 100 * i });
+      think.checkSilence(); await sleep(20);
+    }
+    t.ok('思考の出来事（中身が空でも）が届く間は無音を知らせない', thinkNotices === 0
+      && (await think.call('parent', 'pleiad_task_status', { taskId: thinking.taskId })).silenceMinutes === 0);
+    thinkClock = 24 * 60000 + 5 * 60000;
+    think.checkSilence(); await until(() => thinkNotices === 1);
+    t.ok('思考が止まって 5 分黙ったら知らせる', thinkNotices === 1);
+    thinkRelease(); await until(() => think.list()[0].status === 'completed');
+  } finally { await think.close(); await fs.rm(thinkDir, { recursive: true, force: true }); }
 }
