@@ -7,6 +7,8 @@
 //     [--whats-new-override]
 //   --whats-new-override: ja の「新機能」を --whats-new-file の文で上書きする（今までは空のときだけ入れた）。
 //
+// status は直近のビルドのアップロード（GET /v1/apps/{id}/buildUploads）も、番号・状態・エラー番号（code と ITMS-NNNNN）だけ出す。
+// 読めなくても status は止めず、理由は HTTP の番号か分類だけ出す。
 // 環境変数: ASC_KEY_ID・ASC_ISSUER_ID・ASC_PRIVATE_KEY_BASE64（.p8 の Base64）。ASC_API_BASE は試験の偽物用。
 // 終了コード: 0 = 読めた・出せた、1 = 状態が進められない・認証できない・入力の誤り。submit は審査に出すだけで公開はしない。
 import fs from 'node:fs';
@@ -132,6 +134,76 @@ async function readBuilds(ctx, appId, { version, processingState, limit = 10 } =
     limit,
   })}`);
   return (json?.data ?? []).slice().sort(byNewestBuild);
+}
+
+const BUILD_UPLOAD_LIMIT = 5;
+const BUILD_UPLOAD_STATES = new Set(['AWAITING_UPLOAD', 'PROCESSING', 'FAILED', 'COMPLETE']);
+const BUILD_UPLOAD_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+const BUILD_UPLOAD_MAX_CODES = 5;
+
+/** 外へ出す値は形を確かめたものだけ。形が合わなければ fallback にする（Apple の文はそのまま出さない） */
+function shapedText(value, re, fallback) {
+  return typeof value === 'string' && re.test(value) ? value : fallback;
+}
+
+/** errors / warnings の StateDetail から、原因の判定に要る番号だけを取る（code と、説明の中の ITMS-NNNNN。説明の文は出さない） */
+function buildUploadCodes(details) {
+  const codes = [];
+  for (const detail of Array.isArray(details) ? details : []) {
+    const code = shapedText(detail?.code, BUILD_UPLOAD_CODE_RE, '');
+    if (code) codes.push(code);
+    const itms = typeof detail?.description === 'string' ? detail.description.match(/ITMS-\d{3,6}/g) : null;
+    if (itms) codes.push(...itms);
+  }
+  return [...new Set(codes)].slice(0, BUILD_UPLOAD_MAX_CODES);
+}
+
+/** buildUploads の 1 件を、出してよい項目だけに写す */
+function summarizeBuildUpload(upload) {
+  const attrs = upload?.attributes ?? {};
+  const state = attrs.state ?? {};
+  const stateName = typeof state.state === 'string' && BUILD_UPLOAD_STATES.has(state.state) ? state.state : 'UNKNOWN';
+  const date = (value) => shapedText(value, /^\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:?\d{2})$/, '');
+  return {
+    build: shapedText(attrs.cfBundleVersion, /^[A-Za-z0-9.]{1,40}$/, '?'),
+    version: shapedText(attrs.cfBundleShortVersionString, /^[A-Za-z0-9.-]{1,40}$/, '?'),
+    state: stateName,
+    uploaded: date(attrs.uploadedDate) || date(attrs.createdDate),
+    errors: buildUploadCodes(state.errors),
+    warnings: buildUploadCodes(state.warnings),
+  };
+}
+
+/**
+ * 直近のビルドのアップロード（GET /v1/apps/{id}/buildUploads）を読む。status を止めないよう、失敗しても fail() せず
+ * { unavailable } を返す。理由は HTTP の番号か分類だけで、応答の本文・エラーの文は返さない。
+ */
+async function readBuildUploads(ctx, appId, { limit = BUILD_UPLOAD_LIMIT } = {}) {
+  const pathAndQuery = `/v1/apps/${encodeURIComponent(appId)}/buildUploads${query({
+    'filter[platform]': 'IOS',
+    'fields[buildUploads]': 'cfBundleShortVersionString,cfBundleVersion,createdDate,state,platform,uploadedDate',
+    sort: '-uploadedDate',
+    limit,
+  })}`;
+  const r = await sendAsc('GET', ctx.base, ctx.token, pathAndQuery);
+  if (r.unreachable) return { unavailable: 'unreachable' };
+  if (!r.ok) return { unavailable: `HTTP ${r.status}` };
+  if (!Array.isArray(r.json?.data)) return { unavailable: 'unreadable response' };
+  const uploads = r.json.data.map(summarizeBuildUpload).sort((a, b) => (Date.parse(b.uploaded) || 0) - (Date.parse(a.uploaded) || 0));
+  return { uploads };
+}
+
+function printBuildUploads(result) {
+  console.log('Recent build uploads:');
+  if (result.unavailable) {
+    console.log(`  (unavailable: ${result.unavailable})`);
+    return;
+  }
+  if (!result.uploads.length) console.log('  (none)');
+  for (const upload of result.uploads) {
+    const codes = (label, list) => `${label}: ${list.length ? list.join(', ') : 'none'}`;
+    console.log(`  - ${upload.build} (version ${upload.version}): ${upload.state}; uploaded ${upload.uploaded || 'unknown'}; ${codes('errors', upload.errors)}; ${codes('warnings', upload.warnings)}`);
+  }
 }
 
 async function readAttachedBuild(ctx, versionId) {
@@ -266,6 +338,7 @@ async function status(ctx, bundleId, packageVersion) {
   console.log('Recent builds:');
   if (!builds.length) console.log('  (none)');
   for (const build of builds) console.log(`  - ${buildText(build)}; uploaded ${build.attributes?.uploadedDate ?? 'unknown'}`);
+  printBuildUploads(await readBuildUploads(ctx, app.id));
   console.log(`Target version ${packageVersion}:`);
   const targetBuild = target ? await readAttachedBuild(ctx, target.id) : null;
   const localizations = target ? await readLocalizations(ctx, target.id) : [];
