@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import { frameHash, routeForNativeView } from '../../web/frame-routes.mjs';
 
 fs.mkdirSync(path.join(ROOT, 'temporary'), { recursive: true });
@@ -88,10 +89,9 @@ try {
     return geo();
   };
   const clickOn = (sel, label) => {
-    const ok = evaluate(s => { const n = document.querySelector(s); if (!n) return false; n.dataset.probe = 'pick'; n.scrollIntoView({ block: 'center', behavior: 'instant' }); return true; }, sel);
+    const ok = evaluate(s => { const n = document.querySelector(s); if (!n) return false; n.scrollIntoView({ block: 'center', behavior: 'instant' }); return true; }, sel);
     assert.ok(ok, `target exists: ${label}`);
-    ab('click', '[data-probe="pick"]');
-    evaluate(() => document.querySelector('[data-probe="pick"]')?.removeAttribute('data-probe'));
+    ab('click', sel);
   };
   const closeDialog = async () => {
     evaluate(() => document.getElementById('workDialog').close());
@@ -108,9 +108,12 @@ try {
   const openChild = async label => {
     evaluate(id => { if (!document.querySelector('.tc-go')) document.querySelector(`#groups .row[data-session="${id}"]`)?.click(); }, parent);
     await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 1), `cards ${label}`);
+    // 承認待ちの子を追加した後は、最初の子の札が末尾の範囲より上にある。
+    const selector = `.tc[data-tool$="pleiad_delegate"][data-task-id="${filesTask}"] .tc-go`;
+    for (let i = 0; i < 12 && !evaluate(scrollToHistory, { selector, center: true }); i++) await sleep(150);
     for (let tries = 0; ; tries++) {
       await sleep(500);
-      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${filesTask}"] .tc-go`, `card ${label}`);
+      clickOn(selector, `card ${label}`);
       const until = Date.now() + 4000;
       const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), filesTask);
       while (Date.now() < until && !isOpen()) await sleep(150);
