@@ -12,6 +12,7 @@
       減った → 「基準を下げてください」で失敗（--update-baseline で下げる）。基準は下がる一方にする。
       除外: console.* の引数（ログは訳さない）、web/emoji.mjs（検索語の辞書）、
             core/voice/reading.mjs（読み上げ用の辞書と変換規則）、core/backends/fake.mjs（テスト用の応答）、
+            core/execution-limits.mjs（上限の台帳の説明。開発者向けで画面に出ない）、
             web/locales/（辞書そのもの）、`// i18n-ignore: 理由` の印がある行（行末か、直前の行にコメントだけで）。理由の無い印は失敗。
    2. 辞書の揃い。全言語・全名前空間で同じキー。複数形は言語ごとに Intl.PluralRules の分類の接尾辞（_one / _other …）が揃う。
    3. 差し込みの一致。同じキーの {{name}} の集合が全言語で同じ。
@@ -44,7 +45,8 @@ const SCAN_DIRS = ['web', 'core', 'desktop', 'bin'];
 const JS_EXT = new Set(['.mjs', '.js', '.cjs', '.ts', '.tsx']);
 const EXT = new Set([...JS_EXT, '.html', '.css']);
 /* 日本語を数えない場所（理由は冒頭） */
-const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/voice\/reading\.mjs$/, /^core\/backends\/fake\.mjs$/, /^web\/locales\//];
+/* core/execution-limits.mjs は、上限の台帳の protects（何を守るか）に開発者向けの日本語の説明を置く。画面にも本人にも出ない（本人に見せる文は web/locales の budget）ので、行ごとの印は付けずファイルごと外す */
+const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/voice\/reading\.mjs$/, /^core\/backends\/fake\.mjs$/, /^core\/execution-limits\.mjs$/, /^web\/locales\//];
 /* 名前空間を書かないキーの既定 */
 const DEFAULT_NS = [[/^web\/(pages|ui\/read-only-pages)\//, 'pages'], [/^web\//, 'ui'], [/^core\//, 'server'], [/^desktop\//, 'desktop'], [/^bin\//, 'agent']];
 
