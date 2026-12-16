@@ -1091,6 +1091,7 @@ test('many large originals stay as a name, a size and buttons, fetching no body 
     lazy: { sessionId: 'present-test' }, by: 'human',
     file: { name: `large-${n}`, sha256, store: 'upload', mtimeMs: 1, ...file },
   });
+  const clickLink = vi.spyOn(HTMLAnchorElement.prototype, 'click');
   const large = [
     ...Array.from({ length: 8 }, (_, n) => original(n, 'image', { type: 'image', mime: 'image/png', size: 400_000_000, pixels: { width: 20000, height: 20000 } })),
     ...Array.from({ length: 8 }, (_, n) => original(10 + n, 'text', { type: 'text', mime: 'text/plain', size: 9 * 1024 * 1024 })),
@@ -1109,6 +1110,17 @@ test('many large originals stay as a name, a size and buttons, fetching no body 
     expect(within(views[16].container).getByRole('button', { name: t('timeline.present.save') })).toBeTruthy();
     // A PDF is not drawn as text in the timeline: no show button, only the save button
     expect(within(views[17].container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
+    // Save starts the browser download of the original (shared download() in web/file-actions.mjs), fetching nothing itself
+    const saved: { href: string | null, name: string, inPage: boolean }[] = [];
+    clickLink.mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push({ href: this.getAttribute('href'), name: this.download, inPage: document.body.contains(this) });
+    });
+    fireEvent.click(within(views[16].container).getByRole('button', { name: t('timeline.present.save') }));
+    await waitFor(() => expect(saved).toEqual([{
+      href: `/local-file?${new URLSearchParams({ path: 'D:/work/large-30', download: '1', sessionId: 'present-test' })}`, name: 'large-30', inPage: true,
+    }]));
+    expect(document.querySelectorAll('a[download]').length).toBe(0);
+    expect(fetchBody).not.toHaveBeenCalled();
 
     fireEvent.click(within(views[8].container).getByRole('button', { name: t('timeline.present.show') }));
     await within(views[8].container).findByText('Shown source');
@@ -1134,6 +1146,7 @@ test('many large originals stay as a name, a size and buttons, fetching no body 
     expect(within(excerpt.container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
     expect(fetchBody).toHaveBeenCalledTimes(2);
   } finally {
+    clickLink.mockRestore();
     vi.unstubAllGlobals();
   }
 });

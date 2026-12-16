@@ -6,6 +6,7 @@
 // ホストのファイルなら /local-file?path から取る（presentFileUrl）。
 // 持っている提示（state.presents）は書き換えない。取った本文は、描いたカードの中だけで使う
 
+import { download } from "./file-actions.mjs";
 import { fetchHostMedia, hostDownloadUrl, hostMediaTarget } from "./host-media.mjs";
 
 /** 本文を取る URL。field は "content"（HTML・文字）か "dataUri"（画像。<img src> が直に読める） */
@@ -82,10 +83,7 @@ export async function savePresentFile(ev) {
   const scope = { hostId: ev.mediaHost ?? null, sessionId: presentSession(ev) };
   let href = url, release = null;
   if (hostMediaTarget(url, scope)) ({ url: href, release } = await hostDownloadUrl(url, scope));
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = presentFileInfo(ev).name || "file";
-  document.body.append(link); link.click(); link.remove();
+  download(href, presentFileInfo(ev).name || "file");
   if (release) setTimeout(release, 60_000);
   return true;
 }
