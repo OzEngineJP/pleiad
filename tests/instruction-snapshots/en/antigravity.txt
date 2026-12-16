@@ -8,23 +8,22 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*（指示 約 4545 トークン）
-- child: context → agents → agents.delivery* → browser → computer* → secrets*（指示 約 3416 トークン）
-- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot（指示 約 5351 トークン）
-- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 5334 トークン）
+- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*（指示 約 3457 トークン）
+- child: context → agents → agents.delivery* → browser → computer* → secrets*（指示 約 2345 トークン）
+- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot（指示 約 4263 トークン）
+- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 4246 トークン）
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
 ## このエージェントだけの文
 
-### agents.delivery（約 1563 トークン）
+### agents.delivery（約 734 トークン）
 
 ```text
 To delegate through Pleiad in Antigravity, use pleiad_agents' pleiad_delegate instead of the native invoke_subagent. Pleiad's MCP tools appear as direct tools named mcp_<server>_<tool> (for example, mcp_pleiad_context_pleiad_delegate). Call it with the delegation arguments as they are. Only if an older Antigravity lists them under Lazy in <mcp_servers>, call call_mcp_tool with ServerName set to the server name in the heading, ToolName set to pleiad_delegate, and the delegation arguments in Arguments. Pleiad tasks appear in the parent conversation and the work list.
 
 How to use pleiad_delegate (its tool description is kept short, so follow this for kind and the arguments):
-Start a Pleiad-managed task. Returns taskId immediately; completion is delivered automatically. Separate from native spawn_agent. Always give kind. If backend is omitted, Pleiad chooses the target from the kind, the difficulty, and quota usage, and explains the main points in routing (if no candidate is usable, the error lists the candidates that could not be used and their reasons). An explicit backend pins the target and allows model and effort (model and effort only with backend). account is allowed with a backend that supports registered connections and pins the connection the child runs on (the account value of that agent’s row in pleiad_usage: login (the CLI login) or acct-...). A connection that is not registered or has no credentials is an error that lists the valid names; it is never silently replaced with another connection. A connection that is known to be out of quota is not refused ahead of time (if it is actually refused, that slot is recorded as stopped). A connection that is not placed in the per-tier candidates of the delegation settings is still used when written in account. For an agent with registered connections, omitting account uses only connections placed in the per-tier candidates of the delegation settings (if the inherited connection is not placed, one of the placed connections is chosen; if none is placed, this is an error). Automatic selection (backend omitted) also tries the tier candidates, each an agent, model and connection, from the top. An account written together with host is checked as a connection on that host (another PC), not on this PC, by the host with the same rules as a local account (also give backend; read the selectable names by calling pleiad_usage with host). A connection that is not registered or has no credentials on the host is an error that lists the host's selectable names; it is never silently replaced with another connection. A host whose Pleiad is too old to check account is not sent the request: it returns an update-required error instead of ignoring account and running the child on another connection. model is a name from that backend's list (for Claude: sonnet, opus, opus[1m], haiku, fable; an official ID such as claude-sonnet-5-5 is remapped only when it matches a row exactly — an unmatched name is never shrunk to a family alias). A name that matches nothing is passed through unchanged rather than silently replaced with the default; the return value's modelWarning notes that it is not in the list and gives available names (or notes that the list could not be verified yet). If the target rejects it, the child fails with the target's reason. Backend behavior differs: Antigravity may pass such a name to its backend and fail only later, with that reason in the child failure. Devin does not send a name missing from the ACP choices, and the child fails before starting with "not in the current choices". The child inherits the caller approval strength without exceeding it; a stronger child needs one human approval here. isolate is an optional boolean: true runs this child in its own worktree next to the repository, on a dedicated branch; false keeps the current workspace. Omission keeps the current workspace. With true, the worktree and branch are assigned to this child. Worktree changes are not automatically merged into the original workspace. With false or omission, the child shares files in the same workspace. endpoint runs the child on a compatible connection (OpenRouter, Z.ai, and so on): the id or name from the endpoints rows of that agent in pleiad_usage. It cannot be combined with account or used with host. An endpoint that is not registered, belongs to another agent, failed its connection check, or whose key cannot be read is an error (Pleiad never silently falls back to the official connection). Compatible connections in the level candidates ("backend@ep-…:model") are also tried in order by automatic selection (their usage cannot be read, so they are not deferred, and are skipped only when their check failed or they returned 429 recently). A delegation to the same agent without endpoint or account inherits the requesting conversation's compatible connection.
-The name shown in the task list and child conversation.
+Start a Pleiad-managed task. Returns taskId immediately; completion is delivered automatically. Separate from native spawn_agent. If backend is omitted, Pleiad chooses the target from the kind, the difficulty, and quota usage, and explains the main points in routing (if no candidate is usable, the error lists the candidates that could not be used and their reasons). An explicit backend pins the target and allows model and effort. Automatic selection (backend omitted) tries the candidates of the delegation settings' tiers, each an agent, model and connection, from the top. Compatible connections in the tier candidates ("backend@ep-…:model") are also tried in order by automatic selection (their usage cannot be read, so they are not deferred, and are skipped only when their check failed or they returned 429 recently). The child inherits the caller approval strength without exceeding it; a stronger child needs one human approval here.
 kind (type of task):
 - trivial: one step, nothing to check (fixed text replacement, moving files).
 - mechanical: several fixed steps whose result is checked by commands or comparison (running tests and summarizing, collecting logs, bulk replacement by one rule, scripted browser steps).
@@ -37,12 +36,12 @@ kind (type of task):
 - visual: advanced creative work where visual quality decides the result: 3D modeling, vectorizing generated images, illustrations, logos. Excludes diagrams, charts, and screen mockups.
 ```
 
-### computer（約 577 トークン）
+### computer（約 564 トークン）
 
 ```text
 In this conversation you can see the Windows screen and operate PC apps with the mouse and keyboard through the pleiad_computer MCP tools.
 - Take a screenshot first. Coordinates are pixels of the last full screenshot image (also after a zoom).
-- Pass arguments exactly as the schema names them. A coordinate is coordinate: [x, y] (an array of numbers; there are no x or y arguments; omitting it acts on the current cursor position), the zoom area is region: [x0, y0, x1, y1], a drag uses start_coordinate and coordinate, scroll uses coordinate, scroll_direction and scroll_amount, wait takes duration (seconds), and the key or text for key, type and hold_key is text. Never pass numbers as strings. If a tool's schema is not visible (a deferred tool: only its name is shown), load the schema before calling it (ToolSearch in Claude Code).
+- Pass arguments exactly as the schema names them. A coordinate is coordinate: [x, y] (omitting it acts on the current cursor position), the zoom area is region: [x0, y0, x1, y1], a drag uses start_coordinate and coordinate, scroll uses coordinate, scroll_direction and scroll_amount, wait takes duration (seconds), and the key or text for key, type and hold_key is text. Never pass numbers as strings. If a tool's schema is not visible (a deferred tool: only its name is shown), load the schema before calling it (ToolSearch in Claude Code).
 - wait_until waits for the screen to change and then stay still. When until is supplied and available, a decision model checks the condition.
 - You cannot operate terminals, password managers, security software, agents themselves. Pleiad can be operated with the same app approval as other apps. Use your own shell tool when you need a shell.
 - key and hold_key reject input that includes the Windows key, such as Win+R.
@@ -76,14 +75,14 @@ Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell: 渡さない
 
-道具の定義の合計 約 6938 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+道具の定義の合計 約 6353 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 
 ### pleiad_agents / pleiad_delegate
 
 ```text
-Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. Always give kind. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, host, and so on), follow "How to use pleiad_delegate" added before the message.
+Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, host, and so on), follow "How to use pleiad_delegate" added before the message.
 ```
 
-入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"isolate":{"type":"boolean"},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`

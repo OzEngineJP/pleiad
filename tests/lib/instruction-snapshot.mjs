@@ -105,7 +105,8 @@ function deliverablesOf(agent, locale, ctx, { child = false } = {}) {
   };
   gateRunArgs(raw, states, { strict: false, log: () => {} });
   const parts = [];
-  const add = (id, text) => { if (hasText(text)) parts.push({ id, text }); };
+  // Visualize の Markdown はチェックアウト時の改行を含む。トークンを数える前に LF にそろえる。
+  const add = (id, text) => { if (hasText(text)) parts.push({ id, text: norm(text) }); };
   add('context', raw.contextRuntime?.prompt);
   add('visualize', raw.visualizeInstructions);
   add('agents', raw.agentRuntime?.instructions);
