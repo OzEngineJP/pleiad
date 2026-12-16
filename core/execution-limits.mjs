@@ -121,3 +121,18 @@ export const NIGHTLY_TIER_CHANGES = limit('NIGHTLY_TIER_CHANGES', 20, {
   protects: 'AI の判断で記憶の段が大量に書き換わらないこと', // i18n-ignore: 台帳の説明（開発者向け。画面には出ない。本人に見せる文は web/locales の budget）
   shown: false, lastResort: true,
 });
+
+// ---- 委譲（子の数・深さ） -----------------------------------------------------------------------
+// 件数・深さの上限は 2026-09-27・10-09 に外した（通常の使い方では当たらず、当たると仕事が止まるため）。ここで置くのは、AI の暴走（子が子を無限に作る・
+// 1 会話から止まらずに作り続ける）だけを止める最後の歯止め。値は実データの最大に余裕を足したもの（根拠は PR #583 の委譲の上限の PR）。
+
+/** 1 つの会話が同時に持てる、動いている（待ち・実行・停止中）子の数 */
+export const MAX_ACTIVE_CHILDREN = limit('MAX_ACTIVE_CHILDREN', 400, {
+  protects: '1 つの会話から子が止まらずに作られ続け、端末とアカウントの枠を使い切らないこと', // i18n-ignore: 台帳の説明（開発者向け。画面には出ない）
+  shown: false, lastResort: true,
+});
+/** 委譲の深さ（会話から数えた子・孫・ひ孫の段数）。子の深さは 1 */
+export const MAX_DELEGATION_DEPTH = limit('MAX_DELEGATION_DEPTH', 8, {
+  protects: '子が子を作る鎖が止まらずに伸び続けないこと', // i18n-ignore: 台帳の説明（開発者向け。画面には出ない）
+  shown: false, lastResort: true,
+});

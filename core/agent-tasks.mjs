@@ -10,6 +10,7 @@ import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
 import { TASK_ID_RE, legacyTaskId } from './legacy-names.mjs';
 import { redactForPeer } from './redact.mjs';
 import { createTaskIndex } from './agent-tasks-index.mjs';
+import { MAX_ACTIVE_CHILDREN, MAX_DELEGATION_DEPTH } from './execution-limits.mjs';
 
 const ACTIVE = new Set(['queued', 'running', 'cancelling']);
 // 完了通知がまだ依頼元に届いていない（終わった直後・送る前・送っている最中）。running にはこの間だけ終わったタスクも載せる
@@ -1788,9 +1789,13 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         const row = await serial(async () => {
           // 保存できない間は新しい仕事を受けない。子の会話を作る前に、書けるかを確かめる
           if (fault) { try { await write([]); touched(); } catch (e) { failed(e, 'delegate'); throw refused(locale); } }
-          // 同時の件数・1 会話の件数・深さに上限は置かない（2026-09-27 に廃止。端末の AI から任された作業の鎖の深さの上限も、2026-10-09 に外した。depth は記録だけ残す）
+          // 同時の件数・深さの通常の上限は置かない（2026-09-27 に廃止。端末の AI から任された作業の鎖の深さの上限も、2026-10-09 に外した）。
+          // 置くのは暴走を止める最後の歯止めだけ（core/execution-limits.mjs の MAX_ACTIVE_CHILDREN・MAX_DELEGATION_DEPTH）。何も作る前に断る
           const parent = Object.values(records).find(r => r.sessionId === owner);
           const depth = (parent?.depth ?? 0) + 1;
+          if (depth > MAX_DELEGATION_DEPTH) throw new Error(agentT(locale, 'tasks.depthLimit', { max: MAX_DELEGATION_DEPTH }));
+          const activeChildren = Object.values(records).filter(r => r.parentSessionId === owner && ACTIVE.has(r.status)).length;
+          if (activeChildren >= MAX_ACTIVE_CHILDREN) throw new Error(agentT(locale, 'tasks.childrenLimit', { max: MAX_ACTIVE_CHILDREN }));
           const uuid = crypto.randomUUID();
           const taskId = args.remote && args.remote.supportsPleiadTaskIds !== true ? legacyTaskId(uuid) : `pleiad-task-${uuid}`;
           pendingPrepares.set(taskId, { taskId, parentSessionId: owner, title: args.title ?? null });
