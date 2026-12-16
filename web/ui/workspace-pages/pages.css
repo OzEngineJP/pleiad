@@ -279,6 +279,8 @@
   width:100%;border:0;border-radius:var(--r-s);background:var(--surface-1);padding:var(--sp-2)
 }
 .wp-comment-mark{background:var(--surface-sel);color:inherit;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:.22em;cursor:pointer}
+/* リンクの窓を開いている間、リンクを付ける文字を選択の色のままにする（フォーカスが窓の入力欄へ移ると、ブラウザーは選択の色を消す）。ブラウザーの選択と同じ色 */
+::highlight(wp-link-target){background-color:Highlight;color:HighlightText}
 .wp-comment-mark:hover{background:var(--surface-3);text-decoration-color:var(--line-blue)}
 .wp-comment-marker{
   position:absolute;inset-inline-start:calc(100% + var(--sp-1));top:0;gap:var(--sp-1);padding-inline:var(--sp-1);
