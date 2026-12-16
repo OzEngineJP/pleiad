@@ -7,7 +7,7 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 ## 版を選ぶ
 
 先行版（β）は `PLY_RELEASE_ACTORS` に登録した担当者が `main` の未公開の変更を確認し、`Evaluation release` を `main` で `tag` を空にして手動実行する（`gh workflow run evaluation-release.yml --ref main`）。
-変更ごとに `releases/unreleased/` に原稿の断片を置く。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
+変更ごとに `releases/unreleased/` に原稿の断片を置く。`package.json`・`package-lock.json` だけの変更では要らない。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
 公開前に原稿の日付と検証結果を確定する。コミットの羅列はリリースノートの本文にしない。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
 

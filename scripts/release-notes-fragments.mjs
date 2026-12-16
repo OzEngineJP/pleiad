@@ -21,6 +21,11 @@ export function isShippingPath(file) {
   return SHIPPING_FILES.has(rel) || SHIPPING_ROOTS.some((root) => rel.startsWith(root));
 }
 
+export function isPackageManifestOnlyChange(files) {
+  const relFiles = (files ?? []).map((file) => String(file).replace(/\\/g, '/').replace(/^\.\//, ''));
+  return relFiles.length > 0 && relFiles.every((file) => /(?:^|\/)package(?:-lock)?\.json$/.test(file));
+}
+
 /** 断片 1 件の検査。file はエラーの文言に使う名前。 */
 export function validateFragment(file, text) {
   const errors = [];

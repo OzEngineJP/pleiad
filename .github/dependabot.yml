@@ -77,6 +77,12 @@ updates:
       default-days: 3
       semver-major-days: 7
     groups:
+      capacitor-major:
+        applies-to: version-updates
+        patterns:
+          - "@capacitor/*"
+        update-types:
+          - "major"
       npm-minor-patch:
         applies-to: version-updates
         patterns:
