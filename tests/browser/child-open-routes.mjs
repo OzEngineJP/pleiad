@@ -1,3 +1,4 @@
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import '../lib/source-read-guard.cjs';
 // 委譲の子（孫を含む）の会話は、メインの画面には出ない。会話を開く入口は、依頼元の根の会話をメインに、子をモーダルで出す。実ブラウザー。
 //   1. 電話の承認通知の ?open=<子の id>: 根がメイン（pleiad-current）・子がモーダル。Esc で根に戻る（モーダルが閉じるだけ）
@@ -123,6 +124,7 @@ try {
   assert.equal(await current(), root, 'the root conversation is the main one');
   assert.equal(evaluate(() => document.getElementById('parentChatEntry')), null, 'no "requester" entry in the main heading');
   assert.equal(evaluate(() => document.querySelectorAll('#workHead .bg-open').length), 0, 'no "open as conversation" arrow in the modal heading');
+  await wait(() => evaluate(scrollToHistory, { body: 'workBody', text: 'KIDMARK' }), 'scroll to the original request');
   assert.ok(evaluate(() => document.getElementById('workBody').textContent.includes('KIDMARK')), 'the child thread is shown');
   shot('child-1280');
   ab('press', 'Escape');
@@ -135,6 +137,7 @@ try {
   await ready();
   await wait(async () => (await modal()).open && (await modal()).sessionId === grandRow.sessionId, 'the grandchild opens in the modal');
   assert.equal(await current(), root, 'a grandchild also puts the root in main');
+  await wait(() => evaluate(scrollToHistory, { body: 'workBody', text: 'GRANDMARK' }), 'scroll to the original request');
   assert.ok(evaluate(() => document.getElementById('workBody').textContent.includes('GRANDMARK')), 'the grandchild thread is shown');
   ab('press', 'Escape');
   await wait(async () => !(await modal()).open, 'Esc closes the modal (grandchild)');

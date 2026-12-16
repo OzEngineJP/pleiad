@@ -54,7 +54,7 @@ import { resultText } from '../render.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
-import { findPostByPaging, flashPost } from './post-navigation.mjs';
+import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
 import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, postNoticeParts } from './agent-run.mjs';
 import { pickThreadContextTarget, createThreadContextStore } from './thread-context.mjs';
 import { agentLogo } from '../side.mjs';
@@ -63,9 +63,7 @@ import { createScrollFollow } from '../scroll-follow.mjs';
 import { createHeightSettler } from '../history-heights.mjs';
 import { hostOrOwnOrNull, ownHostIdOrNull } from '../host-ref.mjs';
 
-const PAGE = 50;
-/** 開く最初の 1 回に読む返信の数。最初の画面に要る分だけ（手前は上へ戻ったときに PAGE ずつ足す） */
-const FIRST_PAGE = 20;
+
 const NEAR_BOTTOM = 80;
 // 末尾へ送ったあとの合わせ直し: 高さが 30 コマ（約 0.5 秒）変わらなければ落ち着いたとみなす。続けるのは最長 300 コマ（約 5 秒）
 const SETTLE_CALM_FRAMES = 30;
@@ -379,7 +377,7 @@ export function createThread(host) {
   const callRoom = () => conversationRoom(S.channel, S.threadId, S.posts[0]);
   calls?.subscribe(() => { if (S.ready && S.threadId && !root.hidden) { paintHead(); paintAll(); } });
 
-  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
+  const nearBottom = () => !S.nextAfter && log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
   // 末尾へ送るのは、Chats と共通の追従部品（web/scroll-follow.mjs）。投稿は仮の高さ（content-visibility）で並び、
   // 描かれると実寸に伸び、ツールのカードも後から足されるので、1 回送るだけでは最新の投稿が画面の下に取り残される（#530）。
   // 利用者がスクロールし始めたら止まる。遡りで古い行を足す間・投稿へ送る間も止める（末尾へ引き戻さない）
@@ -406,8 +404,10 @@ export function createThread(host) {
   // スレッドを開いたときは入力欄へ入る。スマホ（タッチ・幅 700 以下）では入らず、丸は畳んだ形で出す
   // （開くたびにキーボードが出て画面が半分隠れるため）。返信先を選んだときなど、人が入力へ向かう操作では入る
   const focusOnOpen = () => { if (!(narrow.matches && coarse.matches)) composer.focus(); };
+  const pendingIds = new Set();
   const nav = createConversationNav({
-    frame, log, thread: log, narrow, scrollToEnd: () => toBottom(), isRunning: () => liveBots().length > 0,
+    pendingCount: () => S.nextAfter ? pendingIds.size : null,
+    frame, log, thread: log, narrow, scrollToEnd: () => S.nextAfter ? void load() : toBottom(), isRunning: () => liveBots().length > 0,
     rows: {
       users: (box) => [...box.querySelectorAll('.post[data-author="human"]:not(.deleted)')],
       rowOf: (user) => user,
@@ -542,6 +542,7 @@ export function createThread(host) {
     todo?.reconnected();
   }
   function markRead() {
+    if (S.nextAfter) return;
     host.completionPresenceChanged?.();
     clearTimeout(readTimer);
     readTimer = setTimeout(() => {
@@ -832,7 +833,7 @@ export function createThread(host) {
     },
   };
   /**
-   * 中断の確かめが数える範囲: このスレッドと、派生のスレッド（origin で辿れるもの。channels.threads の索引から。
+   * 中断の確かめが数える範囲: このスレッドと、派生のスレッド（origin で辿れるもの。channels.read の derived から。
    * core/bots/dispatch.mjs の derivedThreads と同じ辿り方。web/channels/stop-scope.mjs）の bot の会話（channels.stopThread が止める範囲）
    */
   // ほかのホストのスレッドを見ているとき、派生のスレッドは手元の索引ではなくそのホストの索引（channels.threads）から辿る（手元の索引にそのスレッドは無い）。
@@ -844,7 +845,7 @@ export function createThread(host) {
     return hostId && remoteIndex?.hostId === hostId && remoteIndex.channelId === S.channelId ? remoteIndex.threads : null;
   };
   const stopScope = {
-    sessions: () => new Set([...sessionIds(), ...derivedSessionIds(viewsRemoteHost() ? remoteRows() ?? [] : host.state?.threadIndex?.threads ?? [], S.channelId, S.threadId)]),
+    sessions: () => new Set([...sessionIds(), ...derivedSessionIds(viewsRemoteHost() ? remoteRows() ?? [] : S.derived ?? [], S.channelId, S.threadId)]),
     group: scope.group,
   };
   host.background?.mount(log, scope);
@@ -1184,6 +1185,7 @@ export function createThread(host) {
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
     stopBusy = false; remoteIndex = null; composer.setStop();
+    pendingIds.clear();
     nav.reset(); toc.reset();
     todo?.load(null);
     readSent = 0;
@@ -1194,7 +1196,7 @@ export function createThread(host) {
     paintSubs();
   }
 
-  async function load() {
+  async function load(around) {
     const seq = ++S.seq;
     const { channelId, threadId } = S;
     // 押してから最新が見えるまでの印（会話の history-open と同じ形。web/history-open.mjs）
@@ -1207,7 +1209,7 @@ export function createThread(host) {
     firstPost.show({ loading: t('channels:thread.loading'), loadingKind: 'thread' });
     try {
       const [page, channel] = await Promise.all([
-        host.invoke('channels.read', { channelId, threadId, limit: FIRST_PAGE }),
+        host.invoke('channels.read', { channelId, threadId, around, limit: pageSize(log, true, Boolean(around)) }),
         host.invoke('channels.get', { channelId }).catch(() => null),
         loadBots(),
       ]);
@@ -1224,7 +1226,10 @@ export function createThread(host) {
       S.posts = maskPending((page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p)));
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
+      pendingIds.clear();
+      S.nextAfter = page.nextAfter ?? null;
       S.nextBefore = page.nextBefore ?? null;
+      S.derived = page.derived ?? [];
       S.branches = page.branches ?? null;
       for (const q of Object.values(page.quotes ?? {})) S.quotes.set(q.id, q);
       S.ready = true;
@@ -1241,7 +1246,7 @@ export function createThread(host) {
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       paintPendingPerms();
       refreshPending();
-      scrollFollow.scrollToEnd();
+      if (!around) scrollFollow.scrollToEnd();
       heights.prepare();
       markRead();
       probe.shown();
@@ -1253,35 +1258,35 @@ export function createThread(host) {
       if (seq === S.seq) focusOnOpen();
       requestAnimationFrame(flushReveal);
       paintBranches();
-      requestAnimationFrame(() => { if (seq === S.seq) fillFirstScreen(); });
+      requestAnimationFrame(() => { if (!around && seq === S.seq) fillFirstScreen(); });
     } catch (err) {
       probe.cancel();
       if (seq !== S.seq) return;
       firstPost.show({ error: { message: t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
-        retryLabel: t('channels:feed.retry'), retry: load } });
+        retryLabel: t('channels:feed.retry'), retry: () => load(around) } });
     }
   }
 
   // 最初に読んだ分が画面に収まって巻けないときは、手前を足す（巻けないと scroll の出来事が来ず、手前を読む入口が無くなる）
   function fillFirstScreen() {
     if (!S.ready || !S.nextBefore || S.loadingOlder || !watching()) return;
-    if (log.scrollHeight - log.clientHeight >= 240) return;
+    if (log.scrollHeight > log.clientHeight || !log.clientHeight) return;
     const cursor = S.nextBefore;
-    const loading = loadOlder();
+    const loading = loadOlder(false, Math.min(100, Math.ceil((log.clientHeight - log.scrollHeight) / 84) + 2));
     // 読めなかったとき（カーソルが動かない）は繰り返さない
     if (loading) void loading.then(() => { if (S.nextBefore !== cursor) requestAnimationFrame(fillFirstScreen); });
   }
 
-  function loadOlder() {
+  function loadOlder(newer = false, limit = scrollPageSize(log, true)) {
     if (S.loadingOlder) return S.loadingOlder;
-    if (!S.nextBefore || !S.ready) return;
-    const loading = readOlder();
+    if (!(newer ? S.nextAfter : S.nextBefore) || !S.ready) return;
+    const loading = readOlder(newer, limit);
     S.loadingOlder = loading;
     void loading.then(() => { if (S.loadingOlder === loading) S.loadingOlder = null; });
     return loading;
   }
 
-  async function readOlder() {
+  async function readOlder(newer, limit) {
     const seq = S.seq;
     // 手前を読んで足した分を描くまでの印（開くときと同じ形。paint で足した行数）
     const probe = startHistoryOpen({
@@ -1289,21 +1294,27 @@ export function createThread(host) {
       phase: 'older', alive: () => seq === S.seq,
     });
     try {
-      const page = await host.invoke('channels.read', { channelId: S.channelId, threadId: S.threadId, before: S.nextBefore, limit: PAGE });
+      const page = await host.invoke('channels.read', { channelId: S.channelId, threadId: S.threadId, ...(newer ? { after: S.nextAfter } : { before: S.nextBefore }), limit });
       if (seq !== S.seq) { probe.cancel(); return; }
       const olderPosts = maskPending((page.posts ?? []).filter((p) => !S.index.has(p.id) && !vanishedTurnPost(p)));
       scrollFollow.stop();   // 開いた直後の合わせ直しが残っていても、古い行を足す間は末尾へ引き戻さない（#471）
       const before = log.scrollHeight - log.scrollTop;
-      S.posts = [S.posts[0], ...olderPosts, ...S.posts.slice(1)];
+      S.posts = newer ? [...S.posts, ...olderPosts] : [S.posts[0], ...olderPosts, ...S.posts.slice(1)];
       for (const p of olderPosts) S.index.set(p.id, p);
-      S.nextBefore = page.nextBefore ?? null;
+      if (newer) {
+        S.nextAfter = page.nextAfter ?? null;
+        for (const p of olderPosts) pendingIds.delete(p.id);
+        if (!S.nextAfter && pendingIds.size) S.nextAfter = S.posts.at(-1)?.id;
+        nav.refresh();
+      }
+      else S.nextBefore = page.nextBefore ?? null;
       if (page.branches) S.branches = page.branches;
       for (const q of Object.values(page.quotes ?? {})) if (!S.quotes.has(q.id)) S.quotes.set(q.id, q);
       windows = turnWindows(S.posts);
       // 足した行だけを描く（show はまだ描いていない行だけを paint する。既にある行はそのまま残す）
       paintAll();
       paintBranches();
-      log.scrollTop = log.scrollHeight - before;
+      if (!newer) log.scrollTop = log.scrollHeight - before;
       probe.paint(olderPosts.length);
       probe.shown();
     } catch (error) {
@@ -1721,7 +1732,9 @@ export function createThread(host) {
     host.completionPresenceChanged?.();
     if (nearBottom()) markRead();
     // 投稿へ送る間は遡らない（足した分の位置合わせで scrollTop を書くと、送る途中のスクロールが止まる）
-    if (log.scrollTop < 120 && !endJump) loadOlder();
+    if (!log.clientHeight || !S.ready) return;
+    if (S.nextAfter && log.scrollHeight - log.clientHeight - log.scrollTop < 60 && !endJump) loadOlder(true);
+    else if (log.scrollTop < 60 && !endJump) loadOlder();
   });
 
   /**
@@ -1758,9 +1771,14 @@ export function createThread(host) {
     return true;
   }
   async function jumpToPost(id, current = () => true) {
-    const seq = S.seq;
+    let seq = S.seq;
     const here = () => seq === S.seq && current();
-    const post = await findPostByPaging({ current: here, find: () => S.index.get(id), cursor: () => S.nextBefore, loadOlder });
+    const post = await findPost({ current, find: () => S.index.get(id), loadAround: async () => {
+      if (!here()) return;
+      const loading = load(id);
+      seq = S.seq;
+      await loading;
+    } });
     if (!here()) return;
     // 遡りきっても無い・消して畳んだ（消された・黙って終えたターンの投稿）。リンクを押しても何も起きないように見えないよう、知らせる
     if (!post || !goTo(post)) notify(t('channels:thread.postNotFound'));
@@ -1868,6 +1886,12 @@ export function createThread(host) {
       if (!S.ready) { S.queue.push(ev); return; }
       const p = ev.post;
       if (!p) return;
+      if (S.nextAfter && p.threadId === S.threadId && !S.index.has(p.id)) {
+        if (ev.op === 'add') pendingIds.add(p.id);
+        if (ev.op === 'withdraw' || ev.op === 'delete') pendingIds.delete(p.id);
+        nav.refresh();
+        return;
+      }
       if (p.id === S.threadId || p.threadId === S.threadId) {
         if (ev.quote && !S.quotes.has(ev.quote.id)) S.quotes.set(ev.quote.id, ev.quote);
         const gone = ev.op === 'delete' || ev.op === 'withdraw' || p.deletedAt || p.withdrawnAt;
@@ -1970,7 +1994,7 @@ export function createThread(host) {
   const feedLog = feedRoot.querySelector('.ch-log');
   if (feedLog) new MutationObserver(() => { if (S.threadId) markSelected(); }).observe(feedLog, { childList: true });
 
-  function open(channelId, threadId) {
+  function open(channelId, threadId, postId) {
     if (!channelId || !threadId) return;
     pendingReveal = null;
     const same = S.channelId === channelId && S.threadId === threadId;
@@ -1978,6 +2002,7 @@ export function createThread(host) {
     S.threadId = threadId;
     deck.setThread(true);
     if (same) {
+      if (!postId && S.nextAfter) return load();
       markSelected();
       syncUsage();
       syncContext();
@@ -1995,7 +2020,7 @@ export function createThread(host) {
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', home: false });
     head.store.setState((s) => ({ current: null, header: { ...s.header, busy: false } }));
     markSelected();
-    return load();
+    return load(postId ?? undefined);
   }
 
   function close() {

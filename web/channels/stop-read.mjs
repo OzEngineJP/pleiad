@@ -3,7 +3,7 @@
 // 古い印（ThreadState.liveSince）を付けて止めると、サーバーは「応答が替わった」と見て何も止めない。確かめを開くたびに、今の印を取り直す。
 
 /**
- * そのホストのスレッドの今の印と、派生のスレッドを辿る索引（channels.threads）を読む。
+ * そのホストのスレッドの今の印と、派生のスレッドを辿る索引（channels.read の derived）を読む。
  * 索引だけ読めなかったときは index: null（印は取れる。子の数は数えられないので出さない）。印が読めない・timeoutMs を過ぎたら reject
  * @param {{ invokeOn: (hostId: string, op: string, args: object) => Promise<any>, hostId: string, channelId: string, threadId: string, timeoutMs: number }} a
  * @returns {Promise<{ liveSince: Record<string, number>, index: Array<object> | null }>}
@@ -12,13 +12,10 @@ export function readRemoteStop({ invokeOn, hostId, channelId, threadId, timeoutM
   let timer;
   const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });   // wait: 読めない・遅いホストを待ち続けない（過ぎたら呼び手が印なしで止める）
   const read = (async () => {
-    const [page, index] = await Promise.all([
-      invokeOn(hostId, 'channels.read', { channelId, threadId, limit: 1 }),
-      (async () => invokeOn(hostId, 'channels.threads', { channelId, all: true }))().catch(() => null),
-    ]);
+    const page = await invokeOn(hostId, 'channels.read', { channelId, threadId, limit: 1 });
     const fresh = (page?.threads ?? []).find((th) => th.threadId === threadId);
     if (!fresh) throw new Error('thread not found');
-    return { liveSince: { ...(fresh.liveSince ?? {}) }, index: Array.isArray(index?.threads) ? index.threads : null };
+    return { liveSince: { ...(fresh.liveSince ?? {}) }, index: Array.isArray(page?.derived) ? page.derived : null };
   })();
   return Promise.race([read, timeout]).finally(() => clearTimeout(timer));
 }

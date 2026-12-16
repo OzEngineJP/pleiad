@@ -1,4 +1,4 @@
-import { createDisplayedCompletions, createReadCompletions, READ_STORE } from "../../web/unread.mjs";
+import { createConversationReadState, createDisplayedCompletions, createReadCompletions, READ_STORE } from "../../web/unread.mjs";
 
 export const name = "unread";
 export const title = "完了と確認を区別し、確認はホストへ送る・古い確認で巻き戻らない・旧版の確認済みを 1 度だけ移す";
@@ -7,6 +7,18 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 
 export default async function(t) {
   const displayedReads = createReadCompletions();
+  let unread = 2, refreshes = 0;
+  const state = createConversationReadState({
+    sessions: [{ id: 'visible' }], sessionList: { externalState: () => ({ unread }) },
+    renderSessions() {}, async scheduleRefresh() { refreshes++; },
+  });
+  state.displayed.onEvent({ type: 'read', reads: [['visible', 100]] });
+  t.ok('一覧内だけの既読通知では再取得しない', refreshes === 0);
+  state.displayed.onEvent({ type: 'read', reads: [['visible', 110], ['outside', 120]] });
+  t.ok('一覧外を含む既読通知で集計を一度更新する', refreshes === 1);
+  unread = 0;
+  state.displayed.onEvent({ type: 'read', reads: [['outside', 130]] });
+  t.ok('一覧外の未読がなければ再取得しない', refreshes === 1);
   let visible = false;
   let changes = 0;
   const displayed = createDisplayedCompletions({ reads: displayedReads, isVisible: () => visible, onChange: () => changes++ });

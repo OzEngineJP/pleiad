@@ -1,6 +1,6 @@
 import { t } from '../../../i18n.mjs';
 import {
-  useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
+  useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
 } from 'react';
 import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
@@ -10,13 +10,14 @@ import { Menu } from '../../components/Menu';
 import { isComposingKey } from '../../../keyboard.mjs';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import type { Notice } from '../delete-page';
+import { RowRoute, type DatabasePageOptions } from './row-route';
 import { PageTitleField } from '../PageTitleField';
 import { BackToChat } from '../BackToChat';
 import { CapabilitiesContext, changeAllowed, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import { ProgressCount, ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
 import { parentOf, progressOf, statusField, subItemsField } from './hierarchy';
-import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
+import { CellEditor, CellValue, PropertyCell, PropertyEditor, propertyIcon } from './Properties';
 import { readPeople, rememberPerson } from './people';
 import { reorderItems } from './Reorder';
 import { ExportData, ImportData } from './Transfer';
@@ -45,7 +46,7 @@ export type DatabaseBlockProps = SharedProps & BlockLocation & {
   onOpenDatabase?: (location: Location) => void;
 };
 /** banner: ヘッダーの下に出す帯（保存容量の知らせ）。データベースの画面は、ページの画面と同じ位置に出す */
-export type DatabasePageProps = SharedProps & Location & {
+export type DatabasePageProps = SharedProps & Location & DatabasePageOptions & {
   onBack?: () => void; listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; banner?: ReactNode;
 };
 type Editor = { anchor: HTMLButtonElement } & (
@@ -84,16 +85,16 @@ export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onO
     onDeleteRow={onDeleteRow} notify={notify} />;
 }
 
-export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, notify, banner }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, initialRowId, heading, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, notify, banner }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
-    definition={definition.data} preferred={viewId} display="full" onBack={onBack}
+    definition={definition.data} preferred={viewId} heading={heading} initialRowId={initialRowId} display="full" onBack={onBack}
     renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onDelete={onDelete} onDeleteRow={onDeleteRow} notify={notify} banner={banner} />;
 }
 
-function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, notify, banner }: SharedProps & {
+function DatabaseSurface({ client, definition, heading, initialRowId, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, notify, banner }: SharedProps & DatabasePageOptions & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
   listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; banner?: ReactNode;
@@ -107,9 +108,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   // A view this screen has just added is missing from the definition until the refresh answers; that is not a deletion.
   const pendingViews = useRef(new Set<string>());
   const [editor, setEditor] = useState<Editor>();
-  const [rowId, setRowId] = useState<string>();
+  const route = useContext(RowRoute);
+  const [rowId, setRowId] = useState(initialRowId ?? (!block ? route?.side : undefined));
   const [titleEdit, setTitleEdit] = useState<string>();
-  const [expanded, setExpanded] = useState(false);
+  const [full, setExpanded] = useState(Boolean(initialRowId));
+  const expanded = full || Boolean(rowId && route?.expanded === rowId);
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
   const deletedColumn = useRef<{ property: Property; propertyIndex: number; views: View[] } | null>(null);
@@ -127,7 +130,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   const linked = client.readOnly ? undefined : block;
   const query = useDatabaseQuery<ViewData | null>(client, linked ? 'resolveView' : 'getView', !active || canReuse ? null :
     { ...(linked ?? { databaseId: definition.id }), viewId: active });
-  const page = useDatabaseQuery<Page>(client, 'getPage', { id: definition.id });
+  const page = useDatabaseQuery<Page>(client, 'getPage', heading ? null : { id: definition.id });
   const row = useDatabaseQuery<RowData>(client, 'getRow', rowId ? { id: rowId, includeValues: true } : null);
   // Changes saved by other screens (Plus) show while the database is open
   useLiveDatabase(client, definition.id);
@@ -136,10 +139,17 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   // File cells show their attachments by name through the same map as related rows
   const loaded = canReuse ? resolved : query.data;
   const data = useMemo(() => loaded && withFileNames(loaded), [loaded]);
-  const rowData = useMemo(() => row.data && withFileNames(row.data), [row.data]);
+  // A view has the title and cells already. Start opening the body while refreshing the row.
+  const rowData = useMemo(() => {
+    if (row.data) return withFileNames(row.data);
+    if (!rowId || !data || row.error) return;
+    const listed = data.rows.find(item => item.id === rowId);
+    return listed && { ...listed, relatedTitles: data.relatedTitles };
+  }, [rowId, row.data, row.error, data]);
   const database = data?.database ?? definition;
   const view = data?.view ?? database.views.find(item => item.id === active);
-  const name = page.data ? databaseTitle(page.data.title) : t('workspacePages.database.title');
+  const title = heading?.title ?? page.data?.title;
+  const name = title !== undefined ? databaseTitle(title) : t('workspacePages.database.title');
   const overlay = rowId && (mobile || expanded);
 
   useEffect(() => {
@@ -257,6 +267,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   }
   const rowMenuOf: RowMenu | undefined = removeRow ? { open: (row, anchor, opener) => openRowMenu(row.id, anchor, opener), current: rowMenu?.id } : undefined;
   function closeRow() {
+    if (initialRowId) return onBack?.();
+    if (expanded) route?.back();
     setRowId(undefined);
     setExpanded(false);
     requestAnimationFrame(() => {
@@ -366,6 +378,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     return writeDatabase<RowData>(client, 'updateRow', { id: target.id, ifVersion: target.version, ...patch }, { idempotent: true });
   }
   function saveDatabaseTitle(title: string) {
+    if (heading) return heading.rename(title);
     if (!page.data) return Promise.resolve();
     return writeDatabase<Page>(client, 'updatePage', { id: page.data.id, title, ifRevision: page.data.revision });
   }
@@ -467,14 +480,14 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       closeEditor();
     }} />;
     if (open.kind === 'import') return <ImportData client={client} data={data} name={name}
-      parentId={page.data?.parentId ?? null} onComplete={completeTransfer} />;
+      parentId={heading?.parentId ?? page.data?.parentId ?? null} onComplete={completeTransfer} />;
     if (open.kind === 'export') return <ExportData client={client} data={data} name={name} onComplete={completeTransfer} />;
     return null;
   }
 
   return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
-      {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{name}</strong><BackToChat />
+      {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{heading?.parent ?? name}</strong><BackToChat />
       {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
       {(onDelete || onShare) && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })} />}
@@ -497,8 +510,9 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       <div className="workspace-db-main" inert={Boolean(overlay)}>
         <div className="workspace-db-content">
           <div className="workspace-db-heading">
-            {!page.data ? <LoadState error={page.error} retry={page.retry} /> :
-              <PageTitleField heading={display === 'full' ? 'h1' : 'h2'} value={page.data.title} label={t('workspacePages.database.name')}
+            {title === undefined ? <LoadState error={page.error} retry={page.retry} /> :
+              <PageTitleField heading={display === 'full' ? 'h1' : 'h2'} value={title}
+                autoFocus={heading?.autoFocus} onBlur={heading?.onBlur} label={t('workspacePages.database.name')}
                 placeholder={databaseTitle('')} readOnly={client.readOnly}
                 onCommit={async title => {
                   setFailure('');
@@ -603,9 +617,17 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
         </div>
       </div>
       {rowId && <RowDetail key={rowId} client={client} pageId={rowId} database={database} name={name} view={data ?? undefined}
-        onGoto={target => setRowId(target)}
+        onGoto={target => {
+          if (expanded && route) route.open(target, Boolean(initialRowId));
+          setRowId(target);
+        }}
         row={rowData} error={row.error} retry={row.retry} overlay={Boolean(overlay)} mobile={mobile} expanded={expanded}
-        onExpand={() => setExpanded(!expanded)} onClose={closeRow} onCell={beginCell}
+        onExpand={() => {
+          if (!route) setExpanded(!expanded);
+          else if (initialRowId) route.toSide(database.id, rowId);
+          else if (expanded) route.back();
+          else route.open(rowId);
+        }} onClose={closeRow} onCell={beginCell}
         onMenu={removeRow ? button => openRowMenu(rowId, below(button), button) : undefined} menuOpen={rowMenu?.id === rowId}
         renderRowPage={renderRowPage} updateTitle={async (target, title) => {
           setFailure('');
@@ -656,18 +678,16 @@ function RowDetail({ client, pageId, database, name, view, onGoto, row, error, r
       {!mobile && <Action icon="close" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
     </header>
     <div className="workspace-db-detail-content">
-      <PageTitleField id={titleId} heading="h2" value={row?.title ?? ''} label={t('workspacePages.database.rowName')}
-        placeholder={t('workspacePages.actions.untitled')} readOnly={client.readOnly || !row}
-        onCommit={title => row ? updateTitle(row, title) : undefined} />
       {row ? <>
+        <PageTitleField id={titleId} heading="h2" value={row.title} label={t('workspacePages.database.rowName')}
+          placeholder={t('workspacePages.actions.untitled')} readOnly={client.readOnly}
+          onCommit={title => updateTitle(row, title)} />
         {database.properties.length > 0 && <dl className="workspace-db-detail-fields">
           {database.properties.map(property => <div key={property.id}>
             <dt><Icon name={propertyIcon(property)} />{property.name}</dt>
-            <dd>{client.readOnly ? <CellValue property={property} cell={row.values[property.id]} titles={row.relatedTitles} /> :
-              <DatabaseButton className="workspace-db-cell" aria-label={t('workspacePages.actions.openNamed', { name: property.name })}
-              onClick={event => onCell(row, property, event.currentTarget)}>
-              <CellValue property={property} cell={row.values[property.id]} titles={row.relatedTitles} />
-            </DatabaseButton>}</dd>
+            <dd><PropertyCell property={property} cell={row.values[property.id]} titles={row.relatedTitles}
+              label={t('workspacePages.actions.openNamed', { name: property.name })}
+              onEdit={client.readOnly ? undefined : button => onCell(row, property, button)} /></dd>
           </div>)}
         </dl>}
         {view && <SubItems client={client} view={view} row={row} onGoto={onGoto} />}

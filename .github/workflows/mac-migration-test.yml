@@ -16,7 +16,7 @@ jobs:
   mac-migration-test:
     # 署名・公証の Secrets は Environment「release」にだけ置く（evaluation-release.yml と同じ）。出せる人も同じ
     environment: release
-    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && github.ref == 'refs/heads/main'
+    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor)) && github.ref == 'refs/heads/main'
     runs-on: macos-15
     # 3 版の署名・公証（Apple の待ちで揺れる）と、a〜e の通し試験
     timeout-minutes: 60

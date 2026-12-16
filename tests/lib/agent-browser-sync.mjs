@@ -8,7 +8,11 @@ export function agentBrowser(base) {
   return (...args) => {
     const fd = fs.openSync(abOut, 'w');
     try { execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { windowsHide: true, stdio: ['ignore', fd, fd], timeout: 60_000 }); }
-    finally { fs.closeSync(fd); }
+    catch (error) {
+      // 要素の再描画によるクリック失敗を呼び出し側が判別できるようにする。
+      error.stderr = fs.readFileSync(abOut, 'utf8');
+      throw error;
+    } finally { fs.closeSync(fd); }
     return fs.readFileSync(abOut, 'utf8');
   };
 }

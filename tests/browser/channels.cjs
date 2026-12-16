@@ -260,6 +260,7 @@ async (page, { url: URL = 'http://127.0.0.1:7433/?token=channels-test' } = {}) =
   await page.locator('#chFeed .ch-jump').waitFor({ state: 'visible' });
   check(await page.evaluate(() => document.querySelector('.ch-log').scrollTop < 200), 'a post arriving while scrolled away does not yank the log');
   await page.locator('#chFeed .ch-jump').click();
+  await page.locator('#chFeed .ch-jump').waitFor({ state: 'hidden' });
   check(await page.evaluate(() => { const l = document.querySelector('.ch-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 90; }), 'the jump button returns to the bottom');
   await deliver({ type: 'channelPost', channelId: ch.id, op: 'delete', post: { id: 'p_late', channelId: ch.id, threadId: null, author: { kind: 'bot', botId: 'b_lynx' }, text: '', deletedAt: Date.now(), at: Date.now(), reactions: {} } });
   // 末尾の削除は畳み、後ろに投稿が続いたら削除の跡を残す。

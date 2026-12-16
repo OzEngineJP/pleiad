@@ -6156,6 +6156,24 @@
       "currentView": "Current view",
       "allRows": "All rows"
     },
+    "formulaErrors": {
+      "character": "Check the formula near character {{position}} for an invalid character.",
+      "arguments": "Check the types and number of arguments for “{{name}}”.",
+      "property": "No column matches “{{name}}”, or more than one column has that name.",
+      "function": "There is no function named “{{name}}”.",
+      "parentheses": "Check the parentheses in the formula.",
+      "prop": "Put the column name or ID in quotes inside prop().",
+      "if": "Give if() a condition and two results of the same type.",
+      "add": "Add two numbers or two strings.",
+      "compare": "You cannot compare these values.",
+      "date": "Check the date range and time zone.",
+      "number": "The result is out of range. Check for division by zero or numbers that are too large.",
+      "syntax": "Check the formula syntax.",
+      "type": "Check the types of values in the formula.",
+      "cycle": "A column refers back to itself. Check the column references.",
+      "limit": "The calculation exceeded the limit. Simplify the formula or use fewer references.",
+      "value": "Check the input values and try the calculation again."
+    },
     "properties": {
       "settings": "Property settings",
       "cellValue": "Cell value",
@@ -6536,7 +6554,6 @@
       "heading": "Heading",
       "headingHint": "Add a section heading",
       "childPage": "Child page",
-      "removedPage": "Deleted page",
       "hiddenPage": "Page you can't access",
       "hiddenDatabase": "Database you can't access",
       "hiddenFile": "File that can't be shown",

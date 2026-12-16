@@ -7,10 +7,11 @@
 //   委譲先ホストの子は、サーバーが 2 台要るので work-dialog-links.mjs の合成の確認と host-task-offline.mjs に任せる
 // 実行: node tests/browser/work-dialog-pane-cases.mjs   （会話の agent-browser の窓を使う）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -19,7 +20,7 @@ const base = fs.mkdtempSync(path.join(ROOT, 'temporary', 'work-dialog-pane-cases
 const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_PANE_SHOTS;
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 const evaluate = (fn, arg) => {
   const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
   return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;
@@ -84,7 +85,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 2), 'delegate cards');
+  await wait(() => evaluate(scrollToHistory, { count: 2 }), 'delegate cards');
 
   const snap = () => evaluate(() => {
     const d = document.getElementById('workDialog'), fp = document.getElementById('filePreview');
@@ -108,7 +109,7 @@ try {
     const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), taskId);
     for (let tries = 0; ; tries++) {
       await sleep(700);
-      clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
+      ab('click', `.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await sleep(150);
       if (isOpen()) return;
@@ -248,7 +249,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list again');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 3), 'delegate cards again');
+  await wait(() => evaluate(scrollToHistory, { count: 3 }), 'delegate cards again');
   installHook();
   await openCard(sub.taskId, 'native');
   const subParentSid = evaluate(() => document.getElementById('workBody').dataset.sessionId);

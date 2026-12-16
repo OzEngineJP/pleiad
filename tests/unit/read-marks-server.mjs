@@ -30,7 +30,7 @@ export default async function (t) {
     const list = (args) => call('notifications.list', { limit: 100, ...args });
     const sessionRow = async (id) => (await host.cmd('listSessions')).find((s) => s.id === id);
     const chatUnread = (s) => !!s?.completedAt && (s.readAt ?? 0) < s.completedAt;
-    const threadsOf = async (channelId) => (await call('channels.threads', { channelId, all: true })).threads;
+    const threadsOf = async (channelId) => (await call('channels.threads', { channelId, perChannel: 50 })).threads;
     const channelRow = async (channelId) => {
       const res = await call('channels.list', {});
       return (Array.isArray(res) ? res : res.channels).find((c) => c.id === channelId);

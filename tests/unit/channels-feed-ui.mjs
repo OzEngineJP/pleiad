@@ -5,7 +5,7 @@ import { mentionToken, filterCandidates } from '../../web/ui/channels/mention-mo
 import { pillsOf, withReaction, isMine } from '../../web/ui/channels/reaction-model.mjs';
 import { whenText, dayText, unrepresentedActivity, liveBotIds } from '../../web/channels/post.mjs';
 import { findMentionBlocks } from '../../web/channels/mention-blocks.mjs';
-import { findPostByPaging } from '../../web/channels/post-navigation.mjs';
+import { findPost } from '../../web/channels/post-navigation.mjs';
 
 export const name = 'channels-feed-ui';
 export const title = 'チャンネルの流れ: @ の補完の判定・候補の絞り込み・リアクションの札・時刻の文言・スレッドを開く口の配線';
@@ -13,21 +13,18 @@ export const title = 'チャンネルの流れ: @ の補完の判定・候補の
 
 export default async function (t) {
   const target = { id: 'older-post' };
-  let cursor = 'first-page';
   let next = null;
   let current = true;
   const options = {
     current: () => current,
     find: () => next,
-    cursor: () => cursor,
-    async loadOlder() { next = target; cursor = null; },
+    async loadAround() { next = target; },
   };
-  t.ok('通知の投稿が最初のページに無ければ、前のページから探す', await findPostByPaging(options) === target);
+  t.ok('通知の投稿が最初のページに無ければ、目的の投稿の前後を読む', await findPost(options) === target);
   next = null;
-  cursor = 'first-page';
-  t.ok('読み込み失敗で同じページを繰り返さない', await findPostByPaging({ ...options, loadOlder() {} }) === null);
-  t.ok('別の画面に移ったら読み込みが完了しても発言へ移らない', await findPostByPaging({
-    ...options, async loadOlder() { next = target; cursor = null; current = false; },
+  t.ok('読み込み失敗で同じページを繰り返さない', await findPost({ ...options, loadAround() {} }) === null);
+  t.ok('別の画面に移ったら読み込みが完了しても発言へ移らない', await findPost({
+    ...options, async loadAround() { next = target; current = false; },
   }) === null);
 
   // ---- @ のトークン（slash-skills の「/」と同じ判定）

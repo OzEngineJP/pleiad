@@ -65,13 +65,16 @@ export function deliveries(scene) {
     add('channels', data.channels);
     add('threads', data.threads);
     add('tasks', data.tasks);
-    add('toc', data.toc);
+    add('toc', name === 'loadSession' && args.older?.toc ? data.rows : data.toc);
     add('search', data.hits);
     if (name === 'listSessions') add('sessions', data.rows ?? data);
     if (name === 'sessions.search' && data.sessions?.length) {
       add('search', data.sessions);
     }
-    if (name === 'agentTasks') add('tasks', data);
+    if (name === 'agentTasks') {
+      add('tasks', data);
+      for (const group of data.groups ?? []) add('tasks', group.rows);
+    }
     if (name === 'listMessages') add('body', data);
     if (name === 'sessions.subagentPage') {
       add('parents', data.parents);
@@ -152,10 +155,7 @@ export function checkVolume(key, name, seen, before, scene, allowed = exceptions
     const label = key + ' ' + kind;
     const previous = allowed[label] ?? 0;
     const ceiling = Math.max(limit, previous);
-    // 広い画面の初回だけ、起動時の channels.list が 1 回か 2 回（3 回の実測は 164, 164, 82）。
-    // 一覧 1 回分の差だけを認め、間の件数や 82 件未満は見逃さない。
-    const singlePage = label === '1280 open channels' && previous === 164 && n === 82;
-    if (previous && (n <= limit || (n < previous && !singlePage))) {
+    if (previous && (n <= limit || n < previous)) {
       const fix = n <= limit ? '例外を消してください' : '例外を ' + n + ' 件に下げてください';
       errors.push(label + ': 実測 ' + n + ' 件、許容 ' + limit + ' 件、例外 ' + previous + ' 件。' + fix);
     }
@@ -244,9 +244,24 @@ export async function checkPages({ browser, server, client, ids, record, log }) 
       await waitChat();
     });
     if (narrow) await step('sidebar', () => click('#openSidebar'));
-    await step('list-scroll', () => scroll('#groups', 420));
+    await step('list-scroll', async () => {
+      // A page-sized gesture can hit the current bottom before the next page arrives.
+      const height = await page.locator('#groups').evaluate(node => Math.floor(node.clientHeight * 0.85));
+      await scroll('#groups', height);
+      await page.waitForFunction(target => {
+        const node = document.querySelector('#groups');
+        if (node.scrollHeight < target * 2) return false;
+        node.scrollTop = target;
+        return true;
+      }, height);
+    });
     if (narrow) await step('close', () => page.keyboard.press('Escape'));
-    await step('chat-scroll', () => scroll('#log', -420));
+    await step('chat-scroll', async () => {
+      // The opening page may fit exactly. In that case scroll across its upper edge.
+      const room = await page.locator('#log').evaluate(node => node.scrollTop);
+      if (room < 420) await older('#log', selectors.chat);
+      else await scroll('#log', -420);
+    });
     await step('parent', async () => {
       await go('#pleiad/chats/' + ids[0]);
       await page.locator('#workEntryButton').waitFor();

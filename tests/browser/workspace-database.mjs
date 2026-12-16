@@ -72,7 +72,7 @@ function seed(dir) {
         { type: 'insert', block: { type: 'paragraph', content: [{ type: 'text', text: body }] } },
       ] });
     }
-    return { page: root.id, block: blockId, linkPage: linked.id, linkBlock, database: database.id, table, status, date, relation, formula };
+    return { page: root.id, block: blockId, design: refs[0], linkPage: linked.id, linkBlock, database: database.id, table, status, date, relation, formula };
   } finally { store.close(); }
 }
 
@@ -182,6 +182,9 @@ try {
       await page.goto(url(theme));
       await row(page, first).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+      const checkRelation = async area => assert.equal(
+        await area.getByRole('link', { name: '設計', exact: true }).getAttribute('href'), '#pleiad/pages/' + fixture.design);
+      await checkRelation(page.getByRole('table'));
       await saveShot(page, `database-${viewport.width}-${theme}`);
       const title = page.getByRole('textbox', { name: 'データベース名', exact: true });
       assert.equal(await title.evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
@@ -192,6 +195,7 @@ try {
       await row(page, first).click();
       await page.getByRole('heading', { name: first, exact: true }).waitFor();
       await page.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
+      await checkRelation(page.locator('.workspace-db-detail'));
       if (viewport.width === 360) {
         const detail = dialog(page, first);
         assert.equal((await detail.boundingBox()).width, 360);
@@ -203,11 +207,19 @@ try {
         const table = page.getByRole('region', { name: '表を横にスクロール', exact: true });
         assert.ok((await detail.boundingBox()).x >= (await table.boundingBox()).x + (await table.boundingBox()).width);
         await saveShot(page, `database-a-row-1280-${theme}`);
+        // Give the fixture the same page boundary as the app, beside the navigation.
+        const main = page.getByRole('main');
+        await main.evaluate(element => { element.id = 'appAreaBodies'; element.style.height = '100dvh'; });
+        await button(page, '行を全面で開く').click();
+        assert.deepEqual(await dialog(page, first).boundingBox(), await main.boundingBox());
+        await button(page, '右側に戻す').click();
+        await main.evaluate(element => { element.removeAttribute('id'); element.style.height = ''; });
       }
       await page.keyboard.press('Escape');
       await button(page, '行を閉じる').waitFor({ state: 'detached' });
       await tab(page, 'ボード').click();
       const stage = page.getByRole('region', { name: '進行中', exact: true });
+      await checkRelation(stage);
       await button(stage, '「進行中」の操作').click();
       const menu = page.getByRole('menu', { name: '「進行中」の操作', exact: true });
       await menu.getByRole('menuitem', { name: 'アイコン', exact: true }).waitFor();
@@ -370,20 +382,25 @@ try {
   // 選ぶたびにその場で保存される（「適用」は無い）。複数の関連は、選んだあとも一覧は開いたまま
   await panel.getByRole('checkbox', { name: '運用' }).check();
   assert.equal(await button(panel, '適用').count(), 0);
+  // 「すべて外す」は複数の関連の一覧に出る（選ぶたびに保存されるので、外すのも 1 回）
+  assert.equal(await button(panel, 'すべて外す').count(), 1);
+  assert.equal(await button(panel, 'すべて外す').isDisabled(), false);
   await button(page, first + '、見積合計、740,000').waitFor();
   await page.keyboard.press('Escape');
   await button(page, first + '、税込見積、814,000').waitFor();
   await openPropertySettings(page, '税込見積');
   panel = dialog(page, 'プロパティの設定');
-  await panel.getByRole('textbox', { name: '数式' }).fill('prop(');
-  await button(panel, '保存').click();
-  await panel.getByRole('alert').waitFor();
+  for (const [formula, diagnostic] of [['prop(量)', '6 文字目'], ['"a" * 2', '「*」']]) {
+    await panel.getByRole('textbox', { name: '数式' }).fill(formula);
+    await button(panel, '保存').click();
+    await panel.getByRole('alert').filter({ hasText: diagnostic }).waitFor();
+  }
   await panel.getByRole('textbox', { name: '数式' }).fill('2 / 0');
   await button(panel, '保存').click();
   await button(page, first + '、税込見積、エラー').waitFor();
   await button(page, first + '、税込見積、エラー').click();
   panel = dialog(page, 'セルの内容');
-  await panel.getByRole('alert').waitFor();
+  await panel.getByRole('alert').filter({ hasText: '0 で割っていないか' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await focus(button(page, first + '、税込見積、エラー')), true);
   // 元の数式に戻す（戻さないと、後の Plus の画面の写しまで全行「数式エラー」になる）
@@ -769,8 +786,11 @@ try {
     await editPage.goto(url('light'));
     await row(editPage, first).first().waitFor();
     // セルで新しい値を打つと選択肢ができて、そのセルに入る
-    await cellOf(editPage, first, '状態').click();
+    await cellOf(editPage, first, '状態').press('Enter');
     panel = dialog(editPage, 'セルの内容');
+    assert.equal(await panel.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
+    await editPage.keyboard.press('Tab');
+    assert.equal(await panel.locator(':focus-visible').evaluate(element => getComputedStyle(element).outlineStyle), 'solid');
     const search = panel.getByRole('searchbox', { name: '状態の選択肢を検索・作成', exact: true });
     await search.fill('保留');
     await search.press('Enter');
@@ -872,8 +892,9 @@ try {
     await optionList.getByText('レビュー中', { exact: true }).waitFor();
     await button(optionList, '「未着手」の操作').click();
     await optionMenu(editPage, '未着手').getByRole('menuitem', { name: '削除', exact: true }).click();
-    await button(panel, '保存').click();
+    await button(panel, '保存').press('Enter');
     await panel.getByRole('heading', { name: '「状態」の選択肢 1 個を削除します', exact: true }).waitFor();
+    assert.equal(await panel.locator(':focus').evaluate(element => getComputedStyle(element).outlineStyle), 'none');
     await panel.getByText(/^「状態」の値 \d+ 件が消えます。$/).waitFor();
     await button(panel, '変更する').click();
     await panel.waitFor({ state: 'detached' });

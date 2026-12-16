@@ -225,7 +225,9 @@ export function createCallController(host, deps = {}) {
       changed(s);
     }).catch(() => {});
     if (!initial) return;
-    data.label = deps.label(at, s.ref.room);
+    void Promise.resolve(deps.label(at, s.ref.room)).then(label => {
+      if (active === s) { data.label = label; changed(s); }
+    }).catch(() => {});
     void request(s.host, 'call.candidates', { ...s.ref, query: '' }).then(({ people }) => {
       if (active !== s) return;
       data.candidates = people;

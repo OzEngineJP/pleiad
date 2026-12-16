@@ -25,8 +25,11 @@ export default async function (t) {
     const turn = async (prompt, selection) => {
       const events = [], mark = calls.length;
       const result = await backend.runTurn({ cwd, prompt, mode: 'ask', emit: e => events.push(e), ...selection }).catch(e => e);
-      const sets = calls.slice(mark).filter(c => c.method === 'session/set_config_option').map(c => [c.params.configId, c.params.value]);
-      return { result, sets, prompted: calls.slice(mark).some(c => c.method === 'session/prompt'), final: events.findLast(e => e.type === 'turnResult') };
+      const final = events.findLast(e => e.type === 'turnResult');
+      const sessionId = result instanceof Error ? final?.sessionId : result?.sessionId;
+      const own = calls.slice(mark).filter(c => c.params?.sessionId === sessionId);
+      const sets = own.filter(c => c.method === 'session/set_config_option').map(c => [c.params.configId, c.params.value]);
+      return { result, sets, prompted: own.some(c => c.method === 'session/prompt'), final };
     };
 
     // ---- 一覧は ACP の model の選択肢そのまま。強さは裏で読む
@@ -55,7 +58,7 @@ export default async function (t) {
       ['既定のモデルの段', { effort: 'max' }, [['thought_level', 'max']]],
     ]) {
       const run = await turn(`select ${label}`, selection);
-      t.ok(`${label}: ACP の値をそのまま送って走る`, !(run.result instanceof Error) && run.final?.outcome === 'ok' && JSON.stringify(run.sets.slice(1)) === JSON.stringify(expected),
+      t.ok(`${label}: ACP の値をそのまま送って走る`, !(run.result instanceof Error) && run.final?.outcome === 'ok' && JSON.stringify(run.sets) === JSON.stringify([['mode', 'ask'], ...expected]),
         JSON.stringify({ sets: run.sets, final: run.final, error: run.result?.message }));
     }
 
@@ -67,7 +70,7 @@ export default async function (t) {
     ]) {
       const run = await turn(`reject ${label}`, selection);
       t.ok(`${label}: prompt を送らず、未配達のまま kind: model・pristine で断る`, run.result instanceof Error && run.result.undelivered === true && !run.prompted
-        && run.final?.outcome === 'error' && run.final.kind === 'model' && run.final.pristine === true && JSON.stringify(run.sets.slice(1)) === JSON.stringify(sentSets),
+        && run.final?.outcome === 'error' && run.final.kind === 'model' && run.final.pristine === true && JSON.stringify(run.sets) === JSON.stringify([['mode', 'ask'], ...sentSets]),
         JSON.stringify({ sets: run.sets, final: run.final, undelivered: run.result?.undelivered }));
     }
   } finally {

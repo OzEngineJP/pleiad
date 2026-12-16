@@ -91,6 +91,7 @@ export default async function (t) {
   let hidden = true;
   const sync = createSessionListSync({ window: { active: () => hidden, keep: () => ['s9'] } });
   const first = sync.args();
+  t.ok('初回の返事が来る前に開いても一覧を広げられる', sync.partial() === true);
   t.ok('見えていない間は window と keep を付けて頼む', first.window === LIST_WINDOW && JSON.stringify(first.keep) === '["s9"]' && first.delta === true, JSON.stringify(first));
   sync.apply({ seq: 'a.1', full: true, rows: [{ id: 's9' }] });
   t.ok('小さい一覧の返事のあいだは partial', sync.partial() === true);
@@ -135,9 +136,30 @@ export default async function (t) {
   const failing = createListRowsEnsure({ remember() {}, partial: () => true, has: () => false, refresh: async () => { throw new Error('offline'); } });
   t.ok('読み直しに失敗しても false で戻る（開く・通知は先へ進む）', await failing(['x']) === false);
 
+  const gate = Promise.withResolvers();
+  let requests = 0, opened = false;
+  const loadOrigin = createListRowsEnsure({
+    remember() {}, partial: () => true, has: () => false,
+    refresh: () => { requests++; return gate.promise; },
+  });
+  const label = loadOrigin(['origin']);
+  const click = loadOrigin(['origin']).then(() => { opened = true; });
+  await Promise.resolve();
+  t.ok('ToDo の作成元の名前を読み込み中に押したら、同じ読み込みを待つ', !opened && requests === 1);
+  gate.resolve();
+  await Promise.all([label, click]);
+  t.ok('行が届いたら再取得せずに移動できる', opened && requests === 1);
+
   // ---- 手元の一覧に添える keep（localListKeep。web/client-wire/lists.mjs）: ほかのホストの会話の id は手元へ送らない
   const router = createHostRouter({ localHostId: () => 'pcownzzzzzzzzzzzzzzbtakwzl', localRequestHost: async () => ({}), hostConnections: {} });
   router.setCurrent('pcotherzzzzzzzzzzzz4kwj5hs', 'remote-current');
+  const notified = [];
+  const ensureNotice = createListRowsEnsure({
+    remember: (id, hostId) => notified.push({ id, hostId }), partial: () => true, has: () => false,
+    refresh: async () => {},
+  });
+  await ensureNotice(['unknown-child'], 'pcownzzzzzzzzzzzzzzbtakwzl');
+  t.ok('通知から補う手元の子はルーターの登録前でも指定できる', localListKeep(notified, router).join() === 'unknown-child');
   router.noteSessionHost('remote-row', 'pcotherzzzzzzzzzzzz4kwj5hs');
   router.noteSessionHost('own-row', 'pcownzzzzzzzzzzzzzzbtakwzl');
   router.noteSessionHost('twice', 'pcownzzzzzzzzzzzzzzbtakwzl');

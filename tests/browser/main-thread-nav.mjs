@@ -36,10 +36,15 @@ try {
 
   // ---------------------------------------------------------------- 1. 発言のあいだの移動
   await openMain(rig, nav);
-  // 初回は末尾20件。先頭まで読み足してから12往復の移動を確かめる。
+  // 画面に収まらない分を先頭まで読み足してから12往復の移動を確かめる。
   await page.locator('#thread .m.user').filter({ hasText: '質問 11' }).waitFor();
-  await ev(() => { const log = document.getElementById('log'); log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); log.scrollTop = 0; });
-  await waitUntil(() => ev(() => document.querySelectorAll('#thread .m.user').length >= 12), 'all 12 user turns are painted');
+  await waitUntil(() => ev(() => {
+    if (document.querySelectorAll('#thread .m.user').length >= 12) return true;
+    const log = document.getElementById('log');
+    log.scrollTop = 0;
+    log.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    return false;
+  }), 'all 12 user turns are painted');
   await ev(() => { const log = document.getElementById('log'); log.scrollTop = log.scrollHeight; });
   const log = () => ev(() => {
     const l = document.getElementById('log');
@@ -148,13 +153,16 @@ try {
 
   // ---------------------------------------------------------------- 4. 履歴の窓
   await openMain(rig, long);
-  await waitUntil(() => ev(() => document.querySelectorAll('#thread > .mw').length > 20), 'the long conversation is painted');
+  await waitUntil(() => ev(() => {
+    const log = document.getElementById('log');
+    return log.textContent.includes('長い会話 299:') && log.scrollHeight > log.clientHeight;
+  }), 'the long conversation fills the viewport at the latest message');
   const rowsNow = async () => ev(() => ({ rows: document.querySelectorAll('#thread > .mw').length, first: Number((document.querySelector('#thread > .mw[data-key^="m:"]')?.dataset.key ?? 'm:-1').slice(2)) }));
   // 行の数が落ち着く（手前を足す仕事・実寸の確定）まで
   let stable = 0, prevRows = -1;
   await waitUntil(async () => { const n = (await rowsNow()).rows; stable = n === prevRows ? stable + 1 : 0; prevRows = n; return stable >= 12; }, 'row count settles', 30_000, 100);
   const opened = await rowsNow();
-  assert.ok(opened.rows > 20 && opened.rows < 300, `only a window of the 300 messages is painted (${opened.rows} rows)`);
+  assert.ok(opened.rows > 0 && opened.rows < 300, `only a window of the 300 messages is painted (${opened.rows} rows)`);
   assert.ok(opened.first > 100, `the window starts well inside the conversation (m:${opened.first})`);
   const asks = rig.wire.snapshot();
   rig.wire.reset();

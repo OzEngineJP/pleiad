@@ -212,7 +212,7 @@ export default async function (t) {
         .find(p => p.turn && p.state === 'working'), { label: '途中の返信' });
       if (!visible) {
         await call('channels.organizeThreads', { ...address, action: 'moveThread', statusId: 'archive' });
-        const moved = (await call('channels.threads', { channelId: dev.id, all: true })).threads.find(x => x.threadId === thread.id);
+        const moved = (await call('channels.threads', { channelId: dev.id, perChannel: 50 })).threads.find(x => x.threadId === thread.id);
         t.ok('応答中のスレッドをアーカイブに移動できる', moved?.statusId === 'archive');
       }
       await call('channels.markRead', { ...address, at: progress.at });
@@ -227,7 +227,7 @@ export default async function (t) {
         row.unread === !visible && row.threadTitle.includes(gate) && row.at === completed?.completedAt
         && row.at === event.completedAt && completed.completedAt > progress.at, JSON.stringify(row));
       if (!visible) {
-        const index = await call('channels.threads', { channelId: row.target.channelId, all: true });
+        const index = await call('channels.threads', { channelId: row.target.channelId, perChannel: 50 });
         t.ok('完了後もアーカイブに残り、通知のスレッドは未読になる',
           index.threads.some(x => x.threadId === row.target.threadId && x.statusId === 'archive' && x.unread));
       }

@@ -71,7 +71,6 @@
 .workspace-db-toolbar { margin-block-end: var(--sp-1); }
 .workspace-db-view-tabs {
   overflow-x: auto;
-  scrollbar-width: thin;
   padding: var(--sp-1);
   margin: calc(-1 * var(--sp-1));
 }
@@ -86,10 +85,12 @@
   cursor: pointer;
 }
 .workspace-db button:disabled { opacity: .52; cursor: default; }
-.workspace-db :is(button, input, select, textarea, a, [tabindex]):focus-visible {
+.workspace-db :is(button, input, select, textarea, a, [tabindex="0"]):focus-visible {
   outline: 2px solid var(--line-blue);
   outline-offset: -2px;
 }
+.workspace-db-popover:focus,
+.workspace-db-popover div[tabindex="-1"]:focus { outline: none; }
 .workspace-db input:is(.wp-title-input, .workspace-db-board-rename):focus-visible { outline: none; }
 .workspace-db-icon {
   inline-size: var(--icon);
@@ -133,7 +134,7 @@
   white-space: nowrap;
 }
 .workspace-db .workspace-db-primary:hover:not(:disabled) { background: var(--fill-primary-hover); }
-.workspace-db .workspace-db-scroll { overflow: auto; scrollbar-width: thin; padding-block-end: var(--sp-1); margin: 0; }
+.workspace-db .workspace-db-scroll { overflow: auto; padding-block-end: var(--sp-1); margin: 0; }
 /* 表ビューの見た目は共通の .table-wrap（style.css。チャットの表と同じ）。囲みは表の幅に合わせる */
 .workspace-db .table-wrap.workspace-db-scroll { padding-block-end: 0; inline-size: fit-content; }
 .workspace-db-view-layout { animation: workspace-db-appear var(--dur) var(--ease-out); }
@@ -193,6 +194,13 @@
 }
 .workspace-db-row-link[aria-current] { color: var(--ink-blue); /* allow-blue: 選択した行へのリンク */ }
 .workspace-db-cell .workspace-db-relation { display: inline-flex; gap: var(--sp-1); align-items: center; color: var(--ink-blue); }
+.workspace-db-link-cell { position: relative; isolation: isolate; }
+.workspace-db-link-cell > button { flex: 1 0 var(--sp-3); align-self: stretch; background: transparent; padding: 0; }
+.workspace-db-link-cell > button::before { content: ""; position: absolute; inset: 0; }
+.workspace-db-link-cell a { position: relative; z-index: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-db-relation a { display: inline-block; }
+.workspace-db-relation a + a { margin-inline-start: var(--sp-1); }
+.workspace-db-relation a .workspace-db-icon { vertical-align: middle; margin-inline-end: var(--sp-1); }
 .workspace-db-pills { display: inline-flex; gap: var(--sp-1); }
 .workspace-db-pill { border-radius: var(--r-pill); padding: 0 var(--sp-2); background: var(--surface-sel); }
 .workspace-db-pill:has(.workspace-db-option-icon, .workspace-db-dot) { display: inline-flex; align-items: center; gap: var(--sp-1); }
@@ -209,7 +217,7 @@
 .workspace-db-dot[data-color="red"] { fill: var(--tag-red); }
 .workspace-db-option-icon { line-height: 1; flex: none; }
 .pop .li .hint.workspace-db-option-icon { font-size: var(--fs-ui); }
-.workspace-db-error { color: var(--ink-strong); font-weight: 600; }
+.workspace-db-error { color: var(--ink-danger); font-weight: 600; }
 .workspace-db-muted { color: var(--ink-weak); }
 .workspace-db :is(.workspace-db-visually-hidden, .workspace-db-sr) {
   position: absolute;
@@ -339,12 +347,14 @@
   from { opacity: .35; transform: translateX(var(--sp-4)); }
   to { opacity: 1; transform: none; }
 }
+/* Keep the expanded row inside the page area, even for a database nested in a scrolling page. */
+#appAreaBodies:has(.workspace-db-detail[data-overlay]) { contain: layout; }
 .workspace-db-detail[data-overlay] {
   position: fixed;
   inset: 0;
   z-index: 110;
   inline-size: 100%;
-  block-size: 100dvh;
+  block-size: 100%;
   min-block-size: 0;
   max-block-size: none;
 }
@@ -462,7 +472,7 @@
 }
 .workspace-db .workspace-db-clear:hover { color: var(--ink); background: var(--surface-hover); }
 .workspace-db-sort-rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4rem, auto) auto auto; gap: var(--sp-1); }
-.workspace-db [role="alert"] { color: var(--ink-strong); overflow-wrap: anywhere; }
+.workspace-db [role="alert"] { color: var(--ink-danger); overflow-wrap: anywhere; }
 .workspace-db a { color: var(--ink-blue); }
 
 /* Row / column reordering: the six-dot grip, the gap left by the lifted element and its pointer ghost */
@@ -864,9 +874,6 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 /* 列の境界のつまみ: 触れたときだけ 2px の青い線 */
 .workspace-db .workspace-db-resize span { inline-size: 2px; block-size: 100%; outline: 0; }
 .workspace-db .workspace-db-resize:is(:hover, :focus-visible, :active) span { background: var(--line-blue); outline: 0; }
-/* URL のセル: 文字の上だけがリンク（押すと開く）。まわりの余白は編集 */
-.workspace-db .workspace-db-cell [data-value-text] { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.workspace-db .workspace-db-cell [data-value-text]:hover { color: var(--ink-blue); text-decoration: underline; }
 /* 行の間の挿入ボタンは、左に残る列（タイトル・⠿）より前に出す */
 .workspace-db .workspace-db-table .workspace-db-insert > td { z-index: 4; }
 /* 幅のせまい画面では、タイトル列は左に残さない（残すと、ほかの列を見る幅が足りなくなる） */

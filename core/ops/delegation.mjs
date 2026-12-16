@@ -71,6 +71,40 @@ const row = z.object({ taskId: z.string(), title: z.string().nullable(), host: z
   parentSessionId: z.string().nullable(), sessionId: z.string().nullable(), createdAt: z.number().nullable(), updatedAt: z.number().nullable(),
   routing: z.object({ kind: z.string().nullable(), mode: z.string().nullable(), backend: z.string().nullable(), model: z.string().nullable(), changedBy: z.string().nullable() }).nullable() });
 
+// 画面の並びと同じく、実行中の根を先にし、子は親の直後に置く。
+const taskWithoutResult = ({ result, resultOffset, resultLength, nextOffset, rejections, ...row }) => row;
+
+export function taskPage(rows, roots, { offset = 0, size = 0 }) {
+  const byParent = new Map();
+  const live = row => ['queued', 'running', 'cancelling', 'waiting'].includes(row.status);
+  for (const row of rows) {
+    if (!byParent.has(row.parentSessionId)) byParent.set(row.parentSessionId, []);
+    byParent.get(row.parentSessionId).push(row);
+  }
+  const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
+  const end = start + (Number.isInteger(size) ? Math.min(100, Math.max(0, size)) : 0);
+  const groups = [];
+  let position = 0;
+  for (const id of roots) {
+    const group = { id, live: 0, ended: 0, rows: [] };
+    const seen = new Set();
+    const stack = [...(byParent.get(id) ?? [])].sort((a, b) => Number(live(b)) - Number(live(a)) || b.createdAt - a.createdAt).reverse();
+    while (stack.length) {
+      const row = stack.pop();
+      if (seen.has(row.taskId)) continue;
+      seen.add(row.taskId);
+      if (live(row)) group.live++;
+      else group.ended++;
+      const children = row.sessionId && byParent.get(row.sessionId);
+      if (position >= start && position < end) group.rows.push({ ...taskWithoutResult(row), childCount: children?.length ?? 0 });
+      position++;
+      if (children) for (const child of [...children].sort((a, b) => b.createdAt - a.createdAt).reverse()) stack.push(child);
+    }
+    groups.push(group);
+  }
+  return { groups, next: position > end ? end : null };
+}
+
 export const delegationOps = [
   defineOp({
     whenStopped: 'background',
@@ -83,17 +117,23 @@ export const delegationOps = [
       parentSessionIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'parentSessionIds')),
       tree: z.boolean().optional().describe(D('tasks', 'tree')),
       taskIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'taskIds')),
-      // 画面だけが使う（tree と一緒）。木の骨組みの行（親子・状態・題・時刻・エージェントだけ）を返す。補助パネルを閉じている間の入口の数に使う
+      offset: z.number().int().nonnegative().optional().describe(D('tasks', 'offset')),
+      // 画面では閉じた入口に集計だけを返す（size が 0）。
+      page: z.object({
+        offset: z.number().int().nonnegative().optional(),
+        size: z.number().int().min(0).max(TASKS_MAX),
+      }).optional().describe(D('tasks', 'page')),
       outline: z.boolean().optional().describe(D('tasks', 'outline')),
       status: z.string().max(40).optional().describe(D('tasks', 'status')),
       limit: z.number().int().min(1).max(TASKS_MAX).optional().describe(D('tasks', 'limit')),
     }),
-    output: z.object({ total: z.number().int(), tasks: z.array(row) }),
+    output: z.object({ total: z.number().int(), nextOffset: z.number().int().nullable(), tasks: z.array(row) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['delegation', 'tasks'] } },
     legacyCommand: 'agentTasks',
-    handler: (ctx, { status, limit = 20, ...pick }) => {
+    handler: (ctx, { status, limit = 20, offset = 0, ...pick }) => {
       const all = selectTasks(ctx, pick).filter((r) => !status || r.status === status).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
-      return { total: all.length, tasks: all.slice(0, limit).map(taskRow) };
+      const end = offset + limit;
+      return { total: all.length, nextOffset: end < all.length ? end : null, tasks: all.slice(offset, end).map(taskRow) };
     },
     // 画面は、依頼の本文以外の全部の欄（通知・承認・作業場所・振り分けの記録）を持つ行を、件数の上限なしで読む。
     // 会話の分（tree）・指定の行（taskIds）は委譲カードとバックグラウンドの一覧に使う形で、結果の本文と拒否の記録を載せない
@@ -101,7 +141,10 @@ export const delegationOps = [
     uiHandler: (ctx, { status, ...pick }) => {
       const rows = selectTasks(ctx, pick).filter((r) => !status || r.status === status);
       if (!pick.tree && !pick.taskIds) return rows;
-      // 骨組み: 親子・状態・題・時刻・エージェント・やり直し元だけ（古いホストは outline を知らず全部の行を返すが、骨組みとしても使える）
+      // 骨組み: 親子・状態・題・時刻・エージェント・やり直し元だけ
+      if (pick.tree && pick.outline && pick.parentSessionIds && pick.page) {
+        return taskPage(rows, pick.parentSessionIds, pick.page);
+      }
       if (pick.outline) {
         return rows.map((r) => ({
           taskId: r.taskId, title: r.title ?? null, status: r.status, backend: r.backend ?? null, host: r.host ?? null,
@@ -109,7 +152,7 @@ export const delegationOps = [
           createdAt: r.createdAt ?? null, updatedAt: r.updatedAt ?? null, ...(r.routing?.retry?.of ?? r.retryOf ? { retryOf: r.routing?.retry?.of ?? r.retryOf } : {}),
         }));
       }
-      return rows.map(({ result, resultOffset, resultLength, nextOffset, rejections, ...r }) => r);
+      return rows.map(taskWithoutResult);
     },
   }),
 

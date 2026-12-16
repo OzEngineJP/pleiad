@@ -298,11 +298,11 @@ export function createMainHistory(dependencies) {
     Object.defineProperty(state, key, { get: () => historyPane[key], set: (v) => { historyPane[key] = v; }, enumerable: true });
   }
 
-  const { clearThread, historyRow, paintedFloor, loadAllOlder } = historyPane;
+  const { clearThread, historyRow, paintedFloor } = historyPane;
 
   return {
     provisionalByMessage, mainView, sessionLoads, activity, closeTurnEl, clearThread, historyRow,
-    paintedFloor, loadAllOlder,
+    paintedFloor,
   };
 }
 

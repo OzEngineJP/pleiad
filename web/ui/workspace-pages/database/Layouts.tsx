@@ -9,7 +9,7 @@ import { PageTitleField } from '../PageTitleField';
 import { changeAllowed, useCapabilities } from './capabilities';
 import { Calendar } from './Calendar';
 import { Action, EditorForm, Icon } from './controls';
-import { CellValue, OptionRemoval, propertyIcon, SelectLabel } from './Properties';
+import { CellValue, OptionRemoval, PropertyCell, propertyIcon, SelectLabel } from './Properties';
 import { ReorderHandle, ReorderMenu, rowReorderPatch, useTableReorder, type ReorderMenuState } from './Reorder';
 import {
   clampWidth, columnWidth, displayValue, errorMessage, fields, isComputed, propertyNames, rowTitle, viewGroups,
@@ -425,9 +425,6 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
   </div>;
 }
 
-/** A url cell holding an address that can be opened */
-const isLink = (property: Property, value: Value | undefined) =>
-  property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value);
 const textCellKinds = new Set(['text', 'number', 'url', 'email', 'phone']);
 function textCellValue(value: Value | undefined) {
   return typeof value === 'number' ? String(value) : typeof value === 'string' ? value : '';
@@ -491,10 +488,9 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
       {!hasTitle && <td><Action icon="open" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => <td key={property.id} data-column-id={property.id}>
         {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} inTable readOnly={readOnly} tree={tree} /> :
-          readOnly ? <CellValue property={property} cell={row.values[property.id]} titles={titles} compact /> :
           editing?.property === property.id && textCellKinds.has(property.kind) ? <InlineCellInput row={row} property={property} initial={editing.initial} grid={grid}
             onSave={value => updateRow(row, { cells: { [property.id]: value } })} onDone={finishEdit} /> :
-          property.kind === 'boolean' ? <Checkbox className="workspace-db-cell-check" ref={element => grid.register(row.id, property.id, element)}
+          !readOnly && property.kind === 'boolean' ? <Checkbox className="workspace-db-cell-check" ref={element => grid.register(row.id, property.id, element)}
             aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
             ? t('workspacePages.actions.error') : displayValue(property, row.values[property.id]?.value ?? null, titles) || t('workspacePages.properties.empty')}`}
             checked={Boolean(row.values[property.id]?.value)}
@@ -506,16 +502,12 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
               if (event.key === 'Tab') { event.preventDefault(); grid.move(row.id, property.id, 0, event.shiftKey ? -1 : 1); return; }
               if (event.key === 'Enter') { event.preventDefault(); void updateRow(row, { cells: { [property.id]: !row.values[property.id]?.value } }); }
             }} /> :
-          <DatabaseButton className="workspace-db-cell" ref={element => grid.register(row.id, property.id, element)} data-number={numeric(property, row.values[property.id]?.value) || undefined}
-            aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
+          // The text of a related row or a URL opens it; the margin around it edits
+          <PropertyCell property={property} cell={row.values[property.id]} titles={titles} compact
+            numeric={numeric(property, row.values[property.id]?.value)}
+            label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
             ? t('workspacePages.actions.error') : displayValue(property, row.values[property.id]?.value ?? null, titles) || t('workspacePages.properties.empty')}`}
-            onClick={event => {
-              // The text of a link opens it; the margin around it edits
-              if (isLink(property, row.values[property.id]?.value) && event.target instanceof Element && event.target.closest('[data-value-text]'))
-                window.open(String(row.values[property.id]?.value), '_blank', 'noopener,noreferrer');
-              else if (textCellKinds.has(property.kind)) setEditing({ property: property.id });
-              else openCell(row, property, event.currentTarget);
-            }}
+            buttonRef={element => grid.register(row.id, property.id, element)}
             onKeyDown={event => {
               if (isComposingKey(event.nativeEvent)) return;
               const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[event.key];
@@ -526,11 +518,8 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
               else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
                 event.preventDefault(); setEditing({ property: property.id, initial: event.key });
               }
-            }}>
-            {isLink(property, row.values[property.id]?.value)
-              ? <span data-value-text><CellValue property={property} cell={row.values[property.id]} titles={titles} compact /></span>
-              : <CellValue property={property} cell={row.values[property.id]} titles={titles} compact />}
-          </DatabaseButton>}
+            }}
+            onEdit={readOnly ? undefined : button => textCellKinds.has(property.kind) ? setEditing({ property: property.id }) : openCell(row, property, button)} />}
       </td>)}
       {!readOnly && <td className="workspace-db-empty-cell" />}
     </tr>
@@ -547,7 +536,7 @@ function Summary({ row, data, skip = [] }: { row: ViewRow; data: ViewData; skip?
   return <span className="workspace-db-summary">{properties.map(property => {
     const cell = row.values[property.id];
     return cell && (cell.value !== null || cell.error) && <span key={property.id} aria-label={property.name}>
-      <CellValue property={property} cell={cell} titles={data.relatedTitles} compact />
+      <CellValue property={property} cell={cell} titles={data.relatedTitles} compact link={property.kind === 'relation' || property.kind === 'url'} />
     </span>;
   })}</span>;
 }

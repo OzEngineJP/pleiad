@@ -1,6 +1,6 @@
 // ページの削除（確認なし・すぐ「元に戻す」の知らせ）を、実ホスト＋ビルドした画面で確かめる。
 // 一覧の「…」・右クリック・見出しの「…」、開いているページを消したときの行き先（親→次のページ→空の画面）、
-// 元に戻す、親の本文に残る子ページのリンク、データベースのページ、スマホ幅。
+// 元に戻す、親の本文の子ページのリンク（消すと本文から消え、戻すと同じ位置に戻る）、データベースのページ、スマホ幅。
 // データベースの行も同じ（表の行の右クリック・「…」・開いた行の「…」→ 削除 → 元に戻す）。ゲスト（作る・消す権限なし）には出さない。
 // PLEIAD_TEST_DELETE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import '../lib/source-read-guard.cjs';
@@ -150,7 +150,7 @@ try {
       await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === '「週次の振り返り」を元に戻しました');
       assert.equal(await undo.count(), 0);
 
-      // 2. 開いているページ（親の本文からリンクされた子ページ）を、右クリックのメニューから消す。親へ移り、親の本文には行き先の無いリンクが残る
+      // 2. 開いているページ（親の本文からリンクされた子ページ）を、右クリックのメニューから消す。親へ移り、親の本文からそのブロックが消える（元に戻すと同じ位置に戻る）
       await goto(`#pleiad/pages/${fixture.child}`);
       await titleIs('議事録');
       await showList();
@@ -163,13 +163,20 @@ try {
       }
       await where(`#pleiad/pages/${fixture.top}`);
       await titleIs('公開準備');
-      // ごみ箱に入った子ページは、親の本文では名前も中身も出さない 1 行のカード（押しても開かない）として残る
-      const removed = page.locator('.wp-hidden[data-hidden-reference=page]', { hasText: 'アクセスできないページ' });
-      await removed.waitFor();
-      assert.equal(await page.locator('.wp-page-link').count(), 0);
+      // ごみ箱に入った子ページのブロックは、親の本文から消える（リンクもカードも残らない）
+      await page.waitForFunction(() => document.querySelectorAll('.wp-page-link').length === 0);
+      assert.equal(await page.locator('.wp-hidden[data-hidden-reference=page]').count(), 0);
       await toast.waitFor();
       await undo.click();
-      await where(`#pleiad/pages/${fixture.child}`);           // まだ親にいるので、元に戻したページを開き直す
+      await where(`#pleiad/pages/${fixture.child}`);           // 元に戻すと、戻したページが開く
+      await titleIs('議事録');
+      // 親の本文には、同じ位置（段落の次）にリンクが戻る
+      await goto(`#pleiad/pages/${fixture.top}`);
+      await titleIs('公開準備');
+      await page.locator('.wp-block .wp-page-link', { hasText: '議事録' }).waitFor();
+      assert.equal(await page.locator('.wp-page-link').count(), 1);
+      assert.deepEqual(await page.locator('.wp-block').evaluateAll(blocks => blocks.map(block => block.querySelector('.wp-page-link') ? 'link' : 'text')), ['text', 'link']);
+      await goto(`#pleiad/pages/${fixture.child}`);
       await titleIs('議事録');
 
       // 3. 見出しの「…」から消す（子ページ → 親へ）。元に戻す前にほかへ移っていたら、画面は動かさない
