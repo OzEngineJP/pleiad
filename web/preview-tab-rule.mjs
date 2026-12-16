@@ -33,6 +33,8 @@ export function frameUrlAllowed(url, origin, ports = []) {
 /**
  * タブとして開けるもの（未信頼の入力を検査して整える。通さないものは null）。
  * frame は同じ origin の画面へ iframe、view はリモートの partition の WebContentsView（allowView を渡した PC 版だけ）
+ * @param {any} raw
+ * @param {{ origin?: string, allowView?: boolean, ports?: number[] }} [options]
  */
 export function sanitizeTab(raw, { origin, allowView = true, ports = [] } = {}) {
   if (!raw || typeof raw !== 'object') return null;

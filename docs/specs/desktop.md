@@ -3,9 +3,9 @@ title: デスクトップアプリと端末の操作
 paths:
   - desktop/
   - core/
-  - web/preview-window.html
   - web/preview-window.mjs
-  - web/preview-window.css
+  - web/ui/preview-window/
+  - web/ui/data/preview-window-mount.mjs
   - web/preview-tab-state.mjs
   - web/panel-windows.mjs
   - web/tab-drag.mjs

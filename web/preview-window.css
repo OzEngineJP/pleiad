@@ -4,13 +4,14 @@ body{display:flex;flex-direction:column;background:var(--surface-paper);color:va
 
 /* 前にある窓の縁: ライトは影＋細い線、ダークは線＋地の差（窓が重なっても前後が分かる） */
 .pw-edge{position:fixed;inset:0;pointer-events:none;z-index:50;box-shadow:inset 0 0 0 1px var(--line)} /* allow-border: 窓の外形 */
-body.front .pw-edge{box-shadow:inset 0 0 0 1px var(--line-strong)} /* allow-border: 前の窓の外形 */
-body:not(.front) .pw-strip{background:var(--surface-0)}
-body.front .pw-strip{background:var(--surface-1)}
+.pw-host{display:contents}
+.pw-host.front .pw-edge{box-shadow:inset 0 0 0 1px var(--line-strong)} /* allow-border: 前の窓の外形 */
+.pw-host:not(.front) .pw-strip{background:var(--surface-0)}
+.pw-host.front .pw-strip{background:var(--surface-1)}
 @media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]) body.front .pw-strip{background:var(--surface-3)}
+  :root:not([data-theme="light"]) .pw-host.front .pw-strip{background:var(--surface-3)}
 }
-:root[data-theme="dark"] body.front .pw-strip{background:var(--surface-3)}
+:root[data-theme="dark"] .pw-host.front .pw-strip{background:var(--surface-3)}
 
 /* ブラウザー版の窓の見出し（Pleiad — プレビュー と、読むだけのアドレス） */
 .pw-head{display:flex;align-items:center;gap:12px;height:36px;padding:0 12px;background:var(--surface-0);flex:none}

@@ -123,15 +123,17 @@ export default async function rightPanelTabs({ browser, check }) {
     await side.setViewportSize({ width: 490, height: 640 });
     await side.locator('.pw-tab').first().waitFor({ timeout: 6000 });
     check('the tab left the panel and lives in the popup', await side.locator('.pw-tab').count() === 1 && await page.locator('#browserEntry').isVisible());
-    // popup の ?tabs= は、主の画面の origin と隔離の origin だけ iframe に入れる（外のサイトは入れない）
+    // popup の ?tabs= は、主の画面の origin だけ iframe に入れる（外のサイトも、手元のほかのポートの localhost も入れない）。
+    // 隔離の origin は、開いた主の画面（opener）が知らせたポート（ports=）のものだけ。opener の無いページが ports= を付けても通らない
     const origin = new URL(base).origin;
+    const mainPort = new URL(base).port;
     const probe = await ctx.newPage();
     const probeTabs = [{ url: 'https://example.com/' }, { url: 'javascript:alert(1)' }, { url: 'data:text/html,hi' }, { url: 'http://127.0.0.1:1/other-port' },
-      { url: `${origin}/preview-window.html` }, { url: 'http://abc.localhost:1/iso' }];
-    await probe.goto(`${origin}/preview-window.html?tabs=${encodeURIComponent(JSON.stringify(probeTabs))}&token=${server.token}`);
+      { url: `${origin}/preview-window.html` }, { url: 'http://abc.localhost:1/iso' }, { url: `http://abc.localhost:${mainPort}/iso-main-port` }, { url: 'http://localhost:1/other-service' }];
+    await probe.goto(`${origin}/preview-window.html?tabs=${encodeURIComponent(JSON.stringify(probeTabs))}&ports=1&token=${server.token}`);
     await probe.locator('.pw-tab').first().waitFor({ timeout: 6000 });
-    const probeSrcs = await probe.evaluate(() => [...document.querySelectorAll('#pane iframe')].map(f => f.src));
-    check('the popup only frames this screen and isolated origins', probeSrcs.length === 2 && probeSrcs.every(src => src.startsWith(origin) || /^http:\/\/abc\.localhost:/.test(src)), JSON.stringify(probeSrcs));
+    const probeSrcs = await probe.evaluate(() => [...document.querySelectorAll('.pw-pane iframe')].map(f => f.src));
+    check('the popup only frames this screen and isolated origins', probeSrcs.length === 2 && probeSrcs.every(src => src.startsWith(origin) || src.startsWith(`http://abc.localhost:${mainPort}/`)), JSON.stringify(probeSrcs));
     await probe.close();
     // 窓の中のページの頼み（右パネルの iframe と同じ）が、開いた主の画面へ届く: file-menu はメニューが窓の中に出る
     const sessionId = JSON.parse(new URL(side.url()).searchParams.get('tabs'))[0]?.sessionId ?? await page.evaluate(() => globalThis.__sessionId ?? null);
