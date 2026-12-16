@@ -220,7 +220,7 @@ export function mountConversationSideTools({
       preview.configureBrowserUnify({
         pageOpen: operations.browser.openPage, resolvePath: operations.files.resolve,
         caps: browserCapsFor, connected: () => connected && !signal.aborted,
-        tabs: unify.tabsOf, openTab: openPage,
+        tabs: unify.tabsOf, openTab: openPage, openWindow: openPageWindow,
         focusTab: (tab, id) => { mountFor(id); return unify.focusTab(tab, id); },
         flashTab: unify.flashTab, markViz: unify.markViz,
       });
@@ -235,6 +235,14 @@ export function mountConversationSideTools({
     if (!loaded || generation !== revision) return null;
     mountFor(input.sessionId);
     return loaded.unify.openTab(input, () => generation === revision);
+  }
+
+  /** 右パネルを開かず、プレビューの窓（PC 版）でページを開く。開けなければ false（呼び手が今までの開き方へ戻す） */
+  async function openPageWindow(input, options) {
+    const generation = revision;
+    const loaded = await loadBrowserUnify();
+    if (!loaded || generation !== revision) return false;
+    return loaded.unify.openWindow(input, options);
   }
 
   async function openVisualization(detail, mode) {

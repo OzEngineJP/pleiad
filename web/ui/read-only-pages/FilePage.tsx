@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { parseTable } from '../../file-preview-content.mjs';
 import { t } from '../../i18n.mjs';
 import { MERMAID_SOURCE_MAX } from '../../page-frame.mjs';
-import { date, pageUrl, previewComments, request, requestResult, sessionId, size, text, watchComments } from '../../pages/bridge.mjs';
+import { date, pageUrl, previewComments, previewWindow, request, requestResult, sendWindowAction, sessionId, size, text, watchComments, watchWindow } from '../../pages/bridge.mjs';
 import { markdownForFile, readMarkdownAsset } from '../../pages/markdown.mjs';
 import { readPdf } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
 import type { MermaidResult } from '../preview/kind-bodies';
 import { kindOf } from '../preview/kinds';
-import { Preview, type PreviewFile, type PreviewHost } from '../preview/Preview';
+import type { PreviewWindow as PreviewWindowControls } from '../preview/Head';
+import { Preview, type PreviewFile, type PreviewHandle, type PreviewHost } from '../preview/Preview';
 import type { SideToolsTranslation } from '../side-tools/translations';
 import { Directory } from './Lists';
 import { HtmlFrame, type FinishRead } from './Media';
@@ -87,7 +88,26 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
     fileMenu:(x, y) => request('file-menu', { path:file.path, kind:'file', x, y }),
     ready:finish,
   }), [file, finish]);
-  return <Preview file={preview} where="panel" scope={sessionId} comments={comments} host={host}
+  // 窓か右パネルか。同じ読み取り専用ページが、右パネルの iframe とプレビューの窓（OS の窓）の iframe の両方に出る。
+  // 描くのはどちらも共通の Preview で、違いはこの where と win だけ（窓用の別の描き方は持たない）。
+  // 窓: where="modal"（枠いっぱいに広がる並び）。win は窓の外枠の操作（右パネルへ・最大化・タブを閉じる）を窓へ頼む。
+  // 見出しの右の窓ボタン（.pv-win）は、窓の外枠（OS の最大化・閉じる、タブの帯のピン・⋮）が持つので page.css で隠し、
+  // 見出しの二度押しの最大化と、狭いときの「…」の中の項目（右パネルに入れる・最大化）だけを win で使う。
+  const frame = useSyncExternalStore(watchWindow, previewWindow);
+  const handle = useRef<PreviewHandle>(null);
+  const win = useMemo((): PreviewWindowControls | undefined => frame ? {
+    toPanel:() => sendWindowAction('toPanel'),
+    close:() => sendWindowAction('close'),
+    ...(frame.max == null ? {} : { max:{ on:frame.max, toggle:() => sendWindowAction('max') } }),
+  } : undefined, [frame]);
+  // modal の Preview は Esc を受けない（枠の持ち主が閉じるため）。窓では画像の拡大・シートなど中のものだけ Esc で閉じる
+  useEffect(() => {
+    if (!frame) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && handle.current?.escape()) event.preventDefault(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [frame]);
+  return <Preview file={preview} where={frame ? 'modal' : 'panel'} win={win} handle={handle} scope={sessionId} comments={comments} host={host}
     view={source ? 'source' : split ? 'split' : 'render'}
     onView={view => { setSplit(view === 'split'); onSource(view === 'source'); }}
     footer={attachment && <div className="pv-foot">

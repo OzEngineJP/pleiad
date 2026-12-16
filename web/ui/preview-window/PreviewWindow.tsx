@@ -41,6 +41,17 @@ function Icon({ name }: { name: keyof typeof ICON }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON[name]} /></svg>;
 }
 
+/** 窓の中の画面（同じ origin の読み取り専用ページ）へ、窓の状態を知らせる。共通のプレビュー（Preview）を窓用の並び（where="modal" と win）で描かせるため。
+ *  max は PC 版だけ（OS の窓を最大化できる）。ブラウザー版の popup は null で、最大化の操作は出ない */
+function postWindow(frame: HTMLIFrameElement, window: { max: boolean | null }) {
+  try {
+    const origin = new URL(frame.src).origin;
+    if (origin === location.origin) frame.contentWindow?.postMessage({ type: 'pleiad:preview-window', window }, origin);
+  } catch { /* 読み込み前 */ }
+}
+/** 窓の中の画面が窓へ頼めること（allowlist）。タブの閉じる・右パネルへ・最大化の切り替えだけ */
+const WINDOW_ACTIONS = new Set(['toPanel', 'max', 'close']);
+
 function readTheme() { try { return localStorage.getItem('pleiad-theme') ?? 'auto'; } catch { return 'auto'; } }
 function postEnv(frame: HTMLIFrameElement, env: { theme: string }) {
   try { frame.contentWindow?.postMessage({ type: 'pleiad:env', env }, new URL(frame.src).origin); } catch { /* 読み込み前 */ }
@@ -96,6 +107,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const [tabs, setTabs] = useState<PreviewTab[]>(initial.current);
   const [activeId, setActiveId] = useState<string | null>(initial.current.at(-1)?.id ?? null);
   const [pinned, setPinned] = useState(false);
+  const maxRef = useRef<boolean | null>(desktop ? false : null);
   const [hot, setHot] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
   const [markLeft, setMarkLeft] = useState<number | null>(null);
@@ -249,6 +261,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       }
     } catch { /* 隔離の origin は読めない */ }
     postEnv(frame, { theme: readTheme() });
+    postWindow(frame, { max: maxRef.current });
     if (desktop) renderedSoon();
   }
 
@@ -307,6 +320,17 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       if (!desktop && event.source === window.opener) { if (event.data?.type === PAGE_MESSAGE + '-reply') onPageMessage(event.data.message); return; }
       const found = [...frames.current].find(([, frame]) => frame.contentWindow === event.source);
       const tab = found && live.current.tabs.find(x => x.id === found[0]);
+      // 窓の中の画面からの、窓への頼み。hello は画面のリスナーができた合図（読み込みの load より遅いので、状態を送り直す）
+      const type = event.data?.type;
+      if (found && tab && type === 'pleiad:preview-window-hello') { postWindow(found[1], { max: maxRef.current }); return; }
+      if (found && tab && type === 'pleiad:preview-window-action') {
+        const action = event.data.action;
+        if (!WINDOW_ACTIONS.has(action)) return;
+        if (action === 'toPanel') toPanel(tab.id);
+        else if (action === 'close') closeTab(tab.id);
+        else if (action === 'max' && desktop) bridge!.maximize?.();
+        return;
+      }
       if (!found || !tab?.sessionId) return;   // 会話の分からないタブの頼みは受けない
       const request = pageRequestOf(event.data, tab.sessionId);
       if (request) relay({ kind: 'request', tabId: tab.id, sessionId: tab.sessionId, request: framePoint(request, found[1].getBoundingClientRect()) });
@@ -356,6 +380,10 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       bridge!.onReorder(({ id, index }: { id: string; index: number }) => reorderLocal(id, index));
       bridge!.onPage(onPageMessage);
       bridge!.onPinned((value: unknown) => setPinned(value === true));
+      bridge!.onMaximized?.((value: unknown) => {
+        maxRef.current = value === true;
+        for (const frame of frames.current.values()) postWindow(frame, { max: maxRef.current });
+      });
       bridge!.onChrome?.(({ tabId, message }: { tabId: string; message: ChromeMessage }) => chromeListeners.current.get(tabId)?.(message));
       bridge!.onHot(({ on, index }: { on: boolean; index: number | null }) => {
         setHot(Boolean(on));

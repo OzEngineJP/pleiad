@@ -118,6 +118,16 @@ export default async function(t) {
     const failedNotes = [];
     const desktop = make({ pleiadDesktop: { previewWindows: { open: async () => null, onReceive() {}, onPanelHot() {}, onPageRequest() {}, panelStrip() {}, panelDrag() {}, panelDrop() {} } } }, failedNotes);
     assert.equal(await desktop.openCurrent(), false); assert.equal(failedNotes.length, 1, 'PC で窓を開けなかったときも案内が出る');
+    // PC: 窓の経路（タイムラインの「窓で開く」）。ピンの指定を main へ渡し、PC 版でなければ窓を開けない（modal へ戻す）
+    const calls = [];
+    const bridge = { open: async request => { calls.push(request); return 'w1'; }, onReceive() {}, onPanelHot() {}, onPageRequest() {}, panelStrip() {}, panelDrag() {}, panelDrop() {} };
+    const withBridge = make({ pleiadDesktop: { previewWindows: bridge } }, []);
+    assert.equal(withBridge.desktop(), true);
+    assert.equal(await withBridge.openTabs([{ local: true, url: '/files/a.html', title: 'a', targetId: 1 }], null, { pinned: false }), true);
+    assert.equal(calls[0].pinned, false, '「窓で開く」はピンの無い窓（1 枚の使い回し）として開く');
+    assert.equal(await withBridge.openCurrent(), true); assert.equal(calls[1].pinned, true, '右パネルのボタンはピン付きの窓');
+    assert.equal(panel.desktop(), false, 'ブラウザー版は OS の窓が無い');
+    withBridge.dispose();
     panel.dispose(); video.dispose(); desktop.dispose();
   } finally { globalThis.document = savedDocument; globalThis.window = savedWindow; }
   t.ok('リモートの画面では窓へ出さず理由を示す・押して何も起きないことが無い', true);

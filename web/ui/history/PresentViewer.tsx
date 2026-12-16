@@ -189,7 +189,10 @@ function ViewerLoadingVeil({ loading, event }: { loading: boolean; event: Presen
   return <div className="present-viewer-veil"><Loading loaded={0} total={file?.size ?? 0} label={fileName(event, file)} /></div>;
 }
 
-/** デスクトップのプレビュー。B の共通部品が入るまでは、タイムラインと同じ描き方を大きな面に載せる */
+/**
+ * デスクトップのモーダル。PC 版でパスのある提示は、カードの「開く」でまずプレビューの窓（共通の Preview）で開く（PresentCard.openPresent）。
+ * ここへ来るのは、窓を開けない環境（ブラウザー版・リモート・窓が断った）とパスの無い提示の戻り先で、タイムラインと同じ描き方を大きな面に載せる
+ */
 function DesktopPreview({ state, onClose }: { state: PresentPreviewState; onClose: () => void }) {
   const event = state.events[state.index];
   const file = presentFileInfo(event);

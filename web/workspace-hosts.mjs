@@ -37,10 +37,11 @@ export function hostStatusText(state, { local = false, noTransport = false } = {
  * @param {Record<string, { name?: string, online?: boolean }> | null} [o.remoteHosts] 委譲でつないでいるホスト（running.remoteHosts）
  * @param {readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean }[] | null} [o.plusHosts] Plus のホストの一覧（ブラウザーだけ）
  * @param {(hostId: string) => string | undefined} [o.stateOf] ホストの口の状態（web/host-connection.mjs）。口を張っていなければ undefined
+ * @param {(hostId: string) => string | undefined} [o.reasonOf] no-access の元の理由（'reapprove' なら「もう一度の許可が要ります」を出す）
  * @param {(hostId: string) => boolean} [o.canOpen] そのホストを「メイン」として開ける口があるか（デスクトップの手元以外は false）
  * @param {WorkspaceHosts | null} [o.workspace] 組織のワークスペース。個人は null
  */
-export function pickerHosts({ local, remoteHosts = null, plusHosts = null, stateOf = () => undefined, canOpen = () => true, workspace = null }) {
+export function pickerHosts({ local, remoteHosts = null, plusHosts = null, stateOf = () => undefined, reasonOf = () => undefined, canOpen = () => true, workspace = null }) {
   const localItem = {
     id: local.id,
     name: local.name || t('composer.place.localName'),
@@ -59,13 +60,20 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
     const noTransport = !canOpen(id);
     // 止まっているクラウドには印を付けない（送るときに起こすので、ほかのホストと同じ形に見せる）
     const shownState = state === 'cloud-stopped' ? 'ready' : state;
+    const reapprove = state === 'no-access' && reasonOf(id) === 'reapprove';
+    const available = !noTransport && !NOT_MAINABLE.has(state);
+    const permitted = state !== 'no-access';
+    const status = reapprove ? t('settings.remote.hosts.reapprove')
+      : hostStatusText(shownState, { noTransport: noTransport && state !== 'no-access' && state !== 'offline' });
     items.push({
       id, name: name || id,
-      status: hostStatusText(shownState, { noTransport: noTransport && state !== 'no-access' && state !== 'offline' }),
+      status,
       // 口を張れないホスト（デスクトップから見た組織の PC）は、つなぎ待ちの印を回さない（つながる見込みが無い）
       state: noTransport && state === 'connecting' ? 'ready' : shownState,
-      available: !noTransport && !NOT_MAINABLE.has(state),
-      permitted: state !== 'no-access',
+      available,
+      permitted,
+      // 選べない行には理由の吹き出しを付ける（オーナー名が副題にあっても理由が分かるように）
+      ...(!available || !permitted ? { tip: reapprove ? t('composer.place.status.reapproveTip') : status } : {}),
       ...extra,
     });
   };
