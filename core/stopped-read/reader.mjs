@@ -311,7 +311,8 @@ export function createStoppedReader({
       return { bots: result.bots.map(sanitizeBotRow).filter(Boolean) };
     }
     if (opId === 'channels.list' && result && Array.isArray(result.channels)) {
-      return { channels: result.channels.map(sanitizeChannelRow).filter(Boolean) };
+      return { channels: result.channels.map(sanitizeChannelRow).filter(Boolean),
+        ...('next' in result && { next: result.next }), ...('included' in result && { included: result.included }) };
     }
     if (opId === 'channels.get') {
       return sanitizeChannelRow(result);
@@ -361,15 +362,19 @@ export function createStoppedReader({
     if (!mayReadWorkspace(who)) {
       return { state: 'ready', bots: [], sessions: [], moreSessions: 0, channels: [], moreChannels: 0 };
     }
-    const [botsRes, chansRes] = await Promise.all([
-      runOpRaw(st, who, 'bots.list', {}),
-      runOpRaw(st, who, 'channels.list', {}),
-    ]);
+    const botsRes = await runOpRaw(st, who, 'bots.list', {});
     if (!botsRes.ok) throw new Error(botsRes.error || 'bots.list failed');
-    if (!chansRes.ok) throw new Error(chansRes.error || 'channels.list failed');
 
     const bots = (botsRes.result?.bots ?? []).map(sanitizeBotRow).filter(Boolean);
-    const channels = (chansRes.result?.channels ?? []).map(sanitizeChannelRow).filter(Boolean);
+    // 旧 lists の offset は最終投稿順。操作の並びで先頭のページだけに切ってから並べ替えると後続が欠ける。
+    const channels = [];
+    let after;
+    do {
+      const page = await runOpRaw(st, who, 'channels.list', { after, metadataOnly: true });
+      if (!page.ok) throw new Error(page.error || 'channels.list failed');
+      channels.push(...page.result.channels.map(sanitizeChannelRow).filter(Boolean));
+      after = page.result.next;
+    } while (after);
     channels.sort((a, b) => ((b.lastPostAt || 0) - (a.lastPostAt || 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const sessions = readSessionsList(st, who);
 

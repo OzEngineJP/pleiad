@@ -19,7 +19,7 @@ export function missing({ id, risk, input, output, paging }) {
   if (result?.type !== 'array' && !Object.values(fields).some(field => unwrap(field)?.type === 'array')
     && !/\.(list|search|threads)/i.test(id)) return [];
   const args = unwrap(input)?.shape ?? {};
-  const limit = unwrap(args.limit);
+  const limit = unwrap(args.limit ?? args.perChannel);
   const errors = [];
   if (limit?.type !== 'number' || !limit.isInt || !(limit.minValue >= 1) || !(limit.maxValue < Number.MAX_SAFE_INTEGER)) errors.push('limit');
   const position = field => ['string', 'number'].includes(unwrap(field)?.type);

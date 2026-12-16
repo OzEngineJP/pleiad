@@ -10146,7 +10146,18 @@ function announcePermissionSettled({ id, payload, answer, via = null, answeredBy
   botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId }, 'settled');
 }
 
-function screenWork({ permissions, ...work }) { return work; }
+function screenWork({ permissions, ...work }) {
+  // 脇の印に必要な所属だけを、画面に届ける作業に添える。会話やスレッドの一覧は読まない。
+  const withChannel = (row, id) => {
+    const bot = id && store.peek(id)?.bot;
+    return isChannelThreadConversation(bot) ? { ...row, workChannelId: bot.channelId, workThreadId: bot.threadId } : row;
+  };
+  return { ...work,
+    turns: work.turns.map(row => withChannel(row, row.sessionId)),
+    background: work.background.map(row => withChannel(row, row.sessionId)),
+    tasks: work.tasks.map(row => withChannel(row, row.parentSessionId)),
+  };
+}
 
 async function runningWork() {
   // 保持役に載っているターン（子が保持役に居る。切り替えの待ちの表示が使う。desktop/switch.cjs）
@@ -15193,7 +15204,7 @@ wss.on("connection", (ws, req) => {
           const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
           if (!tenant) return reply(false, t('plus.notSignedIn'));
           const query = new URLSearchParams();
-          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before']) {
+          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
             if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
           }
           const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;

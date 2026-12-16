@@ -181,7 +181,13 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   const head = await page.evaluate(() => ({ chan: getComputedStyle(document.querySelector('.th-chan')).display, title: document.getElementById('thTitleEdit').value, sep: !!document.querySelector('.th-sep') }));
   check(head.chan === 'none' && head.sep && head.title.startsWith('v2.14.0 から') && !head.title.startsWith('@'), 'while the feed is on the left the heading is just "› thread title" (no channel name, no leading @)');
   check(await page.evaluate(() => document.activeElement?.id === 'thPrompt'), 'focus goes to the thread composer when a thread opens');
-  const lastReplyAt = (await readThread(A.id)).posts.at(-1).at;
+  const lastReply = (await readThread(A.id)).posts.at(-1);
+  const lastReplyAt = lastReply.at;
+  check(await page.locator(`#chThread [data-post-id="${lastReply.id}"]`).evaluate(post => {
+    const log = post.closest('.th-log').getBoundingClientRect();
+    const box = post.getBoundingClientRect();
+    return box.top < log.bottom && box.bottom > log.top;
+  }), 'the latest reply is in view when the thread opens');
   await page.waitForFunction(([cid, tid, at]) => window.__sent.some((c) => c.command === 'invoke' && c.args.op === 'channels.markRead' && c.args.args.channelId === cid && c.args.args.threadId === tid && c.args.args.at >= at), [ch.id, A.id, lastReplyAt]);
   check(true, 'while you read at the bottom, the opened thread is marked read up to its last reply');
   const fold = await page.evaluate(() => {
@@ -201,9 +207,16 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(selectedBg !== 'rgba(0, 0, 0, 0)', 'the selected card has a background');
 
   // ---- スレッドの中身
-  // 初回は末尾だけを読む。先頭まで戻って、最初の返信が描かれてから全件を数える。
-  await page.locator('#chThread .th-log').evaluate(log => { log.scrollTop = 0; });
-  await page.locator('#chThread .post-body').filter({ hasText: '追加の確認 1:' }).first().waitFor();
+  // 1 回のスクロールで 1 ページずつ増える。追加後は読んでいた位置に戻るので、再び上端へ動かす。
+  const firstReply = page.locator('#chThread .post-body').filter({ hasText: '追加の確認 1:' }).first();
+  const threadPosts = page.locator('#chThread .post');
+  check(await firstReply.count() === 0, 'the oldest reply is not loaded on opening');
+  while (!await firstReply.count() && await threadPosts.count() < 31) {
+    const count = await threadPosts.count();
+    await page.locator('#chThread .th-log').evaluate(log => { log.scrollTop = 0; });
+    await threadPosts.nth(count).waitFor();
+  }
+  await firstReply.waitFor();
   // 返信の数・並びは、手前の頁を足して描き直した後の値。最初の返信の本文が見えた時点で一度だけ見ず、画面がその状態になるのを待つ（20 秒）。ならなければ、最後に見た状態を添えて落ちる
   const readBody = () => page.evaluate(() => ({
     posts: [...document.querySelectorAll('#chThread .post')].map((n) => n.dataset.postId),

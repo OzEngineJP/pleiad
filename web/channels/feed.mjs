@@ -34,7 +34,7 @@ import { notify } from '../file-actions.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates, viewSides } from './channel-people.mjs';
-import { findPostByPaging, flashPost } from './post-navigation.mjs';
+import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
 import { announce } from '../message-actions.mjs';
 import { penGlyph, saveTail } from '../resend-band.mjs';
 import { removePost, watchRemovals, maskPending, shownRows } from './post-removal.mjs';
@@ -44,7 +44,7 @@ import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
-const PAGE = 50;
+
 const NEAR_BOTTOM = 80;
 /** 見出しの顔の列に並べるほかの人の数（これより多い分は「+N」） */
 const MEMBER_FACE_MAX = 5;
@@ -75,8 +75,12 @@ export function createFeed(host) {
   log.setAttribute('aria-label', t('channels:feed.log'));
   log.tabIndex = 0;
   const jump = el('button', 'ch-jump', t('channels:feed.newer'));
+  const pendingIds = new Set();
+  function showJump(visible) {
+    jump.hidden = !visible;
+  }
   jump.type = 'button';
-  jump.hidden = true;
+  showJump(false);
   // 「/」のスキル候補: 宛先の bot（@ した bot。居なければ呼べるメンバー。DM は DM の bot）が動く場所のスキル（web/channels/feed-skills.mjs）
   const feedSkills = createFeedSkills({
     host,
@@ -370,8 +374,9 @@ export function createFeed(host) {
   }
 
   // ---------------------------------------------------------------- 投稿の列
-  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
-  const toBottom = () => { log.scrollTop = log.scrollHeight; jump.hidden = true; };
+  let lastTop = 0;
+  const nearBottom = () => !S.nextAfter && log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
+  const toBottom = () => { log.scrollTop = log.scrollHeight; showJump(false); };
   // 入力欄は流れの下端に重ねる。高さを --composer-h に入れて、末尾の余白と「新しい投稿」をチャット・スレッドと同じ規則で上げる
   watchComposerOverlay({ frame: root, composer: composer.el, pill: composer.composer.els.cbox, log, atBottom: nearBottom });
 
@@ -427,7 +432,7 @@ export function createFeed(host) {
   // 黙って終えたターンの消えた投稿（DM の会話など、流れに直接並ぶもの）は並べない。返信のスレッドを持つものは残す
   const shown = (p, summaries) => !vanishedTurnPost(p) || Boolean(summaries?.[p.id]?.count);
 
-  async function load(id) {
+  async function load(id, around) {
     const seq = ++S.seq;
     archiveRevision += 1;
     archivePostChanges = null;
@@ -442,27 +447,33 @@ export function createFeed(host) {
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
+      if (around) viewPref = { ...viewPref, view: 'posts' };
       // ボードを見ているなら投稿の本文は読まない。カードは目次（channels.threads）の要約から描き、投稿へ戻したときに読む
-      const board = channel?.kind === 'channel' && Array.isArray(channel.threadStatuses) && viewPref.view === 'board';
+      const board = !around && channel?.kind === 'channel' && Array.isArray(channel.threadStatuses) && viewPref.view === 'board';
       // チャンネルの人（名前・@ の候補）は投稿と並べて読む。人を読まないチャンネルはすぐ PEOPLE_OFF
       const [page] = await Promise.all([
-        board ? null : host.invoke('channels.read', { channelId: id, limit: PAGE, channelFeed: true }),
+        board || (S.viewThread && narrow()) ? null : host.invoke('channels.read', { channelId: id, around, limit: pageSize(log, false, Boolean(around)), channelFeed: true }),
         loadPeople(channel, seq),
       ]);
       if (seq !== S.seq) return;
       S.channel = channel;
       if (channel.kind === 'dm' && channel.botId && !S.bots.has(channel.botId)) S.bots.set(channel.botId, botFromDm(channel));
       if (page) takeFeed(page);
-      else { S.posts = []; S.index = new Map(); S.summaries = {}; S.threads = {}; S.nextBefore = null; S.feedThrough = null; }
+      else { S.posts = []; S.index = new Map(); S.summaries = {}; S.threads = {}; S.nextBefore = null; S.nextAfter = null; S.feedThrough = null; }
       S.ready = true;
-      S.rows = new Map();
+      if (!page) S.rows = new Map();
       void composer.nextActions.load();
       paintHead();
       paintAll();
-      void loadRows();
+      if (board && !(S.viewThread && narrow())) void loadRows();
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();   // 直しかけの下書き（その場の編集）を、投稿が並んでから戻す
-      toBottom();
+      if (!around) toBottom();
+      requestAnimationFrame(() => {
+        if (seq === S.seq && !board && log.clientHeight && log.scrollHeight <= log.clientHeight) {
+          loadOlder(false, 2);
+        }
+      });
       markRead();
     } catch (err) {
       if (seq !== S.seq) return;
@@ -472,11 +483,15 @@ export function createFeed(host) {
   }
   /** 読んだ最初の頁を流れに入れる */
   function takeFeed(page) {
+    S.rows = new Map((page.rows ?? []).map(r => [r.threadId, r]));
     // 消して 6 秒の［元に戻す］を待っている投稿は、読み直しても消えたまま（maskPending）
     S.posts = maskPending((page.posts ?? []).filter((p) => shown(p, page.summaries)));
     S.index = new Map(S.posts.map((p) => [p.id, p]));
     S.summaries = page.summaries ?? {};
     S.threads = Object.fromEntries((page.threads ?? []).map((th) => [th.threadId, th]));
+    S.nextAfter = page.nextAfter ?? null;
+    pendingIds.clear();
+    if (S.nextAfter) showJump(true);
     S.nextBefore = page.nextBefore ?? null;
     S.feedThrough = S.nextBefore;
     S.postsRead = true;
@@ -488,7 +503,7 @@ export function createFeed(host) {
     S.ready = false;
     posts.show({ loading: t('channels:feed.loading') });
     try {
-      const page = await host.invoke('channels.read', { channelId: id, limit: PAGE, channelFeed: true });
+      const page = await host.invoke('channels.read', { channelId: id, limit: pageSize(log), channelFeed: true });
       if (seq !== S.seq) return;
       takeFeed(page);
       S.ready = true;
@@ -505,32 +520,40 @@ export function createFeed(host) {
     }
   }
 
-  function loadOlder() {
+  function loadOlder(newer = false, limit = scrollPageSize(log, false)) {
     if (S.loadingOlder) return S.loadingOlder;
-    if (archivePostChanges || !S.nextBefore || !S.ready) return;
-    const loading = readOlder();
+    if (archivePostChanges || !(newer ? S.nextAfter : S.nextBefore) || !S.ready) return;
+    const loading = readOlder(newer, limit);
     S.loadingOlder = loading;
     void loading.then(() => { if (S.loadingOlder === loading) S.loadingOlder = null; });
     return loading;
   }
 
-  async function readOlder() {
+  async function readOlder(newer, limit) {
     const seq = S.seq;
     const revision = archiveRevision;
     try {
-      const page = await host.invoke('channels.read', { channelId: S.id, before: S.nextBefore, limit: PAGE, channelFeed: true });
+      const page = await host.invoke('channels.read', { channelId: S.id, ...(newer ? { after: S.nextAfter } : { before: S.nextBefore }), limit, channelFeed: true });
       if (seq !== S.seq || revision !== archiveRevision) return;
       const older = maskPending((page.posts ?? []).filter((p) => !S.index.has(p.id) && shown(p, page.summaries)));
       const before = log.scrollHeight - log.scrollTop;
-      S.posts = [...older, ...S.posts];
+      S.posts = newer ? [...S.posts, ...older] : [...older, ...S.posts];
       for (const p of older) S.index.set(p.id, p);
       Object.assign(S.summaries, page.summaries ?? {});
       for (const th of page.threads ?? []) S.threads[th.threadId] = th;
-      S.nextBefore = page.nextBefore ?? null;
-      S.feedThrough = S.nextBefore;
+      for (const row of page.rows ?? []) S.rows.set(row.threadId, row);
+      if (newer) {
+        S.nextAfter = page.nextAfter ?? null;
+        for (const p of older) pendingIds.delete(p.id);
+        if (!S.nextAfter && pendingIds.size) S.nextAfter = S.posts.at(-1)?.id;
+        // 最後のページを読み込んでも、末尾までスクロールするまではボタンを残す。
+        if (S.nextAfter) showJump(true);
+      }
+      else S.nextBefore = page.nextBefore ?? null;
+      if (!newer) S.feedThrough = S.nextBefore;
       paintAll();
       repaintAll();
-      log.scrollTop = log.scrollHeight - before;
+      if (!newer) log.scrollTop = log.scrollHeight - before;
     } catch { /* 次のスクロールで取り直す */ }
   }
 
@@ -539,6 +562,7 @@ export function createFeed(host) {
   const active = () => !root.hidden && !root.inert && (root.closest('#chDeck')?.dataset.deck ?? 'feed') === 'feed'
     && document.body.classList.contains('channels') && (host.isForeground?.() ?? document.visibilityState !== 'hidden');
   function markRead() {
+    if (S.nextAfter) return;
     host.completionPresenceChanged?.();
     clearTimeout(readTimer);
     readTimer = setTimeout(() => {
@@ -662,15 +686,32 @@ export function createFeed(host) {
     repaint(id);
     return false;
   }
-  async function loadRows() {
+  let boardNext = null;
+  let boardBusy = false;
+  board.el.addEventListener('scroll', ({ target }) => {
+    if (!boardOn() || boardBusy || boardNext == null) return;
+    if (target.scrollHeight - target.scrollTop - target.clientHeight < 80) void loadRows(boardNext);
+  }, true);
+  async function loadRows(offset = 0) {
     clearTimeout(rowsTimer);
     if (!['channel', 'direct'].includes(S.channel?.kind)) { S.rows = new Map(); return; }
     const seq = S.seq, mine = ++rowsSeq;
     try {
-      const got = await host.invoke('channels.threads', { channelId: S.id, all: true, everyRoot: true });
+      const cards = boardOn();
+      const perChannel = Math.min(50, Math.ceil((board.el.clientHeight || window.innerHeight) / 76) + 2);
+      const rootIds = S.posts.filter(p => {
+        const rect = postEls.get(p.id)?.getBoundingClientRect();
+        return rect && rect.bottom >= -100 && rect.top <= window.innerHeight + 100;
+      }).map(p => p.id).slice(0, 100);
+      if (!cards && !rootIds.length) return;
+      boardBusy = true;
+      const got = await host.invoke('channels.threads', { channelId: S.id, everyRoot: true,
+        ...(cards ? { perChannel, offset } : { rootIds }) });
       if (seq !== S.seq || mine !== rowsSeq) return;
       const prev = S.rows;
-      S.rows = new Map((got?.threads ?? []).filter((r) => r.channelId === S.id).map((r) => [r.threadId, r]));
+      S.rows = new Map(cards && !offset ? [] : prev);
+      for (const r of got?.threads ?? []) if (r.channelId === S.id) S.rows.set(r.threadId, r);
+      boardNext = cards ? got.nextOffset : null;
       pendingThreads = pendingThreads.filter((p) => !landed(p));
       // 目次は返信の数・状態・動いている bot の最新の読み。出来事を取りこぼした・順が前後した分は、ここで正す
       const crossed = new Set();
@@ -682,6 +723,7 @@ export function createFeed(host) {
       workChanged();
       paintBoard();
     } catch { /* 目次が読めなくても投稿は読める。札・未読の点を出さないだけ */ }
+    finally { if (mine === rowsSeq) boardBusy = false; }
   }
   const reloadRows = () => { clearTimeout(rowsTimer); rowsTimer = setTimeout(() => void loadRows(), 400); };
 
@@ -812,7 +854,7 @@ export function createFeed(host) {
   function setView(view) {
     viewPref = writeChannelView({ view });
     paintView();
-    if (view !== 'posts') return;
+    if (view !== 'posts') { void loadRows(); return; }
     if (!S.postsRead) void readFeed().then(() => { if (!boardOn()) composer.focus(); });
     else { toBottom(); markRead(); composer.focus(); }
   }
@@ -1151,11 +1193,16 @@ export function createFeed(host) {
     const pt = menuPoint(node, at);
     openMenu(p, pt.x, pt.y, node, pt.alignRight);
   });
-  jump.onclick = () => { toBottom(); markRead(); };
+  jump.onclick = () => { if (S.nextAfter) return load(S.id); toBottom(); markRead(); };
   log.addEventListener('scroll', () => {
     host.completionPresenceChanged?.();
-    if (nearBottom()) { jump.hidden = true; markRead(); }
-    if (log.scrollTop < 120) loadOlder();
+    if (S.nextAfter) showJump(true);
+    else if (nearBottom()) { showJump(false); markRead(); }
+    const down = log.scrollTop > lastTop;
+    lastTop = log.scrollTop;
+    if (!log.clientHeight || !S.ready) return;
+    if (down && S.nextAfter && log.scrollHeight - log.clientHeight - log.scrollTop < 60) loadOlder(true);
+    else if (!down && log.scrollTop < 60) loadOlder();
   });
 
   // ---------------------------------------------------------------- 出来事
@@ -1189,6 +1236,12 @@ export function createFeed(host) {
     const { op, post: p } = ev;
     if (!p) return;
     if (!p.threadId && isArchived(p.id)) return;
+    if (!p.threadId && S.nextAfter && !S.index.has(p.id)) {
+      if (op === 'add') pendingIds.add(p.id);
+      if (op === 'withdraw' || op === 'delete') pendingIds.delete(p.id);
+      showJump(true);
+      return;
+    }
     if (!p.threadId && archivePostChanges) archivePostChanges.set(p.id, ev);
     // 取り下げた返信（スレッドの送り直し）は、要約の行の件数から外す（数え直しは次の読み込み）。
     // 流れに直接並ぶ投稿（DM の bot が黙って終えたターンの「…」・送り直した投稿）は列から外す
@@ -1199,7 +1252,7 @@ export function createFeed(host) {
       const stick = nearBottom();
       addPost(p);
       if (stick || p.author?.kind === 'human') toBottom();
-      else jump.hidden = false;
+      else showJump(true);
       markRead();
       composer.refresh();
       return;
@@ -1225,7 +1278,7 @@ export function createFeed(host) {
     const revision = ++archiveRevision;
     const changes = archivePostChanges = new Map();
     try {
-      const page = await host.invoke('channels.read', { channelId: S.id, channelFeed: true, feedThrough: S.feedThrough });
+      const page = await host.invoke('channels.read', { channelId: S.id, channelFeed: true, limit: pageSize(log), feedThrough: S.feedThrough });
       if (seq !== S.seq || revision !== archiveRevision) return;
       const hidden = { has: (id) => isArchived(id) };
       const stick = nearBottom();
@@ -1250,9 +1303,9 @@ export function createFeed(host) {
         const thread = page.threads?.find((th) => th.threadId === p.id);
         if (thread) S.threads[p.id] = thread;
       }
-      S.posts = [...posts.map((p) => S.index.get(p.id) ?? p), ...concurrent];
+      S.posts = [...posts.map((p) => S.index.get(p.id) ?? p), ...concurrent].sort((a, b) => a.at - b.at);
       S.index = new Map(S.posts.map((p) => [p.id, p]));
-      S.nextBefore = page.nextBefore ?? null;
+      if (!concurrent.length) S.nextBefore = page.nextBefore ?? null;
       paintAll();
       if (stick) toBottom();
       else if (anchor && postEls.has(anchor.id)) log.scrollTop += postEls.get(anchor.id).getBoundingClientRect().top - before.get(anchor.id);
@@ -1312,7 +1365,7 @@ export function createFeed(host) {
       if (!S.ready) { S.queue.push(ev); return; }
       if (ev.op === 'add' && pendingThreads.length) claimPending(ev.post);
       // 投稿を読んでいない（ボードで開いた）間は流れに足さない。目次だけ読み直し、投稿へ戻したときに読む
-      if (!S.postsRead) { if (['channel', 'direct'].includes(S.channel?.kind)) reloadRows(); return; }
+      if (!S.postsRead) { if (boardOn() && ['channel', 'direct'].includes(S.channel?.kind)) reloadRows(); return; }
       onPost(ev);
       if (S.posts.length) dmActivity();
       else paintAll();
@@ -1346,8 +1399,14 @@ export function createFeed(host) {
     // 会話の行（エージェント・モデル・次のターンの予約）が動いた: DM の使用量の札を読み直す。行の更新はこの後なので 1 拍置く
     sessionsChanged: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
     nextSettings: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
-    // スレッドを読んだ: 要約の行の未読の点を消す（目次を読み直す）
-    channelRead: (ev) => { if (isHere(ev.channelId) && S.ready && ['channel', 'direct'].includes(S.channel?.kind)) reloadRows(); },
+    channelRead(ev) {
+      if (!isHere(ev.channelId) || !ev.threadId) return;
+      const row = S.rows.get(ev.threadId);
+      if (!row?.unread || row.lastAt > ev.readAt) return;
+      S.rows.set(ev.threadId, { ...row, unread: false });
+      repaint(ev.threadId);
+      if (boardOn()) paintBoard();
+    },
     channelsChanged: (ev) => onChannelsChanged(ev),
     botsChanged: (ev) => {
       if (ev.removed) S.bots.delete(ev.removed);
@@ -1368,7 +1427,14 @@ export function createFeed(host) {
   async function revealPost(postId, current) {
     const seq = S.seq;
     const here = () => current() && seq === S.seq && S.ready;
-    const node = await findPostByPaging({ current: here, find: () => postEls.get(postId), cursor: () => S.nextBefore, loadOlder });
+    const node = await findPost({ current: here, find: () => postEls.get(postId), loadAround: async () => {
+      const page = await host.invoke('channels.read', { channelId: S.id, around: postId,
+        limit: pageSize(log, false, true), channelFeed: true }).catch(() => null);
+      if (!here() || !page) return;
+      archiveRevision++;
+      takeFeed(page);
+      paintAll();
+    } });
     if (node && here()) flashPost(node);
   }
 
@@ -1389,7 +1455,7 @@ export function createFeed(host) {
     unwatchRemovals,
     foregroundChanged() { if (active()) markRead(); },
     completionScope() {
-      return S.ready && S.postsRead && !boardOn() && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;
+      return S.ready && !S.nextAfter && S.postsRead && !boardOn() && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;
     },
     show(view) {
       if (view?.kind !== 'channel' || !view.id) { this.hide(); return; }
@@ -1410,7 +1476,7 @@ export function createFeed(host) {
       }
       else paintHead();   // 別の面（bot のページなど）へ移ると hide() が見出しを戻すので、同じチャンネルへ戻ったときも描き直す
       // ほかの窓でボードから投稿へ替えていたら、読んでいない投稿をここで読む
-      const done = same ? Promise.resolve().then(() => { if (!boardOn() && !S.postsRead) return readFeed(); toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id);
+      const done = same && !(view.postId && !S.index.has(view.postId)) ? Promise.resolve().then(() => { if (!boardOn() && !S.postsRead && !(view.threadId && narrow())) return readFeed(); if (!view.postId && !S.nextAfter) toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id, view.postId);
       return done.then(() => {
         if (S.id === view.id && !root.hidden && !view.threadId && !boardOn()) composer.focus();
       });

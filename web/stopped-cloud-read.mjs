@@ -20,7 +20,7 @@ function stoppedFailure(message, code = 'stopped-read') {
 export function stoppedCloudPath({ tenantId, hostId = null, kind, params = {} }) {
   const base = `/cloud-host/${encodeURIComponent(tenantId)}${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}`;
   const query = new URLSearchParams();
-  for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before']) {
+  for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
     if (params[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
   }
   const text = query.toString();
@@ -79,8 +79,8 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     }
   }
 
-  async function readLists(hostId, options) {
-    const lists = await ready(hostId, 'lists', { limit: 50 }, options);
+  async function readLists(hostId, options, params) {
+    const lists = await ready(hostId, 'lists', { limit: 50, ...params }, options);
     if (lists.reason || !Array.isArray(lists.channels) || !Array.isArray(lists.sessions)) throw stoppedFailure(t('app.noReply'));
     return lists;
   }
@@ -125,7 +125,7 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
     if (Object.hasOwn(STOPPED_LEGACY_OPS, name)) return request(hostId, STOPPED_LEGACY_OPS[name], args, options);
     // 止まっている間は流れてくる出来事が無い。見張りは何もせずに終える
     if (name === 'watchSession' || name === 'unwatchSession') return null;
-    if (name === 'listSessions') return (await readLists(hostId, options)).sessions ?? [];
+    if (name === 'listSessions') return (await readLists(hostId, options, { part: 'sessions' })).sessions ?? [];
     if (name === 'loadSession') {
       if (args.older || !options.timeoutMs) return readChat(hostId, args, options);
       // 復元中の待ちと全通信を合わせて打ち切る。read 自体が返らない場合も画面を解放する。
@@ -158,15 +158,44 @@ export function createStoppedCloudAccess({ read, wait = pause }) {
   return { command, request, read: ready };
 }
 
+async function channelPage({ readLists }, hostId, args, options) {
+  const { channelId, after, summaryOnly } = args;
+  const part = summaryOnly ? 'channelSummary' : 'channels';
+  const limit = channelId ? 1 : args.limit ?? 100;
+  const lists = await readLists(hostId, options, { part, limit, channelId, after });
+  let { channels, moreChannels } = lists;
+  // 旧 Plus は指定を無視し、会話と一緒に最大 200 行を返す。指定した ID が次の範囲にあるときだけ続きを探す。
+  if (lists.part !== part) {
+    const id = channelId || after;
+    let offset = 0;
+    while (id && moreChannels > 0 && channels.length && !channels.some(c => c.id === id)) {
+      offset += channels.length;
+      const page = await readLists(hostId, options, { offset });
+      if (page.moreChannels >= moreChannels) break;
+      ({ channels, moreChannels } = page);
+    }
+    if (channelId) channels = channels.filter(c => c.id === channelId);
+    else if (after) {
+      const index = channels.findIndex(c => c.id === after);
+      if (index < 0) return { channels: [], next: null };
+      if (index === channels.length - 1 && moreChannels > 0) {
+        const page = await readLists(hostId, options, { offset: offset + channels.length });
+        ({ channels, moreChannels } = page);
+      } else channels = channels.slice(index + 1);
+    }
+  }
+  if (channelId) return summaryOnly ? { channels: [], included: lists.included ?? channels.length > 0 } : { channels };
+  if (summaryOnly) return { channels: channels.filter(c => c.home), next: moreChannels || channels.some(c => !c.home) ? '' : null };
+  const page = channels.slice(0, limit);
+  return { channels: page, next: moreChannels || channels.length > limit ? page.at(-1)?.id ?? null : null };
+}
+
 // 振り分けと実行で同じ読み取り処理の表を使う。
 const stoppedOps = new Map([
-  ['channels.list', async ({ readLists }, hostId, args, options) => {
-    const lists = await readLists(hostId, options);
-    return { channels: lists.channels ?? [] };
-  }],
-  ['channels.get', async ({ readLists }, hostId, args, options) => {
-    const lists = await readLists(hostId, options);
-    return (lists.channels ?? []).find(channel => channel?.id === args.channelId) ?? null;
+  ['channels.list', channelPage],
+  ['channels.get', async (deps, hostId, args, options) => {
+    const page = await channelPage(deps, hostId, { channelId: args.channelId }, options);
+    return page.channels[0] ?? null;
   }],
   ['channels.read', async ({ ready }, hostId, args, options) => {
     const page = await ready(hostId, 'channel', {
@@ -195,7 +224,7 @@ const stoppedOps = new Map([
     };
   }],
   ['bots.list', async ({ readLists }, hostId, args, options) => {
-    const lists = await readLists(hostId, options);
+    const lists = await readLists(hostId, options, { part: 'bots' });
     if (!Array.isArray(lists.bots)) throw stoppedFailure(t('app.noReply'), 'bots-unavailable');
     // 停止中の名簿には DM の ID がない。同じ応答で閲覧を許された DM だけを結び付ける。
     const dm = new Map(lists.channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));

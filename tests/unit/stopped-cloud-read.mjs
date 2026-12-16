@@ -81,6 +81,43 @@ export default async function (t) {
     t.ok('channels.list は stopped-read の channels を返す', channels.channels[0].id === 'c1');
   }
 
+  {
+    const rows = [{ id: 'home', home: true }, { id: 'a' }, { id: 'b' }];
+    const src = scripted([{ state: 'ready', sessions: [], channels: rows }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const list = args => access.request('h', 'channels.list', args);
+    const first = await list({ limit: 2 });
+    const last = await list({ limit: 2, after: first.next });
+    t.ok('旧 Plus の一括応答でも上限と続きの位置を守る', first.channels.length === 2 && first.next === 'a'
+      && last.channels.length === 1 && last.channels[0].id === 'b' && last.next === null);
+    const summary = await list({ sidebar: true, summaryOnly: true });
+    t.ok('旧 Plus で脇を閉じている間は一時チャットだけ', summary.channels.length === 1 && summary.channels[0].home && summary.next === '');
+    t.ok('旧 Plus の所属判定と ID 指定は対象の行だけを見る', (await list({ channelId: 'b', summaryOnly: true })).included
+      && !(await list({ channelId: 'x', summaryOnly: true })).included && (await list({ channelId: 'b' })).channels[0].id === 'b');
+    t.ok('旧 Plus で見つからない位置なら空', !(await list({ after: 'gone' })).channels.length);
+  }
+  {
+    const src = scripted([({ params }) => ({ state: 'ready', sessions: [], channels: [{ id: params.offset ? 'b' : 'a' }],
+      moreChannels: params.offset ? 0 : 1 })]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const page = await access.request('h', 'channels.list', { after: 'a', limit: 1 });
+    t.ok('旧 Plus の応答の境界を越えて続きを読める', page.channels[0].id === 'b' && page.next === null);
+    t.ok('旧 Plus の後続ページも ID で開ける', (await access.request('h', 'channels.get', { channelId: 'b' })).id === 'b');
+  }
+  {
+    const src = scripted([
+      { state: 'ready', part: 'channels', sessions: [], channels: [{ id: 'b' }], moreChannels: 1 },
+      { state: 'ready', part: 'channelSummary', sessions: [], channels: [], included: true, moreChannels: 0 },
+    ]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const page = await access.request('h', 'channels.list', { after: 'a', limit: 1 });
+    const { params } = src.calls[0];
+    t.ok('新 Plus は続きの 1 件を直接読む', src.calls.length === 1 && params.part === 'channels' && params.limit === 1
+      && params.after === 'a' && page.channels[0].id === 'b' && page.next === 'b');
+    const member = await access.request('h', 'channels.list', { channelId: 'b', summaryOnly: true });
+    t.ok('新 Plus は行を送らず所属だけ答える', member.included && !member.channels.length && src.calls[1].params.part === 'channelSummary');
+  }
+
   // ---- restoring: 止まっている表示にせず、retryAfter 後に読み直す
   {
     // 止まっている間の人: channels.people は生きているときと同じ形で返り、外す操作は出さない（canRemove: false）

@@ -63,8 +63,8 @@ export function createChannelCall(host, ui, createConversationCalls, sidebar) {
       pip?.onEnd();
       paint();
     },
-    label: (at, room) => {
-      const name = sidebar.callChannel(at, room.channelId)?.name;
+    label: async (at, room) => {
+      const name = (await sidebar.callChannel(at, room.channelId))?.name;
       if (room.kind === 'dm') return sidebar.dmBot(at, room.channelId)?.name || name || '';
       return name ? '# ' + name : '';
     },

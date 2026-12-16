@@ -97,6 +97,17 @@ export default async function (t) {
     t.ok('bot が書いた集団宛ては誰も起こさない', botGroup.ok && botGroup.result.mentions.length === 0);
     const aiMade = await run(agent('s_chat'), 'channels.create', { name: 'ai-made' });
     t.ok('create: 会話の AI も作れる（write。人と同じ）', aiMade.ok);
+    const nameOnly = (await run(HUMAN, 'channels.list', { channelId: cid, metadataOnly: true })).result;
+    t.ok('名前の取得では未読を集計しない', nameOnly.channels.length === 1 && nameOnly.channels[0].name === 'ops'
+      && !('unread' in nameOnly.channels[0]) && !nameOnly.attention);
+    const expired = (await run(HUMAN, 'channels.list', { after: 'missing', limit: 1 })).result;
+    t.ok('消えた境界で先頭へ戻らない', expired.channels.length === 0 && expired.next === null);
+    const compact = (await run(HUMAN, 'channels.list', { sidebar: true, summaryOnly: true })).result;
+    t.ok('一覧を閉じても未読の返信があるスレッドを数える', compact.channels.length === 0 && compact.attention.unreadThreads > 0);
+    const matches = (await run(HUMAN, 'channels.list', { query: 'AI-MADE', choices: true, limit: 1 })).result;
+    t.ok('一覧の外の名前も検索できる', matches.channels.length === 1 && matches.channels[0].id === aiMade.result.id);
+    t.ok('一覧の外の行を指定できる', (await run(HUMAN, 'channels.list', { channelId: cid })).result.channels[0].id === cid);
+    t.ok('索引の全件指定を受け付けない', (await run(HUMAN, 'channels.threads', { all: true })).code === 'INVALID');
     t.ok('list・get: 画面と AI のどちらにも返る', (await run(HUMAN, 'channels.list', {})).result.channels.length === 3 && (await run(agent('s_chat', 'cli'), 'channels.get', { channelId: cid })).result.name === 'ops');
 
     // 発言者
