@@ -56,6 +56,20 @@ export function sortBatchOf(items, { maxItems = SORT_BATCH_ITEMS, maxTokens = SO
   return batch;
 }
 
+const str = { type: 'string' };
+/** 見直しの返りの形（Claude の構造化出力に渡す。指示の文 agent:prompts.memoryReview と同じ欄。1 件ずつの検査は parseSortAnswer） */
+export const SORT_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    items: { type: 'array', items: { type: 'object', properties: {
+      id: str, use: { type: 'string', enum: [...MEMORY_USES] }, org: { type: 'string', enum: [...MEMORY_ORGS] }, spec: { type: 'boolean' },
+      body: str, expires: str, scene: str, overturned: str, drop: { type: 'boolean' }, reason: str,
+    }, required: ['id', 'use', 'reason'], additionalProperties: false } },
+  },
+  required: ['items'],
+  additionalProperties: false,
+});
+
 export const sortPrompt = (batch, today = dayOf(Date.now())) => `<${SORT_TAG}>\n${agentT('en', 'prompts.memoryReview', { today, bodyMax: SORT_BODY_MAX, reasonMax: SORT_REASON_MAX })}\nMemories: ${JSON.stringify(batch)}\n</${SORT_TAG}>`;
 
 /**

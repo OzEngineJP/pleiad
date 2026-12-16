@@ -1,12 +1,19 @@
 package dev.pleiad.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.ValueCallback
 import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebChromeClient
 import com.getcapacitor.BridgeWebViewClient
@@ -24,6 +31,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PleiadRemotePlugin::class.java)
         registerPlugin(PleiadPlusPlugin::class.java)
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         keepFirstPageListeners()
         pickPhotosWithSystemPicker()
         takeOpenLink(intent)
@@ -54,6 +62,49 @@ class MainActivity : BridgeActivity() {
                 super.onPageStarted(view, url, favicon)
             }
         })
+    }
+
+    private val localNetworkPermissionLock = Any()
+    private var localNetworkPermissionLatch: CountDownLatch? = null
+    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        synchronized(localNetworkPermissionLock) {
+            val latch = localNetworkPermissionLatch
+            localNetworkPermissionLatch = null
+            latch?.countDown()
+        }
+    }
+
+    /**
+     * Android 17 blocks local-network connections for apps targeting API 37 until this runtime permission is granted.
+     * Called on the plugin worker immediately before pairing with or opening a host whose relay address is local.
+     * If access is denied, the connection is still attempted and the existing connection failure UI reports it.
+     */
+    fun ensureLocalNetworkAccessBeforeConnect() {
+        if (Build.VERSION.SDK_INT < 37
+            || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val latch: CountDownLatch
+        synchronized(localNetworkPermissionLock) {
+            val waiting = localNetworkPermissionLatch
+            if (waiting != null) {
+                latch = waiting
+            } else {
+                latch = CountDownLatch(1)
+                localNetworkPermissionLatch = latch
+                runOnUiThread {
+                    try {
+                        askLocalNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                    } catch (e: Exception) {
+                        synchronized(localNetworkPermissionLock) {
+                            if (localNetworkPermissionLatch === latch) localNetworkPermissionLatch = null
+                        }
+                        latch.countDown()
+                    }
+                }
+            }
+        }
+        latch.await(2, TimeUnit.MINUTES)
     }
 
     private var photoCallback: ValueCallback<Array<Uri>>? = null

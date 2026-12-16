@@ -7,7 +7,7 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 ## 版を選ぶ
 
 先行版（β）は `PLY_RELEASE_ACTORS` に登録した担当者が `main` の未公開の変更を確認し、`Evaluation release` を `main` で `tag` を空にして手動実行する（`gh workflow run evaluation-release.yml --ref main`）。
-変更ごとに `releases/unreleased/` に原稿の断片を置く。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
+変更ごとに `releases/unreleased/` に原稿の断片を置く。依存の欄だけの変更（`package.json` の `dependencies` などと `package-lock.json`）では要らない。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
 公開前に原稿の日付と検証結果を確定する。コミットの羅列はリリースノートの本文にしない。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
 
@@ -122,7 +122,7 @@ Environment に必要なレビュアーとタグ制限を設定し、秘密情�
 | Variable | `PLY_WINDOWS_SIGNING` | Windowsの署名方式。`none`（無署名）・`pfx`・`azure`。ローカルでは `store` も対応。`Evaluation release` は `none` でなければ自己署名で出す |
 | Variable | `PLY_WIN_PUBLISHER` | Windows証明書のCommon Nameと完全一致する発行元。更新時にも検証 |
 | Secret | `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` | `pfx` 用の証明書とパスワード。ローカルでは `CSC_LINK` / `CSC_KEY_PASSWORD` |
-| Variable | `PLY_AZURE_ENDPOINT` / `PLY_AZURE_ACCOUNT` / `PLY_AZURE_PROFILE` | `azure` 用のHTTPSエンドポイント・署名アカウント・証明書プロファイル |
+| Variable | `PLEIAD_AZURE_ENDPOINT` / `PLEIAD_AZURE_ACCOUNT` / `PLEIAD_AZURE_PROFILE` | `azure` 用のHTTPSエンドポイント・署名アカウント・証明書プロファイル。古いタグを再ビルドするときもこの3件を使う。 |
 | Secret | `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` | `azure` 用の署名権限を持つサービスプリンシパル |
 | Secret | `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` | Developer ID Application証明書とパスワード |
 | Secret | `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` | Apple公証の資格情報（`Evaluation release` は App Store Connect の API キー。「macOS の署名と公証」を参照） |

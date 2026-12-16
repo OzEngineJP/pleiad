@@ -8,7 +8,7 @@ import {
   betaVersion, commitDateJst, latestPublishedVersion, latestReleaseVersion, planBeta, priorBetaChain, publishGuard, shippingChanges, stampBeta,
 } from '../../scripts/release-version.mjs';
 import { betaBaseAfterStable, betaBaseText, readBetaBase } from '../../scripts/release-files.mjs';
-import { aggregateNotes, isShippingPath, validateFragment } from '../../scripts/release-notes-fragments.mjs';
+import { aggregateNotes, isDependencyOnlyChange, isShippingPath, validateFragment } from '../../scripts/release-notes-fragments.mjs';
 
 export const name = 'release-version';
 export const title = '先行版: 版は起点からの commit 数で決まり、ビルドの作業ツリーだけに印を付け（commit しない）、新しい版が出ていれば公開しない';
@@ -75,6 +75,31 @@ export default async function (t) {
   t.ok('出荷物: core・web・desktop・mobile・relay・bin・packages・skills・配布の設定は対象', ['core/a.mjs', 'web/a.mjs', 'desktop/a.cjs', 'mobile/a.ts', 'relay/a.mjs', 'bin/pleiad.mjs', 'packages/design-tokens/tokens.json', 'skills/visualize/SKILL.md', 'electron-builder.yml', 'package.json'].every(isShippingPath));
   t.ok('出荷物ではない: docs・tests・.github・scripts・site・開発の手順だけ', ['docs/a.md', 'tests/a.mjs', '.github/workflows/test.yml', 'scripts/release-bump.mjs', 'scripts/release-beta-base.json', 'site/a.js', 'AGENTS.md', 'releases/unreleased/x.json'].every((f) => !isShippingPath(f)));
   t.ok('shippingChanges は出荷物だけ残す', shippingChanges(['docs/a.md', 'core/a.mjs', 'tests/x.mjs', 'web/x.mjs']).join() === 'core/a.mjs,web/x.mjs');
+  {
+    const pkg = (extra = {}) => JSON.stringify({ name: 'x', version: '1.0.0', bin: { x: 'bin/x.mjs' }, scripts: { test: 'a' }, dependencies: { a: '1.0.0' }, ...extra });
+    const reader = (before, after) => (file, side) => (side === 'base' ? before : after)[file] ?? null;
+    const depsOnly = reader({ 'mobile/package.json': pkg() }, { 'mobile/package.json': pkg({ dependencies: { a: '1.0.1' }, devDependencies: { b: '2.0.0' }, overrides: { c: '3.0.0' } }) });
+    t.ok('依存の欄だけ: package.json の依存の欄と package-lock.json だけの変更は免除する',
+      isDependencyOnlyChange(['mobile/package.json', 'mobile/package-lock.json'], depsOnly)
+        && isDependencyOnlyChange(['relay/package-lock.json'], () => null));
+    t.ok('依存の欄だけではない: bin を変える package.json は免除しない',
+      !isDependencyOnlyChange(['package.json'], reader({ 'package.json': pkg() }, { 'package.json': pkg({ bin: { x: 'bin/y.mjs' } }) })));
+    t.ok('依存の欄だけではない: 依存と scripts を一緒に変える package.json は免除しない',
+      !isDependencyOnlyChange(['package.json'], reader({ 'package.json': pkg() }, { 'package.json': pkg({ dependencies: { a: '1.0.1' }, scripts: { test: 'b' } }) })));
+    t.ok('依存の欄だけではない: version・main・build を変える package.json は免除しない',
+      ['version', 'main', 'build'].every((k) => !isDependencyOnlyChange(['package.json'], reader({ 'package.json': pkg() }, { 'package.json': pkg({ [k]: k === 'version' ? '2.0.0' : 'z' }) }))));
+    t.ok('依存の欄だけではない: 読めない・壊れた JSON・追加と削除は免除しない',
+      !isDependencyOnlyChange(['package.json'], reader({ 'package.json': pkg() }, { 'package.json': '{ broken' }))
+        && !isDependencyOnlyChange(['package.json'], reader({ 'package.json': '{ broken' }, { 'package.json': pkg() }))
+        && !isDependencyOnlyChange(['package.json'], reader({}, { 'package.json': pkg() }))
+        && !isDependencyOnlyChange(['package.json'], reader({ 'package.json': pkg() }, {}))
+        && !isDependencyOnlyChange(['package.json'], reader({ 'package.json': '[]' }, { 'package.json': '[]' })));
+    t.ok('依存の欄だけではない: コード・文書・ほかの JSON が混ざるときと空の差分',
+      !isDependencyOnlyChange(['mobile/package.json', 'mobile/src/index.ts'], depsOnly)
+        && !isDependencyOnlyChange(['mobile/package.json', 'docs/a.md'], depsOnly)
+        && !isDependencyOnlyChange(['mobile/package.json', 'mobile/config.json'], depsOnly)
+        && !isDependencyOnlyChange([], depsOnly));
+  }
 
   // ---- 一時リポジトリ: plan と stamp ----
   const { dir, first } = makeRepo();

@@ -1,41 +1,18 @@
 import UIKit
-import Capacitor
-import PleiadRemote
 
+/// SwiftUI owns the window and link delivery in Capacitor 9. Only the shell's per-scene lifecycle stays here.
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
-    var window: UIWindow?
-
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-        guard let scene = scene as? UIWindowScene else { return }
-        let root = PleiadBridgeViewController()
-        let links = options.urlContexts.map { $0.url }
-        window = UIWindow(windowScene: scene)
-        window?.rootViewController = root
-        window?.makeKeyAndVisible()
-        for url in links { root.offerLink(url) }
-        SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: options)
-    }
-
-    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
-        for context in contexts { (window?.rootViewController as? PleiadBridgeViewController)?.offerLink(context.url) }
-        SceneDelegateProxy.shared.scene(scene, openURLContexts: contexts)
-    }
-
     func sceneDidBecomeActive(_ scene: UIScene) {
         PleiadShell.setForeground(true)
-        (window?.rootViewController as? PleiadBridgeViewController)?.hostWindow?.enterForeground()
+        PleiadBridgeViewController.active?.hostWindow?.enterForeground()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         PleiadShell.setForeground(false)
-        (window?.rootViewController as? PleiadBridgeViewController)?.hostWindow?.enterBackground()
+        PleiadBridgeViewController.active?.hostWindow?.enterBackground()
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
-        (window?.rootViewController as? PleiadBridgeViewController)?.hostWindow?.leave(forget: false)
-    }
-
-    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-        SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+        PleiadBridgeViewController.active?.hostWindow?.leave(forget: false)
     }
 }
