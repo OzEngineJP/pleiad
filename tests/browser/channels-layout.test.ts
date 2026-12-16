@@ -198,10 +198,24 @@ for (const tapping of [false, true]) {
       const before = await background(target);
       if (tapping) {
         const more = post.locator('.post-tool.more');
-        expect((await box(more)).left).toBeGreaterThan((await box(post.locator('.post-when'))).right);
-        expect((await box(more)).right).toBeLessThanOrEqual(390);
-        expect(await post.locator('.post-tool:visible').count()).toBe(1);
-        expect(await more.evaluate(n => Number(getComputedStyle(n).opacity) > 0 && Number(getComputedStyle(n.closest('.post-tools')!).opacity) > 0)).toBe(true);
+        // 作業履歴が届くと投稿の道具の帯ごと作り直される。要素を取ってから測るまでに外れると、位置は 0・不透明度は空になる。
+        // 要素の取得から測定までを 1 回の同期処理にし、測る瞬間に DOM にある帯だけを測る。作り直しの最中なら null を返して測り直す。
+        const measureTools = () => page.evaluate(sel => {
+          const node = document.querySelector(sel);
+          const button = node?.querySelector('.post-tool.more');
+          const when = node?.querySelector('.post-when');
+          const bar = button?.closest('.post-tools');
+          if (!node || !button || !when || !bar) return null;
+          const rect = button.getBoundingClientRect();
+          const shown = (n: Element) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden'; };
+          return {
+            apart: rect.left > when.getBoundingClientRect().right,
+            inside: rect.right <= 390,
+            shown: [...node.querySelectorAll('.post-tool')].filter(shown).length,
+            opaque: Number(getComputedStyle(button).opacity) > 0 && Number(getComputedStyle(bar).opacity) > 0,
+          };
+        }, selector);
+        await expect.poll(measureTools, { timeout: 5000 }).toEqual({ apart: true, inside: true, shown: 1, opaque: true });
         await text.tap();
         expect(await background(target)).toBe(before);
         // メニューを開いている間は選択色が付く。閉じた後にタッチの色を残さない。
