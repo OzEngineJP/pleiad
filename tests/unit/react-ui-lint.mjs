@@ -162,6 +162,8 @@ function checkDetector(t) {
       { 'control button': 1, 'control switch': 1, 'dom replaceChildren': 1, 'dom document.body': 1 }],
     ['input.mjs', "const input = doc['createElement']('input'); input.type = 'checkbox';",
       { 'dom createElement': 1, 'control input': 1, 'control checkbox': 1 }],
+    ['walker.mjs', "document.createTreeWalker(root, 1); doc['createNodeIterator'](root);",
+      { 'dom createTreeWalker': 1, 'dom createNodeIterator': 1 }],
     ['retained.mjs', "document.body.innerHTML = '<input>'; ctx.cmd();",
       { 'control input': 1, 'command injected': 1 }, true],
   ];
@@ -224,7 +226,8 @@ export default function (t) {
         .find(file => git('ls-tree', '--name-only', ref, file).trim());
       const baseRetained = previousInventory ? retainedPaths(git('show', `${ref}:${previousInventory}`)) : retained;
       const previousRetained = new Set([...baseRetained].map(renamePath));
-      const previousWeb = renameKeys(previous.webCounts ?? comparisonInventory(ref, baseRetained));
+      // 比べる相手は、記録ではなく main の実物をこの検出器で数える（検出する名前を足したとき、既存の分が「増えた」と数えられないように）
+      const previousWeb = renameKeys(comparisonInventory(ref, baseRetained));
       const grewWeb = Object.keys(before.webCounts).filter(key => before.webCounts[key] > (previousWeb[key] ?? 0));
       const addedRetained = [...retained].filter(file => !previousRetained.has(file));
       t.ok('web 全体の違反と DOM 操作の許可一覧は削減だけ',

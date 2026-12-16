@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { fileReference, baseName } from '../../file-reference.mjs';
+import { setCommentEntry } from '../../chat-ref.mjs';
 import { safeUrl } from '../../md-render.mjs';
 import { fetchPresentBody, isLazy, needsPress, pressReason, presentBodyUrl, presentFileInfo, presentFileUrl, presentSession, savePresentFile, whenNear } from '../../present-lazy.mjs';
 import { fmt } from '../../i18n.mjs';
@@ -103,13 +104,13 @@ function DeferredContent({ url, content, render, scope }: { url?: string; conten
   return <PresentWait pendingRef={wait} failed={failed} retry={() => retry.current?.()} />;
 }
 
-function PresentImage({ event }: { event: PresentEvent }) {
+function PresentImage({ event, imageRef }: { event: PresentEvent; imageRef: RefObject<HTMLImageElement | null> }) {
   // 原本を持つ画像（新しい記録）は原本の URL を、見える近くに来てから読む
   const original = presentFileInfo(event) ? presentFileUrl(event) : null;
   const lazy = original !== null || isLazy(event, 'dataUri');
   const src = presentImg(original ?? (isLazy(event, 'dataUri') ? presentBodyUrl(event, 'dataUri') : event.dataUri ?? event.path));
   // ほかのホストの会話の画像は、その会話のホストから取った blob の URL（手元は src のまま）
-  const image = useRef<HTMLImageElement>(null);
+  const image = imageRef;
   const [visible, setVisible] = useState(!lazy);
   useEffect(() => {
     if (!visible && image.current) return whenNear(image.current, () => setVisible(true));
@@ -295,14 +296,17 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   /** コメントを付けながら開く。画像は画像のモーダル、文字・HTML・可視化は同じプレビューのモーダル（web/ui/side-tools/conversation-panels.mjs の openChatItem） */
   const chatWhat = kind === 'visualization' ? 'visual' : kind === 'html' ? 'html' : kind === 'image' ? 'image'
     : kind === 'text' ? (file?.type === 'markdown' ? 'doc' : file?.type === 'table' ? '' : 'code') : '';
-  const openComment = useCallback((button: HTMLButtonElement) => {
+  const picture = useRef<HTMLImageElement>(null);
+  const openComment = useCallback((button: HTMLElement) => {
     const emit = (detail: object) => button.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { tool: 'comment', caption: file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1), what: chatWhat, ...detail } }));
-    if (chatWhat === 'image') return emit({});
+    if (chatWhat === 'image') return emit({ image: picture.current });
     if (chatWhat === 'visual') return emit({ content: contentUrl ? loadContent : event.content ?? '', bundle: event.bundle });
     const show = (text: string) => emit({ text });
     if (contentUrl) void loadContent().then(show, () => {});
     else show(event.content ?? '');
   }, [chatWhat, file, event, contentUrl, loadContent]);
+  // コメントの束から開き直すとき、💬 を探して押す代わりにここから頼む（web/chat-ref.mjs）。画像は画像そのものを指すので、カードには置かない
+  useEffect(() => (chatWhat && chatWhat !== 'image' ? setCommentEntry(card, () => openComment(card)) : undefined), [card, chatWhat, openComment]);
 
   /** カードの開く入口はここだけ。スマホは同じ会話の提示を送れる全画面、PC は今のモーダルに開く */
   const openPresent = useCallback((load = false) => {
@@ -410,7 +414,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
 
   function contents() {
     return event.truncated || unreadable ? <div className="present-note">{t('timeline.present.truncated')}</div>
-      : kind === 'image' ? <PresentImage event={event} />
+      : kind === 'image' ? <PresentImage event={event} imageRef={picture} />
         : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
           loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
           : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>

@@ -23,29 +23,12 @@ const FINDERS = {
   visual: { sel: '[data-chat-what="visual"]', own: '[data-chat-what]' },
 };
 
-/**
- * root の子孫のうち selector に合う要素を、文書の順に返す（limit 件で止める）。
- * 会話の DOM を読むだけの歩きで、DOM を作り替えない。web の DOM 操作の検査（tests/unit/react-ui-lint.mjs）は
- * querySelector 系の増加を許さないので、その API は使わず TreeWalker で歩く
- */
-function descendants(root, selector, limit = Infinity) {
-  const found = [];
-  const walker = (root.ownerDocument ?? root).createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-  for (let node = walker.nextNode(); node && found.length < limit; node = walker.nextNode()) {
-    if (node.matches(selector)) found.push(node);
-  }
-  return found;
-}
+/** 会話の DOM を読む口はここだけ（root の子孫のうち selector に合う要素を文書の順に） */
+const select = (root, selector) => [...root.querySelectorAll(selector)];
 const itemsOf = (root, what) => {
   const { sel, keep } = FINDERS[what];
-  return descendants(root, sel).filter(keep ?? (() => true));
+  return select(root, sel).filter(keep ?? (() => true));
 };
-
-/** 提示のカードの中の画像（💬 を押されたカードの絵を、画像のモーダルで開くため） */
-export function imageOf(origin) {
-  const card = origin?.closest?.('.present');
-  return (card ? descendants(card, '.present-body img', 1)[0] : null) ?? (origin?.tagName === 'IMG' ? origin : null);
-}
 
 /**
  * 返事の中の要素か（コメントの道具を出してよいか）。入力欄の添付・自分の発言・会話の外の画像には、
@@ -57,8 +40,16 @@ export function inReplyOf(origin) {
   return !message || message.hasAttribute('data-at');
 }
 
-/** 元の要素の中の 💬（コードの塊・図・提示のカード）。無ければ null */
-export const commentEntryOf = item => (item ? descendants(item, '.present-comment, .code-comment, .md-mermaid-comment', 1)[0] : null) ?? null;
+/**
+ * 元の要素（提示のカード・コードの塊・図）の 💬 を押したのと同じ頼みを出す口。それを出している部品が、載っている間だけ持つ。
+ * コメントの束から開き直すとき、DOM から 💬 を探して押さずに、ここから呼ぶ
+ */
+const commentEntries = new WeakMap();
+export function setCommentEntry(item, open) {
+  commentEntries.set(item, open);
+  return () => { if (commentEntries.get(item) === open) commentEntries.delete(item); };
+}
+export const commentEntryOf = item => (item ? commentEntries.get(item) : null) ?? null;
 
 /** 要素が属する発言（.m）。提示のカードのように発言の外に並ぶものは、DOM の順で直前の発言 */
 export function messageOf(element) {
@@ -69,7 +60,7 @@ export function messageOf(element) {
   const log = element.closest?.('#log');
   if (!log) return null;
   let found = null;
-  for (const message of descendants(log, '.m[data-at]')) {
+  for (const message of select(log, '.m[data-at]')) {
     if (message.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) found = message;
     else break;
   }
@@ -83,7 +74,7 @@ export function messageOf(element) {
 export function findChatItem(id, root = document) {
   const found = /^chat:(.+):([a-z]+):(\d+)$/.exec(String(id));
   if (!found || !FINDERS[found[2]]) return null;
-  const message = descendants(root, '#log .m[data-at]').find(m => m.dataset.at === found[1]);
+  const message = select(root, '#log .m[data-at]').find(m => m.dataset.at === found[1]);
   if (!message) return null;
   const scope = message.closest('#log') ?? message;
   return itemsOf(scope, found[2]).filter(item => messageOf(item) === message)[Number(found[3]) - 1] ?? null;
