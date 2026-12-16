@@ -104,6 +104,15 @@ export function effectiveContextLimit(line, modelTokens = null) {
 }
 
 /**
+ * 空回りで広げた線（固定の部分 + 空き × 2）。続けて空回りするたびに空きを 2 倍にし、cap（モデルの長さと保存の上限の小さいほう）で丸める。
+ * 倍にした値をそのまま effectiveContextLimit に渡すと、保存の上限を超えたとき null になり、線が消えてしまうので、ここで先に丸める。
+ * line が cap 未満・base が固定の部分・headroom が最小の空き（今の線が空きより狭いときの下限）
+ */
+export function widenedContextLimit({ line, base, headroom, cap }) {
+  return Math.min(base + Math.max(line - base, headroom || 0) * 2, cap);
+}
+
+/**
  * 選んだ線を、Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（トークン数の整数）にする。付けないときは null。
  * 線 + 33000 を窓にする（CLI の閾値は窓 − 33000）。選んでいない・利用者が process.env に同名を置いている・
  * 線がモデルの長さ以上（CLI の既定のままで足りる）なら付けない。窓は CLI の範囲（10 万〜100 万）に丸める

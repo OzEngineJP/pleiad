@@ -725,6 +725,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     return tracked;
   }
   const limitSwitchNotices = new Map();
+  // 空回りを知らせた線（taskId → 線）。同じ線では 1 回だけ知らせる。保存しない（lineStuck）
+  const lineStuckNoticed = new Map();
   const deliveringLimitSwitch = new Set();
   function queueLimitSwitch(taskId, target, first = false) {
     const notices = limitSwitchNotices.get(taskId) ?? [];
@@ -1640,7 +1642,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     async lineWidened(sessionId, change) {
       const r = bySession.get(sessionId);
       if (!r) return null;
-      await record(r.taskId, row => { pushEvent(row, { kind: 'line', ...change }); delete row.lineStuckAt; }, 'lineWidened');
+      lineStuckNoticed.delete(r.taskId);
+      await record(r.taskId, row => { pushEvent(row, { kind: 'line', ...change }); }, 'lineWidened');
       return r.taskId;
     },
     /**
@@ -1649,8 +1652,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
      */
     async lineStuck(sessionId, info) {
       const r = bySession.get(sessionId);
-      if (!r || r.lineStuckAt === info.line) return false;
-      await record(r.taskId, row => { row.lineStuckAt = info.line; }, 'lineStuck');
+      // 知らせた線の控えはメモリだけ（知らせ自体がメモリの口なので、控えだけを保存すると再起動で知らせが消えても二度と届かなくなる）。
+      // 再起動をまたぐと同じ線の知らせがもう一度届きうるが、届かないよりよい
+      if (!r || lineStuckNoticed.get(r.taskId) === info.line) return false;
+      lineStuckNoticed.set(r.taskId, info.line);
       queueLimitSwitch(r.taskId, { reason: 'idle', ...info });
       kick();
       return true;
@@ -1658,9 +1663,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     /** 依頼元が線を決め直した（pleiad_task_send の contextLimit）。空回りの知らせの控えを外す */
     async lineSet(sessionId) {
       const r = bySession.get(sessionId);
-      if (!r?.lineStuckAt) return;
-      await record(r.taskId, row => { delete row.lineStuckAt; }, 'lineSet');
+      if (r) lineStuckNoticed.delete(r.taskId);
     },
+    /** pleiad_task_send の message を、積む前に既存の規則（空白だけ・長さ）で確かめる。変えるものがある呼び出しが、先に書かないために */
+    checkInstruction(message, locale) { text(locale, message, 'message'); },
     /**
      * 委譲の子で始まった pleiad_shell のジョブの置き場を記録する。保持役に載らないジョブは出力と終わりの知らせを
      * サーバーのメモリだけに持つので、1 度でも載らないまま走った子はクラッシュ後の「孫待ち」復元に入れない。

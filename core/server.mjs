@@ -100,7 +100,7 @@ import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase,
-  validContextLimit, effectiveContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens, botContextLimit, BOT_CONTEXT_LIMIT_DEFAULT,
+  validContextLimit, effectiveContextLimit, widenedContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens, botContextLimit, BOT_CONTEXT_LIMIT_DEFAULT,
   DEFAULT_CONTEXT_BASE, CONTEXT_LIMIT_MIN, CONTEXT_LIMIT_MAX, COMPACT_IDLE_INTERVAL_MS } from './compaction-settings.mjs';
 import { PLUS_BACKEND_ID, agentOf, agentShortName, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
@@ -1998,7 +1998,9 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     const verdict = await worktreeHost.decideIsolation({ cwd: childCwd, isolate: args.isolate });
     args = { ...args, isolate: verdict.isolate };
   }
-  // 線は、一緒に積む指示・設定より先に書く（それらが始めるターンが、新しい線で走るように）
+  // 線は、一緒に積む指示・設定より先に書く（それらが始めるターンが、新しい線で走るように）。
+  // 先に書くので、一緒に送る指示は書く前に既存の規則で確かめる（不正な指示で断るのに、線だけ替えて子を止めない）
+  if (line && args.message !== undefined) agentTasks.checkInstruction(args.message, lng);
   const applied = line ? await applyTaskLine(line, lng) : null;
   if (line && args.message === undefined && !settings) return agentTaskReply(name, { ...agentTasks.get(line.task.taskId), ...applied });
   if (settings) return agentTaskReply(name, { ...(await applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal })), ...applied });
@@ -2023,6 +2025,10 @@ async function taskLinePlan(owner, args, lng) {
 
 /** 線を書き、走っている子のターンへ効かせる（setChildLine）。依頼元への戻りに載せる { contextLimit, contextLimitAppliesTo } */
 async function applyTaskLine({ task, limit }) {
+  // 依頼元が決めた線として残す（再振り分けで持ち越す。reroute）。空回りの自動の広げ（widenIdleLine）はここを通らない
+  const meta = await store.get(task.sessionId);
+  if (meta?.delegation && meta.delegation.parentContextLimit !== limit)
+    await store.setSessionData(task.sessionId, 'delegation', { ...meta.delegation, parentContextLimit: limit }, { durable: true });
   const appliesTo = await setChildLine(task.sessionId, limit);
   await agentTasks.lineSet(task.sessionId);
   emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: task.taskId });
@@ -11679,6 +11685,8 @@ agentTasks = await createAgentTasks({
       // 期限（ms）と速さは、子の実行の予算の行（ターンごと）に載せる。渡したときだけ残す
       await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'pleiad',
         ...(Number.isFinite(args.deadlineAtMs) ? { deadlineAtMs: args.deadlineAtMs } : {}), ...(args.pace ? { pace: args.pace } : {}),
+        // 依頼元が決めた線は、候補の既定と区別して持つ（再振り分けで消さない）
+        ...(validContextLimit(args.contextLimit) ? { parentContextLimit: args.contextLimit } : {}),
         ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
           ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
@@ -11765,8 +11773,12 @@ agentTasks = await createAgentTasks({
     const nextCandidate = targetCandidate(next.target);
     const { decided, effort } = await routedEffort({ settings, tier: next.tier ?? null,
       candidate: nextCandidate, backend, model, cwd, endpoint });
-    // 次の候補に選んである自動圧縮の線（コンテキスト）。選んでいなければ null（前の候補の線を持ち越さない）
-    const nextLimit = contextLimitFor({ settings, tier: next.tier ?? effortTierFor({ settings, candidate: nextCandidate }), candidate: nextCandidate });
+    // 自動圧縮の線（コンテキスト）。依頼元が決めた線（delegation.parentContextLimit。pleiad_delegate・pleiad_task_send）が先で、無ければ
+    // 次の候補に選んである線（選んでいなければ null）。空回りで自動に広げた線は、モデルが変わるので持ち越さない。
+    // モデルの長さへの丸めは走らせるときの effectiveContextLimit が受け持つ
+    const parentLimit = (child ?? await store.get(oldSessionId).catch(() => null))?.delegation?.parentContextLimit;
+    const nextLimit = validContextLimit(parentLimit) ? parentLimit
+      : contextLimitFor({ settings, tier: next.tier ?? effortTierFor({ settings, candidate: nextCandidate }), candidate: nextCandidate });
     const modes = backend.modes();
     const mode = continuing ? switchMode : modes[task.mode] ? task.mode : firstMode(modes);
     const label = accountKind(backend) && next.target.accountLabel && (next.target.account ?? null) === account ? { accountLabel: next.target.accountLabel } : {};
@@ -11813,7 +11825,8 @@ agentTasks = await createAgentTasks({
       const previous = await store.get(oldSessionId).catch(() => null);
       await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'pleiad',
         ...(previous?.delegation?.deadlineAtMs !== undefined ? { deadlineAtMs: previous.delegation.deadlineAtMs } : {}), ...(previous?.delegation?.pace ? { pace: previous.delegation.pace } : {}),
-        ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}) }, { durable: true });
+        ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}),
+        ...(validContextLimit(previous?.delegation?.parentContextLimit) ? { parentContextLimit: previous.delegation.parentContextLimit } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
       if (account) await store.setSessionData(sessionId, 'claudeAccount', account);
       if (endpoint) await store.setSessionData(sessionId, 'compatEndpoint', endpoint);
@@ -13210,8 +13223,8 @@ async function widenIdleLine(sessionId, taskId, intervalMs) {
   }
   const own = meta.contextBase?.tokens;
   const base = [row?.compaction?.base, own, contextBases.estimate({ cwd: meta.cwd, model: meta.model || '' })?.tokens].find(validContextBase) ?? DEFAULT_CONTEXT_BASE;
-  const headroom = Math.max(line - base, compactionSettings.delegatedHeadroom || 0);
-  const next = effectiveContextLimit(base + headroom * 2, modelTokens);
+  // 倍にした値は上限（cap）で丸めてから渡す（effectiveContextLimit は保存の上限を超えると null を返し、setChildLine に渡すと線が消える）
+  const next = widenedContextLimit({ line, base, headroom: compactionSettings.delegatedHeadroom, cap });
   await agentTasks.lineWidened(sessionId, { from: line, to: next, intervalMinutes, atModelLength: next >= cap });
   await setChildLine(sessionId, next);
   emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId });

@@ -91,6 +91,52 @@ export default async function(t) {
     t.ok('lineSet: 線を決め直したら、同じ線でもまた知らせられる', (await manager.lineStuck('child-1', info)) === true);
     await until(() => switches.length === 2);
     t.ok('委譲の子でない会話は知らせない', (await manager.lineStuck('nobody', info)) === false);
+
+    // ---- 知らせが届く前に再起動した: 同じ線で空回りしたら、また知らせる（届かないより、2 回届くほうがよい）
+    const restartDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-task-line-restart-'));
+    try {
+      const restartSwitches = [];
+      const open = deliverLimitSwitch => createAgentTasks({
+        dataDir: restartDir, log: () => {}, silenceMinutes: 0, commandMinutes: 0,
+        prepare: async (_owner, a) => ({ sessionId: 'restart-child', backend: a.backend }),
+        execute: async (_task, prompt, signal) => {
+          await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+          return { outcome: 'aborted', text: `result:${prompt}` };
+        },
+        ready: async () => false,
+        deliver: async () => 'requeue',
+        deliverLimitSwitch,
+      });
+      // 1 回目の起動: 知らせは届かないまま（受け取る側が詰まっている）再起動する
+      const first = await open(() => new Promise(() => {}));
+      const started = await first.call('root', 'pleiad_delegate', { backend: 'fake', task: 'work' });
+      await until(() => first.get(started.taskId).status === 'running');
+      t.ok('（準備）広げ切っても空回りで、1 回目の知らせを積む', (await first.lineStuck('restart-child', info)) === true);
+      await sleep(100);
+      t.ok('（準備）知らせは届いていない', restartSwitches.length === 0);
+      first.close();
+      // 2 回目の起動: メモリの知らせは消えている。同じ線でまた空回りしたら、知らせを積み直す
+      const second = await open(async (task, target) => { restartSwitches.push({ taskId: task.taskId, target }); return 'ok'; });
+      try {
+        t.ok('再起動の後、同じ線でまた空回りしたら知らせる（届かなかった知らせを二度と出さない、にならない）', (await second.lineStuck('restart-child', info)) === true);
+        await until(() => restartSwitches.length === 1);
+        t.ok('知らせは上限の切り替えと同じ口で、reason idle と線を渡す', restartSwitches[0].target.reason === 'idle' && restartSwitches[0].target.line === info.line, JSON.stringify(restartSwitches));
+        t.ok('再起動の後も、その子の行は残っている（知らせの控えだけがメモリ）', second.get(started.taskId)?.sessionId === 'restart-child');
+      } finally {
+        await second.cancelOwner('root').catch(() => {});
+        second.close();
+      }
+    } finally {
+      await fs.rm(restartDir, { recursive: true, force: true }).catch(() => {});
+    }
+
+    // ---- 不正な追加指示の確かめ（checkInstruction）: 空白だけ・長すぎる指示は、線などを変える前に断る
+    t.ok('checkInstruction: 普通の指示は通す', manager.checkInstruction('続けて', 'ja') === undefined);
+    for (const bad of ['', '   ', undefined, 123, 'x'.repeat(60001)]) {
+      let message = null;
+      try { manager.checkInstruction(bad, 'ja'); } catch (e) { message = String(e.message); }
+      t.ok(`checkInstruction: ${JSON.stringify(bad)?.slice(0, 20)} は message として断る`, message?.includes('message'), String(message));
+    }
   } finally {
     await manager.cancelOwner('root').catch(() => {});
     manager.close();
