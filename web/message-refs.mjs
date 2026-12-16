@@ -4,7 +4,7 @@
 //   Plus は ?workspace= を持ち、今と違うワークスペースのリンクはそのワークスペースのページを開き直す
 // - 本文の中のリンクは、住所の代わりに行き先の名前（「#リリース のスレッド」・会話の題）を出す。引けないときだけ短い住所
 // - カードの中身はサーバーの読む操作（sessions.read・channels.read）から引く。消えた・見る権限が無い・別の Pleiad はそれぞれの札。
-//   スレッドを遡っても見つからない古い返信は「消えた」とは言わず、開けば移れる札にする（id で 1 件を引く口が無いため）。
+//   返信を取得できないときも、開けば移れる札にする。
 //   引くのに失敗した（通信・知らない答え）ときも、カードを消さずに同じ札にする
 // - ページへのリンク（AI が書く #pleiad/pages/…）も同じカードにする。中身はページの頭（題・置き場所・最初の数段・最初の画像）。
 //   読むのは画面に映ったカードだけ（描く側が待つ）で、60 秒覚える。押すとアプリの中でページを開き、ページの頭の「会話に戻る」で元の発言へ戻る。
@@ -25,10 +25,6 @@ export { shortAddress };
 export const MAX_CARDS = MAX_REF_CARDS;
 /** 画像として並べる添付の拡張子（ほかは札） */
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i;
-/** channels.read の 1 回に読む数（サーバーの上限） */
-const READ_PAGE = 100;
-/** スレッドの返信を遡る回数の上限（READ_PAGE × この数より古い返信は、開けば移れる札にする） */
-const READ_PAGES = 20;
 /** 引いた中身を使い回す時間。消した・直した投稿は、この後に描き直すと新しい中身になる */
 const CACHE_MS = 60_000;
 
@@ -316,17 +312,10 @@ async function readChat(ref) {
   };
 }
 
-/** スレッド（か流れの投稿）の中から 1 件を探す。元の投稿は最初のページの頭に来る。返信は古い方へ遡る。見つからなければ null */
+/** 元の投稿は最初のページの頭に来る。返信は ID を指定して直接読む。 */
 async function findPost(channelId, threadId, postId) {
-  let before;
-  for (let page = 0; page < READ_PAGES; page++) {
-    const got = await ports.invoke('channels.read', { channelId, threadId, limit: postId === threadId ? 1 : READ_PAGE, ...(before ? { before } : {}) });
-    const hit = got?.posts?.find((p) => p.id === postId);
-    if (hit) return hit;
-    if (!got?.nextBefore || postId === threadId) return null;
-    before = got.nextBefore;
-  }
-  return null;
+  const got = await ports.invoke('channels.read', { channelId, threadId, limit: 1, ...(postId !== threadId && { around: postId }) });
+  return got?.posts?.find(p => p.id === postId) ?? null;
 }
 
 async function readPost(ref) {
@@ -334,7 +323,7 @@ async function readPost(ref) {
   const postId = ref.postId ?? ref.threadId;
   const threadId = ref.threadId ?? ref.postId;
   const [post, directory] = await Promise.all([findPost(ref.channelId, threadId, postId), botDirectory()]);
-  // 遡りきれなかった（とても古い返信）: 消えたとは限らないので、開けば移れる札にする
+  // 見つからなくても消えたとは限らないので、開けば移れる札にする
   if (!post) return { state: 'far', place: postPlace(channel, ref.threadId && ref.postId && ref.postId !== ref.threadId ? ref.threadId : null) };
   if (post.deletedAt) return { state: 'gone' };
   const presents = (post.presents ?? []).map((p) => withSession(p, post.turn?.sessionId));

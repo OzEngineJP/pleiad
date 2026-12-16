@@ -1,7 +1,7 @@
 'use strict';
 // core へ返すエラーの code（docs/specs/desktop.mdの error.code）。
 
-const CODES = new Set(['locked', 'uipi', 'windows_key', 'stopped', 'outside', 'not_found', 'timeout', 'unsupported', 'failed',
+const CODES = new Set(['locked', 'screen_saver', 'uipi', 'windows_key', 'stopped', 'outside', 'not_found', 'timeout', 'unsupported', 'failed',
   // macOS: 画面収録・アクセシビリティの許可が無い / 安全な入力（パスワードの欄）の間 / Spotlight などを呼ぶ組み合わせ
   'permission', 'secure_input', 'system_key',
   // 押す直前に、点の下の窓が core の判定したアプリと別になっていた

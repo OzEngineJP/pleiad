@@ -86,6 +86,18 @@ import { createPersonReads } from './reads-by.mjs';
 import { isBotMention, parseMentions, personMention, YOU } from './mentions.mjs';
 import { inWorkspace } from '../../web/workspace-key.mjs';
 
+// Rows are chronological. Cursors are exclusive, around includes the target.
+function postWindow(rows, max, { before, after, around }) {
+  const id = around ?? after ?? before;
+  const at = id == null ? rows.length : rows.findIndex(p => p.id === id);
+  if (at < 0) throw new ChannelError('POST_NOT_FOUND', { id });
+  const start = after ? at + 1 : Math.max(0, around
+    ? Math.min(at - Math.floor(max / 2), rows.length - max) : at - max);
+  const page = rows.slice(start, before ? at : start + max);
+  return { page, nextBefore: start ? page[0]?.id ?? null : null,
+    nextAfter: start + page.length < rows.length ? page.at(-1)?.id ?? null : null };
+}
+
 export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
 /** 失敗した返事の理由（Post.failure）の長さの上限。返事の場所に 1 行で出す */
 const FAILURE_MAX = 300;
@@ -490,8 +502,18 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     return saveChannel({ id: newId('channel', t), kind: 'channel', home: true, name: HOME_NAME, purpose: '', cwd: null, members: [], memo: '', createdAt: t, lastPostAt: t });
   }
 
-  async function channelReads(viewer) {
-    const [channels, ownerReads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
+  async function listedChannels(channelId) {
+    if (!channelId) return store.channels();
+    const channel = await store.channel(channelId);
+    return channel ? [channel] : [];
+  }
+
+  async function channelReads(viewer, channelId) {
+    const [channels, ownerReads, threads] = await Promise.all([
+      listedChannels(channelId),
+      channelId ? store.readState(channelId).then(state => ({ [channelId]: state })) : store.allReadStates(),
+      threadStore.list(channelId),
+    ]);
     // 既読: オーナーは index.json の reads と channel_threads.read_at、ほかの人はその人の表（行が無ければ招かれた時から）
     const personal = viewer.person ? personReads.allOf(viewer.person) : null;
     const threadReads = personal
@@ -552,14 +574,16 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     /** stop に加えて、スレッドの状態の DB の接続を離す（データ置き場を消す前。テストの後片付け用） */
     async close() { this.stop(); await threadStore.close(); personReads.close(); },
 
-    async list({ uid } = {}) {
+    async list({ uid, channelId, metadataOnly } = {}) {
       const viewer = viewerOf(uid);
-      const { channels, threads, unreadOf } = await channelReads(viewer);
+      const { channels, threads, unreadOf } = metadataOnly ? { channels: await listedChannels(channelId) } : await channelReads(viewer, channelId);
       const botList = await bots();
       await ensureStatuses();
       const { sets } = await store.statusSets();
       return Promise.all(channels.map(async (channel) => {
+        if (metadataOnly) return owned(await present(channel, sets), botList);
         const check = unreadOf(channel);
+        const unreadThreads = new Set();
         let unread = 0, directUnread = 0, mentions = 0;
         for (const p of await store.snapshot(channel.id)) {
           if (p.deletedAt || viewer.self(p, channel)) continue;
@@ -567,10 +591,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           if (state.unread) {
             unread++;
             if (!p.threadId) directUnread++;
+            else unreadThreads.add(p.threadId);
           }
           if (state.mention) mentions++;
         }
-        return { ...owned(await present(channel, sets), botList), unread, directUnread, mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
+        const homeUnread = new Map();
+        if (channel.home) {
+          const statuses = new Map(threads.filter(t => t.channelId === channel.id).map(t => [t.threadId, t.status]));
+          for (const id of unreadThreads) {
+            const status = statuses.get(id) ?? '';
+            homeUnread.set(status, (homeUnread.get(status) ?? 0) + 1);
+          }
+        }
+        return { ...owned(await present(channel, sets), botList), unread, directUnread,
+          unreadThreads: unreadThreads.size, ...(channel.home && { homeUnread: [...homeUnread] }), mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
       }));
     },
     async hasBotHistory(builtInIds) {
@@ -635,7 +669,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return { posts, latestHuman: posts.findLast((p) => p.author?.kind === 'human') };
     },
 
-    async read({ channelId, threadId, before, limit = LIMITS.readDefault, channelFeed = false, feedThrough }) {
+    async read({ channelId, threadId, before, after, around, uid, limit = LIMITS.readDefault, channelFeed = false, feedThrough }) {
       const channel = await need(channelId);
       const max = Math.min(Math.max(1, Math.floor(limit) || LIMITS.readDefault), LIMITS.readMax);
       const all = await store.snapshot(channelId);
@@ -643,20 +677,37 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const root = all.find((p) => p.id === threadId && p.threadId === null);
         if (!root) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
         const replies = all.filter((p) => p.threadId === threadId);
-        const end = before === undefined ? replies.length : replies.findIndex((p) => p.id === before);
-        if (before !== undefined && end < 0) throw new ChannelError('POST_NOT_FOUND', { id: String(before) });
-        const start = Math.max(0, end - max);
-        const page = replies.slice(start, end);
-        const thread = (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
+        const { page, nextBefore, nextAfter } = postWindow(replies, max,
+          { before, after, around: around === threadId ? replies[0]?.id : around });
         // 返信（answerTo）の引用の材料: 元の投稿が読み込んだ範囲より前にあっても、投稿者・書き出し・消えたかを描けるように返す。
         // キーは元の投稿の id（同じ投稿を指す返信が何件あっても 1 つ）
         const targets = new Set(page.map((p) => p.answerTo).filter(Boolean));
         const originals = new Map([root, ...replies].filter((p) => targets.has(p.id)).map((p) => [p.id, p]));
         const quotes = Object.fromEntries([...targets].map((id) => [id, quoteInfoOf(id, originals.get(id))]));
+        // 続きのページでは、初回に渡した親・状態・分岐を送り直さない。
+        if (before || after) return { posts: clone(page), threads: [], summaries: {}, nextBefore, nextAfter, quotes };
+        const thread = (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
         const titleBots = await bots();
         const shownThread = { ...thread, autoTitle: autoTitle(root, titleBots) };
+        // 中断の確認に必要な派生先だけを返す。ほかのスレッドの題や状態は不要。
+        const derived = [];
+        {
+          const children = new Map();
+          for (const th of await threadStore.list(channelId)) {
+            if (th.origin?.channelId !== channelId) continue;
+            const parent = th.origin.threadId;
+            if (!children.has(parent)) children.set(parent, []);
+            children.get(parent).push(th);
+          }
+          const seen = new Set([threadId]);
+          for (const parent of seen) for (const th of children.get(parent) ?? []) {
+            if (seen.has(th.threadId)) continue;
+            seen.add(th.threadId);
+            derived.push({ channelId, threadId: th.threadId, origin: { channelId, threadId: parent }, sessions: clone(th.sessions ?? {}) });
+          }
+        }
         const branches = await branchSummaryOf({ channelId, all, root, titleBots });
-        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [shownThread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, quotes, branches };
+        return { posts: clone([root, ...page]), threads: [shownThread], summaries: {}, nextBefore, nextAfter, derived, quotes, branches };
       }
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
@@ -667,15 +718,19 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const through = channelFeed && before === undefined && typeof feedThrough === 'string' ? feed.findIndex((p) => p.id === feedThrough) : -1;
       const inRange = feed.slice(Math.max(0, through), end).filter(visible);
       const refresh = channelFeed && before === undefined && (feedThrough === null || through >= 0);
-      const page = refresh ? inRange : inRange.slice(-max);
-      const nextBefore = refresh
+      const archivedTarget = around && archive.has(around);
+      const window = !archivedTarget && (after || around) ? postWindow(feed.filter(visible), max, { after, around }) : null;
+      const page = window?.page ?? inRange.slice(-max);
+      const nextBefore = window ? window.nextBefore : refresh && inRange.length <= max
         ? (through > 0 && feed.slice(0, through).some(visible) ? feed[through].id : null)
         : (inRange.length > max ? page[0].id : null);
       const ids = new Set(page.map((p) => p.id));
-      const threads = (await threadStore.list(channelId)).filter((th) => ids.has(th.threadId));
+      const threads = (await threadStore.list(channelId)).filter((th) => ids.has(th.threadId) || (archivedTarget && th.threadId === around));
       const activity = channel.kind === 'dm' && dmActivity.get(channelId);
       if (channelFeed && activity && before === undefined) threads.push(clone(activity));
-      return { posts: clone(page), threads, summaries: summariesOf(all, ids), nextBefore };
+      const rows = channelFeed && ids.size && channel.kind !== 'dm'
+        ? (await service.threadIndex({ channelId, rootIds: [...ids], everyRoot: true, uid })).threads : [];
+      return { posts: clone(page), threads, summaries: summariesOf(all, ids), nextBefore, nextAfter: window?.nextAfter ?? null, rows };
     },
 
     async resolvedThreadTitle(root) {
@@ -685,18 +740,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
 
     /**
      * スレッドの索引（脇の 2 つの並べ方の材料）。チャンネル（DM・アーカイブを除く。channelId を渡せばそのチャンネルだけ）ごとに、
-     * 返信があるか状態を持つ根を、最後の動きの新しい順に perChannel 件（all なら全部）。total はそのチャンネルのスレッドの数
+     * 返信があるか状態を持つ根を、最後の動きの新しい順に perChannel 件。total はそのチャンネルのスレッドの数
      */
     // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
     // everyRoot: 返信も状態も無い根の投稿も載せる（ボードは流れの投稿をすべてカードにする。channelId と使う）
     // includeArchived: false でアーカイブ（statusId 'archive'）のスレッドを件数で切る前に除く。totals も除いた後の数。省けば従来どおり含める
     // uid: オーナー以外の人（第 2 段 A4）。行の unread をその人の既読で決める（無ければオーナーの既読）
-    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false, everyRoot = false, includeArchived = true, uid } = {}, { visible } = {}) {
+    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, offset = 0, rootIds, homeOnly, everyRoot = false, includeArchived = true, uid } = {}, { visible } = {}) {
       if (channelId) await need(channelId);
+      const selected = rootIds && new Set(rootIds.slice(0, LIMITS.readMax));
       const person = otherPerson(uid);
       const personal = person ? personReads.allOf(person) : null;
       const [reads, states, titleBots] = await Promise.all([store.allReadStates(), threadStore.list(), bots()]);
       const channels = (await store.channels())
+        .filter(c => !homeOnly || c.home)
         .filter((c) => (channelId ? c.id === channelId : (c.kind === 'channel' || c.kind === 'direct') && !c.archivedAt))
         .filter((c) => !visible || visible(owned(shown(c), titleBots)));
       const byKey = new Map(states.map((th) => [`${th.channelId}\n${th.threadId}`, th]));
@@ -722,6 +779,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const threadReadOf = (th, rootId) => (personal ? personal.threads?.[threadKey(channel.id, rootId)] ?? 0 : th?.readAt ?? 0);
         const rows = [];
         for (const root of all_) {
+          if (selected && !selected.has(root.id)) continue;
           if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
           const th = byKey.get(`${channel.id}\n${root.id}`) ?? null;
           if (!includeArchived && statusful && th?.statusId === ARCHIVE_STATUS) continue;
@@ -753,9 +811,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         }
         rows.sort((a, b) => b.lastAt - a.lastAt);
         totals[channel.id] = rows.length;
-        threads.push(...(all ? rows : rows.slice(0, per)));
+        threads.push(...(selected ? rows : rows.slice(offset, offset + per)));
       }
-      return { threads, totals };
+      const nextOffset = !selected && Object.values(totals).some(n => n > offset + per) ? offset + per : null;
+      return { threads, totals, nextOffset };
     },
 
     /** スレッドの題を付ける・外す（空にすると根の投稿の最初の行に戻る）。根の投稿は変えない */

@@ -142,6 +142,71 @@ export default async function (t) {
     t.ok('つなぎ直したホストは読み直す', asked.some(a => a.command === 'backends' && a.args.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'));
   }
 
+  // ---- 止まったクラウドの一覧（Pleiad エージェント 1 件）は、起きたら本物の答えに入れ替わる（30 秒の読み直し待ちを残さない）
+  {
+    const host = 'hostdzzzzzzzzzzzzzzxxxxxxx';
+    let clock = 0, awake = false, release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const asked = [];
+    const agents = createHostAgents({
+      now: () => clock,
+      request: async (command) => {
+        asked.push(command);
+        if (command === 'backends') {
+          if (!awake) return [{ id: 'pleiad-agent', label: 'Pleiad Agent' }];
+          return [{ id: 'pleiad-agent', label: 'Pleiad Agent' }, { id: 'codex', label: 'Codex' }];
+        }
+        if (command === 'prefs') return {};
+        throw new Error(command);
+      },
+    });
+    agents.listOn(host); await settle();
+    t.ok('止まっている間は Pleiad エージェント 1 件を一覧にする', agents.listOn(host)?.map(b => b.id).join() === 'pleiad-agent');
+    awake = true;
+    agents.forget(host);
+    t.ok('起きてつなぎ直したら、待ち時間なしで読み直して本物の一覧に入れ替わる', (agents.listOn(host), await settle(), agents.listOn(host)?.map(b => b.id).join() === 'pleiad-agent,codex'));
+
+    // 止まっている間の問い合わせが返らないうちに起きた: 古い答えを捨てて読み直す（失敗の目印も残さない）
+    const slow = 'hostezzzzzzzzzzzzzzyyyyyyy';
+    let stale = true;
+    const racing = createHostAgents({
+      now: () => clock,
+      request: async (command) => {
+        if (command === 'backends') {
+          if (stale) { await gate; return [{ id: 'pleiad-agent', label: 'Pleiad Agent' }]; }
+          return [{ id: 'pleiad-agent', label: 'Pleiad Agent' }, { id: 'codex', label: 'Codex' }];
+        }
+        if (command === 'prefs') return {};
+        throw new Error(command);
+      },
+    });
+    const inflight = racing.load(slow);
+    stale = false;
+    racing.forget(slow);
+    release();
+    await inflight; await settle();
+    t.ok('起きる前に出した問い合わせの古い答えは捨てて、本物の一覧で読み直す', racing.listOn(slow)?.map(b => b.id).join() === 'pleiad-agent,codex');
+    clock += 1;
+    t.ok('読み直しの目印（失敗の待ち時間）を残さない', racing.listOn(slow)?.length === 2);
+  }
+
+  // ---- 自分のクラウドが止まっている間に受け取った仮の一覧（Pleiad エージェント 1 件）を、起きたホストの答えで置き換える
+  {
+    const { createClientAgents } = await import('../../web/client-agents.mjs');
+    let answer = [{ id: 'pleiad-agent', label: 'Pleiad Agent' }];
+    const received = [];
+    const client = createClientAgents({ sessionStore: {}, fetchBackends: async () => answer, beforeBrands: () => {}, onBackends: (list) => received.push(list.map(b => b.label).join()) });
+    await client.loadBackends();
+    answer = [{ id: 'pleiad-agent', label: 'Pleiad Agent (host)', capabilities: { accounts: true } }];
+    await client.reloadBackends();
+    t.ok('顔ぶれ（id）が同じなら、ふつうの取り直しは入れ替えない', received.length === 1);
+    await client.reloadBackends({ replace: true });
+    t.ok('replace なら顔ぶれが同じでもホストの答えに入れ替える', received.length === 2 && received[1] === 'Pleiad Agent (host)');
+    answer = [];
+    await client.reloadBackends({ replace: true });
+    t.ok('replace でも空・失敗の答えでは今の一覧を消さない', received.length === 2);
+  }
+
   await mainControlsOnRemoteHost(t);
   await openRemoteRow(t);
   await openRemoteConversation(t);

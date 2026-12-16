@@ -1,5 +1,5 @@
 {
-  "digest": "8e28475113c55cc40f19cc78679bc1b143695e06ebd2c2dbdfe4ed6bc9a862c9",
+  "digest": "0922ba9885af5639699063c941f27ebd8668911beeaf32d5247d2b5259d374d2",
   "hostOwnerUid": "u_owner",
   "rosters": {
     "org_a": [
@@ -658,6 +658,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -678,6 +679,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -698,6 +700,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -725,6 +728,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -750,6 +754,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -780,6 +785,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -799,6 +805,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         }
@@ -1132,6 +1139,7 @@
           "lastPostAt": 1767225612000,
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -1149,6 +1157,7 @@
           "threadStatuses": [],
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -1165,6 +1174,8 @@
           "lastPostAt": 1767225630000,
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
+          "homeUnread": [],
           "mentions": 0,
           "threadsWorking": 0
         }
@@ -1541,6 +1552,7 @@
           "workspaceId": "org_b",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -1561,6 +1573,7 @@
           "workspaceId": "org_b",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -1586,6 +1599,7 @@
           "workspaceId": "org_b",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         }
@@ -1962,6 +1976,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -1989,6 +2004,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -2019,6 +2035,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -2049,6 +2066,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0,
           "peerUid": "u_bob",
@@ -2312,6 +2330,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -2342,6 +2361,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -2372,6 +2392,7 @@
           "workspaceId": "org_a",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0,
           "peerUid": "u_alice",
@@ -2794,6 +2815,7 @@
           "workspaceId": "org_b",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         },
@@ -2819,6 +2841,7 @@
           "workspaceId": "org_b",
           "unread": 0,
           "directUnread": 0,
+          "unreadThreads": 0,
           "mentions": 0,
           "threadsWorking": 0
         }

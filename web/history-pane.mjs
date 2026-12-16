@@ -6,6 +6,7 @@
 //   child.rowOptions(item)                  発言 1 件を historyRow で描く渡し物（readonly・user・backend など）
 //   child.skipsPresent(p)                   出さない提示か
 //   child.place(w)                          wrap 済みの行を筋に置く
+import { panes, screenCount } from './history-page.mjs';
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { renderToolCall, applyToolResult } from "./render.mjs";
@@ -14,7 +15,7 @@ import { Bundle, splitToolCalls } from "./tool-bundle.mjs";
 import { isComputerTool } from "./computer-use.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
 import { buildItems, inlineAttachments, showsAsCard } from "./timeline.mjs";
-import { joinOlder, anchorSig, WINDOW_MESSAGES, WINDOW_BYTES } from "./history-sync.mjs";
+import { joinOlder, anchorSig, WINDOW_BYTES } from "./history-sync.mjs";
 import { createHeightSettler } from "./history-heights.mjs";
 import { watchPullUp } from "./pull-up.mjs";
 
@@ -78,7 +79,9 @@ export function createHistoryPane(hooks) {
    * 見ている位置の基準の発言。点で当てると、列（.thread の max-width）より #log が広い窓で列の外に落ちるので、行の並びから探す。
    * rows は上から並んだ全部の発言の行（省くと今の #thread から集める）
    */
-  const historyAnchor = (rows = thread.querySelectorAll(':scope > .mw')) => historyAnchorOf(log, rows);
+  const historyRows = () => thread.querySelectorAll(':scope > .mw');
+  const messageRows = () => [...historyRows()].filter(row => row.dataset.key?.startsWith('m:'));
+  const historyAnchor = (rows = historyRows()) => historyAnchorOf(log, rows);
 
   /**
    * 履歴の発言の実寸を、見えている所の近くだけ確定する（web/history-heights.mjs）。
@@ -91,6 +94,8 @@ export function createHistoryPane(hooks) {
   }
 
   function clearThread() {
+    for (const watch of observers) watch.disconnect();
+    observers.clear();
     pull.reset();   // 描き直した会話は、人が上へ巻くまで手前を読まない（maybeLoadOlder）
     cancelBackfill();
     heightSettler?.cancel();
@@ -212,7 +217,7 @@ export function createHistoryPane(hooks) {
         continue;
       }
       if (it.mi < fromMi) continue;
-      const { node, role } = historyRow(it.m, { cont: prevRole === "assistant", refs, prev: added.at(-1) ?? retained?.row,
+      const { node, role } = historyRow(it.m, { index: it.mi, cont: prevRole === "assistant", refs, prev: added.at(-1) ?? retained?.row,
         presents: (attachedTo.get(it.mi) ?? []).map(paintable), ...(child?.rowOptions(it) ?? {}) });
       if (it.m.role === "user" && node?.matches('.m.user:not(.cmd)')) inlined.add(it.mi);
       if (node) {
@@ -360,7 +365,7 @@ export function createHistoryPane(hooks) {
    * backend は発言に backend が無いときの発言者。account はその会話のアカウント（発言者のモデル名は、そのアカウントの一覧で引く。Mythos など一覧がアカウントごとに違うモデルの名前が生の ID に戻らないように）。sessionId は Web 検索の失敗に接続先の一文を足すときに引く会話。
    * user を渡すと人の発言をそれで描く（詳細の最初の発言の「依頼」）
    */
-  function historyRow(m, { cont = false, refs = [], prev = null, readonly = false, linkCards = false, backend, account = '', sessionId = currentSession(), user = null, presents = [] } = {}) {
+  function historyRow(m, { index, cont = false, refs = [], prev = null, readonly = false, linkCards = false, backend, account = '', sessionId = currentSession(), user = null, presents = [] } = {}) {
     const system = systemHistoryNode(m, !readonly && Boolean(historyBodies));
     if (system !== undefined) {
       const repeated = system?.matches('.m.sys.interrupted') && prev?.querySelector(':scope .m.sys.interrupted');
@@ -386,6 +391,20 @@ export function createHistoryPane(hooks) {
         }
         if (!readonly || linkCards) linkDelegateCard?.(card, c.input, c.result, { backend: m.backend ?? backend ?? activeBackendId() });
         if (c.id && (!readonly || linkCards)) toolCardMap().set(c.id, card);
+        if (c.resultSig != null && Number.isInteger(index)) {
+          const watch = new IntersectionObserver(records => {
+            if (!records.some(r => r.isIntersecting)) return;
+            watch.disconnect();
+            observers.delete(watch);
+            void loadOlderHistory(sessionId, { result: { index, id: c.id, sig: c.resultSig } }).then(data => {
+              if (!card.isConnected || !data.result) return;
+              applyToolResult(card, data.result, true);
+              noteEndpointFailure(card, data.result, sessionId);
+            }).catch(() => {});
+          }, { root: log });
+          watch.observe(card);
+          observers.add(watch);
+        }
         return card;
       });
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
@@ -418,7 +437,118 @@ export function createHistoryPane(hooks) {
 
   // 長い会話は末尾の窓だけを読んで開く。上へ戻って先頭に近づいたら、窓の手前の発言を足す。読んでいる位置は動かさない。
   // 先頭には「前の発言を読み込んでいます…」と骨組みの線を出し、読めなかったら「もう一度」を出す（自動では読み直さない）
-  const OLDER_REACH = 900;   // 先頭からこの高さ（px）まで近づいたら読み始める
+  const observers = new Set();
+  let next, reading = false, revision = 0;
+  let pendingPosition;
+  function align(row, offset) {
+    pendingPosition = { row, offset };
+    requestAnimationFrame(maybeLoadOlder);
+  }
+  function restorePosition() {
+    if (!pendingPosition) return 0;
+    const { row, offset } = pendingPosition;
+    if (!row.isConnected) { pendingPosition = null; return 0; }
+    const top = log.scrollTop + row.getBoundingClientRect().top - log.getBoundingClientRect().top - offset;
+    log.scrollTop = top;
+    const gap = top - log.scrollTop;
+    if (gap < 1 || !next) {
+      const saved = pendingPosition;
+      requestAnimationFrame(() => {
+        if (pendingPosition !== saved) return;
+        pendingPosition = null;
+        if (row.isConnected) log.scrollTop += row.getBoundingClientRect().top - log.getBoundingClientRect().top - offset;
+      });
+    }
+    return gap;
+  }
+  function position() {
+    if (!next && atBottom()) return null;
+    const top = log.getBoundingClientRect().top;
+    const row = messageRows().find(r => r.getBoundingClientRect().bottom > top);
+    if (!row) return null;
+    const m = messages[Number(row.dataset.key.slice(2)) - base];
+    return m?.uuid ? { uuid: m.uuid, at: m.at, offset: row.getBoundingClientRect().top - log.getBoundingClientRect().top } : null;
+  }
+
+  async function latest() {
+    const id = currentSession();
+    await select(id, { reload: true, latest: true });
+    if (!disposed && currentSession() === id && !next) hooks.toEnd?.();
+  }
+
+  // 読み出し中も状態の更新は止めない。末尾に着いたら、応答の時点より後の描画だけをつなぐ。
+  const pendingPages = new Set();
+  function capturePageEvent(ev) {
+    for (const events of pendingPages) events.push(ev);
+  }
+  async function readPage(id, page) {
+    const events = [];
+    pendingPages.add(events);
+    try {
+      const data = await loadOlderHistory(id, page);
+      return { data, events };
+    } finally { pendingPages.delete(events); }
+  }
+  function resume(data, events) {
+    if (next) return;
+    incoming.clear();
+    hooks.resumeStream?.(data, events.filter(ev => ev.streamSeq > data.streamCursor));
+  }
+
+  async function seek(around) {
+    const id = currentSession(), ticket = ++revision;
+    const count = screenCount(log.clientHeight);
+    const { data, events } = await readPage(id, { exact: true, around: around ?? {}, count }).catch(() => ({}));
+    if (!data?.messages || disposed || currentSession() !== id || ticket !== revision) return false;
+    hand = false;
+    clearThread();
+    ({ messages, base, presents, presentBase, next } = data);
+    paintHistory();
+    updateBranches(id, messages, { base });
+    syncEdit();
+    paintCompactions();
+    placeJunctions();
+    prepareHistoryHeights({ sync: true });
+    resume(data, events);
+    requestAnimationFrame(maybeLoadOlder);
+    return true;
+  }
+
+  async function newer(count) {
+    const id = currentSession(), before = messages, after = next;
+    hand = false;
+    reading = true;
+    try {
+      const { data, events } = await readPage(id, { exact: true, after, count, check: anchorSig(messages.at(-1)) });
+      if (disposed || currentSession() !== id || before !== messages || !data.messages?.length || data.base !== after) return;
+      const top = log.scrollTop;
+      messages = messages.concat(data.messages);
+      presents = presents.concat(data.presents);
+      next = data.next;
+      paintHistory(after, null, { wants: it => it.kind === 'msg' ? it.mi >= after : it.kind === 'present' && it.pi >= data.presentBase });
+      syncEdit();
+      paintCompactions();
+      placeJunctions();
+      updateBranches(id, messages, { base });
+      prepareHistoryHeights({ sync: true });
+      resume(data, events);
+      log.scrollTop = top;
+      requestAnimationFrame(maybeLoadOlder);
+    } catch { /* 次のスクロールで再試行 */ }
+    finally { reading = false; }
+  }
+  const incoming = new Set();
+  let turn = 0;
+  function noteIncoming(ev) {
+    if (ev.type === 'turnEnd') { turn++; return; }
+    const key = ev.type === 'userMessage' ? ev.messageId ?? ev.uuid
+      : ['text.delta', 'text.end', 'tool.start', 'tool.result', 'present'].includes(ev.type) ? 'reply:' + turn : null;
+    if (!key || incoming.has(key)) return;
+    incoming.add(key);
+    log.dispatchEvent(new CustomEvent('historyincoming'));
+  }
+  panes.set(log, { position, get unread() { return incoming.size; }, get next() { return next; }, latest, jump: hooks.jumpTo,
+    toc: toc => loadOlderHistory(currentSession(), { toc }) });
 
   /** 先頭の表示を替える。kind: loading（読み込み中）/ failed（読めなかった）/ start（会話の最初まで読んだ） */
   function showOlder(kind) {
@@ -436,12 +566,34 @@ export function createHistoryPane(hooks) {
     olderEl = null;
   }
 
-  // 手前は、人が上へ巻いたときだけ読む（web/pull-up.mjs）。会話を描き直したとき（clearThread）にも下ろす
+  // モーダルが開く前に最初の応答が届いたら、高さが付いてから不足分を測る。
+  let waitingForHeight;
   function maybeLoadOlder() {
-    if (!pull.pulled || disposed || olderBusy || backfill || base <= 0 || !currentSession() || isLoadingSession() || isBusy()) return;
-    if (olderFail?.id === currentSession() && olderFail.base === base) return;
-    if (log.scrollTop > OLDER_REACH) return;
-    loadOlder();
+    if (disposed || olderBusy || reading || backfill || !currentSession() || isLoadingSession() || isBusy() || !messages.length) return;
+    if (!log.clientHeight) {
+      if (!waitingForHeight && typeof ResizeObserver === 'function') {
+        waitingForHeight = new ResizeObserver(() => {
+          if (!log.clientHeight) return;
+          waitingForHeight.disconnect();
+          waitingForHeight = null;
+          requestAnimationFrame(maybeLoadOlder);
+        });
+        waitingForHeight.observe(log);
+      }
+      return;
+    }
+    const rows = messageRows();
+    const first = rows[0]?.getBoundingClientRect(), last = rows[rows.length - 1]?.getBoundingClientRect();
+    if (first && !first.height && !log.scrollHeight) return;
+    const average = Math.max(40, first && last ? (last.bottom - first.top) / rows.length : 150);
+    const bottom = log.scrollHeight - log.clientHeight - log.scrollTop;
+    const missing = Math.max(0, log.clientHeight - (first && last ? last.bottom - first.top : 0));
+    const gap = restorePosition();
+    if (next && (missing || gap > 1 || bottom < 24 && hand)) return void newer(Math.min(16, Math.max(1, Math.ceil((missing + Math.max(0, gap)) / average))));
+    if (next && !pull.pulled) return;
+    if (base <= 0 || olderFail?.id === currentSession() && olderFail.base === base) return;
+    if (log.scrollHeight > log.clientHeight + 1 && (!pull.pulled || log.scrollTop > 32)) return;
+    loadOlder({ count: Math.min(16, Math.max(pull.pulled ? 2 : 1, Math.ceil(missing / average))) });
   }
   // 子の会話の実例は閉じるたびに作り直す。log（作業のダイアログの本文）は残るので、閉じたら外す
   const scrollGuard = new AbortController();
@@ -449,7 +601,17 @@ export function createHistoryPane(hooks) {
   const pull = watchPullUp(log, { check: maybeLoadOlder, atBottom, signal: scrollGuard.signal });
 
   /** 実例を閉じる: スクロールの見張り・手前の足しの仕事・実寸の確定を止める（行は消さない） */
+  let hand = false;
+  for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+    log.addEventListener(type, event => {
+      hand = type !== 'wheel' || event.deltaY > 0;
+      if (hand && next) maybeLoadOlder();
+    }, { passive: true, signal: scrollGuard.signal });
+  }
   function dispose() {
+    waitingForHeight?.disconnect();
+    for (const watch of observers) watch.disconnect();
+    panes.delete(log);
     disposed = true;
     scrollGuard.abort();
     cancelBackfill();
@@ -458,13 +620,12 @@ export function createHistoryPane(hooks) {
 
   /**
    * 窓の手前の発言を 1 まとまり読んで、先頭に足す。足せたら true。
-   * reach = 届かせたい発言の uuid（検索の抜粋から飛ぶとき）。新しいサーバーはそこまでを 1 回で運ぶ。古いサーバーは無視して、いつもの件数だけ返す
    */
-  function loadOlder({ reach = null } = {}) {
+  function loadOlder({ count = 1 } = {}) {
     if (olderBusy) return olderBusy;
     flushBackfill();   // 手前の行は、いま描いてある一番上の行の手前に足す。窓の中の手前を先に描き終える
     const id = currentSession(), before = base;
-    if (disposed || !id || before <= 0 || !messages.length || isLoadingSession()) return Promise.resolve(false);   // 閉じた実例は読み足さない（目次を開いたまま閉じたときの loadAllOlder が、捨てた筋へ足し続けない）
+    if (disposed || !id || before <= 0 || !messages.length || isLoadingSession()) return Promise.resolve(false);
     const prev = { messages, presents, base: before, presentBase };
     const request = { before, presentBefore: presentBase };
     const same = () => !disposed && currentSession() === id && base === before && messages === prev.messages;
@@ -473,7 +634,7 @@ export function createHistoryPane(hooks) {
       let joined = null;
       try {
         const data = await loadOlderHistory(id,
-          { ...request, count: WINDOW_MESSAGES, bytes: WINDOW_BYTES, check: anchorSig(prev.messages[0]), ...(reach ? { reach } : {}) });
+          { ...request, count, exact: true, bytes: WINDOW_BYTES, check: anchorSig(prev.messages[0]) });
         if (!same()) { if (currentSession() === id) hideOlder(); return false; }   // 会話が替わった・窓が替わった: 捨てる
         joined = joinOlder(prev, data, request);
       } catch {
@@ -491,13 +652,6 @@ export function createHistoryPane(hooks) {
     })();
     olderBusy = run.finally(() => { olderBusy = null; });
     return olderBusy;
-  }
-
-  /** 窓の手前を全部読む（会話の中の検索・目次を開くとき）。会話の最初まで読めたら true */
-  async function loadAllOlder() {
-    flushBackfill();
-    while (base > 0) if (!await loadOlder()) return base === 0;
-    return true;
   }
 
   /**
@@ -556,14 +710,16 @@ export function createHistoryPane(hooks) {
     prepareHistoryHeights({ sync: true });
     restore();
     log.style.overflowAnchor = '';
-    requestAnimationFrame(() => { maybeLoadOlder(); });
+    hooks.rememberHeight?.();
+    if (log.scrollHeight <= log.clientHeight + 1) requestAnimationFrame(maybeLoadOlder);
   }
 
   return {
     paintHistory, retainThread, clearThread, holdReading, historyRow, splitFirstPaint, dispose,
     paintedFloor, scheduleBackfill, cancelBackfill, flushBackfill,
-    prepareHistoryHeights, maybeLoadOlder, loadOlder, loadAllOlder,
+    prepareHistoryHeights, maybeLoadOlder, loadOlder,
     // 状態の読み書き（client の place・append・paintSession・revealMessage が読む。client の state の同名の項目もここへつながる）
+    align, seek, noteIncoming, capturePageEvent, get next() { return next; }, set next(value) { revision++; hand = false; incoming.clear(); next = value; },
     get painting() { return paintingHistory; },
     get messages() { return messages; }, set messages(v) { messages = v; },
     get base() { return base; }, set base(v) { base = v; },

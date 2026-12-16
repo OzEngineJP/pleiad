@@ -6,7 +6,7 @@
 //   - resolveConversation 用の口の状態: 止まったクラウドの会話も開ける（「止まっています」の案内へ行かない）
 import { isDeepStrictEqual } from 'node:util';
 import { mock } from 'node:test';
-import { chatBodyNotice, createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
+import { canReadStoppedCommand, chatBodyNotice, createStoppedCloudAccess, stoppedCloudPath } from '../../web/stopped-cloud-read.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostRouter, settleForSend } from '../../web/host-router.mjs';
 import { remoteListTargets } from '../../web/remote-session-lists.mjs';
@@ -51,6 +51,26 @@ export default async function (t) {
     t.ok('共有されたホストの窓口', stoppedCloudPath({ tenantId: 'T', hostId: 'H 1', kind: 'chat', params: { sessionId: 's1', before: 0 } }) === '/cloud-host/T/shared/H%201/stopped/chat?sessionId=s1&before=0');
   }
 
+  // ---- 止まったクラウドのエージェント一覧: 起こさず、Pleiad エージェント 1 件を、生きているクラウドの agents.list と同じ形で返す
+  {
+    const src = scripted([{ state: 'ready' }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const list = await access.request('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'agents.list', {});
+    t.ok('agents.list は Pleiad エージェント 1 件だけを返す', Array.isArray(list) && list.length === 1 && list[0].id === 'pleiad-agent', JSON.stringify(list.map(a => a.id)));
+    t.ok('生きているクラウドの一覧と同じ項目（label・能力・既定の接続の名前）を持つ',
+      typeof list[0].label === 'string' && list[0].label !== '' && list[0].capabilities && typeof list[0].capabilities === 'object' && list[0].managedConnection === true);
+    t.ok('一覧の読みで stopped-read を呼ばない（ホストに触れない）', src.calls.length === 0);
+    list[0].label = 'changed';
+    const again = await access.request('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'agents.list', {});
+    t.ok('返した一覧を書き換えても次の答えに残らない', again[0].label !== 'changed');
+    const legacy = await access.command('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'backends', {});
+    t.ok('従来の命令名 backends も同じ一覧を返す', legacy.length === 1 && legacy[0].id === 'pleiad-agent');
+    t.ok('canReadStoppedCommand は backends を通し、書き込みや別の命令は通さない',
+      canReadStoppedCommand('backends', {}) === true && canReadStoppedCommand('invoke', { op: 'agents.list' }) === true
+      && canReadStoppedCommand('invoke', { op: 'agents.models' }) === false && canReadStoppedCommand('invoke', { op: 'agents.modes' }) === false
+      && canReadStoppedCommand('invoke', { op: 'agents.efforts' }) === false && canReadStoppedCommand('setModel', {}) === false);
+  }
+
   // ---- 一覧: lists を 1 回だけ読み、会話の行とチャンネルを返す
   {
     const src = scripted([{ state: 'ready', sessions: [{ id: 's1' }], moreSessions: 0, channels: [{ id: 'c1' }], moreChannels: 0 }]);
@@ -59,6 +79,43 @@ export default async function (t) {
     const channels = await access.request('hzzzzzzzzzzzzzzzzzzzzzzzzz', 'channels.list', {});
     t.ok('listSessions は stopped-read の sessions を返す', sessions.length === 1 && sessions[0].id === 's1' && src.calls[0].kind === 'lists');
     t.ok('channels.list は stopped-read の channels を返す', channels.channels[0].id === 'c1');
+  }
+
+  {
+    const rows = [{ id: 'home', home: true }, { id: 'a' }, { id: 'b' }];
+    const src = scripted([{ state: 'ready', sessions: [], channels: rows }]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const list = args => access.request('h', 'channels.list', args);
+    const first = await list({ limit: 2 });
+    const last = await list({ limit: 2, after: first.next });
+    t.ok('旧 Plus の一括応答でも上限と続きの位置を守る', first.channels.length === 2 && first.next === 'a'
+      && last.channels.length === 1 && last.channels[0].id === 'b' && last.next === null);
+    const summary = await list({ sidebar: true, summaryOnly: true });
+    t.ok('旧 Plus で脇を閉じている間は一時チャットだけ', summary.channels.length === 1 && summary.channels[0].home && summary.next === '');
+    t.ok('旧 Plus の所属判定と ID 指定は対象の行だけを見る', (await list({ channelId: 'b', summaryOnly: true })).included
+      && !(await list({ channelId: 'x', summaryOnly: true })).included && (await list({ channelId: 'b' })).channels[0].id === 'b');
+    t.ok('旧 Plus で見つからない位置なら空', !(await list({ after: 'gone' })).channels.length);
+  }
+  {
+    const src = scripted([({ params }) => ({ state: 'ready', sessions: [], channels: [{ id: params.offset ? 'b' : 'a' }],
+      moreChannels: params.offset ? 0 : 1 })]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const page = await access.request('h', 'channels.list', { after: 'a', limit: 1 });
+    t.ok('旧 Plus の応答の境界を越えて続きを読める', page.channels[0].id === 'b' && page.next === null);
+    t.ok('旧 Plus の後続ページも ID で開ける', (await access.request('h', 'channels.get', { channelId: 'b' })).id === 'b');
+  }
+  {
+    const src = scripted([
+      { state: 'ready', part: 'channels', sessions: [], channels: [{ id: 'b' }], moreChannels: 1 },
+      { state: 'ready', part: 'channelSummary', sessions: [], channels: [], included: true, moreChannels: 0 },
+    ]);
+    const access = createStoppedCloudAccess({ read: src.read });
+    const page = await access.request('h', 'channels.list', { after: 'a', limit: 1 });
+    const { params } = src.calls[0];
+    t.ok('新 Plus は続きの 1 件を直接読む', src.calls.length === 1 && params.part === 'channels' && params.limit === 1
+      && params.after === 'a' && page.channels[0].id === 'b' && page.next === 'b');
+    const member = await access.request('h', 'channels.list', { channelId: 'b', summaryOnly: true });
+    t.ok('新 Plus は行を送らず所属だけ答える', member.included && !member.channels.length && src.calls[1].params.part === 'channelSummary');
   }
 
   // ---- restoring: 止まっている表示にせず、retryAfter 後に読み直す
@@ -250,6 +307,9 @@ export default async function (t) {
     const channels = await router.requestHost('invoke', { op: 'channels.list', args: {} });
     t.ok('自分のクラウドも停止中のまま会話とチャンネルを読める',
       rows[0]?.id === 's1' && channels.channels[0]?.id === 'c1' && hosts.hostConnection('minezzzzzzzzzzzzzzzzzzzzzz').state === 'cloud-stopped');
+    const ownAgents = await router.requestHost('backends', {});
+    t.ok('自分のクラウドも停止中のまま Pleiad エージェントの一覧を読める（起こさない）',
+      ownAgents.length === 1 && ownAgents[0].id === 'pleiad-agent' && hosts.hostConnection('minezzzzzzzzzzzzzzzzzzzzzz').state === 'cloud-stopped');
     const replies = await Promise.all(writes.map(payload => router.requestHost('invoke', structuredClone(payload))));
     t.ok('自分のクラウドが停止中でも書き込みは起こしてから、引数を保って通常の要求として渡す',
       replies.every((reply, i) => reply.command === 'invoke' && isDeepStrictEqual(reply.payload, writes[i]))
@@ -334,6 +394,8 @@ export default async function (t) {
     t.ok('loadSession も起こさない', woke === 0 && loaded.messages[0]?.text === 'saved message');
     const read = await router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op: 'channels.list', args: {} });
     t.ok('invoke(channels.list) も起こさない', woke === 0 && read.channels[0].id === 'c1');
+    const agents = await router.requestHost('backends', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw' });
+    t.ok('止まったクラウドのエージェント一覧（backends）も起こさず、Pleiad エージェント 1 件を返す', woke === 0 && agents.length === 1 && agents[0].id === 'pleiad-agent');
     hosts.closeAll();
   }
 

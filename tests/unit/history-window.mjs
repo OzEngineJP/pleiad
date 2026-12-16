@@ -31,6 +31,28 @@ const presentsOf = (k, every = 17) => Array.from({ length: k }, (_, i) => ({ kin
 export default async function (t) {
   // ---------------------------------------------------------------- 窓の切り方
   const long = conversation(400);
+  {
+    const large = 'x'.repeat(100000);
+    const payload = {
+      messages: [{ role: 'assistant', uuid: 'a', toolCalls: [{ id: 'tool', name: 'Read', input: {}, result: { text: large } }] }],
+      presents: [{ kind: 'visualization', content: '<div>' + large + '</div>' }, { kind: 'image', dataUri: 'data:image/png;base64,' + large }],
+    };
+    const page = serveHistory(payload, { tail: 1, exact: true, lazyInput: true, lazy: true });
+    const bytes = data => Buffer.byteLength(JSON.stringify(data));
+    const sig = page.messages[0].toolCalls[0].resultSig;
+    const full = serveHistory(payload, { older: { result: { index: 0, id: 'tool', sig } } });
+    const previous = serveHistory(payload, { tail: 20, lazyInput: true, lazy: true });
+    t.ok('画面外の出力・HTML・画像は印だけを送り、指定した出力だけを後で読める',
+      bytes(previous) > 100000 && bytes(page) < 500 && full.result.text === large && page.presents.every(p => p.lazy));
+    const part = serveHistory({ messages: long }, { older: { around: { uuid: 'missing', at: at(100) }, count: 500 } });
+    const after = { after: part.next, check: anchorSig(part.messages.at(-1)), count: 2 };
+    const more = serveHistory({ messages: long }, { older: after });
+    t.ok('発言が消えても時刻で復元し、上限を守り、次の発言から続ける',
+      part.target === 100 && part.messages.length === 64 && more.messages[0] === long[part.next] && more.messages.length === 2);
+    t.ok('履歴が入れ替わったら継ぎ足さない', serveHistory({ messages: long.slice(1) }, { older: after }).stale);
+    const toc = serveHistory({ messages: long }, { older: { toc: { count: 3, cursor: 1, newestFirst: true } } });
+    t.ok('目次は指定した順で抜粋だけを返す', toc.rows.length === 3 && toc.rows[0].uuid === 'u396' && toc.cursor === 4 && !toc.messages);
+  }
   const start = windowStart(long, WINDOW_MESSAGES);
   t.ok("窓: 最後の WINDOW_MESSAGES 件が入る範囲で、最初が人の発言", start <= 400 - WINDOW_MESSAGES && 400 - start <= WINDOW_MESSAGES + 20 && long[start].role === "user", `start ${start}`);
   t.ok("窓: 人の発言が続く会話で、窓の最初が AI の発言なら手前の人の発言まで寄せる", windowStart(conversation(11), 4) % 2 === 0);
@@ -227,7 +249,7 @@ export default async function (t) {
     const requests = [];
     const store = createSessionStore({ cmd: async (op, args, options) => {
       requests.push({ op, args, options });
-      return args.older ? serveOlder({ messages }, args.older, true)
+      return args.older ? serveHistory({ messages }, args)
         : serveHistory({ messages, presents: [] }, args);
     } });
     let compactions = 0, junctions = 0, current = 'target';
@@ -265,14 +287,27 @@ export default async function (t) {
       ];
       view.adopt(large);
       const lookups = [];
+      const notes = [];
+      let attempts = 0;
       const work = createClientWorkSupport({
-        state: { current, earlierCalls: pane.earlierCalls, messages: [] },
+        state: { current, earlierCalls: pane.earlierCalls, messages: [], work: {} },
+        cardCtx: new Map(), cardNote: (_, note) => notes.push(note),
+        allTasks: () => [], belongsHere: () => true,
+        taskIndex: { forScope: () => ({ async fetch() {
+          if (++attempts === 1) throw new Error('offline');
+        } }) },
         $: () => Object.assign(document.createElement('div'), { open: true }),
         isRunningHere: () => false, activeBackendId: () => 'fake', subagentsHere: () => [],
         createWorkListPresentation() {}, createWorkDetailHeadPresentation() {},
         conversationSupport: { findSubagent: async (...args) => { lookups.push(args); return {}; } },
       });
       work.mountWorkList();
+      const oldCard = { dataset: { taskId: 'older' }, isConnected: true };
+      const go = { disabled: false };
+      await work.openFromCard(oldCard, go);
+      t.ok('古い札の取得失敗を知らせ、もう一度押せる', notes[0]?.includes('offline') && !go.disabled);
+      await work.openFromCard(oldCard, go);
+      t.ok('再試行でも目的の子がなければ開かず知らせる', attempts === 2 && notes.length === 2 && !go.disabled);
       work.restorePastSubagents(current);
       t.ok('窓より前の子を作業一覧から同じ会話で探す', same(lookups, [['target', 'before']]));
       await view.paint(large, { id: 'target' });
@@ -292,11 +327,9 @@ export default async function (t) {
         target === 'm:40' && requests.length === 1 && rows().length === 120 && !pane.backfill);
       await view.jumpTo({ uuid: 'u0', scroll });
       const older = requests[1];
-      t.ok('時刻だけの提示は遡った先に一度だけ並ぶ', same(keys().filter(key => key === 'p:0'), ['p:0'])
-        && keys()[keys().indexOf('m:11') + 1] === 'p:0', keys().slice(9, 15).join());
-      t.ok('さらに前へは境界の照合と移動先を付けて頼む', older?.args.older.reach === 'u0'
-        && older.args.older.check === anchorSig(messages[40]) && older.options.bulk && older.args.lazy && older.args.lazyInput && older.args.lazySummary);
-      t.ok('全件の順と移動先が一致する', target === 'm:0' && same(rows(), messages.map((_, i) => 'm:' + i)));
+      t.ok('目的の発言の前後だけを頼む', older?.args.older.around.uuid === 'u0'
+        && older.options.bulk && older.args.lazy && older.args.lazyInput && older.args.lazySummary);
+      t.ok('移動先が一致し、間の発言を取らない', target === 'm:0' && rows().length === older.args.older.count && pane.next === rows().length);
       view.adopt({ messages: messages.slice(0, 20) });
       t.ok('短い会話は分けない', !pane.splitFirstPaint());
       view.adopt({ messages: messages.slice(0, 27) });

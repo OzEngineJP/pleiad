@@ -94,20 +94,19 @@ export default async function (t) {
   const awayState = await resolveMessageRef(away).promise;
   t.ok('違うワークスペースのカードは「別のワークスペースの発言」の札（中身は引かない）', awayState.state === 'elsewhere', JSON.stringify(awayState));
 
-  // ---- 中身を引く: 遡っても見つからない古い返信は「消えた」と言わない
-  const calls = [];
+  // ---- 中身を引く: 見つからない返信は「消えた」と言わない
+  const reads = [];
   const fake = (pages) => async (op, args) => {
-    calls.push(op);
     if (op === 'channels.get') return { id: args.channelId, name: 'リリース', kind: 'channel' };
     if (op === 'bots.list') return { bots: [] };
-    if (op === 'channels.read') return pages(args);
+    if (op === 'channels.read') { reads.push(args); return pages(args); }
     throw new Error(`unexpected ${op}`);
   };
   configureMessageRefs({ local: () => true, workspace: () => null, invoke: fake(() => ({ posts: [{ id: 'newer', at: 1 }], nextBefore: 'older' })) });
   const far = await resolveMessageRef(parseMessageLink(ORIGIN + '/#pleiad/channels/channel/ch-1/th-1?msg=old-reply', ORIGIN)).promise;
-  t.ok('遡りきれない古い返信は far（開けば移れる札）で、行き先はスレッドの名前', far.state === 'far' && far.place === '#リリース のスレッド', JSON.stringify(far));
-  const reads = calls.filter((op) => op === 'channels.read').length;
-  t.ok('遡るのは上限まで（20 ページ）', reads === 20, String(reads));
+  t.ok('見つからない返信は far（開けば移れる札）で、行き先はスレッドの名前', far.state === 'far' && far.place === '#リリース のスレッド', JSON.stringify(far));
+  t.ok('古い返信は ID で 1 件だけ読み、前のページをたどらない', reads.length === 1
+    && reads[0].channelId === 'ch-1' && reads[0].threadId === 'th-1' && reads[0].around === 'old-reply' && reads[0].limit === 1);
   configureMessageRefs({ local: () => true, workspace: () => null,
     invoke: fake(() => ({ posts: [{ id: 'gone-reply', at: 1, deletedAt: 2, author: { kind: 'human' } }], nextBefore: null })) });
   const gone = await resolveMessageRef(parseMessageLink(ORIGIN + '/#pleiad/channels/channel/ch-1/th-1?msg=gone-reply', ORIGIN)).promise;

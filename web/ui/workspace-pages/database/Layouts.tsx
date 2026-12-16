@@ -7,7 +7,7 @@ import { PageTitleField } from '../PageTitleField';
 import { changeAllowed, useCapabilities } from './capabilities';
 import { Calendar } from './Calendar';
 import { Action, EditorForm, Icon } from './controls';
-import { CellValue, OptionRemoval, propertyIcon, SelectLabel } from './Properties';
+import { CellValue, OptionRemoval, PropertyCell, propertyIcon, SelectLabel } from './Properties';
 import { ReorderHandle, ReorderMenu, rowReorderPatch, useTableReorder, type ReorderMenuState } from './Reorder';
 import {
   clampWidth, columnWidth, displayValue, errorMessage, fields, rowTitle, viewGroups,
@@ -364,13 +364,11 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
       {!hasTitle && <td><Action icon="open" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => <td key={property.id} data-column-id={property.id}>
         {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} inTable readOnly={readOnly} tree={tree} /> :
-          readOnly ? <CellValue property={property} cell={row.values[property.id]} titles={titles} compact /> :
-          <DatabaseButton className="workspace-db-cell" data-number={numeric(property, row.values[property.id]?.value) || undefined}
-            aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
+          <PropertyCell property={property} cell={row.values[property.id]} titles={titles} compact
+            numeric={numeric(property, row.values[property.id]?.value)}
+            label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
             ? t('workspacePages.actions.error') : displayValue(property, row.values[property.id]?.value ?? null, titles) || t('workspacePages.properties.empty')}`}
-            onClick={event => openCell(row, property, event.currentTarget)}>
-            <CellValue property={property} cell={row.values[property.id]} titles={titles} compact />
-          </DatabaseButton>}
+            onEdit={readOnly ? undefined : button => openCell(row, property, button)} />}
       </td>)}
       {!readOnly && <td className="workspace-db-empty-cell"><RowMore row={row} menu={rowMenu} /></td>}
     </tr>
@@ -387,7 +385,7 @@ function Summary({ row, data, skip = [] }: { row: ViewRow; data: ViewData; skip?
   return <span className="workspace-db-summary">{properties.map(property => {
     const cell = row.values[property.id];
     return cell && (cell.value !== null || cell.error) && <span key={property.id} aria-label={property.name}>
-      <CellValue property={property} cell={cell} titles={data.relatedTitles} compact />
+      <CellValue property={property} cell={cell} titles={data.relatedTitles} compact link={property.kind === 'relation' || property.kind === 'url'} />
     </span>;
   })}</span>;
 }

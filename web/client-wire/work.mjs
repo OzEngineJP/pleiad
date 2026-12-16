@@ -22,6 +22,7 @@ export function wireWork() {
   // 詳細はメインパネルと同じ部品（筋・節・発言者と時刻・考えた内容・ツールカード・画像）で描く。
 
   app.cards = createClientTaskCards({
+    noteSessionHost: (id, host) => app.hostRouter.noteSessionHost(id, host),
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     get $() { return app.$; },
     get activity() { return app.activity; },
@@ -100,6 +101,8 @@ export function wireWork() {
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
     get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
     get refreshOutbox() { return app.refreshOutbox; },
+    get ensureListRows() { return app.ensureListRows; },
+    get syncWorkResume() { return app.syncWorkResume; },
     get renderBackground() { return app.renderBackground; },
     get renderDetailApproval() { return app.renderDetailApproval; },
     get repaintTasks() { return app.repaintTasks; },

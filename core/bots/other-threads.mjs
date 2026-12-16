@@ -93,7 +93,11 @@ export async function collectRows({ bot, sessionId, cwd, channels, host, running
   for (const [channelId, threads] of byChannel) {
     const channel = await channels.get({ channelId }).catch(() => null);
     if (!channel || channel.archivedAt || channel.kind !== 'channel') continue;
-    const index = (await channels.threadIndex({ channelId, all: true })).threads;
+    const index = [];
+    for (let offset = 0; offset < threads.length; offset += 50) {
+      const rootIds = threads.slice(offset, offset + 50).map(t => t.threadId);
+      index.push(...(await channels.threadIndex({ channelId, rootIds })).threads);
+    }
     for (const t of threads) {
       const row = index.find((r) => r.threadId === t.threadId);
       if (!row) continue;

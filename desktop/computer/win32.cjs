@@ -22,6 +22,7 @@ function defineTypes(koffi) {
   const HARDWAREINPUT = koffi.struct('CU_HARDWAREINPUT', { uMsg: 'uint32_t', wParamL: 'uint16_t', wParamH: 'uint16_t' });
   const INPUT = koffi.struct('CU_INPUT', { type: 'uint32_t', u: koffi.union({ mi: MOUSEINPUT, ki: KEYBDINPUT, hi: HARDWAREINPUT }) });
   const MonitorEnumProc = koffi.proto('bool __stdcall CU_MonitorEnumProc(intptr_t hMonitor, intptr_t hdc, CU_RECT *rc, intptr_t lParam)');
+  const EnumWindowsProc = koffi.proto('bool __stdcall CU_EnumWindowsProc(intptr_t hwnd, intptr_t lParam)');
   // 窓のプロパティ（プロフィールの見分け）。SHGetPropertyStoreForWindow → IPropertyStore::GetValue
   const GUID = koffi.struct('PLY_GUID', { Data1: 'uint32_t', Data2: 'uint16_t', Data3: 'uint16_t', Data4: koffi.array('uint8_t', 8) });
   const PROPERTYKEY = koffi.struct('PLY_PROPERTYKEY', { fmtid: GUID, pid: 'uint32_t' });
@@ -30,7 +31,7 @@ function defineTypes(koffi) {
   const ReleaseProc = koffi.proto('uint32_t __stdcall PLY_IUnknown_Release(intptr_t self)');
   // 最後に人が入力した時刻（GetLastInputInfo）
   const LASTINPUTINFO = koffi.struct('PLY_LASTINPUTINFO', { cbSize: 'uint32_t', dwTime: 'uint32_t' });
-  const defined = { RECT, POINT, MONITORINFOEXW, MOUSEINPUT, KEYBDINPUT, INPUT, MonitorEnumProc, GUID, PROPERTYKEY, PROPVARIANT, GetValueProc, ReleaseProc, LASTINPUTINFO };
+  const defined = { RECT, POINT, MONITORINFOEXW, MOUSEINPUT, KEYBDINPUT, INPUT, MonitorEnumProc, EnumWindowsProc, GUID, PROPERTYKEY, PROPVARIANT, GetValueProc, ReleaseProc, LASTINPUTINFO };
   types.set(koffi, defined);
   return defined;
 }
@@ -39,9 +40,12 @@ const SRCCOPY = 0x00cc0020;
 const CAPTUREBLT = 0x40000000;
 const DPI_PMV2 = -4;
 const DPI_AWARENESS = { 0: 'unaware', 1: 'system', 2: 'per-monitor' };
-const INPUT_DESKTOP_READ = 0x0001;
+const DESKTOP_READOBJECTS = 0x0001;
+const DESKTOP_WRITEOBJECTS = 0x0080;
+const INPUT_DESKTOP_READ = DESKTOP_READOBJECTS;
 const UOI_NAME = 2;
 const ERROR_ACCESS_DENIED = 5;
+const WM_CLOSE = 0x0010;
 const WM_IME_CONTROL = 0x283, IMC_GETOPENSTATUS = 5, IMC_SETOPENSTATUS = 6, SMTO_ABORTIFHUNG = 0x2;
 const GW_HWNDNEXT = 2;
 const GW_CHILD = 5;
@@ -100,6 +104,8 @@ function createWin32(koffi) {
     ImmGetDefaultIMEWnd: imm32.func('intptr_t __stdcall ImmGetDefaultIMEWnd(intptr_t hwnd)'),
     SendMessageTimeoutW: user32.func('intptr_t __stdcall SendMessageTimeoutW(intptr_t hwnd, uint32_t msg, intptr_t wParam, intptr_t lParam, uint32_t flags, uint32_t timeout, _Out_ intptr_t *result)'),
     OpenInputDesktop: user32.func('intptr_t __stdcall OpenInputDesktop(uint32_t flags, bool inherit, uint32_t access)'),
+    OpenDesktopW: user32.func('intptr_t __stdcall OpenDesktopW(const char16_t *name, uint32_t flags, bool inherit, uint32_t access)'),
+    EnumDesktopWindows: user32.func('bool __stdcall EnumDesktopWindows(intptr_t hDesktop, CU_EnumWindowsProc *cb, intptr_t lParam)'),
     CloseDesktop: user32.func('bool __stdcall CloseDesktop(intptr_t hDesktop)'),
     GetUserObjectInformationW: user32.func('bool __stdcall GetUserObjectInformationW(intptr_t h, int index, _Out_ uint8_t *buf, uint32_t len, _Out_ uint32_t *needed)'),
     SendInput: user32.func('uint32_t __stdcall SendInput(uint32_t n, CU_INPUT *inputs, int size)'),
@@ -360,6 +366,19 @@ function createWin32(koffi) {
         const buf = Buffer.alloc(512), needed = [0];
         if (!f.GetUserObjectInformationW(h, UOI_NAME, buf, 512, needed)) return { name: null, error: lastError() };
         return { name: buf.toString('utf16le').replace(/\0.*$/s, ''), error: 0 };
+      } finally { f.CloseDesktop(h); }
+    },
+    /** Screen-saver デスクトップの見えている窓へ WM_CLOSE を送る（Microsoft の手順）。開けない・列挙できないときは posted: 0 */
+    closeScreenSaver() {
+      const h = f.OpenDesktopW('Screen-saver', 0, false, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
+      if (!h) return { opened: false, posted: 0, error: lastError() };
+      try {
+        const windows = [];
+        const cb = hwnd => { if (f.IsWindowVisible(hwnd)) windows.push(num(hwnd)); return true; };
+        if (!f.EnumDesktopWindows(h, cb, 0)) return { opened: true, enumerated: false, posted: 0, error: lastError() };
+        let posted = 0;
+        for (const hwnd of windows) if (f.PostMessageW(hwnd, WM_CLOSE, 0, 0)) posted += 1;
+        return { opened: true, enumerated: true, windows: windows.length, posted, error: 0 };
       } finally { f.CloseDesktop(h); }
     },
     /**

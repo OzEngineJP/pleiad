@@ -24,7 +24,7 @@ try {
   const review = (await organize({ action: 'createStatus', name: '確認待ち', icon: '👀' })).threadStatuses.find((s) => s.name === '確認待ち');
   const first = await invoke('channels.post', { channelId: channel.id, text: '前からあるスレッド' });
   await organize({ action: 'moveThread', threadId: first.id, statusId: doing.id });
-  const threads = async () => (await invoke('channels.threads', { channelId: channel.id, all: true, everyRoot: true })).threads;
+  const threads = async () => (await invoke('channels.threads', { channelId: channel.id, perChannel: 50, everyRoot: true })).threads;
   const rootByText = async (text) => {
     const posts = (await invoke('channels.read', { channelId: channel.id, limit: 100 })).posts;
     return posts.find((p) => p.text === text && !p.threadId) ?? null;

@@ -60,6 +60,9 @@ try {
   await list.waitFor({ state: 'hidden' });
   console.log('PASS At 360px the notifications screen fits the drawer, filters are visible, and the chats tab leaves it');
 
+  const second = notificationText + ' 2';
+  await client.runTurn({ sessionId: notificationSession, prompt: 'echo:' + second });
+  await page.locator('#thread .m.ai .body').filter({ hasText: second }).waitFor();
   const threadSearch = page.locator('dialog.toc-sheet-dialog[open]');
   const shortcut = await page.evaluate(() => /Mac/.test(navigator.platform)) ? 'Meta+f' : 'Control+f';
   const closeSidebar = page.locator('#closeSidebar');
@@ -72,6 +75,18 @@ try {
   await page.keyboard.press(shortcut);
   await threadSearch.waitFor();
   await threadSearch.locator('input').first().fill(notificationText);
+  await threadSearch.locator('.toc-row').filter({ hasText: notificationText }).first().waitFor();
+  const selected = page.locator('#thread .m:has(mark.searchhit.active)');
+  async function checkHit(index) {
+    await threadSearch.locator('.toc-count').filter({ hasText: index + ' / 2' }).waitFor();
+    await selected.filter(index === 2 ? { hasText: second } : { hasText: notificationText, hasNotText: second }).waitFor();
+    assert.ok(await threadSearch.isVisible());
+  }
+  await checkHit(1);
+  await threadSearch.locator('.toc-next').click();
+  await checkHit(2);
+  await threadSearch.locator('.toc-query').press('Enter');
+  await checkHit(1);
   await page.keyboard.press('Escape');
   await threadSearch.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => document.activeElement?.id === 'openSidebar');
@@ -80,6 +95,11 @@ try {
   await page.mouse.click(180, 30);
   await threadSearch.waitFor({ state: 'hidden' });
   console.log('PASS At 360px conversation search opens from the shortcut and closes with Escape or the backdrop');
+  await page.keyboard.press(shortcut);
+  await threadSearch.locator('.toc-row').filter({ hasText: second }).click();
+  await threadSearch.waitFor({ state: 'hidden' });
+  await selected.filter({ hasText: second }).waitFor();
+  console.log('PASS At 360px typing, Next and Enter keep search open, choosing a row closes it and selects the message');
 
   const { taskId } = await delegateChild(rig, notificationSession, { title: 'Nested search', task: 'echo:Open nested search' });
   await page.locator(`.tc-delegate[data-task-id="${taskId}"] .tc-go`).click();

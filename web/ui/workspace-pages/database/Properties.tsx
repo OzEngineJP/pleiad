@@ -1,4 +1,7 @@
+import { frameHash } from '../../../frame-routes.mjs';
+import { openExternalLink } from '../../../link-open.mjs';
 import { t } from '../../../i18n.mjs';
+import { formulaErrorMessage } from './formula-errors';
 import { useEffect, useId, useRef, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
 import { uploadAttachment } from '../editor/Attachments';
@@ -53,12 +56,38 @@ export function Person({ id, name }: { id: string; name?: string }) {
 const OptionLabel = ({ option }: { option: Option }) =>
   <SelectLabel label={option.label} color={option.color ?? 'default'} icon={option.icon} />;
 
+function UrlLink({ url, label = url }: { url: string; label?: string }) {
+  return <a href={url} target="_blank" rel="noopener noreferrer" onClick={event => {
+    event.preventDefault();
+    openExternalLink(url);
+  }}>{label}</a>;
+}
+
+/** A link opens the value. The edit button covers the remaining space without containing the links. */
+export function PropertyCell({ property, cell, titles, compact, label, numeric, onEdit }: {
+  property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean;
+  label: string; numeric?: boolean; onEdit?: (button: HTMLButtonElement) => void;
+}) {
+  const link = property.kind === 'relation' || property.kind === 'url';
+  const value = <CellValue property={property} cell={cell} titles={titles} compact={compact} link={link} />;
+  if (!onEdit) return value;
+  if (link) return <span className="workspace-db-cell workspace-db-link-cell">
+    {value}
+    <DatabaseButton aria-label={label} onClick={event => onEdit(event.currentTarget)} />
+  </span>;
+  return <DatabaseButton className="workspace-db-cell" data-number={numeric || undefined} aria-label={label}
+    onClick={event => onEdit(event.currentTarget)}>{value}</DatabaseButton>;
+}
+
 export function CellValue({ property, cell, titles, compact, link = false }: {
   property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean; link?: boolean;
 }) {
-  if (cell?.error) return <span className="workspace-db-error" title={cell.error.message}>
-    {property.kind === 'formula' ? t('workspacePages.properties.formulaError') : t('workspacePages.properties.rollupError')}<span className="workspace-db-visually-hidden"> {cell.error.message}</span>
-  </span>;
+  if (cell?.error) {
+    const message = formulaErrorMessage(cell.error.code, cell.error.message);
+    return <span className="workspace-db-error" title={message}>
+      {property.kind === 'formula' ? t('workspacePages.properties.formulaError') : t('workspacePages.properties.rollupError')}<span className="workspace-db-visually-hidden"> {message}</span>
+    </span>;
+  }
   const value = cell?.value ?? null;
   const text = displayValue(property, value, titles, compact);
   // An empty number or user says nothing (the column stays a column of figures, of faces)
@@ -74,9 +103,13 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
     {property.options.filter(option => Array.isArray(value) && value.includes(option.id))
       .map(option => <OptionLabel key={option.id} option={option} />)}
   </span>;
+  if (property.kind === 'relation' && link && Array.isArray(value)) return <span className="workspace-db-relation">
+    {value.filter(id => Object.hasOwn(titles, id)).map(id =>
+      <a key={id} href={frameHash({ area: 'pages', path: [id] })}><Icon name="relation" />{rowTitle(titles[id])}</a>)}
+  </span>;
   if (property.kind === 'relation') return <span className="workspace-db-relation"><Icon name="relation" />{text}</span>;
   if (property.kind === 'url' && link && /^https?:\/\/[^\s]+$/i.test(text)) {
-    return <a href={text} target="_blank" rel="noreferrer">{text}</a>;
+    return <UrlLink url={text} />;
   }
   if (property.kind === 'email' && link && /^[^\s@]+@[^\s@]+$/.test(text)) return <a href={'mailto:' + text}>{text}</a>;
   if (property.kind === 'phone' && link && /^[+\d][\d\s()+-]*$/.test(text)) return <a href={'tel:' + text.replace(/[\s()-]/g, '')}>{text}</a>;
@@ -97,9 +130,9 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
  */
 type ChoiceEdit = { onOptions: (options: Option[]) => Promise<unknown>; onRemove: (option: Option) => void };
 
-function ChoiceList({ options, value, multiple, onChange, label, edit, colored = false }: {
+function ChoiceList({ options, value, multiple, onChange, label, edit, colored = false, reserveClear = false }: {
   options: Option[]; value: string[]; multiple: boolean; onChange: (value: string[]) => void; label: string;
-  edit?: ChoiceEdit; colored?: boolean;
+  edit?: ChoiceEdit; colored?: boolean; reserveClear?: boolean;
 }) {
   const group = useId();
   const [search, setSearch] = useState('');
@@ -163,7 +196,7 @@ function ChoiceList({ options, value, multiple, onChange, label, edit, colored =
         label={t('workspacePages.properties.createOption', { name: text })}>{t('workspacePages.properties.createOption', { name: text })}</Action>}
       {!visible.length && !(edit && text) && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
     </div>
-    {multiple && value.length > 0 && <DatabaseButton className="workspace-db-clear" onClick={() => onChange([])}>{t('workspacePages.properties.clearAll')}</DatabaseButton>}
+    {multiple && (reserveClear || value.length > 0) && <DatabaseButton className="workspace-db-clear" disabled={!value.length} onClick={() => onChange([])}>{t('workspacePages.properties.clearAll')}</DatabaseButton>}
     {saving && <p role="status">{t('workspacePages.actions.processing')}</p>}
     {error && <p role="alert">{error}</p>}
   </div>;
@@ -207,7 +240,7 @@ function RelationInput({ client, property, value, onChange, single }: {
   if (!data) return <p role="status">{t('workspacePages.properties.relationLoading')}</p>;
   const options = data.filter(page => page.kind === 'row').map(page => ({ id: page.id, label: rowTitle(page.title) }));
   return <ChoiceList label={property.name} options={options} value={Array.isArray(value) ? value : value ? [String(value)] : []}
-    multiple={!single && property.multiple} onChange={values => onChange(single ? values[0] ?? null : values)} />;
+    multiple={!single && property.multiple} reserveClear onChange={values => onChange(single ? values[0] ?? null : values)} />;
 }
 
 function PersonInput({ property, value, onChange, autoFocus, suggestions }: {
@@ -607,7 +640,7 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
     <strong>{property.name}</strong>
     {isComputed(property) || (property.kind === 'file' && !pageId) ? <>
       <CellValue property={property} cell={cell} titles={titles} />
-      {cell?.error && <p role="alert">{cell.error.message}</p>}
+      {cell?.error && <p role="alert">{formulaErrorMessage(cell.error.code, cell.error.message)}</p>}
     </> : <EditorForm onSave={async () => {
       const next = clearing.current ? null : value;
       clearing.current = false;
@@ -618,7 +651,7 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
         : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus cell edit={edit} people={people}
           plusPeople={plusPerson ? memberQuery.data?.people ?? [] : undefined} />}
       {property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value) &&
-        <a href={value} target="_blank" rel="noreferrer">{t('workspacePages.actions.openUrl')}</a>}
+        <UrlLink url={value} label={t('workspacePages.actions.openUrl')} />}
       {property.kind !== 'boolean' && filled(cell?.value ?? null) && <DatabaseButton type="submit" formNoValidate className="workspace-db-clear"
         onClick={() => { clearing.current = true; }}>{t('workspacePages.properties.clearValue')}</DatabaseButton>}
     </EditorForm>}

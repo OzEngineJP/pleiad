@@ -36,12 +36,13 @@ export function createMainComposer(ports) {
     return item;
   }
 
-  async function loadSentMessages(shell) {
-    const { items = [] } = await ports.conversationRequests.sentMessages({ sessionId: ports.current, shell });
-    const local = recentSent.filter(r => r.shell === shell && r.sessionId === ports.current);
+  async function loadSentMessages(shell, { offset = 0, limit = 1 } = {}) {
+    const { items = [], nextOffset = null } = await ports.conversationRequests.sentMessages({ sessionId: ports.current, shell, limit, offset });
+    const local = offset === 0 ? recentSent.filter(r => r.shell === shell && r.sessionId === ports.current) : [];
     const seen = new Set();
-    return [...local, ...items].filter(r => { const key = r.text.trim(); if (!key || seen.has(key)) return false; seen.add(key); return true; })
+    const merged = [...local, ...items].filter(r => { const key = r.text.trim(); if (!key || seen.has(key)) return false; seen.add(key); return true; })
       .map(r => (r.title || r.sessionId !== ports.current ? r : { ...r, title: ports.sessions.find(s => s.id === r.sessionId)?.title ?? '' }));
+    return { items: merged, nextOffset };
   }
 
   /** 呼び出したものを欄に入れる。文中の添付の印があれば、その発言の添付も戻す（再送信と同じ。recalledAttachments） */
@@ -182,7 +183,7 @@ export function createMainComposer(ports) {
       enabled: () => inputPrefs(ports.prefs).historyRecall,
       blocked: () => chatEdit.active || ports.slashSkills.isOpen?.(),
       shell: () => ports.shellComposer.active,
-      load: ({ shell }) => loadSentMessages(shell),
+      load: options => loadSentMessages(options.shell, options),
       current: () => ports.current,
       take: () => ({ text: ports.$('prompt').value, attached: ports.attached.slice(), editing: composerEditor.snapshotEditing() }),
       restore: (draft) => { ports.attached = draft?.attached ?? []; composerEditor.restoreDraft(draft?.text ?? '', draft?.editing); ports.fitPrompt(); ports.renderAttached(); },
