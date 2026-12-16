@@ -501,6 +501,29 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       return { attachment_id: saved.id, name: saved.name };
     }, 'sharing.addAttachment', 201, () => workspaces.get(tenant) ?? primary);
   });
+  // 添付の中身をそのまま返す口（Plus の GET .../pages/{pageId}/attachments/{id}、ブラウザー版はクッキーだけで通る）。
+  // 画像（png・jpeg・webp）は種類をそのまま付けて inline、それ以外は octet-stream の保存扱い。画面の <img> はこの同じ生成元の住所を読む
+  // （ブラウザー版の CSP は img-src 'self' で、bytes から作った blob: は出せない）
+  plus.route('GET', new RegExp('^/session/tenants/[^/]+/workspaces/[^/]+/pages/[^/]+/attachments/[^/]+$'), (req, res, url) => {
+    const [, , , tenant, , workspace, , pageId, , id] = url.pathname.split('/').map(decodeURIComponent);
+    state.operations.push({ operation: 'attachment.download', pageId, id, tenant, workspace, ...via(req) });
+    if (!hasCookie(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    const found = workspaces.get(tenant) ?? primary;
+    try {
+      if (tenant !== found.tenantId || workspace !== found.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
+      const attachment = withStore(store => store.getAttachment({ id }), found);
+      if (attachment.pageId !== pageId || state.storage.trashed.has(id)) throw new WorkspaceError('NOT_FOUND', 'attachment');
+      const inline = ['image/png', 'image/jpeg', 'image/webp'].includes(attachment.mediaType);
+      res.writeHead(200, { 'content-type': inline ? attachment.mediaType : 'application/octet-stream',
+        'content-disposition': inline ? 'inline' : 'attachment', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox" });
+      return res.end(Buffer.from(attachment.bytes, 'base64'));
+    }
+    catch (error) {
+      if (error instanceof WorkspaceError) return send(res, statusOf[error.code] ?? 404, { error: { code: 'not_found', message: 'attachment' } });
+      throw error;
+    }
+  });
   // ブロックを外したことを伝える（Plus の POST .../pages/{pageId}/sharing/attachments/{id}/release）。参照を数える口:
   // どこかのページの本文（持ち主のページに限らない）がまだその添付を使っていれば、何もせず { trashed: false }。
   // どこからも使われなくなっていれば、7 日のごみ箱に入れて { trashed: true }（容量には数えない）。ごみ箱にある・知らない添付は 404。
