@@ -3,6 +3,7 @@ import { type Block, type Segment, safeMediaUrl, textSplice } from '../model';
 
 export type Highlight = { id: string; from: number; to: number };
 export type TextField = Segment & { leaf: number; element: HTMLElement };
+export type InputChange = { before: string; solo: boolean };
 
 export function offsets(field: HTMLElement, range: Range) {
   const before = range.cloneRange();
@@ -122,8 +123,11 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
   /** Co-editing: others' edits arrive while the person types, so the field is repainted whenever it differs from the page */
   live?: boolean;
-  /** `base` is the text the field showed before this input. Returns the field's text after the write when it differs (co-editing). */
-  onValue: (field: TextField, value: string, base?: string) => string | void;
+  /**
+   * `base` is the text the field showed before this input. Returns the field's text after the write when it differs (co-editing).
+   * `change`: what the person did to the field (its text just before, and whether it is a step of its own: a paste or a line break), for Ctrl+Z.
+   */
+  onValue: (field: TextField, value: string, base?: string, change?: InputChange) => string | void;
   onKey: (event: KeyboardEvent<HTMLSpanElement>, field: TextField) => void;
   onThread: (id: string, anchor: HTMLElement) => void;
 }) {
@@ -134,12 +138,14 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   const text = parts.map(part => part.text ?? '').join('');
   // the page's text the field last agreed with: what the next input is a change of
   const shown = useRef(text);
+  // what the field showed before the input being handled (the page's text lags behind the typing when it is saved later)
+  const previous = useRef(text);
   const signature = JSON.stringify([parts, highlights]);
   useLayoutEffect(() => {
     const element = node.current!;
     if (composing.current || (!live && draft.current !== null && draft.current !== text)) return;
     draft.current = null;
-    shown.current = text;
+    shown.current = previous.current = text;
     if (painting.current === signature && element.textContent === text) return;
     repaint(element, parts, highlights);
     painting.current = signature;
@@ -150,12 +156,14 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     restore(node.current, node.current.textContent?.length ?? 0);
   }, [focus]);
 
-  function changed(element: HTMLElement) {
+  function changed(element: HTMLElement, solo = false) {
     const value = element.textContent ?? '';
     draft.current = value;
-    const result = onValue({ ...target, leaf, element }, value, shown.current);
+    const before = previous.current;
+    previous.current = value;
+    const result = onValue({ ...target, leaf, element }, value, shown.current, { before, solo });
     if (typeof result !== 'string') return;
-    shown.current = draft.current = result;
+    shown.current = draft.current = previous.current = result;
     // someone else's edit came in during the typing (or the composition): show both now
     if (result !== value) {
       repaint(element, result === text ? parts : [{ type: 'text', text: result }], result === text ? highlights : []);
@@ -171,7 +179,7 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     range.deleteContents();
     range.insertNode(document.createTextNode(value));
     restore(element, from + value.length);
-    changed(element);
+    changed(element, true);
   }
 
   return <span ref={node} className="wp-editable" contentEditable={readOnly ? undefined : 'plaintext-only'} role={readOnly ? undefined : 'textbox'}
