@@ -186,7 +186,8 @@ export function createPagesArea(options: PagesAreaOptions): {
     useEffect(() => {
       if (active === false) return;
       function keys(event: globalThis.KeyboardEvent) {
-        if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+        // The editor answers Ctrl+K with a selection first (the link window); the search window is for what it left alone.
+        if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
         const key = event.key.toLowerCase();
         if (key !== 'k' && key !== 'p') return;
         const selection = window.getSelection();
