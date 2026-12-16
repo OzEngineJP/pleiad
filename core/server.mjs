@@ -100,7 +100,7 @@ import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
-  validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens } from './compaction-settings.mjs';
+  validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens, botContextLimit } from './compaction-settings.mjs';
 import { PLUS_BACKEND_ID, agentOf, agentShortName, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
@@ -6251,11 +6251,11 @@ function effectiveCompaction(prefs) {
 }
 
 /**
- * 会話の「ここまで育ったら区切る」線（トークン）。bot は選んだ線 − 5 万（選んでいなければ設定の 15 万。既定の線 20 万と同じ）、
+ * 会話の「ここまで育ったら区切る」線（トークン）。bot（ルーティンを含む）は選んだ線 − 5 万（選んでいなければ BOT_REBUILD_TOKENS の 20 万。既定の線 25 万と同じ）、
  * ほかの会話は設定の値（選んだ線は CLI の自動圧縮だけに渡し、放置の圧縮の線は変えない）
  */
 function compactionMinTokens(meta) {
-  return meta?.bot ? botRebuildTokens(compactionSettings, meta.contextLimit) : compactionSettings.minTokens;
+  return meta?.bot ? botRebuildTokens(meta.contextLimit) : compactionSettings.minTokens;
 }
 
 /** この PC で効く自動圧縮の設定を入れ替える。save があれば、入れ替えてから保存し、失敗したら元に戻す */
@@ -12881,9 +12881,11 @@ async function beginTurn(ctx) {
   // 実行の予算（Issue #583。core/execution-budget.mjs）。このターンの始めの 1 行と、道具の結果の末尾の経過の 1 行の元。
   // 圧縮のターンには付けない。ターンごとに変わる値なので system prompt には入れず、ターンの始めの notes に入れる
   if (!hooks.compact) {
+    // bot・ルーティンの行は、CLI へ渡す窓（compactLimit。Claude は線 + 33,000）ではなく、利用者に見える線（安全網の位置）と組み立て直しの位置で書く
+    const botLine = sessionMeta?.bot ? { compactAt: botContextLimit(sessionMeta.contextLimit), rebuildAt: botRebuildTokens(sessionMeta.contextLimit) } : { compactAt: compactLimit };
     turn.executionBudget = executionBudget({
       kind: sessionMeta?.bot?.routineId ? 'routine' : sessionMeta?.bot ? 'bot' : delegatedChild ? 'child' : 'conversation',
-      startedAtMs: turn.startedAtMs, compactAt: compactLimit,
+      startedAtMs: turn.startedAtMs, ...botLine,
       // 委譲の子の期限と速さは、依頼元が pleiad_delegate で渡したときだけ記録にある（無ければ期限なし・資源を使ってよい）
       deadlineAtMs: delegatedChild ? sessionMeta.delegation.deadlineAtMs : null,
       pace: delegatedChild ? sessionMeta.delegation.pace : 'free',
@@ -13017,7 +13019,7 @@ async function beginTurn(ctx) {
  * ターンの自動圧縮の設定。Claude は窓、Codex と Grok は閾値（トークン数）を受け取る。
  * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
  * 使った閾値と内訳をタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）。
- * bot: 閾値 = minTokens + 5 万（botCompactPlan。ターンの途中で育ちすぎたときの安全網）
+ * bot: 閾値 = 組み立て直しの位置（BOT_REBUILD_TOKENS）+ 5 万（botCompactPlan。ターンの途中で育ちすぎたときの安全網）
  */
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
@@ -13025,9 +13027,9 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : null;
   const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
-  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。
+  // bot は固定の部分を測らず、組み立て直しの閾値（BOT_REBUILD_TOKENS）の上の安全網（botCompactPlan）を付ける。
   // 線を選んだ bot の CLI の線は「選んだ線」そのもの（chosen）。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。
-  // 安全網の式（minTokens + 5 万）に通すと、7 万の床のせいで 70k・100k を選んでも 153k になる。自動圧縮が全体でオフなら付けないのは今までどおり
+  // 安全網の式（組み立て直しの位置 + 5 万）に通すと、7 万の床のせいで 70k・100k を選んでも 153k になる。自動圧縮が全体でオフなら付けないのは今までどおり
   if (!meta.delegation) {
     if (meta.bot) return line ? (compactionSettings.enabled ? chosen : null) : limitOf(botCompactPlan(compactionSettings, process.env, backend));
     return chosen;

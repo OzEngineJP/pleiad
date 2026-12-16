@@ -513,7 +513,7 @@ function CandidatePickerPopover({
   const { stops, def, current: stopCurrent } = effortStops(finalEfforts, effort.value ?? '');
   const effortAt = stops.indexOf(stopCurrent);
 
-  /** 候補ごとの自動圧縮の線。bot の既定は 200k、委譲は「自動」（選んだ候補だけが入る） */
+  /** 候補ごとの自動圧縮の線。bot の既定は 250k、委譲は「自動」（選んだ候補だけが入る） */
   const savedContext = (data.settings.contexts?.[tier]?.[id] ?? null) as number | null;
   const agent = agentOf(backend);
   const context: Loose = contextTarget({ kind: contextKind, key: `${contextKind}:${tier}:${adding ? 'new' : id}`,

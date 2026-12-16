@@ -1,6 +1,6 @@
 // bot に選んだ自動圧縮の線（コンテキスト）は、CLI へ渡る窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW = 線 + 33,000）に「選んだ線そのもの」として届く。
 // 組み立て直しの線（線 − 5 万・下限 7 万）を安全網の式に通すと、7 万の床のせいで 15 万未満の線が 15.3 万の窓になってしまう（選んだより遅く圧縮する）。
-// 選んでいない bot は、今までの値（minTokens + 5 万 = 20 万 → 窓 233,000）のまま。実サーバー + fake バックエンド（LLM は呼ばない）。
+// 選んでいない bot は、既定の値（組み立て直し 20 万 + 5 万 = 25 万 → 窓 283,000）。実サーバー + fake バックエンド（LLM は呼ばない）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 
 export const name = 'server-context-limit-bot';
-export const title = 'bot の自動圧縮の線: 70k・100k・150k・200k は選んだ線 + 33,000 の窓で届く・選んでいなければ今までの 233,000';
+export const title = 'bot の自動圧縮の線: 70k・100k・150k・200k は選んだ線 + 33,000 の窓で届く・選んでいなければ既定の 283,000';
 
 const VARIABLE = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 
@@ -51,7 +51,7 @@ export default async function (t) {
       return /compactWindow:(\w+)/.exec(post.text)[1];
     };
 
-    t.ok('線を選んでいない bot は今までの値（minTokens 15 万 + 5 万 = 20 万 → 窓 233000）', await windowOf() === '233000');
+    t.ok('線を選んでいない bot は既定の値（組み立て直し 20 万 + 5 万 = 25 万 → 窓 283000）', await windowOf() === '283000');
     for (const [line, expected] of [[70_000, '103000'], [100_000, '133000'], [150_000, '183000'], [200_000, '233000'], [123_457, '156457']]) {
       await saveLine(line);
       const got = await windowOf();
@@ -65,7 +65,7 @@ export default async function (t) {
     await setModelTokens(1_000_000);
     t.ok('長いモデルへ戻せば、保存した線がまた効く', await windowOf() === '333000');
     await saveLine(null);
-    t.ok('線を外せば、また今までの値に戻る', await windowOf() === '233000');
+    t.ok('線を外せば、また既定の値に戻る', await windowOf() === '283000');
   } finally {
     c.close(); await server.stop(); await cleanupTestHolder(dataDir); await fs.rm(scratch, { recursive: true, force: true });
   }

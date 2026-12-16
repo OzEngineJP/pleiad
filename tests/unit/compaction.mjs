@@ -154,10 +154,10 @@ export default async function (t) {
     && plan({ delegatedHeadroom: 0 }, { tokens: 71000, source: 'own' })?.threshold === 171000
     && plan({}, { tokens: 71000, source: 'own' }, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null);
 
-  // bot の安全網: 固定の部分に依らず minTokens + 5 万（既定 20 万）。組み立て直しの設定に依らず付く
+  // bot の安全網: 固定の部分・minTokens（普通の会話の離れた後の線）に依らず、組み立て直しの線 20 万 + 5 万 = 25 万
   const bot = (settings, env = {}) => botCompactPlan(normalizeCompactionSettings(settings), env);
-  t.ok('bot の窓は minTokens + 5 万（既定 15 万 → 閾値 20 万・窓 233000）', bot({})?.threshold === 200000 && bot({})?.window === 233000);
-  t.ok('bot の閾値は渡された minTokens に追従する。設定からは変えられず、送った数は無視する', botCompactPlan({ enabled: true, minTokens: 100000 }, {})?.threshold === 150000 && bot({ minTokens: 100000 })?.threshold === 200000);
+  t.ok('bot の窓は組み立て直しの線 + 5 万（既定 20 万 → 閾値 25 万・窓 283000）', bot({})?.threshold === 250000 && bot({})?.window === 283000);
+  t.ok('bot の閾値は minTokens（普通の会話の線）に追従しない。設定からは変えられず、送った数は無視する', botCompactPlan({ enabled: true, minTokens: 100000 }, {})?.threshold === 250000 && bot({ minTokens: 100000 })?.threshold === 250000);
   t.ok('自動圧縮が全体でオフ・利用者の環境変数があれば bot にも付けない',
     bot({ enabled: false }) === null && bot({}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null);
 
