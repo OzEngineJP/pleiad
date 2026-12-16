@@ -201,7 +201,7 @@ export function beatPrompt({ bot, locale, now, manual = false, tasks = [], shown
   const persona = clip(bot.persona, PULSE_PERSONA_CHARS);
   const lines = [
     '<pleiad-pulse>',
-    `You are checking the activity and pending tasks of the bot "${bot.name}" (a character in a chat app). This is a heartbeat: you are called every few minutes, whether or not anything happened. Do not use tools. Reply with ONE JSON object and nothing else.`,
+    `You are checking the activity and pending tasks of the bot "${bot.name}" (a character in a chat app). This is a heartbeat: you are called every few minutes, whether or not anything happened. Do not use tools. Reply with one JSON object and nothing else, because code parses your reply.`,
     ...(persona ? [`Who "${bot.name}" is (persona, first part): ${persona}`] : []),
     `{"do":"none|note|act|sleep","summary":"1-2 lines in ${locale === 'en' ? 'English' : 'Japanese'} summarizing observed events, completed actions or pending tasks (may be empty)","refs":["earlier line (seq) or loop id this continues"],"loops":[{"op":"add|update|resolve|drop","id":"...","text":"...","wakeOn":"thread:<id> | word:<word> | a time","due":"time","taskId":"listed delegation id (optional)","sourcePostId":"post id of the evidence for this task (optional)"}],"handoff":{"why":"why the smart model should wake up and look/talk","where":"thread id (optional; without it the smart model starts in your DM with the owner)"}}`,
     'do=none: nothing to do now. note: add a brief activity summary. act: ask the smart model to check or talk (handoff.why is required; it can still stay silent). sleep: rest longer than usual (the code decides when to check again).',
