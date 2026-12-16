@@ -44,11 +44,13 @@ export function companiesFromTable({ tiers = DEFAULTS.tiers, guides = loadGuides
 }
 
 /** 各エージェントの今の版。取れなければ null（その場合は期限だけで決める） */
+// Pleiad が実際に使うのは同梱のもの（手元に入っている CLI ではない）。同梱があれば CLI の版には頼らない
+const BUNDLED = { 'pleiad-agent': ['pleiad-agent'], claude: ['@anthropic-ai', 'claude-agent-sdk'] };
+
 export function currentVersion(backend, { root }) {
   try {
-    if (backend === 'pleiad-agent') {
-      return JSON.parse(fs.readFileSync(path.join(root, 'node_modules', 'pleiad-agent', 'package.json'), 'utf8')).version ?? null;
-    }
+    const pkg = BUNDLED[backend];
+    if (pkg) return JSON.parse(fs.readFileSync(path.join(root, 'node_modules', ...pkg, 'package.json'), 'utf8')).version ?? null;
     return null;
   } catch { return null; }
 }
@@ -65,7 +67,7 @@ async function cliVersion(backend) {
 
 export async function detectVersions(backends, { root }) {
   const versions = {};
-  for (const b of backends) versions[b] = currentVersion(b, { root }) ?? await cliVersion(b);
+  for (const b of backends) versions[b] = currentVersion(b, { root }) ?? (BUNDLED[b] ? null : await cliVersion(b));
   return versions;
 }
 
@@ -95,7 +97,7 @@ export function buildPlan({ root, versions, state = {}, now = Date.now(), tiers 
     if (!c.guides?.length) return { ...base, audit: false, skip: 'no-guide' };
     if (!snapshots.length) return { ...base, audit: false, skip: 'no-snapshot' };
     if (reason === 'fresh') return { ...base, audit: false, skip: 'not-due' };
-    const guideLines = c.guides.map((g) => (g.kind === 'skill' ? `- Claude Code の公式の skill: ${g.ref}（起動して手順に従う）` : `- ${g.ref}`)).join('\n');
+    const guideLines = c.guides.map((g) => (g.kind === 'skill' ? `- Claude Code の公式の skill: ${g.ref}（起動して手順に従う。skill として起動できない場合は、skill の本文のファイルを読んで同じ観点で監査する。読めなかったら guidesUnread に理由を書く）` : `- ${g.ref}`)).join('\n');
     const prompt = fill(template, { label: c.label, company: c.id, root, guides: guideLines, snapshots: snapshots.map((f) => `- ${f}`).join('\n'), code: code.map((f) => `- ${f}`).join('\n') });
     return { ...base, audit: true, snapshots, code, guides: c.guides, prompt };
   });

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildPlan, companiesFromTable, composeIssue, diffFindings, dueReason, extractData, guardProblems, loadGuides, recordState, tableBackends } from '../../scripts/harness-audit.mjs';
+import { buildPlan, companiesFromTable, composeIssue, currentVersion, diffFindings, dueReason, extractData, guardProblems, loadGuides, recordState, tableBackends } from '../../scripts/harness-audit.mjs';
 
 export const name = 'harness-audit';
 export const title = '会社ごとの公式の指針の監査: 会社は振り分けの表から導く・版か期限で対象を決める・前回との差を Issue にする・出す前に検査する';
@@ -46,6 +46,12 @@ export default async function (t) {
       const claude = plan.companies.find((c) => c.company === 'anthropic');
       t.ok('写しのある会社は監査の対象で、依頼文に写し・指針・作業場所が入る', claude.audit && claude.prompt.includes('tests/instruction-snapshots/ja/claude.txt') && claude.prompt.includes('harness-audit') && claude.prompt.includes(root));
       t.ok('依頼文に未置換の {{…}} が残らない', !/\{\{\w+\}\}/.test(claude.prompt));
+      t.ok('Anthropic の依頼文に、skill を起動できないときの代わりの読み方と guidesUnread への書き方がある', claude.prompt.includes('起動できない場合') && claude.prompt.includes('skill の本文のファイル') && claude.prompt.includes('guidesUnread に理由'));
+      // claude の版は手元の CLI ではなく、同梱の SDK の package.json から読む
+      fs.mkdirSync(path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk/package.json'), JSON.stringify({ version: '9.8.7' }));
+      t.ok('claude の版は同梱の SDK の package.json の version', currentVersion('claude', { root }) === '9.8.7');
+      t.ok('SDK が無ければ null（手元の CLI の版には替えない）', currentVersion('claude', { root: path.join(root, 'none') }) === null);
       const openai = plan.companies.find((c) => c.company === 'openai');
       t.ok('写しの無い会社は飛ばして理由を出す', !openai.audit && openai.skip === 'no-snapshot');
       t.ok('due は監査する会社の数', plan.due === 1);
