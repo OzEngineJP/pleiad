@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { defineOp } from './registry.mjs';
 import { createReadMarks } from '../read-marks.mjs';
 import { channelFilter, viewerUid } from './channels.mjs';
+import { REPORT_CATEGORIES } from '../notifications.mjs';
 
 const D = (id, key) => `agent:ops.notifications.${id}.${key}`;
 
@@ -37,7 +38,9 @@ const target = z.object({
   channelId: z.string().optional(), threadId: z.string().optional(), postId: z.string().optional(),
 });
 const item = z.object({
-  id: z.string(), seq: z.number().int(), kind: z.enum(['wait', 'failed', 'done', 'mention', 'call']), at: z.number(), unread: z.boolean(),
+  id: z.string(), seq: z.number().int(), kind: z.enum(['wait', 'failed', 'done', 'mention', 'call', 'report']), at: z.number(), unread: z.boolean(),
+  // 無人の実行の問題報告だけ（kind: 'report'）。種類と、ルーティンの実行から出たときのその実行
+  problem: z.enum(REPORT_CATEGORIES).optional(), routineId: z.string().optional(), runId: z.string().optional(),
   resolvedAt: z.number().optional(), outcome: z.string().optional(), target,
   actor: z.object({ kind: z.string(), name: z.string(), icon: z.string().optional() }).optional(),
   ask: z.string().optional(), title: z.string().optional(), channelName: z.string().optional(), threadTitle: z.string().optional(),
@@ -121,6 +124,32 @@ export const notificationOps = [
     output: z.object({ dismissed: z.boolean() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'dismiss'] } },
     handler: async (ctx, { id }) => ({ dismissed: Boolean(await inboxOf(ctx).dismiss?.(id)) }),
+  }),
+
+  // 無人の実行（ルーティン・ボット・委譲された子）が、環境や道具の問題に当たったことを種類付きで受信箱に残す。
+  // 同じ問題（同じ種類・同じ要約・同じ実行か会話）の繰り返しは 1 行にまとめ、回数だけ増やす。ルーティンの実行中なら、その実行の投稿（スレッド）に結ぶ
+  defineOp({
+    id: 'notifications.report',
+    summary: 'agent:ops.notifications.report.summary',
+    risk: 'write',
+    riskReason: 'Adds one line to your notification inbox (or raises the count on the line for the same problem). It changes nothing else: no conversation, post or setting is touched, and nothing is sent outside the app',
+    input: z.object({
+      category: z.enum(REPORT_CATEGORIES).describe(D('report', 'category')),
+      summary: z.string().min(1).max(500).describe(D('report', 'summary')),
+    }),
+    output: z.object({ id: z.string(), count: z.number().int(), merged: z.boolean() }),
+    surfaces: { ui: false, mcp: 'catalog', cli: { path: ['notifications', 'report'] } },
+    handler: async (ctx, { category, summary }) => {
+      const sessionId = ctx.principal?.by === 'agent' ? ctx.actor?.sessionId ?? null : null;
+      const run = sessionId ? ctx.routines?.runOf?.(sessionId) ?? null : null;
+      const row = await inboxOf(ctx).report({
+        category, summary, sessionId,
+        scope: run?.runId ?? sessionId,
+        ...(run ? { channelId: run.channelId, threadId: run.postId, routineId: run.routineId, runId: run.runId } : {}),
+      });
+      const count = Number.isFinite(row?.count) ? row.count : 1;
+      return { id: row?.id ?? '', count, merged: count > 1 };
+    },
   }),
 
   defineOp({

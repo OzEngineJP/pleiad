@@ -483,6 +483,8 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
 
     /** 画面・診断用: 今走っているか */
     isRunning: (routineId) => runner.isRunning(routineId),
+    /** 走っている実行の会話なら、その実行の記録（runner.runOf） */
+    runOf: (sessionId) => runner.runOf(sessionId),
   };
   if (bots.withActivity) {
     for (const name of ['create', 'update', 'resume']) {
