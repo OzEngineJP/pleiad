@@ -168,7 +168,8 @@ export default async function (t) {
       JSON.stringify(mac.strategy?.matrix?.arch) === JSON.stringify(['x64', 'arm64']) && mac.strategy['fail-fast'] === true && mac.env.PLY_MAC_ARCH === '${{ matrix.arch }}');
     t.ok('書く権限は publish だけ。統合試験はソースと実行履歴の読み取りだけ', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) && JSON.stringify(integration.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) && [sourceJob, windows, mac].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
     t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・全統合試験は秘密を使わない（release の環境も持たない）', [sourceJob, integration].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');
-    t.ok('publish が使う秘密は、タグを作る App の鍵（PLY_AUTO_RELEASE_APP_PRIVATE_KEY）だけ', [...JSON.stringify(publishJob).matchAll(/secrets\.[A-Z0-9_]+/g)].map(m => m[0]).every(n => n === 'secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY'));
+    t.ok('publish が使う秘密は、タグを作る App の鍵（PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY）だけ', [...JSON.stringify(publishJob).matchAll(/secrets\.[A-Z0-9_]+/g)].map(m => m[0]).every(n => n === 'secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY'));
+    t.ok('publish は release の環境だけから新名の鍵（PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY）を読み、旧名（PLY_）の秘密は読まない', publishJob.environment === 'release' && !/secrets\.PLY_/.test(JSON.stringify(rel)) && JSON.stringify(publishJob).includes('secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY'));
     t.ok('サイトの組み直しは publish だけを待ち、権限を何も持たず、checkout しない', siteRebuild?.needs === 'publish' && JSON.stringify(siteRebuild.permissions) === '{}' && !siteRebuild.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout')), JSON.stringify(siteRebuild));
     t.ok('サイトの組み直しが使う秘密は CF_SITE_DEPLOY_HOOK だけ（publish と同じ release の環境）', JSON.stringify(JSON.stringify(siteRebuild).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.CF_SITE_DEPLOY_HOOK']) && siteRebuild.environment === publishJob.environment, JSON.stringify(siteRebuild?.environment));
     const pubSteps = publishJob.steps;
@@ -311,7 +312,7 @@ export default async function (t) {
     const appUsers = Object.entries(rel.jobs).flatMap(([id, job]) => (job.steps ?? []).filter(st => /PLY_AUTO_RELEASE_APP|app-token|RELEASE_TAG_TOKEN/.test(JSON.stringify(st))).map(st => `${id}/${st.name ?? st.id}`)).sort();
     t.ok('先行版のタグは publish の App のトークンだけで作る（auto のときだけ・contents: write だけ・SHA 固定）。トークンを受けるのは publish-guard の 1 step だけで、Release の作成・draft の掃除は GITHUB_TOKEN',
       appStep?.if === "env.RELEASE_MODE == 'auto'" && /^actions\/create-github-app-token@[0-9a-f]{40}( |$)/.test(String(appStep.uses))
-      && appStep.with?.['client-id'] === '${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}' && appStep.with?.['private-key'] === '${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}' && appStep.with?.['permission-contents'] === 'write'
+      && appStep.with?.['client-id'] === '${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}' && appStep.with?.['private-key'] === '${{ secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY }}' && appStep.with?.['permission-contents'] === 'write'
       && Object.keys(appStep.with).sort().join() === 'client-id,permission-contents,private-key'
       && publishJob.environment === 'release' && publishJob.steps.findIndex(st => st.id === 'app-token') < guardIdx
       && publishJob.steps[guardIdx].env?.RELEASE_TAG_TOKEN === '${{ steps.app-token.outputs.token }}' && publishJob.steps[guardIdx].env?.GITHUB_TOKEN === '${{ github.token }}'
