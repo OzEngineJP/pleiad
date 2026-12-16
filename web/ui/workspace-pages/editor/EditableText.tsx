@@ -50,13 +50,20 @@ function markedText(part: Block, value: string, thread?: string) {
   let node: Node = document.createTextNode(value);
   for (const { type, attrs } of part.marks ?? []) {
     const tag = ({ bold: 'strong', strong: 'strong', italic: 'em', em: 'em',
-      code: 'code', underline: 'u', strike: 's', mention: 'span', link: 'a' } as Record<string, string>)[type];
+      code: 'code', underline: 'u', strike: 's', mention: 'span', page: 'span', link: 'a' } as Record<string, string>)[type];
     if (!tag) continue;
     const element = document.createElement(tag);
     if (type === 'mention') element.className = 'wp-mention';
     if (type === 'link') {
       const href = safeTextLink(attrs?.href);
       if (href) element.setAttribute('href', href);
+      element.setAttribute('tabindex', '-1');
+      element.className = 'wp-link';
+    }
+    if (type === 'page') {
+      element.className = 'wp-page-ref';
+      element.setAttribute('data-wp-page', attrs?.pageId ?? '');
+      element.setAttribute('contenteditable', 'false');
       element.setAttribute('tabindex', '-1');
     }
     element.append(node);
@@ -119,7 +126,7 @@ function repaint(element: HTMLElement, parts: Block[], highlights: Highlight[]) 
   }
 }
 
-export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread, onLink, onUrl }: {
+export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread, onPage, onLink, onUrl }: {
   target: Segment; leaf: number; parts: Block[]; highlights: Highlight[]; label: string; placeholder?: string;
   focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
   /** Co-editing: others' edits arrive while the person types, so the field is repainted whenever it differs from the page */
@@ -132,6 +139,8 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   onValue: (field: TextField, value: string, base?: string, change?: InputChange) => string | void;
   onKey: (event: KeyboardEvent<HTMLSpanElement>, field: TextField) => void;
   onThread: (id: string, anchor: HTMLElement) => void;
+  /** A page reference in the text was clicked */
+  onPage?: (pageId: string, anchor: HTMLElement) => void;
   /** A link in the text was clicked (its href as saved) */
   onLink: (href: string) => void;
   /** An address was pasted: `length` characters from `at` in the field are to be that link */
@@ -149,7 +158,8 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   const signature = JSON.stringify([parts, highlights]);
   useLayoutEffect(() => {
     const element = node.current!;
-    if (composing.current || (!live && draft.current !== null && draft.current !== text)) return;
+    // (a field the editor itself rewrote, such as a pasted link, no longer shows the draft: it takes the page's text)
+    if (composing.current || (!live && draft.current !== null && draft.current !== text && element.textContent === draft.current)) return;
     draft.current = null;
     shown.current = previous.current = text;
     if (painting.current === signature && element.textContent === text) return;
@@ -168,6 +178,9 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     const before = previous.current;
     previous.current = value;
     const result = onValue({ ...target, leaf, element }, value, shown.current, { before, solo: solo || pasted, pasted });
+    // the handler rewrote the field itself (a Markdown mark turned into formatting): the field now agrees with that text
+    const rewritten = element.textContent ?? '';
+    if (rewritten !== value) { shown.current = draft.current = previous.current = rewritten; painting.current = null; return; }
     if (typeof result !== 'string') return;
     shown.current = draft.current = previous.current = result;
     // someone else's edit came in during the typing (or the composition): show both now
@@ -234,6 +247,8 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
         return;
       }
       const marker = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-comment]');
-      if (marker?.dataset.wpComment && window.getSelection()?.isCollapsed) onThread(marker.dataset.wpComment, marker);
+      if (marker?.dataset.wpComment && window.getSelection()?.isCollapsed) return onThread(marker.dataset.wpComment, marker);
+      const reference = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-page]');
+      if (reference?.dataset.wpPage && window.getSelection()?.isCollapsed) onPage?.(reference.dataset.wpPage, reference);
     }} />;
 }
