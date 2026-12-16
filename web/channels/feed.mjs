@@ -692,18 +692,23 @@ export function createFeed(host) {
     if (!boardOn() || boardBusy || boardNext == null) return;
     if (target.scrollHeight - target.scrollTop - target.clientHeight < 80) void loadRows(boardNext);
   }, true);
-  async function loadRows(offset = 0) {
+  async function loadRows(offset = 0, activeOnly = false) {
     clearTimeout(rowsTimer);
+    rowsTimer = null;
+    if (activeOnly && (!S.ready || boardOn() || root.hidden)) return;
     if (!['channel', 'direct'].includes(S.channel?.kind)) { S.rows = new Map(); return; }
-    const seq = S.seq, mine = ++rowsSeq;
+    const seq = S.seq;
+    let mine;
     try {
       const cards = boardOn();
       const perChannel = Math.min(50, Math.ceil((board.el.clientHeight || window.innerHeight) / 76) + 2);
       const rootIds = S.posts.filter(p => {
+        if (activeOnly && !S.threads[p.id]?.live) return false;
         const rect = postEls.get(p.id)?.getBoundingClientRect();
         return rect && rect.bottom >= -100 && rect.top <= window.innerHeight + 100;
       }).map(p => p.id).slice(0, 100);
       if (!cards && !rootIds.length) return;
+      mine = ++rowsSeq;
       boardBusy = true;
       const got = await host.invoke('channels.threads', { channelId: S.id, everyRoot: true,
         ...(cards ? { perChannel, offset } : { rootIds }) });
@@ -1400,7 +1405,12 @@ export function createFeed(host) {
     sessionsChanged: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
     nextSettings: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
     channelRead(ev) {
-      if (!isHere(ev.channelId) || !ev.threadId) return;
+      if (!isHere(ev.channelId)) return;
+      if (!ev.threadId) {
+        // 終了の知らせを取りこぼした場合に備え、画面内でまだ動いているスレッドの要約だけを確かめる。
+        if (S.ready && !boardOn() && !boardBusy && !rowsTimer) rowsTimer = setTimeout(() => void loadRows(0, true), 400);
+        return;
+      }
       const row = S.rows.get(ev.threadId);
       if (!row?.unread || row.lastAt > ev.readAt) return;
       S.rows.set(ev.threadId, { ...row, unread: false });
