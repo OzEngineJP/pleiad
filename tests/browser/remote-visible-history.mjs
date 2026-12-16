@@ -10,6 +10,7 @@ import '../lib/source-read-guard.cjs';
 //      画面に出す行の見出し・状態・origin は読んでよい（一覧の子の行は畳まずに親の下に出る。ページの親の子は先頭
 //      CHILD_ROWS_PER_PARENT 件、読み込んだ最後の子の行が巻いて見えたら次の分）。発言（本文）とページの外の親の子は読まない。
 //   直す前のコードで落ちることを 1 回確かめてから入れる（待ちを外した写しで流すと、どの検査が効くかが分かる）。
+import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -111,7 +112,7 @@ async function seed(data, cwd) {
       task: title, manager: 'ply', status: 'completed', notification: 'sent', cwd, createdAt: now - index, updatedAt: now - index };
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
     if (pages && index === 1) {
-      for (let i = 1; i < 60; i++) messages.push({ ...messages[0], role: i % 2 ? 'assistant' : 'user', uuid: randomUUID(), text: 'active ' + i });
+      for (let i = 1; i < 20; i++) messages.push({ ...messages[0], role: i % 2 ? 'assistant' : 'user', uuid: randomUUID(), text: 'active ' + i });
     }
     if (pages && index === 2) {
       for (let i = 1; i < 2400; i++) messages.push({ ...messages[0], role: i % 2 ? 'user' : 'assistant', uuid: randomUUID(), text: longChatText(i) });
@@ -130,10 +131,23 @@ async function seed(data, cwd) {
   });
   if (pages) {
     const at = new Date(now).toISOString();
+    const chunk = (name, bytes) => {
+      const result = Buffer.alloc(12 + bytes.length);
+      result.writeUInt32BE(bytes.length);
+      result.write(name, 4);
+      bytes.copy(result, 8);
+      result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4);
+      return result;
+    };
+    const image = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      chunk('IHDR', Buffer.from('000004b00000012c0800000000', 'hex')), // 1200 × 300
+      chunk('IDAT', deflateSync(Buffer.alloc(1201 * 300))), chunk('IEND', Buffer.alloc(0)),
+    ]);
     const presents = [
       { kind: 'html', at, content: '<p>' + 'a'.repeat(5000) + '</p>' },
       { kind: 'visualization', at, content: '<p>' + 'b'.repeat(5000) + '</p>' },
-      { kind: 'image', at, dataUri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' },
+      { kind: 'image', at, dataUri: 'data:image/png;base64,' + image.toString('base64') },
     ];
     await fs.writeFile(path.join(data, 'conversations', ids.archive[0] + '.json'), JSON.stringify({ messages: [], presents }));
   }
@@ -446,7 +460,7 @@ async function run() {
       assert.equal(back[1], before[1]);
       assert.ok(Math.abs(back[3] - before[3]) <= 2);
       await page.goto(proxy.url + '#pleiad/chats/' + ids[1]);
-      await page.getByText('active 59', { exact: true }).first().waitFor();
+      await page.getByText('active 19', { exact: true }).first().waitFor();
       const script = path.join(data, 'page-steps.json');
       await fs.writeFile(script, JSON.stringify({ steps: [
         { tool: 'Read', ms: 2500 }, { text: 'during-window' },
@@ -467,6 +481,40 @@ async function run() {
       await page.getByText('after-latest', { exact: true }).first().waitFor();
       await assertEventually(async () => page.locator('#log').evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop < 3), () => 'follow');
       console.log('live window and follow passed');
+      await fs.writeFile(script, JSON.stringify({ steps: [
+        { tool: 'Read', ms: 2500 }, { tool: 'Edit', ask: true, input: { file_path: 'gate.txt' }, ms: 6000 },
+        { text: 'after-scroll' },
+      ] }));
+      await client.cmd('sendMessage', { sessionId: ids[1], messageId: randomUUID(), prompt: 'steps:@' + script });
+      await page.keyboard.press('Control+f');
+      await page.locator('.toc-query:visible').fill('');
+      await page.locator('.toc-row', { hasText: 'active 2' }).first().click();
+      await page.keyboard.press('Escape');
+      await page.locator('#thread [data-key="m:2"]').waitFor();
+      const approve = page.locator(':is(.mw[data-key^="perm:"], .tc-appr) .btn-primary:visible').first();
+      await approve.waitFor();
+      assert.equal(await page.locator('#thread [data-key="m:19"]').count(), 0);
+      await approve.click();
+      let position;
+      const down = await capture.scope(async scene => {
+        await assertEventually(async () => {
+          if (scene.requests.some(r => r.reply?.data?.stream)) return true;
+          position = await page.locator('#log').evaluate(log => {
+            log.scrollTop = log.scrollHeight;
+            log.dispatchEvent(new WheelEvent('wheel', { deltaY: 60 }));
+            return log.scrollTop;
+          });
+          return false;
+        }, () => 'scroll to stream');
+      });
+      const pagesRead = down.requests.filter(r => r.name === 'loadSession');
+      console.log('down', pagesRead.map(r => [r.reply?.data?.base, r.reply?.data?.next]));
+      assert.ok(pagesRead.length && pagesRead.every(r => r.args.older?.after));
+      assert.ok(pagesRead.at(-1).reply.data.stream);
+      await page.locator('#thread .tc').last().waitFor();
+      assert.ok(Math.abs(await page.locator('#log').evaluate(log => log.scrollTop) - position) < 3);
+      await page.locator('#thread [data-key="m:2"]').waitFor();
+      await page.getByText('after-scroll', { exact: true }).first().waitFor();
       let release;
       const gate = new Promise(resolve => { release = resolve; });
       await page.route('**/present-body?*', async route => { await gate; await route.continue(); });
@@ -486,7 +534,19 @@ async function run() {
       await page.locator('#thread .visualize-frame').waitFor();
       await pause(400); // wait: include the embedded frame's height notification
       console.log('loaded', await sizes());
-      assert.deepEqual(await sizes(), pending);
+      const loaded = await sizes();
+      assert.equal(loaded[0], pending[0]);
+      assert.ok(loaded[1] > 600);
+      assert.equal(loaded[2], pending[2]);
+      assert.ok(await page.locator('#thread .present-image img').evaluate(img =>
+        img.naturalWidth === 1200 && img.width <= img.parentElement.clientWidth && img.width <= window.innerWidth));
+      await go(ids[0]);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      await go(ids.archive[0]);
+      await cards.nth(1).waitFor();
+      await assertEventually(async () => cards.nth(1).evaluate(node =>
+        parseFloat(node.style.getPropertyValue('--measured-height')) > 600), () => 'reserved visualization height');
+      assert.equal((await sizes())[1], loaded[1]);
       await go(ids[0]);
       await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
       await measure('child', async () => {

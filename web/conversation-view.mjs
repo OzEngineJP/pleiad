@@ -201,6 +201,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     atBottom: () => atBottom(),
     placeRow: (node, key) => append(node, key),
     resetLiveTurn: () => liveTurn.resetLiveTurn(),
+    resumeStream(data, events) {
+      initialMessageId = data.initialMessageId;
+      for (const event of data.stream?.events ?? []) apply(event, true);
+      for (const event of events) apply(event, true);
+      liveTurn.flushStream();
+    },
     spine: hooks.spine,
     relayoutBranches: () => relayoutBranches(),
     placeJunctions: hooks.placeJunctions,
@@ -531,6 +537,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     appendThinking, closeThink, endStream, appendText,
   } = liveTurn;
 
+  // 過去の範囲に新しい行を作る処理だけを止める。既存の行と稼働表示の更新は続ける。
+  const rowEvents = new Set([
+    'taskInstruction', 'userMessage', 'text.delta', 'text.end', 'tool.start',
+    'taskNotice', 'channelEvent', 'modelSwitch', 'interruptionNote', 'present',
+  ]);
+
   /**
    * 1 つの出来事を、この実例の本文に描く。描く出来事の種類:
    *   userMessage / taskInstruction / userMessage.delivered / userMessage.dropped（送った発言の行と配達）
@@ -541,8 +553,10 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
    */
   function apply(ev, replay = false) {
     if (disposed || !ev) return;
-    if (historyPane.next) {
-      if (ev.type === 'turnEnd') hooks.onTurnSettled?.(ev);
+    if (rowEvents.has(ev.type) || ['thinking.start', 'thinking.delta', 'tool.result', 'activity'].includes(ev.type)) {
+      historyPane.capturePageEvent(ev);
+    }
+    if (historyPane.next && rowEvents.has(ev.type)) {
       historyPane.noteIncoming(ev);
       return;
     }
@@ -630,7 +644,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         // 平文が来ないエージェント（Claude の thinking は署名だけ）もある。
         // 中身が来たときだけ箱を作る。稼働表示は文言だけにする。
         activity.show(ACTIVITY_LABEL.thinking);
-        if (ev.text) appendThinking(ev.text);
+        if (ev.text && !historyPane.next) appendThinking(ev.text);
         return;
       }
 
@@ -668,6 +682,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
       // ツールの戻り。対応するカードに結果を差し込む（別の吹き出しにはしない）
       case "tool.result": {
+        if (historyPane.next) historyPane.noteIncoming(ev);
         const card = toolCards.get(ev.id);
         if (card) { applyToolResult(card, ev); hooks.noteEndpointFailure(card, ev); linkDelegateCard?.(card, null, ev); bundleOf(card)?.paint(); }
         activity.afterTool();
@@ -774,6 +789,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         for (const row of thread.querySelectorAll('.mw[data-delivery-pending]')) markDelivery(row, 'late');
         // 走っている印・送信中の印を下ろす（主だけの仕事）
         hooks.onTurnSettled?.(ev);
+        if (historyPane.next) { historyPane.noteIncoming(ev); return; }
         hooks.paintInterruptLine();
         if (replaying && displayLoad) displayLoad.syncHistory = true;
         else hooks.syncHistory?.();

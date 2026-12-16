@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
+import { Shown } from '../components/Shown';
 import { RunningMark } from '../components/RunningMark';
 import { useShownMotion } from '../components/useShownMotion';
 
@@ -21,7 +22,7 @@ function LatestButton({ away, running, unread, label, setButton, activate }: Lat
     aria-keyshortcuts="End" aria-label={label} title={label} onClick={activate}>
     {running && away && <RunningMark />}
     <svg className="i nav-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
-    {unread ? <span className="nav-unread-count">{unread}</span> : null}
+    {unread != null && <Shown as="span" className="nav-unread-count" shown={Boolean(unread)} kind="fast">{unread || null}</Shown>}
   </Button>;
 }
 

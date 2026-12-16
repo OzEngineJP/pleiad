@@ -218,7 +218,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
     // 手前の読み足しは、開いた直後の印（web/history-open.mjs）にも数える（読まずに足したかを見る）
-    loadOlderHistory: (sessionId, older) => { noteOlderLoad(sessionId); return request('loadSession', { sessionId, lazy: true, lazyInput: true, lazySummary: true, older }, { bulk: true }); },
+    loadOlderHistory: (sessionId, older) => { noteOlderLoad(sessionId); return request('loadSession', { sessionId, lazy: true, lazyInput: true, lazySummary: true, older, ...(older.after !== undefined || older.around ? { live: true } : {}) }, { bulk: true }); },
     invalidateHeader() { header = null; },
     reconnect() {
       header = null;

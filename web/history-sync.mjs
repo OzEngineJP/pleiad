@@ -417,7 +417,9 @@ export function serveHistory(body, args, tools = null, hintsOf = null) {
     const end = Math.min(rows.length, start + count);
     const pb = presentBaseFor(rows, presents, start);
     const pe = end === rows.length ? presents.length : presentBaseFor(rows, presents, end);
-    return { ...(args.older ? {} : body), messages: rows.slice(start, end).map(view), base: start, total: rows.length,
+    const tail = end === rows.length
+      ? { stream: body.stream, streamCursor: body.streamCursor, initialMessageId: body.initialMessageId } : {};
+    return { ...(args.older ? tail : body), messages: rows.slice(start, end).map(view), base: start, total: rows.length,
       presents: stubAll(presents.slice(pb, pe), pb, true, true), presentBase: pb, target,
       ...(end < rows.length ? { stream: null, next: end } : {}) };
   }

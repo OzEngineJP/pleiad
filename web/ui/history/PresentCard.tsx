@@ -158,6 +158,9 @@ function PresentPath({ path }: { path: string }) {
   </> : <code>{path}</code>}</div>;
 }
 
+// 本文の URL と表示幅が同じ場合だけ、前回の実寸を読み込み中の枠に使う。
+const measuredHeights = new Map<string, number>();
+
 export function PresentContents({ event, card }: { event: PresentEvent; card: HTMLElement }) {
   const kind = presentKind(event);
   const contentUrl = isLazy(event, 'content') ? presentBodyUrl(event, 'content') : undefined;
@@ -166,6 +169,25 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   // i18n-dynamic: timeline.present.kind.
   const label = kind === 'html' ? 'HTML' : t(`timeline.present.kind.${kind}`);
   const visualization = kind === 'visualization' && !event.error && !event.truncated;
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!visualization || !contentUrl || !node) return;
+    const measure = () => {
+      const key = JSON.stringify([scope.hostId, contentUrl, node.clientWidth]);
+      const frame = node.querySelector<HTMLElement>('.visualize-frame');
+      if (!frame?.style.height) {
+        node.style.setProperty('--measured-height', (measuredHeights.get(key) ?? 150) + 'px');
+      } else if (frame.offsetHeight) {
+        measuredHeights.set(key, frame.offsetHeight);
+        if (measuredHeights.size > 128) measuredHeights.delete(measuredHeights.keys().next().value!);
+      }
+    };
+    measure();
+    const observe = new ResizeObserver(measure);
+    observe.observe(node);
+    return () => observe.disconnect();
+  }, [visualization, contentUrl, scope.hostId]);
   const notice = visualization && visualizationBundleNotice(event.bundle);
   useEffect(() => {
     if (!visualization) return;
@@ -184,8 +206,8 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
         </Button>)}
       </span>}
     </figcaption>}
-    <div className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties
-      : visualization && contentUrl ? { height: event.mode === 'wide' ? 600 : 440, overflow: 'auto' } : undefined}>
+    <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties
+      : undefined}>
       {event.truncated ? <div className="present-note">{t('timeline.present.truncated')}</div>
         : kind === 'image' ? <PresentImage event={event} />
           : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"

@@ -474,12 +474,30 @@ export function createHistoryPane(hooks) {
     if (!disposed && currentSession() === id && !next) hooks.toEnd?.();
   }
 
+  // 読み出し中も状態の更新は止めない。末尾に着いたら、応答の時点より後の描画だけをつなぐ。
+  const pendingPages = new Set();
+  function capturePageEvent(ev) {
+    for (const events of pendingPages) events.push(ev);
+  }
+  async function readPage(id, page) {
+    const events = [];
+    pendingPages.add(events);
+    try {
+      const data = await loadOlderHistory(id, page);
+      return { data, events };
+    } finally { pendingPages.delete(events); }
+  }
+  function resume(data, events) {
+    if (next) return;
+    incoming.clear();
+    hooks.resumeStream?.(data, events.filter(ev => ev.streamSeq > data.streamCursor));
+  }
+
   async function seek(around) {
     const id = currentSession(), ticket = ++revision;
     const count = screenCount(log.clientHeight);
-    const data = await loadOlderHistory(id, { exact: true, around: around ?? {}, count }).catch(() => null);
+    const { data, events } = await readPage(id, { exact: true, around: around ?? {}, count }).catch(() => ({}));
     if (!data?.messages || disposed || currentSession() !== id || ticket !== revision) return false;
-    if (!data.next) { await latest(); return true; }
     hand = false;
     clearThread();
     ({ messages, base, presents, presentBase, next } = data);
@@ -489,6 +507,7 @@ export function createHistoryPane(hooks) {
     paintCompactions();
     placeJunctions();
     prepareHistoryHeights({ sync: true });
+    resume(data, events);
     requestAnimationFrame(maybeLoadOlder);
     return true;
   }
@@ -498,9 +517,8 @@ export function createHistoryPane(hooks) {
     hand = false;
     reading = true;
     try {
-      const data = await loadOlderHistory(id, { exact: true, after, count, check: anchorSig(messages.at(-1)) });
+      const { data, events } = await readPage(id, { exact: true, after, count, check: anchorSig(messages.at(-1)) });
       if (disposed || currentSession() !== id || before !== messages || !data.messages?.length || data.base !== after) return;
-      if (!data.next) return await latest();
       const top = log.scrollTop;
       messages = messages.concat(data.messages);
       presents = presents.concat(data.presents);
@@ -511,6 +529,7 @@ export function createHistoryPane(hooks) {
       placeJunctions();
       updateBranches(id, messages, { base });
       prepareHistoryHeights({ sync: true });
+      resume(data, events);
       log.scrollTop = top;
       requestAnimationFrame(maybeLoadOlder);
     } catch { /* 次のスクロールで再試行 */ }
@@ -684,7 +703,7 @@ export function createHistoryPane(hooks) {
     paintedFloor, scheduleBackfill, cancelBackfill, flushBackfill,
     prepareHistoryHeights, maybeLoadOlder, loadOlder,
     // 状態の読み書き（client の place・append・paintSession・revealMessage が読む。client の state の同名の項目もここへつながる）
-    align, seek, noteIncoming, get next() { return next; }, set next(value) { revision++; hand = false; incoming.clear(); next = value; },
+    align, seek, noteIncoming, capturePageEvent, get next() { return next; }, set next(value) { revision++; hand = false; incoming.clear(); next = value; },
     get painting() { return paintingHistory; },
     get messages() { return messages; }, set messages(v) { messages = v; },
     get base() { return base; }, set base(v) { base = v; },
