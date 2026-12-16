@@ -7,7 +7,7 @@
 // - 一番古いものでさらに ↑ を押したら、数が小さく跳ねる（これ以上は無い合図）
 // - タッチの画面（↑ のキーが無い）: 欄が空で候補も無いとき、欄の右に履歴のボタン。行の右端は Esc の印の代わりに「前へ」「次へ」「閉じる」
 // - 順と中身は呼び出し側（load）が決める（この会話 → ほかの会話の新しい順。`!` の形では `!` で送ったコマンドだけ）
-// - 並びは欄にフォーカスが来た・会話を替えたときに先に読む（prefetch）。送ったときは読み直さず、送った文を手元の並びの先頭に足す（sent）。
+// - 最初の ↑ で 1 件だけ読む。続きは古い方へ進む操作のたびに 1 件ずつ足す。送ったときは読み直さず、送った文を手元の並びの先頭に足す（sent）。
 //   読み終わる前の ↑ は、150ms 過ぎたら行に「読み込み中…」を出して待つ。
 //   待つ間の ↑ は重ねない。待つ間に字を打った・会話を替えたら、読み終えても欄に入れない
 // 欄に字を入れる・添付を戻すのも呼び出し側（put）。ここは位置と行と、キーを取るかの判断だけを持つ。
@@ -24,7 +24,6 @@ const CLOSE_ICON = 'M6 6l12 12M18 6L6 18';
 const BUMP_MS = 220;
 const SWAP_MS = 120;
 const WAIT_SHOW_MS = 150;
-const PREFETCH_MS = 250;
 
 /** 呼び出した時刻の言い方。今日なら時刻、それより前なら月日と時刻 */
 export function recallWhen(at, now = Date.now()) {
@@ -70,11 +69,10 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   let idx = -1;           // 呼び出している位置（-1 = 書きかけ）
   let draft = null;       // 脇へ取った書きかけ
   let shown = null;       // 欄に入れた字（直したかを見分ける）
-  let loading = null;     // 読んでいる途中の並び（loadingKey の分）
-  let loadingKey = null;
   let waiting = false;    // ↑ を押して並びを待っている
   let waitTimer = null;
-  let prefetchTimer = null;
+  let revision = 0;
+  let nextOffset = null;
   let swapTimer = null;
   let bumpTimer = null;
   let lastOther = false;  // 前に出した分がほかの会話のものだったか（札が入る動きは、移った 1 回目だけ）
@@ -149,7 +147,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
       if (!lastOther) { conv.classList.remove('enter'); void conv.offsetWidth; conv.classList.add('enter'); }
     }
     lastOther = other;
-    older.disabled = idx >= items.length - 1;
+    older.disabled = nextOffset === null && idx >= items.length - 1;
     paintOpen();
   }
 
@@ -196,12 +194,13 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   function back() {
     if (!active()) return;
     idx = -1;
+    revision++;
     show(true);
   }
 
   /** ↑・「前へ」: 古い方へ。一番古いものなら跳ねるだけ */
   function stepUp() {
-    if (active() && idx >= (items?.length ?? 0) - 1) { bump(); return; }
+    if (active() && nextOffset === null && idx >= (items?.length ?? 0) - 1) { bump(); return; }
     void up();
   }
 
@@ -209,24 +208,13 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   function stepDown() {
     if (!active()) return;
     idx -= 1;
+    revision++;
     show(true);
   }
 
   /** 並びの持ち主（形と会話）。替わったら読み直す */
   const keyNow = () => `${shell() ? 'shell' : 'text'}|${current() ?? ''}`;
   const ready = () => Boolean(items) && loadedFor === keyNow();
-
-  async function ensureItems() {
-    const key = keyNow();
-    if (items && loadedFor === key) return items;
-    if (loading && loadingKey === key) return loading;
-    const p = load({ shell: key.startsWith('shell|') }).then((list) => {
-      if (loading === p) { items = Array.isArray(list) ? list : []; loadedFor = key; }
-      return Array.isArray(list) ? list : [];
-    }).finally(() => { if (loading === p) { loading = null; loadingKey = null; } });
-    loading = p; loadingKey = key;
-    return p;
-  }
 
   /** 待っている間の行（「読み込み中…」）。150ms 以内に読み終えたら出さない */
   function paintWait() {
@@ -240,27 +228,32 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     row.classList.add('on', 'loading');
   }
 
-  /** 並びを先に読んでおく（欄にフォーカスが来た・会話を替えた。送ったときは読み直さず sent で足す）。続けて呼ばれたら最後の 1 回だけ */
-  function prefetch() {
-    clearTimeout(prefetchTimer);
-    prefetchTimer = setTimeout(() => {
-      if (enabled() && !ready()) ensureItems().catch(() => {});
-    }, PREFETCH_MS);
-  }
-  prompt.addEventListener?.('focus', prefetch);
-
   async function up() {
     if (waiting) return;
     let list = items;
-    if (!ready()) {
+    if (!ready() || (idx >= items.length - 1 && nextOffset !== null)) {
+      const token = ++revision;
       const key = keyNow(), before = String(prompt.value ?? '');
       waiting = true;
       paintOpen();
       clearTimeout(waitTimer);
       waitTimer = setTimeout(() => { if (waiting) paintWait(); }, WAIT_SHOW_MS);
-      try { await ensureItems(); } catch { /* 読めなければ何も入れない */ } finally { waiting = false; clearTimeout(waitTimer); }
-      // 待つ間に打った・会話や形を替えた（並びを捨てた）・書けなくなったなら入れない
-      if (String(prompt.value ?? '') !== before || keyNow() !== key || !ready() || prompt.readOnly || !enabled()) { paintRow(); return; }
+      const previous = ready() ? items : [];
+      let offset = ready() ? nextOffset : 0;
+      try {
+        do {
+          const page = await load({ shell: shell(), offset, limit: 1 });
+          if (token !== revision || String(prompt.value ?? '') !== before || keyNow() !== key || prompt.readOnly || !enabled()) return;
+          const seen = new Set(previous.map(item => item.text.trim()));
+          const added = (Array.isArray(page) ? page : page.items).filter(item => !seen.has(item.text.trim()));
+          items = [...previous, ...added];
+          loadedFor = key;
+          nextOffset = page.nextOffset ?? null;
+          if (added.length || nextOffset === null || nextOffset <= offset) break;
+          offset = nextOffset;
+        } while (true);
+      } catch { return; }
+      finally { waiting = false; clearTimeout(waitTimer); paintRow(); }
       list = items;
     }
     if (!list.length || idx >= list.length - 1) { paintRow(); return; }
@@ -291,6 +284,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     },
     /** 字の欄の input。呼び出した文を直したら、呼び出しは終わり（それが新しい書きかけ） */
     input() {
+      revision++;
       if (active() && String(prompt.value ?? '') !== shown) { idx = -1; draft = null; shown = null; paintRow(); }
       else paintOpen();
     },
@@ -298,6 +292,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     refresh: paintOpen,
     /** 呼び出している間なら、動きを付けずに書きかけへ戻す（会話を替える前。呼び出した文を下書きとして保存しない） */
     release() {
+      revision++;
       if (!active()) return;
       idx = -1;
       restore(draft);
@@ -306,15 +301,16 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     },
     /** 会話を替えた。並びは読み直す（書きかけは戻さない。替えた先の書きかけが入る）。読んでいる途中の古い並びも使わない */
     reset() {
-      idx = -1; draft = null; shown = null; items = null; loadedFor = null; loading = null; loadingKey = null;
+      revision++;
+      idx = -1; draft = null; shown = null; items = null; loadedFor = null; nextOffset = null;
       paintRow();
-      if (prompt.contains?.(globalThis.document?.activeElement)) prefetch();
     },
     /**
      * 送った。並びは読み直さない（読み直しは重く、送信の準備と取り合って送信を遅らせる）。
      * 読み込み済みなら、送った文を先頭に足す（同じ文は新しい 1 つだけ。読み込み中・未読なら、次の読み込みが手元の送信を足す）
      */
     sent(item) {
+      revision++;
       idx = -1; draft = null; shown = null;
       if (item && ready() && Boolean(item.shell) === shell()) {
         const text = String(item.text).trim();

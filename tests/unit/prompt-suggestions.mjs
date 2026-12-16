@@ -115,11 +115,11 @@ export default async function (t) {
     { role: 'user', uuid: 'b1', at: '2026-10-15T05:00:00Z', text: 'B の新しい' }, { role: 'user', uuid: 'b2', at: '2026-10-15T02:00:00Z', text: '同じ文' },
   ]);
   try {
-    const order = (await search.sentMessages({ rows, first: 'a' })).map((r) => `${r.sessionId}:${r.text}`);
+    const order = (await search.sentMessages({ rows, first: 'a' })).items.map((r) => `${r.sessionId}:${r.text}`);
     t.ok('指定の会話の分が先、ほかの会話は後、それぞれ新しい順。同じ文は新しい方の 1 つだけ', JSON.stringify(order) === JSON.stringify(['a:同じ文', 'a:A の古い', 'b:B の新しい']), JSON.stringify(order));
-    t.ok('会話名と時刻を添える', (await search.sentMessages({ rows, first: 'a' }))[2].title === 'B');
-    t.ok('`!` のコマンドは別の並び', JSON.stringify((await search.sentMessages({ rows, first: 'a', shell: true })).map((r) => r.text)) === JSON.stringify(['npm test']));
-    t.ok('件数の上限', (await search.sentMessages({ rows, first: null, limit: 2 })).length === 2);
+    t.ok('会話名と時刻を添える', (await search.sentMessages({ rows, first: 'a' })).items[2].title === 'B');
+    t.ok('`!` のコマンドは別の並び', JSON.stringify((await search.sentMessages({ rows, first: 'a', shell: true })).items.map((r) => r.text)) === JSON.stringify(['npm test']));
+    t.ok('件数の上限', (await search.sentMessages({ rows, first: null, limit: 2 })).items.length === 2);
   } finally {
     search.stop();
   }

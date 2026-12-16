@@ -6761,10 +6761,10 @@ const opsApp = {
     };
   },
   // 入力欄の ↑ の呼び出し（sessions.sentMessages）: bot の会話・委譲の子を除いた会話の送信済みのメッセージ。指定の会話の分を先に
-  sentMessages: async ({ sessionId, shell = false, limit = SENT_DEFAULT } = {}, workspaceId = undefined) => {
+  sentMessages: async ({ sessionId, shell = false, limit = SENT_DEFAULT, offset = 0 } = {}, workspaceId = undefined) => {
     const rows = (await sessionList({ limit: 500, track: false, workspaceId })).filter((r) => !r.bot && !r.delegation && (!r.unsent || r.id === sessionId));
-    const items = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), textMax: SENT_TEXT_MAX });
-    return { items };
+    const { items, nextOffset } = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), offset, textMax: SENT_TEXT_MAX });
+    return { items, nextOffset };
   },
   status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count,
     userIdleMs: lastUserActiveAt === null ? null : Math.max(0, Math.floor(Date.now() - lastUserActiveAt)) }),

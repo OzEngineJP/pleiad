@@ -1,7 +1,7 @@
 // 入力欄の ↑ の呼び出し（web/composer/recall.mjs）の「送ったとき」。
 //   - 送ったときは並びを読み直さない（sessions.sentMessages は重く、送信の準備と取り合って送信が会話に出るまでを 1〜14 秒待たせていた）
 //   - 読み込み済みなら、送った文が ↑ の先頭に出る・同じ文は新しい 1 つだけ。読み込み前なら、次の ↑・フォーカスの読み込みが足す
-//   - 会話を替えたときは今までどおり読み直す（reset → prefetch）
+//   - 会話を替えたときは今までどおり読み直す（reset → ↑）
 import { N } from '../lib/dom-stub.mjs';
 import { createRecall } from '../../web/composer/recall.mjs';
 
@@ -123,10 +123,11 @@ export default async function (t) {
     doc.activeElement = s.prompt;
     try {
       s.r.reset();
-      t.ok('会話を替えたら、欄にフォーカスがあれば先読みを予約する', timers.pending() === 1);
+      t.ok('会話を替えたら、欄にフォーカスがあれば先読みしない', timers.pending() === 0);
       timers.flush();
       await tick();
-      t.ok('先読みで読み直す', s.loads.length === 2);
+      await s.up();
+      t.ok('↑ で読み直す', s.loads.length === 2);
     } finally { timers.restore(); delete doc.activeElement; }
   }
 }

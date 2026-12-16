@@ -31,7 +31,7 @@ export const ROOTS_DEFAULT = 30;
 export const ROOTS_MAX = 100;
 export const ROOT_TEXT_MAX = 2_000;
 /** sessions.sentMessages: 1 回の件数（既定・上限）と、1 件の本文の字数 */
-export const SENT_DEFAULT = 100;
+export const SENT_DEFAULT = 1;
 export const SENT_MAX = 200;
 export const SENT_TEXT_MAX = 20_000;
 /** sessions.read: messageId の前後それぞれの件数の上限 */
@@ -213,8 +213,9 @@ const searchOps = [
       sessionId: z.string().min(1).max(200).optional().describe(D('sentMessages', 'sessionId')),
       shell: z.boolean().optional().describe(D('sentMessages', 'shell')),
       limit: z.number().int().min(1).max(SENT_MAX).optional().describe(D('sentMessages', 'limit')),
+      offset: z.number().int().min(0).max(100000).optional().describe(D('sentMessages', 'offset')),
     }),
-    output: z.object({ items: z.array(z.object({ sessionId: z.string(), title: z.string(), uuid: z.string(), at: z.string().nullable(), text: z.string() })) }),
+    output: z.object({ items: z.array(z.object({ sessionId: z.string(), title: z.string(), uuid: z.string(), at: z.string().nullable(), text: z.string() })), nextOffset: z.number().int().nullable() }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: (ctx, args) => ctx.app.sentMessages(args),
   }),
