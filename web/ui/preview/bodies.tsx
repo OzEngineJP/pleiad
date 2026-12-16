@@ -7,6 +7,7 @@ import { t } from '../../i18n.mjs';
 import { FilePreviewContent, type FilePreviewContentProps } from '../side-tools/FilePreviewContent';
 import type { SideToolsTranslation } from '../side-tools/translations';
 import type { Box } from './ink';
+import { DiffBody, JsonBody, MermaidBody, VideoBody, type MermaidResult } from './kind-bodies';
 import type { PvKind } from './kinds';
 
 export type PreviewFile = {
@@ -18,7 +19,7 @@ export type PreviewFile = {
   /** 見出しの名前の右（大きさ・読んだ時刻） */
   meta?: string;
   text?: string;
-  /** 画像・svg の絵（blob: か data:） */
+  /** 画像・svg の絵（blob: か data:）・動画の元のファイルの URL */
   src?: string;
   bytes?: Uint8Array<ArrayBuffer>;
   line?: number;
@@ -37,6 +38,8 @@ export type PreviewHost = {
   /** HTML の中身（読み手ごとに作り方が違う: 右パネルのページは html-key の iframe） */
   html?: (props: { onReady: (error?: unknown) => void; onBar: (bar: ReactNode) => void }) => ReactNode;
   readPdf?: (bytes: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<PDFDocumentProxy | undefined>;
+  /** Mermaid の図にする（描けない読み手は渡さない: ソースへ戻る） */
+  mermaid?: (source: string) => Promise<MermaidResult>;
   /** 元のファイルを落とす先（保存・見せられない種類のリンク） */
   download?: string;
   reveal?: () => void;
@@ -53,7 +56,10 @@ export type PdfInfo = { count: number; pageW: number; pageH: number; gap: number
 /** 見えている doc の縦の範囲と、止まった後の倍率（PDF が見えるページだけ描くため） */
 export type Visible = { y0: number; y1: number; z: number };
 
-type BodyProps = {
+/** 動画の操作（Preview のキー・タップ・書き込みの道具から呼ぶ） */
+export type Media = { toggle: () => void; pause: () => void };
+
+export type BodyProps = {
   file: PreviewFile;
   view: string;
   host: PreviewHost;
@@ -63,11 +69,18 @@ type BodyProps = {
   onBar: (bar: ReactNode) => void;
   onPdf: (info: PdfInfo) => void;
   picture: { current?: (page: number) => Promise<Picture | undefined> };
+  /** 拡大しない層（動画の操作の帯の置き場）。面の中・doc の外 */
+  over: HTMLElement | null;
+  media: { current?: Media };
 };
 
 /** doc に付ける種類の名前（見た目は preview.css） */
 export function docClass(kind: PvKind, view: string) {
-  if (view === 'source' || kind === 'code' || kind === 'json' || kind === 'diff' || kind === 'mermaid') return 'doc-code';
+  if (view === 'source' || kind === 'code') return 'doc-code';
+  if (kind === 'json') return 'doc-json';
+  if (kind === 'diff') return `doc-diff${view === 'split' ? ' split' : ''}`;
+  if (kind === 'mermaid') return 'img checker';
+  if (kind === 'video') return 'doc-video';
   if (kind === 'image') return 'img';
   if (kind === 'svg') return 'img checker';
   if (kind === 'md') return 'doc-md';
@@ -78,13 +91,20 @@ export function docClass(kind: PvKind, view: string) {
 }
 
 /** 自分で読み終えを知らせる種類（ほかは描いたらすぐ読み終え） */
-export const waitsForBody = (kind: PvKind, view: string) => view !== 'source' && ['md', 'html', 'pdf'].includes(kind);
+export const waitsForBody = (kind: PvKind, view: string) => kind === 'video'
+  || (view !== 'source' && ['md', 'html', 'pdf', 'json', 'diff', 'mermaid'].includes(kind));
 
 export function Body(props: BodyProps) {
   const { file, view } = props;
+  if (file.kind === 'video') return <VideoBody {...props} />;
   if (view !== 'source' && (file.kind === 'image' || file.kind === 'svg')) return <ImageBody {...props} />;
   if (view !== 'source' && file.kind === 'html') return <>{props.host.html?.({ onReady:props.onReady, onBar:props.onBar })}</>;
   if (view !== 'source' && file.kind === 'pdf') return <PdfBody {...props} />;
+  // 読めない・描けないときは、ソースの表示へ戻す
+  const source = <TextBody {...props} view="source" />;
+  if (view !== 'source' && file.kind === 'json') return <JsonBody {...props} fallback={source} />;
+  if (view !== 'source' && file.kind === 'diff') return <DiffBody {...props} />;
+  if (view !== 'source' && file.kind === 'mermaid') return <MermaidBody {...props} fallback={source} />;
   return <TextBody {...props} />;
 }
 

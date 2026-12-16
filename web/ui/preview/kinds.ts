@@ -13,9 +13,13 @@ const VIEWS: Partial<Record<PvKind, readonly string[]>> = {
 /** 文字が元になっている種類（コピーは原文、⋮ に「画像としてコピー」） */
 export const TEXT_KINDS: readonly PvKind[] = ['html', 'md', 'mermaid', 'code', 'svg', 'csv', 'json', 'diff'];
 
+const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1].toLowerCase() ?? '';
+const VIDEO_EXT = ['mp4', 'm4v', 'webm', 'mov', 'ogv'];
+
 /**
  * coarse: ページの種類（text・markdown・table・image・html・pdf・unsupported）。
- * JSON の木・差分・mermaid の図・動画は次の段で足す。今は文字はコード、動画は未対応として見せる。
+ * 文字は拡張子で JSON・差分・mermaid を見分ける。動画は読み手が「見せられない」と返すものの中から拡張子で拾う
+ * （見せられるかは読み手が決める: 元のファイルを読めるときだけ動画として渡す）。
  */
 export function kindOf(coarse: string, name: string): PvKind {
   if (coarse === 'image') return /\.svg$/i.test(name) ? 'svg' : 'image';
@@ -23,7 +27,14 @@ export function kindOf(coarse: string, name: string): PvKind {
   if (coarse === 'html') return 'html';
   if (coarse === 'markdown') return 'md';
   if (coarse === 'table') return 'csv';
-  if (coarse === 'text') return 'code';
+  if (coarse === 'text') {
+    const ext = extOf(name);
+    if (ext === 'json') return 'json';
+    if (ext === 'diff' || ext === 'patch') return 'diff';
+    if (ext === 'mmd' || ext === 'mermaid') return 'mermaid';
+    return 'code';
+  }
+  if (coarse === 'unsupported' && VIDEO_EXT.includes(extOf(name))) return 'video';
   return 'none';
 }
 

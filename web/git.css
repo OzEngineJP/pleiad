@@ -288,3 +288,8 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:var(--ring-width) solid var
 /* 後から届いて入る行・一覧は 240ms で 4px 上がりながら出る（前から出ていたものは動かさない） */
 .gp .in{animation:gp-appear var(--dur) var(--ease-out)}
 @media (prefers-reduced-motion:reduce){.gp .in{animation:none}}
+/* プレビューの差分（web/ui/preview。並びは preview.css、色はここ） */
+.doc-diff .dr.add{background:var(--diff-add-line)}
+.doc-diff .dr.add :is(i,b){color:var(--diff-add-ink)}
+.doc-diff .dr.del{background:var(--diff-del-line)}
+.doc-diff .dr.del :is(i,b){color:var(--diff-del-ink)}

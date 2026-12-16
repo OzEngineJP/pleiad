@@ -99,6 +99,48 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .doc-html{width:min(900px,var(--pv-avail));height:var(--pv-availh)}
 .doc-html iframe{display:block;width:100%;height:100%;background:var(--surface-paper)}
 .pv-stage:not([data-tool=select]) .doc-html iframe,.pv-stage.space .doc-html iframe{pointer-events:none}
+/* JSON の木（モック 02 kinds07）。開け閉めの印は行の左、閉じた入れ子は件数の札 */
+.doc-json{width:max-content;min-width:min(520px,var(--pv-avail));font-size:var(--fs-s);line-height:22px;color:var(--ink)}
+.doc-json .jtree{padding:14px 16px;font-family:var(--font-mono)}
+.doc-json .jn{white-space:nowrap}
+.doc-json .jkids,.doc-json .leaf{padding-left:20px}
+.doc-json .jt{display:inline-grid;place-items:center;width:20px;height:20px;margin:0;padding:0;border:0;border-radius:4px;background:none;color:var(--ink-weak);cursor:pointer;vertical-align:-4px}
+.doc-json .jt:hover{background:var(--surface-2);color:var(--ink)}
+.doc-json .jt svg.pv-i{width:14px;height:14px}
+.doc-json .jk{color:var(--ink-code-keyword)}
+.doc-json .js{color:var(--ink-code-string)}
+.doc-json .jv{color:var(--ink-code-number)}
+.doc-json .jb{color:var(--ink-weak)}
+.doc-json .jc{margin:0 6px;padding:0 6px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--ink-weak);font-size:var(--fs-xs)}
+.doc-json .jmore{height:22px;padding:0 8px;border:0;border-radius:4px;background:var(--surface-2);color:var(--ink-weak);font:inherit;font-size:var(--fs-xs);cursor:pointer}
+.doc-json .jmore:hover{color:var(--ink)}
+.doc-json :is(.jt,.jmore):focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+/* 差分: 行は折り返さない（長い行は全体の表示で縮める）。左右は同じ行を横に並べる。色は web/git.css */
+.doc-diff{width:max-content;min-width:min(760px,var(--pv-avail));padding:14px 0;font-family:var(--font-mono);font-size:var(--fs-s);line-height:22px;color:var(--ink)}
+.doc-diff.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px;min-width:min(1100px,var(--pv-avail))}
+.doc-diff.split .dr:is(.meta,.hunk){grid-column:1/-1}
+.doc-diff .dr{display:flex;min-height:22px;white-space:pre}
+.doc-diff .dr i{flex:none;width:40px;padding-right:8px;font-style:normal;text-align:right;color:var(--ink-weak);user-select:none;-webkit-user-select:none}
+.doc-diff .dr b{flex:none;width:18px;font-weight:400;text-align:center;user-select:none;-webkit-user-select:none}
+.doc-diff .dr span{flex:1;padding-right:16px}
+.doc-diff .dr:is(.meta,.hunk){padding-left:16px;color:var(--ink-weak)}
+/* 動画: 絵と同じに真ん中に置く。操作の帯は拡大しない層（.pv-over）に浮かせる */
+.doc-video{background:var(--surface-console)}
+.pv-video{display:block;max-width:none}
+.pv-over{position:absolute;inset:0;pointer-events:none}
+.pv-over>*{pointer-events:auto}
+.vbar{position:absolute;left:12px;right:12px;bottom:12px;z-index:6;display:flex;align-items:center;gap:10px;height:40px;padding:0 12px 0 6px;border-radius:var(--r-pill);background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);cursor:default}
+.vbar .btn{height:30px}
+.vbar .btn-icon{width:30px;padding:0}
+.vbar .btn:active{background:var(--surface-3);color:var(--ink)}
+.vbar .t{font-size:var(--fs-s);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
+.vtrack{position:relative;flex:1;height:22px;border-radius:var(--r-pill);cursor:pointer;touch-action:none}
+.vtrack::before{content:"";position:absolute;left:0;right:0;top:9px;height:4px;border-radius:var(--r-pill);background:var(--surface-3)}
+.vtrack .fill{position:absolute;left:0;top:9px;height:4px;border-radius:var(--r-pill);background:var(--fill-primary);color:var(--on-fill)}
+.vtrack .head{position:absolute;top:2px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:var(--surface-paper);box-shadow:inset 0 0 0 2px var(--fill-primary)}
+.vtrack:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+.vbar .pv-rate{min-width:40px;padding:0 6px;font-size:var(--fs-s);font-variant-numeric:tabular-nums}
+.pv[data-kind=video] .toast{bottom:64px}
 /* PDF: ページを縦に重ねる */
 .doc-pdf{display:flex;flex-direction:column;gap:18px;background:transparent;box-shadow:none}
 .doc-pdf .pg{position:relative;flex:none;background:var(--surface-paper);box-shadow:0 1px 3px var(--shadow)}

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
   type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import { t } from '../../i18n.mjs';
 import type { MenuItem } from '../components/Menu';
-import { Body, docClass, waitsForBody, type PdfInfo, type Picture, type PreviewFile, type PreviewHost, type Visible } from './bodies';
+import { Body, docClass, waitsForBody, type Media, type PdfInfo, type Picture, type PreviewFile, type PreviewHost, type Visible } from './bodies';
 import { Head, viewLabel, type HeadComments, type PreviewWindow, type Tool, type ZoomAction } from './Head';
 import { inkBox, inkClear, inkGet, inkMove, inkResize, inkSet, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
   type Corner, type InkColor, type InkItem, type InkRect } from './ink';
@@ -41,7 +41,7 @@ type Props = {
 };
 
 type Drag =
-  | { mode: 'pan'; id: number; x: number; y: number; px: number; py: number; moved: boolean }
+  | { mode: 'pan'; id: number; x: number; y: number; px: number; py: number; moved: boolean; tap?: boolean }
   | { mode: 'line'; id: number; pts: number[][] }
   | { mode: 'rect'; id: number; from: number[]; to: number[] }
   | { mode: 'move'; id: number; index: number; from: number[]; item: InkItem; moved: boolean }
@@ -75,7 +75,8 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   const image = picture && file.kind === 'image';
   const snapKind = SNAP_KINDS.includes(file.kind) && view !== 'source';
   const textKind = TEXT_KINDS.includes(file.kind) || view === 'source';
-  const none = file.kind === 'none' || file.kind === 'video';
+  const none = file.kind === 'none';
+  const video = file.kind === 'video';
 
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -83,6 +84,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   const docRef = useRef<HTMLDivElement>(null);
   const save = useRef<HTMLAnchorElement>(null);
   const pictureOf = useRef<{ current?: (page: number) => Promise<Picture | undefined> }>({}).current;
+  const media = useRef<{ current?: Media }>({}).current;
   const geometry = useRef<Geometry & { ready: boolean }>({ z:1, px:0, py:0, fit:true, W:0, H:0, dw:0, dh:0, ready:false });
   const first = useRef(initial);
   const pointers = useRef(new Map<number, number[]>());
@@ -105,6 +107,8 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   const [note, setNote] = useState('');
   const [bar, setBar] = useState<ReactNode>(null);
   const [grabbing, setGrabbing] = useState(false);
+  /** 拡大しない層（動画の操作の帯）。中身がここへ portal で置く */
+  const [over, setOver] = useState<HTMLDivElement | null>(null);
 
   const items = useSyncExternalStore(inkWatch, () => inkGet(scope, file.id, view));
   const shownItems = draft ? items.map((item, index) => index === draft.index ? draft.item : item) : items;
@@ -143,13 +147,13 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   useEffect(() => () => clearTimeout(settleTimer.current), []);
 
   const set = useCallback((next: Geometry, animate = false) => {
-    geometry.current = { ...geometry.current, ...clampPan(next, picture, false) };
+    geometry.current = { ...geometry.current, ...clampPan(next, picture, video) };
     apply(animate);
-  }, [apply, picture]);
+  }, [apply, picture, video]);
   const fit = useCallback((animate = false) => {
-    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, image, false) };
+    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, image, video) };
     apply(animate);
-  }, [apply, picture, image]);
+  }, [apply, picture, image, video]);
 
   /** 面か中身の大きさが変わった: 全体表示のままなら合わせ直し、ほかは端で止める */
   const relayout = useCallback(() => {
@@ -230,7 +234,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
 
   // ---- 書き出し ----
   const visibleInk = inkOff ? [] : items;
-  const what = file.kind === 'pdf' ? t('preview.what.page') : t('preview.what.image');
+  const what = file.kind === 'pdf' ? t('preview.what.page') : video ? t('preview.what.frame') : t('preview.what.image');
   const pictureBlob = async () => {
     const shot = await pictureOf.current?.(page);
     const element = docRef.current;
@@ -255,7 +259,8 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
   };
   const copy = () => {
     if (none) return;
-    if (snapKind) void copyImage();
+    // 動画は今のコマを PNG に（保存は元のファイル）
+    if (snapKind || video) void copyImage();
     else void copyText(file.text ?? '', t('preview.toast.sourceCopied'));
   };
   const download = (href: string, name: string) => {
@@ -281,7 +286,8 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (snapKind && !keepsOriginal) { void saveImage(); return; }
     if (!host.download) return;
     download(host.download, file.name);
-    say(t('preview.toast.saved', { what }));
+    // 元のファイルのままなので、コマ・ページ・画像ではなくファイルの名前で知らせる
+    say(t('preview.toast.saved', { what:file.name }));
   };
   const copyOriginal = async () => {
     try {
@@ -293,7 +299,8 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     } catch { say(t('preview.toast.failed')); }
   };
 
-  const copyTitle = textKind ? t('preview.copy.source') : file.kind === 'pdf' ? t('preview.copy.page') : t('preview.copy.image');
+  const copyTitle = textKind ? t('preview.copy.source') : file.kind === 'pdf' ? t('preview.copy.page')
+    : video ? t('preview.copy.frame') : t('preview.copy.image');
   const more = (fold: number): MenuItem[] => {
     const rows: MenuItem[] = [];
     if (fold >= 2 && pdf) rows.push(
@@ -310,7 +317,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (fold >= 3) rows.push({ label:inkOff ? t('preview.ink.show') : t('preview.ink.hide'), disabled:!marks && !inkOff,
       onClick:() => setInkOff(value => !value) });
     if (rows.length && !(rows.at(-1) as { sep?: boolean }).sep) rows.push({ sep:true });
-    if (file.kind === 'svg' && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });
+    if ((file.kind === 'svg' || file.kind === 'mermaid') && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });
     if (snapKind) rows.push(
       { label:t('preview.menu.saveImage'), hint:visibleInk.length ? t('preview.menu.withInk') : undefined, onClick:saveFile },
       ...(file.kind === 'image' ? [{ label:t('preview.menu.copyFile'), onClick:() => void copyOriginal() }] : []));
@@ -361,12 +368,15 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     } else if (event.button === 1 || space || tool === 'hand' || (tool === 'select' && (picture || !insideDoc))) {
       if (tool === 'select') setSel(undefined);
       const g = geometry.current;
-      drag.current = { mode:'pan', id:event.pointerId, x:event.clientX, y:event.clientY, px:g.px, py:g.py, moved:false };
+      // 動画を選択の道具で押して動かさずに離したら、再生と一時停止を切り替える
+      const tap = video && tool === 'select' && !space && event.button === 0;
+      drag.current = { mode:'pan', id:event.pointerId, x:event.clientX, y:event.clientY, px:g.px, py:g.py, moved:false, tap };
       setGrabbing(true);
       event.preventDefault();
     } else if (drawing && event.button === 0) {
       const point = docPoint(event.clientX, event.clientY);
       if (inkOff) setInkOff(false);
+      media.current?.pause();
       drag.current = tool === 'pencil' ? { mode:'line', id:event.pointerId, pts:[point] } : { mode:'rect', id:event.pointerId, from:point, to:point };
       setLive(tool === 'pencil' ? { t:'line', c:color, pts:[point] } : { t:'rect', c:color, ...rectOf(point, point) });
       event.preventDefault();
@@ -423,6 +433,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     drag.current = undefined;
     setGrabbing(false);
     if (cancel) { setLive(undefined); setDraft(undefined); return; }
+    if (current.mode === 'pan' && current.tap && !current.moved) media.current?.toggle();
     if (current.mode === 'line') {
       setLive(undefined);
       if (current.pts.length > 1) write([...items, { t:'line', c:color, pts:current.pts }]);
@@ -443,7 +454,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (!node) return;
     function wheel(event: WheelEvent) {
       const g = geometry.current;
-      if (!g.ready) return;
+      if (!g.ready || (event.target as Element).closest?.('.pv-over')) return;
       const unit = event.deltaMode === 1 ? WHEEL_LINE : 1;
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
@@ -452,14 +463,14 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
         return;
       }
       const dx = (event.shiftKey ? event.deltaY : event.deltaX) * unit, dy = (event.shiftKey ? 0 : event.deltaY) * unit;
-      const next = clampPan({ ...g, px:g.px - dx, py:g.py - dy }, picture, false);
+      const next = clampPan({ ...g, px:g.px - dx, py:g.py - dy }, picture, video);
       if (Math.abs(next.px - g.px) < .5 && Math.abs(next.py - g.py) < .5) return;
       event.preventDefault();
       set({ ...next, fit:g.fit && next.px === g.px && next.py === g.py });
     }
     node.addEventListener('wheel', wheel, { passive:false });
     return () => node.removeEventListener('wheel', wheel);
-  }, [set, picture]);
+  }, [set, picture, video]);
 
   // ---- キー ----
   const escape = useCallback(() => {
@@ -501,6 +512,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if ((event.key === 'Delete' || event.key === 'Backspace') && remove()) { event.preventDefault(); return; }
     if (event.key === 'Escape' && where === 'panel') { if (escape()) event.preventDefault(); return; }
     if (pdf && (event.key === 'PageDown' || event.key === 'PageUp')) { event.preventDefault(); goPage(page + (event.key === 'PageDown' ? 1 : -1)); return; }
+    if (key === 'k' && video && !event.shiftKey) { event.preventDefault(); media.current?.toggle(); return; }
     const letter = { v:'select', h:'hand', p:'pencil', r:'rect' }[key] as Tool | undefined;
     if (letter && !event.shiftKey && !none) { event.preventDefault(); setTool(letter); }
   };
@@ -544,10 +556,11 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
         : <div ref={world} className="pv-world">
           <div ref={docRef} className={`pv-doc ${docClass(file.kind, view)}`}>
             <Body key={`${file.id}:${view}`} file={file} view={view} host={host} visible={visible} onReady={ready}
-              onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} />
+              onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} over={over} media={media} />
             <Ink items={shownItems} live={live} selected={selected} tool={tool} />
           </div>
         </div>}
+      <div ref={setOver} className="pv-over" />
       <p className={`toast${toast ? ' show' : ''}`} role="status" aria-live="polite">{toast?.text}</p>
     </div>
     {footer}

@@ -1,6 +1,6 @@
 import { samePath } from './file-actions.mjs';
 
-export { pageRequestOf, framePoint } from './page-request.mjs';
+export { pageRequestOf, framePoint, MERMAID_SOURCE_MAX } from './page-request.mjs';
 
 /** Resolve aliases on the server before choosing a tab; no Chrome startup or chooser. */
 export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, tabs = () => [], focusTab, flashTab, resolved = () => {}, getGeneration = () => 0 } = {}) {

@@ -6606,6 +6606,23 @@
     "rec": "おすすめ"
   },
   "preview": {
+    "json": {
+      "invalid": "JSON として読めません。ソースを表示しています。",
+      "toggle": "{{name}} を開く・閉じる",
+      "more_other": "あと {{count}} 件を表示",
+      "items_other": "{{count}} 件",
+      "keys_other": "{{count}} 個のキー"
+    },
+    "diff": {
+      "empty": "変更はありません"
+    },
+    "video": {
+      "failed": "この動画は再生できません",
+      "play": "再生",
+      "pause": "一時停止",
+      "position": "再生位置",
+      "rate": "再生速度"
+    },
     "stage": "{{name}} のプレビュー",
     "tools": "ツール",
     "toolMenu": "ツールと色",
@@ -6663,6 +6680,7 @@
       "unified": "まとめて"
     },
     "copy": {
+      "frame": "このコマをコピー",
       "source": "ソースをコピー",
       "page": "このページをコピー",
       "image": "画像をコピー"
@@ -6686,6 +6704,7 @@
       "fileMenu": "ファイルの操作…"
     },
     "what": {
+      "frame": "このコマ",
       "page": "このページ",
       "image": "画像"
     },

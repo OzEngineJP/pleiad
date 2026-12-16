@@ -1,16 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import { parseTable } from '../../file-preview-content.mjs';
 import { t } from '../../i18n.mjs';
-import { date, pageUrl, request, sessionId, size, text } from '../../pages/bridge.mjs';
+import { MERMAID_SOURCE_MAX } from '../../page-frame.mjs';
+import { date, pageUrl, request, requestResult, sessionId, size, text } from '../../pages/bridge.mjs';
 import { markdownForFile, readMarkdownAsset } from '../../pages/markdown.mjs';
 import { readPdf } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
+import type { MermaidResult } from '../preview/kind-bodies';
 import { kindOf } from '../preview/kinds';
 import { Preview, type PreviewFile, type PreviewHost } from '../preview/Preview';
 import type { SideToolsTranslation } from '../side-tools/translations';
 import { Directory } from './Lists';
 import { HtmlFrame, type FinishRead } from './Media';
 import type { PageFile } from './model';
+
+/** Mermaid の図をホストに頼んで待つ長さ（ホストの描画の上限 15 秒より少し長く。届かない読み手ではソースへ戻す） */
+const MERMAID_WAIT = 20_000;
+/** 本体の右パネル（同じ origin の iframe）に図にしてもらう。Chrome のタブでは頼めないので、すぐ unavailable（ソースへ戻す） */
+function hostMermaid(source: string): Promise<MermaidResult> {
+  if (parent === window || source.length > MERMAID_SOURCE_MAX) return Promise.resolve({ reason:'unavailable' });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<MermaidResult>(resolve => { timer = setTimeout(() => resolve({ reason:'unavailable' }), MERMAID_WAIT); });
+  const asked = (requestResult('mermaid', { source }) as Promise<MermaidResult>).catch((): MermaidResult => ({ reason:'unavailable' }));
+  return Promise.race([asked, late]).finally(() => clearTimeout(timer));
+}
 
 const translate: SideToolsTranslation = (key, options) => {
   if (key === 'filePreview.source.truncated') return text('sourceLimit', { ...options, from:options?.start, to:options?.end });
@@ -46,9 +59,14 @@ function useImageSource(file: PageFile) {
 function FilePreview({ file, attachment, source, onSource, finish }: {
   file: PageFile; attachment: boolean; source: boolean; onSource: (source: boolean) => void; finish: FinishRead;
 }) {
-  const src = useImageSource(file);
+  const image = useImageSource(file);
+  // 左右に並べる差分はタブの URL に残さない（?view= は原文かどうかだけ）
+  const [split, setSplit] = useState(false);
   const preview = useMemo((): PreviewFile => {
-    const kind = kindOf(file.kind, file.name);
+    const found = kindOf(file.kind, file.name);
+    // 動画は元のファイルを読めるときだけ（大きすぎるものは見せられない知らせ）
+    const kind = found === 'video' && !file.downloadable ? 'none' : found;
+    const src = kind === 'video' ? pageUrl('api/raw', file.path) : image;
     return {
       id:file.path, name:file.name, kind, path:file.path,
       meta:text('fetched', { time:date(file.fetchedAt), size:size(file.size) }),
@@ -57,17 +75,19 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
       // i18n-dynamic: errors.
       note:kind === 'none' ? text(`errors.${file.reasonCode ?? 'unsupported'}`) : undefined,
     };
-  }, [file, src]);
+  }, [file, image]);
   const host = useMemo((): PreviewHost => ({
     content:{ renderMarkdown:markdownForFile(file), loadAsset:readMarkdownAsset, parseTable, translate },
     html:({ onReady, onBar }) => <HtmlFrame file={file} onReady={onReady} onBar={onBar} />,
     readPdf,
+    mermaid:hostMermaid,
     download:file.downloadable ? pageUrl('api/raw', file.path, { download:'1' }) : undefined,
     fileMenu:(x, y) => request('file-menu', { path:file.path, kind:'file', x, y }),
     ready:finish,
   }), [file, finish]);
   return <Preview file={preview} where="panel" scope={sessionId} host={host}
-    view={source ? 'source' : 'render'} onView={view => onSource(view === 'source')}
+    view={source ? 'source' : split ? 'split' : 'render'}
+    onView={view => { setSplit(view === 'split'); onSource(view === 'source'); }}
     footer={attachment && <div className="pv-foot">
       <Button className="primary" onClick={() => request('use-file', { path:file.path })}>{text('useFile')}</Button>
     </div>} />;

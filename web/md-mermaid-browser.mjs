@@ -81,6 +81,9 @@ function palette() {
   };
 }
 
+/** 原文を今の色の図にする（右パネルのファイルのページの頼み。ページの CSP では描けないため） */
+export const renderMermaidSource = source => diagram(source, palette());
+
 export function installMarkdownMermaid(t, mountMermaid) {
   if (!globalThis.customElements || customElements.get('md-mermaid')) return;
   class MarkdownMermaid extends HTMLElement {

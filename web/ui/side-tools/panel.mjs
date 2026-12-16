@@ -10,6 +10,7 @@ import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewStat
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
+import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 
 /**
@@ -86,7 +87,7 @@ export function mountConversationSideTools({
   const dispatchPageRequest = createPageRequestHandler({
     operations, currentSession: () => child?.sessionId ?? currentSession(), currentRevision: () => revision,
     knownSession, useFile, useText, jump, worktrees: worktreeActions,
-    fileMenu: preview.menu, openVisualization,
+    fileMenu: preview.menu, openVisualization, mermaid: renderMermaidSource,
   });
   // 右パネルの iframe からの頼みは、これまでどおり同期の値（閉じた後の false など）を返す。窓からの頼み（scope.menu あり）だけ、メニューの向き先を戻すために待つ
   const handlePageRequest = (message, scope) => {

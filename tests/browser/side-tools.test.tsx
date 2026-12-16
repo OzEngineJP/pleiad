@@ -62,7 +62,7 @@ test('computer captures advance by keyboard and replace a failed image', () => {
 });
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
-vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
+vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn(), renderMermaidSource: vi.fn() }));
 afterEach(cleanup);
 
 test('a provisional attachment retains its dimensions and retries within the same frame', () => {
@@ -282,6 +282,18 @@ test('a late page reply cannot write to another conversation', async () => {
   expect(restore).toHaveBeenCalledWith({ id: 'worktree' }, 'main', 'first');
   await expect(operations.worktrees.split({ sessionId: 'first', cwd: '/work' })).resolves.toEqual({ cwd: 'next' });
   expect(request).toHaveBeenLastCalledWith('worktreeSplit', { sessionId: 'first', cwd: '/work' });
+});
+
+test('a page asks the host to draw Mermaid, and gets unavailable when the host cannot', async () => {
+  const operations = createSideToolOperations({ request: vi.fn() });
+  const drawn = { svg: '<svg/>', width: 10, height: 10 };
+  const mermaid = vi.fn(async () => drawn);
+  const base = { operations, currentSession: () => 'first', knownSession: () => true, useFile: vi.fn(), useText: vi.fn(),
+    fileMenu: vi.fn(), openVisualization: vi.fn(), jump: vi.fn(), worktrees: operations.worktrees };
+  await expect(createPageRequestHandler({ ...base, mermaid })({ type: 'mermaid', source: 'graph TD; A-->B' }, { sessionId: 'first' }))
+    .resolves.toBe(drawn);
+  expect(mermaid).toHaveBeenCalledWith('graph TD; A-->B');
+  await expect(createPageRequestHandler(base)({ type: 'mermaid', source: 'graph' }, { sessionId: 'first' })).rejects.toThrow('unavailable');
 });
 
 test('the shared panel targets the selected child and releases its mount', async () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createFilePageRouter, pageRequestOf, framePoint } from '../../web/page-frame.mjs';
+import { createFilePageRouter, pageRequestOf, framePoint, MERMAID_SOURCE_MAX } from '../../web/page-frame.mjs';
 import { fileMenuItems } from '../../web/file-actions.mjs';
 import { linkMenuItems, statusParts } from '../../web/link-menu.mjs';
 import { configureIsolatedOrigin, isolatedVisualizationUrl, configureVisualizationTabs, openVisualizationTab, visualizationBundleNotice } from '../../web/visualize-frame.mjs';
@@ -14,6 +14,13 @@ export default async function(t) {
   assert.equal(pageRequestOf({ type:'pleiad:page-request', request:{ ...request, type:'openDefault' } }, 's1'), null);
   assert.deepEqual(framePoint(request, { left:100, top:50, width:500, height:400 }), { ...request, x:120, y:80 });
   t.ok('ページの要求は会話と種類を検査し、座標を親の画面へ移す', true);
+  const mermaid = { type:'mermaid', sessionId:'s1', source:'graph TD; A-->B', requestId:'r1' };
+  const of = request => pageRequestOf({ type:'pleiad:page-request', request }, 's1');
+  assert.equal(of(mermaid)?.source, 'graph TD; A-->B');
+  assert.equal(of({ ...mermaid, source:'x'.repeat(MERMAID_SOURCE_MAX + 1) }), null);
+  assert.equal(of({ ...mermaid, source:{ text:'graph' } }), null);
+  assert.equal(of({ ...mermaid, requestId:undefined }), null);
+  t.ok('Mermaid の頼みは、上限までの文字の原文と結果の返し先があるものだけ通す', true);
   let connected = false;
   const opened = [], focused = [], flashed = [], iframe = [];
   let existing = [];
