@@ -285,6 +285,10 @@ attachTabDrag({
 // PC: 橋 → main プロセス → 主の画面。ブラウザー版: window.opener への postMessage（同じ origin だけ）
 const PAGE_MESSAGE = 'pleiad:preview-page';
 const MENU_ITEMS_MAX = 24, MENU_LABEL_MAX = 200;
+/** 開いた画面（opener）が同じ origin か。違う origin の opener の location は読めず例外になる */
+function sameOriginOpener() {
+  try { return Boolean(window.opener) && window.opener.location.origin === location.origin; } catch { return false; }
+}
 function relay(message) {
   if (desktop) { bridge.page(message); return; }
   try { window.opener?.postMessage({ type: PAGE_MESSAGE, message }, location.origin); } catch { /* 開いた画面が無ければ届かない */ }
@@ -350,11 +354,14 @@ if (desktop) {
   });
 } else {
   try {
-    const raw = new URLSearchParams(location.search).get('tabs');
+    const query = new URLSearchParams(location.search);
+    const raw = query.get('tabs');
     const list = raw ? JSON.parse(raw) : [];
-    // 行き先は PC 版と同じ決まり（開いた画面と同じ origin と、その隔離の origin だけ）。ほかの URL は黙って捨てる
+    // 行き先は PC 版と同じ決まり（開いた画面と同じ origin と、その隔離の origin だけ）。ほかの URL は黙って捨てる。
+    // 隔離のリスナーのポートは、同じ origin の画面が開いた窓のときだけ受ける（外から作った URL で手元のほかのポートを入れさせない）
+    const ports = sameOriginOpener() ? (query.get('ports') ?? '').split(',').map(Number).filter(Number.isInteger).slice(0, 4) : [];
     for (const raw of (Array.isArray(list) ? list : []).slice(0, MAX_POPUP_TABS)) {
-      const tab = sanitizeTab({ ...raw, kind: 'frame', id: undefined }, { origin: location.origin, allowView: false });
+      const tab = sanitizeTab({ ...raw, kind: 'frame', id: undefined }, { origin: location.origin, allowView: false, ports });
       if (tab) addTab({ ...tab, id: crypto.randomUUID() });
     }
   } catch { /* 読めなければ空の窓 */ }

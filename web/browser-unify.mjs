@@ -231,7 +231,7 @@ export function createBrowserUnify(deps = {}) {
   // active は端末内のページ、または切り替えの応答待ちの選択だけ。確定した映像の対象は chrome().tabId が持つ。
   // 選んだタブは会話ごとに持つ（会話を行き来しても、戻った会話の選択を残す）
   // タブの持ち手は会話ごとの置き場（holderStore。頭の行の印と同じものを見る）
-  const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let enabled = false, pagePort = null, order = 0;
+  const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let enabled = false, pagePort = null, isolatedPort = null, order = 0;
   const activeTabs = new Map(), recentSessions = new Map();
   const orders = new Map();
   const PANEL_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数
@@ -612,6 +612,7 @@ export function createBrowserUnify(deps = {}) {
   // [窓で開く]（頭の右端）・タブを外へ drag して窓にする・窓から「右パネルに入れる」で戻ってくる（web/panel-windows.mjs）
   const panelWindows = createPanelWindows({
     strip:strip.root, tabs, current, label:tabLabel, notify, phone,
+    framePorts:() => Number.isInteger(isolatedPort) ? [isolatedPort] : [],   // 窓の iframe に入れてよい隔離のリスナーのポート
     pageRequest:deps.onPageRequest ? (request, scope) => deps.onPageRequest(request, scope) : null,   // 窓の中のページの頼み（右パネルの iframe と同じ処理へ）
     release:async tab => {
       const only = tabs().length === 1;
@@ -1065,6 +1066,7 @@ export function createBrowserUnify(deps = {}) {
     capsChanged(caps) {
       if (!caps?.browserUnify) return;
       pagePort = caps.browserUnify.pages ?? pagePort;
+      isolatedPort = caps.browserUnify.isolated ?? isolatedPort;
       if (!enabled) {
         enabled = true; style = document.createElement('style'); style.dataset.browserUnify = ''; style.textContent = css; document.head.append(style); document.body.classList.add('browser-unify');
         // 札は止める・任せるだけ（映像に触れるだけでは引き継がない）
@@ -1126,7 +1128,7 @@ export function createBrowserUnify(deps = {}) {
       if (['page:moved', 'page:changed'].includes(event.type)) {
         // 端末内のページ: ページの port が替わったことを openInput が知るように持ち、隔離の origin の URL はページの一覧が張り直す。
         // Chrome のタブは本体（relay.migratePageTabs）が付け替え、tab:info が届いて列が直る
-        if (event.type === 'page:moved') pagePort = event.ports?.pages ?? pagePort;
+        if (event.type === 'page:moved') { pagePort = event.ports?.pages ?? pagePort; isolatedPort = event.ports?.isolated ?? isolatedPort; }
         pages.event(event); return;
       }
       if (event.type === 'tab:info') {

@@ -16,10 +16,14 @@ export function windowTab(tab, label) {
   return { url: tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null };
 }
 
-/** ブラウザー版の popup の URL（タブは query に JSON で入れる。窓は 1 操作 1 枚） */
-export function popupUrl(tabs, origin = location.origin) {
+/**
+ * ブラウザー版の popup の URL（タブは query に JSON で入れる。窓は 1 操作 1 枚）。
+ * ports は隔離のリスナーのポート。窓は、開いたのが同じ origin の画面（opener）のときだけ使う（web/preview-window.mjs）
+ */
+export function popupUrl(tabs, origin = location.origin, ports = []) {
   const url = new URL('/preview-window.html', origin);
   url.searchParams.set('tabs', JSON.stringify(tabs));
+  if (ports.length) url.searchParams.set('ports', ports.join(','));
   return url.href;
 }
 
@@ -70,8 +74,9 @@ export function createWindowPage({ pageRequest, notify = () => {} }) {
  * @param {(url: string, title: string, sessionId: string | null) => Promise<unknown>} o.receive  窓から戻ってきた
  * @param {(text: string) => void} o.notify
  * @param {() => boolean} [o.phone]
+ * @param {() => number[]} [o.framePorts]  隔離のリスナーのポート（窓の iframe に入れてよい localhost のポート。主のポートのほかはこれだけ）
  */
-export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, pageRequest = null, phone = () => false, host = globalThis }) {
+export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, pageRequest = null, phone = () => false, framePorts = () => [], host = globalThis }) {
   const shell = desktopBridge(host);
   // つなぎ先の画面（リモート）では窓は開けない。右パネルだけで使う（理由は availability() で返す）
   const remote = Boolean(remoteBridge(host));
@@ -88,7 +93,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   function popup(list, at = null) {
     const features = ['popup', `width=${POPUP_SIZE.width}`, `height=${POPUP_SIZE.height}`];
     if (at) features.push(`left=${Math.round(at.x - 60)}`, `top=${Math.round(at.y - 20)}`);
-    const win = host.open(popupUrl(list), '_blank', features.join(','));
+    const win = host.open(popupUrl(list, host.location?.origin, framePorts()), '_blank', features.join(','));
     if (!win) { notify(t('tabs:address.popupBlocked')); return false; }
     popups.add(win);
     return true;
@@ -98,7 +103,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     const list = source.map(tab => windowTab(tab, label)).filter(Boolean);
     if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // 映像のタブは窓に出せない
     let opened;
-    if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned: true }).catch(() => false));
+    if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned: true, ports: framePorts() }).catch(() => false));
     else opened = popup(list, at);
     if (!opened && bridge) notify(t('tabs:address.openWindowFailed'));
     if (opened) for (const tab of source) await release(tab);
@@ -157,7 +162,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     onStart(el) { el.classList.add('bu-dragging'); },
     onMove(el, point) {
       const tab = sourceOf(el), item = tab && windowTab(tab, label);
-      if (bridge && item) bridge.panelDrag({ screen: point, tab: item });
+      if (bridge && item) bridge.panelDrag({ screen: point, tab: item, ports: framePorts() });
     },
     async onEnd(el, point) {
       el.classList.remove('bu-dragging');
@@ -170,7 +175,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
       busy = true;
       try {
         if (bridge) {
-          const result = await bridge.panelDrop({ screen: point, tab: item }).catch(() => ({ accepted: false }));
+          const result = await bridge.panelDrop({ screen: point, tab: item, ports: framePorts() }).catch(() => ({ accepted: false }));
           if (result?.accepted) await release(tab);
         } else if (!insideStrip(point)) {
           await openTabs([tab], point);

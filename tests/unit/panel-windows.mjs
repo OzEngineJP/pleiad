@@ -20,6 +20,8 @@ export default async function(t) {
   const url = new URL(href);
   assert.equal(url.pathname, '/preview-window.html');
   assert.deepEqual(JSON.parse(url.searchParams.get('tabs')), tabs, 'JSON のまま往復する');
+  assert.equal(url.searchParams.get('ports'), null, 'ポートが無ければ載せない');
+  assert.equal(new URL(popupUrl(tabs, 'http://127.0.0.1:9999', [7520])).searchParams.get('ports'), '7520', '隔離のリスナーのポートを載せる');
   assert.equal(PREVIEW_CHANNEL, 'pleiad.preview');
   t.ok('popup の URL にタブを載せて読み戻せる', true);
 

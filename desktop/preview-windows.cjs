@@ -276,7 +276,7 @@ function createPreviewWindows(deps) {
     const hit = targetFor(point);
     if (d.from === 'panel') {
       if (hit?.kind === 'panel') return { accepted: false };
-      const tab = L.sanitizeTab(d.tab, { origin: originOf(origin()) });
+      const tab = L.sanitizeTab(d.tab, { origin: originOf(origin()), ports: framePorts });
       if (!tab) return { accepted: false };
       if (hit?.kind === 'window') { addTab(hit.entry, tab, { index: hit.index }); reveal(hit.entry); return { accepted: true }; }
       const area = screen.getDisplayNearestPoint(point).workArea;
@@ -335,10 +335,14 @@ function createPreviewWindows(deps) {
     if (target && alive(target)) void moveTabs(entry, entry.tabs.map(t => t.id), target, null).catch(error => log('preview merge: ' + error?.message));
   }
 
+  // 隔離の origin のポート（主の画面が caps から知らせる。窓の iframe に入れてよい localhost のポートはこれと主のものだけ）
+  let framePorts = [];
+  const notePorts = ports => { if (Array.isArray(ports)) framePorts = ports.filter(p => Number.isInteger(p) && p > 0 && p <= 65535).slice(0, 4); };
+
   // ---- 開く ----
   /** 主の画面から。ピン無しは 1 枚だけ（時系列のサムネイルから開く窓）。窓で開く・タブを落として作る窓はピン付き */
   function open({ tabs, pinned = false, bounds = null }) {
-    const list = (Array.isArray(tabs) ? tabs : []).map(t => L.sanitizeTab(t, { origin: originOf(origin()) })).filter(Boolean);
+    const list = (Array.isArray(tabs) ? tabs : []).map(t => L.sanitizeTab(t, { origin: originOf(origin()), ports: framePorts })).filter(Boolean);
     // リモートの画面（view）は、その接続の窓が開いていて、行き先がそのリレーの origin のときだけ。権限の断りはその窓の接続が入れてある（remote-windows.cjs）
     const viewOk = t => Boolean(t.hostId) && t.partition === partitionFor(t.hostId) && Boolean(remoteOrigin(t.hostId)) && originOf(t.url) === remoteOrigin(t.hostId);
     if (!list.length || list.some(t => t.kind === 'view' && !viewOk(t))) return null;
@@ -360,6 +364,7 @@ function createPreviewWindows(deps) {
     const entryOf = event => { const t = win(event); return t ? entries.get(t.windowId) : null; };
     ipcMain.handle('pleiad:preview-open', (event, request) => {
       if (!local(event)) throw new Error('Invalid sender');
+      notePorts(request?.ports);
       return open({ tabs: request?.tabs, pinned: request?.pinned === true });
     });
     ipcMain.on('pleiad:preview-panel-strip', (event, rect) => {
@@ -370,11 +375,13 @@ function createPreviewWindows(deps) {
     // 右パネルのタブを外へ drag する
     ipcMain.on('pleiad:preview-panel-drag', (event, request) => {
       if (!local(event) || !request?.screen) return;
+      notePorts(request.ports);
       if (!drag) drag = { from: 'panel', tab: request.tab, hot: null };
       if (drag.from === 'panel') setHot(targetFor(request.screen));
     });
     ipcMain.handle('pleiad:preview-panel-drop', (event, request) => {
       if (!local(event) || !request?.screen) return { accepted: false };
+      notePorts(request.ports);
       if (!drag) drag = { from: 'panel', tab: request.tab, hot: null };
       if (request.cancel) { setHot(null); drag = null; return { accepted: false }; }
       return finishDrag(request.screen);

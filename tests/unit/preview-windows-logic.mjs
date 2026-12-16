@@ -73,7 +73,19 @@ export default async function(t) {
   const origin = 'http://127.0.0.1:7499';
   const frame = L.sanitizeTab({ id: 'x-1', url: origin + '/a.html', title: 'T', sessionId: 's' }, { origin });
   assert.deepEqual(frame, { id: 'x-1', kind: 'frame', url: origin + '/a.html', title: 'T', sessionId: 's' });
-  assert.ok(L.sanitizeTab({ url: 'http://abc.localhost:7499/f' }, { origin }), '隔離の origin は通す');
+  assert.ok(L.sanitizeTab({ url: 'http://abc.localhost:7499/f' }, { origin }), '隔離の origin（主と同じポート）は通す');
+  // 隔離の origin は、主のポートか、主の画面が知らせた隔離のリスナーのポートだけ（手元のほかのサービスを入れない）
+  const ports = [7520];
+  assert.ok(L.sanitizeTab({ url: 'http://vabc123.localhost:7520/viz/x/index.html' }, { origin, ports }), '隔離のリスナーのポートは通す');
+  assert.ok(L.sanitizeTab({ url: 'http://localhost:7520/f/a.html' }, { origin, ports }), 'localhost の隔離のリスナー');
+  assert.ok(L.sanitizeTab({ url: 'http://localhost:7499/x' }, { origin }), 'localhost の主のポート');
+  assert.equal(L.sanitizeTab({ url: 'http://localhost:5173/' }, { origin, ports }), null, '別のポートの localhost は入れない');
+  assert.equal(L.sanitizeTab({ url: 'http://abc.localhost:8080/' }, { origin, ports }), null, '別のポートの <印>.localhost は入れない');
+  assert.equal(L.sanitizeTab({ url: 'http://abc.localhost/' }, { origin, ports }), null, 'ポートを省いた（80）localhost は入れない');
+  assert.equal(L.sanitizeTab({ url: 'http://vabc.localhost:7520/' }, { origin }), null, '知らせの無いポートは入れない');
+  assert.equal(L.sanitizeTab({ url: 'https://abc.localhost:7499/' }, { origin }), null, 'https の localhost は隔離の形ではない');
+  assert.equal(L.sanitizeTab({ url: 'http://a.b.localhost:7499/' }, { origin }), null, '印は 1 段だけ');
+  assert.equal(L.sanitizeTab({ url: 'http://localhost:5173/' }, { origin, ports: ['5173', 0, 70000] }), null, '数でないポートは捨てる');
   assert.equal(L.sanitizeTab({ url: 'https://example.com/' }, { origin }), null, '外のサイトは iframe に入れない');
   assert.equal(L.sanitizeTab({ url: 'file:///C:/x' }, { origin }), null);
   assert.equal(L.sanitizeTab({ url: 'javascript:alert(1)' }, { origin }), null);
@@ -98,6 +110,9 @@ export default async function(t) {
   assert.equal(ok('http://u:p@127.0.0.1:7499/x'), null);
   assert.equal(ok(origin + '/files/a.html').url, origin + '/files/a.html', '自分の画面は通す');
   assert.ok(ok('http://abc.localhost:7499/f'), '隔離の origin は通す');
+  assert.equal(rule.frameUrlAllowed('http://localhost:5173/', origin, [7520]), false, 'ブラウザー版も別のポートは通さない');
+  assert.equal(rule.frameUrlAllowed('http://v1.localhost:7520/', origin, [7520]), true);
+  assert.equal(rule.frameUrlAllowed('http://v1.localhost:7520/', origin), false, 'ポートの知らせが無ければ主のポートだけ');
   assert.equal(rule.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:remote-h1', hostId: 'h1' }, { origin, allowView: false }), null, 'ブラウザー版は view を通さない');
   for (const raw of [{ url: origin + '/a' }, { url: 'https://example.com/' }, { url: 'http://x.localhost:1/' }, { url: 'file:///x' }, { id: 'bad id', url: origin + '/' }]) {
     assert.deepEqual(L.sanitizeTab(raw, { origin }), rule.sanitizeTab(raw, { origin, allowView: true }), 'PC と同じ判定: ' + JSON.stringify(raw));

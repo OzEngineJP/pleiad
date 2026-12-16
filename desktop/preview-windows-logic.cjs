@@ -12,7 +12,7 @@ const MAC_QUIET_MS = 180;
 
 // タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。PC 版は view（リモートの partition）も通す
 const rule = require('../web/preview-tab-rule.mjs');
-const sanitizeTab = (raw, { origin }) => rule.sanitizeTab(raw, { origin, allowView: true });
+const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true });
 
 // ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
 const { pageRequestOf } = require('../web/page-request.mjs');
