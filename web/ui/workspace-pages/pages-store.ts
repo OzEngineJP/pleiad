@@ -468,7 +468,8 @@ export function createPagesStore(base: WorkspaceClient) {
     }, key);
   }
 
-  function insert(id: string, block: Block, before?: string, replace?: string) {
+  /** `observe` sees the page and the edits just before they are made (the editor's Ctrl+Z history works out how to take them back from it). */
+  function insert(id: string, block: Block, before?: string, replace?: string, observe?: (doc: PageDocument, edits: Edit[]) => void) {
     const blockId = newId();
     const value = { ...block, attrs: { ...block.attrs, blockId } };
     return {
@@ -477,8 +478,10 @@ export function createPagesStore(base: WorkspaceClient) {
         if (doc.blocks.some(item => item.attrs?.blockId === blockId)) return [];
         const index = doc.blocks.findIndex(item => item.attrs?.blockId === (replace ?? before));
         const at = index < 0 ? doc.blocks.length : index;
-        return [...(replace && index >= 0 ? [{ type: 'delete' as const, blockId: replace }] : []),
+        const edits: Edit[] = [...(replace && index >= 0 ? [{ type: 'delete' as const, blockId: replace }] : []),
           { type: 'insert', block: value, at }];
+        observe?.(doc, edits);
+        return edits;
       }),
     };
   }
