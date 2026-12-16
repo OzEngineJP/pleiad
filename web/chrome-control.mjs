@@ -37,7 +37,7 @@ export function ensureBrowserControlStyles() {
  .b2-control .b2-grow{display:block;flex:1}
  .b2-control .b2-action{height:36px;padding:0 14px;border:1px solid var(--line);background:var(--surface-paper);color:var(--ink);font-weight:600}
 }
-.b2-input-surface{position:relative;overflow:hidden;touch-action:none;outline:none}.b2-input-surface:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}.b2-ripple{position:absolute;pointer-events:none;width:28px;height:28px;margin:-14px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--line-focus);animation:b2-ripple var(--dur-slow) var(--ease-out,ease-out) forwards;z-index:3}
+.b2-input-surface{position:relative;overflow:hidden;touch-action:none;outline:none}.b2-input-surface:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}.b2-ripple{position:absolute;pointer-events:none;width:28px;height:28px;margin:-14px;border-radius:50%;box-shadow:0 0 0 2px var(--line-blue);animation:b2-ripple var(--dur-slow) var(--ease-out,ease-out) forwards;z-index:3} /* allow-outer-ring: press ripple, not a selection or focus ring */
 @keyframes b2-ripple{from{opacity:.8;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}
 .b2-phone-input{position:absolute;z-index:4;border:0;padding:0;margin:0;resize:none;opacity:.01;background:transparent;color:transparent;caret-color:transparent;font-size:16px;pointer-events:none;outline:none}
 .b2-phone-note{position:fixed;z-index:96;left:8px;right:8px;bottom:8px;padding:6px 10px;border-radius:8px;background:var(--surface-1);box-shadow:0 4px 16px var(--shadow);color:var(--ink-weak);font-size:12px;line-height:1.5;text-align:center;pointer-events:none}

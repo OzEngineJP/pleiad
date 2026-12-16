@@ -6,7 +6,7 @@
   inline-size: var(--hit);
   block-size: var(--hit);
   margin: 0;
-  padding: 10px;
+  padding: 0;
   border: 0;
   background: transparent;
   vertical-align: middle;
@@ -56,7 +56,7 @@
 }
 
 .ui-checkbox:focus-visible::before {
-  outline:var(--ring-width) solid var(--line-focus); /* allow-outer-ring: 16px box; drawing inside covers the check; parent hit target has 10px padding */
+  outline:var(--ring-width) solid var(--line-focus); /* allow-outer-ring: drawn outside the 16px mark but stays inside the 30px hit box */
   outline-offset:2px;
 }
 
