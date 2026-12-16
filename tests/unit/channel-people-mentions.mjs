@@ -64,6 +64,9 @@ export default async function (t) {
     personNotify(levels, MEMBER, OWNER) === 'all' && personNotify(levels, LOUD, OWNER) === 'mentions' && personNotify(levels, QUIET, OWNER) === 'off'
     && personNotify(levels, 'u_bad', OWNER) === 'mentions' && personNotify(levels, OWNER, OWNER) === 'off' && personNotify(channel, null, OWNER) === 'mentions');
 
+  t.ok('personNotify: DM に残った notify: false は効かない（DM の通知設定は無い）', personNotify({ ...channel, kind: 'dm', notify: false }, OWNER, OWNER) === 'mentions'
+    && personNotify({ ...channel, kind: 'channel', notify: false }, OWNER, OWNER) === 'off');
+
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channel-people-mentions-'));
   const closers = [];
   try {

@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { brandLogoUrl } from '../../brand-marks.mjs';
+import { GEAR_PATH } from '../../icons.mjs';
 
 export function ChatIcon() {
   return <svg className="side-face-ico side-face-chat" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path className="sf-body" d="M3.4 2.5h9.2A2.9 2.9 0 0 1 15.5 5.4v4.2a2.9 2.9 0 0 1-2.9 2.9H7.6l-3.3 2.4c-.5.35-1.1 0-1.1-.6v-1.8A2.9 2.9 0 0 1 .5 9.6V5.4A2.9 2.9 0 0 1 3.4 2.5Z"/><circle className="sf-dot" cx="4.9" cy="7.5" r="1.15"/><circle className="sf-dot" cx="8" cy="7.5" r="1.15"/><circle className="sf-dot" cx="11.1" cy="7.5" r="1.15"/></svg>;
@@ -18,7 +19,7 @@ export function ChannelIcon() {
   </g></svg>;
 }
 
-const gearOutline = 'm9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z';
+const gearOutline = GEAR_PATH;
 
 const solidRailPaths = {
   settings: `${gearOutline}M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z`,

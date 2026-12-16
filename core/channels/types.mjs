@@ -313,6 +313,13 @@ export function mergePeople(current, uids, { by = null, at, ownerUid = null } = 
   }
   return out;
 }
+// DM（bot との 1 対 1）にはメモ・通知の設定が無い。画面（ダイレクトメッセージの設定）をやめたため、以前に誰かが書いた・切った値が
+// 保存に残っていても、画面から見えず直せない設定が効き続けることになる。それを防ぐため、メモ・通知を「読む」所はすべてこの 2 つを通す
+// （bot への渡し・通知を止めるかの判定）。保存済みの値は移行せずそのまま残し、使わないだけ。書く側（channels.update）は DM では断る。
+/** チャンネルのメモ（「ここでの決まり」）。DM は保存済みの値があっても常に空 */
+export const channelMemoOf = (channel) => (channel?.kind !== 'dm' && typeof channel?.memo === 'string' ? channel.memo : '');
+/** チャンネルの通知を切っているか（完了・失敗・@ を出さない）。DM は保存済みの値があっても切っていない扱い */
+export const channelMuted = (channel) => channel?.kind !== 'dm' && channel?.notify === false;
 /** 人ごとの通知の 3 段（モックの 04「すべて / @ と返信だけ / 受け取らない」）。欄に保存するのは people[].notify */
 export const PERSON_NOTIFY = Object.freeze(['all', 'mentions', 'off']);
 /**
@@ -324,7 +331,7 @@ export function personNotify(channel, uid, ownerUid = null) {
   const p = uid && Array.isArray(channel?.people) ? channel.people.find((x) => x?.uid === uid) : null;
   if (PERSON_NOTIFY.includes(p?.notify)) return p.notify;
   const isOwner = !uid || (ownerUid !== null && uid === ownerUid);
-  return isOwner && channel?.notify === false ? 'off' : 'mentions';
+  return isOwner && channelMuted(channel) ? 'off' : 'mentions';
 }
 /** その人の既読がどこから始まるか（招かれた時。オーナー・欄に居ない人はチャンネルを作った時）。過去の投稿を全部未読にしないため */
 export function personReadFloor(channel, uid) {

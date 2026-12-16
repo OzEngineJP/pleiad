@@ -27,7 +27,7 @@ import { BotFolders, FolderPicker } from './BotFolders';
 import { BotColorPicker, BotOnboarding } from './BotOnboarding';
 import { RoutingLevels } from './RoutingLevels';
 import { MemoryOrganizer, useBotsEnabled } from './MemoryOrganizer';
-import { MORE_PATH } from '../../icons.mjs';
+import { MORE_PATH, trashIcon } from '../../icons.mjs';
 import { routineHostUnavailable } from '../../channels/routine-store.mjs';
 import { hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
@@ -872,7 +872,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       onClick={() => {
         const r = moreRef.current!.getBoundingClientRect();
         host.showMenu?.(r.left, r.bottom, [{
-          label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot?.(bot ? { ...bot, hostId: stateRef.current.hostId } : bot, moreRef.current),
+          label: t('channels:botDelete.menu'), icon: trashIcon, danger: true, onClick: () => host.deleteBot?.(bot ? { ...bot, hostId: stateRef.current.hostId } : bot, moreRef.current),
         }], bot?.name);
       }}>
       <MoreGlyph />

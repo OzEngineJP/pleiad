@@ -51,7 +51,6 @@
   },
   "side": {
     "channelSettings": "Channel settings",
-    "dmSettings": "Direct message settings",
     "archiveChannel": "Archive",
     "unarchiveChannel": "Unarchive",
     "archivedChannels": "Archived channels",
@@ -74,7 +73,7 @@
     "botState": { "idle": "Idle", "working": "Working", "waiting": "Waiting on you", "restingShort": "Resting until {{time}}", "resting": "Resting" },
     "openDm": "Open DM",
     "wakeBot": "Resume",
-    "openBot": "Open bot page",
+    "openBot": "Bot settings",
     "dm": "DM",
     "home": "Chats",
     "face": { "label": "List to show", "chats": "Chats", "channels": "Channels", "waitingChats": "Chats · Conversations waiting for you", "waitingChannels": "Channels · Waiting for you", "waitingTip": "Waiting for you" },

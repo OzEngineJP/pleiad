@@ -8,6 +8,7 @@
 // 読むのは channels.list・bots.list・channels.search・routines.list（routine-store.mjs）、更新は出来事 channelsChanged・channelPost・channelRead・channelThread・botsChanged・routinesChanged。
 // 開く操作は Channels の公開口へ渡す。
 import { hostAccessLost } from '../host-connection.mjs';
+import { replyIcon, gearIcon, trashIcon, resendIcon } from '../icons.mjs';
 import { personFace } from '../generated/react.mjs';
 import { el, icon } from '../dom.mjs';
 import { sideAddRow, sideDisclosure } from '../side.mjs';
@@ -531,20 +532,15 @@ export function createSidebar(host, getTabs) {
   const viewAt = (b, detail) => ({ ...detail, ...(rowHost(b) ? { hostId: rowHost(b) } : {}) });
 
   function botMenu(b, x, y, opener, options) {
-    const dm = S.channels.find(channel => channel.id === b.dmChannelId && rowAt(channel) === rowAt(b));
     const remote = rowHost(b);
     // 休んでいる間だけ、先頭に「再開する」（使用量を読み直し、使える候補があれば休みを解く）
     const resting = botState(b, remote ? {} : live()) === 'resting';
     (host.showSidebarMenu ?? host.showMenu)?.(x, y, [
-      ...(resting ? [{ label: t('channels:side.wakeBot'), onClick: () => host.invoke('bots.wake', { botId: b.id }) }, { sep: true }] : []),
-      ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate(viewAt(b, { kind: 'channel', id: b.dmChannelId })) }] : []),
-      // 設定・削除はそのホストの部品が開く。いまは今のホストの分だけ（ほかのホストの bot は開くだけ）
-      ...(!b.dmOnly && !remote && b.dmChannelId ? [{ label: t('channels:side.dmSettings'), onClick: async () => {
-        const channel = dm ?? await lookup(rowAt(b), b.dmChannelId);
-        if (channel) host.openChannelSettings(channel, opener);
-      } }] : []),
-      ...(!b.dmOnly ? [{ label: t('channels:side.openBot'), onClick: () => navigate(viewAt(b, { kind: 'bot', id: b.id })) }] : []),
-      ...(!b.dmOnly && !remote && !b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
+      ...(resting ? [{ label: t('channels:side.wakeBot'), icon: resendIcon, onClick: () => host.invoke('bots.wake', { botId: b.id }) }, { sep: true }] : []),
+      ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), icon: replyIcon, onClick: () => navigate(viewAt(b, { kind: 'channel', id: b.dmChannelId })) }] : []),
+      // 「bot の設定」は bot のページを開く（DM にはメモ・通知の設定が無い）。削除はそのホストの部品が開く。いまは今のホストの分だけ（ほかのホストの bot は開くだけ）
+      ...(!b.dmOnly ? [{ label: t('channels:side.openBot'), icon: gearIcon, onClick: () => navigate(viewAt(b, { kind: 'bot', id: b.id })) }] : []),
+      ...(!b.dmOnly && !remote && !b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), icon: trashIcon, danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
     ], b.name, options);
   }
 
