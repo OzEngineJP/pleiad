@@ -1,4 +1,4 @@
-// 設定 › エージェントの「接続先」の一覧の面（灰色の面 1 枚: CLI のログイン → ChatGPT → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］）。
+// 設定 › エージェントの「接続先」の一覧の面（灰色の面 1 枚: CLI のログイン → 登録したアカウント → 互換の接続先 →［＋ 接続先を追加］）。
 // 状態と操作は web/ui/data/connections/ の controller と 3 つの store が持ち、ここは描くだけ。
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../components/Button';
@@ -82,47 +82,6 @@ function CliLoginCard({ b, st, source, t }: { b: Backend; st: Auth; source: Conn
     </>} />;
 }
 
-/** ChatGPT（Codex のアカウントで使う互換の接続先）のカード: 注意の行・サインイン待ち・アカウントごとのカード */
-function ChatGptCards({ b, source, t }: { b: Backend; source: ConnectionPanelsSource; t: Translate }) {
-  const c = source.conn;
-  const { status: chat, action, error, logout } = c.chatGpt;
-  const message = error || (chat.note === 'chatgpt.revokeUnconfirmed' ? t('chatgpt.revokeUnconfirmed')
-    : chat.note ? t('chatgpt.refreshRequired') : t('chatgpt.firstSignIn'));
-  return <>
-    {chat.legacy && <p className="mp-note mp-warn">{t('chatgpt.legacy')}</p>}
-    {(error || chat.note || chat.firstSignIn) && <p className="mp-note" role="status">{message}</p>}
-    {(action === 'login' || chat.pending) && <ConnCard name="ChatGPT" status={t('chatgpt.pending')}
-      actions={[{ label: t('conn.cancel'), onClick: () => c.updateChatGpt('cancel') }]} />}
-    {(chat.accounts ?? []).map((account: Record<string, any>) => {
-      const { id, endpointId, connected, planEnabled, limited, models } = account;
-      const busy = Boolean(action || chat.pending);
-      const isDefault = c.connIsDefault(b.id, 'endpoint', endpointId);
-      const confirming = logout === id;
-      const status = !connected ? t('conn.signedOut')
-        : limited ? t('chatgpt.limitTurn')
-        : !planEnabled ? t('chatgpt.consentRequired')
-        : models.length ? t('chatgpt.usingPlan') : t('chatgpt.refreshRequired');
-      return <ConnCard key={id} name={account.email ? `ChatGPT · ${account.email}` : 'ChatGPT'}
-        status={status} isDefault={isDefault} confirming={confirming} warn={!connected || !planEnabled || limited || !models.length}
-        actions={confirming ? [] : [
-          !connected && { label: t('chatgpt.signIn'), disabled: busy, onClick: () => c.updateChatGpt('login', { id }) },
-          connected && !planEnabled && { label: t('chatgpt.enablePlan'), disabled: busy, onClick: () => c.updateChatGpt('login', { id, consent: true }) },
-          connected && planEnabled && !limited && { label: t('chatgpt.refreshModels'), disabled: busy, onClick: () => c.updateChatGpt('models', { id }) },
-          limited && { label: t('chatgpt.resume'), disabled: busy, onClick: () => c.updateChatGpt('resume', { id }) },
-          connected && planEnabled && !limited && models.length && !isDefault && {
-            label: t('conn.makeDefault'), disabled: busy, onClick: () => c.setConnDefault(b.id, { endpoint: endpointId }),
-          },
-          connected && { label: t('conn.logout'), disabled: busy, onClick: () => c.askChatGptLogout(id) },
-        ]}
-        extra={<>
-          {connected && !confirming && <a className="btn mp-link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">{t('chatgpt.manageUsage')}</a>}
-          {confirming && <ConnConfirm text={t('chatgpt.logoutConfirm')} yesLabel={t('conn.logout')}
-            onNo={() => c.askChatGptLogout('')} onYes={() => { c.askChatGptLogout(''); void c.updateChatGpt('logout', { id }); }} />}
-        </>} />;
-    })}
-  </>;
-}
-
 function Preset({ id, name, hint, onClick }: { id: string; name: string; hint: string; onClick: () => void }) {
   return <Button className="mp-preset" data-kind={id} onClick={event => { event.stopPropagation(); onClick(); }}>
     <span>{name}</span><small>{hint}</small>
@@ -146,7 +105,6 @@ function ConnAddArea({ b, source, t }: { b: Backend; source: ConnectionPanelsSou
       <Button className="btn mp-link" data-add={b.id} onClick={event => { event.stopPropagation(); c.openAddKinds(b); }}>{t('conn.add')}</Button>
     </div>;
   }
-  const chatGpt = c.chatGptAvailable(b);
   const defaultKind = KIND[b.id];
   const presets = PRESETS[b.id] ?? [];
   const multipleKinds = presets.some((p: Record<string, any>) => p.kind && p.kind !== defaultKind);
@@ -159,11 +117,6 @@ function ConnAddArea({ b, source, t }: { b: Backend; source: ConnectionPanelsSou
         {kind && <KindGroup label={t('conn.kindOfficial')}>
           <Preset id="official" name={t('conn.officialPreset')} hint={t('conn.officialHint', { agent: b.label })} onClick={() => c.addOfficial(b)} />
         </KindGroup>}
-        {chatGpt && <>
-          <Button className="btn chatgpt-sign-in" data-oai-siwc-button="" disabled={Boolean(c.chatGpt.action || c.chatGpt.status.pending)}
-            onClick={() => c.addChatGpt()}>{t('chatgpt.signIn')}</Button>
-          <p className="mp-note">{t('chatgpt.hint')}</p>
-        </>}
         {compat && <KindGroup label={label}>
           {presets.map((p: Record<string, any>) => <Preset key={p.id} id={p.id} name={p.name} hint={p.hint ?? ''} onClick={() => c.addCompat(b, p.id)} />)}
         </KindGroup>}
@@ -183,7 +136,6 @@ export function ConnectionPanels({ b, st, accounts, endpoints, source, t }: {
   return <div className="mp-panel conn-panel">
     {envKey && <p className="mp-note mp-warn conn-env">{t('conn.envKey')}</p>}
     <CliLoginCard b={b} st={st} source={source} t={t} />
-    {source.conn.chatGptAvailable(b) && <ChatGptCards b={b} source={source} t={t} />}
     {accounts && <section className="conn-sec" data-sec="accounts">
       <div className="conn-slot">
         {kind === 'token' && claudeAccounts.openAgent === b.id && <ClaudeAccountsPanel store={claudeAccounts} />}

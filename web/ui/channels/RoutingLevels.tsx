@@ -198,8 +198,8 @@ function LevelEffortSelect({ lv, name, list, data, saveEfforts, portalContainer 
   </span>;
 }
 
-/** 候補の面を開き直しても残すもの。読めたモデルの一覧（読み直しの失敗で消さない） */
-type PickerStore = { catalog: Map<string, Loose> };
+/** 候補の面を開き直しても残すもの。見たことのあるエージェントと、読めたモデルの一覧（読み直しの失敗で消さない） */
+type PickerStore = { backends: Set<string>; catalog: Map<string, Loose> };
 
 type PickerProps = {
   tier: string;
@@ -269,8 +269,11 @@ function CandidatePickerPopover({
   const endpointCandidate = (backend: string, model: string, endpoint: string) => `${backend}@${endpoint}:${model}`;
   const scopedOf = ({ backend, account }: { backend: string; account?: string | null }) => Boolean(accountsOf(backend)) || account != null;
   const keyOf = (backend: string, account: string) => JSON.stringify([backend, account]);
-  // 選べるエージェント。ホストが返した一覧だけを使う。
-  const backendIds = agents;
+  // 選べるエージェント。今の一覧に無くても、これまでに見たもの・保存した候補にあるものは消さない（選べない理由を添えて残す）
+  const backendIds = () => {
+    for (const id of agents()) store.backends.add(id);
+    return [...new Set([...store.backends, ...(dataRef.current.candidates ?? []).map((c: Loose) => c.backend)].filter(Boolean))] as string[];
+  };
   const accountRows = (backend: string) => (accountsOf(backend) ?? [{ account: '' }]) as Loose[];
   /** そのエージェント・アカウントのモデルの一覧を、もう読めているか（読めていれば読み直しの間も出し続ける） */
   const catalogKnown = (backend: string, account: string) => catalogRef.current.has(keyOf(backend, account));
@@ -355,6 +358,7 @@ function CandidatePickerPopover({
   useEffect(() => {
     mountedRef.current = true;
     const serial = ++requestRef.current;
+    backendIds();
     setLoading(!allKnown());
     if (adding) {
       const firstBackend = backendIds()[0];
@@ -364,6 +368,7 @@ function CandidatePickerPopover({
     }
     const nextFailed = new Set<string>();
     void (async () => {
+      // 開くたびにエージェントの一覧も読み直す。失敗・空でも、見たことのあるエージェントは消えない（store.backends）
       await Promise.resolve().then(reloadAgents).catch(() => null);
       if (serial !== requestRef.current) return;
       if (!allKnown()) setLoading(true);
@@ -429,10 +434,13 @@ function CandidatePickerPopover({
     return Number.isFinite(week?.usedPercent) ? { used: week.usedPercent, high: week.usedPercent >= data.settings.avoidPercent } : null;
   };
 
+  const present = new Set(agents());
   const blocked = (kind: 'agent' | 'endpoint' | 'account' | 'model', value: string): string | true | null => {
     // 読み込み中は待ちの文言を出さず、行を薄くして選べなくするだけ（骨組みがモデルの欄に出る）
     if (loading) return true;
     if (kind === 'agent') {
+      // 一覧に今は無いが、前に見た・保存してある候補のエージェント: 消さずに、選べない行として残す
+      if (present.size && !present.has(value)) return t('routing.unavailable.not_installed');
       if (alternatives(value).length) return null;
       return accountRows(value).some(a => Object.keys(modelsFor(value, a.account)).some(Boolean))
         ? duplicateText() : t('routing.settings.noModels');
@@ -772,8 +780,8 @@ export function RoutingLevels({
   const focusRefs = useRef(new Map<string, HTMLElement | null>());
   const renameInputRef = useRef<HTMLInputElement>(null);
   const renameDoneRef = useRef(false);
-  // 候補の面を開き直しても残す（読めたモデルの一覧）
-  const pickerStore = useRef<PickerStore>({ catalog: new Map() });
+  // 候補の面を開き直しても残す（見たことのあるエージェント・読めたモデルの一覧）
+  const pickerStore = useRef<PickerStore>({ backends: new Set(), catalog: new Map() });
 
   const registerFocus = (key: string) => (node: HTMLElement | null) => {
     if (node) focusRefs.current.set(key, node);

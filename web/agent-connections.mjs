@@ -56,10 +56,10 @@ export function createAgentAuthentication(dependencies) {
   /** 設定のカードの焦点の行き先。auth: ［ログイン］→［やめる］など押したボタンが消えるカード（{ agent, pending }）、logout: 接続先の一覧の中（{ agent, sel }） */
   const focusTargets = { auth: null, logout: null };
   const agentConnections = createConnectionController({
-    state, capsOf, accountList, loadAccounts, settingsOperations, renderAuth, refreshAuth, forgetVocab, syncTopbar,
+    state, capsOf, accountList, loadAccounts, settingsOperations, renderAuth, refreshAuth, forgetVocab,
     readPanels: () => ({ claudeAccounts: dependencies.claudeAccounts, agentAccounts: dependencies.agentAccounts, compatEndpoints: dependencies.compatEndpoints }),
     login: b => { focusTargets.auth = { agent: b.id, pending: true }; authLogin(b); },
-    isRemote: () => Boolean(remoteBridge(window)), notify, t, focusTargets,
+    notify, t, focusTargets,
     setupErrorLine: () => $('setupError'),
   });
   const { connIsDefault, setConnDefault, askConnLists, connCounts, askLogout,
@@ -545,7 +545,7 @@ export function createConnectionChoices(dependencies) {
   function endpointViewOf(bid, selected) {
     const list = compatEndpoints.list(bid);
     const row = list.find((e) => e.id === selected) ?? null;
-    const where = (e) => e.kind === 'chatgpt-plan' ? t('chatgpt.usingPlan') : `${KIND_LABEL[e.kind]} · ${e.baseUrl.replace(/^https?:\/\//, "")}`;
+    const where = (e) => `${KIND_LABEL[e.kind]} · ${e.baseUrl.replace(/^https?:\/\//, "")}`;
     return {
       selected, row, lost: lostText(bid),
       roleNames: bid === "claude" ? CLAUDE_ROLES.map((r) => [r.key, r.short]) : [],

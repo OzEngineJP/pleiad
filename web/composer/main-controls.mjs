@@ -157,7 +157,6 @@ export function createMainControls(ports) {
     ports.endpointShown = visible && supported;
     const chosen = list.find((e) => e.id === value);
     const warning = !value ? "" : !chosen ? t("chat.endpoint.deletedWarning")
-      : chosen.limited ? t('chatgpt.limitTurn')
       : chosen.ready === false ? t("chat.endpoint.failedWarning", { name: chosen.name }) : "";
     ports.endpoint = value;
     paintConnWarning("endpoint", warning);

@@ -12338,14 +12338,14 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 互換の接続先（'' = 公式）。削除済み・確認に失敗している・キーを読めないものを選んでいる会話は、ここで止める
   // （黙って公式で走らせない。アカウントと同じ扱い）。新しい会話は、設定で「既定にする」を押した接続先（無ければ公式）
   if (managedBackendIds && chatGptEndpoint(reserved?.endpoint ?? args?.endpoint ??
-      (sessionId ? (await store.get(sessionId)).compatEndpoint : ''))) throw new Error(t('chatgpt.localOnly'));
+      (sessionId ? (await store.get(sessionId)).compatEndpoint : ''))) throw new Error(t('chatgpt.unavailable'));
   const endpointId = !endpointCapable(accountBackend) ? ''
     : reserved?.endpoint !== undefined ? reserved.endpoint
     : sessionId ? (await store.get(sessionId)).compatEndpoint ?? ''
     : typeof args?.endpoint === 'string' ? args.endpoint : await compatEndpoints.defaultFor(accountBackend.id);
   if (chatGptEndpoint(endpointId) && (delegated || (sessionId && (await store.get(sessionId)).bot) ||
       hooks.internal || (hooks.compact && hooks.compact !== 'manual'))) {
-    throw new Error(t('chatgpt.foregroundOnly'));
+    throw new Error(t('chatgpt.unavailable'));
   }
   const endpoint = endpointId ? await compatEndpoints.resolve(endpointId, accountBackend.id) : null;
   const endpointInfo = endpointId ? await endpointRow(endpointId) : null;
@@ -15411,9 +15411,6 @@ wss.on("connection", (ws, req) => {
         // 互換の接続先（core/compat-endpoints.mjs）。キーは返さない。確認の失敗は例外ではなく { ok: false, error, lines } で返す（理由の行を画面に出すため）
         case 'compatEndpoints':
           return await viaOp('endpoints.list');
-        case 'chatGptConnection':
-          assertBackendAllowed(PLUS_BACKEND_ID);
-          return reply(false, t('chatgpt.localOnly'), 'host_only');
         case 'compatEndpointCheck': {
           assertBackendAllowed(msg.args?.input?.agent);
           try { return reply(true, await compatEndpoints.check(msg.args?.input, { id: msg.args?.id ?? null })); }

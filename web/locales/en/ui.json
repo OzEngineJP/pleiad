@@ -9,11 +9,6 @@
         "host": "Cloud"
       }
     },
-    "chatgpt": {
-      "hint": "Use your ChatGPT plan in Pleiad Agent in the cloud.",
-      "logoutConfirm": "Sign out of ChatGPT in the cloud?",
-      "revokeUnconfirmed": "Signed out in the cloud. Could not confirm that OpenAI revoked access."
-    },
     "settings": {
       "scopeTitle": {
         "host": "{{name}} · Cloud"
@@ -184,23 +179,6 @@
     "completed": "Done",
     "failed": "Failed",
     "statusSeparator": ", "
-  },
-  "chatgpt": {
-    "signIn": "Sign in with ChatGPT",
-    "hint": "Use your ChatGPT plan in Pleiad Agent on this PC.",
-    "legacy": "The former Codex login for Pleiad Agent has been removed. Sign in with ChatGPT again.",
-    "firstSignIn": "Signed in. Select ChatGPT as your connection to use your ChatGPT plan.",
-    "manageUsage": "Manage usage",
-    "usingPlan": "Using ChatGPT plan",
-    "limitTurn": "ChatGPT usage limit reached. Check your usage in ChatGPT before resuming.",
-    "consentRequired": "Signed in. Enable ChatGPT plan usage to continue.",
-    "enablePlan": "Enable ChatGPT plan usage",
-    "refreshModels": "Refresh models",
-    "resume": "Resume ChatGPT usage",
-    "logoutConfirm": "Sign out of ChatGPT on this PC?",
-    "refreshRequired": "Refresh the ChatGPT model list in connection settings.",
-    "revokeUnconfirmed": "Signed out on this PC. OpenAI could not confirm revocation.",
-    "pending": "Complete sign-in in your browser."
   },
   "todo": {"title": "To-do", "entry": "To-do", "entryCount": "To-do · {{done}}/{{total}} done", "view": {"label": "View", "flow": "Flow", "list": "List"}, "edit": "Edit", "editEnd": "Finish editing", "max": "Enlarge", "restore": "Restore size", "close": "Close", "empty": "No to-dos", "add": "Add a to-do", "flowLabel": "To-do flow", "zoom": {"label": "Zoom", "in": "Zoom in", "inTitle": "Zoom in (+)", "out": "Zoom out", "outTitle": "Zoom out (-)", "fit": "Fit all", "fitTitle": "Fit all (0)"}, "fold": "Collapse done", "stack": "Done {{n}}", "status": {"todo": "Not started", "doing": "In progress", "done": "Done", "wait": "Waiting for earlier steps"}, "markLabel": "{{text}} ({{status}})", "menu": {"start": "Mark in progress", "reopen": "Mark not started", "deps": "Steps to finish first…", "depsHead": "Steps to finish first", "links": "Deliverables…", "up": "Move up", "down": "Move down", "remove": "Delete", "back": "Back"}, "links": {"title": "Deliverables", "count": "Deliverables: {{n}}", "missing": "Not found", "missingLabel": "{{kind}} {{name}} (not found)", "itemLabel": "{{kind}} {{name}}", "kind": {"file": "File", "dir": "Folder", "url": "Web page", "pr": "Pull request"}, "unlink": "Remove", "add": "Add a path or URL", "empty": "No deliverables yet", "show": "Show in the list"}, "by": {"done": "{{name}} finished", "started": "{{name}} started", "added": "{{name}} added", "links": "{{name}} added deliverables", "changed": "{{name}} changed"}, "conflict": "The to-dos changed elsewhere and were reloaded. Please try again.", "failed": "Could not change the to-dos. They were reloaded.", "unseen": "changed by AI", "child": "Child conversation", "taskIssue": {"failed": "Failed", "cancelled": "Cancelled", "interrupted": "Interrupted"}, "turn": {"self": "Bot’s turn", "child": "Waiting for child work"}, "wake": {"dropped": "Reservation did not run", "actions": "Reservation actions", "waiting": "Waiting for time", "cancel": "Cancel reservation", "confirm": "Cancel this reservation?", "back": "Back", "doCancel": "Cancel", "cancelled": "Reservation cancelled", "fired": "Ran at {{time}}"}, "resize": {"width": "Resize to-do panel width", "height": "Resize to-do panel height", "both": "Resize to-do panel (width {{width}}, height {{height}})"}, "row": {"answer": "Waiting for your reply (answer in the conversation)", "owner": "Assignee: {{name}}"}, "page": {"back": "Back", "crumb": "To-do", "more": "More actions", "big": "Enlarge", "close": "Close", "name": "Name", "status": "Status", "owner": "Assignee", "human": "Your reply", "child": "Child conversation", "prev": "Before this", "next": "After this", "links": "Deliverables", "origin": "Created in", "answer": "◆ Answer in the conversation ↗", "openChat": "Open the conversation", "body": "Body", "bodyEmpty": "Write the body", "missing": "Not found"}},
   "deletedBotReadOnly": "Read only — this bot was deleted. You cannot send more messages.",
