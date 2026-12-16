@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { stripMetaLeadingNotes } from '../../core/system-messages.mjs';
 
 const VERSION = process.env.FAKE_CLAUDE_VERSION || '2.1.288';
 const argv = process.argv.slice(2);
@@ -221,7 +222,9 @@ async function turn(item) {
   // 実機は API への要求を出すと status: requesting を出す（claude-normalize が稼働表示に変える）
   out({ type: 'system', subtype: 'status', status: 'requesting', session_id: sessionId, uuid: uuid() });
   let steps;
-  try { steps = item.text.startsWith('script:') ? JSON.parse(item.text.slice(7)).steps : [{ text: `echo: ${item.text}` }]; }
+  // 台本の判定だけは Pleiad が添えた通知を除く。履歴と通常の echo には受け取った全文を残す。
+  const prompt = stripMetaLeadingNotes(item.text);
+  try { steps = prompt.startsWith('script:') ? JSON.parse(prompt.slice(7)).steps : [{ text: `echo: ${item.text}` }]; }
   catch { steps = [{ text: `bad script` }]; }
   for (const step of steps) {
     if (interrupted) break;
