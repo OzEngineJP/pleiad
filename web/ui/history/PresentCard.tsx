@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { fileReference, baseName } from '../../file-reference.mjs';
 import { safeUrl } from '../../md-render.mjs';
-import { fetchPresentBody, isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl, presentSession, savePresentFile, whenNear } from '../../present-lazy.mjs';
+import { fetchPresentBody, isLazy, needsPress, pressReason, presentBodyUrl, presentFileInfo, presentFileUrl, presentSession, savePresentFile, whenNear } from '../../present-lazy.mjs';
 import { fmt } from '../../i18n.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
-import { moreIcon, openInBrowserIcon, panelIcon } from '../../icons.mjs';
+import { copyIcon, downloadIcon, expandIcon, fileIcon, imageIcon, moreIcon, openInBrowserIcon, panelIcon, tableIcon, visualizeIcon } from '../../icons.mjs';
 import { isolatedVisualizationUrl, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../visualize-frame.mjs';
-import { observeWideCard } from '../../visualize-widen.mjs';
 import { Button } from '../components/Button';
 import { VisualizationFrame } from '../side-tools/VisualizationFrame';
 import { t } from './history-text';
 import { PresentWait } from './HistoryWait';
 import { useHostMediaSrc, type MediaScope } from './useHostMedia';
+import { PresentPreview, copyPresentValue, type PresentPreviewState } from './PresentViewer';
 
 type Bundle = { hash?: string; entry?: string; htmlOnly?: boolean };
 /** 原本の情報（core/present-file.mjs。web/present-lazy.mjs の presentFileInfo） */
@@ -56,6 +56,7 @@ function WhenNear({ children }: { children: () => ReactNode }) {
  * 上限を超えたものは切り上げる（500,000,001 バイトを「500 MB」と出して、上限の内に見せない）
  */
 function decimalSize(bytes: number, over = false) {
+  if (!Number.isFinite(bytes)) return t('timeline.present.unknownSize');
   const [unit, scale] = bytes >= 1e9 ? ['GB', 1e9] : ['MB', 1e6];
   const digits = unit === 'GB' ? 2 : over || bytes < 1e8 ? 1 : 0;
   const step = scale / 10 ** digits;
@@ -63,27 +64,6 @@ function decimalSize(bytes: number, over = false) {
   return `${fmt.number(value, { maximumFractionDigits: digits })} ${unit}`;
 }
 
-/**
- * 大きい原本は押すまで取らない（名前・大きさと［表示］［保存］）。500 MB を超えて保存していないものは［保存］だけ。
- * 表示の判定（タイムラインで「ボタンだけにする」大きさ）が入るまでの仮の門（web/present-lazy.mjs の needsPress）
- */
-function PressToShow({ event, showable, children }: { event: PresentEvent; showable: boolean; children: () => ReactNode }) {
-  const [shown, setShown] = useState(false);
-  const file = presentFileInfo(event) as PresentFile;
-  if (shown) return <>{children()}</>;
-  const size = decimalSize(file.size, Boolean(file.tooLarge));
-  return <div className="present-large">
-    {file.name && <span className="present-large-name" title={file.name}>{file.name}</span>}
-    <p className="present-note">{file.tooLarge ? t('timeline.present.tooLarge', { size }) : t('timeline.present.large', { size })}</p>
-    <span className="present-large-actions">
-      {!file.tooLarge && showable && <Button className="btn btn-quiet" onClick={click => { click.stopPropagation(); setShown(true); }}>{t('timeline.present.show')}</Button>}
-      {presentFileUrl(event, { download: true }) && <Button className="btn" onClick={click => {
-        click.stopPropagation();
-        void savePresentFile(event).catch(() => {});
-      }}>{t('timeline.present.save')}</Button>}
-    </span>
-  </div>;
-}
 const heights = [['small', 240], ['medium', 440], ['large', 760]] as const;
 
 export function presentKind(event: PresentEvent) {
@@ -137,80 +117,22 @@ function PresentImage({ event }: { event: PresentEvent }) {
   const [pending, setPending] = useState(lazy);
   const [failed, setFailed] = useState(false);
   if (src === null || failed || hosted.failed) return <div className="present-note">{t('timeline.present.badImage')}</div>;
-  return <img ref={image} style={size ? { width: size.width, aspectRatio: size.width + ' / ' + size.height, minHeight: 0 }
+  return <img ref={image} style={size ? { width: '100%', maxWidth: size.width, aspectRatio: size.width + ' / ' + size.height, minHeight: 0 }
     : lazy ? { width: '100%', height: 160, objectFit: 'contain' } : undefined} className={pending || !hosted.src ? 'present-pending' : undefined} src={hosted.src} alt={event.caption ?? ''} loading="lazy"
     data-file-path={event.path && fileReference(event.path) ? event.path : undefined}
     onLoad={lazy ? () => setPending(false) : undefined} onError={lazy ? () => setFailed(true) : undefined} />;
 }
 
-function VisualizationTools({ event, card, label }: { event: PresentEvent; card: HTMLElement; label: string }) {
-  const { bundle, path = '', caption = '' } = event;
-  const [wide, setWide] = useState(false);
-  useLayoutEffect(() => {
-    card.classList.add('visualize-widen-able');
-    return () => {
-      card.classList.remove('visualize-widen-able');
-      card.style.removeProperty('--widen-l');
-      card.style.removeProperty('--widen-r');
-    };
-  }, [card]);
-  useLayoutEffect(() => {
-    if (!wide) return;
-    const unobserve = observeWideCard(card, () => setWide(false));
-    card.classList.add('visualize-widened');
-    return () => {
-      unobserve();
-      card.classList.remove('visualize-widened');
-    };
-  }, [card, wide]);
-  const widenLabel = wide ? t('timeline.present.narrow') : t('timeline.present.widen');
-  const contentUrl = contentUrlOf(event);
-  const withContent = (use: (content: string) => void) => contentUrl
-    ? fetchPresentBody(contentUrl, mediaScope(event)).then(use).catch(() => {}) : use(event.content ?? '');
-  const icon = (html: string) => <span style={{ display: 'contents' }}
-    ref={node => { if (node) mountRenderedMarkdown(node, html); }} />;
-  const emit = (button: HTMLButtonElement, name: string, detail: object) => {
-    button.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));
-  };
-  const showInBrowser = (button: HTMLButtonElement) => {
-    void withContent(content => emit(button, 'pleiad-visualize-browser', { content, title: caption, bundle, path }));
-  };
-  return <span className="present-tools" role="group" aria-label={t('filePreview.visual.actions')}>
-    <span className="visualize-title">{label} · {caption}</span>
-    <Button className="h-btn h-icon visualize-widen" title={widenLabel} aria-label={widenLabel}
-      onClick={click => {
-        if (!wide && card.ownerDocument.body.classList.contains('file-preview-open')) {
-          click.stopPropagation();
-          showInBrowser(click.currentTarget);
-          return;
-        }
-        setWide(value => !value);
-      }}>
-      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={wide
-        ? 'M3 12h6.5M21 12h-6.5M6.5 8.5L10 12l-3.5 3.5M17.5 8.5L14 12l3.5 3.5'
-        : 'M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4'} /></svg>
-    </Button>
-    <Button className="h-btn h-icon visualize-open" title={t('timeline.present.open')} aria-label={t('timeline.present.open')}
-      onClick={click => {
-        click.stopPropagation();
-        const button = click.currentTarget;
-        if (!openVisualizationTab(bundle, button, caption, path)) {
-          showInBrowser(button);
-        }
-      }}>{icon(panelIcon)}</Button>
-    {path && visualizationOsAllowed() && <Button className="h-btn h-icon visualize-external" title={t('browser.openExternal')}
-      aria-label={t('browser.openExternal')} onClick={click => {
-        click.stopPropagation();
-        emit(click.currentTarget, 'pleiad-visualize-external', { path });
-      }}>{icon(openInBrowserIcon)}</Button>}
-    <Button className="h-btn h-icon visualize-menu" title={t('files.currentActions')} aria-label={t('files.currentActions')}
-      onClick={click => {
-        click.stopPropagation();
-        const button = click.currentTarget;
-        const rect = button.getBoundingClientRect();
-        emit(button, 'pleiad-visualize-menu', { x: rect.left, y: rect.bottom + 4, path, hash: bundle?.hash, entry: bundle?.entry, title: caption, withContent });
-      }}>{icon(moreIcon)}</Button>
-  </span>;
+function Icon({ html }: { html: string }) {
+  return <span style={{ display: 'contents' }} ref={node => { if (node) mountRenderedMarkdown(node, html); }} />;
+}
+
+function presentIcon(event: PresentEvent) {
+  const type = presentFileInfo(event)?.type;
+  if (type === 'image' || event.kind === 'image') return imageIcon;
+  if (type === 'table') return tableIcon;
+  if (event.kind === 'visualization') return visualizeIcon;
+  return fileIcon;
 }
 
 function PresentPath({ path }: { path: string }) {
@@ -219,13 +141,126 @@ function PresentPath({ path }: { path: string }) {
   return <div className="present-path">{ref ? <>
     <a className="md-link file-link code-link" href={safeUrl(path) ?? ''} data-file-path={path}><code>{path}</code></a>
     <Button className="btn btn-icon file-more" data-file-menu={path} aria-haspopup="menu" aria-label={label} title={label}>
-      <span style={{ display: 'contents' }} ref={node => { if (node) mountRenderedMarkdown(node, moreIcon); }} />
+      <Icon html={moreIcon} />
     </Button>
   </> : <code>{path}</code>}</div>;
 }
 
+function clickPathAction(card: HTMLElement, selector: string) {
+  const node = card.querySelector<HTMLElement>(selector);
+  if (!node) return false;
+  node.click();
+  return true;
+}
+
+function HoverTools({ card, event, open, openLabel }: { card: HTMLElement; event: PresentEvent; open: () => void; openLabel?: string }) {
+  const copy = () => void copyPresentValue(event);
+  const panel = () => { clickPathAction(card, '.present-path .file-link'); };
+  const menu = () => { clickPathAction(card, '.present-path .file-more'); };
+  const hasPath = Boolean(event.path && fileReference(event.path));
+  return <span className="present-hover-tools" role="group" aria-label={t('filePreview.visual.actions')} onClick={click => click.stopPropagation()}>
+    <Button className="btn btn-icon" title={openLabel ?? t('timeline.present.openPreview')} aria-label={openLabel ?? t('timeline.present.openPreview')}
+      onClick={click => { click.stopPropagation(); open(); }}><Icon html={expandIcon} /></Button>
+    {hasPath && <Button className="btn btn-icon" title={t('timeline.present.openPanel')} aria-label={t('timeline.present.openPanel')}
+      onClick={click => { click.stopPropagation(); panel(); }}><Icon html={panelIcon} /></Button>}
+    <Button className="btn btn-icon" title={t('timeline.present.copy')} aria-label={t('timeline.present.copy')}
+      onClick={click => { click.stopPropagation(); copy(); }}><Icon html={copyIcon} /></Button>
+    {hasPath && <Button className="btn btn-icon" title={t('files.currentActions')} aria-label={t('files.currentActions')}
+      onClick={click => { click.stopPropagation(); menu(); }}><Icon html={moreIcon} /></Button>}
+  </span>;
+}
+
+function VisualizationTools({ event, card, label, copy }: { event: PresentEvent; card: HTMLElement; label: string; copy: () => void }) {
+  const { bundle, path = '', caption = '' } = event;
+  const contentUrl = contentUrlOf(event);
+  const withContent = (use: (content: string) => void) => contentUrl
+    ? fetchPresentBody(contentUrl, mediaScope(event)).then(use).catch(() => {}) : use(event.content ?? '');
+  const emit = (button: HTMLButtonElement, name: string, detail: object) => {
+    button.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));
+  };
+  const showInBrowser = (button: HTMLButtonElement) => {
+    void withContent(content => emit(button, 'pleiad-visualize-browser', { content, title: caption, bundle, path }));
+  };
+  const open = (button: HTMLButtonElement) => {
+    if (!openVisualizationTab(bundle, button, caption, path)) showInBrowser(button);
+  };
+  return <span className="present-hover-tools visualize-tools" role="group" aria-label={t('filePreview.visual.actions')} onClick={click => click.stopPropagation()}>
+    <span className="visualize-title">{label} · {caption}</span>
+    <Button className="btn btn-icon visualize-open" title={t('timeline.present.open')} aria-label={t('timeline.present.open')}
+      onClick={click => {
+        click.stopPropagation();
+        open(click.currentTarget);
+      }}><Icon html={expandIcon} /></Button>
+    {path && <Button className="btn btn-icon visualize-panel" title={t('timeline.present.openPanel')} aria-label={t('timeline.present.openPanel')}
+      onClick={click => {
+        click.stopPropagation();
+        clickPathAction(card, '.present-path .file-link');
+      }}><Icon html={panelIcon} /></Button>}
+    <Button className="btn btn-icon visualize-copy" title={t('timeline.present.copy')} aria-label={t('timeline.present.copy')}
+      onClick={click => {
+        click.stopPropagation();
+        copy();
+      }}><Icon html={copyIcon} /></Button>
+    {path && visualizationOsAllowed() && <Button className="btn btn-icon visualize-external" title={t('browser.openExternal')}
+      aria-label={t('browser.openExternal')} onClick={click => {
+        click.stopPropagation();
+        emit(click.currentTarget, 'pleiad-visualize-external', { path });
+      }}><Icon html={openInBrowserIcon} /></Button>}
+    <Button className="btn btn-icon visualize-menu" title={t('files.currentActions')} aria-label={t('files.currentActions')}
+      onClick={click => {
+        click.stopPropagation();
+        const button = click.currentTarget;
+        const rect = button.getBoundingClientRect();
+        emit(button, 'pleiad-visualize-menu', { x: rect.left, y: rect.bottom + 4, path, hash: bundle?.hash, entry: bundle?.entry, title: caption, withContent });
+      }}><Icon html={moreIcon} /></Button>
+  </span>;
+}
+
+/** ボタンだけにする大きい提示の行。行・［プレビュー］は同じ開く入口を使い、500 MB を超えたものは［保存］だけにする */
+function PressRow({ event, openPreview }: { event: PresentEvent; openPreview: () => void }) {
+  const file = presentFileInfo(event) as PresentFile;
+  const reason = pressReason(event);
+  const over = reason === 'tooLarge';
+  const size = decimalSize(file?.size, over);
+  const preview = (event_: { stopPropagation: () => void }) => {
+    event_.stopPropagation();
+    openPreview();
+  };
+  return <div className={`present-large-row${over ? ' over' : ''}`} role={over ? undefined : 'button'} tabIndex={over ? undefined : 0}
+    onClick={over ? undefined : openPreview}
+    onKeyDown={over ? undefined : key => {
+      if (key.key === 'Enter' || key.key === ' ') {
+        key.preventDefault();
+        openPreview();
+      }
+    }}>
+    <span className="present-row-icon"><Icon html={presentIcon(event)} /></span>
+    <span className="present-row-text"><b title={file?.name ?? event.caption ?? ''}>{file?.name ?? event.caption ?? t('timeline.present.kind.file')}</b>
+      <span>{over ? t('timeline.present.tooLarge', { size }) : size}</span></span>
+    {!over && <Button className="btn btn-quiet present-row-preview" onClick={preview}>{t('timeline.present.preview')}</Button>}
+    {over && presentFileUrl(event, { download: true }) && <Button className="btn btn-quiet" onClick={click => {
+      click.stopPropagation();
+      void savePresentFile(event).catch(() => {});
+    }}><Icon html={downloadIcon} />{t('timeline.present.save')}</Button>}
+    {event.path && fileReference(event.path) && <Button className="btn btn-icon file-more" data-file-menu={event.path}
+      aria-haspopup="menu" aria-label={t('files.actionsFor', { name: baseName(event.path) })} title={t('files.actionsFor', { name: baseName(event.path) })}
+      onClick={click => click.stopPropagation()}><Icon html={moreIcon} /></Button>}
+  </div>;
+}
+
 // 本文の URL と表示幅が同じ場合だけ、前回の実寸を読み込み中の枠に使う。
 const measuredHeights = new Map<string, number>();
+
+const mobilePreview = () => typeof matchMedia === 'function' && (matchMedia('(max-width:700px)').matches || matchMedia('(hover:none) and (pointer:coarse)').matches);
+
+/** 全画面プレビューを左右で送る対象。同じ会話の面に見えている提示カードを DOM の順に集める */
+function presentEventsInView(card: HTMLElement, current: PresentEvent) {
+  const root = card.closest('#log,#channelsView,#workBody') ?? card.ownerDocument.body;
+  const nodes = [...root.querySelectorAll<HTMLElement>('figure.present')];
+  const events = nodes.map(node => (node as HTMLElement & { __presentEvent?: PresentEvent }).__presentEvent).filter(Boolean) as PresentEvent[];
+  const index = Math.max(0, events.indexOf(current));
+  return events.length ? { events, index } : { events: [current], index: 0 };
+}
 
 export function PresentContents({ event, card }: { event: PresentEvent; card: HTMLElement }) {
   const kind = presentKind(event);
@@ -233,6 +268,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const file = presentFileInfo(event) as PresentFile | null;
   const scope = mediaScope(event);
   const [height, setHeight] = useState<number>(heights[1][1]);
+  const [preview, setPreview] = useState<PresentPreviewState | null>(null);
   // i18n-dynamic: timeline.present.kind.
   const label = kind === 'html' ? 'HTML' : t(`timeline.present.kind.${kind}`);
   // 500 MB を超えた可視化は保存していない（束も無い）。枠を出さず［保存］だけにする
@@ -241,10 +277,35 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const direct = visualization && file !== null && isolatedVisualizationUrl(event.bundle) !== null;
   // 文字として描けない原本だけを持つ提示（ホストの PDF・圧縮などの添付）: 以前の記録（本文を外した印）と同じく「省略」の札にする
   const unreadable = file !== null && (kind === 'file' || kind === 'text' || kind === 'html') && event.content === undefined && !contentUrl;
+  const press = Boolean(file && event.content === undefined && !event.truncated && needsPress(event));
+  const openable = !visualization && !press && !unreadable && !event.truncated && !event.error;
+  const size = event.lazy?.size ?? file?.pixels;
+  const tall = kind === 'image' && Boolean(size && size.height / Math.max(1, size.width) > 1.25);
   const loadContent = useCallback(() => fetchPresentBody(contentUrl ?? '', { hostId: scope.hostId, sessionId: scope.sessionId }),
     [contentUrl, scope.hostId, scope.sessionId]);
   const body = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+
+  /** カードの開く入口はここだけ。スマホは同じ会話の提示を送れる全画面、PC は今のモーダルに開く */
+  const openPresent = useCallback((load = false) => {
+    if (visualization) return;
+    const mobile = mobilePreview();
+    const target = mobile ? presentEventsInView(card, event) : { events: [event], index: 0 };
+    setPreview({ ...target, mobile, load });
+  }, [card, event, visualization]);
+
+  useLayoutEffect(() => {
+    (card as HTMLElement & { __presentEvent?: PresentEvent }).__presentEvent = event;
+    card.classList.toggle('present-press', press);
+    card.classList.toggle('present-inline', openable);
+    card.classList.toggle('present-managed', openable || visualization);
+    card.classList.toggle('present-tall', tall);
+    return () => {
+      delete (card as HTMLElement & { __presentEvent?: PresentEvent }).__presentEvent;
+      card.classList.remove('present-press', 'present-inline', 'present-managed', 'present-tall');
+    };
+  }, [card, event, press, openable, visualization, tall]);
+
   useLayoutEffect(() => {
     const node = body.current;
     if (!visualization || !contentUrl || !node) return;
@@ -271,25 +332,42 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     card.addEventListener('pointerleave', leave);
     return () => card.removeEventListener('pointerleave', leave);
   }, [card, event.caption, label, visualization]);
+
+  const title = file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1) ?? label;
+  const copy = () => void copyPresentValue(event);
   return <>
-    {!visualization && <figcaption className="present-cap"><span className="present-kind">{label}</span>
-      <span className="present-title">{event.caption ?? ''}</span>
-      {kind === 'html' && !event.truncated && <span className="present-tools">
-        {heights.map(([size, px]) => <Button key={size} className={height === px ? 'h-btn on' : 'h-btn'} onClick={() => setHeight(px)}>
+    {visualization && <VisualizationTools card={card} event={event} label={label} copy={copy} />}
+    {openable && <HoverTools card={card} event={event} open={() => openPresent(false)} />}
+    <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties : undefined}
+      role={openable ? 'button' : undefined} tabIndex={openable ? 0 : undefined} aria-label={openable ? t('timeline.present.openNamed', { name: title }) : undefined}
+      onClick={openable ? () => openPresent(false) : undefined}
+      onKeyDown={openable ? key => {
+        if (key.key === 'Enter' || key.key === ' ') {
+          key.preventDefault();
+          openPresent(false);
+        }
+      } : undefined}>
+      <div className="present-media">
+        {press ? <PressRow event={event} openPreview={() => openPresent(true)} /> : contents()}
+      </div>
+    </div>
+    {!visualization && <figcaption className="present-cap">
+      <span className="present-cap-icon"><Icon html={presentIcon(event)} /></span>
+      <span className="present-title" title={title}>{title}</span>
+      {file && <span className="present-size">{decimalSize(file.size, Boolean(file.tooLarge))}</span>}
+      {kind === 'html' && !event.truncated && !press && <span className="present-tools">
+        {heights.map(([sizeName, px]) => <Button key={sizeName} className={height === px ? 'h-btn on' : 'h-btn'} onClick={click => {
+          click.stopPropagation();
+          setHeight(px);
+        }}>
           {/* i18n-dynamic: timeline.present.height. */}
-          {t(`timeline.present.height.${size}`)}
+          {t(`timeline.present.height.${sizeName}`)}
         </Button>)}
       </span>}
     </figcaption>}
-    <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties
-      : undefined}>
-      {/* 記録に本文（添付の文字の抜粋）を持つものは、今までどおりそれを出す（押す門は原本を取りに行くものだけ） */}
-      {event.truncated || (kind === 'visualization' && event.error) || event.content !== undefined || !needsPress(event)
-        ? contents()
-        : <PressToShow event={event} showable={!unreadable}>{contents}</PressToShow>}
-    </div>
-    {visualization && <VisualizationTools card={card} event={event} label={label} />}
     {event.path && (kind !== 'visualization' || file?.tooLarge) && <PresentPath path={event.path} />}
+    {event.path && kind === 'visualization' && !file?.tooLarge && <div className="present-path present-path-actions"><a className="md-link file-link code-link present-panel-link" href={safeUrl(event.path) ?? ''} data-file-path={event.path} hidden>{event.path}</a></div>}
+    <PresentPreview state={preview} onClose={() => setPreview(null)} />
   </>;
 
   function contents() {

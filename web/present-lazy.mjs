@@ -40,7 +40,7 @@ export const presentSession = (ev) => ev?.lazy?.sessionId ?? ev?.sessionId ?? nu
  */
 export function presentFileInfo(ev) {
   const file = ev?.file;
-  return file && typeof file === "object" && typeof file.store === "string" && Number.isFinite(file.size) ? file : null;
+  return file && typeof file === "object" && typeof file.store === "string" ? file : null;
 }
 
 /**
@@ -64,16 +64,35 @@ export function presentFileUrl(ev, { download = false } = {}) {
   return `/present-body?${query}`;
 }
 
-// 押すまで原本を取らない大きさ（タイムラインの判定が入るまでの仮）。今までの記録が本文を載せられた上限（8 MiB。core/history.mjs）と、
-// 画像をパスから読めた上限（32 MiB。以前の /local-file）に合わせ、今までどおりに見えるものは今までどおりに見せる
-const PRESS_BYTES = { image: 32 * 1024 * 1024 };
-const PRESS_BYTES_DEFAULT = 8 * 1024 * 1024;
+// タイムラインで「ボタンだけ」にする大きさの判定。プレビュー刷新の決まり（2026-12-16）をここだけに置く。
+// 画像はバイト数か画素数のどちらかを超えたら押すまで読まない。動画と PDF は画面の中へ自動では読まない。
+export const PRESENT_PRESS_BYTES = Object.freeze({
+  image: 512 * 1024,
+  html: 256 * 1024,
+  markdown: 64 * 1024,
+  code: 16 * 1024,
+});
+export const PRESENT_PRESS_PIXELS = 4_000_000;
+const PRESS_ALWAYS = new Set(["video", "pdf"]);
 
-/** 原本を押すまで取らないか（大きい・上限を超えて保存していない）。原本の情報の無い提示は false */
+/**
+ * 原本を押すまで取らない理由。'tooLarge' は 500 MB を超えて保存していないもの（画面は［保存］だけ）。
+ * 原本の情報の無い提示（古い記録）は null。大きさが分からない file は 'unknown'。
+ */
+export function pressReason(ev) {
+  const raw = ev?.file;
+  if (!raw || typeof raw !== "object" || typeof raw.store !== "string") return null;
+  if (raw.tooLarge) return "tooLarge";
+  if (!Number.isFinite(raw.size)) return "unknown";
+  if (PRESS_ALWAYS.has(raw.type)) return "type";
+  if (raw.type === "image" && raw.pixels && raw.pixels.width * raw.pixels.height > PRESENT_PRESS_PIXELS) return "size";
+  const limit = PRESENT_PRESS_BYTES[raw.type];
+  return limit && raw.size > limit ? "size" : null;
+}
+
+/** 原本を押すまで取らないか。原本の情報の無い提示は false（古い記録は従来どおりその場に出す） */
 export function needsPress(ev) {
-  const file = presentFileInfo(ev);
-  if (!file) return false;
-  return Boolean(file.tooLarge) || file.size > (PRESS_BYTES[file.type] ?? PRESS_BYTES_DEFAULT);
+  return Boolean(pressReason(ev));
 }
 
 /** 原本を保存する（人が押した操作）。ほかのホストの会話のものは、その会話のホストの口から取ってから保存する（web/host-media.mjs） */
@@ -109,6 +128,45 @@ export function fetchPresentBody(url, scope = {}) {
   bodies.set(key, hit);
   while (bodies.size > KEEP) bodies.delete(bodies.keys().next().value);
   return hit;
+}
+
+/**
+ * 人が押して開いた原本を、読んだバイト数を知らせながら取る。ホストの口（範囲を配る口）でも fetch と同じ Reader で読める。
+ * 覚えない（大きい原本を重ねて開いても、直近の少数に縛らない）。onProgress は受け取れたバイト数と Content-Length（無ければ 0）。
+ * @param {string} url
+ * @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
+ * @param {null | ((loaded: number, total: number) => void)} [onProgress]
+ */
+export async function fetchPresentBlob(url, scope = {}, onProgress = null) {
+  const res = await (fetchHostMedia(url, scope, {}, { wake: true }) ?? fetch(url, { credentials: "same-origin" }));
+  if (!res.ok) throw new Error(String(res.status));
+  const total = Number(res.headers.get("content-length")) || 0;
+  if (!res.body?.getReader) {
+    const blob = await res.blob();
+    onProgress?.(blob.size, total || blob.size);
+    return blob;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    onProgress?.(loaded, total);
+  }
+  return new Blob(chunks, { type: res.headers.get("content-type") || undefined });
+}
+
+/**
+ * 文字の原本を進捗つきで取る（fetchPresentBlob の薄い口）
+ * @param {string} url
+ * @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
+ * @param {null | ((loaded: number, total: number) => void)} [onProgress]
+ */
+export async function fetchPresentText(url, scope = {}, onProgress = null) {
+  return (await fetchPresentBlob(url, scope, onProgress)).text();
 }
 
 // 面ごとに 1 つ: #log の中は #log をスクロールの面に、その外（チャンネルの引用カードなど）は画面全体を面にする
