@@ -19,6 +19,7 @@ const WORDS = {
     lines: (l1, l2) => (l2 && l2 !== l1 ? `${l1}〜${l2} 行目` : `${l1} 行目`), // i18n-ignore: エージェントへ送る文
     linesShort: (l1, l2) => (l2 && l2 !== l1 ? `${l1}–${l2} 行` : `${l1} 行`), // i18n-ignore: 入力欄の上と履歴の短い位置（送る文と同じ言い方）
     ref: (time, what, n) => `${time} の回答の${what === 'image' ? '画像' : what === 'mermaid' || what === 'visual' ? '図' : what === 'doc' ? '文書' : what === 'code' ? 'コード' : 'HTML'} ${n}${what === 'mermaid' ? '（Mermaid）' : what === 'visual' ? '（visualize）' : ''}`, // i18n-ignore: パスの無いものを指す言葉（どの発言の何番目か）
+    attach: n => `添付の画像 ${n}`, // i18n-ignore: パスの無い絵に添付した PNG を指す言葉（発言の画像の添付の何番目か）
     source: lines => `ソースの ${lines}`, // i18n-ignore: パスの無い図の行（ファイルが無いので「ソースの」と添える）
     time: (clock, t) => `${clock}（${t.toFixed(1)} 秒）`, // i18n-ignore: エージェントへ送る文
     page: p => `${p} ページ`, // i18n-ignore: エージェントへ送る文
@@ -41,6 +42,7 @@ const WORDS = {
     lines: (l1, l2) => (l2 && l2 !== l1 ? `lines ${l1}–${l2}` : `line ${l1}`),
     linesShort: (l1, l2) => (l2 && l2 !== l1 ? `L${l1}–${l2}` : `L${l1}`),
     ref: (time, what, n) => `${what === 'image' ? 'image' : what === 'mermaid' || what === 'visual' ? 'diagram' : what === 'doc' ? 'document' : what === 'code' ? 'code block' : 'HTML'} ${n}${what === 'mermaid' ? ' (Mermaid)' : what === 'visual' ? ' (visualize)' : ''} in the ${time} reply`,
+    attach: n => `attached image ${n}`,
     source: lines => `source ${lines}`,
     time: (clock, t) => `${clock} (${t.toFixed(1)} s)`,
     page: p => `page ${p}`,
@@ -55,7 +57,7 @@ const WORDS = {
 export const refLabel = (ref, locale) => words(locale).ref(ref.time, ref.what, ref.n);
 
 /** 読み戻した path が、refLabel の指し方（ファイルのパスではない）か。送った発言のカードでファイルリンクにしないために使う */
-export const isRefLabel = path => /^\d{1,2}:\d{2} の回答の\S+ \d+(?:（[^）]*）)?$/.test(path) || /^.+ \d+(?: \([^)]*\))? in the \d{1,2}:\d{2} reply$/.test(path); // i18n-ignore: 送る文の読み戻し（WORDS.ref と対）
+export const isRefLabel = path => /^\d{1,2}:\d{2} の回答の\S+ \d+(?:（[^）]*）)?(?:・添付の画像 \d+)?$/.test(path) || /^.+ \d+(?: \([^)]*\))? in the \d{1,2}:\d{2} reply(?: · attached image \d+)?$/.test(path); // i18n-ignore: 送る文の読み戻し（WORDS.ref・WORDS.attach と対）
 
 /** 位置の言葉の境目（割合）と、行のコメントに添える最初の行の長さ */
 const EDGE_LOW = 0.36;
@@ -93,28 +95,34 @@ export function whereShort(c, locale) {
 }
 
 /** 長い位置（エージェントへ送る文）: パス・行と最初の行、またはパス・時刻かページ・種類の範囲か点・場所（割合） */
-export function whereLong(c, locale) {
+export function whereLong(c, locale, attachN) {
   const w = words(locale);
   // パスの無いもの（会話の中の画像・図）は、どの発言の何番目かの言葉（ref）で指す
   const path = c.path || (c.ref ? refLabel(c.ref, locale) : c.name);
   if (isLineComment(c)) return path + w.sep + (c.path ? w.lines(c.l1, c.l2) : w.source(w.lines(c.l1, c.l2))) + (c.clip ? (locale === 'en' ? ' ' : '') + w.quote(clip(c.clip, locale)) : '');
+  // パスの無い絵に印を描き込んだ PNG を添付したときは、発言の添付の何番目かを添える（AI が文と PNG を結び付けられるように）
+  const attached = !c.path && attachN ? w.sep + w.attach(attachN) : '';
   const at = c.fileKind === 'video' && Number.isFinite(c.t) ? w.time(clock(c.t), c.t) + w.sep
     : c.fileKind === 'pdf' && c.page ? w.page(c.page) + w.sep : '';
   const area = c.kind === 'area';
   const parts = [`${w.x} ${pct(c.x)}`, `${w.y} ${pct(c.y)}`, ...(area ? [`${w.w} ${pct(c.w)}`, `${w.h} ${pct(c.h)}`] : [])];
   const sep = locale === 'en' ? ' ' : '';
-  return path + w.sep + at + w.of(w.kind[c.fileKind] ?? w.other, area ? w.area : w.point) + w.sep + place(c, locale) + sep + w.box(parts);
+  return path + attached + w.sep + at + w.of(w.kind[c.fileKind] ?? w.other, area ? w.area : w.point) + w.sep + place(c, locale) + sep + w.box(parts);
 }
 
-/** 送る文。本文が空ならコメントだけを送ったと書く。コメントが無ければ本文のまま */
-export function commentMessage(body, comments, locale) {
+/**
+ * 送る文。本文が空ならコメントだけを送ったと書く。コメントが無ければ本文のまま。
+ * attached はコメントの id → 添付の画像の番号（1 から）。パスの無い絵に PNG を添付したコメントだけに入る
+ */
+export function commentMessage(body, comments, locale, attached = null) {
   if (!comments?.length) return body;
   const w = words(locale);
   const text = String(body ?? '').trim() ? String(body).replace(/\s+$/, '') : w.onlyComments;
   return [text, '', w.head(comments.length), ...comments.map((c, i) => {
     // 送る文は 1 コメント 1 行。改行は空白にして、読み戻しの行の区切りと混ざらないようにする
     const note = String(c.text ?? '').trim().replace(/\r\n?|\n/g, ' ');
-    return w.item(i + 1, whereLong(c, locale), note ? w.quote(note) : w.noText);
+    const attachN = attached ? (attached instanceof Map ? attached.get(c.id) : attached[c.id]) : undefined;
+    return w.item(i + 1, whereLong(c, locale, attachN), note ? w.quote(note) : w.noText);
   })].join('\n');
 }
 
