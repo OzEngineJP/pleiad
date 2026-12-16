@@ -239,11 +239,14 @@ async (page, { url, work: REPO }) => {
   await rewrite('page.html', htmlBody('c0', 3000, 3000));
   await address(HTML);
   await until(seen(/c0/), 'c0 の表示');
-  await live().evaluate(() => scrollTo({ left: 0, top: 0, behavior: 'instant' }));
-  await until(samePos({ x: 0, y: 0 }), '先頭へ戻した');
-  await settle(800);   // 読み直しの直後の復元（追う処理）が終わるのを待つ
+  // 先頭へ戻すのは利用者の操作（本物のホイール）で行う。プログラムの scrollTo は「触れた」ではなく、読み直しの復元（追う処理）に打ち消される。
+  // 続けて起きる読み直し（書換と開き直しの 2 回）の終わりを待つ代わりに、復元が利用者の操作を打ち消さないことをそのまま確かめる
   let fbox = await frameBox();
   await page.mouse.move(fbox.x + 200, fbox.y + 200);
+  await page.mouse.wheel(-3000, -9000);
+  await until(samePos({ x: 0, y: 0 }), '先頭へ戻した');
+  await settle(800);   // 読み直しの直後の復元（追う処理）が終わるのを待つ
+  await until(samePos({ x: 0, y: 0 }), '先頭に戻した位置を、読み直しの復元が打ち消さない');
   await page.mouse.wheel(0, 900);
   await until(async () => { const v = await pos(live()); return v.y > 0 ? v : null; }, 'ホイールで動いた');
   await settle(800);
