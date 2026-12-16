@@ -17,4 +17,4 @@ Google Play が端末へ配るアプリと直接配布の APK は、同じアプ
 
 ## 守り方
 
-署名鍵やアプリ ID を変える PR では、配布管理者が、Play Console のアプリ署名鍵の SHA-256 が `PLY_ANDROID_CERT_SHA256` と APK の署名に一致し、入っている端末が上書き更新できるままかを確かめる。
+署名鍵やアプリ ID を変える PR では、配布管理者が、Play Console のアプリ署名鍵の SHA-256 が `PLEIAD_ANDROID_CERT_SHA256` と APK の署名に一致し、入っている端末が上書き更新できるままかを確かめる。
