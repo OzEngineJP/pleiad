@@ -4,11 +4,12 @@ import type { MountRoot } from '../entry';
 import { mermaidImage } from '../../md-mermaid.mjs';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
+import { CommentGlyph } from './CommentGlyph';
 import { useExchangedWith } from '../components/useShownMotion';
 
 type Image = { svg: string; width: number; height: number };
 type Result = Image | { reason: string };
-type Labels = { diagram: string; code: string; showDiagram: string; expand: string; close: string };
+type Labels = { diagram: string; code: string; showDiagram: string; expand: string; close: string; comment?: string };
 type Targets = { host: HTMLElement; block: HTMLElement; actions: HTMLElement; pre: HTMLElement; copy: HTMLElement };
 
 function DiagramDialog({ image, labels, opener, onClose }: {
@@ -59,6 +60,10 @@ function MermaidDiagram({ targets, result, labels, error }: {
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16" /></svg>
         <span>{toggle}</span>
       </Button>
+      {labels.comment && <Button className="btn btn-icon md-mermaid-comment present-comment" aria-label={labels.comment} title={labels.comment}
+        onClick={click => click.currentTarget.dispatchEvent(new CustomEvent('pleiad-chat-preview', {
+          bubbles: true, detail: { what: 'mermaid', text: pre.textContent ?? '', tool: 'comment', caption: labels.diagram },
+        }))}><CommentGlyph /></Button>}
       <Button ref={expand} className="btn btn-icon md-mermaid-expand" aria-label={labels.expand} title={labels.expand} onClick={() => setExpanded(true)}>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
       </Button>

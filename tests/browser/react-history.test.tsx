@@ -1453,6 +1453,30 @@ test('a small original is drawn in place with hover tools and opens the preview 
   }
 });
 
+test('the hover tools put the comment entry between open and panel, and it asks the chat to open the modal with the comment tool', async () => {
+  // メインの会話（#log）の返事の中だけに出る
+  const log = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'log' }));
+  const card = log.appendChild(document.createElement('figure'));
+  const event = { id: '00000000-0000-4000-8000-000000000051', kind: 'text', caption: 'Note', path: 'D:/work/note.md', content: '# Note\n\nbody',
+    file: { name: 'note.md', type: 'markdown', mime: 'text/markdown', size: 20, store: 'path' } };
+  const view = render(<PresentContents event={event} card={card} />);
+  // 会話の外（子の会話・スレッド）に差し込まれたカードには出さない
+  const outside = render(<PresentContents event={{ ...event, id: '00000000-0000-4000-8000-000000000052' }} card={document.createElement('figure')} />);
+  expect(within(outside.container).queryByRole('button', { name: t('timeline.present.comment') })).toBeNull();
+  outside.unmount();
+  const names = [...view.container.querySelectorAll('.present-hover-tools button')].map(button => button.getAttribute('aria-label'));
+  expect(names.slice(0, 3)).toEqual([t('timeline.present.openPreview'), t('timeline.present.comment'), t('timeline.present.openPanel')]);
+  expect(card.dataset.chatWhat).toBe('doc');
+  const seen: { what: string; text: string; tool: string }[] = [];
+  document.addEventListener('pleiad-chat-preview', (e) => seen.push((e as CustomEvent).detail), { once: true });
+  fireEvent.click(within(view.container.querySelector('.present-hover-tools') as HTMLElement).getByRole('button', { name: t('timeline.present.comment') }));
+  await waitFor(() => expect(seen).toHaveLength(1));
+  expect(seen[0]).toMatchObject({ what: 'doc', text: '# Note\n\nbody', tool: 'comment' });
+  // 入口は #log の返事の中だけに CSS で出す。ここでは押しても右パネル・今のプレビューは開かない
+  expect(document.querySelector('dialog.present-preview-dialog')).toBeNull();
+  log.remove();
+});
+
 // 実データの記録はほぼ全部が file を持たない旧い形で、大きい本文・画像は lazy の印のまま届く（web/history-sync.mjs の stubPresent）
 test('a record without file opens its lazy image, lazy text and plain small content in the preview', async () => {
   const bodies: string[] = [];

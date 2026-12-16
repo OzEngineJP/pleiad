@@ -178,3 +178,89 @@ test('narrow width opens the comment list as a sheet over the preview, and Esc c
     restore('clientWidth', 'client');
   }
 });
+
+// ---- 会話の中のもの（パスの無い画像・文書・図）をモーダルで開く
+
+const modalShell = async () => {
+  const { showModal, close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  return () => { HTMLDialogElement.prototype.showModal = showModal; HTMLDialogElement.prototype.close = close; };
+};
+const chatRef = { time:'14:05', what:'image', n:1 } as const;
+const countButton = () => screen.getByRole('button', { name:/preview\.comments\.(none|count)/ }) as HTMLButtonElement;
+
+test('a data: image in the chat opens in the modal with the comment tool, without a path', async () => {
+  const restore = await modalShell();
+  try {
+    render(<ImageLightbox src="data:image/png;base64," caption="図" scope="s1" comments id="chat:2026-12-17T05:05:00.000Z:image:1"
+      chatRef={chatRef} initialTool="comment" onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    expect(countButton().disabled).toBe(false);
+    expect(screen.getByRole('region').getAttribute('data-tool')).toBe('comment');
+    // パスが無いので「右パネルに入れる」は出さない
+    expect(screen.queryByRole('button', { name:'preview.win.panel' })).toBeNull();
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+test('in-chat markdown, Mermaid and HTML open in the modal with the same tools and their comments', async () => {
+  const restore = await modalShell();
+  try {
+    for (const item of [
+      { kind:'md', text:'# 見出し\n\n本文' },
+      { kind:'mermaid', text:'graph TD\n  A --> B' },
+      { kind:'html', text:'<p>hi</p>' },
+      { kind:'code', text:'const a = 1;\nconst b = 2;' },
+    ] as const) {
+      render(<ImageLightbox caption="資料" scope="s1" comments id={`chat:T:${item.kind}:1`} chatRef={{ time:'14:05', what:item.kind === 'md' ? 'doc' : item.kind, n:1 }}
+        item={item} initialTool="comment" onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+      await act(async () => {});
+      expect(countButton().disabled, item.kind).toBe(false);
+      expect(document.querySelector('.pv-modal [data-tool]')?.getAttribute('data-tool'), item.kind).toBe('comment');
+      cleanup();
+    }
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+test('comments on a chat item keep their count when the modal reopens, and in a child conversation the tool stays off', async () => {
+  const restore = await modalShell();
+  const id = 'chat:2026-12-17T05:05:00.000Z:image:1';
+  try {
+    commentsSet('s1', [{ id:'c1', file:id, path:'', name:'図', fileKind:'image', view:'render', kind:'point', x:.5, y:.5, w:0, h:0, text:'直す', ref:chatRef }]);
+    const props = { src:'data:image/png;base64,', caption:'図', scope:'s1', id, chatRef, onClose:() => {}, openPreview:() => {}, defaultAppAllowed:async () => false };
+    render(<ImageLightbox {...props} comments />);
+    await act(async () => {});
+    expect(countButton().getAttribute('aria-label') ?? countButton().title).toMatch(/preview\.comments\.count/);
+    cleanup();
+    render(<ImageLightbox {...props} comments={false} />);
+    await act(async () => {});
+    expect(countButton().disabled).toBe(true);
+  } finally {
+    commentsSet('s1', []);
+    cleanup();
+    restore();
+  }
+});
+
+test('the same file with / or \\ separators shares its comments between the modal and the right panel', async () => {
+  const slash: PreviewFile = { ...image, id:'D:/work/figure.png', path:'D:/work/figure.png' };
+  const back: PreviewFile = { ...image, id:'D:\\work\\figure.png', path:'D:\\work\\figure.png' };
+  try {
+    commentsSet('s1', [{ id:'c1', file:'D:/work/figure.png', path:'D:/work/figure.png', name:'figure.png', fileKind:'image', view:'render', kind:'point', x:.5, y:.5, w:0, h:0, text:'直す' }]);
+    for (const [file, where] of [[slash, 'panel'], [back, 'panel'], [back, 'modal'], [slash, 'modal']] as const) {
+      render(<Preview file={file} where={where} scope="s1" host={{}} />);
+      await act(async () => {});
+      const label = countButton().getAttribute('aria-label') ?? countButton().title;
+      expect(label, `${file.id} ${where}`).toMatch(/preview\.comments\.count/);
+      cleanup();
+    }
+  } finally {
+    commentsSet('s1', []);
+  }
+});

@@ -13,6 +13,9 @@ const VIEWS: Partial<Record<PvKind, readonly string[]>> = {
 /** 文字が元になっている種類（コピーは原文、⋮ に「画像としてコピー」） */
 export const TEXT_KINDS: readonly PvKind[] = ['html', 'md', 'mermaid', 'code', 'svg', 'csv', 'json', 'diff'];
 
+/** 書き込み・コメントの鍵になるファイルの id。区切りの `\` と `/` は同じファイルとして扱う（モーダルと右パネルで id がずれて消えない） */
+export const fileKey = (id: string) => id.replace(/[\\]/g, '/');
+
 const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1].toLowerCase() ?? '';
 const VIDEO_EXT = ['mp4', 'm4v', 'webm', 'mov', 'ogv'];
 

@@ -8,6 +8,7 @@ import { FilePreviewContent, type FilePreviewContentProps } from '../side-tools/
 import type { SideToolsTranslation } from '../side-tools/translations';
 import type { Box } from './ink';
 import { DiffBody, JsonBody, MermaidBody, VideoBody, type MermaidResult } from './kind-bodies';
+import type { ChatRef } from './comments';
 import type { PvKind } from './kinds';
 
 export type PreviewFile = {
@@ -26,6 +27,8 @@ export type PreviewFile = {
   delimiter?: string;
   /** 見せられないときの知らせ */
   note?: string;
+  /** パスの無いもの（会話の中の画像・図）の指し方。コメントに写す（comment-text.mjs が AI への文のパスの代わりにする） */
+  ref?: ChatRef;
 };
 
 export type PreviewHost = {

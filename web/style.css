@@ -1215,6 +1215,11 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .present-hover-tools .btn-icon:hover{color:var(--ink);background:var(--surface-1)}
 .present-hover-tools .btn-icon svg.i{width:14px;height:14px}
 .present:is(:hover,:focus-within,.point) .present-hover-tools,.present-hover-tools:is(:hover,:focus-within){opacity:1;transform:none;pointer-events:auto}
+/* 💬（コメントを付けながら開く）は、メインの会話（#log）の返事の中だけ。子の会話・スレッド・チャンネルにはコメントの束が無い */
+.present-comment,.code-comment{display:none}
+#log .present-comment{display:inline-flex}
+#log .m.user .present-comment,#log .m.user .code-comment{display:none}
+#log .m:not(.user) .code-comment{display:inline-flex}
 .present-cap{align-items:center;padding:5px 8px 2px}
 .present-cap-icon{display:inline-flex;flex:none;width:16px;height:16px;color:var(--ink-weak)}
 .present-cap-icon svg.i{width:14px;height:14px}

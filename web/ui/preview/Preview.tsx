@@ -12,7 +12,7 @@ import { COMMENT_MAX, commentAdd, commentFocusTake, commentRemove, commentsGet, 
 import { Head, viewLabel, type PreviewWindow, type Tool, type ZoomAction } from './Head';
 import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkSet, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
   type Corner, type InkColor, type InkItem, type InkRect } from './ink';
-import { isLines, isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
+import { fileKey, isLines, isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
 import { copyPng, marksIn, snapshot, snapshotName, thumbnail, type SnapMark } from './snapshot';
 import { clampPan, fitted, PAD, stepZ, zoomAt, type Geometry } from './stage';
 import './preview.css';
@@ -42,6 +42,8 @@ type Props = {
   onViewState?: (state: PreviewViewState) => void;
   footer?: ReactNode;
   handle?: Ref<PreviewHandle>;
+  /** 開いたときに選んでおく道具（会話の中のホバーのコメントの入口は 'comment'） */
+  initialTool?: Tool;
 };
 
 type Drag =
@@ -82,7 +84,7 @@ const pointIn = (element: Element, x: number, y: number) => {
 const typing = (target: EventTarget | null) => target instanceof HTMLElement
   && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-export function Preview({ file, where, scope, comments = true, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
+export function Preview({ file, where, scope, comments = true, initialTool, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
   /** 原文の無いもの（大きすぎる・バイナリ）はソースの表示を持たない（?view=source で開いても通常の表示に戻す） */
   const views = typeof file.text === 'string' ? viewsOf(file.kind) : [];
   const [localView, setLocalView] = useState(views[0] ?? 'render');
@@ -108,7 +110,9 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
   const drag = useRef<Drag | undefined>(undefined);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const [tool, setToolState] = useState<Tool>('select');
+  const [tool, setToolState] = useState<Tool>(initialTool === 'comment' && !(comments && scope && file.kind !== 'none') ? 'select' : initialTool ?? 'select');
+  /** 右パネルとモーダルで、区切り（/ と \）の違うパスでも同じ書き込み・コメントを指す */
+  const fid = fileKey(file.id);
   const [space, setSpace] = useState(false);
   const [color, setColorState] = useState<InkColor>('red');
   const [inkOff, setInkOff] = useState(false);
@@ -127,13 +131,13 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
   /** 拡大しない層（動画の操作の帯）。中身がここへ portal で置く */
   const [over, setOver] = useState<HTMLDivElement | null>(null);
 
-  const items = useSyncExternalStore(inkWatch, () => inkGet(scope, file.id, view));
+  const items = useSyncExternalStore(inkWatch, () => inkGet(scope, fid, view));
   const shownItems = draft ? items.map((item, index) => index === draft.index ? draft.item : item) : items;
   const selected = sel !== undefined && sel < items.length ? sel : undefined;
 
   // ---- コメント（モック 03）。番号は会話の下書き全体の並び順 ----
   const allComments = useSyncExternalStore(commentsWatch, () => commentsGet(scope));
-  const commentable = comments && !!scope && !none && !!file.path;
+  const commentable = comments && !!scope && !none;
   const lines = isLines(file.kind, view);
   const textLines = useMemo(() => lines ? (file.text ?? '').split(/\r?\n/) : [], [lines, file.text]);
   const [now, setNow] = useState(0);
@@ -150,7 +154,7 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
   /** シートが面の下を覆う割合。送りと札の見え方の計算に使う */
   const cover = useRef(0);
   cover.current = sheetOpen ? SHEET_COVER : 0;
-  const mineRows: CommentRow[] = allComments.map((c, index) => ({ c, n:index + 1 })).filter(row => row.c.file === file.id);
+  const mineRows: CommentRow[] = allComments.map((c, index) => ({ c, n:index + 1 })).filter(row => row.c.file === fid);
   const viewRows = mineRows.filter(row => row.c.view === view)
     .map(row => cdraft?.id === row.c.id ? { ...row, c:{ ...row.c, ...cdraft.patch } } : row);
   const shownRows = video ? viewRows.filter(row => Math.abs((row.c.t ?? 0) - now) <= VIDEO_NEAR) : viewRows;
@@ -159,7 +163,7 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
     start:lineStart(textLines.length, file.line), total:textLines.length });
   const marks = items.length + viewRows.length;
   useEffect(() => { if (!marks) setInkOff(false); }, [marks]);
-  useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); setAct(undefined); setDrop(undefined); setLiveC(undefined); setCdraft(undefined); }, [file.id, view]);
+  useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); setAct(undefined); setDrop(undefined); setLiveC(undefined); setCdraft(undefined); }, [fid, view]);
 
   const say = useCallback((text: string) => setToast(previous => ({ text, n:(previous?.n ?? 0) + 1 })), []);
   useEffect(() => {
@@ -229,7 +233,7 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
     if (docRef.current) observer.observe(docRef.current);
     relayout();
     return () => observer.disconnect();
-  }, [relayout, file.id, view]);
+  }, [relayout, fid, view]);
 
   const zoom = useCallback((action: ZoomAction) => {
     const g = geometry.current;
@@ -264,7 +268,7 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
     setSel(undefined);
     if (next !== 'select' && next !== 'hand' && inkOff) { setInkOff(false); say(t('preview.toast.inkShown')); }
   }, [inkOff, say]);
-  const write = (next: InkItem[]) => inkSet(scope, file.id, view, next);
+  const write = (next: InkItem[]) => inkSet(scope, fid, view, next);
   const pickColor = (next: InkColor) => {
     if (tool === 'select' && selected !== undefined) write(items.map((item, index) => index === selected ? { ...item, c:next } : item));
     else setColorState(next);
@@ -538,7 +542,8 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
   const addComment = (from: number[], to: number[]) => {
     const frame = frameOf();
     const box = rectOf(from, to);
-    const base = { id:crypto.randomUUID(), file:file.id, path:file.path ?? '', name:file.name, fileKind:file.kind, view, text:'',
+    const base = { id:crypto.randomUUID(), file:fid, path:file.path ?? '', name:file.name, fileKind:file.kind, view, text:'',
+    ...(file.ref ? { ref:file.ref } : {}),
       ...(video ? { t:now } : {}) };
     let comment: PvComment;
     if (lines) {
@@ -699,10 +704,10 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
   const goRef = useRef(go);
   goRef.current = go;
   useEffect(() => {
-    const take = () => { const c = commentFocusTake(scope, file.id); if (c) goRef.current(c); };
+    const take = () => { const c = commentFocusTake(scope, fid); if (c) goRef.current(c); };
     take();
     return commentsWatch(take);
-  }, [scope, file.id]);
+  }, [scope, fid]);
   // 開き終えて（visible が止まった後）から位置を見る。見えていなければ真ん中へ。位置が決まったら一度だけ
   useEffect(() => {
     if (!reveal) return;
@@ -761,7 +766,7 @@ export function Preview({ file, where, scope, comments = true, view: viewProp, o
       </div>
         : <div ref={world} className="pv-world">
           <div ref={docRef} className={`pv-doc ${docClass(file.kind, view)}`}>
-            <Body key={`${file.id}:${view}`} file={file} view={view} host={host} visible={visible} onReady={ready}
+            <Body key={`${fid}:${view}`} file={file} view={view} host={host} visible={visible} onReady={ready}
               onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} over={over} media={media} onTime={onTime}
               track={video && commentable ? length => <VideoMarks rows={mineRows} act={act} total={length} onGo={go}
                 onTime={(id, at) => commentUpdate(scope, id, { t:at })} /> : undefined} />
