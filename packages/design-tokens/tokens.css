@@ -137,6 +137,7 @@
   --dur-fast:120ms;           /* ホバー・フォーカス */
   --dur:240ms;                /* 開閉・出現 */
   --dur-slow:560ms;           /* 枝の最小化・最大化 */
+  --dur-collapse:200ms;       /* 表の行・列が消える・戻るときの縮み・広がり（ease） */
   --dur-branch:900ms;         /* 枝が伸びる線 */
   --dur-pill:360ms;           /* 終端ノードが横へ伸びて pill になる */
   --dur-meter:80ms;           /* 音量の目盛りが声に追いつく（ノートテイカーの録音中の丸。linear で使う） */
@@ -212,5 +213,5 @@
 
 /* 動きを減らす設定。枝の線は一瞬で引き、明滅は止める。状態が消えないよう色と形は残す */
 @media (prefers-reduced-motion:reduce){
-  :root{--dur-fast:0ms;--dur:0ms;--dur-slow:0ms;--dur-branch:0ms;--dur-pill:0ms}
+  :root{--dur-fast:0ms;--dur:0ms;--dur-slow:0ms;--dur-branch:0ms;--dur-pill:0ms;--dur-collapse:0ms}
 }
