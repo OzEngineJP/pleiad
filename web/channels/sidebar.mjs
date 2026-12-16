@@ -155,9 +155,10 @@ export function createSidebar(host, getTabs) {
         answer.attention = page.attention;
         publishDirectory();
       } catch { /* 次のスクロールで再試行 */ }
-      finally { if (answer.paging === paging) answer.paging = null; }
     })();
     answer.paging = paging;
+    try { await paging; }
+    finally { answer.paging = null; }
     return paging;
   }
   function more(first = false) {
