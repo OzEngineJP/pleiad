@@ -22,9 +22,9 @@ export default async function previewWindowBridge({ browser, check }) {
       globalThis.previewWindow = {
         titleBar: rec('titleBar'), rendered: rec('rendered'), strip: rec('strip'), pane: rec('pane'), active: rec('active'),
         tabClosed: rec('tabClosed'), toPanel: rec('toPanel'), tabInfo: rec('tabInfo'), page: rec('page'), drag: rec('drag'),
-        pin: rec('pin'), close: rec('close'), captured: rec('captured'), ready: rec('ready'), chrome: rec('chrome'),
+        pin: rec('pin'), maximize: rec('maximize'), close: rec('close'), captured: rec('captured'), ready: rec('ready'), chrome: rec('chrome'),
         onAddTab: on('addTab'), onRemoveTab: on('removeTab'), onActivate: on('activate'), onReorder: on('reorder'),
-        onPage: on('page'), onPinned: on('pinned'), onHot: on('hot'), onCapture: on('capture'), onChrome: on('chrome'),
+        onPage: on('page'), onPinned: on('pinned'), onMaximized: on('maximized'), onHot: on('hot'), onCapture: on('capture'), onChrome: on('chrome'),
       };
     });
     await page.goto(`${origin}/preview-window.html?token=${server.token}`);
@@ -44,6 +44,24 @@ export default async function previewWindowBridge({ browser, check }) {
     await page.locator('.pw-tools .pw-btn').first().click();
     check('the pin button reports to main', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'pin' && c[1] === true)));
     await page.evaluate(() => globalThis.__handlers.pinned(false));
+    // 窓の中のページ（共通の Preview）へ窓の状態を渡し、ページの「最大化」の頼みを main の橋へ返す
+    // 送り手の判定は event.source なので、メッセージは iframe の中の実行環境から送る
+    const inner = page.frames().find(f => f !== page.mainFrame());
+    await inner.evaluate(() => { globalThis.__got = []; addEventListener('message', e => { if (e.data?.type === 'pleiad:preview-window') globalThis.__got.push(e.data.window); }); });
+    await inner.evaluate(() => {
+      parent.postMessage({ type: 'pleiad:preview-window-hello' }, location.origin);
+      parent.postMessage({ type: 'pleiad:preview-window-action', action: 'max' }, location.origin);
+      parent.postMessage({ type: 'pleiad:preview-window-action', action: 'evil' }, location.origin);
+    });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => globalThis.__handlers.maximized(true));
+    await page.waitForTimeout(200);
+    const seen = await inner.evaluate(() => globalThis.__got);
+    check('the page in a window learns the window state on hello and when main reports maximize',
+      seen.length >= 2 && seen[0].max === false && seen.at(-1).max === true, JSON.stringify(seen));
+    check('the page asks to maximize through the bridge; unknown actions are ignored',
+      await page.evaluate(() => globalThis.__calls.filter(c => c[0] === 'maximize').length) === 1);
+    await page.evaluate(() => globalThis.__handlers.maximized(false));
     const got = await page.evaluate(() => new Promise(res => { globalThis.__handlers.capture({ reqId: 'r1', ids: ['a', 'c'] }); setTimeout(() => res(globalThis.__calls.find(c => c[0] === 'captured')), 300); }));
     check('capture answers with the asked tab ids', Boolean(got) && got[1].reqId === 'r1');
     await page.evaluate(() => globalThis.__handlers.removeTab('b'));

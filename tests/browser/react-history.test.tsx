@@ -1504,6 +1504,35 @@ test('on a phone a present in a main reply opens the chat preview modal (with th
   }
 });
 
+// 「窓で開く」: PC 版では受け手（web/file-preview.mjs）がプレビューの窓で開き、モーダルは出さない。窓が開けなかったときだけモーダルへ戻す
+test('a present card with a path opens the preview window when one can open, and falls back to the dialog when not', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>Small page</p>')));
+  const seen: string[] = [];
+  let answer: boolean | null = true;
+  const listener = (event: Event) => {
+    const detail = (event as CustomEvent).detail as { path: string; handled?: Promise<boolean> };
+    seen.push(detail.path);
+    if (answer !== null) detail.handled = Promise.resolve(answer);
+  };
+  document.addEventListener('pleiad-present-window', listener);
+  try {
+    const event = { id: '00000000-0000-4000-8000-000000000051', kind: 'html', caption: 'Small', path: 'D:/work/small.html', lazy: { sessionId: 'present-test' },
+      file: { name: 'small.html', type: 'html', mime: 'text/html', size: 2000, store: 'upload', sha256: 'a'.repeat(64) } };
+    const open = () => fireEvent.click(render(<PresentContents event={event} card={document.createElement('figure')} />).container.querySelector('.present-body') as HTMLElement);
+    open();
+    await Promise.resolve(); await Promise.resolve();
+    expect(seen).toEqual(['D:/work/small.html']);
+    expect(document.querySelector('dialog.present-preview-dialog')).toBeNull();
+    cleanup();
+    answer = false;
+    open();
+    await waitFor(() => expect(document.querySelector('dialog.present-preview-dialog')).toBeTruthy());
+  } finally {
+    document.removeEventListener('pleiad-present-window', listener);
+    vi.unstubAllGlobals();
+  }
+});
+
 // 実データの記録はほぼ全部が file を持たない旧い形で、大きい本文・画像は lazy の印のまま届く（web/history-sync.mjs の stubPresent）
 test('a record without file opens its lazy image, lazy text and plain small content in the preview', async () => {
   const bodies: string[] = [];
