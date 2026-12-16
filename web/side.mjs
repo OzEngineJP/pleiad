@@ -1111,7 +1111,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       allByChannel.get(channelId).push(thread);
     }
     // bot の行がまとめるのは、DM のスレッドと DM の会話の裏の作業（last.dmRows）。
-    const dmRowsOf = b => last.dmRows.filter(row => row.thread.channelId === b.dmChannelId);
+    const dmRowsOf = b => {
+      const rows = last.dmRows.filter(row => row.thread.channelId === b.dmChannelId);
+      // 会話一覧に DM の行がなくても、bot の持つ会話 ID から裏の作業の印を引ける。
+      if (!rows.length && !isRemoteHost(b.hostId) && b.dmSessionId && last.bgWaiting.has(b.dmSessionId)) return [{ id: b.dmSessionId }];
+      return rows;
+    };
     const matches = bots.map(b => [b, [...(allByChannel.get(b.dmChannelId) ?? []), ...dmRowsOf(b)]]);
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)

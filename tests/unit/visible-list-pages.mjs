@@ -10,6 +10,12 @@ export default async function (t) {
   const rows = ['c', 'b', 'a'].map(id => ({ id, lastModified: 5 }));
   rows.push({ id: 'd', lastModified: 1, completedAt: 3 });
   rows.push({ id: 'child', delegation: { parentSessionId: 'd' } });
+  const closed = createSessionListSync({ window: { active: () => true, pageSize: () => 5, keep: () => [] } });
+  const args = closed.args();
+  const recent = sidebarPage([{ id: 'draft', unsent: true, lastModified: 9 },
+    { id: 'remote', delegation: { remote: true }, lastModified: 8 }, ...rows], { ...args, size: args.window });
+  t.ok('閉じた一覧では下書きや委譲の子より後ろでも起動先の 1 件だけを返す',
+    recent.rows.length === 1 && recent.rows[0].id === 'a' && !recent.next);
   const head = sidebarPage(rows, { size: 2, keep: ['child'] });
   t.ok('選択中と親は別枠、未読の集計は返した行を除く', head.rows.map(r => r.id).join() === 'a,b,child,d' && head.unread === 0);
   rows.unshift({ id: 'new', lastModified: 6 });

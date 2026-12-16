@@ -15366,7 +15366,7 @@ wss.on("connection", (ws, req) => {
           // window・keep は、画面が一覧を開いていない間に頼む小さい一覧の指定（core/session-list-window.mjs。delta のときだけ効く）。
           // 古い画面は付けないので全部を返す
           // listed は一覧を開いている画面の頼み。脇の一覧に出ない委譲された子を、keep の家族のほかは外す（同じ所）
-          const { delta, since, externalLimit, automated, window: windowSize, paged, cursor, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          const { delta, since, externalLimit, automated, window: windowSize, paged, recentOnly, cursor, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           const shown = {
             externalLimit: Number.isInteger(externalLimit) && externalLimit > 0 ? Math.min(externalLimit, EXTERNAL_LIMIT_MAX) : 0,
             automated: automated === true,
@@ -15377,7 +15377,7 @@ wss.on("connection", (ws, req) => {
               const listArgs = { ...shown, externalWait: since !== undefined };
               const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
               if (delta === true && paged === true && Number.isInteger(windowSize) && windowSize > 0) {
-                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep });
+                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep, recentOnly: recentOnly === true });
                 const shownRows = page.rows.map(sessionListPresentation);
                 const data = listDeltas.reply(ws, shownRows, { since });
                 return { ...data, next: page.next, loaded: page.loaded, unread: page.unread };

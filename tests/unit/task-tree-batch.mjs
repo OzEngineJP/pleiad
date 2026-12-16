@@ -151,6 +151,10 @@ export default async function (t) {
   await flush();
   t.ok('孫が実行中なら根の集計に入る', summaryIndex.counts('root')?.live === 1);
   running = false;
+  summaryIndex.update([{ ...grand, status: 'cancelled', notification: 'pending' }]);
+  await flush();
+  t.ok('通知待ちで配信に残っている孫も、取り消した時点で動作中の数から外れる',
+    summaryIndex.counts('root')?.live === 0 && summaryIndex.counts('root')?.ended === 2);
   summaryIndex.update([]);
   await flush();
   const cached = await counted.taskOutlines(['root'], { hostId: 'here' });
