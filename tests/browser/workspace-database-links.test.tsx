@@ -57,7 +57,8 @@ function mount(start: string, pending?: string) {
       : { ...page, id, blocks: [] };
     throw new Error(op);
   });
-  const { Body, List } = createPagesArea({ client: { request } as unknown as WorkspaceClient, DatabaseBlock, DatabasePage, openPolicy() {} });
+  const workspaceState = { items: [], current: 'demo' };
+  const { Body, List } = createPagesArea({ client: { request, workspaces: { getState: () => workspaceState, subscribe: () => () => {} } } as unknown as WorkspaceClient, DatabaseBlock, DatabasePage, openPolicy() {} });
   function Pages() {
     const [path, navigate] = useState<readonly string[]>([start]);
     const props = { active: true, path, navigate, closeList() {} };
@@ -121,7 +122,8 @@ test('sharing and expanding use the row address, and returning keeps the panel',
   const panel = within(within(main).getByRole('complementary'));
   fireEvent.click(await panel.findByText('workspacePages.sharing.title'));
   fireEvent.click(await screen.findByText('workspacePages.sharing.copyLink'));
-  expect(writeText).toHaveBeenCalledWith(location.origin + '/?workspace=demo#pleiad/pages/row0');
+  // the address bar shows the database (and a sign-in token); the link is the row page's own, at the Plus address
+  expect(writeText).toHaveBeenCalledWith('https://app.pleiad.dev/?workspace=demo#pleiad/pages/row0');
   fireEvent.click(panel.getByLabelText('workspacePages.database.openRowFull'));
   expect(main.dataset.page).toBe('row0');
   fireEvent.click(panel.getByLabelText('workspacePages.database.moveRowToSide'));

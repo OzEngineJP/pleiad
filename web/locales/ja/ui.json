@@ -5896,6 +5896,8 @@
       "retry": "再試行",
       "duplicate": "複製",
       "delete": "削除",
+      "moveToTrash": "ゴミ箱に移動",
+      "deletePermanently": "完全に削除",
       "searching": "検索中…"
     },
     "views": {
@@ -6235,14 +6237,34 @@
       "workspacePages": "ワークスペースのページ",
       "pageActions": "ページの操作",
       "pageMore": "{{page}}の操作",
-      "deleted": "「{{page}}」を削除しました",
+      "deleted": "「{{page}}」をゴミ箱に移しました",
+      "deletedWithChildren": "「{{page}}」と下の {{count}} ページをゴミ箱に移しました",
+      "inTrash": "このページはゴミ箱にあります",
+      "breadcrumb": "ページの場所",
+      "showFullPath": "すべての場所を表示",
       "restore": "元に戻す",
       "restored": "「{{page}}」を元に戻しました",
       "deleteFailed": "ページを削除できませんでした",
       "confirmPermanentDelete": "このページを削除しますか。元に戻せません",
       "restoreFailed": "ページを元に戻せませんでした",
+      "purgeHasChildren": "このページの下に、先にゴミ箱に入れたページがあります。そちらを先に元に戻すか、完全に削除してください。",
       "readOnly": "この組織は削除予定のため、読み取り専用です。変更は保存できません",
       "scheduledNote": "この組織は{{date}}に削除される予定のため、読み取り専用です"
+    },
+    "trash": {
+      "title": "ゴミ箱",
+      "empty": "ゴミ箱は空です",
+      "loadFailed": "ゴミ箱を読み込めませんでした",
+      "placeLoadFailed": "{{place}}のゴミ箱は読み込めませんでした",
+      "withChildren": "下の {{count}} ページ",
+      "restoreNamed": "「{{page}}」を元に戻す",
+      "purgeNamed": "「{{page}}」を完全に削除",
+      "confirmPurge": "「{{page}}」を完全に削除しますか。元に戻せません。",
+      "cancelPurge": "やめる"
+    },
+    "searchPalette": {
+      "title": "ページを検索",
+      "results": "検索結果"
     },
     "places": {
       "pc": "この PC",

@@ -1134,10 +1134,12 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .file-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;max-width:min(92vw,520px);padding:2px 2px 2px 16px;
   display:flex;align-items:center;gap:4px;
   background:var(--surface-paper);color:var(--ink);border-radius:var(--r-pill);box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-s)}
-.file-toast.has-action{width:min(92vw,520px);padding:8px 8px 8px 16px;border-radius:var(--r-l)}
+.file-toast:is(.has-action,.wrap){width:min(92vw,520px);padding:8px 8px 8px 16px;border-radius:var(--r-l)}
 .file-toast[hidden]{display:none}
 .file-toast-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.file-toast.has-action .file-toast-text{white-space:normal;line-height:1.45}
+/* 1 行に収まらない文（.wrap。notify が scrollWidth > clientWidth で判定して付ける）は、切らずに折り返す。
+   収まる文は丸い 1 行のまま */
+.file-toast:is(.has-action,.wrap) .file-toast-text{white-space:normal;line-height:1.45}
 .file-toast-action{flex:none;color:var(--ink-blue);font-weight:600;padding:4px 10px;border-radius:var(--r-pill);white-space:nowrap}
 /* フォーカスの輪は ✕ の内側に引く（外に引くと、ピルの右端からはみ出す） */
 .file-toast-close{flex:none}

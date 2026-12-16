@@ -12,6 +12,10 @@ import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEdito
 import { PageLoading } from './PageLoading';
 import { BackToChat } from './BackToChat';
 import { createPagesStore, retryable, type PagesStore, type SyncState } from './pages-store';
+import { createWorkspaceUiStore } from '../data/ui-store.mjs';
+import { SearchPalette } from './SearchPalette';
+import { TrashBanner } from './TrashBanner';
+import { copyPageLink } from './page-link';
 import { personalAccess } from '../../plus-personal-access.mjs';
 import { PersonalBanner, StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
@@ -46,6 +50,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const error = useStore(store, state => state.errors[id] ?? state.errors[creating ?? '']);
   const canRetry = useStore(store, state => retryable(state, id, creating));
   const naming = useStore(store, state => state.focusTitle === id);
+  const trash = useStore(store, state => state.trashed[id]);
   useEffect(() => {
     if (!active) return;
     void store.openPage(id);
@@ -84,7 +89,10 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
       heading={{ title: page.title, parentId: page.parentId, parent: parent ? pageName(parent) : t('workspacePages.pages.title'), autoFocus: naming,
         onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
       onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
-      banner={<><PersonalBanner />{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
+      onCopyLink={() => void copyPageLink({ id, place: store.placeOf(id) }, workspace?.current).then(copied => {
+        if (copied) options.notify?.(t('chat.message.linkCopied'));
+      }).catch(() => {})}
+      banner={<>{trash && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}<PersonalBanner />{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
       onDelete={onDelete && (() => onDelete(id))} onDeleteRow={onDelete} />{dialog}</>;
   }
   if (!doc) return null;
@@ -104,6 +112,10 @@ export function createPagesArea(options: PagesAreaOptions): {
 } {
   const { client } = options;
   const scope = client.scope;
+  const paletteRequests = createWorkspaceUiStore<{ count: number; opener: HTMLElement | null }>({ count: 0, opener: null });
+  const askPalette = (opener?: HTMLElement | null) => paletteRequests.setState(state => ({
+    count: state.count + 1, opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null),
+  }));
   let current: { snapshot: unknown; store: PagesStore; version: number } | undefined;
   // The route on screen right now: a delete finishes later, and where to go (or come back to) depends on where the person is by then.
   const route: { path: readonly string[] } = { path: [] };
@@ -163,10 +175,29 @@ export function createPagesArea(options: PagesAreaOptions): {
     return <><PageTree key={version}
       onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
       personalCleanup={Boolean(client.readOnly && personalAccess()?.readOnly)}
-      onDelete={remove(store, navigate, structure)} entrance={options.plusEntrance} />
+      onDelete={remove(store, navigate, structure)} entrance={options.plusEntrance} onOpenSearch={() => askPalette()} notify={options.notify} />
       {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={plusClient} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
   }
-  function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
+  function Body({ path, navigate, active, listOpener, closeList }: PagesSectionProps) {
+    const paletteRequest = useStore(paletteRequests, state => state.count);
+    const paletteOpener = useStore(paletteRequests, state => state.opener);
+    const [palette, setPalette] = useState(false);
+    useEffect(() => { if (paletteRequest) setPalette(true); }, [paletteRequest]);
+    useEffect(() => {
+      if (active === false) return;
+      function keys(event: globalThis.KeyboardEvent) {
+        // The editor answers Ctrl+K with a selection first (the link window); the search window is for what it left alone.
+        if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+        const key = event.key.toLowerCase();
+        if (key !== 'k' && key !== 'p') return;
+        const selection = window.getSelection();
+        if (key === 'k' && selection && !selection.isCollapsed) return;
+        event.preventDefault();
+        askPalette(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      }
+      document.addEventListener('keydown', keys);
+      return () => document.removeEventListener('keydown', keys);
+    }, [active]);
     const { store, version } = usePages();
     useEffect(() => {
       function undoKey(event: KeyboardEvent) {
@@ -201,7 +232,9 @@ export function createPagesArea(options: PagesAreaOptions): {
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} sharing={capabilities.sharing} row />;
-    if (id) return <RowRoute.Provider value={{
+    const search = palette && <SearchPalette store={store} opener={paletteOpener} onClose={() => setPalette(false)}
+      open={next => { navigate(next); closeList(); }} />;
+    if (id) return <><RowRoute.Provider value={{
       expanded: currentPanel?.side ? undefined : currentPanel?.row,
       side: currentPanel?.side ? currentPanel.row : undefined,
       open(row, direct) {
@@ -215,7 +248,7 @@ export function createPagesArea(options: PagesAreaOptions): {
       back() { setPanel(undefined); navigate([...origin]); },
     }}><Document key={version + ':' + id} id={id} store={store} options={options}
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
-      sharing={capabilities.sharing} onDelete={onDelete} /></RowRoute.Provider>;
+      sharing={capabilities.sharing} onDelete={onDelete} /></RowRoute.Provider>{search}</>;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <PersonalBanner />
       {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
@@ -223,7 +256,7 @@ export function createPagesArea(options: PagesAreaOptions): {
         {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => choice.create(false, page => navigate([page.id]))}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
         </Button>}
-      </div>{choice.dialog}</>;
+      </div>{choice.dialog}{search}</>;
   }
   return {
     id: 'pages',

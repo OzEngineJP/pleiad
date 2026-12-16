@@ -155,10 +155,16 @@ async function runBrowser(url, blockId, listPages) {
   const review = tree.getByRole('treeitem', { name: '週次レビュー', exact: true });
   await review.locator(':scope > .wp-tree-row').dragTo(parent.locator(':scope > .wp-tree-row'));
   await parent.getByRole('treeitem', { name: '週次レビュー' }).waitFor();
-  const search = page.getByRole('searchbox', { name: 'ページを検索' });
+  // ツリーの上の検索欄は、探す窓（Ctrl+K と同じ）を開く。閉じたら押した欄にフォーカスが戻る
+  const entry = page.locator('.wp-search-entry');
+  await entry.click();
+  const palette = page.getByRole('dialog', { name: 'ページを検索' });
+  const search = palette.getByRole('searchbox');
   await search.fill('週次レビュー');
-  await page.getByRole('button', { name: '週次レビュー', exact: true }).waitFor();
-  await search.fill('');
+  await palette.getByRole('option', { name: /^週次レビュー/ }).waitFor();
+  await page.keyboard.press('Escape');
+  await palette.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('wp-search-entry')), true);
 
   await page.getByRole('button', { name: '新規ページを追加' }).click();
   const title = page.getByRole('textbox', { name: 'ページの題' });
@@ -474,6 +480,11 @@ async function runDocs(page, body) {
   await page.keyboard.type('参照先');
   await page.keyboard.press('Control+K');
   assert.equal(await page.getByRole('dialog', { name: 'リンク', exact: true }).count(), 0);
+  // 選んでいない Ctrl+K は、ページを探す窓が開く。閉じるとフォーカスは本文に戻る
+  const palette = page.getByRole('dialog', { name: 'ページを検索', exact: true });
+  await palette.waitFor();
+  await page.keyboard.press('Escape');
+  await palette.waitFor({ state: 'detached' });
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Control+K');
   const dialog = page.getByRole('dialog', { name: 'リンク', exact: true });
@@ -484,6 +495,8 @@ async function runDocs(page, body) {
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Control+K');
   await dialog.getByRole('button', { name: 'URL を開く' }).waitFor();
+  // リンクの窓が開いているとき、ページを探す窓は重ならない
+  assert.equal(await palette.count(), 0);
   await dialog.getByRole('button', { name: 'リンクを外す' }).click();
   await mine.locator('a.wp-link').waitFor({ state: 'detached' });
 
@@ -581,6 +594,7 @@ async function runDocs(page, body) {
   assert.equal(await actions.getByRole('button').evaluateAll(buttons => buttons.every(button => button.querySelector('svg'))), true);
   assert.equal(await actions.locator('.wp-menu-current').textContent(), 'テキスト');
   assert.equal(await actions.getByRole('button', { name: '削除' }).evaluate(button => getComputedStyle(button).color !== getComputedStyle(button.parentElement).color), true);
+  await capture(page, 'handle-menu-1280-light.png', 1280, 900);
   // 置いただけでは小さな窓の最初の項目にキーボードは移らない。→ で開いたときだけ移る
   const kinds = page.getByRole('dialog', { name: '種類を変える' });
   await actions.getByRole('button', { name: '種類を変える' }).hover();

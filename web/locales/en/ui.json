@@ -6021,6 +6021,8 @@
       "retry": "Retry",
       "duplicate": "Duplicate",
       "delete": "Delete",
+      "moveToTrash": "Move to trash",
+      "deletePermanently": "Delete permanently",
       "searching": "Searching…"
     },
     "views": {
@@ -6360,14 +6362,34 @@
       "workspacePages": "Workspace pages",
       "pageActions": "Page actions",
       "pageMore": "Actions for {{page}}",
-      "deleted": "Deleted \"{{page}}\"",
+      "deleted": "Moved \"{{page}}\" to the trash",
+      "deletedWithChildren": "Moved \"{{page}}\" and {{count}} pages under it to the trash",
+      "inTrash": "This page is in the trash",
+      "breadcrumb": "Page location",
+      "showFullPath": "Show the full path",
       "restore": "Undo",
       "restored": "Restored \"{{page}}\"",
       "deleteFailed": "Could not delete the page",
       "confirmPermanentDelete": "Delete this page? This cannot be undone.",
       "restoreFailed": "Could not restore the page",
+      "purgeHasChildren": "There are pages under this page that were put in the trash earlier. Restore them or delete them permanently first.",
       "readOnly": "This organization is scheduled for deletion and is read-only. Changes can't be saved.",
       "scheduledNote": "This organization will be deleted on {{date}}, so it is read-only."
+    },
+    "trash": {
+      "title": "Trash",
+      "empty": "Trash is empty",
+      "loadFailed": "Could not load the trash",
+      "placeLoadFailed": "Could not load the trash of {{place}}",
+      "withChildren": "{{count}} pages underneath",
+      "restoreNamed": "Restore \"{{page}}\"",
+      "purgeNamed": "Delete \"{{page}}\" permanently",
+      "confirmPurge": "Delete \"{{page}}\" permanently? This cannot be undone.",
+      "cancelPurge": "Cancel"
+    },
+    "searchPalette": {
+      "title": "Search pages",
+      "results": "Search results"
     },
     "places": {
       "pc": "This PC",

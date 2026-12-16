@@ -369,6 +369,27 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       ...(peopleReady && { people: each('SELECT page_id AS pageId, created_by AS createdBy, updated_by AS updatedBy FROM workspace_page_people WHERE page_id = ?') }),
     };
   }
+  function trashEntries() {
+    ensureTrash();
+    return query('SELECT id, deleted_at AS deletedAt, payload FROM workspace_trash ORDER BY deleted_at DESC, id').all().flatMap(row => {
+      let trash;
+      try { trash = decode(row.payload); } catch { return []; }
+      const root = Array.isArray(trash.pages) ? trash.pages.find(entry => entry.id === trash.rootId) : undefined;
+      if (!root) return [];
+      return [{
+        deletionId: row.id, pageId: root.id, title: root.title, kind: root.kind,
+        parentId: trash.parentId ?? null, position: trash.position ?? 0,
+        pageIds: trash.pages.map(entry => entry.id), deletedAt: row.deletedAt,
+      }];
+    });
+  }
+  function purgeTrash(deletionId) {
+    requireValue(isId(deletionId), 'Invalid deletion ID');
+    ensureTrash();
+    const result = query('DELETE FROM workspace_trash WHERE id = ?').run(deletionId);
+    requireValue(result.changes > 0, 'Nothing to delete', 'NOT_FOUND');
+    return { purged: true, deletionId };
+  }
   function restorePage(deletionId) {
     requireValue(isId(deletionId), 'Invalid deletion ID');
     ensureTrash();
@@ -737,6 +758,8 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       });
     },
     restorePage({ deletionId }) { return transaction(db, () => restorePage(deletionId)); },
+    listTrash() { return trashEntries(); },
+    purgeTrash({ deletionId }) { return transaction(db, () => purgeTrash(deletionId)); },
     editBlocks({ id, ifRevision, edits }) {
       requireValue(Array.isArray(edits), 'Block edits must be a list');
       return transaction(db, () => withDocument(id, (doc, entry) => {

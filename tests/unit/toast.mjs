@@ -44,6 +44,17 @@ export default async function (t) {
     t.ok('✕ は文とは別のボタンで、名前（aria-label と title）が「閉じる」', close?.tagName === 'BUTTON' && close.type === 'button' && close.getAttribute('aria-label') === tr('files.toastClose') && close.attrs.title === tr('files.toastClose') && tr('files.toastClose') !== 'files.toastClose', close?.outerHTML);
     t.ok('✕ は既存のアイコンのボタン（.btn .btn-icon）で、文の後ろに並ぶ', close.classList.contains('btn') && close.classList.contains('btn-icon') && box.children[0] === text && box.children[1] === close);
 
+    // 折り返し: 1 行に収まる文は丸い 1 行のまま、… で切れる（scrollWidth > clientWidth）文だけ .wrap にする
+    t.ok('収まる文は丸い 1 行のまま（.wrap を付けない）', !box.classList.contains('wrap'));
+    text.scrollWidth = 400; text.clientWidth = 300;
+    notify('収まらない文');
+    t.ok('… で切れる文は .wrap を付けて折り返す', box.classList.contains('wrap'));
+    text.scrollWidth = 300; text.clientWidth = 300;
+    notify('また収まる文');
+    t.ok('次に収まる文を出すと .wrap を外して丸い 1 行に戻る（幅が同じなら折り返さない）', !box.classList.contains('wrap'));
+    text.scrollWidth = 0; text.clientWidth = 0;
+    notify('パスをコピーしました');
+
     // 4 秒で消える
     clock.advance(3999);
     t.ok('4 秒より前は出たまま', box.hidden === false);

@@ -253,8 +253,10 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
   const onKeydown = event => {
     if (event.defaultPrevented || isComposingKey(event)) return;
     const backKey = (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'ArrowLeft') ||
+      (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key === '[') ||
       (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && event.key === '[');
     const fwdKey = (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'ArrowRight') ||
+      (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key === ']') ||
       (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && event.key === ']');
     if (!backKey && !fwdKey) return;
     // macOS の Option+← は編集欄では語の移動。⌘[ は衝突しないが、字の入力中の Alt+← は奪わない

@@ -8,7 +8,7 @@ import { PLUS_ONLY_SCREEN } from './agent.mjs';
 export const WORKSPACE_DATA_PATH = '/workspace-data';
 const MOVE_OPERATIONS = ['movePlan', 'movePages', 'moveStatus', 'moveStop', 'moveAbandon'];
 const operations = new Set([
-  'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'restorePage', 'editBlocks', 'exchange',
+  'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'restorePage', 'listTrash', 'purgeTrash', 'editBlocks', 'exchange',
   'addComment', 'listComments', 'resolveComment', 'search',
   'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView', 'listPeople',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',

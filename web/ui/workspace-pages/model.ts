@@ -72,6 +72,11 @@ export type Comment = {
   author: string; body: string; createdAt: string; resolvedAt: string | null;
 };
 export type SearchResult = { pageId: string; blockId: string | null; title: string; text: string; source: string };
+/** One deletion in the workspace trash: the page it started from, and every page that went with it. */
+export type TrashEntry = {
+  deletionId: string; pageId: string; title: string; kind: Page['kind']; parentId: string | null; position: number;
+  pageIds: string[]; deletedAt: string; place?: Place;
+};
 export type Segment = { blockId: string; path: number[]; segment: number };
 
 export type Edit =

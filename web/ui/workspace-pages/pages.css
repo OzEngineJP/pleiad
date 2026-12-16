@@ -22,6 +22,9 @@
 }
 .wp-search:focus-within{outline:var(--hair) solid var(--line-focus);outline-offset:calc(-1 * var(--hair));}
 .wp-search input{flex:1;min-width:0;width:100%;border:0;padding:0;background:transparent;color:var(--ink);outline:none}
+.wp-search-entry{width:100%;justify-content:flex-start;text-align:start}
+.wp-search-entry>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-search-entry kbd{border:0;background:transparent;color:var(--ink-weak);font:inherit;font-size:var(--fs-meta)}
 .wp-new-row{display:flex;align-items:center;position:relative;margin-top:var(--sp-1)}
 .wp-new-row>button:first-child{flex:1;justify-content:flex-start}
 .wp-new-menu{position:absolute;z-index:2;inset:auto 0 0 auto;transform:translateY(100%);padding:var(--sp-1)}
@@ -37,6 +40,10 @@
 .wp-tree-toggle,.wp-tree-leaf{display:grid;width:var(--hit);height:var(--hit);place-items:center;padding:0}
 .wp-tree-toggle>span{grid-area:1/1;pointer-events:none}
 .wp-tree-row .wp-tree-open{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start;padding:0}
+.wp-tree-rename{min-width:0;width:100%;border:0;border-radius:var(--r-s);padding:var(--sp-1);background:var(--surface-paper);color:inherit;font:inherit;outline:var(--hair) solid var(--line-blue)}
+.wp-tree-skel{display:flex;align-items:center;gap:var(--sp-2);height:var(--hit);padding-inline:7px}
+.wp-tree-skel .history-line{flex:1;height:11px}
+.wp-tree-skel .wp-tree-skel-icon{flex:none;width:14px;height:14px;border-radius:var(--r-s)}
 .wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph{transition:opacity var(--dur-fast) var(--ease-out)}
 .wp-tree-chevron,.wp-tree-add,.wp-tree-more{opacity:0}
 .wp-tree-row:is(:hover,:focus-within) :is(.wp-tree-chevron,.wp-tree-add,.wp-tree-more){opacity:1}
@@ -333,6 +340,65 @@
 .wp-move-bar{height:6px;border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden}
 .wp-move-bar span{display:block;height:100%;border-radius:inherit;background:var(--fill-primary);color:var(--on-fill)}
 .wp-place-state{margin:0;padding-inline:var(--sp-2);color:var(--ink-weak);font-size:var(--fs-meta)}
+
+/* ページの場所（パンくず）。今のページは押せず、長い途中は「…」に畳む */
+.wp-crumbs{flex:1;display:flex;align-items:center;min-width:0;margin-inline-end:auto;color:var(--ink-weak);font-size:var(--fs-ui)}
+/* 「/」の前後の余白は、押せる親も今のページも同じ（余白は各パンくずの左右 6px と「/」の 1px だけ） */
+.wp-crumb{display:inline-flex;align-items:center;gap:var(--sp-1);min-width:0;max-width:15em;min-height:var(--hit);padding:0 var(--sp-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
+button.wp-crumb{color:var(--ink)}
+.wp-crumb[aria-current="page"]{color:var(--ink-strong);font-weight:600}
+.wp-crumb-home{flex:none}
+.wp-crumb-sep{flex:none;padding-inline:1px;color:var(--ink-weak);opacity:.7}
+
+/* ゴミ箱（ツリーの下）。開くと元に戻す・完全に削除が行ごとに並ぶ */
+.wp-trash{margin-top:var(--sp-3);padding-top:var(--sp-1)}
+.wp-trash-open{width:100%;display:grid;grid-template-columns:var(--hit) minmax(0,1fr);justify-content:stretch;column-gap:0;text-align:start;padding:0}
+.wp-trash-open .wp-tree-open-label{display:block;padding:0;min-height:var(--hit);align-content:center;text-align:start}
+/* ゴミ箱の小窓（共通の Popover）: 行は「アイコン・題・元の場所」と右の ↺（戻す）・ゴミ箱（完全に削除）。確かめる文も同じ窓の中 */
+.wp-trash-pop{width:min(320px,calc(100vw - 2 * var(--sp-3)))}
+/* 小窓は画面の一番上（Popover の置き場）に出るので、一覧の中のボタンの素の見た目（文字だけ・ホバーで面）はここで揃える */
+:where(.wp-trash-pop button){display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);border:0;border-radius:var(--r-s);
+  background:transparent;color:inherit;font:inherit;cursor:pointer;padding:var(--sp-1) var(--sp-2);min-height:var(--hit)}
+:where(.wp-trash-pop button:hover){background:var(--surface-hover)}
+:where(.wp-trash-pop :focus-visible){outline:var(--hair) solid var(--line-blue);outline-offset:calc(-1 * var(--hair))}
+.wp-trash-pop .wp-icon{color:var(--ink-weak)}
+.wp-trash-note{margin:0;padding:var(--sp-2) var(--sp-3);color:var(--ink-weak);font-size:var(--fs-ui)}
+.wp-trash-empty{text-align:center}
+.wp-trash-item{display:flex;align-items:center;gap:var(--sp-1);border-radius:var(--r-s)}
+.wp-trash-item:hover{background:var(--surface-hover)}
+.wp-trash-item>.what{flex:1;min-width:0;display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2)}
+.wp-trash-item .what>span{display:grid;min-width:0}
+.wp-trash-item .what b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-trash-item .what small{color:var(--ink-weak);font-size:var(--fs-meta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-trash-item .wp-icon-button{flex:none;color:var(--ink-weak)}
+.wp-trash-item .wp-icon-button:hover{background:var(--surface-sel);color:var(--ink)}
+.wp-confirm{display:grid;gap:var(--sp-1);padding:var(--sp-1) var(--sp-2)}
+.wp-confirm p{margin:0;font-size:var(--fs-ui)}
+.wp-confirm div{display:flex;justify-content:flex-end;gap:var(--sp-1)}
+.wp-confirm .danger{color:var(--ink-danger);font-weight:600}
+.wp-danger-link{color:var(--ink-danger)}
+
+/* ページを探す窓（Ctrl+K / Ctrl+P） */
+.wp-search-pop{width:min(560px,calc(100vw - 2 * var(--sp-3)));padding:var(--sp-2);border-radius:var(--r-l);background:var(--surface-paper);box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow)}
+.wp-search-pop-input{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-2);border-radius:var(--r-m);background:var(--surface-1)}
+.wp-search-pop-input input{flex:1;min-width:0;border:0;padding:var(--sp-2) 0;background:transparent;outline:none}
+.wp-search-pop-results{display:grid;max-height:min(420px,60dvh);overflow:auto;padding-top:var(--sp-2)}
+.wp-search-pop-results>p{margin:0;padding:var(--sp-2) var(--sp-3);color:var(--ink-weak);font-size:var(--fs-ui)}
+/* 候補: 1 行目は「題 + 置き場所（小さく弱く）」、本文に一致したときだけ 2 行目に一致した行 */
+.wp-search-hit{display:grid;grid-template-columns:auto minmax(0,1fr);width:100%;align-items:center;justify-content:stretch;text-align:start;column-gap:var(--sp-2);padding:var(--sp-1) var(--sp-2)}
+.wp-search-hit.current{background:var(--surface-sel)}
+.wp-search-hit-title{display:flex;gap:var(--sp-2);min-width:0;align-items:baseline}
+.wp-search-hit strong{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.wp-search-hit small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-weak);font-size:var(--fs-meta)}
+.wp-search-hit-line{grid-column:2}
+.wp-search-hit-line mark{background:transparent;color:var(--ink);font-weight:600}
+
+/* 開いているページがゴミ箱にあるときの帯。本文は同じ場所に残し、操作はこの帯に絞る */
+.wp-trash-banner{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-3) var(--sp-3);background:var(--surface-2);color:var(--ink-danger);font-size:var(--fs-ui);text-align:center}
+.wp-trash-banner-acts{display:inline-flex;gap:var(--sp-2)}
+.wp-trash-banner .btn{min-height:var(--hit);padding:0 var(--sp-3);border:var(--hair) solid var(--line-strong);/* allow-border: the approved mock (d-08) outlines the banner's buttons */border-radius:var(--r-pill);font-size:var(--fs-ui);color:var(--ink)}
+.wp-trash-banner .btn.wp-danger-link{color:var(--ink-danger)}
+.wp-editor.in-trash .wp-document{opacity:.7}
 @media (max-width:700px){.wp-move-dialog>.shared-dialog-content{width:auto}}
 
 /* Contract ended after the grace period: the page itself is replaced by the way out */

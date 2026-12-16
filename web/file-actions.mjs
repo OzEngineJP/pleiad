@@ -135,9 +135,11 @@ export function notify(text, action = null, { ms = TOAST_MS, onClose = null } = 
   const box = doc.querySelector('.file-toast') ?? createToast();
   // 置き場所を移すと「離れた」が届かないことがあるので、載っている扱いをやめる
   if (box.parentNode !== host) { toastHover = toastFocus = false; host.append(box); }
-  box.querySelector('.file-toast-text').textContent = text;
+  const label = box.querySelector('.file-toast-text');
+  label.textContent = text;
   box.querySelector('.file-toast-action')?.remove();
   box.classList.remove('has-action');
+  box.classList.remove('wrap');
   if (action && typeof action.label === 'string' && typeof action.onClick === 'function') {
     const act = el('button', 'btn file-toast-action');
     act.type = 'button';
@@ -152,6 +154,8 @@ export function notify(text, action = null, { ms = TOAST_MS, onClose = null } = 
     box.classList.add('has-action');
   }
   setShownOnChange(box, true, { kind: 'fast' });
+  // 1 行の丸い形に収まる文はそのまま。… で切れてしまう文だけ（理由と次にすることまで読めるよう）折り返す
+  if (label.scrollWidth > label.clientWidth) box.classList.add('wrap');
   armToast(box);
 }
 

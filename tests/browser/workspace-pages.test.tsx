@@ -166,46 +166,34 @@ test('asks for the deletion again with the latest revision when an edit still in
   expect(request).toHaveBeenCalledWith('deletePage', { id: 'd', ifRevision: 3 });
 });
 
-test('moves a deleted open page to its parent, else the next page, else the empty state; the undo brings it back', async () => {
+test('a deleted open page stays on screen with no notice (its trash banner carries undo); the store remembers the deletion', async () => {
   const { request, store } = server();
   await store.loadTree();
-  let path: string[] = ['b'];
-  const open = vi.fn((next: string[]) => { path = next; });
+  const path: string[] = ['b'];
+  const open = vi.fn();
   const notify = vi.fn();
   await deleteWithUndo({ store, id: 'b', getPath: () => path, open, notify });
-  expect(open).toHaveBeenLastCalledWith(['a']);
-  expect(notify).toHaveBeenLastCalledWith(expect.any(String), { label: expect.any(String), onClick: expect.any(Function) });
+  expect(open).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+  expect(store.getState().trashed.b?.deletionId).toBe('del-1');
 
-  notify.mock.calls.at(-1)![1].onClick();
-  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('restorePage', { deletionId: 'del-1' }));
-  await vi.waitFor(() => expect(open).toHaveBeenLastCalledWith(['b']));
-
-  path = ['d'];
-  open.mockClear();
-  await deleteWithUndo({ store, id: 'a', getPath: () => path, open, notify });
-  expect(open).not.toHaveBeenCalled();      // a page that is not on screen leaves the screen alone
-
-  const alone = server();
-  await alone.store.loadTree();
-  await alone.store.deletePage('a');
-  path = ['d'];
-  await deleteWithUndo({ store: alone.store, id: 'd', getPath: () => path, open, notify });
-  expect(open).toHaveBeenLastCalledWith([]);  // nothing left: the empty state
+  await store.restorePage(store.getState().trashed.b!);
+  expect(request).toHaveBeenCalledWith('restorePage', { deletionId: 'del-1' });
+  expect(store.getState().trashed.b).toBeUndefined();
 });
 
-test('does not bring the page back on screen when the person has moved elsewhere since', async () => {
-  const { store } = server();
+test('deleting a page that is not open leaves the screen alone and offers undo in a notice', async () => {
+  const { request, store } = server();
   await store.loadTree();
-  let path: string[] = ['d'];
-  const open = vi.fn((next: string[]) => { path = next; });
+  const path: string[] = ['d'];
+  const open = vi.fn();
   const notify = vi.fn();
-  await deleteWithUndo({ store, id: 'd', getPath: () => path, open, notify });
-  expect(open).toHaveBeenLastCalledWith(['a']);   // the next page (the one before it)
-  path = ['c'];
-  open.mockClear();
-  notify.mock.calls.at(-1)![1].onClick();
-  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+  await deleteWithUndo({ store, id: 'a', getPath: () => path, open, notify });
   expect(open).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenLastCalledWith(expect.any(String), { label: expect.any(String), onClick: expect.any(Function) });
+  notify.mock.calls.at(-1)![1].onClick();
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('restorePage', { deletionId: 'del-1' }));
+  expect(open).not.toHaveBeenCalled();   // the person is on another page: undo does not pull them back
 });
 
 test('tells the person when the deletion fails and leaves the page alone', async () => {
