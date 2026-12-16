@@ -4,6 +4,8 @@
 export const PARTITION = /^persist:remote-[A-Za-z0-9_-]{1,64}$/;
 const SAFE_URL = /^https?:\/\//i;
 const MAX_URL = 4096;
+// 会話の印（AI のブラウザーのタブが、どの会話の Chrome かを指す）
+export const SESSION_ID = /^[\w.:-]{1,128}$/;
 
 // 隔離の origin の名前（<印>.localhost。web/page-tabs.mjs の MARK と同じ形）
 const MARK_HOST = /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/;
@@ -32,16 +34,24 @@ export function frameUrlAllowed(url, origin, ports = []) {
 
 /**
  * タブとして開けるもの（未信頼の入力を検査して整える。通さないものは null）。
- * frame は同じ origin の画面へ iframe、view はリモートの partition の WebContentsView（allowView を渡した PC 版だけ）
+ * frame は同じ origin の画面へ iframe、view はリモートの partition の WebContentsView（allowView を渡した PC 版だけ）。
+ * chrome は AI のブラウザー（会話の Chrome）の映像のタブ（allowChrome を渡した PC 版だけ）。中身は主の画面が中継する映像なので、
+ * URL は見出しに出すだけで読み込まない（http(s) でなくてもよい。about:blank など）
  * @param {any} raw
- * @param {{ origin?: string, allowView?: boolean, ports?: number[] }} [options]
+ * @param {{ origin?: string, allowView?: boolean, allowChrome?: boolean, ports?: number[] }} [options]
  */
-export function sanitizeTab(raw, { origin, allowView = true, ports = [] } = {}) {
+export function sanitizeTab(raw, { origin, allowView = true, allowChrome = false, ports = [] } = {}) {
   if (!raw || typeof raw !== 'object') return null;
-  const url = typeof raw.url === 'string' ? raw.url : '';
-  if (!SAFE_URL.test(url) || url.length > MAX_URL) return null;
   const title = typeof raw.title === 'string' ? raw.title.slice(0, 200) : '';
   const id = typeof raw.id === 'string' && /^[\w-]{1,64}$/.test(raw.id) ? raw.id : null;
+  if (raw.kind === 'chrome') {
+    if (!allowChrome || !SESSION_ID.test(String(raw.sessionId))) return null;
+    const shown = typeof raw.url === 'string' && raw.url.length <= MAX_URL ? raw.url : '';
+    const target = typeof raw.target === 'string' && /^[\w.:-]{1,64}$/.test(raw.target) ? raw.target : null;
+    return { id, kind: 'chrome', url: shown, title, sessionId: raw.sessionId, target };
+  }
+  const url = typeof raw.url === 'string' ? raw.url : '';
+  if (!SAFE_URL.test(url) || url.length > MAX_URL) return null;
   if (raw.kind === 'view') {
     if (!allowView || !PARTITION.test(String(raw.partition))) return null;
     return { id, kind: 'view', url, title, partition: raw.partition, hostId: typeof raw.hostId === 'string' ? raw.hostId : null };

@@ -43,6 +43,15 @@ const desktopBridge = {
       return () => ipcRenderer.removeListener('pleiad:preview-page-request', handler);
     },
     pageReply: reply => ipcRenderer.send('pleiad:preview-page-reply', reply),
+    // AI のブラウザーのタブ（窓の kind: 'chrome'）の中継。窓 → main → ここ（頼み）、ここ → main → 窓（映像・状態・返事）
+    onChromeRequest: listener => {
+      const handler = (_event, message) => listener(message);
+      ipcRenderer.on('pleiad:preview-chrome-request', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-chrome-request', handler);
+    },
+    chromeSend: request => ipcRenderer.send('pleiad:preview-chrome-send', request),
+    chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
+    chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
     onPanelHot: listener => {
       const handler = (_event, state) => listener(state);
       ipcRenderer.on('pleiad:preview-panel-hot', handler);

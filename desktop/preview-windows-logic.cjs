@@ -12,7 +12,7 @@ const MAC_QUIET_MS = 180;
 
 // タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。PC 版は view（リモートの partition）も通す
 const rule = require('../web/preview-tab-rule.mjs');
-const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true });
+const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
 
 // ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
 const { pageRequestOf } = require('../web/page-request.mjs');
@@ -51,6 +51,29 @@ function pageReply(message, entry) {
       items: items.map(item => item?.sep === true ? { sep: true } : { label: String(item?.label ?? '').slice(0, TEXT_MAX) }) };
   }
   return null;
+}
+
+// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は主の画面が中継する（主の画面だけがサーバーにつながっている） ----
+const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
+const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
+const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
+const plain = value => value != null && typeof value === 'object' && !Array.isArray(value);
+const sizeOf = value => { try { return JSON.stringify(value).length; } catch { return Infinity; } };
+
+/** 窓 → 主の画面へ渡してよい頼み（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
+function chromeRequest(message, entry) {
+  const tab = (entry?.tabs ?? []).find(t => t.id === message?.tabId);
+  if (!tab || tab.kind !== 'chrome' || !CHROME_METHODS.has(message?.method)) return null;
+  const args = message.args ?? {};
+  if (!plain(args) || sizeOf(args) > CHROME_ARGS_MAX) return null;
+  const reqId = typeof message.reqId === 'string' && message.reqId.length <= 64 ? message.reqId : null;
+  return { tabId: tab.id, sessionId: tab.sessionId, method: message.method, args, reqId };
+}
+
+/** 主の画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
+function chromeMessage(message) {
+  if (!plain(message) || !CHROME_MESSAGES.has(message.type) || sizeOf(message) > CHROME_MESSAGE_MAX) return null;
+  return message;
 }
 
 /**
@@ -130,4 +153,5 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
   windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, createMoveTracker, sanitizeTab, pageMessage, pageReply,
+  chromeRequest, chromeMessage,
 };

@@ -22,9 +22,9 @@ export default async function previewWindowBridge({ browser, check }) {
       globalThis.previewWindow = {
         titleBar: rec('titleBar'), rendered: rec('rendered'), strip: rec('strip'), pane: rec('pane'), active: rec('active'),
         tabClosed: rec('tabClosed'), toPanel: rec('toPanel'), tabInfo: rec('tabInfo'), page: rec('page'), drag: rec('drag'),
-        pin: rec('pin'), close: rec('close'), captured: rec('captured'), ready: rec('ready'),
+        pin: rec('pin'), close: rec('close'), captured: rec('captured'), ready: rec('ready'), chrome: rec('chrome'),
         onAddTab: on('addTab'), onRemoveTab: on('removeTab'), onActivate: on('activate'), onReorder: on('reorder'),
-        onPage: on('page'), onPinned: on('pinned'), onHot: on('hot'), onCapture: on('capture'),
+        onPage: on('page'), onPinned: on('pinned'), onHot: on('hot'), onCapture: on('capture'), onChrome: on('chrome'),
       };
     });
     await page.goto(`${origin}/preview-window.html?token=${server.token}`);
@@ -50,6 +50,72 @@ export default async function previewWindowBridge({ browser, check }) {
     check('main can remove a tab', await page.locator('.pw-tab').count() === 2);
     await page.locator('.pw-tab[data-id="c"] .pw-x').click();
     check('closing a tab reports to main and removes it', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'tabClosed' && c[1] === 'c')) && await page.locator('.pw-tab').count() === 1);
+
+    // ---- AI のブラウザーのタブ（chrome）: 映像・札・入力を橋越しに中継する ----
+    const chromeCalls = method => page.evaluate(m => globalThis.__calls.filter(c => c[0] === 'chrome' && c[1].method === m).map(c => c[1]), method);
+    const waitChrome = async (method, test = () => true) => {
+      for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(50)) if ((await chromeCalls(method)).some(test)) return;
+      throw new Error(`the window tab never sent ${method}`);
+    };
+    const deliver = message => page.evaluate(m => globalThis.__handlers.chrome({ tabId: 'w', message: m }), message);
+    const reply = async (method, extra = {}) => { const [last] = (await chromeCalls(method)).slice(-1); await deliver({ type: 'reply', reqId: last.reqId, ok: true, ...extra }); return last; };
+    await page.evaluate(() => globalThis.__handlers.addTab({ tab: { id: 'w', kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's1', target: 't1' }, state: null, index: null, activate: true }));
+    await waitChrome('start');
+    const started = await reply('start');
+    check('a chrome tab asks main to start the video at its own size, on the tab chosen in the panel',
+      started.tabId === 'w' && started.args.width >= 40 && started.args.height >= 40 && started.args.target === 't1' && typeof started.reqId === 'string', JSON.stringify(started));
+    check('a chrome tab draws no iframe', await page.locator('.pw-pane iframe').count() === 1);
+    await deliver({ type: 'control', viewOnly: true, badge: { visible: true, mode: 'ai', name: 'Claude' }, url: 'https://example.com/a', title: 'A', suspended: false });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-address')?.value === 'https://example.com/a');
+    check('the heading shows the URL and the AI badge like the right panel',
+      await page.locator('.pw-chrome .b2-control').isVisible() && (await page.locator('.pw-chrome .b2-control').getAttribute('data-mode')) === 'ai');
+    check('the tab title follows the page', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'tabInfo' && c[1].id === 'w' && c[1].url === 'https://example.com/a')));
+    const jpeg = await page.evaluate(() => { const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 200 }); const g = canvas.getContext('2d'); g.fillStyle = '#3a6'; g.fillRect(0, 0, 320, 200); return canvas.toDataURL('image/jpeg').split(',')[1]; });
+    await deliver({ type: 'frame', data: jpeg, seq: 7, metadata: { deviceWidth: 320, deviceHeight: 200, pageScaleFactor: 1, offsetTop: 0, scrollOffsetX: 0, scrollOffsetY: 0 } });
+    await waitChrome('ack', r => r.args.seq === 7);
+    check('a frame from main reaches the window tab and is acknowledged back',
+      await page.evaluate(() => { const img = document.querySelector('.pw-chrome-frame'); return img.src.startsWith('data:image/jpeg') && img.naturalWidth === 320; }));
+    await page.locator('.pw-chrome-screen').click();
+    await page.waitForTimeout(250);
+    check('while the AI is working a click on the video sends nothing (view only)', (await chromeCalls('input')).length === 0);
+    check('the take-over button is nudged instead', await page.locator('.pw-chrome .b2-action.nudge').count() === 1);
+    await page.locator('.pw-chrome-nav .pw-btn').first().click();
+    await page.waitForTimeout(150);
+    check('while the AI is working, back is not sent to its tab (same as the right panel)', (await chromeCalls('navigate')).length === 0);
+    await page.locator('.pw-chrome .b2-action').click();
+    await waitChrome('takeOver');
+    await reply('takeOver');
+    check('the take-over button asks main to hand the browser to the person', (await chromeCalls('takeOver')).length === 1);
+    await deliver({ type: 'control', viewOnly: false, badge: { visible: true, mode: 'human' }, url: 'https://example.com/a', title: 'A', suspended: false });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome .b2-control')?.dataset.mode === 'human');
+    await page.locator('.pw-chrome-screen').click();
+    await waitChrome('input', r => r.args.input.type === 'tap');
+    const tapped = await reply('input', { result: null });
+    check('once handed over, a click goes back to main as page input', tapped.args.input.clicks === 1 && Number.isFinite(tapped.args.input.x), JSON.stringify(tapped.args));
+    await page.locator('.pw-chrome .b2-action').click();
+    await waitChrome('resume');
+    await reply('resume');
+    check('the person can hand the browser back to the AI', (await chromeCalls('resume')).length === 1);
+    await page.locator('.pw-chrome-address').fill('https://example.org/');
+    await page.locator('.pw-chrome-address').press('Enter');
+    await waitChrome('navigate', r => r.args.url === 'https://example.org/');
+    await reply('navigate');
+    check('typing an address and Enter navigates through main', true);
+    check('the heading has back and reload like the right panel address row',
+      await page.locator('.pw-chrome-nav .pw-btn').evaluateAll(list => list.length === 2 && list.every(b => b.getAttribute('aria-label') && b.querySelector('svg path'))));
+    await page.locator('.pw-chrome-nav .pw-btn').first().click();
+    await waitChrome('navigate', r => r.args.action === 'back');
+    await reply('navigate');
+    await page.locator('.pw-chrome-nav .pw-btn').last().click();
+    await waitChrome('navigate', r => r.args.action === 'reload');
+    await reply('navigate');
+    check('back and reload go to main as navigate actions', true);
+    await deliver({ type: 'ended' });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-screen')?.hasAttribute('data-ended'));
+    check('when the browser closes the tab says so', await page.locator('.pw-chrome-veil').count() === 1);
+    await page.locator('.pw-tools .pw-btn').last().click();
+    await page.locator('[role="menu"] button').first().click();
+    check('"move to right panel" hands the chrome tab back to main', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'toPanel' && c[1] === 'w')));
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {

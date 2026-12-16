@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('previewWindow', {
   captured: reply => send('pleiad:preview-captured', reply),
   page: message => send('pleiad:preview-page', message),
   titleBar: colors => send('pleiad:preview-title-bar', colors),
+  chrome: message => send('pleiad:preview-chrome', message),   // AI のブラウザーのタブの頼み（主の画面が中継する）
   // main → 画面
   onAddTab: listener => on('pleiad:preview-add-tab', listener),
   onRemoveTab: listener => on('pleiad:preview-remove-tab', listener),
@@ -30,4 +31,5 @@ contextBridge.exposeInMainWorld('previewWindow', {
   onPinned: listener => on('pleiad:preview-pinned', listener),
   onCapture: listener => on('pleiad:preview-capture', listener),
   onPage: listener => on('pleiad:preview-page-reply', listener),
+  onChrome: listener => on('pleiad:preview-chrome', listener),
 });

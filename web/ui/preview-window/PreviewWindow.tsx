@@ -14,16 +14,20 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { MenuAction, MenuSurface } from '../components/PlainMenu';
 import { Tab, TabList } from '../components/Tabs';
+import { ChromeTab, type ChromeMenuItem, type ChromeMessage } from './ChromeTab';
 
 const MAX_POPUP_TABS = 20;
 const PAGE_MESSAGE = 'pleiad:preview-page';
 const MENU_ITEMS_MAX = 24, MENU_LABEL_MAX = 200;
 const RENDER_SETTLE_MS = 40;
 
-type PreviewTab = { id: string; kind?: string; url: string; title?: string; sessionId?: string | null };
+type PreviewTab = { id: string; kind?: string; url: string; title?: string; sessionId?: string | null; target?: string | null };
 type Bridge = Record<string, (...args: any[]) => any>;
 type PageMenu = { menuId: unknown; x: number; y: number; items: { sep?: boolean; label?: unknown }[] };
-type MenuState = { kind: 'more' } | { kind: 'page'; page: PageMenu } | null;
+type LocalMenu = { x: number; y: number; items: ChromeMenuItem[] };
+type MenuState = { kind: 'more' } | { kind: 'page'; page: PageMenu } | { kind: 'local'; local: LocalMenu } | null;
+/** iframe で描くタブ（view は main の WebContentsView、chrome は主の画面が中継する映像） */
+const inFrame = (tab: PreviewTab) => tab.kind !== 'view' && tab.kind !== 'chrome';
 
 const bridge = (globalThis as { previewWindow?: Bridge }).previewWindow ?? null;
 const desktop = Boolean(bridge);
@@ -109,6 +113,24 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const markRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const reportQueued = useRef(false);
+  const chromeListeners = useRef(new Map<string, (message: ChromeMessage) => void>());
+
+  // ---- AI のブラウザーのタブ（kind: 'chrome'）。頼みと知らせは橋 → main → 主の画面（web/chrome-window-relay.mjs） ----
+  const chromePost = (message: { tabId: string; method: string; args?: Record<string, unknown>; reqId?: string }) => bridge?.chrome?.(message);
+  const chromeSubscribe = (id: string) => (listener: (message: ChromeMessage) => void) => {
+    chromeListeners.current.set(id, listener);
+    return () => { if (chromeListeners.current.get(id) === listener) chromeListeners.current.delete(id); };
+  };
+  function chromeInfo(id: string, { url, title }: { url: string; title: string }) {
+    const tab = live.current.tabs.find(x => x.id === id);
+    if (!tab || (tab.url === url && (tab.title ?? '') === title)) return;
+    commit(live.current.tabs.map(x => x.id === id ? { ...x, url, title } : x), live.current.activeId);
+    if (desktop) bridge!.tabInfo({ id, title, url });
+  }
+  const showLocalMenu = (x: number, y: number, items: ChromeMenuItem[]) => {
+    const rows = items.slice(0, MENU_ITEMS_MAX);
+    if (rows.some(row => !row.sep)) setMenu({ kind: 'local', local: { x, y, items: rows } });
+  };
 
   /** 表を更新する。sync は main からの指図のように、すぐ描いてほしいとき */
   function commit(nextTabs: PreviewTab[], nextActive: string | null, sync = false) {
@@ -183,7 +205,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     if (current.some(x => x.id === tab.id)) return;
     const at = index == null ? current.length : Math.max(0, Math.min(index, current.length));
     const next = [...current.slice(0, at), tab, ...current.slice(at)];
-    if (tab.kind !== 'view') { if (state) pendingState.current.set(tab.id, state); } else if (desktop) renderedSoon();
+    if (inFrame(tab)) { if (state) pendingState.current.set(tab.id, state); } else if (desktop) renderedSoon();
     const active = show || !currentActive ? tab.id : currentActive;
     commit(next, active, true);
     if (show && desktop) bridge!.active(active);
@@ -334,6 +356,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       bridge!.onReorder(({ id, index }: { id: string; index: number }) => reorderLocal(id, index));
       bridge!.onPage(onPageMessage);
       bridge!.onPinned((value: unknown) => setPinned(value === true));
+      bridge!.onChrome?.(({ tabId, message }: { tabId: string; message: ChromeMessage }) => chromeListeners.current.get(tabId)?.(message));
       bridge!.onHot(({ on, index }: { on: boolean; index: number | null }) => {
         setHot(Boolean(on));
         showMark(on ? index ?? null : null);
@@ -384,7 +407,9 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       <div className="pw-mark" ref={markRef} hidden style={{ left: markLeft ?? undefined }} />
     </div>
     <main className="pw-pane" ref={paneRef}>
-      {tabs.filter(tab => tab.kind !== 'view').map(tab => <iframe key={tab.id} src={tab.url} title={label(tab)} referrerPolicy="no-referrer" hidden
+      {desktop && tabs.filter(tab => tab.kind === 'chrome').map(tab => <ChromeTab key={tab.id} tab={tab} active={tab.id === activeId}
+        post={chromePost} subscribe={chromeSubscribe(tab.id)} onInfo={info => chromeInfo(tab.id, info)} showMenu={showLocalMenu} />)}
+      {tabs.filter(inFrame).map(tab => <iframe key={tab.id} src={tab.url} title={label(tab)} referrerPolicy="no-referrer" hidden
         ref={node => { if (node) frames.current.set(tab.id, node); else frames.current.delete(tab.id); }}
         onLoad={event => onFrameLoad(tab, event.currentTarget)} />)}
       {!tabs.length && <div className="pw-empty" />}
@@ -401,6 +426,15 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
         : <MenuAction key={index} autoFocus={menu.page.items.findIndex(r => !(r as { sep?: boolean })?.sep) === index}
             onClick={() => { setMenu(null); relay({ kind: 'menu-pick', menuId: menu.page.menuId, index }); }}>
             {String((row as { label?: unknown })?.label ?? '').slice(0, MENU_LABEL_MAX)}</MenuAction>)}
+    </MenuView>}
+    {menu?.kind === 'local' && <MenuView clamp onClose={() => setMenu(null)}
+      style={{ left: Math.max(8, Math.round(menu.local.x)), top: Math.max(8, Math.round(menu.local.y)) }}>
+      {menu.local.items.map((row, index) => row.sep
+        ? <hr key={index} className="pw-sep" />
+        : <MenuAction key={index} disabled={row.disabled} autoFocus={menu.local.items.findIndex(r => !r.sep && !r.disabled) === index}
+            onClick={() => { setMenu(null); row.onClick?.(); }}>
+            <span className="pw-menu-label">{String(row.label ?? '').slice(0, MENU_LABEL_MAX)}</span>
+            {row.hint && <span className="pw-menu-hint">{row.hint}</span>}</MenuAction>)}
     </MenuView>}
   </>;
 }

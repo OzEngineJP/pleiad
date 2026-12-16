@@ -190,6 +190,67 @@ export default async function(t) {
     t.ok('窓の中のページの頼みを主の画面へ渡し、返事とメニューをその窓へ返す', true);
   }
 
+  // ---- AI のブラウザーのタブ（chrome）: 窓 ⇄ 主の画面の中継、閉じたら右パネルへ戻す（移動であって複製ではない） ----
+  {
+    const s = setup();
+    s.manager.start();
+    const chrome = { kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's1', target: 't1' };
+    const id = s.manager.open({ tabs: [chrome, tab(1)], pinned: true });
+    assert.ok(id, 'AI のブラウザーのタブは外のサイトの URL でも開ける（読み込まず、見出しに出すだけ）');
+    const entry = s.manager.entries.get(id), winA = entry.win;
+    s.fire(winA, 'pleiad:preview-ready');
+    const chromeId = entry.tabs.find(t => t.kind === 'chrome').id, frameId = entry.tabs.find(t => t.kind === 'frame').id;
+    assert.equal(s.manager.open({ tabs: [chrome], pinned: true }), id, '同じ会話の 2 つ目は作らず、前の窓を前に出す');
+    assert.equal(entry.tabs.filter(t => t.kind === 'chrome').length, 1);
+    // 窓 → 主の画面
+    const requests = () => s.sentOf(s.mainWin, 'pleiad:preview-chrome-request');
+    s.fire(winA, 'pleiad:preview-chrome', { tabId: chromeId, method: 'input', args: { input: { type: 'tap', x: 1, y: 2 } }, reqId: 'r1', sessionId: 'forged' });
+    assert.deepEqual(requests(), [{ windowId: id, tabId: chromeId, sessionId: 's1', method: 'input', args: { input: { type: 'tap', x: 1, y: 2 } }, reqId: 'r1' }], '入力は主の画面へ。会話の印は main の記録');
+    s.fire(winA, 'pleiad:preview-chrome', { tabId: frameId, method: 'input', args: {} });
+    s.fire(winA, 'pleiad:preview-chrome', { tabId: chromeId, method: 'evaluate', args: {} });
+    s.fire(s.mainWin, 'pleiad:preview-chrome', { tabId: chromeId, method: 'input', args: {} });
+    assert.equal(requests().length, 1, 'ファイルのタブ・知らない頼み・窓でない送り手は渡さない');
+    // 主の画面 → 窓（その会話のタブを持つ窓へだけ）
+    const toWindow = () => s.sentOf(winA, 'pleiad:preview-chrome');
+    s.fire(s.mainWin, 'pleiad:preview-chrome-send', { sessionId: 's1', message: { type: 'frame', seq: 3, data: 'AAA' } });
+    assert.deepEqual(toWindow(), [{ tabId: chromeId, message: { type: 'frame', seq: 3, data: 'AAA' } }], '映像の 1 枚が窓のタブへ届く');
+    s.fire(s.mainWin, 'pleiad:preview-chrome-send', { sessionId: 's2', message: { type: 'frame', seq: 3, data: 'A' } });
+    s.fire(s.mainWin, 'pleiad:preview-chrome-send', { sessionId: 's1', message: { type: 'eval', code: 'x' } });
+    s.fire(winA, 'pleiad:preview-chrome-send', { sessionId: 's1', message: { type: 'frame', seq: 4, data: 'A' } });
+    assert.equal(toWindow().length, 1, 'ほかの会話・知らない種類・窓からの偽装は届かない');
+    s.fire(s.mainWin, 'pleiad:preview-chrome-sync');
+    assert.deepEqual(toWindow().at(-1), { tabId: chromeId, message: { type: 'restart' } }, '主の画面が読み直したら映し直しを頼む');
+    // ✕ で閉じる: 右パネルへ戻す
+    const received = () => s.sentOf(s.mainWin, 'pleiad:preview-receive');
+    s.fire(winA, 'pleiad:preview-tab-closed', chromeId);
+    assert.deepEqual(received(), [{ url: 'https://example.com/', title: 'Example', sessionId: 's1', kind: 'chrome' }], '✕ は会話の Chrome を閉じず右パネルへ戻す');
+    assert.equal(winA.destroyed, false, 'ほかのタブがあれば窓は残る');
+    t.ok('AI のブラウザーのタブ: 頼みと映像を中継し、✕ で右パネルへ戻す', true);
+
+    // 窓ごと閉じる: 右パネルへ戻す。右パネルが開き直したら外す（知らせは返さない）
+    const b = s.manager.open({ tabs: [{ ...chrome, sessionId: 's2' }], pinned: true });
+    const winB = s.manager.entries.get(b).win;
+    winB.close();
+    assert.deepEqual(received().at(-1), { url: 'https://example.com/', title: 'Example', sessionId: 's2', kind: 'chrome' }, '窓を閉じたら右パネルへ戻す');
+    const c = s.manager.open({ tabs: [{ ...chrome, sessionId: 's3' }, tab(2)], pinned: true });
+    const before = received().length;
+    s.fire(s.mainWin, 'pleiad:preview-chrome-drop', { sessionId: 's3' });
+    assert.equal(s.manager.entries.get(c).tabs.some(t => t.kind === 'chrome'), false, '右パネルが開き直したら窓のタブを外す');
+    assert.equal(received().length, before, '外すときは右パネルへ知らせない（移動）');
+    s.fire(s.manager.entries.get(c).win, 'pleiad:preview-chrome-drop', { sessionId: 's1' });
+    // 右パネルに入れる
+    const d = s.manager.open({ tabs: [{ ...chrome, sessionId: 's4' }], pinned: true });
+    s.fire(s.manager.entries.get(d).win, 'pleiad:preview-to-panel', s.manager.entries.get(d).tabs[0].id);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(received().filter(r => r.sessionId === 's4'), [{ url: 'https://example.com/', title: 'Example', sessionId: 's4', kind: 'chrome' }], '「右パネルに入れる」で 1 度だけ戻す');
+    // アプリを閉じるときは戻さない
+    const e = s.manager.open({ tabs: [{ ...chrome, sessionId: 's5' }], pinned: true });
+    assert.ok(e);
+    s.manager.closeAll();
+    assert.equal(received().some(r => r.sessionId === 's5'), false, 'アプリの終わりには右パネルへ戻さない');
+    t.ok('AI のブラウザーのタブ: 窓を閉じる・右パネルに入れるで戻し、右パネルが開き直したら外す', true);
+  }
+
   // ---- タブを窓から窓へ ----
   {
     const s = setup();

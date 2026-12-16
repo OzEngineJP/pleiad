@@ -8,11 +8,22 @@ export default async function(t) {
   // 端末内のページだけ窓へ渡せる。映像（chromeId）・リモートでない・URL なしは渡せない
   assert.deepEqual(windowTab({ local: true, url: '/files/a.html', title: 'A', sessionId: 's1' }, label), { url: '/files/a.html', title: 'A', sessionId: 's1' });
   assert.equal(windowTab({ local: true, url: '/x', title: '' }, label).sessionId, null);
-  assert.equal(windowTab({ local: true, url: '/x', chromeId: 'c', title: 'x' }, label), null, '映像のタブは持ち出せない');
+  assert.equal(windowTab({ local: true, url: '/x', chromeId: 'c', title: 'x' }, label), null, '中継の無い窓（ブラウザー版）へ映像のタブは持ち出せない');
   assert.equal(windowTab({ local: false, url: '/x', title: 'x' }, label), null);
   assert.equal(windowTab({ local: true, url: '', title: 'x' }, label), null);
   assert.equal(windowTab(null, label), null);
   t.ok('窓へ渡せるタブを選ぶ', true);
+
+  // PC 版（中継がある）: AI のブラウザーの映像のタブは kind: 'chrome' で渡す。会話とタブの印が無ければ渡さない
+  const chrome = { chrome: true, sessionId: 's9' };
+  assert.deepEqual(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label, chrome),
+    { kind: 'chrome', url: 'https://example.com/', title: 'Ex', sessionId: 's1', target: 't1' });
+  assert.equal(windowTab({ local: true, mode: 'chrome', chromeId: 'c7', url: '/x', title: 'X' }, label, chrome).target, 'c7', '端末内のページを映像で見ているタブも映像として渡す');
+  assert.equal(windowTab({ local: true, mode: 'chrome', chromeId: 'c7', url: '/x', title: 'X' }, label, chrome).sessionId, 's9', '会話はタブに無ければ今の会話');
+  assert.equal(windowTab({ local: false, url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label, chrome), null, 'タブの印が無い映像は渡さない');
+  assert.equal(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex' }, label, { chrome: true }), null, '会話の分からない映像は渡さない');
+  assert.equal(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label), null, '中継が無ければ映像は渡さない');
+  t.ok('PC 版では AI のブラウザーの映像を窓のタブ（chrome）として渡す', true);
 
   // popup の URL: タブは query の JSON で、窓は 1 枚
   const tabs = [{ url: '/files/a.html', title: '日本語 & "引用"', sessionId: null }];

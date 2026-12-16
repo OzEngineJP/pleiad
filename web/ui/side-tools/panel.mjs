@@ -132,16 +132,19 @@ export function mountConversationSideTools({
     if (signal.aborted) return null;
     browserLoad ??= Promise.all([
       import('../../browser-unify.mjs'), import('../../chrome-panel.mjs'),
-      import('./browserPresentation'), import('../../chrome-profile-pill.mjs'), import('../../chrome-control.mjs'),
-    ]).then(([{ createBrowserUnify }, { setupChromePanel }, { createBrowserViews }, { setupChromeProfilePill }, { createChromeControlView }]) => {
+      import('./browserPresentation'), import('../../chrome-profile-pill.mjs'), import('../../chrome-control.mjs'), import('../../chrome-window-relay.mjs'),
+    ]).then(([{ createBrowserUnify }, { setupChromePanel }, { createBrowserViews }, { setupChromeProfilePill }, { createChromeControlView }, { guardChromeOperations }]) => {
       if (signal.aborted) return null;
       const views = createBrowserViews(createRoot);
+      let unify = null;
       const chrome = setupChromePanel({
         ...browserOptions.chrome, session: currentSession, preview, windows, notify,
-        operations: operations.browser, mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
+        // 映像を窓のタブへ移した会話（web/chrome-window-relay.mjs）: 右パネルが映し直したら窓から戻し、止める頼みは送らない
+        operations: guardChromeOperations(operations.browser, () => unify?.chromeRelay ?? null),
+        mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
-      const unify = createBrowserUnify({
+      unify = createBrowserUnify({
         ...browserOptions.unify, operations: operations.browser, preview, currentSession,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
@@ -286,7 +289,8 @@ export function mountConversationSideTools({
       browser.paintControl();
     }
     else if (event.type === 'chromeProfile') browser.profile?.onProfileEvent(event);
-    else if (event.kind === 'screencast' && event.source === 'chrome') browser.chrome.onMessage(event);
+    // 窓のタブへ移した会話の映像は窓へ（右パネルへは渡さない）
+    else if (event.kind === 'screencast' && event.source === 'chrome') { if (!browser.unify.chromeRelay?.onMessage(event)) browser.chrome.onMessage(event); }
     else browser.unify.onEvent(event);
   }
 
@@ -468,7 +472,7 @@ export function mountConversationSideTools({
       browser?.unify.capsChanged(caps);
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),
-    reconnected() { connected = true; browser?.chrome.reconnected(); },
+    reconnected() { connected = true; browser?.chrome.reconnected(); browser?.unify.chromeRelay?.reconnected(); },
     refreshPreviewConfirmation: () => refreshPreviewConfirmation(),
     environmentChanged(env) { environment = env; browser?.unify.envChanged(env); },
     disconnected() {

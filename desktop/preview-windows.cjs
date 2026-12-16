@@ -89,6 +89,8 @@ function createPreviewWindows(deps) {
     win.on('closed', () => {
       stopMerge(entry);
       cancel(entry.showTimer);
+      // AI のブラウザーのタブは会話に 1 つ。窓を閉じたら右パネルへ戻す（閉じると見られなくなるので。アプリを終えるときは戻さない）
+      if (!closing) for (const tab of entry.tabs) if (tab.kind === 'chrome') returnChrome(tab);
       for (const v of entry.views.values()) { try { v.webContents.close(); } catch { /* すでに無い */ } }
       entries.delete(id);
       const i = order.indexOf(id); if (i >= 0) order.splice(i, 1);
@@ -171,6 +173,32 @@ function createPreviewWindows(deps) {
       view.setVisible(Boolean(on));
       if (on) view.setBounds({ x: Math.round(entry.pane.x), y: Math.round(entry.pane.y), width: Math.round(entry.pane.width), height: Math.round(entry.pane.height) });
     }
+  }
+
+  // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像は主の画面が中継する（右パネルとの行き来は移動。同じ会話の映像は 1 か所だけ） ----
+  function chromeTabOf(sessionId) {
+    for (const entry of entries.values()) {
+      const tab = alive(entry) ? entry.tabs.find(t => t.kind === 'chrome' && t.sessionId === sessionId) : null;
+      if (tab) return { entry, tab };
+    }
+    return null;
+  }
+  /** 窓から外れた AI のブラウザーのタブを、右パネルへ戻す（主の窓は前に出さない） */
+  function returnChrome(tab) {
+    main()?.webContents.send('pleiad:preview-receive', { url: tab.url, title: tab.title, sessionId: tab.sessionId, kind: 'chrome' });
+  }
+  /** 同じ会話の AI のブラウザーのタブが別の窓にもうあれば、それを前に出す（2 つ目は作らない）。出したら true */
+  function showExistingChrome(tab) {
+    if (tab.kind !== 'chrome') return false;
+    const found = chromeTabOf(tab.sessionId);
+    if (!found) return false;
+    found.entry.active = found.tab.id;
+    send(found.entry, 'pleiad:preview-activate', found.tab.id);
+    layoutViews(found.entry);
+    reveal(found.entry);
+    if (found.entry.win.isMinimized()) found.entry.win.restore();
+    found.entry.win.focus();
+    return true;
   }
 
   /** タブを窓へ入れる。state は移す前の窓から取った、スクロール・動画の位置などの印 */
@@ -278,6 +306,7 @@ function createPreviewWindows(deps) {
       if (hit?.kind === 'panel') return { accepted: false };
       const tab = L.sanitizeTab(d.tab, { origin: originOf(origin()), ports: framePorts });
       if (!tab) return { accepted: false };
+      if (showExistingChrome(tab)) return { accepted: true };
       if (hit?.kind === 'window') { addTab(hit.entry, tab, { index: hit.index }); reveal(hit.entry); return { accepted: true }; }
       const area = screen.getDisplayNearestPoint(point).workArea;
       const entry = claim({ bounds: L.spawnBounds(point, L.DEFAULT_SIZE, area), pinned: true });
@@ -342,10 +371,13 @@ function createPreviewWindows(deps) {
   // ---- 開く ----
   /** 主の画面から。ピン無しは 1 枚だけ（時系列のサムネイルから開く窓）。窓で開く・タブを落として作る窓はピン付き */
   function open({ tabs, pinned = false, bounds = null }) {
-    const list = (Array.isArray(tabs) ? tabs : []).map(t => L.sanitizeTab(t, { origin: originOf(origin()), ports: framePorts })).filter(Boolean);
+    const all = (Array.isArray(tabs) ? tabs : []).map(t => L.sanitizeTab(t, { origin: originOf(origin()), ports: framePorts })).filter(Boolean);
     // リモートの画面（view）は、その接続の窓が開いていて、行き先がそのリレーの origin のときだけ。権限の断りはその窓の接続が入れてある（remote-windows.cjs）
     const viewOk = t => Boolean(t.hostId) && t.partition === partitionFor(t.hostId) && Boolean(remoteOrigin(t.hostId)) && originOf(t.url) === remoteOrigin(t.hostId);
-    if (!list.length || list.some(t => t.kind === 'view' && !viewOk(t))) return null;
+    if (!all.length || all.some(t => t.kind === 'view' && !viewOk(t))) return null;
+    // 別の窓にもうある AI のブラウザーのタブは、そちらを前に出す（同じ会話の映像は 1 か所だけ）
+    const list = all.filter(t => !showExistingChrome(t));
+    if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => t.kind === 'chrome' && all.some(a => a.sessionId === t.sessionId)))?.id ?? null;
     let entry = !pinned ? [...entries.values()].find(e => !e.pinned && e.shown && alive(e)) : null;
     if (!entry) entry = claim({ bounds, pinned });
     for (const tab of list) {
@@ -424,7 +456,8 @@ function createPreviewWindows(deps) {
     ipcMain.on('pleiad:preview-tab-closed', (event, id) => {
       const entry = entryOf(event);
       if (!entry) return;
-      removeTab(entry, id, { notify: false });
+      const taken = removeTab(entry, id, { notify: false });
+      if (taken?.tab.kind === 'chrome') returnChrome(taken.tab);   // ✕ は窓から外すだけ。会話の Chrome は閉じず右パネルへ戻す
       if (!entry.tabs.length && !entry.spare) entry.win.close();
     });
     ipcMain.on('pleiad:preview-pin', (event, pinned) => { const entry = entryOf(event); if (entry) setPinned(entry, pinned === true); });
@@ -445,6 +478,32 @@ function createPreviewWindows(deps) {
       const entry = entries.get(reply?.windowId);
       const message = entry && L.pageReply(reply.message, entry);
       if (message) send(entry, 'pleiad:preview-page-reply', message);
+    });
+    // AI のブラウザーのタブ。窓 → 主の画面（映し始める・届いた印・入力・行き先・引き継ぐ・AI に戻す）。会話の印は main の記録
+    ipcMain.on('pleiad:preview-chrome', (event, message) => {
+      const entry = entryOf(event);
+      const relayed = entry && L.chromeRequest(message, entry);
+      if (relayed) main()?.webContents.send('pleiad:preview-chrome-request', { windowId: entry.id, ...relayed });
+    });
+    // 主の画面 → 窓（映像の 1 枚・状態・札・返事）。その会話のタブを持つ窓へだけ
+    ipcMain.on('pleiad:preview-chrome-send', (event, request) => {
+      if (!local(event)) return;
+      const found = typeof request?.sessionId === 'string' ? chromeTabOf(request.sessionId) : null;
+      const message = found && L.chromeMessage(request.message);
+      if (message) send(found.entry, 'pleiad:preview-chrome', { tabId: found.tab.id, message });
+    });
+    // 右パネルがその会話の映像を開き直した: 窓のタブを外す（移動なので、右パネルへの知らせは送らない）
+    ipcMain.on('pleiad:preview-chrome-drop', (event, request) => {
+      if (!local(event)) return;
+      const found = typeof request?.sessionId === 'string' ? chromeTabOf(request.sessionId) : null;
+      if (!found) return;
+      removeTab(found.entry, found.tab.id);
+      if (!found.entry.tabs.length) found.entry.win.close();
+    });
+    // 主の画面が読み直した: 窓の AI のブラウザーのタブに映し直してもらう（中継の記録は主の画面にしか無い）
+    ipcMain.on('pleiad:preview-chrome-sync', event => {
+      if (!local(event)) return;
+      for (const entry of entries.values()) for (const tab of entry.tabs) if (tab.kind === 'chrome') send(entry, 'pleiad:preview-chrome', { tabId: tab.id, message: { type: 'restart' } });
     });
     ipcMain.on('pleiad:preview-title-bar', (event, colors) => {
       const entry = entryOf(event);

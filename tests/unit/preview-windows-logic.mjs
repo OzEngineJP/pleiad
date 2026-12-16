@@ -146,4 +146,25 @@ export default async function(t) {
   assert.equal(L.pageReply({ kind: 'menu', menuId: 'm1', x: 1, y: 2, items: [] }, entry), null);
   assert.equal(L.pageReply({ kind: 'x' }, entry), null);
   t.ok('pageMessage / pageReply: 窓からの頼みは main でも検査し、壊れたものは捨てる', true);
+
+  // ---- AI のブラウザーのタブ: 窓 → 主の画面の頼み、主の画面 → 窓の知らせ ----
+  const chromeEntry = { tabs: [{ id: 'w', kind: 'chrome', sessionId: 's1' }, { id: 'a', kind: 'frame', sessionId: 's1' }] };
+  const creq = message => L.chromeRequest(message, chromeEntry);
+  assert.deepEqual(creq({ tabId: 'w', method: 'start', args: { width: 10 }, reqId: 'r', sessionId: 'other' }), { tabId: 'w', sessionId: 's1', method: 'start', args: { width: 10 }, reqId: 'r' }, '会話の印は main の記録から');
+  assert.deepEqual(creq({ tabId: 'w', method: 'ack', args: { seq: 1 } }), { tabId: 'w', sessionId: 's1', method: 'ack', args: { seq: 1 }, reqId: null });
+  for (const method of ['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']) assert.ok(creq({ tabId: 'w', method }), method);
+  assert.equal(creq({ tabId: 'w', method: 'stop' }), null, '知らない頼み');
+  assert.equal(creq({ tabId: 'a', method: 'input' }), null, 'ファイルのタブからは渡さない');
+  assert.equal(creq({ tabId: 'zz', method: 'input' }), null, 'この窓に無いタブ');
+  assert.equal(creq({ tabId: 'w', method: 'input', args: [1] }), null, 'args は object');
+  assert.equal(creq({ tabId: 'w', method: 'input', args: { pad: 'x'.repeat(17000) } }), null, '大きすぎる');
+  assert.equal(creq({ tabId: 'w', method: 'input', reqId: 'r'.repeat(65) }).reqId, null, '長すぎる reqId は返事を待たない頼みに');
+  assert.equal(creq(null), null);
+  assert.deepEqual(L.chromeMessage({ type: 'frame', seq: 1, data: 'A' }), { type: 'frame', seq: 1, data: 'A' });
+  for (const type of ['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']) assert.ok(L.chromeMessage({ type }), type);
+  assert.equal(L.chromeMessage({ type: 'eval' }), null);
+  assert.equal(L.chromeMessage('frame'), null);
+  assert.equal(L.chromeMessage({ type: 'frame', data: 'x'.repeat(8 * 1024 * 1024 + 1) }), null, '映像の 1 枚でも上限を超えたら捨てる');
+  assert.ok(L.sanitizeTab({ kind: 'chrome', url: 'about:blank', sessionId: 's1', target: 't1' }, { origin: 'http://127.0.0.1:7499' }), 'PC 版の窓は chrome のタブを受ける');
+  t.ok('chromeRequest / chromeMessage: AI のブラウザーのタブの中継も main で検査する', true);
 }
