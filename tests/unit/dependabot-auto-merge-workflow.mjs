@@ -15,7 +15,7 @@ const steps = job.steps ?? [];
 const uses = steps.filter((s) => s.uses).map((s) => s.uses);
 
 export default function (t) {
-  t.ok('pull_request_target だけで動く', Object.keys(wf.on ?? {}).join(',') === 'pull_request_target', JSON.stringify(Object.keys(wf.on ?? {})));
+  t.ok('pull_request だけで動く（public な repo の既定の方針で止まる pull_request_target は使わない）', Object.keys(wf.on ?? {}).join(',') === 'pull_request', JSON.stringify(Object.keys(wf.on ?? {})));
   const permissions = wf.permissions ?? {};
   t.ok('権限は自動マージに必要な contents:write と pull-requests:write だけ',
     Object.keys(permissions).sort().join(',') === 'contents,pull-requests' && permissions.contents === 'write' && permissions['pull-requests'] === 'write',
