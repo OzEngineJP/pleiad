@@ -5,7 +5,7 @@ import { Button } from '../components/Controls';
 import { Icon } from './Icon';
 import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
-import { deleteWithUndo, hasRowDeletion, undoRowDeletion, type Notice } from './delete-page';
+import { deleteWithUndo, forgetRowDeletion, hasRowDeletion, undoRowDeletion, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { RowRoute } from './database/row-route';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
@@ -172,13 +172,16 @@ export function createPagesArea(options: PagesAreaOptions): {
       function undoKey(event: KeyboardEvent) {
         if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
         if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return;
-        if (!hasRowDeletion(store)) return;
+        const screen = route.path[0] ?? null;
+        if (!hasRowDeletion(store, screen)) return;
         event.preventDefault();
-        void undoRowDeletion(store, options.notify);
+        void undoRowDeletion(store, screen, options.notify);
       }
       document.addEventListener('keydown', undoKey);
       return () => document.removeEventListener('keydown', undoKey);
     }, [store]);
+    // Only while on the screen the row was deleted from
+    useEffect(() => forgetRowDeletion(store, path[0] ?? null), [store, path[0]]);
     useFollow(path);
     const shown = useOpenPath(version, path, navigate);
     // Only an expansion from the current screen keeps that screen mounted. A later history visit opens the row directly.

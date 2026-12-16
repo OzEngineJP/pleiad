@@ -425,7 +425,6 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
       open.anchor.focus({ preventScroll: true });
     }} />;
     if (open.kind === 'property') return <PropertyEditor client={client} database={database} property={open.property}
-      width={open.property && view?.kind === 'table' ? columnWidth(open.property.id, view) : undefined}
       onSave={saveProperty} />;
     if (open.kind === 'cell') {
       const target = rowData?.id === open.row.id ? rowData : data?.rows.find(item => item.id === open.row.id) ?? open.row;

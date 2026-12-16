@@ -33,6 +33,7 @@ const paths: Record<string, string> = {
   upload: 'M12 15V4M8 8l4-4 4 4M5 19h14',
   email: 'M4 6h16v12H4zm0 0 8 7 8-7',
   phone: 'M8 3h8v18H8zm3 15h2',
+  hide: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM9.5 12a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0-5 0zM4 4l16 16',
   trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5',
   chevron: 'M7 9.5l5 5 5-5',
   open: 'M6 4.5h12a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 17V7A2.5 2.5 0 0 1 6 4.5zM13.5 4.5v15',

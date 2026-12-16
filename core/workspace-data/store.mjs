@@ -59,10 +59,12 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       + ' ON CONFLICT(page_id) DO UPDATE SET updated_by = excluded.updated_by').run(id, created ? person : null, person);
   }
   const attachmentOwner = id => query('SELECT page_id AS pageId FROM workspace_attachments WHERE id = ?').get(id);
-  // Cells of a removed column stay under its id while the column is in the property trash. They are not part of the
-  // definition, so validate them out and carry them through untouched; the purge below removes them after 7 days.
+  // Cells of a removed column stay under its id while the column is in this database's property trash. They are not
+  // part of the definition, so validate them out and carry them through untouched; the purge removes them after 7 days.
+  // Any other id that the definition does not know is not carried: it is validated (and refused) like any unknown cell.
   const checkCells = (definition, cells, rowId) => {
-    const hidden = Object.fromEntries(Object.entries(cells).filter(([id]) => id !== 'title' && !field(definition, id) && isId(id)));
+    const trashed = trashedProperties(definition.id);
+    const hidden = Object.fromEntries(Object.entries(cells).filter(([id]) => id !== 'title' && !field(definition, id) && trashed.has(id)));
     const visible = Object.fromEntries(Object.entries(cells).filter(([id]) => !Object.hasOwn(hidden, id)));
     return { ...validateCells(definition, visible, getRow, { rowId, getAttachment: attachmentOwner }), ...hidden };
   };
@@ -304,13 +306,13 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const parentBlock = origin.kind === 'row' ? undefined : editBody(origin.parentId, doc => removeChildPageBlocks(doc, origin.id));
     query('INSERT INTO workspace_trash (id, deleted_at, payload) VALUES (?, ?, ?)')
       .run(deletionId, timestamp(), encode({ ...trashPayload(origin, queue, links), ...(parentBlock && { parentBlock }) }));
-    query('DELETE FROM workspace_trash WHERE deleted_at < ?')
-      .run(new Date(clock().getTime() - TRASH_RETENTION_MS).toISOString());
     for (const row of updates.values()) writeRow(row, row.cells);
     for (const entry of queue.reverse()) {
       query('DELETE FROM workspace_search WHERE page_id = ?').run(entry.id);
       query('DELETE FROM workspace_pages WHERE id = ?').run(entry.id);
     }
+    // After the rows above are written, so that their stale copies cannot bring a purged column's values back
+    purgeExpiredTrash();
     reorder(children(origin.parentId).map(node => node.id));
     return { deleted: queue.length, deletionId, pageIds: [...removed] };
   }
@@ -328,10 +330,17 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     db.exec(WORKSPACE_PROPERTY_TRASH_SCHEMA);
     propertyTrashReady = true;
   }
-  // Columns whose undo time has passed lose the values their rows kept under their ids.
-  function purgePropertyTrash() {
+  function trashedProperties(databaseId) {
     ensurePropertyTrash();
+    return new Set(query('SELECT property_id AS propertyId FROM workspace_property_trash WHERE database_id = ?').all(databaseId).map(item => item.propertyId));
+  }
+  // Pages and columns whose undo time (7 days) has passed are removed for good. Columns lose the values their rows kept
+  // under their ids. This runs wherever the page trash is swept: when a page is deleted and when a definition is saved.
+  function purgeExpiredTrash() {
     const cutoff = new Date(clock().getTime() - TRASH_RETENTION_MS).toISOString();
+    ensureTrash();
+    query('DELETE FROM workspace_trash WHERE deleted_at < ?').run(cutoff);
+    ensurePropertyTrash();
     const expired = query('SELECT database_id AS databaseId, property_id AS propertyId FROM workspace_property_trash WHERE deleted_at < ?').all(cutoff);
     for (const { databaseId, propertyId } of expired) {
       for (const row of rows(databaseId)) {
@@ -555,7 +564,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
   function saveDefinition(id, properties, views, ifRevision) {
     const current = needDatabase(id);
     conflict(current.revision === ifRevision, 'Database definition changed');
-    purgePropertyTrash();
+    purgeExpiredTrash();
     const { draft, dependents, pairing } = withDatabaseDraft(id, properties, views);
     const removedProperties = current.properties.filter(property => !draft.properties.some(item => item.id === property.id));
     if (removedProperties.length) {

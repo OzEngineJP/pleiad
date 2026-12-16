@@ -478,7 +478,7 @@ try {
     const rowTitles = async () => (await tableTitles(reorderPage)).filter(text => [moveA, moveB].includes(text));
     const rowHandle = name => button(reorderPage, name + ' を並べ替え');
     await rowHandle(moveA).click();
-    await reorderPage.getByRole('menuitem', { name: '下へ', exact: true }).click();
+    await reorderPage.getByRole('menuitem', { name: '下へ移動', exact: true }).click();
     await reorderPage.waitForFunction(async titles => {
       const order = [...document.querySelectorAll('tbody .workspace-db-title-cell input')].map(input => input.value);
       return order.indexOf(titles[1]) < order.indexOf(titles[0]);
@@ -487,7 +487,7 @@ try {
     await row(reorderPage, moveB).first().waitFor();
     assert.deepEqual(await rowTitles(), [moveB, moveA]);
     await rowHandle(moveA).click();
-    await reorderPage.getByRole('menuitem', { name: '上へ', exact: true }).click();
+    await reorderPage.getByRole('menuitem', { name: '上へ移動', exact: true }).click();
     await reorderPage.waitForFunction(async titles => {
       const order = [...document.querySelectorAll('tbody .workspace-db-title-cell input')].map(input => input.value);
       return order.indexOf(titles[0]) < order.indexOf(titles[1]);
@@ -643,12 +643,14 @@ try {
       assert.ok(!fake.state.operations.slice(calls).some(({ operation }) => operation === 'updateRow'));
       const name = '確認者';
       if (viewport === sizes[0] && theme === 'light') {
-        await openPropertySettings(personPage, '担当');
-        const property = dialog(personPage, 'プロパティの設定');
-        await property.getByLabel('プロパティ名').fill('担当者');
+        // 名前は見出しのメニューの名前の欄で直す（種類の無いユーザー列でも、設定のダイアログは要らない）
+        await button(personPage, '担当のプロパティを編集').click();
+        const personMenu = personPage.getByRole('menu', { name: '担当', exact: true });
+        assert.equal(await personMenu.getByRole('menuitem', { name: '削除', exact: true }).count(), 0);   // 列を消せないホストでは、値を戻せない削除を出さない
+        const renamed = personMenu.getByRole('textbox', { name: 'プロパティ名' });
+        await renamed.fill('担当者');
         const writes = fake.state.operations.length;
-        await button(property, '保存').click();
-        await property.waitFor({ state: 'hidden' });
+        await renamed.press('Enter');
         await personPage.getByRole('columnheader', { name: '担当者', exact: true }).waitFor();
         const saves = fake.state.operations.slice(writes).filter(({ operation }) => operation === 'saveDefinition');
         assert.equal(saves.length, 1);
@@ -934,8 +936,22 @@ try {
     await editPage.locator('tbody .workspace-db-option-icon', { hasText: tagEmoji }).first().waitFor();
     await cellOf(editPage, first, 'タグ').click();
     panel = dialog(editPage, 'セルの内容');
-    await button(panel, 'すべて外す').click();
+    // 検索欄で絞っても「すべて外す」は同じ位置にあり、何も選んでいなければ押せない
+    const tagSearch = panel.getByRole('searchbox');
+    assert.equal(await tagSearch.count(), 1);
+    const clearAll = button(panel, 'すべて外す');
+    const clearTop = async () => Math.round((await clearAll.boundingBox()).y);
+    const clearAt = await clearTop();
+    assert.equal(await clearAll.isEnabled(), true);
+    await tagSearch.fill('確認');
+    await panel.getByRole('checkbox', { name: '急ぎ', exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await panel.getByRole('checkbox', { name: '確認待ち', exact: true }).count(), 1);
+    assert.equal(await clearTop(), clearAt);
+    await tagSearch.fill('');
+    await clearAll.click();
     assert.equal(await panel.getByRole('checkbox', { checked: true }).count(), 0);
+    assert.equal(await clearAll.isDisabled(), true);
+    assert.equal(await clearTop(), clearAt);
     await button(editPage, first + '、タグ、空欄').first().waitFor();
     await editPage.keyboard.press('Escape');
     // 日本語の名前は、数字を数として並べる（第1回・第2回・第10回）
@@ -1033,18 +1049,47 @@ try {
     const scroller = gridPage.locator('.workspace-db-scroll').first();
     const titleLeft = () => gridPage.getByRole('columnheader', { name: '案件名', exact: true }).evaluate(element => Math.round(element.getBoundingClientRect().left));
     const left = await titleLeft();
+    // 「＋ 新規ページ」もタイトルの列と一緒に左に残る
+    const footerButton = button(gridPage, '新規行を末尾に追加').last();
+    const footerLeft = () => footerButton.evaluate(element => Math.round(element.getBoundingClientRect().left));
+    const footerAt = await footerLeft();
     await scroller.evaluate(element => { element.scrollLeft = element.scrollWidth; });
     assert.ok(await scroller.evaluate(element => element.scrollLeft) > 0);
     assert.equal(await titleLeft(), left);
+    assert.equal(await footerLeft(), footerAt);
     await gridPage.setViewportSize(sizes[0]);
     await scroller.evaluate(element => { element.scrollLeft = 0; });
+    // 幅をドラッグしている間は、表の高さいっぱいに青い線が出る（離すと消える）
+    const sizer = gridPage.getByRole('button', { name: /^案件名の列幅 \d+ ピクセル$/ });
+    const sizerBox = await sizer.boundingBox();
+    const sizerX = sizerBox.x + sizerBox.width / 2, sizerY = sizerBox.y + sizerBox.height / 2;
+    const dragLine = () => sizer.evaluate(button => {
+      const line = getComputedStyle(button.querySelector('span'));
+      return { height: button.querySelector('span').getBoundingClientRect().height, table: button.closest('table').getBoundingClientRect().height, color: line.outlineColor, width: line.outlineWidth, active: button.dataset.active ?? null };
+    });
+    await gridPage.mouse.move(sizerX, sizerY);
+    await gridPage.mouse.down();
+    await gridPage.mouse.move(sizerX + 40, sizerY, { steps: 4 });
+    const during = await dragLine();
+    if (output) await gridPage.screenshot({ path: path.join(output, 'grid-width-drag.png'), animations: 'disabled' });
+    await gridPage.mouse.up();
+    await gridPage.mouse.move(0, 0);
+    const after = await dragLine();
+    assert.equal(during.active, 'true');
+    assert.ok(Math.abs(during.height - during.table) <= 2, `line ${during.height}, table ${during.table}`);
+    assert.notEqual(during.color, 'rgba(0, 0, 0, 0)');
+    assert.equal(after.active, null);
+    assert.equal(after.color, 'rgba(0, 0, 0, 0)');
+    await gridPage.mouse.move(0, 0);
     if (output) await gridPage.screenshot({ path: path.join(output, 'grid-edited.png'), animations: 'disabled' });
     // 列の見出しのメニューから、右に列を足す・並べ替える・隠す・消す。消した列は Ctrl+Z で戻る
     await button(gridPage, 'メモのプロパティを編集').click();
     const menu = gridPage.getByRole('menu', { name: 'メモ', exact: true });
     if (output) await gridPage.screenshot({ path: path.join(output, 'grid-column-menu.png'), animations: 'disabled' });
-    assert.deepEqual((await menu.getByRole('menuitem').allTextContents()).slice(0, 2), ['種類▸', 'プロパティの設定']);
-    await menu.getByRole('menuitem', { name: '右に列を挿入', exact: true }).click();
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['種類▸', '昇順', '降順', '絞り込み', '左に挿入', '右に挿入', '非表示', '削除']);
+    assert.equal(await menu.getByRole('textbox', { name: 'プロパティ名' }).count(), 1);
+    assert.equal(await menu.getByText('列幅', { exact: false }).count(), 0);
+    await menu.getByRole('menuitem', { name: '右に挿入', exact: true }).click();
     const inserted = gridPage.getByRole('textbox', { name: 'プロパティ名', exact: true });
     await inserted.fill('右の列');
     await inserted.press('Enter');
@@ -1056,11 +1101,110 @@ try {
     await gridPage.keyboard.press('Control+z');
     await gridPage.getByRole('columnheader', { name: '右の列', exact: true }).waitFor();
     await button(gridPage, 'メモのプロパティを編集').click();
-    await gridPage.getByRole('menu', { name: 'メモ', exact: true }).getByRole('menuitem', { name: '列を隠す', exact: true }).click();
+    await gridPage.getByRole('menu', { name: 'メモ', exact: true }).getByRole('menuitem', { name: '非表示', exact: true }).click();
     await gridPage.getByRole('columnheader', { name: 'メモ', exact: true }).waitFor({ state: 'detached' });
     assert.equal(await gridPage.getByRole('dialog').count(), 0);
   } finally { await gridPage.close(); }
   assert.deepEqual(gridErrors, []);
+
+  // 動き: 消した列は幅を 0 まで縮め、戻すときは逆に広げる（行は workspace-delete の試験）。動きを減らす設定では上の gridPage のように、すぐ消える
+  const motionPage = await browser.newPage({ viewport: sizes[0], reducedMotion: 'no-preference' });
+  const motionErrors = [];
+  motionPage.on('pageerror', error => motionErrors.push(error.message));
+  try {
+    await motionPage.goto(url('light'));
+    await row(motionPage, first).first().waitFor();
+    await button(motionPage, 'プロパティを追加').click();
+    await motionPage.getByRole('menu', { name: 'プロパティを追加', exact: true }).getByRole('menuitem', { name: 'テキスト', exact: true }).click();
+    const motionName = motionPage.getByRole('textbox', { name: 'プロパティ名', exact: true });
+    await motionName.fill('動きの確認');
+    await motionName.press('Enter');
+    await motionPage.getByRole('columnheader', { name: '動きの確認', exact: true }).waitFor();
+    // 1 フレームごとに、縮んでいる最中の見出し・行の大きさを記録する
+    const sample = (selector, side) => motionPage.evaluate(([css, key]) => {
+      window.__samples = [];
+      const tick = () => {
+        const element = document.querySelector(css);
+        if (element) window.__samples.push(Math.round(element.getBoundingClientRect()[key]));
+        window.__frame = requestAnimationFrame(tick);
+      };
+      tick();
+    }, [selector, side]);
+    const samples = async () => { const list = await motionPage.evaluate(() => { cancelAnimationFrame(window.__frame); return window.__samples; }); return list; };
+    await sample('th[data-motion="leaving"]', 'width');
+    await button(motionPage, '動きの確認のプロパティを編集').click();
+    await motionPage.getByRole('menu', { name: '動きの確認', exact: true }).getByRole('menuitem', { name: '削除', exact: true }).click();
+    await motionPage.locator('[data-motion="leaving"]').first().waitFor({ state: 'attached', timeout: 2000 });
+    await motionPage.locator('[data-motion="leaving"]').first().waitFor({ state: 'detached', timeout: 2000 });
+    let widths = await samples();
+    assert.ok(widths.length >= 3 && widths[0] > widths.at(-1) && widths.at(-1) <= 16, `column collapse ${widths}`);
+    await motionPage.getByRole('columnheader', { name: '動きの確認', exact: true }).waitFor({ state: 'detached' });
+    await sample('th[data-motion="entering"]', 'width');
+    await motionPage.keyboard.press('Control+z');
+    await motionPage.getByRole('columnheader', { name: '動きの確認', exact: true }).waitFor();
+    await motionPage.locator('[data-motion="entering"]').first().waitFor({ state: 'attached', timeout: 2000 });
+    await motionPage.locator('[data-motion="entering"]').first().waitFor({ state: 'detached', timeout: 2000 });
+    widths = await samples();
+    assert.ok(widths.length >= 3 && widths[0] < widths.at(-1), `column expand ${widths}`);
+    await motionPage.mouse.move(0, 0);
+  } finally { await motionPage.close(); }
+  assert.deepEqual(motionErrors, []);
+
+  // 写し（WORKSPACE_DB_SHOTS があるときだけ）: 1280 と 800、ライトとダークで、セルの編集・見出しのメニュー・幅のドラッグ・列を消した後
+  if (output) for (const width of [1280, 800]) for (const theme of ['light', 'dark']) {
+    const scene = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+    const sceneErrors = [];
+    scene.on('pageerror', error => sceneErrors.push(error.message));
+    const shotName = label => `scene-${label}-${width}-${theme}`;
+    try {
+      await scene.goto(url(theme) + '&toast=true');
+      await row(scene, first).first().waitFor();
+      // 文字: セルの中で打っている
+      await cellOf(scene, first, '右の列').click();
+      await scene.locator('input.workspace-db-cell-input').fill('確認します');
+      await saveShot(scene, shotName('cell-text'));
+      await scene.keyboard.press('Enter');
+      // チェック: 1 回で入る
+      await scene.getByRole('checkbox', { name: new RegExp('^' + first + '、確認済み') }).first().click();
+      await scene.mouse.move(0, 0);
+      await saveShot(scene, shotName('cell-check'));
+      // 選択: 検索欄つきの一覧
+      await cellOf(scene, first, '状態').click();
+      const picker = dialog(scene, 'セルの内容');
+      await picker.getByRole('searchbox').fill('進');
+      await saveShot(scene, shotName('cell-select-search'));
+      await scene.keyboard.press('Escape');
+      // 関係
+      await cellOf(scene, first, '見積もり').click();
+      await dialog(scene, 'セルの内容').waitFor();
+      await saveShot(scene, shotName('cell-relation'));
+      await scene.keyboard.press('Escape');
+      // 見出しのメニュー
+      await button(scene, '状態のプロパティを編集').click();
+      await scene.getByRole('menu', { name: '状態', exact: true }).waitFor();
+      await saveShot(scene, shotName('header-menu'));
+      await scene.keyboard.press('Escape');
+      // 幅のドラッグ中
+      const handle = scene.getByRole('button', { name: /^案件名の列幅 \d+ ピクセル$/ });
+      const at = await handle.boundingBox();
+      await scene.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await scene.mouse.down();
+      await scene.mouse.move(at.x + at.width / 2 + 40, at.y + at.height / 2, { steps: 4 });
+      await saveShot(scene, shotName('width-drag'));
+      await scene.mouse.up();
+      await scene.mouse.move(0, 0);
+      // 列を消した後の知らせ（右の端の列なので、先に右端までスクロールする）
+      await scene.locator('.workspace-db-scroll').first().evaluate(element => { element.scrollLeft = element.scrollWidth; });
+      await button(scene, '動きの確認のプロパティを編集').click();
+      await scene.getByRole('menu', { name: '動きの確認', exact: true }).getByRole('menuitem', { name: '削除', exact: true }).click();
+      await scene.getByRole('columnheader', { name: '動きの確認', exact: true }).waitFor({ state: 'detached' });
+      await scene.locator('.file-toast-text').filter({ hasText: '列「動きの確認」を削除しました' }).waitFor();
+      await saveShot(scene, shotName('column-deleted'));
+      await scene.keyboard.press('Control+z');
+      await scene.getByRole('columnheader', { name: '動きの確認', exact: true }).waitFor();
+    } finally { await scene.close(); }
+    assert.deepEqual(sceneErrors, []);
+  }
   console.log('Table editing: one-click checkbox, typing in the cell, Enter on the last row, name edited in place, column menu, sticky title, column delete restored by Ctrl+Z');
   console.log('Options created in a cell and in the column settings, renamed, recoloured, moved and deleted with confirmation; select, date and multi-select cleared; natural Japanese order');
 } finally {

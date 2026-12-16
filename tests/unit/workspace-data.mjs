@@ -490,6 +490,23 @@ function propertyTrashTests(t, dir) {
     assert.equal(read()[memo].value, null);
     assert.equal(read()[count].value, 3);
     t.ok('消した列の値は 7 日のあいだ残り、列を戻すと戻り、7 日を過ぎると消える', true);
+    // Only the columns in this database's property trash carry their values; any other unknown id is refused
+    const other = s.createRow({ databaseId: db.id, title: 'O' });
+    assert.throws(() => s.updateRow({ id: other.id, ifVersion: other.version, cells: { [uuid()]: 'x' } }), error => error?.code === 'INVALID');
+    t.ok('消した列の id 以外の知らない欄は、値として残さず断る', true);
+    // The purge also runs when a page is deleted, so that values do not stay while no definition is saved
+    const note = uuid();
+    const keep = [...db.properties, { id: note, name: 'Note', kind: 'text' }];
+    save(keep);
+    s.updateRow({ id: row.id, ifVersion: s.getRow({ id: row.id }).version, cells: { [note]: 'kept' } });
+    save(keep.filter(item => item.id !== note));
+    assert.equal(read()[note], undefined);
+    now = '2026-12-22T00:00:02.000Z';
+    const extraRow = s.createRow({ databaseId: db.id, title: 'E' });
+    s.deletePage({ id: extraRow.id, ifRevision: s.getPage({ id: extraRow.id }).revision });
+    save(keep);
+    assert.equal(read()[note].value, null);
+    t.ok('7 日を過ぎた列の値は、定義を保存しなくても、ページを消したときに掃除される', true);
   } finally { s.close(); }
 }
 
