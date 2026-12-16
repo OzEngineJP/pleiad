@@ -831,7 +831,7 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 }
 .workspace-db .workspace-db-condition-chip b { color: var(--ink-blue); font-weight: 600; }
 .workspace-db .workspace-db-condition-chip:hover { background: var(--surface-hover); }
-.workspace-db .workspace-db-condition-chip[aria-expanded="true"] { background: var(--surface-sel); color: var(--ink-blue); }
+.workspace-db .workspace-db-condition-chip[aria-expanded="true"] { background: var(--surface-sel); color: var(--ink-blue); /* allow-blue: 条件を編集中の印 */ }
 .workspace-db .workspace-db-group-toggle {
   display: inline-flex;
   align-items: center;
@@ -857,7 +857,7 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
   inset-inline: 0;
   block-size: 2px;
   border-radius: var(--r-pill);
-  background: var(--line-blue);
+  background: linear-gradient(var(--line-blue), var(--line-blue)); /* 線の色は --line-blue（pages.css の落とす線と同じ書き方） */
   pointer-events: none;
   z-index: 1;
 }
