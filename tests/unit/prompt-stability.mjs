@@ -91,6 +91,49 @@ export default async function (t) {
     await c.cmd('setDelegationRouting', { settings: { enabled: null } });
     t.ok('設定を元に戻すと、戻ったことが届き、渡る文はやはり同じ', JSON.parse(await turn(sessionId, 'notes:')).some(n => n.includes(partLabel))
       && await turn(sessionId, 'instructions') === instructions0 && await turn(sessionId, 'agent-tools') === tools0);
+
+    // ---- 何も変えずに続けた会話は、どの部分の知らせも出ない（毎ターン変わる値が部分に入っていると、その部分の全文が毎ターン足されて費用が増える）。
+    // 指示ファイルと Skills（context）・可視化（visualize）・Pleiad の指示（agent）・操作（control）・シェル（shell）・秘密情報（secrets）・委譲先（targets）が入る設定で 4 ターン続ける。
+    // ブラウザー（browser）は Chrome が要るので、この試験の外（core/agent-browser.mjs の browserInstruction は時刻・状態を書かない）
+    const repo = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-prompt-stability-repo-')));
+    try {
+      await fs.writeFile(path.join(repo, 'AGENTS.md'), 'Fixture instruction from AGENTS.md');
+      const skillDir = path.join(repo, '.claude', 'skills', 'fixture-review');
+      await fs.mkdir(skillDir, { recursive: true });
+      await fs.writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: fixture-review\ndescription: Review the fixture\n---\nReview the fixture.');
+      const none = { sources: [], excludePaths: [] };
+      await c.cmd('setContextSettings', { cwd: repo, place: repo, kind: 'instruction', value: { owner: 'ply', user: none, directory: { ...none, sources: ['common'] } } });
+      await c.cmd('setPref', { key: 'shellTool', value: { fake: 'ply' } });
+      await c.cmd('invoke', { op: 'secrets.save', args: { kind: 'secret', label: 'FIXTURE_TOKEN', value: 'fixture-secret-value', env: { name: 'FIXTURE_TOKEN', scope: { folders: [repo] } }, note: 'fixture' } });
+      const fresh = (await c.cmd('newSession', { backend: 'fake', cwd: repo })).sessionId;
+      const say = (text) => turn(fresh, text);
+      const json = async text => JSON.parse(await say(text));
+      // 渡った指示（シェル・操作・秘密情報・Pleiad の指示）とツールの定義。知らせは会話の最初に届く発言の前置きなので、別に notes: の発言で見る
+      const snapshot = async () => ({ shell: (await json('shell-info')).instructions, control: (await json('control-info')).instructions,
+        secrets: (await json('secrets-info')).instructions, agent: await say('instructions'), tools: await say('agent-tools') });
+      // 知らせの書き出し（changed・removed・watched）と、固定する部分の名前（promptFreeze.parts.*）。どれも入っていないことを見る
+      const probe = '\u0000';
+      const openers = ['changed', 'removed', 'watched'].map(k => agentT('ja', `promptFreeze.${k}`, { part: probe, text: '' }).split(probe)[0]);
+      const labels = ['context', 'visualize', 'browser', 'agent', 'control', 'shell', 'secrets', 'targets'].map(n => agentT('ja', `promptFreeze.parts.${n}`));
+      const enOpeners = ['changed', 'removed', 'watched'].map(k => agentT('en', `promptFreeze.${k}`, { part: probe, text: '' }).split(probe)[0]);
+      const noticed = notes => notes.filter(n => [...openers, ...enOpeners].some(o => o && n.includes(o)) || labels.some(l => n.includes(`「${l}」`)));
+      const before = await snapshot();
+      t.ok('指示ファイル・シェル・操作・秘密情報の指示が、この設定では実際に渡っている（空の部分を試していない）',
+        /pleiad_shell/.test(before.shell ?? '') && Boolean(before.control) && /FIXTURE_TOKEN/.test(before.secrets ?? '') && Boolean(before.agent), JSON.stringify(before).slice(0, 300));
+      const quietNotes = [];
+      for (let i = 0; i < 4; i++) quietNotes.push(await json('notes:'));
+      t.ok('何も変えずに 4 ターン続けると、どの部分の知らせも出ない', quietNotes.every(notes => noticed(notes).length === 0), JSON.stringify(quietNotes.map(noticed)).slice(0, 300));
+      const after = await snapshot();
+      t.ok('何も変えずに続けた後も、shell・control・secrets・agent の指示とツールの定義は 1 バイトも変わらない', JSON.stringify(after) === JSON.stringify(before));
+      // 確かめる側が働いていることの対照: 変えた部分だけ、その名前で知らせが 1 回届く
+      await fs.writeFile(path.join(repo, 'AGENTS.md'), 'Fixture instruction from AGENTS.md (edited)');
+      await c.cmd('invoke', { op: 'secrets.save', args: { kind: 'var', label: 'FIXTURE_VAR', value: 'x', env: { name: 'FIXTURE_VAR', scope: { folders: [repo] } } } });
+      await c.cmd('setPref', { key: 'shellTool', value: { fake: 'native' } });
+      const changedNotes = noticed(await json('notes:'));
+      const named = n => changedNotes.some(x => x.includes(`「${agentT('ja', `promptFreeze.parts.${n}`)}」`));
+      t.ok('対照: 指示ファイル・秘密情報・シェルを変えると、その名前の知らせが届く', named('context') && named('secrets') && named('shell') && !named('agent') && !named('control'), JSON.stringify(changedNotes).slice(0, 300));
+      t.ok('対照: 知らせた後に続けると、また出なくなる', noticed(await json('notes:')).length === 0 && noticed(await json('notes:')).length === 0);
+    } finally { await fs.rm(repo, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); }
   } finally {
     c.close();
     await server.stop();

@@ -12951,7 +12951,8 @@ async function beginTurn(ctx) {
     visualize: runArgs.visualizeInstructions, browser: runArgs.browserInstructions, agents: agentPort.instructions, added: contextRecord.added,
     computer: computerPrompt(runArgs.computerRuntime, { locale: agentLocale, agent: backend.id }), control: runArgs.controlRuntime?.instructions ?? null,
     secrets: runArgs.secretsRuntime?.instructions ?? null, shell: runArgs.shellRuntime?.instructions ?? null });
-  if (JSON.stringify(parts) !== JSON.stringify(contextRecord.plyParts ?? null)) { contextRecord.plyParts = parts; await ctx.saveContext(); }  ctx.runArgs = gateRunArgs(runArgs, backend.capabilities);
+  if (JSON.stringify(parts) !== JSON.stringify(contextRecord.plyParts ?? null)) { contextRecord.plyParts = parts; await ctx.saveContext(); }
+  ctx.runArgs = gateRunArgs(runArgs, backend.capabilities);
 }
 
 /**
