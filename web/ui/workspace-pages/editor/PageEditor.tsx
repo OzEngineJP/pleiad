@@ -32,6 +32,7 @@ import type { Notice } from '../delete-page';
 import { MarkdownTable } from './MarkdownTable';
 import { Notetaker, type NotetakerOwner } from '../notetaker/Notetaker';
 import { Popover } from './Popover';
+import { showLinkTarget } from './target-highlight';
 import { SharedMarkdown } from './SharedMarkdown';
 import { isStorageLimit } from '../../../../core/plus/storage.mjs';
 import { PersonalBanner, StorageBanner, StorageFullAttachment } from '../../storage/StorageBanner';
@@ -524,6 +525,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     setLinkEdit({ selection, mark: markInSelection(doc, selection) });
     setSelected(undefined);
   }
+
+  // while the link window is open the text it is about keeps the selection's look, though the focus is in the window's box
+  // (a field that is drawn again takes its text nodes, and the ranges on them, away: they are made again with the page)
+  useEffect(() => linkEdit && showLinkTarget(linkEdit.selection.parts), [linkEdit, doc]);
 
   /** Closes the link window and gives the keyboard back to the text it was opened from. */
   function closeLinkEditor() {
