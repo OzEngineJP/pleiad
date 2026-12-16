@@ -558,6 +558,7 @@ async function runAcp() {
     session.token = token;
     let reply = "";
     const say = (text) => { reply += text; update(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } }); };
+    const think = (text) => update(id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
     const startTool = (title, rawInput, name) => {
       const toolCallId = `fake-agy-tool-${++session.toolSeq}`;
       update(id, { sessionUpdate: "tool_call", toolCallId, title, name, kind: "execute", status: "in_progress", rawInput });
@@ -686,6 +687,15 @@ async function runAcp() {
         if (token.cancelled) return finish();
         endTool(toolCallId, "completed", `exited: ${ended}`);
         say("コマンドが終わった");
+        return finish();
+      }
+
+      // 思考の断片だけを続けて出すターン。Pleiad は中身を流さず、活動の印にだけ使う
+      if (text === "thought-stream") {
+        think("PRIVATE_THOUGHT_1");
+        think("PRIVATE_THOUGHT_2");
+        think("PRIVATE_THOUGHT_3");
+        say("思考のあとの返事");
         return finish();
       }
 

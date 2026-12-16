@@ -71,6 +71,7 @@ export default async function (t) {
       FAKE_AGY_EXTRA_MODELS: hydrogen.join(","),
       FAKE_AGY_SPLIT_MODEL: "gemini-4-hydrogen",
       PLEIAD_AGY_REFUSAL_GRACE_MS: "400",   // 上限の 1 行の後に応答が返らない回（limit-text-hang）を待つ猶予を短くする
+      PLEIAD_AGY_THOUGHT_ACTIVITY_MS: "60000",   // 思考の断片の間引きを、同じターンの中で確実に効かせる
     },
     dataDir,
     timeoutMs: 30_000,
@@ -183,6 +184,27 @@ export default async function (t) {
     t.ok("result の usage がトークン数になる（入力にキャッシュ読み、出力に考えた分を含める）",
       first.events.some((e) => e.type === "usage" && e.inputTokens === 13 && e.outputTokens === 10 && e.cachedTokens === 2),
       JSON.stringify(first.events.find((e) => e.type === "usage") ?? null));
+
+    // ---- 思考の断片。長く考える子が無音に見えないよう活動に数えるが、中身は流さない
+    const thought = await c.runTurn(
+      { prompt: "thought-stream", sessionId: null, cwd: ROOT, backend: "antigravity", mode: "yolo" },
+      { ms: 60_000 },
+    );
+    const thinkingOf = (turn) => turn.events.filter((e) => e.type === "activity" && e.state === "thinking").length;
+    t.ok("続けて届いた思考の断片は間引いて活動に数える",
+      thinkingOf(thought) === thinkingOf(first) + 1,
+      JSON.stringify({ first: thinkingOf(first), thought: thinkingOf(thought), events: thought.events.filter((e) => e.type === "activity") }));
+    t.ok("思考の中身は思考・本文のイベントに流さない",
+      thought.events.every((e) => e.type !== "thinking.start" && e.type !== "thinking.delta")
+        && thought.events.every((e) => !String(e.text ?? "").includes("PRIVATE_THOUGHT")),
+      JSON.stringify(thought.events.filter((e) => String(e.text ?? "").includes("PRIVATE_THOUGHT"))));
+    t.ok("思考のあとの返事だけが本文に流れる", textOf(thought) === "思考のあとの返事", JSON.stringify(textOf(thought)));
+    const thoughtStored = JSON.parse(
+      await fs.readFile(path.join(dataDir, "antigravity", `${thought.sessionId}.json`), "utf8"),
+    );
+    t.ok("思考の中身は会話の記録に増やさない",
+      thoughtStored.messages.length === 2 && !JSON.stringify(thoughtStored.messages).includes("PRIVATE_THOUGHT"),
+      JSON.stringify(thoughtStored.messages));
 
     // ---- 控え。**agy に一覧も履歴も無いので Pleiad が書く**
     const rows = await c.cmd("listSessions");
