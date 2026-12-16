@@ -51,10 +51,17 @@ function WhenNear({ children }: { children: () => ReactNode }) {
   return near ? <>{children()}</> : <PresentWait pendingRef={wait} />;
 }
 
-/** 原本の大きさ。上限の「500 MB」（500,000,000 バイト）と同じ 10 進の物差しで出す */
-const decimalSize = (bytes: number) => bytes >= 1e9
-  ? `${fmt.number(bytes / 1e9, { maximumFractionDigits: 2 })} GB`
-  : `${fmt.number(bytes / 1e6, { maximumFractionDigits: bytes >= 1e8 ? 0 : 1 })} MB`;
+/**
+ * 原本の大きさ。上限の「500 MB」（500,000,000 バイト）と同じ 10 進の物差しで出す。
+ * 上限を超えたものは切り上げる（500,000,001 バイトを「500 MB」と出して、上限の内に見せない）
+ */
+function decimalSize(bytes: number, over = false) {
+  const [unit, scale] = bytes >= 1e9 ? ['GB', 1e9] : ['MB', 1e6];
+  const digits = unit === 'GB' ? 2 : over || bytes < 1e8 ? 1 : 0;
+  const step = scale / 10 ** digits;
+  const value = over ? Math.ceil(bytes / step) * step / scale : bytes / scale;
+  return `${fmt.number(value, { maximumFractionDigits: digits })} ${unit}`;
+}
 
 /**
  * 大きい原本は押すまで取らない（名前・大きさと［表示］［保存］）。500 MB を超えて保存していないものは［保存］だけ。
@@ -64,8 +71,9 @@ function PressToShow({ event, showable, children }: { event: PresentEvent; showa
   const [shown, setShown] = useState(false);
   const file = presentFileInfo(event) as PresentFile;
   if (shown) return <>{children()}</>;
-  const size = decimalSize(file.size);
+  const size = decimalSize(file.size, Boolean(file.tooLarge));
   return <div className="present-large">
+    {file.name && <span className="present-large-name" title={file.name}>{file.name}</span>}
     <p className="present-note">{file.tooLarge ? t('timeline.present.tooLarge', { size }) : t('timeline.present.large', { size })}</p>
     <span className="present-large-actions">
       {!file.tooLarge && showable && <Button className="btn btn-quiet" onClick={click => { click.stopPropagation(); setShown(true); }}>{t('timeline.present.show')}</Button>}

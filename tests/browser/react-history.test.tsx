@@ -1101,8 +1101,10 @@ test('many large originals stay as a name, a size and buttons, fetching no body 
     const views = large.map(event => render(<PresentContents event={event} card={document.createElement('figure')} />));
     expect(fetchBody).not.toHaveBeenCalled();
     expect(document.querySelectorAll('img[src], iframe').length).toBe(0);
+    expect(views[0].container.textContent).toContain('large-0');
     expect(views[0].container.textContent).toContain('400 MB');
-    expect(views[16].container.textContent).toContain('500 MB');
+    // Over the limit is rounded up, so 500,000,001 bytes never reads as the 500 MB limit itself
+    expect(views[16].container.textContent).toContain('500.1 MB');
     expect(within(views[16].container).queryByRole('button', { name: t('timeline.present.show') })).toBeNull();
     expect(within(views[16].container).getByRole('button', { name: t('timeline.present.save') })).toBeTruthy();
     // A PDF is not drawn as text in the timeline: no show button, only the save button
