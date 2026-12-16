@@ -335,7 +335,7 @@ async function replyToHook(runner, frame, signal) {
 async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model, mode, effort, endpoint, emit, onPromptDelivered,
   signal: controller, control, askPermission, agentRuntime, contextRuntime, controlRuntime, shellRuntime,
   computerRuntime, browserRuntime, browserInstructions, pendingDecision, addedInstructions, botInstructions, visualizeInstructions,
-  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError, restoredSteers }, adopt = null) {
+  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError, restoredSteers, notes = [] }, adopt = null) {
   const signal = controller?.signal;
   const cli = cliPath();
   if (!cli) throw new Error('Configure the Pleiad Agent executable first');
@@ -567,7 +567,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
           held.markTurn();
         }
         await write(trigger ? { type: 'compact', id } : pendingDecision
-          ? { type: 'turn.resume', id, requestId: pendingDecision.id } : { type: 'turn', id, prompt });
+          ? { type: 'turn.resume', id, requestId: pendingDecision.id } : { type: 'turn', id, prompt: [...notes, prompt].filter(Boolean).join('\n\n') });   // notes = ターン末尾の知らせ（共通の指示が変わったこと。core/prompt-freeze.mjs）
         turnSent = true;
         emit({ type: 'activity', state: 'thinking' });
       } else if (frame.type === 'accepted' && frame.id === id) {

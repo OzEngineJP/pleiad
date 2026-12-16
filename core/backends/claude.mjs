@@ -1530,11 +1530,12 @@ export const backend = {
         // 使い回すと、人格を直しても動いている会話の append には届かない（2026-10-03 の実機の確認）。だから直した人格は、
         // 次のターンの末尾の知らせ（channel.personaUpdated。core/bots/dispatch.mjs。traits.instructionsAtStart）で渡す。Antigravity と同じ道。
         // 毎ターン組み直していた間は、bot のターンの最初のリクエストの 2.5% で、キャッシュの読みがツール定義の長さまで落ちた（7 日分の実測）。
-        // 読めないファイルがあって指示・Skills が欠けたターン（contextRuntime.partial）は記録させない。最初のターンで欠けると、欠けた一覧と
-        // 「読めなかった」の知らせが会話の終わりまで使い回され、次のターンで読めても届かない（2026-12-06 の実機の確認）
+        // 読めないファイルがあって指示・Skills が欠けたターン（contextRuntime.partial）も記録させる（snapshot:false にしない）。
+        // 毎ターン組み直すと、そのたびにキャッシュと前のターンの思考（Opus 5.5）が捨てられる。記録した欠けた一覧は使い回されるが、
+        // 次のターンで読めた分は、サーバーが末尾の知らせで渡す（core/prompt-freeze.mjs。共通の指示は会話の最初の文に固定する）
         // excludeDynamicSections は付けない。作業場所・git status を最初のユーザーの発言へ移すだけで、記録した prompt の使い回しとは別の話
         // （resume のたびにその発言を足す形かは確かめていない。足すなら会話が毎ターン伸びる）
-        ...((visualizeInstructions || browserInstructions || contextRuntime?.prompt || agentRuntime?.instructions || computerInstructions || controlRuntime?.instructions || shellRuntime?.instructions || secretsRuntime?.instructions || botInstructions) ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [contextRuntime?.prompt, visualizeInstructions, browserInstructions, agentRuntime?.instructions, computerInstructions, controlRuntime?.instructions, shellRuntime?.instructions, secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n'), ...(contextRuntime?.partial ? { snapshot: false } : {}) } } : {}),
+        ...((visualizeInstructions || browserInstructions || contextRuntime?.prompt || agentRuntime?.instructions || computerInstructions || controlRuntime?.instructions || shellRuntime?.instructions || secretsRuntime?.instructions || botInstructions) ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [contextRuntime?.prompt, visualizeInstructions, browserInstructions, agentRuntime?.instructions, computerInstructions, controlRuntime?.instructions, shellRuntime?.instructions, secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n') } } : {}),
         // bot の触れてよいフォルダー（cwd の外の分）。読み取り専用（ro）のフォルダーは、acceptEdits が聞かずに通す編集を deny ルールで断る（シェルの書き込みは断れない。docs/specs/host.md）
         ...(botFolders?.additionalDirectories?.length ? { additionalDirectories: botFolders.additionalDirectories } : {}),
         ...(disallowedTools.length ? { disallowedTools } : {}),
