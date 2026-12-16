@@ -391,10 +391,10 @@ button.wp-crumb{color:var(--ink)}
 .wp-search-hit-line mark{background:transparent;color:var(--ink);font-weight:600}
 
 /* 開いているページがゴミ箱にあるときの帯。本文は同じ場所に残し、操作はこの帯に絞る */
-.wp-trash-banner{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-3) var(--sp-3);border-bottom:var(--hair) solid var(--line);color:var(--ink-danger);font-size:var(--fs-ui);text-align:center}
+.wp-trash-banner{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-3) var(--sp-3);background:var(--surface-2);color:var(--ink-danger);font-size:var(--fs-ui);text-align:center}
 .wp-trash-banner-acts{display:inline-flex;gap:var(--sp-2)}
-.wp-trash-banner .btn{min-height:var(--hit);padding:0 var(--sp-3);border:var(--hair) solid var(--line-strong);border-radius:var(--r-pill);font-size:var(--fs-ui);color:var(--ink)}
-.wp-trash-banner .btn.wp-danger-link{color:var(--ink-danger);border-color:var(--ink-danger)}
+.wp-trash-banner .btn{min-height:var(--hit);padding:0 var(--sp-3);border:var(--hair) solid var(--line-strong);/* allow-border: the approved mock (d-08) outlines the banner's buttons */border-radius:var(--r-pill);font-size:var(--fs-ui);color:var(--ink)}
+.wp-trash-banner .btn.wp-danger-link{color:var(--ink-danger)}
 .wp-editor.in-trash .wp-document{opacity:.7}
 @media (max-width:700px){.wp-move-dialog>.shared-dialog-content{width:auto}}
 
