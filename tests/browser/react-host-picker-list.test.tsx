@@ -94,6 +94,22 @@ test('twelve hosts stay in one scrollable group with a child control for every n
   expect(container.querySelector('.host-picker-scroll')).not.toBeNull();
 });
 
+test('a disabled row with an owner name shows the reason after the name, with the tip', () => {
+  render(picker({
+    defaultOpen: true,
+    hosts: [
+      { id: 'cloud', name: '組織のクラウド', status: 'オンライン', ownerName: '山田 太郎' },
+      { id: 'pc', name: '佐藤の PC', status: 'もう一度の許可が要ります', ownerName: 'tekalu', available: false, permitted: false,
+        tip: 'もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます' },
+    ],
+    mainHostId: 'cloud',
+    childHostIds: [],
+  }));
+  const sub = screen.getByText('tekalu · もう一度の許可が要ります');
+  expect(sub.getAttribute('data-tip')).toContain('設定 › ほかの PC へ');
+  expect(screen.getByText('山田 太郎').getAttribute('data-tip')).toBeNull();
+});
+
 test('an organisation host shows its owner name in the sub-line', () => {
   render(picker({
     defaultOpen: true,

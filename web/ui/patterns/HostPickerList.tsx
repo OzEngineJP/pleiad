@@ -183,7 +183,9 @@ export function HostPickerList({
             <span className="cbody">
               <span className="main">{item.name}</span>
               <span className="sub" id={statusId} {...(item.tip ? { 'data-tip': item.tip, tabIndex: 0 } : {})}>
-                {item.ownerName ?? (item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status)}
+                {item.ownerName
+                  ? (!permitted || !available) && item.status ? `${item.ownerName} · ${item.status}` : item.ownerName
+                  : item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}
               </span>
               {item.note && <span className="sub host-picker-pending" role="status">{item.note}</span>}
             </span>

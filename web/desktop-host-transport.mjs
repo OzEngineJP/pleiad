@@ -96,6 +96,8 @@ export function createDesktopHostConnection(hostId, {
   let retryTimer = null;
   let retryAttempt = 0;
   let terminal = false;
+  // no-access になった元の理由（端末の線の revoked / reapprove / removed）。一覧が「もう一度の許可が要ります」を出し分ける
+  let reason = null;
 
   const emit = () => { for (const listener of [...stateListeners]) listener({ state }); };
   const setState = next => {
@@ -172,6 +174,7 @@ export function createDesktopHostConnection(hostId, {
     const mapped = mapDeviceState(payload?.status?.state);
     if (!mapped) return;
     if (mapped === 'no-access' || mapped === 'update-required') {
+      reason = mapped === 'no-access' ? payload.status.state : null;
       terminal = true;
       clearTimeout(retryTimer);
       ready = null;
@@ -194,6 +197,7 @@ export function createDesktopHostConnection(hostId, {
     const mine = ++run;
     clearTimeout(retryTimer);
     ready = null;
+    reason = null;
     setState('connecting');
     try {
       const opened = await bridge.open(hostId, { wake: wakeNext });
@@ -204,6 +208,7 @@ export function createDesktopHostConnection(hostId, {
           : opened?.code === 'unknown-host' ? 'no-access'
           : opened?.code === 'cloud-stopped' ? 'cloud-stopped'
           : opened?.code === 'update' ? 'update-required' : 'offline';
+        if (mapped === 'no-access') reason = 'removed';
         if (mapped === 'no-access' || mapped === 'update-required' || mapped === 'cloud-stopped') terminal = true;
         setState(mapped);
         if (!terminal) scheduleRetry(mine);
@@ -212,6 +217,7 @@ export function createDesktopHostConnection(hostId, {
       }
       const initial = mapDeviceState(opened.status?.state);
       if (initial === 'no-access' || initial === 'update-required') {
+        reason = initial === 'no-access' ? opened.status.state : null;
         terminal = true;
         setState(initial);
         return;
@@ -276,6 +282,8 @@ export function createDesktopHostConnection(hostId, {
     },
     onState(listener) { stateListeners.add(listener); return () => stateListeners.delete(listener); },
     get state() { return state; },
+    /** state が no-access のときの元の理由（'revoked' | 'reapprove' | 'removed'）。分からなければ null */
+    get reason() { return state === 'no-access' ? reason : null; },
     get ready() { return ready; },
     get connected() { return ready !== null && transport.connected; },
     get generation() { return transport.generation; },
