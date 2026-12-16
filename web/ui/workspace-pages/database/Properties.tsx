@@ -1,4 +1,5 @@
 import { t } from '../../../i18n.mjs';
+import { formulaErrorMessage } from './formula-errors';
 import { useEffect, useId, useRef, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
 import { uploadAttachment } from '../editor/Attachments';
@@ -56,9 +57,12 @@ const OptionLabel = ({ option }: { option: Option }) =>
 export function CellValue({ property, cell, titles, compact, link = false }: {
   property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean; link?: boolean;
 }) {
-  if (cell?.error) return <span className="workspace-db-error" title={cell.error.message}>
-    {property.kind === 'formula' ? t('workspacePages.properties.formulaError') : t('workspacePages.properties.rollupError')}<span className="workspace-db-visually-hidden"> {cell.error.message}</span>
-  </span>;
+  if (cell?.error) {
+    const message = formulaErrorMessage(cell.error.code, cell.error.message);
+    return <span className="workspace-db-error" title={message}>
+      {property.kind === 'formula' ? t('workspacePages.properties.formulaError') : t('workspacePages.properties.rollupError')}<span className="workspace-db-visually-hidden"> {message}</span>
+    </span>;
+  }
   const value = cell?.value ?? null;
   const text = displayValue(property, value, titles, compact);
   // An empty number or user says nothing (the column stays a column of figures, of faces)
@@ -607,7 +611,7 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
     <strong>{property.name}</strong>
     {isComputed(property) || (property.kind === 'file' && !pageId) ? <>
       <CellValue property={property} cell={cell} titles={titles} />
-      {cell?.error && <p role="alert">{cell.error.message}</p>}
+      {cell?.error && <p role="alert">{formulaErrorMessage(cell.error.code, cell.error.message)}</p>}
     </> : <EditorForm onSave={async () => {
       const next = clearing.current ? null : value;
       clearing.current = false;
