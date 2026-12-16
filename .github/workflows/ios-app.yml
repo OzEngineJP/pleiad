@@ -28,7 +28,16 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - run: xcodebuild -version
+      # 固定した DEVELOPER_DIR がランナーに無ければ、入っている Xcode を並べて止める（xcode-27 の画像の更新で版が変わったとき）
+      - name: Show Xcode and SDKs
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::$DEVELOPER_DIR is not on this runner. Installed:"; ls -d /Applications/Xcode*.app; exit 1
+          fi
+          xcode-select -p
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun simctl list runtimes
       - run: npm ci
         working-directory: mobile
       - run: npm run sync:ios
