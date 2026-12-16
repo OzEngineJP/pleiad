@@ -146,15 +146,15 @@ export default async function (t) {
   const unknown = plan({}, null);
   t.ok('固定の部分をまだ測っていなければ 7 万で見積もる（default）',
     unknown?.threshold === 170000 && unknown.window === 203000 && unknown.base === 70000 && unknown.source === 'default');
-  t.ok('同じ作業場所・同じモデル（same）・直近（recent）の出どころをそのまま返し、不正な値は default にする',
-    plan({}, { tokens: 80000, source: 'same' })?.source === 'same' && plan({}, { tokens: 60000, source: 'recent' })?.threshold === 160000
+  t.ok('同じ作業場所・同じモデル（same）の出どころをそのまま返し、不正な値は default にする',
+    plan({}, { tokens: 80000, source: 'same' })?.source === 'same' && plan({}, { tokens: 60000, source: 'same' })?.threshold === 160000
     && plan({}, { tokens: 0, source: 'same' })?.source === 'default' && plan({}, { tokens: 1_500_000, source: 'own' })?.base === 70000);
   t.ok('空きは固定の 10 万。保存された別の値があっても使わず、利用者の環境変数があれば計画を作らない',
     plan({ delegatedHeadroom: 30000 }, { tokens: 71000, source: 'own' })?.threshold === 171000
     && plan({ delegatedHeadroom: 0 }, { tokens: 71000, source: 'own' })?.threshold === 171000
     && plan({}, { tokens: 71000, source: 'own' }, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null);
 
-  // 直近の固定の部分（core/context-bases.mjs）: 同じ作業場所・同じモデル → 直近 → 無し。再起動をまたいで context-bases.json に残る
+  // 直近の固定の部分（core/context-bases.mjs）: 同じ作業場所・同じモデル → 無し（別のモデルの値は使わない）。再起動をまたいで context-bases.json に残る
   const basesDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ply-context-bases-'));
   try {
     const file = path.join(basesDir, 'context-bases.json');
@@ -166,13 +166,13 @@ export default async function (t) {
     await bases.remember({ cwd: path.join(basesDir, 'b'), model: 'opus', tokens: 65000 });
     const same = bases.estimate({ cwd: path.join(basesDir, 'a'), model: 'opus' });
     const otherModel = bases.estimate({ cwd: path.join(basesDir, 'a'), model: 'sonnet' });
-    t.ok('同じ作業場所・同じモデルの値を先に使い、無ければ直近の値を使う',
-      same?.tokens === 71000 && same.source === 'same' && otherModel?.tokens === 65000 && otherModel.source === 'recent');
+    t.ok('同じ作業場所・同じモデルの値だけを使い、モデルや作業場所が違えば見積もらない（default の 7 万になる）',
+      same?.tokens === 71000 && same.source === 'same' && otherModel === null && bases.estimate({ cwd: path.join(basesDir, 'z'), model: 'opus' }) === null);
     if (process.platform === 'win32')
       t.ok('Windows では作業場所の大文字・小文字を区別しない', bases.estimate({ cwd: path.join(basesDir, 'A').toUpperCase(), model: 'opus' })?.source === 'same');
     await bases.remember({ cwd: path.join(basesDir, 'a'), model: 'opus', tokens: 72000 });
     t.ok('同じ作業場所・同じモデルの前の値は置き換える', bases.entries().length === 2
-      && bases.estimate({ cwd: path.join(basesDir, 'a'), model: 'opus' })?.tokens === 72000 && bases.estimate({ cwd: basesDir, model: 'x' })?.tokens === 72000);
+      && bases.estimate({ cwd: path.join(basesDir, 'a'), model: 'opus' })?.tokens === 72000);
     await bases.remember({ cwd: path.join(basesDir, 'a'), model: 'opus', tokens: 0 });
     await bases.remember({ cwd: path.join(basesDir, 'c'), model: '', tokens: 50000 });
     await bases.remember({ cwd: path.join(basesDir, 'd'), model: '', tokens: 52000 });
@@ -182,7 +182,7 @@ export default async function (t) {
     const reloaded = createContextBases({ file, limit: 3, log: () => {} });
     await reloaded.load();
     t.ok('保存した値を次の起動で読み直す', reloaded.estimate({ cwd: path.join(basesDir, 'c'), model: '' })?.tokens === 50000
-      && reloaded.estimate({ cwd: basesDir, model: 'x' })?.tokens === 52000);
+      && reloaded.estimate({ cwd: path.join(basesDir, 'd'), model: '' })?.tokens === 52000);
     await fsp.writeFile(file, '{ broken');
     const broken = createContextBases({ file, log: () => {} });
     await broken.load();

@@ -75,7 +75,7 @@ Pleiad の秘密情報と変数（人が設定 › 秘密情報と変数で預�
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell: 渡さない
 
-道具の定義の合計 約 7600 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+道具の定義の合計 約 7774 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 
@@ -85,4 +85,4 @@ Pleiad の秘密情報と変数（人が設定 › 秘密情報と変数で預�
 Pleiad が管理する子の会話を始める（ネイティブの invoke_subagent とは別物）。taskId をすぐに返し、完了は自動で届く。kind の種類と、ほかの引数（backend・model・effort・account・endpoint・isolate・host など）の使い方は、発言の前に足した「pleiad_delegate の使い方」に従う。
 ```
 
-入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"contextLimit":{"type":"integer","minimum":70000},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`

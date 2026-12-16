@@ -102,7 +102,8 @@ import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase,
-  validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens, botContextLimit, BOT_CONTEXT_LIMIT_DEFAULT } from './compaction-settings.mjs';
+  validContextLimit, effectiveContextLimit, widenedContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens, botContextLimit, BOT_CONTEXT_LIMIT_DEFAULT,
+  DEFAULT_CONTEXT_BASE, CONTEXT_LIMIT_MIN, CONTEXT_LIMIT_MAX, COMPACT_IDLE_INTERVAL_MS } from './compaction-settings.mjs';
 import { PLUS_BACKEND_ID, agentOf, agentShortName, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
@@ -1950,16 +1951,24 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
     // 期限と速さはホストへ渡さない（ホストの子の予算の行に載らないので、黙って落とさず断る）
     if (args.deadline !== undefined || args.pace !== undefined) throw new Error(agentT(lng, 'delegation.remote.paceUnsupported'));
+    // 自動圧縮の線も同じ（ホストの子の台帳に載らないので、黙って落とさず断る）
+    if (args.contextLimit !== undefined) throw new Error(agentT(lng, 'delegation.remote.contextLimitUnsupported'));
     return agentTaskReply(name, await callRemoteDelegate(owner, turn, args, lng));
   }
   if (name.startsWith('pleiad_task_') && name !== 'pleiad_task_list' && agentTasks.get(String(args.taskId ?? ''))?.host) {
+    if (args.contextLimit !== undefined) throw new Error(agentT(lng, 'delegation.remote.contextLimitUnsupported'));
     return agentTaskReply(name, await remoteDelegation.taskCall({ owner, turn, name, args, signal: turn.ac.signal, lng }));
   }
-  // 一覧のホストのタスクの行は、pleiad_task_status と同じ形（host は名前）にする
-  if (name === 'pleiad_task_list') return agentTaskReply(name, remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng)));
+  // 一覧のホストのタスクの行は、pleiad_task_status と同じ形（host は名前）にする。この PC の子には、自動圧縮の今の線を添える
+  if (name === 'pleiad_task_list') {
+    const listed = remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng));
+    return agentTaskReply(name, { ...listed, tasks: await Promise.all((listed.tasks ?? []).map(async row => withChildLine(row))) });
+  }
   // 委譲先の自動選択（docs/specs/host.md）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
   if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'), owner);
+  // pleiad_task_send の contextLimit（子の自動圧縮の線）。自分が委譲した子だけ。何も変えないうちに確かめる
+  const line = name === 'pleiad_task_send' && args.contextLimit !== undefined ? await taskLinePlan(owner, args, lng) : null;
   // pleiad_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
   let settings = name === 'pleiad_task_send' && TASK_SETTINGS.some(k => args[k] !== undefined) ? await taskSettingsPlan(owner, args, lng, turn) : null;
   // 子の承認モードは「親の強さまで継ぐ、それを超えない」（core/modes.mjs）。
@@ -1989,11 +1998,48 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
     const verdict = await worktreeHost.decideIsolation({ cwd: childCwd, isolate: args.isolate });
     args = { ...args, isolate: verdict.isolate };
   }
-  if (settings) return agentTaskReply(name, await applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal }));
+  // 線は、一緒に積む指示・設定より先に書く（それらが始めるターンが、新しい線で走るように）。
+  // 先に書くので、一緒に送る指示は書く前に既存の規則で確かめる（不正な指示で断るのに、線だけ替えて子を止めない）
+  if (line && args.message !== undefined) agentTasks.checkInstruction(args.message, lng);
+  const applied = line ? await applyTaskLine(line, lng) : null;
+  if (line && args.message === undefined && !settings) return agentTaskReply(name, { ...agentTasks.get(line.task.taskId), ...applied });
+  if (settings) return agentTaskReply(name, { ...(await applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal })), ...applied });
   const result = await agentTasks.call(owner, name, decided?.mode ? { ...args, mode: decided.mode } : args, turn.ac.signal, lng);
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
   if (name === 'pleiad_delegate' && routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
-  return agentTaskReply(name, name === 'pleiad_delegate' ? delegateReply(result) : result);
+  if (name === 'pleiad_task_status' || name === 'pleiad_task_wait') return agentTaskReply(name, await withChildLine(result));
+  return agentTaskReply(name, name === 'pleiad_delegate' ? delegateReply(result) : { ...result, ...applied });
+}
+
+/** pleiad_task_send の contextLimit（子の自動圧縮の線）を確かめる。自分が委譲した子だけ。線を受け取れないエージェントの子は断る */
+async function taskLinePlan(owner, args, lng) {
+  const task = agentTasks.get(String(args.taskId ?? ''));
+  if (!task || task.parentSessionId !== owner) throw new Error(agentT(lng, 'tasks.notOwned'));
+  if (task.status === 'cancelling') throw new Error(agentT(lng, 'tasks.stopping'));
+  if (!validContextLimit(args.contextLimit)) throw new Error(agentT(lng, 'tasks.contextLimitInvalid', { min: CONTEXT_LIMIT_MIN, max: CONTEXT_LIMIT_MAX }));
+  if (childStarting(task.sessionId)) throw new Error(agentT(lng, 'tasks.childStarting'));
+  const backend = await resolveBackendForSession(task.sessionId);
+  if (!backend?.capabilities?.autoCompactWindow) throw new Error(agentT(lng, 'delegation.contextLimitUnsupported', { backend: backend?.label ?? task.backend }));
+  return { task, limit: args.contextLimit };
+}
+
+/** 線を書き、走っている子のターンへ効かせる（setChildLine）。依頼元への戻りに載せる { contextLimit, contextLimitAppliesTo } */
+async function applyTaskLine({ task, limit }) {
+  // 依頼元が決めた線として残す（再振り分けで持ち越す。reroute）。空回りの自動の広げ（widenIdleLine）はここを通らない
+  const meta = await store.get(task.sessionId);
+  if (meta?.delegation && meta.delegation.parentContextLimit !== limit)
+    await store.setSessionData(task.sessionId, 'delegation', { ...meta.delegation, parentContextLimit: limit }, { durable: true });
+  const appliesTo = await setChildLine(task.sessionId, limit);
+  await agentTasks.lineSet(task.sessionId);
+  emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: task.taskId });
+  return { contextLimit: limit, contextLimitAppliesTo: appliesTo };
+}
+
+/** この PC の子の行に、自動圧縮の今の線（contextLimit）を添える。ホストの子・会話の無い行はそのまま */
+async function withChildLine(row) {
+  if (!row?.sessionId || row.host) return row;
+  const line = await childLineOf(row.sessionId, row);
+  return line == null ? row : { ...row, contextLimit: line };
 }
 
 /**
@@ -5832,6 +5878,10 @@ function makeEmit(turn) {
           const ctx = turnContexts.get(turn);
           if (ctx) ctx.sessionNotes = null;
           store.setSessionData(turn.info.sessionId, 'sessionNotes', null).catch(() => {});
+          // 委譲の子なら、圧縮の回数・時間を台帳に足し、自動圧縮が短い間隔で続いた（空回り）なら線を広げる。依頼元は起こさない
+          if (!replay) noteChildCompaction(turn.info.sessionId, { startedAt: entry.at, auto: entry.trigger !== 'manual' })
+            // i18n-ignore: サーバーのログ
+            .catch(err => console.error('  委譲の子の圧縮の記録に失敗:', String(err?.message ?? err)));
         }
       }
       for (const key of ['nativeId', 'turnId', 'beforeTokens', 'afterTokens', 'summary', 'reason', 'beforeMessageId', 'afterMessageId'])
@@ -11604,6 +11654,8 @@ agentTasks = await createAgentTasks({
     assertBackendAllowed(args.backend);
     let backend = getBackend(args.backend);
     if (!backend) throw new Error(agentT(lng, 'delegation.backendDisabled'));
+    // 自動圧縮の線を受け取れないエージェントへ線を決めても効かない。黙って落とさず断る
+    if (args.contextLimit !== undefined && !backend.capabilities?.autoCompactWindow) throw new Error(agentT(lng, 'delegation.contextLimitUnsupported', { backend: backend.label }));
     let cwd = path.resolve(parent?.info.cwd ?? (remoteReq ? os.homedir() : (await store.get(owner)).cwd) ?? process.cwd(), args.cwd ?? '.');
     if (!(await fs.stat(cwd)).isDirectory()) throw new Error(agentT(lng, 'delegation.cwdNotDirectory'));
     // 自動の振り分けで選んだ委譲先（agentBridge の call の routeDelegation）と、人が使用量を見て選び直した委譲先。
@@ -11687,13 +11739,17 @@ agentTasks = await createAgentTasks({
       await chromeProfiles?.inherit(owner, sessionId);
       await store.setMode(sessionId, mode); await store.setModel(sessionId, model);
       await store.setSessionData(sessionId, 'effort', effort);
-      // 候補に選んである自動圧縮の線（コンテキスト）。選んでいなければ書かない（子の線は今までどおり自動で決める）
-      const childLimit = auto ? contextLimitFor({ settings: routedSettings, tier: routedTier ?? effortTierFor({ settings: routedSettings, candidate: routedCandidate }), candidate: routedCandidate }) : null;
+      // 自動圧縮の線（コンテキスト）。依頼元が pleiad_delegate で決めた線が先で、無ければ候補に選んである線。
+      // どちらも無ければ書かない（子の線は今までどおり自動で決める）
+      const childLimit = validContextLimit(args.contextLimit) ? args.contextLimit
+        : auto ? contextLimitFor({ settings: routedSettings, tier: routedTier ?? effortTierFor({ settings: routedSettings, candidate: routedCandidate }), candidate: routedCandidate }) : null;
       if (childLimit) await store.setSessionData(sessionId, 'contextLimit', childLimit, { durable: true });
       // 端末の AI から任された子は、出どころ（どの端末の・どの会話の AI か。画面の「⇄ <端末> の AI から」）と、依頼元の承認モードを残す
       // 期限（ms）と速さは、子の実行の予算の行（ターンごと）に載せる。渡したときだけ残す
       await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'pleiad',
         ...(Number.isFinite(args.deadlineAtMs) ? { deadlineAtMs: args.deadlineAtMs } : {}), ...(args.pace ? { pace: args.pace } : {}),
+        // 依頼元が決めた線は、候補の既定と区別して持つ（再振り分けで消さない）
+        ...(validContextLimit(args.contextLimit) ? { parentContextLimit: args.contextLimit } : {}),
         ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
           ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
@@ -11780,8 +11836,12 @@ agentTasks = await createAgentTasks({
     const nextCandidate = targetCandidate(next.target);
     const { decided, effort } = await routedEffort({ settings, tier: next.tier ?? null,
       candidate: nextCandidate, backend, model, cwd, endpoint });
-    // 次の候補に選んである自動圧縮の線（コンテキスト）。選んでいなければ null（前の候補の線を持ち越さない）
-    const nextLimit = contextLimitFor({ settings, tier: next.tier ?? effortTierFor({ settings, candidate: nextCandidate }), candidate: nextCandidate });
+    // 自動圧縮の線（コンテキスト）。依頼元が決めた線（delegation.parentContextLimit。pleiad_delegate・pleiad_task_send）が先で、無ければ
+    // 次の候補に選んである線（選んでいなければ null）。空回りで自動に広げた線は、モデルが変わるので持ち越さない。
+    // モデルの長さへの丸めは走らせるときの effectiveContextLimit が受け持つ
+    const parentLimit = (child ?? await store.get(oldSessionId).catch(() => null))?.delegation?.parentContextLimit;
+    const nextLimit = validContextLimit(parentLimit) ? parentLimit
+      : contextLimitFor({ settings, tier: next.tier ?? effortTierFor({ settings, candidate: nextCandidate }), candidate: nextCandidate });
     const modes = backend.modes();
     const mode = continuing ? switchMode : modes[task.mode] ? task.mode : firstMode(modes);
     const label = accountKind(backend) && next.target.accountLabel && (next.target.account ?? null) === account ? { accountLabel: next.target.accountLabel } : {};
@@ -11828,7 +11888,8 @@ agentTasks = await createAgentTasks({
       const previous = await store.get(oldSessionId).catch(() => null);
       await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'pleiad',
         ...(previous?.delegation?.deadlineAtMs !== undefined ? { deadlineAtMs: previous.delegation.deadlineAtMs } : {}), ...(previous?.delegation?.pace ? { pace: previous.delegation.pace } : {}),
-        ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}) }, { durable: true });
+        ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}),
+        ...(validContextLimit(previous?.delegation?.parentContextLimit) ? { parentContextLimit: previous.delegation.parentContextLimit } : {}) }, { durable: true });
       await store.setSessionData(sessionId, 'agentLocale', lng);
       if (account) await store.setSessionData(sessionId, 'claudeAccount', account);
       if (endpoint) await store.setSessionData(sessionId, 'compatEndpoint', endpoint);
@@ -11869,11 +11930,25 @@ agentTasks = await createAgentTasks({
       // ターン開始の入力にした指示は、子がプロンプトを受け取った時点で配送済みにする（onAccepted。ターンの終わりを待たない）
       // i18n-dynamic: agent:delegation.continueAfter
       const input = meta.continuing ? agentT(await agentLocaleFor(task.sessionId), meta.continuing === 'auth' ? 'delegation.continueAfterAuth' : meta.backgroundStopped ? 'delegation.continueAfterLimitBackground' : 'delegation.continueAfterLimit', { task: task.task, prompt }) : prompt;
-      const outcome = await runTurn({ sessionId: task.sessionId, prompt: input, ...actorArgs(task.actor), ...(meta?.messageId ? { messageId: meta.messageId } : {}) }, () => {}, { signal, taskId: task.taskId,
+      // 圧縮の線を替えるために止めてよいターン（setChildLine）。付け直したターン・外から起きたターンは止めない
+      execution.restartable = true;
+      let outcome = await runTurn({ sessionId: task.sessionId, prompt: input, ...actorArgs(task.actor), ...(meta?.messageId ? { messageId: meta.messageId } : {}) }, () => {}, { signal, taskId: task.taskId,
         onAccepted: nativeId => agentTasks.promptAccepted(task.taskId, nativeId).then(async ids => {
           if (ids?.length) await recordDelivery(task.sessionId, { id: `task-send-${ids[0]}`, by: 'ai', text: input, nativeId });
           for (const id of ids ?? []) emitGlobal({ type: 'userMessage.delivered', sessionId: task.sessionId, messageId: `task-send-${id}`, ...(nativeId ? { nativeId } : {}) });
         }) });
+      // 線を替えるために止めたターン（setChildLine）は、同じ会話で続ける。完了として依頼元へ返さず、続きのターンの終わりを結果にする。
+      // 続きの文は設定を変えて止めたときと同じ（人にも画面にも出さない）。止まったターンの片付けを待ってから始める
+      while (outcome === 'ok' && execution.lineRestart && !signal.aborted) {
+        while (sessionBusy(task.sessionId) && !signal.aborted) await waitFree(task.sessionId, 250);
+        if (signal.aborted) break;
+        execution.lineRestart = false;
+        Object.assign(execution, { outcome: null, error: null, limit: null });
+        outcome = await runTurn({ sessionId: task.sessionId, prompt: settingsResumePrompt(await agentLocaleFor(task.sessionId)), ...actorArgs(task.actor) }, () => {},
+          { signal, taskId: task.taskId, internal: true, quiet: true });
+        // 始められなかった（待つ間に別のターンが入った）。元の指示を送り直さず、空くのを待ってもう一度
+        if (outcome === 'requeue') { execution.lineRestart = true; outcome = 'ok'; await waitFree(task.sessionId, 250); }
+      }
       if (outcome === 'requeue') return { requeue: true };
       return await finishChild(task, signal, execution, outcome, renewed);
     } finally { release(); }
@@ -11989,7 +12064,10 @@ agentTasks = await createAgentTasks({
     const lng = await ensureAgentLocale(owner);
     const name = [getBackend(target.backend)?.label ?? target.backend, target.model, target.endpointLabel ?? target.accountLabel].filter(Boolean).join(' · ');
     // i18n-dynamic: agent:delegation.notice
-    const prompt = agentT(lng, target.reason === 'auth' ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
+    const prompt = target.reason === 'idle'
+      // モデルの長さまで線を広げても圧縮が空回りする。切り替えではなく、依頼元が決めるべきこと（線の決め直し・やり方の見直し）を知らせる
+      ? agentT(lng, 'delegation.noticeLineStuck', { taskId: task.taskId, title: delegatedNoticeTitle(task), line: target.line, minutes: target.intervalMinutes })
+      : agentT(lng, target.reason === 'auth' ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
     const live = await noticeTarget(owner, task.actor ?? null);
     if (live) return steerNotice(live, owner, prompt, [], null, { redeliver });
     if (await noticeBlocked(owner)) return 'requeue';
@@ -13103,7 +13181,8 @@ async function beginTurn(ctx) {
 
 /**
  * ターンの自動圧縮の設定。Claude は窓、Codex と Grok は閾値（トークン数）を受け取る。
- * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
+ * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 定数の順
+ * （別のモデルの値は使わない。モデルで固定の部分が違い、小さい値を引くと圧縮が空回りする）。線を選んである子（人・依頼元・空回りの自動の広げ）はその線。
  * 使った閾値と内訳をタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）。
  * bot: 線（選んでいなければ BOT_CONTEXT_LIMIT_DEFAULT = 組み立て直しの位置 + 5 万。ターンの途中で育ちすぎたときの安全網）を、選んだ線と同じ経路で渡す
  */
@@ -13121,8 +13200,10 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
     return chosen;
   }
   turn.contextBaseKey = { cwd, model: model || '' };
-  // 委譲の子で線を選んであれば、固定の部分 + 空きの見積もりの代わりにその線を使う（記録は残さない）
-  if (chosen) {
+  // 委譲の子で線を選んであれば、固定の部分 + 空きの見積もりの代わりにその線を使う（記録は残さない）。
+  // 線がモデルの長さ以上（chosen が null = CLI の既定のままで足りる）でも見積もりへ戻らない。戻ると、空回りでモデルの長さまで広げた線が
+  // 「固定の部分 + 空き」へ縮んでしまう
+  if (line) {
     const changed = await agentTasks?.compaction(sessionId, null).catch(() => null);
     if (changed) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: changed });
     return chosen;
@@ -13134,6 +13215,82 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   const changed = await agentTasks?.compaction(sessionId, recorded).catch(() => null);
   if (changed) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: changed });
   return limitOf(plan);
+}
+
+/** 委譲の子の線の今の値。人か依頼元が選んだ線、無ければ前のターンに付けた閾値（行の compaction）。分からなければ null */
+async function childLineOf(sessionId, row = null) {
+  const chosen = (await store.get(sessionId).catch(() => null))?.contextLimit;
+  if (validContextLimit(chosen)) return chosen;
+  const threshold = row?.compaction?.threshold;
+  return Number.isFinite(threshold) ? threshold : null;
+}
+
+/** 子のモデルの長さ（トークン）。接続先の宣言 → エージェントの一覧 → 測った窓の順。分からなければ null */
+async function childModelTokens(backend, meta) {
+  const declared = meta.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
+  const listed = Number.isInteger(declared) && declared > 0 ? declared : await listedContextTokens(backend, meta.model, meta.cwd).catch(() => null);
+  const measured = meta.contextWindow?.windowTokens;
+  return [listed, measured].find(n => Number.isInteger(n) && n > 0) ?? null;
+}
+
+/**
+ * 委譲の子の自動圧縮の線を決める。空回りの自動の広げ（widenIdleLine）と、依頼元の pleiad_task_send の contextLimit が通る 1 つの入口。
+ * 会話の contextLimit に書く（人が委譲の画面で選ぶのと同じ値・同じ口 reserveTurnSettings）。
+ * 走っている CLI の窓は、SDK の applyFlagSettings でも変わらない（環境変数 CLAUDE_CODE_AUTO_COMPACT_WINDOW が優先され、起動時の設定だけが効く）ので、
+ * 走っているターンは止めて同じ会話で続ける（execute の続きのターン。設定を変えて止めたときと同じで、依頼元へ完了は返さない）。
+ * 返り: 'restart'（走っているターンを止めて続ける）| 'nextTurn'（走っているターンが無い・止められない。次のターンから）| 'unchanged'（同じ線）
+ */
+async function setChildLine(sessionId, line) {
+  const same = (await store.get(sessionId))?.contextLimit === line;
+  if (!same) await reserveTurnSettings({ sessionId, contextLimit: line });
+  const turn = runtime.turns.get(sessionId);
+  const execution = taskExecutions.get(sessionId);
+  if (same) return 'unchanged';
+  // 付け直したターン・外から起きたターン（restartable でない）、裏の作業だけを待つターン、圧縮そのもののターンは止めない
+  if (!turn || !execution?.restartable || turn.ac.signal.aborted || turn.outcome || turn.compactTrigger || turn.info.phase === 'waiting') return 'nextTurn';
+  execution.lineRestart = true;
+  await stopTurnForSettings(sessionId, turn, { wait: false });
+  return 'restart';
+}
+
+/**
+ * 委譲の子の圧縮が 1 回終わった（makeEmit）。回数・時間を台帳に足す。自動圧縮が、前の自動圧縮の終わりから COMPACT_IDLE_INTERVAL_MS 以内に
+ * また始まっていたら、圧縮しては戻る空回りなので線を広げる。依頼元は起こさない
+ */
+async function noteChildCompaction(sessionId, { startedAt, auto }) {
+  const endedAt = Date.now();
+  const noted = await agentTasks?.compacted(sessionId, { endedAt, ms: endedAt - startedAt, auto });
+  if (!noted) return;
+  emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: noted.taskId });
+  if (auto && noted.previousAutoEndAt != null && startedAt - noted.previousAutoEndAt < COMPACT_IDLE_INTERVAL_MS) await widenIdleLine(sessionId, noted.taskId, startedAt - noted.previousAutoEndAt);
+}
+
+/**
+ * 空回りの自動の広げ。線を「固定の部分 + 空き × 2」にし、続けて空回りするたびにもう 2 倍にする（モデルの長さまで）。
+ * 広げたことは依頼元の次の知らせに添える（起こさない）。モデルの長さまで広げても空回りするときだけ、依頼元を起こして知らせる
+ */
+async function widenIdleLine(sessionId, taskId, intervalMs) {
+  const backend = await resolveBackendForSession(sessionId);
+  const meta = await store.get(sessionId);
+  if (!backend?.capabilities?.autoCompactWindow || !meta?.delegation) return;
+  const row = agentTasks.get(taskId);
+  const line = await childLineOf(sessionId, row);
+  // 線を付けていない（自動圧縮がオフ）子は、空回りもしない
+  if (line == null) return;
+  const modelTokens = await childModelTokens(backend, meta);
+  const cap = effectiveContextLimit(CONTEXT_LIMIT_MAX, modelTokens);
+  const intervalMinutes = Math.round(intervalMs / 60_000);
+  if (line >= cap) {
+    if (await agentTasks.lineStuck(sessionId, { line, intervalMinutes })) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId });
+    return;
+  }
+  const own = meta.contextBase?.tokens;
+  const base = [row?.compaction?.base, own, contextBases.estimate({ cwd: meta.cwd, model: meta.model || '' })?.tokens].find(validContextBase) ?? DEFAULT_CONTEXT_BASE;
+  // 倍にした値は上限（cap）で丸めてから渡す（effectiveContextLimit は保存の上限を超えると null を返し、setChildLine に渡すと線が消える）
+  const next = widenedContextLimit({ line, base, headroom: compactionSettings.delegatedHeadroom, cap });
+  await agentTasks.lineWidened(sessionId, { from: line, to: next, intervalMinutes, atModelLength: next >= cap });
+  await setChildLine(sessionId, next);
+  emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId });
 }
 
 async function listedContextTokens(backend, model, cwd) {

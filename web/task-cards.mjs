@@ -50,22 +50,22 @@ export function staleTasks(rows, live = []) {
 // 会話番号と委譲番号はホスト内でだけ一意。監視・実行中の配信・表示用の行を同じ単位で分ける。
 export function createHostTaskIndexes(store, repaint, currentHostId = ownHostIdOrNull, noteSessionHost) {
   const indexes = new Map();
+  function remember(rows, hostId) {
+    if (hostId) for (const row of rows ?? []) {
+      if (row.sessionId && !row.host) noteSessionHost?.(row.sessionId, hostId);
+    }
+    return rows;
+  }
   function forHost(hostId = ownHostIdOrNull()) {
     if (!indexes.has(hostId)) {
-      const remember = rows => {
-        if (hostId) for (const row of rows ?? []) {
-          if (row.sessionId && !row.host) noteSessionHost?.(row.sessionId, hostId);
-        }
-        return rows;
-      };
       const index = createTaskIndex({
         taskTrees: (ids, options) => store.taskTrees(ids, { ...options, hostId }),
         taskPage: store.taskPage && ((ids, page) => store.taskPage(ids, page, { hostId }).then(result => {
-          for (const group of result?.groups ?? []) remember(group.rows);
+          for (const group of result?.groups ?? []) remember(group.rows, hostId);
           return result;
         })),
         taskOutlines: (ids, options) => store.taskOutlines(ids, { ...options, hostId }),
-        tasks: ids => store.tasks(ids, { hostId }).then(remember),
+        tasks: ids => store.tasks(ids, { hostId }).then(rows => remember(rows, hostId)),
         invalidateTaskTrees: item => store.invalidateTaskTrees(item, { hostId }),
       });
       if (repaint) index.subscribe(repaint);
@@ -76,7 +76,8 @@ export function createHostTaskIndexes(store, repaint, currentHostId = ownHostIdO
   return {
     forHost,
     forScope: scope => forHost(scope?.hostId ?? currentHostId()),
-    update: (rows, hostId) => forHost(hostId).update(rows),
+    // 詳細が届く前でも running の札から子を開けるよう、描画より先に接続先を覚える。
+    update: (rows, hostId = ownHostIdOrNull()) => forHost(hostId).update(remember(rows, hostId)),
     // 切断中に始まって終わった委譲は running に出ない。監視中だけ今読み直し、ほかは次に開くときに読む。
     reconnect(hostId) {
       const index = indexes.get(hostId);

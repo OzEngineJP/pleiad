@@ -66,7 +66,9 @@ function mount(start: string, pending?: string) {
 
 test('a database inserted in a page shows the table before title blur or a parent refresh', async () => {
   const main = mount('parent');
-  fireEvent.click(await screen.findByLabelText('workspacePages.editor.appendBlock'));
+  await screen.findAllByLabelText('workspacePages.editor.addBlock');
+  // the "+" at the end of the page (the ones before it belong to each block)
+  fireEvent.click(screen.getAllByLabelText('workspacePages.editor.addBlock').at(-1)!);
   fireEvent.click(await screen.findByText('workspacePages.database.title'));
   await vi.waitFor(() => expect(main.dataset.page).not.toBe('parent'));
   await within(main).findByRole('table');

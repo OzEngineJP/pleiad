@@ -199,7 +199,7 @@ export function compactionLine(compaction) {
   if (!Number.isFinite(compaction?.threshold) || !Number.isFinite(compaction.base) || !Number.isFinite(compaction.headroom)) return '';
   const k = n => `${Math.round(n / 1000)}k`;
   const value = t('routing.detail.compactionLine.value', { threshold: k(compaction.threshold), base: k(compaction.base), headroom: k(compaction.headroom) });
-  const source = ['own', 'same', 'recent', 'default'].includes(compaction.source) ? t(`routing.detail.compactionLine.${compaction.source}`) : '';
+  const source = ['own', 'same', 'default'].includes(compaction.source) ? t(`routing.detail.compactionLine.${compaction.source}`) : '';
   return source ? [value, source].join(t('routing.line.join')) : value;
 }
 

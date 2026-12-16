@@ -24,7 +24,7 @@
 .nt-dot .wp-icon{position:relative;z-index:1;width:12px;height:12px}
 
 .nt-body{margin-top:var(--sp-2);min-height:120px;border-radius:var(--r-m);background:var(--surface-1);padding:var(--sp-3) var(--sp-4) var(--sp-4);overflow:clip} /* clip: 録っている間のメモの欄を画面の下に留める（hidden だと sticky が効かない） */
-.nt-body:focus-visible{outline:2px solid var(--fill-primary);outline-offset:2px}
+.nt-body:focus-visible{outline:2px solid var(--fill-primary);outline-offset:-2px}
 .nt-empty{margin:0;color:var(--ink-weak)}
 
 /* できないとき（太字の一文と弱い理由。色は付けない） */
@@ -52,7 +52,7 @@
 .nt-mlist .nt-text{flex:1;min-width:0}
 .nt-at,button.nt-at{flex:none;min-width:3.6em;min-height:0;padding:0 var(--sp-1);margin-inline-start:calc(-1 * var(--sp-1));border-radius:var(--r-s);background:transparent;color:var(--ink-weak);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;text-align:start;line-height:inherit;cursor:pointer;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 button.nt-at:hover{background:var(--surface-sel);color:var(--ink)}
-button.nt-at:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+button.nt-at:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 button.nt-cite{display:inline-grid;place-items:center;min-width:1.45em;min-height:0;height:1.45em;margin-inline-start:3px;padding:0 3px;border-radius:var(--r-s);background:transparent;vertical-align:.32em;font-size:var(--fs-meta);font-weight:600;line-height:1;color:var(--ink-blue);font-variant-numeric:tabular-nums;cursor:pointer} /* allow-blue: 根拠の番号（リンクの青） */
 button.nt-cite:hover{background:var(--surface-sel)}
 button.nt-cite.nt-pen .wp-icon{width:.95em;height:.95em}
@@ -81,7 +81,7 @@ button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface
 .nt-mm>.nt-text{color:var(--ink-strong);font-weight:600;white-space:pre-wrap}
 textarea.nt-mt{display:block;width:100%;min-width:0;margin:0;padding:0;border:0;border-radius:0;outline:none;background:transparent;font:inherit;line-height:inherit;resize:none;overflow:hidden;field-sizing:content;cursor:text}
 .nt-mm:hover{background:var(--surface-sel)}
-.nt-mm:focus-within{background:var(--surface-paper);outline:2px solid var(--line-blue);outline-offset:-1px}
+.nt-mm:focus-within{background:var(--surface-paper);outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .nt-mm[data-done]>.nt-text{color:var(--ink-weak);text-decoration:line-through}
 .nt-mm[data-hit]{animation:nt-hit var(--dur-flash) var(--ease-out)}
 @keyframes nt-hit{0%,35%{background:var(--surface-sel)}100%{background:transparent}}
@@ -92,7 +92,7 @@ button.nt-del{align-self:start;margin-block:-1px;opacity:0}
 .nt-mm:is(:hover,:focus-within) .nt-del,button.nt-del:focus-visible{opacity:1}
 button.nt-del:hover{background:var(--surface-3);color:var(--ink)}
 button.nt-latest:hover{background:var(--surface-sel);color:var(--ink)}
-button.nt-del:focus-visible,button.nt-latest:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+button.nt-del:focus-visible,button.nt-latest:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 @media (hover:none){.nt-mm:hover:not(:focus-within){background:transparent}.nt-mm:hover:not(:focus-within) .nt-del{opacity:0}}
 @media (pointer:coarse){button.nt-del,button.nt-latest{width:36px;height:36px}}
 
@@ -102,7 +102,7 @@ button.nt-del:focus-visible,button.nt-latest:focus-visible{outline:2px solid var
 .wp-notetaker[data-phase="recording"] .nt-cmp{position:sticky;bottom:0;z-index:1}
 .nt-cmp[data-stuck]::before{content:"";position:absolute;inset-inline:0;bottom:100%;height:var(--sp-4);background:linear-gradient(to bottom,transparent,var(--surface-1));pointer-events:none}
 .nt-field{display:grid;grid-template-columns:3.2em 4.4em minmax(0,1fr) auto;align-items:center;gap:var(--sp-3);min-height:calc(var(--hit) + var(--sp-2));padding:var(--sp-1) var(--sp-2);margin-inline:calc(-1 * var(--sp-2));border-radius:var(--r-s);background:var(--surface-paper);cursor:text}
-.nt-field:focus-within{outline:2px solid var(--line-blue);outline-offset:-1px}
+.nt-field:focus-within{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .nt-field>.nt-ts{padding-top:0}
 .nt-field>.nt-mw{align-self:center;padding-top:0}
 input.nt-in{display:block;width:100%;min-width:0;padding:0;border:0;outline:none;background:transparent;font:inherit;color:var(--ink-strong);font-weight:600;text-overflow:ellipsis}

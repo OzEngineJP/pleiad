@@ -199,7 +199,8 @@ for (const tapping of [false, true]) {
       if (tapping) {
         const more = post.locator('.post-tool.more');
         // 作業履歴が届くと投稿の道具の帯ごと作り直される。要素を取ってから測るまでに外れると、位置は 0・不透明度は空になる。
-        // 要素の取得から測定までを 1 回の同期処理にし、測る瞬間に DOM にある帯だけを測る。作り直しの最中なら null を返して測り直す。
+        // 位置と不透明度は、要素の取得から測定までを 1 回の同期処理にし、測る瞬間に DOM にある帯だけを測る。作り直しの最中なら null を返して測り直す。
+        // 見えている道具の数は Playwright の :visible で数える。
         const measureTools = () => page.evaluate(sel => {
           const node = document.querySelector(sel);
           const button = node?.querySelector('.post-tool.more');
@@ -207,15 +208,14 @@ for (const tapping of [false, true]) {
           const bar = button?.closest('.post-tools');
           if (!node || !button || !when || !bar) return null;
           const rect = button.getBoundingClientRect();
-          const shown = (n: Element) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden'; };
           return {
             apart: rect.left > when.getBoundingClientRect().right,
             inside: rect.right <= 390,
-            shown: [...node.querySelectorAll('.post-tool')].filter(shown).length,
             opaque: Number(getComputedStyle(button).opacity) > 0 && Number(getComputedStyle(bar).opacity) > 0,
           };
         }, selector);
-        await expect.poll(measureTools, { timeout: 5000 }).toEqual({ apart: true, inside: true, shown: 1, opaque: true });
+        await expect.poll(measureTools, { timeout: 5000 }).toEqual({ apart: true, inside: true, opaque: true });
+        expect(await post.locator('.post-tool:visible').count()).toBe(1);
         await text.tap();
         expect(await background(target)).toBe(before);
         // メニューを開いている間は選択色が付く。閉じた後にタッチの色を残さない。
