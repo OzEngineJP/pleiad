@@ -122,5 +122,9 @@ export default async function (t) {
     offer.includes('case "/enable": PleiadShell.plus?.setEntrance(true)') && offer.includes('case "/disable": PleiadShell.plus?.setEntrance(false)'));
   const pkg = JSON.parse(read('mobile/package.json'));
   const spm = read('mobile/ios/App/CapApp-SPM/Package.swift');
-  t.ok('Capacitor の版が npm と SPM で一致する', pkg.dependencies['@capacitor/ios'] === pkg.dependencies['@capacitor/core'] && spm.includes(`exact: "${pkg.dependencies['@capacitor/ios']}"`));
+  t.ok('Capacitor 9 の SPM は npm の @capacitor/ios を symlink 経由で使い、Cordova を同梱しない',
+    pkg.dependencies['@capacitor/ios'] === pkg.dependencies['@capacitor/core']
+      && spm.includes('.package(name: "capacitor-ios", path: "symlinks/capacitor-ios")')
+      && spm.includes('.product(name: "Capacitor", package: "capacitor-ios")')
+      && !spm.includes('capacitor-swift-pm') && !spm.includes('Cordova'));
 }

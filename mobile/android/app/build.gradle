@@ -1,5 +1,12 @@
 apply plugin: 'com.android.application'
-apply plugin: 'org.jetbrains.kotlin.android'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def androidxWebkitVersion = rootProject.ext.androidxWebkitVersion
+def androidxActivityVersion = rootProject.ext.androidxActivityVersion
+def androidxBrowserVersion = rootProject.ext.androidxBrowserVersion
+def okhttpVersion = rootProject.ext.okhttpVersion
 
 // Pleiad: the release build's version comes from CI (-PpleiadVersionCode / -PpleiadVersionName, docs/android-releases.md).
 // Without it the name is mobile/package.json's version, so a local build is not taken for an older app (the api's
@@ -46,7 +53,6 @@ android {
     defaultConfig {
         applicationId "dev.pleiad.android"
         minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode pleiadVersionCode
         versionName pleiadVersionName
         aaptOptions {
@@ -75,16 +81,10 @@ android {
         }
         release {
             if (releaseSigned) signingConfig signingConfigs.release
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             buildConfigField 'String', 'PLUS_API', '"https://api.pleiad.dev"'
         }
-    }
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
 }
 
@@ -103,7 +103,6 @@ dependencies {
     // Pleiad Plus: the sign-in page opens in a Custom Tab
     implementation "androidx.browser:browser:$androidxBrowserVersion"
     implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
-    implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'

@@ -1,12 +1,17 @@
 package dev.pleiad.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.ValueCallback
 import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebChromeClient
 import com.getcapacitor.BridgeWebViewClient
@@ -24,6 +29,8 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PleiadRemotePlugin::class.java)
         registerPlugin(PleiadPlusPlugin::class.java)
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        ensureLocalNetworkAccess()
         keepFirstPageListeners()
         pickPhotosWithSystemPicker()
         takeOpenLink(intent)
@@ -54,6 +61,20 @@ class MainActivity : BridgeActivity() {
                 super.onPageStarted(view, url, favicon)
             }
         })
+    }
+
+    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /**
+     * Android 17 blocks local-network connections for apps targeting API 37 until this runtime permission is granted.
+     * Hosts paired on the same LAN are the shell's primary destination, so ask before the first page can open one.
+     */
+    private fun ensureLocalNetworkAccess() {
+        if (Build.VERSION.SDK_INT >= 37
+            && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askLocalNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
     }
 
     private var photoCallback: ValueCallback<Array<Uri>>? = null

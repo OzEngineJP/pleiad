@@ -5,12 +5,29 @@ import PleiadRemote
 
 /// 同梱の起動画面だけに Capacitor を渡す。ホストのページは別の WKWebView で開く。
 final class PleiadBridgeViewController: CAPBridgeViewController {
+    /// SwiftUI owns the window now; the one shell scene registers its bridge here so app-level callbacks can find it.
+    private(set) static weak var active: PleiadBridgeViewController?
+    private static var pendingNotification: (hostId: String, session: String)?
+
+    static func openNotification(hostId: String, session: String) {
+        if let active {
+            active.openNotification(hostId: hostId, session: session)
+        } else {
+            pendingNotification = (hostId, session)
+        }
+    }
+
     private(set) var hostWindow: HostViewController?
     private(set) var lastOpenedHost: (hostId: String, via: String)?
     /// 通知のタップの行き先（開いてからその会話を渡す）。窓の交代のあいだ覚えておく。
     private var notifyTarget: (hostId: String, session: String)?
 
     override func capacitorDidLoad() {
+        Self.active = self
+        if let pending = Self.pendingNotification {
+            Self.pendingNotification = nil
+            openNotification(hostId: pending.hostId, session: pending.session)
+        }
         bridge?.registerPluginInstance(PleiadRemotePlugin())
         bridge?.registerPluginInstance(PleiadPlusPlugin())
         bridge?.registerPluginInstance(QRScannerPlugin())
