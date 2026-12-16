@@ -3395,7 +3395,6 @@
   },
   "files": {
     "menu": {
-      "openInPreview": "プレビューで開く",
       "revealFile": "エクスプローラーで表示",
       "revealFolder": "エクスプローラーで開く",
       "revealFinder": "Finder で表示",
@@ -3407,7 +3406,6 @@
     },
     "actionsFor": "{{name}} の操作",
     "currentActions": "このファイルの操作",
-    "revealTitle": "この PC のエクスプローラーで、ファイルを選んだ状態で開きます",
     "toastClose": "閉じる",
     "copiedPath": "パスをコピーしました",
     "copiedRelative": "相対パスをコピーしました",
@@ -6606,5 +6604,102 @@
     "beta": "β版",
     "pre": "プレリリース",
     "rec": "おすすめ"
+  },
+  "preview": {
+    "stage": "{{name}} のプレビュー",
+    "tools": "ツール",
+    "toolMenu": "ツールと色",
+    "tool": {
+      "select": "選択",
+      "hand": "手",
+      "pencil": "えんぴつ",
+      "rect": "四角",
+      "comment": "コメント"
+    },
+    "withKey": "{{label}}（{{key}}）",
+    "color": "色",
+    "colorTitle": "色（{{name}}）",
+    "colorMenu": "色…",
+    "colors": {
+      "red": "赤",
+      "orange": "橙",
+      "yellow": "黄",
+      "green": "緑",
+      "blue": "青",
+      "purple": "紫",
+      "pink": "桃",
+      "ink": "黒"
+    },
+    "comments": {
+      "close": "コメントの一覧を閉じる",
+      "count_other": "コメントの一覧（{{count}} 件）",
+      "none": "コメントの一覧（まだありません）"
+    },
+    "ink": {
+      "show": "書き込みを表示",
+      "hide": "書き込みを隠す",
+      "none": "書き込みはまだありません"
+    },
+    "zoom": {
+      "level": "倍率",
+      "in": "拡大（+）",
+      "out": "縮小（−）",
+      "inItem": "拡大",
+      "outItem": "縮小",
+      "fit": "全体を表示（Shift+1）",
+      "fitItem": "全体を表示",
+      "actual": "100% で表示（Shift+0）"
+    },
+    "page": {
+      "label": "ページ"
+    },
+    "view": {
+      "label": "表示の切り替え",
+      "render": "表示",
+      "source": "ソース",
+      "split": "左右",
+      "table": "表",
+      "tree": "木",
+      "unified": "まとめて"
+    },
+    "copy": {
+      "source": "ソースをコピー",
+      "page": "このページをコピー",
+      "image": "画像をコピー"
+    },
+    "copied": "コピーしました",
+    "more": "その他",
+    "win": {
+      "label": "窓",
+      "popout": "窓で開く",
+      "panel": "右パネルに入れる",
+      "pin": "ピン",
+      "restore": "元の大きさに戻す",
+      "max": "最大化"
+    },
+    "menu": {
+      "copyImage": "画像としてコピー",
+      "saveImage": "画像として保存",
+      "withInk": "書き込みごと",
+      "copyFile": "元のファイルをコピー",
+      "openBrowser": "既定のブラウザーで開く",
+      "fileMenu": "ファイルの操作…"
+    },
+    "what": {
+      "page": "このページ",
+      "image": "画像"
+    },
+    "inkWord": "書き込み",
+    "toast": {
+      "inkShown": "書き込みを表示しました",
+      "copied": "{{what}}をコピーしました",
+      "copiedInk": "{{what}}を書き込みごとコピーしました",
+      "saved": "{{what}}を保存しました",
+      "savedInk": "{{what}}を書き込みごと保存しました",
+      "failed": "できませんでした",
+      "sourceCopied": "ソースをコピーしました",
+      "fileCopied": "元のファイルをコピーしました",
+      "pathCopied": "パスをコピーしました"
+    }
   }
 }

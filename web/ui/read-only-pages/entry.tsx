@@ -21,12 +21,14 @@ const activity = ['pointerdown', 'keydown', 'scroll', 'input', 'selectstart', 'c
 type Read = { revision: number; state: 'ready' | 'failed'; error?: unknown };
 type FileRead = { value: PageFile; revision: number };
 
-function FileSnapshot({ file, hidden, languageRevision, source, finish }: {
-  file: FileRead; hidden: boolean; languageRevision: number; source: boolean; finish: (file: FileRead, error?: unknown) => void;
+function FileSnapshot({ file, hidden, languageRevision, source, onSource, finish }: {
+  file: FileRead; hidden: boolean; languageRevision: number; source: boolean; onSource: (source: boolean) => void;
+  finish: (file: FileRead, error?: unknown) => void;
 }) {
   const complete = useCallback((error?: unknown) => finish(file, error), [file, finish]);
   return <div style={hidden ? { display:'none' } : { display:'contents' }}>
-    <FilePage key={languageRevision} file={file.value} attachment={page === 'attachment'} source={source} finish={complete} />
+    <FilePage key={languageRevision} file={file.value} attachment={page === 'attachment'} source={source} onSource={onSource}
+      finish={complete} />
   </div>;
 }
 
@@ -110,7 +112,7 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
       </Suspense>
         : file ? [shownFile, file === shownFile ? undefined : file].filter((value): value is FileRead => Boolean(value)).map(snapshot =>
           <FileSnapshot key={snapshot.revision} file={snapshot} languageRevision={languageRevision}
-            hidden={Boolean(shownFile && shownFile !== snapshot)} source={source} finish={finishFile} />)
+            hidden={Boolean(shownFile && shownFile !== snapshot)} source={source} onSource={setSource} finish={finishFile} />)
           : plugins ? <PluginList entries={plugins} /> : null
     )}
     {state === 'loading' && !displayed && page !== 'new' && page !== 'git' &&

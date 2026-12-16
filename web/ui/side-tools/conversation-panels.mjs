@@ -3,12 +3,10 @@ import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
 import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus, mountPanelHandoff } from '../../generated/react.mjs';
-import { notify, download } from '../../file-actions.mjs';
+import { notify } from '../../file-actions.mjs';
 import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
-import { copyText } from '../../code-copy.mjs';
-import { fileDownloadUrl } from '../../file-reference.mjs';
-import { hostDownloadUrl, hostMediaTarget, resolveHostMediaSrc } from '../../host-media.mjs';
+import { hostMediaTarget, resolveHostMediaSrc } from '../../host-media.mjs';
 import { askText } from '../../worktree-ui.mjs';
 import { randomId, el } from '../../dom.mjs';
 import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
@@ -16,9 +14,6 @@ import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
 import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
-
-// ほかのホストから取って保存した blob を放すまでの時間（保存が始まるまで持っておく）
-const DOWNLOAD_RELEASE_MS = 60_000;
 
 export function createConversationPanels(dependencies) {
   const {
@@ -182,29 +177,16 @@ export function createConversationPanels(dependencies) {
     // 描いた <img> が blob の URL を持つときは、元の URL（data-host-src）から読み直す
     const media = { hostId: origin?.dataset?.mediaHost ?? scope?.hostId ?? channel?.hostId ?? null, sessionId };
     const source = origin?.dataset?.hostSrc ?? src;
-    const name = (path ?? caption ?? "image").split(/[\\/]/).at(-1) || "image";
-    const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
-    const downloadable = absolute || /^data:image\//.test(src);
+    // 保存・コピーはプレビューが描いた画像から作る（書き込みを含めた PNG・元の画像）。scope は書き込みの下書きの置き場
     const show = shown => showImageLightbox({
-      src: shown, caption, path, origin, translate: t,
-      copyPath: button => copyText(button, path, t("files.menu.copyPath")),
+      src: shown, caption, path, origin, scope: sessionId ?? "",
       openPreview: () => panels.openFile({ path, line: null }, origin),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
       reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
       openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
-      download: downloadable ? () => downloadHostMedia(absolute ? fileDownloadUrl(path, sessionId) : src, name, media) : undefined,
     });
     if (!hostMediaTarget(source, media)) return show(src);
     resolveHostMediaSrc(source, media).then(show, () => notify(t('chat.attach.imageFailed')));
-  }
-
-  /** 保存。手元はこれまでどおり URL のまま、ほかのホストの会話のものはその口から取って保存する */
-  function downloadHostMedia(url, name, media) {
-    if (!hostMediaTarget(url, media)) return download(url, name);
-    return hostDownloadUrl(url, media).then(
-      ({ url: blobUrl, release }) => { download(blobUrl, name); setTimeout(release, DOWNLOAD_RELEASE_MS); },
-      () => notify(t('chat.attach.imageFailed')),
-    );
   }
 
   // タイトル行の入口と、共通読み込みの会話に残る一行。

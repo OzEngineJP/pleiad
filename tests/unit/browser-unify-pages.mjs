@@ -111,7 +111,7 @@ export default async function(t) {
     tabs.view(tab, 'preview');
     assert.equal(new URL(tab.url).searchParams.get('view'), null); assert.equal(tab.reload, 2);
     t.ok('HTML のプレビュー/原文は ?view= の張り直し（N3）', hasFileViews(tab) && true);
-    t.ok('原文を出せるのは HTML と、md・csv などのファイルだけ', hasFileViews({ page:{ kind:'file', path:'D:/w/a.md' } }) && hasFileViews({ page:{ kind:'file', path:'D:/w/a.html' } }) && !hasFileViews({ page:{ kind:'file', path:'D:/w/a.png' } }) && !hasFileViews({ page:{ kind:'dir' } }));
+    t.ok('アドレスバーで原文を出せるのは HTML のページだけ（ファイルはプレビューの見出しで切り替える）', !hasFileViews({ page:{ kind:'file', path:'D:/w/a.md' } }) && !hasFileViews({ page:{ kind:'file', path:'D:/w/a.html' } }) && !hasFileViews({ page:{ kind:'file', path:'D:/w/a.png' } }) && !hasFileViews({ page:{ kind:'dir' } }));
   }
 
   // ---- page:changed / page:moved ----
