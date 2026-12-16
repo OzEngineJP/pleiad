@@ -92,6 +92,16 @@ export default async function (t) {
         && same(extractSuiteTraits("export const traits = ['snapshot'];\nconst x = 1;"), ["snapshot"])
         && same(extractSuiteTraits("import { bootDesktop } from '../lib/desktop-boot.mjs';\nconst s = 'x.snap" + ".json';"), ["desktop-main", "snapshot"])
         && same(extractSuiteTraits("code: 'CALL_UPDATE_REQUIRED'; import('../../web/generated/store.mjs'); const m = 'snapshot of x';"), []));
+      t.ok("extractSuiteTraits: lint は、lint-*.mjs から selftest を import する suite（tests/・scripts/ のどちらも・複数行も）。部品だけ借りる suite・動的 import・コメント・無関係は拾わない",
+        same(extractSuiteTraits("import { lintRepo, selftest } from '../lint-agents.mjs';"), ["lint"])
+        && same(extractSuiteTraits("import { lintTree, selftest } from '../../scripts/lint-doc-refs.mjs';"), ["lint"])
+        && same(extractSuiteTraits('import { lintRepo, selftest } from "../lint-i18n.mjs";'), ["lint"])
+        && same(extractSuiteTraits("import {\n  lintRepo,\n  selftest,\n} from '../lint-motion.mjs';"), ["lint"])
+        && same(extractSuiteTraits("export const traits = ['lint'];\nconst x = 1;"), ["lint"])
+        && same(extractSuiteTraits("import { readFiles } from '../lint-design.mjs';"), [])
+        && same(extractSuiteTraits("import { checkPages } from '../../scripts/lint-legal-pages.mjs';"), [])
+        && same(extractSuiteTraits("// import { selftest } from '../lint-agents.mjs';\nconst m = await import('../lint-agents.mjs');"), [])
+        && same(extractSuiteTraits("import { selftest } from '../lib/selftest-helper.mjs';"), []));
       t.ok("parseArgs: --also は 1 回だけ・知っている性質だけ（カンマ区切りで複数・重ねは 1 つ・空の要素は断る）",
         same(parseArgs(["--also", "desktop-main"]).also, ["desktop-main"])
         && same(parseArgs(["--also", "desktop-main,snapshot"]).also, ["desktop-main", "snapshot"])
@@ -221,6 +231,22 @@ export default async function (t) {
           && s.doc.suites.every((y) => plain[i].doc.suites.some((x) => x.name === y.name) || snapNames.includes(y.name))));
       const badAlso = await spawnNode([RUN, "--list", "--shard", "1/6", "--also", "desktop-main,no-such-trait"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("--also に知らない性質が 1 つでも混じると 2", badAlso.code === 2, String(badAlso.code));
+      // lint: リポジトリのコードを静的に検べる lint の suite（基準つきのラチェットを含む。#1287 の id の直書きが全体試験で初めて落ちた）
+      const lintNames = names.filter((n) => extractSuiteTraits(srcOf(n)).includes("lint"));
+      t.ok("lint の性質: エージェントの種類・翻訳・設計・待ちの文言など、静的に検べる lint の suite が入る",
+        ["agents-lint", "i18n-lint", "design-lint", "wait-text-lint", "child-process-lint", "data-paths-lint", "magic-numbers-lint"].every((n) => lintNames.includes(n)), lintNames.join(","));
+      t.ok("lint の性質: lint の部品だけ借りる suite・一時の git で台帳の道具を動かす suite・無関係の suite は入らない",
+        ["source-read-guard", "win-system-tools", "decision-ledger", "runner-contract", "markdown-xss"].every((n) => !lintNames.includes(n)), lintNames.join(","));
+      const withLint = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => list(["--shard", `${k}/6`, "--also", "desktop-main,snapshot,lint"])));
+      t.ok("--also desktop-main,snapshot,lint: どの shard でも、3 つの性質の suite が全部入り、同じ suite が 2 回入らない。足すのは 3 つの性質の suite だけ",
+        withLint.every((s, i) => s.code === 0 && [...traitNames, ...snapNames, ...lintNames].every((n) => s.doc.suites.some((x) => x.name === n))
+          && new Set(s.doc.suites.map((x) => x.name)).size === s.doc.suites.length
+          && plain[i].doc.suites.every((x) => s.doc.suites.some((y) => y.name === x.name))
+          && s.doc.suites.every((y) => plain[i].doc.suites.some((x) => x.name === y.name) || [...traitNames, ...snapNames, ...lintNames].includes(y.name))));
+      const lintOnly = await list(["--shard", "1/6", "--also", "lint"]);
+      t.ok("--also lint だけなら、desktop-main・snapshot の suite は足さない（lint の suite か、元の shard の suite だけ）",
+        lintOnly.code === 0 && lintNames.every((n) => lintOnly.doc.suites.some((x) => x.name === n))
+          && lintOnly.doc.suites.every((y) => plain[0].doc.suites.some((x) => x.name === y.name) || lintNames.includes(y.name)));
       for (const group of ["ui", "pr"]) {
         const covered = ["react-ui-lint", "react-stage1-sync"];
         if (group === "pr") covered.push("wait-text-lint", "data-writes");
