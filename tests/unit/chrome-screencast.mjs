@@ -21,6 +21,12 @@ async function until(check, ms = 3000) {
   return true;
 }
 
+/** 操作を始める前の通知の数（from）以降に届いた、いちばん新しい state が条件を満たすか（過去の通知や、途中の別の state では通さない） */
+function latestStateSince(messages, from, check) {
+  const last = messages.slice(from).filter(m => m.type === 'state').at(-1);
+  return last !== undefined && check(last.state);
+}
+
 function agent(url) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
@@ -362,10 +368,11 @@ async function scenarios(t) {
       await x.hub.watch(x.client, 's1', size);
       t.ok('固定しない間は、エージェントが最後に触れたタブ（新しい窓）を映す', await until(() => x.fake.screencasting(second) && !x.fake.screencasting(x.tab)));
 
+      const beforePin = x.messages.length;   // 固定する前までの通知では通さない
       const pinned = await x.bridge.request('pin', 's1', { windowId: w1 });
       t.ok('固定すると、そのウィンドウのタブへ付け替わる。state と応答に pinnedWindowId が載る',
-        pinned.pinnedWindowId === w1 && await until(() => x.fake.screencasting(x.tab) && !x.fake.screencasting(second))
-        && x.messages.some(m => m.type === 'state' && m.state.pinnedWindowId === w1 && m.state.tabId === x.tab) && x.bridge.pinned('s1') === w1, JSON.stringify(pinned));
+        pinned.pinnedWindowId === w1 && await until(() => x.fake.screencasting(x.tab) && !x.fake.screencasting(second) && x.bridge.pinned('s1') === w1
+          && latestStateSince(x.messages, beforePin, s => s.pinnedWindowId === w1 && s.tabId === x.tab)), JSON.stringify(pinned));
       t.ok('固定の変化を onPin で知らせる', JSON.stringify(pins) === JSON.stringify([['s1', w1]]), JSON.stringify(pins));
 
       await x.a.cmd('Runtime.evaluate', { expression: '1' }, sidSecond);   // エージェントが別のウィンドウへ移る
@@ -444,9 +451,8 @@ async function scenarios(t) {
       const beforeClose = x.messages.length;   // 閉じる前までの通知（固定中の state など）では通さない
       x.fake.closeTab(google);
       t.ok('自動で移ったタブが閉じたら、その前（エージェントを追う）へ戻る',
-        await until(() => x.fake.screencasting(x.tab) && x.bridge.pinned('s1') === null)
-        && await until(() => x.messages.slice(beforeClose).some(m => m.type === 'state' && m.state.tabId === x.tab && m.state.pinnedTabId === null && m.state.pinnedWindowId === null)),   // 閉じた後に届いた、追う側へ戻った state まで待つ
-        JSON.stringify(x.messages.slice(beforeClose).filter(m => m.type === 'state').map(m => m.state)));
+        await until(() => x.fake.screencasting(x.tab) && x.bridge.pinned('s1') === null
+          && latestStateSince(x.messages, beforeClose, s => s.tabId === x.tab && s.pinnedTabId === null && s.pinnedWindowId === null)));   // 閉じた後のいちばん新しい state が、追う側へ戻ったものになるまで
 
       // AI に戻した後は、開いたタブへ移らない
       x.r.relay.unify.tabHolder.releaseAll('s1');
