@@ -8,6 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const WORKFLOW_PATH = '.github/workflows/evaluation-release.yml';
+// main に入った後の全統合試験も、実行機が取れなかっただけの失敗はやり直す（取れないまま赤で残ると、その版から β を出せない）
+export const MAIN_INTEGRATION_PATH = '.github/workflows/main-integration.yml';
 export const MAX_RUN_ATTEMPTS = 3;
 export const RUNNER_ACQUISITION_MESSAGE = 'The job was not acquired by Runner of type hosted even after multiple attempts';
 export const OPERATION_CANCELLED_MESSAGE = 'The operation was canceled.';
@@ -31,7 +33,7 @@ function sameRepo(run, repo) {
 /** workflow_run(completed) で届いた run。自動でやり直してよい対象かを、API を読む前に確かめる。 */
 export function retryTarget(run, repo) {
   if (!run || !Number.isSafeInteger(run.id) || run.id <= 0) return { ok: false, reason: 'run-id' };
-  if (run.path !== WORKFLOW_PATH) return { ok: false, reason: 'workflow-path' };
+  if (run.path !== WORKFLOW_PATH && run.path !== MAIN_INTEGRATION_PATH) return { ok: false, reason: 'workflow-path' };
   if (run.event !== 'workflow_dispatch' && run.event !== 'push') return { ok: false, reason: `event:${oneLine(run.event)}` };
   if (!SHA.test(run.head_sha ?? '')) return { ok: false, reason: 'run-sha' };
   if (!Number.isSafeInteger(run.workflow_id) || run.workflow_id <= 0) return { ok: false, reason: 'workflow-id' };
