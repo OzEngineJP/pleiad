@@ -664,6 +664,7 @@ import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream
 import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, turnContextEnvelope, isInternalConversationMeta, isChannelThreadConversation } from './channels/types.mjs';
 import { executionBudget, budgetLine, elapsedLine } from './execution-budget.mjs';
 import { textForTitleModel } from './prompt-title.mjs';
+import { TITLE_SCHEMA, parseTitleReply } from './title-pick.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
 import { conversationBackend, nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
@@ -7443,7 +7444,9 @@ async function suggestWritableTitleOf(args) {
     const out = await internalCalls.call({ kind: 'title', backend, prompt: prompt + NL + NL + gist, locale: lng,
       ...backend.internalCallSettings?.(saved),
       endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''),
-      billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { bot: Boolean(saved.bot), internal: true, purpose: 'title' }) });
+      billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { bot: Boolean(saved.bot), internal: true, purpose: 'title' }),
+      // 構造化出力を持つバックエンド（Claude）は {title} の JSON で返す。持たないものは文の指示のまま受け、下の整形で題の行を選ぶ
+      schema: TITLE_SCHEMA });
     if (out?.aborted) throw new Error('aborted');
     title = String(out?.text ?? "");
   } catch (err) {
@@ -7452,8 +7455,8 @@ async function suggestWritableTitleOf(args) {
     throw new Error(t('title.failed', { error: redactSecret(err?.message ?? err, endpoint?.key) }));
   }
 
-  // 前後の記号を落とす。モデルが鉤括弧やクオートで包むことがある
-  title = title.trim().split(NL)[0].replace(/^["'「『]|["'」』。]$/g, "").trim().slice(0, 60);
+  // JSON なら title を、文なら前置き・見出し・注釈の行を外した題の行を選ぶ（前後の鉤括弧・クオートも落とす。core/title-pick.mjs）
+  title = parseTitleReply(title);
   if (!title) throw new Error(t('title.empty'));
   return { title };
 }
