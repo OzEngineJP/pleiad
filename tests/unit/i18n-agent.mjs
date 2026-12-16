@@ -32,7 +32,7 @@ export default async function (t) {
   // ---- pleiad_agents の instructions とツールの説明
   const en = agentInstructions("en"), ja = agentInstructions("ja");
   t.ok("en の instructions は英語の文", en.startsWith("Pleiad delegation tools (pleiad_agents MCP): use pleiad_delegate to create a Pleiad-managed child conversation.")
-    && en.endsWith("so pass the necessary context explicitly in the task.") && !JP.test(en), en.slice(0, 80));
+    && en.endsWith("A short check can be done by the parent itself.") && !en.includes("native subagent") && en.includes("neither required nor forbidden") && !JP.test(en), en.slice(0, 80));
   t.ok("ja の instructions は日本語で、ツール名・ID の形は訳さない", ja.startsWith("Pleiad の委譲ツール（pleiad_agents MCP）") && ["pleiad_delegate", "pleiad_task_*", "pleiad-task-", "ply-task-"].every(s => ja.includes(s)), ja.slice(0, 80));
   const toolsEn = agentTools("en"), toolsJa = agentTools("ja");
   // 引数の description は会話の言語で書く。名前・型・必須・enum は言語に依らない
