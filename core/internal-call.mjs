@@ -14,15 +14,14 @@ import { openData } from './data-schema.mjs';
 import { memoryStateTable } from './db.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { agentT } from './i18n.mjs';
+import { INTERNAL_TIMEOUT_MS, ABORT_GRACE_MS } from './execution-limits.mjs';
 
 export const INTERNAL_UNAVAILABLE = 'INTERNAL_UNAVAILABLE';
 export const JOURNAL_KIND = 'internal.calls';
 const JOURNAL_KEEP = 100;
 const ERROR_MAX = 300;
-/** 1 呼出しの上限（SDK/RPC の待ちを含む全体）。内部呼出しがどこかで止まったままにならないための有限の境界 */
-export const INTERNAL_TIMEOUT_MS = 10 * 60_000;
-/** 中断した後、部分的な使用量を拾うためにだけ待つ猶予。全体の上限（timeoutMs）に足しても有限のまま */
-export const ABORT_GRACE_MS = 2_000;
+// 1 呼出しの上限（INTERNAL_TIMEOUT_MS）と、中断後に使用量を拾う猶予（ABORT_GRACE_MS）は core/execution-limits.mjs の台帳
+export { INTERNAL_TIMEOUT_MS, ABORT_GRACE_MS };
 const ABORTED = Symbol('aborted');
 
 /** 分離できないバックエンドへの呼出しを拒否する印。呼び出し側は code で見分けて理由を設定面へ出す */

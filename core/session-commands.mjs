@@ -13,8 +13,10 @@
 import { redactForPeer } from './redact.mjs';
 import { isShellToolCall } from './shell-tools.mjs';
 import { commandKey, isWaitingCommand } from './task-commands.mjs';
+import { SESSION_COMMAND_MINUTES } from './execution-limits.mjs';
 
-export const SESSION_COMMAND_MINUTES = 5;
+// 通知までの分（SESSION_COMMAND_MINUTES）は core/execution-limits.mjs の台帳
+export { SESSION_COMMAND_MINUTES };
 /** 知らせを渡そうとしてから、受け取られないまま人へ知らせるまで */
 export const FALLBACK_MS = 3 * 60_000;
 const NOTICED_MAX = 50;
