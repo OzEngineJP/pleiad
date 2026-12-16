@@ -99,8 +99,8 @@ function fakeAsc(initial) {
       return send(200, { data: state.apps.filter((a) => a.bundleId.startsWith(prefix)).map((a) => ({ type: 'apps', id: a.id, attributes: { bundleId: a.bundleId } })) });
     }
     let match = url.pathname.match(/^\/v1\/apps\/([^/]+)\/buildUploads$/);
+    if (req.method === 'GET' && match) reads.push({ path: url.pathname, params: Object.fromEntries(url.searchParams) });
     if (req.method === 'GET' && match && state.buildUploads) {
-      reads.push({ path: url.pathname, params: Object.fromEntries(url.searchParams) });
       const platform = url.searchParams.get('filter[platform]');
       const uploads = state.buildUploads.filter((u) => u.appId === match[1] && (!platform || platform === 'IOS'))
         .sort((a, b) => Date.parse(b.uploadedDate ?? b.createdDate) - Date.parse(a.uploadedDate ?? a.createdDate))
@@ -401,8 +401,11 @@ export default async function (t) {
 
     // submit は buildUploads を読まない（権限・経路は変えない）
     {
-      const { result, fake } = await runCase(baseState(), args(['--whats-new-file', notesFile]), key);
+      // 偽物が buildUploads を返せる状態にし、読まれた記録は応答の有無に関わらず残るので、誤って GET すれば検出できる
+      const { result, fake } = await runCase({ ...baseState(), buildUploads: [] }, args(['--whats-new-file', notesFile]), key);
       t.ok('submit は buildUploads を読まない', result.code === 0 && !fake.reads.some((r) => r.path.endsWith('/buildUploads')), JSON.stringify(result));
+      const control = await runCase({ ...baseState(), buildUploads: [] }, statusArgs, key);
+      t.ok('（対照）同じ偽物で status は buildUploads を読んだと記録される', control.fake.reads.some((r) => r.path === '/v1/apps/app-1/buildUploads'));
     }
 
     // 版が無い: 作り、reviewDetail を写し、whatsNew を入れ、ビルドを付けて出す
