@@ -15,6 +15,8 @@ const hostEntries = {
   'client-conversation': 'web/ui/data/client-conversation.mjs',
   store: 'web/ui/data/ui-store.mjs',
   query: 'web/ui/data/query-engine.mjs',
+  // プレビューの OS の窓（web/preview-window.html）。窓の分だけの小さい束で、react.mjs の全体は読まない
+  'preview-window': 'web/ui/data/preview-window-mount.mjs',
 };
 
 export default defineConfig(({ mode }) => {

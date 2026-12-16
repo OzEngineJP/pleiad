@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { windowTab, popupUrl, createWindowPage, createPanelWindows, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+
+export const name = 'panel-windows';
+export const title = '右パネルと窓: 窓へ渡せるタブの選別・popup の URL';
+export default async function(t) {
+  const label = tab => tab.title;
+  // 端末内のページだけ窓へ渡せる。映像（chromeId）・リモートでない・URL なしは渡せない
+  assert.deepEqual(windowTab({ local: true, url: '/files/a.html', title: 'A', sessionId: 's1' }, label), { url: '/files/a.html', title: 'A', sessionId: 's1' });
+  assert.equal(windowTab({ local: true, url: '/x', title: '' }, label).sessionId, null);
+  assert.equal(windowTab({ local: true, url: '/x', chromeId: 'c', title: 'x' }, label), null, '中継の無い窓（ブラウザー版）へ映像のタブは持ち出せない');
+  assert.equal(windowTab({ local: false, url: '/x', title: 'x' }, label), null);
+  assert.equal(windowTab({ local: true, url: '', title: 'x' }, label), null);
+  assert.equal(windowTab(null, label), null);
+  t.ok('窓へ渡せるタブを選ぶ', true);
+
+  // PC 版（中継がある）: AI のブラウザーの映像のタブは kind: 'chrome' で渡す。会話とタブの印が無ければ渡さない
+  const chrome = { chrome: true, sessionId: 's9' };
+  assert.deepEqual(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label, chrome),
+    { kind: 'chrome', url: 'https://example.com/', title: 'Ex', sessionId: 's1', target: 't1' });
+  assert.equal(windowTab({ local: true, mode: 'chrome', chromeId: 'c7', url: '/x', title: 'X' }, label, chrome).target, 'c7', '端末内のページを映像で見ているタブも映像として渡す');
+  assert.equal(windowTab({ local: true, mode: 'chrome', chromeId: 'c7', url: '/x', title: 'X' }, label, chrome).sessionId, 's9', '会話はタブに無ければ今の会話');
+  assert.equal(windowTab({ local: false, url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label, chrome), null, 'タブの印が無い映像は渡さない');
+  assert.equal(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex' }, label, { chrome: true }), null, '会話の分からない映像は渡さない');
+  assert.equal(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label), null, '中継が無ければ映像は渡さない');
+  t.ok('PC 版では AI のブラウザーの映像を窓のタブ（chrome）として渡す', true);
+
+  // popup の URL: タブは query の JSON で、窓は 1 枚
+  const tabs = [{ url: '/files/a.html', title: '日本語 & "引用"', sessionId: null }];
+  const href = popupUrl(tabs, 'http://127.0.0.1:9999');
+  const url = new URL(href);
+  assert.equal(url.pathname, '/preview-window.html');
+  assert.deepEqual(JSON.parse(url.searchParams.get('tabs')), tabs, 'JSON のまま往復する');
+  assert.equal(url.searchParams.get('ports'), null, 'ポートが無ければ載せない');
+  assert.equal(new URL(popupUrl(tabs, 'http://127.0.0.1:9999', [7520])).searchParams.get('ports'), '7520', '隔離のリスナーのポートを載せる');
+  assert.equal(PREVIEW_CHANNEL, 'pleiad.preview');
+  t.ok('popup の URL にタブを載せて読み戻せる', true);
+
+  // ---- 窓の中のページの頼み: 検査を通ったものだけ、右パネルと同じ処理へ入る ----
+  const calls = [], sent = [];
+  const windowPage = createWindowPage({
+    pageRequest: async (request, scope) => {
+      calls.push({ request, scope });
+      if (request.type === 'file-menu') scope.menu(request.x, request.y, [{ label: '開く', onClick: () => calls.push('picked') }, { sep: true }, { label: '別' }]);
+      if (request.type === 'worktree' && request.action === 'boom') throw new Error('だめ');
+      return { done: true };
+    },
+  });
+  const respond = m => sent.push(m);
+  const ask = (request, extra = {}) => windowPage({ kind: 'request', tabId: 'tab1', sessionId: 's1', request: { sessionId: 's1', ...request }, ...extra }, 'win1', respond);
+  await ask({ type: 'jump', event: { file: 'a' } });
+  assert.equal(calls.length, 1, '窓のページの頼みが主の処理へ届く');
+  assert.deepEqual(calls[0].scope.sessionId, 's1'); assert.equal(calls[0].scope.targetId, 'tab1');
+  assert.equal(sent.length, 0, 'requestId が無ければ返事は返さない');
+  await ask({ type: 'worktree', action: 'keep', id: 'w', requestId: 'r1' });
+  assert.deepEqual(sent.at(-1), { kind: 'reply', tabId: 'tab1', requestId: 'r1', ok: true, result: { done: true } }, 'requestId の返事は窓へ');
+  await ask({ type: 'worktree', action: 'boom', requestId: 'r2' });
+  assert.equal(sent.at(-1).ok, false); assert.equal(sent.at(-1).error, 'だめ');
+  // 形が壊れた頼みは捨てる
+  const before = calls.length;
+  await ask({ type: 'nothing' });                                              // 知らない種類
+  await ask({ type: 'use-file' });                                             // path が無い
+  await ask({ type: 'file-menu', kind: 'file', path: '/a', x: 'a', y: 1 });    // 座標が数でない
+  await windowPage({ kind: 'request', tabId: 't', sessionId: 's1', request: { type: 'jump', sessionId: 'other' } }, 'win1', respond);   // 会話が違う
+  await windowPage({ kind: 'request', tabId: 't', request: { type: 'jump', sessionId: 's1' } }, 'win1', respond);                        // 会話の印なし
+  await windowPage({ kind: 'bogus' }, 'win1', respond); await windowPage(null, 'win1', respond); await windowPage('x', 'win1', respond);
+  assert.equal(calls.length, before, '壊れた頼みは処理に届かない');
+  // file-menu: メニューは窓へ出す。選ぶと元の onClick が走る。ほかの窓の選択は受けない
+  await ask({ type: 'file-menu', kind: 'file', path: '/a', x: 10, y: 20 });
+  const menu = sent.at(-1);
+  assert.equal(menu.kind, 'menu'); assert.deepEqual(menu.items, [{ label: '開く' }, { sep: true }, { label: '別' }]);
+  await windowPage({ kind: 'menu-pick', menuId: menu.menuId, index: 0 }, 'other-win', respond);
+  assert.ok(!calls.includes('picked'), '別の窓からの選択は無効');
+  await windowPage({ kind: 'menu-pick', menuId: menu.menuId, index: 0 }, 'win1', respond);
+  assert.ok(!calls.includes('picked'), '別の窓が触ったメニューは消える');
+  await ask({ type: 'file-menu', kind: 'file', path: '/a', x: 10, y: 20 });
+  const menu2 = sent.at(-1);
+  await windowPage({ kind: 'menu-pick', menuId: menu2.menuId, index: 1 }, 'win1', respond);
+  assert.ok(!calls.includes('picked'), '区切りは選べない');
+  await ask({ type: 'file-menu', kind: 'file', path: '/a', x: 10, y: 20 });
+  await windowPage({ kind: 'menu-pick', menuId: sent.at(-1).menuId, index: 0 }, 'win1', respond);
+  assert.ok(calls.includes('picked'), '選ぶと元の処理が走る');
+  t.ok('窓の中のページの頼み: 検査・返事・メニューの経路', true);
+
+  // ---- つなぎ先の画面（リモート）: 窓は開けない。押しても何も起きないことは無く、理由が出る ----
+  const fakeEl = () => ({ classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {}, dataset: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: v }; }, append() {}, addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({ width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 }) });
+  const savedDocument = globalThis.document;
+  const savedWindow = globalThis.window;
+  globalThis.document = { createElement: fakeEl, createElementNS: fakeEl };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    const make = (hostExtra, notes, extra = {}) => createPanelWindows({
+      strip: fakeEl(), tabs: () => [], current: () => ({ local: true, url: '/files/a.html', title: 'a', targetId: 1 }), label: tab => tab.title,
+      release: async () => {}, receive: async () => {}, notify: text => notes.push(text),
+      host: { screenX: 0, screenY: 0, addEventListener() {}, removeEventListener() {}, open: () => { throw new Error('remote screens must not call window.open'); }, ...hostExtra }, ...extra,
+    });
+    for (const hostExtra of [{ plyRemote: {} }, { pleiadRemote: {} }]) {
+      const notes = [];
+      const panel = make(hostExtra, notes);
+      assert.equal(panel.available(), false, '窓は開けない');
+      assert.equal(panel.button.attrs['aria-disabled'], 'true'); assert.match(panel.button.title, /openWindowRemote|開けません|can't be opened/);
+      assert.equal(await panel.openCurrent(), false);
+      assert.equal(notes.length, 1, '押すと理由が出る（何も起きない押下は無い）');
+      assert.match(notes[0], /openWindowRemote|開けません|can't be opened/);
+      panel.dispose();
+    }
+    // ふつうのブラウザー版: 映像のタブは窓へ出せないが、押せば理由が出る。popup が許可されなければ案内が出る
+    const notes = [];
+    let opened = 0;
+    const panel = make({ open: () => { opened++; return null; } }, notes);
+    assert.equal(panel.available(), true); assert.equal(panel.button.attrs['aria-disabled'], undefined);
+    assert.equal(await panel.openCurrent(), false); assert.equal(opened, 1); assert.equal(notes.length, 1, 'popup が塞がれていれば案内');
+    const chrome = [];
+    const video = make({ open: () => { throw new Error('no popup for video tabs'); } }, chrome, { current: () => ({ local: true, chromeId: 'c', url: '/x', title: 'v', targetId: 2 }) });
+    assert.equal(await video.openCurrent(), false); assert.equal(chrome.length, 1, '映像のタブは窓に出せない案内が出る');
+    assert.match(chrome[0], /openWindowVideo|窓に出せません|can't be moved/);
+    // PC で main が断ったとき（null）も、案内が出る
+    const failedNotes = [];
+    const desktop = make({ pleiadDesktop: { previewWindows: { open: async () => null, onReceive() {}, onPanelHot() {}, onPageRequest() {}, panelStrip() {}, panelDrag() {}, panelDrop() {} } } }, failedNotes);
+    assert.equal(await desktop.openCurrent(), false); assert.equal(failedNotes.length, 1, 'PC で窓を開けなかったときも案内が出る');
+    panel.dispose(); video.dispose(); desktop.dispose();
+  } finally { globalThis.document = savedDocument; globalThis.window = savedWindow; }
+  t.ok('リモートの画面では窓へ出さず理由を示す・押して何も起きないことが無い', true);
+}

@@ -5,6 +5,11 @@ export function TabList(props: Omit<ComponentProps<'div'>, 'role'>) {
   return <div {...props} role="tablist" />;
 }
 
+// ボタンでない中身（閉じるボタンなど）を持つタブ。role だけをここで固定する。
+export function Tab(props: Omit<ComponentProps<'div'>, 'role'>) {
+  return <div {...props} role="tab" />;
+}
+
 export function TabPanel({ as: Tag = 'div', ...props }: Omit<ComponentProps<'div'>, 'role'> & { as?: 'div' | 'section' }) {
   return <Tag {...props} role="tabpanel" />;
 }

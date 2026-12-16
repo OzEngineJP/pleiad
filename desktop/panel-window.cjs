@@ -31,53 +31,5 @@ function placement(parent, screen, saved) {
   };
 }
 
-function attachPanelWindow(main, { screen, file, titleBar, origin, external, log }) {
-  const fs = require('node:fs');
-  let panel, openingBounds, hidden = false;
-  const url = () => origin() + '/side-panel.html';
-  const outside = ({ url }) => { external(url); return { action: 'deny' }; };
-  main.webContents.setWindowOpenHandler(details => {
-    if (details.url !== url() || details.frameName !== 'pleiad-side-panel') return outside(details);
-    if (panel) { panel.focus(); return { action: 'deny' }; }
-    let saved;
-    try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); }
-    catch (error) { if (error.code !== 'ENOENT') log('Invalid panel position'); }
-    openingBounds = placement(main.getBounds(), screen, saved);
-    return { action: 'allow', outlivesOpener: true, overrideBrowserWindowOptions: {
-      ...openingBounds, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-      ...titleBar(42), autoHideMenuBar: true,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-    } };
-  });
-  main.webContents.on('did-create-window', child => {
-    panel = child;
-    // window.open の寸法に枠が加算されても、保存した外枠の寸法に合わせる。
-    child.setBounds(openingBounds);
-    // 拡大率による丸めで寸法がずれる場合は、実測した分だけ補正する。
-    const actual = child.getNormalBounds();
-    const { width, height } = openingBounds;
-    if (actual.width !== width || actual.height !== height) {
-      child.setBounds({ ...openingBounds, width: width * 2 - actual.width, height: height * 2 - actual.height });
-    }
-    child.webContents.setWindowOpenHandler(outside);
-    child.webContents.on('will-navigate', (event, target) => {
-      if (target !== url()) { event.preventDefault(); external(target); }
-    });
-    child.on('close', () => {
-      const bounds = child.getNormalBounds();
-      const display = screen.getDisplayMatching(bounds).id;
-      try { fs.writeFileSync(file, JSON.stringify({ ...bounds, display })); }
-      catch (error) { log('Could not save panel position: ' + error.code); }
-    });
-    child.once('closed', () => { panel = null; hidden = false; });
-  });
-  main.on('hide', () => { if (panel?.isVisible()) { hidden = true; panel.hide(); } });
-  main.on('show', () => { if (hidden) { hidden = false; panel?.showInactive(); } });
-  const close = () => panel?.close();
-  main.on('closed', close);
-  return { close, reconnect() {
-    if (panel && panel.webContents.getURL() !== url()) panel.loadURL(url()).catch(() => panel?.close());
-  } };
-}
-
-module.exports = { attachPanelWindow, placeBeside, placement };
+// 窓の置き場所の計算だけが残る（脇のパネルの窓は desktop/preview-windows.cjs に置き換わった）
+module.exports = { placeBeside, placement };

@@ -21,7 +21,9 @@ export function createScrollFollow(log, { canFollow = () => true, atBottom = () 
   // 末尾に居たときだけ末尾に合わせ直し、読み返している所は動かさない。高さが変わったときだけ動くので、追従を止めたあとも見張りは残る
   // （会話の切り替えで位置が戻るときも、末尾でなければ合わせ直さない。log の直接の子は高さが中身に従うので、中身のどこが伸びても子の変化として見える）
   // 前の末尾の位置は「前の高さ - 前の表示の高さ」。表示の高さ（clientHeight）も同じ瞬間に変わりうる（画面の幅や入力欄の高さが変わって
-  // 会話欄が広がる・縮む）ので、今の clientHeight で引くと、末尾に居ても「前の末尾を越えた」ように見える。前に見たときの値で引く
+  // 会話欄が広がる・縮む）ので、今の clientHeight で引くと、末尾に居ても「前の末尾を越えた」ように見える。前に見たときの値で引く。
+  // 見張るのは子だけなので、子が変わらずに clientHeight だけが変わると前に見た値は古いまま残る（末尾に居て clientHeight が伸びると、ブラウザーが scrollTop を詰める）。
+  // その後で中身が伸びたときは、前の clientHeight では末尾から離れて見えるので、今の clientHeight で測った距離も見て、どちらかが末尾の内なら末尾に居たものとする
   let lastHeight = log.scrollHeight, lastClient = log.clientHeight;
   const seen = new Set();
   let resize = null;
@@ -33,11 +35,13 @@ export function createScrollFollow(log, { canFollow = () => true, atBottom = () 
     resize = new ResizeObserver(() => {
       scan();
       const wasAway = lastHeight - log.scrollTop - lastClient;
+      const wasAwayNow = lastHeight - log.scrollTop - log.clientHeight;
       lastHeight = log.scrollHeight;
       lastClient = log.clientHeight;
       // scrollTop は小数、scrollHeight・clientHeight は整数なので、末尾に居ても wasAway は -0.5 などになりうる。
       // 書き込む側の 1px 未満を見ない判定に合わせ、-1px までは末尾に居たものとして扱う。
-      if (canFollow() && wasAway >= -1 && wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
+      const wasAtEnd = (wasAway >= -1 && wasAway < bottomPx) || (wasAwayNow >= -1 && wasAwayNow < bottomPx);
+      if (canFollow() && wasAtEnd && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
     });
     scan();
   }

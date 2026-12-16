@@ -1,0 +1,163 @@
+'use strict';
+// プレビューの OS の窓（desktop/preview-windows.cjs）の純粋な判定。Electron に触れないので単体試験できる。
+// docs/specs/desktop.md
+
+const STRIP_HEIGHT = 42;
+const MIN_SIZE = { width: 360, height: 420 };
+const DEFAULT_SIZE = { width: 880, height: 760 };
+const SPARE_DELAY_MS = 100;
+const MERGE_POLL_MS = 16;
+// Mac は `moved` が動いている間ずっと来るだけで「離した」が来ない。これだけ動きが止まったら離したとみなす
+const MAC_QUIET_MS = 180;
+
+// タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。PC 版は view（リモートの partition）も通す
+const rule = require('../web/preview-tab-rule.mjs');
+const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
+
+// ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
+const { pageRequestOf } = require('../web/page-request.mjs');
+const MENU_ITEMS_MAX = 24, TEXT_MAX = 200, REPLY_MAX = 65536;
+const text = value => typeof value === 'string' && value.length <= TEXT_MAX;
+
+/** 窓 → 主の画面へ渡してよい形（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
+function pageMessage(message, entry) {
+  if (message?.kind === 'request') {
+    const tab = (entry?.tabs ?? []).find(t => t.id === message.tabId);
+    if (!tab || tab.kind !== 'frame' || typeof tab.sessionId !== 'string' || !tab.sessionId) return null;
+    const request = pageRequestOf({ type: 'pleiad:page-request', request: message.request }, tab.sessionId);
+    return request ? { kind: 'request', tabId: tab.id, sessionId: tab.sessionId, request } : null;
+  }
+  if (message?.kind === 'menu-pick' && text(message.menuId) && Number.isInteger(message.index) && message.index >= 0 && message.index < MENU_ITEMS_MAX) {
+    return { kind: 'menu-pick', menuId: message.menuId, index: message.index };
+  }
+  return null;
+}
+
+/** 主の画面 → 窓へ渡してよい形（無ければ null） */
+function pageReply(message, entry) {
+  if (message?.kind === 'reply') {
+    if (!(entry?.tabs ?? []).some(t => t.id === message.tabId) || !text(message.requestId)) return null;
+    const out = { kind: 'reply', tabId: message.tabId, requestId: message.requestId, ok: message.ok === true };
+    if (out.ok) {
+      try { if (JSON.stringify(message.result ?? null).length > REPLY_MAX) return null; } catch { return null; }
+      out.result = message.result ?? null;
+    } else out.error = String(message.error ?? 'unavailable').slice(0, TEXT_MAX);
+    return out;
+  }
+  if (message?.kind === 'menu') {
+    const items = Array.isArray(message.items) ? message.items.slice(0, MENU_ITEMS_MAX) : null;
+    if (!items?.length || !text(message.menuId) || ![message.x, message.y].every(Number.isFinite)) return null;
+    return { kind: 'menu', menuId: message.menuId, x: message.x, y: message.y,
+      items: items.map(item => item?.sep === true ? { sep: true } : { label: String(item?.label ?? '').slice(0, TEXT_MAX) }) };
+  }
+  return null;
+}
+
+// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は主の画面が中継する（主の画面だけがサーバーにつながっている） ----
+const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
+const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
+const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
+const plain = value => value != null && typeof value === 'object' && !Array.isArray(value);
+// 文字列は .length で測る（大きな文字列の写しを JSON.stringify で作らない）
+const sizeOf = value => {
+  if (typeof value === 'string') return value.length;
+  try { return JSON.stringify(value).length; } catch { return Infinity; }
+};
+// 映像の 1 枚（data が数 MB の文字列）は毎コマ届く。data を除いた形を JSON にして長さを足し、data 本体は写さない
+const messageSize = message => typeof message.data === 'string' ? sizeOf({ ...message, data: '' }) + message.data.length : sizeOf(message);
+
+/** 窓 → 主の画面へ渡してよい頼み（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
+function chromeRequest(message, entry) {
+  const tab = (entry?.tabs ?? []).find(t => t.id === message?.tabId);
+  if (!tab || tab.kind !== 'chrome' || !CHROME_METHODS.has(message?.method)) return null;
+  const args = message.args ?? {};
+  if (!plain(args) || sizeOf(args) > CHROME_ARGS_MAX) return null;
+  const reqId = typeof message.reqId === 'string' && message.reqId.length <= 64 ? message.reqId : null;
+  return { tabId: tab.id, sessionId: tab.sessionId, method: message.method, args, reqId };
+}
+
+/** 主の画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
+function chromeMessage(message) {
+  if (!plain(message) || !CHROME_MESSAGES.has(message.type) || messageSize(message) > CHROME_MESSAGE_MAX) return null;
+  return message;
+}
+
+/**
+ * 窓の option。Windows の最大化・半分に寄せる（スナップ）・縁の拡大は THICKFRAME と MAXIMIZEBOX に頼る。
+ * resizable:false・maximizable:false・thickFrame:false・frame:false を入れると外れるので、ここへは書かない（試験が見張る）。
+ */
+function windowOptions({ platform, dark, bounds, icon, preload, additionalArguments = [], show = false }) {
+  const colors = dark ? { color: '#121318', symbolColor: '#dfe3f2' } : { color: '#eceef4', symbolColor: '#1c2247' };
+  const bar = platform === 'darwin'
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: STRIP_HEIGHT / 2 - 6 } }
+    : { titleBarStyle: 'hidden', titleBarOverlay: { ...colors, height: STRIP_HEIGHT } };
+  return {
+    ...bounds, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height, show, icon, title: 'Pleiad',
+    backgroundColor: colors.color, autoHideMenuBar: true, ...bar,
+    webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, additionalArguments },
+  };
+}
+
+/** スナップ・最大化を壊す option が入っていないか。入っていれば、その名前を返す */
+function snapBreakers(options) {
+  const out = [];
+  if (options.resizable === false) out.push('resizable');
+  if (options.maximizable === false) out.push('maximizable');
+  if (options.thickFrame === false) out.push('thickFrame');
+  if (options.frame === false) out.push('frame');
+  if (options.transparent === true) out.push('transparent');
+  return out;
+}
+
+const inside = (p, r) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
+
+/** 前から並べた drop 先の表（{ id, kind, rect }）のうち、点を含む最初のもの */
+function hitTest(point, targets) {
+  for (const target of targets) if (target.rect && inside(point, target.rect)) return target;
+  return null;
+}
+
+/** タブ帯の中の挿入位置。タブの中心より左なら、そのタブの前 */
+function insertIndex(x, tabRects) {
+  for (let i = 0; i < tabRects.length; i++) {
+    const r = tabRects[i];
+    if (x < r.x + r.width / 2) return i;
+  }
+  return tabRects.length;
+}
+
+/** 空き地へ落としたとき作る窓の位置: 落とした点が帯の左上あたりに来るように、作業領域へ収める */
+function spawnBounds(point, size, area) {
+  const width = Math.min(size.width, area.width), height = Math.min(size.height, area.height);
+  const x = Math.min(Math.max(point.x - 60, area.x), area.x + area.width - width);
+  const y = Math.min(Math.max(point.y - STRIP_HEIGHT / 2, area.y), area.y + area.height - height);
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+}
+
+/** 窓を動かしている間の判定。Windows は `moved` が離した合図、Mac は一定時間止まったら離した */
+function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
+  let moving = false, last = 0;
+  const begin = now => { moving = true; last = now; return 'start'; };
+  return {
+    get moving() { return moving; },
+    willMove(now) { if (moving) { last = now; return null; } return begin(now); },
+    moved(now) {
+      if (platform === 'darwin') { if (moving) { last = now; return null; } return begin(now); }
+      if (!moving) return null;
+      moving = false;
+      return 'release';
+    },
+    tick(now) {
+      if (platform !== 'darwin' || !moving || now - last < quietMs) return null;
+      moving = false;
+      return 'release';
+    },
+    cancel() { moving = false; },
+  };
+}
+
+module.exports = {
+  STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
+  windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, createMoveTracker, sanitizeTab, pageMessage, pageReply,
+  chromeRequest, chromeMessage,
+};

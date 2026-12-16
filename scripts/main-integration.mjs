@@ -5,10 +5,13 @@
 //
 //   node scripts/main-integration.mjs decide --repo owner/repo            始めるかを決める（main の先端・走っている run・直前の始めた時刻・間隔）。GITHUB_OUTPUT に start / sha
 //                                                                          環境変数 AFTER_RUN_ID があれば、その run は終わるところなので「走っている」に数えない
+//                                                                          前の run が終わっていて先端がその版より新しければ（compare が ahead）、間隔を待たずに始める
 //   node scripts/main-integration.mjs prepare --repo owner/repo --sha <40hex> --run-id <id>
 //                                                                          同じ版の run を直前に別の run が起こしていたら proceed=false（二重の dispatch を止める）
 //   node scripts/main-integration.mjs report --repo owner/repo --sha <40hex> --run-id <id>
 //                                                                          赤の原因の候補（前に緑だった版の後に入った PR）を job summary に書く
+//                                                                          --notify true を付けると、候補の各 PR に落ちた suite の名前と run の URL を 1 回だけコメントする
+//                                                                          （同じ run・同じ赤の間は二重に書かない。権限は pull-requests: write。RUN_URL は環境変数）
 //   node scripts/main-integration.mjs latest-verified --repo owner/repo   全統合試験が緑の、main の最新の版を標準出力へ（無ければ空）
 //   node scripts/main-integration.mjs verify --repo owner/repo --sha <40hex>   その版の全統合試験が緑か（緑なら 0、違えば 1）
 //
@@ -33,6 +36,11 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 const MAX_VERIFIED_CANDIDATES = 8;
 const MAX_JOB_LOOKUPS = 20;
+export const NOTICE_MARKER = 'pleiad-main-red';
+export const MAX_NOTIFY = 20;
+const MAX_LOG_JOBS = 6;
+const MAX_SUITES = 20;
+const MAX_COMMENT_PAGES = 5;
 
 export class UsageError extends Error {}
 
@@ -66,8 +74,11 @@ const startedAt = (run) => Date.parse(run.run_started_at ?? run.created_at ?? ''
  * 直前の始めた時刻から間隔が経っていない。何も sleep せず、次の push か cron が、また判定する
  * afterRunId: 終わる直前の Main integration が、最後の job（rearm）から gate を起こしたときの、その run の id。
  * その run はまだ in_progress に見えるが、もう終わったものとして「走っている」に数えない（試した版と開始の時刻は、試験済み・間隔の判定にそのまま使う）
+ * headAhead: 先端が、直前に試験した版（開始が最も新しい、取り消しでない run の版）より新しいか（true=新しい。false・null=違う・分からない）。
+ * 前の run が終わっていて先端がそれより新しければ、間隔を待たずにすぐ始める（終わった直後に gate が呼ばれても、次の push まで始まらない、を防ぐ）。
+ * 間隔は、走っている run に重ねて始めないためのもの（その判定は上の「走っている」）。先端が新しいと分からないときだけ、従来どおり間隔を待つ
  */
-export function decideStart({ repo, head, runs, now = Date.now(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, afterRunId = null }) {
+export function decideStart({ repo, head, runs, now = Date.now(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, afterRunId = null, headAhead = null }) {
   if (!SHA_RE.test(head ?? '')) throw new UsageError('main の先端が 40 桁の commit でない');
   const own = (runs ?? []).filter((run) => isOwnRun(run, repo));
   const finishing = (run) => afterRunId != null && run.id === afterRunId;
@@ -78,10 +89,18 @@ export function decideStart({ repo, head, runs, now = Date.now(), intervalMinute
   if (tested) return { start: false, reason: `先端 ${head.slice(0, 8)} は run ${tested.id} で試験済み（${tested.conclusion}）` };
   const last = Math.max(0, ...counted.map(startedAt));
   const next = last + intervalMinutes * 60_000;
+  if (headAhead === true && last) return { start: true, reason: `前の run は終わっていて、先端 ${head.slice(0, 8)} はそれより新しい未試験の版。間隔（${intervalMinutes} 分）を待たずに始める` };
   if (intervalMinutes > 0 && last && now < next) {
     return { start: false, reason: `前の開始（${new Date(last).toISOString()}）から ${intervalMinutes} 分が経っていない。${new Date(next).toISOString()} 以降に始める` };
   }
   return { start: true, reason: intervalMinutes > 0 ? `先端 ${head.slice(0, 8)} は未試験で、間隔（${intervalMinutes} 分）も空いている` : `先端 ${head.slice(0, 8)} は未試験（間隔なし）` };
+}
+
+/** 直前に試験した版（開始が最も新しい、取り消しでない終わった run の版。afterRunId の run は終わるところなので含める）。無ければ null */
+export function lastTestedSha({ repo, runs, afterRunId = null }) {
+  const counted = (runs ?? []).filter((run) => isOwnRun(run, repo) && (run.status === 'completed' || (afterRunId != null && run.id === afterRunId)) && run.conclusion !== 'cancelled' && runSha(run));
+  counted.sort((a, b) => startedAt(b) - startedAt(a));
+  return counted[0] ? runSha(counted[0]) : null;
 }
 
 /** 同じ版を数分以内に別の run が起こしていたら、これは二重（push の判定と cron の判定が重なった）。人が後でやり直す再実行は止めない */
@@ -194,13 +213,101 @@ export async function suspectsFor({ api, repo, root, sha, runId }) {
   const range = lastGreen ? `${lastGreen}..${sha}` : `-n ${MAX_SUSPECTS} ${sha}`;
   const log = git(root, ['log', '--first-parent', '--format=%H%x1f%s%x1f%b%x1e', ...range.split(' ')]).raw;
   let failedJobs = [];
+  let failedJobsRaw = [];
   if (runId) {
     // api は同期（ghApi）でも非同期でもよい。落ちた job の一覧が取れなくても、原因の候補は出す
     let page = null;
     try { page = await api(`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`); } catch { page = null; }
-    failedJobs = (page?.jobs ?? []).filter((job) => job.conclusion === 'failure').map((job) => job.name);
+    failedJobsRaw = (page?.jobs ?? []).filter((job) => job.conclusion === 'failure');
+    failedJobs = failedJobsRaw.map((job) => job.name);
   }
-  return { lastGreen, commits: parseCommits(log), failedJobs };
+  return { lastGreen, commits: parseCommits(log), failedJobs, failedJobIds: failedJobIds(failedJobsRaw) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 原因の候補の PR への知らせ
+
+/** job のログから、落ちた suite の名前。tests/lib/harness.mjs の summarize が書く「  失敗  … 判定（… 本）」の後の `  [名前] 題` の行を拾う */
+export function failedSuitesFromLog(text) {
+  const names = [];
+  let inFailure = false;
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    // eslint-disable-next-line no-control-regex
+    const line = raw.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /, '').replace(/\x1b\[[0-9;]*m/g, '');
+    if (/^\s*失敗\s+\d+ \/ \d+ 判定（\d+ \/ \d+ 本）/.test(line)) { inFailure = true; continue; }
+    if (/^\s*全て通過\s/.test(line)) { inFailure = false; continue; }
+    if (!inFailure) continue;
+    const m = /^ {2}\[([\w.:-]+)\] /.exec(line);
+    if (m && !names.includes(m[1])) names.push(m[1]);
+  }
+  return names;
+}
+
+/** 知らせのコメントの印。同じ run、または同じ「前に緑だった版」の赤の間は、同じ PR に 2 回書かない */
+export function noticeMarker({ runId, lastGreen }) {
+  return `<!-- ${NOTICE_MARKER} run=${runId} since=${lastGreen} -->`;
+}
+
+/** 既存のコメントに、同じ run か同じ赤の間（lastGreen が同じ）の知らせがあるか */
+export function hasNotice(comments, { runId, lastGreen }) {
+  const re = new RegExp(`<!-- ${NOTICE_MARKER} run=(\\d+) since=([0-9a-f]{40}) -->`, 'g');
+  for (const comment of comments ?? []) {
+    for (const m of String(comment?.body ?? '').matchAll(re)) if (m[1] === String(runId) || m[2] === lastGreen) return true;
+  }
+  return false;
+}
+
+/** 候補の PR に書くコメント */
+export function renderNotice({ sha, runId, lastGreen, runUrl = '', suites = [], failedJobs = [], candidates = 0 }) {
+  const lines = [noticeMarker({ runId, lastGreen }), '## main の全統合試験が赤になった（この PR は原因の候補）', ''];
+  lines.push(`- 試験した版: \`${sha.slice(0, 8)}\`（前に緑だった版 \`${lastGreen.slice(0, 8)}\` の後に main に入った PR ${candidates} 件の 1 つ）`);
+  if (suites.length) lines.push(`- 落ちた suite: ${suites.slice(0, MAX_SUITES).map((name) => `\`${name}\``).join('、')}${suites.length > MAX_SUITES ? ` ほか ${suites.length - MAX_SUITES} 件` : ''}`);
+  else if (failedJobs.length) lines.push(`- 落ちた job（suite の名前はログから取れなかった）: ${failedJobs.slice(0, 8).map((name) => `\`${name}\``).join('、')}${failedJobs.length > 8 ? ` ほか ${failedJobs.length - 8} 件` : ''}`);
+  if (runUrl) lines.push(`- run: ${runUrl}`);
+  lines.push('', 'この PR の変更が原因か確かめ、原因なら直す PR を出してください。原因でなければ、このコメントは無視してかまいません。自動の revert はしていません。', '',
+    '<sub>scripts/main-integration.mjs が自動で書きました。同じ赤の間は、この PR にもう書きません。</sub>');
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * 赤の原因の候補の PR（PR の番号がある変更）に、落ちた suite の名前と run の URL を 1 回だけコメントする。
+ * 前に緑だった版が分からないときは、候補が広すぎるので書かない。書くのは新しい方から MAX_NOTIFY 件まで。
+ * 1 件の失敗（コメントの一覧・書き込み）は warning にして残りを続け、全体は失敗にしない（赤の要約は先に書いてある）。
+ * api・text は読み取り（api は JSON、text はログの本文）、post(path, body) は書き込み。
+ */
+export async function notifyCandidates({ api, text, post, repo, sha, runId, lastGreen, commits, failedJobs = [], failedJobIds: jobIds = [], runUrl = '', log = console.log }) {
+  const result = { posted: [], skipped: [], failed: [] };
+  if (!lastGreen) { log('main-integration: 前に緑だった版が分からないので、PR には知らせない'); return result; }
+  const prs = [...new Set(commits.map((commit) => commit.pr).filter(Boolean))];
+  if (!prs.length) return result;
+  const targets = prs.slice(0, MAX_NOTIFY);
+  if (prs.length > targets.length) log(`main-integration: 候補の PR が ${prs.length} 件。新しい ${targets.length} 件にだけ知らせる`);
+  let suites = [];
+  for (const id of jobIds.slice(0, MAX_LOG_JOBS)) {
+    try {
+      for (const name of failedSuitesFromLog(await text(`repos/${repo}/actions/jobs/${id}/logs`))) if (!suites.includes(name)) suites.push(name);
+    } catch (e) { log(`::warning::job ${id} のログを読めなかった: ${e.message}`); }
+  }
+  suites = suites.filter((name) => /^[\w.:-]+$/.test(name));
+  const body = renderNotice({ sha, runId, lastGreen, runUrl, suites, failedJobs, candidates: prs.length });
+  for (const pr of targets) {
+    try {
+      const comments = [];
+      for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
+        const got = (await api(`repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`)) ?? [];
+        comments.push(...got);
+        if (got.length < 100) break;
+      }
+      if (hasNotice(comments, { runId, lastGreen })) { result.skipped.push(pr); continue; }
+      await post(`repos/${repo}/issues/${pr}/comments`, body);
+      result.posted.push(pr);
+    } catch (e) {
+      result.failed.push(pr);
+      log(`::warning::#${pr} に知らせを書けなかった: ${e.message}`);
+    }
+  }
+  log(`main-integration: PR への知らせ: 書いた ${result.posted.length} 件 / 書いてあった ${result.skipped.length} 件 / 失敗 ${result.failed.length} 件`);
+  return result;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -211,6 +318,23 @@ export function ghApi(pathAndQuery) {
   if (r.status !== 0) throw new Error(`gh api ${pathAndQuery.split('?')[0]} が失敗した${r.stderr ? `: ${String(r.stderr).trim()}` : ''}`);
   return JSON.parse(r.stdout || 'null');
 }
+
+/** job のログなど、JSON でない本文を取る（gh api は、ログの保存先への転送を追う） */
+export function ghText(pathAndQuery) {
+  const r = spawnSync('gh', ['api', pathAndQuery], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`gh api ${pathAndQuery.split('?')[0]} が失敗した${r.stderr ? `: ${String(r.stderr).trim()}` : ''}`);
+  return String(r.stdout ?? '');
+}
+
+/** コメントを書く（body はそのまま渡す。-f は @ を解釈しない） */
+export function ghPost(pathAndQuery, body) {
+  const r = spawnSync('gh', ['api', '--method', 'POST', pathAndQuery, '-f', `body=${body}`], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`gh api POST ${pathAndQuery.split('?')[0]} が失敗した${r.stderr ? `: ${String(r.stderr).trim()}` : ''}`);
+}
+
+const failedJobIds = (jobs) => jobs.map((job) => job.id).filter((id) => Number.isSafeInteger(id));
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -226,7 +350,7 @@ const appendFile = (file, text) => { if (file) fs.appendFileSync(file, text); };
 const writeOutputs = (values) => appendFile(process.env.GITHUB_OUTPUT, `${Object.entries(values).map(([k, v]) => `${k}=${v}`).join('\n')}\n`);
 const writeSummary = (text) => appendFile(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 
-export async function main(argv, { api = ghApi, root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), now = Date.now() } = {}) {
+export async function main(argv, { api = ghApi, text = ghText, post = ghPost, root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), now = Date.now() } = {}) {
   try {
     const o = parseArgs(argv);
     if (!REPO_RE.test(o.repo ?? '')) throw new UsageError('--repo owner/repo が要る');
@@ -238,7 +362,14 @@ export async function main(argv, { api = ghApi, root = path.resolve(path.dirname
       if (afterRaw && !/^\d{1,15}$/.test(afterRaw)) throw new UsageError('AFTER_RUN_ID が run の id（数字）でない');
       const head = (await api(`repos/${o.repo}/branches/${BRANCH}`))?.commit?.sha;
       const runs = await listRuns(api, o.repo, `event=workflow_dispatch&branch=${BRANCH}&per_page=50`);
-      const decision = decideStart({ repo: o.repo, head, runs, now, intervalMinutes: interval.minutes, afterRunId: afterRaw ? Number(afterRaw) : null });
+      const afterRunId = afterRaw ? Number(afterRaw) : null;
+      // 先端が、直前に試験した版より新しいか（GitHub の compare。git の履歴は gate に無い）。分からなければ null にして、従来どおり間隔を待つ
+      let headAhead = null;
+      const lastSha = SHA_RE.test(head ?? '') ? lastTestedSha({ repo: o.repo, runs, afterRunId }) : null;
+      if (lastSha && lastSha !== head) {
+        try { headAhead = (await api(`repos/${o.repo}/compare/${lastSha}...${head}`))?.status === 'ahead'; } catch (e) { console.log(`::warning::先端と前の版の比べに失敗した。間隔を待つ: ${e.message}`); }
+      }
+      const decision = decideStart({ repo: o.repo, head, runs, now, intervalMinutes: interval.minutes, afterRunId, headAhead });
       console.log(`main-integration: ${decision.start ? '始める' : '始めない'}: ${decision.reason}`);
       writeSummary(`- ${decision.start ? '全統合試験を始める' : '始めない'}: ${decision.reason}`);
       writeOutputs({ start: decision.start ? 'true' : 'false', sha: head });
@@ -256,9 +387,15 @@ export async function main(argv, { api = ghApi, root = path.resolve(path.dirname
     if (o.command === 'report') {
       needSha();
       const found = await suspectsFor({ api, repo: o.repo, root, sha: o.sha, runId: Number(o.runId) || 0 });
-      const text = renderSuspects({ sha: o.sha, ...found, runUrl: process.env.RUN_URL ?? '' });
-      console.log(text);
-      writeSummary(text);
+      const runUrl = process.env.RUN_URL ?? '';
+      const summary = renderSuspects({ sha: o.sha, ...found, runUrl });
+      console.log(summary);
+      writeSummary(summary);
+      // --notify true: 候補の PR に、落ちた suite の名前と run の URL を 1 回だけコメントする（権限は pull-requests: write）。書けなくても赤の要約は残る
+      if (o.notify === 'true') {
+        const sent = await notifyCandidates({ api, text, post, repo: o.repo, sha: o.sha, runId: Number(o.runId) || 0, runUrl, ...found });
+        writeSummary(`- PR への知らせ: 書いた ${sent.posted.length} 件${sent.skipped.length ? ` / 書いてあった ${sent.skipped.length} 件` : ''}${sent.failed.length ? ` / 失敗 ${sent.failed.length} 件` : ''}${sent.posted.length ? `（${sent.posted.map((pr) => `#${pr}`).join('、')}）` : ''}`);
+      }
       return 0;
     }
     if (o.command === 'latest-verified') {

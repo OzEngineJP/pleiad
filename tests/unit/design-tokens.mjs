@@ -3,6 +3,8 @@ import { generateDesignTokens } from '../../scripts/generate-design-tokens.mjs';
 
 export const name = 'design-tokens';
 export const title = '配布用のデザイントークンは一つの CSS から生成する';
+// 生成物（tokens.json・web/tokens.css など）が元の CSS と食い違えば落ちる。PR の速い検査（test-pr の --also snapshot）に必ず入れる
+export const traits = ['snapshot'];
 
 export default function (t) {
   generateDesignTokens({ check: true });

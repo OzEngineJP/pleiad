@@ -10,6 +10,7 @@ import {
   decideStart,
   isDuplicate,
   isVerifiedRun,
+  lastTestedSha,
   latestVerified,
   main,
   parseCommits,
@@ -18,6 +19,11 @@ import {
   runSha,
   suspectsFor,
   verifySha,
+  failedSuitesFromLog,
+  hasNotice,
+  noticeMarker,
+  notifyCandidates,
+  renderNotice,
 } from '../../scripts/main-integration.mjs';
 
 export const name = 'main-integration';
@@ -80,6 +86,26 @@ export default async function (t) {
     decide([titled('a', { run_started_at: iso(T0 + minutes(45)) })]).start === false
     && decide([titled('a', { run_started_at: iso(T0 + minutes(30)) })]).start === true
     && decide([titled('a', { run_started_at: iso(T0 + minutes(30) + 1000) })]).start === false);
+  // 前の run が終わった直後（16:27Z に終わり、16:28Z に gate が呼ばれた）。先端が前の版より新しければ、間隔を待たずに始める
+  const justDone = titled('a', { run_started_at: iso(T0 + minutes(40)) });
+  const afterDone = { now: T0 + minutes(60) + minutes(1) };
+  t.ok('前の run が終わっていて、先端がそれより新しい（headAhead）なら、間隔の途中でもすぐ始める',
+    decide([justDone], afterDone).start === false
+    && decide([justDone], { ...afterDone, headAhead: true }).start === true
+    && decide([justDone], { ...afterDone, headAhead: false }).start === false
+    && decide([justDone], { ...afterDone, headAhead: null }).start === false);
+  t.ok('間隔を待たずに始めるのは、走っている run が無いときだけ。走っている run があれば、先端が新しくても始めない',
+    decide([justDone, titled('c', { status: 'in_progress', conclusion: null })], { ...afterDone, headAhead: true }).start === false
+    && decide([justDone, titled('c', { status: 'queued', conclusion: null })], { ...afterDone, headAhead: true }).start === false);
+  t.ok('先端が試験済みなら、新しくても始めない。終わるところの run（afterRunId）が前の run でも、すぐ始める',
+    decide([titled('b')], { headAhead: true }).start === false
+    && decide([titled('a', { id: 777, status: 'in_progress', conclusion: null, run_started_at: iso(T0 + minutes(55)) })], { afterRunId: 777, headAhead: true }).start === true
+    && decide([titled('a', { id: 777, status: 'in_progress', conclusion: null, run_started_at: iso(T0 + minutes(55)) })], { afterRunId: 777 }).start === false);
+  t.ok('直前に試験した版は、開始が最も新しい終わった run の版（取り消し・別の workflow・走っている run は数えない。afterRunId は数える）',
+    lastTestedSha({ repo: REPO, runs: [titled('a', { run_started_at: iso(T0) }), titled('c', { run_started_at: iso(T0 + minutes(20)) }), titled('d', { run_started_at: iso(T0 + minutes(30)), conclusion: 'cancelled' }),
+      titled('e', { run_started_at: iso(T0 + minutes(40)), path: '.github/workflows/other.yml' }), titled('f', { run_started_at: iso(T0 + minutes(50)), status: 'in_progress', conclusion: null })] }) === sha('c')
+    && lastTestedSha({ repo: REPO, runs: [titled('a'), titled('f', { id: 777, run_started_at: iso(T0 + minutes(50)), status: 'in_progress', conclusion: null })], afterRunId: 777 }) === sha('f')
+    && lastTestedSha({ repo: REPO, runs: [] }) === null);
   t.ok('間隔 0 は、前の開始の直後でも始める', decide([titled('a', { run_started_at: iso(T0 + minutes(59)) })], { intervalMinutes: 0 }).start === true);
   // Main integration の最後の job（rearm）から gate を起こした場合。起こした run はまだ in_progress に見える
   const finishing = titled('a', { id: 777, status: 'in_progress', conclusion: null, run_started_at: iso(T0 + minutes(45)) });
@@ -148,6 +174,70 @@ export default async function (t) {
     && md.includes(sha('a').slice(0, 8)) && md.includes('https://example.com/run/1'), md);
   t.ok('緑の版が見つからないときも、その旨と直近の変更を書く', renderSuspects({ sha: sha('b'), lastGreen: null, commits, failedJobs: [] }).includes('前に緑だった版が見つからない'));
 
+  // ---- 候補の PR への知らせ（落ちた suite の名前・二重に書かない）
+  const failLog = [
+    '2026-12-16T03:00:00.0000000Z   OK  通った判定',
+    '2026-12-16T03:00:01.0000000Z   失敗  2 / 30 判定（2 / 5 本）',
+    '2026-12-16T03:00:01.0000000Z   [design-tokens] トークンの生成物が最新でない',
+    '2026-12-16T03:00:01.0000000Z   [design-tokens] 2 つ目の判定（同じ suite は 1 回だけ）',
+    '2026-12-16T03:00:01.0000000Z   [mobile-icons] アイコンが古い',
+    '',
+  ].join('\n');
+  t.ok('job のログから、落ちた suite の名前を重複なしで拾う。全て通過のログ・空は何も拾わない',
+    failedSuitesFromLog(failLog).join() === 'design-tokens,mobile-icons'
+    && failedSuitesFromLog('  全て通過  30 / 30 判定 / 5 本\n  [x] 題').length === 0 && failedSuitesFromLog('').length === 0 && failedSuitesFromLog(null).length === 0,
+  JSON.stringify(failedSuitesFromLog(failLog)));
+  const noticeArgs = { runId: 4242, lastGreen: sha('a') };
+  const notice = renderNotice({ sha: sha('b'), ...noticeArgs, runUrl: 'https://example.com/run/4242', suites: ['design-tokens', 'mobile-icons'], failedJobs: ['test (linux)'], candidates: 3 });
+  t.ok('知らせに、印・落ちた suite・run の URL・原因なら直す旨を書く。suite が取れないときは落ちた job を書く',
+    notice.startsWith(noticeMarker(noticeArgs)) && notice.includes('`design-tokens`') && notice.includes('`mobile-icons`') && notice.includes('https://example.com/run/4242')
+    && notice.includes('revert') && !notice.includes('test (linux)')
+    && renderNotice({ sha: sha('b'), ...noticeArgs, failedJobs: ['test (linux)'], candidates: 1 }).includes('`test (linux)`'), notice);
+  t.ok('同じ run・同じ「前に緑だった版」の知らせがあれば書かない。別の赤（別の run・別の緑の版）なら書く',
+    hasNotice([{ body: 'hi' }, { body: noticeMarker(noticeArgs) }], noticeArgs) === true
+    && hasNotice([{ body: noticeMarker({ runId: 1, lastGreen: sha('a') }) }], noticeArgs) === true
+    && hasNotice([{ body: noticeMarker({ runId: 4242, lastGreen: sha('c') }) }], noticeArgs) === true
+    && hasNotice([{ body: noticeMarker({ runId: 1, lastGreen: sha('c') }) }], noticeArgs) === false
+    && hasNotice([{ body: '<!-- pleiad-main-red run=abc since=zz -->' }, {}, { body: null }], noticeArgs) === false && hasNotice(null, noticeArgs) === false);
+
+  const notifyEnv = (over = {}) => {
+    const posted = []; const existing = new Map(); const logs = [];
+    const api = async (p) => {
+      const m = /issues\/(\d+)\/comments/.exec(p);
+      if (!m) throw new Error(`unexpected ${p}`);
+      if (over.listFails?.includes(Number(m[1]))) throw new Error('list boom');
+      return existing.get(Number(m[1])) ?? [];
+    };
+    const text = async (p) => { if (over.textFails) throw new Error('log boom'); if (!/jobs\/(\d+)\/logs/.test(p)) throw new Error(`unexpected ${p}`); return failLog; };
+    const post = async (p, body) => { const n = Number(/issues\/(\d+)\/comments/.exec(p)[1]); if (over.postFails?.includes(n)) throw new Error('post boom'); posted.push({ n, body }); };
+    return { posted, existing, logs, api, text, post, log: (s) => logs.push(s) };
+  };
+  const notifyBase = { repo: REPO, sha: sha('b'), runId: 4242, lastGreen: sha('a'), runUrl: 'https://example.com/run/4242', failedJobs: ['test (linux)'], failedJobIds: [11, 12],
+    commits: [{ sha: sha('1'), pr: 7, title: 'a' }, { sha: sha('2'), pr: null, title: '直接 push' }, { sha: sha('3'), pr: 5, title: 'b' }, { sha: sha('4'), pr: 7, title: 'a の続き' }] };
+  const n1 = notifyEnv();
+  const r1 = await notifyCandidates({ ...notifyBase, ...n1 });
+  t.ok('候補の各 PR（番号があるものだけ・同じ番号は 1 回）に、落ちた suite の名前と run の URL を 1 回ずつ書く',
+    r1.posted.join() === '7,5' && n1.posted.length === 2 && n1.posted.every((p) => p.body.includes('`design-tokens`') && p.body.includes('`mobile-icons`') && p.body.includes('https://example.com/run/4242')), JSON.stringify(r1));
+  const n2 = notifyEnv();
+  n2.existing.set(7, [{ body: noticeMarker({ runId: 4242, lastGreen: sha('a') }) }]);
+  n2.existing.set(5, [{ body: noticeMarker({ runId: 4000, lastGreen: sha('a') }) }]);
+  const r2 = await notifyCandidates({ ...notifyBase, ...n2 });
+  t.ok('同じ run・同じ赤の間の知らせが既にある PR には書かない（2 回目の run でも二重にしない）', r2.skipped.join() === '7,5' && n2.posted.length === 0, JSON.stringify(r2));
+  const n3 = notifyEnv();
+  const r3 = await notifyCandidates({ ...notifyBase, ...n3, lastGreen: null });
+  t.ok('前に緑だった版が分からないときは、候補が広すぎるので書かない', r3.posted.length === 0 && n3.posted.length === 0);
+  const n4 = notifyEnv({ postFails: [7] });
+  const r4 = await notifyCandidates({ ...notifyBase, ...n4 });
+  t.ok('1 件の PR に書けなくても、warning にして残りの PR に書く（全体は止めない）',
+    r4.failed.join() === '7' && r4.posted.join() === '5' && n4.logs.some((l) => l.startsWith('::warning::#7')), JSON.stringify(r4));
+  const n5 = notifyEnv({ textFails: true });
+  const r5 = await notifyCandidates({ ...notifyBase, ...n5 });
+  t.ok('ログが読めなくても、落ちた job の名前で知らせる', r5.posted.length === 2 && n5.posted[0].body.includes('`test (linux)`') && !n5.posted[0].body.includes('落ちた suite:'), JSON.stringify(n5.posted[0]?.body));
+  const many = Array.from({ length: 30 }, (_, i) => ({ sha: sha('5'), pr: 100 + i, title: `p${i}` }));
+  const n6 = notifyEnv();
+  const r6 = await notifyCandidates({ ...notifyBase, ...n6, commits: many });
+  t.ok('候補が多いときは、新しい方から 20 件までにだけ書く', r6.posted.length === 20 && r6.posted[0] === 100 && n6.logs.some((l) => l.includes('30 件')), JSON.stringify(r6.posted));
+
   // ---- 一時のリポジトリで: 最新の緑の版・赤の原因の候補（merge commit は GitHub と同じ形）
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'main-integration-'));
   try {
@@ -186,7 +276,9 @@ export default async function (t) {
       const m = /actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs/.exec(p);
       if (m) { const r = runs.find((x) => x.id === Number(m[1])); return { jobs: verifiedByRun.get(r.id) ? [verifiedJob(r)] : [] }; }
       const j = /actions\/runs\/(\d+)\/jobs/.exec(p);
-      if (j) return { jobs: [{ name: 'test (linux)', conclusion: 'failure' }, { name: 'ui', conclusion: 'success' }] };
+      if (j) return { jobs: [{ id: 901, name: 'test (linux)', conclusion: 'failure' }, { id: 902, name: 'ui', conclusion: 'success' }] };
+      const c = /issues\/(\d+)\/comments/.exec(p);
+      if (c) return [];
       throw new Error(`unexpected ${p}`);
     };
     const api = async (p) => apiSync(p);
@@ -221,6 +313,24 @@ export default async function (t) {
     }
     t.ok('report（赤の要約）は同期の api でも 0 で終わり、PR の番号と題を要約に書く',
       reportCode === 0 && fs.readFileSync(reportOut, 'utf8').includes('#4 4 番目の変更'));
+    // --notify true: 候補の PR（#4・#3）に 1 回ずつ書く。付けなければ書かない
+    const posts = []; const readLogs = [];
+    const deps = { api: apiSync, root: dir, text: async (p) => { readLogs.push(p); return failLog; }, post: async (p, body) => { posts.push({ p, body }); } };
+    process.env.GITHUB_STEP_SUMMARY = reportOut;
+    console.log = () => {};
+    let notifyCode; let plainCode;
+    try {
+      plainCode = await main(['report', '--repo', REPO, '--sha', m4, '--run-id', '5004'], deps);
+      const afterPlain = posts.length;
+      notifyCode = await main(['report', '--repo', REPO, '--sha', m4, '--run-id', '5004', '--notify', 'true'], deps);
+      posts.afterPlain = afterPlain;
+    } finally {
+      console.log = logSave;
+      if (savedSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY; else process.env.GITHUB_STEP_SUMMARY = savedSummary;
+    }
+    t.ok('report は --notify true のときだけ、候補の PR に落ちた suite の名前を書く（ログは落ちた job のものを読む）',
+      plainCode === 0 && notifyCode === 0 && posts.afterPlain === 0 && posts.map((x) => x.p.split('/')[4]).join() === '4,3'
+      && readLogs.join() === `repos/${REPO}/actions/jobs/901/logs` && posts.every((x) => x.body.includes('`design-tokens`')), JSON.stringify([posts.afterPlain, posts.map((x) => x.p), readLogs]));
     verifiedByRun.clear();
     const none =await suspectsFor({ api, repo: REPO, root: dir, sha: m4, runId: 0 });
     t.ok('緑の版が無いときは、直近の変更を並べる', none.lastGreen === null && none.commits.length >= 4, JSON.stringify(none.commits.map((c) => c.pr)));
@@ -263,6 +373,34 @@ export default async function (t) {
       code === 0 && saved.first === `start=true\nsha=${sha('c')}\n` && badCode === 2, saved.first);
     t.ok('decide は、環境変数 AFTER_RUN_ID の run を走っているに数えない（無ければ数える）。数字でなければ usage で止まる',
       outWithout === `start=false\nsha=${sha('c')}\n` && outAfter === `start=true\nsha=${sha('c')}\n` && badAfter === 2, JSON.stringify([outWithout, outAfter, badAfter]));
+
+    // 前の run が終わった直後の decide: 間隔（30 分）の途中でも、先端が前の版より新しければ始める。compare が取れなければ間隔を待つ
+    const decideCli = async (compare, runsNow) => {
+      const saved2 = { out: process.env.GITHUB_OUTPUT, sum: process.env.GITHUB_STEP_SUMMARY, interval: process.env.INTERVAL_MINUTES, after: process.env.AFTER_RUN_ID };
+      process.env.GITHUB_OUTPUT = out; process.env.GITHUB_STEP_SUMMARY = summary; delete process.env.INTERVAL_MINUTES; delete process.env.AFTER_RUN_ID;
+      fs.writeFileSync(out, '');
+      const compared = [];
+      const api2 = async (p) => {
+        if (p === `repos/${REPO}/branches/main`) return { commit: { sha: sha('c') } };
+        if (p.includes('/compare/')) { compared.push(p); return compare(p); }
+        return { workflow_runs: runsNow };
+      };
+      const l = console.log; console.log = () => {};
+      try { await main(['decide', '--repo', REPO], { api: api2, root: dir, now: T0 + minutes(1) }); } finally {
+        console.log = l;
+        for (const [k, v] of [['GITHUB_OUTPUT', saved2.out], ['GITHUB_STEP_SUMMARY', saved2.sum], ['INTERVAL_MINUTES', saved2.interval], ['AFTER_RUN_ID', saved2.after]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      }
+      return { out: fs.readFileSync(out, 'utf8'), compared };
+    };
+    const finished = [titled('a', { run_started_at: iso(T0 - minutes(10)) })];
+    const ahead = await decideCli(() => ({ status: 'ahead' }), finished);
+    const behind = await decideCli(() => ({ status: 'behind' }), finished);
+    const broken = await decideCli(() => { throw new Error('compare boom'); }, finished);
+    const running = await decideCli(() => ({ status: 'ahead' }), [...finished, titled('b', { status: 'in_progress', conclusion: null, run_started_at: iso(T0 - minutes(5)) })]);
+    t.ok('decide は、前の run が終わっていて先端が新しい（compare が ahead）ときは、間隔の途中でも start=true。新しくない・比べられない・走っている run があるときは始めない',
+      ahead.out === `start=true\nsha=${sha('c')}\n` && ahead.compared.join() === `repos/${REPO}/compare/${sha('a')}...${sha('c')}`
+      && behind.out === `start=false\nsha=${sha('c')}\n` && broken.out === `start=false\nsha=${sha('c')}\n` && running.out === `start=false\nsha=${sha('c')}\n`,
+    JSON.stringify([ahead, behind.out, broken.out, running.out]));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

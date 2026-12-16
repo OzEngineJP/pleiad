@@ -4,7 +4,7 @@ name: Main integration
 # 結果の使い方:
 #   緑 … job verified が成功する。これが「その版の全統合試験が緑」の証拠で、β の公開（evaluation-release.yml の source）はこの結果を確かめて使う（流し直さない）。
 #        新しい β が要るなら start-beta が Evaluation release を起こす。
-#   赤 … job suspects が、前に緑だった版の後に入った PR（番号・題）を、この run の要約に書く。
+#   赤 … job suspects が、前に緑だった版の後に入った PR（番号・題）を、この run の要約に書き、その各 PR に落ちた suite の名前と run の URL をコメントする（1 回だけ）。
 #   終わり … 結果によらず（取り消しを除く）job rearm が gate を起こし、次の 1 本を判定させる。
 # 仕組みの全体は docs/release-ci-reuse.md。
 run-name: Main integration ${{ inputs.sha }}
@@ -72,7 +72,9 @@ jobs:
         run: |
           echo "## 全統合試験が緑（${GREEN_SHA:0:8}）" >> "$GITHUB_STEP_SUMMARY"
           echo "- この版から β を出せる（公開は試験を流し直さず、この結果を使う）: \`$GREEN_SHA\`" >> "$GITHUB_STEP_SUMMARY"
-  # 赤のとき、前に緑だった版の後に入った PR を要約に書く（原因の候補）
+  # 赤のとき、前に緑だった版の後に入った PR を要約に書き（原因の候補）、その各 PR に落ちた suite の名前と run の URL を 1 回だけコメントする。
+  # コメントは PR の作者（人・AI の子）が見て直せるようにするため。同じ run・同じ赤の間は二重に書かない。自動の revert はしない。
+  # コメントの権限（pull-requests: write）は、この job だけに付ける。実行するのは main の scripts/main-integration.mjs だけ（PR の中身は動かさない）
   suspects:
     needs: integration
     if: ${{ !cancelled() && needs.integration.result == 'failure' }}
@@ -81,6 +83,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -95,7 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_SHA: ${{ inputs.sha }}
           RUN_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-        run: node scripts/main-integration.mjs report --repo "$GITHUB_REPOSITORY" --sha "$INPUT_SHA" --run-id "$GITHUB_RUN_ID"
+        run: node scripts/main-integration.mjs report --repo "$GITHUB_REPOSITORY" --sha "$INPUT_SHA" --run-id "$GITHUB_RUN_ID" --notify true
   # 緑になったら β を自動で起こす。出荷物に変更が無ければ、起こされた Evaluation release の plan が何も出さずに終える。
   # 起動は GITHUB_TOKEN（github-actions[bot]）。Evaluation release の plan の if が、main の ref・tag なし・sha 付きのこの dispatch だけを通す。
   # リポジトリの変数 PLEIAD_AUTO_BETA が off のときは起こさない（緊急の停止。手動の β は残る）

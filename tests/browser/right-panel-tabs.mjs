@@ -112,27 +112,43 @@ export default async function rightPanelTabs({ browser, check }) {
     let p = await panelState(page);
     check('opening with the head icon leaves the panel open with no leftovers and hides the head icon', cleanOpen(p), JSON.stringify(p));
     check('opening moves focus into the panel', p.focusInPanel, JSON.stringify(p));
-    // 通常のウィンドウを使う経路。狭い窓でもタブの列と戻すメニューを保つ。
-    await page.evaluate(() => Object.defineProperty(window, 'documentPictureInPicture', { value: undefined }));
+    // 窓で開く: ブラウザー版はポップアップ 1 枚。右パネルの ⋮ に、窓へ移す項目は無い。
     await page.locator('#filePreview .bu-more').click();
+    check('the panel menu no longer offers moving to a window', !(await page.getByText('新しいウィンドウに移動', { exact: true }).count()) && !(await page.getByText('メインのウィンドウに戻す', { exact: true }).count()));
+    await page.keyboard.press('Escape');
     const popup = page.waitForEvent('popup');
-    await page.getByText('新しいウィンドウに移動', { exact: true }).click();
+    await page.locator('#filePreview .bu-open-window').click();
     const side = await popup;
     side.on('pageerror', e => errors.push(e.message));
     await side.setViewportSize({ width: 490, height: 640 });
-    await side.locator('#filePreview .bu-tabrow').waitFor({ timeout: 6000 });
-    check('the panel lives in one window', !(await page.locator('#filePreview').count()) && await page.locator('#browserEntry').isVisible() && !await side.locator('.bu-panel-close').isVisible());
-    const selected = await side.locator('.bu-tab.on').elementHandle();
-    await page.locator('#tocEntry').click({ timeout: 5000 });
-    const toc = page.locator('#filePreview[data-panel="conversation-toc"]');
-    await toc.waitFor({ timeout: 5000 });
-    check('the main window shows the table of contents while detached', await toc.isVisible());
-    await page.keyboard.press('Escape');
-    await toc.waitFor({ state: 'hidden', timeout: 5000 });
-    check('closing the table of contents leaves the detached tab in place',
-      await side.locator('#filePreview').isVisible() && await selected.evaluate(tab => tab.isConnected && tab.classList.contains('on')));
-    await side.locator('.bu-more').click();
-    await side.getByText('メインのウィンドウに戻す', { exact: true }).click({ timeout: 4000 });
+    await side.locator('.pw-tab').first().waitFor({ timeout: 6000 });
+    check('the tab left the panel and lives in the popup', await side.locator('.pw-tab').count() === 1 && await page.locator('#browserEntry').isVisible());
+    // popup の ?tabs= は、主の画面の origin だけ iframe に入れる（外のサイトも、手元のほかのポートの localhost も入れない）。
+    // 隔離の origin は、開いた主の画面（opener）が知らせたポート（ports=）のものだけ。opener の無いページが ports= を付けても通らない
+    const origin = new URL(base).origin;
+    const mainPort = new URL(base).port;
+    const probe = await ctx.newPage();
+    const probeTabs = [{ url: 'https://example.com/' }, { url: 'javascript:alert(1)' }, { url: 'data:text/html,hi' }, { url: 'http://127.0.0.1:1/other-port' },
+      { url: `${origin}/preview-window.html` }, { url: 'http://abc.localhost:1/iso' }, { url: `http://abc.localhost:${mainPort}/iso-main-port` }, { url: 'http://localhost:1/other-service' }];
+    await probe.goto(`${origin}/preview-window.html?tabs=${encodeURIComponent(JSON.stringify(probeTabs))}&ports=1&token=${server.token}`);
+    await probe.locator('.pw-tab').first().waitFor({ timeout: 6000 });
+    const probeSrcs = await probe.evaluate(() => [...document.querySelectorAll('.pw-pane iframe')].map(f => f.src));
+    check('the popup only frames this screen and isolated origins', probeSrcs.length === 2 && probeSrcs.every(src => src.startsWith(origin) || src.startsWith(`http://abc.localhost:${mainPort}/`)), JSON.stringify(probeSrcs));
+    await probe.close();
+    // 窓の中のページの頼み（右パネルの iframe と同じ）が、開いた主の画面へ届く: file-menu はメニューが窓の中に出る
+    const sessionId = JSON.parse(new URL(side.url()).searchParams.get('tabs'))[0]?.sessionId ?? await page.evaluate(() => globalThis.__sessionId ?? null);
+    if (sessionId) {
+      const framed = side.frames().find(f => f !== side.mainFrame());
+      await framed.evaluate(({ sessionId, path }) => parent.postMessage({ type: 'pleiad:page-request', request: { type: 'file-menu', kind: 'file', path, x: 20, y: 20, sessionId } }, location.origin), { sessionId, path: path.join(ws, 'docs', 'notes.md') });
+      const shown = await side.locator('.pw-menu button').first().waitFor({ timeout: 6000 }).then(() => true, () => false);
+      check('a file menu requested by a page in the popup appears in the popup', shown);
+      await framed.evaluate(({ sessionId }) => parent.postMessage({ type: 'pleiad:page-request', request: { type: 'file-menu', kind: 'file', path: '/x', x: 'bad', y: 1, sessionId } }, location.origin), { sessionId });
+      await side.keyboard.press('Escape'); await side.mouse.click(5, 300);
+    }
+    // 窓の ⋮ から右パネルへ戻す
+    await side.locator('.pw-btn[aria-label]').last().click();
+    await side.getByText('右パネルに入れる', { exact: true }).click({ timeout: 4000 });
+    await page.locator('#filePreview .bu-tab.on').first().waitFor({ timeout: 8000 });
     await settle(page);
     check('return keeps the current tab', (await page.locator('#filePreview .bu-tab.on').count()) === 1);
     const firstMark = await page.evaluate(() => { const icon = document.querySelector('#filePreview .bu-tab.on .bu-tab-pick .bu-favicon'); return { tag: icon?.tagName, children: icon?.childElementCount }; });
