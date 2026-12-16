@@ -556,7 +556,8 @@ export function mountClientChannels(ports) {
 
   let chatsRepainted = false;
   // 画面に出ている会話の行を一覧に足す（一覧を閉じて一部だけ読んでいる間。web/session-list-sync.mjs の createListRowsEnsure）。足したら true
-  const ensureListRows = (ids) => ports.ensureListRows?.(ids) ?? Promise.resolve(false);
+  // 手元のチャンネルから補う会話は、一覧の外でルーターがまだ宛先を知らないものも手元のホストに頼む。
+  const ensureListRows = (ids) => ports.ensureListRows?.(ids, ownHostIdOrNull()) ?? Promise.resolve(false);
   const botEnablement = createBotEnablement((op, args, options) => transport.request('invoke', { op, args }, options));
   const hostMemoryOps = new Map();   // ほかのホストの記憶の整理の口。画面が読み直しを繰り返さないよう、ホストごとに同じものを渡す
   // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md）。client.mjs が持つのはこの 1 つの口だけ

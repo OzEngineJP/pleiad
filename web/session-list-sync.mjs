@@ -204,15 +204,20 @@ export const LIST_WINDOW = 30;
  * 返す Promise は、頼み直したなら一覧が届いてから true、頼み直さなかったなら false で解ける
  */
 export function createListRowsEnsure({ remember, partial, has, refresh }) {
-  const asked = new Set();
+  const asked = new Map();
   return function ensure(ids, hostId = null) {
     const wanted = [...new Set(ids ?? [])].filter((id) => typeof id === 'string' && id);
     for (const id of wanted) remember(id, hostId);
     if (!wanted.length || !partial()) return Promise.resolve(false);
     const missing = wanted.filter((id) => !has(id) && !asked.has(id));
-    if (!missing.length) return Promise.resolve(false);
-    for (const id of missing) asked.add(id);
-    return Promise.resolve(refresh()).then(() => true, () => false);
+    // ToDo の作成元の名前を読んでいる間に押されても、行が届いてから移動先を決める。
+    const pending = wanted.map(id => asked.get(id)).filter(Boolean);
+    if (!missing.length) return pending.length ? Promise.all(pending).then(() => false) : Promise.resolve(false);
+    const run = Promise.resolve(refresh()).then(() => true, () => false).finally(() => {
+      for (const id of missing) asked.set(id, null);
+    });
+    for (const id of missing) asked.set(id, run);
+    return pending.length ? Promise.all(pending).then(() => run) : run;
   };
 }
 
