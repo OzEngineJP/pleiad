@@ -58,6 +58,14 @@ export default async function(t) {
     const mark1 = c.mark();
     const turn1 = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: computer([shotCall, clickCall]) });
     const s1 = turn1.sessionId;
+    // turnEnd の後始末でロックが外れる。次のターンと混ぜず、各ターンの idle の受信まで待つ。
+    const checkStates = async from => {
+      const mine = e => e.type === 'computer.state' && e.sessionId === s1;
+      await c.waitFor(e => mine(e) && e.state === 'idle', { from, ms: 10000 });
+      const states = c.since(from).filter(mine).map(e => e.state);
+      t.ok('computer.state: 取ったら running、ターンの終わりで idle（全部の接続へ）', states.join() === 'running,idle', states.join());
+    };
+    await checkStates(mark1);
     const card = cards.find(x => x.computerApp);
     t.ok('承認のカードの payload: toolName pleiad_computer・canAlways・input {}・computerApp { agent, apps, first }', card && card.toolName === 'pleiad_computer' && card.kind === 'tool' && card.canAlways === true && JSON.stringify(card.input) === '{}'
       && card.sessionId === s1 && card.computerApp.agent.id === 'fake' && card.computerApp.agent.label === 'Fake (test)' && card.computerApp.apps.length === 1
@@ -88,7 +96,9 @@ export default async function(t) {
     const sessions = await sessionsFile();
     t.ok('答えたら introduced が立つ。「この会話で許可」は会話のデータ computerApps に残る', prefs1.computerUse?.introduced === true && sessions[s1].computerApps?.join() === NOTEPAD);
     const before = cards.length;
+    const nextMark = c.mark();
     await c.runTurn({ sessionId: s1, prompt: computer([shotCall, clickCall]) });
+    await checkStates(nextMark);
     t.ok('同じ会話の次のターンでは、許可済みのアプリを聞かない', cards.length === before);
     const log1 = await entries();
     t.ok('main へ送ったもの: 撮影（ディスプレイの id・上限）・点の下のアプリ・入力。入力は物理座標', log1.some(e => e.kind === 'call' && e.op === 'screenshot' && e.args.maxPixels === 1_200_000 && e.args.display === 'fake-1')
@@ -96,8 +106,6 @@ export default async function(t) {
     const owner1 = log1.find(e => e.kind === 'call').owner;
     t.ok('ロックを取ったら computer-arm（持ち主の印）。ターンが終わったら arm を外し、computer-turn-ended', log1.some(e => e.kind === 'arm' && e.owner === owner1) && log1.some(e => e.kind === 'arm' && e.owner === null) && log1.some(e => e.kind === 'turnEnded' && e.owner === owner1));
     t.ok('操作の後は computer-overlay の activity（エージェント名・会話のタイトル・cursor）。承認の間は hide', log1.some(e => e.kind === 'overlay' && e.state === 'activity' && e.agent === 'Fake (test)' && e.cursor && e.owner === owner1) && log1.some(e => e.kind === 'overlay' && e.state === 'hide'));
-    const states1 = c.since(mark1).filter(e => e.type === 'computer.state' && e.sessionId === s1);
-    t.ok('computer.state: 取ったら running、ターンの終わりで idle（全部の接続へ）', states1.some(e => e.state === 'running') && states1.at(-1).state === 'idle');
 
     // ---- 常に許可・拒否はターンの間だけ
     state.answer = () => ({ allow: true, scope: 'always' });
