@@ -139,22 +139,26 @@ export function createSidebar(host, getTabs) {
   }
   async function extend(answer, first = false, force = false) {
     const after = answer?.next;
-    if (after == null || (first && after) || answer.paging) return;
+    if (after == null || (first && after)) return;
+    if (answer.paging) return answer.paging;
     const size = pageLimit() || (force ? 2 : 0);
     const limit = after ? Math.ceil(size / 3) : size;
     if (!limit) return;
-    answer.paging = true;
-    try {
-      const page = await readChannels(answer.hostId, { sidebar: true, limit, ...(after && { after }) });
-      if (disposed || answersByHost.get(answer.hostId) !== answer || !page?.channels) return;
-      const rows = new Map(answer.channels.map(c => [c.id, c]));
-      for (const c of page.channels) rows.set(c.id, c);
-      answer.channels = [...rows.values()];
-      answer.next = page.next && page.next !== after ? page.next : null;
-      answer.attention = page.attention;
-      publishDirectory();
-    } catch { /* 次のスクロールで再試行 */ }
-    finally { answer.paging = false; }
+    const paging = (async () => {
+      try {
+        const page = await readChannels(answer.hostId, { sidebar: true, limit, ...(after && { after }) });
+        if (disposed || answersByHost.get(answer.hostId) !== answer || !page?.channels) return;
+        const rows = new Map(answer.channels.map(c => [c.id, c]));
+        for (const c of page.channels) rows.set(c.id, c);
+        answer.channels = [...rows.values()];
+        answer.next = page.next && page.next !== after ? page.next : null;
+        answer.attention = page.attention;
+        publishDirectory();
+      } catch { /* 次のスクロールで再試行 */ }
+      finally { if (answer.paging === paging) answer.paging = null; }
+    })();
+    answer.paging = paging;
+    return paging;
   }
   function more(first = false) {
     for (const answer of answersByHost.values()) void extend(answer, first);
@@ -871,14 +875,30 @@ export function createSidebar(host, getTabs) {
 
   // bot の面で、まだ何も開いていない: 最初の bot の DM、bot が 0 なら初めての bot の段
   let wantDefault = false;
+  function defaultHost() {
+    return currentWorkspaceId() ? host.defaultHost?.() : ownHostIdOrNull();
+  }
+  function defaultChannel(at) {
+    const local = row => rowAt(row) === at;
+    return S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
+      ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home)
+      ?? S.channels.find(c => c.kind === 'direct');
+  }
+  // 最初の読み込みが一時チャットだけの概要（next: ''）なら、DM を持たない先頭 bot を選ぶ前に、
+  // 走っている最初の一覧の続きだけを待つ。DM が分かっている bot・通常の改ページでは待たない。
+  async function waitForFirstChannels() {
+    const at = defaultHost();
+    const first = S.bots.find((b) => !b.plain && rowAt(b) === at);
+    if (!first?.id || first.dmChannelId || defaultChannel(at)) return;
+    const answer = answersByHost.get(at);
+    if (answer?.next === '') await extend(answer, true, true);
+  }
   function defaultDestination() {
-    const at = currentWorkspaceId() ? host.defaultHost?.() : ownHostIdOrNull();
+    const at = defaultHost();
     const detail = at && !isOwnHost(at) ? { hostId: at } : {};
     const local = row => rowAt(row) === at;
     const first = S.bots.find((b) => !b.plain && local(b));
-    const channel = S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
-      ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home)
-      ?? S.channels.find(c => c.kind === 'direct');
+    const channel = defaultChannel(at);
     if (!first && !channel && S.unreached.some(row => row.hostId === at)) return;
     return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId, ...detail }
       : channel ? viewAt(channel, { kind: 'channel', id: channel.id })
@@ -886,14 +906,16 @@ export function createSidebar(host, getTabs) {
   }
   async function defaultView({ refresh = false } = {}) {
     if (refresh || !S.loaded) await load();
-    const at = currentWorkspaceId() ? host.defaultHost?.() : ownHostIdOrNull();
+    const at = defaultHost();
     // 一時チャットに続く最初のチャンネルまであれば行き先を選べる。
     if (!S.bots.some(b => !b.plain && rowAt(b) === at)) await extend(answersByHost.get(at), true, true);
+    else if (S.loaded) await waitForFirstChannels();
     if (!disposed && S.loaded) return defaultDestination();
   }
   async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels', onDestination } = {}) {
     if (refresh) await load();
     if (S.loaded && !S.bots.length) await Promise.all([...answersByHost.values()].map(a => extend(a, true, true)));
+    else if (S.loaded) await waitForFirstChannels();
     if (disposed || !current()) return;
     if (!S.loaded) { wantDefault = onDestination ?? true; return; }
     wantDefault = false;
