@@ -90,7 +90,8 @@ export default async function (t) {
   });
   const firstIndex = threadIndex.refresh();
   const againIndex = threadIndex.refresh();
-  t.ok('読み込み中の再要求は、全件の要求を重ねない', requests.length === 1);
+  t.ok('同じ索引の読み込みは共有する', requests.length === 1 && firstIndex === againIndex);
+  threadIndex.onEvent({ type: 'channelPost' });
   const first = [{ id: 'first' }];
   requests[0].resolve(first);
   await new Promise(resolve => setImmediate(resolve));
@@ -605,6 +606,7 @@ export default async function (t) {
     const pending = Promise.withResolvers();
     const opened = [];
     let search, directory, menu, searchQuery;
+    let lastRead;
     let duringRead = 'channelsChanged';
     let offline = false;
     const sidebar = createSidebar({
@@ -619,6 +621,7 @@ export default async function (t) {
         }
         if (op === 'channels.create') return { id: 'created', kind: 'channel', name: 'created' };
         if (op !== 'channels.list') return {};
+        lastRead = args;
         reads++;
         if (reads === 1) return pending.promise;
         if (duringRead) {
@@ -637,7 +640,11 @@ export default async function (t) {
       await sidebar.openDefault();
       t.ok('最新の一覧の先頭へ移る', opened[0]?.id === 'new-channel', JSON.stringify(opened));
       t.ok('前の場所を今の一覧に無ければ復元しない', await sidebar.belongsToWorkspace({ kind: 'channel', id: 'old' }) === false);
-      for (const type of ['channelPost', 'channelRead', 'channelThread', 'botsChanged']) {
+      const beforeRead = reads;
+      sidebar.onEvent({ type: 'channelRead', channelId: 'new-channel' });
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('既読はそのチャンネルだけを更新する', reads === beforeRead + 1 && lastRead.channelId === 'new-channel');
+      for (const type of ['channelPost', 'channelThread', 'botsChanged']) {
         duringRead = type;
         const before = reads;
         t.ok(type + ' が届いた一覧は読み直す', await sidebar.loadFresh() && reads === before + 2);

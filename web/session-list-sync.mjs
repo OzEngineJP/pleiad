@@ -451,6 +451,7 @@ export function mountSessionSidebar(ports) {
     onListContext: (x, y) => ports.showSidebarMenu(x, y, [ports.newGroupItem()]),
     onSettings: () => ports.openSettings(),
     // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
+    onMoreThreads: () => threadIndex.more(),
     onMoreExternal: () => ports.loadMoreExternal?.(),
     visible: listVisible,
     onVisible: () => ports.widenList?.(),

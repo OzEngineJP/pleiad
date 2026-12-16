@@ -301,16 +301,21 @@ function sameInput(snap, v) {
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, visible: isVisible = () => true,
-                             onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal, onVisible }) {
+                             onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal, onMoreThreads, onVisible }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
+  let moreChannels;
   const listeners = new AbortController();
   const listen = { signal: listeners.signal };
   // 面の切り替えで位置を保存するとき、root.scrollTop をその場で読むと、たまった描画の変更を
   // 同期で確定させてしまう（切り替えのたびに一覧全体のレイアウト）。スクロールの知らせで写しを保つ。
   let scrollTopNow = root.scrollTop;
-  root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; moreExternalAtEnd(); }, { ...listen, passive: true });
+  root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; moreExternalAtEnd();
+    if (root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 80) {
+      if (face === 'channels') moreChannels?.();
+      else onMoreThreads?.();
+    } }, { ...listen, passive: true });
   /**
    * 一覧の終わりまでスクロールしたら、Pleiad の外で作った古い会話を読み足す（待つ間は骨組みの棒 3 本。字は出さない）。
    * 一覧が短くて動かない（終わりが初めから見えている）ときは、描いた後にも確かめる（render の末尾）。
@@ -2208,7 +2213,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 骨組みの間は描き直さない（古い空の一覧で骨組みを消さない）。次の render が置き換える
     // 一覧を開いた（見える）ときは、見えない間だけ小さい一覧だった行を、全部へ広げ直す（onVisible。web/session-list-sync.mjs）
     redraw() {
-      if (isVisible()) onVisible?.();
+      if (isVisible()) { onVisible?.(); if (face === 'channels') moreChannels?.(true); }
       if (dirty && isVisible() && !skeletal) render();
     },
     /**
@@ -2407,6 +2412,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (face === "chats") onShown?.();
     },
     get face() { return face; },
+    channelHeight() { return face === 'channels' && isVisible() ? root.clientHeight : 0; },
+    onMoreChannels(fn) { moreChannels = fn; return () => { moreChannels = null; }; },
     /**
      * ほかのホストの会話の行を、ホスト別に差し替える（null・空で消す。web/remote-session-lists.mjs が渡す）。
      * この PC の行（render の sessions）とは別の入れ物。自分のホストの hostId は受けない

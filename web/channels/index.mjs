@@ -378,13 +378,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         return revision === displayRevision && !signal.aborted ? view : false;
       }
       routines.dismiss();
-      const pending = parts.map(part => part.show?.(view));
+      const pending = parts.map(part => part.show?.(part === feed && postId && !view.threadId ? { ...view, postId } : view));
       if (!postId || view.threadId) host.noteView(view);
       await Promise.all(pending);
       const current = () => revision === displayRevision && !signal.aborted;
       if (!current()) return false;
       if (view.threadId) {
-        const loading = thread.openThread(view.id, view.threadId);
+        const loading = thread.openThread(view.id, view.threadId, postId);
         const detail = { channelId: view.id, threadId: view.threadId };
         if (legacyEvents) document.dispatchEvent(new CustomEvent('channels:openthread', { detail }));
         await loading;

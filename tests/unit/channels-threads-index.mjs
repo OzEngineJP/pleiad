@@ -63,13 +63,27 @@ export default async function (t) {
     const bRoot = await post(b, 'ベータの根');
     await post(b, 'ベータの返信', bRoot, BOT);
 
+    const bounded = await service.threadIndex({ channelId: a, all: true, perChannel: 2 });
+    t.ok('旧画面の全件指定でも上限を守る', bounded.threads.length === 2 && bounded.totals[a] === 6);
+    const center = await service.read({ channelId: a, channelFeed: true, around: roots[2], limit: 3 });
+    t.ok('指定した親の前後だけに状態を同梱する', center.posts.map(p => p.id).join() === roots.slice(1, 4).join()
+      && center.rows.length === 3 && center.rows.every(row => roots.slice(1, 4).includes(row.threadId)));
+    const earlier = await service.read({ channelId: a, before: center.nextBefore, limit: 2 });
+    const nextPage = await service.read({ channelId: a, after: center.nextAfter, limit: 2 });
+    t.ok('前後どちらも境界を重ねない', earlier.posts.map(p => p.id).join() === roots[0]
+      && nextPage.posts.map(p => p.id).join() === roots.slice(4, 6).join());
+    const firstReply = (await service.read({ channelId: a, threadId: roots[2] })).posts[1];
+    const near = await service.read({ channelId: a, threadId: roots[2], around: firstReply.id, limit: 1 });
+    const rest = await service.read({ channelId: a, threadId: roots[2], after: near.nextAfter, limit: 1 });
+    t.ok('返信の前後取得は初回だけ親を含む', near.posts.length === 2 && near.nextAfter === firstReply.id
+      && rest.posts.length === 1 && rest.posts[0].text === '最後の返信');
     const idx = await service.threadIndex();
     const alpha = idx.threads.filter((x) => x.channelId === a);
     t.ok('返信のある根だけがスレッド（返信の無い根は入れない）', idx.totals[a] === 6 && idx.totals[b] === 1, JSON.stringify(idx.totals));
     t.ok(`チャンネルごとに既定 ${THREADS_PER_CHANNEL} 件・最後の動きの新しい順`, alpha.length === THREADS_PER_CHANNEL && alpha[0].threadId === roots[2]
       && alpha.every((x, i) => i === 0 || alpha[i - 1].lastAt >= x.lastAt), JSON.stringify(alpha.map((x) => x.title)));
     t.ok('行の形: 題（@ を外す）・返信の数・未読・状態。添付の合計は読まない', alpha[0].title === '仕事 2' && alpha[0].count === 2 && alpha[0].unread === true && alpha[0].state === 'idle' && Array.isArray(alpha[0].bots) && !('files' in alpha[0]));
-    t.ok('all で全部', (await service.threadIndex({ all: true })).threads.filter((x) => x.channelId === a).length === 6);
+    t.ok('指定した上限まで読む', (await service.threadIndex({ perChannel: 50 })).threads.filter((x) => x.channelId === a).length === 6);
     t.ok('channelId でそのチャンネルだけ', (await service.threadIndex({ channelId: b })).threads.map((x) => x.threadId).join() === bRoot);
     t.ok('知らないチャンネルは断る', await codeOf(() => service.threadIndex({ channelId: 'c_nope' })) === 'CHANNEL_NOT_FOUND');
 
@@ -83,14 +97,14 @@ export default async function (t) {
     await service.writeCallNotice({ channelId: g, threadId: done.id, text: '通話が終わりました',
       notice: { kind: 'callEnded', call: 'call-done', startId: done.id, startedAt, endedAt: 2_000, keep: false, count: 1 } });
     const plain = await service.post({ channelId: g, text: '知らせ' }, { kind: 'system' });
-    const gammaRows = (await service.threadIndex({ channelId: g, all: true })).threads;
+    const gammaRows = (await service.threadIndex({ channelId: g, perChannel: 50 })).threads;
     t.ok('進行中の通話の開始の投稿は返信 0 件でもスレッドの一覧に出る', gammaRows.some((x) => x.threadId === live.id && x.count === 0));
     t.ok('終わった通話は一覧に出る（リカップが返信）が、ほかの system の投稿は出ない', gammaRows.some((x) => x.threadId === done.id && x.count === 1) && !gammaRows.some((x) => x.threadId === plain.id));
-    t.ok('進行中の通話の投稿は全チャンネルの一覧にも出る', (await service.threadIndex({ all: true })).threads.some((x) => x.channelId === g && x.threadId === live.id));
+    t.ok('進行中の通話の投稿は全チャンネルの一覧にも出る', (await service.threadIndex({ perChannel: 50 })).threads.some((x) => x.channelId === g && x.threadId === live.id));
 
     // ---- 状態（チャンネルのスレッドはチャンネルの状態の組。会話の状態とは別）
     const st = await service.setThreadStatus({ channelId: a, threadId: roots[2], status: 'レビュー' }, HUMAN);
-    const statusIdOfRow = async (threadId, channelId = a) => (await service.threadIndex({ channelId, all: true })).threads.find((x) => x.threadId === threadId)?.statusId;
+    const statusIdOfRow = async (threadId, channelId = a) => (await service.threadIndex({ channelId, perChannel: 50 })).threads.find((x) => x.threadId === threadId)?.statusId;
     t.ok('無い名前を付けると組に状態ができ、索引に id で出る・出来事 channelThread', st.status === 'レビュー' && Boolean(st.statusId)
       && (await service.get({ channelId: a })).threadStatuses.map((s) => s.name).join() === 'レビュー'
       && await statusIdOfRow(roots[2]) === st.statusId
@@ -102,7 +116,7 @@ export default async function (t) {
     t.ok('組に無い statusId は断る', await codeOf(() => service.setThreadStatus({ channelId: a, threadId: roots[2], statusId: 'nope' }, HUMAN)) === 'INVALID');
     // 状態だけ付いた（返信の無い）根も、状態を持つのでスレッドとして出る
     const later6 = await service.setThreadStatus({ channelId: a, threadId: roots[6], status: 'あとで' }, HUMAN);
-    t.ok('状態を持つ根は返信が無くても索引に出る', (await service.threadIndex({ channelId: a, all: true })).threads.some((x) => x.threadId === roots[6] && x.statusId === later6.statusId && x.count === 0));
+    t.ok('状態を持つ根は返信が無くても索引に出る', (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.some((x) => x.threadId === roots[6] && x.statusId === later6.statusId && x.count === 0));
     // 人がスレッドを始める投稿に状態を付けられる。チャンネルでは組にある名前だけ（会話の状態の絞り込みから状態を作らない）
     const bReview = (await service.organizeThreads({ channelId: b, action: 'createStatus', name: 'レビュー' })).changed.status;
     const started = (await service.post({ channelId: b, text: '状態つきの根', status: 'レビュー' }, HUMAN)).id;
@@ -115,19 +129,19 @@ export default async function (t) {
 
     // ---- 題（根の投稿は変えない）
     const titled = await service.setThreadTitle({ channelId: a, threadId: roots[3], title: '  依存の  更新 ' }, HUMAN);
-    t.ok('題を付けると索引の題が替わる（空白は詰める）', titled.title === '依存の 更新' && (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[3]).title === '依存の 更新');
+    t.ok('題を付けると索引の題が替わる（空白は詰める）', titled.title === '依存の 更新' && (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.find((x) => x.threadId === roots[3]).title === '依存の 更新');
     const titleArgs = { channelId: a, threadId: roots[3] };
     t.ok('スレッドを読むと手入力の題と自動の題を受け取る', (await service.read(titleArgs)).threads[0].title === titled.title);
     await service.setThreadTitle({ ...titleArgs, title: '' }, HUMAN);
     let shown = (await service.read(titleArgs)).threads[0];
     t.ok('空にすると見出しも索引も自動の題に戻る', !shown.title && shown.autoTitle === '仕事 3'
-      && (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[3]).title === shown.autoTitle);
+      && (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.find((x) => x.threadId === roots[3]).title === shown.autoTitle);
     await service.edit({ channelId: a, postId: roots[3], text: '@Owl\n編集後の本文' }, HUMAN);
     shown = (await service.read(titleArgs)).threads[0];
     t.ok('根の投稿の編集は開いているスレッドにも自動の題を配る', shown.autoTitle === '編集後の本文'
       && events.some(e => e.type === 'channelPost' && e.post.id === roots[3] && e.autoTitle === shown.autoTitle));
     // 流れの投稿の下の題（web/channels/foot-title.mjs）は、行の title と autoTitle だけで決める（本文は読まない）
-    const rowOf = async (threadId) => (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === threadId);
+    const rowOf = async (threadId) => (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.find((x) => x.threadId === threadId);
     const untitled = await rowOf(roots[3]);
     await service.setThreadTitle({ ...titleArgs, title: '依存の更新' }, HUMAN);
     const retitled = await rowOf(roots[3]);
@@ -136,18 +150,18 @@ export default async function (t) {
     t.ok('足元の題は、1 行目と違う題があるときだけ', footTitle(retitled) === '依存の更新' && footTitle(untitled) === '');
 
     // ---- スレッドの既読
-    const before = (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[0]);
+    const before = (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.find((x) => x.threadId === roots[0]);
     await service.markRead({ channelId: a, threadId: roots[0], at: clock });
-    const after = await service.threadIndex({ channelId: a, all: true });
+    const after = await service.threadIndex({ channelId: a, perChannel: 50 });
     t.ok('スレッドを読むと、その行の未読が消える', before.unread === true && after.threads.find((x) => x.threadId === roots[0]).unread === false);
     const later = await post(a, '新しい返信', roots[1], BOT);
-    t.ok('読んだ後の返信は未読', Boolean(later) && (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[1]).unread === true);
+    t.ok('読んだ後の返信は未読', Boolean(later) && (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.find((x) => x.threadId === roots[1]).unread === true);
 
     const sessionId = 's_completion';
     const turn = { botId: BOT.botId, sessionId };
     const reply = await service.post({ channelId: a, threadId: roots[0], text: '途中の返信', turn, state: 'working' }, BOT);
     const direct = await service.post({ channelId: a, text: 'チャンネル直下の投稿' }, BOT);
-    const unread = async (threadId) => (await service.threadIndex({ channelId: a, all: true })).threads.find(row => row.threadId === threadId).unread;
+    const unread = async (threadId) => (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.find(row => row.threadId === threadId).unread;
     await service.markRead({ channelId: a, threadId: roots[0], at: reply.at });
     t.ok('途中の返信を読み、別スレッドとチャンネル直下の未読を残す',
       !await unread(roots[0]) && await unread(roots[1]) && (await service.list()).find(c => c.id === a).directUnread === 1);
@@ -165,13 +179,13 @@ export default async function (t) {
     const organize = (action, args = {}) => service.organizeThreads({ channelId: a, action, ...args });
     // 状態ごとのスレッドの id（索引から。'' = 状態なし）
     const grouped = async (svc = service) => {
-      const { threads } = await svc.threadIndex({ channelId: a, all: true, everyRoot: true });
+      const { threads } = await svc.threadIndex({ channelId: a, perChannel: 50, everyRoot: true });
       const map = new Map();
       for (const row of threads) map.set(row.statusId ?? '', [...(map.get(row.statusId ?? '') ?? []), row.threadId]);
       return map;
     };
     const names = (channel) => channel.threadStatuses.map((s) => s.name).join();
-    t.ok('everyRoot では返信も状態も無い根も出る（取り下げた投稿は出ない）', (await service.threadIndex({ channelId: a, all: true, everyRoot: true })).threads.length === roots.length);
+    t.ok('everyRoot では返信も状態も無い根も出る（取り下げた投稿は出ない）', (await service.threadIndex({ channelId: a, perChannel: 50, everyRoot: true })).threads.length === roots.length);
     const created = await organize('createStatus', { name: 'First', icon: '🚧' });
     const first = created.changed.status.id;
     const second = (await organize('createFolder', { name: 'Second' })).changed.status.id;
@@ -197,7 +211,7 @@ export default async function (t) {
     await service.threads.update(a, roots[6], { state: 'waiting', live: { b_owl: 'waiting' } });
     await archive();
     t.ok('あなた待ちもアーカイブへ移せる', (await grouped()).get('archive').includes(roots[6])
-      && (await service.threadIndex({ channelId: a, all: true })).threads.find((r) => r.threadId === roots[6]).restoreTo === first);
+      && (await service.threadIndex({ channelId: a, perChannel: 50 })).threads.find((r) => r.threadId === roots[6]).restoreTo === first);
     const readFeed = (args = {}) => service.read({ channelId: a, channelFeed: true, ...args });
     const newest = await readFeed({ limit: 2 });
     t.ok('Feed excludes archived roots before limiting results, and default reads retain them',
@@ -219,7 +233,7 @@ export default async function (t) {
     try {
       await reader.start();
       const saved = (await reader.list()).find(channel => channel.id === a);
-      const index = await reader.threadIndex({ channelId: a, all: true });
+      const index = await reader.threadIndex({ channelId: a, perChannel: 50 });
       t.ok('保存を読み直してもアーカイブ・並び・戻り先が残る',
         (await grouped(reader)).get('archive').join() === roots[6]
         && names(saved) === 'レビュー,あとで,Second,Renamed'

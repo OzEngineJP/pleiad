@@ -286,15 +286,34 @@ export const channelOps = [
   }),
   defineOp({
     whenStopped: 'read',
-    id: 'channels.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
-    output: z.object({ channels: z.array(z.unknown()) }),
+    id: 'channels.list', summary: D('list', 'summary'), risk: 'read',
+    input: z.object({
+      limit: z.number().int().min(0).max(LIMITS.readMax).optional(),
+      after: z.string().min(1).optional(),
+      channelId: z.string().min(1).optional(),
+      sidebar: z.boolean().optional(),
+    }),
+    output: z.object({ channels: z.array(z.unknown()), next: z.string().nullable().optional(), attention: z.unknown().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
     // メンバーの画面（ctx.actorUid）は、その人の既読と @ で未読を数える（第 2 段 A4。オーナーは今までどおり）
-    handler: async (ctx) => {
+    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar } = {}) => {
       const visible = channelFilter(ctx);
       const uid = viewerUid(ctx);
       const channels = await ctx.channels.list(uid ? { uid } : {});
-      return { channels: channels.filter(visible).map(c => forViewer(ctx, c)) };
+      const allowed = channels.filter(visible);
+      const attention = { unread: 0, mentions: 0 };
+      for (const c of allowed) if (!c.archivedAt) {
+        if (!c.home) attention.unread += c.unread ?? 0;
+        attention.mentions += c.mentions ?? 0;
+      }
+      if (channelId) return { channels: allowed.filter(c => c.id === channelId).map(c => forViewer(ctx, c)), attention };
+      const rows = allowed.map(c => forViewer(ctx, c));
+      const rank = c => c.home ? 0 : c.archivedAt ? 4 : c.kind === 'channel' ? 1 : c.kind === 'direct' ? 2 : 3;
+      if (sidebar) rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
+      const start = after ? rows.findIndex(c => c.id === after) + 1 : 0;
+      if (sidebar && !limit) return { channels: rows.filter(c => c.home), next: rows.some(c => !c.home) ? '' : null, attention };
+      const page = rows.slice(start, start + limit);
+      return { channels: page, next: start + page.length < rows.length ? page.at(-1)?.id ?? '' : null, attention };
     },
   }),
   defineOp({
@@ -314,18 +333,20 @@ export const channelOps = [
     input: z.object({
       channelId: channelId('read'),
       threadId: z.string().min(1).optional().describe(D('read', 'threadId')),
+      around: z.string().min(1).optional(),
+      after: z.string().min(1).optional(),
       before: z.string().min(1).optional().describe(D('read', 'before')),
       limit: z.number().int().min(1).max(LIMITS.readMax).optional().describe(D('read', 'limit')),
       channelFeed: z.boolean().optional().describe(D('read', 'channelFeed')),
       feedThrough: z.string().min(1).nullable().optional().describe(D('read', 'feedThrough')),
     }),
-    output: z.object({ posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable(), quotes: z.unknown().optional(), branches: z.unknown().optional() }),
+    output: z.object({ posts: z.array(z.unknown()), threads: z.array(z.unknown()), summaries: z.unknown(), nextBefore: z.string().nullable(), nextAfter: z.string().nullable().optional(), rows: z.array(z.unknown()).optional(), derived: z.array(z.unknown()).optional(), quotes: z.unknown().optional(), branches: z.unknown().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'read'], positional: ['channelId'] } },
     handler: async (ctx, args) => {
       const where = await homeArgs(ctx, args);
       // 一時チャットにまだ投稿が無い（実体を作っていない）: 空の流れ
       if (!where) return { posts: [], threads: [], summaries: {}, nextBefore: null };
-      return run(ctx, () => ctx.channels.read(where));
+      return run(ctx, () => ctx.channels.read({ ...where, uid: viewerUid(ctx) }));
     },
   }),
   defineOp({
@@ -335,7 +356,11 @@ export const channelOps = [
     input: z.object({
       channelId: z.string().min(1).optional().describe(D('threads', 'channelId')),
       perChannel: z.number().int().min(1).max(THREADS_PER_CHANNEL_MAX).optional().describe(D('threads', 'perChannel')),
-      all: z.boolean().optional().describe(D('threads', 'all')),
+      // 旧画面の入力は受け付ける。サービスは常に件数を制限する。
+      all: z.boolean().optional(),
+      offset: z.number().int().nonnegative().optional(),
+      rootIds: z.array(z.string().min(1)).max(LIMITS.readMax).optional(),
+      homeOnly: z.boolean().optional(),
       everyRoot: z.boolean().optional().describe(D('threads', 'everyRoot')),
     }),
     output: z.object({ threads: z.array(z.unknown()), totals: z.record(z.string(), z.number().int()) }),

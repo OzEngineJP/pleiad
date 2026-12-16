@@ -22,7 +22,7 @@ import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { requestBotAccess } from '../bot-enablement.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
-import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace, workspaceReadyWithin, workspaceClaim } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isHostId, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -102,6 +102,52 @@ export function createSidebar(host, getTabs) {
   const hostList = () => channelHosts(host);
   const hostName = id => isOwnHost(id) && !currentWorkspaceId() ? localHostName() : S.hosts.find(h => h.id === id)?.name ?? id;
   const answersByHost = new Map();
+  const pageLimit = () => {
+    const height = side?.channelHeight?.() ?? 720;
+    return height ? Math.min(100, Math.ceil(height / (globalThis.innerWidth < 700 ? 52 : 36)) + 2) : 0;
+  };
+  const reads = new Map();
+  function readChannels(at, args) {
+    const key = JSON.stringify([currentWorkspaceId(), at, args]);
+    if (!reads.has(key)) {
+      const read = Promise.resolve(invokeAt(at, 'channels.list', args)).finally(() => reads.delete(key));
+      reads.set(key, read);
+    }
+    return reads.get(key);
+  }
+  async function extend(answer, first = false, force = false) {
+    const after = answer?.next;
+    if (after == null || (first && after) || answer.paging) return;
+    const limit = pageLimit() || (force ? 1 : 0);
+    if (!limit) return;
+    answer.paging = true;
+    try {
+      const page = await readChannels(answer.hostId, { sidebar: true, limit, ...(after && { after }) });
+      if (disposed || answersByHost.get(answer.hostId) !== answer || !page?.channels) return;
+      const rows = new Map(answer.channels.map(c => [c.id, c]));
+      for (const c of page.channels) rows.set(c.id, c);
+      answer.channels = [...rows.values()];
+      answer.next = page.next && page.next !== after ? page.next : null;
+      answer.attention = page.attention;
+      publishDirectory();
+    } catch { /* 次のスクロールで再試行 */ }
+    finally { answer.paging = false; }
+  }
+  function more(first = false) {
+    for (const answer of answersByHost.values()) void extend(answer, first);
+  }
+  const disconnectMore = side?.onMoreChannels?.(more);
+  async function updateChannel(at, channelId) {
+    const answer = answersByHost.get(at);
+    if (!answer?.channels || !channelId) return;
+    const page = await readChannels(at, { channelId }).catch(() => null);
+    if (disposed || answersByHost.get(at) !== answer || !page?.channels) return;
+    answer.attention = page.attention;
+    const row = page.channels.find(c => c.id === channelId);
+    if (row) answer.channels = answer.channels.map(c => c.id === channelId ? row : c);
+    publishDirectory();
+    return Boolean(row);
+  }
   const watched = new Map();
   const pending = new Map();
   let generation = 0;
@@ -183,7 +229,7 @@ export function createSidebar(host, getTabs) {
       // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
       const claim = isOwnHost(h.id) || currentWorkspaceReady() ? workspaceClaim() : null;
       const [c, b, st, rn, direct] = await withTimeout(Promise.all([
-        invokeAt(h.id, 'channels.list', {}),
+        readChannels(h.id, { sidebar: true, limit: pageLimit() }),
         invokeAt(h.id, 'bots.list', {}).catch(error => {
           if (error?.code === 'bots-unavailable') return { unavailable: true };
           if (error?.code === 'SESSION_NOT_FOUND') return null;
@@ -197,7 +243,7 @@ export function createSidebar(host, getTabs) {
         hostId: h.id,
         ...(h.state === 'cloud-stopped' ? { stopped: true } : {}),
         ...(b?.unavailable ? { partial: true, unreached: { state: 'error' } } : {}),
-        channels: c?.channels ?? [], candidates: direct?.candidates ?? [],
+        channels: c?.channels ?? [], next: c?.next, attention: c?.attention, candidates: direct?.candidates ?? [],
         bots: b?.bots ?? (c?.channels ?? []).filter(ch => ch.kind === 'dm' && ch.botId).map(botFromDm),
         statuses: Array.isArray(st) ? st : st?.statuses ?? [],
         renames: rn?.renames ?? [],
@@ -322,6 +368,7 @@ export function createSidebar(host, getTabs) {
     if (disposed) return;
     clearTimeout(reloadTimer);
     if (loading) {
+      if (!S.stale && !hostIds) return loading;
       S.stale = true;
       if (hostIds) for (const id of hostIds) reloadHosts.add(id);
       else reloadAll = true;
@@ -335,6 +382,8 @@ export function createSidebar(host, getTabs) {
     loading = (async () => {
       try {
         await host.workspaceHostsSettled?.();
+        // 起動直後の仮の所属で一覧を読み、所属が確定した瞬間に読み直すのを避ける。
+        if (side?.channelHeight && !currentWorkspaceReady()) await workspaceReadyWithin(1500);
         if (!current()) return;
         const hosts = hostList();
         for (const id of watched.keys()) if (!hosts.some(h => h.id === id)) forget(id);
@@ -357,6 +406,7 @@ export function createSidebar(host, getTabs) {
             answer.previous = last.previous ?? last;
           }
           answersByHost.set(h.id, answer);
+          if (answer.next === '') void extend(answer, true);
           publishDirectory();
         }));
         if (!current()) return;
@@ -727,7 +777,7 @@ export function createSidebar(host, getTabs) {
     const pass = (row) => (side?.hostPass ? side.hostPass(rowAt(row)) : true);
     const chats = side?.attention?.() ?? {};
     const dots = tabDots({
-      channels: S.channels.filter(pass),
+      channels: [...S.channels.filter(pass), ...[...answersByHost.values()].filter(a => a.attention && pass(a)).map(a => a.attention)],
       botStates: S.bots.filter(pass).map((b) => botState(b, isOwnRow(b) ? now : {})),
       chats, channelThreadsUnread: chats.channelThreadsUnread,
     });
@@ -784,10 +834,12 @@ export function createSidebar(host, getTabs) {
   }
   async function defaultView({ refresh = false } = {}) {
     if (refresh || !S.loaded) await load();
+    if (!S.bots.length) await Promise.all([...answersByHost.values()].map(a => extend(a, true, true)));
     if (!disposed && S.loaded) return defaultDestination();
   }
   async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels', onDestination } = {}) {
     if (refresh) await load();
+    if (S.loaded && !S.bots.length) await Promise.all([...answersByHost.values()].map(a => extend(a, true, true)));
     if (disposed || !current()) return;
     if (!S.loaded) { wantDefault = onDestination ?? true; return; }
     wantDefault = false;
@@ -822,6 +874,10 @@ export function createSidebar(host, getTabs) {
       await store.waitForCurrentList();
       if (!store.hasCurrentList) return null;
     }
+    if (view?.kind === 'channel' && !inWorkspace(view)) {
+      const at = hostOrOwnOrNull(view.hostId);
+      if (answersByHost.get(at)?.next != null) return (await updateChannel(at, view.id)) ?? null;
+    }
     return inWorkspace(view);
   }
   /**
@@ -842,6 +898,7 @@ export function createSidebar(host, getTabs) {
    * the answer stale), so wait for it and read again while the answer was stale. false when the lists could not be read.
    */
   async function loadFresh() {
+    if (loading) S.stale = true;
     for (let tries = 0; tries < 3; tries += 1) {
       await load();
       // ホスト一覧の確定で読み込みが差し替わったら、移動先は新しい読み込みの結果で決める。
@@ -856,16 +913,19 @@ export function createSidebar(host, getTabs) {
     return false;
   }
 
-  const RELOAD_ON = new Set(['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged']);
+  const RELOAD_ON = new Set(['channelsChanged', 'channelPost', 'channelThread', 'botsChanged']);
   return {
     /** sourceHost = 出来事を受けた接続。出来事に hostId が無いとき（手元の出来事）の発生元。渡らなければ全ホスト */
     onEvent(ev, replay, sourceHost) {
-      if (RELOAD_ON.has(ev?.type)) reloadSoon(ev.hostId ?? sourceHost);
+      if (ev?.type === 'channelRead' && ev.channelId) {
+        const at = rowIdOf(ev.hostId ?? sourceHost) ?? ownHostIdOrNull();
+        void updateChannel(at, ev.channelId);
+      } else if (RELOAD_ON.has(ev?.type)) reloadSoon(ev.hostId ?? sourceHost);
       else if (S.stale && !loading) load(takeWanted());
     },
     show(view) { S.view = view ?? null; useRoutineStores(); paint(); },
     hide() { S.view = null; useRoutineStores(); paint(); },
-    sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(takeWanted()); },
+    sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined); if (tab === 'channels') more(true); paintDots(); if (S.stale) load(takeWanted()); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     reloadSoon, defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
     callChannel: (at, id) => S.channels.find(c => c.id === id && rowAt(c) === hostOrOwnOrNull(at)),
@@ -904,6 +964,7 @@ export function createSidebar(host, getTabs) {
     openRoutines() { setRoutinesOpen(true); },
     dispose() {
       disposed = true;
+      disconnectMore?.();
       offWorkspaceReady();
       offPlusHosts?.();
       for (const id of watched.keys()) forget(id);
