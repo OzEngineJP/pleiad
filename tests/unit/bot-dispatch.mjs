@@ -3,6 +3,7 @@ import { fakeCallRoute } from '../lib/fake-openrouter.mjs';
 //   「チャンネルに @Owl やって」→ Owl の会話がターンを走らせ、返事がスレッドの投稿になる → Owl が返事で @Lynx と書くと Lynx が起きる → ［止める］で止まる。
 //   途中送信（Claude・Codex の形）と、途中送信できない形（Antigravity と同じ。承認待ちの間）のたまった出来事・DM・暗黙では起こさない・再起動での戻し。
 //   あわせて inbox.json の保存（状態・壊れたファイル・古いものの整理）を、サーバー無しで確かめる。
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -3211,7 +3212,10 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       const humanPresents = (loadedAtt.presents ?? []).filter((p) => p.by === 'human');
       t.ok('結合: 新しいターンの添付（画像・テキスト）が会話の present に入り、channelEvent の uuid に紐付く',
         Boolean(evRoot?.uuid)
-        && humanPresents.some((p) => p.path === img.path && p.kind === 'image' && String(p.dataUri ?? '').startsWith('data:image/png;base64,') && p.messageId === evRoot.uuid)
+        // 画像は中身（data URL）を載せず、原本の情報（file。置き場の原本・ハッシュ・画素数）で指す（core/present-file.mjs）
+        && humanPresents.some((p) => p.path === img.path && p.kind === 'image' && p.dataUri === undefined && p.file?.store === 'upload'
+          && p.file.sha256 === createHash('sha256').update(Buffer.from(pngBase64, 'base64')).digest('hex')
+          && p.file.pixels?.width === 1 && p.file.pixels?.height === 1 && p.messageId === evRoot.uuid)
         && humanPresents.some((p) => p.path === note.path && p.kind === 'file' && p.content === 'メモの中身' && p.messageId === evRoot.uuid),
         JSON.stringify({ evRoot, humanPresents }));
 
