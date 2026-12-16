@@ -6,7 +6,7 @@ import { PageTree } from '../../web/ui/workspace-pages/tree/PageTree';
 import { MoveDialog, moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
-import { dayOf } from '../../web/ui/workspace-pages/database/model';
+import { dayOf, displayValue } from '../../web/ui/workspace-pages/database/model';
 import { moveTarget, textSplice, type Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
@@ -222,6 +222,17 @@ test('keeps the other people who have a live page open, drops them when the page
   const idle = createPagesStore({ request: vi.fn(async () => []) } as unknown as WorkspaceClient);
   idle.setCursor('a', { anchor: place(0), head: place(0) });
   expect(idle.getState().presence).toEqual({});
+});
+
+test('displays row timestamps in the viewer’s time zone and dates in their chosen zone', () => {
+  const instant = '2026-12-01T15:30:00Z';
+  const format = (timeZone?: string) => new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(instant));
+  const timeZone = format() === format('UTC') ? 'Asia/Tokyo' : 'UTC';
+  const value = { instant, timeZone };
+  for (const kind of ['created_time', 'updated_time'] as const) {
+    expect(displayValue({ id: kind, name: kind, kind }, value, {})).toBe(format());
+  }
+  expect(displayValue({ id: 'date', name: 'date', kind: 'date' }, value, {})).toBe(format(timeZone));
 });
 
 test('places instants on calendar days in the display timezone, not UTC', () => {
