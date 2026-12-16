@@ -1335,6 +1335,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .present-mobile-title b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
 .present-mobile-title span{font-size:12px;color:var(--ink-weak);font-variant-numeric:tabular-nums}
 .present-mobile-stage{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+.present-mobile-stage.scroll{touch-action:pan-y}
 .present-mobile-moving{position:absolute;inset:0;display:flex;transition:opacity var(--dur-fast) var(--ease-out)}
 .present-mobile-moving.spring{transition:translate 220ms var(--ease-out)}
 .present-mobile-moving>.present-viewer-content{flex:1}

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fmt } from '../../i18n.mjs';
-import { fetchPresentBlob, fetchPresentBody, fetchPresentText, needsPress, presentFileInfo, presentFileUrl, presentSession, savePresentFile } from '../../present-lazy.mjs';
+import { fetchPresentBlob, fetchPresentBody, fetchPresentText, isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl, presentSession, savePresentFile } from '../../present-lazy.mjs';
 import { copyPathText, notify } from '../../file-actions.mjs';
 import { closeIcon, copyIcon, downloadIcon, shareIcon, fileIcon, imageIcon, visualizeIcon, tableIcon } from '../../icons.mjs';
-import { codeBlock, langFromPath, mountRenderedMarkdown, renderMarkdown, withCsp } from '../../render.mjs';
+import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, renderMarkdown, withCsp } from '../../render.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
 import { VisualizationFrame } from '../side-tools/VisualizationFrame';
@@ -62,9 +62,13 @@ function Loading({ loaded, total, label }: { loaded: number; total: number; labe
 
 function useOriginal(event: PresentEvent, active: boolean) {
   const file = presentFileInfo(event);
-  const url = presentFileUrl(event) ?? undefined;
   const scope = scopeOf(event);
   const type = file?.type ?? '';
+  // 原本の情報（file）を持たない旧い記録は、大きい本文・画像が印（lazy）のまま届く。カードと同じ口（/present-body?…&i=…）から読む。
+  // 印でなければ、記録が持つ本文・画像をそのまま使う
+  const legacyField = event.kind === 'image' ? 'dataUri' : 'content';
+  const url = presentFileUrl(event) ?? (!file && isLazy(event, legacyField) ? presentBodyUrl(event, legacyField) : undefined);
+  const textual = file ? TEXT_TYPES.has(type) : event.kind !== 'image';
   const progressive = active && Boolean(file && url && needsPress(event) && (type === 'image' || TEXT_TYPES.has(type)));
   const [progress, setProgress] = useState<Progress>({ loaded: 0, total: file?.size ?? 0 });
   const [text, setText] = useState<string>();
@@ -91,7 +95,7 @@ function useOriginal(event: PresentEvent, active: boolean) {
   }, [progressive, url, type, scope.hostId, scope.sessionId, file?.size]);
 
   // 小さい原本はカードの表示と同じ道で読む。大きいものだけ、上の進捗つきの取得にする
-  const plainTextUrl = active && !progressive && url && TEXT_TYPES.has(type) && event.content === undefined ? url : undefined;
+  const plainTextUrl = active && !progressive && url && textual && event.content === undefined ? url : undefined;
   const [plainText, setPlainText] = useState<string>();
   const [plainFailed, setPlainFailed] = useState(false);
   useEffect(() => {
@@ -104,7 +108,7 @@ function useOriginal(event: PresentEvent, active: boolean) {
   return {
     file, url, progress, error: error || plainFailed,
     text: text ?? event.content ?? plainText,
-    imageSrc: blobUrl ?? event.dataUri ?? url,
+    imageSrc: blobUrl ?? event.dataUri ?? url ?? (!file && event.kind === 'image' && event.path ? presentImg(event.path) ?? undefined : undefined),
     loading: Boolean(active && ((progressive && !text && !blobUrl && !error) || (plainTextUrl && plainText === undefined && !plainFailed))),
   };
 }
@@ -253,6 +257,11 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
   const initial = index === state.index && state.load;
   const active = !pressed || initial || loaded.has(index);
   const hasSource = stripHasSource(event);
+  // 拡大・パン・下へ引いて閉じる、は画像・動画だけ。文字の本文は縦のスクロールを画面に任せる（左右のスワイプと 1 回タップは共通）
+  const shownKind = file?.type ?? event.kind;
+  const scrolls = active && shownKind !== 'image' && shownKind !== 'video';
+  const scrollsRef = useRef(scrolls);
+  scrollsRef.current = scrolls;
 
   useEffect(() => {
     setSource(false);
@@ -310,7 +319,8 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
       node.setPointerCapture?.(ev.pointerId);
       const p = local(ev);
       points.set(ev.pointerId, p);
-      if (points.size === 2) {
+      if (points.size === 2 && scrollsRef.current) gesture = { type: 'none', sx: 0, sy: 0, lx: 0, ly: 0 };
+      else if (points.size === 2) {
         const [a, b] = [...points.values()];
         gesture = { type: 'pinch', sx: 0, sy: 0, lx: 0, ly: 0, z0: zoom.current.z, x0: zoom.current.x, y0: zoom.current.y, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
       } else if (points.size === 1) gesture = { type: 'pending', sx: p.x, sy: p.y, lx: p.x, ly: p.y };
@@ -332,7 +342,7 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
       if (gesture.type === 'pending') {
         if (Math.hypot(dx, dy) < 8) return;
         if (zoom.current.z > 1.02) gesture.type = 'pan';
-        else if (Math.abs(dy) > Math.abs(dx)) gesture.type = dy > 0 ? 'close' : 'none';
+        else if (Math.abs(dy) > Math.abs(dx)) gesture.type = dy > 0 && !scrollsRef.current ? 'close' : 'none';
         else gesture.type = 'swipe';
       }
       const target = moving.current;
@@ -378,7 +388,11 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
         } else springBack();
       } else if (gesture.type === 'pending') {
         const now = performance.now();
-        if (lastTap && now - lastTap.at < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30) {
+        if (scrollsRef.current) {
+          // 文字の本文はダブルタップで拡大しない。1 回のタップだけで上下の帯を隠す
+          lastTap = null;
+          setBare(value => !value);
+        } else if (lastTap && now - lastTap.at < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30) {
           window.clearTimeout(tapTimer);
           lastTap = null;
           if (zoom.current.z > 1.02) resetZoom();
@@ -393,9 +407,22 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
     node.addEventListener('pointerdown', down);
     node.addEventListener('pointermove', move);
     node.addEventListener('pointerup', up);
-    node.addEventListener('pointercancel', up);
-    // touch-action: none に加えて、iOS の古い版や合成のタッチでも、ここでの指の動きを画面のスクロール・ズームに渡さない
-    const hold = (ev: TouchEvent) => { if (ev.cancelable) ev.preventDefault(); };
+    // 画面が指の動きを取り上げた（文字の本文の縦スクロールなど）: タップや閉じる・送るとして扱わず、元に戻す
+    const cancel = (ev: PointerEvent) => {
+      if (!points.has(ev.pointerId)) return;
+      points.delete(ev.pointerId);
+      if (points.size) return;
+      const target = moving.current;
+      if (gesture?.type === 'close' || gesture?.type === 'swipe') {
+        if (target) target.style.opacity = '';
+        springBack();
+      }
+      gesture = null;
+    };
+    node.addEventListener('pointercancel', cancel);
+    // 画像・動画は touch-action: none に加えて、iOS の古い版や合成のタッチでも、ここでの指の動きを画面のスクロール・ズームに渡さない。
+    // 文字の本文は縦のスクロールを画面に任せる（touch-action: pan-y）ので止めない
+    const hold = (ev: TouchEvent) => { if (ev.cancelable && !scrollsRef.current) ev.preventDefault(); };
     node.addEventListener('touchmove', hold, { passive: false });
     return () => {
       node.removeEventListener('touchmove', hold);
@@ -403,13 +430,12 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
       node.removeEventListener('pointerdown', down);
       node.removeEventListener('pointermove', move);
       node.removeEventListener('pointerup', up);
-      node.removeEventListener('pointercancel', up);
+      node.removeEventListener('pointercancel', cancel);
     };
   }, [close, events.length, index]);
 
   const copy = () => {
-    const text = stripHasSource(event) ? undefined : undefined;
-    void copyPresent(event, text);
+    void copyPresent(event, event.content);
   };
   const share = () => {
     const title = fileName(event, file);
@@ -424,7 +450,7 @@ function MobilePreview({ state, onClose }: { state: PresentPreviewState; onClose
       <div className="present-mobile-title"><b>{fileName(event, file)}</b><span>{index + 1} / {events.length}</span></div>
       <Button className="btn btn-icon" aria-label={t('timeline.present.save')} onClick={() => void savePresentFile(event).catch(() => {})}><Icon html={downloadIcon} /></Button>
     </div>
-    <div className="present-mobile-stage" ref={stage}>
+    <div className={`present-mobile-stage${scrolls ? ' scroll' : ''}`} ref={stage}>
       <div className="present-mobile-moving" ref={moving}>
         {active
           ? <ViewerBody event={event} active={true} source={source} onReady={() => setReady(true)} />

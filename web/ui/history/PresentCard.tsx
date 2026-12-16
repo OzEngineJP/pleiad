@@ -219,14 +219,8 @@ function PressRow({ event, openPreview }: { event: PresentEvent; openPreview: ()
     event_.stopPropagation();
     openPreview();
   };
-  return <div className={`present-large-row${over ? ' over' : ''}`} role={over ? undefined : 'button'} tabIndex={over ? undefined : 0}
-    onClick={over ? undefined : openPreview}
-    onKeyDown={over ? undefined : key => {
-      if (key.key === 'Enter' || key.key === ' ') {
-        key.preventDefault();
-        openPreview();
-      }
-    }}>
+  // 操作の対象は中の［プレビュー］ボタン（Enter・Space はボタンが受ける）。行そのものは、マウスで押せる広い当たりだけにする
+  return <div className={`present-large-row${over ? ' over' : ''}`} onClick={over ? undefined : openPreview}>
     <span className="present-row-icon"><Icon html={presentIcon(event)} /></span>
     <span className="present-row-text"><b title={file?.name ?? event.caption ?? ''}>{file?.name ?? event.caption ?? t('timeline.present.kind.file')}</b>
       <span>{over ? t('timeline.present.tooLarge', { size }) : size}</span></span>
@@ -274,7 +268,8 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const direct = visualization && file !== null && isolatedVisualizationUrl(event.bundle) !== null;
   // 文字として描けない原本だけを持つ提示（ホストの PDF・圧縮などの添付）: 以前の記録（本文を外した印）と同じく「省略」の札にする
   const unreadable = file !== null && (kind === 'file' || kind === 'text' || kind === 'html') && event.content === undefined && !contentUrl;
-  const press = Boolean(file && event.content === undefined && !event.truncated && needsPress(event));
+  // 可視化は大きくても今までどおり枠で描く（押して開く対象ではないので、ボタンだけの行にしない）
+  const press = Boolean(!visualization && file && event.content === undefined && !event.truncated && needsPress(event));
   const openable = !visualization && !press && !unreadable && !event.truncated && !event.error;
   const size = event.lazy?.size ?? file?.pixels;
   const tall = kind === 'image' && Boolean(size && size.height / Math.max(1, size.width) > 1.25);
@@ -339,7 +334,11 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     {openable && <HoverTools event={event} open={() => openPresent(false)} panel={() => linkRef.current?.click()} menu={() => moreRef.current?.click()} />}
     <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties : undefined}
       role={openable ? 'button' : undefined} tabIndex={openable ? 0 : undefined} aria-label={openable ? t('timeline.present.openNamed', { name: title }) : undefined}
-      onClick={openable ? () => openPresent(false) : undefined}
+      onClick={openable ? click => {
+        // 枠の中の［再読み込み］などのボタン・リンクは、プレビューを開かない
+        if ((click.target as HTMLElement).closest('button, a') !== null) return;
+        openPresent(false);
+      } : undefined}
       onKeyDown={openable ? key => {
         if (key.key === 'Enter' || key.key === ' ') {
           key.preventDefault();
