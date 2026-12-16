@@ -76,11 +76,11 @@ export function createFeed(host) {
   log.tabIndex = 0;
   const jump = el('button', 'ch-jump', t('channels:feed.newer'));
   const pendingIds = new Set();
-  function paintNew() {
-    if (S.nextAfter) jump.hidden = false;
+  function showJump(visible) {
+    jump.hidden = !visible;
   }
   jump.type = 'button';
-  jump.hidden = true;
+  showJump(false);
   // 「/」のスキル候補: 宛先の bot（@ した bot。居なければ呼べるメンバー。DM は DM の bot）が動く場所のスキル（web/channels/feed-skills.mjs）
   const feedSkills = createFeedSkills({
     host,
@@ -376,7 +376,7 @@ export function createFeed(host) {
   // ---------------------------------------------------------------- 投稿の列
   let lastTop = 0;
   const nearBottom = () => !S.nextAfter && log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
-  const toBottom = () => { log.scrollTop = log.scrollHeight; jump.hidden = true; };
+  const toBottom = () => { log.scrollTop = log.scrollHeight; showJump(false); };
   // 入力欄は流れの下端に重ねる。高さを --composer-h に入れて、末尾の余白と「新しい投稿」をチャット・スレッドと同じ規則で上げる
   watchComposerOverlay({ frame: root, composer: composer.el, pill: composer.composer.els.cbox, log, atBottom: nearBottom });
 
@@ -491,7 +491,7 @@ export function createFeed(host) {
     S.threads = Object.fromEntries((page.threads ?? []).map((th) => [th.threadId, th]));
     S.nextAfter = page.nextAfter ?? null;
     pendingIds.clear();
-    paintNew();
+    if (S.nextAfter) showJump(true);
     S.nextBefore = page.nextBefore ?? null;
     S.feedThrough = S.nextBefore;
     S.postsRead = true;
@@ -546,7 +546,8 @@ export function createFeed(host) {
         S.nextAfter = page.nextAfter ?? null;
         for (const p of older) pendingIds.delete(p.id);
         if (!S.nextAfter && pendingIds.size) S.nextAfter = S.posts.at(-1)?.id;
-        paintNew();
+        // 最後のページを読み込んでも、末尾までスクロールするまではボタンを残す。
+        if (S.nextAfter) showJump(true);
       }
       else S.nextBefore = page.nextBefore ?? null;
       if (!newer) S.feedThrough = S.nextBefore;
@@ -1195,8 +1196,8 @@ export function createFeed(host) {
   jump.onclick = () => { if (S.nextAfter) return load(S.id); toBottom(); markRead(); };
   log.addEventListener('scroll', () => {
     host.completionPresenceChanged?.();
-    if (S.nextAfter) jump.hidden = false;
-    else if (nearBottom()) { jump.hidden = true; markRead(); }
+    if (S.nextAfter) showJump(true);
+    else if (nearBottom()) { showJump(false); markRead(); }
     const down = log.scrollTop > lastTop;
     lastTop = log.scrollTop;
     if (!log.clientHeight || !S.ready) return;
@@ -1238,7 +1239,7 @@ export function createFeed(host) {
     if (!p.threadId && S.nextAfter && !S.index.has(p.id)) {
       if (op === 'add') pendingIds.add(p.id);
       if (op === 'withdraw' || op === 'delete') pendingIds.delete(p.id);
-      paintNew();
+      showJump(true);
       return;
     }
     if (!p.threadId && archivePostChanges) archivePostChanges.set(p.id, ev);
@@ -1251,7 +1252,7 @@ export function createFeed(host) {
       const stick = nearBottom();
       addPost(p);
       if (stick || p.author?.kind === 'human') toBottom();
-      else jump.hidden = false;
+      else showJump(true);
       markRead();
       composer.refresh();
       return;
