@@ -337,6 +337,7 @@ export const channelOps = [
       perChannel: z.number().int().min(1).max(THREADS_PER_CHANNEL_MAX).optional().describe(D('threads', 'perChannel')),
       all: z.boolean().optional().describe(D('threads', 'all')),
       everyRoot: z.boolean().optional().describe(D('threads', 'everyRoot')),
+      includeArchived: z.boolean().optional().describe(D('threads', 'includeArchived')),
     }),
     output: z.object({ threads: z.array(z.unknown()), totals: z.record(z.string(), z.number().int()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'threads'] } },

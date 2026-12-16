@@ -247,6 +247,29 @@ export default async function (t) {
     const empty = await readFeed();
     t.ok('A feed with every thread archived is empty and has no next page', !empty.posts.length && !empty.nextBefore);
 
+    // includeArchived: false はアーカイブを件数で切る前に除く（新しい順の先頭がアーカイブで埋まっても、未アーカイブが押し出されない）
+    const sorted = (await service.create({ name: 'sorted' }, HUMAN)).id;
+    const kept = [await post(sorted, '@Owl 残す 0'), await post(sorted, '@Owl 残す 1')];
+    await post(sorted, '返信', kept[0], BOT);
+    const archived = [];
+    for (let i = 0; i < 3; i++) {
+      const root = await post(sorted, `@Owl 片付け ${i}`);
+      await post(sorted, '返信', root, BOT);
+      await service.organizeThreads({ channelId: sorted, action: 'moveThread', threadId: root, statusId: 'archive' });
+      archived.push(root);
+    }
+    const ids = (index) => index.threads.map((row) => row.threadId).sort().join();
+    const legacy = await service.threadIndex({ channelId: sorted, perChannel: 2, everyRoot: true });
+    t.ok('includeArchived を省くと従来どおりアーカイブも含めて件数で切る', ids(legacy) === archived.slice(1).sort().join() && legacy.totals[sorted] === 5);
+    t.ok('includeArchived: true も従来どおり', ids(await service.threadIndex({ channelId: sorted, perChannel: 2, everyRoot: true, includeArchived: true })) === ids(legacy));
+    const unarchived = await service.threadIndex({ channelId: sorted, perChannel: 2, everyRoot: true, includeArchived: false });
+    t.ok('includeArchived: false は未アーカイブだけを返し、件数と totals も除いた後で数える', ids(unarchived) === [...kept].sort().join()
+      && unarchived.totals[sorted] === 2 && unarchived.threads.every((row) => row.statusId !== 'archive'));
+    const withoutEveryRoot = await service.threadIndex({ channelId: sorted, all: true, includeArchived: false });
+    t.ok('everyRoot なしでも効く（返信の無い根は従来どおり入れない）', ids(withoutEveryRoot) === kept[0] && withoutEveryRoot.totals[sorted] === 1);
+    const across = await service.threadIndex({ perChannel: 50, includeArchived: false });
+    t.ok('channelId を省いても各チャンネルでアーカイブを除く', across.threads.every((row) => row.statusId !== 'archive') && across.totals[sorted] === 1 && across.totals[a] === 0);
+
     const channelId = (await service.create({ name: 'board' }, HUMAN)).id;
     await service.update({ channelId, people: [{ uid: member.uid, addedBy: 'u_owner', addedAt: clock }] }, HUMAN);
     const threadId = await post(channelId, '@あなた @花子 最初の投稿', null, BOT);
