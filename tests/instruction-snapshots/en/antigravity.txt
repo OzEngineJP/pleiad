@@ -11,7 +11,7 @@
 - normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*（指示 約 4545 トークン）
 - child: context → agents → agents.delivery* → browser → computer* → secrets*（指示 約 3416 トークン）
 - bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot（指示 約 5351 トークン）
-- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 5248 トークン）
+- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 5334 トークン）
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
