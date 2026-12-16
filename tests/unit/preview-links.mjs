@@ -162,6 +162,53 @@ export default function(t) {
   }
   t.ok('隔離のページの橋: 読み直す前の位置を送り元の出どころへ預け、戻す命令は少し追って届かなければ止め、利用者の操作でやめる',true);
 
+  // 読み直し中の見張り: ふだんは付けず、読み直しの指示で付け、重ねて指示しても増やさない。
+  // 利用者の入力か pagehide（読み直しで文書が去るとき）で外す
+  {
+    const mk=()=>{
+      const parentWin={}, posted=[], listeners={}, timers=[];
+      const scroller={scrollLeft:40,scrollTop:620,getClientRects(){return[{}];}};
+      const ctx={
+        URL, window:{}, parent:parentWin, scrollTo(){},
+        location:{hash:'',href:'http://iso.localhost/',protocol:'http:',assign(){},reload(){},replace(){}},
+        document:{title:'',scrollingElement:scroller,documentElement:scroller,addEventListener(){}},
+        history:{pushState(){},replaceState(){}},
+        addEventListener:(name,fn)=>{(listeners[name]??=[]).push(fn);},
+        removeEventListener:(name,fn)=>{listeners[name]=(listeners[name]??[]).filter(f=>f!==fn);},
+        setTimeout:(fn,ms)=>{const timer={fn,at:ms};timers.push(timer);return timer;},
+        clearTimeout:timer=>{const i=timers.indexOf(timer);if(i>=0)timers.splice(i,1);},
+        Date:{now:()=>0},
+      };
+      parentWin.postMessage=(data,origin)=>posted.push({data,origin});
+      vm.runInNewContext(LINK_BRIDGE.replace(/^<script>|<\/script>$/g,''),ctx);
+      const command=command=>listeners.message.forEach(fn=>fn({source:parentWin,origin:'http://localhost:7000',data:{type:'pleiad:page-command',command}}));
+      const count=name=>(listeners[name]??[]).length;
+      const saved=()=>posted.filter(m=>m.data.type==='pleiad:page-scroll');
+      return {listeners,timers,scroller,command,count,saved};
+    };
+    const watched=['wheel','touchstart','keydown','pointerdown','pagehide'];
+    const a=mk();
+    for(const name of watched) assert.equal(a.count(name),0,`ふだんは見張らない: ${name}`);
+    a.command({type:'reload'});
+    for(const name of watched) assert.equal(a.count(name),1,`読み直しの指示で見張る: ${name}`);
+    assert.equal(a.timers.length,0,'見張りに時間の待ちは使わない');
+    a.command({type:'reload'});
+    assert.equal(a.count('wheel'),1,'重ねて読み直しを指示しても見張りは増やさない');
+    a.listeners.wheel.forEach(fn=>fn({isTrusted:false}));
+    assert.equal(a.count('wheel'),1,'作られたイベントでは外さない');
+    a.listeners.wheel.forEach(fn=>fn({isTrusted:true}));
+    for(const name of watched) assert.equal(a.count(name),0,`利用者の入力で見張りを外す: ${name}`);
+    const before=a.saved().length;
+    a.scroller.scrollLeft=3;a.scroller.scrollTop=4;
+    a.listeners.scroll.forEach(fn=>fn());
+    assert.deepEqual([a.saved().length-before,a.saved().at(-1).data.x,a.saved().at(-1).data.y],[1,3,4],'外した後もスクロールごとに今の位置を知らせる');
+    const b=mk();
+    b.command({type:'reload'});
+    b.listeners.pagehide.forEach(fn=>fn());
+    for(const name of watched) assert.equal(b.count(name),0,`pagehide（読み直しで文書が去る）で見張りを外す: ${name}`);
+  }
+  t.ok('読み直しの見張りは指示の間だけ付け、重ねて指示しても増やさず、入力か pagehide で外す',true);
+
   // ページの活動の橋: 利用者の入力より前の scroll（読み直しでの復元・戻す処理）は「触れた」に数えない。入力の後の scroll は数える
   {
     const parentWin={}, posted=[], docListeners={}, winListeners={};
