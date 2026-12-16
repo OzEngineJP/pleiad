@@ -255,11 +255,35 @@ async function runBrowser(url, blockId, listPages) {
   assert.equal(await reopen.evaluate(button => button === document.activeElement), true);
   await page.keyboard.press('Escape');
   await thread.waitFor({ state: 'hidden' });
+  // コメントの印はパネル（本文を押し縮めて右に出る）を開き、そのスレッドを示す。Esc で閉じる
   await page.getByRole('button', { name: 'コメント 1 件' }).click();
-  await thread.getByText('公開日の表記を案内ページと揃えました。').waitFor();
-  await thread.press('Escape');
+  const panel = page.getByRole('complementary', { name: 'すべてのコメント' });
+  await panel.getByText('公開日の表記を案内ページと揃えました。').waitFor();
+  await panel.getByText('解決済み').waitFor();
+  const editorBefore = (await page.locator('.wp-right-pane-main').boundingBox()).width;
+  const shellWidth = (await page.locator('.wp-right-pane-shell').boundingBox()).width;
+  const panelWidth = (await panel.boundingBox()).width;
+  assert.ok(Math.abs(editorBefore + panelWidth - shellWidth) < 2, 'the panel pushes the body, it does not overlap it');
+  // 左端のつかみ: ← で広がり、幅を pleiad-pane-width:comments に覚える。Home / End は下限・上限
+  const grip = panel.getByRole('separator', { name: 'パネルの幅' });
+  await grip.focus();
+  const before = Number(await grip.getAttribute('aria-valuenow'));
+  await grip.press('ArrowLeft');
+  assert.equal(Number(await grip.getAttribute('aria-valuenow')), before + 16);
+  assert.equal(await page.evaluate(() => localStorage.getItem('pleiad-pane-width:comments')), String(before + 16));
+  await grip.press('Home');
+  assert.equal(await grip.getAttribute('aria-valuenow'), await grip.getAttribute('aria-valuemin'));
+  await grip.press('End');
+  assert.equal(await grip.getAttribute('aria-valuenow'), await grip.getAttribute('aria-valuemax'));
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'コメント', exact: true }).click();
-  await page.getByRole('complementary', { name: 'すべてのコメント' }).getByText('佐倉 美咲 · 解決済み').waitFor();
+  await panel.getByText('解決済み').waitFor();
+  assert.equal(Number(await panel.getByRole('separator', { name: 'パネルの幅' }).getAttribute('aria-valuenow')),
+    Number(await page.evaluate(() => localStorage.getItem('pleiad-pane-width:comments'))), 'the width is remembered');
+  // 本文の余白を押しても閉じる
+  await page.locator('.wp-right-pane-main').click({ position: { x: 6, y: 400 } });
+  await panel.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   await page.close();
 

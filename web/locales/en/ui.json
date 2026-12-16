@@ -5002,7 +5002,6 @@
         "value": "{{threshold}} (fixed {{base}} + room {{headroom}})",
         "own": "fixed part is the size of this child's first request",
         "same": "fixed part from the latest child in the same folder with the same model",
-        "recent": "fixed part from the latest child",
         "default": "fixed part estimated (nothing measured yet)"
       }
     },
@@ -5972,6 +5971,9 @@
       "publicationScope": "The link includes pages you cannot share, so it cannot be reissued.",
       "loading": "Loading…"
     },
+    "panes": {
+      "width": "Panel width"
+    },
     "comments": {
       "thread": "Comment thread",
       "add": "Add a comment",
@@ -5985,7 +5987,6 @@
       "all": "All comments",
       "close": "Close comments",
       "resolvedSuffix": " · Resolved",
-      "empty": "No comments",
       "addToPage": "Comment on page",
       "count": "{{commentCount}} comments"
     },
@@ -6079,8 +6080,12 @@
       "openFull": "Open database as a full page",
       "rowMoved": "Row moved.",
       "closeRow": "Close row",
+      "backToParent": "Back to the parent {{row}}",
       "moveRowToSide": "Open at the side",
       "openRowFull": "Open row as a full page",
+      "previousRow": "Previous row",
+      "nextRow": "Next row",
+      "emptyProperties": "{{emptyCount}} empty properties",
       "scrollTable": "Scroll table horizontally",
       "appendRow": "Add row at end",
       "insertBefore": "Insert row before {{row}}",
@@ -6117,8 +6122,7 @@
       "childCount": "{{count}} sub-items",
       "subItems": "Sub-items",
       "subItemName": "Sub-item name",
-      "noParent": "No parent",
-      "backToParent": "Back to the parent {{row}}"
+      "noParent": "No parent"
     },
     "transfer": {
       "importTitle": "Import",

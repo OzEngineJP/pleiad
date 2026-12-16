@@ -5,7 +5,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
 export const name = 'server-compaction-delegated';
-export const title = '委譲の子の Claude だけ自動圧縮の窓（固定の部分 + 空き + 33000）を渡す。固定の部分は子自身 → 同じ作業場所・モデル → 直近 → 7 万';
+export const title = '委譲の子の Claude だけ自動圧縮の窓（固定の部分 + 空き + 33000）を渡す。固定の部分は子自身 → 同じ作業場所・モデル → 7 万（別の作業場所の値は使わない）';
 const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 const VARIABLE = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 
@@ -86,8 +86,8 @@ export default async function (t) {
       second.window === '213000' && second.row.compaction?.source === 'same' && second.row.compaction.base === 80000, JSON.stringify(second.row.compaction));
 
     const other = await childWindow(c, parent, seen, { cwd: elsewhere });
-    t.ok('別の作業場所の子は直近の値を使う（60000 + 100000 + 33000 = 193000）',
-      other.window === '193000' && other.row.compaction?.source === 'recent' && other.row.compaction.base === 60000, JSON.stringify(other.row.compaction));
+    t.ok('別の作業場所の子は別の子の値を使わず、測った値が無いので 70000 + 100000 + 33000 = 203000',
+      other.window === '203000' && other.row.compaction?.source === 'default' && other.row.compaction.base === 70000, JSON.stringify(other.row.compaction));
 
     // 最初の子に追加の指示を送る。2 ターン目からは子自身の固定の部分（80000）を使い、直近の値（60000）は使わない
     await parentTurn(c, parent, ply('pleiad_task_send', { taskId: first.row.taskId, message: 'compact-window' }));
