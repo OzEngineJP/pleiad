@@ -87,8 +87,8 @@
 }
 .workspace-db button:disabled { opacity: .52; cursor: default; }
 .workspace-db :is(button, input, select, textarea, a, [tabindex]):focus-visible {
-  outline: 2px solid var(--line-blue);
-  outline-offset: -2px;
+  outline:var(--ring-width) solid var(--line-focus);
+  outline-offset:var(--ring-inset);
 }
 .workspace-db input:is(.wp-title-input, .workspace-db-board-rename):focus-visible { outline: none; }
 .workspace-db-icon {
@@ -262,7 +262,7 @@
   touch-action: none;
 }
 .workspace-db-resize span { inline-size: 2px; block-size: 50%; border-radius: var(--r-pill); background: transparent; }
-.workspace-db-resize:is(:hover, :focus-visible) span { outline: 1px solid var(--line-blue); }
+.workspace-db-resize:is(:hover, :focus-visible) span { outline:var(--hair) solid var(--line-focus);outline-offset:calc(-1 * var(--hair)); }
 .workspace-db-board { display: flex; gap: var(--sp-3); }
 .workspace-db-board-group {
   display: grid;
@@ -385,7 +385,7 @@
   padding: var(--sp-3);
   border-radius: var(--r-m);
   background: var(--surface-paper);
-  box-shadow: 0 var(--sp-2) var(--sp-5) var(--shadow);
+  box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow);
   font-size: var(--fs-ui);
   animation: workspace-db-appear var(--dur) var(--ease-out);
 }
@@ -509,7 +509,7 @@ body.workspace-db-dragging { user-select: none; }
   overflow: hidden;
   color: var(--ink);
   background: var(--surface-paper);
-  box-shadow: 0 var(--sp-2) var(--sp-5) var(--shadow);
+  box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow);
   font-size: var(--fs-ui);
   font-weight: 600;
   white-space: nowrap;
@@ -563,11 +563,11 @@ body.workspace-db-dragging { user-select: none; }
 .workspace-db .workspace-db-calendar-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .workspace-db .workspace-db-calendar-actions { display: flex; align-items: center; gap: var(--sp-1); }
 .workspace-db .workspace-db-calendar-actions .workspace-db-action { min-inline-size: var(--hit); min-block-size: var(--hit); padding: 0 var(--sp-2); }
-.workspace-db .workspace-db-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; outline: 1px solid var(--line); background: var(--surface-3); border-radius: var(--r-m); overflow: clip; inline-size: 100%; }
+.workspace-db .workspace-db-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; outline: 1px solid var(--line);outline-offset:-1px; background: var(--surface-3); border-radius: var(--r-m); overflow: clip; inline-size: 100%; }
 .workspace-db .workspace-db-weekday { padding: var(--sp-1); color: var(--ink-weak); background: var(--surface-2); font-size: .75rem; font-weight: 600; text-align: center; }
 .workspace-db .workspace-db-day { position: relative; display: flex; flex-direction: column; gap: 1px; min-block-size: 5.5rem; padding: var(--sp-1); background: var(--surface-paper); }
 .workspace-db .workspace-db-day[data-outside] { background: var(--surface-2); color: var(--ink-weak); }
-.workspace-db .workspace-db-day[data-selected] { outline: 2px solid var(--line-blue); outline-offset: -2px; }
+.workspace-db .workspace-db-day[data-selected] { outline:var(--ring-width) solid var(--line-focus); outline-offset:var(--ring-inset); }
 .workspace-db .workspace-db-day-number {
   align-self: start;
   min-inline-size: 1.75rem;

@@ -40,7 +40,7 @@
 .settings-content h3.settings-heading{display:flex;align-items:center;gap:var(--sp-2);min-width:0;margin:0 0 var(--sp-3);padding:0;
   color:var(--ink);font-size:var(--fs-l);font-weight:600}
 .settings-heading:focus{outline:none}
-.settings-heading:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+.settings-heading:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .settings-heading svg,.settings-scope-band .scope-header-bar-title > svg{flex:none;width:16px;height:16px}
 /* 範囲を持つ項目は、範囲を切り替える帯が見出しになる。帯の中の見出しは下の余白を帯に任せる */
 .settings-content .settings-scope-band{margin-bottom:var(--sp-3)}

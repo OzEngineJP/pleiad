@@ -6,7 +6,7 @@
   inline-size: var(--hit);
   block-size: var(--hit);
   margin: 0;
-  padding: 0;
+  padding: 10px;
   border: 0;
   background: transparent;
   vertical-align: middle;
@@ -56,8 +56,8 @@
 }
 
 .ui-checkbox:focus-visible::before {
-  outline: 2px solid var(--line-blue);
-  outline-offset: 2px;
+  outline:var(--ring-width) solid var(--line-focus); /* allow-outer-ring: 16px box; drawing inside covers the check; parent hit target has 10px padding */
+  outline-offset:2px;
 }
 
 .ui-checkbox:disabled {
@@ -97,6 +97,6 @@
 
   .ui-checkbox:focus-visible {
     outline: 2px solid Highlight;
-    outline-offset: 2px;
+    outline-offset: -2px;
   }
 }

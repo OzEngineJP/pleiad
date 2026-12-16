@@ -15,14 +15,14 @@
   flex:none;padding:0;border:0;border-radius:var(--r-m);background:transparent;color:var(--ink-weak);cursor:pointer}
 @media (hover:hover){.side-face button:not([aria-selected="true"]):hover{background:var(--surface-hover)}}
 .side-face button[aria-selected="true"]{color:var(--ink-strong)}
-.side-face button:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px;z-index:2}
+.side-face button:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset);z-index:2}
 /* レールのいちばん下のアカウントの丸（web/ui/frame/AccountMenu.tsx）。押すとメニューが開く。大きさ・hover・焦点は上の札と揃える。
    設定の歯車との間は .side-face の gap（--sp-2）と同じ */
 .side-account{position:relative;display:grid;place-items:center;width:var(--rail-hit);height:var(--rail-hit);
   flex:none;margin-top:var(--sp-2);padding:0;border:0;border-radius:var(--r-m);background:transparent;color:var(--ink-weak);cursor:pointer}
 @media (hover:hover){.side-account:hover{background:var(--surface-hover)}}
 .side-account[aria-expanded="true"]{background:var(--surface-hover);color:var(--ink-strong)}
-.side-account:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px;z-index:2}
+.side-account:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset);z-index:2}
 /* 丸が無いとき（Plus が使えない）は、検索・ルーティンの足元を歯車の 1 つ分だけ上げる */
 .side-rail:not(:has(.side-account)) .rail-tools{bottom:calc(var(--sp-2) + var(--rail-hit) + var(--sp-2))}
 /* P の印のすぐ下のワークスペースのボタン（web/ui/frame/WorkspaceRail.tsx）。今のワークスペースの頭文字を角丸の四角に出す。
@@ -39,14 +39,14 @@
 .frame-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .side-face-ico-wrap{position:relative;display:inline-flex;flex:none}
 .side-face-ico-wrap > .unread-mark{position:absolute;width:11px;height:11px;top:-5px;right:-6px}
-.side-face-ico-wrap.has-wait::after{content:"";position:absolute;top:-3px;right:-4px;width:7px;height:7px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:0 0 0 1.5px var(--surface-3)}
-.side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-paper)}
+.side-face-ico-wrap.has-wait::after{content:"";position:absolute;top:-3px;right:-4px;width:7px;height:7px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:inset 0 0 0 1.5px var(--surface-3)}
+.side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:inset 0 0 0 1.5px var(--surface-paper)}
 @media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]) .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-1)}
-  :root:not([data-theme="light"]) .side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-3)}
+  :root:not([data-theme="light"]) .side-face-ico-wrap.has-wait::after{box-shadow:inset 0 0 0 1.5px var(--surface-1)}
+  :root:not([data-theme="light"]) .side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:inset 0 0 0 1.5px var(--surface-3)}
 }
-:root[data-theme="dark"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-1)}
-:root[data-theme="dark"] .side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-3)}
+:root[data-theme="dark"] .side-face-ico-wrap.has-wait::after{box-shadow:inset 0 0 0 1.5px var(--surface-1)}
+:root[data-theme="dark"] .side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:inset 0 0 0 1.5px var(--surface-3)}
 .side-face-ico{width:16px;height:16px;flex:none;overflow:visible}
 .side-face-ico .sf-body{fill:currentColor}
 .side-face-chat .sf-dot{fill:var(--surface-3)}
@@ -266,7 +266,7 @@
 .cs-rt-marks{flex:none;display:inline-flex;align-items:center;gap:6px}
 .cs-rt-marks:empty{display:none}
 .cs-rt-fails{font-size:var(--side-detail);font-weight:400;color:var(--ink-weak);white-space:nowrap}
-.cs-row:focus-visible{outline:2px solid var(--line-blue);outline-offset:-1px}
+.cs-row:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 
 /* チャンネルを作る（＋ で出るその場の名前の欄） */
 .cs-new{display:flex;flex-direction:column;gap:2px}
@@ -275,7 +275,7 @@
 .cs-new-input{flex:1;min-width:0;padding:3px 0;background:transparent;font:inherit;color:var(--ink);outline:none}
 .cs-new-input::placeholder{color:var(--ink-weak)}
 .cs-new-line .cs-new-input:focus-visible{outline:none}   /* 輪は欄の行（.cs-new-line）に付ける。検索欄の .qbox と同じ */
-.cs-new-line:has(.cs-new-input:focus-visible){outline:2px solid var(--line-blue);outline-offset:-1px}
+.cs-new-line:has(.cs-new-input:focus-visible){outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .cs-new-err{padding:0 10px 2px;font-size:var(--fs-xs);color:var(--ink-strong)}
 /* 名前の欄の右の「この PC ▾」（U-4-3。ホストが 2 つ以上のときだけ） */
 .cs-new-line .cs-new-host{flex:none;width:auto;height:24px;padding:0 6px;border:0;border-radius:var(--r-s);background:none;font:inherit;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap;cursor:pointer}

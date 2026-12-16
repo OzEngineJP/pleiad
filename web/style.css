@@ -66,7 +66,7 @@ code,kbd,.mono{font-size:var(--fs-s)}
 code{font-family:var(--font-mono)}
 kbd,.mono{font-family:var(--font-mono)}
 :is(button,input,textarea){font:inherit;color:inherit;border:0}
-:is(button,input,textarea):focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
+:is(button,input,textarea):focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 a{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px}
 a:hover{text-decoration-color:var(--line-blue)}
 /* アイコンは全部 16px・線幅 1.6・丸端。14px の本文に対して 1.5 は細く消え、2 は重い */
@@ -96,6 +96,8 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .btn-primary{background:var(--fill-primary);color:var(--on-fill);font-weight:600}
 .btn-primary:hover{background:var(--fill-primary-hover);color:var(--on-fill)}
 .btn-primary:disabled{opacity:.35}
+/* 塗った主操作は、地と同色の細い間を挟んで輪を分ける（2 色の輪の共通定義は tokens.css の --ring-fill） */
+:is(.btn-primary,.wp-primary,.workspace-db-primary,.cv-pill.cv-pri,.cv-send,.sb-btn[data-primary],.tbtn.fill,.todo-pop[data-mode=edit] .td-edit,.ch-jump,.vc-mini-p):focus-visible{outline:none;box-shadow:var(--ring-fill)}
 .btn-icon{width:30px;height:30px;padding:0}
 /* 押されている・効いている状態は青い字。囲みは使わない */
 .btn.on{color:var(--ink-blue)}
@@ -290,12 +292,12 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .side-av{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;
   background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-strong);font-weight:600;font-size:var(--fs-s);overflow:hidden}
 .side-av svg.i{width:16px;height:16px}
-.auth-dot{position:absolute;top:1px;right:1px;width:8px;height:8px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:0 0 0 2px var(--surface-0)}
+.auth-dot{position:absolute;top:1px;right:1px;width:8px;height:8px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:inset 0 0 0 2px var(--surface-0)}
 /* 一覧の中身（検索欄・新しいチャット・行）は、レールの右の端から承認済みのモックと同じだけ離す（検索欄 --sp-1、行 --sp-2。以前は 12px・10px で、レールとの間が空いて見えた） */
 .search{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:var(--sp-1) var(--sp-1) var(--sp-2);position:relative}
 /* 検索欄。消すボタンは欄の中の右端（語があるときだけ）。焦点の輪は欄全体に付く。右端の 32px は絞り込みの漏斗（.filter-mount）が重なる */
 .qbox{flex:none;min-width:0;min-height:32px;padding-right:32px;display:flex;align-items:center;background:var(--surface-paper);border-radius:var(--r-pill)}
-.qbox:has(input:focus-visible){outline:2px solid var(--line-blue);outline-offset:1px}
+.qbox:has(input:focus-visible){outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .qbox input{flex:1;min-width:0;background:transparent;border-radius:var(--r-pill);padding:6px 12px;font-size:var(--fs)}
 .qbox input:focus-visible{outline:none}
 .qbox input::placeholder{color:var(--ink-weak)}
@@ -367,7 +369,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .res-sort{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font-size:var(--fs-xs);cursor:pointer}
 .res-sort:hover{background:var(--surface-hover);color:var(--ink)}
 .res-sort svg.i{width:13px;height:13px}
-.row.res.active{outline:2px solid var(--line-blue);outline-offset:-1px}
+.row.res.active{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .row.res .row-t{flex:1}
 /* 一致した発言の数の札（会話の中の検索の件数の札と同じ語彙） */
 .hitc{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);background:var(--surface-3);font:400 var(--fs-xs)/18px var(--font);text-align:center;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -429,8 +431,8 @@ button.conn-lost:hover{color:var(--ink)}
 /* 会話一覧はひとつのツリー（フォーカスは #groups 1 つ、web/side.mjs）。指している項目はキーボードのときだけ 2px の輪（§8）。
    開いている会話の白い面（.sel）とは別に示す。内側に描くので脇の端で切れない */
 #groups:focus{outline:none}
-#groups.kbd:focus .is-active{outline:2px solid var(--line-blue);outline-offset:-1px}
-#groups.kbd:focus:not(:has(.is-active)){outline:2px solid var(--line-blue);outline-offset:-2px}
+#groups.kbd:focus .is-active{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+#groups.kbd:focus:not(:has(.is-active)){outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 #groups .grp-head{border-radius:var(--r-s)}
 /* 一覧にキーボードがある間だけ、脇の下に操作キーの一行 */
 .key-hint{display:flex;flex-wrap:wrap;gap:3px 10px;padding:8px 14px 10px;font-size:var(--fs-xs);color:var(--ink-weak)}
@@ -495,7 +497,7 @@ button.conn-lost:hover{color:var(--ink)}
 .auth-links code{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--surface-2);border-radius:6px;padding:2px 8px;margin-right:4px;overflow-wrap:anywhere}
 .auth-note{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:0 8px 6px;font-size:var(--fs-s);color:var(--ink-strong);font-weight:600;overflow-wrap:anywhere}
 .auth-note .btn.link{border:0;background:none;padding:0;font-weight:400;font-size:var(--fs-s);color:var(--ink-blue);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
-.auth-note .btn.link:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px;border-radius:4px}
+.auth-note .btn.link:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset);border-radius:4px}
 .auth-url{padding:2px 8px 4px;font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
 .auth-url a{display:block}
 .auth-paste{display:flex;gap:4px;padding:0 8px 6px}
@@ -518,7 +520,7 @@ body.settings .settings-menu{display:flex;flex-direction:column;gap:12px;flex:1;
 .settings-search{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-3);
   border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak)}
 .settings-search input{width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);font:inherit}
-.settings-search:focus-within{outline:1px solid var(--line-blue)}
+.settings-search:focus-within{outline:var(--hair) solid var(--line-focus);outline-offset:calc(-1 * var(--hair));}
 /* 検索欄は列の右の端から --sp-1、行は --sp-2（チャットの一覧と同じ。.search・.groups と同じ値） */
 .settings-menu .setting-mismatch{display:none}
 .settings-menu button{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2);min-height:max(32px,var(--hit));text-align:left;
@@ -561,7 +563,7 @@ body.frame-list-replaced > #sidebar > .groups{display:none}
    承認待ちは ◆（差し色。2 件以上なら数）。件数はボタンの名前に入れ、印は読み上げない。
    閉じている間は #sideMark（P の印）に同じ印を付ける */
 .side-mark{position:absolute;pointer-events:none}
-.side-mark[data-kind=unread]{top:3px;right:2px;width:9px;height:9px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:0 0 0 2px var(--surface-paper)}
+.side-mark[data-kind=unread]{top:3px;right:2px;width:9px;height:9px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:inset 0 0 0 2px var(--surface-paper)}
 .side-mark[data-kind=wait]{top:-1px;right:-5px;display:inline-flex;align-items:center;gap:1px;padding:0 3px;border-radius:var(--r-pill);
   background:var(--surface-paper);color:var(--ink-mark);font:600 10px/14px var(--font)}
 .side-mark[data-kind=wait]::before{content:"◆";font-size:9px}
@@ -630,7 +632,7 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 :root.remote .remote-badge{align-items:center;gap:6px;border:0;border-radius:var(--r-pill);background:transparent;
   color:var(--ink-blue);font:inherit;font-size:var(--fs-s);font-weight:600;white-space:nowrap;cursor:pointer}
 :root.remote .remote-badge:hover,:root.remote .remote-badge[aria-expanded="true"]{background:var(--surface-2)}
-:root.remote .remote-badge:focus-visible{background:var(--surface-2);outline:2px solid var(--line-blue);outline-offset:-2px}
+:root.remote .remote-badge:focus-visible{background:var(--surface-2);outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .remote-badge .i{width:15px;height:15px;flex:none}
 .remote-badge .host{font-family:var(--font-mono);min-width:0;overflow:hidden;text-overflow:ellipsis}
 .remote-badge .state{font-weight:400;flex:none}
@@ -674,7 +676,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
    「…」の「変更あり」は右上の強い字の点（紙の色の 2px の切り欠き）。
    エージェントの Chrome の操作中は右上の走っている弧（§6。14px の紙の色の丸の中に半径 4.4・線 1.5） */
 #browserEntry,#workBrowserEntry{position:relative}
-.entry-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;color:var(--ink-strong);background:currentColor;box-shadow:0 0 0 2px var(--surface-paper);pointer-events:none}
+.entry-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;color:var(--ink-strong);background:currentColor;box-shadow:inset 0 0 0 2px var(--surface-paper);pointer-events:none}
 .entry-run.run{position:absolute;top:-2px;right:-3px;width:14px;height:14px;border-radius:50%;background:var(--surface-paper);color:var(--ink);pointer-events:none}
 .entry-run.run svg{width:12.32px;height:12.32px;stroke-width:1.7}
 /* スマホの頭の行の [N]（承認済み 2026-11-08。temporary/mockups/phone-browser-header.html）: 窓のアイコンの代わりにタブの数の四角 */
@@ -687,7 +689,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* II の 2 本の棒は離して読める形にする（承認済み 2026-11-08。密着すると点に見える） */
 .entry-paused::before,.entry-paused::after{content:"";position:absolute;top:3px;width:2px;height:8px;border-radius:1px;background:currentColor}
 .entry-paused::before{left:4px}.entry-paused::after{right:4px}
-.btn:hover > .entry-dot{box-shadow:0 0 0 2px var(--surface-2)}
+.btn:hover > .entry-dot{box-shadow:inset 0 0 0 2px var(--surface-2)}
 /* ToDo の入口の ◆（承認済みのモック todo-human-wait-artifacts）: 人の返事を待っている項目があり、会話が走っていない。
    差し色は「あなた待ち」だけのもの。出たときに一度だけ小さく弾む */
 .entry-mark{position:absolute;top:2px;right:2px;font-size:8px;line-height:1;color:var(--ink-mark);pointer-events:none;animation:entry-mark-pop var(--dur-slow) var(--ease-out)}
@@ -700,7 +702,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .panel-flier-g{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .panel-flier-g svg{width:var(--g);height:var(--g);flex:none}
 .panel-flier-mark{position:absolute;inset:0;pointer-events:none}
-.panel-flier.focus{outline:2px solid var(--line-blue);outline-offset:1px}
+.panel-flier.focus{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 /* AI がタイトルを考えている間。欄の文字を隠し、文字の代わりに丸い棒を置いて光を左から右へ通す。
    棒は 15px の太字 1 行に合わせた高さ 10px、長さはタイトルの半分ほど。欄は disabled で書き込めない */
 .title-field.generating input,.title-field.generating input::placeholder{color:transparent}
@@ -804,8 +806,8 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .m.user .body.flash{animation:note-flash var(--dur-flash) var(--ease-out)}
 /* 検索の結果から飛んだ先の返答。吹き出しの無い面なので、角を丸めて輪を付ける */
 .m.ai .body.flash,.m.ai.flash{border-radius:var(--r-s);animation:note-flash var(--dur-flash) var(--ease-out)}
-@media (prefers-reduced-motion:reduce){.m.user .body.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}
-  .m.ai .body.flash,.m.ai.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
+@media (prefers-reduced-motion:reduce){.m.user .body.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
+  .m.ai .body.flash,.m.ai.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}}
 /* モーダルの子の筋（.bg-thread）には、メインの #thread .mw-body の左の余白（中央の列に寄せる padding）が無く、発言が .mw-body の左端に接する。
    輪（2px の影）が .mw-body の overflow:hidden に左を切られて文字の縁に重なるので、輪が出ている間だけ切る位置を 4px 外へ広げる（並びは動かさない） */
 .bg-thread .mw-body:has(.flash){overflow:clip;overflow-clip-margin:4px}
@@ -983,7 +985,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .editing-tag{display:inline-flex;align-items:center;gap:3px;color:var(--ink-blue);font-weight:600;font-size:var(--fs-xs);animation:editing-tag-in var(--dur) var(--ease-out)}
 .editing-tag svg{width:12px;height:12px}
 @keyframes editing-tag-in{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){.cbox.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}.edit-note{transition:none}.editing-tag{animation:none}}
+@media (prefers-reduced-motion:reduce){.cbox.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}.edit-note{transition:none}.editing-tag{animation:none}}
 /* 出来事の一行（送信の失敗・状態やタイトルの変更）。筋の節は持たない */
 .m.sys{margin-bottom:8px;font-size:var(--fs-xs);color:var(--ink-weak)}
 .m.sys b{color:var(--ink);font-weight:500}
@@ -1083,7 +1085,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 :is(ul,ol).md-paren{list-style-type:md-paren}
 .md-scroll{max-width:100%;overflow-x:auto;margin:0 0 .8em;border-radius:var(--r-s)}
 .md-scroll>:last-child{margin-bottom:0}
-.md-scroll:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+.md-scroll:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 :is(.body,.md-content) li::marker{color:var(--ink-weak)}
 :is(.body,.md-content) hr{border:0;height:1px;background:var(--surface-3);margin:1.4em 0}
 /* 発言の引用は入力欄の引用の行（.md-b[data-q]）と同じ左の縦線: 面は敷かず、2px の --line-strong と弱い字。線は ::before（border-left は one-sided-line）。
@@ -1153,7 +1155,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .table-wrap :is(th,td){padding:7px var(--table-pad-x);text-align:left;vertical-align:top}
 .table-wrap th{background:var(--surface-3);color:var(--ink-weak);font-weight:600;white-space:nowrap}
 .table-wrap tbody tr:nth-child(even) td{background:var(--surface-2)}
-.table-wrap:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+.table-wrap:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .code-block{position:relative;margin:0 0 .9em;border-radius:var(--r-m);background:var(--surface-2);overflow:hidden;min-width:0;max-width:100%}
 .code-block pre{margin:0;padding:12px 52px 12px 16px;overflow-x:auto}
 /* 言語札とコピーはコードの右上に重ねる（上に 1 行空けない。ツールの中のコードと同じ）。狭い幅・タッチは下の @media */
@@ -1188,7 +1190,7 @@ md-mermaid>.code-block{margin:0}
 .md-mermaid-dialog-bar{display:flex;justify-content:flex-end;margin-bottom:var(--sp-1)}
 .md-mermaid-dialog-scroll{max-height:calc(100dvh - 88px);overflow:auto;padding:var(--sp-2)}
 .md-mermaid-dialog-scroll .md-mermaid-image{max-width:none}
-.md-mermaid-dialog-scroll:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.md-mermaid-dialog-scroll:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .tok-cm{color:var(--ink-code-comment);font-style:italic}
 .tok-str,.tok-key{color:var(--ink-code-string)}
 .tok-num,.tok-lit,.tok-var{color:var(--ink-code-number)}
@@ -1230,13 +1232,13 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .present-tools .h-icon svg.i{width:14px;height:14px}
 /* 承認済みの会話内の可視化。折り畳み中の .mw-body からも左右の 4px を見せる。 */
 .mw-body:has(.present-visualization.visualize-seamless){overflow:clip;overflow-clip-margin:5px}
-.present-visualization.visualize-seamless{position:relative;margin:20px -4px;max-width:none;min-width:0;background:transparent;overflow:visible;border-radius:var(--r-m);box-shadow:0 0 0 1px transparent;transition:box-shadow var(--dur-fast) var(--ease-out)}
+.present-visualization.visualize-seamless{position:relative;margin:20px -4px;max-width:none;min-width:0;background:transparent;overflow:visible;border-radius:var(--r-m);box-shadow:inset 0 0 0 1px transparent;transition:box-shadow var(--dur-fast) var(--ease-out)}
 .visualize-seamless .present-body{padding:0;max-width:none}
 .visualize-seamless .present-body>.visualize-frame{display:block;width:100%;border-radius:var(--r-m);background:transparent}
 /* 操作列は枠の内側の端に置く。外に出すと、カードと操作列の間で hover が切れてマウスでは押せない（P2） */
-.visualize-seamless .present-tools{position:absolute;top:6px;right:8px;z-index:3;display:flex;align-items:center;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:0 0 0 1px var(--line),0 2px 8px var(--shadow);opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out)}
+.visualize-seamless .present-tools{position:absolute;top:6px;right:8px;z-index:3;display:flex;align-items:center;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:inset 0 0 0 1px var(--line),0 2px 8px var(--shadow);opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out)}
 /* .point: 隔離の origin の iframe の上では親の :hover が付かないので、枠の中の橋が教える「触れている」の印（P2。web/visualize-frame.mjs） */
-.visualize-seamless:is(:hover,:focus-within,.point){box-shadow:0 0 0 1px var(--line)}
+.visualize-seamless:is(:hover,:focus-within,.point){box-shadow:inset 0 0 0 1px var(--line)}
 .visualize-seamless:is(:hover,:focus-within,.point) .present-tools,.visualize-seamless .present-tools:is(:hover,:focus-within){opacity:1;pointer-events:auto}
 .visualize-seamless .present-tools .h-icon:hover{background:var(--surface-1);color:var(--ink)}
 .visualize-seamless .visualize-title{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -1320,7 +1322,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 /* 入れ物（.mw・.m）にも .card が付くので、沈めるのは一番外だけ（重ねると 55% の 3 乗で読めなくなる） */
 .card.done .card.done{opacity:1}
 /* 承認カードへ連れて行ったときに一瞬光らせる */
-.card.flash{outline:2px solid var(--line-blue);outline-offset:2px}
+.card.flash{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .q{padding:4px 16px 8px}
 .q+.q{padding-top:12px}
 .q-text{font-size:var(--fs);line-height:1.5}
@@ -1484,8 +1486,8 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .cg-key{margin-left:6px;display:inline-block}
 /* 空の欄の Ctrl/⌘+Enter: 送らずに Tab の印が 0.7 秒だけ青い輪で光り、少し膨らむ（動きを減らす設定では輪だけ） */
 .cg-key.nudge{animation:cg-nudge 700ms var(--ease-out)}
-@keyframes cg-nudge{20%{color:var(--ink-blue);box-shadow:0 0 0 2px var(--line-blue);transform:scale(1.08)}60%{color:var(--ink-blue);box-shadow:0 0 0 2px var(--line-blue)}}
-@keyframes cg-nudge-still{0%,80%{color:var(--ink-blue);box-shadow:0 0 0 2px var(--line-blue)}}
+@keyframes cg-nudge{20%{color:var(--ink-blue);box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus);transform:scale(1.08)}60%{color:var(--ink-blue);box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}}
+@keyframes cg-nudge-still{0%,80%{color:var(--ink-blue);box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-ghost][data-empty=true]::before{content:none}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-ghost=touch]{padding-right:48px}
 .cg-take{position:absolute;right:10px;z-index:2;width:28px;height:28px;padding:0;border-radius:50%;background:var(--surface-paper);color:var(--ink-strong);
@@ -1533,11 +1535,11 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .md-b.md-att{display:block;margin:4px 0;user-select:none;-webkit-user-select:none;border-radius:var(--r-s);cursor:default}
 .md-b.md-att+.md-b.md-att{margin-top:0}
 .md-b.md-att .msg-att-img{display:inline-block;vertical-align:top;margin-right:8px}
-.md-b.md-att.sel{outline:2px solid var(--line-blue);outline-offset:2px}
+.md-b.md-att.sel{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .md-b.md-att .msg-att-file{cursor:pointer}
 /* 送れない間に送ろうとしたとき、送っている途中・失敗の札を短く強調する（web/composer/attachments.mjs の flash） */
 .md-b.md-att.flash .md-att-up{animation:note-flash var(--dur-flash) var(--ease-out)}
-@media (prefers-reduced-motion:reduce){.md-b.md-att.flash .md-att-up{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
+@media (prefers-reduced-motion:reduce){.md-b.md-att.flash .md-att-up{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}}
 /* 送っている途中・失敗の札。名前・進み具合（%）・細い棒（左から右へ伸びる）と、右端の操作（キャンセル・再試行・外す） */
 .md-att-up{display:flex;align-items:center;gap:8px;position:relative;max-width:min(420px,100%);min-height:40px;padding:6px 4px 8px 12px;background:var(--surface-paper);border-radius:var(--r-m);font-size:var(--fs-term);line-height:1.5}
 .md-att-up-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
@@ -1608,8 +1610,8 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .composer-note .composer-note-strong{color:var(--ink-strong);font-weight:600;overflow-wrap:anywhere}
 .composer-note[data-kind=held]:focus{outline:none}
 .composer-note.flash{border-radius:var(--r-s);animation:note-flash var(--dur-flash) var(--ease-out)}
-@keyframes note-flash{0%,40%{box-shadow:0 0 0 2px var(--line-blue)}100%{box-shadow:0 0 0 0 transparent}}
-@media (prefers-reduced-motion:reduce){.composer-note.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
+@keyframes note-flash{0%,40%{box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.composer-note.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}}
 /* 送らせない間の送信。塗りをやめ、押せない見た目（disabled にはしない。押すと理由の一行へ） */
 .send.blocked,.send.blocked:hover{background:var(--surface-3);color:var(--ink-weak);cursor:not-allowed}
 /* 入力欄のシェルの形（web/shell-composer.mjs）。箱の中の頭の行・等幅の欄・▶ 実行。面も色も足さない */
@@ -1622,7 +1624,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .shell-head.unavail{color:var(--ink-strong)}
 .shell-head.unavail .msg{min-width:0;overflow-wrap:anywhere}
 .shell-head.flash{border-radius:var(--r-s);animation:note-flash var(--dur-flash) var(--ease-out)}
-@media (prefers-reduced-motion:reduce){.shell-head.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
+@media (prefers-reduced-motion:reduce){.shell-head.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}}
 .cbox.shell :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){font-family:var(--font-mono);font-size:13px}
 .send svg.i-run{display:none;fill:currentColor;stroke:none}
 .cbox.shell .send svg.i-send{display:none}
@@ -1727,7 +1729,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
   text-align:left;color:var(--ink);font:inherit;font-size:var(--fs);cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
 button.prow:hover{background:var(--surface-hover)}
 .prow:focus{outline:none}
-.prow:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.prow:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .prow .ic{flex:none;width:16px;height:16px;display:inline-grid;place-items:center;color:var(--ink-weak)}
 .prow .ic svg.i{width:15px;height:15px}
 .prow .ic .row-be{width:16px;height:16px}
@@ -1771,7 +1773,7 @@ button.prow:disabled:hover{background:transparent}
 .psearch svg.i{position:absolute;left:8px;top:50%;transform:translateY(-50%);width:15px;height:15px;color:var(--ink-weak);pointer-events:none}
 .psearch input{width:100%;height:var(--row);border:0;border-radius:var(--r-s);background:var(--surface-1);padding:0 10px 0 34px;font:inherit;font-size:var(--fs);color:var(--ink)}
 .psearch input:focus{outline:none;background:var(--surface-2)}
-.psearch input:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.psearch input:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .psearch input::placeholder{color:var(--ink-weak)}
 .pnote{margin:0;padding:6px 8px 6px 34px;font-size:var(--fs-s);color:var(--ink-weak)}
 .cpop .chead.inlist{padding:8px 8px 2px 34px}
@@ -1784,7 +1786,7 @@ button.prow:disabled:hover{background:transparent}
 .eslider{position:relative;flex:1 1 auto;min-width:96px;align-self:stretch;cursor:pointer;touch-action:pan-y;border-radius:var(--r-s);-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 /* フォーカスの輪は 2px --line-blue・外側 1px、:focus-visible だけ（マウス・タッチで押しただけでは出さない） */
 .eslider:focus{outline:none;box-shadow:none}
-.eslider:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
+.eslider:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .prow .evalue{flex:none;width:50px;font-size:var(--fs);color:var(--ink);white-space:nowrap}
 .prow .evalue.none{width:auto;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink-weak);font-size:var(--fs-s)}
 /* 待ちの一言を出さない面のエフォートの行: 値の欄は文字でなく場所取りの棒（.rm-skel）。棒の後ろを空けて、右端の印を右に寄せる */
@@ -2335,7 +2337,7 @@ main.dropping #log{background:var(--surface-1)}
 .send-days{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 8px}
 .send-days button{padding:3px 9px;border-radius:var(--r-pill);font-size:var(--fs-s);color:var(--ink);background:var(--surface-1)}
 .send-days button:hover{background:var(--surface-2)}
-.send-days button[aria-pressed=true]{background:var(--surface-sel);box-shadow:inset 0 0 0 1.5px var(--line-blue)}
+.send-days button[aria-pressed=true]{background:var(--surface-sel);box-shadow:inset 0 0 0 1.5px var(--line-focus)}
 .send-days button small{color:var(--ink-weak);font-size:var(--fs-xs);margin-left:3px}
 .send-time{display:flex;gap:6px;align-items:center;margin-bottom:8px}
 .send-time input{flex:none;width:84px;background:var(--surface-1);border:0;border-radius:var(--r-pill);padding:5px 12px;font:13px var(--font);color:var(--ink);font-variant-numeric:tabular-nums}
@@ -2837,7 +2839,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .todo-pop[data-view=flow] .td-grip{display:none}
 .todo-pop[data-view=flow] .td-item[data-kind=doing]{background:var(--surface-sel)}
 .td-item.drag{background:var(--surface-paper)!important;box-shadow:0 8px 28px var(--shadow);z-index:5;cursor:grabbing!important}
-.td-item.aim{box-shadow:0 0 0 2px var(--line-blue)}
+.td-item.aim{box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
 .td-item.flash{animation:note-flash var(--dur-flash) var(--ease-out)}
 .td-grip{flex:none;width:0;height:30px;overflow:hidden;display:grid;place-items:center;color:var(--ink-weak);opacity:0;touch-action:none;transition:width var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out)}
 .td-grip svg{width:12px;height:16px;fill:currentColor;flex:none}
@@ -2861,7 +2863,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-open{display:flex;align-items:center;width:100%;min-width:0;min-height:30px;padding:0 4px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .td-open::after{content:"";position:absolute;inset:0;border-radius:var(--r-s)}
 .td-open:focus-visible{outline:none}
-.td-open:focus-visible::after{outline:2px solid var(--line-blue);outline-offset:-2px}
+.td-open:focus-visible::after{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .td-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;transition:opacity var(--dur) var(--ease-out)}
 .td-item[data-kind=done] .td-title{opacity:.6;color:var(--ink-weak)}
 .td-item[data-kind=wait] .td-title{color:var(--ink-weak)}
@@ -3024,7 +3026,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 @media (prefers-reduced-motion:reduce){
   .todo-pop,.todo-pop *,.todo-veil{animation-duration:0s!important;transition-duration:0s!important}
   .td-mark .spin{animation:none}
-  .td-item.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}
+  .td-item.flash{animation:none;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
 }
 
 /* ---- ⋮ のメニューの先頭の題（スマホ。web/ui/entry.tsx の conversationMenuTitle）。押すと名前を変えられる。スレッドは上に「# チャンネル」へ戻る行 ---- */
@@ -3112,7 +3114,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .fnh-item{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 8px;border-radius:var(--r-s);background:transparent;color:var(--ink);text-align:left;cursor:pointer}
 .fnh-item:hover{background:var(--surface-hover)}
 /* キーで選んだ行は、面ではなく内側の青い輪で示す（現在の行の面と重ねても見分けられる） */
-.fnh-item:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.fnh-item:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .fnh-kind{width:16px;height:16px;display:grid;place-items:center;flex:none;color:var(--ink-weak)}
 .fnh-kind .i{width:15px;height:15px}
 .fnh-hash{font-size:15px;font-weight:700;line-height:1}

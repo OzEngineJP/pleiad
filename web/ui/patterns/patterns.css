@@ -154,7 +154,7 @@
   border-radius: var(--r-m);
   background: var(--surface-paper);
   color: var(--ink);
-  box-shadow: 0 8px 28px var(--shadow);
+  box-shadow:0 8px 28px var(--shadow);
 }
 
 .scope-header-bar-popover .clist {
@@ -164,7 +164,7 @@
   max-height: 360px;
   padding: 0;
   background: transparent;
-  box-shadow: none;
+  box-shadow:none;
 }
 
 @media (max-width: 700px) {
@@ -242,8 +242,8 @@
 }
 
 .host-picker-option:has(:focus-visible) {
-  outline: 2px solid var(--line-blue);
-  outline-offset: -2px;
+  outline:var(--ring-width) solid var(--line-focus);
+  outline-offset:var(--ring-inset);
 }
 
 .host-picker-note {
@@ -280,7 +280,7 @@
   border-radius: var(--r-l);
   background: var(--surface-paper);
   color: var(--ink);
-  box-shadow: 0 var(--sp-2) var(--sp-5) var(--shadow);
+  box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow);
 }
 
 .confirm-dialog > .shared-dialog-content {
@@ -353,8 +353,8 @@
 }
 
 .confirm-dialog-field :is(input, textarea, select):focus-visible {
-  outline: 2px solid var(--line-blue);
-  outline-offset: 0;
+  outline:var(--ring-width) solid var(--line-focus);
+  outline-offset:var(--ring-inset);
 }
 
 .confirm-dialog-error {

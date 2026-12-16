@@ -113,7 +113,7 @@
 .rt-tier-head>.ef-wrap{margin-left:auto}
 /* レベルの名前を直す欄（見出しのプルダウンと同じ大きさの pill） */
 .rt-lv-in{width:min(16em,100%);min-width:0;padding:4px 12px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink);font-size:var(--fs-s);font-weight:600;line-height:1.5;border:0}
-.rt-lv-in:focus{outline:2px solid var(--line-blue);outline-offset:0}
+.rt-lv-in:focus{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 /* 確かめ（.mp-confirm）を面の中に出すときは紙の色（面と同じ色では見えないため） */
 .mp-panel .mp-confirm{background:var(--surface-paper)}
 .mp-confirm .q{flex-basis:100%;color:var(--ink);font-size:var(--fs-s)}
@@ -158,7 +158,7 @@
 .rt-kind-ed .mp-field{margin-top:6px}
 .rt-kind-ed .mp-field>span{font-size:var(--fs-s);color:var(--ink-weak);margin-bottom:4px}
 .rt-kind-ed textarea{display:block;width:100%;min-width:0;padding:8px 14px;border-radius:var(--r-m);background:var(--surface-paper);color:var(--ink);line-height:var(--lh);resize:none;overflow:hidden}
-.rt-kind-ed :is(input,textarea):focus{outline:2px solid var(--line-blue);outline-offset:0}
+.rt-kind-ed :is(input,textarea):focus{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .rt-kind-ed .rt-count{display:block;text-align:right}
 .rt-kind-foot{margin:2px 0 0 -12px}
 .rt-kind-foot .btn{font-size:var(--fs-s)}
