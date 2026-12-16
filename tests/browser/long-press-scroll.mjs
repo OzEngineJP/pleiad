@@ -192,7 +192,11 @@ try {
   await page.locator('#openSidebar').click();
   await sleep(300);
   await page.locator(`#groups .row[data-session="${sessionId}"]`).click();
-  await page.waitForFunction(() => document.querySelectorAll('#log .m[data-role]').length >= 12);
+  await page.waitForFunction(() => {
+    const log = document.getElementById('log');
+    return log?.clientHeight > 0 && log.scrollTop > 100
+      && log.querySelector('.m[data-role]') && document.getElementById('thread').offsetHeight >= log.clientHeight;
+  });
   await sleep(500);
   await surface('チャット', '#log .m[data-role]');
 

@@ -65,13 +65,16 @@ export function deliveries(scene) {
     add('channels', data.channels);
     add('threads', data.threads);
     add('tasks', data.tasks);
-    add('toc', data.toc);
+    add('toc', name === 'loadSession' && args.older?.toc ? data.rows : data.toc);
     add('search', data.hits);
     if (name === 'listSessions') add('sessions', data.rows ?? data);
     if (name === 'sessions.search' && data.sessions?.length) {
       add('search', data.sessions);
     }
-    if (name === 'agentTasks') add('tasks', data);
+    if (name === 'agentTasks') {
+      add('tasks', data);
+      for (const group of data.groups ?? []) add('tasks', group.rows);
+    }
     if (name === 'listMessages') add('body', data);
     if (name === 'sessions.subagentPage') {
       add('parents', data.parents);
@@ -244,7 +247,17 @@ export async function checkPages({ browser, server, client, ids, record, log }) 
       await waitChat();
     });
     if (narrow) await step('sidebar', () => click('#openSidebar'));
-    await step('list-scroll', () => scroll('#groups', 420));
+    await step('list-scroll', async () => {
+      // A page-sized gesture can hit the current bottom before the next page arrives.
+      const height = await page.locator('#groups').evaluate(node => Math.floor(node.clientHeight * 0.85));
+      await scroll('#groups', height);
+      await page.waitForFunction(target => {
+        const node = document.querySelector('#groups');
+        if (node.scrollHeight < target * 2) return false;
+        node.scrollTop = target;
+        return true;
+      }, height);
+    });
     if (narrow) await step('close', () => page.keyboard.press('Escape'));
     await step('chat-scroll', () => scroll('#log', -420));
     await step('parent', async () => {

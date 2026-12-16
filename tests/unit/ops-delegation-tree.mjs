@@ -83,6 +83,12 @@ export default async function (t) {
   t.ok('AI に返す木の行は、一覧の短い行（taskRow と同じ欄）', JSON.stringify(Object.keys(forAgent.result.tasks[0])) === JSON.stringify(Object.keys(taskRow(rows[0])))
     && forAgent.result.total === 6 && forAgent.result.tasks.every((r) => !('result' in r)));
 
+  const args = { parentSessionId: 'P', tree: true, limit: 3 };
+  const first = await run(agent, args, d);
+  const last = await run(agent, { ...args, offset: first.result.nextOffset }, d);
+  t.ok('続きから委譲の一覧を重複なく最後まで読める', first.result.nextOffset === 3 && last.result.nextOffset === null
+    && JSON.stringify([...first.result.tasks, ...last.result.tasks]) === JSON.stringify(forAgent.result.tasks));
+
   // ── taskIds・status と重ねる ──
   d.reset();
   const picked = await run(human, { parentSessionId: 'P', tree: true, taskIds: ['tC', 'tB', 'tX'] }, d);

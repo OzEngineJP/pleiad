@@ -98,10 +98,16 @@ export default async function (t) {
   const noop = () => {};
   const fetched = [];
   const cards = createClientTaskCards({
-    sessionStore: { invalidateTaskTrees: noop, async tasks(ids) {
-      fetched.push(...ids);
-      return [{ taskId: 't', status: 'completed', updatedAt: fetched.length === 1 ? 3 : 1 }];
-    } },
+    sessionStore: {
+      invalidateTaskTrees: noop,
+      async taskOutlines(ids) {
+        return new Map(ids.map(id => [id, { id, live: 0, ended: id === 'channel' ? 1 : 0, rows: [] }]));
+      },
+      async tasks(ids) {
+        fetched.push(...ids);
+        return [{ taskId: 't', status: 'completed', updatedAt: fetched.length === 1 ? 3 : 1 }];
+      },
+    },
     paintDelegateCards: noop, syncWorkEntry: noop, activity: { sync: noop }, restoreChildSubagents: noop, $: () => ({}),
   });
   const previous = globalThis.addEventListener;

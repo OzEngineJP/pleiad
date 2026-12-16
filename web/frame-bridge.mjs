@@ -262,7 +262,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (navigation) {
       selectedNative = nativeRoutes[route.area] = route;
       commit(route, { replace });
-      const shown = await navigation.applyRoute(route, target);
+      const shown = await navigation.applyRoute(route, restorePosition && navHistory.position(route) && !target?.uuid ? { ...target, anchor: navHistory.position(route) } : target);
       if (!shown || revision !== routeRevision) return false;
       if (frameHash(shown) !== frameHash(route)) {
         selectedNative = nativeRoutes[route.area] = shown;
