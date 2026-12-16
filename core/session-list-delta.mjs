@@ -50,6 +50,8 @@ function fingerprint(row) {
  * 変わった行が先頭へ上がっただけなら front はその行だけ。組み立てて合わないか、直しが大きければ並び全部（order）を送る。
  */
 function orderPatch(prev, next, moved) {
+  // 末尾への追加だけなら、新しい行は rows の順で足せる。
+  if (next.length > prev.length && prev.every((id, i) => id === next[i])) return { append: true };
   const alive = new Set(next);
   const rest = prev.filter((id) => alive.has(id));
   const rebuilds = (front) => {
@@ -77,7 +79,7 @@ export function createListDeltas({ keep = 4 } = {}) {
   return {
     /**
      * rows（細くした行の並び）を、この接続へ返す形にする。
-     * since が前に返した写しの番号なら { seq, full: false, base: since, rows: 変わった・新しい行, removed: 消えた行の id, front | order? }、
+     * since が前に返した写しの番号なら { seq, full: false, base: since, rows: 変わった・新しい行, removed: 消えた行の id, front | order | append? }、
      * そうでなければ { seq, full: true, rows }。
      */
     reply(conn, rows, { since } = {}) {

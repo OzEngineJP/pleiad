@@ -6,7 +6,7 @@ import { PageTree } from '../../web/ui/workspace-pages/tree/PageTree';
 import { MoveDialog, moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
-import { dayOf } from '../../web/ui/workspace-pages/database/model';
+import { dayOf, displayValue } from '../../web/ui/workspace-pages/database/model';
 import { moveTarget, textSplice, type Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
@@ -28,6 +28,15 @@ test('computes a move after removing the source and rejects a move into its desc
   expect(moveTarget(pages, 'b', 'a', 'inside')).toEqual({ parentId: 'a', position: 1 });
   expect(moveTarget(pages, 'a', 'c', 'inside')).toBeUndefined();
   expect(textSplice('a😀b', 'a🍀b')).toEqual({ at: 1, remove: 2, insert: '🍀' });
+});
+
+test('numbers a top-level edge drop within the target place only (each place counts from 0)', () => {
+  const kept = (place: 'pc' | 'plus', page: Page): Page => ({ ...page, place });
+  const pages = [kept('pc', item('p0', null, 0)), kept('plus', item('q0', null, 0)), kept('pc', item('p1', null, 1)),
+    kept('plus', item('q1', null, 1)), kept('pc', item('p2', null, 2)), kept('plus', item('q2', null, 2))];
+  expect(moveTarget(pages, 'p2', 'p1', 'before')).toEqual({ parentId: null, position: 1 });
+  expect(moveTarget(pages, 'p0', 'p2', 'after')).toEqual({ parentId: null, position: 2 });
+  expect(moveTarget(pages, 'q2', 'q0', 'before')).toEqual({ parentId: null, position: 0 });
 });
 
 test('opens a blank page immediately and queues typing until the id is saved', async () => {
@@ -213,6 +222,17 @@ test('keeps the other people who have a live page open, drops them when the page
   const idle = createPagesStore({ request: vi.fn(async () => []) } as unknown as WorkspaceClient);
   idle.setCursor('a', { anchor: place(0), head: place(0) });
   expect(idle.getState().presence).toEqual({});
+});
+
+test('displays row timestamps in the viewer’s time zone and dates in their chosen zone', () => {
+  const instant = '2026-12-01T15:30:00Z';
+  const format = (timeZone?: string) => new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(instant));
+  const timeZone = format() === format('UTC') ? 'Asia/Tokyo' : 'UTC';
+  const value = { instant, timeZone };
+  for (const kind of ['created_time', 'updated_time'] as const) {
+    expect(displayValue({ id: kind, name: kind, kind }, value, {})).toBe(format());
+  }
+  expect(displayValue({ id: 'date', name: 'date', kind: 'date' }, value, {})).toBe(format(timeZone));
 });
 
 test('places instants on calendar days in the display timezone, not UTC', () => {

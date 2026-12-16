@@ -46,6 +46,8 @@ const ID_SCAN_DIRS = ['core', 'web', 'desktop', 'bin', 'scripts', 'site'];
 const ID_EXCLUDE = [
   /^core\/backends\//, /^web\/locales\//, /^web\/generated\//, /(^|\/)node_modules\//, /(^|\/)dist\//, /(^|\/)\.astro\//,
   /^site\/docs\/src\//,
+  // クラウドの describeBackends から機械が作る写し（scripts/generate-stopped-ops.mjs。手で書いた直書きではない。tests/lint-stopped-ops.mjs が最新かを見る）
+  /^web\/stopped-agents\.generated\.mjs$/,
   /^scripts\/zero-downtime\/(agy|claude|codex)\//,
 ];
 /** 数えるエージェントの id。試験用の fake は、試験の分岐（computerDriver.kind === 'fake' など）と区別できないので数えない */

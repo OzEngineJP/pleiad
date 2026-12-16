@@ -82,10 +82,10 @@ if (app.plusBrowser) {
       plusSettingsNavigation(session));
     return wirePlusSettingsContract(session); // 設定の契約。枠の開始の前に読む（起動の URL が設定を指すとき最初の画面にするため）
   }).catch(console.error).finally(() => (nativeStart ? connect() : app.frame.start()));
-} else {
-  connect();
-}
+} else connect();
+
 function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
+  if (ev.type === 'todosChanged') app.openWaits?.onTodoChanged(ev, sourceHost);
   if (handleOtherHostSessionEvent(ev, sourceHost)) return;
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev)) return;

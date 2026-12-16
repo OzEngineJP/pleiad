@@ -19,6 +19,14 @@ export function Attachment({ image, attrs, client, pageId }: { image: boolean; a
     if (!id) return;
     const controller = new AbortController();
     let url: string | undefined;
+    if (image && client.attachmentUrls) {
+      // The Plus-served browser version only allows images of its own origin (CSP img-src 'self'): a blob: URL is blocked and the
+      // image shows broken. The host gives the address it serves the attachment at, and the browser fetches it with the session cookie.
+      void client.request<{ url: string }>('attachmentUrl', { id, pageId }, { signal: controller.signal })
+        .then(result => { if (!controller.signal.aborted) setAttachment({ id, url: result.url }); })
+        .catch(() => { if (!controller.signal.aborted) setAttachment({ id }); });
+      return () => controller.abort();
+    }
     void client.request<{ bytes: string; mediaType: string }>('getAttachment', { id, pageId }, { signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return;

@@ -9,4 +9,14 @@ function externalUrl(url) {
   return null;
 }
 
-module.exports = { externalUrl };
+// ページの本文のメールのリンク（mailto:）を、既定のメールアプリへ渡してよい形にする。画面のリンク（pleiad:open-external）だけで使い、
+// window.open・遷移・リモートの窓の出口（externalUrl）は http と https のままにする。空白・制御文字を含むもの・ほかのスキームは null
+function mailUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'mailto:' && typeof url === 'string' && !/[\s\x00-\x1f]/.test(url)) return u.href;
+  } catch {}
+  return null;
+}
+
+module.exports = { externalUrl, mailUrl };

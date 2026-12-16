@@ -53,9 +53,10 @@ export function createSessionListRefresh({
 
   async function listSessions(current) {
     const ask = async () => {
-      const reply = await actions.listSessions(list.args(), wait);
+      const args = list.args();
+      const reply = await actions.listSessions(args, wait);
       if (current()) replies++;
-      return current() ? list.apply(reply) : [];
+      return current() ? list.apply(reply, args) : [];
     };
     try { return await ask(); }
     catch (error) {
@@ -132,7 +133,7 @@ export function createSessionListRefresh({
     onExternalLoading();
     const before = replies;
     try {
-      await refresh({ listedOnly: true });
+      await refresh({ listedOnly: true, sessionsOnly: true });
       // 返事が来なかった（取れなかった）ときは、次の一覧の返事まで続きを頼まない（失敗のまま連打しない）
       if (replies === before) list.holdExternal?.();
     } finally {
@@ -141,10 +142,10 @@ export function createSessionListRefresh({
     }
   }
 
-  /** 一覧を開いた・ワークスペースを切り替えた。いまの行が小さい一覧なら、全部を頼み直す（骨組みを出したまま。届いたら描く） */
+  /** 一覧を開いた・ワークスペースを切り替えた。いまの行が小さい一覧なら、表示範囲を頼み直す（骨組みを出したまま。届いたら描く） */
   function widen({ refetch = true } = {}) {
     const small = list.partial?.() ?? false;   // 広げる前に見る（広げたあとは常に「全部」扱い）
-    list.widen?.();
+    if (small || !refetch) list.widen?.();
     if (!refetch || disposed || !small) return Promise.resolve();
     return refresh({ listedOnly: true });
   }
@@ -163,7 +164,7 @@ export function createSessionListRefresh({
     },
     patch: list.patch,
     loadMoreExternal,
-    externalState: () => ({ more: list.externalMore?.() ?? false, loading: externalLoading }),
+    externalState: () => ({ unread: list.unread?.() ?? 0, moreRows: list.moreRows?.() ?? false, more: list.externalMore?.() ?? false, loading: externalLoading }),
     onNextList(fn) { onNextList = fn; },
     scheduleRefresh() {
       if (disposed) return Promise.resolve();
@@ -204,9 +205,9 @@ export const LIST_WINDOW = 30;
  */
 export function createListRowsEnsure({ remember, partial, has, refresh }) {
   const asked = new Set();
-  return function ensure(ids) {
+  return function ensure(ids, hostId = null) {
     const wanted = [...new Set(ids ?? [])].filter((id) => typeof id === 'string' && id);
-    for (const id of wanted) remember(id);
+    for (const id of wanted) remember(id, hostId);
     if (!wanted.length || !partial()) return Promise.resolve(false);
     const missing = wanted.filter((id) => !has(id) && !asked.has(id));
     if (!missing.length) return Promise.resolve(false);
@@ -237,9 +238,8 @@ export function localListKeep(entries, { hostOfSession }) {
 /**
  * externalPage: Pleiad の外で作った会話も一覧に頼むときの、1 回に広げる件数（0 なら頼まない。ほかのホストの一覧は 0）。
  * 頼む件数は広げるだけで戻さない（docs/specs/web.md）
- * window: 一覧を開いていない間（active() が true）だけ、小さい一覧（先頭の size 件・未読・keep の会話とその親子。core/session-list-window.mjs）
- * を頼む。一覧を開いた（active() が false で頼んだ）あとは、つなぎ直すまで全部を頼む（広げるだけで戻さない）。
- * 古いホストは window を知らず全部を返す。返事の形は同じなので、画面は区別せずに受ける
+ * window.pageSize があれば、開いた後も読み足した全ページを一つの差分の対象にする。
+ * pageSize の無い呼び出し元では、開く前だけ小さい一覧にする。
  * listed: 全部を頼むときも、脇の一覧に出ない行（親が一覧にある委譲された子）は外して頼む（listed: true。window があるときは
  * keep も添え、開いている会話の木の子は外さない）。window を渡した一覧は常にこう頼む。外した行は createListRowsEnsure が要るときに読む
  */
@@ -252,6 +252,9 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
   let base = new Map();
   let order = [];
   let externalLimit = externalPage;
+  let cursor = null, append = false, unread = 0;
+  let loaded = 0;
+  const clearPages = () => { cursor = null; append = false; loaded = 0; };
   let externalMore = false;
   const snapshots = new Set();
   const view = () => order.map((id) => {
@@ -259,7 +262,7 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
     if (!row) throw new Error(`session list: missing row ${id}`);
     return { ...row };
   });
-  const reset = () => { since = null; base = new Map(); order = []; };
+  const reset = () => { clearPages(); unread = 0; since = null; base = new Map(); order = []; };
   return {
     /** Protect changes received between starting a list request and publishing its rows. */
     beginSnapshot() {
@@ -280,6 +283,14 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
     args() {
       askedWindow = Boolean(windowing) && !widened && windowing.active();
       if (windowing && !askedWindow) widened = true;
+      if (windowing?.pageSize) {
+        const size = askedWindow ? 1 : append ? windowing.pageSize() : Math.max(loaded, windowing.pageSize());
+        return {
+          delta: true, paged: true, window: size,
+          ...(externalLimit ? { externalLimit } : {}),
+          keep: windowing.keep(), ...(since ? { since } : {}), ...(append && cursor ? { cursor } : {}),
+        };
+      }
       return {
         delta: true, ...(since ? { since } : {}), ...(externalLimit ? { externalLimit } : {}),
         ...(askedWindow ? { window: windowing.size ?? LIST_WINDOW, keep: windowing.keep() }
@@ -290,20 +301,26 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
     partial: () => partial && !widened,
     /** 今の行に、ホストが外した行があるか（小さい一覧か、脇に出ない子を外した一覧。無い行は keep に足して頼み直せば届く） */
     trimmed: () => trimmed,
-    /** 次の頼みから全部を頼む（一覧を開いた・ワークスペースを切り替えた） */
-    widen() { widened = true; },
+    /** 次の頼みから一覧の表示範囲を頼む（一覧を開いた・ワークスペースを切り替えた） */
+    widen() { widened = true; clearPages(); },
     /** つなぎ直した。次はまた、一覧を開いていなければ小さい一覧から */
-    reconnected() { widened = false; },
+    reconnected() { clearPages(); widened = false; },
     /** 一覧の終わりの先に、まだ読めていない外の会話があるか（直前の返事の externalMore） */
-    externalMore: () => externalMore,
+    externalMore: () => Boolean(cursor) || externalMore,
+    unread: () => unread,
+    moreRows: () => Boolean(cursor),
     /** 外の会話を頼む件数を 1 ページぶん広げる（次の args から） */
-    widenExternal() { if (externalPage > 0) externalLimit += externalPage; },
+    widenExternal() { if (cursor) append = true; else if (externalPage > 0) externalLimit += externalPage; },
     /** 読み足しに失敗したとき、次の返事が来るまで続きは頼まない（失敗のまま連打しない） */
-    holdExternal() { externalMore = false; },
+    holdExternal() { append = false; cursor = null; externalMore = false; },
     /** 返事を手元の写しに当てて、画面に渡す行の並びを返す。組み立てられなければ写しを捨てて投げる（次は全部を頼む） */
-    apply(reply) {
+    apply(reply, request) {
       try {
         externalMore = Boolean(reply && !Array.isArray(reply) && reply.externalMore === true);
+        unread = reply?.unread ?? 0;
+        if (request?.cursor) append = false;
+        loaded = reply?.loaded ?? 0;
+        cursor = reply?.next ?? null;
         if (Array.isArray(reply)) {
           reset();
           base = new Map(reply.map((row) => [row.id, row]));
@@ -321,7 +338,10 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
           if (reply.base !== undefined && reply.base !== since) throw new Error('session list: delta for another snapshot');
           const removed = new Set(reply.removed ?? []);
           for (const id of removed) base.delete(id);
-          for (const row of reply.rows) base.set(row.id, row);
+          for (const row of reply.rows) {
+            if (reply.append && !base.has(row.id)) order.push(row.id);
+            base.set(row.id, row);
+          }
           if (Array.isArray(reply.order)) order = reply.order;
           else {
             const front = reply.front ?? [];

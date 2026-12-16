@@ -6,7 +6,7 @@ import { mountWorkSupport, type WorkOptions } from '../../web/ui/conversation-su
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
-test('the work dialog switches the history, composer, panel and modal watch together', async () => {
+test.each([[0, 1], [800, 6]])('the work dialog switches the history, composer, panel and modal watch together at %ipx', async (height, tail) => {
   const dialog = document.createElement('dialog');
   const content = document.createElement('div');
   dialog.append(content);
@@ -38,11 +38,14 @@ test('the work dialog switches the history, composer, panel and modal watch toge
       ...controls, title: item.title, request: '', mark: null, model: null, host: null,
       status: '', elapsed: '', command: false, waiting: false, backLabel: 'Back', remote: null, stop: null,
     }),
-    mountHistory: (host, { item }) => ({
-      setSnapshot(data) { host.textContent = data.messages?.join(',') ?? ''; },
-      update() {}, onEvent() {},
-      dispose() { host.textContent = ''; historyDisposed(item.key); },
-    }),
+    mountHistory: (host, { item }) => {
+      Object.defineProperty(host, 'clientHeight', { value: height, configurable: true });
+      return {
+        setSnapshot(data) { host.textContent = data.messages?.join(',') ?? ''; },
+        update() {}, onEvent() {},
+        dispose() { host.textContent = ''; historyDisposed(item.key); },
+      };
+    },
     mountComposer: (_host, { sessionId }) => ({
       adopt() {}, update() {}, onEvent: composerEvent, dispose() { composerDisposed(sessionId); },
     }),
@@ -52,11 +55,11 @@ test('the work dialog switches the history, composer, panel and modal watch toge
   let work!: ReturnType<typeof mountWorkSupport>;
   try {
     await act(async () => { work = mountWorkSupport(options); work.open('one'); });
-    expect(timeline).toHaveBeenCalledWith('one', { window: true, bulk: true });
+    expect(timeline).toHaveBeenCalledWith('one', { window: true, bulk: true, exact: true, tail });
     expect(content.querySelector('#workBody')?.textContent).toBe('one');
     expect(watchModal).toHaveBeenCalledWith('one');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'two' })); });
-    expect(timeline).toHaveBeenCalledWith('two', { window: true, bulk: true });
+    expect(timeline).toHaveBeenCalledWith('two', { window: true, bulk: true, exact: true, tail });
     expect(content.querySelector('#workBody')?.textContent).toBe('two');
     expect(historyDisposed.mock.calls).toEqual([['one']]);
     expect(composerDisposed.mock.calls).toEqual([['one']]);
