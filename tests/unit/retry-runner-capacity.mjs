@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
+  MAIN_INTEGRATION_PATH,
   MAX_RUN_ATTEMPTS,
   RUNNER_ACQUISITION_MESSAGE,
   WORKFLOW_PATH,
@@ -113,6 +114,17 @@ export default async function (t) {
       result.outcome === 'skipped' && result.reason === 'no-runner-capacity-failure'
       && result.genuineJobs.length === 1 && result.genuineJobs[0].why === why && api.posts.length === 0,
       JSON.stringify({ result, posts: api.posts }));
+  }
+
+  // ---- main に入った後の全統合試験（Main integration）も対象。ほかの workflow は対象外
+  {
+    const arm = job({ name: 'test (linux)' });
+    const mainRun = run({ path: MAIN_INTEGRATION_PATH });
+    const api = fakeApi({ currentRun: mainRun, jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
+    const result = await invoke(api, mainRun);
+    t.ok('Main integration の実行機不足だけの失敗もやり直す', result.outcome === 'rerun' && api.posts.length === 1, JSON.stringify(result));
+    const other = await invoke(fakeApi(), run({ path: '.github/workflows/test.yml' }));
+    t.ok('ほかの workflow の run はやり直さない', other.outcome === 'skipped' && other.reason === 'workflow-path', JSON.stringify(other));
   }
 
   // ---- 実行機不足だけ: やり直す
@@ -248,9 +260,9 @@ export default async function (t) {
   {
     const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release-retry.yml'), 'utf8');
     const wf = parse(text);
-    t.ok('Evaluation release の completed を受ける（branch で絞らずタグの run も対象）',
+    t.ok('Evaluation release と Main integration の completed を受ける（branch で絞らずタグの run も対象）',
       Object.keys(wf.on).join(',') === 'workflow_run'
-      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release'])
+      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release', 'Main integration'])
       && JSON.stringify(wf.on.workflow_run.types) === JSON.stringify(['completed'])
       && wf.on.workflow_run.branches === undefined,
       JSON.stringify(wf.on));

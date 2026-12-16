@@ -1,4 +1,4 @@
-# Evaluation release の終了を受け、GitHub の hosted runner を取得できなかった job だけの失敗を自動でやり直す。
+# Evaluation release と Main integration（main に入った後の全統合試験）の終了を受け、GitHub の hosted runner を取得できなかった job だけの失敗を自動でやり直す。
 # 試験・署名・公証などの本物の失敗ではやり直さない（scripts/retry-runner-capacity.mjs）。
 # workflow_run は既定ブランチ側のワークフローとして動く。配布対象の commit のコードは実行しない。
 # GITHUB_TOKEN でやり直すと triggering_actor は github-actions[bot] になるが、GitHub Actions の再実行は
@@ -8,7 +8,7 @@ name: evaluation-release-retry
 
 on:
   workflow_run:
-    workflows: ['Evaluation release']
+    workflows: ['Evaluation release', 'Main integration']
     types: [completed]
 
 permissions:
