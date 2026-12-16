@@ -66,7 +66,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from './atomic-file.mjs';
 import os from "node:os";
-import { readLocalFile } from "./local-files.mjs";
+import { serveLocalFile, contentDisposition } from "./local-files.mjs";
+import { serveRanged } from './ranged-file.mjs';
+import { PRESENT_MAX_BYTES, describeFile, hashFile } from './present-file.mjs';
 import { createStaticBundle, staticFilePath, versionStaticDocument, writeStaticFile } from './static-bundle.mjs';
 import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
@@ -720,15 +722,13 @@ const windowShotDenied = () => new PreviewError('protected-data', t('filePreview
 // 審査モードは作業フォルダーの中だけ読める（confine。core/file-preview.mjs）
 const fileAccessFor = sessionId => ({ dataDir: store.dataDir, uploadDir: UPLOAD_DIR, guard: windowShotGuard({ uploadDir: UPLOAD_DIR, sessionId, deny: windowShotDenied }), ...(isReviewMode() ? { confine: reviewWorkDir() } : {}) });
 const fileAccess = fileAccessFor(null);
-// 1 件の添付の上限（2026-09-23 に 8MB から上げた）。中身は断片（512 KiB の base64）で送る（attachStart / attachChunk / attachFinish）。
-// 1 通の WS で丸ごと送ると 100MB は約 133MB の 1 通になり、ws の既定の maxPayload（100 MiB）・リモートの 64 MiB の上限を超え、
+// 1 件の添付の上限。提示の原本と同じ 500,000,000 バイト（ちょうどは通す。core/present-file.mjs）。
+// 中身は断片（512 KiB の base64）で送る（attachStart / attachChunk / attachFinish）。
+// 1 通の WS で丸ごと送ると ws の既定の maxPayload（100 MiB）・リモートの 64 MiB の上限を超え、
 // 端末内プロキシ・中継・このサーバーのどこでも丸ごと抱えることになるため
-const ATTACH_MAX_BYTES = 100 * 1024 * 1024;
+const ATTACH_MAX_BYTES = PRESENT_MAX_BYTES;
 // 中身を 1 通で送る古い口（attachFile）の上限。今の画面は使わない（古い画面・テストのため残す）
 const ATTACH_INLINE_MAX = 8 * 1024 * 1024;
-// 会話に画像そのもの（data URI）として載せる大きさの上限。base64 にして履歴の上限（core/history.mjs の 8 MiB）に収まる大きさ。
-// 超える画像はパスだけを載せ、会話には「大きすぎるため省略」とパスのリンクを出す（右パネルで開ける）
-const PRESENT_IMAGE_INLINE = 6 * 1024 * 1024;
 // 会話に載せる文字のファイルの先頭（字数）。読むのはその分のバイトだけ（大きなファイルを丸ごと読まない）
 const PRESENT_TEXT_CHARS = 20000;
 // 断片で送る添付の置き場の途中のもの（<UPLOAD_DIR>/.partial）。手元のフォルダーを送る口と同じ仕組みを、1 ファイル・添付の置き場で使う
@@ -4110,6 +4110,58 @@ async function browserAttachment(sessionId, file) {
   }).catch(() => null);
 }
 
+// 原本をそのままの種類で返すもの（画面の <img>・<video>・<audio>・PDF.js が直に読む）。ほかは文字か octet-stream で返す（実行される形にしない）
+const PRESENT_ORIGINAL_TYPES = /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml)|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+|application\/pdf)$/;
+const PRESENT_TEXT_TYPES = new Set(['html', 'markdown', 'code', 'text', 'table']);
+
+/**
+ * 記録の file が指す原本の実体。blob はデータ置き場の viz-blobs（中身の名前なので変わらない）、upload は添付の置き場のファイル
+ * （大きさと更新時刻が記録と合うときだけ。変わっていたら配らない）。path（ホストのファイル）はここでは配らない（画面は /local-file で読む）
+ */
+async function presentOriginal(record) {
+  const file = record.file;
+  if (file.store === 'blob') {
+    const real = blobPath(store.dataDir, file.sha256);
+    const stat = real ? await fs.stat(real).catch(() => null) : null;
+    return stat?.isFile() && stat.size === file.size ? { real, size: stat.size } : null;
+  }
+  if (file.store !== 'upload' || typeof record.path !== 'string' || !inUploadDir(path.resolve(record.path))) return null;
+  const real = await fs.realpath(record.path).catch(() => null);
+  const root = await fs.realpath(UPLOAD_DIR).catch(() => null);
+  if (!real || !root || !real.startsWith(root + path.sep)) return null;
+  const stat = await fs.stat(real).catch(() => null);
+  if (!stat?.isFile() || stat.size !== file.size || Math.floor(stat.mtimeMs) !== Math.floor(file.mtimeMs ?? NaN)) return null;
+  return { real, size: stat.size };
+}
+
+/**
+ * /present-body?sessionId&id[&download=1]。会話の記録にその id がある提示の原本を、GET・HEAD と範囲（Range・If-Range・If-Match）で返す。
+ * 版の印（ETag）は中身の SHA-256。会話を見てよいか（ブラウザーの接続の会話の範囲）は handleRequest の前段で確かめている
+ */
+async function servePresentOriginal(req, res, url) {
+  const sessionId = url.searchParams.get('sessionId'), id = url.searchParams.get('id');
+  const valid = Boolean(sessionId) && /^[0-9a-f-]{36}$/i.test(id ?? '');
+  const record = valid ? await history.findPresentFile(sessionId, await resolveBackendForSession(sessionId).catch(() => null), id).catch(() => null) : null;
+  const original = record ? await presentOriginal(record).catch(() => null) : null;
+  if (!original) {
+    res.writeHead(valid ? 404 : 400, { 'content-type':'text/plain; charset=utf-8', 'cache-control':'private, no-store', 'x-content-type-options':'nosniff' });
+    return res.end('not found');
+  }
+  const { file } = record;
+  const type = PRESENT_ORIGINAL_TYPES.test(file.mime) ? file.mime : PRESENT_TEXT_TYPES.has(file.type) ? 'text/plain; charset=utf-8' : 'application/octet-stream';
+  serveRanged(req, res, {
+    file: original.real, size: original.size, validator: `"${file.sha256}"`,
+    headers: {
+      'content-type': type,
+      'content-disposition': contentDisposition(url.searchParams.get('download') !== '1', file.name || 'file'),
+      // 記録の id ごとに中身は変わらない（blob は中身の名前、upload は変わったら配らない）
+      'cache-control': 'private, max-age=31536000, immutable',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "sandbox; default-src 'none'",
+    },
+  });
+}
+
 // 要求の本体（待ち受けは起動の早い段から始まる。上の「早い待ち受け」の server が、門を通した後にここへ渡す）
 handleRequest = async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -4204,7 +4256,7 @@ handleRequest = async (req, res) => {
           // list=1 はプレビューの横のツリーの 1 フォルダー（開いたとき・「さらに表示」。web/file-preview.mjs）
           const preview = url.searchParams.get('list') === '1'
             ? await listTreeFolder(resolved.path, { access, offset:Number(url.searchParams.get('offset')) || 0 })
-            : await readPreview(resolved.path, roots, { access, resource:url.searchParams.get('resource') === '1' });
+            : await readPreview(resolved.path, roots, { access, resource:url.searchParams.get('resource') === '1', originals:true });
           res.writeHead(200, { 'content-type':'application/json; charset=utf-8', 'cache-control':'private, no-store', 'x-content-type-options':'nosniff' });
           return res.end(JSON.stringify({ ...preview, line:resolved.line, cwd:resolved.cwd }));
         } catch (error) {
@@ -4217,9 +4269,12 @@ handleRequest = async (req, res) => {
       // 会話だけの接続は会話の添付だけ。リモートと同じ接続は、端末と同じく会話のフォルダーのファイルを開ける（会話がワークスペースの中か、は上で確かめた）
       const file = browserScope && !browserRemote ? await browserAttachment(url.searchParams.get('sessionId'), requested) : requested;
       if (!file && browserScope) return sendStatus(req, res, 404, 'not found');
-      const { body, headers } = await readLocalFile(file, access, { download: Boolean(browserScope) || url.searchParams.get('download') === '1' });
-      res.writeHead(200, headers);
-      return res.end(body);
+      // 流して返す（範囲・HEAD を受ける。大きさの上限は無い。core/local-files.mjs）
+      return await serveLocalFile(req, res, file, access, { download: Boolean(browserScope) || url.searchParams.get('download') === '1' });
+    }
+    // 提示・添付の原本（記録の file）を範囲で返す（/present-body?sessionId&id[&download=1]）。会話の記録にその id がある提示だけ（ハッシュだけでは読めない）
+    if (url.pathname === '/present-body' && url.searchParams.has('id')) {
+      return await servePresentOriginal(req, res, url);
     }
     // 会話の提示（Visualize の HTML・画像）の本文を 1 件ずつ返す。loadSession は大きい本文を運ばず、画面が見える近くに来た提示だけをここから取る。
     // 本文は記録に追記されるだけで変わらないので、(sessionId, i, at) ごとに長く覚えさせてよい。画像は画像のまま（<img src> が直に読む）、HTML は文字で返す。
@@ -6144,24 +6199,28 @@ async function presentAttachments(sessionId, attachments, emit) {
     // Windows はドライブ・フォルダーの大小を区別しない（区別すると、置き場の中のファイルがホストのファイルの枝に入る）
     const inUploads = inUploadDir(file);
     if (!inUploads) {
-      let stat;
-      try { ({ stat } = await inspectFile(file, fileAccess)); } catch { continue; }
+      let real, stat;
+      try { ({ file: real, stat } = await inspectFile(file, fileAccess)); } catch { continue; }
       if (!stat.isFile()) continue;
       const name = path.basename(file);
       const isImage = IMAGE_MIME.test(mime) || /\.(?:png|jpe?g|gif|webp|avif)$/i.test(name);
       // path は本文の印と突き合わせる（web/timeline.mjs）ので、クライアントが渡した文字列のまま（絶対パスに直さない・実パスに直さない）。
-      // 読めるかの検査（inspectFile）だけが、解決した後のパスで行う
+      // 読めるかの検査（inspectFile）だけが、解決した後のパスで行う。原本の情報（file）は今のファイルの大きさ・更新時刻・画素数（画面は /local-file で読む）
+      const original = await describeFile(real, stat, { store: 'path', name }).catch(() => null);
       emit({ type: "present", sessionId, kind: isImage ? "image" : "file", caption: t('ui:saved.caption.attachment', { name, lng: 'ja' }), captionKey: 'attachment',
-        captionParams: { name }, path: given, by: "human", origin: "host", size: stat.size, truncated: true });
+        captionParams: { name }, path: given, by: "human", origin: "host", size: stat.size,
+        ...(original ? { id: crypto.randomUUID(), file: original } : { truncated: true }) });
       continue;
     }
     const isImage = IMAGE_MIME.test(mime);
-    // 丸ごと読むのは会話に画像として載せる大きさまで。文字のファイルは先頭だけ読む（添付は 1 件 100MB まである）
-    let size, buf;
-    try { size = (await fs.stat(file)).size; } catch { continue; }
-    const whole = isImage && size <= PRESENT_IMAGE_INLINE;
-    try { buf = whole ? await fs.readFile(file) : isImage ? null : await readHead(file, PRESENT_TEXT_CHARS * 4); } catch { continue; }
+    // 画像は中身を載せず、原本の情報（file）を載せる（画面は /present-body?id で原本を読む）。文字のファイルは先頭だけ読む（添付は 1 件 500MB まである）
+    let stat, buf = null, original = null;
+    try { stat = await fs.stat(file); } catch { continue; }
     const name = path.basename(file).replace(/^\d{4}-\d{2}-\d{2}T[\d-]+Z_/, "");
+    try {
+      if (!isImage) buf = await readHead(file, PRESENT_TEXT_CHARS * 4);
+      if (stat.size <= PRESENT_MAX_BYTES) original = await describeFile(file, stat, { store: 'upload', stored: await hashFile(file), name });
+    } catch { continue; }
     emit({
       type: "present",
       sessionId,
@@ -6173,9 +6232,10 @@ async function presentAttachments(sessionId, attachments, emit) {
       path: file,
       by: "human",
       origin: "device",
-      size,
-      ...(isImage ? (buf ? { dataUri: `data:${mime};base64,${buf.toString("base64")}` } : { truncated: true })
-        : { content: buf.toString("utf8").slice(0, PRESENT_TEXT_CHARS) }),
+      size: stat.size,
+      // id はライブのイベントでも原本を指せるよう、記録の前に決める（core/history.mjs の recordPresent がそのまま使う）
+      ...(original ? { id: crypto.randomUUID(), file: original } : isImage ? { truncated: true } : {}),
+      ...(isImage ? {} : { content: buf.toString("utf8").slice(0, PRESENT_TEXT_CHARS) }),
     });
   }
 }
@@ -16220,7 +16280,7 @@ wss.on("connection", (ws, req) => {
         case "attachStart": {
           const { sessionId, name, mime, size } = msg.args ?? {};
           if (!Number.isSafeInteger(size) || size < 0) return reply(false, t('attach.noContent'));
-          if (size > ATTACH_MAX_BYTES) return reply(false, t('attach.tooLarge', { size: Math.round(size / 1024 / 1024), limit: ATTACH_MAX_BYTES / 1024 / 1024 }));
+          if (size > ATTACH_MAX_BYTES) return reply(false, t('attach.tooLarge', { size: Math.round(size / 1e6), limit: ATTACH_MAX_BYTES / 1e6 }));
           const { bucket, dir, rel } = attachTarget(sessionId, name);
           const r = await attachUploads.start({ name: bucket, dest: dir, files: [{ path: rel, size, mtime: 0 }], overwrite: true });
           // 返すパスは置き場（UPLOAD_DIR）からたどった形にする。r.dest は realpath 済みで、データ置き場の途中にジャンクション・

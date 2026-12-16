@@ -85,6 +85,52 @@ export default async function(t) {
     assert(download.headers.get('content-disposition').startsWith('attachment')); assert.equal(download.headers.get('content-type'),'application/octet-stream');
     const named=await fetch(`${origin}/local-file?${new URLSearchParams({path:path.join(one,"日本語 file's (1).txt"),download:'1'})}`,auth);
     assert.equal(named.headers.get('content-disposition'),"attachment; filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E%20file%27s%20%281%29.txt");
+    // /local-file は流して返し、範囲（Range・If-Range・HEAD）を受ける。大きさの上限は無い（メモリに載せない）
+    {
+      const file=path.join(one,'range.bin');
+      await fs.writeFile(file,Buffer.from(Array.from({length:1000},(_,i)=>i%251)));
+      const local=(headers={},method='GET',extra={})=>fetch(`${origin}/local-file?${new URLSearchParams({path:file,...extra})}`,{method,headers:{...auth.headers,...headers}});
+      const whole=await local();
+      const etag=whole.headers.get('etag');
+      const part=await local({range:'bytes=10-19'});
+      const bytes=Buffer.from(await part.arrayBuffer());
+      const stale=await local({range:'bytes=10-19','if-range':'"0-0"'});
+      const fresh=await local({range:'bytes=10-19','if-range':etag});
+      const outside=await local({range:'bytes=5000-'});
+      const head=await local({},'HEAD');
+      const noAuth=await fetch(`${origin}/local-file?${new URLSearchParams({path:file})}`);
+      const secret=await local({},'GET',{path:path.join(data,'pleiad.db')});
+      assert(whole.status===200 && whole.headers.get('accept-ranges')==='bytes' && /^"[0-9a-f]+-[0-9a-f]+"$/.test(etag ?? '') && whole.headers.get('content-length')==='1000');
+      assert(part.status===206 && part.headers.get('content-range')==='bytes 10-19/1000' && bytes.length===10 && bytes[0]===10 && bytes[9]===19);
+      assert(stale.status===200 && (await stale.arrayBuffer()).byteLength===1000,'If-Range が合わなければ全体を 200 で返す');
+      assert.equal(fresh.status,206);
+      assert(outside.status===416 && outside.headers.get('content-range')==='bytes */1000');
+      assert(head.status===200 && head.headers.get('content-length')==='1000' && (await head.text())==='');
+      assert.equal(noAuth.status,401); assert.notEqual(secret.status,200);
+      await fs.appendFile(file,'x');
+      const changed=await local({range:'bytes=10-19','if-range':etag});
+      assert(changed.status===200 && changed.headers.get('etag')!==etag,'書き換わったファイルは範囲を返さず新しい版の全体（版を混ぜない）');
+      t.ok('/local-file は範囲で配る（206・416・If-Range の不一致は 200・HEAD・認証・データ置き場は断る）',true);
+    }
+    // 画像と PDF の情報だけの取得（中身は /local-file から範囲で読む）。500,000,000 バイトちょうどまでは表示の種類、超えたら保存だけ
+    {
+      const png=path.join(one,'dot.png');
+      await fs.writeFile(png,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==','base64'));
+      const image=await (await fetch(url(png),auth)).json();
+      assert(image.kind==='image' && !image.data && image.mime==='image/png' && image.pixels?.width===1 && image.pixels.height===1, JSON.stringify(image));
+      const sizes={};
+      for (const [name,size] of [['below.pdf',499_999_999],['edge.pdf',500_000_000],['over.pdf',500_000_001]]) {
+        const file=path.join(one,name);
+        await fs.writeFile(file,''); await fs.truncate(file,size);
+        sizes[name]=await (await fetch(url(file),auth)).json();
+      }
+      assert(sizes['below.pdf'].kind==='pdf' && !sizes['below.pdf'].data && sizes['edge.pdf'].kind==='pdf' && sizes['edge.pdf'].size===500_000_000);
+      assert(sizes['over.pdf'].kind==='unsupported' && sizes['over.pdf'].downloadable===true && /500/.test(sizes['over.pdf'].reason ?? ''), JSON.stringify(sizes['over.pdf']));
+      const tail=await fetch(`${origin}/local-file?${new URLSearchParams({path:path.join(one,'over.pdf')})}`,{headers:{...auth.headers,range:'bytes=-1'}});
+      assert(tail.status===206 && tail.headers.get('content-range')==='bytes 500000000-500000000/500000001');
+      await tail.arrayBuffer();
+      t.ok('画像・PDF は情報だけ返し（画素数つき）、499,999,999・500,000,000 は表示、500,000,001 は保存だけ。大きいファイルも範囲で読める',true);
+    }
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`)).status,401);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`,auth)).status,200);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/package.json`,auth)).status,404);

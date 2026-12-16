@@ -19,6 +19,7 @@ import { el, svgEl } from './dom.mjs';
 import { runMark, satMark } from './arc.mjs';
 import { buildItems } from './timeline.mjs';
 import { savedEvent } from './saved-text.mjs';
+import { withPresentSession } from './present-lazy.mjs';
 import { hash53 } from './hash53.mjs';
 import { messageSig } from './history-sync.mjs';
 import { captureViewState, restoreViewState } from './view-state.mjs';
@@ -337,7 +338,8 @@ export function createReadonlyHistory(dependencies) {
           changeWorktree: (action, note) => action === 'back' ? backFromWorktree(note.origin) : startWorktree(),
         });
       default:
-        return projection.present(event ?? {}, deferred);
+        // 本文・原本を取りに行く会話の id が無い提示（チャンネルの投稿・読むだけの筋）には、描く会話の id を足す
+        return projection.present((event?.lazy?.sessionId ? event : withPresentSession(event, sessionId)) ?? {}, deferred);
     }
   }
 

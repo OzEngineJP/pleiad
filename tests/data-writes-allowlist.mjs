@@ -354,6 +354,9 @@ export const DATA_WRITES = [
     { name: 'viz-blobs/.swept', limit: '固定（時刻のミリ秒 1 つ。片付けのたびに上書き）', reason: '起動の片付けを終えた時刻。前の片付けから 7 日は、記録のファイルを全部読む片付けをしないために読む。無い・壊れていれば毎回片付ける' },
     { name: 'viz-blobs/<sha256>（一時ファイル <sha256>.<乱数>.tmp から名前を変える）', limit: '内容アドレス。束は 200 ファイル・32 MiB・1 ファイル 8 MiB まで。同じ中身は 1 つ', reason: '可視化の束の中身と目録。書き換えない。記録に名前が出ないものは起動の片付けで消す' },
   ] },
+  { file: 'core/present-file.mjs', sites: 2, targets: [
+    { name: 'viz-blobs/<sha256>（一時ファイル copy.<乱数>.tmp に小分けに書いてから名前を変える）', limit: 'PRESENT_MAX_BYTES=500,000,000 バイト（等号を含む。超えたら書きかけを消して断る）。内容アドレスで同じ中身は 1 つ', reason: '提示の時点で確定した原本（可視化の入口）。書き換えない。記録に名前が出ないものは起動の片付けで消す' },
+  ] },
   { file: 'core/agent-browser.mjs', sites: 3, targets: [
     { name: 'agent-browser/<hash>/agent-browser.json', limit: '固定（{ cdp }）', reason: 'エージェントのブラウザー（Chrome の中継）の接続先。ターンごとに上書き' },
     { name: '(置き場の外) %TEMP%/pleiad-ab-<hash>（既存の ply-ab-<hash> も継続）の <セッション名>.config・<セッション名>.pleiad-prestart', limit: '固定（16 桁の指紋・pid）', reason: 'Windows で agent-browser のデーモンを先に起こすときの、CLI が見る設定の指紋と、先に起こした印。デーモンを起こすたびに上書き' },
@@ -467,7 +470,7 @@ export const DATA_WRITES = [
     { name: 'own-host-id', limit: '固定（26 文字 1 つ・初回だけ書く）', reason: 'このホストの ID。画面へ hello で渡す宛先の型（Remote を使わない手元でも宛先を決められるように）' },
     { name: 'compaction-schedule.json', limit: '予約中の会話の数。猶予 8 分で捨てる一時のもの', reason: '自動圧縮の予約の台帳' },
     { name: 'onboarding.json', limit: '固定', reason: '初回表示済みの印とセットアップ結果' },
-    { name: 'uploads/<会話>/<時刻>_<名前>', limit: '添付 1 つ 1 ファイル（ATTACH_MAX_BYTES=100MiB）', reason: '成果物（書き換えない）' },
+    { name: 'uploads/<会話>/<時刻>_<名前>', limit: '添付 1 つ 1 ファイル（ATTACH_MAX_BYTES=500,000,000 バイト）', reason: '成果物（書き換えない）' },
     { name: '(置き場の外) PLEIAD_COMPUTER_LOG', limit: 'テスト用の環境変数が指すファイルへの追記', reason: 'テストの確認用。既定では書かない' },
   ] },
 ];

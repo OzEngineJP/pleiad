@@ -13,6 +13,7 @@ import { createIsolatedRoutes } from '../../core/isolated-routes.mjs';
 import { startIsolatedServer } from '../../core/isolated-server.mjs';
 import { createHtmlKeys } from '../../core/html-keys.mjs';
 import { collectBundle } from '../../core/viz-bundle.mjs';
+import { storeOriginal } from '../../core/present-file.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -58,7 +59,7 @@ await new Promise(done=>setTimeout(done,300));
 parent.postMessage({type:'result',...r},'*')})()</script></body></html>`;
   const entry = path.join(work, 'chart.html');
   await fs.writeFile(entry, html);
-  const bundle = await collectBundle(entry, { dataDir }, { dataDir, entryBody: html });
+  const bundle = await collectBundle(entry, { dataDir }, { dataDir, stored: await storeOriginal(dataDir, entry, { utf8: true }) });
   const routes = createIsolatedRoutes({
     dataDir, store: { getPrefs: async () => ({ confirmExternalLoads: true }) }, htmlKeys: createHtmlKeys(), fileAccessFor: () => ({ dataDir }), sweepDelayMs: null,
   });
