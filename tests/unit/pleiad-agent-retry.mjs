@@ -31,7 +31,17 @@ export default async function (t) {
     !sent.includes('secret') && JSON.parse(sent).error.code === 'upstream_error' && JSON.parse(sent).error.retryAfterSeconds === 2, sent);
 
   // ---- 中継（本物の Pleiad Agent と固定のモデル。Plus の口への fetch を差し替える）
-  const fixture = await startPleiadAgentFixture({ token: 'retry-key', reply: () => 'ok' });
+  // 強制終了タイマーの試験では、モデルの応答を試験が開けるまで待たせる（[slow-completion] を含むお題だけ）
+  const slow = { active: false, invoked: null, gate: null, release: null };
+  const fixture = await startPleiadAgentFixture({ token: 'retry-key', reply: async body => {
+    const prompt = body.messages.at(-1)?.content;
+    if (slow.active && typeof prompt === 'string' && prompt.includes('[slow-completion]')) {
+      slow.invoked?.();
+      await slow.gate;
+      return 'slow completion';
+    }
+    return 'ok';
+  } });
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-retry-'));
   const saved = {};
   for (const key of Object.keys(fixture.env)) saved[key] = process.env[key];
@@ -96,6 +106,44 @@ export default async function (t) {
     };
     const midway = await run([broken]);
     t.ok('ストリームを受け始めた後の失敗はやり直さない（送ったのは 1 回）', midway.error && calls === 1, `${midway.error?.message} calls=${calls}`);
+
+    // ---- 起動の待ちタイマー（Issue #1251）: 内部の呼び出しでは、complete を送る時点で外れる。
+    // 外れないと、opened の来ない内部の呼び出しは 15 秒で子が止められ、長い応答が返らない。
+    // 実時間で 15 秒待たない: タイマー（15000ms）を捕まえて発火を試験が握り、モデルが応答を待っている間に「期限が来た」ことにする
+    const nativeSetTimeout = globalThis.setTimeout;
+    const nativeClearTimeout = globalThis.clearTimeout;
+    const killTimer = { fn: null, cleared: false };
+    globalThis.setTimeout = (fn, ms, ...args) => {
+      if (ms === 15_000 && !killTimer.fn) { killTimer.fn = fn; return killTimer; }
+      return nativeSetTimeout(fn, ms, ...args);
+    };
+    globalThis.clearTimeout = id => {
+      if (id === killTimer) { killTimer.cleared = true; return; }
+      return nativeClearTimeout(id);
+    };
+    try {
+      slow.active = true;
+      slow.gate = new Promise(resolve => { slow.release = resolve; });
+      const invoked = new Promise(resolve => { slow.invoked = resolve; });
+      const turn = backend.internalTurn({ prompt: '[slow-completion] slow', model: 'fixture', cwd: scratch })
+        .then(result => ({ result }), error => ({ error }));
+      await Promise.race([invoked, new Promise((resolve, reject) =>
+        nativeSetTimeout(() => reject(new Error('モデルの口に要求が届かない')), 20_000))]);
+      // 応答を待っている間に起動の待ちの期限が来たことにする。外れていれば捕まえたまま発火しない（子は生きたまま）
+      const clearedBeforeDeadline = killTimer.cleared;
+      if (!clearedBeforeDeadline && killTimer.fn) killTimer.fn();
+      slow.release();
+      const slowTurn = await turn;
+      t.ok('内部の呼び出しでは、complete を送る時点で起動の待ちタイマーが外れる', clearedBeforeDeadline);
+      t.ok('応答が強制終了の期限を越えても、子は止められず completion を返す',
+        !slowTurn.error && (slowTurn.result?.text ?? slowTurn.result) === 'slow completion',
+        slowTurn.error?.message ?? JSON.stringify(slowTurn.result));
+    } finally {
+      globalThis.setTimeout = nativeSetTimeout;
+      globalThis.clearTimeout = nativeClearTimeout;
+      slow.active = false;
+      slow.release?.();
+    }
   } finally {
     globalThis.fetch = realFetch;
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

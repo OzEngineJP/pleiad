@@ -256,6 +256,7 @@ function onHostMessage(m) {
       return restoreConversationAtStartup({
         wanted: app.reconnectListWindow(),   // 一覧を小さく頼み直し、通知で開く会話を keep に入れる（web/client-wire/lists.mjs）
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
+        firstSend: app.submittingMessages.has(null),
         currentId: () => app.state.current, currentHostId: () => app.hostRouter.currentHostId, sessions: () => app.state.sessions,
         listReady: () => app.listLoaded.sessions, openGate: app.openGate,
         isDelegated: id => app.sessionStore.isDelegated(id),
