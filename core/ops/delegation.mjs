@@ -117,6 +117,7 @@ export const delegationOps = [
       parentSessionIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'parentSessionIds')),
       tree: z.boolean().optional().describe(D('tasks', 'tree')),
       taskIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'taskIds')),
+      offset: z.number().int().nonnegative().optional().describe(D('tasks', 'offset')),
       // 画面では閉じた入口に集計だけを返す（size が 0）。
       page: z.object({
         offset: z.number().int().nonnegative().optional(),
@@ -126,12 +127,13 @@ export const delegationOps = [
       status: z.string().max(40).optional().describe(D('tasks', 'status')),
       limit: z.number().int().min(1).max(TASKS_MAX).optional().describe(D('tasks', 'limit')),
     }),
-    output: z.object({ total: z.number().int(), tasks: z.array(row) }),
+    output: z.object({ total: z.number().int(), nextOffset: z.number().int().nullable(), tasks: z.array(row) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['delegation', 'tasks'] } },
     legacyCommand: 'agentTasks',
-    handler: (ctx, { status, limit = 20, ...pick }) => {
+    handler: (ctx, { status, limit = 20, offset = 0, ...pick }) => {
       const all = selectTasks(ctx, pick).filter((r) => !status || r.status === status).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
-      return { total: all.length, tasks: all.slice(0, limit).map(taskRow) };
+      const end = offset + limit;
+      return { total: all.length, nextOffset: end < all.length ? end : null, tasks: all.slice(offset, end).map(taskRow) };
     },
     // 画面は、依頼の本文以外の全部の欄（通知・承認・作業場所・振り分けの記録）を持つ行を、件数の上限なしで読む。
     // 会話の分（tree）・指定の行（taskIds）は委譲カードとバックグラウンドの一覧に使う形で、結果の本文と拒否の記録を載せない

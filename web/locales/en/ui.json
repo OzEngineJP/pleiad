@@ -2023,7 +2023,8 @@
         "agents": "Agents",
         "save": "Save",
         "nameRequired": "Enter a name.",
-        "bodyRequired": "Enter the text."
+        "bodyRequired": "Enter the text.",
+        "lint": "The text contains {{words}}. Emphasis words, step-by-step prompts and retired names make an instruction longer without making it work better, so plain, short sentences are more reliable. You can still save."
       }
     },
     "find": {

@@ -103,6 +103,9 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       // PLEIAD_CLI_*・PLEIAD_CONTROL_* などは、実行元から継がない（tests/lib/inherited-env.mjs の serverBaseEnv）。test-env を読まずに startServer を使う入口
       // （tests/browser/*）でも、インストール版の実行場所・server.log・Ply.exe へ向かない。確かめるテストは env で渡す
       ...Object.fromEntries(Object.entries(serverBaseEnv(process.env)).filter(([key]) => !key.toUpperCase().startsWith('DEVIN_') && !key.toUpperCase().startsWith('GROK_') && !key.toUpperCase().startsWith('XAI_') && key.toUpperCase() !== 'WINDSURF_API_KEY')),
+      // test-env を読まないブラウザー試験でも、予算の行で履歴の位置や偽の CLI の台本が変わらないようにする。
+      // 予算を確かめる試験は下の ...env で空文字を渡す。
+      PLEIAD_TEST_NO_BUDGET_NOTE: process.env.PLEIAD_TEST_NO_BUDGET_NOTE ?? '1',
       // test-env を読まない入口でも、実 Devin・Grok の起動と継承した資格情報の利用を防ぐ。
       // Devin・Grok の試験だけが env で身代わりを指定する。
       PLEIAD_DEVIN_BIN: 'missing-pleiad-test-devin-cli',

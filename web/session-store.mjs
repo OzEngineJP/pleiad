@@ -245,7 +245,8 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     // いくつかの会話の木の骨組み（taskId・親・子の会話・状態・題・時刻だけの短い行）を 1 回に読む。補助パネルを閉じている間の入口の数に使う
     async taskPage(ids, page, { hostId } = {}) {
       if (restricted() || !ids.length) return null;
-      return request('agentTasks', { sessionIds: ids, tree: true, outline: true, page, ...(hostId ? { hostId } : {}) });
+      return request('agentTasks', { sessionIds: ids, tree: true, outline: true,
+        page: { size: page.size, offset: page.offset }, ...(hostId ? { hostId } : {}) });
     },
     taskOutlines: (ids, options) => taskReaders(options?.hostId).outlines.read(ids, options),
     invalidateTaskTrees(task, { hostId } = {}) {

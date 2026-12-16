@@ -286,7 +286,7 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
       if (windowing?.pageSize) {
         const size = askedWindow ? 1 : append ? windowing.pageSize() : Math.max(loaded, windowing.pageSize());
         return {
-          delta: true, paged: true, listed: true, window: size,
+          delta: true, paged: true, window: size,
           ...(externalLimit ? { externalLimit } : {}),
           keep: windowing.keep(), ...(since ? { since } : {}), ...(append && cursor ? { cursor } : {}),
         };
@@ -338,7 +338,10 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
           if (reply.base !== undefined && reply.base !== since) throw new Error('session list: delta for another snapshot');
           const removed = new Set(reply.removed ?? []);
           for (const id of removed) base.delete(id);
-          for (const row of reply.rows) base.set(row.id, row);
+          for (const row of reply.rows) {
+            if (reply.append && !base.has(row.id)) order.push(row.id);
+            base.set(row.id, row);
+          }
           if (Array.isArray(reply.order)) order = reply.order;
           else {
             const front = reply.front ?? [];
