@@ -16,7 +16,7 @@ module.exports = async (page, { shots = '' } = {}) => {
   await open('file', 'README.md');
   check(await page.locator('article h1').innerText() === 'ブラウザー統合', 'Markdown uses the existing sanitized renderer');
   check(await page.evaluate(() => !globalThis.untrusted && !document.querySelector('main script')), 'Markdown does not execute file content');
-  check(await page.locator('.metadata').count() === 1, 'Fetched time and size occur once above the body');
+  check(await page.locator('.pv-head .mt').count() === 1, 'Fetched time and size occur once in the preview header');
   check(await page.locator('main > header').count() === 0, 'The page does not duplicate the outer toolbar header');
   await shot('file-1280');
   check(await page.locator('article a').filter({ hasText:'コード' }).getAttribute('href').then(href => new URL(href, page.url()).searchParams.get('path') === 'app.mjs:2'), 'Markdown links keep their line number');
@@ -102,9 +102,9 @@ module.exports = async (page, { shots = '' } = {}) => {
   await open('file', 'long.txt:5990');
   check(await page.locator('.source-line').count() === 5000 && await page.locator('#line-5990.selected').count() === 1, 'Source limits 5000 lines around the requested line');
   await open('file', 'shape.svg');
-  check(await page.locator('img.image-preview').count() === 1 && await page.evaluate(() => !globalThis.untrusted), 'SVG runs as an image');
+  check(await page.locator('img.pv-img').count() === 1 && await page.evaluate(() => !globalThis.untrusted), 'SVG runs as an image');
   await open('file', 'manual.pdf');
-  check(await page.locator('.file-preview-pdf canvas').evaluate(c => c.width > 0), 'PDF is rendered by the shared file preview');
+  check(await page.locator('.doc-pdf canvas').first().evaluate(c => c.width > 0), 'PDF is rendered by the shared preview');
   await open('attachment', 'app.mjs');
   await page.evaluate(() => { globalThis.__requests = []; globalThis.plyPage = message => globalThis.__requests.push(JSON.parse(message)); });
   await page.getByRole('button', { name:'この会話で使う' }).click();

@@ -1,53 +1,48 @@
-import { useEffect, useState } from 'react';
-import { ToolIcon } from './ToolIcon';
-import { Button } from '../components/Button';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { t } from '../../i18n.mjs';
 import { Dialog } from '../components/Dialog';
-import type { SideToolsTranslation } from './translations';
-import './lightbox.css';
+import { Preview, type PreviewFile, type PreviewHandle, type PreviewHost } from '../preview/Preview';
 
 export type ImageLightboxProps = {
   src: string;
   caption?: string;
   path?: string;
   origin?: HTMLElement;
-  translate: SideToolsTranslation;
+  /** 書き込みを分ける範囲（会話） */
+  scope: string;
   onClose: () => void;
-  copyPath: (button: HTMLButtonElement) => void;
   openPreview: () => void;
+  /** 元の画像の保存先の URL（無ければ保存は描いた画像から作る） */
+  download?: string;
   reveal?: () => void;
   openDefault?: () => void;
   defaultAppAllowed: () => Promise<boolean>;
-  download?: () => void;
 };
 
-export function ImageLightbox({ src, caption, path, origin, translate: t, onClose, copyPath, openPreview, reveal, openDefault, defaultAppAllowed, download }: ImageLightboxProps) {
+const SVG = /(?:\.svg(?:$|[?#]))|^data:image\/svg\+xml[;,]/i;
+
+/** 画像を大きく見るモーダル。中身は右パネルと同じプレビューの部品（拡大・書き込み・書き出し） */
+export function ImageLightbox({ src, caption, path, origin, scope, onClose, openPreview, download, reveal, openDefault, defaultAppAllowed }: ImageLightboxProps) {
   const [canOpenDefault, setCanOpenDefault] = useState(false);
+  const [max, setMax] = useState(false);
+  const handle = useRef<PreviewHandle>(null);
   useEffect(() => {
     if (!path || !openDefault) return;
     let active = true;
     void defaultAppAllowed().then(allowed => { if (active) setCanOpenDefault(allowed); }, () => {});
     return () => { active = false; };
   }, [path, defaultAppAllowed, openDefault]);
-  const close = t('dialog.closeEsc');
-  const copy = t('files.menu.copyPath');
-  return <Dialog label={caption || path || t('filePreview.kind.image')} opener={origin} onClose={onClose} className="side-image-lightbox">
-    <Button className="btn btn-icon lb-close" data-close title={close} aria-label={close} onClick={onClose}>
-      <ToolIcon name="close" />
-    </Button>
-    <img src={src} alt={caption ?? ''} />
-    <div className="lb-cap">{caption}</div>
-    <div className="lb-foot">
-      {path && <>
-        <div className="lb-path"><span className="lb-path-text" title={path}>{path}</span>
-          <Button className="btn btn-icon lb-copy" title={copy} aria-label={copy} onClick={event => copyPath(event.currentTarget)}>
-            <ToolIcon name="copy" />
-          </Button></div>
-        <Button className="btn lb-panel" onClick={() => { onClose(); openPreview(); }}>{t('files.menu.openInPreview')}</Button>
-      </>}
-      <span className="lb-gap" />
-      {reveal && <Button className="btn lb-reveal" title={t('files.revealTitle')} onClick={reveal}>{t('files.menu.revealFile')}</Button>}
-      {canOpenDefault && <Button className="btn lb-default" onClick={openDefault}>{t('files.menu.openDefault')}</Button>}
-      {download && <Button className="btn lb-save" onClick={download}>{t('files.menu.save')}</Button>}
-    </div>
+  const name = path?.split(/[\\/]/).at(-1) || caption || t('filePreview.kind.image');
+  const file = useMemo((): PreviewFile => ({
+    id:path || src, name, kind:SVG.test(path || src) ? 'svg' : 'image', path, src,
+  }), [path, src, name]);
+  const host = useMemo((): PreviewHost => ({ download, reveal, openDefault:canOpenDefault ? openDefault : undefined }), [download, reveal, openDefault, canOpenDefault]);
+  return <Dialog label={caption || name} opener={origin} onClose={onClose} className={`pv-modal${max ? ' is-max' : ''}`}
+    escape={() => !handle.current?.escape()}>
+    <Preview file={file} where="modal" scope={scope} host={host} handle={handle} win={{
+      toPanel:path ? () => { onClose(); openPreview(); } : undefined,
+      max:{ on:max, toggle:() => setMax(value => !value) },
+      close:onClose,
+    }} />
   </Dialog>;
 }

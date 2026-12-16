@@ -112,6 +112,23 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
     reload(tab);
   }
   /**
+   * 画面の中で切り替わった表示（プレビューの見出しの「ソース」・アドレスバーの「原文」）をタブの URL に残す。
+   * 読み直さない（中の画面はもう切り替わっている）。読み直し・復元は ?view= の URL から同じ表示に戻る
+   */
+  function viewSeen(tab, name) {
+    const next = name === 'source' ? 'source' : 'preview';
+    let url;
+    try { url = new URL(tab.url); } catch { return; }
+    if (next === 'source') url.searchParams.set('view', 'source'); else url.searchParams.delete('view');
+    tab.view = next;
+    if (url.href !== tab.url) {
+      tab.url = url.href;
+      if (tab.histTrail?.length) tab.histTrail[tab.histPos ?? tab.histTrail.length - 1] = url.href;
+      if (tab.history?.length) tab.history[tab.position] = { ...tab.history[tab.position], url:tab.url };
+    }
+    changed(tab);
+  }
+  /**
    * ページの中の移動（隔離の origin のリンク・戻る/進む・履歴の書き換え）。URL・題・戻る/進む・対象を追い直す。
    * 文書の中の履歴は tab.histTrail で持ち、戻った場所は同じ URL の並びで見分ける（新しい移動は先を捨てて足す）。
    * resolved はサーバーが URL から戻した対象（pageResolve。ファイルのパス・束の入口。見張りもサーバーが登り直す）
@@ -266,6 +283,6 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
     tab.request = { ...tab.request, viz:{ hash:viz.hash ?? '', entry:viz.entry ?? '', title:viz.title ?? '', path:tab.page?.path ?? viz.path ?? '' } };
     changed(tab);
   }
-  return { list, sessionIds: () => [...sessions.keys()], open, activity, reload, refresh, catchUp, event, travel, locate, view, reissue, histGo, histPeek, isTouched, markViz, savedVizOf,
+  return { list, sessionIds: () => [...sessions.keys()], open, activity, reload, refresh, catchUp, event, travel, locate, view, viewSeen, reissue, histGo, histPeek, isTouched, markViz, savedVizOf,
     close(tab) { release?.(tab); sessions.set(tab.sessionId, list(tab.sessionId).filter(item => item !== tab)); changed(tab); } };
 }

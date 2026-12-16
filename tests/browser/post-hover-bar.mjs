@@ -28,7 +28,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await page.setContent(`<!doctype html><html lang="ja"><head><meta charset="utf-8"></head><body style="margin:0">${POSTS}</body></html>`);
-  for (const name of ['tokens.css', 'style.css', 'channels-feed.css', 'channels-thread.css']) await page.addStyleTag({ path: css(name) });
+  for (const name of ['tokens.css', 'controls/base.css', 'style.css', 'channels-feed.css', 'channels-thread.css']) await page.addStyleTag({ path: css(name) });
 
   // 帯の上端（投稿の外にはみ出した 12px の帯）の各ボタンの点が、帯自身に当たるか
   const overhang = () => page.evaluate(() => {
@@ -73,7 +73,7 @@ try {
   // 長いスレッドでも、触れている 1 件だけが visible で、ほかは auto のまま
   const many = Array.from({ length: 60 }, (_, i) => `<div class="post" id="m${i}"><div class="post-av">${i % 26}</div><div class="post-main"><div class="post-head"><span class="post-name">u${i}</span></div><div class="post-body"><p>投稿 ${i}</p></div></div></div>`).join('');
   await page.setContent(`<!doctype html><html lang="ja"><head><meta charset="utf-8"></head><body style="margin:0"><div id="chThread"><div class="th-log" style="height:600px">${many}</div></div></body></html>`);
-  for (const name of ['tokens.css', 'style.css', 'channels-feed.css', 'channels-thread.css']) await page.addStyleTag({ path: css(name) });
+  for (const name of ['tokens.css', 'controls/base.css', 'style.css', 'channels-feed.css', 'channels-thread.css']) await page.addStyleTag({ path: css(name) });
   await page.hover('#m3 .post-body');
   const long = await page.evaluate(() => {
     const visible = [...document.querySelectorAll('.post')].filter(p => getComputedStyle(p).contentVisibility === 'visible').map(p => p.id);
@@ -85,7 +85,7 @@ try {
   // Chats の会話の発言（#thread の .mw）: 操作の ⋯ は行の中に並ぶので、content-visibility:auto でも切れない
   const CHAT = `<div id="thread" class="thread">${[0, 1, 2].map(i => `<div class="mw" id="w${i}"><div class="mw-gutter"></div><div class="mw-body"><div class="m"><div class="who acts"><span class="who-name">${i}</span><button class="who-btn who-copy" aria-label="copy">C</button><button class="who-btn who-more" aria-label="more">M</button></div><div class="body">発言 ${i}</div></div></div></div>`).join('')}</div>`;
   await page.setContent(`<!doctype html><html lang="ja"><head><meta charset="utf-8"></head><body style="margin:0">${CHAT}</body></html>`);
-  for (const name of ['tokens.css', 'style.css']) await page.addStyleTag({ path: css(name) });
+  for (const name of ['tokens.css', 'controls/base.css', 'style.css']) await page.addStyleTag({ path: css(name) });
   await page.waitForFunction(() => [...document.querySelectorAll('.who-more')].every(el => el.checkVisibility({ contentVisibilityAuto: true })));
   const chat = await page.evaluate(() => [...document.querySelectorAll('.mw')].map((mw) => {
     const btn = mw.querySelector('.who-more'), r = btn.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);

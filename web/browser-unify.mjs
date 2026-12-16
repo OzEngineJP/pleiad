@@ -385,7 +385,11 @@ export function createBrowserUnify(deps = {}) {
       }
       if (tab.mode !== 'chrome') {
         if (action === 'reload') { if (discard(tab)) pages.reload(tab); return {}; }
-        if (action === 'view') { const here = frames.get(tab.targetId); if (here) pageCommand(here, { type:'view', view:args.view }); return {}; }
+        if (action === 'view') {
+          const here = frames.get(tab.targetId);
+          if (here) { pages.viewSeen(tab, args.view); here.url = tab.url; pageCommand(here, { type:'view', view:args.view }); }
+          return {};
+        }
         if (action === 'back' || action === 'forward') {
           // 隔離の origin のページは、親が持つ文書の中の履歴（histTrail）を動かす。枠の中の history は
           // 鍵の替わり・読み直し・つなぎ直しで失われるので頼らない（指摘 1）。
@@ -825,6 +829,12 @@ export function createBrowserUnify(deps = {}) {
         if (entry.ready && entry.rereadWanted) { entry.rereadWanted = false; entry.done = false; pageCommand(entry, { type:'reread' }); beginLoad({ targetId:entry.targetId, local:true }); }
         if (entry === local) paintPlane(entry);
       }
+      return;
+    }
+    if (event.data?.type === 'pleiad:page-view' && event.origin === location.origin && entry.tab?.page?.kind === 'file') {
+      // 中の画面（プレビューの見出し）が表示を切り替えた: タブの URL とアドレスバーを同じ表示にする
+      pages.viewSeen(entry.tab, event.data.view);
+      entry.url = entry.tab.url;
       return;
     }
     if (event.data?.type === 'pleiad:page-scroll') {

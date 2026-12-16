@@ -3,7 +3,7 @@
   "gitTitle": "Changes in {{folder}}", "gitFetched": "Fetched at {{time}}", "reload": "Reload",
   "fetched": "Retrieved {{time}} · {{size}}",
   "name": "Name", "size": "Size", "modified": "Modified",
-  "fileMenu": "File menu", "useFile": "Use in this conversation", "download": "Download",
+  "fileMenu": "File menu", "useFile": "Use in this conversation",
   "emptyFolder": "This folder is empty.",
   "source": "Source", "sourceLimit": "Showing lines {{from}}–{{to}} of {{total}}.",
   "tableLimit": "Showing up to 500 rows and 100 columns.",

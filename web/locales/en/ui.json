@@ -3464,7 +3464,6 @@
   },
   "files": {
     "menu": {
-      "openInPreview": "Open in preview",
       "revealFile": "Show in Explorer",
       "revealFolder": "Open in Explorer",
       "revealFinder": "Show in Finder",
@@ -3476,7 +3475,6 @@
     },
     "actionsFor": "Actions for {{name}}",
     "currentActions": "Actions for this file",
-    "revealTitle": "Opens File Explorer on this PC with the file selected",
     "toastClose": "Close",
     "copiedPath": "Path copied",
     "copiedRelative": "Relative path copied",
@@ -6731,5 +6729,103 @@
     "beta": "beta",
     "pre": "prerelease",
     "rec": "Recommended"
+  },
+  "preview": {
+    "stage": "Preview of {{name}}",
+    "tools": "Tools",
+    "toolMenu": "Tools and color",
+    "tool": {
+      "select": "Select",
+      "hand": "Hand",
+      "pencil": "Pencil",
+      "rect": "Rectangle",
+      "comment": "Comment"
+    },
+    "withKey": "{{label}} ({{key}})",
+    "color": "Color",
+    "colorTitle": "Color ({{name}})",
+    "colorMenu": "Color…",
+    "colors": {
+      "red": "Red",
+      "orange": "Orange",
+      "yellow": "Yellow",
+      "green": "Green",
+      "blue": "Blue",
+      "purple": "Purple",
+      "pink": "Pink",
+      "ink": "Black"
+    },
+    "comments": {
+      "close": "Close comment list",
+      "count_one": "Comment list ({{count}} comment)",
+      "count_other": "Comment list ({{count}} comments)",
+      "none": "Comment list (none yet)"
+    },
+    "ink": {
+      "show": "Show markup",
+      "hide": "Hide markup",
+      "none": "No markup yet"
+    },
+    "zoom": {
+      "level": "Zoom",
+      "in": "Zoom in (+)",
+      "out": "Zoom out (−)",
+      "inItem": "Zoom in",
+      "outItem": "Zoom out",
+      "fit": "Fit to view (Shift+1)",
+      "fitItem": "Fit to view",
+      "actual": "Show at 100% (Shift+0)"
+    },
+    "page": {
+      "label": "Pages"
+    },
+    "view": {
+      "label": "Switch view",
+      "render": "Rendered",
+      "source": "Source",
+      "split": "Split",
+      "table": "Table",
+      "tree": "Tree",
+      "unified": "Unified"
+    },
+    "copy": {
+      "source": "Copy source",
+      "page": "Copy this page",
+      "image": "Copy image"
+    },
+    "copied": "Copied",
+    "more": "More",
+    "win": {
+      "label": "Window",
+      "popout": "Open in a window",
+      "panel": "Move to the right panel",
+      "pin": "Pin",
+      "restore": "Restore size",
+      "max": "Maximize"
+    },
+    "menu": {
+      "copyImage": "Copy as image",
+      "saveImage": "Save as image",
+      "withInk": "With markup",
+      "copyFile": "Copy original file",
+      "openBrowser": "Open in default browser",
+      "fileMenu": "File actions…"
+    },
+    "what": {
+      "page": "this page",
+      "image": "the image"
+    },
+    "inkWord": "markup",
+    "toast": {
+      "inkShown": "Markup is shown",
+      "copied": "Copied {{what}}",
+      "copiedInk": "Copied {{what}} with markup",
+      "saved": "Saved {{what}}",
+      "savedInk": "Saved {{what}} with markup",
+      "failed": "Could not do that",
+      "sourceCopied": "Copied the source",
+      "fileCopied": "Copied the original file",
+      "pathCopied": "Copied the path"
+    }
   }
 }

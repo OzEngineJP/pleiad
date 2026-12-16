@@ -45,7 +45,7 @@ try {
   // 会話の列に見立てた親のページ（127.0.0.1）。React の提示カード・style.css・橋を使う
   const fixture = `<!doctype html><html lang="ja"><meta charset="utf-8">
 <script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs","@tanstack/query-core":"/generated/query.mjs"}}</script>
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/controls/base.css"><link rel="stylesheet" href="/style.css">
 <style>body{margin:0;background:var(--surface-paper)}main{margin:0}#thread{--col:760px;--gut:72px;width:760px;margin:0 auto}#thread .mw .mw-body{position:relative;padding:0 40px 80px}</style>
 <main><div id="thread"><div class="mw"><div class="mw-gutter"></div><div class="mw-body" id="body"></div></div></div></main>
 <script type="module">
