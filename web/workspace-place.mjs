@@ -451,13 +451,13 @@ export function createWorkspacePlace({
   function selectionNote(list) {
     const row = id => list.find(item => item.id === id);
     if (pendingMain) {
-      const host = row(pendingMain.id)?.name ?? pendingMain.id;
+      // 接続中は文字を出さず、行の副題の接続中の印（RunningMark）に任せる。許可待ちは、PC でしてもらうことを書く
       const connection = connections.hostConnection(pendingMain.id);
+      if (connection.state !== 'approval-required') return null;
+      const host = row(pendingMain.id)?.name ?? pendingMain.id;
       const code = connection.approvalCode;
-      const text = code ? t('composer.place.pending.approval', { host, code })
-        : connection.state === 'approval-required' ? t('composer.place.pending.approvalNoCode', { host })
-          : t('composer.place.pending.connecting', { host });
-      return { id: pendingMain.id, text };
+      return { id: pendingMain.id, text: code ? t('composer.place.pending.approval', { host, code })
+        : t('composer.place.pending.approvalNoCode', { host }) };
     }
     if (failedMain && row(failedMain.id)) {
       const host = row(failedMain.id).name;

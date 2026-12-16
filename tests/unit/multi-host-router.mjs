@@ -560,8 +560,7 @@ export default async function (t) {
       t.ok('一覧を開いただけでは接続も承認依頼もしない', !report && approvals === 0);
       place.selectMain(pc.id);
       t.ok('選んで接続を始めてもメインはまだ変えない', report && place.mainHostId === OWN);
-      t.ok('接続を待つ間は、その PC の行に「つないでいます」を出す（黙らない）', row().note?.includes('つないでいます'), row().note);
-      t.ok('ほかの行には案内を出さない', place.place().hosts.filter(h => h.note).map(h => h.id).join() === pc.id);
+      t.ok('接続を待つ間は文字の案内を出さず、行の接続中の印に任せる', row().state === 'connecting' && !row().note, row().note);
       report('approval-required');
       report('approval-waiting');
       await place.refresh();
@@ -610,7 +609,7 @@ export default async function (t) {
       report('approval-required');
       t.ok('PC で許可されなかったら、その旨を行に出す', row().note?.includes('許可されませんでした') && place.mainHostId === OWN, row().note);
       place.selectMain(pc.id);
-      t.ok('もう一度選ぶと、前の案内を消して待ち直す', row().note?.includes('許可を待っています') || row().note?.includes('つないでいます'), row().note);
+      t.ok('もう一度選ぶと、前の案内を消して待ち直す', row().note?.includes('許可を待っています'), row().note);
       pc.status = 'offline';
       report('connecting');
       t.ok('待つ間にオフラインになった PC は選べず、理由を出す', row().available === false && row().note?.includes('つなげませんでした'), row().note);

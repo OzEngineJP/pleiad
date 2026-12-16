@@ -3737,7 +3737,6 @@
       "startingCloud": "クラウドを起動しています · 1 分ほどかかります",
       "cloudName": "{{workspace}} のクラウド",
       "pending": {
-        "connecting": "{{host}} につないでいます…",
         "approval": "{{host}} の許可を待っています（確認コード {{code}}）。{{host}} で同じコードを確かめて許可してください",
         "approvalNoCode": "{{host}} の許可を待っています。{{host}} で許可してください",
         "denied": "{{host}} で許可されませんでした。もう一度選ぶと、あらためて許可を頼みます",
