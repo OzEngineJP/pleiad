@@ -317,8 +317,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    * 外の会話は個人のワークスペースのものなので、組織のワークスペースでは短くても読み足さない
    */
   function moreExternalAtEnd() {
-    if (!onMoreExternal || !last.externalMore || last.externalLoading || searchOn || face !== "chats" || !isVisible() || statusWorkspace !== null) return;
-    if (root.scrollTop + root.clientHeight >= root.scrollHeight - EXTERNAL_END_PX) onMoreExternal();
+    if (!onMoreExternal || !last.externalMore || last.externalLoading || searchOn || face !== "chats" || !isVisible() || (statusWorkspace !== null && !last.moreRows)) return;
+    if (root.scrollTop + root.clientHeight >= root.scrollHeight - (last.moreRows && !root.scrollTop ? 0 : EXTERNAL_END_PX)) onMoreExternal();
   }
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   let statusWorkspace = currentWorkspaceId();
@@ -2290,7 +2290,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         stoppedRetry: o.stoppedRetry ?? null,
         threadsPending: o.threadsPending ?? false,
         // Pleiad の外で作った古い会話が、まだ読み足せるか・今読んでいるか（一覧の終わりの骨組み）
-        externalMore: o.externalMore ?? false,
+        unreadCount: o.unreadCount ?? 0, moreRows: o.moreRows ?? false, externalMore: o.externalMore ?? false,
         externalLoading: o.externalLoading ?? false,
       };
       // 使われなくなった仮のグループは捨てる。使われ始めたものは statuses 側に移る
@@ -2328,7 +2328,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const channelState = groupMarkState(channelThreads, last);
       return {
         waiting: mine.some((s) => last.waitingIds.has(s.id)),
-        unread: mine.some(unread),
+        unread: mine.some(unread) || (hostPass(null) && last.unreadCount > 0),
         channelThreadsUnread: channelState.unread,
         channelThreadsWaiting: channelState.waitingCount > 0,
       };

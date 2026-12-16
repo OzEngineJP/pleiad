@@ -8,6 +8,7 @@
 //     追加のレイアウトを起こさない）で全発言を 1 度に測って持つ。200ms より速くは測り直さない
 //   - スクロールでは持っている位置と scrollTop だけを使う（二分探索。DOM を読まない）
 //   - 測るときは読みだけを続け、間に書き込みを挟まない。書くのは変わったときだけ
+import { panes } from './history-page.mjs';
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { whileStill } from './panel-moving.mjs';
@@ -132,9 +133,9 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   };
 
   function paintLatest() {
-    const away = !endVisible;
+    const away = !endVisible || Boolean(panes.get(log)?.next);
     if (!away) newReplies = 0;
-    latest(away, running, newReplies);
+    latest(away, running, panes.get(log)?.next ? panes.get(log).unread : newReplies);
   }
 
   function update() {
@@ -222,7 +223,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   }
   function toLatest() {
     settle?.abort();
-    scrollToEnd();
+    if (panes.get(log)?.next) void panes.get(log).latest(); else scrollToEnd();
   }
 
   // ---- 操作
@@ -244,6 +245,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   // ---- 見張り
   // 筋の高さが変わったとき（発言の追記・畳みの開閉・実寸の確定）と、窓の大きさが変わったときは、全数測定を間引いて 1 度だけ
   // 右の欄の開閉で列の幅が動いている間は毎コマ変わるので測らず、止まった合図で 1 度だけ測る（web/panel-moving.mjs）
+  log.addEventListener('historyincoming', schedule);
   const resize = new ResizeObserver(() => measureStill());
   resize.observe(thread);
   resize.observe(log);

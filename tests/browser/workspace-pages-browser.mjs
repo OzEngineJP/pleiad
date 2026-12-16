@@ -27,7 +27,11 @@ try {
   const root = data.createPage({ title: '公開準備' });
   const child = data.createPage({ title: '公開チェックリスト', parentId: root.id });
   data.createDatabase({ title: '案件管理', views: [{ id: randomUUID(), name: 'テーブル', kind: 'table' }] });
-  data.createPage({ title: '週次レビュー' });
+  const weekly = data.createPage({ title: '週次レビュー' });
+  const link = (label, href) => ({ type: 'text', text: label, marks: [{ type: 'link', attrs: { href } }] });
+  const plain = value => ({ type: 'text', text: value });
+  const links = { type: 'paragraph', attrs: { blockId: randomUUID() }, content: [plain('関連: '), link('週次レビュー', `#pleiad/pages/${weekly.id}`),
+    plain(' / '), link('外部のサイト', 'https://example.com/'), plain(' / '), link('メール', 'mailto:team@example.com')] };
   const blocks = [
     opening,
     text('公開前にやること', 'heading', { level: 2 }),
@@ -41,6 +45,7 @@ try {
     text('pnpm run preview', 'codeBlock', { language: 'sh' }),
     { type: 'horizontalRule', attrs: { blockId: randomUUID() } },
     text('flowchart TD\n  A[原稿を確認] --> B[画像を更新]\n  B --> C[公開]', 'codeBlock', { language: 'mermaid' }),
+    links,
   ];
   data.editBlocks({ id: root.id, ifRevision: root.revision, edits: blocks.map(block => ({ type: 'insert', block })) });
   const blockId = opening.attrs.blockId;
@@ -124,7 +129,7 @@ async function runBrowser(url, blockId) {
   await parent.getByRole('treeitem', { name: '週次レビュー' }).waitFor();
   const search = page.getByRole('searchbox', { name: 'ページを検索' });
   await search.fill('週次レビュー');
-  await page.getByRole('button', { name: '週次レビュー' }).waitFor();
+  await page.getByRole('button', { name: '週次レビュー', exact: true }).waitFor();
   await search.fill('');
 
   await page.getByRole('button', { name: '新規ページを追加' }).click();
@@ -138,8 +143,48 @@ async function runBrowser(url, blockId) {
   const body = page.locator('.wp-blocks');
   const field = body.getByRole('textbox', { name: 'テキスト', exact: true });
   await field.waitFor();
-  await field.pressSequentially('/見出し');
   const options = page.getByRole('listbox', { name: 'ブロックを追加' });
+  // 貼り付け: 住所だけを貼るとリンクになる（文字はそのまま）。`/` を含んでいてもブロックのメニューは開かない。`/` は行頭か空白の後に打ったときだけ開く
+  const paste = (value, from, to) => field.evaluate((element, [value, from, to]) => {
+    element.focus();
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const place = (offset, set) => {
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (offset <= node.length) return set(node, offset);
+        offset -= node.length;
+      }
+      set(element, element.childNodes.length);
+    };
+    walker.currentNode = element; place(from, (node, at) => range.setStart(node, at));
+    walker.currentNode = element; place(to, (node, at) => range.setEnd(node, at));
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [value, from, to]);
+  await paste('https://example.com/', 0, 0);
+  await field.locator('a[href="https://example.com/"]').waitFor();
+  assert.equal(await field.textContent(), 'https://example.com/');
+  assert.equal(await options.count(), 0);
+  await field.fill('');
+  await paste('https://example.com/docs', 0, 0);
+  await field.locator('a[href="https://example.com/docs"]').waitFor();
+  assert.equal(await field.textContent(), 'https://example.com/docs');
+  assert.equal(await options.count(), 0);
+  await field.fill('リンクにする文字');
+  await paste('https://example.com/a', 0, 8);
+  await field.locator('a[href="https://example.com/a"]').filter({ hasText: /^リンクにする文字$/ }).waitFor();
+  assert.equal(await field.textContent(), 'リンクにする文字');
+  await field.fill('途中の https://example.com/a/b と文');
+  await field.pressSequentially('a/b');
+  assert.equal(await options.count(), 0);
+  await field.fill('');
+  await field.pressSequentially('文 /見出し');
+  await options.getByRole('option', { name: /見出し/ }).first().waitFor();
+  await field.fill('');
+  await field.pressSequentially('/見出し');
   await options.getByRole('option', { name: /見出し/ }).first().waitFor();
   assert.equal(await options.getByRole('option', { selected: true }).count(), 1);
   await page.keyboard.press('Enter');
@@ -147,9 +192,13 @@ async function runBrowser(url, blockId) {
   const headingField = body.getByRole('textbox');
   await headingField.fill('確認メモ');
   assert.equal(await headingField.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
-  await page.keyboard.insertText('/引用');
+  await page.keyboard.insertText(' /引用');
   await options.getByRole('option', { name: /引用/, selected: true }).waitFor();
   await page.keyboard.press('Escape');
+  await page.keyboard.insertText(' /zzz');
+  await options.getByRole('status').waitFor();
+  await page.keyboard.press('Tab');
+  await options.waitFor({ state: 'detached' });
   await headingField.fill('確認メモ');
 
   const insert = body.getByRole('button', { name: 'ここにブロックを挿入' });
@@ -191,6 +240,50 @@ async function runBrowser(url, blockId) {
   await page.getByRole('complementary', { name: 'すべてのコメント' }).getByText('佐倉 美咲 · 解決済み').waitFor();
   assert.deepEqual(errors, []);
   await page.close();
+
+  // 本文のリンク: 押せば開く。文字を選んでいる最中（ドラッグの終わり）は開かない。mailto には href が付く
+  const reader = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  reader.setDefaultTimeout(7000);
+  reader.on('pageerror', error => errors.push(error.message));
+  await reader.context().route('https://example.com/**', route => route.fulfill({ contentType: 'text/html', body: '<title>example</title>' }));
+  await reader.goto(url);
+  const pageTitle = reader.getByRole('textbox', { name: 'ページの題' });
+  await pageTitle.waitFor();
+  const inBody = reader.locator('.wp-blocks');
+  const weeklyLink = inBody.getByRole('link', { name: '週次レビュー' });
+  const siteLink = inBody.getByRole('link', { name: '外部のサイト' });
+  const mailLink = inBody.getByRole('link', { name: 'メール' });
+  assert.equal(await mailLink.getAttribute('href'), 'mailto:team@example.com');
+  const drag = async link => {
+    await link.scrollIntoViewIfNeeded();
+    const box = await link.boundingBox();
+    await reader.mouse.move(box.x + 2, box.y + box.height / 2);
+    await reader.mouse.down();
+    await reader.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: 4 });
+    await reader.mouse.up();
+  };
+  let popups = 0;
+  reader.on('popup', () => { popups++; });
+  await drag(siteLink);
+  assert.equal(await reader.evaluate(() => window.getSelection().toString()), '外部のサイト');
+  await reader.waitForTimeout(300);
+  assert.equal(await pageTitle.inputValue(), '公開準備');
+  assert.equal(popups, 0);
+  await drag(weeklyLink);
+  assert.equal(await reader.evaluate(() => window.getSelection().toString()), '週次レビュー');
+  await reader.waitForTimeout(300);
+  assert.equal(await pageTitle.inputValue(), '公開準備');
+  await siteLink.click();
+  const opened = await reader.waitForEvent('popup');
+  await opened.waitForLoadState();
+  assert.equal(opened.url(), 'https://example.com/');
+  await opened.close();
+  assert.equal(await pageTitle.inputValue(), '公開準備');
+  await weeklyLink.click();
+  await reader.waitForFunction(() => document.querySelector('[aria-label="ページの題"]')?.value === '週次レビュー');
+  await mailLink.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+  await reader.close();
 
   const mobile = await browser.newPage({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
   await mobile.goto(url);

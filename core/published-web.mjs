@@ -45,6 +45,8 @@ export const SHARED_BROWSER_MODULES = [
   'current-workspace.mjs',
   // 接続時に受け取った自分のホストの ID を、直接読み込む画面と React の束で共有する。
   'host-ref.mjs',
+  // 直接読む添付画像と束の中の提示が、client-wire/hosts.mjs で登録した同じルーターから画像を取る。
+  'host-media.mjs',
   // 発言へのリンクと引用カード（client-wire/frame.mjs が configureMessageRefs で口をつなぐ）。
   // user-message.mjs（束ねない）と React の束の両方が読むので、束ねると口のつながっていない写しが引用カードを出せない
   'message-refs.mjs',

@@ -2,6 +2,7 @@
 // 画面は WS の invoke から、MCP・CLI も同じ入口から呼ぶ。handler は人間の操作と同じ store・同じイベントを使う。
 // 本体はサーバーが ctx.sessions で渡す（list・get・read・setTitle・setStatus。core/server.mjs の opsDeps）。
 // sessions.search は会話の題・状態・場所・本文を探す（core/session-search.mjs）。ctx.app.searchSessions を呼ぶ。入力と出力の形が SearchInput / SearchResult。
+import { isUnreadCompletion } from '../../web/unread.mjs';
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { isInternalConversationMeta } from '../channels/types.mjs';
@@ -31,7 +32,7 @@ export const ROOTS_DEFAULT = 30;
 export const ROOTS_MAX = 100;
 export const ROOT_TEXT_MAX = 2_000;
 /** sessions.sentMessages: 1 回の件数（既定・上限）と、1 件の本文の字数 */
-export const SENT_DEFAULT = 100;
+export const SENT_DEFAULT = 1;
 export const SENT_MAX = 200;
 export const SENT_TEXT_MAX = 20_000;
 /** sessions.read: messageId の前後それぞれの件数の上限 */
@@ -92,10 +93,39 @@ export function pageSessions(rows, { backend, cwd, status, parent, query, includ
     .filter((r) => !root || (normPath(r.cwd) === root || normPath(r.cwd).startsWith(`${root}/`)))
     .filter((r) => !needle || fold(r.title).includes(needle))
     .sort(order);
-  const start = after ? picked.findIndex((r) => order({ id: after.id, lastModified: after.at }, r) < 0) : 0;
-  const rest = start < 0 ? [] : picked.slice(start);
-  const page = rest.slice(0, limit);
-  return { total: picked.length, sessions: page.map(listRowOf), next: rest.length > limit ? encodeCursor(page[page.length - 1]) : null };
+  const { page, next } = slicePage(picked, limit, after);
+  return { total: picked.length, sessions: page.map(listRowOf), next };
+}
+
+function slicePage(picked, limit, after) {
+  const start = after ? picked.findIndex(r => order({ id: after.id, lastModified: after.at }, r) < 0) : 0;
+  const page = start < 0 ? [] : picked.slice(start, start + limit);
+  return { page, next: page.length && start + limit < picked.length ? encodeCursor(page.at(-1)) : null };
+}
+
+/** 脇の一覧。選択中の行とその親はページの位置に含めない。 */
+export function sidebarPage(rows, { size, cursor, keep }) {
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const listed = rows.filter(r => !r.bot && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
+  const after = cursor ? decodeCursor(cursor) : null;
+  if (cursor && !after) throw new OpError('INVALID', 'cursor');
+  listed.sort(order);
+  // 続きの位置までを差分の対象に残す。間に先頭へ増えた分も含める。
+  const start = after ? listed.findIndex(r => order({ id: after.id, lastModified: after.at }, r) < 0) : 0;
+  const { page, next } = slicePage(listed, start < 0 ? listed.length : start + size, null);
+  const selected = new Set(page);
+  for (const id of Array.isArray(keep) ? keep.slice(0, 20) : []) {
+    let row = byId.get(id);
+    const seen = new Set();
+    while (row && !seen.has(row)) {
+      seen.add(row);
+      selected.add(row);
+      row = byId.get(row.delegation?.parentSessionId ?? parentIdOf(row));
+    }
+  }
+  // 返した行は手元の既読も踏まえて画面で判定する。
+  const unread = listed.filter(r => !selected.has(r) && isUnreadCompletion(r.completedAt, r.readAt)).length;
+  return { rows: [...selected], next, loaded: page.length, unread };
 }
 
 /**
@@ -213,8 +243,9 @@ const searchOps = [
       sessionId: z.string().min(1).max(200).optional().describe(D('sentMessages', 'sessionId')),
       shell: z.boolean().optional().describe(D('sentMessages', 'shell')),
       limit: z.number().int().min(1).max(SENT_MAX).optional().describe(D('sentMessages', 'limit')),
+      offset: z.number().int().min(0).max(100000).optional().describe(D('sentMessages', 'offset')),
     }),
-    output: z.object({ items: z.array(z.object({ sessionId: z.string(), title: z.string(), uuid: z.string(), at: z.string().nullable(), text: z.string() })) }),
+    output: z.object({ items: z.array(z.object({ sessionId: z.string(), title: z.string(), uuid: z.string(), at: z.string().nullable(), text: z.string() })), nextOffset: z.number().int().nullable() }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: (ctx, args) => ctx.app.sentMessages(args),
   }),

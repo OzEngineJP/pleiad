@@ -40,6 +40,8 @@ export function screen(file, source) {
       if (['agentTasks', 'listSessions', 'listMessages', 'loadSession'].includes(op)
         && (args ? ts.isObjectLiteralExpression(args) : /request|command|cmd|invoke/i.test(node.expression.getText(tree)))
         && !args?.properties.some(p => ['limit', 'window', 'taskIds', 'tail', 'older'].includes(p.name?.text)
+          || (op === 'agentTasks' && p.name?.text === 'page' && ts.isPropertyAssignment(p)
+            && ts.isObjectLiteralExpression(p.initializer) && p.initializer.properties.some(field => field.name?.text === 'size'))
           || (op === 'loadSession' && (ts.isSpreadAssignment(p) || p.name?.text === 'conversationCost')))) {
         found.push(file + ' ' + op + ' limit');
       }

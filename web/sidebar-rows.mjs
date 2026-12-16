@@ -120,6 +120,6 @@ export function paintSidebar({
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft, freshCloud, backendLabels, pendingRows, pendingStatuses, schedules,
-    externalMore: external?.more ?? false, externalLoading: external?.loading ?? false,
+    unreadCount: external?.unread ?? 0, moreRows: external?.moreRows ?? false, externalMore: external?.more ?? false, externalLoading: external?.loading ?? false,
   });
 }

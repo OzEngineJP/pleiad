@@ -25,7 +25,7 @@ export function wireSettings() {
   ({
     toc: app.toc,
   } = createHistoryToc({
-    $: app.$, filePreview: app.filePreview, loadAllOlder: app.loadAllOlder, log: app.log, nav: app.nav, navNarrow: app.navNarrow, thread: app.thread, updateHeaderEntry: app.updateHeaderEntry,
+    $: app.$, filePreview: app.filePreview, log: app.log, nav: app.nav, navNarrow: app.navNarrow, thread: app.thread, updateHeaderEntry: app.updateHeaderEntry,
   }));
   ({ sessionTodo: app.sessionTodo } = app.work.mountTodo());
   ({ modalNav: app.modalNav, modalToc: app.modalToc } = app.detail.mountChildNavigation());

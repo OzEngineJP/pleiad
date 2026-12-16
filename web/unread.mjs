@@ -10,7 +10,7 @@ const valid = (id, at) => typeof id === "string" && id !== "" && Number.isFinite
 export const isUnreadCompletion = (completedAt, readAt = 0) => Number.isFinite(completedAt) && completedAt > readAt;
 
 /** Visibility and host events are supplied by the application lifecycle. */
-export function createDisplayedCompletions({ reads, isVisible, onChange }) {
+export function createDisplayedCompletions({ reads, isVisible, onChange, onRead }) {
   const completed = new Map();
   const shown = new Map();
   let disposed = false;
@@ -37,6 +37,7 @@ export function createDisplayedCompletions({ reads, isVisible, onChange }) {
     onEvent(event) {
       if (disposed || event.type !== 'read') return false;
       if (reads.apply(event.reads)) onChange();
+      onRead?.(event.reads);
       return true;
     },
     dispose() { disposed = true; completed.clear(); shown.clear(); },
@@ -119,6 +120,12 @@ export function createConversationReadState(ports) {
     reads: readCompletions,
     isVisible: () => document.visibilityState === "visible",
     onChange: () => ports.renderSessions(),
+    onRead(reads) {
+      // 他の端末で一覧の範囲外まで既読になったら、範囲外の集計も更新する。
+      if (ports.sessionList?.externalState().unread && reads?.some(([id]) => !ports.sessions.some(row => row.id === id))) {
+        void ports.scheduleRefresh().catch(() => {});
+      }
+    },
   });
   const { acknowledge: acknowledgeDisplayed, noteShown } = displayed;
 
