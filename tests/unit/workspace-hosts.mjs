@@ -3,6 +3,10 @@
 //   - changeMain: メインを変えると 3 点（子から外す・先頭のフォルダー・表示）が一緒に変わる。同じホストなら何も変えない
 //   - placeLabel: 「ホスト名 / フォルダー名」
 import { pickerHosts, changeMain, placeLabel, hostStatusText } from '../../web/workspace-hosts.mjs';
+import { t as t_ } from '../../web/i18n.mjs';
+import { createTransport } from '../../web/transport.mjs';
+import { createDesktopHostConnection } from '../../web/desktop-host-transport.mjs';
+import { createHostConnections } from '../../web/host-connection.mjs';
 
 export const name = 'workspace-hosts';
 export const title = '作業場所ポップのホスト一覧・メイン変更の 3 点の連動・チップの表示';
@@ -57,6 +61,37 @@ export default async function (t) {
   {
     const hosts = pickerHosts({ local: { id: 'local' }, remoteHosts: { far: { name: 'Far' } }, stateOf: () => 'ready', canOpen: (id) => id === 'local' });
     t.ok('口が無いホストは、つながる印でも選べず「ここからはまだ使えません」', hosts[1].available === false && hosts[1].permitted && hosts[1].status === hostStatusText('ready', { noTransport: true }));
+  }
+  {
+    const stateOf = (id) => (id === 'ra' || id === 'rv' ? 'no-access' : undefined);
+    const rows = pickerHosts({ local: { id: 'local' }, remoteHosts: { ra: { name: 'Reapprove' }, rv: { name: 'Revoked' } }, stateOf, reasonOf: (id) => (id === 'ra' ? 'reapprove' : undefined) });
+    const [, ra, rv] = rows;
+    t.ok('もう一度の許可が要る PC は、設定の「ほかの PC へ」と同じ言い方で理由と直し方の tip を付ける',
+      !ra.available && !ra.permitted && ra.status === t_('settings.remote.hosts.reapprove') && ra.tip === t_('composer.place.status.reapproveTip'));
+    t.ok('それ以外の選べない行は、理由の文言をそのまま tip にする', rv.status === hostStatusText('no-access') && rv.tip === rv.status);
+    const ok = pickerHosts({ local: { id: 'local' } })[0];
+    t.ok('選べる行に tip は付かない', !('tip' in ok));
+  }
+  {
+    // 端末の線の reapprove は、口の no-access の理由として一覧へ届く
+    const listeners = new Set();
+    const bridge = {
+      async open() { return { ok: true, url: 'http://127.0.0.1:52010/?token=tok', status: { state: 'connected' } }; },
+      async http() { return { ok: false }; },
+      onStatus: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    };
+    class Socket { constructor() { this.readyState = 0; } send() {} close() {} }
+    const connections = createHostConnections({
+      localHostId: 'local', local: { connected: true, generation: 1, ready: {}, request: () => Promise.resolve({}), subscribe: () => () => {}, subscribeStatus: () => () => {} },
+      desktop: { create: (hostId) => createDesktopHostConnection(hostId, { bridge, createTransport, message: (k) => k, protocolVersion: 4, WebSocketCtor: Socket }) },
+    });
+    connections.hostConnection('pcreapprovezzzzzzzzzzzzzzz');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    t.ok('口が張れている間は理由が無い', connections.hostReasonIfOpen('pcreapprovezzzzzzzzzzzzzzz') === undefined);
+    for (const listener of listeners) listener({ hostId: 'pcreapprovezzzzzzzzzzzzzzz', status: { state: 'reapprove' } });
+    t.ok('reapprove で no-access になり、理由が reapprove で残る',
+      connections.hostStateIfOpen('pcreapprovezzzzzzzzzzzzzzz') === 'no-access' && connections.hostReasonIfOpen('pcreapprovezzzzzzzzzzzzzzz') === 'reapprove');
+    connections.closeAll();
   }
   {
     const many = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`h${i}`, { name: `Host ${i}` }]));

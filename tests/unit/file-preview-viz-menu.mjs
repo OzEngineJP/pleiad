@@ -18,6 +18,8 @@ class Part extends N {
   querySelector() { return new Part('div'); }
 }
 
+const docListeners = {};
+
 /** 欄の組み立てが触る面を代役へ足す。同じ worker のほかの suite へ残さないよう元に戻す */
 function previewEnv() {
   const doc = globalThis.document;
@@ -29,7 +31,7 @@ function previewEnv() {
   put(doc, 'getElementById', id => id === 'sidebar' ? sidebar : null);
   put(doc, 'querySelector', selector => selector === 'body > main' ? main : null);
   put(doc, 'querySelectorAll', () => []);
-  put(doc, 'addEventListener', () => {});
+  put(doc, 'addEventListener', (type, handler) => { (docListeners[type] ??= []).push(handler); });
   put(doc, 'removeEventListener', () => {});
   put(globalThis, 'window', { addEventListener() {}, removeEventListener() {} });
   put(globalThis, 'addEventListener', () => {});
@@ -54,12 +56,14 @@ export default async function (t) {
   const changes = [];
   let currentSession = 'dup';
   let osOpen = true;
+  let ensured = 0;
   const preview = setupFilePreview({
     onPanelState(state) {
       const id = state?.sessionId ?? currentSession;
       changes.push([panelHostKey(hostOfSession(id), id), state?.kind ?? 'closed']);
     },
     getContext: () => ({ sessionId: 's1' }), useFile() {}, onLayout() {},
+    ensureBrowser: () => { ensured++; return Promise.resolve(false); },
     showMenu: (x, y, items) => shown.push(items),
     fileOperations: {
       resolve: async where => ({ path: where.path, kind: 'file' }),
@@ -79,6 +83,17 @@ export default async function (t) {
   const drawn = list => items(list).every(item => item.icon?.startsWith('<svg'));
   try {
     t.ok('ページの準備前にも可視化カードは端末の操作が許されていることを取得できる', visualizationOsAllowed());
+    // 提示の「窓で開く」: 窓を開けない環境（ブラウザー版・リモート）は何も載せずに同期に抜け、ページの口の読み込みも待たない（呼び手はすぐモーダルを出す）
+    const presentWindow = () => { const detail = { path: 'D:/work/a.html' }; for (const handler of docListeners['pleiad-present-window'] ?? []) handler({ detail, target: { isConnected: true } }); return detail; };
+    t.ok('提示の「窓で開く」の受け手がある', (docListeners['pleiad-present-window'] ?? []).length === 1);
+    t.ok('ブラウザー版（PC の橋なし）では handled を載せず、ページの口も待たない', presentWindow().handled === undefined && ensured === 0);
+    globalThis.pleiadRemote = {};
+    globalThis.pleiadDesktop = { previewWindows: {} };
+    t.ok('リモートでは橋があっても handled を載せない', presentWindow().handled === undefined && ensured === 0);
+    delete globalThis.pleiadRemote;
+    const desktopDetail = presentWindow();
+    t.ok('PC 版（窓の橋あり）では handled（Promise）を載せ、ページの口の読み込みを待つ', desktopDetail.handled instanceof Promise && ensured === 1);
+    delete globalThis.pleiadDesktop;
     const viz = { hash: HASH, entry: 'index.html', title: 'グラフ' };
     for (const variant of ['card', 'row']) {
       shown.length = 0;
