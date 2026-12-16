@@ -9,7 +9,7 @@ enforced_by:
 
 ## 決定
 
-先行版（`X.Y.Z-beta.N`）は、`PLY_RELEASE_ACTORS` に明記した人が main で `Evaluation release` をタグなしで手動実行したときだけ作る。版の commit は作らず、番号は git だけで決める（`scripts/release-beta-base.json` の起点の番号 + 起点のタグからの first-parent の commit 数）。正式版（`X.Y.Z`）と α は、人の指示でだけ出す。
+先行版（`X.Y.Z-beta.N`）は、`PLEIAD_RELEASE_ACTORS` に明記した人が main で `Evaluation release` をタグなしで手動実行したときだけ作る。版の commit は作らず、番号は git だけで決める（`scripts/release-beta-base.json` の起点の番号 + 起点のタグからの first-parent の commit 数）。正式版（`X.Y.Z`）と α は、人の指示でだけ出す。
 
 ## 理由
 

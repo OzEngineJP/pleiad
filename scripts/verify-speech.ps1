@@ -13,7 +13,7 @@ $entry = $manifest.files.'bin/speech.exe'
 if ($entry.size -ne $file.Length -or $entry.sha256 -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
   throw 'speech.exe changed after manifest generation'
 }
-if ($env:PLY_WINDOWS_SIGNING -ne 'none' -and !(Get-AuthenticodeSignature -LiteralPath $file.FullName).TimeStamperCertificate) {
+if ($env:PLEIAD_WINDOWS_SIGNING -ne 'none' -and !(Get-AuthenticodeSignature -LiteralPath $file.FullName).TimeStamperCertificate) {
   throw 'Missing timestamp on speech.exe'
 }
 # The caller checks the publisher or NotSigned alongside the app and installer.

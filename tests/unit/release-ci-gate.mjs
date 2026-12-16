@@ -152,11 +152,11 @@ export default async function (t) {
     t.ok('配布ジョブに過去の試験結果を使う経路や部分試験の代替経路がない',
       Object.keys(rel.jobs).sort().join() === 'integration,mac,plan,plus-app-release,publish,site-rebuild,source,windows');
     t.ok('新しい先行版は main から許可リストの人だけ。タグのときは持ち主も許可',
-      planJob.if === "(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')))");
+      planJob.if === "(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')))");
     t.ok('出荷変更がなければ全統合試験と全ビルドを飛ばす',
       sourceJob.needs === 'plan' && sourceJob.if === "needs.plan.outputs.release == 'true'" && !windows.if
       && [windows, mac].every(job => job.needs === 'source')
-      && mac.if === "vars.PLY_MAC_RELEASE == 'on'");
+      && mac.if === "vars.PLEIAD_MAC_RELEASE == 'on'");
     t.ok('公開には全統合試験の成功と対象 commit の一致、各ビルドの成功が必要',
       publishJob.needs.join() === 'source,integration,windows,mac'
       && publishJob.if === "${{ !cancelled() && needs.source.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}");
@@ -176,7 +176,30 @@ export default async function (t) {
     const pub = pubSteps.findIndex(s => /publish-evaluation\.ps1 -Tag/.test(s.run ?? ''));
     t.ok('publish は macOS の CPU ごとの配布物をまとめてから、windows の配布物と一緒に公開する', merge >= 0 && merge < pub && /mac-x64/.test(pubSteps[merge].run) && /mac-arm64/.test(pubSteps[merge].run)
       && /windows-release/.test(pubSteps[pub].env.PLY_WINDOWS_ASSETS) && !/-BuildOnly/.test(pubSteps[pub].run));
-    t.ok('publish の Windows の署名の別は、windows のジョブと同じ変数から決める', pubSteps[pub].env.PLY_WINDOWS_SIGNING === "${{ vars.PLY_WINDOWS_SIGNING == 'none' && 'none' || '' }}");
+    t.ok('publish の Windows の署名の別は、windows のジョブと同じ変数から決める', pubSteps[pub].env.PLEIAD_WINDOWS_SIGNING === "${{ vars.PLEIAD_WINDOWS_SIGNING == 'none' && 'none' || '' }}");
+    // 配布用の変数は新名（PLEIAD_*）だけを読む。旧タグの scripts/ は旧名（PLY_*）の環境変数を読むので、同じ値を旧名でも渡す
+    t.ok('publish は旧タグの scripts/ のために、署名の別を旧名でも同じ値で渡す', pubSteps[pub].env.PLY_WINDOWS_SIGNING === pubSteps[pub].env.PLEIAD_WINDOWS_SIGNING && pubSteps[pub].env.PLEIAD_WINDOWS_SIGNING.includes('vars.PLEIAD_WINDOWS_SIGNING'));
+    {
+      const signed = windows.steps.find(s => s.name === 'Sign, verify and build');
+      const unsigned = windows.steps.find(s => s.name === 'Verify and build unsigned');
+      t.ok('windows の署名ありのビルドは、発行元と指紋を新名の変数から読み、旧タグの scripts/ のために旧名の環境変数にも同じ値を渡す',
+        signed?.env?.PLEIAD_WIN_PUBLISHER === '${{ vars.PLEIAD_WIN_PUBLISHER }}' && signed.env.PLY_WIN_PUBLISHER === signed.env.PLEIAD_WIN_PUBLISHER
+        && signed.env.PLEIAD_WIN_CERTIFICATE_SHA1 === '${{ vars.PLEIAD_WIN_CERTIFICATE_SHA1 }}' && signed.env.PLY_WIN_CERTIFICATE_SHA1 === signed.env.PLEIAD_WIN_CERTIFICATE_SHA1
+        && signed.if === "vars.PLEIAD_WINDOWS_SIGNING != 'none'");
+      t.ok('windows の無署名のビルドは、新名と旧名の両方に none を渡す', unsigned?.if === "vars.PLEIAD_WINDOWS_SIGNING == 'none'" && unsigned.env.PLEIAD_WINDOWS_SIGNING === 'none' && unsigned.env.PLY_WINDOWS_SIGNING === 'none');
+      const desktop = parse(await fs.readFile(path.join(ROOT, '.github/workflows/desktop-release.yml'), 'utf8')).jobs.package.env;
+      t.ok('desktop-release は、署名の方式・発行元・指紋を新名の変数だけから読み、旧タグの再ビルドのために旧名の環境変数にも同じ値を渡す',
+        desktop.PLEIAD_WINDOWS_SIGNING === "${{ vars.PLEIAD_WINDOWS_SIGNING || 'pfx' }}" && desktop.PLY_WINDOWS_SIGNING === desktop.PLEIAD_WINDOWS_SIGNING
+        && desktop.PLEIAD_WIN_PUBLISHER === '${{ vars.PLEIAD_WIN_PUBLISHER }}' && desktop.PLY_WIN_PUBLISHER === desktop.PLEIAD_WIN_PUBLISHER
+        && desktop.PLEIAD_WIN_CERTIFICATE_SHA1 === '${{ vars.PLEIAD_WIN_CERTIFICATE_SHA1 }}' && desktop.PLY_WIN_CERTIFICATE_SHA1 === desktop.PLEIAD_WIN_CERTIFICATE_SHA1);
+      const dir = path.join(ROOT, '.github/workflows');
+      const oldVars = [];
+      for (const file of (await fs.readdir(dir)).filter(f => /\.ya?ml$/.test(f))) {
+        const text = await fs.readFile(path.join(dir, file), 'utf8');
+        for (const m of text.matchAll(/vars\.PLY_\w+/g)) oldVars.push(`${file}: ${m[0]}`);
+      }
+      t.ok('ワークフローは旧名（vars.PLY_*）の変数を読まない（読むのは新名 vars.PLEIAD_* だけ。旧名は環境変数として旧タグに渡すだけ）', oldVars.length === 0, oldVars.join(', '));
+    }
     const steps = windows.steps;
     const smoke = steps.findIndex(s => /Release environment smoke/.test(s.name ?? ''));
     const builds = steps.map((s, i) => /publish-evaluation\.ps1 -Tag \$env:RELEASE_TAG -BuildOnly/.test(s.run ?? '') ? i : -1).filter(i => i >= 0);
@@ -288,7 +311,7 @@ export default async function (t) {
     const appUsers = Object.entries(rel.jobs).flatMap(([id, job]) => (job.steps ?? []).filter(st => /PLY_AUTO_RELEASE_APP|app-token|RELEASE_TAG_TOKEN/.test(JSON.stringify(st))).map(st => `${id}/${st.name ?? st.id}`)).sort();
     t.ok('先行版のタグは publish の App のトークンだけで作る（auto のときだけ・contents: write だけ・SHA 固定）。トークンを受けるのは publish-guard の 1 step だけで、Release の作成・draft の掃除は GITHUB_TOKEN',
       appStep?.if === "env.RELEASE_MODE == 'auto'" && /^actions\/create-github-app-token@[0-9a-f]{40}( |$)/.test(String(appStep.uses))
-      && appStep.with?.['client-id'] === '${{ vars.PLY_AUTO_RELEASE_APP_CLIENT_ID }}' && appStep.with?.['private-key'] === '${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}' && appStep.with?.['permission-contents'] === 'write'
+      && appStep.with?.['client-id'] === '${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}' && appStep.with?.['private-key'] === '${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}' && appStep.with?.['permission-contents'] === 'write'
       && Object.keys(appStep.with).sort().join() === 'client-id,permission-contents,private-key'
       && publishJob.environment === 'release' && publishJob.steps.findIndex(st => st.id === 'app-token') < guardIdx
       && publishJob.steps[guardIdx].env?.RELEASE_TAG_TOKEN === '${{ steps.app-token.outputs.token }}' && publishJob.steps[guardIdx].env?.GITHUB_TOKEN === '${{ github.token }}'
