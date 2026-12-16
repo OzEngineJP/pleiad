@@ -166,6 +166,7 @@ import { createMemberChannelFeed } from './remote/member-channel-events.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { canAnswerCard, cardRequesterUid, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
+import { createPlusReachWatch } from './plus/reach-watch.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { createPlusProfile } from './plus/profile.mjs';
 import { createOrgRoles, orgRosterReader } from './plus/org-roles.mjs';
@@ -3967,6 +3968,13 @@ function relearnWorkspaceKind() {
 }
 plusSession.onChange(({ type }) => {
   if (type === 'signedIn' || type === 'account' || type === 'config') relearnWorkspaceKind();
+});
+// 起動の直後に読んだ workspaceHosts は、サインイン前・Plus に届く前だと Plus のホストの無い答え（空・失敗）になる。
+// 画面は個人のワークスペースでは読み直さないので、Plus に届くようになった（サインイン・アカウントを読めた・届かなかった後に届いた）
+// そのときに 1 回、一覧の取り直しを送る（relearnWorkspaceKind の組織の種類の覚え直しとは別。個人のままでも要る）
+const plusReached = createPlusReachWatch();
+plusSession.onChange(({ status }) => {
+  if (plusReached(status)) emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
 });
 // 起動の直後の覚え直し。会話を作るときだけ、これが済むのを待つ（最長 WORKSPACE_KIND_WAIT_MS・この起動で 1 回だけ）
 const WORKSPACE_KIND_WAIT_MS = 3000;
