@@ -14,6 +14,7 @@ import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { newDraft } from '../../web/channels/bot-model.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 import { createWorkspaceHostGate } from '../../web/workspace-host-gate.mjs';
+import { createPlusReachWatch } from '../../core/plus/reach-watch.mjs';
 import { watchCurrentWorkspace, hostInWorkspace } from '../../web/current-workspace.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
@@ -271,6 +272,50 @@ export default async function (t) {
           await new Promise(resolve => setTimeout(resolve, 30)); // wait: 読み直しが起きないことを確かめる（試験。ref 付きなので Node は生きている）
           t.ok('個人では' + label + 'とき読み直さない', calls === 1, String(calls));
         }
+      }
+      {
+        // 起動の直後（サインイン前の空・Plus に届かない失敗）の後に Plus に届くようになったら、
+        // サーバーが出す workspaceHostsChanged（core/plus/reach-watch.mjs）で個人の一覧に停止中のクラウドが出る
+        const stoppedCloud = { id: 'personal-cloud', name: 'Cloud', kind: 'cloud', status: 'stopped' };
+        const target = new EventTarget();
+        const reached = createPlusReachWatch();
+        let session = { signedIn: false, reachable: true, account: null, uid: null };
+        let phase = 'beforeSignIn';
+        const answerNow = async () => {
+          if (phase === 'beforeSignIn') return { workspaceId: null, hosts: [], localShared: false }; // signedIn が偽: 成功として空
+          if (phase === 'unreachable') throw new Error('workspace unavailable'); // 個人の取得・host-catalog の失敗
+          return { workspaceId: null, hosts: [stoppedCloud], localShared: false };
+        };
+        const personal = createWorkspaceHostGate({ target, enabled: () => true, includePersonal: true, onChange() {}, retryMs: [1, 1, 1], request: answerNow });
+        const announce = next => { session = { ...session, ...next }; if (reached(session)) target.dispatchEvent(new Event('pleiad:workspace-hosts-changed')); };
+        await personal.load();
+        t.ok('起動の直後（サインイン前）は個人の一覧に Plus のホストが無い', personal.personalHosts?.length === 0);
+        phase = 'unreachable';
+        announce({ signedIn: true, uid: 'u1' }); // サインインしたが、まだアカウントを読めていない = 届いた印ではない
+        await personal.settled();
+        t.ok('アカウントを読めるまでは読み直させない（Plus のホストは出ないまま）', !personal.personalHosts?.length);
+        phase = 'reachable';
+        announce({ account: { uid: 'u1', status: 'plus' } });
+        await personal.settled();
+        t.ok('Plus に届くようになったら、個人の一覧に停止中のクラウドが出る', personal.personalHosts?.[0]?.id === 'personal-cloud' && personal.personalHosts[0].status === 'stopped');
+        // 同じ人のままの 5 分ごとの読み直し・表示名の更新では、読み直さない
+        let calls = 0;
+        const counting = createWorkspaceHostGate({ target, enabled: () => true, includePersonal: true, onChange() {}, retryMs: [], request: async () => { calls++; return answerNow(); } });
+        await counting.load();
+        const before = calls;
+        announce({ account: { uid: 'u1', status: 'plus', displayName: 'A' } });
+        announce({ reachable: true });
+        await counting.settled();
+        t.ok('届いたままの間は何度来ても読み直さない', calls === before, String(calls - before));
+        // 届かなくなって、また届いたときは 1 回だけ読み直す
+        announce({ reachable: false });
+        announce({ reachable: true });
+        await counting.settled();
+        t.ok('届かなくなった後に届き直したら 1 回だけ読み直す', calls === before + 1, String(calls - before));
+        announce({ signedIn: false, account: null, uid: null });
+        announce({ signedIn: true, uid: 'u2', account: { uid: 'u2', status: 'plus' } });
+        await counting.settled();
+        t.ok('サインインし直したら（別のアカウントでも）1 回だけ読み直す', calls === before + 2, String(calls - before));
       }
       const catalog = createWorkspaceHostGate({ request: async () => ({ workspaceId: null, hosts: [{ id: 'personal-cloud' }] }),
         enabled: () => true, includePersonal: true, onChange: () => {}, target: null });

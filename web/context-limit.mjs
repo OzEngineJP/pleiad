@@ -1,14 +1,15 @@
 // 「コンテキスト」（自動圧縮の線）の行へ渡す形を作る。会話・bot・委譲の候補で同じ形にそろえる（core/compaction-settings.mjs と同じ定数）。
 //
 // 行の目盛りと範囲は composer-controls.mjs の contextRow が決める。ここは「何を既定とするか・線を受け取れるか・モデルの長さ」だけを決める。
-//   kind: 'conversation'（既定はモデルの長さ）・'bot'（既定は 200k）・'delegation'（既定は「自動」。点を打たない）
+//   kind: 'conversation'（既定はモデルの長さ）・'bot'（既定は 250k）・'delegation'（既定は「自動」。点を打たない）
 import { t } from "./i18n.mjs";
 
 export const CONTEXT_MIN = 70_000;
 export const CONTEXT_TICKS = [100_000, 200_000, 400_000];
 /** モデルの長さが分からないときの上限（実行時に丸める） */
 export const CONTEXT_UNKNOWN_CAP = 400_000;
-export const BOT_CONTEXT_DEFAULT = 200_000;
+/** bot の線の既定。core の BOT_CONTEXT_LIMIT_DEFAULT（組み立て直し 20 万 + 安全網 5 万）と同じ（tests/unit/context-limit.mjs が突き合わせる） */
+export const BOT_CONTEXT_DEFAULT = 250_000;
 
 /** モデルの一覧の長さ。Claude は contextTokens（1M など）、Grok は contextWindowTokens（_meta.totalContextTokens）で返す。既定の行（''）は、解決先のモデルの値を使う */
 export const listedTokens = (entry) => entry?.contextTokens ?? entry?.contextWindowTokens;
@@ -50,7 +51,7 @@ export function withContext(contexts, tier, candidate, value) {
 
 /**
  * メーターの分母 = 自動圧縮が始まる線（サーバーの effectiveContextLimit と同じ決め方）。
- * 選んだ線 → 無ければ bot は 200k・ほかはモデルの長さ。モデルの長さ（windowTokens）が分かれば、それを超えない。
+ * 選んだ線 → 無ければ bot は 250k・ほかはモデルの長さ。モデルの長さ（windowTokens）が分かれば、それを超えない。
  */
 export function meterLine({ limit = null, windowTokens = null, bot = false } = {}) {
   const win = Number.isFinite(windowTokens) && windowTokens > 0 ? windowTokens : null;
