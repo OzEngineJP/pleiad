@@ -115,12 +115,13 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     popups.add(win);
     return true;
   }
-  async function openTabs(source, at = null) {
+  /** pinned: false は「ピンの無い窓」（タイムラインの縮み絵から開く 1 枚だけの使い回しの窓。PC 版だけ）。[窓で開く]・タブを外へ出す操作はピン付き */
+  async function openTabs(source, at = null, { pinned = true } = {}) {
     if (remote) { notify(remoteText); return false; }
     const list = source.map(shape).filter(Boolean);
     if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // ブラウザー版では映像のタブは窓に出せない
     let opened;
-    if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned: true, ports: framePorts() }).catch(() => false));
+    if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned, ports: framePorts() }).catch(() => false));
     else opened = popup(list, at);
     if (!opened && bridge) notify(t('tabs:address.openWindowFailed'));
     if (opened) for (const tab of source) await release(tab);
@@ -205,7 +206,9 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   /** 窓を開けるか。電話の幅では出さない（OS の窓は無い・popup も使わない） */
   const available = () => !phone() && !remote && (Boolean(bridge) || typeof host.open === 'function');
   return {
-    button, openCurrent, available, report,
+    button, openCurrent, available, report, openTabs,
+    /** 主の画面が OS の窓（PC 版のプレビューの窓）を開けるか。ブラウザー版の popup は、押した操作の外では開けないので含めない */
+    desktop: () => !phone() && !remote && Boolean(bridge),
     dispose() { detach(); offReceive?.(); offHot?.(); offPage?.(); host.removeEventListener?.('message', onPopupMessage); observer?.disconnect(); channel?.close(); },
   };
 }
