@@ -180,8 +180,8 @@ export function normalizeSdkMessage(m, { costBase = ZERO_COST, computerIds = nul
     }
 
     if (d?.type === "thinking_delta") {
-      // このモデルの thinking ブロックは署名だけで平文が入らない（2026-08 時点）。
-      // 中身が来たときだけ text を載せ、来ないときは estimatedTokens だけが手がかりになる。
+      // display: 'summarized'（claude.mjs の thinking）で要約が来る。中身が来たときだけ text を載せ、
+      // 空のとき（互換の接続先など）は estimatedTokens だけが手がかりになる。
       const e = { type: "thinking.delta" };
       if (typeof d.thinking === "string" && d.thinking) e.text = d.thinking;
       if (typeof d.estimated_tokens === "number") e.estimatedTokens = d.estimated_tokens;
