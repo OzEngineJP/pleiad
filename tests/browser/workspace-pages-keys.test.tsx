@@ -30,7 +30,7 @@ const page = { id: 'p1', parentId: null, position: 0, title: 'Page', kind: 'page
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
 
 /** The page's own editing logic behind the editor (the real Yjs document applies the edits), recording each edit the screen sends */
-function mount(blocks: Block[]) {
+function mount(blocks: Block[], notify?: (text: string) => void) {
   const ydoc = createPageDocument();
   blocks.forEach(block => insertBlock(ydoc, block));
   let revision = 1;
@@ -54,7 +54,7 @@ function mount(blocks: Block[]) {
   const store = createPagesStore({ readOnly: false, request } as unknown as WorkspaceClient);
   function Page({ store: pages }: { store: PagesStore }) {
     const doc = useStore(pages, state => state.docs.p1);
-    return doc ? <PageEditor store={pages} doc={doc} options={{}} open={vi.fn()} renderRowPage={() => null} /> : null;
+    return doc ? <PageEditor store={pages} doc={doc} options={{ notify }} open={vi.fn()} renderRowPage={() => null} /> : null;
   }
   const view = render(<Page store={store} />);
   const texts = () => blocksOf(ydoc).map(block => (block.content ?? []).map(part => part.text ?? '').join(''));
@@ -137,6 +137,34 @@ test('Ctrl+Z while composing (IME) does not undo', async () => {
   fireEvent.keyDown(field, { key: 'Process', keyCode: 229, ctrlKey: true });
   expect(texts()).toEqual(['abcd']);
   expect(field.textContent).toBe('abcd');
+});
+
+test('Ctrl+L on the page screen copies the open page link with the same notice as the menu, wherever the focus is; not while composing', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const notify = vi.fn();
+  const { container, store } = mount([paragraph('a', 'abc')], notify);
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  // In the body text
+  field.focus();
+  fireEvent.keyDown(field, { key: 'l', ctrlKey: true });
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('chat.message.linkCopied'));
+  expect(writeText).toHaveBeenCalledTimes(1);
+  expect(String(writeText.mock.calls[0][0])).toMatch(/#pleiad\/pages\/p1$/);
+  // Caps Lock / another layout still send the same key
+  fireEvent.keyDown(field, { key: 'L', code: 'KeyL', ctrlKey: true });
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+  // In the title
+  const title = within(container).getByLabelText('workspacePages.editor.pageTitle');
+  fireEvent.keyDown(title, { key: 'l', ctrlKey: true });
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+  // Composing (IME), another modifier, or no Ctrl: nothing is copied
+  fireEvent.keyDown(field, { key: 'l', ctrlKey: true, isComposing: true });
+  fireEvent.keyDown(field, { key: 'l', ctrlKey: true, shiftKey: true });
+  fireEvent.keyDown(field, { key: 'l' });
+  await act(async () => {});
+  expect(writeText).toHaveBeenCalledTimes(3);
 });
 
 test('Ctrl+B / I / U / E put the mark on the selected text, as the toolbar does, and are not passed on to the app', async () => {

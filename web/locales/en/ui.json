@@ -6365,7 +6365,11 @@
       "empty": "Trash is empty",
       "loadFailed": "Could not load the trash",
       "placeLoadFailed": "Could not load the trash of {{place}}",
-      "withChildren": "{{count}} pages underneath"
+      "withChildren": "{{count}} pages underneath",
+      "restoreNamed": "Restore \"{{page}}\"",
+      "purgeNamed": "Delete \"{{page}}\" permanently",
+      "confirmPurge": "Delete \"{{page}}\" permanently? This cannot be undone.",
+      "cancelPurge": "Cancel"
     },
     "searchPalette": {
       "title": "Search pages",

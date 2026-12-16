@@ -4,6 +4,7 @@ import { useStore } from 'zustand';
 import { Button, Input } from '../components/Controls';
 import { Popover } from '../components/Popover';
 import { Icon } from './Icon';
+import { placeName } from './tree/PlaceDialogs';
 import { pageName, type Place, type SearchResult } from './model';
 import type { PagesStore } from './pages-store';
 
@@ -44,14 +45,16 @@ export function SearchPalette({ store, open, onClose, opener }: {
   }, [query, store, searchKey]);
 
   function pathOf(pageId: string) {
+    // 「この PC / 公開準備」: 置かれている場所（保存先が 1 つの画面では無し）と、上の親ページ
+    const page = pages.find(item => item.id === pageId);
     const names: string[] = [];
-    for (let at = pages.find(page => page.id === pageId)?.parentId; at;) {
-      const parent = pages.find(page => page.id === at);
+    for (let at = page?.parentId; at;) {
+      const parent = pages.find(item => item.id === at);
       if (!parent || names.includes(pageName(parent))) break;
       names.unshift(pageName(parent));
       at = parent.parentId;
     }
-    return names.join(' / ');
+    return [...(sections && page?.place ? [placeName(page.place)] : []), ...names].join(' / ');
   }
 
   function choose(result: SearchResult) {
@@ -90,9 +93,10 @@ export function SearchPalette({ store, open, onClose, opener }: {
         : results.length ? results.map((result, at) => <Button type="button" role="option" aria-selected={at === index} key={`${result.pageId}-${result.blockId}-${at}`}
           className={at === index ? 'wp-search-hit current' : 'wp-search-hit'}
           onPointerEnter={() => setIndex(at)} onClick={() => choose(result)}>
-          <Icon name="page" /><span><strong>{pageName({ title: result.title, kind: 'page' })}</strong>
-            {pathOf(result.pageId) && <small>{pathOf(result.pageId)}</small>}
-            {result.source !== 'title' && <small>{result.text}</small>}</span>
+          <Icon name="page" />
+          <span className="wp-search-hit-title"><strong>{pageName({ title: result.title, kind: 'page' })}</strong>
+            {pathOf(result.pageId) && <small>{pathOf(result.pageId)}</small>}</span>
+          {result.source !== 'title' && result.text && <small className="wp-search-hit-line">{result.text}</small>}
         </Button>) : <p>{t('workspacePages.pages.noMatches')}</p>}
     </div>}
   </Popover>;

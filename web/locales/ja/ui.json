@@ -6240,7 +6240,11 @@
       "empty": "ゴミ箱は空です",
       "loadFailed": "ゴミ箱を読み込めませんでした",
       "placeLoadFailed": "{{place}}のゴミ箱は読み込めませんでした",
-      "withChildren": "下の {{count}} ページ"
+      "withChildren": "下の {{count}} ページ",
+      "restoreNamed": "「{{page}}」を元に戻す",
+      "purgeNamed": "「{{page}}」を完全に削除",
+      "confirmPurge": "「{{page}}」を完全に削除しますか。元に戻せません。",
+      "cancelPurge": "やめる"
     },
     "searchPalette": {
       "title": "ページを検索",

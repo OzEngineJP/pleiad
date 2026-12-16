@@ -68,8 +68,6 @@ export function samePath(a, b) {
 }
 
 const TOAST_MS = 4000;
-/** この字数を超える文は 1 行に切らず折り返して出す（理由と次にすることまで読める） */
-const LONG_TOAST = 30;
 // いま出している知らせが消えるまでの時間（notify の ms で変える。次の notify は既定の 4 秒に戻る）
 let toastMs = TOAST_MS;
 // toastHover はポインターが載っている間、toastFocus はフォーカスが中にある間。toastBack はフォーカスが入る前に居た所
@@ -137,10 +135,11 @@ export function notify(text, action = null, { ms = TOAST_MS, onClose = null } = 
   const box = doc.querySelector('.file-toast') ?? createToast();
   // 置き場所を移すと「離れた」が届かないことがあるので、載っている扱いをやめる
   if (box.parentNode !== host) { toastHover = toastFocus = false; host.append(box); }
-  box.querySelector('.file-toast-text').textContent = text;
+  const label = box.querySelector('.file-toast-text');
+  label.textContent = text;
   box.querySelector('.file-toast-action')?.remove();
   box.classList.remove('has-action');
-  box.classList.toggle('long', String(text).length > LONG_TOAST);
+  box.classList.remove('wrap');
   if (action && typeof action.label === 'string' && typeof action.onClick === 'function') {
     const act = el('button', 'btn file-toast-action');
     act.type = 'button';
@@ -155,6 +154,8 @@ export function notify(text, action = null, { ms = TOAST_MS, onClose = null } = 
     box.classList.add('has-action');
   }
   setShownOnChange(box, true, { kind: 'fast' });
+  // 1 行の丸い形に収まる文はそのまま。… で切れてしまう文だけ（理由と次にすることまで読めるよう）折り返す
+  if (label.scrollWidth > label.clientWidth) box.classList.add('wrap');
   armToast(box);
 }
 

@@ -2,6 +2,7 @@ import { fmt, t } from '../../../i18n.mjs';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { DelayedWait } from '../../components/DelayedWait';
 import { Button, Input } from '../../components/Controls';
+import { Popover } from '../../components/Popover';
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
@@ -99,6 +100,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   // 読めなかった保存先（組織のページだけが読めないとき、この PC の一覧は出したまま、その所だけ 1 行で知らせる）
   const [trashFailed, setTrashFailed] = useState<(Place | undefined)[]>([]);
   const [purging, setPurging] = useState<TrashEntry | null>(null);
+  const trashRow = useRef<HTMLButtonElement>(null);
   const [drop, setDrop] = useState<Drop>();
   const [guide, setGuide] = useState(false);
   const drag = useRef('');
@@ -194,6 +196,13 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       startRename(page);
       return;
     }
+    // Ctrl+L on a row copies that row's link (the menu's item shows the same key)
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      event.stopPropagation();
+      copyLink(page);
+      return;
+    }
     switch (event.key) {
       case 'ArrowDown': focusRow(visible[index + 1]); break;
       case 'ArrowUp': focusRow(visible[index - 1]); break;
@@ -253,6 +262,11 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       deletionId: entry.deletionId, pageIds: entry.pageIds, ...(entry.place && { place: entry.place }) })
       .then(() => setTrash(current => current?.filter(item => item.deletionId !== entry.deletionId) ?? null))
       .catch(() => notify?.(t('workspacePages.pages.restoreFailed')));
+  }
+  function purgeTrash(entry: TrashEntry) {
+    setPurging(null);
+    void store.purgeTrash(entry).then(() => setTrash(current => current?.filter(item => item.deletionId !== entry.deletionId) ?? null))
+      .catch(error => notify?.(purgeFailureText(error)));
   }
   function trashPath(entry: TrashEntry) {
     const parent = entry.parentId ? pages.find(page => page.id === entry.parentId) : undefined;
@@ -372,26 +386,37 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       {tree(undefined, t('workspacePages.pages.workspacePages'))}
     </>}
     <div className="wp-trash">
-      <Button type="button" className="wp-tree-row wp-trash-open" aria-expanded={trashOpen} onClick={() => {
+      <Button ref={trashRow} type="button" className="wp-tree-row wp-trash-open" aria-haspopup="dialog" aria-expanded={trashOpen} onClick={() => {
         const next = !trashOpen;
         setTrashOpen(next);
+        setPurging(null);
         if (next) loadTrash();
       }}><span className="wp-tree-leaf"><Icon name="trash" /></span><span className="wp-tree-open-label">{t('workspacePages.trash.title')}</span></Button>
-      {trashOpen && <div className="wp-trash-list" role="group" aria-label={t('workspacePages.trash.title')}>
-        {trash === null ? <p>{t('workspacePages.actions.loading')}</p> : <>
-          {trash.map(entry => <div className="wp-trash-item" key={entry.deletionId}>
-            <div className="wp-trash-name"><Icon name={entry.kind === 'database' ? 'table' : 'page'} />
-              <span>{pageName(entry)}</span><small>{trashPath(entry)}{entry.pageIds.length > 1 ? ` · ${t('workspacePages.trash.withChildren', { count: entry.pageIds.length - 1 })}` : ''}</small></div>
-            <div className="wp-trash-actions">
-              <Button type="button" onClick={() => restoreTrash(entry)}>{t('workspacePages.pages.restore')}</Button>
-              <Button type="button" className="wp-danger-link" onClick={() => setPurging(entry)}>{t('workspacePages.actions.deletePermanently')}</Button>
+      {trashOpen && trashRow.current && <Popover role="dialog" className="pop wp-trash-pop" label={t('workspacePages.trash.title')}
+        anchor={{ x: 0, y: 0, beside: trashRow.current }} opener={trashRow.current} onClose={() => { setTrashOpen(false); setPurging(null); }}>
+        <div className="head">{t('workspacePages.trash.title')}</div>
+        {trash === null ? <p className="wp-trash-note">{t('workspacePages.actions.loading')}</p> : <>
+          {trash.map(entry => purging?.deletionId === entry.deletionId
+            ? <div className="wp-confirm" key={entry.deletionId} role="group" aria-label={t('workspacePages.trash.purgeNamed', { page: pageName(entry) })}>
+              <p>{t('workspacePages.trash.confirmPurge', { page: pageName(entry) })}</p>
+              <div>
+                <Button type="button" autoFocus onClick={() => setPurging(null)}>{t('workspacePages.trash.cancelPurge')}</Button>
+                <Button type="button" className="danger" onClick={() => purgeTrash(entry)}>{t('workspacePages.actions.deletePermanently')}</Button>
+              </div>
             </div>
-          </div>)}
-          {trashFailed.map(place => <p key={place ?? 'all'} role="status">{place
+            : <div className="wp-trash-item" key={entry.deletionId}>
+              <span className="what"><Icon name={entry.kind === 'database' ? 'table' : 'page'} />
+                <span><b>{pageName(entry)}</b><small>{trashPath(entry)}{entry.pageIds.length > 1 ? ` · ${t('workspacePages.trash.withChildren', { count: entry.pageIds.length - 1 })}` : ''}</small></span></span>
+              <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.trash.restoreNamed', { page: pageName(entry) })}
+                title={t('workspacePages.pages.restore')} onClick={() => restoreTrash(entry)}><Icon name="restore" /></Button>
+              <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.trash.purgeNamed', { page: pageName(entry) })}
+                title={t('workspacePages.actions.deletePermanently')} onClick={() => setPurging(entry)}><Icon name="trash" /></Button>
+            </div>)}
+          {trashFailed.map(place => <p className="wp-trash-note" key={place ?? 'all'} role="status">{place
             ? t('workspacePages.trash.placeLoadFailed', { place: placeName(place) }) : t('workspacePages.trash.loadFailed')}</p>)}
-          {!trash.length && !trashFailed.length && <p>{t('workspacePages.trash.empty')}</p>}
+          {!trash.length && !trashFailed.length && <p className="wp-trash-note wp-trash-empty" role="status">{t('workspacePages.trash.empty')}</p>}
         </>}
-      </div>}
+      </Popover>}
     </div>
     {menu && <PageMenu state={menu} onClose={() => setMenu(null)}
       onRename={menuPage && !lockedMenuPage(menuPage) ? () => startRename(menuPage) : undefined}
@@ -399,6 +424,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
       onMove={menuPage && moveToOf(menuPage) ? () => { setMoving({ pages: [menuPage], to: moveToOf(menuPage)! }); setMenu(null); } : undefined}
       moveLabel={menuPage && moveToOf(menuPage) ? t(moveToOf(menuPage) === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
+      moveTo={menuPage ? moveToOf(menuPage) : undefined}
       onDelete={menuPage && canDelete(menuPage) ? () => {
         if (readOnly) setPendingDelete(menuPage);
         else onDelete?.(menuPage.id);
@@ -409,14 +435,6 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
       onConfirm={() => {
         setPendingDelete(undefined);
         onDelete?.(pendingDelete.id);
-      }} />}
-    {purging && <ConfirmDialog title={t('workspacePages.pages.confirmPermanentDelete')} danger
-      confirmLabel={t('workspacePages.actions.deletePermanently')} onClose={() => setPurging(null)}
-      onConfirm={() => {
-        const entry = purging;
-        setPurging(null);
-        void store.purgeTrash(entry).then(() => setTrash(current => current?.filter(item => item.deletionId !== entry.deletionId) ?? null))
-          .catch(error => notify?.(purgeFailureText(error)));
       }} />}
     {moving && <MoveDialog store={store} pages={moving.pages} to={moving.to} openPlan={entrance?.billing}
       onClose={() => setMoving(null)} onOpen={id => open([id])} />}

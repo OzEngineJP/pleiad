@@ -5,7 +5,7 @@ import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import type { Deletion, PagesStore } from './pages-store';
 import { purgeFailureText, type Notice } from './delete-page';
 
-/** The strip shown above a page that was moved to the trash while it was open: undo, or delete it for good. */
+/** The strip under the breadcrumbs of a page that was moved to the trash while it was open: undo, or delete it for good. */
 export function TrashBanner({ store, deletion, open, notify }: {
   store: PagesStore; deletion: Deletion; open: (path: string[]) => void; notify?: Notice;
 }) {
@@ -13,8 +13,10 @@ export function TrashBanner({ store, deletion, open, notify }: {
   return <>
     <div className="wp-trash-banner" role="status">
       <span>{t('workspacePages.pages.inTrash')}</span>
-      <Button type="button" onClick={() => void store.restorePage(deletion).catch(() => notify?.(t('workspacePages.pages.restoreFailed')))}>{t('workspacePages.pages.restore')}</Button>
-      <Button type="button" className="wp-danger-link" onClick={() => setConfirming(true)}>{t('workspacePages.actions.deletePermanently')}</Button>
+      <span className="wp-trash-banner-acts">
+        <Button type="button" className="btn" onClick={() => void store.restorePage(deletion).catch(() => notify?.(t('workspacePages.pages.restoreFailed')))}>{t('workspacePages.pages.restore')}</Button>
+        <Button type="button" className="btn wp-danger-link" onClick={() => setConfirming(true)}>{t('workspacePages.actions.deletePermanently')}</Button>
+      </span>
     </div>
     {confirming && <ConfirmDialog title={t('workspacePages.pages.confirmPermanentDelete')} danger
       confirmLabel={t('workspacePages.actions.deletePermanently')} onClose={() => setConfirming(false)}

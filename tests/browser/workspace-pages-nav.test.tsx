@@ -86,6 +86,23 @@ test('F2 renames a row in place and hides its menu and add buttons while naming'
   await waitFor(() => expect(request).toHaveBeenCalledWith('updatePage', expect.objectContaining({ title: '新しい企画' })));
 });
 
+test('the row "…" menu has an icon on every item, weak key hints (F2, Ctrl+L) and a separator before moving to the trash', async () => {
+  const { store } = host();
+  render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
+  await act(async () => { await store.loadTree(); });
+  const row = screen.getByRole('treeitem', { name: '企画' });
+  fireEvent.click(within(row).getAllByRole('button', { name: /workspacePages.pages.pageMore/ })[0]);
+  const items = screen.getAllByRole('menuitem');
+  expect(items.length).toBeGreaterThan(2);
+  for (const item of items) expect(item.querySelector('svg'), item.textContent ?? '').not.toBeNull();
+  const named = (label: string) => items.find(item => item.textContent?.includes(label))!;
+  expect(named('workspacePages.actions.rename').querySelector('.hint')?.textContent).toBe('F2');
+  expect(named('workspacePages.sharing.copyLink').querySelector('.hint')?.textContent).toBe('Ctrl+L');
+  const trash = items.at(-1)!;
+  expect(trash.textContent).toContain('workspacePages.actions.moveToTrash');
+  expect(trash.previousElementSibling?.getAttribute('role')).toBe('separator');
+});
+
 test('Esc while renaming leaves the title as it was', async () => {
   const { store, request } = host();
   render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
@@ -106,9 +123,34 @@ test('the trash list reads the deleted pages and restores one from its row', asy
   fireEvent.click(screen.getByRole('button', { name: 'workspacePages.trash.title' }));
   const entry = (await screen.findByText('古いメモ')).closest('.wp-trash-item') as HTMLElement;
   expect(request).toHaveBeenCalledWith('listTrash', {});
-  fireEvent.click(within(entry).getByRole('button', { name: 'workspacePages.pages.restore' }));
+  // 一覧は小窓（Popover）で、行の右に「元に戻す」「完全に削除」のアイコンボタン（名前つき）が並ぶ
+  expect(screen.getByRole('dialog', { name: 'workspacePages.trash.title' })).toBeTruthy();
+  expect(within(entry).getByRole('button', { name: /^workspacePages.trash.purgeNamed/ }).getAttribute('title')).toBe('workspacePages.actions.deletePermanently');
+  fireEvent.click(within(entry).getByRole('button', { name: /^workspacePages.trash.restoreNamed/ }));
   await waitFor(() => expect(request).toHaveBeenCalledWith('restorePage', { deletionId: 'del-1' }));
   await waitFor(() => expect(screen.queryByText('古いメモ')).toBeNull());
+  // 空のときは中央に 1 行
+  expect(screen.getByText('workspacePages.trash.empty').className).toContain('wp-trash-empty');
+});
+
+test('the trash popover confirms a permanent delete inside itself (no dialog), and Esc closes it and gives focus back to the trash row', async () => {
+  const { store, request } = host();
+  render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
+  await act(async () => { await store.loadTree(); });
+  const opener = screen.getByRole('button', { name: 'workspacePages.trash.title' });
+  fireEvent.click(opener);
+  const entry = (await screen.findByText('古いメモ')).closest('.wp-trash-item') as HTMLElement;
+  fireEvent.click(within(entry).getByRole('button', { name: /^workspacePages.trash.purgeNamed/ }));
+  const pop = screen.getByRole('dialog', { name: 'workspacePages.trash.title' });
+  // 確認は同じ小窓の中。別のダイアログは開かない
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(within(pop).getByText(/^workspacePages.trash.confirmPurge/)).toBeTruthy();
+  fireEvent.click(within(pop).getByRole('button', { name: 'workspacePages.trash.cancelPurge' }));
+  expect(within(pop).queryByText(/^workspacePages.trash.confirmPurge/)).toBeNull();
+  expect(request).not.toHaveBeenCalledWith('purgeTrash', expect.anything());
+  fireEvent.keyDown(pop, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'workspacePages.trash.title' })).toBeNull());
+  expect(document.activeElement).toBe(opener);
 });
 
 test.each([
@@ -128,9 +170,9 @@ test.each([
   await act(async () => { await store.loadTree(); });
   fireEvent.click(screen.getByRole('button', { name: 'workspacePages.trash.title' }));
   const entry = (await screen.findByText('古いメモ')).closest('.wp-trash-item') as HTMLElement;
-  fireEvent.click(within(entry).getByRole('button', { name: 'workspacePages.actions.deletePermanently' }));
-  const dialog = await screen.findByRole('dialog');
-  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.actions.deletePermanently' }));
+  fireEvent.click(within(entry).getByRole('button', { name: /^workspacePages.trash.purgeNamed/ }));
+  const confirm = screen.getByRole('dialog', { name: 'workspacePages.trash.title' });
+  fireEvent.click(within(confirm).getByRole('button', { name: 'workspacePages.actions.deletePermanently' }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith(text));
   expect(screen.getByText('古いメモ')).toBeTruthy();
 });
@@ -169,6 +211,23 @@ test('choosing a hit inside the body goes to that paragraph and leaves the title
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(open).toHaveBeenCalledWith(['b', 'blk-1']);
   expect(store.getState().focusTitle).toBeUndefined();
+});
+
+test('a search candidate shows the title with its location beside it in small text; the second line is only the matched body line', async () => {
+  const { store, request } = host();
+  await store.loadTree();
+  request.mockImplementation(async (operation: string, input: Record<string, unknown> = {}) => operation === 'search'
+    ? [{ pageId: 'b', blockId: 'blk-1', title: '議事録', text: '段落の文', source: 'body' },
+      { pageId: 'a', title: '企画', text: '企画', source: 'title' }] : []);
+  render(<SearchPalette store={store} open={() => {}} onClose={() => {}} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '段' } });
+  const options = await screen.findAllByRole('option');
+  expect(options).toHaveLength(2);
+  const [body, title] = options;
+  expect(body.querySelector('.wp-search-hit-title strong')?.textContent).toBe('議事録');
+  expect(body.querySelector('.wp-search-hit-line')?.textContent).toBe('段落の文');
+  expect(title.querySelector('.wp-search-hit-title strong')?.textContent).toBe('企画');
+  expect(title.querySelector('.wp-search-hit-line')).toBeNull();
 });
 
 test('a page link is the Plus app address with the workspace for a Plus page, and this window address for a page on this PC', () => {

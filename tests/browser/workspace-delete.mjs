@@ -73,7 +73,7 @@ try {
     server = started.server;
     const base = `http://127.0.0.1:${server.port}/?token=${server.token}`;
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 700 }, colorScheme: theme,
-      locale: 'ja-JP', hasTouch: width === 360, reducedMotion: 'reduce' });
+      locale: 'ja-JP', hasTouch: width === 360, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
     const errors = [];
@@ -196,12 +196,20 @@ try {
       await shot('delete-banner');
       await goto(`#pleiad/pages/${fixture.weekly}`);
       await showList();
-      await list().getByRole('button', { name: 'ゴミ箱' }).click();
-      const trashItem = list().locator('.wp-trash-item', { hasText: '議事録' });
+      const trashOpener = list().getByRole('button', { name: 'ゴミ箱' });
+      await trashOpener.click();
+      // ゴミ箱の一覧は共通の小窓（Popover）。行は アイコン・題・元の場所、右に ↺ と ごみ箱のアイコン（名前つき）
+      const trashPop = page.getByRole('dialog', { name: 'ゴミ箱' });
+      await trashPop.waitFor();
+      const trashItem = trashPop.locator('.wp-trash-item', { hasText: '議事録' });
       await trashItem.waitFor();
+      assert.equal(await trashItem.getByRole('button', { name: '「議事録」を完全に削除' }).getAttribute('title'), '完全に削除');
       await shot('delete-trash-list');
-      await trashItem.getByRole('button', { name: '元に戻す' }).click();
+      await trashItem.getByRole('button', { name: '「議事録」を元に戻す' }).click();
       await trashItem.waitFor({ state: 'detached' });
+      await page.keyboard.press('Escape');                          // Esc で閉じ、フォーカスは「ゴミ箱」の行へ戻る
+      await trashPop.waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes('ゴミ箱') ?? false), true);
       await goto(`#pleiad/pages/${fixture.child}`);            // 戻したページは親の下に居る。開けて題が読めればよい
       await titleIs('議事録');
       await goto(`#pleiad/pages/${fixture.weekly}`);
@@ -226,25 +234,47 @@ try {
       const trashToggle = list().getByRole('button', { name: 'ゴミ箱' });
       if (await trashToggle.getAttribute('aria-expanded') === 'true') await trashToggle.click();   // 開いたままの一覧は読み直されないので、いったん閉じて開き直す
       await trashToggle.click();
-      const trashNamed = name => list().locator('.wp-trash-item').filter({ has: page.locator('.wp-trash-name > span', { hasText: new RegExp(`^${name}$`) }) });
+      const trashList = page.getByRole('dialog', { name: 'ゴミ箱' });
+      const trashNamed = name => trashList.locator('.wp-trash-item').filter({ has: page.locator('b', { hasText: new RegExp(`^${name}$`) }) });
       const parentTrash = trashNamed('公開準備');
       await parentTrash.waitFor();
       await trashNamed('議事録').waitFor();
       plus.state.failOn = { operation: 'purgeTrash', status: 409, body: { version: 1, code: 'conflict', message: 'page_has_children' } };
-      await parentTrash.getByRole('button', { name: '完全に削除' }).click();
-      await page.getByRole('dialog').getByRole('button', { name: '完全に削除' }).click();
+      await parentTrash.getByRole('button', { name: '「公開準備」を完全に削除' }).click();
+      // 確認は同じ小窓の中（別のダイアログは開かない）
+      assert.equal(await page.getByRole('dialog').count(), 1);
+      await trashList.getByText('「公開準備」を完全に削除しますか。元に戻せません。').waitFor();
+      await shot('delete-trash-confirm');
+      await trashList.getByRole('button', { name: '完全に削除', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent
         === 'このページの下に、先にゴミ箱に入れたページがあります。そちらを先に元に戻すか、完全に削除してください。');
       assert.equal(plus.state.failOn, null);
+      // 1 行に収まらない文は … で切らず折り返し、全文が読める（収まる短い知らせは 3e で丸い 1 行のまま）
+      await page.waitForFunction(() => document.querySelector('.file-toast')?.classList.contains('wrap'));
+      assert.equal(await toastText.evaluate(node => node.scrollWidth <= node.clientWidth), true);
       await shot('delete-purge-refused');
       await parentTrash.waitFor();                    // 断られた間は、項目はごみ箱に残る
-      await parentTrash.getByRole('button', { name: '元に戻す' }).click();
+      await parentTrash.getByRole('button', { name: '「公開準備」を元に戻す' }).click();
       await parentTrash.waitFor({ state: 'detached' });
       const childTrash = trashNamed('議事録');
-      await childTrash.getByRole('button', { name: '元に戻す' }).click();
+      await childTrash.getByRole('button', { name: '「議事録」を元に戻す' }).click();
       await childTrash.waitFor({ state: 'detached' });
+      await shot('delete-trash-empty');
+      await page.keyboard.press('Escape');
+      await trashList.waitFor({ state: 'detached' });
       await goto(`#pleiad/pages/${fixture.top}`);
       await titleIs('公開準備');
+
+      // 3e. Ctrl+L: ページの画面で、開いているページのリンクをコピーする（「…」の「リンクをコピー」と同じ知らせ）。
+      //     収まる短い知らせは丸い 1 行のまま（折り返しの印 .wrap が付かない）
+      await hideList();
+      await page.locator('.wp-document').click({ position: { x: 4, y: 4 } }).catch(() => {});
+      await page.keyboard.press('Control+L');
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'リンクをコピーしました');
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), new RegExp(`#pleiad/pages/${fixture.top}$`));
+      assert.equal(await toast.evaluate(box => box.classList.contains('wrap')), false);
+      assert.equal(await toastText.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+      assert.equal(await toast.evaluate(box => parseFloat(getComputedStyle(box).borderRadius) >= box.getBoundingClientRect().height / 2 - 1), true);
 
       // 3a. ページを探す窓: Ctrl+K で開き、打って Enter で開き、Esc で閉じたら元の場所に戻る
       await hideList();
@@ -254,6 +284,19 @@ try {
       await palette.getByRole('searchbox').fill('議事');
       await palette.getByRole('option', { name: /議事録/ }).waitFor();
       await shot('search-palette');
+      // 本文に一致した候補: 題の右に場所（小さく薄く）、2 行目は一致した本文の 1 行だけ
+      // 偽の Plus は本文の検索を持たないので、この 1 回だけ、本文に一致した答え（Plus の search と同じ形）を返す
+      const searchBody = route => route.fulfill({ json: [{ pageId: fixture.weekly, blockId: id(), title: '週次の振り返り', text: '今週の振り返りです。', source: 'body' }] });
+      await page.route('**/workspace-data/search', searchBody);
+      await palette.getByRole('searchbox').fill('今週');
+      const bodyHit = palette.getByRole('option', { name: /週次の振り返り/ }).first();   // 場所ごとに探すので、同じ答えが場所の数だけ並ぶ
+      await bodyHit.waitFor();
+      assert.equal(await bodyHit.locator('.wp-search-hit-line').textContent(), '今週の振り返りです。');
+      await shot('search-palette-body');
+      await page.unroute('**/workspace-data/search', searchBody);
+      await palette.getByRole('searchbox').fill('議事');
+      await palette.getByRole('option', { name: /議事録/ }).waitFor();
+      assert.equal(await palette.getByRole('option', { name: /議事録/ }).locator('.wp-search-hit-line').count(), 0);
       await page.keyboard.press('Escape');
       await palette.waitFor({ state: 'detached' });
       await page.keyboard.press('Control+P');

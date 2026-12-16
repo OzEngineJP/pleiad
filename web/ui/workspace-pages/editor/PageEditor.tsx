@@ -204,10 +204,16 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
 
   useEffect(() => {
     if (row) return;
+    // Ctrl+L copies this page's link (the same as the "…" menu's item), F2 renames it (focuses the title).
     function keys(event: globalThis.KeyboardEvent) {
-      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== 'l') return;
-      event.preventDefault();
-      copyLink();
+      if (event.altKey || event.shiftKey || event.metaKey || isComposingKey(event)) return;
+      if (event.ctrlKey && (event.key.toLowerCase() === 'l' || event.code === 'KeyL')) {
+        event.preventDefault();
+        copyLink();
+      } else if (!event.ctrlKey && event.key === 'F2' && !readOnly && event.target instanceof Element && event.target.closest('.wp-editor')) {
+        event.preventDefault();
+        store.setState({ focusTitle: id });
+      }
     }
     document.addEventListener('keydown', keys);
     return () => document.removeEventListener('keydown', keys);
@@ -774,7 +780,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     : sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
-  return <div className="wp-editor">
+  return <div className={trash ? 'wp-editor in-trash' : 'wp-editor'}>
     {row && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
     {!row && <header className="wp-top">
       {listOpener}
@@ -803,7 +809,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       onRename={readOnly ? undefined : () => store.setState({ focusTitle: id })}
       onCopyLink={copyLink}
       onMove={moveTo ? () => { setMoving(true); setPageMenu(null); } : undefined}
-      moveLabel={moveTo ? t(moveTo === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
+      moveLabel={moveTo ? t(moveTo === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined} moveTo={moveTo}
       onDelete={onDelete && (() => onDelete(id))} />}
     {moving && moveTo && <MoveDialog store={store} pages={[{ ...doc, place }]} to={moveTo} openPlan={openPlan} onClose={() => setMoving(false)} onOpen={next => open([next])} />}
     {!row && <PersonalBanner />}
