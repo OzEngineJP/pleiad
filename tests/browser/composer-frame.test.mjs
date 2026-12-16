@@ -227,6 +227,11 @@ test('タッチ画面で長い入力と作業場所が収まり、一覧から�
     await page.waitForSelector('#closeSidebar:focus');
     await page.waitForSelector('main[inert]');
     expect(await page.locator('#sidebar .grp-add:visible').first().evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+    // 引き出しは 240ms かけて滑り込む。滑り終える前に行の位置を測ると、指を置く点が最終の位置の行の外（左の rail）に落ちる
+    await page.waitForFunction(() => {
+      const side = document.querySelector('#sidebar');
+      return side.getBoundingClientRect().left === 0 && side.getAnimations().length === 0;
+    });
     const draggable = page.locator('#groups [draggable=true]').first();
     const dragBox = await draggable.boundingBox();
     const x = dragBox.x + dragBox.width / 2, y = dragBox.y + dragBox.height / 2;
