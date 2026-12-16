@@ -12,19 +12,19 @@ export const padBottom = (video: boolean) => video ? 64 : PAD;
 export const Z_MIN = .1;
 export const Z_MAX = 8;
 /** 「全体を表示」の倍率。絵は面に収める（画像は 100% より大きくしない）、文書は幅だけ合わせて 100% まで */
-export function fitZ(g: Pick<Geometry, 'W' | 'H' | 'dw' | 'dh'>, picture: boolean, image: boolean, video: boolean) {
+export function fitZ(g: Pick<Geometry, 'W' | 'H' | 'dw' | 'dh'>, picture: boolean, image: boolean, video: boolean, inset = 0) {
   if (!g.dw || !g.dh) return 1;
-  if (picture) return Math.max(.05, Math.min((g.W - PAD * 2) / g.dw, (g.H - PAD - padBottom(video)) / g.dh, image ? 1 : 4));
+  if (picture) return Math.max(.05, Math.min((g.W - PAD * 2) / g.dw, (g.H - inset - PAD - padBottom(video)) / g.dh, image ? 1 : 4));
   return Math.max(.05, Math.min(1, (g.W - PAD * 2) / g.dw));
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
-/** 中身が面より小さければ真ん中（文書の縦は上）、大きければ余白を残して端で止める */
-export function clampPan(g: Geometry, picture: boolean, video: boolean): Geometry {
-  const cw = g.dw * g.z, ch = g.dh * g.z, pb = padBottom(video);
+/** 中身が面より小さければ真ん中（文書の縦は上）、大きければ余白を残して端で止める。inset は面の下を覆う物の高さ */
+export function clampPan(g: Geometry, picture: boolean, video: boolean, inset = 0): Geometry {
+  const cw = g.dw * g.z, ch = g.dh * g.z, pb = padBottom(video), avail = g.H - inset;
   const px = cw <= g.W - PAD * 2 ? (g.W - cw) / 2 : clamp(g.px, g.W - cw - PAD, PAD);
-  const py = ch <= g.H - PAD - pb ? picture ? PAD + (g.H - PAD - pb - ch) / 2 : PAD : clamp(g.py, g.H - pb - ch, PAD);
+  const py = ch <= avail - PAD - pb ? picture ? PAD + (avail - PAD - pb - ch) / 2 : PAD : clamp(g.py, avail - pb - ch, PAD);
   return { ...g, px, py };
 }
 
@@ -42,6 +42,6 @@ export function stepZ(z: number, dir: 1 | -1) {
 }
 
 /** 全体を表示: 倍率を合わせ、まず左上に寄せてから端で止める（大きな文書は左上から始まる） */
-export function fitted(g: Geometry, picture: boolean, image: boolean, video: boolean): Geometry {
-  return clampPan({ ...g, z: fitZ(g, picture, image, video), px: 1e6, py: 1e6, fit: true }, picture, video);
+export function fitted(g: Geometry, picture: boolean, image: boolean, video: boolean, inset = 0): Geometry {
+  return clampPan({ ...g, z: fitZ(g, picture, image, video, inset), px: 1e6, py: 1e6, fit: true }, picture, video, inset);
 }

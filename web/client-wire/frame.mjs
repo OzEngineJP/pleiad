@@ -35,7 +35,7 @@ export function wireFrame() {
   // 予約した送信に紛れる）。札の出入りだけでは下書きを保存しない（字の入力で保存される）。
   // 書けない待ちは disabled ではなく readonly + aria-busy。初めて接続して会話を開くまでは「接続しています…」（その間に書いた字は、開いた会話の下書きで上書きされるため）
   app.conversationRequests = createConversationRequests(app.requestHost);
-  ({ chatComposer: app.chatComposer, chatAttach: app.chatAttach, composerEditor: app.composerEditor, composerWait: app.composerWait, chatEdit: app.chatEdit, chatRecall: app.chatRecall, chatSuggestion: app.chatSuggestion } = app.mainComposer.mountInput());
+  ({ chatComposer: app.chatComposer, chatAttach: app.chatAttach, composerEditor: app.composerEditor, composerWait: app.composerWait, chatEdit: app.chatEdit, chatRecall: app.chatRecall, chatSuggestion: app.chatSuggestion, commentTray: app.commentTray } = app.mainComposer.mountInput());
   // 接続の状態（web/connection-status.mjs）。切れた一行は 1.5 秒続いてから、トークンが古いと分かったら案内に替えて再接続をやめる
   app.connStatus = createClientConnectionStatus({ token: app.token, remote: remoteBridge(window), t,
     present: connectionNotice => app.uiStore.setState({ connectionNotice }),

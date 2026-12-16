@@ -165,12 +165,14 @@ export function createConversationPanels(dependencies) {
     return $('workDialog')?.open && paneKind ? sessionId || null : null;
   }
 
-  /** scope: 呼び手が知っている画像のホスト（チャンネルの面など。web/channels/index.mjs の openImage） */
+  /** scope: 呼び手が知っている画像のホスト（チャンネルの面など。web/channels/index.mjs の openImage）。comments: コメントの道具を出すか（束のあるメインの会話だけで出す） */
   function openLightbox(src, caption, path, origin, scope = null) {
     const target = { path, element: origin ?? null };
     const child = workContext(origin);
     const channel = dependencies.channelsUi.contextForPanel(origin);
     const sessionId = channel?.sessionId ?? child?.sessionId ?? state.current;
+    // コメントの束（CommentTray）はメインの入力欄の会話にしか無い。子の会話・チャンネルのスレッドのプレビューでは道具を出さない
+    const comments = scope?.comments !== false && !child && !channel && sessionId === state.current;
     // ほかのホストの会話の画像は、そのホストの口から読む・保存する（web/host-media.mjs）。
     // 描いた <img> が blob の URL を持つときは、元の URL（data-host-src）から読み直す
     const media = { hostId: origin?.dataset?.mediaHost ?? scope?.hostId ?? channel?.hostId ?? null, sessionId };
@@ -183,7 +185,7 @@ export function createConversationPanels(dependencies) {
       return absolute && !hostMediaTarget(source, media) ? fileDownloadUrl(path, sessionId) : undefined;
     };
     const show = shown => showImageLightbox({
-      src: shown, caption, path, origin, scope: sessionId ?? "", download: downloadOf(shown),
+      src: shown, caption, path, origin, scope: sessionId ?? "", comments, download: downloadOf(shown),
       openPreview: () => panels.openFile({ path, line: null }, origin),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
       reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,

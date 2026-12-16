@@ -88,7 +88,7 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .doc-md .file-preview-document{max-width:none;font-size:15px;line-height:1.75}
 /* コード・ソース: 行は折り返さない（長い行は全体の表示で縮める） */
 .doc-code{width:max-content;min-width:min(680px,var(--pv-avail));padding:14px 0}
-.doc-code .source{overflow:visible;padding:0;font:13px/22px var(--font-mono)}
+.doc-code .source{overflow:visible;margin:0;padding:0;font:13px/22px var(--font-mono)}
 .doc-code .source-line{min-width:0}
 .doc-code .line-number{width:52px;padding-right:14px}
 /* 表 */
@@ -129,17 +129,17 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .pv-video{display:block;max-width:none}
 .pv-over{position:absolute;inset:0;pointer-events:none}
 .pv-over>*{pointer-events:auto}
-.vbar{position:absolute;left:12px;right:12px;bottom:12px;z-index:6;display:flex;align-items:center;gap:10px;height:40px;padding:0 12px 0 6px;border-radius:var(--r-pill);background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);cursor:default}
-.vbar .btn{height:30px}
-.vbar .btn-icon{width:30px;padding:0}
-.vbar .btn:active{background:var(--surface-3);color:var(--ink)}
-.vbar .t{font-size:var(--fs-s);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
-.vtrack{position:relative;flex:1;height:22px;border-radius:var(--r-pill);cursor:pointer;touch-action:none}
-.vtrack::before{content:"";position:absolute;left:0;right:0;top:9px;height:4px;border-radius:var(--r-pill);background:var(--surface-3)}
-.vtrack .fill{position:absolute;left:0;top:9px;height:4px;border-radius:var(--r-pill);background:var(--fill-primary);color:var(--on-fill)}
-.vtrack .head{position:absolute;top:2px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:var(--surface-paper);box-shadow:inset 0 0 0 2px var(--fill-primary)}
-.vtrack:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
-.vbar .pv-rate{min-width:40px;padding:0 6px;font-size:var(--fs-s);font-variant-numeric:tabular-nums}
+.pv-vbar{position:absolute;left:12px;right:12px;bottom:12px;z-index:6;display:flex;align-items:center;gap:10px;height:40px;padding:0 12px 0 6px;border-radius:var(--r-pill);background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);cursor:default}
+.pv-vbar .btn{height:30px}
+.pv-vbar .btn-icon{width:30px;padding:0}
+.pv-vbar .btn:active{background:var(--surface-3);color:var(--ink)}
+.pv-vbar .pv-vt{font-size:var(--fs-s);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pv-vtrack{position:relative;flex:1;height:22px;border-radius:var(--r-pill);cursor:pointer;touch-action:none}
+.pv-vtrack::before{content:"";position:absolute;left:0;right:0;top:9px;height:4px;border-radius:var(--r-pill);background:var(--surface-3)}
+.pv-vtrack .pv-vfill{position:absolute;left:0;top:9px;height:4px;border-radius:var(--r-pill);background:var(--fill-primary);color:var(--on-fill)}
+.pv-vtrack .pv-vhead{position:absolute;top:2px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:var(--surface-paper);box-shadow:inset 0 0 0 2px var(--fill-primary)}
+.pv-vtrack:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+.pv-vbar .pv-rate{min-width:40px;padding:0 6px;font-size:var(--fs-s);font-variant-numeric:tabular-nums}
 .pv[data-kind=video] .toast{bottom:64px}
 /* PDF: ページを縦に重ねる */
 .doc-pdf{display:flex;flex-direction:column;gap:18px;background:transparent;box-shadow:none}
@@ -163,6 +163,97 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .pv-ink :is(.hd-ne,.hd-sw){cursor:nesw-resize}
 .pv-stage.ink-off .pv-ink{visibility:hidden}
 
+/* ---- コメント（モック 03）。札・範囲・欄は拡大しても大きさを変えない（--z で割る） ---- */
+.pv-marks{position:absolute;inset:0;pointer-events:none}
+.pv-stage.ink-off :is(.pv-marks,.pv-vm){visibility:hidden}
+/* 札（点・範囲の番号）。暗い灰色の涙の形に白い縁。中身の明るさと主題に左右されない */
+.pv-pin{position:absolute;width:0;height:0;pointer-events:none;z-index:3}
+.pv-pin-b{position:absolute;left:-13px;top:-31px;width:26px;height:26px;padding:0;border:0;background:transparent;font:inherit;transform-origin:50% 120%;transform:scale(calc(1 / var(--z)));pointer-events:auto;cursor:pointer}
+.pv-pin-b::before{content:"";position:absolute;inset:0;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--surface-console);box-shadow:0 0 0 2px var(--surface-qr),0 2px 6px var(--shadow);transition:box-shadow var(--dur-fast) var(--ease-out)}
+.pv-pin-b b{position:relative;display:grid;place-items:center;height:100%;font-size:var(--fs-s);font-weight:700;color:var(--ink-console);font-variant-numeric:tabular-nums}
+.pv-pin-b:hover::before{box-shadow:0 0 0 2px var(--surface-qr),0 4px 10px var(--shadow)}
+.pv-pin-b:focus-visible{outline:none}
+.pv-pin-b:focus-visible::before,.pv-pin.act .pv-pin-b::before{box-shadow:0 0 0 2px var(--surface-qr),inset 0 0 0 var(--ring-width) var(--line-focus),0 2px 6px var(--shadow)} /* allow-outer-ring: 外は札の白い縁（いつも同じ）。選んだ・フォーカスの輪は内側の青 */
+.pv-pin.drop .pv-pin-b{animation:pv-pin-drop var(--dur) var(--ease-out) both}
+@keyframes pv-pin-drop{from{translate:0 -14px;opacity:0}to{translate:0 0;opacity:1}}
+.pv-stage:is([data-tool=select],[data-tool=comment]):not(.space) .pv-pin-b{cursor:grab}
+.pv-pin-tip{position:absolute;left:calc(18px / var(--z));top:calc(-30px / var(--z));z-index:7;width:max-content;max-width:240px;padding:5px 10px;border-radius:var(--r-s);background:var(--surface-console);color:var(--ink-console);font-size:var(--fs-s);line-height:1.5;transform-origin:0 0;transform:scale(calc(1 / var(--z)));pointer-events:none;white-space:normal;overflow-wrap:anywhere}
+.pv-area{position:absolute;border-radius:6px;pointer-events:none;box-shadow:inset 0 0 0 calc(2px / var(--z)) var(--line-blue),0 0 0 calc(1px / var(--z)) var(--surface-qr)}
+.pv-area.live{box-shadow:inset 0 0 0 calc(2px / var(--z)) var(--line-blue)}
+.pv-stage:not(.space) .pv-area.act{pointer-events:auto;cursor:move}
+.pv-area .pv-hdl{position:absolute;width:12px;height:12px;margin:-6px;border-radius:3px;background:var(--surface-qr);box-shadow:0 0 0 1.5px var(--line-blue);transform:scale(calc(1 / var(--z)));pointer-events:auto}
+.pv-area .pv-hdl[data-h=nw]{left:0;top:0;cursor:nwse-resize}
+.pv-area .pv-hdl[data-h=ne]{right:0;top:0;cursor:nesw-resize}
+.pv-area .pv-hdl[data-h=sw]{left:0;bottom:0;cursor:nesw-resize}
+.pv-area .pv-hdl[data-h=se]{right:0;bottom:0;cursor:nwse-resize}
+/* 行の範囲（コード・原文） */
+.pv-lines-sel{position:absolute;left:0;right:0;background:var(--surface-sel);pointer-events:none;border-radius:4px}
+/* 行の帯は字の下（コードの面を重なりの単位にして、面の地より上・字より下に敷く）。選んでいる帯の引く口は字の上で、塗らずに枠だけ */
+.doc-code{isolation:isolate}
+.doc-code .pv-lines-sel{z-index:-1}
+.pv-lines-grab{position:absolute;left:0;right:0;border-radius:4px;pointer-events:none;box-shadow:inset 0 0 0 1.5px var(--line-blue)}
+.pv-stage:not(.space) .pv-lines-grab{pointer-events:auto;cursor:ns-resize}
+/* 札の横のひとことの欄 */
+.pv-cnote{position:absolute;z-index:8;width:268px;padding:6px;border-radius:var(--r-m);background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);transform-origin:0 0;transform:scale(calc(1 / var(--z)));display:flex;align-items:center;gap:4px;cursor:default;user-select:none;-webkit-user-select:none}
+.pv-cnote input{flex:1;min-width:0;height:32px;padding:0 10px;border:0;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font:inherit;font-size:var(--fs-s);outline:none;user-select:text;-webkit-user-select:text}
+.pv-cnote input::placeholder,.pv-clist input::placeholder{color:var(--ink-weak)}
+.pv-cnote .pv-where{flex:none;padding:0 4px 0 6px;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
+.pv-cnote .btn-icon{flex:none;width:28px;height:28px;padding:0}
+/* 番号の札（欄・一覧・入力欄の上・送った発言で同じ） */
+.pv-tag{flex:none;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:5px;background:var(--surface-console);color:var(--ink-console);font-size:var(--fs-xs);font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+/* 動画の帯の時刻の印。引くと時刻を変える */
+.pv-vtrack .pv-vm{position:absolute;top:-14px;margin-left:-9px;width:18px;height:16px;padding:0;border:0;border-radius:5px;display:grid;place-items:center;font:inherit;font-size:var(--fs-xs);font-weight:700;background:var(--surface-console);color:var(--ink-console);box-shadow:0 0 0 1.5px var(--surface-qr);cursor:ew-resize;touch-action:none}
+.pv-vtrack .pv-vm.act,.pv-vtrack .pv-vm:focus-visible{outline:none;box-shadow:0 0 0 1.5px var(--surface-qr),inset 0 0 0 var(--ring-width) var(--line-focus)} /* allow-outer-ring: 外は印の白い縁（いつも同じ）。輪は内側の青 */
+/* 中身とコメントの一覧を横に並べる */
+.pv-row{position:relative;flex:1;min-height:0;display:flex}
+.pv-row>.pv-stage{flex:1;min-width:0}
+.pv-clist{flex:none;width:272px;display:flex;flex-direction:column;min-height:0;background:var(--surface-paper)}
+.pv-cl-hd{flex:none;display:flex;align-items:center;gap:6px;height:40px;padding:0 4px 0 14px;font-size:var(--fs-s);font-weight:600}
+.pv-cl-hd .pv-cl-gap{flex:1}
+.pv-cl-hd .btn-icon{width:30px;height:30px;padding:0}
+.pv-cl-bd{flex:1;min-height:0;overflow:auto;padding:0 8px 10px;display:flex;flex-direction:column;gap:2px}
+.pv-cl-empty{margin:8px 6px;font-size:var(--fs-s);color:var(--ink-weak)}
+.pv-cl-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px;padding:6px 4px 6px 6px;border-radius:var(--r-m)}
+.pv-cl-row:hover{background:var(--surface-hover)}
+.pv-cl-row.act{background:var(--surface-sel)}
+.pv-cl-go{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 0;border:0;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);font:inherit;font-size:var(--fs-xs);text-align:left;cursor:pointer}
+.pv-cl-go .pv-wh{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-cl-go:hover .pv-wh{color:var(--ink)}
+.pv-cl-row input{grid-column:1;min-width:0;height:30px;padding:0 10px;border:0;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font:inherit;font-size:var(--fs-s);outline:none}
+.pv-cl-row.act input,.pv-cl-row:hover input{background:var(--surface-paper)}
+.pv-cl-del{grid-column:2;grid-row:1 / span 2;align-self:center;width:28px;height:28px;padding:0}
+:is(.pv-cnote input,.pv-cl-row input,.pv-cl-go):focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+@media (max-width:700px){.pv-clist{width:220px}}
+/* 狭い幅（見出しの畳み 3 と同じ境目）: 一覧は面の下から出るシート。本文の幅は変えず、覆われた分は送りで見る */
+.pv-clist.pv-sheet{position:absolute;left:0;right:0;bottom:0;z-index:9;width:auto;height:50%;overflow:hidden;border-radius:var(--r-l) var(--r-l) 0 0;box-shadow:0 -8px 28px var(--shadow)}
+
+/* ---- 入力欄の上の送るコメント（CommentTray.tsx）と、送った発言のカード（web/user-message.mjs）。モック 03 ---- */
+.pv-c-tray:empty{display:none}
+.pv-c-atoms{display:flex;flex-direction:column;padding:4px 4px 0}
+.pv-c-atom{display:flex;gap:10px;margin:2px 0 6px;padding:6px;border-radius:var(--r-m);background:var(--surface-paper);max-width:560px;min-width:0}
+.pv-c-atom .pv-th{flex:none;display:flex;align-items:center;justify-content:center;width:88px;height:56px;padding:0;border:0;border-radius:var(--r-s);background:var(--surface-2);overflow:hidden;cursor:pointer}
+.pv-c-atom .pv-pic{position:relative;line-height:0;color:var(--ink-weak)}
+.pv-c-atom .pv-pic img{display:block;max-width:88px;max-height:56px}
+.pv-c-atom .pv-bd{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pv-c-atom .pv-hd{display:flex;align-items:center;gap:6px;min-width:0;font-size:var(--fs-s);font-weight:600}
+.pv-c-atom .pv-hd svg.pv-i{color:var(--ink-weak)}
+.pv-c-atom .pv-hd span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-c-atom .pv-x{flex:none;margin-left:auto;width:24px;height:24px;padding:0}
+.pv-c-row{display:flex;align-items:baseline;gap:8px;min-width:0;padding:1px 4px;border-radius:var(--r-s);font-size:var(--fs-s);line-height:1.6}
+.pv-c-atom .pv-c-row{cursor:pointer}
+.pv-c-atom .pv-c-row:hover{background:var(--surface-hover)}
+.pv-c-atom .pv-c-row:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+.pv-c-row .pv-tx{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-c-row .pv-tx.pv-tx-none{color:var(--ink-weak)}
+.pv-c-row .pv-wh{flex:none;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
+/* 縮み絵の上の札と範囲（中身の割合で置く） */
+.pv-mini-pin{position:absolute;transform:translate(-50%,-50%)}
+.pv-mini-area{position:absolute;border-radius:2px;box-shadow:inset 0 0 0 1.5px var(--line-blue),0 0 0 1px var(--surface-qr)}
+.pv-sent-c{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding:6px;border-radius:var(--r-m);background:var(--surface-paper);white-space:normal}
+.pv-sent-c .pv-hd{display:flex;min-width:0;font-size:var(--fs-s);font-weight:600}
+.pv-sent-c .pv-hd span{min-width:0;overflow-wrap:anywhere}
+@media (max-width:700px){.pv-c-atom{max-width:100%}}
+
 /* ---- 押したときの小さな知らせ ---- */
 .pv .toast{position:absolute;left:50%;bottom:16px;z-index:6;margin:0;transform:translate(-50%,8px);opacity:0;pointer-events:none;padding:7px 14px;border-radius:var(--r-pill);background:var(--surface-console);color:var(--ink-console);font-size:var(--fs-s);white-space:nowrap;transition:opacity var(--dur) var(--ease-out),transform var(--dur) var(--ease-out)}
 .pv .toast.show{opacity:1;transform:translate(-50%,0)}
@@ -176,4 +267,4 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .pv-modal>.shared-dialog-content{height:100%;display:flex;flex-direction:column;overflow:hidden}
 .pv[data-where=modal]{flex:1;min-height:0}
 
-@media (prefers-reduced-motion:reduce){.pv-world.anim,.pv .toast{transition:none}.pv-copy.done svg.ok{animation:none}}
+@media (prefers-reduced-motion:reduce){.pv-world.anim,.pv .toast,.pv-pin-b::before{transition:none}.pv-copy.done svg.ok,.pv-pin.drop .pv-pin-b{animation:none}}

@@ -16,6 +16,7 @@ import { mountFold } from './fold.mjs';
 import { pendingImageHtml, hydrateFrames } from './attachment-frame.mjs';
 import { isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl } from './present-lazy.mjs';
 import { setHostHtml } from './md-decorations.mjs';
+import { parseCommentBlock } from './comment-text.mjs';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
@@ -134,6 +135,27 @@ export function foldIndex(units, limit = FOLD_LINES) {
 const unitHtml = u => (u.kind === 'md' ? u.html : `<div class="msg-atts">${u.items.map(attachmentHtml).join('')}</div>`);
 
 /**
+ * 送った発言の末尾のコメントの塊（web/comment-text.mjs）を、ファイルごとのカードにする（モック 03 の .pv-sent-c）。
+ * 見出しはファイルリンク（押すと右パネルで開く。今までのファイルリンクの委譲）。行は番号・ひとこと・短い位置
+ */
+export function sentCommentsHtml(comments) {
+  const groups = new Map();
+  for (const c of comments) groups.set(c.path, [...(groups.get(c.path) ?? []), c]);
+  const label = esc(t('preview.comment.sent'));
+  return [...groups].map(([path, rows]) => {
+    const ref = path ? fileReference(path) : null;
+    const name = esc(path ? baseName(path) : label);
+    const head = ref
+      ? `<a class="md-link file-link" href="/local-file?path=${encodeURIComponent(ref.path)}" data-file-path="${esc(ref.path)}" title="${esc(path)}"><span>${name}</span></a>`
+      : `<span>${name}</span>`;
+    const items = rows.map(c => `<div class="pv-c-row"><span class="pv-tag">${esc(c.n)}</span>` +
+      (c.text ? `<span class="pv-tx">${esc(c.text)}</span>` : `<span class="pv-tx pv-tx-none">${esc(t('preview.comment.noText'))}</span>`) +
+      `<span class="pv-wh">${esc(c.where)}</span></div>`).join('');
+    return `<div class="pv-sent-c" role="group" aria-label="${label}"><div class="pv-hd">${head}</div>${items}</div>`;
+  }).join('');
+}
+
+/**
  * 自分の発言の本文を HTML にする。
  * @param {string} text 送った本文（原文）
  * @param {object[]} presents この発言に結び付いた human の present
@@ -144,13 +166,16 @@ const unitHtml = u => (u.kind === 'md' ? u.html : `<div class="msg-atts">${u.ite
  */
 export function userBodyHtml(text, presents = [], { markdown = true, refs = false, fold = true } = {}) {
   if (!markdown) return { html: plainTextHtml(text), attachments: 0, placed: 0, folded: false };
-  const segments = placeAttachments(text, presents);
+  const sent = parseCommentBlock(text);
+  const segments = placeAttachments(sent.text, presents);
   const units = bodyUnits(segments, refs === 'names' ? refs : refs && (refs instanceof Set ? refs : new Set()));
   // fold: false は吹き出しの 8 行の畳みを使わない（引用カードは共通の畳み web/fold.mjs に全体を任せる）
   const cut = fold ? foldIndex(units) : -1;
   const shown = cut < 0 ? units : units.slice(0, cut);
+  // コメントのカードは本文の後ろ。畳むときは畳む側の末尾（畳みの部品は .fold-rest のすぐ後ろに付く）
+  const cards = sent.comments.length ? sentCommentsHtml(sent.comments) : '';
   let html = shown.map(unitHtml).join('');
-  if (cut >= 0) html += `<div class="fold-rest">${units.slice(cut).map(unitHtml).join('')}</div>`;
+  html += cut >= 0 ? `<div class="fold-rest">${units.slice(cut).map(unitHtml).join('')}${cards}</div>` : cards;
   const attachments = segments.filter(s => s.type === 'attachment');
   return { html, attachments: attachments.length, placed: attachments.filter(s => !s.trailing).length, folded: cut >= 0 };
 }

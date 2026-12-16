@@ -774,6 +774,8 @@ export function createBrowserUnify(deps = {}) {
     if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
     if (!tab?.local) { local = null; chrome()?.mountPage?.(null); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）
+    // メインの会話が替わると、同じ枠でもコメントの道具を出してよいかが変わる（変わったときだけ知らせる）
+    if (entry && entry.sentComments !== (entry.sessionId === currentSession())) sendEnv(entry);
     if (!entry) {
       const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
       frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
@@ -827,9 +829,15 @@ export function createBrowserUnify(deps = {}) {
       failed: entry.failed === true && entry.tab.mode !== 'chrome' });
   }
   let pageEnv = null;
+  /** 端末内のページへ配色・言語と、コメントの道具を出してよいか（束のあるメインの会話のページだけ）を渡す */
+  function sendEnv(entry) {
+    const comments = entry.sessionId === currentSession();
+    entry.sentComments = comments;
+    entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments } }, new URL(entry.url).origin);
+  }
   function followLocal(entry) {
     const tab = entry.tab;
-    if (pageEnv) entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:pageEnv }, new URL(entry.url).origin);
+    sendEnv(entry);
     entry.frame.contentWindow?.postMessage({ type:'pleiad:page-activity-init' }, new URL(entry.url).origin);
     try {
       const win = entry.frame.contentWindow, at = new URL(win.location.href);
@@ -884,6 +892,8 @@ export function createBrowserUnify(deps = {}) {
   async function localRequest(event) {
     const entry = [...frames.values()].find(item => event.source === item.frame.contentWindow);
     if (!entry || event.origin !== new URL(entry.url).origin) return;
+    // 中の橋は動的に読まれるので、load のときの pleiad:env を受け取れないことがある。聞けるようになってから頼みに来たら、今の内容で送り直す
+    if (event.data?.type === 'pleiad:env-wanted') { sendEnv(entry); return; }
     if (event.data?.type === 'pleiad:page-state' && event.origin === location.origin) {
       // 端末内のページが描き始め・描き終え・失敗を知らせる（読み込み線と骨組みの出し入れ）
       const state = event.data.state;
@@ -1185,7 +1195,7 @@ export function createBrowserUnify(deps = {}) {
       attach(); if (!deps.sessionWatchOwnedByConversation && currentSession()) operations.watchSession({ sessionId:currentSession() }).catch(failed);
     },
     /** 配色が変わった（端末内のページにも渡す） */
-    envChanged(env) { pageEnv = env; for (const entry of frames.values()) entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env }, new URL(entry.url).origin); },
+    envChanged(env) { pageEnv = env; for (const entry of frames.values()) sendEnv(entry); },
     onEvent(event) {
       if (['page:moved', 'page:changed'].includes(event.type)) {
         // 端末内のページ: ページの port が替わったことを openInput が知るように持ち、隔離の origin の URL はページの一覧が張り直す。
