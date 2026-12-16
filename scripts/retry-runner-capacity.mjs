@@ -58,13 +58,19 @@ function failureMessages(annotations) {
     .map((item) => oneLine(item.message));
 }
 
-/** GitHub が「hosted runner を確保できなかった」と付けた failure annotation を持つ job だけを実行機不足と見なす。 */
+/**
+ * GitHub が「hosted runner を確保できなかった」と付けた failure annotation だけを持つ job を実行機不足と見なす。
+ * 同じ job に手動の中止（The run was canceled by @…）やほかの failure が併記されたときは、実行機不足と見なさない
+ * （人の中止や本物の失敗を自動でやり直さないため）。notice など failure 以外の level は見ない。
+ */
 export function isRunnerCapacityJob(job, annotations) {
+  const failures = failureMessages(annotations);
   return job?.conclusion === 'cancelled'
     && (job.runner_name ?? '') === ''
     && Array.isArray(job.steps)
     && job.steps.length === 0
-    && failureMessages(annotations).includes(RUNNER_ACQUISITION_MESSAGE);
+    && failures.length > 0
+    && failures.every((message) => message === RUNNER_ACQUISITION_MESSAGE);
 }
 
 function userCancelled(annotations) {

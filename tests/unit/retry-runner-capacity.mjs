@@ -94,6 +94,25 @@ export default async function (t) {
       && isRunnerCapacityJob(job({ runner_name: 'GitHub Actions 1' }), [capacityAnnotation()]) === false
       && isRunnerCapacityJob(job({ steps: [{ name: 'x' }] }), [capacityAnnotation()]) === false
       && isRunnerCapacityJob(job({ conclusion: 'failure' }), [capacityAnnotation()]) === false);
+    t.ok('同じ job に手動の中止・ほかの failure が併記されたら実行機不足と見なさない（notice は見ない）',
+      isRunnerCapacityJob(job(), [capacityAnnotation(), annotation('The run was canceled by @x.')]) === false
+      && isRunnerCapacityJob(job(), [capacityAnnotation(), annotation('Process completed with exit code 1.')]) === false
+      && isRunnerCapacityJob(job(), [capacityAnnotation(), annotation('notice only', 'notice')]) === true
+      && isRunnerCapacityJob(job(), []) === false);
+  }
+
+  // ---- 同じ job に実行機不足と別の failure が併記: やり直さない
+  for (const [label, extra, why] of [
+    ['手動の中止', annotation('The run was canceled by @x.'), 'cancelled-by-user'],
+    ['ほかの failure', annotation('Process completed with exit code 1.'), 'cancelled-without-runner-acquisition-annotation'],
+  ]) {
+    const arm = job();
+    const api = fakeApi({ jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation(), extra]]]) });
+    const result = await invoke(api);
+    t.ok(`実行機不足に ${label} が併記された job はやり直さない`,
+      result.outcome === 'skipped' && result.reason === 'no-runner-capacity-failure'
+      && result.genuineJobs.length === 1 && result.genuineJobs[0].why === why && api.posts.length === 0,
+      JSON.stringify({ result, posts: api.posts }));
   }
 
   // ---- 実行機不足だけ: やり直す
@@ -256,8 +275,25 @@ export default async function (t) {
     t.ok('起こした run の payload と github.token だけを渡す',
       step?.env?.WORKFLOW_RUN_JSON === '${{ toJSON(github.event.workflow_run) }}' && step?.env?.GH_TOKEN === '${{ github.token }}' && !('secrets' in (wf.jobs[jobId] ?? {})),
       JSON.stringify(step?.env));
-    t.ok('配布 workflow は triggering_actor に依存しない（やり直しでも権限は最初の actor）',
-      !fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release.yml'), 'utf8').includes('triggering_actor'));
+    // コメントは見ず、parse した job と step の if・environment・env の式だけを見る。
+    const release = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release.yml'), 'utf8'));
+    const expressions = [];
+    for (const [id, j] of Object.entries(release.jobs ?? {})) {
+      for (const [key, value] of [['if', j.if], ['environment', j.environment], ['env', j.env]]) {
+        if (value !== undefined) expressions.push([`${id}.${key}`, JSON.stringify(value)]);
+      }
+      for (const [index, s] of (j.steps ?? []).entries()) {
+        for (const [key, value] of [['if', s.if], ['env', s.env]]) {
+          if (value !== undefined) expressions.push([`${id}.steps[${index}].${key}`, JSON.stringify(value)]);
+        }
+      }
+    }
+    t.ok('配布 workflow の if・environment・env は triggering_actor に依存しない（やり直しでも権限は最初の actor）',
+      expressions.length > 0 && expressions.every(([, text]) => !text.includes('triggering_actor')),
+      JSON.stringify(expressions.filter(([, text]) => text.includes('triggering_actor')).map(([where]) => where)));
+    t.ok('plan の if は github.actor で認可する（再実行しても最初に起こした人のまま）',
+      typeof release.jobs.plan?.if === 'string' && release.jobs.plan.if.includes('github.actor'),
+      String(release.jobs.plan?.if));
   }
 
   // ---- API の小さな部品
