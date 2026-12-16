@@ -55,7 +55,7 @@ export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kin
   // account は backend と一緒に書き、子の登録アカウントを固定する（pleiad_usage の account の値）
   // endpoint は子を互換の接続先（pleiad_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
   // pleiad_usage の host は、別の PC（ホスト）の接続先・使用枠を読む（host の出し分けは pleiad_delegate と同じ）
-  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,
+  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, account: str, endpoint: str,
     ...(hosts.length || managed ? { host: str } : {}) }, ['kind', 'task']),
   tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
   tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
