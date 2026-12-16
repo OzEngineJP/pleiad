@@ -136,6 +136,20 @@ export default async function (t) {
   const failing = createListRowsEnsure({ remember() {}, partial: () => true, has: () => false, refresh: async () => { throw new Error('offline'); } });
   t.ok('読み直しに失敗しても false で戻る（開く・通知は先へ進む）', await failing(['x']) === false);
 
+  const gate = Promise.withResolvers();
+  let requests = 0, opened = false;
+  const loadOrigin = createListRowsEnsure({
+    remember() {}, partial: () => true, has: () => false,
+    refresh: () => { requests++; return gate.promise; },
+  });
+  const label = loadOrigin(['origin']);
+  const click = loadOrigin(['origin']).then(() => { opened = true; });
+  await Promise.resolve();
+  t.ok('ToDo の作成元の名前を読み込み中に押したら、同じ読み込みを待つ', !opened && requests === 1);
+  gate.resolve();
+  await Promise.all([label, click]);
+  t.ok('行が届いたら再取得せずに移動できる', opened && requests === 1);
+
   // ---- 手元の一覧に添える keep（localListKeep。web/client-wire/lists.mjs）: ほかのホストの会話の id は手元へ送らない
   const router = createHostRouter({ localHostId: () => 'pcownzzzzzzzzzzzzzzbtakwzl', localRequestHost: async () => ({}), hostConnections: {} });
   router.setCurrent('pcotherzzzzzzzzzzzz4kwj5hs', 'remote-current');
