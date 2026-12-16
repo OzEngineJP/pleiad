@@ -349,6 +349,7 @@ export default async function (t) {
     t.ok('始める判定は main の push・全統合試験の終了・短い cron で起き、job の中で待たず、試験は流さない',
       JSON.stringify(gate.on.push) === JSON.stringify({ branches: ['main'] })
       && JSON.stringify(gate.on.workflow_run) === JSON.stringify({ workflows: ['Main integration'], types: ['completed'] })
+      && gate.on.workflow_dispatch?.inputs?.after_run?.required === false
       && gate.on.schedule.length === 1 && /^\*\/(5|10|15) \* \* \* \*$/.test(gate.on.schedule[0].cron)
       && !/sleep|wait/i.test(JSON.stringify(decide.steps.map(s => s.run ?? '')))
       && !decide.steps.some(s => /uses: .*test\.yml/.test(JSON.stringify(s))) && !('uses' in decide)
@@ -357,6 +358,7 @@ export default async function (t) {
     t.ok('判定の job は actions: write と contents: read だけで、間隔は変数 PLEIAD_MAIN_INTEGRATION_INTERVAL_MINUTES（未設定は scripts の既定 30 分）から読み、dispatch は決めた 40 桁の sha で main に対して行う',
       JSON.stringify(decide.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
       && decideStep?.env?.INTERVAL_MINUTES === '${{ vars.PLEIAD_MAIN_INTEGRATION_INTERVAL_MINUTES }}'
+      && decideStep.env.AFTER_RUN_ID === '${{ inputs.after_run }}'
       && decideStep.run === 'node scripts/main-integration.mjs decide --repo "$GITHUB_REPOSITORY"'
       && startStep?.if === "steps.decide.outputs.start == 'true'" && startStep.env?.MAIN_SHA === '${{ steps.decide.outputs.sha }}'
       && /--ref main -f "sha=\$MAIN_SHA"/.test(startStep.run) && !JSON.stringify(gate).includes('secrets.'),
@@ -390,8 +392,16 @@ export default async function (t) {
       && JSON.stringify(beta.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
       && beta.steps.length === 1 && /gh workflow run evaluation-release\.yml --repo "\$GITHUB_REPOSITORY" --ref main -f "sha=\$GREEN_SHA"/.test(beta.steps[0].run)
       && beta.steps[0].env?.GH_TOKEN === '${{ github.token }}'
-      && Object.entries(main.jobs).filter(([, j]) => JSON.stringify(j.permissions ?? {}).includes('write')).map(([id]) => id).join() === 'start-beta',
+      && Object.entries(main.jobs).filter(([, j]) => JSON.stringify(j.permissions ?? {}).includes('write')).map(([id]) => id).join() === 'start-beta,rearm',
     JSON.stringify(beta));
+    const rearm = main.jobs.rearm;
+    t.ok('最後の job rearm は、結果によらず（取り消しを除く）全ての job の後に、自分の run の id を付けて gate を GITHUB_TOKEN で main に対して起こす（gate の workflow_run には頼らない）',
+      JSON.stringify(rearm?.needs) === JSON.stringify(Object.keys(main.jobs).filter(id => id !== 'rearm'))
+      && rearm.if === '${{ !cancelled() }}'
+      && JSON.stringify(rearm.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
+      && rearm.steps.length === 1 && rearm.steps[0].env?.GH_TOKEN === '${{ github.token }}'
+      && rearm.steps[0].run === 'gh workflow run main-integration-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f "after_run=$GITHUB_RUN_ID"'
+      && Object.keys(main.jobs).at(-1) === 'rearm', JSON.stringify(rearm));
     const mainUses = Object.values(main.jobs).flatMap(j => (j.steps ?? []).map(s => s.uses).filter(Boolean));
     t.ok('Main integration が使う action は commit の SHA で固定', mainUses.length > 0 && mainUses.every(u => /@[0-9a-f]{40}$/.test(u)), mainUses.join(' | '));
     const release = parse(await fs.readFile(path.join(ROOT, '.github/workflows/evaluation-release.yml'), 'utf8'));

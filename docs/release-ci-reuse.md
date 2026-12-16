@@ -4,7 +4,7 @@
 
 ## main の全統合試験
 
-- main に入った後、`Main integration gate`（push・`*/15` の cron・`Main integration` の完了で起動する軽い判定）が、main の先端の全統合試験（`Main integration`）を 1 本ずつ起こす。走っている間に入った変更は次の 1 本にまとまる。
+- main に入った後、`Main integration gate`（main への push・`*/15` の cron・`Main integration` の最後の job が結果によらず起こす dispatch で起動する軽い判定）が、main の先端の全統合試験（`Main integration`）を 1 本ずつ起こす。走っている間に入った変更は次の 1 本にまとまる。
 - 始める間隔は最短 30 分。変数 `PLEIAD_MAIN_INTEGRATION_INTERVAL_MINUTES` で変える（0 で間隔なし）。待ちは job の中で sleep せず、次の判定に任せる。
 - 赤になったら、その run のまとめに、前に緑だった版の後に入った PR（番号・題）を原因の候補として書く。
 - 緑の版は `verified` job が成功した `Main integration` の実行で決まる。先行版は main の最新の緑の版からだけ出し、公開では試験を流し直さずこの結果を使う。出荷物に変更があれば自動で起動する（止めるのは `PLEIAD_AUTO_BETA=off`）。
