@@ -132,6 +132,7 @@ export const delegationOps = [
       cwd: z.string().optional().describe(D('delegate', 'cwd')),
       model: z.string().optional().describe(D('delegate', 'model')),
       effort: z.string().optional().describe(D('delegate', 'effort')),
+      difficulty: z.enum(['low', 'mid', 'high']).optional().describe(D('delegate', 'difficulty')),
       isolate: z.boolean().optional().describe(D('delegate', 'isolate')),
       host: z.string().max(200).optional().describe(D('delegate', 'host')),
       account: z.string().max(200).optional().describe(D('delegate', 'account')),

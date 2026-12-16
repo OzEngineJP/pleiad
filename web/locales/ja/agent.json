@@ -613,6 +613,8 @@
     "kindRequired": "kind を次のどれかで指定してください。\n{{kinds}}",
     "backendRequired": "委譲先の自動選択が無効になっています。backend（{{backends}}）を指定してください。",
     "pinOnly": "model と effort は backend を指定したときだけ使えます。自動で選ばせるなら model と effort を省いてください。",
+    "difficultyAutoOnly": "difficulty は委譲先を自動で選ばせるときだけ使えます。backend や endpoint を指定するなら difficulty を省いてください。",
+    "difficultyInvalid": "difficulty は low・mid・high のどれかで指定してください。",
     "accountPinOnly": "account は backend と一緒に指定したときだけ使えます。自動で選ばせるなら account を省いてください。",
     "accountClaudeOnly": "エージェント {{backend}} は接続先の選択に対応していません。account を省いてください。",
     "exhausted": "自動選択で利用できる委譲先がありません（種類 {{kind}}、難しさ {{difficulty}}、後回しの線 {{avoidPercent}}%）。利用できなかった候補と理由:\n{{skipped}}",
@@ -1688,7 +1690,7 @@
         "taskId": "タスクの id。",
         "offset": "結果の読み始めの位置（前の返り値の nextOffset）。"
       },
-      "delegate": { "summary": "子の会話へ仕事を委譲する。", "kind": "仕事の種類。", "task": "子への依頼。", "title": "タスク一覧と子の会話に表示する名前。", "backend": "委譲先のエージェント。", "context": "子へ渡す背景情報。", "cwd": "作業場所。", "model": "委譲先のモデル。", "effort": "推論の強さ。", "isolate": "true にすると、利用可能な Git リポジトリでは子専用の worktree とブランチを作る。false または省略時は現在の作業場所を使う。", "host": "任せ先のホスト（リモートでつないだ別の PC の Pleiad）の名前。省けばこの PC。", "account": "子を走らせる接続先（pleiad_usage の account の値。接続先を登録できるエージェントだけ。host と一緒なら、そのホストの接続先として確かめる）。", "endpoint": "子を走らせる互換の接続先（pleiad_usage の endpoints の id か name。account とは一緒に書けない）。" },
+      "delegate": { "summary": "子の会話へ仕事を委譲する。", "kind": "仕事の種類。", "task": "子への依頼。", "title": "タスク一覧と子の会話に表示する名前。", "backend": "委譲先のエージェント。", "context": "子へ渡す背景情報。", "cwd": "作業場所。", "model": "委譲先のモデル。", "effort": "推論の強さ。", "difficulty": "仕事の難しさ（low・mid・high）。書くと判定の外部モデルを使わず、この値で委譲先のレベルを選ぶ。省くと判定役が決める。backend を指定するときは書けない。", "isolate": "true にすると、利用可能な Git リポジトリでは子専用の worktree とブランチを作る。false または省略時は現在の作業場所を使う。", "host": "任せ先のホスト（リモートでつないだ別の PC の Pleiad）の名前。省けばこの PC。", "account": "子を走らせる接続先（pleiad_usage の account の値。接続先を登録できるエージェントだけ。host と一緒なら、そのホストの接続先として確かめる）。", "endpoint": "子を走らせる互換の接続先（pleiad_usage の endpoints の id か name。account とは一緒に書けない）。" },
       "taskStatus": { "summary": "自分が委譲した子の状態と結果を読む。", "taskId": "子のタスク id。", "offset": "結果の読み始めの位置。" },
       "taskWait": { "summary": "自分が委譲した子を最大 30 秒待つ。", "taskId": "子のタスク id。", "seconds": "待つ秒数（最大 30）。" },
       "taskSend": { "summary": "自分が委譲した子へ追加の指示を送る。子のエージェント・モデル・思考の強さも替えられる。", "taskId": "子のタスク id。", "message": "追加の指示。設定だけ替えるなら省ける。",
