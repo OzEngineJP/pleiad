@@ -422,7 +422,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       // held: 保持役の子に付け直した外部 MCP の id（起こし直していない。状態が残っている）
       const heldIds = [...binding.leases].filter(([, lease]) => lease?.held).map(([id]) => id);
       // sections: prompt の内訳（Pleiad が足した文の量を数える。core/instruction-amount.mjs）
-      // partial: 読めないファイルがあって、この回の prompt は一部が欠けている（Claude はこの回のシステムプロンプトを会話に記録させない）
+      // partial: 読めないファイルがあって、この回の prompt は一部が欠けている（会話の最初の prompt は固定され、次に読めた分は末尾の知らせで渡る。core/prompt-freeze.mjs）
       // markUnstopped: 止めるはずだった自分の MCP（mcp.suppress）を、起動のときに止められなかった（写しの置き場のリンクを作れなかった）。
       // その行を「自分の側を使う」に戻し、鍵の理由 'nolinks' を付ける（右パネルが、off なのにつながっていることと、その理由を出す）
       const markUnstopped = async (names = []) => {
