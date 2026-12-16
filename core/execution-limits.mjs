@@ -128,11 +128,11 @@ export const NIGHTLY_TIER_CHANGES = limit('NIGHTLY_TIER_CHANGES', 20, {
 
 /** 1 つの会話が同時に持てる、動いている（待ち・実行・停止中）子の数 */
 export const MAX_ACTIVE_CHILDREN = limit('MAX_ACTIVE_CHILDREN', 400, {
-  protects: '1 つの会話から子が止まらずに作られ続け、端末とアカウントの枠を使い切らないこと', // i18n-ignore: 台帳の説明（開発者向け。画面には出ない）
+  protects: '1 つの会話から子が止まらずに作られ続け、端末とアカウントの枠を使い切らないこと',
   shown: false, lastResort: true,
 });
 /** 委譲の深さ（会話から数えた子・孫・ひ孫の段数）。子の深さは 1 */
 export const MAX_DELEGATION_DEPTH = limit('MAX_DELEGATION_DEPTH', 8, {
-  protects: '子が子を作る鎖が止まらずに伸び続けないこと', // i18n-ignore: 台帳の説明（開発者向け。画面には出ない）
+  protects: '子が子を作る鎖が止まらずに伸び続けないこと',
   shown: false, lastResort: true,
 });
