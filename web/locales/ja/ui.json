@@ -3748,6 +3748,7 @@
         "updateRequired": "アップデートが必要です",
         "error": "つながりません",
         "noTransport": "ここからはまだ使えません",
+        "reapproveTip": "もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます",
         "notInWorkspace": "このワークスペースにつないでいません",
         "pcNotAllowed": "この組織は個人の PC の利用を許可していません"
       }
