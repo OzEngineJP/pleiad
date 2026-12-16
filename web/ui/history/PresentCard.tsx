@@ -170,12 +170,13 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const label = kind === 'html' ? 'HTML' : t(`timeline.present.kind.${kind}`);
   const visualization = kind === 'visualization' && !event.error && !event.truncated;
   const body = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {
     const node = body.current;
     if (!visualization || !contentUrl || !node) return;
     const measure = () => {
       const key = JSON.stringify([scope.hostId, contentUrl, node.clientWidth]);
-      const frame = node.querySelector<HTMLElement>('.visualize-frame');
+      const frame = frameRef.current;
       if (!frame?.style.height) {
         node.style.setProperty('--measured-height', (measuredHeights.get(key) ?? 150) + 'px');
       } else if (frame.offsetHeight) {
@@ -213,7 +214,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
           : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
             loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
             : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
-              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame content={content} title={event.caption} conversation bundle={event.bundle} />} />
+              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame frameRef={frameRef} content={content} title={event.caption} conversation bundle={event.bundle} />} />
               {notice && <p className="present-note">{notice}</p>}
             </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <div style={{ display: 'contents' }}
               ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />}

@@ -79,7 +79,9 @@ export function createHistoryPane(hooks) {
    * 見ている位置の基準の発言。点で当てると、列（.thread の max-width）より #log が広い窓で列の外に落ちるので、行の並びから探す。
    * rows は上から並んだ全部の発言の行（省くと今の #thread から集める）
    */
-  const historyAnchor = (rows = thread.querySelectorAll(':scope > .mw')) => historyAnchorOf(log, rows);
+  const historyRows = () => thread.querySelectorAll(':scope > .mw');
+  const messageRows = () => [...historyRows()].filter(row => row.dataset.key?.startsWith('m:'));
+  const historyAnchor = (rows = historyRows()) => historyAnchorOf(log, rows);
 
   /**
    * 履歴の発言の実寸を、見えている所の近くだけ確定する（web/history-heights.mjs）。
@@ -462,7 +464,7 @@ export function createHistoryPane(hooks) {
   function position() {
     if (!next && atBottom()) return null;
     const top = log.getBoundingClientRect().top;
-    const row = [...thread.querySelectorAll('.mw[data-key^="m:"]')].find(r => r.getBoundingClientRect().bottom > top);
+    const row = messageRows().find(r => r.getBoundingClientRect().bottom > top);
     if (!row) return null;
     const m = messages[Number(row.dataset.key.slice(2)) - base];
     return m?.uuid ? { uuid: m.uuid, at: m.at, offset: row.getBoundingClientRect().top - log.getBoundingClientRect().top } : null;
@@ -580,7 +582,7 @@ export function createHistoryPane(hooks) {
       }
       return;
     }
-    const rows = thread.querySelectorAll(':scope > .mw[data-key^="m:"]');
+    const rows = messageRows();
     const first = rows[0]?.getBoundingClientRect(), last = rows[rows.length - 1]?.getBoundingClientRect();
     if (first && !first.height && !log.scrollHeight) return;
     const average = Math.max(40, first && last ? (last.bottom - first.top) / rows.length : 150);
