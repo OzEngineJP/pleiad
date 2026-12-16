@@ -1,3 +1,4 @@
+import { screenCount } from './history-page.mjs';
 import { remoteBridge } from './shell-bridge.mjs';
 import { compactNumber } from "./context-strip.mjs";
 import { meterLine } from "./context-limit.mjs";
@@ -67,9 +68,10 @@ export function createWorkDetail({
   async function read(owner, full, generation) {
     const { item, kind, remote } = owner;
     if (kind === 'child') {
+      const tail = screenCount(owner.slots.history?.clientHeight);
       const readTail = loadHistory
-        ? loadHistory({ sessionId: item.childId, live: true }, null, { window: true, bulk: true })
-        : readChild(item.childId, { window: true, bulk: true });
+        ? loadHistory({ sessionId: item.childId, live: true, exact: true, tail }, null, { window: true, bulk: true })
+        : readChild(item.childId, { window: true, bulk: true, tail, exact: true });
       const [data, details] = await Promise.all([readTail, operations.instructions(item.taskId)]);
       return { ...data, instructions: details.instructions ?? [] };
     }
@@ -474,7 +476,13 @@ export function createClientWorkDetail(dependencies) {
     dependencies.bg.press = null;
     if (!item) return;
     dependencies.bg.view.probe = openProbe(dependencies.bg.view, press);
-    if (item.source === 'task' && item.childId && !item.host) dependencies.refreshOutbox(item.childId).then(() => dependencies.workComposer?.paintOutbox()).catch(() => {});
+    if (item.source === 'task' && item.childId && !item.host) {
+      // 再開できる可能性がある子の詳細を開いたときだけ、会話の中断状態を確認する。
+      if (item.status === 'failed' || item.status === 'stopped') {
+        void dependencies.ensureListRows?.([item.childId]).then(() => dependencies.syncWorkResume?.());
+      }
+      dependencies.refreshOutbox(item.childId).then(() => dependencies.workComposer?.paintOutbox()).catch(() => {});
+    }
     // 最初の描画が終わる約束。外から開いた（openConversation）とき、描けた後に検索の発言へ送るために待つ
     if (liveChildEligible(item)) { dependencies.bg.view.liveChild = true; dependencies.bg.view.firstPaint = openLiveChild(dependencies.bg.view); return; }
     body.append(el('div', 'work-head', t('dialog.work.loading')));
@@ -1065,7 +1073,7 @@ export function createClientWorkDetail(dependencies) {
    */
   async function syncModalChildHistory(view, { force = false } = {}) {
     const mc = dependencies.modalChild;
-    if (!mc || mc.view !== view || !mc.ready) return;
+    if (!mc || mc.view !== view || !mc.ready || (view.historyPane.next && !force)) return;
     if (mc.syncing) { mc.syncAgain = true; if (force) mc.syncForce = true; return; }
     const th = view.thread;
     if (!force && !view.historyPane.messages.some(m => m?.live) && !th.querySelector(':scope > .mw[data-key^="live:"]')) return;
@@ -1083,7 +1091,9 @@ export function createClientWorkDetail(dependencies) {
       const pane = view.historyPane;
       const prev = pane.messages.length ? { messages: pane.messages, presents: pane.presents, base: pane.base, presentBase: pane.presentBase } : null;
       const [data, instr] = await Promise.all([
-        dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true }),
+        dependencies.loadHistory({ sessionId: id, live: true,
+          ...(pane.next ? { exact: true, tail: screenCount(view.log.clientHeight) } : {}),
+        }, pane.next ? null : prev, { window: true, bulk: true }),
         readVisibleInstructions(mc.owner.item),
       ]);
       if (!alive() || view.displayLoad !== load) { probe?.cancel(); return; }
@@ -1155,7 +1165,7 @@ export function createClientWorkDetail(dependencies) {
     const alive = () => dependencies.modalChild === mc && dependencies.bg.view === owner && dependencies.$('workDialog').open;
     try {
       const [data, instr] = await Promise.all([
-        dependencies.loadHistory({ sessionId: id, live: true }, null, { window: true, bulk: true }),   // 主の openConversation と同じく大きい返事は WS の外（bulk）で受ける
+        dependencies.loadHistory({ sessionId: id, live: true, exact: true, tail: screenCount(body.clientHeight) }, null, { window: true, bulk: true }),   // 主の openConversation と同じく大きい返事は WS の外（bulk）で受ける
         readVisibleInstructions(item),
       ]);
       if (!alive()) return;
@@ -1206,7 +1216,7 @@ export function createClientWorkDetail(dependencies) {
     const prev = held ? { messages: held.saved, presents: held.savedPresents, base: held.base, presentBase: held.presentBase } : null;
     const [data, instructionData] = await Promise.all([
       full ? dependencies.conversationSupport.childTimeline(item.childId)
-        : dependencies.loadHistory({ sessionId: item.childId, live: true }, prev, { window: true, bulk: true }),
+        : dependencies.loadHistory({ sessionId: item.childId, live: true, tail: screenCount(body.clientHeight), exact: true }, prev, { window: true, bulk: true }),
       readVisibleInstructions(item),
     ]);
     probe?.load(data);
@@ -1400,7 +1410,6 @@ export function createClientWorkDetail(dependencies) {
         panelOpen: key => Boolean(dependencies.dialogPanelId) && dependencies.panels.panelOpen(dependencies.dialogPanelId, key),
       },
       narrow: dependencies.navNarrow, button: dependencies.$('workTocEntry'), openSheet: dependencies.openTocSheet, createRows: dependencies.createTocRowsPresentation,
-      onOpen: () => dependencies.modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする）。読むだけの筋（modalChild なし）は全部描いてある
     });
     return { modalNav, modalToc };
   }

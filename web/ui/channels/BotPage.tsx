@@ -1,3 +1,4 @@
+import { channelLookup } from '../../channels/channel-lookup.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
@@ -175,7 +176,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     draft: null as BotDraft | null,
     gone: false,
     bots: new Map<string, Loose>(),
-    channels: new Map<string, Loose>(),
+    channels: new Map<string, Loose>() as Pick<Map<string, Loose>, "get">,
     vocabCache: new Map<string, { modes: Loose; models: Loose; efforts: Map<string, Loose> }>(),
     connAsked: new Set<string>(),
     connDone: new Set<string>(),
@@ -436,11 +437,9 @@ function BotPageInner({ host, mountPoints, bind }: {
   }, [applyBot, applyRoutingVersion, host, queue, refreshRouting]);
 
   const loadChannels = useCallback(async () => {
-    try {
-      const r = await host.invoke('channels.list', {});
-      stateRef.current.channels = new Map((r?.channels ?? []).map((c: Loose) => [c.id, c]));
-      stateRef.current.memory?.repaint();
-    } catch { /* ignore */ }
+    const repaint = () => stateRef.current.memory?.repaint();
+    stateRef.current.channels = channelLookup((args: Loose) => host.invoke('channels.list', args), repaint);
+    repaint();
   }, [host]);
 
   const loadBots = useCallback(async () => {

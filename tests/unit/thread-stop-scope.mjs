@@ -76,14 +76,14 @@ export default async function(t) {
         aborted.sort().join() === 's-d1-fox,s-d1-owl,s-d2-owl,s-p-owl' && count(aborted) === options.liveChildren());
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, { thread: { sessions: { owl: 's-p-owl' }, liveSince: { owl: 123 } },
-    services: { background, state: { sessions: [], threadIndex: { threads: rows } } } });
+    derived: rows, services: { background, state: { sessions: [] } } });
 
   await withChannel(async ({ composers, host }) => {
     const { options, view } = composers[1];
     const requests = [];
     host.invokeOn = async (id, op) => {
       requests.push([id, op]);
-      return { threads: op === 'channels.read' ? [{ threadId: 'P', liveSince: { owl: 222 } }] : rows };
+      return { derived: rows, threads: op === 'channels.read' ? [{ threadId: 'P', liveSince: { owl: 222 } }] : rows };
     };
     t.ok('ほかのホストの索引が無い間は件数を出さない', options.liveChildren() === 0);
     let stop;
@@ -98,7 +98,7 @@ export default async function(t) {
     document.querySelector('.abort-confirm button[type="submit"]').click();
     await new Promise(resolve => setImmediate(resolve));
     t.ok('表示先から読み直した開始時刻と派生先を使う', stop?.turns?.owl === 222 && options.liveChildren() === 2
-      && requests.length === 2 && requests.every(([id]) => id === 'remote'));
+      && requests.length === 1 && requests.every(([id]) => id === 'remote'));
     t.ok('既に終わった応答を止めたときは通知する', view.el.textContent.includes(ui.interrupt.confirm.ended));
   }, { thread: { sessions: { owl: 's-p-owl' }, state: 'working', liveSince: { owl: 123 } },
     services: { background, viewHostId: () => 'remote' } });
@@ -108,13 +108,13 @@ export default async function(t) {
   const hostWith = (handlers) => (hostId, op, args) => { calls.push([hostId, op, args]); return handlers[op]?.(args) ?? Promise.reject(new Error(`no ${op}`)); };
   const run = (invokeOn, timeoutMs = 1000) => readRemoteStop({ invokeOn, hostId: 'pcbzzzzzzzzzzzzzzzzc7vwhhi', channelId: 'c1', threadId: 'P', timeoutMs });
   const fresh = await run(hostWith({
-    'channels.read': async () => ({ posts: [], threads: [{ threadId: 'Q', liveSince: { owl: 1 } }, { threadId: 'P', state: 'working', liveSince: { owl: 222 } }] }),
+    'channels.read': async () => ({ posts: [], derived: rows, threads: [{ threadId: 'Q', liveSince: { owl: 1 } }, { threadId: 'P', state: 'working', liveSince: { owl: 222 } }] }),
     'channels.threads': async () => ({ threads: rows, totals: {} }),
   }));
   t.ok('そのホストの今の印と索引を読む（そのホストへ、チャンネルとスレッドを指して）',
     fresh.liveSince.owl === 222 && fresh.index === rows
     && calls.every(([hostId]) => hostId === 'pcbzzzzzzzzzzzzzzzzc7vwhhi') && calls.some(([, op, a]) => op === 'channels.read' && a.channelId === 'c1' && a.threadId === 'P')
-    && calls.some(([, op, a]) => op === 'channels.threads' && a.channelId === 'c1' && a.all === true));
+    && calls.length === 1);
   const noIndex = await run(hostWith({ 'channels.read': async () => ({ threads: [{ threadId: 'P', liveSince: { owl: 5 } }] }), 'channels.threads': () => Promise.reject(new Error('boom')) }));
   t.ok('索引だけ読めなければ index: null（印は取れる。子の数は数えられないので出さない）', noIndex.liveSince.owl === 5 && noIndex.index === null);
   const idle = await run(hostWith({ 'channels.read': async () => ({ threads: [{ threadId: 'P', state: 'idle' }] }), 'channels.threads': async () => ({ threads: [] }) }));

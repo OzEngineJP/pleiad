@@ -84,10 +84,10 @@ afterAll(async () => {
   expect(rig?.pageErrors).toEqual([]);
 });
 
-async function show(page: Page, url: string, width: number) {
+async function show(page: Page, url: string, width: number, threadReply = reply) {
   await page.setViewportSize(viewport(width));
   await page.goto(url);
-  const ready = url === thread ? reply : url === dm ? '#chFeed .post.sys' : root;
+  const ready = url === thread ? threadReply : url === dm ? '#chFeed .post.sys' : root;
   await page.locator(ready).waitFor();
   await page.locator('#chDeck:not(.moving)').waitFor();
 }
@@ -313,8 +313,8 @@ test('狭い入力欄はモデルやフォルダーがないときだけ空き�
     if (prefix === 'chFeed') {
       await show(touch, feed, 390);
     } else {
-      await show(touch, thread, 390);
-      await touch.locator(`#chThread [data-post-id="${threadFiller}"]`).waitFor();
+      // 返信を足した後の末尾には、準備時の bot の返答は含まれないことがある。
+      await show(touch, thread, 390, `#chThread [data-post-id="${threadFiller}"]`);
     }
     const form = touch.locator('#' + prefix + 'Composer');
     await form.locator('#' + prefix + 'Prompt').fill('送信前');

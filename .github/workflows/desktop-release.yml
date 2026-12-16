@@ -52,22 +52,25 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RELEASE_TAG: ${{ inputs.tag }}
-      PLY_WINDOWS_SIGNING: ${{ vars.PLY_WINDOWS_SIGNING || 'pfx' }}
-      PLY_WIN_PUBLISHER: ${{ vars.PLY_WIN_PUBLISHER }}
-      PLY_WIN_CERTIFICATE_SHA1: ${{ vars.PLY_WIN_CERTIFICATE_SHA1 }}
+      PLEIAD_WINDOWS_SIGNING: ${{ vars.PLEIAD_WINDOWS_SIGNING || 'pfx' }}
+      PLEIAD_WIN_PUBLISHER: ${{ vars.PLEIAD_WIN_PUBLISHER }}
+      PLEIAD_WIN_CERTIFICATE_SHA1: ${{ vars.PLEIAD_WIN_CERTIFICATE_SHA1 }}
       PLEIAD_AZURE_ENDPOINT: ${{ vars.PLEIAD_AZURE_ENDPOINT }}
       PLEIAD_AZURE_ACCOUNT: ${{ vars.PLEIAD_AZURE_ACCOUNT }}
       PLEIAD_AZURE_PROFILE: ${{ vars.PLEIAD_AZURE_PROFILE }}
-      # 過去のタグを再ビルドするとき、その版の release-signing.cjs は旧名を読む。
+      # 過去のタグを再ビルドするとき、その版の release-signing.cjs は旧名（PLY_*）を読む。同じ値を旧名でも渡す（Azure と Windows の署名の設定）。
       PLY_AZURE_ENDPOINT: ${{ vars.PLEIAD_AZURE_ENDPOINT }}
       PLY_AZURE_ACCOUNT: ${{ vars.PLEIAD_AZURE_ACCOUNT }}
       PLY_AZURE_PROFILE: ${{ vars.PLEIAD_AZURE_PROFILE }}
-      # PLY_WINDOWS_SIGNING=none（無署名）では、Windows に署名の秘密を渡さない（scripts/release-signing.cjs は渡されると止まる）
-      AZURE_TENANT_ID: ${{ matrix.os == 'windows-latest' && vars.PLY_WINDOWS_SIGNING != 'none' && secrets.AZURE_TENANT_ID || '' }}
-      AZURE_CLIENT_ID: ${{ matrix.os == 'windows-latest' && vars.PLY_WINDOWS_SIGNING != 'none' && secrets.AZURE_CLIENT_ID || '' }}
-      AZURE_CLIENT_SECRET: ${{ matrix.os == 'windows-latest' && vars.PLY_WINDOWS_SIGNING != 'none' && secrets.AZURE_CLIENT_SECRET || '' }}
-      CSC_LINK: ${{ (matrix.os == 'windows-latest' && vars.PLY_WINDOWS_SIGNING != 'none' && secrets.WIN_CSC_LINK) || (matrix.os == 'macos-latest' && secrets.MAC_CSC_LINK) || '' }}
-      CSC_KEY_PASSWORD: ${{ (matrix.os == 'windows-latest' && vars.PLY_WINDOWS_SIGNING != 'none' && secrets.WIN_CSC_KEY_PASSWORD) || (matrix.os == 'macos-latest' && secrets.MAC_CSC_KEY_PASSWORD) || '' }}
+      PLY_WINDOWS_SIGNING: ${{ vars.PLEIAD_WINDOWS_SIGNING || 'pfx' }}
+      PLY_WIN_PUBLISHER: ${{ vars.PLEIAD_WIN_PUBLISHER }}
+      PLY_WIN_CERTIFICATE_SHA1: ${{ vars.PLEIAD_WIN_CERTIFICATE_SHA1 }}
+      # PLEIAD_WINDOWS_SIGNING=none（無署名）では、Windows に署名の秘密を渡さない（scripts/release-signing.cjs は渡されると止まる）
+      AZURE_TENANT_ID: ${{ matrix.os == 'windows-latest' && vars.PLEIAD_WINDOWS_SIGNING != 'none' && secrets.AZURE_TENANT_ID || '' }}
+      AZURE_CLIENT_ID: ${{ matrix.os == 'windows-latest' && vars.PLEIAD_WINDOWS_SIGNING != 'none' && secrets.AZURE_CLIENT_ID || '' }}
+      AZURE_CLIENT_SECRET: ${{ matrix.os == 'windows-latest' && vars.PLEIAD_WINDOWS_SIGNING != 'none' && secrets.AZURE_CLIENT_SECRET || '' }}
+      CSC_LINK: ${{ (matrix.os == 'windows-latest' && vars.PLEIAD_WINDOWS_SIGNING != 'none' && secrets.WIN_CSC_LINK) || (matrix.os == 'macos-latest' && secrets.MAC_CSC_LINK) || '' }}
+      CSC_KEY_PASSWORD: ${{ (matrix.os == 'windows-latest' && vars.PLEIAD_WINDOWS_SIGNING != 'none' && secrets.WIN_CSC_KEY_PASSWORD) || (matrix.os == 'macos-latest' && secrets.MAC_CSC_KEY_PASSWORD) || '' }}
       APPLE_ID: ${{ matrix.os == 'macos-latest' && secrets.APPLE_ID || '' }}
       APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.os == 'macos-latest' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
       APPLE_TEAM_ID: ${{ matrix.os == 'macos-latest' && secrets.APPLE_TEAM_ID || '' }}
@@ -109,7 +112,7 @@ jobs:
         run: node scripts/release-preflight.mjs
       # 手元の版が無署名を受け入れる版（橋渡しの版）が届いていないと止める
       - name: Check that installed versions accept unsigned updates
-        if: runner.os == 'Windows' && env.PLY_WINDOWS_SIGNING == 'none'
+        if: runner.os == 'Windows' && env.PLEIAD_WINDOWS_SIGNING == 'none'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -136,12 +139,12 @@ jobs:
           $apps += & ./scripts/verify-speech.ps1 dist-desktop
           foreach ($artifact in ($installers + $apps)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $artifact.FullName
-            if ($env:PLY_WINDOWS_SIGNING -eq 'none') {
+            if ($env:PLEIAD_WINDOWS_SIGNING -eq 'none') {
               if ($signature.Status -ne 'NotSigned') { throw "Unexpected signature on an unsigned build: $($artifact.Name)" }
               continue
             }
             if ($signature.Status -ne 'Valid') { throw 'Invalid Windows signature' }
-            if ($signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $env:PLY_WIN_PUBLISHER) { throw 'Unexpected signing publisher' }
+            if ($signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $env:PLEIAD_WIN_PUBLISHER) { throw 'Unexpected signing publisher' }
           }
       # stapler（公証 ticket の lookup）は Apple のサーバーへ出る。一時的な切れ（NSURLErrorDomain・終了コード 68・CloudKit の問い合わせの失敗など）
       # だけを、30 秒・60 秒・120 秒・240 秒と間を空けて 5 回まで試し直し、試し直すたびに ::warning:: を残す。

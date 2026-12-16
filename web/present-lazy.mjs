@@ -43,7 +43,7 @@ export function fetchPresentBody(url, scope = {}) {
 let logObserver = null;
 let pageObserver = null;
 const waiting = new WeakMap();
-const MARGIN = 800;
+const MARGIN = 0;
 
 // コールバックの this には頼らない（呼び方によっては undefined）。作った observer を変数で持つ
 const watching = (root) => {

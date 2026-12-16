@@ -203,8 +203,7 @@
   color:var(--ink-strong);background:var(--surface-sel);transition:opacity var(--dur-fast) var(--ease-out)
 }
 .wp-insert .wp-icon{width:var(--icon-s);height:var(--icon-s)}
-.wp-block-gap .wp-insert{inset-inline-start:calc(-1 * var(--sp-5))}
-:is(.wp-block-gap,.wp-table-gap):is(:hover,:focus-within) .wp-insert,
+.wp-table-gap:is(:hover,:focus-within) .wp-insert,
 .wp-block-gap[data-target]::after,
 .wp-table-gap:is(:hover,:focus-within) td::after{opacity:1}
 .wp-end-add{margin-inline-start:calc(-1 * var(--sp-6));color:var(--ink-weak)}
@@ -305,7 +304,6 @@
 
 @media (hover:none),(pointer:coarse),(max-width:700px){
   .wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-block-handle,.wp-block-add,
-  .wp-block:focus-within+.wp-block-gap .wp-insert,.wp-block-gap:has(+.wp-block:focus-within) .wp-insert,
   .wp-markdown-table:focus-within .wp-table-gap .wp-insert{opacity:1;pointer-events:auto}
   .wp-tree-glyph{opacity:0}
   .wp-block-menu{width:266px}
@@ -349,7 +347,7 @@
 .wp-contract-actions{display:flex;gap:var(--sp-3);flex-wrap:wrap;justify-content:center}
 
 /* 文書の中のリンク・ページの参照・リンクの窓・メニューの並び */
-.wp-link{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--line-blue);text-underline-offset:.2em;cursor:text}
+.wp-link{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--line-blue);text-underline-offset:.2em;cursor:pointer}
 .wp-page-ref{color:var(--ink-strong);border-radius:var(--r-s);padding-inline:var(--sp-1);background:var(--surface-sel);cursor:pointer;white-space:nowrap}
 .wp-page-ref:hover{background:var(--surface-3)}
 .wp-link-editor{width:320px;display:flex;flex-direction:column;gap:var(--sp-1)}

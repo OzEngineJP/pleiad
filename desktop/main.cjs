@@ -24,7 +24,7 @@ const { Updates, isStoreBuild, updaterEnabled, defaultChannel } = require('./upd
 const { packagedIdentity, stableLauncher } = require('./msix.cjs');
 const { prepareUpdateCheck } = require('./update-auth.cjs');
 const { createUpdateLog } = require('./update-log.cjs');
-const { externalUrl } = require('./external-url.cjs');
+const { externalUrl, mailUrl } = require('./external-url.cjs');
 const { installUpdateSignatureVerifier } = require('./update-signature.cjs');
 const { savedPort, rememberPort } = require('./server-port.cjs');
 const { attachSecretBridge, warmSecretStorage } = require('./secret-bridge.cjs');
@@ -1041,9 +1041,12 @@ ipcMain.handle('pleiad:notify-completion', (event, notice) => {
   trusted(event);
   return notifyCompletion(notice);
 });
-// 画面のリンクを既定のブラウザーで開く（web/link-open.mjs）。http・https だけを通す確かめは external の中
+// 画面のリンクを既定のブラウザーで開く（web/link-open.mjs）。http・https だけを通す確かめは external の中。
+// ページの本文の mailto: だけは、ブラウザーでなく既定のメールアプリへ渡す
 ipcMain.handle('pleiad:open-external', (event, url) => {
   trusted(event);
+  const mail = mailUrl(url);
+  if (mail) return shell.openExternal(mail).then(() => true, error => { log(`external failed: ${error?.message ?? error}`); return false; });
   return external(url);
 });
 // 設定の「サインインしたら Pleiad を起動する」。ローカルの窓だけ。状態は毎回 OS から読む（desktop/login-item.cjs）

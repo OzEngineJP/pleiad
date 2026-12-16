@@ -5,7 +5,7 @@
 //   偽のカウントダウンは出さない: 期限は本当にあるときだけ。無いなら「期限なし」と書く。
 //   ターンごとに変わる値なので、system prompt には入れない。ターンの始めのユーザー側の文（notes）に入れる（bot の会話は、末尾の時刻の行と 1 つにする）。
 //   道具の結果の末尾には、経過の 1 行（elapsedLine）を添える。
-import { LEDGER, APPROVAL_TIMEOUT_DEFAULT_MIN, COMPACTION_MIN_TOKENS, BOT_COMPACT_MARGIN, DELEGATED_HEADROOM } from './execution-limits.mjs';
+import { LEDGER, APPROVAL_TIMEOUT_DEFAULT_MIN, BOT_REBUILD_TOKENS, BOT_COMPACT_MARGIN, DELEGATED_HEADROOM } from './execution-limits.mjs';
 import { agentT } from './i18n.mjs';
 import { formatNow } from './memory/tail.mjs';
 
@@ -33,7 +33,7 @@ export function formatSpan(ms, locale) {
  */
 export const SHOWN_LIMITS = Object.freeze({
   APPROVAL_TIMEOUT_DEFAULT_MIN: { kinds: ['routine'], format: (v) => String(v) },
-  COMPACTION_MIN_TOKENS: { kinds: ['bot', 'routine'], format: formatTokens },
+  BOT_REBUILD_TOKENS: { kinds: ['bot', 'routine'], format: formatTokens },
   BOT_COMPACT_MARGIN: { kinds: ['bot', 'routine'], format: formatTokens },
   DELEGATED_HEADROOM: { kinds: ['child'], format: formatTokens },
 });
@@ -44,9 +44,10 @@ export const SHOWN_LIMITS = Object.freeze({
  *   deadlineAtMs … 本当の期限（ms）。無ければ null
  *   pace … 'fast' | 'free'（既定 free）
  *   compactAt … 圧縮の位置（トークン）。分かっているときだけ
+ *   rebuildAt … bot・ルーティンの組み立て直しの位置（トークン）。無ければ台帳の既定（BOT_REBUILD_TOKENS）
  *   approvalMin … ルーティンの承認待ち（分）。無ければ台帳の既定
  */
-export function executionBudget({ kind, startedAtMs, deadlineAtMs = null, pace = 'free', compactAt = null, approvalMin = null } = {}) {
+export function executionBudget({ kind, startedAtMs, deadlineAtMs = null, pace = 'free', compactAt = null, rebuildAt = null, approvalMin = null } = {}) {
   if (!BUDGET_KINDS.includes(kind)) throw new Error(`Invalid budget kind: ${kind}`);
   if (!Number.isFinite(startedAtMs)) throw new Error('Invalid budget start');
   return {
@@ -54,6 +55,7 @@ export function executionBudget({ kind, startedAtMs, deadlineAtMs = null, pace =
     deadlineAtMs: Number.isFinite(deadlineAtMs) ? deadlineAtMs : null,
     pace: pace === 'fast' ? 'fast' : 'free',
     compactAt: Number.isFinite(compactAt) && compactAt > 0 ? compactAt : null,
+    rebuildAt: Number.isFinite(rebuildAt) && rebuildAt > 0 ? rebuildAt : null,
     approvalMin: Number.isInteger(approvalMin) && approvalMin > 0 ? approvalMin : null,
   };
 }
@@ -74,10 +76,10 @@ export function budgetParts(budget, locale) {
 }
 
 /** 圧縮の位置の文。bot・ルーティンは「組み立て直しの位置 + 安全網」、委譲の子は「固定の部分 + 空き」。普通の会話は CLI の既定のままなので出さない */
-function compactionPart({ kind, compactAt }, locale) {
+function compactionPart({ kind, compactAt, rebuildAt }, locale) {
   if (kind === 'bot' || kind === 'routine') {
-    const at = compactAt ?? COMPACTION_MIN_TOKENS + BOT_COMPACT_MARGIN;
-    return agentT(locale, 'budget.compactBot', { at: formatTokens(at), min: formatTokens(COMPACTION_MIN_TOKENS), margin: formatTokens(BOT_COMPACT_MARGIN) });
+    const at = compactAt ?? BOT_REBUILD_TOKENS + BOT_COMPACT_MARGIN;
+    return agentT(locale, 'budget.compactBot', { at: formatTokens(at), min: formatTokens(rebuildAt ?? BOT_REBUILD_TOKENS), margin: formatTokens(BOT_COMPACT_MARGIN) });
   }
   if (kind === 'child') {
     return compactAt

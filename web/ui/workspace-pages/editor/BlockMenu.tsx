@@ -46,6 +46,9 @@ export function makeBlock(type: BlockChoice, level?: number): Block {
   }
 }
 
+/** The query after the leading slash the menu was opened with, so "/リ" and "リ" find the same things */
+export const normalizeBlockQuery = (query: string) => query.replace(/^\/+/, '').toLocaleLowerCase();
+
 function ranked(term: string) {
   const query = term.toLocaleLowerCase();
   const entries = choices.map((choice, index) => ({ choice, index }));
@@ -70,9 +73,9 @@ export function BlockMenu({ anchor, query, choose, close, mentionNames, mention,
   hidden?: readonly string[];
 }) {
   const [manualQuery, setManualQuery] = useState('');
-  const term = (manual ? manualQuery : query).toLocaleLowerCase();
+  const term = normalizeBlockQuery(manual ? manualQuery : query);
   const items = mentionNames
-    ? mentionNames.filter(name => name.toLocaleLowerCase().startsWith(term))
+    ? mentionNames.filter(name => name.toLocaleLowerCase().includes(term))
       .map(name => ({ label: name, icon: 'text' as const, group: t('workspacePages.editor.mention'), hint: '', grouped: false, run: () => mention(name) }))
     : ranked(term).flatMap(({ choice, grouped }) => {
       const [key, label, icon, group, , hint, level] = choice;

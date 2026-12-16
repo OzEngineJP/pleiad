@@ -129,7 +129,7 @@ export default async function (t) {
     const second = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
     await second.start();
     const channel = await second.get({ channelId: a });
-    const rows = new Map((await second.threadIndex({ channelId: a, all: true })).threads.map((r) => [r.threadId, r]));
+    const rows = new Map((await second.threadIndex({ channelId: a, perChannel: 50 })).threads.map((r) => [r.threadId, r]));
     const later = channel.threadStatuses.find((x) => x.name === 'あとで');
     t.ok('起動で組ができる（フォルダー・状態の名前から）', channel.threadStatuses.map((x) => x.name).join() === '作業中,あとで', JSON.stringify(channel.threadStatuses));
     t.ok('スレッドは前と同じ場所に読み替わる', !rows.get(roots[0]).statusId && rows.get(roots[1]).statusId === 'f_doing'
@@ -144,7 +144,7 @@ export default async function (t) {
     await second.close();
     const third = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
     await third.start();
-    const again = (await third.threadIndex({ channelId: a, all: true })).threads.find((r) => r.threadId === roots[1]);
+    const again = (await third.threadIndex({ channelId: a, perChannel: 50 })).threads.find((r) => r.threadId === roots[1]);
     t.ok('読み替えは 1 回だけ（人が動かした状態を戻さない）', !again.statusId);
     await third.close();
 
@@ -154,7 +154,7 @@ export default async function (t) {
     const fourth = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
     await fourth.start();
     const kept = await fourth.get({ channelId: a });
-    const keptRows = new Map((await fourth.threadIndex({ channelId: a, all: true })).threads.map((r) => [r.threadId, r]));
+    const keptRows = new Map((await fourth.threadIndex({ channelId: a, perChannel: 50 })).threads.map((r) => [r.threadId, r]));
     t.ok('前の版が index.json を書き直しても、状態の組は残る', kept.threadStatuses.map((x) => x.name).join() === '作業中,あとで', JSON.stringify(kept.threadStatuses));
     t.ok('前の版が index.json を書き直しても、各スレッドの状態は残る', !keptRows.get(roots[1]).statusId && keptRows.get(roots[2]).statusId === 'archive'
       && keptRows.get(roots[3]).statusId === later?.id);
@@ -210,7 +210,7 @@ export default async function (t) {
       JSON.stringify(edited.threadStatuses['']) === JSON.stringify(legacySet) && !(p in edited.threadStatuses) && edited.threadStatuses[d]?.length === 2, JSON.stringify(edited));
     t.ok('配り直すのは直したチャンネルだけ', events.filter((e) => e.type === 'channelsChanged').map((e) => e.channel?.id).join() === d);
 
-    const statusOf = async (channelId, threadId) => (await svc.threadIndex({ channelId, all: true })).threads.find((r) => r.threadId === threadId)?.statusId;
+    const statusOf = async (channelId, threadId) => (await svc.threadIndex({ channelId, perChannel: 50 })).threads.find((r) => r.threadId === threadId)?.statusId;
     const del = await svc.organizeThreads({ channelId: d, action: 'deleteStatus', statusId: 's_rev' });
     t.ok('消すと、そのチャンネルのスレッドだけが状態なしになる（ほかのチャンネルの組とスレッドはそのまま）',
       !await statusOf(d, dr) && await statusOf(d, dr2) === 's_wait' && await statusOf(p, pr) === 's_rev' && await setText(p) === legacyText

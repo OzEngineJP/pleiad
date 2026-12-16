@@ -6,6 +6,7 @@
 //   3. モーダルを閉じたあとに届く子の出来事は、閉じた実例（外れた本文の要素）に描かれず、ページのエラーも出ない
 // 実行: node tests/browser/child-modal-main-independence.mjs   （CHILD_THREAD=reread で従来の読み直しの経路でも確かめる）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空いている別ポート）だけと話す。待ちは状態を待つ（上限つき）。
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import assert from 'node:assert/strict';
 import {
   startRig, openPage, makeRoot, runScript, writeScript, historyScript, tailScript, delegateChild, waitChildDone, openChildModal, closeChildModal, waitUntil,
@@ -28,6 +29,7 @@ try {
   const mainRows = () => page.evaluate(() => [...document.querySelectorAll('#thread .mw')]
     .filter((w) => !w.querySelector('.tc[data-tool$="pleiad_delegate"]') && !String(w.dataset.key).startsWith('activity'))
     .map((w) => w.dataset.key + '|' + w.textContent.trim()));
+  await page.waitForFunction(scrollToHistory, { selector: '.mw[data-key="m:0"]' });
   const mainBefore = await mainRows();
   assert.ok(mainBefore.length >= 8, `main has its own rows (${mainBefore.length})`);
   assert.ok(!mainBefore.join('').includes('子末尾'), 'child words are not in main before the stream grows');

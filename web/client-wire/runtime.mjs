@@ -32,6 +32,8 @@ export function wireRuntime() {
   ({ whenOnline: app.whenOnline } = app.runtime);
   ({ readCompletions: app.readCompletions, displayed: app.displayed, acknowledgeDisplayed: app.acknowledgeDisplayed, noteShown: app.noteShown } = createConversationReadState({
     readStorage: app.readStorage,
+    get sessionList() { return app.sessionList; }, get sessions() { return app.state.sessions; },
+    scheduleRefresh: () => app.scheduleRefresh(),
     get conversationSupport() { return app.conversationSupport; }, get renderSessions() { return app.renderSessions; },
   }));
   // 更新の知らせ（web/updates.mjs）。実行中の件数が変わったら脇の知らせの一行を描き直す。setupUpdates が下で入れる

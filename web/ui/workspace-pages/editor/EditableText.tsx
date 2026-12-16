@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
-import { type Block, type Segment, safeMediaUrl, textSplice } from '../model';
+import { wholeUrl } from '../../../url-detect.mjs';
+import { type Block, type Segment, safeTextLink, textSplice } from '../model';
 
 export type Highlight = { id: string; from: number; to: number };
 export type TextField = Segment & { leaf: number; element: HTMLElement };
+export type InputChange = { before: string; solo: boolean; pasted: boolean };
 
 export function offsets(field: HTMLElement, range: Range) {
   const before = range.cloneRange();
@@ -53,7 +55,7 @@ function markedText(part: Block, value: string, thread?: string) {
     const element = document.createElement(tag);
     if (type === 'mention') element.className = 'wp-mention';
     if (type === 'link') {
-      const href = safeMediaUrl(attrs?.href);
+      const href = safeTextLink(attrs?.href);
       if (href) element.setAttribute('href', href);
       element.setAttribute('tabindex', '-1');
       element.className = 'wp-link';
@@ -124,18 +126,25 @@ function repaint(element: HTMLElement, parts: Block[], highlights: Highlight[]) 
   }
 }
 
-export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread, onPage, onPasteText }: {
+export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread, onPage, onLink, onUrl }: {
   target: Segment; leaf: number; parts: Block[]; highlights: Highlight[]; label: string; placeholder?: string;
   focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
   /** Co-editing: others' edits arrive while the person types, so the field is repainted whenever it differs from the page */
   live?: boolean;
-  /** `base` is the text the field showed before this input. Returns the field's text after the write when it differs (co-editing). */
-  onValue: (field: TextField, value: string, base?: string) => string | void;
+  /**
+   * `base` is the text the field showed before this input. Returns the field's text after the write when it differs (co-editing).
+   * `change`: what the person did to the field (its text just before, whether it is a step of its own: a paste or a line break, and
+   * whether it was a paste), for Ctrl+Z and for the menus.
+   */
+  onValue: (field: TextField, value: string, base?: string, change?: InputChange) => string | void;
   onKey: (event: KeyboardEvent<HTMLSpanElement>, field: TextField) => void;
   onThread: (id: string, anchor: HTMLElement) => void;
+  /** A page reference in the text was clicked */
   onPage?: (pageId: string, anchor: HTMLElement) => void;
-  /** Handles a paste (for example a URL over selected text). Return true when the plain-text insertion must not run. */
-  onPasteText?: (field: TextField, text: string) => boolean;
+  /** A link in the text was clicked (its href as saved) */
+  onLink: (href: string) => void;
+  /** An address was pasted: `length` characters from `at` in the field are to be that link */
+  onUrl: (field: TextField, at: number, length: number, href: string) => void;
 }) {
   const node = useRef<HTMLSpanElement>(null);
   const draft = useRef<string | null>(null);
@@ -144,13 +153,15 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   const text = parts.map(part => part.text ?? '').join('');
   // the page's text the field last agreed with: what the next input is a change of
   const shown = useRef(text);
+  // what the field showed before the input being handled (the page's text lags behind the typing when it is saved later)
+  const previous = useRef(text);
   const signature = JSON.stringify([parts, highlights]);
   useLayoutEffect(() => {
     const element = node.current!;
     // (a field the editor itself rewrote, such as a pasted link, no longer shows the draft: it takes the page's text)
     if (composing.current || (!live && draft.current !== null && draft.current !== text && element.textContent === draft.current)) return;
     draft.current = null;
-    shown.current = text;
+    shown.current = previous.current = text;
     if (painting.current === signature && element.textContent === text) return;
     repaint(element, parts, highlights);
     painting.current = signature;
@@ -161,22 +172,24 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     restore(node.current, node.current.textContent?.length ?? 0);
   }, [focus]);
 
-  function changed(element: HTMLElement) {
+  function changed(element: HTMLElement, solo = false, pasted = false) {
     const value = element.textContent ?? '';
     draft.current = value;
-    const result = onValue({ ...target, leaf, element }, value, shown.current);
+    const before = previous.current;
+    previous.current = value;
+    const result = onValue({ ...target, leaf, element }, value, shown.current, { before, solo: solo || pasted, pasted });
     // the handler rewrote the field itself (a Markdown mark turned into formatting): the field now agrees with that text
     const rewritten = element.textContent ?? '';
-    if (rewritten !== value) { shown.current = draft.current = rewritten; painting.current = null; return; }
+    if (rewritten !== value) { shown.current = draft.current = previous.current = rewritten; painting.current = null; return; }
     if (typeof result !== 'string') return;
-    shown.current = draft.current = result;
+    shown.current = draft.current = previous.current = result;
     // someone else's edit came in during the typing (or the composition): show both now
     if (result !== value) {
       repaint(element, result === text ? parts : [{ type: 'text', text: result }], result === text ? highlights : []);
       painting.current = null;
     }
   }
-  function insertPlain(element: HTMLElement, value: string) {
+  function insertPlain(element: HTMLElement, value: string, pasted = false) {
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
@@ -185,7 +198,21 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     range.deleteContents();
     range.insertNode(document.createTextNode(value));
     restore(element, from + value.length);
-    changed(element);
+    changed(element, true, pasted);
+  }
+  /** A pasted address (and nothing else) becomes a link: the text is kept as it is, and a selected text takes the address as its link instead. */
+  function pasteText(element: HTMLElement, value: string) {
+    const url = element.closest('pre') ? null : wholeUrl(value.trim());
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    if (!url || !range || !element.contains(range.commonAncestorContainer)) return insertPlain(element, value, true);
+    const { from, to } = offsets(element, range);
+    if (to > from && !/\n/.test(range.toString())) {
+      onUrl({ ...target, leaf, element }, from, to - from, url);
+      return;
+    }
+    insertPlain(element, value, true);
+    onUrl({ ...target, leaf, element }, from + value.indexOf(url), url.length, url);
   }
 
   return <span ref={node} className="wp-editable" contentEditable={readOnly ? undefined : 'plaintext-only'} role={readOnly ? undefined : 'textbox'}
@@ -201,9 +228,7 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     onPaste={event => {
       if (readOnly) return;
       event.preventDefault();
-      const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
-      const field = { ...target, leaf, element: event.currentTarget };
-      if (!onPasteText?.(field, text)) insertPlain(event.currentTarget, text);
+      pasteText(event.currentTarget, event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
     }}
     onKeyDown={event => {
       if (readOnly || event.nativeEvent.isComposing || composing.current) return;
@@ -213,10 +238,17 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
       } else onKey(event, { ...target, leaf, element: event.currentTarget });
     }}
     onClick={event => {
-      const targetElement = event.target as HTMLElement;
-      const marker = targetElement.closest<HTMLElement>('[data-wp-comment]');
+      // A link in the text opens on a plain click, unless the click ends a drag that selected text (or is part of a double click).
+      // The editable field never follows a link by itself, and a read-only one would leave the app, so the browser's own step is always stopped.
+      const anchor = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
+      if (anchor && event.currentTarget.contains(anchor)) {
+        event.preventDefault();
+        if (window.getSelection()?.isCollapsed !== false && event.detail <= 1) onLink(anchor.getAttribute('href') ?? '');
+        return;
+      }
+      const marker = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-comment]');
       if (marker?.dataset.wpComment && window.getSelection()?.isCollapsed) return onThread(marker.dataset.wpComment, marker);
-      const reference = targetElement.closest<HTMLElement>('[data-wp-page]');
+      const reference = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-page]');
       if (reference?.dataset.wpPage && window.getSelection()?.isCollapsed) onPage?.(reference.dataset.wpPage, reference);
     }} />;
 }
