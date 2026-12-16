@@ -4,6 +4,7 @@ import { withElapsed } from './execution-budget.mjs';
 import { DEFAULT_KINDS } from './delegation-routing.mjs';
 import { DEFAULT_AGENT_IDS } from './backends/agents.mjs';
 import { resolveLegacyToolName } from './legacy-names.mjs';
+import { CONTEXT_LIMIT_MIN } from './compaction-settings.mjs';
 
 export const AGENTS_MCP_PATH = '/mcp/agents';
 // 文はエージェントに渡すので会話の言語で引く（agent 名前空間）。en は以前の英語の固定文と同じ
@@ -37,7 +38,7 @@ const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing 
   agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
   ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(locale, hosts) })] : [])].join('\n');
 // pleiad_delegate の引数の定義。意味は引数ごとの description（辞書の bridge.params）に置く（ツールの説明の本文には書かない）
-const delegateProps = (backends, kinds, managed, withHost) => ({ kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, deadline: { type: 'integer', minimum: 1 }, pace: { type: 'string', enum: ['fast', 'free'] }, account: str, endpoint: str,
+const delegateProps = (backends, kinds, managed, withHost) => ({ kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, deadline: { type: 'integer', minimum: 1 }, pace: { type: 'string', enum: ['fast', 'free'] }, contextLimit: { type: 'integer', minimum: CONTEXT_LIMIT_MIN }, account: str, endpoint: str,
   ...(withHost ? { host: str } : {}) });
 // i18n-dynamic: agent:bridge.params.
 const withParamDoc = (locale, props) => Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { ...v, description: agentT(locale, `bridge.params.${k}`) }]));
@@ -73,8 +74,8 @@ export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kin
     brief ? delegateProps(backends, kinds, managed, hosts.length || managed) : withParamDoc(locale, delegateProps(backends, kinds, managed, hosts.length || managed)), ['kind', 'task']),
   tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
   tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
-  // backend・model・effort・account は子の設定を替える（次のターンから）。設定だけなら message を省ける
-  tool('pleiad_task_send', agentT(locale, 'bridge.tools.pleiad_task_send'), { taskId: str, message: str, backend: { type: 'string', enum: [...backends] }, model: str, effort: str, account: str }, ['taskId']),
+  // backend・model・effort・account は子の設定を替える（次のターンから）。contextLimit は子の自動圧縮の線（走っているターンは止めて同じ会話で続ける）。設定だけなら message を省ける
+  tool('pleiad_task_send', agentT(locale, 'bridge.tools.pleiad_task_send'), { taskId: str, message: str, backend: { type: 'string', enum: [...backends] }, model: str, effort: str, account: str, contextLimit: { type: 'integer', minimum: CONTEXT_LIMIT_MIN } }, ['taskId']),
   tool('pleiad_task_cancel', agentT(locale, 'bridge.tools.pleiad_task_cancel'), { taskId: str }, ['taskId']),
   tool('pleiad_task_list', agentT(locale, 'bridge.tools.pleiad_task_list'), {}),
   tool('pleiad_usage', routing ? agentT(locale, 'bridge.tools.pleiad_usage') : agentT(locale, 'bridge.routingOff.pleiad_usage'), { backend: str, ...(hosts.length || managed ? { host: str } : {}) }),

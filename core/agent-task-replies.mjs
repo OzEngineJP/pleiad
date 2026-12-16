@@ -65,6 +65,9 @@ export function taskListEntry(row) {
     ...(Number.isFinite(row?.deadlineMinutes) ? { deadlineMinutes: row.deadlineMinutes, deadlineAt: row.deadlineAt ?? null, overdue: row.overdue === true,
       ...(Number.isFinite(row.deadlineLeftMinutes) ? { deadlineLeftMinutes: row.deadlineLeftMinutes } : {}) } : {}),
     ...(row?.host ? { host: row.host?.name ?? row.host } : {}),
+    // 自動圧縮の今の線（トークン）と、圧縮の回数・最後の時刻・かかった時間の合計
+    ...(Number.isFinite(row?.contextLimit) ? { contextLimit: row.contextLimit } : {}),
+    ...(row?.compactions ? { compactions: row.compactions } : {}),
     ...(row?.cancelPending ? { cancelPending: true } : {}),
     ...(row?.rejectionCount ? { rejectionCount: row.rejectionCount } : {}),
     ...(row?.hostOnlyApproval ? { hostOnlyApproval: row.hostOnlyApproval } : {}),
@@ -81,6 +84,8 @@ export function taskSendReply(out) {
     ...(out.instruction ? { instruction: { id: out.instruction.id ?? null, state: out.instruction.state ?? null } } : {}),
     ...(out.warning ? { warning: out.warning } : {}),
     ...(out.settings ? { settings: out.settings } : {}),
+    // 線を決め直したとき: 新しい線と、いつ効くか（restart = 走っているターンを止めて同じ会話で続けた / nextTurn = 次のターンから）
+    ...(out.contextLimit ? { contextLimit: out.contextLimit, contextLimitAppliesTo: out.contextLimitAppliesTo ?? null } : {}),
     ...(out.workspaceSummary ? { workspaceSummary: out.workspaceSummary } : {}),
     ...(out.cwd ? { cwd: out.cwd } : {}),
     ...(out.worktree ? { worktree: { branch: out.worktree.branch ?? null, path: out.worktree.path ?? null, origin: out.worktree.origin ?? null } } : {}),
