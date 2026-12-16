@@ -51,7 +51,8 @@
 //   "hook-follow <本文>" … 本文で返答した後、Stop フックに止められて続けた形（ToolSearch と load_skill を呼んで「ナレッジ化対象なし」）。
 //                    続きの発言には Claude の履歴と同じ stopHookFollowUp を付ける
 //   "steps:<json>" または "steps:@<json ファイルの絶対パス>" … ツールと本文を台本どおりに並べる。{"steps":[{"tool":"Grep","input":{…},"result":"…","error":false,"ms":600,"ask":false},{"text":"…"}]}
-//                    ms は結果を返すまでの時間、ask はツールを始めたあと承認（kind:"tool"）を待つ（computerApp を添えるとアプリの承認）、images・computer は pleiad_computer の結果の画像と印、text は本文を書く（前のツールは同じ発言に入る）、newMessage は発言の切れ目（text.end）だけを出す
+//                    ms は結果を返すまでの時間、ask はツールを始めたあと承認（kind:"tool"）を待つ（computerApp を添えるとアプリの承認）、images・computer は pleiad_computer の結果の画像と印、text は本文を書く（前のツールは同じ発言に入る）、newMessage は発言の切れ目（text.end）だけを出す、
+//                    gate はその名前のゲートが開くまで台本を止める（画面を開く・測るまで子の流れを進めない検査用。中断されたら抜ける）
 //   "bg <本数> gate:<名前>" … "bg" の時間指定の代わりに、ゲート（下の「ゲート」）が開いたときに裏の子が順に終わる（実時間で待たない）。
 //                    末尾に " say:<本文>" を付けると、最初の一言（既定は「裏で n 本を動かした」）を本文にできる（スレッドの途中経過に出る長さの一言が要る検査用）
 //   "held:<台本>"  … <台本>（上のどれか）を別プロセスの偽の CLI（fake-agent.mjs）で走らせ、保持役（core/holder/）の子に載せる。サーバーを入れ替えても CLI は走り続け、
@@ -72,7 +73,7 @@
 //   PLEIAD_FAKE_LIST_GATE=<名前> … ネイティブの会話一覧（listSessions）を、その名前のゲートが開くまで待たせる（再起動のあとの冷えた一覧を試す）
 //
 // ゲート（実時間でなく、テストが終わりを決める待ち。server は別プロセスなので、実体は PLEIAD_FAKE_GATE_DIR のディレクトリのファイル）:
-//   <dir>/<名前> が在れば開いている。テストが作る（tests/lib/fake-gate.mjs の open）。"bg <本数> gate:<名前>" と途中送信の本文の "HOLD_CONFIRM:<名前>" が待つ。
+//   <dir>/<名前> が在れば開いている。テストが作る（tests/lib/fake-gate.mjs の open）。"bg <本数> gate:<名前>"・途中送信の本文の "HOLD_CONFIRM:<名前>"・steps: 台本の {"gate":"名前"} が待つ。
 //   fake は読むだけで、ファイルを書かない。ゲートを待っている間に中断されたら、開かないままでも抜ける
 //   PLEIAD_FAKE_GATE_DIR が無いのにゲートを使うと、黙って固まらずにエラーにする
 //   fake からテストへの合図は server の標準出力の 1 行（SIGNAL_PREFIX + 名前。テストは startServer の tail で待つ）。途中送信を DECLINE_STEER で受理しなかったとき steer-declined を出す
@@ -850,6 +851,17 @@ export const backend = {
         let calls = [];
         for (const step of script.steps ?? []) {
           if (signal?.signal?.aborted) break;
+          if (step.gate) {
+            // 台本を止めて、テストがゲートを開くまで待つ（実時間でなく、テストが進みを決める）。中断されたら上の行で抜ける
+            let onAbort;
+            const aborted = new Promise((resolve) => {
+              onAbort = () => resolve();
+              if (signal?.signal?.aborted) resolve(); else signal?.signal?.addEventListener?.("abort", onAbort, { once: true });
+            });
+            await gateWait(step.gate, aborted);
+            signal?.signal?.removeEventListener?.("abort", onAbort);
+            continue;
+          }
           if (step.newMessage) {
             // Claude は本文の無い（ツールだけの）発言ごとに text.end を出す。履歴は連続するツールだけの発言を 1 つに合成するので、calls は続ける
             emit({ type: "text.end", uuid: crypto.randomUUID() });
