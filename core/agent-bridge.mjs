@@ -30,20 +30,27 @@ export const kindDescription = (locale, k) => {
   return desc === `bridge.kinds.${k.id}` ? (k.name || k.id) : desc;
 };
 export const kindList = (locale, kinds = DEFAULT_KINDS) => kinds.map(k => `- ${k.id}: ${kindDescription(locale, k)}`).join('\n');
-// 説明に載せるのはホストの名前だけ（接続・切断のたびに説明が変わらないように）。オフラインのホストへは呼んだ時に失敗する（bridge.hosts にそう書く）。
-// 今のオンライン・オフラインは liveTargets で知らせる
-const hostList = (hosts) => hosts.map(h => h.name).join(', ');
+// ホストの表示。説明（会話のあいだ固定）には名前だけ、liveTargets（変わったかを見る値）には withState でオンライン・オフラインも付ける。
+// 接続・切断のたびに説明が変わらないように（オフラインのホストへは呼んだ時に失敗する。bridge.hosts にそう書く）
+const hostList = (locale, hosts, withState = false) => hosts.map(h => (withState && !h.online ? `${h.name} (${agentT(locale, 'bridge.hostOffline')})` : h.name)).join(', ');
 const delegateDescription = (locale, hosts = [], kinds = DEFAULT_KINDS, routing = true) => [routing ? agentT(locale, 'bridge.tools.pleiad_delegate') : agentT(locale, 'bridge.routingOff.pleiad_delegate'),
-  agentT(locale, 'bridge.title'), agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
-  ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(hosts) })] : [])].join('\n');
+  agentT(locale, 'bridge.kindsIntro'), kindList(locale, kinds),
+  ...(hosts.length ? [agentT(locale, 'bridge.hosts', { hosts: hostList(locale, hosts) })] : [])].join('\n');
+// pleiad_delegate の引数の定義。意味は引数ごとの description（辞書の bridge.params）に置く（ツールの説明の本文には書かない）
+const delegateProps = (backends, kinds, managed, withHost) => ({ kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, account: str, endpoint: str,
+  ...(withHost ? { host: str } : {}) });
+// i18n-dynamic: agent:bridge.params.
+const withParamDoc = (locale, props) => Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { ...v, description: agentT(locale, `bridge.params.${k}`) }]));
+// 説明を短くした口（brief）では引数の description を付けない（短い説明と引数の定義で 1,200 バイトに収める）。意味は delegateGuide に載せる
+const delegateParamGuide = (locale, props) => Object.keys(props).map(k => `- ${k}: ${agentT(locale, `bridge.params.${k}`)}`).join('\n');
 /** 今の委譲先（ホストのオンライン・オフラインと kind の一覧）の文。ツールの定義は会話のあいだ固定なので、変わったことはこの文の差で知らせる（core/prompt-freeze.mjs の watch） */
 const targetsText = (locale, hosts, kinds) => [
-  ...(hosts.length ? [agentT(locale, 'bridge.targets.hosts', { hosts: hosts.map(h => (h.online ? h.name : `${h.name} (${agentT(locale, 'bridge.hostOffline')})`)).join(', ') })] : []),
+  ...(hosts.length ? [agentT(locale, 'bridge.targets.hosts', { hosts: hostList(locale, hosts, true) })] : []),
   agentT(locale, 'bridge.targets.kinds', { kinds: kindList(locale, kinds) })].join('\n');
 /**
  * 説明を短くした pleiad_delegate を返す口（url の問い合わせに付ける）。Antigravity の中継（core/agy-context-relay.mjs）だけが使う。
  * agy 1.5.23 は MCP のツールを、説明と引数の定義が小さい順に、全部のサーバーを合わせて約 57〜59 KB まで宣言し、
- * 残りは遅延の一覧にも出さずに落とす。説明が長い（約 6 KB）pleiad_delegate は外部 MCP が多いと最初に落ちるので、
+ * 残りは遅延の一覧にも出さずに落とす。説明が長い（引数の説明を合わせて約 6 KB）pleiad_delegate は外部 MCP が多いと最初に落ちるので、
  * agy には短い説明だけを渡し、詳しい使い方（binding の delegateGuide）は発言の前に足す
  */
 export const briefUrl = url => `${url}${url.includes('?') ? '&' : '?'}brief=1`;
@@ -62,8 +69,8 @@ export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kin
   // account は backend と一緒に書き、子の登録アカウントを固定する（pleiad_usage の account の値）
   // endpoint は子を互換の接続先（pleiad_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
   // pleiad_usage の host は、別の PC（ホスト）の接続先・使用枠を読む（host の出し分けは pleiad_delegate と同じ）
-  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, difficulty: { type: 'string', enum: ['low', 'mid', 'high'] }, isolate: { type: 'boolean' }, account: str, endpoint: str,
-    ...(hosts.length || managed ? { host: str } : {}) }, ['kind', 'task']),
+  tool('pleiad_delegate', brief ? agentT(locale, 'bridge.briefDelegate') : delegateDescription(locale, hosts, kinds, routing),
+    brief ? delegateProps(backends, kinds, managed, hosts.length || managed) : withParamDoc(locale, delegateProps(backends, kinds, managed, hosts.length || managed)), ['kind', 'task']),
   tool('pleiad_task_status', agentT(locale, 'bridge.tools.pleiad_task_status'), { taskId: str, offset: { type: 'integer', minimum: 0 } }, ['taskId']),
   tool('pleiad_task_wait', agentT(locale, 'bridge.tools.pleiad_task_wait'), { taskId: str, seconds: { type: 'integer', minimum: 1, maximum: 30 } }, ['taskId']),
   // backend・model・effort・account は子の設定を替える（次のターンから）。設定だけなら message を省ける
@@ -93,7 +100,7 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
         // instructions は今の設定の文。会話の間の固定は server が文の単位で行う（変わったときだけ知らせる）
         get instructions() { return agentInstructions(locale, frozen.backends, routing()); },
         // pleiad_delegate の説明の全文（briefUrl の口で説明を短くしたときに、発言の前に足す分）。ツールの説明と同じく固定
-        get delegateGuide() { return delegateDescription(locale, frozen.hosts, frozen.kinds, frozen.routing); },
+        get delegateGuide() { return `${delegateDescription(locale, frozen.hosts, frozen.kinds, frozen.routing)}\n${delegateParamGuide(locale, delegateProps(frozen.backends, frozen.kinds, managed, frozen.hosts.length || managed))}`; },
         // 今のホスト（オンライン・オフライン）と kind の文。渡す文ではなく、変わったかを見るための値
         get liveTargets() { return targetsText(locale, hosts(), kinds()); },
         close: () => bindings.delete(token) };
