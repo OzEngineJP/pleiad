@@ -16,6 +16,23 @@ export const WHY_MAX = 300;
 export const LOOP_OPS = Object.freeze(['add', 'update', 'resolve', 'drop']);
 const DOES = Object.freeze(['none', 'think', 'act', 'sleep']);
 
+const str = { type: 'string' };
+/** 心拍の返りの形（Claude の構造化出力に渡す。指示の文 agent:prompts.beat.schema と同じ欄。中身の検査は parseBeat） */
+export const BEAT_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    do: { type: 'string', enum: ['none', 'note', 'act', 'sleep'] },
+    summary: str,
+    refs: { type: 'array', items: str },
+    loops: { type: 'array', items: { type: 'object', properties: {
+      op: { type: 'string', enum: LOOP_OPS }, id: str, text: str, wakeOn: str, due: str, taskId: str, sourcePostId: str,
+    }, required: ['op'], additionalProperties: false } },
+    handoff: { type: 'object', properties: { why: str, where: str }, required: ['why'], additionalProperties: false },
+  },
+  required: ['do', 'summary'],
+  additionalProperties: false,
+});
+
 const clip = (value, max) => [...String(value ?? '').replace(/\s+/g, ' ').trim()].slice(0, max).join('');
 
 export function parseTime(value, now = Date.now()) {

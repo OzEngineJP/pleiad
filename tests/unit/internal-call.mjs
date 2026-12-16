@@ -45,6 +45,22 @@ export default async function (t) {
       t.ok('5 種類の内部呼出しが journal と usage（internalTask）に残る', true);
     }
 
+    // ---- 返事の形（schema）は backend の internalTurn へそのまま渡す。渡さなければ鍵ごと付けない（Issue #583）
+    {
+      const d = await dir();
+      const seen = [];
+      const calls = createInternalCalls({ dataDir: d, now: () => 1000,
+        usageStore: { record: async () => {} }, accountResolve: async () => null, backendForAccount: async (b) => b });
+      const schema = { type: 'object' };
+      const fake = backend(async (args) => { seen.push(args); return { text: '{}', usage: null }; });
+      await calls.call({ kind: 'learner', backend: fake, prompt: 'p', schema });
+      await calls.call({ kind: 'title', backend: fake, prompt: 'p' });
+      assert.equal(seen[0].schema, schema);
+      assert.equal('schema' in seen[1], false);
+      await calls.close();
+      t.ok('返事の形（schema）を internalTurn へ渡し、無ければ付けない', true);
+    }
+
     // ---- 分離できない backend は呼ばず、通常の会話へ逃げない
     {
       const d = await dir();

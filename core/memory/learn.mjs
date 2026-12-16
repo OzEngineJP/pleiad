@@ -51,7 +51,7 @@ import { canonicalWorkspace } from '../git-root.mjs';
 import { MemoryError } from './guard.mjs';
 import { isLayer } from './store.mjs';
 import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
-import { SORT_BATCH_ITEMS, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, refOfSources } from './sort.mjs';
+import { SORT_BATCH_ITEMS, SORT_SCHEMA, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, refOfSources } from './sort.mjs';
 import { tierOfUse } from './store.mjs';
 import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from './nightly.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
@@ -74,6 +74,34 @@ const BATCH_CHARS = 24_000;
 const STATEMENT_CHARS = 2_000;
 /** 1 回の呼び出しで書く記憶の候補の上限（人の発言を 40 件までまとめても、その半分までは残せる） */
 const CANDIDATES_PER_CALL = 20;
+
+// 返りの形（Claude の構造化出力に渡す。指示の文 agent:prompts.learn.*・prompts.episode と同じ欄。中身の検査は parseAnswer・writeCandidates）
+const str = { type: 'string' };
+const indexes = { type: 'array', items: { type: 'integer' } };
+const memoryItem = (extra = {}) => ({ type: 'object', properties: {
+  action: { type: 'string', enum: ['add', 'edit', 'replace'] }, layer: str, text: str, why: str,
+  kind: { type: 'string', enum: ['stop', 'decision', 'share', 'pref', 'note'] }, weight: { type: 'integer' }, sourceIndexes: indexes, id: str, ...extra,
+}, required: ['action', 'layer', 'text', 'sourceIndexes'], additionalProperties: false });
+export const LEARN_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    memories: { type: 'array', items: memoryItem() },
+    tiers: { type: 'array', items: { type: 'object', properties: { id: str, tier: { type: 'string', enum: ['always', 'workspace', 'archive'] }, reason: str },
+      required: ['id', 'tier', 'reason'], additionalProperties: false } },
+    concerns: { type: 'array', items: { type: 'object', properties: { botId: str, id: str, status: { type: 'string', enum: ['resolved', 'dropped'] }, sourceIndexes: indexes },
+      required: ['botId', 'id', 'status', 'sourceIndexes'], additionalProperties: false } },
+  },
+  required: ['memories'],
+  additionalProperties: false,
+});
+export const EPISODE_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: { summary: str, memories: { type: 'array', items: memoryItem({ status: { type: 'string', enum: ['open', 'done'] } }) } },
+  required: ['summary', 'memories'],
+  additionalProperties: false,
+});
+/** 内部呼出しの種類ごとの返りの形 */
+const SCHEMA_OF = Object.freeze({ learner: LEARN_SCHEMA, episode: EPISODE_SCHEMA, sort: SORT_SCHEMA });
 const MAX_TIMER = 2_147_483_647;
 const SETTINGS_POLL_MS = 60_000;
 /** 失敗した後に次を試すまでの間隔（15 分から倍に、6 時間まで）。失敗のたびにモデルを毎分呼ばないため */
@@ -829,7 +857,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (guard && !(await guard())) throw stopped();
     let out;
     try {
-      out = await host.internalCall({ kind, backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}), ...(billing ? { billing } : {}) });
+      out = await host.internalCall({ kind, backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}), ...(billing ? { billing } : {}),
+        ...(SCHEMA_OF[kind] ? { schema: SCHEMA_OF[kind] } : {}) });
     } catch (e) {
       if (e?.code === INTERNAL_UNAVAILABLE) return { unusable: INTERNAL_UNAVAILABLE };
       // 上限の印（backendLimit）は枠へ記録して次の候補へ進む。記録できない（解除時刻がもう過ぎている）ときも上限として次へ進む
@@ -872,7 +901,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // 内部呼出し（Issue #180。会話も接続先の履歴も作らない。分離できない backend では INTERNAL_UNAVAILABLE が飛ぶ → 理由付きで停止）
     let out;
     try {
-      out = await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale(), ...(billing ? { billing } : {}) });
+      out = await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale(), ...(billing ? { billing } : {}),
+        ...(SCHEMA_OF[kind] ? { schema: SCHEMA_OF[kind] } : {}) });
     } catch (e) {
       // 上限の印（backendLimit）は、候補を切り替えるとき（askSlot）と同じ見分けで上限の一時エラーにそろえる。
       // 生の文のまま投げると許可リストに当たらず、1 回で停止（halted）になり、上限が戻っても走らなかった
