@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 候補の選択パネルのコンテキスト（自動圧縮の線。web/ui/channels/RoutingLevels.tsx・main の #703 を React の画面へ移した分）。
 //   - 委譲の候補: コンテキストの行と「コンテキストは自動で決める」の行が出る。選んでいなければ自動に ✓。棒を動かすと contexts の差分が保存される
-//   - bot の候補: コンテキストの行は出るが「自動」の行は出ない（既定は 200k の点に戻すだけ）
+//   - bot の候補: コンテキストの行は出るが「自動」の行は出ない（既定は 250k の点に戻すだけ）
 //   - 線を受け取れないエージェント: 選べない行（○○ が自動で管理）にして、棒は出さない
 //   - 保存済みの線は、候補のモデルを替えても付いていく
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
