@@ -205,9 +205,9 @@ export const LIST_WINDOW = 30;
  */
 export function createListRowsEnsure({ remember, partial, has, refresh }) {
   const asked = new Set();
-  return function ensure(ids) {
+  return function ensure(ids, hostId = null) {
     const wanted = [...new Set(ids ?? [])].filter((id) => typeof id === 'string' && id);
-    for (const id of wanted) remember(id);
+    for (const id of wanted) remember(id, hostId);
     if (!wanted.length || !partial()) return Promise.resolve(false);
     const missing = wanted.filter((id) => !has(id) && !asked.has(id));
     if (!missing.length) return Promise.resolve(false);

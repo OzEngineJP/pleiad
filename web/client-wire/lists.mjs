@@ -148,7 +148,8 @@ export function wireLists() {
     // 端末に残っている保存前の下書き（更新・再起動の前に送れなかった分）も、つながったホストへ送り直す
     void app.drafts.flush();
     const wanted = app.mobileNotify.takeOpenTarget();
-    app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? null : wanted?.hostId);
+    // ホスト指定のない通知は手元の会話。初回の一覧が届くまでルーターは子の宛先を知らない。
+    app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? ownHostIdOrNull() : wanted?.hostId);
     return wanted;
   };
 
@@ -179,7 +180,8 @@ export function wireLists() {
   app.notificationNavigationController = mountNotificationNavigation({
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     transport: app.transport, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
-    ensureListRows: ids => app.ensureListRows(ids),
+    // 通知の移動で行を補うのは手元の会話だけ（ほかのホストは notifications.mjs で除外済み）。
+    ensureListRows: ids => app.ensureListRows(ids, ownHostIdOrNull()),
   });
   ({ notificationNavigation: app.notificationNavigation } = app.notificationNavigationController);
 
