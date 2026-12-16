@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 会話の中のパスの無いものの指し方（web/chat-ref.mjs）: どの発言の何番目か、コメントの束から元の要素を探せるか
 import { afterEach, expect, test } from 'vitest';
-import { chatRefOf, findChatItem } from '../../web/chat-ref.mjs';
+import { chatRefOf, findChatItem, inReplyOf } from '../../web/chat-ref.mjs';
 
 afterEach(() => { document.body.innerHTML = ''; });
 
@@ -43,4 +43,50 @@ test('the comment id finds the original element again', () => {
   expect(findChatItem(`chat:${at}:doc:1`)).toBe($('card'));
   expect(findChatItem(`chat:${at}:image:9`)).toBeNull();
   expect(findChatItem('D:/work/a.png')).toBeNull();
+});
+
+test('a code present card is counted in the same row as the code blocks, and its 💬 gives a stable id', () => {
+  document.body.innerHTML = `<div id="log">
+    <div class="m" data-at="${at}">
+      <div class="code-block" id="k1"><pre><code>a</code></pre></div>
+      <div class="present" data-chat-what="code" id="c1"><div class="present-hover-tools"><button id="b1"></button></div><div class="code-block" id="inner"></div></div>
+      <div class="present" data-chat-what="code" id="c2"><div class="present-hover-tools"><button id="b2"></button></div></div>
+    </div>
+  </div>`;
+  const $ = (id: string) => document.getElementById(id)!;
+  // 💬（道具の中）からも、同じ分の別のカードと混ざらず、時刻ではなく発言の時刻で決まる
+  expect(chatRefOf($('b1'), 'code').id).toBe(`chat:${at}:code:2`);
+  expect(chatRefOf($('b2'), 'code').id).toBe(`chat:${at}:code:3`);
+  expect(chatRefOf($('k1'), 'code').id).toBe(`chat:${at}:code:1`);
+  // 提示カードの中の .code-block は二重に数えない
+  expect(chatRefOf($('inner'), 'code').id).toBe(`chat:${at}:code:2`);
+  expect(findChatItem(`chat:${at}:code:2`)).toBe($('c1'));
+  expect(findChatItem(`chat:${at}:code:3`)).toBe($('c2'));
+  expect(findChatItem(`chat:${at}:code:1`)).toBe($('k1'));
+});
+
+test('an element of a reply that has no time yet is not given to the message before it', () => {
+  document.body.innerHTML = `<div id="log">
+    <div class="m" data-at="${at}"><p>前の発言</p></div>
+    <div class="m" id="live"><img class="md-img" id="x" src="data:image/png;base64,AA"></div>
+  </div>`;
+  const x = document.getElementById('x')!;
+  expect(chatRefOf(x, 'image').id).not.toContain(at);
+  expect(inReplyOf(x)).toBe(false);
+});
+
+test('only an element in a reply of the conversation may be commented without a path', () => {
+  document.body.innerHTML = `<form id="composer"><img id="att"></form>
+  <div id="log">
+    <div class="m" data-at="${at}"><img id="rep"><div class="present" id="card"></div></div>
+    <div class="m user" data-at="${at}"><img id="mine"></div>
+    <div class="present" id="outer"></div>
+  </div>`;
+  const $ = (id: string) => document.getElementById(id)!;
+  expect(inReplyOf($('rep'))).toBe(true);
+  expect(inReplyOf($('card'))).toBe(true);
+  expect(inReplyOf($('outer'))).toBe(true);
+  expect(inReplyOf($('att'))).toBe(false);
+  expect(inReplyOf($('mine'))).toBe(false);
+  expect(inReplyOf(null)).toBe(false);
 });

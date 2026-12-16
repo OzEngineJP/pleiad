@@ -4,7 +4,7 @@ import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
 import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus, mountPanelHandoff } from '../../generated/react.mjs';
 import { notify } from '../../file-actions.mjs';
-import { chatRefOf, commentEntryOf, findChatItem, imageOf } from '../../chat-ref.mjs';
+import { chatRefOf, commentEntryOf, findChatItem, imageOf, inReplyOf } from '../../chat-ref.mjs';
 import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
 import { fileDownloadUrl } from '../../file-reference.mjs';
@@ -199,7 +199,8 @@ export function createConversationPanels(dependencies) {
   function openLightbox(src, caption, path, origin, scope = null, { tool } = {}) {
     const target = { path, element: origin ?? null };
     const { sessionId, channel, comments: mainConversation } = chatHost(origin);
-    const comments = scope?.comments !== false && mainConversation;
+    // パスの無い画像は「どの返事の何番目か」で指すので、会話の返事の中のものだけ（入力欄の添付・自分の発言の画像には出さない）
+    const comments = scope?.comments !== false && mainConversation && (!!path || inReplyOf(origin));
     // パスの無い画像は、どの発言の何番目かで指す（コメントの鍵と AI への文の言葉）
     const pathless = path ? null : chatRefOf(origin, 'image');
     // ほかのホストの会話の画像は、そのホストの口から読む・保存する（web/host-media.mjs）。
@@ -503,10 +504,12 @@ export function createConversationPanels(dependencies) {
     document.addEventListener('pleiad-chat-preview', (event) => {
       if (event.detail && event.target instanceof Element) openChatItem(event.detail, event.target);
     });
-    // コメントの束の行から、パスの無いものを開き直す: 元の要素の 💬（画像は画像そのもの）を押す
+    // コメントの束の行から、パスの無いものを開き直す: 元の要素の 💬 を押す。画像は画像そのものから、コメントの道具を選んで開く
     document.addEventListener('pleiad-chat-reopen', (event) => {
       const item = findChatItem(event.detail?.id);
-      (commentEntryOf(item) ?? item)?.click();
+      const entry = commentEntryOf(item);
+      if (entry) entry.click();
+      else item?.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { what: 'image', tool: 'comment' } }));
     });
   }
 

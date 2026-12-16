@@ -11,7 +11,13 @@ import { hhmm } from './client-format.mjs';
 const FINDERS = {
   image: { sel: 'img.md-img, .present-body > img, .tc-preview > img, .msg-att-zoom img', keep: img => !img.dataset.filePath, own: 'img' },
   mermaid: { sel: 'md-mermaid', own: 'md-mermaid' },
-  code: { sel: '.code-block', keep: block => !block.closest('md-mermaid'), own: '.code-block' },
+  // 本文のコードの塊（.code-block）と、コードの提示カード（data-chat-what="code"。💬 はこのカードの道具の中にある）を同じ列で数える。
+  // 提示カードの中の .code-block はカードと二重に数えない
+  code: {
+    sel: '.code-block, [data-chat-what="code"]',
+    keep: block => block.matches('[data-chat-what]') || (!block.closest('md-mermaid') && !block.closest('[data-chat-what="code"]')),
+    own: element => element.closest('[data-chat-what="code"]') ?? element.closest('.code-block'),
+  },
   doc: { sel: '[data-chat-what="doc"]', own: '[data-chat-what]' },
   html: { sel: '[data-chat-what="html"]', own: '[data-chat-what]' },
   visual: { sel: '[data-chat-what="visual"]', own: '[data-chat-what]' },
@@ -22,7 +28,17 @@ const itemsOf = (root, what) => {
 };
 
 /** 提示のカードの中の画像（💬 を押されたカードの絵を、画像のモーダルで開くため） */
-export const imageOf = origin => origin?.closest?.('.present')?.querySelector('.present-body img') ?? null;
+export const imageOf = origin => origin?.closest?.('.present')?.querySelector('.present-body img') ?? (origin?.tagName === 'IMG' ? origin : null);
+
+/**
+ * 返事の中の要素か（コメントの道具を出してよいか）。入力欄の添付・自分の発言・会話の外の画像には、
+ * 「14:05 の回答の…」と指せる返事が無いので出さない。生成中でまだ時刻（data-at）の無い返事も出さない
+ */
+export function inReplyOf(origin) {
+  if (!origin?.closest?.('#log') || origin.closest('.m.user')) return false;
+  const message = origin.closest('.m');
+  return !message || message.hasAttribute('data-at');
+}
 
 /** 元の要素の中の 💬（コードの塊・図・提示のカード）。無ければ null */
 export const commentEntryOf = item => item?.querySelector?.('.present-comment, .code-comment, .md-mermaid-comment') ?? null;
@@ -31,6 +47,8 @@ export const commentEntryOf = item => item?.querySelector?.('.present-comment, .
 export function messageOf(element) {
   const own = element.closest?.('.m[data-at]');
   if (own) return own;
+  // 生成中でまだ時刻の無い返事の要素は、直前の発言にしない（別の発言にコメントが付く）
+  if (element.closest?.('.m')) return null;
   const log = element.closest?.('#log');
   if (!log) return null;
   let found = null;
@@ -60,7 +78,8 @@ export function findChatItem(id, root = document) {
  * id は表に出ない: 時刻（ミリ秒まで）と種類と番号で、読み直しても同じになる
  */
 export function chatRefOf(origin, what) {
-  const element = origin ? origin.closest?.(FINDERS[what].own) ?? null : null;
+  const own = FINDERS[what].own;
+  const element = origin ? (typeof own === 'function' ? own(origin) : origin.closest?.(own)) ?? null : null;
   const message = element ? messageOf(element) : null;
   const at = message?.dataset.at ?? '';
   const time = hhmm(at) || hhmm(Date.now());

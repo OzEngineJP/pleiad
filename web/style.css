@@ -1220,6 +1220,8 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 #log .present-comment{display:inline-flex}
 #log .m.user .present-comment,#log .m.user .code-comment{display:none}
 #log .m:not(.user) .code-comment{display:inline-flex}
+/* 生成中でまだ時刻（data-at）の無い返事には出さない（コメントの指し先が決まらない） */
+#log .m:not([data-at]) .present-comment,#log .m:not([data-at]) .code-comment{display:none}
 .present-cap{align-items:center;padding:5px 8px 2px}
 .present-cap-icon{display:inline-flex;flex:none;width:16px;height:16px;color:var(--ink-weak)}
 .present-cap-icon svg.i{width:14px;height:14px}
