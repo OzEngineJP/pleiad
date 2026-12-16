@@ -441,8 +441,12 @@ async function scenarios(t) {
       t.ok('自動で移ったタブがさらに別窓のポップアップを開くと、そちらへ移る', await until(() => x.fake.screencasting(popup)) && await until(() => x.bridge.pinned('s1') === x.fake.targets().find(target => target.targetId === popup)?.windowId));
       x.fake.closeTab(popup);
       t.ok('ポップアップが閉じたら、開いた元のタブへ戻る', await until(() => x.fake.screencasting(google) && x.bridge.pinned('s1') === w1));
+      const beforeClose = x.messages.length;   // 閉じる前までの通知（固定中の state など）では通さない
       x.fake.closeTab(google);
-      t.ok('自動で移ったタブが閉じたら、その前（エージェントを追う）へ戻る', await until(() => x.fake.screencasting(x.tab) && x.bridge.pinned('s1') === null) && x.messages.filter(m => m.type === 'state').at(-1)?.state.pinnedTabId === null);
+      t.ok('自動で移ったタブが閉じたら、その前（エージェントを追う）へ戻る',
+        await until(() => x.fake.screencasting(x.tab) && x.bridge.pinned('s1') === null)
+        && await until(() => x.messages.slice(beforeClose).some(m => m.type === 'state' && m.state.tabId === x.tab && m.state.pinnedTabId === null && m.state.pinnedWindowId === null)),   // 閉じた後に届いた、追う側へ戻った state まで待つ
+        JSON.stringify(x.messages.slice(beforeClose).filter(m => m.type === 'state').map(m => m.state)));
 
       // AI に戻した後は、開いたタブへ移らない
       x.r.relay.unify.tabHolder.releaseAll('s1');
