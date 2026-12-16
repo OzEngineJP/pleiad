@@ -36,6 +36,32 @@ if (parent !== window) {
   // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む
   parent.postMessage({ type:'pleiad:env-wanted' }, location.origin);
 }
+// プレビューの OS の窓の中で開かれているか。窓（web/ui/preview-window）が pleiad:preview-window で知らせる。
+// 同じ読み取り専用ページが右パネルと窓の両方の iframe に出るので、窓の側だけ共通のプレビューを where="modal" と win で描かせる。
+/** @type {{ max: boolean | null } | null} */
+let windowContext = null;
+/** @type {Set<() => void>} */
+const windowWatchers = new Set();
+/** @param {() => void} listener */
+export function watchWindow(listener) { windowWatchers.add(listener); return () => { windowWatchers.delete(listener); }; }
+export const previewWindow = () => windowContext;
+/** 窓へ頼む（窓が決める: タブを閉じる・右パネルへ入れる・最大化の切り替え）。窓の外では何もしない */
+export function sendWindowAction(/** @type {'toPanel' | 'max' | 'close'} */ action) {
+  if (parent !== window || !windowContext) return;
+  parent.postMessage({ type:'pleiad:preview-window-action', action }, location.origin);
+}
+if (parent !== window) {
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'pleiad:preview-window') return;
+    const max = event.data.window?.max;
+    const next = { max: typeof max === 'boolean' ? max : null };
+    if (windowContext && windowContext.max === next.max) return;
+    windowContext = next;
+    for (const listener of windowWatchers) listener();
+  });
+  // 窓の load の知らせより、このモジュールの読み込みが遅いことがあるので、聞けるようになってから状態を頼む
+  parent.postMessage({ type:'pleiad:preview-window-hello' }, location.origin);
+}
 export function followPageLink(event, href) {
   if (event.defaultPrevented || (event.button !== 0 && event.button !== 1) || parent === window) return;
   const url = new URL(href, location.href);

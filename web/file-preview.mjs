@@ -948,6 +948,25 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     openPanel({ key:'visualization', title:d.title, element:event.target });
     renderPreview('visualization', mountVisualization, { content:d.content, title:d.title, fill:true, bundle:d.bundle });
   });
+  // タイムラインの提示のカード（縮み絵）の「開く」: 右パネルを開かず、ピンの無いプレビューの窓（PC 版）で開く。
+  // 窓を開けるのはここだけ（ブラウザー版・リモート・パスが無い・窓が断った）ときは何もせず、呼び手が従来のモーダルへ戻す。
+  // 結果は同期に detail.handled（Promise<boolean>）へ載せる（載らなければ受け手が無い）
+  listen('pleiad-present-window', event => {
+    const d = event.detail;
+    const target = event.target;
+    if (!d?.path || !target?.isConnected) return;
+    const ref = fileReference(d.path);
+    if (!ref) return;
+    const sessionId = getContext(target)?.sessionId;
+    const openInWindow = () => unified && unifiedEnabled(sessionId) && !signal.aborted
+      ? openPage(ref, whereFrom({ path:ref.path, element:target, sessionId }), target, { window:{ pinned:false } }) : false;
+    if (unified) d.handled = Promise.resolve(openInWindow()).catch(() => false);
+    else {
+      // ページの口がまだ無い最初の 1 回は、読み込みを待ってから窓を試す
+      const loading = ensureBrowser?.(target);
+      if (loading) d.handled = loading.then(ready => ready && openInWindow()).catch(() => false);
+    }
+  });
   // カードの「外で開く」: 元の HTML を既定のブラウザーへ（元のパスがあって、サーバーのある PC の画面のときだけボタンが出る）
   listen('pleiad-visualize-external', event => {
     const d = event.detail;
