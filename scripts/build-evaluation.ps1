@@ -1,15 +1,15 @@
 param([string]$OutputDirectory = 'dist-desktop', [string]$CertificateManifest = $env:PLY_EVALUATION_MANIFEST)
 $ErrorActionPreference = 'Stop'
-# PLY_WINDOWS_SIGNING=none builds unsigned. Anything else signs with the self-signed evaluation certificate.
-$unsigned = $env:PLY_WINDOWS_SIGNING -eq 'none'
+# PLEIAD_WINDOWS_SIGNING=none builds unsigned. Anything else signs with the self-signed evaluation certificate.
+$unsigned = $env:PLEIAD_WINDOWS_SIGNING -eq 'none'
 if (!$unsigned) {
   if (!$CertificateManifest) { $CertificateManifest = Join-Path $env:LOCALAPPDATA 'Ply/signing/evaluation/certificate.json' }
   $manifest = Get-Content -LiteralPath $CertificateManifest -Raw | ConvertFrom-Json
   $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$($manifest.thumbprint)"
   if (!$certificate.HasPrivateKey -or $certificate.NotAfter -le (Get-Date)) { throw 'No valid evaluation signing key.' }
-  $env:PLY_WINDOWS_SIGNING = 'store'
-  $env:PLY_WIN_PUBLISHER = $manifest.publisher
-  $env:PLY_WIN_CERTIFICATE_SHA1 = $manifest.thumbprint
+  $env:PLEIAD_WINDOWS_SIGNING = 'store'
+  $env:PLEIAD_WIN_PUBLISHER = $manifest.publisher
+  $env:PLEIAD_WIN_CERTIFICATE_SHA1 = $manifest.thumbprint
 }
 & npm.cmd run desktop:dist -- --config electron-builder.release.cjs --win --x64 --publish never "--config.directories.output=$OutputDirectory"
 if ($LASTEXITCODE -ne 0) { throw 'Evaluation build failed.' }

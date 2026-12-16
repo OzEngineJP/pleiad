@@ -454,8 +454,16 @@ export default async function (t) {
         org.ok && org.workspaceId === 'org-x' && org.listed === false && /組織のワークスペースにつながっていません/.test(String(org.error)), JSON.stringify(org));
       const personal = await billCase('PERSONAL', { workspaceId: null });
       t.ok('個人の会話からの委譲（払う先 null）: 子の会話は個人', personal.ok && personal.workspaceId === null && personal.listed === true, JSON.stringify(personal));
-      const legacy = await billCase('LEGACY', undefined);
-      t.ok('払う先を載せない古い端末: これまでどおり個人に置いて受ける', legacy.ok && legacy.workspaceId === null && legacy.listed === true, JSON.stringify(legacy));
+      // 払う先を載せない古い端末の新しい委譲は、個人への誤請求を避けるため子を作る前に断る（端末の更新が要ると分かる文で）
+      const rowsBeforeLegacy = (await hostRows()).length;
+      const sessionsBeforeLegacy = (await cmd('listSessions')).length;
+      const legacyRequester = { ...requesterOf('conv-LEGACY'), billing: undefined };
+      const legacy = await aBill.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:LEGACY', title: 'LEGACY' }, legacyRequester);
+      t.ok('払う先を載せない古い端末の委譲: 子を作る前に UPDATE_REQUIRED で断り、端末の更新が要ると分かる文を返す',
+        legacy.ok === false && legacy.code === 'UPDATE_REQUIRED' && /更新/.test(String(legacy.error)), JSON.stringify(legacy));
+      t.ok('断ったときはタスクも会話も作られない', (await hostRows()).length === rowsBeforeLegacy && (await cmd('listSessions')).length === sessionsBeforeLegacy);
+      const legacyList = await aBill.call('list', {}, legacyRequester);
+      t.ok('払う先を載せない古い端末でも、既存の子の操作（list）は断らない', legacyList.ok === true, JSON.stringify(legacyList).slice(0, 200));
       const broken = await billCase('BROKEN', 'oops');
       t.ok('壊れた払う先は組織へ置かない（受けて、子は個人。判定は払う先が分からないとして止まる）', broken.ok && broken.workspaceId === null, JSON.stringify(broken));
     }

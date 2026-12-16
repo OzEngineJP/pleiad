@@ -4,7 +4,8 @@
 //   const r = await a.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:X' }, requester);   // { ok, result | code, error }
 //   const ev = await a.next(e => e.t === 'task' && e.task.status === 'completed');
 export function requesterOf(sessionId = 'sess-1', { title = '端末の会話', scope = 'workspace', autonomy = 'ask', enforced = false, locale = 'ja' } = {}) {
-  return { sessionId, title, locale, mode: { scope, autonomy, enforced } };
+  // 払う先は個人（現行の端末は必ず載せる。載せない古い端末は tests/unit/remote-agent.mjs が billing を undefined にして試す）
+  return { sessionId, title, locale, mode: { scope, autonomy, enforced }, billing: { workspaceId: null } };
 }
 
 export async function openAgent(device, { timeoutMs = 10_000 } = {}) {

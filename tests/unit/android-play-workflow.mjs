@@ -181,7 +181,7 @@ export default async function (t) {
     t.ok('GitHub リリースの作成は APK の証明書照合の成功後に限る',
       apkSteps.indexOf(verify) >= 0 && apkSteps.indexOf(verify) < apkSteps.indexOf(publish)
       && !verify['continue-on-error'] && !/always\(|failure\(|cancelled\(|success\(/.test(publish.if ?? '')
-      && verify.if === publish.if && verify.env.EXPECTED_SHA256 === '${{ vars.PLY_ANDROID_CERT_SHA256 }}');
+      && verify.if === publish.if && verify.env.EXPECTED_SHA256 === '${{ vars.PLEIAD_ANDROID_CERT_SHA256 }}');
 
     const apkPath = path.join(dir, 'mobile/android/app/build/outputs/apk/release/app-release.apk');
     const sdk = path.join(dir, 'sdk');
@@ -266,7 +266,7 @@ export default async function (t) {
       ['サービスアカウントの鍵でない JSON は止まる', { PLAY_JSON: '{"type":"authorized_user"}' }, 'is not a service account key'],
       ['JSON でなければ止まる', { PLAY_JSON: 'not json' }, 'is not a service account key'],
       ['署名鍵が無ければ、空のものを全部出して止まる', Object.fromEntries(Object.keys(APP_KEY).map((k) => [k, ''])),
-        'Empty: secrets.PLY_ANDROID_KEYSTORE_BASE64 secrets.PLY_ANDROID_KEYSTORE_PASSWORD secrets.PLY_ANDROID_KEY_ALIAS secrets.PLY_ANDROID_KEY_PASSWORD vars.PLY_ANDROID_CERT_SHA256'],
+        'Empty: secrets.PLY_ANDROID_KEYSTORE_BASE64 secrets.PLY_ANDROID_KEYSTORE_PASSWORD secrets.PLY_ANDROID_KEY_ALIAS secrets.PLY_ANDROID_KEY_PASSWORD vars.PLEIAD_ANDROID_CERT_SHA256'],
       ['アップロード鍵が一部だけなら止まる', { UPLOAD_KEYSTORE_BASE64: 'BBBB' }, 'The upload key is only partly configured'],
       ['production には上げない', { TRACK: 'production' }, 'is not allowed here'],
       ['オープンテスト（beta）には上げない', { TRACK: 'beta' }, 'is not allowed here'],

@@ -111,6 +111,60 @@ export default async function (t) {
         assert.deepEqual(ids(lists.channels), ids(listed));
         assert.deepEqual((await ask({ kind: 'lists', offset: 1 })).channels, lists.channels.slice(1));
         assert.deepEqual((await ask({ op: 'bots.list' })).result.bots, lists.bots);
+        // lists の part・after・channelId・channelSummary（Plus の停止中読み取りと同じ答え）。part なしの全部入りと突き合わせる
+        const part = (kind, query = {}) => ask({ kind: 'lists', part: kind, ...query });
+        const shown = new Set(ids(lists.channels));
+        const dm = new Map(lists.channels.filter(c => c.kind === 'dm' && c.botId).map(c => [c.botId, c.id]));
+        const crawled = [];
+        for (let cursor = null, more = true; more;) {
+          const page = await part('channels', { limit: 1, ...(cursor ? { after: cursor } : {}) });
+          assert.deepEqual([page.part, page.sessions, page.moreSessions], ['channels', [], 0]);
+          assert.ok(page.channels.length <= 1);
+          crawled.push(...page.channels);
+          cursor = page.channels.at(-1)?.id;
+          more = page.moreChannels > 0;
+          assert.equal(more, Boolean(cursor) && crawled.length < lists.channels.length);
+        }
+        assert.deepEqual(crawled, lists.channels);
+        assert.deepEqual((await part('channels', { after: 'missing' })).channels, []);
+        assert.deepEqual((await part('channels', { offset: 1, limit: 200 })).channels, lists.channels.slice(1));
+        const home = lists.channels.filter(c => c.home);
+        const summary = await part('channelSummary');
+        assert.deepEqual([summary.part, summary.channels, summary.moreChannels], ['channelSummary', home, lists.channels.length - home.length]);
+        const sessionsOnly = await part('sessions');
+        assert.deepEqual([sessionsOnly.sessions, sessionsOnly.bots, sessionsOnly.channels], [lists.sessions, [], []]);
+        const botsOnly = await part('bots');
+        assert.deepEqual([botsOnly.sessions, botsOnly.channels, botsOnly.moreChannels], [[], [], 0]);
+        assert.deepEqual(botsOnly.bots, lists.bots.map(bot => dm.has(bot.id) ? { ...bot, dmChannelId: dm.get(bot.id) } : bot));
+        for (const channelId of channelIds) {
+          const one = await part('channels', { channelId, limit: 1 });
+          assert.deepEqual(one.channels, shown.has(channelId) ? [lists.channels.find(c => c.id === channelId)] : []);
+          const check = await part('channelSummary', { channelId });
+          assert.deepEqual([check.included, check.channels], [shown.has(channelId), []]);
+          assert.deepEqual((await part('channels', { after: channelId, limit: 200 })).channels,
+            shown.has(channelId) ? lists.channels.slice(lists.channels.findIndex(c => c.id === channelId) + 1) : []);
+        }
+        for (const bad of [{ part: 'other' }, { part: 'channels', channelId: '../x' }, { part: 'channelSummary', after: 7 }]) {
+          assert.equal((await ask({ kind: 'lists', ...bad })).code, 'INVALID_REQUEST');
+        }
+        // 新しい読み方（part つき）と古い Plus（part を無視して全部入りを返す）で、画面が受け取る答えが同じ
+        const dropped = new Set(['part', 'channelId', 'after']);
+        const modern = createStoppedCloudAccess({ read: (_, kind, params) => ask({ kind, ...params }) });
+        const legacy = createStoppedCloudAccess({ read: (_, kind, params) => ask({ kind, ...Object.fromEntries(Object.entries(params).filter(([key]) => !dropped.has(key))) }) });
+        const same = async (op, args) => assert.deepEqual(await modern.request('host', op, args), await legacy.request('host', op, args), op);
+        await same('bots.list', {});
+        await same('channels.list', { summaryOnly: true });
+        await same('channels.list', { limit: 200 });
+        for (const channelId of channelIds) {
+          await same('channels.get', { channelId });
+          await same('channels.list', { channelId, summaryOnly: true });
+        }
+        for (let cursor, more = true; more;) {
+          const args = { limit: 1, ...(cursor ? { after: cursor } : {}) };
+          await same('channels.list', args);
+          cursor = (await modern.request('host', 'channels.list', args)).next;
+          more = Boolean(cursor);
+        }
         assert.deepEqual(ids((await ask({ op: 'channels.list' })).result.channels), ids(listed));
         if (listed.length > 1) {
           const first = (await ask({ op: 'channels.list', args: { limit: 1 } })).result;
