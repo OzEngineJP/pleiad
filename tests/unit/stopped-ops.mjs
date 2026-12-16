@@ -6,7 +6,9 @@ import { stoppedTreatment } from '../../web/stopped-treatment.mjs';
 import { treatmentOf } from '../../web/stopped-when.mjs';
 
 export const name = 'stopped-ops';
-export const title = '止まったクラウド: 画面の op は、whenStopped で読める・起こす・使えないのどれかに決まっている（web/ の写しも同じ）';
+// web/stopped-ops.generated.mjs（写し）と比べる。本文に写しの名前が出ないので、名乗る（PR の速い検査が必ず流す性質。tests/lib/runner-plan.mjs の TRAITS）
+export const traits = ['snapshot'];
+export const title ='止まったクラウド: 画面の op は、whenStopped で読める・起こす・使えないのどれかに決まっている（web/ の写しも同じ）';
 
 export default async function (t) {
   const lines = [];

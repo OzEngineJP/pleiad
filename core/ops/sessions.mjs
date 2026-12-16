@@ -102,20 +102,17 @@ export function pageSessions(rows, { backend, cwd, status, parent, query, includ
  * messageId の前後の発言を返す。messageId を省けば末尾（最後の発言を中心にする）。
  * 1 件は maxChars 字まで、合計は READ_TOTAL_MAX 字まで。超えた分は切り、truncated・hasMoreAfter で知らせる。
  */
-export function readWindow(messages, { messageId, limit, offset, before = READ_SIDE_DEFAULT, after = READ_SIDE_DEFAULT, maxChars = READ_CHARS_DEFAULT } = {}) {
+export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, after = READ_SIDE_DEFAULT, maxChars = READ_CHARS_DEFAULT } = {}) {
   const list = messages.filter((m) => m && typeof m === 'object' && (m.role === 'user' || m.role === 'assistant'));
-  if (!list.length) return { total: 0, from: 0, to: 0, nextOffset: null, messages: [], hasMoreBefore: false, hasMoreAfter: false };
+  if (!list.length) return { total: 0, from: 0, to: 0, messages: [], hasMoreBefore: false, hasMoreAfter: false };
   const anchor = messageId === undefined ? list.length - 1 : list.findIndex((m) => m.uuid === messageId);
   if (anchor < 0) throw new OpError('MESSAGE_NOT_FOUND', 'message');
-  // 発言を中心に読む従来の指定に加え、offset からは時系列順に続けて読める。
-  const forward = offset !== undefined || (limit !== undefined && messageId === undefined);
-  const size = limit ?? before + after + 1;
-  const lo = forward ? Math.min(offset ?? 0, list.length) : Math.max(0, anchor - Math.min(before, size - 1));
-  const hi = Math.min(list.length - 1, lo + size - 1, forward ? Infinity : anchor + after);
+  const lo = Math.max(0, anchor - before), hi = Math.min(list.length - 1, anchor + after);
   let budget = READ_TOTAL_MAX;
   const out = [];
+  let stoppedAt = null;
   for (let i = lo; i <= hi; i++) {
-    if (budget <= 0) break;
+    if (budget <= 0) { stoppedAt = i; break; }
     const m = list[i];
     const full = String(m.text ?? '');
     const text = full.slice(0, Math.min(maxChars, budget));
@@ -123,8 +120,7 @@ export function readWindow(messages, { messageId, limit, offset, before = READ_S
     const tools = Array.isArray(m.toolCalls) ? m.toolCalls.map((c) => c?.name).filter(Boolean) : [];
     out.push({ index: i, uuid: m.uuid ?? null, role: m.role, at: m.at ?? null, text, truncated: text.length < full.length, ...(tools.length ? { tools } : {}) });
   }
-  const nextOffset = lo + out.length < list.length ? lo + out.length : null;
-  return { total: list.length, nextOffset, from: lo, to: out.length ? out[out.length - 1].index : lo, messages: out, hasMoreBefore: lo > 0, hasMoreAfter: nextOffset !== null };
+  return { total: list.length, from: lo, to: out.length ? out[out.length - 1].index : lo, messages: out, hasMoreBefore: lo > 0, hasMoreAfter: (stoppedAt ?? hi + 1) < list.length };
 }
 
 /** 変更の記録の 1 行（新しい方から GET_CHANGES 件）。誰が・どこから・どの会話の AI かを残す */
@@ -328,8 +324,6 @@ export const sessionOps = [
     scope: 'session',
     input: z.object({
       sessionId: sessionId('read'),
-      limit: z.number().int().min(1).max(2 * READ_SIDE_MAX + 1).optional().describe(D('read', 'limit')),
-      offset: z.number().int().min(0).optional().describe(D('read', 'offset')),
       messageId: z.string().min(1).max(200).optional().describe(D('read', 'messageId')),
       before: z.number().int().min(0).max(READ_SIDE_MAX).optional().describe(D('read', 'before')),
       after: z.number().int().min(0).max(READ_SIDE_MAX).optional().describe(D('read', 'after')),
@@ -337,7 +331,7 @@ export const sessionOps = [
       // 確実な旧内部会話は既定で返さない（Issue #180）。診断のときだけ true で読む
       includeInternal: z.boolean().optional().describe(D('read', 'includeInternal')),
     }),
-    output: z.object({ total: z.number().int(), from: z.number().int(), to: z.number().int(), nextOffset: z.number().int().nullable(), hasMoreBefore: z.boolean(), hasMoreAfter: z.boolean(),
+    output: z.object({ total: z.number().int(), from: z.number().int(), to: z.number().int(), hasMoreBefore: z.boolean(), hasMoreAfter: z.boolean(),
       messages: z.array(z.object({ index: z.number().int(), uuid: z.string().nullable(), role: z.string(), at: z.string().nullable(), text: z.string(), truncated: z.boolean(), tools: z.array(z.string()).optional() })) }),
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['sessions', 'read'], positional: ['sessionId'] } },
     handler: async (ctx, { sessionId: id, includeInternal, ...window }) => {

@@ -5317,7 +5317,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "efd8a3bbaf60"
+      "input": "62fa526050a3"
     },
     {
       "id": "sessions.readSubagent",
@@ -7257,7 +7257,7 @@
     },
     {
       "name": "read_session",
-      "input": "42d6dae03d1f"
+      "input": "64f25035b503"
     },
     {
       "name": "get_setting",

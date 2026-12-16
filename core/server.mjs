@@ -101,7 +101,7 @@ import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SE
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
   validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens } from './compaction-settings.mjs';
-import { PLUS_BACKEND_ID, agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
+import { PLUS_BACKEND_ID, agentOf, agentShortName, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
@@ -273,9 +273,9 @@ import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_
 import { familyOf } from "./lineage.mjs";
 import {
   getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
-  setBackendPlusSignIn, listAutomaticDelegationBackends, automaticDelegationBackend,
+  sessionBackends,
 } from "./backends/index.mjs";
-import { backend as pleiadAgentBackend, chatGptConnections } from './backends/pleiad-agent.mjs';
+import { backend as pleiadAgentBackend } from './backends/pleiad-agent.mjs';
 import { chatGptEndpoint } from './backends/pleiad-agent-chatgpt.mjs';
 import { assertBackendAllowed, backendAllowed, managedBackendIds } from './backends/host-policy.mjs';
 import { takeBootEnv } from './boot-env.mjs';
@@ -664,6 +664,7 @@ import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream
 import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, turnContextEnvelope, isInternalConversationMeta, isChannelThreadConversation } from './channels/types.mjs';
 import { executionBudget, budgetLine, elapsedLine } from './execution-budget.mjs';
 import { textForTitleModel } from './prompt-title.mjs';
+import { TITLE_SCHEMA, parseTitleReply } from './title-pick.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
 import { conversationBackend, nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
@@ -998,7 +999,7 @@ const apiKeys = createApiKeys({
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => apiKeysChanged(change),
 });
-const compatEndpoints = createCompatEndpoints({ dataDir: store.dataDir, secrets: compatSecrets, apiKeys, managed: Boolean(managedBackendIds), chatGpt: chatGptConnections });
+const compatEndpoints = createCompatEndpoints({ dataDir: store.dataDir, secrets: compatSecrets, apiKeys, managed: Boolean(managedBackendIds) });
 // 秘密情報と変数（設定 › 秘密情報と変数。core/secrets.mjs）。登録しただけでは渡さず、使い道（環境変数・サイトでの入力）を選んだものだけを使う。
 // 値は secret-values.json（API キー・MCP と同じ暗号化）。API キーの使い道（環境変数）も台帳の keyUses に id で持つ
 const secretValueStore = createSecretStore({ file: path.join(store.dataDir, 'secret-values.json'), cipher: secretCipher });
@@ -1249,10 +1250,9 @@ async function getPlusHosts({ fresh = false } = {}) {
 
 const reviewPlusLogin = startReviewPlusLogin({ session: plusSession, log: line => console.log(`  ${line}`) });
 plusSession.onChange(({ type, status }) => {
-  const backendsChanged = setBackendPlusSignIn(status.signedIn);
   plusHostsCache = null;
   clearCloudCache();
-  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null, ...(backendsChanged && { backendsChanged }) });
+  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
   // まだ自動選択にキーが無ければ Plus を選ぶ。
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、画面の状態を更新する
@@ -1809,7 +1809,8 @@ const hooksConfig = createHooksConfig();
 const plyHooks = createPleiadHooks(store.dataDir);
 // Hooks × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。在れば担当の 2 択の代わりにこれでターンの Hooks を決める
 // Codex の信頼は一覧のときだけ app-server で重ねる（ターンの直前には確かめない）
-const hooksAgents = createHooksAgents({ dataDir: store.dataDir, hooksConfig, plyHooks, findNode: findNodeOnPath,
+const hookTargetIds = UNIFY_TARGETS.filter(backendAllowed);
+const hooksAgents = createHooksAgents({ dataDir: store.dataDir, hooksConfig, plyHooks, targets: hookTargetIds, findNode: findNodeOnPath,
   codexTrust: (report, cwd, trust) => withCodexTrust(report, cwd ?? os.homedir(), { trust: trust !== false }),
   // 設定 › 探す場所の Hooks の追加ルート（ユーザーの範囲・作業場所の範囲）。各ルートの .claude/settings.json・.codex/hooks.json を行にする（無ければ []）
   scanRoots: async (cwd) => {
@@ -2651,7 +2652,7 @@ async function secretsChanged(change = {}) {
   }
 }
 const routingUsage = createUsageMonitor({
-  backends: listAutomaticDelegationBackends,
+  backends: listBackends,
   installed: id => installation(id).installed,
   read: providerQuota,
   candidates: async () => [...new Set([
@@ -2797,7 +2798,7 @@ async function keyChoiceInfo(use) {
 }
 /** 設定 › 委譲（段 B の画面）が読む今の状態。キーは hasKey だけ */
 function routingBackend(target) {
-  const backend = automaticDelegationBackend(target.backend);
+  const backend = getBackend(target.backend);
   if (!backend || (target.endpoint && !endpointCapable(backend))) return null;
   return target.model == null || target.model === '' || isModelId(target.model) ? backend : null;
 }
@@ -2843,18 +2844,18 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
     ? candidateId(original.backend, meta.model, original.account, original.endpoint) : pinned;
   const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
   const state = checkCandidate(checked, { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
-  const hitLimit = limited || ['recently_limited', 'retry_waiting', 'quota_high'].includes(state.reason);
+  const hitLimit = !getBackend(original?.backend) || limited || ['recently_limited', 'retry_waiting', 'quota_high'].includes(state.reason);
   if (!hitLimit) {
     const keep = !!original && meta?.backend === original.backend;
     if (keep && pinned !== primary) {
-      const mode = resolveBotRoutingMode(bot.mode, getBackend(bot.backend), getBackend(meta.backend));
+      const mode = resolveBotRoutingMode(bot.mode, sessionBackend(bot.backend), getBackend(meta.backend));
       if (!mode) throw new Error('The selected bot candidate no longer supports the approval mode');
       if (meta.mode !== mode) await store.setMode(sessionId, mode);
     }
     return { candidate: pinned, keep, target: null };
   }
 
-  const parent = getBackend(bot.backend);
+  const parent = sessionBackend(bot.backend);
   if (!parent?.modes()) return null;
   const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
   const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
@@ -2979,13 +2980,11 @@ async function summaryCandidates(choice) {
     first.push({ backend: choice.backend, model: field('model'), effort: field('effort'), account: field('account'), endpoint: field('endpoint') });
   }
   if (backend) first.push({ backend, account: await defaultAccount(backend), light: true });
-  // 通常の Plus は自動委譲の対象外。個人の内部呼び出しではログイン中なら使える。
-  const last = backend !== PLUS_BACKEND_ID && getBackend(PLUS_BACKEND_ID) ? { backend: PLUS_BACKEND_ID, light: true } : null;
-  const rest = listBackends().filter(b => b.id !== backend && b.id !== PLUS_BACKEND_ID);
+  const rest = listBackends().filter(b => b.id !== backend);
   const defaults = await Promise.all(rest.map(async b => candidateId(b.id, null, await defaultAccount(b.id))));
   const configured = routingSettingsCache.enabled ? botCandidates(routingSettingsCache) : [];
   const candidates = [...new Set([...configured, ...defaults])];
-  return { first, last, routing: { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: candidates } } };
+  return { first, routing: { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: candidates } } };
 }
 
 async function resolveSummaryTarget(target) {
@@ -3079,7 +3078,7 @@ async function delegationRoutingState(bot = null) {
  * 振り分けの状態（state: ready・check_failed・key_unreadable）を足したもの
  */
 async function routingEndpointRows(states) {
-  const { endpoints = [] } = await compatEndpoints.list().catch(() => ({}));
+  const { endpoints = [] } = await availableEndpoints().catch(() => ({}));
   const stateOf = new Map(states.map(s => [s.id, s.state]));
   const out = {};
   for (const e of endpoints) {
@@ -4517,7 +4516,7 @@ async function isExistingDirectory(dirPath) {
 // 通知などから一覧が作られると、後ろで宣言していたときは一時的な死角（TDZ）で例外になっていた（tests/unit/server-boot-order.mjs）
 let savedCompactionTimes = new Map();
 const sessionView = createSessionList({
-  backends: listBackends({ includeUnavailable: true }),
+  backends: sessionBackends(),
   backendOf: sessionBackend,
   compose: (backend, native, meta, id) => withWorktree(sessionRow(backend, native, { ...meta, id }, savedCompactionTimes.get(id))),
   isInternal: isInternalConversationMeta,
@@ -7445,7 +7444,9 @@ async function suggestWritableTitleOf(args) {
     const out = await internalCalls.call({ kind: 'title', backend, prompt: prompt + NL + NL + gist, locale: lng,
       ...backend.internalCallSettings?.(saved),
       endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''),
-      billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { bot: Boolean(saved.bot), internal: true, purpose: 'title' }) });
+      billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { bot: Boolean(saved.bot), internal: true, purpose: 'title' }),
+      // 構造化出力を持つバックエンド（Claude）は {title} の JSON で返す。持たないものは文の指示のまま受け、下の整形で題の行を選ぶ
+      schema: TITLE_SCHEMA });
     if (out?.aborted) throw new Error('aborted');
     title = String(out?.text ?? "");
   } catch (err) {
@@ -7454,8 +7455,8 @@ async function suggestWritableTitleOf(args) {
     throw new Error(t('title.failed', { error: redactSecret(err?.message ?? err, endpoint?.key) }));
   }
 
-  // 前後の記号を落とす。モデルが鉤括弧やクオートで包むことがある
-  title = title.trim().split(NL)[0].replace(/^["'「『]|["'」』。]$/g, "").trim().slice(0, 60);
+  // JSON なら title を、文なら前置き・見出し・注釈の行を外した題の行を選ぶ（前後の鉤括弧・クオートも落とす。core/title-pick.mjs）
+  title = parseTitleReply(title);
   if (!title) throw new Error(t('title.empty'));
   return { title };
 }
@@ -7949,11 +7950,20 @@ const opsNotify = {
 };
 
 // 互換の接続先のうち秘密を入力しない操作（compatEndpoints.*）。キーは返さない
+async function availableEndpoints(agent) {
+  const data = await compatEndpoints.list(agent);
+  return {
+    ...data,
+    endpoints: data.endpoints.filter(e => backendAllowed(e.agent)),
+    defaults: Object.fromEntries(Object.entries(data.defaults).filter(([id]) => backendAllowed(id))),
+  };
+}
+
 const opsCompat = {
   get: (id) => compatEndpoints.get(String(id ?? '')),
   deleteNote: (e) => t('compat.deleteConfirm', { name: e?.name ?? e?.id ?? '' }),
   recheck: async (id) => {
-    const endpoint = managedBackendIds ? await opsCompat.get(id) : null;
+    const endpoint = await opsCompat.get(id);
     if (endpoint) assertOpBackendAllowed(endpoint.agent);
     let result;
     try { result = await compatEndpoints.recheck(String(id ?? '')); }
@@ -8065,7 +8075,8 @@ const opsHooks = {
   scan: async ({ cwd: dir, scope, trust } = {}) => {
     const cwd = dir ? await scanDirectory(dir) : null;
     const report = await hooksConfig.scan({ cwd, scopes: cwd && scope !== 'user' ? ['user', 'directory'] : ['user'] });
-    return withCodexTrust(report, cwd ?? os.homedir(), { trust: trust === true });
+    const unifyTargets = hookTargetIds.map(id => ({ id, label: getBackend(id)?.label ?? agentShortName(id) }));
+    return { ...await withCodexTrust(report, cwd ?? os.homedir(), { trust: trust === true }), unifyTargets };
   },
   read: (args) => hooksConfig.read(args).catch((e) => { throw hookFailure(e); }),
   save: (args) => hooksConfig.save(args),
@@ -9768,7 +9779,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     hooks: opsHooks,
     context: opsContext,
     remote: opsRemote,
-    endpoints: { list: (agent) => compatEndpoints.list(agent) },
+    endpoints: { list: availableEndpoints },
     // Pleiad Plus の状態（plus.status。core/ops/plus.mjs）と同期（plus.sync*）
     plus: {
       status: (opts) => plusSession.status(opts),
@@ -12080,7 +12091,7 @@ function makeBotHost() {
       const gist = suggestionGist([{ role: 'user', text: request.text }, { role: 'assistant', text: reply.text }]);
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
-    getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
+    getBackend, assertBackendAllowed: managedBackendIds ? assertBackendAllowed : undefined, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
     routeBotSession, botSlots, routingHistory, accountRows,
     // bot の指示の、投稿へのリンクの案内に埋める今のサーバーの住所（待ち受ける前など、取れないときは null で、その案内を出さない）
     origin: () => { try { return localOrigin(); } catch { return null; } },
@@ -12151,7 +12162,7 @@ pleiadAgentPlus = createPlusModelConnection({
 });
 // 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });
-for (const b of listBackends({ includeUnavailable: true })) {
+for (const b of listBackends()) {
   b.attachHost?.({
     pleiadAgentPlus,
     async pleiadAgentModelKey({ protocol, url, official, keyId }) {
@@ -12282,7 +12293,10 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const settingsWrite = settingsWrites.get(sessionId);
   await (args?.settings ? settingsWrite?.catch(() => {}) : settingsWrite);
   let backend = await pickBackend(sessionId, args?.backend);
-  if (!args?.settings) backend = refuseRetired(backend);
+  if (!args?.settings) {
+    assertBackendAllowed(backend.id);
+    backend = refuseRetired(backend);
+  }
   if (hooks.pendingDecision && !backend.getPendingDecision) throw new Error('Agent decision recovery is unavailable');
   const userReserved = args?.settings ?? (sessionId && !hooks.pendingDecision ? (await store.get(sessionId)).nextSettings : null);
   // 自動で選ぶ会話は、エージェント・接続先・アカウント・モデル・エフォートを毎ターンの選び直しで決める（承認モード・作業場所は予約のまま）。
@@ -12328,14 +12342,14 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 互換の接続先（'' = 公式）。削除済み・確認に失敗している・キーを読めないものを選んでいる会話は、ここで止める
   // （黙って公式で走らせない。アカウントと同じ扱い）。新しい会話は、設定で「既定にする」を押した接続先（無ければ公式）
   if (managedBackendIds && chatGptEndpoint(reserved?.endpoint ?? args?.endpoint ??
-      (sessionId ? (await store.get(sessionId)).compatEndpoint : ''))) throw new Error(t('chatgpt.localOnly'));
+      (sessionId ? (await store.get(sessionId)).compatEndpoint : ''))) throw new Error(t('chatgpt.unavailable'));
   const endpointId = !endpointCapable(accountBackend) ? ''
     : reserved?.endpoint !== undefined ? reserved.endpoint
     : sessionId ? (await store.get(sessionId)).compatEndpoint ?? ''
     : typeof args?.endpoint === 'string' ? args.endpoint : await compatEndpoints.defaultFor(accountBackend.id);
   if (chatGptEndpoint(endpointId) && (delegated || (sessionId && (await store.get(sessionId)).bot) ||
       hooks.internal || (hooks.compact && hooks.compact !== 'manual'))) {
-    throw new Error(t('chatgpt.foregroundOnly'));
+    throw new Error(t('chatgpt.unavailable'));
   }
   const endpoint = endpointId ? await compatEndpoints.resolve(endpointId, accountBackend.id) : null;
   const endpointInfo = endpointId ? await endpointRow(endpointId) : null;
@@ -14560,7 +14574,7 @@ function isViewOnlySession(sessionId, backendId) {
 async function withWritableSession(sessionId, fn) {
   if (!sessionId) return fn();
   const meta = await store.get(sessionId);
-  assertBackendAllowed(meta.backend);
+  if (managedBackendIds) assertBackendAllowed(meta.backend);
   if (meta.deletedBot) throw new OpError('READ_ONLY', t('session.deletedBotReadOnly'));
   // Pleiad の外で作った Antigravity の会話は閲覧だけ（docs/specs/host.md）。送る・題を替える・圧縮する等は断る
   if (isViewOnlySession(sessionId, meta.backend)) throw new OpError('READ_ONLY', t('session.viewOnly'));
@@ -15300,7 +15314,7 @@ wss.on("connection", (ws, req) => {
           // 追加・編集のシートの確認: エージェントごとの渡し方（イベント・matcher・アダプター・渡せない理由）。保存はしない
           const value = msg.args?.value ?? {};
           const hook = { ...value, targets: Array.isArray(value.targets) ? value.targets : [], matcher: value.matcher ?? '' };
-          return reply(true, { targets: Object.fromEntries(UNIFY_TARGETS.map(a => { const d = hook.targets.includes(a) ? deliverable(hook, a) : null;
+          return reply(true, { targets: Object.fromEntries(hookTargetIds.map(a => { const d = hook.targets.includes(a) ? deliverable(hook, a) : null;
             return [a, d ? { status: d.status, reasons: d.reasons, warnings: d.warnings ?? [], event: d.event, matcher: d.matcher, adapter: d.adapter } : null]; })) });
         }
         case 'hooksUnifyPreview':
@@ -15401,20 +15415,6 @@ wss.on("connection", (ws, req) => {
         // 互換の接続先（core/compat-endpoints.mjs）。キーは返さない。確認の失敗は例外ではなく { ok: false, error, lines } で返す（理由の行を画面に出すため）
         case 'compatEndpoints':
           return await viaOp('endpoints.list');
-        case 'chatGptConnection': {
-          if (managedBackendIds) return reply(false, t('chatgpt.localOnly'), 'host_only');
-          const controller = new AbortController();
-          const abort = () => controller.abort();
-          ws.once('close', abort);
-          try {
-            const { action, id, consent } = args ?? {};
-            const result = await chatGptConnections.command(action, { id, consent }, controller.signal);
-            if (action !== 'status' && action !== 'cancel') emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
-            return reply(true, result);
-          } finally {
-            ws.off('close', abort);
-          }
-        }
         case 'compatEndpointCheck': {
           assertBackendAllowed(msg.args?.input?.agent);
           try { return reply(true, await compatEndpoints.check(msg.args?.input, { id: msg.args?.id ?? null })); }
@@ -15430,7 +15430,7 @@ wss.on("connection", (ws, req) => {
         case 'compatEndpointRecheck':
           return await viaOp('compatEndpoints.recheck');
         case 'compatEndpointDelete':
-          return await viaOp('compatEndpoints.delete', () => compatEndpoints.list());
+          return await viaOp('compatEndpoints.delete', () => availableEndpoints());
         // 設定の接続先の［既定にする］（新しい会話の既定は 1 つ）。互換の接続先は id。CLI のログイン・登録したアカウントは
         // account（'' = CLI のログイン）を付け、既定の接続先を公式に戻してから既定のアカウントを書く（データの形は今のまま）
         case 'compatEndpointDefault': {
@@ -15443,11 +15443,11 @@ wss.on("connection", (ws, req) => {
             if (backend.capabilities?.compatEndpoints) await compatEndpoints.setDefault(agentId, '');
             await rememberAccount(agentId, account);
             emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
-            return reply(true, await compatEndpoints.list());
+            return reply(true, await availableEndpoints());
           }
           await compatEndpoints.setDefault(agentId, String(msg.args?.id ?? ''));
           emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
-          return reply(true, await compatEndpoints.list());
+          return reply(true, await availableEndpoints());
         }
         case 'claudeAccounts':
           assertBackendAllowed(claudeBackendId);

@@ -53,9 +53,15 @@ export function lockPlan({ args, filtered, sumMs = 0, env = process.env, held = 
  *   - desktop-main: desktop/main.cjs を偽の部品で読み込んで動かす suite。本文が main.cjs か tests/lib/desktop-boot.mjs（bootDesktop）に触れるもの。
  *     main.cjs が使う部品（switch.cjs など）の形を変えると、偽の部品を持つ suite が落ちる。PR の速い検査の shard に入らないと、main に入ってから気づく
  *     （PR #1065 → #1067）。ほかにも、suite 自身が `export const traits = ["desktop-main"]` で名乗れる（main.cjs を読まなくても、その形の契約を持つもの）。
+ *   - snapshot: リポジトリに置いた生成物・写し（snapshot）と比べて、食い違えば「作り直して」と言う suite。コードを変えて写しを作り直し忘れても、
+ *     PR の shard に入らないと main に入ってから先行版の全体試験で落ちる（β.23: #1266 が web/stopped-ops.generated.mjs、β.55: #1297 が tests/ops-surface.snap.json）。
+ *     本文が次のどれかに触れるもの: `*_UPDATE_SNAPSHOT`・`UPDATE_*_SAMPLES` などの作り直しの環境変数、`*.snap.json`、`*.generated.mjs` などの生成物、
+ *     tests/instruction-snapshots を読む tests/lib/instruction-snapshot.mjs。本文に出てこない写し（stopped-ops の web/stopped-ops.generated.mjs は検査の本体の
+ *     tests/lint-stopped-ops.mjs が比べる）は、suite 自身が `export const traits = ["snapshot"]` で名乗る。新しい写しの検査は、上のどれかの形で書けば自動で入る。
  */
 export const TRAITS = {
   "desktop-main": /\bmain\.cjs\b|\blib\/desktop-boot\.mjs\b/,
+  snapshot: /\b(?:[A-Z0-9]+_)*UPDATE_(?:[A-Z0-9]+_)*(?:SNAPSHOT|SAMPLES|FIXTURES?|GOLDEN)S?\b|\.snap\.json\b|\.generated\.(?:mjs|cjs|js|json)\b|\blib\/instruction-snapshot\.mjs\b/,
 };
 
 export const USAGE = `使い方: node tests/run.mjs [絞り込み…] [オプション]
@@ -64,7 +70,8 @@ export const USAGE = `使い方: node tests/run.mjs [絞り込み…] [オプシ
   --jobs N, -j N     子プロセスの worker を N 本使う（1〜${MAX_JOBS}。既定は手元 ${LOCAL_JOBS}・CI は利用可能な CPU 数（最大 12）。1 は同じプロセスで順に）
   --shard k/N        N 分割したうちの k 番目だけ走らせる（時間の重みで決定的に分ける。k は 1〜N）
   --covered-by ui|pr 分割後に画面検査の 2 本を除く。pr は単独で走る待ちの文言・書き込みの検査も除く
-  --also <性質>      --shard の分け方にかかわらず、その性質の suite も足す（shard に入っていれば二重にしない）。性質: ${Object.keys(TRAITS).join(" / ")}（本文から機械が拾う。TRAITS を見る）。--shard と一緒に使う
+  --also <性質>      --shard の分け方にかかわらず、その性質の suite も足す（shard に入っていれば二重にしない）。性質: ${Object.keys(TRAITS).join(" / ")}（本文から機械が拾う。TRAITS を見る）。
+                     カンマ区切りで複数（例 desktop-main,snapshot。どれかを持つ suite を足す）。--shard と一緒に使う
   --timings <path>   suite ごとの時間・判定数・skip・worker を JSON で書く
   --weights <path>   時間の重みの JSON（既定 tests/suite-weights.<win32|linux>.json。OS で選ぶ）
   --retry-failed n   落ちた suite だけを n 回（0 か 1。既定 0 = 流し直さない）新しい worker で流し直す。通ったら緑として扱い、流し直したことを必ず出す（CI 用）
@@ -141,9 +148,13 @@ export function parseArgs(argv, env = process.env) {
       }
       case "--also": {
         once(key);
-        const trait = need();
-        if (!Object.hasOwn(TRAITS, trait)) throw new ArgError(`--also は ${Object.keys(TRAITS).join(" / ")} のどれか: ${JSON.stringify(trait)}`);
-        o.also = trait;
+        const text = need();
+        // カンマ区切りで複数（desktop-main,snapshot）。順は問わず、同じ性質の重ねは 1 つにする。空の要素は typo なので落とす
+        const traits = text.split(",");
+        for (const trait of traits) {
+          if (!Object.hasOwn(TRAITS, trait)) throw new ArgError(`--also は ${Object.keys(TRAITS).join(" / ")} のどれか（カンマ区切りで複数）: ${JSON.stringify(trait)}`);
+        }
+        o.also = [...new Set(traits)];
         break;
       }
       case "--timings": { once(key); const p = need(); if (!p) throw new ArgError("--timings のパスが空"); o.timings = p; break; }

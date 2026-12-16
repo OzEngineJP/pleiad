@@ -123,27 +123,29 @@ function retiredBackend(id, info) {
   return wrapped;
 }
 
-// 既定は記述にある試験用以外の全部。読み込めないものは skip され、CLI を使うものは
-// 最初に使うまでプロセスを起こさないので、使う CLI だけ入っていれば動く
-// （一覧の取得はバックエンドごとに失敗を握るので巻き添えにならない）。
-const defaultPlus = managedBackendIds === null && process.env.PLEIAD_BACKENDS === undefined;
-let plusSignedIn = false;
-
-export function setBackendPlusSignIn(signedIn) {
-  const changed = defaultPlus && enabled.has(PLUS_BACKEND_ID) && plusSignedIn !== signedIn;
-  plusSignedIn = signedIn;
-  return changed;
+// PC に残る会話はネイティブの履歴も読む。実行や再開の口は渡さない。
+const historyOnly = backendAllowed(PLUS_BACKEND_ID) ? null : legacyHistory((await import('./pleiad-agent.mjs')).backend);
+function legacyHistory({ id, label, modes, listSessions, getSession, getMessages }) {
+  return wrapBackend({
+    id, label, modes, listSessions, getSession, getMessages,
+    capabilities: { ...NO_CAPABILITIES }, traits: { ...NO_TRAITS },
+    models: async () => ({}),
+    runTurn: async () => { assertBackendAllowed(id); },
+  });
 }
 
-const isDefaultPlus = id => defaultPlus && id === PLUS_BACKEND_ID;
-const needsPlusSignIn = id => isDefaultPlus(id) && !plusSignedIn;
+export function sessionBackends() {
+  return historyOnly ? [...listBackends(), historyOnly] : listBackends();
+}
 
-const wanted = managedBackendIds ?? String(process.env.PLEIAD_BACKENDS ?? [...DEFAULT_AGENT_IDS, PLUS_BACKEND_ID].join(","))
+// 既定は登録を許された試験用以外のエージェント。
+const wanted = managedBackendIds ?? String(process.env.PLEIAD_BACKENDS ?? DEFAULT_AGENT_IDS.join(","))
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
 
 for (const id of wanted) {
+  if (!backendAllowed(id)) continue;
   const where = KNOWN[id];
   if (!where) {
     if (Object.hasOwn(RETIRED, id)) continue;
@@ -163,26 +165,18 @@ if (enabled.size === 0) console.error("  有効なバックエンドが1つも�
 
 /** id で引く。無効・未知・対応を終えたものなら null。 */
 export function getBackend(id) {
-  return needsPlusSignIn(id) ? null : enabled.get(id) ?? null;
+  return enabled.get(id) ?? null;
 }
 
 /** 会話の持ち主として引く。対応を終えたバックエンドなら、その代わり（retired に断る理由を持つ）を返す。 */
 export function sessionBackend(id) {
+  if (historyOnly && id === historyOnly.id) return historyOnly;
   return enabled.get(id) ?? (backendAllowed(id) ? retired.get(id) : null) ?? null;
 }
 
 /** 有効なバックエンドを、PLEIAD_BACKENDS に書かれた順で返す。 */
-export function listBackends({ includeUnavailable = false } = {}) {
-  return [...enabled.values()].filter(b => includeUnavailable || !needsPlusSignIn(b.id));
-}
-
-/** 自動委譲の段は、PC の既定表示に追加したエージェントで変えない。 */
-export function listAutomaticDelegationBackends() {
-  return listBackends().filter(b => !isDefaultPlus(b.id));
-}
-
-export function automaticDelegationBackend(id) {
-  return isDefaultPlus(id) ? null : getBackend(id);
+export function listBackends() {
+  return [...enabled.values()];
 }
 
 /** 有効なものが1つだけならそれ。web の backend 未指定を補うのに使う。 */
@@ -194,15 +188,13 @@ export function defaultBackend() {
  * web に渡す一覧。capabilities には「メソッドがあるか」も畳み込む。
  * UI はこれだけを見てボタンを出し分ける（バックエンドの中身は知らない）。
  */
-export function describeBackends(options) {
-  return listBackends(options).map((b) => ({
+export function describeBackends() {
+  return listBackends().map((b) => ({
     id: b.id,
-    ...(isDefaultPlus(b.id) && { requiresPlusSignIn: needsPlusSignIn(b.id), automaticDelegation: false }),
     label: b.label ?? b.id,
     description: b.description ?? "",
     defaultConnectionLabel: b.defaultConnectionLabel,
     managedConnection: b.defaultConnectionLabel ? Boolean(managedBackendIds) : undefined,
-    chatGptConnection: b.chatGptConnection && !managedBackendIds,
     // 短い名前・ロゴ・自動の圧縮の設定の行・設定を読む時点（エージェントの記述）。画面は id の表を持たずにこれを使う
     ...agentPresentation(b.id),
     // 候補を出せない印のエージェント（候補は内部呼出しで作る。分離して呼べない impossible・未対応の todo。入力設定で理由を出す。Issue #180）
@@ -254,11 +246,11 @@ export function describeBackends(options) {
 export async function resolveBackendForSession(sessionId) {
   if (!sessionId) return null;
   const managed = await conversationBackend(sessionId);
-  assertBackendAllowed(managed);
+  if (managedBackendIds) assertBackendAllowed(managed);
   if (managed) return sessionBackend(managed);
 
   const entry = await store.get(sessionId).catch(() => null);
-  assertBackendAllowed(entry?.backend);
+  if (managedBackendIds) assertBackendAllowed(entry?.backend);
   const known = entry?.backend ? sessionBackend(entry.backend) : null;
   if (known) return known;
 
@@ -274,7 +266,7 @@ export async function resolveBackendForSession(sessionId) {
 
   // 直列で聞くと、バックエンドが増えるほど一覧のクリック1回が遅くなる（codex は
   // stdio JSON-RPC の往復）。同時に聞いて、書かれた順で最初のヒットを採る。
-  const backends = listBackends({ includeUnavailable: true });
+  const backends = sessionBackends();
   const hits = await Promise.all(backends.map((b) => b.getSession(sessionId).catch(() => null)));
   const i = hits.findIndex(Boolean);
   if (i < 0) {

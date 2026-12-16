@@ -7,6 +7,7 @@ import path from 'node:path';
 
 /**
  * module      core/backends/ からの場所（core/backends/index.mjs が動的 import する）
+ * bundledPackage  Pleiad が同梱して使う npm パッケージ名。監査でこの版を読む。同梱しない場合は null
  * shortLabel  入力欄のエージェントの区切りの短い名前（製品名なので訳さない）。null なら正式名（backend.label）
  * brand       ロゴ（web/brand/ のファイル）。mark: true は SVG の #mark を currentColor で描く（色は web/style.css の .row-be-<id>。
  *             画面は文書内の <symbol> として読み込む。web/brand-marks.mjs）、false は画像のまま。null はロゴなし（◇）
@@ -51,6 +52,7 @@ const CODEX_INSTALL_COMMAND = (platform) => platform === 'win32' ? null : 'curl 
 export const AGENTS = {
   claude: {
     module: './claude.mjs',
+    bundledPackage: '@anthropic-ai/claude-agent-sdk',
     shortLabel: 'Claude',
     brand: { logo: 'claude.svg', mark: false },
     cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null },
@@ -67,6 +69,7 @@ export const AGENTS = {
   },
   codex: {
     module: './codex.mjs',
+    bundledPackage: null,
     shortLabel: 'Codex',
     brand: { logo: 'openai.svg', mark: true },
     cli: { exe: 'codex', binEnv: 'PLEIAD_CODEX_BIN', pickNewest: true, npmPackage: '@openai/codex', installCommand: CODEX_INSTALL_COMMAND, installUrl: 'https://developers.openai.com/codex/cli/', searchDirs: null },
@@ -83,6 +86,7 @@ export const AGENTS = {
   },
   antigravity: {
     module: './antigravity.mjs',
+    bundledPackage: null,
     shortLabel: 'Antigravity',
     brand: { logo: 'antigravity.svg', mark: true },
     cli: {
@@ -106,6 +110,7 @@ export const AGENTS = {
   },
   opencode: {
     module: './opencode.mjs',
+    bundledPackage: null,
     shortLabel: 'OpenCode',
     brand: { logo: 'opencode.svg', mark: true },
     cli: {
@@ -130,6 +135,7 @@ export const AGENTS = {
   },
   devin: {
     module: './devin.mjs',
+    bundledPackage: null,
     shortLabel: 'Devin',
     brand: { logo: 'devin.svg', mark: true },
     cli: {
@@ -153,6 +159,7 @@ export const AGENTS = {
   },
   grok: {
     module: './grok.mjs',
+    bundledPackage: null,
     shortLabel: 'Grok',
     brand: { logo: 'grok.svg', mark: true },
     cli: {
@@ -177,6 +184,7 @@ export const AGENTS = {
   },
   'pleiad-agent': {
     module: './pleiad-agent.mjs',
+    bundledPackage: 'pleiad-agent',
     shortLabel: null,
     // Pleiad のロゴ（web/brand/pleiad-icon.svg の #mark）。色は文書の --ink・--ink-blue・--fill-primary なので、ダークでも沈まない
     brand: { logo: 'pleiad-icon.svg', mark: true },
@@ -194,6 +202,7 @@ export const AGENTS = {
   },
   fake: {
     module: './fake.mjs',
+    bundledPackage: null,
     shortLabel: null,
     brand: null,
     cli: null,
@@ -210,7 +219,7 @@ export const AGENTS = {
   },
 };
 
-export const DESCRIPTOR_KEYS = Object.freeze(['module', 'shortLabel', 'brand', 'cli', 'idleCompaction', 'rebuildIdleMinutes', 'contextSources', 'hooksAs', 'hooksVia', 'hookEvents', 'shellTools', 'shellDefault', 'contextAt', 'logoutConfirm']);
+export const DESCRIPTOR_KEYS = Object.freeze(['module', 'bundledPackage', 'shortLabel', 'brand', 'cli', 'idleCompaction', 'rebuildIdleMinutes', 'contextSources', 'hooksAs', 'hooksVia', 'hookEvents', 'shellTools', 'shellDefault', 'contextAt', 'logoutConfirm']);
 
 /** 能力や契約を定義するエージェント。試験専用の fake は除く。 */
 export const REGISTERABLE_AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((id) => id !== 'fake'));
@@ -218,7 +227,7 @@ export const REGISTERABLE_AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((
 /** Pleiad Plus の組み込みエージェントの id */
 export const PLUS_BACKEND_ID = 'pleiad-agent';
 
-/** 通常のホストで Plus のログイン状態に関係なく有効な既定のエージェント。 */
+/** PC の既定のエージェント。 */
 export const DEFAULT_AGENT_IDS = Object.freeze(REGISTERABLE_AGENT_IDS.filter((id) => id !== PLUS_BACKEND_ID));
 
 /**

@@ -14,9 +14,6 @@ export function createSettingsOperations(request) {
     authLogout: args => request('authLogout', args),
     installClaudeSdk: args => request('claudeSdkInstall', args),
     defaultEndpoint: (agent, target) => request('compatEndpointDefault', { agent, ...target }),
-    chatGptConnection: (action, args = {}) => request('chatGptConnection', { action, ...args }, {
-      timeoutMs: action === 'login' ? 1220000 : 60000,
-    }),
     plusStatus: (refresh = false) => request('plusStatus', refresh ? { refresh } : {}),
     plusLogin: () => request('plusLogin'),
     remoteStatus: () => request('remoteStatus'),

@@ -272,7 +272,7 @@ test('invalidate asks the shared cache to drop the list, and reloads it only whi
 // ------------------------------------------------------------------ 面
 
 test('the panel renders nothing while closed and one card per compat endpoint of the agent when open', async () => {
-  const e = env({ endpoints: [endpoint(), endpoint({ id: 'e2', agent: 'codex' }), endpoint({ id: 'e3', kind: 'chatgpt-plan' })] });
+  const e = env({ endpoints: [endpoint(), endpoint({ id: 'e2', agent: 'codex' })] });
   mount(e);
   expect(document.querySelector('#compatEndpointsPanel')).toBeNull();
   await open(e);

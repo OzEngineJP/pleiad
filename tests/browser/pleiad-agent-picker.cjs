@@ -1,7 +1,5 @@
 require('../lib/source-read-guard.cjs');
-// デスクトップ版の入力欄のエージェントの一覧で、Pleiad Agent の出し方とロゴを実ブラウザーで確かめ、1280・ライトで撮る。
-//   1. 試験提供オフ（PLEIAD_BACKENDS に pleiad-agent が無い・Plus クラウド表示あり）: 一覧に Pleiad Agent が出ない
-//   2. 試験提供オン（PLEIAD_BACKENDS に pleiad-agent がある）: 選べる行として Pleiad のロゴ付きで出て、◇ にならない
+// PC では明示しても Pleiad Agent を選べない。
 // node tests/browser/pleiad-agent-picker.cjs
 const fs = require('node:fs');
 const os = require('node:os');
@@ -35,7 +33,7 @@ async function openAgentPicker(page) {
   await page.waitForSelector('#modelPop [data-key^="backend:"]', { timeout: 10000 });
 }
 
-async function runCase({ chromium, backends, shotName, expectPleiad }) {
+async function runCase({ chromium, backends, shotName }) {
   const { startServer } = await import('../lib/server.mjs');
   const { open } = await import('../lib/ws-client.mjs');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-agent-picker-'));
@@ -80,44 +78,12 @@ async function runCase({ chromium, backends, shotName, expectPleiad }) {
   try {
     await page.goto(`http://127.0.0.1:${server.port}/?token=${encodeURIComponent(server.token)}`, { waitUntil: 'load' });
     await openAgentPicker(page);
-    if (expectPleiad) {
-      await page.waitForSelector('symbol#brand-mark-pleiad-icon', { state: 'attached', timeout: 10000 });
-      await page.waitForTimeout(150);
-    }
     const info = await page.evaluate(() => {
       const pop = document.getElementById('modelPop');
-      const row = pop?.querySelector('[data-key="backend:pleiad-agent"]') ?? null;
-      const logo = row?.querySelector('.row-be') ?? null;
-      const svg = logo?.querySelector('svg') ?? null;
-      const use = svg?.querySelector('use') ?? null;
-      const rect = svg?.getBoundingClientRect?.() ?? null;
-      return {
-        text: pop?.innerText ?? '',
-        hasRow: Boolean(row),
-        tag: row?.tagName ?? null,
-        disabled: row?.getAttribute('aria-disabled') ?? null,
-        offRows: pop?.querySelectorAll('.agent-off').length ?? 0,
-        hasBrandClass: logo?.classList.contains('row-be-pleiad-agent') ?? false,
-        href: use?.getAttribute('href') ?? null,
-        logoText: logo?.textContent ?? '',
-        hasSymbol: Boolean(document.getElementById('brand-mark-pleiad-icon')),
-        svgSize: rect ? { w: Math.round(rect.width), h: Math.round(rect.height) } : null,
-      };
+      return { text: pop?.innerText ?? '', hasRow: Boolean(pop?.querySelector('[data-key="backend:pleiad-agent"]')) };
     });
-    if (expectPleiad) {
-      if (!info.hasRow || info.tag !== 'BUTTON' || info.disabled === 'true') {
-        throw new Error(`expected selectable Pleiad Agent row: ${JSON.stringify(info)}`);
-      }
-      if (!info.hasBrandClass || info.href !== '#brand-mark-pleiad-icon' || info.logoText.includes('◇') || !info.hasSymbol || !info.svgSize?.w) {
-        throw new Error(`expected Pleiad logo without ◇: ${JSON.stringify(info)}`);
-      }
-      if (info.text.includes('試験中') || info.text.includes('クラウドで開く')) {
-        throw new Error(`unexpected trial/cloud-open tag on opt-in row: ${JSON.stringify(info)}`);
-      }
-    } else {
-      if (info.hasRow || info.text.includes('Pleiad Agent') || info.text.includes('試験中') || info.text.includes('クラウドで開く')) {
-        throw new Error(`unexpected Pleiad Agent row when opt-in is off: ${JSON.stringify(info)}`);
-      }
+    if (info.hasRow || info.text.includes('Pleiad Agent') || info.text.includes('試験中') || info.text.includes('クラウドで開く')) {
+      throw new Error('unexpected Pleiad Agent row on PC: ' + JSON.stringify(info));
     }
     fs.mkdirSync(SHOTS_DIR, { recursive: true });
     const target = path.join(SHOTS_DIR, shotName);
@@ -137,8 +103,8 @@ async function runCase({ chromium, backends, shotName, expectPleiad }) {
 async function main() {
   const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core';
   const { chromium } = require(PW);
-  await runCase({ chromium, backends: 'fake,claude,codex', shotName: 'agent-picker-off-light-1280.png', expectPleiad: false });
-  await runCase({ chromium, backends: 'fake,claude,codex,pleiad-agent', shotName: 'agent-picker-on-light-1280.png', expectPleiad: true });
+  await runCase({ chromium, backends: 'fake,claude,codex', shotName: 'agent-picker-off-light-1280.png' });
+  await runCase({ chromium, backends: 'fake,claude,codex,pleiad-agent', shotName: 'agent-picker-on-light-1280.png' });
   console.log('PASS pleiad-agent-picker');
 }
 

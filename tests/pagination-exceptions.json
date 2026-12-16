@@ -1,5 +1,6 @@
 {
   "sessions.sentMessages cursor": 1, "sessions.sentMessages next": 1,
+  "sessions.read limit": 1, "sessions.read next": 1,
   "sessions.schedules limit": 1, "sessions.schedules cursor": 1, "sessions.schedules next": 1,
   "workspace.listWorkspaces limit": 1, "workspace.listWorkspaces cursor": 1, "workspace.listWorkspaces next": 1,
   "workspace.search cursor": 1, "workspace.search next": 1,

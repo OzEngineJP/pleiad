@@ -17,7 +17,6 @@ import WebSocket from 'ws';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { fakeCallRoute, startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
-import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 import { BINARY_AUDIO } from '../../core/voice/session.mjs';
 import { voiceAllowed } from '../../core/voice/access.mjs';
 import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
@@ -296,10 +295,11 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-voice-')));
   const reply = '署名の鍵は、リポジトリの Secrets にあります。\n\n```\ngh secret set SIGNING_KEY\n```\n';
   const api = await startFakeOpenRouter({ transcripts: [`steps:${JSON.stringify({ steps: [{ text: reply }] })}`] });
-  let agentReply = reply;
-  const model = await startPleiadAgentFixture({ reply: () => agentReply });
   const dataDir = path.join(scratch, 'data');
-  const server = await startServer({ env: { ...model.env, PLEIAD_VOICE_API: api.url }, dataDir, timeoutMs: 60_000 });
+  const script = path.join(scratch, 'reply.json');
+  await fs.writeFile(script, JSON.stringify({ when: '署名の鍵はどこにありますか', steps: [{ text: reply }] }));
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake,pleiad-agent', PLEIAD_FAKE_VOICE_REPLY: script,
+    PLEIAD_VOICE_API: api.url }, dataDir, timeoutMs: 60_000 });
   const c = await open({ port: server.port, token: server.token });
   const log = () => server.tail(400);
   try {
@@ -338,13 +338,11 @@ export default async function (t) {
     // ノートテイカー（?mode=notes）の入口は通話より狭い: この PC の窓とペアリング済みの端末だけ。ブラウザー範囲の接続は 403（クラウドの PC で払い先があいまいになるため）
     const notesLocal = await voiceSocket({ port: server.port, token: server.token, query: '&mode=notes' }).catch((e) => e);
     t.ok('/voice-ws?mode=notes: この PC の窓は入れる（要約だけの hello に ready が返る）', notesLocal.ws && (notesLocal.send({ t: 'hello', transcribe: false }), await waitFor(() => notesLocal.json.some((m) => m.t === 'ready'))), String(notesLocal.message));
-    agentReply = JSON.stringify({ decisions: [{ text: '金曜に公開', cites: ['r1'] }], todos: [], topics: [] });
-    notesLocal.send({ t: 'summarize', id: 'auto', input: { durationMs: 72_000, rows: [{ id: 'line', at: 0, text: '金曜に公開' }] } });
+    notesLocal.send({ t: 'summarize', id: 'auto', choice: { backend: 'pleiad-agent' }, input: { durationMs: 72_000, rows: [{ id: 'line', at: 0, text: '金曜に公開' }] } });
     await waitFor(() => notesLocal.json.some(m => m.id === 'auto'));
     const auto = notesLocal.json.find(m => m.id === 'auto');
-    t.ok('ノートの自動選択: Pleiad Agent だけで要約し、モデルと根拠を返す', auto?.summary?.model === 'fixture'
-      && auto.summary.agent && auto.summary.sections[0].items[0]?.cites[0] === 'line', JSON.stringify(auto));
-    agentReply = reply;
+    t.ok('PC は登録済みのエージェントで要約し、モデルと根拠を返す', Boolean(auto?.summary?.model)
+      && auto.summary.agent === 'Fake (test)' && auto.summary.sections.flatMap(s => s.items)[0]?.cites[0] === 'line', JSON.stringify(auto));
     notesLocal.ws?.close();
     const notesBadToken = await voiceSocket({ port: server.port, token: 'wrong', query: '&mode=notes' }).catch((e) => e);
     t.ok('/voice-ws?mode=notes: トークンが違えば 401', notesBadToken.status === 401, String(notesBadToken.message));
@@ -375,7 +373,7 @@ export default async function (t) {
     t.ok('聞き取りは PC の中で読む。偽の OpenRouter へは音を送らない', api.records.stt.length === 0);
 
     // 画面（クライアント）の役: 確定した発言を、いまの送信の経路で会話へ送る → 返事がホストで読み上げられる
-    const { sessionId: session } = await c.cmd('newSession', { backend: 'pleiad-agent', cwd: ROOT });
+    const { sessionId: session } = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
     voice.send({ t: 'target', target: { kind: 'chat', sessionId: session } });
     await c.cmd('runTurn', { sessionId: session, prompt: final.text, messageId: 'voice-m1' });
     await waitFor(() => voice.json.filter((m) => m.t === 'seg.end').length >= 2, 15000);
@@ -411,7 +409,6 @@ export default async function (t) {
     c.close();
     await server.stop();
     await api.close();
-    await model.close();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
 }
