@@ -1,6 +1,7 @@
 // 1 つの画面から複数のホストを扱う画面試験の土台。
 // 手元・ほかのホストのサーバーを立て、同じオリジンの代理を通して画面へ出す。
 // 画面側の「デスクトップの端末内プロキシ」の橋だけを試験用に作り、本物の画面の host-router / host-connection を通す。
+// 代理は端末内プロキシの役も持ち、/ws も HTTP も ?token= でホストへ分ける（token の無い・手元の token の HTTP は手元へ）。
 import { createServer, request as httpRequest } from 'node:http';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
@@ -96,6 +97,19 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   const server = createServer((req, res) => {
     if (req.url.startsWith(HOST_HTTP_PREFIX)) {
       hostHttp(req, res, hosts).catch(error => res.writeHead(500, JSON_HEADERS).end(JSON.stringify({ ok: false, message: error.message })));
+      return;
+    }
+    // 本物の端末内プロキシ（core/remote/device-proxy.mjs）はホストごとにあり、token の合う HTTP をそのホストへ送る。
+    // 画面は GET/HEAD をその URL（open が返す ?token=）から直接読むので、ほかのホストの token の HTTP はそのホストへ送る
+    const target = new URL(req.url, 'http://localhost');
+    const selected = byToken.get(target.searchParams.get('token'));
+    if (selected && selected[0] !== 'local') {
+      const [key, host] = selected;
+      if (offline.has(key)) return res.writeHead(502).end();
+      target.searchParams.set('token', host.token);
+      calls.httpRemote.push({ hostId: key, method: req.method, path: req.url });
+      delete req.headers.cookie; // プロキシは手元の画面の Cookie をホストへ渡さない
+      forwardHttp(req, res, host, target.pathname + target.search);
       return;
     }
     calls.httpLocal.push({ method: req.method, path: req.url });
