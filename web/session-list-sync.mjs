@@ -474,6 +474,7 @@ export function mountSessionSidebar(ports) {
     onListContext: (x, y) => ports.showSidebarMenu(x, y, [ports.newGroupItem()]),
     onSettings: () => ports.openSettings(),
     // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
+    onMoreThreads: () => threadIndex.more(),
     onMoreExternal: () => ports.loadMoreExternal?.(),
     visible: listVisible,
     onVisible: () => ports.widenList?.(),
@@ -519,7 +520,7 @@ export function mountSessionSidebar(ports) {
       draft, freshCloud, side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
       sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: Boolean(draft || freshCloud || (listLoaded.sessions && !ports.listPartial?.())), threadsLoaded: freshCloud || Boolean(draft) || threadIndex.loaded,
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? null, route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
-      runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
+      work: state.work, runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
       pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
       external: ports.externalState?.() ?? null,

@@ -112,6 +112,14 @@ export default async function (t) {
         assert.deepEqual((await ask({ kind: 'lists', offset: 1 })).channels, lists.channels.slice(1));
         assert.deepEqual((await ask({ op: 'bots.list' })).result.bots, lists.bots);
         assert.deepEqual(ids((await ask({ op: 'channels.list' })).result.channels), ids(listed));
+        if (listed.length > 1) {
+          const first = (await ask({ op: 'channels.list', args: { limit: 1 } })).result;
+          assert.equal(first.next, first.channels[0].id);
+          const next = (await ask({ op: 'channels.list', args: { limit: 1, after: first.next } })).result;
+          assert.notEqual(next.channels[0].id, first.next);
+          const check = await ask({ op: 'channels.list', args: { channelId: first.next, summaryOnly: true } });
+          assert.deepEqual(check.result, { channels: [], included: true });
+        }
         assert.ok(!JSON.stringify(lists).match(/"(persona|folders|iconImage|memo|createdBy)":/));
         for (const channelId of channelIds) {
           const args = { channelId };

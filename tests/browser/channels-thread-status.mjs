@@ -14,7 +14,7 @@ try {
   const long = await invoke('channels.post', { channelId: channel.id, text: Array.from({ length: 12 }, (_, i) => `長い本文の ${i + 1} 行目`).join('\n') });
   const short = await invoke('channels.post', { channelId: channel.id, text: '短い根の投稿' });
   await invoke('channels.post', { channelId: channel.id, threadId: short.id, text: 'スレッドの返信' });
-  const statusOf = async (id) => (await invoke('channels.threads', { channelId: channel.id, all: true, everyRoot: true })).threads.find((r) => r.threadId === id)?.statusId ?? '';
+  const statusOf = async (id) => (await invoke('channels.threads', { channelId: channel.id, perChannel: 50, everyRoot: true })).threads.find((r) => r.threadId === id)?.statusId ?? '';
   const page = rig.page;
   const post = (id) => page.locator(`#chFeed .post[data-post-id="${id}"]`);
   await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(channel.id));

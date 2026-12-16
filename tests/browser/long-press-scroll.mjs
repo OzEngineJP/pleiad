@@ -203,7 +203,12 @@ try {
   // ---- チャンネルのスレッド
   await page.goto(`${rig.url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(root.id)}`, { waitUntil: 'load' });
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.waitForFunction(() => document.querySelectorAll('#chThread .post[data-post-id]').length >= 20);
+  // 初回の返信数は画面の高さで変わる。最新の返信があり、指で動かせる距離があることを待つ。
+  await page.waitForFunction(() => {
+    const log = document.querySelector('#chThread .th-log');
+    return log?.clientHeight > 0 && log.scrollTop > 100
+      && [...log.querySelectorAll('.th-replies [data-post-id]')].at(-1)?.textContent.includes('29 件目の返信です。');
+  });
   await sleep(500);
   await surface('スレッド', '#chThread .post');
 

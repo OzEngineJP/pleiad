@@ -90,7 +90,8 @@ export default async function (t) {
   });
   const firstIndex = threadIndex.refresh();
   const againIndex = threadIndex.refresh();
-  t.ok('読み込み中の再要求は、全件の要求を重ねない', requests.length === 1);
+  t.ok('同じ索引の読み込みは共有する', requests.length === 1 && firstIndex === againIndex);
+  threadIndex.onEvent({ type: 'channelPost' });
   const first = [{ id: 'first' }];
   requests[0].resolve(first);
   await new Promise(resolve => setImmediate(resolve));
@@ -601,10 +602,46 @@ export default async function (t) {
   });
 
   await withPage(async () => {
+    const at = 'hostownzzzzzzzzzzzzl56od73';
+    const reads = [];
+    let labels;
+    const sidebar = createSidebar({
+      ownHostId: () => at,
+      side: {
+        setDirectory(data) {
+          labels = ['one', 'two', 'one'].map(id => {
+            const row = data.cachedChannel(at, id);
+            if (!row) void data.lookupChannel(at, id);
+            return row?.name;
+          });
+        },
+        refreshChannelExtras() {},
+      },
+      async invoke(op, args) {
+        if (op !== 'channels.list') return {};
+        if (!args.channelId) return { channels: [] };
+        reads.push(args.channelId);
+        return { channels: [{ id: args.channelId, name: args.channelId }] };
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      for (let i = 0; i < 4; i++) sidebar.show(null);
+      await sidebar.callChannel(at, 'two');
+      t.ok('一覧外の名前は通話と再描画で共有し、描くときにすぐ使える', reads.join() === 'one,two' && labels.join() === 'one,two,one', reads.join());
+      sidebar.onEvent({ type: 'channelsChanged', channel: { id: 'one' } }, false, at);
+      sidebar.show(null);
+      await sidebar.callChannel(at, 'one');
+      t.ok('変更した行だけを読み直す', reads.join() === 'one,two,one', reads.join());
+    } finally { sidebar.dispose(); }
+  });
+
+  await withPage(async () => {
     let reads = 0;
     const pending = Promise.withResolvers();
     const opened = [];
     let search, directory, menu, searchQuery;
+    let lastRead;
     let duringRead = 'channelsChanged';
     let offline = false;
     const sidebar = createSidebar({
@@ -619,6 +656,7 @@ export default async function (t) {
         }
         if (op === 'channels.create') return { id: 'created', kind: 'channel', name: 'created' };
         if (op !== 'channels.list') return {};
+        lastRead = args;
         reads++;
         if (reads === 1) return pending.promise;
         if (duringRead) {
@@ -637,7 +675,11 @@ export default async function (t) {
       await sidebar.openDefault();
       t.ok('最新の一覧の先頭へ移る', opened[0]?.id === 'new-channel', JSON.stringify(opened));
       t.ok('前の場所を今の一覧に無ければ復元しない', await sidebar.belongsToWorkspace({ kind: 'channel', id: 'old' }) === false);
-      for (const type of ['channelPost', 'channelRead', 'channelThread', 'botsChanged']) {
+      const beforeRead = reads;
+      sidebar.onEvent({ type: 'channelRead', channelId: 'new-channel' });
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('既読はそのチャンネルだけを更新する', reads === beforeRead + 1 && lastRead.channelId === 'new-channel');
+      for (const type of ['channelPost', 'channelThread', 'botsChanged']) {
         duringRead = type;
         const before = reads;
         t.ok(type + ' が届いた一覧は読み直す', await sidebar.loadFresh() && reads === before + 2);
@@ -766,6 +808,46 @@ export default async function (t) {
     t.ok('投稿画像を拡大すると表示中のホストと画像のパスが渡る',
       opened?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && opened.path === '/work/x.png' && opened.origin === image);
     channelsUi.hide();
+  });
+
+  await withPage(async ui => {
+    const remembered = { kind: 'channel', id: 'previous' };
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const reads = [];
+    let opened;
+    const invoke = async (op, args) => {
+      const row = { ...remembered, name: 'previous', members: [], unread: 0, mentions: 0, unreadThreads: 0 };
+      if (op === 'channels.get') return { ...row, id: args.channelId };
+      if (op === 'channels.read') return { posts: [] };
+      if (op !== 'channels.list') return {};
+      if (args.channelId) {
+        reads.push(args.channelId);
+        return { channels: [], included: args.summaryOnly && args.channelId === remembered.id };
+      }
+      return { channels: [{ ...row, id: 'first', name: 'first' }], next: 'first',
+        attention: { byChannel: {}, unread: 0, mentions: 0, unreadThreads: 0, channel: 0 } };
+    };
+    const channels = setupChannels({
+      ...ui, invoke, invokeOn: (_, op, args) => invoke(op, args),
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      botEnablement: { check: async () => 'enabled' }, lastBotView: () => remembered,
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}),
+      noteView(view) { opened = view; }, onOpenView() {}, openSidebar() {},
+      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+    }, { legacyEvents: false });
+    try {
+      faces.querySelector('[data-face="channels"]').click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('Channels を開くと先頭ページにない既読のチャンネルを復元する',
+        opened?.id === remembered.id && reads.join() === remembered.id, JSON.stringify({ opened, reads }));
+      const before = reads.length;
+      channels.onEvent({ type: 'channelRead', channelId: remembered.id });
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('未読のないチャンネルの既読通知では再取得しない', reads.length === before);
+    } finally { channels.dispose(); }
   });
 
   // PC 版の形（plusHost が無く、作成先の組織のクラウドの口だけが cloud-stopped）: タブを開くだけでは bots.enabled を読まず、起こさない

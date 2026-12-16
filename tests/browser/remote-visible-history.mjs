@@ -820,6 +820,9 @@ async function run() {
       assert.deepEqual([row.args.sessionId ?? row.args.sessionIds].flat(), [ids[0]], 'reopening re-read the tree of a conversation not in view');
     }
 
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+
     // ---- スレッド・チャット（最初の画面に要る分だけ読む。見えなくなった相手の返事は画面を変えない）
     const invoke = (op, args) => client.cmd('invoke', { op, args });
     await invoke('settings.set', { key: 'botEnabled', value: true });
@@ -827,8 +830,10 @@ async function run() {
     const channel = await invoke('channels.create', { name: 'Fixture channel', members: [bot.id] });
     const threadA = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread A root' });
     const threadB = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread B root' });
+    let target;
     for (let index = 1; index <= THREAD_REPLIES; index++) {
-      await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: replyText(index) });
+      const reply = await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: replyText(index) });
+      if (index === 15) target = reply.id;
     }
     for (let index = 1; index <= 3; index++) {
       await invoke('channels.post', { channelId: channel.id, threadId: threadB.id, text: `Other thread reply ${index}.` });
@@ -845,13 +850,20 @@ async function run() {
       await page.locator('#chThread .th-replies').getByText(`Thread reply ${THREAD_REPLIES}. `).waitFor();
     });
     expectThreadFirstScreen(threadOpen, threadA.id, THREAD_REPLIES);
+    for (const { name, args } of threadOpen.requests) {
+      if (name === 'channels.threads') assert.ok(args.homeOnly || args.rootIds?.length, 'no full channel index');
+      if (name === 'channels.list') assert.ok(args.channelId || args.summaryOnly || args.limit <= 30, 'bounded channel directory');
+      if (name === 'channels.read') assert.ok(args.limit <= 15, 'bounded feed and thread');
+    }
     assert.ok(await replyRows().count() <= FIRST_SCREEN, 'first screen renders only the first page');
 
     const older = await capture.scope(async scene => {
       await page.evaluate(() => { document.querySelector('#chThread .th-log').scrollTop = 0; });
       await waitReply(scene, 'channels.read', row => row.args?.threadId === threadA.id && Boolean(row.args.before));
-      await page.locator('#chThread .th-replies').getByText('Thread reply 1. ').waitFor();
+      const first = threadOpen.requests.find(row => row.name === 'channels.read' && row.args.threadId === threadA.id);
+      await page.locator('#chThread .th-replies').getByText(`Thread reply ${THREAD_REPLIES - first.args.limit}. `).waitFor();
     });
+    assert.ok(older.requests.filter(row => row.name === 'channels.read').every(row => row.args.limit <= 15), 'bounded scroll');
     assert.ok(older.requests.every(row => row.name !== 'channels.read' || row.args.threadId === threadA.id), 'older read stays on the open thread');
 
     // B の最初の読みの返事を遅らせたまま A へ戻り、あとから着いた B の返事が A の画面・購読・要求を動かさないこと
@@ -871,6 +883,23 @@ async function run() {
       assert.equal(watches.at(-1)?.args.threadId, threadA.id, 'the thread subscription follows the visible thread');
     });
     assert.ok(lateReply.requests.length > 0);
+
+    const jump = await capture.scope(async scene => {
+      await go(threadHash(threadA) + '?msg=' + target);
+      await waitReply(scene, 'channels.read', row => row.args?.around === target);
+      await page.locator('#chThread .th-replies').getByText('Thread reply 15. ').waitFor();
+    });
+    const reads = jump.requests.filter(row => row.name === 'channels.read' && row.args.threadId === threadA.id);
+    assert.deepEqual(reads.map(row => row.args.around), [target], 'jump directly to an old reply');
+    assert.ok(reads[0].args.limit <= 15);
+
+    const incoming = 'Reply while reading history';
+    await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: incoming });
+    const latest = page.locator('#chThread .nav-latest');
+    await latest.locator('.nav-unread:visible').waitFor();
+    assert.ok(!(await threadText()).includes(incoming), 'new reply must not bridge a gap in history');
+    await latest.click();
+    await page.locator('#chThread .th-replies').getByText(incoming).waitFor();
 
     // チャットへ移る: スレッドの購読を外し、会話は最近の最初の画面の分だけ読む
     const chat = await capture.scope(async scene => {
