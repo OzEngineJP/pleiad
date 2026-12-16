@@ -502,7 +502,9 @@ export default async function (t) {
     await client.runTurn({ sessionId: desktopSession, prompt: 'native instructions' });
     t.ok('エージェント管理にすると Claude の指示が一度届く', onlyInstruction(nativeInstruction, hostInstruction));
     await setInstructions('ply', ['common']);
+    // 始まっている会話の指示は固定される。切り替えは新しい会話から効く（#583）。
     await client.runTurn({ sessionId: desktopSession, prompt: 'host instructions' });
+    await client.runTurn({ backend: 'pleiad-agent', cwd, prompt: 'host instructions' });
     t.ok('Pleiad 管理に切り替えると共通の指示が一度届く', onlyInstruction(hostInstruction, nativeInstruction));
     const slash = await client.cmd('slashSkills', { cwd });
     t.ok('入力欄のスラッシュ候補に作業場所の Skill が現れる', JSON.stringify(slash).includes('fixture-review'));

@@ -4875,6 +4875,7 @@
       "judgeEscalated": "{{judge}}（Jev が迷ったので聞き直した）",
       "judgeNone": "判定しない（難しさは中）",
       "judgeSameLevel": "難しさによらず同じレベルのため、判定を省略",
+      "judgeParent": "依頼元が難しさを指定（判定のモデルは使っていない）",
       "judgeUnavailable": "自動選択できなかった: {{reason}}（難しさは中）",
       "signals": "はいだった手がかり",
       "noSignals": "なし",

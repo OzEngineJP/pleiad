@@ -758,8 +758,14 @@ export function manualRouting({ kind, candidate, check, of, from, effortTier = n
  * 選べれば { ok: true, routing }、全部だめなら { ok: false, routing }（target は null）。
  * usageAt は選んだ候補の使用量の取得時刻（選べなければ見た中で最も古いもの）
  */
-export function route({ kind, judged = {}, settings, usage, now = Date.now(), rejected = {}, blocked, endpoints = [] }) {
-  const decision = judged.signals ? difficultyDecision(judged.signals, judged.probabilities) : { difficulty: 'mid' };
+export function route({ kind, judged = {}, difficulty, settings, usage, now = Date.now(), rejected = {}, blocked, endpoints = [] }) {
+  // 依頼元が難しさを渡したら、それを使う（判定役は呼ばれていない。記録の judge は 'parent'）
+  if (difficulty !== undefined) {
+    if (!DIFFICULTIES.includes(difficulty)) throw new Error('invalid difficulty');
+    judged = { judge: 'parent', signals: null, probabilities: null, fallback: null };
+  }
+  const decision = difficulty !== undefined ? { difficulty }
+    : judged.signals ? difficultyDecision(judged.signals, judged.probabilities) : { difficulty: 'mid' };
   const order = levelOrder(settings);
   const base = settings.table[kind]?.[DIFFICULTIES.indexOf(decision.difficulty)] ?? order.at(-1);
   return routeFromLevel({ kind, judged, ...decision, base, settings, usage, now, rejected, blocked, endpoints });

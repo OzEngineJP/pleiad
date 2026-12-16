@@ -120,7 +120,7 @@ export function parentPortRemoteAgent(port, { timeoutMs = 70_000 } = {}) {
 
 // ---- 委譲の本体 -------------------------------------------------------------------------------------------------
 
-const DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'isolate'];
+const DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'difficulty', 'isolate'];
 const FINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 const ACTIVE = new Set(['queued', 'running', 'cancelling']);
 // send の答えで先に知った指示の記録（early）の上限: 1 タスクの件数（ホストの読み出しが運ぶ件数
