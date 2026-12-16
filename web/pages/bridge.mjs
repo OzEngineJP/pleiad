@@ -61,7 +61,7 @@ export async function loadContent(file, signal) {
 }
 // These are requests for the host's menu/confirmation, never write operations.
 export function request(type, detail = /** @type {Record<string, unknown>} */ ({})) {
-  if (!['file-menu', 'use-file', 'commit', 'use-text', 'worktree', 'jump', 'open-viz'].includes(type)) return;
+  if (!['file-menu', 'use-file', 'commit', 'use-text', 'worktree', 'jump', 'open-viz', 'mermaid'].includes(type)) return;
   const message = { ...detail, type, sessionId };
   const send = pageBinding();
   if (send) return send(JSON.stringify(message));

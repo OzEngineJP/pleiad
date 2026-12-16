@@ -6731,6 +6731,26 @@
     "rec": "Recommended"
   },
   "preview": {
+    "json": {
+      "invalid": "This is not valid JSON, so the source is shown",
+      "toggle": "Expand or collapse {{name}}",
+      "more_one": "Show {{count}} more",
+      "more_other": "Show {{count}} more",
+      "items_one": "{{count}} item",
+      "items_other": "{{count}} items",
+      "keys_one": "{{count}} key",
+      "keys_other": "{{count}} keys"
+    },
+    "diff": {
+      "empty": "No changes"
+    },
+    "video": {
+      "failed": "This video cannot be played",
+      "play": "Play",
+      "pause": "Pause",
+      "position": "Playback position",
+      "rate": "Playback speed"
+    },
     "stage": "Preview of {{name}}",
     "tools": "Tools",
     "toolMenu": "Tools and color",
@@ -6789,6 +6809,7 @@
       "unified": "Unified"
     },
     "copy": {
+      "frame": "Copy this frame",
       "source": "Copy source",
       "page": "Copy this page",
       "image": "Copy image"
@@ -6812,6 +6833,7 @@
       "fileMenu": "File actions…"
     },
     "what": {
+      "frame": "this frame",
       "page": "this page",
       "image": "the image"
     },

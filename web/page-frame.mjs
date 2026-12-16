@@ -1,6 +1,8 @@
 import { samePath } from './file-actions.mjs';
 
-const REQUESTS = new Set(['file-menu', 'use-file', 'use-text', 'jump', 'commit', 'worktree', 'open-viz']);
+const REQUESTS = new Set(['file-menu', 'use-file', 'use-text', 'jump', 'commit', 'worktree', 'open-viz', 'mermaid']);
+/** Mermaid の図にする原文の長さの上限（頼み全体の上限 65536 に収める） */
+export const MERMAID_SOURCE_MAX = 60000;
 const VIZ_TEXT = value => typeof value === 'string' && value.length <= 2000 ? value : undefined;
 /** open-viz・file-menu に乗る可視化の情報は未信頼入力: 形と長さを検査し、束の印は 64 hex のものだけ通す */
 function vizOf(value) {
@@ -25,6 +27,9 @@ export function pageRequestOf(message, sessionId) {
   if (request.type === 'file-menu' && (!['file', 'directory'].includes(request.kind ?? 'file') ||
       !Number.isFinite(request.x) || !Number.isFinite(request.y))) return null;
   if (request.type === 'open-viz' && !viz) return null;
+  // mermaid: 図にするのはホスト（ページの CSP では描けない）。原文は文字だけ、結果は requestId へ返す
+  if (request.type === 'mermaid' && (typeof request.source !== 'string' || request.source.length > MERMAID_SOURCE_MAX
+    || typeof request.requestId !== 'string')) return null;
   if (!hasPath) delete request.path;
   if (viz) request.viz = viz; else delete request.viz;
   request.missing = request.missing === true;
