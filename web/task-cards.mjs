@@ -323,7 +323,9 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, taskPage, t
     update(rows = []) {
       if (disposed) return;
       const previous = live;
-      const membershipChanged = previous.size !== rows.length || rows.some(row => !previous.has(row.taskId));
+      // 終了しても通知を届けるまでは同じ ID が配信に残る。動作中と終了の内訳も見直す。
+      const countsChanged = previous.size !== rows.length || rows.some(row =>
+        !previous.has(row.taskId) || LIVE.has(previous.get(row.taskId).status) !== LIVE.has(row.status));
       live = new Map(rows.map(row => [row.taskId, row]));
       for (const row of rows) {
         const old = previous.get(row.taskId);
@@ -335,7 +337,7 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, taskPage, t
         const ids = tasksToFetch({ cards: root.rows, live: rows, prevLive: previous, sessionId: root.id, outline: root.outline ?? undefined });
         if (ids.length) plan.set(root, new Set(ids));
       }
-      if (membershipChanged) void loadOutline([...roots.values()].filter(root => root.counts || root.outlining), true);
+      if (countsChanged) void loadOutline([...roots.values()].filter(root => root.counts || root.outlining), true);
       if (plan.size) void refreshRows(plan);
       publish();
     },

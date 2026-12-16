@@ -282,11 +282,14 @@ export function createSessionListSync({ externalPage = 0, window: windowing = nu
     /** listSessions に添える引数 */
     args() {
       askedWindow = Boolean(windowing) && !widened && windowing.active();
+      // 初回の返事より先に引き出しを開いても、表示範囲の読み直しを予約できるようにする。
+      if (askedWindow) partial = true;
       if (windowing && !askedWindow) widened = true;
       if (windowing?.pageSize) {
         const size = askedWindow ? 1 : append ? windowing.pageSize() : Math.max(loaded, windowing.pageSize());
         return {
           delta: true, paged: true, window: size,
+          ...(askedWindow ? { recentOnly: true } : {}),
           ...(externalLimit ? { externalLimit } : {}),
           keep: windowing.keep(), ...(since ? { since } : {}), ...(append && cursor ? { cursor } : {}),
         };

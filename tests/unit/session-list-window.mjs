@@ -91,6 +91,7 @@ export default async function (t) {
   let hidden = true;
   const sync = createSessionListSync({ window: { active: () => hidden, keep: () => ['s9'] } });
   const first = sync.args();
+  t.ok('初回の返事が来る前に開いても一覧を広げられる', sync.partial() === true);
   t.ok('見えていない間は window と keep を付けて頼む', first.window === LIST_WINDOW && JSON.stringify(first.keep) === '["s9"]' && first.delta === true, JSON.stringify(first));
   sync.apply({ seq: 'a.1', full: true, rows: [{ id: 's9' }] });
   t.ok('小さい一覧の返事のあいだは partial', sync.partial() === true);

@@ -476,7 +476,13 @@ export function createClientWorkDetail(dependencies) {
     dependencies.bg.press = null;
     if (!item) return;
     dependencies.bg.view.probe = openProbe(dependencies.bg.view, press);
-    if (item.source === 'task' && item.childId && !item.host) dependencies.refreshOutbox(item.childId).then(() => dependencies.workComposer?.paintOutbox()).catch(() => {});
+    if (item.source === 'task' && item.childId && !item.host) {
+      // 再開できる可能性がある子の詳細を開いたときだけ、会話の中断状態を確認する。
+      if (item.status === 'failed' || item.status === 'stopped') {
+        void dependencies.ensureListRows?.([item.childId]).then(() => dependencies.syncWorkResume?.());
+      }
+      dependencies.refreshOutbox(item.childId).then(() => dependencies.workComposer?.paintOutbox()).catch(() => {});
+    }
     // 最初の描画が終わる約束。外から開いた（openConversation）とき、描けた後に検索の発言へ送るために待つ
     if (liveChildEligible(item)) { dependencies.bg.view.liveChild = true; dependencies.bg.view.firstPaint = openLiveChild(dependencies.bg.view); return; }
     body.append(el('div', 'work-head', t('dialog.work.loading')));

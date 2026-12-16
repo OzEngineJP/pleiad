@@ -104,7 +104,7 @@ function slicePage(picked, limit, after) {
 }
 
 /** 脇の一覧。選択中の行とその親はページの位置に含めない。 */
-export function sidebarPage(rows, { size, cursor, keep }) {
+export function sidebarPage(rows, { size, cursor, keep, recentOnly = false }) {
   const byId = new Map(rows.map(r => [r.id, r]));
   const listed = rows.filter(r => !r.bot && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
   const after = cursor ? decodeCursor(cursor) : null;
@@ -112,7 +112,11 @@ export function sidebarPage(rows, { size, cursor, keep }) {
   listed.sort(order);
   // 続きの位置までを差分の対象に残す。間に先頭へ増えた分も含める。
   const start = after ? listed.findIndex(r => order({ id: after.id, lastModified: after.at }, r) < 0) : 0;
-  const { page, next } = slicePage(listed, start < 0 ? listed.length : start + size, null);
+  // 閉じた引き出しの 1 件は、起動時に開ける最近の会話（mostRecentSession）にする。
+  const recent = recentOnly && listed.find(row => !row.unsent && !row.delegation);
+  const { page, next } = recentOnly
+    ? { page: recent ? [recent] : [], next: null }
+    : slicePage(listed, start < 0 ? listed.length : start + size, null);
   const selected = new Set(page);
   for (const id of Array.isArray(keep) ? keep.slice(0, 20) : []) {
     let row = byId.get(id);
