@@ -555,7 +555,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   // チャンネルの印だけに作業中の会話を足す。検索や一時チャットの一覧には混ぜない。
-  const channelMarkRows = () => last.channelWork?.length ? last.threads.concat(last.channelWork) : last.threads;
+  function channelMarkRows() {
+    if (!last.channelWork?.length) return last.threads;
+    const known = new Set(last.threads.map(row => row.id));
+    return last.threads.concat(last.channelWork.filter(row => !known.has(row.id)));
+  }
   const matchesFilter = (s) =>
     (filter.dir == null || (s.worktree?.origin ?? s.cwd ?? "") === filter.dir) &&
     (filter.status === undefined || statusKey(s) === filter.status) &&

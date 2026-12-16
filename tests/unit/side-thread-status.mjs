@@ -370,6 +370,15 @@ export default async function (t) {
       const got = marks.map(m => m.getAttribute('class')).join();
       t.ok(`チャンネルの行に ◆ と一番強い動きの印を出す (${expected})`, got === expected, got);
     }
+    for (const work of [row, other]) {
+      side.render([], { threads: [row], channelWork: [{ id: work.id, thread: { channelId: 'c1' } }],
+        bgWaiting: new Map([[row.id, 1], [work.id, 1]]) });
+      const sat = find(head(), n => n.classList.contains('channel-thread-mark')).children[0];
+      const count = work.id === row.id ? 1 : 2;
+      t.ok(`チャンネルの見出しは索引と作業通知の同じ会話を一度だけ数える（衛星 ${count} 個）`,
+        sat?.classList.contains('sat') && sat.children[0].children.length === count
+          && sat.getAttribute('title') === tr('activity.behindCount', { count }), sat?.getAttribute('title'));
+    }
     side.render([], { threads: [{ ...row, stopped: { failed: true } }] });
     const failed = find(head(), n => n.classList.contains('channel-thread-mark')).children;
     t.ok('最後のターンが失敗したスレッドは、止まったと同じ注意の三角で、失敗と読む',
