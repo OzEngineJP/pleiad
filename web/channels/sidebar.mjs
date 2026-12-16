@@ -162,8 +162,6 @@ export function createSidebar(host, getTabs) {
   async function updateChannel(at, channelId) {
     const answer = answersByHost.get(at);
     if (!answer?.channels || !channelId) return;
-    // 未読もメンションもない行は、既読になっても表示が変わらない。
-    if (answer.attention?.byChannel && !answer.attention.byChannel[channelId]) return;
     const page = await readChannels(at, { channelId }).catch(() => null);
     if (disposed || answersByHost.get(at) !== answer || !page?.channels) return;
     const row = page.channels.find(c => c.id === channelId);
@@ -986,7 +984,9 @@ export function createSidebar(host, getTabs) {
       }
       if (ev?.type === 'channelRead' && ev.channelId) {
         const at = rowIdOf(ev.hostId ?? sourceHost) ?? ownHostIdOrNull();
-        void updateChannel(at, ev.channelId);
+        // 未読もメンションもない行は、既読になっても表示が変わらない。
+        const byChannel = answersByHost.get(at)?.attention?.byChannel;
+        if (!byChannel || byChannel[ev.channelId]) void updateChannel(at, ev.channelId);
       } else if (RELOAD_ON.has(ev?.type)) reloadSoon(ev.hostId ?? sourceHost);
       else if (S.stale && !loading) load(takeWanted());
     },

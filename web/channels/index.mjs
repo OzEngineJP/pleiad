@@ -266,6 +266,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         const remembered = host.lastBotView?.() ?? lastView;
         if (await sidebar.validView(remembered)) view = { target: remembered };
         if (!current()) return;
+        // 前回の場所をそのまま開くなら、今のワークスペースにあることは validView で確認済み。
+        if (view && !requestedView) startupChecked = true;
         view = requestedView ?? view;
         if (!view) lastView = null;
       }

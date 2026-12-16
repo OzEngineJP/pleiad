@@ -810,6 +810,46 @@ export default async function (t) {
     channelsUi.hide();
   });
 
+  await withPage(async ui => {
+    const remembered = { kind: 'channel', id: 'previous' };
+    const faces = document.createElement('div');
+    faces.id = 'sideFace';
+    faces.innerHTML = '<button data-face="chats"></button><button data-face="channels"></button>';
+    document.body.append(faces);
+    const reads = [];
+    let opened;
+    const invoke = async (op, args) => {
+      const row = { ...remembered, name: 'previous', members: [], unread: 0, mentions: 0, unreadThreads: 0 };
+      if (op === 'channels.get') return { ...row, id: args.channelId };
+      if (op === 'channels.read') return { posts: [] };
+      if (op !== 'channels.list') return {};
+      if (args.channelId) {
+        reads.push(args.channelId);
+        return { channels: [row] };
+      }
+      return { channels: [{ ...row, id: 'first', name: 'first' }], next: 'first',
+        attention: { byChannel: {}, unread: 0, mentions: 0, unreadThreads: 0, channel: 0 } };
+    };
+    const channels = setupChannels({
+      ...ui, invoke, invokeOn: (_, op, args) => invoke(op, args),
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      botEnablement: { check: async () => 'enabled' }, lastBotView: () => remembered,
+      forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}),
+      noteView(view) { opened = view; }, onOpenView() {}, openSidebar() {},
+      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+    }, { legacyEvents: false });
+    try {
+      faces.querySelector('[data-face="channels"]').click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('Channels を開くと先頭ページにない既読のチャンネルを復元する',
+        opened?.id === remembered.id && reads.join() === remembered.id, JSON.stringify({ opened, reads }));
+      const before = reads.length;
+      channels.onEvent({ type: 'channelRead', channelId: remembered.id });
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('未読のないチャンネルの既読通知では再取得しない', reads.length === before);
+    } finally { channels.dispose(); }
+  });
+
   // PC 版の形（plusHost が無く、作成先の組織のクラウドの口だけが cloud-stopped）: タブを開くだけでは bots.enabled を読まず、起こさない
   await withPage(async ui => {
     const calls = [];
