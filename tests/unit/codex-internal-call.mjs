@@ -83,7 +83,7 @@ export default async function (t) {
     // exported backend の titlePrompt は Promise を返す。server 側は await して指示文にする
     const pendingPrompt = backend.titlePrompt('ja');
     assert.equal(typeof pendingPrompt?.then, 'function', 'titlePrompt は Promise を返す');
-    assert.match(await pendingPrompt, /次の作業ログ/);
+    assert.match(await pendingPrompt, /次のやり取り/);
     t.ok('titlePrompt が Promise でも解決した指示文になる', true);
   } finally {
     rpc.request = originals.request;

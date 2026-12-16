@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { agentOf } from '../core/backends/agents.mjs';
 import { DEFAULTS, parseCandidate } from '../core/delegation-routing.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -44,13 +45,10 @@ export function companiesFromTable({ tiers = DEFAULTS.tiers, guides = loadGuides
 }
 
 /** 各エージェントの今の版。取れなければ null（その場合は期限だけで決める） */
-// Pleiad が実際に使うのは同梱のもの（手元に入っている CLI ではない）。同梱があれば CLI の版には頼らない
-const BUNDLED = { 'pleiad-agent': ['pleiad-agent'], claude: ['@anthropic-ai', 'claude-agent-sdk'] };
-
 export function currentVersion(backend, { root }) {
   try {
-    const pkg = BUNDLED[backend];
-    if (pkg) return JSON.parse(fs.readFileSync(path.join(root, 'node_modules', ...pkg, 'package.json'), 'utf8')).version ?? null;
+    const pkg = agentOf(backend)?.bundledPackage;
+    if (pkg) return JSON.parse(fs.readFileSync(path.join(root, 'node_modules', pkg, 'package.json'), 'utf8')).version ?? null;
     return null;
   } catch { return null; }
 }
@@ -67,7 +65,7 @@ async function cliVersion(backend) {
 
 export async function detectVersions(backends, { root }) {
   const versions = {};
-  for (const b of backends) versions[b] = currentVersion(b, { root }) ?? (BUNDLED[b] ? null : await cliVersion(b));
+  for (const b of backends) versions[b] = agentOf(b)?.bundledPackage ? currentVersion(b, { root }) : await cliVersion(b);
   return versions;
 }
 

@@ -225,6 +225,15 @@ export default async function (t) {
     t.ok('非同期の題の指示を await して internalTurn へ渡す（[object Promise] を混ぜない）',
       titlePrompt.startsWith('解決済みの題の指示') && !titlePrompt.includes('[object Promise]'), titlePrompt);
 
+    // モデルが前置きの行（「…次の1行を返します」）を先に書き、本当の題を 2 行目に書いても、題は 2 行目になる。題の呼出しには返りの形（schema）を渡す
+    const prefacedId = (await c.cmd("newSession", { backend: "fake", cwd: ROOT })).sessionId;
+    await c.runTurn({ prompt: "preface-title:通話ラグの原因調査", sessionId: prefacedId, cwd: ROOT, mode: "default" }, { ms: 20_000 });
+    const prefaced = await c.cmd("suggestTitle", { sessionId: prefacedId });
+    t.ok("前置きの行の後ろに題が来ても、題の行を題にする", prefaced.title === "通話ラグの原因調査", JSON.stringify(prefaced));
+    const titleCalls = (await fs.readFile(path.join(scratch, 'internal-prompts.jsonl'), 'utf8')).trim().split('\n')
+      .map((line) => JSON.parse(line)).filter((row) => row.kind === 'title');
+    t.ok("題の内部呼出しには返りの形（schema）を渡す", titleCalls.length >= 2 && titleCalls.every((row) => row.schema === true), JSON.stringify(titleCalls.map((r) => r.schema)));
+
     // ---- 状態グループのアイコン（sidecar statuses.json）
     const noIcon = (await c.cmd("listStatuses")).find((s) => s.status === "進行中");
     t.ok("アイコンの既定は無し", noIcon?.icon === null, String(noIcon?.icon));

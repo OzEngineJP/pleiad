@@ -6,9 +6,8 @@
 //   statuses … statuses.list の行（{ status, count, icon, ... }）
 // 出力: { channels, bots, statusHeadings, unreached }
 //   channels … 名前（数字は数として・大小とアクセントを区別しない）→ hostId の順。行は { ...元の行, hostId }。同じ名前でも (hostId, id) が違えば別の行
-//   bots … 作った順（createdAt）→ hostId → botId。行は { ...元の行, hostId, color, hostColor }。
-//          色は (hostId, botId) の順に 1〜8 を割り当て直す（ホストごとに 1 から始まる色が重なって別人が同じ色にならない）。元の色は hostColor。
-//          組み込みの bot（plain）は色を割り当て直さない（色を持たない）
+//   bots … 作った順（createdAt）→ hostId → botId。行は { ...元の行, hostId }。
+//          色（color）は bots.list に保存した値をそのまま残す（割り当て直さない。bot のページ・投稿・@ の塊と同じ色になる）
 //   statusHeadings … 同じ名前の見出しを 1 つにして、持っているホストの一覧（hosts。hostId 順）と件数の合計（count）。アイコンは hostId が先のホストのもの。
 //          並びは既出順（いちばん早い firstUsedAt。無いものは後ろ）、同じなら名前
 //   unreached … 届かなかったホストの { hostId, state, reason? }。行には混ぜない
@@ -20,9 +19,6 @@
 import { HOST_STATES } from './host-connection.mjs';
 import { placeKey } from './host-ref.mjs';
 export { HOST_STATES };
-
-/** 色は 1〜8（web/channels/bot-icon.mjs の BOT_COLOR_COUNT と同じ） */
-export const COLOR_COUNT = 8;
 
 const text = (v) => (typeof v === 'string' ? v : '');
 const stateOf = (state) => (HOST_STATES.includes(state) ? state : 'error');
@@ -90,15 +86,12 @@ export function mergeHostScoped(hosts, { locale } = {}) {
 
   channels.sort((a, b) => collator.compare(text(a.name), text(b.name)) || byText(a.hostId, b.hostId) || byText(a.id, b.id));
 
-  // 色: (hostId, botId) の順に 1〜8 を順に割り当てる。並びの順（作った順）とは独立（並びが変わっても色は変わらない）
-  const colored = bots.filter((b) => !b.plain).sort((a, b) => byText(a.hostId, b.hostId) || byText(a.id, b.id));
-  const colorOf = new Map(colored.map((b, i) => [placeKey(b.hostId, b.id), (i % COLOR_COUNT) + 1]));
-  const botRows = bots.map((b) => (b.plain ? b : { ...b, hostColor: b.color ?? null, color: colorOf.get(placeKey(b.hostId, b.id)) }));
-  botRows.sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt) || byText(a.hostId, b.hostId) || byText(a.id, b.id));
+  // bot は作った順。色は bots.list に保存した値をそのまま残す（bot のページ・投稿・@ の塊と同じ色になる）
+  bots.sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt) || byText(a.hostId, b.hostId) || byText(a.id, b.id));
 
   // 見出しは既出順（いちばん早い firstUsedAt）。時刻が無いものは後ろ・同じなら名前
   const statusHeadings = [...headings.values()].sort((a, b) => (a.firstUsedAt ?? '￿').localeCompare(b.firstUsedAt ?? '￿') || collator.compare(a.name, b.name))
     .map((h) => ({ ...h, hosts: [...h.hosts].sort(byText) }));
   unreached.sort((a, b) => byText(a.hostId, b.hostId));
-  return { channels, bots: botRows, statusHeadings, unreached };
+  return { channels, bots, statusHeadings, unreached };
 }

@@ -17,6 +17,7 @@ const choiceOf = ([id, v]) => ({ id, label: String(v?.label ?? id), ...(v?.note 
 export const agentOps = [
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Supported backend implementations' },
     id: 'agents.list',
     summary: 'agent:ops.agents.list.summary',
     risk: 'read',
@@ -27,7 +28,7 @@ export const agentOps = [
     handler: async (ctx) => ({ agents: (await fromHost(() => ctx.agents.list())).map((a) => ({ id: a.id, label: a.label, description: clip(a.description, 200),
       // compact は 'prompt'（Pleiad が /compact を発言として送る）も対応。ほかの印は true だけを「できること」に出す
       features: Object.entries(a.capabilities ?? {}).filter(([, on]) => on === true || on === 'prompt').map(([name]) => name) })) }),
-    uiHandler: (ctx) => fromHost(() => ctx.agents.list({ includeUnavailable: true })),
+    uiHandler: (ctx) => fromHost(() => ctx.agents.list()),
   }),
 
   defineOp({
@@ -53,6 +54,7 @@ export const agentOps = [
 
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Available permission modes for a backend' },
     id: 'agents.modes',
     summary: 'agent:ops.agents.modes.summary',
     risk: 'read',
@@ -69,6 +71,7 @@ export const agentOps = [
 
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Supported effort levels for a model' },
     id: 'agents.efforts',
     summary: 'agent:ops.agents.efforts.summary',
     risk: 'read',

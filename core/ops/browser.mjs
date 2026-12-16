@@ -294,6 +294,7 @@ export const browserOps = [
   }),
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Current desktop window picker snapshot' },
     id: 'browser.chromeWindows',
     summary: 'agent:ops.browser.chromeWindows.summary',
     risk: 'read',

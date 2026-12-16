@@ -117,15 +117,16 @@ export default async function (t) {
     t.ok('判定には種類の名前を送り、説明を送らない', jevCalls.at(-1).body.state.kind === '短い作業'
       && !JSON.stringify(jevCalls.at(-1).body).includes('PRIVATE_KIND_DESCRIPTION'));
     const beforeSkip = jevCalls.length;
-    await c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] } } });
+    await c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1: ['pleiad-agent:', 'antigravity:', 'claude:'] } } });
     const skipped = await call(sid, { kind: 'trivial', task: 'agy-same-level' });
+    t.ok('PC の自動委譲は段の先頭の Pleiad Agent を飛ばす', skipped.data.backend === 'antigravity');
     const skippedSaved = (await c.cmd('agentTasks')).find(x => x.taskId === skipped.data.taskId)?.routing;
     t.ok('3 つのレベルが同じなら判定を送らず、理由と選んだレベルを記録する', !skipped.isError && jevCalls.length === beforeSkip
       && skipped.data.routing.judge === 'none' && skipped.data.routing.fallback === 'same_level' && skipped.data.routing.baseTier === 't1'
       && !('signals' in skipped.data.routing) && !('probabilities' in skipped.data.routing)
       && skippedSaved?.signals === null && skippedSaved?.probabilities === null);
     t.ok('判定の省略理由は保存したタスクにも残る', skippedSaved?.fallback === 'same_level');
-    await c.cmd('setDelegationRouting', { settings: { kinds: null, table: null } });
+    await c.cmd('setDelegationRouting', { settings: { kinds: null, table: null, tiers: null } });
     const beforeFail = jevCalls.length;
     const failed = await call(sid, { kind: 'trivial', task: 'agy-auto FAIL' });
     t.ok('Jev が失敗したら mid で続け、理由を残す（http_500）', !failed.isError && failed.data.routing.fallback === 'http_500' && failed.data.routing.difficulty === 'mid');

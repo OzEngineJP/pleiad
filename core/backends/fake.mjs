@@ -1215,11 +1215,11 @@ export const backend = {
   // 題の指示（server が await して internalTurn へ渡す。Issue #180）。試験では解決済みかを見分けられる文にする
   async titlePrompt(locale) { return locale === 'en' ? 'Resolved title instruction' : '解決済みの題の指示'; },
 
-  async internalTurn({ kind, prompt, signal }) {
+  async internalTurn({ kind, prompt, signal, schema }) {
     if (signal?.aborted) return { text: "", usage: null, aborted: true };
     const p = String(prompt ?? "");
     if (process.env.FAKE_INTERNAL_LOG) {
-      try { fs.appendFileSync(process.env.FAKE_INTERNAL_LOG, JSON.stringify({ kind, prompt: p }) + "\n"); } catch { /* 試験用の記録. 書けなくても本処理は続ける */ }
+      try { fs.appendFileSync(process.env.FAKE_INTERNAL_LOG, JSON.stringify({ kind, prompt: p, schema: Boolean(schema) }) + "\n"); } catch { /* 試験用の記録. 書けなくても本処理は続ける */ }
     }
     // 使用量の台本（PLEIAD_FAKE_USAGE=1）は通常会話と同じ固定値。無ければ小さい既定値（記録の形の確認用）
     const usage = FAKE_USAGE ? { inputTokens: 1000, outputTokens: 200, cachedTokens: 900 } : { inputTokens: 120, outputTokens: 8, cachedTokens: 0 };
@@ -1230,6 +1230,9 @@ export const backend = {
     // 題（kind: 'title'）: 指示の後ろの会話の見出し（依頼:/Request:）をそのまま返す
     if (kind === 'title') {
       const gist = p.split('\n\n').slice(1).join('\n\n');
+      // 「preface-title:<題>」を含む会話は、モデルが前置きの行を先に書く形（本当の題は 2 行目）で返す
+      const prefaced = /preface-title:([^\n]*)/.exec(gist)?.[1]?.trim();
+      if (prefaced) return { text: `作業内容を表すタイトル（20文字以内）として、次の1行を返します\n${prefaced}`, usage };
       return { text: gist.split('\n').find((line) => line.trim())?.trim().slice(0, 120) ?? '', usage };
     }
     // 心拍の安いモデル（<pleiad-pulse>）は runTurn と同じ台本（PLEIAD_FAKE_PULSE）

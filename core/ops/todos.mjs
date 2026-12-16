@@ -228,6 +228,7 @@ export const todoOps = [
   }),
   defineOp({
     whenStopped: 'background',
+    paging: { fixed: 'Link checks for one task' },
     id: 'todos.checkLinks', summary: D('checkLinks', 'summary'), risk: 'read', scope: 'session',
     input: z.object({ sessionId: sessionId('checkLinks'), botId: botId('checkLinks'), id: z.string().min(1).max(80).describe(D('checkLinks', 'id')) }),
     output: z.object({ links: z.array(z.object({ id: z.string(), exists: z.boolean() })) }),
@@ -273,6 +274,7 @@ export const todoListOps = [
       : (verb === 'list' ? listOut : writeOut).omit({ sessionId: true, botId: true, scopeKind: true, scopeId: true }).extend({ name: z.string() });
     return defineOp({
       whenStopped,
+      paging: verb === 'checkLinks' ? { fixed: 'Link checks for one list item' } : undefined,
       id: opId, summary: description('summary'), risk, riskReason: listWriteReason,
       input: ['add', 'update'].includes(verb) ? args.extend({
         items: z.array(input.shape.items.element.omit({ taskId: true })).min(1).describe(description('items')),

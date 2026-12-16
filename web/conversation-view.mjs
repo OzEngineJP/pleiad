@@ -1119,7 +1119,7 @@ export function createHistoryLocation(dependencies) {
 
 export function createHistoryEvents({
   state, paintContextStrip, settleSettingCards, sessionStore, onComputerState, acceptCompaction, acceptRebuild,
-  closedQuestions, trackSwitch, mainView, onChatGptError,
+  closedQuestions, trackSwitch, mainView,
 }) {
   function receiveHistorySettings(ev) {
     // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む
@@ -1172,9 +1172,6 @@ export function createHistoryEvents({
         return mainView.apply(ev, replay);
       case 'modelSwitch':
       case "turnResult":
-        if (!replay && ev.outcome === 'error' && ev.sessionId === state.current && state.endpoint?.startsWith('chatgpt-')) {
-          onChatGptError();
-        }
         trackSwitch(ev);
         return mainView.apply(ev, replay);
     }

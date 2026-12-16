@@ -277,7 +277,7 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
 
   // ---------------------------------------------------------------- 一覧（互換のカードだけ。公式・見出し・［＋ 追加］は接続先の一覧の面が持つ）
   // 1 枚 = 名前（· 新しい会話の既定）・「種類 · ホスト · 確認」の 1 行 |［接続を確認］（確かめていない・失敗のときだけ）［既定にする］［編集］［削除］
-  const shown = (state.endpoints as any[]).filter(x => x.agent === agent && x.kind !== 'chatgpt-plan');
+  const shown = (state.endpoints as any[]).filter(x => x.agent === agent);
   const cards = shown.map(e => {
     const asking = state.confirming === e.id, c = checkText(e);
     const unchecked = !e.lastCheck || !e.lastCheck.ok || state.checking === e.id;

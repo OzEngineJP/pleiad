@@ -41,12 +41,6 @@
 .mp-step b { color:var(--ink); }
 .mp-presets { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:6px; margin-top:6px; }
 .mp-preset { display:block; text-align:left; padding:8px 12px; border-radius:var(--r-m); background:transparent; color:var(--ink); cursor:pointer; }
-.chatgpt-sign-in {
-  margin:8px 0 4px; min-height:40px; border-radius:8px;
-  border:1px solid var(--line-chatgpt-sign-in); /* allow-border: ChatGPT のサインインボタンの外観を保つ */
-  background:var(--surface-chatgpt-sign-in); color:var(--ink-chatgpt-sign-in);
-}
-.chatgpt-sign-in:hover { background:var(--surface-chatgpt-sign-in-hover); color:var(--ink-chatgpt-sign-in); }
 .mp-preset:hover { background:var(--surface-2); }
 .mp-preset:disabled { color:var(--ink-weak); cursor:default; background:transparent; }
 .mp-preset[aria-pressed="true"] { background:var(--surface-paper); box-shadow:0 4px 14px var(--shadow); }

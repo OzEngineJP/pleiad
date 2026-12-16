@@ -40,21 +40,14 @@ export default async function (t) {
       const r = await import(${JSON.stringify(index)});
       const read = () => ({
         active: r.describeBackends(),
-        options: r.describeBackends({ includeUnavailable: true }),
-        delegation: r.listAutomaticDelegationBackends().map(b => b.id),
-        automatic: Boolean(r.automaticDelegationBackend('pleiad-agent')),
         selectable: Boolean(r.getBackend('pleiad-agent')),
         history: Boolean(r.sessionBackend('pleiad-agent')),
       });
-      const signedOut = read();
-      r.setBackendPlusSignIn(true);
-      const signedIn = read();
-      r.setBackendPlusSignIn(false);
-      console.log(JSON.stringify({ signedOut, signedIn, afterSignOut: read() }));
+      console.log(JSON.stringify(read()));
     `;
-    const readRegistry = (ids, { legacy = false } = {}) => new Promise((resolve, reject) => {
+    const readRegistry = (ids, { legacy = false, cloud = false } = {}) => new Promise((resolve, reject) => {
       const env = { ...process.env, PLEIAD_DATA: path.join(scratch, 'data') };
-      delete env.PLEIAD_KIND;
+      if (cloud) env.PLEIAD_KIND = 'cloud'; else delete env.PLEIAD_KIND;
       delete env.PLEIAD_BACKENDS;
       delete env.AGENT_HOST_BACKENDS; // legacy-name-ok
       if (ids !== null) env[legacy ? 'AGENT_HOST_BACKENDS' : 'PLEIAD_BACKENDS'] = ids.join(','); // legacy-name-ok
@@ -65,32 +58,23 @@ export default async function (t) {
         }
       });
     });
-    const { signedOut, signedIn, afterSignOut } = await readRegistry(null);
-    const defaults = signedOut.active;
+    const pc = await readRegistry(null);
+    const defaults = pc.active;
     t.ok('既定のレジストリは記述順に並ぶ（CLI を起動せず読める）', defaults.map((b) => b.id).join() === DEFAULT_AGENT_IDS.join(), defaults.map((b) => b.id).join());
     for (const b of defaults) {
       const a = agentPresentation(b.id);
       t.ok(`${b.id}: 画面の記述はエージェントの記述から来る`, b.shortLabel === a.shortLabel && JSON.stringify(b.brand) === JSON.stringify(a.brand) && b.idleCompaction === a.idleCompaction && b.contextAt === a.contextAt
         && b.shellDefault === a.shellDefault && ['native', 'ply'].includes(b.shellDefault));
     }
-    const option = state => state.options.find(b => b.id === 'pleiad-agent');
-    t.ok('未サインインでは Pleiad Agent を選べないが画面の候補と会話履歴は残る',
-      !signedOut.selectable && option(signedOut)?.requiresPlusSignIn === true && signedOut.history);
-    t.ok('サインインすると同じホストで Pleiad Agent が選べる',
-      signedIn.selectable && signedIn.active.at(-1)?.id === 'pleiad-agent' && option(signedIn)?.requiresPlusSignIn === false);
-    t.ok('サインアウトすると同じホストで候補が非活性に戻る',
-      JSON.stringify(afterSignOut) === JSON.stringify(signedOut));
-    t.ok('既定で表示された Pleiad Agent は自動委譲に加わらない',
-      option(signedIn)?.automaticDelegation === false && !signedIn.automatic && signedIn.delegation.join() === DEFAULT_AGENT_IDS.join());
-    const explicit = await readRegistry(['pleiad-agent'], { legacy: true });
-    t.ok('旧名の明示一覧も認証による既定の変更より優先する',
-      explicit.signedOut.active.map(b => b.id).join() === 'pleiad-agent' && explicit.signedOut.automatic &&
-      JSON.stringify(explicit.signedOut) === JSON.stringify(explicit.signedIn));
-    const excluded = await readRegistry(['fake']);
-    t.ok('明示一覧に無い Pleiad Agent はサインインしても追加しない',
-      excluded.signedIn.options.map(b => b.id).join() === 'fake');
-    const reverse = [...Object.keys(AGENTS)].reverse();
-    const { signedOut: { active: selected } } = await readRegistry(['unknown-contract-backend', ...reverse, 'unknown-contract-backend']);
+    t.ok('PC は既定で Pleiad Agent の履歴だけ読める', !pc.selectable && pc.history);
+    const explicit = await readRegistry(['pleiad-agent']);
+    t.ok('PC は明示しても登録しない', !explicit.active.length && !explicit.selectable && explicit.history);
+    const legacy = await readRegistry(['pleiad-agent', 'fake'], { legacy: true });
+    t.ok('旧名の明示でも PC で使えるものだけ', legacy.active.map(b => b.id).join() === 'fake');
+    const cloud = await readRegistry(['fake'], { cloud: true });
+    t.ok('クラウドは明示一覧にかかわらず Pleiad Agent だけ', cloud.selectable && cloud.active.map(b => b.id).join() === 'pleiad-agent');
+    const reverse = Object.keys(AGENTS).filter(id => id !== 'pleiad-agent').reverse();
+    const { active: selected } = await readRegistry(['unknown-contract-backend', ...reverse, 'unknown-contract-backend']);
     t.ok('指定順の全エージェントを含み、未知の id は除く', selected.map((b) => b.id).join() === reverse.join(), selected.map((b) => b.id).join());
   } finally {
     await fs.rm(scratch, { recursive: true, force: true });

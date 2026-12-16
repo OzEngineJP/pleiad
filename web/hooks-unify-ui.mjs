@@ -5,7 +5,7 @@
 //   - 会話の右パネルの面（unifySessionBox）: 渡した hooks・止めたネイティブ・渡せなかったもの・漏れ
 import { el, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { HOOK_AGENTS, UNIFY_TARGETS, agentLabel, eventLabel } from './hooks-card.mjs';
+import { HOOK_AGENTS, agentLabel, eventLabel } from './hooks-card.mjs';
 import { openDialog, closeDialog } from './motion.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
 
@@ -63,7 +63,7 @@ export function createPleiadHookDetails(h, { cmd = undefined, request = cmd, onC
   box.append(how);
   request('plyHookPreview', { value: { ...h, command: 'x' } }).then(r => {
     how.replaceChildren();
-    for (const [a, label] of UNIFY_TARGETS) { const d = r.targets[a]; if (!d) continue; how.append(el('span', 'k', label), el('span', 'v' + (d.status === 'ok' ? '' : ' cx-strong'), deliveryText(a, d))); }
+    for (const [a, d] of Object.entries(r.targets)) { const label = agentLabel(a); if (!d) continue; how.append(el('span', 'k', label), el('span', 'v' + (d.status === 'ok' ? '' : ' cx-strong'), deliveryText(a, d))); }
   }).catch(() => how.replaceChildren());
   box.append(el('p', 'msg', t('hooks.unify.peekNote')));
   const acts = el('div', 'acts');
@@ -115,7 +115,7 @@ export async function openPleiadHookSheet({ cmd = undefined, request = cmd, hook
   const targets = el('fieldset', 'mcp-field hk-fieldset');
   targets.append(el('legend', null, t('hooks.unify.targets')));
   const chips = el('div', 'cx-chips');
-  const boxes = UNIFY_TARGETS.map(([id, label]) => { const l = el('label', 'hk-check'), c = el('input'); c.type = 'checkbox'; c.value = id; c.checked = (full?.targets ?? [agent.value]).includes(id); l.append(c, document.createTextNode(label)); chips.append(l); return c; });
+  const boxes = (scan?.unifyTargets ?? []).map(({ id, label }) => { const l = el('label', 'hk-check'), c = el('input'); c.type = 'checkbox'; c.value = id; c.checked = (full?.targets ?? [agent.value]).includes(id); l.append(c, document.createTextNode(label)); chips.append(l); return c; });
   targets.append(chips, el('p', 'mcp-note', t('hooks.unify.targetsNote')));
   // 渡す先ごとの matcher の上書き（自動で訳せないときに入れたもの）。編集では保存済みの値から始め、見せて変え・消せるようにする
   const overrides = initialOverrides(full);
@@ -170,8 +170,8 @@ export async function openPleiadHookSheet({ cmd = undefined, request = cmd, hook
     let r;
     try { r = await request('plyHookPreview', { value: v }); } catch (e) { box.replaceChildren(el('p', 'mcp-error', e.message)); return; }
     box.replaceChildren(el('p', 'hk-q', t('hooks.unify.reviewLead')), el('p', 'cx-strong hk-warn', t('hooks.unify.reviewWarn')));
-    for (const [a, label] of UNIFY_TARGETS) {
-      const d = r.targets[a];
+    for (const [a, d] of Object.entries(r.targets)) {
+      const label = agentLabel(a);
       if (!d) continue;
       const card = el('div', 'hk-target');
       const head = el('div', 'row-line');

@@ -136,12 +136,6 @@ export function wireHistory() {
   ({ receiveHistorySettings: app.receiveHistorySettings, receiveHistoryLineage: app.receiveHistoryLineage, applyHistoryEvent: app.applyHistoryEvent } = createHistoryEvents({
     state: app.state, paintContextStrip: app.paintContextStrip, settleSettingCards: app.settleSettingCards, sessionStore: app.sessionStore, onComputerState: app.onComputerState, acceptCompaction: app.acceptCompaction, acceptRebuild: app.acceptRebuild,
     closedQuestions: app.closedQuestions, trackSwitch: app.trackSwitch, mainView: app.mainView,
-    onChatGptError: () => {
-      app.compatEndpoints.invalidate();
-      app.sessionStore.invalidateHeader();
-      app.agentConnections.invalidateChatGpt();
-      app.syncTopbar().catch(() => {}); app.renderAuth();
-    },
   }));
 
   /**

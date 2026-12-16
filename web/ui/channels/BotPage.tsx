@@ -842,10 +842,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const learnAt = bot?.memory?.at || '02:00';
   const learnAtOptions = useMemo(() => [...new Set([...HOURS, learnAt])].sort(), [learnAt]);
   const learnBackend = bot?.memory?.backend ?? '';
-  const learnBackendOptions = useMemo(() => {
-    const list = backends().filter(b => b.id !== 'fake' || b.id === learnBackend || backends().length === 1);
-    return list;
-  }, [backends().length, learnBackend]);
+  const learnBackendOptions = backends().filter(b => b.id !== 'fake' || b.id === learnBackend || backends().length === 1);
 
   const routineHostId = hostOrOwnOrNull(stateRef.current.hostId);
   // ほかのホストの bot なら、そのホストの ID（手元・まだ分からないときは null）
@@ -1012,7 +1009,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               labelOf={backendLabel}
               modelsOf={routingModels}
               modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(JSON.stringify([backend, account, botCwd(bot), '']))?.models?.[model]?.label}
-              agents={() => backends().filter(b => b.id !== 'fake' && b.automaticDelegation !== false).map(b => b.id)}
+              agents={() => backends().filter(b => b.id !== 'fake').map(b => b.id)}
               agentOf={id => backends().find(b => b.id === id) ?? null}
               reloadAgents={() => host.reloadRoutingAgents?.()}
               openAccount={host.openRoutingAccount}

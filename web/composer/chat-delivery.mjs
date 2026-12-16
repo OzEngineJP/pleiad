@@ -193,7 +193,7 @@ export function createChatDelivery(ports) {
    */
   function remoteSendSettings(settings, backends, hostId) {
     if (!settings?.backend || !Array.isArray(backends)) return settings;
-    if (!backends.some(backend => backend.id === settings.backend && !backend.requiresPlusSignIn)) return undefined;
+    if (!backends.some(backend => backend.id === settings.backend)) return undefined;
     const vocab = settings.model ? ports.peekVocab(settings.backend, settings.endpoint ? '' : settings.account, settings.cwd, hostId) : null;
     const models = vocab?.models;
     return models && Object.keys(models).length && !(settings.model in models) && !settings.endpoint ? { ...settings, model: '', effort: '' } : settings;

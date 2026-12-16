@@ -59,7 +59,7 @@ export function createSidebar(host, getTabs) {
   const side = host.side;
   const S = {
     channels: [],            // channels.list（unread・mentions 付き）。全ホストの行を 1 つにまとめ、hostId を付ける
-    bots: [],                // bots.list（同じく hostId 付き。色はアカウント全体で 1〜8 を割り当て直す）
+    bots: [],                // bots.list（同じく hostId 付き。色は保存した値のまま）
     statusHeadings: [],      // 状態の見出し（同じ名前は 1 つ。web/side.mjs が使う）
     unreached: [],           // 届かなかったホスト（絞り込みの候補に状態を添える）
     hosts: [],               // 一覧に混ぜているホスト（web/sidebar-search.mjs の行）
