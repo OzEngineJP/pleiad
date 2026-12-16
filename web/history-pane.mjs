@@ -468,11 +468,18 @@ export function createHistoryPane(hooks) {
     return m?.uuid ? { uuid: m.uuid, at: m.at, offset: row.getBoundingClientRect().top - log.getBoundingClientRect().top } : null;
   }
 
+  async function latest() {
+    const id = currentSession();
+    await select(id, { reload: true, latest: true });
+    if (!disposed && currentSession() === id && !next) hooks.toEnd?.();
+  }
+
   async function seek(around) {
     const id = currentSession(), ticket = ++revision;
     const count = screenCount(log.clientHeight);
     const data = await loadOlderHistory(id, { exact: true, around: around ?? {}, count }).catch(() => null);
     if (!data?.messages || disposed || currentSession() !== id || ticket !== revision) return false;
+    if (!data.next) { await latest(); return true; }
     hand = false;
     clearThread();
     ({ messages, base, presents, presentBase, next } = data);
@@ -482,7 +489,6 @@ export function createHistoryPane(hooks) {
     paintCompactions();
     placeJunctions();
     prepareHistoryHeights({ sync: true });
-    if (!around) log.scrollTop = log.scrollHeight;
     requestAnimationFrame(maybeLoadOlder);
     return true;
   }
@@ -494,6 +500,7 @@ export function createHistoryPane(hooks) {
     try {
       const data = await loadOlderHistory(id, { exact: true, after, count, check: anchorSig(messages.at(-1)) });
       if (disposed || currentSession() !== id || before !== messages || !data.messages?.length || data.base !== after) return;
+      if (!data.next) return await latest();
       const top = log.scrollTop;
       messages = messages.concat(data.messages);
       presents = presents.concat(data.presents);
@@ -509,7 +516,17 @@ export function createHistoryPane(hooks) {
     } catch { /* 次のスクロールで再試行 */ }
     finally { reading = false; }
   }
-  panes.set(log, { position, get next() { return next; }, latest: () => seek(null), jump: hooks.jumpTo,
+  const incoming = new Set();
+  let turn = 0;
+  function noteIncoming(ev) {
+    if (ev.type === 'turnEnd') { turn++; return; }
+    const key = ev.type === 'userMessage' ? ev.messageId ?? ev.uuid
+      : ['text.delta', 'text.end', 'tool.start', 'tool.result', 'present'].includes(ev.type) ? 'reply:' + turn : null;
+    if (!key || incoming.has(key)) return;
+    incoming.add(key);
+    log.dispatchEvent(new CustomEvent('historyincoming'));
+  }
+  panes.set(log, { position, get unread() { return incoming.size; }, get next() { return next; }, latest, jump: hooks.jumpTo,
     toc: toc => loadOlderHistory(currentSession(), { toc }) });
 
   /** 先頭の表示を替える。kind: loading（読み込み中）/ failed（読めなかった）/ start（会話の最初まで読んだ） */
@@ -667,7 +684,7 @@ export function createHistoryPane(hooks) {
     paintedFloor, scheduleBackfill, cancelBackfill, flushBackfill,
     prepareHistoryHeights, maybeLoadOlder, loadOlder,
     // 状態の読み書き（client の place・append・paintSession・revealMessage が読む。client の state の同名の項目もここへつながる）
-    align, seek, get next() { return next; }, set next(value) { revision++; hand = false; next = value; },
+    align, seek, noteIncoming, get next() { return next; }, set next(value) { revision++; hand = false; incoming.clear(); next = value; },
     get painting() { return paintingHistory; },
     get messages() { return messages; }, set messages(v) { messages = v; },
     get base() { return base; }, set base(v) { base = v; },

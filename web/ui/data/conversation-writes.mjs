@@ -383,7 +383,7 @@ export function createMainConversationSelection(ports) {
     return Boolean(r) && r.messages.length === r.k + 1;
   }
 
-  async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
+  async function select(id, { keepUpTo, reload = false, latest = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
     let targetHost = hostId;
     if (targetHost == null) {
       try { targetHost = hostOrOwn(ports.hostOfSession?.(id)); } catch (e) {
@@ -462,7 +462,7 @@ export function createMainConversationSelection(ports) {
       chatSuggestion.set(suggestions.get(id) ?? null);
     }
     try {
-      await loadAndPaint(id, { jump, keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list', stopped: stoppedCloud });
+      await loadAndPaint(id, { latest, jump, keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list', stopped: stoppedCloud });
     } finally { if (ports.freshSessionId === id) ports.freshSessionId = null; }
     if (jump && state.current === id && !state.loadingSession) ports.revealMessage(jump);
   }
@@ -577,7 +577,7 @@ export function createMainConversationSelection(ports) {
     for (const s of sessions) if (!s.bot && !s.delegation && !s.unsent && (!best || at(s) > at(best))) best = s;
     return best;
   }
-  async function loadAndPaint(id, { jump = null, keepUpTo, quiet, fresh, from = 'list', stopped = false }) {
+  async function loadAndPaint(id, { latest = false, jump = null, keepUpTo, quiet, fresh, from = 'list', stopped = false }) {
     sessionLoads.cancel(state.displayLoad);
     // 開き直し・枝の切り替えは描き終えるまで「表示した」と言わない（静かな読み直しの間は、今の表示が映している位置のまま）
     if (!quiet) displayed.clearShown(id);
@@ -607,7 +607,7 @@ export function createMainConversationSelection(ports) {
       // 止まっているクラウドの履歴は、起こさずには読めない（Plus の新しい口が来るまでは空。送れば起こして届く）
       if (stopped) empty = true;
       const history = empty ? { messages: [], presents: [], streamCursor: 0, draft } : loadHistory({ sessionId: id, live: true, watch: true, exact: true, tail: screenCount(log.clientHeight), ...(jump?.uuid ? { around: { uuid: jump.uuid, at: jump.at } } : {}) },
-          quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
+          !latest && quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
           { window: true, bulk: true, open: true, onRequest: key => { historyRequestId = key; }, current: () => state.displayLoad === load });
       beginHistoryWait(wait);
       data = await history;

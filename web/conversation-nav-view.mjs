@@ -135,7 +135,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   function paintLatest() {
     const away = !endVisible || Boolean(panes.get(log)?.next);
     if (!away) newReplies = 0;
-    latest(away, running, newReplies);
+    latest(away, running, panes.get(log)?.next ? panes.get(log).unread : newReplies);
   }
 
   function update() {
@@ -245,6 +245,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   // ---- 見張り
   // 筋の高さが変わったとき（発言の追記・畳みの開閉・実寸の確定）と、窓の大きさが変わったときは、全数測定を間引いて 1 度だけ
   // 右の欄の開閉で列の幅が動いている間は毎コマ変わるので測らず、止まった合図で 1 度だけ測る（web/panel-moving.mjs）
+  log.addEventListener('historyincoming', schedule);
   const resize = new ResizeObserver(() => measureStill());
   resize.observe(thread);
   resize.observe(log);

@@ -1067,7 +1067,7 @@ export function createClientWorkDetail(dependencies) {
    */
   async function syncModalChildHistory(view, { force = false } = {}) {
     const mc = dependencies.modalChild;
-    if (!mc || mc.view !== view || !mc.ready) return;
+    if (!mc || mc.view !== view || !mc.ready || (view.historyPane.next && !force)) return;
     if (mc.syncing) { mc.syncAgain = true; if (force) mc.syncForce = true; return; }
     const th = view.thread;
     if (!force && !view.historyPane.messages.some(m => m?.live) && !th.querySelector(':scope > .mw[data-key^="live:"]')) return;
@@ -1085,7 +1085,9 @@ export function createClientWorkDetail(dependencies) {
       const pane = view.historyPane;
       const prev = pane.messages.length ? { messages: pane.messages, presents: pane.presents, base: pane.base, presentBase: pane.presentBase } : null;
       const [data, instr] = await Promise.all([
-        dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true }),
+        dependencies.loadHistory({ sessionId: id, live: true,
+          ...(pane.next ? { exact: true, tail: screenCount(view.log.clientHeight) } : {}),
+        }, pane.next ? null : prev, { window: true, bulk: true }),
         readVisibleInstructions(mc.owner.item),
       ]);
       if (!alive() || view.displayLoad !== load) { probe?.cancel(); return; }

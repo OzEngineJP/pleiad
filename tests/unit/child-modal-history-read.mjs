@@ -135,6 +135,14 @@ export default async function (t) {
     const quiet = build({ remote: conv(42), live: false });
     await quiet.ctx.sync(quiet.view);
     t.ok("ライブで描いた行も仮の発言も無ければ読み直さない", quiet.calls.length === 0 && quiet.order.length === 0);
+    const middle = build({ remote: conv(80), live: true });
+    middle.view.historyPane.next = 42;
+    middle.view.log = { clientHeight: 600 };
+    await middle.ctx.sync(middle.view);
+    t.ok("途中の履歴にはライブの同期を反映しない", middle.calls.length === 0);
+    await middle.ctx.sync(middle.view, { force: true });
+    const latest = middle.calls[0]?.args;
+    t.ok("途中から最新へ移るときは差分を飛ばして末尾だけ読む", latest?.exact && latest.tail === 4 && latest.from === undefined);
     const forced = build({ remote: conv(42), live: false });
     await forced.ctx.sync(forced.view, { force: true });
     t.ok("force: ライブで描いた行が無くても読み直す（手前の読み足しがつながらなかったとき）", forced.calls.length === 1 && forced.calls[0].args.from === 38);

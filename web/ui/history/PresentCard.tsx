@@ -16,7 +16,7 @@ type Bundle = { hash?: string; entry?: string; htmlOnly?: boolean };
 export type PresentEvent = {
   kind?: string; caption?: string; path?: string; content?: string; dataUri?: string;
   truncated?: boolean; error?: string; mode?: string; bundle?: Bundle;
-  lazy?: { sessionId?: string };
+  lazy?: { sessionId?: string; size?: { width: number; height: number } };
   /** 画像・本文を読むホスト（ほかのホストのチャンネルの投稿など、描く面が決める。無ければ会話のホスト。web/host-media.mjs） */
   mediaHost?: string | null;
 };
@@ -62,11 +62,18 @@ function PresentImage({ event }: { event: PresentEvent }) {
   const lazy = isLazy(event, 'dataUri');
   const src = presentImg(lazy ? presentBodyUrl(event, 'dataUri') : event.dataUri ?? event.path);
   // ほかのホストの会話の画像は、その会話のホストから取った blob の URL（手元は src のまま）
-  const hosted = useHostMediaSrc(src, mediaScope(event));
+  const image = useRef<HTMLImageElement>(null);
+  const [visible, setVisible] = useState(!lazy);
+  useEffect(() => {
+    if (!visible && image.current) return whenNear(image.current, () => setVisible(true));
+  }, [visible]);
+  const hosted = useHostMediaSrc(visible ? src : null, mediaScope(event));
+  const size = event.lazy?.size;
   const [pending, setPending] = useState(lazy);
   const [failed, setFailed] = useState(false);
   if (src === null || failed || hosted.failed) return <div className="present-note">{t('timeline.present.badImage')}</div>;
-  return <img className={pending || !hosted.src ? 'present-pending' : undefined} src={hosted.src} alt={event.caption ?? ''} loading="lazy"
+  return <img ref={image} style={size ? { width: size.width, aspectRatio: size.width + ' / ' + size.height, minHeight: 0 }
+    : lazy ? { width: '100%', height: 160, objectFit: 'contain' } : undefined} className={pending || !hosted.src ? 'present-pending' : undefined} src={hosted.src} alt={event.caption ?? ''} loading="lazy"
     data-file-path={event.path && fileReference(event.path) ? event.path : undefined}
     onLoad={lazy ? () => setPending(false) : undefined} onError={lazy ? () => setFailed(true) : undefined} />;
 }
@@ -177,7 +184,8 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
         </Button>)}
       </span>}
     </figcaption>}
-    <div className="present-body">
+    <div className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties
+      : visualization && contentUrl ? { height: event.mode === 'wide' ? 600 : 440, overflow: 'auto' } : undefined}>
       {event.truncated ? <div className="present-note">{t('timeline.present.truncated')}</div>
         : kind === 'image' ? <PresentImage event={event} />
           : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"

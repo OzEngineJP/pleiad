@@ -33,7 +33,7 @@
 .nav-latest.running{width:56px}
 .nav-latest .run{flex:none}
 /* 読んでいる間に返答が届いた印。脇の一覧の「完了・未確認」と同じ青い丸。紙の色で 2px の切り欠き */
-.nav-unread{position:absolute;top:0;right:0;width:9px;height:9px;border-radius:50%;color:var(--ink-unread);background:currentColor;box-shadow:0 0 0 2px var(--surface-float)}
+.nav-unread-count{position:absolute;top:-5px;right:-5px;min-width:16px;padding:0 4px;line-height:16px;font-size:12px;border-radius:10px;color:var(--surface-float);background:var(--ink-unread);box-shadow:0 0 0 2px var(--surface-float)}
 @keyframes nav-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
 /* ---- B 会話の地図。#log の右端の細い筋。会話の筋と同じ 1px の縦線に、ターンを節として置く。帯の面は無い。

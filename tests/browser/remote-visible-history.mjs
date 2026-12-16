@@ -100,7 +100,7 @@ async function seed(data, cwd) {
     const info = { sessionId: id, title, cwd, createdAt: at, lastModified: now - index };
     const taskId = index > 1 ? `ply-task-${randomUUID()}` : null;
     // The grandchild's parent continues a native session, so its turn reaches the fake agent as written.
-    const nativeId = nativeCount(index) || index === GRAND_PARENT ? `n-${id}` : null;
+    const nativeId = nativeCount(index) || index === GRAND_PARENT || pages && index === 1 ? `n-${id}` : null;
     if (nativeId) natives[nativeId] = Array.from({ length: nativeCount(index) }, (_, k) => ({
       id: `agent-${index}-${k}`, toolUseId: `tool-${index}-${k}`, status: 'completed', startedAt: now - 60_000, endedAt: now - 30_000,
       messages: [{ uuid: randomUUID(), role: 'user', text: `${nativeHeading(index, k)}\n${nativeBody(index, k)}`, at }],
@@ -110,6 +110,9 @@ async function seed(data, cwd) {
     if (taskId) tasks[taskId] = { taskId, sessionId: id, parentSessionId: ids[0], backend: 'fake', title,
       task: title, manager: 'ply', status: 'completed', notification: 'sent', cwd, createdAt: now - index, updatedAt: now - index };
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
+    if (pages && index === 1) {
+      for (let i = 1; i < 60; i++) messages.push({ ...messages[0], role: i % 2 ? 'assistant' : 'user', uuid: randomUUID(), text: 'active ' + i });
+    }
     if (pages && index === 2) {
       for (let i = 1; i < 2400; i++) messages.push({ ...messages[0], role: i % 2 ? 'user' : 'assistant', uuid: randomUUID(), text: longChatText(i) });
     }
@@ -125,6 +128,15 @@ async function seed(data, cwd) {
     conversations[id] = { backend: 'fake', nativeId: null, base: 1, segments: [], info };
     return id;
   });
+  if (pages) {
+    const at = new Date(now).toISOString();
+    const presents = [
+      { kind: 'html', at, content: '<p>' + 'a'.repeat(5000) + '</p>' },
+      { kind: 'visualization', at, content: '<p>' + 'b'.repeat(5000) + '</p>' },
+      { kind: 'image', at, dataUri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' },
+    ];
+    await fs.writeFile(path.join(data, 'conversations', ids.archive[0] + '.json'), JSON.stringify({ messages: [], presents }));
+  }
   writeSessions(data, sessions);
   writeConversationIndex(data, conversations);
   writeAgentTasks(data, tasks);
@@ -430,6 +442,51 @@ async function run() {
       await page.locator('#q').fill('');
       const latest = await measure('reselect', () => page.locator('#groups .row', { hasText: 'Fixture long chat' }).first().click());
       assert.equal(latest[2], 'm:4399');
+      assert.equal(before[1], 'm:111');
+      assert.equal(back[1], before[1]);
+      assert.ok(Math.abs(back[3] - before[3]) <= 2);
+      await page.goto(proxy.url + '#pleiad/chats/' + ids[1]);
+      await page.getByText('active 59', { exact: true }).first().waitFor();
+      const script = path.join(data, 'page-steps.json');
+      await fs.writeFile(script, JSON.stringify({ steps: [
+        { tool: 'Read', ms: 2500 }, { text: 'during-window' },
+        { tool: 'Read', ms: 3500 }, { text: 'after-latest' },
+      ] }));
+      await client.cmd('sendMessage', { sessionId: ids[1], messageId: randomUUID(), prompt: 'steps:@' + script });
+      await page.locator('#thread .tc').last().waitFor();
+      await page.keyboard.press('Control+f');
+      await page.locator('.toc-query:visible').fill('');
+      await page.locator('.toc-row', { hasText: 'active 2' }).first().click();
+      await page.keyboard.press('Escape');
+      await page.locator('#thread [data-key="m:2"]').waitFor();
+      await page.locator('.nav-unread-count').first().waitFor();
+      assert.equal(await page.locator('#thread .tc, #thread [data-key^="live:"]').count(), 0);
+      assert.ok(!(await page.locator('#thread').innerText()).includes('during-window'));
+      await page.locator('.nav-latest:visible').first().click();
+      await page.getByText('during-window', { exact: true }).first().waitFor();
+      await page.getByText('after-latest', { exact: true }).first().waitFor();
+      await assertEventually(async () => page.locator('#log').evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop < 3), () => 'follow');
+      console.log('live window and follow passed');
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      await page.route('**/present-body?*', async route => { await gate; await route.continue(); });
+      await go(ids.archive[0]);
+      const cards = page.locator('#thread .present-body');
+      await cards.nth(2).waitFor();
+      const sizes = () => cards.evaluateAll(nodes => nodes.map(n => Math.round(n.getBoundingClientRect().height)));
+      const pending = await sizes();
+      assert.equal(await page.locator('#thread .present-lazy').count(), 2);
+      assert.equal(await page.locator('#thread img.present-pending').count(), 1);
+      console.log('pending', pending);
+      release();
+      await cards.first().scrollIntoViewIfNeeded();
+      await page.locator('#thread .present-html iframe').waitFor();
+      await cards.last().scrollIntoViewIfNeeded();
+      await page.locator('#thread .present-image img:not(.present-pending)').waitFor();
+      await page.locator('#thread .visualize-frame').waitFor();
+      await pause(400); // wait: include the embedded frame's height notification
+      console.log('loaded', await sizes());
+      assert.deepEqual(await sizes(), pending);
       await go(ids[0]);
       await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
       await measure('child', async () => {
@@ -438,9 +495,6 @@ async function run() {
         if (!await detail.isVisible()) await pressChild(2);
         await detail.getByText(longChatText(2399), { exact: true }).waitFor();
       });
-      assert.equal(before[1], 'm:111');
-      assert.equal(back[1], before[1]);
-      assert.ok(Math.abs(back[3] - before[3]) <= 2);
       return;
     }
     const initial = await capture.scope(async scene => {

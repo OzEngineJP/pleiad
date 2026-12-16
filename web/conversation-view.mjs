@@ -197,7 +197,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   };
 
   const historyPane = createHistoryPane({
-    thread, log, jumpTo, rememberHeight: scrollFollow.rememberHeight,
+    thread, log, jumpTo, toEnd: scrollToEnd, rememberHeight: scrollFollow.rememberHeight,
     atBottom: () => atBottom(),
     placeRow: (node, key) => append(node, key),
     resetLiveTurn: () => liveTurn.resetLiveTurn(),
@@ -541,6 +541,11 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
    */
   function apply(ev, replay = false) {
     if (disposed || !ev) return;
+    if (historyPane.next) {
+      if (ev.type === 'turnEnd') hooks.onTurnSettled?.(ev);
+      historyPane.noteIncoming(ev);
+      return;
+    }
     switch (ev.type) {
       case 'taskInstruction':
       case 'userMessage': {
@@ -901,6 +906,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
    * 描いたときに無かった指示は、稼働表示の手前（末尾）に足す。描いたときにあった指示を足し直さない（履歴の発言に任せたものがある）
    */
   function syncInstructions(list) {
+    if (historyPane.next) { childState.instructions = list ?? []; return; }
     childState.instructions = list ?? [];
     const opts = { live: childState.live, steer: childState.steer };
     for (const x of childState.instructions) {
@@ -979,7 +985,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   async function syncSavedHistory(loadHistory) {
     const { sessionId, oldestIndex: base, oldestPresentIndex: presentBase, messages, presents } = summary();
-    if (!sessionId || disposed) return { kind: "unavailable" };
+    if (!sessionId || disposed || historyPane.next) return { kind: "unavailable" };
     if (isBusy()) return { kind: "busy" };
     const update = await readHistoryUpdate(loadHistory, sessionId, { base, presentBase, messages, presents });
     if (disposed || here() !== sessionId || historyPane.messages !== messages) return { kind: "unavailable" };
