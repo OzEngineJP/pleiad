@@ -34,10 +34,19 @@ const SHORT_REPLY = 200;
 const RECORD_NAME = 'Task record';
 const clean = text => String(text ?? '').replace(/https?:\/\/\S+/g, '').replace(/[`*_#>[\]]/g, '').replace(/\s+/g, ' ').trim();
 
+function taskMarkerAt(source, before = '') {
+  for (let search = 0;;) {
+    const at = source.indexOf(MARK_START, search);
+    if (at < 0) return -1;
+    if ((at ? source[at - 1] : before) !== '`') return at;
+    search = at + MARK_START.length;
+  }
+}
+
 // 題は括弧の中を優先し、ラベルだけなら同じ行の残りから取る。
 export function splitTaskMarker(text) {
   const source = String(text ?? '');
-  const at = source.indexOf(MARK_START);
+  const at = taskMarkerAt(source);
   if (at < 0) return null;
   const [line, ...after] = source.slice(at + MARK_START.length).split('\n');
   const [inside, ...rest] = line.split(']]');
@@ -57,7 +66,7 @@ export function splitTaskMarker(text) {
  */
 async function prepareTaskResponse(stream) {
   const source = stream[Symbol.asyncIterator]();
-  let held = '', tail = null;
+  let held = '', tail = null, last = '';
   async function* spoken() {
     for (;;) {
       const next = await source.next();
@@ -66,7 +75,7 @@ async function prepareTaskResponse(stream) {
         return;
       }
       held += next.value;
-      const at = held.indexOf(MARK_START);
+      const at = taskMarkerAt(held, last);
       if (at >= 0) {
         tail = held.slice(at);
         const before = held.slice(0, at);
@@ -77,7 +86,10 @@ async function prepareTaskResponse(stream) {
       const end = held.endsWith('[') ? held.length - 1 : held.length;
       const out = held.slice(0, end);
       held = held.slice(end);
-      if (out) yield out;
+      if (out) {
+        last = out.at(-1);
+        yield out;
+      }
     }
   }
   const pieces = spoken();
@@ -586,7 +598,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
       state('thinking');
       const prompt = [bot.persona, `You are ${member.view.name} in a live call. Reply naturally in the speaker’s language, in brief conversational sentences. Do not use Markdown, lists or URLs.
 Answer from the transcript and shared notes when possible. For read-only work or facts requiring investigation, delegate immediately.
-To delegate, write [[task]] followed by a one-line summary of the request in the speaker's language. Include one brief acceptance message either before [[task]] or starting on the line after the summary, never in both places. Any sentence before [[task]] is spoken normally. Never use this marker for ordinary conversation.
+To delegate, write [[task]] followed by a one-line summary of the request in the speaker's language. Include one brief acceptance message either before [[task]] or starting on the line after the summary, never in both places. Any sentence before [[task]] is spoken normally. Never use this marker for ordinary conversation or when explaining it; in an explanation, call it "the task marker" without brackets.
 Use exactly the 8 ASCII characters [[task]] every time you delegate. Never translate the marker or put the summary inside the brackets. Write a space and the summary after the marker on the same line.
 Example: Sure, let me check. [[task]] Check the meeting schedule
 Lines starting with "${RECORD_NAME}:" are the recorded status of work delegated through this call (requested, working, done, failed). A [[task]] marker requests work and does not establish completion. Work that has no task record has not been delegated through this call.`,

@@ -18,6 +18,11 @@ export default async function (t) {
   t.ok('次の行を題にしない', !splitTaskMarker('[[task]]\nTitle\nOK'));
   t.ok('文中の無応答の印は依頼にしない', !splitTaskMarker('Hi [[no-reply]] Title\nOK'));
   t.ok('印が無い・題が空なら依頼にしない', !splitTaskMarker('Hi there') && !splitTaskMarker('Hi [[task]]\n'));
+  const incident = '形式検証は、モデルが決まった書き方や印を守れているかを自動で確かめるチェックのことです。今回で言えば、`[[task]]` の印が正しく書かれているかを見るものです。';
+  t.ok('バッククォートに続く印は説明として依頼にしない', !splitTaskMarker(incident));
+  const mixed = splitTaskMarker('`[[task]]` の印のことです。確認します。[[task]] 会議の日程を確認する\nOK');
+  t.ok('説明の後にある本物の印だけを依頼にする', mixed?.before === '`[[task]]` の印のことです。確認します。'
+    && mixed.title === '会議の日程を確認する' && mixed.text === 'OK');
   for (const kind of ['channel', 'thread', 'dm', 'failure']) {
     const room = { kind: kind === 'failure' ? 'channel' : kind, channelId: 'ch',
       ...(kind === 'thread' ? { threadId: 'existing' } : {}) };
@@ -57,6 +62,8 @@ export default async function (t) {
           if (prompt.endsWith('Fast')) chunks = ['[[task]] Quick one\nOK.'];
           if (prompt.endsWith('Default')) chunks = ['[[task]] Default job'];
           if (prompt.endsWith('Empty')) chunks = ['Hello [[task]]\n'];
+          if (prompt.endsWith('ExplainMark')) chunks = ['形式検証は、モデルが決まった書き方や印を守れているかを自動で確かめるチェックのことです。今回で言えば、`', '[[ta', 'sk]]` の印が正しく書かれているかを見るものです。'];
+          if (prompt.endsWith('ExplainThenDelegate')) chunks = ['`[[task]]` の印のことです。確認します。[[task]] 会議の日程を確認する\nOK.'];
           if (prompt.endsWith('Status')) chunks = ['Working on it.'];
           return new Response(chunks.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n').join('') + 'data: [DONE]\n');
         },
@@ -238,6 +245,17 @@ export default async function (t) {
       await say('Default');
       t.ok('印の前が空で印の後の一言も無ければ、既定の受け付けを読む',
         events.slice(plain).join('|') === 'queued|' + translate('channels:call.v2.task.acceptedSpoken'));
+
+      const explainPosts = posts.length, explainEvents = events.length;
+      await say('ExplainMark');
+      t.ok('印の説明は欠片が分かれても依頼にせず最後まで読む', posts.length === explainPosts
+        && events.slice(explainEvents).join('|') === incident);
+
+      const mixedPosts = posts.length, mixedEvents = events.length;
+      await say('ExplainThenDelegate');
+      t.ok('説明の後の本物の印だけを作業に渡す', posts.length === mixedPosts + 1
+        && posts.at(-1).text.includes('会議の日程を確認する')
+        && events.slice(mixedEvents).join('|') === '`[[task]]` の印のことです。確認します。|queued');
     }
     turns.end('call');
   }
