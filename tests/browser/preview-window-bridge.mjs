@@ -110,6 +110,26 @@ export default async function previewWindowBridge({ browser, check }) {
     await waitChrome('navigate', r => r.args.action === 'reload');
     await reply('navigate');
     check('back and reload go to main as navigate actions', true);
+    // 映し始めを断られたら、黒い画面のままにせず右パネルと同じ理由を出す
+    const restart = async () => {
+      const count = (await chromeCalls('start')).length;
+      await deliver({ type: 'restart' });
+      for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(50)) if ((await chromeCalls('start')).length > count) return (await chromeCalls('start')).slice(-1)[0];
+      throw new Error('restart did not ask to start again');
+    };
+    const failedStart = await restart();
+    await deliver({ type: 'reply', reqId: failedStart.reqId, ok: false, code: 'no-window', error: 'no-window' });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-veil[data-failed]'));
+    check('a refused start shows the same reason as the right panel (no window)',
+      (await page.locator('.pw-chrome-veil[data-failed]').textContent()) === 'この会話にはまだ Chrome のウィンドウがありません。');
+    const failedAgain = await restart();
+    await deliver({ type: 'reply', reqId: failedAgain.reqId, ok: false, code: 'not-held', error: 'not-held' });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-veil[data-failed]')?.textContent === 'Chrome のウィンドウの映像を開けませんでした。');
+    check('a start that fails for another reason (timeout, not-held) shows the generic failure', true);
+    await deliver({ type: 'frame', data: jpeg, seq: 8, metadata: { deviceWidth: 320, deviceHeight: 200, pageScaleFactor: 1, offsetTop: 0, scrollOffsetX: 0, scrollOffsetY: 0 } });
+    await waitChrome('ack', r => r.args.seq === 8);
+    await page.waitForFunction(() => !document.querySelector('.pw-chrome-veil[data-failed]'));
+    check('a frame arriving clears the failure veil', true);
     await deliver({ type: 'ended' });
     await page.waitForFunction(() => document.querySelector('.pw-chrome-screen')?.hasAttribute('data-ended'));
     check('when the browser closes the tab says so', await page.locator('.pw-chrome-veil').count() === 1);

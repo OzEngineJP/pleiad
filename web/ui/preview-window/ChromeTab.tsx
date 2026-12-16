@@ -47,6 +47,17 @@ const REPLY_TIMEOUT_MS = 15000;
 const RESIZE_SETTLE_MS = 350;
 const NUDGE_MS = 1200;
 
+// 窓のタブの start が断られた理由。右パネルと同じ文言（web/locales/*/ui.json の browser.chromeWindow.reasons.*）
+function startFailureText(reply: Reply): string {
+  switch (reply.code) {
+    case 'no-window': return t('browser.chromeWindow.reasons.no-window');
+    case 'no-tab': return t('browser.chromeWindow.reasons.no-tab');
+    case 'not-watching': return t('browser.chromeWindow.reasons.not-watching');
+    case 'operating': return t('browser.chromeWindow.reasons.operating');
+    default: return t('browser.chromeWindow.failed');
+  }
+}
+
 export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: ChromeTabProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
@@ -54,6 +65,8 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
   const badgeRef = useRef<HTMLDivElement>(null);
   const [control, setControl] = useState<Control>({ viewOnly: false, badge: { visible: false, mode: 'human' }, url: tab.url, title: tab.title ?? '', suspended: false });
   const [ended, setEnded] = useState(false);
+  // 映し始めを断られた理由（no-window・not-held・時間切れなど）。黒い画面のままにせず、右パネルと同じ理由を出す
+  const [failed, setFailed] = useState<string | null>(null);
   const [video, setVideo] = useState({ lag: false, stale: false });
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -109,7 +122,7 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
     inputRef.current = input;
 
     // 映す大きさは窓の映像の箱（隠れているタブは窓の面の大きさ）
-    let lastSize = '', timer: ReturnType<typeof setTimeout> | undefined;
+    let lastSize = '', timer: ReturnType<typeof setTimeout> | undefined, alive = true, startSeq = 0;
     const start = (force = false) => {
       const box = screen.getBoundingClientRect();
       const pane = rootRef.current?.parentElement?.getBoundingClientRect();
@@ -118,17 +131,21 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
       const key = `${width}x${height}`;
       if (!force && key === lastSize) return;
       lastSize = key;
-      void request('start', { width, height, scale: devicePixelRatio || 1, ...(tab.target ? { target: tab.target } : {}) });
+      const seq = ++startSeq;
+      void request('start', { width, height, scale: devicePixelRatio || 1, ...(tab.target ? { target: tab.target } : {}) }).then(reply => {
+        if (!alive || seq !== startSeq) return;
+        setFailed(reply.ok ? null : startFailureText(reply));
+      });
     };
     const observer = new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(() => start(), RESIZE_SETTLE_MS); });
     observer.observe(screen);
     const off = subscribe(message => {
       switch (message.type) {
         case 'reply': { const done = pending.current.get(message.reqId); if (done) { pending.current.delete(message.reqId); done(message as unknown as Reply); } break; }
-        case 'frame': if (typeof message.data === 'string') { sink.push(message); setEnded(false); } break;
+        case 'frame': if (typeof message.data === 'string') { sink.push(message); setEnded(false); setFailed(null); } break;
         case 'mark': sink.push(message); break;
         case 'video': setVideo({ lag: message.lag === true, stale: message.stale === true }); break;
-        case 'ended': setEnded(true); break;
+        case 'ended': setEnded(true); setFailed(null); break;
         case 'interaction': if (message.interaction) input.receive(message.interaction); break;
         case 'control': {
           const next: Control = { viewOnly: message.viewOnly === true, badge: message.badge ?? { visible: false, mode: 'human' }, url: String(message.url ?? ''), title: String(message.title ?? ''), suspended: message.suspended === true };
@@ -136,11 +153,11 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
           if (next.url) live.current.onInfo({ url: next.url, title: next.title });
           break;
         }
-        case 'restart': sink.reset(); setEnded(false); start(true); break;
+        case 'restart': sink.reset(); setEnded(false); setFailed(null); start(true); break;
       }
     });
     start(true);
-    return () => { off(); observer.disconnect(); clearTimeout(timer); input.destroy(); inputRef.current = null; sink.reset(); for (const done of pending.current.values()) done({ ok: false, error: 'closed' }); pending.current.clear(); };
+    return () => { alive = false; off(); observer.disconnect(); clearTimeout(timer); input.destroy(); inputRef.current = null; sink.reset(); for (const done of pending.current.values()) done({ ok: false, error: 'closed' }); pending.current.clear(); };
   }, []);
 
   useLayoutEffect(() => { if (rootRef.current) setShown(rootRef.current, active, { kind: 'fast' }); }, [active]);
@@ -186,6 +203,7 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
       {control.suspended && !ended && <div className="pw-chrome-veil"><span>{t('browser.chromeWindow.suspended')}</span></div>}
       {video.lag && !ended && <div className="pw-chrome-lag">{t('browser.video.lag')}</div>}
       {video.stale && !ended && <div className="pw-chrome-veil stale"><span>{t('browser.video.stale')}</span></div>}
+      {failed && !ended && <div className="pw-chrome-veil" data-failed=""><span>{failed}</span></div>}
       {ended && <div className="pw-chrome-veil"><span>{t('browser.chromeWindow.none')}</span></div>}
     </div>
     {sheet && createPortal(<PhoneInputSheet {...sheet.props} />, sheet.container)}

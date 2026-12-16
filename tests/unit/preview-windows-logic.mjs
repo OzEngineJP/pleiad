@@ -165,6 +165,11 @@ export default async function(t) {
   assert.equal(L.chromeMessage({ type: 'eval' }), null);
   assert.equal(L.chromeMessage('frame'), null);
   assert.equal(L.chromeMessage({ type: 'frame', data: 'x'.repeat(8 * 1024 * 1024 + 1) }), null, '映像の 1 枚でも上限を超えたら捨てる');
+  // 上限は data を除いた JSON の長さ + data.length で測る（上限ちょうどは通り、1 文字超えると捨てる）
+  const overhead = JSON.stringify({ type: 'frame', data: '' }).length;
+  assert.ok(L.chromeMessage({ type: 'frame', data: 'x'.repeat(8 * 1024 * 1024 - overhead) }), '上限ちょうどは通す');
+  assert.equal(L.chromeMessage({ type: 'frame', data: 'x'.repeat(8 * 1024 * 1024 - overhead + 1) }), null, '上限を 1 文字超えたら捨てる');
+  assert.equal(L.chromeMessage({ type: 'frame', data: ['x'.repeat(8 * 1024 * 1024 + 1)] }), null, '文字列でない data も写して測り、上限を超えたら捨てる');
   assert.ok(L.sanitizeTab({ kind: 'chrome', url: 'about:blank', sessionId: 's1', target: 't1' }, { origin: 'http://127.0.0.1:7499' }), 'PC 版の窓は chrome のタブを受ける');
   t.ok('chromeRequest / chromeMessage: AI のブラウザーのタブの中継も main で検査する', true);
 }

@@ -162,4 +162,87 @@ export default async function(t) {
   relay.dispose();
   assert.equal(relay.holds('s5'), false);
   t.ok('つなぎ直したら窓のタブの映像を映し直す', true);
+
+  // 窓の Chrome が開き直された（chromeWindow: windows > 0）: 窓のタブが映している会話は、タブの大きさで映し直す（閉じた後のカーテンから戻す）
+  {
+    const b = fakeBridge(), ops = fakeOperations();
+    const r = createChromeWindowRelay({ bridge: b, operations: ops, describe: (id, state) => ({ viewOnly: state?.tabId === state?.agentTabId, badge: { visible: true, mode: 'human' }, url: 'https://example.com/', title: 'Example' }) });
+    assert.equal(typeof r.windowEvent, 'function', '窓の Chrome の開閉を受け取る口がある');
+    assert.equal(r.windowEvent({ type: 'chromeWindow', sessionId: 's1', windows: 1 }), false, '持っていない会話の chromeWindow では映し直さない');
+    r.hold('s1');
+    assert.equal(r.windowEvent({ type: 'chromeWindow', sessionId: 's1', windows: 1 }), false, '映す大きさを知る前（start の前）は映し直さない');
+    b.request({ sessionId: 's1', method: 'start', args: { width: 800, height: 600 } });
+    await tick(); await tick(); await tick();
+    ops.calls.length = 0; b.sent.length = 0;
+    r.onMessage({ source: 'chrome', sessionId: 's1', type: 'frame', seq: 3, data: 'AAA' });
+    assert.equal(r.windowEvent({ type: 'chromeWindow', sessionId: 's1', windows: 0 }), false, '窓が閉じた知らせでは映し直さない');
+    assert.equal(ops.calls.filter(c => c[0] === 'start').length, 0);
+    assert.equal(r.windowEvent({ type: 'chromeWindow', sessionId: 's1', windows: 2 }), true, '窓が開いたら映し直す');
+    await tick(); await tick();
+    assert.deepEqual(ops.calls.filter(c => c[0] === 'start').map(c => c[1]), [{ sessionId: 's1', source: 'chrome', width: 800, height: 600, scale: 1, device: 'pc' }], '窓のタブの大きさで映し直す');
+    assert.ok(b.sent.some(s => s.message.type === 'control' && s.message.url === 'https://example.com/'), '見出しをまた窓へ');
+    r.dispose();
+    t.ok('窓の Chrome が開き直されたら、窓のタブの会話をタブの大きさで映し直す', true);
+  }
+
+  // start と hold の順番に依らず、最初の start だけタブを合わせる（openEntry の drop と入れ違っても）
+  {
+    const b = fakeBridge(), ops = fakeOperations();
+    const r = createChromeWindowRelay({ bridge: b, operations: ops, describe: () => ({}) });
+    r.hold('s1');
+    b.request({ sessionId: 's1', method: 'start', args: { width: 800, height: 600, target: 'tab-2' }, reqId: 'a' });
+    await tick(); await tick(); await tick();
+    assert.deepEqual(ops.calls.filter(c => c[0] === 'pin').map(c => c[1]), [{ sessionId: 's1', windowId: null, tabId: 'tab-2' }], '先に hold していても、最初の start は選んでいたタブへ合わせる');
+    ops.calls.length = 0;
+    b.request({ sessionId: 's1', method: 'start', args: { width: 900, height: 600, target: 'tab-3' }, reqId: 'b' });
+    await tick(); await tick(); await tick();
+    assert.equal(ops.calls.filter(c => c[0] === 'pin').length, 0, '2 回目の start（大きさが変わった）では固定し直さない');
+    assert.deepEqual(ops.calls.filter(c => c[0] === 'start').map(c => [c[1].width, c[1].height]), [[900, 600]], '大きさは新しい方で映し直す');
+    // 窓のタブが先に start を送った（hold より前）ときも同じ
+    const b2 = fakeBridge(), ops2 = fakeOperations();
+    const r2 = createChromeWindowRelay({ bridge: b2, operations: ops2, describe: () => ({}) });
+    b2.request({ sessionId: 's9', method: 'start', args: { width: 700, height: 500, target: 'tab-9' }, reqId: 'c' });
+    await tick(); await tick(); await tick();
+    assert.equal(r2.holds('s9'), true, 'start が来たら窓のタブの会話を持つ');
+    assert.deepEqual(ops2.calls.filter(c => c[0] === 'pin').map(c => c[1]), [{ sessionId: 's9', windowId: null, tabId: 'tab-9' }]);
+    r.dispose(); r2.dispose();
+    t.ok('start と hold の順番に依らず、最初の start でだけタブを合わせる', true);
+  }
+
+  // 主の画面が読み直した後: 窓に残っているタブの会話を、映し直しを頼む前に先に持つ（右パネルが先に開き直しても drop が効く）
+  {
+    const order = [], sent = [];
+    const b = { onChromeRequest() { return () => {}; }, chromeSend: r => sent.push(r), chromeDrop: () => {}, chromeSync: () => order.push('sync') };
+    const r = createChromeWindowRelay({ bridge: b, operations: fakeOperations(), describe: () => ({}), onHold: id => order.push(`hold:${id}`), held: ['s7', 's8', ''] });
+    assert.deepEqual(order, ['hold:s7', 'hold:s8', 'sync'], '先に持ってから、窓に映し直しを頼む');
+    assert.equal(r.holds('s7'), true);
+    assert.equal(r.holds('s8'), true);
+    r.drop('s7');
+    assert.equal(r.holds('s7'), false, '先に持っているので、右パネルが開き直した drop が効く');
+    assert.deepEqual(sent, [], '窓へは何も送らない');
+    r.dispose();
+    t.ok('読み直しの後は、窓に残っている会話を映し直しの前に持つ', true);
+  }
+
+  // 外したタブから遅れて届いた start は受けない（main の窓にもうそのタブが無い）
+  {
+    let ids = ['s1'];
+    const b = fakeBridge();
+    b.chromeHeld = async () => ids;
+    const ops = fakeOperations();
+    const r = createChromeWindowRelay({ bridge: b, operations: ops, describe: () => ({}) });
+    ids = [];
+    b.request({ sessionId: 's1', method: 'start', args: { width: 800, height: 600 }, reqId: 'z1' });
+    await tick(); await tick(); await tick();
+    assert.equal(r.holds('s1'), false, '窓にタブが無い会話の start では持たない');
+    assert.equal(ops.calls.filter(c => c[0] === 'start').length, 0, '右パネルの映像の行き先を窓へ移さない');
+    assert.equal(b.sent.find(s => s.message.reqId === 'z1')?.message.code, 'not-held');
+    ids = ['s2'];
+    b.request({ sessionId: 's2', method: 'start', args: { width: 800, height: 600 }, reqId: 'z2' });
+    await tick(); await tick(); await tick();
+    assert.equal(r.holds('s2'), true, '窓にタブがある会話の start は受ける');
+    assert.equal(ops.calls.filter(c => c[0] === 'start').length, 1);
+    r.dispose();
+    t.ok('外したタブから遅れて届いた start は受けない', true);
+  }
 }

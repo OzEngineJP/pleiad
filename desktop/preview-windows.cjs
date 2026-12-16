@@ -376,13 +376,14 @@ function createPreviewWindows(deps) {
     const viewOk = t => Boolean(t.hostId) && t.partition === partitionFor(t.hostId) && Boolean(remoteOrigin(t.hostId)) && originOf(t.url) === remoteOrigin(t.hostId);
     if (!all.length || all.some(t => t.kind === 'view' && !viewOk(t))) return null;
     // 別の窓にもうある AI のブラウザーのタブは、そちらを前に出す（同じ会話の映像は 1 か所だけ）
-    const list = all.filter(t => !showExistingChrome(t));
+    const list = [];
+    for (const tab of all) if (!showExistingChrome(tab)) list.push(tab);
     if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => t.kind === 'chrome' && all.some(a => a.sessionId === t.sessionId)))?.id ?? null;
     let entry = !pinned ? [...entries.values()].find(e => !e.pinned && e.shown && alive(e)) : null;
     if (!entry) entry = claim({ bounds, pinned });
     for (const tab of list) {
-      // 同じ URL のタブがあればそれを前に出す
-      const same = entry.tabs.find(t => t.url === tab.url);
+      // 同じ URL の同じ種類のタブがあればそれを前に出す（AI のブラウザーのタブは会話ごとに別。同じ URL でも増やす）
+      const same = tab.kind === 'chrome' ? null : entry.tabs.find(t => t.url === tab.url && t.kind === tab.kind);
       if (same) { entry.active = same.id; send(entry, 'pleiad:preview-activate', same.id); continue; }
       addTab(entry, tab);
     }
@@ -504,6 +505,16 @@ function createPreviewWindows(deps) {
     ipcMain.on('pleiad:preview-chrome-sync', event => {
       if (!local(event)) return;
       for (const entry of entries.values()) for (const tab of entry.tabs) if (tab.kind === 'chrome') send(entry, 'pleiad:preview-chrome', { tabId: tab.id, message: { type: 'restart' } });
+    });
+    // 主の画面が読み直した: 窓に残っている AI のブラウザーのタブの会話を返す（新しい中継が先に持っておく）
+    ipcMain.handle('pleiad:preview-chrome-held', event => {
+      if (!local(event)) return [];
+      const ids = [];
+      for (const entry of entries.values()) {
+        if (!alive(entry)) continue;
+        for (const tab of entry.tabs) if (tab.kind === 'chrome' && typeof tab.sessionId === 'string' && tab.sessionId && !ids.includes(tab.sessionId)) ids.push(tab.sessionId);
+      }
+      return ids;
     });
     ipcMain.on('pleiad:preview-title-bar', (event, colors) => {
       const entry = entryOf(event);

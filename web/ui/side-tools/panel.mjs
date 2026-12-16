@@ -10,6 +10,7 @@ import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewStat
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
+import { desktopBridge } from '../../shell-bridge.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -133,7 +134,11 @@ export function mountConversationSideTools({
     browserLoad ??= Promise.all([
       import('../../browser-unify.mjs'), import('../../chrome-panel.mjs'),
       import('./browserPresentation'), import('../../chrome-profile-pill.mjs'), import('../../chrome-control.mjs'), import('../../chrome-window-relay.mjs'),
-    ]).then(([{ createBrowserUnify }, { setupChromePanel }, { createBrowserViews }, { setupChromeProfilePill }, { createChromeControlView }, { guardChromeOperations }]) => {
+    ]).then(async ([{ createBrowserUnify }, { setupChromePanel }, { createBrowserViews }, { setupChromeProfilePill }, { createChromeControlView }, { guardChromeOperations }]) => {
+      if (signal.aborted) return null;
+      // 主の画面が読み直された後: 窓に残っている AI のブラウザーのタブの会話は、新しい中継が先に持っておく（中継の記録は主の画面にしか無い）。
+      // 持つ前に右パネルがその会話を開き直すと、右パネルの startScreencast と窓のタブの start が入れ替わり、映像の行き先が移ってしまう
+      const heldSessions = await Promise.resolve(desktopBridge(globalThis)?.previewWindows?.chromeHeld?.() ?? []).catch(() => []);
       if (signal.aborted) return null;
       const views = createBrowserViews(createRoot);
       let unify = null;
@@ -145,7 +150,7 @@ export function mountConversationSideTools({
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       unify = createBrowserUnify({
-        ...browserOptions.unify, operations: operations.browser, preview, currentSession,
+        ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
@@ -285,6 +290,8 @@ export function mountConversationSideTools({
 
   function deliver(event) {
     if (event.type === 'chromeWindow') {
+      // 窓のタブへ移した会話の Chrome の窓が開き直されたら、中継がその大きさで映し直す（閉じた後のカーテンから戻す）
+      browser.unify.chromeRelay?.windowEvent(event);
       if (browser.chrome.windowEvent(event)) browser.unify.conversationsChanged();
       browser.paintControl();
     }
@@ -428,6 +435,18 @@ export function mountConversationSideTools({
       }
     } finally {
       queueMicrotask(() => { browserRouteNoise = Math.max(0, browserRouteNoise - 1); });
+    }
+  }
+
+  // 主の画面が読み直された: 窓に残っている AI のブラウザーのタブ（kind: 'chrome'）の会話を、新しい中継が持ち直す。
+  // 中継が作られないままだと、窓のタブは最後の 1 枚のまま止まり（終わりのカーテンも出ない）、右パネルを開き直すと映像の行き先が入れ替わる
+  {
+    const bridge = desktopBridge(globalThis)?.previewWindows;
+    if (typeof bridge?.chromeHeld === 'function') {
+      void Promise.resolve(bridge.chromeHeld()).then(ids => {
+        if (!signal.aborted && Array.isArray(ids) && ids.length) return loadBrowserUnify();
+        return null;
+      }).catch(fail);
     }
   }
 

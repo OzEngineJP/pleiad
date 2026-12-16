@@ -28,7 +28,7 @@ export function createChromeWindowRelay(o) {
   return relay(o);
 }
 
-function relay({ bridge, operations, describe, refused = () => {}, onHold = () => {}, onChange = () => {}, openPanel = () => {} }) {
+function relay({ bridge, operations, describe, refused = () => {}, onHold = () => {}, onChange = () => {}, openPanel = () => {}, held: initial = [] }) {
   const held = new Map();   // sessionId -> { state, size, last }
   const send = (sessionId, message) => bridge.chromeSend({ sessionId, message });
 
@@ -59,8 +59,15 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
   }
 
   async function start(sessionId, args) {
-    const first = !held.has(sessionId) || !held.get(sessionId).size;
+    // 右パネルへ戻した後に届いた、外したタブからの start は受けない（main の窓にもうそのタブが無い）。
+    // 受けると hold し直して、右パネルが映し始めた同じ会話の映像の行き先を窓へ移してしまう
+    if (!held.has(sessionId) && typeof bridge.chromeHeld === 'function') {
+      const ids = await Promise.resolve(bridge.chromeHeld()).catch(() => null);
+      if (Array.isArray(ids) && !ids.includes(sessionId)) throw Object.assign(new Error('not-held'), { code: 'not-held' });
+    }
+    // 窓のタブが先に start を送っても、主の画面が先に hold しても（openEntry の drop と入れ違っても）、最初の start は 1 回だけタブを合わせる
     const entry = hold(sessionId);
+    const first = !entry.size;
     entry.size = { width: size(args.width, 160, 7680, 880), height: size(args.height, 120, 4320, 640), scale: Number.isFinite(args.scale) && args.scale > 0 && args.scale <= 4 ? args.scale : 1 };
     const result = await operations.startScreencast({ sessionId, source: SOURCE, ...entry.size, device: 'pc' });
     if (!held.has(sessionId)) return null;
@@ -124,6 +131,8 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
       if (method === 'takeOver' || method === 'resume') sync(sessionId);
     }, error => { if (reqId) send(sessionId, { type: 'reply', reqId, ...failure(error) }); });
   });
+  // 主の画面が読み直される前から窓にあった会話は、映し直しを頼む前に持っておく（右パネルが先に開き直しても drop が効く）
+  for (const id of Array.isArray(initial) ? initial : []) if (typeof id === 'string' && id) hold(id);
   // 主の画面が読み直した: 窓のタブに映し直してもらう（持っている会話の記録は主の画面にしか無い）
   bridge.chromeSync?.();
 
@@ -163,6 +172,21 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
       onChange();
     },
     sync, syncAll() { for (const id of held.keys()) sync(id); },
+    /**
+     * サーバーの chromeWindow（会話の Chrome の窓が開いた・閉じた）。
+     * 窓のタブが映している会話の窓が開いたら、そのタブの大きさで映し直す。サーバーは新しい映し口に 1 枚も送らないので、
+     * 窓を閉じて「終わりました」のカーテンが出た後に開き直しても、これが無いと映像が戻らない（右パネルは自分で startScreencast し直す）
+     */
+    windowEvent(event) {
+      if (event?.type !== 'chromeWindow' || !(event.windows > 0)) return false;
+      const entry = held.get(event.sessionId);
+      if (!entry?.size) return false;
+      entry.state = null; entry.last = ''; entry.frame = null;
+      void operations.startScreencast({ sessionId: event.sessionId, source: SOURCE, ...entry.size, device: 'pc' })
+        .then(result => { if (held.get(event.sessionId) === entry) { acceptState(entry, result?.state); sync(event.sessionId); } })
+        .catch(() => {});
+      return true;
+    },
     /** つなぎ直した: サーバーは切れた接続を外しているので、窓のタブの大きさで映し直す */
     reconnected() {
       for (const [sessionId, entry] of held) {

@@ -58,7 +58,13 @@ const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver',
 const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
 const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
 const plain = value => value != null && typeof value === 'object' && !Array.isArray(value);
-const sizeOf = value => { try { return JSON.stringify(value).length; } catch { return Infinity; } };
+// 文字列は .length で測る（大きな文字列の写しを JSON.stringify で作らない）
+const sizeOf = value => {
+  if (typeof value === 'string') return value.length;
+  try { return JSON.stringify(value).length; } catch { return Infinity; }
+};
+// 映像の 1 枚（data が数 MB の文字列）は毎コマ届く。data を除いた形を JSON にして長さを足し、data 本体は写さない
+const messageSize = message => typeof message.data === 'string' ? sizeOf({ ...message, data: '' }) + message.data.length : sizeOf(message);
 
 /** 窓 → 主の画面へ渡してよい頼み（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
 function chromeRequest(message, entry) {
@@ -72,7 +78,7 @@ function chromeRequest(message, entry) {
 
 /** 主の画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
 function chromeMessage(message) {
-  if (!plain(message) || !CHROME_MESSAGES.has(message.type) || sizeOf(message) > CHROME_MESSAGE_MAX) return null;
+  if (!plain(message) || !CHROME_MESSAGES.has(message.type) || messageSize(message) > CHROME_MESSAGE_MAX) return null;
   return message;
 }
 

@@ -637,7 +637,7 @@ export function createBrowserUnify(deps = {}) {
   });
   relay = createChromeWindowRelay({
     bridge:desktopBridge(globalThis)?.previewWindows, operations, describe:describeHeld, refused:refusedHeld,
-    onHold:vacate, onChange:() => { if (enabled) paint(); }, openPanel:reopenVideo,
+    onHold:vacate, onChange:() => { if (enabled) paint(); }, openPanel:reopenVideo, held:deps.heldChrome,
   });
   /** 窓のタブの見出し（右パネルの札と同じ決まり。paintControl）。state は窓が見ている映像の状態 */
   function describeHeld(sessionId, live) {

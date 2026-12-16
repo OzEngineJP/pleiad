@@ -52,6 +52,7 @@ const desktopBridge = {
     chromeSend: request => ipcRenderer.send('pleiad:preview-chrome-send', request),
     chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
     chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
+    chromeHeld: () => ipcRenderer.invoke('pleiad:preview-chrome-held'),
     onPanelHot: listener => {
       const handler = (_event, state) => listener(state);
       ipcRenderer.on('pleiad:preview-panel-hot', handler);

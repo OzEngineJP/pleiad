@@ -251,6 +251,49 @@ export default async function(t) {
     t.ok('AI のブラウザーのタブ: 窓を閉じる・右パネルに入れるで戻し、右パネルが開き直したら外す', true);
   }
 
+  // ---- 同じ URL でも種類の違うタブは別のタブ・既にある Chrome のタブはそちらの窓を前に出す ----
+  {
+    const s = setup();
+    const sameUrl = `${ORIGIN}/p1.html`;
+    const chrome = { kind: 'chrome', url: sameUrl, title: 'Example', sessionId: 's1', target: 't1' };
+    const id = s.manager.open({ tabs: [chrome, { url: sameUrl, title: 'P1' }], pinned: true });
+    const entry = s.manager.entries.get(id), winA = entry.win;
+    assert.deepEqual(entry.tabs.map(t => t.kind).sort(), ['chrome', 'frame'], '同じ URL でも Chrome のタブとファイルのタブは別に開く');
+    const s3 = setup();
+    const id5 = s3.manager.open({ tabs: [chrome, { ...chrome, sessionId: 's2' }], pinned: true });
+    assert.deepEqual(s3.manager.entries.get(id5).tabs.map(t => t.sessionId), ['s1', 's2'], '同じ URL でも会話が違う Chrome のタブは別に開く');
+    const id2 = s.manager.open({ tabs: [{ url: sameUrl, title: 'P1' }, { url: sameUrl, title: 'P1' }], pinned: true });
+    assert.equal(s.manager.entries.get(id2).tabs.length, 1, '同じ URL の同じ種類のタブは増やさない');
+    const s2 = setup();
+    const id3 = s2.manager.open({ tabs: [{ url: sameUrl, title: 'P1' }, chrome], pinned: true });
+    assert.deepEqual(s2.manager.entries.get(id3).tabs.map(t => t.kind).sort(), ['chrome', 'frame'], '順番が逆でも同じ');
+    // もうある AI のブラウザーのタブは、そちらの窓を前に出し、残りのタブだけを別の窓に開く
+    const focused = winA.focused;
+    const id4 = s.manager.open({ tabs: [chrome, tab(9)], pinned: true });
+    assert.notEqual(id4, id);
+    assert.ok(winA.focused > focused, 'もうある Chrome のタブの窓を前に出す');
+    assert.equal(entry.tabs.filter(t => t.kind === 'chrome').length, 1);
+    assert.deepEqual(s.manager.entries.get(id4).tabs.map(t => t.url), [`${ORIGIN}/p9.html`], '残りのタブは新しい窓へ');
+    t.ok('同じ URL でも種類が違えば別のタブ・既にある Chrome のタブはそちらの窓を前に出す', true);
+  }
+
+  // ---- 主の画面が読み直したとき、窓に残っている AI のブラウザーのタブの会話を返す ----
+  {
+    const s = setup();
+    s.manager.start();
+    const chrome = { kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's1', target: 't1' };
+    const a = s.manager.open({ tabs: [chrome, { ...chrome, sessionId: 's2' }, tab(1)], pinned: true });
+    const winA = s.manager.entries.get(a).win;
+    const held = win => s.ipc.handle.get('pleiad:preview-chrome-held')(s.from(win));
+    assert.deepEqual(await held(s.mainWin), ['s1', 's2'], '窓に残っている会話の印を返す');
+    assert.deepEqual(await held(winA), [], '主の画面以外には返さない');
+    s.fire(s.mainWin, 'pleiad:preview-chrome-drop', { sessionId: 's1' });
+    assert.deepEqual(await held(s.mainWin), ['s2'], '外したタブの会話は返さない');
+    winA.close();
+    assert.deepEqual(await held(s.mainWin), [], '閉じた窓のタブは返さない');
+    t.ok('読み直した主の画面へ、窓に残っている AI のブラウザーのタブの会話を返す', true);
+  }
+
   // ---- タブを窓から窓へ ----
   {
     const s = setup();
