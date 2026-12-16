@@ -16,7 +16,7 @@ import { importCandidate, rowSummary, adapterSource, writeAdapterTo, grokNativeH
 import { parseAdapterCommand, safeAdapterPath } from './hooks-copy.mjs';
 import { parseToml } from './toml.mjs';
 import { resolveOwner, hooksWriteFailed } from './pleiad-hooks.mjs';
-import { agentPresentation, agentShortName } from './backends/agents.mjs';
+import { agentShortName, agentShortNames } from './backends/agents.mjs';
 
 // backend-allow: 元の集合と止め方がエージェントごとに違う（「元の集合」「実行時」）
 const CLAUDE = 'claude', CODEX = 'codex', AGY = 'antigravity', GROK = 'grok', DEVIN = 'devin';
@@ -30,7 +30,6 @@ export const LOCK_REASONS = Object.freeze(['own', 'workspace', 'relay', 'admin']
 // 一覧の組の並び（root: 設定 › プラグインの追加の探索フォルダーの Hooks）
 const GROUPS = ['ply', 'own', 'place', 'root', 'admin'];
 const ORDER = [CLAUDE, CODEX, AGY, 'opencode', DEVIN, GROK]; // backend-allow: 一覧の列の並び（外部 MCP の一覧と同じ）
-const COLUMNS = () => [...ORDER.filter(a => UNIFY_TARGETS.includes(a)), ...UNIFY_TARGETS.filter(a => !ORDER.includes(a))];
 const KEY_RE = /^(?:h-[0-9a-f]{12}|hk-[0-9a-f]{16}|ws:hooks)$/;
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const refuse = (key, params = {}) => Object.assign(new Error(t(key, params)), { code: 'HOOKS_REFUSED' });
@@ -775,10 +774,11 @@ export function agentsFromLegacy({ config, rows, platform = process.platform, no
  * deps: { dataDir, hooksConfig, plyHooks, platform, findNode, grokHome, codexTrust(report, cwd)（一覧のときだけ。ターンでは呼ばない）, now,
  *         scanRoots(cwd) → { user: [絶対パス], directory: [絶対パス] }（追加の探索フォルダー。設定 › プラグインの hooks のルート。無ければ読まない） }
  */
-export function createHooksAgents({ dataDir, hooksConfig, plyHooks, registered = () => true, platform = process.platform, findNode = async () => null,
+export function createHooksAgents({ dataDir, hooksConfig, plyHooks, targets = UNIFY_TARGETS, platform = process.platform, findNode = async () => null,
   grokHome = process.env.GROK_HOME || path.join(os.homedir(), '.grok'), codexTrust = null, now = () => new Date(), scanRoots = null }) {
-  const agents = COLUMNS().filter(registered);
-  const labels = Object.fromEntries(agents.map(a => [a, agentPresentation(a).shortLabel ?? a]));
+  const agents = [...ORDER.filter(a => targets.includes(a)), ...targets.filter(a => !ORDER.includes(a))];
+  // このホストで許可された列は、使っていないエージェントも短い名前で表示する。
+  const labels = agentShortNames(agents);
   const file = path.join(dataDir, FILE_NAME);
   let queue = Promise.resolve();
   const run = fn => { const next = queue.catch(() => {}).then(fn); queue = next; return next; };

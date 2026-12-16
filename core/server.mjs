@@ -101,7 +101,7 @@ import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SE
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
   validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens } from './compaction-settings.mjs';
-import { PLUS_BACKEND_ID, agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
+import { PLUS_BACKEND_ID, agentOf, agentShortName, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
@@ -1808,7 +1808,8 @@ const hooksConfig = createHooksConfig();
 const plyHooks = createPleiadHooks(store.dataDir);
 // Hooks × エージェント（<data>/hooks-agents.json。core/hooks-agents.mjs）。在れば担当の 2 択の代わりにこれでターンの Hooks を決める
 // Codex の信頼は一覧のときだけ app-server で重ねる（ターンの直前には確かめない）
-const hooksAgents = createHooksAgents({ dataDir: store.dataDir, hooksConfig, plyHooks, registered: getBackend, findNode: findNodeOnPath,
+const hookTargetIds = UNIFY_TARGETS.filter(backendAllowed);
+const hooksAgents = createHooksAgents({ dataDir: store.dataDir, hooksConfig, plyHooks, targets: hookTargetIds, findNode: findNodeOnPath,
   codexTrust: (report, cwd, trust) => withCodexTrust(report, cwd ?? os.homedir(), { trust: trust !== false }),
   // 設定 › 探す場所の Hooks の追加ルート（ユーザーの範囲・作業場所の範囲）。各ルートの .claude/settings.json・.codex/hooks.json を行にする（無ければ []）
   scanRoots: async (cwd) => {
@@ -8071,7 +8072,7 @@ const opsHooks = {
   scan: async ({ cwd: dir, scope, trust } = {}) => {
     const cwd = dir ? await scanDirectory(dir) : null;
     const report = await hooksConfig.scan({ cwd, scopes: cwd && scope !== 'user' ? ['user', 'directory'] : ['user'] });
-    const unifyTargets = listBackends().filter(b => UNIFY_TARGETS.includes(b.id)).map(({ id, label }) => ({ id, label }));
+    const unifyTargets = hookTargetIds.map(id => ({ id, label: getBackend(id)?.label ?? agentShortName(id) }));
     return { ...await withCodexTrust(report, cwd ?? os.homedir(), { trust: trust === true }), unifyTargets };
   },
   read: (args) => hooksConfig.read(args).catch((e) => { throw hookFailure(e); }),
@@ -15310,7 +15311,7 @@ wss.on("connection", (ws, req) => {
           // 追加・編集のシートの確認: エージェントごとの渡し方（イベント・matcher・アダプター・渡せない理由）。保存はしない
           const value = msg.args?.value ?? {};
           const hook = { ...value, targets: Array.isArray(value.targets) ? value.targets : [], matcher: value.matcher ?? '' };
-          return reply(true, { targets: Object.fromEntries(UNIFY_TARGETS.filter(getBackend).map(a => { const d = hook.targets.includes(a) ? deliverable(hook, a) : null;
+          return reply(true, { targets: Object.fromEntries(hookTargetIds.map(a => { const d = hook.targets.includes(a) ? deliverable(hook, a) : null;
             return [a, d ? { status: d.status, reasons: d.reasons, warnings: d.warnings ?? [], event: d.event, matcher: d.matcher, adapter: d.adapter } : null]; })) });
         }
         case 'hooksUnifyPreview':
