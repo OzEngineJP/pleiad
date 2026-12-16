@@ -60,6 +60,8 @@ export type LayoutProps = {
     remove: (row: ViewRow) => void; canRemove: boolean;
     /** Adds a copy right before `next` (at the end when absent) */
     duplicate: (row: ViewRow, next?: ViewRow) => void;
+    /** Copies the row page's link (absent where the host cannot make one) */
+    copyLink?: (row: ViewRow) => void;
   };
   /** The rows in the order they are on screen (groups, then the tree; closed parents' children skipped). Reported as the layout changes. */
   onOrder?: (ids: string[] | undefined) => void;
@@ -538,6 +540,7 @@ function Table({ onOrder, data, selected, readOnly, titleEdit, finishTitle, open
           { head: rowTitle(target.title) },
           { label: t('workspacePages.database.open'), icon: <Icon name="open" />,
             onClick: () => openRow(target, { currentTarget: rowMenuOf.opener } as MouseEvent<HTMLButtonElement>) },
+          ...(rowOps?.copyLink ? [{ label: t('workspacePages.sharing.copyLink'), icon: <Icon name="link" />, confirm: true, onClick: () => rowOps.copyLink?.(target) }] : []),
           ...(rowOps ? [{ label: t('workspacePages.views.duplicate'), icon: <Icon name="copy" />, onClick: () => rowOps.duplicate(target, data.rows[index + 1]) }] : []),
           { sep: true as const },
           { label: t('workspacePages.database.moveUp'), icon: <Icon name="up" />, disabled: !rowsReorderable || index <= 0, onClick: moves(index - 1) },

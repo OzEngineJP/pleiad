@@ -44,7 +44,7 @@ function peopleSuggestions(database: Database, data?: ViewData) {
 }
 
 // Deleting a row is the page list's delete (with its "元に戻す" notice). The host passes it only where the person may delete.
-type SharedProps = { client: DatabaseClient; renderRowPage?: RenderRowPage; onDeleteRow?: (rowId: string) => void; notify?: Notice };
+type SharedProps = { client: DatabaseClient; renderRowPage?: RenderRowPage; onDeleteRow?: (rowId: string) => void; onCopyRowLink?: (rowId: string) => void; notify?: Notice };
 export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
   focusTitle?: boolean;
@@ -80,7 +80,7 @@ function LoadState({ error, retry }: { error: unknown; retry: () => void }) {
       <DatabaseButton onClick={retry}>{t('workspacePages.actions.reload')}</DatabaseButton></div>;
 }
 
-export function DatabaseBlock({ client, pageId, blockId, display = 'inline', focusTitle, onTitleFocused, onOpenDatabase, renderRowPage, onDeleteRow, notify }: DatabaseBlockProps) {
+export function DatabaseBlock({ client, pageId, blockId, display = 'inline', focusTitle, onTitleFocused, onOpenDatabase, renderRowPage, onDeleteRow, onCopyRowLink, notify }: DatabaseBlockProps) {
   const pane = useRightPane();
   const resolved = useDatabaseQuery<ViewData | null>(client, 'resolveView', { pageId, blockId });
   if (resolved.data === null) return <p className="workspace-db-muted" role="status">{t('workspacePages.views.linkUnavailable')}</p>;
@@ -90,21 +90,21 @@ export function DatabaseBlock({ client, pageId, blockId, display = 'inline', foc
     client={client} definition={data.database} preferred={data.view.id}
     block={{ pageId, blockId }} resolved={data} display={display} focusTitle={focusTitle} onTitleFocused={onTitleFocused}
     onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage}
-    onDeleteRow={onDeleteRow} notify={notify} />;
+    onDeleteRow={onDeleteRow} onCopyRowLink={onCopyRowLink} notify={notify} />;
   return pane ? surface : <RightPaneProvider>{surface}</RightPaneProvider>;
 }
 
-export function DatabasePage({ client, databaseId, viewId, initialRowId, heading, onBack, renderRowPage, listOpener, onShare, onCopyLink, onDelete, onDeleteRow, notify, banner }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, initialRowId, heading, onBack, renderRowPage, listOpener, onShare, onCopyLink, onDelete, onDeleteRow, onCopyRowLink, notify, banner }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
   const surface = <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} heading={heading} initialRowId={initialRowId} display="full" onBack={onBack}
-    renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onCopyLink={onCopyLink} onDelete={onDelete} onDeleteRow={onDeleteRow} notify={notify} banner={banner} />;
+    renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onCopyLink={onCopyLink} onDelete={onDelete} onDeleteRow={onDeleteRow} onCopyRowLink={onCopyRowLink} notify={notify} banner={banner} />;
   return <RightPaneProvider>{surface}</RightPaneProvider>;
 }
 
-function DatabaseSurface({ client, definition, heading, initialRowId, preferred, block, resolved, display, focusTitle, onTitleFocused, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onCopyLink, onDelete, onDeleteRow, notify, banner }: SharedProps & DatabasePageOptions & {
+function DatabaseSurface({ client, definition, heading, initialRowId, preferred, block, resolved, display, focusTitle, onTitleFocused, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onCopyLink, onDelete, onDeleteRow, onCopyRowLink, notify, banner }: SharedProps & DatabasePageOptions & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; focusTitle?: boolean; onTitleFocused?: () => void; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
   listOpener?: ReactNode; onShare?: () => void; onCopyLink?: () => void; onDelete?: () => void; banner?: ReactNode;
@@ -680,6 +680,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
               rowOps={client.readOnly ? undefined : {
                 remove: target => deleteRow(target.id),
                 duplicate: (target, next) => duplicateRow(target, next),
+                copyLink: onCopyRowLink && (target => onCopyRowLink(target.id)),
                 canRemove: Boolean(removeRow),
               }}
               columnOps={{
