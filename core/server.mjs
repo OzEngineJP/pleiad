@@ -15179,7 +15179,7 @@ wss.on("connection", (ws, req) => {
           const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
           if (!tenant) return reply(false, t('plus.notSignedIn'));
           const query = new URLSearchParams();
-          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before']) {
+          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
             if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
           }
           const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;
