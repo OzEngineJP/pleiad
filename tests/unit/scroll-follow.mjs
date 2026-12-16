@@ -84,6 +84,16 @@ export default async function (t) {
     writes = 0;
     fire();
     t.ok("高さが変わっていなければ書かない", writes === 0, `${writes} 回書いた`);
+    // scrollTop は小数、scrollHeight・clientHeight は整数なので、末尾でも変化前の高さとの差が -0.5 などになりうる
+    top = 1050.5;
+    log2.scrollHeight = 1500;
+    fire();
+    t.ok("末尾の小数の scrollTop でも高さに付いていく", top === 1100, `top ${top}`);
+    // 読み返している行を保つために scrollTop が前の高さの末尾を越えているときは、末尾へ引き戻さない
+    top = 1300;
+    log2.scrollHeight = 2000;
+    fire();
+    t.ok("位置合わせで進んだ scrollTop を末尾へ引き戻さない", top === 1300, `top ${top}`);
     // 末尾と見なす距離は呼び出し側が決める（bottomPx。スレッドは NEAR_BOTTOM を渡す）
     let top3 = 0;
     const log3 = {
