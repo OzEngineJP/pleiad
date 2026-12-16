@@ -10,7 +10,7 @@ import { settle, SETTLE } from './settle.mjs';
 import { askDecider, DECIDER_SHOT, UNTIL_MAX } from './decider.mjs';
 
 /** 止めた・ロック・禁止・拒否・待ちの上限・更新で main が居ないための停止は、画面で失敗に数えない（state: stopped）。それ以外は failed */
-const STOPPED_REASONS = new Set(['escape', 'stop', 'update', 'locked', 'forbidden', 'denied', 'busy']);
+const STOPPED_REASONS = new Set(['escape', 'stop', 'update', 'locked', 'screen_saver', 'forbidden', 'denied', 'busy']);
 export const stateOfReason = reason => (STOPPED_REASONS.has(reason) ? 'stopped' : 'failed');
 
 export class ToolFail extends Error {
@@ -28,7 +28,7 @@ const MAC_MODIFIERS = new Set([...MODIFIERS, 'cmd', 'command']);
 const WINDOWS_KEY = /(^|[+\s,])(super|win|windows|meta|cmd|command)([+\s,]|$)/i;
 const num = v => typeof v === 'number' && Number.isFinite(v);
 // main が返す契約の code のうち、そのまま reason にするもの（permission・secure_input・system_key は macOS だけが返す）
-const PASS_CODES = new Set(['locked', 'uipi', 'windows_key', 'outside', 'not_found', 'timeout', 'unsupported', 'permission', 'secure_input', 'system_key', 'target_changed']);
+const PASS_CODES = new Set(['locked', 'screen_saver', 'uipi', 'windows_key', 'outside', 'not_found', 'timeout', 'unsupported', 'permission', 'secure_input', 'system_key', 'target_changed']);
 
 /** text の修飾キー（ctrl / shift / alt。macOS は cmd も。"ctrl+shift" の形も受ける）。不正なら invalid */
 function modifiers(text, allowed = MODIFIERS) {

@@ -60,7 +60,7 @@ function createWin32Backend({ win32: rawWin32, nativeImage, escape, sleep, listS
     input: createInput({ win32, sleep, escape, virtualBounds: () => virtualBounds(getDisplays()) }),
     capture: createCapture({ win32, nativeImage }),
     apps: createApps({ win32, selfPid, selfExe, listStartApps, ...(sleep ? { sleep } : {}) }),
-    desktop: createDesktopState({ win32 }),
+    desktop: createDesktopState({ win32, sleep }),
     cursor: () => win32.cursor(),
     listDisplays: () => listDisplays(win32),
   };
@@ -119,7 +119,14 @@ function createComputerService({ post, win32: rawWin32 = null, backend: injected
 
   // Windows の部品は同期で答え、macOS の部品（ヘルパーに頼む）は Promise で答える。どちらも await で受ける
   const ensureUnlocked = async () => {
-    if ((await desktop.check()).locked) throw new ComputerError('locked', 'the screen is locked or showing a secure desktop');
+    const state = await desktop.check();
+    if (!state.locked) return;
+    if (state.screenSaver && typeof desktop.dismissScreenSaver === 'function') {
+      const after = await desktop.dismissScreenSaver();
+      if (!after.locked) return;
+      if (after.screenSaver || after.closeFailed) throw new ComputerError('screen_saver', 'the screen saver could not be closed');
+    }
+    throw new ComputerError('locked', 'the screen is locked or showing a secure desktop');
   };
 
   /**
