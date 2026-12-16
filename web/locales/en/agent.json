@@ -490,7 +490,7 @@
     "hiddenConversation": "Tools cannot be used in this conversation (heartbeat or memory review). Answer with text only"
   },
   "host": {
-    "sessionPending": "The session ID is not determined yet",
+    "sessionPending": "The session ID is not determined yet. Call this tool again after the first reply of this turn.",
     "setStatus": {
       "description": "Set the status of this session. There is no predefined list of statuses.",
       "status": "A short word for the status (e.g. In progress / Awaiting review / On hold)",
