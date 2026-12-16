@@ -51,7 +51,6 @@
   },
   "side": {
     "channelSettings": "チャンネルの設定",
-    "dmSettings": "ダイレクトメッセージの設定",
     "archiveChannel": "アーカイブ",
     "unarchiveChannel": "アーカイブを解除",
     "archivedChannels": "アーカイブ済みのチャンネル",
@@ -73,7 +72,7 @@
     "botState": { "idle": "待機", "working": "作業中", "waiting": "あなた待ち", "restingShort": "{{time}} まで休憩", "resting": "休憩中" },
     "openDm": "DM を開く",
     "wakeBot": "再開する",
-    "openBot": "bot のページを開く",
+    "openBot": "bot の設定",
     "dm": "DM",
     "home": "チャット",
     "face": { "label": "表示する一覧", "chats": "チャット", "channels": "チャンネル", "waitingChats": "チャット · あなたを待っている会話があります", "waitingChannels": "チャンネル · あなたを待っているものがあります", "waitingTip": "あなたを待っているものがあります" },

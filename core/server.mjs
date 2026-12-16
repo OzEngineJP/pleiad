@@ -661,7 +661,7 @@ import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs'
 import { stoppedDescendants as stoppedDescendantsOf, hasLiveChildren as hasLiveChildrenOf, taskRowsUnder, LIVE_TASK } from './task-stop-scope.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
-import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, turnContextEnvelope, isInternalConversationMeta, isChannelThreadConversation } from './channels/types.mjs';
+import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, turnContextEnvelope, isInternalConversationMeta, isChannelThreadConversation, channelMuted } from './channels/types.mjs';
 import { executionBudget, budgetLine, elapsedLine } from './execution-budget.mjs';
 import { textForTitleModel } from './prompt-title.mjs';
 import { TITLE_SCHEMA, parseTitleReply } from './title-pick.mjs';
@@ -1700,7 +1700,7 @@ const inboxSources = createNotificationSources({
   isBusy: id => { try { return sessionBusy(id); } catch { return false; } }, lastUuid: id => lastTurnUuid.get(id) ?? null, clearTodoWaits: async (refs, by) => clearTodoHumanWaiting(refs, by),
   // チャンネルの通知を切ったら @あなた も載せない。切っていなければルーティンの notify に従う
   mentionQuiet: async (channelId, threadId) => {
-    if ((await botHost?.opsDeps().channels.get({ channelId }).catch(() => null))?.notify === false) return true;
+    if (channelMuted(await botHost?.opsDeps().channels.get({ channelId }).catch(() => null))) return true;
     return await botHost?.routineNoticeQuiet({ channelId, threadId, kind: 'mention' }) ?? false;
   },
 });
@@ -5190,7 +5190,7 @@ const completionNotices = createCompletionNotices({
   quietOf: async (sessionId, { outcome, channelPost, bot }) => {
     const sb = (await store.get(sessionId).catch(() => null))?.bot;
     const channelId = channelPost?.channelId ?? sb?.channelId;
-    if (channelId && (await botHost?.opsDeps().channels.get({ channelId }).catch(() => null))?.notify === false) return true;
+    if (channelId && channelMuted(await botHost?.opsDeps().channels.get({ channelId }).catch(() => null))) return true;
     if (bot !== 'routine') return false;
     if (sb?.kind !== 'routine') return false;
     return await botHost?.routineNoticeQuiet({ routineId: sb.routineId ?? null, channelId: channelPost?.channelId ?? sb.channelId,

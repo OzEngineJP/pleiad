@@ -71,7 +71,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { onlyAccountChanged } from '../../web/channels/switch-labels.mjs';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, HIDDEN_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, HIDDEN_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation, humanUid, channelMemoOf } from '../channels/types.mjs';
 import { actorArgs, actorFromArgs, sameActor } from '../remote/shared-host.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
@@ -318,7 +318,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
    */
   async function channelMemoNote({ channelId, sb, lng }) {
     const channel = await channels.get({ channelId }).catch(() => null);
-    const memo = typeof channel?.memo === 'string' ? channel.memo.trim() : '';
+    const memo = channelMemoOf(channel).trim();   // DM は保存済みのメモがあっても渡さない（types.mjs の channelMemoOf）
     const key = memo ? crypto.createHash('sha256').update(memo).digest('hex').slice(0, 16) : '';
     const had = sb.memoKey ?? '';
     if (!memo) return had ? { key, note: sb.snapshotDue ? null : turnContextEnvelope(agentT(lng, 'channel.memo.cleared')) } : null;   // 取り直しなら前の文脈は無いので、空になったと伝えない

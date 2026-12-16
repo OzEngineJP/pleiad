@@ -102,17 +102,22 @@ try {
   assert.equal((await invoke('sessions.get', { sessionId: chatId })).id, chatId);
 
   await openDots(row(`b:${bot.id}`));
-  await item('ダイレクトメッセージの設定').click();
-  await settings.waitFor();
-  await settings.locator('.cs-memo').fill('ダイレクトメッセージのメモ');
-  await settings.getByRole('button', { name: '保存' }).click();
-  await settings.waitFor({ state: 'hidden' });
-  assert.equal((await invoke('channels.get', { channelId: bot.dmChannelId })).memo, 'ダイレクトメッセージのメモ');
+  // bot の ⋮: DM を開く・bot の設定・（区切り）・bot を削除…。どの項目にも絵が付く。DM の設定（メモ・通知）は無い
+  await item('bot の設定').waitFor();
+  assert.deepEqual(await labels(), ['DM を開く', 'bot の設定', 'bot を削除…']);
+  assert.equal(await menu.locator('.li svg.i').count(), 3);
+  await item('bot の設定').click();
+  await page.waitForSelector('#botView:not([hidden])');
+  assert.equal(await page.locator('.ch-settings[open]').count(), 0);
+  // DM にはメモ・通知を書けない（画面には出さず、サーバーも断る）
+  await assert.rejects(invoke('channels.update', { channelId: bot.dmChannelId, memo: 'ダイレクトメッセージのメモ' }));
+  await assert.rejects(invoke('channels.update', { channelId: bot.dmChannelId, notify: false }));
+  assert.equal((await invoke('channels.get', { channelId: bot.dmChannelId })).memo ?? '', '');
   await page.locator('#faceChats').click();
   await openDots(row(`s:${chatId}`));
   await item('状態を変更').waitFor();
   assert.deepEqual(rig.pageErrors, []);
-  console.log('Channel settings, archive/restore, permanent deletion, DM settings, sidebar menu parity, and Chat status menu passed.');
+  console.log('Channel settings, archive/restore, permanent deletion, bot menu without DM settings, sidebar menu parity, and Chat status menu passed.');
 } finally {
   await rig.close();
   console.log(`Test server stopped (port ${rig.server.port}).`);

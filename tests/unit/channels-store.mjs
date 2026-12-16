@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createChannelStore, foldLines, foldOp } from '../../core/channels/store.mjs';
 import { createThreadStore } from '../../core/channels/threads.mjs';
 import { ChannelError, createChannelService, isSingleEmoji, normalizeChannelName } from '../../core/channels/service.mjs';
-import { newId } from '../../core/channels/types.mjs';
+import { channelMemoOf, channelMuted, newId } from '../../core/channels/types.mjs';
 import { openReadOnly, openRaw, dbPath } from '../../core/db.mjs';
 
 export const name = 'channels-store';
@@ -173,7 +173,17 @@ export default async function (t) {
       && (await svc.createDm({ bot: { id: 'b_owl', name: 'Owl2' } })).name === 'Owl2' && (await svc.list()).filter((c) => c.kind === 'dm').length === 1);
     const renamed = await svc.update({ channelId: general.id, name: 'main', memo: '決まり' }, HUMAN);
     t.ok('update: 名前・メモを直す。DM でない名前の衝突は断る', renamed.name === 'main' && renamed.memo === '決まり' && (await codeOf(async () => { await svc.create({ name: 'other' }, HUMAN); await svc.update({ channelId: general.id, name: 'other' }, HUMAN); })) === 'CHANNEL_NAME_TAKEN');
-    t.ok('無いチャンネルは CHANNEL_NOT_FOUND', (await codeOf(() => svc.get({ channelId: 'c_nope0000' }))) === 'CHANNEL_NOT_FOUND' && (await codeOf(() => svc.post({ channelId: 'c_nope0000', text: 'x' }, HUMAN))) === 'CHANNEL_NOT_FOUND');
+    // DM（bot との 1:1）にはメモ・通知の設定が無い。書き込みは断り、残っている値は読む側が使わない
+    const dmMemo = await codeOf(() => svc.update({ channelId: dm.id, memo: '決まり' }, HUMAN));
+    const dmNotify = await codeOf(() => svc.update({ channelId: dm.id, notify: false }, HUMAN));
+    t.ok('update: DM のメモ・通知は INVALID で断り、DM には何も残らない', dmMemo === 'INVALID' && dmNotify === 'INVALID'
+      && !(await svc.get({ channelId: dm.id })).memo && (await svc.get({ channelId: dm.id })).notify !== false);
+    t.ok('update: チャンネルの通知は今まで通り直せる（DM だけが断られる）', (await svc.update({ channelId: general.id, notify: false }, HUMAN)).notify === false
+      && (await svc.update({ channelId: general.id, notify: true }, HUMAN)).notify === true);
+    const stale = { kind: 'dm', memo: '前に書いた決まり', notify: false };
+    t.ok('DM に値が残っていても、メモは空・通知は止めない（チャンネルは書いた通り）', channelMemoOf(stale) === '' && !channelMuted(stale)
+      && channelMemoOf({ kind: 'channel', memo: '決まり' }) === '決まり' && channelMuted({ kind: 'channel', notify: false }) && !channelMuted({ kind: 'channel' }) && !channelMuted(null) && channelMemoOf(null) === '');
+    t.ok('無いチャンネルは CHANNEL_NOT_FOUND',(await codeOf(() => svc.get({ channelId: 'c_nope0000' }))) === 'CHANNEL_NOT_FOUND' && (await codeOf(() => svc.post({ channelId: 'c_nope0000', text: 'x' }, HUMAN))) === 'CHANNEL_NOT_FOUND');
 
     // 投稿
     events.length = 0;

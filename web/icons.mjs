@@ -67,4 +67,7 @@ export const postsViewIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="tr
 export const boardViewIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="M8 7v8M12 7v4M16 7v10"/></svg>';
 export const colsLayoutIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M9 4v16M15 4v16"/></svg>';
 export const rowsLayoutIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M3 9.5h18M3 15h18"/></svg>';
+// 設定の歯車（外形と中の円）。外形は設定の入口（web/ui/frame/icons.tsx の GearIcon・SolidRailIcon）と同じ。bot の ⋮ の「bot の設定」で使う
+export const GEAR_PATH = 'm9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z';
+export const gearIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${GEAR_PATH}"/><circle cx="12" cy="12" r="3"/></svg>`;
 export const plusIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';

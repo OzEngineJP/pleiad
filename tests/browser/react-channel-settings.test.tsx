@@ -48,18 +48,17 @@ test('チャンネルの名前・目的・作業フォルダー・メンバー�
   expect(dialog()).toBeNull();
 });
 
-test('DM はメモと通知だけを送り、名前・メンバーの欄を出さない', async () => {
+test('チャンネルの設定は、名前から始まり、メモと通知の欄もある（DM 用の枝は無い）', async () => {
   const host = fakeHost();
-  const channel = { id: 'dm1', kind: 'dm', name: 'Owl', memo: 'old' };
+  const channel = { id: 'c1', kind: 'channel', name: 'dev', memo: 'old', members: [] };
   act(() => { openChannelSettings(createRoot, { host, channel, bots }); });
   await settle();
   const shown = dialog()!;
-  expect(shown.querySelector('.cs-members')).toBeNull();
-  expect(shown.querySelector('#csCwdPath')).toBeNull();
-  expect(document.activeElement).toBe(shown.querySelector('textarea.cs-memo'));
+  expect(document.activeElement).toBe(shown.querySelector('input.cs-input'));
+  expect(shown.querySelector('textarea.cs-memo')).not.toBeNull();
   fireEvent.click(shown.querySelector<HTMLInputElement>('.cs-check input[type=checkbox]')!);
   await submit();
-  expect(host.invoke).toHaveBeenCalledWith('channels.update', { channelId: 'dm1', memo: 'old', notify: false });
+  expect(host.invoke).toHaveBeenCalledWith('channels.update', expect.objectContaining({ channelId: 'c1', memo: 'old', notify: false }));
 });
 
 test('保存に失敗したら閉じずに理由を出す', async () => {

@@ -2,7 +2,7 @@
 // 保存する引数の組み立てと、送り先（そのチャンネルのホスト）の選び方。
 
 /**
- * channels.update の引数。DM は名前・目的・作業フォルダー・メンバーを持たない（メモと通知だけ）。
+ * channels.update の引数（チャンネルの設定。DM には設定が無く、ここへは来ない）。
  * 通知は変えたときだけ送る（送らなければ今のまま）。人（第 2 段 A5。uid の並び）も、変えたときだけ送る
  * （送らなければ今のまま。同意の無い PC では人の欄が無いので送らない）
  * @param {object} channel Channel
@@ -10,12 +10,9 @@
  *   people?: Iterable<string>|null, peopleBefore?: Iterable<string>|null }} form
  */
 export function channelSettingsArgs(channel, form) {
-  const args = { channelId: channel.id, memo: form.memo };
+  const args = { channelId: channel.id, memo: form.memo, name: form.name.trim() || channel.name, purpose: form.purpose, cwd: form.cwd || null, members: [...form.members] };
   if (form.notify !== (channel.notify !== false)) args.notify = form.notify;
-  if (channel.kind !== 'dm') {
-    Object.assign(args, { name: form.name.trim() || channel.name, purpose: form.purpose, cwd: form.cwd || null, members: [...form.members] });
-    if (form.people && peopleChanged(form.peopleBefore ?? [], form.people)) args.people = [...new Set(form.people)];
-  }
+  if (form.people && peopleChanged(form.peopleBefore ?? [], form.people)) args.people = [...new Set(form.people)];
   return args;
 }
 
