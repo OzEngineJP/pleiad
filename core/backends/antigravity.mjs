@@ -10,7 +10,7 @@
 // 古い口へ落とさず、更新を促す（antigravity.errors.acpTooOld）。
 //
 // **組織の管理ポリシーは承認の省略（yolo）より強い。** 確認を求める設定のとき、確認の要るツールは拒否される。黙らせずに知らせる（adminNotice）。
-// **思考は流れない**（thought chunk は捨てる。thinking_tokens は usage_update の集計にだけ出る）。
+// **思考の中身は流れない**（thought chunk は活動の印にだけ使う。thinking_tokens は usage_update の集計にだけ出る）。
 import { cliCommand, spawnCli } from "../cli-installation.mjs";
 import { AgyAcp, MIN_ACP_VERSION, agyLaunchProfile, agyLogoutOffer, assertFileStorage, offersLogout, prepareAgyLogs, tooOldAcp, FILE_STORAGE_MARKER } from "./antigravity-acp.mjs";
 import { DEFAULT_LOGIN_METHOD, LOGIN_TIMEOUT_MS, accountHome, authenticateInBrowser, hasAgyToken, loginAgyAccount } from "./antigravity-accounts.mjs";
@@ -58,6 +58,12 @@ const ACP_CHILD_PREFIX = 'acp-agy-';
 
 /** ターンの途中で本文を控えに書き足す間隔。ツールの完了はすぐ書く */
 const TEXT_SAVE_MS = Number(process.env.PLEIAD_AGY_SAVE_MS ?? 2_000);
+
+/**
+ * 思考の断片を活動に数える間隔。委譲の子の無音通知（既定 5 分）より十分短く保ちつつ、
+ * 画面へ送る状態の更新が断片ごとに増えないよう 1 分に間引く
+ */
+const THOUGHT_ACTIVITY_MS = Number(process.env.PLEIAD_AGY_THOUGHT_ACTIVITY_MS ?? 60_000);
 
 /**
  * run_command が ACTIVE のままこれだけたったら、裏のコマンドとして一覧（background）に出す。agy は WaitMsBeforeAsync（20 秒）を過ぎた
@@ -832,6 +838,7 @@ export const backend = {
 
     let client = entry?.client ?? null, sessionKnown = Boolean(entry?.sessionId && entry.sessionId === conversationId);
     let prompting = false, sent2 = false, fatal = null, closing = false, watchdog = null, steered = null, promptId = null, replaying = false;
+    let lastThoughtActivityAt = 0;
     const local = new AbortController();
     let forceReject;
     const stopped = new Promise((_, reject) => { forceReject = reject; }); stopped.catch(() => {});
@@ -912,6 +919,14 @@ export const backend = {
             if (Number.isFinite(used) && Number.isFinite(size) && size > 0) out({ type: 'contextWindow', usedTokens: used, windowTokens: size });
             const total = usageTotal(update._meta?.antigravity?.usage);
             if (total) lastUsage = total;
+            return;
+          }
+          case 'agent_thought_chunk': {
+            if (replaying) return;
+            const at = Date.now();
+            if (at - lastThoughtActivityAt < THOUGHT_ACTIVITY_MS) return;
+            lastThoughtActivityAt = at;
+            out({ type: 'activity', state: 'thinking' });
             return;
           }
           case 'agent_message_chunk': {

@@ -135,6 +135,7 @@ function lowHeadroomText(low) {
 /** 難しさを決めたモデルの一行（どのモデルの答えを使ったか・使えなかった理由） */
 export function judgeLine(routing) {
   if (!routing) return '';
+  if (routing.judge === 'parent') return t('routing.detail.judgeParent');
   if (routing.fallback === 'same_level') return t('routing.detail.judgeSameLevel');
   if (!routing.judge || routing.judge === 'none') {
     return !routing.fallback || routing.fallback === 'judge_none' ? t('routing.detail.judgeNone')

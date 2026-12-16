@@ -13,7 +13,7 @@ Output the reference as response content, NOT as a code sample: no backticks, no
 
 Use an absolute executor-side path, with forward slashes or JSON-escaped backslashes on Windows. The display width depends on the device and the conversation column. Optional `"mode":"wide"` enables an expanded view. Each visual must be at most 1 MiB. Pleiad snapshots the HTML into conversation history at the end of the assistant message; later file edits do not alter past visuals. Include a new reference when updating one. Use at most 32 references per turn.
 
-Use this same output path when an installed Visualize skill provides design guidance. The retired `present` MCP tool is not available. In a normal response, Markdown image links to absolute local paths and Markdown file links can also be displayed.
+Use this same output path when an installed Visualize skill provides design guidance. In a normal response, Markdown image links to absolute local paths and Markdown file links can also be displayed.
 
 HTML fragments can contain styles and scripts. JavaScript, SVG, canvas, sliders, buttons and local event handlers work inside an isolated iframe.
 

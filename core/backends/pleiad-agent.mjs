@@ -121,7 +121,7 @@ const DELTA_EVENTS = new Set(['assistant.message.delta', 'assistant.reasoning.de
  * 画面へ流した本文は取り消せないので、取り直しの結果が分かる（reset・別の出来事・回の終わり）まで流さない。
  * replaying は、今の行が保持役の記録の再生か（再生の出来事は画面へ出さず、状態だけを作る）
  */
-function liveEvents(emit, trigger, replaying = () => false) {
+export function liveEvents(emit,trigger, replaying = () => false) {
   const textIds = new Set();
   const computerCalls = new Set();
   const usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
@@ -189,7 +189,8 @@ function liveEvents(emit, trigger, replaying = () => false) {
       case 'usage.recorded':
         usage.inputTokens += event.inputTokens ?? 0;
         usage.outputTokens += event.outputTokens ?? 0;
-        usage.cachedTokens += event.cacheReadTokens ?? 0;
+        // キャッシュの読みと書き込みを数える（書き込みも入力として課金される。Claude の経路・ACP の経路と同じく、cachedTokens は読み + 書き込み）
+        usage.cachedTokens += (event.cacheReadTokens ?? 0) + (event.cacheWriteTokens ?? 0);
         costKnown &&= Number.isFinite(event.costUsd);
         usage.costUsd = costKnown ? (usage.costUsd ?? 0) + event.costUsd : null;
         out({ type: 'usage', ...usage });
@@ -335,7 +336,7 @@ async function replyToHook(runner, frame, signal) {
 async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model, mode, effort, endpoint, emit, onPromptDelivered,
   signal: controller, control, askPermission, agentRuntime, contextRuntime, controlRuntime, shellRuntime,
   computerRuntime, browserRuntime, browserInstructions, pendingDecision, addedInstructions, botInstructions, visualizeInstructions,
-  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError, restoredSteers }, adopt = null) {
+  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError, restoredSteers, notes = [] }, adopt = null) {
   const signal = controller?.signal;
   const cli = cliPath();
   if (!cli) throw new Error('Configure the Pleiad Agent executable first');
@@ -567,7 +568,7 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
           held.markTurn();
         }
         await write(trigger ? { type: 'compact', id } : pendingDecision
-          ? { type: 'turn.resume', id, requestId: pendingDecision.id } : { type: 'turn', id, prompt });
+          ? { type: 'turn.resume', id, requestId: pendingDecision.id } : { type: 'turn', id, prompt: [...notes, prompt].filter(Boolean).join('\n\n') });   // notes = ターン末尾の知らせ（共通の指示が変わったこと。core/prompt-freeze.mjs）
         turnSent = true;
         emit({ type: 'activity', state: 'thinking' });
       } else if (frame.type === 'accepted' && frame.id === id) {

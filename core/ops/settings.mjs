@@ -111,16 +111,17 @@ export const settings = [
     read: async (ctx) => (await ctx.botEnablement?.load())?.enabled,
     write: (ctx, value) => ctx.botEnablement.set(value, (saved) => ctx.writes.pref('botEnablement', saved)),
   }),
-  defineSetting({ key: 'memoryLearnBackend', summary: S('memoryLearnBackend'), risk: 'write', riskReason: PICK_ABOUT,
+  // 旧全体設定の 4 件（memoryLearn*・memoryAutoLearn）は bot ごとの設定へ写すために 1 回だけ読む。画面の保存は通すが、agent の操作（一覧・取得・設定）には出さない（agentHidden）
+  defineSetting({ key: 'memoryLearnBackend', agentHidden: true, summary: S('memoryLearnBackend'), risk: 'write', riskReason: PICK_ABOUT,
     schema: z.string(), default: '', read: fromPrefs('memoryLearnBackend'),
     ...plainPref('memoryLearnBackend', (ctx, v) => { if (v !== '' && !ctx.host.hasBackend(v)) throw invalid(ctx, `memoryLearnBackend: ${String(v).slice(0, 40)}`); return v; }) }),
-  defineSetting({ key: 'memoryLearnAt', summary: S('memoryLearnAt'), risk: 'write', riskReason: WRITE_ABOUT,
+  defineSetting({ key: 'memoryLearnAt', agentHidden: true, summary: S('memoryLearnAt'), risk: 'write', riskReason: WRITE_ABOUT,
     schema: z.string(), default: '02:00', read: fromPrefs('memoryLearnAt'),
     ...plainPref('memoryLearnAt', (ctx, v) => { if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw invalid(ctx, 'memoryLearnAt: HH:MM'); return v; }) }),
-  defineSetting({ key: 'memoryLearnPaused', summary: S('memoryLearnPaused'), risk: 'write', riskReason: WRITE_ABOUT,
+  defineSetting({ key: 'memoryLearnPaused', agentHidden: true, summary: S('memoryLearnPaused'), risk: 'write', riskReason: WRITE_ABOUT,
     schema: z.boolean(), default: false, read: fromPrefs('memoryLearnPaused'),
     ...plainPref('memoryLearnPaused', (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'memoryLearnPaused: boolean'); return v; }) }),
-  defineSetting({ key: 'memoryAutoLearn', summary: S('memoryAutoLearn'), risk: 'write', riskReason: `The switch for automatic memory organization and conversation summaries. Default off; existing users migrate to off once. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'memoryAutoLearn', agentHidden: true, summary: S('memoryAutoLearn'), risk: 'write', riskReason: `The switch for automatic memory organization and conversation summaries. Default off; existing users migrate to off once. ${WRITE_ABOUT}`,
     prefKeys: ['memoryAutoLearn', 'memoryLearnFrom', 'memoryLearnPaused'], schema: z.boolean(), default: false, reset: false,
     read: async (ctx) => { const p = await prefs(ctx); return p.memoryAutoLearn === true && p.memoryLearnPaused !== true; },
     normalize: async (ctx, value, extra) => {
@@ -459,8 +460,8 @@ export const settings = [
 const D = (id, key) => `agent:ops.settings.${id}.${key}`;
 const missing = (ctx, key) => new OpError('SETTING_NOT_FOUND', ctx.principal?.by === 'human' ? t('settings.unknownPref', { key }) : agentT(ctx.locale, 'ops.errors.SETTING_NOT_FOUND', { key }));
 
-/** この主体に見える設定。human-only は agent に出さない（呼ばれたら無いのと同じに見せる） */
-const visible = (ctx) => ctx.registry.settings.filter((s) => ctx.principal.by === 'human' || s.risk !== 'human-only');
+/** この主体に見える設定。human-only と agentHidden（旧全体設定）は agent に出さない（呼ばれたら無いのと同じに見せる） */
+const visible = (ctx) => ctx.registry.settings.filter((s) => ctx.principal.by === 'human' || (s.risk !== 'human-only' && !s.agentHidden));
 const find = (ctx, key) => visible(ctx).find((s) => s.key === key);
 /** 範囲の層から外せるか（settings.reset）: 書ける・prefs のキーが全部範囲の表にある・定義が断っていない */
 const resettable = (s) => !s.readOnly && s.prefKeys.length > 0 && s.prefKeys.every((k) => SCOPE_TABLE[k]) && s.reset !== false;

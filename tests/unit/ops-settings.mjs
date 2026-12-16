@@ -238,6 +238,11 @@ export default async function (t) {
     t.ok('human-only（承認モード）は bypass の会話の agent にも SETTING_NOT_FOUND（無い設定と同じ）。書き込まれない',
       hidden.code === 'SETTING_NOT_FOUND' && none.code === 'SETTING_NOT_FOUND' && hidden.error.replace('mode', 'X') === none.error.replace('nothing', 'X') && !('mode' in f.prefs));
     t.ok('アカウントの既定も同じ（agent に無い）', (await registry.invoke(unbound, 'settings.set', { key: 'claudeAccount', value: 'a1' }, f.deps)).code === 'SETTING_NOT_FOUND');
+    t.ok('旧全体設定（memoryLearn*・memoryAutoLearn）も agent に無い。一覧にも出ず、書けず、human は読める',
+      (await registry.invoke(bound('bypass'), 'settings.set', { key: 'memoryLearnAt', value: '03:00' }, f.deps)).code === 'SETTING_NOT_FOUND'
+      && (await registry.invoke(unbound, 'settings.get', { key: 'memoryAutoLearn' }, f.deps)).code === 'SETTING_NOT_FOUND'
+      && !(await registry.invoke(unbound, 'settings.list', {}, f.deps)).result?.settings.some((s) => /^memory(Learn|AutoLearn)/.test(s.key))
+      && (await registry.invoke(human, 'settings.get', { key: 'memoryLearnAt' }, f.deps)).ok);
     t.ok('human は承認モードの既定もアカウントの既定も書ける。知らないアカウントは INVALID',
       (await registry.invoke(human, 'settings.set', { key: 'mode', value: 'auto' }, f.deps)).ok && f.prefs.mode === 'auto'
       && (await registry.invoke(human, 'settings.set', { key: 'claudeAccount', value: 'a1' }, f.deps)).ok
