@@ -149,7 +149,7 @@ export function createDesktopHostConnection(hostId, {
       ready = null;
       setState(mapped);
       transport.close();
-    } else if (mapped === 'offline' && !ready) {
+    } else if (mapped === 'offline' && !ready && !terminal) {
       setState('offline');
     }
   }) ?? null;
