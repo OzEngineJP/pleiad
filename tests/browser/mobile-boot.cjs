@@ -32,6 +32,8 @@ async (page, { url = 'http://127.0.0.1:7496/?token=mobile-boot-test' } = {}) => 
       return send.call(this, data);
     };
     window.__release = (name) => {
+      // 開いた後の表示範囲の要求も通す。ほかの命令は引き続き保留する。
+      sessionStorage.setItem('bt-hold', (sessionStorage.getItem('bt-hold') ?? '').split(',').filter(key => key !== name).join(','));
       const rest = [];
       for (const h of window.__held) { if (h.key === name) send.call(h.ws, h.data); else rest.push(h); }
       window.__held = rest;
@@ -47,9 +49,8 @@ async (page, { url = 'http://127.0.0.1:7496/?token=mobile-boot-test' } = {}) => 
             try {
               const m = JSON.parse(e.data);
               if (m.kind === 'response' && listIds.has(m.id) && m.ok) {
-                const list = Array.isArray(m.result) ? m.result : m.result.sessions;
-                const kept = list.filter((s) => s.id !== drop);
-                if (Array.isArray(m.result)) m.result = kept; else m.result.sessions = kept;
+                m.result.rows = m.result.rows.filter(s => s.id !== drop);
+                if (m.result.order) m.result.order = m.result.order.filter(id => id !== drop);
                 return fn.call(this, new MessageEvent('message', { data: JSON.stringify(m) }));
               }
             } catch {}

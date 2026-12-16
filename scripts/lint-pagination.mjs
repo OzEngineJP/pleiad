@@ -19,7 +19,7 @@ export function missing({ id, risk, input, output, paging }) {
   if (result?.type !== 'array' && !Object.values(fields).some(field => unwrap(field)?.type === 'array')
     && !/\.(list|search|threads)/i.test(id)) return [];
   const args = unwrap(input)?.shape ?? {};
-  const limit = unwrap(args.limit);
+  const limit = unwrap(args.limit ?? args.perChannel);
   const errors = [];
   if (limit?.type !== 'number' || !limit.isInt || !(limit.minValue >= 1) || !(limit.maxValue < Number.MAX_SAFE_INTEGER)) errors.push('limit');
   const position = field => ['string', 'number'].includes(unwrap(field)?.type);
@@ -40,6 +40,8 @@ export function screen(file, source) {
       if (['agentTasks', 'listSessions', 'listMessages', 'loadSession'].includes(op)
         && (args ? ts.isObjectLiteralExpression(args) : /request|command|cmd|invoke/i.test(node.expression.getText(tree)))
         && !args?.properties.some(p => ['limit', 'window', 'taskIds', 'tail', 'older'].includes(p.name?.text)
+          || (op === 'agentTasks' && p.name?.text === 'page' && ts.isPropertyAssignment(p)
+            && ts.isObjectLiteralExpression(p.initializer) && p.initializer.properties.some(field => field.name?.text === 'size'))
           || (op === 'loadSession' && (ts.isSpreadAssignment(p) || p.name?.text === 'conversationCost')))) {
         found.push(file + ' ' + op + ' limit');
       }

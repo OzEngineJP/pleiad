@@ -88,7 +88,7 @@ import { createControlBridge, CONTROL_MCP_PATH, controlInstructions } from './op
 import { createOpsHttp, OPS_PATH } from './ops/surfaces/http.mjs';
 import { writeControlFile, removeControlFile } from './control-file.mjs';
 import { addCliToPath, mcpSetup } from './cli-launcher.mjs';
-import { parentIdOf, ROOTS_DEFAULT, ROOTS_MAX, ROOT_TEXT_MAX, SENT_DEFAULT, SENT_MAX, SENT_TEXT_MAX } from './ops/sessions.mjs';
+import { sidebarPage, parentIdOf, ROOTS_DEFAULT, ROOTS_MAX, ROOT_TEXT_MAX, SENT_DEFAULT, SENT_MAX, SENT_TEXT_MAX } from './ops/sessions.mjs';
 import * as store from "./store.mjs";
 import * as history from "./history.mjs";
 import { createSuggestionJobs, suggestionGist, suggestionPrompt, suggestionSchema } from './prompt-suggestions.mjs';
@@ -99,8 +99,8 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
-  validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase,
+  validContextLimit, turnCompactLimit, usesTokenThreshold, botRebuildTokens, botContextLimit, BOT_CONTEXT_LIMIT_DEFAULT } from './compaction-settings.mjs';
 import { PLUS_BACKEND_ID, agentOf, agentShortName, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
@@ -166,6 +166,7 @@ import { createMemberChannelFeed } from './remote/member-channel-events.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { canAnswerCard, cardRequesterUid, createCardRoster } from './approval-answerers.mjs';
 import { createPlusSession } from './plus/session.mjs';
+import { createPlusReachWatch } from './plus/reach-watch.mjs';
 import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { createPlusProfile } from './plus/profile.mjs';
 import { createOrgRoles, orgRosterReader } from './plus/org-roles.mjs';
@@ -3968,6 +3969,13 @@ function relearnWorkspaceKind() {
 plusSession.onChange(({ type }) => {
   if (type === 'signedIn' || type === 'account' || type === 'config') relearnWorkspaceKind();
 });
+// 起動の直後に読んだ workspaceHosts は、サインイン前・Plus に届く前だと Plus のホストの無い答え（空・失敗）になる。
+// 画面は個人のワークスペースでは読み直さないので、Plus に届くようになった（サインイン・アカウントを読めた・届かなかった後に届いた）
+// そのときに 1 回、一覧の取り直しを送る（relearnWorkspaceKind の組織の種類の覚え直しとは別。個人のままでも要る）
+const plusReached = createPlusReachWatch();
+plusSession.onChange(({ status }) => {
+  if (plusReached(status)) emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
+});
 // 起動の直後の覚え直し。会話を作るときだけ、これが済むのを待つ（最長 WORKSPACE_KIND_WAIT_MS・この起動で 1 回だけ）
 const WORKSPACE_KIND_WAIT_MS = 3000;
 let kindBootSettled = false;
@@ -6251,11 +6259,12 @@ function effectiveCompaction(prefs) {
 }
 
 /**
- * 会話の「ここまで育ったら区切る」線（トークン）。bot は選んだ線 − 5 万（選んでいなければ設定の 15 万。既定の線 20 万と同じ）、
+ * 会話の「ここまで育ったら区切る」線（トークン）。bot（ルーティンを含む）は、モデルの長さで丸めた線 − 5 万（選んでいなければ既定の線 25 万 → 1M のモデルなら 20 万）。
+ * モデルの長さは測った窓（meta.contextWindow.windowTokens。まだ測っていなければ不明 = 丸めない）。
  * ほかの会話は設定の値（選んだ線は CLI の自動圧縮だけに渡し、放置の圧縮の線は変えない）
  */
 function compactionMinTokens(meta) {
-  return meta?.bot ? botRebuildTokens(compactionSettings, meta.contextLimit) : compactionSettings.minTokens;
+  return meta?.bot ? botRebuildTokens(meta.contextLimit, meta.contextWindow?.windowTokens) : compactionSettings.minTokens;
 }
 
 /** この PC で効く自動圧縮の設定を入れ替える。save があれば、入れ替えてから保存し、失敗したら元に戻す */
@@ -6760,10 +6769,10 @@ const opsApp = {
     };
   },
   // 入力欄の ↑ の呼び出し（sessions.sentMessages）: bot の会話・委譲の子を除いた会話の送信済みのメッセージ。指定の会話の分を先に
-  sentMessages: async ({ sessionId, shell = false, limit = SENT_DEFAULT } = {}, workspaceId = undefined) => {
+  sentMessages: async ({ sessionId, shell = false, limit = SENT_DEFAULT, offset = 0 } = {}, workspaceId = undefined) => {
     const rows = (await sessionList({ limit: 500, track: false, workspaceId })).filter((r) => !r.bot && !r.delegation && (!r.unsent || r.id === sessionId));
-    const items = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), textMax: SENT_TEXT_MAX });
-    return { items };
+    const { items, nextOffset } = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), offset, textMax: SENT_TEXT_MAX });
+    return { items, nextOffset };
   },
   status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count,
     userIdleMs: lastUserActiveAt === null ? null : Math.max(0, Math.floor(Date.now() - lastUserActiveAt)) }),
@@ -10137,7 +10146,18 @@ function announcePermissionSettled({ id, payload, answer, via = null, answeredBy
   botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId }, 'settled');
 }
 
-function screenWork({ permissions, ...work }) { return work; }
+function screenWork({ permissions, ...work }) {
+  // 脇の印に必要な所属だけを、画面に届ける作業に添える。会話やスレッドの一覧は読まない。
+  const withChannel = (row, id) => {
+    const bot = id && store.peek(id)?.bot;
+    return isChannelThreadConversation(bot) ? { ...row, workChannelId: bot.channelId, workThreadId: bot.threadId } : row;
+  };
+  return { ...work,
+    turns: work.turns.map(row => withChannel(row, row.sessionId)),
+    background: work.background.map(row => withChannel(row, row.sessionId)),
+    tasks: work.tasks.map(row => withChannel(row, row.parentSessionId)),
+  };
+}
 
 async function runningWork() {
   // 保持役に載っているターン（子が保持役に居る。切り替えの待ちの表示が使う。desktop/switch.cjs）
@@ -12881,9 +12901,14 @@ async function beginTurn(ctx) {
   // 実行の予算（Issue #583。core/execution-budget.mjs）。このターンの始めの 1 行と、道具の結果の末尾の経過の 1 行の元。
   // 圧縮のターンには付けない。ターンごとに変わる値なので system prompt には入れず、ターンの始めの notes に入れる
   if (!hooks.compact) {
+    // bot・ルーティンの行は、CLI へ渡す窓（compactLimit。Claude は線 + 33,000）ではなく、利用者に見える線（安全網の位置）と組み立て直しの位置で書く
+    // 数はモデルの長さで丸めた後（組み立て直しの位置と同じ式）
+    const botLine = sessionMeta?.bot
+      ? { compactAt: botContextLimit(sessionMeta.contextLimit, sessionMeta.contextWindow?.windowTokens), rebuildAt: compactionMinTokens(sessionMeta) }
+      : { compactAt: compactLimit };
     turn.executionBudget = executionBudget({
       kind: sessionMeta?.bot?.routineId ? 'routine' : sessionMeta?.bot ? 'bot' : delegatedChild ? 'child' : 'conversation',
-      startedAtMs: turn.startedAtMs, compactAt: compactLimit,
+      startedAtMs: turn.startedAtMs, ...botLine,
       // 委譲の子の期限と速さは、依頼元が pleiad_delegate で渡したときだけ記録にある（無ければ期限なし・資源を使ってよい）
       deadlineAtMs: delegatedChild ? sessionMeta.delegation.deadlineAtMs : null,
       pace: delegatedChild ? sessionMeta.delegation.pace : 'free',
@@ -13017,19 +13042,19 @@ async function beginTurn(ctx) {
  * ターンの自動圧縮の設定。Claude は窓、Codex と Grok は閾値（トークン数）を受け取る。
  * 委譲の子: 閾値 = 固定の部分 + 空き（delegatedHeadroom）。固定の部分は、子自身の値 → 同じ作業場所・同じモデルの直近の子 → 直近の子 → 定数の順。
  * 使った閾値と内訳をタスクの記録（compaction）に残す。新しい会話の最初の返答が出す contextBase を覚えるため、ターンに作業場所とモデルを付ける（makeEmit）。
- * bot: 閾値 = minTokens + 5 万（botCompactPlan。ターンの途中で育ちすぎたときの安全網）
+ * bot: 線（選んでいなければ BOT_CONTEXT_LIMIT_DEFAULT = 組み立て直しの位置 + 5 万。ターンの途中で育ちすぎたときの安全網）を、選んだ線と同じ経路で渡す
  */
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
   const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
-  const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : null;
+  // bot は線を選んでいなくても既定の線（25 万）を、選んだ線と同じ経路に通す
+  const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : meta.bot ? BOT_CONTEXT_LIMIT_DEFAULT : null;
   const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
-  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。
-  // 線を選んだ bot の CLI の線は「選んだ線」そのもの（chosen）。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。
-  // 安全網の式（minTokens + 5 万）に通すと、7 万の床のせいで 70k・100k を選んでも 153k になる。自動圧縮が全体でオフなら付けないのは今までどおり
+  // bot は固定の部分を測らない。CLI の線は bot の線（選んでいなければ既定の 25 万）そのもので、選んだ線と同じ経路（turnCompactLimit → contextLimitWindow）で
+  // モデルの長さに丸める。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。自動圧縮が全体でオフなら付けない
   if (!meta.delegation) {
-    if (meta.bot) return line ? (compactionSettings.enabled ? chosen : null) : limitOf(botCompactPlan(compactionSettings, process.env, backend));
+    if (meta.bot) return compactionSettings.enabled ? chosen : null;
     return chosen;
   }
   turn.contextBaseKey = { cwd, model: model || '' };
@@ -15179,7 +15204,7 @@ wss.on("connection", (ws, req) => {
           const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
           if (!tenant) return reply(false, t('plus.notSignedIn'));
           const query = new URLSearchParams();
-          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before']) {
+          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
             if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
           }
           const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;
@@ -15352,7 +15377,7 @@ wss.on("connection", (ws, req) => {
           // window・keep は、画面が一覧を開いていない間に頼む小さい一覧の指定（core/session-list-window.mjs。delta のときだけ効く）。
           // 古い画面は付けないので全部を返す
           // listed は一覧を開いている画面の頼み。脇の一覧に出ない委譲された子を、keep の家族のほかは外す（同じ所）
-          const { delta, since, externalLimit, automated, window: windowSize, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          const { delta, since, externalLimit, automated, window: windowSize, paged, recentOnly, cursor, keep, listed, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           const shown = {
             externalLimit: Number.isInteger(externalLimit) && externalLimit > 0 ? Math.min(externalLimit, EXTERNAL_LIMIT_MAX) : 0,
             automated: automated === true,
@@ -15362,6 +15387,12 @@ wss.on("connection", (ws, req) => {
               // 差分の印（since）の無い頼み = 画面の最初の一覧。外の会話の読み足しは待たない（sessionList の externalWait）
               const listArgs = { ...shown, externalWait: since !== undefined };
               const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
+              if (delta === true && paged === true && Number.isInteger(windowSize) && windowSize > 0) {
+                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep, recentOnly: recentOnly === true });
+                const shownRows = page.rows.map(sessionListPresentation);
+                const data = listDeltas.reply(ws, shownRows, { since });
+                return { ...data, next: page.next, loaded: page.loaded, unread: page.unread };
+              }
               const slim = rows.map(sessionListPresentation);
               return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep, listed: listed === true }), { since }) : slim;
             } } }),
@@ -15586,7 +15617,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.resume', args);
 
         case 'agentTasks':
-          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline });
+          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline, page: args?.page });
         case 'agentTaskInstructions':
           return await viaOp('delegation.instructions', args);
         case 'cancelAgentTask':

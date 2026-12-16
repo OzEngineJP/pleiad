@@ -96,7 +96,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
 
 export function paintSidebar({
   side, frame, t, reads, rows, statuses, sessions, threadIndex, sessionsLoaded, threadsLoaded, stopped = false, stoppedRetry = null, draft = null, freshCloud = false,
-  currentId, currentHostId, route, address, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
+  currentId, currentHostId, route, address, work, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
   backendLabels, pendingRows, pendingStatuses, schedules, external = null,
 }) {
   const projection = sidebarRows({ sessions, threadIndex, runningIds, waitingIds, answerWaitIds, bgWaiting }, rows, row => reads.hasUnread(row));
@@ -114,12 +114,21 @@ export function paintSidebar({
     side.skeleton();
     return;
   }
+  // ターンと裏の作業が重なっても、同じ会話の印は一度だけ数える。
+  const channelWork = new Map();
+  function addWork(row, id) {
+    if (row.workChannelId) channelWork.set(id, { id, thread: { channelId: row.workChannelId, threadId: row.workThreadId } });
+  }
+  for (const row of work?.turns ?? []) addWork(row, row.sessionId);
+  for (const row of work?.background ?? []) addWork(row, row.sessionId);
+  for (const row of work?.tasks ?? []) addWork(row, row.parentSessionId);
   side.render(listed, {
+    channelWork: [...channelWork.values()],
     stoppedRetry, statuses, currentId: selected ?? null, currentHostId: currentHostId ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
     chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !stopped && !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft, freshCloud, backendLabels, pendingRows, pendingStatuses, schedules,
-    externalMore: external?.more ?? false, externalLoading: external?.loading ?? false,
+    unreadCount: external?.unread ?? 0, moreRows: external?.moreRows ?? false, externalMore: external?.more ?? false, externalLoading: external?.loading ?? false,
   });
 }

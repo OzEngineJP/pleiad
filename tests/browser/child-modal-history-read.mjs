@@ -6,7 +6,7 @@
 //      先に適用され、出来事が後ろに続く（順序が逆にならない）。ターンが終わった印は、読み直しをもう 1 回走らせる
 //   3. 画面の外の行は描かない: モーダルの子の本文の .mw に、主の #thread と同じ content-visibility:auto が掛かる（実寸が決まる .height-ready まで）。
 //      実寸の確定（createHeightSettler）がモーダルでも働いて .height-ready が付くこと、読み取り専用の .bg-thread には掛からないことも見る
-//   4. 目次を開くと、手前の履歴を全部読み足す（主の目次の onOpen: loadAllOlder と同じ）
+//   4. 目次だけでは古い本文を読まず、検索で最初の返答へ直接移る。
 // 実行: node tests/browser/child-modal-history-read.mjs
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空いている別ポート）だけと話す。待ちは状態を待つ（上限つき）。固定の待ちは使わない。
 import assert from 'node:assert/strict';
@@ -101,7 +101,7 @@ try {
   // ---------------------------------------------------------------- 開く: 窓を bulk つきで頼む（差分ではない）
   await openChildModal(rig, parent, child.taskId);
   await waitUntil(async () => (await text()).includes('履歴 129:'), 'the modal shows the tail of the history', 30_000, 100);
-  const opened = forChild().at(-1);
+  const opened = forChild().find(f => !f.args.older && f.args.tail);
   assert.ok(opened, 'the modal asked the server for the child history');
   assert.equal(opened.bulk, true, 'the open request allows a bulk reply');
   assert.equal(opened.args.from, undefined, 'the first read is not a differential one');
@@ -186,13 +186,19 @@ try {
   assert.equal(new Set(keys2).size, keys2.length, 'no row is drawn twice after the replay');
   console.log('PASS: a late /bulk/ reply is applied before the events that came while it was held (order kept, nothing doubled)');
 
-  // ---------------------------------------------------------------- 4. 目次を開くと手前を全部読み足す
+  // 4. 目次の抜粋から古い返答へ飛ぶ。
   assert.ok(!(await text()).includes('履歴 0:'), 'the oldest message is still not read before the table of contents opens');
   await waitUntil(() => body(() => !document.getElementById('workTocEntry').hidden), 'the table of contents button is shown', 15_000, 100);
   await body(() => document.getElementById('workTocEntry').click());
-  await waitUntil(async () => (await text()).includes('履歴 0:'), 'opening the table of contents reads all the older history', 60_000, 100);
+  await page.locator('.toc-scope[data-scope="answer"]:visible').click();
+  const result = page.locator('.toc-row:visible').filter({ hasText: '履歴 0:' });
+  await result.waitFor();
+  assert.equal(await count('履歴 0:'), 0, 'the excerpt does not load the oldest message');
+  await result.click();
+  await waitUntil(async () => (await text()).includes('履歴 0:'), 'the table of contents jumps to the oldest response', 60_000, 100);
   assert.equal(await count('履歴 0:'), 1, 'the oldest message is drawn once');
-  console.log('PASS: opening the table of contents reads all the older history (like the main screen)');
+  assert.equal(await count(lastB), 0, 'the jump does not include the rest of the conversation');
+  console.log('PASS: the table of contents jumps directly to the oldest response');
 
   await closeChildModal(rig).catch(() => {});
   assert.deepEqual(rig.pageErrors, [], 'no page errors');

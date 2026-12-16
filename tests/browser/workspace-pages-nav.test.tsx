@@ -54,6 +54,7 @@ test('the page search window finds a page by typing, moves with the arrow keys a
   expect(hit.getAttribute('aria-selected')).toBe('true');
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(open).toHaveBeenCalledWith(['b']);
+  expect(store.getState().focusTitle).toBe('b');
   expect(onClose).toHaveBeenCalled();
 });
 
@@ -108,6 +109,42 @@ test('the trash list reads the deleted pages and restores one from its row', asy
   fireEvent.click(within(entry).getByRole('button', { name: 'workspacePages.pages.restore' }));
   await waitFor(() => expect(request).toHaveBeenCalledWith('restorePage', { deletionId: 'del-1' }));
   await waitFor(() => expect(screen.queryByText('古いメモ')).toBeNull());
+});
+
+test('when the organization trash cannot be read, the PC list stays and only that place gets one line', async () => {
+  const { store, request } = host();
+  request.mockImplementation(async (operation: string, input: Record<string, unknown> = {}) => {
+    if (operation === 'capabilities') return {};
+    if (operation === 'listPages') return [page('a', '企画')];
+    if (operation === 'listTrash') {
+      if (input.place === 'plus') throw new Error('unsupported');
+      return [{ deletionId: 'del-pc', pageId: 'z', title: '古いメモ', kind: 'page', parentId: null, position: 0, pageIds: ['z'], deletedAt: '2026-01-01' }];
+    }
+    throw new Error(`unexpected ${operation}`);
+  });
+  render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} />);
+  await act(async () => { await store.loadTree(); });
+  act(() => store.setState({ placeStates: { pc: true, plus: 'ready' } }));
+  fireEvent.click(screen.getByRole('button', { name: 'workspacePages.trash.title' }));
+  expect(await screen.findByText('古いメモ')).toBeTruthy();
+  const lines = await screen.findAllByRole('status');
+  expect(lines.some(line => line.textContent?.startsWith('workspacePages.trash.placeLoadFailed'))).toBe(true);
+  expect(screen.queryByText('workspacePages.trash.loadFailed')).toBeNull();
+});
+
+test('choosing a hit inside the body goes to that paragraph and leaves the title alone; a title hit focuses the title', async () => {
+  const { store, request } = host();
+  await store.loadTree();
+  const open = vi.fn();
+  request.mockImplementation(async (operation: string) => operation === 'search'
+    ? [{ pageId: 'b', blockId: 'blk-1', title: '議事録', text: '段落の文', source: 'body' }] : []);
+  render(<SearchPalette store={store} open={open} onClose={() => {}} />);
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input, { target: { value: '段' } });
+  await screen.findByRole('option');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(open).toHaveBeenCalledWith(['b', 'blk-1']);
+  expect(store.getState().focusTitle).toBeUndefined();
 });
 
 test('a page link is the Plus app address with the workspace for a Plus page, and this window address for a page on this PC', () => {

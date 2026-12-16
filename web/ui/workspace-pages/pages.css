@@ -348,7 +348,7 @@
 
 /* ページの場所（パンくず）。今のページは押せず、長い途中は「…」に畳む */
 .wp-crumbs{flex:1;display:flex;align-items:center;min-width:0;margin-inline-end:auto;gap:var(--sp-1);color:var(--ink-weak);font-size:var(--fs-ui)}
-.wp-crumb{display:inline-flex;align-items:center;min-width:0;max-width:15em;min-height:var(--hit);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
+.wp-crumb{display:inline-flex;align-items:center;gap:var(--sp-1);min-width:0;max-width:15em;min-height:var(--hit);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
 button.wp-crumb{color:var(--ink)}
 .wp-crumb[aria-current="page"]{color:var(--ink-strong);font-weight:600}
 .wp-crumb-home{flex:none}
@@ -370,7 +370,7 @@ button.wp-crumb{color:var(--ink)}
 .wp-danger-link{color:var(--ink-danger)}
 
 /* ページを探す窓（Ctrl+K / Ctrl+P） */
-.wp-search-pop{width:min(560px,calc(100vw - 2 * var(--sp-3)));padding:var(--sp-2);border-radius:var(--r-l);background:var(--surface-paper);box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow);translate:-50% 0}
+.wp-search-pop{width:min(560px,calc(100vw - 2 * var(--sp-3)));padding:var(--sp-2);border-radius:var(--r-l);background:var(--surface-paper);box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow)}
 .wp-search-pop-input{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-2);border-radius:var(--r-m);background:var(--surface-1)}
 .wp-search-pop-input input{flex:1;min-width:0;border:0;padding:var(--sp-2) 0;background:transparent;outline:none}
 .wp-search-pop-results{display:grid;max-height:min(420px,60dvh);overflow:auto;padding-top:var(--sp-2)}

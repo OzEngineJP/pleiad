@@ -250,8 +250,8 @@ export function createHostSessionSearch({
       return deleted.has(id) ? null : result;
     },
     async sentMessages(input) {
-      const items = await read('sentMessages', [input], []);
-      return items.filter(item => !deleted.has(item.sessionId));
+      const result = await read('sentMessages', [input], { items: [], nextOffset: null });
+      return { ...result, items: (result.items ?? []).filter(item => !deleted.has(item.sessionId)) };
     },
     remove(id) {
       if (!id || stopped) return;

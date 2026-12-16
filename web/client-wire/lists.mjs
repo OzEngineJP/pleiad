@@ -115,6 +115,7 @@ export function wireLists() {
   app.clientSessionList = createClientSessionList({
     listWindow: {
       active: () => !app.listVisible?.(),
+      pageSize: () => Math.max(1, Math.ceil((app.$('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2),
       keep: () => localListKeep([
         app.state.current,
         { id: app.initialNativeAddress?.sessionId, hostId: app.initialNativeAddress?.hostId ?? null },
@@ -147,7 +148,8 @@ export function wireLists() {
     // 端末に残っている保存前の下書き（更新・再起動の前に送れなかった分）も、つながったホストへ送り直す
     void app.drafts.flush();
     const wanted = app.mobileNotify.takeOpenTarget();
-    app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? null : wanted?.hostId);
+    // ホスト指定のない通知は手元の会話。初回の一覧が届くまでルーターは子の宛先を知らない。
+    app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId, typeof wanted === 'string' ? ownHostIdOrNull() : wanted?.hostId);
     return wanted;
   };
 
@@ -178,7 +180,8 @@ export function wireLists() {
   app.notificationNavigationController = mountNotificationNavigation({
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     transport: app.transport, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
-    ensureListRows: ids => app.ensureListRows(ids),
+    // 通知の移動で行を補うのは手元の会話だけ（ほかのホストは notifications.mjs で除外済み）。
+    ensureListRows: ids => app.ensureListRows(ids, ownHostIdOrNull()),
   });
   ({ notificationNavigation: app.notificationNavigation } = app.notificationNavigationController);
 
@@ -193,8 +196,16 @@ export function wireLists() {
   // 自分のホストの口。自分の ID は接続の hello で分かるので、分かった時点で口を張って状態を追う
   let local = null;
   let lastState;
+  // 止まっている間の一覧は、起こさずに読める仮の答え（agents.list は Pleiad エージェント 1 つ）。
+  // 起きたら、手元に残した仮の一覧をホストの本物の答えに替える（一覧は 1 度読んだら読み直さないので、ここで読み直す）
+  let stoppedBackends = false;
   const syncLocal = state => {
     if (state === lastState) return;
+    if (local.canReadStopped) stoppedBackends = true;
+    else if (stoppedBackends && state === 'ready') {
+      stoppedBackends = false;
+      void app.reloadBackends({ replace: true });
+    }
     if (hostAccessLost(state) || local.canReadStopped || lastState === 'cloud-stopped') {
       app.sessionList.invalidate();
     }

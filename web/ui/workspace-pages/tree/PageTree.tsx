@@ -96,7 +96,8 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [trash, setTrash] = useState<TrashEntry[] | null>(null);
-  const [trashError, setTrashError] = useState(false);
+  // 読めなかった保存先（組織のページだけが読めないとき、この PC の一覧は出したまま、その所だけ 1 行で知らせる）
+  const [trashFailed, setTrashFailed] = useState<(Place | undefined)[]>([]);
   const [purging, setPurging] = useState<TrashEntry | null>(null);
   const [drop, setDrop] = useState<Drop>();
   const [guide, setGuide] = useState(false);
@@ -240,12 +241,11 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
     }).catch(() => {});
   }
   function loadTrash() {
-    setTrashError(false);
+    setTrashFailed([]);
     void Promise.allSettled(trashPlaces.map(place => store.listTrash(place).then(entries =>
       entries.map(entry => ({ ...entry, ...(place && { place }) }))))).then(answers => {
-      const entries = answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : []);
-      if (entries.length || answers.some(answer => answer.status === 'fulfilled')) setTrash(entries);
-      else setTrashError(true);
+      setTrash(answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : []));
+      setTrashFailed(trashPlaces.filter((_, index) => answers[index].status === 'rejected'));
     });
   }
   function restoreTrash(entry: TrashEntry) {
@@ -378,15 +378,19 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
         if (next) loadTrash();
       }}><span className="wp-tree-leaf"><Icon name="trash" /></span><span className="wp-tree-open-label">{t('workspacePages.trash.title')}</span></Button>
       {trashOpen && <div className="wp-trash-list" role="group" aria-label={t('workspacePages.trash.title')}>
-        {trashError ? <p>{t('workspacePages.trash.loadFailed')}</p> : trash === null ? <p>{t('workspacePages.actions.loading')}</p>
-          : trash.length ? trash.map(entry => <div className="wp-trash-item" key={entry.deletionId}>
+        {trash === null ? <p>{t('workspacePages.actions.loading')}</p> : <>
+          {trash.map(entry => <div className="wp-trash-item" key={entry.deletionId}>
             <div className="wp-trash-name"><Icon name={entry.kind === 'database' ? 'table' : 'page'} />
               <span>{pageName(entry)}</span><small>{trashPath(entry)}{entry.pageIds.length > 1 ? ` · ${t('workspacePages.trash.withChildren', { count: entry.pageIds.length - 1 })}` : ''}</small></div>
             <div className="wp-trash-actions">
               <Button type="button" onClick={() => restoreTrash(entry)}>{t('workspacePages.pages.restore')}</Button>
               <Button type="button" className="wp-danger-link" onClick={() => setPurging(entry)}>{t('workspacePages.actions.deletePermanently')}</Button>
             </div>
-          </div>) : <p>{t('workspacePages.trash.empty')}</p>}
+          </div>)}
+          {trashFailed.map(place => <p key={place ?? 'all'} role="status">{place
+            ? t('workspacePages.trash.placeLoadFailed', { place: placeName(place) }) : t('workspacePages.trash.loadFailed')}</p>)}
+          {!trash.length && !trashFailed.length && <p>{t('workspacePages.trash.empty')}</p>}
+        </>}
       </div>}
     </div>
     {menu && <PageMenu state={menu} onClose={() => setMenu(null)}

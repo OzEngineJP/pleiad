@@ -1,6 +1,7 @@
 // 戻る・進む・履歴の記録。場所の列はブラウザーのハッシュの履歴（pushState/popstate）を使い、
 // 一覧に出す最近の場所だけこの端末の localStorage に覚える。
 // 画面の部品（‹ › と履歴の一覧）は web/ui/frame/NavHistory.tsx が、この記録の状態から描く
+import { panes } from './history-page.mjs';
 import { remoteBridge } from './shell-bridge.mjs';
 import { t } from './i18n.mjs';
 import { frameHash, readFrameRoute } from './frame-routes.mjs';
@@ -54,6 +55,8 @@ function captureScrollPositions(parts) {
     const node = parts?.[name];
     if (node) read[name] = node.scrollTop;
   }
+  const anchor = panes.get(parts?.chat)?.position();
+  if (anchor) { read.anchor = anchor; delete read.chat; }
   return read;
 }
 
@@ -275,6 +278,7 @@ export function createFrameNavHistory({ plusBrowser, describeRoute, navigate, de
   paint();
 
   return {
+    position: route => scrollMemory.get(routeKey(route))?.anchor,
     canBack, canForward, notePopstate, writeHash, noteRoute, captureScroll, restoreScroll,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getSnapshot: () => snapshot,

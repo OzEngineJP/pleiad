@@ -1,8 +1,8 @@
 // ページの削除（確認なし・すぐ「元に戻す」の知らせ）を、実ホスト＋ビルドした画面で確かめる。
 // 一覧の「…」・右クリック・見出しの「…」、開いているページを消したときの行き先（親→次のページ→空の画面）、
-// 元に戻す、親の本文に残る子ページのリンク、データベースのページ、スマホ幅。
+// 元に戻す、親の本文の子ページのリンク（消すと本文から消え、戻すと同じ位置に戻る）、データベースのページ、スマホ幅。
 // データベースの行も同じ（表の行の右クリック・「…」・開いた行の「…」→ 削除 → 元に戻す）。ゲスト（作る・消す権限なし）には出さない。
-// PLEIAD_TEST_DELETE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+// PLEIAD_TEST_DELETE_SHOTS=<dir> を付けると、1280・800・360 × ライト・ダークの画像を書き出す。
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
@@ -67,7 +67,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   if (shots) await fs.mkdir(shots, { recursive: true });
 
-  for (const width of [1280, 360]) for (const theme of shots ? ['light', 'dark'] : ['light']) {
+  for (const width of (process.env.PLEIAD_TEST_WIDTHS ?? '1280,800,360').split(',').map(Number)) for (const theme of shots ? ['light', 'dark'] : ['light']) {
     const started = await start(`${width}-${theme}`);
     const { fixture, plus } = started;
     server = started.server;
@@ -131,12 +131,12 @@ try {
       await showList();
       const weekly = row('週次の振り返り');
       const more = weekly.getByRole('button', { name: '週次の振り返りの操作' });
-      if (width === 1280) await weekly.hover();
+      if (width !== 360) await weekly.hover();
       assert.equal(await more.getAttribute('aria-haspopup'), 'menu');
       await more.click();
       const menu = page.getByRole('menu', { name: 'ページの操作' });
       await menu.waitFor();
-      await shot('delete-menu', width === 1280);
+      await shot('delete-menu', width !== 360);
       await menu.getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       await gone('週次の振り返り');
       await toast.waitFor();
@@ -150,11 +150,11 @@ try {
       await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === '「週次の振り返り」を元に戻しました');
       assert.equal(await undo.count(), 0);
 
-      // 2. 開いているページ（親の本文からリンクされた子ページ）を、右クリックのメニューから消す。画面は動かず、上に帯が出る（知らせは出ない）
+      // 2. 開いているページ（親の本文からリンクされた子ページ）を、右クリックのメニューから消す。画面は動かず、上に帯が出る（知らせは出ない）。親の本文からはブロックが消え、元に戻すと同じ位置に戻る
       await goto(`#pleiad/pages/${fixture.child}`);
       await titleIs('議事録');
       await showList();
-      if (width === 1280) {
+      if (width !== 360) {
         await row('議事録').click({ button: 'right' });
         await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       } else {
@@ -167,9 +167,23 @@ try {
       assert.equal(await page.evaluate(() => location.hash), `#pleiad/pages/${fixture.child}`);
       assert.equal(await page.locator('.file-toast-text', { hasText: '議事録' }).count(), 0);   // 開いているページには知らせを出さない
       assert.equal(await banner.getByRole('button', { name: '元に戻す' }).count(), 1);
+      // ごみ箱に入った子ページのブロックは、親の本文から消える（リンクもカードも残らない）
+      await goto(`#pleiad/pages/${fixture.top}`);
+      await titleIs('公開準備');
+      await page.waitForFunction(() => document.querySelectorAll('.wp-page-link').length === 0);
+      assert.equal(await page.locator('.wp-hidden[data-hidden-reference=page]').count(), 0);
+      await goto(`#pleiad/pages/${fixture.child}`);
+      await banner.waitFor();
       await hideList();
       await banner.getByRole('button', { name: '元に戻す' }).click();
       await banner.waitFor({ state: 'detached' });
+      // 親の本文には、同じ位置（段落の次）にリンクが戻る
+      await goto(`#pleiad/pages/${fixture.top}`);
+      await titleIs('公開準備');
+      await page.locator('.wp-block .wp-page-link', { hasText: '議事録' }).waitFor();
+      assert.equal(await page.locator('.wp-page-link').count(), 1);
+      assert.deepEqual(await page.locator('.wp-block').evaluateAll(blocks => blocks.map(block => block.querySelector('.wp-page-link') ? 'link' : 'text')), ['text', 'link']);
+      await goto(`#pleiad/pages/${fixture.child}`);
       await titleIs('議事録');
 
       // 3. 見出しの「…」から消す。同じページに留まり帯が出る。ゴミ箱の一覧からも戻せる
@@ -213,6 +227,18 @@ try {
       await goto(`#pleiad/pages/${fixture.weekly}`);
       await titleIs('週次の振り返り');
 
+      // 3c. 読み込み中: ホストの答えを遅らせて読み直す。ツリーは場所の見出しを残して骨組み、本文は題・題の下の行・決まった帯（光は共通）
+      if (shots) {
+        await page.route('**/workspace-data/**', async route => { await new Promise(done => setTimeout(done, 3000)); await route.continue().catch(() => {}); });
+        await page.reload();
+        await page.locator('.wp-loading').waitFor();
+        await page.waitForTimeout(500);
+        await showList();
+        await shot('page-loading');
+        await page.unroute('**/workspace-data/**');
+        await titleIs('週次の振り返り');
+      }
+
       // 3b. データベースの行を消す（表の行の右クリック・「…」・開いた行の「…」）。確認は出ず、知らせに「元に戻す」が付く。
       //     画面（データベースのページ）は動かない。開いている行を消すと、行の画面が閉じてデータベースに戻る
       await goto(`#pleiad/pages/${fixture.database}`);
@@ -229,19 +255,19 @@ try {
       // 見出しの印と行名は、同じ左端・同じ余白に並ぶ。
       const headingLeft = await db.getByRole('columnheader', { name: '案件名', exact: true }).locator('.workspace-db-column').evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
       // PC の「開く」は行名の横の別ボタン。タッチ画面では行名自体がボタンになる。
-      const title = width === 1280
+      const title = width !== 360
         ? db.locator('.workspace-db-title-cell input[value="ヘルプの更新"]')
         : dbRow('ヘルプの更新');
-      assert.equal(width === 1280 ? await title.inputValue() : await title.textContent(), 'ヘルプの更新');
+      assert.equal(width !== 360 ? await title.inputValue() : await title.textContent(), 'ヘルプの更新');
       const cellLeft = await title.evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
       assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading content starts at ${headingLeft}, row text at ${cellLeft}`);
 
       // 右クリック（広い画面）か「…」（狭い画面）→ 削除 → 知らせ → 元に戻す
-      if (width === 1280) await dbRow('ヘルプの更新').click({ button: 'right' });
+      if (width !== 360) await dbRow('ヘルプの更新').click({ button: 'right' });
       else await rowMore('ヘルプの更新').click();
       await rowMenu().waitFor();
       assert.deepEqual(await rowMenu().getByRole('menuitem').allTextContents(), ['ゴミ箱に移動']);
-      await shot('delete-row-menu', width === 1280);
+      await shot('delete-row-menu', width !== 360);
       await rowMenu().getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       await dbRow('ヘルプの更新').waitFor({ state: 'detached' });
       await toast.waitFor();
@@ -257,12 +283,12 @@ try {
       await shot('delete-row-undone');
 
       // 行の「…」（広い画面では行に乗せると出る）
-      if (width === 1280) await dbRow('オンボーディング改善').hover();
+      if (width !== 360) await dbRow('オンボーディング改善').hover();
       assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-haspopup'), 'menu');
       await rowMore('オンボーディング改善').click();
       await rowMenu().waitFor();
       assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-expanded'), 'true');
-      await shot('delete-row-more-menu', width === 1280);
+      await shot('delete-row-more-menu', width !== 360);
       await rowMenu().getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
       await dbRow('オンボーディング改善').waitFor({ state: 'detached' });
       await noticeIs('「オンボーディング改善」をゴミ箱に移しました');
@@ -341,7 +367,7 @@ try {
       await dbRow('ヘルプの更新').waitFor();
       assert.equal(await db.locator('.workspace-db-row-more').count(), 0);
       assert.equal(await db.getByRole('button', { name: /^(ヘルプの更新|オンボーディング改善|公開チェック)の操作$/ }).count(), 0);
-      if (width === 1280) {
+      if (width !== 360) {
         await dbRow('ヘルプの更新').click({ button: 'right' });
         assert.equal(await page.getByRole('menu').count(), 0);
       }

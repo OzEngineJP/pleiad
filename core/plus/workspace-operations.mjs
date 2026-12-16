@@ -7,8 +7,8 @@
 //   app.attachmentRequest(pageId, body, opts)    -> 今の範囲の、ページごとの共有の添付の口へ POST
 //   app.sharingRequest(method, path, body, opts) -> Plus の /tenants/{t}/… の口（添付の削除・ごみ箱からの復元もここから）
 // デスクトップ版の口は Plus のログイン（Bearer）、ブラウザー版の口は同じオリジンの /session/…（セッション + CSRF）。
-import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, insertBlock, isKnownBlock, makeRange, moveBlock, resolveRange, withPath }
-  from '../workspace-data/document.mjs';
+import { addChildPageBlock, applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, hasChildPageBlock, insertBlock, isKnownBlock, makeRange,
+  moveBlock, removeChildPageBlocks, resolveRange, withPath } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { propertyKinds } from '../workspace-data-core/database.mjs';
@@ -341,7 +341,38 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     return publicPage(await sameId(context, created, id));
   }
 
-  async function updatePage({ id, title, parentId, position, ifRevision }, { send, pageOf }) {
+  /**
+   * 子ページは、ツリーの 1 行であり、親の本文のブロックでもある。Plus のサーバーは本文に触れないので、動かす・消す・戻すときに、
+   * 親の本文のブロックをここで合わせる（手元のストアは、自分の中で同じことをする）。
+   * `when` が false の本文には触らない（同期もしない）。読めない・書けない親は飛ばす（ページの操作そのものは成功させる。
+   * ずれたブロックは、画面が見せず、次の保存で外す）。返すのは `change` の答え（飛ばしたら undefined）
+   */
+  async function editBody(parentId, { when, change }, { options, send }) {
+    if (!parentId) return undefined;
+    try {
+      const meta = await send('getPage', { id: parentId });
+      const { doc, sync, close } = await openPageDocument(app, meta, options);
+      try {
+        if (!when(doc)) return undefined;
+        let result;
+        doc.transact(() => {
+          if (meta.databaseViews?.length) placeDatabaseViews(doc, meta.databaseViews);
+          result = change(doc);
+        });
+        await sync.sync();
+        return result ?? true;
+      } finally { close(); }
+    } catch { return undefined; }
+  }
+  const dropChild = pageId => ({ when: doc => hasChildPageBlock(doc, pageId), change: doc => removeChildPageBlocks(doc, pageId) });
+  const placeChild = (pageId, where) => ({ when: doc => !hasChildPageBlock(doc, pageId), change: doc => addChildPageBlock(doc, pageId, where) });
+  // 消したページのブロックの元の場所（deletionId から）。元に戻すときに同じ所へ置き直す。覚えていなければ末尾
+  const dropped = new Map();
+  // 本文のブロックで見せるのは、ふつうのページだけ（行・データベース・ページの中のデータベースは見せない）
+  const shownAsBlock = page => page.kind === 'page' && !page.inline;
+
+  async function updatePage({ id, title, parentId, position, ifRevision }, context) {
+    const { send, pageOf } = context;
     let revision = ifRevision;
     const current = async () => revision ?? (await pageOf(id)).revision;
     if (title !== undefined) {
@@ -350,10 +381,41 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     }
     if (parentId !== undefined || position !== undefined) {
       const page = await pageOf(id);
-      await send('movePage', { id, parentId: parentId === undefined ? page.parentId : parentId, position: position ?? page.position,
-        ifRevision: revision ?? page.revision });
+      const to = parentId === undefined ? page.parentId : parentId;
+      await send('movePage', { id, parentId: to, position: position ?? page.position, ifRevision: revision ?? page.revision });
+      if ((page.parentId ?? null) !== (to ?? null)) {
+        await editBody(page.parentId, dropChild(id), context);
+        if (shownAsBlock(page)) await editBody(to, placeChild(id), context);
+      }
     }
     return pageOf(id);
+  }
+
+  async function deletePage({ id, ifRevision, requestId }, context) {
+    const page = await context.pageOf(id).catch(() => undefined);
+    const result = await context.send('deletePage', { id, ifRevision, ...(requestId && { requestId }) });
+    if (page?.parentId && page.kind !== 'row') {
+      const block = await editBody(page.parentId, dropChild(id), context);
+      if (block && result?.deletionId) {
+        dropped.set(result.deletionId, { pageId: id, parentId: page.parentId, ...block });
+        if (dropped.size > 200) dropped.delete(dropped.keys().next().value);
+      }
+    }
+    return result;
+  }
+
+  async function restorePage({ deletionId }, context) {
+    const result = await context.send('restorePage', { deletionId });
+    const link = dropped.get(deletionId);
+    if (link) {
+      dropped.delete(deletionId);
+      // 元の親が消えていて最上位に戻ったときは、置く先が無い
+      const restored = await context.pageOf(link.pageId).catch(() => undefined);
+      if (restored && (restored.parentId ?? null) === link.parentId) {
+        await editBody(link.parentId, placeChild(link.pageId, { at: link.index, blockId: link.blockId }), context);
+      }
+    }
+    return result;
   }
 
   // ページの中のデータベース（inline）は、Plus が本文の外の先頭（page_database_views の position 0）に置く。
@@ -515,8 +577,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     addAttachment: bound(addAttachment), deleteAttachment: bound(deleteAttachment), restoreAttachment: bound(restoreAttachment),
     pageSharing: bound((input, { options }) => pageSharing(input, options)),
     // requestId があれば、同じ要求の再送を Plus が 1 回の削除として扱う（ページの移動が、途中で止まった削除をやり直すのに使う）
-    deletePage: bound(({ id, ifRevision, requestId }, { send }) => send('deletePage', { id, ifRevision, ...(requestId && { requestId }) })),
-    restorePage: bound(({ deletionId }, { send }) => send('restorePage', { deletionId })),
+    deletePage: bound(deletePage),
+    restorePage: bound(restorePage),
     purgeTrash: bound(({ deletionId }, { send }) => send('purgeTrash', { deletionId })),
     resolveComment: bound((input, { send }) => send('resolveComment', input)),
     // 読む（書く操作と同じ組み立ての中で、コメントの本文の位置・自分の名前を直す／データベースの候補を絞る）

@@ -321,6 +321,20 @@ async function browserTests(t, legacyWorkspaceData) {
     const downloaded = await personal.run('getAttachment', { id: uploaded.id, pageId: id });
     t.ok('上げた添付を、同じ id と pageId で読み戻せる（種類は中身から Plus が決める）',
       downloaded.bytes === bytes && downloaded.mediaType === 'image/png' && downloaded.name === '図.png');
+    // 画像は同じ生成元の住所で読む（ブラウザー版の CSP は img-src 'self' で、getAttachment の bytes から作る blob: は壊れた画像になる）
+    t.ok('ブラウザー版の読み手は、添付を同じ生成元の住所で出せると画面へ知らせる', personal.reader.attachmentUrls === true);
+    const downloadsBefore = sent('attachment.download').length;
+    const { url: imageUrl } = await personal.run('attachmentUrl', { id: uploaded.id, pageId: id });
+    t.ok('attachmentUrl は Plus の添付の口（個人の範囲・ページ別）の、同じ生成元の住所を返す（Plus へは問わない）',
+      imageUrl === '/session/tenants/' + fake.state.tenantId + '/workspaces/' + fake.state.workspaceId + '/pages/' + id + '/attachments/' + uploaded.id
+      && sent('attachment.download').length === downloadsBefore);
+    const imageResponse = await send(imageUrl);
+    const imageBytes = Buffer.from(await imageResponse.arrayBuffer());
+    t.ok('その住所は、上げた PNG の中身を image/png のまま返す（画像として読める）',
+      imageResponse.status === 200 && imageResponse.headers.get('content-type') === 'image/png'
+      && imageBytes.equals(Buffer.from(bytes, 'base64')) && sent('attachment.download').length === downloadsBefore + 1);
+    t.ok('クッキーの無い取得は断る（住所を知っているだけでは読めない）',
+      (await fetch(plus.url + imageUrl)).status === 401);
     t.ok('同じ requestId の再送は同じ添付を返す',
       (await personal.run('addAttachment', { id: attachmentRequest, requestId: attachmentRequest, pageId: id, name: '図.png', mediaType: 'image/png', bytes })).id === uploaded.id);
     const sanitized = await personal.run('addAttachment', { id: randomUUID(), pageId: id, name: 'a/b\\c.txt', mediaType: 'text/plain', bytes: Buffer.from('plain').toString('base64') });

@@ -6,6 +6,7 @@ import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
 import { setSessionSidebarRowStatus } from '../../web/session-list-sync.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
+import { paintSidebar } from '../../web/sidebar-rows.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSidebarThreads, threadOfRow } from '../../web/sidebar-threads.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
@@ -64,6 +65,7 @@ function installDom(prefs = {}) {
   els.get('q').value = '';
   const saved = {
     getElementById: document.getElementById,
+    querySelectorAll: document.querySelectorAll,
     documentElement: document.documentElement,
     activeElement: document.activeElement,
     createTextNode: document.createTextNode,
@@ -83,7 +85,7 @@ function installDom(prefs = {}) {
     els,
     restore() {
       while (liveSides.length > firstSide) liveSides.pop().dispose();
-      for (const key of ['getElementById', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
+      for (const key of ['getElementById', 'querySelectorAll', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
         if (saved[key] === undefined) delete document[key]; else document[key] = saved[key];
       }
       globalThis.localStorage = saved.localStorage;
@@ -369,6 +371,24 @@ export default async function (t) {
       const marks = find(head(), n => n.classList.contains('channel-thread-mark')).children;
       const got = marks.map(m => m.getAttribute('class')).join();
       t.ok(`チャンネルの行に ◆ と一番強い動きの印を出す (${expected})`, got === expected, got);
+    }
+    // 索引の行は thread:c1:t1、作業の行は会話の ID（s1・s2）。t2 は索引の外。
+    document.querySelectorAll = () => []; // この画面には脇を開くボタンがない
+    const first = { sessionId: 's1', workChannelId: 'c1', workThreadId: 't1' };
+    const second = { sessionId: 's2', workChannelId: 'c1', workThreadId: 't2' };
+    for (const background of [[first], [first, second]]) {
+      paintSidebar({
+        side, frame: { attention() {}, syncList() {} }, t: tr, route: 'channels',
+        sessions: [], rows: [], threadsLoaded: true, runningIds: new Set(), waitingIds: new Set(),
+        threadIndex: { threads: [{ channelId: 'c1', threadId: 't1', sessions: { bot: 's1' } }] },
+        work: { turns: [first], background },
+        bgWaiting: new Map(background.map(job => [job.sessionId, 1])),
+      });
+      const sat = find(head(), n => n.classList.contains('channel-thread-mark')).children[0];
+      const count = background.length;
+      t.ok(`チャンネルの見出しは索引と作業通知の同じ会話を一度だけ数える（衛星 ${count} 個）`,
+        sat?.classList.contains('sat') && sat.children[0].children.length === count
+          && sat.getAttribute('title') === tr('activity.behindCount', { count }), sat?.getAttribute('title'));
     }
     side.render([], { threads: [{ ...row, stopped: { failed: true } }] });
     const failed = find(head(), n => n.classList.contains('channel-thread-mark')).children;

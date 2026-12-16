@@ -42,13 +42,20 @@ const keyText = k => Buffer.from(k).toString('base64url');
 
 /**
  * 同じ hostId に自分の中継（own）と Pleiad Plus（plus）の両方の記録があるとき、どちらでつなぐか（docs/specs/remote-relay.md）。
- * own を先にする: 自分の中継は Plus のサインイン・中継の券に頼らないので、Plus を使わない設定やサインインが切れた間もつながる。
- * 使えない記録（usable が false。取り消し済み・Plus を使えない間の plus など）は飛ばし、残った方を使う。
- * 選ぶのはここだけ（ensureLink）。窓も AI の口もその線を使う
+ * 使えない記録（usable が false。取り消し済み・Plus を使えない間の plus など）は飛ばし、残った中で最後につないだ（lastConnectedAt）のが新しい方を使う。
+ * 今も通じている道を選ぶため: own を無条件に先にすると、今は使っていない古い自前の中継の記録が選ばれ、断られてオフラインのままになる。
+ * 同じ・どちらも無いときは own を先にする: 自分の中継は Plus のサインイン・中継の券に頼らないので、Plus を使わない設定やサインインが切れた間（plus が usable で外れる間）もつながる。
+ * 記録は消さず、取り消しもしない（選ぶだけ）。選ぶのはここだけ（ensureLink）。窓も AI の口もその線を使う
  */
 export function pickHostRecord(records, hostId, { usable = () => true } = {}) {
   const mine = records.filter(h => h.hostId === hostId && usable(h));
-  return mine.find(h => (h.via ?? 'own') === 'own') ?? mine.find(h => h.via === 'plus') ?? null;
+  const own = mine.find(h => (h.via ?? 'own') === 'own');
+  const plus = mine.find(h => h.via === 'plus');
+  if (own && plus) {
+    const at = h => Date.parse(h.lastConnectedAt ?? '') || 0;
+    return at(plus) > at(own) ? plus : own;
+  }
+  return own ?? plus ?? null;
 }
 
 function publicRecord(h) {

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { frameHash } from '../../../frame-routes.mjs';
+import { absoluteAppLink } from '../../../message-link.mjs';
 import { Button } from '../../components/Controls';
 import { Dialog, DialogClose } from '../../components/Dialog';
 import type { Database } from '../database/model';
@@ -9,14 +11,17 @@ import { People } from './People';
 import { Publishing } from './Publishing';
 import { failure, label, levelName, sender, type Grants, type Invitation, type Settings } from './api';
 
-/** The address of the page in the window it is open in (a web address only: the desktop window has none to give). */
-function pageLink() {
-  return typeof location !== 'undefined' && /^https?:$/.test(location.protocol) ? location.href : undefined;
+/** A panel shares its own page even when the address bar still shows the database. */
+function pageLink(id: string) {
+  if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return;
+  const workspace = new URLSearchParams(location.search).get('workspace');
+  const search = workspace ? '?' + new URLSearchParams({ workspace }) : '';
+  return absoluteAppLink(search + frameHash({ area: 'pages', path: [id] }), location);
 }
 
 /** The person's own place on the page, for someone who cannot change the sharing: their permission and the link. */
 function Viewer({ page }: { page: Page }) {
-  const link = pageLink();
+  const link = pageLink(page.id);
   const access = page.viewer?.access ?? levelName(page.access ?? 0);
   return <section className="wp-sharing-part" aria-labelledby="wp-sharing-you">
     <h3 id="wp-sharing-you">{label('yourAccess')}</h3>
@@ -91,7 +96,7 @@ export function ShareDialog({ page, client, openPolicy, onClose }: {
     {admin
       ? <Button className="btn btn-quiet wp-sharing-policy" onClick={() => { onClose(); openPolicy(workspace?.current); }}>{label('openPolicy')}</Button>
       : <span>{label('askAdmin')}</span>}</p>;
-  const link = pageLink();
+  const link = pageLink(page.id);
 
   return <Dialog label={label('title')} onClose={onClose} escape={() => !takeBack.current()} className="wp-sharing">
     <header className="wp-sharing-head">

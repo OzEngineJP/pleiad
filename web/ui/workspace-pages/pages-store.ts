@@ -4,7 +4,7 @@ import { refreshDatabaseQueries } from './database/queries';
 import type { CursorSelection, LivePage, PagePeer } from '../data/workspace-http';
 import { withPlace, type WorkspaceClient } from './workspace-client';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Place, type Segment, type Selection, type TrashEntry,
-  moveTarget, newId, rebaseText, segments, textSplice } from './model';
+  moveTarget, newId, rebaseText, segments, staleChildPages, textSplice } from './model';
 
 /**
  * What the screen could read from Plus: ready; loggedOut (Plus does not know the person); free (signed in, no contract);
@@ -435,7 +435,17 @@ export function createPagesStore(base: WorkspaceClient) {
     }
   }
 
-  function edit(id: string, build: (doc: PageDocument) => Edit[], key?: string, refreshComments = true): Promise<void> {
+  function edit(id: string, change: (doc: PageDocument) => Edit[], key?: string, refreshComments = true): Promise<void> {
+    // A body that drifted from the tree (a child-page block of a page that was moved elsewhere, or deleted) is cleaned with the next save.
+    // Only the block goes: the page is never deleted here.
+    const build = (doc: PageDocument) => {
+      const edits = change(doc);
+      if (!edits.length) return edits;
+      const { pages, treeReady, treeError } = store.getState();
+      const gone = new Set(edits.flatMap(item => item.type === 'delete' ? [item.blockId] : []));
+      const stale = [...staleChildPages(doc, pages, { ready: treeReady && !treeError, pc: placeById.get(id) === 'pc' })].filter(blockId => !gone.has(blockId));
+      return stale.length ? [...edits, ...stale.map(blockId => ({ type: 'delete' as const, blockId }))] : edits;
+    };
     const page = liveOf(id);
     if (page) {
       // Co-editing: the edit goes into the live copy at once (the screen follows it) and is sent shortly after with others' edits merged
@@ -460,7 +470,8 @@ export function createPagesStore(base: WorkspaceClient) {
     }, key);
   }
 
-  function insert(id: string, block: Block, before?: string, replace?: string) {
+  /** `observe` sees the page and the edits just before they are made (the editor's Ctrl+Z history works out how to take them back from it). */
+  function insert(id: string, block: Block, before?: string, replace?: string, observe?: (doc: PageDocument, edits: Edit[]) => void) {
     const blockId = newId();
     const value = { ...block, attrs: { ...block.attrs, blockId } };
     return {
@@ -469,8 +480,10 @@ export function createPagesStore(base: WorkspaceClient) {
         if (doc.blocks.some(item => item.attrs?.blockId === blockId)) return [];
         const index = doc.blocks.findIndex(item => item.attrs?.blockId === (replace ?? before));
         const at = index < 0 ? doc.blocks.length : index;
-        return [...(replace && index >= 0 ? [{ type: 'delete' as const, blockId: replace }] : []),
+        const edits: Edit[] = [...(replace && index >= 0 ? [{ type: 'delete' as const, blockId: replace }] : []),
           { type: 'insert', block: value, at }];
+        observe?.(doc, edits);
+        return edits;
       }),
     };
   }
@@ -551,6 +564,7 @@ export function createPagesStore(base: WorkspaceClient) {
     receivePage(page);
     set(state => ({ docs: { ...state.docs, [id]: { ...page, blocks: [] } },
       creatingUnder: { ...state.creatingUnder, [id]: queueId }, focusTitle: id }));
+    const finishCreation = () => set(state => ({ creatingUnder: { ...state.creatingUnder, [id]: undefined } }));
     let created = false;
     let position: number | undefined;
     const saved = enqueue(queueId, async () => {
@@ -578,6 +592,8 @@ export function createPagesStore(base: WorkspaceClient) {
         }
         receivePage(made);
         created = true;
+        // The new database can load its view while the parent's updated body is still on the way.
+        if (database) finishCreation();
       }
       if (parentId && !database) {
         const parent = store.getState().docs[parentId] ?? await loadPage(parentId);
@@ -594,7 +610,7 @@ export function createPagesStore(base: WorkspaceClient) {
     creating.set(id, { page, saved, queueId });
     void saved.then(() => {
       creating.delete(id);
-      set(state => ({ creatingUnder: { ...state.creatingUnder, [id]: undefined } }));
+      if (!database) finishCreation();
     });
     return { id, saved };
   }
@@ -663,6 +679,7 @@ export function createPagesStore(base: WorkspaceClient) {
     forget(result.pageIds, { keepOpen });
     set(state => ({ trashed: { ...state.trashed, ...Object.fromEntries(result.pageIds.map(pageId => [pageId, deletion])) } }));
     void loadTree();
+    void refreshBodies([origin.parentId]);
     // A row is shown by the database screen, which reads on its own: tell it the row is gone.
     // The screens read through the store's own client (viewClient), so that is the one to tell.
     if (origin.kind === 'row') refreshViews();
@@ -672,9 +689,14 @@ export function createPagesStore(base: WorkspaceClient) {
   async function restorePage(deletion: Deletion) {
     const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage',
       { deletionId: deletion.deletionId, ...(deletion.place && { place: deletion.place }) });
+    // 消えている間に付いた「開けません」は、戻したら外す（開いたままのページが、戻した後も古い失敗を出し続けないため）
+    const back = (record: Record<string, unknown>) => Object.fromEntries(Object.entries(record).filter(([pageId]) => !deletion.pageIds.includes(pageId)));
     set(state => ({ trashed: Object.fromEntries(Object.entries(state.trashed).filter(([pageId, entry]) =>
-      entry?.deletionId !== deletion.deletionId && !deletion.pageIds.includes(pageId))) }));
+      entry?.deletionId !== deletion.deletionId && !deletion.pageIds.includes(pageId))),
+      errors: back(state.errors) as State['errors'], final: back(state.final) as State['final'] }));
     await loadTree();
+    // The block that the deletion took out of the parent's body is back
+    await refreshBodies([restored.page?.parentId ?? deletion.parentId]);
     if (deletion.kind === 'row') refreshViews();
     return restored.page;
   }
@@ -694,9 +716,18 @@ export function createPagesStore(base: WorkspaceClient) {
     return enqueue(treeKey, async () => {
       const move = moveTarget(store.getState().pages, source, target, relation);
       if (!move) return;
+      const from = store.getState().pages.find(page => page.id === source)?.parentId;
       await client.request('updatePage', { id: source, ...move });
       await loadTree();
+      // The host took the child-page block out of the old parent's body and put one in the new parent's: read those bodies again
+      await refreshBodies([from, move.parentId]);
     });
+  }
+
+  /** Reads again the bodies of pages that are kept here as plain copies (a live copy follows the host by itself). */
+  async function refreshBodies(ids: (string | null | undefined)[]) {
+    await Promise.all([...new Set(ids)].filter((id): id is string => Boolean(id && store.getState().docs[id] && !liveOf(id)))
+      .map(id => loadPage(id).catch(() => undefined)));
   }
 
   function postComment(pageId: string, author: string, body: string, anchor: {

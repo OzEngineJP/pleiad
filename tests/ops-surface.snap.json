@@ -1646,7 +1646,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "25c7d85c859a"
+      "input": "a66ea2b69e45"
     },
     {
       "id": "channels.markRead",
@@ -1801,7 +1801,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "7feebef592f8"
+      "input": "bdefc67501fc"
     },
     {
       "id": "channels.resend",
@@ -1973,7 +1973,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "6b147723146d"
+      "input": "cb8602741d91"
     },
     {
       "id": "channels.update",
@@ -2886,7 +2886,7 @@
         }
       },
       "legacyCommand": "agentTasks",
-      "input": "7297779f34f1"
+      "input": "e0ef436f6d54"
     },
     {
       "id": "delegation.taskSend",
@@ -5509,7 +5509,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "a07a99ae8785"
+      "input": "fe51eb3f695e"
     },
     {
       "id": "sessions.setAutoCompaction",

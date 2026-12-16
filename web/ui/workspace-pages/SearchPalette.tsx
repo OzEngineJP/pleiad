@@ -56,8 +56,12 @@ export function SearchPalette({ store, open, onClose, opener }: {
 
   function choose(result: SearchResult) {
     onClose();
-    open(result.blockId ? [result.pageId, result.blockId] : [result.pageId]);
-    store.setState({ focusTitle: result.pageId });
+    // 本文の中の一致は、その段落へ移る（題にはフォーカスしない）。題の一致だけ、開いたページの題へ
+    if (result.blockId) open([result.pageId, result.blockId]);
+    else {
+      open([result.pageId]);
+      store.setState({ focusTitle: result.pageId });
+    }
   }
 
   function keys(event: KeyboardEvent<HTMLInputElement>) {
@@ -71,7 +75,9 @@ export function SearchPalette({ store, open, onClose, opener }: {
     }
   }
 
-  const anchor = { x: Math.round(window.innerWidth / 2), y: 72 };
+  // Popover は x を左端として置く（幅は pages.css の .wp-search-pop と同じ。狭い画面でも左右の余白を残して中央に出す）
+  const width = Math.min(560, window.innerWidth - 24);
+  const anchor = { x: Math.round((window.innerWidth - width) / 2), y: 72 };
   return <Popover anchor={anchor} role="dialog" label={t('workspacePages.searchPalette.title')} opener={opener} onClose={onClose}
     initialFocus={input} className="wp-search-pop">
     <label className="wp-search-pop-input"><Icon name="search" />

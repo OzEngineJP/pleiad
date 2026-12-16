@@ -5,10 +5,11 @@
 //   4. 解除の前の子も同じ「再開」（押せる。時計にしない）
 // 実行: node tests/browser/work-dialog-resume.mjs   （WORK_DIALOG_RESUME_SHOTS=<dir> で画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
+import { scrollToHistory } from '../lib/scroll-history.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { agentBrowser } from '../lib/agent-browser-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -18,7 +19,7 @@ const work = path.join(base, 'work');
 fs.mkdirSync(work);
 const shots = process.env.WORK_DIALOG_RESUME_SHOTS;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const ab = (...args) => execFileSync(process.env.AGENT_BROWSER_BIN || 'agent-browser', args, { encoding: 'utf8', timeout: 60_000 });
+const ab = agentBrowser(base);
 const evaluate = (fn, arg) => {
   const code = `(${fn.toString()})(${JSON.stringify(arg) ?? ''})`;
   return JSON.parse(ab('eval', '--json', '--base64', Buffer.from(code).toString('base64'))).data.result;
@@ -72,7 +73,7 @@ try {
   await wait(() => evaluate(() => !!document.querySelector('#groups .row[data-session]')), 'session list');
   evaluate(() => document.getElementById('onboardingDialog')?.close());
   evaluate(id => document.querySelector(`#groups .row[data-session="${id}"]`).click(), parent);
-  await wait(() => evaluate(() => document.querySelectorAll('.tc[data-tool$="pleiad_delegate"][data-task-id] .tc-go').length >= 3), 'delegate cards');
+  await wait(() => evaluate(scrollToHistory, { count: 3 }), 'delegate cards');
   evaluate(() => {
     const log = window.__cmds = [];
     const send = WebSocket.prototype.send;
@@ -92,7 +93,7 @@ try {
     const isOpen = () => evaluate(id => document.getElementById('workDialog').open && !!document.getElementById('workBody').dataset.sessionId && !!document.querySelector(`#workList [data-key="t:${id}"][aria-current="true"]`), taskId);
     for (let tries = 0; ; tries++) {
       await sleep(700);
-      if (!dialogOpen()) clickOn(`.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`, `card ${label}`);
+      if (!dialogOpen()) ab('click', `.tc[data-tool$="pleiad_delegate"][data-task-id="${taskId}"] .tc-go`);
       else clickOn(`#workList [data-key="t:${taskId}"]`, `row ${label}`);
       const until = Date.now() + 4000;
       while (Date.now() < until && !isOpen()) await sleep(150);

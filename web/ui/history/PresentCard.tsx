@@ -16,7 +16,7 @@ type Bundle = { hash?: string; entry?: string; htmlOnly?: boolean };
 export type PresentEvent = {
   kind?: string; caption?: string; path?: string; content?: string; dataUri?: string;
   truncated?: boolean; error?: string; mode?: string; bundle?: Bundle;
-  lazy?: { sessionId?: string };
+  lazy?: { sessionId?: string; size?: { width: number; height: number } };
   /** 画像・本文を読むホスト（ほかのホストのチャンネルの投稿など、描く面が決める。無ければ会話のホスト。web/host-media.mjs） */
   mediaHost?: string | null;
 };
@@ -62,11 +62,18 @@ function PresentImage({ event }: { event: PresentEvent }) {
   const lazy = isLazy(event, 'dataUri');
   const src = presentImg(lazy ? presentBodyUrl(event, 'dataUri') : event.dataUri ?? event.path);
   // ほかのホストの会話の画像は、その会話のホストから取った blob の URL（手元は src のまま）
-  const hosted = useHostMediaSrc(src, mediaScope(event));
+  const image = useRef<HTMLImageElement>(null);
+  const [visible, setVisible] = useState(!lazy);
+  useEffect(() => {
+    if (!visible && image.current) return whenNear(image.current, () => setVisible(true));
+  }, [visible]);
+  const hosted = useHostMediaSrc(visible ? src : null, mediaScope(event));
+  const size = event.lazy?.size;
   const [pending, setPending] = useState(lazy);
   const [failed, setFailed] = useState(false);
   if (src === null || failed || hosted.failed) return <div className="present-note">{t('timeline.present.badImage')}</div>;
-  return <img className={pending || !hosted.src ? 'present-pending' : undefined} src={hosted.src} alt={event.caption ?? ''} loading="lazy"
+  return <img ref={image} style={size ? { width: size.width, aspectRatio: size.width + ' / ' + size.height, minHeight: 0 }
+    : lazy ? { width: '100%', height: 160, objectFit: 'contain' } : undefined} className={pending || !hosted.src ? 'present-pending' : undefined} src={hosted.src} alt={event.caption ?? ''} loading="lazy"
     data-file-path={event.path && fileReference(event.path) ? event.path : undefined}
     onLoad={lazy ? () => setPending(false) : undefined} onError={lazy ? () => setFailed(true) : undefined} />;
 }
@@ -151,6 +158,9 @@ function PresentPath({ path }: { path: string }) {
   </> : <code>{path}</code>}</div>;
 }
 
+// 本文の URL と表示幅が同じ場合だけ、前回の実寸を読み込み中の枠に使う。
+const measuredHeights = new Map<string, number>();
+
 export function PresentContents({ event, card }: { event: PresentEvent; card: HTMLElement }) {
   const kind = presentKind(event);
   const contentUrl = isLazy(event, 'content') ? presentBodyUrl(event, 'content') : undefined;
@@ -159,6 +169,26 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   // i18n-dynamic: timeline.present.kind.
   const label = kind === 'html' ? 'HTML' : t(`timeline.present.kind.${kind}`);
   const visualization = kind === 'visualization' && !event.error && !event.truncated;
+  const body = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!visualization || !contentUrl || !node) return;
+    const measure = () => {
+      const key = JSON.stringify([scope.hostId, contentUrl, node.clientWidth]);
+      const frame = frameRef.current;
+      if (!frame?.style.height) {
+        node.style.setProperty('--measured-height', (measuredHeights.get(key) ?? 150) + 'px');
+      } else if (frame.offsetHeight) {
+        measuredHeights.set(key, frame.offsetHeight);
+        if (measuredHeights.size > 128) measuredHeights.delete(measuredHeights.keys().next().value!);
+      }
+    };
+    measure();
+    const observe = new ResizeObserver(measure);
+    observe.observe(node);
+    return () => observe.disconnect();
+  }, [visualization, contentUrl, scope.hostId]);
   const notice = visualization && visualizationBundleNotice(event.bundle);
   useEffect(() => {
     if (!visualization) return;
@@ -177,13 +207,14 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
         </Button>)}
       </span>}
     </figcaption>}
-    <div className="present-body">
+    <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties
+      : undefined}>
       {event.truncated ? <div className="present-note">{t('timeline.present.truncated')}</div>
         : kind === 'image' ? <PresentImage event={event} />
           : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
             loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
             : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
-              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame content={content} title={event.caption} conversation bundle={event.bundle} />} />
+              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame frameRef={frameRef} content={content} title={event.caption} conversation bundle={event.bundle} />} />
               {notice && <p className="present-note">{notice}</p>}
             </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <div style={{ display: 'contents' }}
               ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />}

@@ -466,6 +466,56 @@ async function retryTests(t, s, { id, generation }) {
   }
 }
 
+// 木と本文の子ページブロックが、移動・削除・元に戻すで食い違わない（Notion と同じ）
+function childLinkTests(t, dir) {
+  const s = openWorkspaceData(dir);
+  try {
+    const linkIds = id => s.getPage({ id }).blocks.filter(block => block.type === 'childPage').map(block => block.attrs.pageId);
+    const link = (parent, child) => s.editBlocks({ id: parent.id, ifRevision: s.getPage({ id: parent.id }).revision, edits: [
+      { type: 'insert', block: { type: 'childPage', attrs: { pageId: child.id } } }] });
+    const b = s.createPage({ title: 'B' });
+    const d = s.createPage({ title: 'D' });
+    const c = s.createPage({ title: 'C', parentId: b.id });
+    const other = s.createPage({ title: 'other', parentId: b.id });
+    link(b, c);
+    link(b, other);
+    s.editBlocks({ id: b.id, ifRevision: s.getPage({ id: b.id }).revision, edits: [
+      { type: 'insert', block: paragraph('keep me') }] });
+
+    s.updatePage({ id: c.id, parentId: d.id, ifRevision: s.getPage({ id: c.id }).revision });
+    assert.deepEqual(linkIds(b.id), [other.id]);
+    assert.deepEqual(linkIds(d.id), [c.id]);
+    assert.ok(s.getPage({ id: b.id }).blocks.some(block => block.type === 'paragraph'));
+    t.ok('別の親へ動かすと、元の親の本文からブロックが消え、新しい親の本文の最後に 1 つ付く', true);
+
+    s.updatePage({ id: c.id, parentId: d.id, position: 0, ifRevision: s.getPage({ id: c.id }).revision });
+    assert.deepEqual(linkIds(d.id), [c.id]);
+    t.ok('同じ親の中で並べ替えただけでは、ブロックは増えも減りもしない', true);
+
+    s.updatePage({ id: c.id, parentId: null, ifRevision: s.getPage({ id: c.id }).revision });
+    assert.deepEqual(linkIds(d.id), []);
+    assert.equal(s.getPage({ id: c.id }).parentId, null);
+    t.ok('いちばん上へ動かすと、元の親のブロックだけが消え、ページは残る', true);
+
+    s.updatePage({ id: c.id, parentId: d.id, ifRevision: s.getPage({ id: c.id }).revision });
+    const before = s.getPage({ id: d.id }).blocks;
+    const gone = s.deletePage({ id: c.id, ifRevision: s.getPage({ id: c.id }).revision });
+    assert.deepEqual(linkIds(d.id), []);
+    s.restorePage({ deletionId: gone.deletionId });
+    assert.deepEqual(s.getPage({ id: d.id }).blocks.map(block => block.attrs?.pageId), before.map(block => block.attrs?.pageId));
+    assert.deepEqual(linkIds(d.id), [c.id]);
+    t.ok('消すと親の本文のブロックも消え、元に戻すと同じ場所にブロックが戻る（重ならない）', true);
+
+    // 先にブロックが戻っていても（別の編集で入れ直した等）、戻したあとにブロックは 1 つのまま
+    const again = s.deletePage({ id: other.id, ifRevision: s.getPage({ id: other.id }).revision });
+    link(b, other);
+    s.restorePage({ deletionId: again.deletionId });
+    assert.equal(linkIds(b.id).filter(id => id === other.id).length, 1);
+    assert.equal(s.getPage({ id: other.id }).parentId, b.id);
+    t.ok('ブロックが先に入れ直されていても、元に戻したあとのブロックは 1 つで、ページも消えない', true);
+  } finally { s.close(); }
+}
+
 function trashTests(t, dir) {
   const at = iso => ({ clock: () => new Date(iso) });
   let s = openWorkspaceData(dir, at('2026-11-30T00:00:00Z'));
@@ -914,6 +964,8 @@ export default async function (t) {
     subItemTests(t, s);
     fs.mkdirSync(path.join(root, 'trash'));
     trashTests(t, path.join(root, 'trash'));
+    fs.mkdirSync(path.join(root, 'links'));
+    childLinkTests(t, path.join(root, 'links'));
     fs.mkdirSync(path.join(root, 'kinds'));
     newKindTests(t, path.join(root, 'kinds'));
     await syncTests(t, s);
