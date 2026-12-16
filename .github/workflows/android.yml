@@ -33,7 +33,7 @@ jobs:
           cache-dependency-path: |
             mobile/android/**/*.gradle*
             mobile/android/gradle/wrapper/gradle-wrapper.properties
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -49,6 +49,9 @@ jobs:
       # core のサーバーは index.html を Vite のビルド（web/generated/）から組むので、無いと InteropTest の / が 404 になる
       - name: Build web
         run: npm run build:web
+      # 署名の範囲（実鍵・assembleRelease の置き場所）の取り決めを、Gradle の長いビルドの前に確かめる。
+      - name: Workflow self check
+        run: node tests/run.mjs android-pr-workflow
       - name: Install and sync
         working-directory: mobile
         run: |

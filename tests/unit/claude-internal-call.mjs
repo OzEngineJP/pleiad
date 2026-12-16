@@ -42,6 +42,10 @@ export default async function (t) {
     assert.equal(seen.managedSettings.disableAllHooks, true);
     t.ok('成功: persistSession:false・tools:[]・strictMcpConfig・MCP 空・hooks 停止・1 ターンで、usage を返す', true);
 
+    await backend.internalTurn({ kind: 'title', prompt: 'p', locale: 'ja' });
+    assert.equal(seen.effort, 'low');
+    t.ok('題の内部呼出しは effort: low を SDK へ渡す', true);
+
     // ---- 管理 hooks / policyHelper / 設定不読は、query を始めず INTERNAL_UNAVAILABLE
     for (const [label, resolveSettings] of [
       ['管理 hooks', async () => ({ sources: [{ source: 'managed', settings: { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'x' }] }] } } }] })],
