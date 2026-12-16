@@ -420,11 +420,11 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     kind: 'row',
     label: rowData ? rowTitle(rowData.title) : t('workspacePages.database.row'),
     actions: <>
-      <Action icon="up" label={t('workspacePages.database.previousRow')} disabled={rowIndex <= 0} onClick={() => stepRow(-1)} />
-      <Action icon="down" label={t('workspacePages.database.nextRow')} disabled={rowIndex < 0 || rowIndex >= orderedRows.length - 1} onClick={() => stepRow(1)} />
+      <Action icon="chevronUp" label={t('workspacePages.database.previousRow')} disabled={rowIndex <= 0} onClick={() => stepRow(-1)} />
+      <Action icon="chevron" label={t('workspacePages.database.nextRow')} disabled={rowIndex < 0 || rowIndex >= orderedRows.length - 1} onClick={() => stepRow(1)} />
       <span className="grow" />
       {shareRow && <DatabaseButton className="workspace-db-share" onClick={shareRow}>{t('workspacePages.sharing.title')}</DatabaseButton>}
-      {onMenuForRow(rowId) && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={rowMenu?.id === rowId}
+      {onMenuForRow(rowId) && <Action icon="moreH" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={rowMenu?.id === rowId}
         onClick={event => openRowMenu(rowId, below(event.currentTarget), event.currentTarget)} />}
       <Action icon="expand" className="wp-right-pane-expand" label={expanded ? t('workspacePages.database.moveRowToSide') : t('workspacePages.database.openRowFull')}
         onClick={() => {
