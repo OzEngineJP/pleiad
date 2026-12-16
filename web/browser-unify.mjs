@@ -33,7 +33,7 @@ const css = `
 .bu-explorer-list{flex:1;min-height:0;overflow:auto;padding:0 6px}.file-preview-content[hidden]{display:none!important}.bu-explorer-list .tree-row{min-height:30px;padding-top:0;padding-bottom:0}.bu-explorer-list .tree-row.sel{background:var(--surface-2);box-shadow:none}.bu-explorer{border-right:1px solid var(--line)}.bu-explorer-head button{border:0;background:none;color:inherit;cursor:pointer;width:28px;height:28px;padding:5px}.bu-explorer-head svg{width:16px;height:16px}.bu-tree-more{border:0;background:none;color:inherit;padding:5px;cursor:pointer}
 .bu-explorer-list .tree-row>svg{width:16px;height:16px;flex:none}.bu-tree-more{width:28px;height:28px;margin-left:auto;opacity:0}.tree-row:hover .bu-tree-more,.tree-row.sel .bu-tree-more{opacity:1}
 .bu-explorer-failed{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:6px 12px}.bu-explorer-failed>p{margin:0;color:var(--ink-strong);font-weight:600;overflow-wrap:anywhere}.bu-explorer-head button:disabled{opacity:.35;cursor:default}
-.bu-tree-resize{position:absolute;right:-3px;top:0;bottom:0;width:6px;cursor:col-resize;touch-action:none}.bu-tree-resize:focus-visible{outline:2px solid var(--line-blue)}
+.bu-tree-resize{position:absolute;right:-3px;top:0;bottom:0;width:6px;cursor:col-resize;touch-action:none}.bu-tree-resize:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bu-tree-overlay{box-shadow:6px 0 18px var(--shadow)}
 @media(max-width:600px){.bu-display{font-size:11px!important;min-height:44px;padding:4px!important}.bu-tree-more{opacity:1;min-width:44px;min-height:44px}.bu-explorer-list .tree-row{min-height:44px}.bu-explorer-failed .btn{min-height:44px;padding:0 16px}}
 
@@ -41,7 +41,7 @@ const css = `
 [data-theme=dark] .bu-chrome{--bu-frame:var(--surface-0);--bu-bar:var(--surface-3);--bu-omni:var(--surface-paper)}
 .bu-chrome button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .bu-chrome [hidden]{display:none!important}
-.bu-chrome button:focus-visible,.bu-crumbs:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.bu-chrome button:focus-visible,.bu-crumbs:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bu-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;border-radius:50%;padding:0}
 .bu-icon:hover:not(:disabled),.bu-crumb:hover,.bu-count:hover{background:var(--surface-3)}
 .bu-icon svg{width:18px;height:18px;flex:none}.bu-icon:disabled{opacity:.35;cursor:default}
@@ -54,7 +54,7 @@ const css = `
 .bu-tab+.bu-tab:before{content:'';position:absolute;left:0;top:9px;height:20px;width:1px;background:var(--line)}
 .bu-tab.on{background:var(--bu-bar);color:var(--ink)}.bu-tab.on:before,.bu-tab.on+.bu-tab:before{display:none}
 .bu-tab:not(.on):hover{background:color-mix(in srgb,var(--bu-bar) 55%,transparent)}
-.bu-tab-pick:focus-visible{outline:none!important}.bu-tab:has(>.bu-tab-pick:focus-visible){box-shadow:inset 0 0 0 2px var(--line-blue)}
+.bu-tab-pick:focus-visible{outline:none!important}.bu-tab:has(>.bu-tab-pick:focus-visible){box-shadow:inset 0 0 0 2px var(--line-focus)}
 .bu-tab-pick{display:flex;align-items:center;gap:8px;min-width:0;flex:1;height:100%;padding:0;text-align:left}
 .bu-tab-title{overflow:hidden;white-space:nowrap;flex:1;font-size:12px;mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent)}
 .bu-favicon{width:16px;height:16px;flex:none}.bu-loading{animation:bu-pulse var(--dur-pulse) ease-in-out infinite alternate}@keyframes bu-pulse{to{opacity:.3}}
@@ -74,7 +74,7 @@ const css = `
 /* All tabs (opened from the chevron). */
 .bu-alltabs{position:absolute;z-index:31;width:300px;max-width:calc(100% - 16px);display:flex;flex-direction:column;padding:6px;border-radius:12px;background:var(--surface-paper);box-shadow:0 0 0 1px var(--line),0 8px 24px var(--shadow);transform-origin:top right}
 .bu-alltabs-q{flex:none;height:32px;border:0;border-radius:8px;background:var(--surface-1);color:var(--ink);font:inherit;font-size:13px;padding:0 10px;margin-bottom:4px;outline:none}
-.bu-alltabs-q:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.bu-alltabs-q:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bu-alltabs ul{list-style:none;margin:0;padding:0;overflow:auto;min-height:0}
 .bu-alltabs li{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:8px;font-size:12.5px;white-space:nowrap;cursor:pointer}
 .bu-alltabs li:hover{background:var(--surface-1)}.bu-alltabs li.act{background:var(--surface-2)}
@@ -94,7 +94,7 @@ const css = `
 .bu-saved svg{width:13px;height:13px}.bu-saved-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .bu-external{width:28px;height:26px;border-radius:13px;flex:none;margin-left:2px}.bu-external svg{width:16px;height:16px}
 .bu-address-input{width:100%;min-width:0;flex:1;border:0;outline:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:0 8px;height:100%}
-.bu-editing .bu-omni,.bu-omni:has(:focus-visible){box-shadow:none;outline:2px solid var(--line-blue);outline-offset:1px}
+.bu-editing .bu-omni,.bu-omni:has(:focus-visible){box-shadow:none;outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bu-editing .bu-omni{background:var(--surface-paper)}.bu-toolbar:not(.bu-editing) .bu-address-input,.bu-editing .bu-tree,.bu-editing .bu-external{position:absolute;pointer-events:none}.bu-toolbar:not(.bu-editing) .bu-address-input{left:0;top:0}
 /* One ring only: no outlines inside the pill. Kept after .bu-chrome button:focus-visible (same specificity (0,2,1)). */
 .bu-omni button:focus-visible,.bu-omni input:focus-visible,.bu-crumbs:focus-visible{outline:none}
@@ -115,7 +115,7 @@ const css = `
 .bu-ov-head .bu-conv>.run{top:15px}
 .bu-ov-head .bu-conv .clist{width:268px;max-width:calc(100vw - 70px)}
 .bu-ov-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:16px;overflow-y:auto;flex:1;min-height:0;align-content:start}
-.bu-card{position:relative;min-width:0;overflow:hidden;border-radius:var(--r-m);background:var(--surface-paper)}.bu-card.on{outline:2px solid var(--line-blue)}
+.bu-card{position:relative;min-width:0;overflow:hidden;border-radius:var(--r-m);background:var(--surface-paper)}.bu-card.on{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bu-card-pick{width:100%;text-align:left;padding:0 10px 10px!important}.bu-card-preview{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;margin-bottom:8px}.bu-card-label{display:flex;gap:6px;align-items:center;padding-right:16px}.bu-card-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.bu-card-close{position:absolute;right:4px;bottom:4px;width:24px;height:24px}
 .browser-unify #filePreview[data-panel=chrome-window]{padding:0;gap:0;overflow:hidden}
 .browser-unify #filePreview[data-panel=chrome-window]>.file-preview-head,.browser-unify #filePreview[data-panel=chrome-window]>.file-preview-toolbar{display:none}
@@ -124,7 +124,7 @@ const css = `
 .browser-unify .cp.bu-panel{display:flex;flex-direction:column;flex:1;min-height:0;gap:0;padding:0}
 .browser-unify .bu-panel>.cp-screen{flex:1;min-height:0;border:0;border-radius:0;margin:0 0 0 var(--bu-tree-width)}
 .bu-tab.bu-flash{animation:bu-flash var(--dur-flash) ease-out}@keyframes bu-flash{0%,40%{background:color-mix(in srgb,var(--line-blue) 22%,transparent)}}
-@media(prefers-reduced-motion:reduce){.bu-tab.bu-flash{animation:none;outline:2px solid var(--line-blue);outline-offset:-2px}}
+@media(prefers-reduced-motion:reduce){.bu-tab.bu-flash{animation:none;outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}}
 .bu-agent{display:grid;place-items:center;flex:none;width:14px;height:14px}
 .bu-agent .run svg{width:12.32px;height:12.32px;stroke-width:1.7}
 /* Keep the conversation picker, new tab, all tabs and panel close outside the scrolling tabs. */

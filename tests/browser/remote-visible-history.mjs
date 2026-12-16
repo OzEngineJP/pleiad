@@ -152,6 +152,8 @@ async function seed(data, cwd) {
       { kind: 'html', at, content: '<p>' + 'a'.repeat(5000) + '</p>' },
       { kind: 'visualization', at, content: '<p>' + 'b'.repeat(5000) + '</p>' },
       { kind: 'image', at, dataUri: 'data:image/png;base64,' + image.toString('base64') },
+      // ボタンだけの行（動画は必ず）。見えていても、押すまで原本を取りに行かない
+      { kind: 'file', at, path: path.join(data, 'press-clip.mp4'), caption: 'press-clip.mp4', file: { name: 'press-clip.mp4', mime: 'video/mp4', type: 'video', size: 3_000_000, store: 'path', mtimeMs: 1 } },
     ];
     await fs.writeFile(path.join(data, 'conversations', ids.archive[0] + '.json'), JSON.stringify({ messages: [], presents }));
   }
@@ -618,9 +620,11 @@ async function run() {
       let release;
       const gate = new Promise(resolve => { release = resolve; });
       await page.route('**/present-body?*', async route => { await gate; await route.continue(); });
+      const originalRequests = [];
+      await page.route('**/local-file?*', async route => { originalRequests.push(route.request().url()); await route.continue(); });
       await go(ids.archive[0]);
       const cards = page.locator('#thread .present-body');
-      await cards.nth(2).waitFor();
+      await cards.nth(3).waitFor();
       const sizes = () => cards.evaluateAll(nodes => nodes.map(n => Math.round(n.getBoundingClientRect().height)));
       const pending = await sizes();
       assert.equal(await page.locator('#thread .present-lazy').count(), 2);
@@ -629,7 +633,7 @@ async function run() {
       release();
       await cards.first().scrollIntoViewIfNeeded();
       await page.locator('#thread .present-html iframe').waitFor();
-      await cards.last().scrollIntoViewIfNeeded();
+      await cards.nth(2).scrollIntoViewIfNeeded();
       await page.locator('#thread .present-image img:not(.present-pending)').waitFor();
       await page.locator('#thread .visualize-frame').waitFor();
       await pause(400); // wait: include the embedded frame's height notification
@@ -638,6 +642,14 @@ async function run() {
       assert.equal(loaded[0], pending[0]);
       assert.ok(loaded[1] > 600);
       assert.equal(loaded[2], pending[2]);
+      // ボタンだけの行は見えていても原本を取らず、［プレビュー］を押して初めて取りに行く
+      const pressRow = page.locator('#thread .present-large-row');
+      await pressRow.scrollIntoViewIfNeeded();
+      await pause(400);
+      assert.equal(originalRequests.length, 0, 'press row fetched its original before being pressed: ' + originalRequests.join(' '));
+      await pressRow.getByRole('button', { name: /プレビュー|Preview/ }).first().click();
+      await assertEventually(async () => originalRequests.length > 0, () => 'pressing the row did not fetch the original');
+      await page.keyboard.press('Escape');
       assert.ok(await page.locator('#thread .present-image img').evaluate(img =>
         img.naturalWidth === 1200 && img.width <= img.parentElement.clientWidth && img.width <= window.innerWidth));
       await go(ids[0]);

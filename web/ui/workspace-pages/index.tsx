@@ -5,7 +5,7 @@ import { Button } from '../components/Controls';
 import { Icon } from './Icon';
 import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
-import { deleteWithUndo, type Notice } from './delete-page';
+import { deleteWithUndo, forgetRowDeletion, hasRowDeletion, undoRowDeletion, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { RowRoute } from './database/row-route';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
@@ -83,15 +83,17 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
   const onShare = sharing && !onPc && !expiredPersonal && (page.access ?? 0) >= 1 ? () => setShare(true) : undefined;
+  // A row is a page kept in the place of its database
+  const copyLink = (pageId: string, placeOf: string) => void copyPageLink({ id: pageId, place: store.placeOf(placeOf) }, workspace?.current).then(copied => {
+    if (copied) options.notify?.(t('chat.message.linkCopied'));
+  }).catch(() => {});
   const dialog = share && onShare && <ShareDialog page={page} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
   if (!row && page.kind === 'database' && Database) {
     return <><Database onShare={onShare} client={client} databaseId={id} viewId={routeBlock}
       heading={{ title: page.title, parentId: page.parentId, parent: parent ? pageName(parent) : t('workspacePages.pages.title'), autoFocus: naming,
         onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
       onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
-      onCopyLink={() => void copyPageLink({ id, place: store.placeOf(id) }, workspace?.current).then(copied => {
-        if (copied) options.notify?.(t('chat.message.linkCopied'));
-      }).catch(() => {})}
+      onCopyLink={() => copyLink(id, id)} onCopyRowLink={rowId => copyLink(rowId, id)}
       banner={<>{trash && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}<PersonalBanner />{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
       onDelete={onDelete && (() => onDelete(id))} onDeleteRow={onDelete} />{dialog}</>;
   }
@@ -101,7 +103,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
     routeBlock={routeBlock} row={row || Boolean(rowDatabase)} listOpener={listOpener} onDelete={onDelete}
     expiredMove={expiredPersonal} withoutContract={withoutContract} openPlan={options.plusEntrance?.billing} readOnlyUntil={readOnlyUntil} />;
   if (rowDatabase && Database) return <><Database client={client} databaseId={rowDatabase} initialRowId={id}
-    onBack={() => navigate([rowDatabase])} onDeleteRow={onDelete} listOpener={listOpener}
+    onBack={() => navigate([rowDatabase])} onDeleteRow={onDelete} onCopyRowLink={rowId => copyLink(rowId, rowDatabase)} listOpener={listOpener}
     renderRowPage={input => input.pageId === id ? editor : renderRowPage(input)} />{dialog}</>;
   return <>{editor}{dialog}</>;
 }
@@ -186,7 +188,8 @@ export function createPagesArea(options: PagesAreaOptions): {
     useEffect(() => {
       if (active === false) return;
       function keys(event: globalThis.KeyboardEvent) {
-        if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+        // The editor answers Ctrl+K with a selection first (the link window); the search window is for what it left alone.
+        if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
         const key = event.key.toLowerCase();
         if (key !== 'k' && key !== 'p') return;
         const selection = window.getSelection();
@@ -198,6 +201,20 @@ export function createPagesArea(options: PagesAreaOptions): {
       return () => document.removeEventListener('keydown', keys);
     }, [active]);
     const { store, version } = usePages();
+    useEffect(() => {
+      function undoKey(event: KeyboardEvent) {
+        if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
+        if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return;
+        const screen = route.path[0] ?? null;
+        if (!hasRowDeletion(store, screen)) return;
+        event.preventDefault();
+        void undoRowDeletion(store, screen, options.notify);
+      }
+      document.addEventListener('keydown', undoKey);
+      return () => document.removeEventListener('keydown', undoKey);
+    }, [store]);
+    // Only while on the screen the row was deleted from
+    useEffect(() => forgetRowDeletion(store, path[0] ?? null), [store, path[0]]);
     useFollow(path);
     const shown = useOpenPath(version, path, navigate);
     // Only an expansion from the current screen keeps that screen mounted. A later history visit opens the row directly.

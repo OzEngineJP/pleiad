@@ -202,6 +202,8 @@ export default function (t) {
     chmodSync(preCommitPath, 0o755);
     write('tests/lint-design.mjs', 'export {};\n');
     write('scripts/lint-doc-refs.mjs', 'export {};\n');
+    // pre-commit が実際に呼ぶ検査は、本物を置く（新しい検査を足したら、ここへもコピーを足す）
+    copyFileSync(join(root, 'scripts/lint-index-eol.mjs'), join(cwd, 'scripts/lint-index-eol.mjs'));
     git('config', 'core.hooksPath', '.git/hooks');
 
     write(spec, 'invalid staged contents\n');

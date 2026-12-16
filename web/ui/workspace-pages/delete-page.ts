@@ -4,6 +4,31 @@ import type { PagesStore } from './pages-store';
 
 export type Notice = (text: string, action?: { label: string; onClick: () => void }, options?: { ms?: number }) => void;
 
+/** The last row deleted in a store, and the screen (the first page of the route) it was deleted on. */
+const rowDeletions = new WeakMap<PagesStore, { deletion: Parameters<PagesStore['restorePage']>[0]; screen: string | null }>();
+
+export const hasRowDeletion = (store: PagesStore, screen: string | null) => rowDeletions.get(store)?.screen === screen;
+
+/** Going to another screen forgets the row: Ctrl+Z there is not about a row deleted somewhere else. */
+export function forgetRowDeletion(store: PagesStore, screen: string | null) {
+  if (rowDeletions.has(store) && rowDeletions.get(store)?.screen !== screen) rowDeletions.delete(store);
+}
+
+/** Restores the last row deleted in this pages store, on the screen it was deleted on. Ctrl+Z uses it after the short notice has disappeared. */
+export async function undoRowDeletion(store: PagesStore, screen: string | null, notify?: Notice) {
+  const deletion = rowDeletions.get(store)?.screen === screen ? rowDeletions.get(store)?.deletion : undefined;
+  if (!deletion) return false;
+  rowDeletions.delete(store);
+  try {
+    await store.restorePage(deletion);
+    notify?.(t('workspacePages.pages.restored', { page: pageName(deletion) }));
+    return true;
+  } catch {
+    notify?.(t('workspacePages.pages.restoreFailed'));
+    return false;
+  }
+}
+
 /**
  * What to tell when "完全に削除" fails. Plus refuses (409, message page_has_children) a page that still has pages under it which
  * were put in the trash first; every other failure keeps the general sentence.
@@ -30,6 +55,8 @@ export async function deleteWithUndo({ store, id, getPath, open, notify }: {
   const open_ = deletion.pageIds.includes(openId);
   const stays = open_ && deletion.kind !== 'row';
   const landing = deletion.parentId ?? deletion.next;
+  // The screen after this delete: the one being looked at, or where the open row's page goes to
+  if (deletion.kind === 'row') rowDeletions.set(store, { deletion, screen: open_ ? landing ?? null : getPath()[0] ?? null });
   if (open_ && !stays) open(landing ? [landing] : []);
   if (stays) return;
   const children = deletion.pageIds.length - 1;
@@ -38,6 +65,7 @@ export async function deleteWithUndo({ store, id, getPath, open, notify }: {
   notify?.(text, store.client.readOnly ? undefined : {
     label: t('workspacePages.pages.restore'),
     onClick: () => {
+      rowDeletions.delete(store);
       void store.restorePage(deletion).then(() => {
         if (open_ && (getPath()[0] ?? null) === landing) open([id]);
         notify?.(t('workspacePages.pages.restored', { page: name }));

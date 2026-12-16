@@ -5,7 +5,8 @@ import { loadVisualizationFrame, visualizationUnavailableNotice } from '../../vi
 
 export type VisualizationFrameProps = {
   frameRef?: React.RefObject<HTMLIFrameElement | null>;
-  content: string;
+  /** 中身。関数は、束を URL で読めないとき（srcdoc で描くとき）だけ呼んで取る（原本を持つ記録。同じ関数を渡し続ける） */
+  content: string | (() => Promise<string>);
   title?: string;
   fill?: boolean;
   conversation?: boolean;

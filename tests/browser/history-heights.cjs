@@ -72,7 +72,7 @@ async (page, { url: URL = 'http://127.0.0.1:7432/?token=history-heights-test' } 
         const index = rows.findIndex(r => r.getBoundingClientRect().bottom > line);
         window.__readBack = {
           ready: document.querySelectorAll('#thread > .mw.height-ready').length,
-          index, top: rows[index].getBoundingClientRect().top,
+          key: rows[index].dataset.key, top: rows[index].getBoundingClientRect().top,
         };
       }));
     };
@@ -83,7 +83,12 @@ async (page, { url: URL = 'http://127.0.0.1:7432/?token=history-heights-test' } 
   const before = await page.evaluate(() => window.__readBack);
   await settled();
   await page.waitForTimeout(500);
-  const after = await page.evaluate(index => document.querySelectorAll('#thread > .mw')[index].getBoundingClientRect().top, before.index);
+  check(typeof before.key === 'string' && before.key.length > 0, 'the row being read has a stable key');
+  const after = await page.evaluate(key => {
+    const row = [...document.querySelectorAll('#thread > .mw')].find(r => r.dataset.key === key);
+    return row?.getBoundingClientRect().top ?? null;
+  }, before.key);
+  check(after !== null, 'the row being read is still present');
   check(Math.abs(after - before.top) < 2, `the row being read stays in place (moved ${after - before.top}px)`);
   const midGap = await gap();
   check(midGap > 1000, `still reading back, not at the end (gap ${midGap})`);

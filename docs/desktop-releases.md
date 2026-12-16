@@ -6,7 +6,7 @@ iPhone・iPad の審査と配布は [iOS](ios.md) を参照する。
 
 ## 版を選ぶ
 
-先行版（β）は `PLEIAD_RELEASE_ACTORS` に登録した担当者が `main` の未公開の変更を確認し、`Evaluation release` を `main` で `tag` を空にして手動実行する（`gh workflow run evaluation-release.yml --ref main`）。
+先行版（β）は、main の全統合試験（`Main integration`）が緑になり、前の β から出荷物に変更があれば自動で出る（緑の版だけ。止めるのは変数 `PLEIAD_AUTO_BETA=off`）。手で出すときは `PLEIAD_RELEASE_ACTORS` に登録した担当者が `Evaluation release` を `main` で `tag` を空にして実行する（`gh workflow run evaluation-release.yml --ref main`。`sha` を空にすると main の最新の緑の版を使う）。
 変更ごとに `releases/unreleased/` に原稿の断片を置く。依存の欄だけの変更（`package.json` の `dependencies` などと `package-lock.json`）では要らない。書式は `tests/lint-release-notes.mjs`、版の方針は [版の決め方](decisions/desktop-release-versioning.md) を参照する。
 公開前に原稿の日付と検証結果を確定する。コミットの羅列はリリースノートの本文にしない。
 リリースノートは利用者が使える機能・操作の変更に絞り、リポジトリ移行などの運用経緯は載せない。
@@ -127,7 +127,7 @@ Environment に必要なレビュアーとタグ制限を設定し、秘密情�
 | Secret | `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` | Developer ID Application証明書とパスワード |
 | Secret | `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` | Apple公証の資格情報（`Evaluation release` は App Store Connect の API キー。「macOS の署名と公証」を参照） |
 
-配布用の Repository Variables は新名（`PLEIAD_*`）だけを読む。旧名（`PLY_*`）の変数は読まない。`PLEIAD_ANDROID_CERT_SHA256`・`PLEIAD_ANDROID_UPLOAD_CERT_SHA256`・`PLEIAD_AUTO_RELEASE_APP_CLIENT_ID`・`PLEIAD_MAC_RELEASE`・`PLEIAD_RELEASE_ACTORS`・`PLEIAD_WINDOWS_SIGNING`・`PLEIAD_WIN_PUBLISHER`・`PLEIAD_WIN_CERTIFICATE_SHA1` の 8 件を登録しておく。古いタグを再配布するとき、その版の `scripts/` は環境変数 `PLY_WINDOWS_SIGNING`・`PLY_WIN_PUBLISHER`・`PLY_WIN_CERTIFICATE_SHA1` を読むので、`desktop-release.yml` と `evaluation-release.yml` が同じ値を旧名の環境変数でも渡す（Azure と同じ形）。旧名の環境変数の別名は、再配布の対象に旧名を読む版が無くなってから外す。Secrets（`PLY_ANDROID_*`・`PLY_AUTO_RELEASE_APP_PRIVATE_KEY`）はこの切り替えの対象外で、旧名のまま読む。
+配布用の Repository Variables は新名（`PLEIAD_*`）だけを読む。旧名（`PLY_*`）の変数は読まない。`PLEIAD_ANDROID_CERT_SHA256`・`PLEIAD_ANDROID_UPLOAD_CERT_SHA256`・`PLEIAD_AUTO_RELEASE_APP_CLIENT_ID`・`PLEIAD_MAC_RELEASE`・`PLEIAD_RELEASE_ACTORS`・`PLEIAD_WINDOWS_SIGNING`・`PLEIAD_WIN_PUBLISHER`・`PLEIAD_WIN_CERTIFICATE_SHA1` の 8 件を登録しておく。古いタグを再配布するとき、その版の `scripts/` は環境変数 `PLY_WINDOWS_SIGNING`・`PLY_WIN_PUBLISHER`・`PLY_WIN_CERTIFICATE_SHA1` を読むので、`desktop-release.yml` と `evaluation-release.yml` が同じ値を旧名の環境変数でも渡す（Azure と同じ形）。旧名の環境変数の別名は、再配布の対象に旧名を読む版が無くなってから外す。release 環境の公開用 App の鍵は新名 `PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY` で読む。Android の Secrets（`PLY_ANDROID_*`）だけ旧名のまま読む。
 
 Windowsのハードウェア証明書は、署名用端末で `PLEIAD_WINDOWS_SIGNING=store` と証明書のthumbprint `PLEIAD_WIN_CERTIFICATE_SHA1` を指定する。
 Windows証明書ストアに秘密鍵へのアクセスを持つ証明書・プロバイダーが必要。GitHubの標準runnerへUSBトークンを持ち込むフローは含まない。

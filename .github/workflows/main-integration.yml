@@ -1,0 +1,133 @@
+name: Main integration
+# main に入った後の全統合試験（test.yml の全部。PR の検査とマージ待ちの列には入らない重い試験）を、main の先端の 1 つの版について流す。
+# 起こすのは main-integration-gate.yml（push と cron から、間隔を見て 1 本ずつ）。走っている間に入った変更は次の 1 本にまとまり、待ちは最新の 1 本に置き換わる。
+# 結果の使い方:
+#   緑 … job verified が成功する。これが「その版の全統合試験が緑」の証拠で、β の公開（evaluation-release.yml の source）はこの結果を確かめて使う（流し直さない）。
+#        新しい β が要るなら start-beta が Evaluation release を起こす。
+#   赤 … job suspects が、前に緑だった版の後に入った PR（番号・題）を、この run の要約に書く。
+#   終わり … 結果によらず（取り消しを除く）job rearm が gate を起こし、次の 1 本を判定させる。
+# 仕組みの全体は docs/release-ci-reuse.md。
+run-name: Main integration ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The main commit to test (40 digits). Normally started by Main integration gate
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  # 1 本ずつ流す。待ちは最新の 1 本だけ（古い待ちは置き換えられて取り消される）。走っている run は取り消さない
+  group: main-integration
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proceed: ${{ steps.prepare.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16"
+      - id: prepare
+        name: Check the commit is on main and not already started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'sha must be a 40-digit commit'; exit 1; }
+          git cat-file -e "$INPUT_SHA^{commit}" || { echo 'The commit does not exist'; exit 1; }
+          git merge-base --is-ancestor "$INPUT_SHA" origin/main || { echo 'The commit must be on main'; exit 1; }
+          node scripts/main-integration.mjs prepare --repo "$GITHUB_REPOSITORY" --sha "$INPUT_SHA" --run-id "$GITHUB_RUN_ID"
+  integration:
+    needs: prepare
+    if: needs.prepare.outputs.proceed == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/test.yml
+    with:
+      source_sha: ${{ inputs.sha }}
+  # 緑の証拠。integration（test.yml の集計）が成功し、集計が返した検証済みの commit が、試験を頼んだ commit と同じときだけ成功する。
+  # この job の名前（verified）と成功が、scripts/main-integration.mjs の緑の印の一部（job 名を変えるときはスクリプトも変える）
+  verified:
+    needs: integration
+    if: ${{ !cancelled() && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == inputs.sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Record green commit
+        env:
+          GREEN_SHA: ${{ inputs.sha }}
+        run: |
+          echo "## 全統合試験が緑（${GREEN_SHA:0:8}）" >> "$GITHUB_STEP_SUMMARY"
+          echo "- この版から β を出せる（公開は試験を流し直さず、この結果を使う）: \`$GREEN_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+  # 赤のとき、前に緑だった版の後に入った PR を要約に書く（原因の候補）
+  suspects:
+    needs: integration
+    if: ${{ !cancelled() && needs.integration.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16"
+      - name: Write the candidate causes to the job summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+          RUN_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        run: node scripts/main-integration.mjs report --repo "$GITHUB_REPOSITORY" --sha "$INPUT_SHA" --run-id "$GITHUB_RUN_ID"
+  # 緑になったら β を自動で起こす。出荷物に変更が無ければ、起こされた Evaluation release の plan が何も出さずに終える。
+  # 起動は GITHUB_TOKEN（github-actions[bot]）。Evaluation release の plan の if が、main の ref・tag なし・sha 付きのこの dispatch だけを通す。
+  # リポジトリの変数 PLEIAD_AUTO_BETA が off のときは起こさない（緊急の停止。手動の β は残る）
+  start-beta:
+    needs: verified
+    if: ${{ needs.verified.result == 'success' && vars.PLEIAD_AUTO_BETA != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Start Evaluation release for the green commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GREEN_SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$GREEN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'sha must be a 40-digit commit'; exit 1; }
+          gh workflow run evaluation-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f "sha=$GREEN_SHA"
+  # 結果によらず（取り消しを除く）、最後に gate を起こして、走っている間に入った変更の次の 1 本を判定させる。
+  # GITHUB_TOKEN の dispatch で始まったこの run は workflow_run を起こさないため、gate の workflow_run には頼らない。
+  # この run はまだ in_progress に見えるので、run の id を渡し、gate がこの run を「走っている」に数えないようにする（試した版と開始の時刻は数える）
+  rearm:
+    needs: [prepare, integration, verified, suspects, start-beta]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Ask the gate to decide the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run main-integration-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f "after_run=$GITHUB_RUN_ID"

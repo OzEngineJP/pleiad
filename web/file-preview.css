@@ -60,7 +60,7 @@ body.file-preview-moving{overflow:clip}
 .directory-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
 .dir-card{display:flex;align-items:center;gap:10px;padding:12px;background:var(--surface-1);border-radius:var(--r-m);text-align:left;cursor:pointer;min-width:0;transition:background-color var(--dur-fast) var(--ease-out)}
 .dir-card:hover{background:var(--surface-2)}
-.dir-card:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
+.dir-card:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .dir-card-icon{width:24px;height:24px;flex:none;display:grid;place-items:center;color:var(--ink-weak)}
 .dir-card-icon svg.i{width:20px;height:20px}
 .dir-card-info{min-width:0;flex:1;display:flex;flex-direction:column}
@@ -101,7 +101,7 @@ body.file-preview-moving{overflow:clip}
 .file-preview-resize::before{content:'';position:absolute;inset:0 2px;border-radius:var(--r-pill)}
 .file-preview-resize:hover::before,.file-preview-resize:focus-visible::before{background:var(--surface-3)}
 .file-preview-resize:focus-visible{outline:none}
-.file-preview-resize:focus-visible::before{outline:2px solid var(--line-blue);outline-offset:1px}
+.file-preview-resize:focus-visible::before{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .file-link{overflow-wrap:anywhere}
 /* ファイルの印。字の飾り（▧）ではなく SVG のアイコン（どの書体にも無く、Meiryo に落ちていた）。色は文字に従う */
 .file-link::before{content:"";display:inline-block;width:12px;height:12px;margin-right:4px;vertical-align:-1px;text-decoration:none;background:currentColor;

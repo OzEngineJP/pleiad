@@ -12,6 +12,7 @@ import { modelDisplayName } from "./composer-labels.mjs";
 import { el, svgEl } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { savedEvent } from "./saved-text.mjs";
+import { withPresentSession } from "./present-lazy.mjs";
 import { workStop } from "./work-stop.mjs";
 import { streamMessages } from "./stream-messages.mjs";
 import { hhmm } from "./client-format.mjs";
@@ -999,7 +1000,7 @@ export function createClientWorkDetail(dependencies) {
         paintDelegateStates: () => dependencies.paintDelegateStates(th),
         paintCompactions: none,
         syncEdit: none,
-        paintable: (p) => { const e = savedEvent(p); return p?.lazy ? { ...e, lazy: { ...p.lazy, sessionId: childId } } : e; },
+        paintable: (p) => withPresentSession(savedEvent(p), childId),
         updateBranches: none,
         loadOlderHistory: dependencies.sessionStore.loadOlderHistory,
         // 手前の読み足しがつながらなかったとき（historyPane.loadOlder）の読み直し。主の select(reload) と同じく、窓を読み直して描き替える

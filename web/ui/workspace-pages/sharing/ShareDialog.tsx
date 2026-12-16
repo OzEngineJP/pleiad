@@ -1,27 +1,29 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { frameHash } from '../../../frame-routes.mjs';
-import { absoluteAppLink } from '../../../message-link.mjs';
 import { Button } from '../../components/Controls';
 import { Dialog, DialogClose } from '../../components/Dialog';
 import type { Database } from '../database/model';
 import { pageName, type Page } from '../model';
+import { pageLink } from '../page-link';
 import type { WorkspaceClient } from '../workspace-client';
 import { CopyButton } from './CopyButton';
 import { People } from './People';
 import { Publishing } from './Publishing';
 import { failure, label, levelName, sender, type Grants, type Invitation, type Settings } from './api';
 
-/** A panel shares its own page even when the address bar still shows the database. */
-function pageLink(id: string) {
-  if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return;
-  const workspace = new URLSearchParams(location.search).get('workspace');
-  const search = workspace ? '?' + new URLSearchParams({ workspace }) : '';
-  return absoluteAppLink(search + frameHash({ area: 'pages', path: [id] }), location);
+/**
+ * The link of the page being shared, made the one way every page link is (page-link.ts): a Plus page opens in the Plus web app with its
+ * workspace, never at this window's address (a desktop window's is 127.0.0.1 with its sign-in token). It is the page's own id, so a panel
+ * that shows a database row shares the row's page even while the address bar still shows the database.
+ */
+function shareLink(page: Page, workspaceId?: string) {
+  const plus = page.place !== 'pc' && Boolean(workspaceId);
+  if (!plus && (typeof location === 'undefined' || !/^https?:$/.test(location.protocol))) return;
+  return pageLink(page, workspaceId);
 }
 
 /** The person's own place on the page, for someone who cannot change the sharing: their permission and the link. */
-function Viewer({ page }: { page: Page }) {
-  const link = pageLink(page.id);
+function Viewer({ page, workspaceId }: { page: Page; workspaceId?: string }) {
+  const link = shareLink(page, workspaceId);
   const access = page.viewer?.access ?? levelName(page.access ?? 0);
   return <section className="wp-sharing-part" aria-labelledby="wp-sharing-you">
     <h3 id="wp-sharing-you">{label('yourAccess')}</h3>
@@ -96,7 +98,7 @@ export function ShareDialog({ page, client, openPolicy, onClose }: {
     {admin
       ? <Button className="btn btn-quiet wp-sharing-policy" onClick={() => { onClose(); openPolicy(workspace?.current); }}>{label('openPolicy')}</Button>
       : <span>{label('askAdmin')}</span>}</p>;
-  const link = pageLink(page.id);
+  const link = shareLink(page, workspace?.current);
 
   return <Dialog label={label('title')} onClose={onClose} escape={() => !takeBack.current()} className="wp-sharing">
     <header className="wp-sharing-head">
@@ -105,7 +107,7 @@ export function ShareDialog({ page, client, openPolicy, onClose }: {
     </header>
     {error && <p className="wp-sharing-alert" role="alert">{label(error)}</p>}
     {busy && !settings && <p className="wp-sharing-status" role="status">{label('loading')}</p>}
-    {!manage ? <Viewer page={page} /> : settings && grants && <div className="wp-sharing-body" aria-busy={busy}>
+    {!manage ? <Viewer page={page} workspaceId={workspace?.current} /> : settings && grants && <div className="wp-sharing-body" aria-busy={busy}>
       <People page={page} grants={grants} settings={settings} send={send} run={run} busy={busy} reason={reason}
         invitation={invitation} onInvited={setInvitation} takeBack={takeBack} />
       <Publishing page={page} settings={settings} views={views} send={send} run={run} busy={busy} reason={reason}

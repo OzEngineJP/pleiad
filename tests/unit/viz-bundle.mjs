@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { BLOB_DIR, BUNDLE_LIMITS, blobPath, cleanBundle, collectBundle, entryName, htmlOnlyBundle, manifestText, readManifest, sweepVizBlobs } from '../../core/viz-bundle.mjs';
 import { createVisualizationCollector } from '../../core/visualize.mjs';
+import { PRESENT_MAX_BYTES, storeOriginal } from '../../core/present-file.mjs';
 import * as history from '../../core/history.mjs';
 import { VISUALIZE_START as S, VISUALIZE_END as E } from '../../web/visualize-reference.mjs';
 
@@ -40,7 +41,10 @@ export default async function (t) {
     await fs.writeFile(path.join(dataDir, 'secret.txt'), 'secret');
     await fs.symlink(dataDir, path.join(work, 'linked'), 'junction');
 
-    const bundle = await collectBundle(entry, access, { dataDir, entryBody: '<img src="assets/a.png">' });
+    // 入口は提示の時点で写した原本（core/present-file.mjs の storeOriginal）。束はそれを読み直さない
+    const stored = file => storeOriginal(dataDir, file, { utf8: true });
+    const collect = async (file, extra = {}) => collectBundle(file, access, { dataDir, stored: await stored(file), ...extra });
+    const bundle = await collect(entry);
     t.ok('HTML と同じフォルダーの下を束にし、ドットで始まる名前・node_modules・ジャンクションの先は入れない',
       bundle.htmlOnly === false && bundle.entry === 'chart.html' && paths(bundle) === 'assets/a.png,assets/deep/b.json,chart.html', paths(bundle));
     const manifest = await readManifest(dataDir, bundle.hash);
@@ -49,25 +53,28 @@ export default async function (t) {
     t.ok('中身は viz-blobs/<sha256> にあり、名前どおりの中身', (await fs.readFile(blobPath(dataDir, sha('PNG')), 'utf8')) === 'PNG');
 
     const before = (await fs.readdir(path.join(dataDir, BLOB_DIR))).length;
-    const again = await collectBundle(entry, access, { dataDir, entryBody: '<img src="assets/a.png">' });
+    const again = await collect(entry);
     t.ok('同じ中身はもう一度書かない（同じ束のハッシュ・ファイルの数が増えない）',
       again.hash === bundle.hash && (await fs.readdir(path.join(dataDir, BLOB_DIR))).length === before);
-    const edited = await collectBundle(entry, access, { dataDir, entryBody: '<p>会話に載せた版</p>' });
-    t.ok('入口はファイルを読み直さず、会話の行と同じ中身（entryBody）を使う',
-      edited.hash !== bundle.hash && (await fs.readFile(blobPath(dataDir, edited.files.find(f => f.path === 'chart.html').sha256), 'utf8')) === '<p>会話に載せた版</p>');
+    const shown = await stored(entry);
+    await fs.writeFile(entry, '<p>あとで書き換えた版</p>');
+    const edited = await collectBundle(entry, access, { dataDir, stored: shown });
+    t.ok('入口はファイルを読み直さず、提示の時点で写した原本（stored）を使う',
+      edited.hash === bundle.hash && (await fs.readFile(blobPath(dataDir, edited.files.find(f => f.path === 'chart.html').sha256), 'utf8')) === '<img src="assets/a.png">');
+    await fs.writeFile(entry, '<img src="assets/a.png">');
 
     // 束の中のファイルも 1 つずつ の検査をかける（データ置き場のアップロードの外は守られる）
     const insideData = path.join(dataDir, 'viz');
     await fs.mkdir(insideData);
     await fs.writeFile(path.join(insideData, 'x.html'), '<p>x</p>');
     let rejected = null;
-    await collectBundle(path.join(insideData, 'x.html'), access, { dataDir, entryBody: '<p>x</p>' }).catch(error => { rejected = error; });
+    await collect(path.join(insideData, 'x.html')).catch(error => { rejected = error; });
     t.ok('データ置き場の中の HTML は束にしない（protected-data）', rejected?.code === 'protected-data', rejected?.code);
     const upload = path.join(access.uploadDir, 'u');
     await fs.mkdir(upload);
     await fs.writeFile(path.join(upload, 'u.html'), '<p>u</p>');
     await fs.writeFile(path.join(upload, 'u.css'), 'p{}');
-    const uploaded = await collectBundle(path.join(upload, 'u.html'), access, { dataDir, entryBody: '<p>u</p>' });
+    const uploaded = await collect(path.join(upload, 'u.html'));
     t.ok('アップロードの中の HTML は、隣のファイルごと束にできる', paths(uploaded) === 'u.css,u.html');
 
     // 上限
@@ -75,15 +82,22 @@ export default async function (t) {
     await fs.mkdir(many);
     await fs.writeFile(path.join(many, 'index.html'), '<p>many</p>');
     for (let i = 0; i < 5; i++) await fs.writeFile(path.join(many, `f${i}.txt`), String(i));
-    const tooMany = await collectBundle(path.join(many, 'index.html'), access, { dataDir, entryBody: '<p>many</p>', limits: { ...BUNDLE_LIMITS, files: 3 } });
-    const tooLarge = await collectBundle(path.join(many, 'index.html'), access, { dataDir, entryBody: '<p>many</p>', limits: { ...BUNDLE_LIMITS, bytes: 8 } });
+    const index = path.join(many, 'index.html');
+    const tooMany = await collect(index, { limits: { ...BUNDLE_LIMITS, files: 3 } });
+    const tooLarge = await collect(index, { limits: { ...BUNDLE_LIMITS, bytes: 4 } });
+    // 入口は自動の収集の上限に数えない。入口と関連ファイルの合計が提示の上限（total）を超えたら HTML だけ
+    const entryNotCounted = await collect(index, { limits: { ...BUNDLE_LIMITS, bytes: 5, file: 1 } });
+    const overTotal = await collect(index, { total: 12 });
     await fs.writeFile(path.join(many, 'big.bin'), Buffer.alloc(64));
-    const fileTooLarge = await collectBundle(path.join(many, 'index.html'), access, { dataDir, entryBody: '<p>many</p>', limits: { ...BUNDLE_LIMITS, file: 32 } });
+    const fileTooLarge = await collect(index, { limits: { ...BUNDLE_LIMITS, file: 32 } });
     t.ok('上限を超えたら HTML だけの束にし、理由を残す（ファイルの数・合計・1 ファイル）',
       tooMany.htmlOnly && tooMany.reason === 'too-many-files' && paths(tooMany) === 'index.html'
       && tooLarge.htmlOnly && tooLarge.reason === 'too-large' && fileTooLarge.htmlOnly && fileTooLarge.reason === 'file-too-large');
-    t.ok('既定の上限は 200 ファイル・32 MiB・1 ファイル 8 MiB',
-      BUNDLE_LIMITS.files === 200 && BUNDLE_LIMITS.bytes === 32 * 1024 * 1024 && BUNDLE_LIMITS.file === 8 * 1024 * 1024);
+    t.ok('入口は自動の収集の上限に数えず、入口＋関連ファイルが提示の上限を超えたら HTML だけ（too-large）',
+      !entryNotCounted.htmlOnly && paths(entryNotCounted) === 'f0.txt,f1.txt,f2.txt,f3.txt,f4.txt,index.html'
+      && overTotal.htmlOnly && overTotal.reason === 'too-large' && paths(overTotal) === 'index.html', `${entryNotCounted.reason} ${overTotal.reason}`);
+    t.ok('既定の上限は 200 ファイル・32 MiB・1 ファイル 8 MiB（入口は別に 500,000,000 バイトまで）',
+      BUNDLE_LIMITS.files === 200 && BUNDLE_LIMITS.bytes === 32 * 1024 * 1024 && BUNDLE_LIMITS.file === 8 * 1024 * 1024 && PRESENT_MAX_BYTES === 500_000_000);
 
     t.ok('入口の名前は HTML の名前だけ（区切り・ドット・HTML でないものは index.html）',
       entryName('C:/x/a b.html') === 'a b.html' && entryName('/x/.hidden.html') === 'index.html' && entryName('/x/a.txt') === 'index.html' && entryName(null) === 'index.html');
@@ -112,6 +126,27 @@ export default async function (t) {
     await fs.mkdir(path.join(dataDir, 'presents', 'unreadable.jsonl'), { recursive: true });
     const unreadable = await sweepVizBlobs({ dataDir, now: later });
     t.ok('記録が読めなければ片付けない', unreadable.removed === 0 && (await fs.readdir(path.join(dataDir, BLOB_DIR))).length === kept.size);
+
+    // 新しい参照（記録の file.sha256。束の外の原本）も片付けで守る。大きい原本は目録として読まない
+    {
+      const dir = path.join(scratch, 'originals');
+      await fs.mkdir(path.join(dir, 'presents'), { recursive: true });
+      const source = path.join(scratch, 'original.bin');
+      await fs.writeFile(source, Buffer.alloc(2 * 1024 * 1024, 7));
+      const original = await storeOriginal(dir, source);
+      const loose = await storeOriginal(dir, path.join(work, 'assets', 'a.png'));
+      await fs.writeFile(path.join(dir, 'presents', 's.jsonl'), JSON.stringify({ kind: 'image', id: crypto.randomUUID(),
+        file: { name: 'original.bin', mime: 'application/octet-stream', type: 'other', size: original.size, sha256: original.sha256, store: 'blob' } }) + '\n');
+      const readsBefore = [];
+      const realRead = fs.readFile;
+      fs.readFile = (file, ...rest) => { readsBefore.push(String(file)); return realRead.call(fs, file, ...rest); };
+      let swept;
+      try { swept = await sweepVizBlobs({ dataDir: dir, now: () => Date.now() + 2 * 60 * 60 * 1000 }); } finally { fs.readFile = realRead; }
+      const names = await fs.readdir(path.join(dir, BLOB_DIR));
+      t.ok('記録の file.sha256 が指す原本は残し、どこからも指されない原本は消す',
+        names.includes(original.sha256) && !names.includes(loose.sha256) && swept.removed === 1, names.join(','));
+      t.ok('目録より大きい原本（2 MiB）は目録として丸ごと読まない', !readsBefore.some(file => file.endsWith(original.sha256)));
+    }
 
     // 片付けの間隔（minIntervalMs）: 起動のたびに記録を全部読まない。間隔の内は記録を 1 つも開かず、間隔を過ぎたら片付ける
     {
@@ -207,7 +242,7 @@ export default async function (t) {
       await history.forgetPresents(sessionId).catch(() => {});
     }
 
-    // 集め役（core/visualize.mjs）: dataDir があるときだけ束を作って行に載せる
+    // 集め役（core/visualize.mjs）: 入口を写して原本の情報（file）を載せ、束を作って行に載せる。本文（content）は載せない
     const ref = `${S}${JSON.stringify({ path: entry, title: 't' })}${E}`;
     const run = async deps => {
       const saved = [];
@@ -217,14 +252,16 @@ export default async function (t) {
       return saved[0];
     };
     const withDir = await run({ dataDir });
-    const withoutDir = await run({});
-    t.ok('集め役は dataDir があるときだけ束を作って行に載せる（無ければ今のまま）',
-      withDir.bundle?.entry === 'chart.html' && paths(withDir.bundle) === 'assets/a.png,assets/deep/b.json,chart.html' && !('bundle' in withoutDir));
+    t.ok('集め役は束を作って行に載せ、本文の代わりに原本の情報（store: blob・sha256・大きさ）を載せる',
+      withDir.bundle?.entry === 'chart.html' && paths(withDir.bundle) === 'assets/a.png,assets/deep/b.json,chart.html' && !('content' in withDir)
+      && withDir.file?.store === 'blob' && withDir.file.type === 'html' && withDir.file.size === 24
+      && withDir.file.sha256 === withDir.bundle.files.find(f => f.path === 'chart.html').sha256);
     const recorded = await history.recordPresent(`${sessionId}-2`, withDir);
-    t.ok('記録の行は束を持つ（決まった形で）', recorded.bundle?.hash === withDir.bundle.hash && recorded.bundle.files.length === 3);
+    t.ok('記録の行は束と原本の情報と提示の id を持つ（決まった形で）', recorded.bundle?.hash === withDir.bundle.hash && recorded.bundle.files.length === 3
+      && recorded.file?.sha256 === withDir.file.sha256 && /^[0-9a-f-]{36}$/.test(recorded.id) && !('content' in recorded));
     await history.forgetPresents(`${sessionId}-2`).catch(() => {});
     const failing = await run({ dataDir: path.join(scratch, 'not-a-dir', '\u0000') });
-    t.ok('束を作れなくても可視化は出す（束は無し）', typeof failing.content === 'string' && !failing.error && !('bundle' in failing));
+    t.ok('原本を写せなければ、消えずにエラーの札で出す', typeof failing.error === 'string' && !('bundle' in failing));
   } finally {
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }

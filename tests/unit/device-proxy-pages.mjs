@@ -33,8 +33,9 @@ export default async function(t) {
     stream.end = async () => {
       queueMicrotask(() => {
         const declared = head.path.includes('declared');
+        const declaredLength = head.path.includes('declared-over-half') ? 500_000_001 : head.path.includes('declared-half') ? 500_000_000 : 40 * 1024 * 1024;
         stream.emit('response', { status: 200, headers: { 'set-cookie': 'host=hidden',
-          ...(declared ? { 'content-length': 40 * 1024 * 1024 } : {}),
+          ...(declared ? { 'content-length': declaredLength } : {}),
           ...(head.path.includes('compressed') ? { 'content-encoding': 'gzip' } : {}) } });
         const size = head.path.includes('huge') ? 33 * 1024 * 1024 : head.path.includes('large') ? 9 * 1024 * 1024 : 2;
         let sent = 0;
@@ -93,7 +94,18 @@ export default async function(t) {
     t.ok('端末の HEAD は大きなファイルの長さだけを返せる',
       (await request(proxy.port, '/_pleiad/s/s1/api/declared', { method: 'HEAD', headers: cookie })).status === 200);
     const huge = await request(proxy.isolatedPort, '/f/key/huge.html', isolated);
-    t.ok('端末の隔離応答は 32 MiB で切り、転送も取り消す', huge.aborted && huge.bytes <= 32 * 1024 * 1024 && resets >= 4 && releases > 0);
+    t.ok('端末の隔離応答は 32 MiB を越えても stream で通す', !huge.aborted && huge.bytes === 33 * 1024 * 1024 && releases > 0);
+    t.ok('端末の隔離は 500,000,000 バイトちょうどの申告を通し、超えた申告は断る',
+      (await request(proxy.isolatedPort, '/f/key/declared-half', isolated)).status === 200 &&
+      (await request(proxy.isolatedPort, '/f/key/declared-over-half', isolated)).status === 502 && resets >= 1);
+    // 画面（別 origin）が token 付きで原本を直接読む口。Cookie の資格は広げない
+    const media = await request(proxy.port, `/local-file?path=a.bin&token=${proxy.token}`, { headers: { range: 'bytes=0-1' } });
+    t.ok('token 付きの GET は CORS を開け、Range 系ヘッダーを見せる', media.status === 200 &&
+      media.headers['access-control-allow-origin'] === '*' && /content-range/.test(media.headers['access-control-expose-headers']));
+    const preflight = await request(proxy.port, `/local-file?path=a.bin&token=${proxy.token}`, { method: 'OPTIONS' });
+    t.ok('token 付きの OPTIONS は Range・If-Range を許す', preflight.status === 204 && /range/.test(preflight.headers['access-control-allow-headers']));
+    t.ok('token が無い・違う要求には CORS を開けない', !(await request(proxy.port, '/local-file?path=a.bin', { headers: cookie })).headers['access-control-allow-origin'] &&
+      (await request(proxy.port, '/local-file?path=a.bin&token=bad', { method: 'OPTIONS' })).status !== 204);
   } finally { await proxy.close(); }
   const originalListen = http.Server.prototype.listen;
   const makeProxy = () => {

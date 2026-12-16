@@ -1,4 +1,4 @@
-// この端末のファイルを添付として送る（1 件 100MB まで。core/server.mjs の attachStart / attachChunk / attachFinish）。
+// この端末のファイルを添付として送る（1 件 500MB まで。core/server.mjs の attachStart / attachChunk / attachFinish）。
 //
 // 中身は 512 KiB の断片を base64 にして送る（手元のフォルダーを送る口 web/folder-upload.mjs と同じ仕組み・同じ断片）。
 // 1 通で丸ごと送らないので、このブラウザー・端末内プロキシ・中継・サーバーのどこも 1 件を丸ごと抱えない。
@@ -7,8 +7,8 @@ import { readChunk } from './folder-upload.mjs';
 import { t } from './i18n.mjs';
 import { createAttachmentOperations } from './attachment-operations.mjs';
 
-/** 1 件の添付の上限（core/server.mjs の ATTACH_MAX_BYTES と同じ） */
-export const ATTACH_MAX_BYTES = 100 * 1024 * 1024;
+/** 1 件の添付の上限（core/server.mjs の ATTACH_MAX_BYTES・core/present-file.mjs の PRESENT_MAX_BYTES と同じ。ちょうどは通す） */
+export const ATTACH_MAX_BYTES = 500_000_000;
 /** これより大きな画像は、エージェントが画像として読めないことがある（Claude の API の画像の上限は 1 枚 5MB） */
 export const IMAGE_READ_HINT_BYTES = 5 * 1024 * 1024;
 const IN_FLIGHT = 4;

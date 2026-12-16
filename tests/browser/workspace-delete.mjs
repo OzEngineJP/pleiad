@@ -67,7 +67,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   if (shots) await fs.mkdir(shots, { recursive: true });
 
-  for (const width of (process.env.PLEIAD_TEST_WIDTHS ?? '1280,800,360').split(',').map(Number)) for (const theme of shots ? ['light', 'dark'] : ['light']) {
+  for (const width of (process.env.PLEIAD_TEST_DELETE_WIDTHS ?? process.env.PLEIAD_TEST_WIDTHS ?? '1280,800,360').split(',').map(Number)) for (const theme of shots ? ['light', 'dark'] : ['light']) {
     const started = await start(`${width}-${theme}`);
     const { fixture, plus } = started;
     server = started.server;
@@ -356,20 +356,24 @@ try {
       // 見出しの印と行名は、同じ左端・同じ余白に並ぶ。
       const headingLeft = await db.getByRole('columnheader', { name: '案件名', exact: true }).locator('.workspace-db-column').evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
       // PC の「開く」は行名の横の別ボタン。タッチ画面では行名自体がボタンになる。
-      const title = width !== 360
+      const pointer = width !== 360;
+      const title = pointer
         ? db.locator('.workspace-db-title-cell input[value="ヘルプの更新"]')
         : dbRow('ヘルプの更新');
-      assert.equal(width !== 360 ? await title.inputValue() : await title.textContent(), 'ヘルプの更新');
+      assert.equal(pointer ? await title.inputValue() : await title.textContent(), 'ヘルプの更新');
       const cellLeft = await title.evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
       assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading content starts at ${headingLeft}, row text at ${cellLeft}`);
 
       // 右クリック（広い画面）か「…」（狭い画面）→ 削除 → 知らせ → 元に戻す
-      if (width !== 360) await dbRow('ヘルプの更新').click({ button: 'right' });
-      else await rowMore('ヘルプの更新').click();
-      await rowMenu().waitFor();
-      assert.deepEqual(await rowMenu().getByRole('menuitem').allTextContents(), ['ゴミ箱に移動']);
-      await shot('delete-row-menu', width !== 360);
-      await rowMenu().getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+      // 行の操作は左の ⠿ のメニューにまとまっている（開く・リンクをコピー・複製・上へ・下へ・削除）
+      const handle = name => db.getByRole('button', { name: `${name} を並べ替え`, exact: true });
+      const handleMenu = name => page.getByRole('menu', { name: `${name}の操作` });
+      if (pointer) await dbRow('ヘルプの更新').click({ button: 'right' });
+      else await handle('ヘルプの更新').click();
+      await handleMenu('ヘルプの更新').waitFor();
+      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', 'リンクをコピー', '複製', '上へ移動', '下へ移動', '削除']);
+      await shot('delete-row-menu', pointer);
+      await handleMenu('ヘルプの更新').getByRole('menuitem', { name: '削除' }).click();
       await dbRow('ヘルプの更新').waitFor({ state: 'detached' });
       await toast.waitFor();
       assert.equal(await toastText.textContent(), '「ヘルプの更新」をゴミ箱に移しました');
@@ -383,17 +387,44 @@ try {
       assert.equal(await undo.count(), 0);
       await shot('delete-row-undone');
 
-      // 行の「…」（広い画面では行に乗せると出る）
-      if (width !== 360) await dbRow('オンボーディング改善').hover();
-      assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-haspopup'), 'menu');
-      await rowMore('オンボーディング改善').click();
-      await rowMenu().waitFor();
-      assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-expanded'), 'true');
-      await shot('delete-row-more-menu', width !== 360);
-      await rowMenu().getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+      // 同じメニューは、⠿ にフォーカスして Enter・右クリック・タッチの長押しでも開く。表の右端に「…」の列は無い
+      assert.equal(await db.locator('.workspace-db-row-more').count(), 0);
+      await handle('ヘルプの更新').focus();
+      await page.keyboard.press('Enter');
+      await handleMenu('ヘルプの更新').waitFor();
+      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', 'リンクをコピー', '複製', '上へ移動', '下へ移動', '削除']);
+      await page.keyboard.press('Escape');
+      await handleMenu('ヘルプの更新').waitFor({ state: 'detached' });
+      const tableRow = name => db.locator('tr.workspace-db-table-row').filter({ has: page.getByRole('button', { name: `${name} を並べ替え`, exact: true }) });
+      const touch = (type, x, y) => tableRow('ヘルプの更新').dispatchEvent(type, { pointerType: 'touch', pointerId: 7, isPrimary: true, button: 0, clientX: x, clientY: y, bubbles: true });
+      await touch('pointerdown', 120, 200);
+      await page.waitForTimeout(150);
+      assert.equal(await handleMenu('ヘルプの更新').count(), 0);       // 短い間はまだ開かない
+      await touch('pointerup', 120, 200);
+      await page.waitForTimeout(450);
+      assert.equal(await handleMenu('ヘルプの更新').count(), 0);       // 離したら開かない
+      await touch('pointerdown', 120, 200);
+      await handleMenu('ヘルプの更新').waitFor();
+      assert.deepEqual(await handleMenu('ヘルプの更新').getByRole('menuitem').allTextContents(), ['開く', 'リンクをコピー', '複製', '上へ移動', '下へ移動', '削除']);
+      await touch('pointerup', 120, 200);
+      await page.keyboard.press('Escape');
+      await handleMenu('ヘルプの更新').waitFor({ state: 'detached' });
+
+      // 行の左の ⠿（いつも薄く見えている）
+      await handle('オンボーディング改善').click();
+      await handleMenu('オンボーディング改善').waitFor();
+      // ⠿ から開いたメニューは、⠿ の下に左をそろえて出る（モック 04）。上に行の名前の見出しがあり、複製と上へ移動の間に区切りがある
+      const handleBox = await handle('オンボーディング改善').boundingBox();
+      const menuBox = await handleMenu('オンボーディング改善').boundingBox();
+      assert.ok(Math.abs(menuBox.x - handleBox.x) < 12, `menu left ${menuBox.x}, ⠿ left ${handleBox.x}`);
+      assert.ok(menuBox.y >= handleBox.y + handleBox.height - 1, `menu top ${menuBox.y} is above the bottom of ⠿ ${handleBox.y + handleBox.height}`);
+      assert.equal(await handleMenu('オンボーディング改善').locator('.head').textContent(), 'オンボーディング改善');
+      assert.equal(await handleMenu('オンボーディング改善').getByRole('separator').count(), 2);
+      await shot('delete-row-more-menu', pointer);
+      await handleMenu('オンボーディング改善').getByRole('menuitem', { name: '削除' }).click();
       await dbRow('オンボーディング改善').waitFor({ state: 'detached' });
       await noticeIs('「オンボーディング改善」をゴミ箱に移しました');
-      await undo.click();
+      await page.keyboard.press('Control+z');          // 消した行は Ctrl+Z でも戻る
       await dbRow('オンボーディング改善').waitFor();
 
       // 開いた行（横の画面。狭い画面では全面）の「…」から消す: 行の画面が閉じ、データベースに戻る
@@ -415,6 +446,49 @@ try {
       assert.deepEqual(await db.getByRole('table').locator('tbody .workspace-db-title-cell').evaluateAll(cells =>
         cells.map(cell => cell.querySelector('input')?.value ?? cell.querySelector('.workspace-db-row-link').textContent).sort()),
         ['オンボーディング改善', '公開チェック', 'ヘルプの更新'].sort());
+
+      // 消した行の Ctrl+Z が効くのは、消した画面（開いている DB）の間だけ。ほかの画面へ行ったら忘れる
+      await hideList();
+      // 消した行は高さを 0 まで縮める（動きを減らす設定でなければ）
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.evaluate(() => {
+        window.__heights = [];
+        const tick = () => {
+          const leaving = document.querySelector('tr[data-motion="leaving"]');
+          if (leaving) window.__heights.push(Math.round(leaving.getBoundingClientRect().height));
+          window.__frame = requestAnimationFrame(tick);
+        };
+        tick();
+      });
+      await handle('ヘルプの更新').click();
+      await handleMenu('ヘルプの更新').getByRole('menuitem', { name: '削除' }).click();
+      await page.locator('tr[data-motion="leaving"]').first().waitFor({ state: 'attached', timeout: 2000 });
+      await page.locator('tr[data-motion="leaving"]').first().waitFor({ state: 'detached', timeout: 2000 });
+      const heights = await page.evaluate(() => { cancelAnimationFrame(window.__frame); return window.__heights; });
+      assert.ok(heights.length >= 3 && heights[0] > heights.at(-1) && heights.at(-1) <= 12, `row collapse ${heights}`);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await dbRow('ヘルプの更新').waitFor({ state: 'detached' });
+      await goto(`#pleiad/pages/${fixture.weekly}`);
+      await titleIs('週次の振り返り');
+      // 文書のページの Ctrl+Z は、行の復元に取られない（取られると preventDefault されて、本文の取り消しが効かなくなる）
+      await page.evaluate(() => {
+        window.__undoPrevented = [];
+        document.addEventListener('keydown', event => { if (event.key.toLowerCase() === 'z' && event.ctrlKey) window.__undoPrevented.push(event.defaultPrevented); });
+      });
+      await page.mouse.click(2, 2);                          // 入力欄の外に置いて Ctrl+Z
+      await page.keyboard.press('Control+z');
+      const titleBox = page.getByRole('textbox', { name: 'ページの題' });
+      await titleBox.click();
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await page.evaluate(() => window.__undoPrevented), [false, false]);
+      await goto(database);
+      await page.locator('.workspace-db[data-display=full]').waitFor();
+      await dbRow('公開チェック').waitFor();
+      await page.mouse.click(2, 2);
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(400);
+      assert.equal(await dbRow('ヘルプの更新').count(), 0);          // 戻っていない（別の画面で消した行は、もう戻せない）
+      assert.deepEqual(await page.evaluate(() => window.__undoPrevented), [false, false, false]);
       assert.deepEqual(errors, []);
 
       // 4. 開いているページを消すと帯が出る。「完全に削除」は確認の後で消し、次のページへ（最後なら一つ前へ）
@@ -470,7 +544,11 @@ try {
       assert.equal(await db.getByRole('button', { name: /^(ヘルプの更新|オンボーディング改善|公開チェック)の操作$/ }).count(), 0);
       if (width !== 360) {
         await dbRow('ヘルプの更新').click({ button: 'right' });
-        assert.equal(await page.getByRole('menu').count(), 0);
+        // 行のメニューは出るが、消す権限がないので「削除」は無い
+        await handleMenu('ヘルプの更新').waitFor();
+        assert.equal(await handleMenu('ヘルプの更新').getByRole('menuitem', { name: '削除' }).count(), 0);
+        await page.keyboard.press('Escape');
+        await handleMenu('ヘルプの更新').waitFor({ state: 'detached' });
       }
       await dbRow('ヘルプの更新').click();
       await detail.waitFor();

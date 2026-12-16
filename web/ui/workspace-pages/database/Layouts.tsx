@@ -1,7 +1,10 @@
 import { t } from '../../../i18n.mjs';
 import { isComposingKey } from '../../../keyboard.mjs';
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { reducedMotion } from '../../../motion.mjs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
+import { Checkbox } from '../../components/Checkbox';
+import { Menu } from '../../components/Menu';
 import { below, type PageMenuState } from '../tree/PageMenu';
 import { PageTitleField } from '../PageTitleField';
 import { changeAllowed, useCapabilities } from './capabilities';
@@ -10,14 +13,14 @@ import { Action, EditorForm, Icon } from './controls';
 import { CellValue, OptionRemoval, PropertyCell, propertyIcon, SelectLabel } from './Properties';
 import { ReorderHandle, ReorderMenu, rowReorderPatch, useTableReorder, type ReorderMenuState } from './Reorder';
 import {
-  clampWidth, columnWidth, displayValue, errorMessage, fields, rowTitle, viewGroups,
+  clampWidth, columnWidth, displayValue, errorMessage, fields, isComputed, propertyNames, rowTitle, viewGroups,
   type Group, type Option, type Property, type RowPatch, type Value, type ViewData, type ViewRow,
 } from './model';
 import { newOption, optionEdits, OptionRow } from './Options';
 import { buildTree, flatten, parentOf, progressOf, statusField, subItemsField, type Progress, type TreeNode } from './hierarchy';
 import type { DatabaseClient } from './queries';
 
-type RowAction = (row: ViewRow, event: MouseEvent<HTMLButtonElement>) => void;
+type RowAction = (row: ViewRow, event: MouseEvent<HTMLElement>) => void;
 // 'enter' / 'escape' hand the focus back to the toolbar; 'blur' leaves it where the user clicked.
 export type TitleEnd = 'enter' | 'escape' | 'blur';
 /** Opens the menu of one row ("…" button and right-click). Absent where the person cannot delete rows. */
@@ -44,9 +47,31 @@ export type LayoutProps = {
   saveOptions: (property: Property & { options: Option[] }, options: Option[]) => Promise<unknown>;
   reportError: (message: string) => void;
   reorderColumn: (propertyId: string, to: number) => Promise<unknown>;
+  columnOps?: {
+    hide: (property: Property) => void; remove: (property: Property) => void;
+    // insert / add resolve with the id of the new column (undefined when it could not be saved)
+    insert: (property: Property, direction: 'left' | 'right') => Promise<string | undefined>;
+    sort: (property: Property, direction: 'asc' | 'desc') => void; filter: (anchor: HTMLElement) => void;
+    add: (kind: Property['kind']) => Promise<string | undefined>;
+    rename: (property: Property, name: string) => void; retype: (property: Property, kind: Property['kind']) => void;
+  };
+  /** What the ⠿ menu of a table row does besides moving it */
+  rowOps?: {
+    remove: (row: ViewRow) => void; canRemove: boolean;
+    /** Adds a copy right before `next` (at the end when absent) */
+    duplicate: (row: ViewRow, next?: ViewRow) => void;
+    /** Copies the row page's link (absent where the host cannot make one) */
+    copyLink?: (row: ViewRow) => void;
+  };
   /** The rows in the order they are on screen (groups, then the tree; closed parents' children skipped). Reported as the layout changes. */
   onOrder?: (ids: string[] | undefined) => void;
 };
+
+/** The kinds the "＋" menu and the 種類 submenu make at once; the rest are set up in the column editor. */
+const quickKinds: Property['kind'][] = ['text', 'number', 'select', 'multi_select', 'date', 'boolean', 'person', 'url', 'email', 'phone'];
+const setupKinds: Property['kind'][] = ['relation', 'rollup', 'formula'];
+/** The kinds with settings the header menu cannot hold: what a relation, rollup or formula reads, and the options (with their colours and the check before a used one goes) of a select */
+const settingsKinds: Property['kind'][] = [...setupKinds, 'select', 'multi_select'];
 
 function useReportOrder(onOrder: LayoutProps['onOrder'], ids: string[]) {
   const key = JSON.stringify(ids);
@@ -77,6 +102,32 @@ function useClosed() {
     return next;
   });
   return { closed, toggle };
+}
+
+/** Closed groups are remembered for each database view in this browser. */
+function useClosedGroups(data: ViewData) {
+  const key = `pleiad-db-groups:${data.database.id}:${data.view.id}`;
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]); }
+    catch { return new Set<string>(); }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify([...closed])); } catch { /* full or unavailable storage does not stop the view */ }
+  }, [key, closed]);
+  const toggle = (id: string) => setClosed(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  return { closed, toggle };
+}
+
+function GroupHeading({ label, count, open, toggle }: { label: string; count: number; open: boolean; toggle: () => void }) {
+  return <DatabaseButton className="workspace-db-group-toggle" aria-expanded={open}
+    title={open ? t('workspacePages.database.collapseGroup', { group: label }) : t('workspacePages.database.expandGroup', { group: label })}
+    onClick={toggle}>
+    <Icon name="chevron" /><span className="workspace-db-group-name">{label}</span><span className="workspace-db-group-count">{count}</span>
+  </DatabaseButton>;
 }
 
 /** How a row sits in the tree of sub-items: its depth, whether it has children and is open, and how many of them are done */
@@ -211,11 +262,60 @@ function RowTitle({ edit, finish, inTable = false, readOnly = false, tree, ...li
   return edit === row.id ? input(true) : <RowLink {...link} />;
 }
 
-function WidthHandle({ property, width, onPreview, onSave }: {
-  property: Property; width: number; onPreview: (width?: number) => void; onSave: (width: number) => void;
+/** How long a removed column or row keeps shrinking before it leaves the table (200ms in database.css; this only clears it) */
+const COLLAPSE_MS = 220;
+
+/**
+ * A column or row that leaves the table (deleted) shrinks to nothing instead of vanishing, and one that comes back
+ * (undone) grows again. Only within the same view and settings: switching views or filters just swaps the rows.
+ */
+function useCollapse<T extends { id: string }>(items: T[], scope: string) {
+  const previous = useRef({ scope, items });
+  const gone = useRef(new Set<string>());
+  const [leaving, setLeaving] = useState<{ item: T; index: number }[]>([]);
+  const [entering, setEntering] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { scope, items };
+    if (before.scope !== scope) {
+      gone.current.clear();
+      setLeaving(current => current.length ? [] : current);
+      setEntering(current => current.length ? [] : current);
+      return;
+    }
+    if (reducedMotion()) return;
+    const ids = new Set(items.map(item => item.id));
+    const removed = before.items.map((item, index) => ({ item, index })).filter(entry => !ids.has(entry.item.id));
+    const added = items.filter(item => gone.current.has(item.id) && !before.items.some(old => old.id === item.id)).map(item => item.id);
+    for (const entry of removed) gone.current.add(entry.item.id);
+    for (const id of added) gone.current.delete(id);
+    if (removed.length) setLeaving(current => [...current.filter(entry => !ids.has(entry.item.id)), ...removed]);
+    else setLeaving(current => current.some(entry => ids.has(entry.item.id)) ? current.filter(entry => !ids.has(entry.item.id)) : current);
+    if (added.length) setEntering(added);
+  }, [items, scope]);
+  useEffect(() => {
+    if (!leaving.length && !entering.length) return;
+    const timer = setTimeout(() => { setLeaving([]); setEntering([]); }, COLLAPSE_MS);
+    return () => clearTimeout(timer);
+  }, [leaving, entering]);
+  return { leaving, entering: new Set(entering) };
+}
+
+/** The list with the shrinking ones put back where they were */
+function withLeaving<T extends { id: string }, N>(nodes: N[], idOf: (node: N) => string, leaving: { item: T; index: number }[], make: (item: T) => N): N[] {
+  const list = [...nodes];
+  const present = new Set(list.map(idOf));
+  for (const entry of [...leaving].sort((a, b) => a.index - b.index)) {
+    if (!present.has(entry.item.id)) list.splice(Math.min(entry.index, list.length), 0, make(entry.item));
+  }
+  return list;
+}
+
+function WidthHandle({ property, width, active, onPreview, onSave }: {
+  property: Property; width: number; active?: boolean; onPreview: (width?: number) => void; onSave: (width: number) => void;
 }) {
   const drag = useRef<{ x: number; width: number }>(null);
-  return <DatabaseButton className="workspace-db-resize" aria-label={t('workspacePages.properties.columnWidthValue', { property: property.name, width })}
+  return <DatabaseButton className="workspace-db-resize" data-active={active || undefined} aria-label={t('workspacePages.properties.columnWidthValue', { property: property.name, width })}
     onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
@@ -238,21 +338,70 @@ function WidthHandle({ property, width, onPreview, onSave }: {
     }}><span aria-hidden="true" /></DatabaseButton>;
 }
 
-function Table({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn }: LayoutProps) {
+function Table({ onOrder, data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn, columnOps, rowOps }: LayoutProps) {
   const capabilities = useCapabilities();
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
   const closed = useClosed();
+  const groupsClosed = useClosedGroups(data);
   useReportOrder(onOrder, sections(data).flatMap(section => treeRows(data, section.rows, closed.closed).map(node => node.row.id)));
   // Inserting between rows and moving rows by hand keep to a flat list: with sub-items the order is the parents'
   const insert = !readOnly && !subItemsField(data) && !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
   const rowsReorderable = insert;
   const columnsReorderable = !readOnly;
   const endAllowed = capabilities.rowReorderEnd !== false;
-  const count = properties.length + Number(!hasTitle) + Number(!readOnly) + Number(rowsReorderable);
-  const [preview, setPreview] = useState<{ id: string; width: number }>();
+  // The ⠿ handle of every row opens the row's menu; dragging it reorders only where the order can be changed by hand
+  const rowHandle = !readOnly;
+  // A host that limits the kinds of columns (Plus) offers only those
+  const kindsOf = (list: Property['kind'][]) => capabilities.propertyKinds ? list.filter(kind => capabilities.propertyKinds?.includes(kind)) : list;
+  // Deleted columns and rows shrink away, restored ones grow back (see useCollapse)
+  const rowMotion = useCollapse(data.rows, `${data.view.id}\n${JSON.stringify(data.view.settings)}`);
+  const columnMotion = useCollapse(properties, data.view.id);
+  const columns = withLeaving(properties, property => property.id, columnMotion.leaving, property => property);
+  const columnState: Record<string, 'leaving' | 'entering'> = {};
+  for (const entry of columnMotion.leaving) if (!properties.some(property => property.id === entry.item.id)) columnState[entry.item.id] = 'leaving';
+  for (const id of columnMotion.entering) columnState[id] = 'entering';
+  const liveRows = new Set(data.rows.map(row => row.id));
+  const count = columns.length + Number(!hasTitle) + Number(!readOnly) + Number(rowHandle);
+  const table = useRef<HTMLTableElement>(null);
+  const [preview, setPreview] = useState<{ id: string; width: number; height: number }>();
   const [menu, setMenu] = useState<ReorderMenuState>();
+  const [columnMenu, setColumnMenu] = useState<{ property: Property; anchor: { x: number; y: number; alignRight?: boolean }; opener: HTMLElement }>();
+  const [addMenu, setAddMenu] = useState<{ anchor: { x: number; y: number; alignRight?: boolean }; opener: HTMLElement }>();
+  const [rowMenuOf, setRowMenuOf] = useState<{ row: ViewRow; anchor: PageMenuState['anchor']; opener: HTMLElement | null }>();
   const root = useRef<HTMLDivElement>(null);
+  const headers = useRef(new Map<string, HTMLButtonElement>());
+  // A column that was just made: its menu opens (name selected) as soon as the header exists
+  const [fresh, setFresh] = useState<string>();
+  const openNewColumn = (id: string | undefined) => setFresh(id);
+  useEffect(() => {
+    const button = fresh && headers.current.get(fresh);
+    if (!button) return;
+    setFresh(undefined);
+    button.click();
+  }, [fresh, properties]);
+  // The cells of the grid, by row and column, for moving between them with the keys
+  const cells = useRef(new Map<string, HTMLElement>());
+  const cellKey = (rowId: string, propertyId: string) => `${rowId}\n${propertyId}`;
+  const rowOrder = sections(data).flatMap(section => treeRows(data, section.rows, closed.closed).map(node => node.row.id));
+  const grid: Grid = {
+    register: (rowId, propertyId, element) => {
+      if (element) cells.current.set(cellKey(rowId, propertyId), element); else cells.current.delete(cellKey(rowId, propertyId));
+    },
+    focus: (rowId, propertyId) => cells.current.get(cellKey(rowId, propertyId))?.focus(),
+    move: (rowId, propertyId, rows, columns) => {
+      if (rows) {
+        const next = rowOrder[rowOrder.indexOf(rowId) + rows];
+        if (next) cells.current.get(cellKey(next, propertyId))?.focus();
+        return;
+      }
+      const ids = properties.map(property => property.id);
+      for (let index = ids.indexOf(propertyId) + columns; index >= 0 && index < ids.length; index += columns) {
+        const target = cells.current.get(cellKey(rowId, ids[index]));
+        if (target) { target.focus(); return; }
+      }
+    },
+  };
   const idsFor = (dimension: 'row' | 'column') => dimension === 'row' ? data.rows.map(row => row.id) : data.columns;
   function move(dimension: 'row' | 'column', id: string, to: number) {
     if (dimension === 'column') void reorderColumn(id, to);
@@ -280,74 +429,238 @@ function Table({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTi
     // The title of a tree keeps room for its indent, chevron and progress (--workspace-db-title-min: 300px, 244px below 700px)
     return property.id === 'title' ? `max(var(--workspace-db-title-min, 0px), ${width}px)` : width;
   };
-  return <div ref={root} className="table-wrap workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}>
-    <table className="workspace-db-table" data-tree={subItemsField(data) ? '' : undefined} aria-label={data.view.name}>
+  // The sticky title column covers the left of the scroller: what is scrolled to (focus, a click) must stop to its right
+  const titleProperty = properties.find(property => property.id === 'title');
+  return <div ref={root} className="table-wrap workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}
+    style={titleProperty ? { '--db-title-w': shownWidth(titleProperty) } as CSSProperties : undefined}>
+    <table ref={table} className="workspace-db-table" data-handle={rowHandle ? '' : undefined} data-tree={subItemsField(data) ? '' : undefined} aria-label={data.view.name}
+      style={preview ? { '--db-table-h': `${preview.height}px` } as CSSProperties : undefined}>
       <colgroup>
-        {rowsReorderable && <col style={{ width: 32 }} />}
+        {rowHandle && <col style={{ width: 32 }} />}
         {!hasTitle && <col style={{ width: 48 }} />}
-        {properties.map(property => <col key={property.id} style={{ width: shownWidth(property) }} />)}
+        {columns.map(property => <col key={property.id} data-motion={columnState[property.id]}
+          style={{ width: shownWidth(property), '--db-col-w': `${columnWidth(property.id, data.view)}px` } as CSSProperties} />)}
         {!readOnly && <col style={{ width: 'var(--hit)' }} />}
       </colgroup>
       <thead><tr>
-        {rowsReorderable && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.database.rowOrder')}</span></th>}
+        {rowHandle && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.database.rowOrder')}</span></th>}
         {!hasTitle && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.pages.title')}</span></th>}
-        {properties.map(property => {
+        {columns.map(property => {
           const width = columnWidth(property.id, data.view);
+          // The name inside keeps the heading as wide as its text: it shrinks with the column (--db-col-w is the width it starts from)
+          if (columnState[property.id] === 'leaving') return <th key={property.id} scope="col" aria-hidden="true" data-motion="leaving" style={{ '--db-col-w': `${width}px` } as CSSProperties}>
+            <span className="workspace-db-column-box"><span className="workspace-db-column"><Icon name={propertyIcon(property)} />{property.name}</span></span>
+          </th>;
           // The heading is always the same box as a cell (icon, then the name, from the left edge); only whether it can be pressed differs.
-          return <th key={property.id} scope="col" aria-label={property.name} data-column-id={property.id} style={{ width: shownWidth(property) }}>
+          return <th key={property.id} scope="col" aria-label={property.name} data-column-id={property.id} data-motion={columnState[property.id]} style={{ width: shownWidth(property), ...(columnState[property.id] && { '--db-col-w': `${width}px` }) } as CSSProperties}>
             <span className="workspace-db-column-box">
               {columnsReorderable && <ReorderHandle dimension="column" id={property.id} label={property.name} menuOpen={menu?.dimension === 'column' && menu.id === property.id}
                 onMenu={setMenu} onStep={step} onDragStart={reorder.start} />}
               {readOnly || (capabilities.propertyEdit === false && !(changeAllowed(capabilities) && property.id !== 'title'))
                 ? <span className="workspace-db-column"><Icon name={propertyIcon(property)} />{property.name}</span>
                 : <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
-                  onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>}
+                  ref={element => { if (element) headers.current.set(property.id, element); else headers.current.delete(property.id); }}
+                  onClick={event => {
+                    const box = event.currentTarget.getBoundingClientRect();
+                    setColumnMenu({ property, anchor: { x: box.left, y: box.bottom + 4 }, opener: event.currentTarget });
+                  }}>{property.name}</Action>}
             </span>
-            {!readOnly && capabilities.columnWidths !== false && <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
+            {!readOnly && capabilities.columnWidths !== false && <WidthHandle property={property} width={width} active={preview?.id === property.id}
+              onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value, height: table.current?.offsetHeight ?? 0 })}
               onSave={value => resizeColumn(property.id, value)} />}
           </th>;
         })}
         {!readOnly && <th scope="col" className="workspace-db-add-column"><Action icon="plus" label={t('workspacePages.properties.add')}
-          onClick={event => openProperty(undefined, event.currentTarget)} /></th>}
+          aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
+          onClick={event => {
+            if (!columnOps) { openProperty(undefined, event.currentTarget); return; }
+            const box = event.currentTarget.getBoundingClientRect();
+            setAddMenu({ anchor: { x: box.right, y: box.bottom + 4, alignRight: true }, opener: event.currentTarget });
+          }} /></th>}
       </tr></thead>
-      {sections(data).map(section => <tbody key={JSON.stringify(section.group?.value ?? null)}>
-        {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>{section.label}</th></tr>}
-        {treeRows(data, section.rows, closed.closed).map((node, index) => <TableRow key={node.row.id} row={node.row} count={count}
-          insert={insert && index > 0} stripe={index % 2 === 1} tree={treeInfo(data, node, closed, readOnly, createRow)}
-          properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly} rowMenu={rowMenu}
-          titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow}
-          reorderHandle={rowsReorderable && <ReorderHandle dimension="row" id={node.row.id} label={rowTitle(node.row.title)} menuOpen={menu?.dimension === 'row' && menu.id === node.row.id}
-            onMenu={setMenu} onStep={step} onDragStart={reorder.start} />} />)}
-      </tbody>)}
-      {!readOnly && <tfoot><tr><td colSpan={count}><Action icon="plus" label={t('workspacePages.database.appendRow')}
+      {sections(data).map(section => {
+        const groupKey = JSON.stringify(section.group?.value ?? null);
+        const open = !groupsClosed.closed.has(groupKey);
+        return <tbody key={groupKey}>
+          {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>
+            <GroupHeading label={section.label} count={section.rows.length} open={open} toggle={() => groupsClosed.toggle(groupKey)} />
+          </th></tr>}
+          {open && (section.label ? treeRows(data, section.rows, closed.closed)
+            : withLeaving(treeRows(data, section.rows, closed.closed), node => node.row.id, rowMotion.leaving, row => ({ row, level: 0, children: [] }))
+          ).map((node, index) => <TableRow key={node.row.id} row={node.row} count={count}
+            insert={insert && index > 0 && liveRows.has(node.row.id)} stripe={index % 2 === 1} tree={treeInfo(data, node, closed, readOnly, createRow)}
+            motion={!liveRows.has(node.row.id) ? 'leaving' : rowMotion.entering.has(node.row.id) ? 'entering' : undefined} columnState={columnState}
+            properties={columns} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly}
+            titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow} updateRow={updateRow} grid={grid} last={data.rows.at(-1)?.id === node.row.id}
+            onRowMenu={readOnly ? undefined : (anchor, opener) => setRowMenuOf(current => opener && current?.opener === opener ? undefined : { row: node.row, anchor, opener })}
+            rowMenuOpen={rowMenuOf?.row.id === node.row.id}
+            reorderHandle={rowHandle && <ReorderHandle dimension="row" id={node.row.id} label={rowTitle(node.row.title)} menuOpen={rowMenuOf?.row.id === node.row.id}
+              onMenu={state => setRowMenuOf(current => current?.opener === state.anchor ? undefined : { row: node.row, anchor: under(state.anchor), opener: state.anchor })}
+              onStep={rowsReorderable ? step : () => undefined} onDragStart={rowsReorderable ? reorder.start : () => undefined} />} />)}
+        </tbody>;
+      })}
+      {!readOnly && <tfoot><tr><td colSpan={count} className="workspace-db-footer"><Action icon="plus" label={t('workspacePages.database.appendRow')}
         onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>}
     </table>
+    {columnMenu && columnOps && <Menu label={columnMenu.property.name} anchor={columnMenu.anchor} opener={columnMenu.opener} onClose={() => setColumnMenu(undefined)}
+      className="workspace-db-colmenu" title={<Icon name={propertyIcon(columnMenu.property)} />} items={[
+      { input: { placeholder: t('workspacePages.properties.name'), value: columnMenu.property.name,
+        onCommit: value => { const name = value.trim(); if (name && name !== columnMenu.property.name) columnOps.rename(columnMenu.property, name); } } },
+      ...(columnMenu.property.id === 'title' || isComputed(columnMenu.property) || !changeAllowed(capabilities) ? [] : [{ label: t('workspacePages.properties.type'), icon: <Icon name="epic" />, hint: propertyNames[columnMenu.property.kind],
+        sub: () => kindsOf([...quickKinds, ...setupKinds]).map(kind => ({ label: propertyNames[kind], disabled: kind === columnMenu.property.kind,
+          onClick: () => setupKinds.includes(kind) ? openProperty(columnMenu.property, columnMenu.opener as HTMLButtonElement) : columnOps.retype(columnMenu.property, kind) })) }]),
+      // Only the kinds with settings the menu cannot hold keep this item (the other kinds have nothing but a name and a kind)
+      ...(settingsKinds.includes(columnMenu.property.kind) && changeAllowed(capabilities) ? [{ label: t('workspacePages.properties.settings'), icon: <Icon name="properties" />,
+        onClick: () => openProperty(columnMenu.property, columnMenu.opener as HTMLButtonElement) }] : []),
+      { sep: true as const },
+      { label: t('workspacePages.views.ascending'), icon: <Icon name="asc" />, onClick: () => columnOps.sort(columnMenu.property, 'asc') },
+      { label: t('workspacePages.views.descending'), icon: <Icon name="desc" />, onClick: () => columnOps.sort(columnMenu.property, 'desc') },
+      { label: t('workspacePages.views.filter'), icon: <Icon name="filter" />, onClick: () => columnOps.filter(columnMenu.opener) },
+      { sep: true as const },
+      { label: t('workspacePages.properties.insertLeft'), icon: <Icon name="insertLeft" />, onClick: () => void columnOps.insert(columnMenu.property, 'left').then(openNewColumn) },
+      { label: t('workspacePages.properties.insertRight'), icon: <Icon name="insertRight" />, onClick: () => void columnOps.insert(columnMenu.property, 'right').then(openNewColumn) },
+      { label: t('workspacePages.properties.hideColumn'), icon: <Icon name="hide" />, disabled: columnMenu.property.id === 'title', onClick: () => columnOps.hide(columnMenu.property) },
+      // A host that cannot remove columns (Plus) does not offer it: a removal there could not bring the values back
+      ...(capabilities.propertyEdit === false ? [] : [{ label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, disabled: columnMenu.property.id === 'title',
+        onClick: () => columnOps.remove(columnMenu.property) }]),
+    ]} />}
+    {addMenu && columnOps && <Menu label={t('workspacePages.properties.add')} anchor={addMenu.anchor} opener={addMenu.opener} onClose={() => setAddMenu(undefined)}
+      items={kindsOf([...quickKinds, ...setupKinds]).map(kind => ({ label: propertyNames[kind], icon: <Icon name={propertyIcon({ kind } as Property)} />,
+        onClick: () => {
+          if (setupKinds.includes(kind)) openProperty(undefined, addMenu.opener as HTMLButtonElement);
+          else void columnOps.add(kind).then(openNewColumn);
+        } }))} />}
+    {rowMenuOf && <Menu label={t('workspacePages.database.rowMore', { row: rowTitle(rowMenuOf.row.title) })} anchor={rowMenuOf.anchor} opener={rowMenuOf.opener}
+      onClose={() => setRowMenuOf(undefined)} items={(() => {
+        const target = rowMenuOf.row;
+        const index = data.rows.findIndex(item => item.id === target.id);
+        const moves = (to: number) => () => move('row', target.id, to);
+        return [
+          // The row's name over the menu (the shared Menu's heading), as in the mock
+          { head: rowTitle(target.title) },
+          { label: t('workspacePages.database.open'), icon: <Icon name="open" />,
+            onClick: () => openRow(target, { currentTarget: rowMenuOf.opener } as MouseEvent<HTMLButtonElement>) },
+          ...(rowOps?.copyLink ? [{ label: t('workspacePages.sharing.copyLink'), icon: <Icon name="link" />, confirm: true, onClick: () => rowOps.copyLink?.(target) }] : []),
+          ...(rowOps ? [{ label: t('workspacePages.views.duplicate'), icon: <Icon name="copy" />, onClick: () => rowOps.duplicate(target, data.rows[index + 1]) }] : []),
+          { sep: true as const },
+          { label: t('workspacePages.database.moveUp'), icon: <Icon name="up" />, disabled: !rowsReorderable || index <= 0, onClick: moves(index - 1) },
+          { label: t('workspacePages.database.moveDown'), icon: <Icon name="down" />, disabled: !rowsReorderable || index < 0 || index >= data.rows.length - 1, onClick: moves(index + 1) },
+          ...(rowOps?.canRemove ? [{ sep: true as const }, { label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, onClick: () => rowOps.remove(target) }] : []),
+        ];
+      })()} />}
     {menu && <ReorderMenu menu={menu} index={menuIndex} count={menuCount} endAllowed={menu.dimension === 'column' || endAllowed}
       onMove={(dimension, id, to) => move(dimension, id, to)} onClose={() => setMenu(undefined)} />}
   </div>;
 }
 
-function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, selected, titles, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, createRow, reorderHandle }: {
+/** Under the element, the menu's left edge on its left edge (`below` of the page menus aligns the right edges) */
+function under(element: HTMLElement): PageMenuState['anchor'] {
+  const box = element.getBoundingClientRect();
+  return { x: box.left, y: box.bottom + 4 };
+}
+
+const textCellKinds = new Set(['text', 'number', 'url', 'email', 'phone']);
+function textCellValue(value: Value | undefined) {
+  return typeof value === 'number' ? String(value) : typeof value === 'string' ? value : '';
+}
+/** The cells of a table that the arrow keys and Tab move between (they register themselves by row and column) */
+type Grid = {
+  register: (rowId: string, propertyId: string, element: HTMLElement | null) => void;
+  focus: (rowId: string, propertyId: string) => void;
+  move: (rowId: string, propertyId: string, rows: number, columns: number) => void;
+};
+function InlineCellInput({ row, property, initial, grid, onSave, onDone }: {
+  row: ViewRow; property: Property; initial?: string; grid: Grid; onSave: (value: Value) => Promise<unknown>; onDone: (end: 'enter' | 'escape' | 'blur') => void;
+}) {
+  const original = textCellValue(row.values[property.id]?.value);
+  const [draft, setDraft] = useState(initial ?? original);
+  const busy = useRef(false);
+  async function commit(end: 'enter' | 'blur') {
+    if (busy.current) return;
+    const text = draft.trim();
+    const value: Value = property.kind === 'number' ? text === '' ? null : Number(text) : text || null;
+    if (property.kind === 'number' && text !== '' && !Number.isFinite(value)) { onDone('escape'); return; }
+    if (String(original ?? '') === text) { onDone(end); return; }
+    busy.current = true;
+    try { await onSave(value); onDone(end); } catch { busy.current = false; }
+  }
+  return <DatabaseInput className="workspace-db-cell-input" ref={element => grid.register(row.id, property.id, element)} autoFocus value={draft}
+    type={property.kind === 'number' ? 'number' : 'text'} aria-label={`${rowTitle(row.title)}、${property.name}`}
+    onChange={event => setDraft(event.currentTarget.value)} onBlur={() => void commit('blur')}
+    onKeyDown={event => {
+      if (isComposingKey(event.nativeEvent)) return;
+      if (event.key === 'Escape') { event.preventDefault(); onDone('escape'); }
+      if (event.key === 'Enter') { event.preventDefault(); void commit('enter'); }
+      if (event.key === 'Tab') { event.preventDefault(); void commit('blur').then(() => grid.move(row.id, property.id, 0, event.shiftKey ? -1 : 1)); }
+    }} />;
+}
+
+function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, selected, titles, readOnly, onRowMenu, rowMenuOpen, titleEdit, finishTitle, openRow, openCell, createRow, updateRow, reorderHandle, last, grid, motion, columnState }: {
   row: ViewRow; count: number; insert: boolean; stripe: boolean; tree?: TreeInfo; properties: Property[]; hasTitle: boolean;
+  /** A deleted row shrinks away ('leaving'); a restored one grows back ('entering') */
+  motion?: 'leaving' | 'entering'; columnState: Record<string, 'leaving' | 'entering'>;
   selected?: string; titles: Record<string, string>; reorderHandle?: ReactNode;
-} & Pick<LayoutProps, 'readOnly' | 'rowMenu' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow'>) {
+  last?: boolean; rowMenuOpen?: boolean; grid: Grid;
+  /** Opens the row's menu (the ⠿ handle and right-click) */
+  onRowMenu?: (anchor: PageMenuState['anchor'], opener: HTMLElement | null) => void;
+} & Pick<LayoutProps, 'readOnly' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow' | 'updateRow'>) {
+  const [editing, setEditing] = useState<{ property: string; initial?: string }>();
+  // Right-click and the touch long press (web/long-press.mjs turns it into a contextmenu) open the same menu as the ⠿ handle
+  const menuOf = contextMenuOf(row, onRowMenu && { open: (_row, anchor, opener) => onRowMenu(anchor, opener) });
+  function finishEdit(end: 'enter' | 'escape' | 'blur') {
+    const current = editing;
+    setEditing(undefined);
+    if (end === 'enter' && last) createRow();
+    else if (end !== 'blur') requestAnimationFrame(() => {
+      if (current) grid.focus(row.id, current.property);
+    });
+  }
+
   return <>
     {insert && <tr className="workspace-db-insert"><td colSpan={count}>
       <Action icon="plus" label={t('workspacePages.database.insertBefore', { row: rowTitle(row.title) })} onClick={() => createRow(row.id)} />
     </td></tr>}
     <tr className="workspace-db-table-row" data-row-id={row.id} data-level={tree?.level || undefined} data-stripe={stripe || undefined} data-selected={selected === row.id || undefined}
-      data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
+      data-menu={rowMenuOpen || undefined} data-motion={motion} inert={motion === 'leaving' || undefined}
+      onContextMenu={menuOf}>
       {reorderHandle && <td className="workspace-db-row-order">{reorderHandle}</td>}
       {!hasTitle && <td><Action icon="open" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
-      {properties.map(property => <td key={property.id} data-column-id={property.id}>
+      {properties.map(property => columnState[property.id] === 'leaving' ? <td key={property.id} aria-hidden="true" data-motion="leaving" /> : <td key={property.id} data-column-id={property.id} data-motion={columnState[property.id]}>
         {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} inTable readOnly={readOnly} tree={tree} /> :
+          editing?.property === property.id && textCellKinds.has(property.kind) ? <InlineCellInput row={row} property={property} initial={editing.initial} grid={grid}
+            onSave={value => updateRow(row, { cells: { [property.id]: value } })} onDone={finishEdit} /> :
+          !readOnly && property.kind === 'boolean' ? <Checkbox className="workspace-db-cell-check" ref={element => grid.register(row.id, property.id, element)}
+            aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
+            ? t('workspacePages.actions.error') : displayValue(property, row.values[property.id]?.value ?? null, titles) || t('workspacePages.properties.empty')}`}
+            checked={Boolean(row.values[property.id]?.value)}
+            onChange={event => void updateRow(row, { cells: { [property.id]: event.currentTarget.checked } })}
+            onKeyDown={event => {
+              if (isComposingKey(event.nativeEvent)) return;
+              const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[event.key];
+              if (move) { event.preventDefault(); grid.move(row.id, property.id, move[0], move[1]); return; }
+              if (event.key === 'Tab') { event.preventDefault(); grid.move(row.id, property.id, 0, event.shiftKey ? -1 : 1); return; }
+              if (event.key === 'Enter') { event.preventDefault(); void updateRow(row, { cells: { [property.id]: !row.values[property.id]?.value } }); }
+            }} /> :
+          // The text of a related row or a URL opens it; the margin around it edits
           <PropertyCell property={property} cell={row.values[property.id]} titles={titles} compact
             numeric={numeric(property, row.values[property.id]?.value)}
             label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
             ? t('workspacePages.actions.error') : displayValue(property, row.values[property.id]?.value ?? null, titles) || t('workspacePages.properties.empty')}`}
-            onEdit={readOnly ? undefined : button => openCell(row, property, button)} />}
+            buttonRef={element => grid.register(row.id, property.id, element)}
+            onKeyDown={event => {
+              if (isComposingKey(event.nativeEvent)) return;
+              const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[event.key];
+              if (move) { event.preventDefault(); grid.move(row.id, property.id, move[0], move[1]); return; }
+              if (event.key === 'Tab') { event.preventDefault(); grid.move(row.id, property.id, 0, event.shiftKey ? -1 : 1); return; }
+              if (!textCellKinds.has(property.kind)) return;
+              if (event.key === 'Enter') { event.preventDefault(); setEditing({ property: property.id }); }
+              else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                event.preventDefault(); setEditing({ property: property.id, initial: event.key });
+              }
+            }}
+            onEdit={readOnly ? undefined : button => textCellKinds.has(property.kind) ? setEditing({ property: property.id }) : openCell(row, property, button)} />}
       </td>)}
-      {!readOnly && <td className="workspace-db-empty-cell"><RowMore row={row} menu={rowMenu} /></td>}
+      {!readOnly && <td className="workspace-db-empty-cell" />}
     </tr>
   </>;
 }
@@ -459,6 +772,14 @@ function boardLanes(data: ViewData, property: Property, cards: ViewRow[], parent
   return [...lanes.values()].filter(lane => lane.parent || lane.rows.length).concat(unset.rows.length ? [unset] : []);
 }
 
+function CardTitle({ row, edit, finish, open }: { row: ViewRow; edit?: string; finish: LayoutProps['finishTitle']; open: RowAction }) {
+  if (edit === row.id) return <PageTitleField heading="div" compact value={row.title} label={t('workspacePages.database.rowName')}
+    placeholder={t('workspacePages.actions.untitled')} autoFocus onCommit={(title, end) => finish(row, title, end)} onCancel={() => finish(row, null, 'escape')} />;
+  // The whole card opens the row on press; this button gives the card a named control for the keyboard and screen readers
+  return <div className="workspace-db-card-title"><DatabaseButton className="workspace-db-card-open"
+    aria-label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => open(row, event)}>{rowTitle(row.title)}</DatabaseButton></div>;
+}
+
 function Board({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow, client, saveOptions, reportError }: LayoutProps) {
   const property = groupingField(data);
   const canMove = !readOnly && property?.kind === 'select';
@@ -529,17 +850,42 @@ function Board({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTi
   function card(row: ViewRow, value: Value, lane?: Lane) {
     const parent = sub && !lane?.parent ? parentOf(row, sub.id) : undefined;
     const parentTitle = parent && (rowsById.has(parent) ? rowTitle(rowsById.get(parent)!.title) : data.relatedTitles[parent]);
-    return <div key={row.id} className="workspace-db-card" data-menu={rowMenu?.current === row.id || undefined}
+    return <div key={row.id} className="workspace-db-card" data-row-id={row.id} data-menu={rowMenu?.current === row.id || undefined}
+      data-selected={selected === row.id || undefined} data-dragging={dragging?.id === row.id || undefined} tabIndex={0} role="group" aria-label={rowTitle(row.title)}
+      draggable={canMove && titleEdit !== row.id}
+      onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setDragging(row); }}
+      onDragEnd={() => { setDragging(undefined); setOver(undefined); }}
+      onDragOver={event => {
+        if (!dragging || !canMove || dragging.id === row.id) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const box = event.currentTarget.getBoundingClientRect();
+        const after = event.clientY >= box.top + box.height / 2;
+        const next = after ? event.currentTarget.nextElementSibling?.getAttribute('data-row-id') : row.id;
+        setOver(`${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000${next ?? `end:${row.id}`}`);
+      }}
       onContextMenu={contextMenuOf(row, rowMenu)}
+      data-drop-before={dragging && over === `${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000${row.id}` || undefined}
+      data-drop-after={dragging && over === `${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000end:${row.id}` || undefined}
+      onClick={event => {
+        if ((event.target as Element).closest('button, input, textarea, select, a, .workspace-db-board-destinations')) return;
+        openRow(row, event);
+      }}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ') || event.altKey) return;
+        event.preventDefault();
+        openRow(row, event as unknown as MouseEvent<HTMLElement>);
+      }}
       onDrop={event => {
         if (!dragging || !canMove) return;
         event.preventDefault();
         event.stopPropagation();
-        drop(dragging, value, row, lane);
+        const box = event.currentTarget.getBoundingClientRect();
+        const after = event.clientY >= box.top + box.height / 2;
+        const next = after ? event.currentTarget.nextElementSibling?.getAttribute('data-row-id') : row.id;
+        drop(dragging, value, next ? rowsById.get(next) : undefined, lane);
       }}>
-      <RowTitle row={row} open={openRow} selected={selected} draggable={canMove} edit={titleEdit} finish={finishTitle}
-        onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setDragging(row); }}
-        onDragEnd={() => { setDragging(undefined); setOver(undefined); }} />
+      <CardTitle row={row} edit={titleEdit} finish={finishTitle} open={openRow} />
       <Summary row={row} data={data} skip={[property?.id, laneField?.id, sub?.id]} />
       {parentTitle && parent && <DatabaseButton className="workspace-db-card-parent"
         aria-label={t('workspacePages.actions.openNamed', { row: parentTitle })}
@@ -646,24 +992,29 @@ function Board({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTi
 
 function List({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
   const closed = useClosed();
+  const groupsClosed = useClosedGroups(data);
   const sub = subItemsField(data);
   useReportOrder(onOrder, sections(data).flatMap(section => treeRows(data, section.rows, closed.closed).map(node => node.row.id)));
   return <div className="workspace-db-list">
-    {sections(data).map(section => <section key={JSON.stringify(section.group?.value ?? null)}>
-      {section.label && <h3>{section.label}</h3>}
-      <ul>{treeRows(data, section.rows, closed.closed).map(node => {
-        const { row } = node;
-        const tree = treeInfo(data, node, closed, readOnly, createRow);
-        return <li key={row.id} data-level={tree?.level || undefined} data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
-          {tree && <TreeLead tree={tree} title={row.title} />}
-          <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} />
-          {tree?.progress && <ProgressCount progress={tree.progress} />}
-          <Summary row={row} data={data} skip={[sub?.id]} />
-          {titleEdit !== row.id && <RowActions row={row} tree={tree} />}
-          <RowMore row={row} menu={rowMenu} />
-        </li>;
-      })}</ul>
-    </section>)}
+    {sections(data).map(section => {
+      const groupKey = JSON.stringify(section.group?.value ?? null);
+      const open = !groupsClosed.closed.has(groupKey);
+      return <section key={groupKey}>
+        {section.label && <h3><GroupHeading label={section.label} count={section.rows.length} open={open} toggle={() => groupsClosed.toggle(groupKey)} /></h3>}
+        {open && <ul>{treeRows(data, section.rows, closed.closed).map(node => {
+          const { row } = node;
+          const tree = treeInfo(data, node, closed, readOnly, createRow);
+          return <li key={row.id} data-level={tree?.level || undefined} data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
+            {tree && <TreeLead tree={tree} title={row.title} />}
+            <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} />
+            {tree?.progress && <ProgressCount progress={tree.progress} />}
+            <Summary row={row} data={data} skip={[sub?.id]} />
+            {titleEdit !== row.id && <RowActions row={row} tree={tree} />}
+            <RowMore row={row} menu={rowMenu} />
+          </li>;
+        })}</ul>}
+      </section>;
+    })}
     {!readOnly && <Action icon="plus" label={t('workspacePages.database.appendRow')} onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action>}
   </div>;
 }

@@ -68,6 +68,10 @@
   --line:#c9cee0;             /* 会話の筋・脇の枝 */
   --line-strong:#9eabde;      /* 分岐点の曲線・リンクの下線 */
   --line-blue:#5665cd;        /* 今いる枝・伸びる枝・フォーカスの輪・光の走り */
+  --line-focus:var(--line-blue);
+  --ring-width:2px;
+  --ring-inset:calc(-1 * var(--ring-width));
+  --ring-fill:inset 0 0 0 1px var(--on-fill),inset 0 0 0 calc(var(--ring-width) + 1px) var(--line-focus);
   --line-mark:#aa2678;        /* 差し色の線。待っているカードの節の輪にだけ */
   --line-faint:#dfe2ec;       /* 脇のパネルに敷くグリッドの点。目を凝らして気づく程度 */
 
@@ -134,6 +138,7 @@
   --dur-fast:120ms;           /* ホバー・フォーカス */
   --dur:240ms;                /* 開閉・出現 */
   --dur-slow:560ms;           /* 枝の最小化・最大化 */
+  --dur-collapse:200ms;       /* 表の行・列が消える・戻るときの縮み・広がり（ease） */
   --dur-branch:900ms;         /* 枝が伸びる線 */
   --dur-pill:360ms;           /* 終端ノードが横へ伸びて pill になる */
   --dur-meter:80ms;           /* 音量の目盛りが声に追いつく（ノートテイカーの録音中の丸。linear で使う） */
@@ -173,7 +178,7 @@
     --ink:#dfe3f2;--ink-strong:#f4f6ff;--ink-weak:#8a91b8;--ink-blue:#9eabde;--ink-mark:#e07ab8;--ink-danger:#f28b98;
     --bc1:#6f9bf0;--bc2:#f0a060;--bc3:#5cc495;--bc4:#ec8cc0;--bc5:#b08cf0;--bc6:#e8c04a;--bc7:#52c4d0;--bc8:#f07c84;
     --tag-default:#5a5e70;--tag-gray:#8a91a8;--tag-brown:#b8906f;--tag-orange:#e89a52;--tag-yellow:#dcbb4a;--tag-green:#5cc08e;--tag-blue:#6fa0e8;--tag-purple:#a985e6;--tag-pink:#e48bbd;--tag-red:#ec7b7b;
-    --line:#2c2f3f;--line-strong:#454a66;--line-blue:#728cd7;--line-mark:#c94f9a;--line-faint:#1a1b22;
+    --line:#2c2f3f;--line-strong:#454a66;--line-blue:#728cd7;--line-focus:var(--line-blue);--line-mark:#c94f9a;--line-faint:#1a1b22;
     --ink-code-comment:#6f7699;--ink-code-string:#b8c4e0;--ink-code-number:#c48fd4;
     --ink-code-keyword:#8fa0e6;--ink-code-fn:#dfe3f2;
     --shadow:rgba(0,0,0,.5);
@@ -197,7 +202,7 @@
   --ink:#dfe3f2;--ink-strong:#f4f6ff;--ink-weak:#8a91b8;--ink-blue:#9eabde;--ink-mark:#e07ab8;--ink-danger:#f28b98;
   --bc1:#6f9bf0;--bc2:#f0a060;--bc3:#5cc495;--bc4:#ec8cc0;--bc5:#b08cf0;--bc6:#e8c04a;--bc7:#52c4d0;--bc8:#f07c84;
   --tag-default:#5a5e70;--tag-gray:#8a91a8;--tag-brown:#b8906f;--tag-orange:#e89a52;--tag-yellow:#dcbb4a;--tag-green:#5cc08e;--tag-blue:#6fa0e8;--tag-purple:#a985e6;--tag-pink:#e48bbd;--tag-red:#ec7b7b;
-  --line:#2c2f3f;--line-strong:#454a66;--line-blue:#728cd7;--line-mark:#c94f9a;--line-faint:#1a1b22;
+  --line:#2c2f3f;--line-strong:#454a66;--line-blue:#728cd7;--line-focus:var(--line-blue);--line-mark:#c94f9a;--line-faint:#1a1b22;
   --ink-code-comment:#6f7699;--ink-code-string:#b8c4e0;--ink-code-number:#c48fd4;
   --ink-code-keyword:#8fa0e6;--ink-code-fn:#dfe3f2;
   --shadow:rgba(0,0,0,.5);
@@ -209,5 +214,5 @@
 
 /* 動きを減らす設定。枝の線は一瞬で引き、明滅は止める。状態が消えないよう色と形は残す */
 @media (prefers-reduced-motion:reduce){
-  :root{--dur-fast:0ms;--dur:0ms;--dur-slow:0ms;--dur-branch:0ms;--dur-pill:0ms}
+  :root{--dur-fast:0ms;--dur:0ms;--dur-slow:0ms;--dur-branch:0ms;--dur-pill:0ms;--dur-collapse:0ms}
 }

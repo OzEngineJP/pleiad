@@ -8,9 +8,17 @@ import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
 import { hostIdOf, noHost } from './host-ref.mjs';
 
 function makeResponse(reply) {
+  // 生の Response（デスクトップの端末内プロキシへの直接取得）はそのまま返す。stream を捨てて作り直さない
+  if (typeof Response !== 'undefined' && reply instanceof Response) return reply;
   const headerMap = new Map();
   for (const [k, v] of Object.entries(reply.headers ?? {})) headerMap.set(k.toLowerCase(), String(v));
-  const bytes = reply.bytes instanceof Uint8Array ? reply.bytes : new Uint8Array(0);
+  const bytes = reply.bytes instanceof Uint8Array ? reply.bytes : null;
+  const stream = reply.body ?? null;
+  const readBytes = async () => {
+    if (bytes) return bytes;
+    if (!stream) return new Uint8Array(0);
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  };
   return {
     ok: reply.status >= 200 && reply.status < 300,
     status: reply.status,
@@ -18,10 +26,20 @@ function makeResponse(reply) {
       get: name => headerMap.get(String(name).toLowerCase()) ?? null,
       entries: () => headerMap.entries(),
     },
-    async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); },
-    async text() { return reply.text ? reply.text() : new TextDecoder().decode(bytes); },
-    async json() { return reply.json ? reply.json() : JSON.parse(await this.text()); },
-    async blob() { return new Blob([bytes], { type: headerMap.get('content-type') ?? 'application/octet-stream' }); },
+    body: stream,
+    async arrayBuffer() {
+      const body = await readBytes();
+      return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+    },
+    async text() {
+      if (reply.text && bytes) return reply.text();
+      return new TextDecoder().decode(await readBytes());
+    },
+    async json() { return JSON.parse(await this.text()); },
+    async blob() {
+      const body = await readBytes();
+      return new Blob([body], { type: headerMap.get('content-type') ?? 'application/octet-stream' });
+    },
   };
 }
 
@@ -428,6 +446,14 @@ export function createHostRouter({
     return makeResponse(reply);
   }
 
+  /** ほかのホストの原本を <img>/<a> が stream のまま読める URL（デスクトップの端末内プロキシ）。無ければ null */
+  function mediaUrlForHost(hostId, path) {
+    const targetHost = hostIdOf(hostId, 'mediaUrl');
+    if (isOwn(targetHost)) return path;
+    const connection = hostConnections.hostConnection(targetHost);
+    return connection.state === HOST_READY ? connection.mediaUrl?.(path) ?? null : null;
+  }
+
   function generationFor(hostId = currentNow()) {
     const target = hostIdOf(hostId, 'generation');
     if (isOwn(target)) return localGeneration();
@@ -445,6 +471,7 @@ export function createHostRouter({
     matchesCurrent,
     fetchForSession,
     fetchForHost,
+    mediaUrlForHost,
     generationFor,
     get currentHostId() { return currentNow(); },
     get currentSessionId() { return currentSessionId; },

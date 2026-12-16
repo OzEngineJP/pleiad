@@ -29,7 +29,7 @@
 .gp-prs-slot{display:contents}
 .gp-pr{display:flex;align-items:center;gap:8px;min-width:0;min-height:30px;padding:5px 10px;margin:0 -10px;border-radius:var(--r-m);color:var(--ink);text-decoration:none;font-size:var(--fs-s)}
 a.gp-pr:hover{background:var(--surface-hover)}
-a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
+a.gp-pr:focus-visible,.gp-more:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .gp-pr > svg.i{width:15px;height:15px;color:var(--ink-weak);flex:none}
 .gp-pr .n{color:var(--ink-blue);font-weight:600;flex:none}
 .gp-pr .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -62,7 +62,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp-tab[aria-selected="true"]{background:var(--surface-paper);color:var(--ink);font-weight:600;box-shadow:0 1px 4px var(--shadow)}
 .gp-tab svg.i{width:18px;height:18px;flex:none}
 .gp-tab .tl{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.gp-tab:focus-visible,.gp :is(.btn,.seg button,.fr,.grp,.cg-row,.wrow,.dgap,[tabindex]):focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
+.gp-tab:focus-visible,.gp :is(.btn,.seg button,.fr,.grp,.cg-row,.wrow,.dgap,[tabindex]):focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 /* 本文 */
 .gp{position:relative;min-height:100%;font-variant-numeric:tabular-nums}
 .gp .gp-view{padding:10px 10px 16px}
@@ -172,7 +172,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .dgap-lines{animation:gp-appear var(--dur) var(--ease-out)}
 .gp .flash{animation:gp-flash var(--dur-flash) var(--ease-out)}
 @media (prefers-reduced-motion:reduce){.gp .flash{animation:none}}
-@keyframes gp-flash{0%{box-shadow:inset 0 0 0 2px var(--line-blue)}100%{box-shadow:inset 0 0 0 2px transparent}}
+@keyframes gp-flash{0%{box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}100%{box-shadow:inset 0 0 0 2px transparent}}
 .gp .dx.wrap .din, .gp .dx.wrap .sbs{width:auto}
 .gp .dx.wrap .sbs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .gp .dx.wrap .code{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -192,7 +192,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .cg-row .chev{color:var(--ink-weak);justify-content:center}
 .gp .cg-row[aria-expanded="true"] .chev{color:var(--ink-blue)}
 .gp .cg-row:hover .chev{color:var(--ink)}
-.gp .cg-row:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.gp .cg-row:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .gp svg.g{width:44px;height:30px;display:block;overflow:visible}
 .gp .cg-t{display:flex;align-items:center;gap:5px;min-width:0;transition:opacity var(--dur) var(--ease-out)}
 .gp .cg-tm{font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap;padding-left:8px;transition:opacity var(--dur) var(--ease-out)}

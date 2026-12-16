@@ -191,7 +191,6 @@
 - `web/side-panel.mjs`
 - `web/terminal.mjs`
 - `web/visualize-frame.mjs`
-- `web/visualize-widen.mjs`
 - `web/work-detail.mjs`
 - `web/work-side.mjs`
 - `web/worktree-ui.mjs`

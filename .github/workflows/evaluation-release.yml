@@ -11,6 +11,10 @@ on:
         description: Leave empty for a new beta on main, or specify an existing release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)
         required: false
         type: string
+      sha:
+        description: Set by Main integration when the full integration tests turned green (a 40-digit main commit). Leave empty for a manual beta, which uses the latest green main commit
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -18,18 +22,21 @@ concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && !inputs.tag && 'desktop-release-main' || 'desktop-release' }}
   cancel-in-progress: false
 jobs:
-  # 新しい先行版は PLEIAD_RELEASE_ACTORS に明記した人だけ。既存タグは持ち主も扱える。
+  # 新しい先行版は PLEIAD_RELEASE_ACTORS に明記した人か、Main integration の start-beta（GITHUB_TOKEN。github-actions[bot]）だけ。既存タグは持ち主も扱える。
+  # bot の起動は main の ref・tag なし・sha 付きの dispatch だけを通す。公開する版は source の job が「全統合試験が緑」の証拠で確かめる（scripts/main-integration.mjs verify）。
   plan:
-    if: (github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')))
+    if: (github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')) || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
       release: ${{ steps.plan.outputs.release }}
       tag: ${{ steps.plan.outputs.tag }}
       mode: ${{ steps.plan.outputs.mode }}
       since: ${{ steps.plan.outputs.since }}
+      sha: ${{ steps.plan.outputs.sha }}
     steps:
       # 起点のタグまで数えるので、履歴とタグを全部取る
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -44,10 +51,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          INPUT_SHA: ${{ inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$INPUT_TAG" ]; then
             echo 'mode=auto' >> "$GITHUB_OUTPUT"
-            node scripts/release-version.mjs plan --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+            # 新しい先行版は「全統合試験が緑の main の版」から出す。sha の指定があればその版、無ければ緑の最新（手動の起動）。緑の版が無ければ何も出さない
+            sha="$INPUT_SHA"
+            if [ -z "$sha" ]; then sha="$(node scripts/main-integration.mjs latest-verified --repo "$GITHUB_REPOSITORY")"; fi
+            if [ -z "$sha" ]; then
+              { echo 'release=false'; echo 'tag='; echo 'since='; echo 'sha='; } >> "$GITHUB_OUTPUT"
+              echo 'No main commit with green full integration tests; nothing to release'
+              exit 0
+            fi
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'sha must be a 40-digit commit'; exit 1; }
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            node scripts/release-version.mjs plan --sha "$sha" --repo "$GITHUB_REPOSITORY"
           else
             [[ "$INPUT_TAG" != *$'\n'* && "$INPUT_TAG" != *$'\r'* ]] || exit 1
             { echo 'mode=tag'; echo 'release=true'; echo "tag=$INPUT_TAG"; echo 'since='; } >> "$GITHUB_OUTPUT"
@@ -55,7 +74,9 @@ jobs:
   # タグを commit に解くのは、ここの 1 回だけ。ほかのジョブはこの commit（outputs.sha）で checkout し、タグがまだ同じ commit を指すかを確かめる
   # （途中でタグが動いても、別の commit を組んだり公開したりしない。push でも手動実行でも同じ）。
   # α（alpha-v のタグ）は、ここで GitHub の守りとデータの形式の番号も確かめる（scripts/release-alpha-guard.mjs。読むだけの権限で足りる）
-  # 新しい先行版は手動実行時点の GITHUB_SHA に固定し、公開時にタグを作る。
+  # 新しい先行版は plan が選んだ「全統合試験が緑の main の版」に固定し、公開時にタグを作る。
+  # その版の全統合試験が緑であることは、ここで Main integration の run から確かめる（verified_sha。公開では試験を流し直さない）。
+  # 緑の印が無ければここで止まり、ビルドも公開も始まらない
   source:
     needs: plan
     if: needs.plan.outputs.release == 'true'
@@ -63,11 +84,15 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     env:
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
       RELEASE_MODE: ${{ needs.plan.outputs.mode }}
+      PLAN_SHA: ${{ needs.plan.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
+      verified_sha: ${{ steps.resolve.outputs.verified_sha }}
       tag: ${{ needs.plan.outputs.tag }}
       mode: ${{ needs.plan.outputs.mode }}
       since: ${{ needs.plan.outputs.since }}
@@ -84,7 +109,12 @@ jobs:
           if [ "$RELEASE_MODE" = auto ]; then
             [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo 'Untagged releases are beta only'; exit 1; }
             ! git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" > /dev/null || { echo 'Release tag already exists'; exit 1; }
-            sha="$(git rev-parse "$GITHUB_SHA^{commit}")"
+            [[ "$PLAN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'The planned commit must be a 40-digit commit'; exit 1; }
+            sha="$(git rev-parse --verify --quiet "$PLAN_SHA^{commit}")" || { echo 'The planned commit does not exist'; exit 1; }
+            git merge-base --is-ancestor "$sha" origin/main || { echo 'The planned commit must be on main'; exit 1; }
+            # 公開する版の全統合試験が緑であること（Main integration の run が成功し、verified の job が成功）。公開では流し直さずこの結果を使う
+            node scripts/main-integration.mjs verify --repo "$GITHUB_REPOSITORY" --sha "$sha"
+            echo "verified_sha=$sha" >> "$GITHUB_OUTPUT"
           else
             sha="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")" || { echo 'Release tag does not resolve to a commit'; exit 1; }
             [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$sha" ] || { echo 'Release tag does not match the pushed commit'; exit 1; }
@@ -100,8 +130,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
         run: node scripts/release-alpha-guard.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --base origin/main
+  # タグ・正式版・α の公開は、ここで全統合試験を流す。新しい先行版（mode=auto）は Main integration が流した結果を source で確かめるので、ここでは流さない
   integration:
     needs: source
+    if: needs.source.outputs.mode != 'auto'
     permissions:
       contents: read
       actions: read
@@ -439,7 +471,7 @@ jobs:
   publish:
     needs: [source, integration, windows, mac]
     environment: release
-    if: ${{ !cancelled() && needs.source.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && ((needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha) || (needs.source.outputs.mode == 'auto' && needs.integration.result == 'skipped' && needs.source.outputs.verified_sha == needs.source.outputs.sha)) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -459,7 +491,7 @@ jobs:
       RELEASE_MODE: ${{ needs.source.outputs.mode }}
       RELEASE_SINCE: ${{ needs.source.outputs.since }}
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
-      CI_SHA: ${{ needs.integration.outputs.verified_sha }}
+      CI_SHA: ${{ needs.integration.outputs.verified_sha || needs.source.outputs.verified_sha }}
     steps:
       # 履歴（main にあるか・integ/* にあるかの確かめに要る）は全部取り、ファイルの中身（blob）は checkout する commit の分だけ取る
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -488,7 +520,7 @@ jobs:
           } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
           if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
           if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
-          # ビルド（windows・mac）も照合（integration）も、source が解いた同じ commit を使っていること
+          # ビルド（windows・mac）も全統合試験の照合（integration、または Main integration の結果を確かめた source）も、source が解いた同じ commit を使っていること
           if ($env:CI_SHA -cne $env:SOURCE_SHA) { throw 'Checked commit does not match the commit resolved by the source job' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -550,7 +582,7 @@ jobs:
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.PLY_AUTO_RELEASE_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
       - id: guard
         name: Publish guard (newer beta already published?)

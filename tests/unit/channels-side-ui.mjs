@@ -1170,6 +1170,35 @@ export default async function (t) {
         JSON.stringify({ remoteAt, localAt, todoRemote, todoLocal, todoEnsured, remoteEnsure, localEnsure }));
     });
   }
+  await withPage(async () => {
+    const follow = Promise.withResolvers();
+    const home = { id: 'home', kind: 'channel', home: true, name: 'Quick chats' };
+    const opened = [];
+    let channelReads = 0;
+    const sidebar = createSidebar({
+      side: { setDirectory() {}, refreshChannelExtras() {} },
+      ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
+      navigate: view => opened.push(view),
+      async invoke(op) {
+        if (op === 'bots.list') return { bots: [{ id: 'owl', name: 'Owl' }] };
+        if (op !== 'channels.list') return {};
+        channelReads += 1;
+        return channelReads === 1 ? { channels: [home], next: '' } : follow.promise;
+      },
+    }, () => ({ tab: 'channels', setDot() {} }));
+    try {
+      for (let i = 0; i < 10 && channelReads < 2; i++) await new Promise(resolve => setImmediate(resolve));
+      t.ok('概要だけの一覧は最初のページを読み始める', channelReads === 2, String(channelReads));
+      const opening = sidebar.openDefault();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('DM の無い先頭 bot だけでは既定を開かない', opened.length === 0, JSON.stringify(opened));
+      follow.resolve({ channels: [home, { id: 'daily', kind: 'channel', name: 'daily' }], next: null });
+      await opening;
+      t.ok('最初のページを共有して待ち、見つかったチャンネルを開く', opened[0]?.id === 'daily' && channelReads === 2,
+        JSON.stringify({ opened, channelReads }));
+    } finally { sidebar.dispose(); }
+  });
+
   // ---- 脇の切り替え（節 05・11: 板 1 枚・アイコン・傾き/弾む・reducedMotion・あなた待ちの点・新しいチャット）
   const prevDoc = globalThis.document, prevLoc = globalThis.location, prevStorage = globalThis.localStorage;
   try {

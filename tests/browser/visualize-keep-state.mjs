@@ -1,7 +1,7 @@
-// 会話の中の可視化を、可視化の中でスクロールし・［広げる］で広げた後に、会話へ新しい発言・ツールの行が届いても、
-// 同じ iframe のまま（作り直さない・読み直さない）スクロールの位置と広げた状態が保たれることを確かめる。
+// 会話の中の可視化を、可視化の中でスクロールした後に、会話へ新しい発言・ツールの行が届いても、
+// 同じ iframe のまま（作り直さない・読み直さない）スクロールの位置が保たれることを確かめる。
 //   - チャット（#thread）と bot のスレッド（#chThread）の両方
-//   - 保つもの: iframe の要素そのもの、枠の中のスクロール位置（読み直すと 0 に戻る）、カードの .visualize-widened
+//   - 保つもの: iframe の要素そのもの、枠の中のスクロール位置（読み直すと 0 に戻る）
 //
 // 実行: node tests/browser/visualize-keep-state.mjs (PW_CORE / PW_CHROMIUM follow child-modal-rig.mjs)
 import assert from 'node:assert/strict';
@@ -44,7 +44,6 @@ try {
     return {
       cards: document.querySelectorAll(s).length,
       sameFrame: iframe?.__keepMark === 'kept',
-      widened: !!card?.classList.contains('visualize-widened'),
       connected: !!iframe?.isConnected,
     };
   }, where.card);
@@ -59,11 +58,7 @@ try {
     const card = page.locator(where.card).first();
     await card.scrollIntoViewIfNeeded();
     await mark(where);
-    await card.hover();
-    await card.locator('.visualize-widen').click();
-    await page.waitForFunction((s) => document.querySelector(s)?.classList.contains('visualize-widened'), where.card);
     const before = { ...(await state(where)), ...(await frameState(where)) };
-    assert.equal(before.widened, true, `${label}: widened before the update`);
     assert.ok(before.scrollY >= 590, `${label}: scrolled inside the frame before the update (${before.scrollY})`);
     await update();
     await sleep(600);
@@ -72,8 +67,7 @@ try {
     assert.equal(after.sameFrame, true, `${label}: the iframe element is the same one (not recreated)`);
     assert.equal(after.load, 'first-load', `${label}: the frame document was not reloaded`);
     assert.ok(after.scrollY >= 590, `${label}: the scroll position inside the frame is kept (${before.scrollY} -> ${after.scrollY})`);
-    assert.equal(after.widened, true, `${label}: the widened state is kept`);
-    console.log(`${label}: kept (scrollY ${before.scrollY} -> ${after.scrollY}, widened ${after.widened})`);
+    console.log(`${label}: kept (scrollY ${before.scrollY} -> ${after.scrollY})`);
   }
 
   // --- チャット: 同じ会話に後から発言が届く ---
@@ -89,7 +83,7 @@ try {
   await rig.client.runTurn({ backend: 'fake', cwd: rig.work, sessionId: turn.sessionId, prompt: `steps:${JSON.stringify(later(++n))}` });
   await sleep(600);
   const again = { ...(await state(chat)), ...(await frameState(chat)) };
-  assert.ok(again.sameFrame && again.widened && again.scrollY >= 590 && again.load === 'first-load', `chat: kept after a second update ${JSON.stringify(again)}`);
+  assert.ok(again.sameFrame && again.scrollY >= 590 && again.load === 'first-load', `chat: kept after a second update ${JSON.stringify(again)}`);
 
   // 返事が流れている最中（ツールの行・本文が次々に届く間）も、同じ枠のまま保たれる
   const longTurn = rig.client.runTurn({ backend: 'fake', cwd: rig.work, sessionId: turn.sessionId, prompt: `steps:${JSON.stringify({ steps: Array.from({ length: 8 }, (_, i) => [
@@ -101,7 +95,7 @@ try {
   let samples = 0;
   while (streaming) {
     const now = { ...(await state(chat)), ...(await frameState(chat)) };
-    assert.ok(now.sameFrame && now.widened && now.scrollY >= 590 && now.load === 'first-load', `chat: kept while streaming ${JSON.stringify(now)}`);
+    assert.ok(now.sameFrame && now.scrollY >= 590 && now.load === 'first-load', `chat: kept while streaming ${JSON.stringify(now)}`);
     samples++;
     await sleep(120);
   }
@@ -132,7 +126,7 @@ try {
     // 返事が流れている最中も、同じ枠のまま保たれる
     while (!ended) {
       const now = { ...(await state(thread)), ...(await frameState(thread)) };
-      assert.ok(now.sameFrame && now.widened && now.scrollY >= 590 && now.load === 'first-load', `thread: kept while streaming ${JSON.stringify(now)}`);
+      assert.ok(now.sameFrame && now.scrollY >= 590 && now.load === 'first-load', `thread: kept while streaming ${JSON.stringify(now)}`);
       samples++;
       await sleep(120);
     }

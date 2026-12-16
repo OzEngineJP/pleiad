@@ -52,7 +52,7 @@
 .usage-pop-close{display:grid;place-items:center;min-width:28px;min-height:28px;font:inherit;font-size:20px;color:var(--ink-weak);background:transparent;border-radius:var(--r-pill);cursor:pointer}
 .usage-pop-close:hover{background:var(--surface-1)}
 .usage-pop-close[hidden]{display:none}
-.usage-pop-body:focus-visible,.usage-pop-close:focus-visible,.usage-pop-head .rf:focus-visible,.usage-other-agents > summary:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.usage-pop-body:focus-visible,.usage-pop-close:focus-visible,.usage-pop-head .rf:focus-visible,.usage-other-agents > summary:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .usage-pop-head b{font-size:var(--fs)}
 .usage-pop-head .when{margin-left:auto;font-size:var(--fs-xs);color:var(--ink-weak)}
 .usage-pop-head .rf{position:relative;display:grid;place-items:center;min-width:28px;min-height:28px;background:transparent;color:var(--ink-blue);cursor:pointer;padding:0 4px;border-radius:var(--r-pill)}
@@ -106,7 +106,7 @@
 .usage-agent .usage-provider{margin:10px 0 4px;font-size:var(--fs-xs);font-weight:600}
 .usage-other{margin-top:10px;font-size:var(--fs-xs);color:var(--ink-weak)}
 .usage-other summary{min-height:36px;display:list-item;align-content:center;cursor:pointer}
-.usage-other summary:focus-visible,.usage-retry:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+.usage-other summary:focus-visible,.usage-retry:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .usage-other code{display:block;padding-block:6px}
 .usage-status{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .usage-status a,.usage-retry{color:var(--ink-blue)}

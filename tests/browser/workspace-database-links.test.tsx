@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createPagesArea } from '../../web/ui/workspace-pages';
-import { DatabasePage } from '../../web/ui/workspace-pages/database';
+import { DatabaseBlock, DatabasePage } from '../../web/ui/workspace-pages/database';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
@@ -32,20 +32,23 @@ function mount(start: string, pending?: string) {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  let created = false;
-  const request = vi.fn(async (op: string, { id }: { id?: string } = {}) => {
+  let embedded: unknown;
+  const request = vi.fn(async (op: string, args: { id?: string } = {}) => {
+    const { id } = args;
     const database = { id: page.id, properties, views: [view] };
-    if (op === pending || (created && op === 'getPage')) return new Promise(() => {});
+    if (op === pending) return new Promise(() => {});
     if (op === 'capabilities') return { sharing: true };
     if (op === 'listPages') return [parent, page];
     if (op === 'listComments') return [];
     if (op === 'createDatabase') {
-      created = true;
+      const { blockId } = args as { blockId: string };
+      embedded = { type: 'databaseView', attrs: { blockId, databaseId: id, viewId: blockId, display: 'inline' } };
       return { page: { ...page, id, title: '', inline: true } };
     }
-    if (op === 'getPage' && id === parent.id) return { ...parent, blocks: [] };
+    // 親のページは、作ったデータベースを本文に埋め込んだ形で返る。
+    if (op === 'getPage' && id === parent.id) return { ...parent, blocks: embedded ? [embedded] : [] };
     if (op === 'getDatabase') return { ...database, id };
-    if (op === 'getView') return { database, view, columns: ['title', 'project', 'url'], rows, relatedTitles, groups: [] };
+    if (op === 'getView' || op === 'resolveView') return { database, view, columns: ['title', 'project', 'url'], rows, relatedTitles, groups: [] };
     const row = rows.find(item => item.id === id);
     if (op === 'getRow') return { ...row, relatedTitles };
     if (op === 'getPage') return row
@@ -54,7 +57,8 @@ function mount(start: string, pending?: string) {
       : { ...page, id, blocks: [] };
     throw new Error(op);
   });
-  const { Body, List } = createPagesArea({ client: { request } as unknown as WorkspaceClient, DatabasePage, openPolicy() {} });
+  const workspaceState = { items: [], current: 'demo' };
+  const { Body, List } = createPagesArea({ client: { request, workspaces: { getState: () => workspaceState, subscribe: () => () => {} } } as unknown as WorkspaceClient, DatabaseBlock, DatabasePage, openPolicy() {} });
   function Pages() {
     const [path, navigate] = useState<readonly string[]>([start]);
     const props = { active: true, path, navigate, closeList() {} };
@@ -64,12 +68,16 @@ function mount(start: string, pending?: string) {
   return screen.getByRole('main');
 }
 
-test('a database inserted in a page shows the table before title blur or a parent refresh', async () => {
+test('a database inserted in a page stays in the page: its table and name field show in place', async () => {
   const main = mount('parent');
-  fireEvent.click(await screen.findByLabelText('workspacePages.editor.appendBlock'));
+  await screen.findAllByLabelText('workspacePages.editor.addBlock');
+  // the "+" at the end of the page (the ones before it belong to each block)
+  fireEvent.click(screen.getAllByLabelText('workspacePages.editor.addBlock').at(-1)!);
   fireEvent.click(await screen.findByText('workspacePages.database.title'));
-  await vi.waitFor(() => expect(main.dataset.page).not.toBe('parent'));
-  await within(main).findByRole('table');
+  // 子のページへは移らず、親のページの中に埋め込まれる
+  const table = await within(main).findByRole('table');
+  expect(main.dataset.page).toBe('parent');
+  expect(table.closest('.workspace-db')).toBeTruthy();
   expect(within(main).getByRole('tab').textContent).toContain('表');
   expect(document.activeElement).toBe(within(main).getByLabelText('workspacePages.database.name'));
 });
@@ -97,8 +105,11 @@ test('a URL opens through the desktop bridge and the rest of the cell still edit
   fireEvent.click(link);
   expect(openExternal).toHaveBeenCalledWith(url);
   expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(within(link.closest('td')!).getByRole('button'));
-  expect(within(await screen.findByRole('dialog')).getByDisplayValue(url)).toBeTruthy();
+  // A URL is text: the rest of the cell edits it in place (an input in the cell, no dialog)
+  const cell = link.closest('td')!;
+  fireEvent.click(within(cell).getByRole('button'));
+  expect(await within(cell).findByDisplayValue(url)).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 test('sharing and expanding use the row address, and returning keeps the panel', async () => {
@@ -111,12 +122,26 @@ test('sharing and expanding use the row address, and returning keeps the panel',
   const panel = within(within(main).getByRole('complementary'));
   fireEvent.click(await panel.findByText('workspacePages.sharing.title'));
   fireEvent.click(await screen.findByText('workspacePages.sharing.copyLink'));
-  expect(writeText).toHaveBeenCalledWith(location.origin + '/?workspace=demo#pleiad/pages/row0');
+  // the address bar shows the database (and a sign-in token); the link is the row page's own, at the Plus address
+  expect(writeText).toHaveBeenCalledWith('https://app.pleiad.dev/?workspace=demo#pleiad/pages/row0');
   fireEvent.click(panel.getByLabelText('workspacePages.database.openRowFull'));
   expect(main.dataset.page).toBe('row0');
   fireEvent.click(panel.getByLabelText('workspacePages.database.moveRowToSide'));
   expect(main.dataset.page).toBe('db');
   expect(panel.getByDisplayValue('原稿')).toBeTruthy();
+});
+
+test('the ⠿ menu of a table row copies the row page link', async () => {
+  history.replaceState(null, '', '/?workspace=demo&token=omit#pleiad/pages/db');
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const main = mount('db');
+  await within(main).findByRole('table');
+  fireEvent.click(main.querySelector('[data-reorder-dimension="row"][data-reorder-id="row1"]')!);
+  fireEvent.click(await screen.findByText('workspacePages.sharing.copyLink'));
+  // not the address bar (the database, a sign-in token): the second row page's own link at the Plus address
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('https://app.pleiad.dev/?workspace=demo#pleiad/pages/row1'));
+  expect(writeText).toHaveBeenCalledTimes(1);
 });
 
 test('a direct row link shows its properties and its body together', async () => {

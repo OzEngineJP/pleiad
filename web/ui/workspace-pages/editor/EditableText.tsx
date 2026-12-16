@@ -50,13 +50,20 @@ function markedText(part: Block, value: string, thread?: string) {
   let node: Node = document.createTextNode(value);
   for (const { type, attrs } of part.marks ?? []) {
     const tag = ({ bold: 'strong', strong: 'strong', italic: 'em', em: 'em',
-      code: 'code', underline: 'u', strike: 's', mention: 'span', link: 'a' } as Record<string, string>)[type];
+      code: 'code', underline: 'u', strike: 's', mention: 'span', page: 'span', link: 'a' } as Record<string, string>)[type];
     if (!tag) continue;
     const element = document.createElement(tag);
     if (type === 'mention') element.className = 'wp-mention';
     if (type === 'link') {
       const href = safeTextLink(attrs?.href);
       if (href) element.setAttribute('href', href);
+      element.setAttribute('tabindex', '-1');
+      element.className = 'wp-link';
+    }
+    if (type === 'page') {
+      element.className = 'wp-page-ref';
+      element.setAttribute('data-wp-page', attrs?.pageId ?? '');
+      element.setAttribute('contenteditable', 'false');
       element.setAttribute('tabindex', '-1');
     }
     element.append(node);
@@ -97,6 +104,18 @@ function paint(field: HTMLElement, parts: Block[], highlights: Highlight[]) {
   field.append(fragment);
 }
 
+const REWRITTEN = 'wp-rewritten';
+
+/**
+ * The editor takes a field's text out of the typing itself (a command's "/h" removed, a page reference put in, a line split).
+ * The field must go on showing that text until the page catches up with it: the page's answer to the earlier typing, arriving
+ * after this, is older than what the field shows and must not be painted back over it (the removed "/h" would come back).
+ */
+export function rewriteField(element: HTMLElement, value: string) {
+  element.textContent = value;
+  element.dispatchEvent(new CustomEvent<string>(REWRITTEN, { detail: value }));
+}
+
 /** Where a caret at `position` in `before` ends up once the field shows `after` (others' edits move it, not jump it). */
 function follow(before: string, after: string, position: number) {
   const { at, remove, insert } = textSplice(before, after);
@@ -119,9 +138,14 @@ function repaint(element: HTMLElement, parts: Block[], highlights: Highlight[]) 
   }
 }
 
-export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread, onLink, onUrl }: {
+export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, saving, onValue, onKey, onThread, onPage, onLink, onUrl }: {
   target: Segment; leaf: number; parts: Block[]; highlights: Highlight[]; label: string; placeholder?: string;
   focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
+  /**
+   * Saves of the page are still on their way. An earlier save's answer can agree with the typing by chance (the same text typed
+   * twice) and must not end the draft: the answers of the saves before it, still to come, would paint the older text back.
+   */
+  saving?: boolean;
   /** Co-editing: others' edits arrive while the person types, so the field is repainted whenever it differs from the page */
   live?: boolean;
   /**
@@ -132,6 +156,8 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   onValue: (field: TextField, value: string, base?: string, change?: InputChange) => string | void;
   onKey: (event: KeyboardEvent<HTMLSpanElement>, field: TextField) => void;
   onThread: (id: string, anchor: HTMLElement) => void;
+  /** A page reference in the text was clicked */
+  onPage?: (pageId: string, anchor: HTMLElement) => void;
   /** A link in the text was clicked (its href as saved) */
   onLink: (href: string) => void;
   /** An address was pasted: `length` characters from `at` in the field are to be that link */
@@ -149,13 +175,24 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   const signature = JSON.stringify([parts, highlights]);
   useLayoutEffect(() => {
     const element = node.current!;
-    if (composing.current || (!live && draft.current !== null && draft.current !== text)) return;
-    draft.current = null;
+    // (a field the editor itself rewrote, such as a pasted link, no longer shows the draft: it takes the page's text)
+    if (composing.current || (!live && draft.current !== null && draft.current !== text && element.textContent === draft.current)) return;
+    if (!(saving && !live && draft.current === text)) draft.current = null;
     shown.current = previous.current = text;
     if (painting.current === signature && element.textContent === text) return;
     repaint(element, parts, highlights);
     painting.current = signature;
-  }, [signature, text, parts, highlights, live]);
+  }, [signature, text, parts, highlights, live, saving]);
+  useLayoutEffect(() => {
+    const element = node.current!;
+    // the same agreement as a field the handler rewrote while the input was handled (changed): the field now agrees with that text
+    const rewritten = (event: Event) => {
+      shown.current = draft.current = previous.current = (event as CustomEvent<string>).detail;
+      painting.current = null;
+    };
+    element.addEventListener(REWRITTEN, rewritten);
+    return () => element.removeEventListener(REWRITTEN, rewritten);
+  }, []);
   useLayoutEffect(() => {
     if (!focus || !node.current) return;
     node.current.focus();
@@ -168,6 +205,9 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     const before = previous.current;
     previous.current = value;
     const result = onValue({ ...target, leaf, element }, value, shown.current, { before, solo: solo || pasted, pasted });
+    // the handler rewrote the field itself (a Markdown mark turned into formatting): the field now agrees with that text
+    const rewritten = element.textContent ?? '';
+    if (rewritten !== value) { shown.current = draft.current = previous.current = rewritten; painting.current = null; return; }
     if (typeof result !== 'string') return;
     shown.current = draft.current = previous.current = result;
     // someone else's edit came in during the typing (or the composition): show both now
@@ -234,6 +274,8 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
         return;
       }
       const marker = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-comment]');
-      if (marker?.dataset.wpComment && window.getSelection()?.isCollapsed) onThread(marker.dataset.wpComment, marker);
+      if (marker?.dataset.wpComment && window.getSelection()?.isCollapsed) return onThread(marker.dataset.wpComment, marker);
+      const reference = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-page]');
+      if (reference?.dataset.wpPage && window.getSelection()?.isCollapsed) onPage?.(reference.dataset.wpPage, reference);
     }} />;
 }

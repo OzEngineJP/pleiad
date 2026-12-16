@@ -34,6 +34,9 @@ export function NewView({ database, onSave }: {
         settings.propertyId = id;
       }
     }
+    if (kind === 'board' || kind === 'list') {
+      settings.columns = ['title', ...properties.filter(property => ['select', 'person', 'date'].includes(property.kind)).map(property => property.id)];
+    }
     return onSave({ id: crypto.randomUUID(), name: name.trim() || viewNames[kind], kind, settings }, properties);
   }}>
     <label>{t('workspacePages.views.type')}<DatabaseSelect value={kind} onChange={event => {

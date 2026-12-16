@@ -91,6 +91,7 @@ jobs:
             npm run lint:decisions
           fi
           npm run lint:doc-refs
+          node scripts/lint-index-eol.mjs
 
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。

@@ -466,6 +466,50 @@ async function retryTests(t, s, { id, generation }) {
   }
 }
 
+// A removed column keeps its values for 7 days (undo); after that they are purged
+function propertyTrashTests(t, dir) {
+  let now = '2026-12-01T00:00:00.000Z';
+  const s = openWorkspaceData(dir, { clock: () => new Date(now) });
+  try {
+    const memo = uuid(), count = uuid();
+    const properties = [{ id: memo, name: 'Memo', kind: 'text' }, { id: count, name: 'Count', kind: 'number' }];
+    let db = s.createDatabase({ title: '列の削除', properties }).database;
+    const row = s.createRow({ databaseId: db.id, title: 'R', cells: { [memo]: 'hello', [count]: 3 } });
+    const read = () => s.getView({ databaseId: db.id, viewId: db.views[0].id }).rows.find(item => item.id === row.id).values;
+    const save = next => { db = s.saveDatabase({ id: db.id, properties: next, views: db.views, ifRevision: db.revision }); };
+    save([properties[1]]);
+    assert.equal(read()[memo], undefined);
+    now = '2026-12-07T00:00:00.000Z';        // 6 days later: the undo still works
+    save(properties);
+    assert.equal(read()[memo].value, 'hello');
+    assert.equal(read()[count].value, 3);
+    save([properties[1]]);
+    now = '2026-12-14T00:00:01.000Z';        // just over 7 days after the second removal: the values are purged
+    save([properties[1], { id: uuid(), name: 'Other', kind: 'text' }]);
+    save([...db.properties, properties[0]]);
+    assert.equal(read()[memo].value, null);
+    assert.equal(read()[count].value, 3);
+    t.ok('消した列の値は 7 日のあいだ残り、列を戻すと戻り、7 日を過ぎると消える', true);
+    // Only the columns in this database's property trash carry their values; any other unknown id is refused
+    const other = s.createRow({ databaseId: db.id, title: 'O' });
+    assert.throws(() => s.updateRow({ id: other.id, ifVersion: other.version, cells: { [uuid()]: 'x' } }), error => error?.code === 'INVALID');
+    t.ok('消した列の id 以外の知らない欄は、値として残さず断る', true);
+    // The purge also runs when a page is deleted, so that values do not stay while no definition is saved
+    const note = uuid();
+    const keep = [...db.properties, { id: note, name: 'Note', kind: 'text' }];
+    save(keep);
+    s.updateRow({ id: row.id, ifVersion: s.getRow({ id: row.id }).version, cells: { [note]: 'kept' } });
+    save(keep.filter(item => item.id !== note));
+    assert.equal(read()[note], undefined);
+    now = '2026-12-22T00:00:02.000Z';
+    const extraRow = s.createRow({ databaseId: db.id, title: 'E' });
+    s.deletePage({ id: extraRow.id, ifRevision: s.getPage({ id: extraRow.id }).revision });
+    save(keep);
+    assert.equal(read()[note].value, null);
+    t.ok('7 日を過ぎた列の値は、定義を保存しなくても、ページを消したときに掃除される', true);
+  } finally { s.close(); }
+}
+
 // 木と本文の子ページブロックが、移動・削除・元に戻すで食い違わない（Notion と同じ）
 function childLinkTests(t, dir) {
   const s = openWorkspaceData(dir);
@@ -964,6 +1008,8 @@ export default async function (t) {
     subItemTests(t, s);
     fs.mkdirSync(path.join(root, 'trash'));
     trashTests(t, path.join(root, 'trash'));
+    fs.mkdirSync(path.join(root, 'property-trash'));
+    propertyTrashTests(t, path.join(root, 'property-trash'));
     fs.mkdirSync(path.join(root, 'links'));
     childLinkTests(t, path.join(root, 'links'));
     fs.mkdirSync(path.join(root, 'kinds'));

@@ -132,7 +132,7 @@ class DeviceProxy(
         internal fun fetchSiteOk(site: String?): Boolean = site == null || site == "same-origin" || site == "none"
 
         internal fun pageResponseLimit(path: String, isolated: Boolean = false): Long {
-            if (isolated) return 32L * 1024 * 1024
+            if (isolated) return 500_000_000L
             val p = normalizedPagePath(path) ?: return 0
             if (!p.startsWith("/_pleiad/")) return 0
             return (if (p.endsWith("/api/raw")) 32L else 8L) * 1024 * 1024

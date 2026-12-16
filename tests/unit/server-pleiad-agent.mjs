@@ -348,8 +348,12 @@ export default async function (t) {
     await fs.writeFile(path.join(cwd, 'invalid.html'), Buffer.from([255]));
     const vizTurn = await client.runTurn({ sessionId, prompt: '[fixture:visualize]' }, { ms: 15_000 });
     const vizHistory = await client.cmd('loadSession', { sessionId });
+    // 図の本文は記録に載せず、原本の情報（file）と提示の id を持つ。原本は /present-body?sessionId&id で取る（core/visualize.mjs）
+    const chart = vizHistory.presents.find(p => p.kind === 'visualization' && p.caption === 'Figure');
+    const chartBody = chart?.id ? await (await fetch(`http://127.0.0.1:${server.port}/present-body?${new URLSearchParams({ sessionId, id: chart.id })}`,
+      { headers: { cookie: `pleiad_token=${server.token}` } })).text() : null;
     t.ok('会話には HTML の可視化と、UTF-8 でない可視化のエラーが残る', vizTurn.outcome === 'ok' &&
-      vizHistory.presents.some(p => p.kind === 'visualization' && p.caption === 'Figure' && p.content === '<p>Fixture chart</p>') &&
+      chart?.file?.store === 'blob' && chart.file.type === 'html' && !('content' in chart) && chartBody === '<p>Fixture chart</p>' &&
       vizHistory.presents.some(p => p.kind === 'visualization' && p.caption === 'Invalid figure' && p.error));
 
     const invoke = (op, args) => client.cmd('invoke', { op, args: { sessionId, ...args } });
