@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { DatabaseBlock, DatabasePage, type DatabaseClient } from '../../../web/ui/workspace-pages/database';
 import { createUiStore } from '../../../web/ui/data/ui-store.mjs';
 import { notify } from '../../../web/file-actions.mjs';
+import { setupLongPress } from '../../../web/long-press.mjs';
 
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') || 'light';
@@ -11,6 +12,8 @@ const ids = JSON.parse(params.get('ids') || '{}');
 const capabilities = params.get('capabilities');
 // 試験用: アプリと同じ知らせ（下の中央の帯）を出す。付けなければ、読み上げだけの知らせになる
 const notice = params.get('toast') === 'true' ? notify : undefined;
+// The app calls this at start-up: a touch long press becomes a contextmenu
+setupLongPress();
 const store = createUiStore();
 const client: DatabaseClient = {
   scope: { subscribe: store.subscribe, getSnapshot: () => store.getState().current ?? 0 },

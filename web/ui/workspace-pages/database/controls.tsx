@@ -33,6 +33,11 @@ const paths: Record<string, string> = {
   upload: 'M12 15V4M8 8l4-4 4 4M5 19h14',
   email: 'M4 6h16v12H4zm0 0 8 7 8-7',
   phone: 'M8 3h8v18H8zm3 15h2',
+  // The mock's sort marks (an arrow beside three bars) and insert marks (a box with an arrow), at 24 units
+  asc: 'M7.5 19.5V4.5M3.75 8.25 7.5 4.5l3.75 3.75M14.25 6.75h3M14.25 12h4.5M14.25 17.25h6',
+  desc: 'M7.5 4.5v15M3.75 15.75 7.5 19.5l3.75-3.75M14.25 6.75h6M14.25 12h4.5M14.25 17.25h3',
+  insertLeft: 'M12.75 4.5H19.5v15h-6.75M9 12H2.7M5.7 9 2.7 12l3 3',
+  insertRight: 'M11.25 4.5H4.5v15h6.75M15 12h6.3M18.3 9l3 3-3 3',
   hide: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM9.5 12a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0-5 0zM4 4l16 16',
   trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5',
   chevron: 'M7 9.5l5 5 5-5',

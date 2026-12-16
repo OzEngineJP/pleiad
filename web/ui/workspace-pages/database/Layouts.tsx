@@ -450,28 +450,29 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
           onRowMenu={readOnly ? undefined : (anchor, opener) => setRowMenuOf(current => opener && current?.opener === opener ? undefined : { row: node.row, anchor, opener })}
           rowMenuOpen={rowMenuOf?.row.id === node.row.id}
           reorderHandle={rowHandle && <ReorderHandle dimension="row" id={node.row.id} label={rowTitle(node.row.title)} menuOpen={rowMenuOf?.row.id === node.row.id}
-            onMenu={state => setRowMenuOf(current => current?.opener === state.anchor ? undefined : { row: node.row, anchor: below(state.anchor), opener: state.anchor })}
+            onMenu={state => setRowMenuOf(current => current?.opener === state.anchor ? undefined : { row: node.row, anchor: under(state.anchor), opener: state.anchor })}
             onStep={rowsReorderable ? step : () => undefined} onDragStart={rowsReorderable ? reorder.start : () => undefined} />} />)}
       </tbody>)}
       {!readOnly && <tfoot><tr><td colSpan={count} className="workspace-db-footer"><Action icon="plus" label={t('workspacePages.database.appendRow')}
         onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>}
     </table>
-    {columnMenu && columnOps && <Menu label={columnMenu.property.name} anchor={columnMenu.anchor} opener={columnMenu.opener} onClose={() => setColumnMenu(undefined)} items={[
+    {columnMenu && columnOps && <Menu label={columnMenu.property.name} anchor={columnMenu.anchor} opener={columnMenu.opener} onClose={() => setColumnMenu(undefined)}
+      className="workspace-db-colmenu" title={<Icon name={propertyIcon(columnMenu.property)} />} items={[
       { input: { placeholder: t('workspacePages.properties.name'), value: columnMenu.property.name,
         onCommit: value => { const name = value.trim(); if (name && name !== columnMenu.property.name) columnOps.rename(columnMenu.property, name); } } },
-      ...(columnMenu.property.id === 'title' || isComputed(columnMenu.property) || !changeAllowed(capabilities) ? [] : [{ label: t('workspacePages.properties.type'), icon: <Icon name="epic" />,
+      ...(columnMenu.property.id === 'title' || isComputed(columnMenu.property) || !changeAllowed(capabilities) ? [] : [{ label: t('workspacePages.properties.type'), icon: <Icon name="epic" />, hint: propertyNames[columnMenu.property.kind],
         sub: () => kindsOf([...quickKinds, ...setupKinds]).map(kind => ({ label: propertyNames[kind], disabled: kind === columnMenu.property.kind,
           onClick: () => setupKinds.includes(kind) ? openProperty(columnMenu.property, columnMenu.opener as HTMLButtonElement) : columnOps.retype(columnMenu.property, kind) })) }]),
       // Only the kinds with settings the menu cannot hold keep this item (the other kinds have nothing but a name and a kind)
       ...(settingsKinds.includes(columnMenu.property.kind) && changeAllowed(capabilities) ? [{ label: t('workspacePages.properties.settings'), icon: <Icon name="properties" />,
         onClick: () => openProperty(columnMenu.property, columnMenu.opener as HTMLButtonElement) }] : []),
       { sep: true as const },
-      { label: t('workspacePages.views.ascending'), icon: <Icon name="up" />, onClick: () => columnOps.sort(columnMenu.property, 'asc') },
-      { label: t('workspacePages.views.descending'), icon: <Icon name="down" />, onClick: () => columnOps.sort(columnMenu.property, 'desc') },
+      { label: t('workspacePages.views.ascending'), icon: <Icon name="asc" />, onClick: () => columnOps.sort(columnMenu.property, 'asc') },
+      { label: t('workspacePages.views.descending'), icon: <Icon name="desc" />, onClick: () => columnOps.sort(columnMenu.property, 'desc') },
       { label: t('workspacePages.views.filter'), icon: <Icon name="filter" />, onClick: () => columnOps.filter(columnMenu.opener) },
       { sep: true as const },
-      { label: t('workspacePages.properties.insertLeft'), icon: <Icon name="back" />, onClick: () => void columnOps.insert(columnMenu.property, 'left').then(openNewColumn) },
-      { label: t('workspacePages.properties.insertRight'), icon: <Icon name="forward" />, onClick: () => void columnOps.insert(columnMenu.property, 'right').then(openNewColumn) },
+      { label: t('workspacePages.properties.insertLeft'), icon: <Icon name="insertLeft" />, onClick: () => void columnOps.insert(columnMenu.property, 'left').then(openNewColumn) },
+      { label: t('workspacePages.properties.insertRight'), icon: <Icon name="insertRight" />, onClick: () => void columnOps.insert(columnMenu.property, 'right').then(openNewColumn) },
       { label: t('workspacePages.properties.hideColumn'), icon: <Icon name="hide" />, disabled: columnMenu.property.id === 'title', onClick: () => columnOps.hide(columnMenu.property) },
       // A host that cannot remove columns (Plus) does not offer it: a removal there could not bring the values back
       ...(capabilities.propertyEdit === false ? [] : [{ label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, disabled: columnMenu.property.id === 'title',
@@ -489,9 +490,12 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
         const index = data.rows.findIndex(item => item.id === target.id);
         const moves = (to: number) => () => move('row', target.id, to);
         return [
+          // The row's name over the menu (the shared Menu's heading), as in the mock
+          { head: rowTitle(target.title) },
           { label: t('workspacePages.database.open'), icon: <Icon name="open" />,
             onClick: () => openRow(target, { currentTarget: rowMenuOf.opener } as MouseEvent<HTMLButtonElement>) },
           ...(rowOps ? [{ label: t('workspacePages.views.duplicate'), icon: <Icon name="copy" />, onClick: () => rowOps.duplicate(target, data.rows[index + 1]) }] : []),
+          { sep: true as const },
           { label: t('workspacePages.database.moveUp'), icon: <Icon name="up" />, disabled: !rowsReorderable || index <= 0, onClick: moves(index - 1) },
           { label: t('workspacePages.database.moveDown'), icon: <Icon name="down" />, disabled: !rowsReorderable || index < 0 || index >= data.rows.length - 1, onClick: moves(index + 1) },
           ...(rowOps?.canRemove ? [{ sep: true as const }, { label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, onClick: () => rowOps.remove(target) }] : []),
@@ -500,6 +504,12 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
     {menu && <ReorderMenu menu={menu} index={menuIndex} count={menuCount} endAllowed={menu.dimension === 'column' || endAllowed}
       onMove={(dimension, id, to) => move(dimension, id, to)} onClose={() => setMenu(undefined)} />}
   </div>;
+}
+
+/** Under the element, the menu's left edge on its left edge (`below` of the page menus aligns the right edges) */
+function under(element: HTMLElement): PageMenuState['anchor'] {
+  const box = element.getBoundingClientRect();
+  return { x: box.left, y: box.bottom + 4 };
 }
 
 const textCellKinds = new Set(['text', 'number', 'url', 'email', 'phone']);
@@ -548,10 +558,7 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
   onRowMenu?: (anchor: PageMenuState['anchor'], opener: HTMLElement | null) => void;
 } & Pick<LayoutProps, 'readOnly' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow' | 'updateRow'>) {
   const [editing, setEditing] = useState<{ property: string; initial?: string }>();
-  // Touch: holding a finger on the row opens its menu (the same one as right-click and the ⠿ handle)
-  const press = useRef<{ timer: number; x: number; y: number }>(null);
-  const pressed = useRef(false);
-  const cancelPress = () => { if (press.current) { clearTimeout(press.current.timer); press.current = null; } };
+  // Right-click and the touch long press (web/long-press.mjs turns it into a contextmenu) open the same menu as the ⠿ handle
   const menuOf = contextMenuOf(row, onRowMenu && { open: (_row, anchor, opener) => onRowMenu(anchor, opener) });
   function finishEdit(end: 'enter' | 'escape' | 'blur') {
     const current = editing;
@@ -568,21 +575,7 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
     </td></tr>}
     <tr className="workspace-db-table-row" data-row-id={row.id} data-level={tree?.level || undefined} data-stripe={stripe || undefined} data-selected={selected === row.id || undefined}
       data-menu={rowMenuOpen || undefined} data-motion={motion} inert={motion === 'leaving' || undefined}
-      onContextMenu={event => { if (pressed.current) event.preventDefault(); else menuOf?.(event); }}
-      onPointerDown={event => {
-        if (!onRowMenu || event.pointerType !== 'touch' || (event.target instanceof Element && event.target.closest('input, textarea'))) return;
-        cancelPress();
-        const { clientX: x, clientY: y } = event;
-        const timer = window.setTimeout(() => {
-          press.current = null;
-          pressed.current = true;
-          window.setTimeout(() => { pressed.current = false; }, 800);
-          onRowMenu({ x, y }, null);
-        }, 500);
-        press.current = { timer, x, y };
-      }}
-      onPointerMove={event => { if (press.current && Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 8) cancelPress(); }}
-      onPointerUp={cancelPress} onPointerCancel={cancelPress}>
+      onContextMenu={menuOf}>
       {reorderHandle && <td className="workspace-db-row-order">{reorderHandle}</td>}
       {!hasTitle && <td><Action icon="open" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => columnState[property.id] === 'leaving' ? <td key={property.id} aria-hidden="true" data-motion="leaving" /> : <td key={property.id} data-column-id={property.id} data-motion={columnState[property.id]}>

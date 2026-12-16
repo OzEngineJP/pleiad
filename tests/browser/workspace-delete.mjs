@@ -270,6 +270,13 @@ try {
       // 行の左の ⠿（いつも薄く見えている）
       await handle('オンボーディング改善').click();
       await handleMenu('オンボーディング改善').waitFor();
+      // ⠿ から開いたメニューは、⠿ の下に左をそろえて出る（モック 04）。上に行の名前の見出しがあり、複製と上へ移動の間に区切りがある
+      const handleBox = await handle('オンボーディング改善').boundingBox();
+      const menuBox = await handleMenu('オンボーディング改善').boundingBox();
+      assert.ok(Math.abs(menuBox.x - handleBox.x) < 12, `menu left ${menuBox.x}, ⠿ left ${handleBox.x}`);
+      assert.ok(menuBox.y >= handleBox.y + handleBox.height - 1, `menu top ${menuBox.y} is above the bottom of ⠿ ${handleBox.y + handleBox.height}`);
+      assert.equal(await handleMenu('オンボーディング改善').locator('.head').textContent(), 'オンボーディング改善');
+      assert.equal(await handleMenu('オンボーディング改善').getByRole('separator').count(), 2);
       await shot('delete-row-more-menu', width === 1280);
       await handleMenu('オンボーディング改善').getByRole('menuitem', { name: '削除' }).click();
       await dbRow('オンボーディング改善').waitFor({ state: 'detached' });

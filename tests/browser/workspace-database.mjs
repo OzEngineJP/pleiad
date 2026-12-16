@@ -771,7 +771,7 @@ try {
       await editor.getByText(/^「状態」の値 \d+ 件が消えます。$/).waitFor();
       await saveShot(shot, `database-option-remove-${viewport.width}-${theme}`);
       await button(editor, '戻る').click();
-      await editor.getByRole('radio', { name: '進行中', exact: true }).waitFor();
+      await editor.getByRole('option', { name: '進行中', exact: true }).waitFor();
       await shot.keyboard.press('Escape');
       await editor.waitFor({ state: 'detached' });
       await openPropertySettings(shot, '状態');
@@ -801,11 +801,34 @@ try {
     await button(editPage, first + '、状態、保留').first().waitFor();
     await cellOf(editPage, first, '状態').click();
     panel = dialog(editPage, 'セルの内容');
-    await panel.getByRole('radio', { name: '保留', exact: true }).waitFor();
-    assert.equal(await panel.getByRole('radio', { name: '保留', exact: true }).isChecked(), true);
+    await panel.getByRole('option', { name: '保留', exact: true }).waitFor();
+    assert.equal(await panel.getByRole('option', { name: '保留', exact: true }).getAttribute('aria-selected'), 'true');
+    // モック 02: 見出しも「未選択」のラジオも無く、選択肢は色の pill の行（listbox / option）。「空にする」は一番下に置く
+    assert.equal(await panel.getByRole('listbox', { name: '状態', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('radio').count(), 0);
+    assert.equal(await panel.locator('strong').count(), 0);
+    assert.equal(await panel.getByText('未選択', { exact: true }).count(), 0);
+    assert.equal(await panel.getByRole('searchbox').getAttribute('placeholder'), '検索、または新しい選択肢を入力');
+    // 矢印キーで行の強調が動き、Enter で選ぶ（フォーカスは検索欄のまま）
+    const cellSearch = panel.getByRole('searchbox');
+    await cellSearch.focus();
+    const active = async () => cellSearch.evaluate(input => document.getElementById(input.getAttribute('aria-activedescendant'))?.textContent?.trim());
+    assert.equal(await active(), '✓保留');
+    await cellSearch.press('ArrowUp');
+    assert.notEqual(await active(), '✓保留');
+    await cellSearch.press('ArrowDown');
+    assert.equal(await active(), '✓保留');
+    // 「…」は、触れている・フォーカスのある行だけに出る
+    const moreOf = name => panel.locator('.workspace-db-option', { has: editPage.getByRole('option', { name, exact: true }) }).locator('> :not(:first-child)').first();
+    await editPage.mouse.move(0, 0);
+    await panel.getByRole('searchbox').focus();
+    assert.equal(await moreOf('保留').evaluate(element => getComputedStyle(element).opacity), '0');
+    await panel.getByRole('option', { name: '保留', exact: true }).hover();
+    assert.equal(await moreOf('保留').evaluate(element => getComputedStyle(element).opacity), '1');
+    await editPage.mouse.move(0, 0);
     // 「…」の共通のメニューで、色・名前・並びを変える（その場で列に保存する）
     // 初期色はランダム。選択中の色には「✓」が付くので、必ず別の色からグリーンに変える。
-    const pending = panel.locator('label', { hasText: '保留' });
+    const pending = panel.getByRole('option', { name: '保留' });
     if (await pending.locator('[data-color="green"]').count()) {
       await button(panel, '「保留」の操作').click();
       await optionMenu(editPage, '保留').getByRole('menuitemradio', { name: 'ブルー', exact: true }).click();
@@ -818,12 +841,12 @@ try {
     const optionName = optionMenu(editPage, '保留').getByRole('textbox', { name: '選択肢の名前', exact: true });
     await optionName.fill('保留中');
     await optionName.press('Enter');
-    await panel.getByRole('radio', { name: '保留中', exact: true }).waitFor();
+    await panel.getByRole('option', { name: '保留中', exact: true }).waitFor();
     await button(panel, '「保留中」の操作').click();
     await optionMenu(editPage, '保留中').getByRole('menuitem', { name: '上へ移動', exact: true }).click();
-    const choices = panel.getByRole('group', { name: '状態', exact: true }).locator('label');
+    const choices = panel.getByRole('listbox', { name: '状態', exact: true }).getByRole('option');
     for (let tries = 0; ; tries++) {
-      const labels = (await choices.allTextContents()).slice(-2);
+      const labels = (await choices.allTextContents()).slice(-2).map(text => text.replace('✓', ''));
       if (labels.join('/') === '保留中/完了') break;
       if (tries > 50) assert.deepEqual(labels, ['保留中', '完了']);
       await editPage.waitForTimeout(100);
@@ -838,25 +861,25 @@ try {
     const pickedEmoji = await iconPicker.locator('.egrid button').first().getAttribute('data-e');
     await iconPicker.locator('.egrid button').first().click();
     await iconPicker.waitFor({ state: 'hidden' });
-    await panel.locator('label', { hasText: '進行中' }).locator('.workspace-db-option-icon', { hasText: pickedEmoji }).waitFor();
+    await panel.getByRole('option', { name: '進行中' }).locator('.workspace-db-option-icon', { hasText: pickedEmoji }).waitFor();
     // セルのパネルは閉じずに残っており、そのままアイコンを外すこともできる
     await button(panel, '「進行中」の操作').click();
     await optionMenu(editPage, '進行中').getByRole('menuitem', { name: 'アイコン', exact: true }).click();
     await iconPicker.getByRole('button', { name: 'アイコンなし', exact: true }).click();
     await iconPicker.waitFor({ state: 'hidden' });
-    await panel.locator('label', { hasText: '進行中' }).locator('.workspace-db-option-icon').waitFor({ state: 'detached' });
+    await panel.getByRole('option', { name: '進行中' }).locator('.workspace-db-option-icon').waitFor({ state: 'detached' });
     // もう一度アイコンを付けて適用し、表・ボードにも反映されて再読み込み後も残ることを確かめる
     await button(panel, '「進行中」の操作').click();
     await optionMenu(editPage, '進行中').getByRole('menuitem', { name: 'アイコン', exact: true }).click();
     await iconPicker.locator('.egrid button').first().waitFor();
     await iconPicker.locator('.egrid button').first().click();
     await iconPicker.waitFor({ state: 'hidden' });
-    await panel.locator('label', { hasText: '進行中' }).locator('.workspace-db-option-icon', { hasText: pickedEmoji }).waitFor();
+    await panel.getByRole('option', { name: '進行中' }).locator('.workspace-db-option-icon', { hasText: pickedEmoji }).waitFor();
     await editPage.keyboard.press('Escape');
     await panel.waitFor({ state: 'detached' });
     // 進行中を使う行を作り、表のセルにもアイコンが出ることを確かめる
     await cellOf(editPage, third, '状態').click();
-    await dialog(editPage, 'セルの内容').getByRole('radio', { name: '進行中', exact: true }).click();
+    await dialog(editPage, 'セルの内容').getByRole('option', { name: '進行中', exact: true }).click();
     await editPage.locator('tbody .workspace-db-option-icon', { hasText: pickedEmoji }).first().waitFor();
     await saveShot(editPage, 'database-status-icon-picked-1280-light');
     await button(editPage, first + '、状態、保留中').first().waitFor();
@@ -867,7 +890,7 @@ try {
     // 使っている選択肢を消すと、件数を見せて確かめてから、その値を使っていた行から外す
     await cellOf(editPage, first, '状態').click();
     panel = dialog(editPage, 'セルの内容');
-    await panel.getByRole('radio', { name: '保留中', exact: true }).click();
+    await panel.getByRole('option', { name: '保留中', exact: true }).click();
     await button(editPage, first + '、状態、保留中').first().waitFor();
     await cellOf(editPage, third, '状態').click();
     panel = dialog(editPage, 'セルの内容');
@@ -877,8 +900,8 @@ try {
     await button(panel, '削除する').click();
     // 「完了」は削除前からある。削除した値が行から外れ、選択肢が更新されるまで待つ。
     await button(editPage, first + '、状態、空欄').first().waitFor();
-    await panel.getByRole('radio', { name: '完了', exact: true }).waitFor();
-    assert.equal(await panel.getByRole('radio', { name: '保留中', exact: true }).count(), 0);
+    await panel.getByRole('option', { name: '完了', exact: true }).waitFor();
+    assert.equal(await panel.getByRole('option', { name: '保留中', exact: true }).count(), 0);
     await editPage.keyboard.press('Escape');
     await button(editPage, first + '、状態、空欄').first().waitFor();
     // 日付も空に戻せる
@@ -928,9 +951,9 @@ try {
     const tagEmoji = await multiPicker.locator('.egrid button').nth(1).getAttribute('data-e');
     await multiPicker.locator('.egrid button').nth(1).click();
     await multiPicker.waitFor({ state: 'hidden' });
-    await panel.locator('label', { hasText: '急ぎ' }).locator('.workspace-db-option-icon', { hasText: tagEmoji }).waitFor();
-    await panel.getByRole('checkbox', { name: '急ぎ', exact: true }).check();
-    await panel.getByRole('checkbox', { name: '確認待ち', exact: true }).check();
+    await panel.getByRole('option', { name: '急ぎ' }).locator('.workspace-db-option-icon', { hasText: tagEmoji }).waitFor();
+    await panel.getByRole('option', { name: '急ぎ', exact: true }).click();
+    await panel.getByRole('option', { name: '確認待ち', exact: true }).click();
     await button(editPage, first + '、タグ、急ぎ、確認待ち').first().waitFor();
     await editPage.keyboard.press('Escape');
     await editPage.locator('tbody .workspace-db-option-icon', { hasText: tagEmoji }).first().waitFor();
@@ -944,12 +967,12 @@ try {
     const clearAt = await clearTop();
     assert.equal(await clearAll.isEnabled(), true);
     await tagSearch.fill('確認');
-    await panel.getByRole('checkbox', { name: '急ぎ', exact: true }).waitFor({ state: 'detached' });
-    assert.equal(await panel.getByRole('checkbox', { name: '確認待ち', exact: true }).count(), 1);
+    await panel.getByRole('option', { name: '急ぎ', exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await panel.getByRole('option', { name: '確認待ち', exact: true }).count(), 1);
     assert.equal(await clearTop(), clearAt);
     await tagSearch.fill('');
     await clearAll.click();
-    assert.equal(await panel.getByRole('checkbox', { checked: true }).count(), 0);
+    assert.equal(await panel.getByRole('option', { selected: true }).count(), 0);
     assert.equal(await clearAll.isDisabled(), true);
     assert.equal(await clearTop(), clearAt);
     await button(editPage, first + '、タグ、空欄').first().waitFor();
@@ -1086,7 +1109,7 @@ try {
     await button(gridPage, 'メモのプロパティを編集').click();
     const menu = gridPage.getByRole('menu', { name: 'メモ', exact: true });
     if (output) await gridPage.screenshot({ path: path.join(output, 'grid-column-menu.png'), animations: 'disabled' });
-    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['種類▸', '昇順', '降順', '絞り込み', '左に挿入', '右に挿入', '非表示', '削除']);
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['種類テキスト▸', '昇順', '降順', '絞り込み', '左に挿入', '右に挿入', '非表示', '削除']);
     assert.equal(await menu.getByRole('textbox', { name: 'プロパティ名' }).count(), 1);
     assert.equal(await menu.getByText('列幅', { exact: false }).count(), 0);
     await menu.getByRole('menuitem', { name: '右に挿入', exact: true }).click();
@@ -1170,7 +1193,14 @@ try {
       await saveShot(scene, shotName('cell-check'));
       // 選択: 検索欄つきの一覧
       await cellOf(scene, first, '状態').click();
-      const picker = dialog(scene, 'セルの内容');
+      let picker = dialog(scene, 'セルの内容');
+      // 一覧（✓・触れている行の「…」・空にする）。値を 1 つ選んでから開き直す
+      await picker.getByRole('option').nth(1).click();
+      await picker.waitFor({ state: 'detached' });
+      await cellOf(scene, first, '状態').click();
+      picker = dialog(scene, 'セルの内容');
+      await picker.getByRole('option').nth(0).hover();
+      await saveShot(scene, shotName('cell-select'));
       await picker.getByRole('searchbox').fill('進');
       await saveShot(scene, shotName('cell-select-search'));
       await scene.keyboard.press('Escape');

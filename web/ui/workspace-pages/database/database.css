@@ -462,6 +462,19 @@
 .workspace-db-option > :first-child { flex: 0 1 auto; min-inline-size: 0; margin-inline-end: auto; }
 .workspace-db-option > label:first-child { flex: 1 1 auto; }
 .workspace-db-choice-list > button, .workspace-db-options > .workspace-db-create { justify-self: start; }
+/* A select or multi-select cell: rows of pills, ✓ on the chosen, the highlighted row follows the arrow keys. A row's "…" shows when it is touched or focused (always on touch screens) */
+.workspace-db-cell-options { gap: 0; }
+.workspace-db-cell-options .workspace-db-option, .workspace-db-cell-options > .workspace-db-cell-option { border-radius: var(--r-s); padding-inline: var(--sp-1); }
+.workspace-db-cell-options .workspace-db-option:hover, .workspace-db-cell-options .workspace-db-option:has([data-active]), .workspace-db-cell-options > .workspace-db-cell-option:is(:hover, [data-active]) { background: var(--surface-hover); }
+/* The row carries the highlight, not the option inside it (the shared selected style would colour and embolden it) */
+.workspace-db .workspace-db-cell-option { background: none; color: inherit; font-weight: inherit; }
+.workspace-db-cell-options .workspace-db-option:has([data-active]) .workspace-db-pill, .workspace-db-cell-options > .workspace-db-cell-option[data-active] .workspace-db-pill { background: none; }
+.workspace-db-cell-option { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 2rem; cursor: pointer; }
+.workspace-db-cell-options .workspace-db-option > .workspace-db-cell-option { flex: 1 1 auto; }
+.workspace-db-cell-mark { flex: none; inline-size: 1em; text-align: center; color: var(--ink-weak); }
+.workspace-db-cell-options .workspace-db-option > :not(:first-child) { opacity: 0; }
+.workspace-db-cell-options .workspace-db-option:is(:hover, :focus-within) > :not(:first-child), .workspace-db-cell-options .workspace-db-option > [aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .workspace-db-cell-options .workspace-db-option > :not(:first-child) { opacity: 1; } }
 /* Emptying a value: a text button, as the shared .btn (a surface only on hover) */
 .workspace-db .workspace-db-clear {
   justify-self: start;
@@ -907,3 +920,7 @@ body:has(.workspace-db-detail[data-overlay]) .shared-popover.shared-popover { z-
 }
 
 .workspace-db .workspace-db-cell-check{display:block;margin:0 var(--table-pad-x, var(--sp-2));inline-size:1.1rem;block-size:1.1rem;min-block-size:0;cursor:pointer}
+/* The column menu: the column's kind icon sits at the left of the name field (the menu's title, laid over the field), and the kind in weak text beside 「種類」 */
+.pop.menu.workspace-db-colmenu > .head { position: absolute; inset-block-start: .625rem; inset-inline-start: 1.125rem; display: flex; align-items: center; block-size: 1.875rem; padding: 0; color: var(--ink-weak); pointer-events: none; }
+.pop.menu.workspace-db-colmenu input.field { padding-inline-start: 2rem; }
+.pop.menu.workspace-db-colmenu .li .hint { font-family: inherit; letter-spacing: 0; }

@@ -132,11 +132,10 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
  */
 type ChoiceEdit = { onOptions: (options: Option[]) => Promise<unknown>; onRemove: (option: Option) => void };
 
-function ChoiceList({ options, value, multiple, onChange, label, edit, colored = false, reserveClear = false, alwaysSearch = false }: {
-  options: Option[]; value: string[]; multiple: boolean; onChange: (value: string[]) => void; label: string;
-  edit?: ChoiceEdit; colored?: boolean; reserveClear?: boolean; alwaysSearch?: boolean;
+/** What the lists of a choice share: the search, the options typed in, the ones created here, and the options' own edits */
+function useChoices({ options, value, multiple, onChange, edit }: {
+  options: Option[]; value: string[]; multiple: boolean; onChange: (value: string[]) => void; edit?: ChoiceEdit;
 }) {
-  const group = useId();
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -170,6 +169,15 @@ function ChoiceList({ options, value, multiple, onChange, label, edit, colored =
     if (await save([...options, option])) { pick(option.id); setSearch(''); }
   }
   const edits = edit && optionEdits(options, next => void save(next), setError, edit.onRemove);
+  return { search, setSearch, error, saving, text, visible, exact, pick, create, edits };
+}
+
+function ChoiceList({ options, value, multiple, onChange, label, edit, colored = false, reserveClear = false, alwaysSearch = false }: {
+  options: Option[]; value: string[]; multiple: boolean; onChange: (value: string[]) => void; label: string;
+  edit?: ChoiceEdit; colored?: boolean; reserveClear?: boolean; alwaysSearch?: boolean;
+}) {
+  const group = useId();
+  const { search, setSearch, error, saving, text, visible, exact, pick, create, edits } = useChoices({ options, value, multiple, onChange, edit });
   const searchable = edit || alwaysSearch || options.length > 6;
   return <div className="workspace-db-choice-list">
     {searchable && <DatabaseInput type="search" value={search} disabled={saving}
@@ -200,6 +208,68 @@ function ChoiceList({ options, value, multiple, onChange, label, edit, colored =
       {!visible.length && !(edit && text) && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
     </div>
     {multiple && (reserveClear || value.length > 0) && <DatabaseButton className="workspace-db-clear" disabled={!value.length} onClick={() => onChange([])}>{t('workspacePages.properties.clearAll')}</DatabaseButton>}
+    {saving && <p role="status">{t('workspacePages.actions.processing')}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+/**
+ * The list of a select or multi-select cell: the options are rows of pills with a ✓ on the chosen ones, and the arrow keys
+ * move the highlighted row (Enter chooses it). The focus stays in the search field; each row's "…" shows on the row that
+ * is touched or focused. Filters and the other editors keep ChoiceList.
+ */
+function CellChoiceList({ options, value, multiple, onChange, label, edit }: {
+  options: Option[]; value: string[]; multiple: boolean; onChange: (value: string[]) => void; label: string; edit?: ChoiceEdit;
+}) {
+  const group = useId();
+  const { search, setSearch, error, saving, text, visible, exact, pick, create, edits } = useChoices({ options, value, multiple, onChange, edit });
+  // The row the arrow keys moved to; until then the first chosen one is highlighted
+  const [moved, setMoved] = useState<string | null>(null);
+  const shown = visible.find(option => option.id === moved) ?? visible.find(option => value.includes(option.id));
+  const rowId = (option: Option) => `${group}-${options.indexOf(option)}`;
+  const choose = (id: string) => multiple && value.includes(id) ? onChange(value.filter(item => item !== id)) : pick(id);
+  const active = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (moved) active.current?.scrollIntoView?.({ block: 'nearest' }); }, [moved]);
+  return <div className="workspace-db-choice-list">
+    <DatabaseInput type="search" value={search} disabled={saving} aria-controls={`${group}-list`} aria-activedescendant={shown ? rowId(shown) : undefined}
+      aria-label={edit ? t('workspacePages.properties.searchOrCreateNamed', { name: label }) : t('workspacePages.properties.searchNamed', { name: label })}
+      placeholder={edit ? t('workspacePages.properties.searchOrCreate') : t('workspacePages.actions.search')}
+      onChange={event => { setSearch(event.currentTarget.value); setMoved(null); }} onKeyDown={event => {
+        if (isComposingKey(event.nativeEvent)) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (!visible.length) return;
+          const at = shown ? visible.indexOf(shown) : -1;
+          setMoved(visible[Math.min(visible.length - 1, Math.max(0, at + (event.key === 'ArrowDown' ? 1 : -1)))].id);
+          return;
+        }
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        if (moved && shown) choose(shown.id);
+        else if (text) {
+          if (exact) { pick(exact.id); setSearch(''); }
+          else if (edit) void create();
+          else if (visible[0]) choose(visible[0].id);
+        } else if (shown) choose(shown.id);
+      }} />
+    <div id={`${group}-list`} role="listbox" aria-label={label} aria-multiselectable={multiple || undefined}
+      className="workspace-db-options workspace-db-cell-options" data-reserve style={{ '--db-options': options.length } as CSSProperties}>
+      {visible.map(option => {
+        const index = options.indexOf(option);
+        const selected = value.includes(option.id);
+        return <OptionRow key={option.id} option={option} first={index === 0} last={index === options.length - 1} edits={edits?.(option, index)}>
+          <div role="option" id={rowId(option)} ref={option === shown ? active : undefined} aria-selected={selected} data-active={option === shown || undefined} title={option.label}
+            className="workspace-db-cell-option" onMouseDown={event => event.preventDefault()} onClick={() => choose(option.id)}>
+            <span className="workspace-db-cell-mark" aria-hidden="true">{selected ? '✓' : ''}</span>
+            <OptionLabel option={option} />
+          </div>
+        </OptionRow>;
+      })}
+      {edit && text && !exact && <Action icon="plus" className="workspace-db-create" disabled={saving} onClick={() => void create()}
+        label={t('workspacePages.properties.createOption', { name: text })}>{t('workspacePages.properties.createOption', { name: text })}</Action>}
+      {!visible.length && !(edit && text) && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
+    </div>
+    {multiple && <DatabaseButton className="workspace-db-clear" disabled={!value.length} onClick={() => onChange([])}>{t('workspacePages.properties.clearAll')}</DatabaseButton>}
     {saving && <p role="status">{t('workspacePages.actions.processing')}</p>}
     {error && <p role="alert">{error}</p>}
   </div>;
@@ -307,11 +377,13 @@ export function ValueInput({ client, property, value, onChange, contains = false
     autoFocus={autoFocus} candidates={plusPeople} />;
   if (property.kind === 'person' && cell && !contains && localPeople) return <PersonInput property={property} value={value} onChange={onChange}
     autoFocus={autoFocus} suggestions={people} />;
+  if (property.kind === 'multi_select' && !contains && cell) return <CellChoiceList label={property.name} options={property.options}
+    value={Array.isArray(value) ? value : []} onChange={values => onChange(values.length ? values : null)} multiple edit={edit} />;
   if (property.kind === 'multi_select' && !contains) return <ChoiceList label={property.name} options={property.options}
     value={Array.isArray(value) ? value : []} onChange={values => onChange(cell && !values.length ? null : values)} multiple
     colored={cell} edit={cell ? edit : undefined} alwaysSearch={cell} reserveClear={cell} />;
-  if (property.kind === 'select' && cell) return <ChoiceList label={property.name} options={property.options}
-    value={typeof value === 'string' ? [value] : []} onChange={values => onChange(values[0] ?? null)} multiple={false} colored edit={edit} alwaysSearch />;
+  if (property.kind === 'select' && cell) return <CellChoiceList label={property.name} options={property.options}
+    value={typeof value === 'string' ? [value] : []} onChange={values => onChange(values[0] ?? null)} multiple={false} edit={edit} />;
   if (property.kind === 'select' || property.kind === 'multi_select') {
     return <DatabaseSelect aria-label={property.name} autoFocus={autoFocus} value={typeof value === 'string' ? value : ''}
       onChange={event => onChange(event.currentTarget.value || null)}>
@@ -639,14 +711,14 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
       }} />
   </>;
   if (instant) return <>
-    <strong>{property.name}</strong>
+    {!choices && <strong>{property.name}</strong>}
     <ValueInput client={client} property={property} value={value} onChange={next => {
       setValue(next);
       void onSave(next).then(() => {
         if (property.kind === 'select' || property.kind === 'relation' && !property.multiple) onInstantClose?.();
       }).catch(() => {});
     }} autoFocus cell edit={edit} people={people} plusPeople={plusPerson ? memberQuery.data?.people ?? [] : undefined} />
-    {property.kind === 'select' && filled(value) && <DatabaseButton type="button" className="workspace-db-clear"
+    {property.kind === 'select' && <DatabaseButton type="button" className="workspace-db-clear" disabled={!filled(value)}
       onClick={() => { setValue(null); void onSave(null).then(() => onInstantClose?.()).catch(() => {}); }}>{t('workspacePages.properties.clearValue')}</DatabaseButton>}
   </>;
   return <>
