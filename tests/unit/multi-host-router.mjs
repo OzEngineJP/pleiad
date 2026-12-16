@@ -183,6 +183,59 @@ export default async function (t) {
       t.ok('close で bridge.close(hostId) を呼ぶ', closeCalls.includes(HOST_B));
     }
 
+    // GET/HEAD は端末内プロキシから直接 stream で読み（base64・36 MiB の橋を通らない）、Range・500,000,000 バイトの長さを保つ
+    {
+      const { default: nodeHttp } = await import('node:http');
+      const seen = [];
+      const FULL = 500_000_000;
+      const proxy = nodeHttp.createServer((req, res) => {
+        seen.push({ method: req.method, url: req.url, range: req.headers.range });
+        const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '');
+        if (m) {
+          const [begin, end] = [Number(m[1]), Number(m[2])];
+          res.writeHead(206, { 'content-range': `bytes ${begin}-${end}/${FULL}`, 'content-length': end - begin + 1 });
+          return res.end(Buffer.alloc(end - begin + 1, 98));
+        }
+        res.writeHead(200, { 'content-length': FULL });
+        if (req.method === 'HEAD') return res.end();
+        res.end(Buffer.alloc(4, 97)); // 長さの申告だけ 500,000,000 で、本体は読まれなくてよい
+      });
+      await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+      const port = proxy.address().port;
+      const { FakeWebSocket: WS } = createFakeWsFactory();
+      let httpBridgeCalls = 0;
+      const conn = createDesktopHostConnection(HOST_B, {
+        bridge: {
+          async open(id) { return { ok: true, hostId: id, url: `http://127.0.0.1:${port}/?token=tok-direct`, status: { state: 'connected' } }; },
+          async http() { httpBridgeCalls++; return { ok: false }; },
+        },
+        createTransport, message: k => k, canSend: () => true, protocolVersion: 4, WebSocketCtor: WS,
+      });
+      try {
+        await settle();
+        const head = await conn.http('/present-body?sessionId=s&id=a', { method: 'HEAD' });
+        t.ok('HEAD は端末内プロキシへ直接届き、500,000,000 バイトの長さが保たれる',
+          head.status === 200 && head.headers.get('content-length') === String(FULL) && seen.at(-1).method === 'HEAD' &&
+          seen.at(-1).url.includes('token=tok-direct') && httpBridgeCalls === 0);
+        const part = await conn.http('/present-body?sessionId=s&id=a', { headers: { range: `bytes=${FULL - 8}-${FULL - 1}` } });
+        const partBytes = new Uint8Array(await part.arrayBuffer());
+        t.ok('Range は 206 と Content-Range のまま、必要な分だけ返る',
+          part.status === 206 && part.headers.get('content-range') === `bytes ${FULL - 8}-${FULL - 1}/${FULL}` && partBytes.length === 8 && httpBridgeCalls === 0);
+        const whole = await conn.http('/present-body?sessionId=s&id=a');
+        t.ok('本文は Response の stream のまま渡り、読み始める前に全量を集めない', whole.status === 200 && whole.body != null && httpBridgeCalls === 0);
+        await whole.body.cancel().catch(() => {});
+        t.ok('原本の口だけ <img>/<a> が直接読める URL を持つ',
+          conn.mediaUrl('/present-body?sessionId=s&id=a') === `http://127.0.0.1:${port}/present-body?sessionId=s&id=a&token=tok-direct` &&
+          conn.mediaUrl('/file-preview?path=a') === null && conn.mediaUrl('//evil.example/present-body?x=1') === null);
+        await conn.http('/api/x', { method: 'POST', body: '{}' }).catch(() => null);
+        t.ok('GET/HEAD 以外は直接読まず、従来の main の橋を通る', httpBridgeCalls === 1 && !seen.some(s => s.method === 'POST'));
+      } finally {
+        conn.close();
+        proxy.closeAllConnections?.();
+        await new Promise(resolve => proxy.close(resolve));
+      }
+    }
+
     // protocolVersion 不一致 → update-required
     {
       const { FakeWebSocket: WS, sockets } = createFakeWsFactory();

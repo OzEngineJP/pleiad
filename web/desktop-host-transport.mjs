@@ -1,6 +1,6 @@
 // デスクトップの手元の窓から、ホストごとの端末内プロキシへ張る口（U-1-0）。
 // main（desktop/remote-windows.cjs）が信頼済みの窓にだけ返す URL とトークンで /ws へつなぎ、
-// HTTP は別オリジンになるため CORS を開けず main の橋（hostConnections.http）で取る。
+// HTTP は GET/HEAD を端末内プロキシから直接の stream で読み、それ以外は main の橋（hostConnections.http）で取る。
 
 import { createLink as createVoiceLink } from './voice/link.mjs';
 
@@ -26,6 +26,22 @@ function proxyWsUrl(pageUrl) {
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.pathname = '/ws';
   url.hash = '';
+  return url.href;
+}
+
+/** 端末内プロキシの HTTP を画面から直接読む口。token は開いた窓にだけ渡っている秘密（main が返す接続情報と同じ） */
+function directEndpoint(httpUrl) {
+  try {
+    const base = new URL(httpUrl);
+    const token = base.searchParams.get('token') ?? '';
+    return token ? { origin: base.origin, token } : null;
+  } catch { return null; }
+}
+
+function directHttpUrl(endpoint, path) {
+  if (!endpoint || !path.startsWith('/')) return null;
+  const url = new URL(path, endpoint.origin);
+  url.searchParams.set('token', endpoint.token);
   return url.href;
 }
 
@@ -75,6 +91,7 @@ export function createDesktopHostConnection(hostId, {
   let closed = false;
   let socket = null;
   let proxyUrl = null;
+  let endpoint = null;
   let run = 0;
   let retryTimer = null;
   let retryAttempt = 0;
@@ -96,7 +113,18 @@ export function createDesktopHostConnection(hostId, {
     retryTimer = setTimeout(() => { if (!closed && mine === run) void start(); }, Math.round(base * jitter));
   }
 
-  async function http(path, { method = 'GET', headers = {}, body = null } = {}) {
+  async function http(path, { method = 'GET', headers = {}, body = null, signal } = {}) {
+    // GET/HEAD は端末内プロキシが返す Response をそのまま返す（本体を base64 や 1 つの配列にしない）。
+    // 端末内プロキシは token 付きの GET/HEAD にだけ CORS を開ける（core/remote/device-proxy.mjs）
+    const direct = directHttpUrl(endpoint, path);
+    if (direct && (method === 'GET' || method === 'HEAD') && body == null) {
+      try {
+        return await fetch(direct, { method, headers, signal, credentials: 'omit', cache: 'no-store' });
+      } catch (error) {
+        // 直読みできない構成（試験の仮の口・一部の古いプロキシ）だけ、従来の main の橋に退く
+        if (signal?.aborted) throw error;
+      }
+    }
     const bodyBase64 = typeof body === 'string' ? bytesToBase64(new TextEncoder().encode(body))
       : body instanceof Uint8Array ? bytesToBase64(body) : undefined;
     const started = run;
@@ -190,6 +218,7 @@ export function createDesktopHostConnection(hostId, {
       }
       socket?.close?.();
       proxyUrl = opened.url;
+      endpoint = directEndpoint(opened.url);
       socket = new WebSocketCtor(proxyWsUrl(opened.url));
       transport.attach(socket, {
         open() {},
@@ -228,6 +257,11 @@ export function createDesktopHostConnection(hostId, {
       });
     },
     http,
+    /** 画像や保存に <img>/<a> から直接読ませる URL（stream を blob にしない）。原本の口だけ */
+    mediaUrl(path) {
+      if (!/^\/(?:local-file|present-body)\?/.test(path)) return null;
+      return directHttpUrl(endpoint, path);
+    },
     retry: () => start({ reset: true }),
     wake: () => start({ reset: true, wake: true }),
     close() {

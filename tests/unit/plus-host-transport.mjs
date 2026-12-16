@@ -655,7 +655,7 @@ scenario('a PC connection has its own ready, command, bulk and HTTP channel, sep
   previewStream.raw({ type: 'end' });
   const previewReply = await previewPromise;
   assert.equal(previewReply.status, 200);
-  assert.deepEqual(previewReply.json(), { name: 'README.md' });
+  assert.deepEqual(await previewReply.json(), { name: 'README.md' });
 });
 
 scenario('a PC connection stops reading an HTTP reply that is larger than the cap, from the header or from the bytes', async t => {
@@ -679,9 +679,10 @@ scenario('a PC connection stops reading an HTTP reply that is larger than the ca
   const headerError = await byHeader;
   assert.equal(headerError?.code, 'too-large');
 
-  // 申告が無い（または嘘）でも、貯まった分が上限を超えたら断り、それ以上は貯めない
+  // 申告が無い（または嘘）でも、読んだ分が上限を超えたら断り、それ以上は貯めない
   announced = mounts[1].stream();
-  const byBytes = peer.http('/file-preview?path=stream.bin', { maxBytes: 16 }).then(() => null, error => error);
+  const byBytes = peer.http('/file-preview?path=stream.bin', { maxBytes: 16 })
+    .then(async reply => await reply.arrayBuffer().then(() => null, error => error), error => error);
   const dataStream = await announced;
   dataStream.raw({ type: 'response', head: { status: 200, headers: {} } });
   dataStream.raw({ type: 'data', index: 1, data: bytes(10) });
@@ -697,7 +698,37 @@ scenario('a PC connection stops reading an HTTP reply that is larger than the ca
   okStream.raw({ type: 'response', head: { status: 200, headers: { 'content-length': '16' } } });
   okStream.raw({ type: 'data', index: 1, data: bytes(16) });
   okStream.raw({ type: 'end' });
-  assert.equal((await exact).bytes.length, 16);
+  assert.equal((await (await exact).arrayBuffer()).byteLength, 16);
+
+  // 既定の上限は原本と同じ 500,000,000 バイト。ちょうどは通し（本文は待たずに読み始められる）、1 超えたら理由を付けて断る
+  announced = mounts[1].stream();
+  const half = peer.http('/present-body?sessionId=s&id=a');
+  const halfStream = await announced;
+  halfStream.raw({ type: 'response', head: { status: 200, headers: { 'content-length': '500000000' } } });
+  const halfReply = await half;
+  assert.equal(halfReply.status, 200);
+  assert.ok(halfReply.body, '本文は stream で渡る');
+  halfStream.raw({ type: 'data', index: 1, data: bytes(4) });
+  const reader = halfReply.body.getReader();
+  assert.equal((await reader.read()).value.length, 4);
+  await reader.cancel();
+
+  announced = mounts[1].stream();
+  const over = peer.http('/present-body?sessionId=s&id=b').then(() => null, error => error);
+  const overStream = await announced;
+  overStream.raw({ type: 'response', head: { status: 200, headers: { 'content-length': '500000001' } } });
+  assert.equal((await over)?.code, 'too-large');
+
+  // 範囲の要求は 206 の長さ（部分）で判定し、全体が上限を超えていても部分は通す
+  announced = mounts[1].stream();
+  const ranged = peer.http('/present-body?sessionId=s&id=c', { headers: { range: 'bytes=499999000-499999999' } });
+  const rangedStream = await announced;
+  rangedStream.raw({ type: 'response', head: { status: 206, headers: { 'content-length': '5', 'content-range': 'bytes 499999000-499999004/500000000' } } });
+  rangedStream.raw({ type: 'data', index: 1, data: bytes(5) });
+  rangedStream.raw({ type: 'end' });
+  const rangedReply = await ranged;
+  assert.equal(rangedReply.status, 206);
+  assert.equal((await rangedReply.arrayBuffer()).byteLength, 5);
 });
 
 scenario('closing a PC connection leaves the base and the other connections alone', async t => {

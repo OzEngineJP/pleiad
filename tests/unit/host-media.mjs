@@ -138,6 +138,19 @@ export default withReactHistory(async function (t) {
     t.ok('手元の会話の提示の画像・道具の結果の画像は、これまでどおり手元の URL',
       srcOf(localPresent) === '/present-body?sessionId=s-local&i=2&field=dataUri' && srcOf(localTool) === img('D:/out/shot.png'),
       JSON.stringify({ present: srcOf(localPresent), tool: srcOf(localTool) }));
+
+    // ---- stream で直接読める口（デスクトップの端末内プロキシ）がある経路: 500,000,000 バイトの原本を blob にせず URL のまま渡す
+    media.resetHostMedia?.();
+    const direct = fakeRouter();
+    direct.mediaUrlForHost = (hostId, path) => hostId === HOST_B && /^\/(?:local-file|present-body)\?/.test(path) ? `http://127.0.0.1:52001${path}&token=t` : null;
+    install(direct);
+    const bigUrl = '/present-body?sessionId=s-remote&id=big';
+    const shown = await media.resolveHostMediaSrc?.(bigUrl);
+    const saved = await media.hostDownloadUrl?.(bigUrl);
+    t.ok('直接読める口があれば、表示も保存もその URL をそのまま渡し、blob にして全量を持たない',
+      shown === `http://127.0.0.1:52001${bigUrl}&token=t` && saved?.url === shown && direct.calls.length === 0,
+      JSON.stringify({ shown, saved, calls: direct.calls }));
+    install(router);
   } finally {
     install(null);
     globalThis.fetch = savedFetch;

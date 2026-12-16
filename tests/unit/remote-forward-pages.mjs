@@ -23,6 +23,8 @@ export default async function(t) {
   const requests = [];
   const handle = (req, res) => {
     requests.push({ path: req.url, headers: req.headers, method: req.method, port: req.socket.localPort });
+    if (req.url.includes('declared-over-half')) { res.writeHead(200, { 'content-length': 500_000_001 }); return res.end(); }
+    if (req.url.includes('declared-half')) { res.writeHead(200, { 'content-length': 500_000_000 }); return res.end(); }
     if (req.url.includes('declared')) { res.writeHead(200, { 'content-length': 40 * 1024 * 1024 }); return res.end(); }
     if (req.url.includes('compressed')) { res.writeHead(200, { 'content-encoding': 'gzip' }); return res.end('compressed'); }
     const isolatedOrigin = `http://localhost:${isolatedServer.address().port}`;
@@ -107,7 +109,10 @@ export default async function(t) {
     const raw = await run('/_pleiad/s/s1/api/raw?large=1');
     t.ok('api/raw は 8 MiB を越えても 32 MiB までは通す', raw.code == null && raw.bytes === 9 * 1024 * 1024);
     t.ok('api/raw も 32 MiB で切る', (await run('/_pleiad/s/s1/api/raw?huge=1')).code === RESET_CODE.FORBIDDEN);
-    t.ok('隔離の本体も 32 MiB で切る', (await run('/f/key/huge.html', { destination: 'isolated' })).code === RESET_CODE.FORBIDDEN);
+    t.ok('隔離の本体は 32 MiB を越えても stream で通す', (await run('/f/key/huge.html', { destination: 'isolated' })).code == null);
+    t.ok('隔離は 500,000,000 バイトちょうどの申告を通し、超えた申告は本体を待たずに断る',
+      (await run('/f/key/declared-half', { destination: 'isolated' })).head.status === 200 &&
+      (await run('/f/key/declared-over-half', { destination: 'isolated' })).code === RESET_CODE.FORBIDDEN);
     t.ok('Content-Length が上限を越えたら本体を待たずに断る', (await run('/_pleiad/s/s1/api/declared')).code === RESET_CODE.FORBIDDEN);
     t.ok('identity を無視した圧縮応答は断る', (await run('/_pleiad/s/s1/api/compressed')).code === RESET_CODE.FORBIDDEN);
     t.ok('HEAD は大きなファイルの長さだけを返せる', (await run('/_pleiad/s/s1/api/raw?declared=1', { method: 'HEAD' })).head.status === 200);

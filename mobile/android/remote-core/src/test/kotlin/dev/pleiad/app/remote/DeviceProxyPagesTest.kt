@@ -11,7 +11,7 @@ class DeviceProxyPagesTest {
         assertEquals(8L * 1024 * 1024, DeviceProxy.pageResponseLimit("/%5fpleiad/s/session/files"))
         assertEquals(8L * 1024 * 1024, DeviceProxy.pageResponseLimit("/x/%2e%2e/_pleiad/s/session/files"))
         assertEquals(32L * 1024 * 1024, DeviceProxy.pageResponseLimit("/_pleiad/s/session/api/raw"))
-        assertEquals(32L * 1024 * 1024, DeviceProxy.pageResponseLimit("/viz/key/index.html", true))
+        assertEquals(500_000_000L, DeviceProxy.pageResponseLimit("/viz/key/index.html", true))
         assertEquals(0L, DeviceProxy.pageResponseLimit("/local-file"))
         assertTrue(DeviceProxy.fetchSiteOk(null) && DeviceProxy.fetchSiteOk("same-origin") && DeviceProxy.fetchSiteOk("none"))
         assertFalse(DeviceProxy.fetchSiteOk("same-site") || DeviceProxy.fetchSiteOk("cross-site"))

@@ -7,8 +7,8 @@ const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
 /** 止まったクラウドのホストを、起こさずに見に行く間隔（別の人の投稿・ルーティンが起こしたら、つなぎ直す） */
 const STOPPED_WATCH_MS = 15_000;
-/** HTTP の返事の本文の上限（デスクトップの口 desktop/remote-windows.cjs の maxHttpBytes と同じ） */
-const HTTP_MAX_BYTES = 36 * 1024 * 1024;
+/** HTTP の返事の本文の上限（原本の上限と同じ 10 進の 500 MB。超えたものは理由を付けて断る） */
+const HTTP_MAX_BYTES = 500_000_000;
 const bulkPath = /^\/bulk\/[0-9a-f]{32}$/;
 /** まだ作っていないクラウドのホスト（Plus の一覧に無い）。id は中継の id と重ならない形にする */
 const NEW_CLOUD = Object.freeze({ id: 'cloud:new', kind: 'cloud', status: 'offline' });
@@ -28,11 +28,16 @@ function pause(ms, signal) {
   });
 }
 
-function openStream(bus, type, head, receive, body = undefined) {
+function openStream(bus, type, head, receive, body = undefined, { manualCredit = false } = {}) {
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = ({ data }) => {
-    if (data.type === 'data') port1.postMessage({ type: 'credit', index: data.index });
-    receive(data);
+    if (data.type === 'data') {
+      const credit = () => port1.postMessage({ type: 'credit', index: data.index });
+      if (!manualCredit) credit();
+      receive(data, credit);
+      return;
+    }
+    receive(data, () => {});
   };
   bus.postMessage({ type, head, ...(body !== undefined ? { body } : {}) }, [port2]);
   return {
@@ -44,18 +49,6 @@ function openStream(bus, type, head, receive, body = undefined) {
   };
 }
 
-function concatBytes(chunks) {
-  let total = 0;
-  for (const chunk of chunks) total += chunk.length;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out;
-}
-
 function tooLarge() {
   return Object.assign(new Error('Host HTTP reply too large'), { code: 'too-large' });
 }
@@ -65,52 +58,80 @@ function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal
   if (!/^\/(?!\/)[^\r\n\0]*$/.test(String(path ?? ''))) return Promise.reject(new Error('Invalid host HTTP path'));
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const chunks = [];
-    let status = 502;
-    let responseHeaders = {};
+    const pending = [];
+    let controller = null;
+    let responded = false;
+    let ended = false;
+    let failed = null;
     let total = 0;
-    let settled = false;
+    let closed = false;
     const bodyBytes = typeof body === 'string' ? new TextEncoder().encode(body)
       : body instanceof Uint8Array ? body : undefined;
-    const stream = openStream(bus, 'http', { path, method, headers }, ({ type, head, data }) => {
-      if (settled) return;
+    const streamBody = new ReadableStream({
+      start(next) { controller = next; },
+      pull() { pump(); },
+      cancel(reason) { stop(reason instanceof Error ? reason : new Error('Host HTTP reply cancelled')); },
+    });
+    const readAll = async () => new Uint8Array(await new Response(streamBody).arrayBuffer());
+    const stream = openStream(bus, 'http', { path, method, headers }, ({ type, head, data }, credit) => {
       if (type === 'response') {
-        status = head?.status ?? 502;
-        responseHeaders = head?.headers ?? {};
-        // 申告された大きさが上限を超えるなら、本文を読み始める前に断る
+        const responseHeaders = head?.headers ?? {};
+        // 申告された大きさが上限を超えるなら、本文を読み始める前に断る（Range の partial では内容の長さだけを見る）
         const declared = Number(Object.entries(responseHeaders).find(([key]) => key.toLowerCase() === 'content-length')?.[1]);
-        if (Number.isFinite(declared) && declared > maxBytes) return finish(tooLarge());
+        if (Number.isFinite(declared) && declared > maxBytes) return stop(tooLarge());
+        responded = true;
+        clearTimeout(timer);
+        resolve({
+          status: head?.status ?? 502,
+          headers: responseHeaders,
+          body: streamBody,
+          async arrayBuffer() { const bytes = await readAll(); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); },
+          async text() { return new TextDecoder().decode(await readAll()); },
+          async json() { return JSON.parse(await this.text()); },
+        });
+        return;
       }
       if (type === 'data' && data) {
         const chunk = data instanceof Uint8Array ? data : new Uint8Array(data);
         total += chunk.length;
         // 相手が上限を超えて送り続けても、貯め込まない（読むのをやめて口を閉じる）
-        if (total > maxBytes) return finish(tooLarge());
-        chunks.push(chunk);
+        if (total > maxBytes) { credit(); return stop(tooLarge()); }
+        pending.push({ chunk, credit });
+        pump();
+        return;
       }
-      if (type === 'reset' || type === 'close') finish(new Error('Host HTTP reply disconnected'));
+      if (type === 'reset' || type === 'close') return stop(new Error('Host HTTP reply disconnected'));
       if (type === 'end') {
-        const bytes = concatBytes(chunks);
-        finish(null, {
-          status,
-          headers: responseHeaders,
-          bytes,
-          text: () => new TextDecoder().decode(bytes),
-          json: () => JSON.parse(new TextDecoder().decode(bytes)),
-        });
+        ended = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        pump();
+        stream.close();
       }
-    }, bodyBytes);
-    const timer = setTimeout(() => finish(new Error('Host HTTP reply timed out')), BULK_TIMEOUT);
-    const abort = () => finish(signal.reason);
+    }, bodyBytes, { manualCredit: true });
+    const timer = setTimeout(() => stop(new Error('Host HTTP reply timed out')), STREAM_TIMEOUT);
+    const abort = () => stop(signal.reason);
     signal?.addEventListener('abort', abort, { once: true });
-    function finish(error, result) {
-      if (settled) return;
-      settled = true;
+    function pump() {
+      if (!controller) return;
+      while (pending.length && controller.desiredSize > 0) {
+        const next = pending.shift();
+        controller.enqueue(next.chunk);
+        next.credit();
+      }
+      if (failed) controller.error(failed);
+      else if (ended && !pending.length) controller.close();
+    }
+    function stop(error) {
+      if (closed) return;
+      closed = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
+      failed = error instanceof Error ? error : new Error(String(error ?? 'Host HTTP reply cancelled'));
+      for (const next of pending.splice(0)) next.credit();
       stream.close();
-      if (error) reject(error);
-      else resolve(result);
+      if (!responded) reject(failed);
+      else pump();
     }
   });
 }

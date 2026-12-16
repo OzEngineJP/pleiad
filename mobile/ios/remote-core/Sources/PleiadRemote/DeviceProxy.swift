@@ -488,7 +488,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
     static func fetchSiteOk(_ site: String?) -> Bool { site == nil || site == "same-origin" || site == "none" }
 
     static func pageResponseLimit(_ path: String, isolated: Bool = false) -> Int {
-        if isolated { return 32 * 1024 * 1024 }
+        if isolated { return 500_000_000 }
         guard let p = pagePath(path), p.hasPrefix("/_pleiad/") else { return 0 }
         return (p.hasSuffix("/api/raw") ? 32 : 8) * 1024 * 1024
     }

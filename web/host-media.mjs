@@ -82,17 +82,31 @@ function readBlobUrl(host, path) {
   return hit;
 }
 
+/** stream のまま読める URL（デスクトップの端末内プロキシ）。無ければ null */
+function streamUrl(host, path) {
+  return router.mediaUrlForHost?.(host, path) ?? null;
+}
+
 /**
  * <img src> に入れる URL。手元から読むものは同じ URL をそのまま返す。ほかのホストのものはその口から取った blob の URL
  * @returns {Promise<string>}
  */
 export function resolveHostMediaSrc(url, scope = {}) {
   const host = hostMediaTarget(url, scope);
-  return host ? readBlobUrl(host, hostPath(url, host, scope)) : Promise.resolve(url);
+  if (!host) return Promise.resolve(url);
+  const path = hostPath(url, host, scope);
+  const direct = streamUrl(host, path);
+  return direct ? Promise.resolve(direct) : readBlobUrl(host, path);
 }
 
-/** 保存（ダウンロード）用の URL。ほかのホストのものは取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す）。人が押した操作なので、止まったクラウドは起こす */
+/** 保存（ダウンロード）用の URL。ほかのホストのものは直接読める口ならその URL、無ければ取ってから blob の URL にする（覚えない。使い終えたら呼び手が放す）。人が押した操作なので、止まったクラウドは起こす */
 export async function hostDownloadUrl(url, scope = {}) {
+  const host = hostMediaTarget(url, scope);
+  if (host) {
+    const path = hostPath(url, host, scope);
+    const direct = streamUrl(host, path);
+    if (direct) return { url: direct, release: () => {} };
+  }
   const res = await fetchHostMedia(url, scope, {}, { wake: true });
   if (!res) return { url, release: () => {} };
   if (!res.ok) throw new Error(String(res.status));
@@ -136,7 +150,10 @@ export function loadHostImage(img, scope = {}) {
   const url = img.dataset.hostSrc;
   const host = url && router ? img.dataset.mediaHost || hostMediaTarget(url, scope) : null;
   if (!host || isOwnHost(host)) return;
-  readBlobUrl(host, hostPath(url, host, scope)).then(
+  const path = hostPath(url, host, scope);
+  const direct = streamUrl(host, path);
+  if (direct) { img.setAttribute('src', direct); return; }
+  readBlobUrl(host, path).then(
     (blobUrl) => { if (img.dataset.hostSrc === url) img.setAttribute('src', blobUrl); },
     () => { if (img.dataset.hostSrc === url) img.dispatchEvent(new Event('error')); },
   );
