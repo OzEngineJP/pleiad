@@ -186,8 +186,11 @@ jobs:
       # --also snapshot: リポジトリに置いた写し（生成物・snapshot）と比べて「作り直して」と言う suite（ops-surface・stopped-ops・instruction-snapshot など）も、同じく必ず足す。どれも 1 秒前後で終わる。
       # コードを変えて写しを作り直し忘れても、shard に入らないと main に入ってから先行版の全体試験で落ちて配布が止まった
       # （β.23: #1266 が web/stopped-ops.generated.mjs を作り直さず stopped-ops が落ちた。β.55: #1297 が tests/ops-surface.snap.json を作り直さず ops-surface が落ちた）
+      # --also lint: リポジトリのコードを静的に検べる lint（tests/lint-*.mjs・scripts/lint-*.mjs を selftest つきで import する suite。基準つきのラチェットを含む）も、同じく必ず足す。
+      # 静的な検査が shard の外にあると、違反が main に入ってから先行版の全体試験で初めて落ちた
+      # （#1287 が scripts/harness-audit.mjs にエージェントの id を直書きし、tests/backends-baseline.json の agents-lint が落ちた）
       # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。全試験の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
-      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main,snapshot --timings temporary/test-timings.json --covered-by pr
+      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main,snapshot,lint --timings temporary/test-timings.json --covered-by pr
         env:
           TZ: Asia/Tokyo
       # 待ちの文言の lint は軽く、shard の分け方に依存させず PR の速い検査で必ず通す
