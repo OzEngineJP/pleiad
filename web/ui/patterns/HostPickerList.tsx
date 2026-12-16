@@ -191,13 +191,18 @@ export function HostPickerList({
             </span>
           </>;
 
+          // 選べない行は、ラジオの input（position: absolute; inset: 0）が行全体を覆うため、ポインターの target は input になる。
+          // 行にも data-tip を付けて、行のどこにマウスを乗せても closest('[data-tip]') で吹き出しが出るようにする
+          // （副題の data-tip はキーボードで副題にフォーカスしたときのため残す）。
           return <div className="host-picker-row" key={item.id}>
             {mainLocked ? (
-              <div className={isMain ? 'copt host-picker-option host-picker-main' : 'copt host-picker-option'} data-locked="">
+              <div className={isMain ? 'copt host-picker-option host-picker-main' : 'copt host-picker-option'} data-locked=""
+                {...(item.tip ? { 'data-tip': item.tip } : {})}>
                 {caption}
               </div>
             ) : (
-              <label className="copt host-picker-option">
+              <label className="copt host-picker-option"
+                {...(mainDisabled && item.tip ? { 'data-tip': item.tip } : {})}>
                 <Radio name={radioName} value={item.id} checked={isMain} disabled={mainDisabled}
                   aria-label={t('pattern.hostPicker.selectMainAria', { name: item.name })}
                   aria-describedby={describedBy}

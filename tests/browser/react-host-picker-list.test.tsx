@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { _resetLockTipForTest } from '../../web/lock-tip.mjs';
 import { HostPickerList } from '../../web/ui/patterns/HostPickerList';
 
 vi.mock('../../web/i18n.mjs', () => ({
@@ -19,7 +20,11 @@ vi.mock('../../web/i18n.mjs', () => ({
   }[key]?.replace(/\{\{(\w+)\}\}/g, (_, name) => String(values[name] ?? '')) ?? key),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  _resetLockTipForTest();
+  vi.useRealTimers();
+});
 
 const hosts = [
   { id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC', status: 'オンライン' },
@@ -108,6 +113,39 @@ test('a disabled row with an owner name shows the reason after the name, with th
   const sub = screen.getByText('tekalu · もう一度の許可が要ります');
   expect(sub.getAttribute('data-tip')).toContain('設定 › ほかの PC へ');
   expect(screen.getByText('山田 太郎').getAttribute('data-tip')).toBeNull();
+});
+
+test('a disabled row shows the tip when the pointer is over the radio input that covers the row', () => {
+  vi.useFakeTimers();
+  const rect = { top: 100, bottom: 120, left: 10, right: 210, width: 200, height: 20, x: 10, y: 100, toJSON: () => rect } as DOMRect;
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = () => rect;
+  try {
+    render(picker({
+      defaultOpen: true,
+      hosts: [
+        { id: 'cloud', name: '組織のクラウド', status: 'オンライン', ownerName: '山田 太郎' },
+        { id: 'pc', name: '佐藤の PC', status: 'もう一度の許可が要ります', ownerName: 'tekalu', available: false, permitted: false,
+          tip: 'もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます' },
+      ],
+      mainHostId: 'cloud',
+      childHostIds: [],
+    }));
+    const radio = screen.getByRole('radio', { name: '佐藤の PC をメインのホストにする' });
+    // ポインターの target になる input から closest で行の data-tip に辿れる（選べる行の input は辿れない）
+    expect(radio.closest('[data-tip]')?.getAttribute('data-tip')).toBe('もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます');
+    expect(screen.getByRole('radio', { name: '組織のクラウド をメインのホストにする' }).closest('[data-tip]')).toBeNull();
+    // 副題にフォーカスしたときの吹き出しのため、副題の data-tip も残っている
+    expect(screen.getByText('tekalu · もう一度の許可が要ります').getAttribute('data-tip')).toContain('設定 › ほかの PC へ');
+
+    act(() => { radio.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, pointerType: 'mouse' } as MouseEventInit)); });
+    act(() => { vi.advanceTimersByTime(200); });
+    const tip = document.querySelector('.cx-tip');
+    expect(tip?.textContent).toBe('もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます');
+    expect(tip?.classList.contains('on')).toBe(true);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original;
+  }
 });
 
 test('an organisation host shows its owner name in the sub-line', () => {
