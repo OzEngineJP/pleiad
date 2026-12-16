@@ -13,7 +13,7 @@ import { createHostConnections, resolveConversation, HOST_READY } from '../../we
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
-import { keepsSourceSession } from '../../web/workspace-hosts.mjs';
+import { keepsSourceSession, pickerHosts } from '../../web/workspace-hosts.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSettingsOperations } from '../../web/settings-operations.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
@@ -79,6 +79,42 @@ export default async function (t) {
   setOwnHostSource(() => OWN);
   try {
     // ---------------------------------------------------------------- 1. createDesktopHostConnection
+    {
+      const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
+      let notify;
+      const bridge = {
+        onStatus(fn) { notify = fn; },
+        async open(id, { wake }) {
+          if (sockets.length && !wake) return { ok: false, code: 'cloud-stopped' };
+          return { ok: true, url: 'http://localhost/' };
+        },
+      };
+      const conn = createDesktopHostConnection(HOST_CLOUD, {
+        bridge, createTransport, message: k => k, canSend: () => true, protocolVersion: 4, WebSocketCtor: WS,
+      });
+      const available = () => pickerHosts({
+        local: { id: OWN }, plusHosts: [{ id: HOST_CLOUD, kind: 'cloud', status: 'offline' }],
+        stateOf: id => id === HOST_CLOUD ? conn.state : undefined,
+      }).find(host => host.id === HOST_CLOUD).available;
+      const ready = () => {
+        sockets.at(-1).open();
+        sockets.at(-1).receive({ kind: 'ready', protocolVersion: 4 });
+      };
+      await settle();
+      ready();
+      t.ok('個人のクラウドは接続中に選べる', conn.state === 'ready' && available());
+      sockets[0].close();
+      t.ok('切断直後は選べない', conn.state === 'offline' && !available());
+      await conn.retry();
+      t.ok('再接続で停止を確認すると選べる', conn.state === 'cloud-stopped' && available());
+      notify({ hostId: HOST_CLOUD, status: { state: 'offline' } });
+      t.ok('後から offline が届いても停止状態を保つ', conn.state === 'cloud-stopped');
+      t.ok('停止中のクラウドを作業場所に選べる', available());
+      await conn.wake();
+      ready();
+      t.ok('起動後は再び接続して選べる', conn.state === 'ready' && conn.connected && available());
+      conn.close();
+    }
     {
       const reasons = [];
       const conn = createDesktopHostConnection(HOST_CLOUD, {
