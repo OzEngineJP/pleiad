@@ -71,6 +71,8 @@ export function botInstructions(bot, locale, { session, origin = null } = {}) {
     origin && !(session != null && !isThreadOrDmConversation(session)) ? agentT(locale, 'guide.bot.msgLink', { origin }) : null,
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
     bot?.plain || (session != null && !isThreadOrDmConversation(session)) ? null : agentT(locale, 'guide.bot.wake'),
+    // 人が見ていない実行（ルーティン）だけ、環境の問題の報告の手段（notifications.report）を 1 行で伝える。会話の種類ごとに決まるので毎ターン同じバイト列
+    session?.kind === 'routine' ? agentT(locale, 'guide.bot.report') : null,
   ].filter(Boolean).join('\n\n');
 }
 
