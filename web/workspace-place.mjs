@@ -6,7 +6,7 @@
 //   - 既存の会話の null（一覧なし = 従来どおり制限なし）は [] や「今あるホスト全部」と混ぜず、別の表示にする
 //   - 古いホスト（hostCapabilities.features.childHosts が無い）では黙ってチェックを付けず、保存できない旨を画面に出す
 import { t } from './i18n.mjs';
-import { workspaceHosts, changeMain, placeLabel, defaultMainHost } from './workspace-hosts.mjs';
+import { workspaceHosts, changeMain, placeLabel, defaultMainHost, hostStatusText } from './workspace-hosts.mjs';
 import { baseName } from './path-names.mjs';
 
 /**
@@ -53,7 +53,9 @@ export function createWorkspacePlace({
 }) {
   /** 新しい会話（まだ ID が無い間）の選択。getDraftChildHosts が渡されればそちら（state.draft）を正本にする */
   let draftChosenMain = null;
+  // 接続・許可を待っている間の選択 { id, workspaceId, asked }。待ちが実らず終わったときは、理由を failedMain { id, state } に残して一覧に出す
   let pendingMain = null;
+  let failedMain = null;
   let draftChildHosts = [];
   const readDraftChildren = () => {
     const raw = getDraftChildHosts ? getDraftChildHosts() : draftChildHosts;
@@ -188,6 +190,7 @@ export function createWorkspacePlace({
     const sid = sessionId() || '';
     if (sid === activeSid) return sid;
     pendingMain = null;
+    failedMain = null;
     const prev = activeSid;
     activeSid = sid;
     if (prev) {
@@ -317,7 +320,9 @@ export function createWorkspacePlace({
     const sid = syncSession();
     const mainRaw = mainId(sid);
     watchHost(mainRaw);
-    const list = hosts(mainRaw, selectable);
+    const baseList = hosts(mainRaw, selectable);
+    const note = selectionNote(baseList);
+    const list = note ? baseList.map(item => (item.id === note.id ? { ...item, note: note.text } : item)) : baseList;
     // 組織では手元の行が無いこともあるので ID で引く
     const local = localHost().id;
     const main = isLocalId(mainRaw) ? local : mainRaw;
@@ -408,11 +413,22 @@ export function createWorkspacePlace({
     return Boolean(workspace()) && !hosts(localHost().id).some(item => item.id === (isLocalId(id) ? localHost().id : id));
   }
 
+  /** 待ちを実らず終える。理由は一覧の行に残す（黙って消さない） */
+  function failSelection(id, state) {
+    pendingMain = null;
+    failedMain = { id, state };
+  }
+
   function advanceSelection(connection) {
     const { id, workspaceId } = pendingMain;
-    if (workspaceId !== workspace()?.id || mainFixed() || outsideWorkspace(id) || !onlinePc(id)) {
+    if (workspaceId !== workspace()?.id || mainFixed() || outsideWorkspace(id)) {
       pendingMain = null;
       return;
+    }
+    if (!onlinePc(id)) {
+      // 一覧から消えた・古い版になった・オフラインになった
+      const row = (plusHosts() ?? []).find(host => host.id === id);
+      return failSelection(id, row?.updateRequired ? 'update-required' : 'offline');
     }
     if (connection.state === 'connecting') return;
     if (connection.state === 'approval-required') {
@@ -420,11 +436,35 @@ export function createWorkspacePlace({
       if (!pendingMain.asked) {
         pendingMain.asked = true;
         connection.approve();
+        return;
       }
+      // 頼んだあとで確認コードの待ちでなくなった（PC で断られた・期限が切れた）
+      if (connection.approvalCode === null) failSelection(id, 'approval-required');
       return;
     }
     pendingMain = null;
     if (connection.state === 'ready') selectMain(id);
+    else failedMain = { id, state: connection.state };
+  }
+
+  /** 待っている・失敗した PC の行に添える一言。無ければ null */
+  function selectionNote(list) {
+    const row = id => list.find(item => item.id === id);
+    if (pendingMain) {
+      const host = row(pendingMain.id)?.name ?? pendingMain.id;
+      const connection = connections.hostConnection(pendingMain.id);
+      const code = connection.approvalCode;
+      const text = code ? t('composer.place.pending.approval', { host, code })
+        : connection.state === 'approval-required' ? t('composer.place.pending.approvalNoCode', { host })
+          : t('composer.place.pending.connecting', { host });
+      return { id: pendingMain.id, text };
+    }
+    if (failedMain && row(failedMain.id)) {
+      const host = row(failedMain.id).name;
+      return { id: failedMain.id, text: failedMain.state === 'approval-required' ? t('composer.place.pending.denied', { host })
+        : t('composer.place.pending.failed', { host, reason: hostStatusText(failedMain.state) }) };
+    }
+    return null;
   }
 
   function selectMain(nextMainId) {
@@ -434,6 +474,7 @@ export function createWorkspacePlace({
     const sid = syncSession();
     if (pendingMain?.id === nextMainId) return;
     pendingMain = null;
+    failedMain = null;
     if (!canOpen && !openable(nextMainId) && onlinePc(nextMainId)) {
       watchHost(nextMainId);
       pendingMain = { id: nextMainId, workspaceId: workspace()?.id, asked: false };
@@ -472,6 +513,7 @@ export function createWorkspacePlace({
   function presetDraftMain(hostId) {
     if (syncSession()) return;
     pendingMain = null;
+    failedMain = null;
     draftChosenMain = !hostId || isLocalId(hostId) || outsideWorkspace(hostId) ? null : hostId;
     if (draftChosenMain) watchHost(draftChosenMain);
     repaint();

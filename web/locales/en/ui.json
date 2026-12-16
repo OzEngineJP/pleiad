@@ -3823,6 +3823,13 @@
       "cloudWake": "Stopped · Starts when you send a message",
       "startingCloud": "Starting the cloud host · This takes about a minute",
       "cloudName": "{{workspace}} cloud",
+      "pending": {
+        "connecting": "Connecting to {{host}}…",
+        "approval": "Waiting for {{host}} to allow this (confirmation code {{code}}). Check the same code on {{host}} and allow it",
+        "approvalNoCode": "Waiting for {{host}} to allow this. Allow it on {{host}}",
+        "denied": "{{host}} did not allow this. Choose it again to ask once more",
+        "failed": "Couldn't connect to {{host}} ({{reason}})"
+      },
       "status": {
         "ready": "Online",
         "local": "Online",

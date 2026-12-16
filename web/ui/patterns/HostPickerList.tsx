@@ -22,6 +22,8 @@ export type HostPickerItem = {
   connect?: { label: string; aria: string };
   /** 組織に追加した PC の持ち主の表示名。 */
   ownerName?: string;
+  /** 選んだあとの経過（接続中・許可待ち・失敗の理由）。行の下に折り返して出し、読み上げる。 */
+  note?: string;
 };
 
 export type HostPickerListProps = {
@@ -183,6 +185,7 @@ export function HostPickerList({
               <span className="sub" id={statusId} {...(item.tip ? { 'data-tip': item.tip, tabIndex: 0 } : {})}>
                 {item.ownerName ?? (item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status)}
               </span>
+              {item.note && <span className="sub host-picker-pending" role="status">{item.note}</span>}
             </span>
           </>;
 

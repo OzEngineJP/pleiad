@@ -107,3 +107,20 @@ test('an organisation host shows its owner name in the sub-line', () => {
   expect(screen.getByText('山田 太郎')).toBeTruthy();
   expect(screen.getByText('佐藤 花子')).toBeTruthy();
 });
+
+test('a host with a note shows it as a status under its name, and the radio still selects it', () => {
+  const onSelectMain = vi.fn();
+  render(picker({
+    defaultOpen: true,
+    onSelectMain,
+    hosts: [
+      { id: 'hostownzzzzzzzzzzzzl56od73', name: 'この PC', status: 'オンライン' },
+      { id: 'mac', name: 'MacBook', status: 'オンライン', note: 'MacBook の許可を待っています（確認コード 4821）' },
+    ],
+    childHostIds: [],
+  }));
+  expect(screen.getAllByRole('status')).toHaveLength(1);
+  expect(screen.getByRole('status').textContent).toBe('MacBook の許可を待っています（確認コード 4821）');
+  fireEvent.click(screen.getByRole('radio', { name: 'MacBook をメインのホストにする' }));
+  expect(onSelectMain).toHaveBeenCalledWith('mac');
+});

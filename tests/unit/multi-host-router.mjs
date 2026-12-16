@@ -544,7 +544,7 @@ export default async function (t) {
       const plus = {
         connected: true, request: async () => ({}),
         openConnection(id, { onState }) {
-          report = state => onState({ state });
+          report = (state, code) => onState({ state, ...(code && { code }) });
           return { approve() { approvals++; }, request: async () => ({}), ready: { homeDir: '/pc' } };
         },
       };
@@ -560,23 +560,60 @@ export default async function (t) {
       t.ok('一覧を開いただけでは接続も承認依頼もしない', !report && approvals === 0);
       place.selectMain(pc.id);
       t.ok('選んで接続を始めてもメインはまだ変えない', report && place.mainHostId === OWN);
+      t.ok('接続を待つ間は、その PC の行に「つないでいます」を出す（黙らない）', row().note?.includes('つないでいます'), row().note);
+      t.ok('ほかの行には案内を出さない', place.place().hosts.filter(h => h.note).map(h => h.id).join() === pc.id);
       report('approval-required');
       report('approval-waiting');
       await place.refresh();
       place.selectMain(pc.id);
       t.ok('承認待ちの案内を表示する', row().status === hostStatusText('approval-required'));
+      t.ok('確認コードが届く前は、コード無しで許可待ちを出す', row().note?.includes('許可を待っています') && !/\d{4}/.test(row().note), row().note);
+      report('approval-waiting', '4821');
+      t.ok('確認コードが届いたら、その PC の行に出す', row().note?.includes('確認コード 4821'), row().note);
       t.ok('承認依頼は一度だけで、承認待ちの間は元のメインのまま',
         approvals === 1 && row().state === 'approval-required' && place.mainHostId === OWN && cwd === '/cloud');
       report('ready');
       t.ok('接続後に PC とそのホームへ切り替える', place.mainHostId === pc.id && cwd === '/pc');
+      t.ok('切り替わったら案内は消える', !row().note);
       place.selectMain(OWN);
       report('connecting');
       place.selectMain(pc.id);
       report('access-denied');
       t.ok('拒否された PC は選べず元のメインを保つ',
         !row().available && row().state === 'no-access' && place.mainHostId === OWN);
+      t.ok('つなげなかった理由を、その PC の行に残す（黙って消さない）', row().note?.includes('つなげませんでした'), row().note);
       report('ready');
       t.ok('失敗した選択を後から反映しない', place.mainHostId === OWN);
+    }
+
+    // PC で許可されなかったとき・待つ間に PC がオフラインになったときは、理由を行に出す
+    {
+      const pc = { id: HOST_PC1, kind: 'pc', status: 'ready' };
+      let report;
+      const plus = {
+        connected: true, request: async () => ({}),
+        openConnection(id, { onState }) {
+          report = (state, code) => onState({ state, ...(code && { code }) });
+          return { approve() {}, request: async () => ({}), ready: { homeDir: '/pc' } };
+        },
+      };
+      const connections = createHostConnections({ localHostId: OWN, local: plus, plus });
+      const place = createWorkspacePlace({
+        connections, browser: true, localHost: () => ({ id: OWN, cloud: true }), plusHosts: () => [pc],
+        getCwd: () => '/cloud', setCwd() {}, repaint() {},
+      });
+      const row = () => place.place().hosts.find(h => h.id === pc.id);
+      await place.refresh();
+      place.selectMain(pc.id);
+      report('approval-waiting', '7305');
+      t.ok('許可待ちの確認コードが行に出る', row().note?.includes('7305'), row().note);
+      report('approval-required');
+      t.ok('PC で許可されなかったら、その旨を行に出す', row().note?.includes('許可されませんでした') && place.mainHostId === OWN, row().note);
+      place.selectMain(pc.id);
+      t.ok('もう一度選ぶと、前の案内を消して待ち直す', row().note?.includes('許可を待っています') || row().note?.includes('つないでいます'), row().note);
+      pc.status = 'offline';
+      report('connecting');
+      t.ok('待つ間にオフラインになった PC は選べず、理由を出す', row().available === false && row().note?.includes('つなげませんでした'), row().note);
     }
 
     // ---------------------------------------------------------------- 7. Plus の土台は実 ID の 1 行（手元の別名を持たない）・mainFixed
