@@ -137,4 +137,24 @@ export default async function (t) {
   t.ok('明示的な更新は対象ホストの概要だけをもう一度読む',
     reads().length === 2 && reads().every(a => a.hostId === 'left'));
   indexes.dispose();
+
+  let running = true;
+  const counted = createSessionStore({ cmd: async () => ({
+    groups: [{ id: 'root', live: Number(running), ended: running ? 1 : 2, rows: [] }],
+  }) });
+  const summaries = createHostTaskIndexes(counted);
+  const summaryIndex = summaries.forHost('here');
+  summaryIndex.watch(['root'], undefined, { load: false, outline: true });
+  await flush();
+  const grand = { taskId: 'grand', parentSessionId: 'child', status: 'running' };
+  summaryIndex.update([grand]);
+  await flush();
+  t.ok('孫が実行中なら根の集計に入る', summaryIndex.counts('root')?.live === 1);
+  running = false;
+  summaryIndex.update([]);
+  await flush();
+  const cached = await counted.taskOutlines(['root'], { hostId: 'here' });
+  t.ok('孫の終了が閉じた入口と保存済みの集計に反映される',
+    summaryIndex.counts('root')?.ended === 2 && cached.get('root').live === 0);
+  summaries.dispose();
 }

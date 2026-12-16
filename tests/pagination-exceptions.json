@@ -1,11 +1,9 @@
 {
-  "sessions.sentMessages cursor": 1, "sessions.sentMessages next": 1,
   "sessions.read limit": 1, "sessions.read next": 1,
   "sessions.schedules limit": 1, "sessions.schedules cursor": 1, "sessions.schedules next": 1,
   "workspace.listWorkspaces limit": 1, "workspace.listWorkspaces cursor": 1, "workspace.listWorkspaces next": 1,
   "workspace.search cursor": 1, "workspace.search next": 1,
   "statuses.renames limit": 1, "statuses.renames cursor": 1, "statuses.renames next": 1,
-  "delegation.tasks cursor": 1, "delegation.tasks next": 1,
   "hooks.list limit": 1, "hooks.list cursor": 1, "hooks.list next": 1,
   "browser.listProfiles limit": 1, "browser.listProfiles cursor": 1, "browser.listProfiles next": 1, "browser.listProfiles all": 1,
   "browser.listDownloads limit": 1, "browser.listDownloads cursor": 1, "browser.listDownloads next": 1,

@@ -202,7 +202,6 @@ export function wireConversation() {
   // 送った直後の仮の添付（messageId -> 添付）。本物の添付が届くまで、吹き出しにその場で出す
   ({
     provisionalByMessage: app.provisionalByMessage, mainView: app.mainView, sessionLoads: app.sessionLoads, activity: app.activity, closeTurnEl: app.closeTurnEl, clearThread: app.clearThread, historyRow: app.historyRow, paintedFloor: app.paintedFloor,
-    loadAllOlder: app.loadAllOlder,
   } = createMainHistory({
     $: app.$, activeBackendId: app.activeBackendId, get aiMsg() { return app.aiMsg; }, backgroundCounts: app.backgroundCounts, behindHere: app.behindHere,
     get branches() { return app.branches; }, cachedVocabFor: app.cachedVocabFor, chatEdit: app.chatEdit, conversationWrites: app.conversationWrites, historyBodies: app.historyBodies,

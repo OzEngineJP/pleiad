@@ -297,8 +297,17 @@ export function mountConversationSideTools({
     else browser.unify.onEvent(event);
   }
 
+  const childTabs = new Map();
   function onEvent(event) {
     if (signal.aborted) return;
+    if (event.type === 'tab:info' && event.reset && Array.isArray(event.children)) {
+      const next = new Map(event.children.map(row => [row.sessionId, row.tabs]));
+      for (const id of childTabs.get(event.sessionId) ?? []) {
+        if (!next.has(id)) onEvent({ type: 'tab:info', sessionId: id, reset: true, tabs: [] });
+      }
+      childTabs.set(event.sessionId, new Set(next.keys()));
+      for (const [sessionId, tabs] of next) onEvent({ type: 'tab:info', sessionId, reset: true, tabs });
+    }
     if (event.type === 'chromeControl' || event.type === 'chromeTap') {
       controlStore.event(event);
       if (event.type === 'chromeControl' && (event.state !== 'paused' || event.by !== 'device')) deviceOperating.delete(event.sessionId);

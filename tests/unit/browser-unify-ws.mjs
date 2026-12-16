@@ -298,14 +298,19 @@ export default async function(t) {
     const famMessages = [];
     const famClient = { readyState:1, OPEN:1, send:message => famMessages.push(JSON.parse(message).event) };
     const famWatching = new Map([[famClient, 'one']]);
-    const fam = createBrowserUnifyWs({ relay:{ onTabEvent(fn) { famEmit = fn; return () => { famEmit = null; }; },
+    const fam = createBrowserUnifyWs({ relay:{
+        downloads: { screen: id => id === 'one/child' ? [{ id: 'file' }] : [] },
+        onTabEvent(fn) { famEmit = fn; return () => { famEmit = null; }; },
         unify:{ tabInfo:{ list:id => id === 'one' ? tabs : id === 'one/child' ? childTabs : [] },
           tabHolder:{ held:id => id === 'one/child' ? [{ targetId:'c1', holder:'human', by:'device', since:1, last:2, pinned:false, viewport:null }] : [] } } },
       clients:() => new Set([famClient]), watching:client => famWatching.get(client), descendants:id => id === 'one' ? ['one/child'] : [] });
     fam.snapshot(famClient, 'one');
-    t.ok('snapshot は見ている会話と子孫それぞれの reset と人の持ち手を送る',
-      famMessages.filter(e => e.type === 'tab:info' && e.reset).map(e => e.sessionId).join(',') === 'one,one/child'
+    t.ok('snapshot はタブのある子を親の reset にまとめ、人の持ち手を送る',
+      famMessages.filter(e => e.type === 'tab:info' && e.reset).map(e => e.sessionId).join(',') === 'one' && famMessages[0].children[0].sessionId === 'one/child'
       && famMessages.some(e => e.type === 'tab:holder' && e.sessionId === 'one/child' && e.targetId === 'c1'));
+    t.ok('子の持ち手とダウンロードはタブ初期化の後に子の会話へ届く',
+      famMessages.findIndex(e => e.type === 'tab:holder') > 0 &&
+      famMessages.findIndex(e => e.type === 'tab:downloads' && e.sessionId === 'one/child' && e.downloads[0].id === 'file') > 0);
     famMessages.length = 0;
     famEmit('tab:info', { ...childTabs[0], title:'Renamed' });
     famEmit('tab:holder', { sessionId:'one/child', targetId:'c1', holder:'human' });
@@ -375,7 +380,7 @@ export default async function(t) {
         await screen.cmd('watchSession', { sessionId:parent });
         const resets = screen.events.slice(from).filter(event => event.type === 'tab:info' && event.reset).map(event => event.sessionId);
         t.ok('実サーバー: 直接の子だけが届き、孫・無関係な会話は届かない',
-          resets.includes(parent) && resets.includes(child.sessionId) && !resets.includes(grandchild.sessionId) && !resets.includes(other),
+          resets.includes(parent) && !resets.includes(child.sessionId) && !resets.includes(grandchild.sessionId) && !resets.includes(other),
           `resets=${JSON.stringify(resets)} parent=${parent} child=${child.sessionId} grandchild=${grandchild.sessionId} other=${other}`);
         // 作業のダイアログの窓口（slot:'modal'）: 見ている親の子孫でない会話も、モーダルが映す間は開ける。
         // 窓口を空にすれば元へ戻る。メインの窓口（親）は替わらない

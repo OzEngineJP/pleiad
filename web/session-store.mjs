@@ -119,7 +119,8 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
         const chunks = [];
         for (let offset = 0; offset < need.length; offset += 100) chunks.push(need.slice(offset, offset + 100));
         const request_ = Promise.all(chunks.map(chunk => request('agentTasks', { sessionIds: chunk, tree: true, ...extra }).then(rows => {
-          const grouped = Array.isArray(rows) ? groupTaskTreeRows(chunk, rows) : null;
+          const grouped = Array.isArray(rows) ? groupTaskTreeRows(chunk, rows)
+            : rows?.groups ? new Map(rows.groups.map(group => [group.id, group])) : null;
           // 読んでいる間に捨てられた会話の答えは覚えない（つなぎ直し・その会話の変更）
           if (grouped && startedIn === generation) for (const id of chunk) {
             if ((version.get(id) ?? 0) === versions.get(id)) cache.cache.set(id, grouped.get(id) ?? []);
@@ -140,7 +141,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     return {
       cache, read,
       invalidate(task) {
-        if (!task) { generation++; loads.clear(); return cache.invalidate(); }
+        if (!task || extra.page) { generation++; loads.clear(); return cache.invalidate(); }
         for (const id of cache.keys()) {
           if (id === task.parentSessionId || cache.cache.get(id)?.some(row =>
             row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) {
@@ -157,7 +158,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   function taskReaders(hostId) {
     if (!readers.has(hostId)) {
       const target = hostId ? { hostId } : {};
-      readers.set(hostId, { trees: createTreeReader(target), outlines: createTreeReader({ ...target, outline: true }) });
+      readers.set(hostId, { trees: createTreeReader(target), outlines: createTreeReader({ ...target, outline: true, page: { size: 0 } }) });
     }
     return readers.get(hostId);
   }
@@ -189,7 +190,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   // delivery position, so completed history replies are not reused for another open.
   async function loadHistory(args, prev = null, { window = false, bulk = false, open = false, onRequest, current = () => true } = {}) {
     // lazySummary: 圧縮の区切りの要約の本文は運ばせない（「要約を表示」を開いたときに /compaction-summary から取る。web/compaction-summary.mjs）
-    const extra = window ? { lazy: true, lazyInput: true, lazySummary: true, tail: open ? OPEN_MESSAGES : WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
+    const extra = window && args.exact ? { lazy: true, lazyInput: true, lazySummary: true } : window ? { lazy: true, lazyInput: true, lazySummary: true, tail: open ? OPEN_MESSAGES : WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
     const delta = prev ? syncRequest(prev.messages, prev.presents, { base: prev.base ?? 0, presentBase: prev.presentBase ?? 0 }) : null;
     const opened = data => ({ ...data, base: Number.isInteger(data?.base) ? data.base : 0, presentBase: Number.isInteger(data?.presentBase) ? data.presentBase : 0 });
     async function read(payload) {
@@ -218,7 +219,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
     // 手前の読み足しは、開いた直後の印（web/history-open.mjs）にも数える（読まずに足したかを見る）
-    loadOlderHistory: (sessionId, older) => { noteOlderLoad(sessionId); return request('loadSession', { sessionId, lazy: true, lazyInput: true, lazySummary: true, older }, { bulk: true }); },
+    loadOlderHistory: (sessionId, older) => { noteOlderLoad(sessionId); return request('loadSession', { sessionId, lazy: true, lazyInput: true, lazySummary: true, older, ...(older.after !== undefined || older.around ? { live: true } : {}) }, { bulk: true }); },
     invalidateHeader() { header = null; },
     reconnect() {
       header = null;
@@ -242,6 +243,11 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     // いくつかの会話の木を 1 回に読む（id -> 行の Map）。持っている分は読み直さない
     taskTrees: (ids, options) => taskReaders(options?.hostId).trees.read(ids, options),
     // いくつかの会話の木の骨組み（taskId・親・子の会話・状態・題・時刻だけの短い行）を 1 回に読む。補助パネルを閉じている間の入口の数に使う
+    async taskPage(ids, page, { hostId } = {}) {
+      if (restricted() || !ids.length) return null;
+      return request('agentTasks', { sessionIds: ids, tree: true, outline: true,
+        page: { size: page.size, offset: page.offset }, ...(hostId ? { hostId } : {}) });
+    },
     taskOutlines: (ids, options) => taskReaders(options?.hostId).outlines.read(ids, options),
     invalidateTaskTrees(task, { hostId } = {}) {
       const { trees, outlines } = taskReaders(hostId);
