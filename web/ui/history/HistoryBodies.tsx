@@ -333,7 +333,7 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     present(event: PresentEvent, deferred: boolean) {
       const target = document.createElement('figure');
       const kind = presentKind(event);
-      const visualize = kind === 'visualization' && !event.truncated && !event.error;
+      const visualize = kind === 'visualization' && !event.truncated && !event.error && !event.file?.tooLarge;
       target.className = [`present present-${kind}`, visualize && 'visualize-seamless',
         visualize && event.mode === 'wide' && 'visualize-wide'].filter(Boolean).join(' ');
       const placement = { target, key: key++, content: <PresentContents event={event} card={target} /> };

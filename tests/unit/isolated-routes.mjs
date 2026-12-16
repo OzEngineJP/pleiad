@@ -15,6 +15,7 @@ import { APP_SANDBOX } from '../../core/preview-policy.mjs';
 import { fileMark, vizMark } from '../../core/isolated-origins.mjs';
 import crypto from 'node:crypto';
 import { collectBundle } from '../../core/viz-bundle.mjs';
+import { storeOriginal } from '../../core/present-file.mjs';
 import { waitFor } from '../lib/holder-harness.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -74,7 +75,7 @@ async function routeChecks(t, scratch) {
   await fs.symlink(dataDir, path.join(work, 'data-link'), 'junction');
   await fs.symlink(outside, path.join(work, 'out-link'), 'junction');
 
-  const bundle = await collectBundle(entry, access, { dataDir, entryBody: html });
+  const bundle = await collectBundle(entry, access, { dataDir, stored: await storeOriginal(dataDir, entry, { utf8: true }) });
   let prefs = {};
   let clock = Date.now();
   const secret = crypto.randomBytes(32);

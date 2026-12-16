@@ -18,6 +18,8 @@ type PreviewFile = {
   mime?: string;
   data?: string;
   bytes?: Uint8Array<ArrayBuffer>;
+  /** 画像を読む URL（本体の右パネル。/file-preview は画像の中身を返さず、ホストの /local-file から読む） */
+  url?: string;
   reason?: string;
 };
 type MediaRenderer = (element: HTMLElement, file: PreviewFile, signal: AbortSignal) => void | Promise<void>;
@@ -70,7 +72,7 @@ function ImagePreview({ file, onNote, pageLayout, translate: t }: Pick<FilePrevi
     return () => URL.revokeObjectURL(href);
   }, [file.bytes, file.mime]);
   if (failed) return <div role="alert">{t('filePreview.image.failed')} {t('filePreview.image.failedHint')}</div>;
-  const src = (file.bytes ? url : `data:${file.mime};base64,${file.data}`) || undefined;
+  const src = (file.bytes ? url : file.url ?? `data:${file.mime};base64,${file.data}`) || undefined;
   if (pageLayout) return <img className={actualSize ? 'image-preview actual-size' : 'image-preview'} alt={file.name}
     src={src} onClick={() => setActualSize(value => !value)} onError={() => setFailed(true)} />;
   return <>

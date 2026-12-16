@@ -194,7 +194,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     if (!accepts()) return;
     const queue = [];
     for (const file of files) {
-      if (file.size > ATTACH_MAX_BYTES) { say(t('chat.attach.tooLarge', { name: file.name, limit: formatBytes(ATTACH_MAX_BYTES) })); continue; }
+      if (file.size > ATTACH_MAX_BYTES) { say(t('chat.attach.tooLarge', { name: file.name, limit: `${ATTACH_MAX_BYTES / 1e6} MB` })); continue; }
       const u = { id: randomId(), file, name: file.name, size: file.size, sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, hostId: bucketHost(), cancelled: false, failed: null, placed: false };
       uploads.set(u.id, u);
       u.placed = editor.insertAttachment({ pid: u.id }, { at }) === 'inserted';

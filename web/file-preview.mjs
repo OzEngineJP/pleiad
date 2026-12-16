@@ -4,7 +4,7 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 import { t, fmt } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { fileReference, fileDownloadUrl } from './file-reference.mjs';
-import { hostDownloadUrl, hostMediaTarget } from './host-media.mjs';
+import { hostDownloadUrl, hostMediaTarget, resolveHostMediaSrc } from './host-media.mjs';
 import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
@@ -29,6 +29,8 @@ function formatSize(bytes) {
 }
 /** ツリーの 1 フォルダーに一度に出す件数（core/file-preview.mjs の TREE_PAGE と同じ）。「さらに N 件」の N の上限 */
 const TREE_PAGE = 200;
+/** PDF を範囲で読むときの 1 回の大きさ（PDF.js の rangeChunkSize） */
+const PDF_CHUNK = 512 * 1024;
 // ほかのホストから取って保存した blob を放すまでの時間（保存が始まるまで持っておく）
 const DOWNLOAD_RELEASE_MS = 60_000;
 const button = (label, action, className = 'btn') => { const b = el('button', className, label); b.type = 'button'; b.onclick = action; return b; };
@@ -473,6 +475,35 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       show({ status:t('filePreview.status.failed') }); stateMessage(t('filePreview.error.open'), error.message);
     }
   }
+  /**
+   * PDF の読み方。/file-preview は PDF の中身を返さない（情報だけ）。ホストの /local-file から範囲（Range）で、要るページの分だけ読む
+   * （ほかのホストの会話はその口から。fetchForSession）。版の印（ETag）を If-Range に付け、途中でファイルが変わったら（206 でない）読むのをやめる。
+   * 範囲で返さないホスト（全体の 200）は、返った全体をそのまま渡す
+   */
+  async function pdfSource(pdf, snapshot) {
+    const url = `/local-file?${new URLSearchParams({ path:snapshot.path, ...(context.sessionId ? { sessionId:context.sessionId } : {}) })}`;
+    const signal = abort.signal;
+    let etag = null;
+    const read = async (begin, end) => {
+      const headers = { range:`bytes=${begin}-${end - 1}`, ...(etag ? { 'if-range':etag } : {}) };
+      return fetchForSession(context.sessionId, url, { headers, signal, credentials:'same-origin' }, { wake:true });
+    };
+    const first = await read(0, Math.min(snapshot.size, PDF_CHUNK));
+    if (!first.ok) throw new Error(t('filePreview.error.load'));
+    const initial = new Uint8Array(await first.arrayBuffer());
+    if (first.status !== 206 || initial.length >= snapshot.size) return { data:initial };
+    etag = first.headers.get('etag');
+    const range = new pdf.PDFDataRangeTransport(snapshot.size, initial);
+    let fail;
+    range.failed = new Promise(resolve => { fail = resolve; });
+    range.requestDataRange = (begin, end) => {
+      read(begin, end).then(async response => {
+        if (response.status !== 206) throw new Error('range');
+        range.onDataRange(begin, new Uint8Array(await response.arrayBuffer()));
+      }).catch(fail);
+    };
+    return { range, rangeChunkSize:PDF_CHUNK, disableAutoFetch:true, disableStream:true };
+  }
   /** 「原文」の中身 */
   async function paintPdf(ticket, mount) {
     const current = generation;
@@ -483,10 +514,13 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       const pdf = await import(/* @vite-ignore */ pdfModule);
       if (ticket !== paintId || current !== generation) return;
       pdf.GlobalWorkerOptions.workerSrc = new URL('build/pdf.worker.mjs', assets).href;
-      const task = pdf.getDocument({ data:Uint8Array.from(atob(file.data), c => c.charCodeAt(0)), isEvalSupported:false,
+      const source = await pdfSource(pdf, file);
+      if (ticket !== paintId || current !== generation) return;
+      const task = pdf.getDocument({ ...source, isEvalSupported:false,
         cMapUrl:new URL('cmaps/', assets).href, cMapPacked:true,
         standardFontDataUrl:new URL('standard_fonts/', assets).href, wasmUrl:new URL('wasm/', assets).href });
       pdfTask = task;
+      source.range?.failed.then(() => { if (pdfTask === task) void task.destroy(); });
       const doc = await task.promise;
       if (ticket !== paintId || current !== generation) { await task.destroy(); return; }
       pdfDoc = doc;
@@ -536,6 +570,13 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       const { mountFilePreviewContent, mountPdfPreview } = await (loadContentViews?.() ?? import(/* @vite-ignore */ legacyEntry));
       if (ticket !== paintId || signal.aborted) return;
       if (!source && snapshot.kind === 'pdf') { await paintPdf(ticket, mountPdfPreview); return; }
+      // 画像（SVG 以外）は /file-preview が中身を返さない。<img> がホストの /local-file から直に読む（ほかのホストの会話はその口から取った blob の URL）
+      if (snapshot.kind === 'image' && snapshot.data === undefined && snapshot.url === undefined) {
+        const url = `/local-file?${new URLSearchParams({ path:snapshot.path, ...(context.sessionId ? { sessionId:context.sessionId } : {}) })}`;
+        const scope = { sessionId:context.sessionId ?? null };
+        snapshot.url = hostMediaTarget(url, scope) ? await resolveHostMediaSrc(url, scope) : url;
+        if (ticket !== paintId || signal.aborted) return;
+      }
       const previewNote = browserEmbedded && snapshot.kind === 'html' ? unavailablePreview() : '';
       const props = {
         file: snapshot, source, line: reference?.line ?? null, translate: t,

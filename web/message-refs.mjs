@@ -17,6 +17,7 @@ import { readFrameRoute } from './frame-routes.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { codeFenceMask } from './render.mjs';
 import { ATTACHMENT_LINE } from './timeline.mjs';
+import { withPresentSession } from './present-lazy.mjs';
 import { PEOPLE_OFF, loadChannelPeople, personLookup, viewSides, whoIs } from './channels/channel-people.mjs';
 
 export { shortAddress };
@@ -257,8 +258,8 @@ function attachmentsOf(text) {
   return out;
 }
 
-/** 提示（図・画像など）に、本文を取りに行く会話の id を足す（印の付いた本文は /present-body から取る。web/present-lazy.mjs） */
-const withSession = (p, sessionId) => (p?.lazy && sessionId ? { ...p, lazy: { ...p.lazy, sessionId } } : p);
+/** 提示（図・画像など）に、本文・原本を取りに行く会話の id を足す（/present-body から取る。web/present-lazy.mjs） */
+const withSession = withPresentSession;
 
 /** 本文の中の可視化の参照の行のうち、保存された図に結び付いたもの（字で出さず、図を描く） */
 const referencesOf = (presents) => presents.map((p) => p?.reference).filter((r) => typeof r === 'string');

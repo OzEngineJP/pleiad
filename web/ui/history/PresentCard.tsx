@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { fileReference, baseName } from '../../file-reference.mjs';
 import { safeUrl } from '../../md-render.mjs';
-import { fetchPresentBody, isLazy, presentBodyUrl, whenNear } from '../../present-lazy.mjs';
+import { fetchPresentBody, isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl, presentSession, savePresentFile, whenNear } from '../../present-lazy.mjs';
+import { fmt } from '../../i18n.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
 import { moreIcon, openInBrowserIcon, panelIcon } from '../../icons.mjs';
-import { openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../visualize-frame.mjs';
+import { isolatedVisualizationUrl, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../visualize-frame.mjs';
 import { observeWideCard } from '../../visualize-widen.mjs';
 import { Button } from '../components/Button';
 import { VisualizationFrame } from '../side-tools/VisualizationFrame';
@@ -13,14 +14,68 @@ import { PresentWait } from './HistoryWait';
 import { useHostMediaSrc, type MediaScope } from './useHostMedia';
 
 type Bundle = { hash?: string; entry?: string; htmlOnly?: boolean };
+/** 原本の情報（core/present-file.mjs。web/present-lazy.mjs の presentFileInfo） */
+export type PresentFile = {
+  name?: string; mime?: string; type?: string; size: number; sha256?: string; store: 'blob' | 'upload' | 'path';
+  mtimeMs?: number; pixels?: { width: number; height: number }; tooLarge?: boolean;
+};
 export type PresentEvent = {
+  /** 提示の id（原本は /present-body?sessionId&id で取る）。ライブのイベントは sessionId も持つ */
+  id?: string; sessionId?: string;
   kind?: string; caption?: string; path?: string; content?: string; dataUri?: string;
-  truncated?: boolean; error?: string; mode?: string; bundle?: Bundle;
+  truncated?: boolean; error?: string; mode?: string; bundle?: Bundle; file?: PresentFile;
   lazy?: { sessionId?: string; size?: { width: number; height: number } };
   /** 画像・本文を読むホスト（ほかのホストのチャンネルの投稿など、描く面が決める。無ければ会話のホスト。web/host-media.mjs） */
   mediaHost?: string | null;
 };
-const mediaScope = (event: PresentEvent): MediaScope => ({ hostId: event.mediaHost ?? null, sessionId: event.lazy?.sessionId ?? null });
+const mediaScope = (event: PresentEvent): MediaScope => ({ hostId: event.mediaHost ?? null, sessionId: presentSession(event) });
+
+// 文字として描ける原本の種類。ほかの種類（PDF・動画・圧縮など）の原本は本文として取らない
+const TEXT_TYPES = new Set(['html', 'markdown', 'code', 'text', 'table']);
+
+/** 本文（文字）を取る URL。印のままの本文（以前の記録）か、本文を載せずに原本を持つ提示（新しい記録）の文字の原本 */
+function contentUrlOf(event: PresentEvent) {
+  if (isLazy(event, 'content')) return presentBodyUrl(event, 'content');
+  const file = presentFileInfo(event);
+  return file && !file.tooLarge && event.content === undefined && TEXT_TYPES.has(file.type ?? '')
+    ? presentFileUrl(event) ?? undefined : undefined;
+}
+
+/** 見える近くに来るまで枠だけを置き、来たら children を描く（本文は取らない。原本を URL で読む枠に使う） */
+function WhenNear({ children }: { children: () => ReactNode }) {
+  const wait = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (!near && wait.current) return whenNear(wait.current, () => setNear(true));
+  }, [near]);
+  return near ? <>{children()}</> : <PresentWait pendingRef={wait} />;
+}
+
+/** 原本の大きさ。上限の「500 MB」（500,000,000 バイト）と同じ 10 進の物差しで出す */
+const decimalSize = (bytes: number) => bytes >= 1e9
+  ? `${fmt.number(bytes / 1e9, { maximumFractionDigits: 2 })} GB`
+  : `${fmt.number(bytes / 1e6, { maximumFractionDigits: bytes >= 1e8 ? 0 : 1 })} MB`;
+
+/**
+ * 大きい原本は押すまで取らない（名前・大きさと［表示］［保存］）。500 MB を超えて保存していないものは［保存］だけ。
+ * 表示の判定（タイムラインで「ボタンだけにする」大きさ）が入るまでの仮の門（web/present-lazy.mjs の needsPress）
+ */
+function PressToShow({ event, showable, children }: { event: PresentEvent; showable: boolean; children: () => ReactNode }) {
+  const [shown, setShown] = useState(false);
+  const file = presentFileInfo(event) as PresentFile;
+  if (shown) return <>{children()}</>;
+  const size = decimalSize(file.size);
+  return <div className="present-large">
+    <p className="present-note">{file.tooLarge ? t('timeline.present.tooLarge', { size }) : t('timeline.present.large', { size })}</p>
+    <span className="present-large-actions">
+      {!file.tooLarge && showable && <Button className="btn btn-quiet" onClick={click => { click.stopPropagation(); setShown(true); }}>{t('timeline.present.show')}</Button>}
+      {presentFileUrl(event, { download: true }) && <Button className="btn" onClick={click => {
+        click.stopPropagation();
+        void savePresentFile(event).catch(() => {});
+      }}>{t('timeline.present.save')}</Button>}
+    </span>
+  </div>;
+}
 const heights = [['small', 240], ['medium', 440], ['large', 760]] as const;
 
 export function presentKind(event: PresentEvent) {
@@ -59,8 +114,10 @@ function DeferredContent({ url, content, render, scope }: { url?: string; conten
 }
 
 function PresentImage({ event }: { event: PresentEvent }) {
-  const lazy = isLazy(event, 'dataUri');
-  const src = presentImg(lazy ? presentBodyUrl(event, 'dataUri') : event.dataUri ?? event.path);
+  // 原本を持つ画像（新しい記録）は原本の URL を、見える近くに来てから読む
+  const original = presentFileInfo(event) ? presentFileUrl(event) : null;
+  const lazy = original !== null || isLazy(event, 'dataUri');
+  const src = presentImg(original ?? (isLazy(event, 'dataUri') ? presentBodyUrl(event, 'dataUri') : event.dataUri ?? event.path));
   // ほかのホストの会話の画像は、その会話のホストから取った blob の URL（手元は src のまま）
   const image = useRef<HTMLImageElement>(null);
   const [visible, setVisible] = useState(!lazy);
@@ -68,7 +125,7 @@ function PresentImage({ event }: { event: PresentEvent }) {
     if (!visible && image.current) return whenNear(image.current, () => setVisible(true));
   }, [visible]);
   const hosted = useHostMediaSrc(visible ? src : null, mediaScope(event));
-  const size = event.lazy?.size;
+  const size = event.lazy?.size ?? presentFileInfo(event)?.pixels;
   const [pending, setPending] = useState(lazy);
   const [failed, setFailed] = useState(false);
   if (src === null || failed || hosted.failed) return <div className="present-note">{t('timeline.present.badImage')}</div>;
@@ -99,8 +156,9 @@ function VisualizationTools({ event, card, label }: { event: PresentEvent; card:
     };
   }, [card, wide]);
   const widenLabel = wide ? t('timeline.present.narrow') : t('timeline.present.widen');
-  const withContent = (use: (content: string) => void) => isLazy(event, 'content')
-    ? fetchPresentBody(presentBodyUrl(event, 'content'), mediaScope(event)).then(use).catch(() => {}) : use(event.content ?? '');
+  const contentUrl = contentUrlOf(event);
+  const withContent = (use: (content: string) => void) => contentUrl
+    ? fetchPresentBody(contentUrl, mediaScope(event)).then(use).catch(() => {}) : use(event.content ?? '');
   const icon = (html: string) => <span style={{ display: 'contents' }}
     ref={node => { if (node) mountRenderedMarkdown(node, html); }} />;
   const emit = (button: HTMLButtonElement, name: string, detail: object) => {
@@ -163,12 +221,20 @@ const measuredHeights = new Map<string, number>();
 
 export function PresentContents({ event, card }: { event: PresentEvent; card: HTMLElement }) {
   const kind = presentKind(event);
-  const contentUrl = isLazy(event, 'content') ? presentBodyUrl(event, 'content') : undefined;
+  const contentUrl = contentUrlOf(event);
+  const file = presentFileInfo(event) as PresentFile | null;
   const scope = mediaScope(event);
   const [height, setHeight] = useState<number>(heights[1][1]);
   // i18n-dynamic: timeline.present.kind.
   const label = kind === 'html' ? 'HTML' : t(`timeline.present.kind.${kind}`);
-  const visualization = kind === 'visualization' && !event.error && !event.truncated;
+  // 500 MB を超えた可視化は保存していない（束も無い）。枠を出さず［保存］だけにする
+  const visualization = kind === 'visualization' && !event.error && !event.truncated && !file?.tooLarge;
+  // 原本を持つ可視化で、隔離の origin が束を URL で配れるもの: 本文は取らず、枠が URL で読む（本文は「一度だけ読み込む」の印を作れないときだけ取る）
+  const direct = visualization && file !== null && isolatedVisualizationUrl(event.bundle) !== null;
+  // 文字として描けない原本だけを持つ提示（ホストの PDF・圧縮などの添付）: 以前の記録（本文を外した印）と同じく「省略」の札にする
+  const unreadable = file !== null && (kind === 'file' || kind === 'text' || kind === 'html') && event.content === undefined && !contentUrl;
+  const loadContent = useCallback(() => fetchPresentBody(contentUrl ?? '', { hostId: scope.hostId, sessionId: scope.sessionId }),
+    [contentUrl, scope.hostId, scope.sessionId]);
   const body = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {
@@ -209,17 +275,26 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     </figcaption>}
     <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties
       : undefined}>
-      {event.truncated ? <div className="present-note">{t('timeline.present.truncated')}</div>
-        : kind === 'image' ? <PresentImage event={event} />
-          : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
-            loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
-            : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
-              <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame frameRef={frameRef} content={content} title={event.caption} conversation bundle={event.bundle} />} />
-              {notice && <p className="present-note">{notice}</p>}
-            </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <div style={{ display: 'contents' }}
-              ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />}
+      {/* 記録に本文（添付の文字の抜粋）を持つものは、今までどおりそれを出す（押す門は原本を取りに行くものだけ） */}
+      {event.truncated || (kind === 'visualization' && event.error) || event.content !== undefined || !needsPress(event)
+        ? contents()
+        : <PressToShow event={event} showable={!unreadable}>{contents}</PressToShow>}
     </div>
     {visualization && <VisualizationTools card={card} event={event} label={label} />}
-    {event.path && kind !== 'visualization' && <PresentPath path={event.path} />}
+    {event.path && (kind !== 'visualization' || file?.tooLarge) && <PresentPath path={event.path} />}
   </>;
+
+  function contents() {
+    return event.truncated || unreadable ? <div className="present-note">{t('timeline.present.truncated')}</div>
+      : kind === 'image' ? <PresentImage event={event} />
+        : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
+          loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
+          : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
+            {direct
+              ? <WhenNear>{() => <VisualizationFrame frameRef={frameRef} content={loadContent} title={event.caption} conversation bundle={event.bundle} />}</WhenNear>
+              : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame frameRef={frameRef} content={content} title={event.caption} conversation bundle={event.bundle} />} />}
+            {notice && <p className="present-note">{notice}</p>}
+          </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <div style={{ display: 'contents' }}
+            ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />;
+  }
 }

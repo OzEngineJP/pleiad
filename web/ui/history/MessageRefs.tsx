@@ -236,7 +236,7 @@ function LoadingCard({ target }: { target: Ref }) {
 function PresentFigure({ event }: { event: PresentEvent }) {
   const [card, setCard] = useState<HTMLElement | null>(null);
   const kind = presentKind(event);
-  const visualize = kind === 'visualization' && !event.truncated && !event.error;
+  const visualize = kind === 'visualization' && !event.truncated && !event.error && !event.file?.tooLarge;
   const className = [`present present-${kind}`, visualize && 'visualize-seamless', visualize && event.mode === 'wide' && 'visualize-wide']
     .filter(Boolean).join(' ');
   return <figure className={className} ref={setCard}>{card && <PresentContents event={event} card={card} />}</figure>;

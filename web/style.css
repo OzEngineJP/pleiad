@@ -1223,6 +1223,10 @@ md-mermaid>.code-block{margin:0}
 .present-lazy .history-line{width:36%}
 button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointer}
 .present-body>img.present-pending{width:100%;min-height:160px;background:var(--surface-1)}
+/* 押すまで原本を取らない大きい提示（web/ui/history/PresentCard.tsx の PressToShow）。注記と［表示］［保存］ */
+.present-large{display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 16px}
+.present-large .present-note{padding:0}
+.present-large-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .present-path{display:flex;align-items:center;gap:4px;padding:2px 14px 6px;font-size:var(--fs-xs);color:var(--ink-weak);overflow-x:auto;white-space:nowrap}
 .present-path code{font-size:var(--fs-xs);color:var(--ink-weak)}
 .present-path .code-link code{color:var(--ink-blue)}
