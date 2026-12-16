@@ -28,6 +28,11 @@ try {
   const child = data.createPage({ title: '公開チェックリスト', parentId: root.id });
   data.createDatabase({ title: '案件管理', views: [{ id: randomUUID(), name: 'テーブル', kind: 'table' }] });
   const weekly = data.createPage({ title: '週次レビュー' });
+  const listEnter = data.createPage({ title: '箇条書きEnter' });
+  const listBackspace = data.createPage({ title: '箇条書きBackspace' });
+  for (const page of [listEnter, listBackspace]) {
+    data.editBlocks({ id: page.id, ifRevision: page.revision, edits: [{ type: 'insert', block: text('') }] });
+  }
   const link = (label, href) => ({ type: 'text', text: label, marks: [{ type: 'link', attrs: { href } }] });
   const plain = value => ({ type: 'text', text: value });
   const links = { type: 'paragraph', attrs: { blockId: randomUUID() }, content: [plain('関連: '), link('週次レビュー', `#pleiad/pages/${weekly.id}`),
@@ -77,14 +82,14 @@ try {
   if (process.env.PAGES_FIXTURE_ONLY === '1') {
     console.log(url);
     await once(process, 'SIGINT');
-  } else await runBrowser(url, blockId);
+  } else await runBrowser(url, blockId, { listEnter: listEnter.id, listBackspace: listBackspace.id });
 } finally {
   await browser?.close();
   await server?.close();
   rmSync(dataDir, { recursive: true, force: true });
 }
 
-async function runBrowser(url, blockId) {
+async function runBrowser(url, blockId, listPages) {
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const errors = [];
 
@@ -208,6 +213,16 @@ async function runBrowser(url, blockId) {
   await page.keyboard.press('Enter');
   await body.locator('blockquote').waitFor();
   assert.equal(await body.locator('[data-wp-block]').first().locator('blockquote').count(), 1);
+
+  await page.getByRole('button', { name: 'ブロックを追加', exact: true }).click();
+  const blockSearch = page.getByRole('combobox', { name: 'ブロックを検索' });
+  await blockSearch.fill('/データベース');
+  const blockOptions = page.getByRole('listbox', { name: 'ブロックを追加' }).getByRole('option');
+  await blockOptions.first().waitFor();
+  const firstChoice = await blockOptions.first().textContent();
+  assert.ok(firstChoice?.startsWith('データベース'), 'first choice is the database block: ' + firstChoice);
+  await page.keyboard.press('Escape');
+  await page.getByRole('listbox', { name: 'ブロックを追加' }).waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '公開準備', exact: true }).click();
 
   await page.getByRole('button', { name: '表の 2 行目の前に行を挿入' }).press('Enter');
@@ -284,6 +299,58 @@ async function runBrowser(url, blockId) {
   await mailLink.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
   await reader.close();
+
+  const openListPage = async pageId => {
+    const listPage = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    listPage.setDefaultTimeout(7000);
+    listPage.on('pageerror', error => errors.push(error.message));
+    await listPage.goto(url.replace(/page=[^&]+/, 'page=' + pageId));
+    const listBody = listPage.locator('.wp-blocks');
+    const empty = listBody.getByRole('textbox', { name: 'テキスト', exact: true });
+    await empty.waitFor();
+    await empty.click();
+    await listPage.keyboard.insertText('/箇条書き');
+    await listPage.keyboard.press('Enter');
+    await listBody.locator('li').first().waitFor();
+    await listPage.waitForFunction(() => document.activeElement?.closest('li') && !document.activeElement.textContent);
+    return { listPage, listBody };
+  };
+  const waitEmptyItem = listPage => listPage.waitForFunction(() =>
+    document.activeElement?.closest('li') && !document.activeElement.textContent);
+  const enterList = await openListPage(listPages.listEnter);
+  for (const [index, label] of ['一', '二', '三'].entries()) {
+    await enterList.listPage.keyboard.insertText(label);
+    await enterList.listPage.keyboard.press('Enter');
+    await enterList.listBody.locator('li').nth(index + 1).waitFor();
+    await waitEmptyItem(enterList.listPage);
+  }
+  await enterList.listPage.keyboard.press('Enter');
+  await enterList.listPage.waitForFunction(() =>
+    [...document.querySelectorAll('.wp-blocks li')].map(item => item.textContent).join('/') === '一/二/三' && document.querySelectorAll('.wp-blocks [data-wp-block]').length === 4);
+  assert.deepEqual(await enterList.listBody.locator('li').allTextContents(), ['一', '二', '三']);
+  assert.equal(await enterList.listBody.locator('.wp-block > p .wp-editable').count(), 1);
+  await enterList.listPage.keyboard.press('Backspace');
+  await enterList.listPage.waitForFunction(() =>
+    [...document.querySelectorAll('.wp-blocks li')].map(item => item.textContent).join('/') === '一/二/三' && document.querySelectorAll('.wp-blocks [data-wp-block]').length === 3
+      && document.activeElement?.textContent === '三');
+  await enterList.listPage.close();
+
+  const backspaceList = await openListPage(listPages.listBackspace);
+  await backspaceList.listPage.keyboard.insertText('一');
+  await backspaceList.listPage.keyboard.press('Enter');
+  await backspaceList.listBody.locator('li').nth(1).waitFor();
+  await waitEmptyItem(backspaceList.listPage);
+  await backspaceList.listPage.keyboard.press('Backspace');
+  await backspaceList.listPage.waitForFunction(() =>
+    [...document.querySelectorAll('.wp-blocks li')].map(item => item.textContent).join('/') === '一' && document.querySelectorAll('.wp-blocks [data-wp-block]').length === 2
+      && document.querySelectorAll('.wp-blocks .wp-block > p').length === 1);
+  assert.deepEqual(await backspaceList.listBody.locator('li').allTextContents(), ['一']);
+  await backspaceList.listPage.keyboard.press('Backspace');
+  await backspaceList.listPage.waitForFunction(() =>
+    [...document.querySelectorAll('.wp-blocks li')].map(item => item.textContent).join('/') === '一' && document.querySelectorAll('.wp-blocks [data-wp-block]').length === 1
+      && document.activeElement?.textContent === '一');
+  await backspaceList.listPage.close();
+  assert.deepEqual(errors, []);
 
   const mobile = await browser.newPage({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
   await mobile.goto(url);

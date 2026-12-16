@@ -371,8 +371,30 @@ try {
 
   await button(page, first + '、見積もり、設計、実装').click();
   panel = dialog(page, 'セルの内容');
+  const apply = () => button(panel, '適用');
+  const applyY = async () => (await apply().boundingBox()).y;
+  const clearAll = () => button(panel, 'すべて外す');
+  const selectedY = await applyY();
+  await panel.getByRole('checkbox', { name: '実装' }).uncheck();
+  assert.equal(await applyY(), selectedY);
+  await panel.getByRole('checkbox', { name: '設計' }).uncheck();
+  assert.equal(await applyY(), selectedY);
+  assert.equal(await clearAll().count(), 1);
+  assert.equal(await clearAll().isDisabled(), true);
+  await apply().click();
+  await button(page, first + '、見積もり、空欄').first().waitFor();
+
+  await button(page, first + '、見積もり、空欄').click();
+  panel = dialog(page, 'セルの内容');
+  const emptyY = await applyY();
+  assert.equal(await clearAll().count(), 1);
+  assert.equal(await clearAll().isDisabled(), true);
+  await panel.getByRole('checkbox', { name: '設計' }).check();
+  assert.equal(await applyY(), emptyY);
+  assert.equal(await clearAll().isDisabled(), false);
+  await panel.getByRole('checkbox', { name: '実装' }).check();
   await panel.getByRole('checkbox', { name: '運用' }).check();
-  await button(panel, '適用').click();
+  await apply().click();
   await button(page, first + '、見積合計、740,000').waitFor();
   await button(page, first + '、税込見積、814,000').waitFor();
   await button(page, '税込見積のプロパティを編集').click();
