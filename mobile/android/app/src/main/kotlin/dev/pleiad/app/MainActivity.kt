@@ -12,6 +12,8 @@ import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebChromeClient
 import com.getcapacitor.BridgeWebViewClient
@@ -23,6 +25,28 @@ import com.getcapacitor.BridgeWebViewClient
 class MainActivity : BridgeActivity() {
     companion object {
         const val EXTRA_OPEN_PAIR = "openPair"
+
+        /** Local network addresses the shell can recognize before connecting (private DNS names cannot be resolved here). */
+        fun isLocalNetworkUrl(raw: String?): Boolean {
+            val host = try {
+                java.net.URI(raw ?: return false).host?.lowercase() ?: return false
+            } catch (e: Exception) {
+                return false
+            }
+            // Loopback never leaves the device, so it needs no local-network access.
+            if (host == "localhost" || host == "[::1]" || host.startsWith("127.")) return false
+            if (host.endsWith(".local")) return true
+            if (!host.contains('.') && !host.contains(':')) return true
+            if (host.contains(':')) {
+                val compact = host.removePrefix("[").substringBefore('%')
+                return compact.startsWith("fe80") || compact.startsWith("fc") || compact.startsWith("fd")
+            }
+            val parts = host.split('.')
+            if (parts.size != 4 || parts.any { it.toIntOrNull() == null }) return false
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            return a == 10 || (a == 169 && b == 254) || (a == 172 && b in 16..31) || (a == 192 && b == 168)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,7 +54,6 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PleiadPlusPlugin::class.java)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        ensureLocalNetworkAccess()
         keepFirstPageListeners()
         pickPhotosWithSystemPicker()
         takeOpenLink(intent)
@@ -63,18 +86,47 @@ class MainActivity : BridgeActivity() {
         })
     }
 
-    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val localNetworkPermissionLock = Any()
+    private var localNetworkPermissionLatch: CountDownLatch? = null
+    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        synchronized(localNetworkPermissionLock) {
+            val latch = localNetworkPermissionLatch
+            localNetworkPermissionLatch = null
+            latch?.countDown()
+        }
+    }
 
     /**
      * Android 17 blocks local-network connections for apps targeting API 37 until this runtime permission is granted.
-     * Hosts paired on the same LAN are the shell's primary destination, so ask before the first page can open one.
+     * Called on the plugin worker immediately before pairing with or opening a host whose relay address is local.
+     * If access is denied, the connection is still attempted and the existing connection failure UI reports it.
      */
-    private fun ensureLocalNetworkAccess() {
-        if (Build.VERSION.SDK_INT >= 37
-            && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
-        ) {
-            askLocalNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    fun ensureLocalNetworkAccessBeforeConnect() {
+        if (Build.VERSION.SDK_INT < 37
+            || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val latch: CountDownLatch
+        synchronized(localNetworkPermissionLock) {
+            val waiting = localNetworkPermissionLatch
+            if (waiting != null) {
+                latch = waiting
+            } else {
+                latch = CountDownLatch(1)
+                localNetworkPermissionLatch = latch
+                runOnUiThread {
+                    try {
+                        askLocalNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                    } catch (e: Exception) {
+                        synchronized(localNetworkPermissionLock) {
+                            if (localNetworkPermissionLatch === latch) localNetworkPermissionLatch = null
+                        }
+                        latch.countDown()
+                    }
+                }
+            }
         }
+        latch.await(2, TimeUnit.MINUTES)
     }
 
     private var photoCallback: ValueCallback<Array<Uri>>? = null

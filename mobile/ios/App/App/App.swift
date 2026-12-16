@@ -10,7 +10,7 @@ struct CapacitorApp: App {
             CapacitorView()
                 .ignoresSafeArea()
                 .onOpenURL { url in
-                    PleiadBridgeViewController.active?.offerLink(url)
+                    PleiadBridgeViewController.offerLink(url)
                     SceneDelegateProxy.shared.handle(openURL: url)
                 }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in

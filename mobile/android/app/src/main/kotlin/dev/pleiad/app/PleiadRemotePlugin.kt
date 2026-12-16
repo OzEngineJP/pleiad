@@ -61,6 +61,12 @@ class PleiadRemotePlugin : Plugin() {
     }
 
     private val device get() = (context.applicationContext as PleiadApp).device
+
+    private fun ensureLocalNetworkIfNeeded(relayUrl: String?) {
+        if (MainActivity.isLocalNetworkUrl(relayUrl)) {
+            (activity as? MainActivity)?.ensureLocalNetworkAccessBeforeConnect()
+        }
+    }
     @Volatile private var pairing: Pairing? = null
     private var permissionCallback: ((Boolean) -> Unit)? = null
     private val statusListener: (String, LinkStatus) -> Unit = { hostId, s ->
@@ -171,6 +177,7 @@ class PleiadRemotePlugin : Plugin() {
         pairing = handle
         bg(call) {
             try {
+                ensureLocalNetworkIfNeeded(PairingCodec.parse(payload).relayUrl)
                 val rec = device.pair(payload, { code -> notifyListeners("pairCode", JSObject().put("code", code)) }, handle)
                 (context.applicationContext as PleiadApp).notifyHub.hostsChanged()
                 call.resolve(JSObject().put("host", JSObject(rec.toPublicJson().toString())))
@@ -236,7 +243,8 @@ class PleiadRemotePlugin : Plugin() {
         if (via == "plus" && current?.state == "limit") throw PairError("plus-limit")
         if (via == "plus" && current?.state == "update") throw PairError("plus-update")
         if (via == "plus" && current?.state == "removed") throw PairError("plus-removed")
-        if (device.store.credentials(hostId, via) == null) throw IllegalArgumentException("unknown-host")
+        val creds = device.store.credentials(hostId, via) ?: throw IllegalArgumentException("unknown-host")
+        if (via == "own") ensureLocalNetworkIfNeeded(creds.relayUrl)
         device.open(hostId, via)
         startHost(hostId, via)
         return via
@@ -332,6 +340,8 @@ class PleiadRemotePlugin : Plugin() {
                     skip.add(target.hostId)
                     continue
                 }
+                val ownCreds = device.store.credentials(target.hostId, "own")
+                if (ownCreds != null) ensureLocalNetworkIfNeeded(ownCreds.relayUrl)
                 device.open(target.hostId, "own")
                 if (probeOwnProxy(target.hostId)) {
                     startHost(target.hostId, "own")
@@ -598,7 +608,8 @@ class PleiadRemotePlugin : Plugin() {
             // The account alone does not let this device in: the page first asks the host with admit().
             if (via == "plus" && device.store.host(hostId, "plus")?.reapproveAt != null) throw PairError("plus-reapprove")
             if (via == "plus" && device.store.credentials(hostId, "plus") == null) throw PairError("plus-unpaired")
-            if (device.store.credentials(hostId, via) == null) throw IllegalArgumentException("unknown-host")
+            val creds = device.store.credentials(hostId, via) ?: throw IllegalArgumentException("unknown-host")
+            if (via == "own") ensureLocalNetworkIfNeeded(creds.relayUrl)
             device.open(hostId, via)
             startHost(hostId, via)
             call.resolve()
@@ -696,10 +707,12 @@ class PleiadRemotePlugin : Plugin() {
             return
         }
         bg(call) {
-            if (device.store.credentials(last.first, last.second) == null) {
+            val creds = device.store.credentials(last.first, last.second)
+            if (creds == null) {
                 call.resolve(JSObject().put("opened", false))
                 return@bg
             }
+            if (last.second == "own") ensureLocalNetworkIfNeeded(creds.relayUrl)
             device.open(last.first, last.second)
             startHost(last.first, last.second)
             call.resolve(JSObject().put("opened", true))

@@ -81,7 +81,7 @@ android {
         }
         release {
             if (releaseSigned) signingConfig signingConfigs.release
-            minifyEnabled true
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             buildConfigField 'String', 'PLUS_API', '"https://api.pleiad.dev"'
         }

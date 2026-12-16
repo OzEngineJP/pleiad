@@ -136,7 +136,7 @@
     </application>
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Android 17: LAN のホストへ接続する前に実行時の許可も求める（MainActivity） -->
+    <!-- Android 17: LAN のホストへ初めて接続する直前に実行時の許可を求める（MainActivity.ensureLocalNetworkAccessBeforeConnect） -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- ペアリングの QR の読み取りと、チャンネルの通話のカメラ（HostActivity.onPermissionRequest が先に OS に聞く） -->
     <uses-permission android:name="android.permission.CAMERA" />

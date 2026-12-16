@@ -8,12 +8,21 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
     /// SwiftUI owns the window now; the one shell scene registers its bridge here so app-level callbacks can find it.
     private(set) static weak var active: PleiadBridgeViewController?
     private static var pendingNotification: (hostId: String, session: String)?
+    private static var pendingLink: URL?
 
     static func openNotification(hostId: String, session: String) {
         if let active {
             active.openNotification(hostId: hostId, session: session)
         } else {
             pendingNotification = (hostId, session)
+        }
+    }
+
+    static func offerLink(_ url: URL) {
+        if let active {
+            active.offerLink(url)
+        } else {
+            pendingLink = url
         }
     }
 
@@ -31,6 +40,10 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PleiadRemotePlugin())
         bridge?.registerPluginInstance(PleiadPlusPlugin())
         bridge?.registerPluginInstance(QRScannerPlugin())
+        if let pending = Self.pendingLink {
+            Self.pendingLink = nil
+            offerLink(pending)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
