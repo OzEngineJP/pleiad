@@ -44,6 +44,7 @@ const FAM = {
   line:    n => n === '--line' || n.startsWith('--line-'),
   onfill:  n => n === '--on-fill',
   shadow:  n => n === '--shadow',
+  ring:     n => n.startsWith('--ring-'),
   diff:    n => n.startsWith('--diff-'),   /* git の差分と状態の文字だけ。使える場所は DIFF_FILE */
   glow:    n => n.startsWith('--glow-'),   /* 通話中のメインの背景（radial-gradient）だけ。使える場所は GLOW_FILE */
   bot:     n => /^--bc\d$/.test(n) || n === '--bot-color',   /* bot の色（--bc1〜8）と、それを受けて要素に置く --bot-color。bot の顔と @ の宛先の塊だけ。面にだけ使える（ALLOW） */
@@ -53,7 +54,7 @@ const FAM = {
 const ALLOW = {
   background: ['surface', 'fill', 'diff', 'bot'],
   color:      ['ink', 'onfill', 'diff'],
-  border:     ['line', 'surface', 'shadow', 'fill'],   /* 主要ボタンの枠だけ fill を許す */
+  border:     ['line', 'surface', 'shadow', 'fill', 'ring'],   /* 主要ボタンの枠だけ fill を許す */
   svg:        ['line', 'ink', 'fill', 'surface', 'tag'],
   decoration: ['line', 'ink'],                          /* リンクの下線 */
 };
@@ -75,6 +76,8 @@ const ALLOW_BORDER_MARK = /allow-border\s*:/;
    JS が組み合わせるクラス（'btn btn-quiet on' など）で重なるので、.mjs の文字列と html の class 属性からクラスの組を集める。
    青の役割（リンク・今のブランチ・効いている絞り込み・選んでいる印）として残す行は、同じ行に `allow-blue:` と役割を書く。 */
 const ALLOW_BLUE_MARK = /allow-blue\s*:/;
+/* Focus and selection rings are drawn inside elements. Exceptions need allow-outer-ring on the declaration line. */
+const ALLOW_OUTER_RING_MARK = /allow-outer-ring\s*:/;
 const SCRIPT_FILE = /\.(mjs|cjs|js)$/;
 /* トークンを定義してよいスコープ（--strict）。ここ以外に色リテラルを置くとテーマが片肺になる。 */
 const THEME_SCOPES = [':root', ':root:not([data-theme="light"])', ':root[data-theme="dark"]'];
@@ -334,6 +337,7 @@ const resolveColor = (value, theme, tokens) => {
 
 /* ==================== 規則 ==================== */
 export function lint(files, opts) {
+  const allFiles = files;
   const scripts = files.filter(f => SCRIPT_FILE.test(f.name));
   files = files.filter(f => !SCRIPT_FILE.test(f.name));
   const rules = files.flatMap(f => parseCss(stripComments(f.name.endsWith('.html') ? htmlToCss(f.text) : f.text), f.name));
@@ -341,6 +345,7 @@ export function lint(files, opts) {
   /* コメントは剥がしてから解析するので、allow-border の印だけ先に行番号で控えておく */
   const allowLines = new Map(files.map(f => [f.name, new Set(f.text.split('\n').map((l, i) => ALLOW_BORDER_MARK.test(l) ? i + 1 : 0).filter(Boolean))]));
   const blueLines = new Map(files.map(f => [f.name, new Set(f.text.split('\n').map((l, i) => ALLOW_BLUE_MARK.test(l) ? i + 1 : 0).filter(Boolean))]));
+  const outerRingLines = new Map(allFiles.map(f => [f.name, new Set(f.text.split('\n').map((l, i) => ALLOW_OUTER_RING_MARK.test(l) ? i + 1 : 0).filter(Boolean))]));
   const V = [];
   const add = (file, line, rule, message) => V.push({ file, line, rule, message });
 
@@ -370,6 +375,11 @@ export function lint(files, opts) {
     if (opts.strict && BORDER_PROP.test(d.prop) && !invisibleLine(d.value) && !(allowLines.get(r.file) || new Set()).has(d.line))
       add(r.file, d.line, 'border-use', `${d.prop}: ${d.value.slice(0, 40)}：枠線は使わない。区切りは余白・面の階調・配置で。要るなら同じ行に /* allow-border: 理由 */`);
   }
+
+  /* --- F2: outer-ring (focus and selection rings stay inside elements) --- */
+  for (const v of ringViolations(rules, tokens, outerRingLines)) add(v.file, v.line, v.rule, v.message);
+  for (const v of ringViolations(cssRules(scripts), tokens, outerRingLines)) add(v.file, v.line, v.rule, v.message);
+  for (const v of ringSourceViolations([...files, ...scripts], outerRingLines)) add(v.file, v.line, v.rule, v.message);
 
   /* --- B: same-hue-pair（面と文字が同系色） --- */
   for (const r of rules) {
@@ -483,6 +493,110 @@ export function lint(files, opts) {
   V.sort((a, b) => (order.get(a.file) - order.get(b.file)) || a.line - b.line || a.rule.localeCompare(b.rule));
   return V;
 }
+
+function lengthPx(value, tokens) {
+  const raw = value.trim();
+  if (/^[-+]?\d*\.?\d+px$/.test(raw)) return parseFloat(raw);
+  if (raw === '0') return 0;
+  const v = expand(raw, 'light', tokens).trim();
+  if (/^[-+]?\d*\.?\d+px$/.test(v)) return parseFloat(v);
+  if (v === '0') return 0;
+  let m = v.match(/^calc\(\s*(-?\d*\.?\d+)\s*\*\s*(-?\d*\.?\d+)px\s*\)$/);
+  if (m) return parseFloat(m[1]) * parseFloat(m[2]);
+  m = v.match(/^calc\(\s*(-?\d*\.?\d+)px\s*\*\s*(-?\d*\.?\d+)\s*\)$/);
+  if (m) return parseFloat(m[1]) * parseFloat(m[2]);
+  return null;
+}
+function outlineWidthPx(value, tokens) {
+  if (/^(none|0|0px)\b/.test(value.trim())) return 0;
+  for (const part of splitTop(value)) {
+    const n = lengthPx(part, tokens);
+    if (n != null) return n;
+  }
+  return null;
+}
+function outerShadowRing(value, tokens) {
+  for (const part of splitTop(value, 'comma')) {
+    if (/\binset\b/.test(part)) continue;
+    const lengths = [];
+    for (const token of splitTop(part)) {
+      const n = lengthPx(token, tokens);
+      if (n != null) lengths.push(n);
+    }
+    if (lengths.length >= 4 && lengths[0] === 0 && lengths[1] === 0 && lengths[2] === 0 && lengths[3] >= 2) return part.trim();
+  }
+  return null;
+}
+/* outer-ring が見るのは選択・フォーカスを示す太い輪。浮いた窓の 1px の縁、surface 色の
+   アバターの切り抜き・未読点の切り抜き、話している人の color-mix の光は対象外。
+   状態はセレクターから、色は宣言の色の位置に直接置いた var(--line-blue / --line-focus /
+   --fill-primary) から見る（color-mix の光を輪と混ぜない）。 */
+const RING_STATE = /:(?:focus|focus-visible|focus-within)\b|\.(?:kbd|active|is-active|sel|on|focus)\b|\[(?:aria-selected|aria-pressed|data-selected|data-active)(?:[\]=]|=)/;
+const RING_COLOR_TOKEN = /^var\(\s*--(?:line-blue|line-focus|fill-primary)\s*\)$/;
+const SURFACE_TOKEN = /^var\(\s*--surface-/;
+function shadowTokens(value) {
+  return splitTop(value, 'comma').flatMap(part => splitTop(part)).map(part => part.replace(/!important$/, ''));
+}
+function hasRingColor(value) {
+  return shadowTokens(value).some(part => RING_COLOR_TOKEN.test(part));
+}
+function ringTarget(selector, value) {
+  if (!hasRingColor(value) && shadowTokens(value).some(part => SURFACE_TOKEN.test(part))) return false;
+  return RING_STATE.test(selector) || hasRingColor(value);
+}
+function ringViolations(rules, tokens, outerRingLines) {
+  const out = [];
+  const allowed = (r, line) => (outerRingLines.get(r.file) || new Set()).has(line);
+  for (const r of rules) {
+    const outline = last(r.decls, d => d.prop === 'outline');
+    const widthD = last(r.decls, d => d.prop === 'outline-width');
+    if (outline && ringTarget(r.selector, outline.value)) {
+      const width = widthD ? lengthPx(widthD.value, tokens) : outlineWidthPx(outline.value, tokens);
+      if (width != null && width >= 2) {
+        const offsetD = last(r.decls, d => d.prop === 'outline-offset');
+        const offset = offsetD ? lengthPx(offsetD.value, tokens) : 0;
+        if (offset != null && offset > -width && !allowed(r, outline.line))
+          out.push({ file: r.file, line: outline.line, rule: 'outer-ring',
+            message: `${r.selector}: outline is drawn outside (width ${width}px, offset ${offset}px). Use outline-offset at most -width, or /* allow-outer-ring: reason */ on the same line` });
+      }
+    }
+    for (const d of r.decls.filter(d => d.prop === 'box-shadow' && ringTarget(r.selector, d.value))) {
+      const part = outerShadowRing(d.value, tokens);
+      if (part && !allowed(r, d.line))
+        out.push({ file: r.file, line: d.line, rule: 'outer-ring',
+          message: `${r.selector}: spread-only box-shadow ring is outside (${part.slice(0, 60)}). Use inset, or /* allow-outer-ring: reason */ on the same line` });
+    }
+  }
+  return out;
+}
+function ringSourceViolations(files, outerRingLines) {
+  const out = [];
+  const noTokens = new Map();
+  for (const f of files) {
+    if (!/\.(mjs|cjs|js|ts|tsx)$/.test(f.name)) continue;
+    const allow = outerRingLines.get(f.name) || new Set();
+    for (const m of f.text.matchAll(/\boutline\s*:\s*(['"])(.*?)\1/g)) {
+      if (!hasRingColor(m[2])) continue;
+      const width = outlineWidthPx(m[2], noTokens);
+      if (width == null || width < 2) continue;
+      const after = f.text.slice(m.index, m.index + 260);
+      const om = after.match(/\boutlineOffset\s*:\s*(['"])(.*?)\1/) || after.match(/\boutlineOffset\s*:\s*(-?\d*\.?\d+)/);
+      const offset = om ? outlineWidthPx(om[2] ?? om[1], noTokens) : 0;
+      const line = f.text.slice(0, m.index).split('\n').length;
+      if (offset != null && offset > -width && !allow.has(line))
+        out.push({ file: f.name, line, rule: 'outer-ring', message: 'inline style outline is drawn outside. Use outlineOffset at most -width' });
+    }
+    for (const m of f.text.matchAll(/\b(?:boxShadow|['"]box-shadow['"])\s*:\s*(['"])(.*?)\1/g)) {
+      if (!hasRingColor(m[2])) continue;
+      const part = outerShadowRing(m[2], noTokens);
+      const line = f.text.slice(0, m.index).split('\n').length;
+      if (part && !allow.has(line))
+        out.push({ file: f.name, line, rule: 'outer-ring', message: 'inline style box-shadow ring is drawn outside. Use inset' });
+    }
+  }
+  return out;
+}
+
 /* 規則の主語（セレクターの最後の複合）のクラスと属性。:hover・::before などの状態違い・別の要素は問わないので null。
    :not() :is() :where() :has() は中身ごと落とす（主語のクラスを足さない側に倒す）。 */
 function subjects(selector) {
@@ -661,7 +775,7 @@ function cssRules(files) {
     if (/<style\b|\sstyle\s*=/i.test(text)) rules.push(...parseCss(stripComments(htmlToCss(text)), name));
     if (!SCRIPT_FILE.test(name)) continue;
     // 可視化のように CSS を定数に置いて、後から <style> へ埋め込む箇所。
-    for (const match of text.matchAll(/^\s*const\s+\w+\s*=\s*`(\s*(?::root|[.#]?[\w-]+)\s*\{[^`]+)`/gm)) {
+    for (const match of text.matchAll(/^\s*(?:const\s+\w+|[\w.]+\.textContent)\s*=\s*`(\s*(?::root|[.#]?[\w-]+)\s*\{[^`]+)`/gm)) {
       const start = match.index + match[0].indexOf('`') + 1;
       const padding = text.slice(0, start).replace(/[^\n]/g, '');
       rules.push(...parseCss(padding + stripComments(match[1]), name));
@@ -813,6 +927,28 @@ export function selftest(log = console.log) {
     ['枠線は --strict で落ち、allow-border の行は通る',
       [{ name: 'f.css', text: ':root{--line:#c9cee0}\n.a{border:1px solid var(--line)}\n.b{border:1px solid var(--line)} /* allow-border: 提示 HTML が溶けないため */\n.c{border:0;border-top-left-radius:8px;border-end-start-radius:4px}' }], { strict: true },
       V => V.filter(v => v.rule === 'border-use').length === 1 && V.find(v => v.rule === 'border-use').line === 2],
+    ['outer ring: inset offsets pass, positive offsets fail, allow-outer-ring passes',
+      [{ name: 'ring.css', text: `:root{--ring-width:2px;--ring-inset:calc(-1 * var(--ring-width))}
+.ok:focus-visible{outline:var(--ring-width) solid blue;outline-offset:var(--ring-inset)}
+.bad:focus-visible{outline:2px solid blue;outline-offset:1px}
+.small:focus-visible{outline:2px solid blue;outline-offset:2px} /* allow-outer-ring: 16px box inside a 36px hit area with 10px padding */
+.hair:focus-visible{outline:1px solid var(--line);outline-offset:0}` }], {},
+      V => V.filter(v => v.rule === 'outer-ring').map(v => v.line).join(',') === '3'],
+    ['outer ring: spread-only blue rings fail; inset, blurred, surface cutouts, halos, and 1px edges pass',
+      [{ name: 'ring-shadow.css', text: `:root{--line-blue:#00f;--surface-paper:#fff}
+.ok{box-shadow:inset 0 0 0 2px var(--line-blue)}
+.bad{box-shadow:0 0 0 2px var(--line-blue)}
+.soft{box-shadow:0 0 4px 2px var(--line-blue)}
+.cut{box-shadow:0 0 0 2px var(--surface-paper)}
+.halo{box-shadow:0 0 0 10px color-mix(in srgb,var(--line-blue) 22%,transparent)}
+.pop:focus-within{box-shadow:0 0 0 1px var(--line)}` }], {},
+      V => V.filter(v => v.rule === 'outer-ring').map(v => v.line).join(',') === '3'],
+    ['outer ring: TSX inline styles are checked',
+      [{ name: 'ring.tsx', text: `const bad={outline:'2px solid var(--line-blue)',outlineOffset:'0'};
+const ok={outline:'2px solid var(--line-blue)',outlineOffset:'-2px'};
+const shadow={boxShadow:'0 0 0 2px var(--line-blue)'};
+const dot={boxShadow:'0 0 0 2px var(--surface-paper)'};` }], {},
+      V => V.filter(v => v.rule === 'outer-ring').map(v => v.line).join(',') === '1,3'],
     ['html の <style> と style 属性の直書きの色が、その行番号で落ちる',
       [{ name: 'g.html', text: '<html>\n<style>\n.a{color:#9c3312}\n</style>\n<div style="background:#fbe3da;width:10px">x</div>\n</html>' }], {},
       V => V.filter(v => v.rule === 'color-literal').map(v => v.line).join(',') === '3,5'],

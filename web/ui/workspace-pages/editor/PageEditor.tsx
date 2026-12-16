@@ -5,7 +5,8 @@ import { Fragment, useContext, useEffect, useId, useRef, useState, useSyncExtern
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { isComposingKey, isMac } from '../../../keyboard.mjs';
-import { type Block, type Comment, type Edit, type PageDocument, type Segment, type Selection,
+import { wholeUrl } from '../../../url-detect.mjs';
+import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
   hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages } from '../model';
 import type { PagePeer } from '../../data/workspace-http';
 import { retryable, type PagesStore } from '../pages-store';
@@ -68,9 +69,30 @@ function PageRightPaneFrame({ row, children }: { row: boolean; children: ReactNo
 
 type Menu = {
   anchor: DOMRect | HTMLElement; before?: string; field?: TextField;
-  trigger?: '/' | '@'; query?: string; from?: number; to?: number;
+  trigger?: '/' | '@' | '[[' | 'page'; query?: string; from?: number; to?: number;
+  /** The removal of the typed command ("/ペ") the page picker was opened from: a step of Ctrl+Z with the reference */
+  removed?: Op[];
 };
 type TextSelection = { anchor: DOMRect; quote: string; range: Selection; parts: (TextField & { from: number; to: number })[] };
+type LinkState = { selection: TextSelection; mark?: { type: string; attrs?: Record<string, string> } };
+
+function lookupBlock(doc: PageDocument, field: TextField) {
+  let block = doc.blocks.find(item => item.attrs?.blockId === field.blockId);
+  for (const index of field.path) block = block?.content?.[index];
+  return block;
+}
+function segmentParts(doc: PageDocument, field: TextField) {
+  const block = lookupBlock(doc, field);
+  return block ? segments(block)[field.segment] ?? [] : [];
+}
+function markInSelection(doc: PageDocument, selection: TextSelection) {
+  for (const part of selection.parts) {
+    for (const piece of segmentParts(doc, part)) {
+      const mark = piece.marks?.find(mark => mark.type === 'link' || mark.type === 'page');
+      if (mark) return mark;
+    }
+  }
+}
 const noComments: Comment[] = [];
 const noPeers: PagePeer[] = [];
 const quotaLabels: Record<string, string> = { storage: t('workspacePages.editor.storage'), pages: t('workspacePages.editor.pageCount'), 'database-rows': t('workspacePages.editor.rowCount'), 'file-size': t('workspacePages.editor.fileSize') };
@@ -174,6 +196,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const [commentExcerpts, setCommentExcerpts] = useState<ReadonlyMap<string, string>>(new Map());
   const [operations, setOperations] = useState<{ anchor: HTMLElement; blockId: string }>();
   const [links, setLinks] = useState<{ anchor: HTMLElement | DOMRect; before?: string; replace?: string }>();
+  const [linkEdit, setLinkEdit] = useState<LinkState>();
+  const [turnInto, setTurnInto] = useState<{ anchor: DOMRect; opener: HTMLElement; blockId: string; focus: boolean }>();
   const [focusBlock, setFocusBlock] = useState('');
   const [target, setTarget] = useState<string>();
   const [source, setSource] = useState('');
@@ -282,7 +306,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   function closeMenu() {
     const anchor = menu?.field?.element ?? menu?.anchor;
     setMenu(undefined);
-    if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+    // the field the caret is in keeps it where it is (focusing it again would put the caret back at the start)
+    if (anchor instanceof HTMLElement && !anchor.contains(document.activeElement)) anchor.focus({ preventScroll: true });
   }
 
   function onText(field: TextField, value: string, base?: string, change?: InputChange) {
@@ -291,6 +316,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     // co-editing: the typing is merged with edits that arrived meanwhile, and the field shows the result
     const merged = store.typeText(id, field, value, base);
     if (merged === undefined) void store.writeText(id, field, value);
+    // a Markdown mark typed is turned into the block / format it stands for (one step of Ctrl+Z); a replayed text is left as it is
+    if (!replaying.current && !pasted && (markdownShortcut(field, value) || inlineMarkdown(field, value))) {
+      setMenu(undefined);
+      return merged;
+    }
     // the menus follow what is typed; a pasted text (an address with a `/` in it) never opens one
     if (pasted) setMenu(undefined);
     else followCommand(field, value);
@@ -304,6 +334,69 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       type: 'format', at, length, mark: 'link', attrs: { href } }]);
   }
 
+  /** Replaces the block `block` (which has the typed text `typed`) by `replacement`, as one step of Ctrl+Z / Ctrl+Shift+Z */
+  function replaceBlockType(block: Block, replacement: Block, original: Block = block, after?: Block) {
+    const blockId = block.attrs?.blockId;
+    const index = doc.blocks.findIndex(item => item.attrs?.blockId === blockId);
+    if (index < 0 || !blockId) return;
+    // a block with no text of its own (a divider) is followed by an empty paragraph to go on in: it is part of the same step
+    const next = after?.attrs?.blockId;
+    const redo: Edit[] = [{ type: 'delete', blockId }, { type: 'insert', block: replacement, at: index }, ...(after ? [{ type: 'insert' as const, block: after, at: index + 1 }] : [])];
+    const undo: Edit[] = [...(next ? [{ type: 'delete' as const, blockId: next }] : []), { type: 'delete', blockId }, { type: 'insert', block: original, at: index }];
+    history.current.edits([{ kind: 'edits', undo, redo }], Date.now());
+    setFocusBlock(next ?? blockId);
+    void store.edit(id, () => redo);
+  }
+
+  function markdownShortcut(field: TextField, value: string) {
+    if (field.path.length || field.element.closest('pre')) return false;
+    const block = doc.blocks.find(item => item.attrs?.blockId === field.blockId);
+    if (!block?.attrs?.blockId || !['paragraph', 'heading'].includes(block.type)) return false;
+    const text = value.replace(/\u00a0/g, ' ');
+    const marker = /^(###|##|#|[-*+]|1\.|\[\]|"|>) $/u.exec(text)?.[1];
+    let type = '';
+    let attrs: Block['attrs'] = {};
+    let content: Block[] = [];
+    if (marker === '#') { type = 'heading'; attrs = { level: 1 }; }
+    else if (marker === '##') { type = 'heading'; attrs = { level: 2 }; }
+    else if (marker === '###') { type = 'heading'; attrs = { level: 3 }; }
+    else if (marker && ['-', '*', '+'].includes(marker)) { type = 'bulletList'; content = [{ type: 'listItem', content: [paragraph()] }]; }
+    else if (marker === '1.') { type = 'orderedList'; content = [{ type: 'listItem', content: [paragraph()] }]; }
+    else if (marker === '[]') { type = 'checklistItem'; attrs = { checked: false }; }
+    else if (marker) { type = 'blockquote'; content = [paragraph()]; }
+    else if (text === '```') type = 'codeBlock';
+    else if (text === '---') type = 'horizontalRule';
+    if (!type) return false;
+    const rule = type === 'horizontalRule';
+    replaceBlockType(block, { ...block, type, attrs: { ...block.attrs, ...attrs }, content }, { ...block, content: paragraph(value).content },
+      rule ? { ...paragraph(), attrs: { blockId: newId() } } : undefined);
+    return true;
+  }
+
+  function inlineMarkdown(field: TextField, value: string) {
+    const caret = window.getSelection();
+    if (!caret?.rangeCount || !caret.isCollapsed || !field.element.contains(caret.focusNode)) return false;
+    const { from: end } = offsets(field.element, caret.getRangeAt(0));
+    if (end !== value.length) return false;
+    let match = /\*\*([^*\n]+)\*\*$/u.exec(value);
+    let mark = 'bold';
+    let inner = match?.[1];
+    if (!match) { match = /`([^`\n]+)`$/u.exec(value); mark = 'code'; inner = match?.[1]; }
+    if (!match) { match = /(?:^|[^*])\*([^*\s][^*\n]*)\*$/u.exec(value); mark = 'italic'; inner = match?.[1]; }
+    if (!match || inner === undefined) return false;
+    const start = end - match[0].length + (mark === 'italic' && match[0].length !== inner.length + 2 ? 1 : 0);
+    const plain = value.slice(0, start) + inner + value.slice(end);
+    const typed = textChange(field, value, plain);
+    const target = { blockId: field.blockId, path: field.path, segment: field.segment };
+    const format = (attrs: Record<string, string> | null): Edit => ({ ...target, type: 'format', at: start, length: inner.length, mark, attrs });
+    // the typed marks and the format are one step: Ctrl+Z gives back what was typed, Ctrl+Shift+Z turns it into the format again
+    if (typed) history.current.edits([typed, { kind: 'edits', undo: [format(null)], redo: [format({})] }], Date.now());
+    field.element.textContent = plain;
+    void store.writeText(id, field, plain).then(() => store.edit(id, () => [format({})]));
+    requestAnimationFrame(() => restore(field.element, start + inner.length));
+    return true;
+  }
+
   function followCommand(field: TextField, value: string) {
     const caret = window.getSelection();
     if (replaying.current || field.element.closest('pre') || !caret?.rangeCount || !field.element.contains(caret.focusNode) || !caret.isCollapsed) {
@@ -313,16 +406,26 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const range = caret.getRangeAt(0);
     const { from: to } = offsets(field.element, range);
     const before = value.slice(0, to);
+    // the page picker opened from "ページへのリンク": what is typed after where it opened narrows the list (Backspace past it, or a new line, closes it)
+    if (menu?.trigger === 'page' && menu.from !== undefined && menu.field?.blockId === field.blockId) {
+      const typed = before.slice(menu.from);
+      if (to < menu.from || typed.includes('\n')) setMenu(undefined);
+      else setMenu({ ...menu, query: typed, to });
+      return;
+    }
+    const brackets = /\[\[([^\]\n]*)$/u.exec(before);
     const command = /([/@])([^/@\s]*)$/u.exec(before);
     // a `/` opens the block menu only at the start of a line or after a space (not inside `https://…/docs`)
-    const inWord = command?.[1] === '/' && command.index > 0 && !/\s/u.test(before[command.index - 1]);
-    if (!command || inWord || (command[1] === '@' && !options.mentionNames?.length)) {
+    const inWord = !brackets && command?.[1] === '/' && command.index > 0 && !/\s/u.test(before[command.index - 1]);
+    const trigger = brackets ? '[[' as const : command?.[1] as '/' | '@' | undefined;
+    const query = brackets ? brackets[1] : command?.[2];
+    if (!trigger || query === undefined || inWord || (trigger === '@' && !pages.length && !options.mentionNames?.length)) {
       setMenu(undefined);
       return;
     }
     setSelected(undefined);
-    setMenu({ anchor: field.element, field, trigger: command[1] as '/' | '@', query: command[2],
-      from: to - command[2].length - 1, to });
+    setMenu({ anchor: field.element, field, trigger, query,
+      from: to - query.length - trigger.length, to });
   }
 
   function after(blockId: string) {
@@ -330,7 +433,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     return doc.blocks[index + 1]?.attrs?.blockId;
   }
 
-  function choose(choice: BlockChoice) {
+  function choose(choice: BlockChoice, level?: number) {
     if (!menu) return;
     const { anchor, field, from = 0, to = 0 } = menu;
     let before = menu.before;
@@ -342,7 +445,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       const next = value.slice(0, from) + value.slice(to);
       const active = doc.blocks.find(block => block.attrs?.blockId === field.blockId);
       if (!next && active?.type === 'paragraph' && segments(active).length === 1
-        && !['childPage', 'databaseView'].includes(choice)) replace = field.blockId;
+        && !['childPage', 'databaseView', 'pageLink'].includes(choice)) replace = field.blockId;
       else {
         field.element.textContent = next;
         void store.writeText(id, field, next);
@@ -352,6 +455,14 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       before = after(field.blockId);
     }
     setMenu(undefined);
+    // the page picker: the command's text is gone already, so the reference goes where it was; the removal is a step with it (insertPageReference)
+    if (choice === 'pageLink') {
+      if (field) {
+        setMenu({ anchor, field, trigger: 'page', query: '', from, to: from, removed });
+        restore(field.element, from);
+      }
+      return;
+    }
     const direct = !['childPage', 'databaseView', 'linked', 'image', 'file'].includes(choice);
     if (removed.length && !direct) history.current.edits(removed, Date.now());
     if (choice === 'childPage' || choice === 'databaseView') {
@@ -365,8 +476,62 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         upload.current.accept = choice === 'image' ? 'image/*' : '';
         upload.current.click();
       }
-    } else addBlock(makeBlock(choice), before, replace, removed);
+    } else addBlock(makeBlock(choice, level), before, replace, removed);
   }
+
+  /** The chosen page goes into the text as a reference (the page's name carrying a `page` mark). One step of Ctrl+Z, with the typed command's removal. */
+  function insertPageReference(pageId: string) {
+    const field = menu?.field;
+    if (!field || menu?.from === undefined || menu.to === undefined) return;
+    const target = pages.find(page => page.id === pageId);
+    if (!target) return;
+    const title = pageName(target);
+    const value = field.element.textContent ?? '';
+    const at = menu.from;
+    const next = value.slice(0, at) + title + ' ' + value.slice(menu.to);
+    field.element.textContent = next;
+    const markEdit: Edit = { blockId: field.blockId, path: field.path, segment: field.segment,
+      type: 'format', at, length: title.length, mark: 'page', attrs: { pageId } };
+    void store.writeText(id, field, next).then(() => store.edit(id, () => [markEdit]));
+    const change = textChange(field, value, next);
+    if (change) history.current.edits([...(menu.removed ?? []), change, { kind: 'edits', undo: [], redo: [markEdit] }], Date.now());
+    closeMenu();
+    restore(field.element, at + title.length + 1);
+  }
+
+  /** The link window's result: a link / page mark over the selection (or off it). Ctrl+Z puts back the mark the text had before. */
+  function formatSelection(selection: TextSelection, mark: string, attrs: Record<string, string> | null, before = linkEdit?.mark) {
+    const redo: Edit[] = selection.parts.map(({ blockId, path, segment, from, to }) => ({
+      type: 'format' as const, blockId, path, segment, at: from, length: to - from, mark, attrs,
+    }));
+    const undo: Edit[] = selection.parts.flatMap(({ blockId, path, segment, from, to }) => [
+      ...(['link', 'page'] as const).map(name => ({ type: 'format' as const, blockId, path, segment, at: from, length: to - from, mark: name, attrs: null })),
+      ...(before ? [{ type: 'format' as const, blockId, path, segment, at: from, length: to - from, mark: before.type, attrs: before.attrs ?? {} }] : []),
+    ]);
+    history.current.edits([{ kind: 'edits', undo, redo }], Date.now());
+    void store.edit(id, () => redo);
+  }
+
+  /** Where a page is, for the page lists: its place (this PC / the workspace), and its parent page when it has one */
+  function placeOf(page: Page) {
+    const root = page.place ? placeName(page.place) : options.workspaceName ?? team ?? t('workspacePages.pages.workspace');
+    const parent = page.parentId ? pages.find(item => item.id === page.parentId) : undefined;
+    return parent ? `${root} / ${pageName(parent)}` : root;
+  }
+
+  function openLinkEditor(selection = editor.current ? selectedText(editor.current) : undefined) {
+    if (!selection) return;
+    setLinkEdit({ selection, mark: markInSelection(doc, selection) });
+    setSelected(undefined);
+  }
+
+  /** Closes the link window and gives the keyboard back to the text it was opened from. */
+  function closeLinkEditor() {
+    const element = linkEdit?.selection.parts[0]?.element;
+    setLinkEdit(undefined);
+    if (element?.isConnected) element.focus({ preventScroll: true });
+  }
+
 
   function mention(name: string) {
     const field = menu?.field;
@@ -410,6 +575,12 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }
 
   function textKey(event: KeyboardEvent, field: TextField) {
+    // Ctrl+K with text selected is the link window; with nothing selected it is not ours (the page search window opens)
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+      const selection = editor.current && selectedText(editor.current);
+      if (selection) { event.preventDefault(); openLinkEditor(selection); }
+      return;
+    }
     if (event.altKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'm') {
       const selection = editor.current && selectedText(editor.current);
       if (selection) { event.preventDefault(); setComment(selection); setSelected(undefined); }
@@ -443,6 +614,35 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         ? { type, attrs: type === 'orderedList' ? { start: (block?.attrs?.start ?? 1) + (block?.content?.length ?? 1) } : undefined,
             content: [{ type: 'listItem', content: [paragraph(suffix)] }] } : paragraph(suffix);
     addBlock(next, after(field.blockId), undefined, split ? [split] : []);
+  }
+
+  // 「種類を変える」: 文字のブロック（段落・見出し・チェック）を、別の文字のブロックに置き換える。文字の中身（太字・リンクなど）は引き継ぐ
+  const turnChoices: [BlockChoice, number | undefined, string][] = [
+    ['paragraph', undefined, t('workspacePages.properties.text')],
+    ['heading', 1, t('workspacePages.editor.heading1')], ['heading', 2, t('workspacePages.editor.heading2')], ['heading', 3, t('workspacePages.editor.heading3')],
+    ['bulletList', undefined, t('workspacePages.editor.bulletList')], ['orderedList', undefined, t('workspacePages.editor.numberedList')],
+    ['checklistItem', undefined, t('workspacePages.editor.checklist')], ['blockquote', undefined, t('workspacePages.editor.quote')],
+  ];
+  const operatedBlock = doc.blocks.find(block => block.attrs?.blockId === operations?.blockId);
+  const turnable = !readOnly && Boolean(operations) && ['paragraph', 'heading', 'checklistItem'].includes(operatedBlock?.type ?? '');
+
+  /** The small window of kinds; the keyboard goes into it only when it was opened by the keyboard (→ or Enter), not by the pointer resting on the row */
+  function openTurnInto(opener: HTMLElement, blockId: string, focus: boolean) {
+    const rect = opener.getBoundingClientRect();
+    setTurnInto(current => current?.blockId === blockId && current.focus === focus ? current
+      : { anchor: new DOMRect(rect.right + 4, rect.top - 8, 0, rect.height), opener, blockId, focus });
+  }
+
+  function turnBlock(blockId: string, choice: BlockChoice, level?: number) {
+    const block = doc.blocks.find(item => item.attrs?.blockId === blockId);
+    if (!block) return;
+    const text = block.content ?? [];
+    const attrs = choice === 'heading' ? { level: level ?? 2 } : choice === 'checklistItem' ? { checked: false } : {};
+    const content: Block[] = choice === 'bulletList' || choice === 'orderedList' ? [{ type: 'listItem', content: [{ type: 'paragraph', content: text }] }]
+      : choice === 'blockquote' ? [{ type: 'paragraph', content: text }] : text;
+    const { level: _level, checked: _checked, ...kept } = block.attrs ?? {};
+    // one step of Ctrl+Z / Ctrl+Shift+Z, like a Markdown mark turned into a block
+    replaceBlockType(block, { type: choice, attrs: { ...kept, ...attrs }, content }, block);
   }
 
   function moveBlock(blockId: string, direction: number) {
@@ -629,10 +829,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
           <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)}
+            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
-            onValue={onText} onKey={textKey} onThread={openThread} onLink={openLink} onUrl={linkText} />
+            onValue={onText} onKey={textKey} onThread={openThread} onPage={pageId => open([pageId])} onLink={openLink} onUrl={linkText} />
         </Fragment>;
       });
     }
@@ -746,10 +946,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   function insertGap(before?: string) {
     return <div className="wp-block-gap" data-target={target === (before ?? 'end') || undefined}
       onDragOver={event => dragOver(event, before)} onDragLeave={() => setTarget(undefined)}
-      onDrop={event => dropAt(event, before)}>
-      <Button type="button" className="wp-insert" aria-label={before ? t('workspacePages.editor.insertBlockHere') : t('workspacePages.editor.appendBlock')}
-        onClick={event => openMenu(event.currentTarget, before)}><Icon name="plus" /></Button>
-    </div>;
+      onDrop={event => dropAt(event, before)} />;
   }
 
   const quota = sync?.quota && quotaLabels[sync.quota.kind];
@@ -818,6 +1015,17 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
                 className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}
                 onDragOver={readOnly ? undefined : event => dragOver(event, dropBefore(blockId, event))}
                 onDrop={readOnly ? undefined : event => dropAt(event, dropBefore(blockId, event))}>
+                {!readOnly && isKnownBlock(block.type) && <Button type="button" className="wp-block-add" aria-label={t('workspacePages.editor.addBlock')}
+                  onClick={() => {
+                    const insertion = addBlock(paragraph(), after(blockId));
+                    // the new block is drawn a frame or two later: wait for its text field, then type the "/" that opens the menu
+                    const slash = (frames: number) => requestAnimationFrame(() => {
+                      const field = editor.current && elements(editor.current, element => element.closest('[data-wp-block]')?.getAttribute('data-wp-block') === insertion.blockId && element.dataset.wpLeaf !== undefined).next().value;
+                      if (field) { field.focus(); document.execCommand('insertText', false, '/'); }
+                      else if (frames > 0) slash(frames - 1);
+                    });
+                    slash(20);
+                  }}><Icon name="plus" /></Button>}
                 {!readOnly && isKnownBlock(block.type) && <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
                   onDragStart={event => {
                     drag.current = blockId;
@@ -891,9 +1099,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         post={readOnly ? undefined : body => store.postComment(id, author, body, {}).then(() => undefined)}
         resolve={readOnly ? undefined : (threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />
     </RightPanePortal>}
-    {menu && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
+    {menu && menu.trigger !== '[[' && menu.trigger !== 'page' && !(menu.trigger === '@' && pages.length > 0) && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
       anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu} allowed={capabilities.blocks}
-      hidden={structureAllowed(capabilities) ? undefined : ['childPage', 'databaseView']}
+      hidden={[...(structureAllowed(capabilities) ? [] : ['childPage', 'databaseView']), ...(menu.field ? [] : ['pageLink'])]}
       manual={!menu.field} mention={mention} mentionNames={menu.trigger === '@' ? options.mentionNames : undefined} />}
     {selected && !menu && !comment && <Popover anchor={selected.anchor} role="toolbar" label={t('workspacePages.editor.formatting')} above
       className="wp-format" close={() => setSelected(undefined)}>
@@ -901,6 +1109,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       <Button type="button" aria-label={t('workspacePages.editor.italic')} onPointerDown={event => event.preventDefault()} onClick={() => format('italic')}><em>I</em></Button>
       <Button type="button" aria-label={t('workspacePages.editor.underline')} onPointerDown={event => event.preventDefault()} onClick={() => format('underline')}><u>U</u></Button>
       <Button type="button" aria-label={t('workspacePages.editor.inlineCode')} onPointerDown={event => event.preventDefault()} onClick={() => format('code')}><Icon name="code" /></Button>
+      <Button type="button" aria-label={t('workspacePages.editor.link')} title="Ctrl+K" onPointerDown={event => event.preventDefault()}
+        onClick={() => openLinkEditor(selected)}><Icon name="link" />{t('workspacePages.editor.link')}</Button>
       {canComment && <Button type="button" onPointerDown={event => event.preventDefault()} onClick={() => {
         setComment(selected);
         setSelected(undefined);
@@ -916,12 +1126,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         setComment(current => current === comment ? { ...current, threadId: postedId, anchor } : current);
       });
     }} resolve={readOnly ? undefined : (threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />}
-    {operations && <Popover anchor={operations.anchor} role="dialog" label={t('workspacePages.editor.blockActions')} className="wp-actions"
+    {operations && <Popover anchor={operations.anchor} role="dialog" label={t('workspacePages.editor.blockActions')} className="wp-actions wp-block-ops"
       close={() => { operations.anchor.focus(); setOperations(undefined); }}>
-      {canComment && <Button type="button" autoFocus onClick={() => { setComment({ anchor: operations.anchor, blockId: operations.blockId }); setOperations(undefined); }}>{t('workspacePages.comments.add')}</Button>}
-      <Button type="button" autoFocus={!canComment} onClick={() => moveBlock(operations.blockId, -1)}>{t('workspacePages.editor.moveUp')}</Button>
-      <Button type="button" onClick={() => moveBlock(operations.blockId, 1)}>{t('workspacePages.editor.moveDown')}</Button>
-      <Button type="button" onClick={() => {
+      {turnable && <Button type="button" autoFocus aria-haspopup="menu" aria-expanded={Boolean(turnInto)}
+        onPointerEnter={event => openTurnInto(event.currentTarget, operations.blockId, false)}
+        onKeyDown={event => { if (event.key === 'ArrowRight') { event.preventDefault(); openTurnInto(event.currentTarget, operations.blockId, true); } }}
+        onClick={event => openTurnInto(event.currentTarget, operations.blockId, event.detail === 0)}>
+        <Icon name="heading" /><span className="wp-menu-label">{t('workspacePages.editor.turnInto')}</span>
+        <span className="wp-menu-current">{blockLabel(operatedBlock?.type ?? '', operatedBlock?.attrs?.level)}</span><Icon name="right" /></Button>}
+      <Button type="button" autoFocus={!turnable} onPointerEnter={() => setTurnInto(undefined)} onClick={() => {
         // the copy's id is given when the edit is made: it is found by what the page has that it did not (then Ctrl+Z deletes it)
         const known = new Set(doc.blocks.map(block => block.attrs?.blockId));
         void store.edit(id, current => [{ type: 'duplicate', blockId: operations.blockId,
@@ -934,23 +1147,43 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           history.current.edits([{ kind: 'edits', undo: [{ type: 'delete', blockId }], redo: [{ type: 'insert', block: copy, at }] }], Date.now());
         });
         setOperations(undefined);
-      }}>{t('workspacePages.actions.duplicate')}</Button>
-      <Button type="button" onClick={() => {
+      }}><Icon name="copy" /><span className="wp-menu-label">{t('workspacePages.actions.duplicate')}</span></Button>
+      {canComment && <Button type="button" onPointerEnter={() => setTurnInto(undefined)} onClick={() => { setComment({ anchor: operations.anchor, blockId: operations.blockId }); setOperations(undefined); }}>
+        <Icon name="comment" /><span className="wp-menu-label">{t('workspacePages.comments.add')}</span></Button>}
+      <Button type="button" onPointerEnter={() => setTurnInto(undefined)} onClick={() => moveBlock(operations.blockId, -1)}>
+        <Icon name="up" /><span className="wp-menu-label">{t('workspacePages.editor.moveUp')}</span><kbd>Alt+↑</kbd></Button>
+      <Button type="button" onPointerEnter={() => setTurnInto(undefined)} onClick={() => moveBlock(operations.blockId, 1)}>
+        <Icon name="down" /><span className="wp-menu-label">{t('workspacePages.editor.moveDown')}</span><kbd>Alt+↓</kbd></Button>
+      <hr className="wp-menu-sep" />
+      <Button type="button" className="wp-danger" onPointerEnter={() => setTurnInto(undefined)} onClick={() => {
         void run(current => current.blocks.some(block => block.attrs?.blockId === operations.blockId)
           ? [{ type: 'delete', blockId: operations.blockId }] : []);
         // ノートテイカーの声の特徴（録った PC に置いた数）は、指されなくなったのを録った PC の整理が消す（core/voice/notes-voices.mjs）
         setOperations(undefined);
-      }}>{t('workspacePages.actions.delete')}</Button>
+      }}><Icon name="trash" /><span className="wp-menu-label">{t('workspacePages.actions.delete')}</span></Button>
       {/* 画像・ファイルのブロックだけの、もう 1 つの削除。ブロックを消し、添付も Plus のごみ箱へ移す（通常の「削除」はブロックだけ。
           複製したブロックは同じ添付を指すので、通常の削除でファイルまで消さない） */}
       {!readOnly && capabilities.attachmentTrash === true && attachmentIdOf(doc.blocks.find(block => block.attrs?.blockId === operations.blockId)) !== undefined
-        && <Button type="button" onClick={() => {
+        && <Button type="button" className="wp-danger" onClick={() => {
           void deleteAttachmentWithUndo({ store, pageId: id, blockId: operations.blockId, notify: options.notify,
             refreshUsage: () => refreshStorageUsage(storage?.client),
             manage: storage ? () => storage.open(storage.client.workspaces?.getState().current ?? '') : undefined });
           setOperations(undefined);
-        }}>{t('storage.attachment.delete')}</Button>}
+        }}><Icon name="trash" /><span className="wp-menu-label">{t('storage.attachment.delete')}</span></Button>}
     </Popover>}
+    {turnInto && <Popover key={turnInto.focus ? 'keyboard' : 'pointer'} anchor={turnInto.anchor} role="dialog" label={t('workspacePages.editor.turnInto')} className="wp-actions wp-turn-into"
+      close={() => { turnInto.opener.focus(); setTurnInto(undefined); }}>
+      {turnChoices.map(([choice, level, label]) => <Button type="button" key={label} autoFocus={turnInto.focus && label === turnChoices[0][2]}
+        onKeyDown={event => { if (event.key === 'ArrowLeft') { event.preventDefault(); turnInto.opener.focus(); setTurnInto(undefined); } }}
+        onClick={() => { turnBlock(turnInto.blockId, choice, level); setTurnInto(undefined); setOperations(undefined); }}>{label}</Button>)}
+    </Popover>}
+    {linkEdit && <LinkEditor state={linkEdit} pages={pages.filter(page => page.id !== id)} where={placeOf}
+      apply={(mark, attrs) => { formatSelection(linkEdit.selection, mark, attrs); closeLinkEditor(); }}
+      open={openLink} close={closeLinkEditor} />}
+    {menu && (menu.trigger === '[[' || menu.trigger === 'page' || (menu.trigger === '@' && pages.length > 0)) && <PagePicker
+      anchor={menu.anchor} query={menu.query ?? ''} pages={pages.filter(page => page.id !== id)} where={placeOf}
+      mentionNames={menu.trigger === '@' ? options.mentionNames : undefined} close={closeMenu}
+      choosePage={insertPageReference} chooseMention={mention} />}
     {links && <Popover anchor={links.anchor} role="dialog" label={t('workspacePages.editor.linkDatabase')} className="wp-actions"
       close={() => setLinks(undefined)}>
       {LinkPicker ? <LinkPicker client={client} onSelect={linkDatabase} /> : <>
@@ -960,4 +1193,85 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       </>}
     </Popover>}
   </div></PageRightPaneFrame>;
+}
+
+
+function PagePicker({ anchor, query, pages, where, mentionNames, close, choosePage, chooseMention }: {
+  anchor: DOMRect | HTMLElement; query: string; pages: Page[]; where: (page: Page) => string;
+  mentionNames?: string[]; close: () => void; choosePage: (id: string) => void; chooseMention: (name: string) => void;
+}) {
+  const [index, setIndex] = useState(0);
+  useEffect(() => setIndex(0), [query]);
+  const term = query.toLocaleLowerCase();
+  const pageItems = pages.filter(page => pageName(page).toLocaleLowerCase().includes(term))
+    .sort((left, right) => Number(pageName(right).toLocaleLowerCase().startsWith(term)) - Number(pageName(left).toLocaleLowerCase().startsWith(term)))
+    .slice(0, 6).map(page => ({ kind: 'page' as const, id: page.id, label: pageName(page), icon: page.kind === 'database' ? 'table' as const : 'page' as const, where: where(page) }));
+  const people = (mentionNames ?? []).filter(name => name.toLocaleLowerCase().includes(term)).slice(0, 6)
+    .map(name => ({ kind: 'mention' as const, id: name, label: name, icon: undefined }));
+  const items = [...pageItems, ...people];
+  const selected = Math.min(index, Math.max(0, items.length - 1));
+  useEffect(() => {
+    const keys = (event: globalThis.KeyboardEvent) => {
+      if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') return close();
+      if (event.key === 'Enter') {
+        const item = items[selected];
+        if (item) item.kind === 'page' ? choosePage(item.id) : chooseMention(item.label);
+        return;
+      }
+      if (items.length) setIndex((selected + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length);
+    };
+    document.addEventListener('keydown', keys, true);
+    return () => document.removeEventListener('keydown', keys, true);
+  }, [close, items, selected, choosePage, chooseMention]);
+  let row = -1;
+  return <Popover anchor={anchor} role="listbox" label={t('workspacePages.editor.page')} className="wp-actions wp-page-picker" close={close}>
+    {pageItems.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.pages')}</div>}
+    {pageItems.map(item => { row++; const i = row; return <Button type="button" key={item.id} role="option" aria-selected={i === selected}
+      onPointerMove={() => setIndex(i)} onPointerDown={event => event.preventDefault()} onClick={() => choosePage(item.id)}><Icon name={item.icon} /><span className="wp-pick-label">{item.label}</span><small className="wp-pick-where">{item.where}</small></Button>; })}
+    {people.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.members')}</div>}
+    {people.map(item => { row++; const i = row; return <Button type="button" key={item.id} role="option" aria-selected={i === selected}
+      onPointerMove={() => setIndex(i)} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(item.label)}><Icon name="people" /><span className="wp-pick-label">{item.label}</span></Button>; })}
+    {!items.length && <p role="status">{t('workspacePages.editor.noPages')}</p>}
+  </Popover>;
+}
+
+/** What was typed in the link window, when it is an address that can be a link (the same reading as a pasted address, plus mail addresses) */
+const linkHref = (value: string) => wholeUrl(value.trim()) ?? (/^mailto:[^\s@]+@[^\s@]+$/iu.test(value.trim()) ? value.trim() : null);
+
+function LinkEditor({ state, pages, where, apply, open, close }: {
+  state: LinkState; pages: Page[]; where: (page: Page) => string;
+  apply: (mark: string, attrs: Record<string, string> | null) => void; open: (href: string) => void; close: () => void;
+}) {
+  const existingUrl = state.mark?.type === 'link' ? state.mark.attrs?.href ?? '' : '';
+  const [value, setValue] = useState(existingUrl);
+  const [index, setIndex] = useState(0);
+  const url = linkHref(value);
+  const term = value.toLocaleLowerCase();
+  const candidates = url ? [] : pages.filter(page => pageName(page).toLocaleLowerCase().includes(term)).slice(0, 5);
+  const selected = Math.min(index, Math.max(0, candidates.length - 1));
+  function submit() {
+    if (url) apply('link', { href: url });
+    else if (candidates[selected]) apply('page', { pageId: candidates[selected].id });
+  }
+  return <Popover anchor={state.selection.anchor} role="dialog" label={t('workspacePages.editor.link')} className="wp-link-editor" close={close}>
+    <Input autoFocus aria-label={t('workspacePages.editor.link')} placeholder={t('workspacePages.editor.linkPlaceholder')} value={value}
+      onChange={event => { setIndex(0); setValue(event.target.value); }}
+      onKeyDown={event => {
+        if (event.key === 'Enter') { event.preventDefault(); submit(); }
+        else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && candidates.length) {
+          event.preventDefault(); setIndex((selected + (event.key === 'ArrowDown' ? 1 : -1) + candidates.length) % candidates.length);
+        } else if (event.key === 'Escape') close();
+      }} />
+    {existingUrl && <Button type="button" onClick={() => { open(existingUrl); close(); }}><Icon name="expand" />{t('workspacePages.editor.openUrl')}</Button>}
+    {state.mark && <Button type="button" onClick={() => apply(state.mark!.type, null)}><Icon name="close" />{t('workspacePages.editor.removeLink')}</Button>}
+    {url && <Button type="button" onClick={() => apply('link', { href: url })}><Icon name="link" /><span className="wp-pick-label">{url}</span></Button>}
+    {!url && candidates.length > 0 && <div className="wp-menu-group">{t('workspacePages.editor.pages')}</div>}
+    {!url && candidates.map((page, i) => <Button type="button" key={page.id} aria-selected={i === selected} onPointerMove={() => setIndex(i)}
+      onClick={() => apply('page', { pageId: page.id })}><Icon name={page.kind === 'database' ? 'table' : 'page'} />
+      <span className="wp-pick-label">{pageName(page)}</span><small className="wp-pick-where">{where(page)}</small></Button>)}
+    {!url && !candidates.length && <p role="status">{t('workspacePages.editor.noPages')}</p>}
+  </Popover>;
 }
