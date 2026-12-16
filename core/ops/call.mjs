@@ -103,6 +103,7 @@ const pageOps = [
   }),
   defineOp({
     whenStopped: 'wake',
+    paging: { fixed: 'Metadata for the explicitly requested call IDs' },
     id: 'callPages.info',
     summary: 'agent:ops.callPages.info.summary',
     risk: 'read',
@@ -122,6 +123,12 @@ const pageOps = [
     },
   }),
 ];
+
+const fixedPaging = {
+  'call.rooms': { fixed: 'Snapshot of currently active rooms' },
+  'call.snapshot': { fixed: 'State of a single call at one sequence number' },
+  'call.pending': { fixed: 'Current incoming ring state' },
+};
 
 // 止まったクラウドの間の扱い（id ごと）。画面が裏で回す読み取り・更新は起こさず、人が押す・開くものは起こして届ける
 const WHEN_STOPPED = {
@@ -147,6 +154,7 @@ function screenCall(id) {
     whenStopped: WHEN_STOPPED[id],
     ...(['call.join', 'call.state'].includes(id) ? { risk: 'human-only', humanSecretOutput: true, riskReason: WHY } : { risk: read ? 'read' : 'write', riskReason: 'A participant uses the call screen to manage invitations and bot participation in the current call only' }),
     id, summary: 'agent:ops.' + id + '.summary', surfaces: SURFACES, input,
+    paging: fixedPaging[id],
     output: outputs[id],
     async handler(ctx, raw) {
       const call = connection(ctx);

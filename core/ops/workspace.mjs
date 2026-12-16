@@ -154,6 +154,7 @@ function workspaceOp(name, shape, output, write = false, screen = false) {
     ? ctx.workspace.prepareScreen(sessionId, workspaceId, place, input.action)
     : ctx.workspace.prepare(sessionId, name, input, workspaceId, place);
   return defineOp({
+    paging: name === 'readPage' ? { fixed: 'Blocks of one requested page' } : undefined,
     whenStopped: WHEN_STOPPED[name],
     id: 'workspace.' + name,
     summary: 'agent:ops.workspace.' + name + '.summary',

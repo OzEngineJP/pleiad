@@ -12,6 +12,7 @@ import '../lib/source-read-guard.cjs';
 //   直す前のコードで落ちることを 1 回確かめてから入れる（待ちを外した写しで流すと、どの検査が効くかが分かる）。
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { checkPages, checkVolume, selectors, visible } from '../lib/visible-pages.mjs';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -25,7 +26,8 @@ import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { writeAgentTasks, writeConversationIndex, writeSessions } from '../lib/data-store.mjs';
 
-const ARCHIVE_COUNT = 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
+const large = process.argv[1]?.endsWith('visible-pages.mjs');
+const ARCHIVE_COUNT = large ? 400 : 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
 
 // Native children (subagents) of the delegated fixtures. The first line of the first message is the row
 // heading the list may read; the second line is body text that must never reach the screen.
@@ -60,25 +62,25 @@ function bodyText(index) {
 }
 
 // 長い会話（チャットの切り替えの場面）と、返信の多いスレッド（スレッドの場面）の本文。番号で見分ける
-const LONG_CHAT_MESSAGES = 60;
+const LONG_CHAT_MESSAGES = large ? 2400 : 60;
 const longChatText = index => `Long chat message ${index}.`;
 const THREAD_REPLIES = 60;
 const replyText = index => `Thread reply ${index}. ${'The quick brown fox jumps over the lazy dog. '.repeat(4)}`;
 // 最初の画面に要る数（web/history-sync.mjs の OPEN_MESSAGES・web/channels/thread.mjs の FIRST_PAGE）。これより多く運んだら落とす
 const FIRST_SCREEN = 24;
 
-async function seedLongChat(data, cwd) {
-  const id = randomUUID(), now = Date.now(), at = new Date(now).toISOString();
+async function seedLongChat(data, cwd, id = randomUUID()) {
+  const now = Date.now(), at = new Date(now).toISOString();
   const info = { sessionId: id, title: 'Fixture long chat', cwd, createdAt: at, lastModified: now + 1 };
   const messages = Array.from({ length: LONG_CHAT_MESSAGES }, (_, index) => ({
-    uuid: randomUUID(), role: index % 2 ? 'assistant' : 'user', text: longChatText(index), backend: 'fake', at, sent: true,
+    uuid: randomUUID(), role: index % 2 ? 'assistant' : 'user', text: longChatText(index) + (large && index === 120 ? ' NeedleFixture' : large && index % 17 === 1 ? ' long'.repeat(180) : ''), backend: 'fake', at, sent: true,
   }));
   await fs.writeFile(path.join(data, 'conversations', `${id}.json`), JSON.stringify({ messages }));
   return { id, session: { ...info, backend: 'fake' }, conversation: { backend: 'fake', nativeId: null, base: 1, segments: [], info } };
 }
 
 async function seed(data, cwd) {
-  const ids = Array.from({ length: CHILD_LIST_PAGE + 3 }, () => randomUUID());
+  const ids = Array.from({ length: large ? 302 : CHILD_LIST_PAGE + 3 }, () => randomUUID());
   const now = Date.now(), at = new Date(now).toISOString();
   const sessions = {}, conversations = {}, tasks = {}, natives = {};
   await fs.mkdir(path.join(data, 'conversations'), { recursive: true });
@@ -87,7 +89,7 @@ async function seed(data, cwd) {
     const info = { sessionId: id, title, cwd, createdAt: at, lastModified: now - index };
     const taskId = index > 1 ? `ply-task-${randomUUID()}` : null;
     // The grandchild's parent continues a native session, so its turn reaches the fake agent as written.
-    const nativeId = nativeCount(index) || index === GRAND_PARENT ? `n-${id}` : null;
+    const nativeId = !large && (nativeCount(index) || index === GRAND_PARENT) ? `n-${id}` : null;
     if (nativeId) natives[nativeId] = Array.from({ length: nativeCount(index) }, (_, k) => ({
       id: `agent-${index}-${k}`, toolUseId: `tool-${index}-${k}`, status: 'completed', startedAt: now - 60_000, endedAt: now - 30_000,
       messages: [{ uuid: randomUUID(), role: 'user', text: `${nativeHeading(index, k)}\n${nativeBody(index, k)}`, at }],
@@ -99,6 +101,7 @@ async function seed(data, cwd) {
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
     await fs.writeFile(path.join(data, 'conversations', `${id}.json`), JSON.stringify({ messages }));
   }
+  if (large) await seedLongChat(data, cwd, ids[2]);
   const long = await seedLongChat(data, cwd);
   sessions[long.id] = long.session;
   conversations[long.id] = long.conversation;
@@ -298,6 +301,10 @@ async function run() {
     client = await open(server);
     await client.cmd('authLogin', { backend: 'fake' });
     await client.cmd('completeSetup', { backend: 'fake' });
+    if (large) {
+      browser = await chromium.launch();
+      return await checkPages({ browser, server, client, ids, record, log });
+    }
     const key = randomBytes(32).toString('base64url');
     relay = createRelay({ enrollSecret: key, trustProxy: false, logger: () => {} });
     const { port } = await relay.listen(0, '127.0.0.1');
@@ -368,7 +375,7 @@ async function run() {
     // 古いサーバーでは空の宣べは監視を外すだけ（今までどおり全部届く）。新しいサーバーでは、開くまで流れの知らせを止める
     assert.ok(listCalls(initial).length >= 1 && listCalls(initial).every(smallList), `initial list must ask for a small list: ${JSON.stringify(listCalls(initial).map(row => row.args))}`);
 
-    // 会話の一覧を開く: ここで初めて全部を頼む（骨組みのあと、届いたら描く）。見えない会話の中身は読まない
+    // 会話の一覧を開く: 行が見えるまで待つ（骨組みのあと、届いたら描く）。見えない会話の中身は読まない
     const sidebarRow = title => page.locator('#groups .row', { hasText: title }).first();
     const listOpen = await capture.scope(async scene => {
       assert.equal(await sidebarRow('Fixture archive 0').isVisible(), false, 'archive row must not be in the closed list');
@@ -377,9 +384,6 @@ async function run() {
     });
     expectVisibleHistory(listOpen, ids, [0]);
     expectNoArchiveContent(listOpen);
-    assert.ok(listCalls(listOpen).some(row => !('window' in (row.args ?? {})) && row.args?.listed === true), 'opening the list must ask for the whole listed list');
-    // 大きさ（バイト数）の大小は比べない: 返事の本体は別の HTTP（/bulk/）で届き、CDP の受信量の記録がシーンの終わりに間に合うかは環境で揺れる。
-    // 全体の一覧は「窓を付けずに頼む」ことと、古い会話の行が描かれること（上の waitFor）で確かめる。小さい一覧は大きな返事を要らない
     assert.ok(!initial.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'the small list must not need a large reply');
 
     // つなぎ直し: 引き出しを閉じていれば、最後に見ていた会話だけを読み直し、一覧は小さく頼み直す
@@ -566,10 +570,14 @@ async function run() {
       await go(`#pleiad/chats/${ids.longChat}`);
       await page.locator('#thread').getByText(longChatText(LONG_CHAT_MESSAGES - 1), { exact: true }).waitFor();
       await waitReply(scene, 'loadSession', row => row.args?.sessionId === ids.longChat);
+      await page.waitForTimeout(500); // wait: settle the transition from the thread and include follow-up reads
     });
     const loads = chat.requests.filter(row => row.name === 'loadSession' && row.args?.sessionId === ids.longChat);
     assert.equal(loads.length, 1, 'one chat load');
     assert.ok(loads[0].args.tail <= FIRST_SCREEN, `chat first load asked for ${loads[0].args.tail} messages`);
+    const chatView = await page.evaluate(visible, selectors);
+    assert.ok(chatView.chat.some(row => row.text.includes(longChatText(LONG_CHAT_MESSAGES - 1))), 'remote chat: latest row not visible');
+    checkVolume('remote chat', 'open', chatView, null, chat);
     const chatRaw = [...chat.events.map(row => row.raw), ...chat.requests.map(row => row.reply?.raw ?? '')];
     for (let index = 0; index < LONG_CHAT_MESSAGES - FIRST_SCREEN; index++) {
       assert.ok(chatRaw.every(frame => !frame.includes(`"${longChatText(index)}"`)), `hidden chat message ${index} delivered`);
@@ -577,7 +585,7 @@ async function run() {
     assert.deepEqual(chat.requests.filter(row => row.name === 'watchSession' && row.args?.threadId), [], 'a thread subscription was opened for the chat');
     assert.deepEqual(chat.reads.filter(row => ids.includes(row.sessionId)), [], 'host opened an unrelated transcript');
 
-    // 広い画面（脇の一覧が初めから見える）で開き直す: 一覧は最初から全部を頼むが、脇に出ない行（親が一覧にある委譲された子・孫）は送らない
+    // 広い画面（脇の一覧が初めから見える）で開き直す: 脇に出ない行（親が一覧にある委譲された子・孫）は送らない
     const widePage = await browser.newPage({ viewport: { width: 1350, height: 900 }, locale: 'en' });
     await widePage.addInitScript(() => {
       // 大きい返事（/bulk/）は WS の外で届くので、本文をここで控える（画面の動きは変えない）
@@ -605,10 +613,9 @@ async function run() {
       .flatMap(data => (Array.isArray(data) ? data : data?.rows) ?? []);
     // 大きさは比べず、記録だけ出す（直す前との比べは PR に書く）
     console.log(`remote visible history: wide start sent ${sentRows.length} list rows (${wideLists.reduce((sum, row) => sum + (row.reply?.bytes ?? 0), 0)} bytes over WS, ${bulkBodies.reduce((sum, text) => sum + Buffer.byteLength(text), 0)} bytes over /bulk/)`);
-    assert.ok(wideLists.length >= 1 && wideLists.every(row => !('window' in (row.args ?? {}))), `the wide screen must ask for the whole list: ${JSON.stringify(wideLists.map(row => row.args))}`);
-    assert.ok(wideLists.every(row => row.args?.listed === true), `the wide screen must ask only for the listed rows: ${JSON.stringify(wideLists.map(row => row.args))}`);
+    const listScene = { requests: [{ name: 'listSessions', reply: { data: sentRows, bytes: Buffer.byteLength(JSON.stringify(sentRows)) } }], events: [] };
+    checkVolume('remote wide', 'open', await widePage.evaluate(visible, selectors), null, listScene);
     const sentIds = new Set(sentRows.map(row => row.id));
-    assert.ok([ids[0], ids[1], ids.longChat, ...ids.archive].every(id => sentIds.has(id)), `the listed rows must all be sent (${sentIds.size} sent)`);
     const hiddenSent = [...ids.slice(2), grand.sessionId].filter(id => sentIds.has(id));
     assert.deepEqual(hiddenSent, [], `delegated children that the list does not show were sent (${hiddenSent.length} of ${ids.length - 1})`);
     assert.ok(await widePage.locator('#groups .row', { hasText: 'Fixture parent' }).first().isVisible(), 'the parent row is listed');

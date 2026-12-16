@@ -296,6 +296,7 @@ export const sessionOps = [
 
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'One session and its metadata' },
     id: 'sessions.get',
     summary: 'agent:ops.sessions.get.summary',
     risk: 'read',
@@ -344,6 +345,7 @@ export const sessionOps = [
   // 画面の引用カード専用。発言 1 件の全文と、その発言に付いた提示（visualize・画像・HTML）を返す。bot・CLI には出さない（本文は sessions.read）
   defineOp({
     whenStopped: 'wake',
+    paging: { fixed: 'One message and its embedded attachments' },
     id: 'sessions.messageBody',
     summary: 'agent:ops.sessions.messageBody.summary',
     risk: 'read',
@@ -420,6 +422,7 @@ export const sessionOps = [
   // 会話の「子にも許可」のホスト。この会話の AI が、ほかの PC（ホスト）へ子を任せてよい範囲。まだ決めていない会話は一覧の制限なし（hosts: null）
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Host routing settings for one session' },
     id: 'sessions.childHosts',
     summary: 'agent:ops.sessions.childHosts.summary',
     risk: 'read',
