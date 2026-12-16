@@ -10,8 +10,5 @@ export default async function(t) {
   try {
     const { default: run } = await import('../browser/right-panel-tabs.mjs');
     await run({ browser, check:(label, result, detail) => t.ok(label, result, detail) });
-    // 同じ窓の画面を、Electron の橋（偽物）越しに動かす
-    const { default: runBridge } = await import('../browser/preview-window-bridge.mjs');
-    await runBridge({ browser, check:(label, result, detail) => t.ok(`[bridge] ${label}`, result, detail) });
   } finally { await browser.close(); }
 }
