@@ -15,9 +15,9 @@ const reloginKey = 'pleiad.plus.relogin';
 const windowMs = 60_000;
 
 /**
- * @typedef {'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'mismatch' | 'sso' | 'denied'} EntranceKind
- * @typedef {{ kind: EntranceKind, back?: boolean, plans?: string, logout?: () => Promise<void>, login?: () => Promise<void> }} EntranceScreen
- *   契約が必要な画面には plans と logout を渡す。back は「アプリに戻る」のリンク。login が投げたら「ログインを開始できませんでした。」
+ * @typedef {'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'ended' | 'seatLimit' | 'failed' | 'workspaceMissing' | 'mismatch' | 'sso' | 'denied'} EntranceKind
+ * @typedef {{ kind: EntranceKind, back?: boolean, plans?: string, logout?: () => Promise<void>, login?: () => Promise<void>, open?: () => void }} EntranceScreen
+ *   契約が必要な画面には plans と logout を渡す。back は「アプリに戻る」のリンク。login が投げたら「ログインを開始できませんでした。」。open は workspaceMissing の「自分のワークスペースを開く」
  */
 
 /**
@@ -77,8 +77,21 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
     return wait();
   }
 
+  /** URL の ?workspace=（古い名前の ?tenant= も）を外して開き直す。保存してあるいつものワークスペースで開く */
+  function openOwnWorkspace() {
+    const url = new URL(location.href);
+    url.searchParams.delete('workspace');
+    url.searchParams.delete('tenant');
+    location.assign(url.href);
+  }
+
   function failure(error) {
     if (error.status === 403 && ['not_plus', 'account_disabled'].includes(error.reason)) return screen('inviteOnly');
+    // URL のワークスペースがこのアカウントに無い。ログインし直しても同じなので、ログインのボタンは出さない（別のワークスペースへは勝手に移らない）
+    if (error.status === 403 && error.reason === 'workspace_not_found') {
+      present({ kind: 'workspaceMissing', open: openOwnWorkspace });
+      return wait();
+    }
     // 組織の席が無い（サーバーのメッセージが seat_limit）
     if (error.message === 'seat_limit' || error.reason === 'seat_limit') return screen('seatLimit');
     return screen('failed');

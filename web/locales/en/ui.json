@@ -6685,6 +6685,9 @@
     "mismatch": "Sign in with the account you use in the desktop app.",
     "sso": "Sign in with your organization's authentication.",
     "denied": "You can't open this setting. Check your account and workspace permissions.",
+    "workspaceMissing": "You're not in this workspace",
+    "workspaceMissingHint": "To open it, ask the workspace's administrator to invite you.",
+    "openOwn": "Open my workspace",
     "back": "Back to the app"
   }
 ,
