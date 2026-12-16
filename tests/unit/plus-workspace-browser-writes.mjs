@@ -51,6 +51,11 @@ async function sharedTests(t) {
   const inUse = failureOf(Object.assign(new Error('property_used_in_formula'), { code: 'conflict', status: 409 }));
   t.ok('列の種類を変えられない 409（property_conversion・property_used_in_*）は、理由（message）を残した CONFLICT（画面がその文を出す）',
     conversion.code === 'CONFLICT' && conversion.message === 'property_conversion' && inUse.code === 'CONFLICT' && inUse.message === 'property_used_in_formula');
+  const hasChildren = failureOf(Object.assign(new Error('page_has_children'), { code: 'conflict', status: 409 }));
+  t.ok('先にごみ箱へ入れた子が残る親の完全な削除（409 page_has_children）は、理由（message）を残した CONFLICT',
+    hasChildren.code === 'CONFLICT' && hasChildren.message === 'page_has_children'
+    && failureOf(Object.assign(new Error('conflict'), { code: 'conflict', status: 409, body: { message: 'page_has_children' } })).message === 'page_has_children'
+    && failureOf(Object.assign(new Error('page_has_children'), { code: 'conflict', status: 400 })).message !== 'page_has_children');
   t.ok('削除予定の印は deleteAt の文字列だけで決める（空・無し・日付以外は削除予定ではない）',
     scheduledForDeletion({ deleteAt: '2026-12-29T00:00:00.000Z' }) && !scheduledForDeletion({ deleteAt: '' })
     && !scheduledForDeletion({}) && !scheduledForDeletion(undefined) && !scheduledForDeletion({ deleteAt: 1 }));
@@ -202,6 +207,20 @@ async function browserTests(t, legacyWorkspaceData) {
       && !fake.withStore(store => store.listPages({ all: true })).some(item => item.id === childId));
     const restored = await personal.run('restorePage', { deletionId: deletion.deletionId });
     t.ok('元に戻す（restorePage）で Plus のページが戻る', restored.pageIds.includes(childId) && restored.page.id === childId && page(childId).title === '子');
+
+    // 完全に削除: 先にごみ箱へ入れた子が残る親は、Plus が 409 conflict（message page_has_children）で断る。理由（message）を画面まで残す
+    const parentDeletion = await personal.run('deletePage', { id: childId, ifRevision: page(childId).revision });
+    for (const body of [{ version: 1, code: 'conflict', message: 'page_has_children' }, { error: { code: 'conflict', message: 'page_has_children' } }]) {
+      fake.state.failOn = { operation: 'purgeTrash', status: 409, body };
+      const refused = await failure(personal.run('purgeTrash', { deletionId: parentDeletion.deletionId }));
+      t.ok(`purgeTrash の 409 page_has_children（${'error' in body ? '{error:{code,message}}' : '最上位の code・message'}）は、message を残した CONFLICT で画面まで届く`,
+        refused?.code === 'CONFLICT' && refused.status === 409 && refused.message === 'page_has_children');
+    }
+    fake.state.failOn = { operation: 'purgeTrash', status: 409, body: { version: 1, code: 'conflict', message: 'other_reason' } };
+    const otherRefusal = await failure(personal.run('purgeTrash', { deletionId: parentDeletion.deletionId }));
+    t.ok('ほかの 409 は今までどおり、理由を持たない CONFLICT', otherRefusal?.code === 'CONFLICT' && otherRefusal.message !== 'page_has_children');
+    t.ok('断られた間、完全に削除は通っていない（ごみ箱の項目が残る）', fake.withStore(store => store.listTrash().some(item => item.deletionId === parentDeletion.deletionId)));
+    await personal.run('restorePage', { deletionId: parentDeletion.deletionId });
 
     // データベース: 名前を聞かずに作り、行を足す
     const databaseId = randomUUID();

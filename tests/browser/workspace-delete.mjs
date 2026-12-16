@@ -207,6 +207,45 @@ try {
       await goto(`#pleiad/pages/${fixture.weekly}`);
       await titleIs('週次の振り返り');
 
+      // 3d. 子を先にゴミ箱へ入れ、後で親を入れた状態で親を「完全に削除」すると、Plus は 409（page_has_children）で断る。
+      //     画面は汎用の失敗ではなく、理由と次にすることを出す。断られた間は項目が残り、子・親の順に戻せる
+      await goto(`#pleiad/pages/${fixture.child}`);      // 子の行が一覧に見えるよう、親を開いた状態にする
+      await titleIs('議事録');
+      await showList();
+      const trashRow = async name => {
+        if (width !== 360) await row(name).click({ button: 'right' });
+        else await row(name).getByRole('button', { name: `${name}の操作` }).click();
+        await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+        await gone(name);
+      };
+      await trashRow('議事録');
+      await trashRow('公開準備');
+      await goto(`#pleiad/pages/${fixture.weekly}`);
+      await titleIs('週次の振り返り');
+      await showList();
+      const trashToggle = list().getByRole('button', { name: 'ゴミ箱' });
+      if (await trashToggle.getAttribute('aria-expanded') === 'true') await trashToggle.click();   // 開いたままの一覧は読み直されないので、いったん閉じて開き直す
+      await trashToggle.click();
+      const trashNamed = name => list().locator('.wp-trash-item').filter({ has: page.locator('.wp-trash-name > span', { hasText: new RegExp(`^${name}$`) }) });
+      const parentTrash = trashNamed('公開準備');
+      await parentTrash.waitFor();
+      await trashNamed('議事録').waitFor();
+      plus.state.failOn = { operation: 'purgeTrash', status: 409, body: { version: 1, code: 'conflict', message: 'page_has_children' } };
+      await parentTrash.getByRole('button', { name: '完全に削除' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '完全に削除' }).click();
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent
+        === 'このページの下に、先にゴミ箱に入れたページがあります。そちらを先に元に戻すか、完全に削除してください。');
+      assert.equal(plus.state.failOn, null);
+      await shot('delete-purge-refused');
+      await parentTrash.waitFor();                    // 断られた間は、項目はごみ箱に残る
+      await parentTrash.getByRole('button', { name: '元に戻す' }).click();
+      await parentTrash.waitFor({ state: 'detached' });
+      const childTrash = trashNamed('議事録');
+      await childTrash.getByRole('button', { name: '元に戻す' }).click();
+      await childTrash.waitFor({ state: 'detached' });
+      await goto(`#pleiad/pages/${fixture.top}`);
+      await titleIs('公開準備');
+
       // 3a. ページを探す窓: Ctrl+K で開き、打って Enter で開き、Esc で閉じたら元の場所に戻る
       await hideList();
       await page.keyboard.press('Control+K');

@@ -8,7 +8,7 @@ import { Icon } from '../Icon';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { moveTarget, pageName, type Page, type Place, type TrashEntry } from '../model';
 import { copyPageLink } from '../page-link';
-import type { Notice } from '../delete-page';
+import { purgeFailureText, type Notice } from '../delete-page';
 import { retryable, type PagesStore } from '../pages-store';
 import { withPlace } from '../workspace-client';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
@@ -416,7 +416,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
         const entry = purging;
         setPurging(null);
         void store.purgeTrash(entry).then(() => setTrash(current => current?.filter(item => item.deletionId !== entry.deletionId) ?? null))
-          .catch(() => notify?.(t('workspacePages.actions.failed')));
+          .catch(error => notify?.(purgeFailureText(error)));
       }} />}
     {moving && <MoveDialog store={store} pages={moving.pages} to={moving.to} openPlan={entrance?.billing}
       onClose={() => setMoving(null)} onOpen={id => open([id])} />}

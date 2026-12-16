@@ -111,6 +111,30 @@ test('the trash list reads the deleted pages and restores one from its row', asy
   await waitFor(() => expect(screen.queryByText('古いメモ')).toBeNull());
 });
 
+test.each([
+  ['Plus refuses a parent whose earlier-trashed children are still in the trash: the sentence says why and what to do next',
+    Object.assign(new Error('page_has_children'), { code: 'CONFLICT', status: 409 }), 'workspacePages.pages.purgeHasChildren'],
+  ['any other refusal keeps the general sentence',
+    Object.assign(new Error('other_reason'), { code: 'CONFLICT', status: 409 }), 'workspacePages.actions.failed'],
+])('permanent delete from the trash list: %s', async (_name, refusal, text) => {
+  const { store, request } = host();
+  const notify = vi.fn();
+  const answer = request.getMockImplementation()!;
+  request.mockImplementation(async (operation: string, input: Record<string, unknown> = {}) => {
+    if (operation === 'purgeTrash') throw refusal;
+    return answer(operation, input);
+  });
+  render(<PageTree store={store} path={[]} open={() => {}} onDelete={() => {}} notify={notify} />);
+  await act(async () => { await store.loadTree(); });
+  fireEvent.click(screen.getByRole('button', { name: 'workspacePages.trash.title' }));
+  const entry = (await screen.findByText('古いメモ')).closest('.wp-trash-item') as HTMLElement;
+  fireEvent.click(within(entry).getByRole('button', { name: 'workspacePages.actions.deletePermanently' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.actions.deletePermanently' }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith(text));
+  expect(screen.getByText('古いメモ')).toBeTruthy();
+});
+
 test('when the organization trash cannot be read, the PC list stays and only that place gets one line', async () => {
   const { store, request } = host();
   request.mockImplementation(async (operation: string, input: Record<string, unknown> = {}) => {

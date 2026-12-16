@@ -68,6 +68,8 @@ export function samePath(a, b) {
 }
 
 const TOAST_MS = 4000;
+/** この字数を超える文は 1 行に切らず折り返して出す（理由と次にすることまで読める） */
+const LONG_TOAST = 30;
 // いま出している知らせが消えるまでの時間（notify の ms で変える。次の notify は既定の 4 秒に戻る）
 let toastMs = TOAST_MS;
 // toastHover はポインターが載っている間、toastFocus はフォーカスが中にある間。toastBack はフォーカスが入る前に居た所
@@ -138,6 +140,7 @@ export function notify(text, action = null, { ms = TOAST_MS, onClose = null } = 
   box.querySelector('.file-toast-text').textContent = text;
   box.querySelector('.file-toast-action')?.remove();
   box.classList.remove('has-action');
+  box.classList.toggle('long', String(text).length > LONG_TOAST);
   if (action && typeof action.label === 'string' && typeof action.onClick === 'function') {
     const act = el('button', 'btn file-toast-action');
     act.type = 'button';

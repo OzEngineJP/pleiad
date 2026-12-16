@@ -64,6 +64,15 @@ export const isPropertyConflict = error => error?.status === 409
   && /^property_(conversion|used_in_formula|used_in_view|name)\b/.test(String(error.message ?? ''));
 
 /**
+ * Plus は、先にごみ箱に入れた子のページが残っている親のページの「完全に削除」を、409 の conflict（message は page_has_children）で断る。
+ * message は {error:{code,message}} の形なら error.message に、最上位に code・message を置く形なら error.body.message にだけ入る。
+ * 画面がその理由を出せるよう、中継はこの message を残す
+ */
+export const PAGE_HAS_CHILDREN = 'page_has_children';
+export const isPageHasChildren = error => error?.status === 409
+  && [error.message, error.body?.message, error.body?.error?.message].includes(PAGE_HAS_CHILDREN);
+
+/**
  * ページの共有で Plus が操作を断った理由（共有できなくなる引き継ぎの停止・期限切れの公開の再発行・見えない子を含む公開の再発行）。
  * 409/403 の message にだけ入る（code は conflict/forbidden のまま）ので、画面がその理由を出せるよう、中継はこの message を残す
  */
@@ -86,6 +95,7 @@ export function failureOf(error) {
   if (isFormulaError(code)) return new WorkspaceRelayError(code, String(error.message || code));
   if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
   if (isPropertyConflict(error)) return new WorkspaceRelayError('CONFLICT', String(error.message));
+  if (isPageHasChildren(error)) return new WorkspaceRelayError('CONFLICT', PAGE_HAS_CHILDREN);
   if (sharingReason(error)) return new WorkspaceRelayError(codeForStatus(error.status), error.message);
   if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
     { quota: error.quota, detail: storageLimitDetail(error) });

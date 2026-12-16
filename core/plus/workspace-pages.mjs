@@ -16,7 +16,7 @@ import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
 import { conversationWorkspaceOfTenant, createWorkspaceSelection } from './workspace-selection.mjs';
 import { ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
-  isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, sharingReason, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+  isPropertyConflict, isPageHasChildren, PAGE_HAS_CHILDREN, pagesCapabilities, passthrough, codeForStatus, sharingReason, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -43,6 +43,7 @@ export function relayErrorOf(error) {
       return new WorkspaceRelayError(named, named, { quota: named === 'QUOTA_EXCEEDED' ? error.body.quota : undefined });
     }
     if (isPropertyConflict(error)) return new WorkspaceRelayError('CONFLICT', error.message);
+    if (isPageHasChildren(error)) return new WorkspaceRelayError('CONFLICT', PAGE_HAS_CHILDREN);
     const shared = sharingReason(error);
     if (shared) return new WorkspaceRelayError(codeForStatus(error.status), shared);
     if (error.code === 'not_plus' || error.code === 'account_disabled') return new WorkspaceRelayError('FORBIDDEN', error.code);

@@ -6356,6 +6356,7 @@
       "deleteFailed": "Could not delete the page",
       "confirmPermanentDelete": "Delete this page? This cannot be undone.",
       "restoreFailed": "Could not restore the page",
+      "purgeHasChildren": "There are pages under this page that were put in the trash earlier. Restore them or delete them permanently first.",
       "readOnly": "This organization is scheduled for deletion and is read-only. Changes can't be saved.",
       "scheduledNote": "This organization will be deleted on {{date}}, so it is read-only."
     },
