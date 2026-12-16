@@ -32,7 +32,9 @@ export function createScrollFollow(log, { canFollow = () => true, atBottom = () 
       scan();
       const wasAway = lastHeight - log.scrollTop - log.clientHeight;
       lastHeight = log.scrollHeight;
-      if (canFollow() && wasAway >= 0 && wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
+      // scrollTop は小数、scrollHeight・clientHeight は整数なので、末尾に居ても wasAway は -0.5 などになりうる。
+      // 書き込む側の 1px 未満を見ない判定に合わせ、-1px までは末尾に居たものとして扱う。
+      if (canFollow() && wasAway >= -1 && wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
     });
     scan();
   }
