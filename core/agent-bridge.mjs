@@ -1,5 +1,6 @@
 import { claimToken } from './mcp-token.mjs';
 import { agentT } from './i18n.mjs';
+import { withElapsed } from './execution-budget.mjs';
 import { DEFAULT_KINDS } from './delegation-routing.mjs';
 import { DEFAULT_AGENT_IDS } from './backends/agents.mjs';
 import { resolveLegacyToolName } from './legacy-names.mjs';
@@ -89,12 +90,12 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
   return {
     // locale は接続した会話の言語。橋は会話ごとに開くので、instructions・ツールの説明・エラーはその会話の言語で返す。
     // token は開き直す口の値（省略なら新しく作る。形が違う・使用中なら投げる）
-    open({ origin, owner, locale, token: fixed }) {
+    open({ origin, owner, locale, token: fixed, elapsed = null }) {
       // ツールの定義（説明と引数）は、開いたときの backend・ホスト・kind・自動選択の ON / OFF のまま会話のあいだ変えない。
       // 途中で変わると、プロンプトのキャッシュと Opus 5.5 の前のターンの思考が無効になる。変わったことは liveTargets（ホストと kind）と
       // instructions（自動選択）の差から、server が次の発言の末尾の知らせとして渡す（core/prompt-freeze.mjs）
       const frozen = { backends: [...backends()], hosts: hosts().map(h => ({ ...h })), kinds: kinds().map(k => ({ ...k })), routing: routing() };
-      const token = claimToken(bindings, fixed); bindings.set(token, { owner, locale, frozen });
+      const token = claimToken(bindings, fixed); bindings.set(token, { owner, locale, frozen, elapsed });
       return { url: origin + AGENTS_MCP_PATH, headers: { Authorization: `Bearer ${token}` },
         // instructions は今の設定の文。会話の間の固定は server が文の単位で行う（変わったときだけ知らせる）
         get instructions() { return agentInstructions(locale, frozen.backends, routing()); },
@@ -137,6 +138,8 @@ export function createAgentBridge({ call, hosts = () => [], backends = () => DEF
           const data = await call(await owner(), definition.name, args, { locale });
           result = { content: [{ type: 'text', text: JSON.stringify(data) }] };
         } catch (e) { result = { isError: true, content: [{ type: 'text', text: String(e.message ?? e) }] }; }
+        // 実行の予算（core/execution-budget.mjs）: 結果の末尾に経過の 1 行（JSON の本文とは別の text）
+        result = withElapsed(result, binding.elapsed?.() ?? null);
       } else return reply(200, { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
       reply(200, { jsonrpc: '2.0', id: m.id, result });
     },
