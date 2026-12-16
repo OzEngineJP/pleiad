@@ -13,7 +13,7 @@ concurrency:
   group: ios-testflight
   cancel-in-progress: false
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 jobs:
   integration:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -31,7 +31,7 @@ jobs:
     if: needs.test.result == 'success' && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == github.sha
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
     environment: release
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 40
     # 上げたコミットに ios-v* のタグを付けて push する（次のリリースノートの基点）
     permissions:
@@ -63,7 +63,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       # android-release.yml の「Decide version」と同じ決め方（tests/unit/ios-testflight-workflow.mjs が突き合わせる）
