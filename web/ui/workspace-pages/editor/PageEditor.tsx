@@ -22,7 +22,7 @@ import { placeIcon, placeName } from '../tree/PlaceDialogs';
 import type { DatabasePageOptions } from '../database/row-route';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
-import { EditableText, fieldFor, locate, offsets, restore, type TextField, type Highlight, type InputChange } from './EditableText';
+import { EditableText, fieldFor, locate, offsets, restore, rewriteField, type TextField, type Highlight, type InputChange } from './EditableText';
 import { emptyListItemExit } from './list-exit';
 import { createHistory, fit, formatUndo, invert, textChange, type Direction, type Entry, type Op, type TextOp } from './history';
 import { PeerAvatars, PeerCarets, ownCursor } from './Presence';
@@ -451,7 +451,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         // a child page only opens and a page link goes where the caret was, so neither replaces the empty paragraph; a database turns it into the table in place
         && !['childPage', 'pageLink'].includes(choice)) replace = field.blockId;
       else {
-        field.element.textContent = next;
+        rewriteField(field.element, next);
         void store.writeText(id, field, next);
         const change = textChange(field, value, next);
         if (change) removed.push(change);
@@ -505,7 +505,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const value = field.element.textContent ?? '';
     const at = menu.from;
     const next = value.slice(0, at) + title + ' ' + value.slice(menu.to);
-    field.element.textContent = next;
+    rewriteField(field.element, next);
     const markEdit: Edit = { blockId: field.blockId, path: field.path, segment: field.segment,
       type: 'format', at, length: title.length, mark: 'page', attrs: { pageId } };
     void store.writeText(id, field, next).then(() => store.edit(id, () => [markEdit]));
@@ -560,7 +560,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const text = '@' + name;
     const next = value.slice(0, menu.from) + text + ' ' + value.slice(menu.to);
     const at = menu.from;
-    field.element.textContent = next;
+    rewriteField(field.element, next);
     void store.writeText(id, field, next);
     const markEdit: Edit = { blockId: field.blockId, path: field.path, segment: field.segment,
       type: 'format', at, length: text.length, mark: 'mention', attrs: { name } };
@@ -626,7 +626,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const position = range?.rangeCount ? offsets(field.element, range.getRangeAt(0)) : { from: value.length, to: value.length };
     const prefix = value.slice(0, position.from);
     const suffix = value.slice(position.to);
-    field.element.textContent = prefix;
+    rewriteField(field.element, prefix);
     void store.writeText(id, field, prefix);
     const split = textChange(field, value, prefix);
     const next = type === 'checklistItem' ? { ...paragraph(suffix), type, attrs: { checked: false } }

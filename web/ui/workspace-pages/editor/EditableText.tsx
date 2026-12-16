@@ -104,6 +104,18 @@ function paint(field: HTMLElement, parts: Block[], highlights: Highlight[]) {
   field.append(fragment);
 }
 
+const REWRITTEN = 'wp-rewritten';
+
+/**
+ * The editor takes a field's text out of the typing itself (a command's "/h" removed, a page reference put in, a line split).
+ * The field must go on showing that text until the page catches up with it: the page's answer to the earlier typing, arriving
+ * after this, is older than what the field shows and must not be painted back over it (the removed "/h" would come back).
+ */
+export function rewriteField(element: HTMLElement, value: string) {
+  element.textContent = value;
+  element.dispatchEvent(new CustomEvent<string>(REWRITTEN, { detail: value }));
+}
+
 /** Where a caret at `position` in `before` ends up once the field shows `after` (others' edits move it, not jump it). */
 function follow(before: string, after: string, position: number) {
   const { at, remove, insert } = textSplice(before, after);
@@ -166,6 +178,16 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     repaint(element, parts, highlights);
     painting.current = signature;
   }, [signature, text, parts, highlights, live]);
+  useLayoutEffect(() => {
+    const element = node.current!;
+    // the same agreement as a field the handler rewrote while the input was handled (changed): the field now agrees with that text
+    const rewritten = (event: Event) => {
+      shown.current = draft.current = previous.current = (event as CustomEvent<string>).detail;
+      painting.current = null;
+    };
+    element.addEventListener(REWRITTEN, rewritten);
+    return () => element.removeEventListener(REWRITTEN, rewritten);
+  }, []);
   useLayoutEffect(() => {
     if (!focus || !node.current) return;
     node.current.focus();
