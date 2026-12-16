@@ -1,0 +1,18 @@
+{
+  "about": "tests/lint-instruction-text.mjs の基準。「言語/範囲/種類:語」ごとの件数。増やせない（増やすなら同じ PR でこの表を直して差分に出す）。減ったら node tests/lint-instruction-text.mjs --update-baseline で下げる",
+  "total": 17,
+  "counts": {
+    "en/common/emphasis:ALL": 1,
+    "en/common/emphasis:ONE": 3,
+    "ja/antigravity/emphasis:必ず": 2,
+    "ja/claude/emphasis:必ず": 1,
+    "ja/codex/emphasis:必ず": 1,
+    "ja/common/emphasis:ALL": 1,
+    "ja/common/emphasis:ONE": 3,
+    "ja/devin/emphasis:必ず": 1,
+    "ja/grok/emphasis:必ず": 1,
+    "ja/opencode/emphasis:必ず": 1,
+    "ja/pleiad-agent/emphasis:必ず": 1,
+    "ja/shared/emphasis:必ず": 1
+  }
+}
