@@ -167,6 +167,8 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const routeQuery = () => sent.some(m => m.command === 'invoke' && m.args.op === 'sessions.get' && m.args.args.sessionId === child);
   for (let i = 0; i < 50 && !routeQuery(); i++) await page.waitForTimeout(100);
   check(routeQuery(), 'child notification checks its route while the list is held');
+  check(sent.some(m => m.command === 'listSessions' && m.args.keep?.includes(child)),
+    'the first list includes the notified child even before the host router knows it');
   await page.waitForTimeout(400);
   check(!sent.some(m => m.command === 'loadSession' && m.args.sessionId === child && m.args.watch),
     'the child notification never loads the child in the main conversation');

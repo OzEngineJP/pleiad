@@ -9,6 +9,12 @@ export const name = 'session-list-delta';
 export const title = '画面の一覧: 行を細くし、差分で送って同じ一覧に組み立てる。大きい返事は WS の外に 1 回だけ置く';
 
 export default async function (t) {
+  const pages = createListDeltas(), client = createSessionListSync(), connection = {};
+  const start = pages.reply(connection, [{ id: 'a' }]);
+  client.apply(start);
+  const more = pages.reply(connection, [{ id: 'a', title: 'changed' }, { id: 'b' }], { since: start.seq });
+  assert.deepEqual(client.apply(more).map(r => r.id), ['a', 'b']);
+  t.ok('末尾のページを足すときは並びを再送しない', more.append && !more.order);
   // ---- 行を細くする
   const routing = { mode: 'auto', kind: 'code', difficulty: 'hard', target: { backend: 'codex', model: 'gpt-5.5-codex', account: 'a', effort: 'high' },
     judge: { model: 'd1', ms: 400 }, skipped: [{ backend: 'claude', reason: 'quota_full' }], targetWindows: [{ label: '5 時間', used: 0.3 }] };

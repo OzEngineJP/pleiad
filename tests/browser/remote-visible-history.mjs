@@ -26,8 +26,9 @@ import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { writeAgentTasks, writeConversationIndex, writeSessions } from '../lib/data-store.mjs';
 
+const measureLists = process.argv.includes('--lists');
 const large = process.argv[1]?.endsWith('visible-pages.mjs');
-const ARCHIVE_COUNT = large ? 400 : 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
+const ARCHIVE_COUNT = large || measureLists ? 400 : 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
 
 // Native children (subagents) of the delegated fixtures. The first line of the first message is the row
 // heading the list may read; the second line is body text that must never reach the screen.
@@ -80,7 +81,7 @@ async function seedLongChat(data, cwd, id = randomUUID()) {
 }
 
 async function seed(data, cwd) {
-  const ids = Array.from({ length: large ? 302 : CHILD_LIST_PAGE + 3 }, () => randomUUID());
+  const ids = Array.from({ length: large || measureLists ? 302 : CHILD_LIST_PAGE + 3 }, () => randomUUID());
   const now = Date.now(), at = new Date(now).toISOString();
   const sessions = {}, conversations = {}, tasks = {}, natives = {};
   await fs.mkdir(path.join(data, 'conversations'), { recursive: true });
@@ -287,6 +288,63 @@ function expectNoFullTree(scene) {
   assert.deepEqual(full.map(row => row.args), [], 'the whole child tree was read');
 }
 
+const waitReply = async (scene, name, matches = () => true) => {
+  // Wait for the command to complete before checking the full scene.
+  await assertEventually(() => scene.requests.some(row => row.name === name && matches(row) && row.reply?.ok),
+    () => `expected an acknowledged ${name} (sent: ${scene.requests.map(row => row.name).join(', ') || 'none'})`);
+};
+
+async function checkLists(browser, viewport, url, ids, log) {
+  const page = await browser.newPage({ viewport, locale: 'en' });
+  const capture = await record(page, log);
+  const narrow = viewport.width < 500;
+  const calls = (scene, name) => scene.requests.filter(row => row.name === name);
+  const start = await capture.scope(async scene => {
+    await page.goto(url + '#pleiad/chats/' + ids[0]);
+    await page.locator('#workEntryButton').waitFor({ timeout: 12000 });
+    await waitReply(scene, 'listSessions');
+    await page.locator('#prompt').focus();
+    await pause(600); // wait: catch accidental focus prefetch
+  });
+  assert.equal(calls(start, 'sessions.sentMessages').length, 0);
+  const counts = scene => calls(scene, 'agentTasks').flatMap(row => row.reply?.data?.groups ?? []).reduce((n, g) => n + g.rows.length, 0);
+  assert.equal(counts(start), 0);
+  assert.ok(calls(start, 'agentTasks').some(row => row.reply?.data?.groups?.[0]?.ended === 300));
+  const tabs = start.events.filter(row => JSON.parse(row.raw).event?.type === 'tab:info');
+  assert.ok(tabs.length <= 1);
+  const history = await capture.scope(async scene => {
+    await page.locator('#prompt').press('ArrowUp');
+    await waitReply(scene, 'sessions.sentMessages');
+  });
+  const sent = calls(history, 'sessions.sentMessages');
+  assert.deepEqual(sent.map(row => row.args.limit), [1]);
+  await page.locator('#prompt').press('Escape');
+  const work = await capture.scope(async scene => {
+    await page.locator('#workEntryButton').click();
+    await page.locator('#workList [data-key]').first().waitFor();
+    await waitReply(scene, 'sessions.subagentPage');
+    if (!narrow) await page.locator('#workBody').getByText(bodyText(2), { exact: true }).waitFor();
+  });
+  const details = calls(work, 'agentTasks').reduce((n, row) => n + (row.args.taskIds?.length ?? 0), 0);
+  assert.ok(counts(work) > 0 && counts(work) <= CHILD_LIST_PAGE && details === 0);
+  await page.keyboard.press('Escape');
+  await page.locator('#workDialog').waitFor({ state: 'hidden' });
+  const opened = narrow ? await capture.scope(async scene => {
+    await page.locator('#openSidebar').evaluate(element => element.click());
+    await waitReply(scene, 'listSessions');
+  }) : start;
+  const lists = scene => calls(scene, 'listSessions').map(row => row.reply?.data?.rows?.length);
+  console.log(JSON.stringify({ viewport, tabs: tabs.length, focus: 0, up: sent[0].reply.data.items.length,
+    closed: counts(start), opened: counts(work), details, initial: lists(start), list: lists(opened) }));
+  assert.ok(lists(opened).reduce((sum, n) => sum + n, 0) <= (narrow ? 15 : 16));
+  const scroll = await capture.scope(async scene => {
+    await page.locator('#groups').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await waitReply(scene, 'listSessions', row => Boolean(row.args.cursor));
+  });
+  assert.ok(lists(scroll).every(n => n <= 18));
+  await page.close();
+}
+
 async function run() {
   const scratch = await fs.mkdtemp(path.join(tmpdir(), 'pleiad-visible-history-'));
   const data = path.join(scratch, 'host'), cwd = path.join(scratch, 'work'), home = path.join(scratch, 'home');
@@ -320,6 +378,12 @@ async function run() {
     await client.cmd('remotePairingApprove', { id: request.request.id });
     const proxy = await device.open((await pairing).hostId);
     browser = await chromium.launch();
+    if (measureLists) {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        await checkLists(browser, viewport, proxy.url, ids, log);
+      }
+      return;
+    }
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en' });
     const capture = await record(page, log);
     const dialog = page.locator('#workDialog');
@@ -329,11 +393,6 @@ async function run() {
     const pressChild = index => rows.getByText(`Fixture child ${index}`, { exact: true }).click();
     const waitList = () => rows.first().waitFor({ state: 'visible' });
     const waitBody = index => detail.getByText(bodyText(index), { exact: true }).waitFor();
-    const waitReply = async (scene, name, matches = () => true) => {
-      // Wait for the command to complete before checking the full scene.
-      await assertEventually(() => scene.requests.some(row => row.name === name && matches(row) && row.reply?.ok),
-        () => `expected an acknowledged ${name} (sent: ${scene.requests.map(row => row.name).join(', ') || 'none'})`);
-    };
     await page.addInitScript(gateScript);
     await page.addInitScript(() => {
       // 再接続を起こして終わりを待つための印（接続を握る・ready を数える）。画面の動きは変えない
@@ -384,6 +443,7 @@ async function run() {
     });
     expectVisibleHistory(listOpen, ids, [0]);
     expectNoArchiveContent(listOpen);
+    assert.ok(listCalls(listOpen).some(row => row.args?.paged && row.args.window <= 18), 'opening the list must ask for one page');
     assert.ok(!initial.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'the small list must not need a large reply');
 
     // つなぎ直し: 引き出しを閉じていれば、最後に見ていた会話だけを読み直し、一覧は小さく頼み直す
@@ -613,9 +673,11 @@ async function run() {
       .flatMap(data => (Array.isArray(data) ? data : data?.rows) ?? []);
     // 大きさは比べず、記録だけ出す（直す前との比べは PR に書く）
     console.log(`remote visible history: wide start sent ${sentRows.length} list rows (${wideLists.reduce((sum, row) => sum + (row.reply?.bytes ?? 0), 0)} bytes over WS, ${bulkBodies.reduce((sum, text) => sum + Buffer.byteLength(text), 0)} bytes over /bulk/)`);
+    assert.ok(wideLists.length >= 1 && wideLists.every(row => row.args?.paged && row.args.window <= 24), `the wide screen must ask for a page: ${JSON.stringify(wideLists.map(row => row.args))}`);
+    const sentIds = new Set(sentRows.map(row => row.id));
+    assert.ok([ids[0], ids[1], ids.longChat, ids.archive[0]].every(id => sentIds.has(id)) && sentRows.length <= 24, `only visible rows should be sent (${sentIds.size} sent)`);
     const listScene = { requests: [{ name: 'listSessions', reply: { data: sentRows, bytes: Buffer.byteLength(JSON.stringify(sentRows)) } }], events: [] };
     checkVolume('remote wide', 'open', await widePage.evaluate(visible, selectors), null, listScene);
-    const sentIds = new Set(sentRows.map(row => row.id));
     const hiddenSent = [...ids.slice(2), grand.sessionId].filter(id => sentIds.has(id));
     assert.deepEqual(hiddenSent, [], `delegated children that the list does not show were sent (${hiddenSent.length} of ${ids.length - 1})`);
     assert.ok(await widePage.locator('#groups .row', { hasText: 'Fixture parent' }).first().isVisible(), 'the parent row is listed');

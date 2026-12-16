@@ -81,8 +81,9 @@ export function createConversationRequests(request) {
     listMessages: sessionId => request('listMessages', { sessionId }),
     loadSession: sessionId => request('loadSession', { sessionId }),
     messageAction: (sessionId, messageId, action) => request('messageAction', { sessionId, messageId, action }),
-    sentMessages: ({ sessionId, shell } = {}) => request('invoke', { op: 'sessions.sentMessages', args: {
+    sentMessages: ({ sessionId, shell, limit, offset } = {}) => request('invoke', { op: 'sessions.sentMessages', args: {
       ...(sessionId ? { sessionId } : {}), ...(shell ? { shell: true } : {}),
+      ...(Number.isInteger(limit) ? { limit } : {}), ...(Number.isInteger(offset) ? { offset } : {}),
     } }),
     sendMessage: (args, options) => request('sendMessage', args, options),
     accept: args => requestConversationMessage(request, args),
