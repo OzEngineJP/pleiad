@@ -139,7 +139,8 @@ export function createSidebar(host, getTabs) {
   async function extend(answer, first = false, force = false) {
     const after = answer?.next;
     if (after == null || (first && after) || answer.paging) return;
-    const limit = pageLimit() || (force ? 2 : 0);
+    const size = pageLimit() || (force ? 2 : 0);
+    const limit = after ? Math.ceil(size / 3) : size;
     if (!limit) return;
     answer.paging = true;
     try {
@@ -161,6 +162,8 @@ export function createSidebar(host, getTabs) {
   async function updateChannel(at, channelId) {
     const answer = answersByHost.get(at);
     if (!answer?.channels || !channelId) return;
+    // 未読もメンションもない行は、既読になっても表示が変わらない。
+    if (answer.attention?.byChannel && !answer.attention.byChannel[channelId]) return;
     const page = await readChannels(at, { channelId }).catch(() => null);
     if (disposed || answersByHost.get(at) !== answer || !page?.channels) return;
     const row = page.channels.find(c => c.id === channelId);
@@ -168,7 +171,8 @@ export function createSidebar(host, getTabs) {
     const totals = answer.attention;
     if (row && !row.archivedAt && totals?.byChannel) {
       const [unread, mentions, threads] = totals.byChannel[channelId] ?? [0, 0, 0];
-      totals.byChannel[channelId] = [row.unread, row.mentions, row.unreadThreads];
+      if (row.unread || row.mentions) totals.byChannel[channelId] = [row.unread, row.mentions, row.unreadThreads];
+      else delete totals.byChannel[channelId];
       totals[row.home ? 'home' : row.kind] += row.unread - unread;
       totals.mentions += row.mentions - mentions;
       if (row.kind === 'dm') totals.dmUnread[channelId] = row.unread;
@@ -263,8 +267,9 @@ export function createSidebar(host, getTabs) {
       // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
       // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
       const claim = isOwnHost(h.id) || currentWorkspaceReady() ? workspaceClaim() : null;
+      const limit = pageLimit();
       const [c, b, st, rn, direct] = await withTimeout(Promise.all([
-        readChannels(h.id, { sidebar: true, limit: pageLimit() }),
+        readChannels(h.id, { sidebar: true, ...(limit ? { limit } : { summaryOnly: true }) }),
         invokeAt(h.id, 'bots.list', {}).catch(error => {
           if (error?.code === 'bots-unavailable') return { unavailable: true };
           if (error?.code === 'SESSION_NOT_FOUND') return null;

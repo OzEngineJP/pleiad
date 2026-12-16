@@ -2013,7 +2013,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function paintMode(on) {
     if (!on) setSearchResults?.([], "");
     // Channels のタブを見ていても、語がある間は結果の一覧（この #groups）を出す（web/channels-side.css）
+    const leavingSearch = !on && root.classList.contains("flat");
     document.documentElement.classList.toggle("side-searching", on);
+    if (leavingSearch && face === 'channels') moreChannels?.(true);
     root.setAttribute("role", on ? "listbox" : "tree");
     root.setAttribute("aria-label", on ? t("sidebar.search.results") : t("sidebar.list"));
     root.classList.toggle("flat", on);
@@ -2431,7 +2433,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (face === "chats") onShown?.();
     },
     get face() { return face; },
-    channelHeight() { return face === 'channels' && isVisible() ? root.clientHeight : 0; },
+    channelHeight() { return face === 'channels' && !searchBox.value.trim() && isVisible() ? root.clientHeight : 0; },
     onMoreChannels(fn) { moreChannels = fn; return () => { moreChannels = null; }; },
     /**
      * ほかのホストの会話の行を、ホスト別に差し替える（null・空で消す。web/remote-session-lists.mjs が渡す）。

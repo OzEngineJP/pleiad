@@ -679,17 +679,19 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const replies = all.filter((p) => p.threadId === threadId);
         const { page, nextBefore, nextAfter } = postWindow(replies, max,
           { before, after, around: around === threadId ? replies[0]?.id : around });
-        const thread = (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
         // 返信（answerTo）の引用の材料: 元の投稿が読み込んだ範囲より前にあっても、投稿者・書き出し・消えたかを描けるように返す。
         // キーは元の投稿の id（同じ投稿を指す返信が何件あっても 1 つ）
         const targets = new Set(page.map((p) => p.answerTo).filter(Boolean));
         const originals = new Map([root, ...replies].filter((p) => targets.has(p.id)).map((p) => [p.id, p]));
         const quotes = Object.fromEntries([...targets].map((id) => [id, quoteInfoOf(id, originals.get(id))]));
+        // 続きのページでは、初回に渡した親・状態・分岐を送り直さない。
+        if (before || after) return { posts: clone(page), threads: [], summaries: {}, nextBefore, nextAfter, quotes };
+        const thread = (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
         const titleBots = await bots();
         const shownThread = { ...thread, autoTitle: autoTitle(root, titleBots) };
         // 中断の確認に必要な派生先だけを返す。ほかのスレッドの題や状態は不要。
         const derived = [];
-        if (!before && !after) {
+        {
           const children = new Map();
           for (const th of await threadStore.list(channelId)) {
             if (th.origin?.channelId !== channelId) continue;
@@ -705,7 +707,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           }
         }
         const branches = await branchSummaryOf({ channelId, all, root, titleBots });
-        return { posts: clone([...(!before && !after ? [root] : []), ...page]), threads: [shownThread], summaries: {}, nextBefore, nextAfter, derived, quotes, branches };
+        return { posts: clone([root, ...page]), threads: [shownThread], summaries: {}, nextBefore, nextAfter, derived, quotes, branches };
       }
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
@@ -742,8 +744,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
      */
     // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
     // everyRoot: 返信も状態も無い根の投稿も載せる（ボードは流れの投稿をすべてカードにする。channelId と使う）
+    // includeArchived: false でアーカイブ（statusId 'archive'）のスレッドを件数で切る前に除く。totals も除いた後の数。省けば従来どおり含める
     // uid: オーナー以外の人（第 2 段 A4）。行の unread をその人の既読で決める（無ければオーナーの既読）
-    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, offset = 0, rootIds, homeOnly, everyRoot = false, uid } = {}, { visible } = {}) {
+    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, offset = 0, rootIds, homeOnly, everyRoot = false, includeArchived = true, uid } = {}, { visible } = {}) {
       if (channelId) await need(channelId);
       const selected = rootIds && new Set(rootIds.slice(0, LIMITS.readMax));
       const person = otherPerson(uid);
@@ -779,6 +782,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           if (selected && !selected.has(root.id)) continue;
           if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
           const th = byKey.get(`${channel.id}\n${root.id}`) ?? null;
+          if (!includeArchived && statusful && th?.statusId === ARCHIVE_STATUS) continue;
           const r = replies.get(root.id);
           // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
           const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
@@ -809,7 +813,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         totals[channel.id] = rows.length;
         threads.push(...(selected ? rows : rows.slice(offset, offset + per)));
       }
-      return { threads, totals };
+      const nextOffset = !selected && Object.values(totals).some(n => n > offset + per) ? offset + per : null;
+      return { threads, totals, nextOffset };
     },
 
     /** スレッドの題を付ける・外す（空にすると根の投稿の最初の行に戻る）。根の投稿は変えない */

@@ -1646,7 +1646,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "25c7d85c859a"
+      "input": "a66ea2b69e45"
     },
     {
       "id": "channels.markRead",
@@ -1801,7 +1801,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "7feebef592f8"
+      "input": "bdefc67501fc"
     },
     {
       "id": "channels.resend",
@@ -1973,7 +1973,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "62e958fe060b"
+      "input": "cb8602741d91"
     },
     {
       "id": "channels.update",

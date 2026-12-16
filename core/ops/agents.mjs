@@ -17,6 +17,7 @@ const choiceOf = ([id, v]) => ({ id, label: String(v?.label ?? id), ...(v?.note 
 export const agentOps = [
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Supported backend implementations' },
     id: 'agents.list',
     summary: 'agent:ops.agents.list.summary',
     risk: 'read',
@@ -53,6 +54,7 @@ export const agentOps = [
 
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Available permission modes for a backend' },
     id: 'agents.modes',
     summary: 'agent:ops.agents.modes.summary',
     risk: 'read',
@@ -69,6 +71,7 @@ export const agentOps = [
 
   defineOp({
     whenStopped: 'unavailable',
+    paging: { fixed: 'Supported effort levels for a model' },
     id: 'agents.efforts',
     summary: 'agent:ops.agents.efforts.summary',
     risk: 'read',

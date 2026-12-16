@@ -13,7 +13,8 @@ import { baseName } from './path-names.mjs';
  * @param {object} o
  * @param {() => { id: string, name?: string }} o.localHost 手元のホスト
  * @param {() => Record<string, { name?: string, online?: boolean }> | null} [o.remoteHosts] 委譲でつないでいるホスト
- * @param {() => readonly object[] | null} [o.plusHosts] Plus のホストの一覧（ブラウザーだけ）
+ * @param {() => readonly object[] | null} [o.plusHosts] Plus のホストの一覧
+ * @param {boolean} [o.browser] ブラウザー版では一覧から PC に接続を頼める
  * @param {{ hostConnection: (hostId: string) => any, hostStateIfOpen?: (hostId: string) => string | undefined, hasTransport?: (hostId: string) => boolean }} o.connections
  * @param {() => string} [o.ownHostId] 手元のホストの実 ID（別ホストと childHosts をやり取りするとき、自分の ID を除く・足すのに使う）
  * @param {(hostId: string) => boolean} [o.canOpen] そのホストをメインとして開けるか。既定は手元と、口が ready（または起こせる cloud-stopped）のホスト
@@ -35,6 +36,7 @@ export function createWorkspacePlace({
   ownHostId = () => '',
   remoteHosts = () => null,
   plusHosts = () => null,
+  browser = false,
   connections,
   canOpen,
   mainFixed = () => false,
@@ -51,6 +53,7 @@ export function createWorkspacePlace({
 }) {
   /** 新しい会話（まだ ID が無い間）の選択。getDraftChildHosts が渡されればそちら（state.draft）を正本にする */
   let draftChosenMain = null;
+  let pendingMain = null;
   let draftChildHosts = [];
   const readDraftChildren = () => {
     const raw = getDraftChildHosts ? getDraftChildHosts() : draftChildHosts;
@@ -142,6 +145,7 @@ export function createWorkspacePlace({
     const connection = connections.hostConnection(hostId);
     connection.onState?.(() => {
       const sid = syncSession();
+      if (pendingMain?.id === key) advanceSelection(connection);
       const entry = sid ? entries.get(sid) : null;
       if (entry?.needsRefresh && key === mainId(sid) && connection.capabilities !== null) {
         entry.needsRefresh = false;
@@ -164,6 +168,12 @@ export function createWorkspacePlace({
     return false;
   };
   const openable = canOpen ?? defaultCanOpen;
+  // 既定のメインには接続前の PC を使わない。人が選ぶ一覧でだけ接続を始められるようにする。
+  function onlinePc(id) {
+    return browser && hasTransport(id) && plusHosts()?.some(host => host.id === id && host.kind === 'pc'
+      && !host.updateRequired && (host.status === 'ready' || host.status === 'online'));
+  }
+  const selectable = canOpen ?? (id => openable(id) || onlinePc(id));
 
   // すでに張ってある口の状態を優先。メインに選んだホストと手元は必ず口を見る
   const stateOf = (hostId, main = mainId()) => {
@@ -177,6 +187,7 @@ export function createWorkspacePlace({
   function syncSession() {
     const sid = sessionId() || '';
     if (sid === activeSid) return sid;
+    pendingMain = null;
     const prev = activeSid;
     activeSid = sid;
     if (prev) {
@@ -220,8 +231,8 @@ export function createWorkspacePlace({
   /** 新しい会話で、組織につないだホストが 1 つも無い（チップは「ホストを選ぶ」、送れない） */
   const unsetFor = (sid) => !sid && Boolean(workspace()) && draftMain() === null;
 
-  function hosts(main = mainId()) {
-    return workspaceHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen: openable,
+  function hosts(main = mainId(), canOpen = openable) {
+    return workspaceHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen,
       workspace: workspace() });
   }
 
@@ -306,7 +317,7 @@ export function createWorkspacePlace({
     const sid = syncSession();
     const mainRaw = mainId(sid);
     watchHost(mainRaw);
-    const list = hosts(mainRaw);
+    const list = hosts(mainRaw, selectable);
     // 組織では手元の行が無いこともあるので ID で引く
     const local = localHost().id;
     const main = isLocalId(mainRaw) ? local : mainRaw;
@@ -397,11 +408,39 @@ export function createWorkspacePlace({
     return Boolean(workspace()) && !hosts(localHost().id).some(item => item.id === (isLocalId(id) ? localHost().id : id));
   }
 
+  function advanceSelection(connection) {
+    const { id, workspaceId } = pendingMain;
+    if (workspaceId !== workspace()?.id || mainFixed() || outsideWorkspace(id) || !onlinePc(id)) {
+      pendingMain = null;
+      return;
+    }
+    if (connection.state === 'connecting') return;
+    if (connection.state === 'approval-required') {
+      // 承認待ちも同じ状態で届く。選択 1 回につき依頼は 1 回まで。
+      if (!pendingMain.asked) {
+        pendingMain.asked = true;
+        connection.approve();
+      }
+      return;
+    }
+    pendingMain = null;
+    if (connection.state === 'ready') selectMain(id);
+  }
+
   function selectMain(nextMainId) {
     if (outsideWorkspace(nextMainId)) return;
     // 会話が始まったあとはメインのホストを変えない（一覧でも押せない。ほかの道から来ても断る）
     if (mainFixed()) return;
     const sid = syncSession();
+    if (pendingMain?.id === nextMainId) return;
+    pendingMain = null;
+    if (!canOpen && !openable(nextMainId) && onlinePc(nextMainId)) {
+      watchHost(nextMainId);
+      pendingMain = { id: nextMainId, workspaceId: workspace()?.id, asked: false };
+      advanceSelection(connections.hostConnection(nextMainId));
+      repaint();
+      return;
+    }
     const from = mainId(sid);
     if (getCwd()) lastFolder.set(from, getCwd());
     watchHost(nextMainId);
@@ -432,6 +471,7 @@ export function createWorkspacePlace({
    */
   function presetDraftMain(hostId) {
     if (syncSession()) return;
+    pendingMain = null;
     draftChosenMain = !hostId || isLocalId(hostId) || outsideWorkspace(hostId) ? null : hostId;
     if (draftChosenMain) watchHost(draftChosenMain);
     repaint();

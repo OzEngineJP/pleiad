@@ -34,7 +34,7 @@ import { notify } from '../file-actions.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates, viewSides } from './channel-people.mjs';
-import { findPost, flashPost, pageSize } from './post-navigation.mjs';
+import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
 import { announce } from '../message-actions.mjs';
 import { penGlyph, saveTail } from '../resend-band.mjs';
 import { removePost, watchRemovals, maskPending, shownRows } from './post-removal.mjs';
@@ -520,7 +520,7 @@ export function createFeed(host) {
     }
   }
 
-  function loadOlder(newer = false, limit = pageSize(log, false)) {
+  function loadOlder(newer = false, limit = scrollPageSize(log, false)) {
     if (S.loadingOlder) return S.loadingOlder;
     if (archivePostChanges || !(newer ? S.nextAfter : S.nextBefore) || !S.ready) return;
     const loading = readOlder(newer, limit);
@@ -710,8 +710,7 @@ export function createFeed(host) {
       const prev = S.rows;
       S.rows = new Map(cards && !offset ? [] : prev);
       for (const r of got?.threads ?? []) if (r.channelId === S.id) S.rows.set(r.threadId, r);
-      const end = offset + (got?.threads?.length ?? 0);
-      boardNext = cards && end > offset && end < got.totals?.[S.id] ? end : null;
+      boardNext = cards ? got.nextOffset : null;
       pendingThreads = pendingThreads.filter((p) => !landed(p));
       // 目次は返信の数・状態・動いている bot の最新の読み。出来事を取りこぼした・順が前後した分は、ここで正す
       const crossed = new Set();

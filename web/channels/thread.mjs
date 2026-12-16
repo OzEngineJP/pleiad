@@ -54,7 +54,7 @@ import { resultText } from '../render.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
-import { findPost, flashPost, pageSize } from './post-navigation.mjs';
+import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
 import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, postNoticeParts } from './agent-run.mjs';
 import { pickThreadContextTarget, createThreadContextStore } from './thread-context.mjs';
 import { agentLogo } from '../side.mjs';
@@ -1277,7 +1277,7 @@ export function createThread(host) {
     if (loading) void loading.then(() => { if (S.nextBefore !== cursor) requestAnimationFrame(fillFirstScreen); });
   }
 
-  function loadOlder(newer = false, limit = pageSize(log, true)) {
+  function loadOlder(newer = false, limit = scrollPageSize(log, true)) {
     if (S.loadingOlder) return S.loadingOlder;
     if (!(newer ? S.nextAfter : S.nextBefore) || !S.ready) return;
     const loading = readOlder(newer, limit);

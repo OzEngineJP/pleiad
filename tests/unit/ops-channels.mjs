@@ -102,7 +102,7 @@ export default async function (t) {
       && !('unread' in nameOnly.channels[0]) && !nameOnly.attention);
     const expired = (await run(HUMAN, 'channels.list', { after: 'missing', limit: 1 })).result;
     t.ok('消えた境界で先頭へ戻らない', expired.channels.length === 0 && expired.next === null);
-    const compact = (await run(HUMAN, 'channels.list', { sidebar: true, limit: 0 })).result;
+    const compact = (await run(HUMAN, 'channels.list', { sidebar: true, summaryOnly: true })).result;
     t.ok('一覧を閉じても未読の返信があるスレッドを数える', compact.channels.length === 0 && compact.attention.unreadThreads > 0);
     const matches = (await run(HUMAN, 'channels.list', { query: 'AI-MADE', choices: true, limit: 1 })).result;
     t.ok('一覧の外の名前も検索できる', matches.channels.length === 1 && matches.channels[0].id === aiMade.result.id);

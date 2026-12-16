@@ -289,18 +289,19 @@ export const channelOps = [
     whenStopped: 'read',
     id: 'channels.list', summary: D('list', 'summary'), risk: 'read',
     input: z.object({
-      limit: z.number().int().min(0).max(LIMITS.readMax).optional(),
-      after: z.string().min(1).optional(),
-      channelId: z.string().min(1).optional(),
-      query: z.string().max(200).optional(),
-      choices: z.boolean().optional(),
-      metadataOnly: z.boolean().optional(),
-      sidebar: z.boolean().optional(),
+      limit: z.number().int().min(1).max(LIMITS.readMax).optional().describe(D('list', 'limit')),
+      summaryOnly: z.boolean().optional().describe(D('list', 'summaryOnly')),
+      after: z.string().min(1).optional().describe(D('list', 'after')),
+      channelId: z.string().min(1).optional().describe(D('list', 'channelId')),
+      query: z.string().max(200).optional().describe(D('list', 'query')),
+      choices: z.boolean().optional().describe(D('list', 'choices')),
+      metadataOnly: z.boolean().optional().describe(D('list', 'metadataOnly')),
+      sidebar: z.boolean().optional().describe(D('list', 'sidebar')),
     }),
     output: z.object({ channels: z.array(z.unknown()), next: z.string().nullable().optional(), attention: z.unknown().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
     // メンバーの画面（ctx.actorUid）は、その人の既読と @ で未読を数える（第 2 段 A4。オーナーは今までどおり）
-    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar, query, choices, metadataOnly } = {}) => {
+    handler: async (ctx, { limit = LIMITS.readMax, after, channelId, sidebar, summaryOnly, query, choices, metadataOnly } = {}) => {
       const visible = channelFilter(ctx);
       const uid = viewerUid(ctx);
       const channels = await ctx.channels.list({ uid, channelId, metadataOnly: metadataOnly || choices });
@@ -323,7 +324,7 @@ export const channelOps = [
       if (sidebar) rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
       const start = after ? rows.findIndex(c => c.id === after) + 1 : 0;
       if (after && !start) return { channels: [], next: null, attention };
-      if (sidebar && !limit) return { channels: rows.filter(c => c.home), next: rows.some(c => !c.home) ? '' : null, attention };
+      if (sidebar && summaryOnly) return { channels: rows.filter(c => c.home), next: rows.some(c => !c.home) ? '' : null, attention };
       const page = rows.slice(start, start + limit);
       const channelsPage = choices ? page.map(({ id, kind, name, members, botId, home, archivedAt, lastPostAt, purpose }) =>
         ({ id, kind, name, members, botId, home, archivedAt, lastPostAt, purpose })) : page;
@@ -347,8 +348,8 @@ export const channelOps = [
     input: z.object({
       channelId: channelId('read'),
       threadId: z.string().min(1).optional().describe(D('read', 'threadId')),
-      around: z.string().min(1).optional(),
-      after: z.string().min(1).optional(),
+      around: z.string().min(1).optional().describe(D('read', 'around')),
+      after: z.string().min(1).optional().describe(D('read', 'after')),
       before: z.string().min(1).optional().describe(D('read', 'before')),
       limit: z.number().int().min(1).max(LIMITS.readMax).optional().describe(D('read', 'limit')),
       channelFeed: z.boolean().optional().describe(D('read', 'channelFeed')),
@@ -370,12 +371,13 @@ export const channelOps = [
     input: z.object({
       channelId: z.string().min(1).optional().describe(D('threads', 'channelId')),
       perChannel: z.number().int().min(1).max(THREADS_PER_CHANNEL_MAX).optional().describe(D('threads', 'perChannel')),
-      offset: z.number().int().nonnegative().optional(),
-      rootIds: z.array(z.string().min(1)).max(LIMITS.readMax).optional(),
-      homeOnly: z.boolean().optional(),
+      offset: z.number().int().nonnegative().optional().describe(D('threads', 'offset')),
+      rootIds: z.array(z.string().min(1)).max(LIMITS.readMax).optional().describe(D('threads', 'rootIds')),
+      homeOnly: z.boolean().optional().describe(D('threads', 'homeOnly')),
       everyRoot: z.boolean().optional().describe(D('threads', 'everyRoot')),
+      includeArchived: z.boolean().optional().describe(D('threads', 'includeArchived')),
     }),
-    output: z.object({ threads: z.array(z.unknown()), totals: z.record(z.string(), z.number().int()) }),
+    output: z.object({ threads: z.array(z.unknown()), nextOffset: z.number().int().nullable(), totals: z.record(z.string(), z.number().int()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'threads'] } },
     handler: (ctx, args) => run(ctx, () => {
       const uid = viewerUid(ctx);
@@ -538,6 +540,7 @@ export const channelOps = [
     // エージェントに渡した原文（Chats の「エージェントに渡した原文を見る」と同じ）: スレッドの各 bot の会話の履歴から、
     // その投稿を運んだ発言を、包み（<pleiad-channel post="P">・<pleiad-channel-thread>）を分ける前の生の本文で返す。人だけ（画面の道具）
     whenStopped: 'wake',
+    paging: { fixed: 'Delivery status of a single post' },
     id: 'channels.deliveries', summary: D('deliveries', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('deliveries'), postId: postId('deliveries') }),
     output: z.object({ deliveries: z.array(z.object({ botId: z.string(), sessionId: z.string(), at: z.string().nullable(), heard: z.boolean(), text: z.string() })) }),
@@ -735,6 +738,7 @@ export const channelOps = [
 
   defineOp({
     whenStopped: 'background',
+    paging: { fixed: 'Recipients of a single proposed post' },
     id: 'channels.wakePreview', summary: D('wakePreview', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('wakePreview'), threadId: z.string().min(1).nullable().optional().describe(D('wakePreview', 'threadId')), text: z.string().max(LIMITS.text).describe(D('wakePreview', 'text')) }),
     output: z.object({ required: z.boolean(), botIds: z.array(z.string()) }),

@@ -1,8 +1,13 @@
 export function pageSize(log, reply = false, centered = false) {
   const height = log.clientHeight || Math.max(1, window.innerHeight - 180);
   const narrow = window.innerWidth < 600;
-  const row = reply ? (narrow ? 96 : 84) : (narrow ? 112 : 100);
+  const row = reply ? 84 : (narrow ? 124 : 100);
   return Math.min(100, Math.ceil(Math.max(1, height - 96) / row) + (centered ? 4 : 2));
+}
+
+// 端に近づいたときは、すでに表示中の分を除き、次のスクロールに備える。
+export function scrollPageSize(log, reply = false) {
+  return Math.min(4, Math.ceil(pageSize(log, reply) / 2));
 }
 
 // An old link needs one centered read regardless of its distance from the tail.
