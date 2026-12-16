@@ -145,7 +145,7 @@ class DelegationError extends Error {
  * @param deps.now           () => ms。時計（試験で偽物にする）
  * @param deps.childHostsOf  async (依頼元の会話) => hostId の配列 | null。「子にも許可」のホスト（孫の委譲は根の会話の一覧）。null は一覧の制限なし。既定は制限なし
  * @param deps.billingOf     async (依頼元の会話) => { workspaceId: string|null } | { unavailable: true } | null。依頼元の会話の AI の料金の払い先
- *                           （ホストの難しさの判定と、ホストに作る子の会話の作業場所に使う）。null は送らない（古い端末と同じ = ホストは個人に付ける）。
+ *                           （ホストの難しさの判定と、ホストに作る子の会話の作業場所に使う）。null は送らない（配線の既定。本番は必ず載せる。載せないとホスト（クラウド以外）は開始前に断る）。
  *                           読めない（例外）ときは unavailable を送る（個人へ寄せない）
  * @param deps.offlineMinutes       ホストがこの分数オフラインのままなら、走っている子のある依頼元へ知らせる（0 で知らせない）
  * @param deps.offlineRepeatMinutes  同じオフラインが続くとき、最初の通知からこの分数あけて、もう 1 回だけ知らせる

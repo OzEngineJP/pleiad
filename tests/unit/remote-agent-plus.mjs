@@ -19,6 +19,7 @@ import { createPlusConfig } from '../../core/plus/config.mjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { createIdTokenVerifier } from '../../core/plus/verify.mjs';
 import { createAgentPort } from '../../core/remote/agent-port.mjs';
+import { normalizeRequester } from '../../core/remote/agent-protocol.mjs';
 import { createPlusRelayAuthz } from '../lib/plus-relay-authz.mjs';
 import { plainCipher } from '../../core/secret-store.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
@@ -264,6 +265,8 @@ export default async function (t) {
       call?.deviceId === deviceId && call.args.task === 'echo:VIA_PLUS' && call.requester?.sessionId === sid, JSON.stringify(call ?? null).slice(0, 200));
     t.ok('依頼元の会話の払う先（個人の会話は workspaceId: null）が依頼に載る',
       JSON.stringify(call?.requester?.billing) === '{"workspaceId":null}', JSON.stringify(call?.requester ?? null).slice(0, 300));
+    t.ok('正式版の端末の依頼は、ホストが払う先の省略として断らない形（正規化しても billing が残る）で Plus 経由でも届く',
+      JSON.stringify(normalizeRequester(call?.requester)?.billing) === '{"workspaceId":null}', JSON.stringify(normalizeRequester(call?.requester) ?? null).slice(0, 300));
 
     // ---- 読む操作 remote.status（画面の remoteStatus と同じ）に、端末の側の AI の線の状態がホストごとに載る
     const rs = await ct.cmd('remoteStatus');
