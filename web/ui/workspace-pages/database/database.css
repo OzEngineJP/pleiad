@@ -193,6 +193,13 @@
 }
 .workspace-db-row-link[aria-current] { color: var(--ink-blue); /* allow-blue: 選択した行へのリンク */ }
 .workspace-db-cell .workspace-db-relation { display: inline-flex; gap: var(--sp-1); align-items: center; color: var(--ink-blue); }
+.workspace-db-link-cell { position: relative; isolation: isolate; }
+.workspace-db-link-cell > button { flex: 1 0 var(--sp-3); align-self: stretch; background: transparent; padding: 0; }
+.workspace-db-link-cell > button::before { content: ""; position: absolute; inset: 0; }
+.workspace-db-link-cell a { position: relative; z-index: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-db-relation a { display: inline-block; }
+.workspace-db-relation a + a { margin-inline-start: var(--sp-1); }
+.workspace-db-relation a .workspace-db-icon { vertical-align: middle; margin-inline-end: var(--sp-1); }
 .workspace-db-pills { display: inline-flex; gap: var(--sp-1); }
 .workspace-db-pill { border-radius: var(--r-pill); padding: 0 var(--sp-2); background: var(--surface-sel); }
 .workspace-db-pill:has(.workspace-db-option-icon, .workspace-db-dot) { display: inline-flex; align-items: center; gap: var(--sp-1); }
@@ -339,6 +346,8 @@
   from { opacity: .35; transform: translateX(var(--sp-4)); }
   to { opacity: 1; transform: none; }
 }
+/* main の外にあるサイドバーと幅変更のつまみが、全面表示した行のリンクを覆わないようにする */
+body > main:has(.workspace-db-detail[data-overlay]) { z-index: 10; }
 .workspace-db-detail[data-overlay] {
   position: fixed;
   inset: 0;

@@ -559,6 +559,7 @@ export function createPagesStore(base: WorkspaceClient) {
     receivePage(page);
     set(state => ({ docs: { ...state.docs, [id]: { ...page, blocks: [] } },
       creatingUnder: { ...state.creatingUnder, [id]: queueId }, focusTitle: id }));
+    const finishCreation = () => set(state => ({ creatingUnder: { ...state.creatingUnder, [id]: undefined } }));
     let created = false;
     let position: number | undefined;
     const saved = enqueue(queueId, async () => {
@@ -586,6 +587,8 @@ export function createPagesStore(base: WorkspaceClient) {
         }
         receivePage(made);
         created = true;
+        // The new database can load its view while the parent's updated body is still on the way.
+        if (database) finishCreation();
       }
       if (parentId && !database) {
         const parent = store.getState().docs[parentId] ?? await loadPage(parentId);
@@ -602,7 +605,7 @@ export function createPagesStore(base: WorkspaceClient) {
     creating.set(id, { page, saved, queueId });
     void saved.then(() => {
       creating.delete(id);
-      set(state => ({ creatingUnder: { ...state.creatingUnder, [id]: undefined } }));
+      if (!database) finishCreation();
     });
     return { id, saved };
   }

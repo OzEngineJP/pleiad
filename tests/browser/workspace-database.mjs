@@ -72,7 +72,7 @@ function seed(dir) {
         { type: 'insert', block: { type: 'paragraph', content: [{ type: 'text', text: body }] } },
       ] });
     }
-    return { page: root.id, block: blockId, linkPage: linked.id, linkBlock, database: database.id, table, status, date, relation, formula };
+    return { page: root.id, block: blockId, design: refs[0], linkPage: linked.id, linkBlock, database: database.id, table, status, date, relation, formula };
   } finally { store.close(); }
 }
 
@@ -174,6 +174,9 @@ try {
       await page.goto(url(theme));
       await row(page, first).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+      const checkRelation = async area => assert.equal(
+        await area.getByRole('link', { name: '設計', exact: true }).getAttribute('href'), '#pleiad/pages/' + fixture.design);
+      await checkRelation(page.getByRole('table'));
       await saveShot(page, `database-${viewport.width}-${theme}`);
       const title = page.getByRole('textbox', { name: 'データベース名', exact: true });
       assert.equal(await title.evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
@@ -184,6 +187,7 @@ try {
       await row(page, first).click();
       await page.getByRole('heading', { name: first, exact: true }).waitFor();
       await page.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
+      await checkRelation(page.locator('.workspace-db-detail'));
       if (viewport.width === 360) {
         const detail = dialog(page, first);
         assert.equal((await detail.boundingBox()).width, 360);
@@ -200,6 +204,7 @@ try {
       await button(page, '行を閉じる').waitFor({ state: 'detached' });
       await tab(page, 'ボード').click();
       const stage = page.getByRole('region', { name: '進行中', exact: true });
+      await checkRelation(stage);
       await button(stage, '「進行中」の操作').click();
       const menu = page.getByRole('menu', { name: '「進行中」の操作', exact: true });
       await menu.getByRole('menuitem', { name: 'アイコン', exact: true }).waitFor();

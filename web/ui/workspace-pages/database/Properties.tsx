@@ -1,3 +1,5 @@
+import { frameHash } from '../../../frame-routes.mjs';
+import { openExternalLink } from '../../../link-open.mjs';
 import { t } from '../../../i18n.mjs';
 import { useEffect, useId, useRef, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
@@ -53,6 +55,29 @@ export function Person({ id, name }: { id: string; name?: string }) {
 const OptionLabel = ({ option }: { option: Option }) =>
   <SelectLabel label={option.label} color={option.color ?? 'default'} icon={option.icon} />;
 
+function UrlLink({ url, label = url }: { url: string; label?: string }) {
+  return <a href={url} target="_blank" rel="noopener noreferrer" onClick={event => {
+    event.preventDefault();
+    openExternalLink(url);
+  }}>{label}</a>;
+}
+
+/** A link opens the value. The edit button covers the remaining space without containing the links. */
+export function PropertyCell({ property, cell, titles, compact, label, numeric, onEdit }: {
+  property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean;
+  label: string; numeric?: boolean; onEdit?: (button: HTMLButtonElement) => void;
+}) {
+  const link = property.kind === 'relation' || property.kind === 'url';
+  const value = <CellValue property={property} cell={cell} titles={titles} compact={compact} link={link} />;
+  if (!onEdit) return value;
+  if (link) return <span className="workspace-db-cell workspace-db-link-cell">
+    {value}
+    <DatabaseButton aria-label={label} onClick={event => onEdit(event.currentTarget)} />
+  </span>;
+  return <DatabaseButton className="workspace-db-cell" data-number={numeric || undefined} aria-label={label}
+    onClick={event => onEdit(event.currentTarget)}>{value}</DatabaseButton>;
+}
+
 export function CellValue({ property, cell, titles, compact, link = false }: {
   property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean; link?: boolean;
 }) {
@@ -74,9 +99,13 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
     {property.options.filter(option => Array.isArray(value) && value.includes(option.id))
       .map(option => <OptionLabel key={option.id} option={option} />)}
   </span>;
+  if (property.kind === 'relation' && link && Array.isArray(value)) return <span className="workspace-db-relation">
+    {value.filter(id => Object.hasOwn(titles, id)).map(id =>
+      <a key={id} href={frameHash({ area: 'pages', path: [id] })}><Icon name="relation" />{rowTitle(titles[id])}</a>)}
+  </span>;
   if (property.kind === 'relation') return <span className="workspace-db-relation"><Icon name="relation" />{text}</span>;
   if (property.kind === 'url' && link && /^https?:\/\/[^\s]+$/i.test(text)) {
-    return <a href={text} target="_blank" rel="noreferrer">{text}</a>;
+    return <UrlLink url={text} />;
   }
   if (property.kind === 'email' && link && /^[^\s@]+@[^\s@]+$/.test(text)) return <a href={'mailto:' + text}>{text}</a>;
   if (property.kind === 'phone' && link && /^[+\d][\d\s()+-]*$/.test(text)) return <a href={'tel:' + text.replace(/[\s()-]/g, '')}>{text}</a>;
@@ -618,7 +647,7 @@ export function CellEditor({ client, pageId, database, property, cell, titles, o
         : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus cell edit={edit} people={people}
           plusPeople={plusPerson ? memberQuery.data?.people ?? [] : undefined} />}
       {property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value) &&
-        <a href={value} target="_blank" rel="noreferrer">{t('workspacePages.actions.openUrl')}</a>}
+        <UrlLink url={value} label={t('workspacePages.actions.openUrl')} />}
       {property.kind !== 'boolean' && filled(cell?.value ?? null) && <DatabaseButton type="submit" formNoValidate className="workspace-db-clear"
         onClick={() => { clearing.current = true; }}>{t('workspacePages.properties.clearValue')}</DatabaseButton>}
     </EditorForm>}
