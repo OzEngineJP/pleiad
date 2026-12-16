@@ -38,7 +38,7 @@ async function run({ url = '/', outcome = signedIn, routes = {}, memory = new Ma
   };
   const send = async (path, init = {}) => {
     const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ path, method: init.method ?? 'GET', body });
+    calls.push({ path, method: init.method ?? 'GET', body, headers: init.headers });
     return (fixed[path.split('?')[0]] ?? (() => empty(404)))(body, path);
   };
   const plusBrowser = { async loadSession(options) { loads.push(options); if (outcome instanceof Error) throw outcome; return outcome; } };
@@ -65,6 +65,7 @@ export default async function (t) {
   assert.equal(passive.result, 'pending');
   assert.deepEqual(passive.screens.map(screen => screen.kind), ['loading']);
   assert.deepEqual(logins(passive), [{ passive: true, returnTo: '/' }]);
+  assert.deepEqual(passive.calls.find(call => call.path === '/session/login').headers, { 'Content-Type': 'application/json' });
   assert.deepEqual(passive.location.calls.replace, [loginUrl]);
   assert.deepEqual(passive.location.calls.assign, []);
   assert.equal(passive.memory.get(passiveKey), '1000000');
@@ -109,7 +110,8 @@ export default async function (t) {
   const hash = '#code=c-1&state=s-1';
   const settings = `/settings/billing?tenant=${tenant}`;
   const back = await run({ url: '/auth/browser/callback' + hash, outcome: fail(401), routes: { '/session/exchange': () => empty(204, { 'X-Pleiad-Return': settings }) } });
-  assert.deepEqual(back.calls, [{ path: '/session/exchange', method: 'POST', body: { code: 'c-1', state: 's-1' } }]);
+  assert.deepEqual(back.calls, [{ path: '/session/exchange', method: 'POST', body: { code: 'c-1', state: 's-1' },
+    headers: { 'Content-Type': 'application/json' } }]);
   assert.deepEqual(back.replaced, ['/auth/browser/callback']);
   assert.deepEqual(back.location.calls.replace, [origin + settings]);
   assert.deepEqual(back.loads, []);
@@ -257,7 +259,11 @@ export default async function (t) {
   const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
   let reloads = 0;
   let reply = () => json(401, { error: { code: 'unauthorized' } });
-  const send = async path => path === startup ? json(200, { release, api: { browser: 1 } }) : reply();
+  const sent = [];
+  const send = async (path, init = {}) => {
+    sent.push({ path, init });
+    return path === startup ? json(200, { release, api: { browser: 1 } }) : reply();
+  };
   const make = () => createPlusBrowserTransport(startup, { search: '' }, send, { reload: () => { reloads += 1; }, storage: () => storage });
   const quiet = await make().loadSession({ quiet: true }).then(() => null, error => error);
   assert.equal(quiet.status, 401);
@@ -275,7 +281,9 @@ export default async function (t) {
   const loaded = await make().loadSession({ quiet: true });
   assert.equal(loaded.tenant.id, tenant);
   assert.equal(loaded.account.csrf, 'x');
-  t.ok('失敗にサーバーの理由（reason）を載せ、起動の契約（manifest・account・tenant）は変えない', true);
+  const sessionInit = sent.filter(request => request.path === '/session').at(-1).init;
+  assert.equal('X-Pleiad-Personal-Access' in (sessionInit.headers ?? {}), false);
+  t.ok('失敗にサーバーの理由（reason）を載せ、起動の契約（manifest・account・tenant）は変えず、/session に互換の印を付けない', true);
 
   // 起動の順（v0.49.1-beta.2 の不具合）: 入口より先に、左の列のワークスペースの切り替えが client を読み、quiet でない loadSession を呼ぶ
   // （web/ui/entry.tsx の useWorkspaceClient → web/client-wire/frame.mjs の deletionScheduled）。入口の判定までは待たせる

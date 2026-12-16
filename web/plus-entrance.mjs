@@ -49,7 +49,7 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
 
   async function post(path, body) {
     const response = await send(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'X-Pleiad-Personal-Access': '1' }, body: JSON.stringify(body) });
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!response.ok) throw await failureOf(response);
     return response;
   }
