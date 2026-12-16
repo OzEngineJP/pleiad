@@ -19,7 +19,7 @@ import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { mountCommentTray as presentCommentTray } from './preview/CommentTray';
-import { commentsGet, commentsRemoveIds } from './preview/comments';
+import { commentsGet, commentsRemoveIds, commentsWatch } from './preview/comments';
 import { inkClearSent, inkSnapshot, type InkSnapshot } from './preview/ink';
 import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
@@ -1133,6 +1133,7 @@ export const previewComments = {
   /** 送る直前の写し（送れなかったときは残す。送っている間に足した分も残す） */
   snapshot: (scope: string): PreviewSent => ({ ids: new Set(commentsGet(scope).map(comment => comment.id)), ink: inkSnapshot(scope) }),
   clearSent: (scope: string, sent: PreviewSent) => { commentsRemoveIds(scope, sent.ids); inkClearSent(scope, sent.ink); },
+  watch: (listener: () => void) => commentsWatch(listener),
 };
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。
