@@ -216,6 +216,20 @@ test('指示: この PC の範囲では、この PC で変えた行だけに「�
   expect((await screen.findByRole('status')).textContent).toContain('context.scope.reverted');
 });
 
+test('指示: 本文に強調語や旧い名前があると入力欄の下に知らせを出し、普通の文では出さない（保存は止めない）', async () => {
+  band.current = ACCOUNT;
+  const { source } = makeSource({ plyInstructions: () => plyState, docMatrix: () => docGrid([]), setPlyInstructions: () => plyState });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText(plyState.items[0].name);
+  fireEvent.click(container.querySelector('.cx-add') as HTMLElement);
+  const form = await waitFor(() => container.querySelector('form.ply-form') as HTMLFormElement);
+  const body = form.querySelector('textarea') as HTMLTextAreaElement;
+  fireEvent.change(body, { target: { value: '普通に短く書く' } });
+  expect(container.textContent).not.toContain('context.ply.sheet.lint');
+  fireEvent.change(body, { target: { value: 'IMPORTANT: 必ず確認する' } });
+  expect(container.textContent).toContain('context.ply.sheet.lint');
+});
+
 test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom は畳みの中へ分ける（スイッチを持たない）', async () => {
   band.current = ACCOUNT;
   const state = { ...plyState, items: [

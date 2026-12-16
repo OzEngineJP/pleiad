@@ -30,6 +30,7 @@
     "lint:doc-refs": "node scripts/lint-doc-refs.mjs",
     "lint:workspace-key": "node scripts/lint-workspace-key.mjs",
     "lint:magic": "node tests/lint-magic-numbers.mjs",
+    "lint:instruction-text": "node tests/lint-instruction-text.mjs",
     "lint:motion": "node tests/lint-motion.mjs",
     "test:safe-storage": "electron tests/desktop/safe-storage-smoke.cjs",
     "test:identity-move": "node tests/desktop/identity-move.cjs",

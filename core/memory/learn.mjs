@@ -102,6 +102,18 @@ export const EPISODE_SCHEMA = Object.freeze({
 });
 /** 内部呼出しの種類ごとの返りの形 */
 const SCHEMA_OF = Object.freeze({ learner: LEARN_SCHEMA, episode: EPISODE_SCHEMA, sort: SORT_SCHEMA });
+
+/**
+ * 夜の整理に渡す指示（人の発言・既存の記憶・懸念の前の部分）。tierLeft は層を選び直せる残りの件数（0 なら層の文を出さない）。
+ * 指示と道具の写しの試験（tests/unit/instruction-snapshot.mjs）が同じ関数から取る
+ */
+export const nightlyHead = (tierLeft) => {
+  const tierRule = tierLeft > 0
+    ? `${agentT('en', 'prompts.learn.tiers', { left: tierLeft })}\n`
+    : '';
+  return `<pleiad-memory-learn>\n${agentT('en', 'prompts.learn.head', { max: CANDIDATES_PER_CALL })}\n` +
+    tierRule;
+};
 const MAX_TIMER = 2_147_483_647;
 const SETTINGS_POLL_MS = 60_000;
 /** 失敗した後に次を試すまでの間隔（15 分から倍に、6 時間まで）。失敗のたびにモデルを毎分呼ばないため */
@@ -1065,11 +1077,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const layers = [...new Set(items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).filter(Boolean))];
     // 記憶の層は bot ごとだけ。どの bot にも向けていない発言（ふつうの会話など）だけの束は、書き先が無いので AI を呼ばない
     if (!layers.length) return { changed: 0, retiered: 0 };
-    const tierRule = tierBudget.left > 0
-      ? `${agentT('en', 'prompts.learn.tiers', { left: tierBudget.left })}\n`
-      : '';
-    const head = `<pleiad-memory-learn>\n${agentT('en', 'prompts.learn.head', { max: CANDIDATES_PER_CALL })}\n` +
-      tierRule;
+    const head = nightlyHead(tierBudget.left);
     const statements = `Human statements: ${JSON.stringify(items.map((item, index) => ({ index, ...item, text: clip(item.text) })))}\n</pleiad-memory-learn>`;
     // 記憶の分は、指示と人の発言の分を引いた残り（12,000 トークンまで）。全件ではなく、選んだ分だけを渡す
     const concerns = (brain ? layers.flatMap((botId) => brain.loops(botId, 'open')
