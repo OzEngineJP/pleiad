@@ -51,6 +51,7 @@ type Drag =
 const NO_COMMENTS: HeadComments = { count:0, open:false, enabled:false };
 const DRAG_START = 4;
 const TOAST_TIME = 1800;
+const BLOB_RELEASE_TIME = 60_000;
 const COPIED_TIME = 1200;
 const SETTLE_TIME = 120;
 const WHEEL_ZOOM = .0025;
@@ -264,18 +265,23 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     link.download = name;
     link.click();
   };
+  // 描き直した PNG の保存。ダウンロードが始まるまで blob を持つ（保存の窓が開くのを待つ間も切れないように長めに）
   const saveImage = async () => {
     try {
       const { blob, ink } = await pictureBlob();
       const url = URL.createObjectURL(blob);
       download(url, snapshotName(file.name, file.kind === 'pdf' ? page : undefined, ink, t('preview.inkWord')));
-      setTimeout(() => URL.revokeObjectURL(url), TOAST_TIME);
+      setTimeout(() => URL.revokeObjectURL(url), BLOB_RELEASE_TIME);
       say(ink ? t('preview.toast.savedInk', { what }) : t('preview.toast.saved', { what }));
     } catch { say(t('preview.toast.failed')); }
   };
+  // 書き込みが無いときは元のファイルをそのまま保存する（PNG に描き直さない）。書き込みがあるときだけ描き直す
+  const keepsOriginal = !!host.download && visibleInk.length === 0;
   const saveFile = () => {
-    if (snapKind) { void saveImage(); return; }
-    if (host.download) download(host.download, file.name);
+    if (snapKind && !keepsOriginal) { void saveImage(); return; }
+    if (!host.download) return;
+    download(host.download, file.name);
+    say(t('preview.toast.saved', { what }));
   };
   const copyOriginal = async () => {
     try {
@@ -306,7 +312,7 @@ export function Preview({ file, where, scope, view: viewProp, onView, host, win,
     if (rows.length && !(rows.at(-1) as { sep?: boolean }).sep) rows.push({ sep:true });
     if (file.kind === 'svg' && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });
     if (snapKind) rows.push(
-      { label:t('preview.menu.saveImage'), hint:visibleInk.length ? t('preview.menu.withInk') : undefined, onClick:() => void saveImage() },
+      { label:t('preview.menu.saveImage'), hint:visibleInk.length ? t('preview.menu.withInk') : undefined, onClick:saveFile },
       ...(file.kind === 'image' ? [{ label:t('preview.menu.copyFile'), onClick:() => void copyOriginal() }] : []));
     if (file.path) rows.push({ label:t('files.menu.copyPath'), onClick:() => void copyText(file.path ?? '', t('preview.toast.pathCopied')) });
     if (!snapKind && host.download) rows.push({ label:t('files.menu.save'), hint:'Ctrl+S', onClick:saveFile });

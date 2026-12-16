@@ -29,6 +29,14 @@ export const reportPageState = state => {
   if (parent !== window) parent.postMessage({ type:'pleiad:page-state', state }, location.origin);
 };
 
+/** 画面の中で表示（プレビュー/原文）を切り替えた: この文書の URL に ?view= を残し、親（タブ・アドレスバー）にも知らせる */
+export const reportPageView = view => {
+  const url = new URL(location.href);
+  if (view === 'source') url.searchParams.set('view', 'source'); else url.searchParams.delete('view');
+  history.replaceState(history.state, '', url);
+  if (parent !== window) parent.postMessage({ type:'pleiad:page-view', view }, location.origin);
+};
+
 /** @param {string} name @param {Record<string,string> | string[][]} [params] @param {AbortSignal} [signal] */
 export async function api(name, params = {}, signal) {
   const q = new URLSearchParams(params);

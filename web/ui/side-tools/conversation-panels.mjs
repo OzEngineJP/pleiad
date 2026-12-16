@@ -6,6 +6,7 @@ import { mountConversationSideTools, createRoot, mountContextChanges, mountConte
 import { notify } from '../../file-actions.mjs';
 import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
+import { fileDownloadUrl } from '../../file-reference.mjs';
 import { hostMediaTarget, resolveHostMediaSrc } from '../../host-media.mjs';
 import { askText } from '../../worktree-ui.mjs';
 import { randomId, el } from '../../dom.mjs';
@@ -177,9 +178,15 @@ export function createConversationPanels(dependencies) {
     // 描いた <img> が blob の URL を持つときは、元の URL（data-host-src）から読み直す
     const media = { hostId: origin?.dataset?.mediaHost ?? scope?.hostId ?? channel?.hostId ?? null, sessionId };
     const source = origin?.dataset?.hostSrc ?? src;
-    // 保存・コピーはプレビューが描いた画像から作る（書き込みを含めた PNG・元の画像）。scope は書き込みの下書きの置き場
+    // 書き込みが無いときの保存は元の画像のまま（download）。書き込みがあるときだけプレビューが PNG に描き直す。
+    // scope は書き込みの下書きの置き場。ほかのホストの画像は、読み込んだ blob（shown）がそのまま元の画像になる
+    const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
+    const downloadOf = shown => {
+      if (/^(?:blob:|data:image\/)/.test(shown)) return shown;
+      return absolute && !hostMediaTarget(source, media) ? fileDownloadUrl(path, sessionId) : undefined;
+    };
     const show = shown => showImageLightbox({
-      src: shown, caption, path, origin, scope: sessionId ?? "",
+      src: shown, caption, path, origin, scope: sessionId ?? "", download: downloadOf(shown),
       openPreview: () => panels.openFile({ path, line: null }, origin),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
       reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,

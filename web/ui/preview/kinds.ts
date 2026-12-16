@@ -3,8 +3,8 @@
 
 export type PvKind = 'image' | 'svg' | 'video' | 'html' | 'md' | 'mermaid' | 'code' | 'pdf' | 'csv' | 'json' | 'diff' | 'none';
 
-/** 書き出しが PNG（書き込みごと）になる種類。ほかは元の文字をコピーする */
-export const SNAP_KINDS: readonly PvKind[] = ['image', 'video', 'pdf'];
+/** 書き出しが PNG（書き込みごと）になる種類。ほかは元の文字をコピーする（動画は元のファイルを保存するだけ） */
+export const SNAP_KINDS: readonly PvKind[] = ['image', 'pdf'];
 /** 原文の表示（ソース）を持つ種類と、その表示の並び */
 const VIEWS: Partial<Record<PvKind, readonly string[]>> = {
   html: ['render', 'source'], md: ['render', 'source'], mermaid: ['render', 'source'], svg: ['render', 'source'],

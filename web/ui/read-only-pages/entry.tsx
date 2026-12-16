@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../i18n.mjs';
-import { initializeEnv, page, query, reportPageState, text } from '../../pages/bridge.mjs';
+import { initializeEnv, page, query, reportPageState, reportPageView, text } from '../../pages/bridge.mjs';
 import { installPageDownloads } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
@@ -44,6 +44,8 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
   const [shownFile, setShownFile] = useState<FileRead>();
   const [plugins, setPlugins] = useState<Plugins>();
   const touched = useRef(false);
+  /** 見出しの切り替え: 中の表示を替え、タブの URL（?view=）とアドレスバーにも残す */
+  const changeSource = useCallback((next: boolean) => { setSource(next); reportPageView(next ? 'source' : 'preview'); }, []);
   const reread = useCallback(() => {
     touched.current = false;
     setPending(false);
@@ -112,7 +114,7 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
       </Suspense>
         : file ? [shownFile, file === shownFile ? undefined : file].filter((value): value is FileRead => Boolean(value)).map(snapshot =>
           <FileSnapshot key={snapshot.revision} file={snapshot} languageRevision={languageRevision}
-            hidden={Boolean(shownFile && shownFile !== snapshot)} source={source} onSource={setSource} finish={finishFile} />)
+            hidden={Boolean(shownFile && shownFile !== snapshot)} source={source} onSource={changeSource} finish={finishFile} />)
           : plugins ? <PluginList entries={plugins} /> : null
     )}
     {state === 'loading' && !displayed && page !== 'new' && page !== 'git' &&
