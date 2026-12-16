@@ -2,7 +2,6 @@
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,13 +79,35 @@ try {
   const { port } = server.httpServer.address();
   const url = `http://127.0.0.1:${port}/tests/browser/fixtures/workspace-pages.html?page=${root.id}`;
   if (process.env.PAGES_FIXTURE_ONLY === '1') {
+    const minutes = fixtureStopMinutes();
     console.log(url);
-    await once(process, 'SIGINT');
+    console.error(`PAGES_FIXTURE_ONLY: exiting after ${minutes} minute(s)`);
+    await waitForFixtureStop(minutes);
   } else await runBrowser(url, blockId, { listEnter: listEnter.id, listBackspace: listBackspace.id });
 } finally {
   await browser?.close();
   await server?.close();
   rmSync(dataDir, { recursive: true, force: true });
+}
+
+function fixtureStopMinutes() {
+  const minutes = Number(process.env.PAGES_FIXTURE_MINUTES ?? 15);
+  if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('PAGES_FIXTURE_MINUTES must be a positive number of minutes');
+  return minutes;
+}
+
+function waitForFixtureStop(minutes) {
+  return new Promise(resolve => {
+    const timer = setTimeout(finish, minutes * 60_000);
+    function finish() {
+      clearTimeout(timer);
+      process.off('SIGINT', finish);
+      process.off('SIGTERM', finish);
+      resolve();
+    }
+    process.once('SIGINT', finish);
+    process.once('SIGTERM', finish);
+  });
 }
 
 async function runBrowser(url, blockId, listPages) {
