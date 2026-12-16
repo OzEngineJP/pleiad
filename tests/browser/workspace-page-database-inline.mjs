@@ -13,6 +13,9 @@ import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
 const output = process.env.INLINE_DB_SHOTS;
+// 遅い環境（CI）で打った文字の保存が間に合わない競合を手元で再現する: PW_CPU_THROTTLE=CPU を遅くする倍率、PW_DATA_DELAY_MS=保存・読み込みの返事を遅らせる時間
+const throttle = Number(process.env.PW_CPU_THROTTLE || 1);
+const dataDelay = Number(process.env.PW_DATA_DELAY_MS || 0);
 if (output) mkdirSync(output, { recursive: true });
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ply-inline-db-'));
 const text = value => ({ type: 'paragraph', attrs: { blockId: randomUUID() }, content: value ? [{ type: 'text', text: value }] : [] });
@@ -50,7 +53,9 @@ try {
   let variant = 0;
   for (const [width, height] of [[1280, 900], [800, 900]]) for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(10000);
+    page.setDefaultTimeout(throttle > 1 || dataDelay ? 60000 : 10000);
+    if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
+    if (dataDelay) await page.route('**/workspace-data/**', async route => { await new Promise(resolve => setTimeout(resolve, dataDelay)); await route.continue(); });
     page.on('pageerror', error => errors.push(error.message));
     // 前の窓で作った表が残らないよう、毎回このページの本文を元に戻す
     await page.goto(base(roots[variant++]) + '&theme=' + theme);

@@ -7,7 +7,7 @@ import { Icon } from '../Icon';
 import { isComposingKey, isMac } from '../../../keyboard.mjs';
 import { wholeUrl } from '../../../url-detect.mjs';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
-  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages } from '../model';
+  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages, withText } from '../model';
 import type { PagePeer } from '../../data/workspace-http';
 import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
@@ -482,10 +482,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const { anchor, field, from = 0, to = 0 } = menu;
     let before = menu.before;
     let replace: string | undefined;
+    // what the field shows when the command is chosen (the page held here may not have the last typed characters yet)
+    let typed: string | undefined;
     // the command's text ("/h") taken out of the field: a step of Ctrl+Z, together with the block it makes when that is added here
     const removed: Op[] = [];
     if (field) {
       const value = field.element.textContent ?? '';
+      typed = value;
       const next = value.slice(0, from) + value.slice(to);
       const active = doc.blocks.find(block => block.attrs?.blockId === field.blockId);
       if (!next && active?.type === 'paragraph' && segments(active).length === 1
@@ -514,7 +517,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       const child = store.create(id, false, false, before);
       open([child.id]);
     } else if (choice === 'databaseView') {
-      const replaced = replace ? doc.blocks.find(block => block.attrs?.blockId === replace) : undefined;
+      // The line goes back as it was typed ("/データベース"), also when the save of what was just typed has not come back yet
+      const current = replace ? doc.blocks.find(block => block.attrs?.blockId === replace) : undefined;
+      const replaced = current && typed !== undefined ? withText(current, typed) : current;
       const found = doc.blocks.findIndex(block => block.attrs?.blockId === (replaced ? replace : before));
       const at = found < 0 ? doc.blocks.length : found;
       const created = store.create(id, true, true, before);
