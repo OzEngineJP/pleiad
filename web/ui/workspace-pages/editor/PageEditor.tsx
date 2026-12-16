@@ -18,6 +18,7 @@ import { placeIcon, placeName } from '../tree/PlaceDialogs';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
 import { EditableText, fieldFor, offsets, restore, type TextField, type Highlight } from './EditableText';
+import { emptyListItemExit } from './list-exit';
 import { PeerAvatars, PeerCarets, ownCursor } from './Presence';
 import { Attachment, uploadAttachment } from './Attachments';
 import { attachmentIdOf, deleteAttachmentWithUndo } from './delete-attachment';
@@ -74,6 +75,7 @@ function* elements(root: HTMLElement, match: (element: HTMLElement) => boolean):
 }
 
 const noSubscription = () => () => {};
+const focusableTextTypes = new Set(['paragraph', 'heading', 'checklistItem', 'bulletList', 'orderedList', 'blockquote', 'pageToggle', 'pageCallout', 'codeBlock', 'mermaid', 'toggleTitle']);
 
 function selectedText(root: HTMLElement): TextSelection | undefined {
   const selection = window.getSelection();
@@ -325,6 +327,28 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     restore(field.element, at + text.length + 1);
   }
 
+  function exitEmptyListItem(field: TextField, block: Block) {
+    const index = doc.blocks.findIndex(item => item.attrs?.blockId === field.blockId);
+    if (index < 0) return false;
+    const change = emptyListItemExit(block, field.path, index);
+    if (!change) return false;
+    setFocusBlock(change.focusBlock);
+    void store.edit(id, () => change.edits);
+    return true;
+  }
+
+  function removeEmptyParagraph(field: TextField, block: Block) {
+    const index = doc.blocks.findIndex(item => item.attrs?.blockId === field.blockId);
+    if (block.type !== 'paragraph' || index < 0) return false;
+    const previous = doc.blocks.slice(0, index).reverse().find(item =>
+      item.attrs?.blockId && focusableTextTypes.has(item.type) && !stale.has(item.attrs.blockId));
+    const previousId = previous?.attrs?.blockId;
+    if (!previousId) return false;
+    setFocusBlock(previousId);
+    void store.edit(id, () => [{ type: 'delete', blockId: field.blockId }]);
+    return true;
+  }
+
   function textKey(event: KeyboardEvent, field: TextField) {
     if (event.altKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'm') {
       const selection = editor.current && selectedText(editor.current);
@@ -336,17 +360,23 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       moveBlock(field.blockId, event.key === 'ArrowDown' ? 1 : -1);
       return;
     }
+    const block = doc.blocks.find(item => item.attrs?.blockId === field.blockId);
+    const type = block?.type;
+    const value = field.element.textContent ?? '';
+    if (event.key === 'Backspace') {
+      if (!value && block && (type === 'checklistItem' || type === 'bulletList' || type === 'orderedList') && exitEmptyListItem(field, block)) event.preventDefault();
+      else if (!value && block && removeEmptyParagraph(field, block)) event.preventDefault();
+      return;
+    }
     if (event.key !== 'Enter') return;
     event.preventDefault();
+    if (!value && block && (type === 'checklistItem' || type === 'bulletList' || type === 'orderedList') && exitEmptyListItem(field, block)) return;
     const range = window.getSelection();
-    const value = field.element.textContent ?? '';
     const position = range?.rangeCount ? offsets(field.element, range.getRangeAt(0)) : { from: value.length, to: value.length };
     const prefix = value.slice(0, position.from);
     const suffix = value.slice(position.to);
     field.element.textContent = prefix;
     void store.writeText(id, field, prefix);
-    const block = doc.blocks.find(item => item.attrs?.blockId === field.blockId);
-    const type = block?.type;
     const next = type === 'checklistItem' ? { ...paragraph(suffix), type, attrs: { checked: false } }
       : (type === 'bulletList' || type === 'orderedList') && prefix
         ? { type, attrs: type === 'orderedList' ? { start: (block?.attrs?.start ?? 1) + (block?.content?.length ?? 1) } : undefined,

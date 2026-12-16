@@ -101,9 +101,9 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
  */
 type ChoiceEdit = { onOptions: (options: Option[]) => Promise<unknown>; onRemove: (option: Option) => void };
 
-function ChoiceList({ options, value, multiple, onChange, label, edit, colored = false }: {
+function ChoiceList({ options, value, multiple, onChange, label, edit, colored = false, reserveClear = false }: {
   options: Option[]; value: string[]; multiple: boolean; onChange: (value: string[]) => void; label: string;
-  edit?: ChoiceEdit; colored?: boolean;
+  edit?: ChoiceEdit; colored?: boolean; reserveClear?: boolean;
 }) {
   const group = useId();
   const [search, setSearch] = useState('');
@@ -167,7 +167,7 @@ function ChoiceList({ options, value, multiple, onChange, label, edit, colored =
         label={t('workspacePages.properties.createOption', { name: text })}>{t('workspacePages.properties.createOption', { name: text })}</Action>}
       {!visible.length && !(edit && text) && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
     </div>
-    {multiple && value.length > 0 && <DatabaseButton className="workspace-db-clear" onClick={() => onChange([])}>{t('workspacePages.properties.clearAll')}</DatabaseButton>}
+    {multiple && (reserveClear || value.length > 0) && <DatabaseButton className="workspace-db-clear" disabled={!value.length} onClick={() => onChange([])}>{t('workspacePages.properties.clearAll')}</DatabaseButton>}
     {saving && <p role="status">{t('workspacePages.actions.processing')}</p>}
     {error && <p role="alert">{error}</p>}
   </div>;
@@ -211,7 +211,7 @@ function RelationInput({ client, property, value, onChange, single }: {
   if (!data) return <p role="status">{t('workspacePages.properties.relationLoading')}</p>;
   const options = data.filter(page => page.kind === 'row').map(page => ({ id: page.id, label: rowTitle(page.title) }));
   return <ChoiceList label={property.name} options={options} value={Array.isArray(value) ? value : value ? [String(value)] : []}
-    multiple={!single && property.multiple} onChange={values => onChange(single ? values[0] ?? null : values)} />;
+    multiple={!single && property.multiple} reserveClear onChange={values => onChange(single ? values[0] ?? null : values)} />;
 }
 
 function PersonInput({ property, value, onChange, autoFocus, suggestions }: {
