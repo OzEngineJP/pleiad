@@ -1,14 +1,14 @@
 import { idleCompactionDefaults } from './backends/agents.mjs';
 import {
   COMPACTION_MIN_TOKENS, BOT_REBUILD_TOKENS, DELEGATED_HEADROOM, AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN, AUTO_COMPACT_WINDOW_MAX,
-  DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX,
+  DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX, COMPACT_IDLE_INTERVAL_MS,
 } from './execution-limits.mjs';
 
-// 圧縮の位置を決める数（離れた後の圧縮の 15 万・bot の組み立て直しの 20 万・委譲の 10 万・窓の余白と範囲・70k の下限・既定の固定の部分・bot の余白・未知のモデルの上限・保存の上限）は
+// 圧縮の位置を決める数（離れた後の圧縮の 15 万・bot の組み立て直しの 20 万・委譲の 10 万・窓の余白と範囲・70k の下限・既定の固定の部分・bot の余白・未知のモデルの上限・保存の上限・空回りの間隔）は
 // core/execution-limits.mjs の台帳。ここからも読めるように出し直す
 export {
   COMPACTION_MIN_TOKENS, BOT_REBUILD_TOKENS, DELEGATED_HEADROOM, AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN, AUTO_COMPACT_WINDOW_MAX,
-  DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX,
+  DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX, COMPACT_IDLE_INTERVAL_MS,
 };
 
 /** 会話を離れた後の自動の圧縮の行を持つエージェント（エージェントの記述の idleCompaction） */
@@ -104,6 +104,15 @@ export function effectiveContextLimit(line, modelTokens = null) {
 }
 
 /**
+ * 空回りで広げた線（固定の部分 + 空き × 2）。続けて空回りするたびに空きを 2 倍にし、cap（モデルの長さと保存の上限の小さいほう）で丸める。
+ * 倍にした値をそのまま effectiveContextLimit に渡すと、保存の上限を超えたとき null になり、線が消えてしまうので、ここで先に丸める。
+ * line が cap 未満・base が固定の部分・headroom が最小の空き（今の線が空きより狭いときの下限）
+ */
+export function widenedContextLimit({ line, base, headroom, cap }) {
+  return Math.min(base + Math.max(line - base, headroom || 0) * 2, cap);
+}
+
+/**
  * 選んだ線を、Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（トークン数の整数）にする。付けないときは null。
  * 線 + 33000 を窓にする（CLI の閾値は窓 − 33000）。選んでいない・利用者が process.env に同名を置いている・
  * 線がモデルの長さ以上（CLI の既定のままで足りる）なら付けない。窓は CLI の範囲（10 万〜100 万）に丸める
@@ -148,7 +157,7 @@ export const validContextBase = (tokens) => Number.isInteger(tokens) && tokens >
 
 /**
  * 委譲の子のこのターンの自動圧縮。閾値 = 固定の部分 + 空き（delegatedHeadroom）。
- * base は { tokens, source }。source は own（その子自身の値）・same（同じ作業場所・同じモデルの直近）・recent（直近）・default（測った値が無い）。
+ * base は { tokens, source }。source は own（その子自身の値）・same（同じ作業場所・同じモデルの直近）・default（測った値が無い）。
  * 空きが 0（オフ）か、Claude で利用者の環境変数があれば null。threshold は CLI に渡す閾値。
  */
 export function delegatedCompactPlan(settings, base, env = process.env, backend) {
@@ -157,5 +166,5 @@ export function delegatedCompactPlan(settings, base, env = process.env, backend)
   const known = validContextBase(base?.tokens);
   const tokens = known ? base.tokens : DEFAULT_CONTEXT_BASE;
   const plan = compactPlan(tokens + headroom, env, backend);
-  return plan && { ...plan, base: tokens, source: known ? base.source ?? 'recent' : 'default', headroom };
+  return plan && { ...plan, base: tokens, source: known ? base.source ?? 'same' : 'default', headroom };
 }

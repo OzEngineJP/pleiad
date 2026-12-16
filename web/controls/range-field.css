@@ -7,7 +7,7 @@
 .ui-range-track { position: relative; flex: 1 1 auto; min-width: 96px; max-width: 220px; height: var(--row); cursor: pointer; touch-action: pan-y; border-radius: var(--r-s);
   -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
 .ui-range-track:focus { outline: none; }
-.ui-range-track:focus-visible { outline: 2px solid var(--line-blue); outline-offset: 1px; }
+.ui-range-track:focus-visible { outline:var(--ring-width) solid var(--line-focus); outline-offset:var(--ring-inset); }
 .ui-range-rail { position: absolute; left: 2px; right: 2px; top: 50%; height: 6px; margin-top: -3px; border-radius: 2px; background: var(--surface-3); }
 .ui-range-fill { position: absolute; left: 0; top: 0; bottom: 0; width: var(--at); border-radius: 2px; background: var(--fill-primary); color: var(--on-fill); }
 .ui-range-tick { position: absolute; top: 0; bottom: 0; left: var(--at); width: 2px; margin-left: -1px; background: var(--surface-paper); }

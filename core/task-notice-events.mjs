@@ -56,6 +56,12 @@ export function eventsNotice(lng, task) {
         attachments: e.attachments > 0 ? agentT(lng, 'delegation.eventAttachments', { count: e.attachments }) : '' }));
       return;
     }
+    // 圧縮が空回りして線を自動で広げた（agent-tasks の lineWidened）。広げたことだけを、次の知らせに添える
+    if (e.kind === 'line') {
+      // i18n-dynamic: agent:delegation.eventLine
+      lines.push(agentT(lng, e.atModelLength ? 'delegation.eventLineMax' : 'delegation.eventLine', { then, from: e.from, to: e.to, minutes: e.intervalMinutes }));
+      return;
+    }
     const how = e.status === 'cancelled' ? (STOPPERS.has(e.stoppedBy) ? e.stoppedBy : 'cancelled') : e.status;
     const causes = (e.cause ?? []).filter(kind => WAKE_NOTICE_KEYS[kind]).map(kind => agentT(lng, WAKE_NOTICE_KEYS[kind]));
     const shown = active || i !== lastRun;

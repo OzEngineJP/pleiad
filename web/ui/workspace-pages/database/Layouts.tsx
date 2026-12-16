@@ -20,7 +20,7 @@ import { newOption, optionEdits, OptionRow } from './Options';
 import { buildTree, flatten, parentOf, progressOf, statusField, subItemsField, type Progress, type TreeNode } from './hierarchy';
 import type { DatabaseClient } from './queries';
 
-type RowAction = (row: ViewRow, event: MouseEvent<HTMLButtonElement>) => void;
+type RowAction = (row: ViewRow, event: MouseEvent<HTMLElement>) => void;
 // 'enter' / 'escape' hand the focus back to the toolbar; 'blur' leaves it where the user clicked.
 export type TitleEnd = 'enter' | 'escape' | 'blur';
 /** Opens the menu of one row ("…" button and right-click). Absent where the person cannot delete rows. */
@@ -61,6 +61,8 @@ export type LayoutProps = {
     /** Adds a copy right before `next` (at the end when absent) */
     duplicate: (row: ViewRow, next?: ViewRow) => void;
   };
+  /** The rows in the order they are on screen (groups, then the tree; closed parents' children skipped). Reported as the layout changes. */
+  onOrder?: (ids: string[] | undefined) => void;
 };
 
 /** The kinds the "＋" menu and the 種類 submenu make at once; the rest are set up in the column editor. */
@@ -68,6 +70,14 @@ const quickKinds: Property['kind'][] = ['text', 'number', 'select', 'multi_selec
 const setupKinds: Property['kind'][] = ['relation', 'rollup', 'formula'];
 /** The kinds with settings the header menu cannot hold: what a relation, rollup or formula reads, and the options (with their colours and the check before a used one goes) of a select */
 const settingsKinds: Property['kind'][] = [...setupKinds, 'select', 'multi_select'];
+
+function useReportOrder(onOrder: LayoutProps['onOrder'], ids: string[]) {
+  const key = JSON.stringify(ids);
+  useEffect(() => {
+    onOrder?.(JSON.parse(key) as string[]);
+    return () => onOrder?.(undefined);
+  }, [key, onOrder]);
+}
 
 function visibleFields(data: ViewData) {
   const byId = new Map(fields(data.database, data.view).map(property => [property.id, property]));
@@ -90,6 +100,32 @@ function useClosed() {
     return next;
   });
   return { closed, toggle };
+}
+
+/** Closed groups are remembered for each database view in this browser. */
+function useClosedGroups(data: ViewData) {
+  const key = `pleiad-db-groups:${data.database.id}:${data.view.id}`;
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]); }
+    catch { return new Set<string>(); }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify([...closed])); } catch { /* full or unavailable storage does not stop the view */ }
+  }, [key, closed]);
+  const toggle = (id: string) => setClosed(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  return { closed, toggle };
+}
+
+function GroupHeading({ label, count, open, toggle }: { label: string; count: number; open: boolean; toggle: () => void }) {
+  return <DatabaseButton className="workspace-db-group-toggle" aria-expanded={open}
+    title={open ? t('workspacePages.database.collapseGroup', { group: label }) : t('workspacePages.database.expandGroup', { group: label })}
+    onClick={toggle}>
+    <Icon name="chevron" /><span className="workspace-db-group-name">{label}</span><span className="workspace-db-group-count">{count}</span>
+  </DatabaseButton>;
 }
 
 /** How a row sits in the tree of sub-items: its depth, whether it has children and is open, and how many of them are done */
@@ -300,11 +336,13 @@ function WidthHandle({ property, width, active, onPreview, onSave }: {
     }}><span aria-hidden="true" /></DatabaseButton>;
 }
 
-function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn, columnOps, rowOps }: LayoutProps) {
+function Table({ onOrder, data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn, columnOps, rowOps }: LayoutProps) {
   const capabilities = useCapabilities();
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
   const closed = useClosed();
+  const groupsClosed = useClosedGroups(data);
+  useReportOrder(onOrder, sections(data).flatMap(section => treeRows(data, section.rows, closed.closed).map(node => node.row.id)));
   // Inserting between rows and moving rows by hand keep to a flat list: with sub-items the order is the parents'
   const insert = !readOnly && !subItemsField(data) && !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
   const rowsReorderable = insert;
@@ -438,21 +476,27 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
             setAddMenu({ anchor: { x: box.right, y: box.bottom + 4, alignRight: true }, opener: event.currentTarget });
           }} /></th>}
       </tr></thead>
-      {sections(data).map(section => <tbody key={JSON.stringify(section.group?.value ?? null)}>
-        {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>{section.label}</th></tr>}
-        {(section.label ? treeRows(data, section.rows, closed.closed)
-          : withLeaving(treeRows(data, section.rows, closed.closed), node => node.row.id, rowMotion.leaving, row => ({ row, level: 0, children: [] }))
-        ).map((node, index) => <TableRow key={node.row.id} row={node.row} count={count}
-          insert={insert && index > 0 && liveRows.has(node.row.id)} stripe={index % 2 === 1} tree={treeInfo(data, node, closed, readOnly, createRow)}
-          motion={!liveRows.has(node.row.id) ? 'leaving' : rowMotion.entering.has(node.row.id) ? 'entering' : undefined} columnState={columnState}
-          properties={columns} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly}
-          titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow} updateRow={updateRow} grid={grid} last={data.rows.at(-1)?.id === node.row.id}
-          onRowMenu={readOnly ? undefined : (anchor, opener) => setRowMenuOf(current => opener && current?.opener === opener ? undefined : { row: node.row, anchor, opener })}
-          rowMenuOpen={rowMenuOf?.row.id === node.row.id}
-          reorderHandle={rowHandle && <ReorderHandle dimension="row" id={node.row.id} label={rowTitle(node.row.title)} menuOpen={rowMenuOf?.row.id === node.row.id}
-            onMenu={state => setRowMenuOf(current => current?.opener === state.anchor ? undefined : { row: node.row, anchor: under(state.anchor), opener: state.anchor })}
-            onStep={rowsReorderable ? step : () => undefined} onDragStart={rowsReorderable ? reorder.start : () => undefined} />} />)}
-      </tbody>)}
+      {sections(data).map(section => {
+        const groupKey = JSON.stringify(section.group?.value ?? null);
+        const open = !groupsClosed.closed.has(groupKey);
+        return <tbody key={groupKey}>
+          {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>
+            <GroupHeading label={section.label} count={section.rows.length} open={open} toggle={() => groupsClosed.toggle(groupKey)} />
+          </th></tr>}
+          {open && (section.label ? treeRows(data, section.rows, closed.closed)
+            : withLeaving(treeRows(data, section.rows, closed.closed), node => node.row.id, rowMotion.leaving, row => ({ row, level: 0, children: [] }))
+          ).map((node, index) => <TableRow key={node.row.id} row={node.row} count={count}
+            insert={insert && index > 0 && liveRows.has(node.row.id)} stripe={index % 2 === 1} tree={treeInfo(data, node, closed, readOnly, createRow)}
+            motion={!liveRows.has(node.row.id) ? 'leaving' : rowMotion.entering.has(node.row.id) ? 'entering' : undefined} columnState={columnState}
+            properties={columns} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly}
+            titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow} updateRow={updateRow} grid={grid} last={data.rows.at(-1)?.id === node.row.id}
+            onRowMenu={readOnly ? undefined : (anchor, opener) => setRowMenuOf(current => opener && current?.opener === opener ? undefined : { row: node.row, anchor, opener })}
+            rowMenuOpen={rowMenuOf?.row.id === node.row.id}
+            reorderHandle={rowHandle && <ReorderHandle dimension="row" id={node.row.id} label={rowTitle(node.row.title)} menuOpen={rowMenuOf?.row.id === node.row.id}
+              onMenu={state => setRowMenuOf(current => current?.opener === state.anchor ? undefined : { row: node.row, anchor: under(state.anchor), opener: state.anchor })}
+              onStep={rowsReorderable ? step : () => undefined} onDragStart={rowsReorderable ? reorder.start : () => undefined} />} />)}
+        </tbody>;
+      })}
       {!readOnly && <tfoot><tr><td colSpan={count} className="workspace-db-footer"><Action icon="plus" label={t('workspacePages.database.appendRow')}
         onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>}
     </table>
@@ -725,7 +769,15 @@ function boardLanes(data: ViewData, property: Property, cards: ViewRow[], parent
   return [...lanes.values()].filter(lane => lane.parent || lane.rows.length).concat(unset.rows.length ? [unset] : []);
 }
 
-function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow, client, saveOptions, reportError }: LayoutProps) {
+function CardTitle({ row, edit, finish, open }: { row: ViewRow; edit?: string; finish: LayoutProps['finishTitle']; open: RowAction }) {
+  if (edit === row.id) return <PageTitleField heading="div" compact value={row.title} label={t('workspacePages.database.rowName')}
+    placeholder={t('workspacePages.actions.untitled')} autoFocus onCommit={(title, end) => finish(row, title, end)} onCancel={() => finish(row, null, 'escape')} />;
+  // The whole card opens the row on press; this button gives the card a named control for the keyboard and screen readers
+  return <div className="workspace-db-card-title"><DatabaseButton className="workspace-db-card-open"
+    aria-label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => open(row, event)}>{rowTitle(row.title)}</DatabaseButton></div>;
+}
+
+function Board({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow, client, saveOptions, reportError }: LayoutProps) {
   const property = groupingField(data);
   const canMove = !readOnly && property?.kind === 'select';
   const [dragging, setDragging] = useState<ViewRow>();
@@ -745,6 +797,10 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   const closed = useClosed();
   const laneField = fields(data.database, data.view).find(item => item.id === data.view.settings.groupBy && item.id !== property?.id);
   const lanes = laneField && boardLanes(data, laneField, groups.flatMap(section => section.rows), parents);
+  useReportOrder(onOrder, lanes
+    ? lanes.flatMap(lane => [...(lane.parent ? [lane.parent.id] : []),
+      ...(closed.closed.has(lane.key) ? [] : groups.flatMap(section => section.rows.filter(row => lane.rows.includes(row)).map(row => row.id)))])
+    : groups.flatMap(section => section.rows.map(row => row.id)));
   const laneMovable = laneField && !readOnly && (laneField.kind === 'select' || laneField.id === sub?.id);
   const status = statusField(data.database, data.view);
   const rowsById = new Map(data.rows.map(row => [row.id, row]));
@@ -791,17 +847,42 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   function card(row: ViewRow, value: Value, lane?: Lane) {
     const parent = sub && !lane?.parent ? parentOf(row, sub.id) : undefined;
     const parentTitle = parent && (rowsById.has(parent) ? rowTitle(rowsById.get(parent)!.title) : data.relatedTitles[parent]);
-    return <div key={row.id} className="workspace-db-card" data-menu={rowMenu?.current === row.id || undefined}
+    return <div key={row.id} className="workspace-db-card" data-row-id={row.id} data-menu={rowMenu?.current === row.id || undefined}
+      data-selected={selected === row.id || undefined} data-dragging={dragging?.id === row.id || undefined} tabIndex={0} role="group" aria-label={rowTitle(row.title)}
+      draggable={canMove && titleEdit !== row.id}
+      onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setDragging(row); }}
+      onDragEnd={() => { setDragging(undefined); setOver(undefined); }}
+      onDragOver={event => {
+        if (!dragging || !canMove || dragging.id === row.id) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const box = event.currentTarget.getBoundingClientRect();
+        const after = event.clientY >= box.top + box.height / 2;
+        const next = after ? event.currentTarget.nextElementSibling?.getAttribute('data-row-id') : row.id;
+        setOver(`${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000${next ?? `end:${row.id}`}`);
+      }}
       onContextMenu={contextMenuOf(row, rowMenu)}
+      data-drop-before={dragging && over === `${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000${row.id}` || undefined}
+      data-drop-after={dragging && over === `${lane?.key ?? ''}\u0000${JSON.stringify(value)}\u0000end:${row.id}` || undefined}
+      onClick={event => {
+        if ((event.target as Element).closest('button, input, textarea, select, a, .workspace-db-board-destinations')) return;
+        openRow(row, event);
+      }}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ') || event.altKey) return;
+        event.preventDefault();
+        openRow(row, event as unknown as MouseEvent<HTMLElement>);
+      }}
       onDrop={event => {
         if (!dragging || !canMove) return;
         event.preventDefault();
         event.stopPropagation();
-        drop(dragging, value, row, lane);
+        const box = event.currentTarget.getBoundingClientRect();
+        const after = event.clientY >= box.top + box.height / 2;
+        const next = after ? event.currentTarget.nextElementSibling?.getAttribute('data-row-id') : row.id;
+        drop(dragging, value, next ? rowsById.get(next) : undefined, lane);
       }}>
-      <RowTitle row={row} open={openRow} selected={selected} draggable={canMove} edit={titleEdit} finish={finishTitle}
-        onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setDragging(row); }}
-        onDragEnd={() => { setDragging(undefined); setOver(undefined); }} />
+      <CardTitle row={row} edit={titleEdit} finish={finishTitle} open={openRow} />
       <Summary row={row} data={data} skip={[property?.id, laneField?.id, sub?.id]} />
       {parentTitle && parent && <DatabaseButton className="workspace-db-card-parent"
         aria-label={t('workspacePages.actions.openNamed', { row: parentTitle })}
@@ -906,25 +987,31 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   </div>;
 }
 
-function List({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
+function List({ onOrder, data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
   const closed = useClosed();
+  const groupsClosed = useClosedGroups(data);
   const sub = subItemsField(data);
+  useReportOrder(onOrder, sections(data).flatMap(section => treeRows(data, section.rows, closed.closed).map(node => node.row.id)));
   return <div className="workspace-db-list">
-    {sections(data).map(section => <section key={JSON.stringify(section.group?.value ?? null)}>
-      {section.label && <h3>{section.label}</h3>}
-      <ul>{treeRows(data, section.rows, closed.closed).map(node => {
-        const { row } = node;
-        const tree = treeInfo(data, node, closed, readOnly, createRow);
-        return <li key={row.id} data-level={tree?.level || undefined} data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
-          {tree && <TreeLead tree={tree} title={row.title} />}
-          <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} />
-          {tree?.progress && <ProgressCount progress={tree.progress} />}
-          <Summary row={row} data={data} skip={[sub?.id]} />
-          {titleEdit !== row.id && <RowActions row={row} tree={tree} />}
-          <RowMore row={row} menu={rowMenu} />
-        </li>;
-      })}</ul>
-    </section>)}
+    {sections(data).map(section => {
+      const groupKey = JSON.stringify(section.group?.value ?? null);
+      const open = !groupsClosed.closed.has(groupKey);
+      return <section key={groupKey}>
+        {section.label && <h3><GroupHeading label={section.label} count={section.rows.length} open={open} toggle={() => groupsClosed.toggle(groupKey)} /></h3>}
+        {open && <ul>{treeRows(data, section.rows, closed.closed).map(node => {
+          const { row } = node;
+          const tree = treeInfo(data, node, closed, readOnly, createRow);
+          return <li key={row.id} data-level={tree?.level || undefined} data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
+            {tree && <TreeLead tree={tree} title={row.title} />}
+            <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} />
+            {tree?.progress && <ProgressCount progress={tree.progress} />}
+            <Summary row={row} data={data} skip={[sub?.id]} />
+            {titleEdit !== row.id && <RowActions row={row} tree={tree} />}
+            <RowMore row={row} menu={rowMenu} />
+          </li>;
+        })}</ul>}
+      </section>;
+    })}
     {!readOnly && <Action icon="plus" label={t('workspacePages.database.appendRow')} onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action>}
   </div>;
 }

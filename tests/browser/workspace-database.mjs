@@ -109,6 +109,8 @@ const openPropertySettings = async (page, name) => {
   await page.getByRole('menu', { name, exact: true }).getByRole('menuitem', { name: 'プロパティの設定', exact: true }).click();
 };
 const row = (page, name) => button(page, name + 'を開く');
+// A board card is one box: pressing it (or Enter on it) opens the row
+const card = (container, name) => container.getByRole('group', { name, exact: true });
 const focus = locator => locator.evaluate(element => element === document.activeElement);
 async function tableTitles(page) {
   return page.getByRole('table').locator('tbody .workspace-db-title-cell input').evaluateAll(inputs => inputs.map(input => input.value));
@@ -195,7 +197,7 @@ try {
       await row(page, first).click();
       await page.getByRole('heading', { name: first, exact: true }).waitFor();
       await page.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
-      await checkRelation(page.locator('.workspace-db-detail'));
+      await checkRelation(page.locator('.wp-right-pane-row'));
       if (viewport.width === 360) {
         const detail = dialog(page, first);
         assert.equal((await detail.boundingBox()).width, 360);
@@ -211,13 +213,17 @@ try {
         const main = page.getByRole('main');
         await main.evaluate(element => { element.id = 'appAreaBodies'; element.style.height = '100dvh'; });
         await button(page, '行を全面で開く').click();
-        assert.deepEqual(await dialog(page, first).boundingBox(), await main.boundingBox());
+        assert.deepEqual(await dialog(page, first).boundingBox(), await page.locator('.wp-right-pane-shell').boundingBox());
         await button(page, '右側に戻す').click();
         await main.evaluate(element => { element.removeAttribute('id'); element.style.height = ''; });
       }
       await page.keyboard.press('Escape');
       await button(page, '行を閉じる').waitFor({ state: 'detached' });
-      await tab(page, 'ボード').click();
+      // A narrow screen folds the view tabs into one "name ▾" button
+      if (viewport.width < 530) {
+        await button(page, 'ビュー').click();
+        await page.getByRole('menuitem', { name: 'ボード', exact: true }).click();
+      } else await tab(page, 'ボード').click();
       const stage = page.getByRole('region', { name: '進行中', exact: true });
       await checkRelation(stage);
       await button(stage, '「進行中」の操作').click();
@@ -236,6 +242,75 @@ try {
     'database-a-row-1280-light', 'database-a-row-1280-dark', 'database-row-360-dark']) await compare(browser, name);
   console.log('Desktop and mobile row detail, both themes, screenshot pairs');
 
+  // ボードのカードの落とす線・条件のチップ・キーボードの印を、1280 と 800 の窓でライトとダークの両方で撮る
+  for (const width of [1280, 800]) for (const theme of ['light', 'dark']) {
+    const shot = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+    try {
+      await shot.goto(url(theme));
+      await row(shot, first).waitFor();
+      // 800 の窓は本文が 530px 以下になり、ビューのタブは「表 ▾」の 1 つのボタンに畳まれる
+      const showView = async name => {
+        if (width < 900) {
+          await button(shot, 'ビュー').click();
+          await shot.getByRole('menuitem', { name, exact: true }).click();
+        } else await tab(shot, name).click();
+      };
+      await showView('ボード');
+      const doing = shot.getByRole('region', { name: '進行中', exact: true });
+      const todo = shot.getByRole('region', { name: '未着手', exact: true });
+      // Tab で入ったカードの印
+      await card(doing, first).focus();
+      await shot.keyboard.press('Shift+Tab');
+      await shot.keyboard.press('Tab');
+      assert.equal(await focus(card(doing, first)), true);
+      assert.equal(await shot.evaluate(() => document.documentElement.scrollWidth), width);
+      await saveShot(shot, `board-card-focus-${width}-${theme}`);
+      const from = await card(doing, first).boundingBox();
+      const to = await card(todo, second).boundingBox();
+      await shot.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await shot.mouse.down();
+      await shot.mouse.move(to.x + to.width / 2, to.y + to.height / 4, { steps: 6 });
+      await shot.waitForFunction(() => document.querySelector('.workspace-db-card[data-drop-before]'));
+      await saveShot(shot, `board-drop-before-${width}-${theme}`);
+      await shot.mouse.move(to.x + to.width / 2, to.y + to.height * 3 / 4, { steps: 6 });
+      await shot.waitForFunction(() => document.querySelector('.workspace-db-card[data-drop-after]'));
+      await saveShot(shot, `board-drop-end-${width}-${theme}`);
+      await shot.mouse.up();
+      // 元の列へ戻す（次の窓も同じ画面から始める）
+      await card(todo, first).waitFor();
+      await button(todo, first + 'を別のグループへ移動').press('Enter');
+      await button(todo, '進行中へ移動').press('Enter');
+      await card(doing, first).waitFor();
+      await showView('表');
+      await button(shot, '絞り込み').click();
+      const filter = dialog(shot, '絞り込み');
+      await filter.getByRole('textbox', { name: '案件名' }).fill('更新');
+      await button(filter, '適用').click();
+      const chip = shot.getByRole('button', { name: '条件を編集 案件名 含む 更新', exact: true });
+      await chip.waitFor();
+      await chip.focus();
+      await shot.keyboard.press('Shift+Tab');
+      await shot.keyboard.press('Tab');
+      assert.equal(await focus(chip), true);
+      await saveShot(shot, `condition-chip-${width}-${theme}`);
+      await shot.keyboard.press('Enter');
+      await dialog(shot, '絞り込み').waitFor();
+      await saveShot(shot, `condition-chip-open-${width}-${theme}`);
+      await shot.keyboard.press('Escape');
+      await dialog(shot, '絞り込み').waitFor({ state: 'detached' });
+      assert.equal(await focus(chip), true);
+      // 条件を外して元に戻す
+      await button(shot, '絞り込み').click();
+      await button(dialog(shot, '絞り込み'), '条件を削除 案件名 含む 更新').click();
+      await button(dialog(shot, '絞り込み'), '適用').click();
+      await row(shot, second).waitFor();
+    } catch (error) {
+      await saveShot(shot, `FAILED-${width}-${theme}`);
+      throw error;
+    } finally { await shot.close(); }
+  }
+  console.log('Board drop line, condition chip and keyboard focus at 1280 and 800, both themes');
+
   const page = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce', acceptDownloads: true });
   const runtimeErrors = [];
   page.on('pageerror', error => runtimeErrors.push(error.message));
@@ -249,11 +324,11 @@ try {
   // カードの上に落とすとそのカードの前へ並べ替わる。列の余白（最後のカードのすぐ下）へ落とし、並びを変えずに移す
   const doneBox = await done.boundingBox();
   const lastCard = await done.locator('.workspace-db-card').last().boundingBox();
-  await row(page, first).dragTo(done, { targetPosition: { x: 4, y: lastCard.y + lastCard.height + 4 - doneBox.y } });
-  await row(done, first).waitFor();
+  await card(page, first).dragTo(done, { targetPosition: { x: 4, y: lastCard.y + lastCard.height + 4 - doneBox.y } });
+  await card(done, first).waitFor();
   await button(done, first + 'を別のグループへ移動').press('Enter');
   await button(done, '進行中へ移動').press('Enter');
-  await row(page.getByRole('region', { name: '進行中', exact: true }), first).waitFor();
+  await card(page.getByRole('region', { name: '進行中', exact: true }), first).waitFor();
   // ボードの見出し: その場で改名し、右端から追加し、削除は件数を確かめてから「未設定」へ戻す
   let doing = page.getByRole('region', { name: '進行中', exact: true });
   await button(doing, '名前を変更').click();
@@ -270,7 +345,7 @@ try {
   await review.waitFor();
   await button(doing, first + 'を別のグループへ移動').click();
   await button(doing, 'レビューへ移動').click();
-  await row(review, first).waitFor();
+  await card(review, first).waitFor();
   await button(review, '「レビュー」の操作').click();
   await page.getByRole('menu', { name: '「レビュー」の操作', exact: true }).getByRole('menuitem', { name: '削除', exact: true }).click();
   const removal = dialog(page, '削除する');
@@ -279,11 +354,11 @@ try {
   await button(removal, '削除する').click();
   await review.waitFor({ state: 'detached' });
   const unset = page.getByRole('region', { name: '未設定', exact: true });
-  await row(unset, first).waitFor();
+  await card(unset, first).waitFor();
   assert.equal(await button(unset, '名前を変更').count(), 0);
   await button(unset, first + 'を別のグループへ移動').click();
   await button(unset, '作業中へ移動').click();
-  await row(doing, first).waitFor();
+  await card(doing, first).waitFor();
   await button(doing, '「作業中」の操作').click();
   await page.getByRole('menu', { name: '「作業中」の操作', exact: true }).getByRole('menuitemradio', { name: 'グリーン', exact: true }).click();
   await doing.locator('[data-color="green"]').waitFor();
@@ -315,16 +390,77 @@ try {
   await panel.getByLabel('グループ化').selectOption(fixture.status);
   await panel.getByRole('checkbox', { name: '担当', exact: true }).uncheck();
   await button(panel, '適用').click();
-  await page.getByRole('heading', { name: '進行中', exact: true }).waitFor();
+  await page.getByRole('heading', { name: /^進行中/ }).waitFor();
   await tab(page, '表').click();
   await row(page, first).waitFor();
   console.log('Tab keyboard navigation, board drag and keyboard movement, list, calendar, new grouped view');
+
+  // ボードのカード: 押すと右のパネルが開き、Tab で入って Enter でも開く。ドラッグ中は落とす位置に線が出て、最後のカードの下にも出る
+  await tab(page, 'ボード').click();
+  const doingColumn = page.getByRole('region', { name: '進行中', exact: true });
+  await card(doingColumn, first).click();
+  await page.getByRole('complementary', { name: first, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await button(page, '行を閉じる').waitFor({ state: 'detached' });
+  await card(doingColumn, first).focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('complementary', { name: first, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await button(page, '行を閉じる').waitFor({ state: 'detached' });
+  assert.equal(await focus(card(doingColumn, first)), true);
+  {
+    const todoColumn = page.getByRole('region', { name: '未着手', exact: true });
+    const source = card(doingColumn, first);
+    const target = card(todoColumn, second);
+    const from = await source.boundingBox();
+    const to = await target.boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 4, { steps: 6 });
+    await page.waitForFunction(() => document.querySelector('.workspace-db-card[data-drop-before]'));
+    await saveShot(page, 'board-drop-line-before');
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height * 3 / 4, { steps: 6 });
+    await page.waitForFunction(() => document.querySelector('.workspace-db-card[data-drop-after]'));
+    assert.equal(await target.evaluate(element => getComputedStyle(element, '::after').height), '2px');
+    await saveShot(page, 'board-drop-line-end');
+    await page.mouse.up();
+    await page.waitForFunction(() => !document.querySelector('.workspace-db-card[data-drop-before], .workspace-db-card[data-drop-after]'));
+    // 元の列へ戻す
+    await card(todoColumn, first).waitFor();
+    await button(todoColumn, first + 'を別のグループへ移動').press('Enter');
+    await button(todoColumn, '進行中へ移動').press('Enter');
+    await card(doingColumn, first).waitFor();
+  }
+  await tab(page, '表').click();
+  await row(page, first).waitFor();
 
   await button(page, '絞り込み').click();
   panel = dialog(page, '絞り込み');
   await panel.getByRole('textbox', { name: '案件名' }).fill('更新');
   await button(panel, '適用').click();
   await row(page, second).waitFor({ state: 'detached' });
+  {
+    // 条件のチップ: 絞り込みの値は太字で、押すと編集が開き、Escape で閉じる
+    const chip = page.getByRole('button', { name: '条件を編集 案件名 含む 更新', exact: true });
+    assert.equal(await chip.locator('b').textContent(), '更新');
+    assert.equal(await chip.locator('b').evaluate(element => getComputedStyle(element).fontWeight), '600');
+    // 値の色は --ink-blue（共通のボタンの字の色に負けない）
+    assert.equal(await chip.locator('b').evaluate(element => {
+      const probe = document.createElement('i');
+      probe.style.color = 'var(--ink-blue)';
+      element.parentElement.append(probe);
+      const blue = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(element).color === blue;
+    }), true);
+    await saveShot(page, 'condition-chip-filter');
+    await chip.focus();
+    await page.keyboard.press('Enter');
+    await dialog(page, '絞り込み').waitFor();
+    await page.keyboard.press('Escape');
+    await dialog(page, '絞り込み').waitFor({ state: 'detached' });
+    assert.equal(await focus(chip), true);
+  }
   assert.deepEqual(await tableTitles(page), [first]);
   await button(page, '絞り込み').click();
   panel = dialog(page, '絞り込み');
@@ -716,7 +852,7 @@ try {
     const unset = shared.getByRole('region', { name: '未設定', exact: true });
     await button(unset, first + 'を別のグループへ移動').click();
     await button(unset, 'レビューへ移動').click();
-    await row(review, first).waitFor();
+    await card(review, first).waitFor();
     await button(shared, 'ビューを追加').click();
     const view = dialog(shared, 'ビューを追加');
     await view.getByLabel('ビューの種類').selectOption('list');
@@ -728,7 +864,7 @@ try {
     await shared.goto(sharedUrl);
     await tab(shared, '優先案件').waitFor();
     await tab(shared, 'ボード').click();
-    await row(review, first).waitFor();
+    await card(review, first).waitFor();
   } finally { await shared.close(); }
   console.log('Plus browser database: column, options, views, board, sub-items and people passed (legacy API ' +
     (legacyWorkspaceData ? 'available' : 'retired') + ')');

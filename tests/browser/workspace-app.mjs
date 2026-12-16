@@ -200,14 +200,15 @@ try {
       const commentsButton = page.locator('.wp-top').getByRole('button', { name: 'コメント', exact: true });
       await commentsButton.click();
       await page.getByText('公開日の表記を案内ページと揃えました。').first().waitFor();
-      const commentsPanel = page.getByRole('complementary', { name: 'すべてのコメント' });
+      const commentsPanel = page.getByRole(width === 360 ? 'dialog' : 'complementary', { name: 'すべてのコメント' });
       await commentsPanel.getByText('12月3日の公開', { exact: true }).waitFor();
       const panelBounds = await commentsPanel.boundingBox();
       if (width === 360) {
-        assert.deepEqual(panelBounds, await page.locator('.wp-editor').boundingBox());
+        assert.deepEqual(panelBounds, { x: 0, y: 0, width: 360, height: 800 });
         assert.equal(await commentsButton.isVisible(), false);
       } else {
-        assert.equal(panelBounds.width, 320);
+        const mainBounds = await page.locator('.wp-right-pane-main').boundingBox();
+        assert.ok(panelBounds.width >= 320 && Math.abs(mainBounds.x + mainBounds.width - panelBounds.x) < 2, 'the panel pushes the body');
         assert.equal(await commentsButton.isVisible(), true);
       }
       await shot('editor-comments');
@@ -233,7 +234,8 @@ try {
       if (width === 360) {
         const addView = database.getByRole('button', { name: 'ビューを追加', exact: true });
         const filter = database.getByRole('button', { name: '絞り込み', exact: true });
-        const firstTab = database.getByRole('tab').first();
+        // A narrow screen folds the view tabs into one "name ▾" button, the first thing in the row
+        const firstTab = database.locator('.workspace-db-view-picker');
         const addBox = await addView.boundingBox();
         assert.equal(addBox.y, (await firstTab.boundingBox()).y);
         assert.ok((await filter.boundingBox()).y >= addBox.y + addBox.height);
@@ -247,40 +249,52 @@ try {
         preview = mock.locator('.capture-view > .app');
         await preview.locator('[data-act=db-full]').first().click();
       }
+      // A narrow screen has no tabs: the "name ▾" button opens the list of views
+      const showView = async name => {
+        if (width !== 360) {
+          const tab = database.getByRole('tab', { name, exact: true });
+          if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+          return;
+        }
+        const picker = database.locator('.workspace-db-view-picker');
+        if ((await picker.textContent()).trim() === name) return;
+        await picker.click();
+        await page.getByRole('menuitem', { name, exact: true }).click();
+      };
       try {
         for (const view of fixture.views) {
-          const tab = database.getByRole('tab', { name: view.name, exact: true });
-          if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+          await showView(view.name);
           await database.locator(`.workspace-db-${view.kind}`).first().waitFor();
           if (preview) {
             await preview.locator(`[data-act=db-view][data-value$=":${view.kind}"]`).first().click();
             await comparison(context, preview, page, 'database-' + view.kind, viewport, theme);
           }
         }
-        await database.getByRole('tab', { name: '表', exact: true }).click();
+        await showView('表');
         const status = database.locator('.workspace-db-pill', { hasText: '進行中' }).first();
         await status.waitFor();
         assert.equal(await status.textContent(), '進行中');
         assert.equal(await database.locator('.workspace-db-option-icon').count(), 0);
         await database.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).click();
-        await database.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
-        const detail = database.locator('.workspace-db-detail');
-        assert.equal(await detail.getAttribute('data-overlay'), width === 360 ? 'true' : null);
-        assert.equal(await detail.locator('h2').first().evaluate(el => getComputedStyle(el).fontSize), await titleFontSize(page));
-        if (width === 1280) assert.equal(await database.locator('h1').isVisible(), false);
+        await page.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
+        const detail = page.locator('.wp-right-pane-row');
+        assert.equal(await page.locator('.wp-right-pane-shell').getAttribute('data-window-full'), width === 360 ? 'true' : null);
+        if (width !== 360) assert.equal(await detail.locator('h2').first().evaluate(el => getComputedStyle(el).fontSize), await titleFontSize(page));
         if (preview) {
           await preview.locator('[data-act=db-view][data-value$=":table"]').first().click();
           await preview.locator('[data-act=open-row]').first().evaluate(button => button.click());
           await preview.locator('.detail-title').waitFor();
           await comparison(context, preview, page, 'database-row', viewport, theme);
         }
-        await database.getByRole('button', { name: '行を閉じる', exact: true }).click();
+        await page.getByRole('button', { name: '行を閉じる', exact: true }).click();
       } finally { await mock?.close(); }
       await page.goBack();
       await title.waitFor();
       await page.evaluate(hash => { location.hash = hash; }, `#pleiad/pages/${fixture.review}`);
       const linked = page.locator('.wp-editor .workspace-db[data-display=linked]');
-      await linked.getByRole('tab', { name: 'ボード', exact: true, selected: true }).waitFor();
+      // On a narrow screen the selected view shows on the "name ▾" button instead of a tab
+      if (width === 360) await linked.locator('.workspace-db-view-picker', { hasText: 'ボード' }).waitFor();
+      else await linked.getByRole('tab', { name: 'ボード', exact: true, selected: true }).waitFor();
       await linked.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).waitFor();
       if (width === 360) await page.locator('#appAreaOpener').click();
       await page.locator('#settings').click();

@@ -30,7 +30,7 @@
 .bp-swatches{display:grid;grid-template-columns:repeat(4,40px);gap:10px}
 .bp-swatch{width:40px;height:40px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:transparent;cursor:pointer}
 .bp-swatch:hover{background:var(--surface-1)}
-.bp-swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--surface-paper),0 0 0 4px var(--fill-primary)}
+.bp-swatch[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--surface-paper),inset 0 0 0 4px var(--fill-primary)}
 /* 作る 3 段（名前 → 色 → 人格） */
 .bp-ob{width:100%;max-width:330px;margin:0 auto;padding:44px 18px 18px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center}
 .bp-ob[hidden]{display:none}
@@ -44,7 +44,7 @@
 .bp-ob-step .bp-swatches{justify-content:center}
 .bp-ob-l{display:block;margin:0 0 6px;font-size:var(--fs-s);font-weight:700;color:var(--ink)}
 .bp-ob-in{display:block;box-sizing:border-box;width:100%;height:38px;padding:0 12px;border:0;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);font:inherit;font-size:14px;outline:0}
-.bp-ob-in:focus{box-shadow:0 0 0 2px var(--line-blue)}
+.bp-ob-in:focus{box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
 .bp-ob-in::placeholder{color:var(--ink-weak)}
 textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .bp-ob-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
@@ -55,8 +55,8 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
   padding:0 12px;border:0;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);font:inherit;font-size:14px;
   text-align:left;cursor:pointer;box-shadow:inset 0 0 0 1px var(--line)}
 .bp-ob-host-select:hover{background:var(--surface-2)}
-.bp-ob-host-select:focus-visible{outline:0;box-shadow:0 0 0 2px var(--line-blue)}
-.bp-ob-host-select[aria-expanded=true]{box-shadow:inset 0 0 0 1px var(--line-blue)}
+.bp-ob-host-select:focus-visible{outline:0;box-shadow:inset 0 0 0 var(--ring-width) var(--line-focus)}
+.bp-ob-host-select[aria-expanded=true]{box-shadow:inset 0 0 0 1px var(--line-focus)}
 .bp-ob-host-select .i{width:15px;height:15px;flex:none;color:var(--ink-weak);fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .bp-ob-host-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bp-ob-host-caret{width:14px;height:14px;flex:none;fill:none;stroke:var(--ink-weak);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -85,7 +85,7 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .bp-persona{display:block;width:100%;resize:none;overflow-y:auto;box-sizing:border-box;background:var(--surface-paper);color:var(--ink);border-radius:var(--r-m);
   box-shadow:inset 0 0 0 1px var(--line);padding:10px 12px;font:400 13px/1.7 var(--font);min-height:72px;outline:none}
 .bp-persona::placeholder{color:var(--ink-weak)}
-.bp-persona:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.bp-persona:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 
 /* ---- 動かし方: チップ・フォルダー・スイッチ */
 .bp-kvr{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:var(--fs-body);min-width:0;min-height:38px;flex-wrap:wrap}
@@ -134,7 +134,7 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .mem-folder-toggle,.mem-record{width:100%;border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 .mem-folder-toggle{min-height:48px;display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:baseline;align-content:center;column-gap:8px;padding:7px 9px;border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
 .mem-folder-toggle:hover,.mem-folder-toggle[aria-expanded="true"]{background:var(--surface-1)}
-.mem-control:focus-visible,.mem-folder-toggle:focus-visible,.mem-record:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.mem-control:focus-visible,.mem-folder-toggle:focus-visible,.mem-record:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .mem-count{grid-column:3;grid-row:1;color:var(--ink-weak);font-variant-numeric:tabular-nums;font-size:var(--fs-xs)}
 .mem-fname{grid-column:2;grid-row:1;min-width:0}
 .mem-fsub{grid-column:2/4;grid-row:2;font-size:var(--fs-xs);line-height:1.6;color:var(--ink-weak)}
@@ -172,7 +172,7 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .mem .forget{flex:none;padding:3px 8px}
 .mem:hover .forget,.mem .forget:focus-visible,.mem.editing .acts2 .btn{opacity:1}
 .mem .memedit{display:block;width:100%;box-sizing:border-box;background:var(--surface-1);color:var(--ink);border-radius:var(--r-s);padding:4px 8px;font:400 13px/1.55 var(--font);margin-bottom:2px;outline:none}
-.mem .memedit:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.mem .memedit:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .mem-err{margin:6px 8px 0;font-size:var(--fs-xs);color:var(--ink-strong);overflow-wrap:anywhere}
 .mem-err[hidden]{display:none}
 .mem-undo{display:flex;align-items:center;gap:8px;font-size:var(--fs-xs);color:var(--ink-weak);padding:4px 8px}
@@ -184,7 +184,7 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .mem .memtier,.mem .memws{background:var(--surface-1);color:var(--ink);border-radius:var(--r-s);padding:3px 8px;font:400 var(--fs-xs)/1.55 var(--font);outline:none}
 .mem .memws[hidden]{display:none}
 .mem .memws{flex:1;min-width:140px}
-.mem .memtier:focus-visible,.mem .memws:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.mem .memtier:focus-visible,.mem .memws:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 
 
 /* ---- 狭い画面（モックの 360 幅）: 1 列、記憶の［直す］［忘れる］は常に見せて 2 行目へ */
@@ -216,7 +216,7 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
   font-size:var(--fs-body);font-weight:600;color:var(--ink);transition:background-color var(--dur-fast) var(--ease-out)}
 .bp-frow>summary::-webkit-details-marker{display:none}
 .bp-frow>summary:hover{background:var(--surface-hover)}
-.bp-frow>summary:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
+.bp-frow>summary:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .bp-frow-t{min-width:0;overflow-wrap:anywhere}
 .bp-frow-v{margin-left:auto;padding-left:8px;font-weight:400;font-size:var(--fs-s);color:var(--ink-weak);white-space:nowrap}
 .bp-frow-cv{width:14px;height:14px;flex:none;color:var(--ink-weak);transition:transform var(--dur-fast) var(--ease-out)}

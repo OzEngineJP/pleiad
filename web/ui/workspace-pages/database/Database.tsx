@@ -1,6 +1,6 @@
 import { t } from '../../../i18n.mjs';
 import {
-  useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
+  useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
 } from 'react';
 import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
@@ -12,6 +12,8 @@ import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import type { Notice } from '../delete-page';
 import { RowRoute, type DatabasePageOptions } from './row-route';
 import { PageTitleField } from '../PageTitleField';
+import { RightPanePortal, RightPaneProvider, useRightPane, type RightPaneSpec } from '../right-pane';
+import { RowShareRegisterContext } from '../row-share';
 import { BackToChat } from '../BackToChat';
 import { CapabilitiesContext, changeAllowed, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
@@ -22,8 +24,10 @@ import { readPeople, rememberPerson } from './people';
 import { reorderItems } from './Reorder';
 import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
+import { filterChipText } from './conditions';
 import {
-  columnWidth, databaseTitle, errorMessage, fields, isComputed, rowTitle, settingsForSave, withoutColumn, type BlockLocation, type Database, type Location,
+  columnWidth, databaseTitle, displayValue, errorMessage, fields, isComputed, rowTitle, settingsForSave, titleProperty, withoutColumn,
+  type BlockLocation, type Database, type Location,
   type Option, type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow, withFileNames,
 } from './model';
 import { useDatabaseQuery, useLiveDatabase, writeDatabase, type DatabaseClient } from './queries';
@@ -43,6 +47,8 @@ function peopleSuggestions(database: Database, data?: ViewData) {
 type SharedProps = { client: DatabaseClient; renderRowPage?: RenderRowPage; onDeleteRow?: (rowId: string) => void; notify?: Notice };
 export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
+  focusTitle?: boolean;
+  onTitleFocused?: () => void;
   onOpenDatabase?: (location: Location) => void;
 };
 /** banner: ヘッダーの下に出す帯（保存容量の知らせ）。データベースの画面は、ページの画面と同じ位置に出す */
@@ -74,29 +80,33 @@ function LoadState({ error, retry }: { error: unknown; retry: () => void }) {
       <DatabaseButton onClick={retry}>{t('workspacePages.actions.reload')}</DatabaseButton></div>;
 }
 
-export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onOpenDatabase, renderRowPage, onDeleteRow, notify }: DatabaseBlockProps) {
+export function DatabaseBlock({ client, pageId, blockId, display = 'inline', focusTitle, onTitleFocused, onOpenDatabase, renderRowPage, onDeleteRow, notify }: DatabaseBlockProps) {
+  const pane = useRightPane();
   const resolved = useDatabaseQuery<ViewData | null>(client, 'resolveView', { pageId, blockId });
   if (resolved.data === null) return <p className="workspace-db-muted" role="status">{t('workspacePages.views.linkUnavailable')}</p>;
   if (!resolved.data) return <LoadState error={resolved.error} retry={resolved.retry} />;
   const data = resolved.data;
-  return <DatabaseSurface key={JSON.stringify([pageId, blockId, data.database.id, data.view.id])}
+  const surface = <DatabaseSurface key={JSON.stringify([pageId, blockId, data.database.id, data.view.id])}
     client={client} definition={data.database} preferred={data.view.id}
-    block={{ pageId, blockId }} resolved={data} display={display} onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage}
+    block={{ pageId, blockId }} resolved={data} display={display} focusTitle={focusTitle} onTitleFocused={onTitleFocused}
+    onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage}
     onDeleteRow={onDeleteRow} notify={notify} />;
+  return pane ? surface : <RightPaneProvider>{surface}</RightPaneProvider>;
 }
 
 export function DatabasePage({ client, databaseId, viewId, initialRowId, heading, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, notify, banner }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
-  return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
+  const surface = <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} heading={heading} initialRowId={initialRowId} display="full" onBack={onBack}
     renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onDelete={onDelete} onDeleteRow={onDeleteRow} notify={notify} banner={banner} />;
+  return <RightPaneProvider>{surface}</RightPaneProvider>;
 }
 
-function DatabaseSurface({ client, definition, heading, initialRowId, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, notify, banner }: SharedProps & DatabasePageOptions & {
+function DatabaseSurface({ client, definition, heading, initialRowId, preferred, block, resolved, display, focusTitle, onTitleFocused, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, notify, banner }: SharedProps & DatabasePageOptions & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
-  block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
+  block?: BlockLocation; resolved?: ViewData; focusTitle?: boolean; onTitleFocused?: () => void; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
   listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; banner?: ReactNode;
 }) {
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
@@ -110,6 +120,14 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const [editor, setEditor] = useState<Editor>();
   const route = useContext(RowRoute);
   const [rowId, setRowId] = useState(initialRowId ?? (!block ? route?.side : undefined));
+  const [shownOrder, setShownOrder] = useState<string[]>();
+  const reportOrder = useCallback((ids?: string[]) => {
+    setShownOrder(current => current === ids || (current && ids && current.length === ids.length && current.every((id, index) => id === ids[index])) ? current : ids);
+  }, []);
+  const [shareRow, setShareRow] = useState<(() => void) | undefined>();
+  const registerRowShare = useCallback((share?: () => void) => {
+    setShareRow(current => current === share ? current : share);
+  }, []);
   const [titleEdit, setTitleEdit] = useState<string>();
   const [full, setExpanded] = useState(Boolean(initialRowId));
   const expanded = full || Boolean(rowId && route?.expanded === rowId);
@@ -118,11 +136,13 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const deletedColumn = useRef<{ property: Property; propertyIndex: number; views: View[] } | null>(null);
   // The menu of a view tab (rename, duplicate, delete) and the tab whose name is being typed in place
   const [tabMenu, setTabMenu] = useState<PageMenuState & { id: string }>();
+  const [viewPicker, setViewPicker] = useState<PageMenuState>();
   const [renamingView, setRenamingView] = useState<string>();
   const tabStrip = useRef<HTMLDivElement>(null);
   const [tabEdges, setTabEdges] = useState({ start: false, end: false });
   const mobile = useSyncExternalStore(subscribeMobile, mobileSnapshot);
-  const focusReturn = useRef<HTMLButtonElement | null>(null);
+  const focusReturn = useRef<HTMLElement | null>(null);
+  const paneOwner = useRef<object>({}).current;
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const toolbarAdd = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -151,6 +171,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const title = heading?.title ?? page.data?.title;
   const name = title !== undefined ? databaseTitle(title) : t('workspacePages.database.title');
   const overlay = rowId && (mobile || expanded);
+  useEffect(() => { if (focusTitle && title !== undefined) onTitleFocused?.(); }, [focusTitle, onTitleFocused, title]);
 
   useEffect(() => {
     function undoKey(event: globalThis.KeyboardEvent) {
@@ -248,7 +269,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     } catch (error) { setFailure(errorMessage(error)); throw error; }
   }
   const tabMenuView = tabMenu && database.views.find(item => item.id === tabMenu.id);
-  function openRow(pageId: string, trigger: HTMLButtonElement) {
+  function openRow(pageId: string, trigger: HTMLElement) {
     focusReturn.current = trigger;
     setRowMenu(null);
     setExpanded(false);
@@ -417,6 +438,23 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const launchEditor = (kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu') =>
     (event: MouseEvent<HTMLButtonElement>) => setEditor({ kind, anchor: event.currentTarget });
   function completeTransfer(message: string) { setNotice(message); closeEditor(); }
+  const namedProperty = (propertyId: string): Property => {
+    if (propertyId === 'title') return { ...titleProperty, name: view?.settings.titleName || titleProperty.name };
+    return database.properties.find(property => property.id === propertyId) ?? { id: propertyId, name: propertyId, kind: 'text' };
+  };
+  const conditionChips = data ? [
+    ...data.view.settings.filters.map((filter, index) => {
+      const property = namedProperty(filter.propertyId);
+      const value = filter.op === 'empty' || filter.op === 'not_empty' ? '' : displayValue(property, filter.value ?? null, data.relatedTitles) || t('workspacePages.properties.empty');
+      const text = filterChipText(property.name, filter.op, value);
+      return { key: `filter-${index}`, kind: 'filters' as const, icon: 'filter', label: text.text, text };
+    }),
+    ...data.view.settings.sorts.map((sort, index) => {
+      const property = namedProperty(sort.propertyId);
+      const label = `${property.name} ${sort.direction === 'asc' ? '↑' : '↓'}`;
+      return { key: `sort-${index}`, kind: 'sorts' as const, icon: 'sort', label, text: undefined };
+    }),
+  ] : [];
 
   function editorContent(open: Editor) {
     if (open.kind === 'newView') return <NewView database={database} onSave={async (next, properties) => {
@@ -484,6 +522,45 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     return null;
   }
 
+  // ∧ ∨ follow the order on screen (the layout reports it); a calendar, or a row the layout does not draw, falls back to the view's order
+  const listed = data?.rows.map(item => item.id) ?? [];
+  const orderedRows = shownOrder && rowId && shownOrder.includes(rowId) ? shownOrder : listed;
+  const rowIndex = rowId ? orderedRows.indexOf(rowId) : -1;
+  const stepRow = (step: number) => {
+    const next = orderedRows[rowIndex + step];
+    if (next) setRowId(next);
+  };
+  const rowPaneSpec: RightPaneSpec | null = rowId ? {
+    kind: 'row',
+    label: rowData ? rowTitle(rowData.title) : t('workspacePages.database.row'),
+    actions: <>
+      <Action icon="chevronUp" label={t('workspacePages.database.previousRow')} disabled={rowIndex <= 0} onClick={() => stepRow(-1)} />
+      <Action icon="chevron" label={t('workspacePages.database.nextRow')} disabled={rowIndex < 0 || rowIndex >= orderedRows.length - 1} onClick={() => stepRow(1)} />
+      <span className="grow" />
+      {shareRow && <DatabaseButton className="workspace-db-share" onClick={shareRow}>{t('workspacePages.sharing.title')}</DatabaseButton>}
+      {onMenuForRow(rowId) && <Action icon="moreH" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={rowMenu?.id === rowId}
+        onClick={event => openRowMenu(rowId, below(event.currentTarget), event.currentTarget)} />}
+      <Action icon="expand" className="wp-right-pane-expand" label={expanded ? t('workspacePages.database.moveRowToSide') : t('workspacePages.database.openRowFull')}
+        onClick={() => {
+          if (!route) setExpanded(!expanded);
+          else if (initialRowId) route.toSide(database.id, rowId);
+          else if (expanded) route.back();
+          else route.open(rowId);
+        }} />
+    </>,
+    onClose: closeRow,
+    closeLabel: t('workspacePages.database.closeRow'),
+    closeWithBack: true,
+    backLabel: name,
+    forceFull: expanded,
+    focusClose: true,
+    className: 'wp-right-pane-row workspace-db',
+  } : null;
+
+  function onMenuForRow(target: string) {
+    return removeRow && target === rowId;
+  }
+
   return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
       {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{heading?.parent ?? name}</strong><BackToChat />
@@ -504,14 +581,18 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
             if (anchor) setEditor({ kind: 'deleteView', view: tabMenuView, anchor });
           } }]),
       ]} />}
+    {viewPicker && <Menu label={t('workspacePages.views.title')} anchor={viewPicker.anchor} opener={viewPicker.opener}
+      onClose={() => setViewPicker(undefined)} items={database.views.map(item => ({
+        label: item.name, icon: <Icon name={item.kind} />, onClick: () => { setViewPicker(undefined); selectView(item.id); },
+      }))} />}
     {display === 'full' && banner}
-    <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
+    <div className="workspace-db-split">
       <div className="workspace-db-main" inert={Boolean(overlay)}>
         <div className="workspace-db-content">
           <div className="workspace-db-heading">
             {title === undefined ? <LoadState error={page.error} retry={page.retry} /> :
               <PageTitleField heading={display === 'full' ? 'h1' : 'h2'} value={title}
-                autoFocus={heading?.autoFocus} onBlur={heading?.onBlur} label={t('workspacePages.database.name')}
+                autoFocus={focusTitle || heading?.autoFocus} onBlur={heading?.onBlur} label={t('workspacePages.database.name')}
                 placeholder={databaseTitle('')} readOnly={client.readOnly}
                 onCommit={async title => {
                   setFailure('');
@@ -525,6 +606,10 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
               className="workspace-db-expand" onClick={() => onOpenDatabase({ databaseId: database.id, viewId: active })} />}
           </div>
           <div className="workspace-db-toolbar">
+            {view && <Action icon={view.kind} className="workspace-db-view-picker" label={t('workspacePages.views.title')} aria-haspopup="menu" aria-expanded={Boolean(viewPicker)}
+              onClick={event => setViewPicker({ anchor: below(event.currentTarget), opener: event.currentTarget })}>
+              {view.name}<Icon name="chevron" />
+            </Action>}
             <TabList className="workspace-db-view-tabs" aria-label={t('workspacePages.views.title')} ref={tabStrip} onScroll={measureTabs}
               data-fade-start={tabEdges.start || undefined} data-fade-end={tabEdges.end || undefined}>
               {database.views.map((item, index) => renamingView === item.id
@@ -572,10 +657,19 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
                 onClick={() => void addRow(view?.kind === 'table' && data && !view.settings.sorts.length && !view.settings.groupBy ? data.rows[0]?.id : undefined)}>{t('workspacePages.actions.new')}</Action>
             </div></>}
           </div>
+          {conditionChips.length > 0 && <div className="workspace-db-condition-chips" aria-label={t('workspacePages.views.condition')}>
+            {conditionChips.map(chip => <DatabaseButton key={chip.key} className="workspace-db-condition-chip" aria-haspopup="dialog"
+              aria-expanded={editor?.kind === chip.kind} aria-label={t('workspacePages.views.editCondition', { condition: chip.label })}
+              onClick={event => setEditor({ kind: chip.kind, anchor: event.currentTarget })}>
+              <Icon name={chip.icon} /><span>{chip.text
+                ? <>{chip.text.name}{chip.text.separator}{chip.text.operator && <>{chip.text.operator} </>}{chip.text.value && <b>{chip.text.value}</b>}</>
+                : chip.label}</span>
+            </DatabaseButton>)}
+          </div>}
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
-            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId} readOnly={client.readOnly} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
+            {data ? <ViewLayout key={data.view.id} onOrder={reportOrder} data={data} selected={rowId} readOnly={client.readOnly} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={(...input) => void addRow(...input)}
               openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
               updateRow={async (target, patch) => {
@@ -615,24 +709,21 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
           </TabPanel>}
         </div>
       </div>
-      {rowId && <RowDetail key={rowId} client={client} pageId={rowId} database={database} name={name} view={data ?? undefined}
-        onGoto={target => {
-          if (expanded && route) route.open(target, Boolean(initialRowId));
-          setRowId(target);
-        }}
-        row={rowData} error={row.error} retry={row.retry} overlay={Boolean(overlay)} mobile={mobile} expanded={expanded}
-        onExpand={() => {
-          if (!route) setExpanded(!expanded);
-          else if (initialRowId) route.toSide(database.id, rowId);
-          else if (expanded) route.back();
-          else route.open(rowId);
-        }} onClose={closeRow} onCell={beginCell}
-        onMenu={removeRow ? button => openRowMenu(rowId, below(button), button) : undefined} menuOpen={rowMenu?.id === rowId}
-        renderRowPage={renderRowPage} updateTitle={async (target, title) => {
-          setFailure('');
-          try { await updateRow(target, { title }); }
-          catch (error) { setFailure(errorMessage(error)); throw error; }
-        }} />}
+      {rowId && rowPaneSpec && <RightPanePortal owner={paneOwner} spec={rowPaneSpec}>
+        <RowShareRegisterContext.Provider value={registerRowShare}>
+          <RowDetail key={rowId} client={client} pageId={rowId} database={database} view={data ?? undefined}
+            onGoto={target => {
+              if (expanded && route) route.open(target, Boolean(initialRowId));
+              setRowId(target);
+            }}
+            row={rowData} error={row.error} retry={row.retry} onCell={beginCell}
+            renderRowPage={renderRowPage} updateTitle={async (target, title) => {
+              setFailure('');
+              try { await updateRow(target, { title }); }
+              catch (error) { setFailure(errorMessage(error)); throw error; }
+            }} />
+        </RowShareRegisterContext.Provider>
+      </RightPanePortal>}
     </div>
     {editor && <DatabasePopover key={editor.kind} anchor={editor.anchor} label={editorNames[editor.kind]}
       modal={editor.kind === 'import'} onClose={closeEditor}>
@@ -641,78 +732,53 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   </section></CapabilitiesContext.Provider>;
 }
 
-function RowDetail({ client, pageId, database, name, view, onGoto, row, error, retry, overlay, mobile, expanded, onExpand,
-  onClose, onCell, onMenu, menuOpen, updateTitle, renderRowPage }: SharedProps & {
-    pageId: string; database: Database; name: string; row?: RowData; error: unknown; retry: () => void;
-    /** The rows of the view on screen: with sub-items, the opened row lists its children and names its parent */
-    view?: ViewData; onGoto: (rowId: string) => void;
-    overlay: boolean; mobile: boolean; expanded: boolean; onExpand: () => void; onClose: () => void;
-    onCell: (row: ViewRow, property: Property, trigger: HTMLButtonElement) => void;
-    /** The "…" of the opened row's heading (delete). Absent where the person cannot delete. */
-    onMenu?: (button: HTMLButtonElement) => void; menuOpen: boolean;
-    updateTitle: (row: ViewRow, title: string) => Promise<unknown>;
-  }) {
+function RowDetail({ client, pageId, database, view, onGoto, row, error, retry, onCell, updateTitle, renderRowPage }: SharedProps & {
+  pageId: string; database: Database; row?: RowData; error: unknown; retry: () => void;
+  /** The rows of the view on screen: with sub-items, the opened row lists its children */
+  view?: ViewData; onGoto: (rowId: string) => void;
+  onCell: (row: ViewRow, property: Property, trigger: HTMLButtonElement) => void;
+  updateTitle: (row: ViewRow, title: string) => Promise<unknown>;
+}) {
   const titleId = useId();
-  const close = useRef<HTMLButtonElement>(null);
-  const expand = useRef<HTMLButtonElement>(null);
-  const more = useRef<HTMLButtonElement>(null);
-  const end = useRef<HTMLDivElement>(null);
-  // The first control of the bar (the back button on a phone, otherwise "…" / expand): Tab wraps around it inside the overlay
-  const first = () => mobile ? close.current : more.current ?? expand.current ?? close.current;
-  useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
-  return <aside className="workspace-db-detail" data-overlay={overlay || undefined}
-    role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-labelledby={titleId}
-    onKeyDown={event => {
-      if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
-      if (event.key === 'Tab' && overlay && event.shiftKey && event.target === first()) {
-        event.preventDefault(); end.current?.focus({ preventScroll: true });
-      }
-    }} tabIndex={-1}>
-    <header className="workspace-db-detail-bar">
-      {mobile && <Action icon="back" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
-      <ParentCrumb name={mobile && row ? rowTitle(row.title) : name} view={view} row={row} onGoto={onGoto} />
-      {onMenu && <Action icon="more" ref={more} label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={menuOpen}
-        onClick={event => onMenu(event.currentTarget)} />}
-      {!mobile && <Action icon="expand" ref={expand} label={expanded ? t('workspacePages.database.moveRowToSide') : t('workspacePages.database.openRowFull')} onClick={onExpand} />}
-      {!mobile && <Action icon="close" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
-    </header>
-    <div className="workspace-db-detail-content">
-      {row ? <>
-        <PageTitleField id={titleId} heading="h2" value={row.title} label={t('workspacePages.database.rowName')}
-          placeholder={t('workspacePages.actions.untitled')} readOnly={client.readOnly}
-          onCommit={title => updateTitle(row, title)} />
-        {database.properties.length > 0 && <dl className="workspace-db-detail-fields">
-          {database.properties.map(property => <div key={property.id}>
-            <dt><Icon name={propertyIcon(property)} />{property.name}</dt>
-            <dd><PropertyCell property={property} cell={row.values[property.id]} titles={row.relatedTitles}
-              label={t('workspacePages.actions.openNamed', { name: property.name })}
-              onEdit={client.readOnly ? undefined : button => onCell(row, property, button)} /></dd>
-          </div>)}
-        </dl>}
-        {view && <SubItems client={client} view={view} row={row} onGoto={onGoto} />}
-        <div className="workspace-db-row-content">
-          {renderRowPage ? renderRowPage({ pageId }) : <ReadRowPage client={client} pageId={pageId} />}
-        </div>
-      </> : <LoadState error={error} retry={retry} />}
-    </div>
-    {overlay && <div className="workspace-db-visually-hidden" tabIndex={0} ref={end} onKeyDown={event => {
-      if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); first()?.focus({ preventScroll: true }); }
-    }} />}
-  </aside>;
-}
-
-/** The bar of the opened row: the database's name, then the parent's (a button back to it) when the row is a sub-item */
-function ParentCrumb({ name, view, row, onGoto }: { name: string; view?: ViewData; row?: RowData; onGoto: (rowId: string) => void }) {
+  const [showEmpty, setShowEmpty] = useState(false);
+  const empty = (property: Property, target: RowData) => {
+    const value = target.values[property.id]?.value;
+    if (property.kind === 'boolean') return false;
+    return value == null || value === '' || (Array.isArray(value) && value.length === 0);
+  };
+  const field = (property: Property, target: RowData) => <div key={property.id} className="wp-right-pane-field">
+    <dt><Icon name={propertyIcon(property)} /><span>{property.name}</span></dt>
+    <dd><PropertyCell property={property} cell={target.values[property.id]} titles={target.relatedTitles}
+      label={t('workspacePages.actions.openNamed', { name: property.name })}
+      onEdit={client.readOnly ? undefined : button => onCell(target, property, button)} /></dd>
+  </div>;
+  const fullFields = row ? database.properties.filter(property => !empty(property, row)) : [];
+  const emptyFields = row ? database.properties.filter(property => empty(property, row)) : [];
   const sub = view && subItemsField(view);
   const parent = sub && row ? parentOf(row, sub.id) : undefined;
   const parentTitle = parent && (view?.rows.find(item => item.id === parent)?.title ?? row?.relatedTitles[parent]);
-  if (!parent || parentTitle === undefined) return <span>{name}</span>;
-  return <span className="workspace-db-crumb">
-    <span>{name}</span><Icon name="forward" />
-    <DatabaseButton aria-label={t('workspacePages.database.backToParent', { row: rowTitle(parentTitle) })} onClick={() => onGoto(parent)}>
-      {rowTitle(parentTitle)}
-    </DatabaseButton>
-  </span>;
+  return <div className="wp-right-pane-row-doc">
+    {parent && parentTitle !== undefined && <div className="wp-right-pane-crumb">
+      <DatabaseButton className="wp-right-pane-crumb-button" aria-label={t('workspacePages.database.backToParent', { row: rowTitle(parentTitle) })}
+        onClick={() => onGoto(parent)}><Icon name="up" /><span>{rowTitle(parentTitle)}</span></DatabaseButton>
+    </div>}
+    <PageTitleField id={titleId} heading="h2" value={row?.title ?? ''} label={t('workspacePages.database.rowName')}
+      placeholder={t('workspacePages.actions.untitled')} readOnly={client.readOnly || !row}
+      onCommit={title => row ? updateTitle(row, title) : undefined} />
+    {row ? <>
+      {fullFields.length > 0 && <dl className="wp-right-pane-fields">{fullFields.map(property => field(property, row))}</dl>}
+      {emptyFields.length > 0 && <>
+        <DatabaseButton className="wp-right-pane-empty-toggle" aria-expanded={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>
+          <Icon name="forward" />{t('workspacePages.database.emptyProperties', { emptyCount: emptyFields.length })}
+        </DatabaseButton>
+        {showEmpty && <dl className="wp-right-pane-fields wp-right-pane-empty-fields">{emptyFields.map(property => field(property, row))}</dl>}
+      </>}
+      {view && <SubItems client={client} view={view} row={row} onGoto={onGoto} />}
+      <div className="wp-right-pane-row-body">
+        {renderRowPage ? renderRowPage({ pageId }) : <ReadRowPage client={client} pageId={pageId} />}
+      </div>
+    </> : <LoadState error={error} retry={retry} />}
+  </div>;
 }
 
 /** The sub-items of the opened row (status and person of each; pressing one opens it) and a field to add one */
