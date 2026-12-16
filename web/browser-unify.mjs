@@ -1,5 +1,8 @@
 import { t, has } from './i18n.mjs';
 import { createTabStrip, browserIcon } from './tab-strip.mjs';
+import { createPanelWindows } from './panel-windows.mjs';
+import { createChromeWindowRelay } from './chrome-window-relay.mjs';
+import { desktopBridge } from './shell-bridge.mjs';
 import { createCombo } from './combo.mjs';
 import { runMark } from './arc.mjs';
 import { createAddressBar, hasFileViews } from './address-bar.mjs';
@@ -230,7 +233,7 @@ export function createBrowserUnify(deps = {}) {
   // active は端末内のページ、または切り替えの応答待ちの選択だけ。確定した映像の対象は chrome().tabId が持つ。
   // 選んだタブは会話ごとに持つ（会話を行き来しても、戻った会話の選択を残す）
   // タブの持ち手は会話ごとの置き場（holderStore。頭の行の印と同じものを見る）
-  const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let enabled = false, pagePort = null, order = 0;
+  const rows = new Map(), holderStore = deps.holderStore ?? createTabHolderStore(); let enabled = false, pagePort = null, isolatedPort = null, order = 0;
   const activeTabs = new Map(), recentSessions = new Map();
   const orders = new Map();
   const PANEL_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数
@@ -254,7 +257,10 @@ export function createBrowserUnify(deps = {}) {
     touched:tab => holderOf(tab.sessionId, tab.chromeId ?? tab.targetId).holder === 'human',
     release:tab => { if (['file', 'dir', 'html'].includes(tab.page?.kind) && tab.page.path) operations.watchPage({ sessionId:tab.sessionId, path:tab.page.path, kind:tab.page.kind === 'dir' ? 'dir' : 'file', tab:tab.targetId }).catch(() => {}); },
     onError:error => failed(error) });
-  const allTabs = id => { const local = pages.list(id), linked = new Set(local.map(tab => tab.chromeId).filter(Boolean)); const merged = [...local, ...(rows.get(id) ?? []).filter(tab => !linked.has(tab.targetId))];
+  // AI のブラウザーの映像を OS の窓のタブへ移した会話（web/chrome-window-relay.mjs。PC 版だけ）。移した間は映像のタブを列に出さない（移動。複製ではない）
+  // 端末内のページを Chrome で映していたタブは、移した間はページの表示に戻す（vacate）
+  let relay = null;
+  const allTabs = id => { const local = pages.list(id), linked = new Set(local.map(tab => tab.chromeId).filter(Boolean)); const merged = [...local, ...(relay?.holds(id) ? [] : (rows.get(id) ?? []).filter(tab => !linked.has(tab.targetId)))];
     for (const tab of merged) { const key = `${id}:${tab.targetId}`; if (!orders.has(key)) orders.set(key, ++order); }
     return merged.sort((a,b) => orders.get(`${id}:${a.targetId}`) - orders.get(`${id}:${b.targetId}`)); };
   // タブの列は選んだ会話の窓全部のタブ（承認済み 2026-11-08。窓番号は出さない）。子を選んだら子の分だけ
@@ -262,7 +268,7 @@ export function createBrowserUnify(deps = {}) {
   const current = () => { const chosen = activeOf(session()); return tabs().find(tab => tab.targetId === chosen?.targetId) ?? tabs().find(tab => tab.targetId === chrome()?.tabId) ?? tabs()[0] ?? null; };
   const holderOf = (sessionId, targetId) => holderStore.holderOf(sessionId, targetId);
   const phoneQuery = matchMedia('(max-width: 600px)');
-  const phone = () => !deps.sideWindow?.detached() && phoneQuery.matches;
+  const phone = () => phoneQuery.matches;
   // サーバーが 'view-only' で断った（引き継ぐ前の AI のタブ）は、文を出さずに行を AI の形に描き直して [引き継ぐ] を促す
   const failed = error => (error?.code ?? error?.message) === 'view-only' ? refusedViewOnly() : notify(t(`tabs:address.reasons.${error?.code ?? error?.message}`, { defaultValue:t('tabs:address.failed') }));
   /** サーバーが 'view-only' で断った: 画面の持ち手が古かった（AI へ戻った後に押した など）。そのタブの持ち手を AI に戻して描き直し、[引き継ぐ] を促す */
@@ -576,9 +582,7 @@ export function createBrowserUnify(deps = {}) {
     if (extra.length) items.push({ sep:true }, ...extra);
     if (!phone()) {
       items.push({ sep:true });
-      const side = deps.sideWindow;
-      if (side?.available()) items.push({ label:side.detached() ? t('tabs:address.returnWindow') : t('tabs:address.moveWindow'), icon:icon(side.detached() ? 'returnWindow' : 'moveWindow'), onClick:side.move });
-      items.push({ label:t('tabs:address.closePanel'), icon:icon('panel'), onClick:side?.detached() ? side.close : close });
+      items.push({ label:t('tabs:address.closePanel'), icon:icon('panel'), onClick:close });
     }
     const box = anchor.getBoundingClientRect(); showMenu(box.left, box.bottom + 4, items);
   }
@@ -614,8 +618,66 @@ export function createBrowserUnify(deps = {}) {
     const running = shown ? windowsTbl?.operating?.(shown) === true : false;
     setShownOnChange(convRun, running, { kind: 'fast' });
   }
+  // [窓で開く]（頭の右端）・タブを外へ drag して窓にする・窓から「右パネルに入れる」で戻ってくる（web/panel-windows.mjs）
+  const panelWindows = createPanelWindows({
+    strip:strip.root, tabs, current, label:tabLabel, notify, phone, session,
+    framePorts:() => Number.isInteger(isolatedPort) ? [isolatedPort] : [],   // 窓の iframe に入れてよい隔離のリスナーのポート
+    pageRequest:deps.onPageRequest ? (request, scope) => deps.onPageRequest(request, scope) : null,   // 窓の中のページの頼み（右パネルの iframe と同じ処理へ）
+    release:async tab => {
+      // AI のブラウザーのタブ: 会話の Chrome のタブは閉じず、映像を窓へ移す（右パネルの列から外れる）
+      if ((!tab.local || tab.mode === 'chrome') && relay) { relay.hold(tab.sessionId ?? session()); return; }
+      const only = tabs().length === 1;
+      await navigate('close', { targetId:tab.targetId });
+      if (only) chrome()?.close();   // 最後の 1 枚が窓へ出たら、空のパネルは残さない
+    },
+    receive:async (url, title, sessionId, kind = null) => {
+      if (kind === 'chrome') { if (sessionId) relay?.release(sessionId); return; }   // AI のブラウザーのタブが戻ってきた（右パネルで開き直す）
+      if (sessionId && sessionId !== session()) chrome()?.open?.(null, { target:sessionId });
+      // 空の「新しいタブ」だけが残っていれば、そこへ開く（最後の 1 枚が窓へ出たあとに残る空のタブを、戻ってきたとき増やさない）
+      const blank = tabs().length === 1 && current()?.page?.kind === 'new';
+      if (blank && /\/new$/.test(new URL(url, location.href).pathname)) { chrome()?.open?.(); return; }   // 戻ってきたのも空のタブなら、増やさず開くだけ
+      await navigate(blank ? 'navigate' : 'new', { input:url }).catch(failed);
+    },
+  });
+  relay = createChromeWindowRelay({
+    bridge:desktopBridge(globalThis)?.previewWindows, operations, describe:describeHeld, refused:refusedHeld,
+    onHold:vacate, onChange:() => { if (enabled) paint(); }, openPanel:reopenVideo, held:deps.heldChrome,
+  });
+  /** 窓のタブの見出し（右パネルの札と同じ決まり。paintControl）。state は窓が見ている映像の状態 */
+  function describeHeld(sessionId, live) {
+    const agentTab = live?.agentTabId ?? null, videoTab = live?.tabId ?? null;
+    const viewOnly = agentTab != null && videoTab === agentTab && holderOf(sessionId, agentTab).holder !== 'human';
+    const store = deps.controlStore?.get?.(sessionId)?.state ?? 'idle';
+    const row = (rows.get(sessionId) ?? []).find(item => item.targetId === videoTab);
+    const badge = viewOnly ? { visible:true, mode:'ai', name:deps.agentName?.(sessionId) || '' } : { visible:holderStore.anyHuman(sessionId) && store !== 'paused', mode:'human' };
+    return { viewOnly, badge, url:row?.url ?? '', title:row?.title ?? '' };
+  }
+  /** 窓のタブの入力・行き先をサーバーが「見るだけ」と断った: 持ち手を AI に戻して描き直す（窓の札は sync で [引き継ぐ] になる） */
+  function refusedHeld(sessionId, tabId) {
+    if (tabId) holderStore.event({ type:'tab:holder', sessionId, targetId:tabId, holder:'ai' });
+    if (enabled) paint();
+    relay?.sync(sessionId);
+  }
+  /** 映像を窓へ移した: 右パネルがその会話の映像を映していたら、端末内のページへ替えるか、ほかに無ければ閉じる */
+  function vacate(sessionId) {
+    for (const tab of pages.list(sessionId)) if (tab.mode === 'chrome') tab.mode = 'page';
+    const chosen = activeOf(sessionId);
+    if (chosen && !pages.list(sessionId).some(tab => tab.targetId === chosen.targetId)) activeTabs.delete(sessionId);
+    if (!enabled || session() !== sessionId || !chrome()?.isOpen?.()) return;
+    const next = pages.list(sessionId)[0];
+    if (next) void pick(next); else chrome()?.close();
+  }
+  /** 窓から戻ってきた: 右パネルでその会話の映像を開き、窓が見ていたタブを選ぶ */
+  function reopenVideo(sessionId, live) {
+    activeTabs.delete(sessionId);
+    if (!chrome()?.isOpen?.() || session() !== sessionId) chrome()?.open?.(null, sessionId === currentSession() ? {} : { target:sessionId });
+    if (session() !== sessionId) return;
+    const list = allTabs(sessionId);
+    const row = list.find(item => !item.local && item.targetId === live?.tabId) ?? list.find(item => !item.local);
+    if (row) void pick(row); else if (enabled) paint();
+  }
   const tabRow = document.createElement('div'); tabRow.className = 'bu-tabrow';
-  tabRow.append(conv.root, ...strip.items);
+  tabRow.append(conv.root, ...strip.items.slice(0, -1), panelWindows.button, strip.panelClose);
   const root = document.createElement('div'); root.className = 'bu-chrome'; root.append(tabRow, address.root);
   address.root.append(loadLine);
   // ---- スマホの一覧（[N]）: 上段は閉じる・会話の切替・＋。カードは選んだ会話のタブだけ ----
@@ -681,6 +743,7 @@ export function createBrowserUnify(deps = {}) {
       return busy != null && row.targetId === busy ? { ...item, loading:true } : item;
     });
     strip.update(items, tab?.targetId); address.show(tab, items.length); paintControl(); paintLocal(); paintSwitch(); paintOverview(); downloads.paint(); deps.onTabsChange?.();
+    globalThis.requestAnimationFrame?.(() => panelWindows.report());   // 帯の位置は、パネルを開く・並べ替えると動く（窓から drag してきたタブの落とし先）
   }
   const pageHost = document.createElement('div'); pageHost.className = 'bu-page-host';
   const frames = new Map(); let local = null, explorer = null;
@@ -707,6 +770,8 @@ export function createBrowserUnify(deps = {}) {
     setShownOnChange(updateBar, updateShown, { kind: 'fast' });
     pageStatus.updatePending(updateShown);
     for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
+    // 映像を窓へ移した会話で、出す端末内のページが無くなった（最後のページを閉じた）: 映像を映し直すと窓から奪うので、パネルを閉じる
+    if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
     if (!tab?.local) { local = null; chrome()?.mountPage?.(null); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）
     // メインの会話が替わると、同じ枠でもコメントの道具を出してよいかが変わる（変わったときだけ知らせる）
@@ -949,6 +1014,8 @@ export function createBrowserUnify(deps = {}) {
       badge?.destroy();
       address.destroy();
       pageStatus.dispose();
+      relay?.dispose();
+      panelWindows.dispose();
       strip.destroy();
       root.remove();
       style?.remove();
@@ -956,6 +1023,8 @@ export function createBrowserUnify(deps = {}) {
     },
     /** その会話のタブ（web/file-preview.mjs の configureBrowserUnify。同じファイルのタブを使い回す） */
     tabsOf:allTabs,
+    /** AI のブラウザーの映像を OS の窓のタブへ中継する口（PC 版だけ。無ければ null）。web/ui/side-tools/panel.mjs が WS の映像を先に渡す */
+    get chromeRelay() { return relay; },
     /** 使い回したタブへ今回の可視化の記録を付ける（web/page-tabs.mjs の markViz） */
     markViz:(tab, viz) => pages.markViz?.(tab, viz),
     /** 利用者のページタブを開く（ファイルのリンク・可視化） */
@@ -993,6 +1062,8 @@ export function createBrowserUnify(deps = {}) {
      * それ以外は会話で最後に見た方を開く。タブが無ければ空の新しいタブ。開いている間の状態変化では切り替えない（ここは閉じているときだけ呼ばれる）
      */
     async openEntry(sessionId, anchor = null, stillCurrent = () => true) {
+      // 映像を窓へ移した会話で、右パネルに出す端末内のページが無い: 右パネルが映像を開き直す（窓のタブは外れる。移動）
+      if (relay?.holds(sessionId) && !pages.list(sessionId).length) relay.drop(sessionId);
       const list = allTabs(sessionId), same = sessionId === session();
       const held = list.find(item => holderOf(sessionId, item.chromeId ?? item.targetId).holder === 'human');
       const row = deps.controlStore?.get?.(sessionId) ?? {};
@@ -1067,6 +1138,7 @@ export function createBrowserUnify(deps = {}) {
     capsChanged(caps) {
       if (!caps?.browserUnify) return;
       pagePort = caps.browserUnify.pages ?? pagePort;
+      isolatedPort = caps.browserUnify.isolated ?? isolatedPort;
       if (!enabled) {
         enabled = true; style = document.createElement('style'); style.dataset.browserUnify = ''; style.textContent = css; document.head.append(style); document.body.classList.add('browser-unify');
         // 札は止める・任せるだけ（映像に触れるだけでは引き継がない）
@@ -1115,7 +1187,7 @@ export function createBrowserUnify(deps = {}) {
               && (!event.sessionId || event.sessionId === chosen.sessionId)))) activeTabs.delete(session());
           paint();
         }));
-        listen(deps.controlStore?.onChange?.(id => { if (id === session() || convIds().has(id)) paint(); }));
+        listen(deps.controlStore?.onChange?.(id => { if (id === session() || convIds().has(id)) paint(); relay?.sync(id); }));
         phoneQuery.addEventListener?.('change', () => { paintControl(); paintLocal(); downloads.paint(); }, { signal:lifetime.signal });
         window.addEventListener('message', event => { localRequest(event).catch(failed); }, { signal:lifetime.signal });
         document.dispatchEvent(new CustomEvent('pleiad-browser-availability'));
@@ -1128,7 +1200,7 @@ export function createBrowserUnify(deps = {}) {
       if (['page:moved', 'page:changed'].includes(event.type)) {
         // 端末内のページ: ページの port が替わったことを openInput が知るように持ち、隔離の origin の URL はページの一覧が張り直す。
         // Chrome のタブは本体（relay.migratePageTabs）が付け替え、tab:info が届いて列が直る
-        if (event.type === 'page:moved') pagePort = event.ports?.pages ?? pagePort;
+        if (event.type === 'page:moved') { pagePort = event.ports?.pages ?? pagePort; isolatedPort = event.ports?.isolated ?? isolatedPort; }
         pages.event(event); return;
       }
       if (event.type === 'tab:info') {
@@ -1147,9 +1219,11 @@ export function createBrowserUnify(deps = {}) {
           for (const tab of pages.list(event.sessionId)) if (tab.chromeId === info.targetId) syncLinkedPage(tab, info);
         }
         if (event.sessionId === session() || convIds().has(event.sessionId)) paint();
+        relay?.sync(event.sessionId);   // 窓のタブの URL・題
       } else if (event.type === 'tab:holder') {
         holderStore.event(event);
         if (event.sessionId === session() || convIds().has(event.sessionId)) paint();
+        relay?.sync(event.sessionId);   // 窓のタブの札（引き継ぐ・AI に戻す）
       } else if (event.type === 'tab:downloads') {
         downloads.set(event.sessionId, event.downloads);
         if (event.sessionId === session()) downloads.paint();

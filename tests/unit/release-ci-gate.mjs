@@ -381,9 +381,10 @@ export default async function (t) {
       main.jobs.verified?.needs === 'integration'
       && main.jobs.verified.if === "${{ !cancelled() && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == inputs.sha }}"
       && (await import('../../scripts/main-integration.mjs')).VERIFIED_JOB === 'verified', JSON.stringify(main.jobs.verified));
-    t.ok('赤のときは suspects が、前に緑だった版の後に入った PR を run の要約に書く',
+    t.ok('赤のときは suspects が、前に緑だった版の後に入った PR を run の要約に書き、その PR に落ちた suite を 1 回だけコメントする（足した権限は pull-requests: write だけ）',
       main.jobs.suspects?.needs === 'integration' && main.jobs.suspects.if === "${{ !cancelled() && needs.integration.result == 'failure' }}"
-      && main.jobs.suspects.steps.some(s => /main-integration\.mjs report --repo "\$GITHUB_REPOSITORY" --sha "\$INPUT_SHA"/.test(s.run ?? ''))
+      && JSON.stringify(main.jobs.suspects.permissions) === JSON.stringify({ contents: 'read', actions: 'read', 'pull-requests': 'write' })
+      && main.jobs.suspects.steps.some(s => /main-integration\.mjs report --repo "\$GITHUB_REPOSITORY" --sha "\$INPUT_SHA"[^\n]* --notify true/.test(s.run ?? ''))
       && main.jobs.suspects.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0),
     JSON.stringify(main.jobs.suspects));
     const beta = main.jobs['start-beta'];
@@ -392,7 +393,7 @@ export default async function (t) {
       && JSON.stringify(beta.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
       && beta.steps.length === 1 && /gh workflow run evaluation-release\.yml --repo "\$GITHUB_REPOSITORY" --ref main -f "sha=\$GREEN_SHA"/.test(beta.steps[0].run)
       && beta.steps[0].env?.GH_TOKEN === '${{ github.token }}'
-      && Object.entries(main.jobs).filter(([, j]) => JSON.stringify(j.permissions ?? {}).includes('write')).map(([id]) => id).join() === 'start-beta,rearm',
+      && Object.entries(main.jobs).filter(([, j]) => JSON.stringify(j.permissions ?? {}).includes('write')).map(([id]) => id).join() === 'suspects,start-beta,rearm',
     JSON.stringify(beta));
     const rearm = main.jobs.rearm;
     t.ok('最後の job rearm は、結果によらず（取り消しを除く）全ての job の後に、自分の run の id を付けて gate を GITHUB_TOKEN で main に対して起こす（gate の workflow_run には頼らない）',

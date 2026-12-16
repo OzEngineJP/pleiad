@@ -12,7 +12,7 @@ import {
   startRig, openPage, makeRoot, runScript, writeScript, historyScript, tailScript, delegateChild, waitChildDone, openChildModal, closeChildModal, waitUntil,
 } from '../lib/child-modal-rig.mjs';
 
-const rig = await startRig({ tag: 'child-main-indep' });
+const rig = await startRig({ tag: 'child-main-indep', gates: true });
 const { page } = rig;
 try {
   console.log(`fake server pid=${rig.server.child.pid} port=${rig.server.port}`);
@@ -20,7 +20,11 @@ try {
   if (reread) rig.url += '&childThread=reread';
   const P = await makeRoot(rig, 'echo:親の会話');
   await runScript(rig, P, writeScript(rig.base, 'p-history', historyScript({ messages: 12, tools: 4, tag: '親の履歴' })));
-  const child = await delegateChild(rig, P, { title: '流れる子', task: `steps:@${writeScript(rig.base, 'c-tail', tailScript({ rounds: 8, tag: '子末尾' }))}` });
+  // 子の流れは 1 回目の発言のあとでゲートに止める。画面を開いて行数を採るまで進めないので、
+  // 画面を開く速さで「採ったあとに残っている行」が変わり、遅い機械では子が先に終わって伸びを観測できない、という揺れが起きない
+  const childTail = tailScript({ rounds: 8, tag: '子末尾' });
+  childTail.steps.splice(2, 0, { gate: 'child-stream' });
+  const child = await delegateChild(rig, P, { title: '流れる子', task: `steps:@${writeScript(rig.base, 'c-tail', childTail)}` });
   await openPage(rig);
   await openChildModal(rig, P, child.taskId);
   await waitUntil(() => page.evaluate(() => document.getElementById('workBody').textContent.includes('子末尾')), 'modal shows the child stream', 30_000);
@@ -37,6 +41,8 @@ try {
   // ---- 1. 子が流れる間、主は変わらない ----
   const rowsAt = () => page.evaluate(() => document.querySelectorAll('#workBody .bg-thread .mw').length);
   const rows0 = await rowsAt();
+  // 採ったあとに子の続き（7 回分）を流す
+  rig.gates.open('child-stream');
   await waitUntil(async () => (await rowsAt()) >= rows0 + 4, 'the modal grows while the child streams', 30_000, 150);
   const mainDuring = await mainRows();
   assert.deepEqual(mainDuring, mainBefore, 'main rows are unchanged while the modal child streams');

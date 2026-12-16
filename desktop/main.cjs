@@ -1,6 +1,6 @@
 const { adoptLegacyEnv, legacyBootEnv } = require('../core/legacy-names.mjs');
 adoptLegacyEnv(process.env);
-const { app, BrowserWindow, shell, dialog, ipcMain, Notification, nativeTheme, safeStorage, session, nativeImage, Menu, screen, powerMonitor, crashReporter, desktopCapturer } = require('electron');
+const { app, BrowserWindow, WebContentsView, shell, dialog, ipcMain, Notification, nativeTheme, safeStorage, session, nativeImage, Menu, screen, powerMonitor, crashReporter, desktopCapturer } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
@@ -41,7 +41,8 @@ const { createLoginItem, attachLoginItem, launchedHidden } = require('./login-it
 const { removeLegacyUpdaterCache } = require('./legacy-cleanup.cjs');
 // 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/specs/remote-relay.md。desktop/remote-windows.cjs）
 const { createWindowTrust } = require('./window-trust.cjs');
-const { createRemoteWindows } = require('./remote-windows.cjs');
+const { createRemoteWindows, partitionFor: remotePartitionFor } = require('./remote-windows.cjs');
+const { createPreviewWindows } = require('./preview-windows.cjs');
 // 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）
 const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
 const { prepareAgentBrowserBin } = require('./agent-browser-bin.cjs');
@@ -434,7 +435,7 @@ const TITLE_BAR_HEIGHT = 40;
 function titleBarColors() {
   return nativeTheme.shouldUseDarkColors ? { color: '#121318', symbolColor: '#dfe3f2' } : { color: '#eceef4', symbolColor: '#1c2247' };
 }
-let panelWindow;
+let previewWindows;
 function titleBar(height = TITLE_BAR_HEIGHT) {
   // macOS は信号の 3 つを見出し行の縦の中央へ。ボタンの色は OS が決めるので重ねる面は要らない
   if (process.platform === 'darwin') return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: height / 2 - 6 } };
@@ -472,7 +473,7 @@ async function reloadWindow(next, portFile) {
   trust.update(window, { origin });
   if (next.locale) setLocale(next.locale);
   await window.loadURL(`${origin}/?token=${encodeURIComponent(next.token)}`);
-  panelWindow?.reconnect();
+  previewWindows?.reconnect();
 }
 
 const CRASH_RESTART_LEAVE_WAIT_MS = 2_000;
@@ -806,9 +807,15 @@ async function boot() {
   remoteWindows.attach();
   remoteWindows.attachWorker(messages);
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
-  panelWindow = require('./panel-window.cjs').attachPanelWindow(window, {
-    screen, titleBar, origin: () => origin, external, log, file: path.join(app.getPath('userData'), 'panel-window.json'),
-  });
+  // プレビューの OS の窓（desktop/preview-windows.cjs）。window.open は親を止めるので使わず、主の窓からの window.open は外のブラウザーへ
+  window.webContents.setWindowOpenHandler(details => { external(details.url); return { action: 'deny' }; });
+  previewWindows = createPreviewWindows({ BrowserWindow, WebContentsView, screen, ipcMain, nativeTheme, trust, session,
+    getMain: () => window, origin: () => origin, external, icon: path.join(__dirname, 'icon.png'), log,
+    remoteOrigin: hostId => remoteWindows.windows.get(hostId)?.origin ?? null, partitionFor: remotePartitionFor });
+  previewWindows.attach();
+  window.once('closed', () => previewWindows?.closeAll());
+  window.webContents.once('did-finish-load', () => previewWindows?.start());
+  window.on('focus', () => previewWindows?.mainFocused());
   window.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== origin) { event.preventDefault(); external(url); }
   });
@@ -1125,7 +1132,7 @@ else {
   attachChildProcessCrashLogging({ app, logger: desktopLog, startedAt: processStartedAt });
   // 配布版だけプロトコルを OS に登録する。開発（electron .）は electron.exe を登録してしまい、インストール版の登録を奪うので呼ばない
   if (app.isPackaged) app.setAsDefaultProtocolClient('pleiad');
-  app.on('will-quit', () => { closeAgentWindows(); panelWindow?.close(); serverSwitch?.cancel(); computerOverlay?.close(); });
+  app.on('will-quit', () => { closeAgentWindows(); previewWindows?.closeAll(); serverSwitch?.cancel(); computerOverlay?.close(); });
   // macOS の pleiad://… の受け口（Windows・Linux は argv）。Plus の入口とブラウザーからの復帰を扱う。
   app.on('open-url', (event, url) => {
     event.preventDefault();

@@ -267,6 +267,22 @@ async (page, { url, work: REPO }) => {
   check(!(await bannerShown()), '3 回目も「更新を表示」を出さない');
   await until(samePos(w0), '3 回目の後も位置が保たれる');
 
+  // 5c-1b. 読み直しの文書が届くのが遅い間に利用者が動かした位置は、届いた文書でも保たれる（読み直す前の位置に戻して打ち消さない）
+  const lag = 400;
+  const slowPage = async (route) => { await new Promise((done) => setTimeout(done, lag)); await route.continue().catch(() => {}); };
+  await page.route(/page\.html/, slowPage);
+  await rewrite('page.html', htmlBody('d0', 3000, 3000));
+  await address(HTML);
+  await until(seen(/d0/), 'd0 の表示');
+  await until(samePos(w0), '遅い読み直しでも復元された');
+  fbox = await frameBox();
+  await page.mouse.move(fbox.x + 200, fbox.y + 200);
+  await page.mouse.wheel(-3000, -9000);
+  await until(samePos({ x: 0, y: 0 }), '遅い読み直しの間に先頭へ戻した');
+  await settle(lag * 3);   // 続いて遅れて届く文書（読み直しの 2 回目まで）が出そろうのを待つ
+  await until(samePos({ x: 0, y: 0 }), '遅れて届いた文書でも、利用者が戻した先頭の位置が保たれる');
+  await page.unroute(/page\.html/, slowPage);
+
   // 5c-2. scroll-behavior: smooth の HTML: 復元は即座（0 → 目的地の間の途中の位置を通らない）
   const smoothBody = (t) => `<!doctype html><meta charset="utf-8"><title>p</title><style>html{scroll-behavior:smooth}</style><h1>${t}</h1><div style="height:3000px;width:3000px">長い</div><script>history.scrollRestoration='manual';window.__ys=[];addEventListener('scroll',function(){__ys.push(Math.round(scrollX)+','+Math.round(scrollY))})</script>`;
   await rewrite('page.html', smoothBody('s0'));
