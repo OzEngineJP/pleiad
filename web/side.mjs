@@ -554,6 +554,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return [...known, ...rest, null];
   }
 
+  // チャンネルの印だけに作業中の会話を足す。検索や一時チャットの一覧には混ぜない。
+  const channelMarkRows = () => last.channelWork?.length ? last.threads.concat(last.channelWork) : last.threads;
   const matchesFilter = (s) =>
     (filter.dir == null || (s.worktree?.origin ?? s.cwd ?? "") === filter.dir) &&
     (filter.status === undefined || statusKey(s) === filter.status) &&
@@ -1058,7 +1060,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" }));
     const channels = allChannels.filter(c => !c.archivedAt);
     const byChannel = new Map();
-    for (const s of last.threads.filter(matchesFilter)) {
+    for (const s of channelMarkRows().filter(matchesFilter)) {
       if (!byChannel.has(s.thread.channelId)) byChannel.set(s.thread.channelId, []);
       byChannel.get(s.thread.channelId).push(s);
     }
@@ -2313,6 +2315,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         threads: o.threads ?? [],
         // bot の DM の会話の行（索引に入らない。裏の作業の衛星だけを Bots の行へ渡す。web/sidebar-rows.mjs）
         dmRows: o.dmRows ?? [],
+        channelWork: o.channelWork ?? [],
         stoppedRetry: o.stoppedRetry ?? null,
         threadsPending: o.threadsPending ?? false,
         // Pleiad の外で作った古い会話が、まだ読み足せるか・今読んでいるか（一覧の終わりの骨組み）
@@ -2347,7 +2350,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       // bot の会話（DM・ルーティンの待ち）は bot の面の印（web/channels/sidebar.mjs の botState）が受け持つ
       const mine = homeRowsOf((s) => hostPass(s.hostId));
       const unread = (s) => last.unreadIds.has(s.id);
-      const channelThreads = last.threads.filter((s) => {
+      const channelThreads = channelMarkRows().filter((s) => {
         const channel = directory.channels.get(s.thread.channelId);
         return channel && !channel.archivedAt && !channel.home && hostPass(channel.hostId);
       });

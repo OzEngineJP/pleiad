@@ -99,7 +99,7 @@ try {
   assert.equal(await hasFocus(touch.locator('#thPrompt')), true);
   await touch.close();
 
-  // 最新のページには引用元が無い。引用を押すと既存のページ送りで元を読む。
+  // 引用を押すと引用元の前後だけを読み、最新の返信は表示範囲から外れる。
   for (let i = 0; i < 50; i++) await post('追記 ' + i);
   const latest = await post('古い投稿への返信です。', target.id);
   await page.reload();
@@ -110,6 +110,9 @@ try {
   await node(latest.id).locator('button.quote').getByText(modifiedText).waitFor();
   await node(latest.id).locator('button.quote').click();
   await node(target.id).and(page.locator('.flash')).waitFor();
+  assert.equal(await node(latest.id).count(), 0);
+  await page.locator('#chThread .nav-latest').click();
+  await node(latest.id).locator('button.quote').getByText(modifiedText).waitFor();
   await invoke('channels.delete', { channelId: channel.id, postId: target.id });
   await node(latest.id).locator('.quote.gone').waitFor();
 
