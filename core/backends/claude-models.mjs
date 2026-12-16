@@ -54,6 +54,18 @@ export function labelOf(row) {
   return labelFromId(row?.resolvedModel) ?? row?.displayName ?? row?.value ?? "";
 }
 
+/**
+ * 思考を止められないモデルか（思考が常にオンで、`thinking: {type:"disabled"}` を送ると 400 になる）。
+ * 名前（'claude-opus-5-5' / 'anthropic/claude-opus-5.5' / 'fable'）の系統と版から決める。
+ * Fable と、版が 5 以上の Claude が当たる。読めない名前（Claude 以外・旧版）は止められる側に倒す。
+ */
+export function thinkingAlwaysOn(name) {
+  const s = String(name ?? "");
+  if (/fable/i.test(s)) return true;
+  const m = /(?:opus|sonnet|haiku)-(\d{1,2})(?!\d)(?:[-.]\d{1,2}(?!\d))?(?:[-.\[@]|$)/i.exec(s);
+  return Boolean(m && Number(m[1]) >= 5);
+}
+
 /** '1M' / '200k' / '1m' → トークン数（1M = 1,000,000）。読めなければ null */
 export function tokensFromSize(text) {
   const m = /^(\d+(?:\.\d+)?)\s*([mk])$/i.exec(String(text ?? "").trim());

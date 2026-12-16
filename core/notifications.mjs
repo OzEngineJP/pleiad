@@ -6,6 +6,9 @@
 //   done    … ターンの完了
 //   mention … 人以外の投稿の @あなた
 //   call    … チャンネルの通話が始まった（C6。dedupeKey は `call:<チャンネル>:<始まった時刻>:<受け手の uid | owner>`。投稿一覧の既読で既読になる）
+//   report  … 人が見ていない実行（ルーティン・bot・委譲の子）のエージェントが、環境・ハーネスの問題（認証切れ・要るファイルが無い・道具が黙って失敗・権限不足）を
+//             種類（data.problem。REPORT_CATEGORIES）付きで知らせた（notifications.report → report()）。dedupeKey は `report:<ルーティンの実行 | 会話>:<種類>:<文の写し>`。
+//             同じ実行・同じ種類・同じ文の繰り返しは 1 行にまとめ、count を増やす。ルーティンの実行からの報告は、その実行のスレッドを指す（data.routineId・runId）
 //   前の版は知らない種類の行も一覧に出す（add だけが種類を確かめる）。画面は @ の行の文で出し、記号は出さない（tests/unit/notification-call.mjs）
 // チャンネルの新着・投稿を残さなかったルーティンの実行・委譲の完了は載せない（脇の印・投稿の状態で見える）。
 //
@@ -55,7 +58,9 @@ import { notificationTable, STANDING_PREFIX } from './db.mjs';
 import { POSTING_BOT_KINDS } from './channels/types.mjs';
 
 const DAY = 86_400_000;
-export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention', 'call']);
+export const NOTIFICATION_KINDS = Object.freeze(['wait', 'failed', 'done', 'mention', 'call', 'report']);
+/** 無人の実行が出会った環境・ハーネスの問題の種類（kind 'report' の data.problem）。認証・環境・道具・権限・その他 */
+export const REPORT_CATEGORIES = Object.freeze(['auth', 'env', 'tool', 'permission', 'other']);
 /** 未解決の待ちを除く、残す件数の上限（超えたら古い方から。既読を先に捨てる） */
 export const NOTIFICATION_MAX = 200;
 /** 残す期間（これより古い行は捨てる） */
@@ -83,7 +88,7 @@ const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0,
 const MISSED_KEYS = ['event', 'ringId', 'callId', 'room', 'from', 'anchorId', 'recipientUid'];
 const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'answeredBy',
   ...MISSED_KEYS,
-  'askedIn', 'answeredIn', 'placeKind'];
+  'askedIn', 'answeredIn', 'placeKind', 'problem', 'routineId', 'runId'];
 /** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
 export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
 /** 決着の言葉（行の outcome）→ 待ちの決着（waitInfo の outcome） */
@@ -143,6 +148,7 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     ...(r.data.title ? { title: r.data.title } : {}), ...(r.data.channelName ? { channelName: r.data.channelName } : {}), ...(r.data.home ? { home: true } : {}), ...(r.data.threadTitle ? { threadTitle: r.data.threadTitle } : {}),
     ...(r.data.todo ? { todo: { id: r.data.todo, ...(r.data.todoScope ? { scope: r.data.todoScope } : {}) } } : {}), ...(r.data.todoTitle ? { todoTitle: r.data.todoTitle } : {}),
     ...(r.kind === 'wait' ? { wait: waitInfo(r) } : {}),
+    ...(r.kind === 'report' ? { problem: REPORT_CATEGORIES.includes(r.data.problem) ? r.data.problem : 'other', ...(r.data.routineId ? { routineId: r.data.routineId } : {}), ...(r.data.runId ? { runId: r.data.runId } : {}) } : {}),
   });
 
   const keptData = (data) => {
@@ -157,6 +163,8 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     if (kept.todoScope) kept.todoScope = { kind: clip(kept.todoScope.kind, 16), id: clip(kept.todoScope.id, 200) };
     if (kept.actor) kept.actor = { kind: kept.actor.kind, name: clip(kept.actor.name, 60), ...(kept.actor.icon ? { icon: clip(kept.actor.icon, 16) } : {}) };
     for (const key of UID_KEYS) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
+    for (const key of ['routineId', 'runId']) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
+    if (kept.problem !== undefined && !REPORT_CATEGORIES.includes(kept.problem)) delete kept.problem;
     return kept;
   };
 
@@ -173,6 +181,27 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       open().prune(t - NOTIFICATION_KEEP_MS, NOTIFICATION_MAX);
       changed();
       return publicRow({ ...row, seq: 0, resolvedAt: null });
+    },
+
+    /**
+     * 無人の実行からの問題の報告（kind 'report'）。scope は同じ問題をまとめる単位（ルーティンの runId・会話の id。無ければ 'host'）。
+     * 同じ scope・種類・文（空白と大文字小文字を除いた写し）はもう 1 行に載っていれば載せず、その行の count を増やす。載せた行（繰り返しなら更新した行）を返す
+     */
+    report({ category, summary, scope = null, sessionId = null, channelId = null, threadId = null, routineId = null, runId = null, actor = null, at } = {}) {
+      const problem = REPORT_CATEGORIES.includes(category) ? category : 'other';
+      const title = clip(summary, 120);
+      if (!title) throw new Error('a report needs a summary');
+      const digest = crypto.createHash('sha1').update(title.toLowerCase().replace(/\s+/g, '')).digest('hex').slice(0, 12);
+      const dedupeKey = `report:${scope || 'host'}:${problem}:${digest}`;
+      const was = open().byDedupeKey(dedupeKey);
+      if (was) {
+        const data = { ...was.data, count: (Number.isFinite(was.data.count) ? was.data.count : 1) + 1 };
+        open().updateData(dedupeKey, data);
+        changed();
+        return publicRow({ ...was, data });
+      }
+      return api.add({ kind: 'report', dedupeKey, at, sessionId, channelId,
+        data: { problem, title, count: 1, ...(threadId ? { threadId } : {}), ...(routineId ? { routineId } : {}), ...(runId ? { runId } : {}), ...(actor ? { actor } : {}) } });
     },
 
     /** recipientUid: 受け手（第 2 段 A4。省けばホストのオーナー。ほかの人宛ての @ の行は出さない） */
