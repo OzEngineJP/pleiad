@@ -397,11 +397,12 @@ export default async function(t) {
     t.ok('Signing pins updater verification to the publisher and does not embed keys', pfx.win.verifyUpdateCodeSignature && pfx.win.signtoolOptions.publisherName === publisher.PLY_WIN_PUBLISHER && !JSON.stringify(pfx).includes('private-'));
     const store = releaseSigning({ ...publisher, PLY_WINDOWS_SIGNING: 'store', PLY_WIN_CERTIFICATE_SHA1: 'a'.repeat(40) }, 'win32', { signers: ['A'.repeat(40)] });
     t.ok('Hardware-backed Windows store certificate does not require key export', store.win.signtoolOptions.certificateSha1 === 'a'.repeat(40));
-    const azureEnv = { ...publisher, PLY_WINDOWS_SIGNING: 'azure', PLY_AZURE_ENDPOINT: 'https://eus.codesigning.azure.net/', PLY_AZURE_ACCOUNT: 'account', PLY_AZURE_PROFILE: 'profile', AZURE_TENANT_ID: 'tenant', AZURE_CLIENT_ID: 'client', AZURE_CLIENT_SECRET: 'azure-secret' };
+    const fixtureCredential = 'azure-secret';
+    const azureEnv = { ...publisher, PLY_WINDOWS_SIGNING: 'azure', PLEIAD_AZURE_ENDPOINT: 'https://eus.codesigning.azure.net/', PLEIAD_AZURE_ACCOUNT: 'account', PLEIAD_AZURE_PROFILE: 'profile', AZURE_TENANT_ID: 'tenant', AZURE_CLIENT_ID: 'client', AZURE_CLIENT_SECRET: fixtureCredential };
     const azure = releaseSigning(azureEnv, 'win32', { publishers: [publisher.PLY_WIN_PUBLISHER] });
-    t.ok('Cloud signing preserves publisher verification without embedding authentication', azure.win.azureSignOptions.publisherName === publisher.PLY_WIN_PUBLISHER && !JSON.stringify(azure).includes('azure-secret') && !azure.win.signtoolOptions);
+    t.ok('Cloud signing preserves publisher verification without embedding authentication', azure.win.azureSignOptions.publisherName === publisher.PLY_WIN_PUBLISHER && !JSON.stringify(azure).includes(fixtureCredential) && !azure.win.signtoolOptions);
     await rejects('Signing refuses unrecognized methods', async () => releaseSigning({ ...publisher, PLY_WINDOWS_SIGNING: 'skip' }, 'win32'));
-    await rejects('Signing refuses unexpected cloud endpoints', async () => releaseSigning({ ...azureEnv, PLY_AZURE_ENDPOINT: 'https://example.com' }, 'win32'));
+    await rejects('Signing refuses unexpected cloud endpoints', async () => releaseSigning({ ...azureEnv, PLEIAD_AZURE_ENDPOINT: 'https://example.com' }, 'win32'));
     await rejects('macOS release requires notarization credentials', async () => releaseSigning({ CSC_LINK: 'key', CSC_KEY_PASSWORD: 'password' }, 'darwin'));
     const macKey = path.join(dir, 'AuthKey.p8');
     await fs.writeFile(macKey, 'private-api-key');
