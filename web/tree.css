@@ -4,9 +4,9 @@
    フォーカスの輪は tree ではなく「今いる行」に出す（フォーカスは tree 1 つなので、
    輪を外枠に出すとどの行に居るか分からない） */
 .tree{overflow:auto;min-height:0;padding:2px}
-.tree:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
+.tree:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .tree:focus-visible:has(.tree-row.sel){outline:none}
-.tree:focus-visible .tree-row.sel{outline:2px solid var(--line-blue);outline-offset:-1px}
+.tree:focus-visible .tree-row.sel{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .tree ul{margin:0;padding:0;list-style:none}
 .tree ul ul{padding-left:16px}
 .tree-row{display:flex;align-items:center;gap:5px;min-width:0;min-height:28px;padding:4px 8px 4px 4px;

@@ -27,7 +27,7 @@
   flex:none;width:28px;height:28px;padding:0;border-radius:50%;background:transparent;color:var(--ink-weak)
 }
 .sb-close:hover{background:var(--surface-2)}
-.sb-banner :where(button):focus-visible,.sb-att :where(button):focus-visible{outline:var(--hair) solid var(--line-blue);outline-offset:calc(-1 * var(--hair))}
+.sb-banner :where(button):focus-visible,.sb-att :where(button):focus-visible{outline:var(--hair) solid var(--line-focus);outline-offset:calc(-1 * var(--hair))}
 @container (max-width:640px){
   .sb-banner{margin:0 12px 4px}
 }

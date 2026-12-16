@@ -41,7 +41,7 @@
 .tdp-logo{flex:none;display:grid;place-items:center}
 .tdp-logo .row-be{margin:0}
 .tdp-body{margin-top:var(--sp-4);border-radius:var(--r-s);font-size:var(--fs-body);line-height:1.7;overflow-wrap:anywhere;cursor:text}
-.tdp-body:focus-visible{outline:2px solid var(--line-blue);outline-offset:var(--sp-1)}
+.tdp-body:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .tdp-body .md-content>:first-child{margin-top:0}
 .tdp-body-empty{display:block;width:100%;min-height:var(--hit);margin-top:var(--sp-4);padding:0;background:transparent;color:var(--ink-weak);font-size:var(--fs-body);text-align:left;cursor:text}
 .tdp-body-empty:disabled{cursor:default}
