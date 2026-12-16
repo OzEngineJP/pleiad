@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
-import { type Block, type Segment, safeMediaUrl, textSplice } from '../model';
+import { wholeUrl } from '../../../url-detect.mjs';
+import { type Block, type Segment, safeTextLink, textSplice } from '../model';
 
 export type Highlight = { id: string; from: number; to: number };
 export type TextField = Segment & { leaf: number; element: HTMLElement };
@@ -53,7 +54,7 @@ function markedText(part: Block, value: string, thread?: string) {
     const element = document.createElement(tag);
     if (type === 'mention') element.className = 'wp-mention';
     if (type === 'link') {
-      const href = safeMediaUrl(attrs?.href);
+      const href = safeTextLink(attrs?.href);
       if (href) element.setAttribute('href', href);
       element.setAttribute('tabindex', '-1');
     }
@@ -117,15 +118,19 @@ function repaint(element: HTMLElement, parts: Block[], highlights: Highlight[]) 
   }
 }
 
-export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread }: {
+export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread, onLink, onUrl }: {
   target: Segment; leaf: number; parts: Block[]; highlights: Highlight[]; label: string; placeholder?: string;
   focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
   /** Co-editing: others' edits arrive while the person types, so the field is repainted whenever it differs from the page */
   live?: boolean;
   /** `base` is the text the field showed before this input. Returns the field's text after the write when it differs (co-editing). */
-  onValue: (field: TextField, value: string, base?: string) => string | void;
+  onValue: (field: TextField, value: string, base?: string, pasted?: boolean) => string | void;
   onKey: (event: KeyboardEvent<HTMLSpanElement>, field: TextField) => void;
   onThread: (id: string, anchor: HTMLElement) => void;
+  /** A link in the text was clicked (its href as saved) */
+  onLink: (href: string) => void;
+  /** An address was pasted: `length` characters from `at` in the field are to be that link */
+  onUrl: (field: TextField, at: number, length: number, href: string) => void;
 }) {
   const node = useRef<HTMLSpanElement>(null);
   const draft = useRef<string | null>(null);
@@ -150,10 +155,10 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     restore(node.current, node.current.textContent?.length ?? 0);
   }, [focus]);
 
-  function changed(element: HTMLElement) {
+  function changed(element: HTMLElement, pasted = false) {
     const value = element.textContent ?? '';
     draft.current = value;
-    const result = onValue({ ...target, leaf, element }, value, shown.current);
+    const result = onValue({ ...target, leaf, element }, value, shown.current, pasted);
     if (typeof result !== 'string') return;
     shown.current = draft.current = result;
     // someone else's edit came in during the typing (or the composition): show both now
@@ -162,7 +167,7 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
       painting.current = null;
     }
   }
-  function insertPlain(element: HTMLElement, value: string) {
+  function insertPlain(element: HTMLElement, value: string, pasted = false) {
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
@@ -171,7 +176,21 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     range.deleteContents();
     range.insertNode(document.createTextNode(value));
     restore(element, from + value.length);
-    changed(element);
+    changed(element, pasted);
+  }
+  /** A pasted address (and nothing else) becomes a link: the text is kept as it is, and a selected text takes the address as its link instead. */
+  function pasteText(element: HTMLElement, value: string) {
+    const url = element.closest('pre') ? null : wholeUrl(value.trim());
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    if (!url || !range || !element.contains(range.commonAncestorContainer)) return insertPlain(element, value, true);
+    const { from, to } = offsets(element, range);
+    if (to > from && !/\n/.test(range.toString())) {
+      onUrl({ ...target, leaf, element }, from, to - from, url);
+      return;
+    }
+    insertPlain(element, value, true);
+    onUrl({ ...target, leaf, element }, from + value.indexOf(url), url.length, url);
   }
 
   return <span ref={node} className="wp-editable" contentEditable={readOnly ? undefined : 'plaintext-only'} role={readOnly ? undefined : 'textbox'}
@@ -187,7 +206,7 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     onPaste={event => {
       if (readOnly) return;
       event.preventDefault();
-      insertPlain(event.currentTarget, event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
+      pasteText(event.currentTarget, event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
     }}
     onKeyDown={event => {
       if (readOnly || event.nativeEvent.isComposing || composing.current) return;
@@ -197,6 +216,14 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
       } else onKey(event, { ...target, leaf, element: event.currentTarget });
     }}
     onClick={event => {
+      // A link in the text opens on a plain click, unless the click ends a drag that selected text (or is part of a double click).
+      // The editable field never follows a link by itself, and a read-only one would leave the app, so the browser's own step is always stopped.
+      const anchor = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
+      if (anchor && event.currentTarget.contains(anchor)) {
+        event.preventDefault();
+        if (window.getSelection()?.isCollapsed !== false && event.detail <= 1) onLink(anchor.getAttribute('href') ?? '');
+        return;
+      }
       const marker = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-comment]');
       if (marker?.dataset.wpComment && window.getSelection()?.isCollapsed) onThread(marker.dataset.wpComment, marker);
     }} />;
