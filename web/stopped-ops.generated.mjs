@@ -10,7 +10,7 @@ export const STOPPED_OPS = {
   'accounts.setConnectors': 'wake',
   'agents.authStatus': 'background',
   'agents.efforts': 'unavailable',
-  'agents.list': 'unavailable',
+  'agents.list': 'read',
   'agents.models': 'unavailable',
   'agents.modes': 'unavailable',
   'apiKeys.check': 'wake',
