@@ -137,11 +137,18 @@ export function wireFrame() {
       settings: document.querySelector('.settings-view .settings-content'),
       area: document.getElementById('appAreaBodies'),
     }),
-    // 履歴に出す場所の題と種類（web/frame-describe-route.mjs）。題を読む画面の要素（チャンネルの見出し・ページの本文の枠と見出し）はここで探す
+    // 履歴に出す場所の題と種類（web/frame-describe-route.mjs）。題を読む画面の要素（チャンネルの見出し・ページの本文の枠と題）はここで探す
     describeRoute: createDescribeRoute({ app, t, settingsPages, screen: {
       channelHeading: () => document.getElementById('channelsPageTitle'),
       pageBody: () => document.getElementById('appAreaBodies'),
-      pageHeading: (body) => body.querySelector('.wp-top strong'),
+      // 読み込み中は見出し行の題（一覧から分かる名前）、描き終わった後は本文の題の欄（読めないページは題の見出し）から読む
+      pageTitle: (body) => {
+        const loading = body.querySelector('.wp-top strong')?.textContent?.trim();
+        if (loading) return loading;
+        const field = body.querySelector('.wp-title-input');
+        if (field) return ('value' in field ? String(field.value) : field.textContent ?? '').trim();
+        return body.querySelector('.wp-title-field')?.textContent?.trim() ?? '';
+      },
     } }),
     loadPlusNavigation: desktopHost() ? () => app.requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
   registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {

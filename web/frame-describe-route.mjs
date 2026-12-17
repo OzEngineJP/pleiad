@@ -1,5 +1,5 @@
 // 戻る・進むの履歴（web/frame-nav-history.mjs）に出す、場所の題と種類を決める。
-// 画面の要素（チャンネルの見出し・ページの本文の枠と見出し）は、配線（web/client-wire/frame.mjs）が探して screen で渡す。
+// 画面の要素（チャンネルの見出し・ページの本文の枠と題）は、配線（web/client-wire/frame.mjs）が探して screen で渡す。
 // DOM を探すのは配線の役目（tests/fixtures/react-legacy-dom-inventory.md の「残す」）で、ここは渡された要素から題を読むだけ。
 import { frameHash } from './frame-routes.mjs';
 
@@ -14,7 +14,7 @@ import { frameHash } from './frame-routes.mjs';
  *   screen: {
  *     channelHeading: () => HTMLElement | null,
  *     pageBody: () => HTMLElement | null,
- *     pageHeading: (body: HTMLElement) => Element | null,
+ *     pageTitle: (body: HTMLElement) => string,
  *   },
  * }} deps
  * @returns {(route: { area: string, path: string[] }) => { kind: string, title: string | undefined }}
@@ -42,7 +42,7 @@ export function createDescribeRoute({ app, t, settingsPages, screen }) {
     if (route.area === 'pages') {
       // 本文の枠は描いた場所の住所を持つ。移った直後（まだ描いていない間）は前のページの見出しが残っている
       const body = screen.pageBody();
-      const title = body?.dataset.route === frameHash(route) ? screen.pageHeading(body)?.textContent?.trim() : '';
+      const title = body?.dataset.route === frameHash(route) ? screen.pageTitle(body)?.trim() : '';
       return { kind: 'page', title: title || undefined };
     }
     const area = app.uiStore.getState().frame.areas.find((row) => row.id === route.area);

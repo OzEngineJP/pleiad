@@ -62,6 +62,11 @@ test('a place whose title is drawn late gets its real title on leaving and on op
     body.dataset.route = frameHash(route);
     body.innerHTML = `<header class="wp-top"><strong>${title}</strong></header>`;
   };
+  // 描き終わった本文。読み込み中の見出しは無く、題は題の欄（入力）が持つ
+  const drawEditor = (route: { area: string; path: string[] }, title: string) => {
+    body.dataset.route = frameHash(route);
+    body.innerHTML = `<header class="wp-top"></header><h1 class="wp-title-field"><input class="wp-title-input" value="${title}" /></h1>`;
+  };
   const drawChannel = (id: string, name: string) => { head.dataset.channel = id; head.textContent = name; };
   const store = createUiStore();
   store.setState(({ frame }) => ({ frame: { ...frame, areas: [{ id: 'pages', label: 'Pages', icon: null }] as never, pagesReady: true } }));
@@ -73,7 +78,14 @@ test('a place whose title is drawn late gets its real title on leaving and on op
     describeRoute: createDescribeRoute({ app: { state: { sessions: [] }, uiStore: store }, settingsPages, t, screen: {
       channelHeading: () => document.getElementById('channelsPageTitle'),
       pageBody: () => document.getElementById('appAreaBodies'),
-      pageHeading: body => body.querySelector('.wp-top strong'),
+      // 配線（web/client-wire/frame.mjs）と同じ: 読み込み中の見出し、描き終わった後の題の欄（入力）、読めないページの題の見出しの順
+      pageTitle: body => {
+        const loading = body.querySelector('.wp-top strong')?.textContent?.trim();
+        if (loading) return loading;
+        const field = body.querySelector('.wp-title-input');
+        if (field) return ('value' in field ? String(field.value) : field.textContent ?? '').trim();
+        return body.querySelector('.wp-title-field')?.textContent?.trim() ?? '';
+      },
     } }),
   } as never);
   frame.start({ nativeAlreadyRestored: true });
@@ -105,6 +117,9 @@ test('a place whose title is drawn late gets its real title on leaving and on op
   // 次のページが遅れて描かれた後に一覧を開くと、今の場所の題を読み直す
   drawPage(next, '次のページ');
   expect(listed()['#pleiad/pages/p_next']).toBe('次のページ/page');
+  // 描き終わって読み込み中の見出しが消えた後も、題の欄から本当の題を読み直す
+  drawEditor(next, '書き終えた題');
+  expect(listed()['#pleiad/pages/p_next']).toBe('書き終えた題/page');
 
   // チャンネルとスレッドも同じ。見出しが前のチャンネルのままの間は、その名前を付けない
   drawChannel('c_old', '前のチャンネル');

@@ -175,7 +175,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (pendingSettingsRoute && !settingsArea(route.area) && visibleSettings(pendingSettingsRoute.path[0])) {
       const pending = pendingSettingsRoute;
       pendingSettingsRoute = null;
-      void restore(pending, { replace: true }).catch(console.error);
+      void restore(pending, { replace: true, record: true }).catch(console.error);
       return;
     }
     if (same) return;
@@ -299,7 +299,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     pendingSettingsRoute = null;
     try {
       const applied = await apply(route, target, { ...options, restorePosition: options?.restorePosition === true });
-      if (revision === restoreRevision && (!applied || options?.replace)) record(frame().route, true);
+      // 設定の画面を開き直せたとき（record: true）だけ、適用できた後も住所を記録し直す
+      if (revision === restoreRevision && (!applied || options?.record)) record(frame().route, true);
     } finally {
       if (revision === restoreRevision) restoring = false;
     }
