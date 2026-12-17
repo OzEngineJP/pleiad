@@ -7,6 +7,7 @@ import { registry } from '../../core/ops/index.mjs';
 import { decide } from '../../core/ops/policy.mjs';
 import { receiptOf, stableStringify } from '../../core/ops/registry.mjs';
 import { diffRows } from '../../core/ops/settings.mjs';
+import { DEFAULTS, LOCAL_STT_2B, LOCAL_STT_NANO } from '../../core/voice/settings.mjs';
 
 export const name = 'ops-settings';
 export const title = '設定を書く(settings.set): 全設定 × 全主体の判定・値の検査・承認カードと受領証・記録';
@@ -162,14 +163,18 @@ export default async function (t) {
     const restored = await save({ ttsModel: null });
     t.ok('標準に戻すと直近の声に戻る', restored.ok && restored.result.value.ttsVoice === 'F4');
   }
-  // ---- 聞き取りのモデル（2B）: GPU が使えないと選べない・選んだあとは使えなくなっても他の設定は保存できる・選び直しは再試行になる
+  // ---- 聞き取りのモデル（2B）: GPU が使えないと選べない・標準は GPU が無くても選べて選択が残る・選んだあとは使えなくなっても他の設定は保存できる・選び直しは再試行になる
   {
     const f = fake({ prefs: { voice: {} } });
     let supported = false, retries = 0;
     f.deps.voice = { status: async () => ({ stt: { supported } }), retry: () => { retries++; } };
     const save = value => registry.invoke(human, 'settings.set', { key: 'voice', value }, f.deps);
-    const sttModel = 'local/cohere-transcribe-2.0';
+    const sttModel = LOCAL_STT_2B;
     t.ok('聞き取り 2B: GPU が使えないと選べない（INVALID）', (await save({ sttModel })).code === 'INVALID' && f.prefs.voice.sttModel === undefined);
+    const standard = await save({ sttModel: LOCAL_STT_NANO });
+    t.ok('聞き取り: GPU が無くても標準は選べて保存される', standard.ok && standard.result.value.sttModel === LOCAL_STT_NANO && f.prefs.voice.sttModel === LOCAL_STT_NANO);
+    const kept = await save({ ttsVoice: 'F1' });
+    t.ok('聞き取り: 標準を選んだあと他の設定を保存しても標準のまま', kept.ok && kept.result.value.sttModel === LOCAL_STT_NANO && f.prefs.voice.sttModel === LOCAL_STT_NANO);
     supported = true;
     const enabled = await save({ sttModel });
     t.ok('聞き取り 2B: GPU が使えれば選べる', enabled.ok && enabled.result.value.sttModel === sttModel && retries === 0);
@@ -179,11 +184,13 @@ export default async function (t) {
     const again = await save({ sttModel });
     t.ok('聞き取り 2B: 選んだまま保存し直すと再試行を頼む', again.ok && retries === 1);
     const unknown = await save({ sttModel: 'other/model' });
-    t.ok('聞き取り 2B: 知らない値（前の版の値など）は標準に戻る（2B にはならない）', unknown.ok && unknown.result.value.sttModel === 'cohere/transcribe-2-nano');
+    t.ok('聞き取り 2B: 知らない値は既定（おまかせ）に戻る（2B にはならない）', unknown.ok && unknown.result.value.sttModel === DEFAULTS.sttModel);
+    const legacy = await save({ sttModel: 'cohere/transcribe-2-nano' });
+    t.ok('聞き取り 2B: 前の版の標準の値は既定（おまかせ）として保存される', legacy.ok && legacy.result.value.sttModel === DEFAULTS.sttModel);
     const malformed = await save({ sttModel: 'bad value!' });
     t.ok('聞き取り 2B: 形が違う値は INVALID', malformed.code === 'INVALID');
     const restored = await save({ sttModel: null });
-    t.ok('聞き取り 2B: 標準に戻せる', restored.ok && restored.result.value.sttModel === 'cohere/transcribe-2-nano');
+    t.ok('聞き取り 2B: 既定（おまかせ）に戻せる', restored.ok && restored.result.value.sttModel === DEFAULTS.sttModel);
   }
   {
     const legacy = { maxCallMinutes: 10, turnHoldMs: 2000, bargeIn: false, echoCancellation: false, sounds: 'all', ttsVoice: 'F1' };

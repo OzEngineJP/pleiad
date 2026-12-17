@@ -7,15 +7,20 @@ export const CALL_LIMIT_MINUTES = 30;    // 1 回の通話の長さの上限（�
 export const DAILY_LIMIT_MINUTES = 120;  // 1 日（この PC の日付）の通話の長さの上限（分）。超えたら始められない
 
 export const LOCAL_QWEN = 'local/qwen3-tts-1.7b-q8_0';
-// 聞き取りのモデル。標準は PC の中の Cohere Transcribe 2 Nano（CPU）、LOCAL_STT_2B は GPU のある PC の Cohere Transcribe 2.0（2B）。量子化は含めない（stt-model.mjs で替える）
+// 聞き取りのモデル。既定（STT_DEFAULT）は、対応する GPU のある PC で Cohere Transcribe 2.0（2B）、
+// それ以外の PC で PC の中の Cohere Transcribe 2 Nano（CPU）で聞く。LOCAL_STT_NANO は標準の Nano を選び切る値、LOCAL_STT_2B は 2B を選ぶ値。
+// 量子化は含めない（stt-model.mjs で替える）
+export const LOCAL_STT_NANO = 'local/cohere-transcribe-2-nano';
 export const LOCAL_STT_2B = 'local/cohere-transcribe-2.0';
+// 前の版の標準の値。既定（おまかせ）として読み、状態の標準のモデルの名前に使う
+export const STT_DEFAULT = 'cohere/transcribe-2-nano';
 export const QWEN_VOICES = Object.freeze(['ono_anna', 'aiden', 'dylan', 'eric', 'ryan', 'serena', 'sohee', 'uncle_fu', 'vivian']);
 
 export const DEFAULTS = Object.freeze({
   ttsModel: 'supertone/supertonic-3',
   ttsVoice: 'M2',
   supertonicVoice: 'M2',
-  sttModel: 'cohere/transcribe-2-nano',
+  sttModel: STT_DEFAULT,
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
   callPages: true,                                      // 終わった通話をページに残す（この PC › 通話の記録。core/call/pages.mjs）
 });
@@ -72,7 +77,7 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
     out.supertonicVoice = out.ttsVoice;
   }
   text('sttModel', MODEL);
-  if (out.sttModel !== LOCAL_STT_2B) out.sttModel = DEFAULTS.sttModel;
+  if (out.sttModel !== LOCAL_STT_NANO && out.sttModel !== LOCAL_STT_2B) out.sttModel = DEFAULTS.sttModel;
   if (Object.hasOwn(src, 'language') && src.language !== undefined) {
     if (src.language === 'auto' || (typeof src.language === 'string' && LANG.test(src.language))) out.language = src.language; else bad('language', 'format');
   }

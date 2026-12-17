@@ -127,7 +127,7 @@ Chrome の映像のタブは会話別の中継から状態を受け取る。ダ�
 録音から読み上げまでを表示。発声で再生停止。上限と区切りは固定。ブラウザーでも聞き取り・読み上げはホスト PC 内。設定で声・言語を選び、利用制限を確認できる。
 
 - 通話開始時に標準の Supertonic 3 を準備。対応 GPU があれば Qwen3-TTS 1.7B も選べ、準備中は標準の声で読む。
-- 聞き取りは標準の Cohere Transcribe 2 Nano。対応 GPU があれば Cohere Transcribe 2.0（2B）も選べ、準備中・失敗時は Nano で聞き取る。
+- 聞き取りは Cohere Transcribe 2 Nano と Cohere Transcribe 2.0（2B）。対応 GPU のある PC では 2B を既定で使い、設定で標準の Nano を選べる。対応 GPU の無い PC では標準の Nano で聞き、2B の行は出さない。2B の準備中・失敗時は Nano で聞き取る。
 - 組織のブラウザー版はマイクが使え、接続中のクラウドが `ready.cloudChatVoice: 1` を返した場合だけ、そのホストの新規・既存チャットで通話を表示・開始する。旧版・現行ホストは未対応。設定取得は不要。
 - 組織のクラウドの DM・チャンネル・スレッドの通話は `ready.cloudCallVoice: 1` で声を開く。bot の声は追加した人の間だけ出て、その人が抜けたら bot の枠に理由を出す。bot を使えない理由が全員同じなら、「bot を追加」の先頭に 1 行だけ出す。
 - PC 版は、手元以外のホスト（組織のクラウド・中継越しの別の PC）の通話の音声を、画面の `/ws` と同じ端末内プロキシの `/voice-ws?mode=call` で開く（`web/desktop-host-transport.mjs` の `createVoiceLink`）。ホストが ready で `cloudCallVoice: 1`（組織のクラウド）・`cloudChatVoice: 1`（通話の口を持たない旧い組織のクラウド）・`voice: 1`（別の PC）のどれかを返したときだけ開き、許すかどうかは先のホストが同じ本人確認で決める。
