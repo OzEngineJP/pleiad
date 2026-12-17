@@ -5,11 +5,13 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
   type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import { t } from '../../i18n.mjs';
 import type { MenuItem } from '../components/Menu';
+import { Button } from '../components/Button';
 import { Body, docClass, waitsForBody, type Media, type PdfInfo, type Picture, type PreviewFile, type PreviewHost, type Visible } from './bodies';
 import { CODE_PAD, commentBox, CommentList, CommentMarks, lineAt, LINE_H, lineStart, placeOf, VIDEO_NEAR, VideoMarks,
   type CommentBox, type CommentFrame, type CommentRow } from './CommentLayer';
 import { COMMENT_MAX, commentAdd, commentFocusTake, commentRemove, commentsGet, commentsWatch, commentUpdate, type PvComment } from './comments';
 import { Head, viewLabel, type PreviewWindow, type Tool, type ZoomAction } from './Head';
+import { PvIcon } from './icons';
 import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkSet, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
   type Corner, type InkColor, type InkItem, type InkRect } from './ink';
 import { fileKey, isLines, isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
@@ -84,6 +86,23 @@ const pointIn = (element: Element, x: number, y: number) => {
 const typing = (target: EventTarget | null) => target instanceof HTMLElement
   && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
+/** スマホ（狭い幅・タッチ）の境目。提示の全画面（PresentCard の mobilePreview）と同じ */
+const PHONE_QUERIES = ['(max-width:700px)', '(hover:none) and (pointer:coarse)'];
+const phoneNow = () => typeof matchMedia === 'function' && PHONE_QUERIES.some(query => matchMedia(query).matches);
+/** スマホか。モーダルは全画面にし、下の帯（表示/ソース・えんぴつ・コメント・コピー・共有）を出す */
+export function usePhone() {
+  const [phone, setPhone] = useState(phoneNow);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const lists = PHONE_QUERIES.map(query => matchMedia(query));
+    const update = () => setPhone(lists.some(list => list.matches));
+    update();
+    for (const list of lists) list.addEventListener?.('change', update);
+    return () => { for (const list of lists) list.removeEventListener?.('change', update); };
+  }, []);
+  return phone;
+}
+
 export function Preview({ file, where, scope, comments = true, initialTool, view: viewProp, onView, host, win, initial, onViewState, footer, handle }: Props) {
   /** 原文の無いもの（大きすぎる・バイナリ）はソースの表示を持たない（?view=source で開いても通常の表示に戻す） */
   const views = typeof file.text === 'string' ? viewsOf(file.kind) : [];
@@ -96,6 +115,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const textKind = TEXT_KINDS.includes(file.kind) || view === 'source';
   const none = file.kind === 'none';
   const video = file.kind === 'video';
+  const phone = usePhone();
 
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -318,6 +338,32 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     if (snapKind || video) void copyImage();
     else void copyText(file.text ?? '', t('preview.toast.sourceCopied'));
   };
+  /** 共有（スマホの帯）。中身だけを渡す（手元の URL やパスは外に出ない）。共有の口が無い・ファイルを渡せない読み手ではコピーと同じ */
+  const share = () => {
+    if (none) return;
+    // 利用者が自分で閉じた（AbortError）ときだけ何も出さない。押した操作の有効期限が切れるなどで断られたらコピーに戻す
+    const open = (asked: Promise<void>) => {
+      void asked.catch((error: unknown) => {
+        if ((error as { name?: string } | null)?.name === 'AbortError') return;
+        copy();
+      });
+    };
+    // 絵の種類（画像・PDF のページ・動画のこま）は、コピーと同じ書き出しの PNG をファイルとして渡す
+    if (snapKind || video) {
+      void pictureBlob()
+        .then(({ blob, ink }) => {
+          const files = [new File([blob], snapshotName(file.name, file.kind === 'pdf' ? page : undefined, ink, t('preview.inkWord')), { type:'image/png' })];
+          if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files })) {
+            open(navigator.share({ files, title:file.name }));
+          } else copy();
+        })
+        .catch(() => copy());
+      return;
+    }
+    // 文字の種類は原文をそのまま渡す
+    if (typeof navigator.share === 'function') open(navigator.share({ title:file.name, text:file.text ?? '' }));
+    else copy();
+  };
   const download = (href: string, name: string) => {
     const link = save.current;
     if (!link) return;
@@ -370,7 +416,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     if (fold >= 2 && !none) rows.push({ label:copyTitle, hint:'Ctrl+C', onClick:copy });
     if (fold >= 3 && where === 'modal') {
       if (win?.toPanel) rows.push({ label:t('preview.win.panel'), onClick:win.toPanel });
-      if (win?.max) rows.push({ label:win.max.on ? t('preview.win.restore') : t('preview.win.max'), onClick:win.max.toggle });
+      if (win?.max && !phone) rows.push({ label:win.max.on ? t('preview.win.restore') : t('preview.win.max'), onClick:win.max.toggle });
     }
     if (fold >= 3 && where === 'panel' && win?.popout) rows.push({ label:t('preview.win.popout'), onClick:win.popout });
     if (fold >= 3) rows.push({ label:inkOff ? t('preview.ink.show') : t('preview.ink.hide'), disabled:!marks && !inkOff,
@@ -749,6 +795,31 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const headColor = tool === 'select' && selItem ? selItem.c : color;
   const temporary = space && tool !== 'hand';
   const shownTool: Tool = space ? 'hand' : tool;
+  // スマホのモーダルの下の帯（モック 03 の .ph-strip）。見出しの道具と同じ状態・同じコメントと線を切り替える
+  const strip = where === 'modal' && phone ? <div className="pv-strip" role="toolbar" aria-label={t('preview.tools')}>
+    {views.length > 1 && <div className="seg txt pv-strip-views" role="group" aria-label={t('preview.view.label')}>
+      {views.map(value => <Button key={value} className={value === view ? 'on' : ''} aria-pressed={value === view}
+        onClick={() => setView(value)}>{viewLabel(file.kind, value)}</Button>)}
+    </div>}
+    {commentable && <>
+      <Button className={`btn btn-icon pv-strip-tool${tool === 'pencil' ? ' on' : ''}`} aria-pressed={tool === 'pencil'}
+        title={t('preview.tool.pencil')} aria-label={t('preview.tool.pencil')} onClick={() => setTool('pencil')}>
+        <PvIcon name="pencil" />
+      </Button>
+      <Button className={`btn btn-icon pv-strip-tool${tool === 'comment' ? ' on' : ''}`} aria-pressed={tool === 'comment'}
+        title={t('preview.tool.comment')} aria-label={t('preview.tool.comment')} onClick={() => setTool('comment')}>
+        <PvIcon name="comment" />
+      </Button>
+    </>}
+    {(views.length > 1 || commentable) && <span className="sep" />}
+    <Button className={`btn btn-icon pv-copy${copied ? ' done' : ''}`} title={copied ? t('preview.copied') : copyTitle}
+      aria-label={copied ? t('preview.copied') : copyTitle} onClick={copy}>
+      <PvIcon name="copy" /><PvIcon name="check" className="ok" />
+    </Button>
+    <Button className="btn btn-icon pv-share" title={t('preview.share')} aria-label={t('preview.share')} onClick={share}>
+      <PvIcon name="share" />
+    </Button>
+  </div> : null;
   return <div ref={root} className={`pv${grabbing ? ' grabbing' : ''}`} data-where={where} data-kind={file.kind}>
     <Head kind={file.kind} name={file.name} path={file.path} meta={file.meta ?? ''} where={where} view={view} views={views}
       onView={setView} tool={shownTool} temporary={temporary} onTool={setTool} color={headColor} onColor={pickColor}
@@ -787,6 +858,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     {listOpen && commentable && <CommentList sheet={sheet} rows={mineRows} act={act} onGo={go} onText={(id, text) => commentUpdate(scope, id, { text })}
       onRemove={id => { commentRemove(scope, id); if (act === id) setAct(undefined); }} onClose={() => setListOpen(false)} />}
     </div>
+    {strip}
     {footer}
     <a ref={save} className="pv-dl" aria-hidden="true" tabIndex={-1} />
   </div>;

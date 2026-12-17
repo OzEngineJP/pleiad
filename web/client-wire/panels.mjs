@@ -132,6 +132,7 @@ export function wirePanels() {
     browserAvailable: (hostId) => Boolean(hostId && (app.hostStartup?.capabilitiesFor?.(hostId)
       ?? (isOwnHost(hostId) ? app.runtime.hostCaps : null))?.browserUnify),
     get lastChannelAddress() { return app.lastChannelAddress; }, get listLoaded() { return app.listLoaded; }, get openLightbox() { return app.openLightbox; },
+    get mountCommentTray() { return app.composerPorts?.mountCommentTray; }, get previewComments() { return app.composerPorts?.previewComments; },
     get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
     get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },

@@ -166,12 +166,17 @@ export function createConversationPanels(dependencies) {
     return $('workDialog')?.open && paneKind ? sessionId || null : null;
   }
 
-  /** 押された要素が出ている会話。コメントの束（CommentTray）はメインの入力欄の会話にしか無いので、子の会話・チャンネルのスレッドでは道具を出さない */
+  /**
+   * 押された要素が出ている会話。コメントの束（CommentTray）はメインの会話・子の会話・チャンネルのスレッドの入力欄の上にある。
+   * commentScope はその束の scope（束の無い所、たとえばフィードでは null）
+   */
   function chatHost(origin) {
     const child = workContext(origin);
     const channel = dependencies.channelsUi.contextForPanel(origin);
     const sessionId = channel?.sessionId ?? child?.sessionId ?? state.current;
-    return { child, channel, sessionId, comments: !child && !channel && sessionId === state.current };
+    const main = !child && !channel && sessionId === state.current;
+    const commentScope = channel ? channel.commentScope ?? null : child ? child.sessionId : main ? state.current : null;
+    return { child, channel, sessionId, commentScope, comments: Boolean(commentScope) };
   }
 
   /**
@@ -191,17 +196,18 @@ export function createConversationPanels(dependencies) {
     const item = what === 'visual' ? { kind: 'visual', content, bundle }
       : { kind: { doc: 'md', code: 'code', mermaid: 'mermaid', html: 'html' }[what], text };
     showImageLightbox({
-      caption, origin, scope: host.sessionId ?? '', comments: host.comments, id, chatRef: ref, item, initialTool: tool,
+      caption, origin, scope: host.commentScope ?? '', comments: host.comments, id, chatRef: ref, item, initialTool: tool,
       openPreview: () => {}, defaultAppAllowed: () => Promise.resolve(false),
     });
   }
 
-  /** scope: 呼び手が知っている画像のホスト（チャンネルの面など。web/channels/index.mjs の openImage）。comments: コメントの道具を出すか（束のあるメインの会話だけで出す） */
-  function openLightbox(src, caption, path, origin, scope = null, { tool } = {}) {
+  /** scope: 呼び手が知っている画像のホスト（チャンネルの面など。web/channels/index.mjs の openImage）と comments・commentScope の上書き。comments: コメントの道具を出すか（束のある会話だけ） */
+  function openLightbox(src, caption, path, origin, scope = null, { tool, commentScope } = {}) {
     const target = { path, element: origin ?? null };
-    const { sessionId, channel, comments: mainConversation } = chatHost(origin);
+    const { sessionId, channel, commentScope: hostScope } = chatHost(origin);
+    const previewScope = scope?.commentScope ?? commentScope ?? hostScope;
     // パスの無い画像は「どの返事の何番目か」で指すので、会話の返事の中のものだけ（入力欄の添付・自分の発言の画像には出さない）
-    const comments = scope?.comments !== false && mainConversation && (!!path || inReplyOf(origin));
+    const comments = scope?.comments !== false && Boolean(previewScope) && (!!path || inReplyOf(origin));
     // パスの無い画像は、どの発言の何番目かで指す（コメントの鍵と AI への文の言葉）
     const pathless = path ? null : chatRefOf(origin, 'image');
     // ほかのホストの会話の画像は、そのホストの口から読む・保存する（web/host-media.mjs）。
@@ -216,7 +222,7 @@ export function createConversationPanels(dependencies) {
       return absolute && !hostMediaTarget(source, media) ? fileDownloadUrl(path, sessionId) : undefined;
     };
     const show = shown => showImageLightbox({
-      src: shown, caption, path, origin, scope: sessionId ?? "", comments, download: downloadOf(shown),
+      src: shown, caption, path, origin, scope: previewScope ?? "", comments, download: downloadOf(shown),
       id: pathless?.id, chatRef: pathless?.ref, initialTool: tool,
       openPreview: () => panels.openFile({ path, line: null }, origin),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
