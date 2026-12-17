@@ -1,6 +1,19 @@
 // プレビューの書き込み（えんぴつの線・四角）。座標は中身（doc）の座標で持ち、拡大しても形が崩れない。
-// 書き込みは下書き: 会話（scope）ごと・ファイル・表示ごとに手元にだけ持ち、送る文に添えた絵（添付の PNG にしたもの）の分だけを送れた後に消す（inkClearSent）。
+// 書き込みは下書き: 会話（scope）ごと・ファイル・表示ごとに手元にだけ持ち、送れた後に送った分だけを消す（inkClearSent）。
+// ファイルの名前・種類・中身の大きさ（メタ）も同じ鍵で持ち、束・送る文・PNG の添付が位置の割合を出せるようにする。
 // 窓を移しても（右パネル ⇄ モーダル）同じ保管から読むので、描いたものは残る。
+import type { ChatRef } from './comments';
+
+/** 書き込みのファイルの情報（位置の割合と、送る文・束のファイル名に使う） */
+export type InkMeta = {
+  path?: string;
+  name: string;
+  fileKind: string;
+  ref?: ChatRef;
+  dw: number;
+  dh: number;
+  pdf?: { count: number; pageW: number; pageH: number; gap: number };
+};
 
 export const INK_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'ink'] as const;
 export type InkColor = typeof INK_COLORS[number];
@@ -49,18 +62,55 @@ const round = (n: number) => Math.round(n * 10) / 10;
 // 右パネルのページ（iframe）とモーダル（本体の画面）は別の文書なので、同じ origin の BroadcastChannel で写し合う。
 // 後から開いた文書は hello を送り、持っている側が全部を返す
 const store = new Map<string, InkItem[]>();
+/** 書き込みのファイルの情報（鍵は書き込みと同じ）。書き込みが無くなったら消す */
+const metas = new Map<string, InkMeta>();
+/** 束（CommentTray）が useSyncExternalStore で見る版。書き込み・メタが変わるたびに進む */
+let revision = 0;
+/** 入力欄の行を押したとき、開いたプレビューで選ぶ書き込み（commentFocus と同じく、開き終える前に届くので読むまで持つ） */
+const focus = new Map<string, { file: string; view: string; key: string }>();
 const listeners = new Set<() => void>();
 const keyOf = (scope: string, id: string, view: string) => `${scope}|${id}|${view}`;
-type InkMessage = { type: 'set'; key: string; items: InkItem[] } | { type: 'clear'; scope: string } | { type: 'hello' };
+type InkMessage =
+  | { type: 'set'; key: string; items: InkItem[] }
+  | { type: 'meta'; key: string; meta: InkMeta }
+  | { type: 'focus'; scope: string; file: string; view: string; key: string }
+  | { type: 'clear'; scope: string }
+  | { type: 'hello' };
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('pleiad-preview-ink') : null;
-const notify = () => { for (const listener of listeners) listener(); };
-function put(key: string, items: InkItem[]) { if (items.length) store.set(key, items); else store.delete(key); }
-function drop(scope: string) { for (const key of [...store.keys()]) if (key.startsWith(`${scope}|`)) store.delete(key); }
+const notify = () => { revision++; for (const listener of listeners) listener(); };
+function put(key: string, items: InkItem[]) {
+  if (items.length) store.set(key, items);
+  else { store.delete(key); metas.delete(key); }
+}
+function drop(scope: string) {
+  for (const key of [...store.keys()]) if (key.startsWith(`${scope}|`)) { store.delete(key); metas.delete(key); }
+  for (const key of [...metas.keys()]) if (key.startsWith(`${scope}|`)) metas.delete(key);
+  focus.delete(scope);
+}
+const validMeta = (meta: unknown): meta is InkMeta => {
+  const value = meta as InkMeta | null;
+  return !!value && typeof value === 'object' && typeof value.name === 'string' && typeof value.fileKind === 'string'
+    && typeof value.dw === 'number' && Number.isFinite(value.dw) && value.dw > 0
+    && typeof value.dh === 'number' && Number.isFinite(value.dh) && value.dh > 0;
+};
+function putMeta(key: string, meta: InkMeta) {
+  const had = metas.get(key);
+  if (had && JSON.stringify(had) === JSON.stringify(meta)) return false;
+  metas.set(key, meta);
+  return true;
+}
 channel?.addEventListener('message', ({ data }: MessageEvent<InkMessage>) => {
   if (data?.type === 'set' && typeof data.key === 'string' && Array.isArray(data.items)) put(data.key, data.items);
+  else if (data?.type === 'meta' && typeof data.key === 'string' && validMeta(data.meta)) putMeta(data.key, data.meta);
+  else if (data?.type === 'focus' && typeof data.scope === 'string' && typeof data.file === 'string'
+    && typeof data.view === 'string' && typeof data.key === 'string') focus.set(data.scope, { file:data.file, view:data.view, key:data.key });
   else if (data?.type === 'clear' && typeof data.scope === 'string') drop(data.scope);
-  else if (data?.type === 'hello') { for (const [key, items] of store) channel.postMessage({ type:'set', key, items }); return; }
-  else return;
+  else if (data?.type === 'hello') {
+    for (const [key, items] of store) channel.postMessage({ type:'set', key, items });
+    for (const [key, meta] of metas) channel.postMessage({ type:'meta', key, meta });
+    for (const [scope, value] of focus) channel.postMessage({ type:'focus', scope, ...value });
+    return;
+  } else return;
   notify();
 });
 channel?.postMessage({ type:'hello' });
@@ -73,6 +123,76 @@ export function inkSet(scope: string, id: string, view: string, items: InkItem[]
   put(key, items);
   channel?.postMessage({ type:'set', key, items });
   notify();
+}
+/** 書き込みのファイルの情報を覚える（Preview が中身の大きさを測ったときに呼ぶ） */
+export function inkMetaSet(scope: string, id: string, view: string, meta: InkMeta) {
+  if (!validMeta(meta)) return;
+  const key = keyOf(scope, id, view);
+  if (!putMeta(key, meta)) return;
+  channel?.postMessage({ type:'meta', key, meta });
+  notify();
+}
+export function inkMetaGet(scope: string, id: string, view: string) { return metas.get(keyOf(scope, id, view)) ?? null; }
+/** 送る直前のファイルの情報の写し（inkSnapshot と同じ鍵） */
+export type InkMetaSnapshot = Map<string, InkMeta>;
+export function inkMetaSnapshot(scope: string): InkMetaSnapshot {
+  const out: InkMetaSnapshot = new Map();
+  for (const [key, meta] of metas) if (key.startsWith(`${scope}|`)) out.set(key, meta);
+  return out;
+}
+/** その会話の書き込み（ファイル・表示ごと、保管の並びのまま）。ファイルの情報の無いものは入れない */
+export function inkEntries(scope: string) {
+  const out: { key: string; file: string; view: string; items: InkItem[]; meta: InkMeta }[] = [];
+  const prefix = `${scope}|`;
+  for (const [key, items] of store) {
+    if (!key.startsWith(prefix) || !items.length) continue;
+    const rest = key.slice(prefix.length);
+    const cut = rest.lastIndexOf('|');
+    const meta = metas.get(key);
+    if (cut < 0 || !meta) continue;
+    out.push({ key, file:rest.slice(0, cut), view:rest.slice(cut + 1), items, meta });
+  }
+  return out;
+}
+export function inkRevision() { return revision; }
+/** 束の行のごみ箱: その書き込み 1 つを外す */
+export function inkRemoveItem(scope: string, id: string, view: string, item: InkItem) {
+  const key = keyOf(scope, id, view);
+  const current = store.get(key);
+  if (!current) return;
+  const json = JSON.stringify(item);
+  const next = current.filter(value => JSON.stringify(value) !== json);
+  if (next.length === current.length) return;
+  inkSet(scope, id, view, next);
+}
+/** そのファイルの書き込みを全部外す（束のファイルの ×。表示が複数あっても全部） */
+export function inkRemoveFile(scope: string, file: string) {
+  const prefix = `${scope}|${file}|`;
+  let changed = false;
+  for (const key of [...store.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    put(key, []);
+    channel?.postMessage({ type:'set', key, items:[] });
+    changed = true;
+  }
+  if (changed) notify();
+}
+export function inkFocus(scope: string, file: string, view: string, item: InkItem) {
+  const value = { file, view, key:JSON.stringify(item) };
+  focus.set(scope, value);
+  channel?.postMessage({ type:'focus', scope, ...value });
+  notify();
+}
+/** プレビューが選ぶ（そのファイルのときだけ取り出す。表示が違えば view を合わせてからまた呼ぶ） */
+export function inkFocusPeek(scope: string, file: string) {
+  const value = focus.get(scope);
+  return value && value.file === file ? value : undefined;
+}
+export function inkFocusTake(scope: string, file: string, view: string) {
+  const value = focus.get(scope);
+  if (!value || value.file !== file || value.view !== view) return undefined;
+  focus.delete(scope);
+  return value.key;
 }
 /** 送ったら呼ぶ（その会話の書き込みを全部消す。ほかの文書の写しも消える） */
 export function inkClear(scope: string) {
@@ -88,22 +208,23 @@ export function inkSnapshot(scope: string): InkSnapshot {
   return out;
 }
 /**
- * 送った分の書き込みだけを消す。送る文に添えた絵（pictures: 添付の PNG にした絵のファイルの鍵）の書き込みだけを消し、
- * 送っていないファイル（パスのある画像など、書き込みを送る文にも添付にも入れないもの）の書き込みは下書きのまま残す。
- * 写しのときと同じ物（同じ参照）を消し、送っている間に描いた・動かした物は残す
+ * 送った分の書き込みだけを消す。送る文にはすべての書き込みを入れるので、写しの分を全部消す。
+ * 写しは別の文書（プレビューの窓・右パネル）から写し合った物でもよいので、中身（JSON）が同じ物を 1 つずつ消す。
+ * 送っている間に描いた・動かした物は中身が違うので残す。
+ * pictures は前の形との呼び出し合わせで残す（使わない）
  */
-export function inkClearSent(scope: string, snapshot: InkSnapshot, pictures: Iterable<string> = []) {
-  const sentFiles = new Set(pictures);
-  if (!sentFiles.size) return;
+export function inkClearSent(scope: string, snapshot: InkSnapshot, _pictures: Iterable<string> = []) {
   let changed = false;
   for (const [key, sent] of snapshot) {
     if (!sent.length || !key.startsWith(`${scope}|`)) continue;
-    const rest = key.slice(scope.length + 1);
-    const cut = rest.lastIndexOf('|');
-    if (cut < 0 || !sentFiles.has(rest.slice(0, cut))) continue;
     const current = store.get(key);
     if (!current) continue;
-    const keep = current.filter(item => !sent.includes(item));
+    const sentKeys = sent.map(item => JSON.stringify(item));
+    const keep: InkItem[] = [];
+    for (const item of current) {
+      const at = sentKeys.indexOf(JSON.stringify(item));
+      if (at >= 0) sentKeys.splice(at, 1); else keep.push(item);
+    }
     if (keep.length === current.length) continue;
     put(key, keep);
     channel?.postMessage({ type:'set', key, items:keep });

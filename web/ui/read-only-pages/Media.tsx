@@ -40,7 +40,11 @@ function relayLink(data: { url?: unknown; newWindow?: unknown; external?: unknow
 }
 
 /** プレビューの中の HTML（html-key の iframe）。ページ全体を 1 枚の紙にする（web/ui/preview/html-paper.ts）。止めた外部の読み込みの知らせは、プレビューの見出しの下の帯に出す */
-export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: FinishRead; onBar: (bar: ReactNode) => void }) {
+export function HtmlFrame({ file, onReady, onBar, picture }: {
+  file: PageFile; onReady: FinishRead; onBar: (bar: ReactNode) => void;
+  /** 送る PNG の下地（見えている範囲を、中の文書に頼んで 1 枚の絵にする。web/visualize-document.mjs の PREVIEW_BRIDGE） */
+  picture?: { current?: (page: number, crop?: { x: number; y: number; w: number; h: number }) => Promise<{ source: CanvasImageSource; crop: { x: number; y: number; w: number; h: number } } | undefined> };
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const allowed = useRef(new Set<string>());
   const [url, setUrl] = useState<string>();
@@ -110,6 +114,35 @@ export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: F
   }, [blocked, onBar]);
   useEffect(() => () => onBar(null), [onBar]);
   useHtmlPaper(frame, url);
+  // 送る PNG の下地: 見えている範囲を、中の文書（隔離の origin）に頼んで絵にする
+  useEffect(() => {
+    if (!picture) return;
+    picture.current = async (_page, crop) => {
+      const win = frame.current?.contentWindow;
+      if (!win || !crop) return undefined;
+      let origin = '*';
+      try { if (url) origin = new URL(url).origin; } catch { /* そのまま * */ }
+      const shot = await new Promise<{ blob: Blob; width: number; height: number } | null>(resolve => {
+        const reqId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const timer = setTimeout(() => { window.removeEventListener('message', onMessage); resolve(null); }, 4000);
+        function onMessage(event: MessageEvent) {
+          if (event.source !== win || event.data?.type !== 'pleiad-preview-captured' || event.data.reqId !== reqId) return;
+          clearTimeout(timer);
+          window.removeEventListener('message', onMessage);
+          resolve(event.data.ok && event.data.blob ? { blob: event.data.blob, width: event.data.width, height: event.data.height } : null);
+        }
+        window.addEventListener('message', onMessage);
+        win.postMessage({ type: 'pleiad-preview-capture', reqId, crop }, origin);
+      });
+      if (!shot) return undefined;
+      try {
+        const bitmap = await createImageBitmap(shot.blob);
+        return { source: bitmap, crop };
+      } catch { return undefined; }
+    };
+    return () => { if (picture.current) picture.current = undefined; };
+  }, [picture, url]);
   if (browserEmbedded || !url) return null;
   return <iframe ref={frame} className="html-preview" title={file.name} src={url} referrerPolicy="no-referrer"
     sandbox="allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-popups allow-pointer-lock" />;

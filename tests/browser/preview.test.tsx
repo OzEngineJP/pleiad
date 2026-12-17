@@ -511,7 +511,7 @@ test('a share the reader turns down falls back to copy, but the user closing it 
   }
 });
 
-test('after sending, only the ink of the pictures attached to the message is cleared; ink on files with a path stays', () => {
+test('after sending, all ink included in the message is cleared, and ink drawn while sending stays', () => {
   const scope = 'ink-clear-sent';
   const file = 'D:/work/figure.png';
   const chat = 'chat:2026-12-17T05:05:00.000Z:image:1';
@@ -519,15 +519,23 @@ test('after sending, only the ink of the pictures attached to the message is cle
   const rect = { t:'rect' as const, c:'red' as const, x:1, y:2, w:30, h:40 };
   inkSet(scope, file, 'render', [rect]);
   inkSet(scope, chat, 'render', [line]);
-  // 送った文に添えた絵（パスの無い絵の添付 PNG）の書き込みだけを消す
-  inkClearSent(scope, inkSnapshot(scope), [chat]);
-  expect(inkGet(scope, chat, 'render')).toEqual([]);
-  expect(inkGet(scope, file, 'render')).toEqual([rect]);
-  // 添えた絵が無い（パスのある画像だけ・コメントだけ）なら、書き込みは消さない
+  // 送る文にはどのファイルの書き込みも入るので、写しの分は全部消す
   inkClearSent(scope, inkSnapshot(scope));
-  expect(inkGet(scope, file, 'render')).toEqual([rect]);
-  // その絵を添付して送ったときは、その絵の書き込みだけを消す
-  inkClearSent(scope, inkSnapshot(scope), new Set([file]));
+  expect(inkGet(scope, chat, 'render')).toEqual([]);
+  expect(inkGet(scope, file, 'render')).toEqual([]);
+  // 送っている間に描いた・動かした物は残す
+  const later = { ...rect, x:100 };
+  inkSet(scope, file, 'render', [rect]);
+  inkSet(scope, chat, 'render', [line]);
+  const taken = inkSnapshot(scope);
+  inkSet(scope, file, 'render', [rect, later]);
+  inkClearSent(scope, taken);
+  expect(inkGet(scope, file, 'render')).toEqual([later]);
+  expect(inkGet(scope, chat, 'render')).toEqual([]);
+  // 別の文書（プレビューの窓・右パネル）から写し合った写しでも、中身が同じ物は消える
+  inkSet(scope, file, 'render', [rect]);
+  const copied = new Map([...inkSnapshot(scope)].map(([key, items]) => [key, JSON.parse(JSON.stringify(items))]));
+  inkClearSent(scope, copied);
   expect(inkGet(scope, file, 'render')).toEqual([]);
 });
 

@@ -140,6 +140,8 @@ test('Delete on a focused pin removes that comment; typing in the note keeps Del
   expect(commentsGet(scope).map(c => c.id)).toEqual(['c1', 'c2']);
   // 欄の消すはごみ箱（× ではない）
   const note = input.closest('.pv-cnote')!;
+  // 欄に場所の言葉は出さない
+  expect(note.querySelector('.pv-where')).toBeNull();
   const trash = within(note as HTMLElement).getByRole('button', { name:'preview.comment.delete' });
   expect(trash.querySelector('path')?.getAttribute('d')).toBe('M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12');
   fireEvent.click(trash);
@@ -152,6 +154,7 @@ test('Tab reaches markup with the select tool and focusing it selects it', async
   expect(marks.map(mark => mark.getAttribute('tabindex'))).toEqual(['0', '0']);
   expect(marks[1].getAttribute('role')).toBe('button');
   expect(marks[1].getAttribute('aria-label')).toMatch(/^preview\.edit\.inkLabel .*"n":2/);
+  expect(marks[1].getAttribute('aria-label')).not.toContain('where');
   fireEvent.focus(marks[1]);
   expect(screen.getByRole('toolbar', { name:'preview.tool.rect' })).toBeTruthy();
   // 描く道具の間は Tab で止まらない
@@ -170,6 +173,10 @@ test('the list shows comments then markup with per-row hide and delete, and dele
   expect(groups).toEqual(['preview.list.group.comment', 'preview.list.group.ink']);
   expect(list.querySelectorAll('.pv-cl-row.ink')).toHaveLength(2);
   expect(list.querySelector('.pv-cl-row.ink .pv-cl-glyph')).not.toBeNull();
+  // 一覧に場所の言葉と割合は出さない（種類と番号だけ）
+  expect(list.querySelector('.pv-wh')).toBeNull();
+  expect(list.textContent).not.toContain('左上');
+  expect(list.textContent).not.toContain('中央');
   // 目で隠すと面から消え、画像の保存にも入らない（保存は元のファイルのまま）
   const more = () => fireEvent.click(screen.getByRole('button', { name:'preview.more' }));
   more();

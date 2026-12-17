@@ -6881,7 +6881,7 @@
       "delete": "Delete",
       "keys": "Keyboard shortcuts",
       "line": "Line",
-      "inkLabel": "{{what}} {{n}} ({{where}})",
+      "inkLabel": "{{what}} {{n}}",
       "removedLine": "Line deleted",
       "removedRect": "Rectangle deleted",
       "removedComment": "Comment {{n}} deleted",
@@ -6904,18 +6904,18 @@
       },
       "hideItem": {
         "comment": "Hide comment {{n}}",
-        "line": "Hide line ({{where}})",
-        "rect": "Hide rectangle ({{where}})"
+        "line": "Hide line",
+        "rect": "Hide rectangle"
       },
       "showItem": {
         "comment": "Show comment {{n}}",
-        "line": "Show line ({{where}})",
-        "rect": "Show rectangle ({{where}})"
+        "line": "Show line",
+        "rect": "Show rectangle"
       },
       "deleteItem": {
         "comment": "Delete comment {{n}}",
-        "line": "Delete line ({{where}})",
-        "rect": "Delete rectangle ({{where}})"
+        "line": "Delete line",
+        "rect": "Delete rectangle"
       }
     },
     "keys": {

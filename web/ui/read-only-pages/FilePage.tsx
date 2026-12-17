@@ -83,7 +83,7 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
   }, [file, image]);
   const host = useMemo((): PreviewHost => ({
     content:{ renderMarkdown:markdownForFile(file), loadAsset:readMarkdownAsset, parseTable, translate },
-    html:({ onReady, onBar }) => <HtmlFrame file={file} onReady={onReady} onBar={onBar} />,
+    html:({ onReady, onBar, picture }) => <HtmlFrame file={file} onReady={onReady} onBar={onBar} picture={picture} />,
     readPdf,
     mermaid:hostMermaid,
     download:file.streamable && kindOf(file.kind, file.name) === 'video' ? pageUrl('api/file', file.path, { download:'1' })

@@ -108,6 +108,11 @@ async function routeChecks(t, scratch) {
     t.ok('共通のプレビューの紙（embed=preview）は、上限の無い高さとホイールの橋を入れ、会話の高さの知らせ・会話の見た目は入れない',
       paper.status === 200 && paper.body.includes('pleiad-preview-size') && paper.body.includes('pleiad-preview-wheel') && paper.body.includes('pleiad-preview-open-link')
       && !paper.body.includes('pleiad-visualize-height') && !paper.body.includes('data-more') && !conv.body.includes('pleiad-preview-size'));
+    const bridgeScripts = [...paper.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+    const bridgeErrors = [];
+    for (const script of bridgeScripts) { try { new Function(script); } catch (error) { bridgeErrors.push(String(error?.message ?? error)); } }
+    t.ok('紙に埋め込む橋のスクリプトはどれも構文が正しい（途中で切れていない）',
+      bridgeScripts.length > 0 && bridgeErrors.length === 0 && paper.body.includes('pleiad-preview-capture'), bridgeErrors.join(' / '));
     const titled = await request({ port, pathname: viz(`chart.html?embed=tab&title=${encodeURIComponent('売上 <b>')}`), headers: { 'sec-fetch-dest': 'document' } });
     const framedTitle = await request({ port, pathname: viz('chart.html?embed=panel&title=x'), headers: { 'sec-fetch-dest': 'iframe' } });
     t.ok('別のタブは題を包みの <title> にする（エスケープする）。枠の中では付けない',
