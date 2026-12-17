@@ -191,9 +191,10 @@ export default async function(t) {
     const refusedOpen = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'file', path:secretFile }, client:clients[0] }).then(value => ({ value }), error => ({ code:error.code }));
     t.ok('データ置き場の中のファイルは pageOpen が断る（印も返さない）', refusedOpen.value === undefined && typeof refusedOpen.code === 'string', JSON.stringify(refusedOpen));
     const htmlUrl = html?.url ? new URL(html.url) : null;
+    // 鍵は base64url の 40 字以上（画面は、この形の URL だけを映像へ渡す。web/browser-unify.mjs の isolatedHtmlUrl・tests/lib/page-open.mjs の偽物も同じ形）
     t.ok('HTML はフォルダーの印の出どころの /f/<鍵>/（鍵は引け、フォルダーは印と同じ）',
       htmlUrl && /^f[0-9a-f]{16}\.localhost$/.test(htmlUrl.hostname) && htmlUrl.port === '23456'
-      && htmlUrl.pathname.startsWith('/f/') && htmlUrl.pathname.endsWith('/page.html')
+      && /^\/f\/[A-Za-z0-9_-]{40,8192}\//.test(htmlUrl.pathname) && htmlUrl.pathname.endsWith('/page.html')
       && htmlKeys.resolve(decodeURIComponent(htmlUrl.pathname.split('/')[2]))?.root === work);
     const viz = await openWs.handle({ command:'pageOpen', args:{ sessionId:'one', kind:'viz', hash }, client:clients[0] });
     t.ok('可視化は束の印の出どころの /viz/<ハッシュ>/<入口>（入口は目録で確かめる）',
