@@ -77,7 +77,7 @@ iframe は同じ origin の親から対応する message を送る。
 
 | イベント | CustomEvent の detail | iframe の message |
 | --- | --- | --- |
-| `pleiad:env` | `{theme?,lang?}` | `{type:'pleiad:env',env}` |
+| `pleiad:env` | `{theme?,lang?}` | `{type:'pleiad:env',env}`（iframe だけ `env.comments`・`env.commentScope` も。コメントの道具を出すかと、コメントの束の scope） |
 | `pleiad:page-command` | `{type:'view',view:'source'|'preview'}` | `{type:'pleiad:page-command',command}` |
 | `pleiad:page-command` | `{type:'changed'}` | 同上 |
 | `pleiad:page-command` | `{type:'reread'}` | 同上（Pleiad のページだけ。触ったかどうかは親が決め、そのまま読み直す） |

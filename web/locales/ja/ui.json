@@ -6667,17 +6667,17 @@
       "ink": "黒"
     },
     "comments": {
-      "close": "コメントの一覧を閉じる",
-      "count_other": "コメントの一覧（{{count}} 件）",
-      "none": "コメントの一覧（まだありません）"
+      "close": "一覧を閉じる",
+      "count_other": "書き込みとコメントの一覧（{{count}} 件）",
+      "none": "書き込みとコメントの一覧（まだありません）"
     },
     "comment": {
       "label": "コメント {{n}}",
       "text": "コメント {{n}} のひとこと",
       "placeholder": "ひとことを書く",
       "delete": "コメントを消す",
-      "list": "コメントの一覧",
-      "empty": "まだコメントはありません。コメントの道具（C）で中身を押すと付けられます",
+      "list": "書き込みとコメントの一覧",
+      "empty": "まだ書き込みもコメントもありません。えんぴつ（P）・四角（R）・コメント（C）で付けられます",
       "at": "コメント {{n}}（{{time}}）",
       "drag": "押すとその時刻へ、引くと時刻を変えます",
       "limit": "コメントは 1 回に {{max}} 件までです",
@@ -6689,8 +6689,8 @@
       "mainOpen": "この会話を開いているときにコメントできます"
     },
     "ink": {
-      "show": "書き込みを表示",
-      "hide": "書き込みを隠す",
+      "show": "書き込みとコメントを表示",
+      "hide": "書き込みとコメントを隠す",
       "none": "書き込みはまだありません"
     },
     "zoom": {
@@ -6744,6 +6744,61 @@
       "frame": "このコマ",
       "page": "このページ",
       "image": "画像"
+    },
+    "edit": {
+      "undo": "元に戻す",
+      "redo": "やり直し",
+      "delete": "消す",
+      "keys": "キーボードショートカット",
+      "line": "線",
+      "inkLabel": "{{what}} {{n}}（{{where}}）",
+      "removedLine": "線を消しました",
+      "removedRect": "四角を消しました",
+      "removedComment": "コメント {{n}} を消しました",
+      "removedInk_other": "書き込み {{count}} 件を消しました",
+      "removedComments_other": "コメント {{count}} 件を消しました"
+    },
+    "list": {
+      "title": "書き込みとコメント",
+      "hide": "隠す",
+      "show": "表示する",
+      "group": {
+        "comment": "コメント",
+        "ink": "書き込み"
+      },
+      "deleteAll": {
+        "comment": "コメントをすべて消す",
+        "ink": "書き込みをすべて消す"
+      },
+      "hideItem": {
+        "comment": "コメント {{n}} を隠す",
+        "line": "線（{{where}}）を隠す",
+        "rect": "四角（{{where}}）を隠す"
+      },
+      "showItem": {
+        "comment": "コメント {{n}} を表示する",
+        "line": "線（{{where}}）を表示する",
+        "rect": "四角（{{where}}）を表示する"
+      },
+      "deleteItem": {
+        "comment": "コメント {{n}} を消す",
+        "line": "線（{{where}}）を消す",
+        "rect": "四角（{{where}}）を消す"
+      }
+    },
+    "keys": {
+      "tools": "ツール",
+      "view": "表示",
+      "edit": "編集",
+      "hand": "手（押している間だけ）",
+      "zoom": "拡大・縮小",
+      "actual": "100% で表示",
+      "nudge": "少し動かす",
+      "nudgeMore": "大きく動かす",
+      "shiftArrows": "Shift+矢印",
+      "shiftArrowsMac": "⇧ + 矢印",
+      "next": "次の書き込み・コメント",
+      "deselect": "選択を外す"
     },
     "inkWord": "書き込み",
     "toast": {

@@ -155,4 +155,24 @@ export default async function(t) {
     listener.close();
     t.ok('窓へ今の会話を知らせ、窓からの session-wanted にも答える', true);
   }
+  // ---- 束の見えている会話（スレッド・子の会話）も窓へ届ける: 窓のページはその束の scope へコメントを入れる ----
+  {
+    let scopes = { s1: 's1' };
+    const listener = new BroadcastChannel(PREVIEW_CHANNEL);
+    const got = [];
+    listener.addEventListener('message', event => got.push(event.data));
+    const relay = createPreviewSessionRelay({ session: () => 's1', scopes: () => scopes });
+    const waitFor = async predicate => {
+      for (const end = Date.now() + 2000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 10))) if (predicate()) return;
+      throw new Error(`timed out waiting for ${JSON.stringify(got)}`);
+    };
+    await waitFor(() => got.some(m => m.type === 'session' && m.scopes?.s1 === 's1'));
+    // スレッドを開いた（bot の会話 → thread:…）・子の会話のダイアログを開いた後に、窓が聞き直す
+    scopes = { s1: 's1', bot1: 'thread:c1/p1', child1: 'child1' };
+    listener.postMessage({ type: 'session-wanted' });
+    await waitFor(() => got.some(m => m.type === 'session' && m.scopes?.bot1 === 'thread:c1/p1' && m.scopes?.child1 === 'child1'));
+    relay.dispose();
+    listener.close();
+    t.ok('窓へ束の見えている会話とその scope（スレッドは thread:…）を知らせる', true);
+  }
 }

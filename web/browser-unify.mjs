@@ -21,6 +21,15 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 const menuIcon = kind => { const svg = browserIcon(kind); svg.classList.add('i'); return svg; };
 /** 待ちを見せ始めるまで（これより短い待ちは何も出さない）と、失敗とみなす上限（ms）。 */
 const LOAD_DELAY = 150, LOAD_LIMIT = 60000;
+const htmlFile = path => /\.html?$/i.test(path ?? '');
+/** サーバーが返した元の HTML の鍵の URL（印の出どころ f<印>.localhost の /f/<鍵>/…）だけを通す */
+const isolatedHtmlUrl = raw => {
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'http:' && !url.username && !url.password && /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/.test(url.hostname)
+      && /^\/f\/[A-Za-z0-9_-]{40,8192}\//.test(url.pathname) ? url.href : null;
+  } catch { return null; }
+};
 
 // Right-pane browser styles; injected once when the host reports browserUnify (always, since stage C1).
 const css = `
@@ -495,15 +504,23 @@ export function createBrowserUnify(deps = {}) {
           const seg = /^\/viz\/[0-9a-f]{64}\/(.+)$/.exec(new URL(tab.url).pathname);
           if (seg) request.entry = decodeURIComponent(seg[1]);
         }
-        if (tab.page.kind === 'html') request.url = tab.url;
+        // 元の HTML は、ファイルが分かればほかのファイルと同じファイルのページ（共通のプレビュー）で開く。分からなければ鍵の URL のまま
+        if (tab.page.kind === 'html') { if (tab.page.path) request.kind = 'file'; else request.url = tab.url; }
         tab = await pages.open(request); tab.chromeId = original.targetId; tab.chromeUrl = tab.url;
       }
       tab.mode = 'page'; await pick(tab); return;
     }
     if (!tab.local) return;
     // 隔離の origin のページ（可視化・HTML のファイル）は鍵・束の印の URL のまま映像へ開く（P9）
-    const isolated = ['viz', 'html'].includes(tab.page?.kind) || /\.html?$/i.test(tab.page?.path ?? '');
+    const isolated = ['viz', 'html'].includes(tab.page?.kind);
     let input = isolated ? tab.url : tab.page?.path;
+    // HTML のファイルは、ページではファイルのページ（共通のプレビュー）、映像では元の HTML を鍵の URL で出す（映像を動かすときだけ鍵を取る）
+    const moves = !tab.chromeId || (tab.chromeUrl && tab.chromeUrl !== tab.url);
+    if (moves && tab.page?.kind === 'file' && htmlFile(tab.page.path)) {
+      const opened = await operations.openPage({ sessionId:session(), kind:'html', path:tab.page.path, tab:tab.targetId });
+      input = isolatedHtmlUrl(opened?.url);
+      if (!input) throw new Error('invalid-url');
+    }
     if (!input && tab.page?.kind !== 'new') {
       if (!pagePort) throw new Error('NO_WINDOW');
       const url = new URL(tab.url); url.hostname = 'localhost'; url.port = String(pagePort); input = url.href;
@@ -557,7 +574,8 @@ export function createBrowserUnify(deps = {}) {
   const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phone(), notify });
   const address = createAddressBar({ mobile: phone, mountToolbar: deps.mountAddressToolbar, mountSuggestions: deps.mountAddressSuggestions, mountLocation: deps.mountAddressLocation, navigate, cwd:() => workingDirectory(session()), extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
-    externalFor:tab => tab?.page?.kind === 'html' && tab.page.path && osActions() ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
+    externalFor:tab => (tab?.page?.kind === 'html' || (tab?.page?.kind === 'file' && htmlFile(tab.page.path))) && tab.page.path && osActions()
+      ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
     onDisplay:(anchor, tab) => { const rect = anchor.getBoundingClientRect(); showMenu(rect.left, rect.bottom, [
       { label:t('tabs:display.page'), checked:tab?.local && tab.mode !== 'chrome', disabled:!tab?.page || tab.page.kind === 'web', onClick:() => display('page').catch(failed) },
       { label:t('tabs:display.chrome'), checked:!tab?.local || tab.mode === 'chrome', onClick:() => display('chrome').catch(failed) },
@@ -774,8 +792,8 @@ export function createBrowserUnify(deps = {}) {
     if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
     if (!tab?.local) { local = null; chrome()?.mountPage?.(null); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）
-    // メインの会話が替わると、同じ枠でもコメントの道具を出してよいかが変わる（変わったときだけ知らせる）
-    if (entry && entry.sentComments !== (entry.sessionId === currentSession())) sendEnv(entry);
+    // メインの会話が替わる・スレッドや子の会話を開く・閉じると、同じ枠でもコメントの束が替わる（変わったときだけ知らせる）
+    if (entry && entry.sentScope !== commentScopeOf(entry.sessionId)) sendEnv(entry);
     if (!entry) {
       const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
       frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
@@ -829,11 +847,16 @@ export function createBrowserUnify(deps = {}) {
       failed: entry.failed === true && entry.tab.mode !== 'chrome' });
   }
   let pageEnv = null;
-  /** 端末内のページへ配色・言語と、コメントの道具を出してよいか（束のあるメインの会話のページだけ）を渡す */
+  /**
+   * そのタブの会話のコメントの束の scope。束が見えている会話（メイン・作業のダイアログの子・開いているスレッドの bot の会話）だけ。
+   * 呼び手が教えない（試験など）ときは、メインの会話だけ（scope は会話の ID）
+   */
+  const commentScopeOf = id => (deps.commentScope ? deps.commentScope(id) ?? null : id && id === currentSession() ? id : null);
+  /** 端末内のページへ配色・言語と、コメントの道具を出してよいか・コメントの束（束の見えている会話のページだけ）を渡す */
   function sendEnv(entry) {
-    const comments = entry.sessionId === currentSession();
-    entry.sentComments = comments;
-    entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments } }, new URL(entry.url).origin);
+    const scope = commentScopeOf(entry.sessionId);
+    entry.sentScope = scope;
+    entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments:Boolean(scope), ...(scope ? { commentScope:scope } : {}) } }, new URL(entry.url).origin);
   }
   function followLocal(entry) {
     const tab = entry.tab;

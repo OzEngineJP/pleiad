@@ -216,6 +216,26 @@ export default async function previewWindowBridge({ browser, check }) {
       await waitDisabled(one, true) && await waitDisabled(two, false));
     await main.locator('.row[data-session="s1"]').click();
     check('switching back enables the comment tool again', await waitDisabled(one, false));
+    // ---- スレッド・子の会話: 主の画面が「束の見えている会話 → scope」を知らせると、その会話のタブでもコメントでき、コメントはその束の scope へ入る ----
+    await main.evaluate(() => {
+      globalThis.__commentScopes = [];
+      globalThis.__commentsChannel = new BroadcastChannel('pleiad-preview-comments');
+      globalThis.__commentsChannel.onmessage = event => { if (event.data?.type === 'set') globalThis.__commentScopes.push(event.data.scope); };
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1', s2: 'thread:c1/p1' } });
+    });
+    check('a window tab for a conversation whose tray is shown (a thread) enables the comment tool', await waitDisabled(two, false));
+    await page.locator('.pw-tab[data-id="s-two"]').click();
+    await tool(two).click();
+    await two.locator('article').click({ position: { x: 20, y: 20 } });
+    await main.waitForFunction(() => globalThis.__commentScopes.includes('thread:c1/p1'));
+    check('a comment added there goes to that tray scope (thread:…), not to the main input tray',
+      await main.locator('#commentTray .pv-c-row').count() === 1);
+    await main.evaluate(() => {
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1' } });
+      globalThis.__commentsChannel.close();
+    });
+    check('when the tray is no longer shown, the tab of that conversation disables the comment tool again', await waitDisabled(two, true));
+    await page.locator('.pw-tab[data-id="s-one"]').click();
     // ---- パスのある画像に描いた書き込みは、送っても消さない（送る文にも添付にも入らないので、送ったら消すのは送った分だけ） ----
     await page.evaluate(u => globalThis.__handlers.addTab({ tab: { id: 'img', kind: 'frame', url: u, title: 'shot.png', sessionId: 's1' }, state: null, index: null, activate: true }),
       `${origin}/_pleiad/s/s1/file?path=shot.png`);
@@ -229,7 +249,7 @@ export default async function previewWindowBridge({ browser, check }) {
     await page.mouse.move(cx + 20, cy + 10, { steps: 4 }); await page.mouse.up();
     await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1);
     check('drawing on an image in the window enables the eye toggle',
-      !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みを隠す');
+      !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
     await main.locator('#prompt').fill('見て');
     await main.locator('#send').click();
     await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
@@ -237,7 +257,7 @@ export default async function previewWindowBridge({ browser, check }) {
     check('sending from the main screen clears the comments in both the tray and the window', true);
     check('sending keeps the ink drawn on a file with a path and the eye toggle still works',
       await image.evaluate(() => document.querySelectorAll('.pv-ink .it').length) === 1
-      && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みを隠す');
+      && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
     await image.locator('.pv-vis').click();
     check('the eye toggle hides the kept ink', await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off'))
       && await image.locator('.pv-vis').getAttribute('aria-pressed') === 'true');
@@ -253,7 +273,7 @@ export default async function previewWindowBridge({ browser, check }) {
       await image.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
       const fit = await headFit(image);
       check(`at ${width}px with ink the eye stays in the head and the head does not overflow`,
-        fit.fold === '3' && fit.marks === '1' && fit.fit && fit.vis !== 'none' && fit.title === '書き込みを隠す', JSON.stringify(fit));
+        fit.fold === '3' && fit.marks === '1' && fit.fit && fit.vis !== 'none' && fit.title === '書き込みとコメントを隠す', JSON.stringify(fit));
       await image.locator('.pv-vis').click();
       check(`at ${width}px the eye in the head hides the ink`,
         await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off')));

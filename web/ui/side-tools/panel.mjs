@@ -23,6 +23,7 @@ export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
+  commentScopes = null,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -37,8 +38,10 @@ export function mountConversationSideTools({
   };
   let revision = 0;
   let sessionId = currentSession();
-  // プレビューの窓のタブのページにも、今開いている会話を届ける（窓の iframe は別のレンダラーなので）
-  const previewSession = createPreviewSessionRelay({ session: currentSession });
+  // プレビューの窓のタブのページにも、今開いている会話とコメントの束を届ける（窓の iframe は別のレンダラーなので）。
+  // commentScopes: 束が見えている会話 → その束の scope（メインの会話・作業のダイアログの子・開いているスレッド。web/ui/side-tools/conversation-panels.mjs）
+  const previewSession = createPreviewSessionRelay({ session: currentSession, scopes: commentScopes });
+  const commentScope = commentScopes ? id => { const scopes = commentScopes(); return id && Object.hasOwn(scopes, id) ? scopes[id] : null; } : undefined;
   let child = null;
   let mountedChild = null;
   let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
@@ -154,7 +157,7 @@ export function mountConversationSideTools({
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       unify = createBrowserUnify({
-        ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions,
+        ...browserOptions.unify, operations: operations.browser, preview, currentSession, heldChrome: heldSessions, commentScope,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,

@@ -4,14 +4,16 @@
 
 ## main の全統合試験
 
-- main に入った後、`Main integration gate`（main への push・`*/15` の cron・`Main integration` の最後の job が結果によらず起こす dispatch で起動する軽い判定）が、main の先端の全統合試験（`Main integration`）を 1 本ずつ起こす。走っている間に入った変更は次の 1 本にまとまる。
-- 始める間隔は最短 30 分。変数 `PLEIAD_MAIN_INTEGRATION_INTERVAL_MINUTES` で変える（0 で間隔なし）。待ちは job の中で sleep せず、次の判定に任せる。間隔は、走っている run に重ねて始めないためのもの。前の run が終わっていて、main の先端がその run の版より新しい（GitHub の compare が `ahead`）ときは、間隔を待たずにすぐ始める。比べられないときだけ、間隔を待つ。
-- 赤になったら、その run のまとめに、前に緑だった版の後に入った PR（番号・題）を原因の候補として書き、その各 PR（新しい方から 20 件まで）に、落ちた suite の名前と run の URL を 1 回だけコメントする。同じ run・同じ赤の間（前に緑だった版が同じ）は、同じ PR に二度書かない。前に緑だった版が分からないときは書かない。自動の revert はしない。
-- 生成物（元から作り直した結果を、置いてあるファイルと比べる検査。デザイントークン・モバイルのアイコン・操作の一覧・指示文の写しなど）は、PR と merge queue の速い検査（`test.yml` の `decision-ledger`）で毎回確かめる。新しい生成物の検査を足したら、その suite を `decision-ledger` の `Check generated files are in sync` の suite 名に足し、suite に `export const traits = ['snapshot']`（本文が `UPDATE_*` や `.generated.*` を指していれば自動）を付ける。
-- 緑の版は `verified` job が成功した `Main integration` の実行で決まる。先行版は main の最新の緑の版からだけ出し、公開では試験を流し直さずこの結果を使う。出荷物に変更があれば自動で起動する（止めるのは `PLEIAD_AUTO_BETA=off`）。
+- main に入る変更はマージキュー（main 向けの merge_group）を通る。test.yml は merge_group でも全統合試験（全 OS・Node の単体試験、ブラウザーの試験の全件 3 台、ui、safe-storage、windows-installers）と集計を流し、test-summary が全部の成功を確かめる。落ちた PR はキューから外れて main に入らず、ほかの PR はそのまま進む。各試験の組の `--retry-failed 1` は今までどおり。
+- merge_group の全統合試験が落ちたとき（test-summary の失敗時）は、`scripts/comment-merge-group-failure.mjs` が仮ブランチ名（`gh-readonly-queue/main/pr-<番号>-<sha>`）の PR に、落ちた job・suite の名前と run の URL を 1 回だけコメントする（同じ run・同じ attempt では二度書かない）。前の PR が外れて後ろの PR の run が取り消されたときは test-summary が失敗しないので書かない。同時に 2 本組むので後ろの PR の run が同じ壊れで先に失敗することがあるため、書く前に GraphQL でその PR がもうキューに居ない（`mergeQueueEntry` が null）こととマージされていないことを確かめる。キューに居る間は 5 秒おきに最大 60 秒確かめ直し、居るままなら書かない。 今は test.yml の job から外している（test.yml は配布の workflow から読む権限だけで呼ばれるので、PR に書く権限を求める job を置くと配布の run が startup_failure で始まらない。書く権限は別の workflow に分けて戻す）。
+- main に入った後の全統合試験の再実行はしない。merge_group の run の head_sha は、マージ方法 MERGE で main に入るマージコミットそのものなので、緑の印はその run で決まる。
+- 全統合試験 1 本で同時に使う実行機は最大 9 台（test 5 台、browser と ui・windows-installers の枠を順に渡す）。マージキューの同時に組む数（max_entries_to_build）を 2 にすると、全統合試験は最大 2 本まで並び、同時に使う実行機は最大 18 台になる。
+- 自動の先行版は `Evaluation release gate`（main への push・`*/15` の cron・手動で起動）が、merge queue で緑になった main の最新の版を選んで `Evaluation release` を起こす。最短の間隔は 30 分（変数 `PLEIAD_BETA_INTERVAL_MINUTES`、0 で間隔なし）。同じ版や走っている間は起こさず、待ちは job の中で sleep せずに次の判定に任せる。出荷物に変更があれば自動で起動する（止めるのは `PLEIAD_AUTO_BETA=off`）。
+- 生成物（元から作り直した結果を、置いてあるファイルと比べる検査。デザイントークン・モバイルのアイコン・操作の一覧・指示文の写しなど）は、PR と merge queue（`test.yml` の `decision-ledger`）で毎回確かめる。新しい生成物の検査を足したら、その suite を `decision-ledger` の `Check generated files are in sync` の suite 名に足し、suite に `export const traits = ['snapshot']`（本文が `UPDATE_*` や `.generated.*` を指していれば自動）を付ける。
+- 緑の版は、merge_group の `test.yml` の run が成功し、最新の attempt の job が全統合試験の組と `test-summary` まで成功した実行で決まる（`scripts/verified-main.mjs`）。先行版は main の最新の緑の版からだけ出し、公開では試験を流し直さずこの結果を使う。
 
 ## 公開が止まったとき
 
-- 新しいデスクトップ先行版で試験が始まらない場合は、前回の公開から出荷物に変更があるか確認する。自動の先行版が出ないときは、`Main integration` が緑か（赤なら run のまとめの候補を直す）、`PLEIAD_AUTO_BETA` が `off` でないかを見る。
+- 新しいデスクトップ先行版で試験が始まらない場合は、前回の公開から出荷物に変更があるか確認する。自動の先行版が出ないときは、main の先端が merge queue の全統合試験を通っているか（`Evaluation release gate` の run のまとめ）、`PLEIAD_AUTO_BETA` が `off` でないか、前の自動の先行版から 30 分経ったかを見る。落ちた PR はチェックの落ちた job を直してキューに入れ直す（PR にも落ちた job と suite を 1 回コメントする）。
 - 試験が失敗したら配布の実行記録を調べる。一時的な障害なら対象を確かめて再実行し、コードの問題なら修正版でやり直す。
 - タグの参照先が違う場合は付け替えずに止める。公開中に失敗した場合は、再実行の前に配布先で公開状況を確認する。

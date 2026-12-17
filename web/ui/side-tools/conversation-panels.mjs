@@ -118,6 +118,7 @@ export function createConversationPanels(dependencies) {
       if (['chromeControl', 'chromeWindow', 'chromeProfile'].includes(event.type)) refreshTaskChromeWindows();
     },
     onPanelChange: paintBrowserEntries,
+    commentScopes,
   });
   const sideTools = panels.operations;
   const chromeWindows = {
@@ -144,6 +145,21 @@ export function createConversationPanels(dependencies) {
   function workContext(anchor) {
     const sessionId = anchor?.closest?.('#workBody')?.dataset.sessionId;
     return sessionId ? { sessionId, at: anchor.closest('.m')?.dataset.at, modal: modalPaneTarget() === sessionId } : null;
+  }
+  /**
+   * コメントの束（CommentTray）が今見えている会話 → その束の scope（chatHost と同じ決まり）。
+   * 右パネル・作業のダイアログの右の欄・プレビューの窓のページが、どの束へコメントを入れるかに使う。
+   * メインの会話は会話の ID、作業のダイアログの子は子の会話の ID、開いているスレッドは bot の会話 → thread:<channelId>/<threadId>
+   */
+  function commentScopes() {
+    const scopes = {};
+    if (state.current) scopes[state.current] = state.current;
+    const child = $('workDialog')?.open ? $('workBody')?.dataset.sessionId : null;
+    if (child) scopes[child] = child;
+    const channels = dependencies.channelsUi;
+    const thread = channels?.tab === 'channels' && $('chThread') ? channels.contextForPanel?.($('chThread')) : null;
+    if (thread?.sessionId && thread.commentScope) scopes[thread.sessionId] = thread.commentScope;
+    return scopes;
   }
   const rightPane = {
     isOpen: () => panels.isBrowserOpen(), close: panels.closeBrowser,

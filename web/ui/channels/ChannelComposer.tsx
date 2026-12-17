@@ -231,8 +231,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     els.prompt.before(trayHost);
     commentTray = host.mountCommentTray(trayHost, {
       scope: () => commentScope(),
-      // パスの無いものは、会話の中の元の要素から開き直す（メインの会話と同じ）
-      open: (c: Loose) => (c.path ? host.filePreview?.open({ path: c.path, line: null }, null)
+      // パスの無いものは、会話の中の元の要素から開き直す（メインの会話と同じ）。
+      // パスのあるものはこのスレッドの右パネル（bot の会話のタブ）で開く。束から開くので、右パネルの基準はスレッドの中の束（web/channels/thread.mjs の contextForPanel）
+      open: (c: Loose) => (c.path ? host.filePreview?.open({ path: c.path, line: null }, trayHost)
         : document.dispatchEvent(new CustomEvent('pleiad-chat-reopen', { detail: { id: c.file } }))),
     });
     unwatchComments = host.previewComments?.watch?.(() => syncSend()) ?? null;
