@@ -386,11 +386,13 @@ export function mountConversationSideTools({
           preview.unmount();
           if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
         }
+        previewSession.sessionChanged();
         if (restore) restoreParentBrowser();
       },
     };
     child = mount;
     revision++;
+    previewSession.sessionChanged();
     void browser?.unify.reissueSession(sessionId);
     return mount.dispose;
   }
@@ -430,7 +432,7 @@ export function mountConversationSideTools({
       }
     } else if (saved.kind === 'file') {
       if (generation !== revision || !active(id)) return;
-      preview.open(saved.ref, null, saved.base);
+      preview.open(saved.ref, null, { panel: true });
     }
   }
 
