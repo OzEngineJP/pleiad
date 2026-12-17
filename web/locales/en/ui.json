@@ -6799,18 +6799,18 @@
       "ink": "Black"
     },
     "comments": {
-      "close": "Close comment list",
-      "count_one": "Comment list ({{count}} comment)",
-      "count_other": "Comment list ({{count}} comments)",
-      "none": "Comment list (none yet)"
+      "close": "Close list",
+      "count_one": "Markup and comments ({{count}} item)",
+      "count_other": "Markup and comments ({{count}} items)",
+      "none": "Markup and comments (none yet)"
     },
     "comment": {
       "label": "Comment {{n}}",
       "text": "Note for comment {{n}}",
       "placeholder": "Add a note",
       "delete": "Delete comment",
-      "list": "Comment list",
-      "empty": "No comments yet. Use the comment tool (C) and click the content to add one",
+      "list": "Markup and comments",
+      "empty": "No markup or comments yet. Add them with the pencil (P), rectangle (R), or comment (C) tool",
       "at": "Comment {{n}} ({{time}})",
       "drag": "Click to jump to this time, drag to change it",
       "limit": "You can send up to {{max}} comments at a time",
@@ -6822,8 +6822,8 @@
       "mainOpen": "You can comment while this conversation is open"
     },
     "ink": {
-      "show": "Show markup",
-      "hide": "Hide markup",
+      "show": "Show markup and comments",
+      "hide": "Hide markup and comments",
       "none": "No markup yet"
     },
     "zoom": {
@@ -6877,6 +6877,63 @@
       "frame": "this frame",
       "page": "this page",
       "image": "the image"
+    },
+    "edit": {
+      "undo": "Undo",
+      "redo": "Redo",
+      "delete": "Delete",
+      "keys": "Keyboard shortcuts",
+      "line": "Line",
+      "inkLabel": "{{what}} {{n}} ({{where}})",
+      "removedLine": "Line deleted",
+      "removedRect": "Rectangle deleted",
+      "removedComment": "Comment {{n}} deleted",
+      "removedInk_one": "Deleted {{count}} markup item",
+      "removedInk_other": "Deleted {{count}} markup items",
+      "removedComments_one": "Deleted {{count}} comment",
+      "removedComments_other": "Deleted {{count}} comments"
+    },
+    "list": {
+      "title": "Markup and comments",
+      "hide": "Hide",
+      "show": "Show",
+      "group": {
+        "comment": "Comments",
+        "ink": "Markup"
+      },
+      "deleteAll": {
+        "comment": "Delete all comments",
+        "ink": "Delete all markup"
+      },
+      "hideItem": {
+        "comment": "Hide comment {{n}}",
+        "line": "Hide line ({{where}})",
+        "rect": "Hide rectangle ({{where}})"
+      },
+      "showItem": {
+        "comment": "Show comment {{n}}",
+        "line": "Show line ({{where}})",
+        "rect": "Show rectangle ({{where}})"
+      },
+      "deleteItem": {
+        "comment": "Delete comment {{n}}",
+        "line": "Delete line ({{where}})",
+        "rect": "Delete rectangle ({{where}})"
+      }
+    },
+    "keys": {
+      "tools": "Tools",
+      "view": "View",
+      "edit": "Edit",
+      "hand": "Hand (while held)",
+      "zoom": "Zoom in and out",
+      "actual": "Show at 100%",
+      "nudge": "Nudge",
+      "nudgeMore": "Nudge further",
+      "shiftArrows": "Shift+Arrow",
+      "shiftArrowsMac": "⇧ + Arrow",
+      "next": "Next markup or comment",
+      "deselect": "Deselect"
     },
     "inkWord": "markup",
     "toast": {

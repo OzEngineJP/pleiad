@@ -6,6 +6,7 @@ import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Popover, type OverlayAnchor } from '../components/Popover';
+import { KeyList } from './EditParts';
 import { InkDot, PvIcon } from './icons';
 import { INK_COLORS, type InkColor } from './ink';
 import { kindIcon, type PvKind } from './kinds';
@@ -54,6 +55,8 @@ type Props = {
   win?: PreviewWindow;
   /** 今の畳みの段（0〜3）。プレビューが一覧を右の欄にするか下のシートにするかに使う */
   onFold?: (fold: number) => void;
+  /** キーボードショートカットの一覧（? と ⋮ の「キーボードショートカット」）。⋮ の下に出す */
+  keys?: { open: boolean; mac: boolean; onClose: () => void };
 };
 
 type Open = { which: 'pct' | 'more' | 'tool1' | 'color'; anchor: OverlayAnchor; opener: HTMLElement };
@@ -81,7 +84,7 @@ const withKey = (label: string, key: string) => t('preview.withKey', { label, ke
 
 export function Head(props: Props) {
   const { kind, name, path, meta, where, view, views, onView, tool, temporary, onTool, color, onColor, marks, inkOff, onInk,
-    comments, zoom, onZoom, page, copyTitle, copied, onCopy, save, more, win, onFold } = props;
+    comments, zoom, onZoom, page, copyTitle, copied, onCopy, save, more, win, onFold, keys } = props;
   const head = useRef<HTMLDivElement>(null);
   const [fold, setFold] = useState(0);
   const [open, setOpen] = useState<Open>();
@@ -110,6 +113,16 @@ export function Head(props: Props) {
     setFold(next);
     onFold?.(next);
   }, [width, pct, views.length, page?.current, page?.count, comments.count, name, meta, where, saving, marks > 0, onFold]);
+
+  // キーの一覧は ⋮ の下に右をそろえて出す（? で開いたときも同じ所）
+  const [keysAt, setKeysAt] = useState<{ anchor: OverlayAnchor; opener?: HTMLElement }>();
+  const moreRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!keys?.open) { setKeysAt(undefined); return; }
+    const button = moreRef.current ?? undefined;
+    const box = button?.getBoundingClientRect();
+    setKeysAt({ opener:button, anchor:{ x:box?.right ?? 0, y:(box?.bottom ?? 0) + 4, alignRight:true } });
+  }, [keys?.open]);
 
   const opener = (which: Open['which'], alignRight = false) => (event: MouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
@@ -165,6 +178,7 @@ export function Head(props: Props) {
       <InkDot color={value} size={18} />
     </Button>)}
   </Popover>;
+  const keyList = keys?.open && keysAt && <KeyList mac={keys.mac} opener={keysAt.opener} anchor={keysAt.anchor} onClose={keys.onClose} />;
 
   return <div ref={head} className="pv-head" data-fold="0" data-where={where} data-marks={marks > 0 ? '1' : undefined} onMouseDown={keepFocus}
     onDoubleClick={event => {
@@ -233,7 +247,7 @@ export function Head(props: Props) {
     {save && <Button className="btn btn-icon pv-save" title={save.label} aria-label={save.label} onClick={save.onClick}>
       <PvIcon name="download" />
     </Button>}
-    <Button className="btn btn-icon pv-more" aria-haspopup="menu" aria-expanded={open?.which === 'more'} title={t('preview.more')}
+    <Button ref={moreRef} className="btn btn-icon pv-more" aria-haspopup="menu" aria-expanded={open?.which === 'more'} title={t('preview.more')}
       aria-label={t('preview.more')} onClick={opener('more', true)}>
       <PvIcon name="more" />
     </Button>
@@ -254,5 +268,6 @@ export function Head(props: Props) {
         </>}
     </div>}
     {menu}
+    {keyList}
   </div>;
 }
