@@ -216,6 +216,26 @@ export default async function previewWindowBridge({ browser, check }) {
       await waitDisabled(one, true) && await waitDisabled(two, false));
     await main.locator('.row[data-session="s1"]').click();
     check('switching back enables the comment tool again', await waitDisabled(one, false));
+    // ---- スレッド・子の会話: 主の画面が「束の見えている会話 → scope」を知らせると、その会話のタブでもコメントでき、コメントはその束の scope へ入る ----
+    await main.evaluate(() => {
+      globalThis.__commentScopes = [];
+      globalThis.__commentsChannel = new BroadcastChannel('pleiad-preview-comments');
+      globalThis.__commentsChannel.onmessage = event => { if (event.data?.type === 'set') globalThis.__commentScopes.push(event.data.scope); };
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1', s2: 'thread:c1/p1' } });
+    });
+    check('a window tab for a conversation whose tray is shown (a thread) enables the comment tool', await waitDisabled(two, false));
+    await page.locator('.pw-tab[data-id="s-two"]').click();
+    await tool(two).click();
+    await two.locator('article').click({ position: { x: 20, y: 20 } });
+    await main.waitForFunction(() => globalThis.__commentScopes.includes('thread:c1/p1'));
+    check('a comment added there goes to that tray scope (thread:…), not to the main input tray',
+      await main.locator('#commentTray .pv-c-row').count() === 1);
+    await main.evaluate(() => {
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1' } });
+      globalThis.__commentsChannel.close();
+    });
+    check('when the tray is no longer shown, the tab of that conversation disables the comment tool again', await waitDisabled(two, true));
+    await page.locator('.pw-tab[data-id="s-one"]').click();
     // ---- パスのある画像に描いた書き込みは、送っても消さない（送る文にも添付にも入らないので、送ったら消すのは送った分だけ） ----
     await page.evaluate(u => globalThis.__handlers.addTab({ tab: { id: 'img', kind: 'frame', url: u, title: 'shot.png', sessionId: 's1' }, state: null, index: null, activate: true }),
       `${origin}/_pleiad/s/s1/file?path=shot.png`);

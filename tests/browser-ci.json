@@ -106,6 +106,7 @@
   "plus-sync-admission.mjs": 64,
   "plus-sync.mjs": 33,
   "preferences.cjs": {"seconds": 28, "env": {"PLEIAD_BACKENDS": "fake,codex", "PLEIAD_CODEX_BIN": "node tests/lib/fake-codex.mjs"}},
+  "preview-comments-thread-child.mjs": 10,
   "react-stage3a-saves.mjs": 5,
   "react-stage3b-writes.mjs": 3,
   "react-stage4-sidebar.mjs": 3,

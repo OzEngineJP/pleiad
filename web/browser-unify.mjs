@@ -792,8 +792,8 @@ export function createBrowserUnify(deps = {}) {
     if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
     if (!tab?.local) { local = null; chrome()?.mountPage?.(null); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）
-    // メインの会話が替わると、同じ枠でもコメントの道具を出してよいかが変わる（変わったときだけ知らせる）
-    if (entry && entry.sentComments !== (entry.sessionId === currentSession())) sendEnv(entry);
+    // メインの会話が替わる・スレッドや子の会話を開く・閉じると、同じ枠でもコメントの束が替わる（変わったときだけ知らせる）
+    if (entry && entry.sentScope !== commentScopeOf(entry.sessionId)) sendEnv(entry);
     if (!entry) {
       const frame = document.createElement('iframe'); frame.className = 'bu-local-page'; frame.title = tabLabel(tab);
       frame.setAttribute('referrerpolicy', 'no-referrer'); frame.src = tab.url;
@@ -847,11 +847,16 @@ export function createBrowserUnify(deps = {}) {
       failed: entry.failed === true && entry.tab.mode !== 'chrome' });
   }
   let pageEnv = null;
-  /** 端末内のページへ配色・言語と、コメントの道具を出してよいか（束のあるメインの会話のページだけ）を渡す */
+  /**
+   * そのタブの会話のコメントの束の scope。束が見えている会話（メイン・作業のダイアログの子・開いているスレッドの bot の会話）だけ。
+   * 呼び手が教えない（試験など）ときは、メインの会話だけ（scope は会話の ID）
+   */
+  const commentScopeOf = id => (deps.commentScope ? deps.commentScope(id) ?? null : id && id === currentSession() ? id : null);
+  /** 端末内のページへ配色・言語と、コメントの道具を出してよいか・コメントの束（束の見えている会話のページだけ）を渡す */
   function sendEnv(entry) {
-    const comments = entry.sessionId === currentSession();
-    entry.sentComments = comments;
-    entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments } }, new URL(entry.url).origin);
+    const scope = commentScopeOf(entry.sessionId);
+    entry.sentScope = scope;
+    entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments:Boolean(scope), ...(scope ? { commentScope:scope } : {}) } }, new URL(entry.url).origin);
   }
   function followLocal(entry) {
     const tab = entry.tab;
