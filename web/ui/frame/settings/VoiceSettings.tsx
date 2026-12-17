@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULTS, LOCAL_QWEN, LOCAL_STT_2B, QWEN_VOICES, TTS_VOICES, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
+import { DEFAULTS, LOCAL_QWEN, LOCAL_STT_2B, LOCAL_STT_NANO, QWEN_VOICES, TTS_VOICES, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
 import { shellPassesVoice } from '../../../remote-shell.mjs';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { Button } from '../../components/Button';
@@ -60,8 +60,10 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
     : tts.reason === 'checksum' ? t('voice.settings.models.checksum')
     : tts.reason === 'fallback' ? t('voice.settings.models.fallbackFailed')
     : tts.reason === 'download' ? t('voice.settings.models.network') : t('voice.settings.models.startFailed');
-  // 聞き取りのモデル（2B）。標準の Nano はいつも使えるので、読めないあいだは Nano で聞き取る。行は GPU が使えるとき（または選択中）だけ出す
-  const sttSelected = settings?.sttModel === LOCAL_STT_2B;
+  // 聞き取りのモデル（2B）。標準の Nano はいつも使えるので、読めないあいだは Nano で聞き取る。行は GPU が使えるとき（または高精度を選択中）だけ出す
+  const sttAuto = settings?.sttModel === DEFAULTS.sttModel;
+  const sttSelected = settings?.sttModel === LOCAL_STT_2B || (sttAuto && !!stt?.supported);
+  const sttValue = sttAuto ? (stt?.supported ? LOCAL_STT_2B : LOCAL_STT_NANO) : settings?.sttModel;
   const sttFailed = sttSelected && stt && (!stt.supported || stt.phase === 'failed');
   const sttReason = !stt?.supported ? t('voice.settings.models.unavailable')
     : stt.reason === 'space' ? t('voice.settings.models.space')
@@ -93,9 +95,9 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
           </Select>
         </SettingRow>
         {(stt?.supported || sttSelected) && <SettingRow className="nf-row" label={t('voice.settings.models.sttEngine')}>
-          <Select aria-label={t('voice.settings.models.sttEngine')} value={settings.sttModel}
+          <Select aria-label={t('voice.settings.models.sttEngine')} value={sttValue}
             onChange={event => void save({ sttModel: event.currentTarget.value })}>
-            <option value={DEFAULTS.sttModel}>{t('voice.settings.models.sttStandard')}</option>
+            <option value={LOCAL_STT_NANO}>{t('voice.settings.models.sttStandard')}</option>
             <option value={LOCAL_STT_2B}>{stt?.downloadBytes
               ? t('voice.settings.models.sttDownload', { size: `${(stt.downloadBytes / 1e9).toFixed(1)} GB` })
               : t('voice.settings.models.sttHigh')}</option>

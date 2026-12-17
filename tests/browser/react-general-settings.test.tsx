@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
+import { LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { VoiceSettings } from '../../web/ui/frame/settings/VoiceSettings';
 import { SyncSettings } from '../../web/ui/frame/settings/SyncSettings';
 import { UpdateSettings } from '../../web/ui/frame/settings/UpdateSettings';
@@ -95,25 +95,40 @@ test('voice settings poll during preparation and retry only on request', async (
 });
 
 test('voice settings show the speech recognition model row only when a GPU can run it or it is selected', async () => {
-  const nano = 'cohere/transcribe-2-nano';
-  const high = 'local/cohere-transcribe-2.0';
+  const nano = LOCAL_STT_NANO;
+  const high = LOCAL_STT_2B;
   const save = vi.fn(async () => ({}));
   const view = (status: Record<string, unknown>) => render(<VoiceSettings
     source={{ keys, unavailable: undefined, read: async () => status, save, onChange: () => () => {} }} t={translate} />);
-  // GPU が無く標準のまま: 行は出さない
+  // GPU が無く既定のまま: 行は出さない
   const hidden = view({ settings: normalizeVoiceSettings({}), stt: { supported: false, phase: 'idle', preparing: false, downloadBytes: 0 } });
   await screen.findByRole('combobox', { name: '聞き取りと読み上げの言語' });
   expect(screen.queryByRole('combobox', { name: '聞き取りのモデル' })).toBeNull();
   hidden.unmount();
-  // GPU あり: 標準と 2B（初回の大きさ付き）から選べる。選ぶと保存する
+  // GPU が無く標準を選んだ: 行は出さない
+  const hiddenStandard = view({ settings: normalizeVoiceSettings({ sttModel: nano }), stt: { supported: false, phase: 'idle', preparing: false, downloadBytes: 0 } });
+  await screen.findByRole('combobox', { name: '聞き取りと読み上げの言語' });
+  expect(screen.queryByRole('combobox', { name: '聞き取りのモデル' })).toBeNull();
+  hiddenStandard.unmount();
+  // GPU あり・既定: 高精度が選ばれていて、標準と 2B（初回の大きさ付き）から選べる。標準を選ぶと保存する
   view({ settings: normalizeVoiceSettings({}), stt: { supported: true, phase: 'idle', preparing: false, downloadBytes: 1_223_161_888 } });
-  const model = await screen.findByRole('combobox', { name: '聞き取りのモデル' });
+  const model = await screen.findByRole('combobox', { name: '聞き取りのモデル' }) as HTMLSelectElement;
+  expect(model.value).toBe(high);
   expect(screen.getByRole('option', { name: '標準（Nano）' })).toBeDefined();
   expect(screen.getByRole('option', { name: '高精度（2B・GPU）（初回 約 1.2 GB）' })).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
-  fireEvent.change(model, { target: { value: high } });
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ sttModel: high }));
+  fireEvent.change(model, { target: { value: nano } });
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ sttModel: nano }));
   expect(document.body.textContent).not.toMatch(/voice\.settings\./);
+  cleanup();
+  // 標準を選んだまま: 標準が選ばれていて、高精度へ切り替えられる
+  save.mockClear();
+  view({ settings: normalizeVoiceSettings({ sttModel: nano }), stt: { supported: true, phase: 'idle', preparing: false, downloadBytes: 0 } });
+  const standard = await screen.findByRole('combobox', { name: '聞き取りのモデル' }) as HTMLSelectElement;
+  expect(standard.value).toBe(nano);
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.change(standard, { target: { value: high } });
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ sttModel: high }));
   cleanup();
   // 2B を選んだまま GPU が使えなくなった: 行を残し、理由と標準で聞き取ることを知らせ、標準へ戻せる
   save.mockClear();
@@ -125,13 +140,13 @@ test('voice settings show the speech recognition model row only when a GPU can r
 });
 
 test('voice settings poll the speech recognition model while it downloads and retry only on request', async () => {
-  const sttModel = 'local/cohere-transcribe-2.0';
+  const sttModel = LOCAL_STT_2B;
   const save = vi.fn(async () => ({}));
   const read = vi.fn(async () => ({
-    settings: normalizeVoiceSettings({ sttModel }),
+    settings: normalizeVoiceSettings({}),
     stt: { supported: true, phase: 'failed', reason: 'download', preparing: false, downloadBytes: 1_223_161_888 },
   }));
-  read.mockResolvedValueOnce({ settings: normalizeVoiceSettings({ sttModel }),
+  read.mockResolvedValueOnce({ settings: normalizeVoiceSettings({}),
     stt: { supported: true, phase: 'downloading', preparing: true, percent: 42, downloadBytes: 1_223_161_888 } });
   render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
   const progress = await screen.findByText(/取り込み中 42%/);

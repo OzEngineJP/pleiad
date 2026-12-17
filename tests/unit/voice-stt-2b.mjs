@@ -10,7 +10,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createVoiceHost } from '../../core/voice/host.mjs';
-import { DEFAULTS, LOCAL_STT_2B, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
+import { DEFAULTS, LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { createGpuProbe } from '../../core/voice/speech-gpu.mjs';
 import { createSpeechStt } from '../../core/voice/stt-speech.mjs';
 import { createSttRouter } from '../../core/voice/stt-router.mjs';
@@ -252,12 +252,15 @@ export default async function (t) {
       assert.equal(speech.ready, false);
     }
 
-    // ---- 設定: 2B 以外の値は標準に戻す
+    // ---- 設定: 既定（おまかせ）・標準（Nano）・2B の 3 つ。前の版の標準の値は既定として読む
     {
       assert.equal(normalizeVoiceSettings({}).sttModel, DEFAULTS.sttModel);
+      assert.equal(normalizeVoiceSettings({ sttModel: LOCAL_STT_NANO }).sttModel, LOCAL_STT_NANO);
       assert.equal(normalizeVoiceSettings({ sttModel: LOCAL_STT_2B }).sttModel, LOCAL_STT_2B);
+      assert.equal(normalizeVoiceSettings({ sttModel: 'cohere/transcribe-2-nano' }).sttModel, DEFAULTS.sttModel);
       assert.equal(normalizeVoiceSettings({ sttModel: 'local/whisper' }).sttModel, DEFAULTS.sttModel);
-      t.ok('設定: sttModel は標準（Nano）か 2B だけ。ほかは標準に戻す', DEFAULTS.sttModel === 'cohere/transcribe-2-nano');
+      t.ok('設定: sttModel は既定（おまかせ）・標準（Nano）・2B。前の版の値や知らない値は既定に戻す',
+        DEFAULTS.sttModel === 'cohere/transcribe-2-nano' && LOCAL_STT_NANO === 'local/cohere-transcribe-2-nano');
     }
 
     // ---- 重みの固定（ピン）
@@ -266,14 +269,14 @@ export default async function (t) {
       t.ok('2B の重みは固定した版・バイト数・SHA-256 で取る', /\/resolve\/[0-9a-f]{40}\//.test(file.url) && /^[0-9a-f]{64}$/.test(file.sha256) && file.bytes > 1e9);
     }
 
-    // ---- host の状態: 2B が使えるときだけ stt.supported。選ぶと取得を始め、外すと止める
+    // ---- host の状態: 対応する GPU があれば既定（おまかせ）で 2B を使い、標準を選んだら止める。activeModel は実際に読んでいる方
     {
       const events = [];
-      let ready = false;
+      let ready = false, supported = true;
       const speech = {
         id: 'cohere-transcribe-2.0',
         get ready() { return ready; },
-        probe: async () => ({ supported: true, device: 'Vulkan0' }),
+        probe: async () => ({ supported, device: supported ? 'Vulkan0' : undefined }),
         status: () => ({ phase: ready ? 'ready' : 'idle', preparing: false, downloadBytes: ready ? 0 : 1_223_161_888 }),
         start: async options => { events.push(['start', options.refresh]); },
         stop: async () => { events.push(['stop']); },
@@ -284,27 +287,77 @@ export default async function (t) {
       const host = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off', PLEIAD_TTS_RUNNER: path.join(dataDir, 'none.mjs') },
         getPrefs: async () => ({ voice }), clients: { stt: nano, speechStt: speech } });
       try {
+        // 既定のまま: 起動時は GPU の確認だけ（取得は通話・録音の始まりから）。読めるまでは Nano で聞く
         let status = await host.status();
         assert.deepEqual([status.stt.supported, status.stt.activeModel, status.stt.downloadBytes], [true, DEFAULTS.sttModel, 1_223_161_888]);
         assert.deepEqual(events, []);
+        // 2B が読めるようになれば、既定のままでも 2B で聞き、そう表示する
+        ready = true;
+        assert.equal((await host.status()).stt.activeModel, LOCAL_STT_2B);
+        // 標準を選ぶと止め、2B が読めても標準で聞く表示になる
+        voice = { sttModel: LOCAL_STT_NANO };
+        host.onEvent({ type: 'settingsChanged', keys: ['voice'] });
+        status = await host.status();
+        await delay(0);
+        assert.deepEqual(events.at(-1), ['stop']);
+        assert.equal(status.stt.activeModel, DEFAULTS.sttModel);
+        // 2B を選ぶと取得を始め、読めるまでは標準、読めてから 2B と表示する
+        ready = false;
         voice = { sttModel: LOCAL_STT_2B };
         host.onEvent({ type: 'settingsChanged', keys: ['voice'] });
         status = await host.status();
         await delay(0);
-        assert.deepEqual(events, [['start', true]]);
+        assert.deepEqual(events.at(-1), ['start', true]);
         assert.equal(status.stt.activeModel, DEFAULTS.sttModel);
         ready = true;
         assert.equal((await host.status()).stt.activeModel, LOCAL_STT_2B);
         await host.retry();
         await delay(0);
         assert.deepEqual(events.at(-1), ['start', true]);
-        voice = {};
+        // 前の版の標準の値（既定として読む）に戻しても、対応する GPU のある PC では 2B を使う
+        voice = { sttModel: 'cohere/transcribe-2-nano' };
         host.onEvent({ type: 'settingsChanged', keys: ['voice'] });
-        await host.status();
+        status = await host.status();
         await delay(0);
-        assert.deepEqual(events.at(-1), ['stop']);
-        t.ok('host: 起動時は GPU の確認だけ・選ぶと取得を始め・保存し直すと再試行・外すと止める。読めているときだけ activeModel が 2B', true);
+        assert.equal(status.stt.activeModel, LOCAL_STT_2B);
+        t.ok('host（GPU あり）: 既定は 2B・標準を選ぶと止めて Nano の表示・読めているときだけ activeModel が 2B', true);
       } finally { await host.close(); }
+      // GPU の無い PC: 既定のままなら 2B は使わず（選択もされず）、標準で聞く。2B を明示的に選んだときだけ選択は残る
+      const gpuLessEvents = [];
+      let gpuLessReady = false;
+      const gpuLessSpeech = {
+        id: 'cohere-transcribe-2.0',
+        get ready() { return gpuLessReady; },
+        probe: async () => ({ supported: false, reason: 'no-gpu' }),
+        status: () => ({ phase: gpuLessReady ? 'ready' : 'idle', preparing: false, downloadBytes: 0 }),
+        start: async options => { gpuLessEvents.push(['start', options.refresh]); },
+        stop: async () => { gpuLessEvents.push(['stop']); },
+        begin() {}, close: async () => {}, transcribe: async () => ({ text: '', model: 'x', tookMs: 0, audioMs: 0 }),
+      };
+      let gpuLessVoice = {};
+      const gpuLessHost = createVoiceHost({ dataDir, env: { PLEIAD_VOICE_MODEL: 'off', PLEIAD_TTS_RUNNER: path.join(dataDir, 'none.mjs') },
+        getPrefs: async () => ({ voice: gpuLessVoice }), clients: { stt: nano, speechStt: gpuLessSpeech } });
+      try {
+        let status = await gpuLessHost.status();
+        await delay(0);
+        assert.deepEqual([status.stt.supported, status.stt.activeModel, status.stt.downloadBytes], [false, DEFAULTS.sttModel, 0]);
+        assert.deepEqual(gpuLessEvents, []);
+        // 既定のままほかの設定を保存しても 2B は始めない
+        gpuLessVoice = { sttModel: DEFAULTS.sttModel, language: 'en' };
+        gpuLessHost.onEvent({ type: 'settingsChanged', keys: ['voice'] });
+        status = await gpuLessHost.status();
+        await delay(0);
+        assert.equal(status.stt.activeModel, DEFAULTS.sttModel);
+        assert.deepEqual(gpuLessEvents, []);
+        // 明示的に 2B を選んだときは従来どおり選択を残し、起動を試す（失敗して Nano で聞く）
+        gpuLessVoice = { sttModel: LOCAL_STT_2B };
+        gpuLessHost.onEvent({ type: 'settingsChanged', keys: ['voice'] });
+        status = await gpuLessHost.status();
+        await delay(0);
+        assert.deepEqual(gpuLessEvents, [['start', true]]);
+        assert.equal(status.stt.activeModel, DEFAULTS.sttModel);
+        t.ok('host（GPU 無し）: 既定は 2B を始めず標準で聞く・2B を明示したときだけ選択を残す・activeModel は標準', true);
+      } finally { await gpuLessHost.close(); }
     }
   } finally {
     for (const child of children) child.kill('SIGKILL');
