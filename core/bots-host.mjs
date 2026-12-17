@@ -6,6 +6,7 @@
 //     store, dataDir, usageStore, sessionSearch, runtime（走っているターンの表）, outbox（人の送信待ち）,
 //     createConversation, runTurn(args, onStarted, hooks), noticeTarget, noticeBlocked, abortSessions, emitGlobal,
 //     updating()（更新のリース中か）・reserveBotStart()（配達開始からターン確保までリースの取得を防ぎ、解除関数を返す。リース中なら null）
+//     sessionReplaced(oldSessionId, newSessionId)（bot の会話が新しい会話で置き換えられたとき。置き換えを待っている知らせの配り先を見直す合図。省略可）
 //     getBackend(id), listBackends(), resolveModel, resolveEffort, agentLocaleFor(sessionId), agentT, currentLocale(),
 //     accountList(backendId)（そのエージェントに登録したアカウント [{ id, name, ready }]。bots.setAccount の検査が使う）、
 //     endpointHas(backendId, id)（そのエージェントに登録した互換の接続先か。bots.setAccount の検査）・endpointRow(id)（一覧の行。キー無し。段の確かめ）・
@@ -271,6 +272,12 @@ export function createBotHost(deps) {
         await enablement.requireEnabled();
         const post = await channels.getPost({ channelId: args.channelId, postId: args.postId });
         return withPost({ ...args, threadId: post?.threadId ?? post?.id }, { kind: 'human' }, () => dispatch.resendThread(args));
+      },
+      // 失敗した bot のターンのやり直し（channels.retry）。元の投稿と巻き戻しの可否はサーバー側で決める
+      retryTurn: async (args) => {
+        await enablement.requireEnabled();
+        const post = await channels.getPost({ channelId: args.channelId, postId: args.postId });
+        return withPost({ ...args, threadId: post?.threadId ?? post?.id }, { kind: 'human' }, () => dispatch.retryTurn(args));
       },
       // 送信待ちの投稿（channels.pending・channels.withdrawPending）
       pendingPosts: (args) => dispatch.pendingPosts(args),
