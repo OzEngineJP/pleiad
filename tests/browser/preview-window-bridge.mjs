@@ -249,7 +249,7 @@ export default async function previewWindowBridge({ browser, check }) {
     await page.mouse.move(cx + 20, cy + 10, { steps: 4 }); await page.mouse.up();
     await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1);
     check('drawing on an image in the window enables the eye toggle',
-      !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みを隠す');
+      !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
     await main.locator('#prompt').fill('見て');
     await main.locator('#send').click();
     await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
@@ -257,7 +257,7 @@ export default async function previewWindowBridge({ browser, check }) {
     check('sending from the main screen clears the comments in both the tray and the window', true);
     check('sending keeps the ink drawn on a file with a path and the eye toggle still works',
       await image.evaluate(() => document.querySelectorAll('.pv-ink .it').length) === 1
-      && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みを隠す');
+      && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
     await image.locator('.pv-vis').click();
     check('the eye toggle hides the kept ink', await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off'))
       && await image.locator('.pv-vis').getAttribute('aria-pressed') === 'true');
@@ -273,7 +273,7 @@ export default async function previewWindowBridge({ browser, check }) {
       await image.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
       const fit = await headFit(image);
       check(`at ${width}px with ink the eye stays in the head and the head does not overflow`,
-        fit.fold === '3' && fit.marks === '1' && fit.fit && fit.vis !== 'none' && fit.title === '書き込みを隠す', JSON.stringify(fit));
+        fit.fold === '3' && fit.marks === '1' && fit.fit && fit.vis !== 'none' && fit.title === '書き込みとコメントを隠す', JSON.stringify(fit));
       await image.locator('.pv-vis').click();
       check(`at ${width}px the eye in the head hides the ink`,
         await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off')));
