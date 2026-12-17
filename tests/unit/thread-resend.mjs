@@ -5,8 +5,10 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { startServer } from '../lib/server.mjs';
+import { pathToFileURL } from 'node:url';
+import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { readSessions } from '../lib/data-store.mjs';
 
 export const name = 'thread-resend';
 export const title = 'スレッドの送り直し: 取り下げ・bot の会話の巻き戻し・後から入った bot を外す・走っている bot・根は断る';
@@ -22,7 +24,18 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'thread-resend-'));
   let server = null, c = null;
   try {
-    server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(tmp, 'data'), timeoutMs: 60_000 });
+    const dataDir = path.join(tmp, 'data');
+    const clockFile = path.join(tmp, 'clock');
+    const T0 = new Date(2026, 11, 17, 10, 0, 0).getTime();
+    const setClock = (ms) => fs.writeFile(clockFile, String(ms));
+    await setClock(T0);
+    server = await startServer({
+      env: {
+        PLEIAD_BACKENDS: 'fake', TEST_ROUTINES_CLOCK: clockFile,
+        NODE_OPTIONS: `--loader="${pathToFileURL(path.join(ROOT, 'tests/lib/routines-clock-loader.mjs')).href}"`,
+      },
+      dataDir, timeoutMs: 60_000,
+    });
     c = await open({ port: server.port, token: server.token });
     const call = (op, args) => c.cmd('invoke', { op, args });
     const fails = async (op, args) => { try { await call(op, args); return null; } catch (e) { return String(e?.message ?? e); } };
@@ -44,7 +57,8 @@ export default async function (t) {
     await until(async () => (await done(root.id, lynx)).length === 1, { label: 'C' });
     const th = await idle(root.id);
     const owlSession = th.sessions[owl.id];
-    t.ok('前提: Owl と Lynx がスレッドの会話を持つ', Boolean(owlSession) && Boolean(th.sessions[lynx.id]));
+    const lynxSession = th.sessions[lynx.id];
+    t.ok('前提: Owl と Lynx がスレッドの会話を持つ', Boolean(owlSession) && Boolean(lynxSession));
 
     t.ok('根は送り直せない', Boolean(await fails('channels.resend', { channelId: dev.id, postId: root.id, text: 'echo:X' })));
     const botPost = (await done(root.id, owl))[0];
@@ -88,6 +102,39 @@ export default async function (t) {
     await until(async () => (await done(root.id, owl)).length > beforeReply, { label: '引用つきの再送信への返事' });
     const resentHistory = (await c.cmd('loadSession', { sessionId: owlSession })).messages;
     t.ok('再送信でも bot が元の投稿を引用として受け取る', resentHistory.some((m) => m.kind === 'channelEvent' && m.postId === withFile.id && (m.body ?? '').includes('> A\n\necho:G')));
+
+    // ---- 別のスレッド: 外した会話は、次に作る会話で置き換えた扱いにする。古い会話あての予約の起床は今の会話へ届く
+    const wakeOp = { name: 'call_op', arguments: { op: 'brain.wakeAdd', args: { inMin: 30, note: 'echo:woken' } } };
+    const root2 = await call('channels.post', { channelId: dev.id, text: '@Owl echo:R' });
+    await until(async () => (await done(root2.id, owl)).length === 1, { label: '別スレッドの R' });
+    await idle(root2.id);
+    const h4 = await call('channels.post', { channelId: dev.id, threadId: root2.id, text: 'echo:X' });
+    await until(async () => (await done(root2.id, owl)).length === 2, { label: '別スレッドの X' });
+    await idle(root2.id);
+    await call('channels.post', { channelId: dev.id, threadId: root2.id, text: `@Lynx control:${JSON.stringify(wakeOp)}` });
+    await until(async () => (await done(root2.id, lynx)).length === 1, { label: '起床の予約' });
+    const thBefore = await idle(root2.id);
+    const lynxOld = thBefore.sessions[lynx.id];
+    await call('channels.resend', { channelId: dev.id, postId: h4.id, text: 'echo:X2', clientId: 'resend-0004' });
+    await until(async () => (await done(root2.id, owl)).some((p) => p.text === 'X2'), { label: 'X2 の返事' });
+    const thLeft = await idle(root2.id);
+    t.ok('別スレッドでも、H より後に始まった Lynx は外れる', !thLeft.sessions[lynx.id], JSON.stringify(thLeft.sessions));
+    await call('channels.post', { channelId: dev.id, threadId: root2.id, text: '@Lynx echo:L' });
+    await until(async () => (await done(root2.id, lynx)).some((p) => p.text === 'L'), { label: 'Lynx の新しい会話の返事' });
+    const thCurrent = await idle(root2.id);
+    const lynxCurrent = thCurrent.sessions[lynx.id];
+    t.ok('次に呼ばれた Lynx は新しい会話で始まる', Boolean(lynxOld) && Boolean(lynxCurrent) && lynxCurrent !== lynxOld, JSON.stringify({ lynxOld, lynxCurrent }));
+    t.ok('外した古い会話は新しい会話で置き換えた扱いになり、supersededBy の鎖がつながる',
+      readSessions(dataDir)[lynxOld]?.bot?.supersededBy === lynxCurrent && !thCurrent.sessionPredecessors?.[lynx.id],
+      JSON.stringify({ old: readSessions(dataDir)[lynxOld]?.bot, predecessors: thCurrent.sessionPredecessors }));
+    const oldBeforeWake = (await c.cmd('loadSession', { sessionId: lynxOld })).messages.length;
+    await setClock(T0 + 30 * 60_000 + 5_000);
+    await until(async () => (await done(root2.id, lynx)).some((p) => p.text === 'woken'), { label: '起床の返事' });
+    const newWakeHistory = (await c.cmd('loadSession', { sessionId: lynxCurrent })).messages;
+    const oldWakeHistory = (await c.cmd('loadSession', { sessionId: lynxOld })).messages;
+    t.ok('古い会話あてに予約した起床は、置き換えた今の会話へ届く（古い会話は起きない）',
+      newWakeHistory.some((m) => m.kind === 'contextNote' && m.tag === 'inner' && (m.body ?? '').includes('echo:woken')) && oldWakeHistory.length === oldBeforeWake,
+      JSON.stringify({ newRows: newWakeHistory.map((m) => [m.role, m.kind, m.tag, (m.body ?? m.text ?? '').slice(0, 40)]), oldBeforeWake, oldAfterWake: oldWakeHistory.length }));
     t.ok('サーバーのログに例外が出ていない', !/Unhandled|TypeError|ReferenceError/.test(server.tail(80)), server.tail(30));
   } finally {
     c?.close();

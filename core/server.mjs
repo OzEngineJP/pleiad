@@ -3588,6 +3588,11 @@ function shellJobsChanged(sessionId) {
   completionNotices.changed(sessionId);
   notifyFree(sessionId);   // 別のジョブが終わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
 }
+/** bot のスレッドの会話が置き換えられていれば、知らせを届ける今の会話（supersededBy の鎖の末尾）。それ以外は渡された会話 */
+async function currentNoticeSession(sessionId) {
+  if (!sessionId || isRemoteOwner(sessionId)) return sessionId;
+  return await botHost?.currentSessionOf?.(sessionId).catch(() => sessionId) ?? sessionId;
+}
 /**
  * start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。
  * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
@@ -3598,7 +3603,8 @@ function shellJobsChanged(sessionId) {
  * （始めてから終わるまでに別の人のターンがあっても付け替えない）。控えが無い（undefined。起動で引き取ったジョブ）ときは会話の最後の払い手
  */
 async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
-  const lng = await ensureAgentLocale(sessionId).catch(() => currentLocale());
+  const firstTarget = await currentNoticeSession(sessionId);
+  const lng = await ensureAgentLocale(firstTarget).catch(() => currentLocale());
   // キーは i18n の lint が見つけられるよう、リテラルで書く（三項で選ばない）
   const status = job.timedOut ? agentT(lng, 'shell.statusTimedOut')
     : job.stopped && job.stoppedBy === 'human' ? agentT(lng, 'shell.statusStoppedByHuman')
@@ -3606,21 +3612,24 @@ async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
     : agentT(lng, 'shell.statusExit', { code: job.exitCode ?? '?' });
   const prompt = agentT(lng, 'shell.jobDone', { jobId: job.jobId, command: redactForPeer(job.command, 200), status, tail: redactForPeer(String(tail ?? '').slice(-2000), 2000) || agentT(lng, 'shell.noOutput') });
   for (;;) {
+    // ジョブを始めた会話が置き換えられていれば、そのときどきの今の会話へ届ける（委譲の完了の知らせと同じ）。
+    // ジョブの控え（shellEndPending・shellBridge）は、始めた会話の id で引く
+    const targetId = await currentNoticeSession(sessionId);
     // 見る前に待ち受けを置く。見ている間に空いた出来事を取りこぼさない
-    const watch = watchFree(sessionId);
+    const watch = watchFree(targetId);
     try {
       // 会話が消えた（shellEndPending から外れた）・output / stop の戻りで終わりを受け取ったジョブには、届けない
       if (!shellEndPending.get(sessionId)?.has(job.jobId) || shellBridge.job(sessionId, job.jobId)?.endReceived) return;
-      const actor = starter !== undefined ? starter : await sessionLastActor(sessionId).catch(() => null);
-      const live = await noticeTarget(sessionId, actor).catch(() => null);
-      if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
-      if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
-        await recordTaskNotice(sessionId, prompt).catch(() => {});
+      const actor = starter !== undefined ? starter : await sessionLastActor(targetId).catch(() => null);
+      const live = await noticeTarget(targetId, actor).catch(() => null);
+      if (live && (await steerNotice(live, targetId, prompt, [])) === 'ok') return;
+      if (!live && !(await noticeBlocked(targetId).catch(() => true))) {
+        await recordTaskNotice(targetId, prompt).catch(() => {});
         // 同じ会話で待っていた知らせが同時に起きると、先に始めた 1 本がターンを取り、残りは 'requeue'（受け取れていない）で戻る。
         // 渡せていないので捨てず、待ち受けに戻る。始まったターンが途中送信を受けられるようになった出来事（control.onReady）か、その片付けで渡し直す
-        if ((await runTurn({ sessionId, prompt, ...actorArgs(actor) }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
+        if ((await runTurn({ sessionId: targetId, prompt, ...actorArgs(actor) }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
       }
-      setShellEndHeld(sessionId, job.jobId, await heldByHuman(sessionId).catch(() => false));
+      setShellEndHeld(sessionId, job.jobId, await heldByHuman(targetId).catch(() => false));
       await watch.woken;
     } finally { watch.close(); }
   }
@@ -12235,16 +12244,18 @@ sessionCommands = createSessionCommands({
   },
   deliver: async (sessionId, command, { accept, requeue }) => {
     if (isRemoteOwner(sessionId)) return 'ok';
-    const lng = await ensureAgentLocale(sessionId);
+    // ジョブ・コマンドを始めた bot の会話が置き換えられていれば、今の会話へ届ける（完了の知らせと同じ）
+    const targetId = await currentNoticeSession(sessionId);
+    const lng = await ensureAgentLocale(targetId);
     // i18n-dynamic: agent:shell.command
     const prompt = agentT(lng, command.startUnconfirmed ? 'shell.commandStartNotice' : 'shell.commandNotice', { noticeId: `${command.source}:${command.id}`, command: redactForPeer(command.command, 200),
-      minutes: command.elapsedMinutes, hint: pleiadShellOffered(sessionId) ? agentT(lng, 'shell.commandHint') : '' });
-    const actor = await sessionLastActor(sessionId);
-    const live = await noticeTarget(sessionId, actor);
-    if (live) return steerNotice(live, sessionId, prompt, [], null, { delivered: accept, redeliver: requeue });
-    if (await noticeBlocked(sessionId)) return 'requeue';
-    await recordTaskNotice(sessionId, prompt);
-    return runTurn({ sessionId, prompt, ...actorArgs(actor) }, () => {}, { internal: true, onAccepted: accept });
+      minutes: command.elapsedMinutes, hint: pleiadShellOffered(targetId) ? agentT(lng, 'shell.commandHint') : '' });
+    const actor = await sessionLastActor(targetId);
+    const live = await noticeTarget(targetId, actor);
+    if (live) return steerNotice(live, targetId, prompt, [], null, { delivered: accept, redeliver: requeue });
+    if (await noticeBlocked(targetId)) return 'requeue';
+    await recordTaskNotice(targetId, prompt);
+    return runTurn({ sessionId: targetId, prompt, ...actorArgs(actor) }, () => {}, { internal: true, onAccepted: accept });
   },
   raise: (sessionId, command) => { void inboxSources.commandStuck({ sessionId, id: `${command.source}:${command.id}` }); },
   settle: (sessionId, command) => { void inboxSources.commandSettled({ sessionId, id: `${command.source}:${command.id}` }); },
@@ -12338,6 +12349,8 @@ function makeBotHost() {
     },
     updating: () => updateGate.locked,
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter({ label: 'botStart' }),
+    // 置き換えの鎖がつながったとき、古い会話を見て待っている知らせ（pleiad_shell の終わりなど）を起こし、配り先を今の会話へ見直す
+    sessionReplaced: (oldSessionId, newSessionId) => { notifyFree(oldSessionId); notifyFree(newSessionId); },
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
     // スレッドの最初の返事の後に付ける AI の題（✦ ボタンと同じ処理。会話の id から { title } を返す）

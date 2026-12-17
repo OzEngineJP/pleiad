@@ -61,7 +61,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   at: number, editedAt?: number, deletedAt?: number,
  *   completedAt?: number,                                 // 返信の投稿後、待っていた作業を含めて bot のターンが正常に完了した時刻
  *   state?: 'working'|'waiting'|'done'|'checking'|'failed'|'stopped'|'skipped',  // bot のターンの投稿・ルーティンの実行の根だけ
- *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string, requesterUid?: string },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）。requesterUid はそのターンを呼んだメンバー（ターンの払い手の uid）。無ければオーナーが呼んだもの
+ *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string, requesterUid?: string, retry?: { kind: 'post', postId: string } | { kind: 'continue' } },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）。requesterUid はそのターンを呼んだメンバー（ターンの払い手の uid）。無ければオーナーが呼んだもの。retry は［やり直す］の判定に使う起こした出来事の印（無い古い投稿は会話から推し量る）
  *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run, reason?: 'login_expired', loginExpired?: { backend: string, account?: string, name?: string } }
  *     | { kind: 'loginExpired', botId?: string, loginExpired: { backend: string, account?: string, name?: string } }  // ログイン切れの失敗の記録（機械が読む種類と切れた接続先）
  *     | { kind: 'initialCwd' }  // Pleiad の設定の跡
@@ -89,6 +89,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
 /** @typedef {{
  *   channelId: string, threadId: string,
  *   sessions: { [botId: string]: string },                // スレッドごと・bot ごとの会話
+ *   sessionPredecessors?: { [botId: string]: string },     // 送り直しで巻き戻せず外した直前の会話。次に作る会話へ supersededBy でつなぐまで残す
  *   initialCwd?: string|null,                            // 初回に選んだ実パス。null は既定、欄が無ければ未確認
  *   placeChoice?: { [botId: string]: { cwd?: string, childHosts?: string[] } }, // 入力欄の作業場所で人が選んだもの（bot ごと。cwd は選んだフォルダー、childHosts は「子にも許可」のホスト。無ければ決めていない）
  *   state: 'idle'|'working'|'waiting'|'failed',
