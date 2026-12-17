@@ -6703,9 +6703,9 @@
     "back": "Back to the app"
   }
 ,
-  "codexCli": {
-    "aria": "Codex executable",
-    "pathAria": "Codex executable path",
+  "cliSelection": {
+    "aria": "{{agent}} executable",
+    "pathAria": "{{agent}} executable path",
     "auto": "Auto (newest stable version)",
     "custom": "Choose a path",
     "change": "Change",
@@ -6721,7 +6721,7 @@
     "confirm": "Interrupt {{count}} running conversations and switch?",
     "cancel": "Cancel",
     "confirmGo": "Switch",
-    "envOverride": "PLEIAD_CODEX_BIN takes precedence. It cannot be changed here",
+    "envOverride": "{{env}} takes precedence. It cannot be changed here",
     "checkingAria": "Checking the path",
     "switchingAria": "Switching",
     "pendingAria": "It will switch when the running conversations finish",
@@ -6731,6 +6731,11 @@
       "app-server-daemon": "App server",
       "npm-global": "npm",
       "codex-app": "Codex app",
+      "local-bin": "Local (~/.local/bin)",
+      "claude-local": "Claude local",
+      "winget": "WinGet",
+      "homebrew": "Homebrew",
+      "usr-local-bin": "/usr/local/bin",
       "other": "Other"
     },
     "alpha": "alpha",

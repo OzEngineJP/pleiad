@@ -44,7 +44,7 @@ import { t, agentT } from "../i18n.mjs";
 import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs";
 import { stripInjectedContext } from "../system-messages.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
-import { compareCodexVersions, inspectCodexCli, probeCodexExecutable } from '../cli-installation.mjs';
+import { compareCliVersions, inspectCliSelection, probeCliExecutable, cliPrefKeyOf } from '../cli-installation.mjs';
 import { limitError } from './limit-error.mjs';
 
 const NL = String.fromCharCode(10);
@@ -2718,8 +2718,8 @@ async function restartExecutable() {
 }
 backend.restartExecutable = restartExecutable;
 // 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
-// prefKey は設定の一覧（core/ops/settings.mjs の codexCliPath）が書く prefs のキー
-/** 動いている app-server（共有・接続先ごと）が、どの実行ファイルで起きているか。候補の探索（inspectCodexCli）は走らせない */
+// prefKey はエージェントの記述（core/backends/agents.mjs の cli.prefKey）から引く
+/** 動いている app-server（共有・接続先ごと）が、どの実行ファイルで起きているか。候補の探索（inspectCliSelection）は走らせない */
 async function runningExecutableRows() {
   const rows = [];
   const add = (rpc, account = null) => {
@@ -2735,7 +2735,7 @@ async function runningExecutableRows() {
 }
 
 /**
- * 動いている実行ファイルと、自動で選んだ版の比べ。info（inspectCodexCli の結果）と rows は、呼ぶ側が 1 回だけ取ったものを渡す。
+ * 動いている実行ファイルと、自動で選んだ版の比べ。info（inspectCliSelection の結果）と rows は、呼ぶ側が 1 回だけ取ったものを渡す。
  * 札に版の無い app-server（前の版の Pleiad が起こしたもの）は「更新あり」と読む。起こし直した後は版が分かるので、起こし直しは 1 回で済む
  */
 function executableStateOf(info, rows) {
@@ -2743,13 +2743,13 @@ function executableStateOf(info, rows) {
   const running = rows.map((row) => row.executable).filter(Boolean);
   const automatic = info.automatic ?? null;
   const updateAvailable = Boolean(automatic?.version && rows.length && rows.some((row) =>
-    !row.executable || (row.executable.automatic === true && row.executable.version && compareCodexVersions(automatic.version, row.executable.version) > 0)));
+    !row.executable || (row.executable.automatic === true && row.executable.version && compareCliVersions(automatic.version, row.executable.version) > 0)));
   return { running, unknown, updateAvailable, automatic, effective: info.effective ?? null };
 }
 
 /** 設定の画面の状態。info を渡せば（呼ぶ側がもう探索したなら）探索し直さない */
 async function codexExecutableState(options = {}) {
-  const { info = inspectCodexCli(options), rows = await runningExecutableRows() } = options;
+  const { info = inspectCliSelection('codex', options), rows = await runningExecutableRows() } = options;
   return executableStateOf(info, rows);
 }
 
@@ -2777,9 +2777,10 @@ async function codexExecutableBusy() {
 }
 
 backend.cliSelection = {
-  prefKey: 'codexCliPath',
-  inspect: (options) => inspectCodexCli(options),
-  probe: (file) => probeCodexExecutable(file),
+  prefKey: cliPrefKeyOf('codex'),
+  deferSwitch: true,
+  inspect: (options) => inspectCliSelection('codex', options),
+  probe: (file) => probeCliExecutable('codex', file),
   executableState: (options) => codexExecutableState(options),
   updateCheck: (options) => codexExecutableUpdateCheck(options),
   busy: () => codexExecutableBusy(),

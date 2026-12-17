@@ -651,7 +651,7 @@ try {
 const contextBases = createContextBases({ file: path.join(store.dataDir, 'context-bases.json') });
 await contextBases.load();
 
-import { installation, cliCommand, claudeExecutable, inspectCodexCli, probeCodexExecutable, sameExecutablePath } from "./cli-installation.mjs";
+import { installation, cliCommand, claudeExecutable } from "./cli-installation.mjs";
 import { createClaudeLogin } from './claude-login.mjs';
 import { createShellRuns, shellMode } from './shell-runs.mjs';
 import { createSessionCommands } from './session-commands.mjs';
@@ -5346,8 +5346,9 @@ async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCO
   if (OPERATION_ACCESS_PREFS.has(key)) applyOperationAccess(prefs);
   // この PC の通知（設定 › 通知）の材料も配り直す
   if (key === NOTIFY_PREF && !quiet) await notifyChanged();
-  // Codex の実行ファイル: 書いたら保留を置き、走っている会話が無ければ切り替える（設定の一覧・画面の選択のどちらからでも同じ）
-  if (key === 'codexCliPath') await planCodexCliSwitch(value);
+  // 実行ファイルの選択: 書いたら保留を置き、走っている会話が無ければ切り替える（設定の一覧・画面の選択のどちらからでも同じ）
+  const cliBackend = listBackends().find((backend) => backend?.cliSelection?.prefKey === key);
+  if (cliBackend) await planCliSwitch(cliBackend.id, value);
   if (CHROME_WINDOW_PREFS.has(key)) applyChromeWindowPrefs(prefs);
   return prefs;
 }
@@ -5418,23 +5419,28 @@ function prefsSaved(prefs, { quiet = false } = {}) {
   return prefs;
 }
 
-// ---- Codex の実行ファイルの選択（設定 › エージェント設定）。「自動」は core/cli-installation.mjs の恒久策 D。
-// 走っている Codex の会話がある間は切り替えを保留し、終わったところで共有の app-server を止めて、次の利用で新しい実行ファイルを起こす
-const codexCli = { pending: null, switching: null };
+// ---- エージェントの実行ファイルの選択（設定 › エージェント設定）。「自動」は core/cli-installation.mjs の恒久策 D。
+// 走っている会話がある間は切り替えを保留し、終わったところでそのエージェントの実行中のプロセスを止めて、次の利用で新しい実行ファイルを起こす
+const cliSelections = new Map();
+function cliSelectionState(backendId) {
+  let state = cliSelections.get(backendId);
+  if (!state) { state = { pending: null, switching: null, retryTimer: null }; cliSelections.set(backendId, state); }
+  return state;
+}
 
 /** 実行ファイルの選択（cliSelection）を持つバックエンド。どのエージェントかは core/backends/ 側だけが知る */
-function cliSelectionBackend() {
-  return listBackends().find((backend) => backend?.cliSelection) ?? null;
+function cliSelectionBackend(backendId) {
+  if (!backendId) return null;
+  return listBackends().find((backend) => backend?.cliSelection && backend.id === backendId) ?? null;
 }
 
 /** except: 数えない 1 本（切り替えを頼んだこのターン自身） */
-function runningCodexConversations({ except = null } = {}) {
-  const backendId = cliSelectionBackend()?.id;
+function runningCliConversations(backendId, { except = null } = {}) {
   if (!backendId) return [];
   return [...runtime.turns.entries()].filter(([, turn]) => turn !== except && (turn.backend?.id === backendId || turn.info?.backend === backendId)).map(([id]) => id);
 }
 
-function publicCodexExecutable(row) {
+function publicCliExecutable(row) {
   if (!row) return null;
   return {
     path: row.path,
@@ -5448,142 +5454,179 @@ function publicCodexExecutable(row) {
   };
 }
 
-async function codexCliStatus() {
-  const info = inspectCodexCli({ log: () => {} });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
-  const running = runningCodexConversations().length;
-  return fillCodexExecutableState(info, {
+async function cliSelectionStatus(backendId) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend?.cliSelection) return null;
+  const state = cliSelectionState(backend.id);
+  const info = await backend.cliSelection.inspect({ log: () => {} });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
+  const running = runningCliConversations(backend.id).length;
+  return fillCliExecutableState(backend, info, {
     mode: info.mode,
     selected: info.selected ?? null,
     envCommand: info.envCommand ?? null,
+    envName: info.envName ?? null,
     missingSelected: info.missingSelected === true,
     unreadableSelected: info.unreadableSelected === true,
     newerVersion: info.newerVersion ?? null,
-    automatic: publicCodexExecutable(info.automatic),
-    effective: publicCodexExecutable(info.effective),
+    automatic: publicCliExecutable(info.automatic),
+    effective: publicCliExecutable(info.effective),
     runningExecutable: null,
     executableUpdate: null,
-    candidates: info.candidates.map(publicCodexExecutable),
+    candidates: info.candidates.map(publicCliExecutable),
     runningConversations: running,
-    pending: codexCli.pending ? { path: codexCli.pending.path, automatic: codexCli.pending.automatic } : null,
-    switching: Boolean(codexCli.switching),
+    pending: state.pending ? { path: state.pending.path, automatic: state.pending.automatic } : null,
+    switching: Boolean(state.switching),
     selectable: info.mode !== 'env',
   });
 }
 
-async function fillCodexExecutableState(info, status) {
-  const state = await cliSelectionBackend()?.cliSelection?.executableState?.({ log: () => {}, info }).catch(() => null);
+async function fillCliExecutableState(backend, info, status) {
+  const state = await backend?.cliSelection?.executableState?.({ log: () => {}, info }).catch(() => null);
   if (!state) return status;
   return { ...status,
-    runningExecutable: state.running.length === 1 ? publicCodexExecutable(state.running[0]) : state.running.map(publicCodexExecutable),
+    runningExecutable: state.running.length === 1 ? publicCliExecutable(state.running[0]) : state.running.map(publicCliExecutable),
     executableUpdate: state.updateAvailable ? { available: true, unknown: state.unknown === true } : null };
 }
 
-/** ターンの前の確かめ。動いている app-server より新しい Codex が自動で選ばれていれば、保留を置く（暇ならすぐ切り替える） */
-async function maybePlanCodexCliUpdate(backend) {
-  if (!backend?.cliSelection?.updateCheck || codexCli.pending || codexCli.switching) return;
-  const state = await backend.cliSelection.updateCheck({ log: () => {} }).catch(() => null);
-  if (!state?.updateAvailable) return;
-  codexCli.pending = { path: null, automatic: true, upgrade: true };
-  if (!runningCodexConversations().length) await applyCodexCliSwitch();
-  else await emitCodexCliStatus().catch(() => {});
+/** ターンの前の確かめ。動いているプロセスより新しい実行ファイルが自動で選ばれていれば、保留を置く（暇ならすぐ切り替える） */
+async function maybePlanCliUpdate(backend) {
+  if (!backend?.cliSelection?.updateCheck) return;
+  const id = backend.id;
+  const state = cliSelectionState(id);
+  if (state.pending || state.switching) return;
+  const checked = await backend.cliSelection.updateCheck({ log: () => {} }).catch(() => null);
+  if (!checked?.updateAvailable) return;
+  state.pending = { path: null, automatic: true, upgrade: true };
+  if (!runningCliConversations(id).length) await applyCliSwitch(id);
+  else await emitCliStatus(id).catch(() => {});
 }
 
 /**
  * モデルを断られた後のやり直し用（runArgs.switchExecutable）。頼んだターン以外が走っていれば（承認待ちも走っているターンの内）、
- * 保留を置いて false（案内つきのエラーだけを出す）。暇なら保留の流れ（applyCodexCliSwitch）で切り替え、済んだときだけ true
+ * 保留を置いて false（案内つきのエラーだけを出す）。暇なら保留の流れ（applyCliSwitch）で切り替え、済んだときだけ true
  */
-async function codexCliSwitchForRetry(turn) {
-  if (!cliSelectionBackend()) return false;
-  if (codexCli.switching) await codexCli.switching.catch(() => {});
-  if (!codexCli.pending) codexCli.pending = { path: null, automatic: true, upgrade: true };
-  if (runningCodexConversations({ except: turn }).length) {
-    await emitCodexCliStatus().catch(() => {});
+async function cliSwitchForRetry(turn, backendId) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend?.cliSelection) return false;
+  const state = cliSelectionState(backend.id);
+  if (state.switching) await state.switching.catch(() => {});
+  if (!state.pending) state.pending = { path: null, automatic: true, upgrade: true };
+  if (runningCliConversations(backend.id, { except: turn }).length) {
+    await emitCliStatus(backend.id).catch(() => {});
     return false;
   }
-  await applyCodexCliSwitch();
-  return !codexCli.pending;
+  await applyCliSwitch(backend.id);
+  return !state.pending;
 }
 
-async function emitCodexCliStatus() {
-  emitGlobal({ type: 'codexCli', sessionId: null, status: await codexCliStatus().catch(() => null) });
+async function emitCliStatus(backendId) {
+  const status = await cliSelectionStatus(backendId).catch(() => null);
+  emitGlobal({ type: 'cliSelection', backend: backendId, sessionId: null, status });
 }
 
 /**
  * 自動の更新が裏の端末・走っている依頼で保留になったら、会話の終わりを待たずに少し後でもう一度試す
- * （会話が 1 本も無いまま依頼だけがはける場合がある。走っている会話があれば、その終わり（codexCliTurnFinished）が進める）。
- * まだ忙しければ applyCodexCliSwitch が次のタイマーを置く。間は env（PLEIAD_CODEX_CLI_RETRY_MS）で試験が短くできる
+ * （会話が 1 本も無いまま依頼だけがはける場合がある。走っている会話があれば、その終わり（cliSelectionTurnFinished）が進める）。
+ * まだ忙しければ applyCliSwitch が次のタイマーを置く。間は env（PLEIAD_<ID>_CLI_RETRY_MS）で試験が短くできる
  */
-let codexCliRetryTimer = null;
-function scheduleCodexCliRetry() {
-  if (codexCliRetryTimer) return;
-  const ms = Number(process.env.PLEIAD_CODEX_CLI_RETRY_MS ?? 30_000);
-  codexCliRetryTimer = setTimeout(() => {
-    codexCliRetryTimer = null;
-    if (codexCli.pending && !runningCodexConversations().length) void applyCodexCliSwitch();
+function scheduleCliRetry(backendId) {
+  const state = cliSelectionState(backendId);
+  if (state.retryTimer) return;
+  const envKey = `PLEIAD_${String(backendId).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_CLI_RETRY_MS`;
+  const ms = Number(process.env[envKey] ?? 30_000);
+  state.retryTimer = setTimeout(() => {
+    state.retryTimer = null;
+    if (state.pending && !runningCliConversations(backendId).length) void applyCliSwitch(backendId);
   }, Number.isFinite(ms) && ms > 0 ? ms : 30_000);
-  codexCliRetryTimer.unref?.();
+  state.retryTimer.unref?.();
 }
 
-/** app-server を止めて終わるのを待ち、保留を解く。新しい実行ファイルは次に要ったときの起動で効く */
-function applyCodexCliSwitch() {
-  if (codexCli.switching) return codexCli.switching;
+/** 実行中のプロセスを止めて終わるのを待ち、保留を解く。新しい実行ファイルは次に要ったときの起動で効く */
+function applyCliSwitch(backendId) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend?.cliSelection) return Promise.resolve();
+  const state = cliSelectionState(backend.id);
+  if (state.switching) return state.switching;
   // 先に印を置く: 最初の状態の配信（弧を出す）が、非同期の中身へ入る前の false にならないように
-  codexCli.switching = Promise.resolve();
+  state.switching = Promise.resolve();
   const work = (async () => {
-    await emitCodexCliStatus().catch(() => {});
+    await emitCliStatus(backend.id).catch(() => {});
     let kept = false;
     try {
       // 自動の更新（upgrade）は、裏の端末・走っている依頼があるうちは待つ（止めると切れる）。次に会話が終わったときに呼び直される。
       // 利用者が選んだ切り替え（パスの変更・今すぐ切り替え）は、これまでどおり止める
-      if (codexCli.pending?.upgrade && await cliSelectionBackend()?.cliSelection?.busy?.().catch(() => false)) kept = true;
-      else await cliSelectionBackend()?.restartExecutable?.();
+      if (state.pending?.upgrade && await backend.cliSelection.busy?.().catch(() => false)) kept = true;
+      else await backend.restartExecutable?.();
     } finally {
-      if (!kept) codexCli.pending = null;
-      codexCli.switching = null;
-      if (kept) scheduleCodexCliRetry();
-      await emitCodexCliStatus().catch(() => {});
+      if (!kept) state.pending = null;
+      state.switching = null;
+      if (kept) scheduleCliRetry(backend.id);
+      await emitCliStatus(backend.id).catch(() => {});
     }
   })();
-  codexCli.switching = work;
+  state.switching = work;
   return work;
 }
 
 /** 実行中の会話が終わったところで、保留していた切り替えを進める（endTurn がターンを外した後に呼ぶ） */
-function codexCliTurnFinished() {
-  if (runningCodexConversations().length) return;
-  if (codexCli.pending) {
-    void applyCodexCliSwitch();
+function cliSelectionTurnFinished() {
+  for (const backend of listBackends()) {
+    if (!backend?.cliSelection) continue;
+    if (runningCliConversations(backend.id).length) continue;
+    const state = cliSelectionState(backend.id);
+    if (state.pending) {
+      void applyCliSwitch(backend.id);
+      continue;
+    }
+    void maybePlanCliUpdate(backend);
+  }
+}
+
+async function cliSelectionSelect({ path: input = null, backend: backendId = null } = {}) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend?.cliSelection) throw new Error(t('agents.unknown'));
+  const current = await cliSelectionStatus(backend.id);
+  if (!current?.selectable) throw new Error(t('cliSelection.envOverride', { env: current?.envName ?? '' }));
+  const chosen = typeof input === 'string' && input.trim() ? input.trim() : null;
+  // 検査（probe）と保存は設定の一覧（core/ops/settings.mjs の <agent>CliPath）と同じ道を通る。書いた後の保留・切り替えは savePref が進める
+  const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local: true }, 'settings.set', { key: backend.cliSelection.prefKey, value: chosen }, opsDeps(locale.lang));
+  if (!r.ok) throw new Error(r.error);
+  return cliSelectionStatus(backend.id);
+}
+
+async function cliSelectionProbe({ path: file = '', backend: backendId = null } = {}) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend?.cliSelection?.probe) return { path: file, exists: false, version: null, prerelease: false, unreadable: false };
+  return backend.cliSelection.probe(file);
+}
+
+/** <agent>CliPath を書いた後の副作用（savePref から呼ぶ）: 保留を置き、走っている会話が無ければすぐ切り替える */
+async function planCliSwitch(backendId, desired) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend?.cliSelection) return;
+  // 共有のプロセスを持たないバックエンド（Claude）は、走っている会話を待たずにすぐ反映する。走っているターンは今の実行ファイルのまま終わり、次のターンから新しい方を使う
+  if (!backend.cliSelection.deferSwitch) {
+    await backend.restartExecutable?.();
+    await emitCliStatus(backend.id).catch(() => {});
     return;
   }
-  void maybePlanCodexCliUpdate(cliSelectionBackend());
-}
-
-async function codexCliSelect({ path: input = null } = {}) {
-  const current = await codexCliStatus();
-  if (!current.selectable) throw new Error(t('codexCli.envOverride'));
-  const chosen = typeof input === 'string' && input.trim() ? input.trim() : null;
-  // 検査（probe）と保存は設定の一覧（core/ops/settings.mjs の codexCliPath）と同じ道を通る。書いた後の保留・切り替えは savePref が進める
-  const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local: true }, 'settings.set', { key: 'codexCliPath', value: chosen }, opsDeps(locale.lang));
-  if (!r.ok) throw new Error(r.error);
-  return codexCliStatus();
-}
-
-/** codexCliPath を書いた後の副作用（savePref から呼ぶ）: 保留を置き、走っている会話が無ければすぐ切り替える */
-async function planCodexCliSwitch(desired) {
-  if (!cliSelectionBackend()) return;
+  const state = cliSelectionState(backend.id);
   const value = typeof desired === 'string' && desired.trim() ? desired.trim() : null;
-  codexCli.pending = { path: value, automatic: !value };
-  if (!runningCodexConversations().length) await applyCodexCliSwitch();
-  else await emitCodexCliStatus().catch(() => {});
+  state.pending = { path: value, automatic: !value };
+  if (!runningCliConversations(backend.id).length) await applyCliSwitch(backend.id);
+  else await emitCliStatus(backend.id).catch(() => {});
 }
 
-async function codexCliSwitchNow() {
-  if (!codexCli.pending) return codexCliStatus();
-  codexCli.pending = { ...codexCli.pending, upgrade: false };   // 利用者が選んだ切り替えは、裏の端末があっても進める
-  const running = runningCodexConversations();
+async function cliSelectionSwitchNow(backendId) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend?.cliSelection) return null;
+  const state = cliSelectionState(backend.id);
+  if (!backend.cliSelection.deferSwitch || !state.pending) return cliSelectionStatus(backend.id);
+  state.pending = { ...state.pending, upgrade: false };   // 利用者が選んだ切り替えは、裏の端末があっても進める
+  const running = runningCliConversations(backend.id);
   for (const sessionId of running) await abortSessions({ sessionId, reason: 'user' });
-  if (!running.length) await applyCodexCliSwitch();
-  return codexCliStatus();
+  if (!running.length) await applyCliSwitch(backend.id);
+  return cliSelectionStatus(backend.id);
 }
 
 /** セッションに紐づかない全体イベント。 */
@@ -9978,8 +10021,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       changePlyInstructions: (action) => changeHostInstructions(hostInstructionsCache, accountInstructionsCache, action, currentLocale()),
       // フォルダーの範囲のキー（本体のリポジトリへまとめたパス。新しい会話の既定を引くときと同じ）
       folderKey: (folder) => repoDefaultKey(folder),
-      // 実行ファイルの選択を持つバックエンドの probe（設定 codexCliPath の検査。core/backends/ 側の知識）
-      cliSelectionProbe: () => cliSelectionBackend()?.cliSelection?.probe ?? null,
+      // 実行ファイルの選択を持つバックエンドの probe（設定 <agent>CliPath の検査。core/backends/ 側の知識）
+      cliSelectionProbe: (id) => cliSelectionBackend(id)?.cliSelection?.probe ?? null,
       // サインイン時の起動（OS の登録。main に頼む。core/login-item.mjs）
       loginItem: { get: () => loginItem.get() },
     },
@@ -12551,7 +12594,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
     }
     backend = target;
   }
-  await maybePlanCodexCliUpdate(backend);
+  await maybePlanCliUpdate(backend);
   await backend.prepareTurn?.(sessionId);
   if (!hooks.compact) await maybeRebuildForSend(sessionId, backend);
   // Reject before marking the conversation sent or consuming its pending handoff.
@@ -13120,8 +13163,8 @@ async function beginTurn(ctx) {
     // 試験のサーバー（PLEIAD_BACKEND_CONTRACT=strict）では、バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らす
     emit: contractEmit((event, opts) => { if (ANSWER_EVENTS.has(event?.type)) ctx.onPromptDelivered(); return emit(event, opts); }, backend.id),
     onPromptDelivered: ctx.onPromptDelivered,
-    // 実行ファイルの切り替えの頼み（Codex がモデルを断られた後のやり直し）。保留の流れに通し、このターン以外が走っていなければ済ませる
-    ...(backend.cliSelection ? { switchExecutable: () => codexCliSwitchForRetry(turn) } : {}),
+    // 実行ファイルの切り替えの頼み（モデルを断られた後のやり直し）。共有のプロセスを止め直すバックエンド（deferSwitch）だけに渡す
+    ...(backend.cliSelection?.deferSwitch ? { switchExecutable: () => cliSwitchForRetry(turn, backend.id) } : {}),
     // 記録からの組み立て直しの区切り（conversations.mjs が start/complete/failed で呼ぶ。失敗は渡し損なわないよう内側で握りつぶす）
     onContextRebuild: (info) => recordContextRebuild(turn, info).catch(error => { console.error('  区切りの記録に失敗:', String(error?.message ?? error)); }),
     // 拒否・中断の理由をこの会話の言語で返すため、会話の言語を添えて聞く
@@ -14261,7 +14304,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
     emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
     runtime.turns.delete(turn.key);
     sharedTurns.clear(turn.key);
-    codexCliTurnFinished();
+    cliSelectionTurnFinished();
     syncWaitingBlocking();
     // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
     for (const [id, notice] of [...liveNotices]) {
@@ -16112,14 +16155,14 @@ wss.on("connection", (ws, req) => {
         // （web はボタンごと隠す。「押せるのに何も起きない」を作らない）。
         case "authStatus":
           return await viaOp('agents.authStatus', args);
-        case "codexCliStatus":
-          return reply(true, await codexCliStatus());
-        case "codexCliProbe":
-          return reply(true, probeCodexExecutable(msg.args?.path ?? ''));
-        case "codexCliSelect":
-          return reply(true, await codexCliSelect(msg.args ?? {}));
-        case "codexCliSwitchNow":
-          return reply(true, await codexCliSwitchNow());
+        case "cliSelectionStatus":
+          return reply(true, await cliSelectionStatus(msg.args?.backend));
+        case "cliSelectionProbe":
+          return reply(true, await cliSelectionProbe(msg.args ?? {}));
+        case "cliSelectionSelect":
+          return reply(true, await cliSelectionSelect(msg.args ?? {}));
+        case "cliSelectionSwitchNow":
+          return reply(true, await cliSelectionSwitchNow(msg.args?.backend));
 
         case "authLogin": {
           const backend = await pickBackend(null, msg.args?.backend);
@@ -16911,9 +16954,9 @@ async function announce() {
   }
   // 共有の app-server がつながったとき（保持役から付け直した古い版を含む）も、ターンを待たずに新しい版かを確かめる
   for (const b of listBackends()) {
-    b.cliSelection?.onExecutableStart?.(() => { void maybePlanCodexCliUpdate(b); });
+    b.cliSelection?.onExecutableStart?.(() => { void maybePlanCliUpdate(b); });
     // 登録より先に共有の app-server が起きていた分（起きていなければ updateCheck はすぐ false）
-    if (b.cliSelection) void maybePlanCodexCliUpdate(b);
+    if (b.cliSelection) void maybePlanCliUpdate(b);
   }
   // モデルの一覧を裏で引いておく。新しい会話・モデル選択が、CLI を起こす 10 秒ほどを待たない。
   // 作業場所は新しい会話の既定（ホーム）。取れなければ一覧の要求のときにまた引く（テストは ROUTING_USAGE_AUTO=off で起こさない）

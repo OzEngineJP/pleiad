@@ -60,7 +60,38 @@ export function createClientSettings(dependencies) {
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
     headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
     notifySettings, apiKeysSettings, sharingSettings,
-    contextSettings, codexCliSettings;
+    contextSettings;
+  // エージェントの実行ファイル。状態はサーバーが持ち、この画面は確かめる・選ぶ・今すぐ切り替えるだけを渡す（バックエンドごとに 1 つ）
+  const cliSelectionSources = new Map();
+  function cliSelectionSettings(backendId) {
+    if (!backendId) return undefined;
+    let source = cliSelectionSources.get(backendId);
+    if (source) return source;
+    let status = null, error = '', inflight = null;
+    const tell = () => { for (const listener of authListeners) listener(); };
+    const fail = err => { error = String(err?.message ?? err ?? ''); tell(); throw err; };
+    source = {
+      get status() { return status; },
+      get error() { return error; },
+      refresh() {
+        if (inflight) return inflight;
+        inflight = requestHost('cliSelectionStatus', { backend: backendId }).then(result => { status = result; error = ''; }).catch(err => { error = String(err?.message ?? err ?? ''); }).finally(() => { inflight = null; tell(); });
+        return inflight;
+      },
+      async select(path) {
+        error = '';
+        try { status = await requestHost('cliSelectionSelect', { path, backend: backendId }); tell(); return status; } catch (err) { fail(err); }
+      },
+      async probe(path) { return requestHost('cliSelectionProbe', { path, backend: backendId }); },
+      async switchNow() {
+        error = '';
+        try { status = await requestHost('cliSelectionSwitchNow', { backend: backendId }); tell(); return status; } catch (err) { fail(err); }
+      },
+      event(ev) { if (ev.status) { status = ev.status; error = ''; tell(); } },
+    };
+    cliSelectionSources.set(backendId, source);
+    return source;
+  }
 
   const onboarding = setupOnboarding({ request: requestHost,
     getAuth: () => new Map([...state.auth].map(([id, st]) => [id, authCancelling.has(id) ? { ...st, cancelling: true } : st])),
@@ -123,8 +154,8 @@ export function createClientSettings(dependencies) {
     if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('pleiad:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return true; }
     // API キーの登録・差し替え・削除・割り当て・確認の結果（設定 › API キー。core/api-keys.mjs）。キーを選ぶ 3 つの画面も取り直す
     if (ev.type === 'apiKeysChanged') { plusSettings.event(ev); compatEndpoints.keysChanged(); return true; }
-    // Codex の実行ファイルの選択（設定 › エージェント設定）。切り替え待ち・切り替え完了を開いているカードへ渡す
-    if (ev.type === 'codexCli') { codexCliSettings?.event(ev); return true; }
+    // エージェントの実行ファイルの選択（設定 › エージェント設定）。切り替え待ち・切り替え完了を開いているカードへ渡す
+    if (ev.type === 'cliSelection') { cliSelectionSettings(ev.backend ?? null)?.event(ev); return true; }
     if (ev.type === 'secretsChanged') return true;
     return false;
   }
@@ -298,31 +329,6 @@ export function createClientSettings(dependencies) {
       // 候補の面の「接続先を管理…」: エージェント設定のそのエージェントの接続先の一覧
       openConns: openAgentConns,
     };
-    // Codex の実行ファイル。状態はサーバーが持ち、この画面は確かめる・選ぶ・今すぐ切り替えるだけを渡す
-    codexCliSettings = (() => {
-      let status = null, error = '', inflight = null;
-      const tell = () => { for (const listener of authListeners) listener(); };
-      const fail = err => { error = String(err?.message ?? err ?? ''); tell(); throw err; };
-      return {
-        get status() { return status; },
-        get error() { return error; },
-        refresh() {
-          if (inflight) return inflight;
-          inflight = requestHost('codexCliStatus').then(result => { status = result; error = ''; }).catch(err => { error = String(err?.message ?? err ?? ''); }).finally(() => { inflight = null; tell(); });
-          return inflight;
-        },
-        async select(path) {
-          error = '';
-          try { status = await requestHost('codexCliSelect', { path }); tell(); return status; } catch (err) { fail(err); }
-        },
-        async probe(path) { return requestHost('codexCliProbe', { path }); },
-        async switchNow() {
-          error = '';
-          try { status = await requestHost('codexCliSwitchNow'); tell(); return status; } catch (err) { fail(err); }
-        },
-        event(ev) { if (ev.status) { status = ev.status; error = ''; tell(); } },
-      };
-    })();
     const setupSettings = {
       recheck: refreshAuth,
       shell: { agents: () => state.backends, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe },
@@ -336,7 +342,7 @@ export function createClientSettings(dependencies) {
         checkAuthNow, submitCode: submitAuthCode, focusTargets,
         // 接続先の一覧の状態と操作（web/ui/data/connections/connection-controller.mjs）と、管理の面の store
         conn: agentConnections, stores: { claudeAccounts, agentAccounts, compatEndpoints },
-        codexCli: codexCliSettings,
+        cliSelection: (id) => cliSelectionSettings(id),
         plusSignedIn: () => plusSettings?.status?.signedIn, openPlusPage,
       },
     };

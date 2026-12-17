@@ -12,3 +12,14 @@ Claude needs the Anthropic Claude Agent SDK as well as the CLI. Press "Download"
 
 - To sign out, press "Sign out" on the "CLI login" card under "Connections".
 - To stop a sign-in in progress, press "Cancel".
+
+## Choosing the executable
+
+In Settings › "Agents", the Claude row has a "Claude executable" section where you choose which claude Pleiad launches.
+
+- "Auto (newest stable version)" uses the newest stable claude installed on the PC (prereleases such as alpha or beta are not picked).
+- You can pick one of the detected candidates (PATH, native installer, Claude local, npm, WinGet, and so on), or enter a full path with "Choose a path".
+- Changes take effect immediately. Running Claude conversations finish on the current executable, and the next turn uses the new executable (conversations are not interrupted).
+- If the `PLEIAD_CLAUDE_BIN` environment variable is set, it takes precedence and the executable cannot be chosen from the screen.
+
+This setting applies only to this PC.

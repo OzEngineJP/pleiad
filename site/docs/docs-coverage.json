@@ -106,6 +106,7 @@
     "setting:chromeProfileNotes": "reference/settings",
     "setting:chromeProfiles": "reference/settings",
     "setting:claudeAccount": "reference/settings",
+    "setting:claudeCliPath": "reference/settings",
     "setting:codexCliPath": "reference/settings",
     "setting:compaction.auto": "reference/settings",
     "setting:composer.historyRecall": "reference/settings",

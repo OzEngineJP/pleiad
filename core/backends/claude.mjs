@@ -16,7 +16,7 @@ import { claudeUsageAuthFailure, readClaudeAccountsUsage } from './claude-usage.
 import { claudeCompatEnv, writeClaudeFlagSettings, adoptClaudeFlagSettings, redactSecret } from '../compat-endpoints.mjs';
 import { writeClaudeEnvFile, adoptClaudeEnvFile } from '../claude-env-file.mjs';
 import { writeClaudeMcpFile, adoptClaudeMcpFile } from '../claude-mcp-file.mjs';
-import { claudeExecutable } from '../cli-installation.mjs';
+import { claudeExecutable, inspectCliSelection, probeCliExecutable, cliPrefKeyOf } from '../cli-installation.mjs';
 import { waitConnectorsSettled } from '../context-claude-extras.mjs';
 import { AUTO_COMPACT_WINDOW_ENV } from '../compaction-settings.mjs';
 import { claudeContextOptions, claudeQueryExtraArgs, unexpectedNativeMcp } from './context-options.mjs';
@@ -1028,7 +1028,8 @@ export const backend = {
    * 新規セッションは走り出すまで id が無いので、確定した時点で `session` イベントを出す。
    */
   // adopt は付け直し（{ source, card }。adoptTurn だけが渡す）。無ければ普通のターン（保持役に載せるかは claude-held.mjs の heldPlan が決める）
-  async runTurn({ prompt, sessionId, cwd, mode, model, effort, emit, onPromptDelivered, askPermission, signal, control, hostSessionId, hostBackend, hostInvoke, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, delegatedChild = false, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, connectorsEnv = null, connectors = null, endpoint = null, autoCompactWindow = null, locale, compact, shellAppends = [], notes = [], botInstructions = null, botFolders = null, rewind = null, promptSuggestions = false }, adopt = null) {
+  async runTurn(turnArgs, adopt = null) {
+    const { prompt, sessionId, cwd, mode, model, effort, emit, onPromptDelivered, askPermission, signal, control, hostSessionId, hostBackend, hostInvoke, visualizeInstructions, browserEnv, browserInstructions, browserRuntime = null, delegatedChild = false, contextRuntime, agentRuntime, computerRuntime = null, controlRuntime = null, shellRuntime = null, hooksRuntime = null, secretsRuntime = null, connectorsEnv = null, connectors = null, endpoint = null, autoCompactWindow = null, locale, compact, shellAppends = [], notes = [], botInstructions = null, botFolders = null, rewind = null, promptSuggestions = false } = turnArgs;
     // SDK を読む（配布物で初めてなら、同意があればここで取る。core/claude-sdk.mjs）。読めなければプロンプトを渡す前の失敗にする
     // （送信待ちが「失敗」に戻り、取った後に再送できる）。同意が無ければ、画面に取得の案内を出させる
     let api;
@@ -1645,7 +1646,10 @@ export const backend = {
         emit({ type: 'turnResult', outcome: 'error', error: hide(authFailed.message ?? 'authentication_failed'), kind: 'auth', pristine: !produced, ...(authFailed.connectorsError ? { connectorsError: authFailed.connectorsError } : {}) });
         if (!promptSent) return { sessionId: ctx.sessionId, undelivered: true };
       }
-      else if (modelRejected) emit({ type: 'turnResult', outcome: 'error', error: hide(modelRejected.message ?? 'model_not_found'), kind: 'model', pristine: !produced });
+      else if (modelRejected) {
+        const message = hide(modelRejected.message ?? 'model_not_found');
+        emit({ type: 'turnResult', outcome: 'error', error: message, kind: 'model', pristine: !produced });
+      }
       else if (heldResult) emit(heldResult);
     } catch (err) {
       // transcript の無い会話の resume は、プロンプトを渡す前に `No conversation found with session ID` で断られる。
@@ -1678,9 +1682,9 @@ export const backend = {
         if (keychain) { message = keychain.message; connectorsError = keychain.connectorsError; ownDirKeychain = true; }
       }
       const modelFailed = !auth && (modelRejected || isClaudeModelError(err?.message ?? err));
-      if (!missingResume) emit({ type: "turnResult", outcome: "error", error: message, ...(auth ? { kind: 'auth', pristine: !produced, ...(connectorsError ? { connectorsError } : {}) } : modelFailed ? { kind: 'model', pristine: !produced } : {}) });
       const thrown = ownDirKeychain || (endpoint && errOut?.message && message !== errOut.message) ? Object.assign(new Error(message), connectorsError ? { connectorsError } : {}) : errOut;
       if (missingResume && thrown && typeof thrown === 'object') thrown.nativeUnusable = true;
+      if (!missingResume) emit({ type: "turnResult", outcome: "error", error: message, ...(auth ? { kind: 'auth', pristine: !produced, ...(connectorsError ? { connectorsError } : {}) } : modelFailed ? { kind: 'model', pristine: !produced } : {}) });
       throw promptSent && !missingResume ? thrown : undelivered(thrown);
     } finally {
       clearStopTimer();
@@ -2005,6 +2009,22 @@ export const backend = {
     const out = await backend.internalTurn({ kind: 'title', prompt: agentT(locale, 'title.claude') + NL + NL + transcript, model: "haiku", endpoint, ...(connectorsEnv ? { connectorsEnv, connectors } : {}), locale });
     return out?.text ?? "";
   },
+};
+
+// 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
+// prefKey はエージェントの記述（core/backends/agents.mjs の cli.prefKey）から引く。
+// Claude はターンごとに CLI を起こすので、走っている会話を待つ保留は持たない（deferSwitch: false）
+async function restartExecutable() {
+  resetCliSignatureCache();
+  invalidateCatalog();
+  notifyCatalogChange();
+}
+backend.restartExecutable = restartExecutable;
+backend.cliSelection = {
+  prefKey: cliPrefKeyOf('claude'),
+  deferSwitch: false,
+  inspect: (options) => inspectCliSelection('claude', options),
+  probe: (file) => probeCliExecutable('claude', file),
 };
 
 export { AUTO_ALLOW, HOST_TOOL_NAMES, MODES, MODELS };
