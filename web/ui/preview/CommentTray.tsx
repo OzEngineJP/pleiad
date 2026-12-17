@@ -88,11 +88,15 @@ export function CommentTray({ scope, onOpen }: { scope: string | null; onOpen: (
   </div>;
 }
 
-/** 素の JavaScript の入力欄から取り付ける。scope は今の会話（読むたびに聞く）。会話が替わったら sync() で描き直す */
+/**
+ * 素の JavaScript の入力欄から取り付ける。scope は今の会話（読むたびに聞く）。会話が替わったら sync() で描き直す。
+ * 入力欄が畳まれるとき（子の会話・スレッド）は destroy() で外す（外さないと、コメントが変わるたびに残った束が描き直しを予約し続ける）
+ */
 export function mountCommentTray(createRoot: typeof import('react-dom/client').createRoot, host: HTMLElement,
   ports: { scope: () => string | null; open: (c: PvComment) => void }) {
   const root = createRoot(host);
-  const paint = () => root.render(<CommentTray scope={ports.scope()} onOpen={ports.open} />);
+  let alive = true;
+  const paint = () => { if (alive) root.render(<CommentTray scope={ports.scope()} onOpen={ports.open} />); };
   paint();
-  return { sync: paint };
+  return { sync: paint, destroy: () => { if (alive) { alive = false; root.unmount(); } } };
 }

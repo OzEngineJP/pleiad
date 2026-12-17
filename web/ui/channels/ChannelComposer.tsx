@@ -223,7 +223,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   slot.id = `${PREFIX}ComposerSlot`;
   els.prompt.after(slot);
   // プレビューで付けたコメントの束（メインの会話と同じ部品）。そのスレッドの scope のものだけを出し、送ると末尾に足す
-  let commentTray: { sync: () => void } | null = null;
+  let commentTray: { sync: () => void; destroy?: () => void } | null = null;
   let unwatchComments: (() => void) | null = null;
   if (commentScope && host.mountCommentTray) {
     const trayHost = plainHost();
@@ -935,6 +935,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     destroy() {
       leave();
       unwatchComments?.();
+      commentTray?.destroy?.();
       dictation?.destroy();
       abortConfirm.dispose();
       waitsBar?.destroy();
