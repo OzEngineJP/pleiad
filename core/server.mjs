@@ -2892,10 +2892,11 @@ async function routedEffort({ settings, tier, candidate, backend, model, cwd, en
   return { decided, effort: await resolveEffort(null, decided.send, backend, model, cwd, row) };
 }
 
-// bot の候補選び・心拍は、断られた枠の記録（recently_limited・retry_waiting）で候補を外さない（応急の直し 2026-12-17）。
-// 断られた枠にもまた送り、断られたら dispatch が次の候補でやり直す。委譲・チャットの自動選択は slotBlocked のまま
-function botSlotBlocked() {
-  return null;
+// bot の候補選び・心拍は、断られた枠の記録（recently_limited・retry_waiting）を「後回し」にだけ使う（候補からは外さない）。
+// 記録の無い候補を先に試し、全部に記録があれば段の順の先頭へ送る。委譲・チャットの自動選択は slotBlocked のまま
+function botSlotBlocked(backend, model, account) {
+  const held = slotBlocked(backend, model, account);
+  return held?.reason === 'recently_limited' || held?.reason === 'retry_waiting' ? held : null;
 }
 
 async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessionId, loginExpired = null } = {}) {
