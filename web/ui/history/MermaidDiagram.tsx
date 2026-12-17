@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { setCommentEntry } from '../../chat-ref.mjs';
 import { createPortal } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { inReplyOf } from '../../chat-ref.mjs';
@@ -55,6 +56,11 @@ function MermaidDiagram({ targets, result, labels, error }: {
     return () => block.classList.remove('md-mermaid-ready');
   }, [block, available]);
   useLayoutEffect(() => { if (!available) setExpanded(false); }, [available]);
+  const commentOpen = Boolean(labels.comment) && available;
+  // コメントの束から開き直すとき、💬 を探して押す代わりにここから頼む（web/chat-ref.mjs）
+  useEffect(() => commentOpen ? setCommentEntry(host, () => host.dispatchEvent(new CustomEvent('pleiad-chat-preview', {
+    bubbles: true, detail: { what: 'mermaid', text: pre.textContent ?? '', tool: 'comment', caption: labels.diagram },
+  }))) : undefined, [host, pre, commentOpen, labels.diagram]);
 
   if (!image) return createPortal(<div className="md-mermaid-error" role="status">{error}</div>, host);
   const toggle = showSource ? labels.showDiagram : labels.code;
