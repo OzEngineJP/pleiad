@@ -3242,9 +3242,12 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       const two = await talk('@Fox echo:二つ目の作業', 1);
       // 最初の返事の後に AI がスレッドの題を付けるので、この試験は題を人の題で決めて固定する（題が尾に出ることだけを見る。AI の題は上の bot-dispatch の題の試験で見る）
       for (const [root, title] of [[one.root, 'echo:一つ目の作業'], [two.root, 'echo:二つ目の作業']]) await call('channels.setThreadTitle', { channelId: ops.id, threadId: root.id, title });
+      const mDm = c.mark();
       await call('channels.post', { channelId: fox.dmChannelId, text: 'echo:DM の用事' });
       const dmSession = await until(async () => (await c.cmd('listSessions')).find((s) => s.bot?.botId === fox.id && s.bot.kind === 'dm')?.id ?? null, { label: 'fox の DM の会話' });
-      await until(async () => (await c.cmd('listSessions')).find((s) => s.id === dmSession && !s.running) ?? null, { label: 'fox の DM が終わる' });
+      // listSessions の行には running が無いので、DM のターンが配る側の記録から外れた後（active.delete の後の refreshThread）に届く
+      // channelThread の idle で落ち着きを待つ。ここを待たずに次のターンへ進むと、その間の一覧の DM の状態（作業中→待機）が差分として送り直される
+      await c.waitFor((e) => e.type === 'channelThread' && e.channelId === fox.dmChannelId && e.threadId === null && e.thread?.state === 'idle', { from: mDm, ms: 20_000 });
       const sessionOne = one.thread.sessions[fox.id];
       const sessionTwo = two.thread.sessions[fox.id];
       await call('todos.add', { sessionId: sessionOne, items: [{ text: '型を直す', status: 'doing' }, { text: '試験を足す' }] });
