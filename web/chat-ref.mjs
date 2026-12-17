@@ -36,17 +36,6 @@ const itemsOf = (root, what) => {
 /** チャンネルのスレッドの投稿（#chThread の中だけ。フィードの投稿は含めない） */
 const postOf = element => element?.closest?.('#chThread .post[data-post-id]') ?? null;
 
-/** 投稿の中の時刻の札（time.post-when）。中の要素をたどって探す */
-const postTime = (node) => {
-  if (!node) return null;
-  if (node.classList?.contains('post-when')) return node;
-  for (const child of node.children ?? []) {
-    const found = postTime(child);
-    if (found) return found;
-  }
-  return null;
-};
-
 /**
  * 返事の中の要素か（コメントの道具を出してよいか）。入力欄の添付・自分の発言・会話の外の画像には、
  * 「14:05 の回答の…」と指せる返事が無いので出さない。生成中でまだ時刻（data-at）の無い返事も出さない。
@@ -118,7 +107,7 @@ export function chatRefOf(origin, what) {
   const post = message?.matches?.('.post[data-post-id]') ? message : null;
   const at = post ? '' : message?.dataset.at ?? '';
   const key = post ? `post:${post.dataset.postId}` : at;
-  const stamp = post ? postTime(post)?.dateTime : at;
+  const stamp = post ? select(post, 'time.post-when')[0]?.dateTime : at;
   const time = hhmm(stamp) || hhmm(Date.now());
   let n = 1;
   if (element && message) {
