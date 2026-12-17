@@ -837,6 +837,7 @@ async function clearConnectorsLoginExpired(accountId) {
   const result = await claudeAccounts.clearUsageExpired(accountId).catch(() => null);
   if (result?.changed) {
     emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
+    void inboxSources.loginRelogged({ backend: tokenAccountBackend()?.id ?? claudeBackendId, account: accountId });
     if (routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
   }
 }
@@ -857,6 +858,8 @@ const claudeLogin = createClaudeLogin({
     refreshClaudeAccountCatalog(id, { warm: true });
     quotaStore.invalidate();
     emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
+    // 受信箱の「ログインが切れました」の行を既読にして「ログインし直しました」に変える
+    void inboxSources.loginRelogged({ backend: tokenAccountBackend()?.id ?? claudeBackendId, account: id });
   },
   discardNew: id => claudeAccounts.discard(id),
   // デスクトップ版は main に頼んで既定のブラウザーで開く（main が居ない間は OS に直に頼む。npm start では画面のリンクから開く）
@@ -1706,6 +1709,14 @@ const inboxSources = createNotificationSources({
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`), ownerUid: hostOwnerUid,
+  // ログイン切れの行（1 接続先に 1 行）。切り替えた先の表示名と、OS の通知の合図
+  accountName: async (backend, account) => {
+    const b = backend ? getBackend(backend) : null;
+    if (!account) return b?.label ?? backend ?? '';
+    const row = b ? (await accountRows(b).catch(() => [])).find((r) => r.id === account) : null;
+    return row?.name ?? account;
+  },
+  onLoginExpired: login => emitGlobal({ type: 'loginExpired', sessionId: null, login }),
   // 起動の途中（会話の走りの表ができる前）の最初の集め直しでは、どの会話も走っていない
   isBusy: id => { try { return sessionBusy(id); } catch { return false; } }, lastUuid: id => lastTurnUuid.get(id) ?? null, clearTodoWaits: async (refs, by) => clearTodoHumanWaiting(refs, by),
   // チャンネルの通知を切ったら @あなた も載せない。切っていなければルーティンの notify に従う
@@ -5344,8 +5355,8 @@ const completionNotices = createCompletionNotices({
   },
   // 落ち着いた時点で、画面が居なくてもスマホへ 1 回（委譲の子の完了は endTurn が渡さない。依頼元の完了に含む）
   // quiet（チャンネルの通知を切った・ルーティンの notify で止めた）なら受信箱・スマホへ出さない。イベントのトリガ（onSessionDone）は止めない
-  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost, quiet }) => {
-    if (!quiet) void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost });
+  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost, quiet, loginExpired }) => {
+    if (!quiet) void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost, loginExpired });
     if (channelPost) {
       if (quiet) return;
       const { channelId, threadId, title } = channelPost;
@@ -6072,7 +6083,8 @@ function makeEmit(turn) {
         // 登録した Claude のアカウントは、コネクターのオン・オフに関係なく専用フォルダのログインで走る
         const viaConnectors = Boolean(connErr || (accountId && accountKind(turn.backend) === 'token'));
         if (viaConnectors) {
-          const ce = connErr ?? { kind: 'ownDirLogin', scope: null, code: 'connectors-ownDirLogin', accountId, accountName: name ?? '', reauth: true };
+          // CLI が認証失敗で終わった = ログインが切れた（以前ログインしていた）。params.expired で未ログインの文面と分ける
+          const ce = connErr ?? { kind: 'ownDirLogin', scope: null, code: 'connectors-ownDirLogin', accountId, accountName: name ?? '', reauth: true, params: { expired: true } };
           event = { ...event, backend: turn.backend.id, connectorsError: ce, auth: { mode: 'connectorsLogin', accountId, name } };
           // トークンの時刻による停止とは別に、CLI が直接返した認証失敗を画面に記録する。
           if (!replay && accountId && !connErr) {
@@ -14246,6 +14258,20 @@ function finalizeAdoptedCards(sessionId) {
  * ターンの後始末。使用量と完了時刻を残し、turnEnd を出して一覧から外す。
  * requeue（相手が別のターンを走らせていて何も届かなかった）は完了ではないので、使用量も完了時刻も残さない。
  */
+/** ログイン切れの失敗の、切れた接続先（{ backend, account, name }）。完了の知らせ・受信箱・OS の通知に載せる */
+async function loginExpiredInfoOf(authFailure, sessionId) {
+  const backend = String(authFailure?.backend ?? '');
+  const auth = authFailure?.auth ?? {};
+  const account = typeof auth.accountId === 'string' ? auth.accountId : '';
+  let name = typeof auth.name === 'string' && auth.name ? auth.name : '';
+  if (!name && account) {
+    const b = getBackend(backend);
+    if (b) name = (await accountRows(b).catch(() => [])).find((r) => r.id === account)?.name ?? '';
+  }
+  if (!name) name = (typeof auth.email === 'string' && auth.email) || agentT(await agentLocaleFor(sessionId).catch(() => null), 'channel.turn.loginAccount');
+  return { backend, account, name };
+}
+
 async function endTurn(turn, emit, { record = true } = {}) {
   if (turn.ended) return;
   turn.ended = true;
@@ -14387,8 +14413,10 @@ async function endTurn(turn, emit, { record = true } = {}) {
     }
     // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
     worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
+    // ログイン切れの失敗なら、切れた接続先（{ backend, account, name }）を完了の知らせに載せる（受信箱の接続先ごとの行・OS の通知）
+    const loginExpired = turn.authFailure ? await loginExpiredInfoOf(turn.authFailure, turn.info.sessionId) : null;
     const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
-      { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
+      { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost, ...(loginExpired ? { loginExpired } : {}) });
     if (notifyCompletion && !notifyChannelPost) { finishNotice(); releaseNotice(); }
     settingApprovals?.changed();
     // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
@@ -16221,6 +16249,8 @@ wss.on("connection", (ws, req) => {
           });
           quotaStore.invalidate();
           authExpired.delete(backend.id);
+          // 受信箱の「ログインが切れました」の行を既読にして「ログインし直しました」に変える（CLI のログイン）
+          void inboxSources.loginRelogged({ backend: backend.id, account: '' });
           return reply(true, { supported: true, ...noteAuth(backend.id, await backend.auth.status?.() ?? {}) });
         }
 

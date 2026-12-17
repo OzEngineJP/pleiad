@@ -16,6 +16,7 @@ import { conversationCallUI } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
 import { fillPost, describeCall, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
+import { createLoginExpired } from './login-expired.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose, getSelfPerson, personFace, showSendingRow } from '../generated/react.mjs';
 import { boardGroups, moveTarget } from './board-model.mjs';
 import { threadMarkState } from '../sidebar-rows.mjs';
@@ -171,8 +172,16 @@ export function createFeed(host) {
   const dmActivity = () => S.channel?.kind === 'dm' && paintActivity(activity, S.threads.null, S.posts, ctx);
   const narrow = () => window.matchMedia?.('(max-width: 700px)').matches;
 
+  // ログイン切れで止まった返事の行（［ログインし直す］・ログイン後の送り直し）
+  const loginExpired = createLoginExpired({
+    host,
+    onChange: () => { if (S.ready && !root.hidden) repaintAll(); },
+    retry: async (id) => { const p = S.index.get(id); return p ? retryTurn(p) : false; },
+  });
+
   // ---------------------------------------------------------------- 発言者・bot
   const ctx = {
+    loginExpired,
     host,
     liveSince: (post) => S.threads.null?.liveSince?.[post.turn?.botId],
     get bots() { return S.bots; },
@@ -465,6 +474,7 @@ export function createFeed(host) {
       void composer.nextActions.load();
       paintHead();
       paintAll();
+      void loginExpired.warm(S.posts);
       if (board && !(S.viewThread && narrow())) void loadRows();
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();   // 直しかけの下書き（その場の編集）を、投稿が並んでから戻す
@@ -508,6 +518,7 @@ export function createFeed(host) {
       takeFeed(page);
       S.ready = true;
       paintAll();
+      void loginExpired.warm(S.posts);
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();
       toBottom();
@@ -638,11 +649,12 @@ export function createFeed(host) {
   async function retryTurn(p) {
     const source = retrySource(S.posts, p);
     const channelId = S.id;
-    if (!source || S.channel?.kind !== 'dm') return;
+    if (!source || S.channel?.kind !== 'dm') return false;
     try {
       const made = await retryFailed({ host, channel: { id: channelId, kind: 'dm' }, threadId: null, failed: p, source });
       if (S.id === channelId && made?.id && !S.index.has(made.id) && !made.threadId) { addPost(made); toBottom(); }
-    } catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); }
+      return true;
+    } catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
 
   async function react(p, emoji, on, had) {
@@ -1527,5 +1539,7 @@ export function createFeed(host) {
     reconnected() { todo?.reconnected(); void composer.nextActions.load(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
+    /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
+    connChanged() { void loginExpired.connChanged(S.posts); },
   };
 }

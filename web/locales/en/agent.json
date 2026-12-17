@@ -2594,7 +2594,7 @@
       "unknownAccount": "Unknown account",
       "loginAccount": "Signed-in account",
       "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
-      "switchedLineAuth": "Switched from {{from}} to {{to}} because the login for connection \"{{name}}\" expired"
+      "switchedLineAuth": "Switched from {{from}} to {{to}} because the sign-in expired"
     },
     "retryContinue": "The previous turn failed because of {{error}}. Continue the work of that turn from the current conversation. The failed turn's posts and conversation history have not been withdrawn or rewound.",
     "call": { "ended": "Call ended · {{minutes}} min", "endedNotKept": "Call ended · {{minutes}} min · Not kept in pages (org rule)" }

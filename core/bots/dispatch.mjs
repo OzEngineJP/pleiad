@@ -195,6 +195,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const titling = new Set();       // 題を付けている最中のスレッド（threadKey。同じプロセスでの二重の生成を止める）
   const stoppedKeys = new Set();   // 止めたスレッド（canStart の同期の判定用。人が書いたら外す）
   const failedKeys = new Set();    // 最後のターンが失敗で終わったスレッド
+  const failedAuth = new Map();    // ログイン切れで失敗で終わったスレッドの、切れた接続先（{ backend, account, name }）
   const followers = new Map();     // sessionId → その会話のターンが終わったら、ほかの bot に聞かせる処理（@ の無い人の投稿）
   // `チャンネル\n投稿\nbot` → 承認待ち（channels.wake）にした bot の @ の払い手（B1-3）。承認の後に起こすターンはこの人で動かす
   // （承認までに呼んだターンが終わっても、オーナーに付け替えない）。古いものから捨てる
@@ -270,6 +271,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         .map(([, p]) => p);
       const going = recs.length > 0 || [...starting.values()].some((s) => s.channelId === channelId && s.threadId === threadId);
       const state = recs.some((r) => r.waiting.size) || idleWaits.length > 0 ? 'waiting' : going ? 'working' : failedKeys.has(key) ? 'failed' : 'idle';
+      // ログイン切れで止まったスレッドは、足元の札を「ログイン切れ」にする（流れの一覧の要約が読む）
+      const failedLoginExpired = state === 'failed' ? failedAuth.get(key) ?? null : null;
       // どの bot が動いているか（state はスレッド全体の集計）。始めたばかりのターンは作業中として数える
       const live = {};
       const liveSince = {};
@@ -286,9 +289,9 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         live[r.botId] = r.waiting.size || (waitingBySession.get(r.sessionId)?.size ?? 0) ? 'waiting' : 'working';
         liveSince[r.botId] = r.startedAt;
       }
-      const mark = JSON.stringify([state, live, liveSince]);
+      const mark = JSON.stringify([state, live, liveSince, failedLoginExpired]);
       if (threadStates.get(key) === mark) return;
-      if (threadId) await channels.threads.update(channelId, threadId, { state, live, liveSince });
+      if (threadId) await channels.threads.update(channelId, threadId, { state, live, liveSince, failedLoginExpired });
       else await channels.setDmActivity(channelId, { state, live, liveSince });
       threadStates.set(key, mark);
     }).catch((e) => log('could not write the thread state:', errText(e)));
@@ -1650,7 +1653,7 @@ ${text}`;
         await host.recordStartFailure?.(sessionId, reason, { notify: !pre.error });
         await inbox.mark(ids, 'unknown', { error: reason });
         const failedKey = threadKeyOf(pre.channelId, pre.threadId);
-        if (failedKey) failedKeys.add(failedKey);
+        if (failedKey) { failedKeys.add(failedKey); failedAuth.delete(failedKey); }
         // 始められなかった失敗も、返事の場所に出す（ターンの投稿の「✕ 失敗」。理由は failure）
         const failed = await channels.post({ channelId: pre.channelId, threadId: pre.threadId, text: agentT(locale(), 'channel.turn.failed', { error: reason }), state: 'failed', taint: pre.taint,
           turn: turnOf(pre.botId, sessionId, await runOf(sessionId), pre.actor, pre.retry), failure: oneLine(reason, 300), mentions: [], new: true }, botAuthor(pre.botId)).catch((e) => { log('could not write the failed reply:', errText(e)); return null; });
@@ -1802,7 +1805,7 @@ ${text}`;
     host.callTaskState?.(rec.itemIds, 'working');
     if (pre) updateDeferred.delete(sessionId);
     const key = threadKeyOf(channelId, rec.threadId);
-    if (key && !superseded) failedKeys.delete(key);
+    if (key && !superseded) { failedKeys.delete(key); failedAuth.delete(key); }
     // 止めたスレッドの、自分が始めたターンは始めない（canStart と turnExtras の間に止められたとき）
     if (pre && key && stoppedKeys.has(key)) { rec.stopped = true; host.abortSessions?.({ sessionId, reason: 'user' }).catch(() => {}); }
     let notes = [];
@@ -2010,7 +2013,7 @@ ${text}`;
     active.set(sessionId, rec);
     for (const [id, live] of restoredSteers) liveSteers.set(id, live);
     const key = threadKeyOf(channelId, threadId);
-    if (key && !superseded) failedKeys.delete(key);
+    if (key && !superseded) { failedKeys.delete(key); failedAuth.delete(key); }
     await refreshThread(channelId, threadId);
     return true;
   }
@@ -2499,7 +2502,10 @@ ${text}`;
       // 途中送信で前の投稿を確定していて、最後の投稿に返事が無いとき（何も言わずに終えた・まだ投稿が無い）は、前の投稿の返事を呼んだ bot へ返す
       if (!reply && rec.priorReply && (ok || state === 'failed') && !rec.stopped && !limited) reply = rec.priorReply;
       const key = threadKeyOf(rec.channelId, rec.threadId);
-      if (key && !rec.superseded) { if (state === 'failed') failedKeys.add(key); else failedKeys.delete(key); }
+      if (key && !rec.superseded) {
+        if (state === 'failed') { failedKeys.add(key); if (authInfo) failedAuth.set(key, authInfo); else failedAuth.delete(key); }
+        else { failedKeys.delete(key); failedAuth.delete(key); }
+      }
     } catch (e) { log('could not finalize the turn post:', errText(e)); }
     finally {
       if (!retry) {
@@ -2530,23 +2536,23 @@ ${text}`;
       if (switched) {
         const { from, to } = switched;
         const authRecord = authInfo ? { reason: 'login_expired', loginExpired: authInfo } : {};
+        const showAccounts = onlyAccountChanged(from, to);
+        if (showAccounts) {
+          // 通知を別の端末でも同じ名前で読めるように、切り替え時の登録名を残す（ログイン切れの切り替えも同じ）。
+          const rows = await host.accountRows(host.getBackend(from.backend)).catch(() => []);
+          for (const run of [from, to]) {
+            const name = rows.find(row => row.id === run.account)?.name;
+            if (name) run.accountLabel = name;
+          }
+        }
+        const label = run => showAccounts ? agentT(lng, 'channel.turn.withAccount', {
+          name: runLabel(run),
+          account: run.account ? run.accountLabel || agentT(lng, 'channel.turn.unknownAccount') : agentT(lng, 'channel.turn.defaultAccount'),
+        }) : runLabel(run);
         if (retry) {
           if (authInfo) {
-            await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switchedLineAuth', { name: authInfo.name, from: runLabel(from), to: runLabel(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to, ...authRecord });
+            await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switchedLineAuth', { name: authInfo.name, from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to, ...authRecord });
           } else {
-            const showAccounts = onlyAccountChanged(from, to);
-            if (showAccounts) {
-              // 通知を別の端末でも同じ名前で読めるように、切り替え時の登録名を残す。
-              const rows = await host.accountRows(host.getBackend(from.backend)).catch(() => []);
-              for (const run of [from, to]) {
-                const name = rows.find(row => row.id === run.account)?.name;
-                if (name) run.accountLabel = name;
-              }
-            }
-            const label = run => showAccounts ? agentT(lng, 'channel.turn.withAccount', {
-              name: runLabel(run),
-              account: run.account ? run.accountLabel || agentT(lng, 'channel.turn.unknownAccount') : agentT(lng, 'channel.turn.defaultAccount'),
-            }) : runLabel(run);
             await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switchedLine', { from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
           }
         } else if (authInfo) {

@@ -167,6 +167,13 @@ export function applyThreadPatch(current, patch, now) {
     if (patch.stopped !== null && !(isAuthor(patch.stopped?.by) && Number.isFinite(patch.stopped?.at))) throw new Error('stopped must be null or { by: Author, at: number }');
     next.stopped = patch.stopped;
   }
+  // 最後のターンがログイン切れで失敗したときの、切れた接続先（null で外す）。足元の札を「ログイン切れ」にする
+  if (patch.failedLoginExpired !== undefined) {
+    const v = patch.failedLoginExpired;
+    if (v === null) delete next.failedLoginExpired;
+    else if (typeof v?.backend === 'string' && v.backend) next.failedLoginExpired = { backend: v.backend, account: typeof v.account === 'string' ? v.account : '', name: typeof v.name === 'string' ? v.name : '' };
+    else throw new Error('failedLoginExpired must be null or { backend, account, name }');
+  }
   next.updatedAt = now;
   return next;
 }

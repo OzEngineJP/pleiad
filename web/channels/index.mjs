@@ -634,6 +634,30 @@ export function mountClientChannels(ports) {
     scheduleEnvironment: (hostZone = runtime.hostTimeZone, hostId = null) => channelActions.scheduleEnvironment(hostZone, hostId),
     // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
     conn: connChoices,
+    // ログイン切れで止まった返事の行（web/channels/login-expired.mjs）: その接続先のログインが切れているか・ログインし直しを開く・やめる
+    accountExpired: (backend, account) => {
+      try {
+        const kind = capsOf(backend)?.accounts;
+        if (kind === 'token' && account) return Boolean(claudeAccounts.list().find((a) => a.id === account)?.usageExpired);
+        if (!account) return Boolean(state.auth?.get?.(backend)?.expired);
+      } catch { /* 分からなければ切れていない扱い（［やり直す］を出す） */ }
+      return false;
+    },
+    accountLogin: (backend, account) => {
+      const kind = capsOf(backend)?.accounts;
+      // 登録したアカウントは 設定 › 接続先 のカードの今の手順（claude.ai にログインし直す）を開く
+      if (kind === 'token' && account) return claudeAccounts.open({ usageLogin: account });
+      // CLI のログインは、設定の CLI のログインのカードの［ログインし直す］と同じ authLogin を回す
+      return ports.authLogin?.({ id: backend }, { fromRow: true });
+    },
+    accountLoginCancel: (backend, account) => {
+      const kind = capsOf(backend)?.accounts;
+      if (kind === 'token' && account) {
+        if (claudeAccounts.state?.flow?.id === account) claudeAccounts.cancelFlow?.();
+        return;
+      }
+      ports.cancelAuthLogin?.(backend);
+    },
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),

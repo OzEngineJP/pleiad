@@ -26,10 +26,13 @@ export const INSTRUCTION_CHARS = 1_000;
 const routingOf = (r) => (r?.target ? { kind: r.kind ?? null, mode: r.mode ?? null, backend: r.target.backend ?? null, model: r.target.model ?? null, changedBy: r.changed?.by ?? null } : null);
 
 /** 一覧の 1 行。長い本文（依頼・結果）は載せない */
+// ログイン切れで失敗した子の、切れた接続先（{ backend, account, name }）。無ければ null
+export const loginExpiredOf = (r) => (r?.loginExpired ? { backend: r.loginExpired.backend ?? null, account: r.loginExpired.account ?? null, name: r.loginExpired.name ?? null } : null);
+
 export const taskRow = (r) => ({
   taskId: r.taskId, title: r.title ?? null, host: r.host?.name ?? null, status: r.status, backend: r.backend ?? null, model: r.model ?? null, cwd: r.cwd ?? null,
   parentSessionId: r.parentSessionId ?? null, sessionId: r.sessionId ?? null, createdAt: r.createdAt ?? null, updatedAt: r.updatedAt ?? null,
-  routing: routingOf(r.routing),
+  routing: routingOf(r.routing), loginExpired: loginExpiredOf(r),
 });
 
 /**
@@ -70,7 +73,9 @@ function selectTasks(ctx, { parentSessionId, parentSessionIds, tree = false, tas
 
 const row = z.object({ taskId: z.string(), title: z.string().nullable(), host: z.string().nullable().optional(), status: z.string(), backend: z.string().nullable(), model: z.string().nullable(), cwd: z.string().nullable(),
   parentSessionId: z.string().nullable(), sessionId: z.string().nullable(), createdAt: z.number().nullable(), updatedAt: z.number().nullable(),
-  routing: z.object({ kind: z.string().nullable(), mode: z.string().nullable(), backend: z.string().nullable(), model: z.string().nullable(), changedBy: z.string().nullable() }).nullable() });
+  routing: z.object({ kind: z.string().nullable(), mode: z.string().nullable(), backend: z.string().nullable(), model: z.string().nullable(), changedBy: z.string().nullable() }).nullable(),
+  // ログイン切れで失敗した子の、切れた接続先（結果の行・背景の一覧の「ログイン切れ」）
+  loginExpired: z.object({ backend: z.string().nullable(), account: z.string().nullable(), name: z.string().nullable() }).nullable().optional() });
 
 // 画面の並びと同じく、実行中の根を先にし、子は親の直後に置く。
 const taskWithoutResult = ({ result, resultOffset, resultLength, nextOffset, rejections, ...row }) => row;
@@ -151,6 +156,7 @@ export const delegationOps = [
           taskId: r.taskId, title: r.title ?? null, status: r.status, backend: r.backend ?? null, host: r.host ?? null,
           parentSessionId: r.parentSessionId ?? null, sessionId: r.sessionId ?? null, remoteSessionId: r.remoteSessionId ?? null,
           createdAt: r.createdAt ?? null, updatedAt: r.updatedAt ?? null, ...(r.routing?.retry?.of ?? r.retryOf ? { retryOf: r.routing?.retry?.of ?? r.retryOf } : {}),
+          ...(r.loginExpired ? { loginExpired: loginExpiredOf(r) } : {}),
         }));
       }
       return rows.map(taskWithoutResult);

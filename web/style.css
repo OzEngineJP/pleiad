@@ -963,6 +963,8 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* 「■ 中断しました · 14:32」。保存された中断から描く一行（client.mjs の paintInterruptLine） */
 .m.sys.interrupted{display:flex;align-items:center;gap:6px}
 /* 上限のための中断は 1 行目に「■ 中断しました（private · 5 時間枠）· 01:43」、2 行目（字の左を 1 行目の字に揃える）に解除の時刻 */
+/* ログイン切れで止まった会話の末尾: 文と［ログインし直す］を中央に縦に並べる（承認済みモックの .m.sys.intr と同じ） */
+.m.sys.interrupted.auth-fail{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
 .m.sys.interrupted.limit{display:block}
 .limit-interrupt-head{display:block;padding-left:20px;text-indent:-20px}
 .limit-interrupt-head .stop-mark{display:inline-block;vertical-align:-2px;margin-right:6px;text-indent:0}

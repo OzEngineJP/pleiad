@@ -35,7 +35,7 @@ async function reconciled(ctx) {
 
 const target = z.object({
   sessionId: z.string().optional(), uuid: z.string().optional(),
-  channelId: z.string().optional(), threadId: z.string().optional(), postId: z.string().optional(),
+  channelId: z.string().optional(), threadId: z.string().optional(), postId: z.string().optional(), settings: z.string().optional(),
 });
 const item = z.object({
   id: z.string(), seq: z.number().int(), kind: z.enum(['wait', 'failed', 'done', 'mention', 'call', 'report']), at: z.number(), unread: z.boolean(),
@@ -44,6 +44,8 @@ const item = z.object({
   resolvedAt: z.number().optional(), outcome: z.string().optional(), target,
   actor: z.object({ kind: z.string(), name: z.string(), icon: z.string().optional() }).optional(),
   ask: z.string().optional(), title: z.string().optional(), channelName: z.string().optional(), threadTitle: z.string().optional(),
+  // 接続先のログイン切れの行（kind: 'failed'）。1 接続先に 1 行にまとめる
+  login: z.object({ backend: z.string(), account: z.string(), name: z.string(), stopped: z.number().optional(), switchedTo: z.string().optional(), reloggedIn: z.boolean().optional(), at: z.number().optional() }).optional(),
   // あなた待ちの行だけ（core/notifications.mjs の waitInfo）。入力欄の上の一覧・脇の ◆・通知の画面の「あなた待ち」が同じ元から作る
   wait: z.object({
     ask: z.enum(['approval', 'form', 'text']),

@@ -2593,7 +2593,7 @@
       "unknownAccount": "不明なアカウント",
       "loginAccount": "ログイン中のアカウント",
       "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました",
-      "switchedLineAuth": "接続先「{{name}}」のログインが切れたため {{from}} から {{to}} に切り替えました"
+      "switchedLineAuth": "ログインが切れたため {{from}} から {{to}} に切り替えました"
     },
     "retryContinue": "前のターンは {{error}} で失敗しました。そのターンでしていた作業を、今の会話の続きから進めてください。失敗したターンの投稿や会話は、取り下げも巻き戻しもされていません。",
     "call": { "ended": "通話が終わりました · {{minutes}} 分", "endedNotKept": "通話が終わりました · {{minutes}} 分 · 組織の決まりでページには残さない" }
