@@ -570,33 +570,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
 
-  # merge_group の全統合試験が落ちたとき、その PR（gh-readonly-queue/main/pr-<番号>-<sha>）に落ちた job・suite・run の URL を 1 回コメントする。
-  # キューから外れた PR は checks に merge_group の run が出ず、外れたことに気づけないため。取り消された run（後ろの PR の巻き添え）には書かない。
-  # 権限はこの job だけ pull-requests: write と actions: read を持つ。
-  merge-group-failure-comment:
-    needs: [test-summary]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.test-summary.result == 'failure' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          sparse-checkout: scripts
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22.16"
-      - name: Comment on the pull request whose merge group failed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MERGE_GROUP_REF: ${{ github.ref_name }}
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node scripts/comment-merge-group-failure.mjs
-
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:
     needs: decision-ledger
