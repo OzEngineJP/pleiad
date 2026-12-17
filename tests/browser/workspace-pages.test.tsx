@@ -228,6 +228,87 @@ test('restoring a deleted open page starts its live copy again and makes it edit
   store.closePage('a');
 });
 
+test('restoring an open page drops its live copy even when the stopped state has not arrived yet', async () => {
+  const page = item('a', null, 0);
+  let pages = [page];
+  const copies: { close: ReturnType<typeof vi.fn> }[] = [];
+  const request = vi.fn(async (operation: string) => {
+    if (operation === 'listPages') return pages;
+    if (operation === 'getPage') return { ...page, revision: 1, blocks: [] };
+    if (operation === 'listComments') return [];
+    if (operation === 'deletePage') { pages = []; return { deleted: true, deletionId: 'del-1', pageIds: ['a'] }; }
+    if (operation === 'restorePage') { pages = [page]; return { restored: true, pageIds: ['a'], page }; }
+    throw new Error(`unexpected ${operation}`);
+  });
+  const live = { open: vi.fn(() => {
+    const copy = { ready: Promise.resolve(), access: () => 'edit' as const, status: () => ({ status: 'connected', dirty: false }),
+      blocks: () => [], refresh: async () => {}, flush: async () => {}, close: vi.fn(), edit: vi.fn(), setCursor: vi.fn(), presence: () => [] };
+    copies.push(copy);
+    return copy;
+  }) };
+  const store = createPagesStore({ request, live } as unknown as WorkspaceClient);
+  await store.loadTree();
+  await store.openPage('a');
+  await vi.waitFor(() => expect(store.getState().live.a).toBe('edit'));
+  const deletion = await store.deletePage('a', { keepOpen: 'a' });
+  await store.restorePage(deletion);
+  await vi.waitFor(() => expect(live.open).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(store.getState().live.a).toBe('edit'));
+  expect(copies[0].close).toHaveBeenCalled();
+  store.closePage('a');
+});
+
+test('an edit sent as an operation while the restored live copy refreshes is not overwritten by the stale refresh', async () => {
+  const page = item('a', null, 0);
+  const paragraph = (text: string): Block => ({ type: 'paragraph', attrs: { blockId: 'b1' }, content: [{ type: 'text', text }] });
+  let pages = [page];
+  let serverBlocks: Block[] = [paragraph('前')];
+  let revision = 1;
+  let releaseRefresh: (() => void) | undefined;
+  const request = vi.fn(async (operation: string, input: { edits?: { type: string; insert?: string }[] } = {}) => {
+    if (operation === 'listPages') return pages;
+    if (operation === 'getPage') return { ...page, revision, blocks: serverBlocks };
+    if (operation === 'listComments') return [];
+    if (operation === 'deletePage') { pages = []; return { deleted: true, deletionId: 'del-1', pageIds: ['a'] }; }
+    if (operation === 'restorePage') { pages = [page]; return { restored: true, pageIds: ['a'], page }; }
+    if (operation === 'editBlocks') {
+      const text = (serverBlocks[0].content?.[0]?.text ?? '') + (input.edits?.[0]?.insert ?? '');
+      serverBlocks = [paragraph(text)];
+      revision += 1;
+      return { page: { ...page, revision } };
+    }
+    throw new Error(`unexpected ${operation}`);
+  });
+  let opened = 0;
+  const live = { open: vi.fn(() => {
+    const index = opened++;
+    let refreshes = 0;
+    let blocks: Block[] = [];
+    const copy = { ready: Promise.resolve(), access: () => 'edit' as const, status: () => ({ status: 'connected', dirty: false }),
+      blocks: () => blocks, refresh: async () => {
+        refreshes += 1;
+        const snapshot = serverBlocks;
+        if (index === 1 && refreshes === 1) await new Promise<void>(resolve => { releaseRefresh = resolve; });
+        blocks = snapshot;
+      }, flush: async () => {}, close: vi.fn(), edit: vi.fn(), setCursor: vi.fn(), presence: () => [] };
+    return copy;
+  }) };
+  const store = createPagesStore({ request, live } as unknown as WorkspaceClient);
+  await store.loadTree();
+  await store.openPage('a');
+  await vi.waitFor(() => expect(store.getState().live.a).toBe('edit'));
+  const deletion = await store.deletePage('a', { keepOpen: 'a' });
+  const restoring = store.restorePage(deletion);
+  await vi.waitFor(() => expect(releaseRefresh).toBeDefined());
+  await store.writeText('a', { blockId: 'b1', path: [], segment: 0 }, '前後');
+  expect(JSON.stringify(store.getState().docs.a.blocks)).toContain('前後');
+  releaseRefresh!();
+  await restoring;
+  await vi.waitFor(() => expect(store.getState().live.a).toBe('edit'));
+  expect(JSON.stringify(store.getState().docs.a.blocks)).toContain('前後');
+  store.closePage('a');
+});
+
 test('a page kept on this PC stays editable after it is deleted and restored while open', async () => {
   const page = { ...item('pc-a', null, 0), place: 'pc' as const };
   let pages = [page];
