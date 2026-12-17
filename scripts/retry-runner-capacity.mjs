@@ -9,8 +9,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const WORKFLOW_PATH = '.github/workflows/evaluation-release.yml';
-// main に入った後の全統合試験も、実行機が取れなかっただけの失敗はやり直す（取れないまま赤で残ると、その版から β を出せない）
-export const MAIN_INTEGRATION_PATH = '.github/workflows/main-integration.yml';
 export const MAX_RUN_ATTEMPTS = 3;
 export const RUNNER_ACQUISITION_MESSAGE = 'The job was not acquired by Runner of type hosted even after multiple attempts';
 export const OPERATION_CANCELLED_MESSAGE = 'The operation was canceled.';
@@ -34,7 +32,7 @@ function sameRepo(run, repo) {
 /** workflow_run(completed) で届いた run。自動でやり直してよい対象かを、API を読む前に確かめる。 */
 export function retryTarget(run, repo) {
   if (!run || !Number.isSafeInteger(run.id) || run.id <= 0) return { ok: false, reason: 'run-id' };
-  if (run.path !== WORKFLOW_PATH && run.path !== MAIN_INTEGRATION_PATH) return { ok: false, reason: 'workflow-path' };
+  if (run.path !== WORKFLOW_PATH) return { ok: false, reason: 'workflow-path' };
   if (run.event !== 'workflow_dispatch' && run.event !== 'push') return { ok: false, reason: `event:${oneLine(run.event)}` };
   if (!SHA.test(run.head_sha ?? '')) return { ok: false, reason: 'run-sha' };
   if (!Number.isSafeInteger(run.workflow_id) || run.workflow_id <= 0) return { ok: false, reason: 'workflow-id' };
@@ -212,7 +210,7 @@ const POSITIVE_INTEGER = /^[1-9][0-9]{0,15}$/;
 /**
  * workflow_dispatch で渡された run_id・run_attempt から、判定する run を読む。
  * GITHUB_TOKEN（github-actions[bot]）の dispatch で始まった run は workflow_run を起こさないので、
- * Evaluation release と Main integration の最後の job が、この workflow を dispatch で起こす（そのときこの run はまだ走っている）。
+ * Evaluation release の最後の job が、この workflow を dispatch で起こす（そのときこの run はまだ走っている）。
  * run が completed になるまで待ち、dispatch した attempt のままのときだけ判定の対象にする。
  */
 export async function loadDispatchedRun({ get, repo, runId, runAttempt, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs = RUN_COMPLETE_TIMEOUT_MS, intervalMs = RUN_COMPLETE_INTERVAL_MS }) {
@@ -328,7 +326,7 @@ async function main() {
       throw new Error('WORKFLOW_RUN_JSON is not valid JSON');
     }
   } else {
-    // workflow_dispatch（Evaluation release・Main integration の最後の job が起こす）
+    // workflow_dispatch（Evaluation release の最後の job が起こす）
     const loaded = await loadDispatchedRun({ get: api.get, repo, runId: process.env.RETRY_RUN_ID, runAttempt: process.env.RETRY_RUN_ATTEMPT });
     if (!loaded.run) {
       const result = { outcome: 'skipped', reason: loaded.reason, runId: Number(process.env.RETRY_RUN_ID) || null, attempt: Number(process.env.RETRY_RUN_ATTEMPT) || null, capacityJobs: [], collateralJobs: [], genuineJobs: [] };

@@ -11,8 +11,9 @@ paths:
 通常版と先行版はデスクトップのリリース手順の版を使う。Microsoft Store 版ではパッケージ識別子と実行エイリアスを使い、データをパッケージ用の場所で管理する。既存の Windows アプリと区別した更新と問い合わせ先は [Microsoft Store の手順](../microsoft-store.md) に従う。更新の切り替えとデータ保護は [デスクトップの配布手順](../desktop-releases.md) を参照。
 
 - デスクトップの通常版は Latest、先行版は Pre-release とし Android 版と公開先を分ける。
-- Evaluation release は正式版のタグで起動する。新しい先行版は main を選び、タグを空にして手動で開始する。どちらも配布対象のコミットで全統合試験に合格したときだけ公開する。Android タグは対象外とする。
-- Evaluation release の完了を受ける evaluation-release-retry は、GitHub の hosted runner を取得できなかった job だけの失敗を attempt 3 まで自動でやり直す。試験・署名・公証などの失敗が混ざるときはやり直さない。bot（GITHUB_TOKEN）の dispatch で始まった run は workflow_run を起こさないので、両 workflow の最後の job `retry` が evaluation-release-retry を dispatch で起こす。
+- main に入る変更はマージキュー（merge_group）で全統合試験と集計を通す。落ちた PR は main に入らずキューから外れる。
+- Evaluation release は正式版のタグで起動する。新しい先行版は main を選び、タグを空にして手動で開始するか、Evaluation release gate が merge queue の全統合試験で緑になった main の版に sha を付けて起動する。どちらも配布対象のコミットで全統合試験に合格したときだけ公開する。Android タグは対象外とする。
+- Evaluation release の完了を受ける evaluation-release-retry は、GitHub の hosted runner を取得できなかった job だけの失敗を attempt 3 まで自動でやり直す。試験・署名・公証などの失敗が混ざるときはやり直さない。bot（GITHUB_TOKEN）の dispatch で始まった run は workflow_run を起こさないので、Evaluation release の最後の job `retry` が evaluation-release-retry を dispatch で起こす。
 - α は統合ブランチの `alpha-v` のタグを Pre-release で出し、選んだ利用者にだけ届ける。
 - インストーラーとは別の版別実行場所にサーバーと保持役を置き、同梱した Node.js で動かす。
 - 更新はロック・通常停止・通常起動を通り、データ形式の変更を扱う。

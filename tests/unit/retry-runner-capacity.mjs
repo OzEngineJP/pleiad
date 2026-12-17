@@ -6,7 +6,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
-  MAIN_INTEGRATION_PATH,
   MAX_RUN_ATTEMPTS,
   RUNNER_ACQUISITION_MESSAGE,
   WORKFLOW_PATH,
@@ -117,13 +116,13 @@ export default async function (t) {
       JSON.stringify({ result, posts: api.posts }));
   }
 
-  // ---- main に入った後の全統合試験（Main integration）も対象。ほかの workflow は対象外
+  // ---- 対象は Evaluation release だけ。ほかの workflow は対象外
   {
-    const arm = job({ name: 'test (linux)' });
-    const mainRun = run({ path: MAIN_INTEGRATION_PATH });
-    const api = fakeApi({ currentRun: mainRun, jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
-    const result = await invoke(api, mainRun);
-    t.ok('Main integration の実行機不足だけの失敗もやり直す', result.outcome === 'rerun' && api.posts.length === 1, JSON.stringify(result));
+    const arm = job({ name: 'windows' });
+    const releaseRun = run();
+    const api = fakeApi({ currentRun: releaseRun, jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
+    const result = await invoke(api, releaseRun);
+    t.ok('Evaluation release の実行機不足だけの失敗はやり直す', result.outcome === 'rerun' && api.posts.length === 1, JSON.stringify(result));
     const other = await invoke(fakeApi(), run({ path: '.github/workflows/test.yml' }));
     t.ok('ほかの workflow の run はやり直さない', other.outcome === 'skipped' && other.reason === 'workflow-path', JSON.stringify(other));
   }
@@ -295,11 +294,11 @@ export default async function (t) {
   {
     const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release-retry.yml'), 'utf8');
     const wf = parse(text);
-    t.ok('Evaluation release と Main integration の completed を受ける（branch で絞らずタグの run も対象）。bot の dispatch の run 向けに workflow_dispatch（run_id・run_attempt）も受ける',
+    t.ok('Evaluation release の completed を受ける（branch で絞らずタグの run も対象）。bot の dispatch の run 向けに workflow_dispatch（run_id・run_attempt）も受ける',
       Object.keys(wf.on).sort().join(',') === 'workflow_dispatch,workflow_run'
       && wf.on.workflow_dispatch.inputs?.run_id?.required === true
       && wf.on.workflow_dispatch.inputs?.run_attempt?.required === true
-      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release', 'Main integration'])
+      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release'])
       && JSON.stringify(wf.on.workflow_run.types) === JSON.stringify(['completed'])
       && wf.on.workflow_run.branches === undefined,
       JSON.stringify(wf.on));
@@ -332,11 +331,11 @@ export default async function (t) {
       && String(wf.jobs[jobId].if).includes("github.event.workflow_run.conclusion == 'failure'")
       && String(wf.jobs[jobId].if).includes("github.event.workflow_run.conclusion == 'cancelled'"),
       String(wf.jobs[jobId].if));
-    // github-actions[bot] の dispatch で始まった run は workflow_run を起こさない。両 workflow の最後の job が、代わりに retry を dispatch で起こす。
-    for (const file of ['evaluation-release.yml', 'main-integration.yml']) {
+    // github-actions[bot] の dispatch で始まった run は workflow_run を起こさない。Evaluation release の最後の job が、代わりに retry を dispatch で起こす。
+    for (const file of ['evaluation-release.yml']) {
       const source = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf8'));
       const retry = source.jobs?.retry;
-      const others = Object.keys(source.jobs).filter((id) => id !== 'retry' && id !== 'rearm');
+      const others = Object.keys(source.jobs).filter((id) => id !== 'retry');
       const step = retry?.steps?.find((s) => typeof s.run === 'string' && s.run.includes('evaluation-release-retry.yml'));
       t.ok(`${file}: 最後の retry job が、全 job を待ち、失敗・取り消しがあるときだけ retry を run_id・run_attempt 付きで dispatch する`,
         retry

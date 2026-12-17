@@ -144,20 +144,20 @@ export default async function (t) {
     // ただし α（alpha-v のタグ）では起こさない（Plus のアプリは β・安定版だけを配る。docs/desktop-releases.md）
     const plusRelease = rel.jobs['plus-app-release'];
     const PLUS_RELEASE_IF = `\${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published != 'false' && !startsWith(needs.source.outputs.tag, 'alpha-') }}`;
-    t.ok('タグ・正式版・α の公開の全統合試験は読み取り専用で秘密を渡さず、確定した commit で一度だけ呼ぶ。新しい先行版（auto）は Main integration の結果を使うので流さない',
+    t.ok('タグ・正式版・α の公開の全統合試験は読み取り専用で秘密を渡さず、確定した commit で一度だけ呼ぶ。新しい先行版（auto）は merge queue の結果を使うので流さない',
       integration.needs === 'source' && integration.uses === './.github/workflows/test.yml'
       && JSON.stringify(integration.with) === JSON.stringify({ source_sha: '${{ needs.source.outputs.sha }}' })
       && !('secrets' in integration) && integration.if === "needs.source.outputs.mode != 'auto'"
       && Object.values(rel.jobs).filter(job => job.uses === integration.uses).length === 1);
     t.ok('配布ジョブに過去の試験結果を使う経路や部分試験の代替経路がない',
       Object.keys(rel.jobs).sort().join() === 'integration,mac,plan,plus-app-release,publish,retry,site-rebuild,source,windows');
-    t.ok('新しい先行版は main から、許可リストの人か Main integration の自動の起動（github-actions[bot]・タグなし・sha 付きの dispatch）だけ。タグのときは持ち主も許可',
+    t.ok('新しい先行版は main から、許可リストの人か Evaluation release gate の自動の起動（github-actions[bot]・タグなし・sha 付きの dispatch）だけ。タグのときは持ち主も許可',
       planJob.if === "(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')) || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))");
     t.ok('出荷変更がなければ全統合試験と全ビルドを飛ばす',
       sourceJob.needs === 'plan' && sourceJob.if === "needs.plan.outputs.release == 'true'" && !windows.if
       && [windows, mac].every(job => job.needs === 'source')
       && mac.if === "vars.PLEIAD_MAC_RELEASE == 'on'");
-    t.ok('公開には全統合試験の成功と対象 commit の一致（タグ等は integration、先行版は source が確かめた Main integration の結果）、各ビルドの成功が必要',
+    t.ok('公開には全統合試験の成功と対象 commit の一致（タグ等は integration、先行版は source が確かめた merge queue の結果）、各ビルドの成功が必要',
       publishJob.needs.join() === 'source,integration,windows,mac'
       && publishJob.if === "${{ !cancelled() && needs.source.result == 'success' && ((needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha) || (needs.source.outputs.mode == 'auto' && needs.integration.result == 'skipped' && needs.source.outputs.verified_sha == needs.source.outputs.sha)) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}");
     t.ok('公開後だけ通知する', siteRebuild.if === SITE_REBUILD_IF && plusRelease.if === PLUS_RELEASE_IF);
@@ -265,7 +265,7 @@ export default async function (t) {
       return powershell || bash;
     }));
     t.ok('ビルド・macOS の検査は照合（CI_SHA）を待たない', [windows, mac].every(job => !/CI_SHA/.test(JSON.stringify(job))));
-    t.ok('公開時にも検証済みの commit を照合する（integration、または source が Main integration の結果で確かめた commit）', publishJob.env.CI_SHA === '${{ needs.integration.outputs.verified_sha || needs.source.outputs.verified_sha }}');
+    t.ok('公開時にも検証済みの commit を照合する（integration、または source が merge queue の結果で確かめた commit）', publishJob.env.CI_SHA === '${{ needs.integration.outputs.verified_sha || needs.source.outputs.verified_sha }}');
     t.ok('公開のジョブは、照合した commit が source の commit と同じかも確かめる', /\$env:CI_SHA -cne \$env:SOURCE_SHA/.test(validateRun(publishJob)));
     // 配布物に付けた「組んだ commit」の印（source-commit.txt）を、publish が source の commit と照らしてから公開する
     const recordStep = job => job.steps.findIndex(s => s.name === 'Record build commit');
@@ -296,15 +296,15 @@ export default async function (t) {
       && plan.env.INPUT_TAG === "${{ github.event_name == 'push' && github.ref_name || inputs.tag }}"
       && plan.env.INPUT_SHA === '${{ inputs.sha }}'
       && plan.run.includes('if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$INPUT_TAG" ]; then')
-      && plan.run.includes('node scripts/main-integration.mjs latest-verified --repo "$GITHUB_REPOSITORY"')
+      && plan.run.includes('node scripts/verified-main.mjs latest-verified --repo "$GITHUB_REPOSITORY"')
       && plan.run.includes('echo "sha=$sha" >> "$GITHUB_OUTPUT"')
       && planJob.outputs.sha === '${{ steps.plan.outputs.sha }}');
-    t.ok('先行版（auto）は plan が選んだ commit を source が解き、main にあることと全統合試験が緑であること（Main integration の run）を確かめてからビルドへ進む',
+    t.ok('先行版（auto）は plan が選んだ commit を source が解き、main にあることと全統合試験が緑であること（merge queue の merge_group の run）を確かめてからビルドへ進む',
       sourceJob.env.PLAN_SHA === '${{ needs.plan.outputs.sha }}'
       && resolveRun.includes('git rev-parse --verify --quiet "$PLAN_SHA^{commit}"')
       && resolveRun.includes('git merge-base --is-ancestor "$sha" origin/main')
-      && resolveRun.includes('node scripts/main-integration.mjs verify --repo "$GITHUB_REPOSITORY" --sha "$sha"')
-      && resolveRun.indexOf('main-integration.mjs verify') < resolveRun.indexOf('verified_sha=$sha')
+      && resolveRun.includes('node scripts/verified-main.mjs verify --repo "$GITHUB_REPOSITORY" --sha "$sha"')
+      && resolveRun.indexOf('verified-main.mjs verify') < resolveRun.indexOf('verified_sha=$sha')
       && sourceJob.outputs.verified_sha === '${{ steps.resolve.outputs.verified_sha }}', resolveRun);
     t.ok('実行中の配布は取り消さない', rel.concurrency['cancel-in-progress'] === false);
     t.ok('plan は読み取り権限だけ（contents と actions）で、履歴とタグを全部取り、タグなしの手動実行で選んだ commit から版を決める', JSON.stringify(planJob.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) && planJob.steps.some(st => String(st.uses ?? '').startsWith('actions/checkout') && st.with?.['fetch-depth'] === 0 && st.with?.['persist-credentials'] === false) && planJob.steps.some(st => /release-version\.mjs plan --sha "\$sha".*--repo "\$GITHUB_REPOSITORY"/.test(st.run ?? '')), JSON.stringify(planJob.permissions));
@@ -339,72 +339,44 @@ export default async function (t) {
     t.ok('release の Node は test.yml の Windows と同じ版', String(nodeOf(windows)) === String(winNode));
   }
 
-  // main に入った後の全統合試験（docs/release-ci-reuse.md）。始める判定は軽い job、試験は 1 本ずつ、緑の印は verified、緑になったら β を起こす
+  // main の全統合試験は merge queue（merge_group）で流し、自動の先行版は merge queue で緑になった main の版から起こす（docs/release-ci-reuse.md）
   {
-    const gate = parse(await fs.readFile(path.join(ROOT, '.github/workflows/main-integration-gate.yml'), 'utf8'));
-    const main = parse(await fs.readFile(path.join(ROOT, '.github/workflows/main-integration.yml'), 'utf8'));
+    const testYml = parse(await fs.readFile(path.join(ROOT, '.github/workflows/test.yml'), 'utf8'));
+    const queueJobs = ['test', 'browser', 'safe-storage', 'windows-installers'];
+    t.ok('merge queue（merge_group）でも全統合試験の組（test・browser・safe-storage・windows-installers）を流す',
+      queueJobs.every(id => String(testYml.jobs[id].if).includes("github.event_name == 'merge_group'"))
+      && String(testYml.jobs['test-pr'].if).includes("github.event_name == 'pull_request'")
+      && !String(testYml.jobs['test-pr'].if).includes('merge_group')
+      && testYml.jobs['test-summary'].if === "${{ !cancelled() && github.event_name != 'schedule' }}",
+    JSON.stringify(queueJobs.map(id => [id, testYml.jobs[id].if])));
+    const dir = path.join(ROOT, '.github/workflows');
+    const removed = ['.github/workflows/main-integration.yml', '.github/workflows/main-integration-gate.yml', 'scripts/main-integration.mjs'];
+    let allGone = true;
+    for (const file of removed) { try { await fs.access(path.join(ROOT, file)); allGone = false; } catch { /* 無いのが正しい */ } }
+    t.ok('main に入った後に全統合試験を流し直す main-integration の workflow とスクリプトは置かない（二重に流さない）', allGone, removed.join(', '));
+    const gate = parse(await fs.readFile(path.join(dir, 'evaluation-release-gate.yml'), 'utf8'));
     const decide = gate.jobs.decide;
     const decideStep = decide.steps.find(s => s.id === 'decide');
-    const startStep = decide.steps.find(s => /gh workflow run main-integration\.yml/.test(s.run ?? ''));
-    t.ok('始める判定は main の push・全統合試験の終了・短い cron で起き、job の中で待たず、試験は流さない',
+    const startStep = decide.steps.find(s => /gh workflow run evaluation-release\.yml/.test(s.run ?? ''));
+    t.ok('自動の先行版の判定は main の push・短い cron・手動で起き、job の中で待たず、試験もビルドも流さない',
       JSON.stringify(gate.on.push) === JSON.stringify({ branches: ['main'] })
-      && JSON.stringify(gate.on.workflow_run) === JSON.stringify({ workflows: ['Main integration'], types: ['completed'] })
-      && gate.on.workflow_dispatch?.inputs?.after_run?.required === false
+      && gate.on.workflow_run === undefined
+      && 'workflow_dispatch' in gate.on
       && gate.on.schedule.length === 1 && /^\*\/(5|10|15) \* \* \* \*$/.test(gate.on.schedule[0].cron)
       && !/sleep|wait/i.test(JSON.stringify(decide.steps.map(s => s.run ?? '')))
       && !decide.steps.some(s => /uses: .*test\.yml/.test(JSON.stringify(s))) && !('uses' in decide)
-      && gate.concurrency.group === 'main-integration-gate' && gate.concurrency['cancel-in-progress'] === false,
+      && gate.concurrency.group === 'evaluation-release-gate' && gate.concurrency['cancel-in-progress'] === false,
     JSON.stringify([gate.on, gate.concurrency]));
-    t.ok('判定の job は actions: write と contents: read だけで、間隔は変数 PLEIAD_MAIN_INTEGRATION_INTERVAL_MINUTES（未設定は scripts の既定 30 分）から読み、dispatch は決めた 40 桁の sha で main に対して行う',
-      JSON.stringify(decide.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
-      && decideStep?.env?.INTERVAL_MINUTES === '${{ vars.PLEIAD_MAIN_INTEGRATION_INTERVAL_MINUTES }}'
-      && decideStep.env.AFTER_RUN_ID === '${{ inputs.after_run }}'
-      && decideStep.run === 'node scripts/main-integration.mjs decide --repo "$GITHUB_REPOSITORY"'
-      && startStep?.if === "steps.decide.outputs.start == 'true'" && startStep.env?.MAIN_SHA === '${{ steps.decide.outputs.sha }}'
-      && /--ref main -f "sha=\$MAIN_SHA"/.test(startStep.run) && !JSON.stringify(gate).includes('secrets.'),
-    JSON.stringify([decide.permissions, decideStep, startStep]));
+    t.ok('判定の job は変数 PLEIAD_AUTO_BETA が off なら走らず、actions: write と contents: read だけで、間隔は変数 PLEIAD_BETA_INTERVAL_MINUTES（未設定は scripts の既定 30 分）から読み、dispatch は緑の 40 桁の sha で main に対して行う',
+      decide.if === "vars.PLEIAD_AUTO_BETA != 'off'"
+      && JSON.stringify(decide.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
+      && decideStep?.env?.INTERVAL_MINUTES === '${{ vars.PLEIAD_BETA_INTERVAL_MINUTES }}'
+      && decideStep.run === 'node scripts/verified-main.mjs decide --repo "$GITHUB_REPOSITORY"'
+      && startStep?.if === "steps.decide.outputs.start == 'true'" && startStep.env?.GREEN_SHA === '${{ steps.decide.outputs.sha }}'
+      && /--ref main -f "sha=\$GREEN_SHA"/.test(startStep.run) && !JSON.stringify(gate).includes('secrets.'),
+    JSON.stringify([decide.if, decide.permissions, decideStep, startStep]));
     const gateUses = Object.values(gate.jobs).flatMap(j => (j.steps ?? []).map(s => s.uses).filter(Boolean));
     t.ok('判定の workflow が使う action は commit の SHA で固定', gateUses.length > 0 && gateUses.every(u => /@[0-9a-f]{40}$/.test(u)), gateUses.join(' | '));
-
-    const integ = main.jobs.integration;
-    t.ok('Main integration は手動起動（sha 必須）で、run の名前に試験する commit を持ち、1 本ずつ流し、走っている run は取り消さない',
-      Object.keys(main.on).join() === 'workflow_dispatch' && main.on.workflow_dispatch.inputs.sha.required === true
-      && main['run-name'] === 'Main integration ${{ inputs.sha }}'
-      && main.concurrency.group === 'main-integration' && main.concurrency['cancel-in-progress'] === false, JSON.stringify([main.on, main.concurrency]));
-    t.ok('Main integration の全統合試験は test.yml を指定した commit で 1 度だけ呼び、読み取り専用で秘密を渡さない',
-      integ.uses === './.github/workflows/test.yml' && integ.needs === 'prepare' && integ.if === "needs.prepare.outputs.proceed == 'true'"
-      && JSON.stringify(integ.with) === JSON.stringify({ source_sha: '${{ inputs.sha }}' }) && !('secrets' in integ)
-      && JSON.stringify(integ.permissions) === JSON.stringify({ contents: 'read', actions: 'read' })
-      && Object.values(main.jobs).filter(j => j.uses === integ.uses).length === 1
-      && !JSON.stringify(main).includes('secrets.') && Object.values(main.jobs).every(j => j.environment == null));
-    t.ok('緑の印 verified は、全統合試験の成功と検証済みの commit が頼んだ commit と同じときだけ成功する（job 名は scripts/main-integration.mjs の VERIFIED_JOB と同じ）',
-      main.jobs.verified?.needs === 'integration'
-      && main.jobs.verified.if === "${{ !cancelled() && needs.integration.result == 'success' && needs.integration.outputs.verified_sha == inputs.sha }}"
-      && (await import('../../scripts/main-integration.mjs')).VERIFIED_JOB === 'verified', JSON.stringify(main.jobs.verified));
-    t.ok('赤のときは suspects が、前に緑だった版の後に入った PR を run の要約に書き、その PR に落ちた suite を 1 回だけコメントする（足した権限は pull-requests: write だけ）',
-      main.jobs.suspects?.needs === 'integration' && main.jobs.suspects.if === "${{ !cancelled() && needs.integration.result == 'failure' }}"
-      && JSON.stringify(main.jobs.suspects.permissions) === JSON.stringify({ contents: 'read', actions: 'read', 'pull-requests': 'write' })
-      && main.jobs.suspects.steps.some(s => /main-integration\.mjs report --repo "\$GITHUB_REPOSITORY" --sha "\$INPUT_SHA"[^\n]* --notify true/.test(s.run ?? ''))
-      && main.jobs.suspects.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0),
-    JSON.stringify(main.jobs.suspects));
-    const beta = main.jobs['start-beta'];
-    t.ok('緑になったら Evaluation release を、GITHUB_TOKEN で main に対し、緑の sha 付きで起こす（変数 PLEIAD_AUTO_BETA が off なら起こさない）。書く権限はこの job だけ',
-      beta?.needs === 'verified' && beta.if === "${{ needs.verified.result == 'success' && vars.PLEIAD_AUTO_BETA != 'off' }}"
-      && JSON.stringify(beta.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
-      && beta.steps.length === 1 && /gh workflow run evaluation-release\.yml --repo "\$GITHUB_REPOSITORY" --ref main -f "sha=\$GREEN_SHA"/.test(beta.steps[0].run)
-      && beta.steps[0].env?.GH_TOKEN === '${{ github.token }}'
-      && Object.entries(main.jobs).filter(([, j]) => JSON.stringify(j.permissions ?? {}).includes('write')).map(([id]) => id).join() === 'suspects,start-beta,retry,rearm',
-    JSON.stringify(beta));
-    const rearm = main.jobs.rearm;
-    t.ok('最後の job rearm は、結果によらず（取り消しを除く）全ての job の後に、自分の run の id を付けて gate を GITHUB_TOKEN で main に対して起こす（gate の workflow_run には頼らない）',
-      JSON.stringify(rearm?.needs) === JSON.stringify(Object.keys(main.jobs).filter(id => id !== 'rearm'))
-      && rearm.if === '${{ !cancelled() }}'
-      && JSON.stringify(rearm.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
-      && rearm.steps.length === 1 && rearm.steps[0].env?.GH_TOKEN === '${{ github.token }}'
-      && rearm.steps[0].run === 'gh workflow run main-integration-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f "after_run=$GITHUB_RUN_ID"'
-      && Object.keys(main.jobs).at(-1) === 'rearm', JSON.stringify(rearm));
-    const mainUses = Object.values(main.jobs).flatMap(j => (j.steps ?? []).map(s => s.uses).filter(Boolean));
-    t.ok('Main integration が使う action は commit の SHA で固定', mainUses.length > 0 && mainUses.every(u => /@[0-9a-f]{40}$/.test(u)), mainUses.join(' | '));
     const release = parse(await fs.readFile(path.join(ROOT, '.github/workflows/evaluation-release.yml'), 'utf8'));
     t.ok('Evaluation release の自動起動は、plan の if の bot の枝だけで通す。main の ref の条件と許可リストの条件は残し、bot の枝は main の手動起動（dispatch）・タグなし・sha 付きに限る',
       release.jobs.plan.if.startsWith("(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor)")
