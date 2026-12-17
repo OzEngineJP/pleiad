@@ -65,6 +65,7 @@
   "history-heights.cjs": {"seconds": 9, "seed": "tests/browser/history-heights-seed.mjs"},
   "history-window.cjs": {"seconds": 48, "seed": "tests/browser/history-window-seed.mjs"},
   "host-task-offline.mjs": 14,
+  "html-paper.mjs": 13,
   "interrupt-line.mjs": {"seconds": 3, "agentBrowser": true},
   "interrupt-resume.cjs": 17,
   "limit-agent-switch.mjs": 21,

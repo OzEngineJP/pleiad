@@ -3,6 +3,7 @@ import { blockedOrigin, externalOrigin } from '../../browser-confirm-policy.mjs'
 import { api, text } from '../../pages/bridge.mjs';
 import { browserEmbedded, unavailablePreview } from '../../pages/media.mjs';
 import { Shown, ShownButton } from '../components/Shown';
+import { useHtmlPaper } from '../preview/html-paper';
 import type { PageFile } from './model';
 
 export type FinishRead = (error?: unknown) => void;
@@ -14,7 +15,16 @@ function BlockedNotice({ count, external, load }: { count: number; external: boo
   </Shown>;
 }
 
-/** プレビューの中の HTML（html-key の iframe）。止めた外部の読み込みの知らせは、プレビューの見出しの下の帯に出す */
+/** 共通のプレビューの紙として読む（隔離の origin が高さとホイールの橋を差し込む。core/isolated-routes.mjs の ?embed=preview） */
+function paperUrl(raw: string) {
+  try {
+    const url = new URL(raw);
+    url.searchParams.set('embed', 'preview');
+    return url.href;
+  } catch { return raw; }
+}
+
+/** プレビューの中の HTML（html-key の iframe）。ページ全体を 1 枚の紙にする（web/ui/preview/html-paper.ts）。止めた外部の読み込みの知らせは、プレビューの見出しの下の帯に出す */
 export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: FinishRead; onBar: (bar: ReactNode) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const allowed = useRef(new Set<string>());
@@ -29,7 +39,7 @@ export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: F
       .then(result => {
         if (signal.aborted) return;
         setBlocked(new Map());
-        setUrl(result.url);
+        setUrl(paperUrl(result.url));
         onReady();
       }, error => { if (!signal.aborted && attempt === 0) onReady(error); });
     return () => controller.abort();
@@ -53,6 +63,7 @@ export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: F
     }} />);
   }, [blocked, onBar]);
   useEffect(() => () => onBar(null), [onBar]);
+  useHtmlPaper(frame, url);
   if (browserEmbedded || !url) return null;
   return <iframe ref={frame} className="html-preview" title={file.name} src={url} referrerPolicy="no-referrer"
     sandbox="allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-popups allow-pointer-lock" />;

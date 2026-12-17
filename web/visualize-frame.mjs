@@ -88,13 +88,13 @@ export const visualizationHost = hash => `v${String(hash ?? '').toLowerCase().sl
 
 /**
  * 束の URL（隔離の origin の /viz/<束のハッシュ>/<入口>）。隔離の origin が無い・束の形が違うときは null。
- * embed: conversation（会話の枠）| panel（右の欄）| tab（別のタブ。高さの知らせ・橋を入れない）
+ * embed: conversation（会話の枠）| panel（右の欄）| tab（別のタブ。高さの知らせ・橋を入れない）| preview（共通のプレビューの紙。高さとホイールの橋）
  * PC は束の印の <印>.localhost、リモート画面は端末の隔離リスナーが受ける localhost を使う。
  * title: 別のタブの題（タブの列とアドレスバーはページの <title> を読む。可視化の中身はふつう <title> を持たない）
  */
 export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', once = null, host = null, title = '' } = {}) {
   if (!isolated || !BUNDLE_HASH.test(bundle?.hash ?? '') || typeof bundle.entry !== 'string' || !bundle.entry) return null;
-  if (!['conversation', 'panel', 'tab'].includes(embed) || bundle.entry.split('/').some(part => !part || part === '.' || part === '..' || /[\\\x00-\x1f]/.test(part))) return null;
+  if (!['conversation', 'panel', 'tab', 'preview'].includes(embed) || bundle.entry.split('/').some(part => !part || part === '.' || part === '..' || /[\\\x00-\x1f]/.test(part))) return null;
   const entry = bundle.entry.split('/').map(encodeURIComponent).join('/');
   const params = new URLSearchParams({ embed });
   if (['light', 'dark'].includes(theme)) params.set('theme', theme);
@@ -109,12 +109,13 @@ export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', 
  * content が関数のときは、srcdoc で描くときだけ呼んで中身を取る（原本を持つ記録。束を URL で読めるときは取らない）
  * @param {HTMLIFrameElement} frame
  * @param {string | (() => Promise<string>)} content
- * @param {{conversation?: boolean, bundle?: {hash?: string, entry?: string} | null}} [options]
+ * preview: 共通のプレビューの紙（高さを上限なしで知らせ、ホイールを親へ渡す。web/ui/preview/html-paper.ts）
+ * @param {{conversation?: boolean, preview?: boolean, bundle?: {hash?: string, entry?: string} | null}} [options]
  */
 export function loadVisualizationFrame(frame, content, options = {}) {
-  const { conversation = false, bundle = null } = options;
+  const { conversation = false, preview = false, bundle = null } = options;
   isolateFrame(frame);
-  const doc = (body, policy) => visualizationDocument(body, { theme: document.documentElement?.dataset?.theme, policy, conversation });
+  const doc = (body, policy) => visualizationDocument(body, { theme: document.documentElement?.dataset?.theme, policy, conversation: conversation && !preview, preview });
   const srcdoc = typeof content === 'function' ? async policy => doc(await content(), policy) : policy => doc(content, policy);
   if (!isolatedVisualizationUrl(bundle)) {
     confirmedPreview(frame, srcdoc);
@@ -124,7 +125,7 @@ export function loadVisualizationFrame(frame, content, options = {}) {
   frame.setAttribute('sandbox', APP_FRAME_SANDBOX);
   confirmedPreview(frame, async (policy, once) => {
     const theme = document.documentElement?.dataset?.theme;
-    const embed = conversation ? 'conversation' : 'panel';
+    const embed = preview ? 'preview' : conversation ? 'conversation' : 'panel';
     if (!once.length) return { src: isolatedVisualizationUrl(bundle, { embed, theme }) };
     // 「一度だけ読み込む」はサーバーに印を作らせて URL に載せる。作れなければ、会話の中身を srcdoc で描く（束の中の他のファイルは読めない）
     const token = await Promise.resolve(isolated?.mintOnce?.(once)).catch(() => null);
