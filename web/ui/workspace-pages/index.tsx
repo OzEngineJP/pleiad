@@ -208,10 +208,12 @@ export function createPagesArea(options: PagesAreaOptions): {
         const screen = route.path[0] ?? null;
         if (!hasRowDeletion(store, screen)) return;
         event.preventDefault();
+        event.stopPropagation();
         void undoRowDeletion(store, screen, options.notify);
       }
-      document.addEventListener('keydown', undoKey);
-      return () => document.removeEventListener('keydown', undoKey);
+      // 本文に埋め込んだ表の行を消した後の Ctrl+Z を、ページ本文の取り消し（.wp-blocks の onKeyDown）より先に受け取る
+      document.addEventListener('keydown', undoKey, true);
+      return () => document.removeEventListener('keydown', undoKey, true);
     }, [store]);
     // Only while on the screen the row was deleted from
     useEffect(() => forgetRowDeletion(store, path[0] ?? null), [store, path[0]]);
