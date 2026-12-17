@@ -33,6 +33,7 @@ import { DEFAULTS as VOICE_DEFAULTS, LOCAL_QWEN, LOCAL_STT_2B, normalizeVoiceSet
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FIELD_KEYS, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, fieldSources, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { routingVersion } from '../routing-history.mjs';
+import { AGENTS } from '../backends/agents.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
 import { maxRisk } from './policy.mjs';
 
@@ -91,6 +92,8 @@ const sitesRiskOf = (before, after) => {
   return [...sitesOfMode(after, 'always')].some((k) => !had.has(k)) || [...sitesOfMode(before, 'ask')].some((k) => !asks.has(k)) ? 'guarded' : 'write';
 };
 const siteExample = { origin: 'https://a.example', mode: 'always', agent: 'claude' };
+// エージェントの id は記述（AGENTS）のキーから引く（id の直書きを増やさない）
+const agentIdOf = (descriptor) => Object.keys(AGENTS).find((id) => AGENTS[id] === descriptor) ?? null;
 const askSiteExample = { ...siteExample, mode: 'ask' };
 /** computerUse の読んだ値に、2 つのスイッチから作る権限（access）を添える */
 const withComputerAccess = (cu) => ({ ...cu, access: computerAccessOf(cu) });
@@ -302,7 +305,7 @@ export const settings = [
     normalize: async (ctx, value) => {
       if (value === null) return { after: null };
       if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `codexCliPath: ${JSON.stringify(value)}`);
-      const probe = await ctx.host?.cliSelectionProbe?.('codex');
+      const probe = await ctx.host?.cliSelectionProbe?.(agentIdOf(AGENTS.codex));
       if (!probe) return { after: value.trim() };
       const probed = probe(value.trim());
       if (!probed?.exists) throw invalid(ctx, `codexCliPath: ${value.trim()} does not exist`, t('cliSelection.missing'));
@@ -315,7 +318,7 @@ export const settings = [
     normalize: async (ctx, value) => {
       if (value === null) return { after: null };
       if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `claudeCliPath: ${JSON.stringify(value)}`);
-      const probe = await ctx.host?.cliSelectionProbe?.('claude');
+      const probe = await ctx.host?.cliSelectionProbe?.(agentIdOf(AGENTS.claude));
       if (!probe) return { after: value.trim() };
       const probed = probe(value.trim());
       if (!probed?.exists) throw invalid(ctx, `claudeCliPath: ${value.trim()} does not exist`, t('cliSelection.missing'));
