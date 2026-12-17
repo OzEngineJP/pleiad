@@ -51,13 +51,35 @@ export function SearchPalette({ store, open, onClose, opener }: {
         { signal: controller.signal }))).then(answers => {
         if (controller.signal.aborted) return;
         const hits = answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : []);
-        if (hits.length || answers.some(answer => answer.status === 'fulfilled')) setResults(hits);
+        const all = [...hits, ...localHits(text, hits)];
+        if (all.length || answers.some(answer => answer.status === 'fulfilled')) setResults(all);
         else setFailed(true);
         setSearching(false);
       });
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, store, searchKey]);
+
+  /**
+   * 置き場所の検索は保存した題の文字で照らし合わせるので、題が空のまま画面に既定の名前（「新規データベース」など）で出ている
+   * ページは答えに入らない。Plus の検索は行も対象にしない。ツリーや画面に出ている名前（保存中の題を含む）でも照らし合わせ、
+   * 置き場所の答えに題で入っていないページを足す（同じページを二重に出さない）。
+   */
+  function localHits(text: string, hits: SearchResult[]): SearchResult[] {
+    const term = text.toLocaleLowerCase();
+    const { pages: listed, titles } = store.getState();
+    const found = new Set(hits.filter(hit => hit.blockId === null && hit.source === 'title').map(hit => hit.pageId));
+    return listed
+      .filter(page => !page.inline && searched.some(place => place === undefined || page.place === place))
+      .filter(page => !found.has(page.id))
+      .map(page => ({ page, title: titles[page.id] ?? page.title }))
+      .filter(({ page, title }) => pageName({ kind: page.kind, title }).toLocaleLowerCase().includes(term))
+      .map(({ page, title }) => ({ pageId: page.id, blockId: null, title, text: pageName({ kind: page.kind, title }), source: 'title' }));
+  }
+
+  function kindOf(pageId: string) {
+    return pages.find(item => item.id === pageId)?.kind ?? 'page';
+  }
 
   function pathOf(pageId: string) {
     // 「この PC / 公開準備」: 置かれている場所（保存先が 1 つの画面では無し）と、上の親ページ
@@ -105,14 +127,17 @@ export function SearchPalette({ store, open, onClose, opener }: {
     {query.trim() !== '' && <div className="wp-search-pop-results" role="listbox" aria-label={t('workspacePages.searchPalette.results')}>
       {failed ? <p>{t('workspacePages.pages.searchFailed')}</p>
         : searching && !results.length ? <p>{t('workspacePages.actions.searching')}</p>
-        : results.length ? results.map((result, at) => <Button type="button" role="option" aria-selected={at === index} key={`${result.pageId}-${result.blockId}-${at}`}
-          className={at === index ? 'wp-search-hit current' : 'wp-search-hit'}
-          onPointerEnter={() => setIndex(at)} onClick={() => choose(result)}>
-          <Icon name="page" />
-          <span className="wp-search-hit-title"><strong>{pageName({ title: result.title, kind: 'page' })}</strong>
-            {pathOf(result.pageId) && <small>{pathOf(result.pageId)}</small>}</span>
-          {result.source !== 'title' && result.text && <small className="wp-search-hit-line">{marked(result.text, query.trim())}</small>}
-        </Button>) : <p>{t('workspacePages.pages.noMatches')}</p>}
+        : results.length ? results.map((result, at) => {
+          const kind = kindOf(result.pageId);
+          return <Button type="button" role="option" aria-selected={at === index} key={`${result.pageId}-${result.blockId}-${at}`}
+            className={at === index ? 'wp-search-hit current' : 'wp-search-hit'}
+            onPointerEnter={() => setIndex(at)} onClick={() => choose(result)}>
+            <Icon name={kind === 'database' ? 'table' : 'page'} />
+            <span className="wp-search-hit-title"><strong>{pageName({ title: result.title, kind })}</strong>
+              {pathOf(result.pageId) && <small>{pathOf(result.pageId)}</small>}</span>
+            {result.source !== 'title' && result.text && <small className="wp-search-hit-line">{marked(result.text, query.trim())}</small>}
+          </Button>;
+        }) : <p>{t('workspacePages.pages.noMatches')}</p>}
     </div>}
   </Popover>;
 }
