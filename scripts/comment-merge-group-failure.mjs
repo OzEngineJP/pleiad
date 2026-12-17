@@ -204,8 +204,13 @@ export function ghApi(pathAndQuery) {
   return JSON.parse(r.stdout || 'null');
 }
 
+/** ログを取るときの gh api の引数。job のログには端末の制御文字が入るので --allow-escape-sequences を付ける（無いと gh が拒否する） */
+export function ghTextArgs(pathAndQuery) {
+  return ['api', '--allow-escape-sequences', pathAndQuery];
+}
+
 export function ghText(pathAndQuery) {
-  const r = spawnSync('gh', ['api', pathAndQuery], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = spawnSync('gh', ghTextArgs(pathAndQuery), { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`gh api ${pathAndQuery.split('?')[0]} が失敗した${r.stderr ? `: ${String(r.stderr).trim()}` : ''}`);
   return String(r.stdout ?? '');

@@ -9,6 +9,7 @@ import {
   MAX_QUEUE_WAIT_MS,
   QUEUE_POLL_MS,
   failedSuitesFromLog,
+  ghTextArgs,
   hasNotice,
   main,
   noticeMarker,
@@ -118,6 +119,25 @@ export default async function (t) {
   t.ok('job のログから落ちた suite の名前を重複なしで拾う。全て通過・空は何も拾わない',
     failedSuitesFromLog(failLog).join() === 'design-tokens,mobile-icons'
     && failedSuitesFromLog('  全て通過  30 / 30 判定 / 5 本\n  [x] 題').length === 0 && failedSuitesFromLog('').length === 0);
+  // 実際の job のログ（job 154204152754）と同じ形の数行。制御文字（ANSI）や罫線が混ざっても suite 名が取れる
+  const realShapeLog = [
+    '2026-12-17T09:54:31.7796955Z \x1b[31m##[error]\x1b[0m 端末の制御文字を含む行',
+    '2026-12-17T09:54:31.7797517Z ────────────────────────────────────────────────',
+    '2026-12-17T09:54:31.7797987Z   失敗  0 / 27 判定（1 / 1 本）',
+    '2026-12-17T09:54:31.7798154Z ',
+    '2026-12-17T09:54:31.7798389Z   [browser-pages] 画面のページ・表示・更新・検索が通る',
+    '2026-12-17T09:54:31.7799025Z     例外  page.evaluate: Error: invalid-url',
+    '2026-12-17T09:54:31.7799490Z               at Object.display (http://localhost:45141/web/browser-unify.mjs:522:25)',
+    '',
+  ].join('\n');
+  t.ok('実際の job のログと同じ形の行（0 / 27 判定・[suite] の行）から suite 名を取れる',
+    failedSuitesFromLog(realShapeLog).join() === 'browser-pages', JSON.stringify(failedSuitesFromLog(realShapeLog)));
+  {
+    // ghText は制御文字を含むログを読めるよう --allow-escape-sequences を付ける
+    t.ok('ghText は gh api に --allow-escape-sequences を付ける（端末の制御文字を含むログを読むため）',
+      ghTextArgs('repos/OzEngineJP/pleiad/actions/jobs/154204152754/logs').join(' ') === 'api --allow-escape-sequences repos/OzEngineJP/pleiad/actions/jobs/154204152754/logs',
+      JSON.stringify(ghTextArgs('repos/OzEngineJP/pleiad/actions/jobs/154204152754/logs')));
+  }
   const marker = noticeMarker({ runId: RUN_ID, attempt: ATTEMPT });
   t.ok('印は同じ run・同じ attempt のときだけ一致する',
     hasNotice([{ body: 'hi' }, { body: marker }], { runId: RUN_ID, attempt: ATTEMPT }) === true
