@@ -1,5 +1,5 @@
-// 休憩中の bot のいるスレッドへ投稿すると、起こすかどうかの判断（使用量の読み直し）が遅くても、channels.post の応答はすぐ返る。
-// 判断は後ろで続き、使える候補があれば bot は起き、無ければ休憩のまま送信待ちに積まれる。
+// 上限で断られた bot のいるスレッドへ投稿すると、channels.post の応答はすぐ返り、bot は休まずに次の投稿でまた起きる。
+// 応急の直し（2026-12-17）: bot は使用量の上限で休まないので、使用量の読み直し（refreshBotRouting）が遅くても起こすのを待たせない。
 // 本物のチャンネルのサービスに身代わりの会話・バックエンドをつなぐ（tests/unit/bot-edited-marks.mjs と同じ作り）。LLM は使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -9,7 +9,7 @@ import { createChannelService } from '../../core/channels/service.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 
 export const name = 'channels-post-fast-wake';
-export const title = '休憩中の bot のいるスレッドへの投稿: 起こす判断が遅くても channels.post はすぐ返り、後ろで起きるか休憩のままかが決まる';
+export const title = '上限で断られた bot のいるスレッドへの投稿: channels.post はすぐ返り、bot は休まずにまた起きる（送信待ちに積まない）';
 
 const until = async (fn, { ms = 5000, label = '' } = {}) => {
   const end = Date.now() + ms;
@@ -67,11 +67,10 @@ export default async function (t) {
     turns.delete(run.sessionId);
     await d.onTurnEnd(run.turn, { outcome: 'ok' });
   };
-  const restBot = async (run, resetsAt) => {
+  const refuse = async (run, resetsAt) => {
     d.onTurnEvent(run.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
     await d.onTurnEnd(run.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt } });
     turns.delete(run.sessionId);
-    await until(() => d.restingUntil(BOTS[0]) === resetsAt, { label: 'bot が休憩中になる' });
   };
   // 使用量の読み直しを止めておくゲート（refreshBotRouting がこれを待つ）
   const makeGate = () => {
@@ -92,40 +91,39 @@ export default async function (t) {
     const channel = await channels.create({ name: 'dev', members: ['b_owl'] }, human);
     const root = await channels.post({ channelId: channel.id, text: '@Owl 仕様を書いて' }, human);
     const first = await nextStart(0, '最初のターン');
-    await restBot(first, Date.now() + 3 * 3600_000);
+    await refuse(first, Date.now() + 3 * 3600_000);
+    t.ok('前提: 上限で断られても bot は休憩中にならない', d.restingUntil(BOTS[0]) === null, JSON.stringify(d.restingUntil(BOTS[0])));
 
-    // ---- 1. 使用量を読み直して候補が使えれば、応答はすぐ返り、後ろで bot が起きる
+    // ---- 1. 使用量の読み直しが遅くても、応答はすぐ返り、bot はまた起きる
     {
       const g = makeGate();
       host.refreshBotRouting = g.refreshBotRouting;
       host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
       const before = started.length;
       const { res, elapsed } = await timedPost({ channelId: channel.id, threadId: root.id, text: '@Owl まだ？' });
-      t.ok('休憩中の bot のいるスレッドへ投稿すると、起こす判断が遅くても応答がすぐ返る（保存した投稿が返る）', Boolean(res?.id) && elapsed < 1000, JSON.stringify({ elapsed, res }));
-      const saved = res?.id ? (await channels.read({ channelId: channel.id, threadId: root.id, limit: 100 })).posts.find((p) => p.id === res.id) : null;
-      t.ok('前提: 応答が返った時点で投稿は保存され、起こす判断はまだ終わっていない', saved?.text === '@Owl まだ？' && started.length === before && g.entered() && !g.finished(), JSON.stringify({ started: started.length - before, entered: g.entered(), finished: g.finished() }));
+      t.ok('断られた bot のいるスレッドへ投稿すると、応答がすぐ返る（保存した投稿が返る）', Boolean(res?.id) && elapsed < 1000, JSON.stringify({ elapsed, res }));
+      await until(() => started.length > before, { label: 'bot がまた起きる' });
+      t.ok('断られた後の投稿で bot は休まずにまた起きる', d.restingUntil(BOTS[0]) === null && started[before].prompt.includes('まだ？'), JSON.stringify({ resting: d.restingUntil(BOTS[0]), prompt: started[before]?.prompt?.slice(0, 200) }));
       g.release();
-      await until(() => started.length > before, { label: '後ろで bot が起きる' });
-      t.ok('後ろで使用量を読み直し、候補が使えれば休憩が解けて bot が起きる', d.restingUntil(BOTS[0]) === null && started[before].prompt.includes('まだ？') && g.entered(), JSON.stringify({ resting: d.restingUntil(BOTS[0]), prompt: started[before]?.prompt?.slice(0, 200) }));
       await finishOk(started[before], '起きました。');
     }
 
-    // ---- 2. 使用量を読み直しても候補が使えなければ、応答はすぐ返り、後ろで休憩のまま送信待ちに積まれる
+    // ---- 2. 2 回目も断られて、使える候補が無いと読めても、次の投稿は送信待ちに積まずに送る
     {
       await channels.post({ channelId: channel.id, threadId: root.id, text: '@Owl もう一度' }, human);
       const second = await nextStart(2, '2 回目のターン');
       host.botSlots = { next: async () => ({ target: null, until: null }) };
-      const resetsAt = Date.now() + 3 * 3600_000;
-      await restBot(second, resetsAt);
+      await refuse(second, Date.now() + 3 * 3600_000);
       const g = makeGate();
       host.refreshBotRouting = g.refreshBotRouting;
-      host.botSlots = { next: async () => ({ target: null, until: null }) };
       const before = started.length;
       const { res, elapsed } = await timedPost({ channelId: channel.id, threadId: root.id, text: '@Owl 休み中？' });
-      t.ok('休憩中の bot のいるスレッドへ投稿すると、起こす判断が遅くても応答がすぐ返る（保存した投稿が返る）', Boolean(res?.id) && elapsed < 1000, JSON.stringify({ elapsed, res }));
+      t.ok('2 回目に断られた後も、投稿の応答はすぐ返る（保存した投稿が返る）', Boolean(res?.id) && elapsed < 1000, JSON.stringify({ elapsed, res }));
+      await until(() => started.length > before, { label: '2 回目の後もまた起きる' });
       g.release();
-      await until(async () => (await d.pendingPosts({ channelId: channel.id, threadId: root.id })).items.some((x) => x.postId === res?.id && x.resting && x.until === resetsAt), { label: '送信待ちに積まれる' });
-      t.ok('後ろで使用量を読み直し、候補が使えなければ休憩のまま送信待ちに積まれる（bot は起きない）', d.restingUntil(BOTS[0]) === resetsAt && started.length === before && g.entered(), JSON.stringify({ resting: d.restingUntil(BOTS[0]), started: started.length - before, entered: g.entered() }));
+      const pending = (await d.pendingPosts({ channelId: channel.id, threadId: root.id })).items;
+      t.ok('2 回目に断られた後も、bot は休まずに起き、送信待ち（休憩）に積まない', d.restingUntil(BOTS[0]) === null && started[before].prompt.includes('休み中？')
+        && !pending.some((x) => x.resting), JSON.stringify({ resting: d.restingUntil(BOTS[0]), started: started.length - before, pending }));
     }
   } finally {
     d.stop();

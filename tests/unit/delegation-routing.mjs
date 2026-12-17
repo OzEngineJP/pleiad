@@ -376,7 +376,9 @@ export default async function (t) {
   const chooseBot = (percent, checkedAt = NOW) => routeFromLevel({ base: 'level_1', settings: botSettings, limitsOnly: true, now: NOW,
     usage: { codex: { available: true, checkedAt, windows: [h5(percent)] } } }).routing.target;
   t.ok('bot: 99% では先頭にとどまり、モデル未指定を実行時まで保つ', chooseBot(99)?.backend === 'codex' && chooseBot(99)?.model === null);
-  t.ok('bot: 100% でだけ次へ進み、古い 100% なら先頭を保つ', chooseBot(100)?.backend === 'claude' && chooseBot(100, NOW - HOUR)?.backend === 'codex');
+  // 応急の直し（2026-12-17）: メーターが 100% でも bot は先頭に送る（従量課金で動けることがある。断られたら次の候補でやり直す）
+  t.ok('bot: メーターが 100% でも先頭にとどまる（quota_high で外さない）', chooseBot(100)?.backend === 'codex' && chooseBot(100, NOW - HOUR)?.backend === 'codex'
+    && checkCandidate('codex:', { usage: { codex: { available: true, checkedAt: NOW, windows: [h5(100)] } }, settings: botSettings, now: NOW, limitsOnly: true }).ok === true);
 
   // ---- Claude のアカウント
   const acc = (account, windows, identity = null, runnable = true) => ({ account, label: account || 'login', windows, identity, runnable });
@@ -654,7 +656,7 @@ export default async function (t) {
     t.ok('アカウントの行でも、無料のモデルは行の枠を当てず（後回しなし）、有料は quota_high', freeRow.ok === true && !freeRow.deferred && freeRow.free === true && paidRow.deferred === true && paidRow.reason === 'quota_high', JSON.stringify([freeRow, paidRow]));
     const limitedFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
     const limitedPaid = checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
-    t.ok('枠の上限だけを見る固定の委譲（limitsOnly）でも、無料のモデルは上限に当てない', limitedFree.ok === true && limitedPaid.ok === false && limitedPaid.reason === 'quota_high', JSON.stringify([limitedFree, limitedPaid]));
+    t.ok('枠の上限だけを見る（limitsOnly）判定は、メーターが 100% でも無料・有料とも外さない', limitedFree.ok === true && limitedPaid.ok === true, JSON.stringify([limitedFree, limitedPaid]));
 
     // 取り置き: 一覧の行の free: true を freeModels に写す。費用の分からない行・一覧を引けないときは載せない
     const freeMonitor = createUsageMonitor({

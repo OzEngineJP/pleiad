@@ -2561,8 +2561,8 @@
       "approval": "Start {{bot}} in {{cwd}}?"
     },
     "resting": {
-      "limited": "{{bot}} hit its usage limit and is resting until about {{time}}.",
-      "limitedNoTime": "{{bot}} hit its usage limit and cannot answer for a while.",
+      "limited": "{{bot}} was refused at its usage limit (expected to reset around {{time}}).",
+      "limitedNoTime": "{{bot}} was refused at its usage limit.",
       "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
       "withAccount": "{{name}} ({{account}})",
       "defaultAccount": "Default",

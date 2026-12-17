@@ -2560,8 +2560,8 @@
     "heldWakeBoth": "{{bot}} は {{mode}} で動き、より多くの PC（{{hosts}}／呼び出し元: {{callerHosts}}）へ子を任せられるので、{{from}} の返事からは起こしていません。人が @ すると起きます。",
     "childHosts": { "all": "すべての PC", "none": "なし" },
     "resting": {
-      "limited": "{{bot}} は使用量の上限に達したので、{{time}} ごろまで休みます。",
-      "limitedNoTime": "{{bot}} は使用量の上限に達したので、しばらく答えられません。",
+      "limited": "{{bot}} は使用量の上限で断られました（解除の目安 {{time}}）。",
+      "limitedNoTime": "{{bot}} は使用量の上限で断られました。",
       "switched": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
       "withAccount": "{{name}}（{{account}}）",
       "defaultAccount": "既定",

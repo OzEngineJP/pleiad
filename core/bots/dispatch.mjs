@@ -1757,23 +1757,18 @@ ${text}`;
     return true;
   }
 
-  /** ターンが使用量の上限で終わった: その bot を解除の時刻まで休ませ、このスレッド（DM）に知らせる。時刻は候補のうち一番早く解けるもの */
+  /**
+   * ターンが使用量の上限で断られた: このスレッド（DM）に「上限で断られました（解除の目安）」と知らせる。休ませない（次の @ はまた送る。応急の直し 2026-12-17）。
+   * 解除の目安はこのターンが告げた時刻（分からなければ時刻なし）。聞こえた投稿だけで起きたターンは知らせない
+   */
   async function limitReached(rec, resetsAt) {
+    if (rec.heardOnly) return;
     const bot = await getBot(rec.botId);
     if (!bot) return;
-    const next = await host?.botSlots?.next?.(bot).catch?.(() => null) ?? null;
-    if (next?.target) { resting.clear(bot, { announce: false }); return; }
-    // 一番早く解ける見込み: 候補の記録の時刻と、このターンが告げた解除の時刻の早い方
-    const wanted = [next?.until, resetsAt].filter((x) => Number.isFinite(x)).sort((a, b) => a - b)[0] ?? null;
-    const at = (wanted != null ? resting.setUntil(bot, wanted) : null) ?? resting.rest(bot, wanted) ?? resting.until(bot);
-    if (!at) {
-      await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.resting.limitedNoTime', { bot: botLabel(bot) }));
-      return;
-    }
-    // この場所の知らせは休憩 1 回につき 1 回（この後の @ で重ねない）
-    if (resting.noticeOnce(bot, `${rec.channelId}/${rec.threadId ?? ''}`)) {
-      await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.resting.limited', { bot: botLabel(bot), time: whenOf(at) }));
-    }
+    const at = Number.isFinite(resetsAt) && resetsAt > now() ? resetsAt : null;
+    await systemPost(rec.channelId, rec.threadId, at
+      ? agentT(locale(), 'channel.resting.limited', { bot: botLabel(bot), time: whenOf(at) })
+      : agentT(locale(), 'channel.resting.limitedNoTime', { bot: botLabel(bot) }));
   }
 
   /** 休み始めた・休み終えた: 画面を描き直させ、休みが明けていれば送信待ちを配る */
@@ -1939,7 +1934,7 @@ ${text}`;
       // このターンが実際に使う backend・model・account（返答の投稿の turn に書く。承認済み 2026-12-01）。上限で替わった後は、替わった先になる
       run: runShape(turn.info ?? {}),
       // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す）
-      inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
+      inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on), heardOnly: Boolean(pre?.heardOnly),
       suggestionRequest: pre?.suggestionRequest ?? null, superseded,
       seen: pre?.seen, itemIds: pre?.itemIds ?? [], piggybacked: false, cursor: pre?.cursor ?? null, changesAt: pre?.changesAt ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])), retry: pre?.retry ?? { kind: 'continue' },
       // このターンの払い手（B1-3）。サーバーが載せた turn.actor が正。届いていなければ始めたときの払い手。返事の @・返事の包みで起こす bot のターンが継ぐ
