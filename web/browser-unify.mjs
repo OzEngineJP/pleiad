@@ -817,7 +817,8 @@ export function createBrowserUnify(deps = {}) {
       // 橋の無い出し方（?view=source の text/plain）は枠を直接読み直す
       const bridged = (() => { try { return new URL(entry.url).searchParams.get('view') !== 'source'; } catch { return false; } })();
       if (same && bridged && isolated(entry)) {
-        if (entry.rereading && Date.now() - entry.rereadAt < 10_000) entry.rereadQueued = true;   // 読み直しの途中: 届いてから続けて 1 本送る（load の側）。10 秒たっても届かなければ失われたとみて送り直す
+        if (entry.loaded !== true) entry.rereadQueued = true;
+        else if (entry.rereading && Date.now() - entry.rereadAt < 10_000) entry.rereadQueued = true;   // 読み直しの途中: 届いてから続けて 1 本送る（load の側）。10 秒たっても届かなければ失われたとみて送り直す
         else { entry.rereading = true; entry.rereadAt = Date.now(); entry.rereadQueued = false; entry.scrollSaved = null; pageCommand(entry, { type:'reload' }); }
         beginLoad({ targetId:tab.targetId, local:true });
       }

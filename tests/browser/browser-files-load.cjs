@@ -35,7 +35,11 @@ async (page, { url, work: REPO }) => {
   const waitFrame = async (re) => { for (let i = 0; i < 300; i++) { const f = frameOf(re); if (f) return f; await page.waitForTimeout(20); } throw Error(`frame ${re}`); };
   const address = async (path) => {
     const input = page.locator('.bu-address-input');
-    if (await input.isHidden()) { await page.locator('.bu-crumbs').focus(); await page.keyboard.press('Enter'); await input.waitFor({ state: 'visible' }); }
+    if (!(await page.locator('.bu-toolbar').evaluate(el => el.classList.contains('bu-editing')))) {
+      await page.locator('.bu-crumbs').focus(); await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('.bu-toolbar')?.classList.contains('bu-editing'));
+    }
+    await input.waitFor({ state: 'visible' });
     await input.fill(path); await page.keyboard.press('Enter');
   };
 
