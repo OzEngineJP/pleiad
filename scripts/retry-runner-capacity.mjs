@@ -307,9 +307,29 @@ function commandText(text) {
   return oneLine(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 }
 
+/**
+ * bot の自動先行版（GITHUB_TOKEN の dispatch）がやり直し無しで完了したときに、Evaluation release gate を起こし直すか。
+ * 走っている間に入った新しい緑の版を見送ったままにしないため。やり直しを始めたときは次の attempt の終了で起こすので false。
+ */
+export function shouldRearmGate({ triggerRun, result }) {
+  return result?.outcome !== 'rerun'
+    && triggerRun?.path === WORKFLOW_PATH
+    && triggerRun?.event === 'workflow_dispatch'
+    && triggerRun?.head_branch === 'main'
+    && triggerRun?.actor?.login === 'github-actions[bot]'
+    && triggerRun?.status === 'completed';
+}
+
 async function appendSummary(markdown) {
   const file = process.env.GITHUB_STEP_SUMMARY;
   if (file) await fs.appendFile(file, markdown, 'utf8');
+}
+
+async function appendOutput(values) {
+  const file = process.env.GITHUB_OUTPUT;
+  if (!file) return;
+  const text = Object.entries(values).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+  await fs.appendFile(file, text, 'utf8');
 }
 
 async function main() {
@@ -332,6 +352,7 @@ async function main() {
       const result = { outcome: 'skipped', reason: loaded.reason, runId: Number(process.env.RETRY_RUN_ID) || null, attempt: Number(process.env.RETRY_RUN_ATTEMPT) || null, capacityJobs: [], collateralJobs: [], genuineJobs: [] };
       say(`skipped: ${result.reason}`);
       await appendSummary(summaryMarkdown(result));
+      await appendOutput({ rearm_gate: 'false' });
       return;
     }
     triggerRun = loaded.run;
@@ -340,6 +361,7 @@ async function main() {
     const result = await retryRunnerCapacityFailures({ ...api, repo, triggerRun, log: say });
     say(`outcome=${result.outcome} reason=${result.reason} capacity=${result.capacityJobs.map((job) => job.name).join(',') || '-'}`);
     await appendSummary(summaryMarkdown(result));
+    await appendOutput({ rearm_gate: shouldRearmGate({ triggerRun, result }) ? 'true' : 'false' });
   } catch (err) {
     const message = oneLine(err.message);
     await appendSummary(`## Evaluation release の実行機不足のやり直し\n\n- 結果: 判定またはやり直しの要求に失敗した\n- 理由: ${markdownText(message)}\n`);

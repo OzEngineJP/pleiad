@@ -652,10 +652,11 @@ jobs:
           catch { Write-Output "::warning::Site rebuild request failed: $($_.Exception.Response.StatusCode)" }
   # GITHUB_TOKEN（github-actions[bot]）の dispatch で始まったこの run は、終わっても workflow_run を起こさない（evaluation-release-retry.yml の冒頭）。
   # そのため最後にこの job が、失敗・取り消しの job があるときだけ evaluation-release-retry を dispatch で起こす。
-  # 起こされた側は、この run が completed になるまで待ち、hosted runner を取得できなかった job だけなら失敗した job をやり直す（本物の失敗では何もしない）。
+  # GitHub Actions では needs のいずれかが cancelled（例: mac arm64 の hosted runner 取得失敗）だと job の !cancelled() が false になり skip されるため、
+  # always() で起こし、人の中止や本物の失敗をやり直さない判定は evaluation-release-retry（scripts/retry-runner-capacity.mjs）の annotation 検査に任せる。
   retry:
     needs: [plan, source, integration, windows, mac, publish, plus-app-release, site-rebuild]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -666,3 +667,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run evaluation-release-retry.yml --repo "$GITHUB_REPOSITORY" --ref main -f "run_id=$GITHUB_RUN_ID" -f "run_attempt=$GITHUB_RUN_ATTEMPT"
+  # GITHUB_TOKEN（github-actions[bot]）の dispatch で始まった先行版は、終わっても workflow_run を起こさない。
+  # 走っている間に main へ入った新しい緑の版を見送ったままにしないため、失敗・取り消しが無く終わった最後に Evaluation release gate を起こし直す。
+  # 失敗・取り消しがあるときは上の retry が evaluation-release-retry を起こし、やり直さずに終わるときはそちらから gate を起こし直す。
+  rearm:
+    needs: [plan, source, integration, windows, mac, publish, plus-app-release, site-rebuild]
+    if: ${{ !cancelled() && vars.PLEIAD_AUTO_BETA != 'off' && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Re-arm Evaluation release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run evaluation-release-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f "after_run=$GITHUB_RUN_ID"
