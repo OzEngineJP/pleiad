@@ -575,15 +575,17 @@ jobs:
       # タグなしの手動実行（mode=auto）の先行版だけ、公開の直前に確かめる: 同じかより新しい先行版（正式版も）が公開済みなら出さない（遅れて着いた古い版で戻さない）。
       # 前の公開が途中で止まって残った下書きは消し、GitHub にタグを作る。タグが作れなければここで止まり、何も公開されない。
       # リポジトリの守りがタグ（v*）の作成を App と管理者にしか許さないので、タグの作成だけ App のトークンで行う（下書きの掃除・Release は GITHUB_TOKEN）。
+      # タグを付ける版が workflow のファイル（.github/workflows）を変えていることがあり、GitHub はそんな commit を指すタグの作成に workflows の書き込み権限も求める（2026-12-18 はこれが無くて 403 になり、先行版の公開が止まった）。
       # 先行版のタグは on.push.tags から除いてあるので、App のトークンで作ってもこの workflow は二重に起きない
       - id: app-token
-        name: Create a token for the release app (tag creation only)
+        name: Create a token for the release app (tag creation only; contents and workflows write)
         if: env.RELEASE_MODE == 'auto'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
+          permission-workflows: write
       - id: guard
         name: Publish guard (newer beta already published?)
         if: env.RELEASE_MODE == 'auto'

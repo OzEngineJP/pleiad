@@ -320,10 +320,10 @@ export default async function (t) {
     // タグの作成は守り（ruleset release tags）が App と管理者にしか許さない。App のトークンは publish のタグ作成だけに渡す
     const appStep = publishJob.steps.find(st => st.id === 'app-token');
     const appUsers = Object.entries(rel.jobs).flatMap(([id, job]) => (job.steps ?? []).filter(st => /PLY_AUTO_RELEASE_APP|app-token|RELEASE_TAG_TOKEN/.test(JSON.stringify(st))).map(st => `${id}/${st.name ?? st.id}`)).sort();
-    t.ok('先行版のタグは publish の App のトークンだけで作る（auto のときだけ・contents: write だけ・SHA 固定）。トークンを受けるのは publish-guard の 1 step だけで、Release の作成・draft の掃除は GITHUB_TOKEN',
+    t.ok('先行版のタグは publish の App のトークンだけで作る（auto のときだけ・contents と workflows: write・SHA 固定）。トークンを受けるのは publish-guard の 1 step だけで、Release の作成・draft の掃除は GITHUB_TOKEN',
       appStep?.if === "env.RELEASE_MODE == 'auto'" && /^actions\/create-github-app-token@[0-9a-f]{40}( |$)/.test(String(appStep.uses))
-      && appStep.with?.['client-id'] === '${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}' && appStep.with?.['private-key'] === '${{ secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY }}' && appStep.with?.['permission-contents'] === 'write'
-      && Object.keys(appStep.with).sort().join() === 'client-id,permission-contents,private-key'
+      && appStep.with?.['client-id'] === '${{ vars.PLEIAD_AUTO_RELEASE_APP_CLIENT_ID }}' && appStep.with?.['private-key'] === '${{ secrets.PLEIAD_AUTO_RELEASE_APP_PRIVATE_KEY }}' && appStep.with?.['permission-contents'] === 'write' && appStep.with?.['permission-workflows'] === 'write'
+      && Object.keys(appStep.with).sort().join() === 'client-id,permission-contents,permission-workflows,private-key'
       && publishJob.environment === 'release' && publishJob.steps.findIndex(st => st.id === 'app-token') < guardIdx
       && publishJob.steps[guardIdx].env?.RELEASE_TAG_TOKEN === '${{ steps.app-token.outputs.token }}' && publishJob.steps[guardIdx].env?.GITHUB_TOKEN === '${{ github.token }}'
       && JSON.stringify(appUsers) === JSON.stringify([`publish/${appStep.name}`, `publish/${publishJob.steps[guardIdx].name}`].sort()),
