@@ -209,7 +209,8 @@ export function inkSnapshot(scope: string): InkSnapshot {
 }
 /**
  * 送った分の書き込みだけを消す。送る文にはすべての書き込みを入れるので、写しの分を全部消す。
- * 写しのときと同じ物（同じ参照）を消し、送っている間に描いた・動かした物は残す。
+ * 写しは別の文書（プレビューの窓・右パネル）から写し合った物でもよいので、中身（JSON）が同じ物を 1 つずつ消す。
+ * 送っている間に描いた・動かした物は中身が違うので残す。
  * pictures は前の形との呼び出し合わせで残す（使わない）
  */
 export function inkClearSent(scope: string, snapshot: InkSnapshot, _pictures: Iterable<string> = []) {
@@ -218,7 +219,12 @@ export function inkClearSent(scope: string, snapshot: InkSnapshot, _pictures: It
     if (!sent.length || !key.startsWith(`${scope}|`)) continue;
     const current = store.get(key);
     if (!current) continue;
-    const keep = current.filter(item => !sent.includes(item));
+    const sentKeys = sent.map(item => JSON.stringify(item));
+    const keep: InkItem[] = [];
+    for (const item of current) {
+      const at = sentKeys.indexOf(JSON.stringify(item));
+      if (at >= 0) sentKeys.splice(at, 1); else keep.push(item);
+    }
     if (keep.length === current.length) continue;
     put(key, keep);
     channel?.postMessage({ type:'set', key, items:keep });

@@ -532,6 +532,11 @@ test('after sending, all ink included in the message is cleared, and ink drawn w
   inkClearSent(scope, taken);
   expect(inkGet(scope, file, 'render')).toEqual([later]);
   expect(inkGet(scope, chat, 'render')).toEqual([]);
+  // 別の文書（プレビューの窓・右パネル）から写し合った写しでも、中身が同じ物は消える
+  inkSet(scope, file, 'render', [rect]);
+  const copied = new Map([...inkSnapshot(scope)].map(([key, items]) => [key, JSON.parse(JSON.stringify(items))]));
+  inkClearSent(scope, copied);
+  expect(inkGet(scope, file, 'render')).toEqual([]);
 });
 
 test('the same file with / or \\ separators shares its comments between the modal and the right panel', async () => {

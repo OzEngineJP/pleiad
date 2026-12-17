@@ -14,7 +14,7 @@ export default async function previewWindowBridge({ browser, check }) {
   const work = path.join(scratch, 'work');
   await fs.mkdir(work, { recursive: true });
   await fs.writeFile(path.join(work, 'note.md'), '# メモ\n\n本文\n');
-  // パスのある画像（書き込みは送る文に添えないので、送っても下書きのまま残る）
+  // パスのある画像（書き込みは送る文と PNG に入り、送ったら消える）
   await fs.writeFile(path.join(work, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAFklEQVR4nGP8z8Dwn4GBgYmBgYGBAQAqBAIB5f0z1wAAAABJRU5ErkJggg==', 'base64'));
   const now = Date.now();
   writeSessions(dataDir, {
@@ -236,7 +236,7 @@ export default async function previewWindowBridge({ browser, check }) {
     });
     check('when the tray is no longer shown, the tab of that conversation disables the comment tool again', await waitDisabled(two, true));
     await page.locator('.pw-tab[data-id="s-one"]').click();
-    // ---- パスのある画像に描いた書き込みは、送っても消さない（送る文にも添付にも入らないので、送ったら消すのは送った分だけ） ----
+    // ---- パスのある画像に描いた書き込みは、送るときに文と PNG に入り、送ったら消す。送っている途中に描いた線は残す ----
     await page.evaluate(u => globalThis.__handlers.addTab({ tab: { id: 'img', kind: 'frame', url: u, title: 'shot.png', sessionId: 's1' }, state: null, index: null, activate: true }),
       `${origin}/_pleiad/s/s1/file?path=shot.png`);
     const image = await frameOf('shot.png');
@@ -245,17 +245,42 @@ export default async function previewWindowBridge({ browser, check }) {
     await image.locator('.pv-tools button[aria-label="えんぴつ"]').click();
     const stageBox = await image.locator('.pv-stage').boundingBox();
     const cx = stageBox.x + stageBox.width / 2, cy = stageBox.y + stageBox.height / 2;
-    await page.mouse.move(cx - 20, cy - 10); await page.mouse.down();
-    await page.mouse.move(cx + 20, cy + 10, { steps: 4 }); await page.mouse.up();
+    const draw = async (dx, dy) => {
+      await page.mouse.move(cx + dx - 20, cy + dy - 10); await page.mouse.down();
+      await page.mouse.move(cx + dx + 20, cy + dy + 10, { steps: 4 }); await page.mouse.up();
+    };
+    await draw(0, 0);
     await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1);
     check('drawing on an image in the window enables the eye toggle',
       !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
+    // 送る PNG の書き出しを遅らせ、送っている途中にもう 1 本描けるようにする（送る写しは押した時に撮ってある）
+    await image.evaluate(() => {
+      const original = OffscreenCanvas.prototype.convertToBlob;
+      globalThis.__shotStarted = false;
+      OffscreenCanvas.prototype.convertToBlob = async function (...args) {
+        globalThis.__shotStarted = true;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        return original.apply(this, args);
+      };
+    });
     await main.locator('#prompt').fill('見て');
     await main.locator('#send').click();
-    await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
+    await image.waitForFunction(() => globalThis.__shotStarted === true, null, { timeout: 8000 });
+    await draw(40, 30);
+    await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 2);
+    // 送れたら、送った線（1 本目）は消え、送っている途中に描いた線（2 本目）だけが束とプレビューに残る
+    await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1, null, { timeout: 15000 });
+    await main.waitForFunction(() => document.querySelectorAll('#commentTray .pv-c-row').length === 1
+      && document.querySelectorAll('#commentTray .pv-c-row.ink').length === 1, null, { timeout: 8000 });
     await one.waitForFunction(() => !document.querySelector('.pv-clist-btn .n')?.textContent);
-    check('sending from the main screen clears the comments in both the tray and the window', true);
-    check('sending keeps the ink drawn on a file with a path and the eye toggle still works',
+    check('sending from the main screen clears the comment in the tray and the window', true);
+    const sent = await main.evaluate(() => [...document.querySelectorAll('#log .m.user .body')].map(b => b.dataset.raw ?? '').find(raw => raw.includes('書き込み 1')));
+    check('the ink on a file with a path is sent in the text with its position and as an attached PNG',
+      Boolean(sent) && sent.includes('[コメント 1 件・書き込み 1 件]')
+      && sent.includes('- 書き込み 1（') && sent.includes('shot.png') && sent.includes('・線・')
+      && sent.includes('[添付] ') && sent.includes('shot-コメント.png'),
+      sent);
+    check('sending removes the sent ink and keeps the ink drawn while sending',
       await image.evaluate(() => document.querySelectorAll('.pv-ink .it').length) === 1
       && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
     await image.locator('.pv-vis').click();
