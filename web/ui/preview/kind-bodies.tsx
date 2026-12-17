@@ -169,6 +169,8 @@ function DiffSides({ left, right }: { left?: DiffRow; right?: DiffRow }) {
 
 // ---------- Mermaid の図 ----------
 export type MermaidResult = { svg: string; width: number; height: number } | { reason: string };
+/** 図を描き始めてから原文を出すまでの待ち。すぐ描ける図で原文を一瞬見せてちらつかせない（web/ui/channels/SendingRow.tsx の SENDING_ROW_DELAY と同じ 400ms） */
+export const MERMAID_SOURCE_DELAY_MS = 400;
 
 function mermaidWords(reason: string) {
   if (reason === 'invalid') return t('timeline.md.mermaid.invalid');
@@ -178,14 +180,19 @@ function mermaidWords(reason: string) {
 
 export function MermaidBody({ file, host, onReady, onNote, picture, fallback }: WithFallback) {
   const [result, setResult] = useState<MermaidResult>();
+  // 描き始めてから MERMAID_SOURCE_DELAY_MS たっても描き終わらないときだけ原文を出す
+  const [slow, setSlow] = useState(false);
   const image = useRef<HTMLImageElement>(null);
   useEffect(() => {
     let active = true;
     setResult(undefined);
+    setSlow(false);
     const run = host.mermaid?.(file.text ?? '');
     if (!run) { setResult({ reason: 'unavailable' }); return; }
-    run.then(value => { if (active) setResult(value); }, () => { if (active) setResult({ reason: 'unavailable' }); });
-    return () => { active = false; };
+    const timer = setTimeout(() => { if (active) setSlow(true); }, MERMAID_SOURCE_DELAY_MS);
+    run.then(value => { if (active) { clearTimeout(timer); setResult(value); } },
+      () => { if (active) { clearTimeout(timer); setResult({ reason: 'unavailable' }); } });
+    return () => { active = false; clearTimeout(timer); };
   }, [file.text, host]);
   const picked = result && 'svg' in result ? result : undefined;
   const reason = result && 'reason' in result ? result.reason : undefined;
@@ -199,8 +206,8 @@ export function MermaidBody({ file, host, onReady, onNote, picture, fallback }: 
     picture.current = async () => image.current ? { source: image.current, crop: { x: 0, y: 0, w: picked.width, h: picked.height } } : undefined;
     return () => { picture.current = undefined; };
   }, [picked, picture]);
-  // 描き終わるまで（最大 20 秒）は原文を見せ、描けたら図に替える。描けないと分かったときもそのまま原文
-  if (!picked) return <div className="doc-code">{fallback}</div>;
+  // すぐ描ける図では何も出さずに図へ替える。待ちが長引いたとき（最大 20 秒）と描けないと分かったときは原文を見せる
+  if (!picked) return reason || slow || !host.mermaid ? <div className="doc-code">{fallback}</div> : null;
   const { src, width, height } = mermaidImage(picked);
   return <img ref={image} className="pv-img" alt={file.name} src={src} draggable={false} style={{ width, height }}
     onLoad={() => onReady()} onError={() => setResult({ reason: 'unavailable' })} />;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { parseDiff } from '../../web/ui/preview/kind-bodies';
+import { MERMAID_SOURCE_DELAY_MS, parseDiff } from '../../web/ui/preview/kind-bodies';
 import { kindOf } from '../../web/ui/preview/kinds';
 import { Preview, type PreviewFile } from '../../web/ui/preview/Preview';
 
@@ -118,18 +118,41 @@ test('Mermaid is drawn by the host, and falls back to the source when the host c
   expect(screen.getByText('graph TD; A-->B')).toBeTruthy();
 });
 
-test('Mermaid shows the source while the diagram is being drawn, then replaces it', async () => {
+test('Mermaid draws quickly without ever showing the source first', async () => {
   let finish!: (value: { svg: string; width: number; height: number }) => void;
   const mermaid = vi.fn(() => new Promise<{ svg: string; width: number; height: number }>(resolve => { finish = resolve; }));
   const file = text('flow.mmd', 'mermaid', 'graph TD; A-->B');
   render(<Preview file={file} where="panel" scope="s1" host={{ mermaid }} />);
   expect(mermaid).toHaveBeenCalledWith('graph TD; A-->B');
-  // 描き終わる前から原文が見えている（待ちの間の空欄を作らない）
+  // すぐ描ける図では、待ちの間に原文を出さない（一瞬のちらつきを作らない）
+  expect(document.querySelector('.doc-code')).toBeNull();
   expect(screen.queryByRole('img', { name:'flow.mmd' })).toBeNull();
-  expect(document.querySelector('.doc-code .source')?.textContent).toContain('graph TD; A-->B');
   await act(async () => { finish({ svg:'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', width:10, height:10 }); });
   expect(screen.getByRole('img', { name:'flow.mmd' })).toBeTruthy();
   expect(document.querySelector('.doc-code')).toBeNull();
+});
+
+test('Mermaid shows the source after the delay when drawing is slow, then replaces it with the diagram', async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (value: { svg: string; width: number; height: number }) => void;
+    const mermaid = vi.fn(() => new Promise<{ svg: string; width: number; height: number }>(resolve => { finish = resolve; }));
+    const file = text('flow.mmd', 'mermaid', 'graph TD; A-->B');
+    render(<Preview file={file} where="panel" scope="s1" host={{ mermaid }} />);
+    expect(document.querySelector('.doc-code')).toBeNull();
+    // 決めた時間の手前までは何も出さない
+    await act(async () => { vi.advanceTimersByTime(MERMAID_SOURCE_DELAY_MS - 1); });
+    expect(document.querySelector('.doc-code')).toBeNull();
+    // 決めた時間を過ぎたら原文を出し、描けたら図に替える
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(document.querySelector('.doc-code .source')?.textContent).toContain('graph TD; A-->B');
+    expect(screen.queryByRole('img', { name:'flow.mmd' })).toBeNull();
+    await act(async () => { finish({ svg:'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', width:10, height:10 }); });
+    expect(screen.getByRole('img', { name:'flow.mmd' })).toBeTruthy();
+    expect(document.querySelector('.doc-code')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('Mermaid falls back to the source at once where no host can draw', async () => {
@@ -141,10 +164,10 @@ test('Mermaid falls back to the source at once where no host can draw', async ()
   expect(screen.queryByRole('img', { name:'flow.mmd' })).toBeNull();
   expect(screen.getByText('timeline.md.mermaid.unavailable')).toBeTruthy();
   cleanup();
-  // 単独のタブのホスト（親が無い）はすぐ unavailable を返す。その場合も最初の描画から原文
+  // 単独のタブのホスト（親が無い）はすぐ unavailable を返す。待ちの時間を待たずに原文を出す
   render(<Preview file={file} where="panel" scope="s1" host={{ mermaid: () => Promise.resolve({ reason:'unavailable' }) }} />);
-  expect(document.querySelector('.doc-code .source')?.textContent).toContain('graph TD; A-->B');
   await act(async () => {});
+  expect(document.querySelector('.doc-code .source')?.textContent).toContain('graph TD; A-->B');
   expect(screen.queryByRole('img', { name:'flow.mmd' })).toBeNull();
   expect(screen.getByText('timeline.md.mermaid.unavailable')).toBeTruthy();
 });
