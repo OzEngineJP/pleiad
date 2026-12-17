@@ -14,7 +14,7 @@ import { CODE_PAD, commentBox, CommentList, CommentMarks, lineAt, LINE_H, lineSt
   type CommentBox, type CommentFrame, type CommentRow, type Ghost, type InkRow } from './CommentLayer';
 import { COMMENT_MAX, commentFocusTake, commentsGet, commentsWatch, commentUpdate, type PvComment } from './comments';
 import { commentMark, inkKey, inkMark, useEdits, type Step } from './edits';
-import { SelBar } from './EditParts';
+import { SelBar, selGap } from './EditParts';
 import { Head, viewLabel, type PreviewWindow, type Tool, type ZoomAction } from './Head';
 import { PvIcon } from './icons';
 import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
@@ -1052,8 +1052,8 @@ function Ink({ items, live, selected, tool, offs, motion, ghost, z, labels, onFo
   const box = selected !== undefined && items[selected] ? inkBox(items[selected]) : undefined;
   const item = selected !== undefined ? items[selected] : undefined;
   const ghostBox = ghost !== undefined && ghost !== selected && items[ghost] && !offs.has(inkKey(items[ghost])) ? inkBox(items[ghost]) : undefined;
-  // 一覧の行に載せたときの影は、縮めて見ていても四角の線に重ならないよう、画面で 4px 以上離す
-  const gap = Math.max(4, 4 / z);
+  // 選択の枠・一覧の行に載せたときの枠は、縮めて見ていても四角の線に重ならないよう画面で 4px 以上離す（角の取っ手も画面で 8px 以上）
+  const gap = selGap(z);
   return <svg className="pv-ink">
     {items.map((value, index) => {
       const off = offs.has(inkKey(value)), mark = inkMark(value);
@@ -1071,10 +1071,10 @@ function Ink({ items, live, selected, tool, offs, motion, ghost, z, labels, onFo
     {ghostBox && <rect className="selbox ghost" aria-hidden="true" x={ghostBox.x - gap} y={ghostBox.y - gap}
       width={ghostBox.w + gap * 2} height={ghostBox.h + gap * 2} />}
     {box && tool === 'select' && <>
-      <rect className="selbox" aria-hidden="true" x={box.x - 4} y={box.y - 4} width={box.w + 8} height={box.h + 8} />
+      <rect className="selbox" aria-hidden="true" x={box.x - gap} y={box.y - gap} width={box.w + gap * 2} height={box.h + gap * 2} />
       {item?.t === 'rect' && (['nw', 'ne', 'sw', 'se'] as const).map(corner => <rect key={corner} className={`hd hd-${corner}`} aria-hidden="true"
-        data-corner={corner} x={(corner.includes('w') ? box.x : box.x + box.w) - 4} y={(corner.includes('n') ? box.y : box.y + box.h) - 4}
-        width={8} height={8} />)}
+        data-corner={corner} x={(corner.includes('w') ? box.x : box.x + box.w) - gap} y={(corner.includes('n') ? box.y : box.y + box.h) - gap}
+        width={gap * 2} height={gap * 2} />)}
     </>}
   </svg>;
 }

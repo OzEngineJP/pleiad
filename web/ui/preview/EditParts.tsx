@@ -17,6 +17,8 @@ const BAR_EDGE = 6;
 const BAR_SIDE = 30;
 
 export const deleteKey = (mac: boolean) => mac ? '⌫' : 'Delete';
+/** 選択の枠と書き込みの間（doc の px）。縮めて見ていても四角の線に重ならないよう、画面で SEL_PAD 以上にする */
+export const selGap = (z: number) => Math.max(SEL_PAD, SEL_PAD / z);
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
 /**
@@ -29,8 +31,9 @@ export function SelBar({ item, view, phone, mac, onRemove }: {
   const box = inkBox(item);
   const { z, px, py, W } = view;
   const sx = Math.max(BAR_SIDE, Math.min(W - BAR_SIDE, px + (box.x + box.w / 2) * z));
-  const below = py + (box.y - SEL_PAD) * z - BAR_GAP - (phone ? BAR_H_PHONE : BAR_H) < BAR_EDGE;
-  const top = below ? `calc(${box.y + box.h + SEL_PAD}px + ${BAR_GAP}px / var(--z))` : `calc(${box.y - SEL_PAD}px - ${BAR_GAP}px / var(--z))`;
+  const gap = selGap(z);
+  const below = py + (box.y - gap) * z - BAR_GAP - (phone ? BAR_H_PHONE : BAR_H) < BAR_EDGE;
+  const top = below ? `calc(${box.y + box.h + gap}px + ${BAR_GAP}px / var(--z))` : `calc(${box.y - gap}px - ${BAR_GAP}px / var(--z))`;
   const label = t('preview.edit.delete');
   return <div className={`pv-selbar${below ? ' below' : ''}`} role="toolbar" aria-label={item.t === 'rect' ? t('preview.tool.rect') : t('preview.edit.line')}
     style={{ left:(sx - px) / z, top }} onPointerDown={stop as (event: ReactPointerEvent) => void} onDoubleClick={stop}>
