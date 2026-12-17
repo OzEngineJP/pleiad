@@ -61,6 +61,7 @@ export function createFeed(host) {
     id: null, hostId: null, channel: null, posts: [], index: new Map(), summaries: {}, threads: {}, nextBefore: null,
     bots: new Map(), loadingOlder: null, seq: 0, readSent: 0, ready: false,
     postsRead: false,   // 投稿の本文（channels.read）を読んだか。ボードを見ている間は読まない（カードは rows の要約から）
+    boardRowsRead: false,
     rows: new Map(),   // スレッドの目次（channels.threads の行。本文は持たない）: 未読・状態・作業場所。チャンネルだけ
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
     people: PEOPLE_OFF,   // チャンネルの人（channels.people。組織のチャンネルで、同意した PC・クラウドのときだけ。web/channels/channel-people.mjs）
@@ -449,6 +450,7 @@ export function createFeed(host) {
     S.loadingOlder = null;
     S.ready = false;
     S.postsRead = false;
+    S.boardRowsRead = false;
     S.queue = [];
     S.people = PEOPLE_OFF;
     S.personOf = null;
@@ -738,6 +740,7 @@ export function createFeed(host) {
       const got = await host.invoke('channels.threads', { channelId: S.id, everyRoot: true,
         ...(cards ? { perChannel, offset } : { rootIds }) });
       if (seq !== S.seq || mine !== rowsSeq) return;
+      if (cards && !offset) S.boardRowsRead = true;
       const prev = S.rows;
       S.rows = new Map(cards && !offset ? [] : prev);
       for (const r of got?.threads ?? []) if (r.channelId === S.id) S.rows.set(r.threadId, r);
@@ -1368,6 +1371,7 @@ export function createFeed(host) {
     clearSendingRows();
     S.id = S.hostId = S.channel = S.viewThread = null;
     S.ready = false;
+    S.boardRowsRead = false;
     S.queue = [];
     hideFeed();
     composer.setDraftKey(null);
@@ -1514,11 +1518,11 @@ export function createFeed(host) {
         clearSendingRows();   // 前のチャンネルへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
         closeCompose({ refocus: false });
         pendingThreads = [];
-        S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; clearMarks(); paintHead();
+        S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; S.boardRowsRead = false; clearMarks(); paintHead();
       }
       else paintHead();   // 別の面（bot のページなど）へ移ると hide() が見出しを戻すので、同じチャンネルへ戻ったときも描き直す
       // ほかの窓でボードから投稿へ替えていたら、読んでいない投稿をここで読む
-      const done = same && !(view.postId && !S.index.has(view.postId)) ? Promise.resolve().then(() => { if (!boardOn() && !S.postsRead && !(view.threadId && narrow())) return readFeed(); if (!view.postId && !S.nextAfter) toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id, view.postId);
+      const done = same && !(view.postId && !S.index.has(view.postId)) ? Promise.resolve().then(() => { if (!boardOn() && !S.postsRead && !(view.threadId && narrow())) return readFeed(); if (boardOn() && !S.boardRowsRead && !(view.threadId && narrow())) void loadRows(); if (!view.postId && !S.nextAfter) toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id, view.postId);
       return done.then(() => {
         if (S.id === view.id && !root.hidden && !view.threadId && !boardOn()) composer.focus();
       });
@@ -1536,7 +1540,7 @@ export function createFeed(host) {
     /** 走っている・待っている会話の集合が動いた: 投稿の足元とボードの印を描き直す（変わったものだけ） */
     workChanged,
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
-    reconnected() { todo?.reconnected(); void composer.nextActions.load(); },
+    reconnected() { todo?.reconnected(); void composer.nextActions.load(); if (boardOn()) void loadRows(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
