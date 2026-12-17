@@ -102,7 +102,7 @@ function fakeApi({ mainSha = sha('d'), queueRuns = [], releaseRuns = [], jobs = 
       let runs = queueRuns;
       if (q.get('event')) runs = runs.filter((r) => r.event === q.get('event'));
       if (q.get('head_sha')) runs = runs.filter((r) => r.head_sha === q.get('head_sha'));
-      if (q.get('status')) runs = runs.filter((r) => r.conclusion === q.get('status'));
+      if (q.get('status')) runs = runs.filter((r) => r.status === q.get('status') || r.conclusion === q.get('status'));
       return { workflow_runs: [...runs].sort((a, b) => b.id - a.id) };
     }
     if (apiPath.startsWith(`repos/${REPO}/actions/workflows/evaluation-release.yml/runs?`)) {
@@ -190,6 +190,45 @@ export default async function (t) {
       && (await verifySha({ api: api.get, repo: REPO, sha: sha('9') })).ok === false);
     const syncVerify = await verifySha({ api: sync.get, repo: REPO, sha: sha('b') });
     t.ok('指定した版の確認も同期の api で取れる', syncVerify.ok === true && syncVerify.run.id === bFull.id);
+  }
+
+  // ---- 一覧に落ちた run・走っている run が混ざっても、成功した run を拾う（status の絞り込みは query に付けない）
+  {
+    const failedOnMain = qRun({ id: 2101, head_sha: sha('1'), conclusion: 'failure', created_at: iso(T0 + minutes(60)) });
+    const runningOnMain = qRun({ id: 2102, head_sha: sha('2'), status: 'in_progress', conclusion: null, created_at: iso(T0 + minutes(55)) });
+    const okRun = qRun({ id: 2103, head_sha: sha('3'), created_at: iso(T0 + minutes(50)) });
+    const jobs = new Map([
+      [failedOnMain.id, fullJobs(failedOnMain)],
+      [runningOnMain.id, fullJobs(runningOnMain).map((j) => ({ ...j, status: 'in_progress', conclusion: null }))],
+      [okRun.id, fullJobs(okRun)],
+    ]);
+    const compare = { [`${sha('1')}...${sha('3')}`]: 'ahead', [`${sha('2')}...${sha('3')}`]: 'ahead' };
+    const api = fakeApi({ mainSha: sha('3'), queueRuns: [failedOnMain, runningOnMain, okRun], jobs, compare });
+    t.ok('走っている・落ちた run が新しい順に混ざっていても、成功した run を拾う',
+      (await latestVerified({ api: api.get, repo: REPO })) === sha('3'));
+    t.ok('MAX_JOB_LOOKUPS は成功した run だけで数え、落ちた・走っている run の jobs は引かない',
+      (await latestVerified({ api: api.get, repo: REPO, lookups: 1 })) === sha('3')
+      && !api.calls.some((c) => c.includes(`/actions/runs/${failedOnMain.id}/`) || c.includes(`/actions/runs/${runningOnMain.id}/`)));
+
+    // 同じ版に、落ちた run（新しい）と成功した run（古い）があるとき、落ちた run の head_sha を seen に入れて成功した run を飛ばさない
+    const dupFailed = qRun({ id: 2111, head_sha: sha('4'), conclusion: 'failure', created_at: iso(T0 + minutes(60)) });
+    const dupOk = qRun({ id: 2112, head_sha: sha('4'), created_at: iso(T0 + minutes(50)) });
+    const dupJobs = new Map([[dupFailed.id, fullJobs(dupFailed)], [dupOk.id, fullJobs(dupOk)]]);
+    const dupApi = fakeApi({ mainSha: sha('4'), queueRuns: [dupFailed, dupOk], jobs: dupJobs });
+    t.ok('同じ版の落ちた run が先にあっても、あとにある成功した run を拾う',
+      (await latestVerified({ api: dupApi.get, repo: REPO })) === sha('4'));
+    t.ok('指定した版の確認も、同じ版に落ちた run・走っている run が混ざっていても成功した run を通す',
+      (await verifySha({ api: dupApi.get, repo: REPO, sha: sha('4') })).ok === true
+      && (await verifySha({ api: fakeApi({ mainSha: sha('3'), queueRuns: [failedOnMain, runningOnMain], jobs }).get, repo: REPO, sha: sha('1') })).ok === false
+      && (await verifySha({ api: fakeApi({ mainSha: sha('3'), queueRuns: [failedOnMain, runningOnMain], jobs }).get, repo: REPO, sha: sha('2') })).ok === false);
+
+    const qApi = fakeApi({ mainSha: sha('3'), queueRuns: [failedOnMain, runningOnMain, okRun], jobs, compare });
+    await latestVerified({ api: qApi.get, repo: REPO });
+    await verifySha({ api: qApi.get, repo: REPO, sha: sha('3') });
+    const runListCalls = qApi.calls.filter((c) => c.startsWith(`repos/${REPO}/actions/workflows/test.yml/runs?`));
+    t.ok('run の一覧の query に status の絞り込みを付けない（event と head_sha だけで取り、成功は run を見て自分で確かめる）',
+      runListCalls.length >= 2 && runListCalls.every((c) => !new URLSearchParams(c.split('?')[1]).has('status'))
+      && runListCalls.some((c) => new URLSearchParams(c.split('?')[1]).get('event') === 'merge_group'));
   }
 
   // ---- 自動の先行版の判定

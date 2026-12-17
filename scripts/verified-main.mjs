@@ -94,10 +94,13 @@ export async function isAncestorOf({ api, repo, sha, mainSha }) {
 export async function latestVerified({ api, repo, lookups = MAX_JOB_LOOKUPS }) {
   const mainSha = (await api(`repos/${repo}/branches/${BRANCH}`))?.commit?.sha;
   if (!SHA_RE.test(mainSha ?? '')) throw new Error('main の先端の commit を読めなかった');
-  const runs = newestFirst((await listRuns(api, repo, TEST_WORKFLOW_FILE, 'event=merge_group&status=success&per_page=50')).filter((run) => isQueueRun(run, repo)));
+  // runs 一覧の status での絞り込みは終わったばかりの run を遅れて反映するので付けない（event だけで取り、成功は run を見て自分で確かめる）
+  const runs = newestFirst((await listRuns(api, repo, TEST_WORKFLOW_FILE, 'event=merge_group&per_page=50')).filter((run) => isQueueRun(run, repo)));
   const seen = new Set();
   let checked = 0;
   for (const run of runs) {
+    // 走っている・落ちた run は先へ進む（jobs を引く回数に数えず、seen にも入れない。同じ sha の成功した run を飛ばさない）
+    if (run.status !== 'completed' || run.conclusion !== 'success') continue;
     if (seen.has(run.head_sha)) continue;
     seen.add(run.head_sha);
     let onMain = false;
@@ -112,10 +115,19 @@ export async function latestVerified({ api, repo, lookups = MAX_JOB_LOOKUPS }) {
 
 /** sha の全統合試験が緑か */
 export async function verifySha({ api, repo, sha }) {
-  const runs = (await listRuns(api, repo, TEST_WORKFLOW_FILE, `event=merge_group&head_sha=${sha}&status=success&per_page=100`))
+  // runs 一覧の status での絞り込みは終わったばかりの run を遅れて反映するので付けない（event と head_sha だけで取り、成功は run を見て自分で確かめる）
+  const runs = (await listRuns(api, repo, TEST_WORKFLOW_FILE, `event=merge_group&head_sha=${sha}&per_page=100`))
     .filter((run) => isQueueRun(run, repo) && run.head_sha === sha);
-  for (const run of runs) if (isVerifiedRun({ repo, run, jobs: await jobsOf(api, repo, run) })) return { ok: true, run };
-  return { ok: false, reason: runs.length ? `${sha.slice(0, 8)} の merge_group の run は成功したが全統合試験の job がそろって成功していない` : `${sha.slice(0, 8)} の merge queue の全統合試験（merge_group）の成功した run が無い` };
+  const green = runs.filter((run) => run.status === 'completed' && run.conclusion === 'success');
+  for (const run of green) if (isVerifiedRun({ repo, run, jobs: await jobsOf(api, repo, run) })) return { ok: true, run };
+  return {
+    ok: false,
+    reason: green.length
+      ? `${sha.slice(0, 8)} の merge_group の run は成功したが全統合試験の job がそろって成功していない`
+      : runs.length
+        ? `${sha.slice(0, 8)} の merge_group の run が成功していない`
+        : `${sha.slice(0, 8)} の merge queue の全統合試験（merge_group）の成功した run が無い`,
+  };
 }
 
 /** 自動で起こした先行版（GITHUB_TOKEN の dispatch）の、最新の run。無ければ null */
