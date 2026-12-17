@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { markdownContent, parseTable } from '../../file-preview-content.mjs';
+import { SOURCE_LINE_LIMIT, type markdownContent, type parseTable } from '../../file-preview-content.mjs';
 import { ToolIcon } from './ToolIcon';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
@@ -44,11 +44,11 @@ export type FilePreviewContentProps = {
 function Source({ text, line, onNote, pageLayout, translate: t }: { text: string; line?: number | null; onNote?: FilePreviewContentProps['onNote']; pageLayout?: boolean; translate: SideToolsTranslation }) {
   const lines = text.split(/\r?\n/);
   const selectedLine = pageLayout && line ? Math.max(1, Math.min(line, lines.length)) : line;
-  const start = Math.max(0, Math.min(lines.length - 5000, (selectedLine || 1) - 2500));
-  const end = Math.min(lines.length, start + 5000);
+  const start = Math.max(0, Math.min(lines.length - SOURCE_LINE_LIMIT, (selectedLine || 1) - 2500));
+  const end = Math.min(lines.length, start + SOURCE_LINE_LIMIT);
   const target = useRef<HTMLSpanElement>(null);
   const note = !pageLayout && line && line > lines.length ? t('filePreview.source.noLine', { line, total: lines.length })
-    : lines.length > 5000 ? t('filePreview.source.truncated', { start: start + 1, end, total: lines.length }) : '';
+    : lines.length > SOURCE_LINE_LIMIT ? t('filePreview.source.truncated', { start: start + 1, end, total: lines.length }) : '';
   useLayoutEffect(() => { onNote?.(note); }, [note, onNote]);
   useLayoutEffect(() => { target.current?.scrollIntoView?.({ block: 'center' }); }, [line, text]);
   return <pre className={pageLayout ? 'source' : 'file-preview-source'} role={pageLayout ? 'region' : undefined} aria-label={pageLayout ? t('pages:source') : undefined}>{lines.slice(start, end).map((value, index) => {

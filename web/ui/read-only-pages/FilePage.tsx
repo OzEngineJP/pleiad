@@ -67,9 +67,10 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
   const [split, setSplit] = useState(false);
   const preview = useMemo((): PreviewFile => {
     const found = kindOf(file.kind, file.name);
-    // 動画は元のファイルを読めるときだけ（大きすぎるものは見せられない知らせ）
-    const kind = found === 'video' && !file.downloadable ? 'none' : found;
-    const src = kind === 'video' ? pageUrl('api/raw', file.path) : image;
+    // 動画は元のファイルを範囲（Range）で読めるときだけ（api/file。古いホストは api/raw に戻す）
+    const playable = file.streamable || file.downloadable;
+    const kind = found === 'video' && !playable ? 'none' : found;
+    const src = kind === 'video' ? pageUrl(file.streamable ? 'api/file' : 'api/raw', file.path) : image;
     return {
       id:file.path, name:file.name, kind, path:file.path,
       meta:text('fetched', { time:date(file.fetchedAt), size:size(file.size) }),
@@ -84,7 +85,8 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
     html:({ onReady, onBar }) => <HtmlFrame file={file} onReady={onReady} onBar={onBar} />,
     readPdf,
     mermaid:hostMermaid,
-    download:file.downloadable ? pageUrl('api/raw', file.path, { download:'1' }) : undefined,
+    download:file.streamable && kindOf(file.kind, file.name) === 'video' ? pageUrl('api/file', file.path, { download:'1' })
+      : file.downloadable ? pageUrl('api/raw', file.path, { download:'1' }) : undefined,
     fileMenu:(x, y) => request('file-menu', { path:file.path, kind:'file', x, y }),
     ready:finish,
   }), [file, finish]);
