@@ -690,15 +690,37 @@ export function createPagesStore(base: WorkspaceClient) {
   async function restorePage(deletion: Deletion) {
     const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage',
       { deletionId: deletion.deletionId, ...(deletion.place && { place: deletion.place }) });
+    // 消している間に止まった共同編集の複製は、戻しても止まったままなので捨てる。開いているページは作り直す
+    const stopped = new Set<string>();
+    const reopen: string[] = [];
+    for (const pageId of deletion.pageIds) {
+      const entry = lives.get(pageId);
+      if (!entry?.page || entry.page.status().status !== 'blocked') continue;
+      clearTimeout(entry.commentTimer);
+      entry.commentTimer = undefined;
+      const page = entry.page;
+      entry.page = undefined;
+      entry.ready = false;
+      page.close();
+      stopped.add(pageId);
+      if (entry.refs > 0) reopen.push(pageId);
+      else {
+        clearTimeout(entry.closeTimer);
+        entry.closeTimer = undefined;
+        lives.delete(pageId);
+      }
+    }
     // 消えている間に付いた「開けません」は、戻したら外す（開いたままのページが、戻した後も古い失敗を出し続けないため）
-    const back = (record: Record<string, unknown>) => Object.fromEntries(Object.entries(record).filter(([pageId]) => !deletion.pageIds.includes(pageId)));
+    const back = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([pageId]) => !deletion.pageIds.includes(pageId))) as Record<string, T>;
     set(state => ({ trashed: Object.fromEntries(Object.entries(state.trashed).filter(([pageId, entry]) =>
       entry?.deletionId !== deletion.deletionId && !deletion.pageIds.includes(pageId))),
-      errors: back(state.errors) as State['errors'], final: back(state.final) as State['final'] }));
+      errors: back(state.errors), final: back(state.final),
+      ...(stopped.size ? { live: back(state.live), presence: back(state.presence), sync: back(state.sync) } : {}) }));
     await loadTree();
     // The block that the deletion took out of the parent's body is back
     await refreshBodies([restored.page?.parentId ?? deletion.parentId]);
     if (deletion.kind === 'row') refreshViews();
+    for (const pageId of reopen) void showPage(pageId);
     return restored.page;
   }
 

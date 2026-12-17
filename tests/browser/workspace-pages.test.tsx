@@ -182,6 +182,77 @@ test('a deleted open page stays on screen with no notice (its trash banner carri
   expect(store.getState().trashed.b).toBeUndefined();
 });
 
+test('restoring a deleted open page starts its live copy again and makes it editable', async () => {
+  const page = item('a', null, 0);
+  let pages = [page];
+  type Copy = { ready: Promise<void>; access: () => 'edit'; status: () => { status: string; dirty: boolean }; blocks: () => Block[];
+    refresh: () => Promise<void>; flush: () => Promise<void>; close: ReturnType<typeof vi.fn>; edit: ReturnType<typeof vi.fn>;
+    setCursor: ReturnType<typeof vi.fn>; presence: () => unknown[] };
+  const copies: { handlers: { onState?: (state: unknown) => void }; copy: Copy; state: string }[] = [];
+  const request = vi.fn(async (operation: string, input: { id?: string; ifRevision?: number; deletionId?: string } = {}) => {
+    if (operation === 'listPages') return pages;
+    if (operation === 'getPage') return { ...(pages.find(p => p.id === input.id) ?? page), revision: 1, blocks: [] };
+    if (operation === 'listComments') return [];
+    if (operation === 'deletePage') { pages = []; return { deleted: true, deletionId: 'del-1', pageIds: ['a'] }; }
+    if (operation === 'restorePage') { pages = [page]; return { restored: true, pageIds: ['a'], page }; }
+    throw new Error(`unexpected ${operation}`);
+  });
+  const live = { open: vi.fn((_meta: unknown, handlers: { onState?: (state: unknown) => void }) => {
+    const entry = { handlers, state: 'live', copy: undefined as unknown as Copy };
+    entry.copy = { ready: Promise.resolve(), access: () => 'edit', status: () => ({ status: entry.state, dirty: false }),
+      blocks: () => [], refresh: async () => {}, flush: async () => {}, close: vi.fn(), edit: vi.fn(), setCursor: vi.fn(), presence: () => [] };
+    copies.push(entry);
+    return entry.copy;
+  }) };
+  const store = createPagesStore({ request, live } as unknown as WorkspaceClient);
+  await store.loadTree();
+  await store.openPage('a');
+  await vi.waitFor(() => expect(store.getState().live.a).toBe('edit'));
+  const deletion = await store.deletePage('a', { keepOpen: 'a' });
+  // 消したページの共同編集は止まる（Plus の collab が NOT_FOUND で閉じる）
+  copies[0].state = 'blocked';
+  copies[0].handlers.onState?.({ status: 'blocked', code: 'NOT_FOUND', dirty: false });
+  expect(store.getState().live.a).toBe('read');
+  expect(store.getState().trashed.a?.deletionId).toBe('del-1');
+
+  await store.restorePage(deletion);
+  expect(store.getState().trashed.a).toBeUndefined();
+  await vi.waitFor(() => expect(live.open).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(store.getState().live.a).toBe('edit'));
+  expect(copies[0].copy.close).toHaveBeenCalled();
+  expect(store.getState().errors.a).toBeUndefined();
+  // 編集は新しい複製へ送られ、止まった古い複製には送らない
+  await store.edit('a', () => [{ type: 'insert', at: 0, block: { type: 'paragraph', attrs: { blockId: 'b1' }, content: [] } }]);
+  expect(copies[1].copy.edit).toHaveBeenCalledTimes(1);
+  expect(copies[0].copy.edit).not.toHaveBeenCalled();
+  store.closePage('a');
+});
+
+test('a page kept on this PC stays editable after it is deleted and restored while open', async () => {
+  const page = { ...item('pc-a', null, 0), place: 'pc' as const };
+  let pages = [page];
+  const request = vi.fn(async (operation: string, input: { id?: string; ifRevision?: number; deletionId?: string; place?: string } = {}) => {
+    if (operation === 'listPages') return input.place === 'pc' ? pages : [];
+    if (operation === 'defaultPlace') return { value: 'pc' };
+    if (operation === 'getPage') return { ...page, revision: 1, blocks: [] };
+    if (operation === 'deletePage') { pages = []; return { deleted: true, deletionId: 'del-1', pageIds: ['pc-a'] }; }
+    if (operation === 'restorePage') { pages = [page]; return { restored: true, pageIds: ['pc-a'], page }; }
+    throw new Error(`unexpected ${operation}`);
+  });
+  const live = { open: vi.fn() };
+  const store = createPagesStore({ request, places: true, live } as unknown as WorkspaceClient);
+  await store.loadTree();
+  await store.openPage('pc-a');
+  expect(live.open).not.toHaveBeenCalled();
+  expect(store.getState().live['pc-a']).toBeUndefined();
+  const deletion = await store.deletePage('pc-a', { keepOpen: 'pc-a' });
+  await store.restorePage(deletion);
+  expect(store.getState().trashed['pc-a']).toBeUndefined();
+  expect(store.getState().live['pc-a']).toBeUndefined();
+  expect(store.getState().errors['pc-a']).toBeUndefined();
+  expect(live.open).not.toHaveBeenCalled();
+});
+
 test('deleting a page that is not open leaves the screen alone and offers undo in a notice', async () => {
   const { request, store } = server();
   await store.loadTree();
