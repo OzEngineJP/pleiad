@@ -1,5 +1,5 @@
 ---
-title: "先行版は許可した人の手動か、main の全統合試験が緑の版から自動で出し、正式版は人が指示する"
+title: "先行版は許可した人の手動か、merge queue の全統合試験が緑の main の版から自動で出し、正式版は人が指示する"
 area: delivery
 paths:
   - releases/
@@ -9,12 +9,12 @@ enforced_by:
 
 ## 決定
 
-先行版（`X.Y.Z-beta.N`）は、`PLEIAD_RELEASE_ACTORS` の人が main で `Evaluation release` をタグなしで手動実行するか、`Main integration` が緑になった版を `github-actions[bot]` が `sha` に指定して起こしたときだけ作る。番号は git だけで決める（`scripts/release-beta-base.json` の起点の番号 + 起点のタグからの first-parent の commit 数）。正式版と α は人の指示でだけ出す。
+先行版（`X.Y.Z-beta.N`）は、`PLEIAD_RELEASE_ACTORS` の人の手動実行か、`Evaluation release gate` が merge queue の全統合試験で緑になった main の版を `github-actions[bot]` の `sha` 指定で起こしたときだけ作る。自動は最短 30 分おき（`PLEIAD_BETA_INTERVAL_MINUTES`、`PLEIAD_AUTO_BETA=off` で止める）。番号は git だけで決め、正式版と α は人の指示でだけ出す。
 
 ## 理由
 
-全統合試験を main の先端で先に流し、緑の版だけを配ると、公開のたびの試験待ちが無くなり、壊れた main も公開前に気づく。
+全統合試験を main に入る前の merge_group で流し、緑の版だけを main に入れて配ると、main が赤にならず公開の試験待ちも無くなる。落ちた PR はキューから外れる。
 
 ## 守り方
 
-公開には対象コミットでの全統合試験と集計の成功、検証済みコミットの一致が必要。自動の起動は、`plan` と `source` が `Main integration` の成功した実行（main・同じリポジトリ・`verified` job の成功）を確かめ、緑の印が無い版は止める。bot の枝は緑の main の版しか公開できず、許可の一覧を弱めない。止めるのは `PLEIAD_AUTO_BETA=off`。タグは重複と公開済みの版を確認し、より新しい版だけ App で作る。正式版は人が `scripts/release-bump.mjs --stable` で出す。
+公開には対象コミットの全統合試験と集計の成功、検証済みコミットの一致が要る。自動の起動は `plan` と `source` が merge_group の成功した test.yml の実行（全統合試験の job と test-summary の成功）を確かめ、緑の印が無い版は止める。止めるのは `PLEIAD_AUTO_BETA=off`。タグは重複と公開済みの版を確認し、より新しい版だけ App で作る。正式版は人が `scripts/release-bump.mjs --stable` で出す。

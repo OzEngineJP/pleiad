@@ -1,10 +1,10 @@
-# Evaluation release と Main integration（main に入った後の全統合試験）の終了を受け、GitHub の hosted runner を取得できなかった job だけの失敗を自動でやり直す。
+# Evaluation release の終了を受け、GitHub の hosted runner を取得できなかった job だけの失敗を自動でやり直す。
 # 試験・署名・公証などの本物の失敗ではやり直さない（scripts/retry-runner-capacity.mjs）。
 # 起こし方は 2 つ。
 #   1. workflow_run … 人が起こした run の終了で起きる。
 #   2. workflow_dispatch … GITHUB_TOKEN（github-actions[bot]）の dispatch で始まった run は、終わっても workflow_run を起こさない
-#      （Main integration の start-beta が起こす Evaluation release と、gate が起こす Main integration はこれ）。
-#      そのため両方の workflow の最後の job（retry）が、失敗・取り消しのある run だけこの workflow を run_id・run_attempt 付きで起こす。
+#      （Evaluation release gate が起こす Evaluation release はこれ）。
+#      そのため Evaluation release の最後の job（retry）が、失敗・取り消しのある run だけこの workflow を run_id・run_attempt 付きで起こす。
 #      run はまだ走っているので、この workflow が completed になるまで待ってから判定する。
 # どちらも既定ブランチ側のワークフローとして動く。配布対象の commit のコードは実行しない。
 # GITHUB_TOKEN でやり直すと triggering_actor は github-actions[bot] になるが、GitHub Actions の再実行は
@@ -14,12 +14,12 @@ name: evaluation-release-retry
 
 on:
   workflow_run:
-    workflows: ['Evaluation release', 'Main integration']
+    workflows: ['Evaluation release']
     types: [completed]
   workflow_dispatch:
     inputs:
       run_id:
-        description: The Evaluation release or Main integration run to inspect. Set by the run's last job
+        description: The Evaluation release run to inspect. Set by the run's last job
         required: true
         type: string
       run_attempt:
