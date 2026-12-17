@@ -12,10 +12,10 @@ export const title = 'Plus のブラウザー版: 起動で新しい会話を作
 
 const OWN = 'ownhostownhostownhoqgp5zic';
 
-async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = OWN, listed = false, channels = false, deleted = null, duringWait }) {
-  const calls = { select: [], startNew: 0 };
+async function boot({ openNewest, rows, initialAddress = null, current = null, hostId = OWN, listed = false, channels = false, deleted = null, duringWait, routeArea = null }) {
+  const calls = { select: [], startNew: 0, earlyFrame: 0 };
   await restoreConversationAtStartup({
-    wanted: null, initialRoute: initialAddress ? { area: 'chats' } : null, initialAddress,
+    wanted: null, initialRoute: routeArea ? { area: routeArea } : initialAddress ? { area: 'chats' } : null, initialAddress,
     currentId: () => current, currentHostId: () => hostId, sessions: () => rows, listReady: () => listed,
     openGate: { checkpoint: () => ({ stale: () => false }) },
     isDelegated: async () => false, onFirstList: () => {}, refreshList: async () => { rows = rows.filter(row => row.id !== deleted); }, loadThreadIndex: () => {},
@@ -26,7 +26,8 @@ async function boot({ openNewest, rows, initialAddress = null, current = null, h
     newest: (listed = rows) => listed[0] ?? null,
     select: async (id, options) => { calls.select.push(id); calls.options = options; current = id; },
     startNew: async options => { calls.startNew++; calls.lazy = options.lazy; current = 'new'; },
-    openNotification: async () => {}, historyFailed: () => current === deleted, disconnected: () => 'disconnected', startFrame: () => {},
+    openNotification: async () => {}, historyFailed: () => current === deleted, disconnected: () => 'disconnected',
+    startFrame: options => { if (!options?.nativeAlreadyRestored) calls.earlyFrame++; },
   });
   return calls;
 }
@@ -87,6 +88,11 @@ export default async function (t) {
     t.ok('デスクトップでは従来どおり作成する', desktop.lazy === false);
     const chosen = await boot({ openNewest: false, rows, duringWait: async () => 'older' });
     t.ok('起動でワークスペースを待つ間に選んだ会話を、新しい欄で上書きしない', chosen.startNew === 0);
+    for (const openNewest of [true, false]) {
+      const screen = await boot({ openNewest, rows, routeArea: 'pages' });
+      t.ok(`${openNewest ? 'Plus・スマホ' : 'PC'}で起動の住所が Pages など会話・チャンネル以外の画面を指すとき、前回の会話の復元で上書きせず、すぐ画面を始める`,
+        screen.select.length === 0 && screen.startNew === 0 && screen.earlyFrame === 1);
+    }
   }
 
   // ---- worktree の確かめ

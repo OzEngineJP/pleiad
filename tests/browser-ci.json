@@ -95,6 +95,7 @@
   "motion-switch.mjs": {"seconds": 5, "suite": "motion-switch-browser", "env": {"B1_BROWSER_TEST": "1"}},
   "notification-inbox.cjs": {"seconds": 18, "unsent": true},
   "page-scroll-chase-input.mjs": 11,
+  "pages-link-new-tab.mjs": 12,
   "pages.cjs": {"seconds": 60, "suite": "pages-routes", "env": {"BROWSER_PAGES_TEST": "1"}},
   "pleiad-agent-picker.cjs": {"seconds": 4, "node": true},
   "plus-avatar.mjs": 9,
