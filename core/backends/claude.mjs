@@ -16,7 +16,7 @@ import { claudeUsageAuthFailure, readClaudeAccountsUsage } from './claude-usage.
 import { claudeCompatEnv, writeClaudeFlagSettings, adoptClaudeFlagSettings, redactSecret } from '../compat-endpoints.mjs';
 import { writeClaudeEnvFile, adoptClaudeEnvFile } from '../claude-env-file.mjs';
 import { writeClaudeMcpFile, adoptClaudeMcpFile } from '../claude-mcp-file.mjs';
-import { claudeExecutable, inspectClaudeCli, probeClaudeExecutable, cliSelectionOf, compareCliVersions, sameExecutablePath } from '../cli-installation.mjs';
+import { claudeExecutable, inspectCliSelection, probeCliExecutable } from '../cli-installation.mjs';
 import { waitConnectorsSettled } from '../context-claude-extras.mjs';
 import { AUTO_COMPACT_WINDOW_ENV } from '../compaction-settings.mjs';
 import { claudeContextOptions, claudeQueryExtraArgs, unexpectedNativeMcp } from './context-options.mjs';
@@ -140,8 +140,6 @@ const PROVIDER_ENV = ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_C
 // アカウントごとに一覧・再試行待ち・手元の答え・世代を分ける（別のアカウントの一覧を混ぜない）。
 // キーは `'login'` または `'account:<id>'`（トークンそのものはキーにしない）
 const states = new Map();
-// 走っている Claude のターンが使っている実行ファイル（設定画面の「動いている版」と、モデル拒否後の切り替え判定に使う）
-const runningExecutables = new Map();
 const accountScopeKey = (account) => {
   const id = typeof account === "string" ? account : account?.id;
   // 登録したアカウントは、コネクターのオン・オフに関係なく専用フォルダのログインで一覧を引く。一覧はオン・オフで変わらないので分けない
@@ -1168,14 +1166,6 @@ export const backend = {
     const finished = Boolean(adopt) && adopt.source.state.alive === false;
     let executable = null;
     try { executable = sdk.executable(); } catch { /* 入っていない。下の query が伝える */ }
-    let executableSelection = null;
-    try { executableSelection = cliSelectionOf('claude'); } catch { /* 記録が無ければ自動の判定は付けない */ }
-    const runningExecutable = executable ? {
-      path: executable,
-      version: executableSelection?.path && sameExecutablePath(executableSelection.path, executable) ? executableSelection.version ?? null : null,
-      automatic: Boolean(executableSelection?.path && sameExecutablePath(executableSelection.path, executable) && executableSelection.automatic === true),
-    } : null;
-    const runningKey = {};
     let held = adopt ? (finished ? null : createHeldCli({ mode: 'adopt', source: adopt.source, from: acked + 1 }))
       : await heldPlan({ dataDir: store.dataDir, executable, compact: Boolean(compact) })
         .then(plan => plan && createHeldCli({ mode: 'spawn', client: plan.client, onSpawn: () => bindHolder() }));
@@ -1378,8 +1368,6 @@ export const backend = {
     let authFailed = null;
     // 選んだモデルを API が断った（404）印（normalize の modelRejected）。失敗の turnResult に kind: 'model' と pristine を付ける
     let modelRejected = null;
-    // モデルを断られて新しい実行ファイルへ切り替えるときに、後片付けの後で 1 回だけやり直すための控え
-    let retryFailure = null;
     let produced = false;
     // CLI から最初のメッセージが届いたか。巻き戻しを伴うターンが、これより前に失敗したら（catch の rewindRejected）
     let sawMessage = false;
@@ -1604,7 +1592,6 @@ export const backend = {
 
     let sawExit = false;
     try {
-      if (runningExecutable) runningExecutables.set(runningKey, runningExecutable);
       if (contextRuntime) {
         await q.initializationResult();
         const docInst = contextRuntime.docs?.instruction;
@@ -1661,8 +1648,7 @@ export const backend = {
       }
       else if (modelRejected) {
         const message = hide(modelRejected.message ?? 'model_not_found');
-        if (turnArgs.switchExecutable && !adopt && turnArgs.claudeModelRetried !== true) retryFailure = { message, pristine: !produced };
-        else emit({ type: 'turnResult', outcome: 'error', error: message, kind: 'model', pristine: !produced });
+        emit({ type: 'turnResult', outcome: 'error', error: message, kind: 'model', pristine: !produced });
       }
       else if (heldResult) emit(heldResult);
     } catch (err) {
@@ -1698,14 +1684,9 @@ export const backend = {
       const modelFailed = !auth && (modelRejected || isClaudeModelError(err?.message ?? err));
       const thrown = ownDirKeychain || (endpoint && errOut?.message && message !== errOut.message) ? Object.assign(new Error(message), connectorsError ? { connectorsError } : {}) : errOut;
       if (missingResume && thrown && typeof thrown === 'object') thrown.nativeUnusable = true;
-      if (modelFailed && !missingResume && turnArgs.switchExecutable && !adopt && turnArgs.claudeModelRetried !== true) {
-        retryFailure = { message, pristine: !produced, thrown, undelivered: !(promptSent && !missingResume) };
-      } else {
-        if (!missingResume) emit({ type: "turnResult", outcome: "error", error: message, ...(auth ? { kind: 'auth', pristine: !produced, ...(connectorsError ? { connectorsError } : {}) } : modelFailed ? { kind: 'model', pristine: !produced } : {}) });
-        throw promptSent && !missingResume ? thrown : undelivered(thrown);
-      }
+      if (!missingResume) emit({ type: "turnResult", outcome: "error", error: message, ...(auth ? { kind: 'auth', pristine: !produced, ...(connectorsError ? { connectorsError } : {}) } : modelFailed ? { kind: 'model', pristine: !produced } : {}) });
+      throw promptSent && !missingResume ? thrown : undelivered(thrown);
     } finally {
-      runningExecutables.delete(runningKey);
       clearStopTimer();
       await flag?.dispose(); await envFile?.dispose(); await mcpFile?.dispose();
       signal?.signal?.removeEventListener?.("abort", stopTurn);
@@ -1720,21 +1701,6 @@ export const backend = {
     }
 
     const compactionFailureReason = compactDiagnostic?.reason();
-    if (retryFailure) {
-      // モデルを断られた: 自動で選ばれる実行ファイルが新しければ、server の保留の流れで切り替え、済んだときだけ 1 回やり直す
-      let switched = false;
-      if (turnArgs.switchExecutable && !adopt) {
-        const state = await backend.cliSelection.updateCheck({ log: () => {}, rows: runningExecutable ? [{ executable: runningExecutable }] : [] }).catch(() => null);
-        if (state?.updateAvailable) {
-          emit({ type: 'activity', state: 'thinking', label: t('claude.errors.modelRetry') });
-          switched = await turnArgs.switchExecutable().catch(() => false) === true;
-        }
-      }
-      if (switched) return backend.runTurn({ ...turnArgs, sessionId: ctx.sessionId ?? sessionId, claudeModelRetried: true }, adopt);
-      emit({ type: 'turnResult', outcome: 'error', error: retryFailure.message, kind: 'model', pristine: retryFailure.pristine });
-      if (retryFailure.thrown) throw retryFailure.undelivered ? undelivered(retryFailure.thrown) : retryFailure.thrown;
-      return { sessionId: ctx.sessionId, ...(compactionFailureReason ? { compactionFailureReason } : {}) };
-    }
     return { sessionId: ctx.sessionId, ...(compactionFailureReason ? { compactionFailureReason } : {}) };
   },
 
@@ -2046,42 +2012,8 @@ export const backend = {
 };
 
 // 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
-// prefKey は設定の一覧（core/ops/settings.mjs の claudeCliPath）が書く prefs のキー
-async function runningExecutableRows() {
-  return [...runningExecutables.values()].map((executable) => ({ executable }));
-}
-
-function executableStateOf(info, rows) {
-  const unknown = rows.some((row) => !row.executable);
-  const running = rows.map((row) => row.executable).filter(Boolean);
-  const automatic = info.automatic ?? null;
-  const updateAvailable = Boolean(automatic?.version && rows.length && rows.some((row) =>
-    !row.executable || (row.executable.automatic === true && row.executable.version && compareCliVersions(automatic.version, row.executable.version) > 0)));
-  return { running, unknown, updateAvailable, automatic, effective: info.effective ?? null };
-}
-
-async function claudeExecutableState(options = {}) {
-  const { info = inspectClaudeCli(options), rows = await runningExecutableRows() } = options;
-  return executableStateOf(info, rows);
-}
-
-/** ターンを始める前・モデルを断られた後の安い判定。自動で選んだ実行ファイルで走っているターンが無ければ探索しない */
-async function claudeExecutableUpdateCheck(options = {}) {
-  const rows = options.rows ?? await runningExecutableRows();
-  if (!rows.some((row) => !row.executable || row.executable.automatic === true)) return { updateAvailable: false };
-  const state = await claudeExecutableState({ ...options, rows });
-  if (state.updateAvailable) invalidateCatalog();
-  return state;
-}
-
-async function claudeExecutableBusy() {
-  return runningExecutables.size > 0;
-}
-
-/**
- * 実行ファイルの切り替え。走っているターンが無いときだけ呼ぶ（Claude はターンごとに CLI を起こすので、止めておく共有プロセスは無い）。
- * モデル一覧の目印を引き直し、覚えた一覧を捨てて、次のターンから新しい実行ファイルを使う
- */
+// prefKey は設定の一覧（core/ops/settings.mjs の claudeCliPath）が書く prefs のキー。
+// Claude はターンごとに CLI を起こすので、走っている会話を待つ保留は持たない（deferSwitch: false）
 async function restartExecutable() {
   resetCliSignatureCache();
   invalidateCatalog();
@@ -2090,12 +2022,9 @@ async function restartExecutable() {
 backend.restartExecutable = restartExecutable;
 backend.cliSelection = {
   prefKey: 'claudeCliPath',
-  inspect: (options) => inspectClaudeCli(options),
-  probe: (file) => probeClaudeExecutable(file),
-  executableState: (options) => claudeExecutableState(options),
-  updateCheck: (options) => claudeExecutableUpdateCheck(options),
-  busy: () => claudeExecutableBusy(),
-  onExecutableStart() { return () => {}; },
+  deferSwitch: false,
+  inspect: (options) => inspectCliSelection('claude', options),
+  probe: (file) => probeCliExecutable('claude', file),
 };
 
 export { AUTO_ALLOW, HOST_TOOL_NAMES, MODES, MODELS };

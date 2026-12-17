@@ -56,7 +56,6 @@ export const COMMANDS = new Set([
   'resolveApiKeyGuide', // { keep: id|null } -> { merged }。移行の案内への答え（まとめる / このままにする）
   'providerUsage', // { backend } -> subscription quota + locally recorded usage（Claude はアカウントを登録していれば quota.accounts にアカウントごと）
   'cliSelectionStatus', 'cliSelectionProbe', 'cliSelectionSelect', 'cliSelectionSwitchNow', // エージェントの実行ファイルの選択（設定 › エージェント設定。backend を渡す）
-  'codexCliStatus', 'codexCliProbe', 'codexCliSelect', 'codexCliSwitchNow', // 前の版の画面が使う Codex の実行ファイルの選択（互換）
   // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダのログイン。core/claude-accounts.mjs）
   'claudeAccounts',      // {} -> { accounts: [{ id, name, usageLogin, usageExpired, connectors? }] }
   'saveClaudeAccount',   // { id, name } -> 名前の変更（追加は claudeLoginStart の name とログイン）
@@ -438,7 +437,6 @@ export const EVENTS = new Set([
   // ---- 上の一覧に載せ忘れていた種類（別のホストから届いたときの扱いは web/client-wire/remote-events.mjs が種類ごとに決める。足したら表にも足す）
   "chromeProfile",      // 会話の Chrome のプロフィールが変わった（sessionId つき）
   "cliSelection",       // エージェントの実行ファイルの選択の状態が変わった（backend つき、sessionId は null）
-  "codexCli",           // Codex CLI の取得の状態が変わった（sessionId は null。前の版の画面向け）
   "completionReady",    // 会話の完了の確認の準備ができた（sessionId つき）
   "contextRebuild",     // 文脈の組み直しの進み（sessionId つき）
   "contextUsage",       // 文脈の使用量の内訳（sessionId つき）

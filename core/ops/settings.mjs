@@ -305,7 +305,7 @@ export const settings = [
       const probe = await ctx.host?.cliSelectionProbe?.('codex');
       if (!probe) return { after: value.trim() };
       const probed = probe(value.trim());
-      if (!probed?.exists) throw invalid(ctx, `codexCliPath: ${value.trim()} does not exist`, t('codexCli.missing'));
+      if (!probed?.exists) throw invalid(ctx, `codexCliPath: ${value.trim()} does not exist`, t('cliSelection.missing'));
       return { after: probed.path ?? value.trim() };
     },
     write: (ctx, v) => ctx.writes.pref('codexCliPath', v) }),
@@ -318,7 +318,7 @@ export const settings = [
       const probe = await ctx.host?.cliSelectionProbe?.('claude');
       if (!probe) return { after: value.trim() };
       const probed = probe(value.trim());
-      if (!probed?.exists) throw invalid(ctx, `claudeCliPath: ${value.trim()} does not exist`, t('claudeCli.missing'));
+      if (!probed?.exists) throw invalid(ctx, `claudeCliPath: ${value.trim()} does not exist`, t('cliSelection.missing'));
       return { after: probed.path ?? value.trim() };
     },
     write: (ctx, v) => ctx.writes.pref('claudeCliPath', v) }),

@@ -88,11 +88,7 @@
     "cliSelectionStatus": "ui-internal",
     "cliSelectionProbe": "ui-internal",
     "cliSelectionSelect": "ui-internal",
-    "cliSelectionSwitchNow": "ui-internal",
-    "codexCliStatus": "ui-internal",
-    "codexCliProbe": "ui-internal",
-    "codexCliSelect": "ui-internal",
-    "codexCliSwitchNow": "ui-internal"
+    "cliSelectionSwitchNow": "ui-internal"
   },
   "todoMax": 0,
   "setPrefAllowed": 2

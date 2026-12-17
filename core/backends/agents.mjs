@@ -15,6 +15,8 @@ import path from 'node:path';
  *             installCommand は公式が 1 行で案内している入れ方（確かめたものだけ。画面の行に「コピー」付きで出す。無ければ null か書かない）。
  *             文字列か、サーバーの OS（process.platform）を受けて文字列か null を返す関数（OS ごとに公式のコマンドが違うため。null は「コマンドを出さない」）、
  *             installUrl は「インストール」の案内、searchDirs は PATH のほかに見る置き場（起動済みの Pleiad が PATH の変更を拾えないため）。
+ *             candidateDirs は PATH のほかに候補として探す置き場（{ source, dir } の一覧）、excludeCandidate は候補から外すパスの判定、
+ *             fallback は読める候補が無いときの戻り先（'find-executable' は findExecutable、'first-candidate' は候補の最初のもの）。
  *             null は CLI を使わない（fake）
  * idleCompaction  会話を離れた後の自動の圧縮の既定 { enabled, delayMinutes }。null は Pleiad が圧縮しない
  *             （エージェントが自分で決める）。文字列なら、その id の設定の行を借りる（fake は claude の行で試験する）
@@ -49,13 +51,42 @@ const CLAUDE_INSTALL_COMMAND = (platform) => platform === 'win32'
 //   npm・Homebrew は「also」の別の入れ方で、非推奨とは書かれていない。Windows のタブの 1 行はページの本文から読み取れなかったので、Windows では出さない（「インストール」の案内のページへ）。
 const CODEX_INSTALL_COMMAND = (platform) => platform === 'win32' ? null : 'curl -fsSL https://chatgpt.com/codex/install.sh | sh';
 
+// 実行ファイルの候補の置き場。PATH は cli-installation.mjs が必ず見るので、ここには PATH 以外を書く
+const claudeCandidateDirs = ({ env, platform, home, npmGlobalBinDirs }) => {
+  const dirs = [
+    { source: 'local-bin', dir: path.join(home, '.local', 'bin') },
+    { source: 'claude-local', dir: path.join(home, '.claude', 'local') },
+  ];
+  if (platform === 'win32') {
+    if (env.LOCALAPPDATA) dirs.push({ source: 'winget', dir: path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links') });
+    if (env.USERPROFILE) dirs.push({ source: 'winget', dir: path.join(env.USERPROFILE, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links') });
+  } else {
+    dirs.push({ source: 'homebrew', dir: '/opt/homebrew/bin' }, { source: 'usr-local-bin', dir: '/usr/local/bin' });
+  }
+  for (const dir of npmGlobalBinDirs({ env, platform, home })) dirs.push({ source: 'npm-global', dir });
+  return dirs;
+};
+
+// Codex が内部で使う写し（サンドボックス・プラグイン）。一覧には出さず、要るときはパスで指定する
+const codexInternalCopy = (file) => /[\\/](?:sandbox|sandboxes|plugins?)[\\/]/i.test(String(file)) || /[\\]\.codex[\\/][^\\/]*(?:sandbox|plugin)/i.test(String(file));
+
+const codexCandidateDirs = ({ env, platform, home, storeQuery, npmGlobalBinDirs, codexAppBinDirs }) => {
+  const dirs = [
+    { source: 'standalone', dir: path.join(home, '.codex', 'packages', 'standalone', 'current', 'bin') },
+    { source: 'app-server-daemon', dir: path.join(home, '.codex', 'packages', 'app-server-daemon', 'current', 'bin') },
+  ];
+  for (const dir of codexAppBinDirs({ env, platform, home, storeQuery })) dirs.push({ source: 'codex-app', dir });
+  for (const dir of npmGlobalBinDirs({ env, platform, home })) dirs.push({ source: 'npm-global', dir });
+  return dirs;
+};
+
 export const AGENTS = {
   claude: {
     module: './claude.mjs',
     bundledPackage: '@anthropic-ai/claude-agent-sdk',
     shortLabel: 'Claude',
     brand: { logo: 'claude.svg', mark: false },
-    cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', pickNewest: true, npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null },
+    cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', pickNewest: true, npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null, candidateDirs: claudeCandidateDirs, fallback: 'first-candidate' },
     idleCompaction: { enabled: true, delayMinutes: 50 },
     rebuildIdleMinutes: 60,
     contextSources: ['claude'],
@@ -72,7 +103,7 @@ export const AGENTS = {
     bundledPackage: null,
     shortLabel: 'Codex',
     brand: { logo: 'openai.svg', mark: true },
-    cli: { exe: 'codex', binEnv: 'PLEIAD_CODEX_BIN', pickNewest: true, npmPackage: '@openai/codex', installCommand: CODEX_INSTALL_COMMAND, installUrl: 'https://developers.openai.com/codex/cli/', searchDirs: null },
+    cli: { exe: 'codex', binEnv: 'PLEIAD_CODEX_BIN', pickNewest: true, npmPackage: '@openai/codex', installCommand: CODEX_INSTALL_COMMAND, installUrl: 'https://developers.openai.com/codex/cli/', searchDirs: null, candidateDirs: codexCandidateDirs, excludeCandidate: codexInternalCopy, fallback: 'find-executable' },
     idleCompaction: { enabled: false, delayMinutes: 25 },
     rebuildIdleMinutes: 60,
     contextSources: ['codex'],

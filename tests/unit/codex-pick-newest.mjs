@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cliCommand, compareCodexVersions, parseCodexVersion, selectCodexExecutable, codexCandidatePaths, inspectCodexCli, probeCodexExecutable } from '../../core/cli-installation.mjs';
+import { cliCommand, compareCliVersions, parseCliVersion, selectCliExecutable, cliCandidatePaths, inspectCliSelection, probeCliExecutable } from '../../core/cli-installation.mjs';
 
 export const name = 'codex-pick-newest';
 export const title = 'Codex の実行ファイルの選び方: 見つかった中で一番新しい安定版・前リリースは安定版があれば選ばない・読めないものは外す・環境変数と設定が先';
@@ -22,12 +22,12 @@ export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-codex-pick-'));
   try {
     // ---- 1. 版の読み取りと比べ方
-    t.ok('版を読む: codex-cli 0.170.0', parseCodexVersion('codex-cli 0.170.0\n')?.version === '0.170.0');
-    t.ok('版を読む: 前リリースの印', parseCodexVersion('codex-cli 0.175.0-alpha.2')?.prerelease === true);
-    t.ok('版を読む: 読めない文字は null', parseCodexVersion('error: nope') === null && parseCodexVersion('') === null);
-    t.ok('semver: 0.170.0 > 0.169.0・0.174.0 > 0.170.0', compareCodexVersions('0.170.0', '0.169.0') > 0 && compareCodexVersions('0.174.0', '0.170.0') > 0);
-    t.ok('semver: 桁は数で比べる（0.100.0 > 0.99.0）', compareCodexVersions('0.100.0', '0.99.0') > 0);
-    t.ok('semver: 前リリースは同じ版の安定版より小さい', compareCodexVersions('0.175.0-alpha.1', '0.175.0') < 0 && compareCodexVersions('0.175.0-alpha.2', '0.175.0-alpha.1') > 0);
+    t.ok('版を読む: codex-cli 0.170.0', parseCliVersion('codex-cli 0.170.0\n')?.version === '0.170.0');
+    t.ok('版を読む: 前リリースの印', parseCliVersion('codex-cli 0.175.0-alpha.2')?.prerelease === true);
+    t.ok('版を読む: 読めない文字は null', parseCliVersion('error: nope') === null && parseCliVersion('') === null);
+    t.ok('semver: 0.170.0 > 0.169.0・0.174.0 > 0.170.0', compareCliVersions('0.170.0', '0.169.0') > 0 && compareCliVersions('0.174.0', '0.170.0') > 0);
+    t.ok('semver: 桁は数で比べる（0.100.0 > 0.99.0）', compareCliVersions('0.100.0', '0.99.0') > 0);
+    t.ok('semver: 前リリースは同じ版の安定版より小さい', compareCliVersions('0.175.0-alpha.1', '0.175.0') < 0 && compareCliVersions('0.175.0-alpha.2', '0.175.0-alpha.1') > 0);
 
     // ---- 2. 置き場を用意（PATH 上・単体インストール版の current・app-server-daemon の current。releases は候補に入れない）
     const home = path.join(root, 'home');
@@ -49,10 +49,10 @@ export default async function (t) {
     const logs = [];
     const common = { env, home, probeVersion, log: (line) => logs.push(line) };
     let n = 0;
-    const select = (extra = {}) => selectCodexExecutable({ ...common, cacheDir: path.join(root, `cache-${n}`), ...extra });
+    const select = (extra = {}) => selectCliExecutable('codex', { ...common, cacheDir: path.join(root, `cache-${n}`), ...extra });
     const same = (a, b) => a && b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
-    const found = codexCandidatePaths({ env, home }).map((row) => path.resolve(row.path).toLowerCase());
+    const found = cliCandidatePaths('codex', { env, home }).map((row) => path.resolve(row.path).toLowerCase());
     t.ok('候補: PATH・単体インストール版・app-server-daemon を拾い、releases は拾わない',
       [onPath, standalone, daemon].every((f) => found.includes(path.resolve(f).toLowerCase())) && !found.includes(path.resolve(releases).toLowerCase()), found.join(', '));
 
@@ -61,7 +61,7 @@ export default async function (t) {
       const packageRoot = path.join(root, 'WindowsApps', 'OpenAI.Codex_26.1209.2770.0_x64__test');
       const bundled = put(path.join(packageRoot, 'app', 'resources', 'codex.exe'));
       const storeEnv = { ...env, LOCALAPPDATA: path.join(root, 'local-app-data') };
-      const rows = codexCandidatePaths({ env: storeEnv, home, platform: 'win32', storeQuery: () => [packageRoot] });
+      const rows = cliCandidatePaths('codex', { env: storeEnv, home, platform: 'win32', storeQuery: () => [packageRoot] });
       t.ok('候補: Windows のデスクトップアプリに同梱の codex.exe を拾う', rows.some((row) => row.source === 'codex-app' && same(row.path, bundled)), rows.map((row) => row.path).join(', '));
       versions.set(bundled, 'codex-cli 0.177.1\n');
       n++;
@@ -121,16 +121,16 @@ export default async function (t) {
       calls = 0;
       let clock = 1_000_000;
       const flaky = { env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {}, now: () => clock };
-      const a = selectCodexExecutable(flaky);
+      const a = selectCliExecutable('codex', flaky);
       t.ok('1 回目が timeout: その候補は読めず、前と同じ結果（findExecutable の先）に戻す', a.version === null && a.reason !== 'latest-stable', JSON.stringify(a));
       t.ok('timeout はファイルに残さない', !fs.existsSync(path.join(flakyDir, 'codex-cli-versions.json')) || !fs.readFileSync(path.join(flakyDir, 'codex-cli-versions.json'), 'utf8').includes(path.basename(only)));
       clock += 10_000;
-      selectCodexExecutable(flaky);
+      selectCliExecutable('codex', flaky);
       t.ok('timeout の直後（待ち時間の内）は読み直さない（毎ターンの前に --version を待たない）', calls === 1, `calls=${calls}`);
       clock += 600_000;
-      const b = selectCodexExecutable(flaky);
+      const b = selectCliExecutable('codex', flaky);
       t.ok('待ち時間が過ぎたら読み直し、読めたのでその版（0.170.0）を選ぶ', same(b.path, only) && b.version === '0.170.0' && b.reason === 'latest-stable' && calls === 2, `calls=${calls} ${JSON.stringify(b)}`);
-      const c = selectCodexExecutable(flaky);
+      const c = selectCliExecutable('codex', flaky);
       t.ok('読めた版は覚える（3 回目は --version を走らせない）', same(c.path, only) && calls === 2, `calls=${calls}`);
     }
 
@@ -142,8 +142,8 @@ export default async function (t) {
       const oddDir = path.join(root, 'cache-odd');
       let oddCalls = 0;
       const oddProbe = () => { oddCalls++; return { ok: true, output: 'garbage\n' }; };
-      selectCodexExecutable({ env: env3, home: home3, cacheDir: oddDir, probeVersion: oddProbe, log: () => {} });
-      selectCodexExecutable({ env: env3, home: home3, cacheDir: oddDir, probeVersion: oddProbe, log: () => {} });
+      selectCliExecutable('codex', { env: env3, home: home3, cacheDir: oddDir, probeVersion: oddProbe, log: () => {} });
+      selectCliExecutable('codex', { env: env3, home: home3, cacheDir: oddDir, probeVersion: oddProbe, log: () => {} });
       t.ok('版の字が無い失敗は、同じプロセスでは読み直さない', oddCalls === 1 && fs.existsSync(odd), `calls=${oddCalls}`);
       t.ok('版の字が無い失敗はファイルに書かない', !fs.existsSync(path.join(oddDir, 'codex-cli-versions.json')));
     }
@@ -189,18 +189,18 @@ export default async function (t) {
     // ---- 9. 設定画面の状態: 手で選んだ実行ファイル・無くなったときの自動への退避・任意パスの確認
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ codexCliPath: chosen }));
     versions.set(chosen, 'codex-cli 0.175.0-alpha.3\n');
-    let inspected = inspectCodexCli({ ...common, cacheDir: path.join(root, 'cache-inspect') });
+    let inspected = inspectCliSelection('codex', { ...common, cacheDir: path.join(root, 'cache-inspect') });
     t.ok('設定画面: 手で選んだ前リリースは読めなくても手で選べる（自動には使わない）', inspected.mode === 'custom' && same(inspected.effective?.path, chosen) && inspected.effective?.prerelease === true, JSON.stringify(inspected));
     const missingChosen = path.join(root, 'gone', exeName);
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ codexCliPath: missingChosen }));
-    inspected = inspectCodexCli({ ...common, cacheDir: path.join(root, 'cache-inspect-missing') });
+    inspected = inspectCliSelection('codex', { ...common, cacheDir: path.join(root, 'cache-inspect-missing') });
     t.ok('設定画面: 選んだパスが無くなったら ⚠ を出し、実際に使うものは自動へ退避する', inspected.missingSelected === true && !same(inspected.effective?.path, missingChosen), JSON.stringify(inspected));
     const fallbackPref = cliCommand('codex', { ...common, cacheDir: path.join(root, 'cache-pref-missing') });
     t.ok('cliCommand: 設定で選んだパスが無くなっても Codex を止めず自動へ退避する', fallbackPref && !same(fallbackPref[0], missingChosen), JSON.stringify(fallbackPref));
     fs.rmSync(path.join(dataDir, 'prefs.json'));
-    const probed = probeCodexExecutable(chosen, { env, platform: process.platform, home, probeVersion });
+    const probed = probeCliExecutable('codex',chosen, { env, platform: process.platform, home, probeVersion });
     t.ok('任意パスの確認: 実行ファイルなら絶対パスと版を返す', same(probed.path, chosen) && probed.version === '0.175.0-alpha.3' && probed.prerelease === true, JSON.stringify(probed));
-    const probedMissing = probeCodexExecutable(missingChosen, { env, platform: process.platform, home, probeVersion });
+    const probedMissing = probeCliExecutable('codex',missingChosen, { env, platform: process.platform, home, probeVersion });
     t.ok('任意パスの確認: 無いものは missing を返す', probedMissing.exists === false, JSON.stringify(probedMissing));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

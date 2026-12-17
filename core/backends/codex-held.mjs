@@ -256,7 +256,7 @@ export async function acquireHeldAppServer(config = {}, { account = null, env = 
     held.dispose();
   }
   if (known) client.release(id);   // 終わった子の記録は、同じ id で起こす前に捨てる
-  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, executable: argv.codexSelection ?? null });
+  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, executable: argv.cliSelection ?? null });
   // 出来事の購読（holderSource）は spawn より前に始まっている。起こした直後の札で、付け直しの元になる（札の無いターンは付け直せない）
   client.spawn({ id, command: target.command, args: [...target.args, 'app-server', ...codexConfigArgs(config)], cwd: process.cwd(), env: env ?? { ...process.env }, policy: 'jsonrpc',
     label: held.labelObject(), keepMs: KEEP_MS });
@@ -278,7 +278,7 @@ export async function acquireHeldTurnAppServer(config = {}, { env = null, accoun
   if (!dataDir || !root || !target) return null;
   const client = await link({ dataDir, root, key: bootEnv('PLEIAD_RUNTIME_KEY') ?? '' });
   const id = `${CODEX_TURN_PREFIX}${crypto.randomUUID().slice(0, 8)}`;
-  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, dedicated: true, config, executable: argv.codexSelection ?? null });
+  const held = new HeldAppServer({ client, state: { id, acked: 0, seq: 0, marks: {} }, spawned: true, account, dedicated: true, config, executable: argv.cliSelection ?? null });
   client.spawn({ id, command: target.command, args: [...target.args, 'app-server', ...codexConfigArgs(config)], cwd: process.cwd(), env: env ?? { ...process.env }, policy: 'jsonrpc',
     label: held.labelObject(), keepMs: KEEP_MS });
   dedicatedServers.add(held);

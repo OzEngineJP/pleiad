@@ -156,7 +156,6 @@ export function createClientSettings(dependencies) {
     if (ev.type === 'apiKeysChanged') { plusSettings.event(ev); compatEndpoints.keysChanged(); return true; }
     // エージェントの実行ファイルの選択（設定 › エージェント設定）。切り替え待ち・切り替え完了を開いているカードへ渡す
     if (ev.type === 'cliSelection') { cliSelectionSettings(ev.backend ?? null)?.event(ev); return true; }
-    if (ev.type === 'codexCli') { cliSelectionSettings('codex')?.event(ev); return true; }
     if (ev.type === 'secretsChanged') return true;
     return false;
   }

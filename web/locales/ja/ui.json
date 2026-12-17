@@ -6578,9 +6578,9 @@
     "back": "アプリに戻る"
   }
 ,
-  "codexCli": {
-    "aria": "Codex の実行ファイル",
-    "pathAria": "Codex の実行ファイルのパス",
+  "cliSelection": {
+    "aria": "{{agent}} の実行ファイル",
+    "pathAria": "{{agent}} の実行ファイルのパス",
     "auto": "自動（一番新しい安定版）",
     "custom": "パスを指定",
     "change": "変更",
@@ -6596,7 +6596,7 @@
     "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
     "cancel": "やめる",
     "confirmGo": "切り替える",
-    "envOverride": "環境変数 PLEIAD_CODEX_BIN が優先されています。画面では選べません",
+    "envOverride": "環境変数 {{env}} が優先されています。画面では選べません",
     "checkingAria": "パスを確かめています",
     "switchingAria": "切り替えています",
     "pendingAria": "実行中の会話が終わると切り替わります",
@@ -6606,6 +6606,11 @@
       "app-server-daemon": "アプリサーバー",
       "npm-global": "npm",
       "codex-app": "Codex アプリ",
+      "local-bin": "ローカル（~/.local/bin）",
+      "claude-local": "Claude のローカル",
+      "winget": "WinGet",
+      "homebrew": "Homebrew",
+      "usr-local-bin": "/usr/local/bin",
       "other": "ほか"
     },
     "alpha": "α版",

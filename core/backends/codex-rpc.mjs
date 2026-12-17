@@ -68,7 +68,7 @@ export { parseCommand } from "../command-line.mjs";
 function launch(config = {}, env) {
   const argv = cliCommand("codex");
   const proc = spawnCli(argv, ["app-server", ...codexConfigArgs(config)], { stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) });
-  if (proc) proc.codexExecutable = argv?.codexSelection ?? null;
+  if (proc) proc.codexExecutable = argv?.cliSelection ?? null;
   return proc;
 }
 

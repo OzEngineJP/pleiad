@@ -15,14 +15,14 @@ import { bodyAction, sdkFailedText, sdkFolded, sdkKey } from '../../../agent-row
 import { ConnectionPanels, type ConnectionPanelsSource } from '../../agents/ConnectionPanels';
 import { LoginBox } from '../../agents/LoginBox';
 
-type Backend = { id: string; label: string; capabilities?: Record<string, any> };
+type Backend = { id: string; label: string; shortLabel?: string | null; capabilities?: Record<string, any> };
 type Auth = Record<string, any>;
 type CliExecutable = {
   path: string; pathDisplay?: string; version?: string; prerelease?: boolean; source?: string;
   missing?: boolean; unreadable?: boolean;
 };
 type CliSelectionStatus = {
-  mode: 'auto' | 'custom' | 'env'; selected: string | null; envCommand: string | null;
+  mode: 'auto' | 'custom' | 'env'; selected: string | null; envCommand: string | null; envName?: string | null;
   missingSelected?: boolean; unreadableSelected?: boolean; newerVersion?: string | null;
   automatic: CliExecutable | null; effective: CliExecutable | null; candidates: CliExecutable[];
   runningExecutable?: CliExecutable | CliExecutable[] | null; executableUpdate?: { available: boolean; unknown?: boolean } | null;
@@ -245,17 +245,18 @@ function SatMark({ count, label }: { count: number; label: string }) {
   </svg></span>;
 }
 
-function preTag(version: string | undefined, t: Translate, ns: 'codexCli' | 'claudeCli') {
+function preTag(version: string | undefined, tr: (key: string, values?: Record<string, string | number>) => string) {
   const lower = String(version ?? '').toLowerCase();
-  return lower.includes('alpha') ? t(`${ns}.alpha`) : lower.includes('beta') ? t(`${ns}.beta`) : t(`${ns}.pre`);
+  return lower.includes('alpha') ? tr('alpha') : lower.includes('beta') ? tr('beta') : tr('pre');
 }
 
 /** エージェントの実行ファイルの行と、候補を選ぶ折り畳み（恒久策 E。自動の選び方は恒久策 D） */
-function CliSelectionSection({ st, cli, ns, backend, t }: { st: Auth; cli: CliSelectionSource; ns: 'codexCli' | 'claudeCli'; backend: RowAgent; t: Translate }) {
-  // i18n-dynamic: ui:codexCli.
-  // i18n-dynamic: ui:claudeCli.
+function CliSelectionSection({ st, cli, backend, t }: { st: Auth; cli: CliSelectionSource; backend: Backend; t: Translate }) {
+  // i18n-dynamic: ui:cliSelection.
   const status = cli.status ?? null;
-  const radioName = ns === 'codexCli' ? 'codex-cli-pick' : 'claude-cli-pick';
+  const agentName = backend.shortLabel ?? backend.label;
+  const tr = (key: string, values: Record<string, string | number> = {}) => t(`cliSelection.${key}`, { agent: agentName, env: status?.envName ?? '', ...values });
+  const radioName = `cli-pick-${backend.id}`;
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
   const [custom, setCustom] = useState('');
@@ -339,40 +340,40 @@ function CliSelectionSection({ st, cli, ns, backend, t }: { st: Auth; cli: CliSe
 
   function candidateTags(row: CliExecutable) {
     return <>
-      {row.prerelease && <span className="tag pre">{preTag(row.version, t, ns)}</span>}
-      {pendingMatches(row.path) && <span className="tag rec">{t(`${ns}.pendingBadge`)}</span>}
-      {sameExePath(row.path, eff?.path) && !pendingMatches(row.path) && <span className="st">{t(`${ns}.inUse`)}</span>}
+      {row.prerelease && <span className="tag pre">{preTag(row.version, tr)}</span>}
+      {pendingMatches(row.path) && <span className="tag rec">{tr('pendingBadge')}</span>}
+      {sameExePath(row.path, eff?.path) && !pendingMatches(row.path) && <span className="st">{tr('inUse')}</span>}
     </>;
   }
 
   return <>
     <div className={`agent-meta${flash ? ' flash' : ''}`}>
-      {status?.switching && <RunningMark title={t(`${ns}.switchingAria`)} />}
-      {!status?.switching && status?.pending && <SatMark count={running} label={t(`${ns}.pendingAria`)} />}
+      {status?.switching && <RunningMark title={tr('switchingAria')} />}
+      {!status?.switching && status?.pending && <SatMark count={running} label={tr('pendingAria')} />}
       <span className="pi">
         {version && <span className="ver">{version}</span>}
         {version && <span className="sep arr">·</span>}
         <span className="path" title={eff?.path || displayPath}>{displayPath}</span>
       </span>
-      {warnMissing && <span className="warn">{t(`${ns}.missingRow`)}</span>}
-      {!warnMissing && status?.unreadableSelected && <span className="warn">{t(`${ns}.unreadable`)}</span>}
-      {showNewer && <span className="hint">{t(`${ns}.newer`, { version: status?.newerVersion ?? '' })}</span>}
-      {runningDiff && <span className="hint">{t(`${ns}.runningDiff`, { version: runningExe?.version ?? '' })}</span>}
+      {warnMissing && <span className="warn">{tr('missingRow')}</span>}
+      {!warnMissing && status?.unreadableSelected && <span className="warn">{tr('unreadable')}</span>}
+      {showNewer && <span className="hint">{tr('newer', { version: status?.newerVersion ?? '' })}</span>}
+      {runningDiff && <span className="hint">{tr('runningDiff', { version: runningExe?.version ?? '' })}</span>}
       {status && <Button type="button" className="btn bin-more" aria-expanded={open} disabled={!status.selectable && !open}
-        onClick={() => setOpen(value => !value)}>{open ? t(`${ns}.change`) : t(`${ns}.others`, { count: more })}</Button>}
+        onClick={() => setOpen(value => !value)}>{open ? tr('change') : tr('others', { count: more })}</Button>}
     </div>
     {status && <div className="bin-fold"><div className={`mp-fold${open ? ' open' : ''}`}><div className="mp-fold-in">
-      {!status.selectable && <p className="mp-note">{t(`${ns}.envOverride`)}</p>}
+      {!status.selectable && <p className="mp-note">{tr('envOverride')}</p>}
       {cli.error && <p className="mp-state" role="alert">{cli.error}</p>}
-      <div className="bin-pick" role="radiogroup" aria-label={t(`${ns}.aria`)}>
+      <div className="bin-pick" role="radiogroup" aria-label={tr('aria')}>
         <label>
           <Radio name={radioName} value="auto" checked={checked === 'auto'} disabled={disabled} onChange={() => void choose('auto')} />
           <span className="bp-main"><span className="bp-t">
-            <span>{t(`${ns}.auto`)}</span>
+            <span>{tr('auto')}</span>
             {status.automatic?.version && <span className="bp-v">{status.automatic.version}</span>}
-            <span className="tag rec">{t(`${ns}.rec`)}</span>
-            {pendingMatches('auto') && <span className="tag rec">{t(`${ns}.pendingBadge`)}</span>}
-            {!status.pending && serverChoice === 'auto' && <span className="st">{t(`${ns}.inUse`)}</span>}
+            <span className="tag rec">{tr('rec')}</span>
+            {pendingMatches('auto') && <span className="tag rec">{tr('pendingBadge')}</span>}
+            {!status.pending && serverChoice === 'auto' && <span className="st">{tr('inUse')}</span>}
           </span>
           {status.automatic && <span className="cx-mono">{status.automatic.pathDisplay || status.automatic.path}</span>}</span>
         </label>
@@ -380,41 +381,41 @@ function CliSelectionSection({ st, cli, ns, backend, t }: { st: Auth; cli: CliSe
           <Radio name={radioName} value={row.path} checked={checked !== 'custom' && sameExePath(checked, row.path)} disabled={disabled} onChange={() => void choose(row.path)} />
           <span className="bp-main"><span className="bp-t">
             {row.version && <span className="bp-v">{row.version}</span>}
-            <span className="bp-k">{t(`${ns}.source.${row.source || 'other'}`)}</span>
+            <span className="bp-k">{tr(`source.${row.source || 'other'}`)}</span>
             {candidateTags(row)}
-            {row.unreadable && <span className="warn">{t(`${ns}.unreadable`)}</span>}
+            {row.unreadable && <span className="warn">{tr('unreadable')}</span>}
           </span>
           <span className="cx-mono">{row.pathDisplay || row.path}</span></span>
         </label>)}
         <label>
           <Radio name={radioName} value="custom" checked={checked === 'custom'} disabled={disabled} onChange={() => void choose('custom')} />
-          <span className="bp-main"><span className="bp-t"><span>{t(`${ns}.custom`)}</span>
-            {!status.pending && serverChoice === 'custom' && <span className="st">{t(`${ns}.inUse`)}</span>}
+          <span className="bp-main"><span className="bp-t"><span>{tr('custom')}</span>
+            {!status.pending && serverChoice === 'custom' && <span className="st">{tr('inUse')}</span>}
           </span></span>
         </label>
         <div className="bp-custom">
           <span className="cpath-wrap">
-            <Input className="cpath" type="text" spellCheck={false} autoComplete="off" aria-label={t(`${ns}.pathAria`)}
+            <Input className="cpath" type="text" spellCheck={false} autoComplete="off" aria-label={tr('pathAria')}
               placeholder={status.automatic?.path || backend.id} value={custom} disabled={disabled}
               aria-invalid={customMissing || undefined}
               onFocus={() => { if (checked !== 'custom') setChoice('custom'); }}
               onChange={event => { setChoice('custom'); setCustom(event.target.value); }} />
-            {probeChecking && <RunningMark title={t(`${ns}.checkingAria`)} />}
+            {probeChecking && <RunningMark title={tr('checkingAria')} />}
           </span>
           {probe && !probeChecking && <div className={`bp-res${customWarn || customMissing ? ' warn' : ''}`}>
             {probe.state === 'ok' && <span>{probe.row?.version}</span>}
-            {customWarn && <span>{t(`${ns}.unreadable`)}</span>}
-            {customMissing && <span>{t(`${ns}.missing`)}</span>}
+            {customWarn && <span>{tr('unreadable')}</span>}
+            {customMissing && <span>{tr('missing')}</span>}
           </div>}
         </div>
         {status.pending && running > 0 && <div className="bp-act">
-          <Button type="button" className="btn" data-act="switch-now" disabled={status.switching} onClick={() => setConfirming(true)}>{t(`${ns}.switchNow`)}</Button>
+          <Button type="button" className="btn" data-act="switch-now" disabled={status.switching} onClick={() => setConfirming(true)}>{tr('switchNow')}</Button>
         </div>}
         {confirming && status.pending && running > 0 && <div className="mp-confirm" role="group">
-          <p className="q">{t(`${ns}.confirm`, { count: running })}</p>
+          <p className="q">{tr('confirm', { count: running })}</p>
           <div className="acts">
-            <Button type="button" className="btn" data-act="cancel" onClick={() => setConfirming(false)}>{t(`${ns}.cancel`)}</Button>
-            <Button type="button" className="btn btn-primary" data-act="do-switch" onClick={() => { setConfirming(false); void cli.switchNow().catch(() => {}); }}>{t(`${ns}.confirmGo`)}</Button>
+            <Button type="button" className="btn" data-act="cancel" onClick={() => setConfirming(false)}>{tr('cancel')}</Button>
+            <Button type="button" className="btn btn-primary" data-act="do-switch" onClick={() => { setConfirming(false); void cli.switchNow().catch(() => {}); }}>{tr('confirmGo')}</Button>
           </div>
         </div>}
       </div>
@@ -504,12 +505,11 @@ export function AgentConnections({ source, agent, live, t }: {
         const accountMeta = !hasConns && st.loggedIn && st.account;
         const open = hasConns && openAgent === b.id;
         const cli = b.capabilities?.cliSelection ? source.cliSelection?.(b.id) : undefined;
-        const ns = (b.id === 'claude' ? 'claudeCli' : 'codexCli') as 'claudeCli' | 'codexCli';
         return <article className={`agent-card${open ? ' open' : ''}`} data-agent={b.id} key={b.id}
           ref={node => { if (node) cardNodes.current.set(b.id, node); else cardNodes.current.delete(b.id); }}>
           <AgentRow backend={b} st={st} near={plan.near} hasConns={hasConns} open={open} source={source} t={t} />
           {cli
-            ? <CliSelectionSection st={st} cli={cli} ns={ns} backend={b} t={t} />
+            ? <CliSelectionSection st={st} cli={cli} backend={b} t={t} />
             : (accountMeta || st.cliPath) && <div className="agent-meta">
               {accountMeta && <span className="acct">{st.account}</span>}
               {accountMeta && st.cliPath && <span className="sep">·</span>}

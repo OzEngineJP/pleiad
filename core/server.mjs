@@ -5429,10 +5429,9 @@ function cliSelectionState(backendId) {
 }
 
 /** 実行ファイルの選択（cliSelection）を持つバックエンド。どのエージェントかは core/backends/ 側だけが知る */
-function cliSelectionBackend(backendId = null) {
-  const list = listBackends().filter((backend) => backend?.cliSelection);
-  if (backendId) return list.find((backend) => backend.id === backendId) ?? null;
-  return list.find((backend) => backend.id === 'codex') ?? list[0] ?? null;
+function cliSelectionBackend(backendId) {
+  if (!backendId) return null;
+  return listBackends().find((backend) => backend?.cliSelection && backend.id === backendId) ?? null;
 }
 
 /** except: 数えない 1 本（切り替えを頼んだこのターン自身） */
@@ -5455,7 +5454,7 @@ function publicCliExecutable(row) {
   };
 }
 
-async function cliSelectionStatus(backendId = null) {
+async function cliSelectionStatus(backendId) {
   const backend = cliSelectionBackend(backendId);
   if (!backend?.cliSelection) return null;
   const state = cliSelectionState(backend.id);
@@ -5465,6 +5464,7 @@ async function cliSelectionStatus(backendId = null) {
     mode: info.mode,
     selected: info.selected ?? null,
     envCommand: info.envCommand ?? null,
+    envName: info.envName ?? null,
     missingSelected: info.missingSelected === true,
     unreadableSelected: info.unreadableSelected === true,
     newerVersion: info.newerVersion ?? null,
@@ -5522,7 +5522,6 @@ async function cliSwitchForRetry(turn, backendId) {
 async function emitCliStatus(backendId) {
   const status = await cliSelectionStatus(backendId).catch(() => null);
   emitGlobal({ type: 'cliSelection', backend: backendId, sessionId: null, status });
-  if (backendId === 'codex') emitGlobal({ type: 'codexCli', sessionId: null, status });
 }
 
 /**
@@ -5583,13 +5582,11 @@ function cliSelectionTurnFinished() {
   }
 }
 
-// i18n-dynamic: server:claudeCli.
-// i18n-dynamic: server:codexCli.
 async function cliSelectionSelect({ path: input = null, backend: backendId = null } = {}) {
   const backend = cliSelectionBackend(backendId);
   if (!backend?.cliSelection) throw new Error(t('agents.unknown'));
   const current = await cliSelectionStatus(backend.id);
-  if (!current?.selectable) throw new Error(t(backend.id === 'claude' ? 'claudeCli.envOverride' : 'codexCli.envOverride'));
+  if (!current?.selectable) throw new Error(t('cliSelection.envOverride', { env: current?.envName ?? '' }));
   const chosen = typeof input === 'string' && input.trim() ? input.trim() : null;
   // 検査（probe）と保存は設定の一覧（core/ops/settings.mjs の <agent>CliPath）と同じ道を通る。書いた後の保留・切り替えは savePref が進める
   const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local: true }, 'settings.set', { key: backend.cliSelection.prefKey, value: chosen }, opsDeps(locale.lang));
@@ -5607,6 +5604,12 @@ async function cliSelectionProbe({ path: file = '', backend: backendId = null } 
 async function planCliSwitch(backendId, desired) {
   const backend = cliSelectionBackend(backendId);
   if (!backend?.cliSelection) return;
+  // 共有のプロセスを持たないバックエンド（Claude）は、走っている会話を待たずにすぐ反映する。走っているターンは今の実行ファイルのまま終わり、次のターンから新しい方を使う
+  if (!backend.cliSelection.deferSwitch) {
+    await backend.restartExecutable?.();
+    await emitCliStatus(backend.id).catch(() => {});
+    return;
+  }
   const state = cliSelectionState(backend.id);
   const value = typeof desired === 'string' && desired.trim() ? desired.trim() : null;
   state.pending = { path: value, automatic: !value };
@@ -5614,11 +5617,11 @@ async function planCliSwitch(backendId, desired) {
   else await emitCliStatus(backend.id).catch(() => {});
 }
 
-async function cliSelectionSwitchNow(backendId = null) {
+async function cliSelectionSwitchNow(backendId) {
   const backend = cliSelectionBackend(backendId);
   if (!backend?.cliSelection) return null;
   const state = cliSelectionState(backend.id);
-  if (!state.pending) return cliSelectionStatus(backend.id);
+  if (!backend.cliSelection.deferSwitch || !state.pending) return cliSelectionStatus(backend.id);
   state.pending = { ...state.pending, upgrade: false };   // 利用者が選んだ切り替えは、裏の端末があっても進める
   const running = runningCliConversations(backend.id);
   for (const sessionId of running) await abortSessions({ sessionId, reason: 'user' });
@@ -10019,7 +10022,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       // フォルダーの範囲のキー（本体のリポジトリへまとめたパス。新しい会話の既定を引くときと同じ）
       folderKey: (folder) => repoDefaultKey(folder),
       // 実行ファイルの選択を持つバックエンドの probe（設定 <agent>CliPath の検査。core/backends/ 側の知識）
-      cliSelectionProbe: (id) => cliSelectionBackend(id ?? null)?.cliSelection?.probe ?? null,
+      cliSelectionProbe: (id) => cliSelectionBackend(id)?.cliSelection?.probe ?? null,
       // サインイン時の起動（OS の登録。main に頼む。core/login-item.mjs）
       loginItem: { get: () => loginItem.get() },
     },
@@ -13160,8 +13163,8 @@ async function beginTurn(ctx) {
     // 試験のサーバー（PLEIAD_BACKEND_CONTRACT=strict）では、バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らす
     emit: contractEmit((event, opts) => { if (ANSWER_EVENTS.has(event?.type)) ctx.onPromptDelivered(); return emit(event, opts); }, backend.id),
     onPromptDelivered: ctx.onPromptDelivered,
-    // 実行ファイルの切り替えの頼み（モデルを断られた後のやり直し）。保留の流れに通し、このターン以外が走っていなければ済ませる
-    ...(backend.cliSelection ? { switchExecutable: () => cliSwitchForRetry(turn, backend.id) } : {}),
+    // 実行ファイルの切り替えの頼み（モデルを断られた後のやり直し）。共有のプロセスを止め直すバックエンド（deferSwitch）だけに渡す
+    ...(backend.cliSelection?.deferSwitch ? { switchExecutable: () => cliSwitchForRetry(turn, backend.id) } : {}),
     // 記録からの組み立て直しの区切り（conversations.mjs が start/complete/failed で呼ぶ。失敗は渡し損なわないよう内側で握りつぶす）
     onContextRebuild: (info) => recordContextRebuild(turn, info).catch(error => { console.error('  区切りの記録に失敗:', String(error?.message ?? error)); }),
     // 拒否・中断の理由をこの会話の言語で返すため、会話の言語を添えて聞く
@@ -16153,22 +16156,13 @@ wss.on("connection", (ws, req) => {
         case "authStatus":
           return await viaOp('agents.authStatus', args);
         case "cliSelectionStatus":
-          return reply(true, await cliSelectionStatus(msg.args?.backend ?? null));
+          return reply(true, await cliSelectionStatus(msg.args?.backend));
         case "cliSelectionProbe":
           return reply(true, await cliSelectionProbe(msg.args ?? {}));
         case "cliSelectionSelect":
           return reply(true, await cliSelectionSelect(msg.args ?? {}));
         case "cliSelectionSwitchNow":
-          return reply(true, await cliSelectionSwitchNow(msg.args?.backend ?? null));
-        // 前の版の画面・端末が使う Codex の名前（互換のため残す）
-        case "codexCliStatus":
-          return reply(true, await cliSelectionStatus('codex'));
-        case "codexCliProbe":
-          return reply(true, await cliSelectionProbe({ path: msg.args?.path ?? '', backend: 'codex' }));
-        case "codexCliSelect":
-          return reply(true, await cliSelectionSelect({ ...(msg.args ?? {}), backend: 'codex' }));
-        case "codexCliSwitchNow":
-          return reply(true, await cliSelectionSwitchNow('codex'));
+          return reply(true, await cliSelectionSwitchNow(msg.args?.backend));
 
         case "authLogin": {
           const backend = await pickBackend(null, msg.args?.backend);

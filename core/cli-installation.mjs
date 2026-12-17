@@ -39,8 +39,6 @@ const cliUnreadable = new Map();
 // 版を読めなかった（timeout・起動の失敗）候補は、この間は読み直さない。同期で待つので、読めないまま毎ターンの前に 5 秒止まらないように
 const PROBE_RETRY_MS = 300_000;
 const cliProbeBackoff = new Map();
-// 直近に cliCommand が選んだ実行ファイル（Claude のターンが、どの実行ファイルで動いているかを覚えるため）
-const lastSelections = new Map();
 
 const pathKeyOf = (env) => Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
 const pathDelimiter = (platform) => (platform === 'win32' ? ';' : ':');
@@ -187,50 +185,18 @@ function codexAppBinDirs({ env, platform, home, storeQuery = undefined }) {
   return dirs;
 }
 
-/** Codex が内部で使う写し（サンドボックス・プラグイン）。一覧には出さず、要るときはパスで指定する */
-function codexInternalCopy(file) {
-  return /[\\/](?:sandbox|sandboxes|plugins?)[\\/]/i.test(String(file)) || /[\\]\.codex[\\/][^\\/]*(?:sandbox|plugin)/i.test(String(file));
-}
-
 function candidateRowsFor(id, { env, platform, home, storeQuery = undefined }) {
   const pick = pickAgentOf(id);
   if (!pick) return [];
-  const command = pick.agent.cli.exe;
-  const rows = executableFilesOnPath(command, env, platform).map((file) => ({ path: file, source: 'path' }));
-  if (id === 'codex') {
-    for (const [source, dir] of [
-      ['standalone', path.join(home, '.codex', 'packages', 'standalone', 'current', 'bin')],
-      ['app-server-daemon', path.join(home, '.codex', 'packages', 'app-server-daemon', 'current', 'bin')],
-    ]) for (const file of executableFilesIn(dir, command, platform)) rows.push({ path: file, source });
-    for (const dir of codexAppBinDirs({ env, platform, home, storeQuery })) for (const file of executableFilesIn(dir, command, platform)) rows.push({ path: file, source: 'codex-app' });
-    for (const dir of npmGlobalBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, command, platform)) rows.push({ path: file, source: 'npm-global' });
-    return dedupeExecutables(rows.filter((row) => !codexInternalCopy(row.path)), platform);
-  }
-  if (id === 'claude') {
-    const dirs = [
-      ['local-bin', path.join(home, '.local', 'bin')],
-      ['claude-local', path.join(home, '.claude', 'local')],
-    ];
-    if (platform === 'win32') {
-      if (env.LOCALAPPDATA) dirs.push(['winget', path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links')]);
-      if (env.USERPROFILE) dirs.push(['winget', path.join(env.USERPROFILE, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links')]);
-    } else {
-      dirs.push(['homebrew', '/opt/homebrew/bin'], ['usr-local-bin', '/usr/local/bin']);
-    }
-    for (const [source, dir] of dirs) for (const file of executableFilesIn(dir, command, platform)) rows.push({ path: file, source });
-    for (const dir of npmGlobalBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, command, platform)) rows.push({ path: file, source: 'npm-global' });
-    return dedupeExecutables(rows, platform);
-  }
-  for (const dir of npmGlobalBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, command, platform)) rows.push({ path: file, source: 'npm-global' });
-  return dedupeExecutables(rows, platform);
+  const cli = pick.agent.cli;
+  const rows = executableFilesOnPath(cli.exe, env, platform).map((file) => ({ path: file, source: 'path' }));
+  const dirs = cli.candidateDirs?.({ env, platform, home, storeQuery, npmGlobalBinDirs, codexAppBinDirs }) ?? [];
+  for (const { source, dir } of dirs) if (dir) for (const file of executableFilesIn(dir, cli.exe, platform)) rows.push({ path: file, source });
+  return dedupeExecutables(cli.excludeCandidate ? rows.filter((row) => !cli.excludeCandidate(row.path)) : rows, platform);
 }
 
-export function codexCandidatePaths({ env = process.env, platform = process.platform, home = homeOf(env, platform), storeQuery = undefined } = {}) {
-  return candidateRowsFor('codex', { env, platform, home, storeQuery });
-}
-
-export function claudeCandidatePaths({ env = process.env, platform = process.platform, home = homeOf(env, platform) } = {}) {
-  return candidateRowsFor('claude', { env, platform, home });
+export function cliCandidatePaths(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), storeQuery = undefined } = {}) {
+  return candidateRowsFor(id, { env, platform, home, storeQuery });
 }
 
 /**
@@ -289,12 +255,11 @@ function resolveCliArgv(exe, args, { id, packageName, platform = process.platfor
   return exe && (fallback || !isShim) ? [exe, ...args] : null;
 }
 
-export function parseCodexVersion(text) {
+export function parseCliVersion(text) {
   const match = /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?=\s|$)/.exec(String(text ?? ''));
   if (!match) return null;
   return { version: match[1], prerelease: match[1].includes('-') };
 }
-export const parseCliVersion = parseCodexVersion;
 
 function comparePrerelease(a, b) {
   const aa = a.split('.'), bb = b.split('.');
@@ -311,7 +276,7 @@ function comparePrerelease(a, b) {
   return 0;
 }
 
-export function compareCodexVersions(a, b) {
+export function compareCliVersions(a, b) {
   const [abase, apre = null] = String(a).split('-', 2);
   const [bbase, bpre = null] = String(b).split('-', 2);
   const an = abase.split('.').map(Number), bn = bbase.split('.').map(Number);
@@ -324,7 +289,6 @@ export function compareCodexVersions(a, b) {
   if (bpre === null) return -1;
   return comparePrerelease(apre, bpre);
 }
-export const compareCliVersions = compareCodexVersions;
 
 function fileStamp(file, platform) {
   const stat = fs.statSync(file);
@@ -415,14 +379,6 @@ export function configuredCliPath(id, { env = process.env } = {}) {
   return prefKey ? readPrefsCliPath(env, prefKey) : null;
 }
 
-export function configuredCodexCliPath({ env = process.env } = {}) {
-  return configuredCliPath('codex', { env });
-}
-
-export function configuredClaudeCliPath({ env = process.env } = {}) {
-  return configuredCliPath('claude', { env });
-}
-
 function expandHome(file, home) {
   if (file === '~') return home;
   if (file.startsWith('~/') || file.startsWith('~\\')) return path.join(home, file.slice(2));
@@ -466,7 +422,7 @@ function compareCandidateRows(a, b) {
   const rank = (row) => (row.version ? (row.prerelease ? 2 : 1) : 3);
   const diff = rank(a) - rank(b);
   if (diff) return diff;
-  if (a.version && b.version) return compareCodexVersions(b.version, a.version);
+  if (a.version && b.version) return compareCliVersions(b.version, a.version);
   return String(a.path).localeCompare(String(b.path));
 }
 
@@ -505,7 +461,7 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
       const raw = probeVersion(argv[0], argv.slice(1));
       const output = typeof raw === 'string' ? raw : raw?.output;
       const ok = typeof raw === 'string' ? true : raw?.ok !== false;
-      const parsed = ok ? parseCodexVersion(output) : null;
+      const parsed = ok ? parseCliVersion(output) : null;
       if (parsed) {
         row = { ...candidate, version: parsed.version, prerelease: parsed.prerelease, error: null };
         // 版を読めたものだけを、ファイルにもメモリにも覚える
@@ -527,7 +483,7 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
   const usable = stamped.filter((row) => row.version);
   const stable = usable.filter((row) => !row.prerelease);
   const pool = stable.length ? stable : usable;
-  const selected = pool.reduce((best, row) => (!best || compareCodexVersions(row.version, best.version) > 0 ? row : best), null);
+  const selected = pool.reduce((best, row) => (!best || compareCliVersions(row.version, best.version) > 0 ? row : best), null);
   const result = {
     path: selected?.path ?? null,
     version: selected?.version ?? null,
@@ -535,22 +491,15 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
     candidates: stamped,
   };
   if (!selected) {
-    // 読める候補が 1 つも無いときは、前と同じ（findExecutable の最初に見つかったもの）に戻す。~/.local/bin なども見る。
-    // Claude は候補の並び（PATH → ~/.local/bin → …）の最初に見つかったものに戻す（WinGet Links なども含める）
-    const first = id === 'codex' ? findExecutable(agent.cli.exe, env, platform) : (candidates[0]?.path ?? findExecutable(agent.cli.exe, env, platform));
-    if (first) { result.path = first; result.reason = 'fallback-first-found'; }
+    // 読める候補が 1 つも無いときは、エージェントの記述の fallback に戻す
+    const fallback = agent.cli.fallback === 'first-candidate'
+      ? (candidates[0]?.path ?? findExecutable(agent.cli.exe, env, platform))
+      : findExecutable(agent.cli.exe, env, platform);
+    if (fallback) { result.path = fallback; result.reason = 'fallback-first-found'; }
   }
   const line = `  ${id} CLI: selected ${result.path ?? 'none'}${result.version ? ` (${result.version})` : ''}; reason: ${result.reason}; candidates: ${stamped.map(describeProbe).join(', ') || 'none'}`;
   logCliOnce(id, 'auto', line, log);
   return result;
-}
-
-export function selectCodexExecutable(options = {}) {
-  return selectCliExecutable('codex', options);
-}
-
-export function selectClaudeExecutable(options = {}) {
-  return selectCliExecutable('claude', options);
 }
 
 function logCliOverride(id, source, exe, argv, log) {
@@ -575,16 +524,8 @@ export function probeCliExecutable(id, file, { env = process.env, platform = pro
   const raw = probeVersion(argv[0], argv.slice(1));
   const output = typeof raw === 'string' ? raw : raw?.output;
   const ok = typeof raw === 'string' ? true : raw?.ok !== false;
-  const parsed = ok ? parseCodexVersion(output) : null;
+  const parsed = ok ? parseCliVersion(output) : null;
   return { path: resolved, exists: true, version: parsed?.version ?? null, prerelease: parsed?.prerelease === true, unreadable: !parsed, ...(parsed ? {} : { error: (typeof raw === 'object' && raw?.error) || 'version unreadable' }) };
-}
-
-export function probeCodexExecutable(file, options = {}) {
-  return probeCliExecutable('codex', file, options);
-}
-
-export function probeClaudeExecutable(file, options = {}) {
-  return probeCliExecutable('claude', file, options);
 }
 
 /**
@@ -626,16 +567,8 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
     }
   }
   const stableNewest = candidates.filter((row) => row.version && !row.prerelease).sort(compareCandidateRows)[0]?.version ?? null;
-  const newerVersion = effective?.version && !effective.prerelease && stableNewest && compareCodexVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
-  return { mode, selected, envCommand, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
-}
-
-export function inspectCodexCli(options = {}) {
-  return inspectCliSelection('codex', options);
-}
-
-export function inspectClaudeCli(options = {}) {
-  return inspectCliSelection('claude', options);
+  const newerVersion = effective?.version && !effective.prerelease && stableNewest && compareCliVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
+  return { mode, selected, envCommand, envName: pick.agent.cli.binEnv ?? null, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
 export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
@@ -674,16 +607,9 @@ export function cliCommand(id, { env = process.env, platform = process.platform,
     const selection = automaticSelection?.path && sameExecutablePath(automaticSelection.path, exe, platform)
       ? { path: exe, version: automaticSelection.version ?? null, automatic: true }
       : { path: exe, version: null, automatic: false };
-    lastSelections.set(id, selection);
     Object.defineProperty(resolved, 'cliSelection', { value: selection, configurable: true });
-    if (id === 'codex') Object.defineProperty(resolved, 'codexSelection', { value: selection, configurable: true });
-  } else if (pick) lastSelections.set(id, null);
+  }
   return resolved;
-}
-
-/** 直近に cliCommand が選んだ実行ファイルの選択（{ path, version, automatic }）。まだ選んでいなければ null */
-export function cliSelectionOf(id) {
-  return lastSelections.get(id) ?? null;
 }
 
 export function claudeExecutable() {

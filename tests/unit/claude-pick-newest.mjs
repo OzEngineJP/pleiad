@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cliCommand, claudeCandidatePaths, selectClaudeExecutable, inspectClaudeCli, probeClaudeExecutable, configuredClaudeCliPath } from '../../core/cli-installation.mjs';
+import { cliCommand, cliCandidatePaths, selectCliExecutable, inspectCliSelection, probeCliExecutable, configuredCliPath } from '../../core/cli-installation.mjs';
 
 export const name = 'claude-pick-newest';
 export const title = 'Claude の実行ファイルの選び方: 候補の場所・一番新しい安定版・読めない候補は外す・設定と環境変数が先';
@@ -40,7 +40,7 @@ export default async function (t) {
       const prefixExe = put(path.join(npmPrefix, 'claude.exe'));
       fs.writeFileSync(path.join(home, '.npmrc'), `prefix=${npmPrefix}\n`);
       const env = { PATH: `${pathA};${pathB}`, HOME: home, USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: localAppData };
-      const rows = claudeCandidatePaths({ env, platform: 'win32', home });
+      const rows = cliCandidatePaths('claude', { env, platform: 'win32', home });
       const has = (file, source) => rows.some((row) => same(row.path, file) && row.source === source);
       t.ok('候補: PATH のすべての項目を拾う（最初の 1 つだけでない）', has(pathAExe, 'path') && has(pathBExe, 'path'), JSON.stringify(rows));
       t.ok('候補: ~/.local/bin と ~/.claude/local を拾う', has(localBin, 'local-bin') && has(claudeLocal, 'claude-local'), JSON.stringify(rows));
@@ -59,7 +59,7 @@ export default async function (t) {
       const prefixExe = put(path.join(npmPrefix, 'bin', 'claude'));
       fs.writeFileSync(path.join(home, '.npmrc'), `prefix=${npmPrefix}\n`);
       const env = { PATH: pathDir, HOME: home };
-      const rows = claudeCandidatePaths({ env, platform: 'darwin', home });
+      const rows = cliCandidatePaths('claude', { env, platform: 'darwin', home });
       const has = (file, source) => rows.some((row) => same(row.path, file) && row.source === source);
       // Windows では PATH の区切り（:）がドライブのコロンとぶつかるので、PATH の確認は Windows の節で行う
       t.ok('候補（macOS）: ~/.local/bin・~/.claude/local・npm の置き場を拾う',
@@ -89,7 +89,7 @@ export default async function (t) {
     const logs = [];
     const common = { env, home, probeVersion, log: (line) => logs.push(line) };
     let n = 0;
-    const select = (extra = {}) => selectClaudeExecutable({ ...common, cacheDir: path.join(root, `cache-${n}`), ...extra });
+    const select = (extra = {}) => selectCliExecutable('claude', { ...common, cacheDir: path.join(root, `cache-${n}`), ...extra });
 
     let r = select();
     t.ok('複数の claude: PATH の先頭（2.1.300）ではなく一番新しい安定版（2.1.328）を選ぶ',
@@ -137,7 +137,7 @@ export default async function (t) {
     t.ok('cliCommand: 自動のときは選んだ実行ファイルを返す', same(auto?.[0], localBin) && auto?.cliSelection?.automatic === true, JSON.stringify(auto));
 
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ claudeCliPath: chosen }));
-    t.ok('設定の読み取り: claudeCliPath を読む', configuredClaudeCliPath({ env }) === chosen);
+    t.ok('設定の読み取り: claudeCliPath を読む', configuredCliPath('claude', { env }) === chosen);
     const viaPref = cliCommand('claude', { env, home, cacheDir, probeVersion, log: () => {} });
     t.ok('cliCommand: 設定（claudeCliPath）で選んだパスがあれば、自動より先に使う',
       same(viaPref?.[0], chosen) && viaPref?.cliSelection?.automatic === false, JSON.stringify(viaPref));
@@ -159,19 +159,19 @@ export default async function (t) {
     // ---- 5. 設定画面: 手で選んだパス・無くなったパス・読めないパス
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ claudeCliPath: chosen }));
     n++;
-    const inspected = inspectClaudeCli({ env, home, cacheDir: path.join(root, `cache-${n}`), probeVersion, log: () => {} });
+    const inspected = inspectCliSelection('claude', { env, home, cacheDir: path.join(root, `cache-${n}`), probeVersion, log: () => {} });
     t.ok('設定画面: 手で選んだパスは custom で effective に出る', inspected.mode === 'custom' && same(inspected.effective?.path, chosen), JSON.stringify(inspected));
 
     fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ claudeCliPath: missingChosen }));
     n++;
-    const missing = inspectClaudeCli({ env, home, cacheDir: path.join(root, `cache-${n}`), probeVersion, log: () => {} });
+    const missing = inspectCliSelection('claude', { env, home, cacheDir: path.join(root, `cache-${n}`), probeVersion, log: () => {} });
     t.ok('設定画面: 選んだパスが無くなったら missingSelected を出し、実際に使うものは自動へ退避する',
       missing.missingSelected === true && same(missing.effective?.path, localBin), JSON.stringify(missing));
 
     // ---- 6. 任意パスの確認
-    const probed = probeClaudeExecutable(chosen, { env, home, probeVersion });
+    const probed = probeCliExecutable('claude',chosen, { env, home, probeVersion });
     t.ok('任意パスの確認: 実行ファイルなら絶対パスと版を返す', probed.exists && same(probed.path, chosen) && probed.version === '2.2.0', JSON.stringify(probed));
-    const missingProbe = probeClaudeExecutable(missingChosen, { env, home, probeVersion });
+    const missingProbe = probeCliExecutable('claude',missingChosen, { env, home, probeVersion });
     t.ok('任意パスの確認: 無いものは missing を返す', missingProbe.exists === false, JSON.stringify(missingProbe));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

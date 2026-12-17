@@ -629,11 +629,11 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "ui:claudeCli.checkingAria": {
+    "ui:cliSelection.checkingAria": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "ui:claudeCli.inUse": {
+    "ui:cliSelection.inUse": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
@@ -642,14 +642,6 @@
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
     "ui:cloudSettings.settings.plugins.hostOverrideOn": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
-    "ui:codexCli.checkingAria": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
-    "ui:codexCli.inUse": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
