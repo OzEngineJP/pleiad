@@ -58,6 +58,14 @@ jobs:
         with:
           node-version: '22.16.0'
           cache: npm
+      - name: Reject a stale merge queue head
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref || github.ref }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: node scripts/check-merge-group-head.mjs
       - name: Detect a change of the Chromium install
         id: chromium-install
         if: github.event_name == 'pull_request'
@@ -99,6 +107,14 @@ jobs:
       - name: Check generated files are in sync
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: node tests/run.mjs --jobs 2 design-tokens mobile-icons ops-surface stopped-ops instruction-snapshot builtin-tool-limits
+      - name: Recheck the merge queue head
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref || github.ref }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: node scripts/check-merge-group-head.mjs
 
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
