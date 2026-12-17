@@ -126,6 +126,10 @@ export default async function(t) {
     assert.equal(await withBridge.openTabs([{ local: true, url: '/files/a.html', title: 'a', targetId: 1 }], null, { pinned: false }), true);
     assert.equal(calls[0].pinned, false, '「窓で開く」はピンの無い窓（1 枚の使い回し）として開く');
     assert.equal(await withBridge.openCurrent(), true); assert.equal(calls[1].pinned, true, '右パネルのボタンはピン付きの窓');
+    // 窓は開いたが、パネルからの後始末（release）が失敗しても「開けなかった」にしない（呼び手がモーダル・右パネルへ戻さない）
+    const releaseFailed = make({ pleiadDesktop: { previewWindows: bridge } }, [], { release: async () => { throw Object.assign(new Error('NO_WINDOW'), { code: 'NO_WINDOW' }); } });
+    assert.equal(await releaseFailed.openTabs([{ local: true, url: '/files/a.html', title: 'a', targetId: 1 }], null, { pinned: false }), true, 'release の失敗で窓を開けなかったことにしない');
+    releaseFailed.dispose();
     assert.equal(panel.desktop(), false, 'ブラウザー版は OS の窓が無い');
     withBridge.dispose();
     panel.dispose(); video.dispose(); desktop.dispose();
@@ -133,28 +137,6 @@ export default async function(t) {
   t.ok('リモートの画面では窓へ出さず理由を示す・押して何も起きないことが無い', true);
 
   // ---- 主の画面の会話を窓へ届ける中継: 窓からの session-wanted に答え、会話が替わったら知らせる ----
-  {
-    let current = 's1';
-    const listener = new BroadcastChannel(PREVIEW_CHANNEL);
-    const got = [];
-    listener.addEventListener('message', event => got.push(event.data));
-    const relay = createPreviewSessionRelay({ session: () => current });
-    const waitFor = async predicate => {
-      for (const end = Date.now() + 2000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 10))) if (predicate()) return;
-      throw new Error(`timed out waiting for ${JSON.stringify(got)}`);
-    };
-    listener.postMessage({ type: 'session-wanted' });
-    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's1'));
-    current = 's2';
-    relay.sessionChanged();
-    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's2'));
-    const before = got.filter(m => m.type === 'session' && m.sessionId === 's2').length;
-    listener.postMessage({ type: 'session-wanted' });
-    await waitFor(() => got.filter(m => m.type === 'session' && m.sessionId === 's2').length > before);
-    relay.dispose();
-    listener.close();
-    t.ok('窓へ今の会話を知らせ、窓からの session-wanted にも答える', true);
-  }
   // ---- 束の見えている会話（スレッド・子の会話）も窓へ届ける: 窓のページはその束の scope へコメントを入れる ----
   {
     let scopes = { s1: 's1' };

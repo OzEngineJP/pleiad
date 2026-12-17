@@ -11,6 +11,15 @@ export const PREVIEW_CHANNEL = 'pleiad.preview';
 const POPUP_SIZE = { width: 880, height: 760 };
 
 /**
+ * 主の画面が OS の窓（PC 版のプレビューの窓）を開ける環境か。橋の previewWindows があり、リモートでなく、電話の幅でないときだけ true。
+ * ブラウザー版・リモート・電話の幅では false（呼び手は今までの右パネル・モーダルへ戻す）。
+ * @param {any} [host]
+ */
+export function previewWindowAvailable(host = globalThis) {
+  return Boolean(desktopBridge(host)?.previewWindows) && !remoteBridge(host) && !host.matchMedia?.('(max-width: 600px)')?.matches;
+}
+
+/**
  * 主の画面で今開いている会話と、コメントの束が見えている会話を、プレビューの窓（別のレンダラー）へ知らせる中継。
  * 窓のタブのページは、タブの会話の束が見えているときだけコメントの道具を使える（コメントはその束の scope へ入る）。
  * 窓は開いたときと分からなくなったときに session-wanted を送るので、それにも答える。
@@ -144,7 +153,10 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned, ports: framePorts() }).catch(() => false));
     else opened = popup(list, at);
     if (!opened && bridge) notify(t('tabs:address.openWindowFailed'));
-    if (opened) for (const tab of source) await release(tab);
+    // 窓はもう開いた。パネルからの後始末（release）が失敗しても「開けなかった」にしない（呼び手がモーダル・右パネルへ戻さない）
+    if (opened) for (const tab of source) {
+      try { await release(tab); } catch { /* 窓の側にタブはある */ }
+    }
     return opened;
   }
 

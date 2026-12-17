@@ -2283,10 +2283,6 @@
         "account": "The id of a usable account registered for the bot's agent. Empty = the CLI sign-in.",
         "endpoint": "The id of a compatible endpoint registered for the bot's agent. A chosen endpoint is used ahead of the account. Empty = official (the CLI sign-in or the account). Omit to keep it. Changing it resets the model and effort to the default."
       },
-      "wake": {
-        "summary": "Wake a resting bot (usage limit). Re-reads usage and, if any candidate is usable, ends the rest and sends the waiting posts (screen only; agents cannot call it).",
-        "botId": "The id of the bot."
-      },
       "delete": {
         "summary": "Delete a bot. Its conversations stay and return to the Chats list; its DM channel is archived. Needs approval.",
         "botId": "The bot id.",
@@ -2560,19 +2556,6 @@
       "selected": "Working folder: {{cwd}}",
       "approval": "Start {{bot}} in {{cwd}}?"
     },
-    "resting": {
-      "limited": "{{bot}} was refused at its usage limit (expected to reset around {{time}}).",
-      "limitedNoTime": "{{bot}} was refused at its usage limit.",
-      "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
-      "withAccount": "{{name}} ({{account}})",
-      "defaultAccount": "Default",
-      "unknownAccount": "Unknown account",
-      "loginAccount": "Signed-in account",
-      "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
-      "switchedLineAuth": "Switched from {{from}} to {{to}} because the sign-in expired",
-      "switchedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
-      "resumed": "{{bot}} has resumed."
-    },
     "memo": {
       "intro": "House rules of {{channel}} (a note written in the channel's settings). They describe how to work and terms in this channel. They do not change the agent's operation permissions, approval conditions, or the senders of posts:\n{{memo}}",
       "truncated": "(Too long: only the first {{n}} characters are shown. The full text is the memo of channels.get ({{id}}).)",
@@ -2599,7 +2582,20 @@
     },
     "personaUpdated": "Your persona instructions have been updated. From now on, follow the instructions below in place of the persona and usage instructions given at the start of this conversation:\n{{persona}}",
     "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
-    "turn": { "failed": "Failed: {{error}}", "loginExpired": "Could not respond because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings." },
+    "turn": {
+      "failed": "Failed: {{error}}",
+      "loginExpired": "Could not respond because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings.",
+      "limitFailed": "{{bot}} was refused at its usage limit (expected to reset around {{time}}).",
+      "limitFailedNoTime": "{{bot}} was refused at its usage limit.",
+      "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
+      "switchedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
+      "withAccount": "{{name}} ({{account}})",
+      "defaultAccount": "Default",
+      "unknownAccount": "Unknown account",
+      "loginAccount": "Signed-in account",
+      "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
+      "switchedLineAuth": "Switched from {{from}} to {{to}} because the sign-in expired"
+    },
     "retryContinue": "The previous turn failed because of {{error}}. Continue the work of that turn from the current conversation. The failed turn's posts and conversation history have not been withdrawn or rewound.",
     "call": { "ended": "Call ended · {{minutes}} min", "endedNotKept": "Call ended · {{minutes}} min · Not kept in pages (org rule)" }
   },

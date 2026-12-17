@@ -16,6 +16,7 @@ import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
 import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { previewWindowAvailable } from '../../panel-windows.mjs';
 
 export function createConversationPanels(dependencies) {
   const {
@@ -240,13 +241,23 @@ export function createConversationPanels(dependencies) {
     const show = shown => showImageLightbox({
       src: shown, caption, path, origin, scope: previewScope ?? "", comments, download: downloadOf(shown),
       id: pathless?.id, chatRef: pathless?.ref, initialTool: tool,
-      openPreview: () => panels.openFile({ path, line: null }, origin),
+      openPreview: () => panels.openFile({ path, line: null }, origin, { panel: true }),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
       reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
       openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
     });
-    if (!hostMediaTarget(source, media)) return show(src);
-    resolveHostMediaSrc(source, media).then(show, () => notify(t('chat.attach.imageFailed')));
+    const present = () => {
+      if (!hostMediaTarget(source, media)) return show(src);
+      resolveHostMediaSrc(source, media).then(show, () => notify(t('chat.attach.imageFailed')));
+    };
+    // PC 版で窓を開けるときは、パスのある画像のクリックをプレビューの窓で開く（窓が断ったら今までのモーダルへ戻す）。
+    // コメントの入口（tool: 'comment'）とパスの無い画像は、中身が会話の DOM にあるので今までどおりモーダル
+    if (path && sessionId && !tool && scope?.comments !== false && previewWindowAvailable()) {
+      void Promise.resolve(panels.openFile({ path, line: null }, origin, { windowOnly: true, sessionId, commentScope: previewScope ?? undefined }))
+        .then(opened => { if (opened !== true) present(); }, present);
+      return;
+    }
+    present();
   }
 
   // タイトル行の入口と、共通読み込みの会話に残る一行。

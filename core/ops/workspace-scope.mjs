@@ -50,7 +50,7 @@ export function isHostWideWriteOp(op) {
 }
 
 // bot を使うだけの操作。ほかの書き込みは管理操作とし、作成時だけ一般メンバーにも許す。
-const BOT_USE_OPS = new Set(['bots.wake', 'bots.routing']);
+const BOT_USE_OPS = new Set(['bots.routing']);
 
 export function isBotManageOp(op) {
   if (!op || typeof op.id !== 'string' || !op.id.startsWith('bots.')) return false;

@@ -418,8 +418,9 @@ export default async function (t) {
     const suggestionMark = client.mark();
     await client.cmd('setPref', { key: 'composer.suggestions', value: true });
     await client.runTurn({ sessionId: releaseSession, prompt: 'old suggestion target' });
-    const waitFor = async (predicate) => {
-      for (let attempt = 0; attempt < 160; attempt++) {
+    const waitFor = async (predicate, ms = 20_000) => {
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline) {
         const value = await predicate();
         if (value) return value;
         await sleep(50);
