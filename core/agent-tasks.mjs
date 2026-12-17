@@ -915,6 +915,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           // 使用量の上限で止まった（失敗のうち、待てば同じ委譲先で続けられるもの）。解除時刻と枠を残す
           if (row.status === 'failed' && result?.outcome === 'limited') row.limit = { resetsAt: result.limit?.resetsAt ?? null, window: result.limit?.window ?? null, ...slotOf(result.limit) };
           else delete row.limit;
+          // ログイン切れで失敗した（切り替え先が無い・固定の子）。どの接続先か（id と表示名）を機械が読める形で残す
+          if (row.status === 'failed' && result?.authFailed) row.loginExpired = { backend: result.authFailed.backend ?? null, account: result.authFailed.account ?? null, name: result.authFailed.name ?? null };
+          else delete row.loginExpired;
           if (['failed', 'cancelled'].includes(row.status)) dropInstructions(row);
           // 回の終わりの出来事。止めた側が分からない取り消し（決まりの外の入口）は通知を止めるので残さない
           if (row.status !== 'queued' && (row.status !== 'cancelled' || row.stoppedBy)) { runEvent(row, row.status); eventWritten = true; }

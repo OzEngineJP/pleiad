@@ -407,6 +407,8 @@
     "modelUnknown": "model_unknown: モデル {{model}} は {{backend}} の今の一覧にありません（選べるもの: {{models}}）。model を直すか省いて、頼み直してください",
     "accountUnknown": "account_unknown: 接続先 {{account}} は登録にありません（選べるもの: {{accounts}}。pleiad_usage の account の値）。何も変えていません",
     "accountNoToken": "account_no_token: 接続先 {{account}} にはログインの情報が無く、子を走らせられません（選べるもの: {{accounts}}）。何も変えていません",
+    "accountLoginExpired": "account_login_expired: 接続先 {{account}} はログインが切れているため、子を走らせられません（選べるもの: {{accounts}}）。設定 › エージェント設定の接続先でログインし直してください。何も変えていません",
+    "loginExpired": "接続先「{{name}}」のログインが切れているため、子を続けられませんでした。設定 › エージェント設定の接続先でログインし直してください。",
     "accountNotInTiers": "account_not_in_tiers: {{agent}} の接続先が委譲の候補に含まれていません。account を省略した場合に使用できる接続先は、委譲の設定の候補に限られます。何も変更していません",
     "accountNotInTiersRoutingOff": "account_not_in_tiers: {{agent}} の接続先が委譲の候補に含まれていません。account を省略した場合に使用できる接続先は、委譲の設定の候補に限られます。何も変更していません",
     "cwdNotDirectory": "cwd はディレクトリを指定してください",
@@ -2564,7 +2566,10 @@
       "withAccount": "{{name}}（{{account}}）",
       "defaultAccount": "既定",
       "unknownAccount": "不明なアカウント",
+      "loginAccount": "ログイン中のアカウント",
       "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました",
+      "switchedLineAuth": "接続先「{{name}}」のログインが切れたため {{from}} から {{to}} に切り替えました",
+      "switchedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。",
       "resumed": "{{bot}} は再開しました。"
     },
     "memo": {
@@ -2593,7 +2598,7 @@
     },
     "personaUpdated": "あなたの人格の指示が更新されました。この会話の始めに渡した人格・使い方の指示に代わって、これ以降は次の指示に従う:\n{{persona}}",
     "childHostsFailed": "{{bot}} の「子にも許可」を設定できなかったため、応答を始めませんでした: {{error}}",
-    "turn": { "failed": "失敗しました: {{error}}" },
+    "turn": { "failed": "失敗しました: {{error}}", "loginExpired": "接続先「{{name}}」のログインが切れているため、応答できませんでした。設定 › エージェント設定の接続先でログインし直してください。" },
     "call": { "ended": "通話が終わりました · {{minutes}} 分", "endedNotKept": "通話が終わりました · {{minutes}} 分 · 組織の決まりでページには残さない" }
   },
   "callPages": {
