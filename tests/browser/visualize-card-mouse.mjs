@@ -1,7 +1,7 @@
 // 会話内の可視化カードの操作列を、実マウスで確かめる（指摘 4・P2）。
 //   - カードの iframe は隔離の origin（cross-origin）: その上では親の :hover が付かないので、
 //     枠の中の橋が送る「触れている」（pleiad-preview-point → .point）で操作列を出す
-//   - 実座標のクリックで「広げる」（その場で広げる）と「ページで開く」（右の欄へ）を別々に確かめる
+//   - 実座標のクリックで「広げる」（その場で広げる）と「ページで開く」（プレビューの窓へ。開けなければプレビューのモーダル）を別々に確かめる
 //   - キーボード（フォーカス + Enter）も変わらず動く
 // 実行: node tests/browser/visualize-card-mouse.mjs
 import '../lib/source-read-guard.cjs';
@@ -56,6 +56,13 @@ configureIsolatedOrigin({ port: ${isolated.port} });
 configureVisualizationTabs({ sessionId: () => 'one', connected: () => true, openTab: args => window.opened.push(args) });
 window.locationReports = [];
 addEventListener('message', event => { if (event.data?.type === 'pleiad-preview-location') window.locationReports.push(event.data); });
+// 「ページで開く」の受け手（画面では web/file-preview.mjs と web/ui/side-tools/conversation-panels.mjs）。windowAnswer が null なら窓を開けない環境
+window.windowAsked = []; window.previewAsked = []; window.windowAnswer = true;
+document.addEventListener('pleiad-present-window', event => {
+  window.windowAsked.push(event.detail.path);
+  if (window.windowAnswer !== null) event.detail.handled = Promise.resolve(window.windowAnswer);
+});
+document.addEventListener('pleiad-chat-preview', event => window.previewAsked.push({ what: event.detail.what, hash: event.detail.bundle?.hash }));
 const card = createThreadPresentation(document.querySelector('#thread')).present({ kind:'visualization', caption:'chart', content:'<p>chart</p>', bundle:${JSON.stringify({ hash: bundle.hash, entry: 'chart.html' })}, path:${JSON.stringify(entry)} }, false);
 document.querySelector('#body').append(card);
 window.card = card;
@@ -150,13 +157,25 @@ window.ready = true;
   // 「広げる」は無くなった: 道具列に出ないことを確かめる
   ok('「広げる」のボタンは出ない', (await page.locator('.visualize-widen').count()) === 0);
 
-  // 「ページで開く」を実クリック → 右の欄へ（openTab が呼ばれる）
+  // 「ページで開く」を実クリック → PC 版はプレビューの窓（元の HTML のパス）。右の欄のタブ・モーダルは開かない
   const openBtn = await page.locator('.visualize-open').boundingBox();
-  await page.mouse.click(openBtn.x + openBtn.width / 2, openBtn.y + openBtn.height / 2);
-  await page.waitForFunction(() => window.opened.length === 1, null, { timeout: 5000 });
-  const opened = await page.evaluate(() => window.opened[0]);
-  ok('「ページで開く」は右の欄へ（kind:viz・束・入口・元パスを渡す）',
-    opened.kind === 'viz' && opened.vizHash === bundle.hash && opened.entry === 'chart.html' && opened.path === entry, JSON.stringify(opened));
+  const clickOpen = () => page.mouse.click(openBtn.x + openBtn.width / 2, openBtn.y + openBtn.height / 2);
+  await clickOpen();
+  await page.waitForFunction(() => window.windowAsked.length === 1, null, { timeout: 5000 });
+  await page.waitForTimeout(100);
+  let asked = await page.evaluate(() => ({ window: window.windowAsked, preview: window.previewAsked, tabs: window.opened.length }));
+  ok('「ページで開く」は元の HTML をプレビューの窓で開く（右の欄のタブ・モーダルへは行かない）',
+    asked.window[0] === entry && asked.preview.length === 0 && asked.tabs === 0, JSON.stringify(asked));
+  // 窓が断った（元のファイルが消えた など）・窓を開けない環境は、記録した版を同じプレビューのモーダルで開く
+  await page.evaluate(() => { window.windowAnswer = false; });
+  await clickOpen();
+  await page.waitForFunction(() => window.previewAsked.length === 1, null, { timeout: 5000 });
+  await page.evaluate(() => { window.windowAnswer = null; });
+  await clickOpen();
+  await page.waitForFunction(() => window.previewAsked.length === 2, null, { timeout: 5000 });
+  asked = await page.evaluate(() => ({ window: window.windowAsked, preview: window.previewAsked, tabs: window.opened.length }));
+  ok('窓が断ったとき・窓を開けないときは、記録した版（束）をプレビューのモーダルで開く',
+    asked.preview.every(item => item.what === 'visual' && item.hash === bundle.hash) && asked.tabs === 0, JSON.stringify(asked));
 
   // マウスをカードの外へ → .point が外れ、操作列が引っ込む
   await page.evaluate(() => document.activeElement?.blur());

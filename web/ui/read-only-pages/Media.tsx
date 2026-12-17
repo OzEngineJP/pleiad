@@ -7,6 +7,8 @@ import { useHtmlPaper } from '../preview/html-paper';
 import type { PageFile } from './model';
 
 export type FinishRead = (error?: unknown) => void;
+/** 中の HTML で利用者が触れた（entry.tsx が「触れた」に数える。ページの文書の上の操作と同じ扱い） */
+export const PAGE_TOUCHED = 'pleiad:page-touched';
 
 function BlockedNotice({ count, external, load }: { count: number; external: boolean; load: () => void }) {
   return <Shown className="html-blocked" shown={count > 0}>
@@ -24,6 +26,19 @@ function paperUrl(raw: string) {
   } catch { return raw; }
 }
 
+/**
+ * 中の HTML のリンク（橋の LINK_BRIDGE が知らせる、別の出どころ・新しい窓のリンク）を、このページを出している画面へ渡す。
+ * 受け手は元の HTML のタブと同じ（web/browser-unify.mjs の localRequest）。Chrome のタブで直に開いたページは新しいタブで開く
+ */
+function relayLink(data: { url?: unknown; newWindow?: unknown; external?: unknown }) {
+  let url: URL;
+  try { url = new URL(String(data.url)); } catch { return; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
+  const message = { type:'pleiad-preview-open-link', url:url.href, newWindow:data.newWindow === true, external:data.external === true };
+  if (parent !== window) { parent.postMessage(message, location.origin); return; }
+  window.open(url.href, '_blank', 'noopener,noreferrer');
+}
+
 /** プレビューの中の HTML（html-key の iframe）。ページ全体を 1 枚の紙にする（web/ui/preview/html-paper.ts）。止めた外部の読み込みの知らせは、プレビューの見出しの下の帯に出す */
 export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: FinishRead; onBar: (bar: ReactNode) => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -31,6 +46,9 @@ export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: F
   const [url, setUrl] = useState<string>();
   const [blocked, setBlocked] = useState(new Map<string, string>());
   const [attempt, setAttempt] = useState(0);
+  /** 今の枠の URL と、読み込み直す直前の中の位置（橋の pleiad:page-scroll。横のスクロールなど、紙の外に出ない分） */
+  const shown = useRef<string>(undefined);
+  const scroll = useRef<{ x: number; y: number }>(undefined);
   useEffect(() => {
     if (browserEmbedded) { onReady(); return; }
     const controller = new AbortController();
@@ -39,14 +57,42 @@ export function HtmlFrame({ file, onReady, onBar }: { file: PageFile; onReady: F
       .then(result => {
         if (signal.aborted) return;
         setBlocked(new Map());
-        setUrl(paperUrl(result.url));
+        const next = paperUrl(result.url);
+        // 読み直し（entry.tsx は HTML を作り直さない）: 同じ鍵なら URL も同じで src では読み込み直せないので、中の橋（LINK_BRIDGE）に頼む。
+        // 橋は直前の位置を返し、読み込み直した後に戻す（load の受け手）
+        if (next === shown.current) frame.current?.contentWindow?.postMessage({ type:'pleiad:page-command', command:{ type:'reload' } }, new URL(next).origin);
+        else { scroll.current = undefined; setUrl(next); }
+        shown.current = next;
         onReady();
       }, error => { if (!signal.aborted && attempt === 0) onReady(error); });
     return () => controller.abort();
   }, [file.path, onReady, attempt]);
   useEffect(() => {
+    const node = frame.current;
+    if (!node || !url) return;
+    const origin = new URL(url).origin;
+    const loaded = () => {
+      const target = node.contentWindow;
+      // 中で触れた・入力した（ACTIVITY_BRIDGE）を受け取る。触れたページは、ファイルが変わっても読み直さず「更新を表示」を出す（entry.tsx）
+      target?.postMessage({ type:'pleiad:page-activity-init' }, origin);
+      const at = scroll.current;
+      scroll.current = undefined;
+      if (at && (at.x || at.y)) target?.postMessage({ type:'pleiad:page-command', command:{ type:'scroll-restore', x:at.x, y:at.y } }, origin);
+    };
+    node.addEventListener('load', loaded);
+    return () => node.removeEventListener('load', loaded);
+  }, [url]);
+  useEffect(() => {
     function receive(event: MessageEvent) {
-      if (event.source !== frame.current?.contentWindow || event.data?.type !== 'pleiad-preview-blocked') return;
+      if (event.source !== frame.current?.contentWindow) return;
+      if (event.data?.type === 'pleiad-preview-open-link') { relayLink(event.data); return; }
+      if (event.data?.type === 'pleiad:page-scroll') {
+        const { x, y } = event.data;
+        if (Number.isFinite(x) && Number.isFinite(y)) scroll.current = { x:Math.max(0, x), y:Math.max(0, y) };
+        return;
+      }
+      if (event.data?.type === 'pleiad:page-activity') { document.dispatchEvent(new Event(PAGE_TOUCHED)); return; }
+      if (event.data?.type !== 'pleiad-preview-blocked') return;
       const origin = blockedOrigin(event.data.url);
       const key = String(event.data.url).slice(0, 2048);
       if (!origin || allowed.current.has(origin)) return;
