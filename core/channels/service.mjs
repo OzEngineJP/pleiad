@@ -1151,7 +1151,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       // 書いた人の証の札（人の投稿だけ。投稿には残さず、起きる bot のターンの払い手に結び付ける）
       const extra = { ...(Array.isArray(hold) ? { hold: [...hold], checked: true } : {}), ...(origin ? { origin: clone(origin) } : {}), ...(bySession ? { bySession } : {}),
         ...(author.kind === 'human' && typeof actorProofRef === 'string' && actorProofRef ? { actorProofRef } : {}) };
-      if (!direct) await Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
+      if (!direct) {
+        const after = () => Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
+        // 人が投稿したときは、起こすかどうかの判断（@ の解決・使用量の読み直し・起動）が遅くても、保存したらすぐ応答を返す。
+        // bot の投稿は、ターンの終わりに返事の @ を重ねないための記録（explicit / explicitMentions）を posted で付けるので、これまでどおり待つ。
+        if (author.kind === 'human') { void after(); return saved; }
+        await after();
+      }
       return saved;
     },
 
