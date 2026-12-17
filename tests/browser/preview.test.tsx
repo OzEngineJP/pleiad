@@ -36,8 +36,8 @@ test('saving an image without marks downloads the original file, not a re-render
       download="/local-file?path=%2Fwork%2Ffigure.png&download=1" defaultAppAllowed={async () => true}
       onClose={() => {}} openPreview={() => {}} />);
     await act(async () => {});
-    more();
-    fireEvent.click(screen.getByRole('menuitem', { name: /preview\.menu\.saveImage/ }));
+    // 元のファイルのまま保存するので、名前は「保存」（「画像として保存」ではない）
+    fireEvent.click(screen.getByRole('button', { name: 'files.menu.save' }));
     await act(async () => {});
     expect(clicks).toEqual([{ href:'/local-file?path=%2Fwork%2Ffigure.png&download=1', download:'figure.png' }]);
     expect(create).not.toHaveBeenCalled();
@@ -46,6 +46,65 @@ test('saving an image without marks downloads the original file, not a re-render
     HTMLDialogElement.prototype.showModal = showModal;
     HTMLDialogElement.prototype.close = close;
   }
+});
+
+test('the image modal shows open-in-panel and save in its head, and keeps the other file actions in ⋮', async () => {
+  const { showModal, close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  try {
+    render(<ImageLightbox src="blob:shown" caption="figure.png" path="/work/figure.png" scope="s1"
+      download="/local-file?path=%2Fwork%2Ffigure.png&download=1" defaultAppAllowed={async () => true}
+      reveal={() => {}} openDefault={() => {}} onClose={() => {}} openPreview={() => {}} />);
+    await act(async () => {});
+    const dialog = screen.getByRole('dialog', { name: 'figure.png' });
+    const head = dialog.querySelector('.pv-head')!;
+    expect(within(head as HTMLElement).getByRole('button', { name: 'preview.win.panel' })).toBeTruthy();
+    const save = within(head as HTMLElement).getByRole('button', { name: 'files.menu.save' });
+    expect(save.classList.contains('pv-save')).toBe(true);
+    more();
+    const items = screen.getAllByRole('menuitem').map(item => item.textContent ?? '');
+    for (const key of ['preview.menu.copyFile', 'files.menu.copyPath', 'files.menu.revealFile', 'files.menu.openDefault']) {
+      expect(items.some(text => text.includes(key))).toBe(true);
+    }
+    // 頭に出した保存は ⋮ に重ねない
+    expect(items.some(text => /files\.menu\.save|preview\.menu\.save/.test(text))).toBe(false);
+  } finally {
+    cleanup();
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = close;
+  }
+});
+
+test('the save label follows what is saved: the original, the image with markup, or a drawn image', async () => {
+  // jsdom には PointerEvent が無いので、ボタンの欄を持つ MouseEvent で代える
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  const view = render(<Preview file={image} where="modal" scope="save-label" host={{ download:'/api/raw?download=1' }} />);
+  await act(async () => {});
+  expect(screen.getByRole('button', { name: 'files.menu.save' })).toBeTruthy();
+  // えんぴつで 1 本描くと、保存は書き込みごとの画像になる
+  fireEvent.click(screen.getByRole('button', { name: 'preview.tool.pencil' }));
+  const stage = screen.getByRole('region');
+  expect(stage.getAttribute('data-tool')).toBe('pencil');
+  fireEvent.pointerDown(stage, { button:0, pointerId:1, clientX:10, clientY:10 });
+  fireEvent.pointerMove(stage, { button:0, pointerId:1, clientX:40, clientY:30 });
+  fireEvent.pointerUp(stage, { button:0, pointerId:1, clientX:40, clientY:30 });
+  await act(async () => {});
+  expect(screen.queryByRole('button', { name: 'files.menu.save' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'preview.menu.saveWithInk' }).classList.contains('pv-save')).toBe(true);
+  view.unmount();
+  // 元のファイルが無い画像（描いた画像だけを保存する）は「画像として保存」
+  render(<Preview file={image} where="modal" scope="save-label-none" host={{}} />);
+  await act(async () => {});
+  expect(screen.getByRole('button', { name: 'preview.menu.saveImage' })).toBeTruthy();
+});
+
+test('the panel keeps save in ⋮ (only the modal head shows it)', async () => {
+  render(<Preview file={image} where="panel" scope="s1" host={{ download:'/api/raw?download=1' }} />);
+  await act(async () => {});
+  expect(document.querySelector('.pv-save')).toBeNull();
+  more();
+  expect(screen.getByRole('menuitem', { name: /files\.menu\.save/ })).toBeTruthy();
 });
 
 test('Ctrl+S saves the original when the panel gives a download address', async () => {

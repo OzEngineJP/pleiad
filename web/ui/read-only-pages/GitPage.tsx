@@ -40,7 +40,7 @@ export function GitPage({ revision, finish, reread, createRoot, views: suppliedV
     <div className="git-page-body-slot" ref={body} />
     <Shown className="git-page-foot" shown={Boolean(at)}>
       {at && <span>{text('gitFetched', { time:fmt.time(at) })}</span>}
-      <Button className="btn btn-line" onClick={reread}>{text('reload')}</Button>
+      <Button onClick={reread}>{text('reload')}</Button>
     </Shown>
   </div>;
 }

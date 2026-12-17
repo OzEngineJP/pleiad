@@ -48,6 +48,8 @@ type Props = {
   copyTitle: string;
   copied: boolean;
   onCopy: () => void;
+  /** 頭に出す保存（モーダルだけ。畳み 3 では ⋮ に入る） */
+  save?: { label: string; onClick: () => void };
   more: (fold: number) => MenuItem[];
   win?: PreviewWindow;
   /** 今の畳みの段（0〜3）。プレビューが一覧を右の欄にするか下のシートにするかに使う */
@@ -79,7 +81,7 @@ const withKey = (label: string, key: string) => t('preview.withKey', { label, ke
 
 export function Head(props: Props) {
   const { kind, name, path, meta, where, view, views, onView, tool, temporary, onTool, color, onColor, marks, inkOff, onInk,
-    comments, zoom, onZoom, page, copyTitle, copied, onCopy, more, win, onFold } = props;
+    comments, zoom, onZoom, page, copyTitle, copied, onCopy, save, more, win, onFold } = props;
   const head = useRef<HTMLDivElement>(null);
   const [fold, setFold] = useState(0);
   const [open, setOpen] = useState<Open>();
@@ -92,6 +94,7 @@ export function Head(props: Props) {
     return () => observer.disconnect();
   }, []);
   const pct = percent(zoom.z);
+  const saving = Boolean(save);
   useLayoutEffect(() => {
     const node = head.current;
     if (!node) return;
@@ -106,7 +109,7 @@ export function Head(props: Props) {
     node.dataset.fold = String(next);
     setFold(next);
     onFold?.(next);
-  }, [width, pct, views.length, page?.current, page?.count, comments.count, name, meta, where, onFold]);
+  }, [width, pct, views.length, page?.current, page?.count, comments.count, name, meta, where, saving, onFold]);
 
   const opener = (which: Open['which'], alignRight = false) => (event: MouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
@@ -224,6 +227,9 @@ export function Head(props: Props) {
       aria-label={copied ? t('preview.copied') : copyTitle} onClick={onCopy}>
       <PvIcon name="copy" /><PvIcon name="check" className="ok" />
     </Button>
+    {save && <Button className="btn btn-icon pv-save" title={withKey(save.label, 'Ctrl+S')} aria-label={save.label} onClick={save.onClick}>
+      <PvIcon name="download" />
+    </Button>}
     <Button className="btn btn-icon pv-more" aria-haspopup="menu" aria-expanded={open?.which === 'more'} title={t('preview.more')}
       aria-label={t('preview.more')} onClick={opener('more', true)}>
       <PvIcon name="more" />

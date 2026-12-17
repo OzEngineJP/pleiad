@@ -336,7 +336,11 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     } catch { say(t('preview.toast.failed')); }
   };
   // 書き込みが無いときは元のファイルをそのまま保存する（PNG に描き直さない）。書き込みがあるときだけ描き直す
-  const keepsOriginal = !!host.download && visibleInk.length === 0 && visibleMarks.length === 0;
+  const inked = visibleInk.length > 0 || visibleMarks.length > 0;
+  const keepsOriginal = !!host.download && !inked;
+  // 保存の名前は、保存するものに合わせる（元のファイルのまま・書き込みごとの画像・元が無く描いた画像）
+  const saveLabel = snapKind ? keepsOriginal ? t('files.menu.save') : inked ? t('preview.menu.saveWithInk') : t('preview.menu.saveImage')
+    : host.download ? t('files.menu.save') : undefined;
   const saveFile = () => {
     if (snapKind && !keepsOriginal) { void saveImage(); return; }
     if (!host.download) return;
@@ -373,11 +377,11 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       onClick:() => setInkOff(value => !value) });
     if (rows.length && !(rows.at(-1) as { sep?: boolean }).sep) rows.push({ sep:true });
     if ((file.kind === 'svg' || file.kind === 'mermaid') && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });
-    if (snapKind) rows.push(
-      { label:t('preview.menu.saveImage'), hint:visibleInk.length || visibleMarks.length ? t('preview.menu.withInk') : undefined, onClick:saveFile },
-      ...(file.kind === 'image' ? [{ label:t('preview.menu.copyFile'), onClick:() => void copyOriginal() }] : []));
+    // モーダルでは保存を頭に出す。畳んで頭から消えたときだけ ⋮ に入れる
+    const saveRow: MenuItem[] = saveLabel && (where === 'panel' || fold >= 3) ? [{ label:saveLabel, hint:'Ctrl+S', onClick:saveFile }] : [];
+    if (snapKind) rows.push(...saveRow, ...(file.kind === 'image' ? [{ label:t('preview.menu.copyFile'), onClick:() => void copyOriginal() }] : []));
     if (file.path) rows.push({ label:t('files.menu.copyPath'), onClick:() => void copyText(file.path ?? '', t('preview.toast.pathCopied')) });
-    if (!snapKind && host.download) rows.push({ label:t('files.menu.save'), hint:'Ctrl+S', onClick:saveFile });
+    if (!snapKind) rows.push(...saveRow);
     if (host.reveal) rows.push({ label:t('files.menu.revealFile'), onClick:host.reveal });
     if (host.openDefault) rows.push({ label:t('files.menu.openDefault'), onClick:host.openDefault });
     if (host.openBrowser && file.kind === 'html') rows.push({ label:t('preview.menu.openBrowser'), onClick:host.openBrowser });
@@ -751,7 +755,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       marks={marks} inkOff={inkOff} onInk={() => setInkOff(value => !value)}
       comments={{ count:mineRows.length, open:listOpen && commentable, enabled:commentable, toggle:() => setListOpen(value => !value) }}
       zoom={zoomShown} onZoom={zoom} page={pdf ? { current:page, count:pdf.count, go:delta => goPage(page + delta) } : undefined}
-      copyTitle={copyTitle} copied={copied} onCopy={copy} more={more} win={win} onFold={setFold} />
+      copyTitle={copyTitle} copied={copied} onCopy={copy} save={where === 'modal' && saveLabel ? { label:saveLabel, onClick:saveFile } : undefined}
+      more={more} win={win} onFold={setFold} />
     {bar}
     {note && <p className="limit-note pv-note">{note}</p>}
     <div className="pv-row">
