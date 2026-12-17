@@ -2585,8 +2585,8 @@
     "turn": {
       "failed": "Failed: {{error}}",
       "loginExpired": "Could not respond because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings.",
-      "limitFailed": "The usage limit was reached, so this turn failed. Estimated reset: {{time}}",
-      "limitFailedNoTime": "The usage limit was reached, so this turn failed.",
+      "limitFailed": "{{bot}} was refused at its usage limit (expected to reset around {{time}}).",
+      "limitFailedNoTime": "{{bot}} was refused at its usage limit.",
       "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
       "switchedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
       "withAccount": "{{name}} ({{account}})",

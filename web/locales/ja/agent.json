@@ -2584,8 +2584,8 @@
     "turn": {
       "failed": "失敗しました: {{error}}",
       "loginExpired": "接続先「{{name}}」のログインが切れているため、応答できませんでした。設定 › エージェント設定の接続先でログインし直してください。",
-      "limitFailed": "使用量の上限で断られました。解除の目安: {{time}}",
-      "limitFailedNoTime": "使用量の上限で断られました。",
+      "limitFailed": "{{bot}} は使用量の上限で断られました（解除の目安 {{time}}）。",
+      "limitFailedNoTime": "{{bot}} は使用量の上限で断られました。",
       "switched": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
       "switchedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。",
       "withAccount": "{{name}}（{{account}}）",

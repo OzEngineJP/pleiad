@@ -1700,10 +1700,12 @@ ${text}`;
 
   const botLabel = (bot) => `${bot?.icon ?? ''} ${bot?.name ?? ''}`.trim();
   /** 使用量の上限で断られて、次の候補も無いときの失敗の文。解除の目安の時刻が分かっていれば添える */
-  const limitFailureText = (resetsAt) => {
+  const limitFailureText = async (botId, resetsAt) => {
+    const bot = await getBot(botId).catch(() => null);
     const lng = locale();
     const at = limitResetsAt(resetsAt, now());
-    return at == null ? agentT(lng, 'channel.turn.limitFailedNoTime') : agentT(lng, 'channel.turn.limitFailed', { time: clockText(at) });
+    const vars = { bot: botLabel(bot) };
+    return at == null ? agentT(lng, 'channel.turn.limitFailedNoTime', vars) : agentT(lng, 'channel.turn.limitFailed', { ...vars, time: clockText(at) });
   };
 
   // ------------------------------------------------------------ ターン
@@ -2459,7 +2461,7 @@ ${text}`;
       // 上限で断られて、次の候補も無いときは失敗にする。聞こえただけの投稿と心拍からのターンは黙って終える（スレッドに何も出さない）
       const pulseTurn = Boolean(rec.inner && rec.inner.kind !== 'wake');
       const limitFailure = limited && !nextSession && !rec.superseded && !rec.stopped && POST_KINDS.has(rec.kind) && Boolean(rec.channelId) && !rec.heardOnly && !pulseTurn;
-      const limitText = limitFailure ? limitFailureText(Number(interrupted?.resetsAt)) : null;
+      const limitText = limitFailure ? await limitFailureText(rec.botId, Number(interrupted?.resetsAt)) : null;
       // ログイン切れで次の候補に替えた回（書き始める前のやり直し・途中までの応答）は失敗にしない。替える先が無いときだけ失敗
       const state = ok ? 'done' : outcome === 'error' && !interrupted && !nextSession ? 'failed' : limitFailure ? 'failed' : 'stopped';
       if (state === 'failed' && outcome !== 'limited' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {

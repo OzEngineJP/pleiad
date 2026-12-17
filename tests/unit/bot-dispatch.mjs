@@ -218,6 +218,7 @@ export default async function (t) {
         spoken.length = 0;
         await call.onHumanFinal({ callId: 'call', row: { id: 'one', at: 0, phase: 'final', text: 'Report',
           speaker: { kind: 'person', id: 'user', name: 'A' } } });
+        // rest: 上限で断られた後も bot は休まないので、受け付けた依頼はそのまま配られて working まで進む
         t.ok(scenario + ' 通話で受け付けてから話す', spoken.join() === 'OK.' && states[0] === 'accepted'
           && (filesOnly || scenario === 'lastReply' || scenario === 'rest' || states.length === 1), JSON.stringify({ states, spoken }));
         speech('call');
@@ -2415,7 +2416,28 @@ export default async function (t) {
         const notice = k.posts.find((p) => p.author?.kind === 'system' && String(p.text).includes('上限で断られました'));
         t.ok('上限: bot が書いた分は残して失敗にし、解除の時刻が分からなければ時刻なしの失敗の文を出す',
           kept?.text === '途中まで書いた返事です。' && kept.state === 'failed' && kept.failedWithBody === true
-          && notice?.text === '使用量の上限で断られました。' && !String(notice.text).includes('解除の目安'), JSON.stringify(k.posts.map((p) => [p.text, p.state])));
+          && notice?.text === '🦉 Owl は使用量の上限で断られました。' && !String(notice.text).includes('解除の目安'), JSON.stringify(k.posts.map((p) => [p.text, p.state])));
+      }
+      // 起動: 前の版が残した resting.json の休みと送信待ちは読まない（古い依頼を実行しない）
+      {
+        const w = world('plain');
+        w.turns.delete('s1');
+        const post = { id: 'p_restart', channelId: 'c_1', threadId: 'p_root', author: { kind: 'human' }, text: '再起動の前に書いた', mentions: ['b_1'], at: 9000, reactions: {} };
+        w.posts.push(post);
+        await fs.mkdir(w.d.channels.dir, { recursive: true });
+        const body = JSON.stringify({ version: 1, bots: { b_1: { until: Date.now() + 3600_000, places: ['c_1/p_root'] } },
+          waiting: [{ id: 'rq_restart', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: 'p_restart', at: 1 }] });
+        await fs.writeFile(path.join(w.d.channels.dir, 'resting.json'), body);
+        const before = w.started.length;
+        const d2 = createDispatcher({ channels: w.d.channels, bots: w.d.bots, memory: w.d.memory, host: w.d.host });
+        await d2.start();
+        await sleep(200);
+        await tick();
+        t.ok('起動: 前の版が残した resting.json の休みと送信待ちは読まない（配らない）',
+          w.started.length === before && !(await d2.inbox.list({})).some((i) => i.postId === 'p_restart')
+          && !(await d2.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_restart')
+          && await fs.readFile(path.join(w.d.channels.dir, 'resting.json'), 'utf8') === body, JSON.stringify(await d2.inbox.list({})));
+        d2.stop();
       }
       // 聞こえただけの投稿のターンと、心拍からのターンが上限で断られたときは、スレッドに何も出さない
       {

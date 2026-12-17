@@ -378,7 +378,8 @@ export default async function (t) {
   const chooseBot = (percent, checkedAt = NOW, blocked = undefined) => routeFromLevel({ base: 'level_1', settings: botSettings, limitsOnly: true, now: NOW,
     usage: { codex: { available: true, checkedAt, windows: [h5(percent)] }, claude: { available: true, checkedAt, windows: [h5(percent)] } }, blocked }).routing.target;
   t.ok('bot: メーターが 99% でも 100% でも先頭にとどまり、モデル未指定を実行時まで保つ', chooseBot(99)?.backend === 'codex' && chooseBot(99)?.model === null
-    && chooseBot(100)?.backend === 'codex' && chooseBot(100)?.model === null);
+    && chooseBot(100)?.backend === 'codex' && chooseBot(100)?.model === null && chooseBot(100, NOW - HOUR)?.backend === 'codex'
+    && checkCandidate('codex:', { usage: { codex: { available: true, checkedAt: NOW, windows: [h5(100)] } }, settings: botSettings, now: NOW, limitsOnly: true }).ok === true);
   const blockedCodex = backend => backend === 'codex' ? { reason: 'recently_limited', until: NOW + HOUR } : null;
   t.ok('bot: 断られた記録のある候補は後回しにして、記録の無い次の候補を先に試す', chooseBot(10, NOW, blockedCodex)?.backend === 'claude');
   t.ok('bot: 全部に断られた記録があれば、段の順の先頭へそのまま送る', chooseBot(10, NOW, () => ({ reason: 'recently_limited', until: NOW + HOUR }))?.backend === 'codex');
