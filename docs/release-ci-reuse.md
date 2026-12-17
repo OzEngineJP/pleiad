@@ -5,14 +5,15 @@
 ## main の全統合試験
 
 - main に入る変更はマージキュー（main 向けの merge_group）を通る。test.yml は merge_group でも全統合試験（全 OS・Node の単体試験、ブラウザーの試験の全件 3 台、ui、safe-storage、windows-installers）と集計を流し、test-summary が全部の成功を確かめる。落ちた PR はキューから外れて main に入らず、ほかの PR はそのまま進む。各試験の組の `--retry-failed 1` は今までどおり。
+- merge_group の全統合試験が落ちたとき（test-summary の失敗時）は、`merge-group-failure-comment` が仮ブランチ名（`gh-readonly-queue/main/pr-<番号>-<sha>`）の PR に、落ちた job・suite の名前と run の URL を 1 回だけコメントする（同じ run・同じ attempt では二度書かない）。前の PR が外れて後ろの PR の run が取り消されたときは test-summary が失敗しないので書かない。
 - main に入った後の全統合試験の再実行はしない。merge_group の run の head_sha は、マージ方法 MERGE で main に入るマージコミットそのものなので、緑の印はその run で決まる。
-- 全統合試験 1 本で同時に使う実行機は最大 9 台（test 5 台、browser と ui・windows-installers の枠を順に渡す）。マージキューの同時に組む数（max_entries_to_build）を 1 にすると、全統合試験は 1 本ずつ流れる。
+- 全統合試験 1 本で同時に使う実行機は最大 9 台（test 5 台、browser と ui・windows-installers の枠を順に渡す）。マージキューの同時に組む数（max_entries_to_build）を 2 にすると、全統合試験は最大 2 本まで並び、同時に使う実行機は最大 18 台になる。
 - 自動の先行版は `Evaluation release gate`（main への push・`*/15` の cron・手動で起動）が、merge queue で緑になった main の最新の版を選んで `Evaluation release` を起こす。最短の間隔は 30 分（変数 `PLEIAD_BETA_INTERVAL_MINUTES`、0 で間隔なし）。同じ版や走っている間は起こさず、待ちは job の中で sleep せずに次の判定に任せる。出荷物に変更があれば自動で起動する（止めるのは `PLEIAD_AUTO_BETA=off`）。
 - 生成物（元から作り直した結果を、置いてあるファイルと比べる検査。デザイントークン・モバイルのアイコン・操作の一覧・指示文の写しなど）は、PR と merge queue（`test.yml` の `decision-ledger`）で毎回確かめる。新しい生成物の検査を足したら、その suite を `decision-ledger` の `Check generated files are in sync` の suite 名に足し、suite に `export const traits = ['snapshot']`（本文が `UPDATE_*` や `.generated.*` を指していれば自動）を付ける。
 - 緑の版は、merge_group の `test.yml` の run が成功し、最新の attempt の job が全統合試験の組と `test-summary` まで成功した実行で決まる（`scripts/verified-main.mjs`）。先行版は main の最新の緑の版からだけ出し、公開では試験を流し直さずこの結果を使う。
 
 ## 公開が止まったとき
 
-- 新しいデスクトップ先行版で試験が始まらない場合は、前回の公開から出荷物に変更があるか確認する。自動の先行版が出ないときは、main の先端が merge queue の全統合試験を通っているか（`Evaluation release gate` の run のまとめ）、`PLEIAD_AUTO_BETA` が `off` でないか、前の自動の先行版から 30 分経ったかを見る。落ちた PR はチェックの落ちた job を直してキューに入れ直す。
+- 新しいデスクトップ先行版で試験が始まらない場合は、前回の公開から出荷物に変更があるか確認する。自動の先行版が出ないときは、main の先端が merge queue の全統合試験を通っているか（`Evaluation release gate` の run のまとめ）、`PLEIAD_AUTO_BETA` が `off` でないか、前の自動の先行版から 30 分経ったかを見る。落ちた PR はチェックの落ちた job を直してキューに入れ直す（PR にも落ちた job と suite を 1 回コメントする）。
 - 試験が失敗したら配布の実行記録を調べる。一時的な障害なら対象を確かめて再実行し、コードの問題なら修正版でやり直す。
 - タグの参照先が違う場合は付け替えずに止める。公開中に失敗した場合は、再実行の前に配布先で公開状況を確認する。
