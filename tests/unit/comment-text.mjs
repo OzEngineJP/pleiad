@@ -1,6 +1,6 @@
 // プレビューのコメントを送る文（web/comment-text.mjs）と、送った発言のカード（web/user-message.mjs）:
 // 送る文の形・会話の言語・読み戻し・ひとことなし・コメントだけ
-import { commentMessage, parseCommentBlock, place, whereShort, clip, isRefLabel } from "../../web/comment-text.mjs";
+import { commentMessage, parseCommentBlock, place, whereShort, whereDetail, detailOfWhere, clip, isRefLabel } from "../../web/comment-text.mjs";
 import { sentInks, trayGroups, filePlans } from "../../web/preview-ink.mjs";
 import { userBodyHtml } from "../../web/user-message.mjs";
 
@@ -17,6 +17,11 @@ export default async function (t) {
   t.ok("場所は中心で決める（左上・中央・右下）", place(area, "ja") === "左上" && place(video, "ja") === "中央" && place(pdf, "en") === "bottom-right");
   t.ok("短い位置: 行・時刻・ページ", whereShort(lines, "ja") === "3–5 行" && whereShort(video, "ja") === "1:12・中央" && whereShort(pdf, "en") === "page 2 · bottom-right",
     [whereShort(lines, "ja"), whereShort(video, "ja"), whereShort(pdf, "en")].join(" / "));
+  t.ok("人に見せる短い情報は場所の言葉を含めない（行・時刻・ページだけ）",
+    whereDetail(lines, "ja") === "3–5 行" && whereDetail(video, "ja") === "1:12" && whereDetail(pdf, "en") === "page 2"
+      && whereDetail(area, "ja") === "" && detailOfWhere("左上") === "" && detailOfWhere("1:12・中央") === "1:12"
+      && detailOfWhere("2 ページ・中央") === "2 ページ" && detailOfWhere("page 2 · bottom-right") === "page 2" && detailOfWhere("3–5 行") === "3–5 行",
+    [whereDetail(lines, "ja"), whereDetail(video, "ja"), whereDetail(pdf, "en"), whereDetail(area, "ja"), detailOfWhere("左上"), detailOfWhere("1:12・中央"), detailOfWhere("2 ページ・中央"), detailOfWhere("page 2 · bottom-right")].join(" / "));
   t.ok("長い一行は略す", clip("a".repeat(70), "ja").endsWith("（略）") && clip("a".repeat(70), "ja").length === 63);
 
   const ja = commentMessage("直してください", [area, lines, video, pdf], "ja");
@@ -50,8 +55,9 @@ export default async function (t) {
   const html = userBodyHtml(ja).html;
   t.ok("送った発言では、塊の字を出さずカードにする", !html.includes("[コメント 4 件]") && (html.match(/class="pv-sent-c"/g) ?? []).length === 4, html);
   t.ok("カードの見出しはファイルを開くリンク", html.includes('data-file-path="D:/work/app.mjs"') && html.includes("<span>app.mjs</span>"), html);
-  t.ok("カードの行は番号・ひとこと・位置（ひとことなしは淡い字）",
-    html.includes('<span class="pv-tag">2</span><span class="pv-tx pv-tx-none">') && html.includes('<span class="pv-wh">3–5 行</span>') && html.includes('<span class="pv-tx">ここの色を薄く</span>'), html);
+  t.ok("カードの行は番号・ひとこと（行のコメントは行だけ添え、場所の言葉と割合は出さない。ひとことなしは淡い字）",
+    html.includes('<span class="pv-tag">2</span><span class="pv-tx pv-tx-none">') && html.includes('<span class="pv-wh">3–5 行</span>') && html.includes('<span class="pv-tx">ここの色を薄く</span>')
+      && !html.includes("左上") && !html.includes("x 5%") && !html.includes('<span class="pv-wh">左上</span>'), html);
   const evil = userBodyHtml("x\n\n[コメント 1 件]\n- コメント 1（D:/w/<b>.png・画像の点・中央（x 50%・y 50%））: 「<img src=x onerror=alert(1)>」").html;
   t.ok("ひとこととパスはエスケープする", !evil.includes("<img") && !evil.includes("<b>") && evil.includes("&lt;img"), evil);
   t.ok("同じファイルのコメントは 1 枚のカードにまとめる",
@@ -77,7 +83,7 @@ export default async function (t) {
   t.ok("改行入りのひとことも読み戻せる", multilineBack.comments.length === 1 && multilineBack.comments[0].text === "一行目 二行目 三行目" && multilineBack.text === "x",
     JSON.stringify(multilineBack));
   const trickyHtml = userBodyHtml(trickyJa).html;
-  t.ok("「）: 」入りのひとことはカードの行にそのまま出る", trickyHtml.includes('<span class="pv-tx">左（上）: ここを直す</span>') && trickyHtml.includes('<span class="pv-wh">左上</span>'), trickyHtml);
+  t.ok("「）: 」入りのひとことはカードの行にそのまま出る（位置の言葉は出さない）", trickyHtml.includes('<span class="pv-tx">左（上）: ここを直す</span>') && !trickyHtml.includes("左上") && !trickyHtml.includes('<span class="pv-wh">'), trickyHtml);
 
   // ---- パスの無いもの（会話の中の画像・図・コード）は、どの発言の何番目かで指す
   const chatImage = { id: "p", file: "chat:2026-12-17T05:05:00.000Z:image:1", path: "", name: "画像", fileKind: "image", view: "render", kind: "area", x: 0.05, y: 0.05, w: 0.2, h: 0.1, text: "ここを直す", ref: { time: "14:05", what: "image", n: 1 } };
@@ -196,11 +202,12 @@ export default async function (t) {
     inkEnBack.inks.length === 2 && inkEnBack.inks[0].kind === "line" && inkEnBack.inks[0].where === "top-left"
       && inkEnBack.inks[1].kind === "rect" && inkEnBack.inks[1].where === "bottom-left", JSON.stringify(inkEnBack.inks));
   const inkHtml = userBodyHtml(inkJa).html;
-  t.ok("履歴のカード: 同じファイルの 1 枚に、コメントの後に書き込みの行（種類と位置）が出る",
+  t.ok("履歴のカード: 同じファイルの 1 枚に、コメントの後に書き込みの行（種類）が出る。場所の言葉と割合は出さない",
     (inkHtml.match(/class="pv-sent-c"/g) ?? []).length === 1
       && inkHtml.includes('data-file-path="D:/work/figure.png"')
-      && inkHtml.includes('<div class="pv-c-row ink"><span class="pv-kd">線</span><span class="pv-wh">左上</span></div>')
-      && inkHtml.includes('<div class="pv-c-row ink"><span class="pv-kd">四角</span><span class="pv-wh">左下</span></div>')
+      && inkHtml.includes('<div class="pv-c-row ink"><span class="pv-kd">線</span></div>')
+      && inkHtml.includes('<div class="pv-c-row ink"><span class="pv-kd">四角</span></div>')
+      && !inkHtml.includes("左上") && !inkHtml.includes("左下") && !inkHtml.includes("x 10%")
       && inkHtml.indexOf("ここの色を薄く") < inkHtml.indexOf("線</span>"),
     inkHtml);
   t.ok("PNG にするファイルは、書き込みかコメントの札があるパスのあるファイル（1 ファイル 1 枚・表示は render を選ぶ）",

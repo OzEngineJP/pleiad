@@ -324,11 +324,12 @@ test('child: ink lines and rectangles enter the tray, can be removed, and are se
     await vi.waitFor(() => expect(tray.querySelectorAll('.pv-c-row.ink')).toHaveLength(2));
     expect(tray.textContent).toContain('a.png');
     const rows = tray.querySelectorAll('.pv-c-row.ink');
-    // 一覧と同じく、種類（線・四角）と場所の言葉が出る
+    // 一覧と同じく、種類（線・四角）が出る。場所の言葉と割合は人に見せない（AI へ送る文には残る）
     expect(rows[0].textContent).toContain('preview.edit.line');
-    expect(rows[0].textContent).toContain('左上');
     expect(rows[1].textContent).toContain('preview.tool.rect');
-    expect(rows[1].textContent).toContain('左下');
+    expect(tray.textContent).not.toContain('左上');
+    expect(tray.textContent).not.toContain('左下');
+    expect(tray.querySelector('.pv-wh')).toBeNull();
     // 行を押すと、そのファイルをプレビューで開く
     fireEvent.click(rows[0].querySelector('.pv-c-open')!);
     expect(m.fileOpen).toHaveBeenCalledWith({ path: file, line: null }, null);

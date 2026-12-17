@@ -99,13 +99,34 @@ export function clip(text, locale, n = CLIP_MAX) {
 
 const isLineComment = c => c.kind === 'lines' && c.l1;
 
-/** 短い位置（入力欄の上・一覧・履歴のカード）: 「3–5 行」「0:12・左上」「2 ページ・中央」 */
+/**
+ * 札だけでは分からない短い情報（コードの行・動画の時刻・PDF のページ）。人に見せる画面では場所の言葉を出さないので、ここだけを使う。
+ * 当てはまらなければ空文字
+ */
+export function whereDetail(c, locale) {
+  const w = words(locale);
+  if (isLineComment(c)) return w.linesShort(c.l1, c.l2);
+  if (c.fileKind === 'video' && Number.isFinite(c.t)) return clock(c.t);
+  if (c.fileKind === 'pdf' && c.page) return w.page(c.page);
+  return '';
+}
+
+/** 短い位置（場所の言葉つき）: 「3–5 行」「0:12・左上」「2 ページ・中央」 */
 export function whereShort(c, locale) {
   const w = words(locale);
   if (isLineComment(c)) return w.linesShort(c.l1, c.l2);
-  const at = c.fileKind === 'video' && Number.isFinite(c.t) ? clock(c.t) + w.sep
-    : c.fileKind === 'pdf' && c.page ? w.page(c.page) + w.sep : '';
-  return at + place(c, locale);
+  return [whereDetail(c, locale), place(c, locale)].filter(Boolean).join(w.sep);
+}
+
+// 場所の言葉（人に見せない画面で、読み戻した短い位置から外すため）
+// i18n-ignore: 送る文の場所の言葉
+const PLACE_WORD_RE = new RegExp(`(?:${[...Object.values(WORDS.ja.pos), ...Object.values(WORDS.en.pos)].join('|')})$`);
+/** 読み戻した短い位置から場所の言葉と割合を外し、行・時刻・ページだけを残す（履歴のカード用） */
+export function detailOfWhere(where) {
+  let s = String(where ?? '').trim();
+  s = s.replace(/\s*[（(][^（）()]*%[^（）()]*[）)]$/, '').trim();
+  s = s.replace(PLACE_WORD_RE, '').trim();
+  return s.replace(/(?:・|·)\s*$/, '').trim();
 }
 
 /** 長い位置（エージェントへ送る文）: パス・行と最初の行、またはパス・時刻かページ・種類の範囲か点・場所（割合） */

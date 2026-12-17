@@ -16,7 +16,7 @@ import { mountFold } from './fold.mjs';
 import { pendingImageHtml, hydrateFrames } from './attachment-frame.mjs';
 import { isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl } from './present-lazy.mjs';
 import { setHostHtml } from './md-decorations.mjs';
-import { isRefLabel, parseCommentBlock } from './comment-text.mjs';
+import { detailOfWhere, isRefLabel, parseCommentBlock } from './comment-text.mjs';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
@@ -136,8 +136,8 @@ const unitHtml = u => (u.kind === 'md' ? u.html : `<div class="msg-atts">${u.ite
 
 /**
  * 送った発言の末尾のコメントと書き込みの塊（web/comment-text.mjs）を、ファイルごとのカードにする（モック 03 の .pv-sent-c）。
- * 見出しはファイルリンク（押すと右パネルで開く。今までのファイルリンクの委譲）。行は番号・ひとこと・短い位置。
- * 書き込みはファイルごとにコメントの後ろ（一覧・束と同じ並び）で、種類（線・四角）と短い位置を出す
+ * 見出しはファイルリンク（押すと右パネルで開く。今までのファイルリンクの委譲）。行は番号・ひとこと（コードの行・動画の時刻・PDF のページだけは短く添える）。
+ * 場所の言葉と割合は出さない（AI へ送る文には残っている）。書き込みはファイルごとにコメントの後ろ（一覧・束と同じ並び）で、種類（線・四角）を出す
  */
 export function sentCommentsHtml(comments, inks = []) {
   // パスの後ろの「添付の画像 N」は見出しのリンクには含めない（パスの無いものは指し方の名前のまま）。
@@ -155,12 +155,16 @@ export function sentCommentsHtml(comments, inks = []) {
     const head = ref
       ? `<a class="md-link file-link" href="/local-file?path=${encodeURIComponent(ref.path)}" data-file-path="${esc(ref.path)}" title="${esc(path)}"><span>${name}</span></a>`
       : `<span>${name}</span>`;
-    const items = rows.map(row => row.type === 'comment'
-      ? `<div class="pv-c-row"><span class="pv-tag">${esc(row.n)}</span>` +
-        (row.text ? `<span class="pv-tx">${esc(row.text)}</span>` : `<span class="pv-tx pv-tx-none">${esc(t('preview.comment.noText'))}</span>`) +
-        `<span class="pv-wh">${esc(row.where)}</span></div>`
-      : `<div class="pv-c-row ink"><span class="pv-kd">${esc(row.kind === 'rect' ? t('preview.tool.rect') : t('preview.edit.line'))}</span>` +
-        `<span class="pv-wh">${esc(row.where)}</span></div>`).join('');
+    const items = rows.map(row => {
+      const detail = detailOfWhere(row.where);
+      const extra = detail ? `<span class="pv-wh">${esc(detail)}</span>` : '';
+      return row.type === 'comment'
+        ? `<div class="pv-c-row"><span class="pv-tag">${esc(row.n)}</span>` +
+          (row.text ? `<span class="pv-tx">${esc(row.text)}</span>` : `<span class="pv-tx pv-tx-none">${esc(t('preview.comment.noText'))}</span>`) +
+          extra + `</div>`
+        : `<div class="pv-c-row ink"><span class="pv-kd">${esc(row.kind === 'rect' ? t('preview.tool.rect') : t('preview.edit.line'))}</span>` +
+          extra + `</div>`;
+    }).join('');
     return `<div class="pv-sent-c" role="group" aria-label="${label}"><div class="pv-hd">${head}</div>${items}</div>`;
   }).join('');
 }

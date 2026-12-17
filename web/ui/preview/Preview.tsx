@@ -3,7 +3,7 @@
 // 表示面: world を translate(px, py) scale(z) で動かす。幾何は stage.ts、書き込みは doc の座標で ink.ts に持つ。
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
-import { whereShort } from '../../comment-text.mjs';
+import { whereDetail } from '../../comment-text.mjs';
 import { notify } from '../../file-actions.mjs';
 import { lang, t } from '../../i18n.mjs';
 import { isMac } from '../../keyboard.mjs';
@@ -1044,12 +1044,12 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     setSel(index);
     showBox(inkBox(item));
   };
-  /** 書き込みの位置の言葉（コメントと同じ言い方: 左上・中央…、PDF はページも） */
-  const inkWhere = (item: InkItem) => {
+  /** 書き込みの短い情報（PDF はページ。場所の言葉は人に見せない） */
+  const inkDetail = (item: InkItem) => {
     const box = inkBox(item);
-    return whereShort({ kind:'area', fileKind:file.kind, ...placeOf(box.x, box.y, box.w, box.h, frameOf()) }, lang);
+    return whereDetail({ kind:'area', fileKind:file.kind, ...placeOf(box.x, box.y, box.w, box.h, frameOf()) }, lang);
   };
-  const inkRows: InkRow[] = items.map((item, index) => ({ item, index, where:inkWhere(item) }));
+  const inkRows: InkRow[] = items.map((item, index) => ({ item, index, detail:inkDetail(item) }));
   // 欄は札の右、入らなければ左、どちらにも入らない狭い画面では札の下に画面の中へ収めて出す（画面の px）
   const noteAt = (() => {
     if (!actRow) return { dx:NOTE_GAP, below:false };
@@ -1118,7 +1118,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
               track={video && commentable ? length => <VideoMarks rows={mineRows} act={act} total={length} onGo={go}
                 onTime={(id, at) => commentUpdate(scope, id, { t:at })} /> : undefined} />
             <Ink items={shownItems} live={live} selected={selected} tool={tool} offs={hidden.ink} motion={edits}
-              ghost={ghost?.ink} z={zoomShown.z} labels={inkRows.map(row => row.where)} onFocusMark={index => { setSel(index); showBox(inkBox(items[index])); }} />
+              ghost={ghost?.ink} z={zoomShown.z} onFocusMark={index => { setSel(index); showBox(inkBox(items[index])); }} />
             {selected !== undefined && selItem && tool === 'select' && !inkOff && !draft && !space
               && <SelBar key={selected} item={selItem} view={geometry.current} phone={phone} mac={mac} onRemove={() => removeInk([selected])} />}
             {commentable && <CommentMarks rows={shownRows} act={act} drop={drop} frame={frameOf()} live={liveC} onOpen={setAct}
@@ -1145,9 +1145,9 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
  * 書き込みの層。doc の座標（viewBox なし・1 単位 = doc の 1px）。線の太さは拡大しても変えない。
  * 選択の道具のときは、書き込みを Tab で選べる（フォーカスしたら選ぶ）。隠した物は描かない
  */
-function Ink({ items, live, selected, tool, offs, motion, ghost, z, labels, onFocusMark }: {
+function Ink({ items, live, selected, tool, offs, motion, ghost, z, onFocusMark }: {
   items: readonly InkItem[]; live?: InkItem; selected?: number; tool: Tool; offs: ReadonlySet<string>;
-  motion: { out: ReadonlySet<string>; back: ReadonlySet<string> }; ghost?: number; z: number; labels: readonly string[]; onFocusMark: (index: number) => void;
+  motion: { out: ReadonlySet<string>; back: ReadonlySet<string> }; ghost?: number; z: number; onFocusMark: (index: number) => void;
 }) {
   const shape = (item: InkItem, className: string) => item.t === 'rect'
     ? <rect className={className} x={item.x} y={item.y} width={item.w} height={item.h} rx={3} />
@@ -1165,7 +1165,7 @@ function Ink({ items, live, selected, tool, offs, motion, ghost, z, labels, onFo
         style={{ color:inkVar(value.c) }}>
         <g aria-hidden="true">{shape(value, 'under')}{shape(value, 'over')}</g>
         {!off && (tool === 'select'
-          ? <g data-mark={index} tabIndex={0} role="button" aria-label={t('preview.edit.inkLabel', { what, n:index + 1, where:labels[index] ?? '' })}
+          ? <g data-mark={index} tabIndex={0} role="button" aria-label={t('preview.edit.inkLabel', { what, n:index + 1 })}
             onFocus={() => { if (index !== selected) onFocusMark(index); }}>{shape(value, 'hit')}</g>
           : <g data-mark={index} aria-hidden="true">{shape(value, 'hit')}</g>)}
       </g>;

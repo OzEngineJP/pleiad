@@ -4,7 +4,7 @@
 // 行を押すと、そのファイルをプレビューで開いてそのコメント・書き込みを選ぶ（commentFocus・inkFocus。開いたプレビューが取り出す）。
 // 送ると chat-delivery がコメントと書き込みを文に足し、コメントと書き込みを消す（束も消える）。
 import { useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react';
-import { whereShort } from '../../comment-text.mjs';
+import { whereDetail } from '../../comment-text.mjs';
 import { lang, t } from '../../i18n.mjs';
 import { trayGroups } from '../../preview-ink.mjs';
 import { Button } from '../components/Button';
@@ -90,21 +90,24 @@ export function CommentTray({ scope, onOpen }: { scope: string | null; onOpen: (
             <PvIcon name="close" />
           </Button>
         </div>
-        {group.comments.map(({ c, n }) => <div key={c.id} className="pv-c-row" role="button" tabIndex={0}
-          aria-label={t('preview.comment.open', { name: group.name, n })} onClick={() => openComment(c)} onKeyDown={onKey(() => openComment(c))}>
-          <span className="pv-tag">{n}</span>
-          <span className={`pv-tx${c.text ? '' : ' pv-tx-none'}`}>{c.text || t('preview.comment.noText')}</span>
-          <span className="pv-wh">{whereShort(c, lang)}</span>
-        </div>)}
+        {group.comments.map(({ c, n }) => {
+          const detail = whereDetail(c, lang);
+          return <div key={c.id} className="pv-c-row" role="button" tabIndex={0}
+            aria-label={t('preview.comment.open', { name: group.name, n })} onClick={() => openComment(c)} onKeyDown={onKey(() => openComment(c))}>
+            <span className="pv-tag">{n}</span>
+            <span className={`pv-tx${c.text ? '' : ' pv-tx-none'}`}>{c.text || t('preview.comment.noText')}</span>
+            {detail && <span className="pv-wh">{detail}</span>}
+          </div>;
+        })}
         {group.inks.map(row => {
           const kind = row.item.t === 'rect' ? 'rect' : 'line';
           const label = kind === 'rect' ? t('preview.tool.rect') : t('preview.edit.line');
-          const where = whereShort(row.pseudo, lang);
-          const remove = t(`preview.list.deleteItem.${kind}`, { where });
+          const detail = whereDetail(row.pseudo, lang);
+          const remove = t(`preview.list.deleteItem.${kind}`);
           return <div key={row.pseudo.id} className="pv-c-row ink">
             <div className="pv-c-open" role="button" tabIndex={0} aria-label={t('preview.comment.open', { name: group.name, n: row.n })}
               onClick={() => openInk(row)} onKeyDown={onKey(() => openInk(row))}>
-              <InkGlyph item={row.item} /><span className="pv-kd">{label}</span><span className="pv-wh">{where}</span>
+              <InkGlyph item={row.item} /><span className="pv-kd">{label}</span>{detail && <span className="pv-wh">{detail}</span>}
             </div>
             <Button className="btn btn-icon pv-c-del" title={remove} aria-label={remove}
               onClick={() => inkRemoveItem(scope, row.entry.file, row.entry.view, row.item)}>

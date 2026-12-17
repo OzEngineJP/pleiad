@@ -6754,7 +6754,7 @@
       "delete": "消す",
       "keys": "キーボードショートカット",
       "line": "線",
-      "inkLabel": "{{what}} {{n}}（{{where}}）",
+      "inkLabel": "{{what}} {{n}}",
       "removedLine": "線を消しました",
       "removedRect": "四角を消しました",
       "removedComment": "コメント {{n}} を消しました",
@@ -6775,18 +6775,18 @@
       },
       "hideItem": {
         "comment": "コメント {{n}} を隠す",
-        "line": "線（{{where}}）を隠す",
-        "rect": "四角（{{where}}）を隠す"
+        "line": "線を隠す",
+        "rect": "四角を隠す"
       },
       "showItem": {
         "comment": "コメント {{n}} を表示する",
-        "line": "線（{{where}}）を表示する",
-        "rect": "四角（{{where}}）を表示する"
+        "line": "線を表示する",
+        "rect": "四角を表示する"
       },
       "deleteItem": {
         "comment": "コメント {{n}} を消す",
-        "line": "線（{{where}}）を消す",
-        "rect": "四角（{{where}}）を消す"
+        "line": "線を消す",
+        "rect": "四角を消す"
       }
     },
     "keys": {

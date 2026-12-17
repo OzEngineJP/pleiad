@@ -201,7 +201,6 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .pv-cnote{position:absolute;z-index:8;width:268px;padding:6px;border-radius:var(--r-m);background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);transform-origin:0 0;transform:scale(calc(1 / var(--z)));display:flex;align-items:center;gap:4px;cursor:default;user-select:none;-webkit-user-select:none}
 .pv-cnote input{flex:1;min-width:0;height:32px;padding:0 10px;border:0;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font:inherit;font-size:var(--fs-s);outline:none;user-select:text;-webkit-user-select:text}
 .pv-cnote input::placeholder,.pv-clist input::placeholder{color:var(--ink-weak)}
-.pv-cnote .pv-where{flex:none;padding:0 4px 0 6px;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
 .pv-cnote .btn-icon{flex:none;width:28px;height:28px;padding:0}
 /* 番号の札（欄・一覧・入力欄の上・送った発言で同じ） */
 .pv-tag{flex:none;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:5px;background:var(--surface-console);color:var(--ink-console);font-size:var(--fs-xs);font-weight:700;font-variant-numeric:tabular-nums;line-height:1}

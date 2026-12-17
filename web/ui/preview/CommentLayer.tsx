@@ -2,7 +2,7 @@
 // 押す・引くの扱いは Preview.tsx（ほかの道具と同じ面の pointer で受ける）。ここは位置の計算と描くことだけ。
 // 位置は割合で持つので、描くときも %（PDF はページの上端、行は行の高さから px）。拡大しても札と欄の大きさは変えない（--z で割る）。
 import { Fragment, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { clock, whereShort } from '../../comment-text.mjs';
+import { clock, whereDetail } from '../../comment-text.mjs';
 import { lang, t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -130,7 +130,7 @@ export function CommentMarks({ rows, act, drop, frame, live, note, motion, pins,
           onPointerEnter={() => setHover(c.id)} onPointerLeave={() => setHover(value => value === c.id ? undefined : value)}>
           <b>{n}</b>
         </Button>
-        {hover === c.id && note?.row.c.id !== c.id && <span className="pv-pin-tip">{c.text || whereShort(c, lang)}</span>}
+        {hover === c.id && note?.row.c.id !== c.id && c.text && <span className="pv-pin-tip">{c.text}</span>}
       </div>;
     })}
     {note && <CommentNote {...note} anchor={styleOf(note.row.c, frame)} />}
@@ -157,7 +157,6 @@ function CommentNote({ row: { c, n }, anchor, at, mac, onText, onDone, onRemove 
     <span className="pv-tag">{n}</span>
     <Input type="text" autoFocus value={c.text} maxLength={COMMENT_TEXT_MAX} placeholder={t('preview.comment.placeholder')}
       aria-label={t('preview.comment.text', { n })} onChange={event => onText(event.target.value)} onKeyDown={onKey} />
-    <span className="pv-where">{whereShort(c, lang)}</span>
     <Button className="btn btn-icon" title={t('preview.withKey', { label:t('preview.comment.delete'), key:deleteKey(mac) })}
       aria-label={t('preview.comment.delete')} onClick={onRemove}>
       <PvIcon name="trash" />
@@ -165,8 +164,8 @@ function CommentNote({ row: { c, n }, anchor, at, mac, onText, onDone, onRemove 
   </div>;
 }
 
-/** 一覧の書き込みの行（index は書き込みの並びの何番目か。where は位置の言葉） */
-export type InkRow = { item: InkItem; index: number; where: string };
+/** 一覧の書き込みの行（index は書き込みの並びの何番目か。detail は PDF のページなど、札だけでは分からない情報） */
+export type InkRow = { item: InkItem; index: number; detail: string };
 /** 一覧の行に載っている物（面の上に印を出す） */
 export type Ghost = { c?: string; ink?: number };
 type ListProps = {
@@ -210,24 +209,24 @@ export function CommentList({ rows, inks, act, sel, offs, motion, sheet, onGo, o
       {!rows.length && !inks.length && <p className="pv-cl-empty">{t('preview.comment.empty')}</p>}
       {rows.length > 0 && group('comment', rows.length, () => onRemove(rows.map(row => row.c.id)))}
       {rows.map(({ c, n }) => {
-        const off = offs.cm.has(c.id), where = whereShort(c, lang);
+        const off = offs.cm.has(c.id), detail = whereDetail(c, lang);
         return <div key={c.id} className={rowClass(act === c.id, off, commentMark(c.id))} onPointerEnter={() => onGhost({ c:c.id })}>
-          <Button className="pv-cl-go" onClick={() => onGo(c)}><span className="pv-tag">{n}</span><span className="pv-wh">{where}</span></Button>
-          {acts('comment', off, { n, where }, () => onHide(c.id), () => onRemove([c.id]))}
+          <Button className="pv-cl-go" onClick={() => onGo(c)}><span className="pv-tag">{n}</span>{detail && <span className="pv-wh">{detail}</span>}</Button>
+          {acts('comment', off, { n }, () => onHide(c.id), () => onRemove([c.id]))}
           <Input type="text" value={c.text} maxLength={COMMENT_TEXT_MAX} placeholder={t('preview.comment.placeholder')}
             aria-label={t('preview.comment.text', { n })} onChange={event => onText(c.id, event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } }} />
         </div>;
       })}
       {inks.length > 0 && group('ink', inks.length, () => onRemoveInk(inks.map(row => row.index)))}
-      {inks.map(({ item, index, where }) => {
+      {inks.map(({ item, index, detail }) => {
         const off = offs.ink.has(inkKey(item)), kind = item.t === 'rect' ? 'rect' : 'line';
         return <div key={index} className={rowClass(sel === index, off, inkMark(item), true)} onPointerEnter={() => onGhost({ ink:index })}>
           <Button className="pv-cl-go" onClick={() => onGoInk(index)}>
             <InkGlyph item={item} /><span className="pv-kd">{kind === 'rect' ? t('preview.tool.rect') : t('preview.edit.line')}</span>
-            <span className="pv-wh">{where}</span>
+            {detail && <span className="pv-wh">{detail}</span>}
           </Button>
-          {acts(kind, off, { where }, () => onHideInk(index), () => onRemoveInk([index]))}
+          {acts(kind, off, {}, () => onHideInk(index), () => onRemoveInk([index]))}
         </div>;
       })}
     </div>
