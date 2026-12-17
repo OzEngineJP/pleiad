@@ -816,7 +816,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const target = event.target as HTMLElement;
     // a table cell, the language box, a checkbox: they keep the browser's own undo
     const field = target.closest('[data-wp-leaf]');
-    if (!field && target.closest('input, textarea, select, [contenteditable]')) return;
+    // 作った直後のデータベースの名前のように、まだ何も打っていない欄はブラウザーに戻すものが無いので、ページの取り消しへ渡す
+    const control = target.closest('input, textarea, select, [contenteditable]');
+    if (!field && control && !control.closest('[data-wp-undo-page]')) return;
     const mark = { b: 'bold', i: 'italic', u: 'underline', e: 'code' }[key];
     if (key === 'z' || (key === 'y' && !mac && !event.shiftKey)) {
       event.preventDefault();
