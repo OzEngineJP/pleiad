@@ -403,6 +403,9 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     if (none || event.button > 1) return;
     const node = stage.current;
     if (!node) return;
+    const target = event.target as Element;
+    // 押した面にフォーカスを移す（押した後の矢印・PageUp/PageDown・Home/End・Space がプレビューに届く）。欄やボタンはそのまま
+    if (!target.closest?.('input, textarea, select, button, a[href], [role=slider], [contenteditable="true"]')) node.focus({ preventScroll:true });
     pointers.current.set(event.pointerId, [event.clientX, event.clientY]);
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.keys()];
@@ -412,7 +415,6 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       return;
     }
     if (pointers.current.size > 2) return;
-    const target = event.target as Element;
     const insideDoc = Boolean(docRef.current?.contains(target));
     const handle = target.closest<SVGElement>('[data-corner]');
     const mark = target.closest<SVGElement>('[data-mark]');
@@ -678,7 +680,10 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   keys.current = (event: KeyboardEvent) => {
     const node = root.current;
     const active = document.activeElement;
-    if (!node || !(node.contains(active) || (where === 'panel' && (active instanceof HTMLBodyElement || !active)))) return;
+    // プレビューの中にフォーカスがあるか。panel で body にフォーカスがあるとき（会話の側を押した後）は、
+    // 今までのツールのキーだけを受ける。スクロールのキーと Space は中にフォーカスがあるときだけ（会話の欄のスクロールを奪わない）
+    const inside = Boolean(node && active && node.contains(active));
+    if (!node || !(inside || (where === 'panel' && (active instanceof HTMLBodyElement || !active)))) return;
     // シートは一覧のひとことを書いている間も Esc で閉じられる（× と同じ）
     if (event.key === 'Escape' && where === 'panel' && sheetOpen) { event.preventDefault(); escape(); return; }
     if (typing(event.target) || event.altKey) return;
@@ -696,7 +701,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     if (['+', '=', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
     if (['-', '_'].includes(event.key)) { event.preventDefault(); zoom('out'); return; }
     if (event.key === ' ') {
-      if (none) return;
+      if (none || !inside) return;
       // フォーカスのあるボタンは Space で押せる（そのまま返す）
       if (active instanceof Element && active.closest('button, [role=button]')) return;
       event.preventDefault();
@@ -705,7 +710,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       if (!event.repeat) setSpace(true);
       return;
     }
-    if (docScroll) {
+    if (docScroll && inside) {
       if (pdf && (event.key === 'PageDown' || event.key === 'PageUp')) { event.preventDefault(); goPage(page + (event.key === 'PageDown' ? 1 : -1)); return; }
       if (scrollKeys(event.key)) { event.preventDefault(); return; }
     }

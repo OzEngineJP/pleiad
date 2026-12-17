@@ -20,6 +20,8 @@ let writeText: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  // jsdom には PointerEvent が無いので、押す・離すを MouseEvent で代える（preview-kinds.test.tsx と同じ）
+  vi.stubGlobal('PointerEvent', MouseEvent);
   writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   headFold = false;
@@ -60,6 +62,12 @@ function view() {
 
 /** 面（.pv-stage）。中の .source も role=region なので class で取る */
 const stageOf = () => document.querySelector<HTMLElement>('.pv-stage')!;
+/** 面の中身を押して、面にフォーカスを移す（押した後のキーはプレビューに届く） */
+const pressStage = () => {
+  const stage = stageOf();
+  fireEvent.pointerDown(document.querySelector('.pv-doc') ?? stage, { button:0, pointerId:1 });
+  return stage;
+};
 const codeFile: PreviewFile = { id:'main.ts', name:'main.ts', kind:'code',
   text:Array.from({ length:200 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n') };
 const imageFile: PreviewFile = { id:'figure.png', name:'figure.png', kind:'image', src:'data:image/png;base64,' };
@@ -94,9 +102,10 @@ test('a wide single-line document opens at 100% and scrolls sideways with the ar
   await act(async () => {});
   // 横に長くても縮めない。左端から始まり、右へは矢印で動かす
   expect(view()).toEqual({ x:24, y:24, z:1 });
-  expect(fireEvent.keyDown(document.body, { key:'ArrowRight' })).toBe(false);
+  const stage = pressStage();
+  expect(fireEvent.keyDown(stage, { key:'ArrowRight' })).toBe(false);
   expect(view()).toEqual({ x:-16, y:24, z:1 });
-  fireEvent.keyDown(document.body, { key:'ArrowLeft' });
+  fireEvent.keyDown(stage, { key:'ArrowLeft' });
   expect(view()).toEqual({ x:24, y:24, z:1 });
 });
 
@@ -128,21 +137,22 @@ test('the arrow, page, home and end keys scroll a document; Space pages down and
   await act(async () => {});
   const page = STAGE.h - 24 - 24;
   expect(view()).toEqual({ x:200, y:24, z:1 });
-  expect(fireEvent.keyDown(document.body, { key:'ArrowDown' })).toBe(false);
+  const stage = pressStage();
+  expect(fireEvent.keyDown(stage, { key:'ArrowDown' })).toBe(false);
   expect(view()).toEqual({ x:200, y:24 - 40, z:1 });
-  expect(fireEvent.keyDown(document.body, { key:'ArrowUp' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'ArrowUp' })).toBe(false);
   expect(view().y).toBe(24);
-  expect(fireEvent.keyDown(document.body, { key:'PageDown' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'PageDown' })).toBe(false);
   expect(view().y).toBe(24 - page);
-  expect(fireEvent.keyDown(document.body, { key:' ' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:' ' })).toBe(false);
   expect(view().y).toBe(24 - page * 2);
-  expect(fireEvent.keyDown(document.body, { key:' ', shiftKey:true })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:' ', shiftKey:true })).toBe(false);
   expect(view().y).toBe(24 - page);
-  expect(fireEvent.keyDown(document.body, { key:'PageUp' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'PageUp' })).toBe(false);
   expect(view().y).toBe(24);
-  expect(fireEvent.keyDown(document.body, { key:'End' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'End' })).toBe(false);
   expect(view().y).toBe(24 + page - 5000);
-  expect(fireEvent.keyDown(document.body, { key:'Home' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'Home' })).toBe(false);
   expect(view().y).toBe(24);
   // 文書の Space は手の道具にしない
   expect(stageOf().getAttribute('data-tool')).toBe('select');
@@ -152,15 +162,15 @@ test('Space is the temporary hand tool on a picture, and the arrows are left alo
   docSize = { w:2000, h:1000 };
   render(<Preview file={imageFile} where="panel" scope="s1" host={{}} />);
   await act(async () => {});
-  const stage = stageOf();
+  const stage = pressStage();
   expect(stage.getAttribute('data-tool')).toBe('select');
-  fireEvent.keyDown(document.body, { key:' ' });
+  fireEvent.keyDown(stage, { key:' ' });
   expect(stage.getAttribute('data-tool')).toBe('hand');
   expect(screen.getByRole('button', { name:'preview.tool.hand' }).className).toContain('tmp');
   const before = view();
-  expect(fireEvent.keyDown(document.body, { key:'ArrowDown' })).toBe(true);
+  expect(fireEvent.keyDown(stage, { key:'ArrowDown' })).toBe(true);
   expect(view()).toEqual(before);
-  fireEvent.keyUp(document.body, { key:' ' });
+  fireEvent.keyUp(stage, { key:' ' });
   expect(stage.getAttribute('data-tool')).toBe('select');
 });
 
@@ -244,21 +254,60 @@ test('a PDF fits the width up to 100%, zooms with Ctrl, pages with PageDown/Page
   const pageNo = () => document.querySelector('.pv-page .pn')?.textContent;
   expect(pageNo()).toBe('1 / 2');
   // Ctrl+0 は 100%
-  expect(fireEvent.keyDown(document.body, { key:'0', ctrlKey:true })).toBe(false);
+  const stage = pressStage();
+  expect(fireEvent.keyDown(stage, { key:'0', ctrlKey:true })).toBe(false);
   expect(view().z).toBe(1);
   // 矢印はページの中を動かす（倍率を変えた位置から、そのまま上下に）
   const top = view().y;
-  expect(fireEvent.keyDown(document.body, { key:'ArrowDown' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'ArrowDown' })).toBe(false);
   expect(view().y).toBeCloseTo(top - 40, 4);
-  expect(fireEvent.keyDown(document.body, { key:'ArrowUp' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'ArrowUp' })).toBe(false);
   expect(view().y).toBeCloseTo(top, 4);
   // PageDown / PageUp はページを送る
-  expect(fireEvent.keyDown(document.body, { key:'PageDown' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'PageDown' })).toBe(false);
   expect(pageNo()).toBe('2 / 2');
   expect(view().y).toBeCloseTo(24 - (1056 + 18), 3);
-  expect(fireEvent.keyDown(document.body, { key:'PageUp' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'PageUp' })).toBe(false);
   expect(pageNo()).toBe('1 / 2');
   expect(view().y).toBeCloseTo(24, 3);
+});
+
+test('in the panel, scroll keys do nothing while focus is outside the preview, and work after the stage is pressed', async () => {
+  docSize = { w:400, h:5000 };
+  render(<>
+    <div data-testid="chat" />
+    <Preview file={codeFile} where="panel" scope="s1" host={{}} />
+  </>);
+  await act(async () => {});
+  const chat = screen.getByTestId('chat');
+  // 会話の側（プレビューの外）を押した後: フォーカスはプレビューの外にある
+  fireEvent.pointerDown(chat);
+  expect(stageOf().contains(document.activeElement)).toBe(false);
+  const start = view();
+  for (const key of ['ArrowDown', 'PageDown', ' ', 'Home', 'End']) {
+    // ブラウザーの既定に任せる（preventDefault しない）。プレビューも動かさない
+    expect(fireEvent.keyDown(document.body, { key }), key).toBe(true);
+    expect(fireEvent.keyDown(chat, { key }), key).toBe(true);
+  }
+  expect(view()).toEqual(start);
+  expect(stageOf().getAttribute('data-tool')).toBe('select');
+  // プレビューの面を押すと面にフォーカスが移り、押した後のキーで動く
+  const stage = pressStage();
+  expect(document.activeElement).toBe(stage);
+  expect(fireEvent.keyDown(stage, { key:'ArrowDown' })).toBe(false);
+  expect(view()).toEqual({ ...start, y:start.y - 40 });
+  expect(fireEvent.keyDown(stage, { key:'PageDown' })).toBe(false);
+  expect(view().y).toBe(start.y - 40 - 552);
+  expect(fireEvent.keyDown(stage, { key:' ' })).toBe(false);
+  expect(view().y).toBe(start.y - 40 - 552 * 2);
+  expect(fireEvent.keyDown(stage, { key:'End' })).toBe(false);
+  expect(fireEvent.keyDown(stage, { key:'Home' })).toBe(false);
+  expect(view().y).toBe(start.y);
+  // プレビューの外へフォーカスが戻れば（会話の欄など）、また横取りしない
+  (document.activeElement as HTMLElement).blur();
+  expect(stageOf().contains(document.activeElement)).toBe(false);
+  expect(fireEvent.keyDown(document.body, { key:'PageDown' })).toBe(true);
+  expect(view().y).toBe(start.y);
 });
 
 test('the modal scrolls with the same keys, and only while the preview has focus', async () => {
