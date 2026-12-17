@@ -8,10 +8,18 @@ import type { Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 
-vi.mock('../../web/i18n.mjs', async importOriginal => ({
-  ...await importOriginal<Record<string, unknown>>(),
-  t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key,
-}));
+vi.mock('../../web/i18n.mjs', async importOriginal => {
+  // 画面に出る既定の題（ツリー・検索結果）は訳した文字で照らし合わせる
+  const shown: Record<string, string> = {
+    'workspacePages.database.newDatabase': '新規データベース',
+    'workspacePages.pages.newPage': '新規ページ',
+    'workspacePages.actions.untitled': '無題',
+  };
+  return {
+    ...await importOriginal<Record<string, unknown>>(),
+    t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : (shown[key] ?? key),
+  };
+});
 
 beforeAll(() => {
   if (!HTMLDialogElement.prototype.showModal) {
@@ -250,6 +258,65 @@ test('the matched words in the body line are bold, found the way the search find
   const far = await marks('決定', '0123456789012345678901234567890 の議題で決定した');
   expect(far.marked).toEqual(['決定']);
   expect(far.text?.startsWith('…')).toBe(true);
+});
+
+test('a database shown under its default name in the tree is found by part of that name, and its hit looks like the others with the table icon', async () => {
+  const { store, request } = host();
+  const database = { ...page('db', '', 'a', 0), kind: 'database' as const };
+  request.mockImplementation(async (operation: string) => {
+    if (operation === 'capabilities') return {};
+    if (operation === 'listPages') return [page('a', '企画', null, 0), database];
+    // 題が空のままなので、置き場所の検索の答えには入らない（PC・Plus とも）
+    if (operation === 'search') return [];
+    throw new Error(`unexpected ${operation}`);
+  });
+  await store.loadTree();
+  const open = vi.fn();
+  render(<SearchPalette store={store} open={open} onClose={() => {}} />);
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input, { target: { value: 'データ' } });
+  const option = await screen.findByRole('option', { name: /新規データベース/ });
+  expect(option.className).toContain('wp-search-hit');
+  expect(option.querySelector('.wp-search-hit-title strong')?.textContent).toBe('新規データベース');
+  expect(option.querySelector('.wp-search-hit-title small')?.textContent).toBe('企画');
+  expect(option.querySelector('.wp-search-hit-line')).toBeNull();
+  expect(option.querySelector('.wp-icon path')?.getAttribute('d')).toMatch(/^M3 5h18v14H3z/);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(open).toHaveBeenCalledWith(['db']);
+  expect(store.getState().focusTitle).toBe('db');
+});
+
+test('a row page is found by its title even where the place search leaves rows out, and its hit shows the path to its database', async () => {
+  const { store, request } = host();
+  const database = { ...page('db', '見積', 'a', 0), kind: 'database' as const };
+  const row = { ...page('r', '見積A', 'db', 0), kind: 'row' as const };
+  request.mockImplementation(async (operation: string) => {
+    if (operation === 'capabilities') return {};
+    if (operation === 'listPages') return [page('a', '企画', null, 0), database, row];
+    if (operation === 'search') return [];
+    throw new Error(`unexpected ${operation}`);
+  });
+  await store.loadTree();
+  const open = vi.fn();
+  render(<SearchPalette store={store} open={open} onClose={() => {}} />);
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input, { target: { value: '見積A' } });
+  const option = await screen.findByRole('option', { name: /見積A/ });
+  expect(option.querySelector('.wp-search-hit-title strong')?.textContent).toBe('見積A');
+  expect(option.querySelector('.wp-search-hit-title small')?.textContent).toBe('企画 / 見積');
+  expect(option.querySelector('.wp-search-hit-line')).toBeNull();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(open).toHaveBeenCalledWith(['r']);
+});
+
+test('a hit that the place search already returns is not listed twice when its name also matches', async () => {
+  const { store } = host();
+  await store.loadTree();
+  render(<SearchPalette store={store} open={() => {}} onClose={() => {}} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '議事録' } });
+  const options = await screen.findAllByRole('option');
+  expect(options).toHaveLength(1);
+  expect(options[0].querySelector('.wp-search-hit-title strong')?.textContent).toBe('議事録');
 });
 
 test('with both places ready the window asks each place and lists a page once when only its own place answers it', async () => {
