@@ -69,6 +69,8 @@ test('the image modal shows open-in-panel and save in its head, and keeps the ot
     expect(within(head as HTMLElement).getByRole('button', { name: 'preview.win.panel' })).toBeTruthy();
     const save = within(head as HTMLElement).getByRole('button', { name: 'files.menu.save' });
     expect(save.classList.contains('pv-save')).toBe(true);
+    // 読むだけのプレビューは Ctrl+S を横取りしないので、題にキーを添えない
+    expect(save.getAttribute('title')).toBe('files.menu.save');
     more();
     const items = screen.getAllByRole('menuitem').map(item => item.textContent ?? '');
     for (const key of ['preview.menu.copyFile', 'files.menu.copyPath', 'files.menu.revealFile', 'files.menu.openDefault']) {
@@ -111,7 +113,8 @@ test('the panel keeps save in ⋮ (only the modal head shows it)', async () => {
   await act(async () => {});
   expect(document.querySelector('.pv-save')).toBeNull();
   more();
-  expect(screen.getByRole('menuitem', { name: /files\.menu\.save/ })).toBeTruthy();
+  // 読むだけのプレビューは Ctrl+S を横取りしないので、⋮ の項目にもキーを添えない
+  expect(screen.getByRole('menuitem', { name: /files\.menu\.save/ }).textContent).not.toContain('Ctrl+S');
 });
 
 test('Ctrl+S saves the original when the panel gives a download address', async () => {

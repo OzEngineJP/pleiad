@@ -424,7 +424,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     if (rows.length && !(rows.at(-1) as { sep?: boolean }).sep) rows.push({ sep:true });
     if ((file.kind === 'svg' || file.kind === 'mermaid') && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });
     // モーダルでは保存を頭に出す。畳んで頭から消えたときだけ ⋮ に入れる
-    const saveRow: MenuItem[] = saveLabel && (where === 'panel' || fold >= 3) ? [{ label:saveLabel, hint:'Ctrl+S', onClick:saveFile }] : [];
+    const saveRow: MenuItem[] = saveLabel && (where === 'panel' || fold >= 3) ? [{ label:saveLabel, onClick:saveFile }] : [];
     if (snapKind) rows.push(...saveRow, ...(file.kind === 'image' ? [{ label:t('preview.menu.copyFile'), onClick:() => void copyOriginal() }] : []));
     if (file.path) rows.push({ label:t('files.menu.copyPath'), onClick:() => void copyText(file.path ?? '', t('preview.toast.pathCopied')) });
     if (!snapKind) rows.push(...saveRow);

@@ -227,7 +227,7 @@ export function Head(props: Props) {
       aria-label={copied ? t('preview.copied') : copyTitle} onClick={onCopy}>
       <PvIcon name="copy" /><PvIcon name="check" className="ok" />
     </Button>
-    {save && <Button className="btn btn-icon pv-save" title={withKey(save.label, 'Ctrl+S')} aria-label={save.label} onClick={save.onClick}>
+    {save && <Button className="btn btn-icon pv-save" title={save.label} aria-label={save.label} onClick={save.onClick}>
       <PvIcon name="download" />
     </Button>}
     <Button className="btn btn-icon pv-more" aria-haspopup="menu" aria-expanded={open?.which === 'more'} title={t('preview.more')}
