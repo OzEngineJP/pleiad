@@ -578,6 +578,12 @@ export function createFeed(host) {
   }
   document.addEventListener('visibilitychange', () => { if (active()) markRead(); });
 
+  // 送信中の行（showSendingRow）は、常駐の入力欄の直前に挿さる。入力欄はチャンネルを替えても同じ物なので、
+  // 別のチャンネルへ移ったら前のチャンネルへ送った分を外す。送れた・失敗した・同じ投稿（clientId）が届いたときも外す
+  const sendingRows = new Set();
+  const sendingByClient = new Map();
+  function clearSendingRows() { for (const stop of [...sendingRows]) stop(); }
+
   // ---------------------------------------------------------------- 操作
   async function post({ text, attachments, confirmedWake, clientId, at }) {
     // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
@@ -597,14 +603,21 @@ export function createFeed(host) {
     let made;
     // ボードの行はカードが「届くまで」を示す。それ以外は、止まっているクラウドを起こす待ちの間の「送信中」を入力欄の上に出す
     const hideSending = fromBoard ? () => {} : showSendingRow({ anchor: composer.el, text });
+    const stopSending = () => {
+      sendingRows.delete(stopSending);
+      if (clientId && sendingByClient.get(clientId) === stopSending) sendingByClient.delete(clientId);
+      hideSending();
+    };
+    sendingRows.add(stopSending);
+    if (clientId) sendingByClient.set(clientId, stopSending);
     try {
       made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
     } catch (err) {
-      hideSending();
+      stopSending();
       if (fromBoard) settlePending(fromBoard, null);
       throw err;
     }
-    hideSending();
+    stopSending();
     if (fromBoard) settlePending(fromBoard, made);
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
@@ -1340,6 +1353,7 @@ export function createFeed(host) {
 
   function forgetChannel() {
     S.seq++;
+    clearSendingRows();
     S.id = S.hostId = S.channel = S.viewThread = null;
     S.ready = false;
     S.queue = [];
@@ -1367,6 +1381,8 @@ export function createFeed(host) {
     prefs: () => queueMicrotask(() => void composer.nextActions.load()),
     channelPost: (ev) => {
       if (!isHere(ev.channelId)) return;
+      // 送信中の行は、その投稿（clientId）が届いた知らせで外す（応答より先に知らせが来ることがある）
+      if (ev.op === 'add' && ev.post?.clientId) sendingByClient.get(ev.post.clientId)?.();
       if (!S.ready) { S.queue.push(ev); return; }
       if (ev.op === 'add' && pendingThreads.length) claimPending(ev.post);
       // 投稿を読んでいない（ボードで開いた）間は流れに足さない。目次だけ読み直し、投稿へ戻したときに読む
@@ -1480,6 +1496,7 @@ export function createFeed(host) {
       root.hidden = false;
       if (emptyNote) emptyNote.hidden = true;
       if (!same) {
+        clearSendingRows();   // 前のチャンネルへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
         closeCompose({ refocus: false });
         pendingThreads = [];
         S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; clearMarks(); paintHead();
