@@ -4,10 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   DEFAULT_INTERVAL_MINUTES,
+  MAX_WAIT_MINUTES,
   QUEUE_BRANCH_RE,
   RELEASE_WORKFLOW_PATH,
   TEST_WORKFLOW_PATH,
+  WAIT_BUFFER_MS,
   decideRelease,
+  decideWithWait,
   isQueueRun,
   isVerifiedRun,
   lastAutoRelease,
@@ -268,6 +271,123 @@ export default async function (t) {
     const api = fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [releaseRun({ id: 3100, head_sha: sha('a') })], jobs, compare });
     const last = await lastAutoRelease({ api: api.get, repo: REPO });
     t.ok('最後の自動の先行版は、bot の main の workflow_dispatch の最新の run', last?.id === 3100);
+
+    // ---- afterRunId（終わるところの先行版の rearm）と、間隔待ち後の再判定（decideWithWait）
+    const activeRun = releaseRun({ id: 3200, head_sha: sha('a'), status: 'in_progress', conclusion: null, run_attempt: 1, created_at: iso(T0) });
+    const afterApi = fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [activeRun], jobs, compare });
+    const blocked = await decideRelease({ api: afterApi.get, repo: REPO, now: T0 + minutes(40), intervalMinutes: 30 });
+    const finishingAfterInterval = await decideRelease({ api: afterApi.get, repo: REPO, now: T0 + minutes(40), intervalMinutes: 30, afterRunId: 3200 });
+    const finishingWrongId = await decideRelease({ api: afterApi.get, repo: REPO, now: T0 + minutes(40), intervalMinutes: 30, afterRunId: 9999 });
+    const finishingBeforeInterval = await decideRelease({ api: afterApi.get, repo: REPO, now: T0 + minutes(12), intervalMinutes: 30, afterRunId: 3200 });
+    const finishingMovedAttempt = await decideRelease({ api: afterApi.get, repo: REPO, now: T0 + minutes(40), intervalMinutes: 30, afterRunId: 3200, afterRunAttempt: 2 });
+    t.ok('afterRunId の run は走っているに数えず、間隔が明けていれば即座に始め、未経過なら残り待ち時間と finishingAttempt を返す（別 id や再実行された attempt は走っている扱い）',
+      blocked.start === false && blocked.waitMs === 0
+      && finishingAfterInterval.start === true && finishingAfterInterval.sha === sha('b')
+      && finishingWrongId.start === false && finishingWrongId.waitMs === 0
+      && finishingBeforeInterval.start === false && finishingBeforeInterval.waitMs === minutes(18) && finishingBeforeInterval.finishingAttempt === 1
+      && finishingMovedAttempt.start === false && finishingMovedAttempt.waitMs === 0,
+      JSON.stringify({ blocked, finishingAfterInterval, finishingWrongId, finishingBeforeInterval, finishingMovedAttempt }));
+
+    // 間隔未経過 → 残り時間 + WAIT_BUFFER_MS を待って再判定し、待ちの間に入った最新の緑の版を拾う
+    {
+      let nowMs = T0 + minutes(26);
+      const sleeps = [];
+      const bRun = qRun({ id: 3301, head_sha: sha('b'), created_at: iso(T0 + minutes(20)) });
+      const eRun = qRun({ id: 3302, head_sha: sha('e'), created_at: iso(T0 + minutes(28)) });
+      const state = { mainSha: sha('b'), queueRuns: [bRun] };
+      const dynamicJobs = new Map([[bRun.id, fullJobs(bRun)], [eRun.id, fullJobs(eRun)]]);
+      const dynamicCompare = {
+        [`${sha('a')}...${sha('b')}`]: 'ahead',
+        [`${sha('a')}...${sha('e')}`]: 'ahead',
+        [`${sha('b')}...${sha('e')}`]: 'ahead',
+      };
+      const prevRelease = releaseRun({ id: 3300, head_sha: sha('a'), created_at: iso(T0) });
+      const dynApi = (apiPath) => fakeApi({
+        mainSha: state.mainSha,
+        queueRuns: state.queueRuns,
+        releaseRuns: [prevRelease],
+        jobs: dynamicJobs,
+        compare: dynamicCompare,
+      }).get(apiPath);
+      const res = await decideWithWait({
+        api: dynApi,
+        repo: REPO,
+        intervalMinutes: 30,
+        clock: () => nowMs,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          nowMs += ms;
+          // 待ちの間に新しい緑の PR（sha('e')）が main に入る
+          state.mainSha = sha('e');
+          state.queueRuns = [eRun, bRun];
+        },
+      });
+      t.ok('間隔未経過なら残りとバッファだけ待って再判定し、待ちの間に入った新しい緑の版を拾う',
+        res.start === true && res.sha === sha('e')
+        && sleeps.length === 1 && sleeps[0] === minutes(4) + WAIT_BUFFER_MS
+        && res.waitedMs === minutes(4) + WAIT_BUFFER_MS,
+        JSON.stringify({ res, sleeps }));
+    }
+
+    // 12 分で終わった先行版の rearm → 残り 18 分を待って開始。ただし待ちの間に同じ run が再実行（run_attempt 増加）されていたら止まる
+    {
+      let nowMs = T0 + minutes(12);
+      const sleeps = [];
+      let currentAttempt = 1;
+      const dynApi = (apiPath) => fakeApi({
+        mainSha: sha('d'),
+        queueRuns: [bFull],
+        releaseRuns: [releaseRun({ id: 3400, head_sha: sha('a'), status: 'in_progress', conclusion: null, run_attempt: currentAttempt, created_at: iso(T0) })],
+        jobs,
+        compare,
+      }).get(apiPath);
+      const okRes = await decideWithWait({
+        api: dynApi,
+        repo: REPO,
+        intervalMinutes: 30,
+        afterRunId: 3400,
+        clock: () => nowMs,
+        sleep: async (ms) => { sleeps.push(ms); nowMs += ms; },
+      });
+      nowMs = T0 + minutes(12);
+      const reranRes = await decideWithWait({
+        api: dynApi,
+        repo: REPO,
+        intervalMinutes: 30,
+        afterRunId: 3400,
+        clock: () => nowMs,
+        sleep: async (ms) => { nowMs += ms; currentAttempt = 2; },
+      });
+      t.ok('12 分で終わった先行版の rearm は残り 18 分を待って始め、待ちの間に同じ run が再実行されていたら始めない',
+        okRes.start === true && okRes.sha === sha('b') && sleeps.length === 1 && sleeps[0] === minutes(18) + WAIT_BUFFER_MS
+        && reranRes.start === false && reranRes.reason.includes('走っている'),
+        JSON.stringify({ okRes, reranRes, sleeps }));
+    }
+
+    // 走っている先行版があるとき、または残りの待ちが MAX_WAIT_MINUTES を超えるときは待たずに終わる
+    {
+      const sleeps = [];
+      const activeRes = await decideWithWait({
+        api: afterApi.get,
+        repo: REPO,
+        intervalMinutes: 30,
+        clock: () => T0 + minutes(10),
+        sleep: async (ms) => { sleeps.push(ms); },
+      });
+      const tooLongRes = await decideWithWait({
+        api: fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns: [releaseRun({ id: 3500, head_sha: sha('a'), created_at: iso(T0) })], jobs, compare }).get,
+        repo: REPO,
+        intervalMinutes: 120,
+        clock: () => T0 + minutes(10),
+        sleep: async (ms) => { sleeps.push(ms); },
+      });
+      t.ok('走っている先行版があるとき・残りが MAX_WAIT_MINUTES を超えるときは sleep せずに終える',
+        MAX_WAIT_MINUTES === 35
+        && activeRes.start === false && activeRes.waitedMs === 0
+        && tooLongRes.start === false && tooLongRes.waitedMs === 0
+        && sleeps.length === 0,
+        JSON.stringify({ activeRes, tooLongRes, sleeps }));
+    }
   }
 
   // ---- CLI（GITHUB_OUTPUT・GITHUB_STEP_SUMMARY への書き出し）
@@ -279,22 +399,25 @@ export default async function (t) {
     const dir = fs.mkdtempSync(path.join(process.env.TEMP || process.env.TMPDIR || '.', 'verified-main-'));
     const out = path.join(dir, 'out.txt');
     const summary = path.join(dir, 'summary.md');
-    const saved = { out: process.env.GITHUB_OUTPUT, sum: process.env.GITHUB_STEP_SUMMARY, interval: process.env.INTERVAL_MINUTES };
-    process.env.GITHUB_OUTPUT = out; process.env.GITHUB_STEP_SUMMARY = summary; process.env.INTERVAL_MINUTES = '0';
+    const saved = { out: process.env.GITHUB_OUTPUT, sum: process.env.GITHUB_STEP_SUMMARY, interval: process.env.INTERVAL_MINUTES, after: process.env.AFTER_RUN_ID };
+    process.env.GITHUB_OUTPUT = out; process.env.GITHUB_STEP_SUMMARY = summary; process.env.INTERVAL_MINUTES = '0'; delete process.env.AFTER_RUN_ID;
     const log = console.log; const err = console.error; console.log = () => {}; console.error = () => {};
-    let code; let badRepo; let badSha; let outText; let summaryText;
+    let code; let badRepo; let badSha; let badAfter; let outText; let summaryText;
     try {
       code = await main(['decide', '--repo', REPO], { api, now: T0 + minutes(1) });
       badRepo = await main(['decide', '--repo', 'nope'], { api });
       badSha = await main(['verify', '--repo', REPO, '--sha', 'nope'], { api });
+      process.env.AFTER_RUN_ID = 'abc';
+      badAfter = await main(['decide', '--repo', REPO], { api });
+      delete process.env.AFTER_RUN_ID;
       outText = fs.readFileSync(out, 'utf8');
       summaryText = fs.readFileSync(summary, 'utf8');
     } finally {
       console.log = log; console.error = err;
-      for (const [k, v] of [['GITHUB_OUTPUT', saved.out], ['GITHUB_STEP_SUMMARY', saved.sum], ['INTERVAL_MINUTES', saved.interval]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      for (const [k, v] of [['GITHUB_OUTPUT', saved.out], ['GITHUB_STEP_SUMMARY', saved.sum], ['INTERVAL_MINUTES', saved.interval], ['AFTER_RUN_ID', saved.after]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
       fs.rmSync(dir, { recursive: true, force: true });
     }
     t.ok('decide は start と sha を GITHUB_OUTPUT に書き、要約にも残す', code === 0 && outText === `start=true\nsha=${sha('b')}\n` && summaryText.includes(sha('b').slice(0, 8)), JSON.stringify([outText, summaryText]));
-    t.ok('repo や sha の形が正しくなければ usage で止まる', badRepo === 2 && badSha === 2);
+    t.ok('repo・sha・AFTER_RUN_ID の形が正しくなければ usage で止まる', badRepo === 2 && badSha === 2 && badAfter === 2);
   }
 }

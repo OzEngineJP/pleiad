@@ -6,6 +6,7 @@
 #      （Evaluation release gate が起こす Evaluation release はこれ）。
 #      そのため Evaluation release の最後の job（retry）が、失敗・取り消しのある run だけこの workflow を run_id・run_attempt 付きで起こす。
 #      run はまだ走っているので、この workflow が completed になるまで待ってから判定する。
+#      bot の自動先行版をやり直さずに終えるとき（本物の失敗・上限到達など）は、走っている間に見送った新しい緑の版を拾うため Evaluation release gate を起こし直す。
 # どちらも既定ブランチ側のワークフローとして動く。配布対象の commit のコードは実行しない。
 # GITHUB_TOKEN でやり直すと triggering_actor は github-actions[bot] になるが、GitHub Actions の再実行は
 # 最初に起こした github.actor の権限で走る。Evaluation release は triggering_actor を使わず、Environment
@@ -55,10 +56,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.16.0'
-      - name: Rerun only hosted-runner acquisition failures
+      - id: retry
+        name: Rerun only hosted-runner acquisition failures
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_RUN_JSON: ${{ github.event_name == 'workflow_run' && toJSON(github.event.workflow_run) || '' }}
           RETRY_RUN_ID: ${{ inputs.run_id }}
           RETRY_RUN_ATTEMPT: ${{ inputs.run_attempt }}
         run: node scripts/retry-runner-capacity.mjs
+      - name: Re-arm Evaluation release gate
+        if: steps.retry.outputs.rearm_gate == 'true' && vars.PLEIAD_AUTO_BETA != 'off'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run evaluation-release-gate.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -7,6 +7,8 @@
 //   node scripts/verified-main.mjs verify --repo owner/repo --sha <40hex>   その版の全統合試験が緑か（緑なら 0、違えば 1）
 //   node scripts/verified-main.mjs decide --repo owner/repo            自動の先行版を今起こすかを決める。GITHUB_OUTPUT に start / sha
 //                                                                      環境変数 INTERVAL_MINUTES（既定 30。0 で間隔なし）
+//                                                                      環境変数 AFTER_RUN_ID があれば、その run は終わるところなので「走っている」に数えない
+//                                                                      間隔だけ未経過で残りが MAX_WAIT_MINUTES 以内なら、明けるまで待って再判定する
 //
 // 緑の印は「test.yml が merge_group（main 向けのマージキュー）で流した run が成功し、最新の attempt の job が
 // 全統合試験の組（decision-ledger・ui・test・browser・safe-storage・windows-installers）と test-summary まで全部成功した」こと。
@@ -23,6 +25,10 @@ export const TEST_WORKFLOW_PATH = `.github/workflows/${TEST_WORKFLOW_FILE}`;
 export const RELEASE_WORKFLOW_FILE = 'evaluation-release.yml';
 export const RELEASE_WORKFLOW_PATH = `.github/workflows/${RELEASE_WORKFLOW_FILE}`;
 export const DEFAULT_INTERVAL_MINUTES = 30;
+/** 既定の間隔（30 分）を丸ごと待てる上限。長いカスタム間隔で実行機を長時間握り続けない */
+export const MAX_WAIT_MINUTES = 35;
+/** タイマーのわずかな早起きで間隔未経過と再判定しないための余裕（ミリ秒） */
+export const WAIT_BUFFER_MS = 1_000;
 export const QUEUE_BRANCH_RE = /^gh-readonly-queue\/main\/pr-\d+-[0-9a-f]{40}$/;
 export const REQUIRED_JOBS = [
   { label: 'decision-ledger', test: (name) => name === 'decision-ledger' },
@@ -36,6 +42,7 @@ export const REQUIRED_JOBS = [
 const BRANCH = 'main';
 const SHA_RE = /^[0-9a-f]{40}$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const POSITIVE_INT_RE = /^[1-9]\d{0,15}$/;
 const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 const MAX_JOB_LOOKUPS = 20;
 const BOT_LOGIN = 'github-actions[bot]';
@@ -141,27 +148,73 @@ export async function lastAutoRelease({ api, repo }) {
 /**
  * 自動の先行版を今起こすか。
  * 緑の版が無ければ起こさない。同じ版（またはその後に main へ入った版）で既に自動の先行版を起こしていれば起こさない（同じ版で繰り返さない）。
- * 自動の先行版が走っていれば起こさない。前の自動の先行版から間隔が経っていなければ起こさない（次の cron か push がまた判定する）。
+ * 自動の先行版が走っていれば起こさない（afterRunId の run は終わるところなので除く。終わるときにゲートを起こし直す）。
+ * 前の自動の先行版から間隔が経っていなければ waitMs に残り時間を返す（decideWithWait が上限内なら待って再判定する）。
  */
-export async function decideRelease({ api, repo, now = Date.now(), intervalMinutes = DEFAULT_INTERVAL_MINUTES }) {
+export async function decideRelease({ api, repo, now = Date.now(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, afterRunId = null, afterRunAttempt = null }) {
   const latest = await latestVerified({ api, repo });
-  if (!latest) return { start: false, sha: '', reason: 'merge queue の全統合試験が緑の main の版が無い' };
+  if (!latest) return { start: false, sha: '', waitMs: 0, reason: 'merge queue の全統合試験が緑の main の版が無い' };
   const last = await lastAutoRelease({ api, repo });
   if (last) {
     const created = Date.parse(last.created_at ?? '') || 0;
-    if (last.head_sha === latest) return { start: false, sha: latest, reason: `${latest.slice(0, 8)} は run ${last.id} で既に自動の先行版を起こしている` };
+    const finishing = afterRunId != null && last.id === afterRunId
+      && (afterRunAttempt == null || last.run_attempt === afterRunAttempt);
+    if (last.head_sha === latest) return { start: false, sha: latest, waitMs: 0, reason: `${latest.slice(0, 8)} は run ${last.id} で既に自動の先行版を起こしている` };
     if (SHA_RE.test(last.head_sha ?? '')) {
       let afterLatest = false;
       try { afterLatest = await isAncestorOf({ api, repo, sha: latest, mainSha: last.head_sha }); } catch { afterLatest = false; }
-      if (afterLatest) return { start: false, sha: latest, reason: `run ${last.id} は ${latest.slice(0, 8)} が main に入った後に起こしている` };
+      if (afterLatest) return { start: false, sha: latest, waitMs: 0, reason: `run ${last.id} は ${latest.slice(0, 8)} が main に入った後に起こしている` };
     }
-    if (ACTIVE.has(last.status)) return { start: false, sha: latest, reason: `自動の先行版の run ${last.id} が走っている（${last.status}）` };
+    if (ACTIVE.has(last.status) && !finishing) return { start: false, sha: latest, waitMs: 0, reason: `自動の先行版の run ${last.id} が走っている（${last.status}）` };
     const next = created + intervalMinutes * 60_000;
     if (intervalMinutes > 0 && created && now < next) {
-      return { start: false, sha: latest, reason: `前の自動の先行版（${new Date(created).toISOString()}）から ${intervalMinutes} 分が経っていない。${new Date(next).toISOString()} 以降に始める` };
+      return {
+        start: false,
+        sha: latest,
+        waitMs: next - now,
+        nextAt: next,
+        finishingAttempt: finishing ? (last.run_attempt ?? null) : null,
+        reason: `前の自動の先行版（${new Date(created).toISOString()}）から ${intervalMinutes} 分が経っていない。${new Date(next).toISOString()} 以降に始める`,
+      };
     }
   }
-  return { start: true, sha: latest, reason: `main の ${latest.slice(0, 8)} は merge queue の全統合試験が緑${last ? `で、前の自動の先行版から間隔も空いている` : ''}` };
+  return { start: true, sha: latest, waitMs: 0, reason: `main の ${latest.slice(0, 8)} は merge queue の全統合試験が緑${last ? `で、前の自動の先行版から間隔も空いている` : ''}` };
+}
+
+/**
+ * 間隔だけが未経過で残りが maxWaitMs 以内なら、明けるまで 1 回だけ待ってから再判定する。
+ * 再判定で最新の緑の版を取り直すので、待ちの間に入った PR もまとめて拾える。
+ * 走っている先行版があるときは待たない（その run の終了時の rearm がゲートを起こし直す）。
+ */
+export async function decideWithWait({
+  api,
+  repo,
+  intervalMinutes = DEFAULT_INTERVAL_MINUTES,
+  afterRunId = null,
+  maxWaitMs = MAX_WAIT_MINUTES * 60_000,
+  waitBufferMs = WAIT_BUFFER_MS,
+  clock = () => Date.now(),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  log = () => {},
+}) {
+  const first = await decideRelease({ api, repo, now: clock(), intervalMinutes, afterRunId });
+  if (first.start || !(first.waitMs > 0)) return { ...first, waitedMs: 0 };
+  if (first.waitMs > maxWaitMs) {
+    log(`残りの待ち（${Math.ceil(first.waitMs / 60_000)} 分）が上限（${Math.floor(maxWaitMs / 60_000)} 分）を超えるため、この実行では待たない`);
+    return { ...first, waitedMs: 0 };
+  }
+  const delay = first.waitMs + waitBufferMs;
+  log(`間隔が明ける ${new Date(first.nextAt).toISOString()} まで ${Math.ceil(delay / 1000)} 秒待ってから再判定する`);
+  await sleep(delay);
+  const second = await decideRelease({
+    api,
+    repo,
+    now: clock(),
+    intervalMinutes,
+    afterRunId: first.finishingAttempt != null ? afterRunId : null,
+    afterRunAttempt: first.finishingAttempt ?? null,
+  });
+  return { ...second, waitedMs: delay };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -187,7 +240,7 @@ const appendFile = (file, text) => { if (file) fs.appendFileSync(file, text); };
 const writeOutputs = (values) => appendFile(process.env.GITHUB_OUTPUT, `${Object.entries(values).map(([k, v]) => `${k}=${v}`).join('\n')}\n`);
 const writeSummary = (text) => appendFile(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 
-export async function main(argv, { api = ghApi, now = Date.now() } = {}) {
+export async function main(argv, { api = ghApi, now, clock, sleep, maxWaitMs } = {}) {
   try {
     const o = parseArgs(argv);
     if (!REPO_RE.test(o.repo ?? '')) throw new UsageError('--repo owner/repo が要る');
@@ -208,8 +261,22 @@ export async function main(argv, { api = ghApi, now = Date.now() } = {}) {
     if (o.command === 'decide') {
       const interval = parseInterval(process.env.INTERVAL_MINUTES);
       if (interval.warning) console.log(`::warning::${interval.warning}`);
-      const decision = await decideRelease({ api, repo: o.repo, now, intervalMinutes: interval.minutes });
+      const afterRaw = String(process.env.AFTER_RUN_ID ?? '').trim();
+      if (afterRaw && !POSITIVE_INT_RE.test(afterRaw)) throw new UsageError('AFTER_RUN_ID が run の id（正の整数）でない');
+      const afterRunId = afterRaw ? Number(afterRaw) : null;
+      const getNow = clock ?? (now !== undefined ? () => now : () => Date.now());
+      const decision = await decideWithWait({
+        api,
+        repo: o.repo,
+        intervalMinutes: interval.minutes,
+        afterRunId,
+        ...(maxWaitMs !== undefined ? { maxWaitMs } : {}),
+        ...(sleep ? { sleep } : {}),
+        clock: getNow,
+        log: (msg) => console.log(`verified-main: ${msg}`),
+      });
       console.log(`verified-main: ${decision.start ? '始める' : '始めない'}: ${decision.reason}`);
+      if (decision.waitedMs > 0) writeSummary(`- 間隔が明けるまで ${Math.ceil(decision.waitedMs / 1000)} 秒待ってから再判定した`);
       writeSummary(`- ${decision.start ? '自動の先行版を始める' : '始めない'}: ${decision.reason}`);
       writeOutputs({ start: decision.start ? 'true' : 'false', sha: decision.sha });
       return 0;

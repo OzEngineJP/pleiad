@@ -150,7 +150,7 @@ export default async function (t) {
       && !('secrets' in integration) && integration.if === "needs.source.outputs.mode != 'auto'"
       && Object.values(rel.jobs).filter(job => job.uses === integration.uses).length === 1);
     t.ok('配布ジョブに過去の試験結果を使う経路や部分試験の代替経路がない',
-      Object.keys(rel.jobs).sort().join() === 'integration,mac,plan,plus-app-release,publish,retry,site-rebuild,source,windows');
+      Object.keys(rel.jobs).sort().join() === 'integration,mac,plan,plus-app-release,publish,rearm,retry,site-rebuild,source,windows');
     t.ok('新しい先行版は main から、許可リストの人か Evaluation release gate の自動の起動（github-actions[bot]・タグなし・sha 付きの dispatch）だけ。タグのときは持ち主も許可',
       planJob.if === "(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')) || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))");
     t.ok('出荷変更がなければ全統合試験と全ビルドを飛ばす',
@@ -312,7 +312,7 @@ export default async function (t) {
     const stampSteps = Object.entries(rel.jobs).filter(([, job]) => (job.steps ?? []).some(st => /release-version\.mjs stamp/.test(st.run ?? ''))).map(([id]) => id).sort();
     t.ok('版を書くのは各ビルド・検査・公開でタグと版を検証する前', stampSteps.join() === 'mac,publish,windows'
       && stampSteps.every(id => { const names = rel.jobs[id].steps.map(st => st.name); return names.indexOf('Stamp beta version') >= 0 && names.indexOf('Stamp beta version') < names.indexOf('Validate release source') && rel.jobs[id].steps[names.indexOf('Stamp beta version')].if === "env.RELEASE_MODE == 'auto'"; }), JSON.stringify(stampSteps));
-    t.ok('どのジョブの RELEASE_TAG も plan が決めた値（source の outputs）で、inputs.tag・github.ref_name・inputs.sha を直接読むのは plan だけ', Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.sha/.test(JSON.stringify(job))) &&Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.tag|github\.ref_name/.test(JSON.stringify(job))) && Object.entries(rel.jobs).filter(([id]) => !['plan', 'source', 'integration', 'plus-app-release', 'site-rebuild', 'retry'].includes(id)).every(([, job]) => job.env?.RELEASE_TAG === '${{ needs.source.outputs.tag }}'));
+    t.ok('どのジョブの RELEASE_TAG も plan が決めた値（source の outputs）で、inputs.tag・github.ref_name・inputs.sha を直接読むのは plan だけ', Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.sha/.test(JSON.stringify(job))) &&Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.tag|github\.ref_name/.test(JSON.stringify(job))) && Object.entries(rel.jobs).filter(([id]) => !['plan', 'source', 'integration', 'plus-app-release', 'site-rebuild', 'retry', 'rearm'].includes(id)).every(([, job]) => job.env?.RELEASE_TAG === '${{ needs.source.outputs.tag }}'));
     const guardIdx = publishJob.steps.findIndex(st => st.id === 'guard');
     const publishIdx = publishJob.steps.findIndex(st => st.name === 'Verify and publish');
     t.ok('publish は、先行版（auto）だけ公開の直前に publish-guard を回し、公開済みの先行版が同じか新しければ公開しない（後続の通知も出さない）', guardIdx >= 0 && guardIdx < publishIdx && publishJob.steps[guardIdx].if === "env.RELEASE_MODE == 'auto'" && /release-version\.mjs publish-guard --tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA" --repo "\$GITHUB_REPOSITORY"/.test(publishJob.steps[guardIdx].run) && publishJob.steps[publishIdx].if === "steps.guard.outputs.skip != 'true'" && /published/.test(JSON.stringify(publishJob.outputs)), JSON.stringify([publishJob.steps[guardIdx], publishJob.outputs]));
@@ -358,19 +358,20 @@ export default async function (t) {
     const decide = gate.jobs.decide;
     const decideStep = decide.steps.find(s => s.id === 'decide');
     const startStep = decide.steps.find(s => /gh workflow run evaluation-release\.yml/.test(s.run ?? ''));
-    t.ok('自動の先行版の判定は main の push・短い cron・手動で起き、job の中で待たず、試験もビルドも流さない',
+    t.ok('自動の先行版の判定は main の push・先行版終了時の dispatch（after_run）・予備の 15 分ごとの cron で起き、ubuntu-latest 1 台に concurrency で絞り、試験もビルドも流さない',
       JSON.stringify(gate.on.push) === JSON.stringify({ branches: ['main'] })
       && gate.on.workflow_run === undefined
-      && 'workflow_dispatch' in gate.on
-      && gate.on.schedule.length === 1 && /^\*\/(5|10|15) \* \* \* \*$/.test(gate.on.schedule[0].cron)
-      && !/sleep|wait/i.test(JSON.stringify(decide.steps.map(s => s.run ?? '')))
+      && gate.on.workflow_dispatch?.inputs?.after_run?.required === false
+      && gate.on.schedule.length === 1 && /^(\*\/(5|10|15)|\d+(,\d+){3}) \* \* \* \*$/.test(gate.on.schedule[0].cron)
+      && decide['runs-on'] === 'ubuntu-latest' && decide['timeout-minutes'] === 40
       && !decide.steps.some(s => /uses: .*test\.yml/.test(JSON.stringify(s))) && !('uses' in decide)
       && gate.concurrency.group === 'evaluation-release-gate' && gate.concurrency['cancel-in-progress'] === false,
-    JSON.stringify([gate.on, gate.concurrency]));
-    t.ok('判定の job は変数 PLEIAD_AUTO_BETA が off なら走らず、actions: write と contents: read だけで、間隔は変数 PLEIAD_BETA_INTERVAL_MINUTES（未設定は scripts の既定 30 分）から読み、dispatch は緑の 40 桁の sha で main に対して行う',
+    JSON.stringify([gate.on, gate.concurrency, decide['runs-on'], decide['timeout-minutes']]));
+    t.ok('判定の job は変数 PLEIAD_AUTO_BETA が off なら走らず、actions: write と contents: read だけで、間隔は変数 PLEIAD_BETA_INTERVAL_MINUTES（未設定は scripts の既定 30 分）と after_run を渡し、dispatch は緑の 40 桁の sha で main に対して行う',
       decide.if === "vars.PLEIAD_AUTO_BETA != 'off'"
       && JSON.stringify(decide.permissions) === JSON.stringify({ contents: 'read', actions: 'write' })
       && decideStep?.env?.INTERVAL_MINUTES === '${{ vars.PLEIAD_BETA_INTERVAL_MINUTES }}'
+      && decideStep?.env?.AFTER_RUN_ID === '${{ inputs.after_run }}'
       && decideStep.run === 'node scripts/verified-main.mjs decide --repo "$GITHUB_REPOSITORY"'
       && startStep?.if === "steps.decide.outputs.start == 'true'" && startStep.env?.GREEN_SHA === '${{ steps.decide.outputs.sha }}'
       && /--ref main -f "sha=\$GREEN_SHA"/.test(startStep.run) && !JSON.stringify(gate).includes('secrets.'),
@@ -381,5 +382,20 @@ export default async function (t) {
     t.ok('Evaluation release の自動起動は、plan の if の bot の枝だけで通す。main の ref の条件と許可リストの条件は残し、bot の枝は main の手動起動（dispatch）・タグなし・sha 付きに限る',
       release.jobs.plan.if.startsWith("(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor)")
       && release.jobs.plan.if.endsWith("|| (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))"));
+    const rearm = release.jobs.rearm;
+    const mainJobs = Object.keys(release.jobs).filter(id => id !== 'retry' && id !== 'rearm');
+    const rearmStep = rearm?.steps?.find(s => typeof s.run === 'string' && s.run.includes('evaluation-release-gate.yml'));
+    t.ok('Evaluation release の最後の rearm job が、bot の自動先行版が失敗・取り消し無く終わったときに after_run 付きで gate を起こし直す',
+      rearm
+      && mainJobs.every(id => rearm.needs.includes(id)) && rearm.needs.length === mainJobs.length
+      && String(rearm.if).includes("vars.PLEIAD_AUTO_BETA != 'off'")
+      && String(rearm.if).includes("github.event_name == 'workflow_dispatch'")
+      && String(rearm.if).includes("github.actor == 'github-actions[bot]'")
+      && String(rearm.if).includes("needs.plan.result == 'success'")
+      && String(rearm.if).includes("!contains(needs.*.result, 'failure')")
+      && String(rearm.if).includes("!contains(needs.*.result, 'cancelled')")
+      && rearmStep?.run === 'gh workflow run evaluation-release-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f "after_run=$GITHUB_RUN_ID"'
+      && JSON.stringify(rearm.permissions) === JSON.stringify({ contents: 'read', actions: 'write' }),
+    JSON.stringify({ needs: rearm?.needs, if: rearm?.if, step: rearmStep }));
   }
 }
