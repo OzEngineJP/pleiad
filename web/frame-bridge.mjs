@@ -54,6 +54,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const update = changes => store.setState(({ frame }) => ({ frame: { ...frame, ...changes } }));
   const listOpen = () => root.classList.contains(narrow.matches ? 'side-open' : 'side-closed') === narrow.matches;
   let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false, changingNative = false;
+  // 起動の住所が設定の画面を指していて、Plus の状態が届く前でまだ出せなかったもの。出せるようになったら開く
+  let pendingSettingsRoute = null;
   let selectedNative = emptyRoute(lastTab), settingsParent = plusBrowser ? browserRoute : selectedNative, keepSettingsParent = false;
   const nativeRoutes = { chats: selectedNative, channels: emptyRoute('channels') };
   let routeRevision = 0;
@@ -170,6 +172,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const route = frame().route;
     // ログインしていないとき、ページは左の列から消す。開いていたページの画面からは、直前の会話・チャンネルへ戻す
     if (route.area === 'pages' && pagesClosed()) { commit(selectedNative, { replace: true }); return; }
+    if (pendingSettingsRoute && !settingsArea(route.area) && visibleSettings(pendingSettingsRoute.path[0])) {
+      const pending = pendingSettingsRoute;
+      pendingSettingsRoute = null;
+      void restore(pending, { replace: true }).catch(console.error);
+      return;
+    }
     if (same) return;
     if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
       showSettings({ area: 'settings', path: [contractHome() ?? (visibleSettings('plus') ? 'plus' : 'setup')] });
@@ -245,7 +253,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (settingsArea(route.area)) {
       // 契約があるとき、固定の「Pleiad Plus」の行（plus）は無い。アカウントのメニューの「設定」・古い住所は、契約の Plus の先頭の項目へ読み替える
       const home = route.path[0] === 'plus' ? contractHome() : undefined;
-      return showSettings(home ? { ...route, path: [home] } : route);
+      const target = home ? { ...route, path: [home] } : route;
+      const shown = showSettings(target);
+      // 起動で設定の画面を開こうとしたが、Plus の状態が届く前でまだ出せないときは、届いてから開く
+      if (!shown && restoring) pendingSettingsRoute = target;
+      return shown;
     }
     if (!nativeArea(route.area)) {
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
@@ -284,8 +296,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   async function restore(route, options, target) {
     const revision = ++restoreRevision;
     restoring = true;
+    pendingSettingsRoute = null;
     try {
-      if (!await apply(route, target, { ...options, restorePosition: options?.restorePosition === true }) && revision === restoreRevision) record(frame().route, true);
+      const applied = await apply(route, target, { ...options, restorePosition: options?.restorePosition === true });
+      if (revision === restoreRevision && (!applied || options?.replace)) record(frame().route, true);
     } finally {
       if (revision === restoreRevision) restoring = false;
     }
@@ -298,6 +312,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   function navigate(route, target) {
     restoreRevision++;
     restoring = false;
+    pendingSettingsRoute = null;
     if (!started) {
       started = true;
       if (!location.hash) record(frame().route, true);

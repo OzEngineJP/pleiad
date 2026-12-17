@@ -43,7 +43,10 @@ export default defineConfig(({ mode }) => {
           'generated/client-conversation.mjs': 'ui/data/client-conversation.mjs',
           'generated/workspace.mjs': 'ui/data/plus-workspace.mjs',
         };
-        if (entries[generated]) return path.join(source, entries[generated]);
+        // 入口の id（Vite が / 区切りに直したもの）と食い違わないよう、ここでも / 区切りで返す。
+        // Windows で \ のまま返すと、react.mjs 経由の import が入力の入口と別のモジュールになり、
+        // 画面と registerPlusSettingsContract などが別々の状態を持つ束が 2 つできる
+        if (entries[generated]) return path.join(source, entries[generated]).split(path.sep).join('/');
         const relative = path.relative(source, target);
         if (browserModules.has(relative)) return { id: `/${relative}`, external: true };
       },
