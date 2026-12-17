@@ -219,6 +219,31 @@ export default async function previewWindowBridge({ browser, check }) {
     await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
     await one.waitForFunction(() => !document.querySelector('.pv-clist-btn .n')?.textContent);
     check('sending from the main screen clears the comments in both the tray and the window', true);
+
+    // スレッド（メインの会話ではない scope）: タブの commentScope が主の画面で開いている scope のときだけコメントでき、その束へ入る
+    const threadScope = 'thread:c1/p1';
+    await page.evaluate(([url, scope]) => {
+      globalThis.__handlers.addTab({ tab: { id: 's-thread', kind: 'frame', url, title: 's-thread', sessionId: 's1', commentScope: scope }, state: null, index: null, activate: true });
+    }, [`${origin}/_pleiad/s/s1/file?path=note.md`, threadScope]);
+    let threadFrame = null;
+    for (const end = Date.now() + 8000; Date.now() < end; await page.waitForTimeout(50)) {
+      const handle = await page.$('iframe[title="s-thread"]');
+      threadFrame = handle ? await handle.contentFrame() : null;
+      if (threadFrame) break;
+    }
+    if (!threadFrame) throw new Error('no thread frame');
+    await threadFrame.locator('#content[aria-busy="false"] article').waitFor();
+    await page.waitForTimeout(200);
+    check('a thread-scoped tab keeps the comment tool disabled while the main screen does not have that thread open', await tool(threadFrame).isDisabled());
+    const announceScopes = scopes => page.evaluate(list => { const ch = new BroadcastChannel('pleiad.preview'); ch.postMessage({ type: 'session', sessionId: 's1', scopes: list }); ch.close(); }, scopes);
+    await announceScopes(['s1', threadScope]);
+    check('a thread-scoped tab enables the comment tool when the main screen has that thread open', await waitDisabled(threadFrame, false));
+    await tool(threadFrame).click();
+    await threadFrame.locator('article').click({ position: { x: 20, y: 20 } });
+    await threadFrame.waitForFunction(() => document.querySelector('.pv-clist-btn .n')?.textContent === '1');
+    check('a comment added in a thread-scoped window tab does not go into the main conversation tray', await main.locator('#commentTray .pv-c-row').count() === 0);
+    await announceScopes(['s1']);
+    check('closing the thread on the main screen disables the comment tool in the thread-scoped tab', await waitDisabled(threadFrame, true));
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {

@@ -22,12 +22,12 @@ export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, ope
     resolved(where);
     const page = where.kind === 'directory' ? 'dir' : 'file';
     if (options.window) {
-      return Boolean(await openWindow({ sessionId, path:where.path, kind:page, line:ref.line }, { pinned:options.window.pinned !== false }));
+      return Boolean(await openWindow({ sessionId, path:where.path, kind:page, line:ref.line, ...(context.commentScope ? { commentScope:context.commentScope } : {}) }, { pinned:options.window.pinned !== false }));
     }
     if (openTab) {
       const existing = tabs(sessionId).find(tab => tab.local && tab.page?.kind !== 'viz' && samePath(tab.path ?? tab.page?.path, where.path));
       if (existing && focusTab) { await focusTab(existing, sessionId); flashTab?.(existing, sessionId); return true; }
-      await openTab({ sessionId, path:where.path, kind:page, line:ref.line }); return true;
+      await openTab({ sessionId, path:where.path, kind:page, line:ref.line, ...(context.commentScope ? { commentScope:context.commentScope } : {}) }); return true;
     }
     return false;
   };

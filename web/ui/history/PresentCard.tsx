@@ -415,7 +415,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
       </span>}
     </figcaption>}
     {event.path && (kind !== 'visualization' || file?.tooLarge) && <PresentPath path={event.path} linkRef={linkRef} moreRef={moreRef} />}
-    {event.path && kind === 'visualization' && !file?.tooLarge && <div className="present-path present-path-actions"><a ref={linkRef} className="md-link file-link code-link present-panel-link" href={safeUrl(event.path) ?? ''} data-file-path={event.path} hidden>{event.path}</a></div>}
+    {event.path && kind === 'visualization' && !file?.tooLarge && <div className="present-path present-path-actions"><a ref={linkRef} className="md-link file-link code-link present-panel-link" href={safeUrl(event.path) ?? ''} data-file-path={event.path} data-panel-open="1" hidden>{event.path}</a></div>}
     <PresentPreview state={preview} onClose={() => setPreview(null)} />
   </>;
 

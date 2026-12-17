@@ -17,21 +17,26 @@ function pageBinding() {
   if (typeof globalThis.plyPage === 'function') return globalThis.plyPage;
 }
 export const hosted = () => parent !== window || Boolean(pageBinding());
-// コメントの道具を出すか。束（CommentTray）はメインの入力欄の会話にしか無いので、ホストが知らせるまでは出さない（単体で開いたタブでも出さない）
+// コメントの道具を出すか。束（CommentTray）はメインの会話・子の会話・スレッドの入力欄にあり、ホストが知らせるまでは出さない（単体で開いたタブでも出さない）
 let commentsAllowed = false;
+/** コメントの束の scope（スレッドの `thread:<channelId>/<threadId>` など。ホストが知らせる。無ければ URL の会話の id） */
+let commentsScope = null;
 /** @type {Set<() => void>} */
 const commentWatchers = new Set();
 /** @param {() => void} listener */
 export function watchComments(listener) { commentWatchers.add(listener); return () => { commentWatchers.delete(listener); }; }
 export const previewComments = () => commentsAllowed;
+export const previewCommentScope = () => commentsScope;
 // ホストの pleiad:env は読み込みの直後に届くことがあるので、initializeEnv を待たずに受け取る
 // 読み込みの時に走るので、parent の無い所（Node の試験が import する）でも落ちないようにする
 if (typeof parent !== 'undefined' && parent !== window) {
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== location.origin) return;
-    const allowed = event.data?.type === 'pleiad:env' ? event.data.env?.comments : undefined;
-    if (typeof allowed !== 'boolean' || allowed === commentsAllowed) return;
-    commentsAllowed = allowed;
+    const env = event.data?.type === 'pleiad:env' ? event.data.env : null;
+    const allowed = env?.comments;
+    const scope = typeof env?.commentScope === 'string' && env.commentScope ? env.commentScope : null;
+    if (typeof allowed !== 'boolean' || (allowed === commentsAllowed && scope === commentsScope)) return;
+    commentsAllowed = allowed; commentsScope = scope;
     for (const listener of commentWatchers) listener();
   });
   // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む

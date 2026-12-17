@@ -72,7 +72,9 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
     const rawViz = input.viz ?? ((vizHash ?? hash) ? { hash:vizHash ?? hash, entry, title:input.title, path } : null);
     const viz = kind !== 'viz' && rawViz?.hash ? { hash:rawViz.hash ?? '', entry:rawViz.entry ?? '', title:rawViz.title ?? '', path:page.path ?? rawViz.path ?? '' } : null;
     Object.assign(tab, { url:page.url, title:page.title, page:tabPage(page), origin:page.origin,
-      request:{ sessionId, kind, path, ...(viz ? { viz } : {}) }, touched:false, dirty:false, pending:false, stamp:page.stamp, nextStamp:undefined });
+      request:{ sessionId, kind, path, ...(viz ? { viz } : {}) }, touched:false, dirty:false, pending:false, stamp:page.stamp, nextStamp:undefined,
+      // コメントの束の scope（スレッドの `thread:<channelId>/<threadId>` など。無ければ会話の id を使う）。窓のタブへ渡す
+      commentScope: typeof input.commentScope === 'string' && input.commentScope ? input.commentScope : null });
     if (page.kind === 'html') tab.keyIssuedAt = Date.now();
     tab.history.splice(++tab.position); tab.history.push(page);
     tab.canGoBack = tab.position > 0; tab.canGoForward = false;

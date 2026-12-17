@@ -23,6 +23,7 @@ export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu: openMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
+  threadCommentScope = null,
 }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -37,9 +38,19 @@ export function mountConversationSideTools({
   };
   let revision = 0;
   let sessionId = currentSession();
-  // プレビューの窓のタブのページにも、今開いている会話を届ける（窓の iframe は別のレンダラーなので）
-  const previewSession = createPreviewSessionRelay({ session: currentSession });
   let child = null;
+  /** 主の画面で今コメントの束を開いている会話の scope（メイン・子の会話・チャンネルのスレッド）。プレビューの窓のタブへ届ける */
+  const previewCommentScopes = () => {
+    const list = [];
+    const main = currentSession();
+    if (main) list.push(main);
+    if (child?.sessionId) list.push(child.sessionId);
+    const thread = threadCommentScope?.();
+    if (thread) list.push(thread);
+    return [...new Set(list)];
+  };
+  // プレビューの窓のタブのページにも、今開いている会話（とコメントの束の scope）を届ける（窓の iframe は別のレンダラーなので）
+  const previewSession = createPreviewSessionRelay({ session: currentSession, scopes: previewCommentScopes });
   let mountedChild = null;
   let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
   let parentBrowser = null;
@@ -383,11 +394,13 @@ export function mountConversationSideTools({
           preview.unmount();
           if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
         }
+        previewSession.sessionChanged();
         if (restore) restoreParentBrowser();
       },
     };
     child = mount;
     revision++;
+    previewSession.sessionChanged();
     void browser?.unify.reissueSession(sessionId);
     return mount.dispose;
   }
@@ -427,7 +440,7 @@ export function mountConversationSideTools({
       }
     } else if (saved.kind === 'file') {
       if (generation !== revision || !active(id)) return;
-      preview.open(saved.ref, null, saved.base);
+      preview.open(saved.ref, null, { panel: true });
     }
   }
 

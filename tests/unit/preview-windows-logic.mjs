@@ -73,6 +73,8 @@ export default async function(t) {
   const origin = 'http://127.0.0.1:7499';
   const frame = L.sanitizeTab({ id: 'x-1', url: origin + '/a.html', title: 'T', sessionId: 's' }, { origin });
   assert.deepEqual(frame, { id: 'x-1', kind: 'frame', url: origin + '/a.html', title: 'T', sessionId: 's' });
+  assert.equal(L.sanitizeTab({ url: origin + '/a.html', sessionId: 's', commentScope: 'thread:c1/p1' }, { origin }).commentScope, 'thread:c1/p1', 'コメントの束の scope（スレッド）を窓のタブに残す');
+  assert.equal(L.sanitizeTab({ url: origin + '/a.html', commentScope: 'bad scope!' }, { origin }).commentScope, undefined, '形の違う scope は捨てる');
   assert.ok(L.sanitizeTab({ url: 'http://abc.localhost:7499/f' }, { origin }), '隔離の origin（主と同じポート）は通す');
   // 隔離の origin は、主のポートか、主の画面が知らせた隔離のリスナーのポートだけ（手元のほかのサービスを入れない）
   const ports = [7520];

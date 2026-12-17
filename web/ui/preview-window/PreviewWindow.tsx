@@ -21,7 +21,7 @@ const PAGE_MESSAGE = 'pleiad:preview-page';
 const MENU_ITEMS_MAX = 24, MENU_LABEL_MAX = 200;
 const RENDER_SETTLE_MS = 40;
 
-type PreviewTab = { id: string; kind?: string; url: string; title?: string; sessionId?: string | null; target?: string | null };
+type PreviewTab = { id: string; kind?: string; url: string; title?: string; sessionId?: string | null; commentScope?: string | null; target?: string | null };
 type Bridge = Record<string, (...args: any[]) => any>;
 type PageMenu = { menuId: unknown; x: number; y: number; items: { sep?: boolean; label?: unknown }[] };
 type LocalMenu = { x: number; y: number; items: ChromeMenuItem[] };
@@ -53,7 +53,7 @@ function postWindow(frame: HTMLIFrameElement, window: { max: boolean | null }) {
 const WINDOW_ACTIONS = new Set(['toPanel', 'max', 'close']);
 
 function readTheme() { try { return localStorage.getItem('pleiad-theme') ?? 'auto'; } catch { return 'auto'; } }
-type Env = { theme: string; comments: boolean };
+type Env = { theme: string; comments: boolean; commentScope?: string | null };
 function postEnv(frame: HTMLIFrameElement, env: Env) {
   try { frame.contentWindow?.postMessage({ type: 'pleiad:env', env }, new URL(frame.src).origin); } catch { /* 読み込み前 */ }
 }
@@ -116,8 +116,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const [moreRect, setMoreRect] = useState<DOMRect | null>(null);
 
   const live = useRef({ tabs: initial.current, activeId: initial.current.at(-1)?.id ?? null });
-  /** 主の画面で今開いている会話（pleiad.preview で届く）。タブの会話が同じときだけコメントの道具を使える */
-  const mainSession = useRef<string | null>(null);
+  /** 主の画面で今コメントの束を開いている会話の scope（pleiad.preview で届く）。タブの会話の scope が同じときだけコメントの道具を使える */
+  const activeScopes = useRef<Set<string>>(new Set());
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   const loaded = useRef(new Set<string>());
   const pendingState = useRef(new Map<string, unknown>());
@@ -166,9 +166,11 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       if (color && symbolColor) bridge!.titleBar({ color, symbolColor });
     });
   }
-  const envOf = (tab: PreviewTab | undefined, theme: string): Env => ({
-    theme, comments: Boolean(tab?.sessionId && tab.sessionId === mainSession.current),
-  });
+  const scopeOf = (tab: PreviewTab | undefined) => tab?.commentScope || tab?.sessionId || null;
+  const envOf = (tab: PreviewTab | undefined, theme: string): Env => {
+    const commentScope = scopeOf(tab);
+    return { theme, comments: Boolean(commentScope && activeScopes.current.has(commentScope)), commentScope };
+  };
   function postEnvAll(theme: string) {
     for (const [id, frame] of frames.current) postEnv(frame, envOf(live.current.tabs.find(x => x.id === id), theme));
   }
@@ -178,10 +180,11 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     paintBar();
     postEnvAll(mode);
   }
-  /** 主の画面の会話が替わった: タブごとにコメントの道具を出したり消したりする */
-  function applyMainSession(sessionId: string | null) {
-    if (sessionId === mainSession.current) return;
-    mainSession.current = sessionId;
+  /** 主の画面で開いている会話（コメントの束）が替わった: タブごとにコメントの道具を出したり消したりする */
+  function applyScopes(list: string[]) {
+    const next = new Set(list.filter(scope => typeof scope === 'string' && scope));
+    if (next.size === activeScopes.current.size && [...next].every(scope => activeScopes.current.has(scope))) return;
+    activeScopes.current = next;
     postEnvAll(readTheme());
   }
 
@@ -235,6 +238,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     if (inFrame(tab)) { if (state) pendingState.current.set(tab.id, state); } else if (desktop) renderedSoon();
     const active = show || !currentActive ? tab.id : currentActive;
     commit(next, active, true);
+    channel?.postMessage({ type: 'session-wanted' });
     if (show && desktop) bridge!.active(active);
   }
   function removeLocal(id: string) {
@@ -318,7 +322,10 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     const onStorage = (e: StorageEvent) => { if (e.key === 'pleiad-theme') applyTheme(readTheme()); };
     const onChannel = (e: MessageEvent) => {
       if (e.data?.type === 'env' && e.data.env?.theme) applyTheme(e.data.env.theme);
-      else if (e.data?.type === 'session') applyMainSession(typeof e.data.sessionId === 'string' ? e.data.sessionId : null);
+      else if (e.data?.type === 'session') {
+        const list = Array.isArray(e.data.scopes) ? e.data.scopes : (typeof e.data.sessionId === 'string' && e.data.sessionId ? [e.data.sessionId] : []);
+        applyScopes(list);
+      }
     };
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const onScheme = () => { if (readTheme() === 'auto') applyTheme('auto'); };
@@ -331,7 +338,10 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     observer.observe(stripRef.current!); observer.observe(paneRef.current!);
     window.addEventListener('resize', report);
 
-    const front = () => { host.classList.toggle('front', document.hasFocus()); paintBar(); };
+    const front = () => {
+      host.classList.toggle('front', document.hasFocus()); paintBar();
+      if (document.hasFocus()) channel?.postMessage({ type: 'session-wanted' });
+    };
     addEventListener('focus', front); addEventListener('blur', front); front();
 
     const onMessage = (event: MessageEvent) => {
@@ -343,7 +353,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       const type = event.data?.type;
       if (found && tab && type === 'pleiad:env-wanted') {
         postEnv(found[1], envOf(tab, readTheme()));
-        if (mainSession.current == null) channel?.postMessage({ type: 'session-wanted' });
+        channel?.postMessage({ type: 'session-wanted' });
         return;
       }
       if (found && tab && type === 'pleiad:preview-window-hello') { postWindow(found[1], { max: maxRef.current }); return; }
