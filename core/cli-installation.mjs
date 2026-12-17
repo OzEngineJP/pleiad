@@ -354,8 +354,8 @@ function defaultVersionProbe(command, args) {
   };
 }
 
-function cliPrefKeyOf(id) {
-  return pickAgentOf(id) ? `${id}CliPath` : null;
+export function cliPrefKeyOf(id) {
+  return pickAgentOf(id)?.agent.cli.prefKey ?? null;
 }
 
 function readPrefsCliPath(env, prefKey) {

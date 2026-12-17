@@ -16,7 +16,7 @@ import { claudeUsageAuthFailure, readClaudeAccountsUsage } from './claude-usage.
 import { claudeCompatEnv, writeClaudeFlagSettings, adoptClaudeFlagSettings, redactSecret } from '../compat-endpoints.mjs';
 import { writeClaudeEnvFile, adoptClaudeEnvFile } from '../claude-env-file.mjs';
 import { writeClaudeMcpFile, adoptClaudeMcpFile } from '../claude-mcp-file.mjs';
-import { claudeExecutable, inspectCliSelection, probeCliExecutable } from '../cli-installation.mjs';
+import { claudeExecutable, inspectCliSelection, probeCliExecutable, cliPrefKeyOf } from '../cli-installation.mjs';
 import { waitConnectorsSettled } from '../context-claude-extras.mjs';
 import { AUTO_COMPACT_WINDOW_ENV } from '../compaction-settings.mjs';
 import { claudeContextOptions, claudeQueryExtraArgs, unexpectedNativeMcp } from './context-options.mjs';
@@ -2012,7 +2012,7 @@ export const backend = {
 };
 
 // 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
-// prefKey は設定の一覧（core/ops/settings.mjs の claudeCliPath）が書く prefs のキー。
+// prefKey はエージェントの記述（core/backends/agents.mjs の cli.prefKey）から引く。
 // Claude はターンごとに CLI を起こすので、走っている会話を待つ保留は持たない（deferSwitch: false）
 async function restartExecutable() {
   resetCliSignatureCache();
@@ -2021,7 +2021,7 @@ async function restartExecutable() {
 }
 backend.restartExecutable = restartExecutable;
 backend.cliSelection = {
-  prefKey: 'claudeCliPath',
+  prefKey: cliPrefKeyOf('claude'),
   deferSwitch: false,
   inspect: (options) => inspectCliSelection('claude', options),
   probe: (file) => probeCliExecutable('claude', file),

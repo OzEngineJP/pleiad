@@ -92,14 +92,33 @@ const sitesRiskOf = (before, after) => {
   return [...sitesOfMode(after, 'always')].some((k) => !had.has(k)) || [...sitesOfMode(before, 'ask')].some((k) => !asks.has(k)) ? 'guarded' : 'write';
 };
 const siteExample = { origin: 'https://a.example', mode: 'always', agent: 'claude' };
-// エージェントの id は記述（AGENTS）のキーから引く（id の直書きを増やさない）
-const agentIdOf = (descriptor) => Object.keys(AGENTS).find((id) => AGENTS[id] === descriptor) ?? null;
 const askSiteExample = { ...siteExample, mode: 'ask' };
 /** computerUse の読んだ値に、2 つのスイッチから作る権限（access）を添える */
 const withComputerAccess = (cu) => ({ ...cu, access: computerAccessOf(cu) });
 
 const confirmRiskOf = (before, after) => (before === true && after !== true ? 'guarded' : 'write');
 const confirmExamples = [{ before: true, after: false, risk: 'guarded' }, { before: false, after: true, risk: 'write' }];
+
+/**
+ * 実行ファイルの選択（設定 › エージェント設定）の設定を 1 つ作る。id はエージェントの id、cli は記述の cli。
+ * 機械に固有のパスで、選んだ先がエージェントとして動くので guarded。null は「自動」（core/cli-installation.mjs が候補から選ぶ）。
+ * 書いた後の切り替え（保留・app-server の起こし直し）は savePref が進める
+ */
+const cliPathSetting = (id, cli) => {
+  const key = cli.prefKey;
+  return defineSetting({ key, sync: false, summary: S(key), risk: 'guarded',
+    schema: z.string().nullable(), default: null, read: fromPrefs(key),
+    normalize: async (ctx, value) => {
+      if (value === null) return { after: null };
+      if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `${key}: ${JSON.stringify(value)}`);
+      const probe = await ctx.host?.cliSelectionProbe?.(id);
+      if (!probe) return { after: value.trim() };
+      const probed = probe(value.trim());
+      if (!probed?.exists) throw invalid(ctx, `${key}: ${value.trim()} does not exist`, t('cliSelection.missing'));
+      return { after: probed.path ?? value.trim() };
+    },
+    write: (ctx, v) => ctx.writes.pref(key, v) });
+};
 
 export const settings = [
   defineSetting({ key: 'locale', summary: S('locale'), risk: 'write', riskReason: `Display language. ${WRITE_ABOUT}`, prefKeys: ['locale'],
@@ -298,33 +317,8 @@ export const settings = [
       return v;
     }, { nullable: true }),
     write: (ctx, v) => ctx.writes.chromeIdleCloseMinutes ? ctx.writes.chromeIdleCloseMinutes(v) : ctx.writes.pref('chromeIdleCloseMinutes', v) }),
-  // Codex の実行ファイル（設定 › エージェント設定）。機械に固有のパスで、選んだ先がエージェントとして動くので guarded。
-  // null は「自動」（core/cli-installation.mjs が候補から選ぶ）。書いた後の切り替え（保留・app-server の起こし直し）は savePref が進める
-  defineSetting({ key: 'codexCliPath', sync: false, summary: S('codexCliPath'), risk: 'guarded',
-    schema: z.string().nullable(), default: null, read: fromPrefs('codexCliPath'),
-    normalize: async (ctx, value) => {
-      if (value === null) return { after: null };
-      if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `codexCliPath: ${JSON.stringify(value)}`);
-      const probe = await ctx.host?.cliSelectionProbe?.(agentIdOf(AGENTS.codex));
-      if (!probe) return { after: value.trim() };
-      const probed = probe(value.trim());
-      if (!probed?.exists) throw invalid(ctx, `codexCliPath: ${value.trim()} does not exist`, t('cliSelection.missing'));
-      return { after: probed.path ?? value.trim() };
-    },
-    write: (ctx, v) => ctx.writes.pref('codexCliPath', v) }),
-  // Claude の実行ファイル（設定 › エージェント設定）。Codex と同じ形。null は「自動」（core/cli-installation.mjs が候補から選ぶ）
-  defineSetting({ key: 'claudeCliPath', sync: false, summary: S('claudeCliPath'), risk: 'guarded',
-    schema: z.string().nullable(), default: null, read: fromPrefs('claudeCliPath'),
-    normalize: async (ctx, value) => {
-      if (value === null) return { after: null };
-      if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `claudeCliPath: ${JSON.stringify(value)}`);
-      const probe = await ctx.host?.cliSelectionProbe?.(agentIdOf(AGENTS.claude));
-      if (!probe) return { after: value.trim() };
-      const probed = probe(value.trim());
-      if (!probed?.exists) throw invalid(ctx, `claudeCliPath: ${value.trim()} does not exist`, t('cliSelection.missing'));
-      return { after: probed.path ?? value.trim() };
-    },
-    write: (ctx, v) => ctx.writes.pref('claudeCliPath', v) }),
+  // 実行ファイルの選択（設定 › エージェント設定）。実行ファイルを選べるエージェント（記述の cli.pickNewest）の分だけ作る
+  ...Object.entries(AGENTS).filter(([, a]) => a.cli?.pickNewest && a.cli?.prefKey).map(([id, a]) => cliPathSetting(id, a.cli)),
   // 同じボット・ルーティンの会話どうしで Chrome の窓を引き継ぐ範囲と、窓を裏で開くか（core/chrome/window-reuse.mjs）
   defineSetting({ key: 'chromeWindowReuse', summary: S('chromeWindowReuse'), risk: 'write', riskReason: `Which bot and routine conversations take over the previous conversation's Chrome window instead of opening a new one. ${WRITE_ABOUT}`,
     schema: z.enum(CHROME_WINDOW_REUSE).nullable(), default: DEFAULT_CHROME_WINDOW_REUSE, read: fromPrefs('chromeWindowReuse'),

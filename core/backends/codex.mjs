@@ -44,7 +44,7 @@ import { t, agentT } from "../i18n.mjs";
 import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs";
 import { stripInjectedContext } from "../system-messages.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
-import { compareCliVersions, inspectCliSelection, probeCliExecutable } from '../cli-installation.mjs';
+import { compareCliVersions, inspectCliSelection, probeCliExecutable, cliPrefKeyOf } from '../cli-installation.mjs';
 import { limitError } from './limit-error.mjs';
 
 const NL = String.fromCharCode(10);
@@ -2718,7 +2718,7 @@ async function restartExecutable() {
 }
 backend.restartExecutable = restartExecutable;
 // 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
-// prefKey は設定の一覧（core/ops/settings.mjs の codexCliPath）が書く prefs のキー
+// prefKey はエージェントの記述（core/backends/agents.mjs の cli.prefKey）から引く
 /** 動いている app-server（共有・接続先ごと）が、どの実行ファイルで起きているか。候補の探索（inspectCliSelection）は走らせない */
 async function runningExecutableRows() {
   const rows = [];
@@ -2777,7 +2777,7 @@ async function codexExecutableBusy() {
 }
 
 backend.cliSelection = {
-  prefKey: 'codexCliPath',
+  prefKey: cliPrefKeyOf('codex'),
   deferSwitch: true,
   inspect: (options) => inspectCliSelection('codex', options),
   probe: (file) => probeCliExecutable('codex', file),
