@@ -4,13 +4,31 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../lib/server.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
+import { open } from '../lib/ws-client.mjs';
 
 export default async function previewWindowBridge({ browser, check }) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-pw-bridge-'));
-  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data') });
+  const dataDir = path.join(scratch, 'data');
+  // 窓のタブに開く読み取りページの会話とファイル（主の画面で開いている会話と同じかでコメントの道具が変わる）
+  const work = path.join(scratch, 'work');
+  await fs.mkdir(work, { recursive: true });
+  await fs.writeFile(path.join(work, 'note.md'), '# メモ\n\n本文\n');
+  const now = Date.now();
+  writeSessions(dataDir, {
+    s1: { backend: 'fake', title: 'One', cwd: work, createdAt: now, lastModified: now },
+    s2: { backend: 'fake', title: 'Two', cwd: work, createdAt: now, lastModified: now - 1000 },
+  });
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' }, dataDir });
   const origin = `http://127.0.0.1:${server.port}`;
   const errors = [];
+  let client;
   try {
+    // 主の画面（会話の一覧と入力欄）を開くためのログイン
+    client = await open(server);
+    await client.cmd('authLogin', { backend: 'fake' });
+    await client.cmd('completeSetup', { backend: 'fake' });
+    await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: false } });
     const ctx = await browser.newContext({ viewport: { width: 900, height: 600 }, locale: 'ja-JP' });
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
@@ -154,9 +172,57 @@ export default async function previewWindowBridge({ browser, check }) {
     await page.locator('.pw-tools .pw-btn').last().click();
     await page.locator('[role="menu"] button').first().click();
     check('"move to right panel" hands the chrome tab back to main', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'toPanel' && c[1] === 'w')));
+
+    // ---- 窓のタブのコメント: 主の画面で開いている会話のタブだけコメントでき、付けたコメントは主の入力欄の束へ届く ----
+    const main = await ctx.newPage();
+    main.on('pageerror', e => errors.push(e.message));
+    await main.goto(`${origin}/?token=${server.token}`);
+    await main.locator('html[data-agent-gate="off"]').waitFor({ timeout: 15000 });
+    await main.locator('.row[data-session="s1"]').click();
+    await main.locator('#prompt').waitFor();
+    const tool = frame => frame.locator('.pv-tools button[aria-label="コメント"]');
+    const waitDisabled = async (frame, disabled) => {
+      for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(50)) if (await tool(frame).isDisabled() === disabled) return true;
+      return false;
+    };
+    await page.evaluate(([one, two]) => {
+      globalThis.__handlers.addTab({ tab: { id: 's-one', kind: 'frame', url: one, title: 's-one', sessionId: 's1' }, state: null, index: null, activate: true });
+      globalThis.__handlers.addTab({ tab: { id: 's-two', kind: 'frame', url: two, title: 's-two', sessionId: 's2' }, state: null, index: null, activate: false });
+    }, [`${origin}/_pleiad/s/s1/file?path=note.md`, `${origin}/_pleiad/s/s2/file?path=note.md`]);
+    const frameOf = async needle => {
+      for (const end = Date.now() + 8000; Date.now() < end; await page.waitForTimeout(50)) {
+        const found = page.frames().find(f => f.url().includes(needle));
+        if (found) return found;
+      }
+      throw new Error(`no frame ${needle}`);
+    };
+    const one = await frameOf('/_pleiad/s/s1/file');
+    const two = await frameOf('/_pleiad/s/s2/file');
+    await one.locator('#content[aria-busy="false"] article').waitFor();
+    await two.locator('#content[aria-busy="false"]').waitFor({ state: 'attached' });
+    check('a window tab for the conversation open on the main screen enables the comment tool',
+      await waitDisabled(one, false) && !(await tool(one).isDisabled()));
+    check('a window tab for another conversation keeps the comment tool disabled and explains when it can be used',
+      await tool(two).isDisabled() && await tool(two).getAttribute('title') === 'この会話を開いているときにコメントできます');
+    await tool(one).click();
+    await one.locator('article').click({ position: { x: 20, y: 20 } });
+    await main.locator('#commentTray').getByText('note.md').waitFor();
+    check('a comment added in the window reaches the main input tray',
+      await main.locator('#commentTray .pv-c-row').count() === 1 && await one.locator('.pv-clist-btn .n').innerText() === '1');
+    await main.locator('.row[data-session="s2"]').click();
+    check('switching the conversation on the main screen disables the tab of the previous conversation and enables the tab of the new one',
+      await waitDisabled(one, true) && await waitDisabled(two, false));
+    await main.locator('.row[data-session="s1"]').click();
+    check('switching back enables the comment tool again', await waitDisabled(one, false));
+    await main.locator('#prompt').fill('見て');
+    await main.locator('#send').click();
+    await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
+    await one.waitForFunction(() => !document.querySelector('.pv-clist-btn .n')?.textContent);
+    check('sending from the main screen clears the comments in both the tray and the window', true);
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {
+    client?.close();
     await server.stop?.();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }

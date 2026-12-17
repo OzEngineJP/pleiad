@@ -53,7 +53,8 @@ function postWindow(frame: HTMLIFrameElement, window: { max: boolean | null }) {
 const WINDOW_ACTIONS = new Set(['toPanel', 'max', 'close']);
 
 function readTheme() { try { return localStorage.getItem('pleiad-theme') ?? 'auto'; } catch { return 'auto'; } }
-function postEnv(frame: HTMLIFrameElement, env: { theme: string }) {
+type Env = { theme: string; comments: boolean };
+function postEnv(frame: HTMLIFrameElement, env: Env) {
   try { frame.contentWindow?.postMessage({ type: 'pleiad:env', env }, new URL(frame.src).origin); } catch { /* 読み込み前 */ }
 }
 const label = (tab: PreviewTab) => tab.title || (() => {
@@ -115,6 +116,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const [moreRect, setMoreRect] = useState<DOMRect | null>(null);
 
   const live = useRef({ tabs: initial.current, activeId: initial.current.at(-1)?.id ?? null });
+  /** 主の画面で今開いている会話（pleiad.preview で届く）。タブの会話が同じときだけコメントの道具を使える */
+  const mainSession = useRef<string | null>(null);
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   const loaded = useRef(new Set<string>());
   const pendingState = useRef(new Map<string, unknown>());
@@ -163,11 +166,23 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       if (color && symbolColor) bridge!.titleBar({ color, symbolColor });
     });
   }
+  const envOf = (tab: PreviewTab | undefined, theme: string): Env => ({
+    theme, comments: Boolean(tab?.sessionId && tab.sessionId === mainSession.current),
+  });
+  function postEnvAll(theme: string) {
+    for (const [id, frame] of frames.current) postEnv(frame, envOf(live.current.tabs.find(x => x.id === id), theme));
+  }
   function applyTheme(mode: string) {
     const root = host.closest<HTMLElement>(':root');
     if (root) { if (mode === 'light' || mode === 'dark') root.dataset.theme = mode; else delete root.dataset.theme; }
     paintBar();
-    for (const frame of frames.current.values()) postEnv(frame, { theme: mode });
+    postEnvAll(mode);
+  }
+  /** 主の画面の会話が替わった: タブごとにコメントの道具を出したり消したりする */
+  function applyMainSession(sessionId: string | null) {
+    if (sessionId === mainSession.current) return;
+    mainSession.current = sessionId;
+    postEnvAll(readTheme());
   }
 
   // ---- 移ってきたタブの状態（スクロール・拡大・動画の位置）は、読み込みが終わり、枠が見えるようになってから戻す（隠れた枠は配置されず、スクロールが効かない）----
@@ -260,7 +275,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
         if (desktop) bridge!.tabInfo({ id: tab.id, title, url: frame.contentWindow!.location.href });
       }
     } catch { /* 隔離の origin は読めない */ }
-    postEnv(frame, { theme: readTheme() });
+    postEnv(frame, envOf(tab, readTheme()));
     postWindow(frame, { max: maxRef.current });
     if (desktop) renderedSoon();
   }
@@ -301,11 +316,15 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     document.title = t('tabs:address.windowTitle');
     applyTheme(readTheme());
     const onStorage = (e: StorageEvent) => { if (e.key === 'pleiad-theme') applyTheme(readTheme()); };
-    const onChannel = (e: MessageEvent) => { if (e.data?.type === 'env' && e.data.env?.theme) applyTheme(e.data.env.theme); };
+    const onChannel = (e: MessageEvent) => {
+      if (e.data?.type === 'env' && e.data.env?.theme) applyTheme(e.data.env.theme);
+      else if (e.data?.type === 'session') applyMainSession(typeof e.data.sessionId === 'string' ? e.data.sessionId : null);
+    };
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const onScheme = () => { if (readTheme() === 'auto') applyTheme('auto'); };
     window.addEventListener('storage', onStorage);
     channel?.addEventListener('message', onChannel);
+    channel?.postMessage({ type: 'session-wanted' });
     dark.addEventListener('change', onScheme);
 
     const observer = new ResizeObserver(report);
@@ -322,6 +341,11 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       const tab = found && live.current.tabs.find(x => x.id === found[0]);
       // 窓の中の画面からの、窓への頼み。hello は画面のリスナーができた合図（読み込みの load より遅いので、状態を送り直す）
       const type = event.data?.type;
+      if (found && tab && type === 'pleiad:env-wanted') {
+        postEnv(found[1], envOf(tab, readTheme()));
+        if (mainSession.current == null) channel?.postMessage({ type: 'session-wanted' });
+        return;
+      }
       if (found && tab && type === 'pleiad:preview-window-hello') { postWindow(found[1], { max: maxRef.current }); return; }
       if (found && tab && type === 'pleiad:preview-window-action') {
         const action = event.data.action;
