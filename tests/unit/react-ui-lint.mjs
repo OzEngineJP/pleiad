@@ -147,7 +147,37 @@ function comparisonInventory(ref, retained) {
   }, retained);
 }
 
+/**
+ * main より増えたキーのうち、理由の付いていないもの。理由（baseline の reasons[キー]）が許すのは、
+ * この PR で理由を足したか書き換えた（比べる相手の版の reasons と違う）ときだけ。空・空白だけの理由は許さない。
+ * main に入った後は理由が main の版と同じになるので、次に同じキーを増やす PR は理由を書き換える差分が必ず要る
+ */
+export function unexplainedGrowth(current, previousWeb, previousReasons) {
+  const reasons = current.reasons ?? {};
+  const explained = key => typeof reasons[key] === 'string' && reasons[key].trim() !== '' &&
+    reasons[key] !== (previousReasons ?? {})[key];
+  return Object.keys(current.webCounts).filter(key => current.webCounts[key] > (previousWeb[key] ?? 0) && !explained(key));
+}
+
+/** 理由のキーが基準に無い（もう使っていない）もの。古い理由を残さない */
+export const staleReasons = current => Object.keys(current.reasons ?? {}).filter(key => !(key in current.webCounts));
+
 function checkDetector(t) {
+  const reasonCases = [
+    ['理由を足して増やす', { webCounts: { a: 2 }, reasons: { a: '数えるのに DOM を読むしかない' } }, { a: 1 }, {}, []],
+    ['理由なしで増やす', { webCounts: { a: 2 } }, { a: 1 }, {}, ['a']],
+    ['空白だけの理由で増やす', { webCounts: { a: 2 }, reasons: { a: '  ' } }, { a: 1 }, {}, ['a']],
+    ['理由を変えずに増やす', { webCounts: { a: 2 }, reasons: { a: '同じ理由' } }, { a: 1 }, { a: '同じ理由' }, ['a']],
+    ['理由を書き換えて増やす', { webCounts: { a: 2 }, reasons: { a: '新しい理由' } }, { a: 1 }, { a: '古い理由' }, []],
+    ['増やさなければ理由は要らない', { webCounts: { a: 1 } }, { a: 1 }, {}, []],
+  ];
+  for (const [label, current, previousWeb, previousReasons, expected] of reasonCases) {
+    const actual = unexplainedGrowth(current, previousWeb, previousReasons);
+    t.ok('増加の理由の検査: ' + label, JSON.stringify(actual) === JSON.stringify(expected), JSON.stringify(actual));
+  }
+  t.ok('増加の理由の検査: 基準に無いキーの理由は古い理由として落とす',
+    JSON.stringify(staleReasons({ webCounts: { a: 1 }, reasons: { a: '使っている', b: '消えたキー' } })) === '["b"]' &&
+    staleReasons({ webCounts: { a: 1 } }).length === 0);
   const cases = [
     ['good.tsx', "// document.querySelector('x');\nconst el = value => value; el('button'); <Checkbox checked />;", {}],
     ['bad.tsx', '<><input type="checkbox"/><Button role="switch"/><textarea/></>;',
@@ -209,6 +239,7 @@ export default function (t) {
     .filter(key => before.webCounts[key] !== after.webCounts[key])
     .map(key => key + ' (' + (before.webCounts[key] ?? 0) + ' → ' + (after.webCounts[key] ?? 0) + ')');
   t.ok('web 全体の基準に現存する箇所だけを記録する', webDifferences.length === 0, webDifferences.join('\n'));
+  t.ok('基準の reasons は、今ある基準のキーだけを指す', staleReasons(before).length === 0, staleReasons(before).join('\n'));
   const differences = [...new Set([...Object.keys(before.counts), ...Object.keys(after.counts)])]
     .filter(key => before.counts[key] !== after.counts[key])
     .map(key => `${key} (${before.counts[key] ?? 0} → ${after.counts[key] ?? 0})`);
@@ -228,7 +259,7 @@ export default function (t) {
       const previousRetained = new Set([...baseRetained].map(renamePath));
       // 比べる相手は、記録ではなく main の実物をこの検出器で数える（検出する名前を足したとき、既存の分が「増えた」と数えられないように）
       const previousWeb = renameKeys(comparisonInventory(ref, baseRetained));
-      const grewWeb = Object.keys(before.webCounts).filter(key => before.webCounts[key] > (previousWeb[key] ?? 0));
+      const grewWeb = unexplainedGrowth(before, previousWeb, previous.reasons);
       const addedRetained = [...retained].filter(file => !previousRetained.has(file));
       t.ok('web 全体の違反と DOM 操作の許可一覧は削減だけ',
         grewWeb.length === 0 && addedRetained.length === 0, [...grewWeb, ...addedRetained].join('\n'));
