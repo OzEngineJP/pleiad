@@ -2,7 +2,7 @@
 // 見出し（Head）・表示面（拡大・移動）・書き込み（えんぴつ・四角）・書き出し（コピー・保存）を持ち、種類ごとの中身は bodies.tsx。
 // 表示面: world を translate(px, py) scale(z) で動かす。幾何は stage.ts、書き込みは doc の座標で ink.ts に持つ。
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
+  type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import { whereShort } from '../../comment-text.mjs';
 import { notify } from '../../file-actions.mjs';
 import { lang, t } from '../../i18n.mjs';
@@ -16,6 +16,7 @@ import { COMMENT_MAX, commentFocusTake, commentsGet, commentsWatch, commentUpdat
 import { commentMark, inkKey, inkMark, useEdits, type Step } from './edits';
 import { SelBar, selGap } from './EditParts';
 import { Head, viewLabel, type PreviewWindow, type Tool, type ZoomAction } from './Head';
+import { paperGet, paperKeep, paperWatch } from './html-paper';
 import { PvIcon } from './icons';
 import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
   type Box, type Corner, type InkColor, type InkItem, type InkRect } from './ink';
@@ -69,6 +70,8 @@ const TOAST_TIME = 1800;
 const BLOB_RELEASE_TIME = 60_000;
 const COPIED_TIME = 1200;
 const SETTLE_TIME = 120;
+/** HTML の書いたときの紙の大きさを覚えるまでの待ち（ほかの文書が先に覚えた大きさを受け取る間） */
+const PAPER_WAIT = 300;
 const WHEEL_ZOOM = .0025;
 const WHEEL_LINE = 16;
 /** 矢印キーで動かす量（面の px。3 行ほど） */
@@ -205,6 +208,16 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     start:lineStart(textLines.length, file.line), total:textLines.length });
   const marks = items.length + viewRows.length;
   useEffect(() => { if (!marks) setInkOff(false); }, [marks]);
+  // HTML は 1 枚の紙（html-paper.ts）。全体を表示は PDF と同じく幅に合わせ、書き込み・コメントがある間は書いたときの紙の大きさで組む
+  const paper = file.kind === 'html' && view !== 'source';
+  const kept = useSyncExternalStore(paperWatch, () => paper ? paperGet(scope, fid) : null);
+  useEffect(() => {
+    if (!paper || !marks || kept) return;
+    // 少し待ってから覚える: 後から開いた文書は、先に書いた文書が覚えた大きさを受け取る
+    const timer = setTimeout(() => { const g = geometry.current; if (g.dw && g.dh) paperKeep(scope, fid, g.dw, g.dh); }, PAPER_WAIT);
+    return () => clearTimeout(timer);
+  }, [paper, marks, kept, scope, fid]);
+  const paperStyle = paper && marks && kept ? { '--pv-paper-w':`${kept.w}px`, '--pv-paper-h':`${kept.h}px` } as CSSProperties : undefined;
   useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); setAct(undefined); setDrop(undefined); setLiveC(undefined); setCdraft(undefined); setGhost(undefined); }, [fid, view]);
 
   const say = useCallback((text: string) => setToast(previous => ({ text, n:(previous?.n ?? 0) + 1 })), []);
@@ -241,9 +254,9 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     apply(animate);
   }, [apply, picture, video]);
   const fit = useCallback((animate = false) => {
-    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, !!pdf, image, video, geometry.current.H * cover.current) };
+    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, !!pdf || paper, image, video, geometry.current.H * cover.current) };
     apply(animate);
-  }, [apply, picture, pdf, image, video]);
+  }, [apply, picture, pdf, paper, image, video]);
 
   /** 面か中身の大きさが変わった: 全体表示のままなら合わせ直し、ほかは端で止める */
   const relayout = useCallback(() => {
@@ -1009,7 +1022,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
         {host.download && <a className="download" href={host.download} download={file.name}>{t('files.menu.save')}</a>}
       </div>
         : <div ref={world} className="pv-world">
-          <div ref={docRef} className={`pv-doc ${docClass(file.kind, view)}`}>
+          <div ref={docRef} className={`pv-doc ${docClass(file.kind, view)}`} style={paperStyle}>
             <Body key={`${fid}:${view}`} file={file} view={view} host={host} visible={visible} onReady={ready}
               onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} over={over} media={media} onTime={onTime}
               track={video && commentable ? length => <VideoMarks rows={mineRows} act={act} total={length} onGo={go}

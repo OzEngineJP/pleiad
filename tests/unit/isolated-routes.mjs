@@ -104,6 +104,10 @@ async function routeChecks(t, scratch) {
       && conv.headers['referrer-policy'] === 'no-referrer' && conv.headers['x-content-type-options'] === 'nosniff' && conv.headers['cache-control'] === 'no-store');
     const tab = await request({ port, pathname: viz('chart.html?embed=tab'), headers: { 'sec-fetch-dest': 'document' } });
     t.ok('別のタブ（embed=tab）は高さの知らせも橋も入れない', tab.status === 200 && !tab.body.includes('pleiad-visualize-height') && !tab.body.includes('pleiad-preview-blocked'));
+    const paper = await request({ port, pathname: viz('chart.html?embed=preview'), headers: { 'sec-fetch-dest': 'iframe' } });
+    t.ok('共通のプレビューの紙（embed=preview）は、上限の無い高さとホイールの橋を入れ、会話の高さの知らせ・会話の見た目は入れない',
+      paper.status === 200 && paper.body.includes('pleiad-preview-size') && paper.body.includes('pleiad-preview-wheel') && paper.body.includes('pleiad-preview-open-link')
+      && !paper.body.includes('pleiad-visualize-height') && !paper.body.includes('data-more') && !conv.body.includes('pleiad-preview-size'));
     const titled = await request({ port, pathname: viz(`chart.html?embed=tab&title=${encodeURIComponent('売上 <b>')}`), headers: { 'sec-fetch-dest': 'document' } });
     const framedTitle = await request({ port, pathname: viz('chart.html?embed=panel&title=x'), headers: { 'sec-fetch-dest': 'iframe' } });
     t.ok('別のタブは題を包みの <title> にする（エスケープする）。枠の中では付けない',
@@ -222,6 +226,11 @@ async function routeChecks(t, scratch) {
     t.ok('/f/<鍵>/ は入口の HTML をアプリの sandbox のヘッダーで返し、枠の中なら橋を差し込む',
       file.status === 200 && csp(file).startsWith(`sandbox ${APP_SANDBOX}; `)
       && directive(file, 'img-src').startsWith(`img-src http://localhost:*/f/${key}/ http://*.localhost:*/f/${key}/ `) && file.body.includes('pleiad-preview-blocked') && file.body.endsWith('</html>'));
+    const filePaper = await request({ port, pathname: `/f/${key}/?embed=preview`, headers: { 'sec-fetch-dest': 'iframe' } });
+    const filePaperTab = await request({ port, pathname: `/f/${key}/?embed=preview`, headers: { 'sec-fetch-dest': 'document' } });
+    t.ok('/f/ の ?embed=preview（共通のプレビューの紙）は、枠の中でだけ高さとホイールの橋も差し込む。ふだんの枠には入れない',
+      filePaper.status === 200 && filePaper.body.includes('pleiad-preview-size') && filePaper.body.includes('pleiad-preview-blocked') && filePaper.body.endsWith('</html>')
+      && !file.body.includes('pleiad-preview-size') && filePaperTab.body === html);
     const fileSource = await request({ port, pathname: `/f/${key}/?view=source`, headers: { 'sec-fetch-dest': 'iframe' } });
     const sjisSource = await request({ port, pathname: `/f/${key}/sjis.html?view=source` });
     t.ok('?view=source は橋を差し込まず原文を text/plain で返す（アドレスバーの「原文」の表示。charset は文書のもの）',
