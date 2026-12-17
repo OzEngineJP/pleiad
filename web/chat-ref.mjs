@@ -9,7 +9,7 @@ import { hhmm } from './client-format.mjs';
  * 提示のカードは PresentCard が data-chat-what を付ける
  */
 const FINDERS = {
-  image: { sel: 'img.md-img, .present-body > img, .tc-preview > img, .msg-att-zoom img', keep: img => !img.dataset.filePath, own: 'img' },
+  image: { sel: 'img.md-img, .present-media > img, .tc-preview > img, .msg-att-zoom img', keep: img => !img.dataset.filePath, own: 'img' },
   mermaid: { sel: 'md-mermaid', own: 'md-mermaid' },
   // 本文のコードの塊（.code-block）と、コードの提示カード（data-chat-what="code"。💬 はこのカードの道具の中にある）を同じ列で数える。
   // 提示カードの中の .code-block はカードと二重に数えない
@@ -22,13 +22,16 @@ const FINDERS = {
   html: { sel: '[data-chat-what="html"]', own: '[data-chat-what]' },
   visual: { sel: '[data-chat-what="visual"]', own: '[data-chat-what]' },
 };
+
+/**
+ * 会話の DOM を読む口はここだけ（root の子孫のうち selector に合う要素を文書の順に）。
+ * #log の本文は文字列の HTML で描かれ React が持っていないので、「どの発言の何番目か」を数えるには DOM を読むしかない
+ */
+const select = (root, selector) => [...root.querySelectorAll(selector)];
 const itemsOf = (root, what) => {
   const { sel, keep } = FINDERS[what];
-  return [...root.querySelectorAll(sel)].filter(keep ?? (() => true));
+  return select(root, sel).filter(keep ?? (() => true));
 };
-
-/** 提示のカードの中の画像（💬 を押されたカードの絵を、画像のモーダルで開くため） */
-export const imageOf = origin => origin?.closest?.('.present')?.querySelector('.present-body img') ?? (origin?.tagName === 'IMG' ? origin : null);
 
 /**
  * 返事の中の要素か（コメントの道具を出してよいか）。入力欄の添付・自分の発言・会話の外の画像には、
@@ -40,8 +43,16 @@ export function inReplyOf(origin) {
   return !message || message.hasAttribute('data-at');
 }
 
-/** 元の要素の中の 💬（コードの塊・図・提示のカード）。無ければ null */
-export const commentEntryOf = item => item?.querySelector?.('.present-comment, .code-comment, .md-mermaid-comment') ?? null;
+/**
+ * 元の要素（提示のカード・コードの塊・図）の 💬 を押したのと同じ頼みを出す口。それを出している部品が、載っている間だけ持つ。
+ * コメントの束から開き直すとき、DOM から 💬 を探して押さずに、ここから呼ぶ
+ */
+const commentEntries = new WeakMap();
+export function setCommentEntry(item, open) {
+  commentEntries.set(item, open);
+  return () => { if (commentEntries.get(item) === open) commentEntries.delete(item); };
+}
+export const commentEntryOf = item => (item ? commentEntries.get(item) : null) ?? null;
 
 /** 要素が属する発言（.m）。提示のカードのように発言の外に並ぶものは、DOM の順で直前の発言 */
 export function messageOf(element) {
@@ -52,7 +63,7 @@ export function messageOf(element) {
   const log = element.closest?.('#log');
   if (!log) return null;
   let found = null;
-  for (const message of log.querySelectorAll('.m[data-at]')) {
+  for (const message of select(log, '.m[data-at]')) {
     if (message.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) found = message;
     else break;
   }
@@ -66,7 +77,7 @@ export function messageOf(element) {
 export function findChatItem(id, root = document) {
   const found = /^chat:(.+):([a-z]+):(\d+)$/.exec(String(id));
   if (!found || !FINDERS[found[2]]) return null;
-  const message = [...root.querySelectorAll('#log .m[data-at]')].find(m => m.dataset.at === found[1]);
+  const message = select(root, '#log .m[data-at]').find(m => m.dataset.at === found[1]);
   if (!message) return null;
   const scope = message.closest('#log') ?? message;
   return itemsOf(scope, found[2]).filter(item => messageOf(item) === message)[Number(found[3]) - 1] ?? null;

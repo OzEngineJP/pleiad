@@ -32,6 +32,21 @@ export const plusOps = [
     legacyCommand: 'plusStatus',
     handler: (ctx, { refresh } = {}) => run(ctx, async () => plusIdentityShown(ctx,(await ctx.plus?.status?.({ refresh: refresh === true })) ?? { available: false, signedIn: false, account: null })),
   }),
+  // 止まったクラウドの読み取りの中継（Plus の stopped-read へ GET するだけ。起こさない）。read なので更新・再起動をふさがない
+  defineOp({
+    whenStopped: 'background',
+    id: 'plus.cloudStoppedRead', summary: 'agent:ops.plus.cloudStoppedRead.summary', risk: 'read',
+    input: z.object({
+      tenantId: z.string().nullable().optional().describe('agent:ops.plus.cloudStoppedRead.tenantId'),
+      hostId: z.string().nullable().optional().describe('agent:ops.plus.cloudStoppedRead.hostId'),
+      kind: z.enum(['lists', 'chat', 'channel', 'people']).describe('agent:ops.plus.cloudStoppedRead.kind'),
+      params: loose.optional().describe('agent:ops.plus.cloudStoppedRead.params'),
+    }),
+    output: loose,
+    surfaces: { ui: true, mcp: false, cli: false },
+    legacyCommand: 'plusCloudStoppedRead',
+    handler: (ctx, input) => run(ctx, () => ctx.plus.cloudStoppedRead(input)),
+  }),
   // 同期。状態は plusSyncStatus 出来事で全接続へ。内容・論理名・鍵はどの口にも出さない
   defineOp({
     whenStopped: 'unavailable',

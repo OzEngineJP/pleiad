@@ -11,15 +11,14 @@ import { hostAccessLost } from './host-connection.mjs';
  * @param {(listener: (status: { state: string }) => void) => (() => void) | undefined} ports.subscribeStatus Plus の土台の状態
  * @param {{ invalidate(): void, refresh(options: object): Promise<unknown> }} ports.sessionList
  * @param {{ sessions: boolean, stoppedRetry: (() => unknown) | null }} ports.listLoaded
- * @param {{ sessions: unknown[] }} ports.state
+ * @param {{ sessions: unknown[], backends: unknown[] }} ports.state 入口の state（backends はエージェント欄の候補）
  * @param {() => void} ports.renderSessions
  * @param {(options: { replace: boolean }) => Promise<unknown>} ports.reloadBackends
- * @param {() => boolean} ports.hasBackends
  * @param {(state: string) => void} ports.onPlusState 止まる・起動中・起きた、のときの描き直し
  * @returns {() => void} 外す
  */
 export function mountOwnHostSync(ports) {
-  const { ownHostId, connectionOf, subscribeFrames, subscribeStatus, renderSessions, reloadBackends, hasBackends, onPlusState } = ports;
+  const { ownHostId, connectionOf, subscribeFrames, subscribeStatus, renderSessions, reloadBackends, onPlusState } = ports;
   // 一覧・表示の状態は入口が作り直すことがあるので、使うたびに ports から引く
   const sessionList = { invalidate: () => ports.sessionList.invalidate(), refresh: options => ports.sessionList.refresh(options) };
   const listLoaded = { get stoppedRetry() { return ports.listLoaded.stoppedRetry; }, set stoppedRetry(v) { ports.listLoaded.stoppedRetry = v; }, set sessions(v) { ports.listLoaded.sessions = v; } };
@@ -32,7 +31,7 @@ export function mountOwnHostSync(ports) {
     if (hostState === lastState) return;
     if (local.canReadStopped) {
       // ready が来ない止まったクラウドでは、エージェントの一覧を読む完全更新が走らない。空のままならここで読む
-      if (!stoppedBackends && !hasBackends()) void reloadBackends({ replace: true });
+      if (!stoppedBackends && !ports.state.backends?.length) void reloadBackends({ replace: true });
       stoppedBackends = true;
     } else if (stoppedBackends && hostState === 'ready') {
       stoppedBackends = false;

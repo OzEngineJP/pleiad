@@ -826,6 +826,13 @@
         "summary": "Pleiad Plus state (availability, signed-in, account, reachability). Never returns tokens, email, or uid.",
         "refresh": "If true, re-read the account info (at most once per 30 seconds)."
       },
+      "cloudStoppedRead": {
+        "summary": "Reads the contents of a stopped cloud host (lists, chats, channels, people) from Plus without waking it. Screen only.",
+        "tenantId": "Workspace ID. Defaults to your personal workspace.",
+        "hostId": "ID of a shared organization host. Omit for your own cloud host.",
+        "kind": "What to read: one of lists, chat, channel, people.",
+        "params": "Read filters (sessionId, channelId, threadId, limit, offset, before, part, after)."
+      },
       "syncStatus": {
         "summary": "Sync state for settings and Pleiad skills (state, last synced, usage). Never returns contents or item names."
       },
