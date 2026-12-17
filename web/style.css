@@ -963,6 +963,8 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* 「■ 中断しました · 14:32」。保存された中断から描く一行（client.mjs の paintInterruptLine） */
 .m.sys.interrupted{display:flex;align-items:center;gap:6px}
 /* 上限のための中断は 1 行目に「■ 中断しました（private · 5 時間枠）· 01:43」、2 行目（字の左を 1 行目の字に揃える）に解除の時刻 */
+/* ログイン切れで止まった会話の末尾: 文と［ログインし直す］を中央に縦に並べる（承認済みモックの .m.sys.intr と同じ） */
+.m.sys.interrupted.auth-fail{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
 .m.sys.interrupted.limit{display:block}
 .limit-interrupt-head{display:block;padding-left:20px;text-indent:-20px}
 .limit-interrupt-head .stop-mark{display:inline-block;vertical-align:-2px;margin-right:6px;text-indent:0}
@@ -1075,29 +1077,6 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* インラインコードのパスもファイルリンク。下線はリンクと同じ */
 .code-link{text-decoration:underline;text-decoration-color:var(--line-strong)}
 .code-link code,.body .code-link>code{color:var(--ink-blue)}   /* .body :not(pre)>code（本文色）より強くする */
-/* 短い知らせ（コピーした・開けなかった）。4 秒で消える。右端の ✕ でも消せる。
-   長い文は … で切り、✕ は縮めない。高さは ✕（30px）＋上下 2px で、✕ が無かったときと同じ 34px */
-.file-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;max-width:min(92vw,520px);padding:2px 2px 2px 16px;
-  display:flex;align-items:center;gap:4px;
-  background:var(--surface-paper);color:var(--ink);border-radius:var(--r-pill);box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-s)}
-.file-toast:is(.has-action,.wrap){width:min(92vw,520px);padding:8px 8px 8px 16px;border-radius:var(--r-l)}
-.file-toast[hidden]{display:none}
-.file-toast-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* 1 行に収まらない文（.wrap。notify が scrollWidth > clientWidth で判定して付ける）は、切らずに折り返す。
-   収まる文は丸い 1 行のまま */
-.file-toast:is(.has-action,.wrap) .file-toast-text{white-space:normal;line-height:1.45}
-.file-toast-action{flex:none;color:var(--ink-blue);font-weight:600;padding:4px 10px;border-radius:var(--r-pill);white-space:nowrap}
-/* フォーカスの輪は ✕ の内側に引く（外に引くと、ピルの右端からはみ出す） */
-.file-toast-close{flex:none}
-.file-toast-close:focus-visible{outline-offset:-2px}
-/* 狭い画面で操作つきの知らせが、文と並ぶ「元に戻す」・✕ に幅を取られて 5〜6 行に折れるのを避ける。
-   文は上の段の左いっぱい（✕ は右上）、操作は下の段の右。 */
-@media (max-width:600px){
-  .file-toast.has-action{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"text close" "act act";align-items:center;column-gap:4px;row-gap:0}
-  .file-toast.has-action .file-toast-text{grid-area:text}
-  .file-toast.has-action .file-toast-close{grid-area:close}
-  .file-toast.has-action .file-toast-action{grid-area:act;justify-self:end;min-height:var(--hit)}
-}
 .table-wrap{--table-pad-x:14px;min-width:0;max-width:100%;overflow-x:auto;margin:0 0 .9em;background:var(--surface-1);border-radius:var(--r-m)}
 .table-wrap table{border-collapse:collapse;width:100%;font-size:.94em}
 .table-wrap :is(th,td){padding:7px var(--table-pad-x);text-align:left;vertical-align:top}

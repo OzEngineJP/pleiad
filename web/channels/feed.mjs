@@ -16,6 +16,7 @@ import { conversationCallUI } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
 import { fillPost, describeCall, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
+import { createLoginExpired } from './login-expired.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch, createBoardCompose, getSelfPerson, personFace, showSendingRow } from '../generated/react.mjs';
 import { boardGroups, moveTarget } from './board-model.mjs';
 import { threadMarkState } from '../sidebar-rows.mjs';
@@ -171,8 +172,16 @@ export function createFeed(host) {
   const dmActivity = () => S.channel?.kind === 'dm' && paintActivity(activity, S.threads.null, S.posts, ctx);
   const narrow = () => window.matchMedia?.('(max-width: 700px)').matches;
 
+  // ログイン切れで止まった返事の行（［ログインし直す］・ログイン後の送り直し）
+  const loginExpired = createLoginExpired({
+    host,
+    onChange: () => { if (S.ready && !root.hidden) repaintAll(); },
+    retry: async (id) => { const p = S.index.get(id); return p ? retryTurn(p) : false; },
+  });
+
   // ---------------------------------------------------------------- 発言者・bot
   const ctx = {
+    loginExpired,
     host,
     liveSince: (post) => S.threads.null?.liveSince?.[post.turn?.botId],
     get bots() { return S.bots; },
@@ -465,6 +474,7 @@ export function createFeed(host) {
       void composer.nextActions.load();
       paintHead();
       paintAll();
+      void loginExpired.warm(S.posts);
       if (board && !(S.viewThread && narrow())) void loadRows();
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();   // 直しかけの下書き（その場の編集）を、投稿が並んでから戻す
@@ -508,6 +518,7 @@ export function createFeed(host) {
       takeFeed(page);
       S.ready = true;
       paintAll();
+      void loginExpired.warm(S.posts);
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();
       toBottom();
@@ -578,6 +589,12 @@ export function createFeed(host) {
   }
   document.addEventListener('visibilitychange', () => { if (active()) markRead(); });
 
+  // 送信中の行（showSendingRow）は、常駐の入力欄の直前に挿さる。入力欄はチャンネルを替えても同じ物なので、
+  // 別のチャンネルへ移ったら前のチャンネルへ送った分を外す。送れた・失敗した・同じ投稿（clientId）が届いたときも外す
+  const sendingRows = new Set();
+  const sendingByClient = new Map();
+  function clearSendingRows() { for (const stop of [...sendingRows]) stop(); }
+
   // ---------------------------------------------------------------- 操作
   async function post({ text, attachments, confirmedWake, clientId, at }) {
     // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
@@ -597,14 +614,21 @@ export function createFeed(host) {
     let made;
     // ボードの行はカードが「届くまで」を示す。それ以外は、止まっているクラウドを起こす待ちの間の「送信中」を入力欄の上に出す
     const hideSending = fromBoard ? () => {} : showSendingRow({ anchor: composer.el, text });
+    const stopSending = () => {
+      sendingRows.delete(stopSending);
+      if (clientId && sendingByClient.get(clientId) === stopSending) sendingByClient.delete(clientId);
+      hideSending();
+    };
+    sendingRows.add(stopSending);
+    if (clientId) sendingByClient.set(clientId, stopSending);
     try {
       made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
     } catch (err) {
-      hideSending();
+      stopSending();
       if (fromBoard) settlePending(fromBoard, null);
       throw err;
     }
-    hideSending();
+    stopSending();
     if (fromBoard) settlePending(fromBoard, made);
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
@@ -625,11 +649,12 @@ export function createFeed(host) {
   async function retryTurn(p) {
     const source = retrySource(S.posts, p);
     const channelId = S.id;
-    if (!source || S.channel?.kind !== 'dm') return;
+    if (!source || S.channel?.kind !== 'dm') return false;
     try {
       const made = await retryFailed({ host, channel: { id: channelId, kind: 'dm' }, threadId: null, failed: p, source });
       if (S.id === channelId && made?.id && !S.index.has(made.id) && !made.threadId) { addPost(made); toBottom(); }
-    } catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); }
+      return true;
+    } catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
 
   async function react(p, emoji, on, had) {
@@ -1340,6 +1365,7 @@ export function createFeed(host) {
 
   function forgetChannel() {
     S.seq++;
+    clearSendingRows();
     S.id = S.hostId = S.channel = S.viewThread = null;
     S.ready = false;
     S.queue = [];
@@ -1367,6 +1393,8 @@ export function createFeed(host) {
     prefs: () => queueMicrotask(() => void composer.nextActions.load()),
     channelPost: (ev) => {
       if (!isHere(ev.channelId)) return;
+      // 送信中の行は、その投稿（clientId）が届いた知らせで外す（応答より先に知らせが来ることがある）
+      if (ev.op === 'add' && ev.post?.clientId) sendingByClient.get(ev.post.clientId)?.();
       if (!S.ready) { S.queue.push(ev); return; }
       if (ev.op === 'add' && pendingThreads.length) claimPending(ev.post);
       // 投稿を読んでいない（ボードで開いた）間は流れに足さない。目次だけ読み直し、投稿へ戻したときに読む
@@ -1390,8 +1418,11 @@ export function createFeed(host) {
       if (ev.threadId != null && ['channel', 'direct'].includes(S.channel?.kind)) reloadRows();
       if (ev.thread.statusId === ARCHIVE_STATUS) archived.add(ev.threadId);
       else archived.delete(ev.threadId);
-      // アーカイブへ移した・戻した: 流れから外す・流れへ戻す
-      if (ev.threadId != null && wasArchived !== isArchived(ev.threadId) && S.postsRead) void refreshArchive();
+      // アーカイブへ移した・戻した: 流れから外す・流れへ戻す。
+      // この窓でアーカイブすると S.threads の状態を先に書き換える（setLocalStatus）ので、移る前からアーカイブに見える。
+      // アーカイブなのに流れに残っている根の投稿も外す
+      const nowArchived = isArchived(ev.threadId);
+      if (ev.threadId != null && S.postsRead && (wasArchived !== nowArchived || (nowArchived && S.index.has(ev.threadId)))) void refreshArchive();
       if (ev.threadId == null) {
         const stick = nearBottom();
         if (S.posts.length) dmActivity();
@@ -1480,6 +1511,7 @@ export function createFeed(host) {
       root.hidden = false;
       if (emptyNote) emptyNote.hidden = true;
       if (!same) {
+        clearSendingRows();   // 前のチャンネルへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
         closeCompose({ refocus: false });
         pendingThreads = [];
         S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; clearMarks(); paintHead();
@@ -1507,5 +1539,7 @@ export function createFeed(host) {
     reconnected() { todo?.reconnected(); void composer.nextActions.load(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
+    /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
+    connChanged() { void loginExpired.connChanged(S.posts); },
   };
 }

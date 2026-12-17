@@ -37,7 +37,9 @@ export default async function(t) {
     const { tabs } = setup({ pageOpen: async request => { requests.push(request);
       if (request.kind === 'html') return { kind:'html', url:`http://f0123456789abcde.localhost:9999/f/${'K'.repeat(43)}/a.html`, path:'D:/w/a.html' };
       if (request.kind === 'viz') return { kind:'viz', url:`http://v${VIZ_HASH.slice(0, 24)}.localhost:9999/viz/${VIZ_HASH}/index.html?embed=tab&title=%E5%9B%B3`, hash:VIZ_HASH, entry:'index.html', title:'図', path:'D:/w/chart.html' };
-      return { kind:'file', path:request.path, suffix:`/_pleiad/s/s1/file?path=${encodeURIComponent(request.path)}`, url:`http://localhost:1234/_pleiad/s/s1/file?path=${encodeURIComponent(request.path)}` };
+      // ファイルのページも、サーバーは綴り（./）を解いた path を返す（.html のファイルもここ）
+      const resolved = request.path.replaceAll('/./', '/');
+      return { kind:'file', path:resolved, suffix:`/_pleiad/s/s1/file?path=${encodeURIComponent(resolved)}`, url:`http://localhost:1234/_pleiad/s/s1/file?path=${encodeURIComponent(resolved)}` };
     } });
     const html = await tabs.open({ sessionId:'s1', kind:'html', path:'D:/w/a.html' });
     assert.equal(requests.length, 1); assert.equal(requests[0].kind, 'html');
@@ -111,7 +113,7 @@ export default async function(t) {
     tabs.view(tab, 'preview');
     assert.equal(new URL(tab.url).searchParams.get('view'), null); assert.equal(tab.reload, 2);
     t.ok('HTML のプレビュー/原文は ?view= の張り直し（N3）', hasFileViews(tab) && true);
-    t.ok('原文を出せるのは HTML と、md・csv などのファイルだけ', hasFileViews({ page:{ kind:'file', path:'D:/w/a.md' } }) && hasFileViews({ page:{ kind:'file', path:'D:/w/a.html' } }) && !hasFileViews({ page:{ kind:'file', path:'D:/w/a.png' } }) && !hasFileViews({ page:{ kind:'dir' } }));
+    t.ok('アドレスで原文を出せるのは元の HTML の鍵のタブと、md・csv などのファイルだけ（HTML のファイルはプレビューの帯の［表示・ソース］で切り替える）', hasFileViews({ page:{ kind:'file', path:'D:/w/a.md' } }) && !hasFileViews({ page:{ kind:'file', path:'D:/w/a.html' } }) &&!hasFileViews({ page:{ kind:'file', path:'D:/w/a.png' } }) && !hasFileViews({ page:{ kind:'dir' } }));
     // ページの中（プレビューの見出し）で切り替えたときは、張り直さずに ?view= と戻る/進むの記録だけを合わせる
     tabs.viewSeen(tab, 'source');
     assert.equal(new URL(tab.url).searchParams.get('view'), 'source'); assert.equal(tab.view, 'source'); assert.equal(tab.reload, 2);

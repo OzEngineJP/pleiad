@@ -2,18 +2,24 @@
 // 見出し（Head）・表示面（拡大・移動）・書き込み（えんぴつ・四角）・書き出し（コピー・保存）を持ち、種類ごとの中身は bodies.tsx。
 // 表示面: world を translate(px, py) scale(z) で動かす。幾何は stage.ts、書き込みは doc の座標で ink.ts に持つ。
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
-import { t } from '../../i18n.mjs';
+  type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
+import { whereShort } from '../../comment-text.mjs';
+import { notify } from '../../file-actions.mjs';
+import { lang, t } from '../../i18n.mjs';
+import { isMac } from '../../keyboard.mjs';
 import type { MenuItem } from '../components/Menu';
 import { Button } from '../components/Button';
 import { Body, docClass, waitsForBody, type Media, type PdfInfo, type Picture, type PreviewFile, type PreviewHost, type Visible } from './bodies';
 import { CODE_PAD, commentBox, CommentList, CommentMarks, lineAt, LINE_H, lineStart, placeOf, VIDEO_NEAR, VideoMarks,
-  type CommentBox, type CommentFrame, type CommentRow } from './CommentLayer';
-import { COMMENT_MAX, commentAdd, commentFocusTake, commentRemove, commentsGet, commentsWatch, commentUpdate, type PvComment } from './comments';
+  type CommentBox, type CommentFrame, type CommentRow, type Ghost, type InkRow } from './CommentLayer';
+import { COMMENT_MAX, commentFocusTake, commentsGet, commentsWatch, commentUpdate, type PvComment } from './comments';
+import { commentMark, inkKey, inkMark, useEdits, type Step } from './edits';
+import { SelBar, selGap } from './EditParts';
 import { Head, viewLabel, type PreviewWindow, type Tool, type ZoomAction } from './Head';
+import { paperGet, paperKeep, paperWatch } from './html-paper';
 import { PvIcon } from './icons';
-import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkSet, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
-  type Corner, type InkColor, type InkItem, type InkRect } from './ink';
+import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
+  type Box, type Corner, type InkColor, type InkItem, type InkRect } from './ink';
 import { fileKey, isLines, isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
 import { copyPng, marksIn, snapshot, snapshotName, thumbnail, type SnapMark } from './snapshot';
 import { clampPan, fitted, padBottom, PAD, stepZ, zoomAt, type Geometry } from './stage';
@@ -64,6 +70,8 @@ const TOAST_TIME = 1800;
 const BLOB_RELEASE_TIME = 60_000;
 const COPIED_TIME = 1200;
 const SETTLE_TIME = 120;
+/** HTML の書いたときの紙の大きさを覚えるまでの待ち（ほかの文書が先に覚えた大きさを受け取る間） */
+const PAPER_WAIT = 300;
 const WHEEL_ZOOM = .0025;
 const WHEEL_LINE = 16;
 /** 矢印キーで動かす量（面の px。3 行ほど） */
@@ -80,6 +88,11 @@ const REVEAL_X = 40;
 const REVEAL_Y = 60;
 /** 狭い幅の一覧のシートが面の下を覆う割合（preview.css の .pv-clist.pv-sheet の高さと同じ） */
 const SHEET_COVER = .5;
+/** 消した後の「元に戻す」の知らせを出しておく時間（発言を消したときと同じ） */
+const UNDO_MS = 6000;
+/** 矢印で書き込みを動かす量（画面の px。Shift で大きく） */
+const NUDGE = 1;
+const NUDGE_BIG = 10;
 
 const pointIn = (element: Element, x: number, y: number) => {
   const box = element.getBoundingClientRect();
@@ -155,7 +168,16 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
 
   const items = useSyncExternalStore(inkWatch, () => inkGet(scope, fid, view));
   const shownItems = draft ? items.map((item, index) => index === draft.index ? draft.item : item) : items;
-  const selected = sel !== undefined && sel < items.length ? sel : undefined;
+  // 書き込みとコメントを変える操作の履歴（元に戻す・やり直し）と、一覧で隠したもの（edits.ts）
+  const edits = useEdits(scope, fid, view, root);
+  const hidden = edits.hidden;
+  const mac = isMac();
+  const selected = sel !== undefined && sel < items.length && !hidden.ink.has(inkKey(items[sel])) ? sel : undefined;
+  /** 一覧の行に載っている物（面の上に印を出す） */
+  const [ghost, setGhost] = useState<Ghost>();
+  const [keysOpen, setKeysOpen] = useState(false);
+  /** 札のボタン（コメントの id → 要素） */
+  const pins = useRef(new Map<string, HTMLElement>());
 
   // ---- コメント（モック 03）。番号は会話の下書き全体の並び順 ----
   const allComments = useSyncExternalStore(commentsWatch, () => commentsGet(scope));
@@ -179,13 +201,24 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const mineRows: CommentRow[] = allComments.map((c, index) => ({ c, n:index + 1 })).filter(row => row.c.file === fid);
   const viewRows = mineRows.filter(row => row.c.view === view)
     .map(row => cdraft?.id === row.c.id ? { ...row, c:{ ...row.c, ...cdraft.patch } } : row);
-  const shownRows = video ? viewRows.filter(row => Math.abs((row.c.t ?? 0) - now) <= VIDEO_NEAR) : viewRows;
+  // 一覧で隠したコメントは面に出さない（送る文には入る）
+  const shownRows = (video ? viewRows.filter(row => Math.abs((row.c.t ?? 0) - now) <= VIDEO_NEAR) : viewRows).filter(row => !hidden.cm.has(row.c.id));
   const actRow = act ? shownRows.find(row => row.c.id === act) : undefined;
   const frameOf = (): CommentFrame => ({ dw:geometry.current.dw, dh:geometry.current.dh, pdf,
     start:lineStart(textLines.length, file.line), total:textLines.length });
   const marks = items.length + viewRows.length;
   useEffect(() => { if (!marks) setInkOff(false); }, [marks]);
-  useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); setAct(undefined); setDrop(undefined); setLiveC(undefined); setCdraft(undefined); }, [fid, view]);
+  // HTML は 1 枚の紙（html-paper.ts）。全体を表示は PDF と同じく幅に合わせ、書き込み・コメントがある間は書いたときの紙の大きさで組む
+  const paper = file.kind === 'html' && view !== 'source';
+  const kept = useSyncExternalStore(paperWatch, () => paper ? paperGet(scope, fid) : null);
+  useEffect(() => {
+    if (!paper || !marks || kept) return;
+    // 少し待ってから覚える: 後から開いた文書は、先に書いた文書が覚えた大きさを受け取る
+    const timer = setTimeout(() => { const g = geometry.current; if (g.dw && g.dh) paperKeep(scope, fid, g.dw, g.dh); }, PAPER_WAIT);
+    return () => clearTimeout(timer);
+  }, [paper, marks, kept, scope, fid]);
+  const paperStyle = paper && marks && kept ? { '--pv-paper-w':`${kept.w}px`, '--pv-paper-h':`${kept.h}px` } as CSSProperties : undefined;
+  useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); setAct(undefined); setDrop(undefined); setLiveC(undefined); setCdraft(undefined); setGhost(undefined); }, [fid, view]);
 
   const say = useCallback((text: string) => setToast(previous => ({ text, n:(previous?.n ?? 0) + 1 })), []);
   useEffect(() => {
@@ -221,9 +254,9 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     apply(animate);
   }, [apply, picture, video]);
   const fit = useCallback((animate = false) => {
-    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, !!pdf, image, video, geometry.current.H * cover.current) };
+    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, !!pdf || paper, image, video, geometry.current.H * cover.current) };
     apply(animate);
-  }, [apply, picture, pdf, image, video]);
+  }, [apply, picture, pdf, paper, image, video]);
 
   /** 面か中身の大きさが変わった: 全体表示のままなら合わせ直し、ほかは端で止める */
   const relayout = useCallback(() => {
@@ -290,20 +323,59 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     setSel(undefined);
     if (next !== 'select' && next !== 'hand' && inkOff) { setInkOff(false); say(t('preview.toast.inkShown')); }
   }, [inkOff, say]);
-  const write = (next: InkItem[]) => inkSet(scope, fid, view, next);
+  /** 書き込みを変える（元に戻せる）。tag が同じ操作が続いたら 1 つにまとめる */
+  const write = (next: InkItem[], tag?: string) => edits.commit({ ink:next }, tag);
   const pickColor = (next: InkColor) => {
     if (tool === 'select' && selected !== undefined) write(items.map((item, index) => index === selected ? { ...item, c:next } : item));
     else setColorState(next);
   };
-  const remove = () => {
-    if (selected === undefined) return false;
-    write(items.filter((_, index) => index !== selected));
+
+  // ---- 消す（消える動きの後に消し、「元に戻す」の知らせを 6 秒出す。発言を消したときと同じ） ----
+  const undoToast = (text: string, step: Step) =>
+    notify(text, { label:t('preview.edit.undo'), onClick:() => { edits.revert(step); stage.current?.focus({ preventScroll:true }); } }, { ms:UNDO_MS });
+  const removeInk = (indexes: readonly number[]) => {
+    const targets = indexes.map(index => items[index]).filter(Boolean);
+    if (!targets.length) return false;
+    const text = targets.length > 1 ? t('preview.edit.removedInk', { count:targets.length })
+      : targets[0].t === 'rect' ? t('preview.edit.removedRect') : t('preview.edit.removedLine');
+    const gone = new Set(targets.map(inkKey));
     setSel(undefined);
+    setDraft(undefined);
+    edits.fadeOut(targets.map(inkMark), () => {
+      undoToast(text, write(inkGet(scope, fid, view).filter(item => !gone.has(inkKey(item)))));
+      stage.current?.focus({ preventScroll:true });
+    });
+    return true;
+  };
+  const removeComments = (ids: readonly string[]) => {
+    if (!ids.length) return;
+    const n = allComments.findIndex(c => c.id === ids[0]) + 1;
+    const text = ids.length > 1 ? t('preview.edit.removedComments', { count:ids.length }) : t('preview.edit.removedComment', { n });
+    const gone = new Set(ids);
+    if (act && gone.has(act)) setAct(undefined);
+    edits.fadeOut(ids.map(commentMark), () => {
+      undoToast(text, edits.commit({ cm:commentsGet(scope).filter(c => !gone.has(c.id)) }));
+      stage.current?.focus({ preventScroll:true });
+    });
+  };
+  /** 一覧の目: その物だけを隠す・出す（見え方だけ。元に戻せる） */
+  const toggleHidden = (kind: 'ink' | 'cm', key: string) => {
+    const set = new Set(hidden[kind]);
+    if (set.has(key)) set.delete(key); else set.add(key);
+    edits.commit({ hid:{ ...hidden, [kind]:set } });
+    if (kind === 'cm' && act === key) setAct(undefined);
+    if (kind === 'ink') setSel(undefined);
+  };
+  /** 選んだ書き込みを矢印で動かす（画面の px。続けて動かした分は 1 つの段にまとめる） */
+  const nudge = (dx: number, dy: number) => {
+    if (selected === undefined || tool !== 'select' || inkOff) return false;
+    const z = geometry.current.z;
+    write(items.map((item, index) => index === selected ? inkMove(item, dx / z, dy / z) : item), `nudge:${selected}`);
     return true;
   };
 
-  // ---- 書き出し ----
-  const visibleInk = inkOff ? [] : items;
+  // ---- 書き出し（隠したものは入れない） ----
+  const visibleInk = inkOff ? [] : items.filter(item => !hidden.ink.has(inkKey(item)));
   /** 書き出しに載せる札（見えている点・範囲。行は絵にならない） */
   const visibleMarks: SnapMark[] = inkOff ? [] : shownRows.flatMap(({ c, n }) => {
     if (c.kind === 'lines') return [];
@@ -410,6 +482,10 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     : video ? t('preview.copy.frame') : t('preview.copy.image');
   const more = (fold: number): MenuItem[] => {
     const rows: MenuItem[] = [];
+    // 頭は元に戻す・やり直し（スマホはキーの名前を出さない）
+    if (!none) rows.push(
+      { label:t('preview.edit.undo'), hint:phone ? undefined : mac ? '⌘Z' : 'Ctrl+Z', disabled:!edits.canUndo, onClick:undo },
+      { label:t('preview.edit.redo'), hint:phone ? undefined : mac ? '⌘⇧Z' : 'Ctrl+Shift+Z', disabled:!edits.canRedo, onClick:redo }, { sep:true });
     if (fold >= 2 && pdf) rows.push(
       { label:t('filePreview.pdf.prev'), disabled:page <= 1, onClick:() => goPage(page - 1) },
       { label:t('filePreview.pdf.next'), disabled:page >= pdf.count, onClick:() => goPage(page + 1) }, { sep:true });
@@ -421,7 +497,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       if (win?.max && !phone) rows.push({ label:win.max.on ? t('preview.win.restore') : t('preview.win.max'), onClick:win.max.toggle });
     }
     if (fold >= 3 && where === 'panel' && win?.popout) rows.push({ label:t('preview.win.popout'), onClick:win.popout });
-    if (fold >= 3) rows.push({ label:inkOff ? t('preview.ink.show') : t('preview.ink.hide'), disabled:!marks && !inkOff,
+    // 畳み 3 では、書き込みがあるときは目を頭に残す（Head）。⋮ には切り替えるものが有るときだけ出す（何も無いのに押せない行を出さない）
+    if (fold >= 3 && (marks > 0 || inkOff)) rows.push({ label:inkOff ? t('preview.ink.show') : t('preview.ink.hide'),
       onClick:() => setInkOff(value => !value) });
     if (rows.length && !(rows.at(-1) as { sep?: boolean }).sep) rows.push({ sep:true });
     if ((file.kind === 'svg' || file.kind === 'mermaid') && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });
@@ -437,8 +514,23 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       const box = root.current?.getBoundingClientRect();
       host.fileMenu?.((box?.right ?? 0) - 8, (box?.top ?? 0) + 44);
     } });
+    // 終わりはキーボードショートカットの一覧（キーボードの無いスマホには出さない）
+    if (!none && !phone) {
+      if (!(rows.at(-1) as { sep?: boolean } | undefined)?.sep) rows.push({ sep:true });
+      rows.push({ label:t('preview.edit.keys'), hint:'?', onClick:() => setKeysOpen(true) });
+    }
     return rows;
   };
+  /** 元に戻す・やり直し。書き込みの数が変わったら選択を外し（並びがずれるので）、無くなったコメントの欄は閉じる */
+  const history = (run: () => boolean) => {
+    const count = items.length;
+    if (!run()) return false;
+    if (inkGet(scope, fid, view).length !== count) setSel(undefined);
+    if (act && !commentsGet(scope).some(c => c.id === act)) setAct(undefined);
+    return true;
+  };
+  const undo = () => history(edits.undo);
+  const redo = () => history(edits.redo);
 
   // ---- 指の操作 ----
   const docPoint = (x: number, y: number) => {
@@ -609,7 +701,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     } else {
       comment = { ...base, kind:'point', ...placeOf(from[0], from[1], 0, 0, frame) };
     }
-    if (!commentAdd(scope, comment)) { say(t('preview.comment.limit', { max:COMMENT_MAX })); return; }
+    if (commentsGet(scope).length >= COMMENT_MAX) { say(t('preview.comment.limit', { max:COMMENT_MAX })); return; }
+    edits.commit({ cm:[...commentsGet(scope), comment] });
     setAct(comment.id);
     setDrop(comment.id);
     // 入力欄の上の束に出す小さな絵（絵になる種類だけ）。PDF はそのページ
@@ -618,6 +711,9 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       .then(thumb => { if (thumb) commentUpdate(scope, comment.id, { thumb }); })
       .catch(() => {});
   };
+  /** コメントを動かす・大きさや時刻を変える（元に戻せる。ひとことの書き直しは履歴に入れない） */
+  const moveComment = (id: string, patch: Partial<PvComment>) =>
+    edits.commit({ cm:commentsGet(scope).map(c => c.id === id ? { ...c, ...patch } : c) });
   const finishDrag = (event: ReactPointerEvent<HTMLDivElement>, cancel = false) => {
     pointers.current.delete(event.pointerId);
     const current = drag.current;
@@ -640,7 +736,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     if (current.mode === 'cmove' || current.mode === 'cresize') {
       const patch = cdraft?.id === current.cid ? cdraft.patch : undefined;
       setCdraft(undefined);
-      if (patch && (current.mode === 'cresize' || current.moved)) commentUpdate(scope, current.cid, patch);
+      if (patch && (current.mode === 'cresize' || current.moved)) moveComment(current.cid, patch);
       else if (current.mode === 'cmove' && current.pin) setAct(current.cid);
       return;
     }
@@ -740,12 +836,16 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (ctrl) {
+      // 元に戻す（Ctrl/⌘+Z）・やり直し（Ctrl/⌘+Shift+Z、Ctrl+Y）。戻すものが無ければブラウザーの既定に任せる
+      if (!none && key === 'z' && !event.shiftKey) { if (undo()) event.preventDefault(); return; }
+      if (!none && ((key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey))) { if (redo()) event.preventDefault(); return; }
       // 倍率を持つ表示だけプレビューの倍率。Ctrl+C（選択のコピー）・Ctrl+S・テキストの Ctrl+±/0 はブラウザーの既定に任せる
       if (zoomable && ['=', '+', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
       if (zoomable && ['-', '_'].includes(event.key)) { event.preventDefault(); zoom('out'); return; }
       if (zoomable && key === '0') { event.preventDefault(); zoom('one'); return; }
       return;
     }
+    if (event.key === '?' && !none) { event.preventDefault(); setKeysOpen(value => !value); return; }
     if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); zoom('fit'); return; }
     if (event.shiftKey && event.code === 'Digit0') { event.preventDefault(); zoom('one'); return; }
     if (['+', '=', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
@@ -760,11 +860,20 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       if (!event.repeat) setSpace(true);
       return;
     }
+    // 選んだ書き込みは矢印で少し（Shift で大きく）動かす。選んでいなければ文書を送る
+    const arrow = ({ ArrowLeft:[-1, 0], ArrowRight:[1, 0], ArrowUp:[0, -1], ArrowDown:[0, 1] } as Record<string, number[]>)[event.key];
+    const step = event.shiftKey ? NUDGE_BIG : NUDGE;
+    if (arrow && inside && nudge(arrow[0] * step, arrow[1] * step)) { event.preventDefault(); return; }
     if (docScroll && inside) {
       if (pdf && (event.key === 'PageDown' || event.key === 'PageUp')) { event.preventDefault(); goPage(page + (event.key === 'PageDown' ? 1 : -1)); return; }
       if (scrollKeys(event.key)) { event.preventDefault(); return; }
     }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && remove()) { event.preventDefault(); return; }
+    // 消す（Delete。Mac は ⌫）: フォーカスのある札のコメント、なければ選んだ書き込み
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      const pin = active instanceof Element ? active.closest<HTMLElement>('.pv-pin-b[data-cid]') : null;
+      if (pin?.dataset.cid) { event.preventDefault(); removeComments([pin.dataset.cid]); return; }
+      if (selected !== undefined && removeInk([selected])) { event.preventDefault(); return; }
+    }
     if (event.key === 'Escape' && where === 'panel') { if (escape()) event.preventDefault(); return; }
     if (key === 'k' && video && !event.shiftKey) { event.preventDefault(); media.current?.toggle(); return; }
     const letter = { v:'select', h:'hand', p:'pencil', r:'rect', ...(commentable ? { c:'comment' } : {}) }[key] as Tool | undefined;
@@ -821,7 +930,36 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   useEffect(() => {
     if (!sheetOpen && geometry.current.ready) set(geometry.current);
   }, [sheetOpen, set]);
-  const closeNote = () => { setAct(undefined); stage.current?.focus(); };
+  /** 欄を閉じたら札にフォーカスを返す（続けて Delete で消せる）。札が無ければ面へ */
+  const closeNote = () => {
+    const pin = act ? pins.current.get(act) : undefined;
+    setAct(undefined);
+    (pin ?? stage.current)?.focus({ preventScroll:true });
+  };
+  /** 箱（doc の px）が見えていなければ真ん中へ寄せる（シートが開いていればシートの上の所） */
+  const showBox = (box: Box) => {
+    const g = geometry.current;
+    if (!g.ready) return;
+    const shown = g.H * (1 - cover.current);
+    const x0 = g.px + box.x * g.z, y0 = g.py + box.y * g.z, x1 = x0 + box.w * g.z, y1 = y0 + box.h * g.z;
+    if (x1 < REVEAL_X || x0 > g.W - REVEAL_X || y1 < REVEAL_Y || y0 > shown - REVEAL_Y)
+      set({ ...g, px:g.W / 2 - (box.x + box.w / 2) * g.z, py:shown / 2 - (box.y + box.h / 2) * g.z, fit:false }, true);
+  };
+  /** 一覧から書き込みへ: 選択の道具にして選び、見えていなければ寄せる */
+  const goInk = (index: number) => {
+    const item = items[index];
+    if (!item) return;
+    if (tool !== 'select') setToolState('select');
+    setAct(undefined);
+    setSel(index);
+    showBox(inkBox(item));
+  };
+  /** 書き込みの位置の言葉（コメントと同じ言い方: 左上・中央…、PDF はページも） */
+  const inkWhere = (item: InkItem) => {
+    const box = inkBox(item);
+    return whereShort({ kind:'area', fileKind:file.kind, ...placeOf(box.x, box.y, box.w, box.h, frameOf()) }, lang);
+  };
+  const inkRows: InkRow[] = items.map((item, index) => ({ item, index, where:inkWhere(item) }));
   // 欄は札の右、入らなければ左、どちらにも入らない狭い画面では札の下に画面の中へ収めて出す（画面の px）
   const noteAt = (() => {
     if (!actRow) return { dx:NOTE_GAP, below:false };
@@ -845,11 +983,11 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     </div>}
     {commentable && <>
       <Button className={`btn btn-icon pv-strip-tool${tool === 'pencil' ? ' on' : ''}`} aria-pressed={tool === 'pencil'}
-        title={t('preview.tool.pencil')} aria-label={t('preview.tool.pencil')} onClick={() => setTool('pencil')}>
+        title={t('preview.tool.pencil')} aria-label={t('preview.tool.pencil')} onClick={() => setTool(tool === 'pencil' ? 'select' : 'pencil')}>
         <PvIcon name="pencil" />
       </Button>
       <Button className={`btn btn-icon pv-strip-tool${tool === 'comment' ? ' on' : ''}`} aria-pressed={tool === 'comment'}
-        title={t('preview.tool.comment')} aria-label={t('preview.tool.comment')} onClick={() => setTool('comment')}>
+        title={t('preview.tool.comment')} aria-label={t('preview.tool.comment')} onClick={() => setTool(tool === 'comment' ? 'select' : 'comment')}>
         <PvIcon name="comment" />
       </Button>
     </>}
@@ -866,7 +1004,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     <Head kind={file.kind} name={file.name} path={file.path} meta={file.meta ?? ''} where={where} view={view} views={views}
       onView={setView} tool={shownTool} temporary={temporary} onTool={setTool} color={headColor} onColor={pickColor}
       marks={marks} inkOff={inkOff} onInk={() => setInkOff(value => !value)}
-      comments={{ count:mineRows.length, open:listOpen && commentable, enabled:commentable, toggle:() => setListOpen(value => !value) }}
+      comments={{ count:mineRows.length + items.length, open:listOpen && commentable, enabled:commentable, toggle:() => setListOpen(value => !value) }}
+      keys={{ open:keysOpen, mac, onClose:() => setKeysOpen(false) }}
       zoom={zoomShown} onZoom={zoom} page={pdf ? { current:page, count:pdf.count, go:delta => goPage(page + delta) } : undefined}
       copyTitle={copyTitle} copied={copied} onCopy={copy} save={where === 'modal' && saveLabel ? { label:saveLabel, onClick:saveFile } : undefined}
       more={more} win={win} onFold={setFold} />
@@ -883,22 +1022,28 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
         {host.download && <a className="download" href={host.download} download={file.name}>{t('files.menu.save')}</a>}
       </div>
         : <div ref={world} className="pv-world">
-          <div ref={docRef} className={`pv-doc ${docClass(file.kind, view)}`}>
+          <div ref={docRef} className={`pv-doc ${docClass(file.kind, view)}`} style={paperStyle}>
             <Body key={`${fid}:${view}`} file={file} view={view} host={host} visible={visible} onReady={ready}
               onNote={onNote} onBar={onBar} onPdf={onPdf} picture={pictureOf} over={over} media={media} onTime={onTime}
               track={video && commentable ? length => <VideoMarks rows={mineRows} act={act} total={length} onGo={go}
                 onTime={(id, at) => commentUpdate(scope, id, { t:at })} /> : undefined} />
-            <Ink items={shownItems} live={live} selected={selected} tool={tool} />
+            <Ink items={shownItems} live={live} selected={selected} tool={tool} offs={hidden.ink} motion={edits}
+              ghost={ghost?.ink} z={zoomShown.z} labels={inkRows.map(row => row.where)} onFocusMark={index => { setSel(index); showBox(inkBox(items[index])); }} />
+            {selected !== undefined && selItem && tool === 'select' && !inkOff && !draft && !space
+              && <SelBar key={selected} item={selItem} view={geometry.current} phone={phone} mac={mac} onRemove={() => removeInk([selected])} />}
             {commentable && <CommentMarks rows={shownRows} act={act} drop={drop} frame={frameOf()} live={liveC} onOpen={setAct}
-              note={actRow && { row:actRow, at:noteAt, onText:text => commentUpdate(scope, actRow.c.id, { text }), onDone:closeNote,
-                onRemove:() => { commentRemove(scope, actRow.c.id); closeNote(); } }} />}
+              motion={{ out:edits.out, back:edits.back, hov:ghost?.c }} pins={pins}
+              note={actRow && { row:actRow, at:noteAt, mac, onText:text => commentUpdate(scope, actRow.c.id, { text }), onDone:closeNote,
+                onRemove:() => removeComments([actRow.c.id]) }} />}
           </div>
         </div>}
       <div ref={setOver} className="pv-over" />
       <p className={`toast${toast ? ' show' : ''}`} role="status" aria-live="polite">{toast?.text}</p>
     </div>
-    {listOpen && commentable && <CommentList sheet={sheet} rows={mineRows} act={act} onGo={go} onText={(id, text) => commentUpdate(scope, id, { text })}
-      onRemove={id => { commentRemove(scope, id); if (act === id) setAct(undefined); }} onClose={() => setListOpen(false)} />}
+    {listOpen && commentable && <CommentList sheet={sheet} rows={mineRows} inks={inkRows} act={act} sel={selected} offs={hidden}
+      motion={{ out:edits.out, back:edits.back }} onGo={go} onGoInk={goInk} onText={(id, text) => commentUpdate(scope, id, { text })}
+      onRemove={removeComments} onRemoveInk={removeInk} onHide={id => toggleHidden('cm', id)} onHideInk={index => toggleHidden('ink', inkKey(items[index]))}
+      onGhost={setGhost} onClose={() => setListOpen(false)} />}
     </div>
     {strip}
     {footer}
@@ -906,24 +1051,43 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   </div>;
 }
 
-/** 書き込みの層。doc の座標（viewBox なし・1 単位 = doc の 1px）。線の太さは拡大しても変えない */
-function Ink({ items, live, selected, tool }: { items: readonly InkItem[]; live?: InkItem; selected?: number; tool: Tool }) {
+/**
+ * 書き込みの層。doc の座標（viewBox なし・1 単位 = doc の 1px）。線の太さは拡大しても変えない。
+ * 選択の道具のときは、書き込みを Tab で選べる（フォーカスしたら選ぶ）。隠した物は描かない
+ */
+function Ink({ items, live, selected, tool, offs, motion, ghost, z, labels, onFocusMark }: {
+  items: readonly InkItem[]; live?: InkItem; selected?: number; tool: Tool; offs: ReadonlySet<string>;
+  motion: { out: ReadonlySet<string>; back: ReadonlySet<string> }; ghost?: number; z: number; labels: readonly string[]; onFocusMark: (index: number) => void;
+}) {
   const shape = (item: InkItem, className: string) => item.t === 'rect'
     ? <rect className={className} x={item.x} y={item.y} width={item.w} height={item.h} rx={3} />
     : <path className={className} d={lineD(item.pts)} />;
   const box = selected !== undefined && items[selected] ? inkBox(items[selected]) : undefined;
   const item = selected !== undefined ? items[selected] : undefined;
-  return <svg className="pv-ink" aria-hidden="true">
-    {items.map((value, index) => <g key={index} className="it" style={{ color:inkVar(value.c) }}>
-      {shape(value, 'under')}{shape(value, 'over')}
-      <g data-mark={index}>{shape(value, 'hit')}</g>
-    </g>)}
-    {live && <g className="it" style={{ color:inkVar(live.c) }}>{shape(live, 'under')}{shape(live, 'over')}</g>}
+  const ghostBox = ghost !== undefined && ghost !== selected && items[ghost] && !offs.has(inkKey(items[ghost])) ? inkBox(items[ghost]) : undefined;
+  // 選択の枠・一覧の行に載せたときの枠は、縮めて見ていても四角の線に重ならないよう画面で 4px 以上離す（角の取っ手も画面で 8px 以上）
+  const gap = selGap(z);
+  return <svg className="pv-ink">
+    {items.map((value, index) => {
+      const off = offs.has(inkKey(value)), mark = inkMark(value);
+      const what = value.t === 'rect' ? t('preview.tool.rect') : t('preview.edit.line');
+      return <g key={index} className={`it${off ? ' off' : ''}${motion.out.has(mark) ? ' out' : ''}${motion.back.has(mark) ? ' in' : ''}`}
+        style={{ color:inkVar(value.c) }}>
+        <g aria-hidden="true">{shape(value, 'under')}{shape(value, 'over')}</g>
+        {!off && (tool === 'select'
+          ? <g data-mark={index} tabIndex={0} role="button" aria-label={t('preview.edit.inkLabel', { what, n:index + 1, where:labels[index] ?? '' })}
+            onFocus={() => { if (index !== selected) onFocusMark(index); }}>{shape(value, 'hit')}</g>
+          : <g data-mark={index} aria-hidden="true">{shape(value, 'hit')}</g>)}
+      </g>;
+    })}
+    {live && <g className="it" aria-hidden="true" style={{ color:inkVar(live.c) }}>{shape(live, 'under')}{shape(live, 'over')}</g>}
+    {ghostBox && <rect className="selbox ghost" aria-hidden="true" x={ghostBox.x - gap} y={ghostBox.y - gap}
+      width={ghostBox.w + gap * 2} height={ghostBox.h + gap * 2} />}
     {box && tool === 'select' && <>
-      <rect className="selbox" x={box.x - 4} y={box.y - 4} width={box.w + 8} height={box.h + 8} />
-      {item?.t === 'rect' && (['nw', 'ne', 'sw', 'se'] as const).map(corner => <rect key={corner} className={`hd hd-${corner}`}
-        data-corner={corner} x={(corner.includes('w') ? box.x : box.x + box.w) - 4} y={(corner.includes('n') ? box.y : box.y + box.h) - 4}
-        width={8} height={8} />)}
+      <rect className="selbox" aria-hidden="true" x={box.x - gap} y={box.y - gap} width={box.w + gap * 2} height={box.h + gap * 2} />
+      {item?.t === 'rect' && (['nw', 'ne', 'sw', 'se'] as const).map(corner => <rect key={corner} className={`hd hd-${corner}`} aria-hidden="true"
+        data-corner={corner} x={(corner.includes('w') ? box.x : box.x + box.w) - gap} y={(corner.includes('n') ? box.y : box.y + box.h) - gap}
+        width={gap * 2} height={gap * 2} />)}
     </>}
   </svg>;
 }

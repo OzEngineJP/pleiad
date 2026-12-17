@@ -826,12 +826,20 @@ async function markConnectorsLoginExpired(accountId, reason) {
   // macOS で項目が有るのに断られたのは、鍵束を開けなかった（ロック中など）だけ。期限切れの印は付けない
   if (await macKeychainAuthFailure(claudeAccounts.usageDir(accountId)).catch(() => null) === 'keychain') return;
   const result = await claudeAccounts.markUsageExpired(accountId, reason).catch(() => null);
-  if (result?.changed) emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
+  if (result?.changed) {
+    emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
+    // 振り分けの取り置きをすぐ見直す（ログインが切れた接続先を次の選択で飛ばす）
+    if (routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
+  }
 }
 // そのアカウントのログインで会話が通った = ログインは生きている。期限切れの印（pleiad-usage-expired.json と前の版の ply-usage-expired.json）を外す
 async function clearConnectorsLoginExpired(accountId) {
   const result = await claudeAccounts.clearUsageExpired(accountId).catch(() => null);
-  if (result?.changed) emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
+  if (result?.changed) {
+    emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
+    void inboxSources.loginRelogged({ backend: tokenAccountBackend()?.id ?? claudeBackendId, account: accountId });
+    if (routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
+  }
 }
 const tokenAccountBackend = () => listBackends().find(b => accountKind(b) === 'token') ?? null;
 
@@ -850,6 +858,8 @@ const claudeLogin = createClaudeLogin({
     refreshClaudeAccountCatalog(id, { warm: true });
     quotaStore.invalidate();
     emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
+    // 受信箱の「ログインが切れました」の行を既読にして「ログインし直しました」に変える
+    void inboxSources.loginRelogged({ backend: tokenAccountBackend()?.id ?? claudeBackendId, account: id });
   },
   discardNew: id => claudeAccounts.discard(id),
   // デスクトップ版は main に頼んで既定のブラウザーで開く（main が居ない間は OS に直に頼む。npm start では画面のリンクから開く）
@@ -875,7 +885,8 @@ async function accountRows(backend) {
   if (kind === 'token') {
     const { accounts } = await claudeAccounts.list();
     return Promise.all(accounts.map(async a => ({
-      id: a.id, name: a.name, ready: Boolean(a.usageLogin),
+      // ログインが切れた印の付いたアカウントは、ログインし直すまで使えない（expired は理由を分けるため）
+      id: a.id, name: a.name, ready: Boolean(a.usageLogin) && !a.usageExpired, ...(a.usageExpired ? { expired: true } : {}),
     })));
   }
   if (kind === 'agent') return (await agentAccounts.list(backend.id)).map(a => ({ id: a.id, name: a.name, ready: a.hasCredential }));
@@ -1698,6 +1709,14 @@ const inboxSources = createNotificationSources({
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`), ownerUid: hostOwnerUid,
+  // ログイン切れの行（1 接続先に 1 行）。切り替えた先の表示名と、OS の通知の合図
+  accountName: async (backend, account) => {
+    const b = backend ? getBackend(backend) : null;
+    if (!account) return b?.label ?? backend ?? '';
+    const row = b ? (await accountRows(b).catch(() => [])).find((r) => r.id === account) : null;
+    return row?.name ?? account;
+  },
+  onLoginExpired: login => emitGlobal({ type: 'loginExpired', sessionId: null, login }),
   // 起動の途中（会話の走りの表ができる前）の最初の集め直しでは、どの会話も走っていない
   isBusy: id => { try { return sessionBusy(id); } catch { return false; } }, lastUuid: id => lastTurnUuid.get(id) ?? null, clearTodoWaits: async (refs, by) => clearTodoHumanWaiting(refs, by),
   // チャンネルの通知を切ったら @あなた も載せない。切っていなければルーティンの notify に従う
@@ -2110,6 +2129,7 @@ async function requestedAccount(name, lng, backend = getBackend('claude')) {
   const id = name === LOGIN_ACCOUNT ? '' : name;
   const row = id ? accounts.find(a => a.id === id) : null;
   if (id && !row) throw new Error(agentT(lng, 'delegation.accountUnknown', { account: name, accounts: names() }));
+  if (row && row.expired) throw new Error(agentT(lng, 'delegation.accountLoginExpired', { account: name, accounts: names() }));
   if (row && !row.ready) throw new Error(agentT(lng, 'delegation.accountNoToken', { account: name, accounts: names() }));
   return { account: id, label: await accountLabelOf(id, accounts) };
 }
@@ -2179,9 +2199,16 @@ async function tierAccountFor(backend, wanted, model, lng, cwd) {
   if (!rows.length) return wanted;
   const settings = await routingSettingsFor(cwd);
   const allowed = [...tierAccounts(settings, backend.id)].filter(a => a === '' || rows.some(r => r.id === a));
-  if (allowed.includes(wanted)) return wanted;
+  const expiredOf = id => id !== '' && rows.find(r => r.id === id)?.expired;
+  // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない（継ぐアカウントが切れていても、使えるアカウントがあればそちら）
+  if (allowed.includes(wanted) && !expiredOf(wanted)) return wanted;
   if (!allowed.length) throw new Error(settings.enabled ? agentT(lng, 'delegation.accountNotInTiers', { agent: backend.label }) : agentT(lng, 'delegation.accountNotInTiersRoutingOff', { agent: backend.label }));
-  return pickAccount({ backend: backend.id, model, accounts: allowed, usage: routingUsage.snapshot(), settings, now: Date.now(), blocked: slotBlocked });
+  const usable = allowed.filter(a => !expiredOf(a));
+  if (!usable.length) {
+    const expired = allowed.map(id => rows.find(r => r.id === id)?.name ?? id);
+    throw new Error(agentT(lng, 'delegation.accountLoginExpired', { account: expired.join(', '), accounts: [LOGIN_ACCOUNT, ...rows.filter(r => r.ready).map(r => r.id)].join(', ') }));
+  }
+  return pickAccount({ backend: backend.id, model, accounts: usable, usage: routingUsage.snapshot(), settings, now: Date.now(), blocked: slotBlocked }) ?? usable[0];
 }
 /** 子のターンが始まるところ（引き継ぎの最中を含む）・分岐の最中。この間は子の設定を書かない（reserveTurnSettings も断る） */
 const childStarting = sessionId => forking.has(sessionId) || (switching.has(sessionId) && !runtime.turns.has(sessionId));
@@ -2369,7 +2396,7 @@ function remoteTaskEvent(row) {
     ? (turn.info.background ?? []).map(waitingBackground) : [];
   const attempts = row.routing?.attempts ?? [];
   const limitSwitches = row.routing?.limitSwitches ?? attempts.flatMap(attempt => attempt.continuedTo
-    ? [{ backend: attempt.continuedTo.backend, model: attempt.continuedTo.model }] : []);
+    ? [{ ...attempt.continuedTo, ...(attempt.reason ? { reason: attempt.reason } : {}) }] : []);
   return {
     taskId: row.taskId, requesterSessionId: parsed?.sessionId ?? null, title: row.title ?? null,
     status: waiting ? 'waiting' : row.status, rawStatus: row.status, notification: row.notification ?? null,
@@ -2377,6 +2404,8 @@ function remoteTaskEvent(row) {
     sessionId: row.sessionId ?? null, createdAt: row.createdAt ?? null, updatedAt: row.updatedAt ?? null,
     error: row.error ? String(row.error).slice(0, 500) : null, instructionRevision: row.instructionRevision ?? 0,
     limit: row.limit ? { resetsAt: row.limit.resetsAt ?? null, window: row.limit.window ?? null, backend: row.limit.backend ?? null, model: row.limit.model ?? null } : null,
+    // ログイン切れで子が失敗したときの記録（どの接続先か。backend・account（id）・name（表示名））。無ければ null
+    loginExpired: row.loginExpired ?? null,
     // 完了通知（deliver）には記録の行そのもの（結果の全文・instructions）が来て、一覧（agentTasks.list）には view（結果の最初のページ・pendingMessages）が来る。どちらも同じ形にする。
     // 中継点の写しの行は件数を hostPendingMessages に持つので、入れ子（A→B→C）でも末端の待機件数が届く
     pendingMessages: row.pendingMessages ?? row.hostPendingMessages ?? (row.instructions ?? []).filter(x => x.state === 'queued').length,
@@ -2862,6 +2891,8 @@ async function confirmRoutingTarget(target, cwd, { usePreferences = false } = {}
   if (endpoint) await compatEndpoints.resolve(endpoint, raw.id);
   const credentials = account ? await accountResolve(raw, account) : null;
   if (account && !credentials) return null;
+  // ログインが切れた印の付いたアカウントは選び直さない（ログインし直すまで候補にしない）
+  if (account && accountKind(raw) === 'token' && await claudeAccounts.isUsageExpired(account).catch(() => false)) return null;
   const backend = endpoint ? raw : await backendForAccount(raw, credentials);
   const model = usePreferences ? await resolveModel(null, target.model ?? undefined, backend, cwd, endpoint) : target.model ?? '';
   if (target.model && !model) return null;
@@ -2874,12 +2905,13 @@ async function routedEffort({ settings, tier, candidate, backend, model, cwd, en
   return { decided, effort: await resolveEffort(null, decided.send, backend, model, cwd, row) };
 }
 
-function botSlotBlocked(backend, model, account) {
-  const held = slotBlocked(backend, model, account);
-  return held?.reason === 'recently_limited' || held?.reason === 'retry_waiting' ? held : null;
+// bot の候補選び・心拍は、断られた枠の記録（recently_limited・retry_waiting）で候補を外さない（応急の直し 2026-12-17）。
+// 断られた枠にもまた送り、断られたら dispatch が次の候補でやり直す。委譲・チャットの自動選択は slotBlocked のまま
+function botSlotBlocked() {
+  return null;
 }
 
-async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessionId } = {}) {
+async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessionId, loginExpired = null } = {}) {
   const settings = botRoutingSettings(bot);
   const candidates = botCandidates(settings);
   if (bot.plain || candidates.length < 2) return undefined;
@@ -2892,9 +2924,11 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   const checked = original && original.model == null && meta?.backend === original.backend && meta.model
     && (meta.claudeAccount ?? '') === (original.account ?? '') && (meta.compatEndpoint ?? '') === (original.endpoint ?? '')
     ? candidateId(original.backend, meta.model, original.account, original.endpoint) : pinned;
-  const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
+  // 今のターンでログインが切れたと分かった接続先（使用量の取り置きが追いつく前でも選ばない）
+  const expired = (b, a) => Boolean(loginExpired) && b === loginExpired.backend && (a ?? '') === (loginExpired.account ?? '');
+  const blocked = (b, m, a) => (expired(b, a) ? { reason: 'login_expired' } : null) ?? botSlotBlocked(b, m, a ?? limitAccount(b, ''));
   const state = checkCandidate(checked, { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
-  const hitLimit = !getBackend(original?.backend) || limited || ['recently_limited', 'retry_waiting', 'quota_high'].includes(state.reason);
+  const hitLimit = !getBackend(original?.backend) || limited || ['recently_limited', 'retry_waiting', 'quota_high', 'login_expired'].includes(state.reason);
   if (!hitLimit) {
     const keep = !!original && meta?.backend === original.backend;
     if (keep && pinned !== primary) {
@@ -2907,7 +2941,7 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
 
   const parent = sessionBackend(bot.backend);
   if (!parent?.modes()) return null;
-  const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
+  const rejected = Object.assign(Object.create(null), { [pinned]: state.reason === 'login_expired' ? 'login_expired' : 'recently_limited' });
   const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
   const { picked } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: location, accept: async ({ candidate, tier, backend, model, account, endpoint }) => {
     const mode = resolveBotRoutingMode(bot.mode, parent, backend);
@@ -3566,6 +3600,11 @@ function shellJobsChanged(sessionId) {
   completionNotices.changed(sessionId);
   notifyFree(sessionId);   // 別のジョブが終わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
 }
+/** bot のスレッドの会話が置き換えられていれば、知らせを届ける今の会話（supersededBy の鎖の末尾）。それ以外は渡された会話 */
+async function currentNoticeSession(sessionId) {
+  if (!sessionId || isRemoteOwner(sessionId)) return sessionId;
+  return await botHost?.currentSessionOf?.(sessionId).catch(() => sessionId) ?? sessionId;
+}
 /**
  * start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。
  * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
@@ -3576,7 +3615,8 @@ function shellJobsChanged(sessionId) {
  * （始めてから終わるまでに別の人のターンがあっても付け替えない）。控えが無い（undefined。起動で引き取ったジョブ）ときは会話の最後の払い手
  */
 async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
-  const lng = await ensureAgentLocale(sessionId).catch(() => currentLocale());
+  const firstTarget = await currentNoticeSession(sessionId);
+  const lng = await ensureAgentLocale(firstTarget).catch(() => currentLocale());
   // キーは i18n の lint が見つけられるよう、リテラルで書く（三項で選ばない）
   const status = job.timedOut ? agentT(lng, 'shell.statusTimedOut')
     : job.stopped && job.stoppedBy === 'human' ? agentT(lng, 'shell.statusStoppedByHuman')
@@ -3584,21 +3624,24 @@ async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
     : agentT(lng, 'shell.statusExit', { code: job.exitCode ?? '?' });
   const prompt = agentT(lng, 'shell.jobDone', { jobId: job.jobId, command: redactForPeer(job.command, 200), status, tail: redactForPeer(String(tail ?? '').slice(-2000), 2000) || agentT(lng, 'shell.noOutput') });
   for (;;) {
+    // ジョブを始めた会話が置き換えられていれば、そのときどきの今の会話へ届ける（委譲の完了の知らせと同じ）。
+    // ジョブの控え（shellEndPending・shellBridge）は、始めた会話の id で引く
+    const targetId = await currentNoticeSession(sessionId);
     // 見る前に待ち受けを置く。見ている間に空いた出来事を取りこぼさない
-    const watch = watchFree(sessionId);
+    const watch = watchFree(targetId);
     try {
       // 会話が消えた（shellEndPending から外れた）・output / stop の戻りで終わりを受け取ったジョブには、届けない
       if (!shellEndPending.get(sessionId)?.has(job.jobId) || shellBridge.job(sessionId, job.jobId)?.endReceived) return;
-      const actor = starter !== undefined ? starter : await sessionLastActor(sessionId).catch(() => null);
-      const live = await noticeTarget(sessionId, actor).catch(() => null);
-      if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
-      if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
-        await recordTaskNotice(sessionId, prompt).catch(() => {});
+      const actor = starter !== undefined ? starter : await sessionLastActor(targetId).catch(() => null);
+      const live = await noticeTarget(targetId, actor).catch(() => null);
+      if (live && (await steerNotice(live, targetId, prompt, [])) === 'ok') return;
+      if (!live && !(await noticeBlocked(targetId).catch(() => true))) {
+        await recordTaskNotice(targetId, prompt).catch(() => {});
         // 同じ会話で待っていた知らせが同時に起きると、先に始めた 1 本がターンを取り、残りは 'requeue'（受け取れていない）で戻る。
         // 渡せていないので捨てず、待ち受けに戻る。始まったターンが途中送信を受けられるようになった出来事（control.onReady）か、その片付けで渡し直す
-        if ((await runTurn({ sessionId, prompt, ...actorArgs(actor) }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
+        if ((await runTurn({ sessionId: targetId, prompt, ...actorArgs(actor) }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
       }
-      setShellEndHeld(sessionId, job.jobId, await heldByHuman(sessionId).catch(() => false));
+      setShellEndHeld(sessionId, job.jobId, await heldByHuman(targetId).catch(() => false));
       await watch.woken;
     } finally { watch.close(); }
   }
@@ -5310,8 +5353,8 @@ const completionNotices = createCompletionNotices({
   },
   // 落ち着いた時点で、画面が居なくてもスマホへ 1 回（委譲の子の完了は endTurn が渡さない。依頼元の完了に含む）
   // quiet（チャンネルの通知を切った・ルーティンの notify で止めた）なら受信箱・スマホへ出さない。イベントのトリガ（onSessionDone）は止めない
-  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost, quiet }) => {
-    if (!quiet) void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost });
+  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost, quiet, loginExpired }) => {
+    if (!quiet) void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost, loginExpired });
     if (channelPost) {
       if (quiet) return;
       const { channelId, threadId, title } = channelPost;
@@ -6038,7 +6081,8 @@ function makeEmit(turn) {
         // 登録した Claude のアカウントは、コネクターのオン・オフに関係なく専用フォルダのログインで走る
         const viaConnectors = Boolean(connErr || (accountId && accountKind(turn.backend) === 'token'));
         if (viaConnectors) {
-          const ce = connErr ?? { kind: 'ownDirLogin', scope: null, code: 'connectors-ownDirLogin', accountId, accountName: name ?? '', reauth: true };
+          // CLI が認証失敗で終わった = ログインが切れた（以前ログインしていた）。params.expired で未ログインの文面と分ける
+          const ce = connErr ?? { kind: 'ownDirLogin', scope: null, code: 'connectors-ownDirLogin', accountId, accountName: name ?? '', reauth: true, params: { expired: true } };
           event = { ...event, backend: turn.backend.id, connectorsError: ce, auth: { mode: 'connectorsLogin', accountId, name } };
           // トークンの時刻による停止とは別に、CLI が直接返した認証失敗を画面に記録する。
           if (!replay && accountId && !connErr) {
@@ -6082,7 +6126,8 @@ function makeEmit(turn) {
         execution.modelRejected = event.outcome === 'error' && event.kind === 'model' ? { pristine: event.pristine === true } : null;
         // ログイン切れ（Issue #232）。自動で選んだ委譲先なら、上限のときと同じく別の委譲先に切り替えて同じ会話で続ける（agentTasks の run）
         execution.authFailed = event.outcome === 'error' && event.auth ? { backend: turn.backend.id, model: turn.info.model ?? null,
-          account: limitAccount(turn.backend, turn.info.account) || null, name: event.auth.name ?? null } : null; }
+          account: limitAccount(turn.backend, turn.info.account) || null, name: event.auth.name ?? null,
+          ...(event.auth.mode ? { mode: event.auth.mode } : {}), ...(event.auth.email ? { email: event.auth.email } : {}) } : null; }
       // 上限で止まった枠は、委譲の振り分けでしばらく飛ばす。同じ枠のターンが通ったら戻す
       // 解除の見込みを過ぎてすぐ同じ枠がまた止まったら、保留を延ばす（core/slot-limits.mjs。Issue #111）。
       // 解除時刻がもう過ぎている（取得元が古い）上限は覚えない。アカウント全体の枠（scope: 'account'。Claude の 5 時間・週）は、モデルを問わず 1 つに記録する
@@ -11495,8 +11540,22 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
       backend: execution.limit.backend ?? null, model: execution.limit.model ?? null, account: execution.limit.account ?? null } : null;
   // モデルを断られた（pristine）ときは、断りの文面そのものが assistant の発言として流れていても仕事の痕跡に数えない
   const modelRejected = !signal.aborted && execution.outcome === 'error' && Boolean(execution.modelRejected);
-  const authFailed = !signal.aborted && execution.outcome === 'error' && execution.authFailed ? execution.authFailed : null;
-  return { outcome: signal.aborted ? 'aborted' : execution.outcome ?? outcome, text, error: withNote(execution.error), rejections,
+  const authFailedRaw = !signal.aborted && execution.outcome === 'error' && execution.authFailed ? execution.authFailed : null;
+  // ログイン切れの失敗の文面: どの接続先のログインが切れたかと、設定のどこからログインし直せるかを人にも読める言葉で書く。
+  // 切り替えて続けられた回はこの文を結果に使わない（reroute が続きの回の結果に置き換える）。候補が無い・固定の子の失敗にだけ残る
+  let authFailed = authFailedRaw, errorText = execution.error;
+  if (authFailedRaw) {
+    const lng = await agentLocaleFor(task.parentSessionId);
+    let name = authFailedRaw.name;
+    if (!name && authFailedRaw.account) {
+      const b = getBackend(authFailedRaw.backend);
+      if (b) name = (await accountRows(b).catch(() => [])).find(r => r.id === authFailedRaw.account)?.name ?? null;
+    }
+    if (!name) name = authFailedRaw.email || agentT(lng, 'channel.resting.loginAccount');
+    authFailed = { ...authFailedRaw, name };
+    errorText = agentT(lng, 'delegation.loginExpired', { name });
+  }
+  return { outcome: signal.aborted ? 'aborted' : execution.outcome ?? outcome, text, error: withNote(errorText), rejections,
     touched: modelRejected && execution.modelRejected.pristine ? false : Boolean(execution.touched),
     ...(modelRejected ? { modelRejected: true } : {}), ...(limit ? { limit } : {}), ...(limit && execution.backgroundStopped ? { backgroundStopped: true } : {}), ...(authFailed ? { authFailed } : {}), ...extra };
 }
@@ -11910,10 +11969,14 @@ agentTasks = await createAgentTasks({
       : { account: accountKind(backend) ? account : null, ...label };
     const target = { backend: backend.id, model, ...where, effort: (decided?.source === 'model' ? decided.effort : effort) || null };
     const attempt = { target: { backend: prev.target?.backend ?? null, model: prev.target?.model ?? null, account: prev.target?.account ?? null,
+      ...(prev.target?.accountLabel ? { accountLabel: prev.target.accountLabel } : {}),
       ...(prev.target?.endpoint ? { endpoint: prev.target.endpoint, ...(prev.target.endpointLabel ? { endpointLabel: prev.target.endpointLabel } : {}) } : {}) },
       sessionId: oldSessionId, outcome: failed?.outcome ?? null, error: continuing ? null : failed?.error ?? null,
       ...(continuing ? { continued: true, continuedTo: target } : {}), ...(failed?.modelRejected ? { reason: 'model_rejected' } : {}),
       ...(failed?.authFailed ? { reason: 'login_expired' } : {}) };
+    // ログイン切れの回は、切れた接続先の表示名を記録に残す（前の記録に無いときだけ。メールは伏せる）
+    if (failed?.authFailed && !attempt.target.accountLabel && (attempt.target.account ?? null) === (failed.authFailed.account ?? null) && failed.authFailed.name)
+      attempt.target.accountLabel = maskEmail(failed.authFailed.name);
     const routing = { ...next, target,
       ...(decided ? { effortSource: decided.source, ...(decided.tier ? { effortTier: decided.tier } : {}), ...(decided.asked ? { effortAsked: decided.asked } : {}) } : {}),
       attempts: [...(prev.attempts ?? []), attempt] };
@@ -12127,7 +12190,7 @@ agentTasks = await createAgentTasks({
     const prompt = target.reason === 'idle'
       // モデルの長さまで線を広げても圧縮が空回りする。切り替えではなく、依頼元が決めるべきこと（線の決め直し・やり方の見直し）を知らせる
       ? agentT(lng, 'delegation.noticeLineStuck', { taskId: task.taskId, title: delegatedNoticeTitle(task), line: target.line, minutes: target.intervalMinutes })
-      : agentT(lng, target.reason === 'auth' ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
+      : agentT(lng, ['auth', 'login_expired'].includes(target.reason) ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
     const live = await noticeTarget(owner, task.actor ?? null);
     if (live) return steerNotice(live, owner, prompt, [], null, { redeliver });
     if (await noticeBlocked(owner)) return 'requeue';
@@ -12194,16 +12257,18 @@ sessionCommands = createSessionCommands({
   },
   deliver: async (sessionId, command, { accept, requeue }) => {
     if (isRemoteOwner(sessionId)) return 'ok';
-    const lng = await ensureAgentLocale(sessionId);
+    // ジョブ・コマンドを始めた bot の会話が置き換えられていれば、今の会話へ届ける（完了の知らせと同じ）
+    const targetId = await currentNoticeSession(sessionId);
+    const lng = await ensureAgentLocale(targetId);
     // i18n-dynamic: agent:shell.command
     const prompt = agentT(lng, command.startUnconfirmed ? 'shell.commandStartNotice' : 'shell.commandNotice', { noticeId: `${command.source}:${command.id}`, command: redactForPeer(command.command, 200),
-      minutes: command.elapsedMinutes, hint: pleiadShellOffered(sessionId) ? agentT(lng, 'shell.commandHint') : '' });
-    const actor = await sessionLastActor(sessionId);
-    const live = await noticeTarget(sessionId, actor);
-    if (live) return steerNotice(live, sessionId, prompt, [], null, { delivered: accept, redeliver: requeue });
-    if (await noticeBlocked(sessionId)) return 'requeue';
-    await recordTaskNotice(sessionId, prompt);
-    return runTurn({ sessionId, prompt, ...actorArgs(actor) }, () => {}, { internal: true, onAccepted: accept });
+      minutes: command.elapsedMinutes, hint: pleiadShellOffered(targetId) ? agentT(lng, 'shell.commandHint') : '' });
+    const actor = await sessionLastActor(targetId);
+    const live = await noticeTarget(targetId, actor);
+    if (live) return steerNotice(live, targetId, prompt, [], null, { delivered: accept, redeliver: requeue });
+    if (await noticeBlocked(targetId)) return 'requeue';
+    await recordTaskNotice(targetId, prompt);
+    return runTurn({ sessionId: targetId, prompt, ...actorArgs(actor) }, () => {}, { internal: true, onAccepted: accept });
   },
   raise: (sessionId, command) => { void inboxSources.commandStuck({ sessionId, id: `${command.source}:${command.id}` }); },
   settle: (sessionId, command) => { void inboxSources.commandSettled({ sessionId, id: `${command.source}:${command.id}` }); },
@@ -12297,6 +12362,8 @@ function makeBotHost() {
     },
     updating: () => updateGate.locked,
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter({ label: 'botStart' }),
+    // 置き換えの鎖がつながったとき、古い会話を見て待っている知らせ（pleiad_shell の終わりなど）を起こし、配り先を今の会話へ見直す
+    sessionReplaced: (oldSessionId, newSessionId) => { notifyFree(oldSessionId); notifyFree(newSessionId); },
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
     // スレッドの最初の返事の後に付ける AI の題（✦ ボタンと同じ処理。会話の id から { title } を返す）
@@ -14201,6 +14268,20 @@ function finalizeAdoptedCards(sessionId) {
  * ターンの後始末。使用量と完了時刻を残し、turnEnd を出して一覧から外す。
  * requeue（相手が別のターンを走らせていて何も届かなかった）は完了ではないので、使用量も完了時刻も残さない。
  */
+/** ログイン切れの失敗の、切れた接続先（{ backend, account, name }）。完了の知らせ・受信箱・OS の通知に載せる */
+async function loginExpiredInfoOf(authFailure, sessionId) {
+  const backend = String(authFailure?.backend ?? '');
+  const auth = authFailure?.auth ?? {};
+  const account = typeof auth.accountId === 'string' ? auth.accountId : '';
+  let name = typeof auth.name === 'string' && auth.name ? auth.name : '';
+  if (!name && account) {
+    const b = getBackend(backend);
+    if (b) name = (await accountRows(b).catch(() => [])).find((r) => r.id === account)?.name ?? '';
+  }
+  if (!name) name = (typeof auth.email === 'string' && auth.email) || agentT(await agentLocaleFor(sessionId).catch(() => null), 'channel.resting.loginAccount');
+  return { backend, account, name };
+}
+
 async function endTurn(turn, emit, { record = true } = {}) {
   if (turn.ended) return;
   turn.ended = true;
@@ -14342,8 +14423,10 @@ async function endTurn(turn, emit, { record = true } = {}) {
     }
     // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
     worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
+    // ログイン切れの失敗なら、切れた接続先（{ backend, account, name }）を完了の知らせに載せる（受信箱の接続先ごとの行・OS の通知）
+    const loginExpired = turn.authFailure ? await loginExpiredInfoOf(turn.authFailure, turn.info.sessionId) : null;
     const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
-      { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
+      { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost, ...(loginExpired ? { loginExpired } : {}) });
     if (notifyCompletion && !notifyChannelPost) { finishNotice(); releaseNotice(); }
     settingApprovals?.changed();
     // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
@@ -16180,6 +16263,8 @@ wss.on("connection", (ws, req) => {
           });
           quotaStore.invalidate();
           authExpired.delete(backend.id);
+          // 受信箱の「ログインが切れました」の行を既読にして「ログインし直しました」に変える（CLI のログイン）
+          void inboxSources.loginRelogged({ backend: backend.id, account: '' });
           return reply(true, { supported: true, ...noteAuth(backend.id, await backend.auth.status?.() ?? {}) });
         }
 

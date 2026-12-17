@@ -110,9 +110,20 @@ export default async function (t) {
   t.ok('モデルが無い側はエージェントの名前', noticeText(noModel.parts) === '使用量の上限のため Claude Code から Codex に切り替えました', noticeText(noModel.parts));
   const stopped = noticeParts({ kind: 'limitStopped', botId: 'b_owl', from: { backend: 'claude', model: 'claude-opus-5-5' }, to: { backend: 'codex', model: 'gpt-5' } }, { botName: 'Owl', modelsOf, backendLabel: label });
   t.ok('止めた知らせ: 止めた側と、次から使う側の名前が入る（止めた側は常にエージェントの名前）', noticeText(stopped.parts) === 'Owl は Claude Code の使用量の上限に達したため、この応答を止めました。次の応答から gpt-5 を使います。', noticeText(stopped.parts));
+  // ログイン切れで切り替えた知らせ: 記録の reason（login_expired）と loginExpired.name を読んで、理由と切れた接続先の名前を出す
+  const authFrom = { backend: 'claude', model: 'claude-opus-5-5', account: 'acct_a', accountLabel: 'private' };
+  const authNotice = { kind: 'limitSwitched', botId: 'b_owl', from: authFrom, to: { ...authFrom, account: 'acct_b', accountLabel: '仕事' }, reason: 'login_expired', loginExpired: { backend: 'claude', account: 'acct_a', name: 'private' } };
+  const authSw = noticeParts(authNotice, { botName: 'Owl', modelsOf, backendLabel: label });
+  t.ok('ログイン切れの切り替えの文: 「ログインが切れたため Opus 5.5（private） から Opus 5.5（仕事） に切り替えました」（同じモデルでアカウントだけ替わったときは名前を添える）',
+    noticeText(authSw.parts) === 'ログインが切れたため Opus 5.5（private） から Opus 5.5（仕事） に切り替えました' && authSw.kind === 'limitSwitched', noticeText(authSw.parts));
+  const authStop = noticeParts({ kind: 'limitStopped', botId: 'b_owl', from: { backend: 'claude', model: 'claude-opus-5-5', account: 'acct_a' }, to: { backend: 'codex', model: 'gpt-5' }, reason: 'login_expired', loginExpired: { backend: 'claude', account: 'acct_a', name: 'private' } }, { botName: 'Owl', modelsOf, backendLabel: label });
+  t.ok('ログイン切れで止めた知らせ: 切れた接続先の名前と、次に使う側の名前が入る',
+    noticeText(authStop.parts) === 'Owl は接続先「private」のログインが切れたため、この応答を止めました。次の応答から gpt-5 を使います。', noticeText(authStop.parts));
+  t.ok('ログイン切れの失敗の知らせ（from/to を持たない kind: loginExpired）は null（本文をそのまま出す）',
+    noticeParts({ kind: 'loginExpired', botId: 'b_owl', loginExpired: { backend: 'claude', account: 'acct_a', name: 'private' } }, { botName: 'Owl', modelsOf, backendLabel: label }) === null);
   t.ok('記録が読めない知らせは null（今までの本文を出す）', noticeParts({ kind: 'limitSwitched', from: { backend: 'claude' } }, { backendLabel: label }) === null && noticeParts(null, { backendLabel: label }) === null);
-  t.ok('文言は channels の辞書（ja・en とも）にある', ['limitSwitched', 'limitStopped', 'chip', 'chipLoading', 'post'].every((k) => tr(`channels:agentRun.${k}`, { from: 'a', to: 'b', bot: 'c', name: 'd', backend: 'e', model: 'f' }) !== `channels:agentRun.${k}`)
-    && ['limitSwitched', 'limitStopped', 'chip', 'chipLoading', 'post'].every((k) => enChannels.agentRun?.[k]));
+  t.ok('文言は channels の辞書（ja・en とも）にある', ['limitSwitched', 'limitStopped', 'limitSwitchedAuth', 'limitStoppedAuth', 'chip', 'chipLoading', 'post'].every((k) => tr(`channels:agentRun.${k}`, { from: 'a', to: 'b', bot: 'c', name: 'd', backend: 'e', model: 'f' }) !== `channels:agentRun.${k}`)
+    && ['limitSwitched', 'limitStopped', 'limitSwitchedAuth', 'limitStoppedAuth', 'chip', 'chipLoading', 'post'].every((k) => enChannels.agentRun?.[k]));
 
   // ---- 描画（DOM の代役）
   const prevDoc = globalThis.document, prevLoc = globalThis.location;

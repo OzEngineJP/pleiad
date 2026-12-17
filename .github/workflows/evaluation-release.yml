@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       sha:
-        description: Set by Main integration when the full integration tests turned green (a 40-digit main commit). Leave empty for a manual beta, which uses the latest green main commit
+        description: Set by Evaluation release gate when the merge queue full integration tests turned green (a 40-digit main commit). Leave empty for a manual beta, which uses the latest green main commit
         required: false
         type: string
 permissions:
@@ -22,8 +22,8 @@ concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && !inputs.tag && 'desktop-release-main' || 'desktop-release' }}
   cancel-in-progress: false
 jobs:
-  # 新しい先行版は PLEIAD_RELEASE_ACTORS に明記した人か、Main integration の start-beta（GITHUB_TOKEN。github-actions[bot]）だけ。既存タグは持ち主も扱える。
-  # bot の起動は main の ref・tag なし・sha 付きの dispatch だけを通す。公開する版は source の job が「全統合試験が緑」の証拠で確かめる（scripts/main-integration.mjs verify）。
+  # 新しい先行版は PLEIAD_RELEASE_ACTORS に明記した人か、Evaluation release gate（GITHUB_TOKEN。github-actions[bot]）だけ。既存タグは持ち主も扱える。
+  # bot の起動は main の ref・tag なし・sha 付きの dispatch だけを通す。公開する版は source の job が「merge queue の全統合試験が緑」の証拠で確かめる（scripts/verified-main.mjs verify）。
   plan:
     if: (github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')) || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))
     runs-on: ubuntu-latest
@@ -58,7 +58,7 @@ jobs:
             echo 'mode=auto' >> "$GITHUB_OUTPUT"
             # 新しい先行版は「全統合試験が緑の main の版」から出す。sha の指定があればその版、無ければ緑の最新（手動の起動）。緑の版が無ければ何も出さない
             sha="$INPUT_SHA"
-            if [ -z "$sha" ]; then sha="$(node scripts/main-integration.mjs latest-verified --repo "$GITHUB_REPOSITORY")"; fi
+            if [ -z "$sha" ]; then sha="$(node scripts/verified-main.mjs latest-verified --repo "$GITHUB_REPOSITORY")"; fi
             if [ -z "$sha" ]; then
               { echo 'release=false'; echo 'tag='; echo 'since='; echo 'sha='; } >> "$GITHUB_OUTPUT"
               echo 'No main commit with green full integration tests; nothing to release'
@@ -75,7 +75,7 @@ jobs:
   # （途中でタグが動いても、別の commit を組んだり公開したりしない。push でも手動実行でも同じ）。
   # α（alpha-v のタグ）は、ここで GitHub の守りとデータの形式の番号も確かめる（scripts/release-alpha-guard.mjs。読むだけの権限で足りる）
   # 新しい先行版は plan が選んだ「全統合試験が緑の main の版」に固定し、公開時にタグを作る。
-  # その版の全統合試験が緑であることは、ここで Main integration の run から確かめる（verified_sha。公開では試験を流し直さない）。
+  # その版の全統合試験が緑であることは、ここで merge queue（merge_group）の test.yml の成功した run から確かめる（verified_sha。公開では試験を流し直さない）。
   # 緑の印が無ければここで止まり、ビルドも公開も始まらない
   source:
     needs: plan
@@ -112,8 +112,8 @@ jobs:
             [[ "$PLAN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'The planned commit must be a 40-digit commit'; exit 1; }
             sha="$(git rev-parse --verify --quiet "$PLAN_SHA^{commit}")" || { echo 'The planned commit does not exist'; exit 1; }
             git merge-base --is-ancestor "$sha" origin/main || { echo 'The planned commit must be on main'; exit 1; }
-            # 公開する版の全統合試験が緑であること（Main integration の run が成功し、verified の job が成功）。公開では流し直さずこの結果を使う
-            node scripts/main-integration.mjs verify --repo "$GITHUB_REPOSITORY" --sha "$sha"
+            # 公開する版の全統合試験が緑であること（merge_group の test.yml の run が成功し、全統合試験の job がそろって成功）。公開では流し直さずこの結果を使う
+            node scripts/verified-main.mjs verify --repo "$GITHUB_REPOSITORY" --sha "$sha"
             echo "verified_sha=$sha" >> "$GITHUB_OUTPUT"
           else
             sha="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")" || { echo 'Release tag does not resolve to a commit'; exit 1; }
@@ -130,7 +130,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
         run: node scripts/release-alpha-guard.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --base origin/main
-  # タグ・正式版・α の公開は、ここで全統合試験を流す。新しい先行版（mode=auto）は Main integration が流した結果を source で確かめるので、ここでは流さない
+  # タグ・正式版・α の公開は、ここで全統合試験を流す。新しい先行版（mode=auto）は merge queue で流した結果を source で確かめるので、ここでは流さない
   integration:
     needs: source
     if: needs.source.outputs.mode != 'auto'
@@ -520,7 +520,7 @@ jobs:
           } else { throw 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)' }
           if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'Checkout does not match the commit resolved by the source job' }
           if ((git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA) { throw 'Release tag moved after the source job resolved it' }
-          # ビルド（windows・mac）も全統合試験の照合（integration、または Main integration の結果を確かめた source）も、source が解いた同じ commit を使っていること
+          # ビルド（windows・mac）も全統合試験の照合（integration、または merge queue の結果を確かめた source）も、source が解いた同じ commit を使っていること
           if ($env:CI_SHA -cne $env:SOURCE_SHA) { throw 'Checked commit does not match the commit resolved by the source job' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -249,13 +249,13 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
     /**
      * 委譲の振り分けで同じ人のアカウントを見分ける手がかり（core/delegation-routing.mjs の sameIdentity）。
      * login はログイン中のアカウント、accounts[].identity はそのアカウントの設定フォルダでログインしたアカウント（{ org, email } か null）。
-     * usageLogin はログインが済んでいるか（会話に使えるか）
+     * usageLogin はログインが済んでいるか（会話に使えるか）、usageExpired はログインが切れた印が付いているか
      */
     async identities() {
       const [{ accounts }, login] = await Promise.all([read(), readOauthAccount(cliConfig)]);
       return { login, accounts: await Promise.all(accounts.map(async a => {
         const usageLogin = await hasUsageLogin(a.id);
-        return { id: a.id, usageLogin, identity: usageLogin ? await usageAccount(a.id) : null };
+        return { id: a.id, usageLogin, usageExpired: usageLogin ? await isUsageExpired(a.id) : false, identity: usageLogin ? await usageAccount(a.id) : null };
       })) };
     },
     /** 使用量の表示に使うアカウント（設定フォルダで読む） */

@@ -10,8 +10,8 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 
-const KEYS = ['login', 'version', 'platform', 'env', 'settings', 'history', 'profile', 'ownDirLogin', 'ownDirLinks', 'ownDirLinksWindows', 'ownDirProfile', 'keychain', 'keychainAuth', 'ssh'];
-const FIX = { login: 'login', profile: 'resend', ownDirLogin: 'login', ownDirProfile: 'resend', keychain: 'resend', keychainAuth: 'resend' };
+const KEYS = ['login', 'version', 'platform', 'env', 'settings', 'history', 'profile', 'ownDirLogin', 'ownDirLoginExpired', 'ownDirLinks', 'ownDirLinksWindows', 'ownDirProfile', 'keychain', 'keychainAuth', 'ssh'];
+const FIX = { login: 'login', profile: 'resend', ownDirLogin: 'login', ownDirLoginExpired: 'relogin', ownDirProfile: 'resend', keychain: 'resend', keychainAuth: 'resend' };
 // 主の入口のあとに並べる 2 つ目の入口。Mac でログインが断られたとき（keychainAuth）は、ロックの解除の後の再送を主に、
 // 解除しても続くとき（サーバー側の取り消しかもしれない。は未確認）のログインし直しも出す
 const FIX_ALSO = { keychainAuth: 'relogin' };
@@ -19,6 +19,8 @@ const FIX_ALSO = { keychainAuth: 'relogin' };
 /** 止めた理由の鍵（env の settings.json の分は settings） */
 export function connectorsFailKey(ce) {
   const k = ce?.kind === 'env' && ce?.scope === 'settings' ? 'settings' : ce?.kind;
+  // 専用フォルダのログインが無い・切れた。以前ログインしていた（印が付いている）なら「ログインが切れています」
+  if (k === 'ownDirLogin' && ce?.params?.expired === true) return 'ownDirLoginExpired';
   return KEYS.includes(k) ? k : 'login';
 }
 
@@ -35,7 +37,7 @@ export function connectorsFailMessage(ce, name = '') {
  */
 // i18n-dynamic: chat.connectorsFail.fix.
 // i18n-dynamic: chat.connectorsFail.done.
-export function paintConnectorsFailure(node, { ce, name = '', layout = 'outbox', present, on = {} }) {
+export function paintConnectorsFailure(node, { ce, name = '', layout = 'outbox', present, on = {}, initialDone = false }) {
   const key = connectorsFailKey(ce);
   const fix = FIX[key] ?? null;
   const also = FIX_ALSO[key] ?? null;
@@ -85,10 +87,11 @@ export function paintConnectorsFailure(node, { ce, name = '', layout = 'outbox',
     let r;
     try { r = await on.login?.(); } catch { r = 'error'; }
     if (!host.isConnected || phase !== 'waiting') return;
-    if (r === 'done') await resendAfter(which, back);
+    // 送り直さない行（委譲の子・開き直した行）は、ログインが済んだことだけを出す
+    if (r === 'done') { if (on.resend) await resendAfter(which, back); else paint('done', { done: 'signedIn' }); }
     else paint('failed', { error: r === 'error' ? t('chat.connectorsFail.loginFailed') : '', focus: back });
   }
 
-  paint('failed');
+  paint(initialDone ? 'done' : 'failed', initialDone ? { done: 'signedIn' } : {});
   return { get phase() { return phase; } };
 }

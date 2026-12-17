@@ -14,6 +14,7 @@ const POLICY_GROUPS = {
     'channelsChanged', 'channelPost', 'channelReaction', 'channelThread', 'channelRead', 'botsChanged', 'routinesChanged',
     'botNextActionsChanged',   // 入力欄の bot の候補。bot の返事のあとに変わる
     'notificationsChanged',   // 受信箱・あなた待ちの件数が変わった印。受ける側（web/notifications.mjs inboxChanged）は届いた数ではなく、手元とつながっているクラウドのホストを読み直して数える
+    'loginExpired',   // 接続先のログインが切れて返事が止まった（OS の通知。web/notifications.mjs loginExpired）
   ],
   special: ['waitingCards', 'running', 'agentTaskChanged'],
   session: [

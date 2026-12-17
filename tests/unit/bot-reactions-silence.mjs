@@ -1,7 +1,7 @@
 // bot の投稿へのリアクションと、黙って終えたターン。本物のチャンネルのサービスに身代わりの会話・バックエンドをつなぐ。LLM は使わない。
 //   リアクション: bot の投稿に人が付けたリアクションは、絵文字や投稿の中身（問いかけか）によらずその bot が起き、包みに reaction="💖"。
 //                 同じ人の同じ投稿への重ね押し・付け外し（短い間）では何度も起こさない。人でない者（ほかの bot・Chats の AI）のリアクションは起こさず、次に渡す。
-//                 休み中の bot・止めたスレッドは起こさず、次に渡す。外したリアクションは起こさず渡さない。自分のリアクションは渡さない。人の投稿へのリアクションは bot へ渡さない。
+//                 止めたスレッドは起こさず、次に渡す（上限で断られた bot は休まないので起こす）。外したリアクションは起こさず渡さない。自分のリアクションは渡さない。人の投稿へのリアクションは bot へ渡さない。
 //                 届け先の会話が見つからなくて渡せないときは、理由を ID だけでログに残す。
 //   黙る: 文章なし・[[no-reply]] だけ・「（なし）」のような括弧だけの一言で終えたターンは投稿を残さない。本当の返事は消さない。
 import fs from 'node:fs/promises';
@@ -15,7 +15,7 @@ import { isSilentReply, stripSilentMark, SILENT_MARK } from '../../core/bots/sil
 import { unrepresentedActivity, vanishedTurnPost } from '../../web/channels/post.mjs';
 
 export const name = 'bot-reactions-silence';
-export const title = 'bot の投稿への人のリアクション（絵文字・投稿の中身によらず起こす・重ね押しと外しでは起こさない・休み中と止めたスレッドと人でない者は次に渡す・渡せないときは理由をログに残す）と、黙って終えたターン（印・括弧だけの一言は投稿しない）';
+export const title = 'bot の投稿への人のリアクション（絵文字・投稿の中身によらず起こす・重ね押しと外しでは起こさない・上限で断られた後も起こす・止めたスレッドと人でない者は次に渡す・渡せないときは理由をログに残す）と、黙って終えたターン（印・括弧だけの一言は投稿しない）';
 
 const until = async (fn, { ms = 5000, label = '' } = {}) => {
   const end = Date.now() + ms;
@@ -249,7 +249,7 @@ export default async function (t) {
     }
     t.ok(`起こさずに待たせるリアクションは会話ごとに ${QUIET_REACTIONS} 件まで`, (await d.inbox.list({ sessionId: s1, status: 'pending' })).filter((i) => i.reaction?.quiet).length === QUIET_REACTIONS);
 
-    // ---- 休み中（使用量の上限）の bot は起こさず、次に渡す
+    // ---- 使用量の上限で断られた bot も休まない（応急の直し 2026-12-17）。人のリアクションでまた起きる
     const root4 = await channels.post({ channelId: channel.id, text: '@Lynx 下調べして' }, human);
     const lynxRun = await nextStart(started.length, '@ で Lynx が起きる');
     d.onTurnEvent(lynxRun.turn, { type: 'text.delta', text: '下調べができました。' });
@@ -259,12 +259,12 @@ export default async function (t) {
     await d.onTurnEnd(lynxRun.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
     await quietWait();
     const lynxPost = (await turnPosts(channel.id, root4.id)).find((p) => p.text === '下調べができました。');
-    t.ok('前提: Lynx は使用量の上限で休み中', Boolean(lynxPost) && Boolean(d.restingUntil(BOTS[1])), JSON.stringify(lynxPost));
+    t.ok('前提: Lynx は上限で断られても休み中にならない', Boolean(lynxPost) && !d.restingUntil(BOTS[1]), JSON.stringify(lynxPost));
     const beforeRest = started.length;
     await channels.react({ channelId: channel.id, postId: lynxPost.id, emoji: '💖', on: true }, human);
-    await quietWait();
-    t.ok('休み中の bot は人のリアクションでも起きず、次に渡す出来事として待つ', started.length === beforeRest
-      && (await d.inbox.list({ sessionId: lynxRun.sessionId, status: 'pending' })).some((i) => i.postId === lynxPost.id && i.reaction?.emoji === '💖' && i.reaction.quiet));
+    const reacted = await nextStart(beforeRest, '上限で断られた後も、人のリアクションで Lynx が起きる');
+    t.ok('上限で断られた後も、人のリアクションで bot が起きる', reacted.sessionId === lynxRun.sessionId && reacted.prompt.includes('reaction="💖"'), reacted.prompt);
+    await finish(reacted, ['（なし）']);
 
     // ---- 届け先の会話が見つからないリアクションは、理由と ID だけをログに残す（本文・個人の情報は書かない）
     {

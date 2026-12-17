@@ -7,7 +7,6 @@ export default async function(t) {
   const label = tab => tab.title;
   // 端末内のページだけ窓へ渡せる。映像（chromeId）・リモートでない・URL なしは渡せない
   assert.deepEqual(windowTab({ local: true, url: '/files/a.html', title: 'A', sessionId: 's1' }, label), { url: '/files/a.html', title: 'A', sessionId: 's1' });
-  assert.equal(windowTab({ local: true, url: '/files/a.html', title: 'A', sessionId: 's1', commentScope: 'thread:c1/p1' }, label).commentScope, 'thread:c1/p1', 'コメントの束の scope を窓のタブへ渡す');
   assert.equal(windowTab({ local: true, url: '/x', title: '' }, label).sessionId, null);
   assert.equal(windowTab({ local: true, url: '/x', chromeId: 'c', title: 'x' }, label), null, '中継の無い窓（ブラウザー版）へ映像のタブは持ち出せない');
   assert.equal(windowTab({ local: false, url: '/x', title: 'x' }, label), null);
@@ -138,30 +137,24 @@ export default async function(t) {
   t.ok('リモートの画面では窓へ出さず理由を示す・押して何も起きないことが無い', true);
 
   // ---- 主の画面の会話を窓へ届ける中継: 窓からの session-wanted に答え、会話が替わったら知らせる ----
+  // ---- 束の見えている会話（スレッド・子の会話）も窓へ届ける: 窓のページはその束の scope へコメントを入れる ----
   {
-    let current = 's1';
-    let scopes = ['s1', 'thread:c1/p1'];
+    let scopes = { s1: 's1' };
     const listener = new BroadcastChannel(PREVIEW_CHANNEL);
     const got = [];
     listener.addEventListener('message', event => got.push(event.data));
-    const relay = createPreviewSessionRelay({ session: () => current, scopes: () => scopes });
+    const relay = createPreviewSessionRelay({ session: () => 's1', scopes: () => scopes });
     const waitFor = async predicate => {
       for (const end = Date.now() + 2000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 10))) if (predicate()) return;
       throw new Error(`timed out waiting for ${JSON.stringify(got)}`);
     };
+    await waitFor(() => got.some(m => m.type === 'session' && m.scopes?.s1 === 's1'));
+    // スレッドを開いた（bot の会話 → thread:…）・子の会話のダイアログを開いた後に、窓が聞き直す
+    scopes = { s1: 's1', bot1: 'thread:c1/p1', child1: 'child1' };
     listener.postMessage({ type: 'session-wanted' });
-    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's1'));
-    assert.deepEqual(got.find(m => m.type === 'session' && m.sessionId === 's1').scopes, ['s1', 'thread:c1/p1'], 'コメントの束を開いている会話の scope も届ける');
-    current = 's2';
-    scopes = ['s2', 'child-1'];
-    relay.sessionChanged();
-    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's2'));
-    assert.deepEqual(got.find(m => m.type === 'session' && m.sessionId === 's2').scopes, ['s2', 'child-1'], '子の会話・スレッドの scope も届ける');
-    const before = got.filter(m => m.type === 'session' && m.sessionId === 's2').length;
-    listener.postMessage({ type: 'session-wanted' });
-    await waitFor(() => got.filter(m => m.type === 'session' && m.sessionId === 's2').length > before);
+    await waitFor(() => got.some(m => m.type === 'session' && m.scopes?.bot1 === 'thread:c1/p1' && m.scopes?.child1 === 'child1'));
     relay.dispose();
     listener.close();
-    t.ok('窓へ今の会話とコメントの束の scope を知らせ、窓からの session-wanted にも答える', true);
+    t.ok('窓へ束の見えている会話とその scope（スレッドは thread:…）を知らせる', true);
   }
 }

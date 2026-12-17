@@ -6,7 +6,7 @@
 //     get(channelId, threadId): Promise<ThreadState|null>
 //     list(channelId?): Promise<ThreadState[]>
 //     update(channelId, threadId, patch | (current) => patch): Promise<ThreadState>
-//         … 無ければ空のスレッドから作る。patch の欄: title（人の題。titleSource を 'human' にする）・aiTitle（AI の題。人の題があれば書かない）・titleSource（'pending' | 'failed'）・sessions（bot ごとに足す）・state・live（動いている bot ごとの状態 { [botId]: 'working'|'waiting' }。丸ごと置き換える。空で外す）・calls・stopped・origin（{ channelId, threadId }。bot が自分のスレッドから起こして新しくできたスレッドの、起こした元。null で外す）・statusId（チャンネルの状態の組の id。'archive' はアーカイブ。空で状態なし）・prevStatusId（アーカイブの前の状態。戻し先）・statusAt（状態を変えた時刻）。
+//         … 無ければ空のスレッドから作る。patch の欄: title（人の題。titleSource を 'human' にする）・aiTitle（AI の題。人の題があれば書かない）・titleSource（'pending' | 'failed'）・sessions（bot ごとに足す）・sessionPredecessors（送り直しで外した直前の会話。bot ごとに足し、null で外す）・state・live（動いている bot ごとの状態 { [botId]: 'working'|'waiting' }。丸ごと置き換える。空で外す）・calls・stopped・origin（{ channelId, threadId }。bot が自分のスレッドから起こして新しくできたスレッドの、起こした元。null で外す）・statusId（チャンネルの状態の組の id。'archive' はアーカイブ。空で状態なし）・prevStatusId（アーカイブの前の状態。戻し先）・statusAt（状態を変えた時刻）。
 //           関数で渡すと、直列化された中で今の値（写し）を受け取って patch を返す（起こした回数の足し算など、読んでから書く更新はこちら）
 //   emptyThread(channelId, threadId, now) → ThreadState
 import path from 'node:path';
@@ -79,6 +79,17 @@ export function applyThreadPatch(current, patch, now) {
       if (typeof sessionId === 'string' && sessionId) next.sessions[botId] = sessionId;
       else if (sessionId === null) delete next.sessions[botId];
     }
+  }
+  if (patch.sessionPredecessors !== undefined) {
+    // 送り直しで巻き戻せずスレッドから外した直前の会話（bot ごと）。次に作る会話へ supersededBy でつなぐまで残す
+    if (!patch.sessionPredecessors || typeof patch.sessionPredecessors !== 'object' || Array.isArray(patch.sessionPredecessors)) throw new Error('sessionPredecessors must be an object');
+    next.sessionPredecessors ??= {};
+    for (const [botId, sessionId] of Object.entries(patch.sessionPredecessors)) {
+      if (sessionId === null) delete next.sessionPredecessors[botId];
+      else if (typeof sessionId === 'string' && sessionId) next.sessionPredecessors[botId] = sessionId;
+      else throw new Error('sessionPredecessors values must be session ids or null');
+    }
+    if (!Object.keys(next.sessionPredecessors).length) delete next.sessionPredecessors;
   }
   if (patch.state !== undefined) {
     if (!THREAD_STATES.includes(patch.state)) throw new Error(`thread state must be one of ${THREAD_STATES.join(' / ')}: ${patch.state}`);
@@ -155,6 +166,13 @@ export function applyThreadPatch(current, patch, now) {
   if (patch.stopped !== undefined) {
     if (patch.stopped !== null && !(isAuthor(patch.stopped?.by) && Number.isFinite(patch.stopped?.at))) throw new Error('stopped must be null or { by: Author, at: number }');
     next.stopped = patch.stopped;
+  }
+  // 最後のターンがログイン切れで失敗したときの、切れた接続先（null で外す）。足元の札を「ログイン切れ」にする
+  if (patch.failedLoginExpired !== undefined) {
+    const v = patch.failedLoginExpired;
+    if (v === null) delete next.failedLoginExpired;
+    else if (typeof v?.backend === 'string' && v.backend) next.failedLoginExpired = { backend: v.backend, account: typeof v.account === 'string' ? v.account : '', name: typeof v.name === 'string' ? v.name : '' };
+    else throw new Error('failedLoginExpired must be null or { backend, account, name }');
   }
   next.updatedAt = now;
   return next;

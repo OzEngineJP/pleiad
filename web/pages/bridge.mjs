@@ -17,26 +17,28 @@ function pageBinding() {
   if (typeof globalThis.plyPage === 'function') return globalThis.plyPage;
 }
 export const hosted = () => parent !== window || Boolean(pageBinding());
-// コメントの道具を出すか。束（CommentTray）はメインの会話・子の会話・スレッドの入力欄にあり、ホストが知らせるまでは出さない（単体で開いたタブでも出さない）
+// コメントの道具を出すか。束（CommentTray）が見えている会話（メイン・子の会話・スレッド）のページだけで、ホストが知らせるまでは出さない（単体で開いたタブでも出さない）
 let commentsAllowed = false;
-/** コメントの束の scope（スレッドの `thread:<channelId>/<threadId>` など。ホストが知らせる。無ければ URL の会話の id） */
-let commentsScope = null;
+// コメントと書き込みの置き場（束の scope）。スレッドの束は bot の会話ではなく `thread:<channelId>/<threadId>` なので、ホストが知らせる。
+// 一度知らされたら持ち続ける（束が見えなくなっても書き込みの置き場を替えない。替えると書いた線が消えて見える）
+let commentScopeKnown = '';
 /** @type {Set<() => void>} */
 const commentWatchers = new Set();
 /** @param {() => void} listener */
 export function watchComments(listener) { commentWatchers.add(listener); return () => { commentWatchers.delete(listener); }; }
 export const previewComments = () => commentsAllowed;
-export const previewCommentScope = () => commentsScope;
+/** コメントと書き込みの置き場。ホストが知らせていなければ、このページの会話 */
+export const previewCommentScope = () => commentScopeKnown || sessionId;
 // ホストの pleiad:env は読み込みの直後に届くことがあるので、initializeEnv を待たずに受け取る
 // 読み込みの時に走るので、parent の無い所（Node の試験が import する）でも落ちないようにする
 if (typeof parent !== 'undefined' && parent !== window) {
   window.addEventListener('message', event => {
-    if (event.source !== parent || event.origin !== location.origin) return;
-    const env = event.data?.type === 'pleiad:env' ? event.data.env : null;
-    const allowed = env?.comments;
-    const scope = typeof env?.commentScope === 'string' && env.commentScope ? env.commentScope : null;
-    if (typeof allowed !== 'boolean' || (allowed === commentsAllowed && scope === commentsScope)) return;
-    commentsAllowed = allowed; commentsScope = scope;
+    if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'pleiad:env') return;
+    const allowed = event.data.env?.comments, scope = event.data.env?.commentScope;
+    const nextScope = typeof scope === 'string' && scope ? scope : commentScopeKnown;
+    const nextAllowed = typeof allowed === 'boolean' ? allowed : commentsAllowed;
+    if (nextAllowed === commentsAllowed && nextScope === commentScopeKnown) return;
+    commentsAllowed = nextAllowed; commentScopeKnown = nextScope;
     for (const listener of commentWatchers) listener();
   });
   // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む

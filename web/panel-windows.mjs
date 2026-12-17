@@ -20,20 +20,16 @@ export function previewWindowAvailable(host = globalThis) {
 }
 
 /**
- * 主の画面で今開いている会話（コメントの束がある会話の scope）を、プレビューの窓（別のレンダラー）へ知らせる中継。
- * 窓のタブのページは、タブの会話（scope）が主の画面で開いている会話（メイン・子の会話・スレッド）と同じときだけコメントの道具を使える。
+ * 主の画面で今開いている会話と、コメントの束が見えている会話を、プレビューの窓（別のレンダラー）へ知らせる中継。
+ * 窓のタブのページは、タブの会話の束が見えているときだけコメントの道具を使える（コメントはその束の scope へ入る）。
  * 窓は開いたときと分からなくなったときに session-wanted を送るので、それにも答える。
  * @param {object} o
  * @param {() => string | null} o.session  主の画面で今開いている会話
- * @param {() => string[]} [o.scopes]  主の画面で今コメントの束を開いている会話の scope（メイン・子・スレッド）
+ * @param {(() => Record<string, string>) | null} [o.scopes]  束が見えている会話 → その束の scope（無ければメインの会話だけ）
  */
 export function createPreviewSessionRelay({ session, scopes = null }) {
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
-  const announce = () => {
-    const sessionId = session() ?? null;
-    const list = scopes ? scopes() : null;
-    channel?.postMessage({ type: 'session', sessionId, ...(Array.isArray(list) ? { scopes: list.filter(scope => typeof scope === 'string' && scope) } : {}) });
-  };
+  const announce = () => channel?.postMessage({ type: 'session', sessionId: session() ?? null, ...(scopes ? { scopes: { ...scopes() } } : {}) });
   const onMessage = event => { if (event.data?.type === 'session-wanted') announce(); };
   channel?.addEventListener('message', onMessage);
   announce();
@@ -59,8 +55,7 @@ export function windowTab(tab, label, { chrome = false, sessionId = null } = {})
   }
   // Chrome のタブとつないだ端末内のページ（ページで表示中）は、閉じると Chrome のタブも閉じるので持ち出さない（前と同じ）
   if (tab.chromeId || typeof tab.url !== 'string' || !tab.url) return null;
-  const commentScope = typeof tab.commentScope === 'string' && tab.commentScope ? tab.commentScope : null;
-  return { url: tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null, ...(commentScope ? { commentScope } : {}) };
+  return { url: tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null };
 }
 
 /**

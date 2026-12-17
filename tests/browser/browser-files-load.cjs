@@ -157,7 +157,8 @@ async (page, { url, work: REPO }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.waitForTimeout(1500);
 
-  // ---- 5b. HTML の読み直しはスクロール位置（縦・横）を保つ。短くなったら届くところまで・別のファイルへ替えたら上から
+  // ---- 5b. HTML のファイルは、ほかのファイルと同じファイルのページ（共通のプレビュー）で 1 枚の紙として開く。
+  //          読み直しは作り直さず枠だけ読み込み直し、紙の位置と中の横の位置を保つ。短くなったら届くところまで・別のファイルへ替えたら全体を表示から
   delay.preview = 0;
   const { writeFile } = await import('node:fs/promises');
   const rewrite = (name, body) => writeFile(REPO + '/' + name, body);
@@ -165,51 +166,74 @@ async (page, { url, work: REPO }) => {
   const htmlBody = (title, h, w) => `<!doctype html><meta charset="utf-8"><title>p</title><h1>${title}</h1><div style="height:${h}px;width:${w}px">長い</div><script>history.scrollRestoration='manual'</script>`;   // ブラウザー自身の位置の復元は切る（橋の追う処理だけが戻す）
   const pos = (f) => f.evaluate(() => ({ x: Math.round(scrollX), y: Math.round(scrollY), maxY: document.documentElement.scrollHeight - innerHeight }));
   const until = async (cond, what, ms = 8000) => { const end = Date.now() + ms; for (;;) { const v = await cond(); if (v) return v; if (Date.now() > end) throw Error(`時間切れ: ${what}`); await page.waitForTimeout(40); } };
+  const filePage = () => frameOf(/\/file\?.*page\.html/);
+  const paperFrame = () => page.frames().find((f) => /\/f\/.*page\.html/.test(f.url()) && /embed=preview/.test(f.url()));
+  const paperText = async () => (await paperFrame()?.evaluate(() => document.body.innerText).catch(() => '')) ?? '';
+  // 紙（.pv-world の translate と scale）と、面・紙の枠の位置（ファイルのページの中の座標）
+  const paper = () => filePage().evaluate(() => {
+    const m = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(document.querySelector('.pv-world')?.style.transform ?? '');
+    const frame = document.querySelector('.doc-html iframe')?.getBoundingClientRect();
+    const stage = document.querySelector('.pv-stage')?.getBoundingClientRect();
+    return m && frame && stage ? { px: Math.round(+m[1]), py: Math.round(+m[2]), z: +m[3], top: frame.top, bottom: frame.bottom, height: frame.height, stageTop: stage.top, stageBottom: stage.bottom } : null;
+  });
+  const samePaper = (want) => async () => { const v = await paper().catch(() => null); return v && v.px === want.px && v.py === want.py && v.z === want.z ? v : null; };
+  const wheelPaper = async (dy) => {
+    const box = await (await filePage().frameElement()).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, dy);
+    await page.waitForTimeout(400);
+  };
   await rewrite('page.html', htmlBody('HTML ページ', 3000, 3000));
   await address(HTML);
-  const hf = await waitFrame(/page\.html/);
-  await until(async () => /HTML ページ/.test(await hf.evaluate(() => document.body.innerText).catch(() => '')), 'HTML の初回表示');
-  await hf.evaluate(() => scrollTo(700, 1200));
+  await waitFrame(/\/file\?.*page\.html/);
+  await until(async () => /HTML ページ/.test(await paperText()), 'HTML の初回表示');
+  await until(async () => { const v = await paper().catch(() => null); return v && v.height >= 3000 ? v : null; }, '紙が中身の高さ（3,000px 超）まで伸びる');
+  check(await filePage().locator('.pv-head').count() === 1, 'HTML のファイルは共通のプレビュー（見出しと道具の帯）で開く');
+  check(await page.locator('.bu-views').isHidden(), 'アドレスの［プレビュー・原文］は出さない（帯の［表示・ソース］で切り替える）');
+  await wheelPaper(1200);
+  await paperFrame().evaluate(() => scrollTo(700, 0));
   await page.waitForTimeout(300);
-  const p0 = await pos(hf);
-  check(p0.x > 0 && p0.y > 0, `HTML を縦横にスクロールした（${p0.x}, ${p0.y}）`);
+  const p0 = await paper();
+  const x0 = (await pos(paperFrame())).x;
+  check(p0.py < -600 && x0 === 700, `紙を縦に動かし、中を横にスクロールした（紙 ${p0.py}・横 ${x0}）`);
   await rewrite('page.html', htmlBody('更新後の HTML', 3000, 3000));
   await address(HTML);
-  await until(async () => /更新後の HTML/.test(await hf.evaluate(() => document.body.innerText).catch(() => '')), '読み直した中身');
-  const p1 = await until(async () => { const v = await pos(hf).catch(() => null); return v && v.y === p0.y && v.x === p0.x ? v : null; }, `読み直しの後に位置が戻る（${p0.x}, ${p0.y}）`);
-  check(p1.x === p0.x && p1.y === p0.y, `開き直して中身が更新され、位置（縦・横）が保たれる（${p1.x}, ${p1.y}）`);
+  await until(async () => /更新後の HTML/.test(await paperText()), '読み直した中身');
+  const p1 = await until(samePaper(p0), `読み直しの後も紙の位置が保たれる（${p0.py}）`);
+  const x1 = await until(async () => { const v = await pos(paperFrame()).catch(() => null); return v && v.x === 700 ? v.x : null; }, '読み直しの後も中の横の位置が戻る');
+  check(p1.py === p0.py && x1 === x0, `開き直して中身が更新され、紙の位置と中の横の位置が保たれる（${p1.py}, ${x1}）`);
   await shot('html-reread-kept');
   // ⟳ ボタン
-  await hf.evaluate(() => scrollTo(300, 800));
-  await page.waitForTimeout(300);
+  await wheelPaper(-400);
+  const p2 = await paper();
   await page.locator('button.bu-icon[aria-label="再読み込み"]').first().click();
   await page.waitForTimeout(1200);
-  const p2 = await until(async () => { const v = await pos(hf).catch(() => null); return v && v.y === 800 && v.x === 300 ? v : null; }, '⟳ の後も位置が保たれる');
-  check(p2.y === 800 && p2.x === 300, `⟳ の再読み込みでも位置が保たれる（${p2.x}, ${p2.y}）`);
+  const p2b = await until(samePaper(p2), '⟳ の後も紙の位置が保たれる');
+  check(p2b.py === p2.py, `⟳ の再読み込みでも紙の位置が保たれる（${p2b.py}）`);
   // ページが短くなった: 届くところまで
-  await hf.evaluate(() => scrollTo(0, 1200));
-  await page.waitForTimeout(300);
+  await wheelPaper(3000);
   await rewrite('page.html', htmlBody('短くなった HTML', 1400, 100));
   await address(HTML);
-  await until(async () => /短くなった HTML/.test(await hf.evaluate(() => document.body.innerText).catch(() => '')), '短くなった中身');
-  const p3 = await until(async () => { const v = await pos(hf).catch(() => null); return v && v.maxY > 0 && v.y === v.maxY ? v : null; }, '短くなったら届くところまで');
-  check(p3.y === p3.maxY && p3.y < 1200, `短くなったページでは届くところまでスクロールする（${p3.y} / 最大 ${p3.maxY}）`);
-  // 別のファイルへ替えたタブは上から
-  await hf.evaluate(() => scrollTo(0, 500));
-  await page.waitForTimeout(300);
+  await until(async () => /短くなった HTML/.test(await paperText()), '短くなった中身');
+  const p3 = await until(async () => { const v = await paper().catch(() => null); return v && v.height < 2000 && v.bottom <= v.stageBottom + 1 && v.bottom > v.stageTop ? v : null; }, '短くなったら届くところまで');
+  check(p3.top < p3.stageTop, `短くなったページでは紙の端が見える所まで戻る（紙の下端 ${Math.round(p3.bottom)} / 面の下端 ${Math.round(p3.stageBottom)}）`);
+  // 別のファイルへ替えたタブは全体を表示から（上から）
   await address(OTHER);
-  await until(async () => /別の HTML/.test(await hf.evaluate(() => document.body.innerText).catch(() => '')), '別の HTML');
+  await waitFrame(/\/file\?.*other\.html/);
   await page.waitForTimeout(1500);
-  const p4 = await pos(hf);
-  check(p4.x === 0 && p4.y === 0, `別のファイルへ替えたら位置は引き継がず上から始まる（${p4.x}, ${p4.y}）`);
-  // 別の会話へ移って戻る（右の欄は閉じ、枠は見えない間に読み直される。文書は中の位置を知らない）
+  const p4 = await frameOf(/\/file\?.*other\.html/).evaluate(() => {
+    const frame = document.querySelector('.doc-html iframe').getBoundingClientRect(), stage = document.querySelector('.pv-stage').getBoundingClientRect();
+    return { top: Math.round(frame.top - stage.top) };
+  });
+  check(p4.top >= 0, `別のファイルへ替えたら位置は引き継がず上から始まる（紙の上端 ${p4.top}）`);
+  // 別の会話へ移って戻る（右の欄は閉じ、枠は見えない間に読み直される）
   await rewrite('page.html', htmlBody('HTML ページ', 3000, 3000));
   await address(HTML);
-  await until(async () => /HTML ページ/.test(await hf.evaluate(() => document.body.innerText).catch(() => '')), '戻る前の HTML');
-  await hf.evaluate(() => scrollTo(600, 1100));
-  await page.waitForTimeout(400);
-  const q0 = await pos(hf);
-  check(q0.x === 600 && q0.y === 1100, `会話を移る前にスクロールした（${q0.x}, ${q0.y}）`);
+  await until(async () => /HTML ページ/.test(await paperText()), '戻る前の HTML');
+  await until(async () => { const v = await paper().catch(() => null); return v && v.height >= 3000 ? v : null; }, '戻る前の紙の高さ');
+  await wheelPaper(1100);
+  const q0 = await paper();
+  check(q0.py < -500, `会話を移る前に紙を動かした（${q0.py}）`);
   const away = await page.locator('.row[data-session]:not([data-session="bf-1"])').first().getAttribute('data-session').catch(() => null);
   check(!!away, '移り先の別の会話がある');
   await rewrite('page.html', htmlBody('離れている間に更新', 3000, 3000));
@@ -218,16 +242,23 @@ async (page, { url, work: REPO }) => {
   await page.locator('.row[data-session="bf-1"]').click();
   await page.waitForTimeout(800);
   if (await page.locator('aside.file-preview').isHidden()) await page.locator('#browserEntry').click();
-  await until(async () => { const f = frameOf(/page\.html/); return f && /離れている間に更新/.test(await f.evaluate(() => document.body.innerText).catch(() => '')); }, '戻った後の更新');
-  const q1 = await until(async () => { const v = await pos(frameOf(/page\.html/)).catch(() => null); return v && v.y === 1100 && v.x === 600 ? v : null; }, '別の会話から戻っても位置が戻る');
-  check(q1.x === 600 && q1.y === 1100, `別の会話へ移って戻り、離れている間に更新されても位置（縦・横）が保たれる（${q1.x}, ${q1.y}）`);
+  await until(async () => /離れている間に更新/.test(await paperText()), '戻った後の更新');
+  const q1 = await until(samePaper(q0), '別の会話から戻っても紙の位置が戻る');
+  check(q1.py === q0.py, `別の会話へ移って戻り、離れている間に更新されても紙の位置が保たれる（${q1.py}）`);
   await shot('html-reread-away-kept');
   await rewrite('page.html', htmlBody('HTML ページ', 3000, 3000));
+
+  // 5c は元の HTML のタブ（鍵の URL を直に開いたタブ。kind:'html'）の読み直しの位置の保持を確かめる。
+  // ファイルのページの枠から鍵の URL を取り、page.html を出しているタブを別のファイルへ替えてから、鍵の URL を開く
+  const RAW = (() => { const url = new URL(paperFrame().url()); url.searchParams.delete('embed'); return url.href; })();
+  await address(`${REPO}/docs/plan.md`);
+  await waitFrame(/plan\.md/);
+  await address(RAW);
 
   // ---- 5c. 読み直しの位置の保持の細部: 復元は「触れた」に数えない・smooth でも即座・連続した読み直しは最初の位置・利用者が触れたら追うのをやめる・偽の位置は何も起こさない
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const live = () => frameOf(/page\.html/);
+  const live = () => page.frames().find((f) => /\/f\/.*page\.html/.test(f.url()) && !/embed=preview/.test(f.url()));   // 元の HTML のタブの枠（ファイルのページの紙の枠は除く）
   const textOf = async (f) => (await f?.evaluate(() => document.body.innerText).catch(() => '')) ?? '';
   const seen = (re) => async () => re.test(await textOf(live()));
   const bannerShown = async () => /更新を表示/.test(await page.locator('aside.file-preview').innerText());
@@ -410,9 +441,11 @@ async (page, { url, work: REPO }) => {
   const vpos = () => viz().evaluate(() => ({ x: Math.round(scrollX), y: Math.round(scrollY), mark: window.__marker ?? null }));
   const vizTabs = () => page.locator('.bu-tab').count();
   const tabsBeforeViz = await vizTabs();
-  await page.locator('.visualize-open').first().evaluate((b) => b.click());
+  // 可視化の「ページで開く」は共通のプレビュー（窓・モーダル）へ移った。右の欄のタブは ⋯ の「会話に保存した版を開く」で開く
+  await page.locator('.visualize-menu').first().evaluate((b) => b.click());
+  await page.getByRole('menuitem', { name: '会話に保存した版を開く' }).click();
   await until(async () => viz() && await viz().evaluate(() => !!document.getElementById('title')).catch(() => false), '可視化のタブの表示');
-  check(await vizTabs() === tabsBeforeViz + 1, '可視化は右の欄のタブで開く');
+  check(await vizTabs() === tabsBeforeViz + 1, '会話に保存した版は右の欄のタブで開く');
   await viz().evaluate(() => { window.__marker = 1; scrollTo(500, 900); });
   await until(async () => { const v = await vpos().catch(() => null); return v && v.x === 500 && v.y === 900 && v.mark === 1 ? v : null; }, '可視化のタブを (500, 900) へスクロールした');
   await shot('viz-before');

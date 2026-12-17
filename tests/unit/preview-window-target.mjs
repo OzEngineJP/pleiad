@@ -98,12 +98,12 @@ export default async function (t) {
       calls.window.length === 1 && calls.window[0][0].path === 'D:/work/a.md' && calls.window[0][0].sessionId === 's1' && calls.window[0][0].kind === 'file' && calls.window[0][1]?.pinned === false && calls.tab.length === 0,
       JSON.stringify(calls));
 
-    // スレッドのコメントの束の scope をタブへ渡す（窓のページのコメントがスレッドの束へ入る）
+    // スレッドから開いても、窓のタブには開いた会話の id を渡す（コメントの束の scope は主の画面が窓へ知らせる）
     reset();
     context = { sessionId: 's1', commentScope: 'thread:c1/p1' };
     await open({ path: 'D:/work/a.md' });
-    t.ok('スレッドから開いたタブにはコメントの束の scope を渡す',
-      calls.window.length === 1 && calls.window[0][0].commentScope === 'thread:c1/p1', JSON.stringify(calls));
+    t.ok('スレッドから開いたタブにも会話の id を渡す',
+      calls.window.length === 1 && calls.window[0][0].sessionId === 's1', JSON.stringify(calls));
     context = { sessionId: 's1' };
 
     // 窓が断ったら、今までどおり右パネルのタブへ戻す
@@ -137,8 +137,8 @@ export default async function (t) {
     t.ok('windowOnly は窓が断ったら false を返し、右パネルを開かない', refused === false && calls.window.length === 1 && calls.tab.length === 0, JSON.stringify({ refused, calls }));
     reset();
     const opened = await open({ path: 'D:/work/a.png' }, { windowOnly: true, commentScope: 'thread:c1/p1' });
-    t.ok('windowOnly は窓で開いたら true を返し、コメントの scope を渡す',
-      opened === true && calls.window.length === 1 && calls.window[0][0].commentScope === 'thread:c1/p1' && calls.tab.length === 0, JSON.stringify({ opened, calls }));
+    t.ok('windowOnly は窓で開いたら true を返す',
+      opened === true && calls.window.length === 1 && calls.tab.length === 0, JSON.stringify({ opened, calls }));
     reset(); delete globalThis.pleiadDesktop;
     const browserOnly = await open({ path: 'D:/work/a.png' }, { windowOnly: true });
     t.ok('windowOnly はブラウザー版では false（モーダルへ戻す）', browserOnly === false && calls.window.length === 0 && calls.tab.length === 0, JSON.stringify(calls));

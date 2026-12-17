@@ -376,7 +376,9 @@ export default async function (t) {
   const chooseBot = (percent, checkedAt = NOW) => routeFromLevel({ base: 'level_1', settings: botSettings, limitsOnly: true, now: NOW,
     usage: { codex: { available: true, checkedAt, windows: [h5(percent)] } } }).routing.target;
   t.ok('bot: 99% では先頭にとどまり、モデル未指定を実行時まで保つ', chooseBot(99)?.backend === 'codex' && chooseBot(99)?.model === null);
-  t.ok('bot: 100% でだけ次へ進み、古い 100% なら先頭を保つ', chooseBot(100)?.backend === 'claude' && chooseBot(100, NOW - HOUR)?.backend === 'codex');
+  // 応急の直し（2026-12-17）: メーターが 100% でも bot は先頭に送る（従量課金で動けることがある。断られたら次の候補でやり直す）
+  t.ok('bot: メーターが 100% でも先頭にとどまる（quota_high で外さない）', chooseBot(100)?.backend === 'codex' && chooseBot(100, NOW - HOUR)?.backend === 'codex'
+    && checkCandidate('codex:', { usage: { codex: { available: true, checkedAt: NOW, windows: [h5(100)] } }, settings: botSettings, now: NOW, limitsOnly: true }).ok === true);
 
   // ---- Claude のアカウント
   const acc = (account, windows, identity = null, runnable = true) => ({ account, label: account || 'login', windows, identity, runnable });
@@ -521,6 +523,51 @@ export default async function (t) {
   t.ok('登録したアカウントは行ごとに判定し（トークンの無い行は no_token）、同じ人かは識別子で分かる', checkCandidate('claude@acct-2:opus', { usage: snap, settings, now: NOW }).detail === 'no_token'
     && sameIdentity(snap.claude.accounts[0].identity, snap.claude.accounts[1].identity) && !sameIdentity(snap.claude.accounts[0].identity, snap.claude.accounts[2].identity));
 
+  // ---- ログインが切れた印の付いた接続先は、ログインし直すまで選ばない（自動選択・固定の委譲のアカウント選び・bot の候補）
+  {
+    const expiredUsage = { claude: { available: true, checkedAt: NOW, windows: [], models: ALL_MODELS.claude, accounts: [
+      { account: '', label: 'login', runnable: true, windows: [h5(10), week(10, 50)] },
+      { account: 'expired', label: 'private', runnable: false, loginExpired: true, windows: [h5(10), week(10, 50)] },
+      { account: 'work', label: 'work', runnable: true, windows: [h5(20), week(20, 50)] },
+    ] } };
+    const full = checkCandidate('claude@expired:opus', { usage: expiredUsage, settings, now: NOW });
+    const bot = checkCandidate('claude@expired:opus', { usage: expiredUsage, settings, now: NOW, limitsOnly: true });
+    t.ok('期限切れのアカウントの候補は login_expired で飛ばす（振り分け・bot の候補のどちらも）',
+      full.ok === false && full.reason === 'login_expired' && bot.ok === false && bot.reason === 'login_expired', JSON.stringify({ full, bot }));
+    const routed = routeFromLevel({ base: 'level_1', kind: 'implement', judged: { judge: 'none', signals: null, probabilities: null, fallback: 'judge_none' },
+      settings: { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['claude@expired:opus', 'claude@work:opus'] }, avoidPercent: 80, paceLimit: 1.2 }, usage: expiredUsage, now: NOW });
+    t.ok('自動選択は期限切れのアカウントを飛ばして次の候補を選び、飛ばした理由を login_expired で残す',
+      routed.ok && routed.routing.target.backend === 'claude' && routed.routing.target.account === 'work'
+      && routed.routing.skipped[0]?.candidate === 'claude@expired:opus' && routed.routing.skipped[0]?.reason === 'login_expired', JSON.stringify(routed.routing));
+    t.ok('アカウントを選ぶとき、期限切れのアカウントは選ばない（ほかのアカウントがあればそちら）',
+      pickAccount({ backend: 'claude', model: 'opus', accounts: ['expired', 'work'], usage: expiredUsage, settings, now: NOW }) === 'work');
+    t.ok('アカウントを選ぶとき、どれも期限切れなら選ばず null（期限切れの先頭へ落とさない）',
+      pickAccount({ backend: 'claude', model: 'opus', accounts: ['expired'], usage: expiredUsage, settings, now: NOW }) === null);
+    const allExpired = { claude: { ...expiredUsage.claude, accounts: [
+      { account: 'expired', label: 'private', runnable: false, loginExpired: true, windows: [h5(10), week(10, 50)] },
+      { account: 'expired2', label: 'other', runnable: false, loginExpired: true, windows: [h5(10), week(10, 50)] },
+    ] } };
+    const none = routeFromLevel({ base: 'level_1', kind: 'implement', judged: { judge: 'none', signals: null, probabilities: null, fallback: 'judge_none' },
+      settings: { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['claude@expired:opus', 'claude@expired2:opus'] }, avoidPercent: 80, paceLimit: 1.2 }, usage: allExpired, now: NOW });
+    t.ok('期限切れの候補しか無ければ選ばず、どれも login_expired で記録する',
+      none.ok === false && none.routing.skipped.every(s => s.reason === 'login_expired'), JSON.stringify(none.routing.skipped));
+    // 取り置き: 期限切れの印（identities の usageExpired）を runnable: false・loginExpired: true に写す
+    const expiredMonitor = createUsageMonitor({
+      backends: () => [claudeB], read: async () => ({ windows: [], checkedAt: NOW, accounts: [
+        { label: 'ログイン中のアカウント', accountId: null, windows: [h5(10)] }, { label: 'private', accountId: 'acct-1', windows: [h5(20)] }, { label: 'work', accountId: 'acct-2', windows: [h5(20)] }] }),
+      candidates: () => ['claude@acct-1:opus', 'claude@acct-2:opus'], modelKnown: async () => true,
+      claudeIdentities: async () => ({ login: null, accounts: [{ id: 'acct-1', usageLogin: true, usageExpired: true, identity: null }, { id: 'acct-2', usageLogin: true, usageExpired: false, identity: null }] }),
+    });
+    await expiredMonitor.refresh();
+    const expiredSnap = expiredMonitor.snapshot();
+    const row1 = expiredSnap.claude.accounts.find(a => a.account === 'acct-1'), row2 = expiredSnap.claude.accounts.find(a => a.account === 'acct-2');
+    t.ok('取り置きは期限切れの印の付いたアカウントを runnable: false・loginExpired: true にする（ログインが生きているアカウントは runnable: true）',
+      row1?.runnable === false && row1?.loginExpired === true && row2?.runnable === true && row2?.loginExpired === undefined, JSON.stringify(expiredSnap.claude.accounts));
+    t.ok('取り置きの期限切れアカウントは候補の判定でも login_expired で飛ばす',
+      checkCandidate('claude@acct-1:opus', { usage: expiredSnap, settings, now: NOW }).reason === 'login_expired'
+      && checkCandidate('claude@acct-2:opus', { usage: expiredSnap, settings, now: NOW }).ok === true);
+  }
+
   const mythosUsage = {
     claude: {
       available: true, checkedAt: NOW, windows: [],
@@ -609,7 +656,7 @@ export default async function (t) {
     t.ok('アカウントの行でも、無料のモデルは行の枠を当てず（後回しなし）、有料は quota_high', freeRow.ok === true && !freeRow.deferred && freeRow.free === true && paidRow.deferred === true && paidRow.reason === 'quota_high', JSON.stringify([freeRow, paidRow]));
     const limitedFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
     const limitedPaid = checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
-    t.ok('枠の上限だけを見る固定の委譲（limitsOnly）でも、無料のモデルは上限に当てない', limitedFree.ok === true && limitedPaid.ok === false && limitedPaid.reason === 'quota_high', JSON.stringify([limitedFree, limitedPaid]));
+    t.ok('枠の上限だけを見る（limitsOnly）判定は、メーターが 100% でも無料・有料とも外さない', limitedFree.ok === true && limitedPaid.ok === true, JSON.stringify([limitedFree, limitedPaid]));
 
     // 取り置き: 一覧の行の free: true を freeModels に写す。費用の分からない行・一覧を引けないときは載せない
     const freeMonitor = createUsageMonitor({

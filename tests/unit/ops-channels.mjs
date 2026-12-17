@@ -21,8 +21,8 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ops-channels-'));
   try {
     // ---- 定義
-    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除と人の一覧と DM を含めて 30 個', IDS.every((id) => registry.get(id))
-      && registry.get('channels.direct').surfaces.mcp === false && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 30 && !registry.get('channels.threadBudget'));
+    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除と人の一覧と DM を含めて 31 個', IDS.every((id) => registry.get(id))
+      && registry.get('channels.direct').surfaces.mcp === false && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 31 && !registry.get('channels.threadBudget'));
     const deletion = registry.get('channels.deleteChannel');
     t.ok('完全な削除は guarded で画面からだけ使える', deletion.risk === 'guarded'
       && deletion.surfaces.ui && !deletion.surfaces.mcp && !deletion.surfaces.cli);
@@ -35,6 +35,8 @@ export default async function (t) {
     t.ok('送信待ち pending（読む）・withdrawPending（書く）は画面の道具だけ', registry.get('channels.pending').risk === 'read' && registry.get('channels.withdrawPending').risk === 'write'
       && [registry.get('channels.pending'), registry.get('channels.withdrawPending')].every((o) => o.surfaces.mcp === false && !o.surfaces.cli));
     t.ok('送り直し resend は書き込みで、画面の道具だけ（MCP・CLI に出さない。人だけ）', registry.get('channels.resend').risk === 'write' && registry.get('channels.resend').surfaces.mcp === false && !registry.get('channels.resend').surfaces.cli);
+    t.ok('失敗したターンのやり直し retry は書き込みで、画面の道具だけ（MCP・CLI に出さない。人だけ）', registry.get('channels.retry').risk === 'write' && registry.get('channels.retry').surfaces.ui === true
+      && registry.get('channels.retry').surfaces.mcp === false && !registry.get('channels.retry').surfaces.cli);
     t.ok('分岐 branchThread は書き込みで、画面の道具だけ（MCP・CLI に出さない。人だけ）', registry.get('channels.branchThread').risk === 'write' && registry.get('channels.branchThread').surfaces.mcp === false && !registry.get('channels.branchThread').surfaces.cli);
     t.ok('原文 deliveries は読み取りで、画面の道具だけ（MCP・CLI に出さない。人だけ）', registry.get('channels.deliveries').risk === 'read' && registry.get('channels.deliveries').surfaces.ui === true
       && registry.get('channels.deliveries').surfaces.mcp === false && !registry.get('channels.deliveries').surfaces.cli);

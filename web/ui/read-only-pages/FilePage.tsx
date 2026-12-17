@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { parseTable } from '../../file-preview-content.mjs';
 import { t } from '../../i18n.mjs';
 import { MERMAID_SOURCE_MAX } from '../../page-frame.mjs';
-import { date, pageUrl, previewCommentScope, previewComments, previewWindow, request, requestResult, sendWindowAction, sessionId, size, text, watchComments, watchWindow } from '../../pages/bridge.mjs';
+import { date, pageUrl, previewComments, previewCommentScope, previewWindow, request, requestResult, sendWindowAction, size, text, watchComments, watchWindow } from '../../pages/bridge.mjs';
 import { markdownForFile, readMarkdownAsset } from '../../pages/markdown.mjs';
 import { readPdf } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
@@ -61,10 +61,9 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
   file: PageFile; attachment: boolean; source: boolean; onSource: (source: boolean) => void; finish: FinishRead;
 }) {
   const image = useImageSource(file);
-  // コメントの道具は、束（CommentTray）のある会話（メイン・子・スレッド）のページだけで出す（ホストが知らせる）。
-  // 束の scope もホストが知らせる（スレッドは URL の会話の id ではなく `thread:<channelId>/<threadId>`）
+  // コメントの道具は、束（CommentTray）の見えている会話のページだけで出す。置き場はその束の scope（スレッドは thread:…）。どちらもホストが知らせる
   const comments = useSyncExternalStore(watchComments, previewComments);
-  const commentScope = useSyncExternalStore(watchComments, previewCommentScope);
+  const scope = useSyncExternalStore(watchComments, previewCommentScope);
   // 左右に並べる差分はタブの URL に残さない（?view= は原文かどうかだけ）
   const [split, setSplit] = useState(false);
   const preview = useMemo((): PreviewFile => {
@@ -111,7 +110,7 @@ function FilePreview({ file, attachment, source, onSource, finish }: {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [frame]);
-  return <Preview file={preview} where={frame ? 'modal' : 'panel'} win={win} handle={handle} scope={commentScope ?? sessionId} comments={comments} host={host}
+  return <Preview file={preview} where={frame ? 'modal' : 'panel'} win={win} handle={handle} scope={scope} comments={comments} host={host}
     view={source ? 'source' : split ? 'split' : 'render'}
     onView={view => { setSplit(view === 'split'); onSource(view === 'source'); }}
     footer={attachment && <div className="pv-foot">

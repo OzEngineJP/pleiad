@@ -1,69 +1,41 @@
-// 休みが明けたことは、誰が先に気付いても onChange で知らされる（Issue #529）。
-// 休みで待っている知らせ（ジョブの終わり・完了通知・送信待ち）は、onChange（休みの変化）を合図に配り直す。
-// until・entries が時刻の過ぎた休みを黙って捨てると、後から鳴るタイマーは何も知らせず、休みは明けているのに何も届かない。
-// 時計を差し替えて、「タイマーより先に読まれた」「タイマーが時計より早く鳴った」を決まった順に作る。
+// 応急の直し（2026-12-17）: bot は使用量の上限で休まない（従量課金で CLI が動けることがあるので、Pleiad が手前で止めない）。
+// core/bots/resting.mjs は関数の形を残したまま、休みを設定せず、送信待ちも積まず、前に保存した休みと送信待ちを読まない（古い依頼を実行しない）。
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createResting } from '../../core/bots/resting.mjs';
 
 export const name = 'bots-resting-expiry';
-export const title = '休みが明けたときの知らせ: 先に読まれても、タイマーが早く鳴っても、onChange が 1 回届く（Issue #529）';
+export const title = '上限で休まない: rest・setUntil は休みを設定しない・送信待ちを積まない・前の resting.json を読まない';
 
 const bot = { id: 'b_1' };
-const settle = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export default async function (t) {
-  // 1. タイマーが鳴る前に until が読まれた（休みは時計の上で明けている）
   {
-    let now = 1_000_000;
+    const now = 1_000_000;
     const changes = [];
     const r = createResting({ now: () => now, onChange: (id) => changes.push(id) });
-    r.setUntil(bot, now + 50);
-    changes.length = 0;
-    now += 60;
-    t.ok('先に until を読むと、休みは明けている', r.until(bot) === null);
-    await settle();
-    t.ok('先に読まれても、休みが明けたことが onChange で 1 回知らされる', changes.length === 1 && changes[0] === 'b_1', JSON.stringify(changes));
+    t.ok('rest は休みを設定せず null を返す', r.rest(bot, now + 3_600_000) === null && r.until(bot) === null);
+    t.ok('setUntil も休みを設定せず null を返す', r.setUntil(bot, now + 3_600_000) === null && r.until(bot) === null && r.entries().length === 0);
+    const queued = r.queue({ botId: 'b_1', channelId: 'c_1', threadId: 't_1', postId: 'p_1' });
+    t.ok('queue は積まない（呼び出し元には項目の形を返す）', queued?.postId === 'p_1' && r.waiting().length === 0);
+    t.ok('休みが無いので知らせ（onChange）も出ない', changes.length === 0, JSON.stringify(changes));
     r.stop();
   }
-
-  // 2. entries（起動のときの見直し）が先に捨てた
   {
-    let now = 2_000_000;
-    const changes = [];
-    const r = createResting({ now: () => now, onChange: (id) => changes.push(id) });
-    r.setUntil(bot, now + 50);
-    changes.length = 0;
-    now += 60;
-    t.ok('先に entries を読むと、明けた休みは含まれない', r.entries().length === 0);
-    await settle();
-    t.ok('entries が先に捨てても、onChange が 1 回知らされる', changes.length === 1, JSON.stringify(changes));
-    r.stop();
-  }
-
-  // 3. タイマーが時計より早く鳴った（時計はまだ解除の時刻の手前）
-  {
-    let now = 3_000_000;
-    const changes = [];
-    const r = createResting({ now: () => now, onChange: (id) => changes.push(id) });
-    r.setUntil(bot, now + 100);
-    changes.length = 0;
-    await settle(130);   // タイマーは鳴ったが、時計（now）はまだ動いていない
-    t.ok('時計がまだなら、タイマーが鳴っても休みは解けない', r.until(bot) === 3_000_100 && changes.length === 0, JSON.stringify(changes));
-    now += 100;          // 時計が解除の時刻に届く。掛け直されたタイマーが拾う
-    await settle(250);
-    t.ok('早く鳴ったタイマーは掛け直され、時計が届いたら onChange が 1 回知らされる', changes.length === 1 && r.until(bot) === null, JSON.stringify(changes));
-    r.stop();
-  }
-
-  // 4. 何も読まれなければ、タイマーが知らせる（従来どおり）。onChange は 1 回だけ
-  {
-    let now = 4_000_000;
-    const changes = [];
-    const r = createResting({ now: () => now, onChange: (id) => changes.push(id) });
-    r.setUntil(bot, now + 30);
-    changes.length = 0;
-    now += 40;
-    await settle(150);
-    t.ok('タイマーが先なら、そのまま onChange が 1 回知らされる', changes.length === 1, JSON.stringify(changes));
-    r.stop();
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-resting-'));
+    try {
+      const body = JSON.stringify({ version: 1, bots: { b_1: { until: Date.now() + 3_600_000, places: ['c_1/t_1'] } },
+        waiting: [{ id: 'rq_old', botId: 'b_1', channelId: 'c_1', threadId: 't_1', postId: 'p_old', at: 1 }] });
+      await fs.writeFile(path.join(dir, 'resting.json'), body);
+      const r = createResting({ dir });
+      t.ok('前に保存した休みと送信待ちは読まない（古い依頼を実行しない）', r.until(bot) === null && r.waiting().length === 0 && r.entries().length === 0);
+      r.queue({ botId: 'b_1', channelId: 'c_1', threadId: 't_1', postId: 'p_new' });
+      await r.flush();
+      t.ok('resting.json は書き換えない', await fs.readFile(path.join(dir, 'resting.json'), 'utf8') === body);
+      r.stop();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }

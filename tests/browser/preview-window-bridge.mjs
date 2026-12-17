@@ -14,6 +14,8 @@ export default async function previewWindowBridge({ browser, check }) {
   const work = path.join(scratch, 'work');
   await fs.mkdir(work, { recursive: true });
   await fs.writeFile(path.join(work, 'note.md'), '# メモ\n\n本文\n');
+  // パスのある画像（書き込みは送る文に添えないので、送っても下書きのまま残る）
+  await fs.writeFile(path.join(work, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAFklEQVR4nGP8z8Dwn4GBgYmBgYGBAQAqBAIB5f0z1wAAAABJRU5ErkJggg==', 'base64'));
   const now = Date.now();
   writeSessions(dataDir, {
     s1: { backend: 'fake', title: 'One', cwd: work, createdAt: now, lastModified: now },
@@ -214,36 +216,77 @@ export default async function previewWindowBridge({ browser, check }) {
       await waitDisabled(one, true) && await waitDisabled(two, false));
     await main.locator('.row[data-session="s1"]').click();
     check('switching back enables the comment tool again', await waitDisabled(one, false));
+    // ---- スレッド・子の会話: 主の画面が「束の見えている会話 → scope」を知らせると、その会話のタブでもコメントでき、コメントはその束の scope へ入る ----
+    await main.evaluate(() => {
+      globalThis.__commentScopes = [];
+      globalThis.__commentsChannel = new BroadcastChannel('pleiad-preview-comments');
+      globalThis.__commentsChannel.onmessage = event => { if (event.data?.type === 'set') globalThis.__commentScopes.push(event.data.scope); };
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1', s2: 'thread:c1/p1' } });
+    });
+    check('a window tab for a conversation whose tray is shown (a thread) enables the comment tool', await waitDisabled(two, false));
+    await page.locator('.pw-tab[data-id="s-two"]').click();
+    await tool(two).click();
+    await two.locator('article').click({ position: { x: 20, y: 20 } });
+    await main.waitForFunction(() => globalThis.__commentScopes.includes('thread:c1/p1'));
+    check('a comment added there goes to that tray scope (thread:…), not to the main input tray',
+      await main.locator('#commentTray .pv-c-row').count() === 1);
+    await main.evaluate(() => {
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1' } });
+      globalThis.__commentsChannel.close();
+    });
+    check('when the tray is no longer shown, the tab of that conversation disables the comment tool again', await waitDisabled(two, true));
+    await page.locator('.pw-tab[data-id="s-one"]').click();
+    // ---- パスのある画像に描いた書き込みは、送っても消さない（送る文にも添付にも入らないので、送ったら消すのは送った分だけ） ----
+    await page.evaluate(u => globalThis.__handlers.addTab({ tab: { id: 'img', kind: 'frame', url: u, title: 'shot.png', sessionId: 's1' }, state: null, index: null, activate: true }),
+      `${origin}/_pleiad/s/s1/file?path=shot.png`);
+    const image = await frameOf('shot.png');
+    await image.locator('.pv-stage').waitFor({ timeout: 8000 });
+    await image.locator('img.pv-img').waitFor({ timeout: 8000 });
+    await image.locator('.pv-tools button[aria-label="えんぴつ"]').click();
+    const stageBox = await image.locator('.pv-stage').boundingBox();
+    const cx = stageBox.x + stageBox.width / 2, cy = stageBox.y + stageBox.height / 2;
+    await page.mouse.move(cx - 20, cy - 10); await page.mouse.down();
+    await page.mouse.move(cx + 20, cy + 10, { steps: 4 }); await page.mouse.up();
+    await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1);
+    check('drawing on an image in the window enables the eye toggle',
+      !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
     await main.locator('#prompt').fill('見て');
     await main.locator('#send').click();
     await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
     await one.waitForFunction(() => !document.querySelector('.pv-clist-btn .n')?.textContent);
     check('sending from the main screen clears the comments in both the tray and the window', true);
-
-    // スレッド（メインの会話ではない scope）: タブの commentScope が主の画面で開いている scope のときだけコメントでき、その束へ入る
-    const threadScope = 'thread:c1/p1';
-    await page.evaluate(([url, scope]) => {
-      globalThis.__handlers.addTab({ tab: { id: 's-thread', kind: 'frame', url, title: 's-thread', sessionId: 's1', commentScope: scope }, state: null, index: null, activate: true });
-    }, [`${origin}/_pleiad/s/s1/file?path=note.md`, threadScope]);
-    let threadFrame = null;
-    for (const end = Date.now() + 8000; Date.now() < end; await page.waitForTimeout(50)) {
-      const handle = await page.$('iframe[title="s-thread"]');
-      threadFrame = handle ? await handle.contentFrame() : null;
-      if (threadFrame) break;
+    check('sending keeps the ink drawn on a file with a path and the eye toggle still works',
+      await image.evaluate(() => document.querySelectorAll('.pv-ink .it').length) === 1
+      && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
+    await image.locator('.pv-vis').click();
+    check('the eye toggle hides the kept ink', await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off'))
+      && await image.locator('.pv-vis').getAttribute('aria-pressed') === 'true');
+    await image.locator('.pv-vis').click();   // 書き込みを表示に戻す
+    // ---- 狭い幅（スマホの幅）: 書き込みがあるときは目を頭に残し、はみ出さない。無いときは目を出さず、⋮ にも押せない行を出さない ----
+    const headFit = frame => frame.evaluate(() => {
+      const head = document.querySelector('.pv-head'), vis = document.querySelector('.pv-vis');
+      return { fold: head?.dataset.fold, marks: head?.dataset.marks, fit: head.scrollWidth <= head.clientWidth + 1,
+        vis: vis ? getComputedStyle(vis).display : null, title: vis?.getAttribute('title') ?? null };
+    });
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 844 });
+      await image.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
+      const fit = await headFit(image);
+      check(`at ${width}px with ink the eye stays in the head and the head does not overflow`,
+        fit.fold === '3' && fit.marks === '1' && fit.fit && fit.vis !== 'none' && fit.title === '書き込みとコメントを隠す', JSON.stringify(fit));
+      await image.locator('.pv-vis').click();
+      check(`at ${width}px the eye in the head hides the ink`,
+        await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off')));
+      await image.locator('.pv-vis').click();
     }
-    if (!threadFrame) throw new Error('no thread frame');
-    await threadFrame.locator('#content[aria-busy="false"] article').waitFor();
-    await page.waitForTimeout(200);
-    check('a thread-scoped tab keeps the comment tool disabled while the main screen does not have that thread open', await tool(threadFrame).isDisabled());
-    const announceScopes = scopes => page.evaluate(list => { const ch = new BroadcastChannel('pleiad.preview'); ch.postMessage({ type: 'session', sessionId: 's1', scopes: list }); ch.close(); }, scopes);
-    await announceScopes(['s1', threadScope]);
-    check('a thread-scoped tab enables the comment tool when the main screen has that thread open', await waitDisabled(threadFrame, false));
-    await tool(threadFrame).click();
-    await threadFrame.locator('article').click({ position: { x: 20, y: 20 } });
-    await threadFrame.waitForFunction(() => document.querySelector('.pv-clist-btn .n')?.textContent === '1');
-    check('a comment added in a thread-scoped window tab does not go into the main conversation tray', await main.locator('#commentTray .pv-c-row').count() === 0);
-    await announceScopes(['s1']);
-    check('closing the thread on the main screen disables the comment tool in the thread-scoped tab', await waitDisabled(threadFrame, true));
+    await page.locator('.pw-tab[data-id="s-one"]').click();
+    await one.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
+    const fitNone = await headFit(one);
+    check('at 390px without ink the eye is hidden in the head', fitNone.fold === '3' && !fitNone.marks && fitNone.vis === 'none', JSON.stringify(fitNone));
+    await one.locator('.pv-more').click();
+    const menuRows = await one.locator('[role="menuitem"]').allTextContents();
+    check('the more menu has no disabled ink row when there is nothing to hide', !menuRows.some(text => text.includes('書き込み')), JSON.stringify(menuRows));
+    await one.locator('.pv-more').click();
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {

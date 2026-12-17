@@ -6,8 +6,6 @@ const SAFE_URL = /^https?:\/\//i;
 const MAX_URL = 4096;
 // 会話の印（AI のブラウザーのタブが、どの会話の Chrome かを指す）
 export const SESSION_ID = /^[\w.:-]{1,128}$/;
-// プレビューのコメントの束の scope（会話の id、子の会話の id、チャンネルのスレッドの `thread:<channelId>/<threadId>`）
-export const COMMENT_SCOPE = /^[\w.:/-]{1,200}$/;
 
 // 隔離の origin の名前（<印>.localhost。web/page-tabs.mjs の MARK と同じ形）
 const MARK_HOST = /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/;
@@ -58,7 +56,6 @@ export function sanitizeTab(raw, { origin, allowView = true, allowChrome = false
     if (!allowView || !PARTITION.test(String(raw.partition))) return null;
     return { id, kind: 'view', url, title, partition: raw.partition, hostId: typeof raw.hostId === 'string' ? raw.hostId : null };
   }
-  const commentScope = typeof raw.commentScope === 'string' && COMMENT_SCOPE.test(raw.commentScope) ? raw.commentScope : null;
   return frameUrlAllowed(url, origin, ports)
-    ? { id, kind: 'frame', url, title, sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null, ...(commentScope ? { commentScope } : {}) } : null;
+    ? { id, kind: 'frame', url, title, sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null } : null;
 }

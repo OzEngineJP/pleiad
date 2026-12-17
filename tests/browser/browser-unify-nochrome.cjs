@@ -69,17 +69,19 @@ async page => {
       const bundle = { hash:'a'.repeat(64), entry:'index.html', htmlOnly:true, reason:'legacy' };
       const card = projectTool.present({ kind:'visualization', caption:'グラフ', content:'<p>グラフ</p>', bundle, path:'D:/work/chart.html' }, false); log.append(card);
       check(!card.querySelector('.visualize-widen'), 'no widen action on the visualization card');
+      // 「ページで開く」は共通のプレビュー（PC 版の窓。窓の橋が無いここでは同じプレビューのモーダル）。右の欄のページタブへは送らない
+      const asked = [];
+      document.addEventListener('pleiad-chat-preview', event => asked.push(event.detail));
+      const tabsBefore = state.calls.filter(([name]) => name === 'openTab').length;
       card.querySelector('.visualize-open').click(); await tick();
-      const openViz = state.calls.filter(([name]) => name === 'openTab').at(-1)?.[1];
-      check(openViz?.kind === 'file' && openViz.viz?.hash === bundle.hash && openViz.viz.entry === 'index.html'
-        && openViz.viz.title === 'グラフ' && openViz.path === 'D:/work/chart.html', 'open sends bundle, entry, title and source path to a page tab');
+      check(state.calls.filter(([name]) => name === 'openTab').length === tabsBefore, 'open does not send the visualization to a page tab');
+      check(asked.length === 1 && asked[0].what === 'visual' && asked[0].bundle?.hash === bundle.hash && asked[0].caption === 'グラフ',
+        'without a preview window, open asks the common preview (modal) with the saved bundle');
       check(card.textContent.includes('関連ファイル'), 'HTML-only bundle notice');
       check(!card.querySelector('.visualize-open-browser'), 'one expand action on unified card');
       state.connected = false;
       preview.close(); card.querySelector('.visualize-open').click(); await tick();
-      if (matchMedia('(max-width:760px)').matches) {
-        check(preview.panelOpen('visualization') && document.querySelector('.visualize-fill').src.includes(':8125/viz/'), 'phone opens isolated visualization into full-screen panel');
-      } else check(preview.panelOpen('visualization'), 'no-Chrome opens the visualization panel');
+      check(asked.length === 2 && !preview.panelOpen('visualization'), 'without Chrome it is the same preview, not the visualization panel');
       const beforePending = state.calls.filter(([name]) => name === 'openTab').length;
       preview.close(); state.pendingResolve = true;
       link.click(); await tick(); state.sessionId = 'other'; preview.sessionChanged('other');

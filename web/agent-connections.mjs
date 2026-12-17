@@ -268,7 +268,7 @@ export function createAgentAuthentication(dependencies) {
       login: () => authLogin(b, { fromRow: true }),
       cancel: () => historyActions.cancelLogin(ev.backend).catch(() => {}),
       resend: ({ auto }) => resendFailedTurn({ sessionId: ev.sessionId, messageId: ev.messageId, node, auto, pristine, auth, agent }),
-      reissue: () => auth.mode === 'token' ? dependencies.claudeAccounts.open({ usageLogin: auth.accountId }) : dependencies.agentAccounts.open(ev.backend),
+      reissue: () => auth.mode === 'token' || auth.mode === 'connectorsLogin' ? dependencies.claudeAccounts.open({ usageLogin: auth.accountId }) : dependencies.agentAccounts.open(ev.backend),
       project: historyBodies.auth(node),
     });
     if (elsewhere) return;
@@ -368,7 +368,10 @@ export function createAgentAuthentication(dependencies) {
       // ほかの窓・設定からのログイン。期限切れのまま待っている失敗の行を［もう一度送る］にする
       if (ev.phase === "done") authRowsSignedIn(ev.backend);
     }
-    refreshAuth().catch(() => {});
+    refreshAuth().catch(() => {}).finally(() => {
+      // CLI のログインが済んだ: チャンネルのスレッドの「ログインし直す」の待ちも解く（web/channels/thread.mjs の connChanged）
+      if (ev.phase === "done") { try { dependencies.channelsUi.connChanged(); } catch { /* 画面がまだ無いとき */ } }
+    });
   }
 
   // ---------------------------------------------------------------- 入力欄の combo
@@ -483,7 +486,7 @@ export function createConnectionChoices(dependencies) {
   function accountList(bid) {
     const kind = capsOf(bid).accounts;
     if (kind === 'token') return claudeAccounts.list().map((a) => ({
-      id: a.id, name: a.name, ready: Boolean(a.usageLogin), connectors: a.connectors ?? null,
+      id: a.id, name: a.name, ready: Boolean(a.usageLogin), expired: Boolean(a.usageExpired), connectors: a.connectors ?? null,
     }));
     if (kind === 'agent') return agentAccounts.list(bid).map((a) => ({ id: a.id, name: a.name, ready: Boolean(a.hasCredential) }));
     return [];
