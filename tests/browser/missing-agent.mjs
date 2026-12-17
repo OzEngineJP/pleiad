@@ -493,7 +493,7 @@ try {
         refetch: text({ ...base, sdk: { ready: false, fetching: { received: 1000, total: 4000 }, version: '0.3.288' } }),
       };
     });
-    check(/ログインの有効期限が切れています/.test(rows.expired.text) && rows.expired.ops.includes('ログインし直す'), '期限切れの行: 文言と［ログインし直す］', rows.expired);
+    check(/ログインが切れています/.test(rows.expired.text) && rows.expired.ops.includes('ログインし直す'), '期限切れの行: 文言と［ログインし直す］', rows.expired);
     check(/ホストの PC でログイン/.test(rows.remote.text) && rows.remote.ops.length === 0, 'リモートの窓の行: 「ホストの PC でログイン」で操作が無い', rows.remote);
     check(/取得しています/.test(rows.refetch.text), 'SDK を取り直している間の行: 「取得しています」', rows.refetch);
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
