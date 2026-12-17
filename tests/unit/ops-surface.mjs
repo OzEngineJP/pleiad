@@ -234,6 +234,7 @@ export default async function (t) {
       authStatus: async () => ({ backend: 'x', status: { supported: true, installed: true, loggedIn: true, account: EMAIL, detail: 'ChatGPT / plus', path: MARKER, ...secret } }),
     },
     statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }], renames: async () => [{ from: 'a', to: 'b', at: '2026-01-01T00:00:00.000Z', by: 'human' }] },
+    plus: { cloudStoppedRead: async () => ({ state: 'running', ...secret }) },
     voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, ttsChars: 0 }, active: 0 }) },
     call: { actor: () => ({}), v2: { run: id => callsV2.responses[id] }, connectionId: 'conn-1',
       records: {
@@ -410,7 +411,7 @@ export default async function (t) {
     'bots.get': [{ botId: 'b_1' }], 'brain.view': [{ botId: 'b_1' }], 'brain.wakeList': [{ botId: 'b_1' }],
     'routines.get': [{ routineId: 'r_000000000aaaaaa' }],
     'call.pagesPolicy': [{ channelId: 'c_000000000aaaaaa' }], 'callPages.info': [{ callIds: ['call-1'] }],
-    'sessions.childHosts': [{ sessionId: 's1' }],
+    'sessions.childHosts': [{ sessionId: 's1' }], 'plus.cloudStoppedRead': [{ kind: 'lists' }],
     'sessions.messageBody': [{ sessionId: 's1', messageId: 'm1' }],
     'workspace.listWorkspaces': [{ sessionId: 's1' }],
     'workspace.get': [{ sessionId: 's1', action: { operation: 'listPages' } }],
@@ -430,6 +431,12 @@ export default async function (t) {
       t.ok(`T6 ${op.id}${args.key ? `（${args.key}）` : ''}: 返りに秘密の目印が出ない${raw ? '（画面向きの形は id・場所を含む。秘密の名前の欄だけ伏せる）' : ''}`,
         r.ok && (raw ? !JSON.stringify(r.result).replace(new RegExp(`"(claudeAccount|compatEndpoint|path)":"${MARKER}"`, 'g'), '').replace(`"text":"${MARKER}"`, '').includes(MARKER) : !JSON.stringify(r.result).includes(MARKER)), r.ok ? '' : r.error);
     }
+  }
+  // 止まったクラウドの読み取りの中継は、読むだけの操作として登録されている。core/server.mjs は read で riskOf の無い命令を
+  // 更新の待ち（updateGate の blocking）に数えない。ui-internal のままだと、これを繰り返し呼ぶ間、更新・再起動が断られる
+  {
+    const stoppedRead = registry.getLegacy('plusCloudStoppedRead');
+    t.ok('plusCloudStoppedRead: 読むだけの操作（risk read・riskOf なし）。更新・再起動をふさがない', stoppedRead?.id === 'plus.cloudStoppedRead' && stoppedRead.risk === 'read' && !stoppedRead.riskOf, JSON.stringify(stoppedRead && { id: stoppedRead.id, risk: stoppedRead.risk }));
   }
   // 画面（人）に全量の形を返す操作（uiHandler）は、AI・CLI の形（上限のある形）でも秘密の目印・メールアドレスを返さない
   const agent = { by: 'agent', via: 'mcp', sessionId: 's1' };

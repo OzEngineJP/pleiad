@@ -4,7 +4,7 @@ import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
 import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus, mountPanelHandoff } from '../../generated/react.mjs';
 import { notify } from '../../file-actions.mjs';
-import { chatRefOf, commentEntryOf, findChatItem, imageOf, inReplyOf } from '../../chat-ref.mjs';
+import { chatRefOf, commentEntryOf, findChatItem, inReplyOf } from '../../chat-ref.mjs';
 import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
 import { fileDownloadUrl } from '../../file-reference.mjs';
@@ -184,9 +184,10 @@ export function createConversationPanels(dependencies) {
    * ホバーの 💬 などが 'pleiad-chat-preview' で頼む（web/ui/history/PresentCard.tsx・CodeCopy.tsx・MermaidDiagram.tsx）。
    * what は image・code・mermaid・doc・html・visual（web/chat-ref.mjs）、tool は開いたときに選ぶ道具（コメントの入口は 'comment'）
    */
-  function openChatItem({ what, text = '', content, bundle, caption, tool }, origin) {
+  function openChatItem({ what, text = '', content, bundle, caption, tool, image }, origin) {
     if (what === 'image') {
-      const img = imageOf(origin);
+      // 提示のカードの 💬 は画像の参照を載せる。画像そのものから頼まれたときは origin が画像
+      const img = image ?? (origin?.tagName === 'IMG' ? origin : null);
       if (img) openLightbox(img.src, img.alt, img.dataset.filePath, img, null, { tool });
       return;
     }
@@ -510,11 +511,11 @@ export function createConversationPanels(dependencies) {
     document.addEventListener('pleiad-chat-preview', (event) => {
       if (event.detail && event.target instanceof Element) openChatItem(event.detail, event.target);
     });
-    // コメントの束の行から、パスの無いものを開き直す: 元の要素の 💬 を押す。画像は画像そのものから、コメントの道具を選んで開く
+    // コメントの束の行から、パスの無いものを開き直す: 元の要素（カード・コードの塊・図）が載せた入口（setCommentEntry）で開く。入口の無い画像は、画像そのものから、コメントの道具を選んで開く
     document.addEventListener('pleiad-chat-reopen', (event) => {
       const item = findChatItem(event.detail?.id);
-      const entry = commentEntryOf(item);
-      if (entry) entry.click();
+      const open = commentEntryOf(item);
+      if (open) open();
       else item?.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { what: 'image', tool: 'comment' } }));
     });
   }

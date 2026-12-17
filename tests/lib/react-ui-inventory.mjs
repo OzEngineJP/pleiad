@@ -7,6 +7,7 @@ const domMembers = new Set([
   'createElement', 'createElementNS', 'createTextNode', 'createDocumentFragment',
   'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'replaceChildren',
   'querySelector', 'querySelectorAll', 'getElementById', 'getElementsByClassName', 'getElementsByTagName',
+  'createTreeWalker', 'createNodeIterator',
 ]);
 const domHelpers = new Set(['el', 'svgEl', 'icon', 'moreButton']);
 const nativeImplementations = {
