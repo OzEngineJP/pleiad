@@ -331,11 +331,17 @@ export function createPagesStore(base: WorkspaceClient) {
     entry.page = page;
     try {
       await page.ready;
-      // Edits made before the copy was ready went out as operations: let them finish, then take what they saved
-      while (current() && queues.has(id) && running.has(id)) await new Promise(resolve => setTimeout(resolve, 50));
-      if (!current()) return;
-      await page.refresh();
-      if (!current()) return;
+      // Edits made before the copy was ready went out as operations: let them finish, then take what they saved.
+      // An edit can still go out while the copy refreshes, and the refresh may have read the page before that edit was saved:
+      // take the copy only when no operation is in flight and the refresh saw every operation that finished while it ran.
+      for (;;) {
+        while (current() && queues.has(id) && running.has(id)) await new Promise(resolve => setTimeout(resolve, 50));
+        if (!current()) return;
+        const revision = store.getState().docs[id]?.revision;
+        await page.refresh();
+        if (!current()) return;
+        if (!(queues.has(id) && running.has(id)) && store.getState().docs[id]?.revision === revision) break;
+      }
       entry.ready = true;
       const access = page.access();
       // Blocks without an id are named by their place ("legacy-<n>"), which moves as others edit: give them ids first
@@ -695,7 +701,8 @@ export function createPagesStore(base: WorkspaceClient) {
     const reopen: string[] = [];
     for (const pageId of deletion.pageIds) {
       const entry = lives.get(pageId);
-      if (!entry?.page || entry.page.status().status !== 'blocked') continue;
+      // 消した時に Plus が切った接続は、止まったと画面に届く前のこともある。戻したら古い複製は状態によらず捨てる
+      if (!entry?.page) continue;
       clearTimeout(entry.commentTimer);
       entry.commentTimer = undefined;
       const page = entry.page;
