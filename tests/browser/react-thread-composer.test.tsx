@@ -891,6 +891,28 @@ test('thread: comments alone can be sent, and stay when sending fails', async ()
   }
 });
 
+test('thread: after destroy the tray root is unmounted and no longer repaints when comments change', async () => {
+  const scope = 'thread:c1/p1';
+  commentsClear(scope);
+  try {
+    const m = mountThreadComposer({
+      commentScope: () => scope,
+      hostExtra: { mountCommentTray: mountTray, previewComments },
+    });
+    const tray = document.getElementById('thCommentTray')!;
+    commentAdd(scope, comment({ id: 'c-live', text: '生きている間の指摘' }));
+    await vi.waitFor(() => expect(tray.textContent).toContain('生きている間の指摘'));
+    m.composer.destroy();
+    // 畳んだ後に残った束が描き直しを予約し続けると、試験の環境を片付けた後に React の scheduler が動いて落ちる
+    expect(tray.textContent).toBe('');
+    commentAdd(scope, comment({ id: 'c-after', text: '畳んだ後の指摘' }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(tray.textContent).toBe('');
+  } finally {
+    commentsClear(scope);
+  }
+});
+
 test('thread: without a comment scope (feed) no tray is mounted and no comment is appended', async () => {
   const mount = vi.fn();
   const m = mountThreadComposer({ hostExtra: { mountCommentTray: mount, previewComments } });

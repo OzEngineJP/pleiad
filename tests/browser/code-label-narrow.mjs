@@ -35,7 +35,7 @@ const measure = (page, root) => page.evaluate((root) => [...document.querySelect
   const code = pre.querySelector('code');
   const hit = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
   // 💬（.code-comment）はメインの会話（#thread）の返事だけで見える。見えない（display:none）ものは数えない
-  const parts = [...block.querySelectorAll('.code-lang, .code-copy')].filter((n) => n.getClientRects().length > 0).map((n) => n.getBoundingClientRect());
+  const parts = [...block.querySelectorAll('.code-lang, .code-copy, .code-comment')].filter((n) => n.getClientRects().length > 0).map((n) => n.getBoundingClientRect());
   const range = document.createRange();
   const overlaps = () => {
     const window_ = pre.getBoundingClientRect();

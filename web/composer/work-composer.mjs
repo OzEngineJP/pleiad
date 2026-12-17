@@ -601,6 +601,7 @@ export function createWorkComposer(h) {
       const saved = saveDraft();
       childId = null;
       commentTray?.sync();
+      commentTray?.destroy?.();
       unwatchComments?.();
       clearTimeout(noteTimer);
       document.removeEventListener('pointerdown', outsideMeter);

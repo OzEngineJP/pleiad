@@ -592,7 +592,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
           <div className="workspace-db-heading">
             {title === undefined ? <LoadState error={page.error} retry={page.retry} /> :
               <PageTitleField heading={display === 'full' ? 'h1' : 'h2'} value={title}
-                autoFocus={focusTitle || heading?.autoFocus} onBlur={heading?.onBlur} label={t('workspacePages.database.name')}
+                autoFocus={focusTitle || heading?.autoFocus} undoPage={Boolean(focusTitle)} onBlur={heading?.onBlur} label={t('workspacePages.database.name')}
                 placeholder={databaseTitle('')} readOnly={client.readOnly}
                 onCommit={async title => {
                   setFailure('');

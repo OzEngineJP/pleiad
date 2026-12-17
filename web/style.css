@@ -1111,9 +1111,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .code-actions{position:absolute;top:var(--sp-1);right:6px;z-index:1;display:flex;justify-content:flex-end;align-items:center;gap:var(--sp-1);padding:0}
 .code-lang{font-size:var(--fs-xs);letter-spacing:.06em;color:var(--ink-weak);background:var(--surface-2);border-radius:var(--r-s);padding:0 var(--sp-1);pointer-events:none}
 .code-actions md-code-copy:not([hidden]){display:contents}
-.code-copy{padding:var(--sp-1);opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
-.code-block:hover .code-copy,.code-block:focus-within .code-copy{opacity:1}
-@media (hover:none){.code-copy{opacity:1}}
+.code-copy,.code-comment{padding:var(--sp-1);opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
+.code-block:hover :is(.code-copy,.code-comment),.code-block:focus-within :is(.code-copy,.code-comment){opacity:1}
+@media (hover:none){.code-copy,.code-comment{opacity:1}}
 /* 狭い幅・タッチ: 札はコードの上の段に置く（重ねると、横へ流れる長い行が札の下を通って読めない）。
    段の高さは写すのボタン（24px）。書きかけでボタンがまだ無いときも取っておく。図の表示（.md-mermaid-ready）は自分の段を持つ */
 @media (max-width:700px), (pointer:coarse){
@@ -1125,7 +1125,7 @@ md-mermaid{display:block;margin:0 0 .9em}
 md-mermaid>.code-block{margin:0}
 .md-mermaid-ready .code-actions{position:static;justify-content:flex-end;padding:var(--sp-1) var(--sp-2)}
 .md-mermaid-ready .code-lang{margin-right:auto;background:transparent}
-.md-mermaid-ready .code-copy{opacity:1}
+.md-mermaid-ready :is(.code-copy,.code-comment){opacity:1}
 .md-mermaid-ready pre{padding:var(--sp-3);background:var(--surface-2)}
 .md-mermaid-switch{padding:var(--sp-1) var(--sp-2);gap:var(--sp-1);font-size:var(--fs-ui);color:var(--ink)}
 .md-mermaid-switch .i{width:16px;height:16px}
