@@ -77,4 +77,21 @@ export default async function (t) {
     JSON.stringify(multilineBack));
   const trickyHtml = userBodyHtml(trickyJa).html;
   t.ok("「）: 」入りのひとことはカードの行にそのまま出る", trickyHtml.includes('<span class="pv-tx">左（上）: ここを直す</span>') && trickyHtml.includes('<span class="pv-wh">左上</span>'), trickyHtml);
+
+  // ---- パスの無いもの（会話の中の画像・図・コード）は、どの発言の何番目かで指す
+  const chatImage = { id: "p", file: "chat:2026-12-17T05:05:00.000Z:image:1", path: "", name: "画像", fileKind: "image", view: "render", kind: "area", x: 0.05, y: 0.05, w: 0.2, h: 0.1, text: "ここを直す", ref: { time: "14:05", what: "image", n: 1 } };
+  const chatMermaid = { id: "q", file: "chat:2026-12-17T05:05:00.000Z:mermaid:1", path: "", name: "図", fileKind: "text", view: "render", kind: "lines", x: 0, y: 0, w: 1, h: 0.1, l1: 6, l2: 6, lines: 12, clip: "A --> B", text: "矢印が逆", ref: { time: "14:05", what: "mermaid", n: 1 } };
+  const chatJa = commentMessage("直して", [chatImage, chatMermaid], "ja");
+  const chatJaLines = chatJa.split("\n");
+  t.ok("パスの無い画像は「14:05 の回答の画像 1」で指す", chatJaLines[3].startsWith("- コメント 1（14:05 の回答の画像 1・画像の範囲・左上"), chatJaLines[3]);
+  t.ok("パスの無い行のコメントは「ソースの N 行目」と書く", chatJaLines[4].startsWith("- コメント 2（14:05 の回答の図 1（Mermaid）・ソースの 6 行目「A --> B」）"), chatJaLines[4]);
+  t.ok("パスの無いものも読み戻せる（指し方がパスの代わりに戻る）",
+    JSON.stringify(parseCommentBlock(chatJa).comments.map(c => [c.path, c.where, c.text])) === JSON.stringify([["14:05 の回答の画像 1", "左上", "ここを直す"], ["14:05 の回答の図 1（Mermaid）", "6 行", "矢印が逆"]]),
+    JSON.stringify(parseCommentBlock(chatJa).comments));
+  const chatEn = commentMessage("fix", [chatImage, chatMermaid], "en");
+  t.ok("英語でも指し方と source lines を書き、読み戻せる", chatEn.includes("image 1 in the 14:05 reply") && chatEn.includes("diagram 1 (Mermaid) in the 14:05 reply · source line 6") &&
+    parseCommentBlock(chatEn).comments.length === 2, chatEn);
+  const chatHtml = userBodyHtml(chatJa).html;
+  t.ok("送った発言のカードは、パスの無いものを指し方の名前で出す（ファイルリンクにしない）",
+    chatHtml.includes("<span>14:05 の回答の画像 1</span>") && !chatHtml.includes('data-file-path="14:05'), chatHtml);
 }

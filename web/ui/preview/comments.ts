@@ -3,12 +3,16 @@
 // 右パネルのページ（iframe）と本体の画面（モーダル・入力欄の上）は別の文書なので、ink.ts と同じく BroadcastChannel で写し合う。
 import type { PvKind } from './kinds';
 
+/** 会話の中のパスの無いものの指し方。time はその発言の時刻（HH:MM）、n は同じ種類の中の何番目か（1 から） */
+export type ChatRef = { time: string; what: 'image' | 'mermaid' | 'visual' | 'doc' | 'code' | 'html'; n: number };
 export type CommentKind = 'point' | 'area' | 'lines';
 export type PvComment = {
   id: string;
   /** Preview の file.id（ふつうはパス） */
   file: string;
   path: string;
+  /** パスの無いもの（会話の中の画像・図）の指し方: どの発言（時刻）の何番目か。AI への文はパスの代わりに「14:05 の回答の画像 1（data:）」と書く */
+  ref?: ChatRef;
   name: string;
   fileKind: PvKind;
   view: string;

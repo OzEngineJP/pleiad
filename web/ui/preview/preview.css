@@ -89,8 +89,9 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 /* コード・ソース: 行は折り返さない（長い行は全体の表示で縮める） */
 .doc-code{width:max-content;min-width:min(680px,var(--pv-avail));padding:14px 0}
 .doc-code .source{overflow:visible;margin:0;padding:0;font:13px/22px var(--font-mono)}
-.doc-code .source-line{min-width:0}
-.doc-code .line-number{width:52px;padding-right:14px}
+.doc-code .source-line{display:flex;min-width:0;white-space:pre}
+.doc-code .source-line code{padding-right:20px}
+.doc-code .line-number{flex:none;width:52px;padding-right:14px}
 /* 表 */
 .doc-csv{width:max-content;min-width:min(480px,var(--pv-avail))}
 .doc-csv .table-scroll{overflow:visible;max-width:none}

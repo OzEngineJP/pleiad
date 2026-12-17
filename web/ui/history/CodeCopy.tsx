@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MountRoot } from '../entry';
 import { writeClipboard } from '../../code-copy.mjs';
+import { setCommentEntry } from '../../chat-ref.mjs';
 import { Button } from '../components/Button';
 import { CopyGlyph } from '../components/CopyGlyph';
+import { CommentGlyph } from './CommentGlyph';
 import { t } from './history-text';
 
 function CodeCopy({ host, quiet }: { host: HTMLElement; quiet: boolean }) {
@@ -37,11 +39,31 @@ function CodeCopy({ host, quiet }: { host: HTMLElement; quiet: boolean }) {
     timer.current = setTimeout(() => setResult(undefined), 1800);
   }
 
+  // コメントを付けながらモーダルのプレビューで開く（メインの会話の返事のコードだけ。出し分けは CSS の .code-comment）。
+  // 図（Mermaid）の中のコピーは、図の操作（MermaidDiagram）が同じ入口を持つので出さない
+  function comment(origin: HTMLElement) {
+    const code = host.parentElement?.nextElementSibling?.firstElementChild;
+    if (!code) return;
+    origin.dispatchEvent(new CustomEvent('pleiad-chat-preview', {
+      bubbles: true, detail: { what: 'code', text: code.textContent ?? '', tool: 'comment' },
+    }));
+  }
+
   const label = result === 'copied' ? t('timeline.code.copied')
     : result === 'selected' ? t('timeline.code.selected') : t('timeline.code.copy');
-  return <Button className="btn code-copy" aria-label={label} title={label} onClick={copy}>
-    <CopyGlyph className="i" copied={result === 'copied'} />
-  </Button>;
+  const mermaid = host.closest('md-mermaid') !== null;
+  // コメントの束から開き直すとき、💬 を探して押す代わりにここから頼む（web/chat-ref.mjs）
+  useEffect(() => {
+    const block = quiet || mermaid ? null : host.closest('.code-block');
+    return block ? setCommentEntry(block, () => comment(host)) : undefined;
+  }, [host, quiet, mermaid]);
+  return <>
+    {!quiet && !mermaid && <Button className="btn code-copy code-comment" aria-label={t('timeline.present.comment')} title={t('timeline.present.comment')}
+      onClick={click => comment(click.currentTarget)}><CommentGlyph /></Button>}
+    <Button className="btn code-copy" aria-label={label} title={label} onClick={copy}>
+      <CopyGlyph className="i" copied={result === 'copied'} />
+    </Button>
+  </>;
 }
 
 // Markdown is rendered to HTML first. Mount the action when its block enters the document.

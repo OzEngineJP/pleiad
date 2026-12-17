@@ -135,7 +135,7 @@ export function installMarkdownMermaid(t, mountMermaid) {
         }, {
           diagram: t('timeline.md.mermaid.diagram'), code: t('timeline.md.mermaid.code'),
           showDiagram: t('timeline.md.mermaid.showDiagram'), expand: t('timeline.md.mermaid.expand'),
-          close: t('timeline.md.mermaid.close'),
+          close: t('timeline.md.mermaid.close'), comment: t('timeline.present.comment'),
         });
       }
       this.#view.update(result, result.reason ? t(`timeline.md.mermaid.${result.reason}`) : '');

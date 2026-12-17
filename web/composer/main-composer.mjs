@@ -217,7 +217,9 @@ export function createMainComposer(ports) {
     const trayHost = ports.$('commentTray');
     const commentTray = trayHost ? ports.mountCommentTray(trayHost, {
       scope: () => ports.current ?? null,
-      open: (c) => ports.filePreview.open({ path: c.path, line: null }, null),
+      // パスの無いもの（会話の中の画像・図・コード）は、会話の中の元の要素から開き直す（web/ui/side-tools/conversation-panels.mjs）
+      open: (c) => c.path ? ports.filePreview.open({ path: c.path, line: null }, null)
+        : document.dispatchEvent(new CustomEvent('pleiad-chat-reopen', { detail: { id: c.file } })),
     }) : null;
     return { chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion, commentTray };
   }

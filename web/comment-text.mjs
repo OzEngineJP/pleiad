@@ -18,6 +18,8 @@ const WORDS = {
     sep: '・', // i18n-ignore: エージェントへ送る文
     lines: (l1, l2) => (l2 && l2 !== l1 ? `${l1}〜${l2} 行目` : `${l1} 行目`), // i18n-ignore: エージェントへ送る文
     linesShort: (l1, l2) => (l2 && l2 !== l1 ? `${l1}–${l2} 行` : `${l1} 行`), // i18n-ignore: 入力欄の上と履歴の短い位置（送る文と同じ言い方）
+    ref: (time, what, n) => `${time} の回答の${what === 'image' ? '画像' : what === 'mermaid' || what === 'visual' ? '図' : what === 'doc' ? '文書' : what === 'code' ? 'コード' : 'HTML'} ${n}${what === 'mermaid' ? '（Mermaid）' : what === 'visual' ? '（visualize）' : ''}`, // i18n-ignore: パスの無いものを指す言葉（どの発言の何番目か）
+    source: lines => `ソースの ${lines}`, // i18n-ignore: パスの無い図の行（ファイルが無いので「ソースの」と添える）
     time: (clock, t) => `${clock}（${t.toFixed(1)} 秒）`, // i18n-ignore: エージェントへ送る文
     page: p => `${p} ページ`, // i18n-ignore: エージェントへ送る文
     of: (kind, what) => `${kind}の${what}`, // i18n-ignore: エージェントへ送る文
@@ -38,6 +40,8 @@ const WORDS = {
     sep: ' · ',
     lines: (l1, l2) => (l2 && l2 !== l1 ? `lines ${l1}–${l2}` : `line ${l1}`),
     linesShort: (l1, l2) => (l2 && l2 !== l1 ? `L${l1}–${l2}` : `L${l1}`),
+    ref: (time, what, n) => `${what === 'image' ? 'image' : what === 'mermaid' || what === 'visual' ? 'diagram' : what === 'doc' ? 'document' : what === 'code' ? 'code block' : 'HTML'} ${n}${what === 'mermaid' ? ' (Mermaid)' : what === 'visual' ? ' (visualize)' : ''} in the ${time} reply`,
+    source: lines => `source ${lines}`,
     time: (clock, t) => `${clock} (${t.toFixed(1)} s)`,
     page: p => `page ${p}`,
     of: (kind, what) => `${what} on the ${kind}`,
@@ -46,6 +50,12 @@ const WORDS = {
     clip: '…',
   },
 };
+
+/** パスの無いもの（会話の中の画像・図）を指す言葉。ref は { time: '14:05', what, n }（comments.ts の ChatRef） */
+export const refLabel = (ref, locale) => words(locale).ref(ref.time, ref.what, ref.n);
+
+/** 読み戻した path が、refLabel の指し方（ファイルのパスではない）か。送った発言のカードでファイルリンクにしないために使う */
+export const isRefLabel = path => /^\d{1,2}:\d{2} の回答の\S+ \d+(?:（[^）]*）)?$/.test(path) || /^.+ \d+(?: \([^)]*\))? in the \d{1,2}:\d{2} reply$/.test(path); // i18n-ignore: 送る文の読み戻し（WORDS.ref と対）
 
 /** 位置の言葉の境目（割合）と、行のコメントに添える最初の行の長さ */
 const EDGE_LOW = 0.36;
@@ -85,8 +95,9 @@ export function whereShort(c, locale) {
 /** 長い位置（エージェントへ送る文）: パス・行と最初の行、またはパス・時刻かページ・種類の範囲か点・場所（割合） */
 export function whereLong(c, locale) {
   const w = words(locale);
-  const path = c.path || c.name;
-  if (isLineComment(c)) return path + w.sep + w.lines(c.l1, c.l2) + (c.clip ? (locale === 'en' ? ' ' : '') + w.quote(clip(c.clip, locale)) : '');
+  // パスの無いもの（会話の中の画像・図）は、どの発言の何番目かの言葉（ref）で指す
+  const path = c.path || (c.ref ? refLabel(c.ref, locale) : c.name);
+  if (isLineComment(c)) return path + w.sep + (c.path ? w.lines(c.l1, c.l2) : w.source(w.lines(c.l1, c.l2))) + (c.clip ? (locale === 'en' ? ' ' : '') + w.quote(clip(c.clip, locale)) : '');
   const at = c.fileKind === 'video' && Number.isFinite(c.t) ? w.time(clock(c.t), c.t) + w.sep
     : c.fileKind === 'pdf' && c.page ? w.page(c.page) + w.sep : '';
   const area = c.kind === 'area';
@@ -115,8 +126,8 @@ const ONLY = new Set([WORDS.ja.onlyComments, WORDS.en.onlyComments]);
 const NO_TEXT = new Set([WORDS.ja.noText, WORDS.en.noText]);
 const KIND_WORDS = [...new Set([...Object.values(WORDS.ja.kind), WORDS.ja.other])].join('|');
 const KIND_WORDS_EN = [...new Set([...Object.values(WORDS.en.kind), WORDS.en.other])].join('|');
-const LONG_LINES = /^(.*)・(\d+)(?:〜(\d+))? 行目(?:「.*」)?$/; // i18n-ignore: 送る文の読み戻し（WORDS.lines と対）
-const LONG_LINES_EN = /^(.*) · lines? (\d+)(?:–(\d+))?(?: ".*")?$/;
+const LONG_LINES = /^(.*)・(?:ソースの )?(\d+)(?:〜(\d+))? 行目(?:「.*」)?$/; // i18n-ignore: 送る文の読み戻し（WORDS.lines と対）
+const LONG_LINES_EN = /^(.*) · (?:source )?lines? (\d+)(?:–(\d+))?(?: ".*")?$/;
 // パスに・が入ることもあるので、時刻・ページの付いた形を先に試し、無い形はその後（任意の組にするとパスが時刻まで食べる）
 const longAt = (at, kinds, point) => new RegExp(`^(.*)${at}${point(kinds)}$`);
 // i18n-ignore: 送る文の読み戻し（whereLong と対）

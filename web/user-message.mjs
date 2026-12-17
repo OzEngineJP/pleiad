@@ -16,7 +16,7 @@ import { mountFold } from './fold.mjs';
 import { pendingImageHtml, hydrateFrames } from './attachment-frame.mjs';
 import { isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl } from './present-lazy.mjs';
 import { setHostHtml } from './md-decorations.mjs';
-import { parseCommentBlock } from './comment-text.mjs';
+import { isRefLabel, parseCommentBlock } from './comment-text.mjs';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
@@ -143,7 +143,7 @@ export function sentCommentsHtml(comments) {
   for (const c of comments) groups.set(c.path, [...(groups.get(c.path) ?? []), c]);
   const label = esc(t('preview.comment.sent'));
   return [...groups].map(([path, rows]) => {
-    const ref = path ? fileReference(path) : null;
+    const ref = path && !isRefLabel(path) ? fileReference(path) : null;
     const name = esc(path ? baseName(path) : label);
     const head = ref
       ? `<a class="md-link file-link" href="/local-file?path=${encodeURIComponent(ref.path)}" data-file-path="${esc(ref.path)}" title="${esc(path)}"><span>${name}</span></a>`

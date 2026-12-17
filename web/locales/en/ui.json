@@ -3537,6 +3537,7 @@
       "unknownSize": "Unknown size",
       "openPreview": "Open preview",
       "openPanel": "Open in the right panel",
+      "comment": "Open and comment",
       "openNamed": "Open {{name}}",
       "preview": "Preview",
       "copy": "Copy",

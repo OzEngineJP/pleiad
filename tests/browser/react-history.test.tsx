@@ -15,6 +15,7 @@ import { approvalApps, approvalHeading, lockWaitBox } from '../../web/computer-u
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { PresentContents } from '../../web/ui/history/PresentCard';
+import { chatRefOf, findChatItem } from '../../web/chat-ref.mjs';
 import { PRESENT_PRESS_BYTES, PRESENT_PRESS_PIXELS, pressReason } from '../../web/present-lazy.mjs';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
 import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
@@ -1453,6 +1454,30 @@ test('a small original is drawn in place with hover tools and opens the preview 
   }
 });
 
+test('the hover tools put the comment entry between open and panel, and it asks the chat to open the modal with the comment tool', async () => {
+  // メインの会話（#log）の返事の中だけに出る
+  const log = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'log' }));
+  const card = log.appendChild(document.createElement('figure'));
+  const event = { id: '00000000-0000-4000-8000-000000000051', kind: 'text', caption: 'Note', path: 'D:/work/note.md', content: '# Note\n\nbody',
+    file: { name: 'note.md', type: 'markdown', mime: 'text/markdown', size: 20, store: 'path' } };
+  const view = render(<PresentContents event={event} card={card} />);
+  // 会話の外（子の会話・スレッド）に差し込まれたカードには出さない
+  const outside = render(<PresentContents event={{ ...event, id: '00000000-0000-4000-8000-000000000052' }} card={document.createElement('figure')} />);
+  expect(within(outside.container).queryByRole('button', { name: t('timeline.present.comment') })).toBeNull();
+  outside.unmount();
+  const names = [...view.container.querySelectorAll('.present-hover-tools button')].map(button => button.getAttribute('aria-label'));
+  expect(names.slice(0, 3)).toEqual([t('timeline.present.openPreview'), t('timeline.present.comment'), t('timeline.present.openPanel')]);
+  expect(card.dataset.chatWhat).toBe('doc');
+  const seen: { what: string; text: string; tool: string }[] = [];
+  document.addEventListener('pleiad-chat-preview', (e) => seen.push((e as CustomEvent).detail), { once: true });
+  fireEvent.click(within(view.container.querySelector('.present-hover-tools') as HTMLElement).getByRole('button', { name: t('timeline.present.comment') }));
+  await waitFor(() => expect(seen).toHaveLength(1));
+  expect(seen[0]).toMatchObject({ what: 'doc', text: '# Note\n\nbody', tool: 'comment' });
+  // 入口は #log の返事の中だけに CSS で出す。ここでは押しても右パネル・今のプレビューは開かない
+  expect(document.querySelector('dialog.present-preview-dialog')).toBeNull();
+  log.remove();
+});
+
 // 「窓で開く」: PC 版では受け手（web/file-preview.mjs）がプレビューの窓で開き、モーダルは出さない。窓が開けなかったときだけモーダルへ戻す
 test('a present card with a path opens the preview window when one can open, and falls back to the dialog when not', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>Small page</p>')));
@@ -1528,6 +1553,35 @@ test('a record without file opens its lazy image, lazy text and plain small cont
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+// 「14:05 の回答の画像 1」の番号と開き直しは、本物の PresentCard の画像（.present-media の中）を数えられることが前提
+test('an image present card is counted as an image of its reply and found again from the comment id', () => {
+  const at = '2026-12-17T05:05:00.000Z';
+  const log = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'log' }));
+  const message = log.appendChild(Object.assign(document.createElement('div'), { className: 'm' }));
+  message.dataset.at = at;
+  message.innerHTML = '<p><img class="md-img" id="md" src="data:image/png;base64,AA"></p>';
+  const card = log.appendChild(document.createElement('figure'));
+  const second = log.appendChild(document.createElement('figure'));
+  const picture = (card: HTMLElement, id: string) => render(<PresentContents event={{ id, kind: 'image', caption: 'Photo', dataUri: 'data:image/png;base64,AAAA' }} card={card} />, { container: card });
+  const first = picture(card, '00000000-0000-4000-8000-000000000070');
+  const other = picture(second, '00000000-0000-4000-8000-000000000071');
+  const imageOf = (view: ReturnType<typeof render>) => view.container.querySelector('.present-media > img') as HTMLImageElement;
+  expect(imageOf(first)).toBeTruthy();
+  // 本文の画像 → 1 枚目の提示 → 2 枚目の提示 の順で数える
+  expect(chatRefOf(imageOf(first), 'image').id).toBe(`chat:${at}:image:2`);
+  expect(chatRefOf(imageOf(other), 'image').id).toBe(`chat:${at}:image:3`);
+  expect(findChatItem(`chat:${at}:image:1`)).toBe(document.getElementById('md'));
+  expect(findChatItem(`chat:${at}:image:2`)).toBe(imageOf(first));
+  expect(findChatItem(`chat:${at}:image:3`)).toBe(imageOf(other));
+  // パスのある画像は数えない（パスで指す）
+  const pathCard = log.appendChild(document.createElement('figure'));
+  const withPath = render(<PresentContents event={{ id: '00000000-0000-4000-8000-000000000072', kind: 'image', caption: 'File', path: 'D:/work/a.png', dataUri: 'data:image/png;base64,AAAA' }} card={pathCard} />, { container: pathCard });
+  expect(pathCard.querySelector('.present-media > img')?.getAttribute('data-file-path')).toBe('D:/work/a.png');
+  expect(findChatItem(`chat:${at}:image:4`)).toBeNull();
+  withPath.unmount();
+  log.remove();
 });
 
 test('a visualization over the press limit keeps its frame and tools instead of a button-only row', async () => {
