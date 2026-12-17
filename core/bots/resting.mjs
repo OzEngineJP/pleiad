@@ -43,8 +43,11 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
   let seq = 0;
   let stopped = false;
 
+  // 応急の直し（2026-12-17）: bot は使用量の上限で休まない。前に保存した休みと送信待ちは読まない（古い依頼を実行しない）。
+  // rest・setUntil は休みを設定せず null を返し、queue は積まない。休憩の仕組みそのものは後の直しで外す
+  const disabled = true;
   function load() {
-    if (!file) return;
+    if (!file || disabled) return;
     let raw;
     try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
       if (e?.code !== 'ENOENT') console.error('  resting: could not read', file, String(e?.message ?? e));
@@ -149,10 +152,11 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
 
   const self = {
     rest(bot, resetsAt) {
+      if (disabled) return null;
       if (!Number.isFinite(resetsAt) || resetsAt <= now()) return self.until(bot) ?? null;
       return set(bot, Math.min(resetsAt, self.until(bot) ?? resetsAt));
     },
-    setUntil(bot, ms) { return set(bot, ms); },
+    setUntil(bot, ms) { return disabled ? null : set(bot, ms); },
     until(bot) {
       const id = restKey(bot);
       const rec = id ? bots.get(id) : null;
@@ -200,6 +204,7 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
       if (found) return { ...found };
       const at = now();
       const item = { id: `rq_${at.toString(36)}_${++seq}`, botId, channelId, threadId, postId, at, ...extra };
+      if (disabled) return { ...item };
       waiting.push(item);
       if (waiting.length > KEEP_WAITING) waiting = waiting.slice(-KEEP_WAITING);
       save();
