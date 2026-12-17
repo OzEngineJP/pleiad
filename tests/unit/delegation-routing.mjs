@@ -645,6 +645,12 @@ export default async function (t) {
       && checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ checkedAt: NOW - 7 * DAY }), settings, now: NOW }).reason === 'usage_stale', JSON.stringify([staleFree, noWindowsFree]));
     const heldFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW, blocked: () => ({ reason: 'recently_limited', until: NOW + HOUR }) });
     t.ok('実際に上限で断られた枠（blocked）は、無料のモデルでも後回し（候補からは外さない）', heldFree.ok === true && heldFree.deferred === true && heldFree.held === true && heldFree.reason === 'recently_limited', JSON.stringify(heldFree));
+    const modelRejectedFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW, blocked: () => ({ reason: 'model_rejected', until: NOW + HOUR }) });
+    const loginExpiredFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW, blocked: () => ({ reason: 'login_expired' }) });
+    t.ok('上限の記録以外の理由（モデルの断り・ログイン切れ）で blocked された候補は後回しにせず外す',
+      modelRejectedFree.ok === false && modelRejectedFree.reason === 'model_rejected' && !modelRejectedFree.deferred
+      && loginExpiredFree.ok === false && loginExpiredFree.reason === 'login_expired' && !loginExpiredFree.deferred,
+      JSON.stringify([modelRejectedFree, loginExpiredFree]));
     const devinSettings = normalizeSettings({ tiers: { t1: ['devin:claude-opus-5-5-medium', 'devin:swe-2-1-medium'] } });
     const picked = routeAt('implement', 'low', devinUsage(), devinSettings);
     t.ok('同じ段に有料と無料があれば、後回しにならない無料のモデルが選ばれ、有料は quota_high で飛ばした行に残る', picked.ok && picked.routing.target.model === 'swe-2-1-medium'

@@ -71,7 +71,7 @@ export default async function (t) {
   // 子の会話のメタデータ（delegation.superseded など）。一覧は操作の一覧（sessions.list）で見る
   const sessionMeta = async id => (await c.cmd('invoke', { op: 'sessions.list', args: {} })).find(s => s.id === id);
   // 上の段でも別の 2 モデルを順に試し、断られた後の振り分けを確かめる。
-  const setTiers = async t1 => c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1, t2: ['antigravity:gemini-4-neon-high', 'antigravity:claude-opus-5-5-high'] } } });
+  const setTiers = async (t1, t2 = ['antigravity:gemini-4-neon-high', 'antigravity:claude-opus-5-5-high']) => c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1, t2 } } });
   try {
     // 使用量が取れて agy の候補が使えるようになるまで待つ（判定は 3 レベル同じ段なので送らない。fallback: same_level）
     let state;
@@ -170,7 +170,8 @@ export default async function (t) {
       JSON.stringify({ status: keepDone?.status, worktree: keepDone?.worktree, cwd: keepDone?.cwd, workspace: keepDone?.workspace, keepExists, statusWs: keepStatus.data?.workspace }));
 
     // ---- 仕事前のエラーで新しい子の会話へ任せ直しても（run.reroute）、同じ worktree を使い、終わったら前の子の会話の分も外して片付ける
-    await setTiers(['fake:fast', 'fake:smart']);
+    // 上限で断られた記録のある候補も送る今の振り分けでは、t2 の agy が残ると任せ直しが続くので、この節は fake の 2 候補だけで尽きさせる
+    await setTiers(['fake:fast', 'fake:smart'], []);
     const isoFail = await delegate(isoParent, { kind: 'trivial', task: 'fail', isolate: true });
     const wt2 = isoFail.data?.worktree;
     const isoFailRow = await settle(isoFail.data.taskId);
@@ -250,7 +251,8 @@ export default async function (t) {
     await setTiers(['antigravity:gemini-3.8-pro-high', 'fake:fast']);
 
     // ---- ツールの痕跡がある失敗は任せ直さない
-    await setTiers(['fake:fast', 'fake:smart']);
+    // 上限で断られた記録のある候補も送る今の振り分けでは、t2 の agy が残るとログイン切れの切り替え先になるので、この節は fake の 2 候補だけで尽きさせる
+    await setTiers(['fake:fast', 'fake:smart'], []);
     const afterTool = await delegate(sid, { kind: 'trivial', task: 'fail-auth tool' });
     const toolRow = await settle(afterTool.data.taskId);
     t.ok('ツールを動かしてから失敗した子は任せ直さない', toolRow?.status === 'failed' && toolRow.sessionId === afterTool.data.sessionId
@@ -313,7 +315,7 @@ export default async function (t) {
       && textHeld[0].reason === 'recently_limited' && Boolean(textHeld[0].resetsAt)
       && !((await c.cmd('providerUsage', { backend: 'antigravity' })).held ?? []).some(x => x.model == null), JSON.stringify(textHeld));
 
-    await setTiers(['antigravity:gemini-3.8-nano-high', 'antigravity:gemini-3.8-turbo-high']);
+    await setTiers(['antigravity:gemini-3.8-nano-high', 'antigravity:gemini-3.8-turbo-high'], []);
     const exhaustedLimit = await delegate(sid, { kind: 'trivial', task: 'limit-no-reply' });
     const limitStop = await settle(exhaustedLimit.data.taskId);
     t.ok('候補がすべて上限なら、同じ子で各候補を一度ずつ試して止まる',
@@ -364,7 +366,7 @@ export default async function (t) {
     t.ok('設定を保存すると断りの記録は消え、また先頭の候補から試す', forgot.data?.routing?.target?.model === 'rejected-a', forgot.text.slice(0, 300));
     await settle(forgot.data.taskId);
     // 候補が尽きたら、理由つきで失敗する
-    await setTiers(['fake:rejected-a', 'fake:rejected-b']);
+    await setTiers(['fake:rejected-a', 'fake:rejected-b'], []);
     const exhausted = await delegate(sid, { kind: 'trivial', task: 'echo:none' });
     const exhaustedRow = await settle(exhausted.data.taskId);
     t.ok('候補がすべて断られたら失敗し、理由（routing.exhausted）に断られた候補を載せる', exhaustedRow?.status === 'failed'

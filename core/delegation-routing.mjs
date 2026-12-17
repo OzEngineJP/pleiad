@@ -540,6 +540,8 @@ function fiveHour(windows, now) {
 }
 
 const SOFT_REASONS = new Set(['quota_high', 'pace_high', 'pace_unknown', 'usage_unknown', 'usage_stale']);
+/** 上限で断られた枠の記録（後回しにだけ使う）。ログイン切れ・モデルの断りなどほかの理由は候補から外す */
+const LIMIT_HELD = new Set(['recently_limited', 'retry_waiting']);
 const selectable = verdict => SOFT_REASONS.has(verdict.reason)
   ? { ...verdict, ok: true, deferred: true } : verdict;
 const maxUsage = (windows, now) => Math.max(...(windows ?? []).filter(w => w.minutes !== 300).map(w => usedNow(w, now)).filter(v => v != null), 0);
@@ -589,7 +591,8 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     if (entry?.available === false || (parsed.account && Array.isArray(entry?.accounts) && !row) || row?.runnable === false)
       return { ok: false, reason: 'unavailable', detail: entry?.available === false ? 'not_installed' : row ? 'no_token' : 'no_account', account, accountLabel, checkedAt };
     const held = blocked(parsed.backend, parsed.model, account);
-    if (held) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), account, accountLabel, checkedAt, windows: briefWindows };
+    if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), account, accountLabel, checkedAt, windows: briefWindows };
+    if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account, accountLabel, checkedAt };
     return { ok: true, account, accountLabel, checkedAt, windows: briefWindows };
   }
   // 互換の接続先の候補は公式の使用量を使わない。使用量をまだ一度も取っていない（取り置きが空）ときも接続先の状態で決める。
@@ -614,7 +617,8 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
   const windows = free ? [] : windowsFor(parsed.backend, modelForUsage, entry.windows);
   const briefWindows = windows.map(w => brief(w, usedNow(w, now)));
   const held = blocked(parsed.backend, parsed.model, entry.accountable ? '' : null);
-  if (held) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt, ...(free ? { free: true } : {}), windows: briefWindows };
+  if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt, ...(free ? { free: true } : {}), windows: briefWindows };
+  if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), account: entry.accountable ? '' : null, checkedAt };
   const check = free ? { ok: true } : selectable(staleReason ? { ok: false, reason: staleReason } : judgeWindows(windows, policy));
   // アカウントを持てるエージェントは、登録が無ければログイン中のアカウント（''）。持てないエージェントは null
   return { ...check, account: entry.accountable ? '' : null, checkedAt, ...(free ? { free: true } : {}),
@@ -641,7 +645,8 @@ function checkEndpoint(parsed, { endpoints, blocked }) {
   if (!row) return { ok: false, reason: 'unavailable', detail: 'no_endpoint', ...base };
   if (row.state === 'check_failed' || row.state === 'key_unreadable') return { ok: false, reason: 'unavailable', detail: row.state, ...base };
   const held = blocked(parsed.backend, parsed.model, endpointSlot(parsed.endpoint));
-  if (held) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), ...base };
+  if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), ...base };
+  if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), ...base };
   return { ok: true, ...base };
 }
 /** 互換の接続先の枠のアカウント（core/slot-limits.mjs の鍵。公式のアカウントの id と重ならない） */
@@ -655,9 +660,10 @@ function assessRow(backend, model, row, { modelForUsage, checkedAt, policy, sett
   const rowAt = Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt;
   const windows = free ? [] : windowsFor(backend, modelForUsage, row.windows);
   const held = blocked(backend, model, row.account);
-  if (held) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt: rowAt,
+  if (held && LIMIT_HELD.has(held.reason) && !held.exclude) return { ok: true, deferred: true, held: true, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt: rowAt,
     ...(free ? { free: true } : {}), maxUsed: free ? 0 : maxUsage(windows, now), weeklyRate: free ? 0 : weeklyPace(windows, now),
     windows: windows.map(w => brief(w, usedNow(w, now))) };
+  if (held) return { ok: false, reason: held.reason, ...(held.until ? { until: held.until } : {}), checkedAt: rowAt };
   if (free) return { ok: true, free: true, checkedAt: rowAt, maxUsed: 0, weeklyRate: 0, windows: [] };
   const verdict = judgeWindows(windows, policy);
   const rowStale = rowAt == null ? 'usage_unknown' : now - rowAt > STALE_MS ? 'usage_stale' : null;

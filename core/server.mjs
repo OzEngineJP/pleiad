@@ -11921,9 +11921,21 @@ agentTasks = await createAgentTasks({
     // 枠の口（a）は、互換の接続先の候補では endpoint:<id>（endpointSlot）。候補の id へ戻して試した枠を引く
     const slotCandidate = (b, m, a) => String(a ?? '').startsWith('endpoint:') ? candidateId(b, m, null, a.slice('endpoint:'.length)) : candidateId(b, m, a || null);
     const endpoints = await routingEndpoints([], settings);
+    // 同じターンで上限・ログイン切れで断られた枠（triedLimits）は、記録が後回し用になっても今回の再試行からは外す。
+    // 候補のモデルが省略（null）なら同じエージェント・アカウントのどれかに当てる
+    const triedTargets = continuing ? failed.triedLimits.filter(target => target?.backend) : [];
+    const triedSlot = (b, m, a) => triedTargets.some(target => target.backend === b && (m == null || (target.model ?? null) === m)
+      && (String(a ?? '').startsWith('endpoint:') ? target.endpoint === String(a).slice('endpoint:'.length) : (target.account ?? '') === (a ?? '')));
     for (;;) {
-      const blocked = continuing ? (b, m, a) => loginBlocked(b, a) ?? slotBlocked(b, m, a)
-        ?? (rejected[slotCandidate(b, m, a)] ? { reason: rejected[slotCandidate(b, m, a)] } : null) : slotBlocked;
+      const blocked = continuing ? (b, m, a) => {
+        const login = loginBlocked(b, a);
+        if (login) return login;
+        const held = slotBlocked(b, m, a);
+        const key = slotCandidate(b, m, a);
+        if (triedSlot(b, m, a)) return { reason: held?.reason ?? rejected[key] ?? 'recently_limited', ...(held?.until ? { until: held.until } : {}), exclude: true };
+        if (rejected[key]) return { reason: rejected[key], exclude: true };
+        return held;
+      } : slotBlocked;
       ({ ok, routing: next } = route({ kind: prev.kind, judged, settings, usage: routingUsage.snapshot(), now: Date.now(),
         rejected: continuing ? {} : rejected, blocked, endpoints }));
       if (!ok) {
