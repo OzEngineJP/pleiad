@@ -101,7 +101,7 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 /* HTML: ページ全体を 1 枚の紙にする（html-paper.ts）。枠の高さは橋が知らせる中身の高さ（枠の style）、橋の無いもの・窓に合わせて伸びる作りは面の大きさ。
    書き込みがある間は書いたときの紙の大きさ（--pv-paper-w・--pv-paper-h）。描く道具や手のひらの間は中を押さない */
 .doc-html{width:var(--pv-paper-w,min(900px,var(--pv-avail)))}
-.doc-html iframe{display:block;width:100%;height:var(--pv-paper-h,var(--pv-availh));background:var(--surface-paper)}
+.doc-html iframe{display:block;width:100%;height:var(--pv-paper-h,var(--pv-availh));border:0;background:var(--surface-paper)}
 .pv-stage:not([data-tool=select]) .doc-html iframe,.pv-stage.space .doc-html iframe{pointer-events:none}
 /* JSON の木（モック 02 kinds07）。開け閉めの印は行の左、閉じた入れ子は件数の札 */
 .doc-json{width:max-content;min-width:min(520px,var(--pv-avail));font-size:var(--fs-s);line-height:22px;color:var(--ink)}
