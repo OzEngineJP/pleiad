@@ -1072,7 +1072,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     const signature = silenceSignature(r);
     try {
       if (!(await ready(structuredClone(r)).catch(() => false)) && !(await steerable(structuredClone(r)).catch(() => false))) return;
-      if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || r.lastActivityAt !== activityAt
+      if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || backgroundOf(r) || r.lastActivityAt !== activityAt
         || !silenceFit(r) || silenceSuppressed(r)) return;
       const redeliver = r.silenceNoticeUndelivered === true;
       if (redeliver && r.silenceNotifiedAt !== activityAt) {
@@ -1085,7 +1085,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         try { await commit(r.taskId, row => { row.silenceNotifiedAt = activityAt; remember(row, 'noticedSilence', signature); delete row.silenceNoticeRetryAt; }, 'silence.notice'); }
         catch { return; }
       }
-      if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || r.lastActivityAt !== activityAt) return;
+      if (r.status !== 'running' || (r.host && !r.hostTelemetry) || waitingOf(r) || lockWaitingOf(r) || backgroundOf(r) || r.lastActivityAt !== activityAt) return;
       let taken = false;
       const accepted = () => { taken = true; silenceNotices.delete(r.taskId); };
       const outcome = await deliverSilence(structuredClone(r), Math.max(1, Math.floor((now() - activityAt) / 60000)), { accepted }).catch(() => 'error');
@@ -1228,12 +1228,13 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
               && commandElapsed(c, now()) >= commandMs && !commandNotices.has(c.noticeId))
               spawn(notifyCommand(r, c).catch(e => report({ event: 'unexpected', operation: 'command', taskId: r.taskId, code: e?.code ?? null })));
           }
-          const isWaiting = waitingOf(r) || lockWaitingOf(r);
+          // 承認待ち・ロック待ち・裏待ちは、どれも「子が黙っている」ことに数えない（待ちが終わったら数え直す）
+          const isWaiting = waitingOf(r) || lockWaitingOf(r) || Boolean(bg);
           if (isWaiting) {
             if (!silenceWaiting.has(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
             silenceWaiting.set(r.taskId, true);
           } else if (silenceWaiting.delete(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
-          if (silenceMs && !isWaiting && !bg && r.lastActivityAt != null && now() - r.lastActivityAt >= silenceMs
+          if (silenceMs && !isWaiting && r.lastActivityAt != null && now() - r.lastActivityAt >= silenceMs
             && !silenceNotices.has(r.taskId) && silenceFit(r) && !silenceSuppressed(r))
             spawn(notifySilence(r).catch(e => report({ event: 'unexpected', operation: 'silence', taskId: r.taskId, code: e?.code ?? null })));
           if (backgroundMs && bg && !backgroundNotices.has(r.taskId) && backgroundDue(r, bg))
@@ -1258,14 +1259,14 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       }
       if (r.status === 'running') {
         if (r.queue.length && !instructionSends.has(r.taskId) && !steerWaiting(r)) spawn(steerInstructions(r).catch(e => report({ event: 'unexpected', operation: 'steer', taskId: r.taskId, code: e?.code ?? null })));
-        // 承認待ちとロック待ちは、どちらも「子が黙っている」ことに数えない（待ちが終わったら数え直す）
-        const isWaiting = waitingOf(r) || lockWaiting(r.sessionId);
+        // 承認待ち・ロック待ち・裏待ちは、どれも「子が黙っている」ことに数えない（待ちが終わったら数え直す）
+        const isWaiting = waitingOf(r) || lockWaiting(r.sessionId) || Boolean(bg);
         if (isWaiting) {
           if (!silenceWaiting.has(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
           silenceWaiting.set(r.taskId, true);
         }
         else if (silenceWaiting.delete(r.taskId)) { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
-        if (silenceMs && !isWaiting && !bg && r.lastActivityAt != null && now() - r.lastActivityAt >= silenceMs
+        if (silenceMs && !isWaiting && r.lastActivityAt != null && now() - r.lastActivityAt >= silenceMs
           && !silenceNotices.has(r.taskId) && silenceFit(r) && !silenceSuppressed(r)) {
           spawn(notifySilence(r).catch(e => report({ event: 'unexpected', operation: 'silence', taskId: r.taskId, code: e?.code ?? null })));
         }
@@ -1764,6 +1765,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     /** 外から起きたターンが、走っている回に合流して走っているか（server の finishChild が、回の結果を確定する前に待つ） */
     joining(taskId) { return joiners.has(taskId); },
+    /** 走っている子の次のターンを待っている追加指示があるか（server の finishChild が、裏の作業や孫の終わりを待たずに次のターンへ進む判定） */
+    hasQueued(taskId) { return Boolean(records[taskId]?.queue?.length); },
     /**
      * 走っている回の結果を確定してよいか（server の finishChild が、子のターン・孫・裏の作業を待ち終えた時に呼ぶ）。
      * 合流したターンが残っていれば false（もう一度待つ）。true を返したら、この後に来た外からのターンは回が終わるのを待つ

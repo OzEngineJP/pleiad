@@ -2385,15 +2385,35 @@ const remoteTreeOf = deviceId => {
 };
 const remoteWaiting = row => REMOTE_ACTIVE.has(row.status) && Boolean(row.sessionId) && blockingWaits().some(w => w.payload.sessionId === row.sessionId);
 
+/**
+ * 子の main が返答を終えて裏の作業だけを待っているか（ネイティブの phase: waiting と、ターン終了後に残った pleiad_shell のジョブ）。
+ * ローカルの裏待ち通知（agentTasks.backgroundWaiting）とホストから端末へ送る telemetry（remoteTaskEvent）で同じ判定を使う
+ */
+function childBackgroundWaiting(sessionId) {
+  const execution = taskExecutions.get(sessionId);
+  if (!execution) return null;
+  const turn = runtime.turns.get(sessionId);
+  if (turn && turn.info.phase !== 'waiting') {
+    execution.shellWaitingSince = null;
+    return null;
+  }
+  const native = turn?.info.phase === 'waiting' ? (turn.info.background ?? []).map(waitingBackground) : [];
+  // pleiad_shell のジョブはターンが終わった後も残る。finishChild が結果を確定せずに待っている間だけ、ネイティブの裏の作業と同じ形で親へ見せる
+  const shell = shellBackground(sessionId).map(waitingBackground);
+  if (!turn && shell.length) execution.shellWaitingSince ??= Date.now();
+  else if (!shell.length) execution.shellWaitingSince = null;
+  const since = turn?.info.phase === 'waiting' ? execution.waitingSince : execution.shellWaitingSince;
+  const tasks = [...native, ...shell];
+  return since && tasks.length ? { since, tasks } : null;
+}
+
 /** 端末へ便りで知らせるタスクの形（task の便り。agent_tasks の行から、依頼文・振り分けの内訳を除いたもの） */
 function remoteTaskEvent(row) {
   const parsed = parseRemoteOwner(row.parentSessionId);
   const waiting = remoteWaiting(row);
   const telemetry = row.status === 'running' ? agentTasks?.remoteTelemetry(row.taskId) : null;
   const execution = taskExecutions.get(row.sessionId);
-  const turn = runtime.turns.get(row.sessionId);
-  const background = execution?.waitingSince && turn?.info.phase === 'waiting'
-    ? (turn.info.background ?? []).map(waitingBackground) : [];
+  const background = telemetry && row.sessionId ? childBackgroundWaiting(row.sessionId) : null;
   const attempts = row.routing?.attempts ?? [];
   const limitSwitches = row.routing?.limitSwitches ?? attempts.flatMap(attempt => attempt.continuedTo
     ? [{ ...attempt.continuedTo, ...(attempt.reason ? { reason: attempt.reason } : {}) }] : []);
@@ -2417,8 +2437,8 @@ function remoteTaskEvent(row) {
     routing: row.routing ? { kind: row.routing.kind ?? null, mode: row.routing.mode ?? null, backend: row.routing.target?.backend ?? null, model: row.routing.target?.model ?? null,
       ...(limitSwitches.length ? { limitSwitches } : {}) } : null,
     ...(telemetry ? { telemetry: { version: 1, ...telemetry, lockWaiting: computerLock.snapshot().some(s => s.sessionId === row.sessionId && s.state === 'waiting'),
-      background: background.length ? { since: execution.waitingSince, tasks: background.slice(0, 8),
-        reply: String(execution.streamed ?? '').slice(0, BACKGROUND_REPLY_MAX) } : null } } : {}),
+      background: background ? { since: background.since, tasks: background.tasks.slice(0, 8),
+        reply: String(execution?.streamed ?? '').slice(0, BACKGROUND_REPLY_MAX) } : null } } : {}),
   };
 }
 
@@ -3514,6 +3534,7 @@ const shellBridge = createShellBridge({
   onJobPlacement: (sessionId, job, held) => { if (held) void agentTasks?.shellJob(sessionId, job.jobId, { unheld: false }).catch(() => {}); },
   onJobEnd: (sessionId, job, tail) => {
     sessionCommands?.untrack(sessionId, job.jobId);
+    agentTasks?.activity(sessionId);
     shellJobsChanged(sessionId);
     const starter = shellJobActors.take(sessionId, job.jobId);   // 知らせを出さない終わりでも控えは消す
     if (job.kind !== 'start' || ['agent', 'session', 'turn'].includes(job.stoppedBy)) return;
@@ -3602,6 +3623,7 @@ function shellJobsChanged(sessionId) {
   broadcastRunning();
   completionNotices.changed(sessionId);
   notifyFree(sessionId);   // 別のジョブが終わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
+  if (taskExecutions.has(sessionId)) remoteTasksChanged(true);
 }
 /** bot のスレッドの会話が置き換えられていれば、知らせを届ける今の会話（supersededBy の鎖の末尾）。それ以外は渡された会話 */
 async function currentNoticeSession(sessionId) {
@@ -11495,11 +11517,14 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   // pleiad_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない
   const free = () => !sessionBusy(task.sessionId) && !agentTasks.joining(task.taskId) && !outbox.busySessions().includes(task.sessionId);
   const shellBusy = () => shellBridge.running(task.sessionId) || shellEndWaiting(task.sessionId);
+  // 返答を終えて裏の作業や孫だけを待っている間に追加の指示（pleiad_task_send）が積まれたら、裏の終わりを待たずに次のターンへ進む
+  const hasQueued = () => !signal.aborted && (execution.outcome ?? outcome) === 'ok' && agentTasks.hasQueued(task.taskId);
+  const backgroundPending = () => awaitedBackground(task.sessionId) || shellBusy() || childrenBusy();
   for (;;) {
-    while (!signal.aborted && (!free() || awaitedBackground(task.sessionId) || shellBusy() || childrenBusy())) await waitFree(task.sessionId, 250);
+    while (!signal.aborted && (!free() || (!hasQueued() && backgroundPending()))) await waitFree(task.sessionId, 250);
     if (signal.aborted) break;
     await new Promise(resolve => setImmediate(resolve));
-    if (!free() || shellBusy()) continue;
+    if (!free() || (!hasQueued() && backgroundPending())) continue;
     if (agentTasks.closeRun(task.taskId)) break;
   }
   // 履歴の読み出しが一時的な SQLite のエラーで失敗したら、間を空けて読み直す（core/history-retry.mjs）。
@@ -12101,6 +12126,7 @@ agentTasks = await createAgentTasks({
     // pending の行は userMessage.delivered/dropped（messageId 照合）で解決する
     emitGlobal({ type: 'taskInstruction', sessionId: r.sessionId, taskId: r.taskId, instructionId: instruction.id,
       messageId: `task-send-${instruction.id}`, text: instruction.text, at: instruction.at, pending: true });
+    notifyFree(r.sessionId);
   },
   // 受け付けた時点で直前に見えていたもの（発言の uuid・ツール呼び出し・人の発言・直前の指示）を錨として取る。
   // 出来事（marker）が無くなる読み直し後も、同じ位置へ戻せる手がかり（永続は instruction.anchor）
@@ -12232,19 +12258,7 @@ agentTasks = await createAgentTasks({
     return runTurn({ sessionId: owner, prompt, ...actorArgs(task.actor) }, () => {}, { internal: true, onAccepted: accepted });
   },
   // 子の main が返答を終えて裏の作業だけを待っている。止めずに、待っているものを依頼元へ見せる
-  backgroundWaiting: sessionId => {
-    const execution = taskExecutions.get(sessionId);
-    const turn = runtime.turns.get(sessionId);
-    if (!execution || (turn && turn.info.phase !== 'waiting')) return null;
-    const native = turn?.info.phase === 'waiting' ? (turn.info.background ?? []).map(waitingBackground) : [];
-    // pleiad_shell のジョブはターンが終わった後も残る。finishChild が結果を確定せずに待っている間だけ、ネイティブの裏の作業と同じ形で親へ見せる
-    const shell = shellBackground(sessionId).map(waitingBackground);
-    if (!turn && shell.length) execution.shellWaitingSince ??= Date.now();
-    else if (!shell.length) execution.shellWaitingSince = null;
-    const since = turn?.info.phase === 'waiting' ? execution.waitingSince : execution.shellWaitingSince;
-    const tasks = [...native, ...shell];
-    return since && tasks.length ? { since, tasks } : null;
-  },
+  backgroundWaiting: childBackgroundWaiting,
   deliverBackground: async (task, notice, { accepted } = {}) => {
     const owner = task.parentSessionId;
     if (isRemoteOwner(owner)) return 'ok';
@@ -14414,6 +14428,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
     // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
     if (computerLock.endTurn(turn.presentKey)) computerDriver?.turnEnded(turn.presentKey);
     notifyFree(turn.key);
+    if (delegated) remoteTasksChanged(true);
     syncRunningPoll();
     // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
     settleAll('turnEnded', turn.info.sessionId);
