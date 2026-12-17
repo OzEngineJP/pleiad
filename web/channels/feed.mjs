@@ -1390,8 +1390,11 @@ export function createFeed(host) {
       if (ev.threadId != null && ['channel', 'direct'].includes(S.channel?.kind)) reloadRows();
       if (ev.thread.statusId === ARCHIVE_STATUS) archived.add(ev.threadId);
       else archived.delete(ev.threadId);
-      // アーカイブへ移した・戻した: 流れから外す・流れへ戻す
-      if (ev.threadId != null && wasArchived !== isArchived(ev.threadId) && S.postsRead) void refreshArchive();
+      // アーカイブへ移した・戻した: 流れから外す・流れへ戻す。
+      // この窓でアーカイブすると S.threads の状態を先に書き換える（setLocalStatus）ので、移る前からアーカイブに見える。
+      // アーカイブなのに流れに残っている根の投稿も外す
+      const nowArchived = isArchived(ev.threadId);
+      if (ev.threadId != null && S.postsRead && (wasArchived !== nowArchived || (nowArchived && S.index.has(ev.threadId)))) void refreshArchive();
       if (ev.threadId == null) {
         const stick = nearBottom();
         if (S.posts.length) dmActivity();
