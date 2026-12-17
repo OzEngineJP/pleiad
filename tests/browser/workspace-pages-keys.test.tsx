@@ -139,7 +139,42 @@ test('Ctrl+Z while composing (IME) does not undo', async () => {
   expect(field.textContent).toBe('abcd');
 });
 
-test('Ctrl+L on the page screen copies the open page link with the same notice as the menu, wherever the focus is; not while composing', async () => {
+test('Ctrl+L outside the page body copies nothing (another field, a table cell); with the focus nowhere it copies; once the page is gone it does not', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const { container, store, unmount } = mount([paragraph('a', 'abc')]);
+  await store.openPage('p1');
+  await waitFor(() => fieldOf(container, 'a'));
+  const outside = (parent: HTMLElement) => parent.appendChild(document.createElement('input'));
+  // The channel composer and the right pane's comment field sit outside the page body
+  const composer = outside(document.body);
+  const pane = document.body.appendChild(document.createElement('aside'));
+  pane.className = 'wp-right-pane';
+  const comment = outside(pane);
+  // A database table's cell, also one embedded in the page body
+  const table = container.querySelector('.wp-editor')!.appendChild(document.createElement('div'));
+  table.className = 'workspace-db';
+  const cell = outside(table);
+  for (const field of [composer, comment, cell]) {
+    field.focus();
+    fireEvent.keyDown(field, { key: 'l', ctrlKey: true });
+  }
+  await act(async () => {});
+  expect(writeText).not.toHaveBeenCalled();
+  // Nothing focused: the key lands on document.body
+  (document.activeElement as HTMLElement).blur();
+  fireEvent.keyDown(document.body, { key: 'l', ctrlKey: true });
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+  // The page screen is left (the chat opens): the editor is gone and its key goes with it
+  unmount();
+  fireEvent.keyDown(document.body, { key: 'l', ctrlKey: true });
+  await act(async () => {});
+  expect(writeText).toHaveBeenCalledTimes(1);
+  composer.remove();
+  pane.remove();
+});
+
+test('Ctrl+L in the page body copies the open page link with the same notice as the menu; not while composing', async () => {
   const writeText = vi.fn(async () => {});
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const notify = vi.fn();

@@ -17,6 +17,52 @@ function pageBinding() {
   if (typeof globalThis.plyPage === 'function') return globalThis.plyPage;
 }
 export const hosted = () => parent !== window || Boolean(pageBinding());
+// コメントの道具を出すか。束（CommentTray）はメインの入力欄の会話にしか無いので、ホストが知らせるまでは出さない（単体で開いたタブでも出さない）
+let commentsAllowed = false;
+/** @type {Set<() => void>} */
+const commentWatchers = new Set();
+/** @param {() => void} listener */
+export function watchComments(listener) { commentWatchers.add(listener); return () => { commentWatchers.delete(listener); }; }
+export const previewComments = () => commentsAllowed;
+// ホストの pleiad:env は読み込みの直後に届くことがあるので、initializeEnv を待たずに受け取る
+// 読み込みの時に走るので、parent の無い所（Node の試験が import する）でも落ちないようにする
+if (typeof parent !== 'undefined' && parent !== window) {
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.origin !== location.origin) return;
+    const allowed = event.data?.type === 'pleiad:env' ? event.data.env?.comments : undefined;
+    if (typeof allowed !== 'boolean' || allowed === commentsAllowed) return;
+    commentsAllowed = allowed;
+    for (const listener of commentWatchers) listener();
+  });
+  // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む
+  parent.postMessage({ type:'pleiad:env-wanted' }, location.origin);
+}
+// プレビューの OS の窓の中で開かれているか。窓（web/ui/preview-window）が pleiad:preview-window で知らせる。
+// 同じ読み取り専用ページが右パネルと窓の両方の iframe に出るので、窓の側だけ共通のプレビューを where="modal" と win で描かせる。
+/** @type {{ max: boolean | null } | null} */
+let windowContext = null;
+/** @type {Set<() => void>} */
+const windowWatchers = new Set();
+/** @param {() => void} listener */
+export function watchWindow(listener) { windowWatchers.add(listener); return () => { windowWatchers.delete(listener); }; }
+export const previewWindow = () => windowContext;
+/** 窓へ頼む（窓が決める: タブを閉じる・右パネルへ入れる・最大化の切り替え）。窓の外では何もしない */
+export function sendWindowAction(/** @type {'toPanel' | 'max' | 'close'} */ action) {
+  if (parent !== window || !windowContext) return;
+  parent.postMessage({ type:'pleiad:preview-window-action', action }, location.origin);
+}
+if (typeof parent !== 'undefined' && parent !== window) {
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'pleiad:preview-window') return;
+    const max = event.data.window?.max;
+    const next = { max: typeof max === 'boolean' ? max : null };
+    if (windowContext && windowContext.max === next.max) return;
+    windowContext = next;
+    for (const listener of windowWatchers) listener();
+  });
+  // 窓の load の知らせより、このモジュールの読み込みが遅いことがあるので、聞けるようになってから状態を頼む
+  parent.postMessage({ type:'pleiad:preview-window-hello' }, location.origin);
+}
 export function followPageLink(event, href) {
   if (event.defaultPrevented || (event.button !== 0 && event.button !== 1) || parent === window) return;
   const url = new URL(href, location.href);
@@ -27,6 +73,14 @@ export function followPageLink(event, href) {
 }
 export const reportPageState = state => {
   if (parent !== window) parent.postMessage({ type:'pleiad:page-state', state }, location.origin);
+};
+
+/** 画面の中で表示（プレビュー/原文）を切り替えた: この文書の URL に ?view= を残し、親（タブ・アドレスバー）にも知らせる */
+export const reportPageView = view => {
+  const url = new URL(location.href);
+  if (view === 'source') url.searchParams.set('view', 'source'); else url.searchParams.delete('view');
+  history.replaceState(history.state, '', url);
+  if (parent !== window) parent.postMessage({ type:'pleiad:page-view', view }, location.origin);
 };
 
 /** @param {string} name @param {Record<string,string> | string[][]} [params] @param {AbortSignal} [signal] */
@@ -53,7 +107,7 @@ export async function loadContent(file, signal) {
 }
 // These are requests for the host's menu/confirmation, never write operations.
 export function request(type, detail = /** @type {Record<string, unknown>} */ ({})) {
-  if (!['file-menu', 'use-file', 'commit', 'use-text', 'worktree', 'jump', 'open-viz'].includes(type)) return;
+  if (!['file-menu', 'use-file', 'commit', 'use-text', 'worktree', 'jump', 'open-viz', 'mermaid'].includes(type)) return;
   const message = { ...detail, type, sessionId };
   const send = pageBinding();
   if (send) return send(JSON.stringify(message));

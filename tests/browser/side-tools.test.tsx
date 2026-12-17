@@ -62,7 +62,7 @@ test('computer captures advance by keyboard and replace a failed image', () => {
 });
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
-vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
+vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn(), renderMermaidSource: vi.fn() }));
 afterEach(cleanup);
 
 test('a provisional attachment retains its dimensions and retries within the same frame', () => {
@@ -282,6 +282,18 @@ test('a late page reply cannot write to another conversation', async () => {
   expect(restore).toHaveBeenCalledWith({ id: 'worktree' }, 'main', 'first');
   await expect(operations.worktrees.split({ sessionId: 'first', cwd: '/work' })).resolves.toEqual({ cwd: 'next' });
   expect(request).toHaveBeenLastCalledWith('worktreeSplit', { sessionId: 'first', cwd: '/work' });
+});
+
+test('a page asks the host to draw Mermaid, and gets unavailable when the host cannot', async () => {
+  const operations = createSideToolOperations({ request: vi.fn() });
+  const drawn = { svg: '<svg/>', width: 10, height: 10 };
+  const mermaid = vi.fn(async () => drawn);
+  const base = { operations, currentSession: () => 'first', knownSession: () => true, useFile: vi.fn(), useText: vi.fn(),
+    fileMenu: vi.fn(), openVisualization: vi.fn(), jump: vi.fn(), worktrees: operations.worktrees };
+  await expect(createPageRequestHandler({ ...base, mermaid })({ type: 'mermaid', source: 'graph TD; A-->B' }, { sessionId: 'first' }))
+    .resolves.toBe(drawn);
+  expect(mermaid).toHaveBeenCalledWith('graph TD; A-->B');
+  await expect(createPageRequestHandler(base)({ type: 'mermaid', source: 'graph' }, { sessionId: 'first' })).rejects.toThrow('unavailable');
 });
 
 test('the shared panel targets the selected child and releases its mount', async () => {
@@ -657,33 +669,40 @@ test('the worktree list shows the removal reason and retry action with the exist
   expect(retry).toHaveBeenCalledOnce();
 });
 
-test('the enlarged image exposes the existing file actions', async () => {
+test('the enlarged image opens in the shared preview with the file actions in its menu', async () => {
   const { showModal, close } = HTMLDialogElement.prototype;
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
-  const callbacks = { onClose: vi.fn(), copyPath: vi.fn(), openPreview: vi.fn(), reveal: vi.fn(), openDefault: vi.fn(), download: vi.fn() };
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const callbacks = { onClose: vi.fn(), openPreview: vi.fn(), reveal: vi.fn(), openDefault: vi.fn() };
+  const more = () => fireEvent.click(screen.getByRole('button', { name: 'preview.more' }));
   try {
-    const view = render(<ImageLightbox src="data:image/png;base64," caption="figure.png" path="/work/figure.png"
-      translate={key => key} defaultAppAllowed={async () => true} {...callbacks} />);
+    const view = render(<ImageLightbox src="data:image/png;base64," caption="figure.png" path="/work/figure.png" scope="s1"
+      defaultAppAllowed={async () => true} {...callbacks} />);
+    await act(async () => {});
     const dialog = screen.getByRole('dialog', { name: 'figure.png' });
-    expect(screen.getByRole('img', { name: 'figure.png' })).toBeTruthy();
-    const copy = screen.getByRole('button', { name: 'files.menu.copyPath' });
-    fireEvent.click(copy);
-    expect(callbacks.copyPath).toHaveBeenCalledWith(copy);
-    fireEvent.click(screen.getByRole('button', { name: 'files.menu.revealFile' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'files.menu.openDefault' }));
-    fireEvent.click(screen.getByRole('button', { name: 'files.menu.save' }));
-    fireEvent.click(screen.getByRole('button', { name: 'files.menu.openInPreview' }));
+    expect(within(dialog).getByRole('img', { name: 'figure.png' })).toBeTruthy();
+    more();
+    const items = screen.getAllByRole('menuitem').map(item => item.textContent ?? '');
+    for (const key of ['preview.menu.saveImage', 'preview.menu.copyFile', 'files.menu.copyPath']) {
+      expect(items.some(text => text.includes(key))).toBe(true);
+    }
+    fireEvent.click(screen.getByRole('menuitem', { name: 'files.menu.revealFile' }));
+    more();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'files.menu.openDefault' }));
     expect(callbacks.reveal).toHaveBeenCalledOnce();
     expect(callbacks.openDefault).toHaveBeenCalledOnce();
-    expect(callbacks.download).toHaveBeenCalledOnce();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'preview.win.panel' }));
     expect(callbacks.openPreview).toHaveBeenCalledOnce();
     expect(callbacks.onClose).toHaveBeenCalledOnce();
     fireEvent(dialog, new Event('cancel', { cancelable: true }));
     expect(callbacks.onClose).toHaveBeenCalledTimes(2);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'filePreview.close' }));
+    expect(callbacks.onClose).toHaveBeenCalledTimes(3);
     view.unmount();
   } finally {
     cleanup();
+    vi.unstubAllGlobals();
     HTMLDialogElement.prototype.showModal = showModal;
     HTMLDialogElement.prototype.close = close;
   }

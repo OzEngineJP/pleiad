@@ -1,0 +1,37 @@
+'use strict';
+// プレビューの窓（web/preview-window.html）の橋。窓の中の画面から main の窓の管理（preview-windows.cjs）へ話す。
+const { contextBridge, ipcRenderer } = require('electron');
+
+const on = (channel, listener) => { ipcRenderer.on(channel, (_, payload) => listener(payload)); };
+const send = (channel, payload) => ipcRenderer.send(channel, payload);
+
+contextBridge.exposeInMainWorld('previewWindow', {
+  // 画面 → main
+  ready: () => send('pleiad:preview-ready'),
+  rendered: () => send('pleiad:preview-rendered'),
+  strip: strip => send('pleiad:preview-strip', strip),
+  pane: rect => send('pleiad:preview-pane', rect),
+  active: id => send('pleiad:preview-active', id),
+  tabInfo: info => send('pleiad:preview-tab-info', info),
+  tabClosed: id => send('pleiad:preview-tab-closed', id),
+  pin: pinned => send('pleiad:preview-pin', pinned),
+  toPanel: id => send('pleiad:preview-to-panel', id),
+  close: () => send('pleiad:preview-close'),
+  maximize: () => send('pleiad:preview-maximize'),
+  drag: request => send('pleiad:preview-drag', request),
+  captured: reply => send('pleiad:preview-captured', reply),
+  page: message => send('pleiad:preview-page', message),
+  titleBar: colors => send('pleiad:preview-title-bar', colors),
+  chrome: message => send('pleiad:preview-chrome', message),   // AI のブラウザーのタブの頼み（主の画面が中継する）
+  // main → 画面
+  onAddTab: listener => on('pleiad:preview-add-tab', listener),
+  onRemoveTab: listener => on('pleiad:preview-remove-tab', listener),
+  onActivate: listener => on('pleiad:preview-activate', listener),
+  onReorder: listener => on('pleiad:preview-reorder', listener),
+  onHot: listener => on('pleiad:preview-hot', listener),
+  onPinned: listener => on('pleiad:preview-pinned', listener),
+  onMaximized: listener => on('pleiad:preview-maximized', listener),
+  onCapture: listener => on('pleiad:preview-capture', listener),
+  onPage: listener => on('pleiad:preview-page-reply', listener),
+  onChrome: listener => on('pleiad:preview-chrome', listener),
+});

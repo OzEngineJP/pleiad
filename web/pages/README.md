@@ -54,6 +54,7 @@ Chrome のページでは `window.plyPage(JSON.stringify(request))`、
 | `use-text` | `text` | 作成欄へ文を渡す |
 | `jump` | `event` | 会話の該当する発言を表示 |
 | `worktree` | `action,requestId,...` | 作業場所への書き込みの確認と実行 |
+| `mermaid` | `source,requestId` | Mermaid の原文を図にして `{svg,width,height}` か `{reason}` を返す（本体の iframe だけ。Chrome のタブは受けない） |
 
 作業場所の action は `keep`、`ask`、`unask`、`archive`、`restore`。
 詳細は順に `{id,kept}`、`{row}`、`{ask}`、`{row}`、`{row,ref}`。

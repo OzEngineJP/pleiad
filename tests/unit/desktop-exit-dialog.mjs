@@ -106,7 +106,7 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     './window-trust.cjs': { createWindowTrust: () => ({ register: () => {} }) },
     './call-window.cjs': { attachCallWindows() {} },
     './call-toast.cjs': createRequire(import.meta.url)('../../desktop/call-toast.cjs'),
-    './panel-window.cjs': { attachPanelWindow: () => ({ close() {}, reconnect() {} }) },
+    './preview-windows.cjs': { createPreviewWindows: () => ({ attach() {}, start() {}, mainFocused() {}, reconnect() {}, closeAll() {} }) },
     './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: async () => ({ state: 'done', attempts: 1 }) },
     './computer/service.cjs': { attachComputerService: () => ({}), withPerMonitorDpi: w => w },

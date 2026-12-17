@@ -718,6 +718,7 @@ const FONT_CODE = {
   'web/agent-row.css': ['.ar2-cmd code'],
   'web/context.css': ['.hk-cmd', '.hk-input.mono', '.mcp-field textarea'],
   'web/pages/pages.css': ['.file-preview-document code', '.source'],
+  'web/ui/preview/preview.css': ['.doc-code .source', '.doc-json .jtree', '.doc-diff'],
 };
 const normSel = s => s.replace(/\s+/g, ' ').replace(/\s*([,>+~])\s*/g, '$1').trim();
 const relativeFile = file => (path.isAbsolute(file) ? path.relative(ROOT, file) : file).replace(/\\/g, '/');

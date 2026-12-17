@@ -112,6 +112,12 @@ export default async function(t) {
     assert.equal(new URL(tab.url).searchParams.get('view'), null); assert.equal(tab.reload, 2);
     t.ok('HTML のプレビュー/原文は ?view= の張り直し（N3）', hasFileViews(tab) && true);
     t.ok('原文を出せるのは HTML と、md・csv などのファイルだけ', hasFileViews({ page:{ kind:'file', path:'D:/w/a.md' } }) && hasFileViews({ page:{ kind:'file', path:'D:/w/a.html' } }) && !hasFileViews({ page:{ kind:'file', path:'D:/w/a.png' } }) && !hasFileViews({ page:{ kind:'dir' } }));
+    // ページの中（プレビューの見出し）で切り替えたときは、張り直さずに ?view= と戻る/進むの記録だけを合わせる
+    tabs.viewSeen(tab, 'source');
+    assert.equal(new URL(tab.url).searchParams.get('view'), 'source'); assert.equal(tab.view, 'source'); assert.equal(tab.reload, 2);
+    tabs.viewSeen(tab, 'preview');
+    assert.equal(new URL(tab.url).searchParams.get('view'), null); assert.equal(tab.view, 'preview'); assert.equal(tab.reload, 2);
+    t.ok('ページの中で切り替えた原文/プレビューも ?view= に残す（復元・再読み込みで戻る）', true);
   }
 
   // ---- page:changed / page:moved ----

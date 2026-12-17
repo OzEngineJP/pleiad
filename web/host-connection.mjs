@@ -166,6 +166,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     let peer = null;          // plusHost.openConnection または desktop.create の返り値
     let disposers = [];
     let kind = 'own';
+    let approvalCode = null;  // PC の許可待ち（approval-waiting）の確認コード。待っていなければ null
 
     const emit = () => { for (const listener of [...listeners]) listener(state); };
     const set = (next, details = {}) => {
@@ -223,9 +224,13 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     } else if (plus) {
       kind = 'peer';
       peer = plus.openConnection(hostId, {
-        onState: ({ state: raw }) => {
+        onState: ({ state: raw, code }) => {
           protocolVersion = peer?.ready?.protocolVersion ?? protocolVersion;
-          set(classifyHostState('plus', raw));
+          // 確認コードは approval-waiting でだけ届く（8 分類では approval-required に畳まれ、状態は変わらない）。届いたら描き直す
+          const nextCode = raw === 'approval-waiting' ? code ?? '' : null;
+          const codeChanged = nextCode !== approvalCode;
+          approvalCode = nextCode;
+          set(classifyHostState('plus', raw), codeChanged ? { force: true } : {});
           if (state === HOST_READY && !capabilities && peer) loadCapabilities(rawRequest);
         },
       });
@@ -263,6 +268,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         return false;
       },
       get capabilities() { return capabilities; },
+      /** state が approval-required で、PC の許可を待っている間の確認コード（まだ頼んでいない・コードが無ければ null） */
+      get approvalCode() { return state === 'approval-required' ? approvalCode : null; },
+      /** state が no-access のときの元の理由（デスクトップの端末の線だけ。'reapprove' など）。無ければ null */
+      get reason() { return kind === 'desktop' && state === 'no-access' ? peer?.reason ?? null : null; },
       get protocolVersion() { return protocolVersion; },
       get ready() { return source()?.ready ?? null; },
       get generation() { return source()?.generation ?? 0; },
@@ -367,6 +376,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     /** すでに張ってある口の状態。一覧に並べただけのホストへ接続を張らない */
     hostStateIfOpen(hostId) {
       return entries.get(hostId)?.state;
+    },
+    /** すでに張ってある口の no-access の元の理由（'reapprove' など。無ければ undefined） */
+    hostReasonIfOpen(hostId) {
+      return entries.get(hostId)?.reason ?? undefined;
     },
     /** すでに張ってある口の能力（未取得なら null） */
     capabilitiesOf(hostId) {

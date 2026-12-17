@@ -122,6 +122,8 @@ export function createThread(host) {
   frame.append(log);
   // サブエージェントの入口（入力欄のすぐ上の右端。Chats の「バックグラウンド」と同じチップ。bot が委譲した子がいなければ出さない）。
   // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品）
+  /** このスレッドのコメントの束の scope（メインの会話・ほかのスレッドと混ざらない） */
+  const commentScope = () => (S.channelId && S.threadId ? `thread:${S.channelId}/${S.threadId}` : null);
   // 入力欄は Chats の会話と同じ部品（web/ui/channels/ChannelComposer.tsx）。宛先は本文の @ だけ
   // 「/」のスキル候補: 本文で @ した bot（居なければ受ける bot）の動く場所のスキル。場所は会話を持つ bot なら会話の作業場所（web/channels/feed-skills.mjs）
   const threadSkills = createFeedSkills({
@@ -167,6 +169,7 @@ export function createThread(host) {
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.channelId, threadId: S.threadId, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     replyTo: () => answerTarget,
+    commentScope,
     onSend: (draft) => send(draft),
     onStop: (mark) => stopThread(mark),
     // 確かめを開いた時に走っていた応答の印（開始時刻。ThreadState.liveSince）。止めるときにサーバーへ付け、替わっていたら止めない
@@ -889,9 +892,8 @@ export function createThread(host) {
   // 起動してチャットで欄を開かずにスレッドへ来たとき一度も出ない（host.browserAvailable がホストの caps を直接見る）。
   // 押されている印は右の欄の開け閉めに合わせる
   function paintBrowser() {
-    const detached = pageBody.classList.contains('side-panel-detached');
-    const open = detached || Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
-    const label = t(detached ? 'tabs:address.focusWindow' : open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
+    const open = Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
+    const label = t(open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
     const available = pageBody.classList.contains('browser-unify') || Boolean(host.browserAvailable?.(hostOrOwnOrNull(host.viewHostId?.())));
     setEntry('browser', { hidden: !S.threadId || !available, expanded: open, label, title: label });
   }
@@ -2092,7 +2094,7 @@ export function createThread(host) {
     },
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#chThread')) return null;
-      return { sessionId: activeSession(), at: undefined };
+      return { sessionId: activeSession(), at: undefined, commentScope: commentScope() };
     },
     panelSession: () => activeSession(),
     sideTabChanged() { syncUsage(); syncContext(); syncWatch(); if (watching()) flushStaleTodo(); void composer.nextActions.load(); },

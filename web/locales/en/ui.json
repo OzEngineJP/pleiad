@@ -3464,7 +3464,6 @@
   },
   "files": {
     "menu": {
-      "openInPreview": "Open in preview",
       "revealFile": "Show in Explorer",
       "revealFolder": "Open in Explorer",
       "revealFinder": "Show in Finder",
@@ -3476,7 +3475,6 @@
     },
     "actionsFor": "Actions for {{name}}",
     "currentActions": "Actions for this file",
-    "revealTitle": "Opens File Explorer on this PC with the file selected",
     "toastClose": "Close",
     "copiedPath": "Path copied",
     "copiedRelative": "Relative path copied",
@@ -3539,6 +3537,7 @@
       "unknownSize": "Unknown size",
       "openPreview": "Open preview",
       "openPanel": "Open in the right panel",
+      "comment": "Open and comment",
       "openNamed": "Open {{name}}",
       "preview": "Preview",
       "copy": "Copy",
@@ -3825,6 +3824,12 @@
       "cloudWake": "Stopped · Starts when you send a message",
       "startingCloud": "Starting the cloud host · This takes about a minute",
       "cloudName": "{{workspace}} cloud",
+      "pending": {
+        "approval": "Waiting for {{host}} to allow this (confirmation code {{code}}). Check the same code on {{host}} and allow it",
+        "approvalNoCode": "Waiting for {{host}} to allow this. Allow it on {{host}}",
+        "denied": "{{host}} did not allow this. Choose it again to ask once more",
+        "failed": "Couldn't connect to {{host}} ({{reason}})"
+      },
       "status": {
         "ready": "Online",
         "local": "Online",
@@ -3837,6 +3842,7 @@
         "updateRequired": "Update required",
         "error": "Cannot connect",
         "noTransport": "Not available from here yet",
+        "reapproveTip": "Needs to be allowed again · Ask for approval in Settings › To other PCs",
         "notInWorkspace": "Not connected to this workspace",
         "pcNotAllowed": "This organization doesn't allow personal PCs"
       }
@@ -6731,5 +6737,142 @@
     "beta": "beta",
     "pre": "prerelease",
     "rec": "Recommended"
+  },
+  "preview": {
+    "json": {
+      "invalid": "This is not valid JSON. The source is shown instead.",
+      "toggle": "Expand or collapse {{name}}",
+      "more_one": "Show {{count}} more",
+      "more_other": "Show {{count}} more",
+      "items_one": "{{count}} item",
+      "items_other": "{{count}} items",
+      "keys_one": "{{count}} key",
+      "keys_other": "{{count}} keys"
+    },
+    "diff": {
+      "empty": "No changes"
+    },
+    "video": {
+      "failed": "This video cannot be played",
+      "play": "Play",
+      "pause": "Pause",
+      "position": "Playback position",
+      "rate": "Playback speed"
+    },
+    "stage": "Preview of {{name}}",
+    "tools": "Tools",
+    "toolMenu": "Tools and color",
+    "tool": {
+      "select": "Select",
+      "hand": "Hand",
+      "pencil": "Pencil",
+      "rect": "Rectangle",
+      "comment": "Comment"
+    },
+    "withKey": "{{label}} ({{key}})",
+    "color": "Color",
+    "colorTitle": "Color ({{name}})",
+    "colorMenu": "Color…",
+    "colors": {
+      "red": "Red",
+      "orange": "Orange",
+      "yellow": "Yellow",
+      "green": "Green",
+      "blue": "Blue",
+      "purple": "Purple",
+      "pink": "Pink",
+      "ink": "Black"
+    },
+    "comments": {
+      "close": "Close comment list",
+      "count_one": "Comment list ({{count}} comment)",
+      "count_other": "Comment list ({{count}} comments)",
+      "none": "Comment list (none yet)"
+    },
+    "comment": {
+      "label": "Comment {{n}}",
+      "text": "Note for comment {{n}}",
+      "placeholder": "Add a note",
+      "delete": "Delete comment",
+      "list": "Comment list",
+      "empty": "No comments yet. Use the comment tool (C) and click the content to add one",
+      "at": "Comment {{n}} ({{time}})",
+      "drag": "Click to jump to this time, drag to change it",
+      "limit": "You can send up to {{max}} comments at a time",
+      "noText": "No note",
+      "tray": "Comments to send",
+      "removeFile": "Remove comments on {{name}}",
+      "open": "Open {{name}} and show comment {{n}}",
+      "sent": "Comments"
+    },
+    "ink": {
+      "show": "Show markup",
+      "hide": "Hide markup",
+      "none": "No markup yet"
+    },
+    "zoom": {
+      "level": "Zoom",
+      "in": "Zoom in (+)",
+      "out": "Zoom out (−)",
+      "inItem": "Zoom in",
+      "outItem": "Zoom out",
+      "fit": "Fit to view (Shift+1)",
+      "fitItem": "Fit to view",
+      "actual": "Show at 100% (Shift+0)"
+    },
+    "page": {
+      "label": "Pages"
+    },
+    "view": {
+      "label": "Switch view",
+      "render": "Rendered",
+      "source": "Source",
+      "split": "Split",
+      "table": "Table",
+      "tree": "Tree",
+      "unified": "Unified"
+    },
+    "copy": {
+      "frame": "Copy this frame",
+      "source": "Copy source",
+      "page": "Copy this page",
+      "image": "Copy image"
+    },
+    "copied": "Copied",
+    "share": "Share",
+    "more": "More",
+    "win": {
+      "label": "Window",
+      "popout": "Open in a window",
+      "panel": "Move to the right panel",
+      "pin": "Pin",
+      "restore": "Restore size",
+      "max": "Maximize"
+    },
+    "menu": {
+      "copyImage": "Copy as image",
+      "saveImage": "Save as image",
+      "withInk": "With markup",
+      "copyFile": "Copy original file",
+      "openBrowser": "Open in default browser",
+      "fileMenu": "File actions…"
+    },
+    "what": {
+      "frame": "this frame",
+      "page": "this page",
+      "image": "the image"
+    },
+    "inkWord": "markup",
+    "toast": {
+      "inkShown": "Markup is shown",
+      "copied": "Copied {{what}}",
+      "copiedInk": "Copied {{what}} with markup",
+      "saved": "Saved {{what}}",
+      "savedInk": "Saved {{what}} with markup",
+      "failed": "Could not do that",
+      "sourceCopied": "Copied the source",
+      "fileCopied": "Copied the original file",
+      "pathCopied": "Copied the path"
+    }
   }
 }

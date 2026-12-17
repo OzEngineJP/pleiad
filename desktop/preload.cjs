@@ -25,6 +25,40 @@ const desktopBridge = {
       return () => ipcRenderer.removeListener('callWindow.event', handler);
     },
   },
+  // プレビューの OS の窓（desktop/preview-windows.cjs）。右パネルから窓を開く・タブを窓へ drag する
+  previewWindows: {
+    open: request => ipcRenderer.invoke('pleiad:preview-open', request),
+    panelStrip: rect => ipcRenderer.send('pleiad:preview-panel-strip', rect),
+    panelDrag: request => ipcRenderer.send('pleiad:preview-panel-drag', request),
+    panelDrop: request => ipcRenderer.invoke('pleiad:preview-panel-drop', request),
+    onReceive: listener => {
+      const handler = (_event, tab) => listener(tab);
+      ipcRenderer.on('pleiad:preview-receive', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-receive', handler);
+    },
+    // 窓の中のページの頼み（pleiad:page-request）。窓 → main → ここ。返事とメニューは pageReply で窓へ
+    onPageRequest: listener => {
+      const handler = (_event, message) => listener(message);
+      ipcRenderer.on('pleiad:preview-page-request', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-page-request', handler);
+    },
+    pageReply: reply => ipcRenderer.send('pleiad:preview-page-reply', reply),
+    // AI のブラウザーのタブ（窓の kind: 'chrome'）の中継。窓 → main → ここ（頼み）、ここ → main → 窓（映像・状態・返事）
+    onChromeRequest: listener => {
+      const handler = (_event, message) => listener(message);
+      ipcRenderer.on('pleiad:preview-chrome-request', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-chrome-request', handler);
+    },
+    chromeSend: request => ipcRenderer.send('pleiad:preview-chrome-send', request),
+    chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
+    chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
+    chromeHeld: () => ipcRenderer.invoke('pleiad:preview-chrome-held'),
+    onPanelHot: listener => {
+      const handler = (_event, state) => listener(state);
+      ipcRenderer.on('pleiad:preview-panel-hot', handler);
+      return () => ipcRenderer.removeListener('pleiad:preview-panel-hot', handler);
+    },
+  },
   windowFront: {
     get: () => windowFront,
     onChange: listener => { frontListeners.add(listener); return () => frontListeners.delete(listener); },

@@ -13,6 +13,29 @@
   min-width: 0;
 }
 
+/* プレビューの窓（OS の窓）の中: 共通の Preview（where="modal"）が窓いっぱいに広がる並び。
+   窓ボタンは窓の外枠が持つので隠す（見出しの二度押しの最大化と「…」の中の項目は残る） */
+html:has(.pv[data-where="modal"]),
+html:has(.pv[data-where="modal"]) body {
+  height: 100%;
+}
+
+html:has(.pv[data-where="modal"]) body {
+  min-height: 0;
+  overflow: hidden;
+}
+
+html:has(.pv[data-where="modal"]) main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+
+html:has(.pv[data-where="modal"]) .pv-win {
+  display: none;
+}
+
 .file-body .source {
   margin: 0;
 }
