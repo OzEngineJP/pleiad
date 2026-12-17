@@ -158,7 +158,10 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned, ports: framePorts() }).catch(() => false));
     else opened = popup(list, at);
     if (!opened && bridge) notify(t('tabs:address.openWindowFailed'));
-    if (opened) for (const tab of source) await release(tab);
+    // 窓はもう開いた。パネルからの後始末（release）が失敗しても「開けなかった」にしない（呼び手がモーダル・右パネルへ戻さない）
+    if (opened) for (const tab of source) {
+      try { await release(tab); } catch { /* 窓の側にタブはある */ }
+    }
     return opened;
   }
 

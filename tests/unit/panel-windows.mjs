@@ -127,6 +127,10 @@ export default async function(t) {
     assert.equal(await withBridge.openTabs([{ local: true, url: '/files/a.html', title: 'a', targetId: 1 }], null, { pinned: false }), true);
     assert.equal(calls[0].pinned, false, '「窓で開く」はピンの無い窓（1 枚の使い回し）として開く');
     assert.equal(await withBridge.openCurrent(), true); assert.equal(calls[1].pinned, true, '右パネルのボタンはピン付きの窓');
+    // 窓は開いたが、パネルからの後始末（release）が失敗しても「開けなかった」にしない（呼び手がモーダル・右パネルへ戻さない）
+    const releaseFailed = make({ pleiadDesktop: { previewWindows: bridge } }, [], { release: async () => { throw Object.assign(new Error('NO_WINDOW'), { code: 'NO_WINDOW' }); } });
+    assert.equal(await releaseFailed.openTabs([{ local: true, url: '/files/a.html', title: 'a', targetId: 1 }], null, { pinned: false }), true, 'release の失敗で窓を開けなかったことにしない');
+    releaseFailed.dispose();
     assert.equal(panel.desktop(), false, 'ブラウザー版は OS の窓が無い');
     withBridge.dispose();
     panel.dispose(); video.dispose(); desktop.dispose();
