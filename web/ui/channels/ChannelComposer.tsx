@@ -26,6 +26,7 @@ import { baseName } from '../../path-names.mjs';
 import { placeLabel } from '../../workspace-hosts.mjs';
 import { createRecall } from '../../composer/recall.mjs';
 import { inputPrefs } from '../../composer/input-prefs.mjs';
+import { commentMessage } from '../../comment-text.mjs';
 
 type Translate = (key: string, args?: Record<string, string>) => string;
 type WakeActions = { cancelWake: () => void; confirmWake: () => void };
@@ -198,6 +199,8 @@ export type ThreadComposerOptions = {
   };
   /** この入力欄の「あなた待ち」の場所（`c/<チャンネル>/<スレッド>`・投稿は `c/<チャンネル>/`）。無ければ段の左に「あなた待ち」を出さない */
   waitPlace?: () => string | null;
+  /** この入力欄のコメントの束の scope（読むたびに聞く）。無ければ束を出さない（流れの欄など） */
+  commentScope?: () => string | null;
 };
 
 export function createThreadComposer(createRoot: MountRoot, {
@@ -205,7 +208,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
-  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace,
+  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope,
 }: ThreadComposerOptions) {
   const t = i18nT;
   const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
@@ -219,6 +222,22 @@ export function createThreadComposer(createRoot: MountRoot, {
   slot.className = 'composer-slot';
   slot.id = `${PREFIX}ComposerSlot`;
   els.prompt.after(slot);
+  // プレビューで付けたコメントの束（メインの会話と同じ部品）。そのスレッドの scope のものだけを出し、送ると末尾に足す
+  let commentTray: { sync: () => void; destroy?: () => void } | null = null;
+  let unwatchComments: (() => void) | null = null;
+  if (commentScope && host.mountCommentTray) {
+    const trayHost = plainHost();
+    trayHost.className = 'pv-c-tray';
+    trayHost.id = `${PREFIX}CommentTray`;
+    els.prompt.before(trayHost);
+    commentTray = host.mountCommentTray(trayHost, {
+      scope: () => commentScope(),
+      // パスの無いものは、会話の中の元の要素から開き直す（メインの会話と同じ）
+      open: (c: Loose) => (c.path ? host.filePreview?.open({ path: c.path, line: null }, null)
+        : document.dispatchEvent(new CustomEvent('pleiad-chat-reopen', { detail: { id: c.file } }))),
+    });
+    unwatchComments = host.previewComments?.watch?.(() => syncSend()) ?? null;
+  }
   // 読み上げの名前の差し替え（data-i18n-* も替えて、辞書を当て直したときに戻らないようにする）
   if (labels) {
     els.prompt.dataset.i18nAriaLabel = labels.input;
@@ -445,8 +464,13 @@ export function createThreadComposer(createRoot: MountRoot, {
     return p.you ? { ...p, faceName: self.name || p.name, src: personSrc(self, undefined) } : { ...p, src: personSrc(self, p.uid, p.avatarVersion) };
   });
   const blocks = setupMentionBlocks({ input, bots: blockBots as never, people: blockFolks as never });
+  // このスレッドのコメントの束（プレビューのコメント）。無ければ空
+  const commentNotes = (): Loose[] => {
+    const scope = commentScope?.() ?? null;
+    return scope ? host.previewComments?.get(scope) ?? [] : [];
+  };
   c.useSchedule({
-    context: () => ({ available: Boolean(input.value.trim() || att.items.length) && !disabled }),
+    context: () => ({ available: Boolean(input.value.trim() || att.items.length || commentNotes().length) && !disabled }),
     environment: async () => (await host.scheduleEnvironment?.().catch(() => null)) ?? { persistent: true, hostZone: null },
     onSchedule: (at: number) => submit({ at }),
     onSendNow: () => submit({ at: null }),
@@ -596,6 +620,13 @@ export function createThreadComposer(createRoot: MountRoot, {
     const owner = draftKey ?? '';
     const version = versionOf(input.value, c.attach.items);
     const clientId = clientIdOf(owner, body, at);
+    // プレビューで付けたコメントは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメントだけでも送れる
+    const scope = commentScope?.() ?? null;
+    const notes = scope ? host.previewComments?.get(scope) ?? [] : [];
+    const agentLang = host.state?.sessions?.find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
+    const text = commentMessage(body.text, notes, agentLang);
+    // 送る前の写し。送れた後で、写した分だけを消す（送れなかったとき・送っている間に足した分は残す）
+    const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
     sending.add(owner);
     failures.delete(owner);
     syncSend();
@@ -613,8 +644,9 @@ export function createThreadComposer(createRoot: MountRoot, {
       if ((draftKey ?? '') !== owner) return;
       if (target !== postHost()) { dismissWake(); return; }
       taken = takeSent(version);
-      await onSend({ ...body, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
+      await onSend({ ...body, text, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
+      if (sentPreview && host.previewComments) host.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
       if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));
     } catch (err: any) {
       if (taken) putBack(owner, taken);
@@ -638,11 +670,11 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (c.shell?.blocked) return c.shell.flash?.();
     c.slash?.close();
     const body = composePost();
-    if (!body.text.trim() && !body.attachments.length) return;
+    if (!body.text.trim() && !body.attachments.length && !commentNotes().length) return;
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
-    // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない）
-    if (compact && !body.attachments.length && compactCommand(body.text, blockBots())) {
+    // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない。コメントが付いているときは投稿に回す）
+    if (compact && !body.attachments.length && !commentNotes().length && compactCommand(body.text, blockBots())) {
       const s = destSession();
       if (!s?.sessionId) { say(t('channels:thread.compactNoSession')); return; }
       const owner = draftKey ?? '';
@@ -844,7 +876,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       say(on ? reason : '', true);
       paintHint();
     },
-    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); c.fit(); },
+    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); commentTray?.sync(); c.fit(); },
     setStop({ show = false, disabled: stopDisabled = false } = {}) {
       // 応答が自然に終わった・次の応答に替わったら確かめも閉じる（止めるものが無い・開いた時と別の応答なのに「中断する」を押せる状態を残さない）
       if (!show || (abortConfirm.open && markReplaced())) abortConfirm.close();
@@ -878,6 +910,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       failures.delete(key ?? '');
       recall?.reset();
       syncSend();
+      commentTray?.sync();
       paintHint();
       // 書きかけの鍵はスレッド・チャンネルごと。替わったら入力欄の上の「あなた待ち」をこの場所の分に選び直す
       if (waitsBar) placesChanged();
@@ -901,6 +934,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       leave();
+      unwatchComments?.();
+      commentTray?.destroy?.();
       dictation?.destroy();
       abortConfirm.dispose();
       waitsBar?.destroy();

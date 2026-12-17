@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectFile, readPreview, listTreeFolder, previewFailure, FILE_LIMIT } from './file-preview.mjs';
-import { readLocalFile } from './local-files.mjs';
+import { readLocalFile, serveLocalFile } from './local-files.mjs';
 import { currentLocale } from './i18n.mjs';
 import { fileMark } from './isolated-origins.mjs';
 
@@ -66,6 +66,18 @@ export function createPagesRoutes(deps = {}) {
     return { body, type };
   }
 
+  /**
+   * 読み取りページの HTML。束ねた React の CSS（preview.css など）はメインの画面と同じ web/generated/styles.links が指す。
+   * ページの枠は別のオリジンでも /_pleiad/assets/ の口から読むので、/generated/ をその口に付け替える。
+   * CSS が無いと Preview の面が overflow:hidden・中身が absolute にならず、100% で開く文書が画面の幅からはみ出す。
+   */
+  async function pageHtml() {
+    const html = await fs.readFile(path.join(web, 'pages/index.html'), 'utf8');
+    const styles = await fs.readFile(path.join(web, 'generated/styles.links'), 'utf8').catch(() => '');
+    const links = styles.replaceAll('href="/generated/', 'href="/_pleiad/assets/generated/');
+    return html.replace('<!-- pleiad-react-styles -->', () => links);
+  }
+
   async function handle(req, res, { url = new URL(req.url, 'http://localhost'), via = 'pages' } = {}) {
     try {
       if (!['GET', 'HEAD'].includes(req.method)) {
@@ -80,7 +92,7 @@ export function createPagesRoutes(deps = {}) {
       if (!Object.hasOwn(sessions, sessionId)) throw fault('session-not-found', 404);
       const meta = sessions[sessionId];
       if (pages.has(route)) {
-        send(req, res, via, 200, await fs.readFile(path.join(web, 'pages/index.html')), { 'content-type':'text/html; charset=utf-8' }); return;
+        send(req, res, via, 200, await pageHtml(), { 'content-type':'text/html; charset=utf-8' }); return;
       }
       const q = url.searchParams;
       // A query cannot choose a different session from the URL.
@@ -111,7 +123,7 @@ export function createPagesRoutes(deps = {}) {
           if (q.get('resource') !== '1') deps.watch?.add(sessionId, ref.file, ref.stat.isDirectory() ? 'dir' : 'file', q.get('watchOwner') || undefined);
           const result = await readPreview(ref.file, roots, { access, resource:q.get('resource') === '1' });
           // API errors and unsupported content use codes; translations belong to the page.
-          if (result.kind === 'unsupported') { delete result.reason; result.reasonCode = result.size > (result.downloadable ? 8 * 1024 * 1024 : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
+          if (result.kind === 'unsupported') { delete result.reason; if (!result.streamable) result.reasonCode = result.size > (result.downloadable ? 8 * 1024 * 1024 : FILE_LIMIT) ? 'over-limit' : 'unsupported'; }
           // The relay's text limit is 8 MiB, while binary responses allow 32 MiB.
           // Send page content separately so JSON escaping/base64 cannot inflate it.
           if (q.get('content') === 'raw' && q.get('resource') !== '1' && (typeof result.text === 'string' || result.data)) {
@@ -129,6 +141,11 @@ export function createPagesRoutes(deps = {}) {
           const ref = await resolve();
           const raw = await readLocalFile(ref.file, access, { download:q.get('download') === '1' });
           send(req, res, via, 200, raw.body, raw.headers); break;
+        }
+        // 動画などの原本を範囲（Range）で流す。全部を読まず、大きさの上限も無い（core/local-files.mjs の serveLocalFile）
+        case 'api/file': {
+          const ref = await resolve();
+          await serveLocalFile(req, res, ref.file, access, { download:q.get('download') === '1' }); break;
         }
         case 'api/tree': {
           const ref = await resolve();

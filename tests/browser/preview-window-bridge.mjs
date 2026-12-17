@@ -1,0 +1,163 @@
+// Electron の橋（window.previewWindow）を偽物で差し込み、窓の画面（React）が main の言うとおりに描き、押したことを main へ返すかを確かめる。
+// Electron 本体は動かさない（橋の契約だけを見る）。
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../lib/server.mjs';
+
+export default async function previewWindowBridge({ browser, check }) {
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-pw-bridge-'));
+  const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: path.join(scratch, 'data') });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 900, height: 600 }, locale: 'ja-JP' });
+    const page = await ctx.newPage();
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(() => {
+      const calls = [], handlers = {};
+      const rec = name => (...args) => { calls.push([name, ...args]); };
+      const on = name => fn => { handlers[name] = fn; };
+      globalThis.__calls = calls; globalThis.__handlers = handlers;
+      globalThis.previewWindow = {
+        titleBar: rec('titleBar'), rendered: rec('rendered'), strip: rec('strip'), pane: rec('pane'), active: rec('active'),
+        tabClosed: rec('tabClosed'), toPanel: rec('toPanel'), tabInfo: rec('tabInfo'), page: rec('page'), drag: rec('drag'),
+        pin: rec('pin'), maximize: rec('maximize'), close: rec('close'), captured: rec('captured'), ready: rec('ready'), chrome: rec('chrome'),
+        onAddTab: on('addTab'), onRemoveTab: on('removeTab'), onActivate: on('activate'), onReorder: on('reorder'),
+        onPage: on('page'), onPinned: on('pinned'), onMaximized: on('maximized'), onHot: on('hot'), onCapture: on('capture'), onChrome: on('chrome'),
+      };
+    });
+    await page.goto(`${origin}/preview-window.html?token=${server.token}`);
+    await page.waitForFunction(() => globalThis.__calls?.some(c => c[0] === 'ready'), null, { timeout: 8000 });
+    check('the window tells main it is ready and starts empty', await page.locator('.pw-tab').count() === 0);
+    const add = (id, p) => page.evaluate(([i, u]) => globalThis.__handlers.addTab({ tab: { id: i, kind: 'frame', url: u, title: i }, state: null, index: null, activate: true }), [id, `${origin}${p}`]);
+    await add('a', '/preview-window.html'); await add('b', '/preview-window.html'); await add('c', '/preview-window.html');
+    await page.waitForFunction(() => document.querySelectorAll('.pw-tab').length === 3);
+    check('tabs sent by main are drawn with one iframe each', await page.locator('.pw-pane iframe').count() === 3);
+    check('the last added tab is the current one', await page.locator('.pw-tab[aria-selected="true"]').count() === 1);
+    await page.locator('.pw-tab').first().click();
+    check('clicking a tab tells main which one is active', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'active' && c[1] === 'a')));
+    await page.evaluate(() => globalThis.__handlers.reorder({ id: 'a', index: 3 }));
+    check('main can reorder tabs', (await page.locator('.pw-tab').evaluateAll(els => els.map(e => e.dataset.id))).join() === 'b,c,a');
+    await page.evaluate(() => globalThis.__handlers.activate('c'));
+    check('main can switch the current tab without echo', await page.evaluate(() => document.querySelector('.pw-tab[aria-selected="true"]')?.dataset.id) === 'c');
+    await page.locator('.pw-tools .pw-btn').first().click();
+    check('the pin button reports to main', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'pin' && c[1] === true)));
+    await page.evaluate(() => globalThis.__handlers.pinned(false));
+    // 窓の中のページ（共通の Preview）へ窓の状態を渡し、ページの「最大化」の頼みを main の橋へ返す
+    // 送り手の判定は event.source なので、メッセージは iframe の中の実行環境から送る
+    const inner = page.frames().find(f => f !== page.mainFrame());
+    await inner.evaluate(() => { globalThis.__got = []; addEventListener('message', e => { if (e.data?.type === 'pleiad:preview-window') globalThis.__got.push(e.data.window); }); });
+    await inner.evaluate(() => {
+      parent.postMessage({ type: 'pleiad:preview-window-hello' }, location.origin);
+      parent.postMessage({ type: 'pleiad:preview-window-action', action: 'max' }, location.origin);
+      parent.postMessage({ type: 'pleiad:preview-window-action', action: 'evil' }, location.origin);
+    });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => globalThis.__handlers.maximized(true));
+    await page.waitForTimeout(200);
+    const seen = await inner.evaluate(() => globalThis.__got);
+    check('the page in a window learns the window state on hello and when main reports maximize',
+      seen.length >= 2 && seen[0].max === false && seen.at(-1).max === true, JSON.stringify(seen));
+    check('the page asks to maximize through the bridge; unknown actions are ignored',
+      await page.evaluate(() => globalThis.__calls.filter(c => c[0] === 'maximize').length) === 1);
+    await page.evaluate(() => globalThis.__handlers.maximized(false));
+    const got = await page.evaluate(() => new Promise(res => { globalThis.__handlers.capture({ reqId: 'r1', ids: ['a', 'c'] }); setTimeout(() => res(globalThis.__calls.find(c => c[0] === 'captured')), 300); }));
+    check('capture answers with the asked tab ids', Boolean(got) && got[1].reqId === 'r1');
+    await page.evaluate(() => globalThis.__handlers.removeTab('b'));
+    check('main can remove a tab', await page.locator('.pw-tab').count() === 2);
+    await page.locator('.pw-tab[data-id="c"] .pw-x').click();
+    check('closing a tab reports to main and removes it', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'tabClosed' && c[1] === 'c')) && await page.locator('.pw-tab').count() === 1);
+
+    // ---- AI のブラウザーのタブ（chrome）: 映像・札・入力を橋越しに中継する ----
+    const chromeCalls = method => page.evaluate(m => globalThis.__calls.filter(c => c[0] === 'chrome' && c[1].method === m).map(c => c[1]), method);
+    const waitChrome = async (method, test = () => true) => {
+      for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(50)) if ((await chromeCalls(method)).some(test)) return;
+      throw new Error(`the window tab never sent ${method}`);
+    };
+    const deliver = message => page.evaluate(m => globalThis.__handlers.chrome({ tabId: 'w', message: m }), message);
+    const reply = async (method, extra = {}) => { const [last] = (await chromeCalls(method)).slice(-1); await deliver({ type: 'reply', reqId: last.reqId, ok: true, ...extra }); return last; };
+    await page.evaluate(() => globalThis.__handlers.addTab({ tab: { id: 'w', kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's1', target: 't1' }, state: null, index: null, activate: true }));
+    await waitChrome('start');
+    const started = await reply('start');
+    check('a chrome tab asks main to start the video at its own size, on the tab chosen in the panel',
+      started.tabId === 'w' && started.args.width >= 40 && started.args.height >= 40 && started.args.target === 't1' && typeof started.reqId === 'string', JSON.stringify(started));
+    check('a chrome tab draws no iframe', await page.locator('.pw-pane iframe').count() === 1);
+    await deliver({ type: 'control', viewOnly: true, badge: { visible: true, mode: 'ai', name: 'Claude' }, url: 'https://example.com/a', title: 'A', suspended: false });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-address')?.value === 'https://example.com/a');
+    check('the heading shows the URL and the AI badge like the right panel',
+      await page.locator('.pw-chrome .b2-control').isVisible() && (await page.locator('.pw-chrome .b2-control').getAttribute('data-mode')) === 'ai');
+    check('the tab title follows the page', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'tabInfo' && c[1].id === 'w' && c[1].url === 'https://example.com/a')));
+    const jpeg = await page.evaluate(() => { const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 200 }); const g = canvas.getContext('2d'); g.fillStyle = '#3a6'; g.fillRect(0, 0, 320, 200); return canvas.toDataURL('image/jpeg').split(',')[1]; });
+    await deliver({ type: 'frame', data: jpeg, seq: 7, metadata: { deviceWidth: 320, deviceHeight: 200, pageScaleFactor: 1, offsetTop: 0, scrollOffsetX: 0, scrollOffsetY: 0 } });
+    await waitChrome('ack', r => r.args.seq === 7);
+    check('a frame from main reaches the window tab and is acknowledged back',
+      await page.evaluate(() => { const img = document.querySelector('.pw-chrome-frame'); return img.src.startsWith('data:image/jpeg') && img.naturalWidth === 320; }));
+    await page.locator('.pw-chrome-screen').click();
+    await page.waitForTimeout(250);
+    check('while the AI is working a click on the video sends nothing (view only)', (await chromeCalls('input')).length === 0);
+    check('the take-over button is nudged instead', await page.locator('.pw-chrome .b2-action.nudge').count() === 1);
+    await page.locator('.pw-chrome-nav .pw-btn').first().click();
+    await page.waitForTimeout(150);
+    check('while the AI is working, back is not sent to its tab (same as the right panel)', (await chromeCalls('navigate')).length === 0);
+    await page.locator('.pw-chrome .b2-action').click();
+    await waitChrome('takeOver');
+    await reply('takeOver');
+    check('the take-over button asks main to hand the browser to the person', (await chromeCalls('takeOver')).length === 1);
+    await deliver({ type: 'control', viewOnly: false, badge: { visible: true, mode: 'human' }, url: 'https://example.com/a', title: 'A', suspended: false });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome .b2-control')?.dataset.mode === 'human');
+    await page.locator('.pw-chrome-screen').click();
+    await waitChrome('input', r => r.args.input.type === 'tap');
+    const tapped = await reply('input', { result: null });
+    check('once handed over, a click goes back to main as page input', tapped.args.input.clicks === 1 && Number.isFinite(tapped.args.input.x), JSON.stringify(tapped.args));
+    await page.locator('.pw-chrome .b2-action').click();
+    await waitChrome('resume');
+    await reply('resume');
+    check('the person can hand the browser back to the AI', (await chromeCalls('resume')).length === 1);
+    await page.locator('.pw-chrome-address').fill('https://example.org/');
+    await page.locator('.pw-chrome-address').press('Enter');
+    await waitChrome('navigate', r => r.args.url === 'https://example.org/');
+    await reply('navigate');
+    check('typing an address and Enter navigates through main', true);
+    check('the heading has back and reload like the right panel address row',
+      await page.locator('.pw-chrome-nav .pw-btn').evaluateAll(list => list.length === 2 && list.every(b => b.getAttribute('aria-label') && b.querySelector('svg path'))));
+    await page.locator('.pw-chrome-nav .pw-btn').first().click();
+    await waitChrome('navigate', r => r.args.action === 'back');
+    await reply('navigate');
+    await page.locator('.pw-chrome-nav .pw-btn').last().click();
+    await waitChrome('navigate', r => r.args.action === 'reload');
+    await reply('navigate');
+    check('back and reload go to main as navigate actions', true);
+    // 映し始めを断られたら、黒い画面のままにせず右パネルと同じ理由を出す
+    const restart = async () => {
+      const count = (await chromeCalls('start')).length;
+      await deliver({ type: 'restart' });
+      for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(50)) if ((await chromeCalls('start')).length > count) return (await chromeCalls('start')).slice(-1)[0];
+      throw new Error('restart did not ask to start again');
+    };
+    const failedStart = await restart();
+    await deliver({ type: 'reply', reqId: failedStart.reqId, ok: false, code: 'no-window', error: 'no-window' });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-veil[data-failed]'));
+    check('a refused start shows the same reason as the right panel (no window)',
+      (await page.locator('.pw-chrome-veil[data-failed]').textContent()) === 'この会話にはまだ Chrome のウィンドウがありません。');
+    const failedAgain = await restart();
+    await deliver({ type: 'reply', reqId: failedAgain.reqId, ok: false, code: 'not-held', error: 'not-held' });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-veil[data-failed]')?.textContent === 'Chrome のウィンドウの映像を開けませんでした。');
+    check('a start that fails for another reason (timeout, not-held) shows the generic failure', true);
+    await deliver({ type: 'frame', data: jpeg, seq: 8, metadata: { deviceWidth: 320, deviceHeight: 200, pageScaleFactor: 1, offsetTop: 0, scrollOffsetX: 0, scrollOffsetY: 0 } });
+    await waitChrome('ack', r => r.args.seq === 8);
+    await page.waitForFunction(() => !document.querySelector('.pw-chrome-veil[data-failed]'));
+    check('a frame arriving clears the failure veil', true);
+    await deliver({ type: 'ended' });
+    await page.waitForFunction(() => document.querySelector('.pw-chrome-screen')?.hasAttribute('data-ended'));
+    check('when the browser closes the tab says so', await page.locator('.pw-chrome-veil').count() === 1);
+    await page.locator('.pw-tools .pw-btn').last().click();
+    await page.locator('[role="menu"] button').first().click();
+    check('"move to right panel" hands the chrome tab back to main', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'toPanel' && c[1] === 'w')));
+    check('no page errors', errors.length === 0, errors.join('\n'));
+    await ctx.close();
+  } finally {
+    await server.stop?.();
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+  }
+}

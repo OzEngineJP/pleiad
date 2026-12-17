@@ -1,7 +1,7 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 入力欄・送信・メッセージの編集・声・シェル・添付の部品を、共有の口（composerPorts）つきで作る。
 // 元の client.mjs（分ける前）の L98–349 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { notify } from '../file-actions.mjs';
-import { connectSummaryPicker, mountContextMeterMenu, renderOutbox, mountAgentCard, mountWorkspacePlace } from '../generated/react.mjs';
+import { connectSummaryPicker, mountContextMeterMenu, renderOutbox, mountAgentCard, mountWorkspacePlace, mountCommentTray, previewComments } from '../generated/react.mjs';
 import { createChatOutbox } from '../outbox.mjs';
 import { createMainComposer } from '../composer/main-composer.mjs';
 import { createMessageEditing } from '../composer/message-editing.mjs';
@@ -86,6 +86,9 @@ export function wireComposer() {
     get cwdOptions() { return app.cwdOptions; },
     get mountAgentCard() { return mountAgentCard; },
     get mountWorkspacePlace() { return mountWorkspacePlace; },
+    get mountCommentTray() { return mountCommentTray; },
+    get previewComments() { return previewComments; },
+    get commentTray() { return app.commentTray; },
     get hostConnections() { return app.hostConnections; },
     get hostTransport() { return app.hostTransport; },
     get requestHost() { return app.requestHost; },
@@ -249,7 +252,8 @@ export function wireComposer() {
     get base() { return app.state.base; },
     get busy() { return app.state.busy; },
     get contextWindow() { return app.state.contextWindow; },
-    get current() { return app.sessionAccess.currentId(); },
+    // 入力欄は会話の配線より先に取り付ける（web/client.mjs の順序）。その間はまだ会話が無い（null）
+    get current() { return app.sessionAccess?.currentId() ?? null; },
     get cwd() { return app.state.cwd; }, set cwd(value) { app.state.cwd = value; },
     get draft() { return app.state.draft; },
     get effort() { return app.state.effort; }, set effort(value) { app.state.effort = value; },

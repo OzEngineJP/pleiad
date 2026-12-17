@@ -201,13 +201,21 @@ try {
   if (!paneState().tabs.some(x => x.includes('main-note')) || evaluate(() => document.getElementById('filePreview').hidden)) {
     const selector = '.m a.file-link[data-file-path="main-note.md"]';
     // 閉じた直後は親の読み位置の復元で行が入れ替わる。次の確認でも押せる位置にあってから押す。
-    await wait(() => evaluate(scrollToHistory, { selector, center: true }) && evaluate(s => {
-      const link = document.querySelector(s);
-      if (!link) return false;
-      const r = link.getBoundingClientRect();
-      return link.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-    }, '#log ' + selector), 'main file link');
-    clickOn('#log ' + selector, 'main file link');
+    // 履歴は #log の中身ごと描き直す（#1398 の前の版でも同じ。実測は 225〜288ms 後）。押せる位置にあるだけでは、
+    // 描き直し前の古い行に印を付けて「印を付けた要素が押す前に消える」ことがある（CI で出た）。
+    // そこで、同じ要素が 1 秒以上入れ替わらずに居続けてから押し、それでも描き直されて外れたら、描き直し後の要素を探し直して押す。
+    for (let tries = 0; ; tries++) {
+      await wait(() => evaluate(scrollToHistory, { selector, center: true }) && evaluate(s => {
+        const link = document.querySelector(s);
+        if (!link) return false;
+        link.pleiadSeenAt ??= Date.now();
+        if (Date.now() - link.pleiadSeenAt < 1000) return false;
+        const r = link.getBoundingClientRect();
+        return link.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }, '#log ' + selector), 'main file link');
+      try { clickOn('#log ' + selector, 'main file link'); break; }
+      catch (error) { if (tries >= 2 || !/Element not found/.test(String(error.stderr ?? error.message))) throw error; }
+    }
   }
   await wait(() => !evaluate(() => document.getElementById('filePreview').hidden) && paneState().tabs.some(x => x.includes('main-note')), 'main pane opened');
   const mainMenu = await openMore();

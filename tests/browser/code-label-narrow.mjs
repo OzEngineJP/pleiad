@@ -34,7 +34,8 @@ const measure = (page, root) => page.evaluate((root) => [...document.querySelect
   const pre = block.querySelector('pre');
   const code = pre.querySelector('code');
   const hit = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
-  const parts = [...block.querySelectorAll('.code-lang, .code-copy')].map((n) => n.getBoundingClientRect());
+  // 💬（.code-comment）はメインの会話（#thread）の返事だけで見える。見えない（display:none）ものは数えない
+  const parts = [...block.querySelectorAll('.code-lang, .code-copy, .code-comment')].filter((n) => n.getClientRects().length > 0).map((n) => n.getBoundingClientRect());
   const range = document.createRange();
   const overlaps = () => {
     const window_ = pre.getBoundingClientRect();
@@ -118,7 +119,7 @@ try {
         await page.screenshot({ path: path.join(SHOTS, `${place}-${width}-${scheme}.png`), animations: 'disabled' });
       }
       const blocks = await measure(page, root);
-      check(blocks.length === 4 && blocks.every((b) => b.parts === (b.lang ? 2 : 1)), `塊ごとに言語名と写すが出る${at}`, blocks);
+      check(blocks.length === 4 && blocks.every((b) => b.parts === (b.lang ? 2 : 1) + (place === 'chat' ? 1 : 0)), `塊ごとに言語名・写す（メインの会話ではコメントの 💬 も）が出る${at}`, blocks);
       check(blocks.every((b) => b.inside), `札は塊からはみ出さない${at}`, blocks);
       if (stacked) {
         if (width === 360) check(blocks.some((b) => b.scrolls), `欄より長い行がある（確かめる場面になっている）${at}`, blocks);

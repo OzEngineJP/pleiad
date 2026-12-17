@@ -7,6 +7,8 @@ import { botConsent } from './remote-bot-enablement';
 import { createBotEnablement } from '../../web/bot-enablement.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createComposerNotices, createThreadComposer } from '../../web/ui/channels/ChannelComposer';
+import { mountCommentTray } from '../../web/ui/preview/CommentTray';
+import { commentAdd, commentsClear, commentsGet, commentsRemoveIds, commentsWatch } from '../../web/ui/preview/comments';
 
 // jsdom でも投稿エラーに理由が差し込まれるところまで確かめる。
 vi.mock('../../web/i18n.mjs', async importOriginal => {
@@ -136,8 +138,10 @@ function mountThreadComposer(overrides: Loose = {}) {
     loadSkills,
     runShell: vi.fn(async (args: Loose) => { shellRuns.push(args); }),
     createComposerNotices: (t: any, actions: any) => createComposerNotices(createRoot, t, actions),
+    ...(overrides.hostExtra ?? {}),
   };
 
+  const { hostExtra: _hostExtra, ...composerOptions } = overrides;
   const composer = createThreadComposer(createRoot, {
     host,
     kit,
@@ -149,12 +153,13 @@ function mountThreadComposer(overrides: Loose = {}) {
     skills,
     onSend: async (post: Loose) => { sentPosts.push(post); },
     compact: async (sessionId: string) => { compacted.push(sessionId); },
-    ...overrides,
+    ...composerOptions,
   });
 
   return {
     composer,
     host,
+    form,
     prompt,
     settingsError,
     abort,
@@ -752,5 +757,169 @@ test('thread (local): without readStopMark the stop is immediate with the mark a
   fireEvent.click(m.abort);
   fireEvent.click(abortYes());
   expect(onStop).toHaveBeenCalledWith({ 'b-owl': 111 });
+  m.composer.destroy();
+});
+
+// ---------------------------------------------------------------- プレビューのコメントの束（スレッド）
+
+const mountTray = (host: HTMLElement, ports: any) => mountCommentTray(createRoot, host, ports);
+
+const previewComments = {
+  get: (scope: string) => commentsGet(scope),
+  snapshot: (scope: string) => ({ ids: new Set(commentsGet(scope).map((c: Loose) => c.id)), ink: null }),
+  clearSent: (scope: string, sent: { ids: Set<string> }) => commentsRemoveIds(scope, sent.ids),
+  watch: (listener: () => void) => commentsWatch(listener),
+};
+
+const comment = (patch: Loose) => ({
+  id: 'c1', file: '/w/a.png', path: '/w/a.png', name: 'a.png', fileKind: 'image', view: 'image',
+  kind: 'point', x: 0.5, y: 0.5, w: 0, h: 0, text: 'ここを直す', ...patch,
+});
+
+test('thread: the comment tray shows only this thread scope, not the main conversation, and opens the item', async () => {
+  const scopes = ['main-scope', 'thread:c1/p1', 'thread:c1/p2'];
+  for (const s of scopes) commentsClear(s);
+  try {
+    let scope: string | null = 'thread:c1/p1';
+    const fileOpen = vi.fn();
+    const m = mountThreadComposer({
+      commentScope: () => scope,
+      hostExtra: { mountCommentTray: mountTray, previewComments, filePreview: { open: fileOpen } },
+    });
+    commentAdd('main-scope', comment({ id: 'c-main', file: '/w/main.png', path: '/w/main.png', name: 'main.png', text: 'メインの指摘' }));
+    commentAdd('thread:c1/p1', comment({ id: 'c-thread', file: '/w/thread.png', path: '/w/thread.png', name: 'thread.png', text: 'スレッドの指摘その一' }));
+    const tray = document.getElementById('thCommentTray')!;
+    expect(tray.className).toContain('pv-c-tray');
+    expect(m.prompt.previousElementSibling).toBe(tray);
+    await vi.waitFor(() => expect(tray.textContent).toContain('スレッドの指摘その一'));
+    expect(tray.textContent).not.toContain('メインの指摘');
+
+    // 行を押すと、パスのあるものはファイルのプレビューで開く
+    fireEvent.click(tray.querySelector('.pv-c-row')!);
+    expect(fileOpen).toHaveBeenCalledWith({ path: '/w/thread.png', line: null }, null);
+
+    // 別のスレッドへ移ると、そのスレッドの束に替わる
+    commentAdd('thread:c1/p2', comment({ id: 'c-p2', file: '/w/p2.png', path: '/w/p2.png', name: 'p2.png', text: '別スレッドの指摘' }));
+    scope = 'thread:c1/p2';
+    m.composer.setDraftKey('th:c1/p2');
+    await vi.waitFor(() => expect(tray.textContent).toContain('別スレッドの指摘'));
+    expect(tray.textContent).not.toContain('スレッドの指摘その一');
+    m.composer.destroy();
+  } finally {
+    for (const s of scopes) commentsClear(s);
+  }
+});
+
+test('thread: a comment without a path reopens the original element in the conversation', async () => {
+  const scope = 'thread:c1/p1';
+  commentsClear(scope);
+  const seen: string[] = [];
+  const onReopen = (e: Event) => seen.push((e as CustomEvent).detail.id);
+  document.addEventListener('pleiad-chat-reopen', onReopen);
+  try {
+    const m = mountThreadComposer({
+      commentScope: () => scope,
+      hostExtra: { mountCommentTray: mountTray, previewComments, filePreview: { open: vi.fn() } },
+    });
+    commentAdd(scope, comment({ id: 'c-ref', file: 'chat:post:p1:image:1', path: '', name: '14:05 の回答の画像 1', ref: { time: '14:05', what: 'image', n: 1 }, text: '図を直す' }));
+    const tray = document.getElementById('thCommentTray')!;
+    await vi.waitFor(() => expect(tray.querySelector('.pv-c-row')).toBeTruthy());
+    fireEvent.click(tray.querySelector('.pv-c-row')!);
+    expect(seen).toEqual(['chat:post:p1:image:1']);
+    m.composer.destroy();
+  } finally {
+    document.removeEventListener('pleiad-chat-reopen', onReopen);
+    commentsClear(scope);
+  }
+});
+
+test('thread: sending appends the thread comments to the end of the text and clears them, keeping the main ones', async () => {
+  const scope = 'thread:c1/p1';
+  commentsClear(scope);
+  commentsClear('main-scope');
+  try {
+    const m = mountThreadComposer({
+      commentScope: () => scope,
+      hostExtra: { mountCommentTray: mountTray, previewComments },
+    });
+    const c = comment({ id: 'c-send', text: 'ここを直す' });
+    commentAdd('main-scope', comment({ id: 'c-main', text: 'メインの指摘' }));
+    commentAdd(scope, c);
+    m.prompt.value = '見てください';
+    await m.submit();
+    const sent = m.sentPosts[0].text as string;
+    expect(sent.startsWith('見てください')).toBe(true);
+    expect(sent).toContain('ここを直す');
+    expect(sent).toMatch(/\[コメント \d+ 件\]/);
+    expect(commentsGet(scope)).toHaveLength(0);
+    expect(commentsGet('main-scope').map((x: Loose) => x.id)).toEqual(['c-main']);
+    m.composer.destroy();
+  } finally {
+    commentsClear(scope);
+    commentsClear('main-scope');
+  }
+});
+
+test('thread: comments alone can be sent, and stay when sending fails', async () => {
+  const scope = 'thread:c1/p1';
+  commentsClear(scope);
+  try {
+    const m = mountThreadComposer({
+      commentScope: () => scope,
+      hostExtra: { mountCommentTray: mountTray, previewComments },
+    });
+    commentAdd(scope, comment({ id: 'c-only', text: 'ここだけ直す' }));
+    await m.submit();
+    expect(m.sentPosts).toHaveLength(1);
+    expect(m.sentPosts[0].text).toMatch(/\[コメント \d+ 件\]/);
+    expect(m.sentPosts[0].text).toContain('ここだけ直す');
+    expect(commentsGet(scope)).toHaveLength(0);
+
+    const failing = mountThreadComposer({
+      commentScope: () => scope,
+      onSend: async () => { throw new Error('offline'); },
+      hostExtra: { mountCommentTray: mountTray, previewComments },
+    });
+    commentAdd(scope, comment({ id: 'c-fail', text: '残す指摘' }));
+    failing.prompt.value = '送れない';
+    await failing.submit();
+    expect(commentsGet(scope).map((x: Loose) => x.id)).toEqual(['c-fail']);
+    failing.composer.destroy();
+    m.composer.destroy();
+  } finally {
+    commentsClear(scope);
+  }
+});
+
+test('thread: after destroy the tray root is unmounted and no longer repaints when comments change', async () => {
+  const scope = 'thread:c1/p1';
+  commentsClear(scope);
+  try {
+    const m = mountThreadComposer({
+      commentScope: () => scope,
+      hostExtra: { mountCommentTray: mountTray, previewComments },
+    });
+    const tray = document.getElementById('thCommentTray')!;
+    commentAdd(scope, comment({ id: 'c-live', text: '生きている間の指摘' }));
+    await vi.waitFor(() => expect(tray.textContent).toContain('生きている間の指摘'));
+    m.composer.destroy();
+    // 畳んだ後に残った束が描き直しを予約し続けると、試験の環境を片付けた後に React の scheduler が動いて落ちる
+    expect(tray.textContent).toBe('');
+    commentAdd(scope, comment({ id: 'c-after', text: '畳んだ後の指摘' }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(tray.textContent).toBe('');
+  } finally {
+    commentsClear(scope);
+  }
+});
+
+test('thread: without a comment scope (feed) no tray is mounted and no comment is appended', async () => {
+  const mount = vi.fn();
+  const m = mountThreadComposer({ hostExtra: { mountCommentTray: mount, previewComments } });
+  expect(document.getElementById('thCommentTray')).toBeNull();
+  expect(mount).not.toHaveBeenCalled();
+  m.prompt.value = 'そのまま';
+  await m.submit();
+  expect(m.sentPosts.map(p => p.text)).toEqual(['そのまま']);
   m.composer.destroy();
 });

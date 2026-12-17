@@ -63,7 +63,6 @@
     "plusAvatarGoogle": "human-only",
     "plusAvatarDelete": "human-only",
     "plusProfileSet": "human-only",
-    "plusCloudStoppedRead": "ui-internal",
     "prefs": "ui-internal",
     "attachFile": "stream",
     "attachStart": "stream",

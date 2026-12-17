@@ -247,12 +247,17 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   useEffect(() => {
     if (row) return;
     // Ctrl+L copies this page's link (the same as the "…" menu's item), F2 renames it (focuses the title).
+    // Ctrl+L acts only while the focus is in the page body or nowhere (document.body). Another field — the channel composer,
+    // the right pane's comments, a database table cell (also one embedded in the body) — keeps its own keys. F2 needs the page body.
     function keys(event: globalThis.KeyboardEvent) {
       if (event.altKey || event.shiftKey || event.metaKey || isComposingKey(event)) return;
+      const inBody = event.target instanceof Element && Boolean(event.target.closest('.wp-editor'));
       if (event.ctrlKey && (event.key.toLowerCase() === 'l' || event.code === 'KeyL')) {
+        const inTable = event.target instanceof Element && Boolean(event.target.closest('.workspace-db'));
+        if ((!inBody || inTable) && !(event.target instanceof HTMLBodyElement)) return;
         event.preventDefault();
         copyLink();
-      } else if (!event.ctrlKey && event.key === 'F2' && !readOnly && event.target instanceof Element && event.target.closest('.wp-editor')) {
+      } else if (!event.ctrlKey && event.key === 'F2' && !readOnly && inBody) {
         event.preventDefault();
         store.setState({ focusTitle: id });
       }
@@ -811,7 +816,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const target = event.target as HTMLElement;
     // a table cell, the language box, a checkbox: they keep the browser's own undo
     const field = target.closest('[data-wp-leaf]');
-    if (!field && target.closest('input, textarea, select, [contenteditable]')) return;
+    // 作った直後のデータベースの名前のように、まだ何も打っていない欄はブラウザーに戻すものが無いので、ページの取り消しへ渡す
+    const control = target.closest('input, textarea, select, [contenteditable]');
+    if (!field && control && !control.closest('[data-wp-undo-page]')) return;
     const mark = { b: 'bold', i: 'italic', u: 'underline', e: 'code' }[key];
     if (key === 'z' || (key === 'y' && !mac && !event.shiftKey)) {
       event.preventDefault();

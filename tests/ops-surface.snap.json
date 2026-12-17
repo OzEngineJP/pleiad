@@ -4345,6 +4345,21 @@
       "input": "25c7d85c859a"
     },
     {
+      "id": "plus.cloudStoppedRead",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": "plusCloudStoppedRead",
+      "input": "c945678e8234"
+    },
+    {
       "id": "plus.hostReregister",
       "risk": "write",
       "riskOf": false,

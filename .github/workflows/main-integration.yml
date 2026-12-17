@@ -118,11 +118,27 @@ jobs:
         run: |
           [[ "$GREEN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'sha must be a 40-digit commit'; exit 1; }
           gh workflow run evaluation-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f "sha=$GREEN_SHA"
+  # GITHUB_TOKEN（github-actions[bot]）の dispatch で始まったこの run は、終わっても workflow_run を起こさない（evaluation-release-retry.yml の冒頭）。
+  # そのため最後にこの job が、失敗・取り消しの job があるときだけ evaluation-release-retry を dispatch で起こす。
+  # 起こされた側は、この run が completed になるまで待ち、hosted runner を取得できなかった job だけなら失敗した job をやり直す（本物の失敗では何もしない）。
+  retry:
+    needs: [prepare, integration, verified, suspects, start-beta]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Ask evaluation-release-retry to inspect this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run evaluation-release-retry.yml --repo "$GITHUB_REPOSITORY" --ref main -f "run_id=$GITHUB_RUN_ID" -f "run_attempt=$GITHUB_RUN_ATTEMPT"
   # 結果によらず（取り消しを除く）、最後に gate を起こして、走っている間に入った変更の次の 1 本を判定させる。
   # GITHUB_TOKEN の dispatch で始まったこの run は workflow_run を起こさないため、gate の workflow_run には頼らない。
   # この run はまだ in_progress に見えるので、run の id を渡し、gate がこの run を「走っている」に数えないようにする（試した版と開始の時刻は数える）
   rearm:
-    needs: [prepare, integration, verified, suspects, start-beta]
+    needs: [prepare, integration, verified, suspects, start-beta, retry]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

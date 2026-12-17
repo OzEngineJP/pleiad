@@ -22,6 +22,8 @@ export type HostPickerItem = {
   connect?: { label: string; aria: string };
   /** 組織に追加した PC の持ち主の表示名。 */
   ownerName?: string;
+  /** 選んだあとの経過（接続中・許可待ち・失敗の理由）。行の下に折り返して出し、読み上げる。 */
+  note?: string;
 };
 
 export type HostPickerListProps = {
@@ -181,18 +183,26 @@ export function HostPickerList({
             <span className="cbody">
               <span className="main">{item.name}</span>
               <span className="sub" id={statusId} {...(item.tip ? { 'data-tip': item.tip, tabIndex: 0 } : {})}>
-                {item.ownerName ?? (item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status)}
+                {item.ownerName
+                  ? (!permitted || !available) && item.status ? `${item.ownerName} · ${item.status}` : item.ownerName
+                  : item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}
               </span>
+              {item.note && <span className="sub host-picker-pending" role="status">{item.note}</span>}
             </span>
           </>;
 
+          // 選べない行は、ラジオの input（position: absolute; inset: 0）が行全体を覆うため、ポインターの target は input になる。
+          // 行にも data-tip を付けて、行のどこにマウスを乗せても closest('[data-tip]') で吹き出しが出るようにする
+          // （副題の data-tip はキーボードで副題にフォーカスしたときのため残す）。
           return <div className="host-picker-row" key={item.id}>
             {mainLocked ? (
-              <div className={isMain ? 'copt host-picker-option host-picker-main' : 'copt host-picker-option'} data-locked="">
+              <div className={isMain ? 'copt host-picker-option host-picker-main' : 'copt host-picker-option'} data-locked=""
+                {...(item.tip ? { 'data-tip': item.tip } : {})}>
                 {caption}
               </div>
             ) : (
-              <label className="copt host-picker-option">
+              <label className="copt host-picker-option"
+                {...(mainDisabled && item.tip ? { 'data-tip': item.tip } : {})}>
                 <Radio name={radioName} value={item.id} checked={isMain} disabled={mainDisabled}
                   aria-label={t('pattern.hostPicker.selectMainAria', { name: item.name })}
                   aria-describedby={describedBy}

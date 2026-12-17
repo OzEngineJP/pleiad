@@ -12,6 +12,7 @@ import {
   WORKFLOW_PATH,
   githubActionsApi,
   isRunnerCapacityJob,
+  loadDispatchedRun,
   retryRunnerCapacityFailures,
   summaryMarkdown,
 } from '../../scripts/retry-runner-capacity.mjs';
@@ -256,12 +257,48 @@ export default async function (t) {
     t.ok('POST の直前に別のやり直しが始まっていれば二重に走らせない', result.outcome === 'skipped' && result.reason === 'run-changed-before-rerun' && api.posts.length === 0, JSON.stringify(result));
   }
 
+  // ---- workflow_dispatch で渡された run の読み込み（bot の dispatch の run は workflow_run を起こさない）
+  {
+    const sleeps = [];
+    const sleep = async (ms) => { sleeps.push(ms); };
+    const reads = [];
+    const make = (sequence) => async (apiPath) => {
+      reads.push(apiPath);
+      return sequence[Math.min(reads.length - 1, sequence.length - 1)];
+    };
+    const running = run({ status: 'in_progress', conclusion: null });
+    const done = run();
+    const loaded = await loadDispatchedRun({ get: make([running, running, done]), repo: REPO, runId: String(RUN_ID), runAttempt: '1', sleep, intervalMs: 10, timeoutMs: 1000 });
+    t.ok('run が終わるまで待ってから、終わった run を返す',
+      loaded.run === done && sleeps.length === 2 && reads.every((p) => p === `/repos/${REPO}/actions/runs/${RUN_ID}`),
+      JSON.stringify({ sleeps, reads }));
+    reads.length = 0;
+    const moved = await loadDispatchedRun({ get: make([run({ run_attempt: 2 })]), repo: REPO, runId: String(RUN_ID), runAttempt: '1', sleep, intervalMs: 10, timeoutMs: 1000 });
+    t.ok('dispatch した attempt から進んでいれば判定しない', moved.run === null && moved.reason === 'run-attempt-changed', JSON.stringify(moved));
+    reads.length = 0;
+    const stuck = await loadDispatchedRun({ get: make([running]), repo: REPO, runId: String(RUN_ID), runAttempt: '1', sleep, intervalMs: 10, timeoutMs: 30 });
+    t.ok('終わらない run は待ち切って諦める（無限に待たない）', stuck.run === null && stuck.reason === 'run-not-completed', JSON.stringify(stuck));
+    reads.length = 0;
+    const bad = await loadDispatchedRun({ get: make([done]), repo: REPO, runId: '12; rm -rf', runAttempt: '1', sleep });
+    const missing = await loadDispatchedRun({ get: async () => null, repo: REPO, runId: String(RUN_ID), runAttempt: '1', sleep });
+    t.ok('run_id・run_attempt が数字でなければ API を読まず、run が無ければ判定しない',
+      bad.reason === 'dispatch-input' && reads.length === 0 && missing.reason === 'run-not-found', JSON.stringify({ bad, missing }));
+    // 読んだ run は、そのまま既存の判定（実行機不足だけをやり直す・上限）に渡せる
+    const arm = job();
+    const api = fakeApi({ jobs: [arm], annotations: new Map([[arm.id, [capacityAnnotation()]]]) });
+    const target = (await loadDispatchedRun({ get: async () => done, repo: REPO, runId: String(RUN_ID), runAttempt: '1', sleep })).run;
+    const result = await invoke(api, target);
+    t.ok('dispatch で読んだ run でも、実行機不足だけなら失敗した job をやり直す', result.outcome === 'rerun' && api.posts.length === 1, JSON.stringify(result));
+  }
+
   // ---- workflow の形: completed・既定ブランチ・最小権限
   {
     const text = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release-retry.yml'), 'utf8');
     const wf = parse(text);
-    t.ok('Evaluation release と Main integration の completed を受ける（branch で絞らずタグの run も対象）',
-      Object.keys(wf.on).join(',') === 'workflow_run'
+    t.ok('Evaluation release と Main integration の completed を受ける（branch で絞らずタグの run も対象）。bot の dispatch の run 向けに workflow_dispatch（run_id・run_attempt）も受ける',
+      Object.keys(wf.on).sort().join(',') === 'workflow_dispatch,workflow_run'
+      && wf.on.workflow_dispatch.inputs?.run_id?.required === true
+      && wf.on.workflow_dispatch.inputs?.run_attempt?.required === true
       && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['Evaluation release', 'Main integration'])
       && JSON.stringify(wf.on.workflow_run.types) === JSON.stringify(['completed'])
       && wf.on.workflow_run.branches === undefined,
@@ -275,7 +312,7 @@ export default async function (t) {
       && Object.keys(wf.jobs[jobId].permissions ?? {}).sort().join(',') === 'actions,checks,contents',
       JSON.stringify({ top: wf.permissions, job: wf.jobs[jobId].permissions }));
     t.ok('同じ Evaluation release run の判定は重ねず、古い方も止めない',
-      wf.concurrency?.group === 'evaluation-release-retry-${{ github.event.workflow_run.id }}' && wf.concurrency?.['cancel-in-progress'] === false,
+      wf.concurrency?.group === 'evaluation-release-retry-${{ github.event.workflow_run.id || inputs.run_id }}' && wf.concurrency?.['cancel-in-progress'] === false,
       JSON.stringify(wf.concurrency));
     const uses = wf.jobs[jobId].steps.filter((s) => s.uses).map((s) => s.uses);
     t.ok('使う action は commit の SHA で固定', uses.length > 0 && uses.every((u) => /@[0-9a-f]{40}$/.test(u)), JSON.stringify(uses));
@@ -284,9 +321,38 @@ export default async function (t) {
       checkout?.with?.ref === '${{ github.event.repository.default_branch }}' && checkout?.with?.['persist-credentials'] === false,
       JSON.stringify(checkout));
     const step = wf.jobs[jobId].steps.find((s) => s.run === 'node scripts/retry-runner-capacity.mjs');
-    t.ok('起こした run の payload と github.token だけを渡す',
-      step?.env?.WORKFLOW_RUN_JSON === '${{ toJSON(github.event.workflow_run) }}' && step?.env?.GH_TOKEN === '${{ github.token }}' && !('secrets' in (wf.jobs[jobId] ?? {})),
+    t.ok('起こした run の payload（または dispatch の run_id・run_attempt）と github.token だけを渡す',
+      step?.env?.WORKFLOW_RUN_JSON === "${{ github.event_name == 'workflow_run' && toJSON(github.event.workflow_run) || '' }}"
+      && step?.env?.RETRY_RUN_ID === '${{ inputs.run_id }}'
+      && step?.env?.RETRY_RUN_ATTEMPT === '${{ inputs.run_attempt }}'
+      && step?.env?.GH_TOKEN === '${{ github.token }}' && !('secrets' in (wf.jobs[jobId] ?? {})),
       JSON.stringify(step?.env));
+    t.ok('workflow_dispatch でも job が走る（workflow_run の conclusion の条件は workflow_run のときだけ）',
+      String(wf.jobs[jobId].if).includes("github.event_name == 'workflow_dispatch'")
+      && String(wf.jobs[jobId].if).includes("github.event.workflow_run.conclusion == 'failure'")
+      && String(wf.jobs[jobId].if).includes("github.event.workflow_run.conclusion == 'cancelled'"),
+      String(wf.jobs[jobId].if));
+    // github-actions[bot] の dispatch で始まった run は workflow_run を起こさない。両 workflow の最後の job が、代わりに retry を dispatch で起こす。
+    for (const file of ['evaluation-release.yml', 'main-integration.yml']) {
+      const source = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf8'));
+      const retry = source.jobs?.retry;
+      const others = Object.keys(source.jobs).filter((id) => id !== 'retry' && id !== 'rearm');
+      const step = retry?.steps?.find((s) => typeof s.run === 'string' && s.run.includes('evaluation-release-retry.yml'));
+      t.ok(`${file}: 最後の retry job が、全 job を待ち、失敗・取り消しがあるときだけ retry を run_id・run_attempt 付きで dispatch する`,
+        retry
+        && others.every((id) => retry.needs.includes(id))
+        && retry.needs.length === others.length
+        && String(retry.if).includes('!cancelled()')
+        && String(retry.if).includes("github.actor == 'github-actions[bot]'")
+        && String(retry.if).includes("contains(needs.*.result, 'failure')")
+        && String(retry.if).includes("contains(needs.*.result, 'cancelled')")
+        && step?.run.includes('gh workflow run evaluation-release-retry.yml')
+        && step.run.includes('--ref main')
+        && step.run.includes('run_id=$GITHUB_RUN_ID')
+        && step.run.includes('run_attempt=$GITHUB_RUN_ATTEMPT')
+        && retry.permissions?.actions === 'write' && retry.permissions?.contents === 'read',
+        JSON.stringify({ needs: retry?.needs, if: retry?.if, run: step?.run }));
+    }
     // コメントは見ず、parse した job と step の if・environment・env の式だけを見る。
     const release = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release.yml'), 'utf8'));
     const expressions = [];

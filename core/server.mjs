@@ -9945,7 +9945,24 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     // Pleiad Plus の状態（plus.status。core/ops/plus.mjs）と同期（plus.sync*）
     plus: {
       status: (opts) => plusSession.status(opts),
-      syncStatus: () => plusSync?.getSyncStatus() ?? null,
+      // 止まったクラウドの読み取りだけを Plus へ中継する。起こす口（wake）ではない
+      cloudStoppedRead: async ({ tenantId = null, hostId = null, kind, params = {} }) => {
+        const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
+        if (!tenant) throw new OpError('FAILED', t('plus.notSignedIn'));
+        const query = new URLSearchParams();
+        for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
+          if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
+        }
+        const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;
+        try {
+          return await plusSession.client.request('GET', path);
+        } catch (error) {
+          const body = error?.body && typeof error.body === 'object' && typeof error.body.state === 'string' ? error.body : null;
+          if (body) return body;
+          throw error;
+        }
+      },
+      syncStatus:() => plusSync?.getSyncStatus() ?? null,
       syncSetEnabled: (enabled) => plusSync.setSyncEnabled(enabled),
       syncNow: () => plusSync.engine.run(),
       hostReregister: async () => {
@@ -15456,26 +15473,9 @@ wss.on("connection", (ws, req) => {
           void refreshRunningSecrets();
           return reply(true, await sharedHostPolicyView());
         }
-        case 'plusCloudStoppedRead': {
-          // 止まったクラウドの読み取りだけを Plus へ中継する。起こす口（wake）ではない
-          const { tenantId = null, hostId = null, kind, params = {} } = msg.args ?? {};
-          if (!['lists', 'chat', 'channel', 'people'].includes(kind)) return reply(false, 'invalid stopped-read kind');
-          if (hostId !== null && typeof hostId !== 'string') return reply(false, 'invalid stopped-read host');
-          const tenant = typeof tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(tenantId) ? tenantId : await cloudPersonalTenant();
-          if (!tenant) return reply(false, t('plus.notSignedIn'));
-          const query = new URLSearchParams();
-          for (const key of ['sessionId', 'channelId', 'threadId', 'limit', 'offset', 'before', 'part', 'after']) {
-            if (params?.[key] !== undefined && params[key] !== null && params[key] !== '') query.set(key, String(params[key]));
-          }
-          const path = `/v1/tenants/${encodeURIComponent(tenant)}/cloud-host${hostId ? `/shared/${encodeURIComponent(hostId)}` : ''}/stopped/${kind}${query.size ? `?${query}` : ''}`;
-          try {
-            return reply(true, await plusSession.client.request('GET', path));
-          } catch (error) {
-            const body = error?.body && typeof error.body === 'object' && typeof error.body.state === 'string' ? error.body : null;
-            if (body) return reply(true, body);
-            throw error;
-          }
-        }
+        // 止まったクラウドの読み取りだけの中継。読むだけの操作なので、更新・再起動をふさがない（core/ops/plus.mjs の plus.cloudStoppedRead）
+        case 'plusCloudStoppedRead':
+          return await viaOp('plus.cloudStoppedRead');
         case 'workspaceHosts': {
           const workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: true });
           if (!plusSession.snapshot().signedIn) return reply(true, { workspaceId, hosts: [], localShared: false });

@@ -46,6 +46,8 @@ const file = z.object({
   text: z.string().optional(), line: z.number().nullish(), delimiter: z.string().optional(),
   mime: z.string().optional(), data: z.string().optional(), reasonCode: z.string().optional(),
   downloadable: z.boolean().optional(),
+  /** 元のファイルを範囲（Range）で読んで再生できる（動画） */
+  streamable: z.boolean().optional(),
   bytes: z.instanceof(Uint8Array<ArrayBuffer>).optional(),
 });
 export type PageFile = z.infer<typeof file>;

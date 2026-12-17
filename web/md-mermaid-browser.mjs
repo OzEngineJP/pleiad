@@ -81,6 +81,9 @@ function palette() {
   };
 }
 
+/** 原文を今の色の図にする（右パネルのファイルのページの頼み。ページの CSP では描けないため） */
+export const renderMermaidSource = source => diagram(source, palette());
+
 export function installMarkdownMermaid(t, mountMermaid) {
   if (!globalThis.customElements || customElements.get('md-mermaid')) return;
   class MarkdownMermaid extends HTMLElement {
@@ -132,7 +135,7 @@ export function installMarkdownMermaid(t, mountMermaid) {
         }, {
           diagram: t('timeline.md.mermaid.diagram'), code: t('timeline.md.mermaid.code'),
           showDiagram: t('timeline.md.mermaid.showDiagram'), expand: t('timeline.md.mermaid.expand'),
-          close: t('timeline.md.mermaid.close'),
+          close: t('timeline.md.mermaid.close'), comment: t('timeline.present.comment'),
         });
       }
       this.#view.update(result, result.reason ? t(`timeline.md.mermaid.${result.reason}`) : '');

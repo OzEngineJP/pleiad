@@ -825,6 +825,13 @@
         "summary": "Pleiad Plus の状態（利用可否・ログイン中か・アカウント・サーバーへの到達）。トークン・メールアドレス・uid は返さない。",
         "refresh": "true ならアカウントの情報を読み直す（30 秒に 1 回まで）。"
       },
+      "cloudStoppedRead": {
+        "summary": "止まったクラウドのホストの中身（一覧・会話・チャンネル・人）を、起こさずに Plus から読む。画面専用。",
+        "tenantId": "ワークスペースの ID。省くと自分の個人のワークスペース。",
+        "hostId": "組織の共有ホストの ID。省くと自分のクラウドのホスト。",
+        "kind": "読むもの: lists・chat・channel・people のどれか。",
+        "params": "読み取りの絞り込み（sessionId・channelId・threadId・limit・offset・before・part・after）。"
+      },
       "syncStatus": {
         "summary": "設定と Pleiad の skill の同期の状態（状態・最後の同期・使った量）。中身・項目の名前は返しません。"
       },

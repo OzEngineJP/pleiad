@@ -213,7 +213,15 @@ export function createMainComposer(ports) {
     });
     ports.$('prompt').addEventListener('input', () => { chatRecall.input(); chatSuggestion.refresh(); });
     ports.$('prompt').addEventListener('focus', () => chatSuggestion.refresh());
-    return { chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion };
+    // プレビューで付けたコメントの束（web/ui/preview/CommentTray.tsx）。今の会話のものだけを出し、会話が替わると renderAttached（下書きを読み直す）から描き直す
+    const trayHost = ports.$('commentTray');
+    const commentTray = trayHost ? ports.mountCommentTray(trayHost, {
+      scope: () => ports.current ?? null,
+      // パスの無いもの（会話の中の画像・図・コード）は、会話の中の元の要素から開き直す（web/ui/side-tools/conversation-panels.mjs）
+      open: (c) => c.path ? ports.filePreview.open({ path: c.path, line: null }, null)
+        : document.dispatchEvent(new CustomEvent('pleiad-chat-reopen', { detail: { id: c.file } })),
+    }) : null;
+    return { chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion, commentTray };
   }
 
   function initPlaceholder() {

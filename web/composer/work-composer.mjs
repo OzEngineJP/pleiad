@@ -10,6 +10,7 @@
 // カーソル・IME の変換・添付は、子が流れている間も消えない。
 import { buildComposer, composerEls, createComposer } from './composer.mjs';
 import { createSender, sendAttachments } from './sender.mjs';
+import { commentMessage, parseCommentBlock } from '../comment-text.mjs';
 import { mountContextStripMeter, mountContextStripStatus, renderOutbox } from '../generated/react.mjs';
 import { runMark } from '../arc.mjs';
 import { t } from '../i18n.mjs';
@@ -65,6 +66,10 @@ export function createWorkComposer(h) {
   const input = els.prompt;
   // 入力欄の無い子（ホストに任せた根）には、入力欄の位置に中断だけを出す。入力欄の中断と同じ部品（同じ形）
   const solo = document.createElement('div');
+  // コメントの束の置き場は、写しの欄から外した #commentTray の代わりに、solo の素の div を写して作る
+  const trayHost = solo.cloneNode(false);
+  trayHost.className = 'pv-c-tray';
+  trayHost.id = `${PREFIX}CommentTray`;
   solo.className = 'work-stop-only';
   hide(solo);
   const soloButton = els.abort.cloneNode(true);
@@ -82,7 +87,19 @@ export function createWorkComposer(h) {
   let childId = null, shownItem = null, saveTimer = null, noteTimer = null;
   const attachedBy = new Map();   // 子 -> 添付の札（子ごと。メインの state.attached とは別）
   const loaded = new Set();       // 下書きを欄に入れ終えた子（読み直しのたびに入れ直さない）
+  const sentPreviews = new Map(); // 送信中の messageId -> 送る直前のコメントと書き込みの写し（送れたら写した分だけ消す）
   let draftAtOpen;
+  const notesOf = (id) => (id ? h.previewComments?.get(id) ?? [] : []);
+  // 入力欄の上のコメントの束。この子の会話（childId）の scope だけを読む（メインの会話の束とは混ざらない）
+  els.prompt.before(trayHost);
+  const commentTray = h.mountCommentTray?.(trayHost, {
+    scope: () => childId,
+    open: (comment) => {
+      if (comment.path) h.filePreview?.open({ path: comment.path, line: null }, null);
+      else document.dispatchEvent(new CustomEvent('pleiad-chat-reopen', { detail: { id: comment.file } }));
+    },
+  }) ?? null;
+  const unwatchComments = h.previewComments?.watch?.(() => { if (childId) sync(); }) ?? null;
 
   const say = (text, sticky = false) => {
     clearTimeout(noteTimer);
@@ -239,7 +256,7 @@ export function createWorkComposer(h) {
     workspacePlace: h.mountWorkspacePlace,
   });
   c.useSchedule({
-    context: () => ({ available: Boolean(childId && (input.value.trim() || att.items.length)) }),
+    context: () => ({ available: Boolean(childId && (input.value.trim() || att.items.length || notesOf(childId).length)) }),
     environment: () => h.environment(),
     onSchedule: (at) => submit({ at }),
     onSendNow: () => submit({ at: null }),
@@ -346,7 +363,11 @@ export function createWorkComposer(h) {
     const saved = h.drafts.get(id);
     if (operations && revision && saved?.revision !== revision) return;
     const draft = shown ? { text: input.value, attached: att.items } : saved;
-    if (draft?.text !== text || paths(draft.attached ?? []) !== paths(attachments)) return;
+    // コメントを末尾に足した文（commentMessage）と、欄の元の文（コメントを除いた文）のどちらでも同じ下書きと見る
+    const raw = draft?.text ?? '';
+    const body = parseCommentBlock(text).text;
+    const sameText = raw === text || raw === body || raw.replace(/\s+$/, '') === body;
+    if (!sameText || paths(draft.attached ?? []) !== paths(attachments)) return;
     if (shown) {
       input.value = ''; att.restore([]); els.slashHint.textContent = ''; c.slash?.close(); c.fit();
       input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -370,19 +391,30 @@ export function createWorkComposer(h) {
     // 応答を待つ間に別の子へ移っても、送り先と片付ける下書きはこの子のまま
     const text = retry ? '' : input.value;
     const ordered = retry ? [] : att.ordered();
+    // プレビューで付けたコメント（CommentTray の束）。送る文の末尾に [コメント N 件] として足す。コメントだけでも送れる
+    const notes = retry ? [] : notesOf(id);
     const pending = at ? null : h.send.receipts.get(id);
-    if (retry ? !pending : !text.trim() && !ordered.length) return;
+    if (!pending && !text.trim() && !ordered.length && !notes.length) return;
+    if (retry && !pending) return;
     if (!retry) saveDraft();
     // 送りかけの発言（応答が無かった・送れなかった）が残っている間は、次の発言を送らない。その吹き出しの［再送する］か［取り消す］で片付ける
-    if (!retry && pending) { paintOutbox(); h.notify(t('chat.send.unknownPrevious')); return; }
+    if (!retry && pending) {
+      if (text.trim() || ordered.length || notes.length) { paintOutbox(); h.notify(t('chat.send.unknownPrevious')); }
+      return;
+    }
     const revision = h.drafts.get(id)?.revision ?? h.send.randomId();
     const sent = sendAttachments(ordered);   // 片付けるときに比べる添付（送った分）
     const options = h.sendOptions(id);
-    const input0 = { text, ordered, at, ...options, attachedKey: h.format.attachedKey, attachmentLine: h.format.attachmentLine,
-      agentLang: h.agentLang(id), inDoc: c.editor.attachmentKeys(), revision };
+    const agentLang = h.agentLang(id);
+    const input0 = { text: commentMessage(text, notes, agentLang), ordered, at, ...options, attachedKey: h.format.attachedKey, attachmentLine: h.format.attachmentLine,
+      agentLang, inDoc: c.editor.attachmentKeys(), revision };
     const settings = at ? undefined : pending?.settings ?? h.captureSettings(id);
     // 設定を決められない子（行がまだ無い）は、これまでどおり保存を待ってから送る
     const captured = at ? null : pending ?? (settings ? sender.capture({ ...input0, sessionId: id, settings }) : null);
+    // 送る前のコメントと書き込みを写しておく。送信が成功した後で、写した分だけを消す（送れなかったときは残す）
+    const sentPreview = retry ? sentPreviews.get(pending?.messageId)
+      : h.previewComments?.snapshot ? { scope: id, sent: h.previewComments.snapshot(id) } : null;
+    if (captured && sentPreview) sentPreviews.set(captured.messageId, sentPreview);
     const bubble = Boolean(captured) && h.send.shown(id);
     if (bubble && !retry) clearSent(id, text, sent, revision);
     h.submitting.add(id);
@@ -395,12 +427,18 @@ export function createWorkComposer(h) {
         const sending = operations ? operations.send(captured.messageId, captured, write) : write();
         if (bubble) paintOutbox();
         await sending;
+        // 送れた。送る前に写したコメントとえんぴつの書き込みだけを消す（送れなかったときは残し、［再送する］で送れたら消す）
+        if (sentPreview && h.previewComments) {
+          h.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
+          sentPreviews.delete(captured.messageId);
+        }
         if (!bubble && !retry) clearSent(id, text, sent, revision);
         if (!operations) h.send.refreshOutbox(id).catch(() => {});
       } else {
         // 日時を指定した送信は予定として置く（設定は時刻が来たときの会話の設定。保存が済むのを待ってから置く）
         if (!operations) await h.settled(id);
         await sender.send({ ...input0, sessionId: id });
+        if (sentPreview && h.previewComments) h.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
       }
       if (childId === id) say('');
     } catch (e) {
@@ -427,7 +465,7 @@ export function createWorkComposer(h) {
   function sync() {
     if (!childId) return;
     els.send.disabled = h.submitting.has(childId) || c.wait.blocksSend() || Boolean(att.blockReason());
-    els.sendMore.disabled = els.send.disabled || !(input.value.trim() || att.items.length);
+    els.sendMore.disabled = els.send.disabled || !(input.value.trim() || att.items.length || notesOf(childId).length);
     h.onSync?.(els, childId);
   }
   input.addEventListener('input', () => { sync(); saveDraftSoon(); });
@@ -459,6 +497,7 @@ export function createWorkComposer(h) {
       c.controls?.close();
       attachMenu.reset();   // 開いていた場所・選んだホストのファイルは子ごと
       childId = id;
+      commentTray?.sync();
       contextParts = null;   // 次の子の値は呼び出し側が setContext で入れる
       closeMeter();
       paintStrip();
@@ -557,10 +596,13 @@ export function createWorkComposer(h) {
     saveDraft,
     /** 欄に書きかけがあるか（Esc の動きがメインと同じになるよう、呼び出し側が見る） */
     hasDraft() { return Boolean(childId && (input.value.trim() || att.items.length)); },
-    hide() { saveDraft(); attachMenu.reset(); childId = null; shownItem = null; setShownOnChange(form, false); },
+    hide() { saveDraft(); attachMenu.reset(); childId = null; shownItem = null; commentTray?.sync(); setShownOnChange(form, false); },
     destroy() {
       const saved = saveDraft();
       childId = null;
+      commentTray?.sync();
+      commentTray?.destroy?.();
+      unwatchComments?.();
       clearTimeout(noteTimer);
       document.removeEventListener('pointerdown', outsideMeter);
       document.removeEventListener('focusin', outsideMeter);

@@ -154,6 +154,24 @@ async function checkPageFrames(t, browser, f) {
       type:'pleiad:page-command', command:{ type:'view', view:'preview' },
     }, location.origin));
     t.ok('IFrame は親の出所とウィンドウを確かめてから表示切り替えを受け取る', true);
+    // 読み取りページも束ねた React の CSS（preview.css）を読む。無いと Preview の面が overflow:hidden・中身が absolute にならず、
+    // 100% で開く文書の translate(24px, 24px) が幅 360 の画面からはみ出す（tests/browser/pages.cjs の「Markdown fits 360 pixels」）
+    const stageCss = await frame.locator('.pv-stage').evaluate(el => ({ overflow:getComputedStyle(el).overflowX, world:getComputedStyle(el.querySelector('.pv-world')).position }));
+    t.ok('読み取りページは束ねた CSS を読み、Preview の面がはみ出しを切る', stageCss.overflow === 'hidden' && stageCss.world === 'absolute', JSON.stringify(stageCss));
+    // プレビューの窓（OS の窓）の中身: 窓が pleiad:preview-window を知らせた iframe は、右パネルと同じ読み取り専用ページの共通の Preview を
+    // where="modal" で描く（見出し・表示の切り替え・コピーが同じ。窓用の別の描き方は無く、ページ自身の見出しも二重に出ない）
+    const panelParts = await frame.locator('.pv').evaluate(pv => ({ where:pv.dataset.where, head:Boolean(pv.querySelector('.pv-head')),
+      views:pv.querySelectorAll('.pv-views button').length, copy:Boolean(pv.querySelector('.pv-copy')) }));
+    await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({
+      type:'pleiad:preview-window', window:{ max:false },
+    }, location.origin));
+    await frame.locator('.pv[data-where="modal"]').waitFor();
+    const windowParts = await frame.locator('.pv').evaluate(pv => ({ where:pv.dataset.where, head:Boolean(pv.querySelector('.pv-head')),
+      views:pv.querySelectorAll('.pv-views button').length, copy:Boolean(pv.querySelector('.pv-copy')) }));
+    t.ok('窓の中のページは右パネルと同じ共通の Preview（見出し・表示の切り替え・コピー）を where="modal" で描く',
+      panelParts.where === 'panel' && windowParts.where === 'modal' && windowParts.head && windowParts.copy
+      && windowParts.views >= 2 && windowParts.views === panelParts.views && panelParts.copy, JSON.stringify({ panelParts, windowParts }));
+    await frame.locator('.pv').waitFor();
     await frame.getByRole('link', { name:'メモ' }).click();
     await page.waitForFunction(origin => globalThis.pageMessages.some(({ validSource, origin:from, data }) =>
       validSource && from === origin && data.type === 'pleiad:page-open' && data.sessionId === 'alpha'
@@ -225,10 +243,12 @@ export default async function (t) {
     f.pageWatch.removeClient('screen:1');
     f.pageWatch.removeClient('·');
     const oldLocation = globalThis.location, oldFetch = globalThis.fetch, oldWindow = globalThis.window, oldMatchMedia = globalThis.matchMedia;
+    const hadParent = Object.hasOwn(globalThis, 'parent'), oldParent = globalThis.parent;
     try {
       globalThis.location = new URL(f.url('file', { path:path.join(f.cwd, 'README.md'), watchOwner:'screen:1/page:real' }));
       globalThis.fetch = (input, init) => fetch(new URL(input, f.origin), init);
       globalThis.window = { addEventListener() {} };
+      globalThis.parent = globalThis.window;   // bridge.mjs は読み込み時に parent !== window を見る（単体のタブ＝親が自分）
       globalThis.matchMedia = () => ({ matches:false, addEventListener() {} });
       const bridgeUrl = new URL('../../web/pages/bridge.mjs', import.meta.url); bridgeUrl.searchParams.set('test', String(Date.now()));
       const bridge = await import(bridgeUrl.href);
@@ -244,8 +264,11 @@ export default async function (t) {
       await otherBridge.api('preview', { path:path.join(f.cwd, 'README.md'), content:'raw' });
       f.pageWatch.removeClient('screen:2');
       t.ok('画面を閉じるとその画面のページが作った見張りも 0 件になる', f.pageWatch.stats().targets === 0);
-    } finally { globalThis.location = oldLocation; globalThis.fetch = oldFetch; globalThis.window = oldWindow; globalThis.matchMedia = oldMatchMedia; }
-    for (const route of ['api/preview', 'api/raw', 'api/tree', 'api/html-key']) {
+    } finally {
+      globalThis.location = oldLocation; globalThis.fetch = oldFetch; globalThis.window = oldWindow; globalThis.matchMedia = oldMatchMedia;
+      if (hadParent) globalThis.parent = oldParent; else delete globalThis.parent;
+    }
+    for (const route of ['api/preview', 'api/raw', 'api/file', 'api/tree', 'api/html-key']) {
       const denied = await get(route, { path:path.join(f.dataDir, 'secret.json') });
       t.ok(`${route}: 保護されたデータを表示しない`, denied.status === 403 && denied.body.error.code === 'protected-data' && !JSON.stringify(denied.body).includes('not public'));
       const confined = await get(route, { path:path.join(f.uploadDir, 'alpha.txt') }, 'review');
@@ -364,6 +387,39 @@ export default async function (t) {
     const huge = path.join(f.cwd, 'huge.bin'); const h = await fs.open(huge, 'w'); await h.truncate(32 * 1024 * 1024 + 1); await h.close();
     const rawLimit = await get('api/raw', { path:huge });
     t.ok('原本は 32 MiB を超えて読まない', rawLimit.status === 400);
+    // 動画は中身を JSON に載せず、api/file から範囲（Range）で読む（全体を読まず、大きさの上限も無い）
+    const clip = path.join(f.cwd, 'clip.mp4');
+    await fs.writeFile(clip, Buffer.from(Array.from({ length:1000 }, (_, i) => i % 251)));
+    const clipPreview = await get('api/preview', { path:clip });
+    const clipFile = (headers = {}, method = 'GET', params = {}) => fetch(f.url('api/file', { path:clip, ...params }), { method, headers });
+    const clipHead = await clipFile({}, 'HEAD');
+    const clipPart = await clipFile({ range:'bytes=10-19' });
+    const clipBytes = Buffer.from(await clipPart.arrayBuffer());
+    const clipTail = await clipFile({ range:'bytes=990-' });
+    const clipAll = await clipFile();
+    const clipDownload = await clipFile({}, 'GET', { download:'1' });
+    const largeVideo = path.join(f.cwd, 'large.mp4');
+    const vh = await fs.open(largeVideo, 'w'); await vh.truncate(40 * 1024 * 1024); await vh.close();
+    const largePreview = await get('api/preview', { path:largeVideo });
+    const largeHead = await fetch(f.url('api/file', { path:largeVideo }), { method:'HEAD' });
+    const largeRange = await fetch(f.url('api/file', { path:largeVideo }), { headers:{ range:`bytes=${32 * 1024 * 1024}-${32 * 1024 * 1024 + 9}` } });
+    const largeBytes = Buffer.from(await largeRange.arrayBuffer());
+    t.ok('動画は streamable で返し、api/file は範囲（206）で必要な部分だけ返す（32 MiB を超える動画も開ける）',
+      clipPreview.status === 200 && clipPreview.body.kind === 'unsupported' && clipPreview.body.streamable === true
+      && !Object.hasOwn(clipPreview.body, 'text') && !Object.hasOwn(clipPreview.body, 'reasonCode')
+      && clipHead.status === 200 && clipHead.headers.get('content-type') === 'video/mp4' && clipHead.headers.get('accept-ranges') === 'bytes'
+      && clipHead.headers.get('content-length') === '1000' && (await clipHead.text()) === ''
+      && clipPart.status === 206 && clipPart.headers.get('content-range') === 'bytes 10-19/1000'
+      && clipPart.headers.get('content-type') === 'video/mp4' && clipPart.headers.get('content-length') === '10'
+      && clipBytes.length === 10 && clipBytes[0] === 10 && clipBytes[9] === 19
+      && clipTail.status === 206 && clipTail.headers.get('content-range') === 'bytes 990-999/1000'
+      && (await clipTail.arrayBuffer()).byteLength === 10
+      && clipAll.status === 200 && (await clipAll.arrayBuffer()).byteLength === 1000
+      && clipDownload.headers.get('content-disposition').startsWith('attachment')
+      && largePreview.status === 200 && largePreview.body.streamable === true && largePreview.body.size === 40 * 1024 * 1024 && largePreview.body.downloadable === false
+      && largeHead.status === 200 && largeHead.headers.get('content-length') === String(40 * 1024 * 1024)
+      && largeRange.status === 206 && largeRange.headers.get('content-range') === `bytes ${32 * 1024 * 1024}-${32 * 1024 * 1024 + 9}/${40 * 1024 * 1024}`
+      && largeBytes.length === 10, JSON.stringify({ clipPreview:clipPreview.body, clipPart:clipPart.status, largePreview:largePreview.body, largeRange:largeRange.status }));
     const network = await get('api/preview', { path:'//host/share/file' });
     t.ok('UNC を解決する前に断る', network.body.error.code === 'network-path');
     for (const asset of ['pages/app.mjs', 'pages/pages.css', 'file-preview-content.mjs', 'git-diff-model.mjs', 'locales/ja/pages.json']) {

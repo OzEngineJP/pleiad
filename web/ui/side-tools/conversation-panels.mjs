@@ -3,12 +3,12 @@ import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
 import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus, mountPanelHandoff } from '../../generated/react.mjs';
-import { notify, download } from '../../file-actions.mjs';
+import { notify } from '../../file-actions.mjs';
+import { chatRefOf, commentEntryOf, findChatItem, inReplyOf } from '../../chat-ref.mjs';
 import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
-import { copyText } from '../../code-copy.mjs';
 import { fileDownloadUrl } from '../../file-reference.mjs';
-import { hostDownloadUrl, hostMediaTarget, resolveHostMediaSrc } from '../../host-media.mjs';
+import { hostMediaTarget, resolveHostMediaSrc } from '../../host-media.mjs';
 import { askText } from '../../worktree-ui.mjs';
 import { randomId, el } from '../../dom.mjs';
 import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
@@ -16,9 +16,6 @@ import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
 import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
-
-// ほかのホストから取って保存した blob を放すまでの時間（保存が始まるまで持っておく）
-const DOWNLOAD_RELEASE_MS = 60_000;
 
 export function createConversationPanels(dependencies) {
   const {
@@ -52,8 +49,6 @@ export function createConversationPanels(dependencies) {
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
-    connectPanelDocument: dependencies.connectPanelDocument,
-    panelTitle: () => (state.sessions.find(row => row.id === state.current)?.title || document.title) + ' - Pleiad',
     workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
@@ -151,8 +146,7 @@ export function createConversationPanels(dependencies) {
     return sessionId ? { sessionId, at: anchor.closest('.m')?.dataset.at, modal: modalPaneTarget() === sessionId } : null;
   }
   const rightPane = {
-    focusWindow: panels.sideWindow.focus, detached: panels.sideWindow.detached,
-    isOpen: () => panels.sideWindow.detached() || panels.isBrowserOpen(), close: panels.closeBrowser,
+    isOpen: () => panels.isBrowserOpen(), close: panels.closeBrowser,
     open(anchor) {
       refreshTaskChromeWindows({ opening: true });
       void panels.openBrowser(state.current, anchor).catch(reportPanelError);
@@ -172,39 +166,71 @@ export function createConversationPanels(dependencies) {
     return $('workDialog')?.open && paneKind ? sessionId || null : null;
   }
 
-  /** scope: 呼び手が知っている画像のホスト（チャンネルの面など。web/channels/index.mjs の openImage） */
-  function openLightbox(src, caption, path, origin, scope = null) {
-    const target = { path, element: origin ?? null };
+  /**
+   * 押された要素が出ている会話。コメントの束（CommentTray）はメインの会話・子の会話・チャンネルのスレッドの入力欄の上にある。
+   * commentScope はその束の scope（束の無い所、たとえばフィードでは null）
+   */
+  function chatHost(origin) {
     const child = workContext(origin);
     const channel = dependencies.channelsUi.contextForPanel(origin);
     const sessionId = channel?.sessionId ?? child?.sessionId ?? state.current;
+    const main = !child && !channel && sessionId === state.current;
+    const commentScope = channel ? channel.commentScope ?? null : child ? child.sessionId : main ? state.current : null;
+    return { child, channel, sessionId, commentScope, comments: Boolean(commentScope) };
+  }
+
+  /**
+   * 会話の中の画像以外のもの（本文のコードの塊・Mermaid・提示の文書・HTML・可視化）を、画像と同じモーダルのプレビューで開く。
+   * ホバーの 💬 などが 'pleiad-chat-preview' で頼む（web/ui/history/PresentCard.tsx・CodeCopy.tsx・MermaidDiagram.tsx）。
+   * what は image・code・mermaid・doc・html・visual（web/chat-ref.mjs）、tool は開いたときに選ぶ道具（コメントの入口は 'comment'）
+   */
+  function openChatItem({ what, text = '', content, bundle, caption, tool, image }, origin) {
+    if (what === 'image') {
+      // 提示のカードの 💬 は画像の参照を載せる。画像そのものから頼まれたときは origin が画像
+      const img = image ?? (origin?.tagName === 'IMG' ? origin : null);
+      if (img) openLightbox(img.src, img.alt, img.dataset.filePath, img, null, { tool });
+      return;
+    }
+    const host = chatHost(origin);
+    const { ref, id } = chatRefOf(origin, what);
+    const item = what === 'visual' ? { kind: 'visual', content, bundle }
+      : { kind: { doc: 'md', code: 'code', mermaid: 'mermaid', html: 'html' }[what], text };
+    showImageLightbox({
+      caption, origin, scope: host.commentScope ?? '', comments: host.comments, id, chatRef: ref, item, initialTool: tool,
+      openPreview: () => {}, defaultAppAllowed: () => Promise.resolve(false),
+    });
+  }
+
+  /** scope: 呼び手が知っている画像のホスト（チャンネルの面など。web/channels/index.mjs の openImage）と comments・commentScope の上書き。comments: コメントの道具を出すか（束のある会話だけ） */
+  function openLightbox(src, caption, path, origin, scope = null, { tool, commentScope } = {}) {
+    const target = { path, element: origin ?? null };
+    const { sessionId, channel, commentScope: hostScope } = chatHost(origin);
+    const previewScope = scope?.commentScope ?? commentScope ?? hostScope;
+    // パスの無い画像は「どの返事の何番目か」で指すので、会話の返事の中のものだけ（入力欄の添付・自分の発言の画像には出さない）
+    const comments = scope?.comments !== false && Boolean(previewScope) && (!!path || inReplyOf(origin));
+    // パスの無い画像は、どの発言の何番目かで指す（コメントの鍵と AI への文の言葉）
+    const pathless = path ? null : chatRefOf(origin, 'image');
     // ほかのホストの会話の画像は、そのホストの口から読む・保存する（web/host-media.mjs）。
     // 描いた <img> が blob の URL を持つときは、元の URL（data-host-src）から読み直す
     const media = { hostId: origin?.dataset?.mediaHost ?? scope?.hostId ?? channel?.hostId ?? null, sessionId };
     const source = origin?.dataset?.hostSrc ?? src;
-    const name = (path ?? caption ?? "image").split(/[\\/]/).at(-1) || "image";
+    // 書き込みが無いときの保存は元の画像のまま（download）。書き込みがあるときだけプレビューが PNG に描き直す。
+    // scope は書き込みの下書きの置き場。ほかのホストの画像は、読み込んだ blob（shown）がそのまま元の画像になる
     const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
-    const downloadable = absolute || /^data:image\//.test(src);
+    const downloadOf = shown => {
+      if (/^(?:blob:|data:image\/)/.test(shown)) return shown;
+      return absolute && !hostMediaTarget(source, media) ? fileDownloadUrl(path, sessionId) : undefined;
+    };
     const show = shown => showImageLightbox({
-      src: shown, caption, path, origin, translate: t,
-      copyPath: button => copyText(button, path, t("files.menu.copyPath")),
+      src: shown, caption, path, origin, scope: previewScope ?? "", comments, download: downloadOf(shown),
+      id: pathless?.id, chatRef: pathless?.ref, initialTool: tool,
       openPreview: () => panels.openFile({ path, line: null }, origin),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
       reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
       openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
-      download: downloadable ? () => downloadHostMedia(absolute ? fileDownloadUrl(path, sessionId) : src, name, media) : undefined,
     });
     if (!hostMediaTarget(source, media)) return show(src);
     resolveHostMediaSrc(source, media).then(show, () => notify(t('chat.attach.imageFailed')));
-  }
-
-  /** 保存。手元はこれまでどおり URL のまま、ほかのホストの会話のものはその口から取って保存する */
-  function downloadHostMedia(url, name, media) {
-    if (!hostMediaTarget(url, media)) return download(url, name);
-    return hostDownloadUrl(url, media).then(
-      ({ url: blobUrl, release }) => { download(blobUrl, name); setTimeout(release, DOWNLOAD_RELEASE_MS); },
-      () => notify(t('chat.attach.imageFailed')),
-    );
   }
 
   // タイトル行の入口と、共通読み込みの会話に残る一行。
@@ -482,6 +508,16 @@ export function createConversationPanels(dependencies) {
      * パスが分からない画像（data URI だけ）は保存だけ。origin は会話の中の元の画像（発言の時刻で相対パスを解く）
      */
     showImageLightbox = createImageLightbox();
+    document.addEventListener('pleiad-chat-preview', (event) => {
+      if (event.detail && event.target instanceof Element) openChatItem(event.detail, event.target);
+    });
+    // コメントの束の行から、パスの無いものを開き直す: 元の要素（カード・コードの塊・図）が載せた入口（setCommentEntry）で開く。入口の無い画像は、画像そのものから、コメントの道具を選んで開く
+    document.addEventListener('pleiad-chat-reopen', (event) => {
+      const item = findChatItem(event.detail?.id);
+      const open = commentEntryOf(item);
+      if (open) open();
+      else item?.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { what: 'image', tool: 'comment' } }));
+    });
   }
 
   function bindConversationContext() {

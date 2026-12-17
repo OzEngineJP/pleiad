@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { fileReference, baseName } from '../../file-reference.mjs';
+import { setCommentEntry } from '../../chat-ref.mjs';
 import { safeUrl } from '../../md-render.mjs';
 import { fetchPresentBody, isLazy, needsPress, pressReason, presentBodyUrl, presentFileInfo, presentFileUrl, presentSession, savePresentFile, whenNear } from '../../present-lazy.mjs';
 import { fmt } from '../../i18n.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
-import { copyIcon, downloadIcon, expandIcon, fileIcon, imageIcon, moreIcon, openInBrowserIcon, panelIcon, tableIcon, visualizeIcon } from '../../icons.mjs';
+import { commentIcon, copyIcon, downloadIcon, expandIcon, fileIcon, imageIcon, moreIcon, openInBrowserIcon, panelIcon, tableIcon, visualizeIcon } from '../../icons.mjs';
 import { isolatedVisualizationUrl, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../visualize-frame.mjs';
 import { Button } from '../components/Button';
 import { VisualizationFrame } from '../side-tools/VisualizationFrame';
@@ -103,13 +104,13 @@ function DeferredContent({ url, content, render, scope }: { url?: string; conten
   return <PresentWait pendingRef={wait} failed={failed} retry={() => retry.current?.()} />;
 }
 
-function PresentImage({ event }: { event: PresentEvent }) {
+function PresentImage({ event, imageRef }: { event: PresentEvent; imageRef: RefObject<HTMLImageElement | null> }) {
   // 原本を持つ画像（新しい記録）は原本の URL を、見える近くに来てから読む
   const original = presentFileInfo(event) ? presentFileUrl(event) : null;
   const lazy = original !== null || isLazy(event, 'dataUri');
   const src = presentImg(original ?? (isLazy(event, 'dataUri') ? presentBodyUrl(event, 'dataUri') : event.dataUri ?? event.path));
   // ほかのホストの会話の画像は、その会話のホストから取った blob の URL（手元は src のまま）
-  const image = useRef<HTMLImageElement>(null);
+  const image = imageRef;
   const [visible, setVisible] = useState(!lazy);
   useEffect(() => {
     if (!visible && image.current) return whenNear(image.current, () => setVisible(true));
@@ -148,12 +149,14 @@ function PresentPath({ path, linkRef, moreRef }: { path: string; linkRef: RefObj
   </> : <code>{path}</code>}</div>;
 }
 
-function HoverTools({ event, open, panel, menu }: { event: PresentEvent; open: () => void; panel: () => void; menu: () => void }) {
+function HoverTools({ event, open, comment, panel, menu }: { event: PresentEvent; open: () => void; comment?: (button: HTMLButtonElement) => void; panel: () => void; menu: () => void }) {
   const copy = () => void copyPresentValue(event);
   const hasPath = Boolean(event.path && fileReference(event.path));
   return <span className="present-hover-tools" role="group" aria-label={t('filePreview.visual.actions')} onClick={click => click.stopPropagation()}>
     <Button className="btn btn-icon" title={t('timeline.present.openPreview')} aria-label={t('timeline.present.openPreview')}
       onClick={click => { click.stopPropagation(); open(); }}><Icon html={expandIcon} /></Button>
+    {comment && <Button className="btn btn-icon present-comment" title={t('timeline.present.comment')} aria-label={t('timeline.present.comment')}
+      onClick={click => { click.stopPropagation(); comment(click.currentTarget); }}><Icon html={commentIcon} /></Button>}
     {hasPath && <Button className="btn btn-icon" title={t('timeline.present.openPanel')} aria-label={t('timeline.present.openPanel')}
       onClick={click => { click.stopPropagation(); panel(); }}><Icon html={panelIcon} /></Button>}
     <Button className="btn btn-icon" title={t('timeline.present.copy')} aria-label={t('timeline.present.copy')}
@@ -163,7 +166,7 @@ function HoverTools({ event, open, panel, menu }: { event: PresentEvent; open: (
   </span>;
 }
 
-function VisualizationTools({ event, panel, label, copy }: { event: PresentEvent; panel: () => void; label: string; copy: () => void }) {
+function VisualizationTools({ event, panel, label, copy, comment }: { event: PresentEvent; panel: () => void; label: string; copy: () => void; comment?: (button: HTMLButtonElement) => void }) {
   const { bundle, path = '', caption = '' } = event;
   const contentUrl = contentUrlOf(event);
   const withContent = (use: (content: string) => void) => contentUrl
@@ -184,6 +187,8 @@ function VisualizationTools({ event, panel, label, copy }: { event: PresentEvent
         click.stopPropagation();
         open(click.currentTarget);
       }}><Icon html={expandIcon} /></Button>
+    {comment && <Button className="btn btn-icon visualize-comment present-comment" title={t('timeline.present.comment')} aria-label={t('timeline.present.comment')}
+      onClick={click => { click.stopPropagation(); comment(click.currentTarget); }}><Icon html={commentIcon} /></Button>}
     {path && <Button className="btn btn-icon visualize-panel" title={t('timeline.present.openPanel')} aria-label={t('timeline.present.openPanel')}
       onClick={click => {
         click.stopPropagation();
@@ -279,14 +284,56 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const linkRef = useRef<HTMLAnchorElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  // コメントの入口（💬）は、メインの会話（#log）の返事に出ている提示だけ（子の会話・スレッドのプレビューにはコメントの束が無い）。
+  // カードは会話の面へ差し込まれる前に作られるので、差し込まれた後（次の描画）にも確かめる
+  const [inReply, setInReply] = useState(false);
+  useLayoutEffect(() => {
+    const check = () => setInReply(card.closest('#log') !== null && card.closest('.m.user') === null);
+    check();
+    const frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+  }, [card]);
+  /** コメントを付けながら開く。画像は画像のモーダル、文字・HTML・可視化は同じプレビューのモーダル（web/ui/side-tools/conversation-panels.mjs の openChatItem） */
+  const chatWhat = kind === 'visualization' ? 'visual' : kind === 'html' ? 'html' : kind === 'image' ? 'image'
+    : kind === 'text' ? (file?.type === 'markdown' ? 'doc' : file?.type === 'table' ? '' : 'code') : '';
+  const picture = useRef<HTMLImageElement>(null);
+  const askChatPreview = useCallback((target: EventTarget, tool?: 'comment') => {
+    const emit = (detail: object) => target.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { ...(tool ? { tool } : {}), caption: file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1), what: chatWhat, ...detail } }));
+    if (chatWhat === 'image') return emit({ image: picture.current });
+    if (chatWhat === 'visual') return emit({ content: contentUrl ? loadContent : event.content ?? '', bundle: event.bundle });
+    const show = (text: string) => emit({ text });
+    if (contentUrl) void loadContent().then(show, () => {});
+    else show(event.content ?? '');
+  }, [chatWhat, file, event, contentUrl, loadContent]);
+  const openComment = useCallback((button: HTMLElement) => askChatPreview(button, 'comment'), [askChatPreview]);
+  // コメントの束から開き直すとき、💬 を探して押す代わりにここから頼む（web/chat-ref.mjs）。画像は画像そのものを指すので、カードには置かない
+  useEffect(() => (chatWhat && chatWhat !== 'image' ? setCommentEntry(card, () => openComment(card)) : undefined), [card, chatWhat, openComment]);
 
   /** カードの開く入口はここだけ。スマホは同じ会話の提示を送れる全画面、PC は今のモーダルに開く */
   const openPresent = useCallback((load = false) => {
     if (visualization) return;
     const mobile = mobilePreview();
+    // スマホのメインの会話の返事では、提示もプレビューのモーダル（全画面・下の帯）で開く。
+    // 押して読み込む大きい原本（press）は、そのまま同じ会話の提示を送れる全画面にする
+    if (mobile && inReply && chatWhat && !press) {
+      askChatPreview(card);
+      return;
+    }
     const target = mobile ? presentEventsInView(card, event) : { events: [event], index: 0 };
-    setPreview({ ...target, mobile, load });
-  }, [card, event, visualization]);
+    const modal = () => setPreview({ ...target, mobile, load });
+    const source = body.current;
+    if (!mobile && event.path && source) {
+      // PC 版でパスのある提示は、右パネルを開かずピンの無いプレビューの窓で開く（受け手は web/file-preview.mjs）。
+      // 窓を開けない環境（ブラウザー版・リモート・窓が断った）は、今までのモーダルへ戻す
+      const detail: { path: string; handled?: Promise<boolean> } = { path: event.path };
+      source.dispatchEvent(new CustomEvent('pleiad-present-window', { bubbles: true, detail }));
+      if (detail.handled) {
+        void detail.handled.then(opened => { if (!opened) modal(); });
+        return;
+      }
+    }
+    modal();
+  }, [card, event, visualization, inReply, chatWhat, press, askChatPreview]);
 
   useLayoutEffect(() => {
     mounted.set(card, event);
@@ -294,11 +341,14 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     card.classList.toggle('present-inline', openable);
     card.classList.toggle('present-managed', openable || visualization);
     card.classList.toggle('present-tall', tall);
+    // 会話の中のどの何番目か（コメントの指し方。web/chat-ref.mjs）を数える印
+    if (chatWhat && chatWhat !== 'image') card.dataset.chatWhat = chatWhat;
     return () => {
       mounted.delete(card);
       card.classList.remove('present-press', 'present-inline', 'present-managed', 'present-tall');
+      delete card.dataset.chatWhat;
     };
-  }, [card, event, press, openable, visualization, tall]);
+  }, [card, event, press, openable, visualization, tall, chatWhat]);
 
   useLayoutEffect(() => {
     const node = body.current;
@@ -330,8 +380,8 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const title = file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1) ?? label;
   const copy = () => void copyPresentValue(event);
   return <>
-    {visualization && <VisualizationTools event={event} panel={() => linkRef.current?.click()} label={label} copy={copy} />}
-    {openable && <HoverTools event={event} open={() => openPresent(false)} panel={() => linkRef.current?.click()} menu={() => moreRef.current?.click()} />}
+    {visualization && <VisualizationTools event={event} panel={() => linkRef.current?.click()} label={label} copy={copy} comment={inReply && chatWhat ? openComment : undefined} />}
+    {openable && <HoverTools event={event} open={() => openPresent(false)} comment={inReply && chatWhat ? openComment : undefined} panel={() => linkRef.current?.click()} menu={() => moreRef.current?.click()} />}
     <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties : undefined}
       role={openable ? 'button' : undefined} tabIndex={openable ? 0 : undefined} aria-label={openable ? t('timeline.present.openNamed', { name: title }) : undefined}
       onClick={openable ? click => {
@@ -371,7 +421,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
 
   function contents() {
     return event.truncated || unreadable ? <div className="present-note">{t('timeline.present.truncated')}</div>
-      : kind === 'image' ? <PresentImage event={event} />
+      : kind === 'image' ? <PresentImage event={event} imageRef={picture} />
         : kind === 'html' ? <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <iframe sandbox="" referrerPolicy="no-referrer"
           loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
           : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>

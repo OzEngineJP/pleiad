@@ -16,7 +16,7 @@ export type TitleCommitEnd = 'enter' | 'blur';
  * While a committed value is not visible in `value` yet (or could not be saved), the typed text is kept.
  */
 export function PageTitleField({ value, label, placeholder, heading: Heading = 'h1', compact = false, readOnly = false,
-  id, inputRef, autoFocus = false, maxLength = 256, className, wrap = false, onCommit, onEnter, onCancel, onBlur, children }: {
+  id, inputRef, autoFocus = false, undoPage = false, maxLength = 256, className, wrap = false, onCommit, onEnter, onCancel, onBlur, children }: {
   value: string;
   id?: string;
   label: string;
@@ -28,6 +28,11 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
   maxLength?: number | null;
   /** Extra class on the heading, for a surface that sizes the title itself. */
   className?: string;
+  /**
+   * 作った直後に自動でフォーカスした欄。まだ何も打っていない（保存されている値のまま）間は、Ctrl+Z をブラウザー自身の
+   * 取り消しではなく、親のページの取り消しへ渡す（`data-wp-undo-page` を見る。PageEditor の本文のキー）。
+   */
+  undoPage?: boolean;
   /**
    * The title wraps over several lines and grows with them instead of scrolling sideways (a ToDo's title has no
    * length limit). Enter still commits, a pasted line break becomes a space, and `inputRef` is not used.
@@ -43,7 +48,10 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
 }) {
   const [draft, setDraft] = useState(value);
   const [dirty, setDirty] = useState(false);
+  // 親がフォーカスの印を外しても、この欄が作られた直後の自動フォーカスだったことは覚えておく
+  const [pageUndo] = useState(Boolean(undoPage));
   const committed = useRef<{ value: string } | null>(null);
+  const touched = useRef(false);
   const composing = useRef(false);
   const skipBlur = useRef(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -107,8 +115,8 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
     onKeyDown: keyDown,
     onBlur: () => { if (!composing.current && !skipBlur.current) void commit('blur'); onBlur?.(); },
   };
-  const change = (text: string) => { skipBlur.current = false; setDraft(text); setDirty(true); };
-  return <Heading id={id} className={headingClass}>
+  const change = (text: string) => { touched.current = true; skipBlur.current = false; setDraft(text); setDirty(true); };
+  return <Heading id={id} className={headingClass} data-wp-undo-page={pageUndo && !touched.current && draft === value ? '' : undefined}>
     {wrap
       ? <Textarea ref={area} rows={1} {...field} onChange={event => change(event.currentTarget.value.replace(/\r?\n/g, ' '))} />
       : <Input ref={inputRef} {...field} onChange={event => change(event.currentTarget.value)} />}

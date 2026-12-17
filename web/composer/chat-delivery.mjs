@@ -4,6 +4,9 @@ import { el, randomId } from '../dom.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
+import { commentMessage } from '../comment-text.mjs';
+import { annotatePictures, picturePlan } from '../chat-annotations.mjs';
+import { sendAttachment } from '../attach-upload.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
 import { hostOrOwn, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { settleForSend } from '../host-router.mjs';
@@ -13,6 +16,8 @@ export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
 
   const sendFailures = new Map();
+  // 送りかけの発言（messageId）ごとに、送る直前に写したプレビューのコメントと書き込み。送信が成功した後に、送った分だけ消す
+  const sentPreviews = new Map();
 
   function paintFixableFailure(status, item) {
     const sid = ports.current;
@@ -200,6 +205,40 @@ export function createChatDelivery(ports) {
   }
 
   /**
+   * パスの無い絵（画像・Mermaid の図）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って
+   * 普段の画像の添付と同じ経路で送る（1 つの絵に 1 枚）。作れない・送れない絵は付けず、文だけを送る。
+   * attached はコメントの id → 添付の画像の番号（発言の画像の添付の中での 1 からの番号）
+   */
+  async function pictureAttachments({ target, notes, ordered, ink, agentLang }) {
+    const annotate = ports.annotatePictures ?? annotatePictures;
+    const pictures = await annotate({ scope: target, notes, ink, locale: agentLang });
+    if (!pictures?.length) return { ordered, attached: null };
+    const operations = ports.conversationRequests?.attachments;
+    if (!operations) return { ordered, attached: null };
+    const extra = [];
+    const attached = new Map();
+    let images = ordered.filter(a => a.kind === 'image').length;
+    for (const pic of pictures) {
+      try {
+        const file = typeof File === 'function'
+          ? new File([pic.blob], pic.name, { type: 'image/png' })
+          : { name: pic.name, type: 'image/png', size: pic.blob.size, slice: (a, b) => pic.blob.slice(a, b) };
+        // 宛先は普段の添付（web/composer/attachments.mjs の hostOf）と同じ。会話があるので hostId は付けず、
+        // sessionId だけで送る（ホストは host-router が会話のホストで決める。別のホストの会話も同じ）。
+        // 新しい会話の下書き（target が null）はここを通らない（普段の添付は draftHost を hostId に付ける）
+        const r = await sendAttachment({ operations, file, sessionId: target, hostId: null });
+        if (!r?.path) continue;
+        extra.push({ name: pic.name, path: r.path, kind: r.kind ?? 'image', mime: 'image/png', from: 'device', size: file.size, width: pic.width, height: pic.height });
+        images += 1;
+        for (const id of pic.commentIds ?? []) attached.set(id, images);
+      } catch {
+        // 送れなかった絵は付けずに文だけを送る
+      }
+    }
+    return { ordered: extra.length ? [...ordered, ...extra] : ordered, attached: attached.size ? attached : null };
+  }
+
+  /**
    * 入力欄から送る。押した瞬間に入力欄を空にし、会話の中に吹き出し（下に「送信中」）を出す。渡れば行になり、
    * 応答が無い・送れなかったときは、同じ吹き出しの下に［再送する］［取り消す］が残る（retry: 吹き出しの［再送する］）
    */
@@ -222,12 +261,14 @@ export function createChatDelivery(ports) {
     if (target && receipts.get('')?.sessionId === target && ports.submittingMessages.has(null)) return;
     const text = retry ? '' : ports.$('prompt').value;
     const ordered = retry ? [] : ports.orderedAttachments();
-    if (!pending && !text.trim() && !ordered.length) return;
+    // プレビューで付けたコメント（web/ui/preview/CommentTray.tsx の束）。送る文の末尾に [コメント N 件] として足す。コメントだけでも送れる
+    const notes = retry || !target ? [] : ports.previewComments?.get(target) ?? [];
+    if (!pending && !text.trim() && !ordered.length && !notes.length) return;
     if (retry && !pending) return;
     if (!retry) ports.saveDraft().catch(() => {});
     // 送りかけの発言（応答が無かった・送れなかった）が残っている間は、次の発言を送らない。その吹き出しの［再送する］か［取り消す］で片付ける
     if (!retry && pending) {
-      if (text.trim() || ordered.length) { ports.paintOutbox(); ports.notify(t('chat.send.unknownPrevious')); }
+      if (text.trim() || ordered.length || notes.length) { ports.paintOutbox(); ports.notify(t('chat.send.unknownPrevious')); }
       return;
     }
     ports.completionNotifications.requestPermission();
@@ -239,19 +280,44 @@ export function createChatDelivery(ports) {
     const fresh = status?.freshCloud && destination === status.host?.id;
     const creationHost = !target && ports.hostConnections?.hostConnection(fresh ? destination : hostOrOwn(destination));
     const cold = creationHost?.cloud && creationHost.state !== 'ready';
-    const input = pending ? null : { text, ordered, at, agentLang: ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
-      inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
-    const compact = !pending && text.trim() === '/compact' && !ordered.length;
+    const agentLang = ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang;
+    const compact = !pending && text.trim() === '/compact' && !ordered.length && !notes.length;
     if (compact && !ports.canCompactHere()) {
       ports.sys(t('compaction.agentManaged', { agent: ports.labelOf(ports.selectedBackend()) }));
       return;
     }
+    // 送る前の下書きを写しておく。送信が成功した後で、写した分だけを消す（送れなかったとき・送っている間に足した分は残す）
+    const sentPreview = compact ? null
+      : retry ? sentPreviews.get(pending?.messageId)
+      : target && ports.previewComments?.snapshot ? { scope: target, sent: ports.previewComments.snapshot(target) } : null;
+    // パスの無い絵（画像・Mermaid の図）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って添付に足す。
+    // 対象が無いとき（ほとんどの送信）は同期の picturePlan だけで判定し、await を挟まず今までどおり送る。
+    // 作れない・送れない絵は付けず、文だけを送る（送ることは止めない）
+    let sendOrdered = ordered;
+    let attachedImages = null;
+    if (!pending && !retry && !compact && target && sentPreview
+        && picturePlan(notes, sentPreview.sent?.ink ?? null, target).length > 0) {
+      // PNG を作って送る間は、送信中と同じ見せ方にする（送るボタンは押せなくなる。欄は書けるまま）。
+      // 待つ間に打った字は draftRevision が変わるので、clearSentDraft が入力欄を空にしない（残す）
+      ports.submittingMessages.add(target);
+      ports.syncRunState();
+      try {
+        const prepared = await pictureAttachments({ target, notes, ordered, ink: sentPreview.sent?.ink ?? null, agentLang });
+        sendOrdered = prepared.ordered;
+        attachedImages = prepared.attached;
+      } catch {
+        // PNG にできなくても今の文だけで送る
+      }
+    }
+    const input = pending ? null : { text: commentMessage(text, notes, agentLang, attachedImages), ordered: sendOrdered, at, agentLang,
+      inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
     if (captured && !pending && !target && ports.draft.creationRequest
         && hostOrOwn(ports.draft.creationRequest.hostId) === hostOrOwn(ports.mainHostId?.())) {
       captured.creationRequest = ports.draft.creationRequest;
     }
-    if (captured && !pending && ordered.length) ports.provisionalByMessage.set(captured.messageId, ordered.map(ports.provisionalPresent));
+    if (captured && !pending && sendOrdered.length) ports.provisionalByMessage.set(captured.messageId, sendOrdered.map(ports.provisionalPresent));
+    if (captured && !pending && sentPreview) sentPreviews.set(captured.messageId, sentPreview);
     // 押した瞬間に入力欄を空にする。送れなかった発言は入力欄へ戻さず、会話の中の吹き出しに残る（［再送する］は同じ発言を送り直す）
     if (captured && !retry) clearSentDraft(target, undefined, [], revision);
     const acceptStart = performance.now();
@@ -310,6 +376,11 @@ export function createChatDelivery(ports) {
         if (cold && ports.plusHost) ports.renderSessions();
         const receipt = await sending;
         sessionId = receipt.sessionId;
+        // 送れた。送る前に写したコメントとえんぴつの書き込みだけを消す（送れなかったときは残し、［再送する］で送れたら消す）
+        if (sentPreview && ports.previewComments) {
+          ports.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
+          sentPreviews.delete(captured.messageId);
+        }
         // 新しい会話の最初の発言も、↑ の並びと入力欄の呼び出しに足す（会話があるときは押した瞬間に足した）
         if (!target && !retry && text.trim()) {
           const sent = ports.noteSent(sessionId, text);
@@ -323,6 +394,7 @@ export function createChatDelivery(ports) {
           clearSentDraft(sessionId, text, [], revision);
         } else {
           await chatSender.send({ ...input, sessionId });
+          if (sentPreview && ports.previewComments) ports.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
         }
       }
       if (ports.current === sessionId) ports.$('settingsError').textContent = '';

@@ -130,6 +130,19 @@ export default async function (t) {
       assert.equal(r.lineShown(), false, 'failed でも線は下ろす');
       assert.equal(r.failedShown(), false, '一度中身を出したタブの failed は、前の中身を残して失敗の文を出さない（ページ自身が失敗を出す）');
       t.ok('page-state: loading で線・ready/failed で下ろす・知らない窓と別の出どころは無視', true);
+
+      // ファイルのプレビュー/原文: 中の見出しで切り替えても、アドレスバーの「原文」で切り替えても、張り直さずに ?view= をタブの URL に残す
+      const src = frame.src;
+      r.say(frame, { type: 'pleiad:page-view', view: 'source' });
+      assert.equal(new URL(tab.url).searchParams.get('view'), 'source', '中の切り替えがタブの URL に残る');
+      assert.equal(tab.view, 'source');
+      r.say(frame, { type: 'pleiad:page-view', view: 'preview' }, ISOLATED);
+      assert.equal(tab.view, 'source', '別の出どころからの知らせは無視');
+      await r.ui.navigate('view', { targetId: tab.targetId, view: 'preview' });
+      assert.equal(new URL(tab.url).searchParams.get('view'), null, 'アドレスバーの切り替えも URL に残す');
+      assert.ok(frame.posted.some(({ message }) => JSON.stringify(message).includes('"view":"preview"')), '中の画面へ切り替えを渡す');
+      assert.equal(frame.src, src, 'どちらも枠を読み直さない');
+      t.ok('ファイルの原文/プレビューの切り替えは中・アドレスバーのどちらからでも ?view= に残り、枠は読み直さない', true);
     }
 
     // ---- 2. 60 秒の打ち切り（時間は差し替え）: 失敗の文に替わる。遅れて届いたら失敗の文が外れる ----

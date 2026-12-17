@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 try {
   const page = await browser.newPage();
-  for (const file of ['tokens.css', 'style.css', 'context.css']) {
+  for (const file of ['tokens.css', 'controls/base.css', 'style.css', 'context.css']) {
     await page.addStyleTag({ path: fileURLToPath(new URL(`../../web/${file}`, import.meta.url)) });
   }
   for (const width of [1280, 700]) {

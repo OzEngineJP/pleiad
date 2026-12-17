@@ -341,6 +341,7 @@
   {"ja": "コミット", "en": "commit"},
   {"ja": "コミットしていない分", "en": "Uncommitted"},
   {"ja": "worktree", "en": "worktree"},
+  {"ja": "書き込み", "en": "markup", "context": "プレビューに描いた線・四角（コメントとは別）"},
   {"ja": "ほかの会話も書き込み中", "en": "also in use", "context": "チップ"},
   {"ja": "worktree で始める", "en": "Start in a worktree"},
   {"ja": "残っている worktree", "en": "Leftover worktrees"},

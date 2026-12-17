@@ -14,8 +14,10 @@ export function restoreConversationAtStartup({
   // クラウドを起こした初回送信中は、一覧がまだなくても新しい会話の欄。作成の返事でその会話を開く。
   const startup = !current && !firstSend && !listReady();
   const channels = startup && initialRoute?.area === 'channels';
-  if (!wanted && channels) startFrame();
-  const address = startup && !channels ? initialAddress : null;
+  // 住所が会話・チャンネル以外の画面（Pages・設定・拡張）を指すときは、前回の会話の復元で上書きしない
+  const explicitScreen = startup && Boolean(initialRoute) && initialRoute.area !== 'chats' && initialRoute.area !== 'channels';
+  if (!wanted && (channels || explicitScreen)) startFrame();
+  const address = startup && !channels && !explicitScreen ? initialAddress : null;
   const restore = current ?? address?.sessionId;
   const restoreHost = current ? currentHostId() : address?.hostId;
   const remote = restoreHost && !isOwnHost(restoreHost);
@@ -44,7 +46,7 @@ export function restoreConversationAtStartup({
   opened?.catch(() => {});
   const bootSelection = currentId();
   const ticket = channelNotice ? null : openGate.checkpoint();
-  onFirstList(startup && !opened && !wanted && chatsVisible() && mobile() ? listed => {
+  onFirstList(startup && !explicitScreen && !opened && !wanted && chatsVisible() && mobile() ? listed => {
     if (ticket?.stale() || currentId()) return;
     const recent = newest(listed);
     if (!recent) return;
@@ -80,7 +82,7 @@ export function restoreConversationAtStartup({
           await openFallback();
         }
       }
-    } else if (startup && !wanted && chatsVisible() && !ticket?.stale() && !currentId()) {
+    } else if (startup && !explicitScreen && !wanted && chatsVisible() && !ticket?.stale() && !currentId()) {
       await openFallback();
     }
     startFrame({ nativeAlreadyRestored: true });

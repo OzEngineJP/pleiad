@@ -118,7 +118,7 @@ export function createMessageRows(dependencies) {
     const actions = {
       openItem: (item, present) => {
         const src = present && attachmentImageSrc(present);
-        if (src) openLightbox(src, item.name, item.path);
+        if (src) openLightbox(src, item.name, item.path, m);
         else if (item.path) dependencies.filePreview.open({ path: item.path, line: null }, null);
       },
       copyPath: (path) => copyPathText(path),

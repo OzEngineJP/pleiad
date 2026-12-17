@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createFilePageRouter, pageRequestOf, framePoint } from '../../web/page-frame.mjs';
+import { createFilePageRouter, pageRequestOf, framePoint, MERMAID_SOURCE_MAX } from '../../web/page-frame.mjs';
 import { fileMenuItems } from '../../web/file-actions.mjs';
 import { linkMenuItems, statusParts } from '../../web/link-menu.mjs';
 import { configureIsolatedOrigin, isolatedVisualizationUrl, configureVisualizationTabs, openVisualizationTab, visualizationBundleNotice } from '../../web/visualize-frame.mjs';
@@ -14,6 +14,13 @@ export default async function(t) {
   assert.equal(pageRequestOf({ type:'pleiad:page-request', request:{ ...request, type:'openDefault' } }, 's1'), null);
   assert.deepEqual(framePoint(request, { left:100, top:50, width:500, height:400 }), { ...request, x:120, y:80 });
   t.ok('ページの要求は会話と種類を検査し、座標を親の画面へ移す', true);
+  const mermaid = { type:'mermaid', sessionId:'s1', source:'graph TD; A-->B', requestId:'r1' };
+  const of = request => pageRequestOf({ type:'pleiad:page-request', request }, 's1');
+  assert.equal(of(mermaid)?.source, 'graph TD; A-->B');
+  assert.equal(of({ ...mermaid, source:'x'.repeat(MERMAID_SOURCE_MAX + 1) }), null);
+  assert.equal(of({ ...mermaid, source:{ text:'graph' } }), null);
+  assert.equal(of({ ...mermaid, requestId:undefined }), null);
+  t.ok('Mermaid の頼みは、上限までの文字の原文と結果の返し先があるものだけ通す', true);
   let connected = false;
   const opened = [], focused = [], flashed = [], iframe = [];
   let existing = [];
@@ -29,6 +36,26 @@ export default async function(t) {
   assert.equal(opened.length, 2); assert.deepEqual(focused, ['tab1']); assert.deepEqual(flashed, ['tab1']);
   assert.equal(await route({ path:'doc.md' }), false);
   t.ok('Chrome の接続によらずページのタブへ。同じ実体のファイルは再利用して強調する', true);
+
+  // 「窓で開く」: options.window を渡すと、タブではなくプレビューの窓（D）の経路へ。窓が開けなければ false（呼んだ側が E の窓へ戻す）
+  const windows = [];
+  let windowOpens = true;
+  const viaWindow = createFilePageRouter({ pageOpen:async () => ({ path:'D:/work/doc.md', kind:'file', cwd:'D:/work' }),
+    caps:() => ({ pages:8124 }), openTab:async args => opened.push(args), tabs:() => [{ id:'tab1', local:true, page:{ path:'D:/work/doc.md' } }],
+    focusTab:async tab => focused.push(tab.id), openWindow:async (input, options) => { windows.push([input, options]); return windowOpens; } });
+  const before = opened.length;
+  assert.equal(await viaWindow({ path:'./doc.md', line:4 }, { sessionId:'s1' }, undefined, { window:{ pinned:false } }), true);
+  assert.deepEqual(windows[0], [{ sessionId:'s1', path:'D:/work/doc.md', kind:'file', line:4 }, { pinned:false }]);
+  assert.equal(opened.length, before, '窓で開くときは右パネルのタブを作らず、既にあるタブも前に出さない');
+  await viaWindow({ path:'./doc.md' }, { sessionId:'s1' }, undefined, { window:{} });
+  assert.equal(windows[1][1].pinned, true, 'ピンの指定が無ければピン付き（窓で開く）');
+  windowOpens = false;
+  assert.equal(await viaWindow({ path:'./doc.md' }, { sessionId:'s1' }, undefined, { window:{ pinned:false } }), false);
+  let asked = 0;
+  const noWindow = createFilePageRouter({ pageOpen:async () => { asked++; return { path:'D:/work/doc.md', kind:'file' }; }, caps:() => ({ pages:8124 }), openTab:async () => true });
+  assert.equal(await noWindow({ path:'doc.md' }, { sessionId:'s1' }, undefined, { window:{} }), false, '窓の経路が無い（ブラウザー・スマホ）ときはタブを作らず false');
+  assert.equal(asked, 0, '窓の経路が無いときはサーバーへ問い合わせる前に抜ける（モーダルが遅れない）');
+  t.ok('窓で開く: 窓の経路へ渡し、開けないときは false（タブへ流さず呼んだ側が戻す）', true);
 
   let finishResolve, generation = 0;
   const delayed = createFilePageRouter({ pageOpen:() => new Promise(resolve => { finishResolve = resolve; }),

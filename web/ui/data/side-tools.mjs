@@ -77,7 +77,7 @@ export function createSideToolOperations({ request, deviceOperating }) {
 
 /** Dispatch requests after the browser layer has verified their source and origin. */
 export function createPageRequestHandler({
-  operations, currentSession, currentRevision = () => 0, knownSession, fileMenu, openVisualization, useFile, useText, jump, worktrees,
+  operations, currentSession, currentRevision = () => 0, knownSession, fileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
 }) {
   return async (request, { sessionId } = {}) => {
     if (!request || typeof sessionId !== 'string' || !sessionId) return false;
@@ -111,6 +111,10 @@ export function createPageRequestHandler({
         return true;
       case 'jump':
         return here() && jump(request.event ?? {}, sessionId);
+      case 'mermaid':
+        // ページの CSP では Mermaid を走らせられないので、ホストの隔離した iframe で描いて SVG を返す
+        if (typeof request.source !== 'string' || !mermaid) throw new Error('unavailable');
+        return mermaid(request.source);
       case 'worktree': {
         const { action, id, kept, row, ask, ref } = request;
         // 残す・退避・捨てるは、頼んだページの会話のホストへ（ほかのホストの会話の頼みで手元の同じ id を触らない）

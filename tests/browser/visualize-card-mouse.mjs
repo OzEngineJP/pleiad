@@ -45,7 +45,7 @@ try {
   // 会話の列に見立てた親のページ（127.0.0.1）。React の提示カード・style.css・橋を使う
   const fixture = `<!doctype html><html lang="ja"><meta charset="utf-8">
 <script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs","@tanstack/query-core":"/generated/query.mjs"}}</script>
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/controls/base.css"><link rel="stylesheet" href="/style.css">
 <style>body{margin:0;background:var(--surface-paper)}main{margin:0}#thread{--col:760px;--gut:72px;width:760px;margin:0 auto}#thread .mw .mw-body{position:relative;padding:0 40px 80px}</style>
 <main><div id="thread"><div class="mw"><div class="mw-gutter"></div><div class="mw-body" id="body"></div></div></div></main>
 <script type="module">
@@ -79,7 +79,31 @@ window.ready = true;
   await frame.waitFor();
   ok('カードの iframe は隔離の origin（cross-origin）', (await frame.getAttribute('src')).includes(`:${isolated.port}/viz/${bundle.hash}/`));
   await page.frameLocator('.visualize-seamless iframe.visualize-frame').locator('h1').waitFor();
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(300);
+  // 会話の中の可視化の iframe は、包む枠の幅いっぱい・枠線なし・高さが中身に合う（提示カードの .present-media を挟んでも効くこと）
+  const fit = await (async () => {
+    const outer = await page.evaluate(() => {
+      const card = document.querySelector('.visualize-seamless');
+      const body = card.querySelector('.present-body');
+      const frame = card.querySelector('iframe.visualize-frame');
+      const cs = getComputedStyle(frame);
+      const rect = frame.getBoundingClientRect();
+      return { cardWidth: card.getBoundingClientRect().width, bodyWidth: body.getBoundingClientRect().width,
+        frameWidth: rect.width, frameHeight: rect.height, borderTop: cs.borderTopWidth, borderLeft: cs.borderLeftWidth, display: cs.display };
+    });
+    const handle = await page.locator('.visualize-seamless iframe.visualize-frame').elementHandle();
+    const inner = await (await handle.contentFrame()).evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight, clientHeight: document.documentElement.clientHeight,
+      scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth,
+    }));
+    return { ...outer, ...inner };
+  })();
+  ok('iframe は包む枠の幅いっぱい（既定の 300px に縮まない）',
+    Math.abs(fit.frameWidth - fit.bodyWidth) <= 1 && fit.frameWidth >= fit.cardWidth - 1, JSON.stringify(fit));
+  ok('iframe に既定の枠線が無い（border 0・display block）',
+    parseFloat(fit.borderTop) === 0 && parseFloat(fit.borderLeft) === 0 && fit.display === 'block', JSON.stringify(fit));
+  ok('iframe の高さが中身に合う（縦横にスクロールバーが出ない）',
+    Math.abs(fit.frameHeight - fit.scrollHeight) <= 1 && fit.scrollHeight <= fit.clientHeight + 1 && fit.scrollWidth <= fit.clientWidth + 1, JSON.stringify(fit));
   let reportCount = await page.evaluate(() => window.locationReports.length);
   ok('初回読み込みは場所を 1 度だけ報告する', reportCount === 1, String(reportCount));
   await page.frameLocator('.visualize-seamless iframe.visualize-frame').locator('a[href="#part"]').click();

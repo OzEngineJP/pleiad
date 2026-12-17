@@ -85,60 +85,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 /* ::-webkit-scrollbar を持たないブラウザー（Firefox）。標準の指定で色だけ合わせる */
 @supports not selector(::-webkit-scrollbar){*{scrollbar-color:var(--surface-thumb) transparent}}
 
-/* ---- ボタン。既定は文字だけ。面が付くのはホバーと主要操作だけ ---- */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:transparent;
-  border-radius:var(--r-pill);padding:5px 12px;cursor:pointer;line-height:1.5;color:var(--ink-weak);white-space:nowrap;
-  transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
-.btn:hover{background:var(--surface-2);color:var(--ink)}
-.btn:disabled{opacity:.4;cursor:not-allowed}
-.btn-quiet{color:var(--ink);background:var(--surface-2)}        /* 拒否・停止のような、字の、押せるが主張しないもの（入力欄の中断は面なしで .abort） */
-.btn-quiet:hover{background:var(--surface-3)}
-.btn-primary{background:var(--fill-primary);color:var(--on-fill);font-weight:600}
-.btn-primary:hover{background:var(--fill-primary-hover);color:var(--on-fill)}
-.btn-primary:disabled{opacity:.35}
-/* 塗った主操作は、地と同色の細い間を挟んで輪を分ける（2 色の輪の共通定義は tokens.css の --ring-fill） */
-:is(.btn-primary,.wp-primary,.workspace-db-primary,.cv-pill.cv-pri,.cv-send,.sb-btn[data-primary],.tbtn.fill,.todo-pop[data-mode=edit] .td-edit,.ch-jump,.vc-mini-p):focus-visible{outline:none;box-shadow:var(--ring-fill)}
-.btn-icon{width:30px;height:30px;padding:0}
-/* 押されている・効いている状態は青い字。囲みは使わない */
-.btn.on{color:var(--ink-blue)}
-
-/* ==================== 浮く面（候補一覧・設定・フィルター・アイコン選択・メニュー） ==================== */
-.pop{position:absolute;z-index:30;padding:8px;background:var(--surface-paper);border-radius:var(--r-m);
-  box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-ui);min-width:0}
-.pop .head{padding:2px 8px 4px;font-size:var(--fs-meta);color:var(--ink-weak);letter-spacing:.06em;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pop .head.wrap{white-space:normal;overflow:visible;letter-spacing:0;line-height:1.5}
-.pop .head+.head,.pop .sec+.head,.pop .li+.head{margin-top:6px}
-.pop .li{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:5px 10px;border-radius:var(--r-s);cursor:pointer;color:var(--ink);background:transparent;min-width:0}
-.pop .li:hover{background:var(--surface-hover)}
-.pop .li.danger{color:var(--ink-danger);font-weight:600}
-.pop .li.danger .hint{color:var(--ink-danger);font-weight:400}
-.pop .li:disabled{color:var(--ink-weak);cursor:default;background:transparent}
-.pop .li.on{background:var(--surface-sel)}
-.pop .li.on::before{content:"✓";font-size:10px;color:var(--ink-blue)}
-.pop .li:not(.on)::before{content:"";width:9px;flex:none}
-.pop .li .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pop .li .hint{color:var(--ink-weak);margin-left:auto;font-size:var(--fs-meta);font-family:var(--font-mono);flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pop .li .more{color:var(--ink-weak);font-size:10px;flex:none}
-.pop .menu-row{display:flex;align-items:center;gap:2px}
-.pop .menu-row>.li{flex:1}
-.pop .menu-action{flex:none;align-self:stretch;min-width:32px;padding:0 8px;border-radius:var(--r-s);background:transparent;color:var(--ink);cursor:pointer}
-.pop .menu-action:hover,.pop .menu-action[aria-expanded=true]{background:var(--surface-hover)}
-/* 項目の下の補足（押せない理由など）。字の位置は項目名に揃え（✓ の幅 9px + 間 8px）、弱い小さな本文の字で全文を折り返す */
-.pop .li.has-note{flex-wrap:wrap;row-gap:1px}
-.pop .li .note{flex-basis:100%;margin-left:17px;font-size:var(--fs-meta);color:var(--ink-weak);line-height:1.5;white-space:normal;overflow-wrap:anywhere}
-.pop .sep{height:6px}
-/* アイコンだけの操作の 1 段（ブラウザーの ⋮ の 戻る・進む・再読み込み）。面や線は足さず、下の項目との間は .sep と同じ 6px */
-.pop .tools{display:flex;justify-content:space-around;margin-bottom:6px}
-.pop .tools .tool{display:flex;align-items:center;justify-content:center;width:44px;height:36px;border-radius:var(--r-s);color:var(--ink);background:transparent;cursor:pointer}
-.pop .tools .tool:hover{background:var(--surface-hover)}
-.pop .tools .tool:disabled{color:var(--ink-weak);opacity:.5;cursor:default;background:transparent}
-.pop input.field{width:100%;background:var(--surface-1);border-radius:var(--r-pill);padding:5px 10px;margin:2px 0 4px}
-.pop input.field:focus{outline:none;background:var(--surface-2)}
-.pop input.field::placeholder{color:var(--ink-weak)}
-.seg{display:flex;gap:2px;background:var(--surface-1);border-radius:var(--r-pill);padding:2px}
-.seg button{flex:1;background:transparent;border-radius:var(--r-pill);padding:4px 0;cursor:pointer;color:var(--ink-weak)}
-.seg button.on{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
+/* ボタン（.btn）・浮く面（.pop）・切り替え（.seg）は web/controls/base.css。ページの枠でも使うので分けてある */
 .kv{display:flex;justify-content:space-between;gap:10px;padding:6px 8px 2px;color:var(--ink-weak);min-width:0}
 .kv b{font-weight:500;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 絵文字ピッカー（web/emoji.mjs）。検索 → カテゴリのタブ → 最近使った + カテゴリごとの格子 → 既定に戻す */
@@ -1164,9 +1111,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .code-actions{position:absolute;top:var(--sp-1);right:6px;z-index:1;display:flex;justify-content:flex-end;align-items:center;gap:var(--sp-1);padding:0}
 .code-lang{font-size:var(--fs-xs);letter-spacing:.06em;color:var(--ink-weak);background:var(--surface-2);border-radius:var(--r-s);padding:0 var(--sp-1);pointer-events:none}
 .code-actions md-code-copy:not([hidden]){display:contents}
-.code-copy{padding:var(--sp-1);opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
-.code-block:hover .code-copy,.code-block:focus-within .code-copy{opacity:1}
-@media (hover:none){.code-copy{opacity:1}}
+.code-copy,.code-comment{padding:var(--sp-1);opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
+.code-block:hover :is(.code-copy,.code-comment),.code-block:focus-within :is(.code-copy,.code-comment){opacity:1}
+@media (hover:none){.code-copy,.code-comment{opacity:1}}
 /* 狭い幅・タッチ: 札はコードの上の段に置く（重ねると、横へ流れる長い行が札の下を通って読めない）。
    段の高さは写すのボタン（24px）。書きかけでボタンがまだ無いときも取っておく。図の表示（.md-mermaid-ready）は自分の段を持つ */
 @media (max-width:700px), (pointer:coarse){
@@ -1178,7 +1125,7 @@ md-mermaid{display:block;margin:0 0 .9em}
 md-mermaid>.code-block{margin:0}
 .md-mermaid-ready .code-actions{position:static;justify-content:flex-end;padding:var(--sp-1) var(--sp-2)}
 .md-mermaid-ready .code-lang{margin-right:auto;background:transparent}
-.md-mermaid-ready .code-copy{opacity:1}
+.md-mermaid-ready :is(.code-copy,.code-comment){opacity:1}
 .md-mermaid-ready pre{padding:var(--sp-3);background:var(--surface-2)}
 .md-mermaid-switch{padding:var(--sp-1) var(--sp-2);gap:var(--sp-1);font-size:var(--fs-ui);color:var(--ink)}
 .md-mermaid-switch .i{width:16px;height:16px}
@@ -1215,17 +1162,17 @@ md-mermaid>.code-block{margin:0}
 .present-tools .h-btn.on{color:var(--ink-blue)}
 .present-body{min-width:0;max-width:100%;padding:0 6px 6px}
 .present-body .code-block{margin:0}
-.present-body>img{display:block;max-width:100%;margin:0 auto;border-radius:var(--r-s)}
+.present-body>img,.present-body>.present-media>img{display:block;max-width:100%;margin:0 auto;border-radius:var(--r-s)}
 /* iframe の中身の高さは sandbox かつスクリプト無しでは測れない。固定高 + 縦スクロールで妥協する */
-.present-body>iframe{display:block;width:100%;height:440px;border:0;border-radius:var(--r-s);background:var(--surface-paper)}
+.present-body>iframe,.present-body>.present-media>iframe{display:block;width:100%;height:440px;border:0;border-radius:var(--r-s);background:var(--surface-paper)}
 .present-note{padding:22px 16px;color:var(--ink-weak);font-size:var(--fs-s);text-align:center}
 /* 本文が印のままの提示の枠（web/present-lazy.mjs）。高さは本物の iframe の既定と同じ 150px で、差し替えても下の行が動かない */
 .present-lazy{display:flex;align-items:center;justify-content:center;height:150px;border-radius:var(--r-m);background:var(--surface-1)}
 .present-html .present-lazy{height:var(--html-height,440px)}
-.visualize-seamless .present-lazy,.visualize-seamless .present-body>.visualize-frame{height:var(--measured-height,150px)}
+.visualize-seamless .present-lazy,.visualize-seamless .present-body>.visualize-frame,.visualize-seamless .present-body>.present-media>.visualize-frame{height:var(--measured-height,150px)}
 .present-lazy .history-line{width:36%}
 button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointer}
-.present-body>img.present-pending{width:100%;min-height:160px;background:var(--surface-1)}
+.present-body>img.present-pending,.present-body>.present-media>img.present-pending{width:100%;min-height:160px;background:var(--surface-1)}
 /* 押すまで原本を取らない大きい提示（web/ui/history/PresentCard.tsx の PressToShow）。注記と［表示］［保存］ */
 .present-large{display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 16px}
 .present-large .present-note{padding:0}
@@ -1234,7 +1181,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .present-path{display:flex;align-items:center;gap:4px;padding:2px 14px 6px;font-size:var(--fs-xs);color:var(--ink-weak);overflow-x:auto;white-space:nowrap}
 .present-path code{font-size:var(--fs-xs);color:var(--ink-weak)}
 .present-path .code-link code{color:var(--ink-blue)}
-.visualize-wide .present-body>.visualize-frame{height:600px}
+.visualize-wide .present-body>.visualize-frame,.visualize-wide .present-body>.present-media>.visualize-frame{height:600px}
 /* 見出し行は狭いので、可視化の操作はアイコンだけにする（名前は title / aria-label） */
 .present-tools .h-icon{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0}
 .present-tools .h-icon svg.i{width:14px;height:14px}
@@ -1242,7 +1189,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .mw-body:has(.present-visualization.visualize-seamless){overflow:clip;overflow-clip-margin:5px}
 .present-visualization.visualize-seamless{position:relative;margin:20px -4px;max-width:none;min-width:0;background:transparent;overflow:visible;border-radius:var(--r-m);box-shadow:0 0 0 1px transparent;transition:box-shadow var(--dur-fast) var(--ease-out)}
 .visualize-seamless .present-body{padding:0;max-width:none}
-.visualize-seamless .present-body>.visualize-frame{display:block;width:100%;border-radius:var(--r-m);background:transparent}
+.visualize-seamless .present-body>.visualize-frame,.visualize-seamless .present-body>.present-media>.visualize-frame{display:block;width:100%;border-radius:var(--r-m);background:transparent}
 /* 操作列は枠の内側の端に置く。外に出すと、カードと操作列の間で hover が切れてマウスでは押せない（P2） */
 .visualize-seamless .present-hover-tools{position:absolute;top:6px;right:8px;z-index:3;display:flex;align-items:center;gap:2px;padding:2px;background:var(--surface-paper);border-radius:var(--r-pill);box-shadow:0 0 0 1px var(--line),0 2px 8px var(--shadow);opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out)}
 /* .point: 隔離の origin の iframe の上では親の :hover が付かないので、枠の中の橋が教える「触れている」の印（P2。web/visualize-frame.mjs） */
@@ -1268,6 +1215,13 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .present-hover-tools .btn-icon:hover{color:var(--ink);background:var(--surface-1)}
 .present-hover-tools .btn-icon svg.i{width:14px;height:14px}
 .present:is(:hover,:focus-within,.point) .present-hover-tools,.present-hover-tools:is(:hover,:focus-within){opacity:1;transform:none;pointer-events:auto}
+/* 💬（コメントを付けながら開く）は、メインの会話（#log）の返事の中だけ。子の会話・スレッド・チャンネルにはコメントの束が無い */
+.present-comment,.code-comment{display:none}
+#log .present-comment{display:inline-flex}
+#log .m.user .present-comment,#log .m.user .code-comment{display:none}
+#log .m:not(.user) .code-comment{display:inline-flex}
+/* 生成中でまだ時刻（data-at）の無い返事には出さない（コメントの指し先が決まらない） */
+#log .m:not([data-at]) .present-comment,#log .m:not([data-at]) .code-comment{display:none}
 .present-cap{align-items:center;padding:5px 8px 2px}
 .present-cap-icon{display:inline-flex;flex:none;width:16px;height:16px;color:var(--ink-weak)}
 .present-cap-icon svg.i{width:14px;height:14px}
@@ -2097,7 +2051,7 @@ main.dropping #log{background:var(--surface-1)}
 #lightbox .lb-cap{padding:8px 16px;font-size:var(--fs-xs);color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #lightbox .lb-cap:empty{display:none}
 #lightbox .lb-close{position:absolute;right:8px;top:8px;background:var(--surface-paper)}
-.present-body>img{cursor:zoom-in}
+.present-body>img,.present-body>.present-media>img{cursor:zoom-in}
 
 /* ---- バックグラウンド（サブエージェント・委譲したタスク・裏のコマンド）。左に一覧、右に詳細。承認ではないので dialog でよい ----
    枠は脇のパネルと同じ灰（--surface-0）。詳細は白い面で、メインパネルと同じく左上だけを丸める */

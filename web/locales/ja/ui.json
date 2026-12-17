@@ -3395,7 +3395,6 @@
   },
   "files": {
     "menu": {
-      "openInPreview": "プレビューで開く",
       "revealFile": "エクスプローラーで表示",
       "revealFolder": "エクスプローラーで開く",
       "revealFinder": "Finder で表示",
@@ -3407,7 +3406,6 @@
     },
     "actionsFor": "{{name}} の操作",
     "currentActions": "このファイルの操作",
-    "revealTitle": "この PC のエクスプローラーで、ファイルを選んだ状態で開きます",
     "toastClose": "閉じる",
     "copiedPath": "パスをコピーしました",
     "copiedRelative": "相対パスをコピーしました",
@@ -3470,6 +3468,7 @@
       "unknownSize": "大きさ不明",
       "openPreview": "プレビューを開く",
       "openPanel": "右パネルで開く",
+      "comment": "コメントしながら開く",
       "openNamed": "{{name}} を開く",
       "preview": "プレビュー",
       "copy": "コピー",
@@ -3738,6 +3737,12 @@
       "cloudWake": "停止中 · 送ると起動します",
       "startingCloud": "クラウドを起動しています · 1 分ほどかかります",
       "cloudName": "{{workspace}} のクラウド",
+      "pending": {
+        "approval": "{{host}} の許可を待っています（確認コード {{code}}）。{{host}} で同じコードを確かめて許可してください",
+        "approvalNoCode": "{{host}} の許可を待っています。{{host}} で許可してください",
+        "denied": "{{host}} で許可されませんでした。もう一度選ぶと、あらためて許可を頼みます",
+        "failed": "{{host}} につなげませんでした（{{reason}}）"
+      },
       "status": {
         "ready": "オンライン",
         "local": "オンライン",
@@ -3750,6 +3755,7 @@
         "updateRequired": "アップデートが必要です",
         "error": "つながりません",
         "noTransport": "ここからはまだ使えません",
+        "reapproveTip": "もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます",
         "notInWorkspace": "このワークスペースにつないでいません",
         "pcNotAllowed": "この組織は個人の PC の利用を許可していません"
       }
@@ -6607,41 +6613,137 @@
     "pre": "プレリリース",
     "rec": "おすすめ"
   },
-  "claudeCli": {
-    "aria": "Claude の実行ファイル",
-    "pathAria": "Claude の実行ファイルのパス",
-    "auto": "自動（一番新しい安定版）",
-    "custom": "パスを指定",
-    "change": "変更",
-    "others": "ほか {{count}} 件",
-    "inUse": "使用中",
-    "pendingBadge": "切り替え待ち",
-    "missingRow": "⚠ 実行ファイルが見つかりません",
-    "missing": "⚠ 見つかりません",
-    "unreadable": "⚠ 版を読めません",
-    "newer": "新しい版 {{version}} があります",
-    "runningDiff": "選んだ版と動いている版が違います（動いている版 {{version}}）",
-    "switchNow": "今すぐ切り替える",
-    "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
-    "cancel": "やめる",
-    "confirmGo": "切り替える",
-    "envOverride": "環境変数 PLEIAD_CLAUDE_BIN が優先されています。画面では選べません",
-    "checkingAria": "パスを確かめています",
-    "switchingAria": "切り替えています",
-    "pendingAria": "実行中の会話が終わると切り替わります",
-    "source": {
-      "path": "PATH",
-      "local-bin": "ネイティブインストール",
-      "claude-local": "Claude のローカル",
-      "winget": "WinGet",
-      "homebrew": "Homebrew",
-      "usr-local-bin": "/usr/local/bin",
-      "npm-global": "npm",
-      "other": "ほか"
+  "preview": {
+    "json": {
+      "invalid": "JSON として読めません。ソースを表示しています。",
+      "toggle": "{{name}} を開く・閉じる",
+      "more_other": "あと {{count}} 件を表示",
+      "items_other": "{{count}} 件",
+      "keys_other": "{{count}} 個のキー"
     },
-    "alpha": "α版",
-    "beta": "β版",
-    "pre": "プレリリース",
-    "rec": "おすすめ"
+    "diff": {
+      "empty": "変更はありません"
+    },
+    "video": {
+      "failed": "この動画は再生できません",
+      "play": "再生",
+      "pause": "一時停止",
+      "position": "再生位置",
+      "rate": "再生速度"
+    },
+    "stage": "{{name}} のプレビュー",
+    "tools": "ツール",
+    "toolMenu": "ツールと色",
+    "tool": {
+      "select": "選択",
+      "hand": "手",
+      "pencil": "えんぴつ",
+      "rect": "四角",
+      "comment": "コメント"
+    },
+    "withKey": "{{label}}（{{key}}）",
+    "color": "色",
+    "colorTitle": "色（{{name}}）",
+    "colorMenu": "色…",
+    "colors": {
+      "red": "赤",
+      "orange": "橙",
+      "yellow": "黄",
+      "green": "緑",
+      "blue": "青",
+      "purple": "紫",
+      "pink": "桃",
+      "ink": "黒"
+    },
+    "comments": {
+      "close": "コメントの一覧を閉じる",
+      "count_other": "コメントの一覧（{{count}} 件）",
+      "none": "コメントの一覧（まだありません）"
+    },
+    "comment": {
+      "label": "コメント {{n}}",
+      "text": "コメント {{n}} のひとこと",
+      "placeholder": "ひとことを書く",
+      "delete": "コメントを消す",
+      "list": "コメントの一覧",
+      "empty": "まだコメントはありません。コメントの道具（C）で中身を押すと付けられます",
+      "at": "コメント {{n}}（{{time}}）",
+      "drag": "押すとその時刻へ、引くと時刻を変えます",
+      "limit": "コメントは 1 回に {{max}} 件までです",
+      "noText": "ひとことなし",
+      "tray": "送るコメント",
+      "removeFile": "{{name}} のコメントを外す",
+      "open": "{{name}} を開いてコメント {{n}} を見る",
+      "sent": "コメント"
+    },
+    "ink": {
+      "show": "書き込みを表示",
+      "hide": "書き込みを隠す",
+      "none": "書き込みはまだありません"
+    },
+    "zoom": {
+      "level": "倍率",
+      "in": "拡大（+）",
+      "out": "縮小（−）",
+      "inItem": "拡大",
+      "outItem": "縮小",
+      "fit": "全体を表示（Shift+1）",
+      "fitItem": "全体を表示",
+      "actual": "100% で表示（Shift+0）"
+    },
+    "page": {
+      "label": "ページ"
+    },
+    "view": {
+      "label": "表示の切り替え",
+      "render": "表示",
+      "source": "ソース",
+      "split": "左右",
+      "table": "表",
+      "tree": "木",
+      "unified": "まとめて"
+    },
+    "copy": {
+      "frame": "このコマをコピー",
+      "source": "ソースをコピー",
+      "page": "このページをコピー",
+      "image": "画像をコピー"
+    },
+    "copied": "コピーしました",
+    "share": "共有",
+    "more": "その他",
+    "win": {
+      "label": "窓",
+      "popout": "窓で開く",
+      "panel": "右パネルに入れる",
+      "pin": "ピン",
+      "restore": "元の大きさに戻す",
+      "max": "最大化"
+    },
+    "menu": {
+      "copyImage": "画像としてコピー",
+      "saveImage": "画像として保存",
+      "saveWithInk": "書き込みごと画像で保存",
+      "copyFile": "元のファイルをコピー",
+      "openBrowser": "既定のブラウザーで開く",
+      "fileMenu": "ファイルの操作…"
+    },
+    "what": {
+      "frame": "このコマ",
+      "page": "このページ",
+      "image": "画像"
+    },
+    "inkWord": "書き込み",
+    "toast": {
+      "inkShown": "書き込みを表示しました",
+      "copied": "{{what}}をコピーしました",
+      "copiedInk": "{{what}}を書き込みごとコピーしました",
+      "saved": "{{what}}を保存しました",
+      "savedInk": "{{what}}を書き込みごと保存しました",
+      "failed": "できませんでした",
+      "sourceCopied": "ソースをコピーしました",
+      "fileCopied": "元のファイルをコピーしました",
+      "pathCopied": "パスをコピーしました"
+    }
   }
 }
