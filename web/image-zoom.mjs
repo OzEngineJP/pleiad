@@ -1,6 +1,6 @@
 export function zoomableImage(target) {
   const zoom = target?.closest?.('.msg-att-zoom');
-  return (zoom ? zoom.querySelector('img') : target?.closest?.('.present-body > img, .tc-preview > img, .md-img')) ?? null;
+  return (zoom ? zoom.querySelector('img') : target?.closest?.('.present-body > img, .present-body > .present-media > img, .tc-preview > img, .md-img')) ?? null;
 }
 
 export function wireImageZoom(node, openImage) {

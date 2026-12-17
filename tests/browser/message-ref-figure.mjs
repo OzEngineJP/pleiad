@@ -87,6 +87,25 @@ try {
   const cardBox = await card.locator('.msg-ref').boundingBox();
   assert.ok(iframeBox && iframeBox.height > 100, '図に高さがある');
   assert.ok(iframeBox.y + iframeBox.height <= cardBox.y + cardBox.height + 1, '開くと図の下端がカードの中に収まる');
+  // 引用の中の可視化の iframe も、包む枠の幅いっぱい・枠線なし・高さが中身に合う（提示カードの .present-media を挟んでも効くこと）
+  const quoteFit = await card.locator('.ref-presents').evaluate((root) => {
+    const figure = root.querySelector('.present-visualization');
+    const body = figure.querySelector('.present-body');
+    const frame = figure.querySelector('iframe.visualize-frame');
+    const cs = getComputedStyle(frame);
+    const rect = frame.getBoundingClientRect();
+    return { figureWidth: figure.getBoundingClientRect().width, bodyWidth: body.getBoundingClientRect().width,
+      frameWidth: rect.width, frameHeight: rect.height, borderTop: cs.borderTopWidth, borderLeft: cs.borderLeftWidth, display: cs.display };
+  });
+  const quoteHandle = await card.locator('.ref-presents iframe').elementHandle();
+  const quoteInner = await (await quoteHandle.contentFrame()).evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight, clientHeight: document.documentElement.clientHeight,
+    scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth,
+  }));
+  const fit = { ...quoteFit, ...quoteInner };
+  assert.ok(Math.abs(fit.frameWidth - fit.bodyWidth) <= 1 && fit.frameWidth >= fit.figureWidth - 1, `引用の図の iframe は包む枠の幅いっぱい ${JSON.stringify(fit)}`);
+  assert.ok(parseFloat(fit.borderTop) === 0 && parseFloat(fit.borderLeft) === 0 && fit.display === 'block', `引用の図の iframe に既定の枠線が無い ${JSON.stringify(fit)}`);
+  assert.ok(Math.abs(fit.frameHeight - fit.scrollHeight) <= 1 && fit.scrollHeight <= fit.clientHeight + 1 && fit.scrollWidth <= fit.clientWidth + 1, `引用の図の iframe の高さが中身に合う ${JSON.stringify(fit)}`);
   ok('矢印で開くと図の全体がカードの中に見える');
   if (shots) {
     await card.scrollIntoViewIfNeeded();

@@ -27,6 +27,10 @@ export default async function(t) {
     if (req.url.includes('declared-half')) { res.writeHead(200, { 'content-length': 500_000_000 }); return res.end(); }
     if (req.url.includes('declared')) { res.writeHead(200, { 'content-length': 40 * 1024 * 1024 }); return res.end(); }
     if (req.url.includes('compressed')) { res.writeHead(200, { 'content-encoding': 'gzip' }); return res.end('compressed'); }
+    if (req.url.includes('/api/file') && req.headers.range) {
+      res.writeHead(206, { 'content-type': 'video/mp4', 'content-range': 'bytes 10-19/900000000', 'content-length': 10, 'accept-ranges': 'bytes' });
+      return res.end(Buffer.alloc(10, 122));
+    }
     const isolatedOrigin = `http://localhost:${isolatedServer.address().port}`;
     res.writeHead(200, { 'set-cookie': 'host-secret=hidden', 'content-security-policy': `frame-src ${isolatedOrigin}; connect-src ${isolatedOrigin}0 ${isolatedOrigin}/assets/` });
     const size = req.url.includes('large') ? 9 * 1024 * 1024 : req.url.includes('huge') ? 33 * 1024 * 1024 : 2;
@@ -109,6 +113,16 @@ export default async function(t) {
     const raw = await run('/_pleiad/s/s1/api/raw?large=1');
     t.ok('api/raw は 8 MiB を越えても 32 MiB までは通す', raw.code == null && raw.bytes === 9 * 1024 * 1024);
     t.ok('api/raw も 32 MiB で切る', (await run('/_pleiad/s/s1/api/raw?huge=1')).code === RESET_CODE.FORBIDDEN);
+    // 動画は範囲（Range）で配る。Range・If-Range をホストへ渡し、206 と Content-Range をそのまま端末へ返す
+    const mediaRange = await run('/_pleiad/s/s1/api/file?path=clip.mp4', { headers: { range: 'bytes=10-19', 'if-range': '"v1"' } });
+    t.ok('api/file は Range・If-Range をホストへ渡し、206・Content-Range をそのまま返す',
+      mediaRange.head.status === 206 && requests.at(-1).headers.range === 'bytes=10-19' && requests.at(-1).headers['if-range'] === '"v1"'
+      && mediaRange.head.headers['content-range'] === 'bytes 10-19/900000000' && mediaRange.head.headers['content-type'] === 'video/mp4'
+      && mediaRange.bytes === 10, JSON.stringify({ head:mediaRange.head, bytes:mediaRange.bytes }));
+    t.ok('api/file は 32 MiB を越える申告も原本の上限（500 MB）まで通し、超えた申告は断る',
+      (await run('/_pleiad/s/s1/api/file?declared=1')).head.status === 200 &&
+      (await run('/_pleiad/s/s1/api/file?declared-half')).head.status === 200 &&
+      (await run('/_pleiad/s/s1/api/file?declared-over-half')).code === RESET_CODE.FORBIDDEN);
     t.ok('隔離の本体は 32 MiB を越えても stream で通す', (await run('/f/key/huge.html', { destination: 'isolated' })).code == null);
     t.ok('隔離は 500,000,000 バイトちょうどの申告を通し、超えた申告は本体を待たずに断る',
       (await run('/f/key/declared-half', { destination: 'isolated' })).head.status === 200 &&
@@ -117,6 +131,7 @@ export default async function(t) {
     t.ok('identity を無視した圧縮応答は断る', (await run('/_pleiad/s/s1/api/compressed')).code === RESET_CODE.FORBIDDEN);
     t.ok('HEAD は大きなファイルの長さだけを返せる', (await run('/_pleiad/s/s1/api/raw?declared=1', { method: 'HEAD' })).head.status === 200);
     t.ok('上限は正規化したページの道で判定する', pageResponseLimit('/a/../_pleiad/s/s1/api/raw') === 32 * 1024 * 1024 &&
+      pageResponseLimit('/a/../_pleiad/s/s1/api/file') === 500_000_000 &&
       pageResponseLimit('/%5fpleiad/s/s1/files') === 8 * 1024 * 1024 && pageResponseLimit('/local-file') === 0);
     const readCaps = async (hostPorts, devicePorts) => {
       const stream = new Stream({ path: '/ws', pagePorts: devicePorts }, 'ws');

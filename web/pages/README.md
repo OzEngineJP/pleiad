@@ -29,10 +29,11 @@
 ## 読み取り API
 
 API は同じ会話の `api/<name>` に GET / HEAD でアクセスする。
-`preview`、`raw`、`tree`、`html-key`、`git`、`plugins`、`recent`、`env` を提供する。
+`preview`、`raw`、`file`、`tree`、`html-key`、`git`、`plugins`、`recent`、`env` を提供する。
 `preview?path=...&content=raw` はメタデータと本文の種類だけを返す。
 本文は `raw?path=...` で別取得し、JSON のエスケープや base64 による応答の増加を避ける。
 テキスト 8 MiB、画像・PDF・原本 32 MiB、表 500 行・100 列、原文 5000 行の既存上限を維持する。
+動画は `preview` が `streamable: true` を返し、`file?path=...` から範囲（Range）で読む（大きさの上限は無い）。
 HTML は鍵を発行し、隔離 origin の `/f/<key>/<basename>` を iframe で表示する。
 
 `git?kind=...` は `status`、`changes`、`diff`、`history`、`commit`、`worktrees`、

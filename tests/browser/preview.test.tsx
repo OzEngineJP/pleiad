@@ -117,12 +117,17 @@ test('the panel keeps save in ⋮ (only the modal head shows it)', async () => {
   expect(screen.getByRole('menuitem', { name: /files\.menu\.save/ }).textContent).not.toContain('Ctrl+S');
 });
 
-test('Ctrl+S saves the original when the panel gives a download address', async () => {
-  render(<Preview file={image} where="panel" scope="s1" host={{ download:'/api/raw?download=1' }} />);
+test('Ctrl+S is left to the browser on a read-only preview, and the menu item saves the original', async () => {
+  const file: PreviewFile = { id:'main.ts', name:'main.ts', kind:'code', text:'const a = 1;\n', path:'/work/main.ts' };
+  render(<Preview file={file} where="panel" scope="s1" host={{ download:'/api/raw?download=1' }} />);
   await act(async () => {});
-  fireEvent.keyDown(document.body, { key:'s', ctrlKey:true });
-  expect(clicks).toEqual([{ href:'/api/raw?download=1', download:'figure.png' }]);
+  // 読むだけの表示なので、ブラウザーの既定（保存の窓）に任せる。勝手にダウンロードしない
+  expect(fireEvent.keyDown(document.body, { key:'s', ctrlKey:true })).toBe(true);
+  expect(clicks).toEqual([]);
   expect(create).not.toHaveBeenCalled();
+  more();
+  fireEvent.click(screen.getByRole('menuitem', { name:'files.menu.save' }));
+  expect(clicks).toEqual([{ href:'/api/raw?download=1', download:'main.ts' }]);
 });
 
 test('panel keys act on the page, but never while an input in the page has focus', async () => {

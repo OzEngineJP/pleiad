@@ -58,7 +58,7 @@ function CodeCopy({ host, quiet }: { host: HTMLElement; quiet: boolean }) {
     return block ? setCommentEntry(block, () => comment(host)) : undefined;
   }, [host, quiet, mermaid]);
   return <>
-    {!quiet && !mermaid && <Button className="btn code-copy code-comment" aria-label={t('timeline.present.comment')} title={t('timeline.present.comment')}
+    {!quiet && !mermaid && <Button className="btn code-comment" aria-label={t('timeline.present.comment')} title={t('timeline.present.comment')}
       onClick={click => comment(click.currentTarget)}><CommentGlyph /></Button>}
     <Button className="btn code-copy" aria-label={label} title={label} onClick={copy}>
       <CopyGlyph className="i" copied={result === 'copied'} />
