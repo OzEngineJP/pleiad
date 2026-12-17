@@ -66,6 +66,18 @@ export function createPagesRoutes(deps = {}) {
     return { body, type };
   }
 
+  /**
+   * 読み取りページの HTML。束ねた React の CSS（preview.css など）はメインの画面と同じ web/generated/styles.links が指す。
+   * ページの枠は別のオリジンでも /_pleiad/assets/ の口から読むので、/generated/ をその口に付け替える。
+   * CSS が無いと Preview の面が overflow:hidden・中身が absolute にならず、100% で開く文書が画面の幅からはみ出す。
+   */
+  async function pageHtml() {
+    const html = await fs.readFile(path.join(web, 'pages/index.html'), 'utf8');
+    const styles = await fs.readFile(path.join(web, 'generated/styles.links'), 'utf8').catch(() => '');
+    const links = styles.replaceAll('href="/generated/', 'href="/_pleiad/assets/generated/');
+    return html.replace('<!-- pleiad-react-styles -->', () => links);
+  }
+
   async function handle(req, res, { url = new URL(req.url, 'http://localhost'), via = 'pages' } = {}) {
     try {
       if (!['GET', 'HEAD'].includes(req.method)) {
@@ -80,7 +92,7 @@ export function createPagesRoutes(deps = {}) {
       if (!Object.hasOwn(sessions, sessionId)) throw fault('session-not-found', 404);
       const meta = sessions[sessionId];
       if (pages.has(route)) {
-        send(req, res, via, 200, await fs.readFile(path.join(web, 'pages/index.html')), { 'content-type':'text/html; charset=utf-8' }); return;
+        send(req, res, via, 200, await pageHtml(), { 'content-type':'text/html; charset=utf-8' }); return;
       }
       const q = url.searchParams;
       // A query cannot choose a different session from the URL.

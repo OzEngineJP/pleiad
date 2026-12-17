@@ -154,6 +154,10 @@ async function checkPageFrames(t, browser, f) {
       type:'pleiad:page-command', command:{ type:'view', view:'preview' },
     }, location.origin));
     t.ok('IFrame は親の出所とウィンドウを確かめてから表示切り替えを受け取る', true);
+    // 読み取りページも束ねた React の CSS（preview.css）を読む。無いと Preview の面が overflow:hidden・中身が absolute にならず、
+    // 100% で開く文書の translate(24px, 24px) が幅 360 の画面からはみ出す（tests/browser/pages.cjs の「Markdown fits 360 pixels」）
+    const stageCss = await frame.locator('.pv-stage').evaluate(el => ({ overflow:getComputedStyle(el).overflowX, world:getComputedStyle(el.querySelector('.pv-world')).position }));
+    t.ok('読み取りページは束ねた CSS を読み、Preview の面がはみ出しを切る', stageCss.overflow === 'hidden' && stageCss.world === 'absolute', JSON.stringify(stageCss));
     // プレビューの窓（OS の窓）の中身: 窓が pleiad:preview-window を知らせた iframe は、右パネルと同じ読み取り専用ページの共通の Preview を
     // where="modal" で描く（見出し・表示の切り替え・コピーが同じ。窓用の別の描き方は無く、ページ自身の見出しも二重に出ない）
     const panelParts = await frame.locator('.pv').evaluate(pv => ({ where:pv.dataset.where, head:Boolean(pv.querySelector('.pv-head')),
