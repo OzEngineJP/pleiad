@@ -1,6 +1,6 @@
 // プレビューのコメントを送る文（web/comment-text.mjs）と、送った発言のカード（web/user-message.mjs）:
 // 送る文の形・会話の言語・読み戻し・ひとことなし・コメントだけ
-import { commentMessage, parseCommentBlock, place, whereShort, clip } from "../../web/comment-text.mjs";
+import { commentMessage, parseCommentBlock, place, whereShort, clip, isRefLabel } from "../../web/comment-text.mjs";
 import { userBodyHtml } from "../../web/user-message.mjs";
 
 export const name = "comment-text";
@@ -94,4 +94,31 @@ export default async function (t) {
   const chatHtml = userBodyHtml(chatJa).html;
   t.ok("送った発言のカードは、パスの無いものを指し方の名前で出す（ファイルリンクにしない）",
     chatHtml.includes("<span>14:05 の回答の画像 1</span>") && !chatHtml.includes('data-file-path="14:05'), chatHtml);
+
+  // ---- パスの無い絵に印を描き込んだ PNG を添付したとき（web/chat-annotations.mjs）: そのコメントの所に「添付の画像 N」を足す
+  const attachedJa = commentMessage("直して", [chatImage, chatMermaid], "ja", new Map([["p", 1]]));
+  const attachedJaLines = attachedJa.split("\n");
+  t.ok("パスの無い絵に PNG を付けると、そのコメントの所に「添付の画像 N」が入る",
+    attachedJaLines[3].startsWith("- コメント 1（14:05 の回答の画像 1・添付の画像 1・画像の範囲・左上"), attachedJaLines[3]);
+  t.ok("PNG の無いコメント（行のコメント・パスのあるもの）には入らない",
+    attachedJaLines[4].startsWith("- コメント 2（14:05 の回答の図 1（Mermaid）・ソースの 6 行目"), attachedJaLines[4]);
+  const attachedPath = commentMessage("見て", [area], "ja", new Map([["a", 1]]));
+  t.ok("パスのあるものには「添付の画像 N」を入れない（PNG を付けない）",
+    attachedPath === commentMessage("見て", [area], "ja") && !attachedPath.includes("添付の画像"), attachedPath);
+  const attachedJaBack = parseCommentBlock(attachedJa);
+  t.ok("「添付の画像 N」も読み戻せる（指し方のパスに付く）",
+    JSON.stringify(attachedJaBack.comments.map(c => [c.path, c.where, c.text])) ===
+      JSON.stringify([["14:05 の回答の画像 1・添付の画像 1", "左上", "ここを直す"], ["14:05 の回答の図 1（Mermaid）", "6 行", "矢印が逆"]]),
+    JSON.stringify(attachedJaBack.comments));
+  const attachedEn = commentMessage("fix", [chatImage, chatMermaid], "en", { p: 2 });
+  t.ok("英語は attached image N を添える（PNG の無いコメントには付けない）",
+    attachedEn.includes("image 1 in the 14:05 reply · attached image 2 · area on the image · top-left") &&
+      !attachedEn.includes("attached image 1") &&
+      parseCommentBlock(attachedEn).comments[0].path === "image 1 in the 14:05 reply · attached image 2", attachedEn);
+  t.ok("添付の番号の付いた指し方はファイルリンクにしない",
+    isRefLabel("14:05 の回答の画像 1・添付の画像 1") && isRefLabel("14:05 の回答の図 1（Mermaid）・添付の画像 2") &&
+      isRefLabel("image 1 in the 14:05 reply · attached image 2") && !isRefLabel("D:/work/a・添付の画像 1.png"));
+  const attachedHtml = userBodyHtml(attachedJa).html;
+  t.ok("カードの見出しに「添付の画像 N」まで出て、リンクにしない",
+    attachedHtml.includes("<span>14:05 の回答の画像 1・添付の画像 1</span>") && !attachedHtml.includes('data-file-path="14:05'), attachedHtml);
 }
