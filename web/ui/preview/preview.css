@@ -86,7 +86,7 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 /* md: 読む幅（面が狭ければ面に合わせる） */
 .doc-md{width:min(760px,var(--pv-avail));padding:36px 44px;font-size:15px;line-height:1.75}
 .doc-md .file-preview-document{max-width:none;font-size:15px;line-height:1.75}
-/* コード・ソース: 行は折り返さない（長い行は全体の表示で縮める） */
+/* コード・ソース: 行は折り返さない（長い行は横に動かして読む） */
 .doc-code{width:max-content;min-width:min(680px,var(--pv-avail));padding:14px 0}
 .doc-code .source{overflow:visible;margin:0;padding:0;font:13px/22px var(--font-mono)}
 .doc-code .source-line{display:flex;min-width:0;white-space:pre}
@@ -116,7 +116,7 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .doc-json .jmore{height:22px;padding:0 8px;border:0;border-radius:4px;background:var(--surface-2);color:var(--ink-weak);font:inherit;font-size:var(--fs-xs);cursor:pointer}
 .doc-json .jmore:hover{color:var(--ink)}
 .doc-json :is(.jt,.jmore):focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
-/* 差分: 行は折り返さない（長い行は全体の表示で縮める）。左右は同じ行を横に並べる。色は web/git.css */
+/* 差分: 行は折り返さない（長い行は横に動かして読む）。左右は同じ行を横に並べる。色は web/git.css */
 .doc-diff{width:max-content;min-width:min(760px,var(--pv-avail));padding:14px 0;font-family:var(--font-mono);font-size:var(--fs-s);line-height:22px;color:var(--ink)}
 .doc-diff.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px;min-width:min(1100px,var(--pv-avail))}
 .doc-diff.split .dr:is(.meta,.hunk){grid-column:1/-1}
