@@ -942,21 +942,22 @@ export function createClientWorkDetail(dependencies) {
     const mc = dependencies.modalChild;
     if (!mc) return;
     const { view } = mc;
-    const note = (key, text) => {
+    const note = (key, text, build) => {
       const old = view.thread.querySelector(`:scope > .mw[data-key="${key}"]`);
+      // ログイン切れで失敗した子は、生の失敗の文でなく、チャットと同じ行を置く（既にあればそのまま）
+      if (build) {
+        if (old) return;
+        const w = view.wrap(build(), key);
+        w.dataset.loginExpired = '1';
+        view.place(w);
+        return;
+      }
       if (!text) { old?.remove(); return; }
       if (old?.textContent === text) return;
       old?.remove();
       view.place(view.wrap(el('div', 'm sys', text), key));
     };
-    // ログイン切れで失敗した子は、生の失敗の文でなく、チャットと同じ行を置く（既にあればそのまま）
-    if (item.loginExpired) {
-      if (!view.thread.querySelector(':scope > .mw[data-key="note:error"]')) {
-        const w = view.wrap(loginExpiredTaskRow(item), 'note:error');
-        w.dataset.loginExpired = '1';
-        view.place(w);
-      }
-    } else note('note:error', item.error || '');
+    note('note:error', item.loginExpired ? null : item.error || '', item.loginExpired ? () => loginExpiredTaskRow(item) : null);
     note('note:notification', item.notification === 'unknown' ? t('dialog.tasks.notificationUnknown') : '');
   }
 

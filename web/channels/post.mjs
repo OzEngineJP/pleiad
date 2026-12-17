@@ -198,6 +198,18 @@ const iconButton = (cls, label, child) => {
   return b;
 };
 
+// 投稿の下の操作の行（［やり直す］［ログインし直す］［取り消す］）。cls は post-retry-row か post-acts
+function actionRow(cls, buttons) {
+  const row = el('div', cls);
+  for (const { cls: buttonCls, label, run } of buttons) {
+    const button = el('button', buttonCls, label);
+    button.type = 'button';
+    button.onclick = () => run(button);
+    row.append(button);
+  }
+  return row;
+}
+
 /**
  * 返事のない失敗か（bot のターンの投稿が failed で終わり、本文が無い）。返事の場所には本文でなく「✕ 失敗 · 理由」を出す。
  * 理由（Post.failure）を持たない昔の投稿は、本文の失敗文をそのまま出す
@@ -327,19 +339,8 @@ function stateLine(post, ctx) {
   const loginExpired = loginExpiredOf(post);
   const loginUi = loginExpired && ctx?.loginExpired ? ctx.loginExpired : null;
   if (loginUi && loginUi.phase(post.id) === 'resending') return workingLine(undefined, false);
-  if (loginUi) {
-    const row = el('div', 'post-state failed fix');
-    row.append(el('span', 'post-state-mark', '✕'), el('span', 'post-state-text', t('channels:feed.state.failed')));
-    const whyText = loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
-      ? t('channels:feed.loginExpired.reason', { name: loginExpired.name || t('channels:agentRun.loginAccount') })
-      : t('channels:feed.loginExpired.stopped');
-    const why = el('span', 'post-state-reason', whyText);
-    why.title = whyText;
-    row.append(why);
-    return row;
-  }
   const softFailure = state === 'failed' && post.turn && post.failedWithBody;
-  const row = el('div', `post-state ${softFailure ? 'failed-body' : state}`);
+  const row = el('div', `post-state ${loginUi ? 'failed fix' : softFailure ? 'failed-body' : state}`);
   if (state === 'working') row.append(runMark(t('channels:feed.state.working')));
   else if (state === 'waiting') row.append(el('span', 'post-state-mark', '◆'));
   else if (state === 'failed' && !softFailure) row.append(el('span', 'post-state-mark', '✕'));
@@ -347,10 +348,15 @@ function stateLine(post, ctx) {
   const label = t(`channels:feed.state.${softFailure ? 'failedWithBody' : state}`);
   const reason = post.routine?.missed ? t('channels:feed.state.missed') : post.routine?.reason;
   row.append(el('span', 'post-state-text', reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label));
-  // 返事のない失敗: 理由を同じ行に 1 行で添える（長ければ省く。全文は title）
-  if (isTurnFailure(post) && post.failure) {
-    const why = el('span', 'post-state-reason', post.failure);
-    why.title = post.failure;
+  // 返事のない失敗: 理由を同じ行に 1 行で添える（長ければ省く。全文は title）。ログイン切れは接続先の名前か、直した後の案内
+  const whyText = loginUi
+    ? (loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
+      ? t('channels:feed.loginExpired.reason', { name: loginExpired.name || t('channels:agentRun.loginAccount') })
+      : t('channels:feed.loginExpired.stopped'))
+    : isTurnFailure(post) && post.failure ? post.failure : null;
+  if (whyText) {
+    const why = el('span', 'post-state-reason', whyText);
+    why.title = whyText;
     row.append(why);
   }
   return row;
@@ -544,45 +550,29 @@ export function fillPost(root, post, ctx, keep = null) {
     if (state) main.append(state);
     const loginExpired = loginExpiredOf(post);
     const loginUi = loginExpired && ctx.loginExpired ? ctx.loginExpired : null;
+    const retryRun = (button) => { button.disabled = true; ctx.actions.retry(post).finally(() => { button.disabled = false; }); };
     if (loginUi) {
       const phase = loginUi.phase(post.id);
       if (phase === 'waiting') {
         // ログイン中: 回る印と案内、ログインの画面を開き直す入口、取り消す（チャットの同じ行と同じ流れ）
-        const row = el('div', 'post-acts');
-        const wait = el('span', 'wait');
-        wait.append(runMark(), el('span', null, t('channels:feed.loginExpired.waiting')));
-        const again = el('button', 'btn', t('channels:feed.loginExpired.signInAgain'));
-        again.type = 'button'; again.onclick = () => loginUi.start(post);
-        const cancel = el('button', 'btn', t('channels:feed.loginExpired.cancel'));
-        cancel.type = 'button'; cancel.onclick = () => loginUi.cancel(post);
-        row.append(wait, again, cancel);
+        const row = actionRow('post-acts', [
+          { cls: 'btn', label: t('channels:feed.loginExpired.signInAgain'), run: () => loginUi.start(post) },
+          { cls: 'btn', label: t('channels:feed.loginExpired.cancel'), run: () => loginUi.cancel(post) },
+        ]);
+        row.prepend(runMark(), t('channels:feed.loginExpired.waiting'));
         main.append(row);
       } else if (phase !== 'resending' && loginUi.expired(loginExpired)) {
         // ログインが切れている間は、［やり直す］の代わりに［ログインし直す］（最後の投稿のときだけ）
         if (ctx.actions.canRetry?.(post)) {
-          const row = el('div', 'post-acts');
-          const btn = el('button', 'btn btn-primary', t('channels:feed.loginExpired.signInAgain'));
-          btn.type = 'button'; btn.onclick = () => loginUi.start(post);
-          row.append(btn);
-          main.append(row);
+          main.append(actionRow('post-acts', [{ cls: 'btn btn-primary', label: t('channels:feed.loginExpired.signInAgain'), run: () => loginUi.start(post) }]));
         }
       } else if (phase !== 'resending' && ctx.actions.canRetry?.(post)) {
         // ほかの場所でログインし直した後は、今までどおり［やり直す］
-        const retry = el('button', 'btn post-retry', t('channels:feed.retryTurn'));
-        retry.type = 'button';
-        retry.onclick = () => { retry.disabled = true; ctx.actions.retry(post).finally(() => { retry.disabled = false; }); };
-        const retryRow = el('div', 'post-retry-row');
-        retryRow.append(retry);
-        main.append(retryRow);
+        main.append(actionRow('post-retry-row', [{ cls: 'btn post-retry', label: t('channels:feed.retryTurn'), run: retryRun }]));
       }
     } else if (isTurnFailure(post) && ctx.actions.canRetry?.(post)) {
       // 返事のない失敗: 返事の場所に［やり直す］（最後の投稿のときだけ。ctx.actions.retry が持ち主）
-      const retry = el('button', 'btn post-retry', t('channels:feed.retryTurn'));
-      retry.type = 'button';
-      retry.onclick = () => { retry.disabled = true; ctx.actions.retry(post).finally(() => { retry.disabled = false; }); };
-      const retryRow = el('div', 'post-retry-row');
-      retryRow.append(retry);
-      main.append(retryRow);
+      main.append(actionRow('post-retry-row', [{ cls: 'btn post-retry', label: t('channels:feed.retryTurn'), run: retryRun }]));
     }
     const nameOf = (a) => nameOfAuthor(a, ctx);
     const row = renderReactions(post, { nameOf, onToggle: (emoji, on, had) => ctx.actions.react(post, emoji, on, had) });
