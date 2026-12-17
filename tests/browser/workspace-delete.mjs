@@ -117,6 +117,14 @@ try {
     const heading = () => page.locator('.wp-top').getByRole('button', { name: 'ページの操作', exact: true });
     const row = name => list().getByRole('treeitem', { name, exact: true }).locator('> .wp-tree-row');
     const gone = async name => list().getByRole('treeitem', { name, exact: true }).waitFor({ state: 'detached' });
+    const until = async (check, ms = 8000) => {
+      const started = Date.now();
+      for (;;) {
+        if (await check()) return;
+        if (Date.now() - started > ms) throw new Error('timed out');
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    };
     try {
       await page.goto(base);
       await page.waitForSelector('html[data-agent-gate=off]');
@@ -489,6 +497,39 @@ try {
       await page.waitForTimeout(400);
       assert.equal(await dbRow('ヘルプの更新').count(), 0);          // 戻っていない（別の画面で消した行は、もう戻せない）
       assert.deepEqual(await page.evaluate(() => window.__undoPrevented), [false, false, false]);
+      assert.deepEqual(errors, []);
+
+      // 3f. 開いているページをゴミ箱に入れると、そのページの共同編集は止まる（読み取り専用になる）。
+      //     ゴミ箱から戻すと、その場で編集できるように戻る（別のページを開いてから戻らなくても書ける）
+      await goto(`#pleiad/pages/${fixture.weekly}`);
+      await titleIs('週次の振り返り');
+      await until(() => [...plus.state.collab.sockets].some(socket => socket.name.includes(`/p/${fixture.weekly}/`)));
+      await hideList();
+      const weeklyBody = page.locator('.wp-document [data-wp-block] .wp-editable').first();
+      await weeklyBody.waitFor();
+      assert.notEqual(await weeklyBody.getAttribute('contenteditable'), null);
+      await heading().click();
+      await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: 'ゴミ箱に移動' }).click();
+      await banner.waitFor();
+      await page.waitForFunction(() => document.querySelector('.wp-meta')?.textContent?.includes('読み取り専用'));
+      assert.equal(await weeklyBody.getAttribute('contenteditable'), null);   // 止まった複製では書けない
+      await hideList();
+      await banner.getByRole('button', { name: '元に戻す' }).click();
+      await banner.waitFor({ state: 'detached' });
+      // 戻した直後から入力欄に戻り、打った文字が Plus に保存される
+      await page.waitForFunction(() => !document.querySelector('.wp-meta')?.textContent?.includes('読み取り専用'));
+      await page.waitForFunction(() => document.querySelector('.wp-document [data-wp-block] .wp-editable')?.getAttribute('contenteditable') !== null);
+      await weeklyBody.evaluate(element => {
+        element.focus();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        range.collapse(false);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await page.keyboard.type('戻した後も編集できる');
+      await until(() => JSON.stringify(plus.withStore(store => store.getPage({ id: fixture.weekly }).blocks)).includes('戻した後も編集できる'));
       assert.deepEqual(errors, []);
 
       // 4. 開いているページを消すと帯が出る。「完全に削除」は確認の後で消し、次のページへ（最後なら一つ前へ）

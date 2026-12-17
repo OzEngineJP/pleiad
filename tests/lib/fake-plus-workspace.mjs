@@ -255,7 +255,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       store.updatePage({ id: body.id, parentId: body.parentId, position: body.position, ifRevision: body.ifRevision });
       return {};
     },
-    deletePage: (store, body) => store.deletePage({ id: body.id, ifRevision: body.ifRevision }),
+    deletePage: (store, body, workspace) => {
+      const result = store.deletePage({ id: body.id, ifRevision: body.ifRevision });
+      // like Plus: the collab server rechecks open connections and closes them with NOT_FOUND once the page is hidden
+      for (const pageId of result.pageIds) collab.closePage({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId, pageId }, 'NOT_FOUND');
+      return result;
+    },
     restorePage: (store, body) => store.restorePage({ deletionId: body.deletionId }),
     listTrash: store => store.listTrash(),
     purgeTrash: (store, body) => store.purgeTrash({ deletionId: body.deletionId }),
@@ -685,6 +690,11 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       ticket: person => ticketOf({ name: 'メンバー', access: 'edit', ...person }),
       /** closes every connection (as Plus restarting); the clients connect again */
       drop() { for (const { ws } of control.sockets) ws.terminate(); control.sockets.clear(); },
+      /** closes the connections of one page (as Plus's collab recheck does when the page is gone or no longer readable) */
+      closePage(scope, reason = 'NOT_FOUND') {
+        const prefix = `t/${scope.tenantId}/w/${scope.workspaceId}/p/${scope.pageId}/g/`;
+        for (const entry of [...control.sockets]) if (entry.name.startsWith(prefix)) entry.ws.close(4403, reason);
+      },
       notify(scope, message) {
         if (control.paused) return;
         const name = collabDocumentName(scope);
