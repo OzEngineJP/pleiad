@@ -511,7 +511,7 @@ export function fillPost(root, post, ctx, keep = null) {
     const actions = {
       openItem: (item, present) => {
         const src = present && attachmentImageSrc(present);
-        if (src) ctx.host.openImage?.(src, item.name, item.path);
+        if (src) ctx.host.openImage?.(src, item.name, item.path, body);
         else if (item.path) ctx.host.filePreview?.open({ path: item.path, line: null }, null);
       },
       copyPath: (path) => { navigator.clipboard?.writeText(path).catch(() => {}); },

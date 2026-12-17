@@ -90,3 +90,41 @@ test('only an element in a reply of the conversation may be commented without a 
   expect(inReplyOf($('mine'))).toBe(false);
   expect(inReplyOf(null)).toBe(false);
 });
+
+test('a reply in the child conversation modal gets a stable reference and is found again', () => {
+  document.body.innerHTML = `<div id="workDialog" open><div id="workBody" data-session-id="child-1">
+    <div class="m" data-at="${at}">
+      <img class="md-img" id="ci1" src="data:image/png;base64,AA">
+      <div class="code-block" id="ck1"><pre><code>a</code></pre></div>
+    </div>
+  </div></div>`;
+  const $ = (id: string) => document.getElementById(id)!;
+  expect(inReplyOf($('ci1'))).toBe(true);
+  expect(chatRefOf($('ci1'), 'image').id).toBe(`chat:${at}:image:1`);
+  expect(chatRefOf($('ck1'), 'code').id).toBe(`chat:${at}:code:1`);
+  expect(findChatItem(`chat:${at}:image:1`)).toBe($('ci1'));
+  expect(findChatItem(`chat:${at}:code:1`)).toBe($('ck1'));
+});
+
+test('a post in a channel thread is referenced by its post id and time, and the feed is not a reply', () => {
+  const datetime = '2026-12-17T05:05:00.000Z';
+  document.body.innerHTML = `<div id="chThread"><div class="th-log">
+    <div class="post" data-post-id="p1" data-author="bot">
+      <div class="post-head"><span><time class="post-when" datetime="${datetime}">14:05</time></span></div>
+      <img class="md-img" id="ti1" src="data:image/png;base64,AA">
+    </div>
+    <div class="post" data-post-id="p2" data-author="user"><img class="md-img" id="tu1" src="data:image/png;base64,BB"></div>
+  </div></div>
+  <div id="chFeed"><div class="post" data-post-id="f1" data-author="bot"><img class="md-img" id="fi1" src="data:image/png;base64,CC"></div></div>`;
+  const $ = (id: string) => document.getElementById(id)!;
+  expect(inReplyOf($('ti1'))).toBe(true);
+  expect(inReplyOf($('tu1'))).toBe(false);
+  expect(inReplyOf($('fi1'))).toBe(false);
+  const ref = chatRefOf($('ti1'), 'image');
+  expect(ref.id).toBe('chat:post:p1:image:1');
+  expect(ref.ref).toMatchObject({ what: 'image', n: 1 });
+  expect(ref.ref.time).toMatch(/^\d{2}:\d{2}$/);
+  expect(findChatItem('chat:post:p1:image:1')).toBe($('ti1'));
+  // フィードの投稿は同じ id でも見つけない
+  expect(findChatItem('chat:post:f1:image:1')).toBeNull();
+});
