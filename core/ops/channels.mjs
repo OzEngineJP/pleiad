@@ -524,6 +524,28 @@ export const channelOps = [
     },
   }),
   defineOp({
+    // 失敗した bot のターンをやり直す（失敗の投稿の下の［やり直す］）。人の返信への失敗で間に完了した bot の投稿が無いときだけ
+    // 既存の送り直しを使い、それ以外は取り下げ・巻き戻しをせず、今の会話へ内側の知らせを届ける。画面の道具（人だけ）
+    whenStopped: 'wake',
+    id: 'channels.retry', summary: D('retry', 'summary'), risk: 'write',
+    riskReason: 'Retries one failed bot turn. It either resends the human reply that directly caused the turn when nothing would be rewound, or leaves all posts and history in place and tells the current bot conversation to continue the work',
+    input: z.object({
+      channelId: channelId('retry'), postId: postId('retry'),
+      clientId: z.string().min(8).max(100).optional().describe(D('retry', 'clientId')),
+    }),
+    output: z.object({ action: z.enum(['resent', 'continued']), post: z.unknown().optional(), sessionId: z.string().optional(), channelId: z.string().optional(), threadId: z.string().nullable().optional() }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, args) => {
+      if (ctx.principal?.by !== 'human' || !ctx.retryTurn) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
+      try {
+        return await run(ctx, () => ctx.retryTurn(args));
+      } catch (e) {
+        if (e?.code === 'SESSION_RUNNING') throw new OpError('SESSION_RUNNING', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'a bot is still working in this thread' }));
+        throw e;
+      }
+    },
+  }),
+  defineOp({
     // スレッドをある投稿のところで分ける（「ここから分岐」）。根からその投稿までを写した新しいスレッドができ、
     // スレッドの bot の会話もその手前で分ける。写した投稿は bot を起こさない。画面の道具（人だけ）
     whenStopped: 'wake',

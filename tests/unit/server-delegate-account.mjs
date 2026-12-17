@@ -21,6 +21,8 @@ const prompt = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args }
 const ORG = '33333333-1111-4000-8000-00000000000c';
 // claude.ai のログインが無い登録（表示名にメールアドレスを含む）
 const NO_TOKEN = 'acct-aaaaaaaaaaaa';
+// ログインが切れた印（pleiad-usage-expired.json）の付いた登録
+const EXPIRED = 'acct-bbbbbbbbbbbb';
 
 export default async function (t) {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-delegate-account-'));
@@ -28,6 +30,8 @@ export default async function (t) {
   await fs.mkdir(cliDir, { recursive: true });
   await fs.writeFile(path.join(cliDir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: ORG, emailAddress: 'logged-in@example.com' } }));
   await seedClaudeAccount(scratch, 'no-token@example.com', { id: NO_TOKEN, login: false });
+  await seedClaudeAccount(scratch, '切れた private', { id: EXPIRED });
+  await fs.writeFile(path.join(scratch, 'claude-usage', EXPIRED, 'pleiad-usage-expired.json'), JSON.stringify({ at: '2026-12-17T00:00:00.000Z', reason: 'no-login' }) + '\n');
   const work = await seedClaudeAccount(scratch, '仕事用 work@example.com');
   const fake = await installFakeClaude(path.join(scratch, 'cli'));
   const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake,claude', FAKE_ACCOUNTS: 'off', ...fake.env, FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, PLEIAD_FAKE_OWN_DIR_LOGIN: 'file', CLAUDE_CONFIG_DIR: cliDir } });
@@ -73,6 +77,7 @@ export default async function (t) {
     const accounts = JSON.parse(usageText).backends[0].accounts ?? [];
     t.ok('pleiad_usage の Claude の各アカウントに account の名前（login・登録した id）', ['login', work, NO_TOKEN].every(a => accounts.some(x => x.account === a)), JSON.stringify(accounts.map(a => a.account)));
     t.ok('ログインの無いアカウントは runnable: false', accounts.find(x => x.account === NO_TOKEN)?.runnable === false && accounts.find(x => x.account === work)?.runnable === undefined);
+    t.ok('ログイン切れの印の付いたアカウントも runnable: false（振り分けで選ばない）', accounts.find(x => x.account === EXPIRED)?.runnable === false, JSON.stringify(accounts));
     t.ok('pleiad_usage に資格情報・メールアドレスを出さない', !/sk-ant|fake-access|work@example|no-token@example|logged-in@example|hasToken/.test(usageText), usageText.slice(0, 300));
 
     // ---- 断る。断ったら何も作らない
@@ -81,6 +86,14 @@ export default async function (t) {
     t.ok('登録に無い名前は account_unknown で断り、選べる名前を添える', String(unknown.error ?? '').includes('account_unknown') && unknown.error.includes(work) && unknown.error.includes('login') && !unknown.error.includes(NO_TOKEN), unknown.error);
     const noToken = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'claude', account: NO_TOKEN, task: 'hello' });
     t.ok('ログインの無いアカウントは account_no_token で断る', String(noToken.error ?? '').includes('account_no_token'), noToken.error);
+    const expired = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'claude', account: EXPIRED, task: 'hello' });
+    t.ok('ログイン切れの印の付いたアカウントは account_login_expired で断り、設定のどこからログインし直せるかを書く',
+      String(expired.error ?? '').includes('account_login_expired') && /設定 › エージェント設定|Settings › Agent settings/.test(expired.error ?? ''), expired.error);
+    // bot の接続先にもログイン切れのアカウントは選べない（登録済みでも使えない）
+    await c.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    const checkBot = await c.cmd('invoke', { op: 'bots.create', args: { name: 'ExpiredCheck', backend: 'claude' } });
+    const botExpired = await c.cmd('invoke', { op: 'bots.setAccount', args: { botId: checkBot.id, account: EXPIRED } }).then(() => null, e => e);
+    t.ok('bot の接続先にログイン切れのアカウントは選べない', Boolean(botExpired) && /not ready/.test(botExpired.message ?? ''), String(botExpired?.message));
     const noBackend = await call(parent, 'pleiad_delegate', { kind: 'mechanical', account: work, task: 'hello' });
     t.ok('backend なしの account は断る（自動の振り分けは今どおり）', Boolean(noBackend.error) && noBackend.error.includes('backend'), noBackend.error);
     const otherBackend = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', account: work, task: 'hello' });
@@ -104,6 +117,8 @@ export default async function (t) {
     t.ok('pleiad_task_send でも登録に無い名前は断る', String(badSend.error ?? '').includes('account_unknown'), badSend.error);
     const noTokenSend = await call(parent, 'pleiad_task_send', { taskId: made.taskId, account: NO_TOKEN, message: 'again' });
     t.ok('ログインの無いアカウントは message と一緒でも断る', String(noTokenSend.error ?? '').includes('account_no_token'), noTokenSend.error);
+    const expiredSend = await call(parent, 'pleiad_task_send', { taskId: made.taskId, account: EXPIRED, message: 'again' });
+    t.ok('ログイン切れのアカウントは message と一緒でも account_login_expired で断る', String(expiredSend.error ?? '').includes('account_login_expired'), expiredSend.error);
     t.ok('断ったらタスク・子の会話・変更の記録を変えない', (await snapshot()) === kept);
 
     // ---- pleiad_task_send でアカウントを替える（次のターンから）

@@ -407,6 +407,8 @@
     "modelUnknown": "model_unknown: モデル {{model}} は {{backend}} の今の一覧にありません（選べるもの: {{models}}）。model を直すか省いて、頼み直してください",
     "accountUnknown": "account_unknown: 接続先 {{account}} は登録にありません（選べるもの: {{accounts}}。pleiad_usage の account の値）。何も変えていません",
     "accountNoToken": "account_no_token: 接続先 {{account}} にはログインの情報が無く、子を走らせられません（選べるもの: {{accounts}}）。何も変えていません",
+    "accountLoginExpired": "account_login_expired: 接続先 {{account}} はログインが切れているため、子を走らせられません（選べるもの: {{accounts}}）。設定 › エージェント設定の接続先でログインし直してください。何も変えていません",
+    "loginExpired": "接続先「{{name}}」のログインが切れているため、子を続けられませんでした。設定 › エージェント設定の接続先でログインし直してください。",
     "accountNotInTiers": "account_not_in_tiers: {{agent}} の接続先が委譲の候補に含まれていません。account を省略した場合に使用できる接続先は、委譲の設定の候補に限られます。何も変更していません",
     "accountNotInTiersRoutingOff": "account_not_in_tiers: {{agent}} の接続先が委譲の候補に含まれていません。account を省略した場合に使用できる接続先は、委譲の設定の候補に限られます。何も変更していません",
     "cwdNotDirectory": "cwd はディレクトリを指定してください",
@@ -2197,7 +2199,7 @@
       "markRead": {"summary": "チャンネルの投稿一覧か、指定したスレッドを既読にする（進める向きだけ）。", "channelId": "チャンネルの id。", "threadId": "読んだスレッド（根の投稿の id）。省くと投稿一覧を既読にする。", "at": "ここまで読んだ時刻（ミリ秒。省くと今）。"},
       "threads": {"summary": "チャンネルごとの最近のスレッド（題・最後の動き・返信の数・未読・状態・作業中の bot）を返す。DM とアーカイブは含めない。", "channelId": "このチャンネルだけにする。", "perChannel": "チャンネルごとの件数（既定 5）。", "everyRoot": "channelId と一緒に使う。返信や状態の無い根の投稿も含める（ボードの表示用）。", "includeArchived": "false でアーカイブしたスレッドを除く（既定の true は含める）。件数で切る前に除くので、perChannel 件まで未アーカイブのスレッドが入り、totals も除いた後の数になる。", "offset": "チャンネルごとに読み飛ばす件数。", "rootIds": "指定した親の投稿だけを返す。", "homeOnly": "一時チャットだけを返す。"},
       "schedulePost": {"summary": "スレッドへの返信、またはチャンネルの流れへの投稿を日時を指定して送る（時刻が来たら人の投稿として 1 回だけ投稿する）。人が決める操作で、AI には作らせない。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。省くとチャンネルの流れへの新しい投稿。", "text": "本文。", "at": "送る時刻（ミリ秒か ISO の文字）。", "clientId": "この予定の id（入力欄が作る。同じ id は 1 件）。", "attachments": "付けるファイル。", "to": "宛先の bot の id（本文に @ が無いとき受ける bot）。", "answerTo": "同じスレッドの返信先の投稿 id（人の投稿だけ）。bot には元の投稿の書き出しを引用して届ける。", "confirm": "スレッド {{thread}} に {{at}} に返信を送ります: {{text}}", "confirmFeed": "チャンネル {{channel}} に {{at}} に投稿します: {{text}}"},
-      "pending": {"summary": "スレッドで bot へ届く前のあなたの投稿（送信待ち）。画面の道具。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。"}, "withdrawPending": {"summary": "送信待ちのあなたの投稿を取り下げる。どの bot にもまだ届け始めていないときだけ。人だけ。", "channelId": "チャンネルの id。", "postId": "取り下げる投稿の id。"}, "resend": {"summary": "スレッドのあなたの投稿を送り直す（編集して再送信・再送信）。その投稿と後ろを取り下げ、スレッドの bot の会話をその手前まで巻き戻してから、新しい本文を書く。人だけ。", "channelId": "チャンネルの id。", "postId": "送り直すあなたの投稿（返信）の id。", "text": "新しい本文。", "attachments": "添付。", "stopRunning": "作業中の bot を止めて送り直す。", "clientId": "送り直しの id（同じ id では二重に投稿しない）。"}, "branchThread": {"summary": "スレッドをある投稿のところで分ける（ここから分岐）。根からその投稿までを写した新しいスレッドを作り、スレッドの bot の会話もその手前で分ける。写した投稿は bot を起こさない。人だけ。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。", "atPostId": "分ける投稿の id（この投稿まで写す）。"}, "deliveries": {"summary": "投稿を運んだ、スレッドの各 bot の会話の発言を、包みを分ける前の生の本文で返す（エージェントに渡した原文）。人だけ。", "channelId": "チャンネルの id。", "postId": "投稿の id。"},
+      "pending": {"summary": "スレッドで bot へ届く前のあなたの投稿（送信待ち）。画面の道具。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。"}, "withdrawPending": {"summary": "送信待ちのあなたの投稿を取り下げる。どの bot にもまだ届け始めていないときだけ。人だけ。", "channelId": "チャンネルの id。", "postId": "取り下げる投稿の id。"}, "resend": {"summary": "スレッドのあなたの投稿を送り直す（編集して再送信・再送信）。その投稿と後ろを取り下げ、スレッドの bot の会話をその手前まで巻き戻してから、新しい本文を書く。人だけ。", "channelId": "チャンネルの id。", "postId": "送り直すあなたの投稿（返信）の id。", "text": "新しい本文。", "attachments": "添付。", "stopRunning": "作業中の bot を止めて送り直す。", "clientId": "送り直しの id（同じ id では二重に投稿しない）。"}, "retry": {"summary": "失敗した bot の 1 ターンをやり直す。そのターンがあなたのスレッド返信へ直接の返事で、間に完了した bot の投稿が無いときだけ送り直しを使い、それ以外は投稿も会話も取り下げず・巻き戻さずに、今の会話へ作業の続きを促す。人だけ。", "channelId": "チャンネルの id。", "postId": "失敗した bot のターンの投稿の id。", "clientId": "やり直しの id（同じ id では二重に投稿しない）。"}, "branchThread": {"summary": "スレッドをある投稿のところで分ける（ここから分岐）。根からその投稿までを写した新しいスレッドを作り、スレッドの bot の会話もその手前で分ける。写した投稿は bot を起こさない。人だけ。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。", "atPostId": "分ける投稿の id（この投稿まで写す）。"}, "deliveries": {"summary": "投稿を運んだ、スレッドの各 bot の会話の発言を、包みを分ける前の生の本文で返す（エージェントに渡した原文）。人だけ。", "channelId": "チャンネルの id。", "postId": "投稿の id。"},
       "setThreadTitle": {"summary": "スレッドの題を付ける（根の投稿は変えない）。空にすると根の投稿の最初の行に戻る。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。", "title": "題（120 字まで。空で外す）。"},
       "setThreadPlace": {"summary": "bot スレッドの入力欄で選んだ作業フォルダーと「子にも許可」のホストを、そのスレッド・その bot について保存する。フォルダーは bot の触れてよいフォルダーの中だけ。bot の会話がまだ無くても保存できる。人だけ。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。", "botId": "bot の id。", "cwd": "作業フォルダー（絶対パス。null で選びを外す）。", "childHosts": "会話が子を任せてよいホストの id（空の一覧は「どこにも任せない」、null で選びを外す）。"},
       "setThreadStatus": {"summary": "スレッドの状態を変える。チャンネルではワークスペースのスレッドの状態（アーカイブを含む）、一時チャットでは会話と同じ状態のグループを使う。空にすると外す。", "channelId": "チャンネルの id。", "threadId": "スレッド（根の投稿）の id。", "status": "状態の名前（60 字まで。空で外す）。チャンネルで無い名前を渡すと、その状態を作る。", "statusId": "状態の id（チャンネルだけ）。none で状態なし、archive でアーカイブ。"},
@@ -2581,14 +2583,19 @@
     "childHostsFailed": "{{bot}} の「子にも許可」を設定できなかったため、応答を始めませんでした: {{error}}",
     "turn": {
       "failed": "失敗しました: {{error}}",
+      "loginExpired": "接続先「{{name}}」のログインが切れているため、応答できませんでした。設定 › エージェント設定の接続先でログインし直してください。",
       "limitFailed": "使用量の上限で断られました。解除の目安: {{time}}",
       "limitFailedNoTime": "使用量の上限で断られました。",
       "switched": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
+      "switchedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。",
       "withAccount": "{{name}}（{{account}}）",
       "defaultAccount": "既定",
       "unknownAccount": "不明なアカウント",
-      "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました"
+      "loginAccount": "ログイン中のアカウント",
+      "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました",
+      "switchedLineAuth": "接続先「{{name}}」のログインが切れたため {{from}} から {{to}} に切り替えました"
     },
+    "retryContinue": "前のターンは {{error}} で失敗しました。そのターンでしていた作業を、今の会話の続きから進めてください。失敗したターンの投稿や会話は、取り下げも巻き戻しもされていません。",
     "call": { "ended": "通話が終わりました · {{minutes}} 分", "endedNotKept": "通話が終わりました · {{minutes}} 分 · 組織の決まりでページには残さない" }
   },
   "callPages": {

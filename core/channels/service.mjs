@@ -107,6 +107,10 @@ const runOfNotice = (run) => (typeof run?.backend === 'string' && run.backend
   ? { backend: run.backend, ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}), ...(typeof run.account === 'string' && run.account ? { account: run.account } : {}),
       ...(run.account && typeof run.accountLabel === 'string' && run.accountLabel ? { accountLabel: run.accountLabel } : {}) }
   : null);
+/** ログイン切れの接続先（機械が読める記録）。{ backend, account（id。'' はログイン中のアカウント）, name（表示名） } */
+const loginExpiredOf = (v) => (typeof v?.backend === 'string' && v.backend
+  ? { backend: v.backend, ...(typeof v.account === 'string' ? { account: v.account } : {}), ...(typeof v.name === 'string' && v.name ? { name: v.name } : {}) }
+  : null);
 /** 通話が終わった知らせ（core/call/records.mjs）。通話の id・始まりと終わり（ms）・ページに残すか（keep。組織が止めると false） */
 const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.length <= 120
   && Number.isFinite(n.startedAt) && Number.isFinite(n.endedAt) && n.endedAt >= n.startedAt && typeof n.keep === 'boolean'
@@ -115,9 +119,16 @@ function noticeOf(notice) {
   if (notice?.kind === 'callStarted' || notice?.startId) return Notice.safeParse(notice).data ?? null;
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   if (notice?.kind === 'callEnded') return callEndedOf(notice);
+  // ログイン切れで失敗した知らせ（bot の失敗の投稿）。切れた接続先の id と表示名を持つ
+  if (notice?.kind === 'loginExpired') {
+    const expired = loginExpiredOf(notice.loginExpired);
+    return expired ? { kind: 'loginExpired', ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), loginExpired: expired } : null;
+  }
   const from = runOfNotice(notice?.from), to = runOfNotice(notice?.to);
+  const expired = notice?.reason === 'login_expired' ? loginExpiredOf(notice.loginExpired) : null;
   return NOTICE_KINDS.includes(notice?.kind) && from && to
-    ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to } : null;
+    ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to,
+        ...(expired ? { reason: 'login_expired', loginExpired: expired } : {}) } : null;
 }
 /** 作業中の投稿の更新を全接続へ配る間隔（ms。リモートの端末の通信量のため） */
 export const WORKING_EDIT_INTERVAL_MS = 1000;
@@ -1140,7 +1151,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       // 書いた人の証の札（人の投稿だけ。投稿には残さず、起きる bot のターンの払い手に結び付ける）
       const extra = { ...(Array.isArray(hold) ? { hold: [...hold], checked: true } : {}), ...(origin ? { origin: clone(origin) } : {}), ...(bySession ? { bySession } : {}),
         ...(author.kind === 'human' && typeof actorProofRef === 'string' && actorProofRef ? { actorProofRef } : {}) };
-      if (!direct) await Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
+      if (!direct) {
+        const after = () => Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
+        // 人が投稿したときは、起こすかどうかの判断（@ の解決・使用量の読み直し・起動）が遅くても、保存したらすぐ応答を返す。
+        // bot の投稿は、ターンの終わりに返事の @ を重ねないための記録（explicit / explicitMentions）を posted で付けるので、これまでどおり待つ。
+        if (author.kind === 'human') { void after(); return saved; }
+        await after();
+      }
       return saved;
     },
 
@@ -1180,7 +1197,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return { root: clone(root), idMap };
     },
 
-    async edit({ channelId, postId, text, state, presents, attachments, mentions, taint, failedWithBody, failure, actorWorkspaceId }, _author) {
+    async edit({ channelId, postId, text, state, presents, attachments, mentions, taint, failedWithBody, failure, notice, actorWorkspaceId }, _author) {
       const post = await needPost(channelId, postId);
       if (post.deletedAt) throw new ChannelError('POST_NOT_FOUND', { id: String(postId) });
       const op = { op: 'edit', id: postId, at: now() };
@@ -1199,6 +1216,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (attachments !== undefined) op.attachments = normalizeAttachments(attachments);
       if (failedWithBody === true && post.turn) op.failedWithBody = true;
       if (typeof failure === 'string' && post.turn) op.failure = failure.slice(0, FAILURE_MAX);
+      // ログイン切れの失敗の記録（機械が読める種類と切れた接続先）。形が合わなければ付けない
+      if (notice !== undefined) { const n = noticeOf(notice); if (n) op.notice = n; }
       const saved = await store.append(channelId, op);
       emitEdit(channelId, saved, saved.threadId === null ? autoTitle(saved, await bots()) : undefined);
       return saved;

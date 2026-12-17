@@ -208,15 +208,17 @@ export function createChatDelivery(ports) {
    * パスの無い絵（画像・Mermaid の図）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って
    * 普段の画像の添付と同じ経路で送る（1 つの絵に 1 枚）。作れない・送れない絵は付けず、文だけを送る。
    * attached はコメントの id → 添付の画像の番号（発言の画像の添付の中での 1 からの番号）
+   * pictures は送れた絵のファイルの鍵（送った後に、その絵の書き込みだけを消すため。web/ui/preview/ink.ts の inkClearSent）
    */
   async function pictureAttachments({ target, notes, ordered, ink, agentLang }) {
     const annotate = ports.annotatePictures ?? annotatePictures;
     const pictures = await annotate({ scope: target, notes, ink, locale: agentLang });
-    if (!pictures?.length) return { ordered, attached: null };
+    if (!pictures?.length) return { ordered, attached: null, pictures: [] };
     const operations = ports.conversationRequests?.attachments;
-    if (!operations) return { ordered, attached: null };
+    if (!operations) return { ordered, attached: null, pictures: [] };
     const extra = [];
     const attached = new Map();
+    const sent = [];
     let images = ordered.filter(a => a.kind === 'image').length;
     for (const pic of pictures) {
       try {
@@ -229,13 +231,14 @@ export function createChatDelivery(ports) {
         const r = await sendAttachment({ operations, file, sessionId: target, hostId: null });
         if (!r?.path) continue;
         extra.push({ name: pic.name, path: r.path, kind: r.kind ?? 'image', mime: 'image/png', from: 'device', size: file.size, width: pic.width, height: pic.height });
+        sent.push(pic.id);
         images += 1;
         for (const id of pic.commentIds ?? []) attached.set(id, images);
       } catch {
         // 送れなかった絵は付けずに文だけを送る
       }
     }
-    return { ordered: extra.length ? [...ordered, ...extra] : ordered, attached: attached.size ? attached : null };
+    return { ordered: extra.length ? [...ordered, ...extra] : ordered, attached: attached.size ? attached : null, pictures: sent };
   }
 
   /**
@@ -305,6 +308,8 @@ export function createChatDelivery(ports) {
         const prepared = await pictureAttachments({ target, notes, ordered, ink: sentPreview.sent?.ink ?? null, agentLang });
         sendOrdered = prepared.ordered;
         attachedImages = prepared.attached;
+        // 送れた絵の書き込みだけを送信後に消す（送っていないファイルの書き込みは下書きのまま残す）
+        if (prepared.pictures?.length) sentPreview.sent.pictures = new Set(prepared.pictures);
       } catch {
         // PNG にできなくても今の文だけで送る
       }

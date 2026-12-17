@@ -1804,6 +1804,21 @@
       "input": "873b7aa6d019"
     },
     {
+      "id": "channels.retry",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "6465d3484b1c"
+    },
+    {
       "id": "channels.schedulePost",
       "risk": "guarded",
       "riskOf": false,

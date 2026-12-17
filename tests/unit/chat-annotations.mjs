@@ -417,6 +417,20 @@ export default async function (t) {
       t.ok("送ったコメントと書き込みは消し、入力欄を空にする",
         h.cleared.length === 1 && h.cleared[0].scope === "chat" && h.cleared[0].snapshot.ids.has("p") && h.cleared[0].snapshot.ink === inkMap && h.prompt.value === "",
         JSON.stringify({ cleared: h.cleared.length, prompt: h.prompt.value }));
+      t.ok("消す書き込みは添付の PNG にした絵の分だけ（pictures に添付けた絵の鍵が入る）",
+        h.cleared[0].snapshot.pictures instanceof Set && h.cleared[0].snapshot.pictures.size === 1 && h.cleared[0].snapshot.pictures.has(IMG_FILE),
+        JSON.stringify([...(h.cleared[0].snapshot.pictures ?? [])]));
+    }
+
+    // ---- パスのある画像に描いた書き込みは送る文にも添付にも入らないので、送っても消さない（pictures が空）
+    {
+      const inkMap = new Map([[`chat|D:/work/figure.png|render`, [inkRect]]]);
+      const h = makeDelivery({ comments: [area], ink: inkMap });
+      await h.submit();
+      t.ok("パスのある画像の書き込みは送っても消す対象にしない（pictures が無い）",
+        h.sent.length === 1 && h.annotateCalls.length === 0 && h.cleared.length === 1
+          && h.cleared[0].snapshot.ink === inkMap && !(h.cleared[0].snapshot.pictures?.size),
+        JSON.stringify({ sent: h.sent.length, annotate: h.annotateCalls.length, pictures: [...(h.cleared[0]?.snapshot.pictures ?? [])] }));
     }
 
     // ---- パスのあるものには付かない

@@ -14,6 +14,8 @@ export default async function previewWindowBridge({ browser, check }) {
   const work = path.join(scratch, 'work');
   await fs.mkdir(work, { recursive: true });
   await fs.writeFile(path.join(work, 'note.md'), '# メモ\n\n本文\n');
+  // パスのある画像（書き込みは送る文に添えないので、送っても下書きのまま残る）
+  await fs.writeFile(path.join(work, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAFklEQVR4nGP8z8Dwn4GBgYmBgYGBAQAqBAIB5f0z1wAAAABJRU5ErkJggg==', 'base64'));
   const now = Date.now();
   writeSessions(dataDir, {
     s1: { backend: 'fake', title: 'One', cwd: work, createdAt: now, lastModified: now },
@@ -214,11 +216,57 @@ export default async function previewWindowBridge({ browser, check }) {
       await waitDisabled(one, true) && await waitDisabled(two, false));
     await main.locator('.row[data-session="s1"]').click();
     check('switching back enables the comment tool again', await waitDisabled(one, false));
+    // ---- パスのある画像に描いた書き込みは、送っても消さない（送る文にも添付にも入らないので、送ったら消すのは送った分だけ） ----
+    await page.evaluate(u => globalThis.__handlers.addTab({ tab: { id: 'img', kind: 'frame', url: u, title: 'shot.png', sessionId: 's1' }, state: null, index: null, activate: true }),
+      `${origin}/_pleiad/s/s1/file?path=shot.png`);
+    const image = await frameOf('shot.png');
+    await image.locator('.pv-stage').waitFor({ timeout: 8000 });
+    await image.locator('img.pv-img').waitFor({ timeout: 8000 });
+    await image.locator('.pv-tools button[aria-label="えんぴつ"]').click();
+    const stageBox = await image.locator('.pv-stage').boundingBox();
+    const cx = stageBox.x + stageBox.width / 2, cy = stageBox.y + stageBox.height / 2;
+    await page.mouse.move(cx - 20, cy - 10); await page.mouse.down();
+    await page.mouse.move(cx + 20, cy + 10, { steps: 4 }); await page.mouse.up();
+    await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1);
+    check('drawing on an image in the window enables the eye toggle',
+      !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みを隠す');
     await main.locator('#prompt').fill('見て');
     await main.locator('#send').click();
     await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
     await one.waitForFunction(() => !document.querySelector('.pv-clist-btn .n')?.textContent);
     check('sending from the main screen clears the comments in both the tray and the window', true);
+    check('sending keeps the ink drawn on a file with a path and the eye toggle still works',
+      await image.evaluate(() => document.querySelectorAll('.pv-ink .it').length) === 1
+      && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みを隠す');
+    await image.locator('.pv-vis').click();
+    check('the eye toggle hides the kept ink', await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off'))
+      && await image.locator('.pv-vis').getAttribute('aria-pressed') === 'true');
+    await image.locator('.pv-vis').click();   // 書き込みを表示に戻す
+    // ---- 狭い幅（スマホの幅）: 書き込みがあるときは目を頭に残し、はみ出さない。無いときは目を出さず、⋮ にも押せない行を出さない ----
+    const headFit = frame => frame.evaluate(() => {
+      const head = document.querySelector('.pv-head'), vis = document.querySelector('.pv-vis');
+      return { fold: head?.dataset.fold, marks: head?.dataset.marks, fit: head.scrollWidth <= head.clientWidth + 1,
+        vis: vis ? getComputedStyle(vis).display : null, title: vis?.getAttribute('title') ?? null };
+    });
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 844 });
+      await image.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
+      const fit = await headFit(image);
+      check(`at ${width}px with ink the eye stays in the head and the head does not overflow`,
+        fit.fold === '3' && fit.marks === '1' && fit.fit && fit.vis !== 'none' && fit.title === '書き込みを隠す', JSON.stringify(fit));
+      await image.locator('.pv-vis').click();
+      check(`at ${width}px the eye in the head hides the ink`,
+        await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off')));
+      await image.locator('.pv-vis').click();
+    }
+    await page.locator('.pw-tab[data-id="s-one"]').click();
+    await one.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
+    const fitNone = await headFit(one);
+    check('at 390px without ink the eye is hidden in the head', fitNone.fold === '3' && !fitNone.marks && fitNone.vis === 'none', JSON.stringify(fitNone));
+    await one.locator('.pv-more').click();
+    const menuRows = await one.locator('[role="menuitem"]').allTextContents();
+    check('the more menu has no disabled ink row when there is nothing to hide', !menuRows.some(text => text.includes('書き込み')), JSON.stringify(menuRows));
+    await one.locator('.pv-more').click();
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {

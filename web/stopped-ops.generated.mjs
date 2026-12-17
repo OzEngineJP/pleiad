@@ -97,6 +97,7 @@ export const STOPPED_OPS = {
   'channels.react': 'wake',
   'channels.read': 'read',
   'channels.resend': 'wake',
+  'channels.retry': 'wake',
   'channels.schedulePost': 'wake',
   'channels.search': 'unavailable',
   'channels.setThreadPlace': 'wake',

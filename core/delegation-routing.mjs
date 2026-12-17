@@ -582,6 +582,8 @@ export function checkCandidate(candidate, { usage, settings, now, blocked = () =
     const row = Array.isArray(entry?.accounts) ? entry.accounts.find(a => a.account === account) : entry;
     const checkedAt = row && Object.hasOwn(row, 'checkedAt') ? row.checkedAt : entry?.checkedAt;
     const accountLabel = row?.label ?? null;
+    // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない（上限で断られた記録とは違い、後回しにもせず候補から外す）
+    if (row?.loginExpired) return { ok: false, reason: 'login_expired', account, accountLabel, checkedAt };
     const windows = isFree(entry, parsed.model) ? [] : windowsFor(parsed.backend, modelForUsage, row ? row.windows : entry?.windows);
     const briefWindows = windows.map(w => brief(w, usedNow(w, now)));
     if (entry?.available === false || (parsed.account && Array.isArray(entry?.accounts) && !row) || row?.runnable === false)
@@ -647,6 +649,8 @@ export const endpointSlot = id => `endpoint:${id}`;
 
 /** 登録したアカウントの 1 行を見る（checkCandidate・pickAccount）。行ごとの取得時刻が古ければ、枠より先にそれで後回しにする */
 function assessRow(backend, model, row, { modelForUsage, checkedAt, policy, settings, now, blocked, free = false }) {
+  // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない
+  if (row.loginExpired) return { ok: false, reason: 'login_expired', checkedAt };
   if (!row.runnable) return { ok: false, reason: 'unavailable', detail: 'no_token', checkedAt };
   const rowAt = Object.hasOwn(row, 'checkedAt') ? row.checkedAt : checkedAt;
   const windows = free ? [] : windowsFor(backend, modelForUsage, row.windows);
@@ -675,6 +679,8 @@ export function pickAccount({ backend, model = null, accounts, usage, settings, 
   const entry = usage?.[backend];
   if (!entry?.available || !Array.isArray(entry.accounts)) return list[0];
   const policy = { now, avoidPercent: settings.avoidPercent, paceLimit: settings.paceLimit };
+  // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない（どれも使えなくても、そちらへは落とさない）
+  const expired = account => Boolean(entry.accounts.find(a => a.account === account)?.loginExpired);
   const rows = list.map((account, i) => {
     const row = entry.accounts.find(a => a.account === account);
     const rowModel = model ?? entry.defaultModels?.[account] ?? null;
@@ -686,7 +692,7 @@ export function pickAccount({ backend, model = null, accounts, usage, settings, 
     if (a.check.held) return a.i - b.i;   // 全部に記録があれば元の順の先頭
     return Number(Boolean(a.check.deferred)) - Number(Boolean(b.check.deferred)) || pressure(a.check, b.check, now) || a.i - b.i;
   });
-  return rows[0]?.account ?? list[0];
+  return rows[0]?.account ?? list.find(account => !expired(account)) ?? null;
 }
 
 /** 振り分けの記録（pleiad_delegate の返り値の routing。タスクと子会話のメタデータにも同じ形で残す） */

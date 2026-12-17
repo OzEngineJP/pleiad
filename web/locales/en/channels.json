@@ -6,8 +6,11 @@
     "withAccount": "{{name}} ({{account}})",
     "defaultAccount": "Default",
     "unknownAccount": "Unknown account",
+    "loginAccount": "Signed-in account",
     "limitSwitched": "Switched from {{from}} to {{to}} because of the usage limit",
-    "limitStopped": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}."
+    "limitStopped": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
+    "limitSwitchedAuth": "Switched from {{from}} to {{to}} because the login for connection \"{{name}}\" expired",
+    "limitStoppedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}."
   },
   "nextActions": {
     "action": "Ask {{name}} to {{action}}",
