@@ -5,7 +5,7 @@ import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { withCsp } from '../../render.mjs';
 import { Dialog } from '../components/Dialog';
 import type { ChatRef } from '../preview/comments';
-import { Preview, type PreviewFile, type PreviewHandle, type PreviewHost } from '../preview/Preview';
+import { Preview, usePhone, type PreviewFile, type PreviewHandle, type PreviewHost } from '../preview/Preview';
 import type { Tool } from '../preview/Head';
 import { VisualizationFrame } from './VisualizationFrame';
 
@@ -60,6 +60,8 @@ const KINDS = { md: 'md', code: 'code', mermaid: 'mermaid', html: 'html', visual
 export function ImageLightbox({ src = '', caption, path, origin, scope, comments, id, chatRef, item, initialTool, onClose, openPreview, download, reveal, openDefault, defaultAppAllowed }: ImageLightboxProps) {
   const [canOpenDefault, setCanOpenDefault] = useState(false);
   const [max, setMax] = useState(false);
+  // スマホではモーダルをいつも全画面で開く（最大化の切り替えは出さない）
+  const phone = usePhone();
   const handle = useRef<PreviewHandle>(null);
   useEffect(() => {
     if (!path || !openDefault) return;
@@ -82,11 +84,11 @@ export function ImageLightbox({ src = '', caption, path, origin, scope, comments
         : <ChatHtml text={item.kind === 'html' ? item.text : ''} title={name} onReady={onReady} />,
     } : {}),
   }), [download, reveal, openDefault, canOpenDefault, item, name]);
-  return <Dialog label={caption || name} opener={origin} onClose={onClose} className={`pv-modal${max ? ' is-max' : ''}`}
+  return <Dialog label={caption || name} opener={origin} onClose={onClose} className={`pv-modal${max || phone ? ' is-max' : ''}`}
     escape={() => !handle.current?.escape()}>
     <Preview file={file} where="modal" scope={scope} comments={comments} initialTool={initialTool} host={host} handle={handle} win={{
       toPanel:path ? () => { onClose(); openPreview(); } : undefined,
-      max:{ on:max, toggle:() => setMax(value => !value) },
+      max:phone ? undefined : { on:max, toggle:() => setMax(value => !value) },
       close:onClose,
     }} />
   </Dialog>;
