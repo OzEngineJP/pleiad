@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInThisContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { makeRoot, startRig } from '../lib/child-modal-rig.mjs';
+import { makeRoot, startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 
 async function checkChatSelection(rig) {
   const prompt = 'Selected conversation';
@@ -157,11 +157,20 @@ async function checkNavigation(rig) {
   await invoke('channels.post', { channelId: bot.dmChannelId, text: 'fail' });
   const retry = page.locator('#chFeed .post-retry');
   await retry.waitFor();
+  const beforeRetry = await invoke('channels.read', { channelId: bot.dmChannelId });
+  const failedPost = beforeRetry.posts.find(post => post.state === 'failed' && post.turn?.botId === bot.id);
+  assert.ok(failedPost, 'the fake failure is shown before retrying');
   await retry.click();
-  const failedPosts = page.locator('#chFeed .post-state.failed');
-  await failedPosts.nth(1).waitFor();
+  await waitUntil(async () => {
+    const history = (await rig.client.cmd('loadSession', { sessionId: failedPost.turn.sessionId })).messages;
+    return history.some(row => row.kind === 'contextNote' && row.tag === 'inner' && row.innerKind === 'wake'
+      && (row.body ?? '').includes('前のターンは') && (row.body ?? '').includes('続きから進めて'));
+  }, 'the retry continuation reaches the current conversation');
   const readback = await invoke('channels.read', { channelId: bot.dmChannelId });
-  assert.equal(readback.posts.filter(post => post.author.kind === 'human' && post.text === 'fail').length, 2);
+  assert.equal(readback.posts.filter(post => post.author.kind === 'human' && post.text === 'fail').length, 1);
+  const sameFailure = readback.posts.find(post => post.id === failedPost.id);
+  assert.ok(sameFailure && !sameFailure.deletedAt && !sameFailure.withdrawnAt, 'the failed post stays in the feed');
+  assert.equal(readback.posts.filter(post => post.state === 'failed').length, 1);
   await page.goBack();
   await page.waitForURL(url => url.hash === botHash);
   await page.locator('#botView').waitFor();
