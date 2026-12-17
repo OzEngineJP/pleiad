@@ -5,7 +5,7 @@
 ## main の全統合試験
 
 - main に入る変更はマージキュー（main 向けの merge_group）を通る。test.yml は merge_group でも全統合試験（全 OS・Node の単体試験、ブラウザーの試験の全件 3 台、ui、safe-storage、windows-installers）と集計を流し、test-summary が全部の成功を確かめる。落ちた PR はキューから外れて main に入らず、ほかの PR はそのまま進む。各試験の組の `--retry-failed 1` は今までどおり。
-- merge_group の全統合試験が落ちたとき（test-summary の失敗時）は、`merge-group-failure-comment` が仮ブランチ名（`gh-readonly-queue/main/pr-<番号>-<sha>`）の PR に、落ちた job・suite の名前と run の URL を 1 回だけコメントする（同じ run・同じ attempt では二度書かない）。前の PR が外れて後ろの PR の run が取り消されたときは test-summary が失敗しないので書かない。
+- merge_group の全統合試験が落ちたとき（test-summary の失敗時）は、`merge-group-failure-comment` が仮ブランチ名（`gh-readonly-queue/main/pr-<番号>-<sha>`）の PR に、落ちた job・suite の名前と run の URL を 1 回だけコメントする（同じ run・同じ attempt では二度書かない）。前の PR が外れて後ろの PR の run が取り消されたときは test-summary が失敗しないので書かない。同時に 2 本組むので後ろの PR の run が同じ壊れで先に失敗することがあるため、書く前に GraphQL でその PR がもうキューに居ない（`mergeQueueEntry` が null）こととマージされていないことを確かめる。キューに居る間は 5 秒おきに最大 60 秒確かめ直し、居るままなら書かない。
 - main に入った後の全統合試験の再実行はしない。merge_group の run の head_sha は、マージ方法 MERGE で main に入るマージコミットそのものなので、緑の印はその run で決まる。
 - 全統合試験 1 本で同時に使う実行機は最大 9 台（test 5 台、browser と ui・windows-installers の枠を順に渡す）。マージキューの同時に組む数（max_entries_to_build）を 2 にすると、全統合試験は最大 2 本まで並び、同時に使う実行機は最大 18 台になる。
 - 自動の先行版は `Evaluation release gate`（main への push・`*/15` の cron・手動で起動）が、merge queue で緑になった main の最新の版を選んで `Evaluation release` を起こす。最短の間隔は 30 分（変数 `PLEIAD_BETA_INTERVAL_MINUTES`、0 で間隔なし）。同じ版や走っている間は起こさず、待ちは job の中で sleep せずに次の判定に任せる。出荷物に変更があれば自動で起動する（止めるのは `PLEIAD_AUTO_BETA=off`）。

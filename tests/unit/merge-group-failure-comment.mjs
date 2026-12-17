@@ -1,10 +1,13 @@
 // merge queue で全統合試験が落ちたときの PR へのコメントの確かめ（scripts/comment-merge-group-failure.mjs、test.yml の merge-group-failure-comment）。
-// GitHub は呼ばない。API は偽物で、同じ run・同じ attempt で 1 回だけ書くこと、取り消された run や別の枝には書かないことを確かめる。
+// GitHub は呼ばない。API は偽物で、同じ run・同じ attempt で 1 回だけ書くこと、取り消された run や別の枝には書かないこと、
+// コメントの前に PR がもうキューに居ない（mergeQueueEntry が null）こととマージされていないことを確かめること（キューに居る・外れた・マージ済み）を確かめる。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   MAX_FAILED_JOBS,
+  MAX_QUEUE_WAIT_MS,
+  QUEUE_POLL_MS,
   failedSuitesFromLog,
   hasNotice,
   main,
@@ -12,6 +15,7 @@ import {
   notifyMergeGroupFailure,
   parsePrFromRef,
   renderComment,
+  waitUntilOutOfQueue,
 } from '../../scripts/comment-merge-group-failure.mjs';
 
 export const name = 'merge-group-failure-comment';
@@ -49,9 +53,15 @@ const defaultJobs = [
   { id: 14, name: 'test-summary', conclusion: 'failure' },
 ];
 
-function fakeApi({ run = defaultRun(), jobs = defaultJobs, logs = new Map([[11, failLog], [12, '']]), comments = [], fail = {} } = {}) {
+const OUT_OF_QUEUE = { merged: false, state: 'OPEN', mergeQueueEntry: null };
+const IN_QUEUE = { merged: false, state: 'OPEN', mergeQueueEntry: { state: 'QUEUED' } };
+const MERGED = { merged: true, state: 'MERGED', mergeQueueEntry: null };
+
+function fakeApi({ run = defaultRun(), jobs = defaultJobs, logs = new Map([[11, failLog], [12, '']]), comments = [], queue = [OUT_OF_QUEUE], fail = {} } = {}) {
   const calls = [];
   const posts = [];
+  const graphqlCalls = [];
+  const sleeps = [];
   const api = (apiPath) => {
     calls.push(apiPath);
     if (apiPath === `repos/${REPO}/actions/runs/${RUN_ID}`) {
@@ -82,12 +92,20 @@ function fakeApi({ run = defaultRun(), jobs = defaultJobs, logs = new Map([[11, 
     if (fail.post) throw new Error('post boom');
     posts.push({ apiPath, body });
   };
-  return { api, text, post, calls, posts };
+  // queue の最後の要素は、その後ずっと同じ状態として返す
+  const graphql = async (query, variables) => {
+    graphqlCalls.push({ query, variables });
+    if (fail.graphql) throw new Error('graphql boom');
+    const state = queue[Math.min(graphqlCalls.length - 1, queue.length - 1)];
+    if (state === null) return { repository: { pullRequest: null } };
+    return { repository: { pullRequest: { merged: state.merged, state: state.state, mergeQueueEntry: state.mergeQueueEntry } } };
+  };
+  return { api, text, post, graphql, calls, posts, graphqlCalls: graphqlCalls, sleeps };
 }
 
 const invoke = (fake, over = {}) => notifyMergeGroupFailure({
-  api: fake.api, text: fake.text, post: fake.post, repo: REPO, ref: REF, runId: RUN_ID, attempt: ATTEMPT, runUrl: RUN_URL,
-  needs: { 'test-summary': { result: 'failure' } }, log: () => {}, ...over,
+  api: fake.api, text: fake.text, post: fake.post, graphql: fake.graphql, repo: REPO, ref: REF, runId: RUN_ID, attempt: ATTEMPT, runUrl: RUN_URL,
+  needs: { 'test-summary': { result: 'failure' } }, log: () => {}, sleep: async (ms) => { fake.sleeps.push(ms); }, ...over,
 });
 
 export default async function (t) {
@@ -130,7 +148,7 @@ export default async function (t) {
   {
     const fake = fakeApi({ comments: [{ body: '別のコメント' }, { body: noticeMarker({ runId: RUN_ID, attempt: ATTEMPT }) }] });
     const result = await invoke(fake);
-    t.ok('同じ run・同じ attempt のコメントが既にあれば二度書かない', result.outcome === 'skipped' && result.reason === 'already-commented' && fake.posts.length === 0, JSON.stringify(result));
+    t.ok('同じ run・同じ attempt のコメントが既にあれば二度書かない（キュー・マージの問い合わせもしない）', result.outcome === 'skipped' && result.reason === 'already-commented' && fake.posts.length === 0 && fake.graphqlCalls.length === 0, JSON.stringify(result));
     const retry = fakeApi({ comments: [{ body: noticeMarker({ runId: RUN_ID, attempt: 1 }) }], run: defaultRun({ run_attempt: 2 }) });
     const again = await invoke(retry, { attempt: '2' });
     t.ok('再実行で attempt が変われば、その attempt の失敗は書ける', again.outcome === 'commented' && retry.posts.length === 1, JSON.stringify(again));
@@ -167,6 +185,51 @@ export default async function (t) {
     t.ok('run を読めなければ書かない（安全側）', r4.outcome === 'skipped' && r4.reason.startsWith('run-unreadable') && noRun.posts.length === 0, JSON.stringify(r4));
   }
 
+  // ---- コメントの前に、その PR がもうキューに居ないこと・まだマージされていないことを確かめる
+  {
+    t.ok('待ちは 5 秒おき・最大 60 秒（60 秒は 5 秒の倍数）', QUEUE_POLL_MS === 5000 && MAX_QUEUE_WAIT_MS === 60000 && MAX_QUEUE_WAIT_MS % QUEUE_POLL_MS === 0);
+
+    // キューに居る（前の PR の壊れで落ちた後ろの PR）: 60 秒確かめ直しても居るままなら書かない
+    const inQueue = fakeApi({ queue: [IN_QUEUE] });
+    const r1 = await invoke(inQueue);
+    t.ok('キューに居るままなら（数秒おきに最大 60 秒確かめ直して）コメントしない',
+      r1.outcome === 'skipped' && r1.reason === 'still-in-queue' && inQueue.posts.length === 0
+      && inQueue.sleeps.length === MAX_QUEUE_WAIT_MS / QUEUE_POLL_MS && inQueue.sleeps.every((ms) => ms === QUEUE_POLL_MS)
+      && inQueue.graphqlCalls.length === MAX_QUEUE_WAIT_MS / QUEUE_POLL_MS + 1
+      && inQueue.graphqlCalls.every((c) => c.variables?.owner === 'OzEngineJP' && c.variables?.name === 'pleiad' && c.variables?.number === 954)
+      && /mergeQueueEntry/.test(inQueue.graphqlCalls[0].query) && /merged/.test(inQueue.graphqlCalls[0].query), JSON.stringify([r1, inQueue.sleeps.length, inQueue.graphqlCalls.length]));
+
+    // 外れる処理が少し遅れて、途中でキューから外れる: 外れたのを見てからコメントする
+    const leaves = fakeApi({ queue: [IN_QUEUE, IN_QUEUE, OUT_OF_QUEUE] });
+    const r2 = await invoke(leaves);
+    t.ok('キューに居る間に外れたら、外れたのを確かめてからコメントする',
+      r2.outcome === 'commented' && leaves.posts.length === 1 && leaves.sleeps.join() === `${QUEUE_POLL_MS},${QUEUE_POLL_MS}` && leaves.graphqlCalls.length === 3, JSON.stringify([r2, leaves.sleeps]));
+
+    // マージ済み: コメントしない
+    const merged = fakeApi({ queue: [MERGED] });
+    const r3 = await invoke(merged);
+    t.ok('マージ済みの PR にはコメントしない', r3.outcome === 'skipped' && r3.reason === 'already-merged' && merged.posts.length === 0 && merged.sleeps.length === 0, JSON.stringify(r3));
+    const mergedEntry = fakeApi({ queue: [{ merged: true, state: 'MERGED', mergeQueueEntry: { state: 'MERGING' } }] });
+    const r3b = await invoke(mergedEntry);
+    t.ok('マージ済み（キューから外れる前の状態）でもコメントしない', r3b.outcome === 'skipped' && r3b.reason === 'already-merged' && mergedEntry.posts.length === 0, JSON.stringify(r3b));
+
+    // PR が無い・問い合わせが失敗: 安全側で書かない
+    const missing = fakeApi({ queue: [null] });
+    const r4 = await invoke(missing);
+    t.ok('PR が見つからなければコメントしない', r4.outcome === 'skipped' && r4.reason === 'pr-not-found' && missing.posts.length === 0, JSON.stringify(r4));
+    const bad = fakeApi({ fail: { graphql: true } });
+    const r5 = await invoke(bad);
+    t.ok('キュー・マージの問い合わせが失敗したらコメントしない（安全側）', r5.outcome === 'skipped' && r5.reason.startsWith('queue-unreadable') && bad.posts.length === 0, JSON.stringify(r5));
+
+    // waitUntilOutOfQueue を直接（待ちの上限の境界）
+    const sleeps = [];
+    const out = await waitUntilOutOfQueue({
+      graphql: async () => ({ repository: { pullRequest: { merged: false, state: 'OPEN', mergeQueueEntry: { state: 'QUEUED' } } } }),
+      repo: REPO, pr: 954, sleep: async (ms) => { sleeps.push(ms); }, pollMs: 1000, maxWaitMs: 3000, log: () => {},
+    });
+    t.ok('waitUntilOutOfQueue は maxWaitMs を超えて待たず、居るままなら ok:false（still-in-queue）', out.ok === false && out.reason === 'still-in-queue' && sleeps.join() === '1000,1000,1000', JSON.stringify([out, sleeps]));
+  }
+
   // ---- CLI（環境変数と要約）
   {
     const fake = fakeApi();
@@ -178,7 +241,7 @@ export default async function (t) {
         GITHUB_REPOSITORY: REPO, GITHUB_RUN_ID: RUN_ID, GITHUB_RUN_ATTEMPT: ATTEMPT,
         MERGE_GROUP_REF: REF, NEEDS_JSON: JSON.stringify({ 'test-summary': { result: 'failure' } }),
         GITHUB_SERVER_URL: 'https://github.com', GITHUB_STEP_SUMMARY: summary,
-      }, { api: fake.api, text: fake.text, post: fake.post, log: (s) => logs.push(s) });
+      }, { api: fake.api, text: fake.text, post: fake.post, graphql: fake.graphql, log: (s) => logs.push(s), sleep: async () => {} });
       const text = fs.readFileSync(summary, 'utf8');
       t.ok('CLI は環境変数から PR・run を読んでコメントし、job のまとめに残す',
         code === 0 && fake.posts.length === 1 && fake.posts[0].body.includes(RUN_URL) && text.includes('PR #954') && text.includes('design-tokens'), text);
