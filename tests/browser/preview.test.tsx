@@ -5,6 +5,13 @@ import { Preview, type PreviewFile } from '../../web/ui/preview/Preview';
 import { commentsSet } from '../../web/ui/preview/comments';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 
+// 絵の書き出し（共有の PNG）は jsdom に描画の口が無いので、blob だけ返す
+const { snapBlob } = vi.hoisted(() => ({ snapBlob: vi.fn(async () => new Blob(['png'], { type: 'image/png' })) }));
+vi.mock('../../web/ui/preview/snapshot', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../web/ui/preview/snapshot')>();
+  return { ...actual, snapshot: snapBlob };
+});
+
 const clicks: { href: string; download: string }[] = [];
 const create = vi.fn(() => 'blob:snapshot');
 
@@ -243,6 +250,188 @@ test('comments on a chat item keep their count when the modal reopens, and in a 
     expect(countButton().disabled).toBe(true);
   } finally {
     commentsSet('s1', []);
+    cleanup();
+    restore();
+  }
+});
+
+// ---- スマホ（390px・タッチ）のモーダル: 全画面で開き、下の帯から道具を切り替える
+
+const phoneMedia = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+  matches: query.includes('max-width:700px'), media: query, addEventListener() {}, removeEventListener() {},
+})));
+const barNames = (strip: HTMLElement) => within(strip).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent);
+
+test('on a phone a chat item opens full screen with the bottom bar and switches the same tools as the header', async () => {
+  const restore = await modalShell();
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText }, share: undefined });
+  phoneMedia();
+  try {
+    render(<ImageLightbox caption="資料" scope="s1" comments id="chat:T:md:1" chatRef={{ time:'14:05', what:'doc', n:1 }}
+      item={{ kind:'md', text:'# 見出し\n\n本文' }} onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    expect(document.querySelector('.pv-modal')?.classList.contains('is-max')).toBe(true);
+    const strip = screen.getByRole('toolbar', { name:'preview.tools' });
+    expect(barNames(strip)).toEqual(['preview.view.render', 'preview.view.source', 'preview.tool.pencil', 'preview.tool.comment',
+      'preview.copy.source', 'preview.share']);
+    const stage = screen.getByRole('region');
+    const headerTool = (tool: string) => document.querySelector(`.pv-tools [aria-label="preview.tool.${tool}"]`);
+    // えんぴつ → 書き込み、コメント → コメント（見出しの道具と同じ状態を切り替える）
+    fireEvent.click(within(strip).getByRole('button', { name:'preview.tool.pencil' }));
+    expect(stage.getAttribute('data-tool')).toBe('pencil');
+    expect(within(strip).getByRole('button', { name:'preview.tool.pencil' }).getAttribute('aria-pressed')).toBe('true');
+    expect(headerTool('pencil')?.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(strip).getByRole('button', { name:'preview.tool.comment' }));
+    expect(stage.getAttribute('data-tool')).toBe('comment');
+    expect(within(strip).getByRole('button', { name:'preview.tool.comment' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(strip).getByRole('button', { name:'preview.tool.pencil' }).getAttribute('aria-pressed')).toBe('false');
+    expect(headerTool('comment')?.getAttribute('aria-pressed')).toBe('true');
+    // 表示/ソースの切り替え
+    fireEvent.click(within(strip).getByRole('button', { name:'preview.view.source' }));
+    expect(within(strip).getByRole('button', { name:'preview.view.source' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(strip).getByRole('button', { name:'preview.view.render' }).getAttribute('aria-pressed')).toBe('false');
+    // コピーは原文をコピーする。共有の口が無い読み手では共有もコピーと同じ
+    fireEvent.click(within(strip).getByRole('button', { name:'preview.copy.source' }));
+    await act(async () => {});
+    expect(writeText).toHaveBeenLastCalledWith('# 見出し\n\n本文');
+    writeText.mockClear();
+    fireEvent.click(within(strip).getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(writeText).toHaveBeenCalledWith('# 見出し\n\n本文');
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+test('without the comment bundle the phone bar keeps views, copy and share but hides pencil and comment', async () => {
+  const restore = await modalShell();
+  phoneMedia();
+  try {
+    render(<ImageLightbox caption="資料" scope="s1" comments={false} id="chat:T:md:1" chatRef={{ time:'14:05', what:'doc', n:1 }}
+      item={{ kind:'md', text:'# 見出し' }} onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    const strip = screen.getByRole('toolbar', { name:'preview.tools' });
+    expect(barNames(strip)).toEqual(['preview.view.render', 'preview.view.source', 'preview.copy.source', 'preview.share']);
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+test('on a PC width the modal has no bottom bar and is not forced full screen', async () => {
+  const restore = await modalShell();
+  try {
+    render(<ImageLightbox caption="資料" scope="s1" comments id="chat:T:md:1" chatRef={{ time:'14:05', what:'doc', n:1 }}
+      item={{ kind:'md', text:'# 見出し' }} onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    expect(screen.queryByRole('toolbar', { name:'preview.tools' })).toBeNull();
+    expect(document.querySelector('.pv-modal')?.classList.contains('is-max')).toBe(false);
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+test('the phone share sends the content itself, not the URL or the local path', async () => {
+  const restore = await modalShell();
+  phoneMedia();
+  const writeText = vi.fn(async () => {});
+  const write = vi.fn(async () => {});
+  const share = vi.fn(async () => {});
+  const canShare = vi.fn(() => true);
+  vi.stubGlobal('ClipboardItem', class { data: Record<string, Promise<Blob>>; constructor(data: Record<string, Promise<Blob>>) { this.data = data; } });
+  try {
+    // 文字の種類は原文だけを渡す（URL・手元のパスは渡さない）
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share, canShare: undefined });
+    render(<ImageLightbox caption="資料" path="/work/資料.md" scope="s1" comments id="chat:T:md:1" chatRef={{ time:'14:05', what:'doc', n:1 }}
+      item={{ kind:'md', text:'# 見出し\n\n本文' }} onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).toHaveBeenCalledWith({ title:'資料.md', text:'# 見出し\n\n本文' });
+    expect(Object.keys(share.mock.calls[0][0] as object).sort()).toEqual(['text', 'title']);
+    cleanup();
+
+    // 絵の種類は、コピーと同じ PNG をファイルとして渡す
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share, canShare });
+    render(<ImageLightbox src="data:image/png;base64," caption="図" path="/work/図.png" scope="s1" comments id="chat:T:image:1" chatRef={chatRef}
+      onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    const img = document.querySelector('img.pv-img') as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(img);
+    await act(async () => {});
+    share.mockClear();
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(canShare).toHaveBeenCalledWith({ files: [expect.any(File)] });
+    expect(share).toHaveBeenCalledTimes(1);
+    const sent = share.mock.calls[0][0] as { files: File[]; title: string };
+    expect(Object.keys(sent).sort()).toEqual(['files', 'title']);
+    expect(sent.title).toBe('図.png');
+    expect(sent.files).toHaveLength(1);
+    expect(sent.files[0].name).toBe('図.png');
+    expect(sent.files[0].type).toBe('image/png');
+
+    // ファイルを渡せない読み手（canShare が false）では、コピーに戻る
+    canShare.mockReturnValue(false);
+    share.mockClear();
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup();
+    restore();
+  }
+});
+
+test('a share the reader turns down falls back to copy, but the user closing it does nothing', async () => {
+  const restore = await modalShell();
+  phoneMedia();
+  const writeText = vi.fn(async () => {});
+  const write = vi.fn(async () => {});
+  const denied = () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+  const closed = () => Promise.reject(Object.assign(new Error('closed'), { name: 'AbortError' }));
+  vi.stubGlobal('ClipboardItem', class { data: Record<string, Promise<Blob>>; constructor(data: Record<string, Promise<Blob>>) { this.data = data; } });
+  try {
+    // 文字の種類: 断られたら（押した操作の有効期限が切れるなど）コピーに戻る
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share: vi.fn(denied) });
+    render(<ImageLightbox caption="資料" scope="s1" comments id="chat:T:md:1" chatRef={{ time:'14:05', what:'doc', n:1 }}
+      item={{ kind:'md', text:'# 見出し' }} onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith('# 見出し');
+    cleanup();
+
+    // 絵の種類も同じ。断られたらコピーに戻り、利用者が自分で閉じた（AbortError）ときは何もしない
+    const share = vi.fn(denied);
+    vi.stubGlobal('navigator', { clipboard: { writeText, write }, share, canShare: () => true });
+    render(<ImageLightbox src="data:image/png;base64," caption="図" path="/work/図.png" scope="s1" comments id="chat:T:image:1" chatRef={chatRef}
+      onClose={() => {}} openPreview={() => {}} defaultAppAllowed={async () => false} />);
+    await act(async () => {});
+    const img = document.querySelector('img.pv-img') as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(img);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    share.mockImplementation(closed);
+    write.mockClear();
+    fireEvent.click(screen.getByRole('button', { name:'preview.share' }));
+    await act(async () => {});
+    expect(share).toHaveBeenCalledTimes(2);
+    expect(write).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledTimes(1);
+  } finally {
     cleanup();
     restore();
   }

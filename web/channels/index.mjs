@@ -592,6 +592,7 @@ export function mountClientChannels(ports) {
     ...channelActions,
     onOpenView: () => { if (narrowView.matches) setDrawer(false); },
     state, filePreview, side, t, callOptions: ports.callOptions,
+    mountCommentTray: ports.mountCommentTray, previewComments: ports.previewComments,
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     // 添付の画像を大きく見る（会話と同じライトボックス）。ほかのホストの面の画像は、そのホストの口から読む（web/host-media.mjs）
     openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin, { hostId: channelsUi.currentHostId() }),

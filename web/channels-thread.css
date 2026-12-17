@@ -162,7 +162,7 @@
 .post-main .th-tools .bundle{margin-bottom:2px}
 .post-presents{display:flex;flex-direction:column;gap:6px;margin:6px 0 2px;min-width:0}
 .post-presents .present{width:100%;max-width:100%;min-width:0;margin:0}
-.post-presents .present-image .present-body>img{width:100%;height:360px;object-fit:contain}
+.post-presents .present-image .present-body>img,.post-presents .present-image .present-body>.present-media>img{width:100%;height:360px;object-fit:contain}
 :is(.post-body,.md-content) ul.ck{list-style:none;margin:8px 0 2px;padding:10px 12px;background:var(--surface-1);border-radius:var(--r-m);display:flex;flex-direction:column;gap:3px}
 @media (hover:hover){.post:hover .post-body ul.ck{background:var(--surface-paper)}}
 /* 書きかけの流し: 保存の前の分を本文の続きとして出す。届いた分は 120ms（--dur-fast）で浮かび上がる。動きを減らす設定では出すだけ */
