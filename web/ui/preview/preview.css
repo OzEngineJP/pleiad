@@ -197,8 +197,8 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .doc-code .pv-lines-sel{z-index:-1}
 .pv-lines-grab{position:absolute;left:0;right:0;border-radius:4px;pointer-events:none;box-shadow:inset 0 0 0 1.5px var(--line-blue)}
 .pv-stage:not(.space) .pv-lines-grab{pointer-events:auto;cursor:ns-resize}
-/* 札の横のひとことの欄 */
-.pv-cnote{position:absolute;z-index:8;width:268px;padding:6px;border-radius:var(--r-m);background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);transform-origin:0 0;transform:scale(calc(1 / var(--z)));display:flex;align-items:center;gap:4px;cursor:default;user-select:none;-webkit-user-select:none}
+/* 札の横のひとことの欄。親の .pv-marks は面を押さないよう pointer-events:none なので、欄の中（入力欄・屑かご）で押せるよう戻す */
+.pv-cnote{position:absolute;z-index:8;width:268px;padding:6px;border-radius:var(--r-m);background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);transform-origin:0 0;transform:scale(calc(1 / var(--z)));display:flex;align-items:center;gap:4px;cursor:default;user-select:none;-webkit-user-select:none;pointer-events:auto}
 .pv-cnote input{flex:1;min-width:0;height:32px;padding:0 10px;border:0;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font:inherit;font-size:var(--fs-s);outline:none;user-select:text;-webkit-user-select:text}
 .pv-cnote input::placeholder,.pv-clist input::placeholder{color:var(--ink-weak)}
 .pv-cnote .btn-icon{flex:none;width:28px;height:28px;padding:0}
@@ -267,8 +267,9 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 @media (max-width:700px){.pv-c-atom{max-width:100%}}
 
 /* ---- 書き込み・コメントの編集（消す・一覧・キー。モック preview-edit-objects） ---- */
-/* 選んだ書き込みの上の消すバー。面は動画の帯（.pv-vbar）と同じ。中身の層に置いて倍率で割る（拡大しない） */
-.pv-selbar{position:absolute;z-index:7;display:flex;align-items:center;gap:2px;padding:3px;border-radius:var(--r-pill);background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);transform-origin:0 0;transform:scale(calc(1 / var(--z))) translate(-50%,-100%);animation:pv-rise var(--dur) var(--ease-out) both;cursor:default}
+/* 選んだ書き込みの上の消すバー。面は動画の帯（.pv-vbar）と同じ。中身の層に置いて倍率で割る（拡大しない）。
+   開いているコメントの欄（.pv-cnote、z-index 8）より上に置き、重なってもバーのボタンを押せるようにする */
+.pv-selbar{position:absolute;z-index:9;display:flex;align-items:center;gap:2px;padding:3px;border-radius:var(--r-pill);background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);transform-origin:0 0;transform:scale(calc(1 / var(--z))) translate(-50%,-100%);animation:pv-rise var(--dur) var(--ease-out) both;cursor:default}
 .pv-selbar.below{transform:scale(calc(1 / var(--z))) translate(-50%,0)}
 .pv-selbar .btn{height:30px}
 .pv-selbar .btn-icon{width:30px;padding:0}
