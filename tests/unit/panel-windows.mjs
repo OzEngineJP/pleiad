@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { windowTab, popupUrl, createWindowPage, createPanelWindows, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
 
 export const name = 'panel-windows';
 export const title = '右パネルと窓: 窓へ渡せるタブの選別・popup の URL';
@@ -131,4 +131,28 @@ export default async function(t) {
     panel.dispose(); video.dispose(); desktop.dispose();
   } finally { globalThis.document = savedDocument; globalThis.window = savedWindow; }
   t.ok('リモートの画面では窓へ出さず理由を示す・押して何も起きないことが無い', true);
+
+  // ---- 主の画面の会話を窓へ届ける中継: 窓からの session-wanted に答え、会話が替わったら知らせる ----
+  {
+    let current = 's1';
+    const listener = new BroadcastChannel(PREVIEW_CHANNEL);
+    const got = [];
+    listener.addEventListener('message', event => got.push(event.data));
+    const relay = createPreviewSessionRelay({ session: () => current });
+    const waitFor = async predicate => {
+      for (const end = Date.now() + 2000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 10))) if (predicate()) return;
+      throw new Error(`timed out waiting for ${JSON.stringify(got)}`);
+    };
+    listener.postMessage({ type: 'session-wanted' });
+    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's1'));
+    current = 's2';
+    relay.sessionChanged();
+    await waitFor(() => got.some(m => m.type === 'session' && m.sessionId === 's2'));
+    const before = got.filter(m => m.type === 'session' && m.sessionId === 's2').length;
+    listener.postMessage({ type: 'session-wanted' });
+    await waitFor(() => got.filter(m => m.type === 'session' && m.sessionId === 's2').length > before);
+    relay.dispose();
+    listener.close();
+    t.ok('窓へ今の会話を知らせ、窓からの session-wanted にも答える', true);
+  }
 }

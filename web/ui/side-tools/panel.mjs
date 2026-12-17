@@ -12,6 +12,7 @@ import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
+import { createPreviewSessionRelay } from '../../panel-windows.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -36,6 +37,8 @@ export function mountConversationSideTools({
   };
   let revision = 0;
   let sessionId = currentSession();
+  // プレビューの窓のタブのページにも、今開いている会話を届ける（窓の iframe は別のレンダラーなので）
+  const previewSession = createPreviewSessionRelay({ session: currentSession });
   let child = null;
   let mountedChild = null;
   let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
@@ -515,6 +518,7 @@ export function mountConversationSideTools({
     sessionChanged(id) {
       if (sessionId === id) return;
       sessionId = id;
+      previewSession.sessionChanged();
       revision++;
       if (parentBrowser !== id) parentBrowser = null;
       memoryQuiet++;
@@ -529,6 +533,7 @@ export function mountConversationSideTools({
     dispose() {
       if (signal.aborted) return;
       lifetime.abort();
+      previewSession.dispose();
       early.clear();
       child?.dispose(false);
       browser?.dispose();

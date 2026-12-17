@@ -195,6 +195,11 @@ test('previews without the comment tray (child conversation or channel thread) d
   await act(async () => {});
   const button = screen.getByRole('button', { name:'preview.comments.none' }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
+  // 非活性の理由を道具の title（ツールチップ）に出す
+  expect(button.title).toBe('preview.comment.mainOpen');
+  const tool = screen.getByRole('button', { name:'preview.tool.comment' }) as HTMLButtonElement;
+  expect(tool.disabled).toBe(true);
+  expect(tool.title).toBe('preview.comment.mainOpen');
   fireEvent.click(button);
   expect(screen.queryByRole('complementary', { name:'preview.comment.list' })).toBeNull();
   fireEvent.keyDown(document.body, { key:'c' });
@@ -204,6 +209,7 @@ test('previews without the comment tray (child conversation or channel thread) d
   render(<Preview file={file} where="panel" scope="s1" host={{}} />);
   await act(async () => {});
   expect((screen.getByRole('button', { name:'preview.comments.none' }) as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByRole('button', { name:'preview.tool.comment' }) as HTMLButtonElement).title).not.toBe('preview.comment.mainOpen');
 });
 
 test('narrow width opens the comment list as a sheet over the preview, and Esc closes it', async () => {

@@ -10,6 +10,25 @@ import { browserButton } from './tab-strip.mjs';
 export const PREVIEW_CHANNEL = 'pleiad.preview';
 const POPUP_SIZE = { width: 880, height: 760 };
 
+/**
+ * 主の画面で今開いている会話を、プレビューの窓（別のレンダラー）へ知らせる中継。
+ * 窓のタブのページは、タブの会話が主の画面で開いている会話と同じときだけコメントの道具を使える。
+ * 窓は開いたときと分からなくなったときに session-wanted を送るので、それにも答える。
+ * @param {object} o
+ * @param {() => string | null} o.session  主の画面で今開いている会話
+ */
+export function createPreviewSessionRelay({ session }) {
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
+  const announce = () => channel?.postMessage({ type: 'session', sessionId: session() ?? null });
+  const onMessage = event => { if (event.data?.type === 'session-wanted') announce(); };
+  channel?.addEventListener('message', onMessage);
+  announce();
+  return {
+    sessionChanged: announce,
+    dispose() { channel?.removeEventListener('message', onMessage); channel?.close(); },
+  };
+}
+
 /** 映像（AI のブラウザー）のタブか。端末内のページを Chrome で映しているタブも映像 */
 const isVideo = tab => !tab?.local || tab.mode === 'chrome';
 

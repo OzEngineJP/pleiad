@@ -124,6 +124,8 @@ export function Head(props: Props) {
   const count = comments.count;
   const commentsTitle = comments.open ? t('preview.comments.close')
     : count ? t('preview.comments.count', { count }) : t('preview.comments.none');
+  // コメントを出さない会話では、非活性の理由を道具の説明に出す
+  const commentOffTitle = t('preview.comment.mainOpen');
   const oneOn = !zoom.fit && Math.abs(zoom.z - 1) < .005;
 
   const pctItems = (): MenuItem[] => [
@@ -139,7 +141,8 @@ export function Head(props: Props) {
   ];
   const toolItems = (): MenuItem[] => [
     ...TOOLS.map(([key, letter]) => ({ label:toolLabel(key), icon:<PvIcon name={key} />, hint:letter, checked:tool === key, radio:true,
-      disabled:key === 'comment' && !comments.enabled, onClick:() => onTool(key) })),
+      disabled:key === 'comment' && !comments.enabled, title:key === 'comment' && !comments.enabled ? commentOffTitle : undefined,
+      onClick:() => onTool(key) })),
     { sep:true },
     { label:t('preview.colorMenu'), icon:<InkDot color={color} />, hint:colorName(color), onClick:() => {
       const button = open?.opener;
@@ -174,7 +177,7 @@ export function Head(props: Props) {
     </div>
     <div className="seg pv-tools" role="group" aria-label={t('preview.tools')}>
       {TOOLS.map(([key, letter]) => <Button key={key} className={tool === key ? temporary ? 'tmp' : 'on' : ''}
-        aria-pressed={tool === key} title={withKey(toolLabel(key), letter)} aria-label={toolLabel(key)}
+        aria-pressed={tool === key} title={key === 'comment' && !comments.enabled ? commentOffTitle : withKey(toolLabel(key), letter)} aria-label={toolLabel(key)}
         disabled={key === 'comment' && !comments.enabled} onClick={() => onTool(key)}>
         <PvIcon name={key} />
       </Button>)}
@@ -188,7 +191,7 @@ export function Head(props: Props) {
       <InkDot color={color} />
     </Button>
     <Button className={`btn pv-clist-btn${count ? '' : ' zero'}${comments.open ? ' on' : ''}`} aria-pressed={comments.open}
-      title={commentsTitle} aria-label={commentsTitle} disabled={!comments.enabled} onClick={comments.toggle}>
+      title={comments.enabled ? commentsTitle : commentOffTitle} aria-label={commentsTitle} disabled={!comments.enabled} onClick={comments.toggle}>
       <PvIcon name="chat" /><span className="n">{count ? count > 99 ? '99+' : count : ''}</span>
     </Button>
     <Button className={`btn btn-icon pv-vis${inkOff ? ' on' : ''}`} aria-pressed={inkOff} disabled={eyeDisabled}

@@ -6803,7 +6803,8 @@
       "tray": "Comments to send",
       "removeFile": "Remove comments on {{name}}",
       "open": "Open {{name}} and show comment {{n}}",
-      "sent": "Comments"
+      "sent": "Comments",
+      "mainOpen": "You can comment while this conversation is open"
     },
     "ink": {
       "show": "Show markup",
