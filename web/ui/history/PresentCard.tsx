@@ -278,7 +278,8 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const linkRef = useRef<HTMLAnchorElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  // コメントの入口（💬）は、メインの会話（#log）の返事に出ている提示だけ（子の会話・スレッドのプレビューにはコメントの束が無い）。
+  // コメントの入口（💬）は、メインの会話（#log）の返事に出ている提示だけ（カードのボタンの並びは変えない）。
+  // 子の会話・スレッドでは、開いた先のプレビュー（モーダル・右パネル・窓）のコメントの道具が、その会話の束へ入れる。
   // カードは会話の面へ差し込まれる前に作られるので、差し込まれた後（次の描画）にも確かめる
   const [inReply, setInReply] = useState(false);
   useLayoutEffect(() => {

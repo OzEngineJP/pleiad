@@ -11,15 +11,16 @@ export const PREVIEW_CHANNEL = 'pleiad.preview';
 const POPUP_SIZE = { width: 880, height: 760 };
 
 /**
- * 主の画面で今開いている会話を、プレビューの窓（別のレンダラー）へ知らせる中継。
- * 窓のタブのページは、タブの会話が主の画面で開いている会話と同じときだけコメントの道具を使える。
+ * 主の画面で今開いている会話と、コメントの束が見えている会話を、プレビューの窓（別のレンダラー）へ知らせる中継。
+ * 窓のタブのページは、タブの会話の束が見えているときだけコメントの道具を使える（コメントはその束の scope へ入る）。
  * 窓は開いたときと分からなくなったときに session-wanted を送るので、それにも答える。
  * @param {object} o
  * @param {() => string | null} o.session  主の画面で今開いている会話
+ * @param {(() => Record<string, string>) | null} [o.scopes]  束が見えている会話 → その束の scope（無ければメインの会話だけ）
  */
-export function createPreviewSessionRelay({ session }) {
+export function createPreviewSessionRelay({ session, scopes = null }) {
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
-  const announce = () => channel?.postMessage({ type: 'session', sessionId: session() ?? null });
+  const announce = () => channel?.postMessage({ type: 'session', sessionId: session() ?? null, ...(scopes ? { scopes: { ...scopes() } } : {}) });
   const onMessage = event => { if (event.data?.type === 'session-wanted') announce(); };
   channel?.addEventListener('message', onMessage);
   announce();
