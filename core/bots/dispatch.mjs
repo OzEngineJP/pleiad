@@ -1037,7 +1037,8 @@ ${text}`;
       sessionPredecessors: Object.fromEntries(leave.map(({ botId, sessionId }) => [botId, sessionId])),
     });
     await channels.withdraw({ channelId, postIds: all.slice(at).map((p) => p.id) });
-    return channels.post({ channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(clientId ? { clientId } : {}), ...(to ? { to } : {}), ...(answerTo ? { answerTo } : {}) }, { kind: 'human' });
+    // 送り直しは、新しい会話の作成と置き換えの印（supersededBy）まで済んでから応答を返す（人が普通に投稿するときの即答はそのまま）
+    return channels.post({ channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(clientId ? { clientId } : {}), ...(to ? { to } : {}), ...(answerTo ? { answerTo } : {}), waitPosted: true }, { kind: 'human' });
   }
 
   /**

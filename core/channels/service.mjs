@@ -1061,7 +1061,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, waitId, failure, notice, answerTo, actorWorkspaceId, status, actorProofRef }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, waitId, failure, notice, answerTo, actorWorkspaceId, status, actorProofRef, waitPosted = false }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       author = stampAuthor(author);
@@ -1154,8 +1154,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (!direct) {
         const after = () => Promise.resolve().then(() => hooks.posted?.(clone(saved), clone(updated), extra)).catch((e) => console.error('  channels: posted の後処理に失敗:', String(e?.message ?? e)));
         // 人が投稿したときは、起こすかどうかの判断（@ の解決・使用量の読み直し・起動）が遅くても、保存したらすぐ応答を返す。
+        // ただし送り直し（resendThread）のように、新しい会話の作成・置き換えの印まで済んでから応答を返す呼び出しは waitPosted で待つ。
         // bot の投稿は、ターンの終わりに返事の @ を重ねないための記録（explicit / explicitMentions）を posted で付けるので、これまでどおり待つ。
-        if (author.kind === 'human') { void after(); return saved; }
+        if (author.kind === 'human' && !waitPosted) { void after(); return saved; }
         await after();
       }
       return saved;
