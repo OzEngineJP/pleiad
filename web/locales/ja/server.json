@@ -571,7 +571,8 @@
       "nativeMcp": "Claude のネイティブ MCP を停止できませんでした（{{names}}）",
       "resumeMismatch": "Claude Code がセッション {{expected}} を引き継げず、別のセッション {{actual}} を始めた。作業ディレクトリを変えた再開は Claude Code 側で見つけられないことがある。元のディレクトリに戻すか、分岐して続ける",
       "turnNotRunning": "この会話のターンはもう走っていない（裏のコマンドは CLI ごと終わっている）",
-      "stopUnsupported": "この Claude Code は裏のコマンドを止められません。`claude update` で更新してください"
+      "stopUnsupported": "この Claude Code は裏のコマンドを止められません。`claude update` で更新してください",
+      "modelRetry": "新しい Claude に切り替えました。同じ依頼を送り直します"
     },
     "models": {
       "defaultNote": "Claude Code の設定をそのまま使う",
@@ -1638,6 +1639,10 @@
 ,
   "codexCli": {
     "envOverride": "環境変数 PLEIAD_CODEX_BIN が優先されているため、画面からは切り替えられません",
+    "missing": "そのパスの実行ファイルは見つかりません"
+  },
+  "claudeCli": {
+    "envOverride": "環境変数 PLEIAD_CLAUDE_BIN が優先されているため、画面からは切り替えられません",
     "missing": "そのパスの実行ファイルは見つかりません"
   }
 }

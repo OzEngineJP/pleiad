@@ -11,7 +11,7 @@ import path from 'node:path';
  * shortLabel  入力欄のエージェントの区切りの短い名前（製品名なので訳さない）。null なら正式名（backend.label）
  * brand       ロゴ（web/brand/ のファイル）。mark: true は SVG の #mark を currentColor で描く（色は web/style.css の .row-be-<id>。
  *             画面は文書内の <symbol> として読み込む。web/brand-marks.mjs）、false は画像のまま。null はロゴなし（◇）
- * cli         実行ファイル。exe は既定の名前、binEnv は差し替えの環境変数、pickNewest は PATH の先頭ではなく見つかった中で一番新しい安定版を選ぶ印（Codex。core/cli-installation.mjs）、npmPackage は npm の包み（.cmd を node で起こす形に解く）、
+ * cli         実行ファイル。exe は既定の名前、binEnv は差し替えの環境変数、pickNewest は PATH の先頭ではなく見つかった中で一番新しい安定版を選ぶ印（Claude・Codex。core/cli-installation.mjs）、npmPackage は npm の包み（.cmd を node で起こす形に解く）、
  *             installCommand は公式が 1 行で案内している入れ方（確かめたものだけ。画面の行に「コピー」付きで出す。無ければ null か書かない）。
  *             文字列か、サーバーの OS（process.platform）を受けて文字列か null を返す関数（OS ごとに公式のコマンドが違うため。null は「コマンドを出さない」）、
  *             installUrl は「インストール」の案内、searchDirs は PATH のほかに見る置き場（起動済みの Pleiad が PATH の変更を拾えないため）。
@@ -55,7 +55,7 @@ export const AGENTS = {
     bundledPackage: '@anthropic-ai/claude-agent-sdk',
     shortLabel: 'Claude',
     brand: { logo: 'claude.svg', mark: false },
-    cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null },
+    cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', pickNewest: true, npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null },
     idleCompaction: { enabled: true, delayMinutes: 50 },
     rebuildIdleMinutes: 60,
     contextSources: ['claude'],

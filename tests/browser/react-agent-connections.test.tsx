@@ -274,3 +274,46 @@ test('with no agents the list is hidden, and the recheck button is still there',
   expect((document.getElementById('authSec') as HTMLElement).hidden).toBe(true);
   expect(screen.getByRole('button', { name: 'settings.agents.recheck' })).toBeTruthy();
 });
+
+test('Claude and Codex share the executable picker, each with its own labels and commands', () => {
+  const status = (path: string) => ({
+    mode: 'auto', selected: null, envCommand: null, missingSelected: false, unreadableSelected: false, newerVersion: null,
+    automatic: { path, version: '2.1.328' }, effective: { path, version: '2.1.328' },
+    candidates: [{ path, version: '2.1.328', source: 'path' }, { path: `${path}.2`, version: '2.1.300', source: 'local-bin' }],
+    runningExecutable: null, executableUpdate: null, runningConversations: 0, pending: null, switching: false, selectable: true,
+  });
+  const make = (path: string) => {
+    const select = vi.fn(async () => status(path));
+    return {
+      select,
+      source: {
+        status: status(path), error: '',
+        refresh: async () => status(path), select,
+        probe: async () => ({ path, exists: true, version: '2.1.328' }),
+        switchNow: async () => status(path),
+      },
+    };
+  };
+  const claudeCli = make('/bin/claude');
+  const codexCli = make('/bin/codex');
+  const { source } = fakeConnections([
+    { id: 'claude', label: 'Claude Code', capabilities: { cliSelection: true } },
+    { id: 'codex', label: 'Codex', capabilities: { cliSelection: true } },
+  ], {
+    claude: { installed: true, supported: true, loggedIn: true },
+    codex: { installed: true, supported: true, loggedIn: true },
+  }, {
+    source: { cliSelection: (id: string) => id === 'claude' ? claudeCli.source : id === 'codex' ? codexCli.source : undefined },
+  });
+  mount(source);
+  const claudeCard = row('claude');
+  const codexCard = row('codex');
+  expect(claudeCard.querySelector('.bin-pick')?.getAttribute('aria-label')).toBe('claudeCli.aria');
+  expect(codexCard.querySelector('.bin-pick')?.getAttribute('aria-label')).toBe('codexCli.aria');
+  expect(claudeCard.querySelector('input[type="radio"]')?.getAttribute('name')).toBe('claude-cli-pick');
+  expect(codexCard.querySelector('input[type="radio"]')?.getAttribute('name')).toBe('codex-cli-pick');
+  const radios = claudeCard.querySelectorAll('input[type="radio"]');
+  fireEvent.click(radios[2]);
+  expect(claudeCli.select).toHaveBeenCalledWith('/bin/claude.2');
+  expect(codexCli.select).not.toHaveBeenCalled();
+});

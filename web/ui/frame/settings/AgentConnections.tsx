@@ -17,22 +17,22 @@ import { LoginBox } from '../../agents/LoginBox';
 
 type Backend = { id: string; label: string; capabilities?: Record<string, any> };
 type Auth = Record<string, any>;
-type CodexExecutable = {
+type CliExecutable = {
   path: string; pathDisplay?: string; version?: string; prerelease?: boolean; source?: string;
   missing?: boolean; unreadable?: boolean;
 };
-type CodexCliStatus = {
+type CliSelectionStatus = {
   mode: 'auto' | 'custom' | 'env'; selected: string | null; envCommand: string | null;
   missingSelected?: boolean; unreadableSelected?: boolean; newerVersion?: string | null;
-  automatic: CodexExecutable | null; effective: CodexExecutable | null; candidates: CodexExecutable[];
-  runningExecutable?: CodexExecutable | CodexExecutable[] | null; executableUpdate?: { available: boolean; unknown?: boolean } | null;
+  automatic: CliExecutable | null; effective: CliExecutable | null; candidates: CliExecutable[];
+  runningExecutable?: CliExecutable | CliExecutable[] | null; executableUpdate?: { available: boolean; unknown?: boolean } | null;
   runningConversations: number; pending: { path: string | null; automatic: boolean } | null;
   switching: boolean; selectable: boolean;
 };
-type CodexCliSource = {
-  readonly status: CodexCliStatus | null; readonly error: string;
-  refresh: () => Promise<unknown>; select: (path: string | null) => Promise<CodexCliStatus>;
-  probe: (path: string) => Promise<CodexExecutable & { exists?: boolean }>; switchNow: () => Promise<CodexCliStatus>;
+type CliSelectionSource = {
+  readonly status: CliSelectionStatus | null; readonly error: string;
+  refresh: () => Promise<unknown>; select: (path: string | null) => Promise<CliSelectionStatus>;
+  probe: (path: string) => Promise<CliExecutable & { exists?: boolean }>; switchNow: () => Promise<CliSelectionStatus>;
 };
 type RowAgent = { id: string; label: string; capabilities?: Record<string, any>; installUrl?: string; installCommand?: string };
 type Step = { id: string; step: 'body' | 'sdk' } | null;
@@ -61,7 +61,7 @@ export interface AgentConnectionsSource extends ConnectionPanelsSource {
     auth: { agent: string; pending: boolean } | null;
     logout: { agent: string; sel: string } | null;
   };
-  codexCli?: CodexCliSource;
+  cliSelection?: (backendId: string) => CliSelectionSource | undefined;
 }
 
 /** 描き直しで消えうる要素に居たとき、同じカードの同じ役の要素へ戻すための目印 */
@@ -245,25 +245,27 @@ function SatMark({ count, label }: { count: number; label: string }) {
   </svg></span>;
 }
 
-function preTag(version: string | undefined, t: Translate) {
+function preTag(version: string | undefined, t: Translate, ns: 'codexCli' | 'claudeCli') {
   const lower = String(version ?? '').toLowerCase();
-  return lower.includes('alpha') ? t('codexCli.alpha') : lower.includes('beta') ? t('codexCli.beta') : t('codexCli.pre');
+  return lower.includes('alpha') ? t(`${ns}.alpha`) : lower.includes('beta') ? t(`${ns}.beta`) : t(`${ns}.pre`);
 }
 
-/** Codex の実行ファイルの行と、候補を選ぶ折り畳み（恒久策 E。自動の選び方は恒久策 D） */
-function CodexCliSection({ st, source, backend, t }: { st: Auth; source: AgentConnectionsSource; backend: RowAgent; t: Translate }) {
-  const cli = source.codexCli;
-  const status = cli?.status ?? null;
+/** エージェントの実行ファイルの行と、候補を選ぶ折り畳み（恒久策 E。自動の選び方は恒久策 D） */
+function CliSelectionSection({ st, cli, ns, backend, t }: { st: Auth; cli: CliSelectionSource; ns: 'codexCli' | 'claudeCli'; backend: RowAgent; t: Translate }) {
+  // i18n-dynamic: ui:codexCli.
+  // i18n-dynamic: ui:claudeCli.
+  const status = cli.status ?? null;
+  const radioName = ns === 'codexCli' ? 'codex-cli-pick' : 'claude-cli-pick';
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
   const [custom, setCustom] = useState('');
-  const [probe, setProbe] = useState<{ path: string; state: 'checking' | 'ok' | 'missing' | 'unreadable'; row: (CodexExecutable & { exists?: boolean }) | null } | null>(null);
+  const [probe, setProbe] = useState<{ path: string; state: 'checking' | 'ok' | 'missing' | 'unreadable'; row: (CliExecutable & { exists?: boolean }) | null } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [flash, setFlash] = useState(false);
   const probeSeq = useRef(0);
   const previousEffective = useRef('');
 
-  useEffect(() => { if (cli && !cli.status) void cli.refresh(); }, [cli]);
+  useEffect(() => { if (!cli.status) void cli.refresh(); }, [cli]);
   useEffect(() => {
     if (!status?.pending) { setConfirming(false); return; }
     setOpen(true);
@@ -294,7 +296,7 @@ function CodexCliSection({ st, source, backend, t }: { st: Auth; source: AgentCo
   const running = status?.runningConversations ?? 0;
 
   useEffect(() => {
-    if (!cli || checked !== 'custom' || !custom.trim()) { setProbe(null); return; }
+    if (checked !== 'custom' || !custom.trim()) { setProbe(null); return; }
     const value = custom.trim();
     const seq = ++probeSeq.current;
     setProbe({ path: value, state: 'checking', row: null });
@@ -310,18 +312,16 @@ function CodexCliSection({ st, source, backend, t }: { st: Auth; source: AgentCo
     return () => clearTimeout(timer);
   }, [custom, checked, cli]);
 
-  if (!cli) return null;
-
   async function choose(key: string) {
     if (disabled) return;
     if (key === 'custom') {
       setChoice('custom');
       setOpen(true);
-      if (probe && probe.state !== 'missing' && probe.row?.path) await cli!.select(probe.row.path).then(() => setChoice(null)).catch(() => {});
+      if (probe && probe.state !== 'missing' && probe.row?.path) await cli.select(probe.row.path).then(() => setChoice(null)).catch(() => {});
       return;
     }
     setChoice(key);
-    try { await cli!.select(key === 'auto' ? null : key); setChoice(null); } catch { setChoice(null); }
+    try { await cli.select(key === 'auto' ? null : key); setChoice(null); } catch { setChoice(null); }
   }
 
   const eff = status?.effective ?? null;
@@ -337,85 +337,84 @@ function CodexCliSection({ st, source, backend, t }: { st: Auth; source: AgentCo
   const customMissing = probe?.state === 'missing';
   const probeChecking = probe?.state === 'checking';
 
-  function candidateTags(row: CodexExecutable) {
+  function candidateTags(row: CliExecutable) {
     return <>
-      {row.prerelease && <span className="tag pre">{preTag(row.version, t)}</span>}
-      {pendingMatches(row.path) && <span className="tag rec">{t('codexCli.pendingBadge')}</span>}
-      {sameExePath(row.path, eff?.path) && !pendingMatches(row.path) && <span className="st">{t('codexCli.inUse')}</span>}
+      {row.prerelease && <span className="tag pre">{preTag(row.version, t, ns)}</span>}
+      {pendingMatches(row.path) && <span className="tag rec">{t(`${ns}.pendingBadge`)}</span>}
+      {sameExePath(row.path, eff?.path) && !pendingMatches(row.path) && <span className="st">{t(`${ns}.inUse`)}</span>}
     </>;
   }
 
   return <>
     <div className={`agent-meta${flash ? ' flash' : ''}`}>
-      {status?.switching && <RunningMark title={t('codexCli.switchingAria')} />}
-      {!status?.switching && status?.pending && <SatMark count={running} label={t('codexCli.pendingAria')} />}
+      {status?.switching && <RunningMark title={t(`${ns}.switchingAria`)} />}
+      {!status?.switching && status?.pending && <SatMark count={running} label={t(`${ns}.pendingAria`)} />}
       <span className="pi">
         {version && <span className="ver">{version}</span>}
         {version && <span className="sep arr">·</span>}
         <span className="path" title={eff?.path || displayPath}>{displayPath}</span>
       </span>
-      {warnMissing && <span className="warn">{t('codexCli.missingRow')}</span>}
-      {!warnMissing && status?.unreadableSelected && <span className="warn">{t('codexCli.unreadable')}</span>}
-      {showNewer && <span className="hint">{t('codexCli.newer', { version: status?.newerVersion ?? '' })}</span>}
-      {runningDiff && <span className="hint">{t('codexCli.runningDiff', { version: runningExe?.version ?? '' })}</span>}
+      {warnMissing && <span className="warn">{t(`${ns}.missingRow`)}</span>}
+      {!warnMissing && status?.unreadableSelected && <span className="warn">{t(`${ns}.unreadable`)}</span>}
+      {showNewer && <span className="hint">{t(`${ns}.newer`, { version: status?.newerVersion ?? '' })}</span>}
+      {runningDiff && <span className="hint">{t(`${ns}.runningDiff`, { version: runningExe?.version ?? '' })}</span>}
       {status && <Button type="button" className="btn bin-more" aria-expanded={open} disabled={!status.selectable && !open}
-        onClick={() => setOpen(value => !value)}>{open ? t('codexCli.change') : t('codexCli.others', { count: more })}</Button>}
+        onClick={() => setOpen(value => !value)}>{open ? t(`${ns}.change`) : t(`${ns}.others`, { count: more })}</Button>}
     </div>
     {status && <div className="bin-fold"><div className={`mp-fold${open ? ' open' : ''}`}><div className="mp-fold-in">
-      {!status.selectable && <p className="mp-note">{t('codexCli.envOverride')}</p>}
+      {!status.selectable && <p className="mp-note">{t(`${ns}.envOverride`)}</p>}
       {cli.error && <p className="mp-state" role="alert">{cli.error}</p>}
-      <div className="bin-pick" role="radiogroup" aria-label={t('codexCli.aria')}>
+      <div className="bin-pick" role="radiogroup" aria-label={t(`${ns}.aria`)}>
         <label>
-          <Radio name="codex-cli-pick" value="auto" checked={checked === 'auto'} disabled={disabled} onChange={() => void choose('auto')} />
+          <Radio name={radioName} value="auto" checked={checked === 'auto'} disabled={disabled} onChange={() => void choose('auto')} />
           <span className="bp-main"><span className="bp-t">
-            <span>{t('codexCli.auto')}</span>
+            <span>{t(`${ns}.auto`)}</span>
             {status.automatic?.version && <span className="bp-v">{status.automatic.version}</span>}
-            <span className="tag rec">{t('codexCli.rec')}</span>
-            {pendingMatches('auto') && <span className="tag rec">{t('codexCli.pendingBadge')}</span>}
-            {!status.pending && serverChoice === 'auto' && <span className="st">{t('codexCli.inUse')}</span>}
+            <span className="tag rec">{t(`${ns}.rec`)}</span>
+            {pendingMatches('auto') && <span className="tag rec">{t(`${ns}.pendingBadge`)}</span>}
+            {!status.pending && serverChoice === 'auto' && <span className="st">{t(`${ns}.inUse`)}</span>}
           </span>
           {status.automatic && <span className="cx-mono">{status.automatic.pathDisplay || status.automatic.path}</span>}</span>
         </label>
         {candidates.map(row => <label key={row.path}>
-          <Radio name="codex-cli-pick" value={row.path} checked={checked !== 'custom' && sameExePath(checked, row.path)} disabled={disabled} onChange={() => void choose(row.path)} />
+          <Radio name={radioName} value={row.path} checked={checked !== 'custom' && sameExePath(checked, row.path)} disabled={disabled} onChange={() => void choose(row.path)} />
           <span className="bp-main"><span className="bp-t">
             {row.version && <span className="bp-v">{row.version}</span>}
-            {/* i18n-dynamic: ui:codexCli.source. */}
-            <span className="bp-k">{t(`codexCli.source.${row.source || 'other'}`)}</span>
+            <span className="bp-k">{t(`${ns}.source.${row.source || 'other'}`)}</span>
             {candidateTags(row)}
-            {row.unreadable && <span className="warn">{t('codexCli.unreadable')}</span>}
+            {row.unreadable && <span className="warn">{t(`${ns}.unreadable`)}</span>}
           </span>
           <span className="cx-mono">{row.pathDisplay || row.path}</span></span>
         </label>)}
         <label>
-          <Radio name="codex-cli-pick" value="custom" checked={checked === 'custom'} disabled={disabled} onChange={() => void choose('custom')} />
-          <span className="bp-main"><span className="bp-t"><span>{t('codexCli.custom')}</span>
-            {!status.pending && serverChoice === 'custom' && <span className="st">{t('codexCli.inUse')}</span>}
+          <Radio name={radioName} value="custom" checked={checked === 'custom'} disabled={disabled} onChange={() => void choose('custom')} />
+          <span className="bp-main"><span className="bp-t"><span>{t(`${ns}.custom`)}</span>
+            {!status.pending && serverChoice === 'custom' && <span className="st">{t(`${ns}.inUse`)}</span>}
           </span></span>
         </label>
         <div className="bp-custom">
           <span className="cpath-wrap">
-            <Input className="cpath" type="text" spellCheck={false} autoComplete="off" aria-label={t('codexCli.pathAria')}
+            <Input className="cpath" type="text" spellCheck={false} autoComplete="off" aria-label={t(`${ns}.pathAria`)}
               placeholder={status.automatic?.path || backend.id} value={custom} disabled={disabled}
               aria-invalid={customMissing || undefined}
               onFocus={() => { if (checked !== 'custom') setChoice('custom'); }}
               onChange={event => { setChoice('custom'); setCustom(event.target.value); }} />
-            {probeChecking && <RunningMark title={t('codexCli.checkingAria')} />}
+            {probeChecking && <RunningMark title={t(`${ns}.checkingAria`)} />}
           </span>
           {probe && !probeChecking && <div className={`bp-res${customWarn || customMissing ? ' warn' : ''}`}>
             {probe.state === 'ok' && <span>{probe.row?.version}</span>}
-            {customWarn && <span>{t('codexCli.unreadable')}</span>}
-            {customMissing && <span>{t('codexCli.missing')}</span>}
+            {customWarn && <span>{t(`${ns}.unreadable`)}</span>}
+            {customMissing && <span>{t(`${ns}.missing`)}</span>}
           </div>}
         </div>
         {status.pending && running > 0 && <div className="bp-act">
-          <Button type="button" className="btn" data-act="switch-now" disabled={status.switching} onClick={() => setConfirming(true)}>{t('codexCli.switchNow')}</Button>
+          <Button type="button" className="btn" data-act="switch-now" disabled={status.switching} onClick={() => setConfirming(true)}>{t(`${ns}.switchNow`)}</Button>
         </div>}
         {confirming && status.pending && running > 0 && <div className="mp-confirm" role="group">
-          <p className="q">{t('codexCli.confirm', { count: running })}</p>
+          <p className="q">{t(`${ns}.confirm`, { count: running })}</p>
           <div className="acts">
-            <Button type="button" className="btn" data-act="cancel" onClick={() => setConfirming(false)}>{t('codexCli.cancel')}</Button>
-            <Button type="button" className="btn btn-primary" data-act="do-switch" onClick={() => { setConfirming(false); void cli.switchNow().catch(() => {}); }}>{t('codexCli.confirmGo')}</Button>
+            <Button type="button" className="btn" data-act="cancel" onClick={() => setConfirming(false)}>{t(`${ns}.cancel`)}</Button>
+            <Button type="button" className="btn btn-primary" data-act="do-switch" onClick={() => { setConfirming(false); void cli.switchNow().catch(() => {}); }}>{t(`${ns}.confirmGo`)}</Button>
           </div>
         </div>}
       </div>
@@ -504,11 +503,13 @@ export function AgentConnections({ source, agent, live, t }: {
         const url = st.pending && pending?.url;
         const accountMeta = !hasConns && st.loggedIn && st.account;
         const open = hasConns && openAgent === b.id;
+        const cli = b.capabilities?.cliSelection ? source.cliSelection?.(b.id) : undefined;
+        const ns = (b.id === 'claude' ? 'claudeCli' : 'codexCli') as 'claudeCli' | 'codexCli';
         return <article className={`agent-card${open ? ' open' : ''}`} data-agent={b.id} key={b.id}
           ref={node => { if (node) cardNodes.current.set(b.id, node); else cardNodes.current.delete(b.id); }}>
           <AgentRow backend={b} st={st} near={plan.near} hasConns={hasConns} open={open} source={source} t={t} />
-          {b.capabilities?.cliSelection && source.codexCli
-            ? <CodexCliSection st={st} source={source} backend={b} t={t} />
+          {cli
+            ? <CliSelectionSection st={st} cli={cli} ns={ns} backend={b} t={t} />
             : (accountMeta || st.cliPath) && <div className="agent-meta">
               {accountMeta && <span className="acct">{st.account}</span>}
               {accountMeta && st.cliPath && <span className="sep">·</span>}

@@ -32,7 +32,7 @@ const POLICY_GROUPS = {
   host: [
     'sessionsChanged',   // 一覧は手元のものを上書きしない（会話の id があっても捨てる）
     'agentAccountsChanged', 'claudeAccountsChanged', 'claudeSdk', 'claudeLogin', 'compatEndpointsChanged', 'apiKeysChanged', 'secretsChanged',
-    'delegationRoutingChanged', 'usageChanged', 'autoCompactionSettings', 'codexCli', 'prefs', 'settingsChanged', 'schedules', 'mcpAuth',
+    'delegationRoutingChanged', 'usageChanged', 'autoCompactionSettings', 'cliSelection', 'codexCli', 'prefs', 'settingsChanged', 'schedules', 'mcpAuth',
     'notifyStatus', 'plusStatus', 'plusSyncStatus', 'remoteStatus', 'remotePairing', 'workspaceHostsChanged', 'statusProgress', 'chromeBrowser',
     'botEnablementChanged', 'todoWaits',   // ToDo の待ちの一覧は手元のもの
     'call',   // 通話の合図は通話の部品が口のフレームを直接読む（web/call/engine.mjs）

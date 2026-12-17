@@ -6731,5 +6731,42 @@
     "beta": "beta",
     "pre": "prerelease",
     "rec": "Recommended"
+  },
+  "claudeCli": {
+    "aria": "Claude executable",
+    "pathAria": "Claude executable path",
+    "auto": "Auto (newest stable version)",
+    "custom": "Choose a path",
+    "change": "Change",
+    "others": "{{count}} more",
+    "inUse": "In use",
+    "pendingBadge": "Switch pending",
+    "missingRow": "⚠ Executable not found",
+    "missing": "⚠ Not found",
+    "unreadable": "⚠ Version unreadable",
+    "newer": "Newer version {{version}} is available",
+    "runningDiff": "The selected version differs from the running version (running {{version}})",
+    "switchNow": "Switch now",
+    "confirm": "Interrupt {{count}} running conversations and switch?",
+    "cancel": "Cancel",
+    "confirmGo": "Switch",
+    "envOverride": "PLEIAD_CLAUDE_BIN takes precedence. It cannot be changed here",
+    "checkingAria": "Checking the path",
+    "switchingAria": "Switching",
+    "pendingAria": "It will switch when the running conversations finish",
+    "source": {
+      "path": "PATH",
+      "local-bin": "Native installer",
+      "claude-local": "Claude local",
+      "winget": "WinGet",
+      "homebrew": "Homebrew",
+      "usr-local-bin": "/usr/local/bin",
+      "npm-global": "npm",
+      "other": "Other"
+    },
+    "alpha": "alpha",
+    "beta": "beta",
+    "pre": "prerelease",
+    "rec": "Recommended"
   }
 }

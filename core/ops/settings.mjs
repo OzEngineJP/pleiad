@@ -302,13 +302,26 @@ export const settings = [
     normalize: async (ctx, value) => {
       if (value === null) return { after: null };
       if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `codexCliPath: ${JSON.stringify(value)}`);
-      const probe = await ctx.host?.cliSelectionProbe?.();
+      const probe = await ctx.host?.cliSelectionProbe?.('codex');
       if (!probe) return { after: value.trim() };
       const probed = probe(value.trim());
       if (!probed?.exists) throw invalid(ctx, `codexCliPath: ${value.trim()} does not exist`, t('codexCli.missing'));
       return { after: probed.path ?? value.trim() };
     },
     write: (ctx, v) => ctx.writes.pref('codexCliPath', v) }),
+  // Claude の実行ファイル（設定 › エージェント設定）。Codex と同じ形。null は「自動」（core/cli-installation.mjs が候補から選ぶ）
+  defineSetting({ key: 'claudeCliPath', sync: false, summary: S('claudeCliPath'), risk: 'guarded',
+    schema: z.string().nullable(), default: null, read: fromPrefs('claudeCliPath'),
+    normalize: async (ctx, value) => {
+      if (value === null) return { after: null };
+      if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `claudeCliPath: ${JSON.stringify(value)}`);
+      const probe = await ctx.host?.cliSelectionProbe?.('claude');
+      if (!probe) return { after: value.trim() };
+      const probed = probe(value.trim());
+      if (!probed?.exists) throw invalid(ctx, `claudeCliPath: ${value.trim()} does not exist`, t('claudeCli.missing'));
+      return { after: probed.path ?? value.trim() };
+    },
+    write: (ctx, v) => ctx.writes.pref('claudeCliPath', v) }),
   // 同じボット・ルーティンの会話どうしで Chrome の窓を引き継ぐ範囲と、窓を裏で開くか（core/chrome/window-reuse.mjs）
   defineSetting({ key: 'chromeWindowReuse', summary: S('chromeWindowReuse'), risk: 'write', riskReason: `Which bot and routine conversations take over the previous conversation's Chrome window instead of opening a new one. ${WRITE_ABOUT}`,
     schema: z.enum(CHROME_WINDOW_REUSE).nullable(), default: DEFAULT_CHROME_WINDOW_REUSE, read: fromPrefs('chromeWindowReuse'),

@@ -6606,5 +6606,42 @@
     "beta": "β版",
     "pre": "プレリリース",
     "rec": "おすすめ"
+  },
+  "claudeCli": {
+    "aria": "Claude の実行ファイル",
+    "pathAria": "Claude の実行ファイルのパス",
+    "auto": "自動（一番新しい安定版）",
+    "custom": "パスを指定",
+    "change": "変更",
+    "others": "ほか {{count}} 件",
+    "inUse": "使用中",
+    "pendingBadge": "切り替え待ち",
+    "missingRow": "⚠ 実行ファイルが見つかりません",
+    "missing": "⚠ 見つかりません",
+    "unreadable": "⚠ 版を読めません",
+    "newer": "新しい版 {{version}} があります",
+    "runningDiff": "選んだ版と動いている版が違います（動いている版 {{version}}）",
+    "switchNow": "今すぐ切り替える",
+    "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
+    "cancel": "やめる",
+    "confirmGo": "切り替える",
+    "envOverride": "環境変数 PLEIAD_CLAUDE_BIN が優先されています。画面では選べません",
+    "checkingAria": "パスを確かめています",
+    "switchingAria": "切り替えています",
+    "pendingAria": "実行中の会話が終わると切り替わります",
+    "source": {
+      "path": "PATH",
+      "local-bin": "ネイティブインストール",
+      "claude-local": "Claude のローカル",
+      "winget": "WinGet",
+      "homebrew": "Homebrew",
+      "usr-local-bin": "/usr/local/bin",
+      "npm-global": "npm",
+      "other": "ほか"
+    },
+    "alpha": "α版",
+    "beta": "β版",
+    "pre": "プレリリース",
+    "rec": "おすすめ"
   }
 }

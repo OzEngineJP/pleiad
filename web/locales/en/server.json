@@ -575,7 +575,8 @@
       "nativeMcp": "Could not turn off Claude native MCP ({{names}}).",
       "resumeMismatch": "Claude Code could not resume session {{expected}} and started a different session {{actual}}. Claude Code may not find a session resumed from a different working directory. Switch back to the original directory, or branch to continue.",
       "turnNotRunning": "This conversation no longer has a running turn (background commands ended with the CLI).",
-      "stopUnsupported": "This version of Claude Code cannot stop background commands. Update it with `claude update`."
+      "stopUnsupported": "This version of Claude Code cannot stop background commands. Update it with `claude update`.",
+      "modelRetry": "Switched to the newer Claude. Trying the same turn once more"
     },
     "models": {
       "defaultNote": "Uses your Claude Code settings.",
@@ -1647,6 +1648,10 @@
 ,
   "codexCli": {
     "envOverride": "PLEIAD_CODEX_BIN takes precedence, so it cannot be changed here",
+    "missing": "No executable was found at that path"
+  },
+  "claudeCli": {
+    "envOverride": "PLEIAD_CLAUDE_BIN takes precedence, so it cannot be changed here",
     "missing": "No executable was found at that path"
   }
 }
