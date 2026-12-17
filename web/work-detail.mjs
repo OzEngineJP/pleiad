@@ -799,7 +799,8 @@ export function createClientWorkDetail(dependencies) {
     // 読み出しはできるが指示の受付位置・即時配送を名乗らない（古い）ホスト: 追加指示の見え方が旧い動きになる旨の 1 行
     if (info?.view === true && info.features?.instructionAnchor !== true) th.append(dependencies.wrap(el('div', 'm sys', t('dialog.work.hostOldInstructions'))));
     if (r.state === 'failed' && held.ok) th.append(dependencies.wrap(el('div', 'm sys', t('dialog.work.readFailed', { error: hostViewError(r) }))));
-    if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
+    if (item.loginExpired) th.append(dependencies.wrap(loginExpiredTaskRow(item)));
+    else if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
     return th;
   }
 
@@ -847,7 +848,8 @@ export function createClientWorkDetail(dependencies) {
     const messages = r?.result?.trim() ? [{ role: 'assistant', text: r.result, at, backend: r.backend ?? item.backend }] : [];
     const th = dependencies.readonlyThread(messages, { backend: item.backend, prompt: item.request, live: item.live, item, hostOffline });
     if (note) th.append(dependencies.wrap(el('div', 'm sys', note)));
-    if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
+    if (item.loginExpired) th.append(dependencies.wrap(loginExpiredTaskRow(item)));
+    else if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
     return th;
   }
 
@@ -926,6 +928,16 @@ export function createClientWorkDetail(dependencies) {
     return true;
   }
 
+  /** ログイン切れで失敗した委譲の子の、会話の終わりの行（チャットの同じ行。［ログインし直す］→ 済んだら「✓ ログインし直しました」。送り直さない） */
+  function loginExpiredTaskRow(item) {
+    const le = item.loginExpired;
+    const account = le.account ?? '';
+    return dependencies.turnFailedRow({ kind: 'auth', sessionId: item.childId, backend: le.backend,
+      auth: { mode: 'connectorsLogin', accountId: account, name: le.name ?? null },
+      connectorsError: { kind: 'ownDirLogin', scope: null, code: 'connectors-ownDirLogin', accountId: account, accountName: le.name ?? '', reauth: true, params: { expired: true } },
+      noResend: true, stored: true }, { mount: false });
+  }
+
   function modalChildNotes(item) {
     const mc = dependencies.modalChild;
     if (!mc) return;
@@ -937,7 +949,14 @@ export function createClientWorkDetail(dependencies) {
       old?.remove();
       view.place(view.wrap(el('div', 'm sys', text), key));
     };
-    note('note:error', item.error || '');
+    // ログイン切れで失敗した子は、生の失敗の文でなく、チャットと同じ行を置く（既にあればそのまま）
+    if (item.loginExpired) {
+      if (!view.thread.querySelector(':scope > .mw[data-key="note:error"]')) {
+        const w = view.wrap(loginExpiredTaskRow(item), 'note:error');
+        w.dataset.loginExpired = '1';
+        view.place(w);
+      }
+    } else note('note:error', item.error || '');
     note('note:notification', item.notification === 'unknown' ? t('dialog.tasks.notificationUnknown') : '');
   }
 
@@ -1035,7 +1054,12 @@ export function createClientWorkDetail(dependencies) {
         hhmm: (at) => hhmm(at),
         taskNoticeNode: (text, at) => dependencies.taskNoticeNode(text, at),
         paintInterruptLine: none,
-        turnFailedRow: (ev) => dependencies.turnFailedRow(ev),
+        // 子の会話の失敗の行は、子の筋に置く（主の筋に付けない）
+        turnFailedRow: (ev) => {
+          const node = dependencies.turnFailedRow(ev, { mount: false });
+          th.append(view.wrap(node));
+          return node;
+        },
         syncHistory: () => { void syncModalChildHistory(view); },
         currentSession: () => childId,
         isBusy: () => false,
@@ -1237,7 +1261,8 @@ export function createClientWorkDetail(dependencies) {
     const th = paintTask(view, item, next, marks, { reuse: !full });
     // 子が承認を待っていれば、ここで答えられる（子の会話へ移らなくてよい）。同じ承認は依頼元の会話にも中継されている
     if (view === dependencies.bg.view) paintDetailWaitingCards(th, item, view);
-    if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
+    if (item.loginExpired) th.append(dependencies.wrap(loginExpiredTaskRow(item)));
+    else if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
     if (item.notification === 'unknown') th.append(dependencies.wrap(el('div', 'm sys', t('dialog.tasks.notificationUnknown'))));
     return th;
   }

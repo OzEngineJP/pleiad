@@ -62,7 +62,9 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   completedAt?: number,                                 // 返信の投稿後、待っていた作業を含めて bot のターンが正常に完了した時刻
  *   state?: 'working'|'waiting'|'done'|'checking'|'failed'|'stopped'|'skipped',  // bot のターンの投稿・ルーティンの実行の根だけ
  *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string, requesterUid?: string },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）。requesterUid はそのターンを呼んだメンバー（ターンの払い手の uid）。無ければオーナーが呼んだもの
- *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run } | { kind: 'initialCwd' }  // Pleiad の設定の跡
+ *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run, reason?: 'login_expired', loginExpired?: { backend: string, account?: string, name?: string } }
+ *     | { kind: 'loginExpired', botId?: string, loginExpired: { backend: string, account?: string, name?: string } }  // ログイン切れの失敗の記録（機械が読む種類と切れた接続先）
+ *     | { kind: 'initialCwd' }  // Pleiad の設定の跡
  *     | import('../call/contract.mjs').Notice['_output']
  *     | { kind: 'callEnded', call: string, startedAt: number, endedAt: number, keep: boolean },  // 通話が終わった知らせ（core/call/records.mjs。keep: 入った人の PC のページに残すか）
  *   callEnd?: import('../call/contract.mjs').Notice['_output'], // チャンネルの開始投稿に付ける終了情報
@@ -95,6 +97,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   digest?: { [botId: string]: { text: string, at: number, lastAt: number, fingerprint: string } }, // bot ごとのエピソード要約
  *   deletedBot?: { id: string, name: string },            // 削除した bot の由来。ほかの生存 bot の会話・投稿は制限しない
  *   stopped: null | { by: Author, at: number },           // [止める]。人が次に書くまで新しく起こさない
+ *   failedLoginExpired?: { backend: string, account: string, name: string }, // 最後のターンがログイン切れで失敗したときの、切れた接続先（足元の札を「ログイン切れ」にする）
  *   origin?: { channelId: string, threadId: string },     // bot が自分のスレッドからチャンネルの流れへ @ を書いて新しくできたスレッドの、起こした元。[止める] は origin で結ばれた派生のスレッドにも届く
  *   status?: string,                                      // 一時チャットのスレッドの利用者の状態（会話の status と同じ器。60 字まで）。チャンネルのスレッドでは前の版の値で、読み替えた後は読まない
  *   statusId?: string,                                    // チャンネル（一時チャット・DM を除く）のスレッドの状態。そのチャンネルの状態の組の id、'archive' はアーカイブ、無い = 状態なし

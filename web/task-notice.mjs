@@ -10,6 +10,8 @@ const STATUS = FIELD("状態|Status"); // i18n-ignore: 通知の文の見出し�
 const TASK = FIELD("依頼|Task"); // i18n-ignore: 通知の文の見出し（上と同じ）
 const RESULT = /^(?:結果（子エージェントの報告）|Result \(the child agent's report\)):\n([\s\S]*)$/m; // i18n-ignore: 通知の文の見出し（上と同じ）
 const TAIL = /\n(?:元の依頼に必要な作業を続けてください。|Continue the work needed for the original request\.)\s*$/; // i18n-ignore: 通知の文の結び（上と同じ）
+// ログイン切れで子が続けられなかった通知（web/locales/<言語>/agent.json の delegation.loginExpired）。結果の行に「ログイン切れ」を添えるのに使う
+const LOGIN_EXPIRED = /(?:ログインが切れているため、子を続けられませんでした|Could not continue the child because the login for connection .*? has expired)/; // i18n-ignore: 通知の文の理由（上と同じ）
 
 /**
  * @param {string} text
@@ -26,6 +28,7 @@ export function parseTaskNotice(text) {
     status: STATUS.exec(s)?.[1]?.trim() ?? "",
     task: TASK.exec(s)?.[1]?.trim() ?? "",
     result,
+    loginExpired: LOGIN_EXPIRED.test(s),
   };
 }
 

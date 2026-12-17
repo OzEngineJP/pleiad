@@ -83,6 +83,7 @@ export function createCompletionNotifications({ host = window, openSession, open
   isViewing = () => false, isFocused = () => false, managedLifecycle = false, hostId = null }) {
   const seen = new Map();
   const seenReplies = new Set();
+  const loginSeen = new Set();   // OS の通知を出したログイン切れ（`<行き先>:<切れた時刻>`。ログインし直すまで出し直さない）
   let requested = false, disposed = false;
   // hostId: 複数のホストの画面で、この通知を出すホストの id（無ければ今のホスト）。通知に載せ、押したときの行き先にも渡す
   const openTarget = (id, targetHost = hostId) => disposed ? undefined
@@ -110,6 +111,25 @@ export function createCompletionNotifications({ host = window, openSession, open
       if (desktopBridge(host) || requested || host.Notification?.permission !== 'default') return;
       requested = true;
       try { Promise.resolve(host.Notification.requestPermission()).catch(() => {}); } catch {}
+    },
+    /**
+     * 接続先のログインが切れて返事が止まった（サーバーの loginExpired イベント）。止まったものがあるときだけ、接続先ごとに 1 回出す。
+     * 切り替えて続けられたとき（stopped が無い）は出さない（受信箱の 1 行だけ）。押すと 設定 › 接続先 のその接続先のカードが開く。
+     * ログインし直すまで（同じ出来事の間）は出し直さない
+     */
+    loginExpired(event, replay = false) {
+      if (replay || event.type !== 'loginExpired') return;
+      const login = event.login;
+      if (!login || typeof login.backend !== 'string' || !login.backend) return;
+      const id = `${SETTINGS_TARGET}conn:${login.backend}:${login.account ?? ''}`;
+      const at = Number.isFinite(login.at) ? login.at : 0;
+      const key = `${id}:${at}`;
+      if (login.reloggedIn) { loginSeen.delete(key); return; }
+      if (!(login.stopped > 0) || !settings().failed) return;
+      if (loginSeen.has(key)) return;
+      loginSeen.add(key);
+      show({ kind: 'failed', sessionId: id, completedAt: at || Date.now(),
+        title: t('inbox.line.loginExpired.title', { name: login.name || '' }), body: t('inbox.line.loginExpired.stopped', { count: login.stopped }) });
     },
     completed(event, session, replay = false) {
       if (replay || event.type !== 'completionReady'
@@ -262,9 +282,11 @@ export function createNotificationEvents(ports) {
     void ports.ensureListRows([event.sessionId]).then(() => fn(sessionFor(event)));
   };
   return {
-    inboxChanged(event) {
+    inboxChanged(event, replay = false) {
       // ToDo の人の返事待ち（あなた待ちの行と一緒にそろう）は、脇の「回答待ち」と頭の ◆ へ渡す
       if (event.type === 'todoWaits') { ports.applyTodoWaits(event); return true; }
+      // 接続先のログインが切れて返事が止まった（OS の通知。受信箱はサーバーの行を読む）
+      if (event.type === 'loginExpired') { completionNotifications.loginExpired(event, replay); return true; }
       if (event.type !== 'notificationsChanged') return false;
       inbox().onEvent(event);
       // 開いた待ちの一覧（入力欄の上の「あなた待ち」・脇の ◆ の元）も読み直す
@@ -332,6 +354,12 @@ export function mountNotificationNavigation(ports) {
     if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
       void ports.settingsConnection.openSettings('sync', []);
+      return;
+    }
+    // 接続先のログイン切れの通知（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のその接続先のカードを開く
+    if (typeof page === 'string' && page.startsWith('conn:')) {
+      const [backend, ...rest] = page.slice('conn:'.length).split(':');
+      ports.openConnection?.(backend, rest.join(':'));
       return;
     }
     // 端末の承認待ちは 設定 › リモート

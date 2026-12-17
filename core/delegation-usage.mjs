@@ -4,7 +4,7 @@
 //
 // snapshot() の形（core/delegation-routing.mjs の checkCandidate が読む）:
 //   { [backend]: { available, checkedAt, windows, accounts?, models: { [model]: bool } } }
-//   accounts … アカウントを登録したエージェント。[{ account: ''（ログイン中）| アカウント id, label, windows, identity, runnable }]
+//   accounts … アカウントを登録したエージェント。[{ account: ''（ログイン中）| アカウント id, label, windows, identity, runnable, loginExpired? }]
 //   models   … 候補に挙がっているモデルが今の一覧にあるか（設定画面の「一覧に見当たらない」の注意だけに使う。振り分けは飛ばさない）
 //   freeModels … 使用枠を使わないモデル { [model]: true }（一覧の行の free: true。振り分けはその候補に枠を当てない）
 
@@ -49,7 +49,7 @@ export function createUsageWarm({ warmModels, now = () => Date.now(), intervalMs
  *               アカウントの数だけ時間がかかりうるので、使用量の公開を待たせず、公開した後に（アカウントを 1 つずつ順に）呼ぶ。
  *               一覧が変わったときだけ、もう 1 回知らせる
  * scopeForAccount(b, account) … 候補に書かれたアカウントの範囲に絞ったバックエンド（使えなければ null）。アカウントごとに一覧を持つエージェントだけに使う
- * claudeIdentities() … { login: { org, email } | null, accounts: [{ id, usageLogin, identity }] }
+ * claudeIdentities() … { login: { org, email } | null, accounts: [{ id, usageLogin, usageExpired, identity }] }
  */
 export function createUsageMonitor({ backends, installed = () => true, read, candidates, modelKnown, warm = async () => {}, claudeIdentities = async () => null,
   scopeForAccount = null, intervalMs = REFRESH_MS, onChange = () => {} }) {
@@ -149,7 +149,9 @@ export function createUsageMonitor({ backends, installed = () => true, read, can
           ...(Object.hasOwn(row, 'checkedAt') ? { checkedAt: row.checkedAt } : {}),
           identity: ids ? (account ? registered?.identity ?? null : ids.login ?? null) : row.identity ?? null,
           // 登録したアカウントは資格情報（Claude は専用フォルダのログイン）が無いと会話を回せない。ログイン中のアカウントは使用量が読めていれば回せる
-          runnable: account && ids ? Boolean(registered?.usageLogin) : row.ready !== false };
+          // ログインが切れた印の付いたアカウントは、ログインし直すまで選ばない（loginExpired は振り分けの理由を分けるため）
+          runnable: account && ids ? Boolean(registered?.usageLogin) && !registered?.usageExpired : row.ready !== false,
+          ...(registered?.usageExpired ? { loginExpired: true } : {}) };
       });
     }
     return entry;

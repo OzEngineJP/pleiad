@@ -89,6 +89,11 @@
 /* 返事のない失敗: 「✕ 失敗」の右に理由を 1 行（長ければ省く。全文は title）と、その下に［やり直す］ */
 .post-state-reason{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-weak)}
 .post-retry-row{margin-top:6px}
+/* ログイン切れで止まった返事: 「失敗」の 2 字は縮めず、理由の側を省く（.post-state-reason）。ボタンは小さめ */
+.post-state.fix .post-state-text{flex:none;white-space:nowrap}
+.post-acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:var(--fs-xs);color:var(--ink-weak)}
+.post-acts .wait{display:inline-flex;align-items:center;gap:6px}
+.post-acts .btn{padding:2px 10px;font-size:var(--fs-xs)}
 
 /* ---- リアクション。札は面の階調（付けた自分の分は一段濃い面と青い数） */
 .reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}

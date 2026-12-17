@@ -99,7 +99,7 @@ export default async function (t) {
           get: async () => channel, list: async () => [channel], getPost: async ({ postId }) => structuredClone(posts.find((x) => x.id === postId) ?? null),
           read: async () => ({ posts: structuredClone(posts) }),
           post: async (a, by) => { const post = { id: `p_t${++postSeq}`, channelId: a.channelId, threadId: a.threadId, author: by?.kind === 'system' ? { kind: 'system' } : { kind: 'bot', botId: 'b_1' }, text: a.text, state: a.state, turn: a.turn, ...(typeof a.failure === 'string' ? { failure: a.failure } : {}), ...(a.notice ? { notice: a.notice } : {}), mentions: [], at: 4000, reactions: {} }; posts.push(post); return post; },
-          edit: async (a) => { const post = posts.find((x) => x.id === a.postId); Object.assign(post, ...[a.text !== undefined && { text: a.text }, a.state && { state: a.state }, a.presents && { presents: a.presents }, a.failedWithBody && { failedWithBody: true }, typeof a.failure === 'string' && { failure: a.failure }].filter(Boolean)); return structuredClone(post); },
+          edit: async (a) => { const post = posts.find((x) => x.id === a.postId); Object.assign(post, ...[a.text !== undefined && { text: a.text }, a.state && { state: a.state }, a.presents && { presents: a.presents }, a.failedWithBody && { failedWithBody: true }, typeof a.failure === 'string' && { failure: a.failure }, a.notice && { notice: a.notice }].filter(Boolean)); return structuredClone(post); },
           remove: async () => {},
           // 取り下げた投稿は流れから外れる（本物の store の snapshot と同じ）
           withdraw: async ({ postIds }) => { for (const id of postIds) { const i = posts.findIndex((x) => x.id === id); if (i >= 0) posts.splice(i, 1); } },
@@ -2827,6 +2827,97 @@ export default async function (t) {
           await w.d.onTurnEnd(next, { outcome: 'ok' });
           const redo = w.posts.find(p => p.turn?.sessionId === 's2');
           t.ok('bot: やり直した返答の投稿の turn に、替わった先の backend・model を書く', redo?.turn.backend === 'antigravity' && redo.turn.model === 'gemini-3.8-flash' && !('account' in redo.turn), JSON.stringify(redo));
+        }
+      }
+      // ログイン切れ（turnResult の kind: 'auth'。server が turn.authFailure に載せる）は、上限と同じく次の候補に替えて同じターンを続ける。
+      // 候補が無いときだけ失敗にし、どの接続先のログインが切れたかと、設定のどこからログインし直せるかを文に書く。
+      // 切り替え・失敗の記録には、機械が読める種類（reason / kind）と切れた接続先の id・表示名を載せる
+      {
+        const authOf = (name = 'private') => ({ backend: 'claude', auth: { mode: 'connectorsLogin', accountId: 'acct_a', name } });
+        const setupAuthWorld = async ({ route, name = 'private', withRows = true } = {}) => {
+          const w = world('none', { realStart: true });
+          const bot = await w.d.bots.get({ botId: 'b_1' });
+          bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['claude:opus-4.8', 'claude:sonnet'] } };
+          const routeCalls = [];
+          w.d.bots.routeSession = async (args) => { routeCalls.push(args); return route(args); };
+          if (withRows) {
+            w.host.accountRows = async () => [{ id: 'acct_a', name, ready: true }];
+            w.host.getBackend = (id) => ({ claude: { label: 'Claude Code' }, antigravity: { label: 'Antigravity' } })[id];
+          }
+          w.sessions.s1.backend = 'claude'; w.sessions.s1.model = 'opus-4.8'; w.sessions.s1.claudeAccount = 'acct_a';
+          w.d.bots.createSession = async () => {
+            w.sessions.s2 = { backend: 'claude', model: 'sonnet', claudeAccount: 'acct_b', bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } };
+            return { sessionId: 's2' };
+          };
+          w.turns.delete('s1');
+          await w.d.onPosted(w.posts[0], w.channel);
+          await until(() => w.d.activeCount() === 1, { label: 'ログイン切れの試験で bot が応答を始める' });
+          return { w, routeCalls };
+        };
+        // 何も書く前にログイン切れ → 次の候補へ同じ入力を渡し直して続ける（黙ってやり直すときも切り替えの 1 行を残す）
+        {
+          const { w, routeCalls } = await setupAuthWorld({ route: ({ limited }) => limited ? { candidate: 'claude:sonnet' } : { keep: true } });
+          w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'error', error: 'Failed to authenticate: this login reached its time limit and cannot be renewed', kind: 'auth' });
+          w.turn.authFailure = authOf();
+          await w.d.onTurnEnd(w.turn, { outcome: 'error' });
+          await tick();
+          const item = (await w.d.inbox.list({})).find(i => i.postId === 'p_root');
+          const line = w.posts.find(p => p.author.kind === 'system' && p.notice);
+          const reruns = w.started.filter(({ args }) => args.sessionId === 's2');
+          t.ok('bot: ログイン切れでも候補が替えられるなら、次の候補へ依頼を移して同じターンを続ける（失敗の投稿は出さない）',
+            w.threads['c_1/p_root'].sessions.b_1 === 's2' && item?.sessionId === 's2' && reruns.length === 1 && !w.posts.some(p => String(p.text ?? '').includes('失敗しました')),
+            JSON.stringify({ item, started: w.started.map(({ args }) => args.sessionId), posts: w.posts.map(p => [p.text, p.state]) }));
+          const authCall = routeCalls.find(c => c.limited);
+          t.ok('bot: ログイン切れの切り替えは routeSession に loginExpired（切れた接続先の id・表示名）を渡して選び直す',
+            authCall?.limited === true && authCall?.loginExpired?.backend === 'claude' && authCall?.loginExpired?.account === 'acct_a' && authCall?.loginExpired?.name === 'private',
+            JSON.stringify(routeCalls));
+          t.ok('bot: ログイン切れの切り替えの 1 行は理由がログイン切れだと分かる文で、記録に reason と切れた接続先（id・表示名）を載せる',
+            line?.text === 'ログインが切れたため opus-4.8 から sonnet に切り替えました'
+            && line.notice.kind === 'limitSwitched' && line.notice.reason === 'login_expired'
+            && JSON.stringify(line.notice.loginExpired) === JSON.stringify({ backend: 'claude', account: 'acct_a', name: 'private' })
+            && line.notice.from?.account === 'acct_a' && line.notice.to?.account === 'acct_b', JSON.stringify(line));
+          t.ok('bot: ログイン切れは使用量の上限ではないので、bot を休憩にしない', w.d.restingUntil(await w.d.bots.get({ botId: 'b_1' })) === null);
+        }
+        // 途中まで書いた後にログイン切れ → その応答は止め、次の応答から次の候補を使う（上限で途中停止したときと同じ扱い）
+        {
+          const { w } = await setupAuthWorld({ route: ({ limited }) => limited ? { candidate: 'claude:sonnet' } : { keep: true } });
+          w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '途中まで書いた' });
+          w.d.onTurnEvent(w.turn, { type: 'text.end' });
+          w.d.onTurnEvent(w.turn, { type: 'tool.start', name: 'shell' });
+          await tick();
+          w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'error', error: 'Failed to authenticate', kind: 'auth' });
+          w.turn.authFailure = authOf();
+          await w.d.onTurnEnd(w.turn, { outcome: 'error' });
+          await tick();
+          const line = w.posts.find(p => p.author.kind === 'system' && p.notice);
+          const partial = w.posts.find(p => p.author.kind === 'bot' && p.state === 'stopped');
+          t.ok('bot: 途中まで書いた後にログイン切れになったら、依頼は渡し直さず、次の候補へ替えたことを知らせる',
+            w.threads['c_1/p_root'].sessions.b_1 === 's2' && w.started.filter(({ args }) => args.sessionId === 's2').length === 0
+            && partial?.text === '途中まで書いた', JSON.stringify(w.posts));
+          t.ok('bot: 途中で止めたログイン切れの知らせは、切れた接続先の名前と次に使う候補を入れ、記録に reason と切れた接続先を載せる',
+            line?.text === '🦉 Owl は接続先「private」のログインが切れたため、この応答を止めました。次の応答から sonnet を使います。'
+            && line.notice.kind === 'limitStopped' && line.notice.reason === 'login_expired'
+            && JSON.stringify(line.notice.loginExpired) === JSON.stringify({ backend: 'claude', account: 'acct_a', name: 'private' }), JSON.stringify(line));
+        }
+        // 候補が無い → 今までどおり失敗。文にはどの接続先のログインが切れたかと、設定のどこからログインし直せるかを書く。
+        // 表示名が auth に無ければアカウントの一覧から引き、失敗の記録に kind: loginExpired と id・表示名を載せる
+        {
+          const { w, routeCalls } = await setupAuthWorld({ route: ({ limited }) => limited ? null : { keep: true }, withRows: true });
+          w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'error', error: 'Failed to authenticate: this login reached its time limit and cannot be renewed', kind: 'auth' });
+          w.turn.authFailure = { backend: 'claude', auth: { mode: 'connectorsLogin', accountId: 'acct_a', name: null } };
+          await w.d.onTurnEnd(w.turn, { outcome: 'error' });
+          await tick();
+          const failed = w.posts.find(p => p.state === 'failed');
+          const authCall = routeCalls.find(c => c.limited);
+          t.ok('bot: ログイン切れで次の候補が無ければ失敗のまま（会話は元のまま）',
+            w.threads['c_1/p_root'].sessions.b_1 === 's1' && w.started.filter(({ args }) => args.sessionId === 's2').length === 0
+            && authCall?.limited === true && authCall?.loginExpired?.account === 'acct_a', JSON.stringify({ routeCalls, posts: w.posts }));
+          t.ok('bot: 候補が無いときの失敗の文に、切れた接続先の表示名と、設定のどこからログインし直せるかを書く',
+            failed?.text?.includes('接続先「private」のログインが切れているため') && failed.text.includes('設定 › エージェント設定の接続先でログインし直してください')
+            && failed.failure?.includes('private') && failed.failure?.includes('ログインし直してください'), JSON.stringify(failed));
+          t.ok('bot: 失敗の記録に機械が読める種類（kind: loginExpired）と切れた接続先の id・表示名を載せる',
+            failed?.notice?.kind === 'loginExpired'
+            && JSON.stringify(failed.notice.loginExpired) === JSON.stringify({ backend: 'claude', account: 'acct_a', name: 'private' }), JSON.stringify(failed?.notice));
         }
       }
       // 子の完了の知らせで起きたターン（内部のターン。送信待ちの項目が無い）が上限で終わったら、人の入力を待たずに同じ入力を次の候補へ渡す（#250）。

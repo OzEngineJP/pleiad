@@ -19,6 +19,11 @@ const item = z.object({
   todoTitle: z.optional(z.string()),
   // 無人の実行の問題報告（kind が 'report'）の種類
   problem: z.optional(z.string()),
+  // 接続先のログイン切れの行（kind が 'failed'）。1 接続先に 1 行に、止まった返事の数・切り替えた先・ログインし直したかをまとめる
+  login: z.optional(z.looseObject({
+    backend: z.string(), account: z.optional(z.string()), name: z.optional(z.string()), stopped: z.optional(z.number()),
+    switchedTo: z.optional(z.string()), reloggedIn: z.optional(z.boolean()), at: z.optional(z.number()),
+  })),
 });
 const counts = z.object({ unread: z.number(), waiting: z.number() });
 const page = z.extend(counts, { items: z.array(item), hasMore: z.boolean() });

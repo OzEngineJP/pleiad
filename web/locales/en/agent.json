@@ -408,6 +408,8 @@
     "modelUnknown": "model_unknown: The model {{model}} is not in the current {{backend}} model list (available: {{models}}). Fix or omit model and delegate again.",
     "accountUnknown": "account_unknown: the connection {{account}} is not registered (available: {{accounts}}; the account values from pleiad_usage). Nothing was changed.",
     "accountNoToken": "account_no_token: the connection {{account}} isn't signed in, so the child cannot run on it (available: {{accounts}}). Nothing was changed.",
+    "accountLoginExpired": "account_login_expired: the connection {{account}} has an expired login, so the child cannot run on it (available: {{accounts}}). Sign in again from Connections in Settings › Agent settings. Nothing was changed.",
+    "loginExpired": "Could not continue the child because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings.",
     "accountNotInTiers": "account_not_in_tiers: the {{agent}} connection is not included in the delegation candidates. When account is omitted, only connections placed in the delegation settings candidates can be used. Nothing was changed.",
     "accountNotInTiersRoutingOff": "account_not_in_tiers: the {{agent}} connection is not included in the delegation candidates. When account is omitted, only connections placed in the delegation settings candidates can be used. Nothing was changed.",
     "cwdNotDirectory": "cwd must be a directory.",
@@ -2565,7 +2567,10 @@
       "withAccount": "{{name}} ({{account}})",
       "defaultAccount": "Default",
       "unknownAccount": "Unknown account",
+      "loginAccount": "Signed-in account",
       "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
+      "switchedLineAuth": "Switched from {{from}} to {{to}} because the sign-in expired",
+      "switchedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
       "resumed": "{{bot}} has resumed."
     },
     "memo": {
@@ -2594,7 +2599,7 @@
     },
     "personaUpdated": "Your persona instructions have been updated. From now on, follow the instructions below in place of the persona and usage instructions given at the start of this conversation:\n{{persona}}",
     "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
-    "turn": { "failed": "Failed: {{error}}" },
+    "turn": { "failed": "Failed: {{error}}", "loginExpired": "Could not respond because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings." },
     "call": { "ended": "Call ended · {{minutes}} min", "endedNotKept": "Call ended · {{minutes}} min · Not kept in pages (org rule)" }
   },
   "callPages": {

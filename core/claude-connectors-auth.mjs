@@ -82,8 +82,8 @@ export class ConnectorsAuthError extends AccountError {
     this.connectorsKind = kind;
     this.connectorsScope = scope;
     // 画面の失敗の行に出す細目（版・OS・指定の名前）。秘密は入らない（名前は環境変数・設定の鍵の名前）
-    this.connectorsParams = Object.fromEntries(['cli', 'sdk', 'verified', 'platform', 'names']
-      .filter(k => typeof params[k] === 'string' && params[k]).map(k => [k, params[k]]));
+    this.connectorsParams = { ...Object.fromEntries(['cli', 'sdk', 'verified', 'platform', 'names']
+      .filter(k => typeof params[k] === 'string' && params[k]).map(k => [k, params[k]])), ...(params.expired === true ? { expired: true } : {}) };
   }
 }
 
@@ -453,12 +453,14 @@ export function createClaudeConnectorsAuth({ accounts, versions, env = process.e
   async function ownDirLogin(account, dir) {
     const name = account.name ?? account.id;
     const root = await fs.lstat(dir).catch(() => null);
-    if (!root?.isDirectory() || !await accounts.hasUsageLogin(account.id)) throw new ConnectorsAuthError('ownDirLogin', { name });
+    // 以前ログインしていた（ログインの印がある）のにログインが無い = ログインが切れた（未ログインと文面を分ける）
+    const logged = await accounts.hasUsageLogin(account.id);
+    if (!root?.isDirectory() || !logged) throw new ConnectorsAuthError('ownDirLogin', { name, ...(logged ? { expired: true } : {}) });
     // ログインの有無だけを見る（macOS はキーチェーンの項目の有無。中身は読まない）
     const found = await loginPresent(dir, { platform });
     if (found === 'keychain') throw new ConnectorsAuthError('keychain', { name });
     if (found === 'platform') throw new ConnectorsAuthError('platform', { name, platform });
-    if (found !== 'present') throw new ConnectorsAuthError('ownDirLogin', { name });
+    if (found !== 'present') throw new ConnectorsAuthError('ownDirLogin', { name, expired: true });
     const profile = await fs.lstat(path.join(dir, '.claude.json')).catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return null;

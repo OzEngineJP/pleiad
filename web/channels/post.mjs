@@ -19,6 +19,7 @@ import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtm
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
+import { loginExpiredOf } from './login-expired.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 import { hostOrOwnOrNull } from '../host-ref.mjs';
 
@@ -322,6 +323,21 @@ function stateLine(post, ctx) {
     row.append(el('span', 'post-state-sq'), el('span', 'post-state-text', t('channels:feed.state.stopped')));
     return row;
   }
+  // ログイン切れで止まった返事: 送り直し中は「考えている」、それ以外は理由に切れた接続先の名前を出す（英語の生の文・終了コードは出さない）
+  const loginExpired = loginExpiredOf(post);
+  const loginUi = loginExpired && ctx?.loginExpired ? ctx.loginExpired : null;
+  if (loginUi && loginUi.phase(post.id) === 'resending') return workingLine(undefined, false);
+  if (loginUi) {
+    const row = el('div', 'post-state failed fix');
+    row.append(el('span', 'post-state-mark', '✕'), el('span', 'post-state-text', t('channels:feed.state.failed')));
+    const whyText = loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
+      ? t('channels:feed.loginExpired.reason', { name: loginExpired.name || t('channels:agentRun.loginAccount') })
+      : t('channels:feed.loginExpired.stopped');
+    const why = el('span', 'post-state-reason', whyText);
+    why.title = whyText;
+    row.append(why);
+    return row;
+  }
   const softFailure = state === 'failed' && post.turn && post.failedWithBody;
   const row = el('div', `post-state ${softFailure ? 'failed-body' : state}`);
   if (state === 'working') row.append(runMark(t('channels:feed.state.working')));
@@ -389,7 +405,8 @@ export function renderSummary(post, ctx) {
     status = { kind: 'working', faces: live.slice(0, 2).map((bot) => botIcon(bot, 'ts-bot-icon')),
       names: live.length ? names : (th?.deletedBot?.name || ''), marks: mark ? marks : [runMark(t('channels:feed.state.working'))] };
   } else if (mark ? mark.activityKind === 'stopped' && mark.stopped?.failed : th?.state === 'failed') {
-    status = { kind: 'failed', marks };
+    // ログイン切れで止まったスレッドは、足元の札を「ログイン切れ」にする（形と色は「失敗」と同じ）
+    status = { kind: 'failed', marks, ...(th?.failedLoginExpired ? { text: t('channels:feed.loginExpired.tag') } : {}) };
   } else if (s?.lastAt) {
     status = { kind: 'last', when: whenText(s.lastAt), marks };
   }
@@ -525,8 +542,41 @@ export function fillPost(root, post, ctx, keep = null) {
   if (!post.deletedAt) {
     const state = stateLine(post, ctx);
     if (state) main.append(state);
-    // 返事のない失敗: 返事の場所に［やり直す］（最後の投稿のときだけ。ctx.actions.retry が持ち主）
-    if (isTurnFailure(post) && ctx.actions.canRetry?.(post)) {
+    const loginExpired = loginExpiredOf(post);
+    const loginUi = loginExpired && ctx.loginExpired ? ctx.loginExpired : null;
+    if (loginUi) {
+      const phase = loginUi.phase(post.id);
+      if (phase === 'waiting') {
+        // ログイン中: 回る印と案内、ログインの画面を開き直す入口、取り消す（チャットの同じ行と同じ流れ）
+        const row = el('div', 'post-acts');
+        const wait = el('span', 'wait');
+        wait.append(runMark(), el('span', null, t('channels:feed.loginExpired.waiting')));
+        const again = el('button', 'btn', t('channels:feed.loginExpired.signInAgain'));
+        again.type = 'button'; again.onclick = () => loginUi.start(post);
+        const cancel = el('button', 'btn', t('channels:feed.loginExpired.cancel'));
+        cancel.type = 'button'; cancel.onclick = () => loginUi.cancel(post);
+        row.append(wait, again, cancel);
+        main.append(row);
+      } else if (phase !== 'resending' && loginUi.expired(loginExpired)) {
+        // ログインが切れている間は、［やり直す］の代わりに［ログインし直す］（最後の投稿のときだけ）
+        if (ctx.actions.canRetry?.(post)) {
+          const row = el('div', 'post-acts');
+          const btn = el('button', 'btn btn-primary', t('channels:feed.loginExpired.signInAgain'));
+          btn.type = 'button'; btn.onclick = () => loginUi.start(post);
+          row.append(btn);
+          main.append(row);
+        }
+      } else if (phase !== 'resending' && ctx.actions.canRetry?.(post)) {
+        // ほかの場所でログインし直した後は、今までどおり［やり直す］
+        const retry = el('button', 'btn post-retry', t('channels:feed.retryTurn'));
+        retry.type = 'button';
+        retry.onclick = () => { retry.disabled = true; ctx.actions.retry(post).finally(() => { retry.disabled = false; }); };
+        const retryRow = el('div', 'post-retry-row');
+        retryRow.append(retry);
+        main.append(retryRow);
+      }
+    } else if (isTurnFailure(post) && ctx.actions.canRetry?.(post)) {
+      // 返事のない失敗: 返事の場所に［やり直す］（最後の投稿のときだけ。ctx.actions.retry が持ち主）
       const retry = el('button', 'btn post-retry', t('channels:feed.retryTurn'));
       retry.type = 'button';
       retry.onclick = () => { retry.disabled = true; ctx.actions.retry(post).finally(() => { retry.disabled = false; }); };
