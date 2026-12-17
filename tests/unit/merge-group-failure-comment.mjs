@@ -1,4 +1,4 @@
-// merge queue で全統合試験が落ちたときの PR へのコメントの確かめ（scripts/comment-merge-group-failure.mjs）と、test.yml の job の権限が呼ぶ側に収まることの確かめ。
+// merge queue で全統合試験が落ちたときの PR へのコメントの確かめ（scripts/comment-merge-group-failure.mjs、.github/workflows/merge-group-failure-comment.yml）と、test.yml の job の権限が呼ぶ側に収まることの確かめ。
 // GitHub は呼ばない。API は偽物で、同じ run・同じ attempt で 1 回だけ書くこと、取り消された run や別の枝には書かないこと、
 // コメントの前に PR がもうキューに居ない（mergeQueueEntry が null）こととマージされていないことを確かめること（キューに居る・外れた・マージ済み）を確かめる。
 import fs from 'node:fs';
@@ -43,8 +43,8 @@ const defaultRun = (over = {}) => ({
   event: 'merge_group',
   head_branch: REF,
   run_attempt: Number(ATTEMPT),
-  status: 'in_progress',
-  conclusion: null,
+  status: 'completed',
+  conclusion: 'failure',
   ...over,
 });
 const defaultJobs = [
@@ -106,7 +106,7 @@ function fakeApi({ run = defaultRun(), jobs = defaultJobs, logs = new Map([[11, 
 
 const invoke = (fake, over = {}) => notifyMergeGroupFailure({
   api: fake.api, text: fake.text, post: fake.post, graphql: fake.graphql, repo: REPO, ref: REF, runId: RUN_ID, attempt: ATTEMPT, runUrl: RUN_URL,
-  needs: { 'test-summary': { result: 'failure' } }, log: () => {}, sleep: async (ms) => { fake.sleeps.push(ms); }, ...over,
+  log: () => {}, sleep: async (ms) => { fake.sleeps.push(ms); }, ...over,
 });
 
 export default async function (t) {
@@ -175,12 +175,17 @@ export default async function (t) {
   }
   {
     const notQueue = await invoke(fakeApi(), { ref: 'refs/heads/main' });
-    const notFailed = await invoke(fakeApi(), { needs: { 'test-summary': { result: 'cancelled' } } });
-    t.ok('main 向けの仮ブランチでない・test-summary が失敗でない（取り消しなど）ときは書かない',
+    const summaryCancelled = defaultJobs.map((job) => job.name === 'test-summary' ? { ...job, conclusion: 'cancelled' } : job);
+    const notFailed = await invoke(fakeApi({ jobs: summaryCancelled }));
+    const noSummary = await invoke(fakeApi({ jobs: defaultJobs.filter((job) => job.name !== 'test-summary') }));
+    t.ok('main 向けの仮ブランチでない・test-summary が失敗でない（取り消しなど）・test-summary が無いときは書かない',
       notQueue.outcome === 'skipped' && notQueue.reason === 'not-queue-ref'
-      && notFailed.outcome === 'skipped' && notFailed.reason === 'test-summary-not-failed');
+      && notFailed.outcome === 'skipped' && notFailed.reason === 'test-summary-not-failed'
+      && noSummary.outcome === 'skipped' && noSummary.reason === 'test-summary-missing');
     const cancelled = await invoke(fakeApi({ run: defaultRun({ conclusion: 'cancelled' }) }));
     t.ok('取り消された run（後ろの PR の巻き添え）には書かない', cancelled.outcome === 'skipped' && cancelled.reason === 'cancelled');
+    const successRun = await invoke(fakeApi({ run: defaultRun({ conclusion: 'success' }) }));
+    t.ok('失敗で終わっていない run には書かない', successRun.outcome === 'skipped' && successRun.reason === 'run-not-failed');
     const pushRun = await invoke(fakeApi({ run: defaultRun({ event: 'push' }) }));
     const otherBranch = await invoke(fakeApi({ run: defaultRun({ head_branch: 'gh-readonly-queue/main/pr-955-' + 'b'.repeat(40) }) }));
     const otherAttempt = await invoke(fakeApi({ run: defaultRun({ run_attempt: 2 }) }));
@@ -190,10 +195,15 @@ export default async function (t) {
       && otherAttempt.outcome === 'skipped' && otherAttempt.reason === 'run-attempt-changed', JSON.stringify([pushRun, otherBranch, otherAttempt]));
   }
   {
-    const fake = fakeApi({ fail: { jobs: true, logs: true } });
-    const result = await invoke(fake);
-    t.ok('job の一覧が取れなくても needs の失敗名でコメントし、ログが取れなくても job 名だけでコメントする',
-      result.outcome === 'commented' && result.failedJobs.join() === 'test-summary' && result.suites.length === 0 && fake.posts.length === 1, JSON.stringify(result));
+    const noJobs = fakeApi({ fail: { jobs: true } });
+    const result = await invoke(noJobs);
+    t.ok('job の一覧が取れなければ test-summary の失敗を確かめられないので書かない',
+      result.outcome === 'skipped' && result.reason.startsWith('jobs-unreadable') && noJobs.posts.length === 0, JSON.stringify(result));
+    const noLogs = fakeApi({ fail: { logs: true } });
+    const withoutSuites = await invoke(noLogs);
+    t.ok('ログが取れなくても job 名だけでコメントする',
+      withoutSuites.outcome === 'commented' && withoutSuites.failedJobs.join() === 'test (windows-latest, 22.16, 2/3),browser (2),test-summary'
+      && withoutSuites.suites.length === 0 && noLogs.posts.length === 1, JSON.stringify(withoutSuites));
     const noComments = fakeApi({ fail: { comments: true } });
     const r2 = await invoke(noComments);
     t.ok('既存のコメントを読めなければ二重を避けて書かない', r2.outcome === 'skipped' && r2.reason.startsWith('comments-unreadable') && noComments.posts.length === 0, JSON.stringify(r2));
@@ -258,16 +268,50 @@ export default async function (t) {
     const logs = [];
     try {
       const code = await main({
-        GITHUB_REPOSITORY: REPO, GITHUB_RUN_ID: RUN_ID, GITHUB_RUN_ATTEMPT: ATTEMPT,
-        MERGE_GROUP_REF: REF, NEEDS_JSON: JSON.stringify({ 'test-summary': { result: 'failure' } }),
+        GITHUB_REPOSITORY: REPO, TARGET_RUN_ID: RUN_ID, TARGET_RUN_ATTEMPT: ATTEMPT,
+        GITHUB_RUN_ID: '99999999999', GITHUB_RUN_ATTEMPT: '9',
+        MERGE_GROUP_REF: REF,
         GITHUB_SERVER_URL: 'https://github.com', GITHUB_STEP_SUMMARY: summary,
       }, { api: fake.api, text: fake.text, post: fake.post, graphql: fake.graphql, log: (s) => logs.push(s), sleep: async () => {} });
       const text = fs.readFileSync(summary, 'utf8');
-      t.ok('CLI は環境変数から PR・run を読んでコメントし、job のまとめに残す',
+      t.ok('CLI は TARGET_RUN_ID・TARGET_RUN_ATTEMPT（GITHUB_RUN_ID ではない）から対象の run を読んでコメントし、job のまとめに残す',
         code === 0 && fake.posts.length === 1 && fake.posts[0].body.includes(RUN_URL) && text.includes('PR #954') && text.includes('design-tokens'), text);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  // ---- workflow_run で動く workflow の形: test の completed、既定ブランチ、最小権限
+  {
+    const { parse } = await import('yaml');
+    const wf = parse(fs.readFileSync(path.join(ROOT, '.github/workflows/merge-group-failure-comment.yml'), 'utf8'));
+    const job = wf.jobs?.['comment-failed-merge-group'];
+    t.ok('test workflow の completed を gh-readonly-queue/main/** で受ける',
+      Object.keys(wf.on).join(',') === 'workflow_run'
+      && JSON.stringify(wf.on.workflow_run.workflows) === JSON.stringify(['test'])
+      && JSON.stringify(wf.on.workflow_run.types) === JSON.stringify(['completed'])
+      && JSON.stringify(wf.on.workflow_run.branches) === JSON.stringify(['gh-readonly-queue/main/**']), JSON.stringify(wf.on));
+    t.ok('merge_group の failure だけを対象にする（取り消された run には書かない）',
+      Object.keys(wf.jobs ?? {}).join(',') === 'comment-failed-merge-group'
+      && job?.if === "github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.conclusion == 'failure'", String(job?.if));
+    t.ok('同じ test run の通知は重ねず、古い方も止めない',
+      wf.concurrency?.group === 'merge-group-failure-comment-${{ github.event.workflow_run.id }}' && wf.concurrency?.['cancel-in-progress'] === false, JSON.stringify(wf.concurrency));
+    t.ok('workflow 全体は contents: read だけ、job だけ contents/actions の読み取りと pull-requests: write を持つ',
+      wf.permissions?.contents === 'read' && wf.permissions?.actions === undefined && wf.permissions?.['pull-requests'] === undefined
+      && JSON.stringify(job?.permissions) === JSON.stringify({ contents: 'read', actions: 'read', 'pull-requests': 'write' }), JSON.stringify({ top: wf.permissions, job: job?.permissions }));
+    const uses = job?.steps?.filter((s) => s.uses).map((s) => s.uses) ?? [];
+    t.ok('使う action は commit の SHA で固定', uses.length > 0 && uses.every((u) => /@[0-9a-f]{40}$/.test(u)), JSON.stringify(uses));
+    const checkout = job?.steps?.find((s) => s.uses?.startsWith('actions/checkout@'));
+    t.ok('既定ブランチの信頼したコードだけを読み、資格情報を残さない',
+      checkout?.with?.ref === '${{ github.event.repository.default_branch }}' && checkout?.with?.['persist-credentials'] === false, JSON.stringify(checkout));
+    const step = job?.steps?.find((s) => s.run === 'node scripts/comment-merge-group-failure.mjs');
+    t.ok('対象の run は GITHUB_RUN_ID ではなく TARGET_RUN_ID・TARGET_RUN_ATTEMPT・MERGE_GROUP_REF で渡す',
+      step?.env?.GH_TOKEN === '${{ github.token }}'
+      && step?.env?.TARGET_RUN_ID === '${{ github.event.workflow_run.id }}'
+      && step?.env?.TARGET_RUN_ATTEMPT === '${{ github.event.workflow_run.run_attempt }}'
+      && step?.env?.MERGE_GROUP_REF === '${{ github.event.workflow_run.head_branch }}'
+      && !('GITHUB_RUN_ID' in (step?.env ?? {})) && !('GITHUB_RUN_ATTEMPT' in (step?.env ?? {})) && !('NEEDS_JSON' in (step?.env ?? {})), JSON.stringify(step?.env));
+    t.ok('秘密は使わない', !JSON.stringify(wf).includes('secrets.'), JSON.stringify(wf).match(/secrets\.\w+/g)?.join(',') ?? '');
   }
 
   // ---- test.yml は配布の workflow から workflow_call で呼ばれる。呼ばれた側の job が呼ぶ側より強い権限を求めると、
