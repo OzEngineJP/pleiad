@@ -72,9 +72,8 @@
     "botsEmpty": "bot はまだありません",
     "routinesEmpty": "ルーティンはまだありません",
     "routinesFailed_other": "失敗 {{count}} 件",
-    "botState": { "idle": "待機", "working": "作業中", "waiting": "あなた待ち", "restingShort": "{{time}} まで休憩", "resting": "休憩中" },
+    "botState": { "idle": "待機", "working": "作業中", "waiting": "あなた待ち" },
     "openDm": "DM を開く",
-    "wakeBot": "再開する",
     "openBot": "bot の設定",
     "dm": "DM",
     "home": "チャット",
@@ -264,8 +263,7 @@
     "composer": {
       "placeholder": "スレッドに返信",
       "working": "スレッドに返信 · 作業中でも {{name}} に届きます",
-      "to": "スレッドに返信 · {{name}} に届きます",
-      "resting": "スレッドに返信 · {{name}} は {{time}} まで休憩中"
+      "to": "スレッドに返信 · {{name}} に届きます"
     },
     "stopFailed": "止められませんでした: {{error}}",
     "titleNoSession": "このスレッドにはまだ bot の会話がありません",
@@ -278,9 +276,6 @@
     "nameLabel": "名前",
     "namePlaceholder": "名前（例: Owl）",
     "openDm": "DM を開く",
-    "wake": "再開",
-    "woke": "{{bot}} を再開しました",
-    "wakeFailed": "まだ使える候補がありません",
     "createButton": "作る",
     "onboard": { "next": "次へ", "back": "戻る" },
     "color": { "title": "色", "blue": "青", "orange": "橙", "green": "緑", "pink": "桃", "purple": "紫", "yellow": "黄", "teal": "青緑", "red": "赤" },
@@ -338,8 +333,7 @@
     "state": {
       "working": "作業中",
       "waiting": "あなた待ち",
-      "idle": "待機",
-      "restingShort": "{{time}} まで休憩"
+      "idle": "待機"
     },
     "saveFailed": "保存できませんでした: {{error}}",
     "hostUnavailable": "選択したホストに接続できません。",

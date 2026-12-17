@@ -89,19 +89,11 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "channels:side.botState.resting": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
     "channels:side.botState.working": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
     "channels:side.loading": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
-    "channels:thread.composer.resting": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },

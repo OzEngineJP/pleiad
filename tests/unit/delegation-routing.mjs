@@ -230,10 +230,11 @@ export default async function (t) {
     const blocked = (...args) => limits.get(...args) && { reason: 'recently_limited' };
     const check = limitsOnly => checkCandidate('antigravity:', { usage, settings, now: NOW, blocked, limitsOnly });
     limits.record({ backend: 'antigravity', model: '' });
-    t.ok('既定のモデル名が分かっても通常・上限のみの両方で停止中の枠を飛ばす',
-      check(false).reason === 'recently_limited' && check(true).reason === 'recently_limited');
+    t.ok('既定のモデル名が分かっても通常・上限のみの両方で、断られた記録のある枠は後回し（候補からは外さない）',
+      check(false).ok && check(false).deferred && check(false).reason === 'recently_limited'
+      && check(true).ok && check(true).deferred && check(true).reason === 'recently_limited');
     limits.clear('antigravity', '', null);
-    t.ok('既定の枠の解除後は両方で選べる', check(false).ok && check(true).ok);
+    t.ok('既定の枠の解除後は両方で選べる', check(false).ok && !check(false).deferred && check(true).ok && !check(true).deferred);
   }
   const again = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:': 'model_unknown' } });
   t.ok('選んだ後の確かめで落ちた候補（rejected）は理由を付けて飛ばし、次の候補へ', target(again) === 'claude:null@main' && again.routing.skipped[0].reason === 'model_unknown');
@@ -294,7 +295,7 @@ export default async function (t) {
   t.ok('余裕ありのアカウントも 5 時間以外の最大使用率をペースより先に比べる', pickFrom(readyPressure) === 'lower-week');
   t.ok('段に入っていないアカウントは、空いていても選ばない', pickFrom(softUsage, ['', 'second']) === '' && pickFrom(softUsage, ['second']) === 'second');
   const allHeld = () => ({ reason: 'recently_limited', until: NOW + HOUR });
-  t.ok('どれも使えなければ並びの先頭（上限で止まった枠だけが使えない扱い）。段にアカウントが無ければ null',
+  t.ok('どれも断られた記録があれば並びの先頭に送る（記録は後回しにだけ使う）。段にアカウントが無ければ null',
     pickAccount({ backend: 'claude', model: 'opus', accounts: ['second', 'oz'], usage: softUsage, settings: softSettings, now: NOW, blocked: allHeld }) === 'second'
     && pickFrom(softUsage, []) === null);
   const candidatePressure = routeAt('investigate', 'mid', { ...S1,
@@ -321,13 +322,13 @@ export default async function (t) {
     && lower.routing.baseTier === 't4' && lower.routing.tier === 't3' && lower.routing.skipped.every(s => s.reason === 'recently_limited'), JSON.stringify(lower.routing.skipped));
   const lowerSoft = routeBlocked('design', 'mid', { ...S1, codex: { ...S1.codex, windows: [week(92, 80, { limitId: 'codex' })] } }, softSettings, claudeHeld);
   t.ok('下の段ではその段の余裕が少ない候補を、さらに下の余裕ありより先に選ぶ', target(lowerSoft) === 'codex:gpt-6-sol'
-    && lowerSoft.routing.tier === 't3' && lowerSoft.routing.selectedWithLowHeadroom.reason === 'quota_high');
+    && lowerSoft.routing.tier === 't3' && lowerSoft.routing.selectedWithLowHeadroom.reason === 'quota_high', JSON.stringify(lowerSoft.routing));
   const exhausted = routeBlocked('design', 'mid', S1, softSettings, allHeld);
-  t.ok('見た全部の段が上限で止まった枠のときだけ失敗し、アカウントを持つ候補の行にはアカウントを添える', !exhausted.ok
-    && exhausted.routing.skipped.filter(s => s.candidate === 'claude:opus').length === 1
-    && exhausted.routing.skipped.find(s => s.candidate === 'claude:opus').account === ''
+  t.ok('見た全部の候補に断られた記録があっても、候補から外さず段の順の先頭へ送る（アカウントを持つ候補の行にはアカウントを添える）', exhausted.ok
+    && target(exhausted) === 'claude:opus@main'
+    && exhausted.routing.skipped.find(s => s.candidate === 'claude:fable')?.account === ''
     && !Object.hasOwn(exhausted.routing.skipped.find(s => s.candidate === 'codex:gpt-6-sol'), 'account')
-    && exhausted.routing.skipped.some(s => s.tier === 't1'));
+    && exhausted.routing.skipped.some(s => s.tier === 't1'), JSON.stringify(exhausted.routing));
   const mixedUsage = { claude: { ...S1.claude, accounts: [
     { account: 'week', label: 'week', runnable: true, windows: [h5(20), week(100, 70)] },
     { account: 'five', label: 'five', runnable: true, windows: [h5(100), week(20, 70)] },
@@ -350,12 +351,13 @@ export default async function (t) {
     && perAccountStates.account === '' && perAccountStates.accountLabel === 'login' && perAccountStates.usable && perAccountStates.deferred === true && perAccountStates.reason === 'quota_high'
     && perAccountStates.window.usedPercent === 83 && !Object.hasOwn(perAccountStates, 'accounts'), JSON.stringify(perAccountStates));
   const heldStates = candidateStates({ settings: softSettings, usage: S1, now: NOW, blocked: allHeld }).find(s => s.candidate === 'claude:opus');
-  t.ok('設定の状態: 上限で止まった枠は使えないとして、戻す時刻（until）を添える', !heldStates.usable && heldStates.reason === 'recently_limited' && heldStates.until === new Date(NOW + HOUR).toISOString(), JSON.stringify(heldStates));
+  t.ok('設定の状態: 断られた記録のある枠は使える候補のまま後回し（deferred）として、戻す時刻（until）を添える', heldStates.usable && heldStates.deferred && heldStates.reason === 'recently_limited' && heldStates.until === new Date(NOW + HOUR).toISOString(), JSON.stringify(heldStates));
   const retryOz = checkCandidate('claude@acct-oz:opus', { usage: S1, settings: softSettings, now: NOW });
   t.ok('やり直しは候補の id でアカウントを選び、そのアカウントの判定で記録する', retryOz.ok && retryOz.account === 'acct-oz'
     && (r => r.target.backend === 'claude' && r.target.model === 'opus' && r.target.account === 'acct-oz' && r.target.accountLabel === 'acct-oz')(
       manualRouting({ kind: 'design', candidate: 'claude@acct-oz:opus', check: retryOz, of: 'old', from: null })));
-  t.ok('上限で止まったアカウントや登録に無いアカウントの候補は選べない', !checkCandidate('claude:opus', { usage: S1, settings: softSettings, now: NOW, blocked: allHeld }).ok
+  t.ok('断られた記録のあるアカウントは後回し（ok・deferred）。登録に無いアカウントの候補は選べない',
+    (h => h.ok && h.deferred && h.held && h.reason === 'recently_limited')(checkCandidate('claude:opus', { usage: S1, settings: softSettings, now: NOW, blocked: allHeld }))
     && checkCandidate('claude@missing:opus', { usage: S1, settings: softSettings, now: NOW }).detail === 'no_account');
   const loginOnly = { claude: { ...S1.claude, accountable: true, accounts: undefined, windows: [h5(10), week(10, 70)] } };
   t.ok('アカウントの登録が無いエージェントは、書かない候補をログイン中で使い、アカウントを書いた候補は no_account', checkCandidate('claude:opus', { usage: loginOnly, settings: softSettings, now: NOW }).account === ''
@@ -373,12 +375,14 @@ export default async function (t) {
   t.ok('ux_change は判定に関係なく t4', routeAt('ux_change', 'low', S1).routing.tier === 't4');
 
   const botSettings = { levels: [{ id: 'level_1', name: '' }], tiers: { level_1: ['codex:', 'claude:sonnet'] } };
-  const chooseBot = (percent, checkedAt = NOW) => routeFromLevel({ base: 'level_1', settings: botSettings, limitsOnly: true, now: NOW,
-    usage: { codex: { available: true, checkedAt, windows: [h5(percent)] } } }).routing.target;
-  t.ok('bot: 99% では先頭にとどまり、モデル未指定を実行時まで保つ', chooseBot(99)?.backend === 'codex' && chooseBot(99)?.model === null);
-  // 応急の直し（2026-12-17）: メーターが 100% でも bot は先頭に送る（従量課金で動けることがある。断られたら次の候補でやり直す）
-  t.ok('bot: メーターが 100% でも先頭にとどまる（quota_high で外さない）', chooseBot(100)?.backend === 'codex' && chooseBot(100, NOW - HOUR)?.backend === 'codex'
+  const chooseBot = (percent, checkedAt = NOW, blocked = undefined) => routeFromLevel({ base: 'level_1', settings: botSettings, limitsOnly: true, now: NOW,
+    usage: { codex: { available: true, checkedAt, windows: [h5(percent)] }, claude: { available: true, checkedAt, windows: [h5(percent)] } }, blocked }).routing.target;
+  t.ok('bot: メーターが 99% でも 100% でも先頭にとどまり、モデル未指定を実行時まで保つ', chooseBot(99)?.backend === 'codex' && chooseBot(99)?.model === null
+    && chooseBot(100)?.backend === 'codex' && chooseBot(100)?.model === null && chooseBot(100, NOW - HOUR)?.backend === 'codex'
     && checkCandidate('codex:', { usage: { codex: { available: true, checkedAt: NOW, windows: [h5(100)] } }, settings: botSettings, now: NOW, limitsOnly: true }).ok === true);
+  const blockedCodex = backend => backend === 'codex' ? { reason: 'recently_limited', until: NOW + HOUR } : null;
+  t.ok('bot: 断られた記録のある候補は後回しにして、記録の無い次の候補を先に試す', chooseBot(10, NOW, blockedCodex)?.backend === 'claude');
+  t.ok('bot: 全部に断られた記録があれば、段の順の先頭へそのまま送る', chooseBot(10, NOW, () => ({ reason: 'recently_limited', until: NOW + HOUR }))?.backend === 'codex');
 
   // ---- Claude のアカウント
   const acc = (account, windows, identity = null, runnable = true) => ({ account, label: account || 'login', windows, identity, runnable });
@@ -640,7 +644,13 @@ export default async function (t) {
     t.ok('使用量が古い・取れていなくても、使用枠を使わないモデルは使用量の不明で後回しにしない', staleFree.ok === true && !staleFree.deferred && noWindowsFree.ok === true && !noWindowsFree.deferred
       && checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ checkedAt: NOW - 7 * DAY }), settings, now: NOW }).reason === 'usage_stale', JSON.stringify([staleFree, noWindowsFree]));
     const heldFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW, blocked: () => ({ reason: 'recently_limited', until: NOW + HOUR }) });
-    t.ok('実際に上限で断られた枠（blocked）は、無料のモデルでも使わない', heldFree.ok === false && heldFree.reason === 'recently_limited', JSON.stringify(heldFree));
+    t.ok('実際に上限で断られた枠（blocked）は、無料のモデルでも後回し（候補からは外さない）', heldFree.ok === true && heldFree.deferred === true && heldFree.held === true && heldFree.reason === 'recently_limited', JSON.stringify(heldFree));
+    const modelRejectedFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW, blocked: () => ({ reason: 'model_rejected', until: NOW + HOUR }) });
+    const loginExpiredFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage(), settings, now: NOW, blocked: () => ({ reason: 'login_expired' }) });
+    t.ok('上限の記録以外の理由（モデルの断り・ログイン切れ）で blocked された候補は後回しにせず外す',
+      modelRejectedFree.ok === false && modelRejectedFree.reason === 'model_rejected' && !modelRejectedFree.deferred
+      && loginExpiredFree.ok === false && loginExpiredFree.reason === 'login_expired' && !loginExpiredFree.deferred,
+      JSON.stringify([modelRejectedFree, loginExpiredFree]));
     const devinSettings = normalizeSettings({ tiers: { t1: ['devin:claude-opus-5-5-medium', 'devin:swe-2-1-medium'] } });
     const picked = routeAt('implement', 'low', devinUsage(), devinSettings);
     t.ok('同じ段に有料と無料があれば、後回しにならない無料のモデルが選ばれ、有料は quota_high で飛ばした行に残る', picked.ok && picked.routing.target.model === 'swe-2-1-medium'
@@ -656,7 +666,9 @@ export default async function (t) {
     t.ok('アカウントの行でも、無料のモデルは行の枠を当てず（後回しなし）、有料は quota_high', freeRow.ok === true && !freeRow.deferred && freeRow.free === true && paidRow.deferred === true && paidRow.reason === 'quota_high', JSON.stringify([freeRow, paidRow]));
     const limitedFree = checkCandidate('devin:swe-2-1-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
     const limitedPaid = checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true });
-    t.ok('枠の上限だけを見る（limitsOnly）判定は、メーターが 100% でも無料・有料とも外さない', limitedFree.ok === true && limitedPaid.ok === true, JSON.stringify([limitedFree, limitedPaid]));
+    t.ok('上限の記録だけを見る候補判定（limitsOnly）は、メーターが 100% でも候補を外さない（無料・有料とも送る）', limitedFree.ok === true && !limitedFree.deferred && limitedPaid.ok === true && !limitedPaid.deferred, JSON.stringify([limitedFree, limitedPaid]));
+    const blockedPaid = checkCandidate('devin:claude-opus-5-5-medium', { usage: devinUsage({ windows: [week(100, 50)] }), settings, now: NOW, limitsOnly: true, blocked: () => ({ reason: 'recently_limited', until: NOW + HOUR }) });
+    t.ok('limitsOnly で断られた記録のある候補は後回し（ok・deferred・held）', blockedPaid.ok === true && blockedPaid.deferred === true && blockedPaid.held === true && blockedPaid.reason === 'recently_limited' && blockedPaid.until === NOW + HOUR, JSON.stringify(blockedPaid));
 
     // 取り置き: 一覧の行の free: true を freeModels に写す。費用の分からない行・一覧を引けないときは載せない
     const freeMonitor = createUsageMonitor({
@@ -988,7 +1000,7 @@ export default async function (t) {
   t.ok('飛ばす 4: キーを読めない（key_unreadable）', epCheck([{ ...ready[0], state: 'key_unreadable' }]).detail === 'key_unreadable');
   const slots = [];
   const held = epCheck(ready, { blocked: (b, m, a) => { slots.push([b, m, a].join('|')); return a === `endpoint:${EP}` ? { reason: 'recently_limited', until: NOW + HOUR } : null; } });
-  t.ok('飛ばす 5: 直近の 429（接続先の枠 endpoint:<id> を引く）', held.ok === false && held.reason === 'recently_limited' && held.until === NOW + HOUR && slots.join() === `codex|vendor/fake-large|endpoint:${EP}`, JSON.stringify({ held, slots }));
+  t.ok('飛ばす 5: 直近の 429（接続先の枠 endpoint:<id> を引く）は後回し（候補からは外さない）', held.ok === true && held.deferred === true && held.held === true && held.reason === 'recently_limited' && held.until === NOW + HOUR && slots.join() === `codex|vendor/fake-large|endpoint:${EP}`, JSON.stringify({ held, slots }));
   const order = (tiers, endpoints = ready) => route({ kind: 'trivial', judged: { judge: 'none', signals: null }, settings: normalizeSettings({ tiers }), usage: S1, now: NOW, endpoints });
   const first = order({ t1: [epCand, 'codex:gpt-6-luna'] });
   t.ok('レベルの中では人の並べた順（互換が先なら互換）', first.ok && first.routing.target.endpoint === EP && first.routing.target.endpointLabel === 'OpenRouter' && first.routing.target.account === null, JSON.stringify(first.routing.target));
