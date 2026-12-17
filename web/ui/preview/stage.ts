@@ -11,11 +11,15 @@ export const PAD = 24;
 export const padBottom = (video: boolean) => video ? 64 : PAD;
 export const Z_MIN = .1;
 export const Z_MAX = 8;
-/** 「全体を表示」の倍率。絵は面に収める（画像は 100% より大きくしない）、文書は幅だけ合わせて 100% まで */
-export function fitZ(g: Pick<Geometry, 'W' | 'H' | 'dw' | 'dh'>, picture: boolean, image: boolean, video: boolean, inset = 0) {
+/**
+ * 「全体を表示」の倍率。絵は面に収める（画像は 100% より大きくしない）、PDF は幅を合わせて 100% まで。
+ * 文書（テキスト）は 100% で開く（長い行は縮めず、横に動かして読む）
+ */
+export function fitZ(g: Pick<Geometry, 'W' | 'H' | 'dw' | 'dh'>, picture: boolean, pdf: boolean, image: boolean, video: boolean, inset = 0) {
   if (!g.dw || !g.dh) return 1;
   if (picture) return Math.max(.05, Math.min((g.W - PAD * 2) / g.dw, (g.H - inset - PAD - padBottom(video)) / g.dh, image ? 1 : 4));
-  return Math.max(.05, Math.min(1, (g.W - PAD * 2) / g.dw));
+  if (pdf) return Math.max(.05, Math.min(1, (g.W - PAD * 2) / g.dw));
+  return 1;
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -42,6 +46,6 @@ export function stepZ(z: number, dir: 1 | -1) {
 }
 
 /** 全体を表示: 倍率を合わせ、まず左上に寄せてから端で止める（大きな文書は左上から始まる） */
-export function fitted(g: Geometry, picture: boolean, image: boolean, video: boolean, inset = 0): Geometry {
-  return clampPan({ ...g, z: fitZ(g, picture, image, video, inset), px: 1e6, py: 1e6, fit: true }, picture, video, inset);
+export function fitted(g: Geometry, picture: boolean, pdf: boolean, image: boolean, video: boolean, inset = 0): Geometry {
+  return clampPan({ ...g, z: fitZ(g, picture, pdf, image, video, inset), px: 1e6, py: 1e6, fit: true }, picture, video, inset);
 }

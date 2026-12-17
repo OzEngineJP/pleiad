@@ -14,7 +14,7 @@ import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkSet, inkVar,
   type Corner, type InkColor, type InkItem, type InkRect } from './ink';
 import { fileKey, isLines, isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
 import { copyPng, marksIn, snapshot, snapshotName, thumbnail, type SnapMark } from './snapshot';
-import { clampPan, fitted, PAD, stepZ, zoomAt, type Geometry } from './stage';
+import { clampPan, fitted, padBottom, PAD, stepZ, zoomAt, type Geometry } from './stage';
 import './preview.css';
 
 export type { PreviewFile, PreviewHost } from './bodies';
@@ -64,6 +64,8 @@ const COPIED_TIME = 1200;
 const SETTLE_TIME = 120;
 const WHEEL_ZOOM = .0025;
 const WHEEL_LINE = 16;
+/** 矢印キーで動かす量（面の px。3 行ほど） */
+const KEY_ARROW = 40;
 const ANIM_TIME = 400;
 /** 札の横の欄の幅（preview.css の .pv-cnote）と札からの間。右に収まらなければ左に置く */
 const NOTE_ROOM = 300;
@@ -199,9 +201,9 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     apply(animate);
   }, [apply, picture, video]);
   const fit = useCallback((animate = false) => {
-    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, image, video, geometry.current.H * cover.current) };
+    geometry.current = { ...geometry.current, ...fitted(geometry.current, picture, !!pdf, image, video, geometry.current.H * cover.current) };
     apply(animate);
-  }, [apply, picture, image, video]);
+  }, [apply, picture, pdf, image, video]);
 
   /** 面か中身の大きさが変わった: 全体表示のままなら合わせ直し、ほかは端で止める */
   const relayout = useCallback(() => {
@@ -363,7 +365,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       { label:t('filePreview.pdf.next'), disabled:page >= pdf.count, onClick:() => goPage(page + 1) }, { sep:true });
     if (fold >= 2 && views.length > 1) rows.push(...views.map(value => ({ label:viewLabel(file.kind, value), checked:value === view,
       radio:true, onClick:() => setView(value) })), { sep:true });
-    if (fold >= 2 && !none) rows.push({ label:copyTitle, hint:'Ctrl+C', onClick:copy });
+    if (fold >= 2 && !none) rows.push({ label:copyTitle, onClick:copy });
     if (fold >= 3 && where === 'modal') {
       if (win?.toPanel) rows.push({ label:t('preview.win.panel'), onClick:win.toPanel });
       if (win?.max) rows.push({ label:win.max.on ? t('preview.win.restore') : t('preview.win.max'), onClick:win.max.toggle });
@@ -377,7 +379,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       { label:t('preview.menu.saveImage'), hint:visibleInk.length || visibleMarks.length ? t('preview.menu.withInk') : undefined, onClick:saveFile },
       ...(file.kind === 'image' ? [{ label:t('preview.menu.copyFile'), onClick:() => void copyOriginal() }] : []));
     if (file.path) rows.push({ label:t('files.menu.copyPath'), onClick:() => void copyText(file.path ?? '', t('preview.toast.pathCopied')) });
-    if (!snapKind && host.download) rows.push({ label:t('files.menu.save'), hint:'Ctrl+S', onClick:saveFile });
+    if (!snapKind && host.download) rows.push({ label:t('files.menu.save'), onClick:saveFile });
     if (host.reveal) rows.push({ label:t('files.menu.revealFile'), onClick:host.reveal });
     if (host.openDefault) rows.push({ label:t('files.menu.openDefault'), onClick:host.openDefault });
     if (host.openBrowser && file.kind === 'html') rows.push({ label:t('preview.menu.openBrowser'), onClick:host.openBrowser });
@@ -645,6 +647,33 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     return false;
   }, [act, selected, tool, sheetOpen]);
   useImperativeHandle(handle, () => ({ escape }), [escape]);
+  /** 文書の表示（テキストと PDF）はキーでスクロールする。画像・図・動画は Space を一時的な手の道具にする */
+  const docScroll = !none && !picture;
+  /** 倍率を持つ表示（画像・図・動画・PDF）だけ Ctrl+±/0 をプレビューの倍率にする（テキストはブラウザーの既定に任せる） */
+  const zoomable = picture || !!pdf;
+  /** 文書をキーで動かす（矢印・PageUp/PageDown・Home/End）。動かせる表示なら true */
+  const scrollKeys = (key: string): boolean => {
+    const g = geometry.current;
+    if (!g.ready) return false;
+    const inset = g.H * cover.current;
+    const go = (target: Partial<Geometry>) => {
+      const next = clampPan({ ...g, ...target }, picture, video, inset);
+      set({ ...next, fit:g.fit && next.px === g.px && next.py === g.py });
+    };
+    const pan = (dx: number, dy: number) => go({ px:g.px - dx, py:g.py - dy });
+    const page = Math.max(KEY_ARROW, g.H - inset - PAD - padBottom(video));
+    switch (key) {
+      case 'ArrowUp': pan(0, -KEY_ARROW); return true;
+      case 'ArrowDown': pan(0, KEY_ARROW); return true;
+      case 'ArrowLeft': pan(-KEY_ARROW, 0); return true;
+      case 'ArrowRight': pan(KEY_ARROW, 0); return true;
+      case 'PageDown': pan(0, page); return true;
+      case 'PageUp': pan(0, -page); return true;
+      case 'Home': go({ py:1e6 }); return true;
+      case 'End': go({ py:-1e6 }); return true;
+      default: return false;
+    }
+  };
   const keys = useRef<(event: KeyboardEvent) => void>(() => {});
   keys.current = (event: KeyboardEvent) => {
     const node = root.current;
@@ -655,25 +684,33 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     if (typing(event.target) || event.altKey) return;
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    if (ctrl && key === 'c') {
-      if (String(globalThis.getSelection?.() ?? '')) return;
-      event.preventDefault();
-      copy();
+    if (ctrl) {
+      // 倍率を持つ表示だけプレビューの倍率。Ctrl+C（選択のコピー）・Ctrl+S・テキストの Ctrl+±/0 はブラウザーの既定に任せる
+      if (zoomable && ['=', '+', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
+      if (zoomable && ['-', '_'].includes(event.key)) { event.preventDefault(); zoom('out'); return; }
+      if (zoomable && key === '0') { event.preventDefault(); zoom('one'); return; }
       return;
     }
-    if (ctrl && key === 's') { event.preventDefault(); saveFile(); return; }
-    if (ctrl && ['=', '+', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
-    if (ctrl && ['-', '_'].includes(event.key)) { event.preventDefault(); zoom('out'); return; }
-    if (ctrl && key === '0') { event.preventDefault(); zoom('one'); return; }
-    if (ctrl) return;
     if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); zoom('fit'); return; }
     if (event.shiftKey && event.code === 'Digit0') { event.preventDefault(); zoom('one'); return; }
     if (['+', '=', ';'].includes(event.key)) { event.preventDefault(); zoom('in'); return; }
     if (['-', '_'].includes(event.key)) { event.preventDefault(); zoom('out'); return; }
-    if (event.key === ' ' && !none) { event.preventDefault(); if (!event.repeat) setSpace(true); return; }
+    if (event.key === ' ') {
+      if (none) return;
+      // フォーカスのあるボタンは Space で押せる（そのまま返す）
+      if (active instanceof Element && active.closest('button, [role=button]')) return;
+      event.preventDefault();
+      if (video) { if (!event.repeat) media.current?.toggle(); return; }
+      if (docScroll) { scrollKeys(event.shiftKey ? 'PageUp' : 'PageDown'); return; }
+      if (!event.repeat) setSpace(true);
+      return;
+    }
+    if (docScroll) {
+      if (pdf && (event.key === 'PageDown' || event.key === 'PageUp')) { event.preventDefault(); goPage(page + (event.key === 'PageDown' ? 1 : -1)); return; }
+      if (scrollKeys(event.key)) { event.preventDefault(); return; }
+    }
     if ((event.key === 'Delete' || event.key === 'Backspace') && remove()) { event.preventDefault(); return; }
     if (event.key === 'Escape' && where === 'panel') { if (escape()) event.preventDefault(); return; }
-    if (pdf && (event.key === 'PageDown' || event.key === 'PageUp')) { event.preventDefault(); goPage(page + (event.key === 'PageDown' ? 1 : -1)); return; }
     if (key === 'k' && video && !event.shiftKey) { event.preventDefault(); media.current?.toggle(); return; }
     const letter = { v:'select', h:'hand', p:'pencil', r:'rect', ...(commentable ? { c:'comment' } : {}) }[key] as Tool | undefined;
     if (letter && !event.shiftKey && !none) { event.preventDefault(); setTool(letter); }

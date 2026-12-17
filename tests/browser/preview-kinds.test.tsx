@@ -138,7 +138,7 @@ test('a video plays and pauses from the bar and with K, and drawing pauses it', 
   expect(screen.getByRole('button', { name:'preview.video.play' })).toBeTruthy();
 });
 
-test('saving a video downloads the original file and the notice names the file, not a frame', async () => {
+test('saving a video from the menu downloads the original file and the notice names the file, not a frame', async () => {
   const clicks: string[] = [];
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
     clicks.push(`${this.getAttribute('href')} ${this.download}`);
@@ -146,7 +146,11 @@ test('saving a video downloads the original file and the notice names the file, 
   render(<Preview file={{ id:'clip.mp4', name:'clip.mp4', kind:'video', src:'/api/raw?path=clip.mp4' }}
     where="panel" scope="s1" host={{ download:'/api/raw?download=1' }} />);
   await act(async () => {});
-  fireEvent.keyDown(document.body, { key:'s', ctrlKey:true });
+  // Ctrl+S はブラウザーの既定に任せる（ダウンロードは始めない）。保存はメニューから
+  expect(fireEvent.keyDown(document.body, { key:'s', ctrlKey:true })).toBe(true);
+  expect(clicks).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name:'preview.more' }));
+  fireEvent.click(screen.getByRole('menuitem', { name:'files.menu.save' }));
   expect(clicks).toEqual(['/api/raw?download=1 clip.mp4']);
   expect(screen.getByRole('status').textContent).toBe('preview.toast.saved:clip.mp4');
 });
