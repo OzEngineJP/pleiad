@@ -5,6 +5,11 @@ import { t } from './i18n.mjs';
 /** 読み込めなかった画像の代わりの文字（alt）。「名前（表示できません）」 */
 const unavailableAlt = alt => t('filePreview.unavailableAlt', { alt });
 
+/** 原文の表示で一度に出す行数の上限（これを超える原文は切り出して、その旨を注意に出す） */
+export const SOURCE_LINE_LIMIT = 5000;
+/** 原文が切り出される長さか（JSON の木が読めないとき、「JSON として読めない」で切り出しの注意を上書きしないため） */
+export const sourceTruncated = text => text.split(/\r?\n/).length > SOURCE_LINE_LIMIT;
+
 /** CSV/TSV with escaped quotes, delimiters and newlines inside quoted cells. */
 export function parseTable(text, delimiter = ',', maxRows = 501, maxColumns = 100) {
   const rows = []; let row = [], cell = '', quoted = false, truncated = false;

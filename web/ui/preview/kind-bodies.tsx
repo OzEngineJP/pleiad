@@ -7,6 +7,7 @@ import { t } from '../../i18n.mjs';
 import { mermaidImage } from '../../md-mermaid.mjs';
 import { Button } from '../components/Button';
 import { Menu, type MenuItem } from '../components/Menu';
+import { sourceTruncated } from '../../file-preview-content.mjs';
 import type { BodyProps } from './bodies';
 import { PvIcon } from './icons';
 import type { OverlayAnchor } from '../components/Popover';
@@ -39,6 +40,7 @@ export function JsonBody({ file, onReady, onNote, fallback }: WithFallback) {
   const parsed = useMemo(() => {
     try { return { value: JSON.parse(file.text ?? '') as Json }; } catch { return undefined; }
   }, [file.text]);
+  const truncated = useMemo(() => sourceTruncated(file.text ?? ''), [file.text]);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => firstOpen(parsed?.value));
   const toggle = useCallback((path: string) => setOpen(previous => {
     const next = new Set(previous);
@@ -46,9 +48,10 @@ export function JsonBody({ file, onReady, onNote, fallback }: WithFallback) {
     return next;
   }), []);
   useEffect(() => {
-    if (!parsed) onNote(t('preview.json.invalid'));
+    // 原文が 5000 行で切り出されているときは、原文の表示（Source）が出す切り出しの注意をそのまま残す
+    if (!parsed && !truncated) onNote(t('preview.json.invalid'));
     onReady();
-  }, [parsed, onReady, onNote]);
+  }, [parsed, truncated, onReady, onNote]);
   if (!parsed) return <div className="doc-code">{fallback}</div>;
   return <div className="jtree"><JsonNode value={parsed.value} path="$" open={open} toggle={toggle} /></div>;
 }
@@ -196,8 +199,8 @@ export function MermaidBody({ file, host, onReady, onNote, picture, fallback }: 
     picture.current = async () => image.current ? { source: image.current, crop: { x: 0, y: 0, w: picked.width, h: picked.height } } : undefined;
     return () => { picture.current = undefined; };
   }, [picked, picture]);
-  if (reason) return <div className="doc-code">{fallback}</div>;
-  if (!picked) return null;
+  // 描き終わるまで（最大 20 秒）は原文を見せ、描けたら図に替える。描けないと分かったときもそのまま原文
+  if (!picked) return <div className="doc-code">{fallback}</div>;
   const { src, width, height } = mermaidImage(picked);
   return <img ref={image} className="pv-img" alt={file.name} src={src} draggable={false} style={{ width, height }}
     onLoad={() => onReady()} onError={() => setResult({ reason: 'unavailable' })} />;

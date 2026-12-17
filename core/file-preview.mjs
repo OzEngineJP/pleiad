@@ -8,6 +8,8 @@ import { PRESENT_MAX_BYTES, imagePixels } from './present-file.mjs';
 const TEXT_LIMIT = 8 * 1024 * 1024;
 export const FILE_LIMIT = 32 * 1024 * 1024;
 const IMAGES = { '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.gif':'image/gif', '.webp':'image/webp', '.avif':'image/avif', '.ico':'image/x-icon', '.svg':'image/svg+xml' };
+// 動画は中身を JSON に載せず、ファイルのページの api/file（core/local-files.mjs の serveLocalFile）から範囲（Range）で読む
+const VIDEO_EXT = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv']);
 const TEXT = new Set('md markdown mdx txt text log csv tsv html htm css js mjs cjs jsx ts tsx json jsonc yaml yml toml xml svg py rb rs go java c h cpp hpp cs sh bash zsh ps1 sql ini cfg conf env gitignore dockerfile makefile'.split(' '));
 export class PreviewError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -232,6 +234,8 @@ export async function readPreview(requested, roots, { access, resource = false, 
 
   const ext = path.extname(file).toLowerCase();
   const result = { path:file, name:path.basename(file), size:stat.size, modifiedAt:stat.mtime.toISOString(), fetchedAt:new Date().toISOString(), downloadable:originals || stat.size <= FILE_LIMIT, tree };
+  // 動画は大きさに関わらず、範囲（Range）で流して再生できる（中身は返さない）
+  if (!originals && !resource && VIDEO_EXT.has(ext)) return { ...result, kind:'unsupported', streamable:true };
   const mime = IMAGES[ext] || (ext === '.pdf' ? 'application/pdf' : null);
   if (originals && !resource && mime && ext !== '.svg') {
     if (stat.size > PRESENT_MAX_BYTES) return { ...result, kind:'unsupported', reason:t('filePreview.overLimitDownload', { mb: PRESENT_MAX_BYTES / 1e6 }) };

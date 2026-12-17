@@ -33,11 +33,13 @@ export default async function(t) {
     stream.end = async () => {
       queueMicrotask(() => {
         const declared = head.path.includes('declared');
+        const ranged = head.path.includes('/api/file') && Boolean(head.headers?.range);
         const declaredLength = head.path.includes('declared-over-half') ? 500_000_001 : head.path.includes('declared-half') ? 500_000_000 : 40 * 1024 * 1024;
-        stream.emit('response', { status: 200, headers: { 'set-cookie': 'host=hidden',
-          ...(declared ? { 'content-length': declaredLength } : {}),
+        stream.emit('response', { status: ranged ? 206 : 200, headers: { 'set-cookie': 'host=hidden',
+          ...(ranged ? { 'content-range': 'bytes 10-19/900000000', 'content-length': '10', 'accept-ranges': 'bytes', 'content-type': 'video/mp4' } : {}),
+          ...(!ranged && declared ? { 'content-length': declaredLength } : {}),
           ...(head.path.includes('compressed') ? { 'content-encoding': 'gzip' } : {}) } });
-        const size = head.path.includes('huge') ? 33 * 1024 * 1024 : head.path.includes('large') ? 9 * 1024 * 1024 : 2;
+        const size = ranged ? 10 : head.path.includes('huge') ? 33 * 1024 * 1024 : head.path.includes('large') ? 9 * 1024 * 1024 : 2;
         let sent = 0;
         const pump = () => {
           if (stream.destroyed) return;
@@ -91,6 +93,17 @@ export default async function(t) {
     t.ok('端末の raw は 8 MiB を越えて読める', !raw.aborted && raw.bytes === 9 * 1024 * 1024);
     const rawHuge = await request(proxy.port, '/_pleiad/s/s1/api/raw?huge=1', { headers: cookie });
     t.ok('端末の raw も 32 MiB で切る', rawHuge.aborted && rawHuge.bytes <= 32 * 1024 * 1024);
+    // 動画は api/file から範囲（Range）で読む。Range・If-Range をホストへ渡し、206 と Content-Range をそのまま返す
+    const mediaRange = await request(proxy.port, '/_pleiad/s/s1/api/file?path=clip.mp4', { headers: { ...cookie, range:'bytes=10-19', 'if-range':'"v1"' } });
+    const mediaHead = heads.at(-1);
+    t.ok('api/file は Range・If-Range をホストへ渡し、206・Content-Range をそのまま返す',
+      mediaRange.status === 206 && mediaHead.headers.range === 'bytes=10-19' && mediaHead.headers['if-range'] === '"v1"'
+      && mediaRange.headers['content-range'] === 'bytes 10-19/900000000' && mediaRange.headers['content-type'] === 'video/mp4'
+      && mediaRange.bytes === 10, JSON.stringify({ status:mediaRange.status, headers:mediaRange.headers, sent:mediaHead.headers }));
+    t.ok('api/file は 32 MiB を越える申告も原本の上限（500 MB）まで通し、超えた申告は断る',
+      (await request(proxy.port, '/_pleiad/s/s1/api/file?declared', { headers: cookie })).status === 200 &&
+      (await request(proxy.port, '/_pleiad/s/s1/api/file?declared-half', { headers: cookie })).status === 200 &&
+      (await request(proxy.port, '/_pleiad/s/s1/api/file?declared-over-half', { headers: cookie })).status === 502);
     t.ok('端末の HEAD は大きなファイルの長さだけを返せる',
       (await request(proxy.port, '/_pleiad/s/s1/api/declared', { method: 'HEAD', headers: cookie })).status === 200);
     const huge = await request(proxy.isolatedPort, '/f/key/huge.html', isolated);
