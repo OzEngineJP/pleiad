@@ -650,3 +650,19 @@ jobs:
           if (-not $env:CF_SITE_DEPLOY_HOOK) { Write-Output '::warning::CF_SITE_DEPLOY_HOOK is not set; the site was not rebuilt'; exit 0 }
           try { Invoke-RestMethod -Method Post -Uri $env:CF_SITE_DEPLOY_HOOK -TimeoutSec 30 | Out-Null; Write-Output 'Site rebuild requested' }
           catch { Write-Output "::warning::Site rebuild request failed: $($_.Exception.Response.StatusCode)" }
+  # GITHUB_TOKEN（github-actions[bot]）の dispatch で始まったこの run は、終わっても workflow_run を起こさない（evaluation-release-retry.yml の冒頭）。
+  # そのため最後にこの job が、失敗・取り消しの job があるときだけ evaluation-release-retry を dispatch で起こす。
+  # 起こされた側は、この run が completed になるまで待ち、hosted runner を取得できなかった job だけなら失敗した job をやり直す（本物の失敗では何もしない）。
+  retry:
+    needs: [plan, source, integration, windows, mac, publish, plus-app-release, site-rebuild]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Ask evaluation-release-retry to inspect this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run evaluation-release-retry.yml --repo "$GITHUB_REPOSITORY" --ref main -f "run_id=$GITHUB_RUN_ID" -f "run_attempt=$GITHUB_RUN_ATTEMPT"

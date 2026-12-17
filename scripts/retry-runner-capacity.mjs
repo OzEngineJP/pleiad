@@ -2,7 +2,8 @@
 // workflow_run(completed) は既定ブランチの信頼したワークフローで受け、ここでは配布対象のコードを実行しない。
 //
 // GitHub Actions から次の環境変数で呼ぶ（値はログに出さない）:
-//   GH_TOKEN（actions: write・checks: read）・GITHUB_REPOSITORY・WORKFLOW_RUN_JSON
+//   GH_TOKEN（actions: write・checks: read）・GITHUB_REPOSITORY
+//   と、判定する run を渡す WORKFLOW_RUN_JSON（workflow_run）か RETRY_RUN_ID・RETRY_RUN_ATTEMPT（workflow_dispatch）のどちらか
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -204,6 +205,35 @@ export async function retryRunnerCapacityFailures({ get, post, repo, triggerRun,
   return finish('rerun', 'runner-capacity-only');
 }
 
+const RUN_COMPLETE_TIMEOUT_MS = 180_000;
+const RUN_COMPLETE_INTERVAL_MS = 5_000;
+const POSITIVE_INTEGER = /^[1-9][0-9]{0,15}$/;
+
+/**
+ * workflow_dispatch で渡された run_id・run_attempt から、判定する run を読む。
+ * GITHUB_TOKEN（github-actions[bot]）の dispatch で始まった run は workflow_run を起こさないので、
+ * Evaluation release と Main integration の最後の job が、この workflow を dispatch で起こす（そのときこの run はまだ走っている）。
+ * run が completed になるまで待ち、dispatch した attempt のままのときだけ判定の対象にする。
+ */
+export async function loadDispatchedRun({ get, repo, runId, runAttempt, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs = RUN_COMPLETE_TIMEOUT_MS, intervalMs = RUN_COMPLETE_INTERVAL_MS }) {
+  if (!POSITIVE_INTEGER.test(String(runId ?? '')) || !POSITIVE_INTEGER.test(String(runAttempt ?? ''))) {
+    return { run: null, reason: 'dispatch-input' };
+  }
+  const id = Number(runId);
+  const attempt = Number(runAttempt);
+  if (!Number.isSafeInteger(id) || !Number.isSafeInteger(attempt)) return { run: null, reason: 'dispatch-input' };
+  let waited = 0;
+  for (;;) {
+    const latest = await get(`/repos/${repo}/actions/runs/${id}`);
+    if (!latest) return { run: null, reason: 'run-not-found' };
+    if (latest.run_attempt !== attempt) return { run: null, reason: 'run-attempt-changed' };
+    if (latest.status === 'completed') return { run: latest, reason: '' };
+    if (waited >= timeoutMs) return { run: null, reason: 'run-not-completed' };
+    await sleep(intervalMs);
+    waited += intervalMs;
+  }
+}
+
 /** GitHub API の GET/POST。404 の GET は null。POST /rerun-failed-jobs は 201 だけを accepted とする。 */
 export function githubActionsApi({ token, apiUrl = 'https://api.github.com', fetchImpl = fetch, timeoutMs = REQUEST_TIMEOUT_MS }) {
   const call = async (method, apiPath) => {
@@ -289,13 +319,25 @@ async function main() {
   if (!REPO_NAME.test(repo ?? '')) throw new Error('GITHUB_REPOSITORY is required (owner/repo)');
   const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   if (!token) throw new Error('GH_TOKEN or GITHUB_TOKEN is required (actions: write, checks: read)');
-  let triggerRun;
-  try {
-    triggerRun = JSON.parse(process.env.WORKFLOW_RUN_JSON ?? '');
-  } catch {
-    throw new Error('WORKFLOW_RUN_JSON is required');
-  }
   const api = githubActionsApi({ token, apiUrl: process.env.GITHUB_API_URL || undefined });
+  let triggerRun;
+  if (process.env.WORKFLOW_RUN_JSON) {
+    try {
+      triggerRun = JSON.parse(process.env.WORKFLOW_RUN_JSON);
+    } catch {
+      throw new Error('WORKFLOW_RUN_JSON is not valid JSON');
+    }
+  } else {
+    // workflow_dispatch（Evaluation release・Main integration の最後の job が起こす）
+    const loaded = await loadDispatchedRun({ get: api.get, repo, runId: process.env.RETRY_RUN_ID, runAttempt: process.env.RETRY_RUN_ATTEMPT });
+    if (!loaded.run) {
+      const result = { outcome: 'skipped', reason: loaded.reason, runId: Number(process.env.RETRY_RUN_ID) || null, attempt: Number(process.env.RETRY_RUN_ATTEMPT) || null, capacityJobs: [], collateralJobs: [], genuineJobs: [] };
+      say(`skipped: ${result.reason}`);
+      await appendSummary(summaryMarkdown(result));
+      return;
+    }
+    triggerRun = loaded.run;
+  }
   try {
     const result = await retryRunnerCapacityFailures({ ...api, repo, triggerRun, log: say });
     say(`outcome=${result.outcome} reason=${result.reason} capacity=${result.capacityJobs.map((job) => job.name).join(',') || '-'}`);

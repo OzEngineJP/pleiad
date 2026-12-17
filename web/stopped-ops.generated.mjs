@@ -214,6 +214,7 @@ export const STOPPED_OPS = {
   'notify.setDevice': 'wake',
   'notify.setPc': 'wake',
   'notify.status': 'background',
+  'plus.cloudStoppedRead': 'background',
   'plus.hostReregister': 'wake',
   'plus.status': 'background',
   'plus.syncAcceptRestart': 'wake',
