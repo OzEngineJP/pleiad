@@ -421,7 +421,8 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       if (win?.max && !phone) rows.push({ label:win.max.on ? t('preview.win.restore') : t('preview.win.max'), onClick:win.max.toggle });
     }
     if (fold >= 3 && where === 'panel' && win?.popout) rows.push({ label:t('preview.win.popout'), onClick:win.popout });
-    if (fold >= 3) rows.push({ label:inkOff ? t('preview.ink.show') : t('preview.ink.hide'), disabled:!marks && !inkOff,
+    // 畳み 3 では、書き込みがあるときは目を頭に残す（Head）。⋮ には切り替えるものが有るときだけ出す（何も無いのに押せない行を出さない）
+    if (fold >= 3 && (marks > 0 || inkOff)) rows.push({ label:inkOff ? t('preview.ink.show') : t('preview.ink.hide'),
       onClick:() => setInkOff(value => !value) });
     if (rows.length && !(rows.at(-1) as { sep?: boolean }).sep) rows.push({ sep:true });
     if ((file.kind === 'svg' || file.kind === 'mermaid') && view !== 'source') rows.push({ label:t('preview.menu.copyImage'), onClick:() => void copyImage() });

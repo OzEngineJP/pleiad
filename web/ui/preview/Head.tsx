@@ -109,7 +109,7 @@ export function Head(props: Props) {
     node.dataset.fold = String(next);
     setFold(next);
     onFold?.(next);
-  }, [width, pct, views.length, page?.current, page?.count, comments.count, name, meta, where, saving, onFold]);
+  }, [width, pct, views.length, page?.current, page?.count, comments.count, name, meta, where, saving, marks > 0, onFold]);
 
   const opener = (which: Open['which'], alignRight = false) => (event: MouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
@@ -166,7 +166,7 @@ export function Head(props: Props) {
     </Button>)}
   </Popover>;
 
-  return <div ref={head} className="pv-head" data-fold="0" data-where={where} onMouseDown={keepFocus}
+  return <div ref={head} className="pv-head" data-fold="0" data-where={where} data-marks={marks > 0 ? '1' : undefined} onMouseDown={keepFocus}
     onDoubleClick={event => {
       if (where === 'modal' && event.currentTarget.contains(event.target as Node) && !(event.target as Element).closest('button')) win?.max?.toggle();
     }}>

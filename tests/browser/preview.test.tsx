@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Preview, type PreviewFile } from '../../web/ui/preview/Preview';
 import { commentsSet } from '../../web/ui/preview/comments';
+import { inkClearSent, inkGet, inkSet, inkSnapshot } from '../../web/ui/preview/ink';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 
 // 絵の書き出し（共有の PNG）は jsdom に描画の口が無いので、blob だけ返す
@@ -510,6 +511,26 @@ test('a share the reader turns down falls back to copy, but the user closing it 
   }
 });
 
+test('after sending, only the ink of the pictures attached to the message is cleared; ink on files with a path stays', () => {
+  const scope = 'ink-clear-sent';
+  const file = 'D:/work/figure.png';
+  const chat = 'chat:2026-12-17T05:05:00.000Z:image:1';
+  const line = { t:'line' as const, c:'red' as const, pts:[[1, 2], [3, 4]] };
+  const rect = { t:'rect' as const, c:'red' as const, x:1, y:2, w:30, h:40 };
+  inkSet(scope, file, 'render', [rect]);
+  inkSet(scope, chat, 'render', [line]);
+  // 送った文に添えた絵（パスの無い絵の添付 PNG）の書き込みだけを消す
+  inkClearSent(scope, inkSnapshot(scope), [chat]);
+  expect(inkGet(scope, chat, 'render')).toEqual([]);
+  expect(inkGet(scope, file, 'render')).toEqual([rect]);
+  // 添えた絵が無い（パスのある画像だけ・コメントだけ）なら、書き込みは消さない
+  inkClearSent(scope, inkSnapshot(scope));
+  expect(inkGet(scope, file, 'render')).toEqual([rect]);
+  // その絵を添付して送ったときは、その絵の書き込みだけを消す
+  inkClearSent(scope, inkSnapshot(scope), new Set([file]));
+  expect(inkGet(scope, file, 'render')).toEqual([]);
+});
+
 test('the same file with / or \\ separators shares its comments between the modal and the right panel', async () => {
   const slash: PreviewFile = { ...image, id:'D:/work/figure.png', path:'D:/work/figure.png' };
   const back: PreviewFile = { ...image, id:'D:\\work\\figure.png', path:'D:\\work\\figure.png' };
@@ -524,5 +545,43 @@ test('the same file with / or \\ separators shares its comments between the moda
     }
   } finally {
     commentsSet('s1', []);
+  }
+});
+
+test('at fold 3 the head shows the eye only when there is ink to hide, and the more menu drops the dead ink row', async () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of ['clientWidth', 'scrollWidth'] as const) saved.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+  try {
+    const has = (el: Element, name: string) => el.classList?.contains(name);
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable:true, get() { return has(this, 'pv-head') ? 360 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable:true, get() { return has(this, 'pv-head') ? 600 : 0; } });
+    render(<Preview file={image} where="panel" scope="fold-3" host={{}} />);
+    await act(async () => {});
+    const head = document.querySelector('.pv-head')!;
+    expect(head.getAttribute('data-fold')).toBe('3');
+    // 書き込みが無い: 目は頭に残さない（CSS が data-marks で隠す）。⋮ にも押せない行を出さない
+    expect(head.hasAttribute('data-marks')).toBe(false);
+    more();
+    expect(screen.queryByRole('menuitem', { name: /preview\.ink\./ })).toBeNull();
+    more();
+    // えんぴつで 1 本描くと、頭に目を残す目印が付き、⋮ の切り替えも押せる
+    fireEvent.click(screen.getByRole('button', { name: 'preview.tool.pencil' }));
+    const stage = screen.getByRole('region');
+    fireEvent.pointerDown(stage, { button:0, pointerId:1, clientX:10, clientY:10 });
+    fireEvent.pointerMove(stage, { button:0, pointerId:1, clientX:40, clientY:30 });
+    fireEvent.pointerUp(stage, { button:0, pointerId:1, clientX:40, clientY:30 });
+    await act(async () => {});
+    expect(head.getAttribute('data-marks')).toBe('1');
+    more();
+    const row = screen.getByRole('menuitem', { name: 'preview.ink.hide' });
+    expect((row as HTMLButtonElement).disabled).toBe(false);
+  } finally {
+    cleanup();
+    for (const name of ['clientWidth', 'scrollWidth'] as const) {
+      const descriptor = saved.get(name);
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+    }
   }
 });

@@ -1,5 +1,5 @@
 // プレビューの書き込み（えんぴつの線・四角）。座標は中身（doc）の座標で持ち、拡大しても形が崩れない。
-// 書き込みは下書き: 会話（scope）ごと・ファイル・表示ごとに手元にだけ持ち、送ったら inkClear(scope) で消す。
+// 書き込みは下書き: 会話（scope）ごと・ファイル・表示ごとに手元にだけ持ち、送る文に添えた絵（添付の PNG にしたもの）の分だけを送れた後に消す（inkClearSent）。
 // 窓を移しても（右パネル ⇄ モーダル）同じ保管から読むので、描いたものは残る。
 
 export const INK_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'ink'] as const;
@@ -87,11 +87,20 @@ export function inkSnapshot(scope: string): InkSnapshot {
   for (const [key, items] of store) if (key.startsWith(`${scope}|`)) out.set(key, [...items]);
   return out;
 }
-/** 送った分の書き込みだけを消す。写しのときと同じ物（同じ参照）を消し、送っている間に描いた・動かした物は残す */
-export function inkClearSent(scope: string, snapshot: InkSnapshot) {
+/**
+ * 送った分の書き込みだけを消す。送る文に添えた絵（pictures: 添付の PNG にした絵のファイルの鍵）の書き込みだけを消し、
+ * 送っていないファイル（パスのある画像など、書き込みを送る文にも添付にも入れないもの）の書き込みは下書きのまま残す。
+ * 写しのときと同じ物（同じ参照）を消し、送っている間に描いた・動かした物は残す
+ */
+export function inkClearSent(scope: string, snapshot: InkSnapshot, pictures: Iterable<string> = []) {
+  const sentFiles = new Set(pictures);
+  if (!sentFiles.size) return;
   let changed = false;
   for (const [key, sent] of snapshot) {
     if (!sent.length || !key.startsWith(`${scope}|`)) continue;
+    const rest = key.slice(scope.length + 1);
+    const cut = rest.lastIndexOf('|');
+    if (cut < 0 || !sentFiles.has(rest.slice(0, cut))) continue;
     const current = store.get(key);
     if (!current) continue;
     const keep = current.filter(item => !sent.includes(item));
