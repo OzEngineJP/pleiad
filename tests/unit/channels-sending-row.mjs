@@ -6,7 +6,7 @@ import { withChannel } from '../lib/channels-page.mjs';
 // 届いても失敗しても必ず外すことと、ルーターが投稿の前に起こす対象にチャンネルの投稿が入っていることを見る。
 
 export const name = 'channels-sending-row';
-export const title = 'チャンネルの投稿の「送信中」: 流れ・スレッドの両方が出し、成否にかかわらず外す。ルーターは投稿の前に起こす';
+export const title = 'チャンネルの投稿の「送信中」: 流れ・スレッドの両方が出し、成否・移動・投稿の到着にかかわらず外す。ルーターは投稿の前に起こす';
 
 
 export default async function (t) {
@@ -43,4 +43,50 @@ export default async function (t) {
       }
     }
   });
+
+  // 送信中の行は常駐の入力欄の直前に挿さる。応答を待つ間に別のスレッド・チャンネルへ移っても、
+  // 前の送信の行が移った先の入力欄の前に残らないこと。同じ投稿（clientId）の知らせが届いたら外すこと。
+  for (const leave of ['switch', 'close', 'post']) {
+    await withChannel(async ({ composers, host, pane }) => {
+      const { options, view } = composers[1];   // スレッドの入力欄
+      const pending = Promise.withResolvers();
+      const invoke = host.invoke;
+      host.invoke = (op, args) => op === 'channels.post' ? pending.promise : invoke(op, args);
+      const clientId = 'th-cid-' + leave;
+      const sending = options.onSend({ text: '移動中に送った返信', clientId });
+      await waitFor(() => {
+        if (!view.el.previousElementSibling?.matches('.ch-sending')) throw new Error('送信中の行が出ない');
+      }, { container: view.el.parentElement });
+      t.ok('スレッド: ' + leave + ' の前に送信中の行がある', !!document.querySelector('.ch-sending'));
+      if (leave === 'switch') await pane.openThread('c1', 'P2');
+      else if (leave === 'close') pane.show(null);
+      else pane.onEvent({ type: 'channelPost', op: 'add', channelId: 'c1', post: { id: 'p-new', threadId: 'P', clientId, at: Date.now(), author: { kind: 'human' }, text: '移動中に送った返信' } });
+      t.ok('スレッド: ' + leave + ' で前の送信の行を外す', !document.querySelector('.ch-sending'));
+      pending.resolve({});
+      await sending;
+      t.ok('スレッド: ' + leave + ' の後も送信中の行は無い', !document.querySelector('.ch-sending'));
+      host.invoke = invoke;
+    });
+  }
+  for (const leave of ['switch', 'post']) {
+    await withChannel(async ({ composers, host, feed }) => {
+      const { options, view } = composers[0];   // 流れの入力欄
+      const pending = Promise.withResolvers();
+      const invoke = host.invoke;
+      host.invoke = (op, args) => op === 'channels.post' ? pending.promise : invoke(op, args);
+      const clientId = 'feed-cid-' + leave;
+      const sending = options.onSend({ text: '移動中に送った投稿', clientId });
+      await waitFor(() => {
+        if (!view.el.previousElementSibling?.matches('.ch-sending')) throw new Error('送信中の行が出ない');
+      }, { container: view.el.parentElement });
+      t.ok('流れ: ' + leave + ' の前に送信中の行がある', !!document.querySelector('.ch-sending'));
+      if (leave === 'switch') await feed.show({ kind: 'channel', id: 'c2' });
+      else feed.onEvent({ type: 'channelPost', op: 'add', channelId: 'c1', post: { id: 'p-new', threadId: null, clientId, at: Date.now(), author: { kind: 'human' }, text: '移動中に送った投稿' } });
+      t.ok('流れ: ' + leave + ' で前の送信の行を外す', !document.querySelector('.ch-sending'));
+      pending.resolve({});
+      await sending;
+      t.ok('流れ: ' + leave + ' の後も送信中の行は無い', !document.querySelector('.ch-sending'));
+      host.invoke = invoke;
+    });
+  }
 }

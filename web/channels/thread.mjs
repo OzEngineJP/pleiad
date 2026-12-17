@@ -1326,6 +1326,12 @@ export function createThread(host) {
     }
   }
 
+  // 送信中の行（showSendingRow）は、常駐の入力欄の直前に挿さる。入力欄はスレッドを替えても同じ物なので、
+  // 別のスレッドへ移ったら前のスレッドへ送った分を外す。送れた・失敗した・同じ投稿（clientId）が届いたときも外す
+  const sendingRows = new Set();
+  const sendingByClient = new Map();
+  function clearSendingRows() { for (const stop of [...sendingRows]) stop(); }
+
   // ---------------------------------------------------------------- 操作
   async function send({ text, attachments, confirmedWake, clientId, at, answerTo }) {
     if (threadReadOnly()) { composer.edit.end({ restore: true }); throw new Error(t('ui:deletedBotReadOnly')); }
@@ -1342,9 +1348,16 @@ export function createThread(host) {
     }
     // 止まっているクラウドは起こしてから届く。その待ちの間、送った本文と「送信中」を入力欄の上に出す（届いた・失敗したら外す）
     const hideSending = showSendingRow({ anchor: composer.el, text });
+    const stopSending = () => {
+      sendingRows.delete(stopSending);
+      if (clientId && sendingByClient.get(clientId) === stopSending) sendingByClient.delete(clientId);
+      hideSending();
+    };
+    sendingRows.add(stopSending);
+    if (clientId) sendingByClient.set(clientId, stopSending);
     let made;
     try { made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}) }); }
-    finally { hideSending(); }
+    finally { stopSending(); }
     clearAnswer();
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
@@ -1885,6 +1898,8 @@ export function createThread(host) {
     'shell.start': (ev) => { if (S.ready) onShellStart(ev); },
     channelPost(ev) {
       if (ev.channelId !== S.channelId || !S.threadId) return;
+      // 送信中の行は、その投稿（clientId）が届いた知らせで外す（応答より先に知らせが来ることがある）
+      if (ev.op === 'add' && ev.post?.clientId) sendingByClient.get(ev.post.clientId)?.();
       if (!S.ready) { S.queue.push(ev); return; }
       const p = ev.post;
       if (!p) return;
@@ -2014,6 +2029,7 @@ export function createThread(host) {
       return;
     }
     S.seq++;
+    clearSendingRows();   // 前のスレッドへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
     reset();
     syncWatch();   // 別のスレッドを開いたら、前のスレッドの枠は外れて、このスレッドの枠へ替わる
     composer.setDraftKey(threadDraftKey(channelId, threadId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
@@ -2030,6 +2046,7 @@ export function createThread(host) {
     endJump?.();
     heights.cancel();
     if (!S.threadId) return;
+    clearSendingRows();
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
     toc.close();
     todo?.load(null);
