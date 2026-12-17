@@ -24,7 +24,7 @@ export default async function (t) {
     const ledger = testYml.jobs['decision-ledger'];
     t.ok('文書と履歴の検査は全イベントで他のジョブを待たずに走る', ledger?.if == null && ledger?.needs == null &&
       ledger?.steps.some(step => step.run?.includes('lint:decisions -- --range')));
-    const testJobs = Object.entries(testYml.jobs).filter(([id]) => id !== 'decision-ledger' && id !== 'test-summary' && id !== 'merge-group-failure-comment');
+    const testJobs = Object.entries(testYml.jobs).filter(([id]) => id !== 'decision-ledger' && id !== 'test-summary');
     t.ok('全ての試験ジョブは文書と履歴の検査が通ってから走る', testJobs.length > 0 &&
       testJobs.every(([, job]) => job.needs === 'decision-ledger' || job.needs?.includes('decision-ledger')),
     JSON.stringify(testJobs.map(([id, job]) => [id, job.needs])));

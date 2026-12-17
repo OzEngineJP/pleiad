@@ -4,9 +4,11 @@
 // コメントする前に PR がもうキューに居ない（GraphQL の mergeQueueEntry が null）ことと、まだマージされていないことを確かめる。
 // キューに居る間は数秒おきに最大 60 秒ほど確かめ直し、居るままなら書かない（後ろの PR の巻き添えで外した PR に書かない）。
 // 権限は pull-requests: write（コメントと PR の読み書き）と actions: read（run・job・ログの読み取り）。トークンは GH_TOKEN。値はログに出さない。
+// workflow_run で動く別の workflow から、完了した test.yml の run を調べる。GitHub は GITHUB_ で始まる既定の環境変数を step の env で上書きできないので、
+// 調べる対象の run は TARGET_RUN_ID・TARGET_RUN_ATTEMPT・MERGE_GROUP_REF で受け取る。
 //
-//   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=1 \
-//   MERGE_GROUP_REF=gh-readonly-queue/main/pr-954-<40hex> NEEDS_JSON='{"test-summary":{"result":"failure"}}' \
+//   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo TARGET_RUN_ID=123 TARGET_RUN_ATTEMPT=1 \
+//   MERGE_GROUP_REF=gh-readonly-queue/main/pr-954-<40hex> \
 //   node scripts/comment-merge-group-failure.mjs
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -119,7 +121,7 @@ export async function waitUntilOutOfQueue({ graphql, repo, pr, sleep = defaultSl
  * api(path) は JSON、text(path) はログの本文、post(path, body) は書き込み、graphql(query, variables) は data を返す。
  * api は同期（ghApi）でも非同期でもよい。
  */
-export async function notifyMergeGroupFailure({ api, text, post, graphql, repo, ref, runId, attempt, runUrl = '', needs = null, log = console.log, sleep = defaultSleep, pollMs = QUEUE_POLL_MS, maxWaitMs = MAX_QUEUE_WAIT_MS }) {
+export async function notifyMergeGroupFailure({ api, text, post, graphql, repo, ref, runId, attempt, runUrl = '', log = console.log, sleep = defaultSleep, pollMs = QUEUE_POLL_MS, maxWaitMs = MAX_QUEUE_WAIT_MS }) {
   const result = { outcome: 'skipped', reason: '', pr: null, failedJobs: [], suites: [] };
   const finish = (outcome, reason, extra = {}) => {
     Object.assign(result, { outcome, reason }, extra);
@@ -128,7 +130,6 @@ export async function notifyMergeGroupFailure({ api, text, post, graphql, repo, 
   };
   if (!REPO_RE.test(repo ?? '')) return finish('skipped', 'repository-name');
   if (!/^[1-9][0-9]{0,15}$/.test(String(runId ?? '')) || !/^[1-9][0-9]{0,15}$/.test(String(attempt ?? ''))) return finish('skipped', 'run-identity');
-  if (needs && needs['test-summary'] && needs['test-summary'].result !== 'failure') return finish('skipped', 'test-summary-not-failed');
   const target = parsePrFromRef(ref);
   if (!target) return finish('skipped', 'not-queue-ref');
   result.pr = target.pr;
@@ -140,18 +141,22 @@ export async function notifyMergeGroupFailure({ api, text, post, graphql, repo, 
   if (String(run.head_branch ?? '') !== String(ref ?? '').replace(/^refs\/heads\//, '')) return finish('skipped', 'head-branch-mismatch');
   if (String(run.run_attempt) !== String(attempt)) return finish('skipped', 'run-attempt-changed');
   if (run.conclusion === 'cancelled') return finish('skipped', 'cancelled');
+  if (run.conclusion !== 'failure') return finish('skipped', 'run-not-failed');
 
+  // test-summary が失敗したかと落ちた job は、完了した run の同じ attempt の jobs API から決める（needs は別の workflow からは読めない）。
+  // jobs が読めないときは test-summary の失敗を確かめられないので、コメントしない。
   let failedJobs = [];
   try {
     const page = await api(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`);
-    const jobs = Array.isArray(page?.jobs) ? page.jobs : [];
+    if (!Array.isArray(page?.jobs)) throw new Error('jobs の応答が不正');
+    const jobs = page.jobs;
+    const summary = jobs.find((job) => job?.name === 'test-summary');
+    if (!summary) return finish('skipped', 'test-summary-missing');
+    if (summary.conclusion !== 'failure') return finish('skipped', 'test-summary-not-failed');
     const failed = jobs.filter((job) => job?.conclusion === 'failure' && job?.name);
     failedJobs = failed.map((job) => ({ id: job.id, name: job.name }));
   } catch (e) {
-    log(`::warning::job の一覧を読めなかった: ${e.message}`);
-  }
-  if (!failedJobs.length && needs) {
-    failedJobs = Object.entries(needs).filter(([, v]) => v?.result === 'failure').map(([name]) => ({ id: null, name }));
+    return finish('skipped', `jobs-unreadable: ${e.message}`);
   }
   result.failedJobs = failedJobs.map((job) => job.name);
 
@@ -239,16 +244,12 @@ export async function main(env = process.env, deps = {}) {
   const text = deps.text ?? ghText;
   const post = deps.post ?? ghPost;
   const graphql = deps.graphql ?? ghGraphql;
-  let needs = null;
-  if (env.NEEDS_JSON) {
-    try { needs = JSON.parse(env.NEEDS_JSON); } catch { console.error('::warning::NEEDS_JSON が JSON でない'); }
-  }
   const repo = env.GITHUB_REPOSITORY ?? '';
-  const runId = env.GITHUB_RUN_ID ?? '';
-  const attempt = env.GITHUB_RUN_ATTEMPT ?? '';
+  const runId = env.TARGET_RUN_ID ?? '';
+  const attempt = env.TARGET_RUN_ATTEMPT ?? '';
   const server = env.GITHUB_SERVER_URL || 'https://github.com';
   const runUrl = `${server}/${repo}/actions/runs/${runId}`;
-  const result = await notifyMergeGroupFailure({ api, text, post, graphql, repo, ref: env.MERGE_GROUP_REF ?? '', runId, attempt, runUrl, needs, log: deps.log ?? console.log, sleep: deps.sleep });
+  const result = await notifyMergeGroupFailure({ api, text, post, graphql, repo, ref: env.MERGE_GROUP_REF ?? '', runId, attempt, runUrl, log: deps.log ?? console.log, sleep: deps.sleep });
   if (env.GITHUB_STEP_SUMMARY) {
     const line = result.outcome === 'commented'
       ? `- PR #${result.pr} にコメントした（落ちた job: ${result.failedJobs.join('、') || '-'}${result.suites.length ? ` / suite: ${result.suites.join('、')}` : ''}）`
