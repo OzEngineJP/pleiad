@@ -6852,7 +6852,7 @@
     "menu": {
       "copyImage": "Copy as image",
       "saveImage": "Save as image",
-      "withInk": "With markup",
+      "saveWithInk": "Save image with markup",
       "copyFile": "Copy original file",
       "openBrowser": "Open in default browser",
       "fileMenu": "File actions…"

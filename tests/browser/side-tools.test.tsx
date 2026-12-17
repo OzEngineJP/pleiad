@@ -682,9 +682,11 @@ test('the enlarged image opens in the shared preview with the file actions in it
     await act(async () => {});
     const dialog = screen.getByRole('dialog', { name: 'figure.png' });
     expect(within(dialog).getByRole('img', { name: 'figure.png' })).toBeTruthy();
+    // 保存は頭に出す（元のファイルの保存先が無いので、描いた画像を保存する「画像として保存」）
+    expect(within(dialog).getByRole('button', { name: 'preview.menu.saveImage' })).toBeTruthy();
     more();
     const items = screen.getAllByRole('menuitem').map(item => item.textContent ?? '');
-    for (const key of ['preview.menu.saveImage', 'preview.menu.copyFile', 'files.menu.copyPath']) {
+    for (const key of ['preview.menu.copyFile', 'files.menu.copyPath']) {
       expect(items.some(text => text.includes(key))).toBe(true);
     }
     fireEvent.click(screen.getByRole('menuitem', { name: 'files.menu.revealFile' }));

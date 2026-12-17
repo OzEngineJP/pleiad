@@ -6723,7 +6723,7 @@
     "menu": {
       "copyImage": "画像としてコピー",
       "saveImage": "画像として保存",
-      "withInk": "書き込みごと",
+      "saveWithInk": "書き込みごと画像で保存",
       "copyFile": "元のファイルをコピー",
       "openBrowser": "既定のブラウザーで開く",
       "fileMenu": "ファイルの操作…"

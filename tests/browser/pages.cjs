@@ -37,6 +37,14 @@ module.exports = async (page, { shots = '' } = {}) => {
   await page.locator('.git-page-branch').getByText('feat/browser-unify', { exact:true }).waitFor();
   check(await page.locator('.git-page-branch .bn').count() === 1 && !await page.locator('.git-page-foot').isHidden(),
     'Git displays the branch and fetch time from the same page response');
+  // ページ枠は共通の .btn（web/controls/base.css）も読むので、ページのボタンは .btn を付けずにページの見た目（web/pages/pages.css の button）にそろえる（#1389）
+  check(await page.locator('.git-page-foot button').evaluate(reload => {
+    const plain = document.querySelector('main').appendChild(document.createElement('button'));
+    const look = el => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderRadius, s.padding].join(); };
+    const same = !reload.classList.contains('btn') && look(reload) === look(plain);
+    plain.remove();
+    return same;
+  }), 'Git reload uses the same button look as the other pages');
   await page.locator('.cg-row:not(.wt)').first().waitFor();
   check(await page.locator('.gp-tabs [data-t]').count() === 2, 'Git keeps the existing graph and Worktree tabs');
   await page.locator('.fr').first().click();

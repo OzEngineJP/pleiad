@@ -57,9 +57,9 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .pv-head:not([data-fold="0"]){gap:4px}
 /* 畳み 2: 表示の切り替え・コピー・ページの ‹ › を ⋮ へ */
 .pv-head:is([data-fold="2"],[data-fold="3"]) :is(.pv-views,.pv-copy,.pv-page .btn-icon){display:none}
-/* 畳み 3: 道具を 1 つのボタンに（色はその点・目は ⋮）・窓のボタンは閉じるだけ */
+/* 畳み 3: 道具を 1 つのボタンに（色はその点・目・保存は ⋮）・窓のボタンは閉じるだけ */
 .pv-head[data-fold="3"] .pv-id{min-width:40px}
-.pv-head[data-fold="3"] :is(.pv-tools,.pv-color,.pv-vis,.pv-page){display:none}
+.pv-head[data-fold="3"] :is(.pv-tools,.pv-color,.pv-vis,.pv-page,.pv-save){display:none}
 .pv-head[data-fold="3"] .pv-tool1{display:inline-flex}
 .pv-head[data-fold="3"] .pv-win>:not(.w-close){display:none}
 
