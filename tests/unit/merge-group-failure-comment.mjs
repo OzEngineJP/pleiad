@@ -1,4 +1,4 @@
-// merge queue で全統合試験が落ちたときの PR へのコメントの確かめ（scripts/comment-merge-group-failure.mjs、test.yml の merge-group-failure-comment）。
+// merge queue で全統合試験が落ちたときの PR へのコメントの確かめ（scripts/comment-merge-group-failure.mjs）と、test.yml の job の権限が呼ぶ側に収まることの確かめ。
 // GitHub は呼ばない。API は偽物で、同じ run・同じ attempt で 1 回だけ書くこと、取り消された run や別の枝には書かないこと、
 // コメントの前に PR がもうキューに居ない（mergeQueueEntry が null）こととマージされていないことを確かめること（キューに居る・外れた・マージ済み）を確かめる。
 import fs from 'node:fs';
@@ -270,27 +270,25 @@ export default async function (t) {
     }
   }
 
-  // ---- workflow の形（権限はこの job だけ）
+  // ---- test.yml は配布の workflow から workflow_call で呼ばれる。呼ばれた側の job が呼ぶ側より強い権限を求めると、
+  // その job が走らない（if が偽）ときでも、呼ぶ側の run 全体が startup_failure で始まらない（2026-12-17 の β の停止）。
+  // なので test.yml のどの job の権限も、test.yml を呼ぶすべての job が渡す権限の中に収める。書く権限が要る job は test.yml に置かない。
   {
     const { parse } = await import('yaml');
-    const wf = parse(fs.readFileSync(path.join(ROOT, '.github/workflows/test.yml'), 'utf8'));
-    const job = wf.jobs['merge-group-failure-comment'];
-    t.ok('test-summary が失敗した merge_group のときだけ、取り消しでも起きて（!cancelled()）走る',
-      JSON.stringify(job?.needs) === JSON.stringify(['test-summary'])
-      && job.if === "${{ !cancelled() && github.event_name == 'merge_group' && needs.test-summary.result == 'failure' }}", JSON.stringify([job?.needs, job?.if]));
-    t.ok('コメントの job だけが pull-requests: write と actions: read を持ち、ほかの job の権限は広げない',
-      JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read', actions: 'read', 'pull-requests': 'write' })
-      && Object.entries(wf.jobs).filter(([, j]) => /"write"/.test(JSON.stringify(j.permissions ?? {}))).map(([id]) => id).join() === 'merge-group-failure-comment'
-      && Object.entries(wf.jobs).filter(([, j]) => /pull-requests/.test(JSON.stringify(j.permissions ?? {}))).map(([id]) => id).join() === 'merge-group-failure-comment'
-      && wf.permissions?.contents === 'read' && Object.keys(wf.permissions ?? {}).join() === 'contents',
-    JSON.stringify(Object.fromEntries(Object.entries(wf.jobs).filter(([, j]) => j.permissions).map(([id, j]) => [id, j.permissions]))));
-    const step = job.steps.find((s) => s.run === 'node scripts/comment-merge-group-failure.mjs');
-    const checkout = job.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
-    const uses = job.steps.map((s) => s.uses).filter(Boolean);
-    t.ok('仮ブランチ名・needs・github.token だけを渡し、資格情報を残さず、action は commit の SHA で固定、秘密は使わない',
-      step?.env?.MERGE_GROUP_REF === '${{ github.ref_name }}' && step.env.NEEDS_JSON === '${{ toJSON(needs) }}' && step.env.GH_TOKEN === '${{ github.token }}'
-      && checkout?.with?.['persist-credentials'] === false
-      && uses.length > 0 && uses.every((u) => /@[0-9a-f]{40}$/.test(u))
-      && !JSON.stringify(job).includes('secrets.'), JSON.stringify([step?.env, checkout?.with, uses]));
+    const dir = path.join(ROOT, '.github/workflows');
+    const wf = parse(fs.readFileSync(path.join(dir, 'test.yml'), 'utf8'));
+    const rank = { none: 0, read: 1, write: 2 };
+    const covers = (given, wanted) => Object.entries(wanted ?? {}).every(([scope, level]) => (rank[given?.[scope]] ?? 0) >= (rank[level] ?? 0));
+    const callers = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).flatMap((f) => {
+      const caller = parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      return Object.entries(caller?.jobs ?? {}).filter(([, j]) => j?.uses === './.github/workflows/test.yml')
+        .map(([id, j]) => ({ at: `${f}#${id}`, permissions: j.permissions ?? caller.permissions ?? {} }));
+    });
+    const asked = Object.entries(wf.jobs).map(([id, j]) => ({ id, permissions: j.permissions ?? wf.permissions ?? {} }));
+    const gaps = callers.flatMap((c) => asked.filter((a) => !covers(c.permissions, a.permissions)).map((a) => `${c.at} → test.yml#${a.id} ${JSON.stringify(a.permissions)}`));
+    t.ok('test.yml のどの job の権限も、test.yml を呼ぶすべての job（配布の workflow）が渡す権限に収まる',
+      callers.length >= 1 && gaps.length === 0, JSON.stringify({ callers: callers.map((c) => c.at), gaps }));
+    t.ok('test.yml には書く権限を求める job を置かない（呼ぶ側は読む権限だけを渡す）',
+      !Object.values(wf.jobs).some((j) => /"write"/.test(JSON.stringify(j.permissions ?? {}))) && !/"write"/.test(JSON.stringify(wf.permissions ?? {})));
   }
 }
