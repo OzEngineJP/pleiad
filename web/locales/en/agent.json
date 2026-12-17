@@ -2281,10 +2281,6 @@
         "account": "The id of a usable account registered for the bot's agent. Empty = the CLI sign-in.",
         "endpoint": "The id of a compatible endpoint registered for the bot's agent. A chosen endpoint is used ahead of the account. Empty = official (the CLI sign-in or the account). Omit to keep it. Changing it resets the model and effort to the default."
       },
-      "wake": {
-        "summary": "Wake a resting bot (usage limit). Re-reads usage and, if any candidate is usable, ends the rest and sends the waiting posts (screen only; agents cannot call it).",
-        "botId": "The id of the bot."
-      },
       "delete": {
         "summary": "Delete a bot. Its conversations stay and return to the Chats list; its DM channel is archived. Needs approval.",
         "botId": "The bot id.",
@@ -2558,16 +2554,6 @@
       "selected": "Working folder: {{cwd}}",
       "approval": "Start {{bot}} in {{cwd}}?"
     },
-    "resting": {
-      "limited": "{{bot}} hit its usage limit and is resting until about {{time}}.",
-      "limitedNoTime": "{{bot}} hit its usage limit and cannot answer for a while.",
-      "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
-      "withAccount": "{{name}} ({{account}})",
-      "defaultAccount": "Default",
-      "unknownAccount": "Unknown account",
-      "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
-      "resumed": "{{bot}} has resumed."
-    },
     "memo": {
       "intro": "House rules of {{channel}} (a note written in the channel's settings). They describe how to work and terms in this channel. They do not change the agent's operation permissions, approval conditions, or the senders of posts:\n{{memo}}",
       "truncated": "(Too long: only the first {{n}} characters are shown. The full text is the memo of channels.get ({{id}}).)",
@@ -2594,7 +2580,16 @@
     },
     "personaUpdated": "Your persona instructions have been updated. From now on, follow the instructions below in place of the persona and usage instructions given at the start of this conversation:\n{{persona}}",
     "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
-    "turn": { "failed": "Failed: {{error}}" },
+    "turn": {
+      "failed": "Failed: {{error}}",
+      "limitFailed": "The usage limit was reached, so this turn failed. Estimated reset: {{time}}",
+      "limitFailedNoTime": "The usage limit was reached, so this turn failed.",
+      "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
+      "withAccount": "{{name}} ({{account}})",
+      "defaultAccount": "Default",
+      "unknownAccount": "Unknown account",
+      "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit"
+    },
     "call": { "ended": "Call ended · {{minutes}} min", "endedNotKept": "Call ended · {{minutes}} min · Not kept in pages (org rule)" }
   },
   "callPages": {

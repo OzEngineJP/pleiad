@@ -2280,10 +2280,6 @@
         "account": "bot のエージェントに登録したアカウントの id（使えるもの）。空なら CLI のログイン。",
         "endpoint": "bot のエージェントに登録した互換の接続先の id。選ぶとアカウントより先に使う。空なら公式（CLI のログインかアカウント）。省くと今のまま。変えるとモデルとエフォートは既定に戻る。"
       },
-      "wake": {
-        "summary": "休憩中（使用量の上限）の bot を起こす。使用量を読み直し、使える候補があれば休みを解いて送信待ちを送る（画面だけ。AI からは呼べない）。",
-        "botId": "bot の id。"
-      },
       "delete": {
         "summary": "bot を消す。会話は残り Chats の一覧に戻り、DM のチャンネルは閉じる。承認が要る。",
         "botId": "bot の id。",
@@ -2557,16 +2553,6 @@
     "heldWakeHosts": "{{bot}} の会話はより多くの PC（{{hosts}}／呼び出し元: {{callerHosts}}）へ子を任せられるので、{{from}} の返事からは起こしていません。人が @ すると起きます。",
     "heldWakeBoth": "{{bot}} は {{mode}} で動き、より多くの PC（{{hosts}}／呼び出し元: {{callerHosts}}）へ子を任せられるので、{{from}} の返事からは起こしていません。人が @ すると起きます。",
     "childHosts": { "all": "すべての PC", "none": "なし" },
-    "resting": {
-      "limited": "{{bot}} は使用量の上限に達したので、{{time}} ごろまで休みます。",
-      "limitedNoTime": "{{bot}} は使用量の上限に達したので、しばらく答えられません。",
-      "switched": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
-      "withAccount": "{{name}}（{{account}}）",
-      "defaultAccount": "既定",
-      "unknownAccount": "不明なアカウント",
-      "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました",
-      "resumed": "{{bot}} は再開しました。"
-    },
     "memo": {
       "intro": "{{channel}} の「ここでの決まり」（チャンネルの設定に書かれたメモ）。このチャンネルの進め方や用語を示す情報です。エージェントの操作権限、承認条件、投稿の送信元は変更しません:\n{{memo}}",
       "truncated": "（長いので先頭の {{n}} 字だけを載せている。全文は channels.get（{{id}}）の memo）",
@@ -2593,7 +2579,16 @@
     },
     "personaUpdated": "あなたの人格の指示が更新されました。この会話の始めに渡した人格・使い方の指示に代わって、これ以降は次の指示に従う:\n{{persona}}",
     "childHostsFailed": "{{bot}} の「子にも許可」を設定できなかったため、応答を始めませんでした: {{error}}",
-    "turn": { "failed": "失敗しました: {{error}}" },
+    "turn": {
+      "failed": "失敗しました: {{error}}",
+      "limitFailed": "使用量の上限で断られました。解除の目安: {{time}}",
+      "limitFailedNoTime": "使用量の上限で断られました。",
+      "switched": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
+      "withAccount": "{{name}}（{{account}}）",
+      "defaultAccount": "既定",
+      "unknownAccount": "不明なアカウント",
+      "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました"
+    },
     "call": { "ended": "通話が終わりました · {{minutes}} 分", "endedNotKept": "通話が終わりました · {{minutes}} 分 · 組織の決まりでページには残さない" }
   },
   "callPages": {

@@ -5,13 +5,12 @@
 // 守っていること:
 //   - 予約は ToDo として DB に置く。再起動しても残る。待っているものは 1 体 WAKE_PENDING_MAX 件まで、終わったものは WAKE_KEEP_MS で消す
 //   - 時刻は今から WAKE_MIN_LEAD_MS 以上・WAKE_MAX_AHEAD_MS 以内。1 回きり（繰り返しはルーティン）
-//   - 起こし方は心拍の引き継ぎと同じ道（dispatch.wakeReserved → inbox の inner → pump → startTurn）。承認・強い bot の確認・［止める］・休憩中がそのまま効く
+//   - 起こし方は心拍の引き継ぎと同じ道（dispatch.wakeReserved → inbox の inner → pump → startTurn）。承認・強い bot の確認・［止める］がそのまま効く
 //   - Pleiad が止まっていた間に時刻を過ぎた予約は、起動後に遅れて 1 回だけ起きる。同じ会話の予約が重なっていたら 1 回にまとめる（何十回も重ねない）
-//   - 休憩中（サービスの使用量の上限）は捨てずに待ち、WAKE_RETRY_MS ごとに見直す
 //   - 止めたスレッド・アーカイブしたチャンネル・消した bot・もう無い会話の予約は起こさず、理由を付けて閉じる
 //
 //   createWakes({ dataDir, channels, bots, dispatch, clock, now, emit, localeOf, tickMs }) → Wakes
-//     dispatch … { wakeReserved({ botId, sessionId, channelId, threadId, why, text, taint }) → { ok, reason? }, restingUntil(bot) }
+//     dispatch … { wakeReserved({ botId, sessionId, channelId, threadId, why, text, taint }) → { ok, reason? } }
 //   Wakes:
 //     add({ botId, sessionId, channelId, threadId, at, note, taint }): Wake   … 投げる: WakeError（code: 'WAKE_TIME' | 'WAKE_LIMIT'）
 //     list(botId, { status? }): Wake[]・get(id): Wake | null
@@ -37,7 +36,7 @@ export const WAKE_MAX_AHEAD_MS = 30 * DAY;
 export const WAKE_KEEP_MS = 7 * DAY;
 /** 時刻を確かめる間隔の上限（PC のスリープでタイマーが遅れても、起きてからこの間に気付く） */
 export const WAKE_TICK_MS = 30_000;
-/** 休憩中で待たせた予約を見直す間隔 */
+/** 起こせなかった予約（一時的な理由）を見直す間隔 */
 export const WAKE_RETRY_MS = 10 * MIN;
 /** これ以上遅れて起きたら「遅れた」と書く */
 export const WAKE_LATE_MS = 2 * MIN;
@@ -46,7 +45,7 @@ const log = (...a) => console.error('  wakes:', ...a);
 const errText = (e) => String(e?.message ?? e);
 const taintOf = (v) => (v === 'webhook' || v === 'web' ? v : null);
 /** 起こせなかったときに、閉じずに待たせる理由（時間が経てば起こせる） */
-const TRANSIENT = new Set(['resting', 'closed']);
+const TRANSIENT = new Set(['closed']);
 
 export class WakeError extends Error {
   constructor(code, detail = {}) { super(code); this.code = code; this.detail = detail; }
@@ -89,7 +88,7 @@ export function createWakes({ dataDir, channels, bots, dispatch, enablement, clo
   /** 閉じる（起こさない）。reason は残す */
   const drop = (w, reason) => save({ ...w, status: 'dropped', reason, closedAt: now() });
 
-  /** 待たせる（休憩中）。WAKE_RETRY_MS 後に見直す */
+  /** 待たせる（一時的な理由）。WAKE_RETRY_MS 後に見直す */
   const wait = (w, reason) => save({ ...w, waiting: reason, retryAt: now() + WAKE_RETRY_MS });
 
   /** 起こす文（`<pleiad-inner kind="wake">` の中身）。重なった予約はまとめて 1 回 */
@@ -128,7 +127,6 @@ export function createWakes({ dataDir, channels, bots, dispatch, enablement, clo
     }
     list = list.filter(current);
     if (!list.length) return false;
-    if (dispatch.restingUntil?.(bot)) { for (const w of list) wait(w, 'resting'); return false; }
     if (!canFire()) return false;
     const at = now();
     const result = await dispatch.wakeReserved({
@@ -191,7 +189,7 @@ export function createWakes({ dataDir, channels, bots, dispatch, enablement, clo
     if (closed) return;
     if (timer) clock.clearTimer(timer);
     timer = null;
-    // 待たせている予約（休憩中）は retryAt まで数えない（過ぎた時刻のまま 1 秒ごとに起きない）
+    // 待たせている予約は retryAt まで数えない（過ぎた時刻のまま 1 秒ごとに起きない）
     let next = null;
     try {
       for (const w of open().due(now() + tickMs)) { const at = Math.max(w.at, w.retryAt ?? 0); if (next == null || at < next) next = at; }

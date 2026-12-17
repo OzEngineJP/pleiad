@@ -28,12 +28,6 @@ export function shortTime(at, now = Date.now()) {
   return date ? `${date} ${hm}` : hm;
 }
 
-/** 休みや上限が解ける時刻: 今日は「HH:MM」、ほかの日は「M/D」 */
-export function restTime(at, now = Date.now()) {
-  if (!(Number(at) > 0)) return '';
-  return shortDate(at, now) ?? shortTime(at, now);
-}
-
 /** 記憶の出どころ 1 件の行き先と、字の材料。
  *  返り: { kind: 'post'|'message'|'none', where, date, target } 。target は { channelId, threadId?, postId? } か { sessionId }（開けるとき）か null */
 export function sourceView(src, { channels = new Map(), bots = new Map(), sessions = new Map() } = {}, now = Date.now()) {

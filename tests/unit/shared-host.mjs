@@ -804,7 +804,7 @@ export default async function (t) {
       const codeOf = async (narrow, sessionId, op, args = {}) => { try { await narrow({ by: 'agent', sessionId }, args, op); return null; } catch (e) { return e?.code ?? String(e); } };
       const refusedOps = [{ id: 'settings.set', risk: 'write' }, { id: 'secrets.setVariable', risk: 'write' }, { id: 'routines.create', risk: 'write' },
         { id: 'bots.update', risk: 'write' }, { id: 'bots.setMode', risk: 'write' }, { id: 'bots.delete', risk: 'destructive' }];
-      const passedOps = [{ id: 'bots.create', risk: 'write' }, { id: 'channels.create', risk: 'write' }, { id: 'bots.wake', risk: 'guarded' }, { id: 'bots.routing', risk: 'write' }, { id: 'bots.list', risk: 'read' }, { id: 'channels.post', risk: 'write' }, { id: 'settings.get', risk: 'read' }];
+      const passedOps = [{ id: 'bots.create', risk: 'write' }, { id: 'channels.create', risk: 'write' }, { id: 'bots.routing', risk: 'write' }, { id: 'bots.list', risk: 'read' }, { id: 'channels.post', risk: 'write' }, { id: 'settings.get', risk: 'read' }];
       const byPayer = {};
       for (const nonOwner of [false, true]) {
         byPayer[nonOwner ? 'member' : 'owner'] = {
@@ -814,7 +814,7 @@ export default async function (t) {
       }
       t.ok('ops B1-3: 組織の bot のターンの AI は、払い手がオーナーでもメンバーでも、PC 全体の書く操作と bot の設定・削除を BOT_TURN_NOT_ALLOWED で断る',
         Object.values(byPayer).every(r => r.refused.every(c => c === 'BOT_TURN_NOT_ALLOWED')), JSON.stringify(byPayer));
-      t.ok('ops B1-3: 組織の bot のターンの AI も、bot を使うだけの操作（bots.wake・bots.routing）・読む操作・チャンネルへの投稿は断らない',
+      t.ok('ops B1-3: 組織の bot のターンの AI も、bot を使うだけの操作（bots.routing）・読む操作・チャンネルへの投稿は断らない',
         byPayer.owner.passed.every(c => c === null), JSON.stringify(byPayer.owner.passed));
       asked.length = 0;
       const personal = await codeOf(botNarrow(false), 'personal-bot', { id: 'settings.set', risk: 'write' }, { key: 'locale', value: 'en' });
@@ -831,7 +831,7 @@ export default async function (t) {
       t.ok('B1-2 isBotManageOp: bots の作成・更新・削除・承認モード・接続先・候補の設定は管理の操作。読み取り・起こす・候補を見るは違う。bots の外も違う',
         ['bots.create:write', 'bots.update:write', 'bots.delete:guarded', 'bots.setMode:human-only', 'bots.setAccount:human-only', 'bots.setRouting:human-only', 'bots.someNewWrite:write']
           .every(s => { const [id, risk] = s.split(':'); return isBotManageOp({ id, risk }); })
-        && !['bots.list:read', 'bots.get:read', 'bots.wake:human-only', 'bots.routing:human-only', 'channels.create:write', 'settings.set:write']
+        && !['bots.list:read', 'bots.get:read', 'bots.routing:human-only', 'channels.create:write', 'settings.set:write']
           .some(s => { const [id, risk] = s.split(':'); return isBotManageOp({ id, risk }); }));
       const roles = { guest: 'guest', [MEMBER]: 'member', 'user-admin': 'admin', 'user-org-owner': 'owner' };
       const canManage = async (ws, uid, creating) => ws === TENANT && (['owner', 'admin'].includes(roles[uid]) || (creating && roles[uid] === 'member'));
@@ -851,9 +851,9 @@ export default async function (t) {
       t.ok('B1-2 画面: 組織の admin・owner は bot を更新できる',
         (await refusalOf(() => fixedFor('user-admin')({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === null
         && (await refusalOf(() => fixedFor('user-org-owner')({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === null);
-      t.ok('B1-2 画面: member でも bot の一覧・起こすは通る',
+      t.ok('B1-2 画面: member でも bot の一覧・候補を見るは通る',
         (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, {}, { id: 'bots.list', risk: 'read' }))) === null
-        && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x' }, { id: 'bots.wake', risk: 'human-only' }))) === null);
+        && (await refusalOf(() => fixedFor(MEMBER)({ by: 'human', via: 'ui' }, { botId: 'x' }, { id: 'bots.routing', risk: 'human-only' }))) === null);
       t.ok('B1-2 画面: uid が無い・名簿を引く口が無いメンバーは断る（安全側）',
         (await refusalOf(() => fixedFor(null)({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY'
         && (await refusalOf(() => fixedFor('user-admin', { canManageBots: null })({ by: 'human', via: 'ui' }, { name: 'b' }, update))) === 'ORG_ADMIN_ONLY');

@@ -10,8 +10,9 @@
 //   - 間隔は既定 10 分、bot が決めても 5〜60 分（floorMs 未満にはしない）。PC が止まっていた間の取りこぼしは最新の 1 回だけ
 //   - 気がかりの時刻（wakeOn.at・due）が次の心拍より前なら、次の心拍をその時刻へ前倒しする（下限は守る）。安いモデルの理由の無い自己予約（wakeInMin・wakeAt）は無い
 //   - 安いモデルは道具なし（読み取りのモード・投稿の種類に入れない・channels.* の書き込みは ops が断る）。投稿は賢いモデルへの引き継ぎ経由だけ
-//   - 安いモデルを呼ぶ枠は、会話のターンと同じ bot の候補の順・同じ上限の記録で選ぶ（host.botSlots）。上限で止まった枠は飛ばし、呼んで上限が返ったら
-//     その枠を記録して同じ心拍のうちに次の候補へ進む。全部止まっていれば、失敗の待ちにせず一番早い解除の時刻まで休む（理由 limited）。
+//   - 安いモデルを呼ぶ枠は、会話のターンと同じ bot の候補の順・同じ上限の記録で選ぶ（host.botSlots）。断られた枠の記録は後回しにだけ使い、候補から外さない
+//     （記録の無い候補を先に試し、全部に記録があれば段の順の先頭へ送る）。呼んで上限が返ったらその枠を記録して同じ心拍のうちに次の候補へ進む。
+//     全部が上限なら、失敗の待ちにせず解除の時刻が分かっていればその時刻まで休む（理由 limited）。スレッドには何も出さない。
 //     呼ぶ枠を設定で決めている（Bot.pulse.backend・夜の整理の backend）ときは、切り替えずにその枠だけを呼ぶ
 //   - 引き継ぎの歯止め: 返事を書いている途中のスレッドは除く・同じ気がかりは同じ場所で投稿や委譲が動くまで引き継ぎ直さない・
 //     自分から始めた引き継ぎ（条件や時刻の来た気がかりでも、自分の番の気がかりでも、関係する新しい投稿でもないもの）は、前の自分から始めた引き継ぎから
@@ -21,8 +22,8 @@
 //
 //   createPulse({ dataDir, brain, channels, bots, host, dispatch, memory, clock, ask, floorMs, tickMs }) → Pulse
 //     host … store.getPrefs・getBackend・listBackends・resolveModel・resolveEffort・internalCall・currentLocale（learn.mjs と同じ）
-//            と botSlots { next(bot, { rejected }) → { target: { candidate, backend, model, account, endpoint } } | { target: null, until },
-//            held(slot) → { until } | null, limited(slot + { resetsAt, window }) → until | null, passed(slot) }（無ければ bot の枠だけを呼ぶ）
+//            と botSlots { next(bot, { rejected }) → { target: { candidate, backend, model, account, endpoint } } | { target: null, until? },
+//            limited(slot + { resetsAt, window }) → until | null, passed(slot) }（無ければ bot の枠だけを呼ぶ）
 //     dispatch … { handoff, threadBusy }（賢いモデルへの引き継ぎと、稼働中の会話の確認）
 //     ask(prompt, { bot, prefs }) → string | { text, callId?, usage? }   … 安いモデルの身代わり（テスト用）。無ければ内部呼出しで聞く
 //     floorMs・tickMs・everyMs … 間隔の下限・タイマーの確かめる間隔・既定の間隔の上書き（テストと開発中の確かめ用。bots-host が環境変数から渡す）
@@ -194,8 +195,9 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     bot.pulse?.backend || bot.memory?.backend || bot.backend || prefs.backend || host.listBackends()[0]?.id;
 
   /**
-   * 心拍の安いモデルを、bot の候補の順に 1 つずつ試す。会話のターンと同じ段・同じ上限の記録（host.botSlots）で、上限で止まった枠は飛ばす。
-   * 呼んだ枠が上限を返したら（backendLimit）その枠を記録して、同じ心拍のうちに次の候補へ進む。全部止まっていれば { deferred: { until } }（until は一番早い解除の時刻 ms）。
+   * 心拍の安いモデルを、bot の候補の順に 1 つずつ試す。会話のターンと同じ段・同じ上限の記録（host.botSlots）で、記録の無い候補を先に選ぶ
+   * （全部に記録があれば段の順の先頭へ送る）。呼んだ枠が上限を返したら（backendLimit）その枠を記録して、同じ心拍のうちに次の候補へ進む。
+   * 全部が上限なら { deferred: { until } }（until は一番早い解除の時刻 ms）。解除の時刻が分からなければ失敗にする。
    * 呼ぶ枠を設定で決めている（Bot.pulse.backend・夜の整理の backend）とき、host.botSlots が無いときは、切り替えずにその枠だけを呼ぶ
    */
   async function askBackend(bot, prompt, prefs) {
@@ -247,9 +249,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       throw Object.assign(new Error(`pulse backend cannot run isolated internal calls: ${backendId}`), { code: INTERNAL_UNAVAILABLE });
     // 実際に呼ぶ枠（安いモデル）。会話のターンと同じ記録（limitedSlots）に載せる
     const slot = { backend: backendId, model, account: accountId, endpoint: endpointId };
-    // すでに止まっている枠は呼ばない（上限は解けるまで何度呼んでも同じ。呼ぶと毎回数秒を使って同じ文が返る）
-    const held = target ? host.botSlots.held(slot) : null;
-    if (held) return { limited: { until: held.until } };
+    // 断られた記録があっても枠を外さずに送る（記録の無い候補は botSlots.next が先に選ぶ。全部に記録があれば先頭へ送る）
     // 内部呼出し（Issue #180。会話も接続先の履歴も作らない）。
     // 心拍も bot のアカウントの枠で動く。bot 自身の backend（アカウントを選べるもの）で走るときだけ
     let out;

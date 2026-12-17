@@ -28,7 +28,7 @@
 //   supersededThread(sessionId): Promise<{ channelId, threadId, current } | null>   … 置き換えられた会話なら、置き換えられたスレッドとスレッドの今の会話。そうでなければ null。明示の channels.post が、そのスレッドへの書き込みを断るのに使う（#261。判定は turnExtras・restoreTurn と同じ supersededState）
 //
 // 置き換えられた会話（#261。supersede.mjs）: 候補の切り替えで sessionFor が新しい会話を作り、スレッドの参照先を書き換えたとき、古い会話の sidecar に supersededBy を残す。
-//   スレッドの会話は 1 つ。置き換えられた会話は消えない（履歴は読める）が、turnExtras はその会話のターンでスレッドへ投稿せず（ターンの投稿・失敗・上限の知らせ）、
+//   スレッドの会話は 1 つ。置き換えられた会話は消えない（履歴は読める）が、turnExtras はその会話のターンでスレッドへ投稿せず（ターンの投稿・失敗の文）、
 //   スレッドの sessions[bot] も書き換えない。切り替えの時点で古い会話に待っていた入力は新しい会話へ移し、その後に古い会話へ向く入力（古い投稿へのリアクション）も今の会話へ回す（#523。liveSessionOf・movePending）。sessions.send と子の完了の知らせは、宛先がこの会話なら今の会話へ転送する（core/ops/conversations.mjs・core/agent-tasks.mjs）。
 //   置き換えは動いていない会話だけ（sessionFor の choose が、動いている・始めかけの会話は残す）。動いているターンは終わるまで止めない。
 //
@@ -41,7 +41,6 @@
 //     （いちばん新しい bot の投稿の bot）、bot の投稿がまだ無ければスレッドの会話を持つ bot が 1 体だけならそれ。
 //     スレッドの会話を持つほかの bot には、聞こえた投稿（包みに heard="true"）として届く。宛先がこの投稿で新しいターンを始めたら、その返事が
 //     書き終わってから、返事も添えて届ける。返事をするかは各 bot が決め、文章を書かずに終えたら投稿は残らない（聞こえただけのターンは、見せるものができるまで「…」を作らない）。
-//     休憩中の bot には知らせずに届けない。
 //     聞こえた投稿の包みには、誰との話の続きかを to="<宛先の bot の名前>" で付ける（引用した bot か、最後に話した bot）。
 //     足すのは bot の名前だけ（bot の思考は渡さない）。
 //     人だけを @ した人の投稿（bot の @ も宛先の指定 `to` も無い）は、どの bot も宛先にせず、スレッドの会話を持つ bot 全員に聞こえた投稿としてすぐ届ける（to は付けない）。
@@ -51,9 +50,10 @@
 //   - ThreadState.stopped があれば、人が次に書くまで起こさない。ThreadState.calls は数えるだけ。
 //   - bot の投稿へのリアクションは、その bot の会話へ渡す（包みに reaction="👍"）。人が付けたものは、絵文字・投稿の中身によらずその bot を起こす
 //     （返すか黙るかは bot が決める。docs/decisions/human-reaction-wakes-bot.md）。同じ人の同じ投稿への続きは短い間（REACTION_WAKE_WINDOW_MS）まとめて 1 回。
-//     休憩中・止めた/アーカイブのスレッド・人でない者（bot・Chats の AI）のリアクションは起こさず、次に起きたときに渡す。外したら、まだ渡していない同じリアクションを取り消す。
+//     止めた/アーカイブのスレッド・人でない者（bot・Chats の AI）のリアクションは起こさず、次に起きたときに渡す。外したら、まだ渡していない同じリアクションを取り消す。
 //   - bot が bot を起こす（返事・channels.post の @、呼んだ bot へ返す返事）のに、回数・使用量の上限は置かない（bot 専用の予算は無い）。
-//   - 使用量の上限に当たった bot は休憩中（core/bots/resting.mjs）。休憩中の @ は送信待ちにし、休みが明けたら配る。
+//   - 使用量の上限で断られたターンは、次の候補があれば続きをやり直す。無ければ失敗として、人に読める失敗の文（解除の目安の時刻つき）で終える。
+//     聞こえただけの投稿と、心拍からのターンが断られたときは、スレッドに何も出さない。
 //   - bot の投稿で bot を呼ぶのは行頭の半角の @名前 だけ（mentions.mjs の strict）。人は全角の ＠ も文中も数える。どちらも括弧・コード・引用の中は数えない。
 //   - 動く承認モードが投稿した bot より強い bot（範囲・自律のどちらかが上）は、bot の返事の @ では起こさない（起こさなかったことをスレッドの投稿で知らせる。人が @ すると起きる）。
 //     channels.post の @ は ops が決め済み（extra.hold・checked）で、承認（channels.wake）が出る。人の投稿は確認しない。
@@ -79,7 +79,7 @@ import { isOwnPost, ownPostsContext } from './own-posts.mjs';
 import { todoScopeOf } from './todo-scope.mjs';
 import { createInboxStore } from './inbox.mjs';
 import { strongerMode, wakeHoldReason, formatChildHosts } from './approval.mjs';
-import { createResting } from './resting.mjs';
+import { clockText, limitResetsAt } from '../limit-resume.mjs';
 import { botCandidates, botRoutingSettings } from './routing.mjs';
 import { currentSessionOf, supersededByOf } from './supersede.mjs';
 import { LIMITS as CHANNEL_LIMITS } from '../channels/service.mjs';
@@ -200,8 +200,6 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   // （承認までに呼んだターンが終わっても、オーナーに付け替えない）。古いものから捨てる
   const heldActors = new Map();
   const HELD_ACTORS_MAX = 200;
-  // 休みは bot ごと（候補の組で決まる）。ファイルにも書くので、開き直しても休みと送信待ちが残る
-  const resting = createResting({ now, dir: channels?.dir ?? (host?.dataDir ? path.join(host.dataDir, 'channels') : null), onChange: (botId) => { void restingChanged(botId); } });
   const reactionWakes = new Map();   // `投稿|付けた人` → 起こした時刻（短い間の重ね押しを 1 回にまとめる）
   let reactionChain = Promise.resolve();   // リアクションの出来事は 1 件ずつ（連打・付け外しの重なりを見分ける）
   let closed = false;
@@ -762,7 +760,7 @@ ${text}`;
    * bot の投稿のリアクションが変わった（ChannelService.hooks.reacted）。by = 付けた・外した者、on = 付けたか。
    * 付けたリアクションは、その投稿を書いた bot の会話へ出来事（inbox の reaction）として積み、`reaction` の包みで渡す。
    * 人が付けたものは、絵文字・投稿の中身（問いかけか）によらずその bot を起こす。同じ人の同じ投稿への続け（別の絵文字・付け外し）は、
-   * REACTION_WAKE_WINDOW_MS の間は起こさず次に渡す（まとめて 1 回）。休憩中・止めた/アーカイブのスレッドでも起こさない。
+   * REACTION_WAKE_WINDOW_MS の間は起こさず次に渡す（まとめて 1 回）。止めた/アーカイブのスレッドでも起こさない。
    * 人でない者（ほかの bot・Chats の AI）のリアクションは起こさず、次に起きたときに渡す（bot 同士が起こし合わない）。
    * 自分のリアクションは渡さない。外したら、まだ渡していない同じ出来事を取り消す（付け外しで重ねない。外した操作では起こさない）
    */
@@ -786,13 +784,12 @@ ${text}`;
       if (!on) { if (waiting.length) await inbox.remove(waiting.map((i) => i.id)); return; }
       // まだ渡していない・もう渡した同じリアクションがある（連打・外して付け直した）
       if (waiting.length || items.some((i) => i.status !== 'pending' && same(i))) return;
-      // 起こすのは: 人が付けた（絵文字・投稿の中身では分けない）・止めた/アーカイブのスレッドでない・同じ人の同じ投稿への続きでない（短い間）・休憩中でない
+      // 起こすのは: 人が付けた（絵文字・投稿の中身では分けない）・止めた/アーカイブのスレッドでない・同じ人の同じ投稿への続きでない（短い間）
       const stopped = Boolean(target.threadId) && (stoppedKeys.has(threadKeyOf(channel.id, target.threadId)) || await threadStopped(channel.id, target.threadId));
       const wakeKey = `${post.id}|${byKey}`;
       const recent = reactionWakes.get(wakeKey);
       let wakes = by.kind === 'human' && !channel.archivedAt && !stopped && !(recent != null && now() - recent < REACTION_WAKE_WINDOW_MS);
-      // 休憩中なら起こさない（その場所で初めてならお知らせを出す）。リアクションは次に起きたときに渡す
-      if (wakes) { const bot = await getBot(botId); if (!bot || await restingWake(bot, channel, target.threadId)) wakes = false; }
+      if (wakes) { const bot = await getBot(botId); if (!bot) wakes = false; }
       if (wakes) {
         for (const [key, at] of reactionWakes) if (now() - at >= REACTION_WAKE_WINDOW_MS) reactionWakes.delete(key);
         reactionWakes.set(wakeKey, now());
@@ -959,34 +956,18 @@ ${text}`;
       if (!cur.botIds.includes(i.botId)) cur.botIds.push(i.botId);
       byPost.set(i.postId, cur);
     }
-    // 休憩中で送れなかった @ も、同じ送信待ちの行に出す（until は休みが明ける見込みの時刻）
-    for (const w of resting.waiting({ channelId, ...(threadId ? { threadId } : {}) })) {
-      const bot = await getBot(w.botId).catch(() => null);
-      const until = bot ? resting.until(bot) : null;
-      const cur = byPost.get(w.postId) ?? { postId: w.postId, botIds: [], pending: true, resting: true, until: null };
-      if (!cur.botIds.includes(w.botId)) cur.botIds.push(w.botId);
-      cur.resting = true;
-      if (until != null && (cur.until == null || until < cur.until)) cur.until = until;
-      byPost.set(w.postId, cur);
-    }
-    return { items: [...byPost.values()].filter((x) => x.pending).map(({ postId, botIds, resting, until }) => ({ postId, botIds, ...(resting ? { resting: true, until: until ?? null } : {}) })) };
+    return { items: [...byPost.values()].filter((x) => x.pending).map(({ postId, botIds }) => ({ postId, botIds })) };
   }
   async function discardPending(ids) {
     await inbox.remove(ids);
     host.callTaskState?.(ids, 'failed');
   }
 
-  function discardWaiting(items) {
-    for (const item of resting.unqueue(items.map(w => w.id))) host.callTaskRejected?.(item.postId, item.botId);
-  }
-
   /** 送信待ちの投稿を取り下げる（［取り消し］・［編集］）。どの bot にもまだ届け始めていないときだけ。届ける前の出来事も捨てる */
   async function withdrawPending({ channelId, postId }) {
     const items = (await inbox.list({ channelId })).filter((i) => i.postId === postId && !i.reaction);
-    const queued = resting.waiting({ channelId }).filter((w) => w.postId === postId);
-    if ((!items.length && !queued.length) || items.some((i) => i.status !== 'pending')) throw Object.assign(new Error('the post is already on its way to a bot'), { code: 'INVALID' });
-    if (items.length) await discardPending(items.map((i) => i.id));
-    if (queued.length) discardWaiting(queued);
+    if (!items.length || items.some((i) => i.status !== 'pending')) throw Object.assign(new Error('the post is already on its way to a bot'), { code: 'INVALID' });
+    await discardPending(items.map((i) => i.id));
     await channels.withdraw({ channelId, postIds: [postId] });
     return { withdrawn: true };
   }
@@ -1257,7 +1238,7 @@ ${text}`;
 
   /**
    * 1 体の bot を、この投稿で起こす（届ける前の出来事を保存してから配る）。届けたら { sessionId, itemId }、配らなかったら null。
-   * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
+   * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。
    * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
    * actor: 起きるターンの払い手（B1-3。null はオーナー）。呼び手が渡したもの（ターンの終わりの返事・返事の包みはそのターンの払い手、
    *   送信待ちの配り直しは積んだときの払い手、承認の後に起こす bot は承認待ちにしたときの払い手）が正。
@@ -1266,22 +1247,17 @@ ${text}`;
   async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, replyFrom = null, fromChannelId = null, onApproval, onSession = null, actor = undefined }) {
     if (channel.kind === 'direct') return;
     const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor };
-    let deferred = false;
-    args.onRest = () => {
-      deferred = true;
-      if (post?.clientId) host.callTaskQueued?.(post, botId, null);
-    };
     let result;
     try {
       result = await (bots.withActivity ? bots.withActivity(botId, () => wakeOwned(args)) : wakeOwned(args));
       return result;
     } finally {
       // untilApproval は先に返る。配達の成否は承認の返事まで待ってから通知する。
-      if (!result?.itemId && !deferred && post?.clientId) host.callTaskRejected?.(post.id, botId);
+      if (!result?.itemId && post?.clientId) host.callTaskRejected?.(post.id, botId);
     }
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor, onRest }) {
+  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, replyFrom, fromChannelId, onApproval, onSession, actor }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
@@ -1290,27 +1266,11 @@ ${text}`;
       : authorKind === 'human' ? humanActor(post.author, channel)
         : authorKind === 'bot' || authorKind === 'agent' ? liveActorOf(bySession) : null;
     const paid = payer ? { actor: payer } : {};
-    // 使用量の上限で休憩中なら、まず候補を見直す（使用量の読みが古いだけで解けることがある）。
-    // 解けなければ @ は捨てずに送信待ちにする（休みが明けたら送る）。聞こえただけの投稿は知らせずに配らない
-    if (resting.until(bot)) {
-      if (heard) return null;
-      // 見直している間に休みが明けていたら（restingWake が false）、積まずにそのまま会話へ配る（落とさない）
-      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post, paid)) {
-        onRest();
-        return null;
-      }
-    }
     const sessionBot = mode ? { ...bot, mode } : bot;
     const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
     if (sessionId === undefined || closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     if (sessionId && onSession && await onSession(sessionId) === false) return null;
-    if (!sessionId) {
-      if (!heard) {
-        await limitReached({ botId, channelId: channel.id, threadId });
-        if (await restingWake(bot, channel, threadId, post, { ...(replyFrom ? { replyFrom } : {}), ...(fromChannelId ? { fromChannelId } : {}), ...paid })) onRest();
-      }
-      return null;
-    }
+    if (!sessionId) return null;
     if (!approved && (authorKind === 'bot' || authorKind === 'agent')) {
       const callerSessionId = bySession
         ?? (authorKind === 'bot' ? post.turn?.sessionId ?? null
@@ -1618,139 +1578,15 @@ ${text}`;
   /** 平文の知らせの名前: モデルがあればモデル（画面はモデルの表示名・ロゴに描き直す）、無ければエージェントの名前 */
   const runLabel = (run, { agent = false } = {}) => (!agent && run?.model) || host.getBackend?.(run?.backend)?.label || run?.backend || '';
 
-  // ------------------------------------------------------------ 休憩中（使用量の上限）
+  // ------------------------------------------------------------ 表示・失敗の文
 
   const botLabel = (bot) => `${bot?.icon ?? ''} ${bot?.name ?? ''}`.trim();
-  /** 解除の時刻: 今日なら「14:20」、別の日なら「10/5 14:20」 */
-  const whenOf = (ms) => {
-    const d = new Date(ms), hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    return d.toDateString() === new Date(now()).toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  /** 使用量の上限で断られて、次の候補も無いときの失敗の文。解除の目安の時刻が分かっていれば添える */
+  const limitFailureText = (resetsAt) => {
+    const lng = locale();
+    const at = limitResetsAt(resetsAt, now());
+    return at == null ? agentT(lng, 'channel.turn.limitFailedNoTime') : agentT(lng, 'channel.turn.limitFailed', { time: clockText(at) });
   };
-
-  /**
-   * 休憩中の bot に届いたものを、捨てずに送信待ちにする（休みが明けたら配る）。
-   * 休んでいなければ false。その場所は「再開しました」を出す場所として覚える（知らせは出さない）
-   */
-  async function restingWake(bot, channel, threadId, post = null, extra = {}) {
-    const until = resting.until(bot);
-    if (!until) return false;
-    resting.noticeOnce(bot, `${channel.id}/${threadId ?? ''}`);
-    if (post?.id) resting.queue({ botId: bot.id, channelId: channel.id, threadId: threadId ?? null, postId: post.id, ...extra });
-    return true;
-  }
-
-  /** ターンが使用量の上限で終わった: その bot を解除の時刻まで休ませ、このスレッド（DM）に知らせる。時刻は候補のうち一番早く解けるもの */
-  async function limitReached(rec, resetsAt) {
-    const bot = await getBot(rec.botId);
-    if (!bot) return;
-    const next = await host?.botSlots?.next?.(bot).catch?.(() => null) ?? null;
-    if (next?.target) { resting.clear(bot, { announce: false }); return; }
-    // 一番早く解ける見込み: 候補の記録の時刻と、このターンが告げた解除の時刻の早い方
-    const wanted = [next?.until, resetsAt].filter((x) => Number.isFinite(x)).sort((a, b) => a - b)[0] ?? null;
-    const at = (wanted != null ? resting.setUntil(bot, wanted) : null) ?? resting.rest(bot, wanted) ?? resting.until(bot);
-    if (!at) {
-      await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.resting.limitedNoTime', { bot: botLabel(bot) }));
-      return;
-    }
-    // この場所の知らせは休憩 1 回につき 1 回（この後の @ で重ねない）
-    if (resting.noticeOnce(bot, `${rec.channelId}/${rec.threadId ?? ''}`)) {
-      await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.resting.limited', { bot: botLabel(bot), time: whenOf(at) }));
-    }
-  }
-
-  /** 休み始めた・休み終えた: 画面を描き直させ、休みが明けていれば送信待ちを配る */
-  async function restingChanged(botId) {
-    try {
-      for (const bot of await bots.list()) if (resting.key(bot) === botId) emit({ type: 'botsChanged', bot: { ...bot, restingUntil: resting.until(bot) } });
-    } catch (e) { log('could not announce a resting bot:', errText(e)); }
-    void wakeWaiting(botId);
-    // 休みで待たせていた完了通知・sessions.send を、サーバーが配り直す（休みが明けたとき）
-    try { host.restingChanged?.(botId); } catch (e) { log('could not redeliver after a rest change:', errText(e)); }
-  }
-
-  /** 送信待ちの配りを bot ごとに 1 本ずつ */
-  const waitingChains = new Map();
-  function wakeWaiting(botId) {
-    const prev = waitingChains.get(botId) ?? Promise.resolve();
-    const run = prev.then(() => deliverWaiting(botId)).catch((e) => log('could not send a waiting post:', errText(e)))
-      .finally(() => { if (waitingChains.get(botId) === run) waitingChains.delete(botId); });
-    waitingChains.set(botId, run);
-    return run;
-  }
-
-  /** 休みが明けていたら、送信待ちを元の場所へ配り直す（まだ休んでいれば何もしない）。明けた場所には「再開しました」を 1 行ずつ出す */
-  async function deliverWaiting(botId) {
-    const bot = await getBot(botId);
-    if (!bot) return;
-    if (resting.until(bot)) return;
-    // 終了中の wake は黙って捨てる。送信待ちに残して、次に見直すとき（起動）に配る。
-    // bot を無効にしている間の分は捨てる（受け取り箱が、無効にする前の依頼を配らないのと同じ）
-    if (closed) return;
-    const items = resting.waiting({ botId });
-    for (const place of resting.endedPlaces(bot)) {
-      const [channelId, threadId = ''] = place.split('/');
-      if (channelId) await systemPost(channelId, threadId || null, agentT(locale(), 'channel.resting.resumed', { bot: botLabel(bot) }));
-    }
-    for (const item of items) {
-      // 配る直前に 1 件ずつ外す（途中で終了しても、まだ配っていない分は残る）
-      if (closed) return;
-      if (!resting.unqueue([item.id]).length) continue;
-      const post = await channels.getPost({ channelId: item.fromChannelId ?? item.channelId, postId: item.postId }).catch(() => null);
-      const channel = await channels.get({ channelId: item.channelId }).catch(() => null);
-      if (!post || post.deletedAt || !channel || channel.archivedAt) {
-        host.callTaskRejected?.(item.postId, botId);
-        continue;
-      }
-      // 払い手は積んだときのもの（item.actor が正。人の投稿でも、書いた人やオーナーの今の値から決め直さない）
-      await wake({ botId: item.botId, channel, threadId: item.threadId, post, actor: item.actor ?? null,
-        ...(item.replyFrom ? { replyFrom: item.replyFrom } : {}), ...(item.fromChannelId ? { fromChannelId: item.fromChannelId } : {}) });
-    }
-  }
-
-  /**
-   * 休み中の bot の候補を見直す。refresh なら使用量を取り直してから見る。
-   * 使える候補があれば休みを解いて true（keep なら解かずに残す）。使用量を読めない候補しか無く tryUnreadable なら、そこで 1 回試すために解く
-   */
-  async function recheckRest(bot, { tryUnreadable = false, refresh = false, keep = false } = {}) {
-    if (refresh && host?.refreshBotRouting) { try { await host.refreshBotRouting(); } catch {} }
-    const next = host?.botSlots?.next ? await host.botSlots.next(bot).catch(() => null) : null;
-    if (!next) return false;
-    if (next.target) {
-      if (keep) return false;
-      resting.clear(bot);
-      return true;
-    }
-    if (tryUnreadable && next.unknown) {
-      resting.clear(bot);
-      return true;
-    }
-    if (next.until != null) resting.setUntil(bot, next.until);
-    return false;
-  }
-
-  /** 休んでいる bot すべてを見直す（起動のとき・使用量を読み直したとき） */
-  async function recheckResting({ refresh = false, keep = false } = {}) {
-    const ids = new Set(resting.waiting().map((w) => w.botId));
-    for (const { botId } of resting.entries()) {
-      ids.add(botId);
-      const bot = await getBot(botId);
-      if (bot) await recheckRest(bot, { refresh, keep });
-    }
-    for (const botId of ids) {
-      const bot = await getBot(botId);
-      if (bot && !resting.until(bot)) void wakeWaiting(botId);
-    }
-  }
-
-  /** 人の操作（［再開］）: 使用量を読み直して候補を見直し、使えれば休みを解いて送信待ちを送る */
-  async function wakeBot(botId) {
-    const bot = await getBot(botId);
-    if (!bot) return { woke: false, restingUntil: null };
-    if (!resting.until(bot)) return { woke: true, restingUntil: null };
-    const freed = await recheckRest(bot, { tryUnreadable: true, refresh: true });
-    if (freed) void wakeWaiting(botId);
-    return { woke: Boolean(freed), restingUntil: resting.until(bot) };
-  }
 
   // ------------------------------------------------------------ ターン
 
@@ -1822,7 +1658,7 @@ ${text}`;
       run: runShape(turn.info ?? {}),
       // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す）
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
-      suggestionRequest: pre?.suggestionRequest ?? null, superseded,
+      suggestionRequest: pre?.suggestionRequest ?? null, superseded, heardOnly: Boolean(pre?.heardOnly),
       seen: pre?.seen, itemIds: pre?.itemIds ?? [], piggybacked: false, cursor: pre?.cursor ?? null, changesAt: pre?.changesAt ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
       // このターンの払い手（B1-3）。サーバーが載せた turn.actor が正。届いていなければ始めたときの払い手。返事の @・返事の包みで起こす bot のターンが継ぐ
       actor: turn.actor ?? pre?.actor ?? null,
@@ -1995,7 +1831,7 @@ ${text}`;
     const channelId = sb.channelId ?? (sb.kind === 'dm' ? bot.dmChannelId : null);
     if (!channelId && !['pulse', 'learner'].includes(sb.kind)) return false;
     const threadId = sb.threadId ?? null;
-    // 置き換えられた会話（#261）は、起動で付け直しても、スレッドへ新しく投稿しない・参照先を書き戻さない・候補を替えない・休憩を記録しない（rec.superseded が onTurnEnd まで効く）。
+    // 置き換えられた会話（#261）は、起動で付け直しても、スレッドへ新しく投稿しない・参照先を書き戻さない・候補を替えない（rec.superseded が onTurnEnd まで効く）。
     // 付け直す前から作業中の投稿があれば、それは今までどおり追って終わらせる（「…」のまま残さない）
     const { superseded } = await supersededState(sessionId, sb, bot.id);
     const page = channelId ? await channels.read({ channelId, ...(threadId ? { threadId } : {}), limit: 100 }).catch(() => ({ posts: [] })) : { posts: [] };
@@ -2008,7 +1844,7 @@ ${text}`;
       startedAt: turn.startedAtMs ?? card?.startedAtMs ?? now(),
       postId: post?.id ?? null, postReady: Promise.resolve(post?.id ?? null),
       inner: null, pulseBot: Boolean(brain && bot.pulse?.on),
-      itemIds: [], piggybacked: false, cursor: sb.postCursor ?? null, tail: null, callers: new Map(), superseded,
+      itemIds: [], heardOnly: false, piggybacked: false, cursor: sb.postCursor ?? null, tail: null, callers: new Map(), superseded,
       // 投稿がまだ無かったターン（後で作るターンだった）は、付け直しても見せるものができるまで作らない。置き換えられた会話は作らない
       deferPost: !superseded && !post && (['pulse', 'learner'].includes(sb.kind) || (POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || Boolean(threadId)))),
       cur: '', last: '', parts: [], sawText: false, presents: [],
@@ -2029,6 +1865,7 @@ ${text}`;
     const recoverable = savedItems.filter(item => (botItemIds.has(item.id) || liveSteerIds.has(item.id)) && ['delivering', 'unknown'].includes(item.status));
     const initialItems = recoverable.filter(item => botItemIds.has(item.id));
     rec.itemIds = initialItems.map(item => item.id);
+    rec.heardOnly = initialItems.length > 0 && initialItems.every(item => item.heard);
     rec.piggybacked = initialItems.length > 0 && initialItems.every(item => Boolean(item.reaction?.quiet));
     if (rec.committed && rec.itemIds.length) await inbox.mark(rec.itemIds, 'sent');
     rec.callers = new Map([...(card?.botCallers ?? []), ...callersOf(associatedItems)].map(caller => [caller.botId, caller]));
@@ -2436,7 +2273,7 @@ ${text}`;
       if (sessionId && turn.compactTrigger) await pump(sessionId);
       return;
     }
-    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null, titleSession = null;
+    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null, titleSession = null, limitNoticeShown = false;
     const limited = outcome === 'limited';
     try {
       rec.ended = true;
@@ -2493,8 +2330,12 @@ ${text}`;
         catch (e) { log('could not hand the notice to the next candidate:', errText(e)); }
       }
       const ok = outcome === 'ok';
-      const state = ok ? 'done' : outcome === 'error' && !interrupted ? 'failed' : 'stopped';
-      if (state === 'failed' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {
+      // 上限で断られて、次の候補も無いときは失敗にする。聞こえただけの投稿と心拍からのターンは黙って終える（スレッドに何も出さない）
+      const pulseTurn = Boolean(rec.inner && rec.inner.kind !== 'wake');
+      const limitFailure = limited && !nextSession && !rec.superseded && !rec.stopped && POST_KINDS.has(rec.kind) && Boolean(rec.channelId) && !rec.heardOnly && !pulseTurn;
+      const limitText = limitFailure ? limitFailureText(Number(interrupted?.resetsAt)) : null;
+      const state = ok ? 'done' : outcome === 'error' && !interrupted ? 'failed' : limitFailure ? 'failed' : 'stopped';
+      if (state === 'failed' && outcome !== 'limited' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {
         await host.recordStartFailure?.(sessionId, rec.error);
       }
       if (ok && !rec.committed) { commit(rec); await rec.marked; }
@@ -2510,9 +2351,14 @@ ${text}`;
       }
       // 置き換えられた会話の出力は投稿しない（#261）。捨てたことを残す（#523）
       if (rec.superseded && !retry && writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError }).length) log(`dropped the output of a superseded conversation: ${sessionId} (thread ${rec.threadId ?? '-'}, outcome ${outcome})`);
-      if (rec.postId && !retry) ({ woke, reply, post } = await finalizePost(rec, state, ok, { limited }));
+      if (rec.postId && !retry) ({ woke, reply, post, failureShown: limitNoticeShown } = await finalizePost(rec, state, ok, { limited, failureText: limitText }));
       else if (state === 'failed' && rec.channelId && POST_KINDS.has(rec.kind) && !rec.superseded) {
-        await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.turn.failed', { error: rec.error ?? '' }), undefined, rec.taint);
+        await systemPost(rec.channelId, rec.threadId, limitText ?? agentT(locale(), 'channel.turn.failed', { error: rec.error ?? '' }), undefined, rec.taint);
+        if (limitText) limitNoticeShown = true;
+      }
+      // 途中まで書いた本文を残した投稿には失敗の文を入れられないので、上限で断られたことをスレッドに 1 行出す
+      if (limitFailure && limitText && !limitNoticeShown && rec.channelId && await allowed()) {
+        await systemPost(rec.channelId, rec.threadId, limitText, undefined, rec.taint);
       }
       if (ok && !interrupted && !rec.waiting.size && reply && rec.suggestionRequest) {
         host.onNextActionReply?.({ request: rec.suggestionRequest, reply: post, turn, finishedAt: now() });
@@ -2546,8 +2392,6 @@ ${text}`;
       channelId: rec.channelId, threadId: rec.threadId, postId: completionPost.id,
     } : null);
     if (rec.pulseBot && isThreadOrDmConversation(rec)) await noteResult(rec, { outcome, interrupted, reply }).catch((e) => log('could not write the stream line:', errText(e)));
-    // 使用量の上限に当たった: 休憩中にして、Pleiad のお知らせを出す（bot の発言には上限の文を書かない）
-    if (limited && !nextSession && !rec.superseded && await allowed()) await limitReached(rec, Number(interrupted?.resetsAt)).catch((e) => log('could not record a usage limit:', errText(e)));
     if (nextSession) {
       // 替わったことを 1 行残す（承認済み 2026-12-01）。書き出す前に黙ってやり直す（retry）ときも残す。
       // 途中まで書いて止めたとき（!retry）は、止まったエージェントと替えた先を知らせの文に入れる
@@ -2564,18 +2408,14 @@ ${text}`;
               if (name) run.accountLabel = name;
             }
           }
-          const label = run => showAccounts ? agentT(lng, 'channel.resting.withAccount', {
+          const label = run => showAccounts ? agentT(lng, 'channel.turn.withAccount', {
             name: runLabel(run),
-            account: run.account ? run.accountLabel || agentT(lng, 'channel.resting.unknownAccount') : agentT(lng, 'channel.resting.defaultAccount'),
+            account: run.account ? run.accountLabel || agentT(lng, 'channel.turn.unknownAccount') : agentT(lng, 'channel.turn.defaultAccount'),
           }) : runLabel(run);
-          await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLine', { from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
-        } else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
+          await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switchedLine', { from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
+        } else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
       }
       await movePending(sessionId, nextSession);
-    }
-    if (outcome === 'ok') {
-      const bot = await getBot(rec.botId).catch(() => null);
-      if (bot) resting.clear(bot, { announce: false });
     }
     // 返事の中の @ で、次の bot を起こす（止められたスレッドは起こさない）
     let wokenByReply = null;
@@ -2626,14 +2466,13 @@ ${text}`;
    * 心拍からの引き継ぎ（安いモデルが「確かめる・話す」と決めた）。where のスレッドにこの bot の会話があればそこ、無ければ bot の DM の会話へ、
    * 「自分で起きた」出来事（投稿を持たない inner）を inbox に積んで、ふつうの道（pump → startTurn → turnExtras → onTurnEnd）に乗せる。
    * 承認・強い bot の確認・［止める］はそのまま効く。投稿するかしないかは賢いモデルが決める（黙って終えてもよい）。
-   * 休憩中・止めたスレッド・DM が引けないときは断る（お知らせは出さない）。返りは { ok: true, sessionId, channelId, threadId } | { ok: false, reason }
+   * 止めたスレッド・DM が引けないときは断る（お知らせは出さない）。返りは { ok: true, sessionId, channelId, threadId } | { ok: false, reason }
    */
   async function handoff({ botId, why = '', where = null, text, actSeq = null, taint = null, createdAt = now() } = {}) {
     if (!await allowed()) return { woken: false, reason: 'botDisabled' };
     if (closed) return { ok: false, reason: 'closed' };
     const bot = await getBot(botId);
     if (!bot) return { ok: false, reason: 'no such bot' };
-    if (resting.until(bot)) return { ok: false, reason: 'resting' };
     let target = null;
     if (where) {
       for (const th of (await channels.threads.list?.().catch(() => [])) ?? []) {
@@ -2658,14 +2497,13 @@ ${text}`;
   /**
    * 予約した時刻になった bot を、予約した会話で起こす（core/brain/wakes.mjs）。handoff と同じく、投稿を持たない出来事（inner。kind: 'wake'）を
    * inbox に積んでふつうの道に乗せる。承認・強い bot の確認・［止める］はそのまま効き、走っているターンには途中送信しない。
-   * 止めたスレッド・その bot の会話でなくなったものは断る。返りは { ok: true, sessionId, channelId, threadId } | { ok: false, reason }（resting・closed は待てば起こせる）
+   * 止めたスレッド・その bot の会話でなくなったものは断る。返りは { ok: true, sessionId, channelId, threadId } | { ok: false, reason }（closed は待てば起こせる）
    */
   async function wakeReserved({ botId, sessionId, channelId, threadId = null, why = '', text, taint = null, wakeKeys } = {}) {
     if (!await allowed()) return { woken: false, reason: 'botDisabled' };
     if (closed) return { ok: false, reason: 'closed' };
     const bot = await getBot(botId);
     if (!bot) return { ok: false, reason: 'nobot' };
-    if (resting.until(bot)) return { ok: false, reason: 'resting' };
     if (!sessionId || (await sidecarOf(sessionId))?.botId !== botId) return { ok: false, reason: 'nosession' };
     if (threadId && (stoppedKeys.has(threadKeyOf(channelId, threadId)) || (await threadStopped(channelId, threadId)))) return { ok: false, reason: 'stopped' };
     if (host.updating?.()) return { ok: false, reason: 'updating' };
@@ -2705,10 +2543,8 @@ ${text}`;
       if ((await threadStopped(rec.channelId, rec.threadId)) || (await threadStopped(target.channelId, target.threadId))) continue;
       const key = threadKeyOf(target.channelId, target.threadId);
       if (key && stoppedKeys.has(key)) continue;
-      // 休憩中なら、返事を送信待ちにする（休みが明けたら配る）
       // 返事の包みで起こす呼び手のターンは、このターンの払い手を継ぐ（B1-3）
       const paid = rec.actor ? { actor: rec.actor } : {};
-      if (await restingWake(await getBot(caller.botId), { id: target.channelId }, target.threadId, reply, { fromChannelId: rec.channelId, replyFrom: rec.botId, ...paid })) continue;
       await inbox.add({ sessionId: target.sessionId, botId: caller.botId, channelId: target.channelId, threadId: target.threadId, postId: reply.id, reply: rec.botId, ...paid });
       if (target.threadId) await bumpCalls(target.channelId, target.threadId);
       await pump(target.sessionId);
@@ -2716,11 +2552,11 @@ ${text}`;
   }
 
   /** ターンの投稿に assistant の文章と提示を入れて state を決める。本文のある返事なら failed でも @ と呼び元へ届ける */
-  async function finalizePost(rec, state, ok, { limited = false } = {}) {
+  async function finalizePost(rec, state, ok, { limited = false, failureText = null } = {}) {
     const lng = locale();
     // 上限の文が本文として溜まっていても、bot の発言にしない（#329）
     let text = replyText([...rec.parts, rec.cur], { limited, limitError: rec.limitError });
-    const none = { woke: null, reply: null, post: null };
+    const none = { woke: null, reply: null, post: null, failureShown: false };
     const current = await channels.getPost({ channelId: rec.channelId, postId: rec.postId }).catch(() => null);
     if (!current || current.deletedAt) return none;
     if (!mayFinish(rec)) {
@@ -2731,7 +2567,8 @@ ${text}`;
     // channels.post で明示的に書いた本文も残し、assistant の文章をその後ろに置く。
     if (rec.spoke && bodyByBot && text) text = postText(`${current.text}\n\n${text}`);
     const hasBody = Boolean(text || (bodyByBot && current.text !== PLACEHOLDER && current.text.trim()));
-    if (!text && state === 'failed' && !bodyByBot) text = agentT(lng, 'channel.turn.failed', { error: rec.error ?? '' });
+    let failureShown = false;
+    if (!text && state === 'failed' && !bodyByBot) { text = failureText ?? agentT(lng, 'channel.turn.failed', { error: rec.error ?? '' }); failureShown = Boolean(failureText); }
     // 使用量の上限で終わったターンは、bot の発言に「止めました」も上限の文も書かない（知らせは Pleiad の投稿）。bot が書いた分は残す
     // 何も言わずに終わった（文章を書かずにリアクションだけ・黙ってやめる）・上限で何も書けなかった: 投稿は残さない。
     // 消す（remove）と「削除された投稿」の行が残るので、取り下げる（withdraw。流れ・スレッド・bot の文脈のどれからも消える）
@@ -2740,7 +2577,7 @@ ${text}`;
     const edit = { channelId: rec.channelId, postId: rec.postId, state };
     if (state === 'failed' && hasBody) edit.failedWithBody = true;
     // 返事の無い失敗: 理由は投稿の failure に持つ。画面は本文でなく「✕ 失敗 · 理由」と［やり直す］を返事の場所に出す（本文の失敗文は、画面の外の読み手のために残す）
-    else if (state === 'failed') edit.failure = oneLine(rec.error ?? '', 300);
+    else if (state === 'failed') edit.failure = oneLine(failureText ?? rec.error ?? '', 300);
     // bot がこのターンの投稿に付けた「要確認」（channels.post の state: 'checking'。ルーティンの実行の状態になる）は、終わりで done に戻さない
     if (state === 'done' && current.state === 'checking') edit.state = 'checking';
     // 文章が無く提示だけで終わったら、待ちの印「…」を空にする（提示があれば本文は空でよい）。何も書けずに止めた投稿は「…」のまま残し、画面が「■ 中断しました」を出す（空の本文は channels.edit が断る）
@@ -2750,7 +2587,7 @@ ${text}`;
     const deliver = (ok || state === 'failed') && !rec.stopped && !limited && hasBody;
     // 返事を何件かに分けて書いたなら、呼んだ bot へ返すのは最後の 1 件（その前の投稿は文脈として一緒に渡る）
     // bot が channels.post で入れた返事の @ は、書いたときに解いてある（onPosted の extra.filled）。ここで重ねて起こさない
-    return { woke: deliver && !rec.filled && saved?.mentions?.some((m) => !isPersonMention(m)) ? saved : null, reply: deliver && saved ? (rec.explicit ?? saved) : null, post: saved };
+    return { woke: deliver && !rec.filled && saved?.mentions?.some((m) => !isPersonMention(m)) ? saved : null, reply: deliver && saved ? (rec.explicit ?? saved) : null, post: saved, failureShown };
   }
 
   // ------------------------------------------------------------ 止める
@@ -2860,10 +2697,9 @@ ${text}`;
       ];
       const { sessions } = await inbox.recover(keptIds);
       await recoverStale();
-      // サーバーが立ち上がりきってから配り直す。休みは保存した時刻と上限の記録から求め直す（起動では勝手に解かない）
+      // サーバーが立ち上がりきってから配り直す
       const timer = setTimeout(() => {
         for (const id of sessions) pump(id);
-        void recheckResting({ keep: true });
       }, 0);
       timer.unref?.();
     } catch (e) { log('start failed:', errText(e)); }
@@ -2878,7 +2714,6 @@ ${text}`;
     followers.clear();
     waitingBySession.clear();
     waitingPlaces.clear();
-    resting.stop();
   }
 
   function threadBusy({ botId, channelId = null, threadId = null }) {
@@ -2896,9 +2731,6 @@ ${text}`;
     async cleanupBot(botId) {
       const rows = (await inbox.list()).filter(x => x.botId === botId);
       if (rows.length) await discardPending(rows.map(x => x.id));
-      // 休みと送信待ち（resting.json）も残さない。消した bot の分は、配る相手が居ないまま残る
-      discardWaiting(resting.waiting({ botId }));
-      resting.clear({ id: botId }, { announce: false });
     },
     channels, bots, memory, host, emit, now, inbox,
     isUpdateDeferred: (sessionId) => updateDeferred.has(sessionId),
@@ -2912,7 +2744,7 @@ ${text}`;
       if (sb?.kind !== 'routine' || sb.routineId !== routineId || sb.threadId !== threadId) return null;
       return { sessionId: pending.sessionId, channelId: pending.channelId, started: false };
     },
-    start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, stopTargets, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending, setThreadPlace, reservedCwdFor, wakeBot, recheckResting,
+    start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, stopTargets, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending, setThreadPlace, reservedCwdFor,
     /**
      * 会話の「今の会話」（#261）。置き換えられた会話（sidecar `bot` の supersededBy）は、鎖をたどった末尾の会話を返す。置き換えられていなければ sessionId 自身。
      * sessions.send と子の完了の知らせが、宛先の会話が置き換えられていたときに今の会話へ届けるのに使う。輪・消えた引き継ぎ先は、転送せずその手前で止める
@@ -2932,18 +2764,5 @@ ${text}`;
     threadBusy,
     /** テスト・診断用: 走っている bot のターンの数 */
     activeCount: () => active.size,
-    /** 使用量の上限で休んでいれば解除の時刻（ms）。bots.overview の restingUntil */
-    restingUntil: (bot) => resting.until(bot),
-    /**
-     * bot の会話（sessionId）が、いま使用量の上限で休んでいる枠に乗っていれば解除の時刻（ms）。bot の会話でなければ null。
-     * 枠は会話の設定（backend・model・接続先・アカウント）で決まるので、bot の設定ではなく会話の設定で見る（候補を替えた先の会話は別の枠）。
-     * 休んでいる会話で新しいターンを始めても、上限の 1 文で終わるだけなので、完了通知・コマンドの知らせ・sessions.send は休みが明けるまで始めない
-     */
-    restingSession: async (sessionId) => {
-      const sb = await sidecarOf(sessionId);
-      if (!sb?.botId) return null;
-      const bot = await getBot(sb.botId);
-      return bot ? resting.until(bot) : null;
-    },
   };
 }

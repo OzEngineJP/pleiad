@@ -187,7 +187,6 @@ export type ThreadComposerOptions = {
   compact?: ((sessionId: string) => Promise<void>) | null;
   pending?: () => { id: string; text: string }[];
   withdrawPending?: (postId: string) => Promise<void>;
-  sendPending?: (postId: string) => Promise<void>;
   edit?: Loose;
   nextActionScope?: () => Loose | null;
   botOf?: (id: string) => Loose | undefined;
@@ -206,7 +205,7 @@ export type ThreadComposerOptions = {
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], blockPeople = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
+  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
   prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope,
 }: ThreadComposerOptions) {
@@ -543,8 +542,6 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
   };
   const pendingAction = async (postId: string, name: string) => {
-    // ［いま送る］は取り下げずに、宛先を起こして送り直す（web/channels/thread.mjs の sendPending）
-    if (name === 'send') { await sendPending(postId); return; }
     const row = pending().find(p => p.id === postId);
     await withdrawPending(postId);
     if (name === 'edit' && row) restoreOutboxText(row.text);

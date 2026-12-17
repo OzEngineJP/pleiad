@@ -127,7 +127,7 @@ export const brainOps = [
     id: 'brain.wakeAdd',
     summary: D('wakeAdd', 'summary'),
     risk: 'write',
-    riskReason: 'Reserves one wake-up of the bot in its own thread or DM conversation at a time it chooses (at least a minute ahead, at most 30 days, up to 20 waiting per bot). It runs nothing now. The woken turn runs in the same conversation with its own mode and approvals, waits while the bot is resting at the service usage limit, and is dropped if the thread is stopped. It is the same as the bot continuing its own conversation later, so it is not guarded',
+    riskReason: 'Reserves one wake-up of the bot in its own thread or DM conversation at a time it chooses (at least a minute ahead, at most 30 days, up to 20 waiting per bot). It runs nothing now. The woken turn runs in the same conversation with its own mode and approvals, and is dropped if the thread is stopped. It is the same as the bot continuing its own conversation later, so it is not guarded',
     modeGate: false,
     input: z.object({
       at: z.union([z.number(), z.string().max(40)]).optional().describe(D('wakeAdd', 'at')),

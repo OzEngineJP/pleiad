@@ -353,7 +353,7 @@ export function createCallBots({ rooms, transcript, voice, host, replyRoute, cha
     byItem.delete(task.itemId);
   }
 
-  // 承認・休憩中は投稿、配達後は受信箱の項目で追う。
+  // 承認待ちは投稿、配達後は受信箱の項目で追う。
   host.callTaskQueued = (post, botId, itemId) => {
     const entry = byPost.get(post.id) ?? byClient.get(post.clientId);
     if (!entry || entry.task.botId !== botId) return;

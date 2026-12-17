@@ -190,7 +190,7 @@ import { CODEX_LABEL_KIND, hasHeldCodexThread, stopHeldAppServer } from './backe
 import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, cliVersion } from './backends/claude-held.mjs';
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
-import { summaryModels, summaryResetAt } from './notetaker/summary.mjs';
+import { summaryModels } from './notetaker/summary.mjs';
 import { cloudVoiceReady } from './voice/cloud-models.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
 import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
@@ -2731,8 +2731,6 @@ const routingUsage = createUsageMonitor({
   claudeIdentities: () => claudeAccounts.identities(),
   onChange: () => {
     emitGlobal({ type: 'delegationRoutingChanged', change: 'usage', sessionId: null });
-    // 使用量を読み直したら、休憩中の bot の候補も見直す（1 つでも使えれば休みを解く）
-    void botHost?.recheckResting?.({});
   },
 });
 // 取り始めるのは待ち受けてから（announce）。onChange が画面へ配るので、runtime ができる前に呼ばない。
@@ -2894,7 +2892,9 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
     ? candidateId(original.backend, meta.model, original.account, original.endpoint) : pinned;
   const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
   const state = checkCandidate(checked, { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
-  const hitLimit = !getBackend(original?.backend) || limited || ['recently_limited', 'retry_waiting', 'quota_high'].includes(state.reason);
+  // 断られた記録は後回しにするだけ（候補からは外さない）。今の候補に記録が無く使えるならそのまま使う。
+  // 記録がある・使えない・今回のターンが上限で断られたときは、候補を選び直す（全部に記録があれば段の順の先頭）
+  const hitLimit = !getBackend(original?.backend) || limited || !state.ok || Boolean(state.deferred);
   if (!hitLimit) {
     const keep = !!original && meta?.backend === original.backend;
     if (keep && pinned !== primary) {
@@ -2907,7 +2907,9 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
 
   const parent = sessionBackend(bot.backend);
   if (!parent?.modes()) return null;
-  const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
+  // 上限で断られた枠だけを選び直しで外す（記録があるだけの枠は routeFromLevel が後回しにする）
+  const rejected = Object.create(null);
+  if (limited) rejected[pinned] = 'recently_limited';
   const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
   const { picked } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: location, accept: async ({ candidate, tier, backend, model, account, endpoint }) => {
     const mode = resolveBotRoutingMode(bot.mode, parent, backend);
@@ -2921,9 +2923,10 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
 }
 
 /**
- * bot の候補（段の順）から、上限で止まった枠・使えない候補を飛ばして先頭の使える候補を選ぶ（会話のターンと心拍の安い判断で共通）。
+ * bot の候補（段の順）から、使えない候補を飛ばして先頭の候補を選ぶ（会話のターンと心拍の安い判断で共通）。
+ * 上限で断られた記録のある枠は後回しにし、記録の無い候補を先に試す。全部に記録があれば段の順の先頭を返す。
  * accept は選んだ候補（確かめ済み）を受けて結果を返す。投げれば、その候補を使えないものとして次へ進む。
- * 返りは { picked, skipped }。選べなければ picked は null で、skipped は飛ばした候補の行（blocked の枠は until を持つ）
+ * 返りは { picked, skipped }。選べなければ picked は null で、skipped は飛ばした候補の行（記録のある枠は until を持つ）
  */
 async function pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd, accept }) {
   const base = settings.levels[0].id;
@@ -2950,8 +2953,8 @@ async function pickBotCandidate(settings, { rejected, blocked, endpointStates, u
  * チャットの「エージェントとモデルを自動で選ぶ」。会話には仕事の種類が無いので、委譲の表の「実装」の行（無ければ先頭の種類）を使い、
  * 難しさは判定せず mid のままにする。選ぶのはエージェント・接続先・アカウント・モデル・エフォートで、承認モードは含めない。
  * 返りは routeBotSession と同じ形 { candidate, keep, target }。keep は前に選んだ候補をそのまま使うとき（再開も同じ。候補が今も使えるあいだ）。
- * 選べなければ null（人が選んだ値のまま送る。上限で止まっていれば、送った結果がそのまま会話に出る）。
- * 上限で止まった枠は slotBlocked が持つので、次のターンの選び直しで飛ばされる
+ * 選べなければ null（人が選んだ値のまま送る。上限で断られたら、その結果がそのまま会話に出る）。
+ * 上限で断られた枠の記録は後回しにだけ使う（記録の無い候補を先に試し、全部に記録があれば段の順の先頭に送る）
  */
 const AUTO_PICK_KIND = 'implement';
 async function routeChatTurn(meta, { cwd }) {
@@ -2992,8 +2995,8 @@ const botSlotOf = ({ backend, model = null, account = '', endpoint = '' }) =>
 
 /**
  * 心拍の安い判断（内部呼出し）が使う bot の枠。会話のターンと同じ候補の順・同じ上限の記録で選ぶ（core/brain/pulse.mjs の askBackend）。
- * next は、上限で止まった枠を飛ばした先頭の候補 { target } か、全部止まっているときの { target: null, until }（解除の一番早い時刻 ms。分からなければ null）。
- * held・limited・passed は、実際に呼ぶ枠（安いモデル）の確かめ・記録・解除
+ * next は、記録の無い候補を先に選んだ { target } か、選べないときの { target: null, until }（記録のある枠の解除の一番早い時刻 ms。分からなければ null）。
+ * held・limited・passed は、実際に呼ぶ枠（安いモデル）の記録の確認・記録・解除
  */
 const botSlots = {
   async next(bot, { rejected = Object.create(null), onSkipped } = {}) {
@@ -3007,8 +3010,8 @@ const botSlots = {
     if (picked) return { target: picked };
     onSkipped?.(skipped, usage);
     const untils = skipped.map(row => Date.parse(row.until)).filter(Number.isFinite);
-    // 使用量を読めない候補（互換の接続先など）が残っていれば、［再開］で 1 回だけ試せる
-    const unknown = skipped.some(row => !row.until && (row.reason === 'usage_unknown' || row.reason === 'usage_stale' || row.endpoint));
+    // 上限の記録で選べなかった枠のほか、使えない候補しか残っていない場合を区別する（夜の整理・要約の再試行の判断）
+    const unknown = skipped.some(row => !row.until && row.endpoint);
     return { target: null, until: untils.length ? Math.min(...untils) : null, ...(unknown ? { unknown: true } : {}) };
   },
   held: slot => {
@@ -3068,7 +3071,6 @@ async function resolveSummaryTarget(target) {
     const candidate = candidateId(backend.id, model || null, accountId);
     const state = checkCandidate(candidate, { usage, now: Date.now(), limitsOnly: true });
     if (state.reason === 'unavailable') return null;
-    if (state.reason === 'quota_high') return { backend, accountId, model, held: { until: summaryResetAt(candidate, usage) } };
   }
   return { backend, accountId, endpoint, ...selection,
     modelLabel, effort, cwd, locale: currentLocale() };
@@ -3570,7 +3572,6 @@ function shellJobsChanged(sessionId) {
  * start のジョブの終わりを会話へ知らせる。走っているターンへは途中送信、空いていれば新しいターン。
  * 渡せないときは、会話が空いた出来事（ターンの片付け・送信待ちの変化・裏の作業の変化。notifyFree）まで持ち、そのたびに渡し直す。
  * 時間では諦めない（以前は 15 秒ごとに見て 30 分で捨てた。長いターン・承認待ちで会話が塞がっていると、知らせが黙って消えた）。
- * bot の会話が使用量の上限で休んでいる間も noticeBlocked が塞ぐので、ターンを始めず待ち、休みが明けたとき（restingChanged → wakeFreeWaiters）に渡し直す（Issue #329）。
  * 諦めるのは、受け取り済み（output・stop の戻りで終わりを渡した）か、会話が消えたときだけ。
  * starter = ジョブを始めたターンの払い手（B1-3。shellJobActors の控え。null はオーナー）。知らせはこの人のターンにだけ途中送信し、新しいターンもこの人で始める
  * （始めてから終わるまでに別の人のターンがあっても付け替えない）。控えが無い（undefined。起動で引き取ったジョブ）ときは会話の最後の払い手
@@ -11081,7 +11082,6 @@ function endpointHeld(backend, id) {
 }
 // 会話が空くのを待つ者の一覧。outbox の changed が起動中（recover）から notifyFree を呼ぶので、outbox より前に作る（後だと初期化前に触れて起動が落ちる）
 const freeWaiters = new Map();   // sessionId -> Set<() => void>
-const restingOutbox = new Set();   // 使用量の上限の休みで送信待ちにした会話（休みが明けたら kick する）
 const outbox = createMessageQueue({
   store,
   discard: discardQueuedBotMessage,
@@ -11095,8 +11095,6 @@ const outbox = createMessageQueue({
     const turn = runtime.turns.get(id);
     if (!turn) {
       if (switching.has(id) || forking.has(id)) return { blocked: true, wait: { reason: 'preparing' } };
-      // 別の会話の AI が送った発言（sessions.send）で bot の会話の新しいターンを始めると、休憩中は上限の 1 文で終わる。休みが明けるまで送信待ちにする（人の発言は止めない）
-      if (item?.args?.sentBy && await botHost?.restingSession(id)) { restingOutbox.add(id); return { blocked: true, wait: { reason: 'resting' } }; }
       return null;
     }
     // 始めた人が動いているターンと違う発言は、途中送信（steer）せず今のターンの終わりまで送信待ちにする（G6: メンバーと持ち主の混線防止）
@@ -11271,9 +11269,7 @@ try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifica
 refreshTodoWaits();
 // 親が走っている・裏の作業が残っている・送信待ちの先頭が自動で進むときは完了通知を送らない（docs/specs/host.md）
 const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || blocksNotice(await outbox.list(owner));
-// bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
-// 休みが明けたら botHost の restingChanged が配り直す（agentTasks.wake・outbox の kick）。通知を落とさず、明けるまで待たせる
-const noticeBlocked = async owner => (await noticeOccupied(owner)) || Boolean(await botHost?.restingSession(owner));
+const noticeBlocked = async owner => noticeOccupied(owner);
 
 /**
  * 完了通知を今すぐ渡せる、依頼元の走っているターン（無ければ null）。docs/specs/host.md。
@@ -12288,13 +12284,6 @@ function makeBotHost() {
     // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
     // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
     hasLiveChildren: (sessionId) => hasLiveChildrenOf(owner => agentTasks.list(owner), sessionId),
-    // 使用量の上限の休みが始まった・明けた。明けたら、休みで待たせていた完了通知・sessions.send を配り直す
-    restingChanged: () => {
-      // 休みの始まり・明けは、会話の「空いた」出来事ではないので、待っている知らせ（ジョブの終わり・完了通知・設定の承認の結果）を個別に起こす（Issue #329）
-      wakeFreeWaiters(); completionNotices.changed(); agentTasks?.wake();
-      const ids = [...restingOutbox]; restingOutbox.clear();
-      for (const id of ids) outbox.kick(id).catch(() => {});
-    },
     updating: () => updateGate.locked,
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter({ label: 'botStart' }),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
@@ -14531,10 +14520,6 @@ async function compactWritableConversation(sessionId, trigger = 'manual', { acto
 function notifyFree(id) {
   botHost?.onFree(id);
   for (const done of [...(freeWaiters.get(id) ?? [])]) done();
-}
-/** 待ち受け（watchFree）をすべて起こす。会話の空きではなく、使用量の上限の休みが変わったとき（restingChanged）に、休みで待っている知らせが渡し直す */
-function wakeFreeWaiters() {
-  for (const set of [...freeWaiters.values()]) for (const done of [...set]) done();
 }
 /**
  * 会話が空いた出来事（notifyFree）の待ち受け。置いた後に起きた出来事も woken が拾う（見る → 待つの間の取りこぼしが無い）。

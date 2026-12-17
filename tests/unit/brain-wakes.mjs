@@ -1,17 +1,17 @@
 // bot の予約: 作る（時刻の範囲・件数の上限）・時刻が来たら 1 回起こす・止まっていた間に重なった予約は 1 回にまとめて遅れて起こす・
-// 再起動しても残る・予算の値は効かない・休憩中は捨てずに待つ・家の無い DM だけの bot も起こす・止めたスレッドは起こさない・取り消し・タイマー・案内の 1 行。
+// 再起動しても残る・予算の値は効かない・家の無い DM だけの bot も起こす・止めたスレッドは起こさない・取り消し・タイマー・案内の 1 行。
 // チャンネルは本物のサービス、保存は一時のデータ置き場、dispatch は身代わり。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
-import { createWakes, WakeError, WAKE_PENDING_MAX, WAKE_RETRY_MS, WAKE_TICK_MS } from '../../core/brain/wakes.mjs';
+import { createWakes, WakeError, WAKE_PENDING_MAX, WAKE_TICK_MS } from '../../core/brain/wakes.mjs';
 import { normalizePulse } from '../../core/bots/store.mjs';
 import { botInstructions } from '../../core/bots/sessions.mjs';
 
 export const name = 'brain-wakes';
-export const title = 'bot の予約: 作る・時刻に 1 回起こす・重なった遅れは 1 回・再起動で残る・予算の値は効かない／休憩中は待つ・止めたスレッドは起こさない・取り消し・タイマー';
+export const title = 'bot の予約: 作る・時刻に 1 回起こす・重なった遅れは 1 回・再起動で残る・予算の値は効かない・止めたスレッドは起こさない・取り消し・タイマー';
 
 const MIN = 60_000;
 
@@ -28,8 +28,7 @@ export default async function (t) {
   const brain = createBrainStore({ dataDir: dir, now });
   const calls = [];
   let result = { ok: true };
-  let resting = null;
-  const dispatch = { wakeReserved: async (args) => { calls.push(args); return result; }, restingUntil: () => resting };
+  const dispatch = { wakeReserved: async (args) => { calls.push(args); return result; } };
   const timers = [];
   const fakeClock = { now, setTimer: (fn, ms) => { const h = { fn, ms }; timers.push(h); return h; }, clearTimer: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); } };
   const events = [];
@@ -92,22 +91,6 @@ export default async function (t) {
     await wakes.tick();
     t.ok('予算の値（0）を渡されても、時刻が来れば起こす（waiting: budget は無い）', calls.length === 1 && wakes.get(w2.id).status === 'fired' && !('waiting' in wakes.get(w2.id)) && wakes.get(w2.id).reason === undefined);
 
-    // ---- 休憩中（サービスの使用量の上限）: 捨てずに待ち、明けたら起こす
-    calls.length = 0;
-    const w3 = wakes.add({ ...where, at: clock + 2 * MIN, note: '休憩中の予約' });
-    resting = clock + 60 * MIN;
-    clock += 3 * MIN;
-    await wakes.tick();
-    t.ok('休憩中の bot は起こさず待たせる（waiting: resting。見直しは 10 分後）', calls.length === 0 && wakes.get(w3.id).waiting === 'resting' && wakes.get(w3.id).status === 'pending' && wakes.get(w3.id).retryAt === clock + WAKE_RETRY_MS);
-    t.ok('待たせている間のタイマーは、過ぎた時刻で 1 秒ごとに起きない（見直しの時刻か確かめる間隔まで眠る）', timers.length === 1 && timers[0].ms === WAKE_TICK_MS);
-    resting = null;
-    clock += MIN;
-    await wakes.tick();
-    t.ok('見直しの時刻の前は、休憩が明けても待つ', calls.length === 0);
-    clock += WAKE_RETRY_MS;
-    await wakes.tick();
-    t.ok('見直しの時刻に休憩が明けていれば起こす（遅れたことも書く）', calls.length === 1 && wakes.get(w3.id).status === 'fired' && !('waiting' in wakes.get(w3.id)) && calls[0].text.includes('遅れて'));
-
     // ---- 家のチャンネルが無い DM だけの bot の予約も、そのまま起こす（チャンネルを引く先は要らない）
     calls.length = 0;
     const lonerDm = await channels.createDm({ bot: loner });
@@ -117,7 +100,7 @@ export default async function (t) {
     await wakes.tick();
     t.ok('家の無い DM だけの bot の予約も起こす（家のチャンネルは渡さない）', calls.length === 1 && calls[0].homeChannelId === undefined && wakes.get(w7.id).status === 'fired');
 
-    // ---- dispatch が断った: 待てるもの（resting）は待ち、ほかは閉じる
+    // ---- dispatch が断った: 待てるもの（closed）は待ち、ほかは閉じる
     calls.length = 0;
     const w4 = wakes.add({ ...where, at: clock + 2 * MIN, note: '会話が無くなった' });
     result = { ok: false, reason: 'nosession' };

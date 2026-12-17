@@ -144,8 +144,6 @@ export default async function (t) {
   const threadWaits = [{ id: 'm1', bot: { botId: 'b_mgr', channelId: 'c_2', threadId: 'p_2', kind: 'thread' } }, ...sessions];
   t.ok('空の DM の bot が並んでも、ほかのスレッドの待ちで左のアイコン列の点を bot から立てない（スレッドの待ちは channelThreadsWaiting が立てる）',
     tabDots({ botStates: emptyDmBots.map((b) => botState(b, { sessions: threadWaits, waitingIds: new Set(['s1', 'm1']) })) }).channels === null);
-  t.ok('使用量の上限で休んでいれば休憩中。作業中・あなた待ちが先、解除の時刻を過ぎたら待機', botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 1000 }) === 'resting'
-    && botState({ ...owl, restingUntil: 2000 }, { sessions, runningIds: new Set(['s1']), now: 1000 }) === 'working' && botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 3000 }) === 'idle');
 
   const worktree = { origin: '/projects/repo' };
   const workSessions = [

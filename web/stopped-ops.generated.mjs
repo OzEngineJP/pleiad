@@ -32,7 +32,6 @@ export const STOPPED_OPS = {
   'bots.setMode': 'wake',
   'bots.setRouting': 'wake',
   'bots.update': 'wake',
-  'bots.wake': 'wake',
   'brain.beat': 'wake',
   'brain.clear': 'wake',
   'brain.loopAdd': 'wake',

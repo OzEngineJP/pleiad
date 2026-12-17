@@ -28,7 +28,6 @@
 //                       folders は触れてよいフォルダーの渡し方 { all, additionalDirectories, writableRoots }。runArgs の botFolders になる）
 //     onTurnEvent(turn, event): void                 … makeEmit の中。bot の会話の分
 //     threadOfSession(sessionId): { channelId, threadId } | null     … 走っているスレッドの bot のターンの会話なら、その書いているスレッド（server.mjs の「スレッド」の枠の突き合わせ）
-//     restingSession(sessionId): Promise<number|null>              … bot の会話が使用量の上限で休んでいる枠に乗っていれば解除の時刻（ms）。完了通知・sessions.send を休みが明けるまで始めない（Issue #329）
 //     sessionsOfThread(channelId, threadId): string[]             … そのスレッドに書いている途中の bot の会話（スレッドを開いた接続への流し直し）
 //     threadSessions(channelId, threadId): string[]                 … そのスレッドに属する bot の会話（保存済みの ThreadState.sessions と走っているターンの和。開いているスレッドからの pageOpen 等の許可範囲）
 //     onTurnEnd(turn, { outcome, interrupted, requeued }): Promise<void>    … endTurn の最後（ターンを手放した後。最終の返答は lastReply、提示は onTurnEvent の present）
@@ -188,10 +187,6 @@ export function createBotHost(deps) {
   host.refuseBotRemoval = async botId => {
     if (await dispatch.deletionBlocked(botId)) throw new OpError('CANNOT_DELETE', agentT(deps.currentLocale?.() ?? 'ja', 'server:session.deleteQueued'));
   };
-  // bots.overview の restingUntil（使用量の上限で休憩中）は dispatch が持つ
-  host.restingUntil = (bot) => dispatch.restingUntil(bot);
-  // bots.wake（［再開］）は service → ここ → dispatch の順に届く。service は host だけを見るので、dispatch を作った後で渡す
-  host.wakeBot = (botId) => dispatch.wakeBot(botId);
   // ---- routines（R1）
   const routines = createRoutineService({ dataDir, channels, bots, dispatch, host, emit, clock: routinesClock });
   // ---- memory learner（L1。利用者のルーティン一覧には置かない）
@@ -279,9 +274,7 @@ export function createBotHost(deps) {
       setThreadPlace: async (args) => {
         await enablement.requireEnabled();
         return dispatch.setThreadPlace(args);
-      },
-      wakeBot: (botId) => dispatch.wakeBot(botId),
-      restingRecheck: (options) => dispatch.recheckResting(options) }),
+      } }),
     // 予約された作業場所の確かめ直し。通れば検査に使った実パス、通らない・壊れたときは null（閉じる側）
     reservedCwdFor: guard('reservedCwdFor', (sessionId, reserved) => dispatch.reservedCwdFor(sessionId, reserved), null),
     // 人格とフォルダーは bots（S2）、末尾の notes は dispatch（S4。記憶の差分など）。bot の会話でなければどちらも空
@@ -306,11 +299,6 @@ export function createBotHost(deps) {
       const active = dispatch.sessionsOfThread(channelId, threadId);
       return [...new Set([...saved, ...active].filter((id) => typeof id === 'string' && id))];
     }, []),
-    // bot の会話が、使用量の上限で休んでいる枠に乗っていれば解除の時刻（ms）。壊れても「休んでいない」にする（通知を止めっぱなしにしない）
-    restingSession: guard('restingSession', (sessionId) => dispatch.restingSession(sessionId), null),
-    // 休みが解けたか・使用量の読み直しの後に休み中の bot を見直す（core/server.mjs の routingUsage・restingChanged）
-    wakeBot: (botId) => dispatch.wakeBot(botId),
-    restingRecheck: (options) => dispatch.recheckResting(options),
     onTurnEvent: guard('onTurnEvent', (turn, event, options) => dispatch.onTurnEvent(turn, event, options)),
     onTurnReplayEnd: guard('onTurnReplayEnd', (turn) => dispatch.onTurnReplayEnd(turn)),
     // ターンの投稿を確定した後で、ルーティンの実行なら根の投稿の状態（終了・要確認・失敗・止めた）を決める
