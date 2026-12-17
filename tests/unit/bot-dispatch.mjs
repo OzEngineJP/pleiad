@@ -2571,7 +2571,7 @@ export default async function (t) {
             authCall?.limited === true && authCall?.loginExpired?.backend === 'claude' && authCall?.loginExpired?.account === 'acct_a' && authCall?.loginExpired?.name === 'private',
             JSON.stringify(routeCalls));
           t.ok('bot: ログイン切れの切り替えの 1 行は理由がログイン切れだと分かる文で、記録に reason と切れた接続先（id・表示名）を載せる',
-            line?.text === '接続先「private」のログインが切れたため opus-4.8 から sonnet に切り替えました'
+            line?.text === 'ログインが切れたため opus-4.8 から sonnet に切り替えました'
             && line.notice.kind === 'limitSwitched' && line.notice.reason === 'login_expired'
             && JSON.stringify(line.notice.loginExpired) === JSON.stringify({ backend: 'claude', account: 'acct_a', name: 'private' })
             && line.notice.from?.account === 'acct_a' && line.notice.to?.account === 'acct_b', JSON.stringify(line));

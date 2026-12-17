@@ -169,7 +169,8 @@ export function noticeParts(notice, { botName = '', modelsOf = () => null, backe
   // ログイン切れで切り替えた知らせは、理由と切れた接続先の名前が分かる文型にする（記録の reason・loginExpired を読む）
   const auth = notice.reason === 'login_expired';
   const expired = auth ? (typeof notice.loginExpired?.name === 'string' && notice.loginExpired.name ? notice.loginExpired.name : t('channels:agentRun.loginAccount')) : '';
-  const showAccounts = !auth && notice.kind === 'limitSwitched' && onlyAccountChanged(notice.from, notice.to);
+  // ログイン切れの切り替えも、同じモデルのままアカウントだけが替わったときは、どちらのアカウントかを添える（Claude Code（private） から Claude Code（仕事））
+  const showAccounts = notice.kind === 'limitSwitched' && onlyAccountChanged(notice.from, notice.to);
   const value = (run, agent = false) => {
     const name = !agent && run.model ? modelDisplayName(modelsOf(run) ?? {}, run.model) : backendLabel(run.backend);
     if (!showAccounts) return traceMark(name, run.backend);

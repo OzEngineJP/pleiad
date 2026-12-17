@@ -9,7 +9,7 @@
     "loginAccount": "ログイン中のアカウント",
     "limitSwitched": "使用量の上限のため {{from}} から {{to}} に切り替えました",
     "limitStopped": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
-    "limitSwitchedAuth": "接続先「{{name}}」のログインが切れたため {{from}} から {{to}} に切り替えました",
+    "limitSwitchedAuth": "ログインが切れたため {{from}} から {{to}} に切り替えました",
     "limitStoppedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。"
   },
   "nextActions": {
@@ -156,6 +156,14 @@
       "stopped": "中断しました",
       "skipped": "スキップ",
       "missed": "Pleiad が止まっていた間の分"
+    },
+    "loginExpired": {
+      "reason": "{{name}} のログインが切れています",
+      "stopped": "ログインが切れたため止まりました",
+      "waiting": "ブラウザーで claude.ai にログインしてください",
+      "tag": "ログイン切れ",
+      "signInAgain": "ログインし直す",
+      "cancel": "取り消す"
     },
     "botState": {
       "working": "作業中",

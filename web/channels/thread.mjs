@@ -52,6 +52,7 @@ import { readRemoteStop, staleNoticeKey } from './stop-read.mjs';
 import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } from './thread-tools.mjs';
 import { resultText } from '../render.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
+import { createLoginExpired } from './login-expired.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
 import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
@@ -600,8 +601,17 @@ export function createThread(host) {
     follow: () => { log.scrollTop = log.scrollHeight; },
   });
 
+  // ログイン切れで止まった返事の行（［ログインし直す］・ログイン後の送り直し）
+  const loginExpired = createLoginExpired({
+    host,
+    // 同じ投稿の参照のまま描き直すので、React の show でなく 1 件ずつの repaint を使う（web/channels/post.mjs の fillPost が行を描き直す）
+    onChange: () => { if (S.ready && S.threadId) for (const p of S.posts) repaint(p.id); },
+    retry: async (id) => { const p = S.index.get(id); return p ? retryTurn(p) : false; },
+  });
+
   // ---------------------------------------------------------------- 発言者・bot
   const ctx = {
+    loginExpired,
     liveSince: (post) => S.thread?.liveSince?.[post.turn?.botId],
     host,
     get bots() { return S.bots; },
@@ -1239,6 +1249,7 @@ export function createThread(host) {
       windows = turnWindows(S.posts);
       paintHead();
       paintAll();
+      void loginExpired.warm(S.posts);
       probe.paint(S.posts.length);
       paintStop();
       paintPlaceholder();
@@ -1373,9 +1384,9 @@ export function createThread(host) {
   /** 失敗した返事のやり直し。元の投稿をもう一度 bot に届ける（スレッドの返信は送り直し、根・DM は同じ本文を書き足す） */
   async function retryTurn(p) {
     const source = retrySource(S.posts, p);
-    if (!source || threadReadOnly()) return;
-    try { await retryFailed({ host, channel: { id: S.channelId, kind: S.channel?.kind }, threadId: S.threadId, failed: p, source }); }
-    catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); }
+    if (!source || threadReadOnly()) return false;
+    try { await retryFailed({ host, channel: { id: S.channelId, kind: S.channel?.kind }, threadId: S.threadId, failed: p, source }); return true; }
+    catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
   /** ［やり直す］は最後の投稿のときだけ。後ろに投稿が増えたら外す */
   function syncRetry() {
@@ -1835,6 +1846,7 @@ export function createThread(host) {
   /** 投稿が増えた・変わった後に揃えるもの */
   function afterPosts() {
     windows = turnWindows(S.posts);
+    void loginExpired.warm(S.posts);
     syncRetry();
     paintStop();
     paintPlaceholder();
@@ -2102,6 +2114,8 @@ export function createThread(host) {
     },
     /** 予定（schedule.json）が動いた: このスレッドへの返信の予定の行を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
+    /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
+    connChanged() { void loginExpired.connChanged(S.posts); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() {
       // 見ていないスレッドの ToDo は読まない。見えるようになったとき（flushStaleTodo）に読み直す

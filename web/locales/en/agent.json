@@ -2569,7 +2569,7 @@
       "unknownAccount": "Unknown account",
       "loginAccount": "Signed-in account",
       "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
-      "switchedLineAuth": "Switched from {{from}} to {{to}} because the login for connection \"{{name}}\" expired",
+      "switchedLineAuth": "Switched from {{from}} to {{to}} because the sign-in expired",
       "switchedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
       "resumed": "{{bot}} has resumed."
     },

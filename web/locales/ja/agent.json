@@ -2568,7 +2568,7 @@
       "unknownAccount": "不明なアカウント",
       "loginAccount": "ログイン中のアカウント",
       "switchedLine": "使用量の上限のため {{from}} から {{to}} に切り替えました",
-      "switchedLineAuth": "接続先「{{name}}」のログインが切れたため {{from}} から {{to}} に切り替えました",
+      "switchedLineAuth": "ログインが切れたため {{from}} から {{to}} に切り替えました",
       "switchedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。",
       "resumed": "{{bot}} は再開しました。"
     },

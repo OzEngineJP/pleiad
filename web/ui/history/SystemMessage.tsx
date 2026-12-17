@@ -35,8 +35,8 @@ export function SystemMessage({ label, body, at }: { label: string; body: string
   </details>;
 }
 
-export function TaskResult({ shape, label, title, at, logo, result, full, observe, open }: {
-  shape: keyof typeof STILL_PATHS; label: string; title: string; at?: string; logo?: HTMLElement | null;
+export function TaskResult({ shape, label, title, note, at, logo, result, full, observe, open }: {
+  shape: keyof typeof STILL_PATHS; label: string; title: string; note?: string; at?: string; logo?: HTMLElement | null;
   result: string; full: string; observe: (element: HTMLElement) => (() => void) | undefined; open?: () => void;
 }) {
   const measure = useCallback((node: HTMLSpanElement | null) => {
@@ -52,6 +52,7 @@ export function TaskResult({ shape, label, title, at, logo, result, full, observ
         </span>
         {logo && <RoutingIcon node={logo} />}
         <span className="tn-title">{title}</span>
+        {note && <span className="tn-note">· {note}</span>}
         <span className="tn-res" ref={measure}><span className="tc-go-slot" />{at && <span className="t">{at}</span>}</span>
         <svg className="tc-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" /></svg>
       </summary>

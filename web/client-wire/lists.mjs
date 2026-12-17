@@ -180,6 +180,13 @@ export function wireLists() {
   app.notificationNavigationController = mountNotificationNavigation({
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     transport: app.transport, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
+    // 受信箱・OS の通知のログイン切れの行（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のそのカードを開く
+    openConnection: (backend, account) => {
+      const kind = app.capsOf?.(backend)?.accounts;
+      if (kind === 'token' && account) return app.claudeAccounts?.open({ focus: account });
+      if (kind === 'agent' && account) return app.agentAccounts?.open(backend, { focus: account });
+      return app.openAgentConns?.(backend);
+    },
     // 通知の移動で行を補うのは手元の会話だけ（ほかのホストは notifications.mjs で除外済み）。
     ensureListRows: ids => app.ensureListRows(ids, ownHostIdOrNull()),
   });
