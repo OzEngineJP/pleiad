@@ -135,12 +135,19 @@ export function foldIndex(units, limit = FOLD_LINES) {
 const unitHtml = u => (u.kind === 'md' ? u.html : `<div class="msg-atts">${u.items.map(attachmentHtml).join('')}</div>`);
 
 /**
- * 送った発言の末尾のコメントの塊（web/comment-text.mjs）を、ファイルごとのカードにする（モック 03 の .pv-sent-c）。
- * 見出しはファイルリンク（押すと右パネルで開く。今までのファイルリンクの委譲）。行は番号・ひとこと・短い位置
+ * 送った発言の末尾のコメントと書き込みの塊（web/comment-text.mjs）を、ファイルごとのカードにする（モック 03 の .pv-sent-c）。
+ * 見出しはファイルリンク（押すと右パネルで開く。今までのファイルリンクの委譲）。行は番号・ひとこと・短い位置。
+ * 書き込みはファイルごとにコメントの後ろ（一覧・束と同じ並び）で、種類（線・四角）と短い位置を出す
  */
-export function sentCommentsHtml(comments) {
+export function sentCommentsHtml(comments, inks = []) {
+  // パスの後ろの「添付の画像 N」は見出しのリンクには含めない（パスの無いものは指し方の名前のまま）。
+  // パスのあるファイルは、添付の番号の有無で同じファイルの行が別のカードにならないよう、番号を外したパスでまとめる
+  const attachedTail = /(?:・添付の画像 \d+| · attached image \d+)$/;
+  const groupKey = path => isRefLabel(path) ? path : path.replace(attachedTail, '');
   const groups = new Map();
-  for (const c of comments) groups.set(c.path, [...(groups.get(c.path) ?? []), c]);
+  const add = (path, row) => { const key = groupKey(path); groups.set(key, [...(groups.get(key) ?? []), row]); };
+  for (const c of comments) add(c.path, { type: 'comment', ...c });
+  for (const k of inks) add(k.path, { type: 'ink', ...k });
   const label = esc(t('preview.comment.sent'));
   return [...groups].map(([path, rows]) => {
     const ref = path && !isRefLabel(path) ? fileReference(path) : null;
@@ -148,9 +155,12 @@ export function sentCommentsHtml(comments) {
     const head = ref
       ? `<a class="md-link file-link" href="/local-file?path=${encodeURIComponent(ref.path)}" data-file-path="${esc(ref.path)}" title="${esc(path)}"><span>${name}</span></a>`
       : `<span>${name}</span>`;
-    const items = rows.map(c => `<div class="pv-c-row"><span class="pv-tag">${esc(c.n)}</span>` +
-      (c.text ? `<span class="pv-tx">${esc(c.text)}</span>` : `<span class="pv-tx pv-tx-none">${esc(t('preview.comment.noText'))}</span>`) +
-      `<span class="pv-wh">${esc(c.where)}</span></div>`).join('');
+    const items = rows.map(row => row.type === 'comment'
+      ? `<div class="pv-c-row"><span class="pv-tag">${esc(row.n)}</span>` +
+        (row.text ? `<span class="pv-tx">${esc(row.text)}</span>` : `<span class="pv-tx pv-tx-none">${esc(t('preview.comment.noText'))}</span>`) +
+        `<span class="pv-wh">${esc(row.where)}</span></div>`
+      : `<div class="pv-c-row ink"><span class="pv-kd">${esc(row.kind === 'rect' ? t('preview.tool.rect') : t('preview.edit.line'))}</span>` +
+        `<span class="pv-wh">${esc(row.where)}</span></div>`).join('');
     return `<div class="pv-sent-c" role="group" aria-label="${label}"><div class="pv-hd">${head}</div>${items}</div>`;
   }).join('');
 }
@@ -172,8 +182,8 @@ export function userBodyHtml(text, presents = [], { markdown = true, refs = fals
   // fold: false は吹き出しの 8 行の畳みを使わない（引用カードは共通の畳み web/fold.mjs に全体を任せる）
   const cut = fold ? foldIndex(units) : -1;
   const shown = cut < 0 ? units : units.slice(0, cut);
-  // コメントのカードは本文の後ろ。畳むときは畳む側の末尾（畳みの部品は .fold-rest のすぐ後ろに付く）
-  const cards = sent.comments.length ? sentCommentsHtml(sent.comments) : '';
+  // コメントと書き込みのカードは本文の後ろ。畳むときは畳む側の末尾（畳みの部品は .fold-rest のすぐ後ろに付く）
+  const cards = sent.comments.length || sent.inks.length ? sentCommentsHtml(sent.comments, sent.inks) : '';
   let html = shown.map(unitHtml).join('');
   html += cut >= 0 ? `<div class="fold-rest">${units.slice(cut).map(unitHtml).join('')}${cards}</div>` : cards;
   const attachments = segments.filter(s => s.type === 'attachment');

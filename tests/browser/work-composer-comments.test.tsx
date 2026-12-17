@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { commentMessage } from '../../web/comment-text.mjs';
 import { mountCommentTray } from '../../web/ui/preview/CommentTray';
 import { commentAdd, commentsClear, commentsGet, commentsRemoveIds, commentsWatch } from '../../web/ui/preview/comments';
+import { inkClear, inkClearSent, inkEntries, inkGet, inkMetaSet, inkMetaSnapshot, inkSet, inkSnapshot } from '../../web/ui/preview/ink';
 
 type Loose = Record<string, any>;
 
@@ -107,9 +108,13 @@ afterEach(() => {
 
 const previewComments = {
   get: (scope: string) => commentsGet(scope),
-  snapshot: (scope: string) => ({ ids: new Set(commentsGet(scope).map((c: Loose) => c.id)), ink: null }),
-  clearSent: (scope: string, sent: { ids: Set<string> }) => commentsRemoveIds(scope, sent.ids),
+  snapshot: (scope: string) => ({ ids: new Set(commentsGet(scope).map((c: Loose) => c.id)), ink: inkSnapshot(scope), inkMeta: inkMetaSnapshot(scope) }),
+  clearSent: (scope: string, sent: { ids: Set<string>; ink: ReturnType<typeof inkSnapshot> }) => {
+    commentsRemoveIds(scope, sent.ids);
+    inkClearSent(scope, sent.ink);
+  },
   watch: (listener: () => void) => commentsWatch(listener),
+  inkEntries: (scope: string) => inkEntries(scope),
 };
 
 const mountTray = (host: HTMLElement, ports: Loose) => mountCommentTray(createRoot, host, ports);
@@ -300,5 +305,71 @@ test('child: switching to another child shows that child scope, not the previous
     m.composer.destroy();
   } finally {
     for (const s of scopes) commentsClear(s);
+  }
+});
+
+test('child: ink lines and rectangles enter the tray, can be removed, and are sent and cleared', async () => {
+  const scope = 'child-1';
+  commentsClear(scope);
+  inkClear(scope);
+  try {
+    const m = mountWorkComposer();
+    m.show(scope);
+    const file = '/w/a.png';
+    inkMetaSet(scope, file, 'render', { path: file, name: 'a.png', fileKind: 'image', dw: 1000, dh: 500 });
+    const line = { t: 'line', c: 'red', pts: [[100, 100], [500, 100]] };
+    const rect = { t: 'rect', c: 'blue', x: 100, y: 300, w: 200, h: 100 };
+    inkSet(scope, file, 'render', [line, rect]);
+    const tray = document.getElementById('wkCommentTray')!;
+    await vi.waitFor(() => expect(tray.querySelectorAll('.pv-c-row.ink')).toHaveLength(2));
+    expect(tray.textContent).toContain('a.png');
+    const rows = tray.querySelectorAll('.pv-c-row.ink');
+    // 一覧と同じく、種類（線・四角）と場所の言葉が出る
+    expect(rows[0].textContent).toContain('preview.edit.line');
+    expect(rows[0].textContent).toContain('左上');
+    expect(rows[1].textContent).toContain('preview.tool.rect');
+    expect(rows[1].textContent).toContain('左下');
+    // 行を押すと、そのファイルをプレビューで開く
+    fireEvent.click(rows[0].querySelector('.pv-c-open')!);
+    expect(m.fileOpen).toHaveBeenCalledWith({ path: file, line: null }, null);
+    // 行のごみ箱で、その書き込みだけを束から外せる
+    fireEvent.click(rows[0].querySelector('.pv-c-del')!);
+    await vi.waitFor(() => expect(tray.querySelectorAll('.pv-c-row.ink')).toHaveLength(1));
+    expect(inkGet(scope, file, 'render')).toHaveLength(1);
+    // 残った四角だけでも送れる（書き込みの行が文に入り、送れたら消える）
+    await m.submit();
+    expect(m.sent).toHaveLength(1);
+    expect(m.sent[0].text).toContain('[書き込み 1 件]');
+    expect(m.sent[0].text).toContain('- 書き込み 1（/w/a.png・四角・左下（x 10%・y 60%・幅 20%・高さ 20%））');
+    expect(inkEntries(scope)).toHaveLength(0);
+    m.composer.destroy();
+  } finally {
+    commentsClear(scope);
+    inkClear(scope);
+  }
+});
+
+test('child: the file × in the tray removes both comments and ink of that file', async () => {
+  const scope = 'child-1';
+  commentsClear(scope);
+  inkClear(scope);
+  try {
+    const m = mountWorkComposer();
+    m.show(scope);
+    const file = '/w/a.png';
+    commentAdd(scope, comment({ id: 'c-x', file, path: file, name: 'a.png', text: '直す' }));
+    inkMetaSet(scope, file, 'render', { path: file, name: 'a.png', fileKind: 'image', dw: 1000, dh: 500 });
+    inkSet(scope, file, 'render', [{ t: 'rect', c: 'red', x: 10, y: 20, w: 100, h: 80 }]);
+    const tray = document.getElementById('wkCommentTray')!;
+    await vi.waitFor(() => expect(tray.querySelector('.pv-c-row.ink')).toBeTruthy());
+    expect(tray.querySelector('.pv-x')).toBeTruthy();
+    fireEvent.click(tray.querySelector('.pv-x')!);
+    await vi.waitFor(() => expect(tray.querySelector('.pv-c-row')).toBeNull());
+    expect(commentsGet(scope)).toHaveLength(0);
+    expect(inkEntries(scope)).toHaveLength(0);
+    m.composer.destroy();
+  } finally {
+    commentsClear(scope);
+    inkClear(scope);
   }
 });

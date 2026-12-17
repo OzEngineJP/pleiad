@@ -18,9 +18,11 @@ import { SelBar, selGap } from './EditParts';
 import { Head, viewLabel, type PreviewWindow, type Tool, type ZoomAction } from './Head';
 import { paperGet, paperKeep, paperWatch } from './html-paper';
 import { PvIcon } from './icons';
-import { AREA_MIN, inkBox, inkClear, inkGet, inkMove, inkResize, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
+import { AREA_MIN, inkBox, inkClear, inkFocusPeek, inkFocusTake, inkGet, inkMetaSet, inkMove, inkResize, inkVar, inkWatch, lineD, RECT_MIN, rectOf,
   type Box, type Corner, type InkColor, type InkItem, type InkRect } from './ink';
+import { domShot } from '../../preview-dom-shot.mjs';
 import { fileKey, isLines, isPicture, SNAP_KINDS, TEXT_KINDS, viewsOf } from './kinds';
+import { registerShot } from './shot';
 import { copyPng, marksIn, snapshot, snapshotName, thumbnail, type SnapMark } from './snapshot';
 import { clampPan, fitted, padBottom, PAD, stepZ, zoomAt, type Geometry } from './stage';
 import './preview.css';
@@ -137,7 +139,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   const world = useRef<HTMLDivElement>(null);
   const docRef = useRef<HTMLDivElement>(null);
   const save = useRef<HTMLAnchorElement>(null);
-  const pictureOf = useRef<{ current?: (page: number) => Promise<Picture | undefined> }>({}).current;
+  const pictureOf = useRef<{ current?: (page: number, crop?: Box) => Promise<Picture | undefined> }>({}).current;
   const media = useRef<{ current?: Media }>({}).current;
   const geometry = useRef<Geometry & { ready: boolean }>({ z:1, px:0, py:0, fit:true, W:0, H:0, dw:0, dh:0, ready:false });
   const first = useRef(initial);
@@ -218,6 +220,16 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     return () => clearTimeout(timer);
   }, [paper, marks, kept, scope, fid]);
   const paperStyle = paper && marks && kept ? { '--pv-paper-w':`${kept.w}px`, '--pv-paper-h':`${kept.h}px` } as CSSProperties : undefined;
+  // 書き込みのファイルの情報（名前・種類・中身の大きさ）。束・送る文・PNG の添付が位置の割合を出せるように覚える
+  useEffect(() => {
+    if (!commentable) return;
+    const g = geometry.current;
+    if (!g.ready || !g.dw || !g.dh) return;
+    inkMetaSet(scope, fid, view, {
+      ...(file.path !== undefined ? { path: file.path } : {}), name: file.name, fileKind: file.kind,
+      ...(file.ref ? { ref: file.ref } : {}), dw: g.dw, dh: g.dh, ...(pdf ? { pdf } : {}),
+    });
+  }, [commentable, scope, fid, view, file.path, file.name, file.kind, file.ref, pdf, kept, zoomShown, visible]);
   useEffect(() => { setSel(undefined); setDraft(undefined); setLive(undefined); setAct(undefined); setDrop(undefined); setLiveC(undefined); setCdraft(undefined); setGhost(undefined); }, [fid, view]);
 
   const say = useCallback((text: string) => setToast(previous => ({ text, n:(previous?.n ?? 0) + 1 })), []);
@@ -394,6 +406,60 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     const marksInCrop = marksIn(visibleMarks, shot.crop);
     return { blob:await snapshot({ ...shot, items:inCrop, element, marks:marksInCrop }), ink:inCrop.length + marksInCrop.length > 0 };
   };
+  const clampBox = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+  /** 見えている範囲（doc の px）。面の px と倍率・位置から出す */
+  const visibleCrop = (): Box | undefined => {
+    const g = geometry.current;
+    if (!g.dw || !g.dh || !g.z) return undefined;
+    const x = clampBox(-g.px / g.z, 0, g.dw), y = clampBox(-g.py / g.z, 0, g.dh);
+    const w = Math.min(g.dw - x, g.W / g.z), h = Math.min(g.dh - y, g.H / g.z);
+    return w > 0 && h > 0 ? { x, y, w, h } : undefined;
+  };
+  /**
+   * 送るときに添える PNG: そのファイルの表示に、書き込み（線・四角）とコメントの札を重ねる。
+   * 画像・PDF・動画・図はその絵（PDF は今のページ）、HTML と文字の種類は見えている範囲
+   */
+  const captureForSend = async (): Promise<{ blob: Blob; width: number; height: number } | null> => {
+    const element = docRef.current;
+    if (!element) return null;
+    const allMarks: SnapMark[] = viewRows.flatMap(({ c, n }) => {
+      if (c.kind === 'lines') return [];
+      const box = commentBox(c, frameOf());
+      return [{ n, kind:c.kind, x:box.x, y:box.y, w:box.w, h:box.h }];
+    });
+    const pictureKind = file.kind === 'image' || file.kind === 'svg' || file.kind === 'pdf' || file.kind === 'video' || file.kind === 'mermaid';
+    let shot: Picture | undefined;
+    if (file.kind === 'html') {
+      const crop = visibleCrop();
+      if (!crop) return null;
+      shot = await pictureOf.current?.(page, crop);
+    } else if (pictureKind) {
+      shot = await pictureOf.current?.(page);
+    } else {
+      const crop = visibleCrop();
+      if (!crop) return null;
+      shot = await domShot(element, crop);
+    }
+    if (!shot) return null;
+    const crop = shot.crop;
+    const inCrop = items.filter(item => {
+      const box = inkBox(item);
+      return box.x + box.w >= crop.x && box.x <= crop.x + crop.w && box.y + box.h >= crop.y && box.y <= crop.y + crop.h;
+    });
+    const blob = await snapshot({ ...shot, items:inCrop, element, marks:marksIn(allMarks, crop) });
+    try {
+      const bitmap = await createImageBitmap(blob);
+      return { blob, width:bitmap.width, height:bitmap.height };
+    } catch {
+      return { blob, width:0, height:0 };
+    }
+  };
+  const shotRef = useRef({ view, run: captureForSend });
+  shotRef.current = { view, run: captureForSend };
+  useEffect(() => {
+    if (!commentable) return;
+    return registerShot(scope, fid, ask => shotRef.current.view === ask.view ? shotRef.current.run() : Promise.resolve(null));
+  }, [commentable, scope, fid]);
   const flash = () => { setCopied(true); setTimeout(() => setCopied(false), COPIED_TIME); };
   const copyImage = async () => {
     try {
@@ -909,6 +975,30 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     take();
     return commentsWatch(take);
   }, [scope, fid]);
+  /** 束の書き込みの行から: その表示に替えて選び、見えていなければ寄せる */
+  useEffect(() => {
+    const take = () => {
+      const peek = inkFocusPeek(scope, fid);
+      if (peek && peek.view !== view) { setView(peek.view); return; }
+      const key = inkFocusTake(scope, fid, view);
+      if (!key) return;
+      const index = items.findIndex(item => JSON.stringify(item) === key);
+      if (index < 0) return;
+      if (tool !== 'select') setToolState('select');
+      setAct(undefined);
+      setSel(index);
+      const box = inkBox(items[index]);
+      const g = geometry.current;
+      if (g.ready) {
+        const shown = g.H * (1 - cover.current);
+        const x0 = g.px + box.x * g.z, y0 = g.py + box.y * g.z, x1 = x0 + box.w * g.z, y1 = y0 + box.h * g.z;
+        if (x1 < REVEAL_X || x0 > g.W - REVEAL_X || y1 < REVEAL_Y || y0 > shown - REVEAL_Y)
+          set({ ...g, px:g.W / 2 - (box.x + box.w / 2) * g.z, py:shown / 2 - (box.y + box.h / 2) * g.z, fit:false }, true);
+      }
+    };
+    take();
+    return inkWatch(take);
+  }, [scope, fid, view, items]);
   // 開き終えて（visible が止まった後）から位置を見る。見えていなければ真ん中へ。位置が決まったら一度だけ
   useEffect(() => {
     if (!reveal) return;

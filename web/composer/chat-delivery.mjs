@@ -6,6 +6,7 @@ import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { commentMessage } from '../comment-text.mjs';
 import { annotatePictures, picturePlan } from '../chat-annotations.mjs';
+import { filePlans, inkEntries, sentInks } from '../preview-ink.mjs';
 import { sendAttachment } from '../attach-upload.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
 import { hostOrOwn, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -205,14 +206,14 @@ export function createChatDelivery(ports) {
   }
 
   /**
-   * パスの無い絵（画像・Mermaid の図）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って
-   * 普段の画像の添付と同じ経路で送る（1 つの絵に 1 枚）。作れない・送れない絵は付けず、文だけを送る。
-   * attached はコメントの id → 添付の画像の番号（発言の画像の添付の中での 1 からの番号）
-   * pictures は送れた絵のファイルの鍵（送った後に、その絵の書き込みだけを消すため。web/ui/preview/ink.ts の inkClearSent）
+   * コメントや書き込みが付いた絵（パスの無い画像・Mermaid の図と、書き込み・札のあるパスのあるファイル）を PNG にして
+   * 普段の画像の添付と同じ経路で送る（1 つの絵・ファイルに 1 枚）。作れない・送れない絵は付けず、文だけを送る。
+   * attached はコメントの id と書き込みのファイル（'file:<鍵>'）→ 添付の画像の番号（発言の画像の添付の中での 1 からの番号）
+   * pictures は送れた絵のファイルの鍵（送った後に、その絵の書き込みを消すため。web/ui/preview/ink.ts の inkClearSent）
    */
-  async function pictureAttachments({ target, notes, ordered, ink, agentLang }) {
+  async function pictureAttachments({ target, notes, ordered, ink, inkMeta, agentLang }) {
     const annotate = ports.annotatePictures ?? annotatePictures;
-    const pictures = await annotate({ scope: target, notes, ink, locale: agentLang });
+    const pictures = await annotate({ scope: target, notes, ink, inkMeta, locale: agentLang, capture: ports.previewComments?.capture });
     if (!pictures?.length) return { ordered, attached: null, pictures: [] };
     const operations = ports.conversationRequests?.attachments;
     if (!operations) return { ordered, attached: null, pictures: [] };
@@ -234,6 +235,8 @@ export function createChatDelivery(ports) {
         sent.push(pic.id);
         images += 1;
         for (const id of pic.commentIds ?? []) attached.set(id, images);
+        // 書き込みの行も同じ番号を指せるように（comment-text.mjs の attachOf が 'file:<鍵>' を見る）
+        attached.set('file:' + pic.id, images);
       } catch {
         // 送れなかった絵は付けずに文だけを送る
       }
@@ -264,14 +267,16 @@ export function createChatDelivery(ports) {
     if (target && receipts.get('')?.sessionId === target && ports.submittingMessages.has(null)) return;
     const text = retry ? '' : ports.$('prompt').value;
     const ordered = retry ? [] : ports.orderedAttachments();
-    // プレビューで付けたコメント（web/ui/preview/CommentTray.tsx の束）。送る文の末尾に [コメント N 件] として足す。コメントだけでも送れる
+    // プレビューで付けたコメントと書き込み（web/ui/preview/CommentTray.tsx の束）。送る文の末尾に [コメント N 件] として足す。コメント・書き込みだけでも送れる
     const notes = retry || !target ? [] : ports.previewComments?.get(target) ?? [];
-    if (!pending && !text.trim() && !ordered.length && !notes.length) return;
+    const inkNow = retry || !target ? [] : ports.previewComments?.inkEntries?.(target) ?? [];
+    const inksNow = sentInks(notes, inkNow);
+    if (!pending && !text.trim() && !ordered.length && !notes.length && !inksNow.length) return;
     if (retry && !pending) return;
     if (!retry) ports.saveDraft().catch(() => {});
     // 送りかけの発言（応答が無かった・送れなかった）が残っている間は、次の発言を送らない。その吹き出しの［再送する］か［取り消す］で片付ける
     if (!retry && pending) {
-      if (text.trim() || ordered.length || notes.length) { ports.paintOutbox(); ports.notify(t('chat.send.unknownPrevious')); }
+      if (text.trim() || ordered.length || notes.length || inksNow.length) { ports.paintOutbox(); ports.notify(t('chat.send.unknownPrevious')); }
       return;
     }
     ports.completionNotifications.requestPermission();
@@ -293,19 +298,24 @@ export function createChatDelivery(ports) {
     const sentPreview = compact ? null
       : retry ? sentPreviews.get(pending?.messageId)
       : target && ports.previewComments?.snapshot ? { scope: target, sent: ports.previewComments.snapshot(target) } : null;
-    // パスの無い絵（画像・Mermaid の図）にコメントや書き込みが付いていれば、印を描き込んだ PNG を作って添付に足す。
-    // 対象が無いとき（ほとんどの送信）は同期の picturePlan だけで判定し、await を挟まず今までどおり送る。
+    // 送る文に並べる書き込み（束・一覧と同じ並び。番号は 1 から）
+    const sentInk = target ? inkEntries(target, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null) : [];
+    const inksForMessage = sentInks(notes, sentInk);
+    // 絵（パスの無い画像・Mermaid の図と、書き込み・札のあるパスのあるファイル）にコメントや書き込みが付いていれば、
+    // 印を描き込んだ PNG を作って添付に足す。対象が無いとき（ほとんどの送信）は同期の判定だけで、await を挟まず今までどおり送る。
     // 作れない・送れない絵は付けず、文だけを送る（送ることは止めない）
     let sendOrdered = ordered;
     let attachedImages = null;
     if (!pending && !retry && !compact && target && sentPreview
-        && picturePlan(notes, sentPreview.sent?.ink ?? null, target).length > 0) {
+        && (picturePlan(notes, sentPreview.sent?.ink ?? null, target).length > 0
+          || (typeof ports.previewComments?.capture === 'function' && filePlans(notes, sentInk).length > 0))) {
       // PNG を作って送る間は、送信中と同じ見せ方にする（送るボタンは押せなくなる。欄は書けるまま）。
       // 待つ間に打った字は draftRevision が変わるので、clearSentDraft が入力欄を空にしない（残す）
       ports.submittingMessages.add(target);
       ports.syncRunState();
       try {
-        const prepared = await pictureAttachments({ target, notes, ordered, ink: sentPreview.sent?.ink ?? null, agentLang });
+        const prepared = await pictureAttachments({ target, notes, ordered, ink: sentPreview.sent?.ink ?? null,
+          inkMeta: sentPreview.sent?.inkMeta ?? null, agentLang });
         sendOrdered = prepared.ordered;
         attachedImages = prepared.attached;
         // 送れた絵の書き込みだけを送信後に消す（送っていないファイルの書き込みは下書きのまま残す）
@@ -314,7 +324,7 @@ export function createChatDelivery(ports) {
         // PNG にできなくても今の文だけで送る
       }
     }
-    const input = pending ? null : { text: commentMessage(text, notes, agentLang, attachedImages), ordered: sendOrdered, at, agentLang,
+    const input = pending ? null : { text: commentMessage(text, notes, agentLang, attachedImages, inksForMessage), ordered: sendOrdered, at, agentLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
     if (captured && !pending && !target && ports.draft.creationRequest
