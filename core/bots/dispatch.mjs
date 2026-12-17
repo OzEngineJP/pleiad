@@ -1232,12 +1232,12 @@ ${text}`;
   const readEffectiveChildHosts = (sessionId) => (host.store?.get ? readChildHosts(sessionId, (id) => host.store.get(id)) : Promise.resolve([]));
 
   /** この bot の、このスレッド（DM なら DM）の会話。無ければ作る */
-  async function sessionFor({ bot, channel, threadId, post, bySession = null, backend = null, cwd = null, limitedSession = null, kind = 'thread', routineId = null, onApproval }) {
+  async function sessionFor({ bot, channel, threadId, post, bySession = null, backend = null, cwd = null, limitedSession = null, loginExpired = null, kind = 'thread', routineId = null, onApproval }) {
     const choose = async sessionId => {
       if (!limitedSession && sessionId && (active.has(sessionId) || starting.has(sessionId) || rt()?.turns?.has(sessionId))) {
         return botCandidates(botRoutingSettings(bot)).length > 1 ? { keep: true } : undefined;
       }
-      return bots.routeSession?.({ bot, sessionId, limited: Boolean(limitedSession && sessionId === limitedSession), channel, cwd });
+      return bots.routeSession?.({ bot, sessionId, limited: Boolean(limitedSession && sessionId === limitedSession), ...(loginExpired ? { loginExpired } : {}), channel, cwd });
     };
     if (channel.kind === 'dm' && !threadId) {
       const selection = await choose(bot.dmSessionId);
@@ -1718,6 +1718,23 @@ ${text}`;
   }
   /** 平文の知らせの名前: モデルがあればモデル（画面はモデルの表示名・ロゴに描き直す）、無ければエージェントの名前 */
   const runLabel = (run, { agent = false } = {}) => (!agent && run?.model) || host.getBackend?.(run?.backend)?.label || run?.backend || '';
+  /**
+   * ログイン切れの接続先（Post.notice・失敗の文面・機械が読む記録に載せる）。{ backend, account（id。'' はログイン中のアカウント）, name（表示名） }。
+   * name はサーバーが添えた名前 → アカウントの一覧の登録名 → メール → 「ログイン中のアカウント」の順
+   */
+  async function loginExpiredOf(failure, lng) {
+    const backend = String(failure?.backend ?? '');
+    const auth = failure?.auth ?? {};
+    const account = typeof auth.accountId === 'string' ? auth.accountId : '';
+    let name = typeof auth.name === 'string' && auth.name ? auth.name : '';
+    if (!name && account && host.accountRows) {
+      const b = host.getBackend?.(backend);
+      const rows = b ? await host.accountRows(b).catch(() => []) : [];
+      name = rows.find(row => row.id === account)?.name ?? '';
+    }
+    if (!name) name = (typeof auth.email === 'string' && auth.email) || agentT(lng, 'channel.resting.loginAccount');
+    return { backend, account, name };
+  }
 
   // ------------------------------------------------------------ 休憩中（使用量の上限）
 
@@ -2539,6 +2556,10 @@ ${text}`;
     }
     let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null, titleSession = null;
     const limited = outcome === 'limited';
+    // ログイン切れ（turnResult の kind: 'auth'。server が turn.authFailure に載せる）は、上限と同じく次の候補に替えて続ける
+    const authFailure = outcome === 'error' && !interrupted && turn?.authFailure ? turn.authFailure : null;
+    let authInfo = null;
+    const lng = locale();
     try {
       rec.ended = true;
       clearTimeout(rec.timer);
@@ -2550,8 +2571,9 @@ ${text}`;
         if (rec.itemIds.length) await inbox.remove(rec.itemIds);
         return;
       }
+      if (authFailure) authInfo = await loginExpiredOf(authFailure, lng);
       // 置き換えられた会話（#261）は、スレッドの会話ではないので、候補を替えない（替えると、スレッドの今の会話を「替えた先」として知らせてしまう）
-      if (limited && POST_KINDS.has(rec.kind) && rec.channelId && !rec.stopped && !rec.superseded && await allowed()) {
+      if ((limited || authInfo) && POST_KINDS.has(rec.kind) && rec.channelId && !rec.stopped && !rec.superseded && await allowed()) {
         await sidecarChains.get(sessionId);
         const bot = await getBot(rec.botId);
         const channel = bot && botCandidates(botRoutingSettings(bot)).length > 1
@@ -2559,13 +2581,16 @@ ${text}`;
         if (channel && !channel.archivedAt && await allowed()) {
           // 替える前の動かし方を先に控える（同じ会話でモデルだけ替えるときは、会話の model が上書きされて前のモデルが残らない）
           const from = rec.run?.backend ? rec.run : await runOf(sessionId);
-          const next = await sessionFor({ bot, channel, threadId: rec.threadId, limitedSession: sessionId })
+          const next = await sessionFor({ bot, channel, threadId: rec.threadId, limitedSession: sessionId, ...(authInfo ? { loginExpired: authInfo } : {}) })
             .catch(e => { log('could not switch the bot candidate:', errText(e)); return null; });
           // 会話の設定が読めないときも、知らせは残す（backend は bot の設定で補う）
           const run = (r) => ({ ...r, ...(r.backend ? {} : { backend: bot.backend ?? '' }) });
           if (next) { nextSession = next; switched = { from: run(from), to: run(await runOf(next)) }; }
         }
       }
+      // ログイン切れの失敗の文面: どの接続先のログインが切れたかと、設定のどこからログインし直せるかを人にも読める言葉にする
+      // （切り替えて続けられた回は失敗の投稿を出さない。候補が無いときの失敗にだけ使う）
+      if (authInfo) rec.error = agentT(lng, 'channel.turn.loginExpired', { name: authInfo.name });
       // 上限の 1 文だけが途中経過として投稿に出ていても、それは bot の発言ではない（#329）。見せたものに数えず、投稿は下で取り下げる
       const allParts = [...rec.parts, rec.cur].filter((part) => String(part ?? '').trim());
       const quotaOnly = limited && !rec.botControlled && !rec.presents.length && allParts.length > 0
@@ -2594,7 +2619,8 @@ ${text}`;
         catch (e) { log('could not hand the notice to the next candidate:', errText(e)); }
       }
       const ok = outcome === 'ok';
-      const state = ok ? 'done' : outcome === 'error' && !interrupted ? 'failed' : 'stopped';
+      // ログイン切れで次の候補に替えた回（書き始める前のやり直し・途中までの応答）は失敗にしない。替える先が無いときだけ失敗
+      const state = ok ? 'done' : outcome === 'error' && !interrupted && !nextSession ? 'failed' : 'stopped';
       if (state === 'failed' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {
         await host.recordStartFailure?.(sessionId, rec.error);
       }
@@ -2611,9 +2637,11 @@ ${text}`;
       }
       // 置き換えられた会話の出力は投稿しない（#261）。捨てたことを残す（#523）
       if (rec.superseded && !retry && writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError }).length) log(`dropped the output of a superseded conversation: ${sessionId} (thread ${rec.threadId ?? '-'}, outcome ${outcome})`);
-      if (rec.postId && !retry) ({ woke, reply, post } = await finalizePost(rec, state, ok, { limited }));
+      if (rec.postId && !retry) ({ woke, reply, post } = await finalizePost(rec, state, ok, { limited, loginExpired: state === 'failed' ? authInfo : null }));
       else if (state === 'failed' && rec.channelId && POST_KINDS.has(rec.kind) && !rec.superseded) {
-        await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.turn.failed', { error: rec.error ?? '' }), undefined, rec.taint);
+        // ログイン切れの失敗は、機械が読める記録（種類と切れた接続先の id・表示名）を投稿に載せる
+        await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.failed', { error: rec.error ?? '' }), undefined, rec.taint,
+          authInfo ? { kind: 'loginExpired', botId: rec.botId, loginExpired: authInfo } : undefined);
       }
       if (ok && !interrupted && !rec.waiting.size && reply && rec.suggestionRequest) {
         host.onNextActionReply?.({ request: rec.suggestionRequest, reply: post, turn, finishedAt: now() });
@@ -2651,25 +2679,32 @@ ${text}`;
     if (limited && !nextSession && !rec.superseded && await allowed()) await limitReached(rec, Number(interrupted?.resetsAt)).catch((e) => log('could not record a usage limit:', errText(e)));
     if (nextSession) {
       // 替わったことを 1 行残す（承認済み 2026-12-01）。書き出す前に黙ってやり直す（retry）ときも残す。
-      // 途中まで書いて止めたとき（!retry）は、止まったエージェントと替えた先を知らせの文に入れる
-      const lng = locale();
+      // 途中まで書いて止めたとき（!retry）は、止まったエージェントと替えた先を知らせの文に入れる。
+      // ログイン切れの回は、切れた接続先の表示名を文に入れ、記録に理由（login_expired）と切れた接続先（id・表示名）を載せる
       if (switched) {
         const { from, to } = switched;
+        const authRecord = authInfo ? { reason: 'login_expired', loginExpired: authInfo } : {};
         if (retry) {
-          const showAccounts = onlyAccountChanged(from, to);
-          if (showAccounts) {
-            // 通知を別の端末でも同じ名前で読めるように、切り替え時の登録名を残す。
-            const rows = await host.accountRows(host.getBackend(from.backend)).catch(() => []);
-            for (const run of [from, to]) {
-              const name = rows.find(row => row.id === run.account)?.name;
-              if (name) run.accountLabel = name;
+          if (authInfo) {
+            await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLineAuth', { name: authInfo.name, from: runLabel(from), to: runLabel(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to, ...authRecord });
+          } else {
+            const showAccounts = onlyAccountChanged(from, to);
+            if (showAccounts) {
+              // 通知を別の端末でも同じ名前で読めるように、切り替え時の登録名を残す。
+              const rows = await host.accountRows(host.getBackend(from.backend)).catch(() => []);
+              for (const run of [from, to]) {
+                const name = rows.find(row => row.id === run.account)?.name;
+                if (name) run.accountLabel = name;
+              }
             }
+            const label = run => showAccounts ? agentT(lng, 'channel.resting.withAccount', {
+              name: runLabel(run),
+              account: run.account ? run.accountLabel || agentT(lng, 'channel.resting.unknownAccount') : agentT(lng, 'channel.resting.defaultAccount'),
+            }) : runLabel(run);
+            await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLine', { from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
           }
-          const label = run => showAccounts ? agentT(lng, 'channel.resting.withAccount', {
-            name: runLabel(run),
-            account: run.account ? run.accountLabel || agentT(lng, 'channel.resting.unknownAccount') : agentT(lng, 'channel.resting.defaultAccount'),
-          }) : runLabel(run);
-          await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLine', { from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
+        } else if (authInfo) {
+          await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedAuth', { bot: botLabel(await getBot(rec.botId)), name: authInfo.name, to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to, ...authRecord });
         } else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
       }
       await movePending(sessionId, nextSession);
@@ -2817,7 +2852,7 @@ ${text}`;
   }
 
   /** ターンの投稿に assistant の文章と提示を入れて state を決める。本文のある返事なら failed でも @ と呼び元へ届ける */
-  async function finalizePost(rec, state, ok, { limited = false } = {}) {
+  async function finalizePost(rec, state, ok, { limited = false, loginExpired = null } = {}) {
     const lng = locale();
     // 上限の文が本文として溜まっていても、bot の発言にしない（#329）
     let text = replyText([...rec.parts, rec.cur], { limited, limitError: rec.limitError });
@@ -2839,6 +2874,8 @@ ${text}`;
     const hasFiles = rec.presents.length || current.presents?.length || current.attachments?.length;
     if (!text && !bodyByBot && !hasFiles && (state === 'done' || limited)) { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); return none; }
     const edit = { channelId: rec.channelId, postId: rec.postId, state };
+    // ログイン切れの失敗は、機械が読める記録（種類と切れた接続先の id・表示名）を投稿に載せる
+    if (loginExpired) edit.notice = { kind: 'loginExpired', botId: rec.botId, loginExpired };
     if (state === 'failed' && hasBody) edit.failedWithBody = true;
     // 返事の無い失敗: 理由は投稿の failure に持つ。画面は本文でなく「✕ 失敗 · 理由」と［やり直す］を返事の場所に出す（本文の失敗文は、画面の外の読み手のために残す）
     else if (state === 'failed') edit.failure = oneLine(rec.error ?? '', 300);

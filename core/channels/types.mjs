@@ -62,7 +62,9 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   completedAt?: number,                                 // 返信の投稿後、待っていた作業を含めて bot のターンが正常に完了した時刻
  *   state?: 'working'|'waiting'|'done'|'checking'|'failed'|'stopped'|'skipped',  // bot のターンの投稿・ルーティンの実行の根だけ
  *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string, requesterUid?: string, retry?: { kind: 'post', postId: string } | { kind: 'continue' } },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）。requesterUid はそのターンを呼んだメンバー（ターンの払い手の uid）。無ければオーナーが呼んだもの。retry は［やり直す］の判定に使う起こした出来事の印（無い古い投稿は会話から推し量る）
- *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run } | { kind: 'initialCwd' }  // Pleiad の設定の跡
+ *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run, reason?: 'login_expired', loginExpired?: { backend: string, account?: string, name?: string } }
+ *     | { kind: 'loginExpired', botId?: string, loginExpired: { backend: string, account?: string, name?: string } }  // ログイン切れの失敗の記録（機械が読む種類と切れた接続先）
+ *     | { kind: 'initialCwd' }  // Pleiad の設定の跡
  *     | import('../call/contract.mjs').Notice['_output']
  *     | { kind: 'callEnded', call: string, startedAt: number, endedAt: number, keep: boolean },  // 通話が終わった知らせ（core/call/records.mjs。keep: 入った人の PC のページに残すか）
  *   callEnd?: import('../call/contract.mjs').Notice['_output'], // チャンネルの開始投稿に付ける終了情報
