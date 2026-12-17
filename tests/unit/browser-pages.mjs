@@ -9,9 +9,14 @@ export default async function(t) {
   const model = createPageTabs({ origin, pageOpen:async input => { calls.push(input); return pageOpenFixture('http://localhost:8125')(input); } });
   const a = await model.open({sessionId:'one',kind:'file',path:'D:/work/a.html'});
   assert.equal(a.url, (await pageOpenFixture('http://localhost:8125')(calls[0])).url);
-  assert.deepEqual(calls, [{sessionId:'one',kind:'html',path:'D:/work/a.html',tab:a.targetId}]);
-  assert.equal(a.page.kind, 'html');
-  t.ok('HTML uses the complete URL from pageOpen (kind:html)', true);
+  assert.deepEqual(calls, [{sessionId:'one',kind:'file',path:'D:/work/a.html',tab:a.targetId}]);
+  assert.equal(a.page.kind, 'file');
+  t.ok('HTML files open as file pages (the common preview), using the complete URL from pageOpen', true);
+  const raw = await model.open({sessionId:'one',kind:'html',path:'D:/work/raw.html'});
+  assert.deepEqual(calls[1], {sessionId:'one',kind:'html',path:'D:/work/raw.html',tab:raw.targetId});
+  assert.equal(raw.page.kind, 'html');
+  model.close(raw); calls.splice(1);
+  t.ok('the original HTML key URL is opened only when asked for kind:html', true);
   const v = await model.open({sessionId:'one',kind:'viz',vizHash:'ab'.repeat(32),entry:'chart.html'});
   assert.equal(calls[1].kind, 'viz'); assert.equal(calls[1].hash, 'ab'.repeat(32));
   assert.equal(v.page.kind, 'viz'); assert.equal(v.page.vizHash, 'ab'.repeat(32));

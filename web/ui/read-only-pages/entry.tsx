@@ -8,6 +8,7 @@ import type { CreateRoot } from '../side-tools/mountContent';
 import type { GitPanelViews } from './GitPage';
 import { PageError } from './Error';
 import { FilePage } from './FilePage';
+import { PAGE_TOUCHED } from './Media';
 import { PluginList } from './Lists';
 import { readFile, readPlugins, type PageFile, type Plugins } from './model';
 import { NewPage } from './NewPage';
@@ -17,9 +18,14 @@ import './page.css';
 const GitPage = lazy(() => import('./GitPage').then(({ GitPage }) => ({ default: GitPage })));
 const filePage = ['file', 'dir', 'attachment'].includes(page);
 const watchesChanges = filePage || page === 'new' || page === 'git';
-const activity = ['pointerdown', 'keydown', 'scroll', 'input', 'selectstart', 'copy'];
+const activity = ['pointerdown', 'keydown', 'scroll', 'input', 'selectstart', 'copy', PAGE_TOUCHED];
 type Read = { revision: number; state: 'ready' | 'failed'; error?: unknown };
 type FileRead = { value: PageFile; revision: number };
+/**
+ * 読み直しで作り直さない印。HTML は同じ紙のまま枠だけ読み込み直す（Media.tsx の HtmlFrame）ので、プレビューの倍率と位置が残り、
+ * 短くなったら届く所で止まる。ほかの種類は今までどおり読み終えた版へ差し替える
+ */
+const keyOf = (file: FileRead) => file.value.kind === 'html' ? `html:${file.value.path}` : String(file.revision);
 
 function FileSnapshot({ file, hidden, languageRevision, source, onSource, finish }: {
   file: FileRead; hidden: boolean; languageRevision: number; source: boolean; onSource: (source: boolean) => void;
@@ -105,6 +111,8 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
   }, []);
   const displayed = file || plugins;
   const failed = envError || (page !== 'git' && current?.state === 'failed' && current.error);
+  const inPlace = Boolean(file && shownFile && keyOf(file) === keyOf(shownFile));
+  const snapshots = !file ? [] : inPlace ? [file] : [shownFile, file === shownFile ? undefined : file].filter((value): value is FileRead => Boolean(value));
   return <>
     {Boolean(failed) ? <PageError error={failed} /> : ready && (
       page === 'new' ? <div className="new-page">
@@ -112,9 +120,9 @@ function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElem
       </div> : page === 'git' ? <Suspense fallback={<DelayedWait label={String(t('ui:git.loading'))}><Skeleton kind="git" /></DelayedWait>}>
         <GitPage revision={revision} finish={finish} reread={reread} createRoot={createRoot} views={gitViews} />
       </Suspense>
-        : file ? [shownFile, file === shownFile ? undefined : file].filter((value): value is FileRead => Boolean(value)).map(snapshot =>
-          <FileSnapshot key={snapshot.revision} file={snapshot} languageRevision={languageRevision}
-            hidden={Boolean(shownFile && shownFile !== snapshot)} source={source} onSource={changeSource} finish={finishFile} />)
+        : file ? snapshots.map(snapshot =>
+          <FileSnapshot key={keyOf(snapshot)} file={snapshot} languageRevision={languageRevision}
+            hidden={!inPlace && Boolean(shownFile && shownFile !== snapshot)} source={source} onSource={changeSource} finish={finishFile} />)
           : plugins ? <PluginList entries={plugins} /> : null
     )}
     {state === 'loading' && !displayed && page !== 'new' && page !== 'git' &&
