@@ -148,7 +148,7 @@ export async function lastAutoRelease({ api, repo }) {
 }
 
 /**
- * 先行版の run が実際に出した版（dispatch の入力の sha）。run の head_sha は dispatch した時の main の先端で、出した版とは違うことがある
+ * 先行版の run が公開対象にした版（dispatch の入力の sha）。run の head_sha は dispatch した時の main の先端で、出した版とは違うことがある
  * （ゲートが版を決めてから dispatch するまでに main が進む）ので、run-name が display_title に載せた sha から読む。読めなければ null。
  */
 export function releasedShaOf(run) {
@@ -158,7 +158,7 @@ export function releasedShaOf(run) {
 /**
  * 自動の先行版を今起こすか。
  * 緑の版が無ければ起こさない。同じ版（またはその後に main へ入った版）で既に自動の先行版を起こしていれば起こさない（同じ版で繰り返さない）。
- * 「起こした版」は前の run が実際に出した版（releasedShaOf）。読めない run（run-name を付ける前のもの）は、同じ版・後の版の判定をせず、走っている・間隔の判定だけにする。
+ * 「起こした版」は前の run が公開対象にした版（releasedShaOf）。読めない run（run-name を付ける前のもの）は、同じ版・後の版の判定をせず、走っている・間隔の判定だけにする。
  * 自動の先行版が走っていれば起こさない（afterRunId の run は終わるところなので除く。終わるときにゲートを起こし直す）。
  * 前の自動の先行版から間隔が経っていなければ waitMs に残り時間を返す（decideWithWait が上限内なら待って再判定する）。
  */

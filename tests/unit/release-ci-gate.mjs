@@ -391,7 +391,7 @@ export default async function (t) {
       && String(rearm.if).includes("vars.PLEIAD_AUTO_BETA != 'off'")
       && String(rearm.if).includes("github.event_name == 'workflow_dispatch'")
       && String(rearm.if).includes("github.actor == 'github-actions[bot]'")
-      && String(rearm.if).includes("needs.plan.result == 'success'")
+      && String(rearm.if).includes("needs.plan.result == 'success' && needs.publish.result == 'success' &&")
       && String(rearm.if).includes("!contains(needs.*.result, 'failure')")
       && String(rearm.if).includes("!contains(needs.*.result, 'cancelled')")
       && rearmStep?.run === 'gh workflow run evaluation-release-gate.yml --repo "$GITHUB_REPOSITORY" --ref main -f "after_run=$GITHUB_RUN_ID"'

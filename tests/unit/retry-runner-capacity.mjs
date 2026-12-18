@@ -364,7 +364,7 @@ export default async function (t) {
       && String(wf.jobs[jobId].if).includes("github.event.workflow_run.conclusion == 'cancelled'"),
       String(wf.jobs[jobId].if));
     // github-actions[bot] の dispatch で始まった run は workflow_run を起こさない。Evaluation release の最後の job が、代わりに retry を dispatch で起こす。
-    // needs に cancelled の job（mac arm64 の実行機取得失敗など）があると !cancelled() は false になって skip されるため、always() を使う。
+    // mac の片方の取り消しが一覧に現れなくても、公開が見送られれば検査する。
     for (const file of ['evaluation-release.yml']) {
       const source = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf8'));
       const retry = source.jobs?.retry;
@@ -378,7 +378,7 @@ export default async function (t) {
         && !String(retry.if).includes('!cancelled()')
         && String(retry.if).includes("github.event_name == 'workflow_dispatch'")
         && String(retry.if).includes("github.actor == 'github-actions[bot]'")
-        && String(retry.if).includes("contains(needs.*.result, 'failure')")
+        && String(retry.if).includes("&& (needs.publish.result != 'success' || contains(needs.*.result, 'failure')")
         && String(retry.if).includes("contains(needs.*.result, 'cancelled')")
         && step?.run.includes('gh workflow run evaluation-release-retry.yml')
         && step.run.includes('--ref main')
