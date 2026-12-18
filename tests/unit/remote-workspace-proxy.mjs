@@ -2,6 +2,7 @@
 // 埋め込みのつなぎがホストの保存より先にワークスペースの線を作ると、その線は一覧の元になる links に入らない。
 // 記録ができたあともその線を使い回すと、窓の案内（reapprove）と一覧の行が食い違うので、ここで移行を縛る。
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
@@ -19,6 +20,14 @@ async function until(check, ms, label) {
     if (Date.now() >= end) throw new Error(`timeout: ${label}`);
     await sleep(10);
   }
+}
+function portRefused(port) {
+  return new Promise(resolve => {
+    const socket = net.connect(port, '127.0.0.1');
+    socket.setTimeout(300, () => { socket.destroy(); resolve(false); });
+    socket.once('connect', () => { socket.destroy(); resolve(false); });
+    socket.once('error', () => resolve(true));
+  });
 }
 
 export default async function (t) {
@@ -106,9 +115,11 @@ export default async function (t) {
       const failure = await device.open(thirdId, {
         ...scope, hostPublicKey: thirdKeys.publicKey.toString('base64url'),
       }).then(() => null, error => error);
+      const ports = [started[0]?.port, started[0]?.isolatedPort].filter(Boolean);
+      const refused = await Promise.all(ports.map(portRefused));
       t.ok('共有の線への移行に失敗したら、開き始めた口の待受を閉じる',
-        Boolean(failure) && started.length === 1 && started[0].closed === true,
-        JSON.stringify({ failure: failure?.message, started: started.length, closed: started[0]?.closed }));
+        Boolean(failure) && started.length === 1 && ports.length > 0 && refused.every(Boolean),
+        JSON.stringify({ failure: failure?.message, started: started.length, ports, refused, closed: started[0]?.closed }));
     } finally {
       DeviceProxy.prototype.start = originalStart;
     }
