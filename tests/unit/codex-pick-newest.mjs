@@ -127,6 +127,30 @@ export default async function (t) {
       t.ok('PATH 上の前リリース: 安定版があれば今までどおり選ばない', same(appPick.path, daemonExe) && appPick.version === '0.162.0' && appPick.reason === 'latest-stable', JSON.stringify(appPick));
     }
 
+    // ---- 4c. 同じ実体が PATH とデスクトップアプリ同梱の両方で見つかっても、codex-app の印を落とさない（落とすと古い安定版が選ばれる）
+    {
+      const dupHome = path.join(root, 'dup-home');
+      const dupLocal = path.join(root, 'dup-local');
+      const dupHash = put(path.join(dupLocal, 'OpenAI', 'Codex', 'bin', 'hash456', 'codex.exe'));
+      const dupDaemon = put(path.join(dupHome, '.codex', 'packages', 'app-server-daemon', 'current', 'bin', 'codex.exe'));
+      const dupCopyDir = path.join(root, 'dup-copy');
+      const dupCopy = put(path.join(dupCopyDir, 'codex.exe'));
+      const dupVersions = new Map([[dupHash, 'codex-cli 0.179.0-alpha.5.1\n'], [dupCopy, 'codex-cli 0.179.0-alpha.5.1\n'], [dupDaemon, 'codex-cli 0.162.0\n']]);
+      const dupProbe = (command) => {
+        const text = [...dupVersions].find(([file]) => path.resolve(file) === path.resolve(command))?.[1];
+        return text === undefined ? { ok: false, output: '', error: 'exit 1' } : { ok: true, output: text };
+      };
+      const dupCommon = { home: dupHome, platform: 'win32', storeQuery: () => [], probeVersion: dupProbe, log: () => {} };
+      // アプリの bin フォルダーが PATH に入っている（同じ実体が PATH と codex-app の両方で見つかる）
+      const samePick = selectCliExecutable('codex', { ...dupCommon, env: { PATH: path.dirname(dupHash), HOME: dupHome, USERPROFILE: dupHome, LOCALAPPDATA: dupLocal, PLEIAD_DATA: path.join(root, 'dup-data') }, cacheDir: path.join(root, 'cache-dup-1') });
+      t.ok('同じ実体が PATH とアプリ同梱の両方: codex-app として安定版の側で比べ、0.179.0-alpha.5.1 を選ぶ',
+        same(samePick.path, dupHash) && samePick.version === '0.179.0-alpha.5.1' && samePick.candidates.find((row) => same(row.path, dupHash))?.source === 'codex-app', JSON.stringify(samePick));
+      // PATH の写し（版とサイズが同じ別のファイル）が先に見つかる
+      const copyPick = selectCliExecutable('codex', { ...dupCommon, env: { PATH: dupCopyDir, HOME: dupHome, USERPROFILE: dupHome, LOCALAPPDATA: dupLocal, PLEIAD_DATA: path.join(root, 'dup-data') }, cacheDir: path.join(root, 'cache-dup-2') });
+      t.ok('版とサイズが同じ写しが PATH にあっても: codex-app の印は残り、0.179.0-alpha.5.1 を選ぶ',
+        copyPick.version === '0.179.0-alpha.5.1' && copyPick.candidates.filter((row) => row.version === '0.179.0-alpha.5.1').length === 1 && copyPick.candidates.find((row) => row.version === '0.179.0-alpha.5.1')?.source === 'codex-app', JSON.stringify(copyPick));
+    }
+
     // ---- 5. 前リリースだけ: その中で一番新しいもの
     versions.set(onPath, 'codex-cli 0.174.0-beta.1\n');
     versions.set(daemon, 'codex-cli 0.173.0-alpha.9\n');

@@ -129,15 +129,20 @@ function npmGlobalBinDirs({ env, platform, home }) {
 }
 
 function dedupeExecutables(rows, platform) {
-  const seen = new Set();
+  const seen = new Map();
   const out = [];
   for (const row of rows) {
     const key = normalizePath(realPath(row.path), platform);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(key)) { keepAppSource(out, seen.get(key), row); continue; }
+    seen.set(key, out.length);
     out.push(row);
   }
   return out;
+}
+
+/** 同じ実体が別の source でも見つかったとき、残す行がアプリ同梱の印（codex-app）を落とさないようにする（安定版の側で比べる印のため） */
+function keepAppSource(out, index, dropped) {
+  if (dropped.source === 'codex-app' && out[index].source !== 'codex-app') out[index] = { ...out[index], source: 'codex-app' };
 }
 
 function parseCodexStoreRoot(output) {
@@ -406,13 +411,13 @@ function probeStamp(file) {
 
 /** 版とサイズが同じ実行ファイルは同じ中身の写しとみなし、一覧では先に見つかった 1 行にまとめる */
 function dedupeProbed(rows, platform) {
-  const seen = new Set();
+  const seen = new Map();
   const out = [];
   for (const row of rows) {
     if (!row.version) { out.push(row); continue; }
     const key = `${row.version}:${row.size ?? 0}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(key)) { keepAppSource(out, seen.get(key), row); continue; }
+    seen.set(key, out.length);
     out.push(row);
   }
   return out;
