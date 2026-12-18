@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
-import { unavailablePage } from '../../core/remote/device-proxy.mjs';
+import { unavailablePage, DeviceProxy } from '../../core/remote/device-proxy.mjs';
 import { generateKeyPair, hostIdFor } from '../../core/remote/noise.mjs';
 import { hostLine } from '../../web/remote-hosts.mjs';
 
@@ -95,6 +95,23 @@ export default async function (t) {
     t.ok('開き始める前にホストの記録があれば、ワークスペースの線を張らず共有の線を使う',
       Boolean(secondAgent) && !second.workspaceId && second.link === secondAgent.link && secondTickets === 0,
       `tickets=${secondTickets}`);
+
+    const thirdKeys = generateKeyPair();
+    const thirdId = hostIdFor(thirdKeys.publicKey);
+    const started = [];
+    const originalStart = DeviceProxy.prototype.start;
+    DeviceProxy.prototype.start = async function () { started.push(this); return originalStart.call(this); };
+    try {
+      await fs.writeFile(path.join(scratch, 'hosts.json'), '{broken', 'utf8');
+      const failure = await device.open(thirdId, {
+        ...scope, hostPublicKey: thirdKeys.publicKey.toString('base64url'),
+      }).then(() => null, error => error);
+      t.ok('共有の線への移行に失敗したら、開き始めた口の待受を閉じる',
+        Boolean(failure) && started.length === 1 && started[0].closed === true,
+        JSON.stringify({ failure: failure?.message, started: started.length, closed: started[0]?.closed }));
+    } finally {
+      DeviceProxy.prototype.start = originalStart;
+    }
   } finally {
     await device.closeAll().catch(() => {});
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});

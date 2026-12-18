@@ -444,8 +444,14 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
         };
         await px.start();
         if (proxies.get(hostId) !== run) { px.leaveWorkspace?.(); await px.close(); throw new Error('window closed'); }
-        await adoptWorkspaceProxy(px);
-        if (px.workspaceId) link.start();
+        try {
+          await adoptWorkspaceProxy(px);
+          if (px.workspaceId) link.start();
+        } catch (error) {
+          px.leaveWorkspace?.();
+          await px.close();
+          throw error;
+        }
         return px;
       }
       // 取り消された PC も窓は開き、取り消しの案内を出す（線に使える記録が無ければ、窓のためだけに選び直す）
