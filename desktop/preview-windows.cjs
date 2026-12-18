@@ -176,7 +176,7 @@ function createPreviewWindows(deps) {
         if (tab.kind === 'chrome') returnChrome(tab);
         else if (ownerOfTab(tab) !== MAIN) sendOwner(ownerOfTab(tab), 'pleiad:preview-receive', receiveOf(entry, tab));
       }
-      for (const v of entry.views.values()) { try { v.webContents.close(); } catch { /* すでに無い */ } }
+      for (const v of entry.views.values()) closeView(v);
       entries.delete(id);
       const i = order.indexOf(id); if (i >= 0) order.splice(i, 1);
       if (spare === entry) spare = null;
@@ -260,6 +260,10 @@ function createPreviewWindows(deps) {
     view.webContents.loadURL(tab.url).catch(() => {});
     return view;
   }
+  /** view の webContents（描画のプロセス）を閉じる。窓から外すだけでは残る */
+  function closeView(view) {
+    try { if (!view.webContents.isDestroyed?.()) view.webContents.close(); } catch { /* すでに無い */ }
+  }
   function layoutViews(entry) {
     if (!alive(entry)) return;
     for (const [id, view] of entry.views) {
@@ -268,6 +272,15 @@ function createPreviewWindows(deps) {
       view.setVisible(Boolean(on));
       if (on) view.setBounds({ x: Math.round(entry.pane.x), y: Math.round(entry.pane.y), width: Math.round(entry.pane.width), height: Math.round(entry.pane.height) });
     }
+  }
+
+  /** タブの印から、そのタブが今いる窓を探す（タブの印は窓どうしで移しても変わらない）。pick で種類・持ち主も絞る */
+  function tabWithId(id, pick = () => true) {
+    for (const entry of entries.values()) {
+      const tab = alive(entry) ? entry.tabs.find(t => t.id === id && pick(t)) : null;
+      if (tab) return { entry, tab };
+    }
+    return null;
   }
 
   // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像はタブを開いた画面が中継する（右パネルとの行き来は移動。同じ画面の同じ会話の映像は 1 か所だけ） ----
@@ -314,12 +327,20 @@ function createPreviewWindows(deps) {
     showWhenPainted(entry);
     return true;
   }
-  function removeTab(entry, id, { notify = true } = {}) {
+  /**
+   * タブを窓から外す。view のタブは、外した view の webContents も閉じる（閉じないと描画のプロセスがタブごとに残る）。
+   * keep: true は窓どうしで移すとき（moveTabs・spawnFrom）だけ。view を閉じずに返し、呼び手が別の窓へ付け替える
+   */
+  function removeTab(entry, id, { notify = true, keep = false } = {}) {
     const i = entry.tabs.findIndex(t => t.id === id);
     if (i < 0) return null;
     const [tab] = entry.tabs.splice(i, 1);
-    const view = entry.views.get(id) ?? null;
-    if (view) { entry.views.delete(id); try { entry.win.contentView.removeChildView(view); } catch { /* 外れている */ } }
+    let view = entry.views.get(id) ?? null;
+    if (view) {
+      entry.views.delete(id);
+      try { entry.win.contentView.removeChildView(view); } catch { /* 外れている */ }
+      if (!keep) { closeView(view); view = null; }
+    }
     if (entry.active === id) entry.active = entry.tabs[Math.min(i, entry.tabs.length - 1)]?.id ?? null;
     if (notify && entry.ready) send(entry, 'pleiad:preview-remove-tab', id);
     layoutViews(entry);
@@ -341,9 +362,11 @@ function createPreviewWindows(deps) {
     const states = await capture(src, ids.filter(id => src.tabs.find(t => t.id === id)?.kind !== 'view'));
     let at = index;
     for (const id of ids) {
-      const taken = removeTab(src, id);
+      const taken = removeTab(src, id, { keep: true });
       if (!taken) continue;
-      addTab(dst, taken.tab, { state: states[id] ?? null, index: at, view: taken.view });
+      const state = states[id] ?? null;
+      // 移す先がいっぱい（MAX_TABS）なら元の窓へ戻す（外した view を浮かせたままにしない）
+      if (!addTab(dst, taken.tab, { state, index: at, view: taken.view })) { addTab(src, taken.tab, { state, view: taken.view, activate: false }); continue; }
       if (at !== null) at++;
     }
     reveal(dst);
@@ -407,7 +430,7 @@ function createPreviewWindows(deps) {
       return;
     }
     const states = await capture(src, src.tabs.find(t => t.id === id)?.kind === 'view' ? [] : [id]);
-    const taken = removeTab(src, id);
+    const taken = removeTab(src, id, { keep: true });
     if (!taken) return;
     const win = claim({ bounds, pinned: true, owner: ownerWindow(src.parent) ? src.parent : MAIN });
     addTab(win, taken.tab, { state: states[id] ?? null, view: taken.view });
@@ -640,7 +663,14 @@ function createPreviewWindows(deps) {
     // 返事・メニュー: その頼みを受けた画面（タブの持ち主）からだけ。view のタブへの返事は、その view のページへ
     ipcMain.on('pleiad:preview-page-reply', (event, reply) => {
       const owner = ownerOf(event);
-      const entry = owner ? entries.get(reply?.windowId) : null;
+      let entry = owner ? entries.get(reply?.windowId) : null;
+      // view のタブへの返事: 頼みの後にタブを別の窓へ移していたら、そのタブが今いる窓で探す（view は読み直さずに付け替えるので、ページは返事を待ったまま）。
+      // iframe のタブは移すと読み直すので、元の窓のほかへは送らない
+      const tabId = reply?.message?.kind === 'reply' ? reply.message.tabId : null;
+      if (owner && typeof tabId === 'string' && !entry?.tabs.some(t => t.id === tabId)) {
+        const found = tabWithId(tabId, t => t.kind === 'view' && ownerOfTab(t) === owner);
+        if (found) entry = found.entry;
+      }
       if (!entry) return;
       const message = L.pageReply(reply.message, entry);
       if (!message) return;

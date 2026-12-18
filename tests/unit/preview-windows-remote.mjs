@@ -500,6 +500,84 @@ export default async function(t) {
     t.ok('映像のタブ: ✕・⋮・窓を閉じる・drag は開いた画面の右パネルへ戻す。つなぎ先の窓が閉じたらそのホストのタブは外す', true);
   }
 
+  // ---- 頼みの後にタブを別の窓へ移しても、返事はその view へ届く（view は読み直さずに付け替えるので、ページは返事を待っている） ----
+  {
+    const s = setup();
+    const r1 = s.addRemote('h1'), r2 = s.addRemote('h2', { y: 700 });
+    const open = async (...files) => s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: files.map(f => ({ url: page('h1', 'file', 's1', f), title: f })), pinned: true }));
+    const a = await open('a.md', 'b.md'), b = await open('c.md');
+    s.boot(a); s.boot(b);
+    const tabId = a.tabs[0].id, view = a.views.get(tabId);
+    s.fromView(view, JSON.stringify({ type: 'jump', sessionId: 's1', event: {} }));
+    assert.equal(s.sentOf(r1, 'pleiad:preview-page-request').at(-1).windowId, a.id, '頼みは元の窓の印で届く');
+    await s.manager._internals.moveTabs(a, [tabId], b, null);
+    assert.equal(b.views.get(tabId), view, 'view はそのまま移る');
+    const reply = requestId => ({ windowId: a.id, message: { kind: 'reply', tabId, requestId, ok: true, result: { held: true } } });
+    const results = () => s.sentOf(view, 'pleiad:preview-view-result');
+    s.fire(s.mainWin, 'pleiad:preview-page-reply', reply('x1'));
+    s.fire(r2, 'pleiad:preview-page-reply', reply('x2'));
+    s.fire(new EventEmitter(), 'pleiad:preview-page-reply', reply('x3'));
+    assert.equal(results().length, 0, '移した後も、タブを開いた画面のほか（主の画面・ほかのホスト・知らない送り元）の返事は届かない');
+    s.fire(r1, 'pleiad:preview-page-reply', reply('q1'));
+    assert.deepEqual(results(), [{ requestId: 'q1', ok: true, result: { held: true } }], '元の窓の印の返事でも、移した先の view へ届く');
+    assert.equal(s.sentOf(a.win, 'pleiad:preview-page-reply').length + s.sentOf(b.win, 'pleiad:preview-page-reply').length, 0, '窓の画面へは送らない');
+    // 元の窓が閉じた後（最後のタブも移した）でも届く
+    await s.manager._internals.moveTabs(a, [a.tabs[0].id], b, null);
+    assert.equal(a.win.destroyed, true);
+    s.fire(r1, 'pleiad:preview-page-reply', reply('q2'));
+    assert.deepEqual(results().at(-1), { requestId: 'q2', ok: true, result: { held: true } }, '元の窓が閉じていても届く');
+    // タブを閉じた後は、どこへも送らない
+    s.fire(b.win, 'pleiad:preview-tab-closed', tabId);
+    s.fire(r1, 'pleiad:preview-page-reply', reply('q3'));
+    assert.equal(results().length, 2);
+    t.ok('頼みの後にタブを別の窓へ移しても、返事は移した先の view へ届く（持ち主の照合はそのまま）', true);
+  }
+
+  // ---- 窓から外した view は webContents（描画のプロセス）まで閉じる。窓どうしで移すときは閉じない ----
+  {
+    const s = setup();
+    const r1 = s.addRemote('h1');
+    const open = async (...files) => s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: files.map(f => ({ url: page('h1', 'file', 's1', f), title: f })), pinned: true }));
+    const a = await open('a.md', 'b.md', 'c.md', 'd.md', 'e.md'), b = await open('f.md');
+    s.boot(a); s.boot(b);
+    const [ta, tb, tc, td] = a.tabs.map(x => x.id);
+    const views = new Map([...a.views, ...b.views]);
+    const closed = id => views.get(id).webContents.destroyed;
+    s.fire(a.win, 'pleiad:preview-tab-closed', ta);
+    assert.equal(closed(ta), true, 'タブの ✕ で閉じる');
+    s.fire(a.win, 'pleiad:preview-to-panel', tb);
+    await tick();
+    assert.equal(closed(tb), true, '右パネルへ戻したら閉じる');
+    assert.equal(s.sentOf(r1, 'pleiad:preview-receive').at(-1)?.url, page('h1', 'file', 's1', 'b.md'), '戻す知らせは閉じる前の view から作る');
+    await s.manager._internals.moveTabs(a, [tc], b, null);
+    assert.equal(closed(tc), false, '窓どうしで移すときは閉じない'); assert.equal(b.views.get(tc), views.get(tc));
+    s.fire(a.win, 'pleiad:preview-drag', { phase: 'start', tabId: td, screen: { x: 50, y: 20 } });
+    s.fire(a.win, 'pleiad:preview-drag', { phase: 'end', tabId: td, screen: { x: 1500, y: 900 } });
+    await tick();
+    const spawned = [...s.manager.entries.values()].find(e => e.views.get(td));
+    assert.ok(spawned && spawned !== a, '空き地へ落とすと新しい窓へ移る');
+    assert.equal(closed(td), false, '空き地へ落として新しい窓へ移すときも閉じない');
+    // 移す先がいっぱいなら元の窓へ戻す（外した view を浮かせない）
+    for (let i = 0; b.tabs.length < 40; i++) assert.ok(s.manager._internals.addTab(b, { kind: 'frame', url: `${ORIGIN}/p${i}.html`, title: '' }));
+    const [te] = a.tabs.map(x => x.id);
+    await s.manager._internals.moveTabs(a, [te], b, null);
+    assert.equal(a.views.get(te), views.get(te), 'いっぱいの窓へは移さず、元の窓に残す'); assert.equal(closed(te), false);
+    // 手元の主の画面が開く view（リモートの会話の画面）も、外したら閉じる
+    const m = s.manager.entries.get(s.manager.open({ tabs: [1, 2].map(i => ({ kind: 'view', url: `${HOSTS.h1.origin}/r${i}`, partition: 'persist:remote-h1', hostId: 'h1' })), pinned: true }));
+    s.boot(m);
+    const [m1, m2] = m.tabs.map(x => x.id), mv1 = m.views.get(m1), mv2 = m.views.get(m2);
+    s.fire(m.win, 'pleiad:preview-tab-closed', m1);
+    assert.equal(mv1.webContents.destroyed, true, '主の画面の view もタブの ✕ で閉じる');
+    s.fire(m.win, 'pleiad:preview-to-panel', m2);
+    await tick();
+    assert.equal(mv2.webContents.destroyed, true, '主の画面の view も右パネルへ戻したら閉じる');
+    // つなぎ先の窓が閉じたら、そのホストの view を全部閉じる
+    r1.close();
+    for (const id of [tc, td, te]) assert.equal(closed(id), true, 'つなぎ先の窓を閉じたら、そのホストの view を閉じる');
+    assert.ok([...views.values()].every(v => v.webContents.destroyed), '窓に残った view は無い');
+    t.ok('閉じる・右パネルへ戻す・つなぎ先の窓を閉じると view の webContents を閉じる。窓どうしで移すときは閉じない', true);
+  }
+
   // ---- 窓の画面がメニューを出している間は view を隠す（view は画面の上に重なる） ----
   {
     const s = setup();
