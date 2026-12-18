@@ -1,6 +1,7 @@
 // AI のブラウザー（会話の Chrome）の映像を、プレビューの OS の窓のタブ（kind: 'chrome'）へ中継する。docs/specs/desktop.md
-// サーバーにつながっているのは主の画面だけ。窓のタブの頼み（映し始める・届いた印・入力・行き先・引き継ぐ・AI に戻す）を主の画面の操作に直し、
-// 届いた映像・状態を窓へ回す（主の画面 → Electron main → 窓。desktop/preview-windows.cjs）。
+// サーバーにつながっているのはタブを開いた画面（手元の主の画面か、つなぎ先の画面）だけ。窓のタブの頼み（映し始める・届いた印・入力・行き先・
+// 引き継ぐ・AI に戻す）をその画面の操作に直し、届いた映像・状態を窓へ回す（その画面 → Electron main → 窓。desktop/preview-windows.cjs）。
+// main は、その画面が開いたタブとだけやり取りさせる（ほかの画面のタブには届かない）。
 // サーバーは 1 つの接続が同じ会話を見る口を 1 つだけ持つ（core/browser-screencast.mjs の hub）ので、窓へ移した会話は右パネルから外れる
 // （移動。複製ではない）。別の会話なら、窓と右パネルで同時に見られる。
 // 窓を閉じる・タブの ✕・「右パネルに入れる」で右パネルへ戻り、右パネルがその会話の映像を開き直すと窓のタブは外れる。
@@ -13,7 +14,7 @@ const failure = error => ({ ok: false, error: String(error?.message ?? error ?? 
 
 /**
  * @param {object} o
- * @param {object} o.bridge  主の窓の preload の previewWindows（onChromeRequest・chromeSend・chromeDrop・chromeSync）
+ * @param {object} o.bridge  画面の preload の previewWindows（onChromeRequest・chromeSend・chromeDrop・chromeSync・chromeHeld。主の窓とつなぎ先の窓）
  * @param {object} o.operations  映像の操作（startScreencast・acknowledgeScreencast・inputScreencast・navigate・pinWindow・takeOver・resume）
  * @param {(sessionId: string, state: object | null) => { viewOnly: boolean, badge: object, url: string, title: string }} o.describe
  *   見出しに出すもの（右パネルの札と同じ決まり。web/browser-unify.mjs）

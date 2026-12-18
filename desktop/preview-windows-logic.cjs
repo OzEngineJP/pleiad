@@ -73,14 +73,20 @@ function pageSessionOf(url) {
  * つなぎ先の画面から窓へ入れてよいタブ（通さないものは null）。WebContentsView（kind: 'view'）にして、そのホストの partition で読む。
  * 行き先は、そのホストのリモートのプロキシの origin（ファイルのページ）と、そのホストの隔離のポート（HTML・可視化。localhost と <印>.localhost）だけ。
  * hostId・origin・隔離のポート・partition は main が持つその窓の登録の値（ctx）で、画面が言う hostId・partition・ports・会話は使わない。
- * AI のブラウザーのタブ（chrome）と、画面が組んだ view は通さない（映像の中継は手元の主の画面にしか無い）
+ * 画面が組んだ view は通さない。AI のブラウザーのタブ（chrome）は映像のタブとして通す。URL は見出しに出すだけで読み込まず、
+ * 映像と入力はそのタブを開いたつなぎ先の画面が中継する（preview-windows.cjs が持ち主の印を付け、その画面とだけやり取りする）。
+ * タブの印（id）は main が付ける（画面の言う id は使わない）
  * @param {any} raw
  * @param {{ hostId: string, origin: string, isolatedPort?: number | null, partition: string }} ctx
  */
 function remoteTab(raw, ctx) {
-  if (!raw || typeof raw !== 'object' || (raw.kind != null && raw.kind !== 'frame')) return null;
+  if (!raw || typeof raw !== 'object' || (raw.kind != null && raw.kind !== 'frame' && raw.kind !== 'chrome')) return null;
   const { hostId, origin, isolatedPort = null, partition } = ctx ?? {};
   if (typeof hostId !== 'string' || !hostId || typeof origin !== 'string' || !origin || !rule.PARTITION.test(String(partition))) return null;
+  if (raw.kind === 'chrome') {
+    const tab = rule.sanitizeTab(raw, { allowView: false, allowChrome: true });
+    return tab ? { ...tab, id: null } : null;
+  }
   const url = typeof raw.url === 'string' ? raw.url : '';
   if (!/^https?:\/\//i.test(url) || url.length > URL_MAX) return null;
   let u;
@@ -119,7 +125,7 @@ function viewResult(reply) {
   return reply.ok ? { requestId: reply.requestId, ok: true, result: reply.result ?? null } : { requestId: reply.requestId, ok: false, error: reply.error };
 }
 
-// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は主の画面が中継する（主の画面だけがサーバーにつながっている） ----
+// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は、そのタブを開いた画面（主の画面か、つなぎ先の画面）が中継する（その画面がそのサーバーにつながっている） ----
 const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
 const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
 const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
@@ -132,7 +138,7 @@ const sizeOf = value => {
 // 映像の 1 枚（data が数 MB の文字列）は毎コマ届く。data を除いた形を JSON にして長さを足し、data 本体は写さない
 const messageSize = message => typeof message.data === 'string' ? sizeOf({ ...message, data: '' }) + message.data.length : sizeOf(message);
 
-/** 窓 → 主の画面へ渡してよい頼み（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
+/** 窓 → タブを開いた画面へ渡してよい頼み（無ければ null）。会話の印は窓の言い分でなく、main が持つそのタブの記録を使う */
 function chromeRequest(message, entry) {
   const tab = (entry?.tabs ?? []).find(t => t.id === message?.tabId);
   if (!tab || tab.kind !== 'chrome' || !CHROME_METHODS.has(message?.method)) return null;
@@ -142,7 +148,7 @@ function chromeRequest(message, entry) {
   return { tabId: tab.id, sessionId: tab.sessionId, method: message.method, args, reqId };
 }
 
-/** 主の画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
+/** タブを開いた画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
 function chromeMessage(message) {
   if (!plain(message) || !CHROME_MESSAGES.has(message.type) || messageSize(message) > CHROME_MESSAGE_MAX) return null;
   return message;

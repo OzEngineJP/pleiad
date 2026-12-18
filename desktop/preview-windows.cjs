@@ -6,6 +6,7 @@
 // 窓を開ける画面（持ち主）は、手元の主の画面（'main'）と、つなぎ先の画面（リモートの窓。'host:<hostId>'）。
 // つなぎ先の画面のタブは、そのホストの partition の WebContentsView で読み、ページの頼み・右パネルへ戻すのは、そのタブを開いたつなぎ先の画面へ。
 // つなぎ先の画面はそのホストが配るものなので、開ける行き先は main が持つその窓の登録の値で決める（preview-windows-logic.cjs の remoteTab）。
+// AI のブラウザーのタブ（kind: 'chrome'）の映像と入力は、そのタブを開いた画面とだけやり取りする（持ち主と会話の印の組で探す。ほかの画面のタブには触れない）。
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { originOf } = require('./window-trust.cjs');
@@ -169,7 +170,7 @@ function createPreviewWindows(deps) {
     win.on('closed', () => {
       stopMerge(entry);
       cancel(entry.showTimer);
-      // AI のブラウザーのタブは会話に 1 つ。窓を閉じたら右パネルへ戻す（閉じると見られなくなるので。アプリを終えるときは戻さない）
+      // AI のブラウザーのタブは会話に 1 つ。窓を閉じたら、開いた画面の右パネルへ戻す（閉じると見られなくなるので。アプリを終えるときは戻さない）
       // つなぎ先の画面のタブも、開いたつなぎ先の画面の右パネルへ戻す（その画面の前には出さない）
       if (!closing) for (const tab of entry.tabs) {
         if (tab.kind === 'chrome') returnChrome(tab);
@@ -269,22 +270,25 @@ function createPreviewWindows(deps) {
     }
   }
 
-  // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像は主の画面が中継する（右パネルとの行き来は移動。同じ会話の映像は 1 か所だけ） ----
-  function chromeTabOf(sessionId) {
+  // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像はタブを開いた画面が中継する（右パネルとの行き来は移動。同じ画面の同じ会話の映像は 1 か所だけ） ----
+  // 会話の印は画面ごとのもの（つなぎ先のホストの会話と手元の会話は別）なので、いつも持ち主と組で探す
+  const isChromeOf = (t, owner, sessionId) => t.kind === 'chrome' && ownerOfTab(t) === owner && t.sessionId === sessionId;
+  function chromeTabOf(owner, sessionId) {
     for (const entry of entries.values()) {
-      const tab = alive(entry) ? entry.tabs.find(t => t.kind === 'chrome' && t.sessionId === sessionId) : null;
+      const tab = alive(entry) ? entry.tabs.find(t => isChromeOf(t, owner, sessionId)) : null;
       if (tab) return { entry, tab };
     }
     return null;
   }
-  /** 窓から外れた AI のブラウザーのタブを、右パネルへ戻す（主の窓は前に出さない） */
+  /** 窓から外れた AI のブラウザーのタブを、開いた画面の右パネルへ戻す（その画面の窓は前に出さない） */
   function returnChrome(tab) {
-    main()?.webContents.send('pleiad:preview-receive', { url: tab.url, title: tab.title, sessionId: tab.sessionId, kind: 'chrome' });
+    sendOwner(ownerOfTab(tab), 'pleiad:preview-receive', chromeReceive(tab));
   }
-  /** 同じ会話の AI のブラウザーのタブが別の窓にもうあれば、それを前に出す（2 つ目は作らない）。出したら true */
+  const chromeReceive = tab => ({ url: tab.url, title: tab.title, sessionId: tab.sessionId, kind: 'chrome' });
+  /** 同じ画面の同じ会話の AI のブラウザーのタブが別の窓にもうあれば、それを前に出す（2 つ目は作らない）。出したら true */
   function showExistingChrome(tab) {
     if (tab.kind !== 'chrome') return false;
-    const found = chromeTabOf(tab.sessionId);
+    const found = chromeTabOf(ownerOfTab(tab), tab.sessionId);
     if (!found) return false;
     found.entry.active = found.tab.id;
     send(found.entry, 'pleiad:preview-activate', found.tab.id);
@@ -351,6 +355,7 @@ function createPreviewWindows(deps) {
    * （その画面は自分の origin・隔離の URL を右パネルの iframe で開き直す）
    */
   function receiveOf(entry, tab) {
+    if (tab.kind === 'chrome') return chromeReceive(tab);
     if (ownerOfTab(tab) === MAIN) return { url: tab.url, title: tab.title, sessionId: tab.sessionId ?? null, kind: tab.kind };
     let url = tab.url;
     try {
@@ -373,21 +378,23 @@ function createPreviewWindows(deps) {
     w.show(); w.focus();
     return true;
   }
-  /** 持ち主の画面へ、drop を受けなかった理由を出させる（落としても何も起きない、を作らない）。reason: 'foreign' | 'drag-back' */
+  /** 持ち主の画面へ、drop を受けなかった理由を出させる（落としても何も起きない、を作らない）。reason: 'foreign'（ほかの画面で開いたタブ） */
   const notice = (key, reason) => sendOwner(key, 'pleiad:preview-panel-notice', { reason });
-  /** 窓のタブを右パネルへ落とした。そのタブを開いた画面の右パネルだけが受ける。つなぎ先の右パネルへ drag で戻すのは、まだ受けない（⋮ から戻す） */
+  /**
+   * 窓のタブを右パネルへ落とした。そのタブを開いた画面の右パネルだけが受ける（主の画面も、つなぎ先の画面も、⋮「右パネルに入れる」と同じ toPanel）。
+   * ほかの画面で開いたタブは受けず、落とした先の画面に理由を出す
+   */
   async function dropToPanel(src, id, panelOwner) {
     const tab = src.tabs.find(t => t.id === id);
     if (!tab) return;
     if (ownerOfTab(tab) !== panelOwner) { notice(panelOwner, 'foreign'); return; }
-    if (panelOwner !== MAIN) { notice(panelOwner, 'drag-back'); return; }
     await toPanel(src, id);
   }
-  /** drag 中に光らせる先。右パネルは、そこへ落として受けるときだけ光らせる */
+  /** drag 中に光らせる先。右パネルは、そこへ落として受けるとき（タブを開いた画面の右パネル）だけ光らせる */
   function hotFor(d, hit) {
     if (hit?.kind !== 'panel') return hit;
     const tabOwner = d.from === 'panel' ? d.owner : ownerOfTab(d.src?.tabs.find(t => t.id === d.tabId));
-    return hit.owner === tabOwner && hit.owner === MAIN ? hit : null;
+    return hit.owner === tabOwner ? hit : null;
   }
   /** 空き地へ落とした: 新しいピン付きの窓をその位置に作って、タブを移す */
   async function spawnFrom(src, id, point) {
@@ -511,10 +518,10 @@ function createPreviewWindows(deps) {
       if (all.some(t => !t)) return null;
     }
     if (!all.length) return null;
-    // 別の窓にもうある AI のブラウザーのタブは、そちらを前に出す（同じ会話の映像は 1 か所だけ）
+    // 別の窓にもうある AI のブラウザーのタブ（同じ画面の同じ会話）は、そちらを前に出す（同じ会話の映像は 1 か所だけ）
     const list = [];
     for (const tab of all) if (!showExistingChrome(tab)) list.push(tab);
-    if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => t.kind === 'chrome' && all.some(a => a.sessionId === t.sessionId)))?.id ?? null;
+    if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => all.some(a => a.kind === 'chrome' && isChromeOf(t, ownerOfTab(a), a.sessionId))))?.id ?? null;
     let entry = !pinned ? [...entries.values()].find(e => !e.pinned && e.shown && alive(e)) : null;
     if (!entry) entry = claim({ bounds, pinned, owner });
     for (const tab of list) {
@@ -529,7 +536,6 @@ function createPreviewWindows(deps) {
 
   function attach() {
     const win = event => trust.find(event, ['preview']);
-    const local = event => trust.find(event, ['local']);
     const entryOf = event => { const t = win(event); return t ? entries.get(t.windowId) : null; };
     // 右パネルの口は、手元の主の画面と、登録済みのつなぎ先の画面（ownerOf）から。隔離のポートの知らせは主の画面からだけ受ける
     ipcMain.handle('pleiad:preview-open', (event, request) => {
@@ -690,39 +696,44 @@ function createPreviewWindows(deps) {
       entry.overlay = on === true;
       layoutViews(entry);
     });
-    // AI のブラウザーのタブ。窓 → 主の画面（映し始める・届いた印・入力・行き先・引き継ぐ・AI に戻す）。会話の印は main の記録
+    // AI のブラウザーのタブ。窓 → そのタブを開いた画面（映し始める・届いた印・入力・行き先・引き継ぐ・AI に戻す）。
+    // 行き先の画面と会話の印は、窓の言い分でなく main が持つそのタブの記録（持ち主・sessionId）
     ipcMain.on('pleiad:preview-chrome', (event, message) => {
       const entry = entryOf(event);
       const relayed = entry && L.chromeRequest(message, entry);
-      if (relayed) main()?.webContents.send('pleiad:preview-chrome-request', { windowId: entry.id, ...relayed });
+      const tab = relayed ? entry.tabs.find(t => t.id === relayed.tabId) : null;
+      if (tab) sendOwner(ownerOfTab(tab), 'pleiad:preview-chrome-request', { windowId: entry.id, ...relayed });
     });
-    // 主の画面 → 窓（映像の 1 枚・状態・札・返事）。その会話のタブを持つ窓へだけ
+    // 以下の 4 つは、主の画面か登録済みのつなぎ先の画面（ownerOf）から。触れるのは、その画面が開いた AI のブラウザーのタブだけ
+    // 画面 → 窓（映像の 1 枚・状態・札・返事）。その画面のその会話のタブを持つ窓へだけ
     ipcMain.on('pleiad:preview-chrome-send', (event, request) => {
-      if (!local(event)) return;
-      const found = typeof request?.sessionId === 'string' ? chromeTabOf(request.sessionId) : null;
+      const owner = ownerOf(event);
+      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request.sessionId) : null;
       const message = found && L.chromeMessage(request.message);
       if (message) send(found.entry, 'pleiad:preview-chrome', { tabId: found.tab.id, message });
     });
     // 右パネルがその会話の映像を開き直した: 窓のタブを外す（移動なので、右パネルへの知らせは送らない）
     ipcMain.on('pleiad:preview-chrome-drop', (event, request) => {
-      if (!local(event)) return;
-      const found = typeof request?.sessionId === 'string' ? chromeTabOf(request.sessionId) : null;
+      const owner = ownerOf(event);
+      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request.sessionId) : null;
       if (!found) return;
       removeTab(found.entry, found.tab.id);
       if (!found.entry.tabs.length) found.entry.win.close();
     });
-    // 主の画面が読み直した: 窓の AI のブラウザーのタブに映し直してもらう（中継の記録は主の画面にしか無い）
+    // 画面が読み直した: その画面が開いた窓の AI のブラウザーのタブに映し直してもらう（中継の記録はその画面にしか無い）
     ipcMain.on('pleiad:preview-chrome-sync', event => {
-      if (!local(event)) return;
-      for (const entry of entries.values()) for (const tab of entry.tabs) if (tab.kind === 'chrome') send(entry, 'pleiad:preview-chrome', { tabId: tab.id, message: { type: 'restart' } });
+      const owner = ownerOf(event);
+      if (!owner) return;
+      for (const entry of entries.values()) for (const tab of entry.tabs) if (tab.kind === 'chrome' && ownerOfTab(tab) === owner) send(entry, 'pleiad:preview-chrome', { tabId: tab.id, message: { type: 'restart' } });
     });
-    // 主の画面が読み直した: 窓に残っている AI のブラウザーのタブの会話を返す（新しい中継が先に持っておく）
+    // 画面が読み直した: その画面が開いて窓に残っている AI のブラウザーのタブの会話を返す（新しい中継が先に持っておく）
     ipcMain.handle('pleiad:preview-chrome-held', event => {
-      if (!local(event)) return [];
+      const owner = ownerOf(event);
+      if (!owner) return [];
       const ids = [];
       for (const entry of entries.values()) {
         if (!alive(entry)) continue;
-        for (const tab of entry.tabs) if (tab.kind === 'chrome' && typeof tab.sessionId === 'string' && tab.sessionId && !ids.includes(tab.sessionId)) ids.push(tab.sessionId);
+        for (const tab of entry.tabs) if (tab.kind === 'chrome' && ownerOfTab(tab) === owner && typeof tab.sessionId === 'string' && tab.sessionId && !ids.includes(tab.sessionId)) ids.push(tab.sessionId);
       }
       return ids;
     });

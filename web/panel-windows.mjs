@@ -12,14 +12,15 @@ const POPUP_SIZE = { width: 880, height: 760 };
 
 /**
  * クリックで開く道（会話のリンク・画像のクリック・提示のカードの縮み絵の「開く」・可視化を開く）が、OS の窓（PC 版のプレビューの窓）を使うか。
- * 橋の previewWindows があり、つなぎ先の画面（リモート）でなく、電話の幅でないときだけ true。false なら呼び手は今までの右パネル・モーダルで開く。
- * つなぎ先の画面を外すのは、そこから開いた窓のタブにはまだコメントの道具が無いため（モーダル・右パネルならコメントできる）。
- * 人が窓を選ぶ操作（右パネルの［窓で開く］・タブを帯の外へ drag）はここを見ない。createPanelWindows が、つなぎ先の画面でも窓の口があれば開く。
- * つなぎ先の窓のタブにコメントの道具が付いたら、ここと createPanelWindows の clickWindows の remote の除外を外す。
+ * 決めるのはここだけ。呼び手（file-preview・conversation-panels）も、browser-unify の openWindow が見る createPanelWindows の desktop() も、これを見る。
+ * 橋の previewWindows があり、電話の幅でないときだけ true。false なら呼び手は今までの右パネル・モーダルで開く。
+ * つなぎ先の画面（リモート）でも、PC 版が窓の口を渡していれば窓で開く。そこから開いた窓のタブも、手元の窓と同じ条件でコメントの道具を使える
+ * （view のページが、開いたつなぎ先の画面の中継を聞く。web/pages/bridge.mjs）。
+ * 人が窓を選ぶ操作（右パネルの［窓で開く］・タブを帯の外へ drag）はここを見ない（createPanelWindows の available と blocked）。
  * @param {any} [host]
  */
 export function previewWindowAvailable(host = globalThis) {
-  return Boolean(desktopBridge(host)?.previewWindows) && !remoteBridge(host) && !host.matchMedia?.('(max-width: 600px)')?.matches;
+  return Boolean(desktopBridge(host)?.previewWindows) && !host.matchMedia?.('(max-width: 600px)')?.matches;
 }
 
 /**
@@ -129,10 +130,9 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   const bridge = shell?.previewWindows ?? null;
   // つなぎ先の画面（リモート）は、PC 版が窓の口（previewWindows）を渡しているときだけ窓へ出せる。渡さない古い PC 版では右パネルだけで使う
   const blocked = remote && !bridge;
-  // クリックで開く道が窓を使うか（previewWindowAvailable と同じ決まり）。つなぎ先の画面では今までどおりモーダル・右パネル（コメントの道具を使える）
-  const clickWindows = Boolean(bridge) && !remote;
-  // 映像のタブは、主の画面が映像を中継できる PC 版（main の橋に chromeSend がある）だけ窓へ出せる。つなぎ先の画面には中継が無い
-  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend) && !remote, sessionId: session() });
+  // 映像のタブは、この画面が映像を窓へ中継できる PC 版（橋に chromeSend がある）だけ窓へ出せる。
+  // つなぎ先の画面も、PC 版が中継の口を渡していれば出せる（web/chrome-window-relay.mjs。映像はこの画面の接続から main を通って窓へ）
+  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session() });
   const channel = typeof BroadcastChannel === 'function' && !bridge ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
   const popups = new Set();   // 開いたブラウザー版の popup（ページの頼みを受ける相手）
 
@@ -154,7 +154,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   async function openTabs(source, at = null, { pinned = true } = {}) {
     if (blocked) { notify(remoteText); return false; }
     const list = source.map(shape).filter(Boolean);
-    if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // ブラウザー版・つなぎ先の画面では映像のタブは窓に出せない
+    if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // ブラウザー版・中継の口の無い古い PC 版では映像のタブは窓に出せない
     let opened;
     if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned, ports: framePorts() }).catch(() => false));
     else opened = popup(list, at);
@@ -186,11 +186,9 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     if (data?.type === 'to-panel' && typeof data.url === 'string') void receive(data.url, data.title ?? '', data.sessionId ?? null);
   });
   const offHot = bridge?.onPanelHot?.(({ on }) => strip.classList.toggle('bu-drop-hot', Boolean(on)));
-  // 窓のタブを落としたが、この右パネルでは受けなかった（落としても何も起きない、を作らない）。
-  // drag-back: つなぎ先の右パネルへは drag で戻さない（窓の ⋮ から戻す）。foreign: ほかの画面で開いたタブ
+  // 窓のタブを落としたが、この右パネルでは受けなかった（落としても何も起きない、を作らない）。foreign: ほかの画面で開いたタブ
   const offNotice = bridge?.onNotice?.(notice => {
-    if (notice?.reason === 'drag-back') notify(t('tabs:address.dropRemote'));
-    else if (notice?.reason === 'foreign') notify(t('tabs:address.dropForeign'));
+    if (notice?.reason === 'foreign') notify(t('tabs:address.dropForeign'));
   });
 
   // ---- タブの帯の位置を main に知らせる（ほかの窓から drag してきたタブの落とし先） ----
@@ -252,10 +250,10 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   return {
     button, openCurrent, available, report, openTabs,
     /**
-     * クリックで開く道（unify.openWindow）が OS の窓（PC 版のプレビューの窓）を使えるか。ブラウザー版の popup は、押した操作の外では開けないので含めない。
-     * つなぎ先の画面は previewWindowAvailable と同じ理由で使わない（［窓で開く］・drag は openCurrent・帯の drag の道で開ける）
+     * クリックで開く道（unify.openWindow）が OS の窓（PC 版のプレビューの窓）を使えるか。決まりは previewWindowAvailable の 1 か所。
+     * ブラウザー版の popup は、押した操作の外では開けないので含めない
      */
-    desktop: () => !phone() && clickWindows,
+    desktop: () => !phone() && previewWindowAvailable(host),
     dispose() { detach(); offReceive?.(); offHot?.(); offNotice?.(); offPage?.(); host.removeEventListener?.('message', onPopupMessage); observer?.disconnect(); channel?.close(); },
   };
 }

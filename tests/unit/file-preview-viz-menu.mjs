@@ -83,16 +83,19 @@ export default async function (t) {
   const drawn = list => items(list).every(item => item.icon?.startsWith('<svg'));
   try {
     t.ok('ページの準備前にも可視化カードは端末の操作が許されていることを取得できる', visualizationOsAllowed());
-    // 提示の「窓で開く」: 窓を開けない環境（ブラウザー版・リモート）は何も載せずに同期に抜け、ページの口の読み込みも待たない（呼び手はすぐモーダルを出す）
+    // 提示の「窓で開く」: 窓を開けない環境（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面）は何も載せずに同期に抜け、ページの口の読み込みも待たない（呼び手はすぐモーダルを出す）
     const presentWindow = () => { const detail = { path: 'D:/work/a.html' }; for (const handler of docListeners['pleiad-present-window'] ?? []) handler({ detail, target: { isConnected: true } }); return detail; };
     t.ok('提示の「窓で開く」の受け手がある', (docListeners['pleiad-present-window'] ?? []).length === 1);
     t.ok('ブラウザー版（PC の橋なし）では handled を載せず、ページの口も待たない', presentWindow().handled === undefined && ensured === 0);
     globalThis.pleiadRemote = {};
+    globalThis.pleiadDesktop = {};
+    t.ok('窓の口を渡さない古い PC 版のつなぎ先の画面では handled を載せない', presentWindow().handled === undefined && ensured === 0);
     globalThis.pleiadDesktop = { previewWindows: {} };
-    t.ok('リモートでは橋があっても handled を載せない', presentWindow().handled === undefined && ensured === 0);
+    const remoteDetail = presentWindow();
+    t.ok('PC 版のつなぎ先の画面（窓の口あり）は手元と同じ道で handled を載せる', remoteDetail.handled instanceof Promise && ensured === 1);
     delete globalThis.pleiadRemote;
     const desktopDetail = presentWindow();
-    t.ok('PC 版（窓の橋あり）では handled（Promise）を載せ、ページの口の読み込みを待つ', desktopDetail.handled instanceof Promise && ensured === 1);
+    t.ok('PC 版（窓の橋あり）では handled（Promise）を載せ、ページの口の読み込みを待つ', desktopDetail.handled instanceof Promise && ensured === 2);
     delete globalThis.pleiadDesktop;
     const viz = { hash: HASH, entry: 'index.html', title: 'グラフ' };
     for (const variant of ['card', 'row']) {

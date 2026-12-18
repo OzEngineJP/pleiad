@@ -10,6 +10,7 @@ import { attachTabDrag } from '../../tab-drag.mjs';
 import { captureFrameState, restoreFrameState } from '../../preview-tab-state.mjs';
 import { sanitizeTab } from '../../preview-tab-rule.mjs';
 import { pageRequestOf, framePoint } from '../../page-request.mjs';
+import { commentScopeFor, readScopes } from '../../preview-comment-scope.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { MenuAction, MenuSurface } from '../components/PlainMenu';
@@ -54,13 +55,6 @@ const WINDOW_ACTIONS = new Set(['toPanel', 'max', 'close']);
 
 function readTheme() { try { return localStorage.getItem('pleiad-theme') ?? 'auto'; } catch { return 'auto'; } }
 type Env = { theme: string; comments: boolean; commentScope?: string };
-/** 主の画面が知らせた「束の見えている会話 → scope」。文字列どうしの組だけを受ける（無い・形が違えば null: メインの会話だけで判断する） */
-function readScopes(value: unknown): Record<string, string> | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const scopes: Record<string, string> = {};
-  for (const [id, scope] of Object.entries(value)) if (id && typeof scope === 'string' && scope) scopes[id] = scope;
-  return scopes;
-}
 function postEnv(frame: HTMLIFrameElement, env: Env) {
   try { frame.contentWindow?.postMessage({ type: 'pleiad:env', env }, new URL(frame.src).origin); } catch { /* 読み込み前 */ }
 }
@@ -175,14 +169,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       if (color && symbolColor) bridge!.titleBar({ color, symbolColor });
     });
   }
-  /** タブの会話のコメントの束の scope。束が見えていなければ null（コメントの道具を出さない） */
-  const scopeOf = (tab: PreviewTab | undefined) => {
-    const id = tab?.sessionId;
-    if (!id) return null;
-    const scopes = commentScopes.current;
-    if (scopes) return Object.hasOwn(scopes, id) ? scopes[id] : null;
-    return id === mainSession.current ? id : null;
-  };
+  /** タブの会話のコメントの束の scope。束が見えていなければ null（コメントの道具を出さない。web/preview-comment-scope.mjs） */
+  const scopeOf = (tab: PreviewTab | undefined) => commentScopeFor(tab?.sessionId, mainSession.current, commentScopes.current);
   const envOf = (tab: PreviewTab | undefined, theme: string): Env => {
     const scope = scopeOf(tab);
     return { theme, comments: Boolean(scope), ...(scope ? { commentScope: scope } : {}) };
