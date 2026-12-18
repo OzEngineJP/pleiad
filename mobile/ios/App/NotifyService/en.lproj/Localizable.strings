@@ -5,4 +5,5 @@
 "notify_failed" = "✕ Work failed";
 "notify_schedule_missed" = "A scheduled message was not sent because its time passed. Tap to check";
 "notify_done" = "Work finished";
+"notify_reply" = "%1$@: %2$@";
 "notify_device_body" = "Device \"%@\" is waiting to be allowed";

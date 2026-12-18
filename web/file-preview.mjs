@@ -17,7 +17,7 @@ import { createTree } from './tree.mjs';
 import { createSpring, reducedMotion } from './motion.mjs';
 import { announceSettled } from './panel-moving.mjs';
 import { modalPaneWidth } from './work-side.mjs';
-import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
+import { previewWindowAvailable } from './panel-windows.mjs';
 import { browserEmbedded, unavailablePreview } from './remote/browser-view.mjs';
 
 const KIND = { markdown:'Markdown', html:'HTML', image:t('filePreview.kind.image'), table:t('filePreview.kind.table'), text:t('filePreview.kind.text'), pdf:'PDF',
@@ -675,18 +675,40 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const whereFrom = target => {
     const ctx = (target.element ? getContext(target.element) : unifiedEnabled() ? getContext(null) : context) ?? {};
     const sessionId = target.sessionId ?? ctx.sessionId;
-    return { path:target.path, ...(sessionId ? { sessionId } : {}), ...(ctx.at ? { at:ctx.at } : {}), ...(target.base ? { base:target.base } : {}) };
+    const commentScope = target.commentScope ?? ctx.commentScope;
+    return { path:target.path, ...(sessionId ? { sessionId } : {}), ...(commentScope ? { commentScope } : {}), ...(ctx.at ? { at:ctx.at } : {}), ...(target.base ? { base:target.base } : {}) };
   };
   const failed = error => notify(fileActionErrorMessage(error));
-  /** ファイルを開く入口（リンク・パスのチップ・ツリー・ファイルのカード・添付・コンテキストの「開く」）。Pleiad のページで開く（ページの口がまだ無ければ右パネル） */
-  function activate(ref, element, base, sessionId) {
+  /**
+   * ファイルを開く入口（リンク・パスのチップ・ツリー・ファイルのカード・添付・コンテキストの「開く」）。
+   * PC 版で窓を開けるときはプレビューの窓（ピンの無い窓）で開く。開けない（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・電話の幅・窓が断った）ときは
+   * 今までどおり Pleiad のページ（右パネル）で開く（ページの口がまだ無ければ右パネル）。
+   * options.panel: 右パネルで開くと決まっている入口（「右パネルで開く」）は窓を使わない。
+   * options.windowOnly: 窓で開けなければ false を返すだけにする（呼び手がモーダルへ戻す。画像のライトボックス）。
+   * 返り値は窓で開いたら true、そうでなければ false か undefined（既存の呼び手は見ない）。
+   */
+  async function activate(ref, element, base, sessionId, options = {}) {
     if (!unified) {
       const loading = ensureBrowser?.(element);
-      if (loading) return loading.then(ready => {
-        if (ready && !signal.aborted) return activate(ref, element, base, sessionId);
-      }).catch(failed);
+      if (loading) {
+        const ready = await loading.catch(failed);
+        if (!ready || signal.aborted) return false;
+        return activate(ref, element, base, sessionId, options);
+      }
     }
-    if (unifiedEnabled(sessionId)) return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId }), element).catch(failed);
+    if (unifiedEnabled(sessionId)) {
+      const where = whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope });
+      if (!options.panel && previewWindowAvailable() && typeof unified.openWindow === 'function') {
+        const opened = await openPage(ref, where, element, { window:{ pinned:false } }).catch(() => false);
+        if (opened) return true;
+        if (options.windowOnly) return false;
+        // 窓が断った: 今までの開き方（右パネルのタブ）へ戻す
+        return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope }), element).catch(failed).then(() => false);
+      }
+      if (options.windowOnly) return false;
+      return openPage(ref, where, element).catch(failed).then(() => false);
+    }
+    if (options.windowOnly) return false;
     return open(ref, element, base, sessionId);
   }
   /**
@@ -756,15 +778,19 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // 束の印も元のパスも無いものは、呼び手が中身から srcdoc のパネルを開く（従来の出し方）
     if (!VIZ_HASH.test(hash ?? '') && !detail.path) return false;
     const sessionId = detail.sessionId ?? getContext(detail.element)?.sessionId;
-    if (!sessionId || !unified?.connected?.(sessionId) || !unified.openTab) return false;
+    if (!sessionId || !unified?.connected?.(sessionId) || (!unified.openTab && typeof unified.openWindow !== 'function')) return false;
     void openVizTab(detail, mode, sessionId).catch(failed);
     return true;
   }
   async function openVizTab(detail, mode, sessionId) {
     const hash = detail.hash ?? detail.vizHash ?? detail.bundle?.hash, entry = detail.entry ?? detail.bundle?.entry, title = detail.title ?? '';
     const tabs = unified.tabs?.(sessionId) ?? unified.tabsOf?.(sessionId) ?? [];
+    // PC 版で窓を開けるときは、可視化もプレビューの窓で開く。開けなかったら今までの右パネルのタブへ戻す
+    const openWindowTab = request => previewWindowAvailable() && typeof unified.openWindow === 'function'
+      ? unified.openWindow(request, { pinned:false }).catch(() => false) : Promise.resolve(false);
     const openSaved = async () => {
       if (!VIZ_HASH.test(hash ?? '')) return;
+      if (await openWindowTab({ sessionId, kind:'viz', vizHash:hash, entry, title, path:detail.path ?? '' })) return;
       const existing = tabs.find(tab => tab.local && tab.page?.kind === 'viz' && tab.page?.vizHash === hash && tab.page?.entry === entry);
       if (existing) { await unified.focusTab?.(existing, sessionId); unified.flashTab?.(existing, sessionId); return; }
       await unified.openTab({ sessionId, kind:'viz', vizHash:hash, entry, title, path:detail.path ?? '' });
@@ -772,15 +798,31 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (mode === 'saved' || !detail.path) { await openSaved(); return; }
     // 消えていると分かっているものは保存版へ進んで、モックと同じ切り替えの知らせを出す（元パス不明・明示の保存版は静かに開く）
     if (detail.missing === true) { notify(t('files.vizFallback')); await openSaved(); return; }
-    const existing = tabs.find(tab => tab.local && tab.page?.kind !== 'viz' && tab.page?.path && samePath(tab.page.path, detail.path));
-    // 使い回すタブにも今回の可視化の記録を付ける（普通に開いたタブ・同じパスの別の束から開いたタブ。別ファイルへ移ったタブは同じパスではないのでここに来ない）
-    if (existing) { unified.markViz?.(existing, { hash, entry, title, path:detail.path }); await unified.focusTab?.(existing, sessionId); unified.flashTab?.(existing, sessionId); return; }
-    // 元の HTML のタブの題はファイル名（可視化の題は固定の記録 request.viz.title へ別に持つ。文書の <title> の更新は従来どおり）
-    try { await unified.openTab({ sessionId, kind:'file', path:detail.path, viz:{ hash, entry, title, path:detail.path }, title:String(detail.path).split(/[\\/]/).at(-1) || title }); }
+    const openTab = async () => {
+      const existing = tabs.find(tab => tab.local && tab.page?.kind !== 'viz' && tab.page?.path && samePath(tab.page.path, detail.path));
+      // 使い回すタブにも今回の可視化の記録を付ける（普通に開いたタブ・同じパスの別の束から開いたタブ。別ファイルへ移ったタブは同じパスではないのでここに来ない）
+      if (existing) { unified.markViz?.(existing, { hash, entry, title, path:detail.path }); await unified.focusTab?.(existing, sessionId); unified.flashTab?.(existing, sessionId); return; }
+      // 元の HTML のタブの題はファイル名（可視化の題は固定の記録 request.viz.title へ別に持つ。文書の <title> の更新は従来どおり）
+      await unified.openTab({ sessionId, kind:'file', path:detail.path, viz:{ hash, entry, title, path:detail.path }, title:String(detail.path).split(/[\\/]/).at(-1) || title });
+    };
+    const titleOf = String(detail.path).split(/[\\/]/).at(-1) || title;
+    if (previewWindowAvailable() && typeof unified.openWindow === 'function') {
+      try {
+        if (await unified.openWindow({ sessionId, kind:'file', path:detail.path, viz:{ hash, entry, title, path:detail.path }, title:titleOf }, { pinned:false })) return;
+      } catch (error) {
+        const code = error?.code ?? error?.message;
+        if (mode === 'original') { VIZ_NOT_FOUND.has(code) ? notify(t('files.vizNotFound')) : failed(error); return; }
+        // 消失（not-found/ENOENT）以外の失敗は「元のファイルが無い」とは言わず、従来の開けない表現で出す
+        if (!VIZ_NOT_FOUND.has(code)) { failed(error); return; }
+        notify(t('files.vizFallback'));
+        await openSaved();
+        return;
+      }
+    }
+    try { await openTab(); }
     catch (error) {
       const code = error?.code ?? error?.message;
       if (mode === 'original') { VIZ_NOT_FOUND.has(code) ? notify(t('files.vizNotFound')) : failed(error); return; }
-      // 消失（not-found/ENOENT）以外の失敗は「元のファイルが無い」とは言わず、従来の開けない表現で出す
       if (!VIZ_NOT_FOUND.has(code)) { failed(error); return; }
       notify(t('files.vizFallback'));
       await openSaved();
@@ -922,7 +964,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // ダイアログを閉じて会話の右パネルで開く。横取りしないとページごとファイルへ移り、アプリの殻では戻る手段が無くなる
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : null;
-    activate(ref, anchor, base);
+    // 「右パネルで開く」（提示カードの隠したリンク）は、窓ではなく右パネルで開く
+    activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' });
   });
   // 中クリックも同じ Pleiad のページへ（click は左ボタンだけなので auxclick で受ける。ブラウザーが相対パスをそのまま新しいタブで開かないように）
   listen('auxclick', event => {
@@ -934,7 +977,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     event.preventDefault();
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : undefined;
-    activate(ref, anchor, base);
+    activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' });
   });
   // 可視化のカードの「ページで開く」: 元の HTML をページタブで開く。無い・消えたものは保存した版（隔離オリジンの写し）。
   // Chrome が無ければ右の欄へ（その場で広げるのは別の「広げる」ボタン。web/render.mjs）
@@ -950,14 +993,15 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     renderPreview('visualization', mountVisualization, { content:d.content, title:d.title, fill:true, bundle:d.bundle });
   });
   // タイムラインの提示のカード（縮み絵）の「開く」: 右パネルを開かず、ピンの無いプレビューの窓（PC 版）で開く。
-  // 窓を開けるのはここだけ（ブラウザー版・リモート・パスが無い・窓が断った）ときは何もせず、呼び手が従来のモーダルへ戻す。
+  // 窓を開けない（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・パスが無い・窓が断った）ときは何もせず、呼び手が従来のモーダルへ戻す。
   // 結果は同期に detail.handled（Promise<boolean>）へ載せる（載らなければ受け手が無い）
   listen('pleiad-present-window', event => {
     const d = event.detail;
     const target = event.target;
     if (!d?.path || !target?.isConnected) return;
-    // 窓を開けない環境（ブラウザー版・リモート・電話の幅）は、何も載せずに同期に抜ける。呼び手はすぐ従来のモーダルを出す（ページの口の読み込みも待たない）
-    if (!desktopBridge(globalThis)?.previewWindows || remoteBridge(globalThis) || matchMedia('(max-width: 600px)').matches) return;
+    // 窓を開けない環境（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・電話の幅）は、何も載せずに同期に抜ける。
+    // 呼び手はすぐ従来のモーダルを出す（ページの口の読み込みも待たない）。PC 版のつなぎ先の画面は、手元と同じ道で窓を開ける
+    if (!previewWindowAvailable()) return;
     const ref = fileReference(d.path);
     if (!ref) return;
     const sessionId = getContext(target)?.sessionId;
@@ -1008,6 +1052,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const observer = new MutationObserver(() => { if (!detached() && !panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
   return { element: panel, moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+    coversMain: () => !host && !detached() && !panel.hidden && (narrow() || hostNode().classList.contains('file-preview-wide')),
     /** 会話ごとのパネルの記憶へ渡す、今出ている中身の印（中身そのものではない） */
     panelState: () => panel.hidden ? null : custom
       ? { kind: 'custom', key: custom.key, sessionId: context.sessionId ?? null }
@@ -1025,9 +1070,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       panel.remove();
     },
     configureBrowserUnify, tabMenu,
-    /** 右パネルでファイルを開く（拡大表示の「右パネルで開く」）。
+    /** ファイルを開く（PC 版はプレビューの窓、開けなければ右パネル）。拡大表示の「右パネルで開く」は options.panel。
      *  リンクの要素が無い呼び出し（ToDo の成果物）は、開く会話を options.sessionId で渡す（無ければ今の画面の会話） */
-    open: (ref, element, options) => activate(ref, element, undefined, options?.sessionId),
+    open: (ref, element, options) => activate(ref, element, undefined, options?.sessionId, options),
     /** ファイルの操作メニュー（拡大表示・会話の画像・ページの行の ⋯） */
     menu, reveal: (target) => osAction('revealPath', target),
     /** 元の HTML を既定のブラウザーで開く（可視化のページ・タブの外で開く印） */

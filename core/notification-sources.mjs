@@ -46,7 +46,7 @@ const firstLine = (s) => String(s ?? '').split('\n').map((l) => l.trim()).find(B
 const todoBaseOf = (key) => key.slice(0, key.lastIndexOf(':'));
 
 export function createNotificationSources({ inbox, store, viewing = () => false, titleOf = async () => '', channels: getChannels = () => null, bots: getBots = () => null, hiddenKinds = new Set(), mentionQuiet = async () => false, ownerUid = () => null, log = () => {},
-  isBusy = () => false, lastUuid = () => null, clearTodoWaits = async () => {} }) {
+  isBusy = () => false, lastUuid = () => null, clearTodoWaits = async () => {}, accountName = async () => '', onLoginExpired = () => {} }) {
   // 人が答えた・外した項目の頭 → そのときの返事待ちの時刻（syncTodoWaits が載せ直さない間）。waitingAtOf は最後の集め直しで見た時刻
   const answered = new Map();
   const waitingAtOf = new Map();
@@ -55,6 +55,65 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
   const guard = (what, fn) => async (...args) => {
     try { return await fn(...args); } catch (e) { log(`notification inbox: ${what} failed: ${String(e?.message ?? e)}`); return null; }
   };
+
+  // ---------------------------------------------------------------- 接続先のログイン切れ（1 接続先に 1 行）
+  // dedupeKey: `login:<backend>:<account>:<最初に切れた時刻>`。ログインし直すまで同じ行に足す（止まった返事の数・切り替えた先）。
+  // ログインし直したら既読にして reloggedIn を立てる。次に切れたら新しい行（新しい時刻の鍵）を作る
+  const loginPrefix = (le) => `login:${le.backend}:${le.account ?? ''}:`;
+  const loginPosts = new Set();       // 数えた投稿（同じ投稿の編集で二重に数えない）
+  const loginOsSent = new Set();      // OS の通知を出した行の dedupeKey（ログインし直すまで出し直さない）
+  const loginOsTimers = new Map();    // 行の dedupeKey → まとめるためのタイマー（続けて止まった分を 1 回にまとめる）
+  const LOGIN_OS_DELAY_MS = 600;
+  const loginActiveRow = (le) => inbox.rowsByKeyPrefix(loginPrefix(le)).find((r) => !r.data?.login?.reloggedIn) ?? null;
+  const loginRowData = (row, login) => ({ ...(row?.data ?? {}), title: login.name || row?.data?.title || '', settings: `conn:${login.backend}:${login.account ?? ''}`, login });
+  function scheduleLoginNotice(dedupeKey, login) {
+    if (!(login.stopped > 0) || loginOsSent.has(dedupeKey)) return;
+    clearTimeout(loginOsTimers.get(dedupeKey));
+    const timer = setTimeout(() => {
+      loginOsTimers.delete(dedupeKey);
+      if (loginOsSent.has(dedupeKey)) return;
+      const cur = inbox.rowByKey(dedupeKey)?.data?.login;
+      if (!cur || cur.reloggedIn || !(cur.stopped > 0)) return;
+      loginOsSent.add(dedupeKey);
+      try { onLoginExpired({ ...cur }); } catch { /* 知らせの失敗で受信箱を止めない */ }
+    }, LOGIN_OS_DELAY_MS);
+    timer.unref?.();
+    loginOsTimers.set(dedupeKey, timer);
+  }
+  async function writeLogin(le, at, patch) {
+    const row = loginActiveRow(le);
+    const prev = row?.data?.login ?? {};
+    const when = Number.isFinite(at) ? at : Date.now();
+    const login = { backend: le.backend, account: le.account ?? '', name: le.name || prev.name || '', at: row?.at ?? when, ...prev, ...patch(prev) };
+    if (row) {
+      inbox.updateData(row.dedupeKey, loginRowData(row, login));
+      scheduleLoginNotice(row.dedupeKey, login);
+      return row;
+    }
+    const key = `${loginPrefix(le)}${when}`;
+    const added = inbox.add({ kind: 'failed', dedupeKey: key, at: when, data: loginRowData(null, login) });
+    if (added) scheduleLoginNotice(key, login);
+    return added;
+  }
+  /** 投稿の知らせ（Post.notice）から、接続先のログイン切れの行を書く。止まった返事は件数を足し、切り替えた回は切り替えた先を控える */
+  async function noteLoginPost(post) {
+    const notice = post?.notice;
+    if (!notice || !notice.loginExpired?.backend) return;
+    const at = Number.isFinite(post.at) ? post.at : Date.now();
+    if (notice.kind === 'loginExpired') {
+      const key = `stop:${post.id}`;
+      if (loginPosts.has(key)) return;
+      loginPosts.add(key);
+      await writeLogin(notice.loginExpired, at, (prev) => ({ stopped: (prev.stopped ?? 0) + 1 }));
+    } else if ((notice.kind === 'limitSwitched' || notice.kind === 'limitStopped') && notice.reason === 'login_expired') {
+      const key = `switch:${post.id}`;
+      if (loginPosts.has(key)) return;
+      loginPosts.add(key);
+      const to = notice.to ?? {};
+      const toName = to.backend ? await accountName(to.backend, to.account ?? '').catch(() => '') : '';
+      await writeLogin(notice.loginExpired, at, (prev) => ({ ...(prev.stopped ? { stopped: prev.stopped } : {}), ...(toName ? { switchedTo: toName } : {}) }));
+    }
+  }
 
   const botActor = async (botId) => {
     const bot = botId ? await getBots()?.get({ botId }).catch(() => null) : null;
@@ -238,23 +297,27 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
   const humanSaidChained = chained('human said', humanSaid);
 
   return {
-    completion: guard('completion', async ({ sessionId, outcome, completedAt, uuid = null, channelPost = null }) => {
+    completion: guard('completion', async ({ sessionId, outcome, completedAt, uuid = null, channelPost = null, loginExpired = null }) => {
       const meta = await store.get(sessionId).catch(() => null);
       const kind = completionKind({ outcome, bot: meta?.bot ?? null, delegation: meta?.delegation ?? null, hiddenKinds, channelPost });
       if (!kind || !Number.isFinite(completedAt)) return null;
+      // ログイン切れで止まった bot の返事は、スレッドごとの「返事が失敗しました」を載せない（接続先ごとの 1 行にまとめる。observe が書く）
+      if (kind === 'failed' && meta?.bot && loginExpired?.backend) return null;
       const place = await sessionPlace(sessionId);
       // 失敗は、bot の会話（中の会話は人に見せない）でなく、失敗した返事のあるスレッド・DM を開く（postId で返事の位置へ）
       const channelId = channelPost?.channelId ?? place.channelId;
       const threadId = channelPost?.threadId ?? place.threadId;
       const scope = channelPost ? channelNoticeId({ channelId, threadId }) : sessionId;
       const postId = channelPost?.postId ?? (kind === 'failed' && place.channelId ? await failedPostOf(place.channelId, place.threadId, sessionId).catch(() => null) : null);
-      const readAt = channelPost ? await getChannels()?.readPosition({ channelId, threadId }) : null;
+      const readAt = channelPost ? await getChannels()?.readPosition?.({ channelId, threadId }) : null;
+      const reply = outcome === 'ok' && channelPost && typeof channelPost.excerpt === 'string';
       // 会話の通知は at = completedAt（会話の既読 readAt と同じ時刻で突き合わせる）
       return inbox.add({
         kind, dedupeKey: `${kind === 'failed' ? 'failed' : 'done'}:${scope}:${completedAt}`, at: completedAt, sessionId, channelId,
         viewing: viewing(scope) || (readAt != null && readAt >= completedAt),
-        data: { uuid: channelId ? null : uuid, threadId, ...(postId ? { postId } : {}), actor: place.actor,
-          title: channelPost?.title ?? place.title, channelName: place.channelName, home: place.home, threadTitle: channelPost?.title ?? place.threadTitle },
+        data: { uuid: channelId ? null : uuid, threadId, ...(postId ? { postId } : {}), actor: channelPost?.actor ?? place.actor,
+          title: channelPost?.title ?? place.title, channelName: place.channelName, home: place.home, threadTitle: channelPost?.title ?? place.threadTitle,
+          ...(reply ? { reply: true, excerpt: channelPost.excerpt } : {}) },
       });
     }),
 
@@ -302,6 +365,8 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
         const post = event.post;
         if (!post || post.deletedAt) return null;
         if (post.notice?.kind === 'callStarted' || post.notice?.kind === 'callEnded') return null;
+        // ログイン切れで止まった返事・切り替えた 1 行は、接続先ごとの行にまとめる
+        await noteLoginPost(post);
         // 人の投稿（足しただけ。直しは発言でない）は、同じ場所・リンクの指す文字の質問に答えたことにする
         if (event.op === 'add' && post.author?.kind === 'human' && post.channelId) {
           const at = { channelId: post.channelId, threadId: post.threadId ?? null };
@@ -391,5 +456,19 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     personRead: guard('person read', async ({ uid, channelId, threadId = null, readAt }) => (uid ? inbox.markChannel(channelId, readAt, threadId ?? undefined, uid) : 0)),
 
     sessionRemoved: guard('session removed', async (sessionId) => inbox.removeSession(sessionId)),
+
+    /** 接続先のログインがし直された: その接続先の行を既読にして「ログインし直しました」に変える */
+    loginRelogged: guard('login relogged', async ({ backend, account = '' } = {}) => {
+      if (!backend) return 0;
+      const rows = inbox.rowsByKeyPrefix(`login:${backend}:${account}:`).filter((r) => !r.data?.login?.reloggedIn);
+      for (const row of rows) {
+        clearTimeout(loginOsTimers.get(row.dedupeKey));
+        loginOsTimers.delete(row.dedupeKey);
+        const { switchedTo: _drop, ...rest } = row.data.login;
+        inbox.updateData(row.dedupeKey, loginRowData(row, { ...rest, stopped: 0, reloggedIn: true }));
+        inbox.markRead({ ids: [row.id] });
+      }
+      return rows.length;
+    }),
   };
 }

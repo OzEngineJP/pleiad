@@ -14,6 +14,8 @@ export default async function previewWindowBridge({ browser, check }) {
   const work = path.join(scratch, 'work');
   await fs.mkdir(work, { recursive: true });
   await fs.writeFile(path.join(work, 'note.md'), '# メモ\n\n本文\n');
+  // パスのある画像（書き込みは送る文と PNG に入り、送ったら消える）
+  await fs.writeFile(path.join(work, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAFklEQVR4nGP8z8Dwn4GBgYmBgYGBAQAqBAIB5f0z1wAAAABJRU5ErkJggg==', 'base64'));
   const now = Date.now();
   writeSessions(dataDir, {
     s1: { backend: 'fake', title: 'One', cwd: work, createdAt: now, lastModified: now },
@@ -214,11 +216,102 @@ export default async function previewWindowBridge({ browser, check }) {
       await waitDisabled(one, true) && await waitDisabled(two, false));
     await main.locator('.row[data-session="s1"]').click();
     check('switching back enables the comment tool again', await waitDisabled(one, false));
+    // ---- スレッド・子の会話: 主の画面が「束の見えている会話 → scope」を知らせると、その会話のタブでもコメントでき、コメントはその束の scope へ入る ----
+    await main.evaluate(() => {
+      globalThis.__commentScopes = [];
+      globalThis.__commentsChannel = new BroadcastChannel('pleiad-preview-comments');
+      globalThis.__commentsChannel.onmessage = event => { if (event.data?.type === 'set') globalThis.__commentScopes.push(event.data.scope); };
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1', s2: 'thread:c1/p1' } });
+    });
+    check('a window tab for a conversation whose tray is shown (a thread) enables the comment tool', await waitDisabled(two, false));
+    await page.locator('.pw-tab[data-id="s-two"]').click();
+    await tool(two).click();
+    await two.locator('article').click({ position: { x: 20, y: 20 } });
+    await main.waitForFunction(() => globalThis.__commentScopes.includes('thread:c1/p1'));
+    check('a comment added there goes to that tray scope (thread:…), not to the main input tray',
+      await main.locator('#commentTray .pv-c-row').count() === 1);
+    await main.evaluate(() => {
+      new BroadcastChannel('pleiad.preview').postMessage({ type: 'session', sessionId: 's1', scopes: { s1: 's1' } });
+      globalThis.__commentsChannel.close();
+    });
+    check('when the tray is no longer shown, the tab of that conversation disables the comment tool again', await waitDisabled(two, true));
+    await page.locator('.pw-tab[data-id="s-one"]').click();
+    // ---- パスのある画像に描いた書き込みは、送るときに文と PNG に入り、送ったら消す。送っている途中に描いた線は残す ----
+    await page.evaluate(u => globalThis.__handlers.addTab({ tab: { id: 'img', kind: 'frame', url: u, title: 'shot.png', sessionId: 's1' }, state: null, index: null, activate: true }),
+      `${origin}/_pleiad/s/s1/file?path=shot.png`);
+    const image = await frameOf('shot.png');
+    await image.locator('.pv-stage').waitFor({ timeout: 8000 });
+    await image.locator('img.pv-img').waitFor({ timeout: 8000 });
+    await image.locator('.pv-tools button[aria-label="えんぴつ"]').click();
+    const stageBox = await image.locator('.pv-stage').boundingBox();
+    const cx = stageBox.x + stageBox.width / 2, cy = stageBox.y + stageBox.height / 2;
+    const draw = async (dx, dy) => {
+      await page.mouse.move(cx + dx - 20, cy + dy - 10); await page.mouse.down();
+      await page.mouse.move(cx + dx + 20, cy + dy + 10, { steps: 4 }); await page.mouse.up();
+    };
+    await draw(0, 0);
+    await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1);
+    check('drawing on an image in the window enables the eye toggle',
+      !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
+    // 送る PNG の書き出しを遅らせ、送っている途中にもう 1 本描けるようにする（送る写しは押した時に撮ってある）
+    await image.evaluate(() => {
+      const original = OffscreenCanvas.prototype.convertToBlob;
+      globalThis.__shotStarted = false;
+      OffscreenCanvas.prototype.convertToBlob = async function (...args) {
+        globalThis.__shotStarted = true;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        return original.apply(this, args);
+      };
+    });
     await main.locator('#prompt').fill('見て');
     await main.locator('#send').click();
-    await main.waitForFunction(() => !document.querySelector('#commentTray .pv-c-atom'));
+    await image.waitForFunction(() => globalThis.__shotStarted === true, null, { timeout: 8000 });
+    await draw(40, 30);
+    await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 2);
+    // 送れたら、送った線（1 本目）は消え、送っている途中に描いた線（2 本目）だけが束とプレビューに残る
+    await image.waitForFunction(() => document.querySelectorAll('.pv-ink .it').length === 1, null, { timeout: 15000 });
+    await main.waitForFunction(() => document.querySelectorAll('#commentTray .pv-c-row').length === 1
+      && document.querySelectorAll('#commentTray .pv-c-row.ink').length === 1, null, { timeout: 8000 });
     await one.waitForFunction(() => !document.querySelector('.pv-clist-btn .n')?.textContent);
-    check('sending from the main screen clears the comments in both the tray and the window', true);
+    check('sending from the main screen clears the comment in the tray and the window', true);
+    const sent = await main.evaluate(() => [...document.querySelectorAll('#log .m.user .body')].map(b => b.dataset.raw ?? '').find(raw => raw.includes('書き込み 1')));
+    check('the ink on a file with a path is sent in the text with its position and as an attached PNG',
+      Boolean(sent) && sent.includes('[コメント 1 件・書き込み 1 件]')
+      && sent.includes('- 書き込み 1（') && sent.includes('shot.png') && sent.includes('・線・')
+      && sent.includes('[添付] ') && sent.includes('shot-コメント.png'),
+      sent);
+    check('sending removes the sent ink and keeps the ink drawn while sending',
+      await image.evaluate(() => document.querySelectorAll('.pv-ink .it').length) === 1
+      && !(await image.locator('.pv-vis').isDisabled()) && await image.locator('.pv-vis').getAttribute('title') === '書き込みとコメントを隠す');
+    await image.locator('.pv-vis').click();
+    check('the eye toggle hides the kept ink', await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off'))
+      && await image.locator('.pv-vis').getAttribute('aria-pressed') === 'true');
+    await image.locator('.pv-vis').click();   // 書き込みを表示に戻す
+    // ---- 狭い幅（スマホの幅）: 書き込みがあるときは目を頭に残し、はみ出さない。無いときは目を出さず、⋮ にも押せない行を出さない ----
+    const headFit = frame => frame.evaluate(() => {
+      const head = document.querySelector('.pv-head'), vis = document.querySelector('.pv-vis');
+      return { fold: head?.dataset.fold, marks: head?.dataset.marks, fit: head.scrollWidth <= head.clientWidth + 1,
+        vis: vis ? getComputedStyle(vis).display : null, title: vis?.getAttribute('title') ?? null };
+    });
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 844 });
+      await image.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
+      const fit = await headFit(image);
+      check(`at ${width}px with ink the eye stays in the head and the head does not overflow`,
+        fit.fold === '3' && fit.marks === '1' && fit.fit && fit.vis !== 'none' && fit.title === '書き込みとコメントを隠す', JSON.stringify(fit));
+      await image.locator('.pv-vis').click();
+      check(`at ${width}px the eye in the head hides the ink`,
+        await image.evaluate(() => document.querySelector('.pv-stage').classList.contains('ink-off')));
+      await image.locator('.pv-vis').click();
+    }
+    await page.locator('.pw-tab[data-id="s-one"]').click();
+    await one.waitForFunction(() => document.querySelector('.pv-head')?.dataset.fold === '3');
+    const fitNone = await headFit(one);
+    check('at 390px without ink the eye is hidden in the head', fitNone.fold === '3' && !fitNone.marks && fitNone.vis === 'none', JSON.stringify(fitNone));
+    await one.locator('.pv-more').click();
+    const menuRows = await one.locator('[role="menuitem"]').allTextContents();
+    check('the more menu has no disabled ink row when there is nothing to hide', !menuRows.some(text => text.includes('書き込み')), JSON.stringify(menuRows));
+    await one.locator('.pv-more').click();
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {

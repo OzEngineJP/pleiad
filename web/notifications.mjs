@@ -83,6 +83,7 @@ export function createCompletionNotifications({ host = window, openSession, open
   isViewing = () => false, isFocused = () => false, managedLifecycle = false, hostId = null }) {
   const seen = new Map();
   const seenReplies = new Set();
+  const loginSeen = new Set();   // OS の通知を出したログイン切れ（`<行き先>:<切れた時刻>`。ログインし直すまで出し直さない）
   let requested = false, disposed = false;
   // hostId: 複数のホストの画面で、この通知を出すホストの id（無ければ今のホスト）。通知に載せ、押したときの行き先にも渡す
   const openTarget = (id, targetHost = hostId) => disposed ? undefined
@@ -97,7 +98,7 @@ export function createCompletionNotifications({ host = window, openSession, open
         Promise.resolve(desktopBridge(host).notifyCompletion(notice)).catch(() => {});
       } else if (host.Notification?.permission === 'granted') {
         const notification = new host.Notification(notice.title, { body: notice.body,
-          tag: notice.kind === 'reply' || notice.kind === 'device' ? `ply:${notice.kind}:${notice.noticeId}` : `ply:${notice.sessionId}` });
+          tag: notice.kind === 'reply' || notice.kind === 'device' ? `ply:${notice.kind}:${notice.noticeId}` : `ply:${notice.collapse ?? notice.sessionId}` });
         notification.onclick = () => { notification.close(); if (!disposed) { host.focus(); void openTarget(notice.sessionId); } };
       }
     } catch { /* Unsupported OS / denied permission must not affect the conversation. */ }
@@ -110,6 +111,25 @@ export function createCompletionNotifications({ host = window, openSession, open
       if (desktopBridge(host) || requested || host.Notification?.permission !== 'default') return;
       requested = true;
       try { Promise.resolve(host.Notification.requestPermission()).catch(() => {}); } catch {}
+    },
+    /**
+     * 接続先のログインが切れて返事が止まった（サーバーの loginExpired イベント）。止まったものがあるときだけ、接続先ごとに 1 回出す。
+     * 切り替えて続けられたとき（stopped が無い）は出さない（受信箱の 1 行だけ）。押すと 設定 › 接続先 のその接続先のカードが開く。
+     * ログインし直すまで（同じ出来事の間）は出し直さない
+     */
+    loginExpired(event, replay = false) {
+      if (replay || event.type !== 'loginExpired') return;
+      const login = event.login;
+      if (!login || typeof login.backend !== 'string' || !login.backend) return;
+      const id = `${SETTINGS_TARGET}conn:${login.backend}:${login.account ?? ''}`;
+      const at = Number.isFinite(login.at) ? login.at : 0;
+      const key = `${id}:${at}`;
+      if (login.reloggedIn) { loginSeen.delete(key); return; }
+      if (!(login.stopped > 0) || !settings().failed) return;
+      if (loginSeen.has(key)) return;
+      loginSeen.add(key);
+      show({ kind: 'failed', sessionId: id, completedAt: at || Date.now(),
+        title: t('inbox.line.loginExpired.title', { name: login.name || '' }), body: t('inbox.line.loginExpired.stopped', { count: login.stopped }) });
     },
     completed(event, session, replay = false) {
       if (replay || event.type !== 'completionReady'
@@ -128,8 +148,11 @@ export function createCompletionNotifications({ host = window, openSession, open
       seen.set(scope, event.completedAt);
       // 失敗（outcome: error）は完了と別の種類。見ている間・切った種類は出さない（出さなかった分も、後から出し直さない）
       if (!(failed ? settings().failed : settings().done) || isViewing(scope)) return;
+      const reply = !failed && typeof event.channelPost?.excerpt === 'string' && event.channelPost.actor?.name;
       const notice = { sessionId: channelNoticeId(event.channelPost) ?? botPlace ?? event.sessionId, completedAt: event.completedAt, ...(failed ? { kind: 'failed' } : {}),
-        title: failed ? t('notify.failed') : t('notify.completed'), body: body(title || session?.title) };
+        ...(reply ? { collapse: scope } : {}),
+        title: reply ? t('inbox.line.reply', { name: event.channelPost.actor.name, excerpt: event.channelPost.excerpt }) : failed ? t('notify.failed') : t('notify.completed'),
+        body: body(title || session?.title) };
       show(notice);
     },
     waiting(event, session, replay = false) {
@@ -225,6 +248,19 @@ export function desktopFront(host = window) {
   try { return front.get() === true; } catch { return true; }
 }
 
+/**
+ * ネイティブの面（Chats / Channels）のどちらが実際に出ているか。
+ * 設定・ページなど全面を覆う面では body.settings / body.app-area-open が付き、Channels の面そのものは
+ * body.channels でだけ出る（web/channels-side.css）。右パネルや狭い画面の脇の引き出しが main を覆うかは、
+ * 覆う側の状態を mainCovered で受け取る（web/file-preview.mjs・web/sidebar-drawer.mjs）。
+ */
+export function visibleNativeArea(doc = document, fallbackTab = 'chats', mainCovered = () => false) {
+  const classes = doc.body?.classList;
+  if (!classes) return fallbackTab === 'channels' ? 'channels' : 'chats';
+  if (classes.contains('settings') || classes.contains('app-area-open') || mainCovered() === true) return null;
+  return classes.contains('channels') ? 'channels' : 'chats';
+}
+
 export function createClientCompletionNotifications(ports) {
   // この PC の通知（設定 › 通知 › この PC）。切った種類と、いま見ている会話は出さない
   // スマホのアプリの殻が背面に回っている間は、画面が可視でも見ていない（殻が plyremote:stop / plyremote:start を投げる）
@@ -232,18 +268,24 @@ export function createClientCompletionNotifications(ports) {
   const doc = ports.document ?? document, host = ports.host ?? window;
   const watchingNow = () => !ports.shellStopped && doc.visibilityState === 'visible' && desktopFront(host) !== false;
   /**
-   * 今 Chats の面に出している会話（state.current）。デスクトップ版は、bot のタブ（Channels）を表示している間は null
-   * （state.current は、タブを切り替えても最後に開いたチャットのまま残るため）
+   * 今 Chats の面に出している会話（state.current）。Chats の面そのものが出ているときだけ返す
+   * （state.current は、Channels・ページ・設定などへ移っても最後に開いたチャットのまま残るため）
    */
-  const viewingChat = () => desktopFront(host) !== null && ports.channelsUi?.tab === 'channels' ? null : ports.state.current;
+  const nativeArea = () => visibleNativeArea(doc, ports.channelsUi?.tab, ports.mainCovered ?? (() => false));
+  const viewingChat = () => nativeArea() === 'chats' ? ports.state.current : null;
+  /** Channels の面が出ているときだけ、開いているスレッド・フィードの範囲を返す */
+  const viewingChannelScope = () => {
+    if (nativeArea() !== 'channels') return null;
+    return ports.channelsUi?.completionScope?.() ?? null;
+  };
   const openNotificationTarget = (target, options) => ports.notificationNavigation.open(target, options);
   const completionNotifications = createCompletionNotifications({ host, openSession: openNotificationTarget, openSettings: ports.openNotificationSettings,
     // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話）
     settings: () => ports.notifyPc, isViewing: id => watchingNow() && (viewingChat() === id || ports.modalWatchId() === id
-      || channelNoticeId(ports.channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && doc.hasFocus() });
+      || channelNoticeId(viewingChannelScope() ?? undefined) === id), isFocused: () => watchingNow() && doc.hasFocus() });
 
   return {
-    watchingNow, viewingChat, openNotificationTarget, completionNotifications,
+    watchingNow, viewingChat, viewingChannelScope, openNotificationTarget, completionNotifications,
     // 通話の入口を組み立てるときだけ購読を始める。前面の判定は通常の通知とそろえる。
     createAttention: options => createCallAttention({
       host, front: watchingNow, notify: notifyIncomingCall, notifyDesktop, sound: ringTone, ...options,
@@ -262,9 +304,11 @@ export function createNotificationEvents(ports) {
     void ports.ensureListRows([event.sessionId]).then(() => fn(sessionFor(event)));
   };
   return {
-    inboxChanged(event) {
+    inboxChanged(event, replay = false) {
       // ToDo の人の返事待ち（あなた待ちの行と一緒にそろう）は、脇の「回答待ち」と頭の ◆ へ渡す
       if (event.type === 'todoWaits') { ports.applyTodoWaits(event); return true; }
+      // 接続先のログインが切れて返事が止まった（OS の通知。受信箱はサーバーの行を読む）
+      if (event.type === 'loginExpired') { completionNotifications.loginExpired(event, replay); return true; }
       if (event.type !== 'notificationsChanged') return false;
       inbox().onEvent(event);
       // 開いた待ちの一覧（入力欄の上の「あなた待ち」・脇の ◆ の元）も読み直す
@@ -332,6 +376,12 @@ export function mountNotificationNavigation(ports) {
     if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
       void ports.settingsConnection.openSettings('sync', []);
+      return;
+    }
+    // 接続先のログイン切れの通知（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のその接続先のカードを開く
+    if (typeof page === 'string' && page.startsWith('conn:')) {
+      const [backend, ...rest] = page.slice('conn:'.length).split(':');
+      ports.openConnection?.(backend, rest.join(':'));
       return;
     }
     // 端末の承認待ちは 設定 › リモート

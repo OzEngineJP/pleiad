@@ -137,6 +137,8 @@ export function wirePanels() {
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
     get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
     get settingsConnection() { return app.settingsConnection; }, get showSidebarMenu() { return app.showSidebarMenu; },
+    // チャンネルのスレッド・DM の［ログインし直す］（CLI のログイン。web/channels/index.mjs の accountLogin）
+    authLogin: (...args) => app.authLogin?.(...args), cancelAuthLogin: (backend) => { void app.historyActions?.cancelLogin?.(backend)?.catch?.(() => {}); },
     get ensureListRows() { return app.ensureListRows; },
     // 終わった通話のページ（web/call/pages.mjs）: スレッドの「開く」の行が開く先と、写さない画面（Plus のブラウザー）
     openPage: (pageId) => app.frame?.navigate?.({ area: 'pages', path: [pageId] }), plusBrowser: Boolean(app.plusBrowser),

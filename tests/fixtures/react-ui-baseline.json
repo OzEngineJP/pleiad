@@ -500,7 +500,7 @@
     "web/side.mjs control button": 6,
     "web/side.mjs dom createTextNode": 1,
     "web/side.mjs dom document.documentElement": 4,
-    "web/side.mjs dom el": 57,
+    "web/side.mjs dom el": 56,
     "web/side.mjs dom getElementById": 1,
     "web/side.mjs dom icon": 7,
     "web/side.mjs dom innerHTML": 2,

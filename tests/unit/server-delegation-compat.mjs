@@ -159,7 +159,7 @@ export default async function (t) {
     const limited = await c.runTurn({ sessionId: compatSession, prompt: 'hit usage limit' });
     t.ok('互換の会話が上限で止まる', limited.outcome === 'limited', limited.outcome);
     const held = (await c.cmd('delegationRouting')).candidates.find((x) => x.candidate === candA);
-    t.ok('429 の後、互換の候補は使えない（recently_limited）', held?.usable === false && held.reason === 'recently_limited', JSON.stringify(held));
+    t.ok('429 の後、互換の候補は外さずに後回しにする（recently_limited）', held?.usable === true && held.deferred === true && held.reason === 'recently_limited', JSON.stringify(held));
     const usage429 = JSON.parse((await c.runTurn({ sessionId: parent, prompt: prompt('pleiad_usage', { backend: 'codex' }) })).events.find((e) => e.type === 'tool.result').text);
     const heldA = usage429.backends[0].endpoints.find((e) => e.id === A);
     t.ok('pleiad_usage の接続先の行に held（公式の held には混ぜない）', heldA?.held?.length === 1 && heldA.held[0].reason === 'recently_limited'

@@ -48,11 +48,12 @@ export function wireFrame() {
   app.SERVED_BUILD = document.querySelector('meta[name="pleiad-build"]')?.content ?? "";
   app.notifyPc = { done: true, reply: true, failed: true };
   app.shellStopped = false;
-  ({ createAttention: app.createAttention, createPip: app.createPip, watchingNow: app.watchingNow, viewingChat: app.viewingChat, openNotificationTarget: app.openNotificationTarget, completionNotifications: app.completionNotifications } = createClientCompletionNotifications({
+  ({ createAttention: app.createAttention, createPip: app.createPip, watchingNow: app.watchingNow, viewingChat: app.viewingChat, viewingChannelScope: app.viewingChannelScope, openNotificationTarget: app.openNotificationTarget, completionNotifications: app.completionNotifications } = createClientCompletionNotifications({
     get shellStopped() { return app.shellStopped; }, set shellStopped(value) { app.shellStopped = value; }, get notificationNavigation() { return app.notificationNavigation; },
     get openNotificationSettings() { return app.openNotificationSettings; }, get notifyPc() { return app.notifyPc; },
     get state() { return app.state; }, get modalWatchId() { return app.modalWatchId; },
     get channelsUi() { return app.channelsUi; },
+    mainCovered: () => app.drawerOpen?.() === true || app.filePreview?.coversMain?.() === true,
   }));
   app.notificationEvents = createNotificationEvents({
     get state() { return app.state; }, completionNotifications: app.completionNotifications, inbox: () => app.notificationInbox,

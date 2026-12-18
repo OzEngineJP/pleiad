@@ -52,6 +52,8 @@ async page => {
     for (let i = 0; i < 40; i++) { const b = await botOf(name); if (b && pred(b)) return b; await page.waitForTimeout(100); }
     throw Error(`${label} （保存されなかった。直前に通った項目: ${results.at(-1) ?? '無し'}）`);
   };
+  // waitBot は別の WS で保存されたのを見るだけなので、画面がそのモードになる（bots.setMode の応答 → 描き直し）のを待ってから、モードで変わる見た目を見る
+  const waitMode = mode => page.waitForFunction(m => document.querySelector('#botModeChip')?.dataset.value === m, mode);
 
   // ---- 作る 3 段: 名前が空なら次へ進めない。名前 → 色 → 人格で作ると、その bot の DM に替わる
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -169,11 +171,13 @@ async page => {
   // ---- 全部自動（範囲 full）ではフォルダーを「すべてのフォルダー」で非活性。戻すと活性
   await pickChip('#botModeChip', 'mode:bypass');
   await waitBot('Owl2', b => b.mode === 'bypass', '承認モードを全部自動（bypass）にできる（bots.setMode）');
+  await waitMode('bypass');
   check(await page.locator('#botView .bp-fold.allf').isVisible() && await page.locator('#botAddFolder').isDisabled(), '全部自動では「すべてのフォルダー」を出し、足せない');
   check(await page.locator('#botView .folders-off').count() === 1, '限っていたフォルダーは薄く残す');
   await shot('03-all-folders');
   await pickChip('#botModeChip', 'mode:auto');
   await waitBot('Owl2', b => b.mode === 'auto', '承認モードを戻す');
+  await waitMode('auto');
   check(await page.locator('#botView .bp-fold.allf').count() === 0 && await page.locator('#botAddFolder').isEnabled(), '戻すとフォルダーを限れる');
 
   // ---- 記憶（bot ごとの層だけ）。直す・忘れる・元に戻す・出どころ
@@ -234,6 +238,7 @@ async page => {
   check(kit.mode === 'default', 'Antigravity の bot の承認モードは、作業場所に限るモードが無いので語彙の先頭の default（都度確認）');
   await pickChip('#botModeChip', 'mode:yolo');
   await waitBot('Kit', b => b.mode === 'yolo', 'Antigravity の全部自動（yolo）にする');
+  await waitMode('yolo');
   check(await page.locator('#botView .bp-fold.allf').isVisible() && await page.locator('#botAddFolder').isDisabled(), 'Antigravity の全部自動は「すべてのフォルダー」で非活性');
   await shot('06-antigravity');
 
@@ -243,9 +248,11 @@ async page => {
   await botPage(lynx.id);
   await pickChip('#botModeChip', 'mode:full');
   await waitBot('Lynx', b => b.mode === 'full', 'Codex の全部自動にする');
+  await waitMode('full');
   check(await page.locator('#botView .bp-fold.allf').count() === 0 && await page.locator('#botAddFolder').isEnabled(), 'Codex の全部自動はフォルダーを限れるので、活性のまま');
   await pickChip('#botModeChip', 'mode:yolo');
   await waitBot('Lynx', b => b.mode === 'yolo', 'Codex の Bypass にする');
+  await waitMode('yolo');
   check(await page.locator('#botView .bp-fold.allf').isVisible() && await page.locator('#botAddFolder').isDisabled(), 'Codex の Bypass は sandbox を外すので「すべてのフォルダー」で非活性');
   check(await page.locator('#botModeChip').evaluate(n => n.classList.contains('danger')), 'Bypass は入力欄と同じ ⚠ の印');
 

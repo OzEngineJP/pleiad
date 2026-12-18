@@ -23,6 +23,9 @@ import { stripMetaLeadingNotes } from '../../core/system-messages.mjs';
 
 const VERSION = process.env.FAKE_CLAUDE_VERSION || '2.1.288';
 const argv = process.argv.slice(2);
+// 専用フォルダ（CLAUDE_CONFIG_DIR）の末尾が FAKE_CLAUDE_AUTH_EXPIRED と一致する起動は、ログインが切れた CLI のふるまいをする:
+// 最初の発言を受けたら stderr にログイン切れの文を出して終了コード 1 で終わる（tests/unit/claude-auth-expired.mjs）
+const authExpiredDir = process.env.FAKE_CLAUDE_AUTH_EXPIRED || '';
 if (argv.includes('--version')) { process.stdout.write(`${VERSION} (Claude Code)\n`); process.exit(0); }
 if (argv[0] === 'auth' && argv[1] === 'login') {
   // ログイン（core/claude-login.mjs）は偽のログイン（fake-claude-login.mjs）で回す。標準入出力はそのまま渡す
@@ -401,6 +404,10 @@ function onLine(line) {
     return;
   }
   if (m.type === 'user') {
+    if (authExpiredDir && path.basename(process.env.CLAUDE_CONFIG_DIR || '') === authExpiredDir) {
+      process.stderr.write('Failed to authenticate: this login reached its time limit and cannot be renewed\n');
+      process.exit(1);
+    }
     const content = m.message?.content;
     const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map(c => c.text ?? '').join('') : '';
     if (m.shouldQuery === false) return;

@@ -10,6 +10,7 @@ import { attachTabDrag } from '../../tab-drag.mjs';
 import { captureFrameState, restoreFrameState } from '../../preview-tab-state.mjs';
 import { sanitizeTab } from '../../preview-tab-rule.mjs';
 import { pageRequestOf, framePoint } from '../../page-request.mjs';
+import { commentScopeFor, readScopes } from '../../preview-comment-scope.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { MenuAction, MenuSurface } from '../components/PlainMenu';
@@ -53,7 +54,7 @@ function postWindow(frame: HTMLIFrameElement, window: { max: boolean | null }) {
 const WINDOW_ACTIONS = new Set(['toPanel', 'max', 'close']);
 
 function readTheme() { try { return localStorage.getItem('pleiad-theme') ?? 'auto'; } catch { return 'auto'; } }
-type Env = { theme: string; comments: boolean };
+type Env = { theme: string; comments: boolean; commentScope?: string };
 function postEnv(frame: HTMLIFrameElement, env: Env) {
   try { frame.contentWindow?.postMessage({ type: 'pleiad:env', env }, new URL(frame.src).origin); } catch { /* 読み込み前 */ }
 }
@@ -118,6 +119,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   const live = useRef({ tabs: initial.current, activeId: initial.current.at(-1)?.id ?? null });
   /** 主の画面で今開いている会話（pleiad.preview で届く）。タブの会話が同じときだけコメントの道具を使える */
   const mainSession = useRef<string | null>(null);
+  /** 主の画面でコメントの束が見えている会話 → その束の scope（スレッド・子の会話も。届かない古い主の画面ではメインの会話だけ） */
+  const commentScopes = useRef<Record<string, string> | null>(null);
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   const loaded = useRef(new Set<string>());
   const pendingState = useRef(new Map<string, unknown>());
@@ -166,9 +169,12 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       if (color && symbolColor) bridge!.titleBar({ color, symbolColor });
     });
   }
-  const envOf = (tab: PreviewTab | undefined, theme: string): Env => ({
-    theme, comments: Boolean(tab?.sessionId && tab.sessionId === mainSession.current),
-  });
+  /** タブの会話のコメントの束の scope。束が見えていなければ null（コメントの道具を出さない。web/preview-comment-scope.mjs） */
+  const scopeOf = (tab: PreviewTab | undefined) => commentScopeFor(tab?.sessionId, mainSession.current, commentScopes.current);
+  const envOf = (tab: PreviewTab | undefined, theme: string): Env => {
+    const scope = scopeOf(tab);
+    return { theme, comments: Boolean(scope), ...(scope ? { commentScope: scope } : {}) };
+  };
   function postEnvAll(theme: string) {
     for (const [id, frame] of frames.current) postEnv(frame, envOf(live.current.tabs.find(x => x.id === id), theme));
   }
@@ -178,10 +184,11 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     paintBar();
     postEnvAll(mode);
   }
-  /** 主の画面の会話が替わった: タブごとにコメントの道具を出したり消したりする */
-  function applyMainSession(sessionId: string | null) {
-    if (sessionId === mainSession.current) return;
+  /** 主の画面の会話・束の見えている会話が替わった: タブごとにコメントの道具を出したり消したりする */
+  function applyMainSession(sessionId: string | null, scopes: Record<string, string> | null) {
+    if (sessionId === mainSession.current && JSON.stringify(scopes) === JSON.stringify(commentScopes.current)) return;
     mainSession.current = sessionId;
+    commentScopes.current = scopes;
     postEnvAll(readTheme());
   }
 
@@ -310,6 +317,10 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       ...(message.ok === true ? { result: message.result ?? null } : { error: String(message.error ?? 'unavailable').slice(0, 200) }) }, location.origin);
   }
 
+  // view のタブ（つなぎ先の画面から開いたもの）は main の WebContentsView で、この画面の上に重なる。メニューを出している間は main に隠してもらう
+  const menuOpen = menu != null;
+  useEffect(() => { if (desktop) bridge!.overlay?.(menuOpen); }, [menuOpen]);
+
   // ---- 一度だけつなぐもの ----
   useEffect(() => {
     host.closest(':root')?.classList.toggle('desktop', desktop);
@@ -318,7 +329,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     const onStorage = (e: StorageEvent) => { if (e.key === 'pleiad-theme') applyTheme(readTheme()); };
     const onChannel = (e: MessageEvent) => {
       if (e.data?.type === 'env' && e.data.env?.theme) applyTheme(e.data.env.theme);
-      else if (e.data?.type === 'session') applyMainSession(typeof e.data.sessionId === 'string' ? e.data.sessionId : null);
+      else if (e.data?.type === 'session') applyMainSession(typeof e.data.sessionId === 'string' ? e.data.sessionId : null, readScopes(e.data.scopes));
     };
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const onScheme = () => { if (readTheme() === 'auto') applyTheme('auto'); };
@@ -343,7 +354,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       const type = event.data?.type;
       if (found && tab && type === 'pleiad:env-wanted') {
         postEnv(found[1], envOf(tab, readTheme()));
-        if (mainSession.current == null) channel?.postMessage({ type: 'session-wanted' });
+        // 主の画面の会話が分からない・このタブの会話の束が分からない（スレッド・子の会話から開いた直後）ときは、主の画面に聞き直す
+        if (mainSession.current == null || (tab.sessionId && !scopeOf(tab))) channel?.postMessage({ type: 'session-wanted' });
         return;
       }
       if (found && tab && type === 'pleiad:preview-window-hello') { postWindow(found[1], { max: maxRef.current }); return; }

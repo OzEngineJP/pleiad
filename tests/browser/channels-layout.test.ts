@@ -6,7 +6,7 @@ import { openMain, startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 
 let rig: Awaited<ReturnType<typeof startRig>>;
 let mouse: Page, touch: Page, socket: WebSocketRoute;
-let feed: string, thread: string, dm: string, sessionId: string;
+let feed: string, thread: string, dm: string, sysThread: string, sessionId: string;
 let root: string, reply: string, channelId: string, threadId: string;
 const wide = 2048;
 const viewport = (width: number) => ({ width, height: 900 });
@@ -47,13 +47,18 @@ beforeAll(async () => {
   const channel = rig.url + '#pleiad/channels/channel/';
   feed = channel + channelId;
   thread = feed + '/' + threadId;
-  // 流れには文脈メーターと作業ボタンは出ない。使用量と上限のシステム行は DM で測る。
+  // 流れには文脈メーターと作業ボタンは出ない。使用量は DM で測る。
+  // 上限で断られたターンはシステム行ではなく、失敗の投稿で終わる。
   const bot = await invoke('bots.create', { name: 'Fox', backend: 'fake' });
   dm = channel + bot.dmChannelId;
   await invoke('channels.post', { channelId: bot.dmChannelId, text: 'limit ' + (Date.now() + 600_000) });
-  // 同じ接続先で次の会話が成功すると上限の記録が消える。先に DM の上限通知が保存されるのを待つ。
   await waitUntil(async () => (await invoke('channels.read', { channelId: bot.dmChannelId })).posts.some(
-    p => p.author.kind === 'system'), 'DM limit notice');
+    p => p.author.kind === 'bot' && p.state === 'failed' && String(p.text ?? '').includes('上限で断られました')), 'DM limit failure');
+  // システム行は、止めたスレッドの「中断しました」で測る。流れの読み込み量を変えないよう、別のチャンネルに置く。
+  const stoppedChannel = await invoke('channels.create', { name: 'Stopped', members: [owl.id] });
+  const stopped = await invoke('channels.post', { channelId: stoppedChannel.id, text: '止めたスレッド' });
+  await invoke('channels.stopThread', { channelId: stoppedChannel.id, threadId: stopped.id });
+  sysThread = channel + stoppedChannel.id + '/' + stopped.id;
 
   mouse = rig.page;
   touch = await rig.browser.newPage({ viewport: viewport(390), hasTouch: true, locale: 'ja-JP' });
@@ -87,7 +92,7 @@ afterAll(async () => {
 async function show(page: Page, url: string, width: number, threadReply = reply) {
   await page.setViewportSize(viewport(width));
   await page.goto(url);
-  const ready = url === thread ? threadReply : url === dm ? '#chFeed .post.sys' : root;
+  const ready = url === thread ? threadReply : url === sysThread ? '#chThread .th-sys' : url === dm ? '#chFeed .post.mine' : root;
   await page.locator(ready).waitFor();
   await page.locator('#chDeck:not(.moving)').waitFor();
 }
@@ -133,16 +138,18 @@ for (const width of [360, 1280]) {
 
 test('狭い画面で本文の文字と行間を広げ、システム行は小さく保つ', async () => {
   await show(mouse, dm, 1280);
-  const font = (selector: string) => mouse.locator('#chFeed ' + selector + ' .post-body').first().evaluate(node => {
+  const font = (scope: string, selector: string) => mouse.locator(scope + ' ' + selector + ' .post-body').first().evaluate(node => {
     const style = getComputedStyle(node);
     return { size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight) };
   });
-  const normal = await font('.mine');
+  const normal = await font('#chFeed', '.mine');
   await mouse.setViewportSize(viewport(360));
-  const narrow = await font('.mine');
+  const narrow = await font('#chFeed', '.mine');
   expect(narrow.size).toBeGreaterThan(normal.size);
   expect(narrow.line / narrow.size).toBeGreaterThan(normal.line / normal.size);
-  expect((await font('.sys')).size).toBeLessThan(narrow.size);
+  await show(mouse, sysThread, 360);
+  const sys = await mouse.locator('#chThread .th-sys').first().evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+  expect(sys).toBeLessThan(narrow.size);
 }, 15_000);
 
 test('先頭の投稿の操作帯は欠けず、返信の帯は上にはみ出した部分も押せる', async () => {

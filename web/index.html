@@ -49,6 +49,8 @@
 <script>
 {
   const root = document.documentElement, desk = window.pleiadDesktop ?? window.plyDesktop;
+  const osPlatform = String(navigator.userAgentData?.platform ?? navigator.platform ?? '');
+  if (/windows/i.test(osPlatform) || /^win/i.test(osPlatform) || /windows nt|win64|win32/i.test(String(navigator.userAgent ?? ''))) root.dataset.os = 'windows';
   const known = (value) => value === 'ja' || value === 'en';
   const plus = Boolean(document.querySelector('meta[name="pleiad-plus-startup"]'));
   const remote = window.pleiadRemote ?? window.plyRemote;

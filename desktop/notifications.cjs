@@ -14,13 +14,14 @@ function windowInFront(window, foreground = null) {
 
 /** isInFront() は Pleiad の窓が前面で見えているか（端末の追加の承認待ちは、承認の窓が目の前に出ているので通知しない） */
 function createDesktopNotifications({ Notification, getWindow, icon, isInFront = () => false }) {
-  const seen = new Map(), seenReplies = new Set(), live = new Set();
+  const seen = new Map(), seenReplies = new Set(), live = new Set(), liveByCollapse = new Map();
   return notice => {
     // 種類: 完了（kind なし）・返事待ち（reply）・失敗（failed。完了と同じく completedAt で重複を抑える）・
     // 端末の追加の承認待ち（device。noticeId で重複を抑え、sessionId には押したときに開く 設定 の行き先 settings:remote が入る）
     const reply = notice?.kind === 'reply' || notice?.kind === 'device';
     if (!notice || typeof notice.sessionId !== 'string' || !notice.sessionId || notice.sessionId.length > 500
-        || typeof notice.body !== 'string' || (notice.kind && !reply && notice.kind !== 'failed')
+        || typeof notice.body !== 'string' || (notice.collapse !== undefined && (typeof notice.collapse !== 'string' || !notice.collapse || notice.collapse.length > 500))
+        || (notice.kind && !reply && notice.kind !== 'failed')
         || (notice.kind === 'device' && notice.sessionId !== 'settings:remote')
         || (reply ? typeof notice.noticeId !== 'string' || !notice.noticeId || notice.noticeId.length > 500
           : !Number.isFinite(notice.completedAt))) return false;
@@ -30,6 +31,8 @@ function createDesktopNotifications({ Notification, getWindow, icon, isInFront =
       const title = typeof notice.title === 'string' && notice.title.trim() ? notice.title.slice(0, 200)
         : notice.kind === 'device' ? t('notifications.deviceWaiting') : reply ? t('notifications.waitingReply')
           : notice.kind === 'failed' ? t('notifications.failed') : t('notifications.completed');
+      const previous = notice.collapse ? liveByCollapse.get(notice.collapse) : null;
+      if (previous) previous.close();
       const notification = new Notification({ title, body: notice.body.slice(0, 200), icon });
       notification.on('click', () => {
         const window = getWindow();
@@ -40,10 +43,11 @@ function createDesktopNotifications({ Notification, getWindow, icon, isInFront =
         const hostId = typeof notice.hostId === 'string' && notice.hostId && notice.hostId.length <= 200 ? notice.hostId : null;
         window.webContents.send('pleiad:notification-click', ...(hostId ? [notice.sessionId, hostId] : [notice.sessionId]));
       });
-      const release = () => live.delete(notification);
+      const release = () => { live.delete(notification); if (notice.collapse && liveByCollapse.get(notice.collapse) === notification) liveByCollapse.delete(notice.collapse); };
       notification.on('close', release);
       notification.on('failed', release);
       live.add(notification);
+      if (notice.collapse) liveByCollapse.set(notice.collapse, notification);
       notification.show();
       if (reply) seenReplies.add(notice.noticeId);
       else seen.set(notice.sessionId, notice.completedAt);

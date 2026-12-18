@@ -90,7 +90,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay, sourceHost)) return;
-  if (app.notificationEvents.inboxChanged(ev)) return;
+  if (app.notificationEvents.inboxChanged(ev, replay)) return;
   if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev, sourceHost); return; }
   if (ev.type?.startsWith('shell.')) return app.chatShell.receiveShell(ev);
   if (app.notificationEvents.completion(ev, replay)) return;

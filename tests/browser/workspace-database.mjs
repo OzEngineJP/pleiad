@@ -1197,7 +1197,8 @@ try {
     assert.equal(await gridPage.locator('.workspace-db-detail').count(), 0);
     await target.fill('ヘルプを更新');
     await target.press('Enter');
-    await gridPage.waitForFunction(() => document.querySelector('tbody .workspace-db-title-cell input')?.value === 'ヘルプを更新');
+    // 欄の value は打った時点で「ヘルプを更新」になっているので、それでは保存を待てない。保存して読み直した行の「開く」の名前で待つ
+    await row(gridPage, 'ヘルプを更新').first().waitFor();
     const firstTitle = gridPage.locator('tbody .workspace-db-title-cell input').first();
     await firstTitle.fill(first);
     await firstTitle.press('Enter');

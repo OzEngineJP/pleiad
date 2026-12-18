@@ -1,11 +1,11 @@
 // OpenCode の上限と再試行の待ちの部品: session.status の retry の読み方（retryOf）・エラーの解除時刻（errorOf）・
-// 出来事の写し替え（retrying / running・待っても通らない上限）・振り分けで上限に当たっている委譲先を外して戻す（checkCandidate・route の blocked）
+// 出来事の写し替え（retrying / running・待っても通らない上限）・振り分けで上限に当たっている委譲先を後回しにして戻す（checkCandidate・route の blocked）
 import { createTurnMapper, retryOf, errorOf } from '../../core/backends/opencode-normalize.mjs';
 import { checkBackendEvent } from '../../core/backends/contract.mjs';
 import { normalizeSettings, checkCandidate, route, candidateStates, DEFAULT_JUDGE } from '../../core/delegation-routing.mjs';
 
 export const name = 'opencode-retry';
-export const title = 'OpenCode の上限と再試行の待ち: retry の読み方・解除時刻・写し替え・振り分けで外して戻す';
+export const title = 'OpenCode の上限と再試行の待ち: retry の読み方・解除時刻・写し替え・振り分けで後回しにして戻す';
 
 const NOW = Date.parse('2026-10-18T11:00:00Z');
 
@@ -54,7 +54,7 @@ export default async function (t) {
   t.ok('写し替え: 出したイベントはどれも契約どおり', out.every(e => checkBackendEvent(e) === null), out.map(e => checkBackendEvent(e)).filter(Boolean).join(' / '));
   t.ok('契約: turnResult limited は resetsAt（数）を持てる', checkBackendEvent({ type: 'turnResult', outcome: 'limited', resetsAt: NOW }) === null);
 
-  // ---- 振り分け: 上限に当たっている委譲先を外し、戻れば選び直す
+  // ---- 振り分け: 上限に当たっている委譲先を後回しにし、戻れば選び直す
   const settings = normalizeSettings({ tiers: { t1: ['opencode:big-pickle', 'claude:haiku'], t2: ['opencode:big-pickle', 'claude:haiku'], t3: ['opencode:big-pickle', 'claude:haiku'], t4: ['opencode:big-pickle', 'claude:haiku'] } });
   const usage = {
     opencode: { available: true, checkedAt: NOW - 60_000, windows: [], models: { 'big-pickle': true } },
@@ -68,7 +68,7 @@ export default async function (t) {
   t.ok('振り分け: 塞がっていなければ使える', checkOpen.ok === true, JSON.stringify(checkOpen));
   slots.set('opencode:big-pickle:', { reason: 'retry_waiting', until });
   const held = checkCandidate('opencode:big-pickle', { usage, settings, now: NOW, blocked });
-  t.ok('振り分け: 再試行を待っている委譲先は外す（理由と戻る見込み）', held.ok === false && held.reason === 'retry_waiting' && held.until === until, JSON.stringify(held));
+  t.ok('振り分け: 再試行を待っている委譲先は後回しにする（理由と戻る見込みは付けたまま送れる）', held.ok === true && held.deferred === true && held.held === true && held.reason === 'retry_waiting' && held.until === until, JSON.stringify(held));
   const judged = { judge: DEFAULT_JUDGE, signals: null, probabilities: null, fallback: null };
   const routed = route({ kind: 'implement', judged, settings, usage, now: NOW, blocked });
   const skip = routed.routing.skipped.find(s => s.candidate === 'opencode:big-pickle');
@@ -77,11 +77,11 @@ export default async function (t) {
   slots.set('opencode:big-pickle:', { reason: 'recently_limited' });
   const states = candidateStates({ settings, usage, now: NOW, blocked });
   const state = states.find(s => s.candidate === 'opencode:big-pickle');
-  t.ok('振り分け: 設定画面の候補の状態にも理由が出る（時刻が分からなければ until は無い）', state?.usable === false && state.reason === 'recently_limited' && !('until' in state), JSON.stringify(state));
+  t.ok('振り分け: 設定画面の候補の状態にも理由が出る（時刻が分からなければ until は無い）', state?.usable === true && state?.deferred === true && state.reason === 'recently_limited' && !('until' in state), JSON.stringify(state));
   slots.set('claude:haiku:', { reason: 'recently_limited', until });
   const claudeHeld = checkCandidate('claude:haiku', { usage, settings, now: NOW, blocked });
-  t.ok('振り分け: アカウントを持つ委譲先は、その候補のアカウントが塞がっていれば理由と戻る見込みを付けて外す（候補はアカウント 1 つの単位）',
-    claudeHeld.ok === false && claudeHeld.reason === 'recently_limited' && claudeHeld.account === '' && claudeHeld.until === until, JSON.stringify(claudeHeld));
+  t.ok('振り分け: アカウントを持つ委譲先は、その候補のアカウントが塞がっていれば理由と戻る見込みを付けて後回しにする（候補はアカウント 1 つの単位）',
+    claudeHeld.ok === true && claudeHeld.deferred === true && claudeHeld.held === true && claudeHeld.reason === 'recently_limited' && claudeHeld.account === '' && claudeHeld.until === until, JSON.stringify(claudeHeld));
   slots.clear();
   const back = route({ kind: 'implement', judged, settings, usage, now: NOW, blocked });
   t.ok('振り分け: 塞がりが解ければ元の候補を選び直す', back.ok && back.routing.target.backend === 'opencode' && !back.routing.skipped.some(s => s.reason === 'retry_waiting' || s.reason === 'recently_limited'), JSON.stringify(back.routing.target));

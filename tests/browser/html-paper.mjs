@@ -1,0 +1,192 @@
+// 共通のプレビューの HTML を 1 枚の紙として描く（web/ui/preview/html-paper.ts）を、本物のブラウザーと隔離の origin で確かめる。
+//   - 可視化（束・embed=preview）の枠は中身の高さまで伸び、中でスクロールしない（スクロールはプレビューの面が持つ）
+//   - 書いた四角は、面を動かしても（四角の道具のホイール・選択の道具で枠の上のホイール）中身と一緒に動く
+//   - 選択の道具で枠の上の Ctrl+ホイールは、紙ごと拡大する
+//   - 書き込みのある紙は、面が狭くなっても書いたときの幅で組み、縮めて全体を表示する
+//   - 窓に合わせて伸びる作り（100vh）は、伸ばし続けず面の大きさの紙に落とす
+// 実行: node tests/browser/html-paper.mjs（先に npm run build:web）。SHOTS=<フォルダー> を付けると画面を撮る
+import '../lib/source-read-guard.cjs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { startServer } from '../lib/server.mjs';
+import { createIsolatedRoutes } from '../../core/isolated-routes.mjs';
+import { startIsolatedServer } from '../../core/isolated-server.mjs';
+import { createHtmlKeys } from '../../core/html-keys.mjs';
+import { collectBundle } from '../../core/viz-bundle.mjs';
+import { storeOriginal } from '../../core/present-file.mjs';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
+const SHOTS = process.env.SHOTS || '';
+
+let failures = 0;
+const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
+
+const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-html-paper-'));
+const dataDir = path.join(scratch, 'data');
+const work = path.join(scratch, 'work');
+await fs.mkdir(work, { recursive: true });
+await fs.mkdir(dataDir);
+
+const section = (color, label) => `<section style="height:800px;background:${color};margin:0;padding:24px;box-sizing:border-box"><h2>${label}</h2></section>`;
+const tallHtml = `<!doctype html><html><head><meta charset="utf-8"><title>売上</title></head><body style="margin:0">${section('#dde4ff', '1. 概要')}${section('#ffe7d6', '2. 地域別')}${section('#dff5e3', '3. 来期')}</body></html>`;
+const screenHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}section{min-height:100vh;box-sizing:border-box;padding:24px}</style></head><body><section style="background:#eef">一</section><section style="background:#fee">二</section></body></html>`;
+
+let main, isolated, browser;
+try {
+  const bundles = {};
+  for (const [name, html] of [['report.html', tallHtml], ['screen.html', screenHtml]]) {
+    const entry = path.join(work, name);
+    await fs.writeFile(entry, html);
+    bundles[name] = await collectBundle(entry, { dataDir }, { dataDir, stored: await storeOriginal(dataDir, entry, { utf8: true }) });
+  }
+  const routes = createIsolatedRoutes({ dataDir, store: { getPrefs: async () => ({}) }, htmlKeys: createHtmlKeys(), fileAccessFor: () => ({ dataDir }), sweepDelayMs: null });
+  isolated = await startIsolatedServer({ routes });
+  // 束ねた React の CSS（preview.css など）は、メインの画面と同じ web/generated/styles.links が指す
+  const styles = await fs.readFile(new URL('../../web/generated/styles.links', import.meta.url), 'utf8');
+  const fixture = theme => `<!doctype html><html lang="ja" data-theme="${theme}"><meta charset="utf-8">
+<script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs","@tanstack/query-core":"/generated/query.mjs"}}</script>
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/controls/base.css"><link rel="stylesheet" href="/style.css">${styles}
+<body style="margin:0;background:var(--surface-paper)">
+<script type="module">
+import { createImageLightbox } from '/generated/react.mjs';
+import { configureIsolatedOrigin } from '/visualize-frame.mjs';
+configureIsolatedOrigin({ port: ${isolated.port} });
+const show = createImageLightbox();
+window.open1 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['report.html'].hash)}, entry: 'report.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.open2 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['screen.html'].hash)}, entry: 'screen.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.ready = true;
+</script>`;
+  main = await startServer({ dataDir: path.join(scratch, 'main') });
+  browser = await chromium.launch({ headless: true, ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}) });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  const origin = `http://127.0.0.1:${main.port}`;
+  await page.request.get(`${origin}/?token=${main.token}`);
+  const load = async theme => {
+    await page.goto(`${origin}/tokens.css`);
+    await page.setContent(fixture(theme));
+    await page.waitForFunction(() => window.ready, null, { timeout: 15000 });
+  };
+  await load('light');
+
+  // ---- 1. 中身の高さの紙
+  await page.evaluate(() => window.open1('report-a'));
+  const frame = page.locator('.pv-modal iframe.visualize-frame');
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 })
+    .catch(async error => {
+      const shown = await page.evaluate(() => { const node = document.querySelector('.pv-modal iframe'); return node ? { src: node.getAttribute('src'), srcdoc: !!node.getAttribute('srcdoc'), style: node.getAttribute('style'), cls: node.className } : document.body.innerHTML.slice(0, 600); });
+      throw new Error(`${error.message} ${JSON.stringify(shown)} ${errors.join(' / ')}`);
+    });
+  await page.waitForTimeout(300);
+  const inner = await (await (await frame.elementHandle()).contentFrame()).evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight, clientHeight: document.documentElement.clientHeight }));
+  const outer = await page.evaluate(() => {
+    const node = document.querySelector('.pv-modal iframe.visualize-frame');
+    return { height: node.offsetHeight, stage: document.querySelector('.pv-modal .pv-stage').clientHeight };
+  });
+  ok('可視化の枠は中身の高さ（2,400px）まで伸びる（面より高い・上限 900 をかけない）', outer.height >= 2400 && outer.height > outer.stage, JSON.stringify(outer));
+  ok('枠の中はスクロールしない（中身が枠に収まる）', inner.scrollHeight <= inner.clientHeight + 1, JSON.stringify(inner));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-1280-light.png') });
+
+  // ---- 2. 四角を書いて、面を動かしても中身と一緒に動く
+  const stage = page.locator('.pv-modal .pv-stage');
+  await stage.evaluate(node => node.focus());
+  await page.keyboard.press('r');
+  const box = await stage.boundingBox();
+  const from = { x: box.x + box.width / 2 - 80, y: box.y + 140 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 160, from.y + 70, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForSelector('.pv-modal .pv-ink rect.over');
+  const where = () => page.evaluate(() => {
+    const rect = document.querySelector('.pv-modal .pv-ink rect.over').getBoundingClientRect();
+    const paper = document.querySelector('.pv-modal iframe.visualize-frame').getBoundingClientRect();
+    return { rectTop: rect.top, rectLeft: rect.left, paperTop: paper.top, paperLeft: paper.left, width: paper.width };
+  });
+  const before = await where();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 600);
+  await page.waitForTimeout(300);
+  const wheeled = await where();
+  ok('四角の道具でホイールすると、紙が上へ動く', wheeled.paperTop < before.paperTop - 300, JSON.stringify({ before, wheeled }));
+  ok('書いた四角は紙と一緒に動く（紙からの位置が変わらない）',
+    Math.abs((wheeled.rectTop - wheeled.paperTop) - (before.rectTop - before.paperTop)) < 1.5, JSON.stringify({ before, wheeled }));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-1280-scrolled.png') });
+
+  // 選択の道具: 枠の上のホイールは橋が面へ渡す（枠の中でスクロールしない）
+  await stage.evaluate(node => node.focus());
+  await page.keyboard.press('v');
+  const paperBox = await frame.boundingBox();
+  await page.mouse.move(paperBox.x + paperBox.width / 2, Math.max(box.y + 40, paperBox.y + 40));
+  await page.mouse.wheel(0, 400);
+  await page.waitForTimeout(400);
+  const selected = await where();
+  ok('選択の道具で枠の上をホイールしても、紙ごと動く（橋がホイールを面へ渡す）', selected.paperTop < wheeled.paperTop - 200, JSON.stringify({ wheeled, selected }));
+  ok('紙ごと動いても四角は中身に付いたまま', Math.abs((selected.rectTop - selected.paperTop) - (before.rectTop - before.paperTop)) < 1.5, JSON.stringify({ before, selected }));
+  const scrolledInside = await (await (await frame.elementHandle()).contentFrame()).evaluate(() => scrollY);
+  ok('枠の中はスクロールしていない', scrolledInside === 0, String(scrolledInside));
+
+  // Ctrl+ホイールは紙ごと拡大（枠の中のページの拡大にしない）
+  const zoomBefore = await page.evaluate(() => getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z'));
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -200);
+  await page.keyboard.up('Control');
+  await page.waitForTimeout(300);
+  const zoomAfter = await page.evaluate(() => getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z'));
+  ok('選択の道具で枠の上の Ctrl+ホイールは、紙ごと拡大する', Number(zoomAfter) > Number(zoomBefore), `${zoomBefore} → ${zoomAfter}`);
+
+  // ---- 3. 書き込みのある紙は、面が狭くなっても書いたときの幅で組み、縮めて全体を表示する
+  const wide = await page.evaluate(() => document.querySelector('.pv-modal iframe.visualize-frame').offsetWidth);
+  await page.setViewportSize({ width: 760, height: 800 });
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Shift+Digit1');
+  await page.waitForTimeout(600);
+  const narrow = await page.evaluate(() => {
+    const node = document.querySelector('.pv-modal iframe.visualize-frame');
+    const world = document.querySelector('.pv-modal .pv-world');
+    return { width: node.offsetWidth, z: Number(getComputedStyle(world).getPropertyValue('--z')), stage: document.querySelector('.pv-modal .pv-stage').clientWidth };
+  });
+  ok('狭い面でも、書いたときの幅で組む', Math.abs(narrow.width - wide) <= 1, JSON.stringify({ wide, narrow }));
+  ok('全体を表示は、書いたときの幅を面に合わせて縮める', narrow.z < 1 && narrow.width * narrow.z <= narrow.stage, JSON.stringify(narrow));
+  if (SHOTS) {
+    await page.screenshot({ path: path.join(SHOTS, 'html-paper-760-kept-width.png') });
+    await page.setViewportSize({ width: 360, height: 760 });
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Shift+Digit1');
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: path.join(SHOTS, 'html-paper-360-kept-width.png') });
+  }
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // ---- 4. 窓に合わせて伸びる作り（100vh）は面の大きさの紙
+  await load('dark');
+  await page.evaluate(() => window.open2('screen-a'));
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'screen', null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const screen = await page.evaluate(() => {
+    const node = document.querySelector('.pv-modal iframe.visualize-frame');
+    return { height: node.offsetHeight, stage: document.querySelector('.pv-modal .pv-stage').clientHeight, inline: node.style.height };
+  });
+  ok('100vh の作りは伸ばし続けず、面の大きさの紙になる', screen.inline === '' && screen.height <= screen.stage && screen.height > 100, JSON.stringify(screen));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-1280-dark-screen.png') });
+  ok('ページのエラーが出ない', errors.length === 0, errors.join(' / '));
+} catch (error) {
+  failures++;
+  console.error(error);
+} finally {
+  await browser?.close();
+  await isolated?.close?.();
+  await main?.stop();
+  await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+}
+console.log(failures ? `NG ${failures}` : 'OK');
+process.exit(failures ? 1 : 0);

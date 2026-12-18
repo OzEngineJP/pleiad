@@ -858,6 +858,8 @@ export function notificationTable(db) {
     },
     get(id) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE id = ?`).get(id); return r ? notificationRow(r) : null; },
     byDedupeKey(key) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE dedupe_key = ?`).get(key); return r ? notificationRow(r) : null; },
+    /** dedupe_key が prefix で始まる行（古い順）。接続先のログイン切れの行を探すのに使う */
+    byKeyPrefix(prefix) { return prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE substr(dedupe_key, 1, length(?)) = ? ORDER BY seq`).all(prefix, prefix).map(notificationRow); },
     /** { total, unread, waiting }。waiting は既読かどうかに関係なく、まだ決着していないあなた待ち */
     counts(recipientUid = null) {
       const to = recipientClause(recipientUid);
@@ -935,11 +937,26 @@ export function notificationTable(db) {
     updateData(dedupeKey, data) {
       return Number(prepared(db, 'UPDATE notifications SET data = ? WHERE dedupe_key = ?').run(jsonOf(data), dedupeKey).changes) > 0;
     },
-    /** 未解決の待ちは残し、ほかの行の cutoff より前と max 件を超えた分を捨てる（既読を先に、古い順）。捨てた件数を返す */
+    /** 同じスレッドの未読の返信（data.reply のある完了）の行。新しいものが先 */
+    unreadReplies(channelId, threadId) {
+      return prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE kind = 'done' AND channel_id = ? AND read_at IS NULL
+        AND json_extract(data, '$.reply') = 1 AND (json_extract(data, '$.threadId') = ? OR (json_extract(data, '$.threadId') IS NULL AND ? IS NULL)) ORDER BY seq DESC`).all(channelId, threadId, threadId).map(notificationRow);
+    },
+    /** 返信の行を新しい出来事の中身へ書き替え、並びの先頭へ移す（id は保つ）。変えたら true */
+    refresh(id, { dedupeKey, at, sessionId, channelId, readAt, data }) {
+      return transaction(db, () => {
+        const seq = Number(prepared(db, 'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM notifications').get().seq);
+        return Number(prepared(db, `UPDATE notifications SET seq = ?, dedupe_key = ?, at = ?, session_id = ?, channel_id = ?, read_at = ?, data = ? WHERE id = ?`)
+          .run(seq, dedupeKey, at, sessionId, channelId, readAt, jsonOf(data), id).changes) > 0;
+      });
+    },
+    /** id の行を消す。消した件数を返す */
+    removeId(id) { return Number(prepared(db, 'DELETE FROM notifications WHERE id = ?').run(id).changes); },
+    /** 未解決の待ちは残し、ほかの行の cutoff より前と max 件を超えた分を捨てる（古い順）。捨てた件数を返す */
     prune(cutoff, max) {
       let n = Number(prepared(db, "DELETE FROM notifications WHERE at < ? AND NOT (kind = 'wait' AND resolved_at IS NULL)").run(cutoff).changes);
       const excess = Number(prepared(db, "SELECT COUNT(*) AS n FROM notifications WHERE NOT (kind = 'wait' AND resolved_at IS NULL)").get().n) - max;
-      if (excess > 0) n += Number(prepared(db, "DELETE FROM notifications WHERE seq IN (SELECT seq FROM notifications WHERE NOT (kind = 'wait' AND resolved_at IS NULL) ORDER BY (read_at IS NULL) ASC, at ASC, seq ASC LIMIT ?)").run(excess).changes);
+      if (excess > 0) n += Number(prepared(db, "DELETE FROM notifications WHERE seq IN (SELECT seq FROM notifications WHERE NOT (kind = 'wait' AND resolved_at IS NULL) ORDER BY at ASC, seq ASC LIMIT ?)").run(excess).changes);
       return n;
     },
     transaction: (fn) => transaction(db, fn),

@@ -6,6 +6,7 @@
 //     子 -> サーバー   !welcome {v, phase, gen, port, path, upgradeAt, firstId, sessions, carry}   !opened {gen}   !fail {status, code, gen}   !closed {code, gen}
 //   gen はサーバーが !open ごとに増やす接続の世代。opened・fail・closed はそれが指す接続の世代を載せて戻り、サーバーは今の接続のものだけを受ける。
 //   fail・closed は子の側で終わったとき（Chrome が断った・切った）だけ。サーバーが !close で閉じた接続には答えない
+//   url が文字列でない !open は接続を触らず fail で断る。行は読んだ順に処理されるので、サーバーは終わる前の書き切りにも使う。
 //   つなぎ手は 1 つ。新しいつなぎ手が古いほうを切る。始めの挨拶（!hello）の secret が違えば切る。
 import os from 'node:os';
 import path from 'node:path';

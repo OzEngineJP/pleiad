@@ -44,6 +44,90 @@
   !endif
 !endif
 
+; --- 本体の exe が残らない更新（Issue #1468）: 展開の直後に本体を確かめ、無ければ 1 回だけ展開し直す ---
+; electron-builder は customFiles_x64 / customFiles_arm64 を extractEmbeddedAppPackage の展開直後に呼ぶ。
+; ここは registryAddInstallInfo・addStartMenuLink・addDesktopLink・StartApp より前なので、失敗なら「インストール済み」の登録・ショートカット・起動へ進まない。
+; x64・arm64 の両方の分岐に同じ確認がコンパイル時に並ぶので、確認本体は Function に置く（Section の中にラベルを 2 回出さない）。
+; 再展開は CopyFiles の仲介をせず、extractUsing7za が最後の手段として使う形（Nsis7z::Extract でインストール先へ直接展開）で 1 回だけ行う。
+; exe が無いのでその exe がロックされていることはなく、結果は直後に確かめる。問い合わせの窓と再試行の輪は要らない。
+!define PLEIAD_MISSING_EXE_MESSAGE "Could not install ${PRODUCT_NAME} because the application executable is missing: $appExe. The installation was stopped before shortcuts and the installed-entry registration were created. Please run this installer again. If it still fails, restart the PC and run this installer again. Your data was not touched."
+!macro pleiadInstallerVerificationFunctions
+  Var pleiadRetryPackageFile
+
+  ; 本体の exe だけを確かめる。ほかのファイルまで広げない（壊れ方の分からないものを特別扱いしない）。
+  ; PLEIAD_TEST_DROP_APP_EXECUTABLE* は試験のビルドだけが定義する印。製品のビルドでは定義しない。
+  Function pleiadVerifyAppExecutable
+    !ifdef PLEIAD_TEST_DROP_APP_EXECUTABLE
+      ${if} ${FileExists} "$appExe"
+        DetailPrint "test only: removing the extracted application executable before verification: $appExe"
+        ClearErrors
+        Delete "$appExe"
+        ${if} ${FileExists} "$appExe"
+          DetailPrint "test only: could not remove the extracted application executable before verification: $appExe"
+          SetErrorLevel 5
+          Quit
+        ${endIf}
+        ClearErrors
+      ${endIf}
+    !endif
+
+    ${ifNot} ${FileExists} "$appExe"
+      DetailPrint "The application executable is missing after extracting the application files: $appExe"
+      ${if} ${FileExists} "$pleiadRetryPackageFile"
+        DetailPrint "Extracting the application package again from $pleiadRetryPackageFile"
+        SetOutPath $INSTDIR
+        Nsis7z::Extract "$pleiadRetryPackageFile"
+      ${else}
+        DetailPrint "The embedded application package is missing: $pleiadRetryPackageFile"
+      ${endIf}
+    ${endIf}
+
+    !ifdef PLEIAD_TEST_DROP_APP_EXECUTABLE_AFTER_RETRY
+      ${if} ${FileExists} "$appExe"
+        DetailPrint "test only: removing the application executable after retrying extraction: $appExe"
+        ClearErrors
+        Delete "$appExe"
+        ${if} ${FileExists} "$appExe"
+          DetailPrint "test only: could not remove the application executable after retrying extraction: $appExe"
+          SetErrorLevel 5
+          Quit
+        ${endIf}
+        ClearErrors
+      ${endIf}
+    !endif
+
+    ${ifNot} ${FileExists} "$appExe"
+      DetailPrint "The application executable is still missing after retrying extraction: $appExe"
+      ; 黙って入れる（/S）ときも窓を出す（/SD を付けない）。試験のビルドだけ /SD IDOK
+      !ifdef PLEIAD_TEST_SILENT_DIALOG
+        MessageBox MB_OK|MB_ICONSTOP "${PLEIAD_MISSING_EXE_MESSAGE}" /SD IDOK
+      !else
+        MessageBox MB_OK|MB_ICONSTOP "${PLEIAD_MISSING_EXE_MESSAGE}"
+      !endif
+      SetErrorLevel 4
+      Quit
+    ${endIf}
+  FunctionEnd
+!macroend
+
+; customHeader は installer.nsi で appExe の変数ができた後・install Section の前に展開される。
+; BUILD_UNINSTALLER 側には入れない（appExe が無く、確認も install Section でだけ要る）。
+!macro customHeader
+  !ifndef BUILD_UNINSTALLER
+    !insertmacro pleiadInstallerVerificationFunctions
+  !endif
+!macroend
+
+!macro customFiles_x64
+  StrCpy $pleiadRetryPackageFile "$PLUGINSDIR\app-64.${COMPRESSION_METHOD}"
+  Call pleiadVerifyAppExecutable
+!macroend
+
+!macro customFiles_arm64
+  StrCpy $pleiadRetryPackageFile "$PLUGINSDIR\app-arm64.${COMPRESSION_METHOD}"
+  Call pleiadVerifyAppExecutable
+!macroend
+
 ; 片付けの 1 回分（ROOT は HKCU か HKLM のリテラル。NSIS のレジストリのルートは変数にできない）。
 ; GUID の InstallLocation / UninstallString があれば、そのアンインストーラーを待って走らせ、レジストリから消えたことを確かめる。
 ; データ（userData・データ置き場・実行場所）は --updated と KEEP_APP_DATA で消さない。失敗は $pleiadRevFail に印を付けるだけで、止めるのは呼び出し側。

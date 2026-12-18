@@ -811,7 +811,10 @@ async function boot() {
   window.webContents.setWindowOpenHandler(details => { external(details.url); return { action: 'deny' }; });
   previewWindows = createPreviewWindows({ BrowserWindow, WebContentsView, screen, ipcMain, nativeTheme, trust, session,
     getMain: () => window, origin: () => origin, external, icon: path.join(__dirname, 'icon.png'), log,
-    remoteOrigin: hostId => remoteWindows.windows.get(hostId)?.origin ?? null, partitionFor: remotePartitionFor });
+    remoteOrigin: hostId => remoteWindows.windows.get(hostId)?.origin ?? null, partitionFor: remotePartitionFor,
+    // つなぎ先の画面から開くタブの行き先（その窓の登録の値）。窓そのものと、そのホストの隔離のポート（DeviceProxy の isolatedPort）
+    remoteWindow: hostId => remoteWindows.windows.get(hostId)?.win ?? null,
+    remoteIsolatedPort: hostId => remoteWindows.windows.get(hostId)?.proxy?.isolatedPort ?? null });
   previewWindows.attach();
   window.once('closed', () => previewWindows?.closeAll());
   window.webContents.once('did-finish-load', () => previewWindows?.start());

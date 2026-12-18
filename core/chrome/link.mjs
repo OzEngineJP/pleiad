@@ -5,7 +5,7 @@
 //     welcome   … 接続の子の挨拶（phase: idle | upgrading | open、port、path、upgradeAt、gen、firstId、sessions、carry）
 //     adopted() … 引き継ぐ接続（phase が open か upgrading のときだけ。LinkSocket）。idle なら null
 //     setCarry  … 中継の状態を預ける（変わるたびに呼ぶ。200 ms でまとめる。{ now: true } ならすぐ送る）。CARRY_MAX_BYTES を越えたら「無効」の印を預ける（welcome.carryInvalid）
-//     flush     … 預けている carry を書き切る（サーバーの終わりの直前。ws は閉じず、パイプもそのまま）
+//     flush     … 預けている carry を書き切り、接続の子が読んだことを確かめる（サーバーの終わりの直前。ws は閉じず、パイプもそのまま）
 //     quit      … Pleiad の終了・切るとき: 接続の子に ws（確認を待つ upgrade も）を閉じさせて終わらせる
 // LinkSocket は ws パッケージの WebSocket の必要な分だけ（open・unexpected-response・error・close・message、send・terminate・close）。
 // 接続の世代（gen）で、閉じた接続の遅れた知らせを今の接続に混ぜない（open ごとに増やし、opened・fail・closed に載って戻る）。
@@ -108,6 +108,7 @@ class ChromeLink {
     this.lostFns = new Set();
     this.ended = false;           // releaseForRestart・quit 済み
     this.carryTimer = null; this.carryPending = undefined; this.lastCarryJson = null;
+    this.syncSeq = 0; this.syncWaiting = new Map();
     this.onGone = onGone;
     this.retire = retire;         // 縁が途中で切れたあと、このサーバーが内の ws を張るときに、接続の子を終わらせる（retireChild）
     this.cut = false; this.retiring = null;
@@ -123,6 +124,8 @@ class ChromeLink {
     const control = parseControl(line);
     if (!control) { this.current?.message(line.toString('utf8')); return; }
     const { name, value } = control;
+    const syncWaiter = name === 'fail' ? this.syncWaiting.get(Number(value?.gen)) : null;
+    if (syncWaiter) { syncWaiter(true); return; }
     if (name !== 'opened' && name !== 'fail' && name !== 'closed') return;
     if (!this.current) {
       // 引き継ぎの直後（adopted() の前）に届いた知らせは、挨拶の相を書き換えて残す
@@ -134,6 +137,7 @@ class ChromeLink {
   }
 
   onClose() {
+    for (const waiter of [...this.syncWaiting.values()]) waiter(false);
     if (this.ended) return;
     this.ended = true;
     this.cut = true;   // quit を経ない切れ方。子は ws を持ったまま次のつなぎ手（落ちた後に起動したサーバー）を待つ。このサーバーが内の ws を張るなら、先に retireChild で終わらせる
@@ -203,18 +207,33 @@ class ChromeLink {
 
   onLost(fn) { this.lostFns.add(fn); return () => this.lostFns.delete(fn); }
 
+  /** 接続を触らない open（url なし・負の世代）を書き、子が断る答えを待つ。行は順に処理されるので、先に書いた carry も読まれたことになる */
+  syncPipe() {
+    if (this.ended || this.socket.destroyed || !this.socket.writable) return Promise.resolve(false);
+    const gen = -(++this.syncSeq);
+    return new Promise(resolve => {
+      const finish = ok => {
+        if (!this.syncWaiting.has(gen)) return;
+        this.syncWaiting.delete(gen);
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), HELLO_TIMEOUT_MS);
+      this.syncWaiting.set(gen, finish);
+      try { this.control('open', { url: null, gen }); }
+      catch { finish(false); }
+    });
+  }
+
   /**
-   * 預けている carry を書き切る（サーバーの終わりの直前）。ws は閉じず、パイプもそのままにする（プロセスの終了で切れる）。
+   * 預けている carry を書き切り、接続の子が読んだことを確かめる（サーバーの終わりの直前）。ws は閉じず、パイプもそのままにする（プロセスの終了で切れる）。
    * 接続の子は ws を持ったまま次のサーバーを待ち、起動したサーバーが welcome.carry から端点と窓の印を戻す
    */
   async flush() {
     if (this.ended) return;
     this.flushCarry();
     if (this.socket.destroyed || !this.socket.writable) return;
-    await new Promise(resolve => {
-      const timer = setTimeout(resolve, 200);
-      this.socket.write('', () => { clearTimeout(timer); resolve(); });
-    });
+    await this.syncPipe();
   }
 
   /** Pleiad の終了・切る: 接続の子に ws を閉じさせて終わらせる */
