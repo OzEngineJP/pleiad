@@ -72,7 +72,7 @@ svg.pv-i .solid{fill:currentColor;stroke:none}
 .pv-stage[data-tool=hand],.pv-stage.space,.pv-stage.space .pv-doc{cursor:grab}
 .pv-stage.grabbing,.pv-stage.grabbing .pv-doc{cursor:grabbing}
 .pv-stage:is([data-tool=pencil],[data-tool=rect],[data-tool=comment]){cursor:crosshair}
-.pv-stage[data-tool=select]:not(.space) .pv-doc:not(.img){user-select:text;-webkit-user-select:text;cursor:text}
+.pv-stage[data-tool=select]:not(.space) .pv-doc:not(.img){user-select:text;-webkit-user-select:text;cursor:var(--text-cursor,text)}
 .pv-stage:not([data-tool=select]) .pv-doc,.pv-stage.space .pv-doc{user-select:none;-webkit-user-select:none}
 .pv-world{position:absolute;left:0;top:0;width:max-content;transform-origin:0 0;visibility:hidden;--z:1;--pv-avail:760px;--pv-availh:600px}
 .pv-world.ready{visibility:visible}

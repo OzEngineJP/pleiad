@@ -15,7 +15,7 @@
 .ui-range.is-empty .ui-range-fill { display: none; }
 .ui-range.is-drag .ui-range-track { cursor: grabbing; }
 .ui-range-num { flex: none; width: 50px; height: 24px; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink);
-  font: inherit; font-size: var(--fs); text-overflow: ellipsis; cursor: text; text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 4px;
+  font: inherit; font-size: var(--fs); text-overflow: ellipsis; cursor: var(--text-cursor,text); text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 4px;
   transition: text-decoration-color var(--dur-fast) var(--ease-out); }
 .ui-range-num:hover { text-decoration-color: var(--line-strong); }
 .ui-range-num:focus { outline: none; text-decoration-color: var(--line-blue); text-decoration-thickness: 2px; }
