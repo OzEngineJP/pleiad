@@ -5,10 +5,14 @@
 //   oldrename  old と同じで、ショートカットの名前だけ違う（旧い名前のショートカットの片付けを見る）
 //   new        新しい内部名の版を模す（appId test.pleiad.zdforwardnew）。build/installer.nsh を、旧 GUID を old の GUID にして働かせる
 //   control    new と同じ appId で、旧 GUID をどれにも当たらない値にしたもの。引き継ぎが無い版の動き（2 つ並ぶ）を見せる対照
+//   missingexe      new と同じで、展開の直後に本体の exe を消す（展開し直して直ることを見る）
+//   missingexefail  new と同じで、展開の直後と展開し直した後に本体の exe を消す（直らなければ入れずに止まることを見る）
 // 本物の build/installer.nsh を include するので、本番の NSIS の処理をそのまま試せる。
 // 試験のビルドだけに入れる !define（本物の installer.nsh・製品のビルドには入れない。tests/unit/windows-forward-installer.mjs が守る）:
 //   PLEIAD_TEST_SILENT_DIALOG  エラーの窓に /SD IDOK を付ける（黙って入れる試験が窓で止まらない）
 //   PLEIAD_TEST_PIN_DIR        タスクバーの固定のフォルダーを試験用の場所に差し替える（本物の User Pinned\TaskBar を触らない）
+//   PLEIAD_TEST_DROP_APP_EXECUTABLE              展開の直後に本体の exe を消す
+//   PLEIAD_TEST_DROP_APP_EXECUTABLE_AFTER_RETRY  展開し直した後にも本体の exe を消す
 // 旧 GUID・新 GUID・旧 exe・旧入れ先の名前も、試験用の値に差し替える（本物の GUID に触れない）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +26,8 @@ export const VARIANTS = {
   oldrename: { app: OLD, newGuid: NO_MATCH_GUID, oldGuid: NO_MATCH_GUID, shortcut: SHORTCUT_LEGACY },
   new: { app: NEW, newGuid: NEW.guid, oldGuid: OLD.guid, shortcut: SHORTCUT },
   control: { app: NEW, newGuid: NEW.guid, oldGuid: NO_MATCH_GUID, shortcut: SHORTCUT },
+  missingexe: { app: NEW, newGuid: NEW.guid, oldGuid: OLD.guid, shortcut: SHORTCUT, testDefines: ['PLEIAD_TEST_DROP_APP_EXECUTABLE'] },
+  missingexefail: { app: NEW, newGuid: NEW.guid, oldGuid: OLD.guid, shortcut: SHORTCUT, testDefines: ['PLEIAD_TEST_DROP_APP_EXECUTABLE', 'PLEIAD_TEST_DROP_APP_EXECUTABLE_AFTER_RETRY'] },
 };
 
 const cli = path.join(repoRoot, 'node_modules', 'electron-builder', 'cli.js');
@@ -35,7 +41,7 @@ function stubExe() {
 
 /** 1 種類を作る。出力のインストーラーのパスを返す */
 export function buildVariant(name, work = workDir()) {
-  const { app, newGuid, oldGuid, shortcut } = VARIANTS[name];
+  const { app, newGuid, oldGuid, shortcut, testDefines = [] } = VARIANTS[name];
   const dir = path.join(work, name);
   const proj = path.join(dir, 'proj');
   const pre = path.join(dir, 'pre');
@@ -54,6 +60,7 @@ export function buildVariant(name, work = workDir()) {
     `!define PLEIAD_OLD_DIRNAME "${OLD.productName}"`,
     `!define PLEIAD_TEST_PIN_DIR "${TEST.pinDir}"`,
     '!define PLEIAD_TEST_SILENT_DIALOG',
+    ...testDefines.map(define => `!define ${define}`),
     `!include "${installerNsh}"`,
     '',
   ].join('\n'));

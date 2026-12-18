@@ -7,6 +7,7 @@
 //   7 利用者が消していたショートカットは作り直さない / 8 旧い名前のショートカットは外す / 9 古い版が無い PC・新 → 新の更新は変わらない
 //   10 /D= の指定は引き継ぎより優先 / 11 対照（引き継ぎの無い新しい版は 2 つ並ぶ）
 //   12 旧い exe が起動中のまま入れる（旧いアンインストーラーが止めて入れ替わる、または止められず終了コード 3 で旧版が使えるまま残る。どちらでもデータは無傷）
+//   13 展開の後に新しい版の exe が無い（展開し直して直る） / 14 展開し直しても exe が無い（終了コード 4 で止まり、インストール済みの登録・ショートカットを作らない）
 // 触るのは試験用の appId・入れ先・データ・固定のフォルダーだけ（config.mjs の assertForwardIsolated が、本物の Pleiad と重ならないことを毎回確かめる）。署名の秘密は要らない。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -333,6 +334,28 @@ const scenarios = {
     }
     // どちらでも、データ（データ置き場・実行場所・userData・設定・Roaming）は無傷
     const d = dataIntact(o.snapshot);
+    check(s, 'データに触れていない', d.ok, d.detail);
+  },
+  '13': () => {
+    const s = '13 展開の後に新しい版の exe が無い（展開し直して直る）';
+    const snapshot = seedData();
+    const rc = install('missingexe', { update: true });
+    check(s, '展開し直してインストールが成功（終了コード 0）', rc === 0, `rc=${rc}`);
+    check(s, '本体の exe とペイロードがある', exists(path.join(NEW.perUserDir, NEW.exe)) && exists(path.join(NEW.perUserDir, 'resources', 'note.txt')));
+    check(s, 'インストール済みの登録は 1 つだけ', hasKeys(NEW, 'HKCU').install && hasKeys(NEW, 'HKCU').uninstall && uninstallEntries().length === 1, uninstallEntries().join(', '));
+    check(s, 'ショートカットは新しい exe を指す', exists(desktopLink()) && same(linkTarget(desktopLink()), path.join(NEW.perUserDir, NEW.exe)) && exists(menuLink()) && same(linkTarget(menuLink()), path.join(NEW.perUserDir, NEW.exe)));
+    const d = dataIntact(snapshot);
+    check(s, 'データに触れていない', d.ok, d.detail);
+  },
+  '14': () => {
+    const s = '14 展開し直しても新しい版の exe が無い';
+    const snapshot = seedData();
+    const rc = install('missingexefail', { update: true, timeout: 120000 });
+    check(s, '入れずに、終了コード 4 で止まる', rc === 4, `rc=${rc}`);
+    check(s, '本体の exe は無いまま', !exists(path.join(NEW.perUserDir, NEW.exe)));
+    check(s, 'インストール済みの登録を作らない（Software・Uninstall の両方）', !anyKeys(NEW) && uninstallEntries().length === 0, uninstallEntries().join(', '));
+    check(s, 'アンインストーラーとショートカットを作らない', !exists(path.join(NEW.perUserDir, NEW.uninstaller)) && !exists(desktopLink()) && !exists(menuLink()));
+    const d = dataIntact(snapshot);
     check(s, 'データに触れていない', d.ok, d.detail);
   },
 };
