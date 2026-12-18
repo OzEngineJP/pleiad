@@ -62,8 +62,9 @@
     "web/channels/agent-run.mjs dom replaceChildren": 2,
     "web/channels/bot-icon.mjs dom createElement": 1,
     "web/channels/bot-icon.mjs dom createElementNS": 1,
+    "web/channels/deck-ratio.mjs dom document.documentElement": 1,
     "web/channels/deck.mjs dom document.body": 2,
-    "web/channels/deck.mjs dom el": 1,
+    "web/channels/deck.mjs dom el": 2,
     "web/channels/feed-skills.mjs dom el": 5,
     "web/channels/feed.mjs control button": 3,
     "web/channels/feed.mjs dom createTextNode": 2,
@@ -635,6 +636,8 @@
     "web/work-side.mjs dom querySelector": 3
   },
   "reasons": {
-    "web/chat-ref.mjs dom querySelectorAll": "#log の本文は文字列の HTML で描かれ React が持っていないので、「どの発言の何番目か」を数えるには DOM を読むしかない。読む口は web/chat-ref.mjs の select() の 1 か所"
+    "web/chat-ref.mjs dom querySelectorAll": "#log の本文は文字列の HTML で描かれ React が持っていないので、「どの発言の何番目か」を数えるには DOM を読むしかない。読む口は web/chat-ref.mjs の select() の 1 か所",
+    "web/channels/deck-ratio.mjs dom document.documentElement": "境目を掴んでいる間のカーソルと選択の止めは、左サイドバーの幅と同じ :root.side-resizing の印で出す。印を付ける先の既定が <html> で、呼び出し側（試験）は root を渡して差し替える",
+    "web/channels/deck.mjs dom el": "デッキは React の外で el で組み立てていて、投稿一覧とスレッドの境目（幅の配分を変える取っ手）はその 2 枚と同じ .deck の子として作るしかない"
   }
 }
