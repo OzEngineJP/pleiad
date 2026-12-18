@@ -195,6 +195,49 @@ export default async function (t) {
       openWindow: async (...args) => { calls.window.push(args); return windowOpens; },
     });
 
+    // 開く途中の false が「人が別の会話へ移った」ためなら何もしない（前の会話のファイルを今の会話の右パネルへ開かない）。
+    // 同じ会話のまま（つなぎ直しで口が付け直された）なら右パネルへ戻す。つなぎ先は pageOpen の往復が遅く、その間に起きる
+    const slowPages = () => {
+      let release; const gate = new Promise(resolve => { release = resolve; });
+      preview.configureBrowserUnify({
+        pageOpen: async input => { await gate; return { path: input.path, kind: 'file' }; },
+        resolvePath: async where => ({ path: where.path, kind: 'file' }),
+        caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+        openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+        openWindow: async (...args) => { calls.window.push(args); return false; },
+      });
+      return release;
+    };
+    reset(); paneElement.hidden = true;
+    let release = slowPages();
+    let pending = open({ path: 'D:/work/a.md' });
+    await tick();
+    preview.sessionChanged('s2');
+    release(); await pending; await tick();
+    t.ok('開く途中に別の会話へ移ったら、前の会話のファイルを開かない（右パネルにも出さない）',
+      paneElement.hidden === true && calls.tab.length === 0, JSON.stringify({ hidden: paneElement.hidden, calls }));
+    reset(); paneElement.hidden = true;
+    release = slowPages();
+    pending = open({ path: 'D:/work/a.md' });
+    await tick();
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: 'file' }), resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return false; },
+    });
+    release(); await pending; await tick();
+    t.ok('同じ会話のまま口が付け直されて false になったときは、右パネルで開く',
+      calls.tab.length === 1, JSON.stringify({ hidden: paneElement.hidden, calls }));
+    paneElement.hidden = true;
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: input.kind === 'viz' ? 'viz' : 'file' }),
+      resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return windowOpens; },
+    });
+
     // 元の HTML が消えていたら、保存した版（kind: viz）を窓で開く
     reset(); shown.length = 0;
     let seen = 0;

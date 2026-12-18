@@ -98,6 +98,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   };
   let unified = null, openPage = null;
   let sessionGeneration = 0;
+  // 人が別の会話へ移った回数（sessionChanged だけが上げる）。configureBrowserUnify の再設定（sessionGeneration）とは別に数える
+  let conversationMoves = 0;
   const resolvedFiles = new Map();
   const rememberFile = where => {
     if (resolvedFiles.size >= 100) resolvedFiles.delete(resolvedFiles.keys().next().value);
@@ -688,11 +690,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    * 返り値は窓で開いたら true、そうでなければ false か undefined（既存の呼び手は見ない）。
    */
   async function activate(ref, element, base, sessionId, options = {}) {
+    const moves = conversationMoves;
     if (!unified) {
       const loading = ensureBrowser?.(element);
       if (loading) {
         const ready = await loading.catch(failed);
-        if (!ready || signal.aborted) return false;
+        if (!ready || signal.aborted || moves !== conversationMoves) return false;
         return activate(ref, element, base, sessionId, options);
       }
     }
@@ -702,13 +705,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       // 失敗（ファイルが無いなど）は openPage の拒否で分かるので、お知らせを出して二重には開かない
       const openPageOrPanel = async input => {
         const opened = await openPage(ref, input, element).catch(error => { failed(error); return null; });
-        if (opened === false) return open(ref, element, base, sessionId);
+        // 開く途中に人が別の会話へ移ったときの false は、開くのをやめた印。前の会話のファイルを今の会話の右パネルへ開かない
+        if (opened === false && moves === conversationMoves) return open(ref, element, base, sessionId);
         return false;
       };
       if (!options.panel && previewWindowAvailable() && typeof unified.openWindow === 'function') {
         const opened = await openPage(ref, where, element, { window:{ pinned:false } }).catch(() => false);
         if (opened) return true;
-        if (options.windowOnly) return false;
+        if (options.windowOnly || moves !== conversationMoves) return false;
         // 窓が断った: 今までの開き方（右パネルのタブ。それも開けなければ右パネル）へ戻す
         return openPageOrPanel(whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope }));
       }
@@ -1096,6 +1100,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // 別の会話へ移ったら、前の会話のファイルは閉じる
     sessionChanged(id) {
       sessionGeneration++;
+      conversationMoves++;
       if (!panel.hidden && context.sessionId !== id) close(false);
     } };
 }
