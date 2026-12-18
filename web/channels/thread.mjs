@@ -7,7 +7,6 @@
 // 部品の口（web/channels/index.mjs）: openThread(channelId, threadId)・show(view)・hide()・onEvent(ev)・contextForPanel(anchor)。
 import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
-import { restTime } from './bot-model.mjs';
 import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { setHostHtml } from '../md-decorations.mjs';
@@ -52,6 +51,7 @@ import { readRemoteStop, staleNoticeKey } from './stop-read.mjs';
 import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } from './thread-tools.mjs';
 import { resultText } from '../render.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
+import { createLoginExpired } from './login-expired.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
 import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
@@ -190,7 +190,6 @@ export function createThread(host) {
     schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.channelId && r.threadId === S.threadId).sort((a, b) => a.at - b.at),
     pending: () => S.pending.map((x) => ({ id: x.postId, text: S.index.get(x.postId)?.text ?? '' })).filter((x) => x.text),
     withdrawPending: (postId) => host.invoke('channels.withdrawPending', { channelId: S.channelId, postId }).then(() => refreshPending()),
-    sendPending: (postId) => sendPending(postId),
     // 編集して再送信・再送信と、その場で直す「編集」（tail.save。was は下書きから戻すときの保存した形か、今の見立て）が同じ帯を使う
     edit: { target: (id, was) => (was?.save ? saveTarget(id) : resendTarget(id)), send: (ctx) => (ctx.tail?.save ? savePost(ctx) : resendSend(ctx)),
       branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
@@ -600,8 +599,17 @@ export function createThread(host) {
     follow: () => { log.scrollTop = log.scrollHeight; },
   });
 
+  // ログイン切れで止まった返事の行（［ログインし直す］・ログイン後の送り直し）
+  const loginExpired = createLoginExpired({
+    host,
+    // 同じ投稿の参照のまま描き直すので、React の show でなく 1 件ずつの repaint を使う（web/channels/post.mjs の fillPost が行を描き直す）
+    onChange: () => { if (S.ready && S.threadId) for (const p of S.posts) repaint(p.id); },
+    retry: async (id) => { const p = S.index.get(id); return p ? retryTurn(p) : false; },
+  });
+
   // ---------------------------------------------------------------- 発言者・bot
   const ctx = {
+    loginExpired,
     liveSince: (post) => S.thread?.liveSince?.[post.turn?.botId],
     host,
     get bots() { return S.bots; },
@@ -689,11 +697,9 @@ export function createThread(host) {
     // 送信の近道は、指で使う画面には出さない（Chats の入力欄と同じ）
     const keys = window.matchMedia?.('(pointer:coarse)').matches ? '' : ` · ${t('channels:feed.composer.sendKeys')}`;
     // 受ける bot に追従する: その bot が作業中なら「作業中でも届きます」、そうでなければ「〜に届きます」
-    // 休んでいる bot に届くなら、いつ休みが明けるかを出す
-    const rest = to && Number(to.restingUntil) > Date.now() ? t('channels:thread.composer.resting', { name: to.name, time: restTime(to.restingUntil) }) : null;
-    const text = rest ?? (to && live.some((b) => b.id === to.id) ? t('channels:thread.composer.working', { name: to.name })
+    const text = to && live.some((b) => b.id === to.id) ? t('channels:thread.composer.working', { name: to.name })
       : to ? t('channels:thread.composer.to', { name: to.name })
-        : live.length === 1 ? t('channels:thread.composer.working', { name: live[0].name }) : t('channels:thread.composer.placeholder'));
+        : live.length === 1 ? t('channels:thread.composer.working', { name: live[0].name }) : t('channels:thread.composer.placeholder');
     composer.setPlaceholder(text + keys);
     composer.refresh();
   }
@@ -1060,11 +1066,8 @@ export function createThread(host) {
     // bot へ届く前のあなたの投稿: 本文の下の 1 行（送信中 ＋［編集］［取り消す］。Chats の送信待ちの吹き出しと同じ。入力欄の上のカードは無い）
     const held = S.pending.find((x) => x.postId === p.id);
     if (held) {
-      const line = el('div', held.resting ? 'outbox-status outbox-status-resting' : 'outbox-status');
-      // 休みの送信待ちは、明ける時刻と［いま送る］［取り消す］。それ以外は今までどおり［編集］［取り消す］
-      host.projectTool.unsentMessage(line, held.resting
-        ? { kind: 'queued', waiting: { reason: 'resting', ...(Number(held.until) > 0 ? { detail: restTime(held.until) } : {}) }, act: { retry: () => composer.pendingAction(p.id, 'send'), cancel: () => composer.pendingAction(p.id, 'cancel') } }
-        : { kind: 'queued', act: { edit: () => composer.pendingAction(p.id, 'edit'), cancel: () => composer.pendingAction(p.id, 'cancel') } });
+      const line = el('div', 'outbox-status');
+      host.projectTool.unsentMessage(line, { kind: 'queued', act: { edit: () => composer.pendingAction(p.id, 'edit'), cancel: () => composer.pendingAction(p.id, 'cancel') } });
       bodyEl.after(line);
       below = line;
     }
@@ -1239,6 +1242,7 @@ export function createThread(host) {
       windows = turnWindows(S.posts);
       paintHead();
       paintAll();
+      void loginExpired.warm(S.posts);
       probe.paint(S.posts.length);
       paintStop();
       paintPlaceholder();
@@ -1326,6 +1330,12 @@ export function createThread(host) {
     }
   }
 
+  // 送信中の行（showSendingRow）は、常駐の入力欄の直前に挿さる。入力欄はスレッドを替えても同じ物なので、
+  // 別のスレッドへ移ったら前のスレッドへ送った分を外す。送れた・失敗した・同じ投稿（clientId）が届いたときも外す
+  const sendingRows = new Set();
+  const sendingByClient = new Map();
+  function clearSendingRows() { for (const stop of [...sendingRows]) stop(); }
+
   // ---------------------------------------------------------------- 操作
   async function send({ text, attachments, confirmedWake, clientId, at, answerTo }) {
     if (threadReadOnly()) { composer.edit.end({ restore: true }); throw new Error(t('ui:deletedBotReadOnly')); }
@@ -1342,9 +1352,16 @@ export function createThread(host) {
     }
     // 止まっているクラウドは起こしてから届く。その待ちの間、送った本文と「送信中」を入力欄の上に出す（届いた・失敗したら外す）
     const hideSending = showSendingRow({ anchor: composer.el, text });
+    const stopSending = () => {
+      sendingRows.delete(stopSending);
+      if (clientId && sendingByClient.get(clientId) === stopSending) sendingByClient.delete(clientId);
+      hideSending();
+    };
+    sendingRows.add(stopSending);
+    if (clientId) sendingByClient.set(clientId, stopSending);
     let made;
     try { made = await host.invoke('channels.post', { channelId, threadId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(answerTo ? { answerTo } : {}) }); }
-    finally { hideSending(); }
+    finally { stopSending(); }
     clearAnswer();
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
@@ -1360,9 +1377,9 @@ export function createThread(host) {
   /** 失敗した返事のやり直し。元の投稿をもう一度 bot に届ける（スレッドの返信は送り直し、根・DM は同じ本文を書き足す） */
   async function retryTurn(p) {
     const source = retrySource(S.posts, p);
-    if (!source || threadReadOnly()) return;
-    try { await retryFailed({ host, channel: { id: S.channelId, kind: S.channel?.kind }, threadId: S.threadId, failed: p, source }); }
-    catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); }
+    if (!source || threadReadOnly()) return false;
+    try { await retryFailed({ host, channel: { id: S.channelId, kind: S.channel?.kind }, threadId: S.threadId, failed: p, source }); return true; }
+    catch (err) { composer.say(t('channels:thread.resend.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
   /** ［やり直す］は最後の投稿のときだけ。後ろに投稿が増えたら外す */
   function syncRetry() {
@@ -1619,14 +1636,6 @@ export function createThread(host) {
     composer.paintSchedules();
   }
   const refreshPendingSoon = () => { clearTimeout(pendingTimer); pendingTimer = setTimeout(refreshPending, 250); };
-  /** 休みの送信待ちの［いま送る］: 宛先の bot を起こして、待ちを読み直す（使えなければ待ちのまま残る） */
-  async function sendPending(postId) {
-    const item = S.pending.find((x) => x.postId === postId);
-    for (const botId of item?.botIds ?? []) {
-      try { await host.invoke('bots.wake', { botId }); } catch { /* 起こせなくても待ちは残る */ }
-    }
-    await refreshPending();
-  }
 
   // ---------------------------------------------------------------- `!` の行（宛先の bot の会話のシェル。Chats と同じ行の部品）
   const shells = el('div', 'th-shells col-lane');
@@ -1822,6 +1831,7 @@ export function createThread(host) {
   /** 投稿が増えた・変わった後に揃えるもの */
   function afterPosts() {
     windows = turnWindows(S.posts);
+    void loginExpired.warm(S.posts);
     syncRetry();
     paintStop();
     paintPlaceholder();
@@ -1885,6 +1895,8 @@ export function createThread(host) {
     'shell.start': (ev) => { if (S.ready) onShellStart(ev); },
     channelPost(ev) {
       if (ev.channelId !== S.channelId || !S.threadId) return;
+      // 送信中の行は、その投稿（clientId）が届いた知らせで外す（応答より先に知らせが来ることがある）
+      if (ev.op === 'add' && ev.post?.clientId) sendingByClient.get(ev.post.clientId)?.();
       if (!S.ready) { S.queue.push(ev); return; }
       const p = ev.post;
       if (!p) return;
@@ -2014,6 +2026,7 @@ export function createThread(host) {
       return;
     }
     S.seq++;
+    clearSendingRows();   // 前のスレッドへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
     reset();
     syncWatch();   // 別のスレッドを開いたら、前のスレッドの枠は外れて、このスレッドの枠へ替わる
     composer.setDraftKey(threadDraftKey(channelId, threadId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
@@ -2030,6 +2043,7 @@ export function createThread(host) {
     endJump?.();
     heights.cancel();
     if (!S.threadId) return;
+    clearSendingRows();
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
     toc.close();
     todo?.load(null);
@@ -2085,6 +2099,8 @@ export function createThread(host) {
     },
     /** 予定（schedule.json）が動いた: このスレッドへの返信の予定の行を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
+    /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
+    connChanged() { void loginExpired.connChanged(S.posts); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() {
       // 見ていないスレッドの ToDo は読まない。見えるようになったとき（flushStaleTodo）に読み直す

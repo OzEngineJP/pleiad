@@ -794,9 +794,9 @@ test('thread: the comment tray shows only this thread scope, not the main conver
     await vi.waitFor(() => expect(tray.textContent).toContain('スレッドの指摘その一'));
     expect(tray.textContent).not.toContain('メインの指摘');
 
-    // 行を押すと、パスのあるものはファイルのプレビューで開く
+    // 行を押すと、パスのあるものはファイルのプレビューで開く。右パネルの基準はスレッドの中の束（メインの会話の右パネルへ開かない）
     fireEvent.click(tray.querySelector('.pv-c-row')!);
-    expect(fileOpen).toHaveBeenCalledWith({ path: '/w/thread.png', line: null }, null);
+    expect(fileOpen).toHaveBeenCalledWith({ path: '/w/thread.png', line: null }, tray);
 
     // 別のスレッドへ移ると、そのスレッドの束に替わる
     commentAdd('thread:c1/p2', comment({ id: 'c-p2', file: '/w/p2.png', path: '/w/p2.png', name: 'p2.png', text: '別スレッドの指摘' }));

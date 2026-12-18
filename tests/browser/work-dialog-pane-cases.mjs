@@ -121,6 +121,11 @@ try {
     clickOn(`#workList [data-key="${key}"]`, `row ${label}`);
     await wait(() => evaluate(k => document.querySelector(`#workList [data-key="${k}"]`)?.getAttribute('aria-current') === 'true', key), `row selected: ${label}`);
   };
+  // 欄の開く動きと、ダイアログの中で隠すつまみの動きが落ち着いたか（動いている間は欄が狭く、つまみが中身に重なる）
+  const paneSettled = () => evaluate(() => {
+    const dialog = document.getElementById('workDialog'), handle = document.querySelector('#filePreview .file-preview-resize');
+    return !dialog.classList.contains('file-preview-moving') && (!handle || handle.hidden);
+  });
   // 本物のポインターで押し、欄が付け替わる（動きで幅が動く間は外れるので、落ち着いてから押し直す）まで
   const openLink = async (sel, label, ready) => {
     for (let tries = 0; ; tries++) {
@@ -128,7 +133,7 @@ try {
       clickOn(sel, label);
       const until = Date.now() + 4000;
       while (Date.now() < until && !ready()) await sleep(150);
-      if (ready()) return;
+      if (ready()) { await wait(paneSettled, `pane settled for ${label}`); return; }
       assert.ok(tries < 3, `pane opened for ${label}: ${JSON.stringify(await snap()).slice(0, 400)}`);
     }
   };
@@ -192,6 +197,7 @@ try {
 
   // ---- 5a. 欄の ⋮ メニューがダイアログの中で見える ----
   const moreSel = '#filePreview .bu-more';
+  await wait(paneSettled, 'pane settled before the more menu');
   clickOn(moreSel, 'pane more');
   await wait(() => evaluate(() => [...document.querySelectorAll('[role=menu]')].some(m => m.offsetWidth > 0)), 'menu shown');
   const menuProbe = evaluate(() => {

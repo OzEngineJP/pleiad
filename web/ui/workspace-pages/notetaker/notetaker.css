@@ -79,7 +79,7 @@ button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface
 .nt-mw .wp-icon{width:var(--icon-s);height:var(--icon-s)}
 .nt-mm .ui-checkbox{flex:none;margin-block:calc((1lh - var(--hit)) / 2);margin-inline:calc((var(--sp-4) - var(--hit)) / 2)}
 .nt-mm>.nt-text{color:var(--ink-strong);font-weight:600;white-space:pre-wrap}
-textarea.nt-mt{display:block;width:100%;min-width:0;margin:0;padding:0;border:0;border-radius:0;outline:none;background:transparent;font:inherit;line-height:inherit;resize:none;overflow:hidden;field-sizing:content;cursor:text}
+textarea.nt-mt{display:block;width:100%;min-width:0;margin:0;padding:0;border:0;border-radius:0;outline:none;background:transparent;font:inherit;line-height:inherit;resize:none;overflow:hidden;field-sizing:content;cursor:var(--text-cursor,text)}
 .nt-mm:hover{background:var(--surface-sel)}
 .nt-mm:focus-within{background:var(--surface-paper);outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .nt-mm[data-done]>.nt-text{color:var(--ink-weak);text-decoration:line-through}
@@ -101,7 +101,7 @@ button.nt-del:focus-visible,button.nt-latest:focus-visible{outline:var(--ring-wi
 .nt-skel+.nt-cmp,.nt-empty+.nt-cmp{margin-top:var(--sp-3)}
 .wp-notetaker[data-phase="recording"] .nt-cmp{position:sticky;bottom:0;z-index:1}
 .nt-cmp[data-stuck]::before{content:"";position:absolute;inset-inline:0;bottom:100%;height:var(--sp-4);background:linear-gradient(to bottom,transparent,var(--surface-1));pointer-events:none}
-.nt-field{display:grid;grid-template-columns:3.2em 4.4em minmax(0,1fr) auto;align-items:center;gap:var(--sp-3);min-height:calc(var(--hit) + var(--sp-2));padding:var(--sp-1) var(--sp-2);margin-inline:calc(-1 * var(--sp-2));border-radius:var(--r-s);background:var(--surface-paper);cursor:text}
+.nt-field{display:grid;grid-template-columns:3.2em 4.4em minmax(0,1fr) auto;align-items:center;gap:var(--sp-3);min-height:calc(var(--hit) + var(--sp-2));padding:var(--sp-1) var(--sp-2);margin-inline:calc(-1 * var(--sp-2));border-radius:var(--r-s);background:var(--surface-paper);cursor:var(--text-cursor,text)}
 .nt-field:focus-within{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .nt-field>.nt-ts{padding-top:0}
 .nt-field>.nt-mw{align-self:center;padding-top:0}

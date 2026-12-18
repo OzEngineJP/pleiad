@@ -16,7 +16,7 @@ import { Glyph } from '../components/Glyph';
 export type FootStatus =
   | { kind: 'working'; faces: Element[]; names: string; marks: Element[] }
   | { kind: 'waiting'; name: string; marks: Element[] }
-  | { kind: 'failed'; marks: Element[] }
+  | { kind: 'failed'; marks: Element[]; text?: string }
   | { kind: 'last'; when: string; marks: Element[] }
   | null;
 
@@ -57,7 +57,7 @@ function StatusText({ status }: { status: FootStatus }) {
     case 'waiting':
       return <span className="ts-status waiting">· <Marks marks={status.marks} /> {t('channels:feed.threadWaiting', { name: status.name })}</span>;
     case 'failed':
-      return <span className="ts-status failed">· <Marks marks={status.marks} /> {t('channels:feed.state.failed')}</span>;
+      return <span className="ts-status failed">· <Marks marks={status.marks} /> {status.text ?? t('channels:feed.state.failed')}</span>;
     default:
       return <span className="ts-status">· {t('channels:feed.lastReply', { when: status.when })}<Marks marks={status.marks} /></span>;
   }

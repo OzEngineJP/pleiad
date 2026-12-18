@@ -178,6 +178,8 @@ export function createMessageRows(dependencies) {
     historyBodies.taskResult(m, {
       shape: notice.status === 'completed' ? 'done' : failed ? 'fail' : 'stop',
       label: resultName, title, logo, at, result: notice.result || text, full: text,
+      // ログイン切れで失敗した子は、結果の行に「ログイン切れ」を添える（札は委譲の札のまま）
+      note: task?.loginExpired || notice.loginExpired ? t('interrupt.label.auth') : '',
       observe: dependencies.watchValueWidth,
       open: task ? () => openWork(`t:${task.taskId}`, null, { from: 'card' }) : undefined,
     }, deferred);

@@ -630,9 +630,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     async overview({ botId } = {}) {
       const bots = botId ? [getBot(botId)] : store.list();
       const states = host?.runtime ? await stateByBot(bots) : new Map();
-      // restingUntil: 使用量の上限で休憩中なら解除の時刻（ms）。画面は作業中・あなた待ちを優先し、それ以外を「休憩中」と出す
       return Promise.all(bots.map(async (bot) => ({ ...bot, state: states.get(bot.id)?.state ?? 'idle', rowState: states.get(bot.id)?.rowState ?? 'idle',
-        restingUntil: host?.restingUntil?.(bot) ?? null,
         ...(botId ? { deletion: await service.deletionInfo({ botId }) } : {}) })));
     },
 
@@ -706,25 +704,20 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       return withActivity(botId, () => sessions.create({ bot: getBot(botId), channel, threadId, kind, routineId, rootText, backend, cwd, selection }));
     },
 
-    /** 休憩中の bot を起こす（［再開］）。使用量を読み直し、使えれば休みを解く */
-    async wake({ botId }) {
-      return host?.wakeBot ? host.wakeBot(botId) : { woke: false, restingUntil: null };
-    },
-
     async turnSetup(turn) {
       if (!host) return null;
       return botTurnSetup({ host, bots: service, turn });
     },
     instructions: botInstructions,
   };
-  for (const name of ['update', 'setMode', 'setAccount', 'setRouting', 'wake']) {
+  for (const name of ['update', 'setMode', 'setAccount', 'setRouting']) {
     if (!service[name]) continue;
     const fn = service[name];
     service[name] = (args, ...rest) => withActivity(args.botId, () => fn(args, ...rest));
   }
   if (readOnly) {
     const writeMethods = ['ensurePlain', 'create', 'update', 'setRouting', 'setMode', 'setAccount', 'remove',
-      'ensureDm', 'ensureDmSession', 'createSession', 'retargetSession', 'wake'];
+      'ensureDm', 'ensureDmSession', 'createSession', 'retargetSession'];
     for (const name of writeMethods) {
       service[name] = async () => { refuseWrite(); };
     }

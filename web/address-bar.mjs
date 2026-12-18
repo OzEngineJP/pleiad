@@ -14,7 +14,8 @@ export function addressCrumbs(file) {
   return crumbs;
 }
 
-export const hasFileViews = tab => (tab?.page?.kind === 'file' && /\.(?:md|markdown|html?|csv|tsv|svg)$/i.test(tab.page.path ?? '')) || tab?.page?.kind === 'html';
+// HTML のファイルはプレビューの帯の［表示・ソース］で切り替える（アドレスの［プレビュー・原文］は出さない）。元の HTML の鍵の URL のタブ（kind:'html'）は帯が無いのでここで切り替える
+export const hasFileViews = tab => (tab?.page?.kind === 'file' && /\.(?:md|markdown|csv|tsv|svg)$/i.test(tab.page.path ?? '')) || tab?.page?.kind === 'html';
 
 export function createAddressBar({ mountToolbar, mountSuggestions, mountLocation, navigate = async () => {}, suggest = async () => ({}), cwd = () => '', onMenu = () => {}, onTabs = () => {}, onClose = () => {}, onDisplay = null, externalFor = null, extra = [], mobile = () => matchMedia('(max-width: 600px)').matches } = {}) {
   const root = document.createElement('div'); root.className = 'bu-toolbar';

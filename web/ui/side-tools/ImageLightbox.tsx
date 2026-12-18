@@ -5,6 +5,7 @@ import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { withCsp } from '../../render.mjs';
 import { Dialog } from '../components/Dialog';
 import type { ChatRef } from '../preview/comments';
+import { useHtmlPaper } from '../preview/html-paper';
 import { Preview, usePhone, type PreviewFile, type PreviewHandle, type PreviewHost } from '../preview/Preview';
 import type { Tool } from '../preview/Head';
 import { VisualizationFrame } from './VisualizationFrame';
@@ -49,9 +50,12 @@ function ChatHtml({ text, title, onReady }: { text: string; title: string; onRea
   return <iframe className="html-preview" title={title} sandbox="" referrerPolicy="no-referrer" srcDoc={withCsp(text)} onLoad={() => onReady()} />;
 }
 
+/** 可視化はページ全体を 1 枚の紙にする（高さとホイールの橋。web/ui/preview/html-paper.ts）。提示の HTML（ChatHtml）は橋が無いので面の大きさの紙 */
 function ChatVisual({ item, title, onReady }: { item: Extract<ChatItem, { kind: 'visual' }>; title: string; onReady: (error?: unknown) => void }) {
+  const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => { onReady(); }, [onReady]);
-  return <VisualizationFrame content={item.content} bundle={item.bundle} title={title} conversation fill />;
+  useHtmlPaper(frame, item);
+  return <VisualizationFrame frameRef={frame} content={item.content} bundle={item.bundle} title={title} preview fill />;
 }
 
 const KINDS = { md: 'md', code: 'code', mermaid: 'mermaid', html: 'html', visual: 'html' } as const;

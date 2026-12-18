@@ -29,7 +29,7 @@ export function AuthFailureContents({ auth, agent = '', accountName = '', remote
 }) {
   const run = (fn: () => void) => (event: MouseEvent) => { event.stopPropagation(); fn(); };
   const reissueAccount = auth?.mode === 'account';
-  const reissueToken = auth?.mode === 'token';
+  const reissueToken = auth?.mode === 'token' || auth?.mode === 'connectorsLogin';
   const failed = error && <span className="auth-fail-note">{error}</span>;
   const loginButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);

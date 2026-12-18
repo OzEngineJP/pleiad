@@ -27,6 +27,7 @@ import { placeLabel } from '../../workspace-hosts.mjs';
 import { createRecall } from '../../composer/recall.mjs';
 import { inputPrefs } from '../../composer/input-prefs.mjs';
 import { commentMessage } from '../../comment-text.mjs';
+import { inkEntries, sentInks } from '../../preview-ink.mjs';
 
 type Translate = (key: string, args?: Record<string, string>) => string;
 type WakeActions = { cancelWake: () => void; confirmWake: () => void };
@@ -187,7 +188,6 @@ export type ThreadComposerOptions = {
   compact?: ((sessionId: string) => Promise<void>) | null;
   pending?: () => { id: string; text: string }[];
   withdrawPending?: (postId: string) => Promise<void>;
-  sendPending?: (postId: string) => Promise<void>;
   edit?: Loose;
   nextActionScope?: () => Loose | null;
   botOf?: (id: string) => Loose | undefined;
@@ -206,7 +206,7 @@ export type ThreadComposerOptions = {
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], blockPeople = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
+  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
   prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels, waitPlace, commentScope,
 }: ThreadComposerOptions) {
@@ -232,8 +232,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     els.prompt.before(trayHost);
     commentTray = host.mountCommentTray(trayHost, {
       scope: () => commentScope(),
-      // パスの無いものは、会話の中の元の要素から開き直す（メインの会話と同じ）
-      open: (c: Loose) => (c.path ? host.filePreview?.open({ path: c.path, line: null }, null)
+      // パスの無いものは、会話の中の元の要素から開き直す（メインの会話と同じ）。
+      // パスのあるものはこのスレッドの右パネル（bot の会話のタブ）で開く。束から開くので、右パネルの基準はスレッドの中の束（web/channels/thread.mjs の contextForPanel）
+      open: (c: Loose) => (c.path ? host.filePreview?.open({ path: c.path, line: null }, trayHost)
         : document.dispatchEvent(new CustomEvent('pleiad-chat-reopen', { detail: { id: c.file } }))),
     });
     unwatchComments = host.previewComments?.watch?.(() => syncSend()) ?? null;
@@ -469,8 +470,14 @@ export function createThreadComposer(createRoot: MountRoot, {
     const scope = commentScope?.() ?? null;
     return scope ? host.previewComments?.get(scope) ?? [] : [];
   };
+  // 書き込み（線・四角）の組。コメントだけ無くても書き込みだけで送れる
+  const commentInks = (): Loose[] => {
+    const scope = commentScope?.() ?? null;
+    return scope ? host.previewComments?.inkEntries?.(scope) ?? [] : [];
+  };
+  const hasComments = () => commentNotes().length > 0 || commentInks().length > 0;
   c.useSchedule({
-    context: () => ({ available: Boolean(input.value.trim() || att.items.length || commentNotes().length) && !disabled }),
+    context: () => ({ available: Boolean(input.value.trim() || att.items.length || hasComments()) && !disabled }),
     environment: async () => (await host.scheduleEnvironment?.().catch(() => null)) ?? { persistent: true, hostZone: null },
     onSchedule: (at: number) => submit({ at }),
     onSendNow: () => submit({ at: null }),
@@ -543,8 +550,6 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
   };
   const pendingAction = async (postId: string, name: string) => {
-    // ［いま送る］は取り下げずに、宛先を起こして送り直す（web/channels/thread.mjs の sendPending）
-    if (name === 'send') { await sendPending(postId); return; }
     const row = pending().find(p => p.id === postId);
     await withdrawPending(postId);
     if (name === 'edit' && row) restoreOutboxText(row.text);
@@ -620,13 +625,14 @@ export function createThreadComposer(createRoot: MountRoot, {
     const owner = draftKey ?? '';
     const version = versionOf(input.value, c.attach.items);
     const clientId = clientIdOf(owner, body, at);
-    // プレビューで付けたコメントは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメントだけでも送れる
+    // プレビューで付けたコメントと書き込みは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメント・書き込みだけでも送れる
     const scope = commentScope?.() ?? null;
     const notes = scope ? host.previewComments?.get(scope) ?? [] : [];
     const agentLang = host.state?.sessions?.find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
-    const text = commentMessage(body.text, notes, agentLang);
     // 送る前の写し。送れた後で、写した分だけを消す（送れなかったとき・送っている間に足した分は残す）
     const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
+    const inks = scope ? sentInks(notes, inkEntries(scope, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null)) : [];
+    const text = commentMessage(body.text, notes, agentLang, null, inks);
     sending.add(owner);
     failures.delete(owner);
     syncSend();
@@ -670,11 +676,11 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (c.shell?.blocked) return c.shell.flash?.();
     c.slash?.close();
     const body = composePost();
-    if (!body.text.trim() && !body.attachments.length && !commentNotes().length) return;
+    if (!body.text.trim() && !body.attachments.length && !hasComments()) return;
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
     // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない。コメントが付いているときは投稿に回す）
-    if (compact && !body.attachments.length && !commentNotes().length && compactCommand(body.text, blockBots())) {
+    if (compact && !body.attachments.length && !hasComments() && compactCommand(body.text, blockBots())) {
       const s = destSession();
       if (!s?.sessionId) { say(t('channels:thread.compactNoSession')); return; }
       const owner = draftKey ?? '';
