@@ -283,12 +283,16 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     if (desktop) bridge!.toPanel(id);
     else { channel?.postMessage({ type: 'to-panel', url: tab.url, title: tab.title, sessionId: tab.sessionId ?? null }); closeTab(tab.id); }
   }
-  /** ページの中のリンクで、そのタブを別のページへ移す（右パネルと同じく今のタブで開く）。読み込みが終わったら題と URL を読み直して main へ知らせる（onFrameLoad） */
+  /**
+   * ページの中のリンクで、そのタブを別のページへ移す（右パネルと同じく今のタブで開く）。
+   * 新しい URL は移すと決めたときに main へ知らせる（読み込みの途中で［右パネルに入れる］を押しても新しいページを渡す。隔離の origin は読み込み後に URL を読めない）。題は読み込みが終わってから（onFrameLoad）
+   */
   function followLink(id: string, url: string) {
     const tab = live.current.tabs.find(x => x.id === id);
     if (!tab || tab.url === url) return;
     loaded.current.delete(id); pendingState.current.delete(id);
     commit(live.current.tabs.map(x => x.id === id ? { ...x, url } : x), live.current.activeId);
+    if (desktop) bridge!.tabInfo({ id, url });
   }
   function onFrameLoad(tab: PreviewTab, frame: HTMLIFrameElement) {
     if (loaded.current.has(tab.id)) return;   // 最初の読み込みだけ（中での移動では、状態も題も読み直さない）
@@ -298,7 +302,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       const title = frame.contentDocument?.title;
       if (title) {
         commit(live.current.tabs.map(x => x.id === tab.id ? { ...x, title } : x), live.current.activeId);
-        if (desktop) bridge!.tabInfo({ id: tab.id, title, url: frame.contentWindow!.location.href });
+        if (desktop) bridge!.tabInfo({ id: tab.id, title });
       }
     } catch { /* 隔離の origin は読めない */ }
     postEnv(frame, envOf(tab, readTheme()));

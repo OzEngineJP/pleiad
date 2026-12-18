@@ -336,13 +336,26 @@ export default async function previewWindowBridge({ browser, check }) {
       const dir = await frameIn('/_pleiad/s/s1/dir');
       // ほかの会話のページへのリンクは通さない（タブはそのまま）
       await dir.evaluate(o => parent.postMessage({ type: 'pleiad:page-open', sessionId: 's1', url: `${o}/_pleiad/s/s2/file?path=note.md`, newTab: false }, o), origin);
+      // 移った先のページの読み込みを止めておく。読み込みの途中でも main は新しい URL を知っている（［右パネルに入れる］が新しいページを渡す）
+      let release = () => {};
+      const held = new Promise(resolve => { release = resolve; });
+      await p.route(u => u.pathname === '/_pleiad/s/s1/file', async route => { await held; await route.continue(); });
+      const titled = () => p.evaluate(() => globalThis.__infos.filter(info => info.id === 'd' && info.title && info.url === undefined).length);
+      const titledBefore = await titled();
       await dir.locator('a.file-name', { hasText: 'note.md' }).click();
+      await p.waitForFunction(() => globalThis.__infos.some(info => info.id === 'd' && info.url?.includes('/_pleiad/s/s1/file')));
+      check('a link tells main the new URL before the new page finishes loading',
+        !p.frames().some(f => f.url().includes('/_pleiad/s/s1/file')), JSON.stringify(await p.evaluate(() => globalThis.__infos)));
+      release();
       const file = await frameIn('/_pleiad/s/s1/file');
       await file.locator('#content[aria-busy="false"] article').waitFor({ timeout: 8000 });
       const src = await p.locator('.pw-pane iframe').getAttribute('src');
-      await p.waitForFunction(() => globalThis.__infos.some(info => info.id === 'd' && info.url.includes('/_pleiad/s/s1/file')));
-      check('a file link in a window page opens that file in the same tab and tells main the new URL',
-        p.frames().every(f => !f.url().includes('/_pleiad/s/s2/')) && src.includes('/_pleiad/s/s1/file') && src.includes('note.md'), src);
+      for (const end = Date.now() + 8000; Date.now() < end && await titled() <= titledBefore;) await p.waitForTimeout(50);
+      const urls = await p.evaluate(() => globalThis.__infos.filter(info => info.id === 'd' && info.url).map(info => info.url));
+      check('a file link in a window page opens that file in the same tab, tells main the new URL once, and the title after the load',
+        p.frames().every(f => !f.url().includes('/_pleiad/s/s2/')) && src.includes('/_pleiad/s/s1/file') && src.includes('note.md')
+        && urls.length === 1 && urls[0].includes('/_pleiad/s/s1/file') && urls[0].includes('note.md') && await titled() > titledBefore,
+        JSON.stringify({ src, urls }));
       await p.close();
     }
     // ---- Mac: 左上に OS の信号の 3 つが重なるので、帯の最初のタブはその右（左の 80px を空ける）。Windows の帯は左端から ----
