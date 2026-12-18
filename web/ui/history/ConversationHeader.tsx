@@ -88,7 +88,7 @@ export function ConversationHeader({ store, header, subtitle, actions, translati
     {more.changed && <span className="entry-dot" aria-hidden="true" />}
   </>;
   return <>
-    {subtitle && createPortal(<Shown as="span" className="remote-origin" id="remoteOriginLine" shown={Boolean(origin)}>{origin}</Shown>, subtitle)}
+    {subtitle && createPortal(<Shown as="span" className="remote-origin" id="remoteOriginLine" shown={Boolean(origin)} title={origin || undefined}>{origin}</Shown>, subtitle)}
     {createPortal(<>
       <ShownButton id={ids.todo} className={todo.expanded ? 'btn btn-icon on' : 'btn btn-icon'} shown={!todo.hidden} kind="fast"
         aria-expanded={todo.expanded} aria-label={todoLabel} title={todoLabel} onClick={actions.todo}>
