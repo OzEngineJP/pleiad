@@ -79,7 +79,7 @@ export default async function (t) {
     });
     const open = (ref, options) => preview.open(ref, element, { sessionId: 's1', ...options });
 
-    // ---- 窓を開ける条件: 窓の橋があり、電話の幅でない（PC 版のつなぎ先の画面も、PC 版が窓の口を渡していれば開ける） ----
+    // ---- 窓を開ける条件: 橋があり、リモートでなく、電話の幅でない ----
     t.ok('橋が無いブラウザー版では窓を開けない', previewWindowAvailable() === false);
     globalThis.pleiadDesktop = { previewWindows: {} };
     t.ok('PC 版（窓の橋あり）で窓を開ける', previewWindowAvailable() === true);
@@ -87,11 +87,7 @@ export default async function (t) {
     t.ok('電話の幅では窓を開けない', previewWindowAvailable() === false);
     env.setPhone(false);
     globalThis.pleiadRemote = {};
-    t.ok('つなぎ先の画面でも、PC 版が窓の口を渡していれば窓を開ける', previewWindowAvailable() === true);
-    const bridge = globalThis.pleiadDesktop;
-    globalThis.pleiadDesktop = {};
-    t.ok('窓の口を渡さない古い PC 版のつなぎ先の画面では窓を開けない', previewWindowAvailable() === false);
-    globalThis.pleiadDesktop = bridge;
+    t.ok('リモートでは橋があっても窓を開けない', previewWindowAvailable() === false);
     delete globalThis.pleiadRemote;
     t.ok('元に戻ると PC 版で窓を開ける', previewWindowAvailable() === true);
 
@@ -116,17 +112,14 @@ export default async function (t) {
     t.ok('窓が断ったら右パネルのタブへ戻す',
       calls.window.length === 1 && calls.tab.length === 1 && calls.tab[0].path === 'D:/work/a.md', JSON.stringify(calls));
 
-    // ブラウザー版・窓の口の無いリモート・電話の幅は、最初から右パネルのタブ。窓の口のあるリモートは手元と同じに窓で開く
+    // ブラウザー版・リモート・電話の幅は、最初から右パネルのタブ
     reset(); delete globalThis.pleiadDesktop;
     await open({ path: 'D:/work/a.md' });
     t.ok('ブラウザー版は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
-    globalThis.pleiadDesktop = {};
+    globalThis.pleiadDesktop = { previewWindows: {} };
     globalThis.pleiadRemote = {};
     reset(); await open({ path: 'D:/work/a.md' });
-    t.ok('窓の口の無いリモート（古い PC 版）は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
-    globalThis.pleiadDesktop = { previewWindows: {} };
-    reset(); await open({ path: 'D:/work/a.md' });
-    t.ok('窓の口のあるリモートは手元と同じにプレビューの窓で開く', calls.window.length === 1 && calls.tab.length === 0, JSON.stringify(calls));
+    t.ok('リモートは右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
     delete globalThis.pleiadRemote;
     env.setPhone(true); reset();
     await open({ path: 'D:/work/a.md' });

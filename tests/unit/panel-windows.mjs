@@ -82,7 +82,7 @@ export default async function(t) {
   assert.ok(calls.includes('picked'), '選ぶと元の処理が走る');
   t.ok('窓の中のページの頼み: 検査・返事・メニューの経路', true);
 
-  // ---- つなぎ先の画面（リモート）: 窓は開けない。押しても何も起きないことは無く、理由が出る ----
+  // ---- つなぎ先の画面（リモート）: 窓の口が無ければ窓は開けず、押すと理由が出る。窓の口があれば［窓で開く］で開ける ----
   const fakeEl = () => ({ classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {}, dataset: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: v }; }, append() {}, addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({ width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 }) });
   const savedDocument = globalThis.document;
   const savedWindow = globalThis.window;
@@ -106,7 +106,8 @@ export default async function(t) {
       assert.match(notes[0], /openWindowRemote|開けません|can't be opened/);
       panel.dispose();
     }
-    // PC 版のつなぎ先の画面（窓の口あり）: 手元と同じに窓で開く。映像のタブは出さず、今と同じ案内。落としたタブを受けなかった理由を出す
+    // PC 版のつなぎ先の画面（窓の口あり）: ［窓で開く］・drag は手元と同じに窓で開く。クリックで開く道は窓を使わない。
+    // 映像のタブは出さず、今と同じ案内。落としたタブを受けなかった理由を出す
     {
       const notes = [], opened = [];
       let onNotice = null;
@@ -114,7 +115,8 @@ export default async function(t) {
         onNotice: listener => { onNotice = listener; return () => {}; },
         chromeSend() { throw new Error('つなぎ先の画面は映像を中継しない'); } };
       const panel = make({ pleiadRemote: {}, pleiadDesktop: { previewWindows: remoteBridgeOf } }, notes);
-      assert.equal(panel.available(), true); assert.equal(panel.desktop(), true);
+      assert.equal(panel.available(), true);
+      assert.equal(panel.desktop(), false, 'クリックで開く道（unify.openWindow）は窓を使わない（モーダル・右パネルでコメントの道具を使える）');
       assert.equal(panel.button.attrs['aria-disabled'], undefined, '押せる');
       assert.equal(await panel.openCurrent(), true);
       assert.deepEqual(opened[0].tabs, [{ url: '/files/a.html', title: 'a', sessionId: null }]); assert.equal(opened[0].pinned, true);
