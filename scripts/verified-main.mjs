@@ -171,15 +171,6 @@ export async function decideRelease({ api, repo, now = Date.now(), intervalMinut
     const finishing = afterRunId != null && last.id === afterRunId
       && (afterRunAttempt == null || last.run_attempt === afterRunAttempt);
     const released = releasedShaOf(last);
-    // 同じ版を新規に起こすと試行上限がリセットされる。rearm が見逃した試行だけを検査に戻す。
-    // retry から起こした gate には after_run が無いので、検査で見送った試行は再検査しない。
-    if (finishing && released === latest) {
-      const jobs = await jobsOf(api, repo, last);
-      const skipped = (name) => jobs?.some(job => job.name === name && job.conclusion === 'skipped');
-      if (skipped('publish') && skipped('retry')) {
-        return { start: false, sha: latest, waitMs: 0, retryAttempt: last.run_attempt, reason: `run ${last.id} は未公開のため実行機不足を検査する` };
-      }
-    }
     if (released === latest) return { start: false, sha: latest, waitMs: 0, reason: `${latest.slice(0, 8)} は run ${last.id} で既に自動の先行版を起こしている` };
     if (released) {
       let afterLatest = false;
@@ -299,7 +290,7 @@ export async function main(argv, { api = ghApi, now, clock, sleep, maxWaitMs } =
       console.log(`verified-main: ${decision.start ? '始める' : '始めない'}: ${decision.reason}`);
       if (decision.waitedMs > 0) writeSummary(`- 間隔が明けるまで ${Math.ceil(decision.waitedMs / 1000)} 秒待ってから再判定した`);
       writeSummary(`- ${decision.start ? '自動の先行版を始める' : '始めない'}: ${decision.reason}`);
-      writeOutputs({ start: decision.start ? 'true' : 'false', sha: decision.sha, ...(decision.retryAttempt ? { retry_attempt: decision.retryAttempt } : {}) });
+      writeOutputs({ start: decision.start ? 'true' : 'false', sha: decision.sha });
       return 0;
     }
     throw new UsageError(`知らないサブコマンド: ${o.command}`);

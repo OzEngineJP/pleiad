@@ -382,11 +382,6 @@ export default async function (t) {
     t.ok('Evaluation release の自動起動は、plan の if の bot の枝だけで通す。main の ref の条件と許可リストの条件は残し、bot の枝は main の手動起動（dispatch）・タグなし・sha 付きに限る',
       release.jobs.plan.if.startsWith("(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor)")
       && release.jobs.plan.if.endsWith("|| (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))"));
-    const inspect = decide.steps.find(s => s.run?.includes('gh workflow run evaluation-release-retry.yml'));
-    t.ok('gate は見逃した試行だけを元の run id で再試行の判定に渡す',
-      inspect?.if === "steps.decide.outputs.retry_attempt != ''"
-      && inspect.env.RUN_ID === '${{ inputs.after_run }}' && inspect.env.ATTEMPT === '${{ steps.decide.outputs.retry_attempt }}'
-      && inspect.run.includes('-f "run_id=$RUN_ID" -f "run_attempt=$ATTEMPT"'));
     const rearm = release.jobs.rearm;
     const mainJobs = Object.keys(release.jobs).filter(id => id !== 'retry' && id !== 'rearm');
     const rearmStep = rearm?.steps?.find(s => typeof s.run === 'string' && s.run.includes('evaluation-release-gate.yml'));

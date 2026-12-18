@@ -50,13 +50,6 @@ jobs:
           # 終わるところの Evaluation release の run id（rearm の dispatch のときだけ）。その run はまだ in_progress だが、走っているに数えない
           AFTER_RUN_ID: ${{ inputs.after_run }}
         run: node scripts/verified-main.mjs decide --repo "$GITHUB_REPOSITORY"
-      - name: Inspect a missed retry
-        if: steps.decide.outputs.retry_attempt != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.after_run }}
-          ATTEMPT: ${{ steps.decide.outputs.retry_attempt }}
-        run: gh workflow run evaluation-release-retry.yml --repo "$GITHUB_REPOSITORY" --ref main -f "run_id=$RUN_ID" -f "run_attempt=$ATTEMPT"
       - name: Start Evaluation release
         if: steps.decide.outputs.start == 'true'
         env:
