@@ -171,6 +171,10 @@ export function createDesktopHostConnection(hostId, {
 
   const unsubscribeStatus = bridge.onStatus?.(payload => {
     if (closed || payload?.hostId !== hostId) return;
+    if (payload?.status?.migrated === true && terminal && reason === 'reapprove') {
+      void start({ reset: true });
+      return;
+    }
     const mapped = mapDeviceState(payload?.status?.state);
     if (!mapped) return;
     if (mapped === 'no-access' || mapped === 'update-required') {
