@@ -106,16 +106,18 @@ function createPreviewWindows(deps) {
     return entry;
   }
 
-  /** ピン = 主の窓の親にする。Windows は owned window になり、主の窓の前だけに出て他のアプリの前には出ない。ピン無しは親なし（主の窓を押せば後ろへ回る） */
+  /** ピン = 主の窓の親にする。Windows は owned window になり、主の窓の前だけに出て他のアプリの前には出ない。ピン無しは親なし（主の窓を押せば後ろへ回る）。
+   *  Mac は親にしない（子の窓は別の画面へ動かすと消える。L.pinsAsChild）。主の窓の前に保つのは mainFocused */
   function setPinned(entry, pinned) {
     if (!alive(entry)) return;
+    const child = L.pinsAsChild(platform);
     if (pinned) {
       const w = main();
-      try { entry.win.setParentWindow(w); } catch (error) { log('preview setParentWindow: ' + error?.message); }
+      if (child) try { entry.win.setParentWindow(w); } catch (error) { log('preview setParentWindow: ' + error?.message); }
     } else {
       // ピン無しの窓は 1 枚だけ。今ピン無しの別の窓はピンにする
       for (const other of entries.values()) if (other !== entry && !other.pinned && other.shown) setPinned(other, true);
-      try { entry.win.setParentWindow(null); } catch (error) { log('preview setParentWindow: ' + error?.message); }
+      if (child) try { entry.win.setParentWindow(null); } catch (error) { log('preview setParentWindow: ' + error?.message); }
     }
     entry.pinned = pinned;
     send(entry, 'pleiad:preview-pinned', pinned);
@@ -545,7 +547,16 @@ function createPreviewWindows(deps) {
   }
 
   function start() { ensureSpare(); }
-  function mainFocused() { bump('main'); }
+  function mainFocused() {
+    // Mac はピンの窓を主の窓の子にしない（setPinned）。主の窓が前に来たら、ピンの窓をその上へ戻す（前に出した順を保つ。フォーカスは主のまま）
+    if (!L.pinsAsChild(platform)) {
+      for (const id of [...order].reverse()) {
+        const entry = entries.get(id);
+        if (entry?.pinned && visible(entry)) entry.win.moveTop?.();
+      }
+    }
+    bump('main');
+  }
   function reconnect() {
     for (const entry of entries.values()) {
       if (!alive(entry)) continue;

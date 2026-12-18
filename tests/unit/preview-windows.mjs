@@ -12,6 +12,7 @@ const AREA = { x: 0, y: 0, width: 1920, height: 1040 };
 function setup({ platform = 'win32' } = {}) {
   let clock = 0;
   const wins = [];
+  const raised = [];   // moveTop の順
   const timers = [];
   const ipc = { on: new Map(), handle: new Map() };
   const ipcMain = { on: (ch, fn) => ipc.on.set(ch, fn), handle: (ch, fn) => ipc.handle.set(ch, fn) };
@@ -31,7 +32,7 @@ function setup({ platform = 'win32' } = {}) {
     isDestroyed() { return this.destroyed; } isMinimized() { return false; } isVisible() { return this.visible; }
     show() { this.visible = true; } focus() { this.focused++; } removeMenu() {}
     getBounds() { return { ...this.bounds }; } getContentBounds() { return { ...this.bounds }; } setBounds(b) { this.bounds = { ...b }; }
-    setParentWindow(parent) { this.parent = parent; } setOpacity(v) { this.opacity = v; }
+    setParentWindow(parent) { this.parent = parent; } setOpacity(v) { this.opacity = v; } moveTop() { raised.push(this); }
     close() { if (this.destroyed) return; this.destroyed = true; this.webContents.destroyed = true; this.emit('closed'); }
     destroy() { this.close(); }
     isMaximized() { return this.maximized === true; }
@@ -75,7 +76,7 @@ function setup({ platform = 'win32' } = {}) {
     fire(win, 'pleiad:preview-strip', { rect: stripRect, tabs: tabRects });
   };
   const sentOf = (win, channel) => win.webContents.sent.filter(x => x.channel === channel).map(x => x.payload);
-  return { manager, wins, mainWin, advance, fire, boot, sentOf, ipc, cursor, from, now: () => clock, setClock: v => { clock = v; } };
+  return { manager, wins, raised, mainWin, advance, fire, boot, sentOf, ipc, cursor, from, now: () => clock, setClock: v => { clock = v; } };
 }
 
 const tab = (n, extra = {}) => ({ url: `${ORIGIN}/p${n}.html`, title: `T${n}`, ...extra });
@@ -473,6 +474,29 @@ export default async function(t) {
     await new Promise(r => setTimeout(r, 5));
     assert.equal(eb.tabs.length, 2, '止まって一定時間たつとタブが入る'); assert.equal(ea.win.destroyed, true);
     t.ok('Mac: moved が続く間は動かしている・止まれば離した', true);
+  }
+
+  // ---- Mac: ピンの窓を主の窓の子にしない（子の窓は別の画面へ動かすと消える）。主の窓が前に来たら、ピンの窓をその上へ戻す ----
+  {
+    const s = setup({ platform: 'darwin' });
+    const a = s.manager.open({ tabs: [tab(1)], pinned: true });
+    const b = s.manager.open({ tabs: [tab(2)], pinned: true });
+    const c = s.manager.open({ tabs: [tab(3)], pinned: false });
+    const [ea, eb, ec] = [a, b, c].map(id => s.manager.entries.get(id));
+    for (const e of [ea, eb, ec]) { e.shown = true; e.win.visible = true; }
+    assert.ok([ea, eb, ec].every(e => (e.win.parent ?? null) === null), 'Mac はピンの窓も親なし');
+    ea.win.emit('focus'); eb.win.emit('focus');
+    s.manager.mainFocused();
+    assert.deepEqual(s.raised.map(w => w === ea.win ? 'a' : w === eb.win ? 'b' : 'c'), ['a', 'b'], 'ピンの窓だけを、前に出した順を保って主の窓の上へ戻す');
+    s.fire(eb.win, 'pleiad:preview-pin', false);
+    assert.equal(ec.pinned, true, '前のピン無しはピンになる');
+    assert.ok([ea, eb, ec].every(e => (e.win.parent ?? null) === null), 'ピンを付け替えても親は付けない');
+    const w = setup();
+    const p = w.manager.open({ tabs: [tab(1)], pinned: true });
+    const ep = w.manager.entries.get(p); ep.shown = true; ep.win.visible = true;
+    w.manager.mainFocused();
+    assert.equal(ep.win.parent, w.mainWin); assert.equal(w.raised.length, 0, 'Windows は親子で前に保つので戻さない');
+    t.ok('Mac: ピンの窓は子にせず、主の窓が前に来たらその上へ戻す（Windows は今までどおり親子）', true);
   }
 
   // ---- 先に作った窓は動かしても重ねの対象にならない・閉じる処理 ----
