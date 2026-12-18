@@ -23,6 +23,8 @@ export default async function (t) {
   // 試験用の exe 削除（PLEIAD_TEST_DROP_APP_EXECUTABLE*）は製品のビルドに入らないので外す
   const destructiveScan = beforeInstall
     .replace(/^[ \t]*!ifdef PLEIAD_TEST_DROP_APP_EXECUTABLE(?:_AFTER_RETRY)?\r?\n[\s\S]*?^[ \t]*!endif\r?\n/gm, '');
+  const verifyFunction = nsh.split('Function pleiadVerifyAppExecutable')[1]?.split('FunctionEnd')[0] ?? '';
+  const testDropBlocks = [...nsh.matchAll(/^[ \t]*!ifdef PLEIAD_TEST_DROP_APP_EXECUTABLE(?:_AFTER_RETRY)?\r?\n([\s\S]*?)^[ \t]*!endif/gm)].map(m => m[1]);
 
   t.ok('installer.nsh の PLEIAD_OLD_GUID の既定は、旧 appId の GUID', nsh.includes(`!define PLEIAD_OLD_GUID "${guidOf(REAL.oldAppId)}"`) && guidOf(REAL.oldAppId) === REAL_GUID.old);
   t.ok('旧い実行ファイルと入れ先のフォルダー名の既定は Ply.exe・Ply（旧い版の入れ方のまま）', /!define PLEIAD_OLD_EXE "Ply\.exe"/.test(nsh) && /!define PLEIAD_OLD_DIRNAME "Ply"/.test(nsh)); // legacy-name-ok
@@ -41,7 +43,9 @@ export default async function (t) {
   t.ok('customInstall: 固定の付け替えを呼び、AUMID を付け直す', /Call pleiadRepinTaskbar/.test(nsh) && /WinShell::SetLnkAUMI "\$newStartMenuLink" "\$\{APP_ID\}"/.test(nsh) && /WinShell::SetLnkAUMI/.test(nsh.split('!macro pleiadForwardFunctions')[1] ?? ''));
   t.ok('固定の付け替え: 旧い exe を指すものだけを新しい exe に書き換える（旧 exe の入れ先は旧い入れ先から決め、無関係の固定には触れない）', /\$3 == \$pleiadFwdExeUser/.test(nsh) && /\$3 == \$pleiadFwdExeMachine/.test(nsh));
   t.ok('展開の直後の確認: customFiles_x64・customFiles_arm64 が同じ確認の Function を呼ぶ', /!macro customFiles_x64\r?\n\s*StrCpy \$pleiadRetryPackageFile "\$PLUGINSDIR\\app-64\.\$\{COMPRESSION_METHOD\}"\r?\n\s*Call pleiadVerifyAppExecutable/.test(nsh) && /!macro customFiles_arm64\r?\n\s*StrCpy \$pleiadRetryPackageFile "\$PLUGINSDIR\\app-arm64\.\$\{COMPRESSION_METHOD\}"\r?\n\s*Call pleiadVerifyAppExecutable/.test(nsh));
-  t.ok('本体の exe が無ければ package の 7z を確かめてインストール先へ直接展開し直し、それでも無ければ終了コード 4 で止める', /FileExists\} "\$pleiadRetryPackageFile"[\s\S]{0,500}?SetOutPath \$INSTDIR\r?\n\s*Nsis7z::Extract "\$pleiadRetryPackageFile"[\s\S]{0,2500}?SetErrorLevel 4\r?\n\s*Quit/.test(nsh));
+  t.ok('本体の exe が無ければ package の 7z を確かめてインストール先へ直接展開し直し、それでも無ければ終了コード 4 で止める', verifyFunction.includes('SetOutPath $INSTDIR') && verifyFunction.includes('Nsis7z::Extract "$pleiadRetryPackageFile"') && /SetErrorLevel 4\r?\n\s*Quit/.test(verifyFunction));
+  t.ok('試験用の exe 削除に失敗したら終了コード 5 で止まる', testDropBlocks.length === 2 && testDropBlocks.every(body => /Delete "\$appExe"[\s\S]{0,500}?\$\{if\} \$\{FileExists\} "\$appExe"[\s\S]{0,500}?SetErrorLevel 5\r?\n\s*Quit/.test(body)));
+  t.ok('exe 不明の中止の文面は !define 1 か所にまとめ、2 つの MessageBox から使う', (nsh.match(/^[ \t]*!define PLEIAD_MISSING_EXE_MESSAGE /gm) ?? []).length === 1 && (nsh.match(/MessageBox MB_OK\|MB_ICONSTOP "\$\{PLEIAD_MISSING_EXE_MESSAGE\}"/g) ?? []).length === 2);
 
   // 製品のビルドの安全
   t.ok('製品の installer.nsh は PLEIAD_TEST_PIN_DIR・PLEIAD_TEST_SILENT_DIALOG・PLEIAD_TEST_DROP_APP_EXECUTABLE* を !define しない（試験のビルドだけが定義する）', !/^\s*!define\s+PLEIAD_TEST_(PIN_DIR|SILENT_DIALOG|DROP_APP_EXECUTABLE|DROP_APP_EXECUTABLE_AFTER_RETRY)\b/m.test(nsh));
@@ -94,6 +98,9 @@ export default async function (t) {
     t.ok('実行ファイル名が Pleiad でなければ拒否する', /executableName/.test(await rejects(check) ?? ''));
     await write(good.replace('nsis:\n', `nsis:\n  guid: ${REAL_GUID.old}\n`), nsh);
     t.ok('nsis.guid を固定していれば拒否する（GUID が appId から決まらなくなる）', /nsis\.guid/.test(await rejects(check) ?? ''));
+    const withoutExeVerification = nsh.replace(/; --- 本体の exe が残らない更新[\s\S]*?^; 片付けの 1 回分/m, '; 片付けの 1 回分');
+    await write(good, withoutExeVerification);
+    t.ok('古いタグのように exe 確認が無くてもビルド入力の検査は通す', !withoutExeVerification.includes('!macro customFiles_x64') && (await rejects(check)) === null);
     await write(good, `!define PLEIAD_TEST_PIN_DIR "C:\\x"\n${nsh}`);
     t.ok('試験用の PLEIAD_TEST_PIN_DIR を !define した installer.nsh は拒否する', /PLEIAD_TEST_PIN_DIR/.test(await rejects(check) ?? ''));
     await write(good, `!define PLEIAD_TEST_SILENT_DIALOG\n${nsh}`);

@@ -50,6 +50,7 @@
 ; x64・arm64 の両方の分岐に同じ確認がコンパイル時に並ぶので、確認本体は Function に置く（Section の中にラベルを 2 回出さない）。
 ; 再展開は CopyFiles の仲介をせず、extractUsing7za が最後の手段として使う形（Nsis7z::Extract でインストール先へ直接展開）で 1 回だけ行う。
 ; exe が無いのでその exe がロックされていることはなく、結果は直後に確かめる。問い合わせの窓と再試行の輪は要らない。
+!define PLEIAD_MISSING_EXE_MESSAGE "Could not install ${PRODUCT_NAME} because the application executable is missing: $appExe. The installation was stopped before shortcuts and the installed-entry registration were created. Please run this installer again. If it still fails, restart the PC and run this installer again. Your data was not touched."
 !macro pleiadInstallerVerificationFunctions
   Var pleiadRetryPackageFile
 
@@ -61,6 +62,11 @@
         DetailPrint "test only: removing the extracted application executable before verification: $appExe"
         ClearErrors
         Delete "$appExe"
+        ${if} ${FileExists} "$appExe"
+          DetailPrint "test only: could not remove the extracted application executable before verification: $appExe"
+          SetErrorLevel 5
+          Quit
+        ${endIf}
         ClearErrors
       ${endIf}
     !endif
@@ -81,6 +87,11 @@
         DetailPrint "test only: removing the application executable after retrying extraction: $appExe"
         ClearErrors
         Delete "$appExe"
+        ${if} ${FileExists} "$appExe"
+          DetailPrint "test only: could not remove the application executable after retrying extraction: $appExe"
+          SetErrorLevel 5
+          Quit
+        ${endIf}
         ClearErrors
       ${endIf}
     !endif
@@ -89,9 +100,9 @@
       DetailPrint "The application executable is still missing after retrying extraction: $appExe"
       ; 黙って入れる（/S）ときも窓を出す（/SD を付けない）。試験のビルドだけ /SD IDOK
       !ifdef PLEIAD_TEST_SILENT_DIALOG
-        MessageBox MB_OK|MB_ICONSTOP "Could not install ${PRODUCT_NAME} because the application executable is missing: $appExe. The installation was stopped before shortcuts and the installed-entry registration were created. Please run this installer again. If it still fails, restart the PC and run this installer again. Your data was not touched." /SD IDOK
+        MessageBox MB_OK|MB_ICONSTOP "${PLEIAD_MISSING_EXE_MESSAGE}" /SD IDOK
       !else
-        MessageBox MB_OK|MB_ICONSTOP "Could not install ${PRODUCT_NAME} because the application executable is missing: $appExe. The installation was stopped before shortcuts and the installed-entry registration were created. Please run this installer again. If it still fails, restart the PC and run this installer again. Your data was not touched."
+        MessageBox MB_OK|MB_ICONSTOP "${PLEIAD_MISSING_EXE_MESSAGE}"
       !endif
       SetErrorLevel 4
       Quit
