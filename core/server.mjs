@@ -5564,15 +5564,21 @@ async function fillCliExecutableState(backend, info, status) {
     executableUpdate: state.updateAvailable ? { available: true, unknown: state.unknown === true } : null };
 }
 
-/** ターンの前の確かめ。動いているプロセスより新しい実行ファイルが自動で選ばれていれば、保留を置く（暇ならすぐ切り替える） */
+/** ターンの前の確かめ。動いているプロセスより新しい実行ファイルが自動で選ばれていれば、保留を置く（暇ならすぐ切り替える）。busy で残った保留も、実行ファイルが消えたら待つ理由が無くなるので確かめ直す */
 async function maybePlanCliUpdate(backend) {
   if (!backend?.cliSelection?.updateCheck) return;
   const id = backend.id;
   const state = cliSelectionState(id);
-  if (state.pending || state.switching) return;
+  if (state.switching || (state.pending && state.pending.upgrade !== true)) return;
+  const pendingBefore = state.pending?.upgrade === true ? state.pending : null;
   const checked = await backend.cliSelection.updateCheck({ log: () => {} }).catch(() => null);
   if (!checked?.updateAvailable) return;
-  state.pending = { path: null, automatic: true, upgrade: checked.gone === true ? false : true };
+  if (pendingBefore) {
+    if (state.pending !== pendingBefore || checked.gone !== true) return;
+    state.pending = { ...pendingBefore, upgrade: false };
+  } else {
+    state.pending = { path: null, automatic: true, upgrade: checked.gone === true ? false : true };
+  }
   if (!runningCliConversations(id).length) await applyCliSwitch(id);
   else await emitCliStatus(id).catch(() => {});
 }
