@@ -249,6 +249,21 @@ export default async function (t) {
     const decide = async ({ releaseRuns = [], now = T0 + minutes(60), intervalMinutes = 30 } = {}) => decideRelease({
       api: fakeApi({ mainSha: sha('d'), queueRuns: [bFull], releaseRuns, jobs, compare }).get, repo: REPO, now, intervalMinutes,
     });
+    const missed = releaseRun({ conclusion: 'failure' });
+    const inspect = async (publish, retry, afterRunId) => {
+      const attempts = new Map(jobs);
+      attempts.set(missed.id, [job(missed, 'mac (x64)'), job(missed, 'mac (arm64)', { conclusion: 'cancelled' }),
+        job(missed, 'publish', { conclusion: publish }), job(missed, 'retry', { conclusion: retry })]);
+      const api = fakeApi({ queueRuns: [bFull], releaseRuns: [missed], jobs: attempts, compare });
+      return decideRelease({ api: api.get, repo: REPO, now: T0, afterRunId });
+    };
+    const recovery = await inspect('skipped', 'skipped', missed.id);
+    t.ok('同じ版の公開と再試行がともに見送られたら、元の試行を検査し、新規には始めない',
+      !recovery.start && recovery.retryAttempt === 1 && recovery.waitMs === 0, JSON.stringify(recovery));
+    for (const result of [await inspect('success', 'skipped', missed.id), await inspect('skipped', 'success', missed.id),
+      await inspect('skipped', 'skipped', null)]) {
+      t.ok('公開済み・検査済み・after_run 無しなら再検査も新規起動もしない', !result.start && !result.retryAttempt);
+    }
     const first = await decide();
     t.ok('緑の版があり、まだ自動の先行版が無ければ起こす（緑の版の sha を返す）', first.start === true && first.sha === sha('b'));
     const none = await decideRelease({ api: fakeApi({ mainSha: sha('d'), queueRuns: [], jobs }).get, repo: REPO, now: T0 });

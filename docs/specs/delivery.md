@@ -13,7 +13,7 @@ paths:
 - デスクトップの通常版は Latest、先行版は Pre-release とし Android 版と公開先を分ける。
 - main に入る変更はマージキュー（merge_group）で全統合試験と集計を通す。落ちた PR は main に入らずキューから外れ、落ちた job と suite の名前が PR に 1 回コメントされる（キューから外れてマージされていないことを確かめてから書く）。
 - Evaluation release は正式版のタグで起動する。新しい先行版は main を選び、タグを空にして手動で開始するか、Evaluation release gate が merge queue の全統合試験で緑になった main の版に sha を付けて起動する。どちらも配布対象のコミットで全統合試験に合格したときだけ公開する。Android タグは対象外とする。
-- Evaluation release の完了を受ける evaluation-release-retry は、GitHub の hosted runner を取得できなかった job だけの失敗を attempt 3 まで自動でやり直す。試験・署名・公証などの失敗が混ざるときはやり直さない。bot（GITHUB_TOKEN）の dispatch で始まった run は workflow_run を起こさないので、Evaluation release の最後の job `retry` が失敗・取り消し時に evaluation-release-retry を dispatch で起こし、失敗・取り消しが無い終了時は `rearm`（やり直さずに終わるときは evaluation-release-retry）が Evaluation release gate を起こし直す。
+- Evaluation release の完了を受ける evaluation-release-retry は、GitHub の hosted runner を取得できなかった job だけの失敗を attempt 3 まで自動でやり直す。試験・署名・公証などの失敗が混ざるときはやり直さない。bot（GITHUB_TOKEN）の dispatch で始まった run は workflow_run を起こさないので、Evaluation release の最後の job `retry` が公開ジョブが成功しなかったときや公開後の失敗・取り消し時に evaluation-release-retry を dispatch で起こし、公開ジョブが成功して失敗・取り消しが無いときは `rearm`（やり直さずに終わるときは evaluation-release-retry）が Evaluation release gate を起こし直す。公開と再試行の両方がスキップされた場合、終了時の gate は同じ版を新規に起動せず、after_run で指定された元の試行を evaluation-release-retry に渡す。
 - α は統合ブランチの `alpha-v` のタグを Pre-release で出し、選んだ利用者にだけ届ける。
 - インストーラーとは別の版別実行場所にサーバーと保持役を置き、同梱した Node.js で動かす。
 - 更新はロック・通常停止・通常起動を通り、データ形式の変更を扱う。
