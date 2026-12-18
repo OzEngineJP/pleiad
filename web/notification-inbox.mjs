@@ -56,6 +56,13 @@ export function describeNotification(n, t, titleOf = () => '') {
     // 端末の追加の許可待ちは、待っている端末の名前を出す（題に入れてある）
     const who = what === 'device' ? title : name;
     line = t(`inbox.line.${what}.${who ? 'named' : 'plain'}.${open ? 'open' : 'closed'}`, { name: who });
+  } else if (n.kind === 'failed' && n.login) {
+    // 接続先のログイン切れ（1 接続先に 1 行）。1 行目は「〇〇 のログインが切れました」、2 行目に止まった件数・切り替えた先・ログインし直したか
+    line = t('inbox.line.loginExpired.title', { name: n.login.name || '' });
+    const sub = n.login.reloggedIn ? t('inbox.line.loginExpired.reloggedIn')
+      : n.login.stopped > 0 ? t('inbox.line.loginExpired.stopped', { count: n.login.stopped })
+      : n.login.switchedTo ? t('inbox.line.loginExpired.switched', { name: n.login.switchedTo }) : '';
+    return { icon: 'warn', line, place: sub, outcome: '', open: false };
   } else if (n.kind === 'failed') {
     line = name ? t('inbox.line.failed.named', { name }) : title ? t('inbox.line.failed.titled', { title }) : t('inbox.line.failed.plain');
   } else if (n.kind === 'report') {

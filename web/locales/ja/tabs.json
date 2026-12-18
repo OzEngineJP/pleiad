@@ -66,6 +66,7 @@
     "openWindowRemote": "つなぎ先の画面では、窓で開けません。右パネルで使ってください。",
     "openWindowVideo": "AI のブラウザーのタブは、窓に出せません。右パネルのままにしました。",
     "openWindowFailed": "窓を開けませんでした。右パネルのままにしました。",
+    "dropForeign": "ほかの画面で開いたタブは、この右パネルには入れられません。",
     "intoPanel": "右パネルに入れる",
     "pinWindow": "前に固定する",
     "unpinWindow": "前の固定を外す",

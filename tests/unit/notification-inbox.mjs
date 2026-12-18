@@ -124,10 +124,15 @@ export default async function (t) {
     const room = await fs.mkdtemp(path.join(os.tmpdir(), 'notifications-cap-'));
     const cap = createNotifications({ dataDir: room, now });
     try {
-      for (let i = 0; i < NOTIFICATION_MAX + 20; i++) { clock += 1; cap.add({ kind: 'done', dedupeKey: `done:c:${i}`, at: clock, sessionId: `c${i}`, viewing: i < 10, data: {} }); }
-      const items = cap.list({ limit: 100 }).items;
-      t.ok(`件数は ${NOTIFICATION_MAX} 件まで。新しい方を残す`, (() => { const rows = []; let before = null; for (;;) { const p = cap.list({ limit: 100, before }); rows.push(...p.items); if (!p.hasMore) break; before = p.items.at(-1).seq; } return rows.length === NOTIFICATION_MAX && rows[0].target.sessionId === `c${NOTIFICATION_MAX + 19}`; })());
-      t.ok('捨てるのは既読が先（先頭の 10 件は既読だったので、未読の古い分より先に消える）', cap.list({ limit: 100 }).items.length === 100 && items.every((x) => x.unread));
+      const allRows = () => { const rows = []; let before = null; for (;;) { const p = cap.list({ limit: 100, before }); rows.push(...p.items); if (!p.hasMore) break; before = p.items.at(-1).seq; } return rows; };
+      for (let i = 0; i < NOTIFICATION_MAX + 20; i++) { clock += 1; cap.add({ kind: 'done', dedupeKey: `done:c:${i}`, at: clock, sessionId: `c${i}`, viewing: i >= 15 && i < 25, data: {} }); }
+      t.ok(`件数は ${NOTIFICATION_MAX} 件まで。新しい方を残す`, allRows().length === NOTIFICATION_MAX && allRows()[0].target.sessionId === `c${NOTIFICATION_MAX + 19}`);
+      t.ok('捨てるのは古い方から（既読かどうかで順番を変えない）', (() => { const ids = allRows().map((x) => x.target.sessionId); return ['c15', 'c16', 'c17', 'c18', 'c19'].every((id) => !ids.includes(id)) && ['c20', 'c21', 'c22', 'c23', 'c24'].every((id) => ids.includes(id)); })());
+      clock += 1;
+      cap.add({ kind: 'done', dedupeKey: 'done:plain-chat:1', at: clock, sessionId: 'plain-chat', viewing: true, data: {} });
+      clock += 1;
+      cap.add({ kind: 'done', dedupeKey: 'done:channel-flood:1', at: clock, sessionId: 'thread-1', channelId: 'c_busy', data: {} });
+      t.ok('上限を超えても、載せたばかりの既読の完了を古い未読より先に捨てない', allRows().some((x) => x.target.sessionId === 'plain-chat'));
       const liveWait = cap.add({ kind: 'wait', dedupeKey: 'wait:keep', at: clock, sessionId: 'keep', viewing: true, data: { ask: 'approval' } });
       for (let i = 0; i < NOTIFICATION_MAX; i++) { clock += 1; cap.add({ kind: 'done', dedupeKey: `overflow:${i}`, at: clock, data: {} }); }
       t.ok('既読の未解決の待ちは通知の件数上限でも消さない', cap.counts().waiting === 1 && cap.list({ filter: 'wait' }).items.some(x => x.id === liveWait.id));

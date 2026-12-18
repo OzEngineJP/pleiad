@@ -37,11 +37,12 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
     const targetId = replace?.targetId ?? input.targetId ?? `page:${++serial}`;
     let page;
     if (kind === 'viz' || (kind === 'html' && path && !input.url) || ['file', 'dir'].includes(kind)) {
-      // 開く先はサーバーが決める（core/browser-unify-ws.mjs の pageOpen。可視化は hash、HTML のファイルは kind:'html'）。
+      // 開く先はサーバーが決める（core/browser-unify-ws.mjs の pageOpen。可視化は hash）。
+      // HTML のファイルもほかのファイルと同じファイルのページ（共通のプレビュー）で開く。元の HTML の鍵の URL は kind:'html' で頼んだときだけ
       // tab は変化の見張りの持ち主（core/page-watch.mjs の owner。タブを閉じた・タブの中で移ったときにその分だけ外す）
       const request = kind === 'viz'
         ? { sessionId, kind: 'viz', hash: String(vizHash ?? hash ?? ''), tab: targetId, ...(entry ? { entry } : {}), ...(input.title ? { title: input.title } : {}), ...(input.path ? { path: input.path } : {}) }
-        : { sessionId, kind:kind === 'file' && /\.html?$/i.test(path ?? '') ? 'html' : kind, path, tab: targetId, ...(input.title ? { title: input.title } : {}) };
+        : { sessionId, kind, path, tab: targetId, ...(input.title ? { title: input.title } : {}) };
       const opened = await pageOpen(request);
       const url = new URL(opened?.suffix || opened?.url || '', origin);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('invalid-url');

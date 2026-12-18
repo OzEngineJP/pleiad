@@ -55,6 +55,9 @@ export default async function (t) {
     const none = await manager.call('parent', 'pleiad_delegate', { backend: 'claude', task: 'work 2', title: 'No candidate' });
     await until(() => manager.get(none.taskId)?.status === 'failed');
     t.ok('切り替え先が無ければ失敗のまま止まる', manager.get(none.taskId).backend === 'claude' && runs.length === 1 && reroutes.length === 1);
+    t.ok('失敗の記録に、機械が読める切れた接続先（backend・account の id・name の表示名）を残す',
+      JSON.stringify(manager.get(none.taskId).loginExpired) === JSON.stringify({ backend: 'claude', account: 'acct-1', name: 'work' }),
+      JSON.stringify(manager.get(none.taskId).loginExpired));
 
     // ---- 固定（依頼元が委譲先を書いた。routing.mode: pinned）の子は切り替えない
     nextTarget = { backend: 'codex', model: 'gpt-5.5', account: null };

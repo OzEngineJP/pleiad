@@ -25,6 +25,9 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, exempt 
     swallowClick = false;
     if (disposed) { detach(); return; }
     if (!isOpen() || !isFront()) return;
+    // 短い知らせ（notify の .file-toast）は、開いている窓やメニューとは別の層。押しても「外」にしない
+    // （拡大表示の中で消した後の「元に戻す」を押すと、拡大表示ごと閉じてしまうため）
+    if (e.target?.closest?.('.file-toast')) return;
     const path = e.composedPath?.() ?? [];
     const hit = node => node && (path.includes(node) || node.contains?.(e.target));
     const anchor = resolve(exempt);

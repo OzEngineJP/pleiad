@@ -45,6 +45,7 @@ export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'rawStatus', mirror: 'status' },        // 便りの rawStatus（無ければ status）が写しの status
   { wire: 'error', plain: true },
   { wire: 'limit', plain: true },
+  { wire: 'loginExpired', plain: true },   // ログイン切れで失敗したときの切れた接続先（{ backend, account, name }）
   { wire: 'backend', plain: true }, { wire: 'model', plain: true }, { wire: 'effort', plain: true },
   { wire: 'mode', plain: true }, { wire: 'cwd', plain: true },
   { wire: 'sessionId', mirror: 'remoteSessionId', plain: true },   // ホストでの会話

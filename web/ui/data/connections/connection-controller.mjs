@@ -79,7 +79,7 @@ export function createConnectionController({
     const accts = b.capabilities?.accounts ? accountList(b.id) : [];
     const eps = b.capabilities?.compatEndpoints ? compatEndpoints.list(b.id) : [];
     const cliBad = st.supported && (!st.loggedIn || st.expired) && !st.pending && !st.unconfirmed;
-    const fix = accts.filter((a) => !a.ready).length + eps.filter((e) => e.ready === false).length + (cliBad && connDefaultOf(b.id).kind === 'cli' ? 1 : 0);
+    const fix = accts.filter((a) => !a.ready || a.expired).length + eps.filter((e) => e.ready === false).length + (cliBad && connDefaultOf(b.id).kind === 'cli' ? 1 : 0);
     return { n: 1 + accts.length + eps.length, fix };
   }
 

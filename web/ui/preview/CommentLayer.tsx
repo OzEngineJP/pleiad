@@ -2,13 +2,16 @@
 // 押す・引くの扱いは Preview.tsx（ほかの道具と同じ面の pointer で受ける）。ここは位置の計算と描くことだけ。
 // 位置は割合で持つので、描くときも %（PDF はページの上端、行は行の高さから px）。拡大しても札と欄の大きさは変えない（--z で割る）。
 import { Fragment, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { clock, whereShort } from '../../comment-text.mjs';
+import { clock, whereDetail } from '../../comment-text.mjs';
 import { lang, t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import type { PdfInfo } from './bodies';
 import { COMMENT_TEXT_MAX, type PvComment } from './comments';
+import { commentMark, inkKey, inkMark, type Hidden } from './edits';
+import { deleteKey, InkGlyph } from './EditParts';
 import { PvIcon } from './icons';
+import type { InkItem } from './ink';
 
 /** コード・ソースの行の高さと上の余白（preview.css の .doc-code と同じ） */
 export const LINE_H = 22;
@@ -83,11 +86,19 @@ function styleOf(c: PvComment, frame: CommentFrame) {
 export type CommentRow = { c: PvComment; n: number };
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
+/** 消える・戻る動きの印（edits.ts の commentMark）と、一覧の行に載っている札 */
+export type MarkMotion = { out: ReadonlySet<string>; back: ReadonlySet<string>; hov?: string };
+const motionClass = (id: string, motion?: MarkMotion) =>
+  `${motion?.out.has(commentMark(id)) ? ' out' : ''}${motion?.back.has(commentMark(id)) ? ' in' : ''}`;
+
 /** 中身の上の層（.pv-doc の中）。札は Button（data-cid）、選んだ範囲の角（data-chdl）は Preview が引いて動かす */
-export function CommentMarks({ rows, act, drop, frame, live, note, onOpen }: {
+export function CommentMarks({ rows, act, drop, frame, live, note, motion, pins, onOpen }: {
   rows: readonly CommentRow[]; act?: string; drop?: string; frame: CommentFrame;
   live?: { lines: boolean; box: CommentBox };
-  note?: { row: CommentRow; at: NoteAt; onText: (text: string) => void; onDone: () => void; onRemove: () => void };
+  note?: { row: CommentRow; at: NoteAt; mac: boolean; onText: (text: string) => void; onDone: () => void; onRemove: () => void };
+  motion?: MarkMotion;
+  /** 札のボタン（id → 要素）。欄を閉じた後に札へフォーカスを返すのに使う */
+  pins?: { current: Map<string, HTMLElement> };
   onOpen: (id: string) => void;
 }) {
   const [hover, setHover] = useState<string>();
@@ -100,7 +111,7 @@ export function CommentMarks({ rows, act, drop, frame, live, note, onOpen }: {
         <div className="pv-lines-sel" style={style.box} />
         {on && <div className="pv-lines-grab" style={style.box} data-cid={c.id} />}
       </Fragment>;
-      return c.kind === 'point' ? null : <div key={`b-${c.id}`} className={`pv-area${on ? ' act' : ''}`}
+      return c.kind === 'point' ? null : <div key={`b-${c.id}`} className={`pv-area${on ? ' act' : ''}${motionClass(c.id, motion)}`}
         style={style.box} data-cid={on ? c.id : undefined}>
         {on && (['nw', 'ne', 'sw', 'se'] as const).map(corner => <span key={corner} className="pv-hdl" data-h={corner} data-chdl={corner} />)}
       </div>;
@@ -110,14 +121,16 @@ export function CommentMarks({ rows, act, drop, frame, live, note, onOpen }: {
       : <div className="pv-area live" style={{ left:live.box.x, top:live.box.y, width:live.box.w, height:live.box.h }} />)}
     {rows.map(({ c, n }) => {
       const style = styleOf(c, frame);
-      return <div key={`p-${c.id}`} className={`pv-pin${act === c.id ? ' act' : ''}${drop === c.id ? ' drop' : ''}`} style={{ left:style.left, top:style.top }}>
+      return <div key={`p-${c.id}`} className={`pv-pin${act === c.id ? ' act' : ''}${drop === c.id ? ' drop' : ''}${motion?.hov === c.id ? ' hov' : ''}${motionClass(c.id, motion)}`}
+        style={{ left:style.left, top:style.top }}>
         {/* 押す・引くは面の pointer で受ける（引いた後に開かないように）。Enter・Space だけここで開く */}
-        <Button className="pv-pin-b" data-cid={c.id} aria-label={t('preview.comment.label', { n })}
+        <Button ref={element => { if (element) pins?.current.set(c.id, element); else pins?.current.delete(c.id); }}
+          className="pv-pin-b" data-cid={c.id} aria-label={t('preview.comment.label', { n })}
           onClick={event => { if (!event.detail) onOpen(c.id); }}
           onPointerEnter={() => setHover(c.id)} onPointerLeave={() => setHover(value => value === c.id ? undefined : value)}>
           <b>{n}</b>
         </Button>
-        {hover === c.id && note?.row.c.id !== c.id && <span className="pv-pin-tip">{c.text || whereShort(c, lang)}</span>}
+        {hover === c.id && note?.row.c.id !== c.id && c.text && <span className="pv-pin-tip">{c.text}</span>}
       </div>;
     })}
     {note && <CommentNote {...note} anchor={styleOf(note.row.c, frame)} />}
@@ -127,8 +140,8 @@ export function CommentMarks({ rows, act, drop, frame, live, note, onOpen }: {
 /** 欄の置き場: 指す点からの横のずれ（画面の px）と、札の下に出すか */
 export type NoteAt = { dx: number; below: boolean };
 
-function CommentNote({ row: { c, n }, anchor, at, onText, onDone, onRemove }: {
-  row: CommentRow; anchor: { left: string; top: string }; at: NoteAt;
+function CommentNote({ row: { c, n }, anchor, at, mac, onText, onDone, onRemove }: {
+  row: CommentRow; anchor: { left: string; top: string }; at: NoteAt; mac: boolean;
   onText: (text: string) => void; onDone: () => void; onRemove: () => void;
 }) {
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -144,36 +157,78 @@ function CommentNote({ row: { c, n }, anchor, at, onText, onDone, onRemove }: {
     <span className="pv-tag">{n}</span>
     <Input type="text" autoFocus value={c.text} maxLength={COMMENT_TEXT_MAX} placeholder={t('preview.comment.placeholder')}
       aria-label={t('preview.comment.text', { n })} onChange={event => onText(event.target.value)} onKeyDown={onKey} />
-    <span className="pv-where">{whereShort(c, lang)}</span>
-    <Button className="btn btn-icon" title={t('preview.comment.delete')} aria-label={t('preview.comment.delete')} onClick={onRemove}>
-      <PvIcon name="close" />
+    <Button className="btn btn-icon" title={t('preview.withKey', { label:t('preview.comment.delete'), key:deleteKey(mac) })}
+      aria-label={t('preview.comment.delete')} onClick={onRemove}>
+      <PvIcon name="trash" />
     </Button>
   </div>;
 }
 
-/** 右の一覧（💬 n）。押すとそこへ移って欄を開く・その場で書き直す・× で消す。sheet は狭い幅で面の下から出す形 */
-export function CommentList({ rows, act, onGo, onText, onRemove, onClose, sheet }: {
-  rows: readonly CommentRow[]; act?: string; onGo: (c: PvComment) => void;
-  onText: (id: string, text: string) => void; onRemove: (id: string) => void; onClose: () => void; sheet?: boolean;
-}) {
+/** 一覧の書き込みの行（index は書き込みの並びの何番目か。detail は PDF のページなど、札だけでは分からない情報） */
+export type InkRow = { item: InkItem; index: number; detail: string };
+/** 一覧の行に載っている物（面の上に印を出す） */
+export type Ghost = { c?: string; ink?: number };
+type ListProps = {
+  rows: readonly CommentRow[]; inks: readonly InkRow[]; act?: string; sel?: number; offs: Hidden; motion: MarkMotion; sheet?: boolean;
+  onGo: (c: PvComment) => void; onGoInk: (index: number) => void; onText: (id: string, text: string) => void;
+  onRemove: (ids: string[]) => void; onRemoveInk: (indexes: number[]) => void;
+  onHide: (id: string) => void; onHideInk: (index: number) => void; onGhost: (ghost?: Ghost) => void; onClose: () => void;
+};
+
+// i18n-dynamic: preview.list.
+/** 右の一覧（💬 n）: コメント → 書き込みのまとまり。押すとそこへ移って選ぶ・その場で書き直す・目で隠す・ごみ箱で消す。sheet は狭い幅で面の下から出す形 */
+export function CommentList({ rows, inks, act, sel, offs, motion, sheet, onGo, onGoInk, onText, onRemove, onRemoveInk, onHide, onHideInk,
+  onGhost, onClose }: ListProps) {
+  const rowClass = (on: boolean, off: boolean, mark: string, ink = false) => `pv-cl-row${ink ? ' ink' : ''}${on ? ' act' : ''}${off ? ' off' : ''}`
+    + `${motion.out.has(mark) ? ' out' : ''}${motion.back.has(mark) ? ' in' : ''}`;
+  const acts = (kind: 'comment' | 'line' | 'rect', off: boolean, words: Record<string, string | number>, hide: () => void, remove: () => void) =>
+    <span className="pv-cl-acts">
+      <Button className="btn btn-icon eye" aria-pressed={off} title={off ? t('preview.list.show') : t('preview.list.hide')}
+        aria-label={t(`preview.list.${off ? 'showItem' : 'hideItem'}.${kind}`, words)} onClick={hide}>
+        <PvIcon name={off ? 'eye-off' : 'eye'} />
+      </Button>
+      <Button className="btn btn-icon del" title={t('preview.edit.delete')} aria-label={t(`preview.list.deleteItem.${kind}`, words)} onClick={remove}>
+        <PvIcon name="trash" />
+      </Button>
+    </span>;
+  const group = (kind: 'comment' | 'ink', count: number, remove: () => void) => <div className="pv-cl-grp">
+    <span>{t(`preview.list.group.${kind}`)}</span><span className="n">{count}</span><span className="pv-cl-gap" />
+    <Button className="btn btn-icon" title={t(`preview.list.deleteAll.${kind}`)} aria-label={t(`preview.list.deleteAll.${kind}`)} onClick={remove}>
+      <PvIcon name="trash" />
+    </Button>
+  </div>;
   return <aside className={`pv-clist${sheet ? ' pv-sheet' : ''}`} aria-label={t('preview.comment.list')}>
     <div className="pv-cl-hd">
-      <span>{t('preview.tool.comment')}</span>
+      <span>{t('preview.list.title')}</span>
       <span className="pv-cl-gap" />
       <Button className="btn btn-icon" title={t('preview.comments.close')} aria-label={t('preview.comments.close')} onClick={onClose}>
         <PvIcon name="close" />
       </Button>
     </div>
-    <div className="pv-cl-bd">
-      {rows.length ? rows.map(({ c, n }) => <div key={c.id} className={`pv-cl-row${act === c.id ? ' act' : ''}`}>
-        <Button className="pv-cl-go" onClick={() => onGo(c)}><span className="pv-tag">{n}</span><span className="pv-wh">{whereShort(c, lang)}</span></Button>
-        <Input type="text" value={c.text} maxLength={COMMENT_TEXT_MAX} placeholder={t('preview.comment.placeholder')}
-          aria-label={t('preview.comment.text', { n })} onChange={event => onText(c.id, event.target.value)}
-          onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } }} />
-        <Button className="btn btn-icon pv-cl-del" title={t('preview.comment.delete')} aria-label={t('preview.comment.delete')} onClick={() => onRemove(c.id)}>
-          <PvIcon name="close" />
-        </Button>
-      </div>) : <p className="pv-cl-empty">{t('preview.comment.empty')}</p>}
+    <div className="pv-cl-bd" onPointerLeave={() => onGhost(undefined)}>
+      {!rows.length && !inks.length && <p className="pv-cl-empty">{t('preview.comment.empty')}</p>}
+      {rows.length > 0 && group('comment', rows.length, () => onRemove(rows.map(row => row.c.id)))}
+      {rows.map(({ c, n }) => {
+        const off = offs.cm.has(c.id), detail = whereDetail(c, lang);
+        return <div key={c.id} className={rowClass(act === c.id, off, commentMark(c.id))} onPointerEnter={() => onGhost({ c:c.id })}>
+          <Button className="pv-cl-go" onClick={() => onGo(c)}><span className="pv-tag">{n}</span>{detail && <span className="pv-wh">{detail}</span>}</Button>
+          {acts('comment', off, { n }, () => onHide(c.id), () => onRemove([c.id]))}
+          <Input type="text" value={c.text} maxLength={COMMENT_TEXT_MAX} placeholder={t('preview.comment.placeholder')}
+            aria-label={t('preview.comment.text', { n })} onChange={event => onText(c.id, event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } }} />
+        </div>;
+      })}
+      {inks.length > 0 && group('ink', inks.length, () => onRemoveInk(inks.map(row => row.index)))}
+      {inks.map(({ item, index, detail }) => {
+        const off = offs.ink.has(inkKey(item)), kind = item.t === 'rect' ? 'rect' : 'line';
+        return <div key={index} className={rowClass(sel === index, off, inkMark(item), true)} onPointerEnter={() => onGhost({ ink:index })}>
+          <Button className="pv-cl-go" onClick={() => onGoInk(index)}>
+            <InkGlyph item={item} /><span className="pv-kd">{kind === 'rect' ? t('preview.tool.rect') : t('preview.edit.line')}</span>
+            {detail && <span className="pv-wh">{detail}</span>}
+          </Button>
+          {acts(kind, off, {}, () => onHideInk(index), () => onRemoveInk([index]))}
+        </div>;
+      })}
     </div>
   </aside>;
 }

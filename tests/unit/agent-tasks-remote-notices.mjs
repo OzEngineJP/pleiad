@@ -52,6 +52,9 @@ export default async function (t) {
     await adopt(5); await telemetry(5, { hostBackground: { since: 0, tasks: [{ kind: 'shell', label: 'job' }], reply: 'working' } });
     manager.checkSilence(); await until(() => background.length === 1);
     t.ok('裏待ちの知らせに子の返答を添え、無音は重ならない', background[0][0] === id(5) && background[0][2] === 'working' && !silence.some(x => x[0] === id(5)));
+    await telemetry(5, { hostBackground: null, lastActivityAt: 0 });
+    clock += 4 * 60000; manager.checkSilence(); await sleep(20);
+    t.ok('裏待ちが終わった直後は無音の時計を数え直し、無音通知を重ねない', !silence.some(x => x[0] === id(5)));
 
     await manager.mirror(id(1), { status: 'completed' });
     await manager.mirror(id(2), { status: 'completed' });

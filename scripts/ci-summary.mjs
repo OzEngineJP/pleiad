@@ -4,7 +4,7 @@
 //
 //   NEEDS_JSON='{"decision-ledger":{"result":"success"},"test-pr":{"result":"success"},"ui":{"result":"success"}}' GITHUB_EVENT_NAME=pull_request node scripts/ci-summary.mjs
 //
-// 提出時とマージ待ちでは速い検査だけを行い、配布時には全項目を要求する。
+// 提出時は速い検査だけを行い、マージ待ち（merge_group）と配布時には全項目を要求する。
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,7 +13,7 @@ const heavy = ['test', 'safe-storage', 'browser', 'windows-installers'];
 const full = { required: [...common, ...heavy], skipped: ['test-pr'] };
 const checks = new Map([
   ['pull_request', { required: [...common, 'test-pr'], skipped: heavy }],
-  ['merge_group', { required: common, skipped: [...heavy, 'test-pr'] }],
+  ['merge_group', full],
   ['push', full],
   ['workflow_dispatch', full],
 ]);

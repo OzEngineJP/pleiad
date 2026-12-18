@@ -41,7 +41,6 @@ const CARET = ['M7 10l5 5 5-5'];
 const FOLDER_ADD = ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M12 11v5M9.5 13.5h5'];
 const REPLY = ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 6 6v3'];
 const PENCIL = ['m15 4 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z'];
-const PLAY = ['M8 5l11 7-11 7z'];
 const DEFAULT_TAG = () => t('chat.model.default');
 const REFETCH_MS = 200;
 
@@ -139,7 +138,6 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [gone, setGone] = useState(false);
   const [noticeText, setNoticeText] = useState('');
   const [errorText, setErrorText] = useState('');
-  const [wakeBusy, setWakeBusy] = useState(false);
   const [vocab, setVocab] = useState<{ modes: Loose; models: Loose; efforts: Loose } | null>(null);
   const [routingData, setRoutingData] = useState<Loose | null>(null);
   const [routingStatus, setRoutingStatus] = useState('');
@@ -333,28 +331,6 @@ function BotPageInner({ host, mountPoints, bind }: {
     void loadVocab(merged);
     void loadActivity(merged);
   }, [loadActivity, loadVocab]);
-
-  const wakeBot = useCallback(async () => {
-    const S = stateRef.current;
-    if (!S.bot || !S.id) return;
-    const botId = S.id;
-    const name = S.bot.name ?? '';
-    setWakeBusy(true);
-    setErrorText('');
-    try {
-      const r = await host.invoke('bots.wake', { botId });
-      if (S.id !== botId) return;
-      const bot = await host.invoke('bots.get', { botId });
-      if (S.id === botId) applyBot(bot);
-      // 起こせたか、まだ全部が上限かをその場に出す（この画面にトーストは無い）
-      if (r?.woke) setErrorText(t('channels:bot.woke', { bot: bot?.name ?? name }));
-      else setErrorText(t('channels:bot.wakeFailed'));
-    } catch (e) {
-      if (S.id === botId) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
-    } finally {
-      setWakeBusy(false);
-    }
-  }, [applyBot, host]);
 
   const applyRoutingVersion = useCallback((version: string) => {
     const S = stateRef.current;
@@ -897,8 +873,6 @@ function BotPageInner({ host, mountPoints, bind }: {
     }
     : undefined;
 
-  const restingUntilText = Number(bot?.restingUntil) > Date.now() ? M.restTime(bot!.restingUntil) : '';
-
   return <>
     {topControls}
     <section ref={rootRef} id="botView"
@@ -930,17 +904,11 @@ function BotPageInner({ host, mountPoints, bind }: {
                 ? <><RunningMark title={t('channels:bot.state.working')} /><span>{t('channels:bot.state.working')}</span></>
                 : bot.state === 'waiting'
                   ? <span className="wait">{t('channels:bot.state.waiting')}</span>
-                  : restingUntilText
-                    ? <span>{t('channels:bot.state.restingShort', { time: restingUntilText })}</span>
-                    : <span>{t('channels:bot.state.idle')}</span>}
+                  : <span>{t('channels:bot.state.idle')}</span>}
             </>}
           </div>
         </div>
         <span className="bp-spacer" />
-        {!draft && Number(bot?.restingUntil) > Date.now() && <Button type="button" className="btn btn-quiet bp-wake" disabled={wakeBusy}
-          onClick={() => { void wakeBot(); }}>
-          <Glyph paths={PLAY} />{t('channels:bot.wake')}
-        </Button>}
         <Button type="button" className="btn bp-dm" disabled={!bot?.dmChannelId}
           onClick={() => { if (bot?.dmChannelId) (host.navigateHere ?? host.navigate)({ kind: 'channel', id: bot.dmChannelId }); }}>
           <Glyph paths={REPLY} />{t('channels:bot.openDm')}

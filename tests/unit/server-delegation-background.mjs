@@ -7,9 +7,12 @@
 //   - "bg": 裏のサブエージェント。自分で終わるので止めない
 //   - "term": Codex のバックグラウンド端末（ターンの外に残る。終わっても main は再開しない）。子にも親にも残る形
 //   - "hook-follow": 報告の後に Stop フックが続けさせ、調べものだけして一言書いた形。結果と通知は報告（docs/specs/host.md）
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createRelay } from '../../relay/server.mjs';
+import { createRemoteDevice } from '../../core/remote/device.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
@@ -209,6 +212,158 @@ ${server.tail(40)}`);
       t.ok('子の会話には続きの一言も残る（印付き）', child.messages.at(-1)?.text === 'ナレッジ化対象なし' && child.messages.at(-1)?.stopHookFollowUp === true);
       const text = (await notices(parent))[0]?.text ?? '';
       t.ok('完了通知の結果も報告', text.includes('子の報告: デザインを直した') && !text.includes('ナレッジ化対象なし'), text.slice(0, 300));
+    }
+
+    // ---- 5. ローカルの子: pleiad_shell の終わらない裏ジョブだけが残る状態で、無音ではなく裏待ち通知が届き、pleiad_task_send が裏の終わりを待たずに届く
+    {
+      const localDir = await fs.mkdtemp(path.join(scratch, 'local-shell-'));
+      const gate = path.join(localDir, 'gate').replace(/\\/g, '/');
+      const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
+      const code = JSON.stringify(`const f = require('node:fs'); const timer = setInterval(() => { if (f.existsSync(${JSON.stringify(gate)})) clearInterval(timer); }, 50);`);
+      const script = `shell:${JSON.stringify({ name: 'start', arguments: { command: `${node} -e ${code}` } })}`;
+      const localServer = await startServer({
+        dataDir: localDir,
+        env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TASK_SILENCE_MINUTES: '0.01', PLEIAD_TASK_BACKGROUND_MINUTES: String(INTERVAL_MS / 60000), PLEIAD_TASK_COMMAND_MINUTES: '0' },
+      });
+      const lc = await open({ port: localServer.port, token: localServer.token, autoAllow: true });
+      const lNotices = async sessionId => (await lc.cmd('loadSession', { sessionId })).messages.filter(m => m.internalTaskNotice);
+      const lTaskOf = async taskId => (await lc.cmd('agentTasks')).find(r => r.taskId === taskId);
+      const lCall = async (sessionId, toolName, args) => {
+        for (let i = 0; ; i++) {
+          try {
+            const from = lc.mark();
+            await lc.runTurn({ sessionId, prompt: prompt(toolName, args) });
+            const ev = await lc.waitFor(e => e.type === 'tool.result' && e.sessionId === sessionId, { from, ms: 30000 });
+            return JSON.parse(ev.text);
+          } catch (e) {
+            if (i < 40 && /切り替え中/.test(e.message)) { await sleep(150); continue; }
+            throw e;
+          }
+        }
+      };
+      try {
+        const from = lc.mark();
+        await lc.cmd('runTurn', { backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: script, title: 'ローカル裏ジョブ' }) });
+        const ev = await lc.waitFor(e => e.type === 'tool.result' && String(e.text).includes('"taskId"'), { from, ms: 30000 });
+        const parent = ev.sessionId;
+        const task = JSON.parse(ev.text);
+        await until(async () => (await lTaskOf(task.taskId))?.backgroundWaiting?.tasks?.some(x => x.kind === 'shell'));
+        const bgNotice = await until(async () => (await lNotices(parent)).find(m => m.text.includes('Pleiad タスク裏作業通知')));
+        t.ok('ローカルの裏ジョブ待ちでは無音ではなく裏待ち通知（コマンド・経過分・止め方）が届く',
+          bgNotice?.text.includes('setInterval') && /返答から \d+ 分/.test(bgNotice.text) && bgNotice.text.includes('pleiad_task_cancel')
+          && !(await lNotices(parent)).some(m => m.text.includes('Pleiad タスク無音通知')), bgNotice?.text);
+        await until(async () => !(await lc.cmd('running')).turns?.some(r => r.sessionId === parent));
+        await lCall(parent, 'pleiad_task_send', { taskId: task.taskId, message: 'echo:FOLLOWUP_LOCAL_BG' });
+        const delivered = await until(async () => {
+          const hist = await lc.cmd('loadSession', { sessionId: task.sessionId });
+          const ins = (await lc.cmd('agentTaskInstructions', { taskId: task.taskId })).instructions;
+          return hist.messages.some(m => m.role === 'assistant' && m.text.includes('FOLLOWUP_LOCAL_BG'))
+            && ins.some(x => x.text === 'echo:FOLLOWUP_LOCAL_BG' && x.state === 'delivered');
+        });
+        const stillRunning = await lTaskOf(task.taskId);
+        t.ok('裏のシェルのジョブが走ったままでも pleiad_task_send が子に届いて返答し、裏ジョブ中は running のまま',
+          Boolean(delivered) && stillRunning?.status === 'running' && stillRunning.pendingMessages === 0,
+          JSON.stringify({ delivered, status: stillRunning?.status, pending: stillRunning?.pendingMessages }));
+        await fs.writeFile(gate, 'open');
+        const done = await until(async () => { const r = await lTaskOf(task.taskId); return r?.status === 'completed' && r?.notification === 'sent' ? r : null; });
+        t.ok('裏ジョブが終わると完了通知が届き、その間も無音通知は出ない',
+          Boolean(done) && !(await lNotices(parent)).some(m => m.text.includes('Pleiad タスク無音通知')),
+          JSON.stringify({ status: done?.status, notices: (await lNotices(parent)).map(m => m.text.slice(0, 80)) }));
+      } finally {
+        await fs.writeFile(gate, 'open').catch(() => {});
+        lc.close();
+        await localServer.stop();
+      }
+    }
+
+    // ---- 6. ホストの子: pleiad_shell の終わらない裏ジョブだけが残る状態で、端末へ無音ではなく裏待ち通知が届き、pleiad_task_send がホストの子へ届く
+    {
+      const remoteScratch = await fs.realpath(await fs.mkdtemp(path.join(scratch, 'remote-shell-')));
+      const hostDir = path.join(remoteScratch, 'host');
+      const termDir = path.join(remoteScratch, 'term');
+      const devDir = path.join(remoteScratch, 'device');
+      const gate = path.join(remoteScratch, 'gate').replace(/\\/g, '/');
+      const secret = crypto.randomBytes(32).toString('base64url');
+      const relay = createRelay({ enrollSecret: secret, trustProxy: false, logger: () => {} });
+      const relayPort = (await relay.listen(0, '127.0.0.1')).port;
+      const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
+      const code = JSON.stringify(`const f = require('node:fs'); const timer = setInterval(() => { if (f.existsSync(${JSON.stringify(gate)})) clearInterval(timer); }, 50);`);
+      const script = `shell:${JSON.stringify({ name: 'start', arguments: { command: `${node} -e ${code}` } })}`;
+      const hostServer = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir: hostDir, timeoutMs: 30_000 });
+      const ch = await open({ port: hostServer.port, token: hostServer.token, autoAllow: true });
+      let termServer = null, ct = null;
+      try {
+        await ch.cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${relayPort}`, enrollSecret: secret, enabled: true, hostName: 'desk-bg' });
+        await ch.waitFor(e => e.type === 'remoteStatus' && e.status.connection.state === 'connected', { from: 0, ms: 10_000 });
+        const offer = await ch.cmd('remotePairingStart');
+        const dev = createRemoteDevice({ dir: devDir, app: 'test', name: 'laptop-bg', platform: 'desktop' });
+        const pFrom = ch.mark();
+        const paired = dev.pair(offer.payload, { onCode: () => {} });
+        const req = await ch.waitFor(e => e.type === 'remotePairing' && e.phase === 'request', { from: pFrom, ms: 10_000 });
+        await ch.cmd('remotePairingApprove', { id: req.request.id });
+        await paired;
+        await dev.closeAll();
+
+        termServer = await startServer({
+          env: { PLEIAD_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir, PLEIAD_TASK_SILENCE_MINUTES: '0.01', PLEIAD_TASK_BACKGROUND_MINUTES: String(INTERVAL_MS / 60000), PLEIAD_TASK_COMMAND_MINUTES: '0' },
+          dataDir: termDir,
+          entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'),
+          timeoutMs: 60_000,
+        });
+        ct = await open({ port: termServer.port, token: termServer.token, autoAllow: true });
+        const rTool = async (sessionId, toolName, args) => {
+          for (let i = 0; ; i++) {
+            try {
+              const from = ct.mark();
+              const r = await ct.runTurn({ ...(sessionId ? { sessionId } : { backend: 'fake', cwd: ROOT }), prompt: prompt(toolName, args) }, { ms: 60_000 });
+              if (!r.events.some(e => e.type === 'tool.result')) {
+                await ct.waitFor(e => e.type === 'tool.result', { from, ms: 30_000 });
+                return ct.turnResult(from, { sessionId: r.sessionId });
+              }
+              return r;
+            } catch (e) {
+              if (i < 40 && /切り替え中/.test(e.message)) { await sleep(200); continue; }
+              throw e;
+            }
+          }
+        };
+        const rJson = r => { const e = r.events.findLast(x => x.type === 'tool.result'); return { isError: Boolean(e?.isError), text: e?.text ?? '', json: (() => { try { return JSON.parse(e?.text); } catch { return null; } })() }; };
+        const tNotices = async sessionId => (await ct.cmd('loadSession', { sessionId })).messages.filter(m => m.internalTaskNotice);
+        const parent = (await ct.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId;
+        const started = await until(async () => {
+          const r = rJson(await rTool(parent, 'pleiad_delegate', { host: 'desk-bg', kind: 'mechanical', backend: 'fake', task: script, title: 'ホスト裏ジョブ' }));
+          return r.isError ? null : r;
+        }, 30_000);
+        const taskId = started?.json?.taskId;
+        t.ok('ホストへの委譲が始まる', Boolean(taskId), started?.text);
+        const bgNotice = await until(async () => (await tNotices(parent)).find(m => m.text.includes('Pleiad タスク裏作業通知')), 30_000);
+        t.ok('ホストの子の裏ジョブ待ちでも無音ではなく裏待ち通知（コマンド・経過分・止め方）が端末へ届く',
+          bgNotice?.text.includes('setInterval') && /返答から \d+ 分/.test(bgNotice.text) && bgNotice.text.includes('pleiad_task_cancel')
+          && !(await tNotices(parent)).some(m => m.text.includes('Pleiad タスク無音通知')), bgNotice?.text);
+        const hostRow = (await ch.cmd('agentTasks')).find(r => r.taskId === taskId);
+        await until(async () => !(await ct.cmd('running')).turns?.some(r => r.sessionId === parent), 15_000);
+        const sent = rJson(await rTool(parent, 'pleiad_task_send', { taskId, message: 'echo:FOLLOWUP_REMOTE_BG' }));
+        t.ok('ホストの子へ pleiad_task_send が通る', !sent.isError, sent.text);
+        const delivered = await until(async () => {
+          const hist = await ch.cmd('loadSession', { sessionId: hostRow.sessionId });
+          const ins = (await ch.cmd('agentTaskInstructions', { taskId })).instructions;
+          return hist.messages.some(m => m.role === 'assistant' && m.text.includes('FOLLOWUP_REMOTE_BG'))
+            && ins.some(x => x.text === 'echo:FOLLOWUP_REMOTE_BG' && x.state === 'delivered');
+        }, 30_000);
+        t.ok('ホストの子でも裏ジョブの終わりを待たずに pleiad_task_send が届いて返答する', Boolean(delivered));
+        await fs.writeFile(gate, 'open');
+        const done = await until(async () => (await ct.cmd('agentTasks')).find(r => r.taskId === taskId && r.status === 'completed' && r.notification === 'sent'), 30_000);
+        t.ok('ホストの裏ジョブが終わると端末へ完了通知が届き、その間も無音通知は出ない',
+          Boolean(done) && !(await tNotices(parent)).some(m => m.text.includes('Pleiad タスク無音通知')),
+          JSON.stringify({ status: done?.status, notices: (await tNotices(parent)).map(m => m.text.slice(0, 80)) }));
+      } finally {
+        await fs.writeFile(gate, 'open').catch(() => {});
+        ct?.close();
+        ch.close();
+        await termServer?.stop().catch(() => {});
+        await hostServer.stop().catch(() => {});
+        await relay.close().catch(() => {});
+      }
     }
   } finally {
     c.close();

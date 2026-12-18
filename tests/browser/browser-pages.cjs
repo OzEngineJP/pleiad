@@ -42,7 +42,8 @@ window.gitReads=[];window.gitPanel=setupGitPanel({preview,session:()=>({id:curre
     return {};
   }
 });
-window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: pageOpenFixture(location.origin.replace('127.0.0.1','localhost')) },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
+window.opened=[];
+window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserTreeFrame, mountAddressSuggestions, mountAddressLocation, mountAddressToolbar, mountBrowserPageStatus, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: async input => { const opened = await pageOpenFixture(location.origin.replace('127.0.0.1','localhost'))(input); window.opened.push({ input, opened }); return opened; } },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
 showMenu(x,y,items){const m=document.querySelector('#menu');m.hidden=false;m.style.left=Math.min(x,innerWidth-180)+'px';m.style.top=y+'px';m.replaceChildren(...items.filter(i=>!i.sep).map(i=>{const b=document.createElement('button');b.textContent=i.label;b.disabled=!!i.disabled;b.onclick=()=>{m.hidden=true;i.onClick?.()};return b}))}});
 ui.capsChanged({browserUnify:{pages:Number(location.port)}});
 window.openFile=path=>ui.openTab({sessionId:'one',kind:'file',path});
@@ -147,7 +148,10 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     await page.evaluate(()=>ui.onEvent({type:'page:changed',sessionId:'one',path:'D:/work/docs/report.html'}));
     check('isolated HTML bridge reports input and defers refresh',await page.locator('.bu-page-update').isVisible());
     await page.evaluate(()=>ui.display('chrome'));
-    check('HTML Chrome display uses the URL returned by pageOpen',await page.evaluate(()=>sent.filter(x=>x.command==='chromeNavigate').at(-1).args.input===ui.tabsOf('one').at(-1).url));
+    // HTML のファイルのタブはファイルのページ（共通のプレビュー）。映像へは、そのとき pageOpen（kind:'html'）が返した元の HTML の鍵の URL を渡す
+    check('HTML Chrome display uses the key URL returned by pageOpen for the original HTML',await page.evaluate(()=>{const tab=ui.tabsOf('one').at(-1),html=opened.filter(o=>o.input.kind==='html').at(-1);
+      return tab.page.kind==='file'&&html?.input.path===tab.page.path&&/^http:\/\/f[0-9a-f]{16}\.localhost:\d+\/f\/[A-Za-z0-9_-]{40,}\/report\.html$/.test(html.opened.url)
+        &&sent.filter(x=>x.command==='chromeNavigate').at(-1).args.input===html.opened.url}));
     await page.evaluate(()=>ui.display('page'));
     const beforeMove=await page.frameLocator('.bu-local-page:not([hidden])').locator('input').inputValue();
     const moved=await page.evaluate(()=>{const port=Number(location.port);ui.onEvent({type:'page:moved',sessionId:'one',previous:{pages:[port],isolated:[]},ports:{pages:port}});return ui.tabsOf('one').at(-1).pending});

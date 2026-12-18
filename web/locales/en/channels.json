@@ -6,8 +6,11 @@
     "withAccount": "{{name}} ({{account}})",
     "defaultAccount": "Default",
     "unknownAccount": "Unknown account",
+    "loginAccount": "Signed-in account",
     "limitSwitched": "Switched from {{from}} to {{to}} because of the usage limit",
-    "limitStopped": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}."
+    "limitStopped": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
+    "limitSwitchedAuth": "Switched from {{from}} to {{to}} because the sign-in expired",
+    "limitStoppedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}."
   },
   "nextActions": {
     "action": "Ask {{name}} to {{action}}",
@@ -70,9 +73,8 @@
     "routinesEmpty": "No routines yet",
     "routinesFailed_one": "{{count}} failed",
     "routinesFailed_other": "{{count}} failed",
-    "botState": { "idle": "Idle", "working": "Working", "waiting": "Waiting on you", "restingShort": "Resting until {{time}}", "resting": "Resting" },
+    "botState": { "idle": "Idle", "working": "Working", "waiting": "Waiting on you" },
     "openDm": "Open DM",
-    "wakeBot": "Resume",
     "openBot": "Bot settings",
     "dm": "DM",
     "home": "Chats",
@@ -155,6 +157,14 @@
       "stopped": "Stopped",
       "skipped": "Skipped",
       "missed": "Missed while Pleiad was not running"
+    },
+    "loginExpired": {
+      "reason": "The sign-in for {{name}} has expired",
+      "stopped": "Stopped because the sign-in expired",
+      "waiting": "Sign in to claude.ai in your browser",
+      "tag": "Login expired",
+      "signInAgain": "Sign in again",
+      "cancel": "Cancel"
     },
     "botState": {
       "working": "working",
@@ -256,8 +266,7 @@
     "composer": {
       "placeholder": "Reply in thread",
       "working": "Reply in thread · reaches {{name}} even while it works",
-      "to": "Reply in thread · goes to {{name}}",
-      "resting": "Reply in thread · {{name}} is resting until {{time}}"
+      "to": "Reply in thread · goes to {{name}}"
     },
     "stopFailed": "Could not stop: {{error}}",
     "titleNoSession": "No bot conversation in this thread yet",
@@ -270,9 +279,6 @@
     "nameLabel": "Name",
     "namePlaceholder": "Name (e.g. Owl)",
     "openDm": "Open DM",
-    "wake": "Resume",
-    "woke": "{{bot}} resumed",
-    "wakeFailed": "No candidate is usable yet",
     "createButton": "Create",
     "onboard": { "next": "Next", "back": "Back" },
     "color": { "title": "Color", "blue": "Blue", "orange": "Orange", "green": "Green", "pink": "Pink", "purple": "Purple", "yellow": "Yellow", "teal": "Teal", "red": "Red" },
@@ -330,8 +336,7 @@
     "state": {
       "working": "Working",
       "waiting": "Waiting for you",
-      "idle": "Idle",
-      "restingShort": "Resting until {{time}}"
+      "idle": "Idle"
     },
     "saveFailed": "Couldn’t save: {{error}}",
     "hostUnavailable": "Cannot connect to the selected host.",

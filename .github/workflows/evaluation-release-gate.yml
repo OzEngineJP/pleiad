@@ -1,0 +1,60 @@
+name: Evaluation release gate
+# merge queue の全統合試験が緑になって main に入った版から、デスクトップの先行版（evaluation-release.yml）を自動で起こす軽い job。試験もビルドも流さない。
+# 合図は main への push・先行版の終了時の dispatch（after_run 付き。GITHUB_TOKEN の dispatch で始まった run は workflow_run を起こさないため）・予備の 15 分ごとの cron。
+# 先行版が走っている間はすぐ終え（終了時の rearm で拾う）、前の先行版が終わっていて間隔（既定 30 分）だけ未経過のときは ubuntu-latest 1 台で残りを待って再判定する（concurrency で待ちは重ならない）。
+# 緑の証拠と間隔の判定は scripts/verified-main.mjs の decideRelease / decideWithWait と docs/release-ci-reuse.md。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      after_run:
+        description: The Evaluation release run that is finishing (run id). It is not counted as running. Set by Evaluation release, normally empty
+        required: false
+        type: string
+  schedule:
+    # 予備。GitHub の schedule は正時・15 分区切りで混みやすく数時間遅れ・間引きが起きるため、端数分にずらしつつ主経路は rearm と間隔待ちにする
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  # 判定と間隔待ちを 1 本ずつにする（握る実行機は最大 1 台。待ちは最新の 1 本だけ）
+  group: evaluation-release-gate
+  cancel-in-progress: false
+jobs:
+  decide:
+    # 自動の先行版を止めるのは変数 PLEIAD_AUTO_BETA=off
+    if: vars.PLEIAD_AUTO_BETA != 'off'
+    runs-on: ubuntu-latest
+    # 間隔待ちの上限（MAX_WAIT_MINUTES=35 分）+ checkout・API・dispatch の余裕
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # 試験と先行版の run を読み、gh workflow run で evaluation-release.yml を起こす
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16"
+      - id: decide
+        name: Decide whether to start a beta release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # 自動の先行版を起こす最短の間隔（分）。既定 30。0 で間隔なし
+          INTERVAL_MINUTES: ${{ vars.PLEIAD_BETA_INTERVAL_MINUTES }}
+          # 終わるところの Evaluation release の run id（rearm の dispatch のときだけ）。その run はまだ in_progress だが、走っているに数えない
+          AFTER_RUN_ID: ${{ inputs.after_run }}
+        run: node scripts/verified-main.mjs decide --repo "$GITHUB_REPOSITORY"
+      - name: Start Evaluation release
+        if: steps.decide.outputs.start == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GREEN_SHA: ${{ steps.decide.outputs.sha }}
+        run: |
+          [[ "$GREEN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'the verified main commit must be a 40-digit commit'; exit 1; }
+          gh workflow run evaluation-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f "sha=$GREEN_SHA"

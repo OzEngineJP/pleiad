@@ -377,6 +377,7 @@ export const EVENTS = new Set([
   // 脇の「◆ 回答待ち」と会話の頭の ToDo の入口の ◆ が使う。会話だけの範囲のブラウザー版の窓には、見てよい会話の分だけ
   "todoWaits",
   "notificationsChanged", // { unread, waiting } 通知の一覧（ベルのボタン）の件数が変わった（sessionId は null。リモートの端末にも届く）。中身は notifications.list で取り直す
+  "loginExpired", // { login: { backend, account, name, stopped?, switchedTo?, reloggedIn?, at } } 接続先のログインが切れて返事が止まった（sessionId は null）。OS の通知は止まったものがあるときだけ、接続先ごとに 1 回
   "agentAccountsChanged", // 登録アカウントの変更。backend を付けて一覧を取り直す
   "claudeAccountsChanged", // Claude のアカウント一覧が変わった（sessionId は null）。中身は claudeAccounts コマンドで取り直す。アカウントごとのモデルの一覧が手元に入った・変わったときも送る（画面は固定の一覧を持ち続けず models も取り直す）
   "compatEndpointsChanged", // 互換の接続先の一覧・既定が変わった（sessionId は null）。中身は compatEndpoints コマンドで取り直す

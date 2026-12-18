@@ -107,6 +107,10 @@ const runOfNotice = (run) => (typeof run?.backend === 'string' && run.backend
   ? { backend: run.backend, ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}), ...(typeof run.account === 'string' && run.account ? { account: run.account } : {}),
       ...(run.account && typeof run.accountLabel === 'string' && run.accountLabel ? { accountLabel: run.accountLabel } : {}) }
   : null);
+/** ログイン切れの接続先（機械が読める記録）。{ backend, account（id。'' はログイン中のアカウント）, name（表示名） } */
+const loginExpiredOf = (v) => (typeof v?.backend === 'string' && v.backend
+  ? { backend: v.backend, ...(typeof v.account === 'string' ? { account: v.account } : {}), ...(typeof v.name === 'string' && v.name ? { name: v.name } : {}) }
+  : null);
 /** 通話が終わった知らせ（core/call/records.mjs）。通話の id・始まりと終わり（ms）・ページに残すか（keep。組織が止めると false） */
 const callEndedOf = (n) => (typeof n.call === 'string' && n.call && n.call.length <= 120
   && Number.isFinite(n.startedAt) && Number.isFinite(n.endedAt) && n.endedAt >= n.startedAt && typeof n.keep === 'boolean'
@@ -115,9 +119,16 @@ function noticeOf(notice) {
   if (notice?.kind === 'callStarted' || notice?.startId) return Notice.safeParse(notice).data ?? null;
   if (notice?.kind === 'initialCwd') return { kind: 'initialCwd' };
   if (notice?.kind === 'callEnded') return callEndedOf(notice);
+  // ログイン切れで失敗した知らせ（bot の失敗の投稿）。切れた接続先の id と表示名を持つ
+  if (notice?.kind === 'loginExpired') {
+    const expired = loginExpiredOf(notice.loginExpired);
+    return expired ? { kind: 'loginExpired', ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), loginExpired: expired } : null;
+  }
   const from = runOfNotice(notice?.from), to = runOfNotice(notice?.to);
+  const expired = notice?.reason === 'login_expired' ? loginExpiredOf(notice.loginExpired) : null;
   return NOTICE_KINDS.includes(notice?.kind) && from && to
-    ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to } : null;
+    ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to,
+        ...(expired ? { reason: 'login_expired', loginExpired: expired } : {}) } : null;
 }
 /** 作業中の投稿の更新を全接続へ配る間隔（ms。リモートの端末の通信量のため） */
 export const WORKING_EDIT_INTERVAL_MS = 1000;
@@ -394,9 +405,22 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     migrating ??= migrateStatuses().catch((e) => { migrating = null; throw e; });
     return migrating;
   }
+  /** 読み替えに使った前の版の欄を、普段のチャンネルの保存の通り道で消す。印が無い間は呼ばない（やり直しの材料を残す） */
+  async function cleanLegacyThreadFolders(channels) {
+    for (const channel of channels) {
+      if (!channel.threadFolders) continue;
+      await store.updateChannel(channel.id, (cur) => {
+        const { threadFolders: _legacy, ...rest } = cur;
+        return rest;
+      }).catch((e) => console.error('  channels: 前の版のフォルダーの片付けに失敗:', channel.id, String(e?.message ?? e)));
+    }
+  }
   async function migrateStatuses() {
-    if ((await store.statusSets()).version >= THREAD_STATUS_VERSION) return;
     const channels = (await store.channels()).filter(usesStatusSet);
+    if ((await store.statusSets()).version >= THREAD_STATUS_VERSION) {
+      await cleanLegacyThreadFolders(channels);
+      return;
+    }
     const ids = new Set(channels.map((c) => c.id));
     const states = (await threadStore.list()).filter((th) => ids.has(th.channelId));
     const { sets } = await store.statusSets();
@@ -421,7 +445,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
       return { sets: merged, version: failed ? cur.version : THREAD_STATUS_VERSION };
     });
-    if (failed) console.error(`  channels: スレッドの状態の読み替えで ${failed} 件書けなかったため、次の起動でやり直します`);
+    // 印を書けたときだけ片付ける。書けなかったスレッドが残る間は、次の起動の読み替えの材料なので残す
+    if (!failed) await cleanLegacyThreadFolders(channels);
+    else console.error(`  channels: スレッドの状態の読み替えで ${failed} 件書けなかったため、次の起動でやり直します`);
   }
   async function statusSetOf(channel) {
     await ensureStatuses();
@@ -745,8 +771,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
     // everyRoot: 返信も状態も無い根の投稿も載せる（ボードは流れの投稿をすべてカードにする。channelId と使う）
     // includeArchived: false でアーカイブ（statusId 'archive'）のスレッドを件数で切る前に除く。totals も除いた後の数。省けば従来どおり含める
+    // statusId: その状態（'' = 状態なし・'archive' = アーカイブ）だけを返す。ページと totals は絞った後の数。statusTotals はページで切る前の状態ごとの数
     // uid: オーナー以外の人（第 2 段 A4）。行の unread をその人の既読で決める（無ければオーナーの既読）
-    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, offset = 0, rootIds, homeOnly, everyRoot = false, includeArchived = true, uid } = {}, { visible } = {}) {
+    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, offset = 0, rootIds, homeOnly, everyRoot = false, includeArchived = true, statusId, uid } = {}, { visible } = {}) {
       if (channelId) await need(channelId);
       const selected = rootIds && new Set(rootIds.slice(0, LIMITS.readMax));
       const person = otherPerson(uid);
@@ -760,7 +787,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const per = Math.min(Math.max(1, Math.floor(perChannel) || THREADS_PER_CHANNEL), THREADS_PER_CHANNEL_MAX);
       await ensureStatuses();
       const { sets } = await store.statusSets();
-      const threads = [], totals = {};
+      const threads = [], totals = {}, statusTotals = {};
       for (const channel of channels) {
         const all_ = await store.snapshot(channel.id);
         const replies = new Map();
@@ -782,7 +809,6 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           if (selected && !selected.has(root.id)) continue;
           if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
           const th = byKey.get(`${channel.id}\n${root.id}`) ?? null;
-          if (!includeArchived && statusful && th?.statusId === ARCHIVE_STATUS) continue;
           const r = replies.get(root.id);
           // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
           const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
@@ -809,12 +835,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
             ...(root.branchOf ? { branchOf: clone(root.branchOf) } : {}), sessions: clone(th?.sessions ?? {}),
           });
         }
-        rows.sort((a, b) => b.lastAt - a.lastAt);
-        totals[channel.id] = rows.length;
-        threads.push(...(selected ? rows : rows.slice(offset, offset + per)));
+        rows.sort((a, b) => b.activeAt - a.activeAt);
+        const counts = {};
+        for (const row of rows) {
+          const id = row.statusId ?? '';
+          counts[id] = (counts[id] ?? 0) + 1;
+        }
+        statusTotals[channel.id] = counts;
+        const included = includeArchived ? rows : rows.filter((row) => row.statusId !== ARCHIVE_STATUS);
+        const filtered = statusId === undefined ? included : included.filter((row) => (row.statusId ?? '') === statusId);
+        totals[channel.id] = filtered.length;
+        threads.push(...(selected ? filtered : filtered.slice(offset, offset + per)));
       }
       const nextOffset = !selected && Object.values(totals).some(n => n > offset + per) ? offset + per : null;
-      return { threads, totals, nextOffset };
+      return { threads, totals, statusTotals, nextOffset };
     },
 
     /** スレッドの題を付ける・外す（空にすると根の投稿の最初の行に戻る）。根の投稿は変えない */
@@ -1180,7 +1214,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return { root: clone(root), idMap };
     },
 
-    async edit({ channelId, postId, text, state, presents, attachments, mentions, taint, failedWithBody, failure, actorWorkspaceId }, _author) {
+    async edit({ channelId, postId, text, state, presents, attachments, mentions, taint, failedWithBody, failure, notice, actorWorkspaceId }, _author) {
       const post = await needPost(channelId, postId);
       if (post.deletedAt) throw new ChannelError('POST_NOT_FOUND', { id: String(postId) });
       const op = { op: 'edit', id: postId, at: now() };
@@ -1199,6 +1233,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (attachments !== undefined) op.attachments = normalizeAttachments(attachments);
       if (failedWithBody === true && post.turn) op.failedWithBody = true;
       if (typeof failure === 'string' && post.turn) op.failure = failure.slice(0, FAILURE_MAX);
+      // ログイン切れの失敗の記録（機械が読める種類と切れた接続先）。形が合わなければ付けない
+      if (notice !== undefined) { const n = noticeOf(notice); if (n) op.notice = n; }
       const saved = await store.append(channelId, op);
       emitEdit(channelId, saved, saved.threadId === null ? autoTitle(saved, await bots()) : undefined);
       return saved;
