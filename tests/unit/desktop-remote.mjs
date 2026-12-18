@@ -1056,10 +1056,10 @@ export default async function (t) {
         // 状態変化は embeddedOwners のローカル窓へ publicStatus だけ送る（URL・トークンなし）
         const sentStatus = [];
         h.localWin.webContents.send = (ch, payload) => { if (ch === 'pleiad:host-connection-status') sentStatus.push(payload); };
-        h.deviceEmitter.emit('status', { hostId: hostId1, state: 'revoked', port: stubPort, url: 'secret' });
-        t.ok('端末の線の状態変化をローカル窓へ通知し、秘密・port・url を載せない',
+        h.deviceEmitter.emit('status', { hostId: hostId1, state: 'revoked', port: stubPort, url: 'secret', migrated: true });
+        t.ok('端末の線の状態変化をローカル窓へ通知し、秘密・port・url を載せず、移行の印だけ伝える',
           sentStatus.length === 1 && sentStatus[0].hostId === hostId1 && sentStatus[0].status.state === 'revoked'
-          && !('port' in sentStatus[0].status) && !('url' in sentStatus[0].status),
+          && sentStatus[0].status.migrated === true && !('port' in sentStatus[0].status) && !('url' in sentStatus[0].status),
           JSON.stringify(sentStatus));
 
         // 参照共有: リモートの窓が開いている間に host-connection-close してもプロキシを閉じず、両方閉じて初めて閉じる
