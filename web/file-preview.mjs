@@ -98,6 +98,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   };
   let unified = null, openPage = null;
   let sessionGeneration = 0;
+  // 人が別の会話へ移った回数（sessionChanged だけが上げる）。configureBrowserUnify の再設定（sessionGeneration）とは別に数える
+  let conversationMoves = 0;
   const resolvedFiles = new Map();
   const rememberFile = where => {
     if (resolvedFiles.size >= 100) resolvedFiles.delete(resolvedFiles.keys().next().value);
@@ -681,32 +683,41 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const failed = error => notify(fileActionErrorMessage(error));
   /**
    * ファイルを開く入口（リンク・パスのチップ・ツリー・ファイルのカード・添付・コンテキストの「開く」）。
-   * PC 版で窓を開けるときはプレビューの窓（ピンの無い窓）で開く。開けない（ブラウザー版・リモート・電話の幅・窓が断った）ときは
+   * PC 版で窓を開けるときはプレビューの窓（ピンの無い窓）で開く。開けない（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・電話の幅・窓が断った）ときは
    * 今までどおり Pleiad のページ（右パネル）で開く（ページの口がまだ無ければ右パネル）。
    * options.panel: 右パネルで開くと決まっている入口（「右パネルで開く」）は窓を使わない。
    * options.windowOnly: 窓で開けなければ false を返すだけにする（呼び手がモーダルへ戻す。画像のライトボックス）。
    * 返り値は窓で開いたら true、そうでなければ false か undefined（既存の呼び手は見ない）。
    */
   async function activate(ref, element, base, sessionId, options = {}) {
+    const moves = conversationMoves;
     if (!unified) {
       const loading = ensureBrowser?.(element);
       if (loading) {
         const ready = await loading.catch(failed);
-        if (!ready || signal.aborted) return false;
+        if (!ready || signal.aborted || moves !== conversationMoves) return false;
         return activate(ref, element, base, sessionId, options);
       }
     }
     if (unifiedEnabled(sessionId)) {
       const where = whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope });
+      // ページの口が答えずに false へ落ちたとき（会話の口がまだ無い・窓が断った）は、何も起きない押下にせず右パネルへ戻す。
+      // 失敗（ファイルが無いなど）は openPage の拒否で分かるので、お知らせを出して二重には開かない
+      const openPageOrPanel = async input => {
+        const opened = await openPage(ref, input, element).catch(error => { failed(error); return null; });
+        // 開く途中に人が別の会話へ移ったときの false は、開くのをやめた印。前の会話のファイルを今の会話の右パネルへ開かない
+        if (opened === false && moves === conversationMoves) return open(ref, element, base, sessionId);
+        return false;
+      };
       if (!options.panel && previewWindowAvailable() && typeof unified.openWindow === 'function') {
         const opened = await openPage(ref, where, element, { window:{ pinned:false } }).catch(() => false);
         if (opened) return true;
-        if (options.windowOnly) return false;
-        // 窓が断った: 今までの開き方（右パネルのタブ）へ戻す
-        return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope }), element).catch(failed).then(() => false);
+        if (options.windowOnly || moves !== conversationMoves) return false;
+        // 窓が断った: 今までの開き方（右パネルのタブ。それも開けなければ右パネル）へ戻す
+        return openPageOrPanel(whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope }));
       }
       if (options.windowOnly) return false;
-      return openPage(ref, where, element).catch(failed).then(() => false);
+      return openPageOrPanel(where);
     }
     if (options.windowOnly) return false;
     return open(ref, element, base, sessionId);
@@ -965,7 +976,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : null;
     // 「右パネルで開く」（提示カードの隠したリンク）は、窓ではなく右パネルで開く
-    activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' });
+    void activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' }).catch(failed);
   });
   // 中クリックも同じ Pleiad のページへ（click は左ボタンだけなので auxclick で受ける。ブラウザーが相対パスをそのまま新しいタブで開かないように）
   listen('auxclick', event => {
@@ -977,7 +988,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     event.preventDefault();
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : undefined;
-    activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' });
+    void activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' }).catch(failed);
   });
   // 可視化のカードの「ページで開く」: 元の HTML をページタブで開く。無い・消えたものは保存した版（隔離オリジンの写し）。
   // Chrome が無ければ右の欄へ（その場で広げるのは別の「広げる」ボタン。web/render.mjs）
@@ -993,13 +1004,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     renderPreview('visualization', mountVisualization, { content:d.content, title:d.title, fill:true, bundle:d.bundle });
   });
   // タイムラインの提示のカード（縮み絵）の「開く」: 右パネルを開かず、ピンの無いプレビューの窓（PC 版）で開く。
-  // 窓を開けるのはここだけ（ブラウザー版・リモート・パスが無い・窓が断った）ときは何もせず、呼び手が従来のモーダルへ戻す。
+  // 窓を開けない（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・パスが無い・窓が断った）ときは何もせず、呼び手が従来のモーダルへ戻す。
   // 結果は同期に detail.handled（Promise<boolean>）へ載せる（載らなければ受け手が無い）
   listen('pleiad-present-window', event => {
     const d = event.detail;
     const target = event.target;
     if (!d?.path || !target?.isConnected) return;
-    // 窓を開けない環境（ブラウザー版・リモート・電話の幅）は、何も載せずに同期に抜ける。呼び手はすぐ従来のモーダルを出す（ページの口の読み込みも待たない）
+    // 窓を開けない環境（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・電話の幅）は、何も載せずに同期に抜ける。
+    // 呼び手はすぐ従来のモーダルを出す（ページの口の読み込みも待たない）。PC 版のつなぎ先の画面は、手元と同じ道で窓を開ける
     if (!previewWindowAvailable()) return;
     const ref = fileReference(d.path);
     if (!ref) return;
@@ -1051,6 +1063,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const observer = new MutationObserver(() => { if (!detached() && !panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
   return { element: panel, moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+    coversMain: () => !host && !detached() && !panel.hidden && (narrow() || hostNode().classList.contains('file-preview-wide')),
     /** 会話ごとのパネルの記憶へ渡す、今出ている中身の印（中身そのものではない） */
     panelState: () => panel.hidden ? null : custom
       ? { kind: 'custom', key: custom.key, sessionId: context.sessionId ?? null }
@@ -1088,6 +1101,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // 別の会話へ移ったら、前の会話のファイルは閉じる
     sessionChanged(id) {
       sessionGeneration++;
+      conversationMoves++;
       if (!panel.hidden && context.sessionId !== id) close(false);
     } };
 }

@@ -29,7 +29,7 @@ function formatCode(code) {
 function publicStatus(status, connectedAt = null) {
   if (!status) return { state: 'connecting', since: null, retryAt: null, connectedAt };
   return { state: status.state, since: status.since ?? null, retryAt: status.retryAt ?? null, connectedAt,
-    ...(status.hostName ? { hostName: status.hostName } : {}) };
+    ...(status.hostName ? { hostName: status.hostName } : {}), ...(status.migrated === true ? { migrated: true } : {}) };
 }
 
 /** ほかのホストにつなぐ一覧の 1 行。device.list() の行から、秘密でも内部でもないものだけ */
@@ -229,7 +229,7 @@ function createRemoteHosts(deps) {
   }
 
   function onStatus(s) {
-    if (s.state === 'connected') connectedAt.set(s.hostId, Date.now());
+    if (s.state === 'connected' && s.migrated !== true) connectedAt.set(s.hostId, Date.now());
     const pub = publicStatus(s, connectedAt.get(s.hostId) ?? null);
     onStatusChange(s, pub);
     const owners = embeddedOwners.get(s.hostId);

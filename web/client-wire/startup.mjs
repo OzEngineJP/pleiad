@@ -15,7 +15,7 @@ export function wireStartup() {
   ({ browserSettings: app.browserSettings, inputSettings: app.inputSettings, notifySettings: app.notifySettings } = app.clientSettings.startDesktopSources());
   ({ mobileNotify: app.mobileNotify, presenceReporter: app.presenceReporter, channelPresence: app.channelPresence } = mountConversationPresence({
     presentMobileNotify: createMobileNotifyBand(app.$('notifyBand')),
-    openNotificationTarget: app.openNotificationTarget, conversationSupport: app.conversationSupport, state: app.state, watchingNow: app.watchingNow, viewingChat: app.viewingChat,
+    openNotificationTarget: app.openNotificationTarget, conversationSupport: app.conversationSupport, state: app.state, watchingNow: app.watchingNow, viewingChat: app.viewingChat, viewingChannelScope: app.viewingChannelScope,
     displayed: app.displayed, channelActions: app.channelActions, channelsUi: app.channelsUi, modalPresence: app.modalPresence,
     get shellStopped() { return app.shellStopped; }, set shellStopped(value) { app.shellStopped = value; },
   }));

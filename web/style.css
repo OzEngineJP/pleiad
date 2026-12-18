@@ -67,6 +67,8 @@ code{font-family:var(--font-mono)}
 kbd,.mono{font-family:var(--font-mono)}
 :is(button,input,textarea){font:inherit;color:inherit;border:0}
 :is(button,input,textarea):focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+:root[data-os="windows"]{--text-cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M8 4h8M8 20h8M12 4v16' fill='none' stroke='%23ffffff' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M8 4h8M8 20h8M12 4v16' fill='none' stroke='%23000000' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 12 12,text;}
+:where(:is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit],[type=reset],[type=image],[type=color]),textarea,[contenteditable]:not([contenteditable="false"])):not(:disabled):not([aria-disabled="true"])){cursor:var(--text-cursor,text)}
 a{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px}
 a:hover{text-decoration-color:var(--line-blue)}
 /* アイコンは全部 16px・線幅 1.6・丸端。14px の本文に対して 1.5 は細く消え、2 は重い */
@@ -108,7 +110,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
    人間が入力する箇所は同時に候補も出す。入力欄をフォーカスすると候補が浮き、
    選んでも打ち込んでもよい。↑↓ Enter Esc で操作できる。標準の select / datalist は使わない。 */
 .combo{position:relative;display:inline-flex;min-width:0}
-.combo input{width:100%;min-width:0;background:transparent;border-radius:var(--r-pill);padding:4px 10px;color:var(--ink-weak);cursor:text;
+.combo input{width:100%;min-width:0;background:transparent;border-radius:var(--r-pill);padding:4px 10px;color:var(--ink-weak);cursor:var(--text-cursor,text);
   text-overflow:ellipsis;
   transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .combo input:hover{background:var(--surface-1);color:var(--ink)}
@@ -1468,7 +1470,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
    その先は中でスクロール（client.mjs の fitPrompt が max-height を決める）。1 行 = 1 ブロック（.md-b）。記号は見せず、種類は見た目で表す */
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){position:relative;width:100%;display:block;background:transparent;border-radius:var(--r-m);padding:9px 12px 3px;line-height:1.6;
   overflow-y:auto;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:calc(1.6em + 12px);
-  scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent;outline:none;cursor:text}
+  scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent;outline:none;cursor:var(--text-cursor,text)}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt):focus{outline:none}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[aria-disabled=true]{cursor:not-allowed}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-empty=true]::before{content:attr(placeholder);position:absolute;left:12px;top:9px;right:12px;color:var(--ink-weak);pointer-events:none;
@@ -1572,7 +1574,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) strong{color:var(--ink-strong);font-weight:650}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;font:.92em var(--font-mono)}
 .md-b.md-code code{background:none;padding:0}
-:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) a.md-link{color:var(--ink-blue);text-decoration:underline;cursor:text}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) a.md-link{color:var(--ink-blue);text-decoration:underline;cursor:var(--text-cursor,text)}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) .md-ref-link{color:var(--ink-blue);text-decoration:underline;cursor:default;border-radius:var(--r-s)}
 /* 添付（原子）。送信後と同じ見た目（.msg-att-img / .msg-att-file）を、字の間のブロックとして置く。押すと拡大・右パネル */
 .md-b.md-att{display:block;margin:4px 0;user-select:none;-webkit-user-select:none;border-radius:var(--r-s);cursor:default}
@@ -2550,6 +2552,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .title-sub{display:contents}
 .title-sub > *{order:-1;flex:none}
 .title-sub > #remoteOriginLine{order:0}
+@media (min-width:701px){
+  .title-sub > #remoteOriginLine{flex:0 1 auto;min-width:0;max-width:50%}
+}
 .host-sub{align-items:center;gap:4px;align-self:flex-start;min-width:0;max-width:100%;padding:0 10px;border-radius:var(--r-pill);background:transparent;
   color:var(--ink-blue);font:500 var(--fs-s)/1.45 var(--font-mono);white-space:nowrap;cursor:pointer}
 .host-sub:hover{background:var(--surface-1)}

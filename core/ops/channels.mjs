@@ -379,8 +379,9 @@ export const channelOps = [
       homeOnly: z.boolean().optional().describe(D('threads', 'homeOnly')),
       everyRoot: z.boolean().optional().describe(D('threads', 'everyRoot')),
       includeArchived: z.boolean().optional().describe(D('threads', 'includeArchived')),
+      statusId: z.string().max(100).optional().describe(D('threads', 'statusId')),
     }),
-    output: z.object({ threads: z.array(z.unknown()), nextOffset: z.number().int().nullable(), totals: z.record(z.string(), z.number().int()) }),
+    output: z.object({ threads: z.array(z.unknown()), nextOffset: z.number().int().nullable(), totals: z.record(z.string(), z.number().int()), statusTotals: z.record(z.string(), z.record(z.string(), z.number().int())) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'threads'] } },
     handler: (ctx, args) => run(ctx, () => {
       const uid = viewerUid(ctx);

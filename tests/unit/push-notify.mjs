@@ -167,6 +167,16 @@ export default async function (t) {
   notifier.finished({ sessionId: 's2', outcome: 'ok', completedAt: nowMs - 1000, startedAt: nowMs - 120_000, title: '完了した会話' });
   t.ok('完了: done を設定が入の端末にだけ送る（tablet は done を切っている）', sent.length === 1 && sent[0].id === 'dPhone' && sent[0].notice.kind === 'done' && sent[0].notice.title === '完了した会話' && sent[0].ttl === ttlFor('done'));
   reset();
+  notifier.finished({ sessionId: 'channel:c_dev:p_thread', target: 'channel:c_dev:p_thread:p_post', collapse: 'channel:c_dev:p_thread',
+    outcome: 'ok', completedAt: nowMs - 1000, startedAt: nowMs - 120_000, title: 'スレッドの題', excerpt: '調べた結果です', actor: 'Owl' });
+  t.ok('bot の返信の完了は、開く投稿を session・置き換えるスレッドを collapse・書き出しと bot 名を載せて送る',
+    sent.length === 1 && sent[0].notice.session === 'channel:c_dev:p_thread:p_post' && sent[0].notice.collapse === 'channel:c_dev:p_thread'
+    && sent[0].notice.excerpt === '調べた結果です' && sent[0].notice.actor === 'Owl');
+  reset();
+  notifier.viewed('channel:c_dev:p_thread');
+  t.ok('スレッドを見たら、投稿を指す通知にスレッドの collapse を付けて消す（端末が同じスレッドの行を見つけられる）',
+    sent.length === 1 && sent[0].notice.cancel === 'seen' && sent[0].notice.session === 'channel:c_dev:p_thread:p_post' && sent[0].notice.collapse === 'channel:c_dev:p_thread');
+  reset();
   notifier.finished({ sessionId: 's3', outcome: 'ok', completedAt: nowMs - 1000, startedAt: nowMs - 5_000, title: '短い' });
   t.ok('完了: 30 秒未満のターンは送らない', sent.length === 0);
   notifier.finished({ sessionId: 's3', outcome: 'ok', completedAt: nowMs - STALE_DONE_MS - 5000, startedAt: nowMs - 600_000, title: '古い' });

@@ -122,8 +122,10 @@ export default async function (t) {
     console.error = () => {};
     try { await flaky.start(); } finally { console.error = quiet; }
     const half = JSON.parse(await fs.readFile(statusFile, 'utf8'));
-    t.ok('1 件でも書けなければ印を書かない（組は書く）', !failOnce && half.threadStatusVersion === 0
-      && half.threadStatuses[a]?.map((x) => x.name).join() === '作業中,あとで' && !('' in half.threadStatuses), JSON.stringify(half));
+    const halfIndex = JSON.parse(await fs.readFile(file, 'utf8'));
+    t.ok('1 件でも書けなければ印を書かない（組は書く）。読み替えの材料は残す', !failOnce && half.threadStatusVersion === 0
+      && half.threadStatuses[a]?.map((x) => x.name).join() === '作業中,あとで' && !('' in half.threadStatuses)
+      && Boolean(halfIndex.channels.find((c) => c.id === a).threadFolders), JSON.stringify(half));
     await flaky.close();
 
     const second = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
@@ -136,9 +138,9 @@ export default async function (t) {
       && rows.get(roots[2]).statusId === 'archive' && rows.get(roots[2]).restoreTo === 'f_doing' && rows.get(roots[3]).statusId === later?.id);
     t.ok('アーカイブは流れに出ない', !(await second.read({ channelId: a, channelFeed: true })).posts.some((p) => p.id === roots[2]));
     const saved = JSON.parse(await fs.readFile(file, 'utf8'));
-    t.ok('前の版のフォルダーはそのまま残す（古い版に戻しても読める）・印は index.json の外に書く',
+    t.ok('読み替えに使った前の版のフォルダーは消える・印は index.json の外に書く',
       JSON.parse(await fs.readFile(statusFile, 'utf8')).threadStatusVersion === 1 && !('threadStatusVersion' in saved) && !('threadStatuses' in saved)
-      && JSON.stringify(saved.channels.find((c) => c.id === a).threadFolders) === JSON.stringify(legacy));
+      && !('threadFolders' in saved.channels.find((c) => c.id === a)));
     // 印があれば 2 回目は読み替えない（その後に人が動かしたものを戻さない）
     await second.organizeThreads({ channelId: a, action: 'moveThread', threadId: roots[1], statusId: '' });
     await second.close();
@@ -147,6 +149,19 @@ export default async function (t) {
     const again = (await third.threadIndex({ channelId: a, perChannel: 50 })).threads.find((r) => r.threadId === roots[1]);
     t.ok('読み替えは 1 回だけ（人が動かした状態を戻さない）', !again.statusId);
     await third.close();
+
+    // 印は付いているのに前の版の欄だけ残ったデータ（すでに新しい版へ進んだ利用者）も、起動の読み込みで片付ける
+    const marked = JSON.parse(await fs.readFile(file, 'utf8'));
+    marked.channels = marked.channels.map((c) => (c.id === a ? { ...c, threadFolders: legacy } : c));
+    await fs.writeFile(file, JSON.stringify(marked));
+    const cleanup = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
+    await cleanup.start();
+    const cleaned = JSON.parse(await fs.readFile(file, 'utf8'));
+    t.ok('印が付いた後に残っている前の版のフォルダーは消える', !('threadFolders' in cleaned.channels.find((c) => c.id === a))
+      && JSON.parse(await fs.readFile(statusFile, 'utf8')).threadStatusVersion === 1);
+    const keptAfterCleanup = (await cleanup.threadIndex({ channelId: a, perChannel: 50 })).threads.find((r) => r.threadId === roots[1]);
+    t.ok('残ったフォルダーの片付けは、読み替え済みの状態を動かさない', !keptAfterCleanup.statusId);
+    await cleanup.close();
 
     // 前の版が index.json を書き直す（{ version, channels, reads } だけを残す 41672c0d2 の形）。組・印・スレッドの状態は消えない
     const before = JSON.parse(await fs.readFile(file, 'utf8'));

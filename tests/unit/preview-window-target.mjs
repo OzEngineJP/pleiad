@@ -54,6 +54,7 @@ export default async function (t) {
   let windowOpens = true;
   const element = { tag: 'A', closest: () => null };
   let context = { sessionId: 's1' };
+  let paneElement = null;
   const preview = setupFilePreview({
     getContext: anchor => anchor === element ? context : { sessionId: 's1' },
     useFile() {}, onLayout() {},
@@ -64,7 +65,7 @@ export default async function (t) {
       open: async () => {},
     },
     mountPreviewState: () => ({ update() {}, dispose() {} }),
-    createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), updateLayout() {}, updateSize() {}, updateText() {}, dispose() {} }),
+    createPane: () => { paneElement = Object.assign(new Part('aside'), { hidden: true }); return { element: paneElement, updateLayout() {}, updateSize() {}, updateText() {}, dispose() {} }; },
     createFileTreePresentation: () => () => {}, osActions: () => false,
     fetchForSession: async () => ({ status: 200, ok: true, json: async () => ({ kind: 'text', path: 'x.txt', name: 'x.txt', text: '', fetchedAt: 0, modifiedAt: 0 }) }),
   });
@@ -79,7 +80,7 @@ export default async function (t) {
     });
     const open = (ref, options) => preview.open(ref, element, { sessionId: 's1', ...options });
 
-    // ---- 窓を開ける条件: 橋があり、リモートでなく、電話の幅でない ----
+    // ---- 窓を開ける条件: 窓の橋があり、電話の幅でない（PC 版のつなぎ先の画面も、PC 版が窓の口を渡していれば開ける） ----
     t.ok('橋が無いブラウザー版では窓を開けない', previewWindowAvailable() === false);
     globalThis.pleiadDesktop = { previewWindows: {} };
     t.ok('PC 版（窓の橋あり）で窓を開ける', previewWindowAvailable() === true);
@@ -87,7 +88,11 @@ export default async function (t) {
     t.ok('電話の幅では窓を開けない', previewWindowAvailable() === false);
     env.setPhone(false);
     globalThis.pleiadRemote = {};
-    t.ok('リモートでは橋があっても窓を開けない', previewWindowAvailable() === false);
+    t.ok('つなぎ先の画面でも、PC 版が窓の口を渡していれば窓を開ける', previewWindowAvailable() === true);
+    const bridge = globalThis.pleiadDesktop;
+    globalThis.pleiadDesktop = {};
+    t.ok('窓の口を渡さない古い PC 版のつなぎ先の画面では窓を開けない', previewWindowAvailable() === false);
+    globalThis.pleiadDesktop = bridge;
     delete globalThis.pleiadRemote;
     t.ok('元に戻ると PC 版で窓を開ける', previewWindowAvailable() === true);
 
@@ -112,14 +117,17 @@ export default async function (t) {
     t.ok('窓が断ったら右パネルのタブへ戻す',
       calls.window.length === 1 && calls.tab.length === 1 && calls.tab[0].path === 'D:/work/a.md', JSON.stringify(calls));
 
-    // ブラウザー版・リモート・電話の幅は、最初から右パネルのタブ
+    // ブラウザー版・窓の口の無いリモート・電話の幅は、最初から右パネルのタブ。窓の口のあるリモートは手元と同じに窓で開く
     reset(); delete globalThis.pleiadDesktop;
     await open({ path: 'D:/work/a.md' });
     t.ok('ブラウザー版は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
-    globalThis.pleiadDesktop = { previewWindows: {} };
+    globalThis.pleiadDesktop = {};
     globalThis.pleiadRemote = {};
     reset(); await open({ path: 'D:/work/a.md' });
-    t.ok('リモートは右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
+    t.ok('窓の口の無いリモート（古い PC 版）は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
+    globalThis.pleiadDesktop = { previewWindows: {} };
+    reset(); await open({ path: 'D:/work/a.md' });
+    t.ok('窓の口のあるリモートは手元と同じにプレビューの窓で開く', calls.window.length === 1 && calls.tab.length === 0, JSON.stringify(calls));
     delete globalThis.pleiadRemote;
     env.setPhone(true); reset();
     await open({ path: 'D:/work/a.md' });
@@ -164,6 +172,71 @@ export default async function (t) {
     await waitFor(() => calls.tab.length > 0);
     t.ok('ブラウザー版の可視化は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
     globalThis.pleiadDesktop = { previewWindows: {} };
+
+    // ページの口が開く途中に false へ落ちても（つなぎ先で会話の口を引けないなど）、何も起きない押下にせず右パネルへ戻す
+    reset(); paneElement.hidden = true;
+    let pagesCap = true;
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: input.kind === 'viz' ? 'viz' : 'file' }),
+      resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => { const now = pagesCap; pagesCap = false; return { pages: now }; }, connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return windowOpens; },
+    });
+    await open({ path: 'D:/work/a.md' });
+    t.ok('ページの口が false へ落ちたら右パネルで開く（何も起きない押下にしない）',
+      paneElement.hidden === false && calls.window.length === 0 && calls.tab.length === 0,
+      JSON.stringify({ hidden: paneElement.hidden, calls }));
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: input.kind === 'viz' ? 'viz' : 'file' }),
+      resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return windowOpens; },
+    });
+
+    // 開く途中の false が「人が別の会話へ移った」ためなら何もしない（前の会話のファイルを今の会話の右パネルへ開かない）。
+    // 同じ会話のまま（つなぎ直しで口が付け直された）なら右パネルへ戻す。つなぎ先は pageOpen の往復が遅く、その間に起きる
+    const slowPages = () => {
+      let release; const gate = new Promise(resolve => { release = resolve; });
+      preview.configureBrowserUnify({
+        pageOpen: async input => { await gate; return { path: input.path, kind: 'file' }; },
+        resolvePath: async where => ({ path: where.path, kind: 'file' }),
+        caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+        openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+        openWindow: async (...args) => { calls.window.push(args); return false; },
+      });
+      return release;
+    };
+    reset(); paneElement.hidden = true;
+    let release = slowPages();
+    let pending = open({ path: 'D:/work/a.md' });
+    await tick();
+    preview.sessionChanged('s2');
+    release(); await pending; await tick();
+    t.ok('開く途中に別の会話へ移ったら、前の会話のファイルを開かない（右パネルにも出さない）',
+      paneElement.hidden === true && calls.tab.length === 0, JSON.stringify({ hidden: paneElement.hidden, calls }));
+    reset(); paneElement.hidden = true;
+    release = slowPages();
+    pending = open({ path: 'D:/work/a.md' });
+    await tick();
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: 'file' }), resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return false; },
+    });
+    release(); await pending; await tick();
+    t.ok('同じ会話のまま口が付け直されて false になったときは、右パネルで開く',
+      calls.tab.length === 1, JSON.stringify({ hidden: paneElement.hidden, calls }));
+    paneElement.hidden = true;
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: input.kind === 'viz' ? 'viz' : 'file' }),
+      resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return windowOpens; },
+    });
 
     // 元の HTML が消えていたら、保存した版（kind: viz）を窓で開く
     reset(); shown.length = 0;

@@ -446,6 +446,8 @@ export function createFeed(host) {
     const seq = ++S.seq;
     archiveRevision += 1;
     archivePostChanges = null;
+    boardTotals = null;
+    boardPages.clear();
     archived.clear();
     S.loadingOlder = null;
     S.ready = false;
@@ -713,48 +715,125 @@ export function createFeed(host) {
     repaint(id);
     return false;
   }
-  let boardNext = null;
   let boardBusy = false;
-  board.el.addEventListener('scroll', ({ target }) => {
-    if (!boardOn() || boardBusy || boardNext == null) return;
-    if (target.scrollHeight - target.scrollTop - target.clientHeight < 80) void loadRows(boardNext);
-  }, true);
-  async function loadRows(offset = 0, activeOnly = false) {
+  // ボードの状態ごとの本当の件数と、列ごとの続きの読み方。rows は読めた分だけを足していく（読み直しで巻き戻さない）
+  let boardTotals = null;
+  const boardPages = new Map();
+  const boardPageSize = () => Math.min(50, Math.ceil((board.el.clientHeight || window.innerHeight) / 76) + 2);
+  const boardStatusOf = (row) => {
+    const id = row?.statusId ?? '';
+    if (!id || id === ARCHIVE_STATUS) return id;
+    return statusSet().some((s) => s.id === id) ? id : '';
+  };
+  const boardPageOf = (statusId) => {
+    let page = boardPages.get(statusId);
+    if (!page) {
+      page = { loaded: false, busy: false, queued: false, nextOffset: null, farthest: 0, endTotal: null, request: 0, version: 0 };
+      boardPages.set(statusId, page);
+    }
+    return page;
+  };
+  const boardLoadedCount = (statusId) => [...S.rows.values()].filter((r) => boardStatusOf(r) === statusId).length;
+  function boardHasMore(statusId) {
+    const total = boardTotals?.[statusId] ?? 0;
+    if (!total) return false;
+    const page = boardPages.get(statusId);
+    if (!page?.loaded) return true;
+    if (page.nextOffset !== null && boardLoadedCount(statusId) < total) return true;
+    return page.endTotal !== null && total > page.endTotal;
+  }
+  function finishRows(prev) {
+    pendingThreads = pendingThreads.filter((p) => !landed(p));
+    // 目次は返信の数・状態・動いている bot の最新の読み。出来事を取りこぼした・順が前後した分は、ここで正す
+    const crossed = new Set();
+    for (const [id, r] of S.rows) {
+      if (adoptRow(id, r)) crossed.add(id);
+      if (rowSig(id, prev.get(id)) !== rowSig(id, r) && postEls.has(id)) repaint(id);
+    }
+    if (crossed.size) paintAll();
+    workChanged();
+    paintBoard();
+  }
+  /** ボードの 1 列を読む。refresh は件数と先頭の行を正すための読み直し（読めた後ろの行は残す） */
+  async function loadBoardStatus(statusId, { refresh = false } = {}) {
+    if (!boardOn()) return;
+    const page = boardPageOf(statusId);
+    if (page.busy) { if (refresh) page.queued = true; return; }
+    if (!refresh && !boardHasMore(statusId)) return;
+    const offset = refresh || !page.loaded ? 0 : (page.nextOffset ?? page.farthest);
+    if (offset === null) return;
+    page.busy = true;
+    const mine = ++page.request;
+    const seq = S.seq;
+    try {
+      const got = await host.invoke('channels.threads', { channelId: S.id, everyRoot: true, statusId, perChannel: boardPageSize(), offset });
+      if (seq !== S.seq || mine !== page.request) return;
+      if (statusId === '' && offset === 0) S.boardRowsRead = true;
+      const totals = got?.statusTotals?.[S.id];
+      if (totals) boardTotals = { ...(boardTotals ?? {}), ...totals };
+      const rows = (got?.threads ?? []).filter((r) => r.channelId === S.id);
+      const prev = new Map(S.rows);
+      // 読み直しの頁に入るはずなのに返ってこなかった行は、ほかの所で状態が変わった・消えた行として外す。
+      // 続きがあるときは、返ってきた一番古い行より後ろ（古い側）は読んだまま残す
+      if (refresh) {
+        const returned = new Set(rows.map((r) => r.threadId));
+        const end = got?.nextOffset === null;
+        const oldest = rows.length ? Math.min(...rows.map((r) => r.activeAt ?? r.lastAt ?? r.rootAt ?? 0)) : null;
+        for (const [id, row] of S.rows) {
+          if (returned.has(id) || boardStatusOf(row) !== statusId) continue;
+          const at = row.activeAt ?? row.lastAt ?? row.rootAt ?? 0;
+          if (end || (oldest !== null && at >= oldest)) S.rows.delete(id);
+        }
+      }
+      for (const r of rows) S.rows.set(r.threadId, r);
+      page.loaded = true;
+      page.version += 1;
+      page.farthest = Math.max(page.farthest, offset + rows.length);
+      if (got?.nextOffset !== null && got?.nextOffset !== undefined) {
+        page.nextOffset = Math.max(got.nextOffset, page.nextOffset ?? 0);
+        page.endTotal = null;
+      } else {
+        page.nextOffset = null;
+        page.endTotal = boardTotals?.[statusId] ?? page.endTotal;
+      }
+      finishRows(prev);
+    } catch { /* 目次が読めなくてもボードは開ける。次に見えたときに取り直す */ }
+    finally {
+      if (mine === page.request) {
+        page.busy = false;
+        if (page.queued) {
+          page.queued = false;
+          void loadBoardStatus(statusId, { refresh: true });
+        }
+      }
+    }
+  }
+  async function loadRows(_offset = 0, activeOnly = false) {
     clearTimeout(rowsTimer);
     rowsTimer = null;
     if (activeOnly && (!S.ready || boardOn() || root.hidden)) return;
     if (!['channel', 'direct'].includes(S.channel?.kind)) { S.rows = new Map(); return; }
     const seq = S.seq;
+    if (boardOn()) {
+      const loaded = [...boardPages.keys()].filter((id) => id !== '' && boardPages.get(id)?.loaded);
+      await Promise.all([...new Set(['', ...loaded])].map((id) => loadBoardStatus(id, { refresh: true })));
+      return;
+    }
     let mine;
     try {
-      const cards = boardOn();
-      const perChannel = Math.min(50, Math.ceil((board.el.clientHeight || window.innerHeight) / 76) + 2);
       const rootIds = S.posts.filter(p => {
         if (activeOnly && !S.threads[p.id]?.live) return false;
         const rect = postEls.get(p.id)?.getBoundingClientRect();
         return rect && rect.bottom >= -100 && rect.top <= window.innerHeight + 100;
       }).map(p => p.id).slice(0, 100);
-      if (!cards && !rootIds.length) return;
+      if (!rootIds.length) return;
       mine = ++rowsSeq;
       boardBusy = true;
-      const got = await host.invoke('channels.threads', { channelId: S.id, everyRoot: true,
-        ...(cards ? { perChannel, offset } : { rootIds }) });
+      const got = await host.invoke('channels.threads', { channelId: S.id, everyRoot: true, rootIds });
       if (seq !== S.seq || mine !== rowsSeq) return;
-      if (cards && !offset) S.boardRowsRead = true;
-      const prev = S.rows;
-      S.rows = new Map(cards && !offset ? [] : prev);
+      const prev = new Map(S.rows);
       for (const r of got?.threads ?? []) if (r.channelId === S.id) S.rows.set(r.threadId, r);
-      boardNext = cards ? got.nextOffset : null;
-      pendingThreads = pendingThreads.filter((p) => !landed(p));
-      // 目次は返信の数・状態・動いている bot の最新の読み。出来事を取りこぼした・順が前後した分は、ここで正す
-      const crossed = new Set();
-      for (const [id, r] of S.rows) {
-        if (adoptRow(id, r)) crossed.add(id);
-        if (rowSig(id, prev.get(id)) !== rowSig(id, r) && postEls.has(id)) repaint(id);
-      }
-      if (crossed.size) paintAll();
-      workChanged();
-      paintBoard();
+      finishRows(prev);
     } catch { /* 目次が読めなくても投稿は読める。札・未読の点を出さないだけ */ }
     finally { if (mine === rowsSeq) boardBusy = false; }
   }
@@ -815,7 +894,17 @@ export function createFeed(host) {
   /** 目次と描いた行を先に動かす（知らせ channelThread が後で正す） */
   function setLocalStatus(threadId, statusId) {
     const row = S.rows.get(threadId);
-    if (row) row.statusId = statusId;
+    const before = boardStatusOf(row ?? { statusId: S.threads[threadId]?.statusId ?? '' });
+    if (boardTotals && before !== statusId) {
+      boardTotals = { ...boardTotals,
+        [before]: Math.max(0, (boardTotals[before] ?? 0) - 1),
+        [statusId]: (boardTotals[statusId] ?? 0) + 1,
+      };
+    }
+    if (row) {
+      row.statusId = statusId;
+      row.activeAt = Math.max(row.activeAt ?? 0, Date.now());
+    }
     if (S.threads[threadId]) S.threads[threadId] = { ...S.threads[threadId], statusId };
     if (postEls.has(threadId)) repaint(threadId);
     paintBoard();
@@ -854,8 +943,10 @@ export function createFeed(host) {
     // ボードから送って行がまだ行き先の状態で届いていないスレッドは、行を隠して回る印のカードだけ出す
     const waiting = pendingThreads.filter((p) => !landed(p));
     const hide = new Set(waiting.map((p) => p.id).filter(Boolean));
+    const ids = ['', ...statusSet().map((s) => s.id), ARCHIVE_STATUS];
+    const paging = Object.fromEntries(ids.map((id) => [id, { hasMore: boardHasMore(id), page: boardPages.get(id)?.version ?? 0 }]));
     const groups = boardGroups({ rows: hide.size ? [...S.rows.values()].filter((r) => !hide.has(r.threadId)) : S.rows.values(),
-      statuses: statusSet(), channelCwd: S.channel.cwd ?? null, markOf: (r) => markStateOf(r.threadId) ?? {} });
+      statuses: statusSet(), channelCwd: S.channel.cwd ?? null, markOf: (r) => markStateOf(r.threadId) ?? {}, totals: boardTotals, paging });
     for (const g of groups) {
       for (const c of g.cards) c.marks = cachedNodes('board', c.threadId, c.mark, threadMarkNodes);
       g.marks = cachedNodes('group', g.id, g.mark, groupMarkNodes);
@@ -870,6 +961,7 @@ export function createFeed(host) {
       onIcon: pickStatusIcon,
       onAdd: addStatusMenu,
       onNew: (group) => openCompose(group),
+      onNeedMore: (group) => void loadBoardStatus(group.id),
       draft: compose ? { group: compose.group, text: firstLine(), seq: compose.seq } : null,
       pending: waiting,
       focusNew,

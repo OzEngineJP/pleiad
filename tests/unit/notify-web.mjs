@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { createCompletionNotifications, createClientCompletionNotifications, desktopFront } from '../../web/notifications.mjs';
-import { createPresenceReporter, REFRESH_MS } from '../../web/presence.mjs';
+import { createPresenceReporter, mountConversationPresence, REFRESH_MS } from '../../web/presence.mjs';
 import { phoneState, lastSentText } from '../../web/notify-settings.mjs';
 import { setupMobileNotify } from '../../web/mobile-notify.mjs';
 import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
@@ -312,15 +312,26 @@ export default async function (t) {
     && notify({ sessionId: 'a', kind: 'failed', body: 'x' }) === false);
   t.ok('OS 通知: 見出しが無ければ失敗の既定の文', notify({ sessionId: 'z', kind: 'failed', completedAt: 1, body: 'x' }) === true && native.at(-1).title.length > 0 && native.at(-1).title !== native[0].body);
 
-  // ── 「見ている」の判定（デスクトップ版は OS の前面と表示しているタブを見る。ブラウザー・スマホは今まで通り） ──
+  // ── 「見ている」の判定（OS の前面と、Chats・Channels の面が実際に出ているかを見る） ──
   {
-    const view = { visibilityState: 'visible', hasFocus: () => true };
-    let front = true, tab = 'chats', scope = null, modal = null, at = 0;
+    const bodyClasses = new Set();
+    const view = {
+      visibilityState: 'visible', hasFocus: () => true,
+      body: { classList: { contains: name => bodyClasses.has(name) } },
+    };
+    let front = true, tab = 'chats', scope = null, modal = null, at = 0, mainCover = false;
+    const showNative = next => {
+      tab = next;
+      bodyClasses.delete('settings'); bodyClasses.delete('app-area-open');
+      if (next === 'channels') bodyClasses.add('channels'); else bodyClasses.delete('channels');
+    };
+    const coverNative = kind => bodyClasses.add(kind);
     const make = plyDesktop => {
       const sink = [];
       const host = { plyDesktop, Notification: class { static permission = 'granted'; constructor(title) { sink.push(title); } close() {} }, focus() {} };
       const ports = { document: view, host, notifyPc: { done: true, reply: true, failed: true }, shellStopped: false,
         state: { current: 'chat-1' }, modalWatchId: () => modal, channelsUi: { get tab() { return tab; }, completionScope: () => scope },
+        mainCovered: () => mainCover,
         notificationNavigation: { open: () => {} }, openNotificationSettings: () => {} };
       const api = createClientCompletionNotifications(ports);
       /** 完了が来て、通知が出たか（出た = 見ていない） */
@@ -330,25 +341,45 @@ export default async function (t) {
     const d = make({ windowFront: { get: () => front } });
     front = false;
     t.ok('「見ている」: OS で前面でなければ、開いているチャットでも見ていない（通知が出る）', d.api.watchingNow() === false && d.notified({ sessionId: 'chat-1' }) === true);
-    front = true; tab = 'channels';
+    front = true; showNative('channels');
     t.ok('「見ている」: bot のタブを表示中は、最後に開いたチャットが終わっても見ていない（通知が出る）', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
-    tab = 'chats';
+    showNative('chats');
     t.ok('「見ている」: 前面でチャットのタブにその会話を出していれば見ている（通知は出ない）', d.api.viewingChat() === 'chat-1' && d.notified({ sessionId: 'chat-1' }) === false);
-    modal = 'child-1'; tab = 'channels';
+    bodyClasses.add('frame-hosted-area');
+    t.ok('「見ている」: 受信トレイの横にチャットの面が残っている間は見ている', d.api.viewingChat() === 'chat-1' && d.notified({ sessionId: 'chat-1' }) === false);
+    bodyClasses.delete('frame-hosted-area');
+    coverNative('settings');
+    t.ok('「見ている」: 設定でチャットの面が覆われていれば見ていない', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
+    showNative('chats'); coverNative('app-area-open');
+    t.ok('「見ている」: ページでチャットの面が覆われていれば見ていない', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
+    showNative('chats');
+    mainCover = true;
+    t.ok('「見ている」: 右パネルが main を覆っていれば見ていない', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
+    mainCover = false;
+    t.ok('「見ている」: 広い画面で右パネルと並んでいる間はチャットを見ている', d.api.viewingChat() === 'chat-1' && d.notified({ sessionId: 'chat-1' }) === false);
+    modal = 'child-1'; showNative('channels');
     t.ok('「見ている」: 前面でモーダルを開いている子の会話は、タブに関わらず見ている', d.notified({ sessionId: 'child-1' }) === false);
     front = false;
     t.ok('「見ている」: 前面でなければモーダルの子の会話も見ていない', d.notified({ sessionId: 'child-1' }) === true);
     modal = null; scope = { channelId: 'c1', threadId: 't1' };
     const thread = { sessionId: 'th-1', bot: 'thread', channelPost: { channelId: 'c1', threadId: 't1' } };
-    front = true;
+    front = true; showNative('channels');
     t.ok('「見ている」: 前面で bot のスレッドを見ていれば見ている（今の completionScope のまま）', d.notified(thread) === false);
+    coverNative('settings');
+    t.ok('「見ている」: 設定で bot の面が覆われていれば、開いているスレッドも見ていない', d.notified(thread) === true);
+    showNative('channels');
     front = false;
     t.ok('「見ている」: 前面でなければ、スレッドを開いていても見ていない', d.notified(thread) === true);
 
-    // ブラウザー・スマホのアプリ（windowFront が無い）は、可視だけで決める。前面もタブも見ない
+    // ブラウザー・スマホのアプリ（windowFront が無い）も、可視な面がどれかはデスクトップ版と同じ
     const b = make(undefined);
-    tab = 'channels'; front = false;
-    t.ok('「見ている」: windowFront が無ければ今まで通り（前面もタブも見ない）', b.api.watchingNow() === true && b.api.viewingChat() === 'chat-1' && b.notified({ sessionId: 'chat-1' }) === false);
+    showNative('channels'); front = false;
+    t.ok('「見ている」: ブラウザー版でも bot のタブを表示中はチャットを見ていない', b.api.watchingNow() === true && b.api.viewingChat() === null && b.notified({ sessionId: 'chat-1' }) === true);
+    showNative('chats');
+    t.ok('「見ている」: ブラウザー版でチャットの面にその会話を出していれば見ている', b.api.viewingChat() === 'chat-1' && b.notified({ sessionId: 'chat-1' }) === false);
+    coverNative('app-area-open');
+    t.ok('「見ている」: ブラウザー版でもページでチャットの面が覆われていれば見ていない', b.api.viewingChat() === null && b.notified({ sessionId: 'chat-1' }) === true);
+    showNative('chats');
     view.visibilityState = 'hidden';
     t.ok('「見ている」: 画面が隠れていれば見ていない', b.api.watchingNow() === false);
     view.visibilityState = 'visible';
@@ -395,6 +426,34 @@ export default async function (t) {
     t.ok('presence: 別の会話へ移れば、前の会話の位置を持ち越さない', r2.report() === true && got.at(-1)[1] === 's2' && got.at(-1)[2] === null);
     v2 = false;
     t.ok('presence: 見ていない間は位置を付けない', r2.report() === true && got.at(-1)[0] === false && got.at(-1)[2] === null);
+  }
+  {
+    const env = makeEnv();
+    const previousAdd = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
+    Object.defineProperty(globalThis, 'addEventListener', { value: env.window.addEventListener.bind(env.window), writable: true, configurable: true });
+    let mounted = null;
+    try {
+      const channelSent = [];
+      const rawScope = { channelId: 'c1', threadId: 't1', shownAt: 700 };
+      let shownScope = null;
+      mounted = mountConversationPresence({
+        presentMobileNotify: () => {}, openNotificationTarget: () => {}, conversationSupport: { presence: () => {} },
+        state: { current: null }, watchingNow: () => true, displayed: { shownUpTo: () => null },
+        channelActions: { reportPresence: (...args) => { channelSent.push(args); } },
+        channelsUi: { currentHostId: () => null, completionScope: () => rawScope, foregroundChanged() {} },
+        modalPresence: { report() {}, start() {}, stop() {} },
+        viewingChat: () => null, viewingChannelScope: () => shownScope,
+      });
+      mounted.channelPresence.report();
+      t.ok('presence: Channels の面が隠れていれば、completionScope が残っていても見ていないと送る', channelSent.at(-1)?.[0] === false && channelSent.at(-1)?.[1] === null);
+      shownScope = rawScope;
+      mounted.channelPresence.report();
+      t.ok('presence: Channels の面が出ていれば、範囲と描き終えた位置を送る', channelSent.at(-1)?.[0] === true && channelSent.at(-1)?.[1] === 'channel:c1:t1:' && channelSent.at(-1)?.[2] === 700);
+    } finally {
+      mounted?.presenceReporter.stop(); mounted?.channelPresence.stop();
+      if (previousAdd) Object.defineProperty(globalThis, 'addEventListener', previousAdd); else delete globalThis.addEventListener;
+      env.restore();
+    }
   }
   const failing = createPresenceReporter({ send: () => Promise.reject(new Error('not connected')), current: () => 's1', visible: () => true, now: () => clock });
   failing.report();

@@ -200,6 +200,21 @@ final class NotifyPlannerTests: XCTestCase {
         XCTAssertEqual(seen2, [.cancel(.init(key: "h1|s1")), .cancel(.init(key: "h1|bundle"))])
     }
 
+    func testRepliesInOneThreadReplaceAndStillOpenTheirPost() {
+        seq = 0; let p = NotifyPlanner()
+        let first = notice(NoticeKind.DONE, "post-1", ["collapse": "thread-1", "excerpt": "調べました", "actor": "Owl"])
+        let shown = p.onNotice(first, on)
+        XCTAssertEqual(shown, [.post(.init(key: "h1|thread-1", kind: NoticeKind.DONE, hostId: "h1", host: "main-pc",
+                                          session: "post-1", title: "t-post-1", at: 1, attention: false,
+                                          excerpt: "調べました", actor: "Owl"))])
+        let second = notice(NoticeKind.DONE, "post-2", ["collapse": "thread-1", "excerpt": "直しました", "actor": "Owl"])
+        let replaced = p.onNotice(second, on)
+        XCTAssertEqual(replaced, [.post(.init(key: "h1|thread-1", kind: NoticeKind.DONE, hostId: "h1", host: "main-pc",
+                                             session: "post-2", title: "t-post-2", at: 2, attention: false,
+                                             excerpt: "直しました", actor: "Owl"))])
+        XCTAssertEqual(p.opened("h1", "post-2", false), [.cancel(.init(key: "h1|thread-1"))])
+    }
+
     func testOpened() {
         seq = 0; let p = NotifyPlanner()
         _ = p.onNotice(notice(NoticeKind.DONE, "s1"), on)

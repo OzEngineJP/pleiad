@@ -12,6 +12,7 @@
 //   3. **ツールが「アイテム」として表現される**。item/started で始まり item/completed で終わる。
 //      fileChange の承認要求には中身が入っていない（itemId だけ）ので、
 //      item/started で見た item を覚えておいて承認カードに載せる。
+import fs from 'node:fs';
 import os from "node:os";
 import { codexQuota, createCodexMeter } from '../usage.mjs';
 import { codexLimitError, codexModelError, codexResetOf } from './codex-limit.mjs';
@@ -44,7 +45,7 @@ import { t, agentT } from "../i18n.mjs";
 import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs";
 import { stripInjectedContext } from "../system-messages.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
-import { compareCliVersions, inspectCliSelection, probeCliExecutable, cliPrefKeyOf } from '../cli-installation.mjs';
+import { compareCliVersions, inspectCliSelection, probeCliExecutable, cliPrefKeyOf, sameExecutablePath } from '../cli-installation.mjs';
 import { limitError } from './limit-error.mjs';
 
 const NL = String.fromCharCode(10);
@@ -2742,9 +2743,12 @@ function executableStateOf(info, rows) {
   const unknown = rows.some((row) => !row.executable);
   const running = rows.map((row) => row.executable).filter(Boolean);
   const automatic = info.automatic ?? null;
-  const updateAvailable = Boolean(automatic?.version && rows.length && rows.some((row) =>
+  const missing = rows.map((row) => row.executable?.path).filter((file) => file && !fs.existsSync(file));
+  const replacement = info.effective?.path || info.automatic?.path || null;
+  const gone = Boolean(replacement && missing.some((file) => !sameExecutablePath(replacement, file)));
+  const versionUpdate = Boolean(automatic?.version && rows.length && rows.some((row) =>
     !row.executable || (row.executable.automatic === true && row.executable.version && compareCliVersions(automatic.version, row.executable.version) > 0)));
-  return { running, unknown, updateAvailable, automatic, effective: info.effective ?? null };
+  return { running, unknown, updateAvailable: gone || versionUpdate, automatic, effective: info.effective ?? null, ...(gone ? { gone: true } : {}) };
 }
 
 /** 設定の画面の状態。info を渡せば（呼ぶ側がもう探索したなら）探索し直さない */
@@ -2759,7 +2763,8 @@ async function codexExecutableState(options = {}) {
  */
 async function codexExecutableUpdateCheck(options = {}) {
   const rows = await runningExecutableRows();
-  if (!rows.some((row) => !row.executable || row.executable.automatic === true)) return { updateAvailable: false };
+  const missing = rows.some((row) => row.executable?.path && !fs.existsSync(row.executable.path));
+  if (!missing && !rows.some((row) => !row.executable || row.executable.automatic === true)) return { updateAvailable: false };
   const state = await codexExecutableState({ ...options, rows });
   if (state.updateAvailable) {
     initial.preferFreshModels();

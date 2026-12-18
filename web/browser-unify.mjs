@@ -94,10 +94,10 @@ const css = `
 .bu-alltabs li[aria-current=true] .t{font-weight:700;color:var(--ink-blue)}.bu-alltabs li .bu-favicon{color:var(--ink-weak)}
 .bu-alltabs li.none{color:var(--ink-weak);cursor:default}.bu-alltabs li.none:hover{background:none}
 .bu-toolbar{position:relative;display:flex;align-items:center;gap:2px;height:46px;padding:0 6px;background:var(--bu-bar);min-width:0}
-.bu-omni{position:relative;display:flex;align-items:center;flex:1;min-width:0;gap:8px;height:34px;border-radius:17px;margin:0 4px;padding:0 4px 0 12px;background:var(--bu-omni);cursor:text}
+.bu-omni{position:relative;display:flex;align-items:center;flex:1;min-width:0;gap:8px;height:34px;border-radius:17px;margin:0 4px;padding:0 4px 0 12px;background:var(--bu-omni);cursor:var(--text-cursor,text)}
 .bu-omni.bu-file{padding-left:4px;gap:4px}.bu-tree{width:28px;height:26px;border-radius:13px}.bu-tree svg{width:17px;height:17px}
-.bu-crumbs{flex:1;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font-size:13.5px;cursor:text}
-.bu-crumb{flex:none;min-width:0;padding:3px 5px;border-radius:6px;line-height:18px}.bu-current{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-weight:600;cursor:text!important}
+.bu-crumbs{flex:1;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font-size:13.5px;cursor:var(--text-cursor,text)}
+.bu-crumb{flex:none;min-width:0;padding:3px 5px;border-radius:6px;line-height:18px}.bu-current{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-weight:600;cursor:var(--text-cursor,text)!important}
 .bu-crumb:first-child{color:var(--ink-weak)}.bu-separator{flex:none;width:14px;margin:0 -1px;color:var(--ink-weak);text-align:center;opacity:.7}.bu-ellipsis{flex:none}
 .bu-measure .bu-crumb{flex:none}.bu-views{display:inline-flex;flex:none;padding:2px;border-radius:999px;background:var(--surface-3)}
 .bu-views .bu-icon{width:auto;height:24px;padding:0 10px;gap:4px;font-size:12px;border-radius:999px}.bu-views svg{display:none;width:15px;height:15px}
@@ -1091,7 +1091,7 @@ export function createBrowserUnify(deps = {}) {
     },
     /**
      * 利用者のページを、右パネルを開かずにプレビューの窓（OS の窓。PC 版）で開く（タイムラインの縮み絵・パスのリンク）。
-     * 窓の中身は右パネルと同じ読み取り専用ページ（共通の Preview）。開けない（ブラウザー版・リモート・電話の幅・窓が断った）ときは false を返し、
+     * 窓の中身は右パネルと同じ読み取り専用ページ（共通の Preview）。開けない（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・電話の幅・窓が断った）ときは false を返し、
      * 呼び手が今までの開き方へ戻す。pinned: false はピンの無い窓（1 枚だけ使い回す）、true はピン付き
      */
     async openWindow(input, { pinned = true } = {}) {
