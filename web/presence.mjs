@@ -60,6 +60,7 @@ export function mountConversationPresence(ports) {
     presentMobileNotify, openNotificationTarget, conversationSupport, state, watchingNow,
     displayed, channelActions, channelsUi, modalPresence,
     viewingChat = () => state.current,
+    viewingChannelScope = () => channelsUi.completionScope?.() ?? null,
   } = ports;
 
   // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
@@ -72,8 +73,8 @@ export function mountConversationPresence(ports) {
     current: viewingChat, visible: watchingNow, shown: displayed.shownUpTo });
   const channelPresence = createPresenceReporter({
     send: channelActions.reportPresence, hostId: channelsUi.currentHostId,
-    current: () => channelNoticeId(channelsUi.completionScope() ?? undefined), visible: watchingNow,
-    shown: () => channelsUi.completionScope()?.shownAt ?? null,
+    current: () => channelNoticeId(viewingChannelScope() ?? undefined), visible: watchingNow,
+    shown: () => viewingChannelScope()?.shownAt ?? null,
   });
   const reportPresence = (force = false) => {
     presenceReporter.report(force);

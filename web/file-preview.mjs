@@ -1052,6 +1052,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const observer = new MutationObserver(() => { if (!detached() && !panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
   return { element: panel, moveTo, detached, close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+    coversMain: () => !host && !detached() && !panel.hidden && (narrow() || hostNode().classList.contains('file-preview-wide')),
     /** 会話ごとのパネルの記憶へ渡す、今出ている中身の印（中身そのものではない） */
     panelState: () => panel.hidden ? null : custom
       ? { kind: 'custom', key: custom.key, sessionId: context.sessionId ?? null }
