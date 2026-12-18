@@ -129,11 +129,15 @@ export default async function(t) {
       [{ url: 'https://example.com/' }, '外のサイト'],
       [{ url: Object.assign(new URL(page('h1')), { username: 'u', password: 'p' }).href }, '資格情報つきの URL'],
       [{ url: 'javascript:alert(1)' }, 'http(s) でない'],
-      [{ kind: 'chrome', url: 'about:blank', sessionId: 's1', target: 't1' }, 'AI のブラウザーのタブ'],
+      [{ kind: 'chrome', url: 'about:blank', sessionId: 'bad id', target: 't1' }, '会話の印の形が違う AI のブラウザーのタブ'],
       [{ kind: 'view', url: page('h1'), partition: 'persist:remote-h1', hostId: 'h1' }, '画面が組んだ view'],
       [null, '空'],
     ];
     for (const [raw, why] of refused) assert.equal(remoteTab(raw, ctx), null, why);
+    // AI のブラウザーのタブは映像のタブとして通す（URL は見出しだけ。印は main が付ける）
+    assert.deepEqual(remoteTab({ kind: 'chrome', id: 'forged', url: 'https://example.com/', title: 'v', sessionId: 's1', target: 't1', hostId: 'h2', partition: 'persist:remote-h2' }, ctx),
+      { id: null, kind: 'chrome', url: 'https://example.com/', title: 'v', sessionId: 's1', target: 't1' });
+    assert.equal(remoteTab({ kind: 'chrome', url: 'about:blank', sessionId: 's1', target: 't1' }, { ...ctx, origin: '' }), null, '登録の値が無ければ映像のタブも断る');
     assert.equal(remoteTab({ url: page('h1') }, { ...ctx, partition: 'persist:other host' }), null, 'partition の形が違えば断る');
     assert.equal(remoteTab({ url: `http://abc.localhost:41501/f/${KEY}/x.html` }, { ...ctx, isolatedPort: 0 }), null, '隔離のポートが分からなければ隔離のページは断る');
     assert.equal(pageSessionOf(page('h1', 'file', 'abc-1')), 'abc-1');
@@ -147,7 +151,7 @@ export default async function(t) {
     assert.equal(viewPageRequest('{bad', { tabId: 'v1', url: page('h1'), pane }), null);
     assert.equal(viewPageRequest(JSON.stringify({ type: 'jump', sessionId: 's1' }), { tabId: 'v1', url: `http://abc.localhost:41501/f/${KEY}/x.html`, pane }), null, 'ページでない URL からは受けない');
     assert.equal(viewPageRequest({ type: 'jump', sessionId: 's1' }, { tabId: 'v1', url: page('h1'), pane }), null, '文字でない頼みは捨てる');
-    t.ok('つなぎ先のタブの行き先は、そのホストのプロキシの origin と隔離のポートだけ（手元・別のホスト・外・映像は断る）', true);
+    t.ok('つなぎ先のタブの行き先は、そのホストのプロキシの origin と隔離のポートだけ（手元・別のホスト・外は断る。映像のタブは読み込まずに通す）', true);
   }
 
   // ---- 入口: 登録済みのつなぎ先の窓からだけ。行き先と partition は main の値 ----
@@ -183,7 +187,7 @@ export default async function(t) {
       [{ url: `http://localhost:${HOSTS.h2.isolated}/viz/${'a'.repeat(64)}/i.html` }, '別のホストの隔離のポート'],
       [{ url: 'https://example.com/' }, '任意の URL'],
       [{ kind: 'view', url: page('h2'), hostId: 'h2', partition: 'persist:remote-h2' }, '別の hostId を名乗る view'],
-      [{ kind: 'chrome', url: 'about:blank', sessionId: 's1', target: 't1' }, 'AI のブラウザーのタブ'],
+      [{ kind: 'chrome', url: 'about:blank', sessionId: 'bad id', target: 't1' }, '会話の印の形が違う AI のブラウザーのタブ'],
     ];
     const before = s.manager.entries.size;
     for (const [raw, why] of refused) assert.equal(await s.invoke(r1, 'pleiad:preview-open', { tabs: [raw], pinned: true }), null, why);
@@ -316,26 +320,26 @@ export default async function(t) {
     assert.deepEqual(s.sentOf(r1, 'pleiad:preview-panel-notice').at(-1), { reason: 'foreign' }, '理由を出す');
     assert.deepEqual(await s.invoke(new EventEmitter(), 'pleiad:preview-panel-drop', { screen: { x: 1500, y: 900 }, tab: { url: page('h1') } }), { accepted: false }, '知らない送り元は落とせない');
 
-    // 窓のタブ → 右パネル: つなぎ先のタブは drag では戻さない（理由を出し、窓に残す）。手元の右パネルへも入れない
+    // 窓のタブ → ほかの画面の右パネル: つなぎ先のタブは手元の右パネルへ入れない（光らせず、理由を出し、窓に残す）
     s.boot(fresh);
     const tabId = fresh.tabs[0].id;
+    const mainHot = () => s.sentOf(s.mainWin, 'pleiad:preview-panel-hot').filter(h => h.on).length;
+    const mainHotBefore = mainHot();
     s.fire(fresh.win, 'pleiad:preview-drag', { phase: 'start', tabId, screen: { x: 50, y: 20 } });
-    s.fire(fresh.win, 'pleiad:preview-drag', { phase: 'move', tabId, screen: { x: 900, y: 420 } });
-    assert.equal(s.sentOf(r1, 'pleiad:preview-panel-hot').filter(h => h.on).length, 0, '受けない右パネルは光らせない');
-    s.fire(fresh.win, 'pleiad:preview-drag', { phase: 'end', tabId, screen: { x: 900, y: 420 } });
-    await tick();
-    assert.deepEqual(s.sentOf(r1, 'pleiad:preview-panel-notice').at(-1), { reason: 'drag-back' }, 'つなぎ先の右パネルへ落とすと、⋮ から戻す案内');
-    assert.equal(fresh.tabs.length, 1, 'タブは窓に残す'); assert.equal(s.sentOf(r1, 'pleiad:preview-receive').length, 0);
-    s.fire(fresh.win, 'pleiad:preview-drag', { phase: 'start', tabId, screen: { x: 50, y: 20 } });
+    s.fire(fresh.win, 'pleiad:preview-drag', { phase: 'move', tabId, screen: { x: 900, y: 70 } });
+    assert.equal(mainHot(), mainHotBefore, '受けない右パネル（ほかの画面）は光らせない');
     s.fire(fresh.win, 'pleiad:preview-drag', { phase: 'end', tabId, screen: { x: 900, y: 70 } });
     await tick();
     assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-panel-notice').at(-1), { reason: 'foreign' }, '手元の右パネルへは入れない');
     assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-receive').length, 0); assert.equal(fresh.tabs.length, 1);
-    // 手元のタブをつなぎ先の右パネルへ落としても入れない
+    // 手元のタブをつなぎ先の右パネルへ落としても入れない（光らせない）
     const local = s.manager.entries.get(s.manager.open({ tabs: [{ url: `${ORIGIN}/p.html` }], pinned: true }));
     s.boot(local); local.win.bounds = { x: 0, y: 600, width: 600, height: 300 };
     const localTab = local.tabs[0].id;
+    const remoteHot = () => s.sentOf(r1, 'pleiad:preview-panel-hot').filter(h => h.on).length;
     s.fire(local.win, 'pleiad:preview-drag', { phase: 'start', tabId: localTab, screen: { x: 50, y: 620 } });
+    s.fire(local.win, 'pleiad:preview-drag', { phase: 'move', tabId: localTab, screen: { x: 900, y: 420 } });
+    assert.equal(remoteHot(), 0, '手元のタブでは、つなぎ先の右パネルを光らせない');
     s.fire(local.win, 'pleiad:preview-drag', { phase: 'end', tabId: localTab, screen: { x: 900, y: 420 } });
     await tick();
     assert.deepEqual(s.sentOf(r1, 'pleiad:preview-panel-notice').at(-1), { reason: 'foreign' });
@@ -349,7 +353,20 @@ export default async function(t) {
     assert.equal(local.views.get(tabId), view, 'view はそのまま付け替える');
     assert.equal(fresh.win.destroyed, true, '空になった窓は閉じる');
     assert.equal(s.sentOf(r1, 'pleiad:preview-receive').length, 0, '窓どうしの移動では右パネルへ戻さない');
-    t.ok('drag: つなぎ先の右パネルから外へ出せる・窓どうしは手元と同じ・右パネルへ落としても入れず理由を出す', true);
+    // 窓のタブ → それを開いたつなぎ先の右パネル: ⋮「右パネルに入れる」と同じに戻す（光らせ、view の今の所を戻し、その画面を前に出す）
+    const noticesBefore = s.sentOf(r1, 'pleiad:preview-panel-notice').length, focusedBefore = r1.focused;
+    view.webContents.url = page('h1', 'file', 's1', 'b.md');
+    s.fire(local.win, 'pleiad:preview-drag', { phase: 'start', tabId, screen: { x: 50, y: 620 } });
+    s.fire(local.win, 'pleiad:preview-drag', { phase: 'move', tabId, screen: { x: 900, y: 420 } });
+    assert.equal(remoteHot(), 1, 'タブを開いたつなぎ先の右パネルは光らせる');
+    s.fire(local.win, 'pleiad:preview-drag', { phase: 'end', tabId, screen: { x: 900, y: 420 } });
+    await tick();
+    assert.deepEqual(s.sentOf(r1, 'pleiad:preview-receive'), [{ url: page('h1', 'file', 's1', 'b.md'), title: 'a.md', sessionId: 's1', kind: null }], 'つなぎ先の右パネルへ戻す（⋮ と同じ形）');
+    assert.equal(s.sentOf(r1, 'pleiad:preview-panel-notice').length, noticesBefore, '断りの案内は出さない');
+    assert.equal(local.tabs.some(x => x.id === tabId), false, '窓から外す'); assert.equal(local.views.has(tabId), false);
+    assert.ok(r1.focused > focusedBefore, '戻した画面を前に出す');
+    assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-receive').length, 0, '手元の主の画面へは戻さない');
+    t.ok('drag: つなぎ先の右パネルから外へ出せる・窓どうしは手元と同じ・開いた画面の右パネルへ落とすと戻り、ほかの画面の右パネルは理由を出す', true);
 
     // つなぎ先の窓が閉じる: そのホストのタブを外し（プロキシが閉じる）、その窓を親にしていた窓は主の窓の子へ
     const mine = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1', 'file', 's1', 'z.md') }], pinned: true }));
@@ -368,6 +385,119 @@ export default async function(t) {
     assert.equal(s.sentOf(r1, 'pleiad:preview-receive').length, receivedBefore, '閉じたつなぎ先の画面へは戻さない');
     await assert.rejects(async () => s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1') }] }), /Invalid sender/, '閉じた窓からは開けない');
     t.ok('つなぎ先の窓が閉じたら、そのホストのタブを外し、その窓を親にしていた窓は主の窓へ', true);
+  }
+
+  // ---- AI のブラウザーのタブ（chrome）: 映像と入力は、そのタブを開いた画面とだけやり取りする ----
+  // 会話の印は画面ごと。つなぎ先 h1・h2 と手元の主の画面が、同じ会話の印 s1 のタブを持っても混ざらない・触れない
+  {
+    const s = setup();
+    const r1 = s.addRemote('h1'), r2 = s.addRemote('h2', { y: 700 });
+    const video = (sessionId, extra = {}) => ({ kind: 'chrome', url: 'https://example.com/', title: 'v', sessionId, target: 't1', ...extra });
+    const openFrom = async (sender, tabs) => s.manager.entries.get(await s.invoke(sender, 'pleiad:preview-open', { tabs, pinned: true }));
+    const a = await openFrom(r1, [video('s1', { id: 'forged', hostId: 'h2' })]);
+    const b = await openFrom(s.mainWin, [video('s1'), video('m2')]);
+    const c = await openFrom(r2, [video('s1')]);
+    for (const e of [a, b, c]) s.boot(e);
+    const [ta] = a.tabs, [tb] = b.tabs, [tc] = c.tabs;
+    assert.deepEqual([ta.kind, ta.owner, ta.sessionId, ta.target], ['chrome', 'host:h1', 's1', 't1'], 'つなぎ先の画面から映像のタブを窓に開ける');
+    assert.notEqual(ta.id, 'forged', 'タブの印は main が付ける');
+    assert.equal(a.views.size, 0, '映像のタブは何も読み込まない（view を作らない）');
+    assert.equal(tb.owner, undefined); assert.equal(tc.owner, 'host:h2');
+    assert.ok(a !== b && b !== c && a !== c, '同じ会話の印でも、画面が違えば別のタブ');
+    assert.equal(await s.invoke(r1, 'pleiad:preview-open', { tabs: [video('s1')], pinned: true }), a.id, '同じ画面の同じ会話は、もうある窓を前に出す');
+    assert.equal(a.tabs.length, 1);
+
+    // 窓 → タブを開いた画面だけ（会話の印は main の記録）
+    const asked = w => s.sentOf(w, 'pleiad:preview-chrome-request');
+    for (const method of ['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']) {
+      s.fire(a.win, 'pleiad:preview-chrome', { tabId: ta.id, method, args: {}, reqId: 'q-' + method, sessionId: 'forged' });
+    }
+    assert.deepEqual(asked(r1).map(m => [m.windowId, m.tabId, m.sessionId, m.method]),
+      ['start', 'ack', 'input', 'navigate', 'takeOver', 'resume'].map(m => [a.id, ta.id, 's1', m]), '入力・行き先・引き継ぐ・AI に戻すは、開いたつなぎ先の画面へだけ');
+    assert.equal(asked(s.mainWin).length, 0, '手元の主の画面へは渡さない'); assert.equal(asked(r2).length, 0, 'ほかのホストの画面へは渡さない');
+    s.fire(b.win, 'pleiad:preview-chrome', { tabId: tb.id, method: 'input', args: {} });
+    s.fire(c.win, 'pleiad:preview-chrome', { tabId: tc.id, method: 'input', args: {} });
+    assert.deepEqual([asked(s.mainWin).length, asked(r1).length, asked(r2).length], [1, 6, 1], '主の画面のタブは主の画面へ、h2 のタブは h2 へ');
+    s.fire(a.win, 'pleiad:preview-chrome', { tabId: tb.id, method: 'input', args: {} });   // 別の窓のタブを名乗る
+    s.fire(r1, 'pleiad:preview-chrome', { tabId: ta.id, method: 'input', args: {} });       // 窓の画面でない送り元
+    assert.deepEqual([asked(s.mainWin).length, asked(r1).length, asked(r2).length], [1, 6, 1], '別の窓のタブの名乗り・窓でない送り元は捨てる');
+
+    // 画面 → 窓: その画面が開いたその会話のタブへだけ
+    const shown = e => s.sentOf(e.win, 'pleiad:preview-chrome');
+    const frame = seq => ({ type: 'frame', seq, data: 'AAA' });
+    s.fire(r1, 'pleiad:preview-chrome-send', { sessionId: 's1', message: frame(1) });
+    assert.deepEqual(shown(a), [{ tabId: ta.id, message: frame(1) }], 'h1 の映像は h1 が開いたタブへ');
+    assert.deepEqual([shown(b).length, shown(c).length], [0, 0], '同じ会話の印でも、手元・h2 のタブには届かない');
+    s.fire(s.mainWin, 'pleiad:preview-chrome-send', { sessionId: 's1', message: frame(2) });
+    s.fire(r2, 'pleiad:preview-chrome-send', { sessionId: 's1', message: frame(3) });
+    assert.deepEqual([shown(a).length, shown(b).at(-1)?.tabId, shown(c).at(-1)?.tabId], [1, tb.id, tc.id], '手元の映像は手元のタブへ、h2 の映像は h2 のタブへ');
+    s.fire(r1, 'pleiad:preview-chrome-send', { sessionId: 'm2', message: frame(4) });     // 手元だけが持つ会話
+    s.fire(new EventEmitter(), 'pleiad:preview-chrome-send', { sessionId: 's1', message: frame(5) });
+    s.fire(a.win, 'pleiad:preview-chrome-send', { sessionId: 's1', message: frame(6) });
+    s.fire(r1, 'pleiad:preview-chrome-send', { sessionId: 's1', message: { type: 'eval', code: 'x' } });
+    assert.deepEqual([shown(a).length, shown(b).length, shown(c).length], [1, 1, 1], 'ほかの画面の会話・知らない送り元・窓の画面・知らない知らせは届かない');
+
+    // 読み直し: 持っている会話・映し直しは、その画面が開いたタブだけ
+    assert.deepEqual(await s.invoke(r1, 'pleiad:preview-chrome-held'), ['s1']);
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-chrome-held'), ['s1', 'm2']);
+    assert.deepEqual(await s.invoke(r2, 'pleiad:preview-chrome-held'), ['s1']);
+    assert.deepEqual(await s.invoke(new EventEmitter(), 'pleiad:preview-chrome-held'), [], '知らない送り元には何も返さない');
+    assert.deepEqual(await s.invoke(a.win, 'pleiad:preview-chrome-held'), [], '窓の画面には何も返さない');
+    s.fire(r1, 'pleiad:preview-chrome-sync');
+    assert.deepEqual(shown(a).at(-1), { tabId: ta.id, message: { type: 'restart' } }, 'h1 の読み直しは h1 のタブに映し直してもらう');
+    assert.deepEqual([shown(b).length, shown(c).length], [1, 1], '手元・h2 のタブには映し直しを頼まない');
+    s.fire(new EventEmitter(), 'pleiad:preview-chrome-sync');
+    assert.equal(shown(a).length, 2);
+
+    // 右パネルが開き直した（移動）: その画面のタブだけ外す
+    s.fire(r1, 'pleiad:preview-chrome-drop', { sessionId: 'm2' });
+    assert.equal(b.tabs.length, 2, 'ほかの画面のタブは外せない');
+    s.fire(r2, 'pleiad:preview-chrome-drop', { sessionId: 's1' });
+    assert.equal(c.win.destroyed, true, 'h2 のタブを外し、空の窓を閉じる');
+    assert.deepEqual([a.tabs.length, b.tabs.length], [1, 2], 'h1・手元の同じ会話のタブは残る');
+    assert.equal(s.sentOf(r2, 'pleiad:preview-receive').length, 0, '移動なので右パネルへの知らせは送らない');
+    t.ok('映像のタブ: 頼みは開いた画面へだけ、映像・読み直し・外すのは、その画面が開いたタブだけ（ほかのホスト・手元と混ざらない）', true);
+
+    // 右パネルへ戻す: ✕・⋮・窓を閉じる・drag で、そのタブを開いた画面の右パネルへ（映像のタブとして）
+    const back = { url: 'https://example.com/', title: 'v', sessionId: 's1', kind: 'chrome' };
+    const received = w => s.sentOf(w, 'pleiad:preview-receive');
+    s.fire(a.win, 'pleiad:preview-tab-closed', ta.id);
+    assert.deepEqual(received(r1), [back], '✕ はそのつなぎ先の画面の右パネルへ戻す');
+    assert.equal(a.win.destroyed, true);
+    const d = await openFrom(r1, [video('s1')]);
+    s.boot(d);
+    s.fire(d.win, 'pleiad:preview-to-panel', d.tabs[0].id);
+    await tick();
+    assert.deepEqual(received(r1).at(-1), back, '⋮「右パネルに入れる」も同じ');
+    const e = await openFrom(r1, [video('s1')]);
+    s.boot(e);
+    e.win.close();
+    assert.deepEqual(received(r1).at(-1), back, '窓を閉じても同じ');
+    s.fire(r1, 'pleiad:preview-panel-strip', { x: 700, y: 0, width: 300, height: 42 });
+    const f = await openFrom(r1, [video('s1')]);
+    s.boot(f);
+    s.fire(f.win, 'pleiad:preview-drag', { phase: 'start', tabId: f.tabs[0].id, screen: { x: 50, y: 20 } });
+    s.fire(f.win, 'pleiad:preview-drag', { phase: 'end', tabId: f.tabs[0].id, screen: { x: 900, y: 420 } });
+    await tick();
+    assert.deepEqual(received(r1).at(-1), back, 'drag で右パネルへ落としても同じ');
+    assert.equal(received(r1).length, 4);
+    assert.equal(received(s.mainWin).length, 0, '手元の主の画面へは戻さない'); assert.equal(received(r2).length, 0, 'ほかのホストへは戻さない');
+    // 右パネルから drag で窓へ出す（同じ会話がもう窓にあれば、そちらを前に出す）
+    assert.deepEqual(await s.invoke(r1, 'pleiad:preview-panel-drop', { screen: { x: 1500, y: 900 }, tab: video('s1') }), { accepted: true });
+    const g = [...s.manager.entries.values()].find(x => x.tabs.some(tab => tab.kind === 'chrome' && tab.owner === 'host:h1'));
+    assert.ok(g, '右パネルの映像のタブを drag で窓へ出せる');
+    const before = s.manager.entries.size;
+    assert.deepEqual(await s.invoke(r1, 'pleiad:preview-panel-drop', { screen: { x: 1500, y: 900 }, tab: video('s1') }), { accepted: true });
+    assert.equal(s.manager.entries.size, before, '2 つ目は作らない');
+    // 手元の主の画面の窓を閉じると、手元のタブは手元の右パネルへ（つなぎ先へは行かない）
+    b.win.close();
+    assert.deepEqual(received(s.mainWin).map(m => m.sessionId), ['s1', 'm2']);
+    assert.equal(received(r1).length, 4);
+    // つなぎ先の窓が閉じたら、そのホストの映像のタブは外すだけ（戻す先が無い）
+    r1.close();
+    assert.equal(g.win.destroyed, true);
+    assert.equal(received(s.mainWin).length, 2, '手元の主の画面へは戻さない');
+    t.ok('映像のタブ: ✕・⋮・窓を閉じる・drag は開いた画面の右パネルへ戻す。つなぎ先の窓が閉じたらそのホストのタブは外す', true);
   }
 
   // ---- 窓の画面がメニューを出している間は view を隠す（view は画面の上に重なる） ----
@@ -411,7 +541,8 @@ export default async function(t) {
     };
     try {
       const filePage = run(page('h1'));
-      assert.deepEqual(Object.keys(filePage.exposed).sort(), ['pleiadPage', 'plyPage']);
+      assert.deepEqual(Object.keys(filePage.exposed).sort(), ['pleiadPage', 'pleiadPreviewView', 'plyPage']);
+      assert.equal(filePage.exposed.pleiadPreviewView, true, 'ファイルのページに、窓の view で開いている印を出す（コメントの道具の条件を、開いた画面の中継から受ける）');
       assert.equal(filePage.exposed.pleiadPage(JSON.stringify({ type: 'jump' })), undefined, '送るだけで値を返さない（ページは返事の事件を待つ）');
       filePage.exposed.plyPage('x'.repeat(70000)); filePage.exposed.pleiadPage({ type: 'jump' });
       assert.deepEqual(filePage.sent, [['pleiad:preview-view-page', '{"type":"jump"}']], '長すぎる・文字でない頼みは送らない');

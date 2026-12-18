@@ -1,4 +1,5 @@
 import { t, setLanguage } from '../i18n.mjs';
+import { commentScopeFor, readScopes } from '../preview-comment-scope.mjs';
 
 const match = /^\/_pleiad\/s\/([^/]+)\/([^/]+)$/.exec(location.pathname);
 export const sessionId = match ? decodeURIComponent(match[1]) : '';
@@ -29,20 +30,35 @@ export function watchComments(listener) { commentWatchers.add(listener); return 
 export const previewComments = () => commentsAllowed;
 /** コメントと書き込みの置き場。ホストが知らせていなければ、このページの会話 */
 export const previewCommentScope = () => commentScopeKnown || sessionId;
+/** @param {unknown} allowed @param {unknown} scope */
+function setComments(allowed, scope) {
+  const nextScope = typeof scope === 'string' && scope ? scope : commentScopeKnown;
+  const nextAllowed = typeof allowed === 'boolean' ? allowed : commentsAllowed;
+  if (nextAllowed === commentsAllowed && nextScope === commentScopeKnown) return;
+  commentsAllowed = nextAllowed; commentScopeKnown = nextScope;
+  for (const listener of commentWatchers) listener();
+}
 // ホストの pleiad:env は読み込みの直後に届くことがあるので、initializeEnv を待たずに受け取る
 // 読み込みの時に走るので、parent の無い所（Node の試験が import する）でも落ちないようにする
 if (typeof parent !== 'undefined' && parent !== window) {
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'pleiad:env') return;
-    const allowed = event.data.env?.comments, scope = event.data.env?.commentScope;
-    const nextScope = typeof scope === 'string' && scope ? scope : commentScopeKnown;
-    const nextAllowed = typeof allowed === 'boolean' ? allowed : commentsAllowed;
-    if (nextAllowed === commentsAllowed && nextScope === commentScopeKnown) return;
-    commentsAllowed = nextAllowed; commentScopeKnown = nextScope;
-    for (const listener of commentWatchers) listener();
+    setComments(event.data.env?.comments, event.data.env?.commentScope);
   });
   // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む
   parent.postMessage({ type:'pleiad:env-wanted' }, location.origin);
+}
+// プレビューの OS の窓の view（つなぎ先の画面から開いたタブ。desktop/preview-view-preload.cjs が印 pleiadPreviewView を出す）には親の枠が無く、pleiad:env が届かない。
+// view はタブを開いたつなぎ先の画面と同じ origin・partition で読むので、その画面の中継（web/panel-windows.mjs の createPreviewSessionRelay）を
+// pleiad.preview で聞き、窓の iframe と同じ決まり（web/preview-comment-scope.mjs）でコメントの道具を出す。コメント・書き込みは同じ BroadcastChannel でその画面へ届く
+if (typeof parent !== 'undefined' && parent === window && /** @type {any} */ (globalThis).pleiadPreviewView === true && typeof BroadcastChannel === 'function') {
+  const channel = new BroadcastChannel('pleiad.preview');
+  channel.addEventListener('message', event => {
+    if (event.data?.type !== 'session') return;
+    const scope = commentScopeFor(sessionId, typeof event.data.sessionId === 'string' ? event.data.sessionId : null, readScopes(event.data.scopes));
+    setComments(Boolean(scope), scope);
+  });
+  channel.postMessage({ type:'session-wanted' });
 }
 // プレビューの OS の窓の中で開かれているか。窓（web/ui/preview-window）が pleiad:preview-window で知らせる。
 // 同じ読み取り専用ページが右パネルと窓の両方の iframe に出るので、窓の側だけ共通のプレビューを where="modal" と win で描かせる。

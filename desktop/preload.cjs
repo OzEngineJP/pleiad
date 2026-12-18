@@ -58,7 +58,7 @@ const desktopBridge = {
       ipcRenderer.on('pleiad:preview-panel-hot', handler);
       return () => ipcRenderer.removeListener('pleiad:preview-panel-hot', handler);
     },
-    // 落としたタブを右パネルが受けなかった理由（{ reason: 'foreign' | 'drag-back' }）。画面が案内を出す
+    // 落としたタブを右パネルが受けなかった理由（{ reason: 'foreign' }。ほかの画面で開いたタブ）。画面が案内を出す
     onNotice: listener => {
       const handler = (_event, notice) => listener(notice);
       ipcRenderer.on('pleiad:preview-panel-notice', handler);

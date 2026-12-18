@@ -141,9 +141,18 @@ export default async function (t) {
       !('callShare' in pd) && !('callShare' in pr));
     t.ok('リモートの窓: 窓の枠・帯の色・完了通知は出す', pd.platform === 'win32' && typeof pd.setTitleBar === 'function' && typeof pd.notifyCompletion === 'function' && typeof pd.onNotificationClick === 'function');
     const pw = pd.previewWindows ?? {};
-    t.ok('リモートの窓: プレビューの窓の口は狭いもの（AI のブラウザーの映像の中継 chrome* は出さない）',
-      Object.keys(pw).sort().join() === 'onNotice,onPageRequest,onPanelHot,onReceive,open,pageReply,panelDrag,panelDrop,panelStrip'
+    t.ok('リモートの窓: プレビューの窓の口は、タブの行き来・ページの頼み・AI のブラウザーの映像の中継（chrome*）だけ',
+      Object.keys(pw).sort().join() === 'chromeDrop,chromeHeld,chromeSend,chromeSync,onChromeRequest,onNotice,onPageRequest,onPanelHot,onReceive,open,pageReply,panelDrag,panelDrop,panelStrip'
       && Object.values(pw).every(v => typeof v === 'function'), Object.keys(pw).join());
+    {
+      // 映像の中継の口は、手元の窓と同じ IPC の名前（送り元と触れるタブは main が確かめる。desktop/preview-windows.cjs）
+      const sentBefore = remote.sent.length, invokedBefore = remote.invoked.length;
+      pw.chromeSend({ sessionId: 's1', message: { type: 'frame' } }); pw.chromeDrop({ sessionId: 's1' }); pw.chromeSync(); pw.chromeHeld();
+      t.ok('リモートの窓: 映像の中継の口は preview-chrome-* の IPC だけを使う',
+        remote.sent.slice(sentBefore).map(s => s[0]).join() === 'pleiad:preview-chrome-send,pleiad:preview-chrome-drop,pleiad:preview-chrome-sync'
+        && remote.invoked.slice(invokedBefore).map(s => s[0]).join() === 'pleiad:preview-chrome-held');
+      remote.sent.length = sentBefore; remote.invoked.length = invokedBefore;
+    }
     pd.setTitleBar({ color: '#3a499e', symbolColor: '#f4f5ff' });
     pd.notifyCompletion({ sessionId: 's' });
     pr.closeWindow(); pr.retry(); pr.status();

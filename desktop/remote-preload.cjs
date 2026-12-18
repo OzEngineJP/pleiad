@@ -3,7 +3,8 @@
 //   plyDesktop: 窓の枠・帯の色・完了通知と、右パネルのタブをプレビューの窓へ出す口（previewWindows）だけ。
 //               chooseFolder（手元の OS のダイアログ）と update（手元のアプリの更新）は出さない。
 //               画面はブリッジの有無で分けているので、フォルダーはホストのフォルダーを辿る面、更新は「ホストで行います」になる
-//               previewWindows は手元の窓のものより狭い（AI のブラウザーの映像の中継 chrome* は無い）。行き先・送り元は main が確かめる（desktop/preview-windows.cjs）
+//               previewWindows は手元の窓のものと同じ口（AI のブラウザーの映像の中継 chrome* も、この画面が開いたタブの分だけ）。
+//               行き先・送り元は main が確かめる（desktop/preview-windows.cjs。触れるのはこの画面が開いたタブだけ）
 // sandbox の preload は別のファイルを require できないので、引数の読み方は desktop/remote-windows.cjs の decodeRemoteArg と同じものをここに書く。
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -79,7 +80,7 @@ if (info) {
       ipcRenderer.on('pleiad:notification-click', handler);
       return () => ipcRenderer.removeListener('pleiad:notification-click', handler);
     },
-    // プレビューの OS の窓（desktop/preview-windows.cjs）。このホストのファイル・HTML・可視化のタブを窓へ出す・戻ってくる・窓の中のページの頼み
+    // プレビューの OS の窓（desktop/preview-windows.cjs）。このホストのファイル・HTML・可視化・AI のブラウザーのタブを窓へ出す・戻ってくる・窓の中のページの頼み
     previewWindows: {
       open: request => ipcRenderer.invoke('pleiad:preview-open', request),
       panelStrip: rect => ipcRenderer.send('pleiad:preview-panel-strip', rect),
@@ -90,6 +91,13 @@ if (info) {
       pageReply: reply => ipcRenderer.send('pleiad:preview-page-reply', reply),
       onPanelHot: listener => on('pleiad:preview-panel-hot', listener),
       onNotice: listener => on('pleiad:preview-panel-notice', listener),
+      // AI のブラウザーのタブの映像の中継（web/chrome-window-relay.mjs）。窓の頼みを受け（onChromeRequest）、映像・状態を窓へ送る（chromeSend）。
+      // 右パネルが開き直したら窓のタブを外す（chromeDrop）。この画面を読み直したら、窓に残るタブを知り（chromeHeld）映し直してもらう（chromeSync）
+      onChromeRequest: listener => on('pleiad:preview-chrome-request', listener),
+      chromeSend: request => ipcRenderer.send('pleiad:preview-chrome-send', request),
+      chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
+      chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
+      chromeHeld: () => ipcRenderer.invoke('pleiad:preview-chrome-held'),
     },
   };
   contextBridge.exposeInMainWorld('pleiadDesktop', desktopBridge);
