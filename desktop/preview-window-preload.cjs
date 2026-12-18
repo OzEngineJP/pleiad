@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('previewWindow', {
   page: message => send('pleiad:preview-page', message),
   titleBar: colors => send('pleiad:preview-title-bar', colors),
   chrome: message => send('pleiad:preview-chrome', message),   // AI のブラウザーのタブの頼み（主の画面が中継する）
+  overlay: on => send('pleiad:preview-overlay', on === true),  // メニューを出している間（view のタブを隠す。view は画面の上に重なるので）
   // main → 画面
   onAddTab: listener => on('pleiad:preview-add-tab', listener),
   onRemoveTab: listener => on('pleiad:preview-remove-tab', listener),

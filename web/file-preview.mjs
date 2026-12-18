@@ -993,13 +993,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     renderPreview('visualization', mountVisualization, { content:d.content, title:d.title, fill:true, bundle:d.bundle });
   });
   // タイムラインの提示のカード（縮み絵）の「開く」: 右パネルを開かず、ピンの無いプレビューの窓（PC 版）で開く。
-  // 窓を開けるのはここだけ（ブラウザー版・リモート・パスが無い・窓が断った）ときは何もせず、呼び手が従来のモーダルへ戻す。
+  // 窓を開けない（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・パスが無い・窓が断った）ときは何もせず、呼び手が従来のモーダルへ戻す。
   // 結果は同期に detail.handled（Promise<boolean>）へ載せる（載らなければ受け手が無い）
   listen('pleiad-present-window', event => {
     const d = event.detail;
     const target = event.target;
     if (!d?.path || !target?.isConnected) return;
-    // 窓を開けない環境（ブラウザー版・リモート・電話の幅）は、何も載せずに同期に抜ける。呼び手はすぐ従来のモーダルを出す（ページの口の読み込みも待たない）
+    // 窓を開けない環境（ブラウザー版・窓の口の無い古い PC 版のつなぎ先の画面・電話の幅）は、何も載せずに同期に抜ける。
+    // 呼び手はすぐ従来のモーダルを出す（ページの口の読み込みも待たない）。PC 版のつなぎ先の画面は、手元と同じ道で窓を開ける
     if (!previewWindowAvailable()) return;
     const ref = fileReference(d.path);
     if (!ref) return;

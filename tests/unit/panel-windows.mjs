@@ -94,15 +94,42 @@ export default async function(t) {
       release: async () => {}, receive: async () => {}, notify: text => notes.push(text),
       host: { screenX: 0, screenY: 0, addEventListener() {}, removeEventListener() {}, open: () => { throw new Error('remote screens must not call window.open'); }, ...hostExtra }, ...extra,
     });
-    for (const hostExtra of [{ plyRemote: {} }, { pleiadRemote: {} }]) {
+    // 窓の口（previewWindows）を渡さない古い PC 版のつなぎ先の画面
+    for (const hostExtra of [{ plyRemote: {} }, { pleiadRemote: {} }, { pleiadRemote: {}, pleiadDesktop: {} }]) {
       const notes = [];
       const panel = make(hostExtra, notes);
       assert.equal(panel.available(), false, '窓は開けない');
+      assert.equal(panel.desktop(), false);
       assert.equal(panel.button.attrs['aria-disabled'], 'true'); assert.match(panel.button.title, /openWindowRemote|開けません|can't be opened/);
       assert.equal(await panel.openCurrent(), false);
       assert.equal(notes.length, 1, '押すと理由が出る（何も起きない押下は無い）');
       assert.match(notes[0], /openWindowRemote|開けません|can't be opened/);
       panel.dispose();
+    }
+    // PC 版のつなぎ先の画面（窓の口あり）: 手元と同じに窓で開く。映像のタブは出さず、今と同じ案内。落としたタブを受けなかった理由を出す
+    {
+      const notes = [], opened = [];
+      let onNotice = null;
+      const remoteBridgeOf = { open: async request => { opened.push(request); return 'w1'; }, onReceive() {}, onPanelHot() {}, onPageRequest() {}, panelStrip() {}, panelDrag() {}, panelDrop() {},
+        onNotice: listener => { onNotice = listener; return () => {}; },
+        chromeSend() { throw new Error('つなぎ先の画面は映像を中継しない'); } };
+      const panel = make({ pleiadRemote: {}, pleiadDesktop: { previewWindows: remoteBridgeOf } }, notes);
+      assert.equal(panel.available(), true); assert.equal(panel.desktop(), true);
+      assert.equal(panel.button.attrs['aria-disabled'], undefined, '押せる');
+      assert.equal(await panel.openCurrent(), true);
+      assert.deepEqual(opened[0].tabs, [{ url: '/files/a.html', title: 'a', sessionId: null }]); assert.equal(opened[0].pinned, true);
+      assert.equal(notes.length, 0);
+      const video = make({ pleiadRemote: {}, pleiadDesktop: { previewWindows: remoteBridgeOf } }, notes, { current: () => ({ local: false, targetId: 't9', url: 'https://example.com/', title: 'v', sessionId: 's1' }) });
+      assert.equal(await video.openCurrent(), false); assert.equal(opened.length, 1, 'AI のブラウザーのタブは窓へ渡さない');
+      assert.match(notes.at(-1), /openWindowVideo|窓に出せません|can't be moved/, '今と同じ案内を出す');
+      onNotice({ reason: 'drag-back' });
+      assert.match(notes.at(-1), /dropRemote|drag では戻せません|dragged back/);
+      onNotice({ reason: 'foreign' });
+      assert.match(notes.at(-1), /dropForeign|入れられません|another screen/);
+      const count = notes.length;
+      onNotice({ reason: 'bogus' }); onNotice(null);
+      assert.equal(notes.length, count, '知らない理由は出さない');
+      panel.dispose(); video.dispose();
     }
     // ふつうのブラウザー版: 映像のタブは窓へ出せないが、押せば理由が出る。popup が許可されなければ案内が出る
     const notes = [];

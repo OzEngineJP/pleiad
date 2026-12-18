@@ -69,6 +69,8 @@
     "openWindowRemote": "Windows can't be opened on a connected screen. Use the right panel.",
     "openWindowVideo": "Tabs of the AI's browser can't be moved to a window. They stay in the right panel.",
     "openWindowFailed": "Couldn't open the window. It stays in the right panel.",
+    "dropRemote": "Tabs can't be dragged back into a connected screen's right panel. Use “Move to right panel” in the window's ⋮ menu.",
+    "dropForeign": "Tabs opened from another screen can't be moved into this right panel.",
     "intoPanel": "Move to right panel",
     "pinWindow": "Keep in front",
     "unpinWindow": "Stop keeping in front",

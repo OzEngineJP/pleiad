@@ -1,7 +1,9 @@
 // リモートの窓の preload（docs/specs/remote-relay.md）。ホストが配る画面に渡すのは次の 2 つだけ。
 //   plyRemote:  リモートの窓であることとホストの名前。画面は有無で html に .remote を付け、帯のバッジを描く
-//   plyDesktop: 窓の枠・帯の色・完了通知だけ。chooseFolder（手元の OS のダイアログ）と update（手元のアプリの更新）は出さない。
+//   plyDesktop: 窓の枠・帯の色・完了通知と、右パネルのタブをプレビューの窓へ出す口（previewWindows）だけ。
+//               chooseFolder（手元の OS のダイアログ）と update（手元のアプリの更新）は出さない。
 //               画面はブリッジの有無で分けているので、フォルダーはホストのフォルダーを辿る面、更新は「ホストで行います」になる
+//               previewWindows は手元の窓のものより狭い（AI のブラウザーの映像の中継 chrome* は無い）。行き先・送り元は main が確かめる（desktop/preview-windows.cjs）
 // sandbox の preload は別のファイルを require できないので、引数の読み方は desktop/remote-windows.cjs の decodeRemoteArg と同じものをここに書く。
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -15,6 +17,11 @@ try {
 
 if (info) {
   const text = v => (typeof v === 'string' ? v.slice(0, 200) : '');
+  const on = (channel, listener) => {
+    const handler = (_event, value) => listener(value);
+    ipcRenderer.on(channel, handler);
+    return () => ipcRenderer.removeListener(channel, handler);
+  };
   const remoteBridge = {
     hostId: info.hostId, hostName: text(info.hostName), relay: text(info.relay), device: text(info.device), shell: 'desktop',
     status: () => ipcRenderer.invoke('pleiad:remote-status'),
@@ -71,6 +78,18 @@ if (info) {
       const handler = (_event, sessionId) => listener(sessionId);
       ipcRenderer.on('pleiad:notification-click', handler);
       return () => ipcRenderer.removeListener('pleiad:notification-click', handler);
+    },
+    // プレビューの OS の窓（desktop/preview-windows.cjs）。このホストのファイル・HTML・可視化のタブを窓へ出す・戻ってくる・窓の中のページの頼み
+    previewWindows: {
+      open: request => ipcRenderer.invoke('pleiad:preview-open', request),
+      panelStrip: rect => ipcRenderer.send('pleiad:preview-panel-strip', rect),
+      panelDrag: request => ipcRenderer.send('pleiad:preview-panel-drag', request),
+      panelDrop: request => ipcRenderer.invoke('pleiad:preview-panel-drop', request),
+      onReceive: listener => on('pleiad:preview-receive', listener),
+      onPageRequest: listener => on('pleiad:preview-page-request', listener),
+      pageReply: reply => ipcRenderer.send('pleiad:preview-page-reply', reply),
+      onPanelHot: listener => on('pleiad:preview-panel-hot', listener),
+      onNotice: listener => on('pleiad:preview-panel-notice', listener),
     },
   };
   contextBridge.exposeInMainWorld('pleiadDesktop', desktopBridge);

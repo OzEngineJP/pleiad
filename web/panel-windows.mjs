@@ -11,12 +11,13 @@ export const PREVIEW_CHANNEL = 'pleiad.preview';
 const POPUP_SIZE = { width: 880, height: 760 };
 
 /**
- * 主の画面が OS の窓（PC 版のプレビューの窓）を開ける環境か。橋の previewWindows があり、リモートでなく、電話の幅でないときだけ true。
- * ブラウザー版・リモート・電話の幅では false（呼び手は今までの右パネル・モーダルへ戻す）。
+ * 画面が OS の窓（PC 版のプレビューの窓）を開ける環境か。橋の previewWindows があり、電話の幅でないときだけ true。
+ * PC 版の主の画面と、PC 版のつなぎ先の画面（リモートの窓。preload が狭い previewWindows を渡す）で開ける。
+ * ブラウザー版・窓の口を渡さない古い PC 版のつなぎ先の画面・電話の幅では false（呼び手は今までの右パネル・モーダルへ戻す）。
  * @param {any} [host]
  */
 export function previewWindowAvailable(host = globalThis) {
-  return Boolean(desktopBridge(host)?.previewWindows) && !remoteBridge(host) && !host.matchMedia?.('(max-width: 600px)')?.matches;
+  return Boolean(desktopBridge(host)?.previewWindows) && !host.matchMedia?.('(max-width: 600px)')?.matches;
 }
 
 /**
@@ -122,18 +123,19 @@ export function createWindowPage({ pageRequest, notify = () => {} }) {
  */
 export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], host = globalThis }) {
   const shell = desktopBridge(host);
-  // つなぎ先の画面（リモート）では窓は開けない。右パネルだけで使う（理由は availability() で返す）
   const remote = Boolean(remoteBridge(host));
   const bridge = shell?.previewWindows ?? null;
-  // 映像のタブは、主の画面が映像を中継できる PC 版（main の橋に chromeSend がある）だけ窓へ出せる
-  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session() });
+  // つなぎ先の画面（リモート）は、PC 版が窓の口（previewWindows）を渡しているときだけ窓へ出せる。渡さない古い PC 版では右パネルだけで使う
+  const blocked = remote && !bridge;
+  // 映像のタブは、主の画面が映像を中継できる PC 版（main の橋に chromeSend がある）だけ窓へ出せる。つなぎ先の画面には中継が無い
+  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend) && !remote, sessionId: session() });
   const channel = typeof BroadcastChannel === 'function' && !bridge ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
   const popups = new Set();   // 開いたブラウザー版の popup（ページの頼みを受ける相手）
 
   const remoteText = t('tabs:address.openWindowRemote');
-  const button = browserButton('openWindow', remote ? remoteText : t('tabs:address.openWindow'), () => openCurrent());
+  const button = browserButton('openWindow', blocked ? remoteText : t('tabs:address.openWindow'), () => openCurrent());
   button.classList.add('bu-open-window');
-  if (remote) button.setAttribute('aria-disabled', 'true');   // 押せない理由を title に出す。押したときも案内を出す（何も起きない押下は作らない）
+  if (blocked) button.setAttribute('aria-disabled', 'true');   // 押せない理由を title に出す。押したときも案内を出す（何も起きない押下は作らない）
 
   /** ブラウザー版: popup を 1 枚開く。許可されていなければ右パネルのまま、案内を出す */
   function popup(list, at = null) {
@@ -146,9 +148,9 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   }
   /** pinned: false は「ピンの無い窓」（タイムラインの縮み絵から開く 1 枚だけの使い回しの窓。PC 版だけ）。[窓で開く]・タブを外へ出す操作はピン付き */
   async function openTabs(source, at = null, { pinned = true } = {}) {
-    if (remote) { notify(remoteText); return false; }
+    if (blocked) { notify(remoteText); return false; }
     const list = source.map(shape).filter(Boolean);
-    if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // ブラウザー版では映像のタブは窓に出せない
+    if (!list.length) { notify(t('tabs:address.openWindowVideo')); return false; }   // ブラウザー版・つなぎ先の画面では映像のタブは窓に出せない
     let opened;
     if (bridge) opened = Boolean(await bridge.open({ tabs: list, pinned, ports: framePorts() }).catch(() => false));
     else opened = popup(list, at);
@@ -180,6 +182,12 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
     if (data?.type === 'to-panel' && typeof data.url === 'string') void receive(data.url, data.title ?? '', data.sessionId ?? null);
   });
   const offHot = bridge?.onPanelHot?.(({ on }) => strip.classList.toggle('bu-drop-hot', Boolean(on)));
+  // 窓のタブを落としたが、この右パネルでは受けなかった（落としても何も起きない、を作らない）。
+  // drag-back: つなぎ先の右パネルへは drag で戻さない（窓の ⋮ から戻す）。foreign: ほかの画面で開いたタブ
+  const offNotice = bridge?.onNotice?.(notice => {
+    if (notice?.reason === 'drag-back') notify(t('tabs:address.dropRemote'));
+    else if (notice?.reason === 'foreign') notify(t('tabs:address.dropForeign'));
+  });
 
   // ---- タブの帯の位置を main に知らせる（ほかの窓から drag してきたタブの落とし先） ----
   let lastRect = '';
@@ -219,7 +227,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
       const tab = sourceOf(el), item = tab && shape(tab);
       if (!tab || !item || busy) {
         if (bridge) bridge.panelDrop({ screen: point, tab: item, cancel: true });
-        if (tab && !item && !busy && !remote && !insideStrip(point)) notify(t('tabs:address.openWindowVideo'));   // 映像のタブを外へ出そうとした
+        if (tab && !item && !busy && !blocked && !insideStrip(point)) notify(t('tabs:address.openWindowVideo'));   // 映像のタブを外へ出そうとした
         return;
       }
       busy = true;
@@ -236,11 +244,11 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   });
 
   /** 窓を開けるか。電話の幅では出さない（OS の窓は無い・popup も使わない） */
-  const available = () => !phone() && !remote && (Boolean(bridge) || typeof host.open === 'function');
+  const available = () => !phone() && !blocked && (Boolean(bridge) || typeof host.open === 'function');
   return {
     button, openCurrent, available, report, openTabs,
-    /** 主の画面が OS の窓（PC 版のプレビューの窓）を開けるか。ブラウザー版の popup は、押した操作の外では開けないので含めない */
-    desktop: () => !phone() && !remote && Boolean(bridge),
-    dispose() { detach(); offReceive?.(); offHot?.(); offPage?.(); host.removeEventListener?.('message', onPopupMessage); observer?.disconnect(); channel?.close(); },
+    /** 画面が OS の窓（PC 版のプレビューの窓）を開けるか。ブラウザー版の popup は、押した操作の外では開けないので含めない */
+    desktop: () => !phone() && Boolean(bridge),
+    dispose() { detach(); offReceive?.(); offHot?.(); offNotice?.(); offPage?.(); host.removeEventListener?.('message', onPopupMessage); observer?.disconnect(); channel?.close(); },
   };
 }
