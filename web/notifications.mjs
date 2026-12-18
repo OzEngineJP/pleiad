@@ -225,6 +225,20 @@ export function desktopFront(host = window) {
   try { return front.get() === true; } catch { return true; }
 }
 
+/**
+ * ネイティブの面（Chats / Channels）のどちらが実際に出ているか。
+ * 設定・ページなど全面を覆う面では body.settings / body.app-area-open が付き、Channels の面そのものは
+ * body.channels でだけ出る（web/channels-side.css）。右パネルや狭い画面の脇の引き出しが main を覆う間は、
+ * 覆う側が main を inert にする（web/file-preview.mjs・web/sidebar-drawer.mjs）。
+ */
+export function visibleNativeArea(doc = document, fallbackTab = 'chats') {
+  const classes = doc.body?.classList;
+  if (!classes) return fallbackTab === 'channels' ? 'channels' : 'chats';
+  if (classes.contains('settings') || classes.contains('app-area-open')
+      || doc.querySelector?.('body > main')?.inert === true) return null;
+  return classes.contains('channels') ? 'channels' : 'chats';
+}
+
 export function createClientCompletionNotifications(ports) {
   // この PC の通知（設定 › 通知 › この PC）。切った種類と、いま見ている会話は出さない
   // スマホのアプリの殻が背面に回っている間は、画面が可視でも見ていない（殻が plyremote:stop / plyremote:start を投げる）
@@ -232,18 +246,24 @@ export function createClientCompletionNotifications(ports) {
   const doc = ports.document ?? document, host = ports.host ?? window;
   const watchingNow = () => !ports.shellStopped && doc.visibilityState === 'visible' && desktopFront(host) !== false;
   /**
-   * 今 Chats の面に出している会話（state.current）。デスクトップ版は、bot のタブ（Channels）を表示している間は null
-   * （state.current は、タブを切り替えても最後に開いたチャットのまま残るため）
+   * 今 Chats の面に出している会話（state.current）。Chats の面そのものが出ているときだけ返す
+   * （state.current は、Channels・ページ・設定などへ移っても最後に開いたチャットのまま残るため）
    */
-  const viewingChat = () => desktopFront(host) !== null && ports.channelsUi?.tab === 'channels' ? null : ports.state.current;
+  const nativeArea = () => visibleNativeArea(doc, ports.channelsUi?.tab);
+  const viewingChat = () => nativeArea() === 'chats' ? ports.state.current : null;
+  /** Channels の面が出ているときだけ、開いているスレッド・フィードの範囲を返す */
+  const viewingChannelScope = () => {
+    if (nativeArea() !== 'channels') return null;
+    return ports.channelsUi?.completionScope?.() ?? null;
+  };
   const openNotificationTarget = (target, options) => ports.notificationNavigation.open(target, options);
   const completionNotifications = createCompletionNotifications({ host, openSession: openNotificationTarget, openSettings: ports.openNotificationSettings,
     // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話）
     settings: () => ports.notifyPc, isViewing: id => watchingNow() && (viewingChat() === id || ports.modalWatchId() === id
-      || channelNoticeId(ports.channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && doc.hasFocus() });
+      || channelNoticeId(viewingChannelScope() ?? undefined) === id), isFocused: () => watchingNow() && doc.hasFocus() });
 
   return {
-    watchingNow, viewingChat, openNotificationTarget, completionNotifications,
+    watchingNow, viewingChat, viewingChannelScope, openNotificationTarget, completionNotifications,
     // 通話の入口を組み立てるときだけ購読を始める。前面の判定は通常の通知とそろえる。
     createAttention: options => createCallAttention({
       host, front: watchingNow, notify: notifyIncomingCall, notifyDesktop, sound: ringTone, ...options,
