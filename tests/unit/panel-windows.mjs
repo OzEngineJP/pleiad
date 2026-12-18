@@ -188,4 +188,47 @@ export default async function(t) {
     none.reconnected(); none.dispose();
     t.ok('窓のタブの会話を windows の枠へ宣言する（増減・つなぎ直し・届かなかったときの送り直し。橋が無ければ何もしない）', true);
   }
+
+  // ---- 手元の口の ready のたびに windows の枠を宣言し直す。ワークスペースの切り替えで新しい接続になったとき（右パネルのつなぎ直しを飛ばす道）も ----
+  {
+    const { app } = await import('../../web/client-app.mjs');
+    const saved = { ...app };
+    const previous = globalThis.addEventListener;
+    const win = globalThis.window;
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    try {
+      const requests = [];
+      let onFrame = null;
+      const previewWindows = { sessions: async () => ['w1'], onSessions: () => () => {} };
+      globalThis.window = { pleiadDesktop: { previewWindows } };
+      globalThis.addEventListener = () => {};
+      const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
+      const transport = { helloHostId: 'local', subscribe: fn => { onFrame = fn; return () => {}; },
+        request: async (command, args) => { requests.push([command, args]); return {}; } };
+      Object.assign(app, { transport, requestHost: async () => ({}), taskIndex: { reconnect() {} }, state: { current: 's1', work: {} } });
+      wireHosts({ protocolVersion: 4 });
+      const windows = () => requests.filter(([command, args]) => command === 'watchSession' && args?.slot === 'windows').map(([, args]) => args.sessionIds);
+      await tick();
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4 });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], 'つないだ接続へ、窓のタブの会話を宣言する');
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4, workspaceSwitch: { workspaceId: 'w-b' } });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], 'ワークスペースを切り替えて新しくつないだ接続へも、宣言し直す');
+      requests.length = 0;
+      onFrame({ kind: 'ready', protocolVersion: 4, workspaceSwitch: { workspaceId: 'w-a' } });
+      await tick();
+      assert.deepEqual(windows(), [['w1']], '元のワークスペースへ戻ったときも、宣言し直す');
+      t.ok('手元の口の ready のたびに（ワークスペースの切り替えを含め）windows の枠を宣言し直す', true);
+    } finally {
+      for (const k of Object.keys(app)) delete app[k];
+      Object.assign(app, saved);
+      if (previous === undefined) delete globalThis.addEventListener;
+      else globalThis.addEventListener = previous;
+      if (win === undefined) delete globalThis.window;
+      else globalThis.window = win;
+    }
+  }
 }

@@ -16,6 +16,7 @@ import { escText } from '../client-format.mjs';
 import { app } from '../client-app.mjs';
 import { createStoppedCloudAccess, stoppedCloudPath } from '../stopped-cloud-read.mjs';
 import { currentWorkspaceId } from '../current-workspace.mjs';
+import { createWindowSessionWatch } from '../panel-windows.mjs';
 
 // 中断の返事を失った後の読み直しが、口の返事待ちのまま残らない上限
 const RUNNING_REREAD_TIMEOUT_MS = 10_000;
@@ -38,9 +39,15 @@ export function wireHosts({ protocolVersion }) {
     return app.transport?.helloHostId || (app.plusHost ? app.plusHost.status?.host?.id : app.runtime?.hostCaps?.hostId) || '';
   }
   app.localRequestHost = app.requestHost;
-  // 手元の口の ready。入口（web/client.mjs の onHostMessage）より先に購読するので、起動の会話の読み込み（loadSession の watch）より前に届く
+  // PC 版のプレビューの窓のタブの会話も、手元の口が見ている会話に数えてもらう（サーバーの windows の枠。窓の頼みは手元の口から届く）
+  const windowWatch = createWindowSessionWatch({ bridge: desktopBridge(window)?.previewWindows,
+    declare: sessionIds => app.transport.request('watchSession', { slot: 'windows', sessionIds }) });
+  // 手元の口の ready。入口（web/client.mjs の onHostMessage）より先に購読するので、起動の会話の読み込み（loadSession の watch）より前に届く。
+  // ワークスペースの切り替えでつなぎ直したときも届く（入口の復帰は右パネルのつなぎ直しを飛ばすので、枠の宣言はここで毎回する）
   app.transport.subscribe?.(frame => {
-    if (frame.kind === 'ready' && frame.protocolVersion === protocolVersion) declareMainWatch(ownHostId(), (command, args) => app.transport.request(command, args));
+    if (frame.kind !== 'ready' || frame.protocolVersion !== protocolVersion) return;
+    declareMainWatch(ownHostId(), (command, args) => app.transport.request(command, args));
+    windowWatch.reconnected();
   });
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
     || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
