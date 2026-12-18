@@ -698,15 +698,22 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
     if (unifiedEnabled(sessionId)) {
       const where = whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope });
+      // ページの口が答えずに false へ落ちたとき（会話の口がまだ無い・窓が断った）は、何も起きない押下にせず右パネルへ戻す。
+      // 失敗（ファイルが無いなど）は openPage の拒否で分かるので、お知らせを出して二重には開かない
+      const openPageOrPanel = async input => {
+        const opened = await openPage(ref, input, element).catch(error => { failed(error); return null; });
+        if (opened === false) return open(ref, element, base, sessionId);
+        return false;
+      };
       if (!options.panel && previewWindowAvailable() && typeof unified.openWindow === 'function') {
         const opened = await openPage(ref, where, element, { window:{ pinned:false } }).catch(() => false);
         if (opened) return true;
         if (options.windowOnly) return false;
-        // 窓が断った: 今までの開き方（右パネルのタブ）へ戻す
-        return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope }), element).catch(failed).then(() => false);
+        // 窓が断った: 今までの開き方（右パネルのタブ。それも開けなければ右パネル）へ戻す
+        return openPageOrPanel(whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope }));
       }
       if (options.windowOnly) return false;
-      return openPage(ref, where, element).catch(failed).then(() => false);
+      return openPageOrPanel(where);
     }
     if (options.windowOnly) return false;
     return open(ref, element, base, sessionId);
@@ -965,7 +972,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : null;
     // 「右パネルで開く」（提示カードの隠したリンク）は、窓ではなく右パネルで開く
-    activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' });
+    void activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' }).catch(failed);
   });
   // 中クリックも同じ Pleiad のページへ（click は左ボタンだけなので auxclick で受ける。ブラウザーが相対パスをそのまま新しいタブで開かないように）
   listen('auxclick', event => {
@@ -977,7 +984,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     event.preventDefault();
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : undefined;
-    activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' });
+    void activate(ref, anchor, base, undefined, { panel:anchor.dataset.panelOpen === '1' }).catch(failed);
   });
   // 可視化のカードの「ページで開く」: 元の HTML をページタブで開く。無い・消えたものは保存した版（隔離オリジンの写し）。
   // Chrome が無ければ右の欄へ（その場で広げるのは別の「広げる」ボタン。web/render.mjs）

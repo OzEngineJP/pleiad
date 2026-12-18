@@ -54,6 +54,7 @@ export default async function (t) {
   let windowOpens = true;
   const element = { tag: 'A', closest: () => null };
   let context = { sessionId: 's1' };
+  let paneElement = null;
   const preview = setupFilePreview({
     getContext: anchor => anchor === element ? context : { sessionId: 's1' },
     useFile() {}, onLayout() {},
@@ -64,7 +65,7 @@ export default async function (t) {
       open: async () => {},
     },
     mountPreviewState: () => ({ update() {}, dispose() {} }),
-    createPane: () => ({ element: Object.assign(new Part('aside'), { hidden: true }), updateLayout() {}, updateSize() {}, updateText() {}, dispose() {} }),
+    createPane: () => { paneElement = Object.assign(new Part('aside'), { hidden: true }); return { element: paneElement, updateLayout() {}, updateSize() {}, updateText() {}, dispose() {} }; },
     createFileTreePresentation: () => () => {}, osActions: () => false,
     fetchForSession: async () => ({ status: 200, ok: true, json: async () => ({ kind: 'text', path: 'x.txt', name: 'x.txt', text: '', fetchedAt: 0, modifiedAt: 0 }) }),
   });
@@ -171,6 +172,28 @@ export default async function (t) {
     await waitFor(() => calls.tab.length > 0);
     t.ok('ブラウザー版の可視化は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
     globalThis.pleiadDesktop = { previewWindows: {} };
+
+    // ページの口が開く途中に false へ落ちても（つなぎ先で会話の口を引けないなど）、何も起きない押下にせず右パネルへ戻す
+    reset(); paneElement.hidden = true;
+    let pagesCap = true;
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: input.kind === 'viz' ? 'viz' : 'file' }),
+      resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => { const now = pagesCap; pagesCap = false; return { pages: now }; }, connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return windowOpens; },
+    });
+    await open({ path: 'D:/work/a.md' });
+    t.ok('ページの口が false へ落ちたら右パネルで開く（何も起きない押下にしない）',
+      paneElement.hidden === false && calls.window.length === 0 && calls.tab.length === 0,
+      JSON.stringify({ hidden: paneElement.hidden, calls }));
+    preview.configureBrowserUnify({
+      pageOpen: async input => ({ path: input.path, kind: input.kind === 'viz' ? 'viz' : 'file' }),
+      resolvePath: async where => ({ path: where.path, kind: 'file' }),
+      caps: () => ({ pages: true }), connected: () => true, tabs: () => [],
+      openTab: (...args) => { calls.tab.push(args[0]); return Promise.resolve({ targetId: 't1' }); },
+      openWindow: async (...args) => { calls.window.push(args); return windowOpens; },
+    });
 
     // 元の HTML が消えていたら、保存した版（kind: viz）を窓で開く
     reset(); shown.length = 0;
