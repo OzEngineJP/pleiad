@@ -99,9 +99,24 @@ export default async function (t) {
   width = 900;
   observers.forEach((o) => !o.off && o.fn());
   t.ok('窓を狭めたら見せる割合だけ上限へ（900px で 60%）。覚えた割合は変えない', near(mounted.ratio(), 0.6) && near(mounted.preferred(), kept) && storage.getItem(DECK_RATIO_KEY) === '0.64');
+  // 狭めた窓で、幅を変えない操作をしても覚えた割合を上書きしない
+  const savedChanges = changes;
+  handle.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, clientX: 500 }));
+  handle.onpointerup?.(new window.MouseEvent('pointerup', { bubbles: true, clientX: 500 }));
+  t.ok('狭めた窓で境目を掴んで離しただけなら、覚えた割合（64%）を変えない', storage.getItem(DECK_RATIO_KEY) === '0.64' && near(mounted.preferred(), kept) && changes === savedChanges);
+  key('ArrowRight'); key('End');
+  t.ok('狭めた窓で上限からさらに右・End を押しても、覚えた割合を変えない', storage.getItem(DECK_RATIO_KEY) === '0.64' && near(mounted.preferred(), kept) && near(mounted.ratio(), 0.6));
   width = 1400;
   observers.forEach((o) => !o.off && o.fn());
   t.ok('広げ直すと覚えた割合へ戻る', near(mounted.ratio(), 0.64));
+  // 同じ端末の別の窓で変えたら追う
+  storage.setItem(DECK_RATIO_KEY, '0.5');
+  window.dispatchEvent(new window.StorageEvent('storage', { key: DECK_RATIO_KEY, newValue: '0.5' }));
+  t.ok('別の窓で変えた割合を storage イベントで追う', near(mounted.ratio(), 0.5) && near(mounted.preferred(), 0.5));
+  window.dispatchEvent(new window.StorageEvent('storage', { key: 'other-key', newValue: 'x' }));
+  t.ok('別の鍵の storage イベントでは変えない', near(mounted.ratio(), 0.5));
+  storage.setItem(DECK_RATIO_KEY, '0.64');
+  window.dispatchEvent(new window.StorageEvent('storage', { key: DECK_RATIO_KEY, newValue: '0.64' }));
   width = 0;
   observers.forEach((o) => !o.off && o.fn());
   t.ok('見えていない間（幅 0）は値を変えない', near(mounted.ratio(), 0.64) && feedVar() === '64cqw');

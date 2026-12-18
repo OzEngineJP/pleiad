@@ -66,7 +66,12 @@ export function mountDeckRatio({ deck, handle, root = document.documentElement, 
     handle.setAttribute('aria-valuemax', String(Math.round(max * 100)));
     handle.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
   };
-  const commit = () => { preferred = ratio; saveDeckRatio(ratio, storage); onChange(); };
+  // 確定する。見せる割合が操作の前（before）から変わらなかった（掴んで離しただけ・端でさらに押した）ときは、
+  // 窓の幅に収めた値で覚えた割合を上書きせず、操作の前の好みへ戻す（狭い窓で 70% が 60% に化けないように）
+  const commit = (before, kept) => {
+    if (before !== undefined && Math.abs(ratio - before) < 1e-9) { preferred = kept; apply(); return; }
+    preferred = ratio; saveDeckRatio(ratio, storage); onChange();
+  };
   apply();
   const unbind = bindPaneResize(handle, event => {
     if (!active()) return null;
@@ -75,13 +80,13 @@ export function mountDeckRatio({ deck, handle, root = document.documentElement, 
     event.preventDefault();
     handle.classList.add('dragging');
     root.classList.add('side-resizing');   // 掴んでいる間のカーソルと選択の止め（左サイドバーの幅と同じ印）
-    const startX = event.clientX, start = ratio;
+    const startX = event.clientX, start = ratio, kept = preferred;
     return {
       move(move) { preferred = start + (move.clientX - startX) / width; apply(); },
       end() {
         handle.classList.remove('dragging');
         root.classList.remove('side-resizing');
-        commit();
+        commit(start, kept);
       },
     };
   });
@@ -92,9 +97,10 @@ export function mountDeckRatio({ deck, handle, root = document.documentElement, 
       : event.key === 'Home' ? min : event.key === 'End' ? max : null;
     if (next === null) return;
     event.preventDefault();
+    const before = ratio, kept = preferred;
     preferred = next;
     apply();
-    commit();
+    commit(before, kept);
   }, { signal: listeners.signal });
   handle.addEventListener('dblclick', event => {
     if (!active()) return;
@@ -102,6 +108,14 @@ export function mountDeckRatio({ deck, handle, root = document.documentElement, 
     preferred = DECK_RATIO_DEFAULT;
     apply();
     commit();
+  }, { signal: listeners.signal });
+  // 同じ端末の別の窓で変えたら、こちらも追う（端末に 1 つの好み）
+  win.addEventListener('storage', event => {
+    if (event.key !== DECK_RATIO_KEY && event.key !== null) return;
+    const before = ratio;
+    preferred = readDeckRatio(storage);
+    apply();
+    if (ratio !== before) onChange();
   }, { signal: listeners.signal });
   // 窓の幅が変わったら、覚えた割合から収め直す（覚えた割合は変えない）
   const observer = new win.ResizeObserver(() => {
