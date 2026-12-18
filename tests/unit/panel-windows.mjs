@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
 
 export const name = 'panel-windows';
 export const title = '右パネルと窓: 窓へ渡せるタブの選別・popup の URL';
@@ -156,5 +156,36 @@ export default async function(t) {
     relay.dispose();
     listener.close();
     t.ok('窓へ束の見えている会話とその scope（スレッドは thread:…）を知らせる', true);
+  }
+
+  // ---- 窓のタブの会話を、サーバーの windows の枠へ宣言する（主の画面が別の会話へ移っても、窓のタブの会話を開ける） ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    let held = ['a'], listener = null, fail = false;
+    const declared = [];
+    const bridge = { sessions: async () => held, onSessions: fn => { listener = fn; return () => { listener = null; }; } };
+    const watch = createWindowSessionWatch({ bridge, declare: async ids => { declared.push(ids); if (fail) throw new Error('NO_HOST'); } });
+    await tick();
+    assert.deepEqual(declared, [['a']], '立ち上がりに、窓に残っているタブの会話を宣言する');
+    listener(['a', 'b']); listener(['a', 'b']);
+    assert.deepEqual(declared.at(-1), ['a', 'b'], 'タブが増えたら一覧ごと宣言し直す');
+    assert.equal(declared.length, 2, '同じ一覧は送り直さない');
+    listener([]);
+    assert.deepEqual(declared.at(-1), [], '窓を閉じた・タブを外したら空で宣言し、枠を外す');
+    held = ['c'];
+    watch.reconnected(); await tick();
+    assert.deepEqual(declared.at(-1), ['c'], 'つなぎ直した接続へ、今の一覧を送り直す');
+    const before = declared.length;
+    held = [];
+    watch.reconnected(); await tick();
+    assert.equal(declared.length, before, 'つなぎ直した接続の枠は空なので、空の一覧は送らない');
+    fail = true; listener(['d']); await tick();
+    fail = false; listener(['d']);
+    assert.deepEqual(declared.slice(-2), [['d'], ['d']], '届かなかった宣言は、次の知らせで送り直す');
+    watch.dispose();
+    assert.equal(listener, null, 'dispose で知らせの購読を外す');
+    const none = createWindowSessionWatch({ bridge: { open() {} }, declare: () => { throw new Error('called'); } });
+    none.reconnected(); none.dispose();
+    t.ok('窓のタブの会話を windows の枠へ宣言する（増減・つなぎ直し・届かなかったときの送り直し。橋が無ければ何もしない）', true);
   }
 }

@@ -323,6 +323,34 @@ export default async function(t) {
     t.ok('読み直した主の画面へ、窓に残っている AI のブラウザーのタブの会話を返す', true);
   }
 
+  // ---- 窓のタブの会話の一覧: 主の画面がサーバーの windows の枠へ宣言する。タブの出し入れ・窓を閉じると知らせ直す ----
+  {
+    const s = setup();
+    s.manager.start();
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    const told = () => s.sentOf(s.mainWin, 'pleiad:preview-sessions');
+    const list = win => s.ipc.handle.get('pleiad:preview-sessions')(s.from(win));
+    const page = (n, sessionId) => ({ url: `${ORIGIN}/p${n}.html`, title: `P${n}`, sessionId });
+    const chrome = { kind: 'chrome', url: 'https://example.com/', title: 'Example', sessionId: 's3', target: 't1' };
+    const a = s.manager.open({ tabs: [page(1, 's1'), page(2, 's1'), page(3, null)], pinned: true });
+    const b = s.manager.open({ tabs: [page(4, 's2'), chrome], pinned: true });
+    await settle();
+    assert.deepEqual(told(), [['s1', 's2', 's3']], '窓を開いたら、タブの会話の一覧を 1 回にまとめて知らせる（会話の無いタブは数えない）');
+    assert.deepEqual(await list(s.mainWin), ['s1', 's2', 's3'], '主の画面が聞けば今の一覧を返す');
+    assert.deepEqual(await list(s.manager.entries.get(a).win), [], '主の画面以外には返さない');
+    const ea = s.manager.entries.get(a);
+    s.fire(ea.win, 'pleiad:preview-tab-closed', ea.tabs[0].id);
+    await settle();
+    assert.equal(told().length, 1, '同じ会話のタブがまだあれば知らせない');
+    s.fire(ea.win, 'pleiad:preview-tab-closed', ea.tabs[0].id);
+    await settle();
+    assert.deepEqual(told().at(-1), ['s2', 's3'], 'その会話の最後のタブを閉じたら外す');
+    s.manager.entries.get(b).win.close();
+    await settle();
+    assert.deepEqual(told().at(-1), [], '窓を閉じたら、その窓のタブの会話を外す');
+    t.ok('窓のタブの会話の一覧を主の画面へ知らせる（開く・タブを閉じる・窓を閉じる）', true);
+  }
+
   // ---- タブを窓から窓へ ----
   {
     const s = setup();

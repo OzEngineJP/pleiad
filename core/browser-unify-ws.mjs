@@ -28,7 +28,8 @@ export function createBrowserUnifyWs(deps = {}) {
     client.send(deps.mask ? deps.mask(message) : message);
   };
   // タブ情報の届け先は「見ている会話とその子孫」（docs/specs/web.md。親が子の Chrome を会話を移らずに見る）
-  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）の 3 枠。届け先はその和
+  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）・
+  // windows（PC 版のプレビューの窓のタブの会話。窓の頼みは主の画面の接続から届く）の 4 枠。届け先はその和
   const scopeOf = id => {
     if (typeof id !== 'string' || !id) return [];
     return [id, ...(deps.descendants?.(id) ?? []).filter(value => typeof value === 'string' && value && value !== id)];
@@ -37,6 +38,7 @@ export function createBrowserUnifyWs(deps = {}) {
     ...scopeOf(deps.watching?.(client)),
     ...scopeOf(deps.watchingModal?.(client)),
     ...(deps.watchingThread?.(client) ?? []).flatMap(scopeOf),
+    ...(deps.watchingWindows?.(client) ?? []).flatMap(scopeOf),
   ])];
   const allowed = (client, id) => Boolean(id && deps.clients?.().has(client) && scope(client).includes(id));
   const unsubscribe = relay?.onTabEvent((type, payload) => {

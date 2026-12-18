@@ -99,6 +99,7 @@ function createPreviewWindows(deps) {
       const i = order.indexOf(id); if (i >= 0) order.splice(i, 1);
       if (spare === entry) spare = null;
       if (drag?.src === entry) drag = null;
+      sessionsChanged();
     });
     if (pinned) setPinned(entry, true);
     bump(id);
@@ -219,6 +220,7 @@ function createPreviewWindows(deps) {
     if (entry.ready) send(entry, 'pleiad:preview-add-tab', { tab: full, state, index, activate });
     layoutViews(entry);
     showWhenPainted(entry);
+    sessionsChanged();
     return true;
   }
   function removeTab(entry, id, { notify = true } = {}) {
@@ -230,7 +232,32 @@ function createPreviewWindows(deps) {
     if (entry.active === id) entry.active = entry.tabs[Math.min(i, entry.tabs.length - 1)]?.id ?? null;
     if (notify && entry.ready) send(entry, 'pleiad:preview-remove-tab', id);
     layoutViews(entry);
+    sessionsChanged();
     return { tab, view };
+  }
+
+  // ---- 窓のタブの会話。主の画面がサーバーの windows の枠（watchSession の slot: 'windows'）に宣言する ----
+  // 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は開けるようにする
+  let sessionsSent = '[]', sessionsQueued = false;
+  function tabSessions() {
+    const ids = new Set();
+    for (const entry of entries.values()) {
+      if (!alive(entry)) continue;
+      for (const tab of entry.tabs) if (typeof tab.sessionId === 'string' && tab.sessionId) ids.add(tab.sessionId);
+    }
+    return [...ids].sort();
+  }
+  /** タブの出し入れ・窓を閉じた後に、一覧が変わっていれば主の画面へ知らせる。窓から窓へ移す途中の出し入れは 1 回にまとめる */
+  function sessionsChanged() {
+    if (sessionsQueued) return;
+    sessionsQueued = true;
+    queueMicrotask(() => {
+      sessionsQueued = false;
+      const list = tabSessions(), key = JSON.stringify(list);
+      if (key === sessionsSent) return;
+      sessionsSent = key;
+      main()?.webContents.send('pleiad:preview-sessions', list);
+    });
   }
   /** 画面（iframe）から、読み直しても戻したい状態を取る。応えなければ空 */
   function capture(entry, ids) {
@@ -528,6 +555,8 @@ function createPreviewWindows(deps) {
       }
       return ids;
     });
+    // 主の画面が立ち上がった・つなぎ直した: 窓のタブの会話の一覧を返す（変わったときは pleiad:preview-sessions で知らせる）
+    ipcMain.handle('pleiad:preview-sessions', event => local(event) ? tabSessions() : []);
     ipcMain.on('pleiad:preview-title-bar', (event, colors) => {
       const entry = entryOf(event);
       const hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);

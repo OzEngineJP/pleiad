@@ -12,7 +12,7 @@ import { pageCapsForHost, panelHostKey } from './panel-host.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
-import { createPreviewSessionRelay } from '../../panel-windows.mjs';
+import { createPreviewSessionRelay, createWindowSessionWatch } from '../../panel-windows.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -41,6 +41,9 @@ export function mountConversationSideTools({
   // プレビューの窓のタブのページにも、今開いている会話とコメントの束を届ける（窓の iframe は別のレンダラーなので）。
   // commentScopes: 束が見えている会話 → その束の scope（メインの会話・作業のダイアログの子・開いているスレッド。web/ui/side-tools/conversation-panels.mjs）
   const previewSession = createPreviewSessionRelay({ session: currentSession, scopes: commentScopes });
+  // プレビューの窓のタブの会話も、この接続が見ている会話に数えてもらう（サーバーの windows の枠。窓の頼みはこの接続から届く）
+  const windowWatch = createWindowSessionWatch({ bridge: desktopBridge(globalThis)?.previewWindows,
+    declare: sessionIds => request('watchSession', { slot: 'windows', sessionIds }) });
   const commentScope = commentScopes ? id => { const scopes = commentScopes(); return id && Object.hasOwn(scopes, id) ? scopes[id] : null; } : undefined;
   let child = null;
   let mountedChild = null;
@@ -508,7 +511,7 @@ export function mountConversationSideTools({
       browser?.unify.capsChanged(caps);
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),
-    reconnected() { connected = true; browser?.chrome.reconnected(); browser?.unify.chromeRelay?.reconnected(); },
+    reconnected() { connected = true; windowWatch.reconnected(); browser?.chrome.reconnected(); browser?.unify.chromeRelay?.reconnected(); },
     refreshPreviewConfirmation: () => refreshPreviewConfirmation(),
     environmentChanged(env) { environment = env; browser?.unify.envChanged(env); },
     disconnected() {
@@ -539,6 +542,7 @@ export function mountConversationSideTools({
       if (signal.aborted) return;
       lifetime.abort();
       previewSession.dispose();
+      windowWatch.dispose();
       early.clear();
       child?.dispose(false);
       browser?.dispose();

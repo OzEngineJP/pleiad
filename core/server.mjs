@@ -3953,6 +3953,7 @@ const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports:
     const slot = watchingThread.get(client);
     return slot ? (botHost?.threadSessions?.(slot.channelId, slot.threadId) ?? []) : [];
   },
+  watchingWindows: client => watchingWindows.get(client) ?? [],
   access: fileAccessFor,
   // タブ情報の届け先を「見ている会話とその直接の子」へ広げる（docs/specs/web.md。子の確かめ方は delegatedChromeTarget と同じ）
   descendants: id => (agentTasks?.rowsWhere(row => row.parentSessionId === id && row.sessionId && !row.host
@@ -5134,10 +5135,14 @@ function giveUp() {
 // 3 つ目の枠 thread: スレッドの画面が開いているスレッド（{ channelId, threadId }。会話の id ではない）。
 // そのスレッドに書いている途中の bot の会話の書きかけ（THREAD_STREAM_EVENTS）だけを、この枠の接続へ足して送る（保存は今のまま）。
 // 枠を宣言していない接続への配信は変わらない（中継のスマホも、スレッドを開いた接続だけが増える）。
+// 4 つ目の枠 windows: PC 版のプレビューの窓（OS の窓）のタブの会話の一覧。窓の頼み（pageOpen など）は主の画面の接続から届くので、
+// 主の画面が別の会話へ移っても、窓のタブの会話はこの接続が「見ている会話」に数える（core/browser-unify-ws.mjs の関所）。流れの出来事は増やさない
 const watching = new WeakMap();        // ws -> sessionId（main の枠）
 const watchingModal = new WeakMap();   // ws -> sessionId（modal の枠）
 const watchingThread = new WeakMap();  // ws -> { channelId, threadId }（thread の枠）
+const watchingWindows = new WeakMap(); // ws -> sessionId[]（windows の枠）
 const watchDeclared = new WeakSet();   // main の枠を一度でも宣言した接続（空の宣言も含む）
+const WINDOW_SESSIONS_MAX = 64;
 const WATCH_EXEMPT = new Set(["turnEnd"]);
 // thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
 const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
@@ -5157,6 +5162,11 @@ function setWatchThread(ws, channelId, threadId) {
   if (typeof channelId === "string" && channelId && typeof threadId === "string" && threadId) { watchingThread.set(ws, { channelId, threadId }); return true; }
   watchingThread.delete(ws);
   return false;
+}
+/** windows の枠: 窓のタブの会話の一覧で置き換える（文字の id だけ・重ねない・上限まで）。空なら外す */
+function setWatchWindows(ws, sessionIds) {
+  const ids = [...new Set((Array.isArray(sessionIds) ? sessionIds : []).filter((id) => typeof id === "string" && id && id.length <= 200))].slice(0, WINDOW_SESSIONS_MAX);
+  if (ids.length) watchingWindows.set(ws, ids); else watchingWindows.delete(ws);
 }
 function wanted(ws, event) {
   if (!watchDeclared.has(ws) || !event?.sessionId || !streamEvents.has(event.type) || WATCH_EXEMPT.has(event.type)) return true;
@@ -16071,7 +16081,9 @@ wss.on("connection", (ws, req) => {
           // slot: 'modal' は作業のダイアログで開いた子の会話の枠（main は外れない。閉じるときは sessionId を空にして外す）
           // slot: 'thread' はスレッドの画面が開いているスレッド（{ channelId, threadId }。空なら外す）。そのスレッドの bot の書きかけを足して送り、
           //   いま書いている途中の分は返事に載せる（枠を決めた同じ場所で写しを切るので、取りこぼしも重なりも無い）
+          // slot: 'windows' は PC 版のプレビューの窓のタブの会話の一覧（{ sessionIds }。一覧ごと置き換え、空なら外す。main は外れない）
           const { sessionId, slot, channelId, threadId, checkEmpty } = msg.args ?? {};
+          if (slot === "windows") { setWatchWindows(ws, msg.args?.sessionIds); return reply(true, "ok"); }
           if (slot === "thread") {
             if (!setWatchThread(ws, channelId, threadId)) return reply(true, "ok");
             for (const id of botHost?.threadSessions?.(channelId, threadId) ?? []) browserUnifyWs.snapshot(ws, id);

@@ -39,6 +39,36 @@ export function createPreviewSessionRelay({ session, scopes = null }) {
   };
 }
 
+/**
+ * PC 版のプレビューの窓のタブの会話を、サーバーの windows の枠（watchSession の slot: 'windows'）へ宣言する。
+ * 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は
+ * この接続が見ている会話に数えてもらう（core/browser-unify-ws.mjs の関所。宣言しないと「この会話からは開けませんでした」）。
+ * 一覧は main（desktop/preview-windows.cjs）が持ち、変わるたびに知らせる。つなぎ直した接続は枠を持たないので reconnected で送り直す。
+ * 宛先は手元のホスト（窓に入るページは手元のホストのものだけ。web/preview-tab-rule.mjs の frameUrlAllowed）
+ * @param {object} o
+ * @param {any} o.bridge  橋の previewWindows（sessions・onSessions の無い橋では何もしない）
+ * @param {(sessionIds: string[]) => Promise<unknown>} o.declare  一覧ごと宣言する（空で外す）
+ */
+export function createWindowSessionWatch({ bridge, declare }) {
+  if (typeof bridge?.sessions !== 'function' || typeof bridge?.onSessions !== 'function') return { reconnected() {}, dispose() {} };
+  const NONE = '[]';   // つないだばかりの接続の枠（空）
+  let ids = [], sent = NONE, disposed = false;
+  const send = () => {
+    const key = JSON.stringify(ids);
+    if (disposed || key === sent) return;
+    sent = key;
+    new Promise(resolve => resolve(declare(ids))).catch(() => { if (sent === key) sent = null; });   // 届かなければ、次の知らせで送り直す
+  };
+  const receive = list => { ids = Array.isArray(list) ? list.filter(id => typeof id === 'string' && id) : []; send(); };
+  const off = bridge.onSessions(receive);
+  const load = () => Promise.resolve(bridge.sessions()).then(receive, () => {});
+  void load();
+  return {
+    reconnected() { sent = NONE; void load(); },
+    dispose() { disposed = true; off?.(); },
+  };
+}
+
 /** 映像（AI のブラウザー）のタブか。端末内のページを Chrome で映しているタブも映像 */
 const isVideo = tab => !tab?.local || tab.mode === 'chrome';
 

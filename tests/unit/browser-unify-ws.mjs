@@ -398,6 +398,29 @@ export default async function(t) {
         t.ok('実サーバー: モーダルの窓口が映す会話は、親の子孫でなくても開ける（窓口を空にすれば戻る）',
           before !== 'ok' && viaModal === 'ok' && parentStill === 'ok' && otherViaModal !== 'ok' && after !== 'ok' && modalResets.includes(grandchild.sessionId),
           JSON.stringify({ before, viaModal, parentStill, otherViaModal, after, modalResets }));
+        // プレビューの窓（PC 版）の頼みは主の窓の接続から届く。主の窓で別の会話（other）へ移った後、前の会話（parent）のタブを持つ窓から
+        // 開くと INVALID（「この会話からは開けませんでした」）になっていた（再現）。windows の枠に窓のタブの会話を宣言すると開ける。
+        // 主の枠は替わらない。宣言していない別の接続は開けない。枠を空にすれば元へ戻る
+        const openAs = (client, id) => client.cmd('pageOpen', { sessionId:id, kind:'file', path:`${ROOT}/package.json` }).then(() => 'ok', e => e.code ?? String(e.message));
+        await screen.cmd('watchSession', { sessionId:other });
+        const movedAway = await openAs(screen, parent);
+        t.ok('再現: 主の窓が別の会話へ移ると、前の会話のタブ（プレビューの窓）からの pageOpen は INVALID', movedAway === 'INVALID', movedAway);
+        const declared = await screen.cmd('watchSession', { slot:'windows', sessionIds:[parent] }).then(value => value, e => e.code ?? String(e.message));
+        const viaWindows = await openAs(screen, parent);
+        const childViaWindows = await openAs(screen, child.sessionId);
+        const mainStill = await openAs(screen, other);
+        const stranger = await open(server);
+        let strangerOpen;
+        try {
+          await stranger.cmd('watchSession', { sessionId:other });
+          strangerOpen = await openAs(stranger, parent);
+        } finally { stranger.close(); }
+        await screen.cmd('watchSession', { slot:'windows', sessionIds:[] });
+        const cleared = await openAs(screen, parent);
+        const mainAfterClear = await openAs(screen, other);
+        t.ok('実サーバー: windows の枠（プレビューの窓のタブの会話）は開ける。主の枠は替わらず、別の接続は開けず、枠を空にすれば戻る',
+          declared === 'ok' && viaWindows === 'ok' && childViaWindows === 'ok' && mainStill === 'ok' && strangerOpen === 'INVALID' && cleared === 'INVALID' && mainAfterClear === 'ok',
+          JSON.stringify({ declared, viaWindows, childViaWindows, mainStill, strangerOpen, cleared, mainAfterClear }));
       } finally { screen?.close(); await server.stop(); }
     }
   } finally { ws?.close(); await fs.rm(root, { recursive:true, force:true }); }
