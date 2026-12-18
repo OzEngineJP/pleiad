@@ -23,8 +23,8 @@ body{display:flex;flex-direction:column;background:var(--surface-paper);color:va
 .pw-strip{position:relative;display:flex;align-items:stretch;gap:4px;height:42px;flex:none;box-sizing:border-box;padding:6px 6px 0 6px;-webkit-app-region:drag}
 html.desktop .pw-strip{padding-left:calc(env(titlebar-area-x,0px) + 6px);padding-right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw) + 6px)}
 /* Mac は左上に信号の 3 つ（trafficLightPosition の x 16px から約 52px）を OS が重ね、env(titlebar-area-*) は来ない。
-   主の窓（web/style.css の :root.mac .fnh-bar）と同じく左の 80px を空ける。全画面で信号が隠れても主の窓と同じく空けたまま */
-html.desktop.mac .pw-strip{padding-left:80px}
+   主の窓（web/style.css の :root.mac .fnh-bar）と同じ値（tokens.css の --mac-lights-w）で左を空ける。全画面で信号が隠れても主の窓と同じく空けたまま */
+html.desktop.mac .pw-strip{padding-left:var(--mac-lights-w)}
 .pw-tabs{display:flex;align-items:stretch;gap:2px;min-width:0;flex:0 1 auto;overflow:hidden}
 .pw-tab{position:relative;display:flex;align-items:center;gap:6px;min-width:56px;max-width:220px;flex:0 1 180px;height:36px;padding:0 6px 0 10px;border-radius:var(--r-s) var(--r-s) 0 0;background:transparent;color:var(--ink-weak);font-size:var(--fs-s);cursor:default;-webkit-app-region:no-drag;touch-action:none;transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .pw-tab:hover{background:var(--surface-hover)}

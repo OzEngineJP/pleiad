@@ -3135,7 +3135,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 /* 画面の履歴（戻る・進む・履歴）。PC は 40px の帯の、紙の左端の上 */
 .fnh-bar{position:fixed;z-index:35;top:5px;left:calc(var(--side-w) + 8px);display:flex;align-items:center;gap:2px;height:30px;-webkit-app-region:no-drag}
 :root.side-closed .fnh-bar{left:60px}
-:root.mac.side-closed .fnh-bar{left:80px}
+:root.mac.side-closed .fnh-bar{left:var(--mac-lights-w)}   /* 左上の信号の右（tokens.css。プレビューの窓のタブの帯と同じ値） */
 .fnh-btn{width:30px;height:30px;padding:0;display:grid;place-items:center;border-radius:50%;background:transparent;color:var(--ink-weak);cursor:pointer;-webkit-app-region:no-drag;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),opacity var(--dur-fast) var(--ease-out)}
 .fnh-btn:hover,.fnh-list[aria-expanded=true]{background:var(--surface-2);color:var(--ink)}
 /* 押せないときの薄さは共通のボタン（.btn:disabled）と同じ */
