@@ -89,8 +89,18 @@ try {
   assert.ok((await group('archive').getAttribute('class')).includes('folded'), 'アーカイブは畳んで始める');
   await page.waitForFunction(() => window.__sent.some((r) => r.name === 'channels.threads' && r.args.statusId === ''));
   assert.ok(!(await sentNow()).some((r) => r.name === 'channels.threads' && r.args.statusId === 'archive'), '畳んだアーカイブは読まない');
+
+  // ---- ほかの所で畳んだアーカイブへ移ったカードは、読み直しで前の列から消える（移し先の頁を読んでいなくても残さない）
+  await organize({ action: 'moveThread', threadId: a, statusId: 'archive' });
+  await page.waitForFunction(({ thread, from }) => !document.querySelector(`.bd-host [data-board-group="${from}"] .bd-card[data-thread="${thread}"]`),
+    { thread: a, from: doing.id });
+  await organize({ action: 'moveThread', threadId: a, statusId: doing.id });
+  await page.waitForFunction(({ thread, group }) => Boolean(document.querySelector(`.bd-host [data-board-group="${group}"] .bd-card[data-thread="${thread}"]`)),
+    { thread: a, group: doing.id });
+
   await group('archive').locator('.bd-col-head').click();
   await page.waitForFunction(() => window.__sent.some((r) => r.name === 'channels.threads' && r.args.statusId === 'archive'));
+  await group('archive').locator('.bd-card').first().waitFor();
   assert.equal(await group('archive').locator('.bd-card').count(), 1, '開いたアーカイブはその状態の頁を読む');
   assert.equal(await group('archive').locator('.bd-count').first().textContent(), '1', '列の頭は読めた枚数ではなく状態の件数');
   assert.equal(await group('').locator('.bd-card').count(), 2, '状態なしの列に 2 枚');

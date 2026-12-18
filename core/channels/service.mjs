@@ -405,9 +405,22 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     migrating ??= migrateStatuses().catch((e) => { migrating = null; throw e; });
     return migrating;
   }
+  /** 読み替えに使った前の版の欄を、普段のチャンネルの保存の通り道で消す。印が無い間は呼ばない（やり直しの材料を残す） */
+  async function cleanLegacyThreadFolders(channels) {
+    for (const channel of channels) {
+      if (!channel.threadFolders) continue;
+      await store.updateChannel(channel.id, (cur) => {
+        const { threadFolders: _legacy, ...rest } = cur;
+        return rest;
+      }).catch((e) => console.error('  channels: 前の版のフォルダーの片付けに失敗:', channel.id, String(e?.message ?? e)));
+    }
+  }
   async function migrateStatuses() {
-    if ((await store.statusSets()).version >= THREAD_STATUS_VERSION) return;
     const channels = (await store.channels()).filter(usesStatusSet);
+    if ((await store.statusSets()).version >= THREAD_STATUS_VERSION) {
+      await cleanLegacyThreadFolders(channels);
+      return;
+    }
     const ids = new Set(channels.map((c) => c.id));
     const states = (await threadStore.list()).filter((th) => ids.has(th.channelId));
     const { sets } = await store.statusSets();
@@ -422,19 +435,6 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         console.error('  channels: スレッドの状態の読み替えに失敗:', p.channelId, p.threadId, String(e?.message ?? e));
       });
     }
-    // 読み替えに使った前の版の欄は、普段の保存の通り道で消す。書けなかったスレッドが残るときは、やり直しの材料なので残す
-    if (!failed) {
-      for (const channel of channels) {
-        if (!channel.threadFolders) continue;
-        await store.updateChannel(channel.id, (cur) => {
-          const { threadFolders: _legacy, ...rest } = cur;
-          return rest;
-        }).catch((e) => {
-          failed++;
-          console.error('  channels: 前の版のフォルダーの片付けに失敗:', channel.id, String(e?.message ?? e));
-        });
-      }
-    }
     await store.updateStatusSets((cur) => {
       if (cur.version >= THREAD_STATUS_VERSION) return undefined;
       const merged = { ...plan.sets };
@@ -445,7 +445,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
       return { sets: merged, version: failed ? cur.version : THREAD_STATUS_VERSION };
     });
-    if (failed) console.error(`  channels: スレッドの状態の読み替えで ${failed} 件書けなかったため、次の起動でやり直します`);
+    // 印を書けたときだけ片付ける。書けなかったスレッドが残る間は、次の起動の読み替えの材料なので残す
+    if (!failed) await cleanLegacyThreadFolders(channels);
+    else console.error(`  channels: スレッドの状態の読み替えで ${failed} 件書けなかったため、次の起動でやり直します`);
   }
   async function statusSetOf(channel) {
     await ensureStatuses();

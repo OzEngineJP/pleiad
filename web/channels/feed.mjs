@@ -773,6 +773,18 @@ export function createFeed(host) {
       if (totals) boardTotals = { ...(boardTotals ?? {}), ...totals };
       const rows = (got?.threads ?? []).filter((r) => r.channelId === S.id);
       const prev = new Map(S.rows);
+      // 読み直しの頁に入るはずなのに返ってこなかった行は、ほかの所で状態が変わった・消えた行として外す。
+      // 続きがあるときは、返ってきた一番古い行より後ろ（古い側）は読んだまま残す
+      if (refresh) {
+        const returned = new Set(rows.map((r) => r.threadId));
+        const end = got?.nextOffset === null;
+        const oldest = rows.length ? Math.min(...rows.map((r) => r.activeAt ?? r.lastAt ?? r.rootAt ?? 0)) : null;
+        for (const [id, row] of S.rows) {
+          if (returned.has(id) || boardStatusOf(row) !== statusId) continue;
+          const at = row.activeAt ?? row.lastAt ?? row.rootAt ?? 0;
+          if (end || (oldest !== null && at >= oldest)) S.rows.delete(id);
+        }
+      }
       for (const r of rows) S.rows.set(r.threadId, r);
       page.loaded = true;
       page.version += 1;
