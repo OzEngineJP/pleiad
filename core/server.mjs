@@ -5571,7 +5571,10 @@ async function maybePlanCliUpdate(backend) {
   const state = cliSelectionState(id);
   if (state.switching || (state.pending && state.pending.upgrade !== true)) return;
   const pendingBefore = state.pending?.upgrade === true ? state.pending : null;
-  const checked = await backend.cliSelection.updateCheck({ log: () => {} }).catch(() => null);
+  // 保留が残っている間は、副作用の無い「消えたか」だけを確かめる（updateCheck はモデル一覧の取り直しの印を立てる）
+  const check = pendingBefore ? backend.cliSelection.goneCheck : backend.cliSelection.updateCheck;
+  if (!check) return;
+  const checked = await check({ log: () => {} }).catch(() => null);
   if (!checked?.updateAvailable) return;
   if (pendingBefore) {
     if (state.pending !== pendingBefore || checked.gone !== true) return;
