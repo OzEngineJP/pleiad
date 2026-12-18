@@ -9,7 +9,7 @@ import { browserIconPaths } from '../../browser-icon-paths.mjs';
 import { attachTabDrag } from '../../tab-drag.mjs';
 import { captureFrameState, restoreFrameState } from '../../preview-tab-state.mjs';
 import { sanitizeTab } from '../../preview-tab-rule.mjs';
-import { pageRequestOf, framePoint } from '../../page-request.mjs';
+import { pageRequestOf, pageLinkOf, framePoint } from '../../page-request.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { MenuAction, MenuSurface } from '../components/PlainMenu';
@@ -283,6 +283,13 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
     if (desktop) bridge!.toPanel(id);
     else { channel?.postMessage({ type: 'to-panel', url: tab.url, title: tab.title, sessionId: tab.sessionId ?? null }); closeTab(tab.id); }
   }
+  /** ページの中のリンクで、そのタブを別のページへ移す（右パネルと同じく今のタブで開く）。読み込みが終わったら題と URL を読み直して main へ知らせる（onFrameLoad） */
+  function followLink(id: string, url: string) {
+    const tab = live.current.tabs.find(x => x.id === id);
+    if (!tab || tab.url === url) return;
+    loaded.current.delete(id); pendingState.current.delete(id);
+    commit(live.current.tabs.map(x => x.id === id ? { ...x, url } : x), live.current.activeId);
+  }
   function onFrameLoad(tab: PreviewTab, frame: HTMLIFrameElement) {
     if (loaded.current.has(tab.id)) return;   // 最初の読み込みだけ（中での移動では、状態も題も読み直さない）
     loaded.current.add(tab.id);
@@ -378,6 +385,12 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
         return;
       }
       if (!found || !tab?.sessionId) return;   // 会話の分からないタブの頼みは受けない
+      // ページの中のリンク（最近のファイル・フォルダーの一覧・git など）。ページは親に任せて自分では移らないので、窓がタブを移す
+      if (type === 'pleiad:page-open') {
+        const href = pageLinkOf(event.data, tab.sessionId, location.origin);
+        if (href) followLink(tab.id, href);
+        return;
+      }
       const request = pageRequestOf(event.data, tab.sessionId);
       if (request) relay({ kind: 'request', tabId: tab.id, sessionId: tab.sessionId, request: framePoint(request, found[1].getBoundingClientRect()) });
     };

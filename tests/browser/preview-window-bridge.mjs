@@ -312,6 +312,39 @@ export default async function previewWindowBridge({ browser, check }) {
     const menuRows = await one.locator('[role="menuitem"]').allTextContents();
     check('the more menu has no disabled ink row when there is nothing to hide', !menuRows.some(text => text.includes('書き込み')), JSON.stringify(menuRows));
     await one.locator('.pv-more').click();
+    // ---- 窓の中のページのリンク（フォルダーの一覧のファイル・新しいタブの最近のファイル）: 押すとそのタブがそのページへ移り、main に新しい URL を知らせる ----
+    {
+      const p = await ctx.newPage();
+      p.on('pageerror', e => errors.push(e.message));
+      await p.addInitScript(() => {
+        const handlers = {}, infos = [];
+        globalThis.__handlers = handlers; globalThis.__infos = infos;
+        globalThis.previewWindow = new Proxy({ platform: 'win32', tabInfo: info => infos.push(info) }, { get: (target, key) => key in target ? target[key]
+          : String(key).startsWith('on') ? fn => { handlers[String(key).slice(2)] = fn; } : () => {} });
+      });
+      await p.goto(`${origin}/preview-window.html?token=${server.token}`);
+      await p.waitForFunction(() => globalThis.__handlers.AddTab);
+      await p.evaluate(u => globalThis.__handlers.AddTab({ tab: { id: 'd', kind: 'frame', url: u, title: 'work', sessionId: 's1' }, state: null, index: null, activate: true }),
+        `${origin}/_pleiad/s/s1/dir?path=${encodeURIComponent(work)}`);
+      const frameIn = async needle => {
+        for (const end = Date.now() + 8000; Date.now() < end; await p.waitForTimeout(50)) {
+          const found = p.frames().find(f => f.url().includes(needle));
+          if (found) return found;
+        }
+        throw new Error(`no frame ${needle}`);
+      };
+      const dir = await frameIn('/_pleiad/s/s1/dir');
+      // ほかの会話のページへのリンクは通さない（タブはそのまま）
+      await dir.evaluate(o => parent.postMessage({ type: 'pleiad:page-open', sessionId: 's1', url: `${o}/_pleiad/s/s2/file?path=note.md`, newTab: false }, o), origin);
+      await dir.locator('a.file-name', { hasText: 'note.md' }).click();
+      const file = await frameIn('/_pleiad/s/s1/file');
+      await file.locator('#content[aria-busy="false"] article').waitFor({ timeout: 8000 });
+      const src = await p.locator('.pw-pane iframe').getAttribute('src');
+      await p.waitForFunction(() => globalThis.__infos.some(info => info.id === 'd' && info.url.includes('/_pleiad/s/s1/file')));
+      check('a file link in a window page opens that file in the same tab and tells main the new URL',
+        p.frames().every(f => !f.url().includes('/_pleiad/s/s2/')) && src.includes('/_pleiad/s/s1/file') && src.includes('note.md'), src);
+      await p.close();
+    }
     // ---- Mac: 左上に OS の信号の 3 つが重なるので、帯の最初のタブはその右（左の 80px を空ける）。Windows の帯は左端から ----
     const tabLeft = async platform => {
       const p = await ctx.newPage();
