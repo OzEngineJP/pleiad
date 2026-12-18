@@ -91,7 +91,7 @@ function createPreviewWindows(deps) {
     watched.add(w);
     const key = hostKey(hostId);
     if (w.isFocused?.()) bump(key); else if (!order.includes(key)) order.push(key);
-    w.on('focus', () => { raisePins(key); bump(key); });
+    w.on('focus', () => ownerFocused(key));
     w.once('close', () => forgetHost(key));
   }
   function forgetHost(key) {
@@ -192,7 +192,7 @@ function createPreviewWindows(deps) {
   /**
    * ピン = 持ち主の窓（主の窓か、開いたつなぎ先の窓）の親にする。Windows は owned window になり、その窓の前だけに出て他のアプリの前には出ない。
    * ピン無しは親なし（持ち主の窓を押せば後ろへ回る）。
-   * Mac は親にしない（子の窓は別の画面へ動かすと消える。L.pinsAsChild）。持ち主の窓の前に保つのは raisePins（持ち主の窓の focus）
+   * Mac は親にしない（子の窓は別の画面へ動かすと消える。L.pinsAsChild）。持ち主の窓の前に保つのは ownerFocused（持ち主の窓の focus）
    */
   function setPinned(entry, pinned) {
     if (!alive(entry)) return;
@@ -820,20 +820,21 @@ function createPreviewWindows(deps) {
 
   function start() { ensureSpare(); }
   /**
-   * Mac はピンの窓を持ち主の窓の子にしない（setPinned）。持ち主の窓（主の窓か、つなぎ先の窓）が前に来たら、
-   * その窓を親にするはずのピンの窓をその上へ戻す（前に出した順を保つ。フォーカスは持ち主の窓のまま）。Windows は OS が親子で前に出す
+   * 持ち主の窓（主の窓か、つなぎ先の窓）が前に来た。drop 先の順（order）でその窓を前へ出す。
+   * Mac はピンの窓を持ち主の窓の子にしない（setPinned）ので、その窓を親にするはずのピンの窓をその上へ戻す
+   * （前に出した順を保つ。フォーカスは持ち主の窓のまま）。戻した窓は order でも同じ順で持ち主の窓の前に置く
+   * （drop 先の判定と窓ごとの結合が、見た目で手前の窓を選ぶように）。Windows は OS が親子で前に出す
    */
-  function raisePins(key) {
-    if (L.pinsAsChild(platform)) return;
-    for (const id of [...order].reverse()) {
+  function ownerFocused(key) {
+    const raised = [];
+    if (!L.pinsAsChild(platform)) for (const id of [...order].reverse()) {
       const entry = entries.get(id);
-      if (entry?.pinned && entry.parent === key && visible(entry)) entry.win.moveTop?.();
+      if (entry?.pinned && entry.parent === key && visible(entry)) { entry.win.moveTop?.(); raised.push(id); }
     }
+    bump(key);
+    for (const id of raised) bump(id); // 最後に戻した窓が先頭（見た目と同じ）
   }
-  function mainFocused() {
-    raisePins(MAIN);
-    bump(MAIN);
-  }
+  function mainFocused() { ownerFocused(MAIN); }
   function reconnect() {
     for (const entry of entries.values()) {
       if (!alive(entry)) continue;

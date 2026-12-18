@@ -651,12 +651,28 @@ export default async function(t) {
     assert.equal(remoteEntry.pinned, true);
     assert.equal(remoteEntry.win.parent, undefined, 'Mac はつなぎ先の窓を親にしない（子の窓は別の画面へ動かすと消える）');
     assert.equal(mainEntry.win.parent, undefined, 'Mac は主の窓も親にしない');
+    // ドロップ先の判定と窓ごとの結合が使う順（前に出ている順）
+    const windowsOf = m => m._internals.targets().filter(t => t.kind === 'window').map(t => t.entry);
+    const panelsOf = m => m._internals.targets().filter(t => t.kind === 'panel').map(t => t.id);
     s.raised.length = 0;
     r1.emit('focus');
     assert.deepEqual(s.raised, [remoteEntry.win], 'つなぎ先の窓が前に来たら、その窓が開いたピンの窓だけを上へ戻す');
+    assert.deepEqual(windowsOf(s.manager), [remoteEntry, mainEntry], '上へ戻したピンの窓は、ドロップ先の順でも先頭（見た目と同じ）');
+    assert.ok(panelsOf(s.manager).indexOf('panel:h1') < panelsOf(s.manager).indexOf('panel'), 'つなぎ先の窓は主の窓より前');
     s.raised.length = 0;
     s.manager.mainFocused();
     assert.deepEqual(s.raised, [mainEntry.win], '主の窓が前に来たら、主の窓が開いたピンの窓だけを上へ戻す');
+    assert.deepEqual(windowsOf(s.manager), [mainEntry, remoteEntry], '主の窓のピンの窓が、ドロップ先の順でも先頭に戻る');
+    assert.ok(panelsOf(s.manager).indexOf('panel') < panelsOf(s.manager).indexOf('panel:h1'), '主の窓はつなぎ先の窓より前');
+    // 同じ持ち主のピンの窓が 2 枚あるときは、前に出ていた順のまま上へ戻す（ドロップ先の順も同じ）
+    const second = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1', 'file', 's1', 'b.md'), title: 'b.md', sessionId: 's1' }], pinned: true }));
+    s.boot(second);
+    s.manager.mainFocused();
+    assert.deepEqual(windowsOf(s.manager)[0], mainEntry);
+    s.raised.length = 0;
+    r1.emit('focus');
+    assert.deepEqual(s.raised, [remoteEntry.win, second.win], '奥のものから上へ戻す（最後に戻した窓がいちばん前）');
+    assert.deepEqual(windowsOf(s.manager), [second, remoteEntry, mainEntry], 'ドロップ先の順も見た目と同じ');
     // Windows は今までどおりつなぎ先の窓の子（OS が前に出す）。moveTop は使わない
     const w = setup();
     const wr = w.addRemote('h1');
@@ -664,7 +680,7 @@ export default async function(t) {
     w.boot(wEntry);
     wr.emit('focus'); w.manager.mainFocused();
     assert.equal(wEntry.win.parent, wr); assert.equal(w.raised.length, 0);
-    t.ok('Mac: つなぎ先の画面が開いたピンの窓も子にせず、その窓が前に来たら上へ戻す（Windows は親子のまま）', true);
+    t.ok('Mac: つなぎ先の画面が開いたピンの窓も子にせず、その窓が前に来たら上へ戻す。ドロップ先の順も見た目と同じ（Windows は親子のまま）', true);
   }
 
   // ---- windows の枠の一覧は、主の画面が開いたタブの会話だけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡る） ----
