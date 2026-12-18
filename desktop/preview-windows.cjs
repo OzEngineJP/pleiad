@@ -91,7 +91,7 @@ function createPreviewWindows(deps) {
     watched.add(w);
     const key = hostKey(hostId);
     if (w.isFocused?.()) bump(key); else if (!order.includes(key)) order.push(key);
-    w.on('focus', () => bump(key));
+    w.on('focus', () => { raisePins(key); bump(key); });
     w.once('close', () => forgetHost(key));
   }
   function forgetHost(key) {
@@ -192,7 +192,7 @@ function createPreviewWindows(deps) {
   /**
    * ピン = 持ち主の窓（主の窓か、開いたつなぎ先の窓）の親にする。Windows は owned window になり、その窓の前だけに出て他のアプリの前には出ない。
    * ピン無しは親なし（持ち主の窓を押せば後ろへ回る）。
-   * Mac は親にしない（子の窓は別の画面へ動かすと消える。L.pinsAsChild）。主の窓の前に保つのは mainFocused
+   * Mac は親にしない（子の窓は別の画面へ動かすと消える。L.pinsAsChild）。持ち主の窓の前に保つのは raisePins（持ち主の窓の focus）
    */
   function setPinned(entry, pinned) {
     if (!alive(entry)) return;
@@ -353,13 +353,14 @@ function createPreviewWindows(deps) {
   }
 
   // ---- 窓のタブの会話。主の画面がサーバーの windows の枠（watchSession の slot: 'windows'）に宣言する ----
-  // 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は開けるようにする
+  // 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は開けるようにする。
+  // 数えるのは主の画面が開いたタブだけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡り、そのホストの会話なので）
   let sessionsSent = '[]', sessionsQueued = false;
   function tabSessions() {
     const ids = new Set();
     for (const entry of entries.values()) {
       if (!alive(entry)) continue;
-      for (const tab of entry.tabs) if (typeof tab.sessionId === 'string' && tab.sessionId) ids.add(tab.sessionId);
+      for (const tab of entry.tabs) if (ownerOfTab(tab) === MAIN && typeof tab.sessionId === 'string' && tab.sessionId) ids.add(tab.sessionId);
     }
     return [...ids].sort();
   }
@@ -796,7 +797,8 @@ function createPreviewWindows(deps) {
       }
       return ids;
     });
-    // 主の画面が立ち上がった・つなぎ直した: 窓のタブの会話の一覧を返す（変わったときは pleiad:preview-sessions で知らせる）。主の画面にだけ返す
+    // 主の画面が立ち上がった・つなぎ直した: 主の画面が開いた窓のタブの会話の一覧を返す（変わったときは pleiad:preview-sessions で知らせる）。
+    // つなぎ先の画面には返さない
     ipcMain.handle('pleiad:preview-sessions', event => ownerOf(event) === MAIN ? tabSessions() : []);
     ipcMain.on('pleiad:preview-title-bar', (event, colors) => {
       const entry = entryOf(event);
@@ -817,15 +819,20 @@ function createPreviewWindows(deps) {
   }
 
   function start() { ensureSpare(); }
-  function mainFocused() {
-    // Mac はピンの窓を主の窓の子にしない（setPinned）。主の窓が前に来たら、ピンの窓をその上へ戻す（前に出した順を保つ。フォーカスは主のまま）
-    if (!L.pinsAsChild(platform)) {
-      for (const id of [...order].reverse()) {
-        const entry = entries.get(id);
-        if (entry?.pinned && visible(entry)) entry.win.moveTop?.();
-      }
+  /**
+   * Mac はピンの窓を持ち主の窓の子にしない（setPinned）。持ち主の窓（主の窓か、つなぎ先の窓）が前に来たら、
+   * その窓を親にするはずのピンの窓をその上へ戻す（前に出した順を保つ。フォーカスは持ち主の窓のまま）。Windows は OS が親子で前に出す
+   */
+  function raisePins(key) {
+    if (L.pinsAsChild(platform)) return;
+    for (const id of [...order].reverse()) {
+      const entry = entries.get(id);
+      if (entry?.pinned && entry.parent === key && visible(entry)) entry.win.moveTop?.();
     }
-    bump('main');
+  }
+  function mainFocused() {
+    raisePins(MAIN);
+    bump(MAIN);
   }
   function reconnect() {
     for (const entry of entries.values()) {

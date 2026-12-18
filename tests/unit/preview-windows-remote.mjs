@@ -20,9 +20,10 @@ const KEY = 'k'.repeat(43);
 const page = (host, kind = 'file', sessionId = 's1', file = 'a.md') => `${HOSTS[host].origin}/_pleiad/s/${sessionId}/${kind}?path=${file}`;
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function setup() {
+function setup({ platform = 'win32' } = {}) {
   let clock = 0;
   const wins = [];
+  const raised = [];   // moveTop の順（Mac のピン）
   const timers = [];
   const ipc = { on: new Map(), handle: new Map() };
   const ipcMain = { on: (ch, fn) => ipc.on.set(ch, fn), handle: (ch, fn) => ipc.handle.set(ch, fn) };
@@ -48,7 +49,7 @@ function setup() {
     isDestroyed() { return this.destroyed; } isMinimized() { return false; } isVisible() { return this.visible; } isFocused() { return false; }
     show() { this.visible = true; } focus() { this.focused++; } restore() {} removeMenu() {}
     getBounds() { return { ...this.bounds }; } getContentBounds() { return { ...this.bounds }; } setBounds(b) { this.bounds = { ...b }; }
-    setParentWindow(parent) { this.parent = parent; } setOpacity() {}
+    setParentWindow(parent) { this.parent = parent; } setOpacity() {} moveTop() { raised.push(this); }
     close() { if (this.destroyed) return; this.emit('close'); this.destroyed = true; this.webContents.destroyed = true; this.emit('closed'); }
     destroy() { this.close(); }
     isMaximized() { return false; }
@@ -81,7 +82,7 @@ function setup() {
     BrowserWindow: FakeWindow, WebContentsView: FakeView, ipcMain, nativeTheme: { shouldUseDarkColors: false }, trust,
     session: { fromPartition: p => ({ partition: p }) },
     screen: { getDisplayMatching: () => ({ workArea: AREA }), getDisplayNearestPoint: () => ({ workArea: AREA }), getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
-    getMain: () => mainWin, origin: () => ORIGIN, external() {}, icon: 'i', platform: 'win32', log() {},
+    getMain: () => mainWin, origin: () => ORIGIN, external() {}, icon: 'i', platform, log() {},
     remoteOrigin: id => (remotes.get(id) && !remotes.get(id).destroyed ? HOSTS[id].origin : null),
     remoteWindow: id => remotes.get(id) ?? null,
     remoteIsolatedPort: id => HOSTS[id]?.isolated ?? null,
@@ -105,7 +106,7 @@ function setup() {
   const fromView = (view, raw, { frame = view.webContents.mainFrame } = {}) =>
     ipc.on.get('pleiad:preview-view-page')({ sender: view.webContents, senderFrame: frame }, raw);
   const advanceTimers = ms => { clock += ms; for (const t of timers.filter(x => x.at <= clock)) { if (!t.every) timers.splice(timers.indexOf(t), 1); t.fn(); } };
-  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, metas, advanceTimers, setClock: v => { clock = v; } };
+  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, metas, advanceTimers, raised, setClock: v => { clock = v; } };
 }
 
 export default async function(t) {
@@ -637,5 +638,45 @@ export default async function(t) {
       }
     }
     t.ok('view の preload はファイルのページにだけ頼みの口を出し、返事を事件で返す', true);
+  }
+
+  // ---- Mac: つなぎ先の画面が開いたピンの窓も、その窓の子にしない。その窓が前に来たら、その窓のピンだけを上へ戻す ----
+  {
+    const s = setup({ platform: 'darwin' });
+    const r1 = s.addRemote('h1');
+    const remoteEntry = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    s.boot(remoteEntry);
+    const mainEntry = s.manager.entries.get(await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/m1/file?path=a.md`, title: 'a.md', sessionId: 'm1' }], pinned: true }));
+    s.boot(mainEntry);
+    assert.equal(remoteEntry.pinned, true);
+    assert.equal(remoteEntry.win.parent, undefined, 'Mac はつなぎ先の窓を親にしない（子の窓は別の画面へ動かすと消える）');
+    assert.equal(mainEntry.win.parent, undefined, 'Mac は主の窓も親にしない');
+    s.raised.length = 0;
+    r1.emit('focus');
+    assert.deepEqual(s.raised, [remoteEntry.win], 'つなぎ先の窓が前に来たら、その窓が開いたピンの窓だけを上へ戻す');
+    s.raised.length = 0;
+    s.manager.mainFocused();
+    assert.deepEqual(s.raised, [mainEntry.win], '主の窓が前に来たら、主の窓が開いたピンの窓だけを上へ戻す');
+    // Windows は今までどおりつなぎ先の窓の子（OS が前に出す）。moveTop は使わない
+    const w = setup();
+    const wr = w.addRemote('h1');
+    const wEntry = w.manager.entries.get(await w.invoke(wr, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    w.boot(wEntry);
+    wr.emit('focus'); w.manager.mainFocused();
+    assert.equal(wEntry.win.parent, wr); assert.equal(w.raised.length, 0);
+    t.ok('Mac: つなぎ先の画面が開いたピンの窓も子にせず、その窓が前に来たら上へ戻す（Windows は親子のまま）', true);
+  }
+
+  // ---- windows の枠の一覧は、主の画面が開いたタブの会話だけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡る） ----
+  {
+    const s = setup();
+    const r1 = s.addRemote('h1');
+    await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true });
+    await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/m1/file?path=a.md`, title: 'a.md', sessionId: 'm1' }] });
+    await tick();
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-sessions'), ['m1'], '主の画面が開いたタブの会話だけを返す');
+    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-sessions').at(-1), ['m1'], '主の画面への知らせにも、つなぎ先の画面が開いたタブの会話は入れない');
+    assert.deepEqual(await s.invoke(r1, 'pleiad:preview-sessions'), [], 'つなぎ先の画面には返さない');
+    t.ok('windows の枠の一覧は主の画面が開いたタブの会話だけ。つなぎ先の画面には返さない', true);
   }
 }
