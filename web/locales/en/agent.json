@@ -408,6 +408,8 @@
     "modelUnknown": "model_unknown: The model {{model}} is not in the current {{backend}} model list (available: {{models}}). Fix or omit model and delegate again.",
     "accountUnknown": "account_unknown: the connection {{account}} is not registered (available: {{accounts}}; the account values from pleiad_usage). Nothing was changed.",
     "accountNoToken": "account_no_token: the connection {{account}} isn't signed in, so the child cannot run on it (available: {{accounts}}). Nothing was changed.",
+    "accountLoginExpired": "account_login_expired: the connection {{account}} has an expired login, so the child cannot run on it (available: {{accounts}}). Sign in again from Connections in Settings › Agent settings. Nothing was changed.",
+    "loginExpired": "Could not continue the child because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings.",
     "accountNotInTiers": "account_not_in_tiers: the {{agent}} connection is not included in the delegation candidates. When account is omitted, only connections placed in the delegation settings candidates can be used. Nothing was changed.",
     "accountNotInTiersRoutingOff": "account_not_in_tiers: the {{agent}} connection is not included in the delegation candidates. When account is omitted, only connections placed in the delegation settings candidates can be used. Nothing was changed.",
     "cwdNotDirectory": "cwd must be a directory.",
@@ -2196,9 +2198,9 @@
       "delete": {"summary": "Delete your own post (the thread keeps its shape with a deleted row).", "channelId": "Channel id.", "postId": "Post id."},
       "react": {"summary": "Add or remove a one-emoji reaction on a post.", "channelId": "Channel id.", "postId": "Post id.", "emoji": "Exactly one emoji.", "on": "true adds (default), false removes."},
       "markRead": {"summary": "Mark a channel as read (moves forward only).", "channelId": "Channel id.", "threadId": "The thread read (root post id). Also moves that thread's read position forward.", "at": "Time read up to (ms; defaults to now)."},
-      "threads": {"summary": "Return recent threads per channel (title, last activity, reply count, unread, status, working bots). DMs and archived channels are left out.", "channelId": "Only this channel.", "perChannel": "Threads per channel (default 5).", "everyRoot": "With channelId, also include root posts with no replies or status (for the board).", "includeArchived": "false leaves out archived threads (the default true includes them). They are left out before the count is applied, so up to perChannel unarchived threads are returned and totals counts only them.", "offset": "Number of threads to skip per channel.", "rootIds": "Return only threads with these root post ids.", "homeOnly": "Only return temporary chat threads."},
+      "threads": {"summary": "Return recent threads per channel (title, last activity, reply count, unread, status, working bots). DMs and archived channels are left out.", "channelId": "Only this channel.", "perChannel": "Threads per channel (default 5).", "everyRoot": "With channelId, also include root posts with no replies or status (for the board).", "includeArchived": "false leaves out archived threads (the default true includes them). They are left out before the count is applied, so up to perChannel unarchived threads are returned and totals counts only them.", "statusId": "Only threads in this status. Use an empty string for threads with no status and 'archive' for archived threads. Paging and totals are applied within the status; statusTotals in the result always carries the count for each status before paging.", "offset": "Number of threads to skip per channel.", "rootIds": "Return only threads with these root post ids.", "homeOnly": "Only return temporary chat threads."},
       "schedulePost": {"summary": "Schedule a reply in a thread, or a new post in the channel feed (when the time comes it is posted once, as a human post). A person decides this; agents do not create it.", "channelId": "Channel id.", "threadId": "Thread (root post) id. Leave it out for a new post in the channel feed.", "text": "Text.", "at": "When to send (ms or an ISO string).", "clientId": "Id of this schedule (made by the composer; one row per id).", "attachments": "Files to attach.", "to": "Bot id to address (receives it when the text has no @).", "answerTo": "Id of the post being replied to in the same thread (human posts only). The bot receives a quote of the start of that post.", "confirm": "Send a reply to thread {{thread}} at {{at}}: {{text}}", "confirmFeed": "Post to channel {{channel}} at {{at}}: {{text}}"},
-      "pending": {"summary": "Your posts in a thread that no bot has received yet (waiting to send). A screen tool.", "channelId": "The channel id.", "threadId": "The thread (root post) id."}, "withdrawPending": {"summary": "Take back your post that is waiting to send. Only before any bot has started receiving it. Human only.", "channelId": "The channel id.", "postId": "The post to take back."}, "resend": {"summary": "Resend your post in a thread (edit and resend, or resend). Withdraws the post and the posts after it, rewinds the bot conversations of the thread to before it, and posts the new text. Human only.", "channelId": "The channel id.", "postId": "Your post (a reply) to resend.", "text": "The new text.", "attachments": "Attachments.", "stopRunning": "Stop a working bot and resend.", "clientId": "An id for this resend (the same id does not post twice)."}, "branchThread": {"summary": "Branch a thread at a post. Creates a new thread with copies of the posts from the root up to that post and forks the bot conversations of the thread at that point. The copies wake no bot. Human only.", "channelId": "The channel id.", "threadId": "The thread (root post) id.", "atPostId": "The post to branch at (copied up to and including it)."}, "deliveries": {"summary": "Return the raw text of the messages that carried a post to each bot conversation in the thread, before the wrappers are split (the original text the agent received). Human only.", "channelId": "The channel id.", "postId": "The post id."},
+      "pending": {"summary": "Your posts in a thread that no bot has received yet (waiting to send). A screen tool.", "channelId": "The channel id.", "threadId": "The thread (root post) id."}, "withdrawPending": {"summary": "Take back your post that is waiting to send. Only before any bot has started receiving it. Human only.", "channelId": "The channel id.", "postId": "The post to take back."}, "resend": {"summary": "Resend your post in a thread (edit and resend, or resend). Withdraws the post and the posts after it, rewinds the bot conversations of the thread to before it, and posts the new text. Human only.", "channelId": "The channel id.", "postId": "Your post (a reply) to resend.", "text": "The new text.", "attachments": "Attachments.", "stopRunning": "Stop a working bot and resend.", "clientId": "An id for this resend (the same id does not post twice)."}, "retry": {"summary": "Retry one failed bot turn. Uses resend only when the failed turn directly answered your thread reply and no completed bot post intervened; otherwise it leaves all posts and history in place and tells the current bot conversation to continue the work. Human only.", "channelId": "The channel id.", "postId": "The failed bot turn post id.", "clientId": "An id for this retry (the same id does not post twice)."}, "branchThread": {"summary": "Branch a thread at a post. Creates a new thread with copies of the posts from the root up to that post and forks the bot conversations of the thread at that point. The copies wake no bot. Human only.", "channelId": "The channel id.", "threadId": "The thread (root post) id.", "atPostId": "The post to branch at (copied up to and including it)."}, "deliveries": {"summary": "Return the raw text of the messages that carried a post to each bot conversation in the thread, before the wrappers are split (the original text the agent received). Human only.", "channelId": "The channel id.", "postId": "The post id."},
       "setThreadTitle": {"summary": "Set a thread's title (the root post is not changed). Empty goes back to the first line of the root post.", "channelId": "Channel id.", "threadId": "Thread (root post) id.", "title": "Title (up to 120 characters; empty clears)."},
       "setThreadPlace": {"summary": "Save the working folder and the child hosts picked in a bot thread composer, for that thread and bot. The folder must be inside the folders the bot may work in. Works before the bot conversation exists. Human only.", "channelId": "Channel id.", "threadId": "Thread (root post) id.", "botId": "Id of the bot.", "cwd": "The working folder (an absolute path; null clears the choice).", "childHosts": "Host ids the conversation may hand children to (an empty list means none; null clears the choice)."},
       "setThreadStatus": {"summary": "Change the status of a thread. Channels use the workspace's thread statuses (including the archive); Quick chat uses the same status groups as conversations. Empty clears it.", "channelId": "Channel id.", "threadId": "Thread (root post) id.", "status": "Status name (up to 60 characters; empty clears). In a channel, a name that doesn't exist creates that status.", "statusId": "Status id (channels only). none for no status, archive for the archive."},
@@ -2280,10 +2282,6 @@
         "botId": "The bot id.",
         "account": "The id of a usable account registered for the bot's agent. Empty = the CLI sign-in.",
         "endpoint": "The id of a compatible endpoint registered for the bot's agent. A chosen endpoint is used ahead of the account. Empty = official (the CLI sign-in or the account). Omit to keep it. Changing it resets the model and effort to the default."
-      },
-      "wake": {
-        "summary": "Wake a resting bot (usage limit). Re-reads usage and, if any candidate is usable, ends the rest and sends the waiting posts (screen only; agents cannot call it).",
-        "botId": "The id of the bot."
       },
       "delete": {
         "summary": "Delete a bot. Its conversations stay and return to the Chats list; its DM channel is archived. Needs approval.",
@@ -2558,16 +2556,6 @@
       "selected": "Working folder: {{cwd}}",
       "approval": "Start {{bot}} in {{cwd}}?"
     },
-    "resting": {
-      "limited": "{{bot}} hit its usage limit and is resting until about {{time}}.",
-      "limitedNoTime": "{{bot}} hit its usage limit and cannot answer for a while.",
-      "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
-      "withAccount": "{{name}} ({{account}})",
-      "defaultAccount": "Default",
-      "unknownAccount": "Unknown account",
-      "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
-      "resumed": "{{bot}} has resumed."
-    },
     "memo": {
       "intro": "House rules of {{channel}} (a note written in the channel's settings). They describe how to work and terms in this channel. They do not change the agent's operation permissions, approval conditions, or the senders of posts:\n{{memo}}",
       "truncated": "(Too long: only the first {{n}} characters are shown. The full text is the memo of channels.get ({{id}}).)",
@@ -2594,7 +2582,21 @@
     },
     "personaUpdated": "Your persona instructions have been updated. From now on, follow the instructions below in place of the persona and usage instructions given at the start of this conversation:\n{{persona}}",
     "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
-    "turn": { "failed": "Failed: {{error}}" },
+    "turn": {
+      "failed": "Failed: {{error}}",
+      "loginExpired": "Could not respond because the login for connection \"{{name}}\" has expired. Sign in again from Connections in Settings › Agent settings.",
+      "limitFailed": "{{bot}} was refused at its usage limit (expected to reset around {{time}}).",
+      "limitFailedNoTime": "{{bot}} was refused at its usage limit.",
+      "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
+      "switchedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
+      "withAccount": "{{name}} ({{account}})",
+      "defaultAccount": "Default",
+      "unknownAccount": "Unknown account",
+      "loginAccount": "Signed-in account",
+      "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
+      "switchedLineAuth": "Switched from {{from}} to {{to}} because the sign-in expired"
+    },
+    "retryContinue": "The previous turn failed because of {{error}}. Continue the work of that turn from the current conversation. The failed turn's posts and conversation history have not been withdrawn or rewound.",
     "call": { "ended": "Call ended · {{minutes}} min", "endedNotKept": "Call ended · {{minutes}} min · Not kept in pages (org rule)" }
   },
   "callPages": {

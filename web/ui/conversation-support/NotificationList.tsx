@@ -219,6 +219,7 @@ function ReadIcon() {
 function NotificationGlyph({ kind }: { kind: string }) {
   const path = kind === 'done' ? 'M5 12.5 9.5 17 19 7.5'
     : kind === 'failed' ? 'M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5'
+    : kind === 'warn' ? 'M12 4 21 19.5H3zM12 9.5v4.5M12 17v.2'
     : kind === 'report' ? 'M12 6.5V13.5M12 17v.5'
     : kind === 'call' ? PHONE_PATH : null;
   return <span aria-hidden="true" className={`rk${kind === 'wait' ? ' ask' : kind === 'mention' ? ' at' : ''}`}>

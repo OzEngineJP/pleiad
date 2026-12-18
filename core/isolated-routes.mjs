@@ -14,7 +14,7 @@ import { serveRanged } from './ranged-file.mjs';
 import { blobPath, readManifest, sweepVizBlobs, isHash, SWEEP_INTERVAL_MS } from './viz-bundle.mjs';
 import { HTML_SANDBOX, VIZ_SANDBOX, createOnceTokens, isolatedHeaders, previewPolicy } from './preview-policy.mjs';
 import { fileMark, vizMark } from './isolated-origins.mjs';
-import { ACTIVITY_BRIDGE, LINK_BRIDGE, VIOLATION_BRIDGE, visualizationDocument } from '../web/visualize-document.mjs';
+import { ACTIVITY_BRIDGE, LINK_BRIDGE, PREVIEW_BRIDGE, VIOLATION_BRIDGE, visualizationDocument } from '../web/visualize-document.mjs';
 
 // 上限は Pleiad のページと同じ: 文字は 8 MiB、ほかは 32 MiB
 const TEXT_LIMIT = 8 * 1024 * 1024;
@@ -60,18 +60,22 @@ function htmlCharset(body) {
  * 文書の頭（doctype の後ろ）へ差し込む。doctype より前に置くと互換モードになる。
  * 橋は枠の中で開いたときだけ（別のタブで開いたものは知らせる親がいない）
  */
-function withHead(body, inFrame) {
+function withHead(body, inFrame, preview = false) {
   if (!inFrame) return body;
-  const { before, from } = headSplit(body);
+  const { before, from } = headSplit(body, preview);
   return Buffer.concat([before, body.subarray(from)]);
 }
 
-/** 文書の頭（先頭の 4096 バイトまで）から、差し込んだ後の前半（doctype ＋橋）と、元の文書の続きの位置を出す */
-function headSplit(head) {
+/**
+ * 文書の頭（先頭の 4096 バイトまで）から、差し込んだ後の前半（doctype ＋橋）と、元の文書の続きの位置を出す。
+ * preview: 共通のプレビューの紙（?embed=preview）。高さとホイールの橋（PREVIEW_BRIDGE）も足す
+ */
+function headSplit(head, preview = false) {
   // latin1 で読むと 1 バイトが 1 文字になり、文字の位置がそのままバイトの位置になる（UTF-8 の BOM は 3 文字）
   const doctype = /^(?:\xEF\xBB\xBF)?\s*<!doctype[^>]*>/i.exec(head.subarray(0, 4096).toString('latin1'));
   const at = doctype ? doctype[0].length : 0;
-  return { before: Buffer.concat([head.subarray(0, at), Buffer.from(VIOLATION_BRIDGE + LINK_BRIDGE + ACTIVITY_BRIDGE, 'utf8')]), from: at };
+  const bridges = VIOLATION_BRIDGE + LINK_BRIDGE + (preview ? PREVIEW_BRIDGE : '') + ACTIVITY_BRIDGE;
+  return { before: Buffer.concat([head.subarray(0, at), Buffer.from(bridges, 'utf8')]), from: at };
 }
 
 /** 文字の前半（before）・ファイルの from から後ろ・後半（after）の順に流す。大きい入口の HTML を全体を読まずに返す */
@@ -169,9 +173,9 @@ export function createIsolatedRoutes(deps = {}) {
       // 別のタブは包みの <title> を付ける（タブの列の題。web/visualize-frame.mjs の isolatedVisualizationUrl）
       const title = embed === 'tab' ? (url.searchParams.get('title') ?? '').slice(0, 200) : '';
       return visualizationDocument(content, { theme: ['light', 'dark'].includes(theme) ? theme : '', policy, meta: false, title,
-        resize: inFrame, conversation: embed === 'conversation', activity: embed === 'tab' && framed(req) });
+        resize: inFrame, conversation: embed === 'conversation', preview: embed === 'preview', activity: embed === 'tab' && framed(req) });
     };
-    const embedded = ['conversation', 'panel', 'tab'].includes(embed);
+    const embedded = ['conversation', 'panel', 'tab', 'preview'].includes(embed);
     const stat = await fs.stat(file).catch(() => null);
     if (!stat?.isFile()) return sendStatus(req, res, 404, 'not found');
     // 大きい入口（文字の上限 8 MiB を超えるもの。可視化の入口は 500 MB まで置ける）は全体を読まない。
@@ -238,8 +242,9 @@ export function createIsolatedRoutes(deps = {}) {
       // ?view=source は原文を text/plain で返す（アドレスバーの「原文」の表示。橋は差し込まない）
       if (url.searchParams.get('view') === 'source')
         return send(req, res, { headers: { ...security, 'content-type': `text/plain; charset=${charset ?? 'utf-8'}`, 'cache-control': 'no-store' }, body: raw });
+      // ?embed=preview は共通のプレビューの紙（web/ui/read-only-pages/Media.tsx の HtmlFrame）。高さとホイールの橋も足す
       return send(req, res, { headers: { ...security, 'content-type': charset ? `text/html; charset=${charset}` : 'text/html', 'cache-control': 'no-store' },
-        body: withHead(raw, framed(req)) });
+        body: withHead(raw, framed(req), url.searchParams.get('embed') === 'preview') });
     }
     return serveRanged(req, res, { file: checked.file, size: checked.stat.size,
       headers: { ...security, 'content-type': TEXT_TYPES.test(type) ? `${type}; charset=utf-8` : type, 'cache-control': 'no-store' } });

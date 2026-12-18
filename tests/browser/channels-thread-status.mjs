@@ -67,6 +67,17 @@ try {
   for (let i = 0; i < 20 && await statusOf(long.id) === 'archive'; i++) await page.waitForTimeout(100);
   assert.equal(await statusOf(long.id), '', '元に戻すで前の状態へ戻る');
 
+  // ---- スレッドの情報（返信・状態）がある根の投稿も、アーカイブすると読み込み直さずに流れから消え、元に戻すと戻る
+  await toast.waitFor({ state: 'detached' }).catch(() => {});
+  await post(short.id).click({ button: 'right', position: { x: 80, y: 12 } });
+  await page.locator(`${menu} .li`, { hasText: /^アーカイブ$/ }).click();
+  await toast.locator('.file-toast-text', { hasText: 'スレッドをアーカイブしました' }).waitFor();
+  await post(short.id).waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await statusOf(short.id), 'archive', '返信のあるスレッドもアーカイブへ移る');
+  await toast.locator('.file-toast-action').click();
+  await post(short.id).waitFor({ timeout: 5000 });
+  assert.equal(await statusOf(short.id), '', '元に戻すで流れへ戻る');
+
   // ---- 切った本文を押すとスレッドを開く
   await post(long.id).locator('.post-body').click({ position: { x: 40, y: 8 } });
   await page.waitForFunction((id) => location.hash.includes(encodeURIComponent(id)), long.id);

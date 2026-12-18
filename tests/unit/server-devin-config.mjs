@@ -130,9 +130,11 @@ export default async function (t) {
       await pc.cmd('setDelegationRouting', { settings: { tiers: { t1: ['devin:swe-2-high'], t2: ['devin:swe-2-high'], t3: ['devin:swe-2-high'], t4: ['devin:swe-2-high'] } } });
       await pc.cmd('delegationRouting', { refresh: true });
       const auto = await callTool('pleiad_delegate', { kind: 'implement', task: 'after the limit' });
-      const skipLine = /^- devin:swe-2-high \(t\d\): recently_limited until (\S+)$/m.exec(auto.text ?? '');
-      t.ok('backend を省いた pleiad_delegate は止まった枠を選ばず、飛ばした理由と戻す時刻を返す',
-        auto.isError === true && skipLine?.[1] === heldSlot?.until && (await pc.cmd('agentTasks')).filter(x => x.backend === 'devin').length === 1, auto.text?.slice(0, 600));
+      const autoBody = JSON.parse(auto.text ?? '{}');
+      t.ok('backend を省いた pleiad_delegate は、ほかに開いた候補が無ければ上限で断られた記録のある枠にも送り、選んだ理由に残す',
+        auto.isError !== true && autoBody.backend === 'devin' && autoBody.model === 'swe-2-high'
+          && autoBody.routing?.selectedWithLowHeadroom?.reason === 'recently_limited'
+          && (await pc.cmd('agentTasks')).filter(x => x.backend === 'devin').length === 2, auto.text?.slice(0, 600));
     } finally { pc.close(); }
   } finally {
     c?.close(); await server?.stop();

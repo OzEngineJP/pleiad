@@ -58,6 +58,14 @@ jobs:
         with:
           node-version: '22.16.0'
           cache: npm
+      - name: Reject a stale merge queue head
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref || github.ref }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: node scripts/check-merge-group-head.mjs
       - name: Detect a change of the Chromium install
         id: chromium-install
         if: github.event_name == 'pull_request'
@@ -93,19 +101,27 @@ jobs:
           npm run lint:doc-refs
           node scripts/lint-index-eol.mjs
       # 生成物（元から作り直した結果を、置いてあるファイルと比べる検査）の食い違いは、PR と merge_group で毎回確かめる。
-      # 元を変えて生成物を作り直し忘れた変更が main に入ると、main の全統合試験が赤になる（デザイントークンの tokens.css など）。
+      # 元を変えて生成物を作り直し忘れた変更は、マージ待ちの全試験でも落ちる（デザイントークンの tokens.css など）。
       # test-pr は pull_request だけで走るので、merge_group でも走るこの job に置く。どれも 1〜3 秒（合計 10 秒ほど）。
       # 新しい生成物の検査を足したら、ここの suite 名と、その suite の `export const traits = ['snapshot']` を揃える（test-pr の --also snapshot の側にも入る）
       - name: Check generated files are in sync
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: node tests/run.mjs --jobs 2 design-tokens mobile-icons ops-surface stopped-ops instruction-snapshot builtin-tool-limits
+      - name: Recheck the merge queue head
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref || github.ref }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: node scripts/check-merge-group-head.mjs
 
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
   test:
     needs: decision-ledger
-    # マージ待ちの列では decision-ledger、ui と集計だけを実行する。
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # マージ待ちの列（merge_group）でも全試験を流し、落ちた PR は main に入れずに列から外す。
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group')
     strategy:
       fail-fast: false
       matrix:
@@ -165,7 +181,7 @@ jobs:
           retention-days: 30
 
   # PR の速い検査。ubuntu の 1/2 shard は実測 10〜12 分なので、PR では 1/6 shard 1 本に絞る。
-  # 全試験は配布時、統合ブランチ・αタグの push と手動検査で実行する。
+  # 全試験は配布時、マージ待ち（merge_group）、統合ブランチ・αタグの push と手動検査で実行する。
   test-pr:
     needs: decision-ledger
     if: github.event_name == 'pull_request'
@@ -225,7 +241,7 @@ jobs:
   browser:
     needs: decision-ledger
     # Chromium の導入方法を変更する場合は提出時にも実行する。
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -443,7 +459,7 @@ jobs:
   # 順序づけのためだけの依存なので、browser が失敗しても文書と履歴の検査が通っていれば実行し、結果は test-summary が集計する。
   safe-storage:
     needs: [decision-ledger, browser]
-    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.decision-ledger.result == 'success' }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && needs.decision-ledger.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -508,7 +524,7 @@ jobs:
   # 順序づけのためだけの依存なので、ui が失敗しても文書と履歴の検査が通っていれば実行し、結果は test-summary が集計する。
   windows-installers:
     needs: [decision-ledger, ui]
-    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.decision-ledger.result == 'success' }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && needs.decision-ledger.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

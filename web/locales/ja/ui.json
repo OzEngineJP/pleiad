@@ -481,7 +481,7 @@
       "loginMessage": "{{agent}}: {{message}}",
       "loginDone": "ログインした",
       "cliVersion": "{{agent}} {{version}}",
-      "expired": "⚠ ログインの有効期限が切れています。",
+      "expired": "⚠ ログインが切れています。",
       "signInAgain": "ログインし直す",
       "row": {
         "sdkNone": "未取得",
@@ -1114,7 +1114,7 @@
     "bgSpoken": "バックグラウンド: {{items}}。一覧を開く",
     "bgEndedSpoken": "バックグラウンド: 完了 {{n}}。一覧を開く"
   },
-  "conn": {"toggle": "接続先", "count": "接続先 {{n}}", "needFix": "⚠ 対応が要る接続先 {{n}}", "cliLogin": "CLI のログイン", "isDefault": "· 新しい会話の既定", "makeDefault": "既定にする", "login": "ログインする", "relogin": "ログインし直す", "logout": "ログアウト", "logoutGuide": "外すには、端末で次のコマンドを実行します", "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）", "check": "接続を確認", "edit": "編集", "delete": "削除", "cancel": "やめる", "official": "公式", "officialAs": "公式 · {{email}}", "signedIn": "公式 · ログイン済み", "signedOut": "公式 · ⚠ ログインしていません", "expired": "公式 · ⚠ ログインの期限が切れています", "pending": "公式 · ログインを待っています", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "＋ 接続先を追加", "kindTitle": "接続先の種類", "kindOfficial": "公式", "kindCompat": "互換（{{kind}}）", "officialPreset": "公式のアカウント", "officialHint": "{{agent}} にログインして足す", "envKey": "⚠ 環境変数 ANTHROPIC_API_KEY があるため、どの接続先でもそのキーが使われます。", "logoutConfirm": {"antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"}, "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。", "keyAlsoDeleted": "保存したキーも消えます。", "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。", "defaultFailed": "既定にできませんでした: {{error}}", "subSignedOut": "⚠ ログインしていません", "subFailed": "{{kind}} · ⚠ 確認に失敗", "endpointDefault": "接続先の既定"},
+  "conn": {"toggle": "接続先", "count": "接続先 {{n}}", "needFix": "⚠ 対応が要る接続先 {{n}}", "cliLogin": "CLI のログイン", "isDefault": "· 新しい会話の既定", "makeDefault": "既定にする", "login": "ログインする", "relogin": "ログインし直す", "logout": "ログアウト", "logoutGuide": "外すには、端末で次のコマンドを実行します", "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）", "check": "接続を確認", "edit": "編集", "delete": "削除", "cancel": "やめる", "official": "公式", "officialAs": "公式 · {{email}}", "signedIn": "公式 · ログイン済み", "signedOut": "公式 · ⚠ ログインしていません", "expired": "公式 · ⚠ ログインが切れています", "pending": "公式 · ログインを待っています", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "＋ 接続先を追加", "kindTitle": "接続先の種類", "kindOfficial": "公式", "kindCompat": "互換（{{kind}}）", "officialPreset": "公式のアカウント", "officialHint": "{{agent}} にログインして足す", "envKey": "⚠ 環境変数 ANTHROPIC_API_KEY があるため、どの接続先でもそのキーが使われます。", "logoutConfirm": {"antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"}, "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。", "keyAlsoDeleted": "保存したキーも消えます。", "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。", "defaultFailed": "既定にできませんでした: {{error}}", "subSignedOut": "⚠ ログインしていません", "subFailed": "{{kind}} · ⚠ 確認に失敗", "endpointDefault": "接続先の既定"},
   "compat": {
     "kind": {
       "anthropic": "Anthropic 互換",
@@ -2196,6 +2196,7 @@
     "connectorsFail": {
       "why": {
         "ownDirLogin": "接続先「{{name}}」は claude.ai にログインしていないか、ログインが切れています。ログインすると送れます。",
+        "ownDirLoginExpired": "接続先「{{name}}」のログインが切れています。",
         "keychain": "「{{name}}」のログインが入っている Mac のキーチェーンを開けません。画面でロックを解除してから送り直してください。",
         "keychainAuth": "「{{name}}」のログインで断られました。Mac のキーチェーンのロックを解除して送り直してください。解除しても続くときはログインし直してください。",
         "ssh": "ssh などの画面の無いログインからは、登録した接続先では送れません。Mac の画面から Pleiad を起動してください。",
@@ -2220,6 +2221,7 @@
       "sending": "もう一度送っています…",
       "done": {
         "relogin": "✓ ログインし直して、もう一度送りました",
+        "signedIn": "✓ ログインし直しました",
         "login": "✓ ログインして、もう一度送りました",
         "resend": "✓ もう一度送りました"
       },
@@ -2617,10 +2619,10 @@
       "where": "{{cwd}} で実行"
     },
     "authExpired": {
-      "login": "{{agent}} のログイン（{{email}}）の有効期限が切れています。",
-      "loginNoEmail": "{{agent}} のログインの有効期限が切れています。",
+      "login": "{{agent}}（{{email}}）のログインが切れています。",
+      "loginNoEmail": "{{agent}} のログインが切れています。",
       "token": "接続先「{{name}}」の claude.ai のログインが切れています。",
-      "account": "接続先「{{name}}」（{{agent}}）のログインが切れました",
+      "account": "接続先「{{name}}」のログインが切れています。",
       "openAccounts": "接続先の設定を開く",
       "tokenUnnamed": "この接続先の claude.ai のログインが切れています。",
       "signInAgain": "ログインし直す",
@@ -3557,6 +3559,7 @@
       "empty": "出力なし",
       "lines_other": "{{n}} 行",
       "failed": "✕ 失敗",
+      "loginExpired": "✕ ログイン切れ",
       "limited": "✕ 上限で停止",
       "limitedUntil": "✕ 上限で停止 · {{time}} に解除の見込み",
       "output": "出力",
@@ -3960,7 +3963,7 @@
     "connection": {
       "unavailable": "この接続先の使用量は表示できません。",
       "noLogin": "ログインしていません",
-      "expired": "ログインの有効期限が切れました",
+      "expired": "ログインが切れています",
       "notSubscribed": "未契約",
       "failed": "取得できませんでした",
       "retry": "再試行",
@@ -4135,12 +4138,9 @@
     "waitTurn": "送信待ち — 作業が終わると自動で送信",
     "waitReply": "送信待ち — 今の返答が終わると自動で送信",
     "waitOrder": "送信待ち — 前のメッセージが送られてから送信",
-    "waitResting": "送信待ち — 使用量の上限の休みが明けると自動で送信",
-    "waitRestingAt": "送信待ち — {{time}} ごろ休みが明けると自動で送信",
     "preparing": "送信準備中",
     "unknownHint": "会話を確認してください。再送すると同じ指示が2回届くことがあります。",
     "retry": "再送する",
-    "sendNow": "いま送る",
     "cancel": "取り消す"
   },
   "onboarding": {
@@ -4243,6 +4243,12 @@
         "named": "{{name}} の返事が失敗しました",
         "titled": "{{title}} が失敗しました",
         "plain": "会話が失敗しました"
+      },
+      "loginExpired": {
+        "title": "{{name}} のログインが切れました",
+        "stopped_other": "{{count}} 件の返事が止まっています",
+        "switched": "{{name}} に切り替えて続けています",
+        "reloggedIn": "ログインし直しました"
       },
       "done": {
         "titled": "{{title}} が完了しました",
@@ -6661,17 +6667,17 @@
       "ink": "黒"
     },
     "comments": {
-      "close": "コメントの一覧を閉じる",
-      "count_other": "コメントの一覧（{{count}} 件）",
-      "none": "コメントの一覧（まだありません）"
+      "close": "一覧を閉じる",
+      "count_other": "書き込みとコメントの一覧（{{count}} 件）",
+      "none": "書き込みとコメントの一覧（まだありません）"
     },
     "comment": {
       "label": "コメント {{n}}",
       "text": "コメント {{n}} のひとこと",
       "placeholder": "ひとことを書く",
       "delete": "コメントを消す",
-      "list": "コメントの一覧",
-      "empty": "まだコメントはありません。コメントの道具（C）で中身を押すと付けられます",
+      "list": "書き込みとコメントの一覧",
+      "empty": "まだ書き込みもコメントもありません。えんぴつ（P）・四角（R）・コメント（C）で付けられます",
       "at": "コメント {{n}}（{{time}}）",
       "drag": "押すとその時刻へ、引くと時刻を変えます",
       "limit": "コメントは 1 回に {{max}} 件までです",
@@ -6683,8 +6689,8 @@
       "mainOpen": "この会話を開いているときにコメントできます"
     },
     "ink": {
-      "show": "書き込みを表示",
-      "hide": "書き込みを隠す",
+      "show": "書き込みとコメントを表示",
+      "hide": "書き込みとコメントを隠す",
       "none": "書き込みはまだありません"
     },
     "zoom": {
@@ -6738,6 +6744,61 @@
       "frame": "このコマ",
       "page": "このページ",
       "image": "画像"
+    },
+    "edit": {
+      "undo": "元に戻す",
+      "redo": "やり直し",
+      "delete": "消す",
+      "keys": "キーボードショートカット",
+      "line": "線",
+      "inkLabel": "{{what}} {{n}}",
+      "removedLine": "線を消しました",
+      "removedRect": "四角を消しました",
+      "removedComment": "コメント {{n}} を消しました",
+      "removedInk_other": "書き込み {{count}} 件を消しました",
+      "removedComments_other": "コメント {{count}} 件を消しました"
+    },
+    "list": {
+      "title": "書き込みとコメント",
+      "hide": "隠す",
+      "show": "表示する",
+      "group": {
+        "comment": "コメント",
+        "ink": "書き込み"
+      },
+      "deleteAll": {
+        "comment": "コメントをすべて消す",
+        "ink": "書き込みをすべて消す"
+      },
+      "hideItem": {
+        "comment": "コメント {{n}} を隠す",
+        "line": "線を隠す",
+        "rect": "四角を隠す"
+      },
+      "showItem": {
+        "comment": "コメント {{n}} を表示する",
+        "line": "線を表示する",
+        "rect": "四角を表示する"
+      },
+      "deleteItem": {
+        "comment": "コメント {{n}} を消す",
+        "line": "線を消す",
+        "rect": "四角を消す"
+      }
+    },
+    "keys": {
+      "tools": "ツール",
+      "view": "表示",
+      "edit": "編集",
+      "hand": "手（押している間だけ）",
+      "zoom": "拡大・縮小",
+      "actual": "100% で表示",
+      "nudge": "少し動かす",
+      "nudgeMore": "大きく動かす",
+      "shiftArrows": "Shift+矢印",
+      "shiftArrowsMac": "⇧ + 矢印",
+      "next": "次の書き込み・コメント",
+      "deselect": "選択を外す"
     },
     "inkWord": "書き込み",
     "toast": {

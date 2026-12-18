@@ -31,15 +31,13 @@ export function botRowState(bot, sessions, { isRunning, isWaiting }) {
  * bot の行の今の状態。一覧の会話（state.sessions の `bot.botId`）と、走っている・あなたを待っている会話の印から botRowState で決める
  * （bots.list の値は読んだ時点の写しで、ターンの始まり・終わりでは botsChanged が来ないため）。
  * その bot の会話が一覧に 1 つも無ければ（ほかのホストの bot も）、bots.list の rowState（無い古いホストは state）を使う。
- * 作業中・あなた待ちでなく、使用量の上限で休んでいる（bots.list の restingUntil が先）なら 'resting'
- * @returns {'idle'|'working'|'waiting'|'resting'}
+ * @returns {'idle'|'working'|'waiting'}
  */
-export function botState(bot, { sessions = [], runningIds = new Set(), waitingIds = new Set(), now = Date.now(), homeChannels = new Set() } = {}) {
+export function botState(bot, { sessions = [], runningIds = new Set(), waitingIds = new Set(), homeChannels = new Set() } = {}) {
   const all = sessions.filter((s) => s?.bot?.botId === bot.id);
   const mine = all.filter(s => !homeChannels.has(s.bot.channelId));
-  const state = !all.length ? (bot.rowState ?? bot.state ?? 'idle')
+  return !all.length ? (bot.rowState ?? bot.state ?? 'idle')
     : botRowState(bot, mine, { isRunning: (id) => runningIds.has(id), isWaiting: (id) => waitingIds.has(id) });
-  return state === 'idle' && Number(bot.restingUntil) > now ? 'resting' : state;
 }
 
 /**

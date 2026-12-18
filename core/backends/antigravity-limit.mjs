@@ -38,7 +38,7 @@ export function antigravityRefusal(text, now = Date.now()) {
 }
 
 // 上限の 1 行を流したあと、agy が session/prompt の応答を返さないことがある（2026-12-05 の実物。道具を呼んだ後に上限が来た回）。
-// 応答は期限なしで待つので、そのままではターンが終わらず、limited にも休憩にも入らない。上限の 1 行が届いて本文が完成したら、
+// 応答は期限なしで待つので、そのままではターンが終わらず、limited にも入らない。上限の 1 行が届いて本文が完成したら、
 // この猶予だけ応答を待ち、返らなければ呼び出し側が session/cancel を送って limited で締める。
 // 普通は上限の 1 行の直後（数百 ms 以内）に end_turn が返るので、それを待つのに十分で、止まった回を長く占有しない長さにする
 export const REFUSAL_GRACE_MS = 15_000;

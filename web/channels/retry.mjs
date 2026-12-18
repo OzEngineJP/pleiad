@@ -1,24 +1,14 @@
 // 失敗した返事の［やり直す］。返事の場所に出る「✕ 失敗 · 理由」の下のボタン。流れ（DM）とスレッドが同じ部品を使う。
-//   retrySource(posts, failed) … やり直しの元になる投稿（失敗の直前のあなたの投稿）。失敗が最後の投稿でなければ null（後ろに続きがあれば出さない）
-//   retryFailed({ host, channel, threadId, failed, source }) … 元の投稿をもう一度 bot に届ける
-//     スレッドの返信なら channels.resend（bot の会話をその手前へ巻き戻し、同じ本文を送り直す）。
-//     スレッドの根・DM の流れ・DM のスレッドは送り直せない（根は取り下げられない）ので、同じ本文を同じ場所へもう一度書く（宛先は失敗した bot）
-const attachmentOf = (a) => ({ path: a.path, name: a.name, mime: a.mime ?? '' });
+//   retrySource(posts, failed) … ボタンを出せるか（失敗が、画面に載っている最後の投稿か）。やり直しの元は画面では決めない
+//   retryFailed({ host, channel, failed }) … 失敗した投稿の id をサーバーへ渡す。人の返信への送り直しにできるか、
+//     取り下げずに今の会話へ続きを促すかは、サーバーがターンの記録とスレッド全体から決める（channels.retry）
 const clientIdOf = () => `rt-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
 export function retrySource(posts, failed) {
   const live = posts.filter((p) => !p.deletedAt);
-  if (live.at(-1)?.id !== failed.id) return null;
-  for (let i = live.length - 2; i >= 0; i--) if (live[i].author?.kind === 'human') return live[i];
-  return null;
+  return live.at(-1)?.id === failed.id ? failed : null;
 }
 
-export async function retryFailed({ host, channel, threadId, failed, source }) {
-  const body = { text: source.text ?? '', ...(source.attachments?.length ? { attachments: source.attachments.map(attachmentOf) } : {}) };
-  if (!body.text) throw new Error('empty source');
-  if (channel.kind !== 'dm' && source.threadId) {
-    return host.invoke('channels.resend', { channelId: channel.id, postId: source.id, ...body, stopRunning: false, clientId: clientIdOf() });
-  }
-  const to = channel.kind !== 'dm' ? failed.turn?.botId : null;
-  return host.invoke('channels.post', { channelId: channel.id, ...(threadId ? { threadId } : {}), ...body, ...(to ? { to } : {}), clientId: clientIdOf() });
+export async function retryFailed({ host, channel, failed }) {
+  return host.invoke('channels.retry', { channelId: channel.id, postId: failed.id, clientId: clientIdOf() });
 }

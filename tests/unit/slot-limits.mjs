@@ -96,8 +96,8 @@ export default async function test(t) {
   const usage = { devin: { available: true, accountable: false, checkedAt: now - 1000, models: { 'swe-2-high': true },
     windows: [{ label: 'day', minutes: 1440, usedPercent: 0 }, { label: 'week', minutes: 10080, usedPercent: 0 }] } };
   const check = checkCandidate('devin:swe-2-high', { usage, settings, now, blocked });
-  t.ok('アカウントを持たないエージェントの枠は、継いだ Claude のアカウントで記録しても振り分けが飛ばす（日次・週次が 0% でも）',
-    check.ok === false && check.reason === 'recently_limited' && check.until === Date.parse('2026-10-21T18:01:00Z'), JSON.stringify(check));
+  t.ok('アカウントを持たないエージェントの枠は、継いだ Claude のアカウントで記録しても振り分けが後回しにする（日次・週次が 0% でも）',
+    check.ok === true && check.deferred === true && check.held === true && check.reason === 'recently_limited' && check.until === Date.parse('2026-10-21T18:01:00Z'), JSON.stringify(check));
   t.ok('アカウントを持たないエージェントの枠のアカウントは null', slotAccount(false, 'acct-parent') === null && slotAccount(false, '') === null && slotAccount(false, undefined) === null);
   t.ok('アカウントを持つエージェントは今のまま、アカウントごとに分ける（ログイン中は \'\'）',
     slotAccount(true, 'acct-work') === 'acct-work' && slotAccount(true, '') === '' && slotAccount(true, null) === '' && slotAccount(true, undefined) === '');

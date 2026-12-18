@@ -261,16 +261,15 @@ export default async function (t) {
       await tick();
       t.ok('古い会話のターンが失敗しても、スレッドに失敗の知らせを出さない', w.posts.length === before && w.thread() === 's2', JSON.stringify(w.posts.slice(before)));
 
-      // 上限で終わっても、候補を替えず（スレッドの今の会話を「替えた先」にしない）、休憩中にもしない・お知らせも出さない
+      // 上限で終わっても、候補を替えず（スレッドの今の会話を「替えた先」にしない）、お知らせも出さない
       const created = w.created.length;
       (await w.d.bots.get({ botId: 'b_1' })).routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };   // 次の候補がある（切り替えの道が開いている）
       const limit = { ...w.turn, info: { sessionId: 's1' } };
       await w.d.turnExtras(limit);
       await w.d.onTurnEnd(limit, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3600_000 } });
       await tick();
-      const owl = await w.d.bots.get({ botId: 'b_1' });
-      t.ok('古い会話のターンが上限で終わっても、新しい会話は作らず、休憩中にも知らせにもしない（スレッドの今の会話に影響しない）',
-        w.created.length === created && w.posts.length === before && w.thread() === 's2' && w.d.restingUntil(owl) === null && w.sessions.s1.bot.supersededBy === 's2', JSON.stringify({ created: w.created, posts: w.posts.slice(before) }));
+      t.ok('古い会話のターンが上限で終わっても、新しい会話は作らず、知らせにもしない（スレッドの今の会話に影響しない）',
+        w.created.length === created && w.posts.length === before && w.thread() === 's2' && w.sessions.s1.bot.supersededBy === 's2', JSON.stringify({ created: w.created, posts: w.posts.slice(before) }));
 
       // 対照: 今の会話 s2 のターンは、ふつうに投稿し、参照先を書く
       const current = { ...w.turn, info: { sessionId: 's2' } };
@@ -369,16 +368,15 @@ export default async function (t) {
       await tick();
       t.ok('付け直した古い会話のターンが失敗しても、スレッドに失敗の知らせを出さない', w.posts.length === before && w.thread() === 's2', JSON.stringify(w.posts.slice(before)));
 
-      // 上限で終わっても、候補を替えず・休憩中にもせず・お知らせも出さない
+      // 上限で終わっても、候補を替えず・お知らせも出さない
       const created = w.created.length;
       (await w.d.bots.get({ botId: 'b_1' })).routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };   // 次の候補がある（切り替えの道が開いている）
       const limit = { ...w.turn, info: { sessionId: 's1' }, startedAtMs: 5200 };
       await w.d.restoreTurn(limit, null);
       await w.d.onTurnEnd(limit, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3600_000 } });
       await tick();
-      const owl = await w.d.bots.get({ botId: 'b_1' });
-      t.ok('付け直した古い会話のターンが上限で終わっても、新しい会話は作らず、休憩中にも知らせにもしない',
-        w.created.length === created && w.posts.length === before && w.thread() === 's2' && w.d.restingUntil(owl) === null && w.sessions.s1.bot.supersededBy === 's2', JSON.stringify({ created: w.created, posts: w.posts.slice(before) }));
+      t.ok('付け直した古い会話のターンが上限で終わっても、新しい会話は作らず、知らせにもしない',
+        w.created.length === created && w.posts.length === before && w.thread() === 's2' && w.sessions.s1.bot.supersededBy === 's2', JSON.stringify({ created: w.created, posts: w.posts.slice(before) }));
     }
 
     // ---- 付け直す前から作業中の投稿があれば、それは追って終わらせる（「…」のまま残さない）。新しい投稿は作らない

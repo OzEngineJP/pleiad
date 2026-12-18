@@ -194,7 +194,8 @@ function createRemoteWindows(deps) {
     });
     win.removeMenu();
     trust.register(win, { kind: 'remote', origin, hostId });
-    const entry = { win, name, origin, state: proxy.status?.state, closing: false,
+    // proxy: この窓のプロキシ（隔離のポート isolatedPort を、プレビューの窓へ開ける行き先の検査に使う。desktop/preview-windows.cjs）
+    const entry = { win, name, origin, proxy, state: proxy.status?.state, closing: false,
       notify: createDesktopNotifications({ Notification, getWindow: () => win, icon }), via,
       front: watchWindowFront(win, { foreground }) };
     windows.set(hostId, entry);
@@ -207,6 +208,7 @@ function createRemoteWindows(deps) {
       reload: async () => {
         const px = await (await hosts.device()).proxy(hostId);
         if (!px?.url || win.isDestroyed?.() || !windows.has(hostId)) return;
+        entry.proxy = px;
         const nextOrigin = originOf(px.url);
         if (nextOrigin) {
           entry.origin = nextOrigin;

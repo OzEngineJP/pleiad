@@ -88,7 +88,7 @@ const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0,
 const MISSED_KEYS = ['event', 'ringId', 'callId', 'room', 'from', 'anchorId', 'recipientUid'];
 const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle', 'answeredBy',
   ...MISSED_KEYS,
-  'askedIn', 'answeredIn', 'placeKind', 'problem', 'routineId', 'runId'];
+  'askedIn', 'answeredIn', 'placeKind', 'problem', 'routineId', 'runId', 'login'];
 /** 待ちの場所の種類（placeKind）。会話・bot の DM・チャンネルのスレッド・チャンネルの投稿一覧・設定の面 */
 export const WAIT_PLACE_KINDS = Object.freeze(['chat', 'dm', 'thread', 'channel', 'settings']);
 /** 決着の言葉（行の outcome）→ 待ちの決着（waitInfo の outcome） */
@@ -149,6 +149,8 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     ...(r.data.todo ? { todo: { id: r.data.todo, ...(r.data.todoScope ? { scope: r.data.todoScope } : {}) } } : {}), ...(r.data.todoTitle ? { todoTitle: r.data.todoTitle } : {}),
     ...(r.kind === 'wait' ? { wait: waitInfo(r) } : {}),
     ...(r.kind === 'report' ? { problem: REPORT_CATEGORIES.includes(r.data.problem) ? r.data.problem : 'other', ...(r.data.routineId ? { routineId: r.data.routineId } : {}), ...(r.data.runId ? { runId: r.data.runId } : {}) } : {}),
+    // 接続先のログイン切れの行（kind 'failed'）。1 接続先 1 行に、止まった返事の数・切り替えた先・ログインし直したかをまとめる
+    ...(r.kind === 'failed' && r.data.login ? { login: r.data.login } : {}),
   });
 
   const keptData = (data) => {
@@ -165,6 +167,14 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     for (const key of UID_KEYS) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
     for (const key of ['routineId', 'runId']) if (kept[key] !== undefined && !(typeof kept[key] === 'string' && kept[key].length <= 128)) delete kept[key];
     if (kept.problem !== undefined && !REPORT_CATEGORIES.includes(kept.problem)) delete kept.problem;
+    if (kept.login !== undefined) {
+      const l = kept.login;
+      if (!l || typeof l !== 'object' || typeof l.backend !== 'string' || !l.backend) delete kept.login;
+      else kept.login = { backend: clip(l.backend, 40), account: clip(typeof l.account === 'string' ? l.account : '', 200), name: clip(typeof l.name === 'string' ? l.name : '', 120),
+        ...(Number.isFinite(l.stopped) && l.stopped > 0 ? { stopped: Math.trunc(l.stopped) } : {}),
+        ...(typeof l.switchedTo === 'string' && l.switchedTo ? { switchedTo: clip(l.switchedTo, 120) } : {}),
+        ...(l.reloggedIn === true ? { reloggedIn: true } : {}), ...(Number.isFinite(l.at) ? { at: l.at } : {}) };
+    }
     return kept;
   };
 
@@ -236,6 +246,10 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     },
     /** id の行（内部の形）。無ければ null */
     row(id) { return typeof id === 'string' && id ? open().get(id) : null; },
+    /** dedupeKey の行（内部の形）。無ければ null */
+    rowByKey(dedupeKey) { return typeof dedupeKey === 'string' && dedupeKey ? open().byDedupeKey(dedupeKey) : null; },
+    /** dedupeKey が prefix で始まる行（内部の形。古い順） */
+    rowsByKeyPrefix(prefix) { return typeof prefix === 'string' && prefix ? open().byKeyPrefix(prefix) : []; },
 
     markRead({ ids = null, all = false, recipientUid = null } = {}) {
       const t = now();

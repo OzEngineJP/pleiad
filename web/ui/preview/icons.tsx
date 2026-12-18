@@ -19,6 +19,8 @@ const ICONS: Record<string, ReactNode> = {
   // メニューの「…」はどこでも縦の 3 点（web/icons.mjs の MORE_PATH。tests/unit/more-icon.mjs が見る）
   more: <path d={MORE_PATH} />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
+  /** 消す（発言・bot を消すのと同じ形。web/icons.mjs の trashIcon） */
+  trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" />,
   check: <path d="m5 12 4 4L19 6" />,
   pin: <path d="M9 4h6l-1 5 3.5 3.5V14h-11v-1.5L10 9zM12 14v6" />,
   'pin-on': <><path className="solid" d="M9 4h6l-1 5 3.5 3.5V14h-11v-1.5L10 9z" /><path d="M12 14v6" /></>,

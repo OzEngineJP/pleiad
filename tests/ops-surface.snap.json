@@ -661,21 +661,6 @@
       "input": "275d9da77d30"
     },
     {
-      "id": "bots.wake",
-      "risk": "human-only",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "60c4ee0a393f"
-    },
-    {
       "id": "brain.beat",
       "risk": "write",
       "riskOf": true,
@@ -1819,6 +1804,21 @@
       "input": "873b7aa6d019"
     },
     {
+      "id": "channels.retry",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "6465d3484b1c"
+    },
+    {
       "id": "channels.schedulePost",
       "risk": "guarded",
       "riskOf": false,
@@ -1973,7 +1973,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "cb8602741d91"
+      "input": "dc0521c26dcb"
     },
     {
       "id": "channels.update",

@@ -38,8 +38,9 @@ export type PreviewHost = {
     parseTable?: typeof parseTable;
     translate?: SideToolsTranslation;
   };
-  /** HTML の中身（読み手ごとに作り方が違う: 右パネルのページは html-key の iframe） */
-  html?: (props: { onReady: (error?: unknown) => void; onBar: (bar: ReactNode) => void }) => ReactNode;
+  /** HTML の中身（読み手ごとに作り方が違う: 右パネルのページは html-key の iframe）。picture は送る PNG の下地を作るのに使う */
+  html?: (props: { onReady: (error?: unknown) => void; onBar: (bar: ReactNode) => void;
+    picture: { current?: (page: number, crop?: Box) => Promise<Picture | undefined> } }) => ReactNode;
   readPdf?: (bytes: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<PDFDocumentProxy | undefined>;
   /** Mermaid の図にする（描けない読み手は渡さない: ソースへ戻る） */
   mermaid?: (source: string) => Promise<MermaidResult>;
@@ -71,7 +72,7 @@ export type BodyProps = {
   onNote: (note: string) => void;
   onBar: (bar: ReactNode) => void;
   onPdf: (info: PdfInfo) => void;
-  picture: { current?: (page: number) => Promise<Picture | undefined> };
+  picture: { current?: (page: number, crop?: Box) => Promise<Picture | undefined> };
   /** 拡大しない層（動画の操作の帯の置き場）。面の中・doc の外 */
   over: HTMLElement | null;
   media: { current?: Media };
@@ -105,7 +106,7 @@ export function Body(props: BodyProps) {
   const { file, view } = props;
   if (file.kind === 'video') return <VideoBody {...props} />;
   if (view !== 'source' && (file.kind === 'image' || file.kind === 'svg')) return <ImageBody {...props} />;
-  if (view !== 'source' && file.kind === 'html') return <>{props.host.html?.({ onReady:props.onReady, onBar:props.onBar })}</>;
+  if (view !== 'source' && file.kind === 'html') return <>{props.host.html?.({ onReady:props.onReady, onBar:props.onBar, picture:props.picture })}</>;
   if (view !== 'source' && file.kind === 'pdf') return <PdfBody {...props} />;
   // 読めない・描けないときは、ソースの表示へ戻す
   const source = <TextBody {...props} view="source" />;

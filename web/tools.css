@@ -286,6 +286,8 @@
 .tn-verb{flex:none;min-width:3.4em;display:inline-flex;align-items:center;font-size:var(--fs-xs)}
 .m.sys.task-notice .support-host{display:inline-flex;flex:none;align-self:center}
 .tn-title{flex:0 1 auto;min-width:0;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* ログイン切れで失敗した委譲の結果の行に添える札（· ログイン切れ） */
+.tn-note{flex:none;color:var(--ink-weak);font-size:var(--fs-xs);white-space:nowrap}
 .tn-res{flex:none;margin-left:auto;display:inline-flex;align-items:center;gap:6px;align-self:center;font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
 .tn-res .t{margin-left:0}
 .m.sys.task-notice .sys-fold[open]>summary .tc-chev,.m.sys.task-notice .sys-fold>summary:hover .tc-chev,.m.sys.task-notice .sys-fold>summary:focus-visible .tc-chev{opacity:1}

@@ -858,6 +858,8 @@ export function notificationTable(db) {
     },
     get(id) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE id = ?`).get(id); return r ? notificationRow(r) : null; },
     byDedupeKey(key) { const r = prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE dedupe_key = ?`).get(key); return r ? notificationRow(r) : null; },
+    /** dedupe_key が prefix で始まる行（古い順）。接続先のログイン切れの行を探すのに使う */
+    byKeyPrefix(prefix) { return prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE substr(dedupe_key, 1, length(?)) = ? ORDER BY seq`).all(prefix, prefix).map(notificationRow); },
     /** { total, unread, waiting }。waiting は既読かどうかに関係なく、まだ決着していないあなた待ち */
     counts(recipientUid = null) {
       const to = recipientClause(recipientUid);

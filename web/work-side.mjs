@@ -372,7 +372,8 @@ export function createClientWorkSupport(dependencies) {
     if (item.group === 'command') return item.kindLabel;
     if (item.waiting) return dependencies.TASK_STATUS.waiting;
     const failed = item.source === 'task' ? item.taskStatus === 'failed' : item.status === 'failed';
-    return failed ? t('timeline.result.failed') : '';
+    // ログイン切れで失敗した委譲の子は「✕ ログイン切れ」（形と色は「✕ 失敗」と同じ）
+    return failed ? (item.loginExpired ? t('timeline.result.loginExpired') : t('timeline.result.failed')) : '';
   }
 
   /** 経過の形は 1 つ。`m:ss`、1 時間以上は `h:mm:ss`（会話の中のカード・一覧・詳細で同じ。web/tool-bundle.mjs の clock） */

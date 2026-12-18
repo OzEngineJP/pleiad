@@ -6,7 +6,7 @@ import { fetchPresentBody, isLazy, needsPress, pressReason, presentBodyUrl, pres
 import { fmt } from '../../i18n.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, withCsp } from '../../render.mjs';
 import { commentIcon, copyIcon, downloadIcon, expandIcon, fileIcon, imageIcon, moreIcon, openInBrowserIcon, panelIcon, tableIcon, visualizeIcon } from '../../icons.mjs';
-import { isolatedVisualizationUrl, openVisualizationTab, visualizationBundleNotice, visualizationOsAllowed } from '../../visualize-frame.mjs';
+import { isolatedVisualizationUrl, visualizationBundleNotice, visualizationOsAllowed } from '../../visualize-frame.mjs';
 import { Button } from '../components/Button';
 import { VisualizationFrame } from '../side-tools/VisualizationFrame';
 import { t } from './history-text';
@@ -166,19 +166,13 @@ function HoverTools({ event, open, comment, panel, menu }: { event: PresentEvent
   </span>;
 }
 
-function VisualizationTools({ event, panel, label, copy, comment }: { event: PresentEvent; panel: () => void; label: string; copy: () => void; comment?: (button: HTMLButtonElement) => void }) {
+function VisualizationTools({ event, open, panel, label, copy, comment }: { event: PresentEvent; open: (button: HTMLButtonElement) => void; panel: () => void; label: string; copy: () => void; comment?: (button: HTMLButtonElement) => void }) {
   const { bundle, path = '', caption = '' } = event;
   const contentUrl = contentUrlOf(event);
   const withContent = (use: (content: string) => void) => contentUrl
     ? fetchPresentBody(contentUrl, mediaScope(event)).then(use).catch(() => {}) : use(event.content ?? '');
   const emit = (button: HTMLButtonElement, name: string, detail: object) => {
     button.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));
-  };
-  const showInBrowser = (button: HTMLButtonElement) => {
-    void withContent(content => emit(button, 'pleiad-visualize-browser', { content, title: caption, bundle, path }));
-  };
-  const open = (button: HTMLButtonElement) => {
-    if (!openVisualizationTab(bundle, button, caption, path)) showInBrowser(button);
   };
   return <span className="present-hover-tools visualize-tools" role="group" aria-label={t('filePreview.visual.actions')} onClick={click => click.stopPropagation()}>
     <span className="visualize-title">{label} · {caption}</span>
@@ -284,7 +278,8 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const linkRef = useRef<HTMLAnchorElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  // コメントの入口（💬）は、メインの会話（#log）の返事に出ている提示だけ（子の会話・スレッドのプレビューにはコメントの束が無い）。
+  // コメントの入口（💬）は、メインの会話（#log）の返事に出ている提示だけ（カードのボタンの並びは変えない）。
+  // 子の会話・スレッドでは、開いた先のプレビュー（モーダル・右パネル・窓）のコメントの道具が、その会話の束へ入れる。
   // カードは会話の面へ差し込まれる前に作られるので、差し込まれた後（次の描画）にも確かめる
   const [inReply, setInReply] = useState(false);
   useLayoutEffect(() => {
@@ -306,6 +301,23 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
     else show(event.content ?? '');
   }, [chatWhat, file, event, contentUrl, loadContent]);
   const openComment = useCallback((button: HTMLElement) => askChatPreview(button, 'comment'), [askChatPreview]);
+  /**
+   * 可視化の「ページで開く」。PC 版は、ほかの種類の提示と同じピンの無いプレビューの窓で元の HTML を開く（受け手は web/file-preview.mjs）。
+   * 窓を開けない環境（ブラウザー版・リモート・スマホ）・元のパスの記録が無い・窓が断った（元のファイルが消えた など）ときは、
+   * 記録した版を同じプレビューのモーダル（スマホは全画面）で開く
+   */
+  const openVisual = useCallback((button: HTMLElement) => {
+    const modal = () => askChatPreview(button.isConnected ? button : card);
+    if (event.path && !mobilePreview()) {
+      const detail: { path: string; handled?: Promise<boolean> } = { path: event.path };
+      button.dispatchEvent(new CustomEvent('pleiad-present-window', { bubbles: true, detail }));
+      if (detail.handled) {
+        void detail.handled.then(opened => { if (!opened) modal(); });
+        return;
+      }
+    }
+    modal();
+  }, [card, event.path, askChatPreview]);
   // コメントの束から開き直すとき、💬 を探して押す代わりにここから頼む（web/chat-ref.mjs）。画像は画像そのものを指すので、カードには置かない
   useEffect(() => (chatWhat && chatWhat !== 'image' ? setCommentEntry(card, () => openComment(card)) : undefined), [card, chatWhat, openComment]);
 
@@ -380,7 +392,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const title = file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1) ?? label;
   const copy = () => void copyPresentValue(event);
   return <>
-    {visualization && <VisualizationTools event={event} panel={() => linkRef.current?.click()} label={label} copy={copy} comment={inReply && chatWhat ? openComment : undefined} />}
+    {visualization && <VisualizationTools event={event} open={openVisual} panel={() => linkRef.current?.click()} label={label} copy={copy} comment={inReply && chatWhat ? openComment : undefined} />}
     {openable && <HoverTools event={event} open={() => openPresent(false)} comment={inReply && chatWhat ? openComment : undefined} panel={() => linkRef.current?.click()} menu={() => moreRef.current?.click()} />}
     <div ref={body} className="present-body" style={kind === 'html' ? { '--html-height': height + 'px' } as React.CSSProperties : undefined}
       role={openable ? 'button' : undefined} tabIndex={openable ? 0 : undefined} aria-label={openable ? t('timeline.present.openNamed', { name: title }) : undefined}
@@ -415,7 +427,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
       </span>}
     </figcaption>}
     {event.path && (kind !== 'visualization' || file?.tooLarge) && <PresentPath path={event.path} linkRef={linkRef} moreRef={moreRef} />}
-    {event.path && kind === 'visualization' && !file?.tooLarge && <div className="present-path present-path-actions"><a ref={linkRef} className="md-link file-link code-link present-panel-link" href={safeUrl(event.path) ?? ''} data-file-path={event.path} hidden>{event.path}</a></div>}
+    {event.path && kind === 'visualization' && !file?.tooLarge && <div className="present-path present-path-actions"><a ref={linkRef} className="md-link file-link code-link present-panel-link" href={safeUrl(event.path) ?? ''} data-file-path={event.path} data-panel-open="1" hidden>{event.path}</a></div>}
     <PresentPreview state={preview} onClose={() => setPreview(null)} />
   </>;
 
