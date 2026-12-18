@@ -17,9 +17,11 @@ const rowMarkOf = (row) => threadMarkState(row, {}, { remote: true });
  * @param {{ id: string, name: string, icon?: string }[]} o.statuses チャンネルの状態（状態なし・アーカイブを除く）
  * @param {string|null} [o.channelCwd] チャンネルの作業場所（カードには、これと違うときだけ作業場所を出す）
  * @param {(row: object) => object} [o.markOf] 行の印の状態（rowMarkState の形）。呼ぶ側は走っている会話の集合を見て渡す
- * @returns {{ id: string, name: string, icon?: string, kind: 'none'|'status'|'archive', cards: object[], mark: object|null }[]}
+ * @param {Record<string, number>} [o.totals] 状態ごとの本当の件数（channels.threads の statusTotals）。無ければ読めた枚数
+ * @param {Record<string, { hasMore?: boolean, page?: number }>} [o.paging] 状態ごとの続きの有無と読み込みの版
+ * @returns {{ id: string, name: string, icon?: string, kind: 'none'|'status'|'archive', cards: object[], mark: object|null, total: number, hasMore: boolean, page: number }[]}
  */
-export function boardGroups({ rows, statuses, channelCwd = null, markOf = rowMarkOf }) {
+export function boardGroups({ rows, statuses, channelCwd = null, markOf = rowMarkOf, totals = null, paging = {} }) {
   const groups = [
     { id: '', name: '', kind: 'none', cards: [] },
     ...statuses.map((s) => ({ id: s.id, name: s.name, ...(s.icon ? { icon: s.icon } : {}), kind: 'status', cards: [] })),
@@ -42,6 +44,9 @@ export function boardGroups({ rows, statuses, channelCwd = null, markOf = rowMar
     g.cards.sort((a, b) => b.at - a.at);
     // アーカイブの印は数えない（終わったものの未読で目を引かない）
     g.mark = g.kind === 'archive' ? null : combineMarkStates(g.cards, (c) => c.mark);
+    g.total = totals ? totals[g.id] ?? 0 : g.cards.length;
+    g.hasMore = Boolean(paging?.[g.id]?.hasMore);
+    g.page = paging?.[g.id]?.page ?? 0;
   }
   return groups;
 }
