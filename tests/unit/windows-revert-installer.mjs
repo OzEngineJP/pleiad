@@ -32,8 +32,8 @@ export default async function (t) {
     const revert = nsh.split(/!macro customInstall\r?\n/)[0];
     const product = revert.replace(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG\r?\n[\s\S]*?^[ \t]*!else\r?\n([\s\S]*?)^[ \t]*!endif\r?\n/gm, '$1');
     const boxes = product.split(/\r?\n/).filter(l => /^\s*MessageBox\b/.test(l));
-    t.ok('製品のビルドでは MessageBox は 4 つ: 移行の失敗の 3 つに /SD を付けず、exe 不明の中止にも /SD を付けない（移行の失敗の窓は試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
-      boxes.length === 4 && boxes.every(l => !/\/SD\b/.test(l)) && /Could not install \$/.test(boxes[0]) && /Could not remove the previous Pleiad/.test(boxes[1]) && /\$\(uninstallFailed\)/.test(boxes[2]) && /Could not remove the renamed Pleiad/.test(boxes[3])
+    t.ok('製品のビルドでは MessageBox は 4 つ: 移行の失敗の 3 つに /SD を付けず、exe 不明の中止にも /SD を付けない（失敗の窓は試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
+      boxes.length === 4 && boxes.every(l => !/\/SD\b/.test(l)) && boxes[0].includes('${PLEIAD_MISSING_EXE_MESSAGE}') && /Could not remove the previous Pleiad/.test(boxes[1]) && /\$\(uninstallFailed\)/.test(boxes[2]) && /Could not remove the renamed Pleiad/.test(boxes[3])
       && (revert.match(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG/gm) ?? []).length === 4
       && !/^\s*!define\s+PLEIAD_TEST_(SILENT_DIALOG|DROP_APP_EXECUTABLE|DROP_APP_EXECUTABLE_AFTER_RETRY)\b/m.test(nsh));
   }
