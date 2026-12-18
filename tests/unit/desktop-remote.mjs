@@ -522,10 +522,13 @@ export default async function (t) {
         }
         t.ok('Web だけを外部に送る', outside.join() === 'https://example.org/');
 
-        const ask = (permission, mediaTypes, contents = win.webContents) => new Promise(resolve => handler(contents, permission, resolve, {
-          isMainFrame: true, requestingUrl: win.webContents.mainFrame.url, mediaTypes,
+        const ask = (permission, mediaTypes, contents = win.webContents, requestingUrl = win.webContents.mainFrame.url) => new Promise(resolve => handler(contents, permission, resolve, {
+          isMainFrame: true, requestingUrl, mediaTypes,
         }));
-        t.ok('クリップボードは本人の窓だけ', await ask('clipboard-sanitized-write') && !(await ask('clipboard-sanitized-write', [], h.localWin.webContents)));
+        t.ok('クリップボードは同じホストの origin の窓の view にも通す', await ask('clipboard-sanitized-write') && await ask('clipboard-sanitized-write', [], h.localWin.webContents));
+        t.ok('クリップボードは別の origin・メインフレーム以外には通さない', !(await ask('clipboard-sanitized-write', [], win.webContents, 'https://example.org/'))
+          && !(await new Promise(resolve => handler(win.webContents, 'clipboard-sanitized-write', resolve, { isMainFrame: false, requestingUrl: win.webContents.mainFrame.url, mediaTypes: [] }))));
+        t.ok('マイクは本人の窓だけ（プレビューの view には通さない）', await ask('media', ['audio']) && !(await ask('media', ['audio'], h.localWin.webContents)));
         t.ok('リモートの窓: 本体の画面のマイクは許す', opened?.ok === true && typeof handler === 'function' && await ask('media', ['audio']) === true, JSON.stringify(opened));
         t.ok('リモートの窓: カメラは許さない（カメラだけでも、マイクと一緒でも）', await ask('media', ['video']) === false && await ask('media', ['audio', 'video']) === false);
         t.ok('リモートの窓: 画面の取り込み（media で種類が空）は許さない', await ask('media', []) === false);
