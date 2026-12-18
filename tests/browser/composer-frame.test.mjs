@@ -1,4 +1,6 @@
 import { startRig, makeRoot, delegateChild, openPage, openChildModal } from '../lib/child-modal-rig.mjs';
+import { writeSessions } from '../lib/data-store.mjs';
+import { remoteOwnerId } from '../../core/remote/agent-protocol.mjs';
 import { MENU_PATH, MORE_PATH, WAND_PATH } from '../../web/icons.mjs';
 import { beforeAll, beforeEach, afterAll, test, expect } from 'vitest';
 import fs from 'node:fs';
@@ -508,6 +510,71 @@ test('狭い画面で下書きの保存に失敗すると操作行の上に理�
   await page.keyboard.press('Control+a');
   await page.keyboard.press('Backspace');
 }, 20000);
+
+test('リモートの委譲の子の依頼元行は頭の列に収まり、右のボタンと重ならない', async () => {
+  const sessionId = 'remote-child-layout';
+  const longTitle = 'リモートの委譲の子を開いたときの依頼元の会話の題がとても長い場合の確認用の文章'.repeat(4);
+  const remoteRig = await startRig({
+    tag: 'remote-origin-layout',
+    seed: dataDir => writeSessions(dataDir, {
+      [sessionId]: {
+        backend: 'fake', cwd: process.cwd(), title: 'リモートの委譲の子', mode: 'default',
+        createdAt: new Date().toISOString(), lastModified: Date.now(),
+        delegation: {
+          parentSessionId: remoteOwnerId('fixture-device', 'fixture-parent'), taskId: 'pleiad-task-fixture',
+          remote: { deviceId: 'fixture-device', deviceName: 'REMOTE-TEST-PC', sessionId: 'fixture-parent', title: longTitle, mode: { autonomy: 'ask' }, childHosts: null },
+        },
+      },
+    }),
+  });
+  try {
+    const { page } = remoteRig;
+    page.setDefaultTimeout(8000);
+    await remoteRig.client.runTurn({ sessionId, prompt: 'echo:子の会話の本文' });
+    await openPage({ ...remoteRig, url: remoteRig.url + '#pleiad/chats/' + sessionId });
+    await page.waitForSelector('.m.user');
+    await page.waitForSelector('#remoteOriginLine', { state: 'visible' });
+    const panelOpen = () => page.evaluate(() => (document.querySelector('#filePreview')?.offsetWidth ?? 0) > 0);
+    const setPanel = async wanted => {
+      if (await panelOpen() === wanted) return;
+      await page.locator('#browserEntry').evaluate(node => node.click());
+      await page.waitForFunction(w => (document.querySelector('#filePreview')?.offsetWidth ?? 0) > 0 === w, wanted);
+    };
+    const layout = () => page.evaluate(() => {
+      const rect = selector => document.querySelector(selector)?.getBoundingClientRect() ?? null;
+      const cross = (a, b) => Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+      const line = rect('#remoteOriginLine');
+      const col = rect('.title-col');
+      const el = document.querySelector('#remoteOriginLine');
+      return {
+        inside: Boolean(line && col && line.left >= col.left - .5 && line.right <= col.right + .5),
+        overlaps: ['#todoEntry', '#tocEntry', '#browserEntry', '#sessionMore']
+          .filter(id => (document.querySelector(id)?.offsetWidth ?? 0) > 0 && cross(line, rect(id))),
+        titleWidth: rect('.title-field')?.width ?? 0,
+        ellipsis: Boolean(el && el.scrollWidth > el.clientWidth),
+        fullTitle: Boolean(el && el.title && el.title === el.textContent),
+      };
+    });
+    for (const width of [1280, 900]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const open of [false, true]) {
+        await setPanel(open);
+        await page.waitForTimeout(150);
+        const got = await layout();
+        expect(got.inside, `${width}px panel=${open}: line is inside the title column`).toBe(true);
+        expect(got.overlaps, `${width}px panel=${open}: no overlap with header buttons`).toEqual([]);
+        expect(got.titleWidth, `${width}px panel=${open}: conversation title keeps width`).toBeGreaterThan(0);
+        expect(got.ellipsis, `${width}px panel=${open}: long origin is ellipsized`).toBe(true);
+        expect(got.fullTitle, `${width}px panel=${open}: full origin is in the title attribute`).toBe(true);
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 780 });
+    await page.waitForTimeout(150);
+    const mobile = await layout();
+    expect(mobile.inside).toBe(true);
+    expect(mobile.overlaps).toEqual([]);
+  } finally { await remoteRig.close(); }
+}, 60000);
 
 test('リモートのモバイル画面はホスト名を幅に応じて帯と題の下に切り替える', async () => {
   const page = await rig.browser.newPage({ hasTouch: true });
