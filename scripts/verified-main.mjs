@@ -46,6 +46,8 @@ const POSITIVE_INT_RE = /^[1-9]\d{0,15}$/;
 const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 const MAX_JOB_LOOKUPS = 20;
 const BOT_LOGIN = 'github-actions[bot]';
+/** evaluation-release.yml の run-name（Evaluation release <dispatch の入力の sha>）。出した版はここから読む */
+const RELEASE_TITLE_RE = /^Evaluation release ([0-9a-f]{40})$/;
 
 export class UsageError extends Error {}
 
@@ -146,8 +148,17 @@ export async function lastAutoRelease({ api, repo }) {
 }
 
 /**
+ * 先行版の run が実際に出した版（dispatch の入力の sha）。run の head_sha は dispatch した時の main の先端で、出した版とは違うことがある
+ * （ゲートが版を決めてから dispatch するまでに main が進む）ので、run-name が display_title に載せた sha から読む。読めなければ null。
+ */
+export function releasedShaOf(run) {
+  return RELEASE_TITLE_RE.exec(String(run?.display_title ?? ''))?.[1] ?? null;
+}
+
+/**
  * 自動の先行版を今起こすか。
  * 緑の版が無ければ起こさない。同じ版（またはその後に main へ入った版）で既に自動の先行版を起こしていれば起こさない（同じ版で繰り返さない）。
+ * 「起こした版」は前の run が実際に出した版（releasedShaOf）。読めない run（run-name を付ける前のもの）は、同じ版・後の版の判定をせず、走っている・間隔の判定だけにする。
  * 自動の先行版が走っていれば起こさない（afterRunId の run は終わるところなので除く。終わるときにゲートを起こし直す）。
  * 前の自動の先行版から間隔が経っていなければ waitMs に残り時間を返す（decideWithWait が上限内なら待って再判定する）。
  */
@@ -159,11 +170,12 @@ export async function decideRelease({ api, repo, now = Date.now(), intervalMinut
     const created = Date.parse(last.created_at ?? '') || 0;
     const finishing = afterRunId != null && last.id === afterRunId
       && (afterRunAttempt == null || last.run_attempt === afterRunAttempt);
-    if (last.head_sha === latest) return { start: false, sha: latest, waitMs: 0, reason: `${latest.slice(0, 8)} は run ${last.id} で既に自動の先行版を起こしている` };
-    if (SHA_RE.test(last.head_sha ?? '')) {
+    const released = releasedShaOf(last);
+    if (released === latest) return { start: false, sha: latest, waitMs: 0, reason: `${latest.slice(0, 8)} は run ${last.id} で既に自動の先行版を起こしている` };
+    if (released) {
       let afterLatest = false;
-      try { afterLatest = await isAncestorOf({ api, repo, sha: latest, mainSha: last.head_sha }); } catch { afterLatest = false; }
-      if (afterLatest) return { start: false, sha: latest, waitMs: 0, reason: `run ${last.id} は ${latest.slice(0, 8)} が main に入った後に起こしている` };
+      try { afterLatest = await isAncestorOf({ api, repo, sha: latest, mainSha: released }); } catch { afterLatest = false; }
+      if (afterLatest) return { start: false, sha: latest, waitMs: 0, reason: `run ${last.id} は ${latest.slice(0, 8)} が main に入った後の版（${released.slice(0, 8)}）を起こしている` };
     }
     if (ACTIVE.has(last.status) && !finishing) return { start: false, sha: latest, waitMs: 0, reason: `自動の先行版の run ${last.id} が走っている（${last.status}）` };
     const next = created + intervalMinutes * 60_000;

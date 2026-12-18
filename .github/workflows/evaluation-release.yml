@@ -1,4 +1,8 @@
 name: Evaluation release
+# 実行の名前に、起こした対象（手動のタグ・自動の dispatch の sha・タグの push の名前）を載せる。
+# Evaluation release gate の判定（scripts/verified-main.mjs の releasedShaOf）が、前の自動の先行版が実際に出した版をここから読む
+# （run の head_sha は dispatch した時の main の先端で、出した版と違うことがあるため）。形は「Evaluation release <40 桁の sha>」。変えるときは判定の読み方と一緒に。
+run-name: Evaluation release ${{ inputs.tag || inputs.sha || github.ref_name }}
 on:
   push:
     # 正式版のタグだけで起動する。先行版は手動で起動し、publish が App のトークンでタグを作るので、
