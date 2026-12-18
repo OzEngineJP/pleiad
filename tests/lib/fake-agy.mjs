@@ -112,7 +112,10 @@ if (flag('--print') === '/usage') {
     process.stderr.write("Error: authentication required. Run agy to sign in." + NL);
     process.exit(1);
   }
-  if (process.env.FAKE_AGY_USAGE_DELAY_MS) await new Promise(r => setTimeout(r, Number(process.env.FAKE_AGY_USAGE_DELAY_MS)));
+  // FAKE_AGY_USAGE_LOG: /usage が呼ばれるたびに 1 行足す（呼ばれた回数を試験が数える）。
+  // FAKE_AGY_USAGE_GATE: このファイルが現れるまで返事を止める（実時間でなく、試験が開けたときに進む。消せばまた閉じる）
+  if (process.env.FAKE_AGY_USAGE_LOG) { try { fs.appendFileSync(process.env.FAKE_AGY_USAGE_LOG, 'usage' + NL); } catch {} }
+  if (process.env.FAKE_AGY_USAGE_GATE) while (!fs.existsSync(process.env.FAKE_AGY_USAGE_GATE)) await new Promise(r => setTimeout(r, 20));
   console.log(JSON.stringify({ status: 'SUCCESS', num_turns: 0, command: { name: 'usage', data: { groups: [
     { name: 'Gemini Models', buckets: [
       { window: 'weekly', remaining_fraction: tokenFile ? tokenRemaining() : .9, reset_time: '2030-09-23T06:31:30Z' },
@@ -518,7 +521,7 @@ async function runAcp() {
     // 本物の usage の中身は入力・出力・思考・キャッシュ読み。ACP の側の形は測っていないので、身代わりの置き場として _meta に置く
     _meta: { antigravity: { usage: { input_tokens: 11 * n, output_tokens: 7 * n, thinking_tokens: 3 * n, cache_read_tokens: 2 * n, total_tokens: 21 * n } } },
   });
-  // session/new・load・resume の返事の後に、コマンドの一覧と usage を通知する（usage は FAKE_AGY_USAGE_DELAY_MS だけ遅れる）
+  // session/new・load・resume の返事の後に、コマンドの一覧と usage を通知する
   // FAKE_AGY_ANNOUNCE_FIRST=1 は、返事より先にコマンドの一覧を通知する（/compact は返事の直後に一覧を見るので、返事の後の通知だと間に合わないことがある）
   const announce = (session, ctx) => {
     const send = () => {
@@ -526,7 +529,7 @@ async function runAcp() {
       update(id, { sessionUpdate: "available_commands_update", availableCommands: [
         { name: "usage", description: "Show usage" }, { name: "compact", description: "Compact the conversation" },
       ] });
-      setTimeout(() => { if (!session.closed) usage(id, usageTurns(id)); }, Number(process.env.FAKE_AGY_USAGE_DELAY_MS ?? 0));
+      setTimeout(() => { if (!session.closed) usage(id, usageTurns(id)); }, 0);
     };
     if (process.env.FAKE_AGY_ANNOUNCE_FIRST === "1") send(); else ctx.afterFlush.push(send);
   };
