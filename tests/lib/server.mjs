@@ -102,7 +102,7 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       // main がサーバーを起こすときにだけ渡す変数（PLEIAD_HANDOVER・SERVER_LOG・RUNTIME_KEY など。core/boot-env.mjs）と、Pleiad が会話のシェルへ渡す
       // PLEIAD_CLI_*・PLEIAD_CONTROL_* などは、実行元から継がない（tests/lib/inherited-env.mjs の serverBaseEnv）。test-env を読まずに startServer を使う入口
       // （tests/browser/*）でも、インストール版の実行場所・server.log・Ply.exe へ向かない。確かめるテストは env で渡す
-      ...Object.fromEntries(Object.entries(serverBaseEnv(process.env)).filter(([key]) => !key.toUpperCase().startsWith('DEVIN_') && !key.toUpperCase().startsWith('GROK_') && !key.toUpperCase().startsWith('XAI_') && key.toUpperCase() !== 'WINDSURF_API_KEY')),
+      ...Object.fromEntries(Object.entries(serverBaseEnv(process.env)).filter(([key]) => !key.toUpperCase().startsWith('DEVIN_') && !key.toUpperCase().startsWith('GROK_') && !key.toUpperCase().startsWith('XAI_') && !key.toUpperCase().startsWith('COPILOT_') && !['WINDSURF_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN'].includes(key.toUpperCase()))),
       // test-env を読まないブラウザー試験でも、予算の行で履歴の位置や偽の CLI の台本が変わらないようにする。
       // 予算を確かめる試験は下の ...env で空文字を渡す。
       PLEIAD_TEST_NO_BUDGET_NOTE: process.env.PLEIAD_TEST_NO_BUDGET_NOTE ?? '1',
@@ -111,6 +111,8 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       PLEIAD_DEVIN_BIN: 'missing-pleiad-test-devin-cli',
       PLEIAD_GROK_BIN: 'missing-pleiad-test-grok-cli',
       GROK_HOME: path.join(testRoot, 'grok-home'),
+      PLEIAD_COPILOT_BIN: 'missing-pleiad-test-copilot-cli',
+      COPILOT_HOME: path.join(testRoot, 'copilot-home'),
       DEVIN_CONFIG_HOME: path.join(testRoot, 'devin-config'),
       DEVIN_SESSIONS_DIR: path.join(testRoot, 'devin-sessions'),
       PLEIAD_PORT: "0",
@@ -143,6 +145,7 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       PLEIAD_GROK_INTERNAL_HOME: path.join(testRoot, "pleiad-grok-internal"),
       PLEIAD_DEVIN_INTERNAL_HOME: path.join(testRoot, "pleiad-devin-internal"),
       PLEIAD_OPENCODE_INTERNAL_HOME: path.join(testRoot, "pleiad-opencode-internal"),
+      PLEIAD_COPILOT_INTERNAL_HOME: path.join(testRoot, "pleiad-copilot-internal"),
       // バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らし、外れたら [backend-contract] の行を出させる。
       // 下の stop() がその行を見つけたら落とす（どの試験のサーバーでも、契約に外れたイベントを見逃さない）
       PLEIAD_BACKEND_CONTRACT: "strict",

@@ -45,8 +45,9 @@ export class AcpClient {
    * routeNotification(method, params, opts, run): session/update 以外の通知。run(fn, what = 'notification') で呼ぶと、
    *   投げた・断った約束を `${label} ACP ${what} handler failed` の失敗にする
    * decorateError(reject, { error, method, params }): 断られた依頼のエラー（reject）に、構造化した安全な印だけを載せる（error は wire の error）
+   * clientCapabilities: initialize の clientCapabilities に重ねる項目（Copilot の interactive の印など）。fs・terminal の既定は残る
    */
-  constructor({ label = 'ACP', args = [], command, cwd, env, timeoutMs = 30_000, held = null, adopt = null,
+  constructor({ label = 'ACP', args = [], command, cwd, env, timeoutMs = 30_000, held = null, adopt = null, clientCapabilities = null,
     onUpdate = () => {}, onResponse = () => {}, onRequest = async () => { throw rpcError('Unsupported client request', -32601); },
     onGone = () => {}, onDrop = null, onOverflow = null, routeNotification = null, decorateError = null, vendorKinds = null,
     maxFrameBytes = 64 * 2 ** 20 } = {}) {
@@ -65,6 +66,7 @@ export class AcpClient {
     this.timeoutMs = timeoutMs;
     this.held = held;
     this.adopt = adopt;
+    this.clientCapabilities = clientCapabilities;
     this.adopted = Boolean(adopt);
     // 付け直し: 記録の再生で出てくる依頼のうち、まだ答えていないもの（保持役の控え）だけを聞き直す。聞いた依頼の id
     this.pendingRequests = new Set();
@@ -132,7 +134,7 @@ export class AcpClient {
     return this.call('initialize', {
       protocolVersion: 1,
       clientInfo: CLIENT_INFO,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.clientCapabilities ?? {}) },
     }, { timeoutMs: this.timeoutMs });
   }
 

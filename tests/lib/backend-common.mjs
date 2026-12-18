@@ -31,6 +31,7 @@ import { backend as antigravity } from '../../core/backends/antigravity.mjs';
 import { backend as opencode, stopOpencodeServer } from '../../core/backends/opencode.mjs';
 import { backend as devin } from '../../core/backends/devin.mjs';
 import { backend as grok } from '../../core/backends/grok.mjs';
+import { backend as copilot } from '../../core/backends/copilot.mjs';
 import { opencodeRelay } from '../../core/opencode-relay.mjs';
 import { agyHooksFile, grokHooksFile } from '../../core/hooks-plan.mjs';
 
@@ -63,6 +64,7 @@ export const RIGS = {
   opencode: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'opencode', PLEIAD_OPENCODE_BIN: node('fake-opencode.mjs'), FAKE_OPENCODE_STATE_DIR: await dir(scratch, 'oc-state') }, prompt: (text) => text, slow: 'slow', fail: 'fail', running: 'tool.start' }),
   devin: async () => ({ env: { PLEIAD_BACKENDS: 'devin', PLEIAD_DEVIN_BIN: node('fake-devin.mjs') }, prompt: (text) => text, slow: '[slow]', fail: '[fail]' }),
   grok: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'grok', PLEIAD_GROK_BIN: node('fake-grok.mjs'), GROK_HOME: await dir(scratch, 'grok-home') }, prompt: (text) => text, slow: '[slow]', fail: '[fail]' }),
+  copilot: async (scratch) => ({ env: { PLEIAD_BACKENDS: 'copilot', PLEIAD_COPILOT_BIN: node('fake-copilot.mjs'), COPILOT_HOME: await dir(scratch, 'copilot-home'), FAKE_COPILOT_STATE_DIR: await dir(scratch, 'copilot-state') }, prompt: (text) => text, slow: '[slow]', fail: '[fail]' }),
 };
 
 /** 各エージェントのラップ前のバックエンド（能力の印を読むだけ。ターンは始めない） */
@@ -198,6 +200,7 @@ export const EXTRA_PROBES = Object.freeze({
   codex: ['autoCompactWindow'],
   devin: ['nativeShellOff'],
   grok: ['compatEndpoints'],
+  copilot: ['nativeShellOff'],
   antigravity: ['shell', 'conversationIsolation', 'instructionsStayOutOfHistory'],
 });
 
@@ -602,6 +605,37 @@ async function probeGrok({ scratch, caps }) {
   };
 }
 
+/** Copilot: ACP の session/new の mcpServers・環境変数・サーバーのオプション・発言に足した指示に届いたか */
+async function probeCopilot({ scratch, caps }) {
+  const events = [];
+  const home = path.join(scratch, 'copilot-home');
+  await fs.mkdir(home, { recursive: true });
+  try {
+    await withEnv({ PLEIAD_COPILOT_BIN: node('fake-copilot.mjs'), COPILOT_HOME: home, FAKE_COPILOT_STATE_DIR: path.join(scratch, 'copilot-state') }, async () => {
+      await copilot.runTurn(deliveryArgs(caps, { cwd: scratch, mode: 'ask', prompt: '[env]', emit: (e) => events.push(e) }));
+    });
+  } finally { /* runTurn が ACP を閉じる */ }
+  const observed = jsonOf(textOf(events)) ?? {};
+  const prompt = String(observed.prompt ?? '');
+  const seen = { servers: observed.mcpServers ?? [], env: observed.seenEnv ?? [], excludedTools: observed.excludedTools ?? [], disabledMcpServers: observed.disabledMcpServers ?? [], prompt: prompt.slice(0, 300) };
+  return {
+    seen,
+    evidence: {
+      plyInstructions: has(prompt, MARK.instructions),
+      plyAgents: (observed.mcpServers ?? []).includes('pleiad_agents') && has(prompt, MARK.agents),
+      browser: (observed.mcpServers ?? []).includes('pleiad_browser') && (observed.seenEnv ?? []).includes('AGENT_BROWSER_CONFIG') && has(prompt, MARK.browserInstructions),
+      plyControl: (observed.mcpServers ?? []).includes('pleiad_control') && (observed.seenEnv ?? []).includes('PLEIAD_CONTROL_TOKEN') && has(prompt, instr('control')),
+      secrets: (observed.seenEnv ?? []).includes(MARK.secretName) && has(prompt, instr('secrets')),
+      visualize: has(prompt, MARK.visualize),
+      plyShell: shellDelivered(caps, (observed.mcpServers ?? []).includes('pleiad_shell'), prompt)
+        && (!deliveryRequired(caps?.nativeShellOff) || observed.nativeShellOff === true),
+      nativeShellOff: observed.nativeShellOff === true,
+      plyContext: (observed.mcpServers ?? []).includes('pleiad_context') && has(prompt, instr('context')),
+      computerUse: (observed.mcpServers ?? []).includes('pleiad_computer') && has(prompt, instr('computer')),
+    },
+  };
+}
+
 /** エージェント → 1 ターン流して、印ごとの証拠を返す関数（{ scratch, caps } を受ける） */
 export const DELIVERY_PROBES = Object.freeze({
   'pleiad-agent': async ({ scratch, caps }) => {
@@ -663,6 +697,7 @@ export const DELIVERY_PROBES = Object.freeze({
   opencode: probeOpenCode,
   devin: probeDevin,
   grok: probeGrok,
+  copilot: probeCopilot,
 });
 
 /** 証拠ごとの、どこに届くはずかの短い説明（落ちたときの文に出す） */

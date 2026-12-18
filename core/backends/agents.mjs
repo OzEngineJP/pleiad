@@ -50,6 +50,9 @@ const CLAUDE_INSTALL_COMMAND = (platform) => platform === 'win32'
 //   先頭の入れ方は macOS/Linux の「standalone installer」: curl -fsSL https://chatgpt.com/codex/install.sh | sh（本体は ~/.local/bin/codex）。
 //   npm・Homebrew は「also」の別の入れ方で、非推奨とは書かれていない。Windows のタブの 1 行はページの本文から読み取れなかったので、Windows では出さない（「インストール」の案内のページへ）。
 const CODEX_INSTALL_COMMAND = (platform) => platform === 'win32' ? null : 'curl -fsSL https://chatgpt.com/codex/install.sh | sh';
+// Copilot CLI: https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
+//   Windows は WinGet（winget install GitHub.Copilot）、macOS・Linux は公式のインストールスクリプト（~/.local/bin に入る）。npm も同じページにある
+const COPILOT_INSTALL_COMMAND = (platform) => platform === 'win32' ? 'winget install GitHub.Copilot' : 'curl -fsSL https://gh.io/copilot-install | bash';
 
 // 実行ファイルの候補の置き場。PATH は cli-installation.mjs が必ず見るので、ここには PATH 以外を書く
 const claudeCandidateDirs = ({ env, platform, home, npmGlobalBinDirs }) => {
@@ -183,6 +186,31 @@ export const AGENTS = {
     hooksVia: 'config',
     hookEvents: null,
     // ACP のツールの名前は自由な題なので、名前では見分けない（kind: 'execute' の呼び出しに shell: true を付ける。devin-normalize.mjs）
+    shellTools: [],
+    shellDefault: 'native',
+    contextAt: 'turn',
+    logoutConfirm: null,
+  },
+  copilot: {
+    module: './copilot.mjs',
+    bundledPackage: null,
+    shortLabel: 'Copilot',
+    brand: { logo: 'copilot.svg', mark: true },
+    cli: {
+      exe: 'copilot', binEnv: 'PLEIAD_COPILOT_BIN', npmPackage: '@github/copilot',
+      installCommand: COPILOT_INSTALL_COMMAND, installUrl: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
+      // 公式のインストールスクリプトは ~/.local/bin に置く（findExecutable が既定で見る）。npm・Homebrew・WinGet は PATH で見つかる
+      searchDirs: null,
+    },
+    // 会話を離れた後の自動の圧縮（/compact を発言として送る）。既定は切る（Copilot 自身も文脈があふれる前に圧縮する）
+    idleCompaction: { enabled: false, delayMinutes: 25 },
+    rebuildIdleMinutes: 60,
+    // AGENTS.md（作業場所。common）・CLAUDE.md と .claude/skills（claude）・GEMINI.md（antigravity）・~/.copilot と .github（copilot）
+    contextSources: ['common', 'claude', 'antigravity', 'copilot'],
+    hooksAs: null,
+    hooksVia: null,
+    hookEvents: null,
+    // ACP のツールの題はコマンドの文なので、名前では見分けない（kind: 'execute' の呼び出しに shell: true を付ける。copilot-normalize.mjs）
     shellTools: [],
     shellDefault: 'native',
     contextAt: 'turn',

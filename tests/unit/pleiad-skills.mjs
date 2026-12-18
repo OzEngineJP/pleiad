@@ -227,7 +227,7 @@ export default async function (t) {
     // 受け取れるエージェント: plyInstructions の能力の印を持つものに、同じ口（contextRecord.added → pleiad_agents の instructions の後ろ）で渡る
     const ids = Object.keys(CAPABILITY_STATES);
     const receivers = ids.filter((id) => CAPABILITY_STATES[id].plyInstructions === true);
-    t.ok('渡せるエージェント: 本番の 7 つ（Claude・Codex・Antigravity・OpenCode・Devin・Grok・Pleiad Agent）が全部 plyInstructions を持つ', ids.length === 7 && receivers.length === 7, `${ids.join()} / ${receivers.join()}`);
+    t.ok('渡せるエージェント: 本番の 8 つ（Claude・Codex・Antigravity・OpenCode・Devin・Copilot CLI・Grok・Pleiad Agent）が全部 plyInstructions を持つ', ids.length === 8 && receivers.length === 8, `${ids.join()} / ${receivers.join()}`);
     t.ok('渡せないエージェントは無い（能力の印が無いエージェントには、指示と同じ判定で渡さない）', ids.every((id) => CAPABILITY_STATES[id].plyInstructions === true));
     const noCap = turnInstructions({ list: normalizePleiadInstructions(null), locale: 'ja', supported: false, child: false, cwd: null });
     t.ok('能力の印の無いエージェントは、指示も渡さない（子のコマンド指示だけ）', noCap === null);

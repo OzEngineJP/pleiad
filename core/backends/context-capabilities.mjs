@@ -134,6 +134,19 @@ const NATIVE_READERS = definePerAgentMap('NATIVE_READERS', {
     if (kind === 'instruction') return /(?:^|\/)CLAUDE\.md$/i.test(origin.path);
     return origin.source === 'claude';
   },
+  copilot(kind, origin) {
+    const p = origin.path ?? '';
+    if (kind === 'instruction') {
+      if (origin.source === 'copilot') return true;
+      if (origin.source === 'common') return /(?:^|\/)AGENTS\.md$/i.test(p);
+      // Copilot は CLAUDE.md・.claude/CLAUDE.md・GEMINI.md も作業場所の指示として読む（.claude/rules は読まない）
+      if (origin.source === 'claude') return /(?:^|\/)(?:CLAUDE(?:\.local)?\.md|\.claude\/CLAUDE\.md)$/i.test(p);
+      if (origin.source === 'antigravity') return /(?:^|\/)GEMINI\.md$/i.test(p);
+      return false;
+    }
+    // Skills は ~/.copilot/skills・.github/skills（copilot）・.agents/skills（common）・.claude/skills（claude）
+    return origin.source === 'copilot' || origin.source === 'common' || origin.source === 'claude';
+  },
   grok(_kind, origin) {
     return origin.source === 'grok' || origin.source === 'common' || origin.source === 'claude';
   },
@@ -207,6 +220,12 @@ const LOCK_CHECKS = definePerAgentMap('LOCK_CHECKS', {
     return own.length ? { lockedOn: true, reason: scopeLockReason(own) } : imported;
   },
   'pleiad-agent': () => null,
+  copilot(kind, entryOrSummary) {
+    if (entryOrSummary === '__workspace__') return { lockedOn: true, reason: 'workspace' };
+    const matching = entryOrigins(entryOrSummary).filter((o) => !o.custom && NATIVE_READERS.copilot(kind, o));
+    if (matching.length) return { lockedOn: true, reason: scopeLockReason(matching) };
+    return null;
+  },
   grok(kind, entryOrSummary) {
     if (entryOrSummary === '__workspace__') {
       return { lockedOn: true, reason: 'workspace' };
@@ -236,6 +255,7 @@ export const DOC_AGENT_TRAITS = definePerAgentMap('DOC_AGENT_TRAITS', {
   antigravity: { perFileInstructionExclude: false, perNameSkillList: false, customAgentRequired: true, relay: true },
   opencode: { perFileInstructionExclude: false, perNameSkillList: false, managedServeOnDiff: true, relay: true },
   devin: { perFileInstructionExclude: false, perNameSkillList: false, relay: true, legacyPlyKeepsNative: true },
+  copilot: { perFileInstructionExclude: false, perNameSkillList: false, relay: true },
   grok: { perFileInstructionExclude: false, perNameSkillList: false, relay: true },
   'pleiad-agent': { perFileInstructionExclude: false, perNameSkillList: false, relay: true },
 });

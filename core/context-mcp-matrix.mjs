@@ -8,7 +8,7 @@ import { agentOf, agentShortNames } from './backends/agents.mjs';
 
 /** 画面に並べるエージェントの順（アイコンの列）。ここに無いエージェントは末尾 */
 // backend-allow: 画面の列の順と、Claude 固有の読み取り（プラグイン・コネクター）。
-export const AGENT_ORDER = ['claude', 'codex', 'antigravity', 'opencode', 'devin', 'grok'];
+export const AGENT_ORDER = ['claude', 'codex', 'antigravity', 'opencode', 'devin', 'copilot', 'grok'];
 const orderOf = id => { const i = AGENT_ORDER.indexOf(id); return i < 0 ? AGENT_ORDER.length : i; };
 
 /**
