@@ -486,12 +486,67 @@ export function lint(files, opts) {
   /* --- G: quiet-blue（--strict。無彩色の面のボタンに青い字） --- */
   if (opts.strict) for (const v of quietBlue(rules, files, scripts, blueLines)) add(v.file, v.line, 'quiet-blue', v.message);
 
+  /* --- I: windows-text-cursor（Windows だけ OS の反転カーソルを避ける） --- */
+  for (const v of windowsTextCursorViolations(files, rules)) add(v.file, v.line, v.rule, v.message);
+
   /* --- H: font-family（常に。アプリが書く字は UI の書体） --- */
   V.push(...fontViolations(rules), ...fontViolations(cssRules(scripts)), ...fontSourceViolations([...files, ...scripts]));
 
   const order = new Map(files.map((f, i) => [f.name, i]));
   V.sort((a, b) => (order.get(a.file) - order.get(b.file)) || a.line - b.line || a.rule.localeCompare(b.rule));
   return V;
+}
+
+/* Windows の Chromium では OS の I-beam カーソルの反転が壊れることがあるので、
+   入力欄だけ実色の SVG に替える。macOS・Linux の OS 標準カーソル（大きさ・色の設定）を残すため、
+   カスタムカーソルの値は :root[data-os="windows"] にだけ置き、ほかの OS では var() の fallback の text に落ちる。 */
+function windowsTextCursorViolations(files, rules) {
+  const style = files.find(f => /(^|\/)web\/style\.css$/.test(f.name));
+  const index = files.find(f => /(^|\/)web\/index\.html$/.test(f.name));
+  if (!style || !index) return [];
+  const out = [];
+  const add = (file, line, message) => out.push({ file, line, rule: 'windows-text-cursor', message });
+  const styleRules = rules.filter(r => r.file === style.name);
+  const definitions = [];
+  for (const r of styleRules) for (const d of r.decls) if (d.prop === '--text-cursor') definitions.push({ rule: r, declaration: d });
+  if (!definitions.length) {
+    add(style.name, 1, '--text-cursor がありません：Windows の入力欄では OS の反転カーソルに頼らない実色カーソルを定義すること');
+  } else {
+    const { rule, declaration } = definitions[0];
+    if (definitions.length > 1) add(rule.file, declaration.line, '--text-cursor の定義が複数あります');
+    if (rule.selector.replace(/\s+/g, '') !== ':root[data-os="windows"]')
+      add(rule.file, declaration.line, `--text-cursor は ${rule.selector} にあります：:root[data-os="windows"] にだけ定義し、macOS・Linux では OS の text カーソルのままにすること`);
+    const value = declaration.value.replace(/\s+/g, ' ');
+    if (!value.includes("stroke='%23ffffff'") || !value.includes("stroke-width='5'") || !value.includes("stroke='%23000000'") || !value.includes("stroke-width='2'"))
+      add(rule.file, declaration.line, '--text-cursor の SVG は白い縁取りと濃い芯を持つこと（明暗どちらの面でも見えるように）');
+    if (!/\)\s+12\s+12,text$/.test(value))
+      add(rule.file, declaration.line, '--text-cursor は hotspot 12 12 と fallback の text を持つこと');
+  }
+
+  const editable = ':is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit],[type=reset],[type=image],[type=color]),textarea,[contenteditable]:not([contenteditable="false"])):not(:disabled):not([aria-disabled="true"])';
+  const editableRule = styleRules.find(r => r.selector === editable);
+  if (!editableRule) {
+    add(style.name, 1, '入力できる input・textarea・contenteditable をカバーするカーソル規則がありません');
+  } else if (!editableRule.decls.some(d => d.prop === 'cursor' && d.value === 'var(--text-cursor,text)')) {
+    add(style.name, editableRule.line, '入力欄のカーソルは cursor:var(--text-cursor,text) にすること（Windows だけ SVG、ほかの OS は fallback の text）');
+  }
+
+  const composerRule = styleRules.find(r => r.selector === ':is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)');
+  if (!composerRule) {
+    add(style.name, 1, '会話の入力欄の規則がありません');
+  } else {
+    const cursor = [...composerRule.decls].reverse().find(d => d.prop === 'cursor');
+    if (!cursor || cursor.value !== 'var(--text-cursor,text)')
+      add(style.name, cursor?.line ?? composerRule.line, '会話の入力欄に裸の cursor:text を残さず、cursor:var(--text-cursor,text) にすること');
+  }
+
+  const headEnd = index.text.indexOf('</head>');
+  const head = index.text.slice(0, headEnd < 0 ? index.text.length : headEnd);
+  const marker = /dataset\.os\s*=\s*['"]windows['"]/.test(head);
+  const platform = /userAgentData\?\.platform/.test(head) && /navigator\.platform/.test(head) && /navigator\.userAgent/.test(head);
+  if (!marker || !platform)
+    add(index.name, 1, '最初の描画より前に OS を判定して documentElement.dataset.os = \'windows\' を付けること（userAgentData.platform・navigator.platform・userAgent の順に見る）');
+  return out;
 }
 
 function lengthPx(value, tokens) {
@@ -908,8 +963,21 @@ export function report(V, files, opts) {
 /* ==================== 自己診断 ==================== */
 export function selftest(log = console.log) {
   const chip = ':root{--danger-bg:#fbe3da;--danger-fg:#9c3312}\n.chip{background:var(--danger-bg);color:var(--danger-fg)}';
+  const cursorSvg = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'24\' height=\'24\' viewBox=\'0 0 24 24\'%3E%3Cpath d=\'M8 4h8M8 20h8M12 4v16\' fill=\'none\' stroke=\'%23ffffff\' stroke-width=\'5\' stroke-linecap=\'round\'/%3E%3Cpath d=\'M8 4h8M8 20h8M12 4v16\' fill=\'none\' stroke=\'%23000000\' stroke-width=\'2\' stroke-linecap=\'round\'/%3E%3C/svg%3E") 12 12,text';
+  const cursorEditable = ':is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit],[type=reset],[type=image],[type=color]),textarea,[contenteditable]:not([contenteditable="false"])):not(:disabled):not([aria-disabled="true"])';
+  const cursorCss = `:root[data-os="windows"]{--text-cursor:${cursorSvg}}\n${cursorEditable}{cursor:var(--text-cursor,text)}\n:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){cursor:var(--text-cursor,text)}`;
+  const cursorHtml = '<head><script>navigator.userAgentData?.platform;navigator.platform;navigator.userAgent;document.documentElement.dataset.os="windows"</script></head>';
   const cases = [
     ['薄赤の面 + 濃赤の文字は落ちる', [{ name: 'a.css', text: chip }], {}, V => V.some(v => v.rule === 'same-hue-pair')],
+    ['Windows のテキストカーソル: OS の印の下の SVG と fallback は通る',
+      [{ name: 'web/style.css', text: cursorCss }, { name: 'web/index.html', text: cursorHtml }], {},
+      V => !V.some(v => v.rule === 'windows-text-cursor')],
+    ['Windows のテキストカーソルを OS なしで定義すると落ちる',
+      [{ name: 'web/style.css', text: cursorCss.replace(':root[data-os="windows"]', ':root') }, { name: 'web/index.html', text: cursorHtml }], {},
+      V => V.some(v => v.rule === 'windows-text-cursor' && /data-os/.test(v.message))],
+    ['Windows の判定の印が無ければ落ちる',
+      [{ name: 'web/style.css', text: cursorCss }, { name: 'web/index.html', text: '<head></head>' }], {},
+      V => V.some(v => v.rule === 'windows-text-cursor' && v.file.endsWith('index.html'))],
     ['無彩色の面 + 青い文字は同系色の規則では通る', [{ name: 'b.css', text: ':root{--surface-1:#f7f8fb;--ink-blue:#3a499e}\n.a{background:var(--surface-1);color:var(--ink-blue)}' }], { strict: true },
       V => !V.some(v => v.rule === 'same-hue-pair' || v.rule === 'family')],
     ['-bg/-fg の語幹ペアを検出', [{ name: 'a.css', text: chip }], {}, V => V.some(v => v.rule === 'paired-token' && /--danger-bg/.test(v.message))],

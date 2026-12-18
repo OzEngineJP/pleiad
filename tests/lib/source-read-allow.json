@@ -61,7 +61,6 @@
   ["tests/unit/remote-static-bundle.mjs","web/client.mjs","転送内容の比較"],
   ["tests/unit/remote-static-bundle.mjs","web/generated/client.mjs","転送内容の比較"],
   ["tests/unit/server-boot-order.mjs","core/server.mjs","起動時の宣言順の静的検査"],
-  ["tests/unit/text-cursor.mjs","web/style.css","テキストカーソルの規約"],
   ["tests/unit/voice-ui.mjs","web/tokens.css","ページ・スクリプト全体を適用"],
   ["tests/unit/voice-ui.mjs","web/voice.css","ページ・スクリプト全体を適用"],
   ["tests/unit/win-system-tools.mjs","core/**/*.{cjs,mjs}","外部コマンド呼び出しの規約"],
