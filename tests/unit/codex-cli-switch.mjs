@@ -39,6 +39,16 @@ export default async function (t) {
     const options = (n) => ({ env: { PATH: bin, HOME: home, USERPROFILE: home, PLEIAD_DATA: path.join(root, 'data') }, home, cacheDir: path.join(root, `cache-${n}`), log: () => {},
       probeVersion: () => { probes++; return { ok: true, output: 'codex-cli 0.177.3\n' }; } });
 
+    const replacement = path.join(bin, exeName);
+    const gonePath = path.join(root, 'gone', exeName);
+    const goneInfo = { automatic: { path: replacement, version: '0.177.3' }, effective: { path: replacement, version: '0.177.3' } };
+    let goneState = await sel.executableState({ info: goneInfo, rows: [{ executable: { path: gonePath, automatic: true, version: '0.177.3' } }] });
+    t.ok('実行ファイルが消えた app-server: 版が同じでも起こし直す', goneState.updateAvailable === true && goneState.gone === true, JSON.stringify(goneState));
+    goneState = await sel.executableState({ info: goneInfo, rows: [{ executable: { path: gonePath, automatic: false, version: '0.177.3' } }] });
+    t.ok('実行ファイルが消えた app-server: 手で選んだ実行ファイルでも起こし直す', goneState.updateAvailable === true && goneState.gone === true, JSON.stringify(goneState));
+    const presentState = await sel.executableState({ info: goneInfo, rows: [{ executable: { path: replacement, automatic: true, version: '0.177.3' } }] });
+    t.ok('実行ファイルがある: 今までどおり同じ版なら起こし直さない', presentState.updateAvailable === false && presentState.gone !== true, JSON.stringify(presentState));
+
     rpc.proc = null;
     let check = await sel.updateCheck(options(1));
     t.ok('動いている app-server が無いとき: 候補を探索しない（版を読みに行かない）', check.updateAvailable === false && probes === 0, `probes=${probes}`);
@@ -55,6 +65,11 @@ export default async function (t) {
     rpc.executableInfo = () => ({ automatic: true, version: '0.177.3' });
     check = await sel.updateCheck(options(3));
     t.ok('同じ版で動いている: 更新なし（版の読み取りは覚えていて、もう走らせない）', check.updateAvailable === false && probes === 1, `probes=${probes}`);
+
+    rpc.executableInfo = () => ({ automatic: false, version: '0.170.0', path: gonePath });
+    const beforeGoneProbe = probes;
+    check = await sel.updateCheck(options(4));
+    t.ok('手で選んだ実行ファイルでもパスが消えていれば: 探索して起こし直す', check.updateAvailable === true && check.gone === true && probes === beforeGoneProbe + 1, `probes=${probes} ${JSON.stringify(check)}`);
 
     // ---- 3. モデルを断られた後のやり直し: 切り替えは server の頼み（switchExecutable）に任せ、済んだときだけ同じスレッドで 1 回だけやり直す
     const refusal = "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.";

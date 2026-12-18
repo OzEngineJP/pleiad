@@ -5496,7 +5496,7 @@ async function maybePlanCliUpdate(backend) {
   if (state.pending || state.switching) return;
   const checked = await backend.cliSelection.updateCheck({ log: () => {} }).catch(() => null);
   if (!checked?.updateAvailable) return;
-  state.pending = { path: null, automatic: true, upgrade: true };
+  state.pending = { path: null, automatic: true, upgrade: checked.gone === true ? false : true };
   if (!runningCliConversations(id).length) await applyCliSwitch(id);
   else await emitCliStatus(id).catch(() => {});
 }
