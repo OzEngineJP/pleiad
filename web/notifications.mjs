@@ -248,14 +248,13 @@ export function desktopFront(host = window) {
 /**
  * ネイティブの面（Chats / Channels）のどちらが実際に出ているか。
  * 設定・ページなど全面を覆う面では body.settings / body.app-area-open が付き、Channels の面そのものは
- * body.channels でだけ出る（web/channels-side.css）。右パネルや狭い画面の脇の引き出しが main を覆う間は、
- * 覆う側が main を inert にする（web/file-preview.mjs・web/sidebar-drawer.mjs）。
+ * body.channels でだけ出る（web/channels-side.css）。右パネルや狭い画面の脇の引き出しが main を覆うかは、
+ * 覆う側の状態を mainCovered で受け取る（web/file-preview.mjs・web/sidebar-drawer.mjs）。
  */
-export function visibleNativeArea(doc = document, fallbackTab = 'chats') {
+export function visibleNativeArea(doc = document, fallbackTab = 'chats', mainCovered = () => false) {
   const classes = doc.body?.classList;
   if (!classes) return fallbackTab === 'channels' ? 'channels' : 'chats';
-  if (classes.contains('settings') || classes.contains('app-area-open')
-      || doc.querySelector?.('body > main')?.inert === true) return null;
+  if (classes.contains('settings') || classes.contains('app-area-open') || mainCovered() === true) return null;
   return classes.contains('channels') ? 'channels' : 'chats';
 }
 
@@ -269,7 +268,7 @@ export function createClientCompletionNotifications(ports) {
    * 今 Chats の面に出している会話（state.current）。Chats の面そのものが出ているときだけ返す
    * （state.current は、Channels・ページ・設定などへ移っても最後に開いたチャットのまま残るため）
    */
-  const nativeArea = () => visibleNativeArea(doc, ports.channelsUi?.tab);
+  const nativeArea = () => visibleNativeArea(doc, ports.channelsUi?.tab, ports.mainCovered ?? (() => false));
   const viewingChat = () => nativeArea() === 'chats' ? ports.state.current : null;
   /** Channels の面が出ているときだけ、開いているスレッド・フィードの範囲を返す */
   const viewingChannelScope = () => {

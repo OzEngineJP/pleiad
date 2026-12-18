@@ -314,14 +314,12 @@ export default async function (t) {
 
   // ── 「見ている」の判定（OS の前面と、Chats・Channels の面が実際に出ているかを見る） ──
   {
-    const mainSurface = { inert: false };
     const bodyClasses = new Set();
     const view = {
       visibilityState: 'visible', hasFocus: () => true,
       body: { classList: { contains: name => bodyClasses.has(name) } },
-      querySelector: selector => selector === 'body > main' ? mainSurface : null,
     };
-    let front = true, tab = 'chats', scope = null, modal = null, at = 0;
+    let front = true, tab = 'chats', scope = null, modal = null, at = 0, mainCover = false;
     const showNative = next => {
       tab = next;
       bodyClasses.delete('settings'); bodyClasses.delete('app-area-open');
@@ -333,6 +331,7 @@ export default async function (t) {
       const host = { plyDesktop, Notification: class { static permission = 'granted'; constructor(title) { sink.push(title); } close() {} }, focus() {} };
       const ports = { document: view, host, notifyPc: { done: true, reply: true, failed: true }, shellStopped: false,
         state: { current: 'chat-1' }, modalWatchId: () => modal, channelsUi: { get tab() { return tab; }, completionScope: () => scope },
+        mainCovered: () => mainCover,
         notificationNavigation: { open: () => {} }, openNotificationSettings: () => {} };
       const api = createClientCompletionNotifications(ports);
       /** 完了が来て、通知が出たか（出た = 見ていない） */
@@ -354,9 +353,9 @@ export default async function (t) {
     showNative('chats'); coverNative('app-area-open');
     t.ok('「見ている」: ページでチャットの面が覆われていれば見ていない', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
     showNative('chats');
-    mainSurface.inert = true;
-    t.ok('「見ている」: 右パネルが main を覆って inert にしていれば見ていない', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
-    mainSurface.inert = false;
+    mainCover = true;
+    t.ok('「見ている」: 右パネルが main を覆っていれば見ていない', d.api.viewingChat() === null && d.notified({ sessionId: 'chat-1' }) === true);
+    mainCover = false;
     t.ok('「見ている」: 広い画面で右パネルと並んでいる間はチャットを見ている', d.api.viewingChat() === 'chat-1' && d.notified({ sessionId: 'chat-1' }) === false);
     modal = 'child-1'; showNative('channels');
     t.ok('「見ている」: 前面でモーダルを開いている子の会話は、タブに関わらず見ている', d.notified({ sessionId: 'child-1' }) === false);

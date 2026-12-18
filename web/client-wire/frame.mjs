@@ -53,6 +53,7 @@ export function wireFrame() {
     get openNotificationSettings() { return app.openNotificationSettings; }, get notifyPc() { return app.notifyPc; },
     get state() { return app.state; }, get modalWatchId() { return app.modalWatchId; },
     get channelsUi() { return app.channelsUi; },
+    mainCovered: () => app.drawerOpen?.() === true || app.filePreview?.coversMain?.() === true,
   }));
   app.notificationEvents = createNotificationEvents({
     get state() { return app.state; }, completionNotifications: app.completionNotifications, inbox: () => app.notificationInbox,
