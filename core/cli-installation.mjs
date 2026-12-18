@@ -426,6 +426,11 @@ function compareCandidateRows(a, b) {
   return String(a.path).localeCompare(String(b.path));
 }
 
+/** Codex のデスクトップアプリに同梱の実行ファイルは、アプリが製品として使っている版なので、前リリースの印が付いていても安定版の側で比べる */
+function countsAsStable(row) {
+  return !row.prerelease || row.source === 'codex-app';
+}
+
 export function selectCliExecutable(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, now = Date.now } = {}) {
   const pick = pickAgentOf(id);
   if (!pick) return { path: null, version: null, reason: 'not-selecting', candidates: [] };
@@ -481,7 +486,7 @@ export function selectCliExecutable(id, { env = process.env, platform = process.
   if (cacheChanged) writeCliCache(cacheFile, entries, env);
   const stamped = dedupeProbed(probed.map((row) => ({ ...row, ...probeStamp(row.path) })), platform);
   const usable = stamped.filter((row) => row.version);
-  const stable = usable.filter((row) => !row.prerelease);
+  const stable = usable.filter(countsAsStable);
   const pool = stable.length ? stable : usable;
   const selected = pool.reduce((best, row) => (!best || compareCliVersions(row.version, best.version) > 0 ? row : best), null);
   const result = {
@@ -566,8 +571,9 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
       effective = automatic;
     }
   }
-  const stableNewest = candidates.filter((row) => row.version && !row.prerelease).sort(compareCandidateRows)[0]?.version ?? null;
-  const newerVersion = effective?.version && !effective.prerelease && stableNewest && compareCliVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
+  const stableNewest = candidates.filter((row) => row.version && countsAsStable(row))
+    .reduce((best, row) => (!best || compareCliVersions(row.version, best) > 0 ? row.version : best), null);
+  const newerVersion = effective?.version && countsAsStable(effective) && stableNewest && compareCliVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
   return { mode, selected, envCommand, envName: pick.agent.cli.binEnv ?? null, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
