@@ -1,6 +1,7 @@
 // playwright-cli run-code --filename=tests/browser/thread-deck.cjs
 // スレッドと空間モデル: 3 つの幅・右パネルの開閉・✕・動き（と動きを減らす設定）・
-// スクロール位置と下書きの保持・ほかのスレッドへの切り替え・承認のカード・［止める］と書き足し・道具の行・可視化のインライン・見出しの出し分け。
+// スクロール位置と下書きの保持・ほかのスレッドへの切り替え・承認のカード・［止める］と書き足し・道具の行・可視化のインライン・見出しの出し分け・
+// ［流れ｜スレッド］の境目（ドラッグ・範囲の端・復元・キーボード・ダブルクリック・split 以外で隠す）。
 // Open an isolated PLEIAD_BACKENDS=fake server first (port 7436, token thread-deck-test):
 //   PLEIAD_BACKENDS=fake PLEIAD_FAKE_USAGE=1 PLEIAD_FAKE_SLOW_STEER=1 PLEIAD_WORKTREES=off PLEIAD_LOCALE=ja PLEIAD_TOKEN=thread-deck-test PLEIAD_PORT=7436 PLEIAD_DATA=<一時の置き場> node core/server.mjs
 // Never run against live data. bot・チャンネル・スレッドは本物の操作（bots.create・channels.post ほか）で作り、fake の bot が本当に走る。
@@ -509,6 +510,101 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(true, 'and the back button returns to the conversation');
   await page.setViewportSize({ width: 1280, height: 820 });
   await sleep(250);
+
+  // ================================================================ 境目: ［流れ｜スレッド］の幅の配分（web/channels/deck-ratio.mjs）
+  // ドラッグ・範囲の端・リロード後の復元・キーボード・ダブルクリックで既定・窓の幅の変化・split 以外では隠す
+  const KEY = 'pleiad-channel-deck-ratio';
+  const grip = () => page.evaluate(() => {
+    const h = document.getElementById('chDeckResize');
+    const r = h.getBoundingClientRect();
+    return { shown: getComputedStyle(h).display !== 'none' && r.width > 0, x: r.left + r.width / 2, y: r.top + r.height / 2, now: Number(h.getAttribute('aria-valuenow')),
+      min: Number(h.getAttribute('aria-valuemin')), max: Number(h.getAttribute('aria-valuemax')), role: h.getAttribute('role'), orient: h.getAttribute('aria-orientation'),
+      tab: h.tabIndex, label: h.getAttribute('aria-label'), saved: localStorage.getItem('pleiad-channel-deck-ratio') };
+  });
+  const dragGrip = async (dx) => {
+    const g = await grip();
+    await page.mouse.move(g.x, g.y);
+    await page.mouse.down();
+    await page.mouse.move(g.x + dx / 2, g.y, { steps: 4 });
+    await page.mouse.move(g.x + dx, g.y, { steps: 4 });
+    await page.mouse.up();
+  };
+  const ratioOf = (d) => d.feed.w / d.dl.w;
+  await page.evaluate((k) => localStorage.removeItem(k), KEY);
+  if ((await dk()).deck !== 'split') { await open(A.id); await settled(); }
+  s = await dk();
+  let g = await grip();
+  check(s.deck === 'split' && near(ratioOf(s), 0.4, 0.01) && g.shown && near(g.x, s.feed.r, 1) && g.now === 40 && g.saved === null, 'with nothing saved the boards keep 4:6 and the grip sits on the seam', { s, g });
+  check(g.role === 'separator' && g.orient === 'vertical' && g.tab === 0 && g.label === '投稿一覧とスレッドの幅', 'the grip is a vertical separator you can tab to, with a name', g);
+  await dragGrip(160);
+  s = await dk();
+  g = await grip();
+  check(near(s.feed.w, s.dl.w * 0.4 + 160, 2) && near(s.thread.l, s.feed.r, 1) && near(s.thread.r, s.dl.r, 1) && near(Number(g.saved), ratioOf(s), 0.002),
+    'dragging the seam right widens the feed by the same pixels, the thread fills the rest and the ratio is saved', { s, g });
+  await dragGrip(2000);
+  s = await dk();
+  const maxRatio = Math.min(0.7, 1 - 360 / s.dl.w);
+  check(near(ratioOf(s), maxRatio, 0.003) && s.thread.w >= 359, 'dragging far right stops where the thread keeps 360px (or 70%)', { r: ratioOf(s), maxRatio });
+  await dragGrip(-3000);
+  s = await dk();
+  const minRatio = Math.max(0.2, 280 / s.dl.w);
+  check(near(ratioOf(s), minRatio, 0.003) && s.feed.w >= 279, 'dragging far left stops where the feed keeps 280px (or 20%)', { r: ratioOf(s), minRatio });
+  await dragGrip(120);
+  const savedRatio = ratioOf(await dk());
+  await page.reload();
+  await page.locator('#chThread .post').first().waitFor();
+  await settled();
+  s = await dk();
+  check(s.deck === 'split' && near(ratioOf(s), savedRatio, 0.003), 'after a reload the feed comes back at the saved ratio', { now: ratioOf(s), savedRatio });
+  await page.locator('#chDeckResize').focus();
+  const k0 = (await grip()).now;
+  await page.keyboard.press('ArrowRight');
+  g = await grip();
+  check(g.now === k0 + 2 && near(ratioOf(await dk()), (k0 + 2) / 100, 0.006), 'ArrowRight widens the feed by 2%', { k0, g });
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  check((await grip()).now === k0 - 2, 'ArrowLeft narrows it by 2%');
+  await page.keyboard.press('End');
+  g = await grip();
+  check(g.now === g.max && near(ratioOf(await dk()), maxRatio, 0.003), 'End goes to the widest feed', g);
+  await page.keyboard.press('Home');
+  g = await grip();
+  check(g.now === g.min && near(ratioOf(await dk()), minRatio, 0.003), 'Home goes to the narrowest feed', g);
+  g = await grip();
+  await page.mouse.dblclick(g.x, g.y);
+  s = await dk();
+  g = await grip();
+  check(near(ratioOf(s), 0.4, 0.003) && g.now === 40 && g.saved === null, 'double-clicking the seam returns to 4:6 and forgets the saved ratio', { r: ratioOf(s), g });
+  // 窓の幅: 覚えた割合は書き換えず、見せる割合だけを狭い窓の範囲に収める
+  await page.keyboard.press('End');
+  const wideSaved = (await grip()).saved;
+  const wideRatio = ratioOf(await dk());
+  const deckLeft2 = (await dk()).dl.l;
+  await page.setViewportSize({ width: Math.round(deckLeft2) + 920, height: 820 });
+  await sleep(150);
+  await settled();
+  s = await dk();
+  g = await grip();
+  check(s.deck === 'split' && near(ratioOf(s), Math.min(0.7, 1 - 360 / s.dl.w), 0.004) && s.thread.w >= 359 && g.saved === wideSaved, 'a narrower window clamps the shown ratio so the thread keeps 360px, without changing the saved one', { r: ratioOf(s), g });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await sleep(150);
+  await settled();
+  check(near(ratioOf(await dk()), wideRatio, 0.003), 'widening again brings back the saved ratio');
+  // split 以外（solo: 右パネル・feed: スレッドを閉じた）では隠れて、触れない
+  await page.locator(`#chThread [data-post-id="${turnA.id}"] .post-body a`).first().click();
+  await page.waitForFunction(() => document.body.classList.contains('file-preview-open') && document.getElementById('chDeck').dataset.deck === 'solo');
+  await settled();
+  s = await dk();
+  g = await grip();
+  check(s.deck === 'solo' && !g.shown && near(s.thread.l, s.dl.l, 1) && s.feed.r <= s.dl.l + 1, 'in solo (right panel open) the grip is hidden and the feed sits fully off to the left at the saved width', { s, g });
+  await closePanel();
+  check((await grip()).shown && near(ratioOf(await dk()), wideRatio, 0.003), 'closing the panel brings the grip back at the same ratio');
+  await page.locator('#chThread .th-close').click();
+  await settled();
+  s = await dk();
+  g = await grip();
+  check(s.deck === 'feed' && !g.shown && near(s.feed.w, s.dl.w), 'in feed (no thread) the grip is hidden', { s, g });
+  await page.evaluate((k) => localStorage.removeItem(k), KEY);
 
   return results;
   };

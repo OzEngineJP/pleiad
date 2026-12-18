@@ -240,6 +240,7 @@
   },
   "thread": {
     "log": "Thread posts",
+    "width": "Post list and thread width",
     "workLog": "Work log",
     "workLogTools": "Work log · tools: {{count}}",
     "close": "Close thread",

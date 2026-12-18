@@ -238,6 +238,7 @@
   },
   "thread": {
     "log": "スレッドの投稿",
+    "width": "投稿一覧とスレッドの幅",
     "workLog": "作業ログ",
     "workLogTools": "作業ログ · ツール {{count}} 件",
     "close": "スレッドを閉じる",

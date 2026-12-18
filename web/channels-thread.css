@@ -4,14 +4,15 @@
    面は --surface-* / --fill-*、字は --ink-*、枠線なし（tests/lint-design.mjs） */
 
 /* ---- 窓と 2 枚の板 */
-.deck{position:absolute;inset:0;overflow:clip;container-type:inline-size;--dur-deck:200ms}
+.deck{position:absolute;inset:0;overflow:clip;container-type:inline-size;--dur-deck:200ms;--deck-feed:40cqw}
 .deck[hidden]{display:none}
 .deck > .ch-feed,.deck > .ch-thread{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;min-width:0;min-height:0}
-.deck > .ch-feed{left:0;width:40cqw}
-.deck > .ch-thread{left:40cqw;width:60cqw;background:var(--surface-paper)}
+/* 流れの幅 --deck-feed は境目のドラッグ・矢印で変わる（web/channels/deck-ratio.mjs。既定 40cqw = 4:6） */
+.deck > .ch-feed{left:0;width:var(--deck-feed)}
+.deck > .ch-thread{left:var(--deck-feed);width:calc(100cqw - var(--deck-feed));background:var(--surface-paper)}
 .deck[data-deck=feed] > .ch-feed{width:100cqw}
 .deck[data-deck=feed] > .ch-thread{left:100cqw}
-.deck[data-deck=solo] > .ch-feed{left:-40cqw}
+.deck[data-deck=solo] > .ch-feed{left:calc(-1 * var(--deck-feed))}
 .deck[data-deck=solo] > .ch-thread{left:0;width:100cqw}
 /* 窓の外の板は隠すだけ（DOM・スクロール位置・下書きは残す）。動いている間は両方見せる */
 .deck[data-deck=feed] > .ch-thread,.deck[data-deck=solo] > .ch-feed{visibility:hidden;pointer-events:none}
@@ -24,6 +25,10 @@
 .wk-composer .crow > .chip{position:relative}
 .wk-composer .chip > .entry-dot{position:absolute;top:3px;right:3px}
 .deck[data-deck=split] > .ch-thread::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:1px;background:var(--surface-2);pointer-events:none}
+/* 板の境目のつまみ（見た目は左サイドバーの幅の境目 .side-resize と同じ細い棒）。split で、滑っていないときだけ出す */
+.deck > .deck-resize{display:none;inset:0 auto 0 calc(var(--deck-feed) - 4px);z-index:3}
+.deck[data-deck=split]:not(.moving) > .deck-resize{display:block}
+.deck-resize.dragging::before{background:var(--surface-3)}
 
 /* ---- 流れの板（スレッドと並ぶとき）。見出しの目的は畳み、入力欄は押すまで 1 行（動いている間も畳んだまま。スマホの丸い入力欄は丸の形が勝つ） */
 .deck > .ch-feed > .top{flex:none}

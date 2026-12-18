@@ -374,7 +374,7 @@ export function createThread(host) {
   root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
-  const deck = createDeck({ view, body, feed: feedRoot, thread: root, top });
+  const deck = createDeck({ view, body, feed: feedRoot, thread: root, top, resizeLabel: () => t('channels:thread.width'), subscribe: onLanguageChange });
   const calls = host.conversationCalls;
   const callRoom = () => conversationRoom(S.channel, S.threadId, S.posts[0]);
   calls?.subscribe(() => { if (S.ready && S.threadId && !root.hidden) { paintHead(); paintAll(); } });
