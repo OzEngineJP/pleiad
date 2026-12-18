@@ -218,6 +218,7 @@ function ReadIcon() {
 
 function NotificationGlyph({ kind }: { kind: string }) {
   const path = kind === 'done' ? 'M5 12.5 9.5 17 19 7.5'
+    : kind === 'reply' ? 'M19 12H8.8l3.8-3.8L11.2 7 5.6 12.6l5.6 5.6 1.4-1.2-3.8-3.8H19z'
     : kind === 'failed' ? 'M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5'
     : kind === 'report' ? 'M12 6.5V13.5M12 17v.5'
     : kind === 'call' ? PHONE_PATH : null;

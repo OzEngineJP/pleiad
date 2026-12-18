@@ -52,7 +52,7 @@ public enum NoticeKind {
     static let all: Set<String> = [APPROVAL, QUESTION, FAILED, SCHEDULE_MISSED, DONE, DEVICE, CANCEL]
 }
 
-/// One decrypted notice. Titles are conversation names only (never message text).
+/// One decrypted notice. Titles are conversation names; a bot reply completion also carries the opening line of its post.
 public struct PushNotice: Equatable {
     public var seq: Int64
     public var at: Int64
@@ -61,6 +61,9 @@ public struct PushNotice: Equatable {
     public var host: String
     public var session: String
     public var title: String
+    public var collapse: String
+    public var excerpt: String?
+    public var actor: String
     /// The approval / question id (approval, question, and cancel of an approval); the request id for [NoticeKind.DEVICE].
     public var id: String?
     /// For [NoticeKind.CANCEL]: "approval" (decided somewhere), "seen" (a completion / failure was looked at) or
@@ -68,7 +71,7 @@ public struct PushNotice: Equatable {
     public var cancel: String?
 
     public init(seq: Int64, at: Int64, kind: String, hostId: String, host: String, session: String, title: String,
-                id: String? = nil, cancel: String? = nil) {
+                collapse: String = "", excerpt: String? = nil, actor: String = "", id: String? = nil, cancel: String? = nil) {
         self.seq = seq
         self.at = at
         self.kind = kind
@@ -76,6 +79,9 @@ public struct PushNotice: Equatable {
         self.host = host
         self.session = session
         self.title = title
+        self.collapse = collapse
+        self.excerpt = excerpt
+        self.actor = actor
         self.id = id
         self.cancel = cancel
     }
@@ -87,6 +93,7 @@ public struct PushNotice: Equatable {
         return PushNotice(seq: seq, at: o["at"]?.int ?? 0, kind: kind,
                           hostId: o["hostId"]?.string ?? "", host: o["host"]?.string ?? "",
                           session: o["session"]?.string ?? "", title: o["title"]?.string ?? "",
+                          collapse: o["collapse"]?.string ?? "", excerpt: (o["excerpt"]?.string).flatMap { $0.isEmpty ? nil : $0 }, actor: o["actor"]?.string ?? "",
                           id: (o["id"]?.string).flatMap { $0.isEmpty ? nil : $0 },
                           cancel: (o["cancel"]?.string).flatMap { $0.isEmpty ? nil : $0 })
     }
@@ -111,9 +118,13 @@ public enum NotifyAction: Equatable {
         public var silent: Bool
         /// Number of approvals / questions pending in this conversation.
         public var pending: Int
+        /// The opening line of the bot's post (only for a bot reply completion).
+        public var excerpt: String?
+        /// The bot's display name (only for a bot reply completion).
+        public var actor: String
 
         public init(key: String, kind: String, hostId: String, host: String, session: String, title: String,
-                    at: Int64, attention: Bool, silent: Bool = false, pending: Int = 1) {
+                    at: Int64, attention: Bool, silent: Bool = false, pending: Int = 1, excerpt: String? = nil, actor: String = "") {
             self.key = key
             self.kind = kind
             self.hostId = hostId
@@ -124,6 +135,8 @@ public enum NotifyAction: Equatable {
             self.attention = attention
             self.silent = silent
             self.pending = pending
+            self.excerpt = excerpt
+            self.actor = actor
         }
     }
 

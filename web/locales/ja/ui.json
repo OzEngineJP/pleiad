@@ -4248,6 +4248,7 @@
         "titled": "{{title}} が完了しました",
         "plain": "会話が完了しました"
       },
+      "reply": "{{name}}：{{excerpt}}",
       "mention": {
         "named": "{{name}} が @あなた と書きました",
         "plain": "@あなた 宛ての投稿があります"

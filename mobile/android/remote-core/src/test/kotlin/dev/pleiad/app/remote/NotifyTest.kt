@@ -195,6 +195,22 @@ class NotifyPlannerTest {
         assertTrue("the other completion's own notification stays", out.none { it == NotifyAction.Cancel(slot("b")) } && out.none { it is NotifyAction.Post && it.key == slot("b") })
     }
 
+    @Test fun repliesInOneThreadReplaceAndStillOpenTheirPost() {
+        val first = notice(NoticeKind.DONE, "post-1").copy(collapse = "thread-1", excerpt = "調べました", actor = "Owl")
+        val shown = p.onNotice(first, on).single() as NotifyAction.Post
+        assertEquals(slot("thread-1"), shown.key)
+        assertEquals("post-1", shown.session)
+        assertEquals("調べました", shown.excerpt)
+        assertEquals("Owl", shown.actor)
+        val second = notice(NoticeKind.DONE, "post-2").copy(collapse = "thread-1", excerpt = "直しました", actor = "Owl")
+        val replaced = p.onNotice(second, on).single() as NotifyAction.Post
+        assertEquals("the same thread overwrites the same row", slot("thread-1"), replaced.key)
+        assertEquals("the tap still opens the newest post", "post-2", replaced.session)
+        assertEquals("直しました", replaced.excerpt)
+        val opened = p.opened(host, "post-2", false)
+        assertTrue(opened.contains(NotifyAction.Cancel(slot("thread-1"))))
+    }
+
     @Test fun replaysAndOldSequenceNumbersAreIgnored() {
         val n = notice(NoticeKind.APPROVAL, "s1", id = "p1")
         assertEquals(1, p.onNotice(n, on).size)

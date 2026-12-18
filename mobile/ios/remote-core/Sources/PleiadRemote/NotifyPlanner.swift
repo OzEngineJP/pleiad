@@ -23,14 +23,20 @@ public final class NotifyPlanner {
         var title: String
         var host: String
         var at: Int64
+        var target: String
+        var excerpt: String?
+        var actor: String
         var ids: Set<String> = []
         /// Its own notification was posted (completions keep it even while a bundle sits on top).
         var shown = false
-        init(kind: String, title: String, host: String, at: Int64) {
+        init(kind: String, title: String, host: String, at: Int64, target: String, excerpt: String? = nil, actor: String = "") {
             self.kind = kind
             self.title = title
             self.host = host
             self.at = at
+            self.target = target
+            self.excerpt = excerpt
+            self.actor = actor
         }
     }
 
@@ -104,8 +110,9 @@ public final class NotifyPlanner {
             return out
         }
         if let session {
-            if let removed = h.remove(session), removed.kind == NoticeKind.DONE {
-                out.append(.cancel(.init(key: NotifyPlanner.slotKey(hostId, session))))
+            let slotId = h.slot(session) != nil ? session : h.slots.first { $0.1.target == session }?.0
+            if let slotId, let removed = h.remove(slotId), removed.kind == NoticeKind.DONE {
+                out.append(.cancel(.init(key: NotifyPlanner.slotKey(hostId, slotId))))
                 out += syncDone(h, hostId, alert: false)
             }
         }
@@ -119,8 +126,9 @@ public final class NotifyPlanner {
 
     private func post(_ h: HostState, _ n: PushNotice) -> [NotifyAction] {
         let hostId = n.hostId
-        let old = h.remove(n.session)
-        let slot = Slot(kind: n.kind, title: n.title, host: h.host, at: n.at)
+        let slotId = n.collapse.isEmpty ? n.session : n.collapse
+        let old = h.remove(slotId)
+        let slot = Slot(kind: n.kind, title: n.title, host: h.host, at: n.at, target: n.session, excerpt: n.excerpt, actor: n.actor)
         if NotifyPlanner.attention(n.kind) && n.kind != NoticeKind.FAILED && n.kind != NoticeKind.SCHEDULE_MISSED {
             // approvals / questions already waiting in this conversation stay counted
             if let old, NotifyPlanner.attention(old.kind) && old.kind != NoticeKind.FAILED && old.kind != NoticeKind.SCHEDULE_MISSED {
@@ -128,14 +136,14 @@ public final class NotifyPlanner {
             }
             slot.ids.insert(n.id ?? "?")
         }
-        h.slots.append((n.session, slot))
+        h.slots.append((slotId, slot))
         while h.slots.count > NotifyPlanner.MAX_SLOTS { h.slots.removeFirst() }
         var out: [NotifyAction] = []
         if NotifyPlanner.attention(n.kind) {
             slot.shown = true
-            out.append(.post(.init(key: NotifyPlanner.slotKey(hostId, n.session), kind: n.kind, hostId: hostId, host: h.host,
+            out.append(.post(.init(key: NotifyPlanner.slotKey(hostId, slotId), kind: n.kind, hostId: hostId, host: h.host,
                                    session: n.session, title: n.title, at: n.at, attention: true,
-                                   pending: max(1, slot.ids.count))))
+                                   pending: max(1, slot.ids.count), excerpt: n.excerpt, actor: n.actor)))
             if old?.kind == NoticeKind.DONE { out += syncDone(h, hostId, alert: false) }
         } else {
             out += syncDone(h, hostId, alert: true)
@@ -145,26 +153,28 @@ public final class NotifyPlanner {
 
     private func cancel(_ h: HostState, _ n: PushNotice) -> [NotifyAction] {
         let hostId = n.hostId
-        let slot = h.slot(n.session)
-        let key = NotifyPlanner.slotKey(hostId, n.session)
+        let slotId = n.collapse.isEmpty ? n.session : n.collapse
+        let slot = h.slot(slotId)
+        let key = NotifyPlanner.slotKey(hostId, slotId)
         switch n.cancel {
         case "approval":
             guard let slot else { return [.cancel(.init(key: key))] }
             guard slot.kind == NoticeKind.APPROVAL || slot.kind == NoticeKind.QUESTION else { return [] }
             if let id = n.id { slot.ids.remove(id) } else { slot.ids.removeAll() }
             if slot.ids.isEmpty {
-                _ = h.remove(n.session)
+                _ = h.remove(slotId)
                 return [.cancel(.init(key: key))]
             }
-            return [.post(.init(key: key, kind: slot.kind, hostId: hostId, host: h.host, session: n.session,
-                                title: slot.title, at: slot.at, attention: true, silent: true, pending: slot.ids.count))]
+            return [.post(.init(key: key, kind: slot.kind, hostId: hostId, host: h.host, session: slot.target,
+                                title: slot.title, at: slot.at, attention: true, silent: true, pending: slot.ids.count,
+                                excerpt: slot.excerpt, actor: slot.actor))]
         case "device":
             guard let id = n.id else { return [] }
             return [.cancel(.init(key: NotifyPlanner.deviceKey(hostId, id)))]
         case "seen":
             guard let slot else { return [.cancel(.init(key: key))] }
             guard slot.kind == NoticeKind.DONE || slot.kind == NoticeKind.FAILED || slot.kind == NoticeKind.SCHEDULE_MISSED else { return [] }
-            _ = h.remove(n.session)
+            _ = h.remove(slotId)
             var out: [NotifyAction] = [.cancel(.init(key: key))]
             if slot.kind == NoticeKind.DONE { out += syncDone(h, hostId, alert: false) }
             return out
@@ -190,21 +200,21 @@ public final class NotifyPlanner {
                 // Overwriting its own earlier notification keeps it quiet; a first showing alerts
                 slot.shown = true
                 out.append(.post(.init(key: NotifyPlanner.slotKey(hostId, session), kind: NoticeKind.DONE, hostId: hostId,
-                                       host: h.host, session: session, title: slot.title, at: slot.at,
-                                       attention: false, silent: !alert)))
+                                       host: h.host, session: slot.target, title: slot.title, at: slot.at,
+                                       attention: false, silent: !alert, excerpt: slot.excerpt, actor: slot.actor)))
             }
         } else {
             for (session, slot) in dones where !slot.shown {
                 // Each completion keeps a row under the bundle; the bundle carries the alert for a new one
                 slot.shown = true
                 out.append(.post(.init(key: NotifyPlanner.slotKey(hostId, session), kind: NoticeKind.DONE, hostId: hostId,
-                                       host: h.host, session: session, title: slot.title, at: slot.at,
-                                       attention: false, silent: true)))
+                                       host: h.host, session: slot.target, title: slot.title, at: slot.at,
+                                       attention: false, silent: true, excerpt: slot.excerpt, actor: slot.actor)))
             }
             let newest = dones[dones.count - 1]
             h.bundled = true
             out.append(.bundle(.init(key: NotifyPlanner.bundleKey(hostId), hostId: hostId, host: h.host, count: dones.count,
-                                     titles: dones.reversed().map { $0.1.title }, session: newest.0, at: newest.1.at,
+                                     titles: dones.reversed().map { $0.1.title }, session: newest.1.target, at: newest.1.at,
                                      silent: !alert)))
         }
         return out

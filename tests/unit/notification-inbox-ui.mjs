@@ -167,6 +167,8 @@ export default async function (tt) {
       JSON.stringify(notificationTarget(botDone)) === JSON.stringify(failed)
       && JSON.stringify(notificationTarget({ kind: 'done', target: { sessionId: 's9', channelId: 'c_dm', postId: 'p9' } })) === JSON.stringify(failedDm)
       && notificationTarget({ kind: 'done', target: { sessionId: 's1', channelId: 'home' } }).sessionId === 's1');
+    d = describeNotification({ ...botDone, reply: true, excerpt: '依存を更新しました', actor: { kind: 'bot', name: 'Owl' } }, t);
+    tt.ok('bot の返信の完了通知は「Owl：依存を更新しました」', d.line === 'Owl：依存を更新しました' && d.icon === 'reply', JSON.stringify(d));
 
     await setLanguage('en');
     d = describeNotification(wait, t);

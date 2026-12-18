@@ -139,16 +139,19 @@ export function createPushNotifier({ devices, presence, send, host, now = Date.n
     },
 
     /** ターンが終わって落ち着いた（子の作業も終わった）。outcome は ok か error。中断は呼ばない。 */
-    finished({ sessionId, target = sessionId, outcome, completedAt, startedAt, title }) {
+    finished({ sessionId, target = sessionId, outcome, completedAt, startedAt, title, collapse = null, excerpt = null, actor = null }) {
       if (!sessionId || (outcome !== 'ok' && outcome !== 'error')) return [];
       const kind = outcome === 'ok' ? 'done' : 'failed';
       const durationMs = Number.isFinite(startedAt) && Number.isFinite(completedAt) ? completedAt - startedAt : undefined;
       return toEach(kind, { sessionId, completedAt, durationMs }, device => {
-        const ok = deliver(device, { kind, session: target, title });
+        const ok = deliver(device, { kind, session: target, title, ...(collapse ? { collapse } : {}), ...(excerpt != null ? { excerpt } : {}), ...(actor ? { actor } : {}) });
         if (ok) {
           const entry = slot(device.id, sessionId);
           entry.seen = true;
-          if (target !== sessionId) (entry.targets ??= new Set()).add(target);
+          if (target !== sessionId) {
+            (entry.targets ??= new Set()).add(target);
+            if (collapse) (entry.collapses ??= new Map()).set(target, collapse);
+          }
         }
         return ok;
       });
@@ -174,9 +177,11 @@ export function createPushNotifier({ devices, presence, send, host, now = Date.n
         entry.seen = false;
         if (!entry.approvals.size) outstanding.get(device.id).delete(sessionId);
         const targets = entry.targets ?? [sessionId];
+        const collapses = entry.collapses ?? new Map();
         entry.targets = null;
+        entry.collapses = null;
         let cancelled = false;
-        for (const target of targets) cancelled = cancelTo(device, { session: target, cancel: 'seen' }) || cancelled;
+        for (const target of targets) cancelled = cancelTo(device, { session: target, cancel: 'seen', ...(collapses.get(target) ? { collapse: collapses.get(target) } : {}) }) || cancelled;
         if (cancelled) sent.push(device.id);
       }
       return sent;

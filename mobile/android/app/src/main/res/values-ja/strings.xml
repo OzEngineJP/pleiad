@@ -47,6 +47,7 @@
     <string name="notify_failed">✕ 作業が失敗しました</string>
     <string name="notify_schedule_missed">送信予定の時刻を過ぎたので送っていません。押して確認</string>
     <string name="notify_done">作業が完了しました</string>
+    <string name="notify_reply">%1$s：%2$s</string>
     <plurals name="notify_bundle">
         <item quantity="other">%1$d 件の会話が終わりました</item>
     </plurals>

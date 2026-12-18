@@ -5,4 +5,5 @@
 "notify_failed" = "✕ 作業が失敗しました";
 "notify_schedule_missed" = "送信予定の時刻を過ぎたので送っていません。押して確認";
 "notify_done" = "作業が完了しました";
+"notify_reply" = "%1$@：%2$@";
 "notify_device_body" = "端末「%@」が追加の許可を待っています";

@@ -97,7 +97,7 @@ export function createCompletionNotifications({ host = window, openSession, open
         Promise.resolve(desktopBridge(host).notifyCompletion(notice)).catch(() => {});
       } else if (host.Notification?.permission === 'granted') {
         const notification = new host.Notification(notice.title, { body: notice.body,
-          tag: notice.kind === 'reply' || notice.kind === 'device' ? `ply:${notice.kind}:${notice.noticeId}` : `ply:${notice.sessionId}` });
+          tag: notice.kind === 'reply' || notice.kind === 'device' ? `ply:${notice.kind}:${notice.noticeId}` : `ply:${notice.collapse ?? notice.sessionId}` });
         notification.onclick = () => { notification.close(); if (!disposed) { host.focus(); void openTarget(notice.sessionId); } };
       }
     } catch { /* Unsupported OS / denied permission must not affect the conversation. */ }
@@ -128,8 +128,11 @@ export function createCompletionNotifications({ host = window, openSession, open
       seen.set(scope, event.completedAt);
       // 失敗（outcome: error）は完了と別の種類。見ている間・切った種類は出さない（出さなかった分も、後から出し直さない）
       if (!(failed ? settings().failed : settings().done) || isViewing(scope)) return;
+      const reply = !failed && typeof event.channelPost?.excerpt === 'string' && event.channelPost.actor?.name;
       const notice = { sessionId: channelNoticeId(event.channelPost) ?? botPlace ?? event.sessionId, completedAt: event.completedAt, ...(failed ? { kind: 'failed' } : {}),
-        title: failed ? t('notify.failed') : t('notify.completed'), body: body(title || session?.title) };
+        ...(reply ? { collapse: scope } : {}),
+        title: reply ? t('inbox.line.reply', { name: event.channelPost.actor.name, excerpt: event.channelPost.excerpt }) : failed ? t('notify.failed') : t('notify.completed'),
+        body: body(title || session?.title) };
       show(notice);
     },
     waiting(event, session, replay = false) {
