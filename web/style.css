@@ -67,6 +67,8 @@ code{font-family:var(--font-mono)}
 kbd,.mono{font-family:var(--font-mono)}
 :is(button,input,textarea){font:inherit;color:inherit;border:0}
 :is(button,input,textarea):focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+:root{--text-cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M8 4h8M8 20h8M12 4v16' fill='none' stroke='%23ffffff' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M8 4h8M8 20h8M12 4v16' fill='none' stroke='%23000000' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 12 12;}
+:is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit],[type=reset],[type=image],[type=color]),textarea,[contenteditable]:not([contenteditable="false"])):not(:disabled):not([aria-disabled="true"]){cursor:var(--text-cursor),text}
 a{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px}
 a:hover{text-decoration-color:var(--line-blue)}
 /* アイコンは全部 16px・線幅 1.6・丸端。14px の本文に対して 1.5 は細く消え、2 は重い */
@@ -1489,7 +1491,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
    その先は中でスクロール（client.mjs の fitPrompt が max-height を決める）。1 行 = 1 ブロック（.md-b）。記号は見せず、種類は見た目で表す */
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){position:relative;width:100%;display:block;background:transparent;border-radius:var(--r-m);padding:9px 12px 3px;line-height:1.6;
   overflow-y:auto;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:calc(1.6em + 12px);
-  scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent;outline:none;cursor:text}
+  scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent;outline:none;cursor:var(--text-cursor),text}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt):focus{outline:none}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[aria-disabled=true]{cursor:not-allowed}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-empty=true]::before{content:attr(placeholder);position:absolute;left:12px;top:9px;right:12px;color:var(--ink-weak);pointer-events:none;
