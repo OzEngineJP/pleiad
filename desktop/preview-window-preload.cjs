@@ -6,6 +6,8 @@ const on = (channel, listener) => { ipcRenderer.on(channel, (_, payload) => list
 const send = (channel, payload) => ipcRenderer.send(channel, payload);
 
 contextBridge.exposeInMainWorld('previewWindow', {
+  // Mac は左上に信号の 3 つ（閉じる・しまう・広げる）が重なるので、画面が帯の左にその分の空きを取る（web/preview-window.css）
+  platform: process.platform,
   // 画面 → main
   ready: () => send('pleiad:preview-ready'),
   rendered: () => send('pleiad:preview-rendered'),

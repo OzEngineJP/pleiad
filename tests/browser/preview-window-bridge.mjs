@@ -312,6 +312,27 @@ export default async function previewWindowBridge({ browser, check }) {
     const menuRows = await one.locator('[role="menuitem"]').allTextContents();
     check('the more menu has no disabled ink row when there is nothing to hide', !menuRows.some(text => text.includes('書き込み')), JSON.stringify(menuRows));
     await one.locator('.pv-more').click();
+    // ---- Mac: 左上に OS の信号の 3 つが重なるので、帯の最初のタブはその右（左の 80px を空ける）。Windows の帯は左端から ----
+    const tabLeft = async platform => {
+      const p = await ctx.newPage();
+      p.on('pageerror', e => errors.push(e.message));
+      await p.addInitScript(os => {
+        const noop = () => {}, handlers = {};
+        globalThis.__handlers = handlers;
+        globalThis.previewWindow = new Proxy({ platform: os }, { get: (target, key) => key in target ? target[key]
+          : String(key).startsWith('on') ? fn => { handlers[String(key).slice(2)] = fn; } : noop });
+      }, platform);
+      await p.goto(`${origin}/preview-window.html?token=${server.token}`);
+      await p.waitForFunction(() => globalThis.__handlers.AddTab);
+      await p.evaluate(u => globalThis.__handlers.AddTab({ tab: { id: 'm', kind: 'frame', url: u, title: 'm' }, state: null, index: null, activate: true }), `${origin}/preview-window.html`);
+      await p.locator('.pw-tab').waitFor();
+      const left = await p.locator('.pw-tab').evaluate(el => el.getBoundingClientRect().left);
+      await p.close();
+      return left;
+    };
+    const macLeft = await tabLeft('darwin'), winLeft = await tabLeft('win32');
+    check('on a Mac the first tab starts right of the traffic lights; on Windows it starts at the left edge',
+      macLeft >= 80 && winLeft < 20, JSON.stringify({ macLeft, winLeft }));
     check('no page errors', errors.length === 0, errors.join('\n'));
     await ctx.close();
   } finally {

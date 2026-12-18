@@ -332,6 +332,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   // ---- 一度だけつなぐもの ----
   useEffect(() => {
     host.closest(':root')?.classList.toggle('desktop', desktop);
+    // Mac の窓は左上に OS の信号の 3 つが重なる（主の窓の :root.mac と同じ印）
+    host.closest(':root')?.classList.toggle('mac', desktop && (bridge as { platform?: unknown }).platform === 'darwin');
     document.title = t('tabs:address.windowTitle');
     applyTheme(readTheme());
     const onStorage = (e: StorageEvent) => { if (e.key === 'pleiad-theme') applyTheme(readTheme()); };
