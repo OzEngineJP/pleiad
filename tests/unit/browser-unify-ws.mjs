@@ -339,6 +339,23 @@ export default async function(t) {
     const closedOpen = await threadWs.handle({ command:'pageOpen', args:{ sessionId:'bot-a', kind:'file', path:file }, client:threadClient }).then(value => ({ value }), error => ({ code:error.code }));
     t.ok('スレッドを閉じた後は同じ会話も断る', closedOpen.value === undefined && closedOpen.code === 'INVALID', JSON.stringify(closedOpen));
     threadWs.close();
+    // 子孫（agent-tasks の全件の走査）は、枠の会話そのものに当たれば引かない。子の照合が要るときだけ枠ごとに引く。届け先は変わらない
+    {
+      let scans = 0, scanEmit = null;
+      const got = [];
+      const scanClient = { readyState:1, OPEN:1, send:message => got.push(JSON.parse(message).event) };
+      const scanWs = createBrowserUnifyWs({ relay:{ onTabEvent(fn) { scanEmit = fn; return () => { scanEmit = null; }; }, unify:{ tabInfo:{ list:() => [] } } },
+        clients:() => new Set([scanClient]), watching:() => 'main', watchingModal:() => 'modal', watchingThread:() => ['bot-a'], watchingWindows:() => ['w1', 'w2', 'w3'],
+        descendants:id => { scans++; return id === 'w3' ? ['w3/child'] : []; } });
+      for (const id of ['main', 'modal', 'bot-a', 'w1', 'w2', 'w3']) scanEmit('tab:info', { sessionId:id, targetId:'t', windowId:1, url:'https://x/', title:id });
+      t.ok('枠の会話そのもののタブの知らせは、子孫を引かずに届く', scans === 0 && got.length === 6, `scans=${scans} got=${got.length}`);
+      scanEmit('tab:info', { sessionId:'w3/child', targetId:'t', windowId:1, url:'https://x/', title:'child' });
+      t.ok('子の会話は子孫を引いて照合し、当たった枠で止める', got.at(-1)?.sessionId === 'w3/child' && scans === 6, `scans=${scans}`);
+      scans = 0; got.length = 0;
+      scanEmit('tab:info', { sessionId:'other', targetId:'t', windowId:1, url:'https://x/', title:'other' });
+      t.ok('どの枠にも無い会話は今までどおり届かない', got.length === 0 && scans === 6, `scans=${scans}`);
+      scanWs.close();
+    }
     ws.close(); t.ok('relay subscription can be removed', emit === null);
     {
       const server = await startServer({dataDir:path.join(root, 'server'), env:{PLEIAD_BACKENDS:'fake'}});
