@@ -17,26 +17,24 @@ const rejects = async fn => { try { await fn(); return null; } catch (error) { r
 export default async function (t) {
   const nsh = await fs.readFile(path.join(root, 'build', 'installer.nsh'), 'utf8');
   const beforeInstall = nsh.split(/!macro customInstall\r?\n/)[0];
-  // 試験用の exe 削除（PLEIAD_TEST_DROP_APP_EXECUTABLE*）は製品のビルドに入らないので外し、
-  // 再展開の最後の手段が掃除する $PLUGINSDIR\7z-out だけはインストール先・データに触れない一時フォルダーなので外す
+  // 試験用の exe 削除（PLEIAD_TEST_DROP_APP_EXECUTABLE*）は製品のビルドに入らないので外す
   const destructiveScan = beforeInstall
-    .replace(/^[ \t]*!ifdef PLEIAD_TEST_DROP_APP_EXECUTABLE(?:_AFTER_RETRY)?\r?\n[\s\S]*?^[ \t]*!endif\r?\n/gm, '')
-    .replace(/^[ \t]*RMDir \/r "\$PLUGINSDIR\\7z-out"\r?\n/gm, '');
+    .replace(/^[ \t]*!ifdef PLEIAD_TEST_DROP_APP_EXECUTABLE(?:_AFTER_RETRY)?\r?\n[\s\S]*?^[ \t]*!endif\r?\n/gm, '');
   t.ok('旧 appId（jp.ply.desktop）の GUID は、electron-builder が作る値（6cc4cb2e-…）', REAL_GUID.old === '6cc4cb2e-13ed-5673-aa7d-7c6340bf0fe9');
   t.ok('新 appId（dev.pleiad.desktop）の GUID は 9981391c-98cf-550f-9988-a89c2581609e', REAL_GUID.new === '9981391c-98cf-550f-9988-a89c2581609e');
   t.ok('installer.nsh の PLEIAD_NEW_GUID の既定は、新 appId の GUID', nsh.includes(`!define PLEIAD_NEW_GUID "${guidOf(REAL.newAppId)}"`));
   t.ok('installer.nsh は新 GUID のアンインストーラーを、データを残す引数で走らせ、ショートカットを残す（/S /KEEP_APP_DATA --updated --keep-shortcuts _?=）', /\/S \/KEEP_APP_DATA \$\{FLAG\} --updated \$pleiadRevKeep _\?=\$pleiadRevDir/.test(nsh) && /StrCpy \$pleiadRevKeep "--keep-shortcuts"\r?\n\s*!insertmacro pleiadRemoveInstall \$\{ROOT\} "\$\{FLAG\}" \$\{PLEIAD_NEW_GUID\}/.test(nsh));
   t.ok('installer.nsh は HKCU と HKLM の両方を見る（/currentuser・/allusers）', /pleiadRevertOne HKCU "\/currentuser"/.test(nsh) && /pleiadRevertOne HKLM "\/allusers"/.test(nsh));
-  t.ok('installer.nsh は失敗したら入れずに止め、データを消すコマンドを持たない（RMDir・Delete は新 GUID のレジストリと試験用の exe 削除・展開用一時フォルダー以外に無い）', /SetErrorLevel 3/.test(nsh) && !/RMDir|\bDelete\s/.test(destructiveScan));
+  t.ok('installer.nsh は失敗したら入れずに止め、データを消すコマンドを持たない（RMDir・Delete は新 GUID のレジストリと試験用の exe 削除以外に無い）', /SetErrorLevel 3/.test(nsh) && !/RMDir|\bDelete\s/.test(destructiveScan));
   t.ok('新 GUID のインストーラー自身は自分を消さない（APP_GUID の比較で囲う）', nsh.includes('!if "${APP_GUID}" != "${PLEIAD_NEW_GUID}"'));
   {
     // 製品のビルド（PLEIAD_TEST_SILENT_DIALOG が無い側）の revert・forward の部分を取り出す。移行の失敗の MessageBox 3 つには /SD を付けない。
-    // 本体の exe の確認で足した 2 つ（再展開の問い合わせ・中止）には、黙って入れる更新が窓で止まらないように /SD を付ける
+    // 本体の exe の確認で足した中止には、黙って入れる更新が窓で止まらないように /SD を付ける
     const revert = nsh.split(/!macro customInstall\r?\n/)[0];
     const product = revert.replace(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG\r?\n[\s\S]*?^[ \t]*!else\r?\n([\s\S]*?)^[ \t]*!endif\r?\n/gm, '$1');
     const boxes = product.split(/\r?\n/).filter(l => /^\s*MessageBox\b/.test(l));
-    t.ok('製品のビルドでは MessageBox は 5 つ: 移行の失敗の 3 つに /SD を付けず、再展開の問い合わせと exe 不明の中止には /SD を付ける（移行の失敗の窓は試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
-      boxes.length === 5 && boxes.slice(2).every(l => !/\/SD\b/.test(l)) && boxes[0].includes('/SD IDRETRY') && boxes[1].includes('/SD IDOK') && /Could not remove the previous Pleiad/.test(boxes[2]) && /\$\(uninstallFailed\)/.test(boxes[3]) && /Could not remove the renamed Pleiad/.test(boxes[4])
+    t.ok('製品のビルドでは MessageBox は 4 つ: 移行の失敗の 3 つに /SD を付けず、exe 不明の中止には /SD を付ける（移行の失敗の窓は試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
+      boxes.length === 4 && boxes.slice(1).every(l => !/\/SD\b/.test(l)) && boxes[0].includes('/SD IDOK') && /Could not remove the previous Pleiad/.test(boxes[1]) && /\$\(uninstallFailed\)/.test(boxes[2]) && /Could not remove the renamed Pleiad/.test(boxes[3])
       && (revert.match(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG/gm) ?? []).length === 3
       && !/^\s*!define\s+PLEIAD_TEST_(SILENT_DIALOG|DROP_APP_EXECUTABLE|DROP_APP_EXECUTABLE_AFTER_RETRY)\b/m.test(nsh));
   }

@@ -48,49 +48,10 @@
 ; electron-builder は customFiles_x64 / customFiles_arm64 を extractEmbeddedAppPackage の展開直後に呼ぶ。
 ; ここは registryAddInstallInfo・addStartMenuLink・addDesktopLink・StartApp より前なので、失敗なら「インストール済み」の登録・ショートカット・起動へ進まない。
 ; x64・arm64 の両方の分岐に同じ確認がコンパイル時に並ぶので、確認本体は Function に置く（Section の中にラベルを 2 回出さない）。
-; extractAppPackage.nsh の extractUsing7za は固定のラベルを持ち、Section にそのまま挿すと最初の展開と重なってコンパイルできない。
-; Function ならラベルが分かれるが、Function を作る customHeader の展開時点では extractUsing7za がまだ定義されていない。
-; そのため再展開用の処理は extractUsing7za と同じに保ち、ラベルを PleiadRetry* に変え、利用者が中止したときも 0 以外で終わるようにだけ直してある。
+; 再展開は CopyFiles の仲介をせず、extractUsing7za が最後の手段として使う形（Nsis7z::Extract でインストール先へ直接展開）で 1 回だけ行う。
+; exe が無いのでその exe がロックされていることはなく、結果は直後に確かめる。問い合わせの窓と再試行の輪は要らない。
 !macro pleiadInstallerVerificationFunctions
   Var pleiadRetryPackageFile
-
-  Function pleiadExtractAppPackageForRetry
-    Push $OUTDIR
-    CreateDirectory "$PLUGINSDIR\7z-out"
-    ClearErrors
-    SetOutPath "$PLUGINSDIR\7z-out"
-    Nsis7z::Extract "$pleiadRetryPackageFile"
-    Pop $R0
-    SetOutPath $R0
-
-    StrCpy $R1 0
-
-    PleiadRetryLoopExtract7za:
-      IntOp $R1 $R1 + 1
-      CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" $OUTDIR
-      IfErrors 0 PleiadRetryDoneExtract7za
-
-      DetailPrint `Can't modify "${PRODUCT_NAME}"'s files.`
-      ${if} $R1 < 5
-        Goto PleiadRetryExtract7za
-      ${else}
-        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDRETRY IDCANCEL PleiadRetryAbortExtract7za
-      ${endIf}
-
-      RMDir /r "$PLUGINSDIR\7z-out"
-      Nsis7z::Extract "$pleiadRetryPackageFile"
-      Goto PleiadRetryDoneExtract7za
-
-    PleiadRetryAbortExtract7za:
-      SetErrorLevel 4
-      Quit
-
-    PleiadRetryExtract7za:
-      Sleep 1000
-      Goto PleiadRetryLoopExtract7za
-
-    PleiadRetryDoneExtract7za:
-  FunctionEnd
 
   ; 本体の exe だけを確かめる。ほかのファイルまで広げない（壊れ方の分からないものを特別扱いしない）。
   ; PLEIAD_TEST_DROP_APP_EXECUTABLE* は試験のビルドだけが定義する印。製品のビルドでは定義しない。
@@ -108,7 +69,8 @@
       DetailPrint "The application executable is missing after extracting the application files: $appExe"
       ${if} ${FileExists} "$pleiadRetryPackageFile"
         DetailPrint "Extracting the application package again from $pleiadRetryPackageFile"
-        Call pleiadExtractAppPackageForRetry
+        SetOutPath $INSTDIR
+        Nsis7z::Extract "$pleiadRetryPackageFile"
       ${else}
         DetailPrint "The embedded application package is missing: $pleiadRetryPackageFile"
       ${endIf}
