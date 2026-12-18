@@ -41,15 +41,15 @@ export default async function (t) {
   t.ok('customInstall: 固定の付け替えを呼び、AUMID を付け直す', /Call pleiadRepinTaskbar/.test(nsh) && /WinShell::SetLnkAUMI "\$newStartMenuLink" "\$\{APP_ID\}"/.test(nsh) && /WinShell::SetLnkAUMI/.test(nsh.split('!macro pleiadForwardFunctions')[1] ?? ''));
   t.ok('固定の付け替え: 旧い exe を指すものだけを新しい exe に書き換える（旧 exe の入れ先は旧い入れ先から決め、無関係の固定には触れない）', /\$3 == \$pleiadFwdExeUser/.test(nsh) && /\$3 == \$pleiadFwdExeMachine/.test(nsh));
   t.ok('展開の直後の確認: customFiles_x64・customFiles_arm64 が同じ確認の Function を呼ぶ', /!macro customFiles_x64\r?\n\s*StrCpy \$pleiadRetryPackageFile "\$PLUGINSDIR\\app-64\.\$\{COMPRESSION_METHOD\}"\r?\n\s*Call pleiadVerifyAppExecutable/.test(nsh) && /!macro customFiles_arm64\r?\n\s*StrCpy \$pleiadRetryPackageFile "\$PLUGINSDIR\\app-arm64\.\$\{COMPRESSION_METHOD\}"\r?\n\s*Call pleiadVerifyAppExecutable/.test(nsh));
-  t.ok('本体の exe が無ければ package の 7z を確かめてインストール先へ直接展開し直し、それでも無ければ終了コード 4 で止める', /FileExists\} "\$pleiadRetryPackageFile"[\s\S]{0,500}?SetOutPath \$INSTDIR\r?\n\s*Nsis7z::Extract "\$pleiadRetryPackageFile"[\s\S]{0,1200}?SetErrorLevel 4\r?\n\s*Quit/.test(nsh));
+  t.ok('本体の exe が無ければ package の 7z を確かめてインストール先へ直接展開し直し、それでも無ければ終了コード 4 で止める', /FileExists\} "\$pleiadRetryPackageFile"[\s\S]{0,500}?SetOutPath \$INSTDIR\r?\n\s*Nsis7z::Extract "\$pleiadRetryPackageFile"[\s\S]{0,2500}?SetErrorLevel 4\r?\n\s*Quit/.test(nsh));
 
   // 製品のビルドの安全
   t.ok('製品の installer.nsh は PLEIAD_TEST_PIN_DIR・PLEIAD_TEST_SILENT_DIALOG・PLEIAD_TEST_DROP_APP_EXECUTABLE* を !define しない（試験のビルドだけが定義する）', !/^\s*!define\s+PLEIAD_TEST_(PIN_DIR|SILENT_DIALOG|DROP_APP_EXECUTABLE|DROP_APP_EXECUTABLE_AFTER_RETRY)\b/m.test(nsh));
   {
     const product = beforeInstall.replace(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG\r?\n[\s\S]*?^[ \t]*!else\r?\n([\s\S]*?)^[ \t]*!endif\r?\n/gm, '$1');
     const boxes = product.split(/\r?\n/).filter(l => /^\s*MessageBox\b/.test(l));
-    t.ok('製品のビルドの MessageBox は 4 つ: 移行の失敗の 3 つには /SD を付けず、exe 不明の中止には黙って入れるときの既定（/SD）を付ける',
-      boxes.length === 4 && boxes.slice(1).every(l => !/\/SD\b/.test(l)) && boxes[0].includes('/SD IDOK'));
+    t.ok('製品のビルドの MessageBox は 4 つで、どれにも /SD を付けない（失敗を、黙って入れるときも利用者に見せる）',
+      boxes.length === 4 && boxes.every(l => !/\/SD\b/.test(l)));
   }
   t.ok('ファイルを置く前（customInstall より前）には、旧 GUID のレジストリと試験用の exe 削除以外を消すコマンドが無い（RMDir・Delete・RMDir /r なし）', !/RMDir|\bDelete\s/.test(destructiveScan));
   t.ok('旧い版のレジストリの控え（入れ先・ショートカット）は、旧いアンインストーラーを走らせる前に取る', (() => {

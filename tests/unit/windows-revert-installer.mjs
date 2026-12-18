@@ -28,14 +28,13 @@ export default async function (t) {
   t.ok('installer.nsh は失敗したら入れずに止め、データを消すコマンドを持たない（RMDir・Delete は新 GUID のレジストリと試験用の exe 削除以外に無い）', /SetErrorLevel 3/.test(nsh) && !/RMDir|\bDelete\s/.test(destructiveScan));
   t.ok('新 GUID のインストーラー自身は自分を消さない（APP_GUID の比較で囲う）', nsh.includes('!if "${APP_GUID}" != "${PLEIAD_NEW_GUID}"'));
   {
-    // 製品のビルド（PLEIAD_TEST_SILENT_DIALOG が無い側）の revert・forward の部分を取り出す。移行の失敗の MessageBox 3 つには /SD を付けない。
-    // 本体の exe の確認で足した中止には、黙って入れる更新が窓で止まらないように /SD を付ける
+    // 製品のビルド（PLEIAD_TEST_SILENT_DIALOG が無い側）の revert・forward の部分を取り出す。失敗の MessageBox 4 つには /SD を付けない。
     const revert = nsh.split(/!macro customInstall\r?\n/)[0];
     const product = revert.replace(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG\r?\n[\s\S]*?^[ \t]*!else\r?\n([\s\S]*?)^[ \t]*!endif\r?\n/gm, '$1');
     const boxes = product.split(/\r?\n/).filter(l => /^\s*MessageBox\b/.test(l));
-    t.ok('製品のビルドでは MessageBox は 4 つ: 移行の失敗の 3 つに /SD を付けず、exe 不明の中止には /SD を付ける（移行の失敗の窓は試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
-      boxes.length === 4 && boxes.slice(1).every(l => !/\/SD\b/.test(l)) && boxes[0].includes('/SD IDOK') && /Could not remove the previous Pleiad/.test(boxes[1]) && /\$\(uninstallFailed\)/.test(boxes[2]) && /Could not remove the renamed Pleiad/.test(boxes[3])
-      && (revert.match(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG/gm) ?? []).length === 3
+    t.ok('製品のビルドでは MessageBox は 4 つ: 移行の失敗の 3 つに /SD を付けず、exe 不明の中止にも /SD を付けない（移行の失敗の窓は試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
+      boxes.length === 4 && boxes.every(l => !/\/SD\b/.test(l)) && /Could not install \$/.test(boxes[0]) && /Could not remove the previous Pleiad/.test(boxes[1]) && /\$\(uninstallFailed\)/.test(boxes[2]) && /Could not remove the renamed Pleiad/.test(boxes[3])
+      && (revert.match(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG/gm) ?? []).length === 4
       && !/^\s*!define\s+PLEIAD_TEST_(SILENT_DIALOG|DROP_APP_EXECUTABLE|DROP_APP_EXECUTABLE_AFTER_RETRY)\b/m.test(nsh));
   }
   t.ok('試験用の GUID は 2 つとも本物と重ならず、互いに違う', (() => { try { assertRevertIsolated(); return OLD.guid !== NEW.guid; } catch { return false; } })());

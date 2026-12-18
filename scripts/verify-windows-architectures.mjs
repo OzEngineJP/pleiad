@@ -95,7 +95,7 @@ export async function verifyWindowsInstallerForward(directory, { root = path.res
     ['the old uninstaller run from the install (pleiadForwardRemove)', nsh.includes('!insertmacro pleiadForwardRemove') && nsh.includes('!macro pleiadForwardRemove')],
     ['the taskbar pin re-point (pleiadRepinTaskbar)', nsh.includes('Call pleiadRepinTaskbar')],
     ['the executable verification after extraction (customFiles_x64/customFiles_arm64)', nsh.includes('!macro customFiles_x64') && nsh.includes('!macro customFiles_arm64') && (nsh.match(/Call pleiadVerifyAppExecutable/g) ?? []).length >= 2],
-    ['the executable verification failure stop (SetErrorLevel 4 after the /SD IDOK message)', /MessageBox MB_OK\|MB_ICONSTOP[^\r\n]*\/SD IDOK\r?\n\s*SetErrorLevel 4\r?\n\s*Quit/.test(nsh)],
+    ['the executable verification failure stop (SetErrorLevel 4 after the production message)', /MessageBox MB_OK\|MB_ICONSTOP[^\r\n]*data was not touched\."\r?\n\s*!endif\r?\n\s*SetErrorLevel 4\r?\n\s*Quit/.test(nsh)],
     ['no PLEIAD_TEST_PIN_DIR define (test-only; it would point the pin re-point at a test folder)', !/^\s*!define\s+PLEIAD_TEST_PIN_DIR\b/m.test(nsh)],
     ['no PLEIAD_TEST_SILENT_DIALOG define (test-only; it would hide the update-failure dialog)', !/^\s*!define\s+PLEIAD_TEST_SILENT_DIALOG\b/m.test(nsh)],
     ['no PLEIAD_TEST_DROP_APP_EXECUTABLE defines (test-only; they would remove the installed executable)', !/^\s*!define\s+PLEIAD_TEST_DROP_APP_EXECUTABLE(?:_AFTER_RETRY)?\b/m.test(nsh)],

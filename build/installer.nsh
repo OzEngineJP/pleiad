@@ -87,7 +87,12 @@
 
     ${ifNot} ${FileExists} "$appExe"
       DetailPrint "The application executable is still missing after retrying extraction: $appExe"
-      MessageBox MB_OK|MB_ICONSTOP "Could not install ${PRODUCT_NAME} because the application executable is missing: $appExe. The installation was stopped before shortcuts and the installed-entry registration were created. Please run this installer again. If it still fails, restart the PC and run this installer again. Your data was not touched." /SD IDOK
+      ; 黙って入れる（/S）ときも窓を出す（/SD を付けない）。試験のビルドだけ /SD IDOK
+      !ifdef PLEIAD_TEST_SILENT_DIALOG
+        MessageBox MB_OK|MB_ICONSTOP "Could not install ${PRODUCT_NAME} because the application executable is missing: $appExe. The installation was stopped before shortcuts and the installed-entry registration were created. Please run this installer again. If it still fails, restart the PC and run this installer again. Your data was not touched." /SD IDOK
+      !else
+        MessageBox MB_OK|MB_ICONSTOP "Could not install ${PRODUCT_NAME} because the application executable is missing: $appExe. The installation was stopped before shortcuts and the installed-entry registration were created. Please run this installer again. If it still fails, restart the PC and run this installer again. Your data was not touched."
+      !endif
       SetErrorLevel 4
       Quit
     ${endIf}
