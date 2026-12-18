@@ -935,11 +935,11 @@ export function notificationTable(db) {
     updateData(dedupeKey, data) {
       return Number(prepared(db, 'UPDATE notifications SET data = ? WHERE dedupe_key = ?').run(jsonOf(data), dedupeKey).changes) > 0;
     },
-    /** 未解決の待ちは残し、ほかの行の cutoff より前と max 件を超えた分を捨てる（既読を先に、古い順）。捨てた件数を返す */
+    /** 未解決の待ちは残し、ほかの行の cutoff より前と max 件を超えた分を捨てる（古い順）。捨てた件数を返す */
     prune(cutoff, max) {
       let n = Number(prepared(db, "DELETE FROM notifications WHERE at < ? AND NOT (kind = 'wait' AND resolved_at IS NULL)").run(cutoff).changes);
       const excess = Number(prepared(db, "SELECT COUNT(*) AS n FROM notifications WHERE NOT (kind = 'wait' AND resolved_at IS NULL)").get().n) - max;
-      if (excess > 0) n += Number(prepared(db, "DELETE FROM notifications WHERE seq IN (SELECT seq FROM notifications WHERE NOT (kind = 'wait' AND resolved_at IS NULL) ORDER BY (read_at IS NULL) ASC, at ASC, seq ASC LIMIT ?)").run(excess).changes);
+      if (excess > 0) n += Number(prepared(db, "DELETE FROM notifications WHERE seq IN (SELECT seq FROM notifications WHERE NOT (kind = 'wait' AND resolved_at IS NULL) ORDER BY at ASC, seq ASC LIMIT ?)").run(excess).changes);
       return n;
     },
     transaction: (fn) => transaction(db, fn),
