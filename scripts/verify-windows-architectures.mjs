@@ -56,6 +56,7 @@ export async function verifyWindowsInstallerRevert(directory, { root = path.reso
     ['the /KEEP_APP_DATA uninstall of the new GUID', /\/S \/KEEP_APP_DATA .*--updated \$pleiadRevKeep/.test(nsh) && nsh.includes('StrCpy $pleiadRevKeep "--keep-shortcuts"')],
     // 試験のビルドだけが定義する印。製品の .nsh が定義すると、template 既定のエラーの窓に /SD IDOK が付き、自動更新の失敗が利用者に見えなくなる
     ['no PLEIAD_TEST_SILENT_DIALOG define (test-only; it would hide the update-failure dialog)', !/^\s*!define\s+PLEIAD_TEST_SILENT_DIALOG\b/m.test(nsh)],
+    ['no PLEIAD_TEST_DROP_APP_EXECUTABLE defines (test-only; they would remove the installed executable)', !/^\s*!define\s+PLEIAD_TEST_DROP_APP_EXECUTABLE(?:_AFTER_RETRY)?\b/m.test(nsh)],
   ].filter(([, ok]) => !ok).map(([what]) => what);
   if (missing.length) throw new Error(`Windows installer revert: ${include} is missing ${missing.join(', ')}`);
   console.log('Windows installer revert cleanup (new GUID) verified in the build inputs.');
@@ -93,8 +94,11 @@ export async function verifyWindowsInstallerForward(directory, { root = path.res
     ['!macro customInit', nsh.includes('!macro customInit') && nsh.includes('!insertmacro pleiadForwardInit')],
     ['the old uninstaller run from the install (pleiadForwardRemove)', nsh.includes('!insertmacro pleiadForwardRemove') && nsh.includes('!macro pleiadForwardRemove')],
     ['the taskbar pin re-point (pleiadRepinTaskbar)', nsh.includes('Call pleiadRepinTaskbar')],
+    ['the executable verification after extraction (customFiles_x64/customFiles_arm64)', nsh.includes('!macro customFiles_x64') && nsh.includes('!macro customFiles_arm64') && (nsh.match(/Call pleiadVerifyAppExecutable/g) ?? []).length >= 2],
+    ['the executable verification failure stop (SetErrorLevel 4 after the /SD IDOK message)', /MessageBox MB_OK\|MB_ICONSTOP[^\r\n]*\/SD IDOK\r?\n\s*SetErrorLevel 4\r?\n\s*Quit/.test(nsh)],
     ['no PLEIAD_TEST_PIN_DIR define (test-only; it would point the pin re-point at a test folder)', !/^\s*!define\s+PLEIAD_TEST_PIN_DIR\b/m.test(nsh)],
     ['no PLEIAD_TEST_SILENT_DIALOG define (test-only; it would hide the update-failure dialog)', !/^\s*!define\s+PLEIAD_TEST_SILENT_DIALOG\b/m.test(nsh)],
+    ['no PLEIAD_TEST_DROP_APP_EXECUTABLE defines (test-only; they would remove the installed executable)', !/^\s*!define\s+PLEIAD_TEST_DROP_APP_EXECUTABLE(?:_AFTER_RETRY)?\b/m.test(nsh)],
   ].filter(([, ok]) => !ok).map(([what]) => what);
   if (missing.length) throw new Error(`Windows installer forward: ${configFile.origin} / ${include} is missing ${missing.join(', ')}`);
   console.log('Windows installer forward migration (old GUID to new) verified in the build inputs.');
