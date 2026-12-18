@@ -75,7 +75,8 @@ export function describeNotification(n, t, titleOf = () => '') {
     // チャンネルの通話が始まった（C6）。押すとそのチャンネルを開く（頭の電話から入れる）
     line = n.event === 'missed' ? t('channels:call.history.missed', { name: n.from?.name ?? '' }) : t('inbox.line.call');
   } else if (n.kind === 'done') {
-    if (n.target?.channelId && n.target.channelId !== 'home') line = t('notify.completed');
+    if (n.reply) line = t('inbox.line.reply', { name, excerpt: n.excerpt ?? '' });
+    else if (n.target?.channelId && n.target.channelId !== 'home') line = t('notify.completed');
     else line = title ? t('inbox.line.done.titled', { title }) : t('inbox.line.done.plain');
   } else {
     line = name ? t('inbox.line.mention.named', { name }) : t('inbox.line.mention.plain');
@@ -91,7 +92,7 @@ export function describeNotification(n, t, titleOf = () => '') {
   else if (n.target?.settings === 'remote') place = t('inbox.place.remote');
   // Chrome の操作待ちが済んだことは「承認済み」と言わない（承認ではない）。「…待っていました」だけで足りる。戻らないコマンドの決着も同じ
   const outcome = n.kind === 'wait' && n.outcome && !(n.ask === 'chrome' && n.outcome === 'allowed') && n.ask !== 'command' ? t(`inbox.outcome.${n.outcome}`) : '';
-  const icon = n.kind === 'wait' ? (open ? 'wait' : 'closed') : n.kind;
+  const icon = n.kind === 'wait' ? (open ? 'wait' : 'closed') : n.kind === 'done' && n.reply ? 'reply' : n.kind;
   return { icon, line, place, outcome, open };
 }
 

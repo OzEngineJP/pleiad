@@ -37,16 +37,19 @@ final class NotificationService: UNNotificationServiceExtension {
         if stale { return finish() }
         // 題は会話名（端末の言葉の「何があったか」が本文）、小題はホスト名 —— Android の NotifyPresenter と同じ型
         let device = notice.kind == NoticeKind.DEVICE
+        let reply = notice.kind == NoticeKind.DONE && notice.excerpt != nil && !notice.actor.isEmpty
         let untitled = NSLocalizedString("notify_untitled", comment: "no conversation name")
-        mutable.title = device ? bodyText(notice) : (notice.title.isEmpty ? untitled : notice.title)
+        let place = notice.title.isEmpty ? untitled : notice.title
+        mutable.title = device ? bodyText(notice) : reply ? String(format: NSLocalizedString("notify_reply", comment: ""), notice.actor, notice.excerpt ?? "") : place
         mutable.body = device ? String(format: NSLocalizedString("notify_device_body", comment: ""), notice.title.isEmpty ? "?" : notice.title)
-                              : bodyText(notice)
+                              : reply ? place : bodyText(notice)
         if !notice.host.isEmpty { mutable.subtitle = notice.host }
-        mutable.threadIdentifier = "pleiad-notices:\(h)"
+        mutable.threadIdentifier = notice.collapse.isEmpty ? "pleiad-notices:\(h)" : "pleiad-notices:\(h):\(notice.collapse)"
+        let slot = notice.collapse.isEmpty ? notice.session : notice.collapse
         var userInfo = mutable.userInfo
-        userInfo["pleiad"] = ["h": h, "s": notice.session, "seq": NSNumber(value: notice.seq)]
+        userInfo["pleiad"] = ["h": h, "s": notice.session, "c": slot, "seq": NSNumber(value: notice.seq)]
         mutable.userInfo = userInfo
-        tidy(h: h, session: notice.session, seq: notice.seq)
+        tidy(h: h, session: slot, seq: notice.seq)
         finish()
     }
 
@@ -78,7 +81,8 @@ final class NotificationService: UNNotificationServiceExtension {
                 guard let p = n.request.content.userInfo["pleiad"] as? [String: Any],
                       p["h"] as? String == h else { continue }
                 let oldSeq = (p["seq"] as? NSNumber)?.int64Value ?? 0
-                if (p["s"] as? String == session && oldSeq <= seq) || oldSeq <= seq && (p["s"] as? String).isNilOrEmpty {
+                let key = (p["c"] as? String)?.isEmpty == false ? p["c"] as? String : p["s"] as? String
+                if (key == session && oldSeq <= seq) || oldSeq <= seq && key.isNilOrEmpty {
                     drop.append(n.request.identifier)
                 }
             }

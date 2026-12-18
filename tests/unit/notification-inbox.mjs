@@ -191,6 +191,26 @@ export default async function (t) {
     t.ok('bot の会話の失敗は、返事の投稿を引けなくてもチャンネル・スレッドへ飛ぶ（会話の uuid は持たない）。bot の名前・チャンネル名・スレッドの題（根の投稿の最初の行）を控える',
       botFail && botFail.target.channelId === 'c_dev' && botFail.target.threadId === 'p_root' && !botFail.target.postId && !botFail.target.uuid && botFail.actor?.name === 'Kit' && botFail.channelName === 'dev' && botFail.threadTitle === 'ヘッダーの余白を揃える');
 
+    const replyPost = (postId, excerpt) => ({ channelId: 'c_dev', threadId: 'p_root', postId, title: 'ヘッダーの余白を揃える', excerpt, actor: { kind: 'bot', name: 'Kit', icon: '🦊' } });
+    const firstReply = await sources.completion({ sessionId: 'bot', outcome: 'ok', completedAt: clock + 10, channelPost: replyPost('p_r1', '調べた結果です') });
+    await sources.completion({ sessionId: 'bot', outcome: 'ok', completedAt: clock + 11, channelPost: replyPost('p_r2', '直しました') });
+    const everyRow = () => {
+      const rows = [];
+      for (let before = null; ;) {
+        const page = inbox.list({ limit: 100, before });
+        rows.push(...page.items);
+        before = page.items.at(-1)?.seq;
+        if (!page.hasMore || before == null) return rows;
+      }
+    };
+    const replyRows = () => everyRow().filter((x) => x.reply && x.target.threadId === 'p_root');
+    t.ok('bot の返信の完了は投稿の書き出しを持つ。同じスレッドの未読の行は増えず、最新の投稿へ書き替わる',
+      firstReply?.reply === true && firstReply.excerpt === '調べた結果です' && replyRows().length === 1 && replyRows()[0].id === firstReply.id
+      && replyRows()[0].excerpt === '直しました' && replyRows()[0].target.postId === 'p_r2' && replyRows()[0].at === clock + 11, JSON.stringify(replyRows()));
+    inbox.markRead({ ids: [firstReply.id] });
+    await sources.completion({ sessionId: 'bot', outcome: 'ok', completedAt: clock + 12, channelPost: replyPost('p_r3', 'もう一度直しました') });
+    t.ok('既読の返信の行は残し、新しい返信は別の行にする', replyRows().length === 2 && replyRows()[0].target.postId === 'p_r3' && replyRows()[1].target.postId === 'p_r2');
+
     lookups.views.delete('chat');
     await sources.permissionOpened({ id: 'card-9', sessionId: 'child', kind: 'tool', via: 'chat' });
     const asked = inbox.list({ filter: 'wait' }).items.find((x) => x.target.sessionId === 'chat' && x.outcome === undefined);

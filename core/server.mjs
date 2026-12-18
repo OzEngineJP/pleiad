@@ -21,6 +21,7 @@ import { agentTaskReply } from './agent-task-replies.mjs';
 import { historyGaveUp, readWithRetry, transientStorageError } from './history-retry.mjs';
 import { createCompletionNotices, hasPendingChild, canSteerNotice } from './completion-notices.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
+import { firstLineExcerpt } from '../web/channels/reply-excerpt.mjs';
 import { createSettingApprovals } from './setting-approvals.mjs';
 import { createWaitingCards } from './waiting-cards.mjs';
 import { createAgentBridge, AGENTS_MCP_PATH, DELEGATING_TOOLS, kindList, kindDescription } from './agent-bridge.mjs';
@@ -5362,7 +5363,14 @@ const completionNotices = createCompletionNotices({
     const title = root ? await channels.resolvedThreadTitle(root) : channel.name;
     const completedAt = Date.now();
     const post = await channels.completePost({ ...address, sessionId, completedAt });
-    return post ? { ...address, title, completedAt: post.completedAt } : null;
+    if (!post) return null;
+    const botKind = (await store.get(sessionId).catch(() => null))?.bot?.kind;
+    if (botKind !== 'thread' && botKind !== 'dm') return { ...address, title, completedAt: post.completedAt };
+    const botId = post.turn?.botId ?? (post.author?.kind === 'bot' ? post.author.botId : null);
+    const bot = botId ? await botHost.opsDeps().bots.get({ botId }).catch(() => null) : null;
+    const excerpt = firstLineExcerpt(post).text;
+    return { ...address, title, completedAt: post.completedAt, ...(excerpt ? { excerpt } : {}),
+      ...(bot ? { actor: { kind: 'bot', name: bot.name ?? '', ...(bot.icon ? { icon: bot.icon } : {}) } } : {}) };
   },
   // チャンネルの通知を切った（channel.notify === false）会話の完了・失敗は知らせない（承認・質問の待ちと未読の印は別の道なので残る）。
   // ルーティンの実行の完了・失敗は、ルーティンの notify で知らせを止めることがある（core/routines/notice.mjs）
@@ -5382,8 +5390,9 @@ const completionNotices = createCompletionNotices({
     if (channelPost) {
       if (quiet) return;
       const { channelId, threadId, title } = channelPost;
-      pushNotifier.finished({ sessionId: channelNoticeId({ channelId, threadId }), target: channelNoticeId(channelPost),
-        outcome, completedAt, startedAt, title });
+      const collapse = channelNoticeId({ channelId, threadId });
+      pushNotifier.finished({ sessionId: collapse, target: channelNoticeId(channelPost), collapse,
+        outcome, completedAt, startedAt, title, excerpt: channelPost.excerpt, actor: channelPost.actor?.name });
       return;
     }
     store.get(sessionId).then(async meta => {

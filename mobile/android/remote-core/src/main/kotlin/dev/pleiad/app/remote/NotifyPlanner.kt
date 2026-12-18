@@ -20,7 +20,7 @@ package dev.pleiad.app.remote
 class NotifyPlanner(private val now: () -> Long = System::currentTimeMillis) {
     // A close can arrive before its ring or behind unrelated notifications.
     private val calls = mutableMapOf<String, Long>()
-    private class Slot(var kind: String, var title: String, var host: String, var at: Long, val ids: MutableSet<String> = LinkedHashSet()) {
+    private class Slot(var kind: String, var title: String, var host: String, var at: Long, var target: String, var excerpt: String? = null, var actor: String = "", val ids: MutableSet<String> = LinkedHashSet()) {
         /** Its own notification was posted (completions keep it even while a bundle sits on top). */
         var shown = false
     }
@@ -91,9 +91,10 @@ class NotifyPlanner(private val now: () -> Long = System::currentTimeMillis) {
             return out
         }
         if (session != null) {
-            val removed = h.slots.remove(session)
-            if (removed?.kind == NoticeKind.DONE) {
-                out += NotifyAction.Cancel(slotKey(hostId, session))
+            val slotId = if (h.slots.containsKey(session)) session else h.slots.entries.firstOrNull { it.value.target == session }?.key
+            val removed = slotId?.let(h.slots::remove)
+            if (slotId != null && removed?.kind == NoticeKind.DONE) {
+                out += NotifyAction.Cancel(slotKey(hostId, slotId))
                 out += syncDone(h, hostId, alert = false)
             }
         }
@@ -105,21 +106,22 @@ class NotifyPlanner(private val now: () -> Long = System::currentTimeMillis) {
 
     private fun post(h: HostState, n: PushNotice): List<NotifyAction> {
         val hostId = n.hostId
-        val old = h.slots.remove(n.session)
-        val slot = Slot(n.kind, n.title, h.host, n.at)
+        val slotId = n.collapse.ifEmpty { n.session }
+        val old = h.slots.remove(slotId)
+        val slot = Slot(n.kind, n.title, h.host, n.at, n.session, n.excerpt, n.actor)
         if (attention(n.kind) && n.kind != NoticeKind.FAILED && n.kind != NoticeKind.SCHEDULE_MISSED) {
             // approvals / questions already waiting in this conversation stay counted
             if (old != null && attention(old.kind) && old.kind != NoticeKind.FAILED && old.kind != NoticeKind.SCHEDULE_MISSED) slot.ids += old.ids
             slot.ids += n.id ?: "?"
         }
-        h.slots[n.session] = slot
+        h.slots[slotId] = slot
         while (h.slots.size > MAX_SLOTS) h.slots.remove(h.slots.keys.first())
         val out = ArrayList<NotifyAction>()
         if (attention(n.kind)) {
             slot.shown = true
             out += NotifyAction.Post(
-                slotKey(hostId, n.session), n.kind, hostId, h.host, n.session, n.title, n.at, attention = true,
-                pending = maxOf(1, slot.ids.size),
+                slotKey(hostId, slotId), n.kind, hostId, h.host, n.session, n.title, n.at, attention = true,
+                pending = maxOf(1, slot.ids.size), excerpt = n.excerpt, actor = n.actor,
             )
             if (old != null && old.kind == NoticeKind.DONE) out += syncDone(h, hostId, alert = false)
         } else {
@@ -130,23 +132,24 @@ class NotifyPlanner(private val now: () -> Long = System::currentTimeMillis) {
 
     private fun cancel(h: HostState, n: PushNotice): List<NotifyAction> {
         val hostId = n.hostId
-        val slot = h.slots[n.session]
-        val key = slotKey(hostId, n.session)
+        val slotId = n.collapse.ifEmpty { n.session }
+        val slot = h.slots[slotId]
+        val key = slotKey(hostId, slotId)
         return when (n.cancel) {
             "approval" -> when {
                 slot == null -> listOf(NotifyAction.Cancel(key))
                 slot.kind != NoticeKind.APPROVAL && slot.kind != NoticeKind.QUESTION -> emptyList()
                 else -> {
                     if (n.id != null) slot.ids.remove(n.id) else slot.ids.clear()
-                    if (slot.ids.isEmpty()) { h.slots.remove(n.session); listOf(NotifyAction.Cancel(key)) }
-                    else listOf(NotifyAction.Post(key, slot.kind, hostId, h.host, n.session, slot.title, slot.at, attention = true, silent = true, pending = slot.ids.size))
+                    if (slot.ids.isEmpty()) { h.slots.remove(slotId); listOf(NotifyAction.Cancel(key)) }
+                    else listOf(NotifyAction.Post(key, slot.kind, hostId, h.host, slot.target, slot.title, slot.at, attention = true, silent = true, pending = slot.ids.size, excerpt = slot.excerpt, actor = slot.actor))
                 }
             }
             "device" -> if (n.id != null) listOf(NotifyAction.Cancel(deviceKey(hostId, n.id))) else emptyList()
             "seen" -> when {
                 slot == null -> listOf(NotifyAction.Cancel(key))
                 slot.kind == NoticeKind.DONE || slot.kind == NoticeKind.FAILED || slot.kind == NoticeKind.SCHEDULE_MISSED -> {
-                    h.slots.remove(n.session)
+                    h.slots.remove(slotId)
                     listOf<NotifyAction>(NotifyAction.Cancel(key)) + (if (slot.kind == NoticeKind.DONE) syncDone(h, hostId, alert = false) else emptyList())
                 }
                 else -> emptyList()
@@ -171,18 +174,18 @@ class NotifyPlanner(private val now: () -> Long = System::currentTimeMillis) {
                 if (!slot.shown || alert) {
                     // Overwriting its own earlier notification keeps it quiet; a first showing alerts
                     slot.shown = true
-                    out += NotifyAction.Post(slotKey(hostId, session), NoticeKind.DONE, hostId, h.host, session, slot.title, slot.at, attention = false, silent = !alert)
+                    out += NotifyAction.Post(slotKey(hostId, session), NoticeKind.DONE, hostId, h.host, slot.target, slot.title, slot.at, attention = false, silent = !alert, excerpt = slot.excerpt, actor = slot.actor)
                 }
             }
             else -> {
                 for ((session, slot) in dones) if (!slot.shown) {
                     // Each completion keeps a row under the bundle; the bundle carries the alert for a new one
                     slot.shown = true
-                    out += NotifyAction.Post(slotKey(hostId, session), NoticeKind.DONE, hostId, h.host, session, slot.title, slot.at, attention = false, silent = true)
+                    out += NotifyAction.Post(slotKey(hostId, session), NoticeKind.DONE, hostId, h.host, slot.target, slot.title, slot.at, attention = false, silent = true, excerpt = slot.excerpt, actor = slot.actor)
                 }
                 val newest = dones.last()
                 h.bundled = true
-                out += NotifyAction.Bundle(bundleKey(hostId), hostId, h.host, dones.size, dones.reversed().map { it.value.title }, newest.key, newest.value.at, silent = !alert)
+                out += NotifyAction.Bundle(bundleKey(hostId), hostId, h.host, dones.size, dones.reversed().map { it.value.title }, newest.value.target, newest.value.at, silent = !alert)
             }
         }
         return out

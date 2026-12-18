@@ -309,13 +309,15 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       const threadId = channelPost?.threadId ?? place.threadId;
       const scope = channelPost ? channelNoticeId({ channelId, threadId }) : sessionId;
       const postId = channelPost?.postId ?? (kind === 'failed' && place.channelId ? await failedPostOf(place.channelId, place.threadId, sessionId).catch(() => null) : null);
-      const readAt = channelPost ? await getChannels()?.readPosition({ channelId, threadId }) : null;
+      const readAt = channelPost ? await getChannels()?.readPosition?.({ channelId, threadId }) : null;
+      const reply = outcome === 'ok' && channelPost && typeof channelPost.excerpt === 'string';
       // 会話の通知は at = completedAt（会話の既読 readAt と同じ時刻で突き合わせる）
       return inbox.add({
         kind, dedupeKey: `${kind === 'failed' ? 'failed' : 'done'}:${scope}:${completedAt}`, at: completedAt, sessionId, channelId,
         viewing: viewing(scope) || (readAt != null && readAt >= completedAt),
-        data: { uuid: channelId ? null : uuid, threadId, ...(postId ? { postId } : {}), actor: place.actor,
-          title: channelPost?.title ?? place.title, channelName: place.channelName, home: place.home, threadTitle: channelPost?.title ?? place.threadTitle },
+        data: { uuid: channelId ? null : uuid, threadId, ...(postId ? { postId } : {}), actor: channelPost?.actor ?? place.actor,
+          title: channelPost?.title ?? place.title, channelName: place.channelName, home: place.home, threadTitle: channelPost?.title ?? place.threadTitle,
+          ...(reply ? { reply: true, excerpt: channelPost.excerpt } : {}) },
       });
     }),
 

@@ -48,7 +48,7 @@ object NoticeKind {
     const val CALL_CLOSE = "callClose"
 }
 
-/** One decrypted notice. Titles are conversation names only (never message text). */
+/** One decrypted notice. Titles are conversation names; a bot reply completion also carries the opening line of its post. */
 data class PushNotice(
     val seq: Long,
     val at: Long,
@@ -69,6 +69,12 @@ data class PushNotice(
     val fromName: String = "",
     val expiresAt: Long = 0,
     val label: String = "",
+    /** The thread / DM whose notification replaces the previous one (empty = the session itself). */
+    val collapse: String = "",
+    /** The opening line of the bot's post (only for a bot reply completion). */
+    val excerpt: String? = null,
+    /** The bot's display name (only for a bot reply completion). */
+    val actor: String = "",
 ) {
     companion object {
         fun fromJson(o: JSONObject): PushNotice? {
@@ -82,9 +88,10 @@ data class PushNotice(
             val seq = o.optLong("seq", 0)
             if (seq <= 0) return null
             return PushNotice(
-                seq, o.optLong("at", 0), kind, o.optString("hostId"), o.optString("host"), o.optString("session"),
-                o.optString("title"), o.optString("id").takeIf { it.isNotEmpty() }, o.optString("cancel").takeIf { it.isNotEmpty() },
-                id("ringId"), id("callId"), o.optString("fromName"), o.optLong("expiresAt"), o.optString("label"),
+                seq = seq, at = o.optLong("at", 0), kind = kind, hostId = o.optString("hostId"), host = o.optString("host"), session = o.optString("session"),
+                title = o.optString("title"), collapse = o.optString("collapse"), excerpt = o.optString("excerpt").takeIf { it.isNotEmpty() }, actor = o.optString("actor"),
+                id = o.optString("id").takeIf { it.isNotEmpty() }, cancel = o.optString("cancel").takeIf { it.isNotEmpty() },
+                ringId = id("ringId"), callId = id("callId"), fromName = o.optString("fromName"), expiresAt = o.optLong("expiresAt"), label = o.optString("label"),
             )
         }
     }
@@ -111,6 +118,8 @@ sealed interface NotifyAction {
         val silent: Boolean = false,
         /** Number of approvals / questions pending in this conversation. */
         val pending: Int = 1,
+        val excerpt: String? = null,
+        val actor: String = "",
     ) : NotifyAction
 
     /** "N conversations finished" for one host: the group summary on top of the completions' own notifications. */

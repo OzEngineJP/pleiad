@@ -49,6 +49,7 @@
     <string name="notify_failed">✕ Work failed</string>
     <string name="notify_schedule_missed">A scheduled message was not sent because its time passed. Tap to check</string>
     <string name="notify_done">Work finished</string>
+    <string name="notify_reply">%1$s: %2$s</string>
     <plurals name="notify_bundle">
         <item quantity="one">%1$d conversation finished</item>
         <item quantity="other">%1$d conversations finished</item>

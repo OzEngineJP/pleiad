@@ -225,6 +225,14 @@ export default async function(t) {
   t.ok('離れていればチャットと同じ題とスレッドの名前で通知し、押すと返信を開く',
     sent.length === previousNoticeCount + 1 && sent.at(-1).title === sent[0].title
     && sent.at(-1).options.body === channelPost.title && opened.at(-1)?.postId === channelPost.postId);
+  const replyPost = { ...channelPost, excerpt: '依存を更新しました', actor: { kind: 'bot', name: 'Owl' } };
+  channelAlerts.completed({ ...botEvents[0], channelPost: replyPost, completedAt: 101 });
+  t.ok('bot の返信の完了は「bot 名: 投稿の書き出し」を題に、スレッドの名前を本文に出す。タグはスレッドで同じ',
+    sent.at(-1).title === 'Owl：依存を更新しました' && sent.at(-1).options.body === channelPost.title
+    && sent.at(-1).options.tag === 'ply:channel:c_dev:p_thread:', JSON.stringify(sent.at(-1)));
+  channelAlerts.completed({ ...botEvents[0], channelPost: { ...replyPost, postId: 'p_reply2', excerpt: '直しました' }, completedAt: 102 });
+  t.ok('同じスレッドの次の返信も同じタグで出る（ブラウザーが古い通知を置き換える）',
+    sent.at(-1).options.tag === 'ply:channel:c_dev:p_thread:' && sent.at(-1).title === 'Owl：直しました');
   const botSession = { title: 'bot の作業', bot: { kind: 'thread', channelId: 'c_bot', threadId: 't_bot' } };
   channelAlerts.completed({ type: 'completionReady', sessionId: 's_bot', outcome: 'error', bot: 'thread', completedAt: 110 }, botSession);
   sent.at(-1).onclick();
@@ -257,6 +265,7 @@ export default async function(t) {
     static isSupported() { return !unsupported; }
     constructor(options) { super(); this.options = options; notices.push(this); }
     show() { if (fail) throw Error('unavailable'); this.shown = true; }
+    close() { this.closed = true; this.emit('close'); }
   }
   const notify = createDesktopNotifications({ Notification: NativeNotice, icon: 'icon.png', getWindow: () => ({
     isDestroyed: () => false, isMinimized: () => true,
@@ -273,6 +282,11 @@ export default async function(t) {
   t.ok('hostId 付きの通知も出る', notify({ ...native[0], completedAt: 20, hostId: HOST_B }));
   notices.at(-1).emit('click');
   t.ok('複数のホストの画面の通知は、押すと会話の id とホストの id の両方が画面に届く', calls.join() === `restore,show,focus,pleiad:notification-click:a:${HOST_B}`, calls.join());
+  const collapse = 'channel:c_dev:p_thread';
+  notify({ sessionId: `${collapse}:p1`, completedAt: 21, body: 'スレッド', title: 'Owl：1 件目', collapse });
+  const firstReply = notices.at(-1);
+  notify({ sessionId: `${collapse}:p2`, completedAt: 22, body: 'スレッド', title: 'Owl：2 件目', collapse });
+  t.ok('ネイティブでも同じスレッドの返信は古い通知を閉じて置き換える', firstReply.closed && notices.at(-1).options.title === 'Owl：2 件目');
   unsupported = true;
   t.ok('OS未対応は安全に無視', !notify({ ...native[0], completedAt: 30 }));
   unsupported = false; fail = true;
