@@ -2576,6 +2576,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .title-sub{display:contents}
 .title-sub > *{order:-1;flex:none}
 .title-sub > #remoteOriginLine{order:0}
+@media (min-width:701px){
+  .title-sub > #remoteOriginLine{flex:0 1 auto;min-width:0;max-width:50%}
+}
 .host-sub{align-items:center;gap:4px;align-self:flex-start;min-width:0;max-width:100%;padding:0 10px;border-radius:var(--r-pill);background:transparent;
   color:var(--ink-blue);font:500 var(--fs-s)/1.45 var(--font-mono);white-space:nowrap;cursor:pointer}
 .host-sub:hover{background:var(--surface-1)}
