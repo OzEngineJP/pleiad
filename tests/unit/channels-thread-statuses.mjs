@@ -136,9 +136,9 @@ export default async function (t) {
       && rows.get(roots[2]).statusId === 'archive' && rows.get(roots[2]).restoreTo === 'f_doing' && rows.get(roots[3]).statusId === later?.id);
     t.ok('アーカイブは流れに出ない', !(await second.read({ channelId: a, channelFeed: true })).posts.some((p) => p.id === roots[2]));
     const saved = JSON.parse(await fs.readFile(file, 'utf8'));
-    t.ok('前の版のフォルダーはそのまま残す（古い版に戻しても読める）・印は index.json の外に書く',
+    t.ok('読み替えに使った前の版のフォルダーは消える・印は index.json の外に書く',
       JSON.parse(await fs.readFile(statusFile, 'utf8')).threadStatusVersion === 1 && !('threadStatusVersion' in saved) && !('threadStatuses' in saved)
-      && JSON.stringify(saved.channels.find((c) => c.id === a).threadFolders) === JSON.stringify(legacy));
+      && !('threadFolders' in saved.channels.find((c) => c.id === a)));
     // 印があれば 2 回目は読み替えない（その後に人が動かしたものを戻さない）
     await second.organizeThreads({ channelId: a, action: 'moveThread', threadId: roots[1], statusId: '' });
     await second.close();

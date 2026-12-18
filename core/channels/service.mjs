@@ -422,6 +422,19 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         console.error('  channels: スレッドの状態の読み替えに失敗:', p.channelId, p.threadId, String(e?.message ?? e));
       });
     }
+    // 読み替えに使った前の版の欄は、普段の保存の通り道で消す。書けなかったスレッドが残るときは、やり直しの材料なので残す
+    if (!failed) {
+      for (const channel of channels) {
+        if (!channel.threadFolders) continue;
+        await store.updateChannel(channel.id, (cur) => {
+          const { threadFolders: _legacy, ...rest } = cur;
+          return rest;
+        }).catch((e) => {
+          failed++;
+          console.error('  channels: 前の版のフォルダーの片付けに失敗:', channel.id, String(e?.message ?? e));
+        });
+      }
+    }
     await store.updateStatusSets((cur) => {
       if (cur.version >= THREAD_STATUS_VERSION) return undefined;
       const merged = { ...plan.sets };
@@ -756,8 +769,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
     // everyRoot: 返信も状態も無い根の投稿も載せる（ボードは流れの投稿をすべてカードにする。channelId と使う）
     // includeArchived: false でアーカイブ（statusId 'archive'）のスレッドを件数で切る前に除く。totals も除いた後の数。省けば従来どおり含める
+    // statusId: その状態（'' = 状態なし・'archive' = アーカイブ）だけを返す。ページと totals は絞った後の数。statusTotals はページで切る前の状態ごとの数
     // uid: オーナー以外の人（第 2 段 A4）。行の unread をその人の既読で決める（無ければオーナーの既読）
-    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, offset = 0, rootIds, homeOnly, everyRoot = false, includeArchived = true, uid } = {}, { visible } = {}) {
+    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, offset = 0, rootIds, homeOnly, everyRoot = false, includeArchived = true, statusId, uid } = {}, { visible } = {}) {
       if (channelId) await need(channelId);
       const selected = rootIds && new Set(rootIds.slice(0, LIMITS.readMax));
       const person = otherPerson(uid);
@@ -771,7 +785,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const per = Math.min(Math.max(1, Math.floor(perChannel) || THREADS_PER_CHANNEL), THREADS_PER_CHANNEL_MAX);
       await ensureStatuses();
       const { sets } = await store.statusSets();
-      const threads = [], totals = {};
+      const threads = [], totals = {}, statusTotals = {};
       for (const channel of channels) {
         const all_ = await store.snapshot(channel.id);
         const replies = new Map();
@@ -793,7 +807,6 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           if (selected && !selected.has(root.id)) continue;
           if (root.threadId !== null || root.deletedAt || root.withdrawnAt) continue;
           const th = byKey.get(`${channel.id}\n${root.id}`) ?? null;
-          if (!includeArchived && statusful && th?.statusId === ARCHIVE_STATUS) continue;
           const r = replies.get(root.id);
           // 進行中のチャンネルの通話の開始の投稿（終了の知らせが付くまで）は、返信が無くても通話のスレッドとして出す
           const liveCall = root.author?.kind === 'system' && root.notice?.kind === 'callStarted' && root.notice.room?.kind === 'channel' && !root.callEnd;
@@ -820,12 +833,20 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
             ...(root.branchOf ? { branchOf: clone(root.branchOf) } : {}), sessions: clone(th?.sessions ?? {}),
           });
         }
-        rows.sort((a, b) => b.lastAt - a.lastAt);
-        totals[channel.id] = rows.length;
-        threads.push(...(selected ? rows : rows.slice(offset, offset + per)));
+        rows.sort((a, b) => b.activeAt - a.activeAt);
+        const counts = {};
+        for (const row of rows) {
+          const id = row.statusId ?? '';
+          counts[id] = (counts[id] ?? 0) + 1;
+        }
+        statusTotals[channel.id] = counts;
+        const included = includeArchived ? rows : rows.filter((row) => row.statusId !== ARCHIVE_STATUS);
+        const filtered = statusId === undefined ? included : included.filter((row) => (row.statusId ?? '') === statusId);
+        totals[channel.id] = filtered.length;
+        threads.push(...(selected ? filtered : filtered.slice(offset, offset + per)));
       }
       const nextOffset = !selected && Object.values(totals).some(n => n > offset + per) ? offset + per : null;
-      return { threads, totals, nextOffset };
+      return { threads, totals, statusTotals, nextOffset };
     },
 
     /** スレッドの題を付ける・外す（空にすると根の投稿の最初の行に戻る）。根の投稿は変えない */

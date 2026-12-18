@@ -31,6 +31,8 @@ try {
   }
   const [a, b, c] = roots;
   await organize({ action: 'moveThread', threadId: a, statusId: doing.id });
+  const archiveSeed = await invoke('channels.post', { channelId: channel.id, text: 'アーカイブの根' });
+  await organize({ action: 'moveThread', threadId: archiveSeed.id, statusId: 'archive' });
   const statusOf = async (id) => (await invoke('channels.threads', { channelId: channel.id, perChannel: 50, everyRoot: true })).threads.find((r) => r.threadId === id)?.statusId ?? '';
   const waitStatus = async (id, want, why) => {
     for (let i = 0; i < 40 && await statusOf(id) !== want; i++) await rig.page.waitForTimeout(100);
@@ -85,6 +87,12 @@ try {
   const names = await page.locator('.bd-host .bd-col:not(.add) .bd-nm').allTextContents();
   assert.deepEqual(names, ['状態なし', '進行中', '確認待ち', 'アーカイブ'], '状態なし・状態・アーカイブの順に列を並べる');
   assert.ok((await group('archive').getAttribute('class')).includes('folded'), 'アーカイブは畳んで始める');
+  await page.waitForFunction(() => window.__sent.some((r) => r.name === 'channels.threads' && r.args.statusId === ''));
+  assert.ok(!(await sentNow()).some((r) => r.name === 'channels.threads' && r.args.statusId === 'archive'), '畳んだアーカイブは読まない');
+  await group('archive').locator('.bd-col-head').click();
+  await page.waitForFunction(() => window.__sent.some((r) => r.name === 'channels.threads' && r.args.statusId === 'archive'));
+  assert.equal(await group('archive').locator('.bd-card').count(), 1, '開いたアーカイブはその状態の頁を読む');
+  assert.equal(await group('archive').locator('.bd-count').first().textContent(), '1', '列の頭は読めた枚数ではなく状態の件数');
   assert.equal(await group('').locator('.bd-card').count(), 2, '状態なしの列に 2 枚');
   assert.equal(await group(doing.id).locator('.bd-card').count(), 1, '進行中の列に 1 枚');
   if (shots) {
