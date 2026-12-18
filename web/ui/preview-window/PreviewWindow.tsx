@@ -329,6 +329,10 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       ...(message.ok === true ? { result: message.result ?? null } : { error: String(message.error ?? 'unavailable').slice(0, 200) }) }, location.origin);
   }
 
+  // view のタブ（つなぎ先の画面から開いたもの）は main の WebContentsView で、この画面の上に重なる。メニューを出している間は main に隠してもらう
+  const menuOpen = menu != null;
+  useEffect(() => { if (desktop) bridge!.overlay?.(menuOpen); }, [menuOpen]);
+
   // ---- 一度だけつなぐもの ----
   useEffect(() => {
     host.closest(':root')?.classList.toggle('desktop', desktop);

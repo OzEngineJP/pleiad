@@ -140,6 +140,10 @@ export default async function (t) {
     t.ok('リモートの窓: 通話の画面共有の口（callShare）を出さない（ホストが配るコードに、この PC の画面の一覧と取り込みを渡さない）',
       !('callShare' in pd) && !('callShare' in pr));
     t.ok('リモートの窓: 窓の枠・帯の色・完了通知は出す', pd.platform === 'win32' && typeof pd.setTitleBar === 'function' && typeof pd.notifyCompletion === 'function' && typeof pd.onNotificationClick === 'function');
+    const pw = pd.previewWindows ?? {};
+    t.ok('リモートの窓: プレビューの窓の口は狭いもの（AI のブラウザーの映像の中継 chrome* は出さない）',
+      Object.keys(pw).sort().join() === 'onNotice,onPageRequest,onPanelHot,onReceive,open,pageReply,panelDrag,panelDrop,panelStrip'
+      && Object.values(pw).every(v => typeof v === 'function'), Object.keys(pw).join());
     pd.setTitleBar({ color: '#3a499e', symbolColor: '#f4f5ff' });
     pd.notifyCompletion({ sessionId: 's' });
     pr.closeWindow(); pr.retry(); pr.status();
