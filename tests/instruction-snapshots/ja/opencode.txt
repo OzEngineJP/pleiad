@@ -8,16 +8,16 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → browser → computer* → control → secrets* → shell（指示 約 3950 トークン）
-- child: context → agents → browser → computer* → secrets* → shell（指示 約 2286 トークン）
-- bot: context → visualize → agents → browser → computer* → control → secrets* → shell → bot（指示 約 5097 トークン）
-- routine: context → visualize → agents → browser → computer* → control → secrets* → shell → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 5112 トークン）
+- normal: context → visualize → agents → browser → computer* → control → secrets* → shell
+- child: context → agents → browser → computer* → secrets* → shell
+- bot: context → visualize → agents → browser → computer* → control → secrets* → shell → bot
+- routine: context → visualize → agents → browser → computer* → control → secrets* → shell → bot.routine → routine.payloadNote → routine.dryRunNote
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
 ## このエージェントだけの文
 
-### computer（約 540 トークン）
+### computer
 
 ```text
 この会話では、pleiad_computer の MCP ツールで Windows の画面を見て、マウスとキーボードで PC のアプリを操作できます。
@@ -31,7 +31,7 @@
 - title は操作の内容として表示される文字列です。
 ```
 
-### secrets（約 288 トークン）
+### secrets
 
 ```text
 Pleiad の秘密情報と変数（人が設定 › 秘密情報と変数で預けたもの）:
@@ -48,7 +48,7 @@ Pleiad の秘密情報と変数（人が設定 › 秘密情報と変数で預�
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell（5 個）: run, start, output, stop, list
 
-道具の定義の合計 約 11330 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 

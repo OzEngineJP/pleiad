@@ -8,16 +8,16 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → browser → computer* → control → secrets*（指示 約 2627 トークン）
-- child: context → agents → browser → computer* → secrets*（指示 約 1538 トークン）
-- bot: context → visualize → agents → browser → computer* → control → secrets* → bot（指示 約 3433 トークン）
-- routine: context → visualize → agents → browser → computer* → control → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 3416 トークン）
+- normal: context → visualize → agents → browser → computer* → control → secrets*
+- child: context → agents → browser → computer* → secrets*
+- bot: context → visualize → agents → browser → computer* → control → secrets* → bot
+- routine: context → visualize → agents → browser → computer* → control → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
 ## このエージェントだけの文
 
-### computer（約 489 トークン）
+### computer
 
 ```text
 In this conversation you can see the Windows screen and operate PC apps with the mouse and keyboard through the pleiad_computer MCP tools.
@@ -32,7 +32,7 @@ In this conversation you can see the Windows screen and operate PC apps with the
 How to call it in Codex: pleiad_computer tools are loaded on demand. Find them with tool_search (ALL_TOOLS in code mode) by searching for pleiad_computer. Their names are mcp__pleiad_computer__<tool>. When calling from exec (code mode), pass the image with image(), as in `const r = await tools.mcp__pleiad_computer__screenshot({ title: "Check the screen" }); image(r.content[1]);` (otherwise you cannot see it). Do not print the image data as text with text(r).
 ```
 
-### secrets（約 201 トークン）
+### secrets
 
 ```text
 Pleiad secrets and variables (entrusted by the user in Settings › Secrets and variables):
@@ -49,7 +49,7 @@ Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell（5 個）: run, start, output, stop, list
 
-道具の定義の合計 約 9179 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 
