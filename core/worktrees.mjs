@@ -99,7 +99,7 @@ export const disposableIgnoredFile = (file) => {
 const DISPOSABLE_DIRS = new Set(['__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.next', '.turbo', '.svelte-kit', '.nuxt', '.parcel-cache', '.terraform', 'test-results',
   'dist', '.vite', '.astro', '.gradle', '.task-npm-cache', '_cacache']);
 
-// 作り直せると決まっていないものをすべて退避できなければ、作業場所ごと残す。
+// 取り込み済みの作業場所が溜まらないように、上限を超えた分は退避の本文に名前だけ残す。
 const IGNORED_FILE_MAX_BYTES = 2 * 1024 * 1024;
 const IGNORED_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
 const IGNORED_FILES_MAX = 5000;
@@ -902,8 +902,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       // 空のフォルダーだけなら普通に消し、中身があれば（小さいものを）退避の隠し ref に含めてから消す。調べられない・撮れない・変わったときだけ残す（失敗の待ちが付く）
       if (kind === 'artifacts' && owned(entry)) {
         const plan = await planIgnored(entry.path);
-        if (plan?.blocked) info.artifacts = [plan.blocked];
-        else if (plan && !plan.extra.length) kind = info.ahead === 0 ? 'empty' : 'merged';
+        if (plan && !plan.extra.length && !plan.skipped.length) kind = info.ahead === 0 ? 'empty' : 'merged';
         else if (plan) {
           const archived = await archiveAndRemove(entry, plan, { releasing, snapshot });
           if (archived.action === 'removed') return { ...archived, kind: 'archived' };
@@ -936,7 +935,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   }
 
   /**
-   * 退避して消す。作業ツリー全体（未追跡と作り直せない無視対象を含む）を隠し ref（refs/pleiad/archive/<id>/<時刻>）に撮り、
+   * 退避して消す。作業ツリー全体（未追跡と上限内の無視対象を含む）を隠し ref（refs/pleiad/archive/<id>/<時刻>）に撮り、
    * 撮り直した tree が同じことを確かめてから消す（撮影のあとに変わっていたら消さない）。使っているものがあれば消さない
    */
   async function archive(id, { release: releasing = [] } = {}) {
@@ -950,51 +949,56 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (g) return { action: 'kept', why: g };
       if (!await exists(entry.path)) return { action: 'failed', why: 'missing' };
       const plan = await planIgnored(entry.path);
-      if (!plan || plan.blocked) return { action: 'kept', why: 'artifacts', artifacts: plan ? [plan.blocked] : [] };
+      if (!plan) return { action: 'kept', why: 'artifacts', artifacts: [] };
       return await archiveAndRemove(entry, plan, { releasing });
     } finally { busyIds.delete(id); }
   }
 
   /**
    * Git のパスは常に / 区切り。Unix では名前に含まれるバックスラッシュをそのまま使う。
-   * 調べられないか上限を超えたら、その時点で退避も削除も止める。
+   * 一覧を取得できなければ中止する。上限を超えた分と読めないフォルダーは退避の本文に記録する。
    */
   async function planIgnored(dir) {
     const ignored = await wt.ignoredFiles(dir);
     if (ignored == null) return null;
     const stack = blockedIgnoredFiles(ignored).map(p => p.replace(/\/+$/, ''));
     const extra = [];
+    const skipped = [];
     let total = 0;
     let walked = 0;
     while (stack.length) {
+      if (++walked > IGNORED_WALK_MAX) { skipped.push(`(${stack.length} more)`); break; }
       const rel = stack.pop();
-      if (++walked > IGNORED_WALK_MAX) return { blocked: rel };
       const file = path.join(dir, rel);
       const st = await io.lstat(file).catch(() => null);
-      if (!st) return { blocked: rel };
+      if (!st) return null;
       if (st.isDirectory() || st.isSymbolicLink()) {
         if (disposableIgnoredFile(rel + '/')) continue;
       }
       if (st.isDirectory()) {
         const names = await io.readdir(file).catch(() => null);
-        if (!names) return { blocked: rel };
+        if (!names) { skipped.push(rel + '/'); continue; }
         for (const name of names) stack.push(rel + '/' + name);
       } else if (!disposableIgnoredFile(rel)) {
-        if ((!st.isFile() && !st.isSymbolicLink()) || st.size > IGNORED_FILE_MAX_BYTES
-          || total + st.size > IGNORED_TOTAL_MAX_BYTES || extra.length >= IGNORED_FILES_MAX) return { blocked: rel };
+        if (!st.isFile() && !st.isSymbolicLink()) return null;
+        const size = st.isSymbolicLink() ? 0 : st.size;
+        if (size > IGNORED_FILE_MAX_BYTES || total + size > IGNORED_TOTAL_MAX_BYTES || extra.length >= IGNORED_FILES_MAX) {
+          skipped.push(rel);
+          continue;
+        }
         extra.push(rel);
-        total += st.size;
+        total += size;
       }
     }
-    return { extra };
+    return { extra, skipped };
   }
 
   // 退避後に作られた無視対象も含め、消す直前の内容と照合する。
   async function unchanged(entry, archived) {
     const plan = await planIgnored(entry.path);
-    if (!plan || plan.blocked) return false;
-    if (!archived) return plan.extra.length === 0;
-    const [again, tree] = await Promise.all([git.snapshotTree(entry.path, plan), wt.treeOf(entry.root, archived.commit)]);
+    if (!plan) return false;
+    if (!archived) return !plan.extra.length && !plan.skipped.length;
+    const [again, tree] = await Promise.all([git.snapshotTree(entry.path, { extra: plan.extra }), wt.treeOf(entry.root, archived.commit)]);
     return !!again && again === tree;
   }
 
@@ -1290,7 +1294,6 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     if (!merged) return { action: 'kept', why: 'unmerged' };
     const plan = await planIgnored(w.path);
     if (!plan) return { action: 'kept', why: 'unknown' };
-    if (plan.blocked) return { action: 'kept', why: 'artifacts', artifacts: [plan.blocked] };
     const shot = await wt.archiveWorktree(w.path, repoDir, entry.id, archiveStamp(now()),
       { id: entry.id, kind: 'stray', branch: w.branch, tip: status.oid }, plan);
     if (!shot) return { action: 'failed', why: 'archive' };

@@ -103,10 +103,18 @@ export default async function (t) {
     await fs.writeFile(`${big.path}/bigcache/huge.bin`, Buffer.alloc(3 * 1024 * 1024));
     await fs.writeFile(`${big.path}/bigcache/small.txt`, 'small\n');
     const rbig = await wts.settle(big.id);
-    t.ok('上限を超えた資料があれば自動で消さない', rbig.action === 'kept' && await exists(big.path + '/bigcache/huge.bin'));
-    const manual = await wts.archive(big.id);
-    t.ok('明示的な退避でも対象を知らせて残す', manual.action === 'kept' && manual.artifacts?.includes('bigcache/huge.bin')
-      && await exists(big.path + '/bigcache/small.txt'));
+    t.ok('大きすぎる無視されたファイルは退避に含めず（名前だけ本文に残す）、小さいものは含めて消える',
+      rbig.action === 'removed' && rbig.kind === 'archived' && !(await exists(big.path))
+      && sh(repo, 'show', `${rbig.ref}:bigcache/small.txt`) === 'small'
+      && !sh(repo, 'ls-tree', '-r', '--name-only', rbig.ref).split('\n').includes('bigcache/huge.bin')
+      && sh(repo, 'log', '-1', '--format=%B', rbig.ref).includes('bigcache/huge.bin'), JSON.stringify(rbig));
+    const onlyBig = await made('onlybig');
+    await fs.mkdir(onlyBig.path + '/temporary');
+    await fs.writeFile(onlyBig.path + '/temporary/report.zip', Buffer.alloc(3 * 1024 * 1024));
+    const skipped = await wts.settle(onlyBig.id);
+    t.ok('上限を超えたファイルだけでも名前を退避して片付ける',
+      skipped.action === 'removed' && skipped.ref && !(await exists(onlyBig.path))
+      && sh(repo, 'log', '-1', '--format=%B', skipped.ref).includes('temporary/report.zip'), JSON.stringify(skipped));
     const race = await made('race');
     await fs.mkdir(race.path + '/temporary');
     await fs.writeFile(race.path + '/temporary/note.txt', 'first');
