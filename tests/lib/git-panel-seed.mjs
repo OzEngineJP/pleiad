@@ -13,7 +13,9 @@ function seedChanges(work) {
   const write = (name, version) => fs.writeFileSync(path.join(work, name),
     Array.from({ length: 80 }, (_, i) => i === 30 ? version : 'line ' + i).join('\n') + '\n');
   git('init', '-q', '-b', 'main');
-  if (fs.realpathSync(git('rev-parse', '--absolute-git-dir').toString().trim()) !== fs.realpathSync(path.join(work, '.git'))) {
+  // Windows の一時フォルダーは短い名前でも渡される。Git が返す長い名前にそろえる。
+  const actual = git('rev-parse', '--absolute-git-dir').toString().trim();
+  if (fs.realpathSync.native(actual) !== fs.realpathSync.native(path.join(work, '.git'))) {
     throw Error('Unexpected Git directory');
   }
   write('sample.txt', 'initial');
