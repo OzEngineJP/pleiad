@@ -23,7 +23,15 @@ const saved = new Map<string, PropertyDescriptor | undefined>();
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    pointerId: number; pointerType: string; isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? '';
+      this.isPrimary = init.isPrimary ?? false;
+    }
+  });
   const has = (el: Element, name: string) => el.classList?.contains(name);
   for (const name of SIZED) saved.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable:true, get() { return has(this, 'pv-stage') ? STAGE.w : 0; } });
@@ -101,6 +109,31 @@ function pick(index: number) {
 const key = (init: KeyboardEventInit, target: Element = document.activeElement ?? document.body) => fireEvent.keyDown(target, init);
 const toast = () => document.querySelector('.file-toast');
 const z = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>('.pv-world')!.style.transform)?.[1]);
+const pan = () => {
+  const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(document.querySelector<HTMLElement>('.pv-world')!.style.transform);
+  return [Number(match?.[1]), Number(match?.[2])];
+};
+
+test('a one-finger touch on a text document pans it with the select tool, while a mouse drag inside stays selection', async () => {
+  const file: PreviewFile = { id:'note.md', name:'note.md', kind:'md', text:'# 見出し\n\n本文' };
+  render(<Preview file={file} where="panel" scope={`touch-${++n}`} host={{}} />);
+  await act(async () => {});
+  const stage = stageOf(), doc = document.querySelector<HTMLElement>('.pv-doc')!;
+  const before = pan();
+  fireEvent.pointerDown(doc, { button:0, pointerId:31, pointerType:'touch', clientX:400, clientY:300 });
+  fireEvent.pointerMove(stage, { button:0, pointerId:31, pointerType:'touch', clientX:340, clientY:220 });
+  fireEvent.pointerUp(stage, { button:0, pointerId:31, pointerType:'touch', clientX:340, clientY:220 });
+  const touched = pan();
+  expect(touched[0]).toBeLessThan(before[0] - 30);
+  expect(touched[1]).toBeLessThan(before[1] - 30);
+  // PC のマウスは、選択の道具では中身の文字を選ぶ操作のまま（ドラッグで移動しない）。
+  // jsdom はドラッグから document の選択を作らないので、選べることそのものは tests/browser/html-paper.mjs の実ブラウザーで確かめる
+  const reset = pan();
+  fireEvent.pointerDown(doc, { button:0, pointerId:32, pointerType:'mouse', clientX:400, clientY:300 });
+  fireEvent.pointerMove(stage, { button:0, pointerId:32, pointerType:'mouse', clientX:340, clientY:220 });
+  fireEvent.pointerUp(stage, { button:0, pointerId:32, pointerType:'mouse', clientX:340, clientY:220 });
+  expect(pan()).toEqual(reset);
+});
 
 test('the selected markup shows a delete bar with only a trash button; deleting shows the undo toast for 6 seconds', async () => {
   const scope = await open([line, rect]);
