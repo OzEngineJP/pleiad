@@ -38,7 +38,7 @@ export default async function (t) {
   const dataDir = path.join(root, 'data'), cwd = path.join(root, 'project'), home = path.join(root, 'copilot-home');
   fs.mkdirSync(cwd, { recursive: true }); fs.mkdirSync(home, { recursive: true });
   const calls = [];
-  let nextId = 0, holdPrompt = false, releasePrompt = null, permissionRequest = null, permissionResponse = null, onSteer = null;
+  let nextId = 0, holdPrompt = false, releasePrompt = null, permissionRequest = null, permissionResponse = null, onSteer = null, compactStopReason = null;
   const sessions = new Map();
   class FakeAcp {
     constructor(options) { this.options = options; this.init = null; }
@@ -97,7 +97,7 @@ export default async function (t) {
         const reply = text.includes('/compact') ? 'compacted' : `fixture: ${text}`;
         this.options.onUpdate({ sessionId: session.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
         session.messages.push({ role: 'assistant', text: reply });
-        return { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, thoughtTokens: 2, cachedReadTokens: 4 } };
+        return { stopReason: (text.includes('/compact') && compactStopReason) || 'end_turn', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, thoughtTokens: 2, cachedReadTokens: 4 } };
       }
       return {};
     }
@@ -215,6 +215,30 @@ export default async function (t) {
     t.ok('compact は compaction の start と complete を出す（server は完了の合図が無いと失敗にする）',
       compactionPhases.includes('start') && compactionPhases.indexOf('complete') > compactionPhases.indexOf('start') && !compactionPhases.includes('failed'),
       JSON.stringify(compactEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult')));
+
+    // 7b. 圧縮の回が上限で止まった（end_turn でない）ときは完了にしない
+    compactStopReason = 'max_tokens';
+    const limitedEvents = [];
+    await backend.compact({ sessionId: done.sessionId, cwd, emit: e => limitedEvents.push(e) });
+    compactStopReason = null;
+    t.ok('上限で止まった圧縮は complete にせず failed にする',
+      !limitedEvents.some(e => e.type === 'compaction' && e.phase === 'complete')
+      && limitedEvents.some(e => e.type === 'compaction' && e.phase === 'failed'),
+      JSON.stringify(limitedEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult')));
+
+    // 7c. 中止された圧縮も完了にしない（runTurn は中止でも例外を投げずに戻る）
+    holdPrompt = true;
+    const compactAbort = new AbortController();
+    const abortedEvents = [];
+    const abortedCompact = backend.compact({ sessionId: done.sessionId, cwd, emit: e => abortedEvents.push(e), signal: compactAbort.signal });
+    await new Promise(resolve => { const timer = setInterval(() => { if (releasePrompt) { clearInterval(timer); resolve(); } }, 5); });
+    compactAbort.abort();
+    releasePrompt(); releasePrompt = null; holdPrompt = false;
+    await abortedCompact;
+    t.ok('中止された圧縮は complete にせず failed（turn.aborted）にする',
+      !abortedEvents.some(e => e.type === 'compaction' && e.phase === 'complete')
+      && abortedEvents.some(e => e.type === 'compaction' && e.phase === 'failed' && typeof e.reason === 'string' && e.reason.length > 0),
+      JSON.stringify(abortedEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult')));
 
     // 8. 内部呼出し: 使い捨ての COPILOT_HOME（config.json・providers.json だけを写す）・全道具を除外・終わったら消す
     const sourceHome = path.join(root, 'source-home');

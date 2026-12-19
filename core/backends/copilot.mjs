@@ -470,14 +470,18 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
     /**
      * 手動の圧縮。Copilot は /compact を発言として受け付け、圧縮の知らせ（ACP の session/update）は返さない
      * （1.0.129 実測: usage_update と本文「Compacted conversation history …」だけ）。server の afterResult は完了の合図が無いと
-     * 圧縮の失敗として知らせるので、始まりと完了（失敗なら理由）はここで emit する
+     * 圧縮の失敗として知らせるので、始まりと完了（失敗なら理由）はここで emit する。
+     * runTurn は中止（aborted）・上限（limited）でも例外を投げずに戻るので、完了かどうかは turnResult の outcome で決める
      */
     async compact(args) {
       const { emit, trigger = 'manual' } = args;
       emit({ type: 'compaction', phase: 'start', trigger });
+      let outcome = null;
+      const capture = event => { if (event?.type === 'turnResult') outcome = event.outcome; emit(event); };
       try {
-        const result = await this.runTurn({ ...args, prompt: '/compact' });
-        emit({ type: 'compaction', phase: 'complete', trigger });
+        const result = await this.runTurn({ ...args, emit: capture, prompt: '/compact' });
+        if (outcome === 'ok') emit({ type: 'compaction', phase: 'complete', trigger });
+        else emit({ type: 'compaction', phase: 'failed', trigger, reason: outcome === 'aborted' ? t('turn.aborted') : t('copilot.errors.promptFailed') });
         return result;
       } catch (error) {
         emit({ type: 'compaction', phase: 'failed', trigger, reason: String(error?.message ?? t('copilot.errors.promptFailed')) });
