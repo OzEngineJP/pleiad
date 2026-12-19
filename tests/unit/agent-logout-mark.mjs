@@ -15,7 +15,7 @@ export const name = 'agent-logout-mark';
 export const title = '［ログアウト］の出し分け: 能力の印 logout・外せないエージェントの案内コマンド';
 
 // Pleiad から外せる（auth.logout() が本当に外す）エージェント / 端末で外すエージェント
-const CAN = ['antigravity', 'claude', 'codex', 'devin', 'grok'];
+const CAN = ['antigravity', 'claude', 'codex', 'devin', 'copilot', 'grok'];
 const CANNOT = { opencode: 'opencode auth logout' };
 
 export default async function (t) {

@@ -41,10 +41,10 @@ Images, scripts, styles, fonts, fetch/XHR, nested frames, media and workers can 
 
 ```
 
-### agents（約 237 トークン）
+### agents（約 239 トークン）
 
 ```text
-Pleiad delegation tools (pleiad_agents MCP): use pleiad_delegate to create a Pleiad-managed child conversation. If you omit backend, Pleiad chooses the target (backend, model, connection) from the kind, the difficulty, and quota usage, and explains the choice in the returned routing. Giving backend (claude, codex, antigravity, opencode, devin, grok) pins that agent. This is distinct from native spawn_agent / agent_job / Agent and their IDs. Use only pleiad_task_* with pleiad-task- or legacy ply-task- IDs. Pleiad delivers completion results to this conversation in a later turn. The child does not receive the parent transcript or private reasoning, so pass the necessary context explicitly in the task.
+Pleiad delegation tools (pleiad_agents MCP): use pleiad_delegate to create a Pleiad-managed child conversation. If you omit backend, Pleiad chooses the target (backend, model, connection) from the kind, the difficulty, and quota usage, and explains the choice in the returned routing. Giving backend (claude, codex, antigravity, opencode, devin, copilot, grok) pins that agent. This is distinct from native spawn_agent / agent_job / Agent and their IDs. Use only pleiad_task_* with pleiad-task- or legacy ply-task- IDs. Pleiad delivers completion results to this conversation in a later turn. The child does not receive the parent transcript or private reasoning, so pass the necessary context explicitly in the task.
 Delegation is neither required nor forbidden. It helps with models from another company, work that can proceed in parallel in separate worktrees, and work a human follows over a long time. A short check can be done by the parent itself.
 ```
 
@@ -167,7 +167,7 @@ Wait up to 30 seconds for a Pleiad task (the result omits the full original requ
 Queue an additional instruction for the same Pleiad child conversation, including after completion. The reply is only the acceptance and current state, not the message text or previous result. backend, model, effort and account change the child's settings from its next turn; message may be omitted when only changing settings. account is for children whose agent supports registered connections and takes the account value from pleiad_usage. When changing model, a name not in the list is passed through unchanged rather than rejected; if the target rejects it, the child fails with the target's reason (Antigravity may pass it to the backend and fail only later; Devin does not send a name missing from its choices and fails before starting). contextLimit changes the child's auto-compaction line in tokens (a running child is stopped and continues in the same conversation).
 ```
 
-入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"message":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"model":{"type":"string"},"effort":{"type":"string"},"account":{"type":"string"},"contextLimit":{"type":"integer","minimum":70000}},"required":["taskId"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"taskId":{"type":"string"},"message":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","copilot","grok"]},"model":{"type":"string"},"effort":{"type":"string"},"account":{"type":"string"},"contextLimit":{"type":"integer","minimum":70000}},"required":["taskId"],"additionalProperties":false}`
 
 ### pleiad_agents / pleiad_task_cancel
 

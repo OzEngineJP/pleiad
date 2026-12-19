@@ -19,14 +19,14 @@ export default async function (t) {
     const native = {
       claude: [{ name: 'cl', transport: 'stdio' }, { name: 'both', transport: 'stdio' }],
       codex: [{ name: 'cx', transport: 'http' }, { name: 'both', transport: 'stdio' }],
-      grok: [], devin: [{ name: 'dv', transport: 'stdio' }], antigravity: [], opencode: [],
+      grok: [], devin: [{ name: 'dv', transport: 'stdio' }], copilot: [], antigravity: [], opencode: [],
     };
     const base = { kind: { owner: 'native' }, owners: { instruction: 'native', skill: 'native', mcp: 'native' }, registered: [{ name: 'reg', transport: 'http' }], native, installed: {} };
     const m = buildMcpMatrix(base);
-    t.ok('列の順は Claude・Codex・Antigravity・OpenCode・Devin・Grok', m.agents.join() === 'claude,codex,antigravity,opencode,devin,grok', m.agents);
+    t.ok('列の順は Claude・Codex・Antigravity・OpenCode・Devin・Copilot・Grok', m.agents.join() === 'claude,codex,antigravity,opencode,devin,copilot,grok', m.agents);
     const row = key => m.rows.find(r => r.key === key);
     t.ok('表は列の表示名（labels: id → 短い名前）を持つ（有効なエージェントの一覧に無い列でも、画面が内部のキーを出さない）',
-      m.labels && Object.keys(m.labels).join() === m.agents.join() && m.labels.devin === 'Devin' && m.labels.grok === 'Grok' && m.labels.claude === 'Claude'
+      m.labels && Object.keys(m.labels).join() === m.agents.join() && m.labels.devin === 'Devin' && m.labels.copilot === 'Copilot' && m.labels.grok === 'Grok' && m.labels.claude === 'Claude'
       && Object.entries(m.labels).every(([id, n]) => n && n !== id), JSON.stringify(m.labels));
     t.ok('Pleiad の登録の行は「Pleiad に登録」の組で、「任せる」のままなら全部 off（今と同じ）',
       row('reg').group === 'ply' && m.agents.every(a => row('reg').cells[a].state === 'off'));
@@ -67,7 +67,7 @@ export default async function (t) {
       await write(path.join(h2, '.claude.json'), JSON.stringify({ mcpServers: { fromClaude: { command: 'c' }, both: { command: 'b' } } }));
       await write(path.join(devinHome, 'mcp_config.json'), JSON.stringify({ mcpServers: { devinOwn: { command: 'd' }, both: { command: 'b' } } }));
       await write(path.join(h2, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { fromCursor: { command: 'u' } } }));
-      const scanOptions = { home: h2, devinHome, claudeHome: path.join(h2, '.claude'), codexHome: path.join(h2, '.codex'), opencodeHome: path.join(h2, 'opencode'), geminiHome: path.join(h2, '.gemini'), grokHome: path.join(h2, '.grok') };
+      const scanOptions = { home: h2, devinHome, claudeHome: path.join(h2, '.claude'), codexHome: path.join(h2, '.codex'), opencodeHome: path.join(h2, 'opencode'), geminiHome: path.join(h2, '.gemini'), grokHome: path.join(h2, '.grok'), copilotHome: path.join(h2, '.copilot') };
       try {
         t.ok('取り込みのファイルの見分け: Cursor・Zed・Windsurf の MCP のファイルだけ', mcpImportFile(path.join(h2, '.cursor', 'mcp.json')) === 'cursor'
           && mcpImportFile(path.join(h2, '.config', 'zed', 'settings.json')) === 'zed' && mcpImportFile(path.join(h2, '.codeium', 'windsurf', 'mcp_config.json')) === 'windsurf'
@@ -195,7 +195,7 @@ export default async function (t) {
     await write(path.join(cwd, '.devin/mcp_config.json'), JSON.stringify({ mcpServers: { dv: { command: 'dv-cmd' } } }));
     await write(path.join(home, '.gemini/settings.json'), JSON.stringify({ mcpServers: { ag: { command: 'ag-cmd' } } }));
     await write(path.join(cwd, '.codex/config.toml'), '[mcp_servers.cx]\ncommand = "cx-cmd"\n[mcp_servers.both]\ncommand = "both-cmd"\n[mcp_servers.cxd]\ncommand = "cxd-cmd"\nenabled = false\n');
-    const six = { claude: ['cl', 'both'], codex: ['cx', 'both', 'cxd'], antigravity: ['ag'], opencode: ['oc'], devin: ['dv'], grok: [] };
+    const six = { claude: ['cl', 'both'], codex: ['cx', 'both', 'cxd'], antigravity: ['ag'], opencode: ['oc'], devin: ['dv'], copilot: [], grok: [] };
     const extras = { claude: ['claude.ai Gmail', 'plugin:p:s'] };
     const sixInfo = { registered: ['reg'], native: six, disabled: { codex: ['cxd'] }, spreadFrom: ['claude', 'codex'], extras };
     for (const [owner, disabled] of [['native', []], ['ply', []], ['ply', ['both']]]) {

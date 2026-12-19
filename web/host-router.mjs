@@ -307,6 +307,8 @@ export function createHostRouter({
     // 取り込みの取り消しは取り込みの返事より先に来る（取りに行っている途中で札を外す）ので、送る前に覚える
     const importId = command === 'attachImport' && typeof args?.importId === 'string' && args.importId ? args.importId : null;
     if (importId) imageImportHosts.replace(importId, targetHost);
+    // 取り込みがまだ送られていない（起動待ち）うちの取り消しは、ホストへ届かなくても覚えておき、起動後に取り込みを送らない
+    if (command === 'attachImportCancel') imageImportHosts.remove(args.importId, targetHost);
     let result = null;
     try {
       result = await dispatch(command, args, targetHost, options);
@@ -333,6 +335,9 @@ export function createHostRouter({
     // 止まっている間は使えない操作（起こさない）。読めない・起こさない操作は、文言の鍵つきの失敗にする
     const unavailableKey = stoppedMessageKey(treatment);
     async function sendPrepared(connection, send, waited) {
+      if (command === 'attachImport' && payload?.importId && !imageImportHosts.of(payload.importId).includes(targetHost)) {
+        throw Object.assign(new Error('image import cancelled'), { code: 'cancelled' });
+      }
       if (command !== 'sendMessage' || !prepareSend) return send(command, payload, options);
       const generation = connection.generation;
       const prepared = await prepareSend(payload, (name, args) => send(name, args, options), waited);

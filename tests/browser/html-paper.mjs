@@ -23,6 +23,24 @@ const SHOTS = process.env.SHOTS || '';
 
 let failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
+/** CDP の touch で 1 本指のなぞりを送る（Playwright の tap だけでは動かせないため） */
+const swipe = async (page, x, y, dy, dx = 0) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{ x, y, id:1 }] });
+  for (let step = 1; step <= 8; step++)
+    await cdp.send('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:[{ x:x + dx * step / 8, y:y + dy * step / 8, id:1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+};
+/** 2 本指を横に開く（CDP の touch。pinch zoom の代わり） */
+const pinchOpen = async (page, x, y) => {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (half, step = 8) => [{ x:x - half - step * 5, y, id:1 }, { x:x + half + step * 5, y, id:2 }];
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{ x:x - 40, y, id:1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{ x:x + 40, y, id:2 }] });
+  for (let step = 1; step <= 8; step++)
+    await cdp.send('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:at(40, step) });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+};
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-html-paper-'));
 const dataDir = path.join(scratch, 'data');
@@ -33,11 +51,14 @@ await fs.mkdir(dataDir);
 const section = (color, label) => `<section style="height:800px;background:${color};margin:0;padding:24px;box-sizing:border-box"><h2>${label}</h2></section>`;
 const tallHtml = `<!doctype html><html><head><meta charset="utf-8"><title>売上</title></head><body style="margin:0">${section('#dde4ff', '1. 概要')}${section('#ffe7d6', '2. 地域別')}${section('#dff5e3', '3. 来期')}</body></html>`;
 const screenHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}section{min-height:100vh;box-sizing:border-box;padding:24px}</style></head><body><section style="background:#eef">一</section><section style="background:#fee">二</section></body></html>`;
+const innerHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><div id="scroller" style="height:180px;overflow-y:auto;background:#eef"><div style="height:700px;padding:24px;box-sizing:border-box">中でスクロールする所</div></div><section style="height:900px;background:#ffe7d6;padding:24px;box-sizing:border-box">紙の続き</section></body></html>`;
+const hugeHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${Array.from({ length:27 }, (_, index) => section(index % 2 ? '#dde4ff' : '#ffe7d6', `長いページ ${index + 1}`)).join('')}</body></html>`;
+const rtlHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><div id="rtl" dir="rtl" style="width:340px;height:170px;overflow-x:auto;background:#eef"><div style="width:1000px;height:100%;padding:24px;box-sizing:border-box">右から左に並ぶ中身</div></div><section style="height:900px;background:#ffe7d6;padding:24px;box-sizing:border-box">紙の続き</section></body></html>`;
 
 let main, isolated, browser;
 try {
   const bundles = {};
-  for (const [name, html] of [['report.html', tallHtml], ['screen.html', screenHtml]]) {
+  for (const [name, html] of [['report.html', tallHtml], ['screen.html', screenHtml], ['inner.html', innerHtml], ['huge.html', hugeHtml], ['rtl.html', rtlHtml]]) {
     const entry = path.join(work, name);
     await fs.writeFile(entry, html);
     bundles[name] = await collectBundle(entry, { dataDir }, { dataDir, stored: await storeOriginal(dataDir, entry, { utf8: true }) });
@@ -59,10 +80,18 @@ window.open1 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name,
   openPreview() {}, defaultAppAllowed: async () => false });
 window.open2 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['screen.html'].hash)}, entry: 'screen.html' } },
   openPreview() {}, defaultAppAllowed: async () => false });
+window.open3 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['inner.html'].hash)}, entry: 'inner.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.open4 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['huge.html'].hash)}, entry: 'huge.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.open5 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['rtl.html'].hash)}, entry: 'rtl.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.openText = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'md', text: '# 見出し\\n\\nselection target text for mouse dragging' },
+  openPreview() {}, defaultAppAllowed: async () => false });
 window.ready = true;
 </script>`;
   main = await startServer({ dataDir: path.join(scratch, 'main') });
-  browser = await chromium.launch({ headless: true, ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}) });
+  browser = await chromium.launch({ headless: true, args: ['--disable-features=LocalNetworkAccessChecks'], ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -105,6 +134,12 @@ window.ready = true;
   await page.mouse.move(from.x + 160, from.y + 70, { steps: 6 });
   await page.mouse.up();
   await page.waitForSelector('.pv-modal .pv-ink rect.over');
+  // 四角の道具のときは、1 本指はいまどおり書き込みになる（iframe の上でも移動に取られない）
+  const rectsBefore = await page.locator('.pv-modal .pv-ink rect.over').count();
+  await swipe(page, box.x + box.width / 2 + 80, box.y + box.height / 2 + 60, 70, 110);
+  await page.waitForTimeout(300);
+  ok('四角の道具の 1 本指は四角を書く', await page.locator('.pv-modal .pv-ink rect.over').count() === rectsBefore + 1,
+    `${rectsBefore} → ${await page.locator('.pv-modal .pv-ink rect.over').count()}`);
   const where = () => page.evaluate(() => {
     const rect = document.querySelector('.pv-modal .pv-ink rect.over').getBoundingClientRect();
     const paper = document.querySelector('.pv-modal iframe.visualize-frame').getBoundingClientRect();
@@ -132,6 +167,31 @@ window.ready = true;
   ok('紙ごと動いても四角は中身に付いたまま', Math.abs((selected.rectTop - selected.paperTop) - (before.rectTop - before.paperTop)) < 1.5, JSON.stringify({ before, selected }));
   const scrolledInside = await (await (await frame.elementHandle()).contentFrame()).evaluate(() => scrollY);
   ok('枠の中はスクロールしていない', scrolledInside === 0, String(scrolledInside));
+
+  // 選択の道具: 枠の上の 1 本指のなぞりも橋が面へ渡し、紙ごと動く（スマホではホイールがない）
+  const touchBefore = await where();
+  await swipe(page, box.x + box.width / 2, box.y + box.height / 2, -260);
+  await page.waitForTimeout(400);
+  const touched = await where();
+  ok('選択の道具で枠の上を 1 本指でなぞると、紙ごと動く（橋が touch を面へ渡す）',
+    touched.paperTop < touchBefore.paperTop - 150, JSON.stringify({ touchBefore, touched }));
+  const touchedInside = await (await (await frame.elementHandle()).contentFrame()).evaluate(() => scrollY);
+  ok('1 本指で動かしたときも枠の中はスクロールしていない', touchedInside === 0, String(touchedInside));
+
+  // 二本指は橋がそろえて面へ渡し、紙ごと拡大する（中のページの pinch zoom にしない）
+  const zOf = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z')));
+  const pinchBefore = await zOf();
+  await pinchOpen(page, box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(400);
+  const pinched = await zOf();
+  ok('枠の上の二本指を開くと、紙ごと拡大する', pinched > pinchBefore * 1.3, `${pinchBefore} → ${pinched}`);
+
+  // 拡大して紙が面より広いときは、1 本指の横なぞりでも紙が動く
+  const horizontalBefore = await where();
+  await swipe(page, box.x + box.width / 2, box.y + box.height / 2, 0, -180);
+  await page.waitForTimeout(400);
+  const horizontal = await where();
+  ok('1 本指の横なぞりでも紙ごと動く', horizontal.paperLeft < horizontalBefore.paperLeft - 100, JSON.stringify({ horizontalBefore, horizontal }));
 
   // Ctrl+ホイールは紙ごと拡大（枠の中のページの拡大にしない）
   const zoomBefore = await page.evaluate(() => getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z'));
@@ -178,6 +238,133 @@ window.ready = true;
   });
   ok('100vh の作りは伸ばし続けず、面の大きさの紙になる', screen.inline === '' && screen.height <= screen.stage && screen.height > 100, JSON.stringify(screen));
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-1280-dark-screen.png') });
+
+  // ---- 5. 中にスクロールできる所があるページ: 指はまずその中を動かし、紙は動かさない
+  await load('light');
+  await page.evaluate(() => window.open3('inner-a'));
+  const innerFrame = page.locator('.pv-modal iframe.visualize-frame');
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const innerContent = await (await innerFrame.elementHandle()).contentFrame();
+  const innerBox = await innerFrame.boundingBox();
+  const scrollerAt = await innerContent.evaluate(() => {
+    const rect = document.querySelector('#scroller').getBoundingClientRect();
+    return { x:rect.x, y:rect.y, w:rect.width, h:rect.height };
+  });
+  const beforeInner = innerBox.y;
+  await swipe(page, innerBox.x + scrollerAt.x + scrollerAt.w / 2, innerBox.y + scrollerAt.y + scrollerAt.h / 2, -140);
+  await page.waitForTimeout(400);
+  const innerResult = {
+    scroll: await innerContent.evaluate(() => document.querySelector('#scroller').scrollTop),
+    paper: (await innerFrame.boundingBox()).y,
+  };
+  ok('中でスクロールできる所の上の 1 本指は、まずその中を動かす', innerResult.scroll > 80, JSON.stringify(innerResult));
+  ok('中でスクロールできる間は紙を動かさない', Math.abs(innerResult.paper - beforeInner) < 2, JSON.stringify({ beforeInner, ...innerResult }));
+
+  // ---- 6. direction:rtl の横スクロール: 右端から左へ読む分を、ホイールと指の両方でまず中が使う
+  await load('light');
+  await page.evaluate(() => window.open5('rtl-a'));
+  const rtlFrame = page.locator('.pv-modal iframe.visualize-frame');
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const rtlContent = await (await rtlFrame.elementHandle()).contentFrame();
+  const rtlBox = await rtlFrame.boundingBox();
+  const rtlAt = await rtlContent.evaluate(() => {
+    const rect = document.querySelector('#rtl').getBoundingClientRect();
+    return { x:rect.x, y:rect.y, w:rect.width, h:rect.height };
+  });
+  const rtlPoint = { x:rtlBox.x + rtlAt.x + rtlAt.w / 2, y:rtlBox.y + rtlAt.y + rtlAt.h / 2 };
+  await page.evaluate(() => {
+    window.forwardedWheels = [];
+    document.querySelector('.pv-modal .pv-stage').addEventListener('wheel', event => forwardedWheels.push({ dx:event.deltaX, dy:event.deltaY, x:event.clientX, y:event.clientY }));
+  });
+  await page.mouse.move(rtlPoint.x, rtlPoint.y);
+  await page.mouse.wheel(-160, 0);
+  await page.waitForTimeout(300);
+  const rtlWheelResult = {
+    scroll:await rtlContent.evaluate(() => document.querySelector('#rtl').scrollLeft),
+    room:await rtlContent.evaluate(() => document.querySelector('#rtl').scrollWidth - document.querySelector('#rtl').clientWidth),
+    forwarded:(await page.evaluate(() => window.forwardedWheels)).length,
+  };
+  ok('rtl の横スクロールの上のホイールは枠の中を動かし、紙へ逃がさない', rtlWheelResult.room > 600 && rtlWheelResult.scroll < -80 && rtlWheelResult.forwarded === 0, JSON.stringify(rtlWheelResult));
+  await rtlContent.evaluate(() => { document.querySelector('#rtl').scrollLeft = 0; });
+  await swipe(page, rtlPoint.x, rtlPoint.y, 0, 140);
+  await page.waitForTimeout(400);
+  const rtlTouched = await rtlContent.evaluate(() => document.querySelector('#rtl').scrollLeft);
+  ok('rtl の横スクロールの上の 1 本指は、まずその中を動かす', rtlTouched < -80, String(rtlTouched));
+
+  // ---- 7. 高さ 10,000px を超える紙の下の方: 指の座標を量の上限で切らない
+  await load('light');
+  await page.evaluate(() => window.open4('huge-a'));
+  const hugeFrame = page.locator('.pv-modal iframe.visualize-frame');
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const hugeHeight = await page.evaluate(() => document.querySelector('.pv-modal iframe.visualize-frame').offsetHeight);
+  ok('高い紙は 10,000px を超えて組まれる', hugeHeight >= 20_000, String(hugeHeight));
+  const centerInFrame = () => page.evaluate(() => {
+    const frame = document.querySelector('.pv-modal iframe.visualize-frame').getBoundingClientRect();
+    const stage = document.querySelector('.pv-modal .pv-stage').getBoundingClientRect();
+    const x = stage.x + stage.width / 2, y = stage.y + stage.height / 2;
+    return { x, y, docY:y - frame.y, frameTop:frame.y };
+  });
+  const centerDocY = () => page.evaluate(() => {
+    const world = document.querySelector('.pv-modal .pv-world');
+    const stage = document.querySelector('.pv-modal .pv-stage').getBoundingClientRect();
+    const z = Number(getComputedStyle(world).getPropertyValue('--z'));
+    return (stage.y + stage.height / 2 - world.getBoundingClientRect().y) / z;
+  });
+  const zoomFactor = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z')));
+  let deep = await centerInFrame();
+  for (let round = 0; round < 24 && deep.docY < 10_500; round++) {
+    await page.mouse.move(deep.x, deep.y);
+    await page.mouse.wheel(0, 900);
+    await page.waitForTimeout(80);
+    deep = await centerInFrame();
+  }
+  ok('高い紙の 10,000px より下まで移動できる', deep.docY > 10_000, JSON.stringify(deep));
+  const deepBefore = await centerInFrame();
+  await swipe(page, deepBefore.x, deepBefore.y, -180);
+  await page.waitForTimeout(400);
+  const deepAfter = await centerInFrame();
+  ok('高い紙の 10,000px より下でも 1 本指で動く', deepAfter.frameTop < deepBefore.frameTop - 80,
+    JSON.stringify({ deepBefore, deepAfter }));
+  const zoomCenterBefore = await centerDocY();
+  const deepZoomBefore = await zoomFactor();
+  await pinchOpen(page, deepAfter.x, deepAfter.y);
+  await page.waitForTimeout(500);
+  const zoomCenterAfter = await centerDocY();
+  const deepZoomAfter = await zoomFactor();
+  ok('高い紙の下の方での二本指は拡大する', deepZoomAfter / deepZoomBefore > 1.3, `${deepZoomBefore} → ${deepZoomAfter}`);
+  ok('高い紙の下の方での二本指の中心はずれない', Math.abs(zoomCenterAfter - zoomCenterBefore) < 12,
+    `${zoomCenterBefore} → ${zoomCenterAfter}`);
+
+  // ---- 8. マウスの選択の道具: 文書の文字はドラッグで選べる（jsdom では実際の選択を作れないので実ブラウザーで見る）
+  await load('light');
+  await page.evaluate(() => window.openText('text-a'));
+  await page.waitForSelector('.pv-modal .doc-md .file-preview-document');
+  const selectionRect = await page.evaluate(() => {
+    const doc = document.querySelector('.pv-modal .doc-md');
+    const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) if (node.nodeValue.includes('selection target')) break;
+    if (!node) return null;
+    const at = node.nodeValue.indexOf('selection target');
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + 'selection target'.length);
+    const rect = range.getBoundingClientRect();
+    return { x:rect.x, y:rect.y, w:rect.width, h:rect.height };
+  });
+  if (selectionRect) {
+    const y = selectionRect.y + selectionRect.h / 2;
+    await page.mouse.move(selectionRect.x + 1, y);
+    await page.mouse.down();
+    await page.mouse.move(selectionRect.x + selectionRect.w - 1, y, { steps:8 });
+    await page.mouse.up();
+  }
+  const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
+  ok('マウスのドラッグは文書の文字を選ぶ', selectedText.includes('selection'), JSON.stringify({ selectionRect, selectedText }));
+
   ok('ページのエラーが出ない', errors.length === 0, errors.join(' / '));
 } catch (error) {
   failures++;

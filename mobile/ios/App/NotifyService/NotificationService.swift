@@ -35,15 +35,17 @@ final class NotificationService: UNNotificationServiceExtension {
         Self.lastSeqs[h] = max(Self.lastSeqs[h] ?? 0, notice.seq)
         Self.seqsLock.unlock()
         if stale { return finish() }
-        // 題は会話名（端末の言葉の「何があったか」が本文）、小題はホスト名 —— Android の NotifyPresenter と同じ型
-        let device = notice.kind == NoticeKind.DEVICE
-        let reply = notice.kind == NoticeKind.DONE && notice.excerpt != nil && !notice.actor.isEmpty
-        let untitled = NSLocalizedString("notify_untitled", comment: "no conversation name")
-        let place = notice.title.isEmpty ? untitled : notice.title
-        mutable.title = device ? bodyText(notice) : reply ? String(format: NSLocalizedString("notify_reply", comment: ""), notice.actor, notice.excerpt ?? "") : place
-        mutable.body = device ? String(format: NSLocalizedString("notify_device_body", comment: ""), notice.title.isEmpty ? "?" : notice.title)
-                              : reply ? place : bodyText(notice)
-        if !notice.host.isEmpty { mutable.subtitle = notice.host }
+        // 設定を読めない場合も APNs の一般文を保つ。タップ先と古い通知の整理は共通。
+        if (try? NotifyKeychain().load(account: "notify-lock-names")) == [1] {
+            let device = notice.kind == NoticeKind.DEVICE
+            let reply = notice.kind == NoticeKind.DONE && notice.excerpt != nil && !notice.actor.isEmpty
+            let untitled = NSLocalizedString("notify_untitled", comment: "no conversation name")
+            let place = notice.title.isEmpty ? untitled : notice.title
+            mutable.title = device ? bodyText(notice) : reply ? String(format: NSLocalizedString("notify_reply", comment: ""), notice.actor, notice.excerpt ?? "") : place
+            mutable.body = device ? String(format: NSLocalizedString("notify_device_body", comment: ""), notice.title.isEmpty ? "?" : notice.title)
+                                  : reply ? place : bodyText(notice)
+            if !notice.host.isEmpty { mutable.subtitle = notice.host }
+        }
         mutable.threadIdentifier = notice.collapse.isEmpty ? "pleiad-notices:\(h)" : "pleiad-notices:\(h):\(notice.collapse)"
         let slot = notice.collapse.isEmpty ? notice.session : notice.collapse
         var userInfo = mutable.userInfo
@@ -95,13 +97,13 @@ private extension Optional where Wrapped == String {
     var isNilOrEmpty: Bool { (self ?? "").isEmpty }
 }
 
-/// 共有アクセスグループの通知鍵を読むだけの口。アプリ側は KeychainVault(account: "notify", accessGroup: 共有) で書く;
+/// アプリと共有する通知鍵とロック画面の表示設定を読む。
 /// この拡張のアクセスグループは共有だけなので、グループの指定は要らない。
 private struct NotifyKeychain {
-    func load() throws -> Bytes? {
+    func load(account: String = "notify") throws -> Bytes? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                               kSecAttrService as String: "dev.pleiad.app.remote",
-                              kSecAttrAccount as String: "notify",
+                              kSecAttrAccount as String: account,
                               kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
                               kSecReturnData as String: true,
                               kSecMatchLimit as String: kSecMatchLimitOne]

@@ -12,6 +12,13 @@ import { setShownOnChange } from './ui/shown-state.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { presets, dayChips, targetAt, TIME_STEPS, leftText, whenText, hostTimeText } from './schedule-times.mjs';
 
+// 日時の選択はフォームの submit を通らない。録音中だけ、確定後に同じ操作を再開する。
+const deferred = new WeakMap();
+export function deferMenuSend(send, stop) {
+  if (stop) deferred.set(send, stop);
+  else deferred.delete(send);
+}
+
 /**
  * @param {object} o
  * @param {HTMLElement} o.send         送信の円（右クリック・長押しの受け手）
@@ -32,7 +39,10 @@ export function setupSendMenu({ send, more, pop, veil, narrow, context, environm
 
   const commit = async (at) => {
     menu.hide(false);
-    await onSchedule(at);
+    const submit = () => (at == null ? onSendNow() : onSchedule(at)).catch(() => {});
+    const stop = deferred.get(send);
+    if (stop) stop(submit);
+    else await submit();
   };
   const close = () => menu.hide(false);
 
@@ -54,7 +64,7 @@ export function setupSendMenu({ send, more, pop, veil, narrow, context, environm
     pop.append(row({ label: t('schedule.custom'), onClick: () => { view = 'picker'; menu.render(); menu.place(); focusFirst(); } }));
     if (narrow.matches) {
       pop.append(el('div', 'sep'));
-      pop.append(row({ label: t('schedule.sendNow'), onClick: () => { menu.hide(false); onSendNow().catch(() => {}); } }));
+      pop.append(row({ label: t('schedule.sendNow'), onClick: () => commit(null) }));
     }
   }
 

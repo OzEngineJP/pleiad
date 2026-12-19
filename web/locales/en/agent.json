@@ -178,6 +178,8 @@
       "failed": "The operation failed: {{message}}",
       "unsupported": "Computer use is not available in this environment.",
       "invalid": "The arguments are not valid.",
+      "foreground_unknown": "Input stopped because the foreground app could not be identified. Select the intended app before retrying.",
+      "foreground_changed": "The foreground app changed from {{from}} to {{app}}. Input stopped. Check the screen and select the intended app before retrying.",
       "point_changed": "Nothing was sent because the target window changed just before the press.",
       "missed": "The input was sent, but the cursor is at {{actual}}, not {{target}}. The input result has not been confirmed.",
       "waiting": "Another conversation is operating the computer and this is still waiting. Call the same tool again."
@@ -390,6 +392,7 @@
       "cancelPending": "The request to stop this task has not reached the host \"{{host}}\" yet (it is sent when the connection returns).",
       "hostOnlyApproval": "Waiting for an approval that has to be answered on the host \"{{host}}\" (such as a settings change). Ask the user to answer it on the host (or open the child conversation).",
       "settingsUnsupported": "Changing the settings of a task on a host (backend, model, effort, account) is not supported yet. Send only a message.",
+      "hostDifficultyUpdateRequired": "Update Pleiad on host \"{{host}}\" before delegating a task with a specified difficulty. The task was not sent.",
       "hostAccountsUpdateRequired": "Pleiad on the host \"{{host}}\" is out of date and cannot check a host connection (account) or read its quota (pleiad_usage with host), so the task was not delegated instead of ignoring account. It works once the user updates Pleiad on that host.",
       "usageUiNoHost": "The usage screen shows this PC only. Read another PC's (host) quota with the AI's pleiad_usage and host.",
       "endpointUnsupported": "The specified endpoint cannot be used with these delegation conditions. endpoint chooses a compatible connection on this PC and cannot be used when handing work to a host (host).",

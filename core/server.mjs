@@ -4026,7 +4026,7 @@ let latestWorkspaceSwitch = null;
 let switchOwner;
 const workspaceFeeds = new WeakMap();
 const bufferedSelection = new WeakMap();
-const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, onWrite: pinVoicesForPlus,
+const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, dataDir: store.dataDir, onWrite: pinVoicesForPlus,
   selection: workspaceSelection, lastConversation: workspaceId => lastConversations.get(workspaceId),
   // ワークスペースを切り替えたら、画面の一覧（会話・bot・チャンネル）に取り直しの知らせを出す。既存の受け口
   // （web/session-list-sync.mjs・web/channels/sidebar.mjs・web/ui/channels/BotPage.tsx）がそのまま読み直す。
@@ -7879,7 +7879,7 @@ async function markReads(reads) {
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
-  session: plusSession, local: localPages ?? undefined, moves: pageMoves, onPlusWrite: pinVoicesForPlus,
+  session: plusSession, dataDir: store.dataDir, local: localPages ?? undefined, moves: pageMoves, onPlusWrite: pinVoicesForPlus,
   defaultPlace: pageDefaultPlace && (async () => pageDefaultPlace.get()),
   fileAccess: fileAccessFor,
   async workspaceOf(id) {
@@ -14109,6 +14109,8 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
         ctx.runArgs = {
           sessionId, cwd: ctx.cwd, mode: ctx.permissionMode, model: ctx.model || undefined, effort: ctx.effort,
           browserEnv, controlRuntime,
+          ...(backend.id === pleiadAgentBackend.id && !ctx.card.backendCard?.pleiadAgent?.billing
+            ? { billing: await conversationBilling(conversationWorkspaceLookup, sessionId) } : {}),
           card: ctx.card.backendCard, source, ...(ctx.account ? { account: ctx.account } : {}), ...(ctx.connectors ? { connectors: ctx.connectors } : {}),
           restoredSteers: ctx.restoredSteers,
           ...(hooksTurn?.runtime ? { hooksRuntime: hooksTurn.runtime } : {}),

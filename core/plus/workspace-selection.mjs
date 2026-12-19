@@ -9,6 +9,7 @@
 // 落ちている間は会話を個人に付け（安全な側）、次に一覧を読んだときに覚え直す。
 //
 // ワークスペースごとの「前に開いていた会話」も、この PC に覚える（createLastConversations）。
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { recordWorkspace, storedWorkspace, tenantWorkspace } from '../../web/workspace-key.mjs';
@@ -19,6 +20,20 @@ export const conversationWorkspaceOfTenant = tenant => storedWorkspace(tenantWor
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+/** One file per deletion, shared by the screen and the AI's relay. No page text. */
+export function deletedPageLinks(dataDir) {
+  if (!dataDir) return new Map();
+  const file = key => path.join(dataDir, 'plus-deleted-links', createHash('sha256').update(key).digest('hex') + '.json');
+  return {
+    get: key => readJson(file(key)),
+    set: (key, value) => {
+      writeJson(file(key), value);
+      if (!readJson(file(key))) throw new Error('Cannot keep deleted page link');
+    },
+    delete: key => writeJson(file(key), null),
+  };
 }
 
 function writeJson(file, value) {

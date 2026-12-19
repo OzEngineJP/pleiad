@@ -608,6 +608,14 @@ async function appsTests(t) {
   const apps2 = createApps({ win32: w2, selfPid: 1, selfExe: 'C:/x/Ply.exe', env: { SystemRoot: 'C:\\Windows' }, listStartApps: async () => { startCalls++; return startApps; },
     exists: p => /mspaint|chrome|notepad/i.test(p), sleep: noSleep });
   const names2 = async q => (await apps2.findApp(q)).map(a => a.name);
+  const packaged = createApps({ win32: w2, listStartApps: async () => [
+    { name: 'ペイント 3D', appId: 'Microsoft.MSPaint_example!Microsoft.MSPaint', executable: 'PaintStudio.View.exe' },
+    { name: 'ペイント', appId: 'Microsoft.Paint_example!App', executable: 'mspaint.exe' },
+  ] });
+  for (const query of ['MSPaint.exe', 'ペイント']) {
+    const hits = await packaged.findApp(query);
+    t.ok(query + ' はパッケージ名や表示名の部分一致より完全一致が先', hits[0]?.aumid === 'Microsoft.Paint_example!App' && hits[1]?.name === 'ペイント 3D');
+  }
   t.ok('findApp: 表示名（日本語）・exe 名・AUMID・部分一致で当たる', (await names2('電卓')).join() === '電卓' && (await names2('mspaint.exe'))[0] === 'Paint' && (await names2('microsoft.windowscalculator'))[0] === '電卓' && (await names2('chro'))[0] === 'Google Chrome');
   const paint = (await apps2.findApp('paint'))[0];
   t.ok('スタートメニューの {GUID}\\x.exe は既知のフォルダーを展開して exe のアプリにする', paint.kind === 'exe' && paint.path === 'C:\\Windows\\System32\\mspaint.exe' && paint.id === 'exe:c:/windows/system32/mspaint.exe', JSON.stringify(paint));
@@ -815,6 +823,8 @@ async function serviceTests(t) {
     const expect = { pid: 200, path: 'C:\\Apps\\Editor.exe' };
     t.ok('点の下が判定したアプリのままなら押す', (await call('input', { actions: [{ type: 'click', x: 5, y: 5 }], expect })).ok === true && w.sent.length > 0);
     w.sent.length = 0; under = 6;
+    const key = await call('input', { actions: [{ type: 'key', combo: 'a' }], expect: { pid: 999 } });
+    t.ok('送信直前に前面が変わればキーを送らない', key.error?.code === 'target_changed' && w.sent.length === 0);
     const click = await call('input', { actions: [{ type: 'click', x: 5, y: 5 }], expect });
     t.ok('点の下が別のアプリに替わっていたら、click は target_changed（何も送らない）', click.error?.code === 'target_changed' && w.sent.length === 0, JSON.stringify(click.error));
     const down = await call('input', { actions: [{ type: 'down', x: 5, y: 5 }], expect });

@@ -178,6 +178,8 @@
       "failed": "操作に失敗しました: {{message}}",
       "unsupported": "この環境ではコンピューターの操作を使えません。",
       "invalid": "引数が正しくありません。",
+      "foreground_unknown": "前面のアプリを特定できなかったため、入力を止めました。入力先を選び直してください。",
+      "foreground_changed": "前面のアプリが「{{from}}」から「{{app}}」に変わったため、入力を止めました。画面を確認し、入力先を選び直してください。",
       "point_changed": "押す直前に対象の窓が変わったため、入力を送りませんでした。",
       "missed": "入力を送りましたが、カーソルは {{target}} ではなく {{actual}} にあります。入力結果は確認できていません。",
       "waiting": "別の会話が操作中で、まだ待っています。同じ呼び出しをもう一度してください。"
@@ -389,6 +391,7 @@
       "cancelPending": "ホスト「{{host}}」へ止める依頼がまだ届いていません（つながり直したら送ります）",
       "hostOnlyApproval": "ホスト「{{host}}」の画面で答える承認（設定の変更など）を待っています。利用者に、ホストの画面（またはこの PC の子の会話を見る）で答えてもらってください",
       "settingsUnsupported": "ホストのタスクには、まだ子の設定（backend・model・effort・account）を替える機能がありません。message だけ送ってください",
+      "hostDifficultyUpdateRequired": "ホスト「{{host}}」は難しさの指定に対応していないため、依頼を送りませんでした。ホストの Pleiad を更新してください。",
       "hostAccountsUpdateRequired": "ホスト「{{host}}」の Pleiad が古く、ホストの接続先（account）の確かめと使用枠（pleiad_usage の host）に対応していないので、account を無視して走らせることはせず、任せません。利用者がホストの Pleiad を更新すると使えます",
       "usageUiNoHost": "画面の使用量はこの PC の分だけです。別の PC（host）の使用枠は、AI の pleiad_usage に host を書いて読みます",
       "endpointUnsupported": "指定した endpoint は、この委譲条件では使用できません。endpoint はこの PC の互換の接続先を選ぶもので、ホストに任せるとき（host）には使えません",

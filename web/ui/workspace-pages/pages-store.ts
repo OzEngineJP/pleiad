@@ -4,7 +4,7 @@ import { refreshDatabaseQueries } from './database/queries';
 import type { CursorSelection, LivePage, PagePeer } from '../data/workspace-http';
 import { withPlace, type WorkspaceClient } from './workspace-client';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Place, type Segment, type Selection, type TrashEntry,
-  moveTarget, newId, rebaseText, segments, staleChildPages, textSplice } from './model';
+  moveTarget, newId, rebaseText, segments, textSplice } from './model';
 
 /**
  * What the screen could read from Plus: ready; loggedOut (Plus does not know the person); free (signed in, no contract);
@@ -442,21 +442,11 @@ export function createPagesStore(base: WorkspaceClient) {
   }
 
   function edit(id: string, change: (doc: PageDocument) => Edit[], key?: string, refreshComments = true): Promise<void> {
-    // A body that drifted from the tree (a child-page block of a page that was moved elsewhere, or deleted) is cleaned with the next save.
-    // Only the block goes: the page is never deleted here.
-    const build = (doc: PageDocument) => {
-      const edits = change(doc);
-      if (!edits.length) return edits;
-      const { pages, treeReady, treeError } = store.getState();
-      const gone = new Set(edits.flatMap(item => item.type === 'delete' ? [item.blockId] : []));
-      const stale = [...staleChildPages(doc, pages, { ready: treeReady && !treeError, pc: placeById.get(id) === 'pc' })].filter(blockId => !gone.has(blockId));
-      return stale.length ? [...edits, ...stale.map(blockId => ({ type: 'delete' as const, blockId }))] : edits;
-    };
     const page = liveOf(id);
     if (page) {
       // Co-editing: the edit goes into the live copy at once (the screen follows it) and is sent shortly after with others' edits merged
       try {
-        const edits = build(store.getState().docs[id]);
+        const edits = change(store.getState().docs[id]);
         if (edits.length) page.edit(edits);
         return Promise.resolve();
       } catch (error) {
@@ -468,7 +458,7 @@ export function createPagesStore(base: WorkspaceClient) {
     let committed = false;
     return enqueue(id, async () => {
       if (!committed) {
-        await updateBlocks(id, build);
+        await updateBlocks(id, change);
         committed = true;
       }
       await loadPage(id);

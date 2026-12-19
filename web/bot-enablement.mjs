@@ -40,7 +40,13 @@ export async function requestBotAccess(host, at, anchor = undefined) {
 
 export function createBotEnablement(invoke) {
   const key = 'botEnabled';
-  const read = async () => (await invoke('bots.enabled', {})).value;
+  const read = async options => {
+    try { return (await invoke('bots.enabled', {}, options)).value; }
+    catch (error) {
+      if (error?.code !== 'NOT_FOUND') throw error;
+      return (await invoke('settings.get', { key }, options)).value;
+    }
+  };
   const write = async (value) => (await invoke('settings.set', { key, value })).value;
   let checking;
   let decisionPending;
@@ -105,7 +111,7 @@ export function createBotEnablement(invoke) {
   }
 
   // 脇の一覧を押せなくして待つ読み取りは、返事が来ないままでも解けるよう上限を付ける
-  const readWithin = async () => (await invoke('bots.enabled', {}, { timeoutMs: READ_TIMEOUT_MS })).value;
+  const readWithin = () => read({ timeoutMs: READ_TIMEOUT_MS });
 
   async function check(anchor, current = () => true) {
     let on;

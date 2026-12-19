@@ -167,22 +167,67 @@ test.each(['click', 'Enter'])('bot creation advances with %s and saves the enter
 });
 
 // 辞書は vitest の中では読まれないので、画面の文言は鍵のまま出る。鍵と構造で見る
-test('saving the bot name advances the version used by the next routing change', async () => {
+function routingFixture() {
   const models = ['fake:a', 'fake:b'];
   const settings = { levels: [{ id: 't1', name: 'Main' }], tiers: { t1: models }, efforts: {}, table: {} };
   const routing = {
     version: '1', settings, defaults: settings, accounts: {}, endpoints: {}, conversationEfforts: {},
     candidates: models.map(candidate => ({ candidate, backend: 'fake', model: candidate.slice(5), usable: true })),
   };
-  const { page, host } = await opened(bot({ routing }));
+  return { routing, settings };
+}
+
+test.each([false, true])('名前の保存中にモデルを変える（別画面の変更あり=%s）', async changed => {
+  const { routing, settings } = routingFixture();
+  const current = bot({ routing });
+  const { page, host } = await opened(current);
+  try {
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const invoke = host.invoke.getMockImplementation();
+    const saved = vi.fn();
+    host.notify = vi.fn();
+    host.invoke.mockImplementation(async (op: string, args: Loose) => {
+      if (op === 'bots.update') {
+        await waiting;
+        current.routing = { ...routing, version: '2', settings: structuredClone(settings) };
+        if (changed) current.routing.settings.efforts = { t1: { 'fake:b': 'high' } };
+        return bot({ name: 'Owl', updatedAt: 2 });
+      }
+      if (op === 'bots.setRouting') {
+        if (args.version !== current.routing.version) throw Object.assign(new Error('stale'), { code: 'STALE_SETTINGS' });
+        current.routing = { ...current.routing, version: '3', settings: args.settings };
+        saved(args.settings.tiers.t1);
+        return { ...current, routingVersion: '3' };
+      }
+      return invoke(op, args);
+    });
+    const name = view.querySelector('#botName')!;
+    fireEvent.change(name, { target: { value: 'Owl' } });
+    fireEvent.blur(name);
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.update', expect.anything()));
+    fireEvent.click(body.querySelector('.rt-cand-actions .rt-move')!);
+    release();
+    await vi.waitFor(() => expect(saved.mock.calls.length + host.notify.mock.calls.length).toBe(1));
+    if (changed) expect(host.notify).toHaveBeenCalledWith('stale');
+    else expect(saved).toHaveBeenCalledWith(['fake:b']);
+  } finally { page.dispose(); }
+});
+
+test('saving the bot name advances the version used by the next routing change', async () => {
+  const { routing, settings } = routingFixture();
+  const current = bot({ routing });
+  const { page, host } = await opened(current);
   try {
     const name = view.querySelector('#botName')!;
+    const efforts = { t1: { 'fake:b': 'high' } };
+    current.routing = { ...routing, version: '2', settings: { ...settings, efforts } };
     host.invoke.mockResolvedValueOnce(bot({ name: 'Owl', updatedAt: 2 }));
     fireEvent.change(name, { target: { value: 'Owl' } });
     fireEvent.blur(name);
     await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.update', expect.objectContaining({ name: 'Owl' })));
     fireEvent.click(body.querySelector('.rt-cand-actions .rt-move')!);
-    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.setRouting', expect.objectContaining({ version: '2' })));
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledWith('bots.setRouting', expect.objectContaining({ version: '2', settings: expect.objectContaining({ efforts }) })));
   } finally { page.dispose(); }
 });
 

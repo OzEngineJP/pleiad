@@ -3011,6 +3011,7 @@
       "switchFailed": "切り替えに失敗: {{error}}"
     },
     "send": {
+      "inkNotAttached": "画像として添付できなかった書き込みを下書きに残しました。",
       "unknownPrevious": "前の送信がまだ片付いていません。その吹き出しの［再送する］か［取り消す］を押してください。",
       "failed": "送信を確認できませんでした。入力は保持しています: {{error}}"
     }
@@ -6278,7 +6279,7 @@
       "withChildren": "下の {{count}} ページ",
       "restoreNamed": "「{{page}}」を元に戻す",
       "purgeNamed": "「{{page}}」を完全に削除",
-      "confirmPurge": "「{{page}}」を完全に削除しますか。元に戻せません。",
+      "confirmPurge": "「{{page}}」を含む計{{count}}ページを完全に削除しますか。元に戻せません。",
       "cancelPurge": "やめる"
     },
     "searchPalette": {

@@ -8,10 +8,10 @@
 
 ## 種類ごとに渡る部品
 
-- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*（指示 約 3563 トークン）
-- child: context → agents → agents.delivery* → browser → computer* → secrets*（指示 約 2345 トークン）
-- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot（指示 約 4369 トークン）
-- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 4352 トークン）
+- normal: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets*（指示 約 3565 トークン）
+- child: context → agents → agents.delivery* → browser → computer* → secrets*（指示 約 2347 トークン）
+- bot: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot（指示 約 4371 トークン）
+- routine: context → visualize → agents → agents.delivery* → browser → computer* → control → control.delivery* → secrets* → bot.routine → routine.payloadNote → routine.dryRunNote（指示 約 4354 トークン）
 
 `*` はこのエージェントだけの文（下に書く）、印の無いものは shared.txt の文。
 
@@ -75,7 +75,7 @@ Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a
 - pleiad_control（7 個）: search_sessions, get_session, read_session, get_setting, set_setting, list_ops, call_op
 - pleiad_shell: 渡さない
 
-道具の定義の合計 約 6497 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
+道具の定義の合計 約 6502 トークン。`*` はこのエージェントだけの定義（下に書く）、印の無いものは shared.txt の定義。
 
 ## このエージェントだけの道具の定義
 
@@ -85,4 +85,4 @@ Site logins (pass the id in [ ] to pleiad_browser fill_secret to enter it into a
 Start a Pleiad-managed child conversation (separate from native invoke_subagent). Returns taskId immediately; completion is delivered automatically. For the kinds and how to use the other arguments (backend, model, effort, account, endpoint, isolate, host, and so on), follow "How to use pleiad_delegate" added before the message.
 ```
 
-入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"contextLimit":{"type":"integer","minimum":70000},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`
+入力の定義: `{"type":"object","properties":{"kind":{"type":"string","enum":["trivial","mechanical","investigate","implement","review","design","ux_change","ux_new","visual"]},"task":{"type":"string"},"title":{"type":"string"},"backend":{"type":"string","enum":["claude","codex","antigravity","opencode","devin","copilot","grok"]},"context":{"type":"string"},"cwd":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"difficulty":{"type":"string","enum":["low","mid","high"]},"isolate":{"type":"boolean"},"deadline":{"type":"integer","minimum":1},"pace":{"type":"string","enum":["fast","free"]},"contextLimit":{"type":"integer","minimum":70000},"account":{"type":"string"},"endpoint":{"type":"string"}},"required":["kind","task"],"additionalProperties":false}`

@@ -170,7 +170,7 @@ export function createCallJournal({ db, writeNotice, policy, t, canRead, channel
           if (!s.startId) await start(s);
           await this.finish({ callId: s.callId, endedAt: s.endedAt ?? now(), people: s.people });
         } catch (error) {
-          table.save(removeSession(s));
+          if (error?.code === 'CHANNEL_NOT_FOUND') table.save(removeSession(s));
           log('call.recover_failed', { code: error?.code ?? 'INVALID' });
         }
       }

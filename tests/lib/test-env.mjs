@@ -16,6 +16,7 @@
 //    tests/run.mjs の子プロセス worker も、最初にこのファイルを読むので同じ。
 import './source-read-guard.cjs';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultDataDirs, dataDirFromEnv, publishDataDir } from '../../core/paths.cjs';
@@ -63,12 +64,24 @@ process.env.PLEIAD_DEVIN_BIN = 'missing-pleiad-test-devin-cli';
 // Grok の実 CLI は既定では起こさない。GROK_HOME を試験の置き場へ向け、利用者のログイン（~/.grok/auth.json）を読まない
 for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('GROK_') || key.toUpperCase().startsWith('XAI_')) delete process.env[key];
 process.env.PLEIAD_GROK_BIN = 'missing-pleiad-test-grok-cli';
+// Copilot の実 CLI は既定では起こさない。COPILOT_HOME を試験の置き場へ向け、利用者のログイン（~/.copilot）や環境変数のトークンを読まない
+for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('COPILOT_')) delete process.env[key];
+delete process.env.GH_TOKEN; delete process.env.GITHUB_TOKEN;
+process.env.PLEIAD_COPILOT_BIN = 'missing-pleiad-test-copilot-cli';
+process.env.COPILOT_HOME = path.join(process.env.AGENT_HOST_DATA, 'copilot-home');
 process.env.GROK_HOME = path.join(process.env.AGENT_HOST_DATA, 'grok-home');
 process.env.DEVIN_CONFIG_HOME = path.join(process.env.AGENT_HOST_DATA, 'devin-config');
 process.env.DEVIN_SESSIONS_DIR = path.join(process.env.AGENT_HOST_DATA, 'devin-sessions');
 export const testDataDir = process.env.AGENT_HOST_DATA;
 /** このプロセスが作った一時の置き場か（利用者が AGENT_HOST_DATA を渡したときは false） */
 export const testDataOwned = created !== null;
+
+/** ファイルを直接実行した場合だけ、そのプロセスの終了時に置き場を片付ける。 */
+export async function runStandalone(url, run) {
+  if (!process.argv[1] || path.resolve(process.argv[1]) !== fileURLToPath(url)) return;
+  try { await run(); }
+  finally { await cleanupTestData(); }
+}
 
 /** 終わりに、一時の置き場の DB の接続を離してから消す（Windows は開いたままのファイルを消せない）。消せなくても、残るだけ */
 export async function cleanupTestData() {

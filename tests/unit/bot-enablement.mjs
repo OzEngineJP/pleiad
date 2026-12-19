@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createBotEnablement as browserEnablement } from '../../web/bot-enablement.mjs';
 import { createBotEnablement } from '../../core/bots/enablement.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -9,6 +10,11 @@ export const name = 'bot-enablement';
 export const title = 'bot の全体スイッチ: 初期値、既存データ、読み直し、実行中の切り替え';
 
 export default async function (t) {
+  const legacy = browserEnablement(async (op, args) => {
+    if (op === 'bots.enabled') throw Object.assign(new Error(), { code: 'NOT_FOUND' });
+    return { value: op === 'settings.get' && args.key === 'botEnabled' };
+  });
+  t.ok('旧ホストで有効な bot に投稿できる', await legacy.request(null) === 'on');
   let unreadable = true;
   let stored;
   const gate = createBotEnablement({

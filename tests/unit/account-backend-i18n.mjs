@@ -1,9 +1,8 @@
-import { cleanupTestData } from '../lib/test-env.mjs';
+import { runStandalone } from '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runCase, summarize } from '../lib/harness.mjs';
 import { i18n, setLocale, currentLocale, t as translate } from '../../core/i18n.mjs';
 import { backend as codex } from '../../core/backends/codex.mjs';
@@ -91,7 +90,7 @@ export default async function testAccountBackendI18n(t) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+await runStandalone(import.meta.url, async () => {
   // Validate a pending translation artifact without changing shared dictionaries.
   if (process.env.ACCOUNT_BACKEND_I18N_REPORT) {
     const resources = JSON.parse(await fs.readFile(process.env.ACCOUNT_BACKEND_I18N_REPORT, 'utf8'));
@@ -106,15 +105,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       i18n.addResource(locale, 'server', key, value);
   }
   const suites = [];
-  try {
-    suites.push(await runCase({ name, title, default: testAccountBackendI18n }));
-    if (process.argv.includes('--opencode')) {
-      for (const locale of ['ja', 'en']) {
-        setLocale(locale);
-        suites.push(await runCase(await import('./opencode-usage.mjs')));
-        suites.push(await runCase(await import('./opencode-accounts.mjs')));
-      }
+  suites.push(await runCase({ name, title, default: testAccountBackendI18n }));
+  if (process.argv.includes('--opencode')) {
+    for (const locale of ['ja', 'en']) {
+      setLocale(locale);
+      suites.push(await runCase(await import('./opencode-usage.mjs')));
+      suites.push(await runCase(await import('./opencode-accounts.mjs')));
     }
-    process.exitCode = summarize(suites);
-  } finally { await cleanupTestData(); }
-}
+  }
+  process.exitCode = summarize(suites);
+});

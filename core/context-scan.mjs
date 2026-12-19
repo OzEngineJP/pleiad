@@ -11,6 +11,9 @@ import { KINDS, SOURCES, containsPath, globRegExp, pathKey, scanPlan } from './c
 import { t } from './i18n.mjs';
 import { estimateTokens } from '../web/token-estimate.mjs';
 import { findLegacyPleiadRefs } from './legacy-names.mjs';
+import { agentOf } from './backends/agents.mjs';
+// 探索元の名前がそのエージェントのものか（id の直書きを増やさずに、記述の module で見分ける）
+const isCopilotSource = (source) => agentOf(source)?.module === './copilot.mjs';
 
 const digest = s => crypto.createHash('sha256').update(s).digest('hex');
 const record = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -115,6 +118,18 @@ export function stripJsonc(text) {
   }
   return out;
 }
+/** 文字列の外の、閉じ括弧の直前のカンマを外す（Copilot の MCP の JSONC は末尾のカンマを受け付ける） */
+function stripTrailingCommas(text) {
+  let out = '', str = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (str) { out += c; if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') str = false; continue; }
+    if (c === '"') { str = true; out += c; continue; }
+    if (c === ',') { let j = i + 1; while (j < text.length && /\s/.test(text[j])) j++; if (text[j] === '}' || text[j] === ']') continue; }
+    out += c;
+  }
+  return out;
+}
 /**
  * 全体（user）の指示ファイルの場所。scanContext のユーザーの段と、Plus の同期（core/plus/sync/targets.mjs）が同じ場所を指すようにここで決める。
  * AGENTS.override.md は含めない（scanContext は別に探す）
@@ -131,6 +146,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
   devinHome = process.env.DEVIN_CONFIG_HOME ? path.join(process.env.DEVIN_CONFIG_HOME, 'devin') : path.join(process.env.APPDATA ?? process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'devin'),
   geminiHome = path.join(home, '.gemini'), grokHome = process.env.GROK_HOME || path.join(home, '.grok'),
+  copilotHome = process.env.COPILOT_HOME ? path.resolve(process.env.COPILOT_HOME) : path.join(home, '.copilot'),
   // softMcp: 名前ごとのモデルで、外部 MCP の設定ファイルが読めない（壊れている・大きすぎる）ときに、そのファイルだけ飛ばして skipped に残す
   softMcp = false,
   // only: 探す種類を絞る（['skill'] なら Skills だけ。入力欄の「/」の候補は Skills しか使わない）
@@ -279,6 +295,24 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       await instruction(file, ctx, paths ? 'conditional' : 'candidate', 0, new Set(), { rule: true, ...(paths ? { paths, pathsBase } : {}) });
     }
   }
+  // Copilot の path ごとの指示（.github/instructions の下の *.instructions.md・$COPILOT_HOME/instructions）。frontmatter の applyTo があれば条件付き
+  async function copilotInstructions(dir, ctx, pathsBase, depth = 0) {
+    if (!depth) searched.push({ path: dir, kind: 'instruction', ...ctx });
+    for (const entry of await list(dir)) {
+      const file = path.join(dir, entry.name), md = /\.instructions\.md$/i.test(entry.name);
+      if (entry.isDirectory() || (entry.isSymbolicLink() && !md)) { if (depth < 10) await copilotInstructions(file, ctx, pathsBase, depth + 1); continue; }
+      if (!md) continue;
+      const data = await read(file);
+      if (!data) continue;
+      const match = FRONTMATTER.exec(data.text);
+      let meta = null;
+      try { meta = match ? yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }) : null; }
+      catch { issue(file, 'ruleFrontmatter'); continue; }
+      const raw = record(meta) ? meta.applyTo : undefined, paths = raw == null ? null : globList(raw);
+      if (raw != null && !paths) { issue(file, 'rulePaths'); continue; }
+      await instruction(file, ctx, paths ? 'conditional' : 'candidate', 0, new Set(), { rule: true, ...(paths ? { paths, pathsBase } : {}) });
+    }
+  }
   function addSkill(data, file, ctx, dirName) {
     const match = FRONTMATTER.exec(data.text);
     let meta = {};
@@ -359,7 +393,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     if (!data.text.trim()) return;
     // Devin の設定ファイル（.devin/・DEVIN_CONFIG_HOME の config）は JSONC
     // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
-    const text = ctx.source === 'devin' ? stripJsonc(data.text) : data.text;
+    const text = ctx.source === 'devin' ? stripJsonc(data.text) : ctx.source === 'copilot' ? stripTrailingCommas(stripJsonc(data.text)) : data.text;
     let config;
     try { config = path.extname(file) === '.toml' ? toml(text) : JSON.parse(text); }
     catch { mcpIssue(file, 'mcpParse'); return; }
@@ -398,9 +432,9 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       if (spec.kinds.includes('skill')) await skills(path.join(base, '.agents', 'skills'), ctx);
       return;
     }
-    const configDir = user && !custom ? { codex: codexHome, claude: claudeHome, opencode: opencodeHome, devin: devinHome, antigravity: geminiHome, grok: grokHome }[source]
+    const configDir = user && !custom ? { codex: codexHome, claude: claudeHome, opencode: opencodeHome, devin: devinHome, antigravity: geminiHome, grok: grokHome, copilot: copilotHome }[source]
     // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
-      : path.join(base, source === 'devin' ? '.devin' : source === 'antigravity' ? '.gemini' : `.${source}`);
+      : path.join(base, source === 'devin' ? '.devin' : source === 'antigravity' ? '.gemini' : source === 'copilot' ? '.github' : `.${source}`);
     if (spec.kinds.includes('instruction')) {
       const dir = user && !custom ? configDir : base;
       const userMain = user && !custom ? userInstructions : null;
@@ -438,15 +472,24 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       } else if (source === 'antigravity') {
         await instruction(userMain?.gemini ?? path.join(dir, 'GEMINI.md'), ctx);
       // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
-      } else if (source === 'grok') {
-        // Grok の全体の指示は $GROK_HOME/AGENTS.md。作業場所の AGENTS.md は common、CLAUDE.* は claude が探し、ここでは Grok だけが読む別名の AGENT.md を探す
-        if (user && !custom) await instruction(path.join(configDir, 'AGENTS.md'), ctx);
-        else await instruction(path.join(dir, 'AGENT.md'), ctx);
-        // .grok/rules/ の .md はすべて読む（ユーザーは $GROK_HOME/rules/。~/.grok/docs/user-guide/12-project-rules.md）
-        await rules(path.join(configDir, 'rules'), ctx, user && !custom ? null : base);
+      } else if (source === 'grok' || isCopilotSource(source)) {
+        if (isCopilotSource(source)) {
+          // Copilot の指示は $COPILOT_HOME/copilot-instructions.md・instructions の下の *.instructions.md と
+          // .github/copilot-instructions.md・.github/instructions の下の *.instructions.md
+          await instruction(path.join(configDir, 'copilot-instructions.md'), ctx);
+          await copilotInstructions(path.join(configDir, 'instructions'), ctx, user && !custom ? null : base);
+        } else {
+          // Grok の全体の指示は $GROK_HOME/AGENTS.md。作業場所の AGENTS.md は common、CLAUDE.* は claude が探し、ここでは Grok だけが読む別名の AGENT.md を探す
+          if (user && !custom) await instruction(path.join(configDir, 'AGENTS.md'), ctx);
+          else await instruction(path.join(dir, 'AGENT.md'), ctx);
+          // .grok/rules/ の .md はすべて読む（ユーザーは $GROK_HOME/rules/。~/.grok/docs/user-guide/12-project-rules.md）
+          await rules(path.join(configDir, 'rules'), ctx, user && !custom ? null : base);
+        }
       }
     }
     if (spec.kinds.includes('skill')) {
+      // どの読み込み元も configDir/skills を探す。Copilot の Skills は $COPILOT_HOME/skills（全体）と .github/skills（作業場所）がこれに当たる
+      // （.agents・.claude は common・claude が探す）
       await skills(path.join(configDir, 'skills'), ctx);
       if (source === 'codex' && !custom) await skills(path.join(user ? home : base, '.agents', 'skills'), ctx);
     // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない
@@ -488,6 +531,14 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       } else if (source === 'antigravity') {
         await mcp(path.join(configDir, 'settings.json'), ctx, v => v.mcpServers);
         if (user && !custom) await mcp(path.join(configDir, 'config', 'mcp_config.json'), ctx, v => v.mcpServers);
+      }
+      // Copilot の MCP は $COPILOT_HOME/mcp-config.json と作業場所の .mcp.json・.github/mcp.json（JSONC。作業場所は素の名前の形も受ける）
+      else if (isCopilotSource(source)) {
+        if (user && !custom) await mcp(path.join(configDir, 'mcp-config.json'), ctx, v => v.mcpServers);
+        else {
+          await mcp(path.join(base, '.mcp.json'), ctx, v => v.mcpServers ?? v);
+          await mcp(path.join(base, '.github', 'mcp.json'), ctx, v => v.mcpServers ?? v);
+        }
       }
       // Grok の MCP は config.toml の [mcp_servers.<name>]（全体と作業場所の .grok/config.toml）
       // backend-allow: 読み込み元（ファイルの形式。core/context-settings.mjs の SOURCES）の名前で、エージェントの分岐ではない

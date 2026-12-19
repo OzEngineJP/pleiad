@@ -156,6 +156,16 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
 
   const writes = writable ? createPlusWorkspaceOperations({
     app: {
+      deletedLinks: typeof window === 'undefined' ? new Map() : {
+        get(key) {
+          try { return JSON.parse(localStorage.getItem('pleiad-deleted-link:' + key) ?? 'null'); }
+          catch { return null; }
+        },
+        set: (key, link) => localStorage.setItem('pleiad-deleted-link:' + key, JSON.stringify(link)),
+        delete(key) {
+          try { localStorage.removeItem('pleiad-deleted-link:' + key); } catch { /* storage unavailable */ }
+        },
+      },
       loadScope: () => app.loadScope(),
       workspaceRequest: (operation, input, options) => app.workspaceRequest(operation, input, options),
       syncRequest: (operation, body, options) => app.syncRequest(operation, body, options),
@@ -164,8 +174,8 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     read: (operation, input, options) => requestWorkspace(operation, input, options),
     identity,
   }) : {};
-  /** Operations whose assembly (and error names) the desktop relay shares: the writes, and the two reads the writes depend on. */
-  const shared = new Set([...writeOperations, 'listComments', 'listDatabases']);
+  /** Operations whose assembly and error names the desktop relay shares. */
+  const shared = new Set([...writeOperations, 'listPages', 'listComments', 'listDatabases']);
 
   /**
    * @param {string} operation

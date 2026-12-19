@@ -201,6 +201,7 @@ export default async function (t) {
 
   await withPage(async ui => {
     const saved = [], trials = [];
+    const zone = deviceZone() === 'Asia/Tokyo' ? 'Etc/UTC' : 'Asia/Tokyo';
     const service = {
       openRoutineDialog: ui.openRoutineDialog,
       loadModes: async () => ({ modes: MODES }),
@@ -208,7 +209,8 @@ export default async function (t) {
         if (op === 'bots.list') return { bots: [{ id: 'b_owl', backend: 'claude', name: 'Owl' }] };
         if (op === 'channels.list') return { channels: [{ id: 'c_daily', kind: 'channel', name: 'daily' }] };
         if (op === 'routines.run') trials.push(args);
-        if (op === 'routines.get') return { ...base(), id: args.routineId };
+        if (op === 'routines.get') return { ...base(), id: args.routineId,
+          ...(args.routineId === 'r2' ? { trigger: { kind: 'interval', minutes: 30, window: { from: '09:00', to: '18:00' }, timeZone: zone } } : {}) };
         if (op === 'routines.update') { saved.push(args); return { ...args, id: args.routineId }; }
         return {};
       },
@@ -230,6 +232,17 @@ export default async function (t) {
     document.getElementById('rsTryBtn').click();
     await new Promise(resolve => setImmediate(resolve));
     t.ok('試しに動かす操作は保存先を指定して試行だけを頼む', trials[0]?.routineId === 'r1' && trials[0].dryRun === true);
+    sheet.dismiss();
+    await sheet.open({ routineId: 'r2' });
+    document.getElementById('rsEvery').click();
+    await new Promise(resolve => setImmediate(resolve));
+    document.querySelector('[data-key="min:30"]').click();
+    const renamed = document.getElementById('rsName');
+    renamed.value = '昼のまとめ';
+    renamed.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('rsSave').click();
+    await new Promise(resolve => setImmediate(resolve));
+    t.ok('同じ間隔を選び直しても実行時間帯を保つ', saved.at(-1)?.trigger?.timeZone === zone);
     sheet.dismiss();
   });
 

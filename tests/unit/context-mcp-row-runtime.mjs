@@ -30,7 +30,7 @@ export default async function (t) {
     await write(path.join(home, '.grok/config.toml'), '[mcp_servers.shared]\ncommand = "shared"\n');
     const def = c => ({ transport: 'stdio', command: c, args: [] });
     const plyServers = { file: path.join(tmp, 'ply-mcp.json'), servers: [{ name: 'reg', definition: def('reg') }] };
-    const all = ['common', 'claude', 'codex', 'opencode', 'devin', 'grok', 'antigravity'];
+    const all = ['common', 'claude', 'codex', 'opencode', 'devin', 'copilot', 'grok', 'antigravity'];
     const scope = { ...DEFAULT_SCAN, sources: all };
     const ids = AGENT_ORDER.filter(id => AGENTS[id]);
 

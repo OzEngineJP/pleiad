@@ -1,6 +1,6 @@
 // 更新の前の保存を、最小の DOM と偽の保存で流す。下書きは端末が正で、サーバーへの保存は短く試すだけ。
 //   - 前に失敗した設定・モードの保存（拒否のまま残った約束）があっても、更新の保存は止まらない（0.42.5-beta.7）
-//   - 走っている設定・モードの保存は終わるまで待つ（ただし上限まで）
+//   - 走っている設定・モードの保存は終わるまで待つ（上限を付けない。再起動で選んだ設定を失わない）
 //   - 下書きのサーバーへの保存が失敗・間に合わなくても更新は進み、下書きは端末に残り、開き直した後に送り直される
 //   - 会話の読み込み中・会話に結び付いていない入力欄の下書きでも更新は止めない
 //   - 断るのは、端末に書けたことを確かめられないときだけ
@@ -69,20 +69,18 @@ export default async function (t) {
   t.ok('前に失敗した設定・モードの保存が残っていても、更新の保存は進む', (await throws(flush())) === null);
   context.settingsWrites.clear(); context.modeWrites.clear();
 
-  // ---- 走っている設定・モードの保存は終わるまで待つ（上限まで）
+  // ---- 走っている設定・モードの保存は終わるまで待つ（上限を付けない）
   const pendingSettings = gate(), pendingMode = gate();
   context.settingsWrites.set('s1', pendingSettings.promise);
   context.modeWrites.set('s2', pendingMode.promise);
   let finished = false;
   const waiting = flush().then(() => { finished = true; });
-  await settle();
-  t.ok('走っている設定の保存が終わるまでは戻らない', !finished);
+  await new Promise(resolve => setTimeout(resolve, LIMIT + 40));
+  t.ok('下書きの待ち時間を超えても、設定の保存が終わるまでは戻らない', !finished);
   pendingSettings.resolve({}); await settle();
   t.ok('モードの保存も待つ', !finished);
   pendingMode.resolve({}); await waiting;
   t.ok('両方が終われば進む', finished);
-  context.settingsWrites.set('s1', new Promise(() => {}));
-  t.ok('終わらない設定の保存があっても、上限で進む', (await throws(flush())) === null);
   context.settingsWrites.clear();
 
   // ---- 汚れた下書きだけを保存し直す。成功すれば保存済みになる

@@ -791,7 +791,7 @@ export function createDevinBackend({ Acp = null, command = () => cliCommand('dev
       if (maintenance) return null;
       const retention = await import('./devin-retention.mjs');
       let release;
-      const job = retention.sweepDevinSessions({ dataDir, command, now, protect: [...active.keys()], canShrink: () => active.size === 0 && !maintenance, ...options,
+      const job = retention.sweepDevinSessions({ dataDir, command, now, protect: active, canShrink: () => active.size === 0 && !maintenance, ...options,
         shrink: async args => {
           maintenance = new Promise(resolve => { release = resolve; });
           try { return await (options.shrink ?? retention.shrinkDevinDb)(args); } finally { maintenance = null; release(); }
