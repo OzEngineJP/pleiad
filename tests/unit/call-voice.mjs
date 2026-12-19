@@ -897,15 +897,16 @@ async function testCallBots(t, dir) {
   await waitFor(() => turns.live(channel.callId).bots[0]?.status === 'listening');
   const spentBefore = spent.length, remainingText = [];
   async function* remaining() {
-    yield 'First **private** sentence. ';
+    // 同じ文を含む後半もすでに届いているが、末尾のピリオドの後に空白がなく、まだ再生されない。
+    yield 'First **private** sentence. Still unheard: First private sentence.';
     await clock.flush();
     memberSeat.close(1000);
-    yield 'After leaving.';
+    yield ' After leaving.';
   }
   await cloudChannel.speakBot({ callId: channel.callId, ownerUid: 'b', stream: remaining(),
     signal: new AbortController().signal, caption: {}, played: sentence => remainingText.push(sentence) });
-  t.ok('応答途中で追加者が抜けた後は合成せず文字で残す',
-    spent.length === spentBefore + 1 && remainingText.join('|') === 'First private sentence.|After leaving.');
+  t.ok('追加者の退出後は合成せず、未再生の同じ文とその手前も重複なく文字で残す',
+    spent.length === spentBefore + 1 && remainingText.join('|') === 'First private sentence.|Still unheard: First private sentence. After leaving.');
   await clock.flush();
   hostSeat.speak();
   await clock.flush();
