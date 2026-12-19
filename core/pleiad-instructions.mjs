@@ -274,13 +274,10 @@ export function normalizeAccountInstructions(raw) {
 const hasOwnValue = item => CONTENT_FIELDS.some(f => item[f] !== undefined) || item.places !== undefined;
 /** アカウントの層が既定の項目を既定から変えているか（自分で足した項目は項目そのものなので変えたことにしない） */
 const accountChanged = () => false;
-/**
- * この PC の層が、上の値（アカウントの層、無ければ既定）から変えているか。この PC だけの自分で足した項目は項目そのものなので変えたことにしない。
- * 既定の項目の入り切りは、選んだ印（pin）があるか、上と違う切のとき。アカウントの項目の札は、欄を持つか入り切りが違うとき
- */
+// 旧版の ToDo はこの PC にしか本文がないことがある。アカウントだけで指示が成り立つときに限り、上書きを外せる。
+const canRevertToAccount = item => Boolean(item) && !isStub(item);
 const hostChanged = (h, a) => {
-  if (!h) return false;
-  if (!a) return false;
+  if (!h || !canRevertToAccount(a)) return false;
   return hasOwnValue(h) || (h.on ?? true) !== (a.on ?? true);
 };
 
@@ -379,16 +376,11 @@ export function changeHostInstructions(host, account, args, locale) {
   if (id && accItem && (args.action === 'save' || args.action === 'toggleAgent')) {
     return overrideFields(list, account, args, locale, accItem);
   }
-  if (args?.action === 'reset' && id) {
-    // 札だけの項目は、戻すとは札を外すこと
-    const at = list.findIndex(i => i.id === id);
-    if (at >= 0 && isStub(list[at])) { list.splice(at, 1); return list; }
-  }
-  if (args?.action === 'revert') {
-    // この PC の上書きを外して、アカウントの層（無ければ既定）を受け継ぐ。既定の項目は何も選んでいない形に、アカウントの項目は札を外す
+  if (args?.action === 'revert' || args?.action === 'reset') {
     if (!actionSchema.safeParse(args).success) throw new Error(t('plyInstructions.invalid'));
+    if (!canRevertToAccount(accItem)) throw new Error(t('plyInstructions.notFound'));
     const at = list.findIndex(i => i.id === id);
-    if (!accItem) throw new Error(t('plyInstructions.notFound'));
+    if (args.action === 'reset' && at >= 0 && !isStub(list[at])) throw new Error(t('plyInstructions.notFound'));
     if (at >= 0) list.splice(at, 1);
     return list;
   }

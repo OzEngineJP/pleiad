@@ -268,14 +268,22 @@ export default async function (t) {
       const order = { action: 'order', ids: ['u-todos'] };
       const savedHost = changeHostInstructions(host, acc, order, 'ja');
       const savedAccount = changeAccountInstructions(acc, order, 'ja');
-      return [layerInstructions(host, acc), layerInstructions(readHost(savedHost), normalizeAccountInstructions({ items: savedAccount }))];
+      return [[host, acc], [readHost(savedHost), normalizeAccountInstructions({ items: savedAccount })]];
     }
-    for (const rows of roundTripTodos({ on: false }, { body: '共有の本文' })) {
+    for (const [local, shared] of roundTripTodos({ on: false }, { body: '共有の本文' })) {
+      const rows = layerInstructions(local, shared);
       t.ok('共有の ToDo をこの PC だけ切ったまま保つ', rows.length === 1 && rows[0].body === '共有の本文' && rows[0].on === false);
+      t.ok('アカウントに ToDo の本文があれば戻せる', rows[0]?.layer.changed.host === true);
     }
-    for (const rows of roundTripTodos({ body: 'この PC の本文' }, { target: 'parent', agents: ['codex'] })) {
+    for (const [local, shared] of roundTripTodos({ body: 'この PC の本文' }, { target: 'parent', agents: ['codex'] })) {
+      const rows = layerInstructions(local, shared);
       t.ok('この PC の ToDo の本文にはアカウントの対象を引き継ぐ', rows.length === 1 && rows[0].body === 'この PC の本文'
         && rows[0].target === 'parent' && rows[0].agents.join() === 'codex');
+      t.ok('この PC にだけ ToDo の本文があれば「アカウントの値に戻す」を出さない', rows[0]?.layer.changed.host === false);
+      for (const action of ['revert', 'reset']) {
+        t.ok('この PC にしかない ToDo の本文を消す ' + action + ' を断る',
+          Boolean(await fails(async () => changeHostInstructions(local, shared, { action, id: 'u-todos' }, 'ja'))));
+      }
     }
     const oldPrefs = { items: [{ id: 'child', on: false }, { id: 'u-a1b2c3', name: '前の自分の指示', body: '本文', target: 'all', agents: ['claude', 'codex'], on: true }, { id: 'todos', on: true }] };
     const oldHost = normalizePleiadInstructions(oldPrefs, 'ja', { keepStubs: true });
