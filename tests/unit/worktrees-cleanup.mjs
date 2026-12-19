@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createWorktrees } from '../../core/worktrees.mjs';
+import { createWorktrees, blockedIgnoredFiles } from '../../core/worktrees.mjs';
 import { branchTip } from '../../core/git-worktree.mjs';
 
 export const name = 'worktrees-cleanup';
@@ -96,16 +96,35 @@ export default async function (t) {
     await fs.mkdir(`${empty.path}/data`, { recursive: true });
     const re = await wts.settle(empty.id);
     t.ok('空の無視されたフォルダー（data/）だけなら、止める理由にならず消える', re.action === 'removed' && !re.ref && !(await exists(empty.path)), JSON.stringify(re));
+    t.ok('Git の一覧で名前に含まれるバックスラッシュを区切りにしない',
+      blockedIgnoredFiles(['temporary/dist\\memo']).length === 1);
     const big = await made('bigignored');
     await fs.mkdir(`${big.path}/bigcache`, { recursive: true });
     await fs.writeFile(`${big.path}/bigcache/huge.bin`, Buffer.alloc(3 * 1024 * 1024));
     await fs.writeFile(`${big.path}/bigcache/small.txt`, 'small\n');
     const rbig = await wts.settle(big.id);
-    t.ok('大きすぎる無視されたファイルは退避に含めず（名前だけ本文に残す）、小さいものは含めて消える',
-      rbig.action === 'removed' && rbig.kind === 'archived' && !(await exists(big.path))
-      && sh(repo, 'show', `${rbig.ref}:bigcache/small.txt`) === 'small'
-      && !sh(repo, 'ls-tree', '-r', '--name-only', rbig.ref).split('\n').includes('bigcache/huge.bin')
-      && sh(repo, 'log', '-1', '--format=%B', rbig.ref).includes('bigcache/huge.bin'), JSON.stringify(rbig));
+    t.ok('上限を超えた資料があれば自動で消さない', rbig.action === 'kept' && await exists(big.path + '/bigcache/huge.bin'));
+    const manual = await wts.archive(big.id);
+    t.ok('明示的な退避でも対象を知らせて残す', manual.action === 'kept' && manual.artifacts?.includes('bigcache/huge.bin')
+      && await exists(big.path + '/bigcache/small.txt'));
+    const race = await made('race');
+    await fs.mkdir(race.path + '/temporary');
+    await fs.writeFile(race.path + '/temporary/note.txt', 'first');
+    io.lstat = async file => {
+      const st = await fs.lstat(file);
+      if (file.endsWith('note.txt')) await fs.writeFile(race.path + '/temporary/draft.txt', 'second');
+      return st;
+    };
+    const changed = await wts.archive(race.id);
+    io.lstat = fs.lstat;
+    t.ok('一覧の取得後に追加された資料を消さない', changed.action !== 'removed' && await exists(race.path + '/temporary/draft.txt'));
+    for (const file of process.platform === 'win32' ? ['dist'] : ['dist', 'a\\b']) {
+      const item = await made('literal-' + file.length);
+      await fs.mkdir(item.path + '/temporary');
+      await fs.writeFile(item.path + '/temporary/' + file, 'memo');
+      const saved = await wts.settle(item.id);
+      t.ok('通常ファイルを元の名前で退避する ' + file, saved.ref && sh(repo, 'show', saved.ref + ':temporary/' + file) === 'memo');
+    }
 
     // ---- リンクを外せない: 通常の削除ではフォルダー・ブランチ・台帳を残し、理由を残す。直ればやり直せる
     const linked = await made('links');
