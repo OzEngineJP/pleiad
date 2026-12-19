@@ -130,7 +130,21 @@ export default async function (t) {
     const held = await wts.settle(rotating.id);
     io.readdir = fs.readdir;
     t.ok('一覧の取得中にログが消えても同じ場所のメモを失わない',
-      held.action === 'kept' && await exists(path.join(folder, 'note.md')), JSON.stringify(held));
+      held.action === 'failed' && await exists(path.join(folder, 'note.md')), JSON.stringify(held));
+    const pending = await wts.get(rotating.id);
+    t.ok('一覧の取得失敗を記録して再試行を待つ', pending?.removeFailures === 1 && pending.retryAt != null);
+    const denied = await made('denied');
+    const memo = path.join(denied.path, 'data', 'note.md');
+    await fs.mkdir(path.dirname(memo));
+    await fs.writeFile(memo, 'memo');
+    io.lstat = async file => {
+      if (file === memo) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return fs.lstat(file);
+    };
+    const blocked = await wts.settle(denied.id);
+    io.lstat = fs.lstat;
+    t.ok('属性を読めないメモは作業場所ごと残す', blocked.action === 'failed' && await exists(denied.path)
+      && await fs.readFile(memo, 'utf8') === 'memo' && !blocked.ref, JSON.stringify(blocked));
     const capture = await made('capture');
     const note = 'data/capture-debug.log/note.md';
     await fs.mkdir(path.dirname(path.join(capture.path, note)), { recursive: true });
@@ -146,6 +160,7 @@ export default async function (t) {
     // 末尾から走査する。ログだけは一覧と属性を代用し、メモの退避は実際の Git で確かめる。
     const fileType = { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
     const entries = Array.from({ length: 50000 }, (_, i) => ({ ...fileType, name: i + '-debug.log' }));
+    entries.push({ ...fileType, name: 'already-gone.txt' }); // 一覧取得後に消えた項目だけは飛ばす
     let logStats = 0;
     io.readdir = async (dir, options) => {
       const items = await fs.readdir(dir, options);

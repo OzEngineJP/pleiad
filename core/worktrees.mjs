@@ -903,8 +903,9 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (kind === 'artifacts' && owned(entry)) {
         const plan = await planIgnored(entry.path);
         if (plan && !plan.extra.length && !plan.skipped.length) kind = info.ahead === 0 ? 'empty' : 'merged';
-        else if (plan) {
-          const archived = await archiveAndRemove(entry, plan, { releasing, snapshot });
+        else {
+          const archived = plan ? await archiveAndRemove(entry, plan, { releasing, snapshot })
+            : { action: 'failed', why: 'archive' };
           if (archived.action === 'removed') return { ...archived, kind: 'archived' };
           if (archived.action === 'failed' && entries[id]?.state === 'ready') await setState(id, 'ready', { removeWhy: archived.why, ...failedMark(entry) });
           await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
@@ -974,8 +975,12 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     while (stack.length) {
       const rel = stack.pop();
       if (walked >= IGNORED_WALK_MAX) { overflow++; continue; }
-      const st = await io.lstat(path.join(dir, rel)).catch(() => null);
-      if (!st) continue;
+      let st;
+      try { st = await io.lstat(path.join(dir, rel)); }
+      catch (e) {
+        if (e?.code === 'ENOENT') continue;
+        return null;
+      }
       if ((st.isDirectory() || st.isSymbolicLink()) && disposableIgnoredFile(rel + '/')) continue;
       walked++;
       if (st.isDirectory()) {
