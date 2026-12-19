@@ -60,7 +60,7 @@ export function lockPlan({ args, filtered, sumMs = 0, env = process.env, held = 
  *     tests/lint-stopped-ops.mjs が比べる）は、suite 自身が `export const traits = ["snapshot"]` で名乗る。新しい写しの検査は、上のどれかの形で書けば自動で入る。
  *   - lint: リポジトリのコードを静的に検べる lint（tests/lint-*.mjs・scripts/lint-*.mjs。ラチェットの基準つきを含む）を import して流す suite。
  *     静的な検査は shard の外にあると、違反が main に入ってから先行版の全体試験で初めて落ちる（#1287 が scripts/harness-audit.mjs にエージェントの id を直書き →
- *     tests/backends-baseline.json の agents-lint が落ちた）。lint の本体は `selftest`（自己診断）を export する決まりなので、本文が lint-*.mjs から
+ *     agents-lint が落ちた）。lint の本体は `selftest`（自己診断）を export する決まりなので、本文が lint-*.mjs から
  *     `selftest` を import するものを拾う。lint の部品（readFiles・listFiles など）だけ借りる suite と、台帳の道具を一時の git で動かす decision-ledger
  *     （Windows で約 54 秒）は拾わない。名乗りたい suite は `export const traits = ["lint"]`。
  */

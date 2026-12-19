@@ -33,6 +33,10 @@ concurrency:
   group: test-${{ github.event_name }}-${{ (inputs.source_sha && github.run_id) || github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
 
+# 手動実行・新規ブランチ・タグでは直前の版と比べる。
+env:
+  PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD^1' }}
+
 jobs:
   decision-ledger:
     runs-on: ubuntu-latest
@@ -139,6 +143,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -212,7 +217,7 @@ jobs:
       # （β.23: #1266 が web/stopped-ops.generated.mjs を作り直さず stopped-ops が落ちた。β.55: #1297 が tests/ops-surface.snap.json を作り直さず ops-surface が落ちた）
       # --also lint: リポジトリのコードを静的に検べる lint（tests/lint-*.mjs・scripts/lint-*.mjs を selftest つきで import する suite。基準つきのラチェットを含む）も、同じく必ず足す。
       # 静的な検査が shard の外にあると、違反が main に入ってから先行版の全体試験で初めて落ちた
-      # （#1287 が scripts/harness-audit.mjs にエージェントの id を直書きし、tests/backends-baseline.json の agents-lint が落ちた）
+      # （#1287 が scripts/harness-audit.mjs にエージェントの id を直書きし、agents-lint が落ちた）
       # PR の 1 本は日本の時刻帯（TZ=Asia/Tokyo）で流す。全試験の test の 1 shard も同じで、残りは UTC（時刻帯のずれは日本で試さないと見えない。#1080）。時間は増えない
       - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --also desktop-main,snapshot,lint --timings temporary/test-timings.json --covered-by pr
         env:
@@ -291,7 +296,7 @@ jobs:
       - uses: ./.github/actions/install-chromium
       - run: npm run test:web
         env:
-          PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
+          PLEIAD_TEST_UI_LINT_BASE: ${{ env.PLEIAD_TEST_UI_LINT_BASE }}
       - name: Browser UI tests
         shell: bash
         run: |
