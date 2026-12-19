@@ -2,6 +2,7 @@
 // 番号は下書き全体の並び順（1 から、消すと詰める）。位置は中身の割合（PDF はページの中）か行で持つので、倍率や窓の大きさが変わっても同じ所を指す。
 // 右パネルのページ（iframe）と本体の画面（モーダル・入力欄の上）は別の文書なので、ink.ts と同じく BroadcastChannel で写し合う。
 import type { PvKind } from './kinds';
+import { applyChanges, changes, windowId, type Changes } from './draft-sync';
 
 /** 会話の中のパスの無いものの指し方。time はその発言の時刻（HH:MM）、n は同じ種類の中の何番目か（1 から） */
 export type ChatRef = { time: string; what: 'image' | 'mermaid' | 'visual' | 'doc' | 'code' | 'html'; n: number };
@@ -45,29 +46,34 @@ const store = new Map<string, PvComment[]>();
 const focus = new Map<string, string>();
 const listeners = new Set<() => void>();
 type Message =
-  | { type: 'set'; scope: string; list: PvComment[] }
+  | { type: 'set'; scope: string; delta: Changes<PvComment>; to?: string }
   | { type: 'focus'; scope: string; id: string }
-  | { type: 'hello' };
+  | { type: 'hello'; sender: string };
+const sender = windowId();
+const commentId = (value: PvComment) => value.id;
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('pleiad-preview-comments') : null;
 const notify = () => { for (const listener of listeners) listener(); };
 function put(scope: string, list: PvComment[]) { if (list.length) store.set(scope, list); else store.delete(scope); }
 channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {
-  if (data?.type === 'set' && typeof data.scope === 'string' && Array.isArray(data.list)) put(data.scope, data.list);
+  if (data?.type === 'set' && typeof data.scope === 'string' && data.delta && (!data.to || data.to === sender)) {
+    put(data.scope, applyChanges(commentsGet(data.scope), data.delta, commentId));
+  }
   else if (data?.type === 'focus' && typeof data.scope === 'string' && typeof data.id === 'string') focus.set(data.scope, data.id);
   else if (data?.type === 'hello') {
-    for (const [scope, list] of store) channel.postMessage({ type:'set', scope, list });
+    for (const [scope, list] of store) channel.postMessage({ type:'set', scope, delta:changes([], list, commentId), to:data.sender });
     for (const [scope, id] of focus) channel.postMessage({ type:'focus', scope, id });
     return;
   } else return;
   notify();
 });
-channel?.postMessage({ type:'hello' });
+channel?.postMessage({ type:'hello', sender });
 
 const NONE: PvComment[] = [];
 export function commentsGet(scope: string) { return store.get(scope) ?? NONE; }
 export function commentsSet(scope: string, list: PvComment[]) {
+  const delta = changes(commentsGet(scope), list, commentId);
   put(scope, list);
-  channel?.postMessage({ type:'set', scope, list });
+  channel?.postMessage({ type:'set', scope, delta });
   notify();
 }
 export function commentsWatch(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }

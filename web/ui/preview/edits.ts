@@ -4,15 +4,9 @@
 // ひとことの書き直し・道具・倍率は履歴に入れない。隠すのは見え方だけ（送る文には入る。画像の保存とコピーには入れない）。
 import { useEffect, useRef, useState } from 'react';
 import { commentsGet, commentsSet, type PvComment } from './comments';
-import { inkGet, inkSet, type InkItem } from './ink';
+import { inkGet, inkKey, inkSet, type InkItem } from './ink';
+export { inkKey } from './ink';
 
-/** 書き込みの同じものの印。中身から作るので、ほかの窓から写して来た物・元に戻した物でも同じになる（隠した物は動かせないので変わらない） */
-const inkKeys = new WeakMap<InkItem, string>();
-export function inkKey(item: InkItem) {
-  let key = inkKeys.get(item);
-  if (key === undefined) { key = JSON.stringify(item); inkKeys.set(item, key); }
-  return key;
-}
 const commentKey = (c: PvComment) => c.id;
 
 export type Hidden = { ink: ReadonlySet<string>; cm: ReadonlySet<string> };
@@ -141,6 +135,12 @@ export function useEdits(scope: string, fid: string, view: string, root: { curre
     if (!step) return false;
     chain.current = false;
     const current = now();
+    // 追加を取り消す直前の本文を、やり直しで挿入する行に残す。
+    if (step.after.cm !== step.before.cm && current.cm !== step.after.cm) {
+      const before = new Set(step.before.cm.map(commentKey));
+      const latest = new Map(current.cm.map(c => [c.id, c]));
+      step.after = { ...step.after, cm:step.after.cm.map(c => before.has(c.id) ? c : latest.get(c.id) ?? c) };
+    }
     put(step.after, step.before);
     welcome(current, now());
     future.current.push(step);

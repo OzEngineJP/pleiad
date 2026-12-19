@@ -480,7 +480,7 @@ export function createBrowserUnify(deps = {}) {
   function giveUp(ticket) {
     const entry = ticket.local ? frames.get(ticket.targetId) : null;
     if (entry && (isolated(entry) ? entry.loaded !== true : entry.shown !== true)) entry.failed = true;
-    if (entry) { entry.rereading = false; entry.rereadQueued = false; entry.scrollSaved = null; }   // 返事の無い橋・来ない load で、読み直し中のまま残さない
+    if (entry) { entry.rereading = false; entry.rereadQueued = false; entry.checkActivity = false; entry.scrollSaved = null; }   // 返事の無い橋・来ない load で、読み直し中のまま残さない
     clearLoading(ticket);
     if (entry) paintLocal();
   }
@@ -820,13 +820,15 @@ export function createBrowserUnify(deps = {}) {
       if (!(loadTicket?.local && loadTicket.targetId === tab.targetId)) beginLoad({ targetId:tab.targetId, local:true });
       frame.addEventListener('load', () => {
         const back = entry.rereading ? entry.scrollSaved : null; entry.scrollSaved = null;   // 読み直す前に中の文書が知らせた位置（読み直し以外では戻さない）
+        // 初回の load より前の入力は、活動の通知を頼んだ後に届く。
+        entry.checkActivity = !entry.loaded && entry.rereadQueued;
         entry.loaded = true; entry.rereading = false; followLocal(entry);
         if (back) pageCommand(entry, { type:'scroll-restore', x:back.x, y:back.y });   // 読み込み直した文書の中で、位置を戻す（橋が少しの間追う）
         // 読み直しの途中に重なった頼みはここで 1 本だけ送る（橋は追っている間、目的地を返す。同時に 2 本走らせて位置を取り違えない）
-        if (entry.rereadQueued) { entry.rereadQueued = false; entry.rereading = true; entry.rereadAt = Date.now(); pageCommand(entry, { type:'reload' }); }
+        if (entry.rereadQueued && !entry.checkActivity) reloadQueued(entry);
         if (entry.failed && isolated(entry)) { entry.failed = false; if (entry === local) paintPlane(entry); }   // 打ち切りの後に遅れて届いた
         // 端末内のページ（ファイル・フォルダー・変更・プラグイン・新しいタブ）は、中身を描き終えたと知らせるまで待つ。隔離の HTML・可視化は文書が届いたとき
-        if (isolated(entry) && !entry.rereading && loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
+        if (isolated(entry) && !entry.checkActivity && !entry.rereading && loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
       });
     } else if ((!tab.pending && !sameDoc(entry.url, tab.url)) || entry.reload !== tab.reload) {
       const same = sameDoc(entry.url, tab.url);   // 題（?title）だけの違いは同じ文書（読み直しで位置を保つ）
@@ -835,9 +837,9 @@ export function createBrowserUnify(deps = {}) {
       // 橋の無い出し方（?view=source の text/plain）は枠を直接読み直す
       const bridged = (() => { try { return new URL(entry.url).searchParams.get('view') !== 'source'; } catch { return false; } })();
       if (same && bridged && isolated(entry)) {
-        if (entry.loaded !== true) entry.rereadQueued = true;
+        if (entry.loaded !== true || entry.checkActivity) entry.rereadQueued = true;
         else if (entry.rereading && Date.now() - entry.rereadAt < 10_000) entry.rereadQueued = true;   // 読み直しの途中: 届いてから続けて 1 本送る（load の側）。10 秒たっても届かなければ失われたとみて送り直す
-        else { entry.rereading = true; entry.rereadAt = Date.now(); entry.rereadQueued = false; entry.scrollSaved = null; pageCommand(entry, { type:'reload' }); }
+        else { entry.scrollSaved = null; reloadQueued(entry); }
         beginLoad({ targetId:tab.targetId, local:true });
       }
       // 端末内のページは枠を空にせず、中の文書が前の中身のまま読み直す（ページを描き終えるまでは次の描き直しで届く）
@@ -845,7 +847,7 @@ export function createBrowserUnify(deps = {}) {
         beginLoad({ targetId:tab.targetId, local:true });
         if (entry.ready) { entry.done = false; pageCommand(entry, { type:'reread' }); } else entry.rereadWanted = true;   // 描き終えの知らせが来るまで待ち続ける（途中の描き直しで線を下ろさない）
       }
-      else { entry.scrollSaved = null; entry.rereading = false; entry.rereadQueued = false; entry.loaded = false; entry.ready = false; entry.done = false; entry.shown = false; entry.frame.src = tab.url; beginLoad({ targetId:tab.targetId, local:true }); }
+      else { entry.scrollSaved = null; entry.rereading = false; entry.rereadQueued = false; entry.checkActivity = false; entry.loaded = false; entry.ready = false; entry.done = false; entry.shown = false; entry.frame.src = tab.url; beginLoad({ targetId:tab.targetId, local:true }); }
     }
     if (!began && loadTicket?.local && loadTicket.targetId === tab.targetId && settled(entry)) clearLoading();
     entry.frame.title = tabLabel(tab);
@@ -857,7 +859,7 @@ export function createBrowserUnify(deps = {}) {
   /** 隔離の origin のページ（HTML・可視化）。中に Pleiad のページアプリが無く、描き終えの知らせは来ない */
   const isolated = entry => ['html', 'viz'].includes(entry.tab.page?.kind);
   /** 待ちが終わっているか（隔離のページは文書が届いたとき、Pleiad のページは描き終え・失敗の知らせが来たとき） */
-  const settled = entry => !!entry && (isolated(entry) ? entry.loaded === true && entry.rereading !== true : entry.done === true);
+  const settled = entry => !!entry && (isolated(entry) ? entry.loaded === true && !entry.checkActivity && entry.rereading !== true : entry.done === true);
   /** 最初の読み込みの間の面（隔離のページは中を描けないので、枠の上へ 1 枚。読み直しは前の中身を残す）と、失敗の文 */
   function paintPlane(entry) {
     const waiting = loadShown && loadTicket?.local && loadTicket.targetId === entry.targetId;
@@ -877,10 +879,16 @@ export function createBrowserUnify(deps = {}) {
     entry.sentScope = scope;
     entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env:{ ...(pageEnv ?? {}), comments:Boolean(scope), ...(scope ? { commentScope:scope } : {}) } }, new URL(entry.url).origin);
   }
+  function reloadQueued(entry) {
+    entry.rereadQueued = false;
+    entry.rereading = true;
+    entry.rereadAt = Date.now();
+    pageCommand(entry, { type:'reload' });
+  }
   function followLocal(entry) {
     const tab = entry.tab;
     sendEnv(entry);
-    entry.frame.contentWindow?.postMessage({ type:'pleiad:page-activity-init' }, new URL(entry.url).origin);
+    entry.frame.contentWindow?.postMessage({ type:'pleiad:page-activity-init', check:entry.checkActivity }, new URL(entry.url).origin);
     try {
       const win = entry.frame.contentWindow, at = new URL(win.location.href);
       if (at.origin !== location.origin) return;
@@ -960,7 +968,19 @@ export function createBrowserUnify(deps = {}) {
       if (entry.rereading === true && Number.isFinite(x) && Number.isFinite(y)) entry.scrollSaved = { x:Math.max(0, x), y:Math.max(0, y) };
       return;
     }
-    if (event.data?.type === 'pleiad:page-activity') { pages.activity(entry.tab, event.data.input === true); explorer?.dismiss(); return; }
+    if (event.data?.type === 'pleiad:page-activity' || event.data?.type === 'pleiad:page-idle') {
+      if (event.data.type === 'pleiad:page-activity') { pages.activity(entry.tab, event.data.input === true); explorer?.dismiss(); }
+      if (entry.checkActivity) {
+        entry.checkActivity = false;
+        if (entry.tab.touched) {
+          entry.rereadQueued = false;
+          entry.tab.pending = true;
+          if (loadTicket?.local && loadTicket.targetId === entry.targetId) clearLoading();
+          if (entry === local) paintLocal();
+        } else reloadQueued(entry);
+      }
+      return;
+    }
     if (event.data?.type === 'pleiad-preview-location' && typeof event.data.href === 'string') {
       // ページの中の移動の報告（LINK_BRIDGE）。アドレス・履歴・見張りを出している文書に追い直す（P3）
       let at;

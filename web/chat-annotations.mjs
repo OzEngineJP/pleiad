@@ -223,7 +223,7 @@ const uniqueName = (name, used) => {
  * @param {string} [o.locale] 会話の言語（'en' なら英語の名前）
  * @param {Document|object|null} [o.root] 絵を探す会話の DOM（既定は document）
  * @param {Function} [o.findItem] 絵を探す関数（試験で差し替える。既定は findChatItem）
- * @param {Function} [o.capture] パスのあるファイルの PNG を作る（{ scope, id, view } → { blob, width, height } | null）
+ * @param {Function} [o.capture] パスのあるファイルの PNG を作る（{ scope, id, view, items } → { blob, width, height } | null）
  * @returns {Promise<{ id: string, name: string, blob: Blob, width: number, height: number, commentIds: string[] }[]>}
  */
 export async function annotatePictures({
@@ -257,7 +257,8 @@ export async function annotatePictures({
     const entries = inkEntries(scope, ink, inkMeta);
     for (const plan of filePlans(notes, entries)) {
       try {
-        const shot = await capture({ scope, id: plan.id, view: plan.view });
+        const items = entries.find(entry => entry.file === plan.id && entry.view === plan.view)?.items ?? [];
+        const shot = await capture({ scope, id: plan.id, view: plan.view, items });
         if (!shot?.blob) continue;
         out.push({
           id: plan.id, name: uniqueName(filePictureName(plan, locale), used), blob: shot.blob,
