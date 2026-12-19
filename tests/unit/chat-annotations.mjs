@@ -403,7 +403,7 @@ export default async function (t) {
     t.ok("パスのあるファイルは capture で PNG を作り、ファイル名と commentIds を付ける",
       out.length === 1 && out[0].id === "D:/work/figure.png" && out[0].name === "figure-コメント.png"
         && out[0].width === 640 && out[0].commentIds.join(",") === "a"
-        && asks.length === 1 && same(asks[0], { scope: "chat", id: "D:/work/figure.png", view: "render" }),
+        && asks.length === 1 && same(asks[0], { scope: "chat", id: "D:/work/figure.png", view: "render", items: [inkRect] }),
       JSON.stringify({ out: out.map(p => ({ id: p.id, name: p.name, commentIds: p.commentIds })), asks }));
     const none = await annotatePictures({
       scope: "chat", notes: [area], ink: new Map([[`chat|D:/work/figure.png|render`, [inkRect]]]),

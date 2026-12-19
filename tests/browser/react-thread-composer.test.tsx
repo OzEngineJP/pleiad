@@ -783,7 +783,7 @@ const mountTray = (host: HTMLElement, ports: any) => mountCommentTray(createRoot
 const previewComments = {
   get: (scope: string) => commentsGet(scope),
   snapshot: (scope: string) => ({ comments: commentsSnapshot(scope), ink: null }),
-  clearSent: (scope: string, sent: { comments: Set<string> }) => commentsRemoveSent(scope, sent.comments),
+  clearSent: (scope: string, sent: { comments: ReturnType<typeof commentsSnapshot> }) => commentsRemoveSent(scope, sent.comments),
   watch: (listener: () => void) => commentsWatch(listener),
 };
 

@@ -109,7 +109,7 @@ afterEach(() => {
 const previewComments = {
   get: (scope: string) => commentsGet(scope),
   snapshot: (scope: string) => ({ comments: commentsSnapshot(scope), ink: inkSnapshot(scope), inkMeta: inkMetaSnapshot(scope) }),
-  clearSent: (scope: string, sent: { comments: Set<string>; ink: ReturnType<typeof inkSnapshot> }) => {
+  clearSent: (scope: string, sent: { comments: ReturnType<typeof commentsSnapshot>; ink: ReturnType<typeof inkSnapshot> }) => {
     commentsRemoveSent(scope, sent.comments);
     inkClearSent(scope, sent.ink);
   },
