@@ -280,6 +280,8 @@ export default async function (t) {
       t.ok('この PC の ToDo の本文にはアカウントの対象を引き継ぐ', rows.length === 1 && rows[0].body === 'この PC の本文'
         && rows[0].target === 'parent' && rows[0].agents.join() === 'codex');
       t.ok('この PC にだけ ToDo の本文があれば「アカウントの値に戻す」を出さない', rows[0]?.layer.changed.host === false);
+      t.ok('共有元を消した後もこの PC の ToDo 本文を消す reset を断る',
+        Boolean(await fails(async () => changeHostInstructions(local, [], { action: 'reset', id: 'u-todos' }, 'ja'))));
       for (const action of ['revert', 'reset']) {
         t.ok('この PC にしかない ToDo の本文を消す ' + action + ' を断る',
           Boolean(await fails(async () => changeHostInstructions(local, shared, { action, id: 'u-todos' }, 'ja'))));
@@ -329,6 +331,8 @@ export default async function (t) {
     t.ok('アカウントの項目は、この PC からは消せない（アカウントの層で消す）', Boolean(delAccountItem));
     const resetStub = changeHostInstructions(stubbed, account, { action: 'reset', id: 'u-team' }, 'ja');
     t.ok('札の reset は札を外す（アカウントの値に戻る）', !resetStub.some((i) => i.id === 'u-team'));
+    const resetOrphan = changeHostInstructions(stubbed, [], { action: 'reset', id: 'u-team' }, 'ja');
+    t.ok('共有元を消した後もこの PC だけ切った設定は reset で外せる', hostIds(resetOrphan) === hostIds(oldHost));
 
     // 自分で足した指示を、この PC の層とアカウントの層のあいだで移す（moveInstruction）
     const toAccount = moveInstruction(oldHost, account, { id: 'u-a1b2c3', to: 'account' });

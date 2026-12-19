@@ -378,11 +378,13 @@ export function changeHostInstructions(host, account, args, locale) {
   }
   if (args?.action === 'revert' || args?.action === 'reset') {
     if (!actionSchema.safeParse(args).success) throw new Error(t('plyInstructions.invalid'));
-    if (!canRevertToAccount(accItem)) throw new Error(t('plyInstructions.notFound'));
-    const at = list.findIndex(i => i.id === id);
-    if (args.action === 'reset' && at >= 0 && !isStub(list[at])) throw new Error(t('plyInstructions.notFound'));
-    if (at >= 0) list.splice(at, 1);
-    return list;
+    const local = list.find(i => i.id === id);
+    const reset = args.action === 'reset';
+    if (reset && (!local || !isStub(local))) throw new Error(t('plyInstructions.notFound'));
+    // 共有元を削除した後も、本文のない上書きだけなら取り除ける。
+    const clearOrphan = reset && !accItem && !local.body;
+    if (!clearOrphan && !canRevertToAccount(accItem)) throw new Error(t('plyInstructions.notFound'));
+    return list.filter(i => i.id !== id);
   }
   if (args?.action === 'order') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));
