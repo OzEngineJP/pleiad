@@ -525,6 +525,15 @@ function childLinkTests(t, dir) {
     assert.deepEqual(linkIds(a.id), [sibling.id]);
     assert.equal(s.getPage({ id: a.id }).blocks[0].attrs.title, 'B');
     t.ok('同じ階層への Markdown リンクを残し、木とずれた子ページだけを保存時に外す', true);
+    const actualChild = s.createPage({ title: 'child', parentId: a.id });
+    for (const attributes of [{ title: '別ページ' }, { pageId: actualChild.id }]) {
+      const { page, results: [blockId] } = link(a, sibling);
+      s.editBlocks({ id: a.id, ifRevision: page.revision, edits: [{ type: 'attributes', blockId, attributes }] });
+      const saved = s.getPage({ id: a.id }).blocks.find(block => block.attrs?.blockId === blockId);
+      assert.equal(saved?.attrs.pageId, attributes.pageId ?? sibling.id);
+      assert.equal(saved.attrs.title, attributes.title);
+    }
+    t.ok('保存時にラベルを付けたリンクと実際の子に向け直したリンクを残す', true);
     const b = s.createPage({ title: 'B' });
     const d = s.createPage({ title: 'D' });
     const c = s.createPage({ title: 'C', parentId: b.id });

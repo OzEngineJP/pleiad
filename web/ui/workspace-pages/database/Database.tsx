@@ -352,7 +352,10 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   async function restoreColumn() {
     const deleted = deletedColumn.current;
     if (!deleted || restoringColumn.current) return;
-    if (database.properties.some(item => item.id === deleted.property.id)) return;
+    if (database.properties.some(item => item.id === deleted.property.id)) {
+      deletedColumn.current = null;
+      return;
+    }
     const properties = [...database.properties];
     properties.splice(Math.min(deleted.propertyIndex, properties.length), 0, deleted.property);
     const byId = new Map(deleted.views.map(item => [item.id, item]));

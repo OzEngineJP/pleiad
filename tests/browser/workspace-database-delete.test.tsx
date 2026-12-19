@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { DatabasePage } from '../../web/ui/workspace-pages/database/Database';
 import { TrashBanner } from '../../web/ui/workspace-pages/TrashBanner';
 import type { Database } from '../../web/ui/workspace-pages/database/model';
-import { useDatabaseQuery } from '../../web/ui/workspace-pages/database/queries';
+import { refreshDatabaseQueries, useDatabaseQuery } from '../../web/ui/workspace-pages/database/queries';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
 import type { Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
@@ -106,9 +106,10 @@ function table() {
     }
     return {};
   });
-  const mount = () => render(<DatabasePage databaseId="db" client={{ request }} />);
+  const client = { request };
+  const mount = () => render(<DatabasePage databaseId="db" client={client} />);
   const header = async (name: string) => fireEvent.click((await screen.findByRole('columnheader', { name })).querySelector('.workspace-db-column')!);
-  return { mount, header, current: () => database, request };
+  return { mount, header, current: () => database, request, client };
 }
 
 test('separate tabs can collapse different groups', async () => {
@@ -134,6 +135,20 @@ test('undoing column deletion keeps a later sort on another column', async () =>
   fireEvent.keyDown(document, { ctrlKey: true, key: 'z' });
   await vi.waitFor(() => expect(current().revision).toBe(4));
   expect(current().views[0].settings.sorts).toEqual([{ propertyId: 'status', direction: 'asc' }]);
+});
+
+test('undo stops consuming Ctrl+Z after another window restored the column', async () => {
+  const { mount, header, current, client } = table();
+  const original = current();
+  mount();
+  await header('Memo');
+  fireEvent.click(await screen.findByText('workspacePages.actions.delete'));
+  await vi.waitFor(() => expect(screen.queryByRole('columnheader', { name: 'Memo' })).toBeNull());
+  await client.request('saveDatabase', { properties: original.properties });
+  refreshDatabaseQueries(client);
+  await screen.findByRole('columnheader', { name: 'Memo' });
+  fireEvent.keyDown(document, { ctrlKey: true, key: 'z' });
+  expect(fireEvent.keyDown(document, { ctrlKey: true, key: 'z' })).toBe(true);
 });
 
 test('undo remains available after a failed column restore', async () => {

@@ -187,12 +187,13 @@ export function staleChildCleanup(doc, children) {
   const links = fragment.toArray().filter(isChildBlock);
   if (!links.length) return;
   const current = new Set(children().map(child => child.id));
-  const stale = new Set(links.filter(node => !current.has(node.getAttribute('pageId'))));
+  const isStale = node => isChildBlock(node) && !current.has(node.getAttribute('pageId'));
+  const stale = new Set(links.filter(isStale));
   if (!stale.size) return;
   return () => {
     const nodes = fragment.toArray();
     for (let i = nodes.length - 1; i >= 0; i--) {
-      if (stale.has(nodes[i])) fragment.delete(i, 1);
+      if (stale.has(nodes[i]) && isStale(nodes[i])) fragment.delete(i, 1);
     }
   };
 }
