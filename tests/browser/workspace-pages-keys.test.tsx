@@ -41,6 +41,7 @@ const page = { id: 'p1', parentId: null, position: 0, title: 'Page', kind: 'page
 function mount(blocks: Block[], notify?: (text: string) => void,
   options: { afterEditBlocks?: (doc: ReturnType<typeof createPageDocument>, edits: Record<string, unknown>[]) => void;
     conflictEditBlocks?: (doc: ReturnType<typeof createPageDocument>, edits: Record<string, unknown>[]) => boolean;
+    failAfterEditBlocks?: (doc: ReturnType<typeof createPageDocument>, edits: Record<string, unknown>[]) => unknown;
     holdEditBlocks?: (doc: ReturnType<typeof createPageDocument>, edits: Record<string, unknown>[]) => Promise<void> | undefined } = {}) {
   const ydoc = createPageDocument();
   blocks.forEach(block => insertBlock(ydoc, block));
@@ -63,6 +64,8 @@ function mount(blocks: Block[], notify?: (text: string) => void,
       }
       options.afterEditBlocks?.(ydoc, input.edits as Record<string, unknown>[]);
       revision++;
+      const failure = options.failAfterEditBlocks?.(ydoc, input.edits as Record<string, unknown>[]);
+      if (failure) throw failure;
       return { page: current(), results: [] };
     }
     throw new Error('unexpected ' + operation);
@@ -411,6 +414,55 @@ test('Ctrl+Z after a delete that conflicted and was retried puts back the text t
   await waitFor(() => expect(texts()).toEqual(['first', 'second, updated']));
 });
 
+test('a duplicate whose answer was lost is not sent again once the page is read back with it, and Ctrl+Z deletes the copy', async () => {
+  let lost = false;
+  const { container, store, texts, blocks, edits } = mount([paragraph('a', 'one')], undefined, {
+    // 複製は保存されたが、その応答が届かなかった: 読み直すと本文にはもう複製がある
+    failAfterEditBlocks: (doc, sent) => {
+      if (lost || !sent.some(edit => edit.type === 'duplicate')) return undefined;
+      lost = true;
+      return Object.assign(new Error('Page changed'), { code: 'CONFLICT' });
+    },
+  });
+  await store.openPage('p1');
+  fireEvent.click(container.querySelector<HTMLElement>('.wp-block-handle')!);
+  fireEvent.click(await within(document.body).findByText('workspacePages.actions.duplicate'));
+  fireEvent.click(await within(container).findByText('workspacePages.actions.retry'));
+  await waitFor(() => expect(texts()).toEqual(['one', 'one']));
+  await act(async () => {});
+  // 送り直していない（2 回目は送られていない）
+  expect(edits.filter(edit => edit.type === 'duplicate')).toHaveLength(1);
+  undo(fieldOf(container, 'a'));
+  await waitFor(() => expect(blocks().map(block => block.attrs?.blockId)).toEqual([uid('a')]));
+});
+
+test('Ctrl+Z after a retried language edit goes back to the start of the run, not to where the retry started', async () => {
+  let conflicted = false;
+  const code: Block = { type: 'codeBlock', attrs: { blockId: uid('c'), language: '' }, content: [{ type: 'text', text: 'code' }] };
+  const { container, store, blocks } = mount([code], undefined, {
+    conflictEditBlocks: (doc, edits) => {
+      const language = edits.find(edit => edit.type === 'attributes')?.attributes as Record<string, unknown> | undefined;
+      if (conflicted || language?.language !== 'jsx') return false;
+      conflicted = true;
+      return true;
+    },
+  });
+  await store.openPage('p1');
+  const language = () => blocks()[0].attrs?.language;
+  const input = await waitFor(() => container.querySelector<HTMLInputElement>('input[aria-label="workspacePages.editor.codeLanguage"]')!);
+  // 続けて打った 3 文字は 1 つの取り消しにまとまる（j と js は間を置かずに打つ）
+  fireEvent.change(input, { target: { value: 'j' } });
+  await waitFor(() => expect(language()).toBe('j'));
+  fireEvent.change(input, { target: { value: 'js' } });
+  await waitFor(() => expect(language()).toBe('js'));
+  fireEvent.change(input, { target: { value: 'jsx' } });
+  fireEvent.click(await within(container).findByText('workspacePages.actions.retry'));
+  await waitFor(() => expect(language()).toBe('jsx'));
+  // 言語の欄はブラウザー自身の取り消しを使うので、本文の欄から取り消す
+  undo(fieldOf(container, 'c'));
+  await waitFor(() => expect(language()).toBe(''));
+});
+
 test('Enter twice on an empty list item deletes it once (the page stays)', async () => {
   const list: Block = { type: 'bulletList', attrs: { blockId: uid('l') },
     content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [] }] }] };
@@ -484,4 +536,20 @@ test('a body draft ends when its own field is saved, even while another field is
   await waitFor(() => expect(fieldOf(container, 'a').textContent).toBe('abcdXY'));
   release();
   await act(async () => {});
+});
+
+test('a save that failed keeps the typed text in its field (the page has not got it)', async () => {
+  let failed = false;
+  const { container, store } = mount([paragraph('a', 'one')], undefined, {
+    failAfterEditBlocks: (doc, edits) => {
+      if (failed || !edits.some(edit => edit.type === 'text')) return undefined;
+      failed = true;
+      return new Error('connection lost');
+    },
+  });
+  await store.openPage('p1');
+  const field = await waitFor(() => fieldOf(container, 'a'));
+  type(field, 'onetwo');
+  await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeTruthy());
+  expect(fieldOf(container, 'a').textContent).toBe('onetwo');
 });

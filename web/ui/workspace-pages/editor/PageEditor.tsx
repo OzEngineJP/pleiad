@@ -331,14 +331,22 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   /** Notes how to take back the edits about to be made on `current` (Ctrl+Z). `before`: text changes made with them, undone together. Once per call, even if the edit is tried again. */
   function recorder(before: Op[] = [], key?: string) {
     let entry: Entry | undefined;
+    // history folded this edit into the run before it: that run's undo (where it started) is not this attempt's to replace
+    let folded = false;
     return (current: PageDocument, edits: Edit[]) => {
       if (!edits.length) return;
       const undo = invert(current.blocks, edits);
       const ops: Op[] = undo ? [...before, { kind: 'edits', undo, redo: edits }] : before;
       if (!ops.length) return;
       // when a save conflicted and was retried, keep the content of the attempt that actually succeeded (so undo does not put the old text back)
-      if (entry) entry.ops = ops;
-      else entry = history.current.edits(ops, Date.now(), key);
+      if (!entry) {
+        entry = history.current.edits(ops, Date.now(), key);
+        folded = entry.ops !== ops;
+      } else if (folded) {
+        // only the redo this attempt added: the run's first undo stays (it is where Ctrl+Z goes back to)
+        const tried = ops.at(-1);
+        if (entry.ops[0]?.kind === 'edits' && tried?.kind === 'edits') entry.ops = [{ ...entry.ops[0], redo: tried.redo }];
+      } else entry.ops = ops;
     };
   }
 
@@ -1278,7 +1286,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       <Button type="button" autoFocus={!turnable} onPointerEnter={() => setTurnInto(undefined)} onClick={() => {
         // the copy's id is decided here: both the edit and Ctrl+Z use it, so a block another screen adds meanwhile is never taken for the copy
         const copyId = newId();
-        void store.edit(id, current => [{ type: 'duplicate', blockId: operations.blockId,
+        void store.edit(id, current => current.blocks.some(block => block.attrs?.blockId === copyId) ? [] : [{ type: 'duplicate', blockId: operations.blockId,
           at: current.blocks.findIndex(block => block.attrs?.blockId === operations.blockId) + 1, newBlockId: copyId }]).then(() => {
           const blocks = store.getState().docs[id]?.blocks ?? [];
           const at = blocks.findIndex(block => block.attrs?.blockId === copyId);
