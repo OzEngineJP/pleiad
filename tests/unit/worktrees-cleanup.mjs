@@ -115,6 +115,21 @@ export default async function (t) {
     t.ok('上限を超えたファイルだけでも名前を退避して片付ける',
       skipped.action === 'removed' && skipped.ref && !(await exists(onlyBig.path))
       && sh(repo, 'log', '-1', '--format=%B', skipped.ref).includes('temporary/report.zip'), JSON.stringify(skipped));
+    const logs = await made('manylogs');
+    const data = path.join(logs.path, 'data');
+    await fs.mkdir(data);
+    await fs.writeFile(path.join(data, 'note.txt'), 'memo');
+    // 末尾から走査する。ログだけは一覧と属性を代用し、メモの退避は実際の Git で確かめる。
+    const logStat = await fs.lstat(path.join(data, 'note.txt'));
+    const names = ['note.txt', ...Array.from({ length: 50000 }, (_, i) => i + '-debug.log')];
+    io.readdir = (dir, options) => dir === data && !options ? Promise.resolve(names) : fs.readdir(dir, options);
+    io.lstat = async file => file.endsWith('-debug.log') ? logStat : fs.lstat(file);
+    const savedMemo = await wts.settle(logs.id);
+    io.readdir = fs.readdir;
+    io.lstat = fs.lstat;
+    t.ok('作り直せるログが5万件あっても後ろのメモを退避して片付ける',
+      savedMemo.action === 'removed' && savedMemo.ref && sh(repo, 'ls-tree', '--name-only', savedMemo.ref, 'data/note.txt') === 'data/note.txt'
+      && sh(repo, 'show', savedMemo.ref + ':data/note.txt') === 'memo', JSON.stringify(savedMemo));
     const race = await made('race');
     await fs.mkdir(race.path + '/temporary');
     await fs.writeFile(race.path + '/temporary/note.txt', 'first');

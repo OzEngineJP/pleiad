@@ -955,41 +955,39 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   }
 
   /**
-   * Git のパスは常に / 区切り。Unix では名前に含まれるバックスラッシュをそのまま使う。
-   * 一覧を取得できなければ中止する。上限を超えた分と読めないフォルダーは退避の本文に記録する。
+   * .gitignore で無視されているファイルのうち、作り直せると決まっていないもの（blockedIgnoredFiles）を、退避に含めるものと含めないものに分ける。
+   * 空のフォルダーは失うものが無いので数えない。調べられなければ null（消さない）。ファイルは symlink を辿らず、1 つずつ相対パスで返す
    */
   async function planIgnored(dir) {
     const ignored = await wt.ignoredFiles(dir);
     if (ignored == null) return null;
-    const stack = blockedIgnoredFiles(ignored).map(p => p.replace(/\/+$/, ''));
     const extra = [];
     const skipped = [];
     let total = 0;
     let walked = 0;
+    let overflow = 0;
+    const take = (rel, size) => {
+      if (size > IGNORED_FILE_MAX_BYTES || total + size > IGNORED_TOTAL_MAX_BYTES || extra.length >= IGNORED_FILES_MAX) { skipped.push(rel); return; }
+      extra.push(rel); total += size;
+    };
+    const stack = blockedIgnoredFiles(ignored).map((p) => p.replace(/\/+$/, ''));
     while (stack.length) {
-      if (++walked > IGNORED_WALK_MAX) { skipped.push(`(${stack.length} more)`); break; }
       const rel = stack.pop();
-      const file = path.join(dir, rel);
-      const st = await io.lstat(file).catch(() => null);
-      if (!st) return null;
-      if (st.isDirectory() || st.isSymbolicLink()) {
-        if (disposableIgnoredFile(rel + '/')) continue;
-      }
+      // git は無視されたものだけを含む未追跡のフォルダー（mobile/ → mobile/android/ → …）を親ごと並べるので、中の作り直せるものはここで外す
+      if (disposableIgnoredFile(rel)) continue;
+      if (walked >= IGNORED_WALK_MAX) { overflow++; continue; }
+      const st = await io.lstat(path.join(dir, rel)).catch(() => null);
+      if (!st) continue;
+      if ((st.isDirectory() || st.isSymbolicLink()) && disposableIgnoredFile(rel + '/')) continue;
+      walked++;
       if (st.isDirectory()) {
-        const names = await io.readdir(file).catch(() => null);
-        if (!names) { skipped.push(rel + '/'); continue; }
-        for (const name of names) stack.push(rel + '/' + name);
-      } else if (!disposableIgnoredFile(rel)) {
-        if (!st.isFile() && !st.isSymbolicLink()) return null;
-        const size = st.isSymbolicLink() ? 0 : st.size;
-        if (size > IGNORED_FILE_MAX_BYTES || total + size > IGNORED_TOTAL_MAX_BYTES || extra.length >= IGNORED_FILES_MAX) {
-          skipped.push(rel);
-          continue;
-        }
-        extra.push(rel);
-        total += size;
-      }
+        const names = await io.readdir(path.join(dir, rel)).catch(() => null);
+        if (names == null) { skipped.push(`${rel}/`); continue; }
+        for (const name of names) stack.push(`${rel}/${name}`);
+      } else take(rel, st.isSymbolicLink() ? 0 : st.size);
     }
+    // 数え切れなかった分は名前を残せないので、含めなかったものとして印だけ付ける
+    if (overflow) skipped.push(`(${overflow} more)`);
     return { extra, skipped };
   }
 
