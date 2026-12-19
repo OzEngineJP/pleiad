@@ -84,7 +84,7 @@ export function createThread(host) {
   const pageBody = document.body;
 
   const S = {
-    channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
+    hostId: null, channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
     nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: null,
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
     quotes: new Map(),   // 返信の引用の材料（元の投稿の id → 写し。読み込んだ範囲の外の元も描ける。channels.read の quotes・channelPost 出来事の quote）
@@ -2011,7 +2011,9 @@ export function createThread(host) {
   function open(channelId, threadId, postId) {
     if (!channelId || !threadId) return;
     pendingReveal = null;
-    const same = S.channelId === channelId && S.threadId === threadId;
+    const hostId = host.viewHostId?.() ?? null;
+    const same = S.hostId === hostId && S.channelId === channelId && S.threadId === threadId;
+    S.hostId = hostId;
     S.channelId = channelId;
     S.threadId = threadId;
     deck.setThread(true);
@@ -2029,7 +2031,7 @@ export function createThread(host) {
     clearSendingRows();   // 前のスレッドへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
     reset();
     syncWatch();   // 別のスレッドを開いたら、前のスレッドの枠は外れて、このスレッドの枠へ替わる
-    composer.setDraftKey(threadDraftKey(channelId, threadId, host.viewHostId?.() ?? null));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
+    composer.setDraftKey(threadDraftKey(channelId, threadId, hostId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
     composer.refresh();
     toc.close();
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', home: false });
