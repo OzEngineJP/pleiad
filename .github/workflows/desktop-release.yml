@@ -77,6 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 2
           ref: ${{ needs.source.outputs.source_sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -118,6 +119,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: node scripts/release-unsigned-guard.mjs
       - run: node tests/run.mjs --jobs 2
+        env:
+          PLEIAD_TEST_UI_LINT_BASE: HEAD^1
       - name: Prepare desktop build
         if: runner.os != 'macOS'
         run: npm run predesktop:dist

@@ -11,6 +11,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -33,6 +35,8 @@ jobs:
             if (!(Test-Path -LiteralPath "node_modules/sherpa-onnx-win-$arch/sherpa-onnx.node")) { throw "Missing sherpa-onnx binary for win-$arch" }
           }
       - run: node tests/run.mjs --jobs 2
+        env:
+          PLEIAD_TEST_UI_LINT_BASE: HEAD^1
       - run: npm run predesktop:dist
       - run: node node_modules/electron-builder/cli.js --publish never
         env:
