@@ -36,6 +36,20 @@ export function pageRequestOf(message, sessionId) {
   return request;
 }
 
+/**
+ * iframe のページの中のリンク（pleiad:page-open。web/pages/bridge.mjs の followPageLink。最近のファイル・フォルダーの一覧など）を検査し、
+ * 移ってよい URL を返す。通すのは同じ origin で、そのタブの会話の読み取り専用ページ（/_pleiad/s/<会話>/…）だけ。ほかは null。
+ * プレビューの窓（web/ui/preview-window）が使う
+ */
+export function pageLinkOf(message, sessionId, origin) {
+  if (message?.type !== 'pleiad:page-open' || typeof sessionId !== 'string' || !sessionId || message.sessionId !== sessionId) return null;
+  if (typeof message.url !== 'string' || message.url.length > 8192) return null;
+  let url;
+  try { url = new URL(message.url, origin); } catch { return null; }
+  if (url.origin !== origin || url.username || url.password || !url.pathname.startsWith(`/_pleiad/s/${encodeURIComponent(sessionId)}/`)) return null;
+  return url.href;
+}
+
 /** ページの中の点（file-menu の x・y）を、iframe の箱の中に収めて画面の点へ直す */
 export function framePoint(request, rect) {
   return request.type === 'file-menu' ? { ...request,

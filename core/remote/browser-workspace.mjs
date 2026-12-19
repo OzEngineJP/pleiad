@@ -164,6 +164,9 @@ export function browserCommandTarget(command, args, access = 'conversation', sco
     if (access !== 'remote') return args?.args?.sessionId ?? null;
   }
   if (WORKSPACE_COMMANDS.has(command)) return args?.sourceSessionId ?? args?.sessionId ?? null;
+  // watchSession の windows の枠（PC 版のプレビューの窓のタブの会話の一覧）は、ホストの PC の画面だけのもの。ブラウザーには窓が無く、
+  // 一覧の会話は会話を名指す確かめ（ワークスペースの仕切り）を通らないので、どの範囲でも受けない
+  if (command === 'watchSession' && args?.slot === 'windows') return undefined;
   if (access === 'remote') {
     const inner = command === 'invoke' ? args?.args : args;
     const id = inner?.sessionId ?? inner?.sourceSessionId;

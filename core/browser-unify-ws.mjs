@@ -28,17 +28,25 @@ export function createBrowserUnifyWs(deps = {}) {
     client.send(deps.mask ? deps.mask(message) : message);
   };
   // タブ情報の届け先は「見ている会話とその子孫」（docs/specs/web.md。親が子の Chrome を会話を移らずに見る）
-  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）の 3 枠。届け先はその和
-  const scopeOf = id => {
-    if (typeof id !== 'string' || !id) return [];
-    return [id, ...(deps.descendants?.(id) ?? []).filter(value => typeof value === 'string' && value && value !== id)];
+  // 見ている会話は main・modal（作業のダイアログで開いた子）・thread（開いているスレッドの bot 会話）・
+  // windows（PC 版のプレビューの窓のタブの会話。窓の頼みは主の画面の接続から届く）の 4 枠。届け先はその和
+  const isId = id => typeof id === 'string' && id !== '';
+  // 子孫は agent-tasks の全件の走査なので、要るときだけ引く
+  const childrenOf = id => (deps.descendants?.(id) ?? []).filter(value => isId(value) && value !== id);
+  const scopeOf = id => isId(id) ? [id, ...childrenOf(id)] : [];
+  // 4 枠の会話そのもの（子孫を含まない）
+  const roots = client => [...new Set([
+    deps.watching?.(client),
+    deps.watchingModal?.(client),
+    ...(deps.watchingThread?.(client) ?? []),
+    ...(deps.watchingWindows?.(client) ?? []),
+  ].filter(isId))];
+  // 枠の会話そのものなら子孫を引かずに通す。そうでなければ枠ごとに子孫を引き、当たった所で止める
+  const allowed = (client, id) => {
+    if (!id || !deps.clients?.().has(client)) return false;
+    const list = roots(client);
+    return list.includes(id) || list.some(root => childrenOf(root).includes(id));
   };
-  const scope = client => [...new Set([
-    ...scopeOf(deps.watching?.(client)),
-    ...scopeOf(deps.watchingModal?.(client)),
-    ...(deps.watchingThread?.(client) ?? []).flatMap(scopeOf),
-  ])];
-  const allowed = (client, id) => Boolean(id && deps.clients?.().has(client) && scope(client).includes(id));
   const unsubscribe = relay?.onTabEvent((type, payload) => {
     if (!['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads'].includes(type)) return;
     for (const client of deps.clients?.() ?? []) {
@@ -302,7 +310,7 @@ export function createBrowserUnifyWs(deps = {}) {
         catch (error) { deps.log?.(`page tabs: migrate failed: ${String(error?.message ?? error)}`); }
       }
       for (const client of deps.clients?.() ?? []) {
-        if (!scope(client).length) continue;
+        if (!roots(client).length) continue;
         send(client, { type: 'page:moved', ports: { pages: ports.pages ?? null, isolated: ports.isolated ?? null },
           previous: { pages: previous.pages ?? [], isolated: previous.isolated ?? [] } });
       }

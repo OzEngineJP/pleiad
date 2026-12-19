@@ -20,9 +20,10 @@ const KEY = 'k'.repeat(43);
 const page = (host, kind = 'file', sessionId = 's1', file = 'a.md') => `${HOSTS[host].origin}/_pleiad/s/${sessionId}/${kind}?path=${file}`;
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function setup() {
+function setup({ platform = 'win32' } = {}) {
   let clock = 0;
   const wins = [];
+  const raised = [];   // moveTop の順（Mac のピン）
   const timers = [];
   const ipc = { on: new Map(), handle: new Map() };
   const ipcMain = { on: (ch, fn) => ipc.on.set(ch, fn), handle: (ch, fn) => ipc.handle.set(ch, fn) };
@@ -45,10 +46,12 @@ function setup() {
       this.contentView = { children: [], addChildView: v => this.contentView.children.push(v), removeChildView: v => { this.contentView.children = this.contentView.children.filter(x => x !== v); } };
       wins.push(this);
     }
-    isDestroyed() { return this.destroyed; } isMinimized() { return false; } isVisible() { return this.visible; } isFocused() { return false; }
-    show() { this.visible = true; } focus() { this.focused++; } restore() {} removeMenu() {}
+    isDestroyed() { return this.destroyed; } isMinimized() { return this.minimized === true; } isVisible() { return this.visible; } isFocused() { return false; }
+    show() { this.visible = true; this.emit('show'); } focus() { this.focused++; } removeMenu() {}
+    hide() { this.visible = false; this.emit('hide'); } showInactive() { this.visible = true; this.inactive = (this.inactive ?? 0) + 1; }
+    minimize() { this.minimized = true; this.emit('minimize'); } restore() { this.minimized = false; this.emit('restore'); }
     getBounds() { return { ...this.bounds }; } getContentBounds() { return { ...this.bounds }; } setBounds(b) { this.bounds = { ...b }; }
-    setParentWindow(parent) { this.parent = parent; } setOpacity() {}
+    setParentWindow(parent) { this.parent = parent; } setOpacity() {} moveTop() { raised.push(this); }
     close() { if (this.destroyed) return; this.emit('close'); this.destroyed = true; this.webContents.destroyed = true; this.emit('closed'); }
     destroy() { this.close(); }
     isMaximized() { return false; }
@@ -81,7 +84,7 @@ function setup() {
     BrowserWindow: FakeWindow, WebContentsView: FakeView, ipcMain, nativeTheme: { shouldUseDarkColors: false }, trust,
     session: { fromPartition: p => ({ partition: p }) },
     screen: { getDisplayMatching: () => ({ workArea: AREA }), getDisplayNearestPoint: () => ({ workArea: AREA }), getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
-    getMain: () => mainWin, origin: () => ORIGIN, external() {}, icon: 'i', platform: 'win32', log() {},
+    getMain: () => mainWin, origin: () => ORIGIN, external() {}, icon: 'i', platform, log() {},
     remoteOrigin: id => (remotes.get(id) && !remotes.get(id).destroyed ? HOSTS[id].origin : null),
     remoteWindow: id => remotes.get(id) ?? null,
     remoteIsolatedPort: id => HOSTS[id]?.isolated ?? null,
@@ -105,7 +108,7 @@ function setup() {
   const fromView = (view, raw, { frame = view.webContents.mainFrame } = {}) =>
     ipc.on.get('pleiad:preview-view-page')({ sender: view.webContents, senderFrame: frame }, raw);
   const advanceTimers = ms => { clock += ms; for (const t of timers.filter(x => x.at <= clock)) { if (!t.every) timers.splice(timers.indexOf(t), 1); t.fn(); } };
-  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, metas, advanceTimers, setClock: v => { clock = v; } };
+  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, metas, advanceTimers, raised, setClock: v => { clock = v; } };
 }
 
 export default async function(t) {
@@ -637,5 +640,98 @@ export default async function(t) {
       }
     }
     t.ok('view の preload はファイルのページにだけ頼みの口を出し、返事を事件で返す', true);
+  }
+
+  // ---- Mac: つなぎ先の画面が開いたピンの窓も、その窓の子にしない。その窓が前に来たら、その窓のピンだけを上へ戻す ----
+  {
+    const s = setup({ platform: 'darwin' });
+    const r1 = s.addRemote('h1');
+    const remoteEntry = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    s.boot(remoteEntry);
+    const mainEntry = s.manager.entries.get(await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/m1/file?path=a.md`, title: 'a.md', sessionId: 'm1' }], pinned: true }));
+    s.boot(mainEntry);
+    assert.equal(remoteEntry.pinned, true);
+    assert.equal(remoteEntry.win.parent, undefined, 'Mac はつなぎ先の窓を親にしない（子の窓は別の画面へ動かすと消える）');
+    assert.equal(mainEntry.win.parent, undefined, 'Mac は主の窓も親にしない');
+    // ドロップ先の判定と窓ごとの結合が使う順（前に出ている順）
+    const windowsOf = m => m._internals.targets().filter(t => t.kind === 'window').map(t => t.entry);
+    const panelsOf = m => m._internals.targets().filter(t => t.kind === 'panel').map(t => t.id);
+    s.raised.length = 0;
+    r1.emit('focus');
+    assert.deepEqual(s.raised, [remoteEntry.win], 'つなぎ先の窓が前に来たら、その窓が開いたピンの窓だけを上へ戻す');
+    assert.deepEqual(windowsOf(s.manager), [remoteEntry, mainEntry], '上へ戻したピンの窓は、ドロップ先の順でも先頭（見た目と同じ）');
+    assert.ok(panelsOf(s.manager).indexOf('panel:h1') < panelsOf(s.manager).indexOf('panel'), 'つなぎ先の窓は主の窓より前');
+    s.raised.length = 0;
+    s.manager.mainFocused();
+    assert.deepEqual(s.raised, [mainEntry.win], '主の窓が前に来たら、主の窓が開いたピンの窓だけを上へ戻す');
+    assert.deepEqual(windowsOf(s.manager), [mainEntry, remoteEntry], '主の窓のピンの窓が、ドロップ先の順でも先頭に戻る');
+    assert.ok(panelsOf(s.manager).indexOf('panel') < panelsOf(s.manager).indexOf('panel:h1'), '主の窓はつなぎ先の窓より前');
+    // 同じ持ち主のピンの窓が 2 枚あるときは、前に出ていた順のまま上へ戻す（ドロップ先の順も同じ）
+    const second = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1', 'file', 's1', 'b.md'), title: 'b.md', sessionId: 's1' }], pinned: true }));
+    s.boot(second);
+    s.manager.mainFocused();
+    assert.deepEqual(windowsOf(s.manager)[0], mainEntry);
+    s.raised.length = 0;
+    r1.emit('focus');
+    assert.deepEqual(s.raised, [remoteEntry.win, second.win], '奥のものから上へ戻す（最後に戻した窓がいちばん前）');
+    assert.deepEqual(windowsOf(s.manager), [second, remoteEntry, mainEntry], 'ドロップ先の順も見た目と同じ');
+    // Windows は今までどおりつなぎ先の窓の子（OS が前に出す）。moveTop は使わない
+    const w = setup();
+    const wr = w.addRemote('h1');
+    const wEntry = w.manager.entries.get(await w.invoke(wr, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    w.boot(wEntry);
+    wr.emit('focus'); w.manager.mainFocused();
+    assert.equal(wEntry.win.parent, wr); assert.equal(w.raised.length, 0);
+    t.ok('Mac: つなぎ先の画面が開いたピンの窓も子にせず、その窓が前に来たら上へ戻す。ドロップ先の順も見た目と同じ（Windows は親子のまま）', true);
+  }
+
+  // ---- Mac: つなぎ先の窓を最小化・隠すと、その窓のピンの窓だけを隠し、戻すと出す。閉じたら、残る窓は主の窓に合わせる ----
+  {
+    const s = setup({ platform: 'darwin' });
+    const r1 = s.addRemote('h1');
+    const remoteEntry = s.manager.entries.get(await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    s.boot(remoteEntry);
+    const mainEntry = s.manager.entries.get(await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/m1/file?path=a.md`, title: 'a.md', sessionId: 'm1' }], pinned: true }));
+    s.boot(mainEntry);
+    for (const e of [remoteEntry, mainEntry]) { e.shown = true; e.win.visible = true; }
+    r1.minimize();
+    assert.equal(remoteEntry.win.visible, false, 'つなぎ先の窓を最小化すると、その窓のピンの窓を隠す');
+    assert.equal(mainEntry.win.visible, true, '主の窓のピンの窓はそのまま');
+    s.raised.length = 0;
+    r1.restore();
+    assert.equal(remoteEntry.win.visible, true, '戻すと出す'); assert.equal(remoteEntry.win.focused, 0, 'フォーカスは取らない');
+    assert.deepEqual(s.raised, [remoteEntry.win], 'その窓の前へ戻す');
+    r1.visible = false; r1.emit('hide');
+    assert.equal(remoteEntry.win.visible, false, '隠しても同じ');
+    r1.show();
+    assert.equal(remoteEntry.win.visible, true);
+    // 主の窓のタブも入ったつなぎ先のピンの窓: つなぎ先の窓を隠したまま閉じると、残る窓は主の窓のピンになり、主の窓に合わせて出す
+    s.manager._internals.addTab(remoteEntry, { id: 'm2', kind: 'frame', url: `${ORIGIN}/_pleiad/s/m1/file?path=b.md`, title: 'b.md', sessionId: 'm1' });
+    r1.minimize();
+    assert.equal(remoteEntry.win.visible, false);
+    r1.close();
+    assert.equal(remoteEntry.win.destroyed, false); assert.equal(remoteEntry.parent, 'main');
+    assert.equal(remoteEntry.win.visible, true, '主の窓が出ていれば出す');
+    // Windows: つなぎ先の窓を最小化しても触らない（OS が親子で隠す）
+    const w = setup();
+    const wr = w.addRemote('h1');
+    const wEntry = w.manager.entries.get(await w.invoke(wr, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true }));
+    w.boot(wEntry); wEntry.shown = true; wEntry.win.visible = true;
+    wr.minimize(); assert.equal(wEntry.win.visible, true);
+    wr.restore(); assert.equal(wEntry.win.inactive, undefined); assert.equal(w.raised.length, 0);
+    t.ok('Mac: つなぎ先の窓の最小化・隠すにその窓のピンの窓が連動し、閉じたら残る窓は主の窓に合わせる（Windows は変わらない）', true);
+  }
+
+  // ---- windows の枠の一覧は、主の画面が開いたタブの会話だけ（つなぎ先の画面が開いたタブの頼みは、その画面へ渡る） ----
+  {
+    const s = setup();
+    const r1 = s.addRemote('h1');
+    await s.invoke(r1, 'pleiad:preview-open', { tabs: [{ url: page('h1'), title: 'a.md', sessionId: 's1' }], pinned: true });
+    await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/m1/file?path=a.md`, title: 'a.md', sessionId: 'm1' }] });
+    await tick();
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-sessions'), ['m1'], '主の画面が開いたタブの会話だけを返す');
+    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-sessions').at(-1), ['m1'], '主の画面への知らせにも、つなぎ先の画面が開いたタブの会話は入れない');
+    assert.deepEqual(await s.invoke(r1, 'pleiad:preview-sessions'), [], 'つなぎ先の画面には返さない');
+    t.ok('windows の枠の一覧は主の画面が開いたタブの会話だけ。つなぎ先の画面には返さない', true);
   }
 }
