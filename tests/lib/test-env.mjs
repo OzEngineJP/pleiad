@@ -16,6 +16,7 @@
 //    tests/run.mjs の子プロセス worker も、最初にこのファイルを読むので同じ。
 import './source-read-guard.cjs';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultDataDirs, dataDirFromEnv, publishDataDir } from '../../core/paths.cjs';
@@ -74,6 +75,13 @@ process.env.DEVIN_SESSIONS_DIR = path.join(process.env.AGENT_HOST_DATA, 'devin-s
 export const testDataDir = process.env.AGENT_HOST_DATA;
 /** このプロセスが作った一時の置き場か（利用者が AGENT_HOST_DATA を渡したときは false） */
 export const testDataOwned = created !== null;
+
+/** ファイルを直接実行した場合だけ、そのプロセスの終了時に置き場を片付ける。 */
+export async function runStandalone(url, run) {
+  if (!process.argv[1] || path.resolve(process.argv[1]) !== fileURLToPath(url)) return;
+  try { await run(); }
+  finally { await cleanupTestData(); }
+}
 
 /** 終わりに、一時の置き場の DB の接続を離してから消す（Windows は開いたままのファイルを消せない）。消せなくても、残るだけ */
 export async function cleanupTestData() {

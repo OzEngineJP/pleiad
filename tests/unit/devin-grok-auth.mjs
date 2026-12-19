@@ -1,4 +1,4 @@
-import { cleanupTestData } from '../lib/test-env.mjs';
+import '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -92,6 +92,5 @@ export default async function testDevinGrokAuth(t) {
     clearInterval(keepAlive);
     for (const key of KEYS) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
     await fs.rm(scratch, { recursive: true, force: true });
-    cleanupTestData();
   }
 }
