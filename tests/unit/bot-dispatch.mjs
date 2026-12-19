@@ -340,13 +340,13 @@ export default async function (t) {
       {
         const w = world('none', { realStart: true, modes: {} });
         w.turns.delete('s1');
-        const written = Promise.withResolvers();
+        let written = false;
         const resume = Promise.withResolvers();
         const mark = w.d.inbox.mark.bind(w.d.inbox);
         w.d.inbox.mark = async (ids, status, extra) => {
           const result = await mark(ids, status, extra);
           if (status === 'delivering') {
-            written.resolve();
+            written = true;
             await resume.promise;
           }
           return result;
@@ -354,27 +354,27 @@ export default async function (t) {
         const post = { ...w.posts[1], id: 'p_steal', mentions: ['b_1'] };
         w.posts.push(post);
         const posted = w.d.onPosted(post, w.channel);
-        await written.promise;
         const item = async () => (await w.d.inbox.list({})).find(i => i.postId === post.id);
-
-        // 終了処理の末尾は止めている配達を待つので、配達済みの記録を終えた時点の通知で確認する。
-        const finished = Promise.withResolvers();
-        w.host.callTaskState = (ids, state) => {
-          if (state === 'done' || state === 'failed') finished.resolve(ids);
-        };
-        const foreign = { ...w.turn, userInitiated: false };
-        await w.d.turnExtras(foreign);
-        const ending = w.d.onTurnEnd(foreign, { outcome: 'ok' });
-        const foreignIds = await finished.promise;
-        const during = await item();
-        t.ok('保存中の依頼は別のターンに渡らず配達中のまま残る', foreignIds.length === 0 && during?.status === 'delivering', JSON.stringify({ foreignIds, during }));
-
-        resume.resolve();
-        await Promise.all([posted, ending]);
+        let ending, during;
+        try {
+          await until(() => written, { label: '配達中の印の保存' });
+          const foreign = { ...w.turn, userInitiated: false };
+          await w.d.turnExtras(foreign);
+          w.d.onTurnEvent(foreign, { type: 'text.delta', text: '別のターンの返事' });
+          // 終了処理の末尾は止めている配達を待つため、投稿の保存が済んだ時点で確認する。
+          let saved = false;
+          ending = w.d.onTurnEnd(foreign, { outcome: 'ok', onPostSaved: post => { saved = !!post; } });
+          await until(() => saved, { label: '別のターンの投稿の保存' });
+          during = await item();
+          t.ok('保存中の依頼は別のターンに渡らず配達中のまま残る', during?.status === 'delivering', JSON.stringify(during));
+        } finally {
+          resume.resolve();
+          await Promise.all([posted, ending]);
+        }
         await until(() => w.posts.some(p => p.turn && p.state === 'working'), { label: '本来の配達の投稿' });
         await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
         const delivered = await item();
-        t.ok('本来の配達で同じ依頼が届く', w.started[0]?.args.sessionId === 's1' && delivered?.id === during?.id && delivered?.status === 'sent', JSON.stringify(delivered));
+        t.ok('本来の配達で同じ依頼が1回だけ届く', w.started.length === 1 && w.started[0].args.sessionId === 's1' && delivered?.id === during?.id && delivered?.status === 'sent', JSON.stringify(delivered));
         w.d.stop();
       }
 
