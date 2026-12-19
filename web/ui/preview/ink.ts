@@ -3,7 +3,7 @@
 // ファイルの名前・種類・中身の大きさ（メタ）も同じ鍵で持ち、束・送る文・PNG の添付が位置の割合を出せるようにする。
 // 窓を移しても（右パネル ⇄ モーダル）同じ保管から読むので、描いたものは残る。
 import type { ChatRef } from './comments';
-import { applyChanges, changes, windowId, type Changes } from './draft-sync';
+import { draftSync, windowId, type Changes } from './draft-sync';
 
 /** 書き込みのファイルの情報（位置の割合と、送る文・束のファイル名に使う） */
 export type InkMeta = {
@@ -74,6 +74,7 @@ const keyOf = (scope: string, id: string, view: string) => `${scope}|${id}|${vie
 // 図形は編集のたびに新しいオブジェクトになる。同じ形の別の図形とは区別し、窓をまたぐときは印も渡す。
 const keys = new WeakMap<InkItem, string>();
 const sender = windowId();
+const sync = draftSync(store, inkKey, sender);
 let serial = 0;
 export function inkKey(item: InkItem) {
   let key = keys.get(item);
@@ -93,7 +94,6 @@ function put(key: string, items: InkItem[]) {
   else { store.delete(key); metas.delete(key); }
 }
 function drop(scope: string) {
-  for (const key of [...store.keys()]) if (key.startsWith(`${scope}|`)) { store.delete(key); metas.delete(key); }
   for (const key of [...metas.keys()]) if (key.startsWith(`${scope}|`)) metas.delete(key);
   focus.delete(scope);
 }
@@ -112,15 +112,17 @@ function putMeta(key: string, meta: InkMeta) {
 channel?.addEventListener('message', ({ data }: MessageEvent<InkMessage>) => {
   if (data?.type === 'set' && typeof data.key === 'string' && data.delta && (!data.to || data.to === sender)) {
     for (const row of data.delta.rows) keys.set(row.value, row.id);
+    const items = sync.apply(data.key, data.delta);
+    if (!items) return;
     if (validMeta(data.meta) && !metas.has(data.key)) putMeta(data.key, data.meta);
-    put(data.key, applyChanges(store.get(data.key) ?? [], data.delta, inkKey));
+    put(data.key, items);
   }
   else if (data?.type === 'meta' && typeof data.key === 'string' && validMeta(data.meta)) putMeta(data.key, data.meta);
   else if (data?.type === 'focus' && typeof data.scope === 'string' && typeof data.file === 'string'
     && typeof data.view === 'string' && typeof data.key === 'string') focus.set(data.scope, { file:data.file, view:data.view, key:data.key });
   else if (data?.type === 'clear' && typeof data.scope === 'string') drop(data.scope);
   else if (data?.type === 'hello') {
-    for (const [key, items] of store) channel.postMessage({ type:'set', key, delta:changes([], items, inkKey), to:data.sender });
+    for (const [key, delta] of sync.snapshots()) channel.postMessage({ type:'set', key, delta, to:data.sender });
     for (const [key, meta] of metas) channel.postMessage({ type:'meta', key, meta });
     for (const [scope, value] of focus) channel.postMessage({ type:'focus', scope, ...value });
     return;
@@ -137,7 +139,7 @@ export function inkSet(scope: string, id: string, view: string, items: InkItem[]
   notify();
 }
 function publish(key: string, items: InkItem[]) {
-  const delta = changes(store.get(key) ?? [], items, inkKey);
+  const delta = sync.changes(key, items);
   put(key, items);
   channel?.postMessage({ type:'set', key, delta, meta:metas.get(key) });
 }
@@ -211,6 +213,7 @@ export function inkFocusTake(scope: string, file: string, view: string) {
 }
 /** 送ったら呼ぶ（その会話の書き込みを全部消す。ほかの文書の写しも消える） */
 export function inkClear(scope: string) {
+  for (const key of store.keys()) if (key.startsWith(`${scope}|`)) publish(key, []);
   drop(scope);
   channel?.postMessage({ type:'clear', scope });
   notify();
