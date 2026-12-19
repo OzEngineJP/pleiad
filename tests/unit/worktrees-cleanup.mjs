@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createWorktrees } from '../../core/worktrees.mjs';
+import { createWorktrees, blockedIgnoredFiles } from '../../core/worktrees.mjs';
 import { branchTip } from '../../core/git-worktree.mjs';
 
 export const name = 'worktrees-cleanup';
@@ -96,6 +96,8 @@ export default async function (t) {
     await fs.mkdir(`${empty.path}/data`, { recursive: true });
     const re = await wts.settle(empty.id);
     t.ok('空の無視されたフォルダー（data/）だけなら、止める理由にならず消える', re.action === 'removed' && !re.ref && !(await exists(empty.path)), JSON.stringify(re));
+    t.ok('Git の一覧で名前に含まれるバックスラッシュを区切りにしない',
+      blockedIgnoredFiles(['temporary/dist\\memo']).length === 1);
     const big = await made('bigignored');
     await fs.mkdir(`${big.path}/bigcache`, { recursive: true });
     await fs.writeFile(`${big.path}/bigcache/huge.bin`, Buffer.alloc(3 * 1024 * 1024));
@@ -106,6 +108,93 @@ export default async function (t) {
       && sh(repo, 'show', `${rbig.ref}:bigcache/small.txt`) === 'small'
       && !sh(repo, 'ls-tree', '-r', '--name-only', rbig.ref).split('\n').includes('bigcache/huge.bin')
       && sh(repo, 'log', '-1', '--format=%B', rbig.ref).includes('bigcache/huge.bin'), JSON.stringify(rbig));
+    const onlyBig = await made('onlybig');
+    await fs.mkdir(onlyBig.path + '/temporary');
+    await fs.writeFile(onlyBig.path + '/temporary/report.zip', Buffer.alloc(3 * 1024 * 1024));
+    const skipped = await wts.settle(onlyBig.id);
+    t.ok('上限を超えたファイルだけでも名前を退避して片付ける',
+      skipped.action === 'removed' && skipped.ref && !(await exists(onlyBig.path))
+      && sh(repo, 'log', '-1', '--format=%B', skipped.ref).includes('temporary/report.zip'), JSON.stringify(skipped));
+    const rotating = await made('rotating');
+    const folder = path.join(rotating.path, 'data');
+    await fs.mkdir(folder);
+    await fs.writeFile(path.join(folder, 'note.md'), 'memo');
+    // 種類を返さないストレージで、退避と再照合の間だけログの入れ替わりが続き、リンク検査時には収まる。
+    let failures = 0;
+    io.readdir = async (dir, options) => {
+      if (dir === folder && options?.withFileTypes && failures++ < 2) {
+        throw Object.assign(new Error('log rotated'), { code: 'ENOENT', syscall: 'lstat' });
+      }
+      return fs.readdir(dir, options);
+    };
+    const held = await wts.settle(rotating.id);
+    io.readdir = fs.readdir;
+    t.ok('一覧の取得中にログが消えても同じ場所のメモを失わない',
+      held.action === 'failed' && await exists(path.join(folder, 'note.md')), JSON.stringify(held));
+    const pending = await wts.get(rotating.id);
+    t.ok('一覧の取得失敗を記録して再試行を待つ', pending?.removeFailures === 1 && pending.retryAt != null);
+    const denied = await made('denied');
+    const memo = path.join(denied.path, 'data', 'note.md');
+    await fs.mkdir(path.dirname(memo));
+    await fs.writeFile(memo, 'memo');
+    io.lstat = async file => {
+      if (file === memo) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return fs.lstat(file);
+    };
+    const blocked = await wts.settle(denied.id);
+    io.lstat = fs.lstat;
+    t.ok('属性を読めないメモは作業場所ごと残す', blocked.action === 'failed' && await exists(denied.path)
+      && await fs.readFile(memo, 'utf8') === 'memo' && !blocked.ref, JSON.stringify(blocked));
+    const capture = await made('capture');
+    const note = 'data/capture-debug.log/note.md';
+    await fs.mkdir(path.dirname(path.join(capture.path, note)), { recursive: true });
+    await fs.writeFile(path.join(capture.path, note), 'memo');
+    const savedCapture = await wts.settle(capture.id);
+    t.ok('ログ名のフォルダーの中にあるメモも退避する', savedCapture.action === 'removed' && savedCapture.ref
+      && sh(repo, 'ls-tree', '--name-only', savedCapture.ref, note) === note
+      && sh(repo, 'show', savedCapture.ref + ':' + note) === 'memo', JSON.stringify(savedCapture));
+    const logs = await made('manylogs');
+    const data = path.join(logs.path, 'data');
+    await fs.mkdir(data);
+    await fs.writeFile(path.join(data, 'note.txt'), 'memo');
+    // 末尾から走査する。ログだけは一覧と属性を代用し、メモの退避は実際の Git で確かめる。
+    const fileType = { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
+    const entries = Array.from({ length: 50000 }, (_, i) => ({ ...fileType, name: i + '-debug.log' }));
+    entries.push({ ...fileType, name: 'already-gone.txt' }); // 一覧取得後に消えた項目だけは飛ばす
+    let logStats = 0;
+    io.readdir = async (dir, options) => {
+      const items = await fs.readdir(dir, options);
+      return dir === data ? items.concat(options?.withFileTypes ? entries : entries.map(e => e.name)) : items;
+    };
+    io.lstat = async file => {
+      if (file.endsWith('-debug.log')) { logStats++; return fileType; }
+      return fs.lstat(file);
+    };
+    const savedMemo = await wts.settle(logs.id);
+    io.readdir = fs.readdir;
+    io.lstat = fs.lstat;
+    t.ok('作り直せるログは個別に lstat しない', logStats === 0, String(logStats));
+    t.ok('作り直せるログが5万件あっても後ろのメモを退避して片付ける',
+      savedMemo.action === 'removed' && savedMemo.ref && sh(repo, 'ls-tree', '--name-only', savedMemo.ref, 'data/note.txt') === 'data/note.txt'
+      && sh(repo, 'show', savedMemo.ref + ':data/note.txt') === 'memo', JSON.stringify(savedMemo));
+    const race = await made('race');
+    await fs.mkdir(race.path + '/temporary');
+    await fs.writeFile(race.path + '/temporary/note.txt', 'first');
+    io.lstat = async file => {
+      const st = await fs.lstat(file);
+      if (file.endsWith('note.txt')) await fs.writeFile(race.path + '/temporary/draft.txt', 'second');
+      return st;
+    };
+    const changed = await wts.archive(race.id);
+    io.lstat = fs.lstat;
+    t.ok('一覧の取得後に追加された資料を消さない', changed.action !== 'removed' && await exists(race.path + '/temporary/draft.txt'));
+    for (const file of process.platform === 'win32' ? ['dist'] : ['dist', 'a\\b']) {
+      const item = await made('literal-' + file.length);
+      await fs.mkdir(item.path + '/temporary');
+      await fs.writeFile(item.path + '/temporary/' + file, 'memo');
+      const saved = await wts.settle(item.id);
+      t.ok('通常ファイルを元の名前で退避する ' + file, saved.ref && sh(repo, 'show', saved.ref + ':temporary/' + file) === 'memo');
+    }
 
     // ---- リンクを外せない: 通常の削除ではフォルダー・ブランチ・台帳を残し、理由を残す。直ればやり直せる
     const linked = await made('links');

@@ -145,7 +145,28 @@ function overlapsData(fs, target, dataDir) {
   if (!dataDir) return false;
   const overlaps = (a, b) => relativeUnder(path, a, b) !== null || relativeUnder(path, b, a) !== null;
   try {
-    return overlaps(target, dataDir) || overlaps(resolvedLocation(fs, target), resolvedLocation(fs, dataDir));
+    if (overlaps(target, dataDir)) return true;
+    const realTarget = resolvedLocation(fs, target);
+    if (overlaps(realTarget, resolvedLocation(fs, dataDir))) return true;
+    // 最終到達先が外でも、途中のリンクを移動・削除すると保存先に届かなくなる。
+    let file = path.resolve(dataDir);
+    for (let hops = 0; hops < 40; hops++) {
+      let dir = path.parse(file).root;
+      const parts = file.slice(dir.length).split(path.sep);
+      let redirected = false;
+      for (const [i, part] of parts.entries()) {
+        dir = path.join(dir, part);
+        const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+        if (!st) return false;
+        if (!st.isSymbolicLink?.()) continue;
+        file = path.resolve(path.dirname(dir), fs.readlinkSync(dir), ...parts.slice(i + 1));
+        if (overlaps(target, file) || overlaps(realTarget, file)) return true;
+        redirected = true;
+        break;
+      }
+      if (!redirected) return false;
+    }
+    return true;
   } catch { return true; } // 判定できないときは移動も削除もしない
 }
 

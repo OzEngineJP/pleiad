@@ -75,10 +75,11 @@ export const archiveStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, 
  * 片付けで消す前に退避（隠し ref）へ含める（planIgnored）。リリースの作業が毎回作り直す temporary/release-notes.md だけ例外にする。
  */
 export const disposableIgnoredFile = (file) => {
-  const p = slash(file).replace(/^\/+/, '');
+  const p = String(file ?? '').replace(/^\/+/, '');
   if (p === 'temporary/release-notes.md') return true;
   const parts = p.split('/').filter(Boolean);
-  if (parts.includes('node_modules')) return true;
+  const dirs = p.endsWith('/') ? parts : parts.slice(0, -1);
+  if (dirs.includes('node_modules')) return true;
   // 道具が入れ直し・作り直しで必ず同じものを戻す、どの言語・道具でも中身が決まっている置き場だけ（Issue #728）。
   //   __pycache__・.pytest_cache・.mypy_cache・.ruff_cache: Python と検査の道具の写し（ソースから作り直される）
   //   .venv: Python の依存（node_modules と同じく、ロックファイルから入れ直せる）
@@ -86,20 +87,19 @@ export const disposableIgnoredFile = (file) => {
   //   .terraform: provider のプラグイン（状態のファイル terraform.tfstate はこの外に置かれる）
   //   test-results: 試験の道具が毎回消して作り直す出力
   // .cache・coverage・build・*.log・playwright-report は、利用者が残したい中身や手で置いたものが入りうるので数えない
-  if (parts.some((part) => DISPOSABLE_DIRS.has(part) || /^\.next[-_]/.test(part))) return true;
-  const name = parts.at(-1) ?? '';
+  if (dirs.some((part) => DISPOSABLE_DIRS.has(part) || /^\.next[-_]/.test(part))) return true;
+  const name = p.endsWith('/') ? '' : parts.at(-1) ?? '';
   // パッケージマネージャーが落ちたときの記録と、TypeScript の差分ビルドの印（どちらも次の実行で作り直される）
   if (/-debug\.log$/.test(name) || name === 'yarn-error.log' || name.endsWith('.tsbuildinfo')) return true;
   // output/・.playwright-cli/ は可視化や撮った画面が入りうるので、生成物として残す
-  if (['dist', '.vite', 'out', 'dist-desktop', '_site'].includes(parts[0])) return true;
-  return p === 'web/generated' || p.startsWith('web/generated/');
+  if (['dist', '.vite', 'out', 'dist-desktop', '_site'].includes(dirs[0])) return true;
+  return p.startsWith('web/generated/');
 };
 // dist・.vite・.astro・.gradle・.task-npm-cache・_cacache も、どの深さにあっても道具が作り直す出力・キャッシュ（web/dist・site/docs/.astro・mobile/android/.gradle・子の npm のキャッシュ）
 const DISPOSABLE_DIRS = new Set(['__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.next', '.turbo', '.svelte-kit', '.nuxt', '.parcel-cache', '.terraform', 'test-results',
   'dist', '.vite', '.astro', '.gradle', '.task-npm-cache', '_cacache']);
 
-// 無視されているが作り直せるとは限らないファイル（temporary/ のメモ・検証の出力など）は、片付けを止める理由にせず、小さいものは退避（隠し ref）に含めて消す。
-// 1 つが大きすぎるもの・多すぎる分は含めない（人が手で置く大きさではなく、生成物・キャッシュ・動画など）。含めなかった名前は退避のコミットの本文に残す
+// 取り込み済みの作業場所が溜まらないように、上限を超えた分は退避の本文に名前だけ残す。
 const IGNORED_FILE_MAX_BYTES = 2 * 1024 * 1024;
 const IGNORED_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
 const IGNORED_FILES_MAX = 5000;
@@ -780,6 +780,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     // 前の回の rename の確かめで残った一時名を先に戻す（戻せなければまだ掴まれている）
     const restored = await restoreProbe(entry);
     if (!restored.ok) { await setState(entry.id, 'ready'); return { action: 'kept', why: 'busy' }; }
+    if (!await unchanged(entry, archived)) return revert('changed');
     const links = await unlinkAll(entry.path, { io });
     if (!links.ok) return revert('links', links.error);
     if (releasing.length) await release(entry, releasing).catch(() => {});
@@ -902,8 +903,9 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (kind === 'artifacts' && owned(entry)) {
         const plan = await planIgnored(entry.path);
         if (plan && !plan.extra.length && !plan.skipped.length) kind = info.ahead === 0 ? 'empty' : 'merged';
-        else if (plan) {
-          const archived = await archiveAndRemove(entry, plan, { releasing, snapshot });
+        else {
+          const archived = plan ? await archiveAndRemove(entry, plan, { releasing, snapshot })
+            : { action: 'failed', why: 'archive' };
           if (archived.action === 'removed') return { ...archived, kind: 'archived' };
           if (archived.action === 'failed' && entries[id]?.state === 'ready') await setState(id, 'ready', { removeWhy: archived.why, ...failedMark(entry) });
           await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
@@ -934,7 +936,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   }
 
   /**
-   * 退避して消す。作業ツリー全体（未追跡を含む。.gitignore のものは含めない）を隠し ref（refs/pleiad/archive/<id>/<時刻>）に撮り、
+   * 退避して消す。作業ツリー全体（未追跡と上限内の無視対象を含む）を隠し ref（refs/pleiad/archive/<id>/<時刻>）に撮り、
    * 撮り直した tree が同じことを確かめてから消す（撮影のあとに変わっていたら消さない）。使っているものがあれば消さない
    */
   async function archive(id, { release: releasing = [] } = {}) {
@@ -969,18 +971,29 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (size > IGNORED_FILE_MAX_BYTES || total + size > IGNORED_TOTAL_MAX_BYTES || extra.length >= IGNORED_FILES_MAX) { skipped.push(rel); return; }
       extra.push(rel); total += size;
     };
-    const stack = blockedIgnoredFiles(ignored).map((p) => slash(p).replace(/\/+$/, ''));
+    const stack = blockedIgnoredFiles(ignored).map((p) => p.replace(/\/+$/, ''));
     while (stack.length) {
       const rel = stack.pop();
-      // git は無視されたものだけを含む未追跡のフォルダー（mobile/ → mobile/android/ → …）を親ごと並べるので、中の作り直せるものはここで外す
-      if (disposableIgnoredFile(rel)) continue;
-      if (++walked > IGNORED_WALK_MAX) { overflow++; continue; }
-      const st = await io.lstat(path.join(dir, rel)).catch(() => null);
-      if (!st) continue;
+      if (walked >= IGNORED_WALK_MAX) { overflow++; continue; }
+      let st;
+      try { st = await io.lstat(path.join(dir, rel)); }
+      catch (e) {
+        if (e?.code === 'ENOENT') continue;
+        return null;
+      }
+      if ((st.isDirectory() || st.isSymbolicLink()) && disposableIgnoredFile(rel + '/')) continue;
+      walked++;
       if (st.isDirectory()) {
-        const names = await io.readdir(path.join(dir, rel)).catch(() => null);
-        if (names == null) { skipped.push(`${rel}/`); continue; }
-        for (const name of names) stack.push(`${rel}/${name}`);
+        const entries = await io.readdir(path.join(dir, rel), { withFileTypes: true }).catch(() => null);
+        // 一覧を取得できなければ、同じ階層のメモまで退避から漏れるので次回に回す。
+        if (entries == null) return null;
+        for (const entry of entries) {
+          const child = `${rel}/${entry.name}`;
+          // Git の一覧と同じくフォルダーには / を付け、ログ名のフォルダーを中身ごと除外しない。
+          if (entry.isFile() && disposableIgnoredFile(child)) continue;
+          if ((entry.isDirectory() || entry.isSymbolicLink()) && disposableIgnoredFile(child + '/')) continue;
+          stack.push(child);
+        }
       } else take(rel, st.isSymbolicLink() ? 0 : st.size);
     }
     // 数え切れなかった分は名前を残せないので、含めなかったものとして印だけ付ける
@@ -988,14 +1001,21 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     return { extra, skipped };
   }
 
-  /** 無視されたファイル（plan）も含めて退避の隠し ref に撮り、撮り直した tree が同じことを確かめてから消す。撮影のあとに変わっていたら消さない */
+  // 退避後に作られた無視対象も含め、消す直前の内容と照合する。
+  async function unchanged(entry, archived) {
+    const plan = await planIgnored(entry.path);
+    if (!plan) return false;
+    if (!archived) return !plan.extra.length && !plan.skipped.length;
+    const [again, tree] = await Promise.all([git.snapshotTree(entry.path, { extra: plan.extra }), wt.treeOf(entry.root, archived.commit)]);
+    return !!again && again === tree;
+  }
+
+  /** 無視されたファイルも含めて退避してから消す */
   async function archiveAndRemove(entry, plan, { releasing = [], snapshot } = {}) {
     const shot = await wt.archiveWorktree(entry.path, entry.root, entry.id, archiveStamp(now()),
       { id: entry.id, base: entry.base, baseBranch: entry.baseBranch, origin: entry.origin, purpose: entry.purpose, sessionId: entry.sessionId, parentSessionId: entry.parentSessionId, taskId: entry.taskId },
-      { extra: plan.extra, skipped: plan.skipped });
+      plan);
     if (!shot) return { action: 'failed', why: 'archive' };
-    const [again, archivedTree] = await Promise.all([git.snapshotTree(entry.path, { extra: plan.extra }), wt.treeOf(entry.root, shot.commit)]);
-    if (!again || again !== archivedTree) return { action: 'failed', why: 'changed' };
     const result = await removeEntry(entry, { kind: 'archived', release: releasing, snapshot, archived: shot });
     return { ...result, ref: shot.ref };
   }
@@ -1234,11 +1254,12 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    * 台帳の外の作業場所を消す（無視された小さいファイルも含めて退避した後）。ブランチは消さない（Pleiad のものではない）。
    * 使っているものがあれば消さない。リンクを外せなければ消さない。掴まれていれば git を呼ばない（removeEntry と同じ手順）
    */
-  async function removeStray(entry, snapshot) {
+  async function removeStray(entry, snapshot, archived) {
     const g = await guard(entry, [], snapshot);
     if (g) return { action: 'kept', why: g };
     const restored = await restoreProbe(entry);
     if (!restored.ok) return { action: 'kept', why: 'busy' };
+    if (!await unchanged(entry, archived)) return { action: 'failed', why: 'changed' };
     const links = await unlinkAll(entry.path, { io });
     if (!links.ok) return { action: 'failed', why: 'links', error: links.error };
     await unhold(entry).catch(() => {});
@@ -1282,11 +1303,9 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const plan = await planIgnored(w.path);
     if (!plan) return { action: 'kept', why: 'unknown' };
     const shot = await wt.archiveWorktree(w.path, repoDir, entry.id, archiveStamp(now()),
-      { id: entry.id, kind: 'stray', branch: w.branch, tip: status.oid }, { extra: plan.extra, skipped: plan.skipped });
+      { id: entry.id, kind: 'stray', branch: w.branch, tip: status.oid }, plan);
     if (!shot) return { action: 'failed', why: 'archive' };
-    const [again, archivedTree] = await Promise.all([git.snapshotTree(w.path, { extra: plan.extra }), wt.treeOf(repoDir, shot.commit)]);
-    if (!again || again !== archivedTree) return { action: 'failed', why: 'changed' };
-    const r = await removeStray(entry, snapshot);
+    const r = await removeStray(entry, snapshot, shot);
     if (r.action === 'removed') await writeLog({ ev: 'stray-auto-removed', path: slash(w.path), branch: w.branch ?? null, tip: status.oid, via: merged.via, ...(merged.pr ? { pr: merged.pr } : {}), archive: shot.ref, ignored: plan.extra.length });
     return r;
   }

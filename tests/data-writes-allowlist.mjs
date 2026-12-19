@@ -85,9 +85,6 @@ export const DATA_WRITES = [
     { name: '(環境変数 PLEIAD_FAKE_MODELS が指すファイル + .calls。試験の一時ファイル。未設定なら書かない)', limit: '設定した試験の models() 1 回につき 1 行。環境変数が無ければ書かない', reason: '試験専用の身代わりが、モデル一覧の取り直し（{ refresh }）が走ったかを確認するための追記ログ。製品のデータ置き場には書かない', appendOnly: true },
     { name: '(環境変数 PLEIAD_FAKE_STATE_DIR が指すフォルダーの sessions.json。試験の一時フォルダー。未設定なら書かない)', limit: '設定した試験の fake の会話の控え 1 ファイル（会話数に比例するが、試験の数件）。環境変数が無ければ書かない', reason: '試験専用の身代わりが、サーバーの再起動をまたいで会話を引き継げること（共通の試験 backend-common の「再起動後の続き」）を確認するための控え。製品のデータ置き場には書かない' },
   ] },
-  { file: 'core/backends/devin-retention.mjs', sites: 1, targets: [
-    { name: 'devin/sessions/cli/sessions.db（Devin CLI の会話の DB。Pleiad のデータではない）。作り直しの写しは同じ場所の sessions.db.shrink-tmp', limit: '残す会話の大きさ（消した分の空きを返すので、整理のたびに小さくなる）。写しは 1 つだけで、置き換えるか失敗で消す', reason: 'Devin は保持も縮小もしないので、古い会話を消した後に VACUUM INTO の写しへ入れ替えて空きをファイルから返す（rename 1 回）。写しの件数と整合性を確かめてから置き換え、ほかのプロセスが開いている間・容量が足りないときは何もしない' },
-  ] },
   { file: 'core/backends/devin-config.mjs', sites: 3, targets: [
     { name: 'devin/metadata-config/devin/config.json', limit: '固定 1 ファイル。METADATA_CONFIG の 7 個の import 無効化と hooks/auto_update/notify だけ（1 KiB 未満）', reason: 'モデル一覧の取得を専用 cwd と固定設定で行う。利用者の設定・認証情報をコピーせず、会話数によって増えない' },
     { name: 'devin/turn-configs/<uuid>.json', limit: '最大 1 MiB・会話ごとに 1 ファイル', reason: 'Hooks / nativeShellOff を会話単位で適用し、Devin のプロセスが終わったら削除する（Devin は session/new のときに読む。閉じずに残ったものは 1 日で消す）。Devin の --config は利用者の config.json を置き換えるので、中身は利用者の config.json に Pleiad の分を重ねたもの（利用者のファイルには書かない。所有者だけが読める 0600）' },

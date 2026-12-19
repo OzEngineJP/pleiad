@@ -7,7 +7,7 @@
 // 消す: Devin の表（message_nodes・tool_call_state・検索の索引など多数）を Pleiad が直接消さず、公式の `devin rm <id> --force` に任せる
 //   （Devin の更新で表の形が変わっても追従する。別のプロセスが開いている会話は Devin 自身が断る）。
 // 縮める: `devin rm` は行を消すだけでファイルは縮まない（auto_vacuum は無効。freelist に溜まるだけ）。空きが十分に溜まったときだけ、
-//   他のプロセスが開いていないことを排他ロックで確かめてから VACUUM INTO で作り直した写しに入れ替える。
+//   他のプロセスが開いていないことを排他ロックで確かめてから SQLite 自身の VACUUM で縮める。
 // 会話を消した後の再開: 記録の本文は Pleiad の会話の記録が持っている。消えたネイティブの会話は、再開の前に devinSessionMissing で見つけ、
 //   記録から新しい会話へ引き継ぐ（core/conversations.mjs の prepareTurn。Claude の transcript が無いときと同じ道）。
 import fs from 'node:fs';
@@ -28,7 +28,6 @@ export const DEVIN_SHRINK_MIN_FREE_BYTES = 512 * 1024 * 1024;
 const SHRINK_DISK_MARGIN_BYTES = 256 * 1024 * 1024;
 /** 孤児のロックファイルを消すまでの猶予（作った直後の会話のロックを消さない） */
 const LOCK_GRACE_MS = 24 * 60 * 60 * 1000;
-const SHRINK_TMP = 'sessions.db.shrink-tmp';
 
 export const devinSessionsRoot = dataDir => path.join(dataDir, 'devin', 'sessions');
 export const devinSessionsDbFile = dataDir => path.join(devinSessionsRoot(dataDir), 'cli', 'sessions.db');
@@ -76,20 +75,28 @@ export async function sweepDevinSessions({ dataDir, command, protect = [], now =
   const summary = { removed: 0, failed: 0, remaining: 0, locksRemoved: 0, shrink: null };
   if (!fs.existsSync(dbFile)) return summary;
   const rm = remove ?? defaultRemover({ command, sessionsRoot });
-  const keep = new Set(protect);
+  const cutoff = Math.floor((now - keepMs) / 1000);
+  const keep = Array.isArray(protect) ? new Set(protect) : protect;
   let old = [];
   try {
     const db = openReadOnly(dbFile);
     try {
       // last_activity_at は秒（Devin が会話の動きのたびに更新する）。古い順に消す
-      old = db.prepare('select id from sessions where last_activity_at < ? order by last_activity_at').all(Math.floor((now - keepMs) / 1000)).map(r => r.id);
+      old = db.prepare('select id from sessions where last_activity_at < ? order by last_activity_at').all(cutoff).map(r => r.id);
     } finally { db.close(); }
   } catch { return summary; }
   const deadline = Date.now() + budgetMs;
-  for (const id of old.filter(id => !keep.has(id))) {
+  for (const id of old) {
+    if (keep.has(id)) continue;
     if (Date.now() >= deadline) { summary.remaining++; continue; }
-    try { if (await rm(id)) summary.removed++; else summary.failed++; }
-    catch { summary.failed++; }
+    try {
+      // 先の会話を整理する間に、後の会話が再開して終了していることがある。
+      const db = openReadOnly(dbFile);
+      try {
+        if (!db.prepare('select 1 from sessions where id = ? and last_activity_at < ?').get(id, cutoff)) continue;
+      } finally { db.close(); }
+      if (await rm(id)) summary.removed++; else summary.failed++;
+    } catch { summary.failed++; }
   }
   summary.locksRemoved = await removeOrphanLocks({ dbFile, locks: path.join(sessionsRoot, 'cli', 'session_locks'), now });
   if (summary.removed && canShrink()) summary.shrink = await Promise.resolve(shrink({ dbFile })).catch(error => ({ skipped: 'error', error: String(error?.message ?? error).slice(0, 120) }));
@@ -123,17 +130,12 @@ async function removeOrphanLocks({ dbFile, locks, now }) {
 }
 
 /**
- * 空き領域（freelist）が溜まった DB を VACUUM INTO で作り直した写しに入れ替える。次のどれかのときは何もしない（skipped に理由）:
- *   空きが少ない（small）・他のプロセスが開いている（busy。排他ロックを取れない）・容量が足りない（disk）・写しの検査に落ちた（verify）。
- * 元のファイルは、写しの検査が通るまで触らない。入れ替えの途中で失敗したら写しを消して元のまま残す
+ * SQLite の排他ロックを保ったまま、空き領域を返す。ファイルの交換や WAL の削除は行わない。
  */
 export async function shrinkDevinDb({ dbFile, minFreeRatio = DEVIN_SHRINK_MIN_FREE_RATIO, minFreeBytes = DEVIN_SHRINK_MIN_FREE_BYTES, statfs = fsp.statfs } = {}) {
-  const tmp = path.join(path.dirname(dbFile), SHRINK_TMP);
   const { DatabaseSync } = loadSqlite();
-  let db = null, closed = false, swapped = false;
-  const close = () => { if (db && !closed) { closed = true; try { db.close(); } catch {} } };
+  let db;
   try {
-    await fsp.rm(tmp, { force: true });   // 前に落ちたときの残り
     db = new DatabaseSync(dbFile);
     // 排他ロック: WAL でも、他のプロセスが開いていればここで SQLITE_BUSY になる（Devin が動いている間は縮めない）
     db.exec('PRAGMA busy_timeout = 0');
@@ -147,32 +149,17 @@ export async function shrinkDevinDb({ dbFile, minFreeRatio = DEVIN_SHRINK_MIN_FR
     const liveBytes = (pages - free) * pageSize;
     let available = null;
     try { const s = await statfs(path.dirname(dbFile)); available = Number(s.bavail) * Number(s.bsize); } catch {}
-    if (!Number.isFinite(available) || available < liveBytes + SHRINK_DISK_MARGIN_BYTES) return { skipped: 'disk', freeBytes };
+    if (!Number.isFinite(available) || available < 2 * liveBytes + SHRINK_DISK_MARGIN_BYTES) return { skipped: 'disk', freeBytes };
     const checkpoint = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
     if (checkpoint?.busy) return { skipped: 'busy' };
-    const counts = d => ({ sessions: d.prepare('select count(*) c from sessions').get().c, nodes: d.prepare('select count(*) c from message_nodes').get().c });
-    const before = counts(db);
-    db.prepare('VACUUM INTO ?').run(tmp);
-    const copy = new DatabaseSync(tmp);
-    try {
-      // Devin は WAL で開く。INTO の写しがどちらでも、入れ替える前に WAL にしておく
-      copy.exec('PRAGMA journal_mode = WAL');
-      const after = counts(copy);
-      const check = copy.prepare('PRAGMA quick_check').get();
-      if (after.sessions !== before.sessions || after.nodes !== before.nodes || Object.values(check ?? {})[0] !== 'ok') return { skipped: 'verify' };
-    } finally { try { copy.close(); } catch {} }
-    close();   // 排他ロックを手放してから入れ替える（Windows は開いたままだと置き換えられない）
-    await fsp.rm(`${dbFile}-wal`, { force: true });
-    await fsp.rm(`${dbFile}-shm`, { force: true });
-    await fsp.rename(tmp, dbFile);
-    swapped = true;
+    if (Object.values(db.prepare('PRAGMA quick_check').get() ?? {})[0] !== 'ok') return { skipped: 'verify' };
+    db.exec('VACUUM');
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     return { shrunk: true, freedBytes: freeBytes };
   } catch (error) {
-    // 他のプロセスが開いている（busy・locked）のは普通のこと。それ以外も元のまま残して次の回に回す
-    const busy = /busy|locked/i.test(String(error?.message ?? error)) || ['ERR_SQLITE_ERROR'].includes(error?.code) && /locked|busy/i.test(String(error?.errstr ?? ''));
-    return { skipped: busy ? 'busy' : 'error', ...(busy ? {} : { error: String(error?.message ?? error).slice(0, 120) }) };
+    const busy = /busy|locked/i.test(String(error?.message ?? error));
+    return busy ? { skipped: 'busy' } : { skipped: 'error', error: String(error?.message ?? error).slice(0, 120) };
   } finally {
-    close();
-    if (!swapped) await fsp.rm(tmp, { force: true }).catch(() => {});
+    try { db?.close(); } catch {}
   }
 }
