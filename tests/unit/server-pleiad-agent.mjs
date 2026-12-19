@@ -418,6 +418,8 @@ export default async function (t) {
     const suggestionMark = client.mark();
     await client.cmd('setPref', { key: 'composer.suggestions', value: true });
     await client.runTurn({ sessionId: releaseSession, prompt: 'old suggestion target' });
+    // 時間切れのときだけ出す状態の参照（bot・チャンネルは後で作るので、作った所で入れる）
+    const diag = {};
     const waitFor = async (predicate, ms = 20_000) => {
       const deadline = Date.now() + ms;
       while (Date.now() < deadline) {
@@ -425,7 +427,22 @@ export default async function (t) {
         if (value) return value;
         await sleep(50);
       }
-      throw new Error('The expected fixture operation did not finish');
+      // 時間切れのときだけ、その時点の状態を添える（CI で落ちたときに配達がどの分岐で止まったか分かるように）:
+      // inbox の項目と状態・チャンネルの投稿（bot の返事の有無）・サーバーの記録の末尾
+      const state = {};
+      try {
+        const inboxFile = path.join(desktopDir, 'channels', 'inbox.json');
+        state.inbox = JSON.parse(await fs.readFile(inboxFile, 'utf8')).items?.map(item => ({
+          sessionId: item.sessionId, botId: item.botId, postId: item.postId, status: item.status, at: item.at, updatedAt: item.updatedAt,
+        }));
+      } catch (e) { state.inbox = `読めない: ${e.message}`; }
+      try {
+        if (diag.readChannel) state.posts = (await diag.readChannel()).posts.map(post => ({
+          id: post.id, threadId: post.threadId, kind: post.author?.kind, botId: post.turn?.botId, state: post.state, text: post.text?.slice(0, 80),
+        }));
+      } catch (e) { state.posts = `読めない: ${e.message}`; }
+      try { state.serverLog = server?.tail?.(30); } catch (e) { state.serverLog = `読めない: ${e.message}`; }
+      throw new Error(`The expected fixture operation did not finish\n${JSON.stringify(state)}`);
     };
     await waitFor(() => fixture.model.calls.some(body => body.messages.at(-1)?.content?.startsWith?.('This is an app-generated request')));
     try {
@@ -555,6 +572,7 @@ export default async function (t) {
     const bot = await hostOp('bots.create', { name: 'Owl', backend: 'pleiad-agent' });
     const channel = await hostOp('channels.create', { name: 'release-check' });
     const readChannel = threadId => hostOp('channels.read', { channelId: channel.id, ...(threadId ? { threadId } : {}) });
+    Object.assign(diag, { bot, readChannel });
     const waitForReply = root => waitFor(async () => (await readChannel(root.id)).posts.find(post =>
       post.turn?.botId === bot.id && post.state === 'done' && post.text));
     const post = await hostOp('channels.post', { channelId: channel.id, text: '@Owl Channel request' });

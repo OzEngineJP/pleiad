@@ -1419,6 +1419,7 @@ ${text}`;
     if (closed) return;
     if (seen !== freed) { void pump(sessionId); return; }
     blocked.add(sessionId);
+    log('delivery waits for free:', sessionId);
   }
 
   function deferForUpdate(sessionId, seen) {
@@ -1433,8 +1434,8 @@ ${text}`;
   function onFree(sessionId) {
     if (closed) return;
     freed++;
-    if (sessionId === undefined) { for (const id of [...blocked]) { blocked.delete(id); void pump(id); } return; }
-    if (blocked.delete(sessionId)) void pump(sessionId);
+    if (sessionId === undefined) { const ids = [...blocked]; for (const id of ids) { blocked.delete(id); void pump(id); } if (ids.length) log('deliveries released:', ids.length); return; }
+    if (blocked.delete(sessionId)) { log('delivery released:', sessionId); void pump(sessionId); }
   }
 
   async function pumpOnce(sessionId) {
@@ -1646,7 +1647,7 @@ ${text}`;
     updateDeferred.delete(sessionId);
     try {
       if (result !== 'requeue') host.callTaskState?.(ids, 'failed');
-      if (result === 'requeue') { await inbox.mark(ids, 'pending'); hold(sessionId, pre.seen); }
+      if (result === 'requeue') { await inbox.mark(ids, 'pending'); log('turn did not start, delivery requeued:', sessionId); hold(sessionId, pre.seen); }
       else if (result === 'cancelled') await inbox.remove(ids);
       else {
         const reason = pre.error ?? (err ? errText(err) : agentT(locale(), 'ui:chat.sys.unknownReason'));
@@ -2840,6 +2841,8 @@ ${text}`;
       const keptIds = [
         ...[...active.values()].flatMap(rec => rec.itemIds),
         ...[...liveSteers.values()].flatMap(steer => steer.ids),
+        // 同じプロセスで配達に入った（starting）がターンの始まり（active）にまだ載っていない項目。unknown に落とすと二度と配られない
+        ...[...starting.values()].flatMap(pre => pre.itemIds ?? []),
       ];
       const { sessions } = await inbox.recover(keptIds);
       await recoverStale();

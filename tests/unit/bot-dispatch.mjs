@@ -290,6 +290,23 @@ export default async function (t) {
         w.d.stop();
       }
 
+      // 起動の戻し（start の inbox.recover）が、同じプロセスで配達に入った項目（starting。まだ active に無い）を unknown に落とさない。
+      // サーバーは待ち受けを始めてから botHost.start を呼ぶので、その間の投稿は回復と配達が同じプロセスで重なりうる。
+      {
+        const w = world('none', { modes: {} });
+        w.turns.delete('s1');   // 走っていないことにして、新しいターンで配る
+        w.host.runTurn = () => new Promise(() => {});   // 始まらないまま待たせる（starting に残る）
+        const post = { ...w.posts[1], id: 'p_race', mentions: ['b_1'] };
+        w.posts.push(post);
+        await w.d.onPosted(post, w.channel);
+        const before = (await w.d.inbox.list({})).find((i) => i.postId === 'p_race');
+        t.ok('起動競合: 配達は delivering の印まで進む', before?.status === 'delivering', JSON.stringify(before));
+        await w.d.start();
+        const after = (await w.d.inbox.list({})).find((i) => i.postId === 'p_race');
+        t.ok('起動競合: 同じプロセスで配達中の項目は unknown に落とさない', after?.status === 'delivering', JSON.stringify(after));
+        w.d.stop();
+      }
+
       // 人の途中送信を受けたら、そのターンの今の投稿をそこまでの本文で確定し、続きは新しい投稿に出す（節 12）。
       // 分け方の細かい場合（分けない途中送信・止める・失敗・リアクション・channelPost）は tests/unit/bot-steer-split.mjs。
       {
