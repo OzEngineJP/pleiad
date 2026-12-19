@@ -57,7 +57,7 @@ function pcUserName() {
  *                whose refs it carries: core/voice/notes-voices.mjs). Throwing stops the write
  * fileAccess   — sessionId => the host's file access policy (core/file-preview.mjs inspectFile), for addAttachment's path
  */
-export function createWorkspaceOperations({ session, workspaceOf, local, moves, defaultPlace, onPlusWrite, fileAccess, clock = () => new Date() }) {
+export function createWorkspaceOperations({ session, dataDir, workspaceOf, local, moves, defaultPlace, onPlusWrite, fileAccess, clock = () => new Date() }) {
   const relays = new Map();
   const pcGrant = { place: 'pc', tenantId: 'personal', uid: null };
 
@@ -297,7 +297,7 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
     const key = JSON.stringify([fixed.uid, fixed.tenantId]);
     if (!relays.has(key)) {
       if (relays.size >= 20) relays.delete(relays.keys().next().value);
-      relays.set(key, createPlusWorkspacePages({ session, fixed, onWrite: onPlusWrite }));
+      relays.set(key, createPlusWorkspacePages({ session, dataDir, fixed, onWrite: onPlusWrite }));
     }
     return relays.get(key);
   }

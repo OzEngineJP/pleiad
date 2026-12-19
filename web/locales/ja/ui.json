@@ -6278,7 +6278,7 @@
       "withChildren": "下の {{count}} ページ",
       "restoreNamed": "「{{page}}」を元に戻す",
       "purgeNamed": "「{{page}}」を完全に削除",
-      "confirmPurge": "「{{page}}」を完全に削除しますか。元に戻せません。",
+      "confirmPurge": "「{{page}}」を含む計{{count}}ページを完全に削除しますか。元に戻せません。",
       "cancelPurge": "やめる"
     },
     "searchPalette": {

@@ -47,7 +47,7 @@ export function hiddenReference(references: References | undefined, block: Block
 }
 /**
  * The child-page blocks of `doc` that no longer belong to it, found by comparing the body with the tree (the tree is the truth):
- * the target page is now somebody else's child (it was moved), or is gone (deleted). Such a block is not drawn, and is dropped the next time the body is saved.
+ * the target page is now somebody else's child (it was moved), or is gone (deleted). This comparison is for display only. Markdown links carry a title, even when it is empty.
  * Only the block goes; the page it pointed to is never touched. A page that Plus cannot show is not told apart from a deleted one, so
  * for Plus only the "moved" case counts (a person who may not read the page keeps the block's lock row).
  */
@@ -56,7 +56,7 @@ export function staleChildPages(doc: Pick<PageDocument, 'id' | 'blocks'>, pages:
   if (!ready) return stale;
   for (const block of doc.blocks) {
     const { blockId, pageId } = block.attrs ?? {};
-    if (block.type !== 'childPage' || !blockId || !pageId) continue;
+    if (block.type !== 'childPage' || block.attrs?.title != null || !blockId || !pageId) continue;
     const child = pages.find(page => page.id === pageId);
     if (child ? child.parentId !== doc.id : pc) stale.add(blockId);
   }
@@ -144,9 +144,19 @@ export function rebaseText(base: string, mine: string, theirs: string) {
  */
 export function withText(block: Block, text: string): Block {
   const parts = (block.content ?? []).filter(part => part.type === 'text');
-  if (parts.map(part => part.text ?? '').join('') === text) return block;
-  const marks = parts[0]?.marks;
-  return { ...block, content: text ? [{ type: 'text', text, ...(marks && { marks }) }] : [] };
+  const before = parts.map(part => part.text ?? '').join('');
+  if (before === text) return block;
+  const { at, remove, insert } = textSplice(before, text);
+  const range = (start: number, end: number) => {
+    let offset = 0;
+    return parts.flatMap(part => {
+      const value = part.text ?? '';
+      const kept = value.slice(Math.max(0, start - offset), Math.max(0, end - offset));
+      offset += value.length;
+      return kept ? [{ ...part, text: kept }] : [];
+    });
+  };
+  return { ...block, content: [...range(0, at), ...(insert ? [{ type: 'text', text: insert }] : []), ...range(at + remove, before.length)] };
 }
 
 export function segments(block: Block) {
