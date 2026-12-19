@@ -1496,6 +1496,8 @@ ${text}`;
       // 読まれる前に書かれた文も新しい投稿に入るよう、渡す前に区切る。前の投稿の @ は、確定したそのときに解く（返事の終わりを待たない）
       const manual = humanPostIn(group, built.triggers);
       if (manual && rec.threadId && rec.channelId === channel.id && (rec.threadId ?? null) === (group[0].threadId ?? null)) {
+        // 追加の返信も含むので、先頭の投稿だけを送り直すと後続が失われる。
+        rec.retry = { kind: 'continue' };
         const woke = await splitPost(rec).catch((e) => { log('could not split the turn post:', errText(e)); return null; });
         // 待たずに起こす（呼び合いが同時に起きても、この会話の配りが相手の配りを待って止まらない）。
         // 流した配りは rec に持ち、ターンの終わりの returnReply が、まだ空の explicitMentions で判断しないようにする（onTurnEnd）

@@ -196,7 +196,7 @@ export default async function (t) {
             return 'Finished.';
           }),
           host: w.host, t: translate, bots: w.d.bots, now: () => 0,
-          rooms: { onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
+          rooms: { threadAccess: () => new AbortController().signal, onlyPerson: () => true, publishBots() {}, voiceSeat: async () => ({ startedAt: 0, valid: () => true }) },
           channels: { ...w.channels, async post(args, author) {
             const post = { ...args, author, id: 'p_call', at: 4000, reactions: {} };
             w.posts.push(post);

@@ -9,7 +9,7 @@ export const TAIL_COVER_MS = 200;             // 語尾を欠かさないため�
 export const STT_STEP_MS = 320;               // 速い PC での読み直しの間
 export const STT_ADAPTIVE_IDLE_MS = 80;       // 遅い PC では、1 回の読みにかかった時間 + この間だけ空ける
 export const DEFAULT_CUT = Object.freeze({ endSilenceMs: 600, maxUtteranceMs: 10_000, stepMs: STT_STEP_MS });
-export const CALL_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 500 });
+export const CALL_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 500, continuationMs: 900 });
 const LONG_UTTERANCE_MS = 7200;
 const SHORT_PAUSE_MS = 160;
 const STALL_FINISH_MS = 1500;                 // 音の到着が止まったままなら、いまの発話を終わらせる
@@ -38,7 +38,8 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
   const emit = (event) => { try { emitRaw?.(event); } catch (error) { log('voice.stt.emit_failed', { type: event.type, error: String(error).slice(0, 100) }); } };
 
   let streamMs = 0;
-  let forcedEnd = null;
+  const continuationMs = cut.continuationMs ?? endSilenceMs;
+  let continueUntil = 0;
   let preroll = [], prerollMs = 0;
   let utt = null, nextId = 0, closed = false, discardedUpTo = 0;
   let speakingOn = false, busyOn = false, busyLast = 0;
@@ -76,8 +77,8 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
     return {
       id: ++nextId, startAbs, lastVoiceAbs: startAbs, endAbs: null, reason: null,
       chunks: preroll, totalMs: prerollMs, voicedMs: 0, silenceMs: 0,
-      // 上限で切った直後の短い語尾は、単独の物音として捨てない。
-      continuation: start === forcedEnd,
+      // 認識用に区切っても、通常の間が空くまでは短い語尾を残す。
+      continuation: start < continueUntil,
       committed: '', lastFull: null, lastReadEndAbs: 0,
       reading: false, finishing: false, timer: null, lastDurationMs: 0, lastReadAt: 0, readEndAbs: 0, partial: '', failedReads: 0, lastVoiceAt: now(),
     };
@@ -175,6 +176,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       return;
     }
     unfinished++;
+    continueUntil = reason === 'max' || reason === 'silence' ? u.lastVoiceAbs + continuationMs : 0;
     updateBusy();
     void finishWhenIdle(u);
   }
@@ -272,7 +274,6 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       const pauseMs = u.totalMs >= LONG_UTTERANCE_MS ? Math.min(endSilenceMs, SHORT_PAUSE_MS) : endSilenceMs;
       if ((u.voicedMs >= MIN_VOICED_MS || u.continuation) && u.silenceMs >= pauseMs) endUtterance(u, 'silence');
       else if (u.totalMs >= maxUtteranceMs) {
-        if (voiced) forcedEnd = streamMs;
         endUtterance(u, 'max');
       }
       armStall();
@@ -281,7 +282,7 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       if (utt) endUtterance(utt, 'finish');
     },
     discard() {
-      forcedEnd = null;
+      continueUntil = 0;
       discardedUpTo = nextId;
       if (utt) { clearTimeout(utt.timer); utt = null; }
       for (const controller of controllers.values()) controller.abort();
