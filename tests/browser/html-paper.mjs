@@ -91,7 +91,7 @@ window.openText = name => show({ caption: name, scope: 'paper', id: 'chat:' + na
 window.ready = true;
 </script>`;
   main = await startServer({ dataDir: path.join(scratch, 'main') });
-  browser = await chromium.launch({ headless: true, ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}) });
+  browser = await chromium.launch({ headless: true, args: ['--disable-features=LocalNetworkAccessChecks'], ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -286,7 +286,7 @@ window.ready = true;
     room:await rtlContent.evaluate(() => document.querySelector('#rtl').scrollWidth - document.querySelector('#rtl').clientWidth),
     forwarded:(await page.evaluate(() => window.forwardedWheels)).length,
   };
-  ok('rtl の横スクロールの上のホイールを紙へ逃がさない', rtlWheelResult.room > 600 && rtlWheelResult.forwarded === 0, JSON.stringify(rtlWheelResult));
+  ok('rtl の横スクロールの上のホイールは枠の中を動かし、紙へ逃がさない', rtlWheelResult.room > 600 && rtlWheelResult.scroll < -80 && rtlWheelResult.forwarded === 0, JSON.stringify(rtlWheelResult));
   await rtlContent.evaluate(() => { document.querySelector('#rtl').scrollLeft = 0; });
   await swipe(page, rtlPoint.x, rtlPoint.y, 0, 140);
   await page.waitForTimeout(400);
@@ -313,6 +313,7 @@ window.ready = true;
     const z = Number(getComputedStyle(world).getPropertyValue('--z'));
     return (stage.y + stage.height / 2 - world.getBoundingClientRect().y) / z;
   });
+  const zoomFactor = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z')));
   let deep = await centerInFrame();
   for (let round = 0; round < 24 && deep.docY < 10_500; round++) {
     await page.mouse.move(deep.x, deep.y);
@@ -328,9 +329,12 @@ window.ready = true;
   ok('高い紙の 10,000px より下でも 1 本指で動く', deepAfter.frameTop < deepBefore.frameTop - 80,
     JSON.stringify({ deepBefore, deepAfter }));
   const zoomCenterBefore = await centerDocY();
+  const deepZoomBefore = await zoomFactor();
   await pinchOpen(page, deepAfter.x, deepAfter.y);
   await page.waitForTimeout(500);
   const zoomCenterAfter = await centerDocY();
+  const deepZoomAfter = await zoomFactor();
+  ok('高い紙の下の方での二本指は拡大する', deepZoomAfter / deepZoomBefore > 1.3, `${deepZoomBefore} → ${deepZoomAfter}`);
   ok('高い紙の下の方での二本指の中心はずれない', Math.abs(zoomCenterAfter - zoomCenterBefore) < 12,
     `${zoomCenterBefore} → ${zoomCenterAfter}`);
 
