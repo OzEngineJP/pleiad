@@ -470,23 +470,21 @@ export function createCopilotBackend({ Acp = null, command = () => cliCommand('c
     /**
      * 手動の圧縮。Copilot は /compact を発言として受け付け、圧縮の知らせ（ACP の session/update）は返さない
      * （1.0.129 実測: usage_update と本文「Compacted conversation history …」だけ）。server の afterResult は完了の合図が無いと
-     * 圧縮の失敗として知らせるので、始まりと完了（失敗なら理由）はここで emit する。
-     * runTurn は中止（aborted）・上限（limited）でも例外を投げずに戻るので、完了かどうかは turnResult の outcome で決める
+     * 圧縮の失敗として知らせるので、始まりと完了はここで emit する。
+     * runTurn は中止（aborted）・上限（limited）でも例外を投げずに戻るので、完了かどうかは turnResult の outcome で決める。
+     * 失敗はここでは emit しない（server の afterResult・driveTurn が理由つきで 1 回だけ failed を出す。二重に保存させない）
      */
     async compact(args) {
       const { emit, trigger = 'manual' } = args;
       emit({ type: 'compaction', phase: 'start', trigger });
       let outcome = null;
       const capture = event => { if (event?.type === 'turnResult') outcome = event.outcome; emit(event); };
-      try {
-        const result = await this.runTurn({ ...args, emit: capture, prompt: '/compact' });
-        if (outcome === 'ok') emit({ type: 'compaction', phase: 'complete', trigger });
-        else emit({ type: 'compaction', phase: 'failed', trigger, reason: outcome === 'aborted' ? t('turn.aborted') : t('copilot.errors.promptFailed') });
+      const result = await this.runTurn({ ...args, emit: capture, prompt: '/compact' });
+      if (outcome === 'ok') {
+        emit({ type: 'compaction', phase: 'complete', trigger });
         return result;
-      } catch (error) {
-        emit({ type: 'compaction', phase: 'failed', trigger, reason: String(error?.message ?? t('copilot.errors.promptFailed')) });
-        throw error;
       }
+      return { ...result, compactionFailureReason: outcome === 'aborted' ? t('turn.aborted') : t('copilot.errors.promptFailed') };
     },
     /**
      * 履歴に残さない 1 回きりの内部呼出し（Issue #180。core/internal-call.mjs → 題・次の発言の候補・bot の心拍・記憶の整理）。

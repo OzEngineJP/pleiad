@@ -216,15 +216,15 @@ export default async function (t) {
       compactionPhases.includes('start') && compactionPhases.indexOf('complete') > compactionPhases.indexOf('start') && !compactionPhases.includes('failed'),
       JSON.stringify(compactEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult')));
 
-    // 7b. 圧縮の回が上限で止まった（end_turn でない）ときは完了にしない
+    // 7b. 圧縮の回が上限で止まった（end_turn でない）ときは完了にしない。failed は server が結果の理由で 1 回だけ出すので、ここでは出さない
     compactStopReason = 'max_tokens';
     const limitedEvents = [];
-    await backend.compact({ sessionId: done.sessionId, cwd, emit: e => limitedEvents.push(e) });
+    const limitedResult = await backend.compact({ sessionId: done.sessionId, cwd, emit: e => limitedEvents.push(e) });
     compactStopReason = null;
-    t.ok('上限で止まった圧縮は complete にせず failed にする',
-      !limitedEvents.some(e => e.type === 'compaction' && e.phase === 'complete')
-      && limitedEvents.some(e => e.type === 'compaction' && e.phase === 'failed'),
-      JSON.stringify(limitedEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult')));
+    t.ok('上限で止まった圧縮は complete も failed も出さず、理由（compactionFailureReason）を返す',
+      !limitedEvents.some(e => e.type === 'compaction' && (e.phase === 'complete' || e.phase === 'failed'))
+      && typeof limitedResult.compactionFailureReason === 'string' && limitedResult.compactionFailureReason.length > 0,
+      JSON.stringify({ result: limitedResult, events: limitedEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult') }));
 
     // 7c. 中止された圧縮も完了にしない（runTurn は中止でも例外を投げずに戻る）
     holdPrompt = true;
@@ -234,11 +234,11 @@ export default async function (t) {
     await new Promise(resolve => { const timer = setInterval(() => { if (releasePrompt) { clearInterval(timer); resolve(); } }, 5); });
     compactAbort.abort();
     releasePrompt(); releasePrompt = null; holdPrompt = false;
-    await abortedCompact;
-    t.ok('中止された圧縮は complete にせず failed（turn.aborted）にする',
-      !abortedEvents.some(e => e.type === 'compaction' && e.phase === 'complete')
-      && abortedEvents.some(e => e.type === 'compaction' && e.phase === 'failed' && typeof e.reason === 'string' && e.reason.length > 0),
-      JSON.stringify(abortedEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult')));
+    const abortedResult = await abortedCompact;
+    t.ok('中止された圧縮は complete も failed も出さず、中止の理由を返す',
+      !abortedEvents.some(e => e.type === 'compaction' && (e.phase === 'complete' || e.phase === 'failed'))
+      && typeof abortedResult.compactionFailureReason === 'string' && abortedResult.compactionFailureReason !== limitedResult.compactionFailureReason,
+      JSON.stringify({ result: abortedResult, events: abortedEvents.filter(e => e.type === 'compaction' || e.type === 'turnResult') }));
 
     // 8. 内部呼出し: 使い捨ての COPILOT_HOME（config.json・providers.json だけを写す）・全道具を除外・終わったら消す
     const sourceHome = path.join(root, 'source-home');
