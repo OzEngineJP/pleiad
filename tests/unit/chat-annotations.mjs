@@ -145,7 +145,7 @@ function makeDelivery({ current = "chat", comments = [], ink = new Map(), inkMet
   const transport = { generation: 1, request };
   const previewComments = {
     get: scope => (scope === current ? comments : []),
-    snapshot: scope => ({ ids: new Set(comments.map(c => c.id)), ink, inkMeta }),
+    snapshot: scope => ({ comments: new Set(comments.map(c => JSON.stringify(c))), ink, inkMeta }),
     clearSent: (scope, snapshot) => cleared.push({ scope, snapshot }),
     inkEntries: scope => scope === current ? inkEntries(scope, ink, inkMeta) : [],
     ...(capture ? { capture } : {}),
@@ -451,7 +451,7 @@ export default async function (t) {
         h.annotateCalls.length === 1 && h.annotateCalls[0].scope === "chat" && h.annotateCalls[0].locale === "ja" &&
           h.annotateCalls[0].notes.length === 1 && h.annotateCalls[0].ink === inkMap, JSON.stringify(h.annotateCalls.map(a => ({ ...a, notes: a.notes.length, ink: a.ink?.size }))));
       t.ok("送ったコメントと書き込みは消し、入力欄を空にする",
-        h.cleared.length === 1 && h.cleared[0].scope === "chat" && h.cleared[0].snapshot.ids.has("p") && h.cleared[0].snapshot.ink === inkMap && h.prompt.value === "",
+        h.cleared.length === 1 && h.cleared[0].scope === "chat" && h.cleared[0].snapshot.comments.has(JSON.stringify(chatImage)) && h.cleared[0].snapshot.ink === inkMap && h.prompt.value === "",
         JSON.stringify({ cleared: h.cleared.length, prompt: h.prompt.value }));
       t.ok("消す書き込みは添付の PNG にした絵の分だけ（pictures に添付けた絵の鍵が入る）",
         h.cleared[0].snapshot.pictures instanceof Set && h.cleared[0].snapshot.pictures.size === 1 && h.cleared[0].snapshot.pictures.has(IMG_FILE),
@@ -617,6 +617,26 @@ export default async function (t) {
       ].join("\n");
       t.ok("添付を上げられなくても送れる（文だけ・添付の番号なし・例外にしない）", !threw && h.sent.length === 1 && h.sent[0].prompt === expected && h.sent[0].attachments === undefined && same(h.attachCommands(), ["attachStart"]),
         JSON.stringify({ threw, prompt: h.sent[0]?.prompt, attachments: h.sent[0]?.attachments, commands: h.attachCommands() }));
+    }
+
+    for (const at of [null, Date.now() + 60000]) {
+      const key = `chat|${MERMAID_FILE}|render`;
+      const h = makeDelivery({ ink: new Map([[key, [inkLine]]]), failAttach: true });
+      const notices = [];
+      h.ports.notify = text => notices.push(text);
+      await h.submit({ at });
+      t.ok(`${at ? "予約" : "通常"}送信で図の添付に失敗したら、書き込みを消さずに知らせる`,
+        h.cleared.length === 1 && h.cleared[0].snapshot.ink.size === 0 && notices.length === 1,
+        JSON.stringify([h.cleared.length, h.cleared[0]?.snapshot.ink.size, notices]));
+    }
+
+    {
+      const ok = `chat|${IMG_FILE}|render`, failed = `chat|${MERMAID_FILE}|render`;
+      const h = makeDelivery({ ink: new Map([[ok, [inkLine]], [failed, [inkLine]]]),
+        annotate: async args => (await picturesOf(args)).filter(pic => pic.id === IMG_FILE) });
+      await h.submit();
+      t.ok("画像の一部しか作れなかったら、添付できた画像の書き込みだけを消す",
+        same([...h.cleared[0].snapshot.ink.keys()], [ok]));
     }
 
     // ---- 既に画像の添付があるときは、その次から数える

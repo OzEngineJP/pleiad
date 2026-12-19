@@ -70,6 +70,32 @@ export function picturePlan(notes = [], ink = null, scope = '') {
   return [...pictures.values()];
 }
 
+/** 会話内の図と、開いているプレビューに画像を頼めるファイル。 */
+export function attachmentPlans({ scope, sent }, notes, entries, capture) {
+  const plans = picturePlan(notes, sent.ink, scope);
+  if (typeof capture === 'function') plans.push(...filePlans(notes, entries));
+  return plans;
+}
+
+/** 画像にする予定だった書き込みのうち、添付できなかった分を送信後の消去対象から外す。 */
+export function keepUnattachedInk({ scope, sent }, plans) {
+  if (!sent.ink?.size) return false;
+  const planned = new Map(plans.map(plan => [plan.id, plan.view]));
+  const delivered = new Map(sent.ink);
+  for (const key of sent.ink.keys()) {
+    const cut = key.lastIndexOf('|');
+    const file = key.slice(scope.length + 1, cut);
+    if (!planned.has(file)) continue;
+    const view = key.slice(cut + 1);
+    const capturedView = planned.get(file);
+    const included = capturedView ? view === capturedView : view !== 'source';
+    if (!included || !sent.pictures?.has(file)) delivered.delete(key);
+  }
+  if (delivered.size === sent.ink.size) return false;
+  sent.ink = delivered;
+  return true;
+}
+
 /** var(--tag-red) のような色を、el から見た実際の色へ（snapshot.ts と同じ） */
 function resolve(css, value) {
   const name = /^var\((--[\w-]+)\)$/.exec(value)?.[1];

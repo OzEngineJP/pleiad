@@ -185,4 +185,23 @@ export default async function (t) {
     t.ok('自分のクラウド: 検索は起こさず、文言の鍵つきで失敗する', searched?.code === 'stopped-unavailable' && searched.messageKey === 'stopped.unavailable' && stuck.plus.woke === 0 && stuck.delivered.length === 0, String(searched?.code));
     stuck.hosts.closeAll();
   }
+
+  // ---- 起動待ちの画像の取り込みを取りやめたら、起きても送らない
+  {
+    const { router, hosts, sent } = setup({ wakes: true });
+    const hostId = 'cloudzzzzzzzzzzzzzzsuqzjlw';
+    const cloud = hosts.hostConnection(hostId);
+    const wake = cloud.wake;
+    const started = Promise.withResolvers();
+    const ready = Promise.withResolvers();
+    cloud.wake = async () => { started.resolve(); await ready.promise; return wake(); };
+    const importing = fail(router.requestHost('attachImport', { hostId, name: 'a.png', importId: 'i1' }));
+    await started.promise;
+    await fail(router.requestHost('attachImportCancel', { importId: 'i1' }));
+    ready.resolve();
+    const error = await importing;
+    t.ok('起動待ちの間に取りやめた画像の取り込みは、起きても送らない',
+      error?.code === 'cancelled' && !sent.some(x => x.command === 'attachImport'), error?.code);
+    hosts.closeAll();
+  }
 }

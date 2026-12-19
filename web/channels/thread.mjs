@@ -1645,7 +1645,7 @@ export function createThread(host) {
   let currentShellRows = [];
   function syncShellRows() {
     for (const { wrap, node } of currentShellRows) wrap.replaceWith(node);
-    currentShellRows = shellRows.get(threadDraftKey(S.channelId, S.threadId)) ?? [];
+    currentShellRows = shellRows.get(threadDraftKey(S.channelId, S.threadId, host.viewHostId?.() ?? null)) ?? [];
     for (const { wrap, node } of currentShellRows) {
       wrap.append(node);
       shells.append(wrap);
@@ -1659,7 +1659,7 @@ export function createThread(host) {
     if (!node) return;
     const wrap = el('div', 'th-shell');
     currentShellRows.push({ wrap, node });
-    shellRows.set(threadDraftKey(S.channelId, S.threadId), currentShellRows);
+    shellRows.set(threadDraftKey(S.channelId, S.threadId, host.viewHostId?.() ?? null), currentShellRows);
     if (bot) wrap.append(el('p', 'th-shell-where', t('channels:thread.shellWhere', { name: bot.name })));
     wrap.append(node);
     shells.append(wrap);
@@ -2029,7 +2029,7 @@ export function createThread(host) {
     clearSendingRows();   // 前のスレッドへ送信中だった行は、入力欄が同じなのでこの画面に残ってしまう
     reset();
     syncWatch();   // 別のスレッドを開いたら、前のスレッドの枠は外れて、このスレッドの枠へ替わる
-    composer.setDraftKey(threadDraftKey(channelId, threadId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
+    composer.setDraftKey(threadDraftKey(channelId, threadId, host.viewHostId?.() ?? null));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
     composer.refresh();
     toc.close();
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', home: false });

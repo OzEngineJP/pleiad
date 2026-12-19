@@ -5,8 +5,8 @@ import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { commentMessage } from '../comment-text.mjs';
-import { annotatePictures, picturePlan } from '../chat-annotations.mjs';
-import { filePlans, inkEntries, sentInks } from '../preview-ink.mjs';
+import { annotatePictures, attachmentPlans, keepUnattachedInk } from '../chat-annotations.mjs';
+import { inkEntries, sentInks } from '../preview-ink.mjs';
 import { sendAttachment } from '../attach-upload.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
 import { hostOrOwn, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -306,9 +306,9 @@ export function createChatDelivery(ports) {
     // 作れない・送れない絵は付けず、文だけを送る（送ることは止めない）
     let sendOrdered = ordered;
     let attachedImages = null;
-    if (!pending && !retry && !compact && target && sentPreview
-        && (picturePlan(notes, sentPreview.sent?.ink ?? null, target).length > 0
-          || (typeof ports.previewComments?.capture === 'function' && filePlans(notes, sentInk).length > 0))) {
+    const plans = !pending && !retry && !compact && target && sentPreview
+      ? attachmentPlans(sentPreview, notes, sentInk, ports.previewComments?.capture) : [];
+    if (plans.length) {
       // PNG を作って送る間は、送信中と同じ見せ方にする（送るボタンは押せなくなる。欄は書けるまま）。
       // 待つ間に打った字は draftRevision が変わるので、clearSentDraft が入力欄を空にしない（残す）
       ports.submittingMessages.add(target);
@@ -323,6 +323,7 @@ export function createChatDelivery(ports) {
       } catch {
         // PNG にできなくても今の文だけで送る
       }
+      if (keepUnattachedInk(sentPreview, plans)) ports.notify(t('chat.send.inkNotAttached'));
     }
     const input = pending ? null : { text: commentMessage(text, notes, agentLang, attachedImages, inksForMessage), ordered: sendOrdered, at, agentLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
