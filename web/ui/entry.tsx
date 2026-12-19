@@ -21,7 +21,7 @@ import { mountWorkspacePlace as presentWorkspacePlace } from './composer/Workspa
 import { mountCommentTray as presentCommentTray } from './preview/CommentTray';
 import { commentsGet, commentsRemoveIds, commentsWatch } from './preview/comments';
 import { inkClearSent, inkEntries, inkMetaSnapshot, inkSnapshot, type InkMetaSnapshot, type InkSnapshot } from './preview/ink';
-import { requestShot } from './preview/shot';
+import { requestShot, type ShotAsk } from './preview/shot';
 import { mountWaitsBar } from './composer/WaitsBar';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
@@ -1139,7 +1139,7 @@ export const previewComments = {
   /** 書き込みだけでも送れるように、今の書き込みの組を返す（送る前の判定に使う） */
   inkEntries: (scope: string) => inkEntries(scope),
   /** パスのあるファイルの PNG を、開いているプレビューに頼んで作る */
-  capture: (ask: { scope: string; id: string; view: string }) => requestShot(ask.scope, ask.id, ask.view),
+  capture: (ask: ShotAsk & { scope: string; id: string }) => requestShot(ask.scope, ask.id, ask),
 };
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。
