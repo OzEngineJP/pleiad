@@ -1,4 +1,4 @@
-import { cleanupTestData } from '../lib/test-env.mjs';
+import { runStandalone } from '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -229,7 +229,6 @@ export default async function run(t) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { await run({ ok: (label, value) => { assert.ok(value, label); console.log(`ok - ${label}`); } }); }
-  finally { await cleanupTestData(); }
-}
+await runStandalone(import.meta.url, async () => {
+  await run({ ok: (label, value) => { assert.ok(value, label); console.log(`ok - ${label}`); } });
+});
