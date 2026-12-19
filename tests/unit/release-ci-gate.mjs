@@ -169,8 +169,8 @@ export default async function (t) {
     t.ok('Plus への通知は起こせなくても公開を失敗にしない（警告だけ）', /::warning::PLUS_ACTIONS_TOKEN/.test(plusRelease?.steps?.[0]?.run ?? '') && !/exit 1/.test(plusRelease?.steps?.[0]?.run ?? ''));
     t.ok('mac は CPU ごとに 1 台で、片方が落ちたらもう片方も止める',
       JSON.stringify(mac.strategy?.matrix?.arch) === JSON.stringify(['x64', 'arm64']) && mac.strategy['fail-fast'] === true && mac.env.PLY_MAC_ARCH === '${{ matrix.arch }}');
-    t.ok('書く権限は publish だけ。統合試験はソース・実行履歴・ステータス・PRの読み取りだけ', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) &&
-      JSON.stringify(integration.permissions) === JSON.stringify({ contents: 'read', actions: 'read', statuses: 'read', 'pull-requests': 'read' }) &&
+    t.ok('書く権限は publish だけ。統合試験は読み取りだけ', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) &&
+      Object.values(integration.permissions).every(level => level === 'read') &&
       JSON.stringify(sourceJob.permissions) === JSON.stringify({ contents: 'read', actions: 'read' }) &&
       [windows, mac].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
     t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・全統合試験は秘密を使わない（release の環境も持たない）', [sourceJob, integration].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');

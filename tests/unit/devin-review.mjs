@@ -11,14 +11,14 @@ function thread(body, login = bot, isResolved = false) {
   return { isResolved, comments: { nodes: [{ body, author: { login }, url: 'https://example.org/1' }] } };
 }
 
-function fixture(states, pages, headRefOid = 'head') {
-  let time = 0;
+function fixture(states, pages, headRefOid = 'head', start = 0) {
+  let time = start;
   return {
     repository: 'org/repo', number: 1, sha: 'head', run: 42,
     now: () => time,
     wait: ms => { time += ms; },
     api(path, body) {
-      if (path.endsWith('/actions/runs/42')) return { created_at };
+      if (path.endsWith('/actions/runs/42')) return { created_at, run_started_at: new Date(start).toISOString() };
       if (path.includes('/commits/head/statuses?')) return states.shift() ?? [];
       assert.equal(path, 'graphql');
       const index = Number(body.variables.cursor);
@@ -39,6 +39,12 @@ async function blocked(options, reason) {
 }
 
 export default async function (t) {
+  {
+    const start = 3_600_000;
+    const options = fixture([], [[]], 'head', start);
+    await check(options);
+    t.ok('再実行は今回の開始から5分待つ', options.now() === start + 5 * 60_000);
+  }
   {
     const ok = status('success');
     const options = fixture([[{ ...ok, creator: null }, status('pending'), ok], [ok]], [[

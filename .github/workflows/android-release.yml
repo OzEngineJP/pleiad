@@ -185,6 +185,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      statuses: read
+      pull-requests: read
     uses: ./.github/workflows/android-play.yml
     with:
       verified_sha: ${{ needs.integration.outputs.verified_sha }}

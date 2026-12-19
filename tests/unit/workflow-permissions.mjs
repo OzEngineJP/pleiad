@@ -17,22 +17,25 @@ function covers(granted, required) {
 }
 
 export default async function (t) {
-  const test = await read('test.yml');
+  const files = (await fs.readdir(directory)).filter(file => /\.ya?ml$/.test(file));
+  const workflows = new Map(await Promise.all(files.map(async file => [file, await read(file)])));
   let callers = 0;
-  for (const file of await fs.readdir(directory)) {
-    if (!/\.ya?ml$/.test(file)) continue;
-    const workflow = await read(file);
-    for (const [id, caller] of Object.entries(workflow.jobs)) {
-      if (caller.uses !== './.github/workflows/test.yml') continue;
-      callers++;
-      const granted = caller.permissions ?? workflow.permissions;
+  function visit(file, path, granted) {
+    if (path.includes(file)) throw new Error('循環する呼び出し ' + [...path, file].join(' → '));
+    const workflow = workflows.get(file);
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      const required = job.permissions ?? workflow.permissions;
       // 実行条件で飛ばすジョブも、呼び出し時の権限検査を受ける。
-      for (const [job, definition] of Object.entries(test.jobs)) {
-        const required = definition.permissions ?? test.permissions ?? {};
-        t.ok(`${file} の ${id} は test.yml の ${job} に必要な権限を渡す`,
+      if (path.length && required) {
+        t.ok([...path, file, id].join(' → ') + ' に必要な権限を渡す',
           covers(granted, required), JSON.stringify({ granted, required }));
       }
+      const child = job.uses?.match(/^\.\/\.github\/workflows\/(.+)$/)?.[1];
+      if (!child) continue;
+      if (child === 'test.yml') callers++;
+      visit(child, [...path, file], required ?? granted);
     }
   }
+  for (const file of files) visit(file, []);
   t.ok('統合試験の呼び出し元を検査した', callers > 0);
 }

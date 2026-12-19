@@ -62,7 +62,7 @@ async function unresolved(api, repository, number, sha) {
 
 export async function check({ repository, number, sha, run, api = github, now = Date.now, wait = sleep }) {
   const base = 'repos/' + repository;
-  const started = Date.parse((await api(base + '/actions/runs/' + run)).created_at);
+  const started = Date.parse((await api(base + '/actions/runs/' + run)).run_started_at);
   if (!Number.isFinite(started)) throw new Error('検査の開始時刻が不明です。');
   for (;;) {
     const status = await latestStatus(api, base, sha);
