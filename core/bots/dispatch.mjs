@@ -1614,8 +1614,15 @@ ${text}`;
     const release = host.reserveBotStart ? host.reserveBotStart() : () => {};
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
-      await inbox.mark(ids, 'delivering');
+      // 配達に入ったことは、印の書き込みを列に積むより先に登録する。起動の戻し（inbox.recover）は列で後ろに回っても、
+      // 戻しの対象を集める時点で配達中と分かるように（書き込みの後だと、戻しが delivering の項目を unknown に落とす）
       starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, changesAt: built.changesAt, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items), actor: payer, retry: retryOfItems(items) });
+      try {
+        await inbox.mark(ids, 'delivering');
+      } catch (e) {
+        starting.delete(sessionId);
+        throw e;
+      }
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける。

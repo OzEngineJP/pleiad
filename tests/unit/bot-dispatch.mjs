@@ -306,6 +306,36 @@ export default async function (t) {
         t.ok('起動競合: 同じプロセスで配達中の項目は unknown に落とさない', after?.status === 'delivering', JSON.stringify(after));
         w.d.stop();
       }
+      // 起動の戻しと配達の保存が重なる順序: 配達の書き込み（delivering）が戻し（recover）より先に列へ入っても、
+      // starting の登録が書き込みの後だと、戻しは項目を配達中と知らず unknown に落とす。
+      // 時間では作らず、配達側の await だけを止める仕掛けで順序を作る（書き込みそのものは止めない。recover との列の順序は本物のまま）。
+      {
+        const w = world('none', { modes: {} });
+        w.turns.delete('s1');
+        let turnCalls = 0;
+        w.host.runTurn = () => { turnCalls++; return new Promise(() => {}); };   // 始まらないまま待たせる
+        const realMark = w.d.inbox.mark.bind(w.d.inbox);
+        let releaseMark;
+        const markGate = new Promise((resolve) => { releaseMark = resolve; });
+        let markCalled = false;
+        w.d.inbox.mark = (ids, status, extra) => {
+          if (status !== 'delivering') return realMark(ids, status, extra);
+          markCalled = true;
+          const written = realMark(ids, status, extra);   // 書き込みは進める
+          return markGate.then(() => written);   // 配達側の await だけ止める（列は詰まらない）
+        };
+        const post = { ...w.posts[1], id: 'p_overlap', mentions: ['b_1'] };
+        w.posts.push(post);
+        const posted = w.d.onPosted(post, w.channel);
+        // 書き込み（delivering）が残ったところまで進んだら、戻しを始める
+        await until(async () => markCalled && (await w.d.inbox.list({})).find((i) => i.postId === 'p_overlap')?.status === 'delivering', { label: 'delivering の書き込み' });
+        await w.d.start();
+        releaseMark();   // 保存を再開する
+        await posted;
+        const after = (await w.d.inbox.list({})).find((i) => i.postId === 'p_overlap');
+        t.ok('起動と配達の保存が重なっても、配達に入った項目は unknown に落とさず届く', after?.status === 'delivering' && turnCalls === 1, JSON.stringify({ after, turnCalls }));
+        w.d.stop();
+      }
 
       // 人の途中送信を受けたら、そのターンの今の投稿をそこまでの本文で確定し、続きは新しい投稿に出す（節 12）。
       // 分け方の細かい場合（分けない途中送信・止める・失敗・リアクション・channelPost）は tests/unit/bot-steer-split.mjs。

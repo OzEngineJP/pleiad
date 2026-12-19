@@ -437,9 +437,14 @@ export default async function (t) {
         }));
       } catch (e) { state.inbox = `読めない: ${e.message}`; }
       try {
-        if (diag.readChannel) state.posts = (await diag.readChannel()).posts.map(post => ({
-          id: post.id, threadId: post.threadId, kind: post.author?.kind, botId: post.turn?.botId, state: post.state, text: post.text?.slice(0, 80),
-        }));
+        if (diag.readChannel) {
+          const mapPosts = (posts) => posts.map(post => ({
+            id: post.id, threadId: post.threadId, kind: post.author?.kind, botId: post.turn?.botId, state: post.state, text: post.text?.slice(0, 80),
+          }));
+          state.posts = mapPosts((await diag.readChannel()).posts);
+          // 知りたいのは返事のスレッドの中（返事が無いのか・作業中か・失敗か）なので、待っているスレッドも出す
+          if (diag.threadRoot) state.thread = mapPosts((await diag.readChannel(diag.threadRoot.id)).posts);
+        }
       } catch (e) { state.posts = `読めない: ${e.message}`; }
       try { state.serverLog = server?.tail?.(30); } catch (e) { state.serverLog = `読めない: ${e.message}`; }
       throw new Error(`The expected fixture operation did not finish\n${JSON.stringify(state)}`);
@@ -573,8 +578,11 @@ export default async function (t) {
     const channel = await hostOp('channels.create', { name: 'release-check' });
     const readChannel = threadId => hostOp('channels.read', { channelId: channel.id, ...(threadId ? { threadId } : {}) });
     Object.assign(diag, { bot, readChannel });
-    const waitForReply = root => waitFor(async () => (await readChannel(root.id)).posts.find(post =>
-      post.turn?.botId === bot.id && post.state === 'done' && post.text));
+    const waitForReply = root => {
+      diag.threadRoot = root;   // 時間切れの記録がスレッドの中を見られるように、待っている返事の場所を残す
+      return waitFor(async () => (await readChannel(root.id)).posts.find(post =>
+        post.turn?.botId === bot.id && post.state === 'done' && post.text));
+    };
     const post = await hostOp('channels.post', { channelId: channel.id, text: '@Owl Channel request' });
     const reply = await waitForReply(post);
     t.ok('Pleiad Agent のボットが呼びかけを受け取り、スレッドに返信する',
