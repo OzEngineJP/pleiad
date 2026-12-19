@@ -23,7 +23,8 @@ export default async function (t) {
     let offset = 0;
     const prMerged = new Set();
     const busyDirs = new Set();
-    const wts = make({ graceMs: 0, now: () => Date.now() + offset, prLookupsPerSweep: 10,
+    const io = { ...fs };
+    const wts = make({ io, graceMs: 0, now: () => Date.now() + offset, prLookupsPerSweep: 10,
       users: async (entry) => ({ busy: busyDirs.has(slash(entry.path).toLowerCase()) ? ['shell'] : [], attached: [] }),
       prLookup: async ({ tip }) => (prMerged.has(tip) ? { merged: true, number: 7 } : { merged: false }) });
     // 台帳に 1 つ載せて、Pleiad が知っているリポジトリにする（台帳のものは、この片付けの対象外）
@@ -126,5 +127,17 @@ export default async function (t) {
     t.ok('only・root を渡した片付けでは台帳の外を見ない', await exists(viaSweep));
     await wts.sweep();
     t.ok('全部の片付け（sweep）が台帳の外も片付ける', await gone(viaSweep), String(await exists(viaSweep)));
+
+    const unreadable = add(`${place}/unreadable`, '--detach');
+    await fs.appendFile(`${realRepo}/.git/info/exclude`, '\ndata/\n');
+    await fs.mkdir(`${unreadable}/data`);
+    await fs.writeFile(`${unreadable}/data/note.md`, 'memo');
+    io.readdir = async (dir, options) => {
+      if (slash(dir) === `${unreadable}/data`) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return fs.readdir(dir, options);
+    };
+    out = await sweep();
+    t.ok('台帳外でも一覧が読めなければ退避と削除を見送る',
+      by(unreadable)?.why === 'unknown' && await exists(`${unreadable}/data/note.md`), JSON.stringify(by(unreadable)));
   });
 }
