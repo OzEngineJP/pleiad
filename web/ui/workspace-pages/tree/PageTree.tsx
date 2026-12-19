@@ -9,7 +9,7 @@ import { Icon } from '../Icon';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { moveTarget, pageName, type Page, type Place, type TrashEntry } from '../model';
 import { copyPageLink } from '../page-link';
-import { purgeFailureText, type Notice } from '../delete-page';
+import { purgeConfirmation, purgeFailureText, type Notice } from '../delete-page';
 import { retryable, type PagesStore } from '../pages-store';
 import { withPlace } from '../workspace-client';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
@@ -398,7 +398,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
         {trash === null ? <p className="wp-trash-note">{t('workspacePages.actions.loading')}</p> : <>
           {trash.map(entry => purging?.deletionId === entry.deletionId
             ? <div className="wp-confirm" key={entry.deletionId} role="group" aria-label={t('workspacePages.trash.purgeNamed', { page: pageName(entry) })}>
-              <p>{t('workspacePages.trash.confirmPurge', { page: pageName(entry) })}</p>
+              <p>{purgeConfirmation(entry)}</p>
               <div>
                 <Button type="button" autoFocus onClick={() => setPurging(null)}>{t('workspacePages.trash.cancelPurge')}</Button>
                 <Button type="button" className="danger" onClick={() => purgeTrash(entry)}>{t('workspacePages.actions.deletePermanently')}</Button>

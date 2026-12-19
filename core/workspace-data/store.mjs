@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { restoreColumnSettings } from './column-settings.mjs';
 import { transaction } from '../db.mjs';
 import { openData } from '../data-schema.mjs';
 import { workspaceAttachmentsDir } from '../paths.cjs';
 import {
-  addChildPageBlock, applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock, removeChildPageBlocks,
+  addChildPageBlock, applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock, removeChildPageBlocks, staleChildCleanup,
   makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument, withPath,
 } from './document.mjs';
 import { convertCell, field, mergeViewSettings, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
@@ -494,6 +495,19 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       const other = draftOf(property.databaseId);
       requireValue(other, 'Unknown relation target');
       if (other.properties.some(p => p.id === property.pairedPropertyId)) continue;
+      ensurePropertyTrash();
+      const trash = query('SELECT property FROM workspace_property_trash WHERE database_id = ? AND property_id = ?').get(id, property.id);
+      const pair = trash && decode(trash.property).removedPair;
+      if (pair && pair.property.id === property.pairedPropertyId && pair.databaseId === property.databaseId) {
+        conflict(!other.properties.some(p => p.name === pair.property.name), 'Paired column name already used');
+        other.properties.splice(pair.index, 0, pair.property);
+        other.views = other.views.map(view => {
+          const before = pair.views.find(item => item.id === view.id);
+          return before ? { ...view, settings: restoreColumnSettings(view.settings, before.settings, pair.property.id) } : view;
+        });
+        pairing.added.push({ databaseId: id, propertyId: property.id, targetDatabaseId: property.databaseId, targetPropertyId: property.pairedPropertyId });
+        continue;
+      }
       const { pairedName } = input.find(p => p.id === property.id);
       requireValue(pairedName === undefined || (isText(pairedName) && pairedName.trim()), 'Invalid paired relation name');
       const base = pairedName?.trim() || page(id).title.trim() || 'Related';
@@ -590,7 +604,13 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const removedProperties = current.properties.filter(property => !draft.properties.some(item => item.id === property.id));
     if (removedProperties.length) {
       const insert = query('INSERT OR REPLACE INTO workspace_property_trash (database_id, property_id, deleted_at, property) VALUES (?, ?, ?, ?)');
-      for (const property of removedProperties) insert.run(id, property.id, timestamp(), encode(property));
+      for (const property of removedProperties) {
+        const removed = pairing.removed.find(item => item.databaseId === property.databaseId && item.propertyId === property.pairedPropertyId);
+        const other = removed && needDatabase(removed.databaseId);
+        const index = other?.properties.findIndex(p => p.id === removed.propertyId);
+        const saved = other ? { ...property, removedPair: { databaseId: other.id, index, property: other.properties[index], views: other.views } } : property;
+        insert.run(id, property.id, timestamp(), encode(saved));
+      }
     }
     for (const property of draft.properties) query('DELETE FROM workspace_property_trash WHERE database_id = ? AND property_id = ?').run(id, property.id);
     const kept = new Set(draft.views.map(view => view.id));
@@ -766,6 +786,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
         conflict(ifRevision === entry.revision, 'Page changed');
         const results = [];
         doc.transact(() => {
+          const cleanup = edits.length ? staleChildCleanup(doc, () => children(id)) : undefined;
           for (const [index, edit] of edits.entries()) {
             requireValue(isObject(edit), `edits[${index}]: Invalid block edit`);
             const affected = edit.type === 'move' ? commentsFor(id).flatMap(comment => {
@@ -781,6 +802,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
               query('UPDATE workspace_comments SET data = ? WHERE id = ?').run(encode(comment), comment.id);
             }
           }
+          cleanup?.();
         });
         return { page: persistDocument(doc, entry), results };
       }));

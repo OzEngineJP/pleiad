@@ -58,7 +58,7 @@ async function workspaceSwitchTests(t) {
   let last = createLastConversations({ file: lastFile });
   // 切り替えの後にホストが受け取る知らせ（画面の一覧の取り直しの合図）
   const switches = [];
-  const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }), lastConversation: id => last.get(id),
+  const relay = () => createPlusWorkspacePages({ session, dataDir: root, selection: createWorkspaceSelection({ file }), lastConversation: id => last.get(id),
     onSwitch: switched => switches.push(switched) });
   const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
   try {
@@ -198,6 +198,15 @@ async function workspaceSwitchTests(t) {
     const afterBoth = await pages.run('getPage', { id: orgPage.id });
     t.ok('Plus: 同じ requestId で作り直しても子ページのブロックは 1 つのまま、blockAt を渡すとその位置に入る',
       afterBoth.blocks.filter(block => block.attrs?.pageId === child.id).length === 1 && afterBoth.blocks[0].attrs.pageId === topChild.id);
+    const trashed = await pages.run('deletePage', { id: topChild.id, ifRevision: (await pages.run('getPage', { id: topChild.id })).revision });
+    pages = relay();
+    failing.add('/v1/workspace-page-sync/authorize');
+    t.ok('親の同期失敗を成功扱いにしない', !!await code(pages.run('restorePage', { deletionId: trashed.deletionId })));
+    failing.delete('/v1/workspace-page-sync/authorize');
+    pages = relay();
+    await pages.run('restorePage', { deletionId: trashed.deletionId });
+    t.ok('中継の再起動後でも親の同じ位置に同じブロックが戻る',
+      (await pages.run('getPage', { id: orgPage.id })).blocks[0]?.attrs.blockId === afterBoth.blocks[0].attrs.blockId);
     const readBack = await invoke('get', { workspaceId: acme.tenantId, action: { operation: 'getPage', id: child.id } });
     t.ok('Plus: getPage にも画面で開くリンクが付く',
       readBack.result?.link === '?workspace=' + encodeURIComponent(acme.tenantId) + '#pleiad/pages/' + child.id);

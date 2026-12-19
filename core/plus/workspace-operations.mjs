@@ -355,9 +355,9 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
    * 子ページは、ツリーの 1 行であり、親の本文のブロックでもある。Plus のサーバーは本文に触れないので、動かす・消す・戻すときに、
    * 親の本文のブロックをここで合わせる（手元のストアは、自分の中で同じことをする）。
    * `when` が false の本文には触らない（同期もしない）。読めない・書けない親は飛ばす（ページの操作そのものは成功させる。
-   * ずれたブロックは、画面が見せず、次の保存で外す）。返すのは `change` の答え（飛ばしたら undefined）
+   * 復元だけは再試行できるよう、同期の失敗を返す）。返すのは `change` の答え（飛ばしたら undefined）
    */
-  async function editBody(parentId, { when, change }, { options, send }) {
+  async function editBody(parentId, { when, change, required = false }, { options, send }) {
     if (!parentId) return undefined;
     try {
       const meta = await send('getPage', { id: parentId });
@@ -372,12 +372,18 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
         await sync.sync();
         return result ?? true;
       } finally { close(); }
-    } catch { return undefined; }
+    } catch (error) {
+      if (required) throw error;
+      return undefined;
+    }
   }
   const dropChild = pageId => ({ when: doc => hasChildPageBlock(doc, pageId), change: doc => removeChildPageBlocks(doc, pageId) });
   const placeChild = (pageId, where) => ({ when: doc => !hasChildPageBlock(doc, pageId), change: doc => addChildPageBlock(doc, pageId, where) });
-  // 消したページのブロックの元の場所（deletionId から）。元に戻すときに同じ所へ置き直す。覚えていなければ末尾
-  const dropped = new Map();
+  const dropped = app.deletedLinks ?? new Map();
+  const linkKey = async deletionId => {
+    const { scope } = await app.loadScope();
+    return JSON.stringify([scope.tenantId, scope.workspaceId, deletionId]);
+  };
   // 本文のブロックで見せるのは、ふつうのページだけ（行・データベース・ページの中のデータベースは見せない）
   const shownAsBlock = page => page.kind === 'page' && !page.inline;
 
@@ -404,27 +410,32 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   async function deletePage({ id, ifRevision, requestId }, context) {
     const page = await context.pageOf(id).catch(() => undefined);
     const result = await context.send('deletePage', { id, ifRevision, ...(requestId && { requestId }) });
-    if (page?.parentId && page.kind !== 'row') {
-      const block = await editBody(page.parentId, dropChild(id), context);
-      if (block && result?.deletionId) {
-        dropped.set(result.deletionId, { pageId: id, parentId: page.parentId, ...block });
-        if (dropped.size > 200) dropped.delete(dropped.keys().next().value);
-      }
+    if (page?.parentId && page.kind !== 'row' && result?.deletionId) {
+      const key = await linkKey(result.deletionId);
+      await editBody(page.parentId, {
+        when: doc => hasChildPageBlock(doc, id),
+        change(doc) {
+          const block = removeChildPageBlocks(doc, id);
+          // Save before sending the removal. A failed write leaves the parent's copy intact.
+          dropped.set(key, { pageId: id, parentId: page.parentId, pageIds: result.pageIds, ...block });
+        },
+      }, context);
     }
     return result;
   }
 
   async function restorePage({ deletionId }, context) {
-    const result = await context.send('restorePage', { deletionId });
-    const link = dropped.get(deletionId);
-    if (link) {
-      dropped.delete(deletionId);
-      // 元の親が消えていて最上位に戻ったときは、置く先が無い
-      const restored = await context.pageOf(link.pageId).catch(() => undefined);
-      if (restored && (restored.parentId ?? null) === link.parentId) {
-        await editBody(link.parentId, placeChild(link.pageId, { at: link.index, blockId: link.blockId }), context);
-      }
+    const key = await linkKey(deletionId);
+    const link = dropped.get(key);
+    if (!link) return context.send('restorePage', { deletionId });
+    // The server consumes the deletion on restore. After an interrupted sync, only the parent is left to repair.
+    const existing = await context.pageOf(link.pageId).catch(() => undefined);
+    const result = existing ? { restored: true, pageIds: link.pageIds, page: existing } : await context.send('restorePage', { deletionId });
+    const restored = result.page ?? await context.pageOf(link.pageId);
+    if (restored.parentId === link.parentId) {
+      await editBody(link.parentId, { ...placeChild(link.pageId, { at: link.index, blockId: link.blockId }), required: true }, context);
     }
+    dropped.delete(key);
     return result;
   }
 
@@ -589,7 +600,12 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     // requestId があれば、同じ要求の再送を Plus が 1 回の削除として扱う（ページの移動が、途中で止まった削除をやり直すのに使う）
     deletePage: bound(deletePage),
     restorePage: bound(restorePage),
-    purgeTrash: bound(({ deletionId }, { send }) => send('purgeTrash', { deletionId })),
+    purgeTrash: bound(async ({ deletionId }, { send }) => {
+      const key = await linkKey(deletionId);
+      const result = await send('purgeTrash', { deletionId });
+      dropped.delete(key);
+      return result;
+    }),
     resolveComment: bound((input, { send }) => send('resolveComment', input)),
     // 読む（書く操作と同じ組み立ての中で、コメントの本文の位置・自分の名前を直す／データベースの候補を絞る）
     listComments: bound(listComments), listDatabases: bound(listDatabases),

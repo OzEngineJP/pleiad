@@ -13,7 +13,7 @@ import { validDisplayName } from '../../web/plus-profile.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
-import { conversationWorkspaceOfTenant, createWorkspaceSelection } from './workspace-selection.mjs';
+import { conversationWorkspaceOfTenant, createWorkspaceSelection, deletedPageLinks } from './workspace-selection.mjs';
 import { ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
   isPropertyConflict, isPageHasChildren, PAGE_HAS_CHILDREN, pagesCapabilities, passthrough, codeForStatus, sharingReason, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
@@ -55,6 +55,7 @@ export function relayErrorOf(error) {
 
 /**
  * @param {object} o
+ * @param {string} [o.dataDir]
  * @param {{ status: Function, client: { request: Function } }} o.session core/plus/session.mjs の createPlusSession の結果
  * @param {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined, kind?: string) => void,
  *   learn?: (uid: string, tenantId: string, kind: string) => void }} [o.selection]
@@ -67,7 +68,7 @@ export function relayErrorOf(error) {
  * @param {(operation: string, input: unknown) => unknown} [o.onWrite]
  *   run の操作を Plus へ送る前に呼ぶ（ホストが、入力に出てくるノートテイカーの声の特徴の ref を pin する）。投げたら送らない
  */
-export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch, onWrite }) {
+export function createPlusWorkspacePages({ session, dataDir, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch, onWrite }) {
   const lastOf = tenant => {
     const id = lastConversation?.(conversationWorkspaceOfTenant(tenant));
     return id ? { lastSessionId: id } : {};
@@ -199,6 +200,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   const post = (path, body, signal) => request('POST', path, { body, signal });
   // ブラウザー版の読み手・書き手が呼ぶ口（web/transport.mjs の createPlusBrowserTransport と同じ名前・同じ形）
   const app = {
+    deletedLinks: deletedPageLinks(dataDir),
     loadScope: async () => ({ scope: await loadScope() }),
     async workspaceRequest(operation, input, { signal } = {}) {
       const scope = await loadScope();

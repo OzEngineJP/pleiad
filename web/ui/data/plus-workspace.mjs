@@ -156,6 +156,16 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
 
   const writes = writable ? createPlusWorkspaceOperations({
     app: {
+      deletedLinks: typeof window === 'undefined' ? new Map() : {
+        get(key) {
+          try { return JSON.parse(localStorage.getItem('pleiad-deleted-link:' + key) ?? 'null'); }
+          catch { return null; }
+        },
+        set: (key, link) => localStorage.setItem('pleiad-deleted-link:' + key, JSON.stringify(link)),
+        delete(key) {
+          try { localStorage.removeItem('pleiad-deleted-link:' + key); } catch { /* storage unavailable */ }
+        },
+      },
       loadScope: () => app.loadScope(),
       workspaceRequest: (operation, input, options) => app.workspaceRequest(operation, input, options),
       syncRequest: (operation, body, options) => app.syncRequest(operation, body, options),

@@ -1,3 +1,4 @@
+import { restoreColumnSettings } from '../../../../core/workspace-data/column-settings.mjs';
 import { t } from '../../../i18n.mjs';
 import {
   useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
@@ -57,7 +58,7 @@ export type DatabasePageProps = SharedProps & Location & DatabasePageOptions & {
 };
 type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' }
-  | { kind: 'property'; property?: Property }
+  | { kind: 'property'; property?: Property; initialKind?: Property['kind'] }
   | { kind: 'cell'; row: ViewRow; property: Property }
   | { kind: 'deleteView'; view: View }
 );
@@ -345,6 +346,8 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     if (!view) return;
     await saveView({ ...view, settings: { ...view.settings, sorts: [{ propertyId: property.id, direction }] } });
   }
+  const latestRestore = useRef(restoreColumn);
+  useEffect(() => { latestRestore.current = restoreColumn; });
   async function restoreColumn() {
     const deleted = deletedColumn.current;
     if (!deleted) return;
@@ -355,7 +358,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     const byId = new Map(deleted.views.map(item => [item.id, item]));
     const views = database.views.map(item => {
       const before = byId.get(item.id);
-      return before ? { ...item, settings: { ...item.settings, ...before.settings, columns: before.settings.columns, columnWidths: before.settings.columnWidths } } : item;
+      return before ? { ...item, settings: restoreColumnSettings(item.settings, before.settings, deleted.property.id) } : item;
     });
     try { await saveDefinition(properties, views); }
     catch (error) { setFailure(errorMessage(error)); }
@@ -366,7 +369,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
       await saveDefinition(database.properties.filter(item => item.id !== property.id), database.views.map(item => withoutColumn(item, property.id)));
       deletedColumn.current = snapshot;
       notify?.(t('workspacePages.properties.columnDeleted', { property: property.name }), {
-        label: t('workspacePages.pages.restore'), onClick: () => void restoreColumn(),
+        label: t('workspacePages.pages.restore'), onClick: () => void latestRestore.current(),
       });
       if (!notify) setNotice(t('workspacePages.properties.columnDeleted', { property: property.name }));
     } catch (error) { setFailure(errorMessage(error)); }
@@ -462,7 +465,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
       selectView(next.id, true);
       open.anchor.focus({ preventScroll: true });
     }} />;
-    if (open.kind === 'property') return <PropertyEditor client={client} database={database} property={open.property}
+    if (open.kind === 'property') return <PropertyEditor client={client} database={database} property={open.property} initialKind={open.initialKind}
       onSave={saveProperty} />;
     if (open.kind === 'cell') {
       const target = rowData?.id === open.row.id ? rowData : data?.rows.find(item => item.id === open.row.id) ?? open.row;
@@ -671,7 +674,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
             {data ? <ViewLayout key={data.view.id} onOrder={reportOrder} data={data} selected={rowId} readOnly={client.readOnly} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={(...input) => void addRow(...input)}
-              openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
+              openProperty={(property, anchor, initialKind) => setEditor({ kind: 'property', property, anchor, initialKind })}
               updateRow={async (target, patch) => {
                 setFailure('');
                 try { await updateRow(target, patch); setNotice(t('workspacePages.database.rowMoved')); }
@@ -690,8 +693,6 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
                 filter: anchor => setEditor({ kind: 'filters', anchor: anchor as HTMLButtonElement }),
                 add: kind => addColumn(kind).catch(error => { setFailure(errorMessage(error)); return undefined; }),
                 rename: (property, name) => void saveProperty({ ...property, name }).catch(error => setFailure(errorMessage(error))),
-                retype: (property, kind) => void saveProperty({ ...property, kind, ...(kind === 'select' || kind === 'multi_select' ? { options: 'options' in property ? property.options : [] } : {}) } as Property)
-                  .catch(error => setFailure(errorMessage(error))),
               }}
               client={client} saveOptions={saveOptions} reportError={setFailure}
               resizeColumn={(propertyId, width) => {
