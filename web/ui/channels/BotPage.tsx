@@ -180,7 +180,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     connDone: new Set<string>(),
     seq: 0,
     routingSerial: 0,
-    routingBase: { version: '' },
+    routingBase: { version: '', settings: null as Loose | null },
     activitySeq: 0,
     chain: Promise.resolve(),
     refetchTimer: null as ReturnType<typeof setTimeout> | null,
@@ -300,15 +300,23 @@ function BotPageInner({ host, mountPoints, bind }: {
     return (await vocabOf(backend, '', botCwd(stateRef.current.bot), account, '', { refresh })).models;
   }, [vocabOf]);
 
-  const refreshRouting = useCallback(async () => {
+  const refreshRouting = useCallback(async (afterUpdate = false) => {
     const S = stateRef.current;
     const id = S.id;
-    const serial = ++S.routingSerial;
+    const base = S.routingBase;
+    const editing = afterUpdate && S.routingData && S.routingData.settings !== base.settings;
+    const serial = editing ? S.routingSerial : ++S.routingSerial;
     if (!id || S.draft || S.gone || S.bot?.plain) return;
     try {
       const latest = await host.invoke('bots.routing', { botId: id });
-      if (serial !== S.routingSerial || id !== S.id) return;
-      S.routingBase = { version: latest.version };
+      if (id !== S.id || base !== S.routingBase) return;
+      // 名前などの保存で版だけ進んだら、待っているモデル編集の内容を残して版を引き継ぐ。
+      if (afterUpdate && JSON.stringify(base.settings) === JSON.stringify(latest.settings)) {
+        base.version = latest.version;
+        if (editing) return;
+      }
+      if (serial !== S.routingSerial) return;
+      S.routingBase = { version: latest.version, settings: latest.settings };
       S.routingData = latest;
       setRoutingData(latest);
       setRoutingStatus('');
@@ -344,7 +352,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         const updated = await host.invoke('bots.update', { botId: id, ...patch });
         if (S.id !== id) return;
         applyBot(updated);
-        await refreshRouting();
+        await refreshRouting(true);
       } catch (e) {
         if (S.id === id) {
           setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
@@ -391,7 +399,10 @@ function BotPageInner({ host, mountPoints, bind }: {
         const { version } = base;
         const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
         const { routingVersion, ...updatedBot } = result;
-        if (routingVersion) base.version = routingVersion;
+        if (routingVersion) {
+          base.version = routingVersion;
+          base.settings = next;
+        }
         if (S.id === id) applyBot(updatedBot);
       } catch (e) {
         if ((e as Loose)?.code === 'STALE_SETTINGS') {

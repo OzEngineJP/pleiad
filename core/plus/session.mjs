@@ -75,6 +75,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   appVersion = '0.0.0', log = console.error } = {}) {
   const wait = ms => new Promise(r => { const id = timers.setTimeout(r, ms); id?.unref?.(); });
 
+  let generation = 0;
   let stored = null;            // { refreshToken, uid, email, tokenProjectId, apiKey, savedAt }
   let idToken = null, idTokenExpiresAt = 0;
   let account = null;           // 最後に読めた account
@@ -140,6 +141,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
 
   /** 保管とメモリを消す（relogin・更新の拒否・ログアウト）。知らせは signedOut */
   async function clearSession(err) {
+    generation++;
     stored = null; idToken = null; idTokenExpiresAt = 0; account = null; accountReadAt = 0;
     stopAccountPoll();
     if (err) error = err;
@@ -149,16 +151,19 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
 
   /** 保管が読めない（SECRET_LOCKED・SECRET_FILE_BROKEN）。消さずに locked */
   function lockSession() {
+    generation++;
     stored = null; idToken = null; idTokenExpiresAt = 0; account = null; accountReadAt = 0;
     error = { code: 'locked' };
   }
 
   function checkSession(expected) {
-    if (stored !== expected) throw new PlusError({ status: 401, code: 'unauthenticated', message: t('plus.signedOut') });
+    if (generation !== expected) throw new PlusError({ status: 401, code: 'unauthenticated', message: t('plus.signedOut') });
   }
 
-  async function saveStored(value) {
+  async function saveStored(session, value) {
+    checkSession(session);
     await secrets.set(STORE_KEY, value);
+    checkSession(session);
     stored = value;
   }
 
@@ -208,10 +213,8 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     if (typeof body?.id_token !== 'string' || !body.id_token) throw new PlusError({ code: 'network', message: 'bad refresh response' });
     // refresh_token が替わったら保管し直す
     if (typeof body.refresh_token === 'string' && body.refresh_token !== stored.refreshToken) {
-      const next = { ...session, refreshToken: body.refresh_token, savedAt: new Date(now()).toISOString() };
-      await secrets.set(STORE_KEY, next);
+      await saveStored(session, { ...stored, refreshToken: body.refresh_token, savedAt: new Date(now()).toISOString() });
       checkSession(session);
-      stored = next;
     }
     idToken = body.id_token;
     idTokenExpiresAt = now() + (Number(body.expires_in) || 3600) * 1000;
@@ -220,7 +223,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   }
 
   async function doRefresh() {
-    const session = stored;
+    const session = generation;
     let last = null;
     for (let attempt = 0; attempt < refreshRetries; attempt++) {
       try { return await refreshOnce(session); }
@@ -288,6 +291,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   }
 
   async function finishLogin(f, code, res) {
+    const session = generation;
     // 5. コードをトークンに替える
     let body = null;
     try {
@@ -310,16 +314,18 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       return;
     }
     try {
-      await saveStored({
+      await saveStored(session, {
         refreshToken: body.refreshToken, uid: body.uid ?? null, email: body.email ?? null,
         tokenProjectId: body.tokenProjectId ?? null, apiKey: body.apiKey ?? null, savedAt: new Date(now()).toISOString(),
       });
+      checkSession(session);
     } catch (e) {
       if (flow !== f) return;
       error = { code: 'save_failed' };
       page(res, 500, oauthErrorHtml(t('plus.saveFailed')));
       return failLogin('could not save login', e);
     }
+    generation++;
     idToken = body.idToken;
     idTokenExpiresAt = Number(body.expiresAt) || now() + 3600_000;
     page(res, 200, oauthSuccessHtml(t('plus.signedIn')));
@@ -456,6 +462,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
      * パスワードによる認証。資格情報はログにも誤りの文にも出さない。
      */
     async loginWithPassword({ email, password } = {}) {
+      const session = generation;
       if (!email || !password) throw new PlusError({ code: 'bad_request', message: 'email and password are required' });
       const cfg = await loadConfig({ fresh: true });
       const apiKey = cfg?.token?.apiKey;
@@ -481,10 +488,12 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       if (typeof body?.idToken !== 'string' || typeof body?.refreshToken !== 'string') {
         throw new PlusError({ code: 'network', message: 'bad sign-in response' });
       }
-      await saveStored({
+      await saveStored(session, {
         refreshToken: body.refreshToken, uid: body.localId ?? null, email: body.email ?? email,
         tokenProjectId: cfg.token.projectId || null, apiKey, savedAt: new Date(now()).toISOString(),
       });
+      checkSession(session);
+      generation++;
       idToken = body.idToken;
       idTokenExpiresAt = now() + (Number(body.expiresIn) || 3600) * 1000;
       error = null;
