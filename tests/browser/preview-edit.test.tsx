@@ -126,7 +126,8 @@ test('a one-finger touch on a text document pans it with the select tool, while 
   const touched = pan();
   expect(touched[0]).toBeLessThan(before[0] - 30);
   expect(touched[1]).toBeLessThan(before[1] - 30);
-  // PC のマウスは、選択の道具では中身の文字を選ぶ操作のまま（ドラッグで移動しない）
+  // PC のマウスは、選択の道具では中身の文字を選ぶ操作のまま（ドラッグで移動しない）。
+  // jsdom はドラッグから document の選択を作らないので、選べることそのものは tests/browser/html-paper.mjs の実ブラウザーで確かめる
   const reset = pan();
   fireEvent.pointerDown(doc, { button:0, pointerId:32, pointerType:'mouse', clientX:400, clientY:300 });
   fireEvent.pointerMove(stage, { button:0, pointerId:32, pointerType:'mouse', clientX:340, clientY:220 });

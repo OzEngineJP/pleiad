@@ -65,7 +65,10 @@ test('a wheel the page cannot use goes to the stage as a wheel on the frame, wit
   document.querySelector('.stage-like')!.addEventListener('wheel', event => seen.push(event as WheelEvent));
   await post(frame, { type:'pleiad-preview-wheel', dx:0, dy:120, mode:0, x:10, y:20, ctrl:false, shift:false });
   await post(frame, { type:'pleiad-preview-wheel', dx:'x', dy:1e9, mode:7, x:NaN, y:0, ctrl:true, shift:'yes' });
-  expect(seen.map(event => [event.deltaY, event.deltaMode, event.ctrlKey, event.shiftKey])).toEqual([[120, 0, false, false], [10_000, 0, true, false]]);
+  await post(frame, { type:'pleiad-preview-wheel', dx:0, dy:120, mode:0, x:10, y:20_000, ctrl:true, shift:false });
+  expect(seen.map(event => [event.deltaY, event.deltaMode, event.ctrlKey, event.shiftKey])).toEqual([[120, 0, false, false], [10_000, 0, true, false], [120, 0, true, false]]);
+  // 座標はホイールの量の上限（10,000）で切らない。高い紙の下の方でも拡大の中心に使う
+  expect(seen[2].clientY).toBe(20_000);
 });
 
 test('a touch the page cannot use goes to the stage as a touch pointer on the frame', async () => {
@@ -84,10 +87,10 @@ test('a touch the page cannot use goes to the stage as a touch pointer on the fr
   document.querySelector('.stage-like')!.addEventListener('pointerdown', event => seen.push(event as PointerEvent));
   document.querySelector('.stage-like')!.addEventListener('pointermove', event => seen.push(event as PointerEvent));
   await post(frame, { type:'pleiad-preview-touch', kind:'down', id:100001, x:10, y:20, primary:true });
-  await post(frame, { type:'pleiad-preview-touch', kind:'move', id:100001, x:12, y:8, primary:true });
+  await post(frame, { type:'pleiad-preview-touch', kind:'move', id:100001, x:12, y:20_000, primary:true });
   await post(frame, { type:'pleiad-preview-touch', kind:'strange', id:100001, x:0, y:0 });
   expect(seen.map(event => [event.type, event.pointerId, event.pointerType, event.clientX, event.clientY, event.buttons]))
-    .toEqual([['pointerdown', 100001, 'touch', 10, 20, 1], ['pointermove', 100001, 'touch', 12, 8, 1]]);
+    .toEqual([['pointerdown', 100001, 'touch', 10, 20, 1], ['pointermove', 100001, 'touch', 12, 20_000, 1]]);
   expect(seen[0].isPrimary).toBe(true);
 });
 

@@ -12,8 +12,10 @@ import { useEffect, type RefObject } from 'react';
 const PAPER_MAX = 200_000;
 /** 伸ばした高さで測り直して、また違う高さを言うのがこの回数続いたら、窓に合わせて伸びる作りとみなす */
 const RUNAWAY = 3;
-/** 流し直すホイールの量と座標の上限（px） */
+/** 流し直すホイールの量の上限（px） */
 const WHEEL_MAX = 10_000;
+/** 橋から来る座標の上限（px。紙の上限まで届くようにする。量ではなく位置なので WHEEL_MAX で切らない） */
+const COORD_MAX = PAPER_MAX;
 /** 橋から来る指の番号の上限（余計な物を作らないよう整数に収める） */
 const TOUCH_ID_MAX = 2_000_000_000;
 
@@ -33,15 +35,17 @@ export function paperStep(state: PaperState, report: { height: number; view: num
   return { state:{ applied:height, chain, screen:false }, height };
 }
 
-const bounded = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(-WHEEL_MAX, Math.min(WHEEL_MAX, value)) : 0;
+const bounded = (value: unknown, max: number) => typeof value === 'number' && Number.isFinite(value) ? Math.max(-max, Math.min(max, value)) : 0;
+const wheelAmount = (value: unknown) => bounded(value, WHEEL_MAX);
+const coordinate = (value: unknown) => bounded(value, COORD_MAX);
 
 /** 橋が知らせたホイールを、枠の要素から面へ流し直す（面のホイールの処理がそのまま移動・拡大にする） */
 function wheelInto(node: HTMLIFrameElement, data: Record<string, unknown>) {
   const rect = node.getBoundingClientRect();
   const scale = node.offsetWidth ? rect.width / node.offsetWidth : 1;
   node.dispatchEvent(new WheelEvent('wheel', { bubbles:true, cancelable:true,
-    deltaX:bounded(data.dx), deltaY:bounded(data.dy), deltaMode:data.mode === 1 || data.mode === 2 ? data.mode : 0,
-    clientX:rect.left + bounded(data.x) * scale, clientY:rect.top + bounded(data.y) * scale,
+    deltaX:wheelAmount(data.dx), deltaY:wheelAmount(data.dy), deltaMode:data.mode === 1 || data.mode === 2 ? data.mode : 0,
+    clientX:rect.left + coordinate(data.x) * scale, clientY:rect.top + coordinate(data.y) * scale,
     ctrlKey:data.ctrl === true, shiftKey:data.shift === true }));
 }
 
@@ -54,7 +58,7 @@ function touchInto(node: HTMLIFrameElement, data: Record<string, unknown>) {
   const raw = typeof data.id === 'number' && Number.isFinite(data.id) ? Math.trunc(data.id) : 2;
   node.dispatchEvent(new PointerEvent(type, { bubbles:true, cancelable:true, pointerType:'touch', isPrimary:data.primary === true,
     pointerId:Math.max(2, Math.min(TOUCH_ID_MAX, raw)), button:0, buttons:type === 'pointerup' || type === 'pointercancel' ? 0 : 1,
-    clientX:rect.left + bounded(data.x) * scale, clientY:rect.top + bounded(data.y) * scale }));
+    clientX:rect.left + coordinate(data.x) * scale, clientY:rect.top + coordinate(data.y) * scale }));
 }
 
 /**
