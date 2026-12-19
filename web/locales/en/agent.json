@@ -178,6 +178,8 @@
       "failed": "The operation failed: {{message}}",
       "unsupported": "Computer use is not available in this environment.",
       "invalid": "The arguments are not valid.",
+      "foreground_unknown": "Input stopped because the foreground app could not be identified. Select the intended app before retrying.",
+      "foreground_changed": "The foreground app changed from {{from}} to {{app}}. Input stopped. Check the screen and select the intended app before retrying.",
       "point_changed": "Nothing was sent because the target window changed just before the press.",
       "missed": "The input was sent, but the cursor is at {{actual}}, not {{target}}. The input result has not been confirmed.",
       "waiting": "Another conversation is operating the computer and this is still waiting. Call the same tool again."
