@@ -3071,6 +3071,7 @@
       "switchFailed": "Couldn't switch: {{error}}"
     },
     "send": {
+      "inkNotAttached": "Some annotations could not be attached as images and were kept in the draft.",
       "unknownPrevious": "The previous message isn't settled yet. Use Resend or Cancel under it.",
       "failed": "Couldn't confirm the send. Your text is kept: {{error}}"
     }
@@ -6404,7 +6405,7 @@
       "withChildren": "{{count}} pages underneath",
       "restoreNamed": "Restore \"{{page}}\"",
       "purgeNamed": "Delete \"{{page}}\" permanently",
-      "confirmPurge": "Delete \"{{page}}\" permanently? This cannot be undone.",
+      "confirmPurge": "Permanently delete {{count}} page(s), including \"{{page}}\"? This cannot be undone.",
       "cancelPurge": "Cancel"
     },
     "searchPalette": {

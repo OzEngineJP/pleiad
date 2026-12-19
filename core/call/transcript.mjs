@@ -52,11 +52,11 @@ export function createCallTranscript({
     c.writes.add(save);
   }
 
-  function publish(c, row) {
+  function publish(c, row, shareWithGuests) {
     c.rows.set(row.id, row);
     if (c.rows.size > RECENT_ROWS) c.rows.delete(c.rows.keys().next().value);
     if (row.phase === 'final') write(c, row);
-    publishRow({ callId: c.callId, row });
+    publishRow({ callId: c.callId, row, shareWithGuests });
   }
 
   async function open(actor, target, prepare, disconnect) {
@@ -184,26 +184,26 @@ export function createCallTranscript({
 
   return {
     open, onSeats,
-    botPartial({ callId, row }) {
+    botPartial({ callId, row, shareWithGuests }) {
       const c = calls.get(callId);
-      if (c?.peers.length && !c.ending && c.rows.get(row.id)?.phase !== 'final') publish(c, Row.parse(row));
+      if (c?.peers.length && !c.ending && c.rows.get(row.id)?.phase !== 'final') publish(c, Row.parse(row), shareWithGuests);
     },
-    botFinal({ callId, row }) {
+    botFinal({ callId, row, shareWithGuests }) {
       const c = calls.get(callId);
       if (!c || c.ending) return false;
       const previous = c.rows.get(row.id);
       if (previous?.phase === 'final' || (!c.peers.length && previous?.speaker.kind !== 'bot')) return false;
       if (row.speaker.kind !== 'bot' || row.phase !== 'final' || !row.text.trim()) return false;
-      publish(c, Row.parse(row));
+      publish(c, Row.parse(row), shareWithGuests);
       return true;
     },
-    task({ callId, row }) {
+    task({ callId, row, shareWithGuests }) {
       const c = calls.get(callId);
       if (!c || c.ending) return false;
       const previous = c.rows.get(row.id);
       if (previous?.phase === 'final' && previous.rev >= row.rev) return false;
       if (row.speaker.kind !== 'bot' || row.phase !== 'final' || !row.task) return false;
-      publish(c, Row.parse(row));
+      publish(c, Row.parse(row), shareWithGuests);
       return true;
     },
     live(callId) {

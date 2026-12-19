@@ -93,6 +93,20 @@ final class NotifyStoreTests: XCTestCase {
         return d
     }
 
+    func testFailedSharedUpdateKeepsPreviousLockNamesSetting() throws {
+        let store = try DeviceStore(dir: dir())
+        for previous in [true, false] {
+            try store.saveNotifySettings(NotifySettings(enabled: true, lockNames: previous))
+            var settings = store.notifySettings()
+            settings.lockNames = !previous
+            XCTAssertThrowsError(try store.saveNotifySettings(settings) { allowed in
+                XCTAssertEqual(allowed, !previous)
+                throw VaultError("shared group unavailable")
+            })
+            XCTAssertEqual(store.notifySettings().lockNames, previous)
+        }
+    }
+
     func testNotifyJson() throws {
         let store = try DeviceStore(dir: dir())
         XCTAssertEqual(store.notifySettings(), NotifySettings())          // defaults, no file

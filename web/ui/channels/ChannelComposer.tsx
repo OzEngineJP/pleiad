@@ -1,5 +1,5 @@
 import type { MountRoot } from '../entry';
-import { ownHostIdOrNull, noHost } from '../../host-ref.mjs';
+import { ownHostIdOrNull, noHost, parsePlaceKey } from '../../host-ref.mjs';
 import { requestBotAccess, waitForBotHost } from '../../bot-enablement.mjs';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
@@ -404,12 +404,18 @@ export function createThreadComposer(createRoot: MountRoot, {
   // 書いている最中の分は serverWrites に控え、同じスレッドを開き直した読み込みは、その書き込みの終わりを待つ
   const serverPending = new Map<string, { text: string; editing: Loose | null; at: number; timer: ReturnType<typeof setTimeout> | null }>();
   const serverWrites = new Map<string, Promise<unknown>>();
+  // ホストを区別するのは端末だけ。画面の切り替え後も元のホストに元のキーで読み書きする。
+  function serverDraft(owner: string, op: 'drafts.save' | 'drafts.load', data: Loose = {}) {
+    const place = parsePlaceKey(owner);
+    const args = { key: place?.id ?? owner, ...data };
+    return host.invokeOn ? host.invokeOn(place?.hostId ?? null, op, args) : host.invoke(op, args);
+  }
   const writeServerDraft = (key: string) => {
     const next = serverPending.get(key);
     if (!next) return;
     if (next.timer) clearTimeout(next.timer);
     serverPending.delete(key);
-    const write = host.invoke('drafts.save', { key, text: next.text, editing: next.editing, at: next.at }).catch(() => {});
+    const write = serverDraft(key, 'drafts.save', { text: next.text, editing: next.editing, at: next.at }).catch(() => {});
     serverWrites.set(key, write);
     void write.finally(() => { if (serverWrites.get(key) === write) serverWrites.delete(key); });
   };
@@ -430,7 +436,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (!key || input.value.trim()) return;
     await serverWrites.get(key);
     if (draftKey !== key || input.value.trim()) return;
-    const got = await host.invoke('drafts.load', { key }).catch(() => null);
+    const got = await serverDraft(key, 'drafts.load').catch(() => null);
     if (draftKey !== key || input.value.trim() || !got?.text) return;
     input.editor.restoreDraft(got.text, got.editing);
     blocks.decorate();
@@ -617,14 +623,13 @@ export function createThreadComposer(createRoot: MountRoot, {
     const text = join(d?.text ?? '');
     draftStore().set(owner, { ...d, text, attached: [...taken.attached, ...(d?.attached ?? [])], editing: d?.text?.trim() ? null : taken.editing, at: Date.now() });
     persistDrafts();
-    if (owner) host.invoke('drafts.save', { key: owner, text, at: Date.now() }).catch(() => {});
+    if (owner) serverDraft(owner, 'drafts.save', { text, at: Date.now() }).catch(() => {});
   }
   // 下書きのキーが同じでも、投稿と下書き保存に使う表示中のホストは変わり得る。
   const postHost = (): string | null => host.viewHostId?.() ?? ownHostIdOrNull();
   async function sendBody(body: Loose, target: string | null, confirmedWake?: string[] | null, at: number | null = null) {
     const owner = draftKey ?? '';
     const version = versionOf(input.value, c.attach.items);
-    const clientId = clientIdOf(owner, body, at);
     // プレビューで付けたコメントと書き込みは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメント・書き込みだけでも送れる
     const scope = commentScope?.() ?? null;
     const notes = scope ? host.previewComments?.get(scope) ?? [] : [];
@@ -633,6 +638,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
     const inks = scope ? sentInks(notes, inkEntries(scope, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null)) : [];
     const text = commentMessage(body.text, notes, agentLang, null, inks);
+    const post = { ...body, text };
+    const clientId = clientIdOf(owner, post, at);
     sending.add(owner);
     failures.delete(owner);
     syncSend();
@@ -650,7 +657,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       if ((draftKey ?? '') !== owner) return;
       if (target !== postHost()) { dismissWake(); return; }
       taken = takeSent(version);
-      await onSend({ ...body, text, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
+      await onSend({ ...post, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
       if (sentPreview && host.previewComments) host.previewComments.clearSent(sentPreview.scope, sentPreview.sent);
       if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));

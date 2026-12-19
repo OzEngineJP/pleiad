@@ -476,8 +476,8 @@ export function OptionRemoval({ client, database, property, option, onConfirm, o
   </EditorForm>;
 }
 
-export function PropertyEditor({ client, database, property, onSave }: {
-  client: DatabaseClient; database: Database; property?: Property;
+export function PropertyEditor({ client, database, property, initialKind, onSave }: {
+  client: DatabaseClient; database: Database; property?: Property; initialKind?: PropertyKind;
   onSave: (property: Property) => Promise<unknown>;
 }) {
   const capabilities = useCapabilities();
@@ -490,7 +490,7 @@ export function PropertyEditor({ client, database, property, onSave }: {
   const [id] = useState(() => property?.id ?? crypto.randomUUID());
   const [pairId] = useState(() => crypto.randomUUID());
   const [name, setName] = useState(property?.name ?? '');
-  const [kind, setKind] = useState<PropertyKind>(property?.kind ?? 'text');
+  const [kind, setKind] = useState<PropertyKind>(initialKind ?? property?.kind ?? 'text');
   const [options, setOptions] = useState<Option[]>(property?.kind === 'select' || property?.kind === 'multi_select' ? property.options : []);
   const [target, setTarget] = useState(property?.kind === 'relation' ? property.databaseId : '');
   const [multiple, setMultiple] = useState(property?.kind === 'relation' ? property.multiple : true);

@@ -5,6 +5,7 @@
 //   record … 監査した会社の版と日時を状態ファイル（データ置き場の harness-audit-state.json。リポジトリには書かない）に残す
 // 使い方は --help。依頼文・見出しは scripts/harness-audit/ のファイル、会社と指針の対応は scripts/harness-audit/guides.json。
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -228,9 +229,22 @@ export async function main(argv) {
     const plan = one(o, 'plan') ? JSON.parse(fs.readFileSync(one(o, 'plan'), 'utf8')) : null;
     let previous = one(o, 'previous') ? JSON.parse(fs.readFileSync(one(o, 'previous'), 'utf8')) : null;
     const text = loadText();
-    if (!previous && o.create) previous = findPrevious(text);
+    let marker;
+    if (o.create) {
+      const run = plan?.checkedAt ?? fs.statSync(one(o, 'results')).mtimeMs;
+      const key = createHash('sha256').update(JSON.stringify([run, results, Boolean(o.trial)])).digest('hex');
+      marker = `<!-- harness-audit-run:${key} -->`;
+      const issues = findIssues(text);
+      const existing = issues.find(i => i.body.includes(marker));
+      if (existing) {
+        console.log(`https://github.com/OzEngineJP/pleiad/issues/${existing.number}`);
+        return 0;
+      }
+      previous ??= issues.find(i => i.title.startsWith(text.issueTitle) && extractData(i.body));
+    }
     if (previous?.body && !previous.data) previous = { number: previous.number, data: extractData(previous.body) };
     const issue = composeIssue({ results, previous, plan, trial: Boolean(o.trial), text });
+    if (marker) issue.body += '\n' + marker;
     const problems = guardProblems(`${issue.title}\n${issue.body}`, o.deny ?? []);
     if (problems.length) { console.error(`Issue を出さない（本文に残っている: ${problems.join('、')}）。結果を直してからやり直す`); return 2; }
     if (one(o, 'out')) fs.writeFileSync(one(o, 'out'), `# ${issue.title}\n\n${issue.body}\n`);
@@ -246,12 +260,10 @@ export async function main(argv) {
   return 1;
 }
 
-/** 前回の監査の Issue（題の頭で見つける。閉じたものも含む。試行は除く）。gh が使えなければ null */
-function findPrevious(text) {
-  try {
-    const list = JSON.parse(execFileSync('gh', ['issue', 'list', '-R', 'OzEngineJP/pleiad', '--state', 'all', '--search', `${text.issueTitle} in:title`, '--limit', '20', '--json', 'number,title,body'], { encoding: 'utf8' }));
-    return list.filter((i) => i.title.startsWith(text.issueTitle) && extractData(i.body)).sort((a, b) => b.number - a.number)[0] ?? null;
-  } catch { return null; }
+/** 閉じた監査も検索する。検索失敗を初回扱いにしない。 */
+function findIssues(text) {
+  const list = JSON.parse(execFileSync('gh', ['issue', 'list', '-R', 'OzEngineJP/pleiad', '--state', 'all', '--search', `${text.issueTitle} in:title`, '--limit', '20', '--json', 'number,title,body'], { encoding: 'utf8' }));
+  return list.sort((a, b) => b.number - a.number);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

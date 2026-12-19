@@ -126,6 +126,7 @@ enum PleiadShell {
         // 共有グループが結べていないビルドではアプリの項目に入り、通知は一般文で開かれる。
         let notifyVault = KeychainVault.sharedAccessGroup().map { KeychainVault(account: "notify", accessGroup: $0) }
         let store = try DeviceStore(dir: dir, vault: KeychainVault(), notifyVault: notifyVault)
+        try? NotifyControl.shareLockNames(store.notifySettings().lockNames)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try dir.setResourceValues(values)

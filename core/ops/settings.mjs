@@ -397,7 +397,9 @@ export const settings = [
     write: async (ctx, value, { input, before }) => {
       const stored = (await prefs(ctx)).voice;
       const kept = stored && typeof stored === 'object' && !Array.isArray(stored) ? Object.entries(stored).filter(([key]) => !Object.hasOwn(VOICE_DEFAULTS, key)) : [];
-      await ctx.writes.pref('voice', { ...Object.fromEntries(kept), ...value });
+      const saved = { ...Object.fromEntries(kept), ...value };
+      if (!Object.hasOwn(input, 'sttModel') && stored?.sttModel !== undefined) saved.sttModel = stored.sttModel;
+      await ctx.writes.pref('voice', saved);
       if ((input?.ttsModel === LOCAL_QWEN && before.ttsModel === LOCAL_QWEN) || (input?.sttModel === LOCAL_STT_2B && before.sttModel === LOCAL_STT_2B)) await ctx.voice?.retry?.();
     } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。

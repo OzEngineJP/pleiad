@@ -40,25 +40,28 @@ export function createCallRoomsV2({
     } catch { /* 通知の失敗で席を残さない */ }
   }
 
-  function guestRow(row) {
-    if (!row.task?.target) return row;
-    const { target, ...task } = row.task;
-    return { ...row, task };
+  function guestRow(row, shareWithGuests) {
+    if (row.task) {
+      const { title, status } = row.task;
+      return { ...row, task: shareWithGuests ? { title, status } : { status } };
+    }
+    // 追加者の退出で字幕の確定が遅れても、配信時にゲストの席には空の行だけを送り連番を保つ。
+    return shareWithGuests === false ? { ...row, text: '' } : row;
   }
 
-  function deliver(r, p, event) {
+  function deliver(r, p, event, shareWithGuests) {
     try {
       send(p.id, { type: 'call', sessionId: null, version: CALL_VERSION, hostInstance, callId: r.callId,
         ...route(r, p), ...event,
-        ...(p.guestRef && event.signal === 'transcript' ? { row: guestRow(event.row) } : {}) });
+        ...(p.guestRef && event.signal === 'transcript' ? { row: guestRow(event.row, shareWithGuests) } : {}) });
       return true;
     } catch { return false; }
   }
 
-  function broadcast(r, event) {
+  function broadcast(r, event, shareWithGuests) {
     const change = { ...event, seq: ++r.seq };
     const at = now();
-    for (const peer of r.peers.values()) if (peer.deadline > at) deliver(r, peer, change);
+    for (const peer of r.peers.values()) if (peer.deadline > at) deliver(r, peer, change, shareWithGuests);
   }
 
   function remove(p, reason) {
@@ -137,6 +140,10 @@ export function createCallRoomsV2({
   }
 
   function enter(r, p) {
+    if (p.guestRef) {
+      r.threadAccess?.abort();
+      r.threadAccess = null;
+    }
     r.peers.set(p.id, p);
     if (!p.guestRef) r.people.add(p.uid);
     renew(p);
@@ -252,12 +259,20 @@ export function createCallRoomsV2({
     return { valid, person: p.view, startedAt: p.session.startedAt };
   }
 
-  function publish(callId, event) {
-    for (const r of rooms.values()) if (r.callId === callId) return broadcast(r, event);
+  function publish(callId, event, shareWithGuests) {
+    for (const r of rooms.values()) if (r.callId === callId) return broadcast(r, event, shareWithGuests);
   }
 
   return {
     run, hostInstance, voiceSeat,
+    // 通常の席は canRead を通る。ゲストの入室前に、共有中の返答も取り消す。
+    threadAccess(callId) {
+      for (const r of rooms.values()) if (r.callId === callId && r.peers.size) {
+        if ([...r.peers.values()].some(p => p.guestRef)) return null;
+        return (r.threadAccess ??= new AbortController()).signal;
+      }
+      return null;
+    },
     onlyPerson(callId, uid) {
       const p = byUser.get(uid);
       return p?.session.callId === callId && p.session.peers.size === 1 && p.session.peers.has(p.id);
@@ -269,7 +284,7 @@ export function createCallRoomsV2({
       }
     },
     publishBots: ({ callId, bots }) => publish(callId, { signal: 'botState', bots }),
-    publishRow: ({ callId, row }) => publish(callId, { signal: 'transcript', row }),
+    publishRow: ({ callId, row, shareWithGuests }) => publish(callId, { signal: 'transcript', row }, shareWithGuests),
     publishTranscription: ({ callId, transcription }) => publish(callId, { signal: 'transcription', transcription }),
     disconnect(id) { const p = byConn.get(id); return !!p && remove(p, 'closed'); },
     removeUser(channelId, uid) {

@@ -207,7 +207,7 @@ export function Captions({ view }: { view: View }) {
     {rows.map(row => <div key={row.id} className="cv-cap" data-partial={row.phase === 'partial' ? '' : undefined}>
       <RowAv view={view} row={row} />
       <div>{!row.task && <span className="cv-cap-w">{rowName(view, row)}</span>}
-        {row.task ? <span className="cv-cap-x"><span className="cv-task-in"><TaskIcon status={row.task.status} />{row.task.title} · {taskStatus(row.task.status)}</span></span>
+        {row.task ? <span className="cv-cap-x"><span className="cv-task-in"><TaskIcon status={row.task.status} />{row.task.title && `${row.task.title} · `}{taskStatus(row.task.status)}</span></span>
           : row.text ? <span className="cv-cap-x">{row.text}</span>
             : <span className="cv-band" role="img" aria-label={t('channels:call.v2.transcript.speaking')} />}</div>
     </div>)}

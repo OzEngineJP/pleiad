@@ -18,11 +18,13 @@ export function draftSync<T>(store: Map<string, T[]>, key: (value: T) => string,
     return map;
   }
 
-  function changes(group: string, after: T[]): Changes<T> {
+  function changes(group: string, after: T[], removal: 'delete' | 'sent' = 'delete'): Changes<T> {
     const map = history(group);
     const old = new Map(store.get(group)?.map(value => [key(value), value]));
     const advance = (id: string, deleted: boolean) => {
-      const version = { n:(map.get(id)?.n ?? 0) + 1, sender, deleted };
+      // 送信完了は送った版を消す。版を進めると、別窓で書いた次の版と並び、削除が勝ってしまう。
+      const n = map.get(id)?.n ?? 0;
+      const version = { n:deleted && removal === 'sent' ? n : n + 1, sender, deleted };
       map.set(id, version);
       return version;
     };

@@ -1,6 +1,6 @@
 import { t } from '../../i18n.mjs';
 import { pageName } from './model';
-import type { PagesStore } from './pages-store';
+import type { Deletion, PagesStore } from './pages-store';
 
 export type Notice = (text: string, action?: { label: string; onClick: () => void }, options?: { ms?: number }) => void;
 
@@ -27,6 +27,10 @@ export async function undoRowDeletion(store: PagesStore, screen: string | null, 
     notify?.(t('workspacePages.pages.restoreFailed'));
     return false;
   }
+}
+
+export function purgeConfirmation(entry: Pick<Deletion, 'title' | 'kind' | 'pageIds'>) {
+  return t('workspacePages.trash.confirmPurge', { page: pageName(entry), count: entry.pageIds.length });
 }
 
 /**

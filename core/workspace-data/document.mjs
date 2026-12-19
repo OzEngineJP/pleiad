@@ -178,10 +178,28 @@ export function deleteBlock(doc, id) {
   fragment.delete(index, 1);
 }
 
-const isChildBlock = (node, pageId) => node instanceof Y.XmlElement && node.nodeName === 'childPage' && node.getAttribute('pageId') === pageId;
+// Markdown links have a label (even an empty one). They do not track the tree.
+const isChildBlock = node => node instanceof Y.XmlElement && node.nodeName === 'childPage' && node.getAttribute('title') == null;
+
+/** Capture only old structural blocks. Remove after applying edits so their positions still match the request. */
+export function staleChildCleanup(doc, children) {
+  const fragment = doc.getXmlFragment('default');
+  const links = fragment.toArray().filter(isChildBlock);
+  if (!links.length) return;
+  const current = new Set(children().map(child => child.id));
+  const isStale = node => isChildBlock(node) && !current.has(node.getAttribute('pageId'));
+  const stale = new Set(links.filter(isStale));
+  if (!stale.size) return;
+  return () => {
+    const nodes = fragment.toArray();
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      if (stale.has(nodes[i]) && isStale(nodes[i])) fragment.delete(i, 1);
+    }
+  };
+}
 
 /** この本文に、ページ pageId への子ページのブロックがあるか */
-export const hasChildPageBlock = (doc, pageId) => doc.getXmlFragment('default').toArray().some(node => isChildBlock(node, pageId));
+export const hasChildPageBlock = (doc, pageId) => doc.getXmlFragment('default').toArray().some(node => isChildBlock(node) && node.getAttribute('pageId') === pageId);
 
 /**
  * 本文から、ページ pageId への子ページのブロックを全部外す（そのページは消えない。本文とツリーを合わせるためだけに使う）。
@@ -193,7 +211,7 @@ export function removeChildPageBlocks(doc, pageId) {
   let first;
   doc.transact(() => {
     for (let index = nodes.length - 1; index >= 0; index--) {
-      if (!isChildBlock(nodes[index], pageId)) continue;
+      if (!isChildBlock(nodes[index]) || nodes[index].getAttribute('pageId') !== pageId) continue;
       first = { index, blockId: nodes[index].getAttribute('blockId') ?? null };
       fragment.delete(index, 1);
     }
@@ -222,10 +240,9 @@ export function moveBlock(doc, id, at) {
   });
 }
 
-export function duplicateBlock(doc, id, at) {
+export function duplicateBlock(doc, id, at, blockId = globalThis.crypto.randomUUID()) {
   const { index, element } = findBlock(doc, id);
   const block = readNode(element);
-  const blockId = globalThis.crypto.randomUUID();
   return insertBlock(doc, { ...block, attrs: { ...block.attrs, blockId } }, at ?? index + 1);
 }
 
@@ -316,7 +333,7 @@ export function applyBlockEdit(doc, edit) {
     case 'insert': return insertBlock(doc, edit.block, edit.at);
     case 'delete': return deleteBlock(doc, edit.blockId);
     case 'move': return moveBlock(doc, edit.blockId, edit.at);
-    case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at);
+    case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at, edit.newBlockId);
     case 'attributes': return setBlockAttributes(doc, edit.blockId, edit.attributes);
     case 'text': return editText(doc, edit.blockId, edit);
     case 'format': return formatText(doc, edit.blockId, edit);

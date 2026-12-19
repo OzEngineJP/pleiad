@@ -232,6 +232,7 @@ async function testCallBots(t, dir) {
   let prepared = false, preparationFails = false;
   const rooms = createCallRoomsV2({
     ...fakes, now: clock.now, setTimer: clock.setTimeout, clearTimer: clock.clearTimeout,
+    guestRoom: () => join.room, accept() {},
     canRead: () => allowed, send: (peer, event) => sent.push({ peer, ...event }),
     onSeats: (...args) => transcript.onSeats(...args),
     onChange: e => { if (e.type === 'end') turns.end(e.callId); },
@@ -893,14 +894,48 @@ async function testCallBots(t, dir) {
   t.ok('持ち主でない人の発言を書き起こし、bot が返事を読む',
     await waitFor(() => transcript.live(channel.callId).rows.some(r => r.speaker.kind === 'person' && r.speaker.id === 'b')
       && spent.length > 1) && spent.every(who => who === 'b'));
-  const spentBefore = spent.length;
-  memberSeat.close(1000);
+  await waitFor(() => turns.live(channel.callId).bots[0]?.status === 'listening');
+  const spentBefore = spent.length, remainingText = [];
+  async function* remaining() {
+    // 同じ文を含む後半もすでに届いているが、末尾のピリオドの後に空白がなく、まだ再生されない。
+    yield 'First **private** sentence. Still unheard: First private sentence.';
+    await clock.flush();
+    memberSeat.close(1000);
+    yield ' After leaving.';
+  }
+  await cloudChannel.speakBot({ callId: channel.callId, ownerUid: 'b', stream: remaining(),
+    signal: new AbortController().signal, caption: {}, played: sentence => remainingText.push(sentence) });
+  t.ok('追加者の退出後は合成せず、未再生の同じ文とその手前も重複なく文字で残す',
+    spent.length === spentBefore + 1 && remainingText.join('|') === 'First private sentence.|Still unheard: First private sentence. After leaving.');
   await clock.flush();
   hostSeat.speak();
   await clock.flush();
   t.ok('追加した人が抜けたら声を止め、理由を残す（返事は文字で残る）',
     await waitFor(() => turns.live(channel.callId).bots[0]?.silent === 'owner')
-    && spent.length === spentBefore && transcript.live(channel.callId).rows.some(r => r.speaker.kind === 'person' && r.speaker.id === 'owner'));
+    && spent.length === spentBefore + 1 && transcript.live(channel.callId).rows.some(r => r.speaker.kind === 'person' && r.speaker.id === 'owner'));
+  const returned = seat(other, 'b');
+  await clock.flush();
+  route = streamingRoute;
+  const privateReply = turns.onHumanFinal({ callId: channel.callId, row: { id: 'private-question', rev: 1, at: 10,
+    phase: 'final', speaker: { kind: 'person', name: 'Host', id: 'owner' }, text: 'Owl?' } });
+  await clock.flush();
+  sendSentence('非公開の一文です。');
+  await clock.flush();
+  const partial = transcript.live(channel.callId).rows.at(-1);
+  returned.close(1000);
+  await rooms.run('call.leave', other, channelRef);
+  const guest = { ...other, uid: 'guest', connId: 'guest' };
+  await rooms.run('call.join', guest, { version: 6, guestRef: 'invite', callId: channel.callId,
+    media: join.media, requestId: 'guest', intent: 'accept', ringId: 'ring' });
+  feed.close();
+  await privateReply;
+  const finals = sent.filter(e => e.row?.id === partial.id && e.row.phase === 'final');
+  t.ok('一文の再生後に追加者が退出してもメンバーには確定字幕が届く',
+    partial.phase === 'partial' && partial.text === '非公開の一文です。'
+    && finals.some(e => e.peer === actor.connId && e.row.text === partial.text));
+  t.ok('退出直後に入ったゲストに読み終えた一文を送らない',
+    !finals.some(e => e.peer === guest.connId && e.row.text));
+  route = normal;
   const third = { ...actor, uid: 'c', connId: 'c' };
   const another = await rooms.run('call.join', third, { ...join, channelId: 'another', room: { kind: 'channel', channelId: 'another' } });
   const refused = seat(third, 'c', { room: another.room, callId: another.callId });
