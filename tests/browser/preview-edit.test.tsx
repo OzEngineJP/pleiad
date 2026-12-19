@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { dismissPopup } from '../../web/dismiss-popup.mjs';
 import { Preview, type PreviewFile } from '../../web/ui/preview/Preview';
-import { commentsGet, commentsSet, type PvComment } from '../../web/ui/preview/comments';
+import { commentsGet, commentsSet, commentUpdate, type PvComment } from '../../web/ui/preview/comments';
 import { rebase, useEdits } from '../../web/ui/preview/edits';
 import { fileKey } from '../../web/ui/preview/kinds';
 import { inkClearSent, inkGet, inkRemoveItem, inkSet, inkSnapshot, type InkItem } from '../../web/ui/preview/ink';
@@ -179,6 +179,18 @@ test('Delete on a focused pin removes that comment; typing in the note keeps Del
   expect(trash.querySelector('path')?.getAttribute('d')).toBe('M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12');
   fireEvent.click(trash);
   expect(commentsGet(scope).map(c => c.id)).toEqual(['c2']);
+});
+
+test('the note sends each change and continues typing from the synchronized value', async () => {
+  const scope = await open([], [comment('c1')]);
+  fireEvent.click(screen.getByRole('button', { name:'preview.comment.label {"n":1}' }), { detail:0 });
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name:'preview.comment.text {"n":1}' });
+  fireEvent.change(input, { target:{ value:'修' } });
+  expect(commentsGet(scope)[0].text).toBe('修');
+  act(() => commentUpdate(scope, 'c1', { text:'訂' }));
+  expect(input.value).toBe('訂');
+  fireEvent.change(input, { target:{ value:input.value + '正' } });
+  expect(commentsGet(scope)[0].text).toBe('訂正');
 });
 
 test('Tab reaches markup with the select tool and focusing it selects it', async () => {

@@ -27,6 +27,32 @@ function connectWindows() {
   return { queue, flush };
 }
 
+test.each([1, -1])('a thumbnail crossing a keystroke preserves both updates (window order %i)', async order => {
+  const { flush } = connectWindows();
+  let id = 500;
+  vi.stubGlobal('crypto', { randomUUID:() => String(id += order) });
+  try {
+    const creator = await openWindow(), writer = await openWindow();
+    flush();
+    creator.commentAdd('s', { id:'note', text:'' } as PvComment);
+    flush();
+    writer.commentUpdate('s', 'note', { text:'修' });
+    creator.commentUpdate('s', 'note', { thumb:'image' });
+    flush();
+    for (const win of [creator, writer]) {
+      expect.soft(win.commentsGet('s')[0]).toMatchObject({ text:'修', thumb:'image' });
+    }
+    // 入力欄は c.text を表示するので、次の一文字は同期後の表示に続けて入力する。
+    writer.commentUpdate('s', 'note', { text:writer.commentsGet('s')[0].text + '正' });
+    flush();
+    const reader = await openWindow();
+    flush();
+    for (const win of [creator, writer, reader]) {
+      expect.soft(win.commentsGet('s')[0]).toMatchObject({ text:'修正', thumb:'image' });
+    }
+  } finally { vi.unstubAllGlobals(); vi.resetModules(); }
+});
+
 test('preview windows keep independent edits when messages cross', async () => {
   const { flush } = connectWindows();
   try {
