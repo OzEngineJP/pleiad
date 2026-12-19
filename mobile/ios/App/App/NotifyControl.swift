@@ -8,6 +8,11 @@ import UserNotifications
 import PleiadRemote
 
 enum NotifyControl {
+    static func shareLockNames(_ allowed: Bool) throws {
+        guard let group = KeychainVault.sharedAccessGroup() else { return }
+        try KeychainVault(account: "notify-lock-names", accessGroup: group).save([allowed ? 1 : 0])
+    }
+
     /// { settings, permission: "granted"|"missing", enabled, dismissed, plusOnly, targets }
     static func state(_ done: @escaping ([String: Any]) -> Void) {
         UNUserNotificationCenter.current().getNotificationSettings { s in
@@ -40,7 +45,12 @@ enum NotifyControl {
         if let v = patch["done"] as? Bool { s.done = v }
         if let v = patch["lockNames"] as? Bool { s.lockNames = v }
         if let v = patch["skipPc"] as? Bool { s.skipPc = v }
-        try? device.store.saveNotifySettings(s)
+        do {
+            // 非表示は先に拡張へ伝える。表示は設定を保存できてから許可する。
+            if !s.lockNames { try shareLockNames(false) }
+            try device.store.saveNotifySettings(s)
+            if s.lockNames { try shareLockNames(true) }
+        } catch { return state(done) }
         PleiadShell.push?.sync()
         state(done)
     }

@@ -255,6 +255,12 @@ export default async function (t) {
 
     // ---- 指示の層: アカウント → この PC
     const hostIds = (list) => list.map((i) => `${i.id}:${i.on}`).join();
+    const editedTodos = { items: [{ id: 'todos', body: '独自の本文', on: false }] };
+    for (const read of [normalizePleiadInstructions, normalizeAccountInstructions]) {
+      const [item] = read(editedTodos);
+      t.ok(read.name + ' は編集した ToDo を再保存しても残す', item?.id === 'u-todos' && !item.on
+        && read({ items: [item] })[0]?.body === '独自の本文');
+    }
     const oldPrefs = { items: [{ id: 'child', on: false }, { id: 'u-a1b2c3', name: '前の自分の指示', body: '本文', target: 'all', agents: ['claude', 'codex'], on: true }, { id: 'todos', on: true }] };
     const oldHost = normalizePleiadInstructions(oldPrefs, 'ja', { keepStubs: true });
     t.ok('前の版の prefs.plyInstructions: 廃止した既定は読まず、自分で足した項目だけ はこの PC の層として読める',
@@ -369,8 +375,10 @@ export default async function (t) {
     t.ok('アカウントの層で場所を絞る', JSON.stringify(acc4[0].places) === JSON.stringify(inProj));
     const acc5 = changeAccountInstructions(acc4, { action: 'delete', id: acc4[0].id }, 'ja');
     t.ok('アカウントの層で足した項目を消す', acc5.length === 0);
-    const acc6 = changeAccountInstructions(account, { action: 'reset', id: 'u-report' }, 'ja');
-    t.ok('アカウントの層の reset は項目ごと外す', !acc6.some((i) => i.id === 'u-report') && acc6.some((i) => i.id === 'u-team'));
+    for (const action of ['reset', 'revert']) {
+      t.ok('独自の指示を消す操作を断る ' + action,
+        Boolean(await fails(async () => changeAccountInstructions(account, { action, id: 'u-report' }, 'ja'))));
+    }
     t.ok('渡す場所の形が違えば断る', Boolean(await fails(async () => changeAccountInstructions(acc3, { action: 'places', id: acc3[0].id, places: { folders: [] } }, 'ja'))));
 
     // 戻す（revert）: その層の上書きを外して上の層を受け継ぐ。画面の ↺ を出すかは layer.changed（その層で上から変えたか）
@@ -387,8 +395,6 @@ export default async function (t) {
     const revStub = changeHostInstructions(stubbed, account, { action: 'revert', id: 'u-team' }, 'ja');
     t.ok('この PC の revert（アカウントの項目）: 札を外してアカウントの値を受け継ぐ', !revStub.some((i) => i.id === 'u-team') && effOf(revStub, account, 'u-team').on === true);
     t.ok('この PC の revert: 存在しない項目は断る', Boolean(await fails(async () => changeHostInstructions(oldHost, account, { action: 'revert', id: 'u-none01' }, 'ja'))));
-    const revAcc = changeAccountInstructions(account, { action: 'revert', id: 'u-report' }, 'ja');
-    t.ok('アカウントの revert: 指定した項目だけ外す（ほかの項目は残る）', !revAcc.some((i) => i.id === 'u-report') && revAcc.some((i) => i.id === 'u-team'));
 
     // ---- 同期: アカウントの層だけ運ぶ
     const syncData = path.join(tmp, 'sync');

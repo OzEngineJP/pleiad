@@ -7,7 +7,7 @@
 // 項目は、利用者が自分で足したもの（u-…）だけ。名前・本文・入れる会話（すべて／依頼元だけ／委譲された会話だけ）・エージェント。
 // 前の版の既定（todos: 会話の ToDo）と委譲と連動した項目（route: 委譲先の自動選択の使い方）は持たない。
 // 保存の形 { items: [{ id, on, name, body, target, agents, places?, pin? }] }（並びが入る順）。
-// 前の版の既定（todos・child・codexPolicy・ask）は廃止した。保存に残っていても読まず、次の保存で消える。
+// 前の版の既定（child・codexPolicy・ask）は廃止した。保存に残っていても読まず、次の保存で消える。
 // 保存に残った delegate は、本文を編集していなければ捨て、編集していれば自分で足した指示（u-delegate）に変えて残す。
 import crypto from 'node:crypto';
 import { z } from 'zod';
@@ -51,6 +51,12 @@ const cleanStored = ({ pin, places, ...rest }) => ({ ...rest, ...(places !== und
 
 /** 製品から外した前の版の既定。保存に残っていても読まない */
 export const RETIRED_DEFAULT_INSTRUCTION_IDS = Object.freeze(['child', 'codexPolicy', 'ask']);
+
+// 本文を編集した「会話の ToDo」だけを独自の指示として残す。対象を省いた旧版の既定は全員。
+function migrateTodos(item) {
+  if (item?.id !== 'todos' || !item.body) return item;
+  return { name: 'ToDo', target: 'all', agents: [...AGENTS], ...item, id: 'u-todos' };
+}
 // 前の版の既定の項目。本文を編集していたら、この id の自分で足した指示に変える
 const FORMER_DELEGATE = 'u-delegate';
 const formerDelegateSchema = storedSchema.extend({ id: z.literal('delegate') });
@@ -77,7 +83,7 @@ export function normalizePleiadInstructions(raw, locale = 'ja', { keepStubs = fa
   if (!raw || !Array.isArray(raw.items)) return [];
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
-    const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : stored;
+    const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : migrateTodos(stored);
     if (!value) continue;
     const parsed = storedSchema.safeParse(value);
     if (!parsed.success || seen.has(parsed.data.id)) continue;
@@ -251,7 +257,7 @@ export function normalizeAccountInstructions(raw) {
   if (!Array.isArray(raw?.items)) return [];
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
-    const parsed = storedSchema.safeParse(stored);
+    const parsed = storedSchema.safeParse(migrateTodos(stored));
     if (!parsed.success || seen.has(parsed.data.id)) continue;
     const v = parsed.data;
     if (!v.name || !v.body || !v.target || !v.agents) continue;
@@ -394,13 +400,10 @@ export function changeHostInstructions(host, account, args, locale) {
   return next;
 }
 
-/** アカウントの層の 1 つの変更。変えた項目だけを持つ（既定の項目で何も変わらないものは落とす）。reset は項目ごと外す（既定を継ぐ） */
+/** アカウントの指示には上書きを外して戻れる既定がない。 */
 export function changeAccountInstructions(account, args, locale) {
-  const prev = new Set(account.map(i => i.id));
   const list = account.map(item => ({ ...item, on: item.on !== false }));
   const id = typeof args?.id === 'string' ? args.id : null;
-  // アカウントの層の上は既定。revert も reset と同じく項目ごと外す
-  if ((args?.action === 'reset' || args?.action === 'revert') && id) return account.filter(i => i.id !== id);
   let a = args;
   if (args?.action === 'order') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));

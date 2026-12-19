@@ -7,11 +7,15 @@ function seedChanges(work) {
   if (!work) throw Error('usage: node git-panel-seed.mjs <data dir> <empty repo dir>');
   fs.mkdirSync(work, { recursive: true });
   if (fs.readdirSync(work).length) throw Error('Expected an empty test directory');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Seed', '-c', 'user.email=seed@example.com',
-    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: work });
+    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: work, env });
   const write = (name, version) => fs.writeFileSync(path.join(work, name),
     Array.from({ length: 80 }, (_, i) => i === 30 ? version : 'line ' + i).join('\n') + '\n');
   git('init', '-q', '-b', 'main');
+  if (fs.realpathSync(git('rev-parse', '--absolute-git-dir').toString().trim()) !== fs.realpathSync(path.join(work, '.git'))) {
+    throw Error('Unexpected Git directory');
+  }
   write('sample.txt', 'initial');
   write('existing.md', 'initial');
   git('add', '.');

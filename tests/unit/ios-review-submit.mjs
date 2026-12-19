@@ -525,9 +525,12 @@ export default async function (t) {
           state.versions.push(targetVersion('PREPARE_FOR_SUBMISSION', null));
           state.reviewDetails['v-target'] = completeDetail('rd-target');
           state.localizations['v-target'] = [{ id: 'loc-target-ja', locale: 'ja', whatsNew: '前の版' }];
+          state.localizations['v-prev'].push({ id: 'prev-en', locale: 'en-US', whatsNew: 'Maintenance' });
+          state.localizations['v-target'].push({ id: 'target-en', locale: 'en-US', whatsNew: 'Maintenance' });
         }
         const { result, fake } = await runCase(state, args(['--whats-new-file', notesFile]), key);
         const locPatch = write(fake, 'PATCH', `/v1/appStoreVersionLocalizations/${existing ? 'loc-target-ja' : 'loc-v-new-1-ja'}`);
+        if (existing) t.ok('前版と同じ英語の更新情報は保持する', !write(fake, 'PATCH', '/v1/appStoreVersionLocalizations/target-en'));
         t.ok(`${existing ? '既存の' : '新しく作った'}版に前の版と同じ whatsNew だけなら入力の文にする`,
           result.code === 0 && locPatch?.body?.data?.attributes?.whatsNew === notes, JSON.stringify(result));
       }
