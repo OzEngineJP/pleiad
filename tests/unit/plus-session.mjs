@@ -180,6 +180,36 @@ export default async function (t) {
     await plus.close();
   }
 
+  for (const method of ['更新', 'ブラウザー', 'パスワード']) {
+    const { plus, secrets, session, opened, events } = method === '更新' ? await signedInSession() : await setup();
+    if (method !== '更新') await session.init();
+    plus.state.rotateRefresh = true;
+    const email = 'test@example.invalid', password = 'fixture';
+    plus.state.passwordUsers[email] = { uid: 'user-1', password };
+    if (method === 'ブラウザー') {
+      plus.state.nextLogin = { uid: 'user-1', email };
+      await session.login();
+    }
+    const set = secrets.set;
+    const saving = Promise.withResolvers(), resume = Promise.withResolvers();
+    secrets.set = async (...args) => {
+      await set(...args);
+      saving.resolve();
+      await resume.promise;
+    };
+    const pending = (method === '更新' ? session.getIdToken({ force: true })
+      : method === 'ブラウザー' ? browse(opened) : session.loginWithPassword({ email, password })).catch(() => null);
+    await saving.promise;
+    await session.logout();
+    events.length = 0;
+    resume.resolve();
+    const result = await pending;
+    await tick();
+    t.ok(`${method}の保存中にログアウトしたら認証を戻さず成功も通知しない`,
+      !result && !(await session.status()).signedIn && !await secrets.get('plus:session') && !events.some(e => e.type === 'signedIn'));
+    await plus.close();
+  }
+
   // ---- 4. 期限の 5 分前で取り直す・single-flight・refresh_token の保管 ------
   {
     const { plus, secrets, session, clock } = await signedInSession();

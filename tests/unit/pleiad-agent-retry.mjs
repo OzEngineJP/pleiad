@@ -1,6 +1,8 @@
 // Plus（managed）のモデルの口の一時的な失敗（429・502・503）を、中継（relayModel）が Agent へヘッダを書く前にだけやり直す。
 // Plus 自身の断り（credit_exhausted など）と、ストリームを受け始めた後の失敗はやり直さない。
 // Pleiad Agent の実体（固定のモデル）を使い、Plus の口への fetch だけ差し替える
+import { EventEmitter } from 'node:events';
+import { ADOPT_TURN_MARK } from '../../core/adopt.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -73,6 +75,18 @@ export default async function (t) {
         async authorization() { return { key: 'retry-key', headers: {} }; },
       },
     });
+
+    const billing = { tenantId: 'org', source: 'conversation', purpose: 'conversation' };
+    let restored;
+    const control = { touch() { restored = control.backendCard?.()?.pleiadAgent; } };
+    const source = {
+      state: { marks: { [ADOPT_TURN_MARK]: 1 } }, client: new EventEmitter(),
+      write() {}, release() {}, dispose() {},
+      async *attach() { yield { exit: { code: 0 } }; },
+    };
+    await backend.adoptTurn({ sessionId: 'resume', cwd: scratch, control, source, emit() {},
+      card: { held: true, pleiadAgent: { turnId: 'turn', model: 'fixture', billing } } });
+    t.ok('再接続したターンも同じ組織に課金する', restored?.billing?.tenantId === billing.tenantId, JSON.stringify(restored));
 
     const limited = await run([() => json(429, { error: { code: 'upstream_rate_limited', message: 'busy', upstreamStatus: 429 } })]);
     t.ok('上流の 429 の次の 200 で、ターンは成功する（送ったのは 2 回）', !limited.error && (limited.result?.text ?? limited.result) === 'ok' && calls === 2,
