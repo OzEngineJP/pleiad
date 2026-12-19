@@ -68,6 +68,29 @@ test('a wheel the page cannot use goes to the stage as a wheel on the frame, wit
   expect(seen.map(event => [event.deltaY, event.deltaMode, event.ctrlKey, event.shiftKey])).toEqual([[120, 0, false, false], [10_000, 0, true, false]]);
 });
 
+test('a touch the page cannot use goes to the stage as a touch pointer on the frame', async () => {
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    pointerId: number; pointerType: string; isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? '';
+      this.isPrimary = init.isPrimary ?? false;
+    }
+  });
+  render(<Frame />);
+  const frame = document.querySelector('iframe')!;
+  const seen: PointerEvent[] = [];
+  document.querySelector('.stage-like')!.addEventListener('pointerdown', event => seen.push(event as PointerEvent));
+  document.querySelector('.stage-like')!.addEventListener('pointermove', event => seen.push(event as PointerEvent));
+  await post(frame, { type:'pleiad-preview-touch', kind:'down', id:100001, x:10, y:20, primary:true });
+  await post(frame, { type:'pleiad-preview-touch', kind:'move', id:100001, x:12, y:8, primary:true });
+  await post(frame, { type:'pleiad-preview-touch', kind:'strange', id:100001, x:0, y:0 });
+  expect(seen.map(event => [event.type, event.pointerId, event.pointerType, event.clientX, event.clientY, event.buttons]))
+    .toEqual([['pointerdown', 100001, 'touch', 10, 20, 1], ['pointermove', 100001, 'touch', 12, 8, 1]]);
+  expect(seen[0].isPrimary).toBe(true);
+});
+
 test('with marks, an HTML preview lays out at the paper size it was drawn on', async () => {
   const file: PreviewFile = { id:'D:/work/report.html', name:'report.html', kind:'html', path:'D:/work/report.html', text:'<p>x</p>' };
   const host = { html:() => <iframe title="report" /> };

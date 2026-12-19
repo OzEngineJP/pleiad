@@ -2,7 +2,7 @@
 // 高さ: 枠の中の橋（web/visualize-document.mjs の PREVIEW_BRIDGE）が知らせる中身の高さまで枠を伸ばし、スクロールはプレビューの面が持つ。
 //   枠を伸ばすと中身も伸びる作り（100vh・中でスクロールする作り）は伸ばし続けず、面の大きさの紙に落とす（枠の高さは preview.css の既定）。
 //   橋の無い HTML（提示の HTML は sandbox="" でスクリプトが動かない）も、面の大きさの紙になる。
-// ホイール: 枠の中の出来事はプレビューの面に届かない。中で動かせないホイールは橋が知らせるので、枠の要素から面へ流し直す。
+// ホイール・指: 枠の中の出来事はプレビューの面に届かない。中で動かせないホイールと 1 本指、二本指は橋が知らせるので、枠の要素から面へ流し直す。
 // 書いたときの紙の大きさ: 書き込み・コメントがある間は、書いたときの紙の幅（と面の大きさの紙の高さ）で組む。狭い面では縮めて全体を表示する。
 //   右パネルのページ（iframe）とモーダル（本体の画面）は別の文書なので、書き込み（ink.ts）と同じく BroadcastChannel で写し合う。
 
@@ -12,8 +12,10 @@ import { useEffect, type RefObject } from 'react';
 const PAPER_MAX = 200_000;
 /** 伸ばした高さで測り直して、また違う高さを言うのがこの回数続いたら、窓に合わせて伸びる作りとみなす */
 const RUNAWAY = 3;
-/** 流し直すホイールの量の上限（px） */
+/** 流し直すホイールの量と座標の上限（px） */
 const WHEEL_MAX = 10_000;
+/** 橋から来る指の番号の上限（余計な物を作らないよう整数に収める） */
+const TOUCH_ID_MAX = 2_000_000_000;
 
 export type PaperState = { applied: number; chain: number; screen: boolean };
 export const PAPER_START: PaperState = { applied:0, chain:0, screen:false };
@@ -43,6 +45,18 @@ function wheelInto(node: HTMLIFrameElement, data: Record<string, unknown>) {
     ctrlKey:data.ctrl === true, shiftKey:data.shift === true }));
 }
 
+/** 橋が知らせた指の出来事を、枠の要素から面へ pointer として流し直す（面は 1 本指の移動と二本指の拡大に使う） */
+function touchInto(node: HTMLIFrameElement, data: Record<string, unknown>) {
+  const type = ({ down:'pointerdown', move:'pointermove', up:'pointerup', cancel:'pointercancel' } as Record<string, string>)[String(data.kind)];
+  if (!type) return;
+  const rect = node.getBoundingClientRect();
+  const scale = node.offsetWidth ? rect.width / node.offsetWidth : 1;
+  const raw = typeof data.id === 'number' && Number.isFinite(data.id) ? Math.trunc(data.id) : 2;
+  node.dispatchEvent(new PointerEvent(type, { bubbles:true, cancelable:true, pointerType:'touch', isPrimary:data.primary === true,
+    pointerId:Math.max(2, Math.min(TOUCH_ID_MAX, raw)), button:0, buttons:type === 'pointerup' || type === 'pointercancel' ? 0 : 1,
+    clientX:rect.left + bounded(data.x) * scale, clientY:rect.top + bounded(data.y) * scale }));
+}
+
 /**
  * 枠（frame）の橋の知らせを受けて、紙の高さとホイールを扱う。source は枠の中身が替わったことの印（URL など）。
  * 替わったら（枠の中で読み直した・移ったときも）、窓に合わせて伸びる作りの見分けをやり直す
@@ -70,6 +84,7 @@ export function useHtmlPaper(frame: RefObject<HTMLIFrameElement | null>, source:
         return;
       }
       if (data?.type === 'pleiad-preview-wheel') wheelInto(target, data);
+      else if (data?.type === 'pleiad-preview-touch') touchInto(target, data);
     };
     window.addEventListener('message', receive);
     return () => { window.removeEventListener('message', receive); node?.removeEventListener('load', restart); };

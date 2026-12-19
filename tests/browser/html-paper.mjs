@@ -23,6 +23,24 @@ const SHOTS = process.env.SHOTS || '';
 
 let failures = 0;
 const ok = (name, cond, extra = '') => { console.log(`  ${cond ? 'OK' : 'NG'}  ${name}${cond ? '' : `  — ${extra}`}`); if (!cond) failures++; };
+/** CDP の touch で 1 本指のなぞりを送る（Playwright の tap だけでは動かせないため） */
+const swipe = async (page, x, y, dy, dx = 0) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{ x, y, id:1 }] });
+  for (let step = 1; step <= 8; step++)
+    await cdp.send('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:[{ x:x + dx * step / 8, y:y + dy * step / 8, id:1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+};
+/** 2 本指を横に開く（CDP の touch。pinch zoom の代わり） */
+const pinchOpen = async (page, x, y) => {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (half, step = 8) => [{ x:x - half - step * 5, y, id:1 }, { x:x + half + step * 5, y, id:2 }];
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{ x:x - 40, y, id:1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{ x:x + 40, y, id:2 }] });
+  for (let step = 1; step <= 8; step++)
+    await cdp.send('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:at(40, step) });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+};
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-html-paper-'));
 const dataDir = path.join(scratch, 'data');
@@ -33,11 +51,12 @@ await fs.mkdir(dataDir);
 const section = (color, label) => `<section style="height:800px;background:${color};margin:0;padding:24px;box-sizing:border-box"><h2>${label}</h2></section>`;
 const tallHtml = `<!doctype html><html><head><meta charset="utf-8"><title>売上</title></head><body style="margin:0">${section('#dde4ff', '1. 概要')}${section('#ffe7d6', '2. 地域別')}${section('#dff5e3', '3. 来期')}</body></html>`;
 const screenHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}section{min-height:100vh;box-sizing:border-box;padding:24px}</style></head><body><section style="background:#eef">一</section><section style="background:#fee">二</section></body></html>`;
+const innerHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><div id="scroller" style="height:180px;overflow-y:auto;background:#eef"><div style="height:700px;padding:24px;box-sizing:border-box">中でスクロールする所</div></div><section style="height:900px;background:#ffe7d6;padding:24px;box-sizing:border-box">紙の続き</section></body></html>`;
 
 let main, isolated, browser;
 try {
   const bundles = {};
-  for (const [name, html] of [['report.html', tallHtml], ['screen.html', screenHtml]]) {
+  for (const [name, html] of [['report.html', tallHtml], ['screen.html', screenHtml], ['inner.html', innerHtml]]) {
     const entry = path.join(work, name);
     await fs.writeFile(entry, html);
     bundles[name] = await collectBundle(entry, { dataDir }, { dataDir, stored: await storeOriginal(dataDir, entry, { utf8: true }) });
@@ -58,6 +77,8 @@ const show = createImageLightbox();
 window.open1 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['report.html'].hash)}, entry: 'report.html' } },
   openPreview() {}, defaultAppAllowed: async () => false });
 window.open2 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['screen.html'].hash)}, entry: 'screen.html' } },
+  openPreview() {}, defaultAppAllowed: async () => false });
+window.open3 = name => show({ caption: name, scope: 'paper', id: 'chat:' + name, item: { kind: 'visual', content: '<p>x</p>', bundle: { hash: ${JSON.stringify(bundles['inner.html'].hash)}, entry: 'inner.html' } },
   openPreview() {}, defaultAppAllowed: async () => false });
 window.ready = true;
 </script>`;
@@ -105,6 +126,12 @@ window.ready = true;
   await page.mouse.move(from.x + 160, from.y + 70, { steps: 6 });
   await page.mouse.up();
   await page.waitForSelector('.pv-modal .pv-ink rect.over');
+  // 四角の道具のときは、1 本指はいまどおり書き込みになる（iframe の上でも移動に取られない）
+  const rectsBefore = await page.locator('.pv-modal .pv-ink rect.over').count();
+  await swipe(page, box.x + box.width / 2 + 80, box.y + box.height / 2 + 60, 70, 110);
+  await page.waitForTimeout(300);
+  ok('四角の道具の 1 本指は四角を書く', await page.locator('.pv-modal .pv-ink rect.over').count() === rectsBefore + 1,
+    `${rectsBefore} → ${await page.locator('.pv-modal .pv-ink rect.over').count()}`);
   const where = () => page.evaluate(() => {
     const rect = document.querySelector('.pv-modal .pv-ink rect.over').getBoundingClientRect();
     const paper = document.querySelector('.pv-modal iframe.visualize-frame').getBoundingClientRect();
@@ -132,6 +159,31 @@ window.ready = true;
   ok('紙ごと動いても四角は中身に付いたまま', Math.abs((selected.rectTop - selected.paperTop) - (before.rectTop - before.paperTop)) < 1.5, JSON.stringify({ before, selected }));
   const scrolledInside = await (await (await frame.elementHandle()).contentFrame()).evaluate(() => scrollY);
   ok('枠の中はスクロールしていない', scrolledInside === 0, String(scrolledInside));
+
+  // 選択の道具: 枠の上の 1 本指のなぞりも橋が面へ渡し、紙ごと動く（スマホではホイールがない）
+  const touchBefore = await where();
+  await swipe(page, box.x + box.width / 2, box.y + box.height / 2, -260);
+  await page.waitForTimeout(400);
+  const touched = await where();
+  ok('選択の道具で枠の上を 1 本指でなぞると、紙ごと動く（橋が touch を面へ渡す）',
+    touched.paperTop < touchBefore.paperTop - 150, JSON.stringify({ touchBefore, touched }));
+  const touchedInside = await (await (await frame.elementHandle()).contentFrame()).evaluate(() => scrollY);
+  ok('1 本指で動かしたときも枠の中はスクロールしていない', touchedInside === 0, String(touchedInside));
+
+  // 二本指は橋がそろえて面へ渡し、紙ごと拡大する（中のページの pinch zoom にしない）
+  const zOf = () => page.evaluate(() => Number(getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z')));
+  const pinchBefore = await zOf();
+  await pinchOpen(page, box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(400);
+  const pinched = await zOf();
+  ok('枠の上の二本指を開くと、紙ごと拡大する', pinched > pinchBefore * 1.3, `${pinchBefore} → ${pinched}`);
+
+  // 拡大して紙が面より広いときは、1 本指の横なぞりでも紙が動く
+  const horizontalBefore = await where();
+  await swipe(page, box.x + box.width / 2, box.y + box.height / 2, 0, -180);
+  await page.waitForTimeout(400);
+  const horizontal = await where();
+  ok('1 本指の横なぞりでも紙ごと動く', horizontal.paperLeft < horizontalBefore.paperLeft - 100, JSON.stringify({ horizontalBefore, horizontal }));
 
   // Ctrl+ホイールは紙ごと拡大（枠の中のページの拡大にしない）
   const zoomBefore = await page.evaluate(() => getComputedStyle(document.querySelector('.pv-modal .pv-world')).getPropertyValue('--z'));
@@ -178,6 +230,29 @@ window.ready = true;
   });
   ok('100vh の作りは伸ばし続けず、面の大きさの紙になる', screen.inline === '' && screen.height <= screen.stage && screen.height > 100, JSON.stringify(screen));
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'html-paper-1280-dark-screen.png') });
+
+  // ---- 5. 中にスクロールできる所があるページ: 指はまずその中を動かし、紙は動かさない
+  await load('light');
+  await page.evaluate(() => window.open3('inner-a'));
+  const innerFrame = page.locator('.pv-modal iframe.visualize-frame');
+  await page.waitForFunction(() => document.querySelector('.pv-modal iframe.visualize-frame')?.dataset.paper === 'content', null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const innerContent = await (await innerFrame.elementHandle()).contentFrame();
+  const innerBox = await innerFrame.boundingBox();
+  const scrollerAt = await innerContent.evaluate(() => {
+    const rect = document.querySelector('#scroller').getBoundingClientRect();
+    return { x:rect.x, y:rect.y, w:rect.width, h:rect.height };
+  });
+  const beforeInner = innerBox.y;
+  await swipe(page, innerBox.x + scrollerAt.x + scrollerAt.w / 2, innerBox.y + scrollerAt.y + scrollerAt.h / 2, -140);
+  await page.waitForTimeout(400);
+  const innerResult = {
+    scroll: await innerContent.evaluate(() => document.querySelector('#scroller').scrollTop),
+    paper: (await innerFrame.boundingBox()).y,
+  };
+  ok('中でスクロールできる所の上の 1 本指は、まずその中を動かす', innerResult.scroll > 80, JSON.stringify(innerResult));
+  ok('中でスクロールできる間は紙を動かさない', Math.abs(innerResult.paper - beforeInner) < 2, JSON.stringify({ beforeInner, ...innerResult }));
+
   ok('ページのエラーが出ない', errors.length === 0, errors.join(' / '));
 } catch (error) {
   failures++;

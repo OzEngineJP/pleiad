@@ -644,7 +644,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       const index = Number(mark.dataset.mark);
       setSel(index);
       drag.current = { mode:'move', id:event.pointerId, index, from:docPoint(event.clientX, event.clientY), item:items[index], moved:false };
-    } else if (event.button === 1 || space || tool === 'hand' || (tool === 'select' && (picture || !insideDoc))) {
+    } else if (event.button === 1 || space || tool === 'hand' || (tool === 'select' && (picture || !insideDoc || event.pointerType === 'touch'))) {
       if (tool === 'select') setSel(undefined);
       const g = geometry.current;
       // 動画を選択の道具で押して動かさずに離したら、再生と一時停止を切り替える
@@ -672,7 +672,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
       setAct(undefined);
       return;
     }
-    node.setPointerCapture?.(event.pointerId);
+    try { node.setPointerCapture?.(event.pointerId); } catch {}
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, [event.clientX, event.clientY]);
