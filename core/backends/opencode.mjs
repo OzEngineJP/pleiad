@@ -18,7 +18,7 @@ import { effectiveOpencodeOwners, managedLaunch } from './opencode-context.mjs';
 import { configureOpencodeHeld, acquireHeldOpencode, heldOpencode, accountHeldOpencode, writeOpencodeEnvFile, adoptOpencodeEnvFile } from './opencode-held.mjs';
 import { computerPrompt } from './computer-delivery.mjs';
 import { undelivered } from './undelivered.mjs';
-import { accountKey, opencodeData, prepareAccount, readAccountAuth, loginAccount, prepareCredentialImport, importLegacyCredentials } from './opencode-accounts.mjs';
+import { accountKey, opencodeData, prepareAccount, readAccountAuthWithRetry, loginAccount, prepareCredentialImport, importLegacyCredentials } from './opencode-accounts.mjs';
 import { opencodeUsage } from './opencode-usage.mjs';
 import { v2Message, replayV2Messages } from './opencode-v2.mjs';
 import crypto from 'node:crypto';
@@ -285,8 +285,8 @@ async function providers(cwd, srv = server) {
 }
 
 /** OpenCode の資格情報のファイル（auth.json）の更新時刻。無ければ 0（OpenCode の置き場は XDG_DATA_HOME、無ければ ~/.local/share/opencode） */
-function authStamp() {
-  return crypto.createHash('sha256').update(JSON.stringify(readAccountAuth())).digest('hex');
+async function authStamp() {
+  return crypto.createHash('sha256').update(JSON.stringify(await readAccountAuthWithRetry())).digest('hex');
 }
 
 /**
@@ -342,8 +342,8 @@ function messagesFromDb(sessionId, account = null) {
 }
 
 /** つないだ接続先の名前（資格情報のファイルのキーだけを読む。値は読まない） */
-function connectedFromFile() {
-  return Object.keys(readAccountAuth());
+async function connectedFromFile() {
+  return Object.keys(await readAccountAuthWithRetry());
 }
 
 /** "provider/model" -> { providerID, modelID }。"" や形の違うものは null（OpenCode の既定に従う） */
@@ -546,7 +546,8 @@ export const backend = {
   },
 
   async accountStatus({ account }) {
-    return { hasCredential: Object.keys(readAccountAuth(account)).length > 0, label: Object.keys(readAccountAuth(account)).join(', ') || null };
+    const auth = await readAccountAuthWithRetry(account);
+    return { hasCredential: Object.keys(auth).length > 0, label: Object.keys(auth).join(', ') || null };
   },
 
   async accountRemove({ account }) {
@@ -1111,7 +1112,7 @@ export const backend = {
     signal?.addEventListener?.('abort', onAbort, { once: true });
     try {
       await sweepInternal();
-      const auth = readAccountAuth(account);
+      const auth = await readAccountAuthWithRetry(account);
       prepared = await prepareOpencodeInternalHome({ account, auth, baseEnv: process.env });
       if (aborted) return done({ aborted: true });
       const makeServer = internalServerFactoryForTest ?? createOpencodeServer;
@@ -1309,7 +1310,7 @@ export const backend = {
       if (!cliCommand('opencode')) return { loggedIn: false, account: null, detail: t('opencode.errors.notInstalled') };
       // サーバーが動いていなければ、起こさずに資格情報のファイルの接続先の名前だけで答える
       if (!server.running) {
-        const connected = connectedFromFile();
+        const connected = await connectedFromFile();
         return { loggedIn: true, account: connected.join(', ') || t('opencode.auth.freeOnly'), detail: t('opencode.auth.detail') };
       }
       try {
@@ -1329,14 +1330,14 @@ export const backend = {
       const command = terminalCommand(argv, 'login');
       emit?.({ type: 'auth', phase: 'url', url: command, message: t('opencode.auth.runCommand') });
       const until = Date.now() + LOGIN_TIMEOUT_MS;
-      let seen = authStamp();
+      let seen = await authStamp();
       const watch = loginWatch.begin();
       try {
         while (Date.now() < until) {
           await watch.pause(LOGIN_POLL_MS);
           // 資格情報は OpenCode が auth.json に書く。走っているサーバーは読み直さないので、ファイルが変わったときだけ起こし直して確かめる
           // （サーバーは 1 本で約 760 MB。見張りのたびには起こさない）
-          const stamp = authStamp();
+          const stamp = await authStamp();
           if (stamp === seen) continue;
           seen = stamp;
           providersCache = null;

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { runCase, summarize } from '../lib/harness.mjs';
-import { prepareAccount, opencodeData, loginAccount, readAccountAuth, accountLoginCommand,prepareCredentialImport,importLegacyCredentials } from '../../core/backends/opencode-accounts.mjs';
+import { prepareAccount, opencodeData, loginAccount, readAccountAuth, readAccountAuthWithRetry, accountLoginCommand,prepareCredentialImport,importLegacyCredentials } from '../../core/backends/opencode-accounts.mjs';
 import { t as translate } from '../../core/i18n.mjs';
 
 export const name = 'opencode-accounts';
@@ -78,6 +78,30 @@ export default async function testOpencodeAccounts(t) {
     assert.equal(readAccountAuth(one).openai.access, 'refreshed-one');
     assert.equal(await fs.readFile(realAuth, 'utf8'), original);
     t.ok('account data/config/cache/state and auth isolate; refreshed CLI auth wins over saved snapshot', true);
+
+    const transient = Object.assign(new Error('unable to open database file'), { errcode: 14 });
+    const sleeps = [];
+    let authReads = 0;
+    const retried = await readAccountAuthWithRetry(null, {
+      delays: [1, 2, 4],
+      sleep: async ms => { sleeps.push(ms); },
+      read: (_account, { onError }) => {
+        authReads++;
+        if (authReads < 3) { onError(transient); return {}; }
+        return { opencode: { type: 'oauth', access: 'retry-access', refresh: 'retry-refresh', expires: Date.now() + 1000 } };
+      },
+    });
+    assert.equal(retried.opencode.access, 'retry-access');
+    assert.equal(authReads, 3);
+    assert.deepEqual(sleeps, [1, 2]);
+    let permanentReads = 0;
+    const permanent = await readAccountAuthWithRetry(null, {
+      delays: [1], sleep: async () => { throw new Error('permanent errors must not wait'); },
+      read: (_account, { onError }) => { permanentReads++; onError(Object.assign(new Error('not a database'), { errcode: 26 })); return {}; },
+    });
+    assert.deepEqual(permanent, {});
+    assert.equal(permanentReads, 1);
+    t.ok('credential reads retry transient SQLite sharing/open failures but not permanent database errors', true);
 
     // A private area that links into the CLI credential store fails closed
     // and never chmods, reads or overwrites the user's default CLI auth.
