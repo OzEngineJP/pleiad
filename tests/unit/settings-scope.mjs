@@ -322,11 +322,11 @@ const child = (code, env) => new Promise((res, rej) => execFile(process.execPath
 // 前の版で、何も選んでいない会話が始まっていたモード（今までの利用者は更新の後もここから始まる）と、新しく入れた人の始まり（Bypass）。
 // エージェントとホストの種類ごと（クラウドのホストは Pleiad Agent だけを持つ。core/backends/host-policy.mjs）
 const FORMER = {
-  pc: { claude: 'default', codex: 'ask', opencode: 'ask', devin: 'ask', grok: 'ask', antigravity: 'default', 'pleiad-agent': 'default', fake: 'default' },
+  pc: { claude: 'default', codex: 'ask', opencode: 'ask', devin: 'ask', copilot: 'ask', grok: 'ask', antigravity: 'default', 'pleiad-agent': 'default', fake: 'default' },
   cloud: { 'pleiad-agent': 'bypass' },
 };
 const FRESH = {
-  pc: { claude: 'bypass', codex: 'yolo', opencode: 'yolo', devin: 'bypass', grok: 'bypass', antigravity: 'yolo', 'pleiad-agent': 'bypass', fake: 'default' },
+  pc: { claude: 'bypass', codex: 'yolo', opencode: 'yolo', devin: 'bypass', copilot: 'bypass', grok: 'bypass', antigravity: 'yolo', 'pleiad-agent': 'bypass', fake: 'default' },
   cloud: { 'pleiad-agent': 'bypass' },
 };
 const firstMode = (modes) => ('default' in modes ? 'default' : Object.keys(modes)[0] ?? 'default');

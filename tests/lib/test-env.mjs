@@ -63,6 +63,11 @@ process.env.PLEIAD_DEVIN_BIN = 'missing-pleiad-test-devin-cli';
 // Grok の実 CLI は既定では起こさない。GROK_HOME を試験の置き場へ向け、利用者のログイン（~/.grok/auth.json）を読まない
 for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('GROK_') || key.toUpperCase().startsWith('XAI_')) delete process.env[key];
 process.env.PLEIAD_GROK_BIN = 'missing-pleiad-test-grok-cli';
+// Copilot の実 CLI は既定では起こさない。COPILOT_HOME を試験の置き場へ向け、利用者のログイン（~/.copilot）や環境変数のトークンを読まない
+for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('COPILOT_')) delete process.env[key];
+delete process.env.GH_TOKEN; delete process.env.GITHUB_TOKEN;
+process.env.PLEIAD_COPILOT_BIN = 'missing-pleiad-test-copilot-cli';
+process.env.COPILOT_HOME = path.join(process.env.AGENT_HOST_DATA, 'copilot-home');
 process.env.GROK_HOME = path.join(process.env.AGENT_HOST_DATA, 'grok-home');
 process.env.DEVIN_CONFIG_HOME = path.join(process.env.AGENT_HOST_DATA, 'devin-config');
 process.env.DEVIN_SESSIONS_DIR = path.join(process.env.AGENT_HOST_DATA, 'devin-sessions');

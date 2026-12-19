@@ -761,6 +761,38 @@
       "loginFailed": "Sign-in failed."
     }
   },
+  "copilot": {
+    "description": "Uses the local GitHub Copilot CLI and its existing sign-in",
+    "modes": {
+      "askNote": "Asks before actions other than reading. This is not OS-enforced isolation",
+      "auto": "Auto",
+      "autoNote": "Automatically allows actions Copilot judges safe. Actions that need confirmation are asked on Pleiad's approval card",
+      "planNote": "Plans before changing code. This is not OS-enforced read-only isolation",
+      "bypassNote": "Skips confirmations (Allow All)"
+    },
+    "errors": {
+      "notInstalled": "GitHub Copilot CLI (copilot) was not found. Install it, then check again",
+      "loginRequired": "GitHub Copilot CLI is not signed in. Run `copilot login` (a gh CLI sign-in also works), then try again",
+      "modeUnavailable": "Copilot CLI did not confirm the selected permission mode",
+      "modelUnavailable": "The selected model is not available in Copilot CLI ({{model}})",
+      "effortUnavailable": "Copilot CLI did not accept the selected reasoning effort ({{effort}})",
+      "selectionUnavailable": "Could not read the model settings from Copilot CLI",
+      "modelsUnavailable": "Could not read the model list from Copilot CLI",
+      "promptFailed": "The Copilot CLI turn did not complete successfully",
+      "notConnected": "Copilot CLI is not connected",
+      "timeout": "Copilot CLI response timed out ({{method}}, {{ms}} ms)"
+    },
+    "auth": {
+      "account": "GitHub Copilot account",
+      "notLoggedIn": "Not signed in to GitHub Copilot CLI (run copilot login in a terminal to sign in)",
+      "loginRunning": "Sign-in is already running",
+      "alreadyLoggedIn": "Already signed in",
+      "runCommand": "Run this command in a terminal and follow its prompts to sign in to GitHub Copilot. (This screen updates automatically when it finishes.)",
+      "loggedIn": "Signed in",
+      "loginTimeout": "The terminal sign-in did not finish (please try again)",
+      "logoutExternal": "This sign-in is not managed by Copilot CLI (a gh CLI login or a token from an environment variable), so Pleiad cannot sign it out"
+    }
+  },
   "grok": {
     "usageUnknown": "Remaining Grok usage allowance is currently unavailable.",
     "usageFetchFailed": "Grok usage could not be retrieved. Please refresh later.",

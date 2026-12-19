@@ -277,6 +277,46 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     browser: true, plyControl: true, secrets: true, visualize: true,
     hooks: true,                      // 会話限定 --config の hooks。read_config_from で他形式の Hooks を読まない
   },
+  copilot: {
+    // ACP の標準にはタイトル・状態タグ・分岐・巻き戻し・子の一覧の口が無い。Pleiad の控えと写しで補う
+    title: covered,
+    tag: covered,
+    fork: covered,
+    forkMessage: covered,
+    rewind: covered,
+    subagents: impossible('Copilot CLI 1.0.129 の ACP は子エージェントの会話を一覧・取得する口を公開しない', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    liveModel: true,        // session/set_config_option（model）
+    liveMode: true,         // session/set_config_option（mode と allow_all）
+    liveEffort: true,       // session/set_config_option（reasoning_effort。そのモデルが段を持つとき）
+    hostTools: covered,     // pleiad_control の sessions.setTitle / setStatus / fork で同じことができる
+    approvals: 'interactive',
+    alwaysAllow: true,      // session/request_permission の allow_always を出す問いで使う
+    mcpApproval: 'agent',
+    login: true,            // 端末で copilot login を案内して待つ
+    logout: true,           // ACP の logout（Copilot が管理するログインだけ。gh CLI などのログインは外せないと断られる）
+    accounts: impossible('Copilot CLI 1.0.129 は COPILOT_HOME を分けても gh CLI のログインと OS の鍵束を共有するため、会話ごとにログインを分けられない', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    compatEndpoints: impossible('Copilot CLI は公式の GitHub のログインと BYOK の providers.json で接続先を選ぶため、Pleiad の互換の接続先の画面には載せない', 'design'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    compact: true,          // compact() から /compact を送る
+    autoCompactWindow: impossible('Copilot CLI 1.0.129 の ACP configOptions と設定に自動圧縮の閾値が無い', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+    promptSuggestions: covered, // ターンの後に suggestNext（内部呼出しと同じ使い捨てホームの 1 回）で作る
+    // 内部呼出し（Issue #180。core/backends/copilot-internal.mjs）: 呼出しごとの使い捨て COPILOT_HOME と空の作業場所、
+    // 全内蔵ツール除外（--excluded-tools）・内蔵 MCP 停止・指示なしで 1 回だけ回す
+    internalCall: 'isolated',
+    plyInstructions: true,
+    plyAgents: true,
+    plyContext: 'turn',     // pleiad_context の HTTP MCP をターンごとに渡す
+    computerUse: { images: 'inline', waitSliceMs: null },
+    shell: 'host',
+    plyShell: true,
+    nativeShellOff: true,   // --excluded-tools で bash・powershell などのシェルの道具を外す
+    nativeMcpOff: true,     // --disable-mcp-server で名前ごとに止める
+    steer: true,            // _session/steering で走っているターンへ足す
+    handover: true,         // ACP の CLI を保持役に載せ、新しいサーバーが付け直す（acp-held.mjs）
+    // ACP の session/new・session/load の mcpServers（type: 'http'）にブラウザー・操作一覧・コンピューター・コンテキスト・シェル・委譲を、
+    // CLI の env と指示にブラウザー・秘密情報・可視化を渡す。Pleiad の指示は発言の前に足す（ACP に指示の欄が無い）
+    browser: true, plyControl: true, secrets: true, visualize: true,
+    hooks: impossible('Copilot CLI 1.0.129 の ACP サーバーは会話ごとに Hooks を渡す口を持たず、COPILOT_HOME を差し替えると利用者の設定も分かれる', 'upstream'), // i18n-ignore: 能力の印の理由（開発者向け。利用者向けの文は #149）
+  },
   grok: {
     // Grok の ACP 拡張でネイティブ題名と全履歴の分岐を使う。状態タグ・巻き戻しは Pleiad の控えで補う
     title: true,
@@ -335,6 +375,7 @@ export const AGENT_TRAITS = definePerAgentMap('AGENT_TRAITS', {
   antigravity: { effortInModelId: true, instructionsAtStart: true, failureDiagnostics: true, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
   opencode: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: true, secretsViaEnvFile: false },
   devin: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: true, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
+  copilot: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: true, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
   grok: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: true, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
   'pleiad-agent': { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
   fake: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: true, secretsViaEnvFile: false },

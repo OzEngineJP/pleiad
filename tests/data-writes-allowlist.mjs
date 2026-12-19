@@ -115,6 +115,9 @@ export const DATA_WRITES = [
   { file: 'core/backends/grok-internal.mjs', sites: 3, targets: [
     { name: '(置き場の外) os.tmpdir()/pleiad-grok-internal/<pid>-<乱数>/…', limit: '内部呼出し 1 回につき固定 3 ファイル（profile.md・config.toml・auth.json）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'grok に履歴を残さない内部呼出しの使い捨てホーム。refresh_token を写さず、道具・memory・MCP を閉じる' },
   ] },
+  { file: 'core/backends/copilot-internal.mjs', sites: 1, targets: [
+    { name: '(置き場の外) os.tmpdir()/pleiad-copilot-internal/<pid>-<乱数>/{config.json,providers.json}', limit: '内部呼出し 1 回につき最大 2 ファイル（利用者の config.json・providers.json の写し。数 KB）。呼出しの終わりに消し、持ち主の居ない残りは次の呼出しで消す', reason: 'Copilot に履歴を残さない内部呼出しの使い捨て COPILOT_HOME。鍵束を使えない PC のログイン（config.json）と BYOK の定義（providers.json）だけを写し、利用者の ~/.copilot は変更しない' },
+  ] },
   { file: 'core/backends/mcp-off-home.mjs', sites: 9, targets: [
     { name: 'devin/mcp-off/<組み合わせ>/devin/{mcp_config.json,config.json}（とリンク）',
       limit: '本物の設定の置き場 × 止める名前の組ごとに 1 つ（使ったのが新しい 12 個まで。超えて 24 時間使っていないものは古い順に消す。MCP_OFF_KEEP）。中身は本物の設定ファイルの写し（数 KB）とリンクだけ',
