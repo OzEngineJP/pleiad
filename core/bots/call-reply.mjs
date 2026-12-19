@@ -1,6 +1,6 @@
 import { turnBilling } from '../plus/turn-billing.mjs';
 import { postOpenRouter } from '../delegation-judges.mjs';
-import { SILENT_MARK } from './silence.mjs';
+import { stripSilentMark } from './silence.mjs';
 import { storedWorkspace } from '../../web/workspace-key.mjs';
 
 const PLUS_CALL_PATH = '/v1/call/reply';
@@ -95,8 +95,8 @@ async function* deltas(body) {
       else {
         prefix += delta;
         const text = prefix.trimStart();
-        if (text.startsWith(SILENT_MARK)) return;
-        if (SILENT_MARK.startsWith(text)) continue;
+        if (!text || text === '[' || (text.startsWith('[[') && !text.includes(']]'))) continue;
+        if (text.startsWith('[[') && !stripSilentMark(text.slice(0, text.indexOf(']]') + 2))) return;
         started = true;
         yield text;
       }

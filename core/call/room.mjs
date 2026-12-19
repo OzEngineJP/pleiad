@@ -137,6 +137,10 @@ export function createCallRoomsV2({
   }
 
   function enter(r, p) {
+    if (p.guestRef) {
+      r.threadAccess?.abort();
+      r.threadAccess = null;
+    }
     r.peers.set(p.id, p);
     if (!p.guestRef) r.people.add(p.uid);
     renew(p);
@@ -258,6 +262,14 @@ export function createCallRoomsV2({
 
   return {
     run, hostInstance, voiceSeat,
+    // 通常の席は canRead を通る。ゲストの入室前に、共有中の返答も取り消す。
+    threadAccess(callId) {
+      for (const r of rooms.values()) if (r.callId === callId && r.peers.size) {
+        if ([...r.peers.values()].some(p => p.guestRef)) return null;
+        return (r.threadAccess ??= new AbortController()).signal;
+      }
+      return null;
+    },
     onlyPerson(callId, uid) {
       const p = byUser.get(uid);
       return p?.session.callId === callId && p.session.peers.size === 1 && p.session.peers.has(p.id);

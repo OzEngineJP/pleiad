@@ -181,7 +181,18 @@ test('3 つのタブ: 帯の右のボタンで開け閉めし、パネルのタ�
   expect(screen.getByRole('log', { name: '書き起こし' }).textContent).toContain('Hello');
 });
 
-test('チャットのタブ: 書き込みを出し、空白を除いた文を chatSend で送る。メインの窓で開くは openChat', () => {
+test('通話のチャットは投稿が拒否されたら理由と下書きを残す', async () => {
+  const dispatch = vi.fn(async () => ({ ok: false, errorCode: 'INVALID' }));
+  render(<CallScreen view={{ ...fixtures.view, tab: 'chat', chatRows: [] }} dispatch={dispatch} now={NOW} />);
+  const input = screen.getByRole('textbox', { name: 'スレッドに返信' }) as HTMLInputElement;
+  const draft = '文'.repeat(20001);
+  fireEvent.change(input, { target: { value: draft } });
+  await act(async () => fireEvent.submit(input.closest('form')!));
+  expect(input.value.length).toBe(draft.length);
+  expect(screen.getByRole('alert').textContent).toBeTruthy();
+});
+
+test('チャットのタブ: 書き込みを出し、空白を除いた文を chatSend で送る。メインの窓で開くは openChat', async () => {
   const author = { uid: 'person-2', name: 'Sam', avatarVersion: 1 };
   const { fakes, update } = mount({ tab: 'chat', chatRows: [] });
   expect(screen.getByText('まだ書き込みはありません')).toBeTruthy();
@@ -191,7 +202,7 @@ test('チャットのタブ: 書き込みを出し、空白を除いた文を ch
   fireEvent.change(input, { target: { value: '   ' } });
   expect(send.disabled).toBe(true);
   fireEvent.change(input, { target: { value: '  了解です  ' } });
-  fireEvent.click(send);
+  await act(async () => { fireEvent.click(send); });
   expect((input as HTMLInputElement).value).toBe('');
   // Enter（フォームの送信）でも送る
   fireEvent.change(input, { target: { value: 'もう 1 つ' } });

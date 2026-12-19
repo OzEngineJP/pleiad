@@ -82,11 +82,22 @@ function Chat({ view, dispatch }: { view: View; dispatch: Dispatch }) {
     const node = scroller.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [count]);
-  const submit = () => {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async () => {
     const text = draft.trim();
-    if (!text) return;
-    send(dispatch, 'chatSend', text);
-    setDraft('');
+    if (!text || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      const result = await send(dispatch, 'chatSend', text);
+      if (result && typeof result === 'object' && 'ok' in result && result.ok) {
+        setDraft(current => current === draft ? '' : current);
+        return;
+      }
+    } catch { /* 接続が切れた場合も下書きを残す */ }
+    finally { setSending(false); }
+    setError(text.length > 20_000 ? t('channels:call.v2.chat.tooLong') : t('channels:call.v2.chat.failed'));
   };
   return <>
     <div className="cv-pn-sub">
@@ -107,11 +118,12 @@ function Chat({ view, dispatch }: { view: View; dispatch: Dispatch }) {
         </div>
       </div>
     </div>
+    {error && <div role="alert">{error}</div>}
     <form className="cv-cmp" onSubmit={event => { event.preventDefault(); submit(); }}>
       <Input className="cv-cmp-in" value={draft} onChange={event => setDraft(event.target.value)}
         placeholder={t('channels:call.v2.chat.placeholder')} aria-label={t('channels:call.v2.chat.placeholder')}
         enterKeyHint="send" />
-      <Button type="submit" className="cv-send" aria-label={t('channels:call.v2.chat.send')} disabled={!draft.trim()}>
+      <Button type="submit" className="cv-send" aria-label={t('channels:call.v2.chat.send')} disabled={sending || !draft.trim()}>
         <Icon name="send" /></Button>
     </form>
   </>;

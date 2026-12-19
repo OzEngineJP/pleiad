@@ -169,7 +169,9 @@ async function testRoomsV2(t) {
   const task = { title: 'Report', status: 'accepted', target: { channelId, threadId: 'root', postId: 'post' } };
   const work = { ...previous, id: 'work', text: '', task };
   rows.push(previous, work);
+  const access = rooms.threadAccess(a.callId);
   const invited = await run('call.join', actor(9), { ...guestRef, media, requestId: 'r', intent: 'accept', ringId: 'ring' });
+  t.ok('ゲストの入室でスレッドの共有を取り消す', access?.aborted && !rooms.threadAccess(a.callId));
   const history = await run('call.snapshot', actor(9), { ...guestRef, afterSeq: 0 });
   t.ok('ゲストの入室・再取得では過去の発言も作業の札も返さない',
     !('rows' in invited) && history.rows.length === 0);
@@ -181,6 +183,8 @@ async function testRoomsV2(t) {
     && guestEvent.row.task.title === task.title && guestEvent.row.task.status === 'working'
     && !('target' in guestEvent.row.task));
   await run('call.leave', actor(9), guestRef);
+  t.ok('ゲスト退出後は新しい返答だけにスレッドの共有を許す',
+    access.aborted && rooms.threadAccess(a.callId)?.aborted === false);
   t.ok('招待の退出後は同じ招待で復帰できない', await denied(run('call.join', actor(9),
     { ...guestRef, media, requestId: 'again', intent: 'resume' }), 'CALL_NOT_MEMBER'));
   await Promise.all([1, 2, 3, 4, 5].map(n => join(actor(n))));

@@ -893,8 +893,16 @@ async function testCallBots(t, dir) {
   t.ok('持ち主でない人の発言を書き起こし、bot が返事を読む',
     await waitFor(() => transcript.live(channel.callId).rows.some(r => r.speaker.kind === 'person' && r.speaker.id === 'b')
       && spent.length > 1) && spent.every(who => who === 'b'));
-  const spentBefore = spent.length;
-  memberSeat.close(1000);
+  await waitFor(() => turns.live(channel.callId).bots[0]?.status === 'listening');
+  const spentBefore = spent.length, remainingText = [];
+  async function* remaining() {
+    memberSeat.close(1000);
+    yield 'After leaving.';
+  }
+  await cloudChannel.speakBot({ callId: channel.callId, ownerUid: 'b', stream: remaining(),
+    signal: new AbortController().signal, caption: {}, played: sentence => remainingText.push(sentence) });
+  t.ok('応答途中で追加者が抜けた後は合成せず文字で残す',
+    spent.length === spentBefore && remainingText.join('') === 'After leaving.');
   await clock.flush();
   hostSeat.speak();
   await clock.flush();

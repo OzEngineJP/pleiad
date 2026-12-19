@@ -213,6 +213,10 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       if (!cloud) return;
       clearTimeout(deadline);
       actor.screen.signal.removeEventListener('abort', disconnect);
+      if (v?.members && !seatOf(v, session.uid)) {
+        v.engines.delete(session.uid);
+        if (v.members.size && v.owner === session.uid) v.playback?.ownerLeft();
+      }
       if (v?.cloud?.seats.delete(session) && !v.cloud.seats.size) endCloud(v);
     }
     // 許可を待つ間は枠を取らない。席の画面が生きていて、今もこの部屋に書けるかを見る。
@@ -418,6 +422,8 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     let ended = false, error = false, speaking = false, recorded = false;
     function record(sentence) {
       recorded = true;
+      const at = content.indexOf(sentence);
+      if (at >= 0) content = content.slice(at + sentence.length);
       played?.(sentence);
     }
     function complete() {
@@ -435,6 +441,10 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
     const playback = {
       caption,
       cancel,
+      ownerLeft() {
+        ownerAway = true;
+        cancel();
+      },
       track(id, sentence) {
         segments.set(id, { sentence, seats: new Set() });
       },
@@ -468,7 +478,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       },
     };
     v.playback = playback;
-    let cancelled = false, timedOut = false;
+    let cancelled = false, ownerAway = false, timedOut = false;
     let content = text ?? '';
     function cancel() {
       if (cancelled) return;
@@ -482,7 +492,7 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       }
       segments.clear();
       // DM の最後の音声接続は、通話の abort より先に切れることがある。
-      onStopped?.();
+      if (!ownerAway) onStopped?.();
       v.speaker.cancel();
       v.bytes.clear();
       for (const m of v.members) m.segments.clear();
@@ -500,8 +510,9 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
       if (stream) {
         for await (const delta of stream) {
           if (signal.aborted) return;
-          if (!recorded) content += delta;
+          content += delta;
           if (cancelled) {
+            if (ownerAway) continue;
             if (speaking || recorded) return;
             continue;
           }
@@ -518,6 +529,10 @@ export function createCallVoice({ transcript = null, getPrefs, uiLang, phrases, 
         cancel();
       }, 90_000);
       await done.promise;
+      if (ownerAway) {
+        if (content && !signal.aborted) record(content);
+        return 'ownerLeft';
+      }
       // 一度も声が出なかった場合だけ、途中まで届いた返事を含め全文を文字で返す。
       if ((error || engine.noCredit || limit(v)) && !signal.aborted && !speaking && !recorded && content) {
         record(content);
